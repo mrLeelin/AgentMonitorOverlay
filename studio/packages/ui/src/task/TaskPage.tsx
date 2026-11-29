@@ -841,7 +841,6 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
             />
           )}
           {session && <SessionBanners session={session} taskArchived={!!task.archivedAt} busy={busy} onRestore={() => void restore(session.id)} onReclaim={() => void reclaim(session.id)} />}
-          {teamTasksEnabled && botsEnabled && ownerBot && !copy && <PlaneBotConversation key={ownerBot.id} link={link} bot={ownerBot} session={session} sessions={own} tasks={tasks} onOpen={(id, sessionId) => onOpenTask?.(id, sessionId)} />}
           <FileLinks link={link} workspaceId={session?.workspaceId ?? task.workspaceId} sessionId={session?.id ?? null} cwd={session?.cwd} onPreview={setPreview} onError={showError} {...(copy ? { remoteTask: task.id } : {})}>
             <Thread
               leadReadOnly={!!task.lead && !appointedSession}
@@ -883,6 +882,7 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
               annotations={annotations}
               annotationRefs={annotationRefs}
               decisions={session ? decisions.filter((d) => d.sessionId === session.id) : []}
+              composerNotice={teamTasksEnabled && botsEnabled && ownerBot && !copy && <PlaneBotConversation key={ownerBot.id} link={link} bot={ownerBot} session={session} sessions={own} tasks={tasks} onOpen={(id, sessionId) => onOpenTask?.(id, sessionId)} />}
             />
           </FileLinks>
           {starting && <StartingCover label={starting} />}

@@ -1,0 +1,248 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Plane 工单验收 · 布局预览</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --canvas: #141716; --panel: #1d211f; --inset: #181c1a;
+      --text: #edf0ea; --quiet: #acb7ae; --line: #3a443d;
+      --action: #c6eb9b; --on-action: #222e19; --warning: #efc38b; --active: #303b31;
+      font: 14px/1.55 "Segoe UI", "Microsoft YaHei UI", system-ui, sans-serif;
+    }
+    :root[data-theme="light"] {
+      color-scheme: light;
+      --canvas: #e8ede6; --panel: #f9fbf7; --inset: #f0f4ef;
+      --text: #202921; --quiet: #525f54; --line: #c5d0c5;
+      --action: #315e2b; --on-action: #fff; --warning: #774f1e; --active: #dce9d8;
+    }
+    * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    body {
+      display: grid; grid-template-rows: auto auto minmax(0, 1fr); height: 100dvh; min-height: 520px;
+      margin: 0; background: var(--canvas); color: var(--text);
+    }
+    h1, h2, h3, p, dl, dd { margin: 0; }
+    h1 { font-size: 16px; } h2 { font-size: 22px; line-height: 1.35; } h3 { font-size: 15px; }
+    button, textarea { font: inherit; color: inherit; }
+    button {
+      min-height: 32px; padding: 4px 10px; border: 1px solid var(--line); border-radius: 6px;
+      background: transparent; font-weight: 600; cursor: pointer; white-space: nowrap;
+    }
+    button:hover:not(:disabled), button[aria-pressed="true"] { background: var(--active); }
+    button:disabled { color: var(--quiet); opacity: .62; cursor: default; }
+    :focus-visible { outline: 2px solid var(--action); outline-offset: 2px; }
+    .toolbar {
+      display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap;
+      gap: 12px; padding: 12px max(16px, calc((100vw - 1080px)/2)); border-bottom: 1px solid var(--line);
+    }
+    .toolbar > div:first-child p { font-size: 12px; color: var(--quiet); }
+    .controls, .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+    .controls { gap: 10px; }
+    .caption { max-width: 1080px; margin: 14px auto 10px; padding-inline: 12px; color: var(--quiet); }
+    .stage { display: grid; grid-template-rows: minmax(0, 1fr); place-items: start center; min-height: 0; padding: 0 12px 16px; }
+    .window {
+      display: flex; flex-direction: column; container-type: inline-size; width: 920px; height: 650px;
+      min-width: min(360px, calc(100vw - 24px)); max-width: calc(100vw - 24px);
+      min-height: min(280px, 100%); max-height: 100%; overflow: hidden; resize: both;
+      border: 1px solid var(--line); border-radius: 12px; background: var(--panel);
+    }
+    .window[data-layout="a"] { width: 680px; }
+    .window[data-layout="c"] { width: 760px; }
+    .window-head {
+      flex: none; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start;
+      gap: 8px 20px; padding: 18px 20px 14px; border-bottom: 1px solid var(--line);
+    }
+    .identity { color: var(--quiet); font-size: 12px; margin-top: 5px; }
+    .state { color: var(--warning); font-size: 12px; font-weight: 700; }
+    .unit { min-width: 0; }
+    .body { display: flex; flex-direction: column; min-height: 0; flex: 1; }
+    .evidence { overflow: auto; min-height: 0; flex: 1; padding: 16px 20px; }
+    .evidence section:not([hidden]) ~ section:not([hidden]) { border-top: 1px solid var(--line); margin-top: 14px; padding-top: 12px; }
+    .evidence section > * + *, .decision > * + * { margin-top: 8px; }
+    .evidence p { max-width: 70ch; }
+    .numbers { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border-top: 1px solid var(--line); }
+    .numbers > div { padding: 8px 3px; }
+    .numbers dt { font-size: 12px; color: var(--quiet); }
+    .numbers dd { font-size: 20px; font-weight: 650; font-variant-numeric: tabular-nums; }
+    .quiet { color: var(--quiet); }
+    code { overflow-wrap: anywhere; font: 12px/1.5 Consolas, monospace; }
+    .path { display: block; }
+    details { color: var(--quiet); }
+    details > summary { color: var(--text); cursor: pointer; }
+    details > p { padding: 5px 0 0 12px; }
+    .decision {
+      flex: none; min-width: 0; max-height: 68%; overflow: auto; padding: 12px 20px;
+      border-top: 1px solid var(--line); background: var(--inset);
+    }
+    .decision label { display: block; font-weight: 650; }
+    textarea {
+      display: block; width: 100%; min-height: 48px; max-height: 120px; resize: vertical; border: 1px solid var(--line);
+      background: var(--panel); border-radius: 6px; padding: 7px 9px;
+    }
+    textarea::placeholder { color: var(--quiet); }
+    .primary, .primary:hover:not(:disabled) { background: var(--action); color: var(--on-action); border-color: var(--action); }
+    .primary:hover:not(:disabled) { filter: brightness(.93); }
+    .decision-controls { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
+    .pane-nav { display: none; gap: 6px; padding: 8px 20px; border-bottom: 1px solid var(--line); }
+    .window[data-layout="c"] .pane-nav { display: flex; flex-wrap: wrap; }
+    .notice:empty { display: none; }
+    .notice { color: var(--quiet); font-size: 12px; }
+    @container (min-width: 720px) {
+      .window[data-layout="b"] .body { display: grid; grid-template-columns: minmax(0, 1fr) 296px; }
+      .window[data-layout="b"] .decision { max-height: none; border-top: 0; border-left: 1px solid var(--line); }
+      .window[data-layout="b"] .decision textarea { min-height: 106px; }
+      .window[data-layout="b"] .decision-controls { display: block; }
+      .window[data-layout="b"] .utilities { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
+    }
+    @container (max-width: 470px) {
+      .window-head, .evidence, .decision, .pane-nav { padding-inline: 12px; }
+      .window-head { padding-block: 10px; }
+      h2 { font-size: 17px; }
+      .numbers { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+  </style>
+</head>
+<body>
+  <header class="toolbar">
+    <div><h1>Plane 工单验收</h1><p>布局原型 · 示例工单</p></div>
+    <div class="controls">
+      <nav class="actions" aria-label="布局方案">
+        <button type="button" data-option="a" aria-pressed="false">A · 单栏阅读</button>
+        <button type="button" data-option="b" aria-pressed="true">B · 双栏验收</button>
+        <button type="button" data-option="c" aria-pressed="false">C · 标签查阅</button>
+      </nav>
+      <button type="button" id="theme">切换浅色</button>
+      <button type="button" id="reset">还原尺寸</button>
+    </div>
+  </header>
+  <p class="caption"><span id="caption">左侧读证据，右侧填写意见。缩窄后改为上下布局。</span> 拖动预览右下角调整宽高。</p>
+  <main class="stage">
+    <article class="window" data-layout="b" aria-labelledby="ticket">
+      <header class="window-head">
+        <div class="unit">
+          <h2 id="ticket">查看工程中未暂存的文件个数</h2>
+          <p class="identity">NONE-11 · 小螃蟹</p>
+        </div>
+        <p class="state">待用户审核</p>
+      </header>
+      <nav class="pane-nav" aria-label="交付内容">
+        <button data-view="summary" type="button" aria-pressed="true">交付摘要</button>
+        <button data-view="verification" type="button" aria-pressed="false">验证记录</button>
+        <button data-view="project" type="button" aria-pressed="false">工程与通知</button>
+      </nav>
+      <div class="body">
+        <div class="evidence">
+          <section data-pane="summary" aria-labelledby="summary-heading">
+            <h3 id="summary-heading">交付摘要</h3>
+            <p>已完成工程工作区的只读统计。统计期间 Git 状态一致。</p>
+            <dl class="numbers">
+              <div><dt>已跟踪未暂存</dt><dd>32</dd></div>
+              <div><dt>未跟踪</dt><dd>12</dd></div>
+              <div><dt>未暂存合计</dt><dd>44</dd></div>
+              <div><dt>已暂存</dt><dd>0</dd></div>
+            </dl>
+          </section>
+          <section data-pane="verification" aria-labelledby="verification-heading">
+            <h3 id="verification-heading">验证记录</h3>
+            <p>HEAD 与批准基准一致。Git 状态快照包含 32 条已跟踪修改和 12 条未跟踪文件，统计前后状态一致。</p>
+            <p><code>git --no-optional-locks status --porcelain=v1 --untracked-files=all</code></p>
+            <p class="quiet">统计仅对应执行时的快照。后续文件状态变化会改变数量。</p>
+            <details><summary>交付依据 · 1 项前置交付</summary><p>当前任务未绑定共同需求。执行交付已由主控核验并接受。</p></details>
+          </section>
+          <section data-pane="project" aria-labelledby="project-heading">
+            <h3 id="project-heading">执行工程</h3>
+            <code class="path">D:\AiAgents\AgentMonitorOverlay</code>
+            <div class="actions">
+              <button type="button" data-demo="示例中已点击「打开工程目录」。">打开工程目录</button>
+              <button type="button" data-demo="示例中已点击「查看项目差异」。">查看项目差异</button>
+              <button type="button" data-demo="示例中已点击「让 Bot 对照检查」。">让 Bot 对照检查</button>
+            </div>
+            <details><summary>管理通知 · 0 条等待发送</summary><p>验收通过后，原单移到 Done，并通知发起人。</p></details>
+          </section>
+        </div>
+        <form class="decision">
+          <label for="review">验收意见或退回原因</label>
+          <textarea id="review" rows="2" placeholder="退回时请填写需要修改的地方"></textarea>
+          <div class="decision-controls">
+            <div class="actions">
+              <button type="button" id="accept" class="primary">验收通过</button>
+              <button type="button" id="return" disabled>退回修改</button>
+            </div>
+            <div class="actions utilities">
+              <button type="button" data-demo="示例中已点击「查看执行画布」。">查看执行画布</button>
+              <button type="button" id="close">关闭</button>
+            </div>
+          </div>
+          <p class="notice" role="status"></p>
+        </form>
+      </div>
+    </article>
+    <button type="button" id="reopen" hidden>重新打开工单</button>
+  </main>
+  <script>
+    const windowBox = document.querySelector(".window");
+    const evidence = document.querySelector(".evidence");
+    const options = Array.from(document.querySelectorAll("[data-option]"));
+    const views = Array.from(document.querySelectorAll("[data-view]"));
+    const panes = document.querySelectorAll("[data-pane]");
+    const caption = document.querySelector("#caption");
+    const review = document.querySelector("#review");
+    const returnButton = document.querySelector("#return");
+    const notice = document.querySelector(".notice");
+    const captions = {
+      a: "摘要、证据和工程信息顺序排列，验收操作固定在底部。",
+      b: "左侧读证据，右侧填写意见。缩窄后改为上下布局。",
+      c: "摘要、验证、工程各占一个标签，长记录按需打开。"
+    };
+
+    function resetSize() {
+      windowBox.style.removeProperty("width");
+      windowBox.style.removeProperty("height");
+    }
+
+    function selectView(view) {
+      for (const button of views) button.setAttribute("aria-pressed", String(button.dataset.view === view));
+      for (const pane of panes) pane.hidden = windowBox.dataset.layout === "c" && pane.dataset.pane !== view;
+      evidence.scrollTop = 0;
+    }
+
+    for (const button of options) button.addEventListener("click", () => {
+      const option = button.dataset.option;
+      windowBox.dataset.layout = option;
+      caption.textContent = captions[option];
+      for (const choice of options) choice.setAttribute("aria-pressed", String(choice === button));
+      resetSize();
+      selectView("summary");
+    });
+    for (const button of views) button.addEventListener("click", () => selectView(button.dataset.view));
+    document.querySelector("#reset").addEventListener("click", resetSize);
+    document.querySelector("#theme").addEventListener("click", (event) => {
+      const toLight = document.documentElement.dataset.theme === "dark";
+      document.documentElement.dataset.theme = toLight ? "light" : "dark";
+      event.currentTarget.textContent = toLight ? "切换深色" : "切换浅色";
+    });
+    for (const button of document.querySelectorAll("[data-demo]")) {
+      button.addEventListener("click", () => { notice.textContent = button.dataset.demo; });
+    }
+    document.querySelector(".decision").addEventListener("submit", (event) => event.preventDefault());
+    review.addEventListener("input", () => { returnButton.disabled = !review.value.trim(); });
+    document.querySelector("#accept").addEventListener("click", () => { notice.textContent = "已预览「验收通过」。"; });
+    returnButton.addEventListener("click", () => { notice.textContent = "已预览「退回修改」。"; });
+    const closeButton = document.querySelector("#close");
+    const reopenButton = document.querySelector("#reopen");
+    closeButton.addEventListener("click", () => {
+      windowBox.hidden = true;
+      reopenButton.hidden = false;
+      reopenButton.focus();
+    });
+    reopenButton.addEventListener("click", () => {
+      windowBox.hidden = false;
+      reopenButton.hidden = true;
+      closeButton.focus();
+    });
+  </script>
+</body>
+</html>

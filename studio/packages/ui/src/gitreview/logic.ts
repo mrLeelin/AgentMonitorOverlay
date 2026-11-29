@@ -16,6 +16,8 @@ export interface ReviewTarget {
   turnItemId?: string;
   /** Review all edits recorded in this session. */
   sessionChanges?: true;
+  /** Edits recorded by the executions for an original-directory Plane delivery. */
+  planeDelivery?: { taskId: string; resultId: string };
   /** A commit's window: read-only. */
   commit?: string;
   /** Stage 13 (用 git diff 看): the file to select, absolute or relative to the project. */
@@ -39,6 +41,10 @@ export function reviewHash(t: ReviewTarget): string {
   if (!t.commit && t.sessionId) q.set("session", t.sessionId);
   if (t.turnItemId) q.set("turnItem", t.turnItemId);
   if (t.sessionChanges) q.set("sessionChanges", "1");
+  if (t.planeDelivery) {
+    q.set("planeTask", t.planeDelivery.taskId);
+    q.set("planeResult", t.planeDelivery.resultId);
+  }
   if (t.remote) q.set("remote", t.remote);
   if (t.worktreeSessionId) q.set("worktree", t.worktreeSessionId);
   if (t.base) q.set("base", t.base);
@@ -59,6 +65,13 @@ export function parseReviewHash(hash: string): ReviewTarget | null {
   const sessionId = q.get("session");
   const turnItemId = q.get("turnItem");
   const sessionChanges = q.get("sessionChanges");
+  const planeTask = q.get("planeTask"), planeResult = q.get("planeResult");
+  if (planeTask !== null || planeResult !== null) {
+    if (!planeTask || !planeResult || ![planeTask, planeResult].every((id) => /^[\w-]{1,80}$/.test(id)) ||
+        ["session", "turnItem", "sessionChanges", "commit", "base", "remote", "worktree"].some((key) => q.has(key))) return null;
+    const nonce = q.get("n");
+    return { workspaceId, planeDelivery: { taskId: planeTask, resultId: planeResult }, ...(nonce ? { nonce } : {}) };
+  }
   if (sessionChanges !== null && (sessionChanges !== "1" || !sessionId || q.has("turnItem") || q.has("commit") || base || q.has("remote") || q.has("worktree"))) return null;
   if (turnItemId && (!sessionId || commit || base)) return null;
   const file = q.get("file");

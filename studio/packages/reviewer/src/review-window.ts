@@ -30,8 +30,15 @@ let opened = 0;
  * again still reaches the page.
  */
 export function reviewHash(target: unknown): { key: string; hash: string } | null {
-  const t = target as { workspaceId?: unknown; sessionId?: unknown; worktreeSessionId?: unknown; turnItemId?: unknown; sessionChanges?: unknown; commit?: unknown; file?: unknown; base?: unknown; baseLabel?: unknown; remote?: unknown } | null;
+  const t = target as { workspaceId?: unknown; sessionId?: unknown; worktreeSessionId?: unknown; turnItemId?: unknown; sessionChanges?: unknown; commit?: unknown; file?: unknown; base?: unknown; baseLabel?: unknown; remote?: unknown; planeDelivery?: { taskId?: unknown; resultId?: unknown } } | null;
   if (typeof t?.workspaceId !== "string" || !ID.test(t.workspaceId)) return null;
+  if (t.planeDelivery !== undefined) {
+    const { taskId, resultId } = t.planeDelivery ?? {};
+    if (typeof taskId !== "string" || !ID.test(taskId) || typeof resultId !== "string" || !ID.test(resultId) ||
+        [t.sessionId, t.turnItemId, t.sessionChanges, t.commit, t.base, t.remote, t.worktreeSessionId].some((value) => value !== undefined)) return null;
+    const q = new URLSearchParams({ workspace: t.workspaceId, planeTask: taskId, planeResult: resultId, n: String(++opened) });
+    return { key: `${t.workspaceId}:plane:${taskId}:${resultId}`, hash: `#review?${q.toString()}` };
+  }
   if (t.turnItemId !== undefined && (t.commit !== undefined || t.base !== undefined)) return null;
   if (t.sessionChanges !== undefined && (t.sessionChanges !== true || t.turnItemId !== undefined || t.commit !== undefined || t.base !== undefined || t.remote !== undefined || t.worktreeSessionId !== undefined)) return null;
   if (t.commit !== undefined && (typeof t.commit !== "string" || !COMMIT.test(t.commit))) return null;

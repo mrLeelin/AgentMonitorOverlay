@@ -11,6 +11,7 @@ import { revealInExplorer } from "../lib/openin.js";
 import { TaskWorkflow } from "../task/TaskWorkflow.js";
 import { teamBoardMessage } from "./SharedTeamBoard.js";
 import { PlaneBotPlan, PlaneBotReplanControl } from "./PlaneBotPlan.js";
+import { PlaneBotReviewDialog } from "./PlaneBotReviewDialog.js";
 import "./plane-bot.css";
 
 const status: Record<PlaneBotJob["state"], string> = {
@@ -74,8 +75,8 @@ function fuzzyMatch(value: string, query: string): boolean {
   return index === needle.length;
 }
 
-export function PlaneBotDeliveryCard({ link, job, onJobChange, onReload, onOpen, compact = false }: {
-  link: HostLink; job: PlaneBotJob; onJobChange(job: PlaneBotJob): void; onReload?(): void; onOpen(id: string, sessionId?: string): void; compact?: boolean;
+export function PlaneBotDeliveryCard({ link, job, onJobChange, onReload, onOpen, compact = false, pageActions }: {
+  link: HostLink; job: PlaneBotJob; onJobChange(job: PlaneBotJob): void; onReload?(): void; onOpen(id: string, sessionId?: string): void; compact?: boolean; pageActions?: ReactNode;
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -87,9 +88,11 @@ export function PlaneBotDeliveryCard({ link, job, onJobChange, onReload, onOpen,
   const canCheck = !!taskId && job.state === "review" && delivery.state === "submitted" && !active && !check?.opinion;
   const verificationLong = delivery.verification.length > 240 || delivery.verification.split("\n").length > 3;
   const managed = job.mode === "managed" ? job.delivery : undefined;
-  const changedTrees = managed?.worktrees.filter((tree) => tree.changedPaths?.length) ?? [];
-  const reviewDir = managed?.integratedWorktree?.cwd ?? (changedTrees.length === 1 ? changedTrees[0]?.cwd :
-    managed?.worktrees.length === 1 ? managed.worktrees[0]?.cwd : managed && !changedTrees.length ? job.project?.path : undefined);
+  const original = job.useWorktree === false;
+  const reviewableTrees = managed?.worktrees.filter((tree) => tree.changedPaths?.length !== 0) ?? [];
+  const primaryTree = managed?.integratedWorktree ?? (reviewableTrees.length === 1 ? reviewableTrees[0] : undefined);
+  const reviewDir = original ? job.project?.path : primaryTree?.cwd ?? (managed?.worktrees.length === 1 ? managed.worktrees[0]?.cwd : undefined);
+  const changedPaths = new Set(managed?.worktrees.flatMap((tree) => tree.changedPaths ?? []));
   const reviewTree = (tree: NonNullable<typeof managed>["worktrees"][number]) => openReview({
     workspaceId: job.workspaceId, worktreeSessionId: tree.sessionId, base: tree.baseCommit, baseLabel: "批准的基准",
   });
@@ -112,12 +115,12 @@ export function PlaneBotDeliveryCard({ link, job, onJobChange, onReload, onOpen,
       setBusy(false);
     }
   };
-  return <section className="plane-bot-delivery-card" aria-label="交付">
-    {!compact && <>
-      <div><strong>交付摘要</strong><p className="plane-bot-evidence">{delivery.summary}</p></div>
-      {verificationLong ? <details><summary>验证记录</summary><p className="plane-bot-evidence">{delivery.verification}</p></details>
-        : <div><strong>验证记录</strong><p className="plane-bot-evidence">{delivery.verification}</p></div>}
-    </>}
+  const evidence = !compact && <>
+    <div><strong>交付摘要</strong><p className="plane-bot-evidence">{delivery.summary}</p></div>
+    {verificationLong ? <details><summary>验证记录</summary><p className="plane-bot-evidence">{delivery.verification}</p></details>
+      : <div><strong>验证记录</strong><p className="plane-bot-evidence">{delivery.verification}</p></div>}
+  </>;
+  const checkFeedback = <>
     {active && <p className="side-note" aria-live="polite">{check?.status === "waiting" ? "Bot 在等你回复" : "Bot 正在对照检查…"}</p>}
     {check?.opinion && <section className="plane-bot-opinion" aria-label="Bot 检查意见">
       <strong>Bot 检查意见</strong><div className="plane-bot-plan plane-bot-opinion-text"><Markdown source={check.opinion} /></div>
@@ -127,13 +130,25 @@ export function PlaneBotDeliveryCard({ link, job, onJobChange, onReload, onOpen,
     {check?.status === "completed" && !check.opinion && <p className="side-note">Bot 没有给出意见</p>}
     {canCheck && !check && <p className="side-note">Bot 只读对照计划里的完成标准给意见，不会改变验收状态。</p>}
     {error && <p className="form-error" role="alert">{error}</p>}
-    {managed && <div className="plane-bot-worktrees">
-      {reviewDir && <div className="plane-bot-review-location"><strong>验收工程</strong>
-        <code>{reviewDir}</code>
-        <button type="button" className="btn-ghost small" onClick={() => void revealInExplorer(link, { path: reviewDir }).catch((cause: unknown) => setError(teamBoardMessage(cause)))}>打开工程目录</button>
+  </>;
+  const engineering = managed && <section className="plane-bot-worktrees" aria-label="验收工程">
+      <div className="plane-bot-files-review">
+        <div>
+          <strong>专题文件 Review</strong>
+          <p className="side-note">{original ? "按本工单执行会话的文件编辑记录查看。" :
+            !reviewableTrees.length ? "这份交付没有工作树文件改动。" :
+              `${changedPaths.size ? `${changedPaths.size} 个改动文件。` : ""}${managed.integratedWorktree ? "查看集成工作树。" : reviewableTrees.length > 1 ? "按执行工作树查看。" : "查看执行工作树。"}`}</p>
+        </div>
+        {original && taskId && <button type="button" className="btn-ghost small" onClick={() => openReview({ workspaceId: job.workspaceId, planeDelivery: { taskId, resultId: delivery.resultId } })}>打开专题 Review</button>}
+        {!original && primaryTree && <button type="button" className="btn-ghost small" onClick={() => reviewTree(primaryTree)}>打开专题 Review</button>}
+      </div>
+      {reviewDir && <div className="plane-bot-review-location"><strong>验收工程</strong><code>{reviewDir}</code>
+        <div className="plane-bot-card-actions">
+          <button type="button" className="btn-ghost small" onClick={() => void revealInExplorer(link, { path: reviewDir }).catch((cause: unknown) => setError(teamBoardMessage(cause)))}>打开工程目录</button>
+          {original && job.baseCommit && <button type="button" className="btn-ghost small" onClick={() => openReview({ workspaceId: job.workspaceId, base: job.baseCommit, baseLabel: "接单基准" })}>查看项目差异</button>}
+        </div>
       </div>}
-      {managed.integratedWorktree && <button type="button" className="btn-ghost small" onClick={() => reviewTree(managed.integratedWorktree!)}>查看集成工作树差异</button>}
-      {!!managed.worktrees.length && <details open={!job.manualIntake || !reviewDir}><summary>执行工作树 · {managed.worktrees.length} 项</summary>
+      {!!managed.worktrees.length && <details open={!primaryTree && reviewableTrees.length > 1 || !job.manualIntake}><summary>执行工作树 · {managed.worktrees.length} 项</summary>
         <ul>{managed.worktrees.map((tree) => <li key={tree.taskId}>
           <strong>{tree.title || "执行工作树"}</strong>{" "}
           <button type="button" className="btn-ghost small" onClick={() => reviewTree(tree)}>查看改动</button>
@@ -149,15 +164,20 @@ export function PlaneBotDeliveryCard({ link, job, onJobChange, onReload, onOpen,
           </details>
         </li>)}</ul>
       </details>}
-    </div>}
-    {(delivery.sessionId || canCheck || check?.taskId && check.sessionId) && <div className="plane-bot-card-actions">
+    </section>;
+  const controls = (delivery.sessionId || canCheck || check?.taskId && check.sessionId) && <div className="plane-bot-card-actions">
       {delivery.sessionId && <button className="btn-ghost small" type="button" onClick={() => openReview({
         workspaceId: job.workspaceId, worktreeSessionId: delivery.sessionId!,
         ...(delivery.baseCommit ? { base: delivery.baseCommit, baseLabel: "接单时的基准" } : {}),
       })}>查看改动</button>}
       {canCheck && <button className="btn-ghost small" type="button" disabled={busy} onClick={() => void start()}>{busy ? "正在发送…" : check ? "再让 Bot 检查" : "让 Bot 对照检查"}</button>}
       {check?.taskId && check.sessionId && <button className="btn-ghost small" type="button" onClick={() => onOpen(check.taskId!, check.sessionId!)}>打开 Bot 聊天</button>}
-    </div>}
+    </div>;
+  return <section className="plane-bot-delivery-card" data-layout={pageActions ? "page" : undefined} aria-label="交付">
+    {pageActions ? <>
+      <div className="plane-bot-page-evidence">{evidence}{checkFeedback}</div>
+      <div className="plane-bot-page-tools">{engineering}{controls}{pageActions}</div>
+    </> : <>{evidence}{checkFeedback}{engineering}{controls}</>}
   </section>;
 }
 
@@ -330,21 +350,15 @@ export function PlaneBotTaskAction({ link, task, tasks, job, setJob, openOrigina
       <button type="button" className={`btn-${job.state === "review" ? "primary" : "ghost"} small`} aria-haspopup="dialog" onClick={() => setOpen(true)}>{action}</button>
       {failedWriteback && job.canRetry && <button type="button" className="btn-primary small" disabled={busy} onClick={() => void retry()}>{busy ? "正在回写…" : "重试回写"}</button>}
     </div>
-    {open && <Modal portal label="交付与验收" className="plane-bot-review" onClose={() => setOpen(false)}>
-      <header className="plane-bot-review-heading">
-        <h2 className="modal-title">交付与验收</h2>
-        <p className="dim">{task.title}</p>
-      </header>
-      <div className="plane-bot-review-body">
-        {job.delivery && <PlaneBotDeliveryCard key={job.delivery.resultId} link={link} job={job} onJobChange={setJob} onOpen={onOpen} compact />}
+    {open && <PlaneBotReviewDialog label="交付与验收" title={task.title} subtitle={job.item.number} status={message}
+      hasDelivery={!!job.delivery} awaitingReview={!task.archivedAt && job.state === "review"} onClose={() => setOpen(false)}
+      footer={job.canRetry && <button type="button" className="btn-primary small" disabled={busy} onClick={() => void retry()}>{busy ? "正在处理…" : failedWriteback ? "重试回写" : "重试执行"}</button>}>
+      {(reviewTarget) => <>
+        {!task.managerTaskId && <TaskWorkflow link={link} task={task} tasks={tasks} onOpenTask={(id) => onOpen(id)} planeBot reviewTarget={reviewTarget} />}
+        {job.delivery && <PlaneBotDeliveryCard key={job.delivery.resultId} link={link} job={job} onJobChange={setJob} onOpen={onOpen} compact={!task.managerTaskId} />}
         {issue && <p className="form-error" role="alert">{issue}</p>}
         <PlaneBotWritebackHistory job={job} />
-        {!task.managerTaskId && <TaskWorkflow link={link} task={task} tasks={tasks} onOpenTask={(id) => onOpen(id)} planeBot />}
-      </div>
-      <footer className="plane-bot-review-footer">
-        {job.canRetry && <button type="button" className="btn-primary small" disabled={busy} onClick={() => void retry()}>{busy ? "正在处理…" : failedWriteback ? "重试回写" : "重试执行"}</button>}
-        <button type="button" className="btn-ghost small" onClick={() => setOpen(false)}>关闭</button>
-      </footer>
-    </Modal>}
+      </>}
+    </PlaneBotReviewDialog>}
   </div>;
 }

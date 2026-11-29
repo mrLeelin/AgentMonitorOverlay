@@ -513,7 +513,7 @@ for (const { name, approve, botOnly, managed } of planeBotScenarios) test(name, 
 
       await writeFile(join(worker.cwd!, "release.md"), "Notes for internal testers.\n");
       await studio.api("POST", `/api/tasks/${job.taskId}/workflow/submit`, { sessionId: worker.id, summary: "已更新内测公告", verification: "核对 release.md 的发布受众" });
-      await expect(botDialog.getByText("等待人工验收", { exact: true })).toBeVisible();
+      await expect(botDialog.locator(".plane-bot-review-heading").getByRole("status")).toHaveText("待用户审核");
       await expect(botDialog.getByRole("button", { name: "查看改动" })).toBeVisible();
       expect(comments).toEqual([]);
       await screenshot(app, "studio", "plane-bot-conversation-review", page);
@@ -606,7 +606,7 @@ for (const { name, approve, botOnly, managed } of planeBotScenarios) test(name, 
     const planeJobs = workbench.getByRole("region", { name: "Plane 工单" });
     await expect(planeJobs.getByText("DEMO-5 · 核对发布说明", { exact: true })).toBeVisible();
     await expect(planeJobs.getByText("等待人工验收", { exact: true })).toBeVisible();
-    await expect(planeJobs.getByText(checkOpinion, { exact: true })).toBeVisible();
+    await expect(planeJobs.getByText(checkOpinion, { exact: true })).toHaveCount(0);
     const record = workbench.getByTestId("bot-request").filter({ has: page.getByText(checkTitle, { exact: true }) });
     const requestText = record.locator("details").filter({ has: page.locator("summary").filter({ hasText: checkTitle }) });
     await expect(requestText.locator("summary")).toHaveText(checkTitle);
@@ -614,6 +614,8 @@ for (const { name, approve, botOnly, managed } of planeBotScenarios) test(name, 
     await expect(requestText.locator(".bot-request-result")).toContainText("【改动文件】");
     await expect(requestText.locator(".bot-request-result")).toBeHidden();
     await screenshot(app, "studio", "plane-bot-workbench", page);
+    await planeJobs.getByRole("button", { name: /DEMO-5 · 核对发布说明/ }).click();
+    await expect(planeJobs.getByText(checkOpinion, { exact: true })).toBeVisible();
     await planeJobs.getByRole("button", { name: "打开执行任务", exact: true }).click();
 
     await openTaskActivity(page);
@@ -648,7 +650,7 @@ for (const { name, approve, botOnly, managed } of planeBotScenarios) test(name, 
     await expect(review).toHaveCount(0);
     await expect(reviewButton).toBeFocused();
     await reviewButton.click();
-    const accept = result.getByRole("button", { name: "验收通过" });
+    const accept = review.locator(".plane-bot-review-decision").getByRole("button", { name: "验收通过", exact: true });
     await accept.scrollIntoViewIfNeeded();
     await screenshot(app, "studio", "plane-bot-review-actions", page);
     expect(comments).toEqual([]);

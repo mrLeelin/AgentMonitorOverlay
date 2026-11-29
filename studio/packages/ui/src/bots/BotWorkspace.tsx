@@ -21,15 +21,16 @@ import type { LeadCanvasOpen } from "./LeadAppointment.js";
 import { botChatName, useBots } from "./roster.js";
 import "./BotWorkspace.css";
 
-type Panel = "home" | "connectors" | "chats" | "files";
+type Panel = "home" | "tickets" | "connectors" | "chats" | "files";
 const TABS: readonly { id: Panel; label: string }[] = [
-  { id: "home", label: "主页" }, { id: "connectors", label: "连接器" }, { id: "chats", label: "聊天" }, { id: "files", label: "文件" },
+  { id: "home", label: "主页" }, { id: "tickets", label: "工单" }, { id: "connectors", label: "连接器" }, { id: "chats", label: "聊天" }, { id: "files", label: "文件" },
 ];
 const EMPTY_REQUESTS: readonly BotRequest[] = [];
 
 function PanelIcon({ name }: { name: Panel | "settings" | "panel" | "share" }) {
   const paths = {
     home: "M2.5 7 8 2.5 13.5 7v6.5H9.8V9H6.2v4.5H2.5z",
+    tickets: "M3 3h10v10H3zM5.5 6h5M5.5 8h5M5.5 10h3",
     connectors: "M5.5 2.5V6m5-3.5V6M4 6h8v1.5a4 4 0 0 1-8 0zm4 5.5v2",
     chats: "M2.5 3.5h9v6h-6l-3 2zm10.5 2v5.8h-2v2l-3-2",
     files: "M5.5 3.5h4l3 3V14h-7zm4 0v3h3m-5-5h-4v9",
@@ -110,7 +111,7 @@ export function BotWorkspace({ bot, context, selectedSession, onCanvas, children
     </div>}
     {expanded && <aside className="bot-workspace-panel" id={id} aria-label={`${bot.name} 的 Bot 侧栏`}>
       <nav className="bot-workspace-tabs" aria-label="Bot 页面">
-        {TABS.map(({ id, label }) => <button type="button" key={id} aria-current={tab === id ? "page" : undefined}
+        {TABS.filter(({ id }) => id !== "tickets" || teamTasksEnabled).map(({ id, label }) => <button type="button" key={id} aria-current={tab === id ? "page" : undefined}
           onClick={() => { setTab(id); setSettings(undefined); }}><PanelIcon name={id} /><span>{label}</span></button>)}
         <button className="bot-workspace-icon" ref={heading} type="button" aria-label="收起 Bot 侧栏" aria-controls={id} aria-expanded onClick={() => { expand(false); requestAnimationFrame(() => collapsed.current?.focus()); }}><PanelIcon name="panel" /></button>
       </nav>
@@ -130,7 +131,6 @@ export function BotWorkspace({ bot, context, selectedSession, onCanvas, children
               {workers.map((worker) => <button key={worker.id} type="button" className="bot-workspace-line" onClick={() => openTask(worker.id)}>
                 <IconWorktree /><span>{worker.title}</span><small>工作者</small>
               </button>)}
-              {teamTasksEnabled && <PlaneBotJobs link={link} botId={bot.id} onOpen={openTask} />}
               {!!requests.length && <details className="bot-workspace-section" open={historyOpen} onToggle={(event) => setHistoryOpen(event.currentTarget.open)}>
                 <summary><IconChevronDown />请求记录 <span>{requests.length}</span></summary>
                 {historyOpen && <BotRequestList rows={requests} bots={bots} onOpen={openTask} leadDirectory={directory} onChanged={reloadRequests} />}
@@ -150,6 +150,7 @@ export function BotWorkspace({ bot, context, selectedSession, onCanvas, children
                 onClick={() => newChat(`请检查「${workspace.name}」最近的改动，列出需要我关注的问题。`)}><IconSearch /><span>检查「{workspace.name}」最近的改动</span></button>}
             </details>
           </div>)}
+        {tab === "tickets" && teamTasksEnabled && <div className="bot-workspace-tickets"><PlaneBotJobs link={link} botId={bot.id} onOpen={openTask} showEmpty /></div>}
         {tab === "connectors" && <div className="bot-workspace-connectors"><BotWebhooks link={link} id={bot.id} /></div>}
         {tab === "chats" && <BotWorkspaceChats bot={bot} chats={chats} previews={sidebar.chatPreviews} requests={requests} workers={workers} selected={selectedSession}
           newDisabled={!bot.enabled || online === false} onHome={openHome} onOpen={openSession}

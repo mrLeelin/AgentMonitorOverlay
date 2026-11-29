@@ -44,6 +44,8 @@
 .bots-workbench-grid { display: grid; grid-template-columns: minmax(120px, 190px) minmax(0, 1fr); gap: 18px; margin-top: 18px; }
 .bots-roster .wb-nav-link[aria-pressed="true"] { background: var(--selected); color: var(--primary); }
 .bots-workbench-detail { display: grid; gap: 12px; max-width: 760px; }
+.bots-workbench-detail:has(> .plane-bot-jobs > .plane-bot-job-page) { max-width: none; }
+.bots-workbench-detail:has(> .plane-bot-jobs > .plane-bot-job-page) > :not(.plane-bot-jobs) { display: none; }
 @media (max-width: 680px) { .bots-workbench-grid { grid-template-columns: minmax(0, 1fr); } }
 
 /* 设置行 (2026-11-23 设置整理, SettingField.tsx): the label in a 120px column, so every control on a page starts at the

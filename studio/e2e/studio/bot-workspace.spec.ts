@@ -2,6 +2,69 @@ import { expect, test } from "@playwright/test";
 import type { PlaneBotJob, Session, SessionItem, StudioBot } from "@amo-studio/protocol";
 import { launchStudio, screenshot } from "../support/studio.js";
 
+test("opens a Plane ticket row in a dedicated page and restores the ticket list", async () => {
+  const studio = await launchStudio();
+  try {
+    const { page, app } = studio;
+    await studio.api("PUT", "/api/settings", { teamTasksEnabled: true });
+    const bot = await studio.api<StudioBot>("POST", "/api/bots", { name: "交付机器人", purpose: "处理工单", memory: "", profileId: "codex-mock", workspaceId: null, enabled: true });
+    const home = await studio.api<Session>("POST", `/api/bots/${bot.id}/home`, {});
+    const review: PlaneBotJob = {
+      jobId: "NONE-11", botId: bot.id, workspaceId: home.workspaceId, itemId: "NONE-11", botTaskId: home.taskId, botSessionId: home.id,
+      item: { number: "NONE-11", title: "查看工程中未暂存的文件个数" }, state: "review", manualIntake: true, mode: "managed", taskId: null,
+      rootTaskId: "root-task", useWorktree: false, planHash: "approved-plan", baseCommit: "a".repeat(40),
+      project: { name: "示例工程", path: studio.workspace("sample") },
+      delivery: { rootTaskId: "root-task", resultId: "submitted-result", state: "submitted", sessionId: null, worktrees: [],
+        summary: "广义未暂存合计 44 个，其中已跟踪未暂存 32 个，未跟踪 12 个。统计前后 Git 状态一致。",
+        verification: "已核对执行前后的 Git 状态。\n接单基准与执行时的 HEAD 一致。\n已检查已跟踪文件和未跟踪文件。\n未修改项目文件。" },
+    };
+    const jobs = Array.from({ length: 24 }, (_, index): PlaneBotJob => index === 20 ? review : {
+      jobId: `other-${index}`, botId: bot.id, workspaceId: home.workspaceId, itemId: `other-${index}`, botTaskId: home.taskId, botSessionId: home.id,
+      item: { number: `DEMO-${index}`, title: `执行工单 ${index}` }, state: "executing", taskId: null,
+    });
+    await page.route(`**/api/team-board/plane/bots/${bot.id}/jobs*`, (route) => route.fulfill({ json: route.request().url().includes("unfinished=1") ? [] : jobs }));
+    await page.getByRole("button", { name: "交付机器人 主聊天", exact: true }).click();
+    const panel = page.getByRole("complementary", { name: "交付机器人 的 Bot 侧栏" });
+    await panel.getByRole("button", { name: "工单", exact: true }).click();
+    const tickets = panel.getByRole("region", { name: "Plane 工单" });
+    const row = tickets.getByRole("button", { name: /^NONE-11/ });
+    const scroller = panel.locator(".bot-workspace-page");
+    await row.scrollIntoViewIfNeeded();
+    await row.focus();
+    const position = await scroller.evaluate((element) => element.scrollTop);
+    expect(position).toBeGreaterThan(0);
+    await expect(tickets.getByText("交付摘要", { exact: true })).toHaveCount(0);
+    await screenshot(app, "studio", "plane-ticket-list-entry", page);
+    await page.keyboard.press("Enter");
+
+    const heading = tickets.getByRole("heading", { name: review.item.title });
+    await expect(heading).toBeFocused();
+    await expect(row).toBeHidden();
+    await expect(page.getByRole("textbox", { name: "输入消息" })).toBeHidden();
+    await expect(tickets.getByText(review.delivery!.summary)).toBeVisible();
+    await expect(tickets.getByRole("button", { name: "打开专题 Review" })).toBeVisible();
+    await expect(tickets.getByRole("button", { name: "查看项目差异" })).toBeVisible();
+    expect(await tickets.locator(".plane-bot-delivery-card").evaluate((element) => getComputedStyle(element).gridTemplateColumns.split(" ").length)).toBe(2);
+    await screenshot(app, "studio", "plane-ticket-detail-wide", page);
+    await tickets.getByText("验证记录", { exact: true }).click();
+    await expect(tickets.getByText("未修改项目文件。", { exact: false })).toBeVisible();
+    await tickets.getByRole("button", { name: "返回工单列表" }).click();
+    await expect(row).toBeFocused();
+    expect(await scroller.evaluate((element) => element.scrollTop)).toBe(position);
+    await expect(page.getByRole("textbox", { name: "输入消息" })).toBeVisible();
+
+    await app.evaluate(({ BrowserWindow }, url) => { BrowserWindow.getAllWindows().find((win) => win.webContents.getURL() === url)!.setSize(960, 740); }, page.url());
+    await page.getByRole("button", { name: "深色模式", exact: true }).click();
+    await row.click();
+    await expect(tickets.getByRole("button", { name: "返回工单列表" })).toBeVisible();
+    expect(await tickets.locator(".plane-bot-delivery-card").evaluate((element) => getComputedStyle(element).gridTemplateColumns.split(" ").length)).toBe(1);
+    expect(await scroller.evaluate((element) => element.scrollWidth)).toBe(await scroller.evaluate((element) => element.clientWidth));
+    await screenshot(app, "studio", "plane-ticket-detail-narrow", page);
+  } finally {
+    await studio.close();
+  }
+});
+
 test("opens the main conversation and keeps Bot tools in the right panel", async () => {
   const studio = await launchStudio();
   try {
@@ -151,7 +214,7 @@ test("opens the main conversation and keeps Bot tools in the right panel", async
   }
 });
 
-test("collapses running Plane jobs and puts actionable jobs first in the Bot chat", async () => {
+test("shows one Plane job above the Bot composer and prioritizes actionable jobs in a list", async () => {
   const studio = await launchStudio();
   try {
     const { page, app } = studio;
@@ -165,23 +228,51 @@ test("collapses running Plane jobs and puts actionable jobs first in the Bot cha
     const executing = job("TALUO-13", "补齐 Plane Bot 接单说明", "executing");
     const plan = job("TALUO-12", "对照 AMO Studio 与 Orca 的机器人协作流程并汇总需要继续验证的事项", "awaiting-approval");
     const review = job("TALUO-11", "验证 Bot 请求重试不会重复派发", "review");
-    let jobs = [executing];
+    let jobs: PlaneBotJob[] = [{ ...executing, manualIntake: true }];
     await page.route(`**/api/team-board/plane/bots/${bot.id}/jobs*`, (route) => route.fulfill({ json: route.request().url().includes("unfinished=1") ? jobs : [] }));
     await page.getByRole("button", { name: "深色模式", exact: true }).click();
     await page.getByRole("button", { name: "处理大师 主聊天", exact: true }).click();
     const bar = page.getByTestId("plane-bot-conversation");
     const toggle = bar.getByRole("button", { name: /^Plane 工单/ });
     const rows = bar.getByTestId("plane-bot-conversation-job");
-    await expect(toggle).toHaveAttribute("aria-expanded", "false");
-    await expect(rows.first()).toBeHidden();
-    await screenshot(app, "studio", "plane-bot-jobs-collapsed-dark", page);
-    await toggle.click();
+    const composerDock = page.locator(".composer-dock");
+    const composer = composerDock.locator(".composer-card");
+    const expectAboveComposer = async () => {
+      await expect(composerDock.getByTestId("plane-bot-conversation")).toBeVisible();
+      const ticketBox = await bar.boundingBox();
+      const composerBox = await composer.boundingBox();
+      expect(ticketBox).not.toBeNull();
+      expect(composerBox).not.toBeNull();
+      expect(ticketBox!.y + ticketBox!.height).toBeLessThan(composerBox!.y);
+      expect(ticketBox!.x).toBeCloseTo(composerBox!.x);
+      expect(ticketBox!.width).toBeCloseTo(composerBox!.width);
+    };
+    await expect(toggle).toHaveCount(0);
+    await expect(rows).toHaveCount(1);
+    await expect(rows.getByRole("status")).toHaveText("机器人正在处理");
+    await expectAboveComposer();
+    await screenshot(app, "studio", "plane-bot-single-bottom-dark", page);
     const openJob = rows.first().getByRole("button", { name: "查看工单" });
     await openJob.click();
     const dialog = page.getByRole("dialog", { name: "Bot 工单" });
-    await expect(dialog.getByRole("heading")).toHaveText("处理大师 · TALUO-13");
+    await expect(dialog.getByRole("heading", { level: 2 })).toHaveText(`${bot.name} · ${executing.item.number}`);
+    await expect(dialog.getByText(executing.item.title, { exact: true })).toBeVisible();
     await dialog.getByRole("button", { name: "关闭", exact: true }).click();
     await expect(openJob).toBeFocused();
+
+    jobs = [{ ...review, manualIntake: true }];
+    await page.reload();
+    await page.getByRole("button", { name: "处理大师 主聊天", exact: true }).click();
+    await expect(rows.getByRole("status")).toHaveText("请到工程中验收");
+    await expect(toggle).toHaveCount(0);
+    await expect(rows).toHaveAttribute("data-attention", "true");
+    await expect(rows.getByRole("button", { name: "验收交付" })).toBeVisible();
+    await expectAboveComposer();
+    await screenshot(app, "studio", "plane-bot-single-review-dark", page);
+    await app.evaluate(({ BrowserWindow }, url) => { BrowserWindow.getAllWindows().find((win) => win.webContents.getURL() === url)!.setSize(960, 740); }, page.url());
+    await page.getByRole("button", { name: "深色模式", exact: true }).click();
+    await expectAboveComposer();
+    await screenshot(app, "studio", "plane-bot-single-review-light-narrow", page);
 
     jobs = [executing, plan, review];
     await page.reload();
@@ -189,9 +280,6 @@ test("collapses running Plane jobs and puts actionable jobs first in the Bot cha
     await expect(toggle).toHaveAttribute("aria-expanded", "true");
     await expect(toggle).toContainText("2 项待处理");
     await expect(rows.getByRole("status")).toHaveText(["计划待确认", "等待人工验收", "Bot 已进入独立工作树"]);
-    await page.getByRole("button", { name: "深色模式", exact: true }).click();
-    await screenshot(app, "studio", "plane-bot-jobs-expanded-light", page);
-    await app.evaluate(({ BrowserWindow }, url) => { BrowserWindow.getAllWindows().find((win) => win.webContents.getURL() === url)!.setSize(960, 740); }, page.url());
     await expect(rows.first().getByRole("button", { name: "查看计划" })).toBeInViewport();
     await expect(rows.nth(1).getByRole("button", { name: "验收交付" })).toBeInViewport();
     await expect(rows.nth(2).getByRole("button", { name: "查看工单" })).toBeInViewport();

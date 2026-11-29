@@ -53,6 +53,9 @@ describe("Git Review window logic", () => {
     expect(parseReviewHash(reviewHash({ ...atCommitFile, sessionId: "s" }))).toEqual(atCommitFile);
     expect(parseReviewHash("#review?workspace=ws-1&commit=abc1234")).toEqual({ workspaceId: "ws-1", commit: "abc1234" });
     expect(parseReviewHash("#review?workspace=ws-1&commit=HEAD")).toBeNull();
+    const plane = { workspaceId: "ws-1", planeDelivery: { taskId: "task-1", resultId: "result-1" } };
+    expect(parseReviewHash(reviewHash(plane))).toEqual(plane);
+    expect(parseReviewHash(reviewHash({ ...plane, worktreeSessionId: "s-2" }))).toBeNull();
   });
 
   it("lists files by full path, case aside, as Fork does", () => {

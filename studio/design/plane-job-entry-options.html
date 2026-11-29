@@ -1,0 +1,357 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Plane 工单 · 交付入口原型</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --background: #111211;
+      --window: #191a18;
+      --raised: #20211e;
+      --hover: #292a26;
+      --line: #363830;
+      --text: #f1f0e9;
+      --muted: #b6b7ac;
+      --accent: #f1bb83;
+      --accent-fill: #3b2c20;
+      --focus: #a8c9ff;
+      font: 14px/1.55 "Segoe UI", "Microsoft YaHei UI", system-ui, sans-serif;
+      background: var(--background);
+      color: var(--text);
+    }
+    * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    body { margin: 0; }
+    button, a { font: inherit; color: inherit; }
+    button { cursor: pointer; }
+    :is(button, a, summary):focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
+    ::selection { color: #151716; background: var(--focus); }
+    h1, h2, h3, h4, p, dl, dd { margin: 0; }
+    h1 { font-size: 1.35rem; font-weight: 650; }
+    h2 { font-size: 1.35rem; font-weight: 650; }
+    h3 { font-size: 1.07rem; font-weight: 650; }
+    .frame { width: min(1120px, calc(100% - 48px)); margin-inline: auto; }
+    .prototype { padding: 24px 0 16px; }
+    .prototype-head, .preview-controls { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+    .prototype-head p, .hint, .muted { color: var(--muted); }
+    .prototype-head p { font-size: .86rem; }
+    .preview-controls { margin-top: 14px; }
+    .variants, .sizes, .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+    .control {
+      display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+      min-height: 34px; border: 1px solid var(--line); border-radius: 6px; padding: 5px 10px;
+      background: transparent; text-decoration: none; white-space: nowrap;
+      transition: background-color 160ms ease, border-color 160ms ease;
+    }
+    .control:hover { background: var(--hover); border-color: #64655a; }
+    .variants .control[aria-pressed="true"], .sizes .control[aria-pressed="true"] { background: #30352f; border-color: #666f5f; }
+    .primary { color: var(--accent); background: var(--accent-fill); border-color: #745435; font-weight: 650; }
+    .primary:hover { background: #4a3829; border-color: #a47649; }
+    .hint { margin-top: 10px; min-height: 1.55em; font-size: .93rem; }
+    .studio {
+      container-type: inline-size;
+      margin: 0 auto 24px; width: min(1120px, calc(100% - 48px)); min-height: 600px;
+      background: var(--window); border: 1px solid var(--line); border-radius: 12px;
+    }
+    .studio[data-width="narrow"] { width: min(744px, calc(100% - 48px)); }
+    .studio-nav { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 8px 18px; border-bottom: 1px solid var(--line); }
+    .studio-nav span { display: inline-flex; gap: 6px; align-items: center; padding: 5px 8px; color: var(--muted); white-space: nowrap; }
+    .studio-nav .current { background: var(--hover); color: var(--text); border-radius: 6px; font-weight: 650; }
+    .icon { display: inline-block; width: 16px; height: 16px; flex: none; vertical-align: -3px; }
+    .workspace { padding: 24px 26px 32px; }
+    .list-title { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+    .list-title p { font-variant-numeric: tabular-nums; font-size: .9rem; }
+    .jobs { list-style: none; padding: 0; margin: 0; border-top: 1px solid var(--line); }
+    .job { border-bottom: 1px solid var(--line); }
+    .job[data-open="true"] { background: var(--raised); }
+    .job-line {
+      display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center;
+      gap: 8px 16px; width: 100%; min-height: 66px; padding: 10px 12px;
+      text-align: left; background: transparent; border: 0; color: inherit; text-decoration: none;
+    }
+    .job-trigger:hover { background: var(--hover); }
+    .job-label { display: grid; grid-template-columns: 70px minmax(0, 1fr); gap: 2px 10px; align-items: baseline; }
+    .job-id { color: var(--muted); font-size: .9rem; font-variant-numeric: tabular-nums; }
+    .job-title { min-width: 0; overflow-wrap: anywhere; font-weight: 620; }
+    .job-end { display: flex; gap: 14px; align-items: center; justify-content: flex-end; }
+    .status { display: inline-flex; align-items: center; gap: 7px; font-size: .9rem; color: var(--muted); line-height: 1.4; }
+    .status.review { color: var(--accent); }
+    .status.review::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex: none; }
+    .job-trigger > .job-end > .icon { color: var(--muted); }
+    .inline-body { padding: 0 16px 18px; max-width: 76ch; }
+    .inline-body > p { color: var(--muted); margin: 8px 0 14px; }
+    details { border-top: 1px solid var(--line); }
+    details:last-child { border-bottom: 1px solid var(--line); }
+    summary { cursor: pointer; padding: 9px 0; font-weight: 560; }
+    summary:hover { color: var(--accent); }
+    details > .details-body { padding: 0 0 14px; }
+    .back { margin-bottom: 18px; }
+    .detail-header { padding-bottom: 18px; border-bottom: 1px solid var(--line); }
+    .detail-header h2 { font-size: 1.65rem; overflow-wrap: anywhere; }
+    .detail-header h2:focus { outline: none; }
+    .detail-meta { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 7px; align-items: center; }
+    .detail-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(250px, 295px); gap: 36px; margin-top: 22px; }
+    .detail-grid > * { min-width: 0; }
+    .detail-evidence { max-width: 76ch; }
+    .detail-evidence > p { margin-top: 8px; }
+    .facts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin: 18px 0 22px; }
+    .facts > div { padding-top: 10px; border-top: 1px solid var(--line); display: flex; flex-direction: column-reverse; }
+    .facts dd { font-size: 1.5rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+    .facts dt { color: var(--muted); font-size: .87rem; }
+    .detail-tools { padding-left: 22px; border-left: 1px solid var(--line); }
+    .detail-tools section + section { border-top: 1px solid var(--line); margin-top: 16px; padding-top: 14px; }
+    .detail-tools h3, .details-body h4 { margin-bottom: 8px; }
+    .details-body h4 { margin-top: 14px; font-size: 1rem; }
+    .details-body > :first-child { margin-top: 0; }
+    :is(.detail-tools, .details-body) .actions { margin-top: 8px; }
+    .review-note { margin-top: 8px; font-size: .9rem; }
+    code { font: .9rem/1.55 Consolas, "Cascadia Mono", monospace; overflow-wrap: anywhere; color: var(--muted); }
+    .evidence-lines { display: grid; gap: 8px; }
+    dialog { color: var(--text); background: var(--raised); border: 1px solid var(--line); border-radius: 12px; padding: 20px; width: min(500px, calc(100% - 32px)); }
+    dialog::backdrop { background: rgb(0 0 0 / 55%); }
+    dialog p { margin: 10px 0 16px; overflow-wrap: anywhere; }
+    @container (max-width: 790px) {
+      .detail-grid { grid-template-columns: minmax(0, 1fr); gap: 22px; }
+      .detail-tools { display: grid; grid-template-columns: 1fr 1fr; gap: 16px 24px; padding: 16px 0 0; border-left: 0; border-top: 1px solid var(--line); }
+      .detail-tools section + section { border: 0; margin: 0; padding: 0; }
+    }
+    @container (max-width: 630px) {
+      .workspace { padding: 20px 14px 26px; }
+      .studio-nav { padding-inline: 8px; gap: 4px; }
+      .job-label { grid-template-columns: 1fr; }
+      .job-end { gap: 8px; flex-wrap: wrap; }
+    }
+    @container (max-width: 450px) {
+      .studio-nav .icon { display: none; }
+      .studio-nav span { padding-inline: 4px; }
+      .job-line { gap: 8px; padding-inline: 8px; }
+      .job-end { flex-direction: column; align-items: flex-end; max-width: 112px; }
+      .job-end .status { text-align: right; }
+      .job-end .status::before { display: none; }
+      .facts { grid-template-columns: repeat(2, 1fr); }
+      .detail-tools { grid-template-columns: minmax(0, 1fr); }
+      .inline-body { padding-inline: 8px; }
+    }
+    @media (max-width: 600px) {
+      .frame, .studio, .studio[data-width="narrow"] { width: calc(100% - 24px); }
+      .prototype { padding-top: 16px; }
+      .prototype-head, .preview-controls { gap: 8px; }
+    }
+    @media (prefers-reduced-motion: reduce) { .control { transition: none; } }
+  </style>
+</head>
+<body>
+  <header class="frame prototype">
+    <div class="prototype-head">
+      <h1>Plane 工单交付入口</h1>
+      <p>交互原型 · 使用截图中的示例工单</p>
+    </div>
+    <div class="preview-controls">
+      <div class="variants" role="group" aria-label="交付入口方案">
+        <button type="button" class="control" data-variant="a">A 按钮 · 专用页</button>
+        <button type="button" class="control" data-variant="b">B 按钮 · 原地展开</button>
+        <button type="button" class="control" data-variant="c">C 整行 · 专用页</button>
+        <button type="button" class="control" data-variant="d">D 整行 · 原地展开</button>
+      </div>
+      <div class="sizes" role="group" aria-label="预览宽度">
+        <button type="button" class="control" data-width="wide">宽版</button>
+        <button type="button" class="control" data-width="narrow">窄版</button>
+      </div>
+    </div>
+    <p class="hint" id="variant-hint"></p>
+  </header>
+  <main class="studio" data-width="wide" aria-label="Studio 工单预览">
+    <div class="studio-nav" aria-label="工作台导航示意">
+      <span data-nav="home">主页</span><span data-nav="ticket" class="current">工单</span><span data-nav="plug">连接器</span><span data-nav="chat">聊天</span><span data-nav="files">文件</span>
+    </div>
+    <div class="workspace" id="view"></div>
+  </main>
+  <dialog id="demo-dialog" aria-labelledby="demo-title">
+    <h2 id="demo-title"></h2>
+    <p id="demo-text"></p>
+    <form method="dialog"><button type="submit" class="control" autofocus>关闭预览</button></form>
+  </dialog>
+  <script>
+    const icons = {
+      home: '<path d="m3 10 9-7 9 7v10h-6v-6H9v6H3z"/>',
+      ticket: '<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8h8m-8 4h8m-8 4h5"/>',
+      plug: '<path d="M8 3v5m8-5v5M5 8h14m-2 0v3a5 5 0 0 1-10 0V8m5 8v5"/>',
+      chat: '<path d="M4 4h16v12H9l-5 4zM8 9h8m-8 3h5"/>',
+      files: '<path d="M9 3h7l4 4v14H9zM5 17V3m11 0v5h4"/>',
+      right: '<path d="m9 6 6 6-6 6"/>',
+      down: '<path d="m6 9 6 6 6-6"/>',
+      up: '<path d="m6 15 6-6 6 6"/>',
+      back: '<path d="m12 5-7 7 7 7m-7-7h15"/>',
+    };
+    function icon(name) {
+      return `<svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${icons[name]}</svg>`;
+    }
+    for (const item of document.querySelectorAll('[data-nav]')) item.insertAdjacentHTML('afterbegin', icon(item.dataset.nav));
+
+    const options = {
+      a: { button: true, page: true, hint: '点击「查看交付」，进入 Studio 窗口内的专用验收页。' },
+      b: { button: true, page: false, hint: '点击「展开交付」，在这张工单下阅读，其他工单仍在列表里。' },
+      c: { button: false, page: true, hint: '点击带右箭头的工单行，进入与 A 相同的验收页。' },
+      d: { button: false, page: false, hint: '点击带下箭头的工单行，在这张工单下展开与 B 相同的内容。' },
+    };
+    const title = '查看工程中未暂存的文件个数';
+    const project = 'D:\\AiAgents\\AgentMonitorOverlay';
+    const base = 'a79f82f524cddba4cfab4bf45a5bc7cd784b29e0';
+    const status = '<span class="status review">请到工程中验收</span>';
+    const view = document.querySelector('#view');
+    const dialog = document.querySelector('#demo-dialog');
+    let variant = 'a';
+    let expanded = false;
+    let listScroll = 0;
+    let checked = false;
+    history.scrollRestoration = 'manual';
+
+    function tool(action, label, main = false) {
+      return `<button type="button" class="control${main ? ' primary' : ''}" data-action="${action}">${label}</button>`;
+    }
+    function engineering() {
+      return `<code>${project}</code><div class="actions">${tool('diff', '查看项目差异', true)}${tool('folder', '打开工程目录')}</div>`;
+    }
+    function related() {
+      return `<div class="actions">${tool('canvas', '查看执行画布')}${tool('chat', '打开 Bot 对话')}</div>`;
+    }
+    function botCheck() {
+      return `<div class="actions">${tool('check', '让 Bot 对照检查')}</div><p class="review-note muted" role="status">${checked ? '示例检查意见：统计口径与验证记录一致。' : 'Bot 按计划核对交付，只给出检查意见。'}</p>`;
+    }
+    function evidence() {
+      return `<details><summary>验证记录</summary><div class="details-body evidence-lines">
+        <p>此次统计全程只读，执行前后 Git 状态一致，未改动工程文件。</p>
+        <p>接单基准 <code>${base}</code></p>
+      </div></details>`;
+    }
+    function inlineDetail() {
+      return `<div class="inline-body" id="inline-delivery" ${expanded ? '' : 'hidden'}>
+        <p>广义未暂存合计 <strong>44 个</strong>，含 32 个已跟踪未暂存文件和 12 个未跟踪文件。已暂存 0 个。</p>
+        ${evidence()}
+        <details><summary>验收工程与相关操作</summary><div class="details-body">
+          <h4>验收工程</h4>${engineering()}<h4>Bot 对照检查</h4>${botCheck()}<h4>相关工作</h4>${related()}
+        </div></details>
+      </div>`;
+    }
+    function list() {
+      const option = options[variant];
+      const label = `<span class="job-label"><span class="job-id">NONE-11</span><span class="job-title">${title}</span></span>`;
+      let row;
+      if (option.button) {
+        const action = option.page
+          ? `<a class="control primary" id="entry" href="#${variant}/delivery">查看交付${icon('right')}</a>`
+          : `<button type="button" class="control primary" id="entry" aria-expanded="${expanded}" aria-controls="inline-delivery"><span class="expand-label">${expanded ? '收起交付' : '展开交付'}</span>${icon(expanded ? 'up' : 'down')}</button>`;
+        row = `<div class="job-line">${label}<span class="job-end">${status}${action}</span></div>`;
+      } else if (option.page) {
+        row = `<a class="job-line job-trigger" id="entry" href="#${variant}/delivery">${label}<span class="job-end">${status}${icon('right')}</span></a>`;
+      } else {
+        row = `<button type="button" class="job-line job-trigger" id="entry" aria-expanded="${expanded}" aria-controls="inline-delivery">${label}<span class="job-end">${status}${icon(expanded ? 'up' : 'down')}</span></button>`;
+      }
+      const otherJobs = [['NONE-10', '读取工程内未暂存的文件个数'], ['NONE-9', '查看工程中文件个数'], ['NONE-8', '测试1']];
+      return `<div class="list-title"><h2>Plane 工单</h2><p class="muted">4 张工单</p></div><ul class="jobs">
+        <li class="job" data-open="${expanded}">${row}${option.page ? '' : inlineDetail()}</li>
+        ${otherJobs.map(([id, name]) => `<li class="job"><div class="job-line"><span class="job-label"><span class="job-id">${id}</span><span class="job-title">${name}</span></span><span class="status">机器人正在处理</span></div></li>`).join('')}
+      </ul>`;
+    }
+    function detail() {
+      return `<a class="control back" id="back" href="#${variant}">${icon('back')}返回工单列表</a>
+        <header class="detail-header"><h2 id="detail-title" tabindex="-1">${title}</h2><div class="detail-meta"><span class="job-id">Plane · NONE-11</span>${status}</div></header>
+        <div class="detail-grid">
+          <section class="detail-evidence" aria-label="交付内容">
+            <h3>交付摘要</h3><p>已完成工作区的只读统计。统计前后 Git 状态一致。</p>
+            <dl class="facts"><div><dt>已跟踪未暂存</dt><dd>32</dd></div><div><dt>未跟踪</dt><dd>12</dd></div><div><dt>广义未暂存合计</dt><dd>44</dd></div><div><dt>已暂存</dt><dd>0</dd></div></dl>
+            ${evidence()}
+          </section>
+          <aside class="detail-tools" aria-label="验收操作">
+            <section><h3>验收工程</h3>${engineering()}</section>
+            <section><h3>Bot 对照检查</h3>${botCheck()}</section>
+            <section><h3>相关工作</h3>${related()}</section>
+          </aside>
+        </div>`;
+    }
+    function render(focusId) {
+      const dedicated = options[variant].page && expanded;
+      view.innerHTML = dedicated ? detail() : list();
+      document.querySelector('#variant-hint').textContent = options[variant].hint;
+      for (const button of document.querySelectorAll('[data-variant]')) button.setAttribute('aria-pressed', String(button.dataset.variant === variant));
+      if (focusId) document.getElementById(focusId)?.focus({ preventScroll: true });
+    }
+    function readRoute(initial = false) {
+      const wasDedicated = options[variant].page && expanded;
+      const [requested, dest] = location.hash.slice(1).split('/');
+      const previous = variant;
+      variant = Object.hasOwn(options, requested) ? requested : 'a';
+      expanded = dest === 'delivery';
+      const dedicated = options[variant].page && expanded;
+      const sameVariant = previous === variant;
+      if (!sameVariant) checked = false;
+      render(initial ? undefined : dedicated ? 'detail-title' : wasDedicated && sameVariant ? 'entry' : undefined);
+      if (!initial && dedicated) window.scrollTo(0, 0);
+      if (!initial && wasDedicated && sameVariant && !dedicated) window.scrollTo(0, listScroll);
+    }
+    function setWidth(width) {
+      document.querySelector('.studio').dataset.width = width;
+      for (const button of document.querySelectorAll('button[data-width]')) button.setAttribute('aria-pressed', String(button.dataset.width === width));
+    }
+    for (const button of document.querySelectorAll('[data-variant]')) button.addEventListener('click', () => {
+      if (button.dataset.variant === variant && !expanded) return;
+      listScroll = 0;
+      const next = `#${button.dataset.variant}`;
+      history.replaceState(null, '', next);
+      readRoute();
+      button.focus();
+    });
+    for (const button of document.querySelectorAll('button[data-width]')) button.addEventListener('click', () => {
+      setWidth(button.dataset.width);
+    });
+    const previews = {
+      diff: ['项目差异', '此示例交付只做文件统计，未新增文件改动。工作区原有的未暂存文件仍在。'],
+      folder: ['工程目录', project],
+      canvas: ['执行画布', '示例工单 NONE-11 的执行证据与任务记录。'],
+      chat: ['Bot 对话', '示例工单 NONE-11 的执行对话。正式的验收和退回操作可在对应的 Bot 工单流程中办理。'],
+    };
+    view.addEventListener('click', (event) => {
+      const entry = event.target.closest('#entry');
+      if (entry instanceof HTMLAnchorElement) {
+        if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+        event.preventDefault();
+        listScroll = window.scrollY;
+        history.pushState({ fromList: true }, '', entry.href);
+        readRoute();
+      } else if (entry) {
+        expanded = !expanded;
+        history.replaceState(null, '', `#${variant}${expanded ? '/delivery' : ''}`);
+        entry.closest('.job').dataset.open = String(expanded);
+        entry.setAttribute('aria-expanded', String(expanded));
+        entry.querySelector('.icon').outerHTML = icon(expanded ? 'up' : 'down');
+        const label = entry.querySelector('.expand-label');
+        if (label) label.textContent = expanded ? '收起交付' : '展开交付';
+        document.querySelector('#inline-delivery').hidden = !expanded;
+      }
+      const back = event.target.closest('#back');
+      if (back && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey) {
+        event.preventDefault();
+        if (history.state?.fromList) history.back();
+        else { history.replaceState(null, '', back.href); readRoute(); }
+      }
+      const toolButton = event.target.closest('[data-action]');
+      if (!toolButton) return;
+      const action = toolButton.dataset.action;
+      if (action === 'check') {
+        checked = true;
+        toolButton.parentElement.nextElementSibling.textContent = '示例检查意见：统计口径与验证记录一致。';
+        return;
+      }
+      const [heading, note] = previews[action];
+      document.querySelector('#demo-title').textContent = heading;
+      document.querySelector('#demo-text').textContent = note;
+      dialog.showModal();
+    });
+    window.addEventListener('popstate', () => readRoute());
+    setWidth(new URLSearchParams(location.search).get('width') === 'narrow' ? 'narrow' : 'wide');
+    readRoute(true);
+  </script>
+</body>
+</html>
