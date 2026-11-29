@@ -1,0 +1,889 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>设置 · 模型与渠道 · DeepSeek（设计样稿）</title>
+<!-- 字体用仓库里已经装好的本地包，双击 file:// 打开也能显示，不走网络。 -->
+<link rel="stylesheet" href="../node_modules/@fontsource-variable/noto-sans-sc/index.css">
+<link rel="stylesheet" href="../node_modules/@fontsource-variable/noto-serif-sc/index.css">
+<link rel="stylesheet" href="../node_modules/@fontsource-variable/jetbrains-mono/index.css">
+<style>
+/* ========== 设计令牌：照抄 packages/ui/src/styles/base.css ========== */
+:root {
+  --font-display: "Noto Serif SC Variable", "Songti SC", "SimSun", serif;
+  --fs-cap: 12px;
+  --fs-sm: 13px;
+  --fs-body: 14px;
+  --fs-title: 16px;
+  --fs-h2: 19px;
+  --fs-h1: 24px;
+  --lh: 1.6;
+  --r-s: 2px;
+  --r-m: 3px;
+  --r-l: 4px;
+  --r-btn: 3px;
+  --ctl-s: 26px;
+  --ctl: 30px;
+  --ctl-l: 36px;
+  --ctl-px: 12px;
+  --text-faint: #7c8590;
+  --bg: #111316;
+  --bg-header: #15181b;
+  --bg-nav: #14171a;
+  --panel: #181b1f;
+  --panel-raised: #1f2328;
+  --chip: #1d2125;
+  --selected: #22272d;
+  --border: #2b3036;
+  --border-strong: #3a414a;
+  --text: #e6e8eb;
+  --text-dim: #a0a8b2;
+  --primary: #7fb2ff;
+  --primary-hover: #a9cbff;
+  --on-primary: #0b1626;
+  --attention: #f2b544;
+  --attention-bg: #2a2416;
+  --attention-border: #5a4a22;
+  --running: #5cc98a;
+  --running-text: #8fddb0;
+  --muted-dot: #6b7480;
+  --error: #e5484d;
+  --error-text: #ff8a8a;
+  --selection: #2d4560;
+  --font-ui: "Noto Sans SC Variable", "Microsoft YaHei UI", "Segoe UI", sans-serif;
+  --font-code: "JetBrains Mono Variable", "Cascadia Mono", Consolas, monospace;
+  --error-bg: #2a1617;
+  --error-border: #5a2a2c;
+  --danger: #9b2226;
+  --danger-hover: #b0292d;
+  --on-danger: #fff;
+  --danger-text: #ff8f8f;
+  --danger-soft-bg: #3a1c1f;
+  --danger-soft-border: #66303a;
+  --danger-soft-text: #ffb4ad;
+  --danger-soft-hover: #4a2227;
+  --tint: #1b2633;
+  --tint-strong: #22324a;
+  --code-bg: #0c0e10;
+  --code-text: #d7dce2;
+  --code-text-dim: #c9cfd6;
+  --divider: #22262b;
+  --on-attention: #1e1606;
+  --menu-bg: #20252b;
+  --menu-hover: #2a3038;
+  --shadow: rgba(0, 0, 0, 0.45);
+  --shadow-soft: rgba(0, 0, 0, 0.35);
+  --overlay: rgba(24, 27, 31, 0.92);
+  --overlay-strong: rgba(24, 27, 31, 0.94);
+  --canvas-bg: #0f1114;
+  --canvas-dot: #252a30;
+  --group-border: #2f3640;
+  --group-bg: rgba(32, 38, 46, 0.45);
+  --group-bar: rgba(40, 46, 54, 0.6);
+  --grip: #6e7884;
+  --resize: #4a525c;
+  --panel-float: #1b1f24;
+  --edge: #7c8794;
+  --note-text: #f2d9a0;
+  --focus-border: #2e343b;
+  color-scheme: dark;
+}
+:root[data-theme="light"] {
+  --bg: #efede8;
+  --bg-header: #f8f7f3;
+  --bg-nav: #efede8;
+  --panel: #fbfaf7;
+  --panel-raised: #f4f2ed;
+  --chip: #e7e3db;
+  --selected: #e7dfcd;
+  --border: #d9d3c7;
+  --border-strong: #2a2723;
+  --text: #22201c;
+  --text-dim: #5d5850;
+  --text-faint: #8d877c;
+  --primary: #23436f;
+  --primary-hover: #182f50;
+  --on-primary: #fbfaf7;
+  --attention: #93570a;
+  --attention-bg: #f4e7cd;
+  --attention-border: #dcc08a;
+  --running: #3b7a4f;
+  --running-text: #3b7a4f;
+  --muted-dot: #8d877c;
+  --error: #a3302b;
+  --error-text: #a3302b;
+  --selection: #ead9b5;
+  --error-bg: #f3dfdb;
+  --error-border: #e0b4ad;
+  --danger: #8b1a1a;
+  --danger-hover: #701414;
+  --on-danger: #fff;
+  --danger-text: #8b1a1a;
+  --danger-soft-bg: #f5e0db;
+  --danger-soft-border: #e2b6ae;
+  --danger-soft-text: #8b211b;
+  --danger-soft-hover: #efd0c9;
+  --tint: #efe7d6;
+  --tint-strong: #e4d6b8;
+  --code-bg: #f1eee7;
+  --code-text: #22201c;
+  --code-text-dim: #4a4640;
+  --divider: #e3ded4;
+  --on-attention: #fbfaf7;
+  --menu-bg: #fbfaf7;
+  --menu-hover: #ece8e0;
+  --shadow: rgba(34, 32, 28, 0.16);
+  --shadow-soft: rgba(34, 32, 28, 0.08);
+  --overlay: rgba(251, 250, 247, 0.94);
+  --overlay-strong: rgba(251, 250, 247, 0.97);
+  --canvas-bg: #ebe8e1;
+  --canvas-dot: #cbc4b6;
+  --group-border: #bdb5a6;
+  --group-bg: rgba(251, 250, 247, 0.55);
+  --group-bar: rgba(231, 227, 219, 0.9);
+  --grip: #8d877c;
+  --resize: #b5ad9f;
+  --panel-float: #fbfaf7;
+  --edge: #5d5850;
+  --note-text: #5c3a06;
+  --focus-border: #d9d3c7;
+  color-scheme: light;
+}
+
+/* ========== 基础 ========== */
+* { box-sizing: border-box; }
+html, body { height: 100%; }
+body { margin: 0; background: var(--bg); color: var(--text); font-family: var(--font-ui); font-size: var(--fs-body); line-height: var(--lh); -webkit-font-smoothing: antialiased; }
+button, input, select, textarea { font-family: inherit; }
+::selection { background: var(--selection); }
+button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible, a:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+[hidden] { display: none !important; }
+.icon { width: 14px; height: 14px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
+.num { font-variant-numeric: tabular-nums; }
+
+/* 共用控件，照抄 styles/controls.css */
+.field { height: var(--ctl); padding: 0 10px; border-radius: var(--r-btn); border: 1px solid var(--border-strong); background: var(--panel); color: var(--text); font-size: var(--fs-sm); min-width: 0; }
+.field::placeholder { color: var(--text-dim); }
+.btn-primary, .btn-ghost { height: var(--ctl); padding: 0 var(--ctl-px); border-radius: var(--r-btn); font-size: var(--fs-sm); cursor: pointer; white-space: nowrap; }
+.btn-primary { border: 1px solid var(--primary); background: var(--primary); color: var(--on-primary); font-weight: 600; }
+.btn-primary:hover:not(:disabled) { background: var(--primary-hover); border-color: var(--primary-hover); }
+.btn-ghost { border: 1px solid var(--border-strong); background: var(--panel); color: var(--text); }
+.btn-ghost:hover:not(:disabled) { background: var(--panel-raised); }
+.btn-primary:disabled, .btn-ghost:disabled { opacity: 0.5; cursor: default; }
+.btn-primary.small, .btn-ghost.small { height: var(--ctl-s); padding: 0 9px; font-size: var(--fs-cap); }
+
+/* ========== 预览条（不属于 App） ========== */
+.pv-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 14px; padding: 10px 18px 8px; background: var(--bg-header); border-bottom: 1px solid var(--border); font-size: 12px; color: var(--text-dim); }
+.pv-tag { padding: 1px 7px; border: 1px solid var(--border-strong); border-radius: var(--r-s); color: var(--text); font-size: 11.5px; letter-spacing: 0.04em; }
+.pv-path { margin-right: auto; }
+.pv-group { display: inline-flex; gap: 2px; }
+.pv-group button { height: 24px; padding: 0 9px; border: 0; border-radius: var(--r-s); background: transparent; color: var(--text-dim); font: inherit; font-size: 11.5px; cursor: pointer; }
+.pv-group button:hover { color: var(--text); }
+.pv-group button[aria-pressed="true"] { background: var(--selected); color: var(--text); }
+.pv-note { margin: 0; padding: 0 18px 10px; background: var(--bg-header); border-bottom: 1px solid var(--border); color: var(--text-dim); font-size: 12px; line-height: 1.5; }
+.pv-stage { display: flex; justify-content: center; align-items: flex-start; padding: 28px 24px 40px; }
+/* 截图用：关掉预览条，窗口正好装下整个设置窗口（check-preview.mjs 会设这个属性）。 */
+html[data-shot="1"] .pv-bar, html[data-shot="1"] .pv-note { display: none; }
+html[data-shot="1"] .pv-stage { padding: 0; min-height: 100vh; }
+html[data-shot="1"] .settings-modal { max-width: none; height: 100vh; }
+
+/* ========== 设置窗口外壳（照现有 settings.css，不属于这次重新设计） ========== */
+.settings-modal { position: relative; display: flex; flex-direction: column; width: 1000px; height: 720px; max-width: 100%; overflow: hidden; border: 1px solid var(--border-strong); border-radius: 14px; background: var(--panel); box-shadow: 0 18px 48px var(--shadow); container: settings-dialog / inline-size; --settings-gutter: 28px; }
+.settings-modal[data-size="wide"] { width: 1240px; height: 820px; }
+.settings-close { position: absolute; z-index: 1; top: 15px; right: var(--settings-gutter); display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 0; border-radius: var(--r-m); background: transparent; color: var(--text-dim); cursor: pointer; }
+.settings-close:hover { background: var(--selected); color: var(--text); }
+.settings-close .icon { width: 18px; height: 18px; }
+.settings-body { flex: 1; min-height: 0; display: grid; grid-template-columns: 192px minmax(0, 1fr); }
+.settings-sidebar { min-height: 0; display: flex; flex-direction: column; background: var(--panel-raised); border-right: 1px solid var(--border); }
+.settings-sidebar-head { flex: none; display: flex; flex-direction: column; gap: 14px; padding: 19px 14px 14px; }
+.settings-title { padding-inline: 8px; font-size: 15px; font-weight: 700; line-height: 24px; color: var(--text); }
+.settings-search { position: relative; flex: none; min-width: 0; }
+.settings-search .field { width: 100%; height: 34px; padding-inline: 30px 28px; border-radius: var(--r-m); font-size: var(--fs-sm); }
+.settings-search-icon { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); display: flex; color: var(--text-dim); pointer-events: none; }
+.settings-nav { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; padding: 2px 14px 16px; scrollbar-width: thin; scrollbar-color: var(--text-faint) transparent; }
+.settings-group { flex: none; }
+.settings-group-toggle { width: 100%; min-height: 36px; display: flex; align-items: center; gap: 8px; padding-inline: 8px; border: 0; border-radius: var(--r-m); background: transparent; color: var(--text-dim); font: inherit; font-size: var(--fs-sm); font-weight: 600; text-align: left; cursor: pointer; }
+.settings-group-toggle:hover { background: var(--selected); color: var(--text); }
+.settings-group-toggle[data-current="true"] { color: var(--text); }
+.settings-group-toggle[data-current="true"] > .icon { color: var(--primary); }
+.settings-group-arrow { display: flex; margin-left: auto; color: var(--text-dim); }
+.settings-group-toggle[aria-expanded="true"] .settings-group-arrow { transform: rotate(90deg); }
+.settings-group-pages { min-height: 0; overflow: clip; }
+.settings-group-tabs { display: flex; flex-direction: column; gap: 2px; padding: 2px 0 6px 22px; }
+.settings-tab { flex: none; min-height: 32px; padding: 4px 8px; border: 0; border-radius: var(--r-m); background: transparent; color: var(--text-dim); font: inherit; font-size: var(--fs-sm); text-align: left; cursor: pointer; }
+.settings-tab:hover { background: var(--selected); color: var(--text); }
+.settings-tab[aria-selected="true"] { background: color-mix(in srgb, var(--primary) 12%, var(--panel-raised)); color: var(--primary); font-weight: 600; }
+.settings-nav button:focus-visible { outline-offset: -2px; }
+.settings-page { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.settings-page-head { flex: none; min-height: 62px; display: flex; align-items: center; gap: 12px; padding: 10px calc(var(--settings-gutter) + 44px) 10px var(--settings-gutter); border-bottom: 1px solid var(--border); }
+.settings-page-title { flex: 1; min-width: 0; margin: 0; font-family: var(--font-display); font-size: 22px; font-weight: 700; line-height: 1.4; color: var(--text); }
+.settings-page-content { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; padding: 20px var(--settings-gutter) 22px; container: settings-page / inline-size; }
+.settings-grip { position: absolute; z-index: 1; right: 2px; bottom: 2px; width: 18px; height: 18px; opacity: 0.65; background: linear-gradient(135deg, transparent 0 58%, var(--text-faint) 58% 62%, transparent 62% 72%, var(--text-faint) 72% 76%, transparent 76%); }
+
+/* 渠道列表 */
+.models-layout { flex: 1; min-height: 0; display: flex; gap: 14px; }
+.models-nav { flex: none; width: 176px; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; padding-right: 10px; border-right: 1px solid var(--border); scrollbar-width: thin; scrollbar-color: var(--text-faint) transparent; }
+.models-nav-group { padding: 10px 6px 4px; font-size: 11.5px; font-weight: 600; color: var(--text-dim); letter-spacing: 0.02em; }
+.models-nav-group:first-child { padding-top: 0; }
+.models-nav-item { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 5px 6px; border: 0; border-radius: var(--r-btn); background: transparent; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.models-nav-item:hover { background: var(--tint); }
+.models-nav-item[aria-current="page"] { background: var(--selected); }
+.models-nav-item[aria-current="page"] .models-nav-name { font-weight: 600; }
+.models-nav-item.plain { padding: 6px 8px; font-size: 13px; }
+.models-nav-item.is-hidden .models-nav-name, .models-nav-item.is-hidden .mark { opacity: 0.55; }
+.models-nav-text { display: flex; flex-direction: column; min-width: 0; }
+.models-nav-name { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.models-nav-sub { font-size: 11px; color: var(--text-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.models-nav-add { align-self: flex-start; margin: 1px 0 1px 4px; padding: 3px 6px; border: 0; border-radius: var(--r-btn); background: transparent; color: var(--primary); font: inherit; font-size: 12.5px; cursor: pointer; }
+.models-nav-add:hover { background: var(--tint); }
+.models-nav-sep { flex: none; height: 1px; margin: 10px 4px 6px; background: var(--border); }
+.models-detail { flex: 1; min-width: 0; overflow-y: auto; display: flex; flex-direction: column; padding-right: 4px; scrollbar-width: thin; scrollbar-color: var(--text-faint) transparent; }
+.mark { width: 22px; height: 22px; flex: none; display: inline-grid; place-items: center; border-radius: var(--r-s); font-family: var(--font-code); font-size: 11px; font-weight: 500; color: #fbfaf7; }
+.mark-gpt { background: #3b6b58; }
+.mark-glm { background: #5b5470; }
+.mark-cl { background: #9a5b3c; }
+.mark-ds { background: #3f5f8f; }
+.mark-pi { background: #66548c; }
+
+/* ========== 渠道页：这次重新排的部分 ========== */
+.channel-page { width: 100%; max-width: 680px; padding-bottom: 6px; container: channel / inline-size; }
+
+/* 记录头：名字和隐藏开关一行，副标题和余额一行 */
+.ch-head { display: grid; grid-template-columns: 40px minmax(0, 1fr) auto; column-gap: 12px; row-gap: 6px; align-items: center; padding-bottom: 20px; }
+.ch-mark { grid-column: 1; grid-row: 1 / span 2; display: grid; place-items: center; width: 40px; height: 40px; border-radius: var(--r-m); background: #3f5f8f; color: #fbfaf7; font-family: var(--font-code); font-size: 13px; font-weight: 500; }
+.ch-id { grid-column: 2; grid-row: 1; display: flex; align-items: center; min-width: 0; }
+.ch-name { margin: 0; font-size: var(--fs-title); font-weight: 600; line-height: 22px; }
+.ch-sub { grid-column: 2; grid-row: 2; margin: 0; font-size: 12.5px; line-height: 1.5; color: var(--text-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ch-hide { grid-column: 3; grid-row: 1; justify-self: end; display: inline-flex; align-items: center; gap: 6px; height: 24px; font-size: 12.5px; color: var(--text-dim); white-space: nowrap; cursor: pointer; }
+.ch-hide:hover { color: var(--text); }
+.ch-hide input { width: 14px; height: 14px; margin: 0; accent-color: var(--primary); }
+.ch-balance { grid-column: 3; grid-row: 2; justify-self: end; display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 8px; border: 1px solid var(--border); border-radius: var(--r-m); background: var(--panel); color: var(--text); font: inherit; font-size: 12px; font-variant-numeric: tabular-nums; cursor: pointer; }
+.ch-balance:hover:not(:disabled) { border-color: var(--border-strong); background: var(--panel-raised); }
+.ch-balance:disabled { color: var(--text-dim); cursor: default; }
+.ch-balance .icon { color: var(--text-faint); }
+
+/* 小节：节上留白 > 标题下留白 */
+.ch-section { margin-top: 22px; padding-top: 20px; border-top: 1px solid var(--border); }
+.ch-head + .ch-section { margin-top: 0; }
+.ch-title { margin: 0 0 10px; font-family: var(--font-display); font-size: 15px; font-weight: 700; line-height: 1.45; }
+.ch-hint { margin: 0 0 10px; max-width: 46em; font-size: 12.5px; line-height: 1.55; color: var(--text-dim); }
+.ch-hint:last-child { margin-bottom: 0; }
+
+/* 运行方式：单选表，不是一排 chip */
+.opt-list { border-top: 1px solid var(--divider); }
+.opt { display: grid; grid-template-columns: 16px minmax(96px, max-content) minmax(0, 1fr); column-gap: 10px; align-items: center; padding: 9px 8px 9px 6px; cursor: pointer; }
+.opt + .opt { border-top: 1px solid var(--divider); }
+.opt:last-child { border-bottom: 1px solid var(--divider); }
+.opt:hover { background: var(--tint); }
+.opt:has(input:focus-visible) { outline: 2px solid var(--primary); outline-offset: -2px; }
+.opt input { width: 14px; height: 14px; margin: 0; accent-color: var(--primary); }
+.opt-name { font-size: 13px; font-weight: 600; white-space: nowrap; }
+.opt-desc { font-size: 12.5px; line-height: 1.5; color: var(--text-dim); }
+
+/* 规格表：两段长说明改成能扫的三行 */
+.spec { display: grid; grid-template-columns: 84px minmax(0, 1fr); column-gap: 14px; row-gap: 7px; margin: 14px 0 0; font-size: 12.5px; line-height: 1.55; }
+.spec dt { color: var(--text-dim); }
+.spec dd { margin: 0; color: var(--text); }
+.spec dd.quiet { color: var(--text-dim); }
+
+/* 位置（桌面版 / 源码克隆） */
+.loc-row { display: grid; grid-template-columns: 84px minmax(0, 1fr) auto auto; column-gap: 8px; align-items: center; margin-top: 14px; }
+.ch-label { font-size: 12.5px; color: var(--text-dim); }
+.loc-row .field { min-width: 0; }
+
+/* 现在用的是 + 检查 + 结果 */
+.ch-status { display: flex; align-items: center; gap: 10px; margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--divider); }
+.ch-active { font-size: 12.5px; color: var(--text-dim); }
+.ch-active b { color: var(--text); font-weight: 600; }
+.ch-status .btn-ghost { margin-left: auto; }
+.ch-result { display: flex; align-items: flex-start; gap: 6px; margin: 8px 0 0; font-size: 12.5px; line-height: 1.5; color: var(--text-dim); }
+.ch-result .icon { margin-top: 2px; color: var(--running); }
+
+/* Key */
+.ch-keystate { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; margin: 0 0 10px; font-size: 13px; }
+.ch-keystate b { font-weight: 600; }
+.ch-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--running); }
+.ch-keystate.is-empty .ch-dot { background: var(--muted-dot); }
+.ch-where { font-size: 12.5px; line-height: 1.5; color: var(--text-dim); }
+.ch-keyrow { display: flex; align-items: center; gap: 8px; }
+.ch-keyrow .field { flex: 1; }
+.ch-auth { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 0 0 12px; }
+.ch-auth label { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; cursor: pointer; }
+.ch-auth input { width: 14px; height: 14px; margin: 0; accent-color: var(--primary); }
+.ch-account { display: flex; align-items: flex-start; gap: 10px; margin: 0 0 4px; }
+.ch-account p { margin: 0; font-size: 12.5px; line-height: 1.55; color: var(--text-dim); }
+.ch-account .btn-ghost { flex: none; }
+
+/* 型号顺序：一张列表，不是每行一张卡 */
+.model-list { border: 1px solid var(--border); border-radius: var(--r-m); background: var(--panel); overflow: hidden; }
+.model-row { display: grid; grid-template-columns: 14px 18px minmax(0, 1fr) auto auto; column-gap: 10px; align-items: center; min-height: 38px; padding: 0 8px 0 4px; }
+.model-row + .model-row { border-top: 1px solid var(--divider); }
+.model-row:hover { background: var(--tint); }
+.model-row:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
+.model-grip { display: grid; place-items: center; color: var(--grip); cursor: grab; }
+.model-idx { font-family: var(--font-code); font-size: 11px; color: var(--text-dim); text-align: right; font-variant-numeric: tabular-nums; }
+.model-name { font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.model-pick { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--text-dim); white-space: nowrap; cursor: pointer; }
+.model-pick input { width: 14px; height: 14px; margin: 0; accent-color: var(--primary); }
+.model-pick:has(input:checked) { color: var(--text); }
+.model-hide { height: 24px; padding: 0 8px; border: 1px solid transparent; border-radius: var(--r-btn); background: transparent; color: var(--text-dim); font: inherit; font-size: 12px; cursor: pointer; }
+.model-hide:hover:not(:disabled) { border-color: var(--border-strong); background: var(--panel-raised); color: var(--text); }
+.model-hide:disabled { opacity: 0.45; cursor: default; }
+.model-row.is-parked { grid-template-columns: minmax(0, 1fr) auto; padding-left: 12px; background: var(--panel-raised); }
+.model-row.is-parked:hover { background: var(--panel-raised); }
+.mini-title { margin: 14px 0 8px; font-family: var(--font-display); font-size: 13.5px; font-weight: 700; }
+.field-grid { display: grid; grid-template-columns: 84px minmax(0, 200px); column-gap: 14px; row-gap: 10px; align-items: center; margin-top: 18px; }
+.field-grid .field { width: 100%; }
+.ch-actions { display: flex; justify-content: flex-end; margin-top: 12px; }
+
+/* 极窄窗口（640 的设置窗口）里别挤坏 */
+@container channel (max-width: 520px) {
+  .spec, .field-grid { grid-template-columns: 72px minmax(0, 1fr); }
+  .loc-row { grid-template-columns: minmax(0, 1fr) auto auto; }
+  .loc-row .ch-label { grid-column: 1 / -1; }
+  .opt { grid-template-columns: 16px minmax(0, 1fr); row-gap: 2px; }
+  .opt-desc { grid-column: 2; }
+  .ch-head { grid-template-columns: 36px minmax(0, 1fr); }
+  .ch-mark { width: 36px; height: 36px; font-size: 12px; }
+  .ch-hide { grid-column: 2; grid-row: 3; justify-self: start; }
+  .ch-balance { grid-column: 2; grid-row: 4; justify-self: start; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .settings-page-title { animation: page-in 150ms ease-out; }
+}
+@keyframes page-in { from { opacity: 0.68; } }
+</style>
+</head>
+<body>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+  <symbol id="i-search" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.2"/><path d="m10.2 10.2 3.4 3.4"/></symbol>
+  <symbol id="i-chev" viewBox="0 0 16 16"><path d="m6 4 4 4-4 4"/></symbol>
+  <symbol id="i-x" viewBox="0 0 16 16"><path d="m4.2 4.2 7.6 7.6M11.8 4.2l-7.6 7.6"/></symbol>
+  <symbol id="i-plan" viewBox="0 0 16 16"><path d="M6.5 4h7M6.5 8h7M6.5 12h7"/><path d="m2.4 4 .9.9L5 3.2M2.4 8l.9.9L5 7.2M2.6 12h1.8"/></symbol>
+  <symbol id="i-agent" viewBox="0 0 16 16"><rect x="3" y="5" width="10" height="8" rx="2.5"/><path d="M8 5V2.8M6.2 9h.01M9.8 9h.01"/></symbol>
+  <symbol id="i-terminal" viewBox="0 0 16 16"><rect x="1.8" y="2.6" width="12.4" height="10.8" rx="2"/><path d="m4.6 6.2 2 1.8-2 1.8M8.4 10h3"/></symbol>
+  <symbol id="i-shield" viewBox="0 0 16 16"><path d="M8 1.8 13 3.7v4c0 3.1-2.1 5.5-5 6.5-2.9-1-5-3.4-5-6.5v-4z"/><path d="m5.8 8 1.6 1.6 2.9-3"/></symbol>
+  <symbol id="i-env" viewBox="0 0 16 16"><path d="m8 1.8 5.6 3.1v6.2L8 14.2l-5.6-3.1V4.9zM2.4 4.9 8 8l5.6-3.1M8 8v6.2"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 16 16"><path d="M8 3.5v9M3.5 8h9"/></symbol>
+  <symbol id="i-check" viewBox="0 0 16 16"><path d="m3 8.4 3.2 3.1L13 4.6"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 16 16"><path d="M13 8a5 5 0 1 1-1.5-3.6"/><path d="M13.4 2.4v2.8H10.6"/></symbol>
+  <symbol id="i-grip" viewBox="0 0 16 16">
+    <circle cx="6" cy="4" r="1.15" fill="currentColor" stroke="none"/><circle cx="10" cy="4" r="1.15" fill="currentColor" stroke="none"/>
+    <circle cx="6" cy="8" r="1.15" fill="currentColor" stroke="none"/><circle cx="10" cy="8" r="1.15" fill="currentColor" stroke="none"/>
+    <circle cx="6" cy="12" r="1.15" fill="currentColor" stroke="none"/><circle cx="10" cy="12" r="1.15" fill="currentColor" stroke="none"/>
+  </symbol>
+</svg>
+
+<div class="pv-bar">
+  <span class="pv-tag">设计样稿</span>
+  <span class="pv-path">设置 › 模型与渠道 › DeepSeek</span>
+  <div class="pv-group" role="group" aria-label="主题">
+    <button type="button" data-theme="dark" aria-pressed="true">深色</button>
+    <button type="button" data-theme="light" aria-pressed="false">浅色</button>
+  </div>
+  <div class="pv-group" role="group" aria-label="窗口大小">
+    <button type="button" data-size="default" aria-pressed="true">1000 × 720</button>
+    <button type="button" data-size="wide" aria-pressed="false">1240 × 820</button>
+  </div>
+  <div class="pv-group" role="group" aria-label="Key 状态">
+    <button type="button" data-key="saved" aria-pressed="true">Key 已保存</button>
+    <button type="button" data-key="empty" aria-pressed="false">还没有 Key</button>
+  </div>
+</div>
+<p class="pv-note">只有 DeepSeek 这一页重新排过；设置导航、渠道列表和其他页是现在的样子。余额、型号和检查结果取自你发的截图；运行方式、Key、型号都可以点。</p>
+
+<div class="pv-stage">
+  <div class="settings-modal" id="dialog" role="dialog" aria-label="设置" data-size="default">
+    <button type="button" class="settings-close" aria-label="关闭设置"><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg></button>
+    <div class="settings-body">
+      <aside class="settings-sidebar">
+        <div class="settings-sidebar-head">
+          <div class="settings-title">设置</div>
+          <div class="settings-search">
+            <span class="settings-search-icon"><svg class="icon" aria-hidden="true"><use href="#i-search"/></svg></span>
+            <input class="field" type="search" placeholder="搜索设置" aria-label="搜索设置">
+          </div>
+        </div>
+        <nav class="settings-nav" aria-label="设置分类">
+          <div class="settings-group">
+            <button type="button" class="settings-group-toggle" aria-expanded="false">
+              <svg class="icon" aria-hidden="true"><use href="#i-plan"/></svg>通用
+              <span class="settings-group-arrow"><svg class="icon" aria-hidden="true"><use href="#i-chev"/></svg></span>
+            </button>
+          </div>
+          <div class="settings-group">
+            <button type="button" class="settings-group-toggle" data-current="true" aria-expanded="true">
+              <svg class="icon" aria-hidden="true"><use href="#i-agent"/></svg>模型与会话
+              <span class="settings-group-arrow"><svg class="icon" aria-hidden="true"><use href="#i-chev"/></svg></span>
+            </button>
+            <div class="settings-group-pages">
+              <div class="settings-group-tabs" role="tablist" aria-label="模型与会话">
+                <button type="button" class="settings-tab" role="tab" aria-selected="true">模型与渠道</button>
+                <button type="button" class="settings-tab" role="tab" aria-selected="false">子会话</button>
+                <button type="button" class="settings-tab" role="tab" aria-selected="false">提示词模板</button>
+                <button type="button" class="settings-tab" role="tab" aria-selected="false">额度</button>
+                <button type="button" class="settings-tab" role="tab" aria-selected="false">用量统计</button>
+              </div>
+            </div>
+          </div>
+          <div class="settings-group">
+            <button type="button" class="settings-group-toggle" aria-expanded="false">
+              <svg class="icon" aria-hidden="true"><use href="#i-terminal"/></svg>工具与自动化
+              <span class="settings-group-arrow"><svg class="icon" aria-hidden="true"><use href="#i-chev"/></svg></span>
+            </button>
+          </div>
+          <div class="settings-group">
+            <button type="button" class="settings-group-toggle" aria-expanded="false">
+              <svg class="icon" aria-hidden="true"><use href="#i-shield"/></svg>高级设置
+              <span class="settings-group-arrow"><svg class="icon" aria-hidden="true"><use href="#i-chev"/></svg></span>
+            </button>
+          </div>
+          <div class="settings-group">
+            <button type="button" class="settings-group-toggle" aria-expanded="false">
+              <svg class="icon" aria-hidden="true"><use href="#i-env"/></svg>数据与维护
+              <span class="settings-group-arrow"><svg class="icon" aria-hidden="true"><use href="#i-chev"/></svg></span>
+            </button>
+          </div>
+        </nav>
+      </aside>
+
+      <section class="settings-page">
+        <header class="settings-page-head">
+          <h2 class="settings-page-title">模型与渠道</h2>
+        </header>
+        <div class="settings-page-content">
+          <div class="models-layout">
+            <nav class="models-nav" aria-label="渠道">
+              <span class="models-nav-group">支持的渠道</span>
+              <button type="button" class="models-nav-item">
+                <span class="mark mark-gpt" aria-hidden="true">G</span>
+                <span class="models-nav-text"><span class="models-nav-name">GPT</span><span class="models-nav-sub">Codex</span></span>
+              </button>
+              <button type="button" class="models-nav-item">
+                <span class="mark mark-glm" aria-hidden="true">Z</span>
+                <span class="models-nav-text"><span class="models-nav-name">GLM</span><span class="models-nav-sub">Claude</span></span>
+              </button>
+              <button type="button" class="models-nav-item">
+                <span class="mark mark-cl" aria-hidden="true">C</span>
+                <span class="models-nav-text"><span class="models-nav-name">Claude</span><span class="models-nav-sub">Claude</span></span>
+              </button>
+              <button type="button" class="models-nav-item" aria-current="page" data-nav="dsh-deepseek">
+                <span class="mark mark-ds" aria-hidden="true">DS</span>
+                <span class="models-nav-text"><span class="models-nav-name">DeepSeek</span><span class="models-nav-sub">API 直连</span></span>
+              </button>
+              <button type="button" class="models-nav-item">
+                <span class="mark mark-pi" aria-hidden="true">Pi</span>
+                <span class="models-nav-text"><span class="models-nav-name">Pi</span><span class="models-nav-sub">Pi</span></span>
+              </button>
+              <span class="models-nav-group">第三方</span>
+              <button type="button" class="models-nav-add">+ Codex 方案</button>
+              <button type="button" class="models-nav-add">+ Claude 方案</button>
+              <button type="button" class="models-nav-add">+ DSH 方案</button>
+              <span class="models-nav-sep" aria-hidden="true"></span>
+              <button type="button" class="models-nav-item plain">快速选择</button>
+              <button type="button" class="models-nav-item plain">常用预设</button>
+            </nav>
+
+            <div class="models-detail">
+              <div class="channel-page">
+
+                <header class="ch-head">
+                  <span class="ch-mark" aria-hidden="true">DS</span>
+                  <div class="ch-id">
+                    <h3 class="ch-name">DeepSeek</h3>
+                  </div>
+                  <p class="ch-sub" title="DeepSeek 官方 · 支持 API 直连、DSH 桌面版和源码克隆">DeepSeek 官方 · 支持 API 直连、DSH 桌面版和源码克隆</p>
+                  <label class="ch-hide"><input type="checkbox" id="hide-in-picker"> 在模型选择里隐藏</label>
+                  <button type="button" class="ch-balance" id="balance" title="点击重新查询余额">
+                    <svg class="icon" aria-hidden="true"><use href="#i-refresh"/></svg>
+                    <span id="balance-text">余额 ¥32.52</span>
+                  </button>
+                </header>
+
+                <section class="ch-section" aria-labelledby="ch-run">
+                  <h4 class="ch-title" id="ch-run">运行方式</h4>
+                  <div class="opt-list" role="radiogroup" aria-labelledby="ch-run">
+                    <label class="opt">
+                      <input type="radio" name="source" value="api" checked>
+                      <span class="opt-name">API 直连</span>
+                      <span class="opt-desc">不装 DeepSeek Harness，Studio 直接请求官方接口</span>
+                    </label>
+                    <label class="opt">
+                      <input type="radio" name="source" value="auto">
+                      <span class="opt-name">桌面版（自动找）</span>
+                      <span class="opt-desc">用本机装好的 DeepSeek Harness，它自己更新</span>
+                    </label>
+                    <label class="opt">
+                      <input type="radio" name="source" value="clone">
+                      <span class="opt-name">源码克隆</span>
+                      <span class="opt-desc">用你自己拉下来、构建的 DSH 源码</span>
+                    </label>
+                  </div>
+                  <dl class="spec">
+                    <dt>支持</dt>
+                    <dd id="spec-can">流式回复 · 读写文件 · 执行命令 · AMO 工具 · 图片（Flash）· 消息排队</dd>
+                    <dt>暂不支持</dt>
+                    <dd class="quiet" id="spec-cant">外部 MCP · 分支 · 终端接管 · 自动压缩</dd>
+                    <dt class="spec-perm">权限</dt>
+                    <dd class="spec-perm">默认只读；要改工程，在会话里选「完全访问」，执行工具不逐项审批</dd>
+                  </dl>
+                  <div class="loc-row" id="loc-row" hidden>
+                    <label class="ch-label" for="loc">位置</label>
+                    <input class="field" id="loc" placeholder="例如 G:\PROJECT\deepseek-harness">
+                    <button type="button" class="btn-ghost small">选择文件夹…</button>
+                    <button type="button" class="btn-primary small" disabled>保存</button>
+                  </div>
+                  <p class="ch-hint" id="loc-hint" hidden></p>
+                  <div class="ch-status">
+                    <span class="ch-active">现在用的是 <b id="active-name">API 直连</b></span>
+                    <button type="button" class="btn-ghost small" id="check">检查</button>
+                  </div>
+                  <p class="ch-result" id="check-result" role="status"><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg><span id="check-text">API Key 可用 · 已连接官方模型列表（未调用模型）</span></p>
+                </section>
+
+                <section class="ch-section" aria-labelledby="auth-title">
+                  <h4 class="ch-title" id="auth-title">API Key</h4>
+                  <div class="ch-auth" id="auth-group" role="radiogroup" aria-label="DeepSeek 登录方式" hidden>
+                    <label><input type="radio" name="auth" value="account" checked>DSH 桌面版的账号</label>
+                    <label><input type="radio" name="auth" value="key">API Key</label>
+                  </div>
+                  <div class="ch-account" id="account-row" hidden>
+                    <p>桌面版还没有登录 DeepSeek 账号：打开 DeepSeek Harness 桌面版登录一次，再回来点「重新检测」。</p>
+                    <button type="button" class="btn-ghost small">重新检测</button>
+                  </div>
+                  <div id="key-block">
+                    <p class="ch-keystate" id="key-state">
+                      <span class="ch-dot" aria-hidden="true"></span>
+                      <b id="key-state-text">Key 已保存</b>
+                      <span class="ch-where" id="key-where">存在 Windows 凭据管理器里，仅由 Studio 请求 DeepSeek 官方接口时使用。</span>
+                    </p>
+                    <div class="ch-keyrow">
+                      <input class="field" id="key-input" type="password" autocomplete="off" aria-label="DeepSeek API Key" placeholder="填新的 Key 替换现在的">
+                      <button type="button" class="btn-primary small" id="key-save" disabled>保存</button>
+                      <button type="button" class="btn-ghost small" id="key-clear">删除</button>
+                    </div>
+                  </div>
+                </section>
+
+                <section class="ch-section" aria-labelledby="ch-models">
+                  <h4 class="ch-title" id="ch-models">型号顺序和默认</h4>
+                  <p class="ch-hint">拖动调整各处列出的顺序，也可以选中一行按 Alt ↑ / Alt ↓。设成默认的型号，新会话没选型号时用它；只影响之后新开的会话。</p>
+                  <p class="ch-hint">隐藏的型号会从选择列表里移除，可在下面恢复。</p>
+                  <div class="model-list" id="model-list" role="list" aria-label="型号顺序">
+                    <div class="model-row" role="listitem" tabindex="0" data-model="flash" aria-label="DeepSeek Flash，第 1 个，默认">
+                      <span class="model-grip" aria-hidden="true" title="拖动排序"><svg class="icon" aria-hidden="true"><use href="#i-grip"/></svg></span>
+                      <span class="model-idx" aria-hidden="true">1</span>
+                      <span class="model-name">DeepSeek Flash</span>
+                      <label class="model-pick"><input type="radio" name="model-default" value="flash" checked>默认</label>
+                      <button type="button" class="model-hide" data-model="flash">隐藏</button>
+                    </div>
+                    <div class="model-row" role="listitem" tabindex="0" data-model="pro" aria-label="DeepSeek V4 Pro，第 2 个">
+                      <span class="model-grip" aria-hidden="true" title="拖动排序"><svg class="icon" aria-hidden="true"><use href="#i-grip"/></svg></span>
+                      <span class="model-idx" aria-hidden="true">2</span>
+                      <span class="model-name">DeepSeek V4 Pro</span>
+                      <label class="model-pick"><input type="radio" name="model-default" value="pro">默认</label>
+                      <button type="button" class="model-hide" data-model="pro">隐藏</button>
+                    </div>
+                  </div>
+                  <div id="hidden-block" hidden>
+                    <h5 class="mini-title">已隐藏的型号</h5>
+                    <div class="model-list" id="hidden-list" role="list" aria-label="已隐藏的型号"></div>
+                  </div>
+                  <div class="field-grid">
+                    <label class="ch-label" for="effort">默认思考强度</label>
+                    <select class="field" id="effort" aria-label="默认思考强度">
+                      <option value="">跟随型号自己的默认</option>
+                      <option value="max" selected>最高</option>
+                    </select>
+                    <label class="ch-label" for="perm">默认权限</label>
+                    <select class="field" id="perm" aria-label="默认权限">
+                      <option value="" selected>使用默认（只读）</option>
+                      <option value="read-only">只读</option>
+                      <option value="full-access">完全访问</option>
+                    </select>
+                  </div>
+                  <div class="ch-actions">
+                    <button type="button" class="btn-ghost small" id="models-reset">恢复型号顺序和默认</button>
+                  </div>
+                </section>
+
+                <section class="ch-section" aria-labelledby="ch-compact">
+                  <h4 class="ch-title" id="ch-compact">自动压缩点</h4>
+                  <p class="ch-hint" id="compact-hint">API 直连暂不自动压缩。上下文过长时，请新建会话并附上前一段工作的摘要。</p>
+                </section>
+
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+    <span class="settings-grip" aria-hidden="true"></span>
+  </div>
+</div>
+
+<script>
+  const page = document.querySelector(".channel-page");
+  const $ = (selector, root = document) => root.querySelector(selector);
+  const $$ = (selector, root = document) => Array.from(root.querySelectorAll(selector));
+
+  const COPY = {
+    api: {
+      name: "API 直连",
+      nav: "API 直连",
+      can: "流式回复 · 读写文件 · 执行命令 · AMO 工具 · 图片（Flash）· 消息排队",
+      cant: "外部 MCP · 分支 · 终端接管 · 自动压缩",
+      result: "API Key 可用 · 已连接官方模型列表（未调用模型）",
+      compact: "API 直连暂不自动压缩。上下文过长时，请新建会话并附上前一段工作的摘要。",
+      where: "存在 Windows 凭据管理器里，仅由 Studio 请求 DeepSeek 官方接口时使用。"
+    },
+    auto: {
+      name: "桌面版",
+      nav: "DSH",
+      can: "DSH 原生的上下文和工具 · 消息排队 · 图片（看型号）",
+      cant: "分支 · 终端接管",
+      result: "用 DeepSeek Harness 桌面版（没调用模型）",
+      compact: "DSH 自己管理：上下文到模型窗口的 80% 时自动压缩，Studio 不能改。",
+      where: "存在 Windows 凭据管理器里，只在启动 DSH 时交给它。"
+    },
+    clone: {
+      name: "源码克隆",
+      nav: "DSH",
+      can: "DSH 原生的上下文和工具 · 消息排队 · 图片（看型号）",
+      cant: "分支 · 终端接管",
+      result: "源码克隆能启动，打开了一个 DSH 会话（没调用模型）",
+      compact: "DSH 自己管理：上下文到模型窗口的 80% 时自动压缩，Studio 不能改。",
+      where: "存在 Windows 凭据管理器里，只在启动 DSH 时交给它。"
+    }
+  };
+  const MODEL_NAMES = { flash: "DeepSeek Flash", pro: "DeepSeek V4 Pro" };
+
+  const state = { source: "api", key: "saved", auth: "account", checked: true, defaultModel: "flash", hidden: new Set(), hideInPicker: false };
+
+  function keyUsable() {
+    return state.key === "saved";
+  }
+
+  function renderSource() {
+    const copy = COPY[state.source];
+    const dsh = state.source !== "api";
+    page.dataset.source = state.source;
+    $("#spec-can").textContent = copy.can;
+    $("#spec-cant").textContent = copy.cant;
+    $$(".spec-perm").forEach((el) => (el.hidden = state.source !== "api"));
+    $("#active-name").textContent = copy.name;
+    $("#compact-hint").textContent = copy.compact;
+    $("#auth-title").textContent = dsh ? "登录" : "API Key";
+    $("#key-where").textContent = copy.where;
+    $("#loc-row").hidden = !dsh;
+    $("#loc-hint").hidden = !dsh;
+    if (dsh) {
+      $("#loc").placeholder = state.source === "auto" ? "桌面版装在哪个文件夹，例如 D:\\Apps\\DeepSeek Harness" : "例如 G:\\PROJECT\\deepseek-harness";
+      $("#loc-hint").textContent = state.source === "auto"
+        ? "装好桌面版后回到这里就会用上；装在别的文件夹，在下面选它的文件夹。"
+        : "更新：在源码目录运行 git pull、pnpm install、pnpm run build:artifacts，再点「检查」。";
+    }
+    renderAuth();
+    renderResult();
+    renderNav();
+  }
+
+  function renderAuth() {
+    const dsh = state.source !== "api";
+    $("#auth-group").hidden = !dsh;
+    $("#account-row").hidden = !dsh || state.auth !== "account";
+    $("#key-block").hidden = dsh && state.auth !== "key";
+    renderKey();
+  }
+
+  function renderKey() {
+    const saved = state.key === "saved";
+    $("#key-state").classList.toggle("is-empty", !saved);
+    $("#key-state-text").textContent = saved ? "Key 已保存" : "还没有 Key";
+    $("#key-input").placeholder = saved ? "填新的 Key 替换现在的" : "sk-…（DeepSeek 开放平台的 API Key）";
+    $("#key-clear").hidden = !saved;
+    $("#key-save").disabled = !$("#key-input").value.trim();
+  }
+
+  function renderResult() {
+    const usable = state.source === "api" ? keyUsable() : state.auth === "account" || keyUsable();
+    const show = state.checked && usable;
+    $("#check-result").hidden = !show;
+    if (show) $("#check-text").textContent = COPY[state.source].result;
+  }
+
+  function renderNav() {
+    const item = $('[data-nav="dsh-deepseek"]');
+    $(".models-nav-sub", item).textContent = COPY[state.source].nav + (state.hideInPicker ? " · 已隐藏" : "");
+    item.classList.toggle("is-hidden", state.hideInPicker);
+  }
+
+  function renderModels() {
+    const rows = $$("#model-list .model-row");
+    rows.forEach((row) => (row.hidden = state.hidden.has(row.dataset.model)));
+    const visible = rows.filter((row) => !row.hidden);
+    visible.forEach((row, index) => {
+      $(".model-idx", row).textContent = String(index + 1);
+      const hide = $(".model-hide", row);
+      hide.disabled = visible.length === 1;
+      hide.title = hide.disabled ? "每个渠道至少保留一个可选型号" : "从型号选择中隐藏";
+      row.setAttribute("aria-label", `${MODEL_NAMES[row.dataset.model]}，第 ${index + 1} 个${row.dataset.model === state.defaultModel ? "，默认" : ""}`);
+    });
+    $$('input[name="model-default"]').forEach((input) => (input.checked = input.value === state.defaultModel));
+
+    const list = $("#hidden-list");
+    list.textContent = "";
+    state.hidden.forEach((id) => {
+      const row = document.createElement("div");
+      row.className = "model-row is-parked";
+      row.setAttribute("role", "listitem");
+      const name = document.createElement("span");
+      name.className = "model-name";
+      name.textContent = MODEL_NAMES[id];
+      const show = document.createElement("button");
+      show.type = "button";
+      show.className = "model-hide";
+      show.textContent = "显示";
+      show.addEventListener("click", () => {
+        state.hidden.delete(id);
+        renderModels();
+      });
+      row.append(name, show);
+      list.append(row);
+    });
+    $("#hidden-block").hidden = state.hidden.size === 0;
+  }
+
+  function hideModel(id) {
+    const rows = $$("#model-list .model-row").filter((row) => !row.hidden);
+    if (rows.length <= 1) return;
+    state.hidden.add(id);
+    if (state.defaultModel === id) state.defaultModel = rows.find((row) => row.dataset.model !== id).dataset.model;
+    renderModels();
+  }
+
+  function setKey(next) {
+    state.key = next;
+    if (next === "empty") state.checked = false;
+    $$("button[data-key]").forEach((button) => button.setAttribute("aria-pressed", String(button.dataset.key === next)));
+    renderKey();
+    renderResult();
+  }
+
+  $$('input[name="source"]').forEach((input) =>
+    input.addEventListener("change", () => {
+      state.source = input.value;
+      state.checked = false;
+      if (state.source === "api") state.auth = "account";
+      renderSource();
+    })
+  );
+
+  $$('input[name="auth"]').forEach((input) =>
+    input.addEventListener("change", () => {
+      state.auth = input.value;
+      renderAuth();
+      renderResult();
+    })
+  );
+
+  $("#hide-in-picker").addEventListener("change", (event) => {
+    state.hideInPicker = event.target.checked;
+    renderNav();
+  });
+
+  $("#balance").addEventListener("click", () => {
+    const button = $("#balance");
+    const text = $("#balance-text");
+    const original = text.textContent;
+    button.disabled = true;
+    text.textContent = "查询中…";
+    window.setTimeout(() => {
+      text.textContent = original;
+      button.disabled = false;
+    }, 650);
+  });
+
+  $("#check").addEventListener("click", () => {
+    const button = $("#check");
+    state.checked = false;
+    renderResult();
+    button.disabled = true;
+    button.textContent = "检查中…";
+    window.setTimeout(() => {
+      button.disabled = false;
+      button.textContent = "检查";
+      state.checked = true;
+      renderResult();
+    }, 750);
+  });
+
+  $("#key-input").addEventListener("input", () => {
+    $("#key-save").disabled = !$("#key-input").value.trim();
+  });
+
+  $("#key-save").addEventListener("click", () => {
+    if (!$("#key-input").value.trim()) return;
+    $("#key-input").value = "";
+    setKey("saved");
+  });
+
+  $("#key-clear").addEventListener("click", () => setKey("empty"));
+
+  $$("button[data-key]").forEach((button) => button.addEventListener("click", () => setKey(button.dataset.key)));
+
+  $$("#model-list .model-hide").forEach((button) => button.addEventListener("click", () => hideModel(button.dataset.model)));
+
+  $$('input[name="model-default"]').forEach((input) =>
+    input.addEventListener("change", () => {
+      state.defaultModel = input.value;
+      renderModels();
+    })
+  );
+
+  // 行可以被键盘移动（Alt ↑ / ↓），和 App 里一样，用来演示顺序是活的。
+  $$("#model-list .model-row").forEach((row) =>
+    row.addEventListener("keydown", (event) => {
+      if (!event.altKey || (event.key !== "ArrowUp" && event.key !== "ArrowDown")) return;
+      event.preventDefault();
+      const list = $("#model-list");
+      const rows = $$(".model-row", list).filter((item) => !item.hidden);
+      const index = rows.indexOf(row);
+      const target = rows[index + (event.key === "ArrowUp" ? -1 : 1)];
+      if (!target) return;
+      if (event.key === "ArrowUp") list.insertBefore(row, target);
+      else target.after(row);
+      renderModels();
+      row.focus();
+    })
+  );
+
+  $("#models-reset").addEventListener("click", () => {
+    state.defaultModel = "flash";
+    state.hidden.clear();
+    $("#effort").value = "max";
+    $("#perm").value = "";
+    renderModels();
+  });
+
+  $$("button[data-theme]").forEach((button) =>
+    button.addEventListener("click", () => {
+      document.documentElement.dataset.theme = button.dataset.theme;
+      $$("button[data-theme]").forEach((item) => item.setAttribute("aria-pressed", String(item === button)));
+    })
+  );
+
+  $$("button[data-size]").forEach((button) =>
+    button.addEventListener("click", () => {
+      $("#dialog").dataset.size = button.dataset.size;
+      $$("button[data-size]").forEach((item) => item.setAttribute("aria-pressed", String(item === button)));
+    })
+  );
+
+  renderModels();
+  renderSource();
+</script>
+</body>
+</html>

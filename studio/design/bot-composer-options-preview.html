@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>机器人聊天输入框方案</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 42px 24px 64px; background: #f2f3ef; color: #25392c; font: 15px/1.5 "Microsoft YaHei UI", "Segoe UI", sans-serif; }
+  main { max-width: 1120px; margin: auto; }
+  h1 { font-size: 22px; margin: 0 0 8px; font-weight: 650; }
+  .intro { color: #586a5d; margin: 0 0 30px; }
+  section { margin: 0 0 32px; }
+  h2 { font-size: 17px; margin: 0 0 5px; font-weight: 650; }
+  .description { margin: 0 0 12px; color: #586a5d; font-size: 13px; }
+  .chat { background: #f9faf8; border: 1px solid #d9dfd6; border-radius: 10px; padding: 28px 28px 16px; }
+  .conversation { height: 86px; color: #526658; font-size: 14px; }
+  .composer { background: white; border: 1px solid #b9c9b4; border-radius: 17px; min-height: 175px; padding: 24px 23px 14px; display: flex; flex-direction: column; justify-content: space-between; }
+  .placeholder { color: #61766b; font-size: 16px; letter-spacing: .01em; }
+  .toolbar { display: flex; align-items: center; gap: 18px; min-height: 38px; color: #536b5c; }
+  .icon { width: 21px; height: 21px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+  .add { display: grid; place-items: center; width: 26px; height: 30px; color: #607566; }
+  .config { display: flex; align-items: center; gap: 8px; color: #52665a; font-size: 13px; white-space: nowrap; }
+  .config-label { color: #66796b; }
+  .divider { width: 1px; height: 15px; background: #d7dfd6; margin: 0 1px; }
+  .permission { display: flex; align-items: center; gap: 5px; }
+  .permission .icon { width: 16px; height: 16px; }
+  .more { display: flex; align-items: center; gap: 6px; color: #5d7062; white-space: nowrap; }
+  .more .icon { width: 18px; height: 18px; }
+  .send { margin-left: auto; width: 39px; height: 39px; border-radius: 50%; background: #f0f2ef; color: #829184; display: grid; place-items: center; }
+  .send .icon { width: 19px; height: 19px; }
+  @media(max-width:600px) { body { padding: 24px 14px; } .chat { padding: 18px 12px 12px; } .composer { padding: 18px 15px 12px; } .toolbar { gap: 10px; flex-wrap: wrap; } .config { font-size: 12px; gap: 5px; } .placeholder { font-size: 14px; } }
+</style>
+</head>
+<body>
+<main>
+  <h1>机器人聊天输入框</h1>
+  <p class="intro">两种方案使用相同的聊天区域，仅调整输入框底部的配置展示。</p>
+  <section>
+    <h2>A · 显示当前配置</h2>
+    <p class="description">模型、思考强度和权限作为静态文字显示。</p>
+    <div class="chat">
+      <div class="conversation">机器人会在这里回复消息。</div>
+      <div class="composer">
+        <div class="placeholder">继续推进这个会话，Ctrl+Enter 发送，Enter 或 Shift+Enter 换行，输入 / 看命令</div>
+        <div class="toolbar">
+          <span class="add" aria-label="添加附件"><svg class="icon" viewBox="0 0 24 24"><path d="M12 3v18M3 12h18"/></svg></span>
+          <div class="config"><span class="config-label">当前配置</span><span>GPT-6-Luna</span><span class="divider"></span><span>低</span><span class="divider"></span><span>只读</span></div>
+          <span class="more"><svg class="icon" viewBox="0 0 24 24"><path d="M4 7h10m4 0h2M4 17h3m4 0h9M14 5v4M7 15v4"/></svg>更多选项</span>
+          <span class="send"><svg class="icon" viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></svg></span>
+        </div>
+      </div>
+    </div>
+  </section>
+  <section>
+    <h2>B · 不显示配置</h2>
+    <p class="description">输入框只保留聊天操作，配置在机器人设置中查看。</p>
+    <div class="chat">
+      <div class="conversation">机器人会在这里回复消息。</div>
+      <div class="composer">
+        <div class="placeholder">继续推进这个会话，Ctrl+Enter 发送，Enter 或 Shift+Enter 换行，输入 / 看命令</div>
+        <div class="toolbar">
+          <span class="add" aria-label="添加附件"><svg class="icon" viewBox="0 0 24 24"><path d="M12 3v18M3 12h18"/></svg></span>
+          <span class="more"><svg class="icon" viewBox="0 0 24 24"><path d="M4 7h10m4 0h2M4 17h3m4 0h9M14 5v4M7 15v4"/></svg>更多选项</span>
+          <span class="send"><svg class="icon" viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></svg></span>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+</body>
+</html>
