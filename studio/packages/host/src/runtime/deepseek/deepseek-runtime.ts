@@ -13,6 +13,7 @@ import { RuntimeBase, type SessionRuntimeApi, type SendOptions, type SendMode } 
 import { queueMessagePurpose } from "../message-purpose.js";
 import { deepSeekClient } from "./api.js";
 import { amoDirectTool, fileTools } from "./tools.js";
+import { readDeepSeekMaxOutput } from "./settings.js";
 
 type Pending = { itemId: Id; content: MessageParam["content"]; text: string; options: SendOptions };
 type Running = { controller: AbortController; done: Promise<void> };
@@ -180,7 +181,7 @@ export class DeepSeekRuntime extends RuntimeBase implements SessionRuntimeApi {
           if (agent) this.updateItem(agent, (row) => row.type === "agent" ? { ...row, markdown: text, streaming: !end } : row);
           if (reasoning) this.updateItem(reasoning, (row) => row.type === "reasoning" ? { ...row, text: thought, streaming: !end } : row);
         };
-        const stream = client.messages.stream({ model: session.options.model ?? "deepseek-flash", max_tokens: 16384, ...(session.options.effort === "off" ? { thinking: { type: "disabled" } } : { output_config: { effort } }), system, messages: history, tools: tools.map((t) => ({ name: t.name, description: t.description, input_schema: t.schema as Anthropic.Tool["input_schema"] })) }, { signal });
+        const stream = client.messages.stream({ model: session.options.model ?? "deepseek-flash", max_tokens: readDeepSeekMaxOutput(this.store), ...(session.options.effort === "off" ? { thinking: { type: "disabled" } } : { output_config: { effort } }), system, messages: history, tools: tools.map((t) => ({ name: t.name, description: t.description, input_schema: t.schema as Anthropic.Tool["input_schema"] })) }, { signal });
         stream.on("streamEvent", (event) => {
           if (delivered || event.type !== "message_start") return;
           delivered = true;

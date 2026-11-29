@@ -4,6 +4,7 @@ import { homedir } from "node:os";
 import { delimiter, join } from "node:path";
 import { DSH_DESKTOP_ARGS, dshDesktopDir, locateDshDesktop, type DshDesktopFound } from "@amo-studio/locate";
 import type { DshCheck, DshStatus } from "@amo-studio/protocol";
+import { readDeepSeekMaxOutput } from "../deepseek/settings.js";
 
 // Everything Studio relies on in DeepSeek Harness (stage 17, plans/done/stage-17-dsh.md; spikes s17-00/01): the desktop app
 // (2026-10-26: the default when it is installed; it updates itself) or a source clone the person builds and pulls.
@@ -310,7 +311,7 @@ export function dshStatus(kv: KvStore, env: NodeJS.ProcessEnv = process.env, key
   if (readDshSource(kv) === "api") return {
     source: "api", active: { kind: "api", version: null }, unavailable: keySaved ? null : "请先保存 DeepSeek API Key",
     desktop: null, desktopDir: null, desktopChosen: readDshDesktopPath(kv), path: readDshPath(kv), version: null, commit: null, commitDate: null, built: false, node: null,
-    check: readDshCheck(kv), auth: "key", account: { file: "", signedIn: false }, keySaved,
+    check: readDshCheck(kv), auth: "key", account: { file: "", signedIn: false }, keySaved, maxOutputTokens: readDeepSeekMaxOutput(kv),
   };
   const path = readDshPath(kv);
   const accountFile = dshAccountFile(env);
@@ -335,6 +336,6 @@ export function dshStatus(kv: KvStore, env: NodeJS.ProcessEnv = process.env, key
     check: readDshCheck(kv),
     auth: readDshAuth(kv, keySaved),
     account: { file: accountFile, signedIn: dshAccountSignedIn(accountFile) },
-    keySaved,
+    keySaved, maxOutputTokens: readDeepSeekMaxOutput(kv),
   };
 }

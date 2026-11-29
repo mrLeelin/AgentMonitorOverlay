@@ -4,6 +4,7 @@ import { isCommon, projectWorkspaces, type DshStatus, type FolderAccessStatus, t
 import { dshDesktopIn } from "@amo-studio/locate";
 import { DSH_ACCOUNT_OPTIONS_KEY, DSH_AUTH_KEY, DSH_CHECK_KEY, DSH_DESKTOP_PATH_KEY, DSH_KEY_CREDENTIAL, DSH_OPTIONS_KEY, DSH_PATH_KEY, DSH_SOURCE_KEY, describeDsh, dshStatus, readDshSource } from "../../runtime/dsh/install.js";
 import { checkDeepSeekKey } from "../../runtime/deepseek/api.js";
+import { DEEPSEEK_MAX_OUTPUT_MAX, DEEPSEEK_MAX_OUTPUT_MIN, setDeepSeekMaxOutput } from "../../runtime/deepseek/settings.js";
 import type { DshRuntime } from "../../runtime/dsh/dsh-runtime.js";
 import { HostError } from "../../core/shared.js";
 import { Feature } from "../../core/feature.js";
@@ -30,9 +31,15 @@ export class DshFeature extends Feature {
   /**
    * 设置's changes: `source` ("auto": the desktop app when installed; "clone"), `desktopPath` (the desktop app's folder
    * when it is installed somewhere else, null: look for it), `path` (the clone's folder) and/or `auth` (how the
-   * built-in DeepSeek signs in: "account" in the desktop app, or "key").
+   * built-in DeepSeek signs in: "account" in the desktop app, or "key"), and/or `maxOutputTokens` (API 直连 一轮回复最多输出
+   * 多少 token, null: the default; 2026-11-30 the person: 撞到上限要能自己调).
    */
-  update(body: { source?: unknown; path?: unknown; desktopPath?: unknown; auth?: unknown }): DshStatus {
+  update(body: { source?: unknown; path?: unknown; desktopPath?: unknown; auth?: unknown; maxOutputTokens?: unknown }): DshStatus {
+    // API 直连的「单次回复上限」独立于 DSH 那几项：单独改它时只存这一个值（2026-11-30）。
+    if (body.maxOutputTokens !== undefined) {
+      this.setMaxOutputTokens(body.maxOutputTokens);
+      if (body.source === undefined && body.path === undefined && body.desktopPath === undefined && body.auth === undefined) return this.status();
+    }
     if (body.auth !== undefined) {
       if (body.auth !== "account" && body.auth !== "key") throw new HostError("bad_request", 'auth must be "account" or "key"');
       this.store.setKv(DSH_AUTH_KEY, body.auth);
@@ -89,6 +96,16 @@ export class DshFeature extends Feature {
     this.forgetOptions();
     this.profilesChanged();
     return this.status();
+  }
+
+  /** API 直连的「单次回复上限」：整数 token 数，或 null 改回默认值。 */
+  private setMaxOutputTokens(value: unknown): void {
+    if (value === null || value === "") {
+      setDeepSeekMaxOutput(this.store, null);
+      return;
+    }
+    if (typeof value !== "number" || !Number.isInteger(value) || value < DEEPSEEK_MAX_OUTPUT_MIN || value > DEEPSEEK_MAX_OUTPUT_MAX) throw new HostError("bad_request", `单次回复上限要在 ${DEEPSEEK_MAX_OUTPUT_MIN} 到 ${DEEPSEEK_MAX_OUTPUT_MAX} 之间`);
+    setDeepSeekMaxOutput(this.store, value);
   }
 
   async check(): Promise<DshStatus> {

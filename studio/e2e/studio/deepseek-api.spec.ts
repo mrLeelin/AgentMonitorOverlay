@@ -18,6 +18,11 @@ test("DeepSeek adds API direct alongside desktop and clone, with no installed en
     await expect(section.getByTestId("dsh-auth-account")).toHaveCount(0);
     await expect(section.getByTestId("dsh-path")).toHaveCount(0);
     await expect(section.getByText(/不需要安装 DeepSeek Harness/)).toBeVisible();
+    // 2026-11-30, the person: the single reply cap must be adjustable instead of fixed at 16384.
+    await expect(section.getByTestId("dsh-max-output-input")).toHaveValue("16384");
+    await section.getByTestId("dsh-max-output-input").fill("32768");
+    await section.getByTestId("dsh-max-output-save").click();
+    await expect(section.getByTestId("dsh-max-output-input")).toHaveValue("32768");
     await section.getByTestId("dsh-key-input").fill("sk-e2e-placeholder");
     await section.getByTestId("dsh-key-save").click();
     await expect(section.getByTestId("dsh-key")).toContainText("Key 已保存");

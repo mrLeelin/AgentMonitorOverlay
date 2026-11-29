@@ -7,6 +7,7 @@ import type { ModelProfile, Session } from "@amo-studio/protocol";
 import { Store } from "../../store/store.js";
 import { DeepSeekRuntime } from "./deepseek-runtime.js";
 import { deepSeekClient } from "./api.js";
+import { DEEPSEEK_MAX_OUTPUT_DEFAULT, DEEPSEEK_MAX_OUTPUT_KEY } from "./settings.js";
 
 const profiles: ModelProfile[] = [{ id: "dsh-deepseek", label: "DeepSeek", runtime: "deepseek", provider: null, model: "deepseek-flash" }];
 let root: string, store: Store, runtime: DeepSeekRuntime, mock: ClaudeMockServer;
@@ -87,6 +88,26 @@ it("skips a tool block when the output limit stops generation and leaves no dang
   expect(items).toContainEqual(expect.objectContaining({ type: "notice", message: expect.stringContaining("输出上限") }));
   expect(() => readFileSync(join(workspace.path, "truncated.txt"))).toThrow();
   expect(store.getKv(`deepseek:history:${s.id}`)?.value).not.toContain("toolu_truncated");
+});
+
+it("sends the default 16384 as the single reply cap", async () => {
+  const fetchMock = streamOnce(opened, finished("end_turn"));
+  const s = await start("hello"); await ended(s);
+  expect(JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body))).toMatchObject({ max_tokens: DEEPSEEK_MAX_OUTPUT_DEFAULT });
+});
+
+it("sends the single reply cap saved in 设置 (2026-11-30, the person: it must be adjustable)", async () => {
+  store.setKv(DEEPSEEK_MAX_OUTPUT_KEY, "32768");
+  const fetchMock = streamOnce(opened, finished("end_turn"));
+  const s = await start("hello"); await ended(s);
+  expect(JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body))).toMatchObject({ max_tokens: 32768 });
+});
+
+it("falls back to the default cap when the saved one cannot be sent", async () => {
+  store.setKv(DEEPSEEK_MAX_OUTPUT_KEY, "999999");
+  const fetchMock = streamOnce(opened, finished("end_turn"));
+  const s = await start("hello"); await ended(s);
+  expect(JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body))).toMatchObject({ max_tokens: DEEPSEEK_MAX_OUTPUT_DEFAULT });
 });
 
 it.each([["off", { thinking: { type: "disabled" } }], ["high", { output_config: { effort: "high" } }], ["max", { output_config: { effort: "max" } }]])("maps %s to DeepSeek thinking settings and reads final token usage", async (effort, expected) => {

@@ -18,6 +18,7 @@ export function DshSection({ link, credentialId }: { link: HostLink; credentialI
   const [text, setText] = useState("");
   const [desktopText, setDesktopText] = useState("");
   const [keyText, setKeyText] = useState("");
+  const [maxText, setMaxText] = useState("");
   const [busy, setBusy] = useState<"save" | "check" | null>(null);
   const [message, setMessage] = useState<{ text: string; error?: boolean } | null>(null);
 
@@ -27,13 +28,16 @@ export function DshSection({ link, credentialId }: { link: HostLink; credentialI
         setStatus(s);
         setText(s.path ?? "");
         setDesktopText(s.desktopChosen ?? "");
+        setMaxText(String(s.maxOutputTokens));
       })
       .catch(() => undefined);
   }, [link]);
 
   async function reload() {
     try {
-      setStatus(await call(link, "GET /api/dsh"));
+      const s = await call(link, "GET /api/dsh");
+      setStatus(s);
+      setMaxText(String(s.maxOutputTokens));
     } catch {
       // the Host is away: the page shows what it last had
     }
@@ -57,11 +61,12 @@ export function DshSection({ link, credentialId }: { link: HostLink; credentialI
     }
   }
 
-  async function put(body: { path?: string | null; source?: "auto" | "clone" | "api"; desktopPath?: string | null; auth?: "account" | "key" }, done: (s: DshStatus) => string | null) {
+  async function put(body: { path?: string | null; source?: "auto" | "clone" | "api"; desktopPath?: string | null; auth?: "account" | "key"; maxOutputTokens?: number | null }, done: (s: DshStatus) => string | null) {
     setBusy("save");
     setMessage(null);
     try {
       const s = await call(link, "PUT /api/dsh", {}, body);
+      setMaxText(String(s.maxOutputTokens));
       setStatus(s);
       if (body.source !== undefined) reloadProfileChoices("dsh-deepseek");
       setText(s.path ?? "");
@@ -79,6 +84,9 @@ export function DshSection({ link, credentialId }: { link: HostLink; credentialI
     put({ path }, (s) => (path ? (s.built ? "已保存。点「检查」确认能用" : "已保存，但还没有构建") : "已清除源码位置"));
 
   const saveDesktop = (desktopPath: string | null) => put({ desktopPath }, () => (desktopPath ? "已保存。点「检查」确认能用" : "改回自动找了"));
+
+  /** API 直连的「单次回复上限」：改了下一轮模型请求就用它（已在跑的会话也一样）。 */
+  const saveMaxOutput = (maxOutputTokens: number) => put({ maxOutputTokens }, (s) => `单次回复上限改成 ${s.maxOutputTokens} token，下一轮就生效。`);
 
   async function browseDesktop() {
     const dir = await pickFolder();
@@ -130,6 +138,30 @@ export function DshSection({ link, credentialId }: { link: HostLink; credentialI
         {direct ? "填写 API Key 即可使用，不需要安装 DeepSeek Harness 或打开客户端。由 Studio 直接连接 DeepSeek 官方接口，支持流式回复、读写文件、执行命令和 AMO 工具。运行中发的消息会排队，Flash 支持图片。" : "用 DeepSeek Harness 自己的框架跑 DeepSeek（上下文管理、工具都是 DSH 原生的）。运行中发的消息会排队，这一轮做完自动接着发（和 DSH 默认的「排队」一样）；图片看型号，DeepSeek-V4.1-Flash 能看图；还不能分支、不能在终端打开。"}
       </span>
       {direct && <span className="settings-hint">默认只读；需要修改工程时，在会话权限里选择「完全访问」（执行工具不逐项审批）。暂不支持外部 MCP、分支、终端接管和自动压缩。</span>}
+      {/* 2026-11-30，人：回复撞上输出上限只能发消息接着写，这个数要能自己调。 */}
+      {direct && (
+        <div className="settings-row" data-testid="dsh-max-output">
+          <span className="settings-label">单次回复上限</span>
+          <input
+            className="field"
+            inputMode="numeric"
+            aria-label="单次回复最多输出的 token"
+            placeholder="默认 16384"
+            value={maxText}
+            disabled={!!busy}
+            onChange={(e) => setMaxText(e.target.value.replace(/[^\d]/g, ""))}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && maxText.trim() && Number(maxText) !== status?.maxOutputTokens) void saveMaxOutput(Number(maxText));
+            }}
+            data-testid="dsh-max-output-input"
+          />
+          <span className="settings-label">token</span>
+          <button type="button" className="btn-primary small" disabled={!!busy || !maxText.trim() || Number(maxText) === status?.maxOutputTokens} onClick={() => void saveMaxOutput(Number(maxText))} data-testid="dsh-max-output-save">
+            保存
+          </button>
+        </div>
+      )}
+      {direct && <span className="settings-hint">一次回复最多写出这么多 token（默认 16384）。写到上限回复会被截断，并提示你发消息继续；改完下一轮就生效，已经在跑的会话也一样。</span>}
       {/* 2026-11-03, the user: a computer that never had old AMO had no way to set the key, and the desktop app works
           once signed in without one. So: the desktop app's account, or a key typed in here. */}
       {!direct && <div className="settings-row" role="group" aria-label="DeepSeek 登录方式">

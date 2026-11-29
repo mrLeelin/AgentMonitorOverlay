@@ -429,6 +429,7 @@
       "anchors": [
         { "label": "DeepSeekRuntime", "path": "studio/packages/host/src/runtime/deepseek/deepseek-runtime.ts", "anchor": "export class DeepSeekRuntime" },
         { "label": "技能列表与 $ 展开", "path": "studio/packages/host/src/runtime/deepseek/deepseek-runtime.ts", "anchor": "private async skillNote" },
+        { "label": "API 直连的设置：单次回复上限（设置 → 模型 → DeepSeek）", "path": "studio/packages/host/src/runtime/deepseek/settings.ts" },
         { "label": "HTTP 客户端", "path": "studio/packages/host/src/runtime/deepseek/api.ts" },
         { "label": "工具", "path": "studio/packages/host/src/runtime/deepseek/tools.ts" }
       ],

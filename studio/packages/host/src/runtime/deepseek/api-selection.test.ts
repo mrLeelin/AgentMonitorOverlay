@@ -17,6 +17,17 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
   const data = await res.json(); if (!res.ok) throw new Error(JSON.stringify(data)); return data as T;
 }
 
+it("saves the API direct 「单次回复上限」 and refuses values it cannot send", async () => {
+  root = mkdtempSync(join(tmpdir(), "amo-studio-test-direct-max-output-"));
+  host = await startHost({ dataDir: join(root, "data"), port: 0, profiles: [{ id: "dsh-deepseek", label: "DeepSeek", runtime: "dsh", provider: "deepseek-official", model: null, credentialId: "deepseek-v4" }], servers: new FakeServers([]), credentials: new StaticCredentialReader({ "deepseek-v4": "test-key" }) });
+  expect(await call<DshStatus>("PUT", "/api/dsh", { source: "api" })).toMatchObject({ source: "api", maxOutputTokens: 16384 });
+  expect(await call<DshStatus>("PUT", "/api/dsh", { maxOutputTokens: 32768 })).toMatchObject({ source: "api", maxOutputTokens: 32768 });
+  expect(await call<DshStatus>("GET", "/api/dsh")).toMatchObject({ maxOutputTokens: 32768 });
+  await expect(call("PUT", "/api/dsh", { maxOutputTokens: 200_000 })).rejects.toThrow(/单次回复上限/);
+  await expect(call("PUT", "/api/dsh", { maxOutputTokens: "big" })).rejects.toThrow(/单次回复上限/);
+  expect(await call<DshStatus>("PUT", "/api/dsh", { maxOutputTokens: null })).toMatchObject({ maxOutputTokens: 16384 });
+});
+
 it("adds API direct without DSH and persists the selection across Host restarts", async () => {
   root = mkdtempSync(join(tmpdir(), "amo-studio-test-direct-selection-"));
   const profiles: ModelProfile[] = [{ id: "dsh-deepseek", label: "DeepSeek", runtime: "dsh", provider: "deepseek-official", model: null, credentialId: "deepseek-v4" }];

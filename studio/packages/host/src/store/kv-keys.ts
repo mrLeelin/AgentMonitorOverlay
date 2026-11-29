@@ -58,6 +58,7 @@ export const KV_KEYS: readonly KvKey[] = [
   { key: "settings:dsh-desktop-path", scope: "global", owner: "runtime/dsh/install.ts", what: "DSH 桌面版的位置" },
   { key: "settings:dsh-source", scope: "global", owner: "runtime/dsh/install.ts", what: "DSH 用桌面版还是克隆" },
   { key: "settings:dsh-auth", scope: "global", owner: "runtime/dsh/install.ts", what: "DSH 用账号还是 API Key" },
+  { key: "settings:deepseek-max-output", scope: "global", owner: "runtime/deepseek/settings.ts", what: "API 直连一轮回复最多输出的 token 数" },
   { key: "settings:scratchpad-shortcut", scope: "global", owner: "features/scratchpad/service.ts", what: "便签窗口的全局快捷键" },
   { key: "settings:scratchpad-safe-newlines", scope: "global", owner: "features/scratchpad/service.ts", what: "便签「复制」是否合并换行" },
   { key: "chat.settings", scope: "global", owner: "runtime/chat-settings.ts", what: "设置 → 界面：对话的设置（会话开始时 runtime 读）" },

@@ -539,6 +539,11 @@ export interface DshStatus {
   account: { file: string; signedIn: boolean };
   /** Whether the built-in DeepSeek's API key is saved. */
   keySaved: boolean;
+  /**
+   * API 直连一轮回复最多输出多少 token（2026-11-30，人：撞到上限要能自己调）：设置里的值，没设置时是默认的 16384。
+   * 这个数只是发给接口的 `max_tokens`；型号真正能写多长由它决定。
+   */
+  maxOutputTokens: number;
 }
 
 export interface DshCheck {
@@ -673,7 +678,7 @@ export interface HostRoutes
   "GET /api/dsh": { req: void; res: DshStatus };
   "GET /api/sessions/:id/choices": { req: void; res: ProfileChoices };
   /** Sets (or with null clears) the clone's folder; it must hold a DSH checkout (`apps/cli`). */
-  "PUT /api/dsh": { req: { path?: string | null; source?: "auto" | "clone" | "api"; desktopPath?: string | null; auth?: "account" | "key" }; res: DshStatus };
+  "PUT /api/dsh": { req: { path?: string | null; source?: "auto" | "clone" | "api"; desktopPath?: string | null; auth?: "account" | "key"; maxOutputTokens?: number | null }; res: DshStatus };
   /** Starts DSH over ACP and opens a session in a scratch folder, without a model call; the result is kept. */
   "POST /api/dsh/check": { req: void; res: DshStatus };
   /**
