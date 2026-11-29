@@ -1,12 +1,12 @@
 /* Focus window (S3-07), after design/prototype/Focus.dc.html. The window itself is transparent; only the panel paints.
-   2026-10-29 evening (the user, out/html/focus-design.html): in the main window's look (version A — square corners, the
+   2026-10-29 evening (the user, out/html/focus-design.html): in the main window's look (version A, the
    head over a 2px rule, the serif name, 需要你 as a block), each row starting with a status word (C: StatusWord.tsx) and
    each entry a card with a coloured left bar (B). No 额度 line any more. */
 html.focus-mode, html.focus-mode body, html.bot-mode, html.bot-mode body { background: transparent; overflow: hidden; }
 .focus-root { height: 100%; display: flex; flex-direction: column; justify-content: flex-end; padding: 10px; }
 .focus-root > .focus-panel { min-height: 0; flex: 0 1 auto; }
 .focus-panel {
-  border-radius: 4px; background: var(--overlay-strong); border: 1px solid var(--focus-border); box-shadow: 0 2px 7px var(--shadow);
+  border-radius: 12px; background: var(--overlay-strong); border: 1px solid var(--focus-border); box-shadow: 0 2px 7px var(--shadow);
   overflow: hidden; display: flex; flex-direction: column; max-height: 100%; font-size: 13.5px; line-height: 1.5;
 }
 .focus-head { flex: none; display: flex; align-items: center; gap: 8px; min-height: 44px; box-sizing: border-box; padding: 6px 6px; background: var(--bg-header); border-bottom: 2px solid var(--border-strong); }
