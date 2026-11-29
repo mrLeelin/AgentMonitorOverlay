@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -32,12 +32,17 @@ function streamOnce(...chunks: string[]) {
 beforeEach(async () => {
   root = mkdtempSync(join(tmpdir(), "amo-studio-test-deepseek-"));
   mkdirSync(join(root, "ws"));
+  // The `$` menu reads skills from disk: a temp home keeps the person's own skills out of the test.
+  mkdirSync(join(root, "home", ".agents", "skills", "impeccable"), { recursive: true });
+  writeFileSync(join(root, "home", ".agents", "skills", "impeccable", "SKILL.md"), "---\nname: impeccable\ndescription: 让界面更讲究\n---\n\n# 正文\n");
+  mkdirSync(join(root, "ws", ".agents", "skills", "project-skill"), { recursive: true });
+  writeFileSync(join(root, "ws", ".agents", "skills", "project-skill", "SKILL.md"), "---\nname: project-skill\ndescription: 项目里的技能\n---\n");
   store = new Store(":memory:");
   workspace = store.addWorkspace({ name: "direct", path: join(root, "ws") });
   task = store.createTask({ title: "API direct", workspaceId: workspace.id });
   script = (req) => ({ kind: "text", text: `reply ${req.lastUserText}`, thinking: "thinking" });
   mock = await startMockAnthropic({ script: (req) => script(req) });
-  runtime = new DeepSeekRuntime(store, profiles, { credentials: { read: () => "test-key" }, client: (key) => deepSeekClient(key, mock.baseUrl) });
+  runtime = new DeepSeekRuntime(store, profiles, { credentials: { read: () => "test-key" }, client: (key) => deepSeekClient(key, mock.baseUrl), skills: { home: join(root, "home"), env: {} } });
 });
 afterEach(async () => { vi.restoreAllMocks(); await runtime.closeAll(); await mock.close(); store.close(); removeTempDir(root); });
 
@@ -122,7 +127,7 @@ it("stops a streaming reply and leaves queued input unsent", async () => {
 
 it("restores native conversation history after recreating the runtime", async () => {
   const s = await start("remember"); await ended(s); await runtime.closeAll();
-  runtime = new DeepSeekRuntime(store, profiles, { credentials: { read: () => "test-key" }, client: (key) => deepSeekClient(key, mock.baseUrl) });
+  runtime = new DeepSeekRuntime(store, profiles, { credentials: { read: () => "test-key" }, client: (key) => deepSeekClient(key, mock.baseUrl), skills: { home: join(root, "home"), env: {} } });
   script = (req) => ({ kind: "text", text: JSON.stringify(req.body.messages) });
   await runtime.sendMessage(s.id, "continue"); await ended(s);
   expect(replies(s).at(-1)).toContain("remember"); expect(replies(s).at(-1)).toContain("continue");
@@ -146,4 +151,38 @@ it("checks a queued dispatch again before it reaches the API", async () => {
 it("rejects unsupported sandbox permissions before creating a session", async () => {
   await expect(start("hello", { permission: "workspace-write" })).rejects.toThrow("权限");
   expect(store.listSessions()).toHaveLength(0);
+});
+
+it("lists the skills on disk for the $ menu, from the person's home and the project", async () => {
+  const s = await start(); await ended(s);
+  const list = await runtime.listCommands(s.id);
+  const impeccable = list.commands.find((c) => c.name === "impeccable");
+  expect(impeccable).toMatchObject({ group: "skill", skillScope: "global", description: "让界面更讲究" });
+  expect(readFileSync(impeccable!.skillPath!, "utf8")).toContain("让界面更讲究");
+  expect(list.commands.find((c) => c.name === "project-skill")).toMatchObject({ group: "skill", skillScope: "project" });
+});
+
+it("offers the same skills before the first message, without creating a session", async () => {
+  const list = await runtime.listProfileCommands(profiles[0]!.id, workspace);
+  expect(list.commands.map((c) => c.name)).toEqual(["impeccable", "project-skill"]);
+  expect(store.listSessions()).toHaveLength(0);
+});
+
+it("runs a skill picked from the / menu as a $mention message", async () => {
+  let system = "";
+  script = (req) => { system = String(req.body.system); return { kind: "text", text: "ok" }; };
+  const s = await runtime.startSession({ taskId: task.id, topicId: null, workspace, profileId: profiles[0]!.id });
+  expect(await runtime.runCommand(s.id, "impeccable", "把这一页重做")).toEqual({ mode: "start" });
+  await ended(s);
+  expect(store.listItems(s.id).find((i) => i.type === "user")).toMatchObject({ text: "$impeccable 把这一页重做" });
+  expect(system).toContain("$impeccable →");
+});
+
+it("tells the model which SKILL.md a $mention points at", async () => {
+  let system = "";
+  script = (req) => { system = String(req.body.system); return { kind: "text", text: "ok" }; };
+  const s = await start("用 $impeccable 把这一页重做"); await ended(s);
+  const path = (await runtime.listCommands(s.id)).commands.find((c) => c.name === "impeccable")!.skillPath!;
+  expect(system).toContain(`- $impeccable → ${path}`);
+  expect(store.listItems(s.id).find((i) => i.type === "user")).toMatchObject({ text: "用 $impeccable 把这一页重做" });
 });

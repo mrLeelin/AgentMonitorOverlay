@@ -395,14 +395,15 @@
       "label": "对话里的命令与技能（/ 和 $ 菜单、后台命令）",
       "aliases": ["/ 菜单", "$", "技能", "Skills", "快速指令", "快捷指令", "slash", "CliFeature", "后台命令", "background command"],
       "category": "host",
-      "purpose": "输入框 / 的「AMO 扩展功能」可打开子会话设定、快速提交和提示词模板。消息开头的 / 还列出 Studio 与 runtime 的指令和技能，$ 在光标处搜索并插入技能；新建任务第一句话按所选项目与模型发现可用于首条消息的指令与技能，不创建会话或调用模型。完整技能引用自动高亮，可点击打开真实 SKILL.md；手动输入与草稿恢复同样生效。支持筛选、键盘选择和补全。还包括运行命令、后台命令的停止和输出、对话设置。",
+      "purpose": "输入框 / 的「AMO 扩展功能」可打开子会话设定、快速提交和提示词模板。消息开头的 / 还列出 Studio 与 runtime 的指令和技能，$ 在光标处搜索并插入技能；新建任务第一句话按所选项目与模型发现可用于首条消息的指令与技能，不创建会话或调用模型。完整技能引用自动高亮，可点击打开真实 SKILL.md；手动输入与草稿恢复同样生效。支持筛选、键盘选择和补全。还包括运行命令、后台命令的停止和输出、对话设置。API 直连（DeepSeek）的会话没有 CLI 可以问，技能列表和 `$名字` 的展开由 Host 自己读过磁盘后再给出（见 runtime.api）。",
       "anchors": [
         { "label": "CliFeature", "path": "studio/packages/host/src/features/cli/service.ts", "anchor": "export class CliFeature" },
         { "label": "协议", "path": "studio/packages/protocol/src/cli.ts" },
         { "label": "菜单与光标", "path": "studio/packages/ui/src/chat/cli/SlashMenu.tsx", "anchor": "export function useSlashCommands" },
-        { "label": "触发位置", "path": "studio/packages/ui/src/chat/cli/slash.ts", "anchor": "export function commandAt" }
+        { "label": "触发位置", "path": "studio/packages/ui/src/chat/cli/slash.ts", "anchor": "export function commandAt" },
+        { "label": "API 直连的技能列表与 $ 展开", "path": "studio/packages/host/src/runtime/deepseek/deepseek-runtime.ts", "anchor": "private async skillNote" }
       ],
-      "related": ["ui.chat", "runtime.claude"],
+      "related": ["ui.chat", "runtime.claude", "runtime.api"],
       "next": ["studio/plans/done/composer-command-skills.md", "studio/plans/done/stage-12.md"]
     },
     {
@@ -418,6 +419,21 @@
       ],
       "related": ["studio.tasks"],
       "next": ["studio/plans/done/stage-7.md"]
+    },
+    {
+      "id": "runtime.api",
+      "label": "API 直连 runtime（DeepSeek，DeepSeekRuntime）",
+      "aliases": ["API 直连", "DeepSeek", "DeepSeekRuntime", "deepseek-runtime", "直接调 API", "API direct"],
+      "category": "runtime",
+      "purpose": "不装 CLI 的模型后端：Host 直接调 DeepSeek 的 HTTP API，自己保存会话历史，工具只有读文件、列目录和 AMO 工具（完全访问时才能写和执行命令）。它没有 CLI 可以问技能列表，所以 `$` 菜单和消息里的 `$名字` 都由 Host 自己读磁盘上的技能目录（`.agents`、`.codex`、`.claude` 等十二个来源加项目里的），发送时把 `$名字` 换成真实 SKILL.md 路径写进本轮系统提示。",
+      "anchors": [
+        { "label": "DeepSeekRuntime", "path": "studio/packages/host/src/runtime/deepseek/deepseek-runtime.ts", "anchor": "export class DeepSeekRuntime" },
+        { "label": "技能列表与 $ 展开", "path": "studio/packages/host/src/runtime/deepseek/deepseek-runtime.ts", "anchor": "private async skillNote" },
+        { "label": "HTTP 客户端", "path": "studio/packages/host/src/runtime/deepseek/api.ts" },
+        { "label": "工具", "path": "studio/packages/host/src/runtime/deepseek/tools.ts" }
+      ],
+      "related": ["runtime.common", "studio.cli", "studio.config"],
+      "next": ["studio/plans/done/deepseek-api-direct.md"]
     },
     {
       "id": "runtime.common",

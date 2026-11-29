@@ -328,7 +328,7 @@ export async function startHost(options: StartHostOptions): Promise<RunningHost>
       mcpServers: { launch: (target, native): McpLaunch => service.mcp.launch(target, native) },
       ...options.pi,
     });
-    deepseek = new DeepSeekRuntime(store, profiles, { credentials, ...(options.deepseekClient ? { client: options.deepseekClient } : {}), tools: (id): ReturnType<typeof amoToolsFor> => amoToolsFor(service, { sessionId: id }), instructions: (id): string => `${amoInstructions(service)}\n\n${roleCard(service, id)}` });
+    deepseek = new DeepSeekRuntime(store, profiles, { credentials, ...(options.deepseekClient ? { client: options.deepseekClient } : {}), tools: (id): ReturnType<typeof amoToolsFor> => amoToolsFor(service, { sessionId: id }), instructions: (id): string => `${amoInstructions(service)}\n\n${roleCard(service, id)}`, skills: { ...(options.codexEnv?.CODEX_HOME ? { codexHome: options.codexEnv.CODEX_HOME } : {}), claudeHome: localClaudeHome } });
     const runtime = new RuntimeRouter(store, profiles, { codex, claude, dsh, deepseek, pi });
     const liveStore = store;
     const service = new HostService(store, runtime, profiles, {

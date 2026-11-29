@@ -3,7 +3,8 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type Anthropic from "@anthropic-ai/sdk";
 import type { MessageParam, ToolResultBlockParam } from "@anthropic-ai/sdk/resources/messages";
-import { inTurn, type Attachment, type Id, type ModelProfile, type ProfileChoices, type Session, type SessionOptions } from "@amo-studio/protocol";
+import { inTurn, type Attachment, type Id, type ModelProfile, type ProfileChoices, type Session, type SessionOptions, type SlashCommand, type SlashCommandList, type SlashCommandResult, type Workspace } from "@amo-studio/protocol";
+import { readSkillCatalog } from "../../features/cli/skill-catalog.js";
 import type { AmoTool } from "../../mcp/tool-kit.js";
 import type { Store } from "../../store/store.js";
 import type { CredentialReader } from "../credentials.js";
@@ -15,9 +16,16 @@ import { amoDirectTool, fileTools } from "./tools.js";
 
 type Pending = { itemId: Id; content: MessageParam["content"]; text: string; options: SendOptions };
 type Running = { controller: AbortController; done: Promise<void> };
+/** One skill the person can mention with `$name`. */
+type SkillHit = { name: string; description: string; path: string; scope: "global" | "project" };
 const fail = (message: string) => Object.assign(new Error(message), { code: "bad_request" });
 const historyKey = (id: Id) => `deepseek:history:${id}`;
 const instructionsKey = (id: Id) => `deepseek:instructions:${id}`;
+const SKILL_TTL_MS = 60_000;
+/** The `$name` mentions a message carries (the same shape the composer's `$` menu inserts). */
+const SKILL_MENTION = /(?:^|\s)\$([\w:.-]+)/g;
+/** A `$name` mention can only name something the composer can type, so spaces stay out of the menu. */
+const MENTIONABLE = /^[\w:.-]+$/;
 
 export interface DeepSeekOptions {
   credentials: CredentialReader;
@@ -25,12 +33,15 @@ export interface DeepSeekOptions {
   instructions?: (id: Id) => string;
   /** Test transport; production always uses the official endpoint. */
   client?: (key: string) => Anthropic;
+  /** Where the skill sources live (tests point this at a temp home); production uses the person's home and tool homes. */
+  skills?: { home?: string; codexHome?: string; claudeHome?: string; env?: NodeJS.ProcessEnv };
 }
 
 /** API direct owns its native history. A session's runtime is fixed even when the channel's source changes. */
 export class DeepSeekRuntime extends RuntimeBase implements SessionRuntimeApi {
   private readonly running = new Map<Id, Running>();
   private readonly queues = new Map<Id, Pending[]>();
+  private readonly skillCache = new Map<string, { at: number; hits: SkillHit[] }>();
   private closing = false;
   constructor(store: Store, private readonly profiles: readonly ModelProfile[], private readonly options: DeepSeekOptions) {
     super(store, "deepseek", undefined, profiles);
@@ -146,7 +157,7 @@ export class DeepSeekRuntime extends RuntimeBase implements SessionRuntimeApi {
       const toolMap = new Map(tools.map((t) => [t.name, t]));
       let projectInstructions = "";
       try { projectInstructions = readFileSync(join(cwd, "AGENTS.md"), "utf8"); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
-      const system = ["你是 AMO Studio 中的编程助手，用中文交流。工具路径相对于工作目录。先读文件再修改，遵循工程 AGENTS.md，完成后报告验证结果。", `工作目录：${cwd}。当前权限：${readOnly ? "只读" : "完全访问（工具不逐项审批）"}。`, projectInstructions, this.store.getKv(instructionsKey(id))?.value, this.options.instructions?.(id)].filter(Boolean).join("\n\n");
+      let system = ["你是 AMO Studio 中的编程助手，用中文交流。工具路径相对于工作目录。先读文件再修改，遵循工程 AGENTS.md，完成后报告验证结果。", `工作目录：${cwd}。当前权限：${readOnly ? "只读" : "完全访问（工具不逐项审批）"}。`, projectInstructions, this.store.getKv(instructionsKey(id))?.value, this.options.instructions?.(id)].filter(Boolean).join("\n\n");
       const history = this.loadHistory(id);
       history.push({ role: "user", content: pending.content });
       this.store.setKv(historyKey(id), JSON.stringify(history));
@@ -154,6 +165,9 @@ export class DeepSeekRuntime extends RuntimeBase implements SessionRuntimeApi {
       const nativeTurn = randomUUID();
       turnId = this.appendItem(id, { type: "turn", turnId: nativeTurn, state: "running", startedAt: this.now().toISOString() }).id;
       this.setStatus(id, "running");
+      // `$名字` mentions need the SKILL.md paths from disk; read them now so walking the skill folders never keeps the
+      // session looking idle.
+      system = [system, await this.skillNote(pending.text, this.store.getWorkspace(session.workspaceId) ?? null)].filter(Boolean).join("\n\n");
       if (!session.title) this.updateSession(id, { title: pending.text.slice(0, 60) || "图片" });
       let inputTokens = 0, outputTokens = 0, cachedInput = 0, reasoningTokens = 0;
       const effort = session.options.effort === "max" ? "max" : "high";
@@ -230,6 +244,74 @@ export class DeepSeekRuntime extends RuntimeBase implements SessionRuntimeApi {
       this.setStatus(id, signal.aborted ? "idle" : failure ? "error" : "completed");
       if (!failure && !this.closing) this.next(id);
       else this.unsent(id);
+    }
+  }
+
+  // ---- Skills (2026-11-29, 人：Codex 里敲 $ 能选的技能，API 直连会话也要能选) -------------------------------------------
+
+  /**
+   * The `$` menu of an API direct session. Codex and Claude Code ask their own CLI; API direct has none, so the Host reads
+   * the same sources the skill catalog does (`.agents`, `.codex`, `.claude`, …) plus the project's own.
+   */
+  async listCommands(sessionId: Id): Promise<SlashCommandList> {
+    const session = this.requireSession(sessionId);
+    return { commands: await this.skillCommands(this.store.getWorkspace(session.workspaceId)) };
+  }
+
+  async listProfileCommands(profileId: Id, workspace: Workspace): Promise<SlashCommandList> {
+    if (!this.profiles.some((p) => p.id === profileId)) throw fail("DeepSeek 渠道已不存在。");
+    return { commands: await this.skillCommands(workspace) };
+  }
+
+  /** Picking a skill from the `/` menu runs it: a `$name` message the model answers from the skill's SKILL.md. */
+  async runCommand(sessionId: Id, name: string, args: string): Promise<SlashCommandResult> {
+    const session = this.writable(sessionId);
+    const skill = (await this.skills(this.store.getWorkspace(session.workspaceId) ?? null)).find((hit) => hit.name === name);
+    if (!skill) throw fail(`这个会话里没有「${name}」这个命令。`);
+    const { mode } = await this.sendMessage(sessionId, `$${name}${args ? ` ${args}` : ""}`);
+    return { mode };
+  }
+
+  private async skillCommands(workspace: Workspace | null | undefined): Promise<SlashCommand[]> {
+    return (await this.skills(workspace ?? null)).map((skill) => ({ name: skill.name, description: skill.description, group: "skill", skillPath: skill.path, skillScope: skill.scope }));
+  }
+
+  /** A message's `$name` mentions are skills: the model needs the SKILL.md path to read it before working. */
+  private async skillNote(text: string, workspace: Workspace | null): Promise<string> {
+    const names = [...new Set([...text.matchAll(SKILL_MENTION)].map((match) => match[1]!))];
+    if (!names.length) return "";
+    const skills = await this.skills(workspace);
+    const found = names.flatMap((name) => skills.filter((skill) => skill.name === name));
+    if (!found.length) return "";
+    return ["消息里的 $名字 是这台电脑上的技能说明：先读它的 SKILL.md，再按它执行（同目录的 reference/ 按需读，scripts/ 里的脚本可以直接运行）：", ...found.map((skill) => `- $${skill.name} → ${skill.path}`)].join("\n");
+  }
+
+  /**
+   * One `$name` names one file, so a name found twice keeps the first source (user skills before the project's), which is
+   * also the single row the menu shows. Scanning is bounded and cached for a minute: it walks twelve source folders.
+   */
+  private async skills(workspace: Workspace | null): Promise<SkillHit[]> {
+    const key = workspace?.id ?? "";
+    const cached = this.skillCache.get(key);
+    if (cached && Date.now() - cached.at < SKILL_TTL_MS) return cached.hits;
+    const config = this.options.skills ?? {};
+    try {
+      const [global, project] = await Promise.all([readSkillCatalog(config), workspace ? readSkillCatalog({ ...config, workspace }) : null]);
+      const seen = new Set<string>();
+      const hits: SkillHit[] = [];
+      for (const [catalog, scope] of [[global, "global"], [project, "project"]] as const) {
+        for (const source of catalog?.sources ?? []) for (const skill of source.skills) {
+          if (!MENTIONABLE.test(skill.name) || seen.has(skill.name)) continue;
+          seen.add(skill.name);
+          hits.push({ name: skill.name, description: skill.description, path: skill.path, scope });
+        }
+      }
+      this.skillCache.set(key, { at: Date.now(), hits });
+      return hits;
+    } catch (error) {
+      // A skill folder that cannot be read must not fail the turn or the menu.
+      this.emit("log", `DeepSeek 会话读取技能失败：${error instanceof Error ? error.message : String(error)}`);
+      return [];
     }
   }
 
