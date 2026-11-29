@@ -900,7 +900,7 @@ ${d}` : restored));
             </div>
           </div>
           )}
-          <ComposerStats stats={stats} canCompact={!readOnly && session?.runtime !== "dsh" && !isRemote} busy={generating || compacting} compacting={compacting} onCompact={() => void runCommand(COMPACT, "")} />
+          <ComposerStats stats={stats} canCompact={!readOnly && session?.runtime !== "dsh" && session?.runtime !== "deepseek" && !isRemote} busy={generating || compacting} compacting={compacting} onCompact={() => void runCommand(COMPACT, "")} />
         </div>
       )}
       {finding && session && (

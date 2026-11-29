@@ -2,7 +2,8 @@ import { existsSync, statSync } from "node:fs";
 import { resolve } from "node:path";
 import { isCommon, projectWorkspaces, type DshStatus, type FolderAccessStatus, type Id, type ModelProfile, type Workspace } from "@amo-studio/protocol";
 import { dshDesktopIn } from "@amo-studio/locate";
-import { DSH_ACCOUNT_OPTIONS_KEY, DSH_AUTH_KEY, DSH_DESKTOP_PATH_KEY, DSH_KEY_CREDENTIAL, DSH_OPTIONS_KEY, DSH_PATH_KEY, DSH_SOURCE_KEY, describeDsh, dshStatus } from "../../runtime/dsh/install.js";
+import { DSH_ACCOUNT_OPTIONS_KEY, DSH_AUTH_KEY, DSH_CHECK_KEY, DSH_DESKTOP_PATH_KEY, DSH_KEY_CREDENTIAL, DSH_OPTIONS_KEY, DSH_PATH_KEY, DSH_SOURCE_KEY, describeDsh, dshStatus, readDshSource } from "../../runtime/dsh/install.js";
+import { checkDeepSeekKey } from "../../runtime/deepseek/api.js";
 import type { DshRuntime } from "../../runtime/dsh/dsh-runtime.js";
 import { HostError } from "../../core/shared.js";
 import { Feature } from "../../core/feature.js";
@@ -18,7 +19,7 @@ export class DshFeature extends Feature {
 
   /** Whether the built-in DeepSeek's key is saved. */
   private keySaved(): boolean {
-    const id = this.profiles.find((p) => p.runtime === "dsh" && !p.custom)?.credentialId ?? DSH_KEY_CREDENTIAL;
+    const id = (this.profiles.find((p) => p.id === "dsh-deepseek") ?? this.profiles.find((p) => p.runtime === "dsh" && !p.custom))?.credentialId ?? DSH_KEY_CREDENTIAL;
     try {
       return !!this.options.credentials?.read(id);
     } catch {
@@ -46,7 +47,7 @@ export class DshFeature extends Feature {
       if (body.source === undefined && body.path === undefined) return this.status();
     }
     if (body.source !== undefined) {
-      if (body.source !== "auto" && body.source !== "clone") throw new HostError("bad_request", 'source must be "auto" or "clone"');
+      if (body.source !== "auto" && body.source !== "clone" && body.source !== "api") throw new HostError("bad_request", 'source must be "auto", "clone" or "api"');
       this.store.setKv(DSH_SOURCE_KEY, body.source);
       if (body.path === undefined) {
         this.forgetOptions();
@@ -91,6 +92,18 @@ export class DshFeature extends Feature {
   }
 
   async check(): Promise<DshStatus> {
+    if (readDshSource(this.store) === "api") {
+      const key = this.options.credentials?.read(DSH_KEY_CREDENTIAL);
+      if (!key) throw new HostError("bad_request", "请先保存 DeepSeek API Key");
+      try {
+        await checkDeepSeekKey(key);
+        this.store.setKv(DSH_CHECK_KEY, JSON.stringify({ kind: "api", ok: true, at: new Date().toISOString(), version: null, commit: null, message: "API Key 可用 · 已连接官方模型列表（未调用模型）" }));
+      } catch (error) {
+        this.store.setKv(DSH_CHECK_KEY, JSON.stringify({ kind: "api", ok: false, at: new Date().toISOString(), version: null, commit: null, message: error instanceof Error ? error.message : "连接失败" }));
+      }
+      this.profilesChanged();
+      return this.status();
+    }
     const runtime = this.options.dsh;
     if (!runtime) throw new HostError("read_only", "这个 Host 没有 DSH 运行时");
     await runtime.check();

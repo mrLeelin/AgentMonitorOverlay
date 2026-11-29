@@ -9,6 +9,7 @@ import { ClaudeRuntime } from "./runtime/claude/claude-runtime.js";
 import { ClaudeAccounts } from "./runtime/claude/accounts.js";
 import { CLAUDE_CODE_MISSING, findClaudeCode } from "./runtime/claude/executable.js";
 import { DshRuntime } from "./runtime/dsh/dsh-runtime.js";
+import { DeepSeekRuntime, type DeepSeekOptions } from "./runtime/deepseek/deepseek-runtime.js";
 import type { FolderAccess } from "./runtime/dsh/folder-access.js";
 import { dshUnavailable } from "./runtime/dsh/install.js";
 import { PiRuntime, piUnavailable, type PiOptions } from "./runtime/pi/pi-runtime.js";
@@ -67,6 +68,8 @@ export interface StartHostOptions {
   claudeAccountsDir?: string;
   /** Tests: the ACP agent DSH sessions run (a fake one) instead of the DSH clone set in 设置 → 模型. */
   dshAgent?: { command: string; args: readonly string[] };
+  /** Tests: HTTP model transport; production uses the official DeepSeek endpoint. */
+  deepseekClient?: DeepSeekOptions["client"];
   /** Variables DSH processes start from (default: process.env). */
   dshEnv?: NodeJS.ProcessEnv;
   /** Tests: replace Pi's RPC command and environment; regular sessions use the person's local Pi installation. */
@@ -186,6 +189,7 @@ export async function startHost(options: StartHostOptions): Promise<RunningHost>
   let claude: ClaudeRuntime | undefined;
   let dsh: DshRuntime | undefined;
   let pi: PiRuntime | undefined;
+  let deepseek: DeepSeekRuntime | undefined;
   try {
     // An earlier Host's 「asked to stop」 mark: this one has not been asked.
     rmSync(paths.exit, { force: true });
@@ -219,7 +223,7 @@ export async function startHost(options: StartHostOptions): Promise<RunningHost>
       // DSH sessions need a built clone (设置 → 模型), Claude sessions a Claude Code (the portable build ships none); until
       // then the profile stays out of the pickers.
       unavailable: (p) =>
-        p.runtime === "dsh" && !options.dshAgent ? (dshUnavailable(liveKv) ?? undefined) : p.runtime === "claude" && !findClaudeCode() ? CLAUDE_CODE_MISSING : p.runtime === "pi" && !options.pi?.command ? (piUnavailable() ?? undefined) : undefined,
+        p.runtime === "deepseek" ? (credentials.read(p.credentialId ?? "deepseek-v4") ? undefined : "请先保存 DeepSeek API Key") : p.runtime === "dsh" && !options.dshAgent ? (dshUnavailable(liveKv) ?? undefined) : p.runtime === "claude" && !findClaudeCode() ? CLAUDE_CODE_MISSING : p.runtime === "pi" && !options.pi?.command ? (piUnavailable() ?? undefined) : undefined,
     });
     const profiles = channels.profiles;
     manager = options.servers
@@ -324,7 +328,8 @@ export async function startHost(options: StartHostOptions): Promise<RunningHost>
       mcpServers: { launch: (target, native): McpLaunch => service.mcp.launch(target, native) },
       ...options.pi,
     });
-    const runtime = new RuntimeRouter(store, profiles, { codex, claude, dsh, pi });
+    deepseek = new DeepSeekRuntime(store, profiles, { credentials, ...(options.deepseekClient ? { client: options.deepseekClient } : {}), tools: (id): ReturnType<typeof amoToolsFor> => amoToolsFor(service, { sessionId: id }), instructions: (id): string => `${amoInstructions(service)}\n\n${roleCard(service, id)}` });
+    const runtime = new RuntimeRouter(store, profiles, { codex, claude, dsh, deepseek, pi });
     const liveStore = store;
     const service = new HostService(store, runtime, profiles, {
       deferWorkflows: true,
@@ -392,6 +397,7 @@ export async function startHost(options: StartHostOptions): Promise<RunningHost>
     const finalClaude = claude;
     const finalDsh = dsh;
     const finalPi = pi;
+    const finalDeepSeek = deepseek;
     // 2026-10-27: DSH turns that ended without their tokens and speed get them from DSH's logs, once the Host settled.
     setTimeout(() => {
       if (stopped) return;
@@ -429,6 +435,7 @@ export async function startHost(options: StartHostOptions): Promise<RunningHost>
         await finalClaude.closeAll();
         await finalDsh.closeAll();
         await finalPi.closeAll();
+        await finalDeepSeek.closeAll();
         const s = finalManager ?? options.servers;
         if (keepServers) s?.detachAll?.();
         else await s?.stopAll?.();
@@ -443,6 +450,7 @@ export async function startHost(options: StartHostOptions): Promise<RunningHost>
     await http?.close();
     await dsh?.closeAll();
     await pi?.closeAll();
+    await deepseek?.closeAll();
     await manager?.stopAll();
     store?.close();
     release();

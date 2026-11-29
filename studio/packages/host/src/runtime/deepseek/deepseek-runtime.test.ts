@@ -1,0 +1,149 @@
+import { mkdirSync, mkdtempSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { removeTempDir, startMockAnthropic, type ClaudeMockScript, type ClaudeMockServer } from "@amo-studio/testkit";
+import type { ModelProfile, Session } from "@amo-studio/protocol";
+import { Store } from "../../store/store.js";
+import { DeepSeekRuntime } from "./deepseek-runtime.js";
+import { deepSeekClient } from "./api.js";
+
+const profiles: ModelProfile[] = [{ id: "dsh-deepseek", label: "DeepSeek", runtime: "deepseek", provider: null, model: "deepseek-flash" }];
+let root: string, store: Store, runtime: DeepSeekRuntime, mock: ClaudeMockServer;
+let workspace: ReturnType<Store["addWorkspace"]>, task: ReturnType<Store["createTask"]>;
+let script: ClaudeMockScript;
+const start = (text = "hello", options = {}) => runtime.startSession({ taskId: task.id, topicId: null, workspace, profileId: profiles[0]!.id, text, options });
+const replies = (s: Session) => store.listItems(s.id).filter((i) => i.type === "agent").map((i) => i.type === "agent" ? i.markdown : "");
+async function until(check: () => boolean): Promise<void> { const end = Date.now() + 6000; while (!check()) { if (Date.now() > end) throw new Error("API mock did not settle"); await new Promise((r) => setTimeout(r, 10)); } }
+const ended = (s: Session) => until(() => ["completed", "error", "idle"].includes(store.getSession(s.id)!.status));
+
+const event = (type: string, body = {}) => `event: ${type}\ndata: ${JSON.stringify({ type, ...body })}\n\n`;
+const opened = event("message_start", { message: { id: "msg_1", type: "message", role: "assistant", model: "deepseek-flash", content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 10, output_tokens: 1 } } });
+const finished = (stopReason: string) => event("message_delta", { delta: { stop_reason: stopReason, stop_sequence: null }, usage: { input_tokens: 15, cache_read_input_tokens: 3, output_tokens: 7, output_tokens_details: { thinking_tokens: 4 } } }) + event("message_stop");
+function streamOnce(...chunks: string[]) {
+  return vi.spyOn(globalThis, "fetch").mockImplementationOnce(async () => new Response(new ReadableStream<Uint8Array>({
+    start(controller) {
+      for (const chunk of chunks) controller.enqueue(new TextEncoder().encode(chunk));
+      controller.close();
+    },
+  }), { headers: { "content-type": "text/event-stream" } }));
+}
+
+beforeEach(async () => {
+  root = mkdtempSync(join(tmpdir(), "amo-studio-test-deepseek-"));
+  mkdirSync(join(root, "ws"));
+  store = new Store(":memory:");
+  workspace = store.addWorkspace({ name: "direct", path: join(root, "ws") });
+  task = store.createTask({ title: "API direct", workspaceId: workspace.id });
+  script = (req) => ({ kind: "text", text: `reply ${req.lastUserText}`, thinking: "thinking" });
+  mock = await startMockAnthropic({ script: (req) => script(req) });
+  runtime = new DeepSeekRuntime(store, profiles, { credentials: { read: () => "test-key" }, client: (key) => deepSeekClient(key, mock.baseUrl) });
+});
+afterEach(async () => { vi.restoreAllMocks(); await runtime.closeAll(); await mock.close(); store.close(); removeTempDir(root); });
+
+it("uses the HTTP API without an installed DSH, streams thinking and text, and persists usage", async () => {
+  const s = await start(); await ended(s);
+  expect(replies(s)).toEqual(["reply hello"]);
+  expect(store.listItems(s.id)).toEqual(expect.arrayContaining([expect.objectContaining({ type: "reasoning", text: "thinking", streaming: false }), expect.objectContaining({ type: "turn", state: "completed", usage: expect.objectContaining({ output: expect.any(Number) }) })]));
+  expect(store.getKv(`deepseek:history:${s.id}`)?.value).not.toContain("test-key");
+});
+
+it("executes a file tool and returns its result to the model before continuing", async () => {
+  script = (req) => req.afterToolOutput ? { kind: "text", text: req.lastTool!.result } : { kind: "tool_use", name: "write", input: { path: "result.txt", content: "saved" } };
+  const s = await start("write", { permission: "full-access" }); await ended(s);
+  expect(readFileSync(join(workspace.path, "result.txt"), "utf8")).toBe("saved");
+  expect(replies(s).at(-1)).toContain("已保存");
+  expect(store.listItems(s.id).find((i) => i.type === "tool")).toMatchObject({ status: "completed" });
+});
+
+it("surfaces an unnamed DeepSeek timeout split across transport chunks without exposing the key", async () => {
+  streamOnce(': keep-alive\r\n\r\ndata: {"error":{"mes', 'sage":"generation request test-key timed out"}}\r', "\n\r\n");
+  const s = await start(); await ended(s);
+  const items = store.listItems(s.id);
+  expect(items).toContainEqual(expect.objectContaining({ type: "notice", message: "DeepSeek 等待生成超时：generation request [Key] timed out" }));
+  expect(items).toContainEqual(expect.objectContaining({ type: "turn", state: "failed" }));
+  expect(items).toContainEqual(expect.objectContaining({ type: "user", delivery: "unsent" }));
+});
+
+it("treats a stream closed before message_stop as a failed turn", async () => {
+  streamOnce(opened);
+  const s = await start(); await ended(s);
+  expect(store.listItems(s.id)).toContainEqual(expect.objectContaining({ type: "turn", state: "failed" }));
+});
+
+it("skips a tool block when the output limit stops generation and leaves no dangling call in history", async () => {
+  streamOnce(opened,
+    event("content_block_start", { index: 0, content_block: { type: "tool_use", id: "toolu_truncated", name: "write", input: {} } }),
+    event("content_block_delta", { index: 0, delta: { type: "input_json_delta", partial_json: JSON.stringify({ path: "truncated.txt", content: "must not write" }) } }),
+    event("content_block_stop", { index: 0 }), finished("max_tokens"));
+  const s = await start("write", { permission: "full-access" }); await ended(s);
+  const items = store.listItems(s.id);
+  expect(items.some((item) => item.type === "tool")).toBe(false);
+  expect(items).toContainEqual(expect.objectContaining({ type: "notice", message: expect.stringContaining("输出上限") }));
+  expect(() => readFileSync(join(workspace.path, "truncated.txt"))).toThrow();
+  expect(store.getKv(`deepseek:history:${s.id}`)?.value).not.toContain("toolu_truncated");
+});
+
+it.each([["off", { thinking: { type: "disabled" } }], ["high", { output_config: { effort: "high" } }], ["max", { output_config: { effort: "max" } }]])("maps %s to DeepSeek thinking settings and reads final token usage", async (effort, expected) => {
+  const fetchMock = streamOnce(opened, finished("end_turn"));
+  const s = await start("hello", { effort }); await ended(s);
+  const body = fetchMock.mock.calls[0]?.[1]?.body;
+  expect(JSON.parse(String(body))).toMatchObject(expected);
+  expect(String(body)).not.toContain("budget_tokens");
+  expect(store.listItems(s.id)).toContainEqual(expect.objectContaining({ type: "turn", state: "completed", usage: { input: 18, output: 7, cachedInput: 3, reasoning: 4, context: 25 } }));
+});
+
+it("read-only omits write and shell tools and rejects a model's fabricated write", async () => {
+  script = (req) => {
+    expect(req.tools).toEqual(["read", "ls"]);
+    return req.afterToolOutput ? { kind: "text", text: req.lastTool!.result } : { kind: "tool_use", name: "write", input: { path: "forbidden.txt", content: "bad" } };
+  };
+  const s = await start(); await ended(s);
+  expect(replies(s).at(-1)).toContain("当前权限不允许");
+  expect(() => readFileSync(join(workspace.path, "forbidden.txt"))).toThrow();
+});
+
+it("queues a second message and sends it only after the first reply", async () => {
+  script = (req) => ({ kind: "text", text: `reply ${req.lastUserText}`, chunks: 5, delayMs: 30 });
+  const s = await start("one");
+  expect(await runtime.sendMessage(s.id, "two")).toEqual({ mode: "queue" });
+  await until(() => replies(s).includes("reply two")); await ended(s);
+  expect(replies(s)).toEqual(["reply one", "reply two"]);
+});
+
+it("stops a streaming reply and leaves queued input unsent", async () => {
+  script = () => ({ kind: "text", text: "long reply".repeat(60), chunks: 30, delayMs: 80 });
+  const s = await start();
+  await until(() => replies(s).length > 0);
+  await runtime.sendMessage(s.id, "queued"); await runtime.interrupt(s.id); await ended(s);
+  expect(store.listItems(s.id).filter((i) => i.type === "turn")).toHaveLength(1);
+  expect(store.listItems(s.id).find((i) => i.type === "user" && i.text === "queued")).toMatchObject({ delivery: "unsent" });
+});
+
+it("restores native conversation history after recreating the runtime", async () => {
+  const s = await start("remember"); await ended(s); await runtime.closeAll();
+  runtime = new DeepSeekRuntime(store, profiles, { credentials: { read: () => "test-key" }, client: (key) => deepSeekClient(key, mock.baseUrl) });
+  script = (req) => ({ kind: "text", text: JSON.stringify(req.body.messages) });
+  await runtime.sendMessage(s.id, "continue"); await ended(s);
+  expect(replies(s).at(-1)).toContain("remember"); expect(replies(s).at(-1)).toContain("continue");
+});
+
+it("does not retry HTTP errors or expose the key in failure notices", async () => {
+  let calls = 0;
+  script = () => { calls++; return { kind: "error", status: 401, type: "authentication_error", message: "bad test-key" }; };
+  const s = await start(); await ended(s);
+  expect(store.getSession(s.id)?.status).toBe("error"); expect(calls).toBe(1);
+  expect(JSON.stringify(store.listItems(s.id))).not.toContain("test-key");
+});
+
+it("checks a queued dispatch again before it reaches the API", async () => {
+  runtime.setDispatchValidation(() => false);
+  const s = await start(); await ended(s);
+  expect(store.listItems(s.id).find((i) => i.type === "user")).toMatchObject({ delivery: "expired" });
+  expect(replies(s)).toEqual([]);
+});
+
+it("rejects unsupported sandbox permissions before creating a session", async () => {
+  await expect(start("hello", { permission: "workspace-write" })).rejects.toThrow("权限");
+  expect(store.listSessions()).toHaveLength(0);
+});

@@ -3,6 +3,7 @@ import { fileURLToPath } from "node:url";
 import { HostAlreadyRunningError, startHost, type StartHostOptions } from "./host-process.js";
 import { StaticCredentialReader } from "./runtime/credentials.js";
 import { resolveNode } from "./runtime/dsh/install.js";
+import { deepSeekClient } from "./runtime/deepseek/api.js";
 import { RecordingTerminalLauncher } from "./terminal/launcher.js";
 import { StoreTooNewError } from "./store/store.js";
 import { CLAUDE_FAST_NOTE, CLAUDE_FAST_TIER } from "./runtime/claude/probe.js";
@@ -45,9 +46,11 @@ function testModelOptions(): Partial<StartHostOptions> {
           ]
         : []),
       ...(dshAgent ? [{ id: "dsh-mock", label: "Mock DSH", runtime: "dsh" as const, provider: "deepseek-official", model: null, credentialId: "mock" }] : []),
+      ...(process.env.AMO_STUDIO_TEST_DEEPSEEK_API === "1" ? [{ id: "dsh-deepseek", label: "DeepSeek", runtime: "dsh" as const, provider: "deepseek-official", model: null, credentialId: "deepseek-v4" }] : []),
       ...(piAgent ? [{ id: "pi", label: "Pi", runtime: "pi" as const, provider: null, model: null }] : []),
     ],
     ...(dshAgent && node ? { dshAgent: { command: node, args: [dshAgent] } } : {}),
+    ...(process.env.AMO_STUDIO_TEST_DEEPSEEK_API === "1" && claudeUrl ? { deepseekClient: (key: string) => deepSeekClient(key, claudeUrl) } : {}),
     ...(piAgent && node ? { pi: { command: { command: node, args: [piAgent] } } } : {}),
     // Claude 多账号: added accounts' dirs in the test's data folder, never the person's ~/.claude-accounts.
     claudeAccountsDir: join(dataDir, "claude-accounts"),

@@ -19,6 +19,8 @@ export interface KvKey {
 }
 
 export const KV_KEYS: readonly KvKey[] = [
+  { key: "deepseek:history:", scope: "session", owner: "runtime/deepseek/deepseek-runtime.ts", what: "DeepSeek API 直连的完整请求历史，随会话清理" },
+  { key: "deepseek:instructions:", scope: "session", owner: "runtime/deepseek/deepseek-runtime.ts", what: "DeepSeek API 会话启动时的开发者指令" },
   { key: "shared-context:", scope: "task", owner: "features/sharedcontext/service.ts", what: "管理根的共同需求草稿和不可变发布版本" },
   { key: "context-binding:", scope: "task", owner: "features/sharedcontext/service.ts", what: "任务显式要求的共同需求版本" },
   { key: "context-prerequisites:", scope: "task", owner: "features/sharedcontext/service.ts", what: "启动时固定的前置交付 resultId" },

@@ -506,8 +506,8 @@ export interface ClaudeCodeStatus {
  * (`apps/cli/lib/bin.js`). `check`: the last 「检查」 (starts DSH over ACP and opens a session, no model call).
  */
 export interface DshStatus {
-  /** Where DSH comes from (2026-10-26): "auto" = the desktop app when installed, else the clone; "clone" = the clone. */
-  source: "auto" | "clone";
+  /** DeepSeek engine: "api" = direct official API; "auto" = installed desktop app, else clone; "clone" = clone. */
+  source: "auto" | "clone" | "api";
   /**
    * The installed desktop app, if any, and where it was found (2026-11-02): AMO_STUDIO_DSH_DESKTOP, the folder chosen
    * in 设置, the usual folder, or where the registry says it was installed.
@@ -518,7 +518,7 @@ export interface DshStatus {
   /** The desktop app's folder chosen in 设置 (installed somewhere else), or null: looked for. */
   desktopChosen: string | null;
   /** What sessions run on now; null when nothing usable (`unavailable` says why). */
-  active: { kind: "desktop" | "clone"; version: string | null } | null;
+  active: { kind: "desktop" | "clone" | "api"; version: string | null } | null;
   unavailable: string | null;
   /** The source clone's folder (used when source is "clone", or when no desktop app is installed). */
   path: string | null;
@@ -550,7 +550,7 @@ export interface DshCheck {
   version: string | null;
   commit: string | null;
   /** Which DSH it checked (absent on checks from before 2026-10-26: the clone). */
-  kind?: "desktop" | "clone";
+  kind?: "desktop" | "clone" | "api";
 }
 
 /**
@@ -671,8 +671,9 @@ export interface HostRoutes
   "POST /api/claude-code/check": { req: void; res: ClaudeCodeStatus };
   /** The DSH clone DeepSeek · DSH sessions use (stage 17). */
   "GET /api/dsh": { req: void; res: DshStatus };
+  "GET /api/sessions/:id/choices": { req: void; res: ProfileChoices };
   /** Sets (or with null clears) the clone's folder; it must hold a DSH checkout (`apps/cli`). */
-  "PUT /api/dsh": { req: { path?: string | null; source?: "auto" | "clone"; desktopPath?: string | null; auth?: "account" | "key" }; res: DshStatus };
+  "PUT /api/dsh": { req: { path?: string | null; source?: "auto" | "clone" | "api"; desktopPath?: string | null; auth?: "account" | "key" }; res: DshStatus };
   /** Starts DSH over ACP and opens a session in a scratch folder, without a model call; the result is kept. */
   "POST /api/dsh/check": { req: void; res: DshStatus };
   /**

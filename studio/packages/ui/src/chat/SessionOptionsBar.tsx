@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import type { ModelProfile, Session, SessionOptions, SessionPreset, Task, Workspace } from "@amo-studio/protocol";
 import { call, HostApiError, type HostLink } from "../host/client.js";
-import { optionsSummary, sameOptions, sessionModel, useProfileChoices } from "../lib/choices.js";
+import { optionsSummary, sameOptions, sessionModel, useSessionChoices } from "../lib/choices.js";
 import { isHiddenPick, rememberPick } from "../lib/recents.js";
 import { ComposerMore, FastToggle, Mark, nextEffort, PermissionTiles, pickLabel, RISKY_PERMISSIONS } from "./pickers.js";
 import { EffortPicker, withEffort } from "./EffortPicker.js";
@@ -42,7 +42,7 @@ export function SessionOptionsBar({
   sessions: readonly Session[];
   projects: readonly Workspace[];
 }) {
-  const { choices } = useProfileChoices(link, session.profileId);
+  const { choices } = useSessionChoices(link, session, profile);
   const [tray, setTray] = useState<Tray>(null);
   const [more, setMore] = useState(false);
   const optionsId = useId();

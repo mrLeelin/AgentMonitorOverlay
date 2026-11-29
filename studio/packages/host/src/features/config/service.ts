@@ -4,6 +4,7 @@ import { parseRemoteProfileId, AUTO_COMPACT_MAX, AUTO_COMPACT_MIN, MAX_PROJECT_G
 import { localClaudeHome, localClaudeSignedIn } from "../../runtime/claude/claude-login.js";
 import { readAutoCompact, readAutoCompactProfiles, writeAutoCompact, writeAutoCompactProfiles } from "../../runtime/compact.js";
 import { readShellHelp, SHELL_HELP_KEY } from "../../runtime/agent-env.js";
+import { DSH_CHECK_KEY, DSH_KEY_CREDENTIAL } from "../../runtime/dsh/install.js";
 import { applyModelPrefs, readModelPrefs, writeModelPrefs } from "../../core/model-prefs.js";
 import { newId } from "../../store/store.js";
 import type { CredentialStore } from "../../runtime/credentials.js";
@@ -401,18 +402,34 @@ export class ConfigFeature extends Feature<"claudeAccounts" | "scratchpad"> {
     }));
   }
 
+  async sessionChoices(sessionId: Id): Promise<ProfileChoices> {
+    const session = this.store.getSession(sessionId);
+    if (!session) throw new HostError("not_found", `session ${sessionId} not found`);
+    const choices = await this.wrap(() => this.runtime.choicesForSession ? this.runtime.choicesForSession(sessionId) : this.runtime.choices(session.profileId));
+    return applyModelPrefs(choices, readModelPrefs(this.store)[session.profileId]);
+  }
+
   saveCredential(id: string, secret: unknown): CredentialStatus[] {
     const store = this.writableStore(id);
     const value = typeof secret === "string" ? secret.trim() : "";
     if (!value) throw new HostError("bad_request", "secret is required");
     if (value.length > 4096 || /\s/.test(value)) throw new HostError("bad_request", "这不像一个令牌：应是一整串不含空格和换行的字符");
     store.write(id, value);
+    this.refreshDeepSeek(id);
     return this.credentials();
   }
 
   removeCredential(id: string): CredentialStatus[] {
     this.writableStore(id).remove(id);
+    this.refreshDeepSeek(id);
     return this.credentials();
+  }
+
+  private refreshDeepSeek(id: string): void {
+    if (id !== DSH_KEY_CREDENTIAL) return;
+    this.store.setKv(DSH_CHECK_KEY, "null");
+    this.options.channels?.refresh();
+    this.publish({ type: "profiles.updated", profiles: this.host.allProfiles() });
   }
 
   private writableStore(id: string): CredentialStore {

@@ -16,7 +16,7 @@ export const DSH_PATH_KEY = "settings:dsh-path";
 export const DSH_DESKTOP_PATH_KEY = "settings:dsh-desktop-path";
 /** kv: where DSH comes from — "auto" (the desktop app when installed, else the clone) or "clone" (always the clone). */
 export const DSH_SOURCE_KEY = "settings:dsh-source";
-export type DshSource = "auto" | "clone";
+export type DshSource = "auto" | "clone" | "api";
 /**
  * kv: how the built-in DeepSeek signs in (2026-11-03, the user: a computer that never had old AMO has no key to reuse, and
  * the desktop app works once signed in without one) — "account": the DeepSeek account signed in in the DSH desktop app;
@@ -117,7 +117,8 @@ export function readDshDesktopPath(kv: KvStore): string | null {
 }
 
 export function readDshSource(kv: KvStore): DshSource {
-  return kv.getKv(DSH_SOURCE_KEY)?.value === "clone" ? "clone" : "auto";
+  const value = kv.getKv(DSH_SOURCE_KEY)?.value;
+  return value === "clone" || value === "api" ? value : "auto";
 }
 
 export function readDshAuth(kv: KvStore, keySaved: boolean): DshAuth {
@@ -232,7 +233,8 @@ export interface DshLaunch {
 
 /** What DeepSeek · DSH sessions run on, or why they cannot. */
 export function resolveDsh(kv: KvStore, env: NodeJS.ProcessEnv = process.env): DshLaunch | { error: string } {
-  const source = readDshSource(kv);
+  // Existing DSH sessions and third-party DSH channels still need their original engine after selecting API direct.
+  const source = readDshSource(kv) === "clone" ? "clone" : "auto";
   if (source === "auto") {
     const desktop = findDesktopDsh(env, readDshDesktopPath(kv));
     if (desktop) return { kind: "desktop", path: desktop.dir, command: desktop.exe, args: [...DESKTOP_ARGS, desktop.cli], env: { ELECTRON_RUN_AS_NODE: "1" }, version: desktop.version, commit: null };
@@ -305,6 +307,11 @@ export function readDshCheck(kv: KvStore): DshCheck | null {
 
 /** `keySaved`: whether the built-in DeepSeek's API key is saved (DSH_KEY_CREDENTIAL). */
 export function dshStatus(kv: KvStore, env: NodeJS.ProcessEnv = process.env, keySaved = false): DshStatus {
+  if (readDshSource(kv) === "api") return {
+    source: "api", active: { kind: "api", version: null }, unavailable: keySaved ? null : "请先保存 DeepSeek API Key",
+    desktop: null, desktopDir: null, desktopChosen: readDshDesktopPath(kv), path: readDshPath(kv), version: null, commit: null, commitDate: null, built: false, node: null,
+    check: readDshCheck(kv), auth: "key", account: { file: "", signedIn: false }, keySaved,
+  };
   const path = readDshPath(kv);
   const accountFile = dshAccountFile(env);
   const install = path ? describeDsh(path) : null;

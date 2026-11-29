@@ -86,6 +86,7 @@ export interface SessionRuntimeApi {
   checkResume?(profileId: Id, ref: string): Promise<void>;
   /** Models (with efforts) and permission settings the profile's CLI offers. */
   choices(profileId: Id): Promise<ProfileChoices>;
+  choicesForSession?(sessionId: Id): Promise<ProfileChoices>;
   /** Switches the session's model, effort or permissions (Claude: at once; Codex: from the next turn). */
   setOptions(sessionId: Id, options: SessionOptions): Promise<Session>;
   /**
@@ -513,6 +514,11 @@ export class RuntimeRouter extends EventEmitter<RuntimeEvents> implements Sessio
   }
   choices(profileId: Id) {
     return this.requireProfileRuntime(profileId).choices(profileId);
+  }
+  choicesForSession(sessionId: Id): Promise<ProfileChoices> {
+    const session = this.store.getSession(sessionId);
+    if (!session) throw new Error(`session ${sessionId} not found`);
+    return this.forSession(sessionId).choices(session.profileId);
   }
   setOptions(sessionId: Id, options: SessionOptions) {
     this.checkLeadBoundary(sessionId);

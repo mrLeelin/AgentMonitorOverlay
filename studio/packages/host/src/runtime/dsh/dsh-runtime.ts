@@ -1483,7 +1483,7 @@ export class DshRuntime extends RuntimeBase implements SessionRuntimeApi {
 
   private profile(id: Id): ModelProfile {
     const p = this.options.profiles.find((x) => x.id === id);
-    if (!p || p.runtime !== "dsh") throw new Error(`profile ${id} is not a DSH profile`);
+    if (!p || (p.runtime !== "dsh" && p.id !== "dsh-deepseek")) throw new Error(`profile ${id} is not a DSH profile`);
     return p;
   }
 

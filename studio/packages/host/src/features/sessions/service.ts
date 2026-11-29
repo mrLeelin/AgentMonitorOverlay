@@ -795,6 +795,7 @@ const PERMISSIONS: Record<PeerRuntime, Record<PermissionLevel, string>> = {
   claude: { "read-only": "plan", write: "auto", full: "bypassPermissions" },
   dsh: { "read-only": "read-only", write: "workspace-write", full: "full-access" },
   pi: { "read-only": "read-only", write: "workspace-write", full: "full-access" },
+  deepseek: { "read-only": "read-only", write: "workspace-write", full: "full-access" },
 };
 /** Each runtime's permission options, narrowest first (for 「不比开它的会话宽」 on the same CLI). */
 const PERMISSION_ORDER: Record<PeerRuntime, string[]> = {
@@ -802,6 +803,7 @@ const PERMISSION_ORDER: Record<PeerRuntime, string[]> = {
   claude: ["plan", "default", "acceptEdits", "auto", "bypassPermissions"],
   dsh: ["read-only", "workspace-write", "full-access"],
   pi: ["full-access"],
+  deepseek: ["read-only", "full-access"],
 };
 
 function isPeerRuntime(runtime: string): runtime is PeerRuntime {

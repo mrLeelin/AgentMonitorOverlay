@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import type { DshStatus } from "@amo-studio/protocol";
 import { call, HostApiError, type HostLink } from "../host/client.js";
 import { pickFolder } from "../lib/profiles.js";
+import { reloadProfileChoices } from "../lib/choices.js";
 
 // 设置 → 模型 → DSH · DeepSeek (stage 17): what its sessions run on. The DeepSeek Harness desktop app when it is
 // installed (2026-10-26: it updates itself), or a source clone the person builds and pulls. 「检查」 tells whether Studio
@@ -56,12 +57,13 @@ export function DshSection({ link, credentialId }: { link: HostLink; credentialI
     }
   }
 
-  async function put(body: { path?: string | null; source?: "auto" | "clone"; desktopPath?: string | null; auth?: "account" | "key" }, done: (s: DshStatus) => string | null) {
+  async function put(body: { path?: string | null; source?: "auto" | "clone" | "api"; desktopPath?: string | null; auth?: "account" | "key" }, done: (s: DshStatus) => string | null) {
     setBusy("save");
     setMessage(null);
     try {
       const s = await call(link, "PUT /api/dsh", {}, body);
       setStatus(s);
+      if (body.source !== undefined) reloadProfileChoices("dsh-deepseek");
       setText(s.path ?? "");
       setDesktopText(s.desktopChosen ?? "");
       const note = done(s);
@@ -107,8 +109,9 @@ export function DshSection({ link, credentialId }: { link: HostLink; credentialI
   }
 
   const source = status?.source ?? "auto";
+  const direct = source === "api";
   // The clone is what runs when it is chosen, or when no desktop app is installed.
-  const usesClone = !!status && (source === "clone" || !status.desktop);
+  const usesClone = !direct && !!status && (source === "clone" || !status.desktop);
   const facts = status?.path
     ? [status.version ? `版本 ${status.version}` : null, status.commit ? `提交 ${status.commit}${status.commitDate ? `（${status.commitDate}）` : ""}` : null, status.built ? "已构建" : "未构建"].filter(Boolean).join(" · ")
     : null;
@@ -117,12 +120,19 @@ export function DshSection({ link, credentialId }: { link: HostLink; credentialI
 
   return (
     <div className="dsh-section" data-testid="dsh-section">
+      <div className="settings-row" role="group" aria-label="DeepSeek 运行方式">
+        <span className="settings-label">来源</span>
+        <button type="button" className="chip small" aria-pressed={direct} disabled={!status || !!busy} onClick={() => !direct && void put({ source: "api" }, () => "已选择 API 直连。新会话直接请求官方接口；已有会话沿用原来的运行方式。")} data-testid="dsh-source-api">API 直连</button>
+        <button type="button" className="chip small" aria-pressed={source === "auto"} disabled={!status || !!busy} onClick={() => source !== "auto" && void put({ source: "auto" }, () => "新会话使用 DSH 桌面版；已有会话沿用原来的运行方式。")} data-testid="dsh-source-auto">桌面版（自动找）</button>
+        <button type="button" className="chip small" aria-pressed={source === "clone"} disabled={!status || !!busy} onClick={() => source !== "clone" && void put({ source: "clone" }, () => "新会话使用 DSH 源码克隆；已有会话沿用原来的运行方式。")} data-testid="dsh-source-clone">源码克隆</button>
+      </div>
       <span className="settings-hint">
-        用 DeepSeek Harness 自己的框架跑 DeepSeek（上下文管理、工具都是 DSH 原生的）。运行中发的消息会排队，这一轮做完自动接着发（和 DSH 默认的「排队」一样）；图片看型号，DeepSeek-V4.1-Flash 能看图；还不能分支、不能在终端打开。
+        {direct ? "填写 API Key 即可使用，不需要安装 DeepSeek Harness 或打开客户端。由 Studio 直接连接 DeepSeek 官方接口，支持流式回复、读写文件、执行命令和 AMO 工具。运行中发的消息会排队，Flash 支持图片。" : "用 DeepSeek Harness 自己的框架跑 DeepSeek（上下文管理、工具都是 DSH 原生的）。运行中发的消息会排队，这一轮做完自动接着发（和 DSH 默认的「排队」一样）；图片看型号，DeepSeek-V4.1-Flash 能看图；还不能分支、不能在终端打开。"}
       </span>
+      {direct && <span className="settings-hint">默认只读；需要修改工程时，在会话权限里选择「完全访问」（执行工具不逐项审批）。暂不支持外部 MCP、分支、终端接管和自动压缩。</span>}
       {/* 2026-11-03, the user: a computer that never had old AMO had no way to set the key, and the desktop app works
           once signed in without one. So: the desktop app's account, or a key typed in here. */}
-      <div className="settings-row" role="group" aria-label="DeepSeek 登录方式">
+      {!direct && <div className="settings-row" role="group" aria-label="DeepSeek 登录方式">
         <span className="settings-label">登录方式</span>
         <button type="button" className="chip small" aria-pressed={status?.auth === "account"} disabled={!status || !!busy} onClick={() => status?.auth !== "account" && void put({ auth: "account" }, () => null)} data-testid="dsh-auth-account">
           DSH 桌面版的账号
@@ -130,7 +140,7 @@ export function DshSection({ link, credentialId }: { link: HostLink; credentialI
         <button type="button" className="chip small" aria-pressed={status?.auth === "key"} disabled={!status || !!busy} onClick={() => status?.auth !== "key" && void put({ auth: "key" }, () => null)} data-testid="dsh-auth-key">
           API Key
         </button>
-      </div>
+      </div>}
       {status?.auth === "account" &&
         (status.account.signedIn ? (
           <span className="settings-hint" data-testid="dsh-account">
@@ -173,18 +183,9 @@ export function DshSection({ link, credentialId }: { link: HostLink; credentialI
               </button>
             )}
           </div>
-          <span className="settings-hint">Key 存在 Windows 凭据管理器里，只在启动 DSH 时交给它。</span>
+          <span className="settings-hint">{direct ? "Key 存在 Windows 凭据管理器里，仅由 Studio 请求 DeepSeek 官方接口时使用。" : "Key 存在 Windows 凭据管理器里，只在启动 DSH 时交给它。"}</span>
         </>
       )}
-      <div className="settings-row" role="group" aria-label="DSH 来源">
-        <span className="settings-label">来源</span>
-        <button type="button" className="chip small" aria-pressed={source === "auto"} disabled={!!busy} onClick={() => source !== "auto" && void put({ source: "auto" }, () => null)} data-testid="dsh-source-auto">
-          桌面版（自动找）
-        </button>
-        <button type="button" className="chip small" aria-pressed={source === "clone"} disabled={!!busy} onClick={() => source !== "clone" && void put({ source: "clone" }, () => null)} data-testid="dsh-source-clone">
-          源码克隆
-        </button>
-      </div>
       {status && source === "auto" && (
         <span className={status.desktop ? "settings-hint" : "form-error"} data-testid="dsh-desktop">
           {status.desktop
@@ -268,7 +269,7 @@ export function DshSection({ link, credentialId }: { link: HostLink; credentialI
       )}
       {status?.active && (
         <div className="settings-row">
-          <span className="settings-label">现在用的是{status.active.kind === "desktop" ? "桌面版" : "源码克隆"}</span>
+          <span className="settings-label">现在用的是{status.active.kind === "api" ? " API 直连" : status.active.kind === "desktop" ? "桌面版" : "源码克隆"}</span>
           <span className="spacer" />
           <button type="button" className="btn-ghost small" disabled={!!busy} onClick={() => void check()} data-testid="dsh-check">
             {busy === "check" ? "检查中…" : "检查"}

@@ -18,7 +18,7 @@ const BUILTIN_SUB: Record<string, string> = {
   "codex-default": "Codex · 本机 Codex 的登录（ChatGPT 订阅）",
   "claude-glm": "Claude Code · 智谱 GLM Coding Plan",
   "claude-subscription": "Claude Code · Claude 订阅",
-  "dsh-deepseek": "DSH · DeepSeek 官方（桌面版登录的账号或 API Key）",
+  "dsh-deepseek": "DeepSeek 官方 · 支持 API 直连、DSH 桌面版和源码克隆",
   pi: "Pi · 本机 Pi 的模型和登录",
 };
 
@@ -178,7 +178,7 @@ export function ChannelPage({
   }, [profile.id]);
 
   // The built-in DeepSeek on DSH says how it signs in (account or key) in its own section below (2026-11-03).
-  const cred = profile.credentialId && !profile.custom && profile.runtime !== "dsh" ? credentials?.find((x) => x.id === profile.credentialId) : undefined;
+  const cred = profile.credentialId && !profile.custom && profile.runtime !== "dsh" && profile.runtime !== "deepseek" ? credentials?.find((x) => x.id === profile.credentialId) : undefined;
   const keyState = channel
     ? channel.keyFrom
       ? `Key：沿用旧 AMO 的 ${channel.keyFrom.toUpperCase()}`

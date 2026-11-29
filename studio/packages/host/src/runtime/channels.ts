@@ -5,6 +5,7 @@ import { CLAUDE_BUILTIN_MODELS, CLAUDE_EFFORTS } from "./choices.js";
 import type { CredentialReader, CredentialStore } from "./credentials.js";
 import type { CodexProviderDef } from "./profiles.js";
 import type { DshProviderDef } from "./dsh/dsh-runtime.js";
+import { readDshSource } from "./dsh/install.js";
 
 // The model profiles as the Host runs them (设置 → 模型, 2026-10-15): the built-in ones, then the person's own channels
 // — a third-party Claude endpoint run by Claude Code, a third-party Codex endpoint (Responses API) run by Codex, or a
@@ -424,7 +425,8 @@ export class ChannelRegistry {
     for (const k of Object.keys(dshProviders)) if (/^ch-/.test(k)) delete dshProviders[k];
     const next: ModelProfile[] = builtins.map((p) => {
       const icon = this.options.kv.getKv(builtinIconKey(p.id))?.value;
-      return { ...p, ...(icon ? { icon } : {}), ...(hidden.has(p.id) ? { hidden: true } : {}), ...(builtinBalance?.[p.id] ? { balance: true } : {}) };
+      const direct = p.id === "dsh-deepseek" && readDshSource(this.options.kv) === "api";
+      return { ...p, ...(direct ? { runtime: "deepseek" as const, model: "deepseek-flash" } : {}), ...(icon ? { icon } : {}), ...(hidden.has(p.id) ? { hidden: true } : {}), ...(builtinBalance?.[p.id] ? { balance: true } : {}) };
     });
     for (const c of channels) {
       const credentialId = c.keyFrom ?? keyId(c.id);

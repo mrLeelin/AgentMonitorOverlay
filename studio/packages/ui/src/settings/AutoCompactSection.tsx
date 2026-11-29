@@ -18,6 +18,7 @@ export function AutoCompactSection({ link, settings, profile }: { link: HostLink
   const [busy, setBusy] = useState(false);
   useEffect(() => setText(current ? k(current) : ""), [current]);
   if (!settings) return null;
+  if (profile.runtime === "deepseek") return <section className="settings-section" aria-label="自动压缩点"><span className="settings-heading">自动压缩点</span><span className="settings-hint">API 直连暂不自动压缩。上下文过长时，请新建会话并附上前一段工作的摘要。</span></section>;
 
   if (profile.runtime === "pi")
     return (

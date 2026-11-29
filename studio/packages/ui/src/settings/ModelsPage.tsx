@@ -61,7 +61,7 @@ export function ModelsPage({ link, settings }: { link: HostLink; settings: Studi
         <ClaudeCodeSection link={link} />
         {!profile.custom && profile.id === CLAUDE_SUBSCRIPTION && settings && <ClaudeAccountsSection link={link} settings={settings} />}
       </>
-    ) : profile && !profile.custom && profile.runtime === "dsh" ? (
+    ) : profile && !profile.custom && (profile.runtime === "dsh" || profile.runtime === "deepseek") ? (
       <DshSection link={link} credentialId={profile.credentialId} />
     ) : profile?.runtime === "pi" ? (
       <section className="settings-section" aria-label="Pi 配置" data-testid="pi-section">

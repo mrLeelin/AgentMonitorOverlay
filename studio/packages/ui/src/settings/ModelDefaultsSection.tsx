@@ -177,7 +177,7 @@ export function ModelDefaultsSection({ link, settings, profile }: { link: HostLi
           <div className="settings-row">
             <span className="settings-label">默认权限</span>
             <select className="field" value={prefs.permission ?? ""} onChange={(e) => void save({ permission: e.target.value || undefined })} aria-label="默认权限">
-              <option value="">跟随 CLI 的默认</option>
+              <option value="">{profile.runtime === "deepseek" ? "使用默认（只读）" : "跟随 CLI 的默认"}</option>
               {choices.permissions.map((p) => (
                 <option key={p.id} value={p.id} disabled={!!p.unavailable}>
                   {p.label}
@@ -194,7 +194,7 @@ export function ModelDefaultsSection({ link, settings, profile }: { link: HostLi
                 </label>
               )}
               {canReset && <button type="button" className="btn-ghost small" onClick={() => void save({ order: undefined, model: undefined, effort: undefined, permission: undefined, fast: undefined })}>
-                恢复 CLI 的顺序和默认
+                {profile.runtime === "deepseek" ? "恢复型号顺序和默认" : "恢复 CLI 的顺序和默认"}
               </button>}
             </div>
           )}

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { ModelOption, ProfileChoices, SessionOptions } from "@amo-studio/protocol";
+import type { ModelOption, ModelProfile, ProfileChoices, Session, SessionOptions } from "@amo-studio/protocol";
 import { call, HostApiError, type HostLink } from "../host/client.js";
 import { onHostEvent } from "../host/events.js";
 import { readStoredJson, writeStoredJson } from "./stored.js";
@@ -80,6 +80,21 @@ export function useProfileChoices(link: HostLink, profileId: string | null | und
     };
   }, [link, profileId, version]);
   return state && state.id === profileId ? { choices: state.choices, error: state.error } : { choices: null, error: null };
+}
+
+/** A saved conversation retains its engine when the channel's choice for new conversations changes. */
+export function useSessionChoices(link: HostLink, session: Session, profile: ModelProfile | undefined): { choices: ProfileChoices | null; error: string | null } {
+  const different = !!profile && profile.runtime !== session.runtime;
+  const common = useProfileChoices(link, different ? null : session.profileId);
+  const version = useChoicesVersion();
+  const [native, setNative] = useState<{ id: string; choices: ProfileChoices | null; error: string | null } | null>(null);
+  useEffect(() => {
+    if (!different) return;
+    let cancelled = false;
+    call(link, "GET /api/sessions/:id/choices", { id: session.id }).then((choices) => !cancelled && setNative({ id: session.id, choices, error: null })).catch((error: unknown) => !cancelled && setNative({ id: session.id, choices: null, error: error instanceof Error ? error.message : String(error) }));
+    return () => { cancelled = true; };
+  }, [link, session.id, different, version]);
+  return different ? native?.id === session.id ? native : { choices: null, error: null } : common;
 }
 
 export function defaultModel(choices: ProfileChoices): ModelOption | undefined {
