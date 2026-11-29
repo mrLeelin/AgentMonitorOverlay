@@ -1,5 +1,6 @@
-import { useState, type Dispatch, type ReactNode, type SetStateAction } from "react";
+import { useId, useState, type Dispatch, type ReactNode, type SetStateAction } from "react";
 import type { HostEvent, PlaneBotExecutionChoice, PlaneBotJob, StudioBot, Task, Workspace } from "@amo-studio/protocol";
+import { BotAvatar } from "../bots/BotAvatar.js";
 import { focusCanvasTarget } from "../bots/lead-navigation.js";
 import { openReview } from "../gitreview/open.js";
 import { call, type HostLink } from "../host/client.js";
@@ -15,7 +16,7 @@ import "./plane-bot.css";
 const status: Record<PlaneBotJob["state"], string> = {
   planning: "Bot 正在分析", "awaiting-approval": "计划待确认", starting: "正在启动执行任务", declined: "已放弃",
   executing: "Bot 已进入独立工作树", "awaiting-user": "需要你答复或授权", paused: "执行已暂停", review: "等待人工验收",
-  sending: "已验收，正在回写 Plane", sent: "已回写 Plane 评论", failed: "Bot 执行失败",
+  sending: "已验收，正在回写 Plane", sent: "已回写 Plane 评论", failed: "Bot 执行失败", archived: "工单已归档",
 };
 
 function writebackFailed(job: Pick<PlaneBotJob, "state" | "error" | "failureStage">, taskDone = false): boolean {
@@ -39,6 +40,11 @@ export function PlaneBotCanvasLink({ job }: { job: PlaneBotJob }) {
     !job.manualIntake && job.state === "review" && job.delivery ? { resultId: job.delivery.resultId } : undefined))}>{job.manualIntake ? "查看执行画布" : "打开专题画布"}</button>;
 }
 
+export function PlaneBotExecutionLocation({ job }: { job: PlaneBotJob }) {
+  if (!job.manualIntake) return null;
+  return <p className="side-note">执行位置：{job.useWorktree === false ? "项目原目录" : "独立工作树"} · 接单后已锁定</p>;
+}
+
 export function PlaneBotWritebackHistory({ job }: { job: PlaneBotJob }) {
   return !!job.writebackHistory?.length && <details className="plane-bot-writeback">
     <summary>Plane 回写记录 · {job.writebackHistory.length} 项</summary>
@@ -59,6 +65,14 @@ export function planeBotCheckChanged(job: PlaneBotJob | null, event: HostEvent):
 }
 
 const longReplyHint = "内容较长，这里只显示前 4000 字，完整内容在 Bot 聊天里";
+
+function fuzzyMatch(value: string, query: string): boolean {
+  const needle = Array.from(query.trim().toLocaleLowerCase()).filter((char) => !/\s/.test(char));
+  const haystack = Array.from(value.toLocaleLowerCase());
+  let index = 0;
+  for (const char of haystack) if (char === needle[index]) index++;
+  return index === needle.length;
+}
 
 export function PlaneBotDeliveryCard({ link, job, onJobChange, onReload, onOpen, compact = false }: {
   link: HostLink; job: PlaneBotJob; onJobChange(job: PlaneBotJob): void; onReload?(): void; onOpen(id: string, sessionId?: string): void; compact?: boolean;
@@ -153,6 +167,11 @@ export function PlaneBotIntakeDialog({ link, item, source, viewerId, projects, p
 }) {
   const [selectedBotId, setSelectedBotId] = useState<string>();
   const [selectedWorkspaceId, setSelectedWorkspaceId] = useState<string>();
+  const [botSearch, setBotSearch] = useState("");
+  const [projectSearch, setProjectSearch] = useState("");
+  const [useWorktree, setUseWorktree] = useState(true);
+  const executionHintId = useId();
+  const [step, setStep] = useState<"bot" | "project">("bot");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [job, setJob, reloadJob] = useLiveResource<PlaneBotJob | null>({
@@ -168,6 +187,8 @@ export function PlaneBotIntakeDialog({ link, item, source, viewerId, projects, p
   }, [link]);
   const declined = job?.state === "declined" && !job.rootTaskId ? job : null;
   const available = bots?.filter((bot) => bot.enabled && (!declined || bot.permission == null || bot.permission === "plan" || bot.permission === "read-only")) ?? [];
+  const matchingBots = available.filter((bot) => fuzzyMatch(bot.name, botSearch));
+  const matchingProjects = projects.filter((project) => fuzzyMatch(project.name, projectSearch));
   const choosing = !job || !!declined;
   const botId = available.find((bot) => bot.id === (selectedBotId ?? declined?.botId))?.id ?? "";
   const defaultWorkspaceId = declined ? declined.workspaceId : projectId ?? (projects.length === 1 ? projects[0]!.id : undefined);
@@ -186,24 +207,63 @@ export function PlaneBotIntakeDialog({ link, item, source, viewerId, projects, p
     catch (cause) { setError(teamBoardMessage(cause)); }
     finally { setBusy(false); reloadJob(); }
   };
-  const start = () => update(() => call(link, "POST /api/team-board/plane/work-items/:id/bot", { id: item.id }, { source, viewerId, botId, workspaceId }), true);
+  const start = () => update(() => call(link, "POST /api/team-board/plane/work-items/:id/bot", { id: item.id }, { source, viewerId, botId, workspaceId, ...(!job ? { useWorktree } : {}) }), true);
   const approve = (planHash: string, execution?: PlaneBotExecutionChoice) => update(() => call(link, "POST /api/team-board/plane/work-items/:id/bot/approve", { id: item.id }, { source, viewerId, planHash, ...(execution ? { execution } : {}) }));
   const decline = (planHash: string) => update(() => call(link, "POST /api/team-board/plane/work-items/:id/bot/decline", { id: item.id }, { source, viewerId, planHash }));
-  return <Modal portal label="交给 Bot" className={`team-return-modal${pending || job?.delivery ? " plane-bot-intake-plan" : ""}`} onClose={onClose}>
-    <h2 className="modal-title">交给 Bot</h2>
-    <p>{item.number} · {item.title}</p>
-    {choosing && <>
-      <p className="side-note">接单后，原单进入 In Progress。机器人将建立专题，并在对话中提醒你验收。</p>
-      <label className="stack-field">接单机器人<select value={botId} disabled={busy} onChange={(event) => setSelectedBotId(event.target.value)}>
-        <option value="">请选择 Bot</option>
-        {available.map((bot) => <option key={bot.id} value={bot.id}>{bot.name}</option>)}
-      </select></label>
+  return <Modal portal label="交给 Bot" className={`team-return-modal plane-bot-intake${choosing ? " plane-bot-intake-choosing" : ""}${pending || job?.delivery ? " plane-bot-intake-plan" : ""}`} onClose={onClose}>
+    {!choosing && <><h2 className="modal-title">交给 Bot</h2><p>{item.number} · {item.title}</p></>}
+    {choosing && <div className="plane-intake-layout">
+      <aside className="plane-intake-aside">
+        <p className="side-note">{item.number} · {item.title}</p>
+        <h2 className="modal-title">交给机器人</h2>
+        <p className="side-note plane-intake-intro">为这项任务选择机器人和本地项目。</p>
+        <div className="plane-intake-steps" aria-label="接单步骤">
+          <div data-active={step === "bot"}><b>01</b> 选择机器人</div>
+          <div data-active={step === "project"}><b>02</b> 选择项目</div>
+        </div>
+      </aside>
+      <div className="plane-intake-main">
+      {step === "bot" && <><h3>谁来接单？</h3><p className="side-note">选择后可以继续选择工作项目。</p>
+      <div className="stack-field">
+        <input className="field" type="search" aria-label="搜索机器人" placeholder="搜索机器人名称" value={botSearch} disabled={busy} onChange={(event) => setBotSearch(event.target.value)} />
+        <div className="plane-bot-picker" role="group" aria-label="接单机器人">
+          {!bots && <span className="side-note">正在加载机器人…</span>}
+          {bots && available.length > 0 && !matchingBots.length && <span className="side-note">没有找到匹配的机器人</span>}
+          {matchingBots.map((bot) => <button key={bot.id} type="button" className="plane-bot-choice" aria-pressed={botId === bot.id} disabled={busy} title={bot.name} onClick={() => setSelectedBotId(bot.id)}>
+            <BotAvatar name={bot.name} avatar={bot.avatar} size={44} /><span>{bot.name}</span>
+          </button>)}
+        </div>
+        {botId && !matchingBots.some((bot) => bot.id === botId) && <span className="side-note">已选择：{available.find((bot) => bot.id === botId)?.name}</span>}
+      </div>
       {bots && !available.length && <p className="side-note">{declined ? "请在 Bots 设置中启用一个只读机器人以重新分析旧单。" : "请先在 Bots 设置中启用一个机器人。"}</p>}
-      <label className="stack-field">本地 Git 项目<select value={workspaceId} disabled={busy} onChange={(event) => setSelectedWorkspaceId(event.target.value)}>
-        <option value="">请选择项目</option>{projects.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}
-      </select></label>
-    </>}
+      </>}
+      {step === "project" && <><h3>在哪个项目工作？</h3><p className="side-note">选择机器人要操作的本地 Git 项目。</p>
+      <div className="stack-field">
+        <input aria-label="搜索项目" className="field" type="search" placeholder="搜索项目名称" value={projectSearch} disabled={busy} onChange={(event) => setProjectSearch(event.target.value)} />
+        <div className="plane-project-picker" role="group" aria-label="本地 Git 项目">
+          {matchingProjects.map((project) => <button key={project.id} type="button" className="plane-project-choice" aria-pressed={workspaceId === project.id} disabled={busy} title={project.path} onClick={() => setSelectedWorkspaceId(project.id)}>
+            <span className="plane-project-choice-copy"><strong>{project.name}</strong><small>{project.path}</small></span>
+            {workspaceId === project.id && <span className="plane-project-selected">已选</span>}
+          </button>)}
+          {!projects.length && <span className="side-note plane-project-empty">没有可用的本地项目</span>}
+          {projects.length > 0 && !matchingProjects.length && <span className="side-note plane-project-empty">没有找到匹配的项目</span>}
+        </div>
+        {workspaceId && !matchingProjects.some((project) => project.id === workspaceId) && <span className="side-note">保留已选项目：{projects.find((project) => project.id === workspaceId)?.name}</span>}
+      </div>
+      {!declined && <div className="plane-intake-execution">
+        <label className="plane-intake-worktree">
+          <input type="checkbox" checked={useWorktree} disabled={busy} aria-describedby={executionHintId} onChange={(event) => setUseWorktree(event.target.checked)} />
+          <span>创建独立工作树（worktree）</span>
+        </label>
+        <p id={executionHintId} className="side-note" aria-live="polite">
+          {useWorktree ? "各执行任务在独立目录里工作。" : "执行任务直接使用项目原目录，改动会留在该目录。"}接单后无法更改。
+        </p>
+      </div>}
+      <p className="side-note">接单后，原单进入 In Progress。机器人将建立专题，并在对话中提醒你验收。</p></>}
+      </div>
+    </div>}
     {job && <p role="status">{planeBotStatus(job)}</p>}
+    {job && !choosing && <PlaneBotExecutionLocation job={job} />}
     {job?.state === "awaiting-user" && <p className="side-note">打开机器人对话答复这张工单。</p>}
     {pending && <PlaneBotPlan key={planHash} link={link} job={pending} busy={busy}
       approve={(execution) => { if (planHash) void approve(planHash, execution); }}
@@ -212,12 +272,15 @@ export function PlaneBotIntakeDialog({ link, item, source, viewerId, projects, p
     {job?.delivery && <PlaneBotDeliveryCard key={job.delivery.resultId} link={link} job={job} onJobChange={setJob} onReload={reloadJob} onOpen={onOpen} />}
     {job && <PlaneBotWritebackHistory job={job} />}
     {(error || job?.error) && <p className="team-return-error" role="alert">{error || job?.error}</p>}
-    <div className="settings-row end">
+    <div className={`settings-row end${choosing ? " plane-intake-footer" : ""}`}>
+      {choosing && <span className="side-note plane-intake-summary">{available.find((bot) => bot.id === botId)?.name ?? "未选择机器人"} · {projects.find((project) => project.id === workspaceId)?.name ?? "未选择项目"}</span>}
       <button type="button" className="btn-ghost small" onClick={onClose}>{job ? "关闭" : "取消"}</button>
       {job?.taskId && <button type="button" className="btn-primary small" onClick={() => onOpen(job.taskId!)}>打开执行任务</button>}
       {job && <PlaneBotCanvasLink job={job} />}
       {job?.botTaskId && <button type="button" className="btn-ghost small" onClick={() => onOpen(job.botTaskId!, job.botSessionId ?? undefined)}>{job.jobId ? "打开 Bot 对话" : "查看 Bot 分析"}</button>}
-      {choosing && <button type="button" className="btn-primary small" disabled={busy || !botId || !workspaceId} onClick={() => void start()}>{busy ? "正在接单…" : job?.state === "declined" ? "重新交给 Bot" : "开始接单"}</button>}
+      {choosing && step === "project" && <button type="button" className="btn-ghost small" disabled={busy} onClick={() => setStep("bot")}>上一步</button>}
+      {choosing && step === "bot" && <button type="button" className="btn-primary small" disabled={busy || !botId} onClick={() => setStep("project")}>下一步</button>}
+      {choosing && step === "project" && <button type="button" className="btn-primary small" disabled={busy || !botId || !workspaceId} onClick={() => void start()}>{busy ? "正在接单…" : job?.state === "declined" ? "重新交给 Bot" : "开始接单"}</button>}
       {job?.canRetry && !job.taskId && !job.rootTaskId && <button type="button" className="btn-primary small" disabled={busy} onClick={() => void (job.manualIntake && job.jobId ? update(() => call(link, "POST /api/team-board/plane/bots/:id/jobs/:jobId/retry", { id: job.botId, jobId: job.jobId! }), true) : start())}>重试接单</button>}
       {job?.canRetry && job.rootTaskId && <button type="button" className="btn-ghost small" disabled={busy} onClick={() => void update(() => call(link, "POST /api/team-board/plane/bots/:id/jobs/:jobId/retry", { id: job.botId, jobId: job.jobId! }))}>{job.failureStage === "writeback" ? "核对并重试回写" : "重试分析"}</button>}
       {job?.canRetry && job.taskId && job.failureStage === "execution" && <button type="button" className="btn-ghost small" disabled={busy} onClick={() => void update(() => call(link, "POST /api/team-board/local/:id/bot/retry", { id: job.taskId! }))}>重试执行</button>}

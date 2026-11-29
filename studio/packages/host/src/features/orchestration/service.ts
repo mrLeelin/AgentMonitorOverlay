@@ -183,20 +183,22 @@ export class OrchestrationFeature extends Feature<"tasks" | "sessions" | "collab
     }
   }
 
-  private planeWorkerEvidence(task: Task, version: string): TaskWorktreeEvidence[] {
-    return taskManagement(this.store.listTasks(), task.id).descendants.filter((child) => !child.lead).flatMap((child) => {
+  private planeWorkerEvidence(task: Task, version: string, useWorktree: boolean): TaskWorktreeEvidence[] {
+    const workers = taskManagement(this.store.listTasks(), task.id).descendants.filter((child) => !child.lead);
+    if (!workers.length && !task.managerTaskId) throw new HostError("conflict", "请先完成并验收至少一个执行任务，再汇总 Plane 交付。");
+    return workers.flatMap((child) => {
       const result = this.results(child.id).at(-1);
-      if (!result || result.planePlanHash !== version || !this.acceptedCurrent(child, result, result.id) || !result.worktrees?.length) {
-        throw new HostError("conflict", `「${child.title}」缺少当前已批准版本的执行工作树交付。`);
+      if (!result || result.planePlanHash !== version || !this.acceptedCurrent(child, result, result.id) || (useWorktree && !result.worktrees?.length)) {
+        throw new HostError("conflict", `「${child.title}」缺少当前已批准版本的${useWorktree ? "执行工作树交付" : "项目目录交付"}。`);
       }
-      return result.worktrees.map((tree) => ({ ...tree, resultId: result.id, title: child.title }));
+      return (result.worktrees ?? []).map((tree) => ({ ...tree, resultId: result.id, title: child.title }));
     });
   }
 
   private assertCurrentPlaneWorkers(task: Task, worktrees: readonly TaskWorktreeEvidence[]): void {
     const scope = planeManagedScope(this.store, task.id);
     if (!scope?.approved_at) throw new HostError("conflict", "Plane 工单没有当前批准的执行计划。");
-    const current = this.planeWorkerEvidence(task, scope.plan_hash);
+    const current = this.planeWorkerEvidence(task, scope.plan_hash, !!scope.use_worktree);
     if (current.length !== worktrees.length || current.some((row) => !worktrees.some((recorded) => row.taskId === recorded.taskId && row.resultId === recorded.resultId && row.changeDigest === recorded.changeDigest))) {
       throw new HostError("conflict", "执行交付已换版，请退回并重新汇总实际工作树。");
     }
@@ -351,11 +353,8 @@ export class OrchestrationFeature extends Feature<"tasks" | "sessions" | "collab
       const basis = this.f.sharedContext.captureBasis(sessionId, input);
       if (input?.worktrees !== undefined && !this.verifyWorktrees) throw new HostError("conflict", "当前 Host 没有工作树证据核验能力。");
       const checkedWorktrees = this.verifyWorktrees?.(current, source, input?.worktrees);
-      const worktrees = plane && current.lead ? this.planeWorkerEvidence(current, plane.plan_hash) : checkedWorktrees;
-      if (plane && current.lead) {
-        if (!worktrees?.length && plane.root_task_id === current.id) throw new HostError("conflict", "请先完成并验收至少一个有实际独立工作树的执行任务，再汇总 Plane 交付。");
-        this.assertPlaneEvidence?.(worktrees ?? []);
-      }
+      const worktrees = plane && current.lead ? this.planeWorkerEvidence(current, plane.plan_hash, !!plane.use_worktree) : checkedWorktrees;
+      if (plane && current.lead) this.assertPlaneEvidence?.(worktrees ?? []);
       const results = this.results(current.id), previous = results.at(-1);
       if (previous && previous.planePlanHash === plane?.plan_hash && (previous.state === "submitted" || this.acceptedCurrent(current, previous, previous.id)) && previous.summary === summary && previous.verification === verification && previous.managerTaskId === (current.managerTaskId ?? null) && JSON.stringify(previous.contextBasis) === JSON.stringify(basis.contextBasis) && JSON.stringify(previous.prerequisiteResultIds) === JSON.stringify(basis.prerequisiteResultIds) && JSON.stringify(previous.worktrees) === JSON.stringify(worktrees)) return previous;
       if (previous?.state === "submitted") throw new HostError("conflict", current.managerTaskId ? "交付已提交，等待直属主控验收；需修改时由主控先退回。" : "最终交付已提交，等待用户在 Studio 验收或退回；AI 不能自行验收。");

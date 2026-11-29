@@ -1,4 +1,4 @@
-import type { DecisionRequest, Session, SessionItem, Task } from "./entities.js";
+import type { DecisionRequest, FileDiff, Session, SessionItem, Task } from "./entities.js";
 import type { NewTaskInput } from "./api.js";
 import type { BotRequest } from "./bots.js";
 import type { BotLeadTopicTarget } from "./bot-leads.js";
@@ -30,7 +30,7 @@ export type PlaneBoardIdentity = { id: string; name: string };
 export type PlaneTaskReference = { url: string; number?: string; title?: string; creator?: string; creatorAvatarUrl?: string | null };
 export type PlanePersonalDraft = Pick<NewTaskInput, "title" | "lead" | "firstMessage" | "firstSession" | "worktree">;
 export type PlanePersonalTask = { task: Task; session: Session | null; existing: boolean; assignee: string };
-export type PlaneBotIntake = { source: string; viewerId: string; botId: string; workspaceId: string; topicId?: string };
+export type PlaneBotIntake = { source: string; viewerId: string; botId: string; workspaceId: string; topicId?: string; useWorktree?: boolean };
 /** Missing selection preserves the independent workflow for existing clients and approved work. */
 export type PlaneBotExecutionChoice =
   | { mode: "independent" }
@@ -45,7 +45,7 @@ export type PlaneBotDelivery = { resultId: string; state: "submitted" | "accepte
 export type PlaneBotCheck = { resultId: string; status: BotRequest["status"]; opinion?: string; error?: string; taskId: string | null; sessionId: string | null };
 export type PlaneBotJob = {
   jobId?: string; botId: string; workspaceId: string; itemId: string; botTaskId: string | null; botSessionId: string | null;
-  state: "planning" | "awaiting-approval" | "starting" | "declined" | "executing" | "awaiting-user" | "paused" | "review" | "sending" | "sent" | "failed";
+  state: "planning" | "awaiting-approval" | "starting" | "declined" | "executing" | "awaiting-user" | "paused" | "review" | "sending" | "sent" | "failed" | "archived";
   item: { number: string; title: string }; check?: PlaneBotCheck;
   plan?: string; planHash?: string; baseCommit?: string; behind?: number;
   project?: { name: string; path: string };
@@ -58,6 +58,7 @@ export type PlaneBotJob = {
   /** Native prompts from these managed tasks are answered in the receiving Bot's work item. */
   requestTaskIds?: string[];
   manualIntake?: boolean;
+  useWorktree?: boolean;
   topicId?: string | null;
   decisions?: DecisionRequest[];
   requests?: Array<Extract<SessionItem, { type: "approval" | "question" }>>;
@@ -76,7 +77,7 @@ export type PlaneBotWriteback = { resultId: string; startedAt?: string } & (
   | { state: "sent"; commentId: string; sentAt?: string }
 );
 export type PlaneBotReplan = { planHash: string; workspaceId?: string };
-export type PlaneBotAttention = Pick<PlaneBotJob, "state" | "taskId" | "item" | "failureStage" | "mode" | "rootTaskId" | "requesterReview" | "requestTaskIds"> & { id: string; botName: string; botTaskId: string; botSessionId: string | null };
+export type PlaneBotAttention = Pick<PlaneBotJob, "state" | "taskId" | "item" | "failureStage" | "mode" | "rootTaskId" | "requesterReview" | "requestTaskIds"> & { id: string; botName: string; botAvatar?: string | null; botTaskId: string; botSessionId: string | null };
 export type PlaneBoardProject = { id: string; name: string; writable: boolean; missing: string[] };
 export type PlaneBoardWorkspace = { slug: string; name: string; projects: PlaneBoardProject[] };
 export type PlaneBoardCatalog = { identity: PlaneBoardIdentity; workspaces: PlaneBoardWorkspace[] };
@@ -293,6 +294,7 @@ export interface TeamBoardHostRoutes {
   "GET /api/team-board/local/:id/bot": { req: void; res: PlaneBotJob | null };
   "POST /api/team-board/local/:id/bot/retry": { req: void; res: PlaneBotJob };
   "POST /api/team-board/local/:id/bot/check": { req: { resultId: string }; res: PlaneBotJob };
+  "GET /api/team-board/local/:id/bot/review-files/:resultId": { req: void; res: FileDiff[] };
   "GET /api/team-board/:id": { req: void; res: TeamBoardTicket };
   "GET /api/team-board/:id/file/:fileId": { req: void; res: { base64: string } };
   "POST /api/team-board/:id/change": { req: TeamBoardChange; res: TeamBoardTicket };

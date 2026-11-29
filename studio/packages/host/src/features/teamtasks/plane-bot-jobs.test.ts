@@ -122,9 +122,9 @@ function prepare(transport?: "overlay" | "native", projectSubdir?: string, legac
   const bot = host.bots.save({ name: "审核员", purpose: "审查并计划", memory: "", profileId: "test", workspaceId: null, enabled: true });
   const request = { botId: bot.id, workspaceId: workspace.id, source, viewerId };
   // The older plan/approval and independent-worker scenarios start with an intake already on disk.
-  const seedLegacy = (id: string) => store.db.prepare(`INSERT INTO plane_bot_jobs
+  const seedLegacy = (id: string, botId = bot.id) => store.db.prepare(`INSERT INTO plane_bot_jobs
     (id, request_id, source, viewer_id, item_id, bot_id, workspace_id, prompt, item_data) VALUES (?, ?, ?, ?, ?, ?, ?, '', ?)`)
-    .run(`old-${id}`, `old-request-${id}`, source, viewerId, id, bot.id, workspace.id, JSON.stringify({ ...item, id }));
+    .run(`old-${id}`, `old-request-${id}`, source, viewerId, id, botId, workspace.id, JSON.stringify({ ...item, id }));
   if (legacy) seedLegacy(itemId);
   return { ...instance, root, repo, git, workspace, bot, item, request, comments, writes, writeTargets, lookups, fetchPlane, seedLegacy, switchAccount: (id: string) => { account = id; }, revealReceipt: () => { receiptVisible = true; } };
 }
@@ -137,7 +137,7 @@ it("claims a new Plane item once and gives the accepting Bot its own topic and l
   host.bots.save({ changes: { permission: "full-auto" } }, request.botId);
   const unrelated = host.topics.createTopic({ title: "其他专题", workspaceIds: [workspace.id] });
   const [first, duplicate] = await Promise.all([jobs.intake(itemId, { ...request, topicId: unrelated.id }), jobs.intake(itemId, request)]);
-  expect(first).toMatchObject({ manualIntake: true, mode: "managed", state: "executing", taskId: null, rootTaskId: expect.any(String) });
+  expect(first).toMatchObject({ manualIntake: true, useWorktree: true, mode: "managed", state: "executing", taskId: null, rootTaskId: expect.any(String) });
   expect(duplicate.rootTaskId).toBe(first.rootTaskId);
   expect(first.topicId).not.toBe(unrelated.id);
   expect(store.getTopic(first.topicId!)?.title).toMatch(/DEMO-3/);
@@ -150,6 +150,109 @@ it("claims a new Plane item once and gives the accepting Bot its own topic and l
   const lead = host.botLeads.currentTerm(first.rootTaskId!);
   expect(store.getSession(lead!.sessionId!)?.options.permission).toBe("read-only");
 });
+
+it("keeps the original project directory choice on a duplicate intake and rejects worktree dispatch", async () => {
+  const { host, request, jobs } = prepare(undefined, undefined, false);
+  const first = await jobs.intake(itemId, { ...request, useWorktree: false });
+  const reopened = await jobs.intake(itemId, { ...request, useWorktree: true });
+  expect(first).toMatchObject({ useWorktree: false, rootTaskId: expect.any(String) });
+  expect(reopened).toMatchObject({ useWorktree: false, rootTaskId: first.rootTaskId });
+  await host.botLeads.flush();
+  const sessionId = host.botLeads.currentTerm(first.rootTaskId!)!.sessionId!;
+  await expect(host.taskPlans.propose(sessionId, { summary: "另开工作树", tasks: [
+    { title: "执行", execution: { kind: "worktree", baseCommit: first.baseCommit! } },
+  ] })).rejects.toThrow("接单时已选定项目目录");
+});
+
+it("reads only recorded edits from the original-directory executions behind the current Plane delivery", async () => {
+  const { jobs, host, store, servers, workspace, request } = prepare(undefined, undefined, false);
+  servers.fakes.set("test", await startFakeAppServer({ script: (ctx) => ctx.agentMessage("已查看。") }));
+  const { rootTaskId } = await jobs.intake(itemId, { ...request, useWorktree: false });
+  await host.botLeads.flush();
+  const id = rootTaskId!;
+  const lead = host.botLeads.currentTerm(id)!.sessionId!;
+  const proposal = await host.taskPlans.propose(lead, { summary: "修改说明", tasks: [{ key: "edit", title: "修改说明", firstMessage: "检查文件" }] });
+  const worker = await vi.waitFor(() => {
+    const session = store.listSessions({ taskId: proposal.created![0]!.taskId })[0];
+    expect(session?.status).toBe("idle");
+    return session!;
+  }, waitOptions);
+  const addEdit = (id: string, sessionId: string, path: string, status: "completed" | "failed" = "completed", createdAt = new Date().toISOString()) =>
+    store.appendItem({ id, sessionId, createdAt, type: "tool", name: "edit", kind: "edit", summary: "edit", status,
+      files: [{ path, change: "update", added: 1, removed: 1, diff: "@@ -1 +1 @@\n-old\n-new\n" }] });
+  addEdit("first-edit", worker.id, join(workspace.path, "notes.txt"));
+  addEdit("failed-edit", worker.id, "failed.txt", "failed");
+  addEdit("outside-edit", worker.id, "../outside.txt");
+  addEdit("lead-edit", lead, "lead.txt");
+  writeFileSync(join(workspace.path, "unrelated.txt"), "another job's work");
+  const leaf = host.orchestration.submit(worker.id, "已修改", "已验证");
+  host.orchestration.review(lead, leaf.id, true, "通过");
+  const delivery = await vi.waitFor(() => host.orchestration.submit(lead, "已交付", "已验证"), waitOptions);
+  addEdit("after-delivery", worker.id, "later.txt", "completed", new Date(Date.parse(delivery.createdAt) + 1000).toISOString());
+  expect(jobs.reviewFiles(id, delivery.id, workspace.id)).toEqual([
+    { path: "notes.txt", change: "update", added: 1, removed: 1, diff: "@@ -1 +1 @@\n-old\n-new\n" },
+  ]);
+  expect(() => jobs.reviewFiles(id, leaf.id, workspace.id)).toThrow("这份专题交付已更新或不可用");
+}, 20_000);
+
+it("reserves one Plane order per Bot through requester confirmation while allowing chat and mentions", async () => {
+  const { jobs, host, store, servers, request } = prepare(undefined, undefined, false);
+  const board = host.teamTasks.board;
+  servers.fakes.set("test", await startFakeAppServer({ script: (ctx) => ctx.agentMessage("已查看。") }));
+  const startItem = board.startPlaneBotItem.bind(board);
+  let releaseClaim!: () => void;
+  const claimPending = new Promise<void>((resolve) => { releaseClaim = resolve; });
+  const claim = vi.spyOn(board, "startPlaneBotItem").mockImplementationOnce(async (...args) => {
+    await claimPending;
+    return startItem(...args);
+  });
+  const intake = jobs.intake(itemId, { ...request, useWorktree: false });
+  try {
+    await vi.waitFor(() => expect(claim).toHaveBeenCalledTimes(1), waitOptions);
+    await expect(jobs.intake(otherItemId, request)).rejects.toThrow("进行中的 Plane 工单 DEMO-3");
+    expect(await jobs.forItem(otherItemId)).toBeNull();
+  } finally {
+    releaseClaim();
+    await intake;
+  }
+  const first = await intake;
+  const rootId = first.rootTaskId!;
+  const chat = await host.bots.newChat(request.botId, { id: "while-on-order-chat", text: "聊一下其他事情。" });
+  expect(chat.id).toBeTruthy();
+  const { session: sourceSession } = await host.tasks.createTask({ title: "来源任务", firstSession: { profileId: "test" } });
+  const mention = { id: "while-on-order-mention", sourceSessionId: sourceSession!.id, text: "@审核员 请给个建议" };
+  await host.bots.mention(request.botId, mention);
+  const reply = await host.bots.ask(sourceSession!.id, mention.id, "请给个建议。");
+  await vi.waitFor(() => expect(store.getItem(`bot-reply:${reply.id}`)).toMatchObject({ sessionId: sourceSession!.id }), waitOptions);
+
+  const lead = await vi.waitFor(() => {
+    const session = store.getSession(host.botLeads.currentTerm(rootId)?.sessionId ?? "");
+    expect(session?.status).toBe("idle");
+    return session!;
+  }, waitOptions);
+  const proposal = await host.taskPlans.propose(lead.id, { summary: "检查工单", tasks: [{ title: "检查项目", firstMessage: "查看项目文件" }] });
+  const worker = await vi.waitFor(() => {
+    const session = store.listSessions({ taskId: proposal.created![0]!.taskId })[0];
+    expect(session?.status).toBe("idle");
+    return session!;
+  }, waitOptions);
+  const report = host.orchestration.submit(worker.id, "已检查", "读取项目文件");
+  host.orchestration.review(lead.id, report.id, true, "通过");
+  const result = await vi.waitFor(() => host.orchestration.submit(lead.id, "检查完成", "已核对执行证据"), waitOptions);
+  await expect(jobs.intake(otherItemId, request)).rejects.toThrow("进行中的 Plane 工单 DEMO-3");
+
+  vi.spyOn(board, "finishPlaneBotItem").mockResolvedValue("delivery-comment");
+  host.orchestration.reviewByUser(rootId, result.id, true, "工程验收通过");
+  await vi.waitFor(async () => expect(await jobs.forItem(itemId)).toMatchObject({ state: "sent", requesterReview: "waiting" }), waitOptions);
+  await expect(jobs.intake(otherItemId, request)).rejects.toThrow("进行中的 Plane 工单 DEMO-3");
+
+  vi.spyOn(board, "readPlaneBotFeedback").mockResolvedValue({ status: "confirmed", commentId: "requester-comment" });
+  host.teamTasks.planeFeedback.refresh();
+  await vi.waitFor(async () => expect(await jobs.forItem(itemId)).toMatchObject({ requesterReview: "confirmed" }), waitOptions);
+  expect(store.getTask(rootId)?.archivedAt).toBeFalsy();
+  expect(await jobs.intake(otherItemId, request)).toMatchObject({ botId: request.botId, itemId: otherItemId, state: "executing" });
+  await host.botLeads.flush();
+}, 25_000);
 
 it("runs an optional Plane delivery check read-only even when the receiving Bot uses full access at home", async () => {
   const { host, store, request, workspace } = prepare(undefined, undefined, false);
@@ -716,16 +819,17 @@ it("keeps a Plane root in progress when its first reply has no delivery and show
 
 it("keeps two Plane roots in one topic independent and binds each comment to its human-approved result", async () => {
   const { jobs, host, store, servers, workspace, request, writes, writeTargets, lookups, switchAccount, revealReceipt, seedLegacy } = prepare("overlay");
-  seedLegacy(otherItemId);
+  const otherBot = host.bots.save({ name: "第二位审核员", purpose: "审查并计划", memory: "", profileId: "test", workspaceId: null, enabled: true });
+  seedLegacy(otherItemId, otherBot.id);
   servers.fakes.set("test", await startFakeAppServer({ script: (ctx) => ctx.agentMessage("核对已批准的改动并验证。") }));
   const topic = host.topics.createTopic({ title: "同专题两张工单", workspaceIds: [workspace.id] });
   const incoming = { ...request, topicId: topic.id };
   await jobs.intake(itemId, incoming);
-  const otherIntake = await jobs.intake(otherItemId, incoming);
+  const otherIntake = await jobs.intake(otherItemId, { ...incoming, botId: otherBot.id });
   const plans = [await waitForPlan(jobs), await waitForPlan(jobs, otherItemId)];
   const approval = { ...approvalTarget, planHash: plans[0]!.planHash, execution: managedChoice(plans[0]!, "managed-first", topic.id) };
   const [first, replay] = await Promise.all([jobs.approve(itemId, approval), jobs.approve(itemId, approval)]);
-  const other = await jobs.decideForBot(request.botId, otherIntake.jobId!, { approve: true, planHash: plans[1]!.planHash, execution: managedChoice(plans[1]!, "managed-other", topic.id) });
+  const other = await jobs.decideForBot(otherBot.id, otherIntake.jobId!, { approve: true, planHash: plans[1]!.planHash, execution: managedChoice(plans[1]!, "managed-other", topic.id) });
   expect(first).toMatchObject({ mode: "managed", taskId: null, rootTaskId: expect.any(String) });
   expect(first.rootTaskId).toBe(replay.rootTaskId);
   expect(first.rootTaskId).not.toBe(other.rootTaskId);

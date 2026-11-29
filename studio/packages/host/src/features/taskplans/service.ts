@@ -554,6 +554,10 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "sessions"
       if (task.workspaceId !== scope.workspace_id) throw new HostError("conflict", "此执行项目不在 Plane 已批准范围内，请在原单重新批准。");
       if (task.lead) continue;
       const execution = task.execution;
+      if (!scope.use_worktree) {
+        if (execution?.kind === "worktree") throw new HostError("conflict", "此 Plane 工单接单时已选定项目目录，执行任务须使用该目录。");
+        continue;
+      }
       if (execution && (execution.kind !== "worktree" || execution.baseCommit !== scope.base_commit || execution.branch)) throw new HostError("conflict", "Plane 执行任务须使用批准提交上的独立工作树。");
       task.execution = execution ?? { kind: "worktree", baseCommit: scope.base_commit };
     }

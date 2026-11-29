@@ -3,14 +3,14 @@ import type { Id, Session } from "@amo-studio/protocol";
 import { HostError } from "../core/shared.js";
 import type { Store } from "./store.js";
 
-export type PlaneManagedScope = { job_id: Id; root_task_id: Id; approved_at: string | null; plan_hash: string; base_commit: string; workspace_id: Id; project_path: string };
+export type PlaneManagedScope = { job_id: Id; root_task_id: Id; approved_at: string | null; plan_hash: string; base_commit: string; workspace_id: Id; project_path: string; use_worktree: number };
 
 export function planeManagedScope(store: Store, taskId: Id): PlaneManagedScope | undefined {
   return store.db.prepare(`WITH RECURSIVE chain(id, parent) AS (
     SELECT id, manager_task_id FROM tasks WHERE id = ?
     UNION SELECT t.id, t.manager_task_id FROM tasks t JOIN chain c ON t.id = c.parent
   )
-  SELECT a.job_id, j.root_task_id, j.approved_at, a.plan_hash, a.base_commit, a.workspace_id, a.project_path
+  SELECT a.job_id, j.root_task_id, j.approved_at, a.plan_hash, a.base_commit, a.workspace_id, a.project_path, j.use_worktree
   FROM chain JOIN plane_bot_jobs j ON j.root_task_id = chain.id
   JOIN plane_bot_approvals a ON a.job_id = j.id AND a.plan_hash = j.approved_plan_hash`).get(taskId) as PlaneManagedScope | undefined;
 }

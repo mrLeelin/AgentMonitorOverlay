@@ -588,4 +588,8 @@ export const MIGRATIONS: readonly Migration[] = [
   ALTER TABLE plane_bot_writebacks ADD COLUMN requester_comment_id TEXT;
   ALTER TABLE plane_bot_writebacks ADD COLUMN rework_text TEXT;
   `,
+  // 47: A manual Plane intake locks its execution directory policy for the lifetime of the job.
+  `
+  ALTER TABLE plane_bot_jobs ADD COLUMN use_worktree INTEGER NOT NULL DEFAULT 1 CHECK (use_worktree IN (0, 1));
+  `,
 ];

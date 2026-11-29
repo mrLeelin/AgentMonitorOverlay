@@ -51,6 +51,7 @@ export function teamTasksRoutes(service: HostService): Route[] {
     route("GET /api/team-board/local/:id/bot", ({ params }) => bots.forTask(params.id)),
     route("POST /api/team-board/local/:id/bot/retry", ({ params }) => bots.retry(params.id)),
     route("POST /api/team-board/local/:id/bot/check", ({ params, body }) => bots.check(params.id, obj(body).resultId)),
+    route("GET /api/team-board/local/:id/bot/review-files/:resultId", ({ params, query }) => bots.reviewFiles(params.id, params.resultId, query.get("workspace"))),
     route("POST /api/team-board/plane/work-items/:id/copy", ({ params, body }) => {
       const input = body as { source?: unknown; workspaceId?: unknown; viewerId?: unknown; topicId?: unknown; requestId?: unknown; draft?: PlanePersonalDraft } | undefined;
       if (typeof input?.source !== "string" || (input.workspaceId !== null && (typeof input.workspaceId !== "string" || !input.workspaceId)) ||

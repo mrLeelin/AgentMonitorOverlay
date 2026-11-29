@@ -702,6 +702,11 @@ export class TasksFeature extends Feature<"canvases" | "config" | "mcp" | "remot
     // A first message with images goes as an ordinary message once the session exists (the runtimes start with text only).
     const resumeFrom = this.resumeFrom(input);
     check();
+    const plane = owner.taskId ? planeManagedScope(this.store, owner.taskId) : undefined;
+    if (plane && !plane.use_worktree) {
+      if (resumeFrom) throw new HostError("conflict", "请在 Plane 工单选定的项目目录中开启 Studio 会话。");
+      cwd ??= plane.project_path;
+    }
     if (owner.taskId && this.prepareWorktree) {
       const checkout = await this.prepareWorktree(owner.taskId, check);
       if (checkout) {

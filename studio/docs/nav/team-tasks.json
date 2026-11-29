@@ -20,6 +20,7 @@
       { "label": "Plane 计划和执行方式", "path": "studio/packages/ui/src/teamtasks/PlaneBotPlan.tsx", "anchor": "export function PlaneBotPlan" },
       { "label": "带队工单批准范围", "path": "studio/packages/host/src/store/plane-bot.ts", "anchor": "export function planeManagedScope" },
       { "label": "Plane Bot 交付与检查卡片", "path": "studio/packages/ui/src/teamtasks/PlaneBot.tsx", "anchor": "export function PlaneBotDeliveryCard" },
+      { "label": "原目录工单的专题文件 Review", "path": "studio/packages/host/src/features/teamtasks/plane-bot-jobs.ts", "anchor": "reviewFiles(taskId:" },
       { "label": "Bot 对话中的计划、提问和验收", "path": "studio/packages/ui/src/teamtasks/PlaneBotConversation.tsx", "anchor": "export function PlaneBotConversation" },
       { "label": "Bots 工作台的 Plane 工单", "path": "studio/packages/ui/src/teamtasks/PlaneBotJobs.tsx", "anchor": "export function PlaneBotJobs" },
       { "label": "Studio 团队看板", "path": "studio/packages/ui/src/teamtasks/StudioTeamBoard.tsx", "anchor": "export function StudioTeamBoard" },

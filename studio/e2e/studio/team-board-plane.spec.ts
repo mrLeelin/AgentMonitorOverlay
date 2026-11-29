@@ -431,8 +431,9 @@ for (const { name, approve, botOnly, managed } of planeBotScenarios) test(name, 
       await expect(dialog).toHaveCount(0);
       await delegate.click();
       await expect(dialog.getByRole("status")).toHaveText("已放弃");
-      await expect(dialog.getByLabel(/(只读 Bot|接单机器人)/)).toHaveValue(bot.id);
-      await expect(dialog.getByLabel("本地 Git 项目")).toHaveValue(workspace.id);
+      await expect(dialog.getByRole("group", { name: "接单机器人" }).getByRole("button", { pressed: true })).toHaveText(bot.name);
+      await dialog.getByRole("button", { name: "下一步" }).click();
+      await expect(dialog.getByRole("group", { name: "本地 Git 项目" }).getByRole("button", { pressed: true })).toContainText(workspace.name);
       await screenshot(app, "studio", "plane-bot-declined", page);
       await dialog.getByRole("button", { name: "重新交给 Bot" }).click();
       await expect.poll(getJob, { timeout: 45_000 }).toMatchObject({ state: "awaiting-approval" });

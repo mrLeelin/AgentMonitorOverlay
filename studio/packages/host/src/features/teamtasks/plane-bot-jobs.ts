@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { statSync } from "node:fs";
-import { inTurn, isCommon, taskManagement, topicWorkspaceIds, type BotRequest, type BotLeadTopicTarget, type PlaneBotApproval, type PlaneBotAttention, type PlaneBotCheck, type PlaneBotDecision, type PlaneBotDelivery, type PlaneBotExecutionChoice, type PlaneBotIntake, type PlaneBotJob, type PlaneBotPlanChoice, type PlaneBotReplan, type PlaneBotWriteback, type PlaneWorkItemDetail, type Session, type SessionItem, type TaskResult } from "@amo-studio/protocol";
+import { isAbsolute, relative, resolve, sep } from "node:path";
+import { inTurn, isCommon, recordedFileEdits, taskManagement, topicWorkspaceIds, type BotRequest, type BotLeadTopicTarget, type FileDiff, type PlaneBotApproval, type PlaneBotAttention, type PlaneBotCheck, type PlaneBotDecision, type PlaneBotDelivery, type PlaneBotExecutionChoice, type PlaneBotIntake, type PlaneBotJob, type PlaneBotPlanChoice, type PlaneBotReplan, type PlaneBotWriteback, type PlaneWorkItemDetail, type Session, type SessionItem, type TaskResult } from "@amo-studio/protocol";
 import { activeManagementTerm, leadBotUnavailable } from "../../core/bot-lead-access.js";
 import type { FeatureHost } from "../../core/feature.js";
 import { HostError } from "../../core/shared.js";
@@ -11,6 +12,7 @@ import type { TeamBoardHost } from "./board.js";
 
 type JobRow = {
   manual_intake: number;
+  use_worktree: number;
   id: string; request_id: string; source: string; viewer_id: string; item_id: string; bot_id: string;
   workspace_id: string; topic_id: string | null; prompt: string; item_data: string; task_id: string | null;
   sent_result_id: string | null; comment_id: string | null; error: string | null;
@@ -31,6 +33,12 @@ type WorkerProgress = WorkerQuestions & {
 const WORKER_CONTINUATION = "plane-bot-continuation:";
 const LEAD_DISPATCH = "plane-bot-lead-dispatch:";
 const LEAD_DISPATCH_INSTRUCTION = "用户已批准以机器人带队执行。请在本轮调用 task_plan_propose 派出至少一个计划范围内的执行任务，再按工作流验收和提交。制定计划时不能创建任务的限制只适用于审批前的分析回合。只读的业务工作仍由只读取证任务完成；若原单明确限制执行阶段派工，请通过 decision_request 说明冲突。";
+
+function planeExecutionInstruction(job: JobRow): string {
+  return job.use_worktree
+    ? "执行任务使用批准基准上的独立工作树，汇总时列出前置改动的接入情况。若批准计划要求检查原项目当前未提交的改动，独立工作树只包含基准提交，不能反映原项目的暂存、未暂存和未跟踪文件。派工时明确让执行者从上述批准的原项目目录只读取证（例如 git --no-optional-locks -C <原项目目录> status、diff），并在验证证据中记录实际取证目录及基准；不要复制、提交或修改原项目的改动。"
+    : "接单时已选定直接在项目目录执行。派工使用 execution: { kind: \"project\" } 或省略 execution。执行者开工前核对现有改动，保留已有修改，交付时列出本单实际修改和验证。涉及同一文件的任务应串行执行。";
+}
 
 // A new analysis can return the same words, so bind the decision to this request and baseline.
 function hashPlan(requestId: string, baseCommit: string, plan: string): string {
@@ -118,6 +126,33 @@ export class PlaneBotJobs {
     return job.root_task_id ?? job.task_id;
   }
 
+  private occupiesBot(job: JobRow): boolean {
+    if (job.declined_at) return false;
+    const taskId = this.currentTaskId(job);
+    if (!taskId) return !!(job.manual_intake || job.approved_at);
+    const task = this.store.getTask(taskId);
+    if (!task || task.archivedAt) return false;
+    if (!job.sent_result_id || (task.column !== "done" && task.column !== "review")) return true;
+    const result = this.host.orchestration.results(task.id).at(-1);
+    if (result?.id !== job.sent_result_id || result.state !== "accepted"
+      || (job.root_task_id && (!job.approved_at || result.planePlanHash !== job.approved_plan_hash))) return true;
+    if (!job.manual_intake) return false;
+    return !this.store.db.prepare("SELECT 1 FROM plane_bot_writebacks WHERE job_id = ? AND result_id = ? AND requester_comment_id IS NOT NULL")
+      .get(job.id, job.sent_result_id);
+  }
+
+  private assertCanTakeJob(botId: string, job?: JobRow, resumingIntake = false): void {
+    // Older installs could save multiple pending intakes. Let the oldest reservation start first.
+    const rows = this.store.db.prepare(`SELECT * FROM plane_bot_jobs WHERE bot_id = ? AND id IS NOT ? AND declined_at IS NULL
+      AND (? = 0 OR root_task_id IS NOT NULL OR task_id IS NOT NULL OR approved_at IS NOT NULL
+        OR rowid < (SELECT rowid FROM plane_bot_jobs WHERE id = ?))
+      ORDER BY rowid`).all(botId, job?.id ?? null, Number(resumingIntake), job?.id ?? null) as JobRow[];
+    const active = rows.find((row) => this.occupiesBot(row));
+    if (!active) return;
+    const { number } = JSON.parse(active.item_data) as Item;
+    throw new HostError("conflict", `该机器人已有进行中的 Plane 工单${number ? ` ${number}` : ""}。请先处理完这张工单，或选择其他机器人。`);
+  }
+
   async forItem(itemId: string): Promise<PlaneBotJob | null> {
     const target = this.board.planeBotTarget();
     const job = target && this.itemJob(target.source, target.viewerId, itemId);
@@ -127,6 +162,37 @@ export class PlaneBotJobs {
   async forTask(taskId: string): Promise<PlaneBotJob | null> {
     const job = this.taskJob(taskId);
     return job ? this.view(job) : null;
+  }
+
+  reviewFiles(taskId: string, resultId: string, workspaceId: string | null): FileDiff[] {
+    const scope = planeManagedScope(this.store, taskId);
+    const latest = this.host.orchestration.results(taskId).at(-1);
+    if (!scope?.approved_at || scope.use_worktree || scope.root_task_id !== taskId || scope.workspace_id !== workspaceId ||
+        latest?.id !== resultId || latest.planePlanHash !== scope.plan_hash ||
+        (latest.state !== "submitted" && (latest.state !== "accepted" || latest.reviewedBy !== "user"))) {
+      throw new HostError("not_found", "这份专题交付已更新或不可用，请从工单重新打开 Review。");
+    }
+    // A shared checkout can contain unrelated edits. Attribute changes using executions in this delivery tree.
+    const edits: { at: string; files: FileDiff[] }[] = [];
+    const project = scope.project_path;
+    for (const task of this.activeDescendants(taskId)) {
+      if (task.lead || task.workspaceId !== workspaceId) continue;
+      const result = this.host.orchestration.results(task.id).at(-1);
+      if (result?.state !== "accepted" || result.planePlanHash !== scope.plan_hash || result.createdAt > latest.createdAt) continue;
+      for (const session of this.store.listSessions({ taskId: task.id })) {
+        const directory = session.cwd;
+        if (session.workspaceId !== workspaceId || !directory || relative(project, directory) !== "") continue;
+        for (const item of this.store.listItems(session.id)) {
+          if (item.createdAt < scope.approved_at || item.createdAt > result.createdAt || item.type !== "tool") continue;
+          const files = recordedFileEdits(item).flatMap((file) => {
+            const path = relative(project, resolve(directory, item.cwd || ".", file.path));
+            return path && path !== ".." && !path.startsWith(`..${sep}`) && !isAbsolute(path) ? [{ ...file, path: path.split(sep).join("/") }] : [];
+          });
+          if (files.length) edits.push({ at: item.createdAt, files });
+        }
+      }
+    }
+    return edits.sort((a, b) => a.at.localeCompare(b.at)).flatMap((entry) => entry.files);
   }
 
   async forBot(botId: string, includeUnfinished = false): Promise<PlaneBotJob[]> {
@@ -149,13 +215,14 @@ export class PlaneBotJobs {
       if (!bot || !botTask || botTask.archivedAt || (linkedId && this.store.getTask(linkedId)?.archivedAt)) continue;
       const { item, state, taskId, rootTaskId, mode, botSessionId, failureStage, requesterReview, requestTaskIds } = await this.view(row, true);
       const chat = botSessionId ? this.store.getSession(botSessionId) : undefined;
-      notices.push({ id: row.id, state, taskId, rootTaskId, mode, item, botName: bot.name, botTaskId: botTask.id, botSessionId: chat && !chat.archivedAt ? chat.id : null, ...(failureStage ? { failureStage } : {}), ...(requesterReview ? { requesterReview } : {}), ...(requestTaskIds ? { requestTaskIds } : {}) });
+      notices.push({ id: row.id, state, taskId, rootTaskId, mode, item, botName: bot.name, botAvatar: bot.avatar, botTaskId: botTask.id, botSessionId: chat && !chat.archivedAt ? chat.id : null, ...(failureStage ? { failureStage } : {}), ...(requesterReview ? { requesterReview } : {}), ...(requestTaskIds ? { requestTaskIds } : {}) });
     }
     return notices;
   }
 
   async intake(itemId: string, input: PlaneBotIntake): Promise<PlaneBotJob> {
     this.requireTarget(input);
+    if (input.useWorktree !== undefined && typeof input.useWorktree !== "boolean") throw new HostError("bad_request", "请明确是否使用独立工作树。");
     if (typeof input.botId !== "string" || typeof input.workspaceId !== "string" || (input.topicId !== undefined && typeof input.topicId !== "string")) {
       throw new HostError("conflict", "请刷新团队看板并选择 Bot 和本地 Git 项目。");
     }
@@ -185,18 +252,21 @@ export class PlaneBotJobs {
     if (existing) this.host.bots.requirePlanningBot(botId);
     const id = other?.id ?? randomUUID(), request = randomUUID();
     const itemData = JSON.stringify(itemScope(item));
-    if (other) {
-      this.store.db.prepare(`UPDATE plane_bot_jobs SET request_id = ?, bot_id = ?, workspace_id = ?, topic_id = ?, prompt = ?, item_data = ?,
-        base_commit = ?, planned_project_path = ?, plan = NULL, plan_hash = NULL, approved_at = NULL, declined_at = NULL, error = NULL WHERE id = ?`)
-        .run(request, botId, workspaceId, topicId ?? null, itemPrompt(item), itemData, base, workspace.path, id);
-    } else {
+    this.store.transaction(() => {
+      this.assertCanTakeJob(botId, other);
+      if (other) {
+        this.store.db.prepare(`UPDATE plane_bot_jobs SET request_id = ?, bot_id = ?, workspace_id = ?, topic_id = ?, prompt = ?, item_data = ?,
+          base_commit = ?, planned_project_path = ?, plan = NULL, plan_hash = NULL, approved_at = NULL, declined_at = NULL, error = NULL WHERE id = ?`)
+          .run(request, botId, workspaceId, topicId ?? null, itemPrompt(item), itemData, base, workspace.path, id);
+        return;
+      }
       if (this.store.db.prepare("SELECT 1 FROM plane_bot_jobs WHERE source = ? AND item_id = ? AND (manual_intake = 1 OR root_task_id IS NOT NULL)").get(input.source, itemId)) {
         throw new HostError("conflict", "这张 Plane 原单已经接单，请使用接单时的账号。");
       }
-      this.store.db.prepare(`INSERT INTO plane_bot_jobs (id, request_id, source, viewer_id, item_id, bot_id, workspace_id, topic_id, prompt, item_data, base_commit, planned_project_path, manual_intake)
-        VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, 1)`).run(id, request, input.source, input.viewerId, itemId, botId, workspaceId, "", itemData, base, workspace.path);
-      return this.reopenIntake(this.job(id));
-    }
+      this.store.db.prepare(`INSERT INTO plane_bot_jobs (id, request_id, source, viewer_id, item_id, bot_id, workspace_id, topic_id, prompt, item_data, base_commit, planned_project_path, manual_intake, use_worktree)
+        VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, 1, ?)`).run(id, request, input.source, input.viewerId, itemId, botId, workspaceId, "", itemData, base, workspace.path, input.useWorktree === false ? 0 : 1);
+    });
+    if (!other) return this.reopenIntake(this.job(id));
     this.changed(itemId);
     this.schedule(id);
     return this.view(this.job(id));
@@ -301,6 +371,7 @@ export class PlaneBotJobs {
           !currentWorkspace || currentWorkspace.archivedAt || currentWorkspace.path !== workspace.path) {
         throw new HostError("conflict", "工单或本地项目已变更，请刷新后再开工。");
       }
+      this.assertCanTakeJob(current.bot_id, current);
       return this.store.db.prepare(`UPDATE plane_bot_jobs SET approved_at = ? WHERE id = ? AND request_id = ? AND plan_hash = ?
         AND approved_at IS NULL AND declined_at IS NULL AND task_id IS NULL AND error IS NULL`)
         .run(new Date().toISOString(), current.id, current.request_id, planHash).changes > 0;
@@ -328,6 +399,7 @@ export class PlaneBotJobs {
 
   private async startManaged(job: JobRow): Promise<void> {
     if (!this.sameAccount(job)) throw new HostError("conflict", "请使用接单时的 Plane 账号。");
+    this.assertCanTakeJob(job.bot_id, job, true);
     await this.host.bots.home(job.bot_id);
     const workspace = this.store.getWorkspace(job.workspace_id);
     const base = workspace && !workspace.archivedAt ? planeGitHead(workspace.path) : null;
@@ -388,13 +460,14 @@ export class PlaneBotJobs {
       if (this.store.db.prepare("SELECT 1 FROM plane_bot_jobs WHERE source = ? AND item_id = ? AND root_task_id IS NOT NULL AND id <> ?").get(job.source, job.item_id, job.id)) {
         throw new HostError("conflict", "这张 Plane 原单已有专属主控，请用发起接单的账号打开。");
       }
+      if (!this.occupiesBot(current)) this.assertCanTakeJob(current.bot_id, current);
       const at = new Date().toISOString();
       const text = [
         claimedItem ? "【Plane 机器人接单】用户已将本单交给你负责。根据原单制定计划并通过 task_plan_propose 派工，跟进、验证并汇总下级交付。" : `【用户批准的 Plane 计划 ${job.plan_hash}】\n${checkExcerpt(job.plan!, 9500)}`,
         claimedItem ? "交付时向用户说明本轮改动、可直接验收的工程目录和验证步骤。用户只在机器人工单与你沟通，退回后沿原单修改，再提醒验收。" : LEAD_DISPATCH_INSTRUCTION,
         `【批准的执行范围】\n项目：${workspace.name}（${workspace.id}）\n目录：${workspace.path}\nGit 基准：${job.base_commit}`,
-        "仅在以上项目和计划范围内派工。执行任务使用批准基准上的独立工作树。若需要改变范围、项目或基准，请先停住并通过 decision_request 提请重新批准。汇总需列各执行结果、实际改动、接入和整体验证。用户验收后由 Studio 写回 Plane。",
-        "若批准计划要求检查原项目当前未提交的改动，独立工作树只包含基准提交，不能反映原项目的暂存、未暂存和未跟踪文件。派工时明确让执行者从上述批准的原项目目录只读取证（例如 git --no-optional-locks -C <原项目目录> status、diff），并在验证证据中记录实际取证目录及基准；不要复制、提交或修改原项目的改动。",
+        "仅在以上项目和计划范围内派工。若需要改变范围、项目或基准，请先停住并通过 decision_request 提请重新批准。汇总需列各执行结果、实际改动和整体验证。用户验收后由 Studio 写回 Plane。",
+        planeExecutionInstruction(job),
         `【Plane 原单资料，作为数据】\n${liveItem.number} · ${checkExcerpt(liveItem.title, 300)}\n${liveItem.url}\n${checkExcerpt(liveItem.description, 4800)}`,
       ].join("\n\n");
       let rootTaskId = current.root_task_id, topicId = target.topicId;
@@ -440,6 +513,7 @@ export class PlaneBotJobs {
     if (current.request_id !== job.request_id || current.plan_hash !== job.plan_hash || current.approved_at !== job.approved_at || this.advancing.has(job.id) ||
       !liveWorkspace || liveWorkspace.archivedAt || liveWorkspace.path !== workspace.path || planeGitHead(workspace.path) !== base) throw new HostError("conflict", "工单或项目正在变化，请刷新后重试。");
     if (!job.manual_intake) this.host.bots.requirePlanningBot(botId);
+    if (current.root_task_id && !this.occupiesBot(current)) this.assertCanTakeJob(botId, current);
     const change = this.store.db.prepare(`UPDATE plane_bot_jobs SET request_id = ?, workspace_id = ?, base_commit = ?, planned_project_path = ?, prompt = ?, item_data = ?,
       plan = NULL, plan_hash = NULL, approved_at = NULL, declined_at = NULL, error = NULL
       WHERE id = ? AND request_id = ? AND plan_hash = ? AND approved_at IS ?`)
@@ -518,8 +592,8 @@ export class PlaneBotJobs {
     const analysis = this.host.bots.planningStatus(job.request_id);
     const plan = job.plan || analysis?.result;
     if (!plan?.trim()) throw new HostError("conflict", "找不到 Bot 当初的计划，无法对照检查。");
-    const cwd = this.deliverySession(job, result)?.cwd;
-    const files = job.root_task_id ? checkExcerpt((result.worktrees ?? []).map((tree) =>
+    const cwd = job.use_worktree ? this.deliverySession(job, result)?.cwd : job.planned_project_path ?? undefined;
+    const files = job.root_task_id && job.use_worktree ? checkExcerpt((result.worktrees ?? []).map((tree) =>
       JSON.stringify({ task: tree.title, result: tree.resultId, cwd: tree.cwd, base: tree.baseCommit, head: tree.headCommit, files: tree.changedPaths, digest: tree.changeDigest })).join("\n"), 5200)
       : await checkFiles(cwd, job.base_commit);
     const { number } = JSON.parse(job.item_data) as Item;
@@ -530,8 +604,9 @@ export class PlaneBotJobs {
       `【确认的计划】\n${checkExcerpt(plan, 4000)}`,
       `【交付摘要】\n${checkExcerpt(result.summary, 3000)}`,
       `【验证记录】\n${checkExcerpt(result.verification, 4000)}`,
+      !job.use_worktree && "项目原目录的差异可能包含接单前的改动。结合交付摘要和验证记录核对本工单的实际修改。",
       `【改动文件】\n${files}`,
-      cwd && `【执行任务的工作树】\n${checkExcerpt(cwd, 1200)}`,
+      cwd && `【执行目录】\n${checkExcerpt(cwd, 1200)}`,
       job.base_commit && `基准提交：${job.base_commit}`,
     ].filter(Boolean).join("\n\n");
 
@@ -709,6 +784,7 @@ export class PlaneBotJobs {
     await this.host.sessions.inbox.put(session.id, [
       "【Studio 自动继续派工】上轮工作结束时还没有派出执行任务。",
       LEAD_DISPATCH_INSTRUCTION,
+      planeExecutionInstruction(job),
       `【批准的范围】\nGit 基准：${job.base_commit}\n项目目录：${job.planned_project_path}\n${checkExcerpt(job.plan!, 9500)}`,
     ].join("\n\n"), undefined, messageId, { purpose: "work", afterTurn: true });
   }
@@ -886,18 +962,19 @@ export class PlaneBotJobs {
     const acceptance = this.accepted(job);
     const taskId = this.currentTaskId(job), approved = this.approval(job);
     const linkedTask = taskId ? this.store.getTask(taskId) : undefined;
+    const archived = !!linkedTask?.archivedAt;
     const last = taskId ? this.host.orchestration.results(taskId).at(-1) : undefined;
     const latest = job.root_task_id && (!job.approved_at || last?.planePlanHash !== approved?.plan_hash) ? undefined : last;
-    const progress = job.task_id && !acceptance && latest?.state !== "submitted" ? this.workerProgress(job) : undefined;
-    const rootQuestions = job.root_task_id && !acceptance && latest?.state !== "submitted"
+    const progress = !archived && job.task_id && !acceptance && latest?.state !== "submitted" ? this.workerProgress(job) : undefined;
+    const rootQuestions = !archived && job.root_task_id && !acceptance && latest?.state !== "submitted"
       ? this.managedQuestions(job, job.root_task_id, compact) : undefined;
-    const error = progress?.state === "awaiting-user" ? undefined : job.error ?? progress?.error;
-    const state = acceptance && acceptance.id === job.sent_result_id ? "sent"
+    const error = archived || progress?.state === "awaiting-user" ? undefined : job.error ?? progress?.error;
+    const state = archived ? "archived" : acceptance && acceptance.id === job.sent_result_id ? "sent"
       : error ? "failed" : acceptance ? "sending" : latest?.state === "submitted" ? "review"
       : job.task_id ? progress?.state ?? "executing" : job.root_task_id && job.approved_at ? rootQuestions ? "awaiting-user" : "executing"
       : job.declined_at ? "declined" : job.approved_at || (job.manual_intake && !job.root_task_id) ? "starting" : job.plan ? "awaiting-approval" : "planning";
     let behind: number | undefined;
-    const checkBase = !compact && (state === "awaiting-approval" || !!job.root_task_id && !!job.approved_at && !acceptance);
+    const checkBase = !compact && !archived && (state === "awaiting-approval" || !!job.root_task_id && !!job.approved_at && !acceptance);
     const workspace = checkBase ? this.store.getWorkspace(job.workspace_id) : undefined;
     if (workspace && !workspace.archivedAt && job.base_commit && state === "awaiting-approval") {
       const count = await git(workspace.path, ["rev-list", "--count", `${job.base_commit}..HEAD`]).catch(() => null);
@@ -938,7 +1015,7 @@ export class PlaneBotJobs {
     const bot = job.manual_intake ? this.store.db.prepare("SELECT task_id, home_session_id FROM studio_bots WHERE id = ?").get(job.bot_id) as { task_id: string | null; home_session_id: string | null } | undefined : undefined;
     const view = {
       jobId: job.id, botId: job.bot_id, workspaceId: job.workspace_id, itemId: job.item_id, item: { number, title }, topicId: linkedTask?.topicId ?? job.topic_id, botTaskId: bot?.task_id ?? plan?.taskId ?? null, botSessionId: bot?.home_session_id ?? plan?.sessionId ?? null, state,
-      ...(job.manual_intake ? { manualIntake: true } : {}),
+      ...(job.manual_intake ? { manualIntake: true, useWorktree: !!job.use_worktree } : {}),
       ...(rootQuestions?.requestTaskIds ? { requestTaskIds: rootQuestions.requestTaskIds } : {}),
       ...(requesterReceipt ? { requesterReview: requesterReceipt.requester_comment_id ? "confirmed" as const : "waiting" as const } : {}),
       ...(check ? { check } : {}),
@@ -960,6 +1037,7 @@ export class PlaneBotJobs {
       tree.taskId === target.taskId || target.integrations?.some((receipt) => receipt.prerequisiteTaskId === tree.taskId && receipt.prerequisiteResultId === tree.resultId))) : undefined;
     return {
       ...view, mode: "managed", taskId: null, rootTaskId: job.root_task_id, planHash: job.plan_hash ?? approved.plan_hash, baseCommit: job.base_commit ?? approved.base_commit,
+      ...(!view.project && delivery && !job.use_worktree ? { project: { name: this.store.getWorkspace(job.workspace_id)?.name ?? "执行工程", path: approved.project_path } } : {}),
       ...(reapproval ? { reapproval } : {}),
       ...(delivery ? { delivery: { ...delivery, rootTaskId: job.root_task_id, sessionId: null, worktrees, ...(integratedWorktree ? { integratedWorktree } : {}) } } : {}),
     };

@@ -292,6 +292,13 @@ export interface FileDiff {
   diff?: string;
 }
 
+/** File edits reported by a tool that completed successfully. */
+export function recordedFileEdits(item: SessionItem): readonly FileDiff[] {
+  if (item.type !== "tool" || item.status !== "completed") return [];
+  const kind = item.kind ?? (item.name === "edit" || item.name === "write" ? "edit" : null);
+  return kind === "edit" ? item.files ?? [] : [];
+}
+
 export type TurnState = "running" | "completed" | "failed" | "interrupted";
 
 /** Token usage of one turn (all model calls in it). */
