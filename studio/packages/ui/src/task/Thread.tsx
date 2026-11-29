@@ -73,6 +73,7 @@ interface ThreadProps {
   botsEnabled: boolean;
   botBlock?: string;
   emptyBot?: StudioBot;
+  botChat?: boolean;
   session: Session | null;
   /** The task was filed with this sentence (放进待办): shown while it has no session; its first session starts with it. */
   firstMessage?: string;
@@ -127,7 +128,7 @@ interface ThreadProps {
 
 
 /** Conversation of one session plus its composer. */
-export function Thread({ link, bots, botsEnabled, botBlock, emptyBot, presets, session, firstMessage, profile, profiles = [], subsessionNotes = [], tasks = [], sessions = [], projects, items, annotations, annotationRefs, model, busy, onApprove, onJump, onSend, onInterrupt, onDelivery, onSaveAnnotation, onEditAnnotation, onDeleteAnnotation, onBookmark, initialScroll, atPassage = false, onError, decisions = [], remote, leadDirectory, leadReadOnly, messageAction }: ThreadProps) {
+export function Thread({ link, bots, botsEnabled, botBlock, emptyBot, botChat = false, presets, session, firstMessage, profile, profiles = [], subsessionNotes = [], tasks = [], sessions = [], projects, items, annotations, annotationRefs, model, busy, onApprove, onJump, onSend, onInterrupt, onDelivery, onSaveAnnotation, onEditAnnotation, onDeleteAnnotation, onBookmark, initialScroll, atPassage = false, onError, decisions = [], remote, leadDirectory, leadReadOnly, messageAction }: ThreadProps) {
   const scroller = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
   const [atBottom, setAtBottom] = useState(true);
@@ -867,7 +868,7 @@ ${d}` : restored));
             <MentionList mentions={mentions} />
             <SlashMenu slash={slash} />
             <div className="chat-bar">
-              <SessionOptionsBar link={link} session={session} attach={attach} composerDisabled={readOnly} profile={profile} presets={presets} disabled={readOnly || isRemote} tasks={tasks} sessions={sessions} projects={projects ?? []} />
+              <SessionOptionsBar link={link} session={session} attach={attach} composerDisabled={readOnly} profile={profile} presets={presets} disabled={readOnly || isRemote} tasks={tasks} sessions={sessions} projects={projects ?? []} botChat={botChat} />
               <div className="chat-send-actions">
                 <span
                   className="composer-hint"

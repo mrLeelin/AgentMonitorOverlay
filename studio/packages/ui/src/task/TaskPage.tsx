@@ -134,7 +134,7 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
   }, [selected, own]);
 
   const session = own.find((s) => s.id === selected) ?? null;
-  const homeBot = session && ownerBot?.homeSessionId === session.id ? ownerBot : undefined;
+  const chatBot = inBotWorkspace && !botTaskTools && session?.kind === "main" && !session.parentId ? ownerBot : undefined;
   // The session looked at here, for coming back to this task after a restart (shell/lastPlace).
   useEffect(() => {
     if (session) rememberSession(task.id, session.id);
@@ -816,11 +816,11 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
         )}
         {sessionsHidden && (!inBotWorkspace || botTaskTools) && <div className="session-list-rail"><button type="button" className="session-list-fold" aria-label="展开会话列表" aria-expanded={false} title="展开会话列表" onClick={() => setSessionsHidden(false)} data-testid="sessions-expand">›</button></div>}
         <div className="thread-col">
-          {homeBot ? (
+          {chatBot ? (
             <div className="thread-head bot-chat-head" data-testid="thread-head">
-              <span className="bot-identity bot-chat-identity" title={homeBot.name}>
-                <BotAvatar name={homeBot.name} avatar={homeBot.avatar} size={20} />
-                <span className="bot-chat-name">{homeBot.name}</span>
+              <span className="bot-identity bot-chat-identity" title={chatBot.name}>
+                <BotAvatar name={chatBot.name} avatar={chatBot.avatar} size={20} />
+                <span className="bot-chat-name">{chatBot.name}</span>
               </span>
             </div>
           ) : session && (
@@ -851,6 +851,7 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
               } : {})}
               bots={bots}
               botsEnabled={botsEnabled}
+              botChat={!!ownerBot && session?.kind === "main" && !session.parentId}
               botBlock={botBlock || undefined}
               emptyBot={inBotWorkspace && session && !session.endedAt && !session.archivedAt ? ownerBot : undefined}
               {...(copy ? { remote: { blocked: copy.blocked, revoked: copy.state === "revoked" } } : {})}

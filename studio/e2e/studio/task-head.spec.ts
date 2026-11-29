@@ -31,6 +31,8 @@ test("status, topic and project from the line under the title; the right column 
   await studio.api<Topic>("POST", "/api/topics", { title: "数值" });
   const { task } = await studio.api<{ task: Task }>("POST", "/api/tasks", { title: "掉落表", workspaceId: ws.id, firstSession: { profileId: "codex-mock", text: "hello" } });
   await page.getByTestId("task-card").filter({ hasText: "掉落表" }).click();
+  await expect(page.getByTestId("switch-model")).toBeVisible();
+  await expect(page.getByTestId("switch-permission")).toBeVisible();
 
   const meta = page.getByTestId("task-meta");
   await expect(page.getByTestId("task-status")).toHaveText("进行中");

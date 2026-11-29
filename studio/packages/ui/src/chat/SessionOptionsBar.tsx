@@ -30,6 +30,7 @@ export function SessionOptionsBar({
   tasks,
   sessions,
   projects,
+  botChat = false,
 }: {
   attach: AttachmentsState;
   composerDisabled: boolean;
@@ -41,6 +42,7 @@ export function SessionOptionsBar({
   tasks: readonly Task[];
   sessions: readonly Session[];
   projects: readonly Workspace[];
+  botChat?: boolean;
 }) {
   const { choices } = useSessionChoices(link, session, profile);
   const [tray, setTray] = useState<Tray>(null);
@@ -111,7 +113,7 @@ export function SessionOptionsBar({
 
   // Alt M: models, Alt P: permissions, Alt E: one effort up.
   useEffect(() => {
-    if (disabled || busy) return;
+    if (disabled || busy || botChat) return;
     const onKey = (e: KeyboardEvent) => {
       if (!e.altKey || e.ctrlKey) return;
       const k = e.key.toLowerCase();
@@ -177,7 +179,7 @@ export function SessionOptionsBar({
           )}
         </div>
       )}
-      <div className="status-line" title={optionsSummary(choices, { ...session.options, model: model?.id ?? session.options.model })}>
+      <div className="status-line" title={botChat ? undefined : optionsSummary(choices, { ...session.options, model: model?.id ?? session.options.model })}>
         <ComposerAddMenu key={session.id} attach={attach} fileInputId="attach-input" disabled={composerDisabled} remote={session.runtime === "remote"}
           goal={session.runtime === "remote" ? undefined : {
             detail: goal.supported ? goal.goal ? "查看或管理当前目标" : "设定要持续追求的目标" : "当前模型暂不支持",
@@ -187,6 +189,7 @@ export function SessionOptionsBar({
               requestAnimationFrame(() => goalTray.current?.focus({ preventScroll: true }));
             } : undefined,
           }} />
+        {!botChat && <>
         <button
           type="button"
           className="seg-btn"
@@ -225,8 +228,9 @@ export function SessionOptionsBar({
           setMore(!more);
           setTray(null);
         }} />}
+        </>}
       </div>
-      <div id={optionsId} className="composer-extra" hidden={!more}>
+      {!botChat && <div id={optionsId} className="composer-extra" hidden={!more}>
         <FastToggle {...fastProps} small />
         {session.runtime !== "remote" && (
           <button
@@ -261,7 +265,7 @@ export function SessionOptionsBar({
             {p.name}
           </button>
         ))}
-      </div>
+      </div>}
       {note && (
         <span className={note.error ? "form-error" : "applied"} role={note.error ? "alert" : "status"} data-testid="options-note">
           {note.error ? note.text : `✓ ${note.text}`}

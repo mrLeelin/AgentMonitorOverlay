@@ -310,7 +310,14 @@ export function App() {
     setView,
   };
   // A page of a feature that was just turned off falls back to the board.
-  const shown: View = views.some((d) => d.kind === view.kind) ? view : { kind: "board" };
+  const visibleView: View = views.some((d) => d.kind === view.kind) ? view : { kind: "board" };
+  // Requests, search and other links can open a Bot's task without going through the Bots sidebar.
+  const chatOwner = botsEnabled && visibleView.kind === "task"
+    ? availableBots.find((bot) => bot.taskId === visibleView.taskId) : undefined;
+  const shown: View = chatOwner && visibleView.kind === "task" ? {
+    ...visibleView, botWorkspace: chatOwner.id,
+    back: visibleView.back?.kind === "bots" ? visibleView.back : { kind: "bots", botId: chatOwner.id },
+  } : visibleView;
   // Keep the board in place when the target is already visible. Else visit its task or owning topic.
   const locateTask = (taskId: string, sessionId?: string) => {
     const card = shown.kind === "board" && document.querySelector<HTMLButtonElement>(`.board .card[data-task-id="${CSS.escape(taskId)}"]`);

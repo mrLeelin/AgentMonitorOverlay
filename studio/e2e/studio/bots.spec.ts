@@ -433,10 +433,11 @@ test("creates a Bot from settings and routes a task mention to its own main chat
   await followUp.locator("summary").click();
   await followUp.getByRole("button", { name: /打开 Bot 会话/ }).click();
   await expect(page.getByText("来自「测试 Bot 审查」的请求", { exact: true }).first()).toBeVisible();
-  await expect(page.getByTestId("task-title").locator(".bot-avatar img")).toBeVisible();
   const head = page.getByTestId("thread-head");
-  await expect(head.getByTestId("thread-model")).toBeVisible();
-  await expect(head.getByRole("button", { name: "会话的更多操作" })).toBeVisible();
+  await expect(page.getByTestId("bot-workspace")).toBeVisible();
+  await expect(head).toHaveText("审核员");
+  await expect(head.getByRole("button")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "任务工具", exact: true })).toBeVisible();
   await expect(page.getByRole("textbox", { name: "输入消息" })).toBeVisible();
   await page.getByRole("button", { name: "全部任务", exact: true }).click();
   await expect(page.getByTestId("task-card").filter({ hasText: task.title })).toBeVisible();
