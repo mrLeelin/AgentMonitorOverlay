@@ -15,17 +15,16 @@ import { useStoredIds } from "../lib/storedIds.js";
 import { ALSO_MINE_KEY } from "./pins.js";
 import { decisionNeedsPerson, replyNeedsPerson } from "./managedAttention.js";
 import { planeBotNeedsAttention, planeBotTaskIds } from "../teamtasks/planeBotAttention.js";
-import { useLeadAttention } from "./leadAttention.js";
+import type { LeadReviewAttention } from "./leadAttention.js";
 
 const NO_LINK = { url: "", token: "" };
 
 /** Same pending items as Focus, owned by the workbench so closing Focus cannot stop the badge. */
-export function useTaskbarBadge(host: HostState, planeJobs: readonly PlaneBotAttention[]): void {
+export function useTaskbarBadge(host: HostState, planeJobs: readonly PlaneBotAttention[], leadReviews: readonly LeadReviewAttention[]): void {
   const live = host.kind === "ready" ? host.state : null;
   const link = host.kind === "ready" ? host.link : null;
   const noLink = link ?? NO_LINK;
   const decisions = useOpenDecisions(noLink);
-  const leadReviews = useLeadAttention(noLink, live);
   const proposals = usePendingProposals(noLink);
   const plans = useTaskPlans(noLink);
   const relays = useRelays(noLink);

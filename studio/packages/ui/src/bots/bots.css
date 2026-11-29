@@ -1,4 +1,4 @@
-.bot-nav { flex: none; min-width: 0; }
+.bot-nav { flex: none; min-width: 0; container-type: inline-size; }
 .bot-nav-avatars, .bot-nav-tools { display: flex; align-items: center; }
 .bot-nav-avatars { gap: 3px; padding-inline: 4px; }
 .bot-nav-avatars small { color: var(--text-dim); font-size: var(--fs-cap); }
@@ -17,11 +17,27 @@
 .bot-nav-copy { flex: 1; min-width: 0; }
 .bot-nav-title { display: flex; align-items: center; gap: 4px; line-height: 17px; }
 .bot-nav-title strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: inherit; }
-.bot-nav-title small, .bot-nav-title time { flex: none; font-size: 10px; font-weight: 400; color: var(--text-dim); white-space: nowrap; }
-.bot-nav-title :is(time, .bot-unread-dot) { margin-left: auto; }
+.bot-nav-secondary { display: flex; align-items: baseline; gap: 6px; }
+.bot-nav-secondary time { flex: none; margin-inline-start: auto; font-size: 10px; font-weight: 400; color: var(--text-dim); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .bot-nav-preview { display: block; font-size: 11px; font-weight: 400; line-height: 15px; color: var(--text-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .bot-nav-item[data-paused] .bot-avatar { opacity: .65; }
-.bot-activity-dot { flex: none; width: 5px; height: 5px; border-radius: 50%; background: var(--running); }
+.bot-nav-status { display: inline-flex; flex: none; align-items: center; gap: 3px; margin-inline-start: auto; color: var(--text-dim); font-size: 11px; font-weight: 600; line-height: 16px; white-space: nowrap; }
+.bot-nav-status svg { flex: none; width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.bot-nav-status[data-state="working"] { color: var(--running-text); }
+.bot-nav-status[data-state="help"] { color: var(--attention); background: var(--attention-bg); }
+.bot-nav-status[data-state="review"] { color: var(--completed-text); background: light-dark(#eee7f8, #363044); }
+.bot-nav-status[data-state="accepted"] { color: light-dark(#215d4a, #a0e0ca); background: light-dark(#dcefe6, #243a32); }
+.bot-nav-status:is([data-state="help"], [data-state="review"], [data-state="accepted"]) { padding-inline: 4px; border-radius: var(--r-s); }
+@container (max-width: 235px) {
+  .bot-nav-secondary time, .bot-nav-chat small { display: none; }
+}
+@container (max-width: 170px) {
+  .nav-row.bot-nav-profile { gap: 6px; padding-inline: 6px; }
+  .bot-nav-profile > .bot-avatar { max-width: 24px; max-height: 24px; margin-inline: 0; }
+  .bot-nav-title:has(.bot-nav-status[data-state="accepted"]) { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 4px; }
+  .bot-nav-status[data-state="accepted"] { grid-column: 1 / -1; justify-self: start; margin-inline-start: 0; }
+  .bot-nav-copy:has(.bot-nav-status[data-state="accepted"]) .bot-nav-secondary { display: none; }
+}
 .bot-nav-chats { margin: 0 0 2px 23px; padding-left: 4px; border-left: 1px solid var(--border); }
 .nav-row.bot-nav-chat { height: 28px; padding-left: 4px; gap: 5px; font-size: var(--fs-cap); }
 .bot-nav-chat:not([aria-current="true"]) { color: var(--text-dim); }

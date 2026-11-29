@@ -45,6 +45,7 @@ import { useSessionSeen, withGrants } from "./lib/sessionSeen.js";
 import { remoteButton, useRemote } from "./remote/remote.js";
 import { RemoteDialog } from "./remote/RemoteDialog.js";
 import { useTaskbarBadge } from "./focus/useTaskbarBadge.js";
+import { useLeadWorkStatus } from "./focus/leadAttention.js";
 import { discardNativePlaneView } from "./teamtasks/NativePlaneWorkItems.js";
 import { showToast } from "./lib/toast.js";
 
@@ -62,7 +63,8 @@ export function App() {
   const availableBots = useBots(host.kind === "ready" ? host.link : NO_LINK, botsEnabled);
   const [leadTopicsBotId, setLeadTopicsBotId] = useState<string>();
   const planeJobs = usePlaneBotAttention(host.kind === "ready" && teamTasksEnabled && botsEnabled ? host.link : null);
-  useTaskbarBadge(host, planeJobs);
+  const leadWork = useLeadWorkStatus(host.kind === "ready" ? host.link : NO_LINK, host.kind === "ready" ? host.state : null);
+  useTaskbarBadge(host, planeJobs, leadWork.reviews);
   useEffect(() => onHostEvent((event) => {
     if (event.type !== "bot.notification") return;
     const label = { approval: "需要授权", completed: "已完成任务", failed: "未能完成任务" }[event.notice];
@@ -384,6 +386,7 @@ export function App() {
           live={live}
           teamBoard={teamTasksEnabled ? { open: !!team, toggle: () => setView(team ? lastLocalView.current : { kind: "team" }) } : undefined}
           bots={botsEnabled ? {
+            planeJobs, leadWork, decisions: openDecisions,
             current: shown.kind === "bots" || (shown.kind === "task" && (shown.back?.kind === "bots" || state.tasks.some((task) => task.id === shown.taskId && task.botId))),
             ...(shown.kind === "bots" ? { botId: shown.botId, groupId: shown.groupId } : {}),
             ...(shown.kind === "task" ? { taskId: shown.taskId, sessionId: shown.sessionId, botId: shown.botWorkspace } : {}),

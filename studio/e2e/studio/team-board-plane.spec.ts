@@ -480,6 +480,7 @@ for (const { name, approve, botOnly, managed } of planeBotScenarios) test(name, 
       await expect(focus.getByTestId("focus-needs")).toHaveText("需要你 1");
       const focusJob = focus.getByTestId("focus-plane-bot");
       await expect(focusJob).toContainText("试点审核员 · DEMO-5");
+      await expect(focusJob.locator(".bot-avatar")).toBeVisible();
       await screenshot(app, "studio", "plane-bot-conversation-focus", focus, "focus");
       await focusJob.getByRole("button").click();
       await expect(jobCard.getByRole("button", { name: "答复 Bot" })).toBeVisible();

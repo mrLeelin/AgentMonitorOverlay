@@ -2,8 +2,9 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { defaultScript } from "@amo-studio/testkit";
-import type { BotGroup, BotGroupPost, BotRequest, DutyState, Session, SessionItem, StudioBot, Task } from "@amo-studio/protocol";
+import type { BotGroup, BotGroupPost, BotLeadOperationReceipt, BotRequest, DecisionRequest, DutyState, Session, SessionItem, StudioBot, Task, Topic } from "@amo-studio/protocol";
 import { launchStudio, screenshot, type Studio } from "../support/studio.js";
+import { firstSession, project, resultIn, submitMessage } from "../support/bot-lead-local.js";
 
 let studio: Studio | undefined;
 async function pickMockModel(form: Locator) {
@@ -16,6 +17,77 @@ async function openBotsWorkbench(page: Page) {
   await page.getByRole("button", { name: "Bot 选项", exact: true }).click();
   await page.getByRole("menuitem", { name: "打开 Bots 工作台" }).click();
 }
+
+test("Bot sidebar distinguishes active orders, human requests and submitted results", async () => {
+  const own = studio = await launchStudio();
+  const { page, app } = own;
+  const workspace = await project(own, "bot-nav-status");
+  const topic = await own.api<Topic>("POST", "/api/topics", { title: "机器人状态验证", workspaceIds: [workspace.id] });
+  const create = (name: string, avatar: string, purpose: string) => own.api<StudioBot>("POST", "/api/bots", {
+    name, avatar: `mascot:${avatar}`, purpose, memory: "", profileId: "codex-mock", workspaceId: workspace.id, enabled: true,
+  });
+  const crab = await create("小螃蟹", "J1", "协助整理界面问题");
+  const penguin = await create("小企鹅", "A1", "正在核对界面问题清单");
+  const turtle = await create("小海龟", "I1", "请确认这次只改侧栏，还是也改任务页");
+  const octopus = await create("小章鱼", "G1", "已提交状态文案和配色");
+  const nav = page.getByTestId("bots-nav");
+  const row = (bot: StudioBot) => nav.getByRole("button", { name: bot.name, exact: true });
+  const expectStatus = (bot: StudioBot, label: string) => expect(row(bot)).toHaveAccessibleDescription(label, { timeout: 25_000 });
+  const appoint = (bot: StudioBot, key: string, firstMessage: string) => own.api<BotLeadOperationReceipt>("POST", "/api/bot-leads/appointments", {
+    operationId: `bot-nav-${key}`, source: { kind: "manual" }, intent: "create", workspaceId: workspace.id,
+    title: bot.purpose, topic: { topicId: topic.id }, botId: bot.id, firstMessage,
+  });
+
+  await expectStatus(crab, "空闲");
+  await own.api("POST", `/api/bots/${crab.id}/home`, {});
+  await row(crab).click();
+  const working = await appoint(penguin, "work", "先等我补充清单，本轮暂不交付。");
+  const waiting = await appoint(turtle, "help", '[[mcp: decision_request {"question":"只改侧栏吗？"}]]');
+  const reviewed = await appoint(octopus, "review", '[[mcp: task_submit_result {"summary":"状态设计完成","verification":"已检查四种状态文案。"}]]');
+  const result = await resultIn(own, reviewed.taskId, "submitted", 25_000);
+  await expectStatus(turtle, "需要你");
+  await expectStatus(octopus, "待验收");
+  await expectStatus(penguin, "工作中");
+  await expectStatus(crab, "空闲");
+
+  const resize = page.getByRole("separator", { name: "调整左栏宽度" });
+  const setNavWidth = async (delta: number) => {
+    const box = (await resize.boundingBox())!;
+    const x = box.x + box.width / 2;
+    const y = box.y + box.height / 2;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + delta, y);
+    await page.mouse.up();
+  };
+  await setNavWidth(108);
+  await expect(row(crab).locator("time")).toBeVisible();
+  await page.evaluate(() => document.documentElement.setAttribute("data-theme", "dark"));
+  await screenshot(app, "studio", "bots-status-live-dark", page);
+  await setNavWidth(-180);
+  await expect(resize).toHaveAttribute("aria-valuenow", "180");
+  await expect(row(crab).locator("time")).toBeHidden();
+  expect(await nav.locator(".bot-nav-profile strong").evaluateAll((names) => names.every((name) => name.scrollWidth <= name.clientWidth))).toBe(true);
+  await page.evaluate(() => document.documentElement.setAttribute("data-theme", "light"));
+  await screenshot(app, "studio", "bots-status-live-light-compact", page);
+
+  const workSession = await firstSession(own, working.taskId);
+  await submitMessage(own, workSession.id, '[[mcp: decision_request {"question":"清单可以使用吗？"}]]');
+  await expectStatus(penguin, "需要你");
+  const alsoWaiting = await appoint(octopus, "help-and-review", '[[mcp: decision_request {"question":"另一个任务要继续吗？"}]]');
+  await expectStatus(octopus, "需要你");
+  const decisions = await own.api<DecisionRequest[]>("GET", "/api/decisions");
+  const decision = decisions.find((item) => item.taskId === waiting.taskId)!;
+  await own.api("POST", `/api/decisions/${decision.id}/answer`, { answer: "只改侧栏。" });
+  await expectStatus(turtle, "工作中");
+  const alsoDecision = decisions.find((item) => item.taskId === alsoWaiting.taskId)!;
+  await own.api("POST", `/api/decisions/${alsoDecision.id}/answer`, { answer: "请继续。" });
+  await expectStatus(octopus, "待验收");
+  await own.api("POST", `/api/tasks/${reviewed.taskId}/workflow/user-review`, { resultId: result.id, accept: true, review: "四种状态均可辨认。" });
+  await expectStatus(octopus, "工作中");
+  await own.api("PATCH", `/api/bots/${crab.id}`, { enabled: false });
+  await expectStatus(crab, "已暂停");
+});
 
 for (const profileId of ["claude-mock", "dsh-mock"]) {
   test(`Bot uses the selected ${profileId} model and delivers its answer`, async () => {

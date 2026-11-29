@@ -1,5 +1,8 @@
 import { useEffect, useRef, useState } from "react";
-import { remoteHeldTasks, type Session, type StateSnapshot } from "@amo-studio/protocol";
+import { remoteHeldTasks, type Session, type StateSnapshot, type StudioBot } from "@amo-studio/protocol";
+import { BotAvatar } from "../bots/BotAvatar.js";
+import { call } from "../host/client.js";
+import { useLiveResource } from "../host/live.js";
 import { useHostState } from "../host/useHostState.js";
 import { needsPerson } from "../lib/status.js";
 import { noteFocusJump } from "../lib/focusJump.js";
@@ -71,6 +74,8 @@ export function FocusApp() {
   const decisions = useOpenDecisions(host.kind === "ready" ? host.link : NO_LINK);
   const pending = usePendingProposals(host.kind === "ready" ? host.link : NO_LINK);
   const settings = useSettings(host.kind === "ready" ? host.link : NO_LINK);
+  const botLink = host.kind === "ready" ? host.link : null;
+  const [bots] = useLiveResource<StudioBot[]>({ load: () => botLink ? call(botLink, "GET /api/bots") : Promise.resolve([]), initial: [], reset: true, reloadOn: (event) => event.type === "bots.changed" }, [botLink]);
   const planeJobs = usePlaneBotAttention(host.kind === "ready" && settings?.teamTasksEnabled === true && settings.botsEnabled !== false ? host.link : null);
   const planeNeeds = planeJobs.filter(planeBotNeedsAttention);
   const planeWorkers = planeBotTaskIds(planeJobs);
@@ -450,7 +455,7 @@ export function FocusApp() {
             )}
             {leadReviews.map((item) => <div key={item.resultId} className="focus-entry" data-tone="ok" data-testid="focus-lead-review">
               <button type="button" className="focus-row" onClick={() => goToLead(item)}>
-                <StatusWord tone="done" word="待你验收" />
+                <BotAvatar name={item.task.botLead?.kind === "appointed" ? item.task.botLead.term.name : "Bot"} avatar={item.task.botLead?.kind === "appointed" ? bots.find((bot) => item.task.botLead?.kind === "appointed" && bot.id === item.task.botLead.term.botId)?.avatar ?? item.task.botLead.term.avatar : null} size={32} />
                 <span className="focus-row-text"><span className="focus-title">{item.task.title || "未命名目标"}</span><span className="focus-sub">在专题画布查看交付证据</span></span>
               </button>
             </div>)}
@@ -514,7 +519,7 @@ export function FocusApp() {
             ))}
             {planeNeeds.map((job) => <div key={job.id} className="focus-entry" data-tone="att" data-testid="focus-plane-bot">
               <button type="button" className="focus-row" onClick={() => goToBot(job)}>
-                <StatusWord tone="att" word="Bot" />
+                <BotAvatar name={job.botName} avatar={job.botAvatar} size={32} />
                 <span className="focus-row-text"><span className="focus-title">{job.botName} · {job.item.number}</span><span className="focus-sub">{planeBotStatus(job)} · {job.item.title}</span></span>
               </button>
             </div>)}
