@@ -1,7 +1,8 @@
+import { randomBytes } from "node:crypto";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { zstdCompressSync } from "node:zlib";
+import { constants, zstdCompressSync } from "node:zlib";
 import { afterEach, describe, expect, it } from "vitest";
 import { removeTempDir } from "@amo-studio/testkit";
 import { allTurnStats, dshTurnStats, turnStats, zstdFrames, zstdFramesFrom } from "./session-log.js";
@@ -94,5 +95,23 @@ describe("DSH turn stats", () => {
     // Started inside a frame (a log read while it was being written): on from the next one.
     expect(zstdFramesFrom(whole, 2).text).toBe("b\nc\n");
     expect(zstdFramesFrom(whole, whole.length)).toEqual({ text: "", end: whole.length });
+  });
+
+  it("leaves a frame cut at any byte for the next read, whatever Node's zstd does with it (2026-11-30)", () => {
+    const line = (text: string) => Buffer.from(`${text}\n`);
+    // A frame with a content checksum, and one of several blocks (random bytes do not compress; a block holds 128 KiB).
+    const checked = zstdCompressSync(line("b"), { params: { [constants.ZSTD_c_checksumFlag]: 1 } });
+    const big = Buffer.concat([randomBytes(300_000).map((b) => (b % 94) + 33), Buffer.from("\n")]);
+    const first = zstdCompressSync(line("a"));
+    for (const next of [zstdCompressSync(line("b")), checked, zstdCompressSync(big)]) {
+      // Inside its magic number, its header, its blocks and its checksum.
+      for (const cut of [1, 2, 3, 4, 5, 8, next.length - 4, next.length - 1]) {
+        const read = zstdFramesFrom(Buffer.concat([first, next.subarray(0, cut)]), 0);
+        expect(read, `cut at ${cut} of ${next.length}`).toEqual({ text: "a\n", end: first.length });
+      }
+      const whole = Buffer.concat([first, next]);
+      expect(zstdFramesFrom(whole, 0).end).toBe(whole.length);
+      expect(zstdFramesFrom(whole, first.length).end).toBe(whole.length);
+    }
   });
 });

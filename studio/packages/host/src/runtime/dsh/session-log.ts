@@ -55,6 +55,36 @@ export function dshTurnStats(home: string, sessionId: string): DshTurnStats | nu
 const ZSTD_MAGIC = Buffer.from([0x28, 0xb5, 0x2f, 0xfd]);
 
 /**
+ * Where a zstd frame starting at 0 ends, or null while it is not all there (RFC 8878 section 3.1.1). 2026-11-30:
+ * system Node 24.12 decompresses a cut frame without an error and returns what it got, so a frame still being
+ * written was taken as read and its rest skipped; Electron's Node throws. Counting the frame keeps both the same.
+ */
+function zstdFrameLength(frame: Buffer): number | null {
+  if (frame.length < 5) return null;
+  const descriptor = frame[4]!;
+  const contentSizeFlag = descriptor >> 6;
+  const singleSegment = (descriptor >> 5) & 1;
+  let at = 5 + (singleSegment ? 0 : 1) + [0, 1, 2, 4][descriptor & 3]! + (contentSizeFlag ? [0, 2, 4, 8][contentSizeFlag]! : singleSegment);
+  for (;;) {
+    if (at + 3 > frame.length) return null;
+    const header = frame[at]! | (frame[at + 1]! << 8) | (frame[at + 2]! << 16);
+    const type = (header >> 1) & 3;
+    if (type === 3) return null; // Reserved: not a frame.
+    at += 3 + (type === 1 ? 1 : header >>> 3); // An RLE block stores its one byte.
+    if (header & 1) break; // Last block.
+  }
+  if ((descriptor >> 2) & 1) at += 4; // Content checksum.
+  return at <= frame.length ? at : null;
+}
+
+/** One frame decompressed, and its length; throws, as Electron's Node does, when it is not all there. */
+function wholeFrame(frame: Buffer): { data: Buffer; length: number } {
+  const length = zstdFrameLength(frame);
+  if (length === null) throw new Error("zstd frame not complete");
+  return { data: zstdDecompressSync(frame.subarray(0, length)), length };
+}
+
+/**
  * A log DSH appends to, one zstd frame per write, decompressed frame by frame. 2026-10-27: Electron's
  * zstdDecompressSync stops after the first frame (system Node reads them all), so the Host saw one line of every log
  * and no DSH turn ever got its tokens or speed. A frame is cut at the next magic number (tried further when that one
@@ -79,9 +109,12 @@ export function zstdFramesFrom(raw: Buffer, from: number): { text: string; end: 
   }
   while (start < raw.length) {
     let end = raw.indexOf(ZSTD_MAGIC, start + 4);
+    let length = 0;
     for (;;) {
       try {
-        out.push(zstdDecompressSync(raw.subarray(start, end < 0 ? raw.length : end)));
+        const frame = wholeFrame(raw.subarray(start, end < 0 ? raw.length : end));
+        out.push(frame.data);
+        length = frame.length;
         break;
       } catch (err) {
         if (end < 0) {
@@ -91,7 +124,9 @@ export function zstdFramesFrom(raw: Buffer, from: number): { text: string; end: 
         end = raw.indexOf(ZSTD_MAGIC, end + 4);
       }
     }
-    start = end < 0 ? raw.length : end;
+    // The last piece can go on into the first bytes of a frame written before its whole magic number (2026-11-30):
+    // the next round finds them incomplete and leaves them for the next read, instead of reading on from inside it.
+    start = end < 0 ? start + length : end;
   }
   return { text: Buffer.concat(out).toString("utf8"), end: start };
 }

@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { BUSY_EXIT, marketingVersion, plan, withMarketingVersion } from "./ios-release.mjs";
@@ -8,6 +8,9 @@ import { studio } from "./amo-tools.mjs";
 // the build Mac — only checked values go into its shell.
 
 const SHA = "0123456789abcdef0123456789abcdef01234567";
+// A sparse checkout can leave studio/mobile out (git sparse-checkout); the two checks of its files skip then.
+const iosApp = join(studio, "mobile", "iosApp");
+const withMobile = it.skipIf(!existsSync(iosApp));
 
 describe("Version.xcconfig", () => {
   it("reads and writes MARKETING_VERSION, leaving the rest", () => {
@@ -22,8 +25,8 @@ describe("Version.xcconfig", () => {
     expect(() => marketingVersion("CURRENT_PROJECT_VERSION = 1\n")).toThrow(/MARKETING_VERSION/);
   });
 
-  it("the repository's file is readable", () => {
-    expect(marketingVersion(readFileSync(join(studio, "mobile", "iosApp", "Version.xcconfig"), "utf8"))).toMatch(/^\d+\.\d+\.\d+$/);
+  withMobile("the repository's file is readable", () => {
+    expect(marketingVersion(readFileSync(join(iosApp, "Version.xcconfig"), "utf8"))).toMatch(/^\d+\.\d+\.\d+$/);
   });
 });
 
@@ -43,8 +46,8 @@ describe("plan", () => {
     expect(() => plan(SHA, "0.1.0", "1 && x")).toThrow(/构建号/);
   });
 
-  it("busy is build-on-mac.sh's first step", () => {
-    const script = readFileSync(join(studio, "mobile", "iosApp", "build-on-mac.sh"), "utf8");
+  withMobile("busy is build-on-mac.sh's first step", () => {
+    const script = readFileSync(join(iosApp, "build-on-mac.sh"), "utf8");
     expect(BUSY_EXIT).toBe(11);
     expect(script).toContain("exit $((10 + STEP))");
     expect(script).toMatch(/step 1 busy/);

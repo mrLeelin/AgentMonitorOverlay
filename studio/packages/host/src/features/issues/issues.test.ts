@@ -66,8 +66,16 @@ async function setup(signedIn = true) {
     await servers.close();
     store.close();
   });
+  // Write tools refuse a caller session that does not exist (2026-11-07, mcp/tools.ts): the tools run as a real one, made on first use.
+  let caller: string | undefined;
+  const callerSession = () => {
+    if (caller) return caller;
+    const ws = service.commonWorkspace();
+    const task = store.createTask({ title: "问题页", workspaceId: ws.id });
+    return (caller = store.createSession({ taskId: task.id, topicId: null, parentId: null, kind: "main", runtime: "codex", profileId: "p", workspaceId: ws.id, title: "问题页", status: "idle", writer: "workbench", runtimeRef: null }).id);
+  };
   const tool = async (name: string, args: Record<string, unknown> = {}) => {
-    const t = amoToolsFor(service, { sessionId: "s-x" } as never).find((x) => x.name === name)!;
+    const t = amoToolsFor(service, { sessionId: callerSession() } as never).find((x) => x.name === name)!;
     const out = await t.run(args);
     const text = out.content.map((c) => c.text).join("");
     return { text, error: !!out.isError, value: out.isError ? null : (JSON.parse(text) as Record<string, any>) };
