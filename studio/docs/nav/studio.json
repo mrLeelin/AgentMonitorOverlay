@@ -597,7 +597,7 @@
       "label": "Focus 窗口（浮窗）",
       "aliases": ["Focus", "FocusApp", "置顶", "pin", "机器人", "bot", "等你", "太阳按钮", "主题切换", "任务栏", "角标", "badge"],
       "category": "ui",
-      "purpose": "常驻的小浮窗：哪些会话在跑、哪些在等人（审批、提问、确认），置顶一个任务，机器人形象。点击顶栏「需要你」在工作台打开第一个待处理项；太阳按钮切换浅色／深色主题；右键打开 Focus 设置。",
+      "purpose": "常驻的小浮窗：哪些会话在跑、哪些在等人（审批、提问、确认），置顶一个任务，机器人形象。机器人正在回复的聊天带头像显示在「进行中」，点击打开对应聊天。点击顶栏「需要你」在工作台打开第一个待处理项；太阳按钮切换浅色／深色主题；右键打开 Focus 设置。",
       "anchors": [
         { "label": "Focus 界面", "path": "studio/packages/ui/src/focus/FocusApp.tsx", "anchor": "export function FocusApp" },
         { "label": "任务栏待处理统计与角标图片（主窗口持续更新）", "path": "studio/packages/ui/src/focus/useTaskbarBadge.ts", "anchor": "export function useTaskbarBadge" },

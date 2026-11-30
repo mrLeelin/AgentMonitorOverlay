@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>多工单机器人 · AMO Studio 侧栏设计稿</title>
+<style>
+:root {
+  color-scheme: light;
+  --ink:#252d23; --muted:#59664f; --line:#ced4c6; --paper:#f6f7f2;
+  --nav:#181817; --nav-text:#f1efe9; --dim:#aeada5; --edge:#383834; --hover:#292a26;
+  --green:#c9ee97; --orange:#edb78b; --purple:#c7b6ed;
+  font:14px/1.5 "Segoe UI","Microsoft YaHei UI",sans-serif; color:var(--ink); background:var(--paper);
+}
+* {box-sizing:border-box}
+body {margin:0}
+button {font:inherit; color:inherit; cursor:pointer}
+button:focus-visible {outline:2px solid #527723; outline-offset:2px}
+::selection {color:#1a2414; background:#c9ee97}
+main {width:min(100% - 40px,780px); margin:clamp(28px,7vh,76px) auto}
+h1,h2,p {margin:0}
+h1 {font-size:32px; line-height:1.3; font-weight:650; letter-spacing:-.025em}
+.intro {color:var(--muted); margin-top:8px}
+fieldset {margin:24px 0 22px; padding:0; border:0; display:flex; align-items:center; flex-wrap:wrap; gap:5px}
+legend {position:absolute; width:1px; height:1px; clip-path:inset(50%); overflow:hidden}
+.choice {position:relative; cursor:pointer}
+.choice input {position:absolute; opacity:0; width:1px; height:1px}
+.choice span {display:block; padding:5px 13px; border:1px solid var(--line); border-radius:6px; color:var(--muted)}
+.choice:hover span {border-color:#81916f}
+.choice input:checked + span {background:#34422d; color:#f4f7ed; border-color:#34422d}
+.choice input:focus-visible + span {outline:2px solid #527723; outline-offset:2px}
+.board {display:grid; grid-template-columns:1fr 1fr; background:#e9ece3; border:1px solid var(--line); border-radius:12px}
+figure {min-width:0; margin:0; padding:24px 0 32px; display:flex; align-items:center; flex-flow:column}
+figure[hidden] {display:none}
+figure + figure {border-inline-start:1px solid var(--line)}
+figcaption {width:min(236px,100% - 24px); color:var(--muted); font-size:13px; margin:0 0 10px; font-weight:600}
+.nav {color-scheme:dark; background:var(--nav); color:var(--nav-text); border-radius:8px; padding:8px 6px; width:min(236px,100% - 24px); min-width:0; font-size:13px}
+.nav button {border:0; background:transparent; text-align:start; border-radius:4px; padding:0}
+.nav button:hover {background:var(--hover)}
+.nav button:focus-visible {outline-color:var(--green); outline-offset:-1px}
+.nav button[aria-current=true] {background:#30342b}
+.head {display:grid; grid-template-columns:28px minmax(0,1fr); grid-template-rows:20px 22px; column-gap:9px; padding:2px 6px 0}
+.avatar {grid-column:1; grid-row:1/3; align-self:center; width:28px; height:28px; border-radius:6px}
+.title {min-width:0; display:flex; align-items:center; gap:5px; justify-content:space-between}
+.name {min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:13px; font-weight:600}
+.status,.tag {display:inline-flex; align-items:center; gap:4px; white-space:nowrap; font-size:11px; line-height:16px; color:var(--dim)}
+.status {flex:none}
+[data-tone=run] {color:var(--green)}
+[data-tone=review] {color:var(--purple)}
+[data-tone=help] {color:var(--orange)}
+svg {width:13px; height:13px; flex:none; fill:none; stroke:currentColor; stroke-width:1.5; stroke-linejoin:round; stroke-linecap:round}
+.svg-library {position:absolute; width:0; height:0; overflow:hidden}
+.summary,.purpose {min-width:0; color:var(--dim); font-size:11px; line-height:20px; white-space:nowrap}
+.summary {display:flex; align-items:center; gap:4px; width:100%}
+.summary .fold {margin-inline-start:auto; transition:transform 140ms ease-out}
+.summary[aria-expanded=true] .fold {transform:rotate(90deg)}
+.purpose {overflow:hidden; text-overflow:ellipsis}
+.branch {border-inline-start:1px solid var(--edge); margin:4px 1px 0 20px; padding-inline-start:5px}
+.chat,.ticket {display:flex; width:100%; align-items:center}
+.chat {min-height:27px; gap:6px; font-size:12px; color:var(--dim); padding-inline:5px!important}
+.tickets {margin:1px 0 0; border-top:1px solid var(--edge); padding-top:3px}
+.tickets[hidden] {display:none}
+.ticket {flex-direction:column; align-items:stretch; padding:5px 5px 6px!important; gap:2px}
+.ticket + .ticket {margin-top:1px}
+.meta {display:flex; align-items:center; justify-content:space-between; gap:4px}
+.id {color:var(--dim); font:10px/1.6 Consolas,monospace; letter-spacing:.025em}
+.ticket-title {overflow:hidden; white-space:nowrap; text-overflow:ellipsis; font-size:12px; color:var(--nav-text)}
+.inspector {margin-top:16px; padding:14px 0; border-top:1px solid var(--line)}
+.inspector h2 {font-size:15px; line-height:1.45}
+.inspector p {color:var(--muted); margin-top:4px}
+.note {margin-top:12px; color:var(--muted); font-size:12px}
+@media (max-width:575px) {
+  main {width:min(100% - 28px,440px); margin-top:26px}
+  h1 {font-size:26px}
+  .board {grid-template-columns:1fr}
+  figure {padding:16px 0}
+  figure + figure {border-inline-start:0; border-top:1px solid var(--line)}
+  .choice span {padding:5px 10px}
+}
+@media (prefers-reduced-motion:reduce) {.summary .fold {transition:none}}
+</style>
+</head>
+<body>
+<svg aria-hidden="true" class="svg-library" xmlns="http://www.w3.org/2000/svg">
+ <symbol id="idle" viewBox="0 0 16 16"><circle cx="8" cy="8" r="4.5"/></symbol>
+ <symbol id="run" viewBox="0 0 16 16"><path d="M2 11h3V8h3V5h3V3h3"/></symbol>
+ <symbol id="clock" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.5"/><path d="M8 4.5V8l2 1.5"/></symbol>
+ <symbol id="review" viewBox="0 0 16 16"><path d="M4 2.5h6l3 3v8H4zM9.5 2.5V6H13M6.5 9H10"/></symbol>
+ <symbol id="help" viewBox="0 0 16 16"><path d="m8 2 6 6-6 6-6-6zM8 5.5v3m0 2h.01"/></symbol>
+ <symbol id="arrow" viewBox="0 0 16 16"><path d="m6 4 4 4-4 4"/></symbol>
+ <symbol id="chat" viewBox="0 0 16 16"><rect x="2" y="4.5" width="12" height="9" rx="2"/><path d="M8 2v2.5m-3 4h.01m5 0h.01"/></symbol>
+</svg>
+<main>
+  <h1>多工单机器人</h1>
+  <p class="intro">点工单摘要展开列表，点单号或标题查看这张单。</p>
+  <fieldset><legend>预览场景</legend>
+    <label class="choice"><input type="radio" name="scenario" value="mixed" checked><span>多单并行</span></label>
+    <label class="choice"><input type="radio" name="scenario" value="mine"><span>需要我处理</span></label>
+    <label class="choice"><input type="radio" name="scenario" value="waiting"><span>等发起人</span></label>
+    <label class="choice"><input type="radio" name="scenario" value="empty"><span>空闲</span></label>
+  </fieldset>
+  <section class="board" aria-label="同一张侧栏卡的两种视图">
+    <figure><figcaption></figcaption><div class="nav"></div></figure>
+    <figure><figcaption></figcaption><div class="nav"></div></figure>
+  </section>
+  <section class="inspector" aria-live="polite" aria-atomic="true" hidden><h2></h2><p></p></section>
+  <p class="note">使用示例工单。点击头像或「主聊天」可预览聊天入口。</p>
+</main>
+<script>
+const avatar = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABwAAAAcCAIAAAD9b0jDAAAFXUlEQVR4nKWWW2xURRjHv++c2dPt3lu2l11taytpN3bbarhZ0Ebik43EqCkxkaiJgRcfMKgPjYnGmFgfEDUBfEQSeUCimIBFEJGEgBGk9LZIaaG2tMuWLntpz2733GbMzOm2GCBp4mRzdjIz+5v/9/++mT1YXV0FokWa2958p7uqKcoUJwWElTUJGOqFmZHhg/t6rsUG7EG0oTu7e1o7u1bOeiB9sPfI1z3doi+I0c6t/4cIABQw2rl1Z3cPh0aa21o7ux64LpcYHT/5VeLMF5alrRDd2tkVaW7DAz/+HmxZd/+0kc9OHtpWE8TcgpXXpPIte0uDdSvhJocuSVVN0QfOTR19r8pvtT9Z+eLmhmCZPH3swxWKrWqKSkxx3j9BKXXqt6L1LlPXAVnHmkdWObPpq2dWAmWKk9yfn7mpoZm+X8odGAh4CZEkQJlgKKiMnv88/+cerSRc+dwuTzjyMCgFxGOj6r1DV7/b6Slc93vktdFgddArxiRASvnmLJUq9I8mE7MLUB6pfXmPqeUzY+fvDP3qCUVqN29fguDunndh9gqWlGGoTUle9Mn5NdGKUIUXRQAMeCCMMdEVPcYyWe1C/8xUUnc5HYQZTidBBFWpr39tvw0ldXAlsr78RlzV1LPuVc5nnqrnv0ZOK/rCeI8hAypkQFmgpPPZmskptWAZq2s8gNg/kuwbnVxSSgihAS+0t5RLRJaQUKAokLYyoRMYCpw9InQzZDU1LsootUxdsxKzWk5zLEGlRNI0dX1BKwhJlCOAFUMXAOQil1TzCJBrRwQJAVCi1FRzZmjd8gmSZJkkUobiUCQUUdq2USq+xZNSyh+8Z08xCj8PsxMxyd4xdkOd0x1lTZuWoQVHKK2aDgfhIsRHiMJ4xjo86I9nLNsCFJbY/sazdEBdHyeb+iZ4/cypDBSfu6JhGUoWph8L+yQeD4+WFz5XRHccVFs2vv3pKZ/QyxWfjJnxjD0LP5w6s//wiZAXEGlt2FlK02ZhfhnqLGF+j0x5JooixUQ8w7Z98NGt23FboGHBJ8f1039TCSAcwB0djo+3KKEyrmV1jVchNDl8crlOf9rdsaGlUiaShHKxggABL09YxwfM7R1KOGDvwjI5CLjsRPJM2nXLZTM435+8fUcz3A0VG7f76tfg2NFXfAEZqQy8bmRRnIjcCDtv/CDZFbZ8EJBzxQwV0VGLMjVrDNycH0+YdV3fEL9HNjVqUUOWCZEZQxmRrwUULBGNKDJEELI4hvssTrnQCqDrOkNrfdSTz6enzh2QNN3QNM0wTLQpnMB/JmwQ/tqJEkQ+YpcBMuR/GnzFdFLbe1y9mzUswzItQIeLpPNzzCSuUhdKktjfrizBtoMUB5T7zCi1jVm8BPjj4phx4Jz2uNscm9RjN5iqk/Dal0hvP/nrJoZ9ua52Z+OjxbsVbZnCVeFg8UpZTNGCRgcnzd+GtAsTctr0RP1z49lqySE3dL7vXVVHUjnSl3JfTevX7yw019HGSty4mrhdcqkiyfzI2A6AbloFHdSCMT7LBibMf2bN2IxDZR6NSU3ulEMiT7zxpeKtAICZoUtkJmGUlxh3C46RvDI1op++To9cLvgV5lWYp5SJ2DlaQpyel6fSUGCyYTkLSJaqstG/IAcabKIE7OC+HvLL2cG3Xm8/HDOByjmq8JtfXTRBVIHtgJ2UpeIu3i4UIu5UhYc1vLDLHhnsPXItNsBXf3voj811JpUXK2Wp8QTzI/NfYhFnURYkc09Xq4HWV93VjRKw4d7v7ZeJxTcUAHi+o8UR9N1Mwe0sWvw0PqQxZgGCZYZKchsq50O1kWjXZ7Oj1+597fkXL8Xg9KTqFg4AAAAASUVORK5CYII=';
+const states = {
+  doing: { label:'执行中', tone:'run', icon:'run' },
+  queued: { label:'排队中', tone:'quiet', icon:'clock' },
+  waiting: { label:'等发起人确认', tone:'quiet', icon:'clock' },
+  review: { label:'等你验收', tone:'review', icon:'review' },
+  help: { label:'等你答复', tone:'help', icon:'help' },
+  idle: { label:'空闲', tone:'quiet', icon:'idle' }
+};
+const data = {
+  mixed:[
+    ['AMO-218','修复侧栏搜索结果跳动','doing','正在复现搜索后选中项跳动的问题。'],
+    ['AMO-215','补齐工单附件预览','doing','正在验证图片与文档附件的预览。'],
+    ['AMO-221','调整长标题的换行','queued','并发名额已满，等待开始执行。'],
+    ['AMO-207','更新工作区切换提示','waiting','工程验收已通过，交付已回写到 Plane，等待发起人确认。']
+  ],
+  mine:[
+    ['AMO-216','确认历史工单的保留范围','help','机器人需要你决定是否包含已归档工单。'],
+    ['AMO-214','保留上次使用的侧栏宽度','review','交付已提交，等你查看验证结果并通过或退回。'],
+    ['AMO-218','修复侧栏搜索结果跳动','doing','正在复现搜索后选中项跳动的问题。']
+  ],
+  waiting:[
+    ['AMO-207','更新工作区切换提示','waiting','工程验收已通过，等待发起人确认本次交付。'],
+    ['AMO-206','修复工单链接打开位置','waiting','链接定位已通过工程验收，等待发起人确认。']
+  ],
+  empty:[]
+};
+const panels = [...document.querySelectorAll('figure')];
+const inspector = document.querySelector('.inspector');
+let current = 'mixed';
+function icon(name, className = '') {
+  return '<svg aria-hidden="true" class="'+className+'"><use href="#'+name+'"/></svg>';
+}
+function badge(kind, text, className) {
+  const state = states[kind];
+  return '<span class="'+className+'" data-tone="'+state.tone+'">'+icon(state.icon)+(text || state.label)+'</span>';
+}
+function summary(jobs) {
+  const count = type => jobs.filter(job => job[2] === type).length;
+  const mine = count('review') + count('help');
+  if (mine) return [count('help') ? 'help' : 'review',count('help') ? '需要你' : '待验收',mine+' 张等你处理'];
+  if (count('doing')) return ['doing','工作中',count('doing')+' 张执行中'];
+  if (count('queued')) return ['queued','排队中',count('queued')+' 张排队中'];
+  if (count('waiting')) return ['waiting','等发起人','已交付'];
+  return ['idle','空闲',''];
+}
+function openPreview(button, title, text) {
+  document.querySelectorAll('.nav [aria-current]').forEach(el => el.removeAttribute('aria-current'));
+  button.setAttribute('aria-current','true');
+  inspector.querySelector('h2').textContent = title;
+  inspector.querySelector('p').textContent = text;
+  inspector.hidden = false;
+}
+function render(panel, index) {
+  const jobs = data[current], [kind,label,detail] = summary(jobs);
+  const nav = panel.querySelector('.nav'), listId = 'tickets-'+index;
+  const base = '<button class="avatar" aria-label="打开公司Codex 主聊天"><img width="28" height="28" style="border-radius:6px" alt="" src="'+avatar+'"></button>';
+  const header = '<div class="title"><button class="name" aria-label="打开公司Codex 主聊天">公司Codex</button>'+badge(kind,label,'status')+'</div>';
+  const caption = jobs.length ? '<button class="summary" aria-controls="'+listId+'">'+jobs.length+' 张工单 · '+detail+icon('arrow','fold')+'</button>' : '<span class="purpose">我是公司 Codex，主要负责工程开发</span>';
+  const rows = jobs.map(([id,title,state]) => '<button class="ticket" title="'+title+'"><span class="meta"><span class="id">'+id+'</span>'+badge(state,'','tag')+'</span><span class="ticket-title">'+title+'</span></button>').join('');
+  nav.innerHTML = '<div class="head">'+base+header+caption+'</div><div class="branch"><button class="chat">'+icon('chat')+'主聊天</button><div class="tickets" id="'+listId+'">'+rows+'</div></div>';
+  const disclosure = nav.querySelector('.summary'), list = nav.querySelector('.tickets');
+  function expand(on) {
+    list.hidden = !on;
+    if (disclosure) disclosure.setAttribute('aria-expanded', String(on));
+    panel.querySelector('figcaption').textContent = jobs.length ? (on ? '展开工单' : '侧栏摘要') : '没有在手工单';
+  }
+  expand(!!jobs.length && index === 1);
+  disclosure?.addEventListener('click',() => expand(list.hidden));
+  nav.querySelectorAll('.avatar,.name,.chat').forEach(button => button.addEventListener('click', () => openPreview(button,'公司Codex · 主聊天','从这里与机器人对话，工单各自保留讨论和交付记录。')));
+  nav.querySelectorAll('.ticket').forEach((button,i) => button.addEventListener('click', () => {
+    const [id,title,state,description] = jobs[i];
+    openPreview(button,id+' · '+title,states[state].label+'。'+description);
+  }));
+}
+function showScenario() {
+  inspector.hidden = true;
+  panels[1].hidden = current === 'empty';
+  document.querySelector('.board').style.gridTemplateColumns = current === 'empty' ? '1fr' : '';
+  panels.forEach(render);
+}
+document.querySelectorAll('input[name=scenario]').forEach(input => input.addEventListener('change', () => {
+  current = input.value;
+  showScenario();
+}));
+showScenario();
+</script>
+</body>
+</html>
