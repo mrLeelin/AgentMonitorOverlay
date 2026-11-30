@@ -1,4 +1,4 @@
-// 第 6 章：自己在画布上摆。工具栏、建组、把卡片拖进组、从卡片边上的圆点拖出依赖线、单击看详情（canvas/CanvasView、
+// 第 6 章：自己在画布上摆。工具栏、建组、把卡片拖进组、右键「连依赖」拉出依赖线、点卡片看详情（canvas/CanvasView、
 // 详情框）。卡片和组的名字是示意。
 (function () {
   const T = globalThis.AMO_TUTORIAL;
@@ -10,7 +10,7 @@
     title: "自己摆：建组、拖进组、拉依赖线、看详情",
     height: 400,
     narrowHeight: 460,
-    ui: ["+ 在专题里新建任务", "+ 分组", "引用任务", "+ 便签", "小窗", "侧栏", "打开任务", "从画布上拿掉（任务不变）", "前置任务", "拖空白处移动视角", "从卡片边上的圆点拖出连线", "单击看详情", "右键看更多操作", "双击打开任务"],
+    ui: ["+ 在专题里新建任务", "+ 分组", "引用任务", "+ 便签", "小窗", "侧栏", "打开任务", "从画布上拿掉（任务不变）", "前置任务", "连依赖：选它之后的任务…", "中键移动视角", "左键拖动卡片", "空白处框选", "滚轮缩放", "双击打开任务", "右键更多操作"],
     // 画布那一页：视图栏亮「画布」。
     html: P.studio({
       nav: `<div class="s-nav-row">全部任务<span class="n">2</span></div><div class="s-nav-head">专题 1</div><div class="s-nav-row cur">▢ 3.2 版本<span class="n">2</span></div>
@@ -27,7 +27,7 @@
             <span class="s-btn ghost">打开任务</span><span class="s-btn ghost">从画布上拿掉（任务不变）</span>
             <span class="s-faint">前置任务</span><span>掉落表改版</span></div>
         </div>
-        <div class="s-cvhint">拖空白处移动视角 · 滚轮缩放 · 从卡片边上的圆点拖出连线 · 单击看详情 · 右键看更多操作 · 双击打开任务</div>
+        <div class="s-cvhint">中键移动视角 · 左键拖动卡片 · 空白处框选 · Ctrl／Shift 点击或框选多选 · 滚轮缩放 · Del 删除 · 双击打开任务 · 右键更多操作</div>
       </div>`,
     }).replace('<span class="s-tab on" data-k="tabBoard">看板</span><span class="s-tab" data-k="tabCanvas">画布</span>', '<span class="s-tab" data-k="tabBoard">看板</span><span class="s-tab on" data-k="tabCanvas">画布</span>'),
     steps: [

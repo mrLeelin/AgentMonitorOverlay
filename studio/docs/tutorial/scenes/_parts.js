@@ -76,10 +76,10 @@
       <div class="s-head-btns"><span class="s-btn ghost s-hide-narrow">新会话</span><span class="s-btn ghost" data-k="review">Review</span><span class="s-btn ghost s-hide-narrow">书签</span><span class="s-btn ghost s-hide-narrow">归档</span><span class="s-btn ghost">⋯</span></div>
     </div>`;
 
-  T.uses("继续推进这个会话，回车发送，Shift+回车换行，输入 / 看命令", "每次询问");
-  /** 会话的输入框（task/ThreadParts.tsx 的占位文字）。 */
+  T.uses("继续推进这个会话", "每次询问");
+  /** 会话的输入框（task/ThreadParts.tsx 的占位文字，按键取默认设置；源码里是拼出来的，只核对开头）。 */
   P.composer = (k = "input") => `
-    <div class="s-input"><div class="s-text" data-k="${k}" data-ph="继续推进这个会话，回车发送，Shift+回车换行，输入 / 看命令"></div>
+    <div class="s-input"><div class="s-text" data-k="${k}" data-ph="继续推进这个会话，Enter 发送，Shift+Enter 换行，输入 / 看命令"></div>
       <div class="s-cbar"><span class="s-faint">⌀</span><span class="s-tile"><i></i>Claude</span><span class="s-perm"><span class="sel">每次询问</span></span><span class="s-sp"></span><span class="s-btn ghost" data-k="${k}Send">↑</span></div></div>`;
 
   T.uses("AMO 平台", "工具", "环境", "目录", "账号");

@@ -120,11 +120,12 @@ describe("Host API", () => {
     const filed = await ok<{ task: Task; session: Session | null }>("POST", "/api/tasks", { title: "先记下来" });
     expect(filed.session).toBeNull();
     expect(filed.task).toMatchObject({ title: "先记下来", workspaceId: commonWorkspace.id, topicId: null, column: "todo", archivedAt: null });
-    // The project can change until the first session starts; then it is fixed.
+    // The project can change after sessions start: existing sessions keep their folder, new ones use the task's project (2026-11-25).
     expect((await ok<Task>("PATCH", `/api/tasks/${filed.task.id}`, { workspaceId: a.id })).workspaceId).toBe(a.id);
     const session = await ok<Session>("POST", `/api/tasks/${filed.task.id}/sessions`, { profileId: "p-ds" });
     expect(session).toMatchObject({ taskId: filed.task.id, topicId: null, workspaceId: a.id });
-    expect((await api("PATCH", `/api/tasks/${filed.task.id}`, { workspaceId: null })).status).toBe(409);
+    expect((await ok<Task>("PATCH", `/api/tasks/${filed.task.id}`, { workspaceId: null })).workspaceId).toBe(commonWorkspace.id);
+    expect(store.getSession(session.id)?.workspaceId).toBe(a.id);
     expect((await api("POST", `/api/tasks/${filed.task.id}/sessions`, { profileId: "p-ds", workspaceId: b.id })).status).toBe(400);
     // Starting at once: no project means the common space.
     const quick = await ok<{ task: Task; session: Session }>("POST", "/api/tasks", { firstSession: { profileId: "p-ds", text: "问个问题" } });
