@@ -13,7 +13,7 @@ test.afterEach(async () => {
 
 const focusIgnore = (s: Studio) => s.app.evaluate(() => (globalThis as { __amoFocusIgnore?: boolean }).__amoFocusIgnore);
 
-test("Bot mentions and replies stay in chat while Focus still shows ordinary work", async () => {
+test("Focus shows the Bot chat during a mention and keeps the relayed reply in the originating chat", async () => {
   studio = await launchStudio({ mockScript: (req) => {
     if (req.afterToolOutput && req.lastTool?.name.includes("bot_ask")) return { kind: "text", text: "已发给小鲸鱼。" };
     const mention = /mentionId 为 ([\w-]+)/.exec(req.lastUserText);
@@ -36,11 +36,13 @@ test("Bot mentions and replies stay in chat while Focus still shows ordinary wor
   await api("POST", `/api/bots/${bot.id}/mentions`, { id: "focus-bot-mention", text: "你在干嘛？", sourceSessionId: session.id, destination: "home" });
   await expect.poll(async () => (await api<BotRequest[]>("GET", "/api/bot-requests"))[0]?.status, { timeout: 15_000 }).toBe("running");
   await expect.poll(source).toMatchObject({ status: "idle", botConversation: true });
-  await expect(panel).toContainText("运行中 0");
-  await expect(focus.getByTestId("focus-working")).toHaveCount(0);
+  await expect(panel).toContainText("运行中 1");
+  await expect(focus.getByTestId("focus-working-entry")).toHaveCount(1);
+  await expect(focus.getByTestId("focus-working-entry")).toContainText("小鲸鱼 · 主聊天");
   await expect(needs).toHaveText("没有待处理");
   await expect.poll(source).toMatchObject({ status: "running", botConversation: true });
   await expect(panel).toContainText("运行中 0");
+  await expect(focus.getByTestId("focus-working")).toHaveCount(0);
   await expect.poll(source).toMatchObject({ status: "idle", botConversation: true });
   await expect.poll(async () => (await api<SessionItem[]>("GET", `/api/sessions/${session.id}/items`)).some((item) => item.type === "agent" && item.markdown === "小鲸鱼说它现在空闲。")).toBe(true);
   await focus.reload();

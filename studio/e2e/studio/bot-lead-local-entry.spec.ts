@@ -17,9 +17,7 @@ const canvasCard = (page: Page, title: string) => page.getByTestId("canvas-card"
 const originalLink = (page: Page) => requestRow(page).getByRole("button", { name: "打开专题画布", exact: true });
 
 async function reopenOriginalRequest(own: Studio) {
-  const goBack = own.page.getByRole("button", { name: "返回 Bots", exact: true });
-  if (await goBack.isVisible()) await goBack.click();
-  else if (!await originalLink(own.page).isVisible()) await workbench(own.page);
+  if (!await originalLink(own.page).isVisible()) await workbench(own.page);
   await expect(originalLink(own.page)).toBeVisible();
 }
 

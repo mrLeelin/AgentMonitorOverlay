@@ -18,28 +18,34 @@ import { onHostEvent, onHostReconnect } from "../host/events.js";
 import { BotChatEmpty, BotWorkspaceChat } from "./BotWorkspaceChat.js";
 import { botConversationView } from "./BotWorkspace.js";
 
+const RESTORE_HOME = "恢复任务并打开主聊天";
+
 export const botsView: ViewDef<"bots"> = {
   kind: "bots",
   render: (view, { link, state, data, online, setView }) => {
     const openChat = (taskId: string, sessionId?: string, botId?: string) => setView({ kind: "task", taskId, ...(sessionId ? { sessionId } : {}), back: { ...view, ...(botId ? { botId } : {}) }, ...(botId ? { botWorkspace: botId } : {}), nav: Date.now() });
     if (view.chat && view.botId) return <BotConversationStart key={`${view.botId}:${view.chat}:${view.nav ?? 0}`} link={link} botId={view.botId}
-      mode={view.chat} initialText={view.initialText} online={online} onOpen={(bot, session) => setView(botConversationView(bot, session))} />;
+      tasks={state.tasks} mode={view.chat} initialText={view.initialText} online={online} onOpen={(bot, session) => setView(botConversationView(bot, session))} />;
     return view.groupId ? <BotGroupPage link={link} id={view.groupId} onOpen={openChat} onBack={() => setView({ kind: "bots" })} />
-      : <BotsWorkbench link={link} state={state} decisions={data.openDecisions} botId={view.botId} onCanvas={(topicId, taskId, attention) => setView(leadCanvasView(topicId, taskId, attention, view))}
+      : <BotsWorkbench link={link} state={state} decisions={data.openDecisions} botId={view.botId} online={online} onCanvas={(topicId, taskId, attention) => setView(leadCanvasView(topicId, taskId, attention, view))}
         onPick={(botId) => setView({ kind: "bots", botId })} onGroup={(groupId) => setView({ kind: "bots", groupId })} onOpen={openChat} />;
   },
 };
 
-function BotConversationStart({ link, botId, mode, initialText, online, onOpen }: {
-  link: HostLink; botId: string; mode: "empty-home" | "new"; initialText?: string; online?: boolean;
+function BotConversationStart({ link, botId, tasks, mode, initialText, online, onOpen }: {
+  link: HostLink; botId: string; tasks: StateSnapshot["tasks"]; mode: "empty-home" | "new"; initialText?: string; online?: boolean;
   onOpen(bot: StudioBot, session: Session): void;
 }) {
   const bot = useBots(link).find((item) => item.id === botId);
+  const archivedTaskId = tasks.find((task) => task.id === bot?.taskId && task.archivedAt)?.id;
   const [error, setError] = useState("");
   const [retry, setRetry] = useState(0);
+  const [restoring, setRestoring] = useState(false);
   const open = useRef({ bot, onOpen });
   open.current = { bot, onOpen };
-  const shouldOpenHome = mode === "empty-home" && bot?.enabled === true && online !== false;
+  const canOpenHome = mode === "empty-home" && bot?.enabled === true && online !== false;
+  // Task restoration publishes state before all its chats are restored. Wait for the request before opening the home chat.
+  const shouldOpenHome = canOpenHome && !archivedTaskId && !restoring;
   useEffect(() => {
     if (!shouldOpenHome) return;
     let current = true;
@@ -51,12 +57,26 @@ function BotConversationStart({ link, botId, mode, initialText, online, onOpen }
     });
     return () => { current = false; };
   }, [botId, link.url, link.token, shouldOpenHome, retry]);
+
+  async function restoreTask(id: string) {
+    setRestoring(true);
+    setError("");
+    try { await call(link, "POST /api/tasks/:id/unarchive", { id }); }
+    catch (err) { setError(err instanceof Error ? err.message : String(err)); }
+    finally { setRestoring(false); }
+  }
+
   if (!bot) return <div className="placeholder">正在读取 Bot…</div>;
   if (mode === "empty-home") return <div className="bot-chat-start">
     <div className="bot-chat-start-content"><BotChatEmpty bot={bot} />
       <div className="bot-workspace-home-status">
-        {error && shouldOpenHome ? <><p className="form-error" role="alert">{error}</p><button type="button" className="btn-ghost small" onClick={() => setRetry((n) => n + 1)}>重试</button></>
-          : <p className="side-note" role="status">{!bot.enabled ? "这个 Bot 已暂停" : online === false ? "Host 已断开连接" : "正在打开主聊天…"}</p>}
+        {!canOpenHome ? <p className="side-note" role="status">{!bot.enabled ? "这个 Bot 已暂停" : "Host 已断开连接"}</p>
+          : restoring ? <p className="side-note" role="status">正在恢复聊天任务…</p>
+          : archivedTaskId ? <><p className="side-note" role="status">{bot.name}的聊天任务已归档。</p>
+            {error && <p className="form-error" role="alert">{error}</p>}
+            <button type="button" className="btn-primary small" onClick={() => void restoreTask(archivedTaskId)}>{RESTORE_HOME}</button></>
+          : error ? <><p className="form-error" role="alert">{error}</p><button type="button" className="btn-ghost small" onClick={() => setRetry((n) => n + 1)}>重试</button></>
+          : <p className="side-note" role="status">正在打开主聊天…</p>}
       </div>
     </div>
   </div>;
@@ -67,7 +87,7 @@ function openSettings(page: "bots" | "duty") {
   window.dispatchEvent(new CustomEvent(OPEN_SETTINGS_EVENT, { detail: page }));
 }
 
-function BotsWorkbench({ link, state, decisions, botId, onPick, onGroup, onOpen, onCanvas }: { link: HostLink; state: StateSnapshot; decisions: readonly DecisionRequest[]; botId?: string; onPick(botId: string): void; onGroup(groupId: string): void; onOpen(taskId: string, sessionId?: string, botId?: string): void; onCanvas: LeadCanvasOpen }) {
+function BotsWorkbench({ link, state, decisions, botId, online, onPick, onGroup, onOpen, onCanvas }: { link: HostLink; state: StateSnapshot; decisions: readonly DecisionRequest[]; botId?: string; online?: boolean; onPick(botId: string): void; onGroup(groupId: string): void; onOpen(taskId: string, sessionId?: string, botId?: string): void; onCanvas: LeadCanvasOpen }) {
   const { sessions, tasks, topics, workspaces, profiles } = state;
   const bots = useBots(link);
   const groups = useBotGroups(link);
@@ -79,6 +99,7 @@ function BotsWorkbench({ link, state, decisions, botId, onPick, onGroup, onOpen,
   const [creatingGroup, setCreatingGroup] = useState(false);
   const [revision, setRevision] = useState(0);
   const bot = bots.find((item) => item.id === botId) ?? bots[0];
+  const archivedTaskId = tasks.find((task) => task.id === bot?.taskId && task.archivedAt)?.id;
   const chats = bot?.taskId ? sessions.filter((s) => s.taskId === bot.taskId && !s.parentId && s.kind === "main") : [];
   const scheduled = duty?.items.filter((item) => item.action.kind === "bot" && item.action.botId === bot?.id) ?? [];
   const rows = requests.filter((row) => row.botId === bot?.id);
@@ -99,6 +120,7 @@ function BotsWorkbench({ link, state, decisions, botId, onPick, onGroup, onOpen,
     setOpening(true);
     setError("");
     try {
+      if (archivedTaskId) await call(link, "POST /api/tasks/:id/unarchive", { id: archivedTaskId });
       const home = await call(link, "POST /api/bots/:id/home", { id: bot.id }, {});
       if (home.taskId) onOpen(home.taskId, home.id, bot.id);
     } catch (err) { setError(err instanceof Error ? err.message : String(err)); }
@@ -113,7 +135,8 @@ function BotsWorkbench({ link, state, decisions, botId, onPick, onGroup, onOpen,
         {!bots.length && <p className="settings-hint">还没有 Bot。可通过侧栏的加号创建。</p>}
       </div></aside>
       <div className="bots-workbench-detail">{bot && <>
-        <header className="bots-workbench-header"><div className="bot-identity"><BotAvatar name={bot.name} avatar={bot.avatar} size={42} /><div><h3>{bot.name}</h3><p className="settings-hint">{bot.purpose}</p></div></div><button type="button" className="btn-primary" disabled={!bot.enabled || opening} onClick={() => void openHome()}>打开主聊天</button></header>
+        <header className="bots-workbench-header"><div className="bot-identity"><BotAvatar name={bot.name} avatar={bot.avatar} size={42} /><div><h3>{bot.name}</h3><p className="settings-hint">{bot.purpose}</p></div></div><button type="button" className="btn-primary" disabled={!bot.enabled || opening || online === false} onClick={() => void openHome()}>{archivedTaskId ? RESTORE_HOME : "打开主聊天"}</button></header>
+        {archivedTaskId && <p className="side-note">{bot.name}的聊天任务已归档。</p>}
         {error && <p className="form-error" role="alert">{error}</p>}
         {!!pending.length && <section className="settings-section"><strong>待你处理</strong>{pending.map((chat) => <button key={chat.id} className="btn-ghost small bot-history-row" type="button" onClick={() => onOpen(chat.taskId!, chat.id)}>{chat.title || "未命名聊天"} ↗</button>)}</section>}
         {teamTasksEnabled && <PlaneBotJobs key={bot.id} link={link} botId={bot.id} onOpen={onOpen} />}

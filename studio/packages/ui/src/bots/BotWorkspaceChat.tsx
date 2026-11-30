@@ -1,5 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import type { Session, StudioBot } from "@amo-studio/protocol";
+import { AttachmentInput } from "../attach/AttachmentInput.js";
+import { ComposerAddMenu } from "../attach/ComposerAddMenu.js";
+import { resourceMessage } from "../attach/inlineResources.js";
+import type { ResourceInputHandle } from "../attach/ResourceInput.js";
+import { useAttachments } from "../attach/useAttachments.js";
 import { IconArrowUp } from "../chat/icons.js";
 import { chatEnterAction, useEnterMode, useNewlineShortcut } from "../chat/inputPrefs.js";
 import { call, type HostLink } from "../host/client.js";
@@ -7,7 +12,7 @@ import { readStored, readStoredJson, writeStored, writeStoredJson } from "../lib
 import { BotAvatar } from "./BotAvatar.js";
 import "./BotWorkspaceChat.css";
 
-interface SendAttempt { id: string; text: string }
+interface SendAttempt { id: string; text: string; attachments?: string[] }
 const draftSent = "amo:bot-draft-sent";
 
 export function BotChatEmpty({ bot }: { bot: StudioBot }) {
@@ -27,13 +32,17 @@ export function BotWorkspaceChat({ link, bot, onOpen, online = true, initialText
   const [text, setText] = useState(() => readStored(draftKey) ?? initialText);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
-  const field = useRef<HTMLTextAreaElement>(null);
+  const [dragging, setDragging] = useState(false);
+  const field = useRef<ResourceInputHandle>(null);
+  const attach = useAttachments(link, { text, insert: (tokens) => field.current?.insert(tokens) });
   const active = useRef(false);
   const inFlight = useRef(false);
   const currentAttempt = useRef<SendAttempt>(null);
   const [enterMode] = useEnterMode();
   const [newline] = useNewlineShortcut();
   const blocked = !bot.enabled ? "这个 Bot 已暂停" : !online ? "Host 已断开连接" : "";
+  const disabled = sending || !!blocked;
+  const canSend = !disabled && !!text.trim() && !attach.uploading && !attach.failed;
 
   useEffect(() => {
     active.current = true;
@@ -50,17 +59,18 @@ export function BotWorkspaceChat({ link, bot, onOpen, online = true, initialText
   }, [draftKey]);
 
   async function send() {
-    const content = text.trim();
-    if (!content || blocked || inFlight.current) return;
-    const saved = currentAttempt.current ?? (readStoredJson(attemptKey) as Partial<SendAttempt> | undefined);
-    const attempt = saved?.text === content && typeof saved.id === "string"
-      ? { id: saved.id, text: content } : { id: crypto.randomUUID(), text: content };
-    currentAttempt.current = attempt;
-    writeStoredJson(attemptKey, attempt);
+    if (!canSend || inFlight.current) return;
     inFlight.current = true;
     setSending(true);
     setError("");
     try {
+      const { text: content, ids } = resourceMessage(text.trim(), attach.images);
+      const saved = currentAttempt.current ?? (readStoredJson(attemptKey) as Partial<SendAttempt> | undefined);
+      const id = saved?.text === content && typeof saved.id === "string" && JSON.stringify(saved.attachments ?? []) === JSON.stringify(ids)
+        ? saved.id : crypto.randomUUID();
+      const attempt: SendAttempt = { id, text: content, ...(ids.length ? { attachments: ids } : {}) };
+      currentAttempt.current = attempt;
+      writeStoredJson(attemptKey, attempt);
       const session = await call(link, "POST /api/bots/:id/chat", { id: bot.id }, attempt);
       if ((readStored(draftKey) ?? initialText) === text) {
         writeStored(draftKey, null);
@@ -84,19 +94,28 @@ export function BotWorkspaceChat({ link, bot, onOpen, online = true, initialText
     <div className="bot-chat-start-content"><BotChatEmpty bot={bot} /></div>
     <form className="bot-chat-start-form" onSubmit={(event) => { event.preventDefault(); void send(); }}>
       {error && <p className="form-error" role="alert">{error}</p>}
-      <div className="composer-card bot-chat-start-composer">
-        <textarea ref={field} aria-label="聊天消息" placeholder={blocked || `给 ${bot.name} 发消息`} rows={2} maxLength={20_000}
-          disabled={sending || !!blocked} value={text} onChange={(event) => {
-            setText(event.target.value);
-            writeStored(draftKey, event.target.value === initialText ? null : event.target.value);
-          }} onKeyDown={(event) => {
-            if (event.nativeEvent.isComposing || !chatEnterAction(event, enterMode, newline, text.includes("\n"))) return;
-            event.preventDefault();
-            void send();
-          }} />
+      <div className={`composer-card bot-chat-start-composer${dragging && !disabled ? " dropping" : ""}`}
+        onDragOver={(event) => { if (!disabled && attach.onDragOver(event)) setDragging(true); }}
+        onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDragging(false); }}
+        onDrop={(event) => {
+          setDragging(false);
+          if (!disabled && !event.defaultPrevented) attach.onDrop(event);
+        }}>
+        <div className="chat-input">
+          <AttachmentInput ref={field} attach={attach} aria-label="聊天消息" placeholder={blocked || `给 ${bot.name} 发消息`} rows={2}
+            disabled={disabled} value={text} onChange={(value) => {
+              setText(value);
+              writeStored(draftKey, value === initialText ? null : value);
+            }} onKeyDown={(event) => {
+              if (event.nativeEvent.isComposing || !chatEnterAction(event, enterMode, newline, text.includes("\n"))) return;
+              event.preventDefault();
+              if (!event.repeat) void send();
+            }} />
+        </div>
         <div className="bot-chat-start-tools">
+          <ComposerAddMenu attach={attach} fileInputId="bot-chat-attach-input" disabled={disabled} goal={{ detail: "进入聊天后开启" }} />
           <button type="submit" className="btn-primary bot-chat-start-send" aria-label="发送消息" title="发送消息"
-            disabled={sending || !!blocked || !text.trim()}><IconArrowUp /></button>
+            disabled={!canSend}><IconArrowUp /></button>
         </div>
       </div>
     </form>

@@ -93,6 +93,7 @@ function SubRows({ subs, goTo }: { subs: readonly Session[]; goTo: GoTo }) {
 function Row({
   session,
   title,
+  avatar,
   line,
   look,
   ring,
@@ -105,6 +106,7 @@ function Row({
 }: {
   session: Session;
   title: string;
+  avatar?: ReactNode;
   line: ReactNode;
   look: StatusLook;
   ring: boolean;
@@ -121,11 +123,10 @@ function Row({
       <div className="focus-row-line">
         <button type="button" className="focus-row" onClick={() => goTo(session.id, session.taskId)} title="在工作台打开">
           <StatusWord tone={tone} word={word} />
+          {avatar}
           <span className="focus-row-text">
             <span className="focus-title">{title}</span>
-            <span className="focus-sub" style={{ color: look.text }}>
-              {line}
-            </span>
+            {line && <span className="focus-sub" style={{ color: look.text }}>{line}</span>}
           </span>
           <span className="focus-time">{relativeTime(session.updatedAt)}</span>
         </button>
@@ -141,6 +142,7 @@ function Row({
 export function WorkingEntry({
   session,
   title,
+  avatar,
   brief,
   subs,
   subsOpen,
@@ -150,7 +152,8 @@ export function WorkingEntry({
 }: {
   session: Session;
   title: string;
-  brief: string;
+  avatar?: ReactNode;
+  brief?: string;
   subs: readonly Session[];
   subsOpen: boolean;
   onToggleSubs(): void;
@@ -159,10 +162,10 @@ export function WorkingEntry({
 }) {
   const own = session.status === "running";
   const look = own ? SESSION_LOOK.running : WAITING_SUBS;
-  const line = subs.length ? `${look.label} · ${brief}` : brief;
+  const line = subs.length ? [look.label, brief].filter(Boolean).join(" · ") : brief;
   return (
     <div className="focus-entry" data-tone="run" data-testid="focus-working-entry" data-waiting-subs={!own || undefined}>
-      <Row session={session} title={title} line={line} look={{ ...look, text: "var(--text-dim)" }} ring={!own} subs={subs} subsOpen={subsOpen} onToggleSubs={onToggleSubs} pinned={false} onPin={onPin} goTo={goTo} />
+      <Row session={session} title={title} avatar={avatar} line={line} look={{ ...look, text: "var(--text-dim)" }} ring={!own} subs={subs} subsOpen={subsOpen} onToggleSubs={onToggleSubs} pinned={false} onPin={onPin} goTo={goTo} />
     </div>
   );
 }
@@ -172,6 +175,7 @@ export function PinnedEntry({
   link,
   session,
   title,
+  avatar,
   brief,
   look,
   ring,
@@ -185,7 +189,8 @@ export function PinnedEntry({
   link: HostLink;
   session: Session;
   title: string;
-  brief: string;
+  avatar?: ReactNode;
+  brief?: string;
   look: StatusLook;
   ring: boolean;
   subs: readonly Session[];
@@ -198,7 +203,7 @@ export function PinnedEntry({
 }) {
   return (
     <div className={detail ? "focus-entry open pinned" : "focus-entry pinned"} data-tone={rowWord(session, look, ring).tone} data-testid="focus-pinned">
-      <Row session={session} title={title} line={`${look.label} · ${brief}`} look={look} ring={ring} subs={subs} subsOpen={subsOpen} onToggleSubs={onToggleSubs} pinned onPin={onUnpin} goTo={goTo} />
+      <Row session={session} title={title} avatar={avatar} line={brief ? `${look.label} · ${brief}` : look.label} look={look} ring={ring} subs={subs} subsOpen={subsOpen} onToggleSubs={onToggleSubs} pinned onPin={onUnpin} goTo={goTo} />
       {detail && <FocusDetail link={link} session={session} />}
     </div>
   );

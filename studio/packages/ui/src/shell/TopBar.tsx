@@ -183,7 +183,7 @@ export function ViewBar({
     <div className="viewbar">
       <nav className="view-tabs" aria-label="视图">
         {views.map((def) => {
-          const target = def.tab?.open(scope);
+          const target = def.tab?.open(scope, view);
           if (!def.tab || !target) return null;
           // A page opened from another one (a task from the canvas) keeps that one's tab current.
           const from = view && "back" in view ? view.back : undefined;

@@ -124,7 +124,6 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
   const [busy, setBusy] = useState(false);
   // The quick look of a file named in the conversation (stage 12); it takes the right column while open.
   const [preview, setPreview] = useState<PreviewTarget | null>(null);
-  const [botTaskTools, showBotTaskTools] = useState(false);
 
   useEffect(() => {
     if (!selected || !own.some((s) => s.id === selected)) {
@@ -134,7 +133,7 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
   }, [selected, own]);
 
   const session = own.find((s) => s.id === selected) ?? null;
-  const chatBot = inBotWorkspace && !botTaskTools && session?.kind === "main" && !session.parentId ? ownerBot : undefined;
+  const chatBot = inBotWorkspace && session?.kind === "main" && !session.parentId ? ownerBot : undefined;
   // The session looked at here, for coming back to this task after a restart (shell/lastPlace).
   useEffect(() => {
     if (session) rememberSession(task.id, session.id);
@@ -487,11 +486,7 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
 
   return (
     <section className="taskpage" aria-label="任务" data-bot-workspace={inBotWorkspace || undefined}>
-      {inBotWorkspace && !botTaskTools ? <div className="bot-workspace-conversation-bar">
-        <BackButton label={backLabel} onClick={onBack} />
-        <h1 className="bot-workspace-task-name" data-testid="task-title">{ownerBot?.name ?? task.title}</h1>
-        <button type="button" className="btn-ghost small" aria-expanded={false} onClick={() => showBotTaskTools(true)}>任务工具</button>
-      </div> : <TaskHeader>
+      {inBotWorkspace ? <h1 className="sr-only" data-testid="task-title">{ownerBot?.name ?? task.title}</h1> : <TaskHeader>
       <div className="page-head task-head">
         <BackButton label={backLabel} onClick={onBack} />
         <div className="task-head-main">
@@ -607,7 +602,6 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
             ⋯
           </button>
           <div className="task-head-panels" role="group" aria-label="显示面板">
-            {inBotWorkspace && <button type="button" className="btn-ghost small" aria-expanded onClick={() => showBotTaskTools(false)}>收起任务工具</button>}
             <button
               type="button"
               className="btn-ghost small sidebar-toggle"
@@ -814,7 +808,7 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
             {...(copy ? { remote: { name: copy.name, allowed: task.remote!.allowed, blocked: copy.blocked } } : {})}
           />
         )}
-        {sessionsHidden && (!inBotWorkspace || botTaskTools) && <div className="session-list-rail"><button type="button" className="session-list-fold" aria-label="展开会话列表" aria-expanded={false} title="展开会话列表" onClick={() => setSessionsHidden(false)} data-testid="sessions-expand">›</button></div>}
+        {sessionsHidden && !inBotWorkspace && <div className="session-list-rail"><button type="button" className="session-list-fold" aria-label="展开会话列表" aria-expanded={false} title="展开会话列表" onClick={() => setSessionsHidden(false)} data-testid="sessions-expand">›</button></div>}
         <div className="thread-col">
           {chatBot ? (
             <div className="thread-head bot-chat-head" data-testid="thread-head">
@@ -966,7 +960,7 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
             </section>}
           </aside>
         )}
-        {!sidebar && (!inBotWorkspace || botTaskTools || showLeadTab || planeBotJob) && <div className="session-list-rail sidebar-rail"><button type="button" className="session-list-fold" aria-label="展开侧栏" aria-expanded={false} title={sideCount ? `展开任务侧栏 · ${sideCount} 项待处理` : "展开任务侧栏"} onClick={() => setSidebar(true)} data-testid="sidebar-expand">‹</button></div>}
+        {!sidebar && (!inBotWorkspace || showLeadTab || planeBotJob) && <div className="session-list-rail sidebar-rail"><button type="button" className="session-list-fold" aria-label="展开侧栏" aria-expanded={false} title={sideCount ? `展开任务侧栏 · ${sideCount} 项待处理` : "展开任务侧栏"} onClick={() => setSidebar(true)} data-testid="sidebar-expand">‹</button></div>}
       </div>
       {early && (
         <ConfirmDialog

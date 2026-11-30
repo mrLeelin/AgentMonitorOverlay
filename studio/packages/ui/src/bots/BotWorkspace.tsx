@@ -11,6 +11,7 @@ import { needsPerson, relativeTime } from "../lib/status.js";
 import { showToast } from "../lib/toast.js";
 import { scheduleText } from "../settings/DutyPage.js";
 import type { View, ViewContext } from "../shell/views.js";
+import { ArchiveIcon } from "../task/Archived.js";
 import { PlaneBotJobs } from "../teamtasks/PlaneBotJobs.js";
 import { BotAvatar } from "./BotAvatar.js";
 import { BotRequestList } from "./BotRequests.js";
@@ -153,6 +154,7 @@ export function BotWorkspace({ bot, context, selectedSession, onCanvas, children
         {tab === "tickets" && teamTasksEnabled && <div className="bot-workspace-tickets"><PlaneBotJobs link={link} botId={bot.id} onOpen={openTask} showEmpty /></div>}
         {tab === "connectors" && <div className="bot-workspace-connectors"><BotWebhooks link={link} id={bot.id} /></div>}
         {tab === "chats" && <BotWorkspaceChats bot={bot} chats={chats} previews={sidebar.chatPreviews} requests={requests} workers={workers} selected={selectedSession}
+          link={link} actionsDisabled={online === false || tasks.some((task) => task.id === bot.taskId && !!task.archivedAt)}
           newDisabled={!bot.enabled || online === false} onHome={openHome} onOpen={openSession}
           onWorker={(taskId) => openTask(taskId, sessions.find((session) => session.taskId === taskId && session.kind === "main" && !session.parentId)?.id)} onNew={() => newChat()} />}
         {tab === "files" && <BotWorkspaceFiles link={link} bot={bot} />}
@@ -208,35 +210,76 @@ function BotWorkspaceIdentity({ bot, online, onSettings, onShare, link }: {
   </header>;
 }
 
-function BotWorkspaceChats({ bot, chats, previews, requests, workers, selected, newDisabled, onHome, onOpen, onWorker, onNew }: {
+function BotWorkspaceChats({ bot, chats, previews, requests, workers, selected, link, actionsDisabled, newDisabled, onHome, onOpen, onWorker, onNew }: {
   bot: StudioBot; chats: readonly Session[]; previews?: Record<string, string>; requests: readonly BotRequest[]; workers: readonly ViewContext["state"]["tasks"][number][];
-  selected?: string; newDisabled: boolean; onHome(): void; onOpen(session: Session): void; onWorker(id: string): void; onNew(): void;
+  selected?: string; link: ViewContext["link"]; actionsDisabled: boolean; newDisabled: boolean;
+  onHome(): void; onOpen(session: Session): void; onWorker(id: string): void; onNew(): void;
 }) {
   const [query, setQuery] = useState("");
+  const [changing, setChanging] = useState(false);
+  const [menu, setMenu] = useState<{ id: string; trigger: HTMLButtonElement; x: number; y: number }>();
   const term = query.normalize("NFKC").trim().toLowerCase();
   const matches = (...words: string[]) => words.join(" ").normalize("NFKC").toLowerCase().includes(term);
   const home = chats.find((chat) => chat.id === bot.homeSessionId);
   const requestPreviews = new Map<string, string>();
   for (const request of requests) if (request.sessionId && !requestPreviews.has(request.sessionId)) requestPreviews.set(request.sessionId, request.result || request.text);
   const preview = (id: string) => previews?.[id] || requestPreviews.get(id) || "";
-  function row(title: string, secondary: string, icon: ReactNode, click: () => void, active = false, stamp?: string) {
-    return <button type="button" className="bot-workspace-chat-row" aria-current={active || undefined} onClick={click}>
-      {icon}<span><strong>{title}</strong>{secondary && <small title={secondary}>{secondary}</small>}</span>{stamp && <time dateTime={stamp}>{relativeTime(stamp)}</time>}
+  function row(title: string, icon: ReactNode, click: () => void, active = false, stamp?: string, chatId?: string) {
+    return <button key={chatId} type="button" className="bot-workspace-chat-row" aria-current={active || undefined} onClick={() => { setMenu(undefined); click(); }}
+      aria-haspopup={chatId ? "menu" : undefined} aria-expanded={chatId ? menu?.id === chatId : undefined}
+      onContextMenu={chatId ? (event) => {
+        event.preventDefault();
+        const trigger = event.currentTarget;
+        const bounds = trigger.getBoundingClientRect();
+        setMenu({ id: chatId, trigger, x: event.clientX || bounds.left, y: event.clientY || bounds.bottom });
+      } : undefined}
+      onKeyDown={chatId ? (event) => {
+        if (event.key !== "ContextMenu" && !(event.shiftKey && event.key === "F10")) return;
+        event.preventDefault();
+        const trigger = event.currentTarget;
+        const bounds = trigger.getBoundingClientRect();
+        setMenu({ id: chatId, trigger, x: bounds.left, y: bounds.bottom });
+      } : undefined}>
+      {icon}<strong title={title}>{title}</strong>{stamp && <time dateTime={stamp}>{relativeTime(stamp)}</time>}
     </button>;
   }
+  function closeMenu() {
+    if (document.activeElement?.closest(".action-menu")) menu?.trigger.focus({ preventScroll: true });
+    setMenu(undefined);
+  }
+  async function changeArchive(chat: Session) {
+    setChanging(true);
+    const route = chat.archivedAt ? "POST /api/sessions/:id/unarchive" : "POST /api/sessions/:id/archive";
+    try { await call(link, route, { id: chat.id }); }
+    catch (error) { toastError(error); }
+    finally { setChanging(false); }
+  }
+  function chatRow(chat: Session) {
+    return row(botChatName(chat, bot.homeSessionId), <PanelIcon name="chats" />, () => onOpen(chat), selected === chat.id, chat.updatedAt, chat.id);
+  }
   const showHome = matches("主聊天", bot.name, bot.purpose, home ? preview(home.id) : "");
-  const chatRows = chats.filter((chat) => chat.id !== home?.id && matches(botChatName(chat, bot.homeSessionId), preview(chat.id)));
+  const chatRows = chats.filter((chat) => chat.id !== bot.homeSessionId && matches(botChatName(chat, bot.homeSessionId), preview(chat.id)));
+  const archived = chatRows.filter((chat) => chat.archivedAt);
   const workerRows = workers.filter((task) => matches(task.title, task.description ?? ""));
+  const menuChat = menu && chatRows.find((chat) => chat.id === menu.id);
   return <section className="bot-workspace-chats" aria-label="Bot 聊天列表">
     <div className="bot-workspace-chat-tools">
       <label className="bot-search-box"><IconSearch /><input type="search" aria-label="搜索聊天和工作者" placeholder="搜索聊天和工作者" value={query} onChange={(event) => setQuery(event.target.value)} /></label>
       <button className="btn-ghost small" type="button" disabled={newDisabled} onClick={onNew}><IconPlus />新建聊天</button>
     </div>
     <div className="bot-workspace-chat-rows">
-      {showHome && row("主聊天", (home && preview(home.id)) || bot.purpose, <PanelIcon name="home" />, onHome, !!home && selected === home.id, home?.updatedAt)}
-      {chatRows.map((chat) => <div key={chat.id}>{row(botChatName(chat, bot.homeSessionId), chat.archivedAt ? "已归档" : preview(chat.id), <PanelIcon name="chats" />, () => onOpen(chat), selected === chat.id, chat.updatedAt)}</div>)}
-      {workerRows.map((task) => <div key={task.id}>{row(task.title, "工作者", <IconWorktree />, () => onWorker(task.id), false, task.updatedAt)}</div>)}
+      {showHome && row("主聊天", <PanelIcon name="home" />, onHome, !!home && selected === home.id, home?.updatedAt)}
+      {chatRows.filter((chat) => !chat.archivedAt).map(chatRow)}
+      {workerRows.map((task) => <div key={task.id}>{row(task.title, <IconWorktree />, () => onWorker(task.id), false, task.updatedAt)}</div>)}
       {!showHome && !chatRows.length && !workerRows.length && <p className="settings-hint">没有匹配的聊天或工作者。</p>}
     </div>
+    {!!archived.length && <details className="bot-workspace-section" open={term ? true : undefined}>
+      <summary><IconChevronDown />已归档</summary>
+      <div className="bot-workspace-chat-rows">{archived.map(chatRow)}</div>
+    </details>}
+    {menu && menuChat && createPortal(<ActionMenu label="聊天操作" at={menu} trigger={menu.trigger} onClose={closeMenu} focus groups={[[{
+      label: menuChat.archivedAt ? "恢复" : "归档", icon: <ArchiveIcon />, disabled: actionsDisabled || changing,
+      run: () => void changeArchive(menuChat),
+    }]]} />, document.body)}
   </section>;
 }

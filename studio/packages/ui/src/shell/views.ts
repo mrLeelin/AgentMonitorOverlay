@@ -77,7 +77,7 @@ export interface ViewDef<K extends View["kind"] = View["kind"]> {
   /** The feature being tried out it belongs to: there only while that is turned on (设置 → 测试功能). */
   experimental?: ExperimentalFeature;
   /** A tab in the top bar: the view it opens in this scope, or null when it does not apply there. */
-  tab?: { label: string; open(scope: Scope): View | null; /** Other views during which the tab shows as current. */ alsoFor?: View["kind"][] };
+  tab?: { label: string; open(scope: Scope, current: View | null): View | null; /** Other views during which the tab shows as current. */ alsoFor?: View["kind"][] };
   render(view: Extract<View, { kind: K }>, ctx: ViewContext): ReactNode;
 }
 

@@ -1,8 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import { remoteHeldTasks, type Session, type StateSnapshot, type StudioBot } from "@amo-studio/protocol";
+import { remoteHeldTasks, type Session, type StateSnapshot, type Task } from "@amo-studio/protocol";
 import { BotAvatar } from "../bots/BotAvatar.js";
-import { call } from "../host/client.js";
-import { useLiveResource } from "../host/live.js";
+import { botChatName, useBots } from "../bots/roster.js";
 import { useHostState } from "../host/useHostState.js";
 import { needsPerson } from "../lib/status.js";
 import { noteFocusJump } from "../lib/focusJump.js";
@@ -10,12 +9,13 @@ import { toggleTheme } from "../lib/theme.js";
 import { hangsUnderOf, interruptedSince, noteSeen, runningSubs, subsByParent, unseenSessions, useSessionSeen, withGrants } from "../lib/sessionSeen.js";
 import { DecisionCard, useOpenDecisions } from "../collab/DecisionPanel.js";
 import { planeBotStatus } from "../teamtasks/PlaneBot.js";
-import { planeBotNeedsAttention, planeBotTaskIds, usePlaneBotAttention } from "../teamtasks/planeBotAttention.js";
+import { planeBotArchiveReason, planeBotNeedsAttention, planeBotTaskIds, usePlaneBotAttention } from "../teamtasks/planeBotAttention.js";
 import { usePendingProposals } from "../planning/ProposalsPanel.js";
 import { useTaskPlans } from "../taskplans/TaskPlans.js";
 import { RelayCard, useRelays } from "../relays/Relays.js";
 import { TeamSendCard, useTeamSends } from "../teamrelay/TeamRelay.js";
 import { useWaitingQuestionList } from "../canvas/useCallouts.js";
+import { workflowRoots } from "../canvas/useTaskFlow.js";
 import { useSettings } from "../settings/useSettings.js";
 import { ANGRY_AFTER_MS, attentionKeys, longestWait, PASSTHROUGH_INTERACTIVE, pruneSeen, trackFirstSeen, readFocusLocked, readFocusPassthrough, shouldAlert, writeFocusLocked, writeFocusPassthrough } from "./attention.js";
 import { PixelBot, type BotMood } from "./PixelBot.js";
@@ -32,7 +32,7 @@ import { useWindowShape } from "./windowShape.js";
 import { useRemote } from "../remote/remote.js";
 import { FocusPairRequest } from "./FocusPairRequest.js";
 import { FocusTaskRequest } from "./FocusTaskRequest.js";
-import { decisionNeedsPerson, isBotConversation, replyNeedsPerson } from "./managedAttention.js";
+import { decisionNeedsPerson, replyNeedsPerson } from "./managedAttention.js";
 import { focusCanvasTarget } from "../bots/lead-navigation.js";
 import { useLeadAttention } from "./leadAttention.js";
 import "./focus.css";
@@ -74,9 +74,9 @@ export function FocusApp() {
   const decisions = useOpenDecisions(host.kind === "ready" ? host.link : NO_LINK);
   const pending = usePendingProposals(host.kind === "ready" ? host.link : NO_LINK);
   const settings = useSettings(host.kind === "ready" ? host.link : NO_LINK);
-  const botLink = host.kind === "ready" ? host.link : null;
-  const [bots] = useLiveResource<StudioBot[]>({ load: () => botLink ? call(botLink, "GET /api/bots") : Promise.resolve([]), initial: [], reset: true, reloadOn: (event) => event.type === "bots.changed" }, [botLink]);
-  const planeJobs = usePlaneBotAttention(host.kind === "ready" && settings?.teamTasksEnabled === true && settings.botsEnabled !== false ? host.link : null);
+  const botsEnabled = settings?.botsEnabled !== false;
+  const bots = useBots(host.kind === "ready" ? host.link : NO_LINK);
+  const planeJobs = usePlaneBotAttention(host.kind === "ready" && settings?.teamTasksEnabled === true && botsEnabled ? host.link : null);
   const planeNeeds = planeJobs.filter(planeBotNeedsAttention);
   const planeWorkers = planeBotTaskIds(planeJobs);
   // Scheduler proposals belong to the planning feature (设置 → 功能).
@@ -177,7 +177,7 @@ export function FocusApp() {
   const list = [...waiting, ...finished];
   const asks = live ? decisions.filter((d) => !planeWorkers.has(d.taskId ?? "") && decisionNeedsPerson(d, live.tasks) && live.sessions.some((s) => s.id === d.sessionId && !s.archivedAt)) : [];
   const leadKeys = leadReviews.map((item) => `result:${item.resultId}`);
-  const planeReviews = planeNeeds.filter((job) => job.state === "review" || job.requesterReview === "confirmed");
+  const planeReviews = planeNeeds.filter((job) => job.state === "review" || !!planeBotArchiveReason(job));
   const keys = attentionKeys([...waiting, ...finished], asks.map((d) => d.id), [...proposals.map((p) => p.id), ...plans.map((p) => p.id), ...relays.map((r) => r.id), ...teamSends.map((s) => s.id), ...canvasAsks.map((q) => q.first.id), ...pairAsks.map((r) => r.id), ...taskAsks.map((r) => r.id), ...planeNeeds.map((job) => `plane:${job.id}:${job.state}`), ...leadKeys]);
   const keysId = keys.join("|");
   // Forget what was handled, so it alerts again if it comes back.
@@ -276,12 +276,38 @@ export function FocusApp() {
   }
 
   const { state, link } = host;
-  const running = state.sessions.filter((s) => !s.archivedAt && s.status === "running" && mine(s) && !isBotConversation(s, state.tasks)).length;
+  const tasks = new Map(state.tasks.map((task) => [task.id, task]));
+  const taskOf = (s: Session) => s.taskId ? tasks.get(s.taskId) : undefined;
+  const roots = workflowRoots(state.tasks);
+  const planeByRoot = new Map(planeJobs.flatMap((job) => job.rootTaskId ? [[job.rootTaskId, job] as const] : []));
+  const botRoot = (taskId: string | null | undefined) => {
+    const rootId = taskId ? roots.get(taskId) : null;
+    const root = rootId ? tasks.get(rootId) : undefined;
+    return botsEnabled && root && (root.botLead?.kind === "appointed" || planeByRoot.has(root.id)) ? root : undefined;
+  };
+  const localSessions = state.sessions.filter((s) => {
+    if (s.archivedAt || !mine(s)) return false;
+    const task = taskOf(s);
+    // Show the Bot's own chat. A Bot reply being relayed in the originating task is part of the same exchange.
+    return task?.botId ? botsEnabled && !task.archivedAt : !s.botConversation;
+  });
+  const workingRoots = new Map<string, Task>();
+  for (const session of localSessions) {
+    const root = botRoot(session.taskId);
+    if (root && mine({ taskId: root.id }) && session.status === "running") workingRoots.set(root.id, root);
+  }
+  for (const [rootId, job] of planeByRoot) {
+    const root = botRoot(rootId);
+    if (root && mine({ taskId: rootId }) && (job.state === "planning" || job.state === "starting" || job.state === "executing" || job.state === "sending")) workingRoots.set(rootId, root);
+  }
+  const progressSessions = localSessions.filter((s) => !botRoot(s.taskId));
+  const workingSubs = subsByParent(state.sessions.filter((s) => !botRoot(s.taskId)));
+  const running = progressSessions.filter((s) => s.status === "running").length + workingRoots.size;
   // 置顶 (2026-10-21): one session of each pinned task, on top; listed nowhere else. Its task's other sessions do not
   // show under 进行中 either (10-22).
   const pinned = pins.ids.flatMap((id) => {
     const task = state.tasks.find((t) => t.id === id && !t.archivedAt);
-    const session = task && pinnedSession(task, state.sessions);
+    const session = task && !botRoot(task.id) && pinnedSession(task, state.sessions);
     return session ? [session] : [];
   });
   const isPinned = (s: Session) => pinned.includes(s);
@@ -289,16 +315,25 @@ export function FocusApp() {
   // 进行中 (2026-10-20): what is working now, so the open panel tells what goes on, not only what waits. Also a session
   // waiting for subagents of its own (2026-10-21).
   const under = hangsUnderOf(state.sessions);
-  const working = state.sessions
-    .filter((s) => !s.archivedAt && s.kind !== "sub" && !under(s) && (s.status === "running" || runningSubs(s.id, subs).length > 0) && !needsPerson(s.status) && !pinnedTask(s) && mine(s) && !isBotConversation(s, state.tasks))
+  const working = progressSessions
+    .filter((s) => s.kind !== "sub" && !under(s) && (s.status === "running" || runningSubs(s.id, workingSubs).length > 0) && !needsPerson(s.status) && !pinnedTask(s))
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  const workingCount = working.length + workingRoots.size;
   const shown = list.filter((s) => !isPinned(s));
   const openId = open && shown.some((s) => s.id === open) ? open : shown[0] && shown[0].id !== folded ? shown[0].id : null;
   const pinOf = (s: Session) => (s.taskId ? () => pins.toggle(s.taskId!) : undefined);
   const toggleSubs = (s: Session) => () => subsOpen.toggle(s.id);
-  const title = (s: Session) => state.tasks.find((t) => t.id === s.taskId)?.title || "未命名任务";
+  const title = (s: Session) => taskOf(s)?.title || "未命名任务";
   /** A line on what the task is about: its 说明, else the session's name. */
-  const brief = (s: Session) => state.tasks.find((t) => t.id === s.taskId)?.description?.split("\n").find((l) => l.trim())?.trim() || s.title || "会话";
+  const brief = (s: Session) => taskOf(s)?.description?.split("\n").find((l) => l.trim())?.trim() || s.title || "会话";
+  const botChat = (s: Session) => {
+    const botId = taskOf(s)?.botId;
+    if (!botId) return;
+    const bot = bots.find((item) => item.id === botId);
+    const name = bot?.name || title(s);
+    const chat = bot ? botChatName(s, bot.homeSessionId) : s.title || "未命名聊天";
+    return { title: `${name} · ${chat}`, avatar: <BotAvatar name={name} avatar={bot?.avatar} /> };
+  };
   const goTo = (sessionId: string, taskId: string | null | undefined) => void window.amo?.openInWorkbench?.({ ...(taskId ? { taskId } : {}), sessionId });
   /** To deal with it there: the workbench offers 「按 ↑ 回到本轮回复开始」 (lib/focusJump.ts). */
   const goToDeal = (sessionId: string, taskId: string | null | undefined) => {
@@ -401,7 +436,7 @@ export function FocusApp() {
             {compact ? ICON.expand : ICON.collapse}
           </button>
         </div>
-        {!compact && (needs > 0 || working.length > 0 || pinned.length > 0) && (
+        {!compact && (needs > 0 || workingCount > 0 || pinned.length > 0) && (
           <div className="focus-list" onClickCapture={acknowledge}>
             {/* A click here acknowledges the alert, on click rather than on press: the robot going away lets the panel
                 grow, which moved the buttons between press and release and lost the click (2026-10-20). */}
@@ -411,7 +446,8 @@ export function FocusApp() {
               <div className="focus-group" data-testid="focus-pinned-group">
                 <div className="focus-group-head">置顶 {pinned.length}</div>
                 {pinned.map((s) => {
-                  const running = runningSubs(s.id, subs);
+                  const chat = botChat(s);
+                  const running = runningSubs(s.id, workingSubs);
                   const review = !waiting.includes(s) && finished.includes(s);
                   const waitsSubs = s.status !== "running" && running.length > 0 && !needsPerson(s.status);
                   const look = review && isToReview(s, waiting) ? TO_REVIEW : waitsSubs ? WAITING_SUBS : SESSION_LOOK[s.status];
@@ -420,8 +456,9 @@ export function FocusApp() {
                       key={s.id}
                       link={link}
                       session={s}
-                      title={title(s)}
-                      brief={brief(s)}
+                      title={chat?.title ?? title(s)}
+                      avatar={chat?.avatar}
+                      brief={chat ? undefined : brief(s)}
                       look={look}
                       ring={waitsSubs}
                       subs={running}
@@ -435,22 +472,43 @@ export function FocusApp() {
                 })}
               </div>
             )}
-            {working.length > 0 && (
+            {workingCount > 0 && (
               <div className="focus-group" data-testid="focus-working">
-                <div className="focus-group-head">进行中 {working.length}</div>
-                {working.map((s) => (
-                  <WorkingEntry
+                <div className="focus-group-head">进行中 {workingCount}</div>
+                {[...workingRoots.values()].map((root) => {
+                  const term = root.botLead?.kind === "appointed" ? root.botLead.term : undefined;
+                  const bot = bots.find((item) => item.id === term?.botId);
+                  const job = planeByRoot.get(root.id);
+                  const name = bot?.name ?? job?.botName ?? term?.name ?? "机器人";
+                  const topic = state.topics.find((item) => item.id === root.topicId && !item.archivedAt);
+                  const open = () => {
+                    if (topic) void window.amo?.openInWorkbench?.(focusCanvasTarget(topic.id, root.id));
+                    else if (job) goToBot(job);
+                    else void window.amo?.openInWorkbench?.({ taskId: root.id, ...(term?.sessionId ? { sessionId: term.sessionId } : {}) });
+                  };
+                  return <div key={root.id} className="focus-entry" data-tone="run" data-testid="focus-bot-topic">
+                    <button type="button" className="focus-row" title={topic ? "在工作台打开专题" : "在工作台打开主控"} onClick={open}>
+                      <BotAvatar name={name} avatar={bot?.avatar ?? job?.botAvatar ?? term?.avatar} size={32} />
+                      <span className="focus-row-text"><span className="focus-title">{name}</span><span className="focus-sub">{topic?.title ?? root.title}</span></span>
+                      <StatusWord tone="run" word="工作中" />
+                    </button>
+                  </div>;
+                })}
+                {working.map((s) => {
+                  const chat = botChat(s);
+                  return <WorkingEntry
                     key={s.id}
                     session={s}
-                    title={title(s)}
-                    brief={brief(s)}
-                    subs={runningSubs(s.id, subs)}
+                    title={chat?.title ?? title(s)}
+                    avatar={chat?.avatar}
+                    brief={chat ? undefined : brief(s)}
+                    subs={runningSubs(s.id, workingSubs)}
                     subsOpen={subsOpen.has(s.id)}
                     onToggleSubs={toggleSubs(s)}
                     onPin={pinOf(s)}
                     goTo={goTo}
-                  />
-                ))}
+                  />;
+                })}
               </div>
             )}
             {leadReviews.map((item) => <div key={item.resultId} className="focus-entry" data-tone="ok" data-testid="focus-lead-review">
