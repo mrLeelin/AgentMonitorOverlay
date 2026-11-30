@@ -1,4 +1,4 @@
-import type { PlaneBotAttention } from "@amo-studio/protocol";
+import type { PlaneBotArchiveReason, PlaneBotAttention } from "@amo-studio/protocol";
 import { useEffect } from "react";
 import { call, type HostLink } from "../host/client.js";
 import { useLiveResource } from "../host/live.js";
@@ -9,19 +9,25 @@ export function usePlaneBotAttention(link: HostLink | null) {
     initial: [], reset: true, reloadDelay: 80,
     reloadOn: (event) => event.type === "plane.bot.changed" || event.type === "data.purged" || event.type === "bots.changed",
   }, [link]);
-  const waiting = jobs.some((job) => job.requesterReview === "waiting");
+  const trackPlane = jobs.some((job) => job.requesterReview === "waiting" || (job.manualIntake && job.rootTaskId));
   useEffect(() => {
-    if (!link || !waiting) return;
-    // Plane comments originate outside Studio. Keep the reminder live while the person works in the project.
+    if (!link || !trackPlane) return;
+    // Plane comments and state changes originate outside Studio.
     const timer = setInterval(reload, 30_000);
     return () => clearInterval(timer);
-  }, [link, waiting, reload]);
+  }, [link, trackPlane, reload]);
   return jobs;
 }
 
-export function planeBotNeedsAttention(job: Pick<PlaneBotAttention, "state" | "requesterReview">): boolean {
+type ArchiveState = Pick<PlaneBotAttention, "state" | "requesterReview" | "archiveReason">;
+
+export function planeBotArchiveReason(job: ArchiveState): PlaneBotArchiveReason | undefined {
+  return job.archiveReason ?? (job.state === "sent" && job.requesterReview === "confirmed" ? "requester-confirmed" : undefined);
+}
+
+export function planeBotNeedsAttention(job: ArchiveState): boolean {
   return job.state === "awaiting-approval" || job.state === "awaiting-user" || job.state === "review" || job.state === "failed"
-    || job.state === "sent" && job.requesterReview === "confirmed";
+    || !!planeBotArchiveReason(job);
 }
 
 export function planeBotTaskIds(jobs: readonly PlaneBotAttention[]) {

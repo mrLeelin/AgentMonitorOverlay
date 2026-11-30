@@ -12,10 +12,11 @@ import { TaskWorkflow } from "../task/TaskWorkflow.js";
 import { teamBoardMessage } from "./SharedTeamBoard.js";
 import { PlaneBotPlan, PlaneBotReplanControl } from "./PlaneBotPlan.js";
 import { PlaneBotReviewDialog } from "./PlaneBotReviewDialog.js";
+import { planeBotArchiveReason } from "./planeBotAttention.js";
 import "./plane-bot.css";
 
 const status: Record<PlaneBotJob["state"], string> = {
-  planning: "Bot 正在分析", "awaiting-approval": "计划待确认", starting: "正在启动执行任务", declined: "已放弃",
+  queued: "已接单，排队中", planning: "Bot 正在分析", "awaiting-approval": "计划待确认", starting: "正在启动执行任务", declined: "已放弃",
   executing: "Bot 已进入独立工作树", "awaiting-user": "需要你答复或授权", paused: "执行已暂停", review: "等待人工验收",
   sending: "已验收，正在回写 Plane", sent: "已回写 Plane 评论", failed: "Bot 执行失败", archived: "工单已归档",
 };
@@ -24,8 +25,13 @@ function writebackFailed(job: Pick<PlaneBotJob, "state" | "error" | "failureStag
   return job.state === "failed" && (job.failureStage === "writeback" || !job.failureStage && (taskDone || job.error === "不支持的工作项操作"));
 }
 
-export function planeBotStatus(job: Pick<PlaneBotJob, "state" | "error" | "failureStage" | "mode" | "baseDrift" | "requesterReview" | "manualIntake">, taskDone = false): string {
-  if (job.state === "sent" && job.requesterReview === "confirmed") return "发起人已验收，可以归档";
+export function planeBotStatus(job: Pick<PlaneBotJob, "state" | "error" | "failureStage" | "mode" | "baseDrift" | "requesterReview" | "archiveReason" | "manualIntake">, taskDone = false): string {
+  const archiveReason = planeBotArchiveReason(job);
+  if (archiveReason === "requester-confirmed") return "发起人已评论验收通过，可以归档";
+  if (archiveReason === "done") return "Plane 原单已进入 Done，可以归档";
+  if (archiveReason === "cancelled") return "Plane 原单已进入 Cancelled，可以归档";
+  if (archiveReason === "original-archived") return "Plane 原单已归档，可以归档本地专题";
+  if (archiveReason === "original-missing") return "在 Plane 原项目中已找不到原单，可以归档本地专题";
   if (job.state === "sent" && job.requesterReview === "waiting") return "已通知发起人，等待验收";
   if (job.manualIntake && job.state === "review") return "请到工程中验收";
   if (job.manualIntake && job.state === "executing") return "机器人正在处理";
@@ -206,7 +212,8 @@ export function PlaneBotIntakeDialog({ link, item, source, viewerId, projects, p
     onError: (cause) => setError(teamBoardMessage(cause)),
   }, [link]);
   const declined = job?.state === "declined" && !job.rootTaskId ? job : null;
-  const available = bots?.filter((bot) => bot.enabled && (!declined || bot.permission == null || bot.permission === "plan" || bot.permission === "read-only")) ?? [];
+  const available = bots?.filter((bot) => bot.enabled && bot.preferences?.allowPlaneIntake !== false
+    && (!declined || bot.permission == null || bot.permission === "plan" || bot.permission === "read-only")) ?? [];
   const matchingBots = available.filter((bot) => fuzzyMatch(bot.name, botSearch));
   const matchingProjects = projects.filter((project) => fuzzyMatch(project.name, projectSearch));
   const choosing = !job || !!declined;
@@ -255,7 +262,9 @@ export function PlaneBotIntakeDialog({ link, item, source, viewerId, projects, p
         </div>
         {botId && !matchingBots.some((bot) => bot.id === botId) && <span className="side-note">已选择：{available.find((bot) => bot.id === botId)?.name}</span>}
       </div>
-      {bots && !available.length && <p className="side-note">{declined ? "请在 Bots 设置中启用一个只读机器人以重新分析旧单。" : "请先在 Bots 设置中启用一个机器人。"}</p>}
+      {bots && !available.length && <p className="side-note">{declined
+        ? "请为一个已启用的只读机器人开启「接收与接单 → 接收 Plane 工单」。"
+        : "请为一个已启用的机器人开启「接收与接单 → 接收 Plane 工单」。"}</p>}
       </>}
       {step === "project" && <><h3>在哪个项目工作？</h3><p className="side-note">选择机器人要操作的本地 Git 项目。</p>
       <div className="stack-field">
@@ -279,7 +288,7 @@ export function PlaneBotIntakeDialog({ link, item, source, viewerId, projects, p
           {useWorktree ? "各执行任务在独立目录里工作。" : "执行任务直接使用项目原目录，改动会留在该目录。"}接单后无法更改。
         </p>
       </div>}
-      <p className="side-note">接单后，原单进入 In Progress。机器人将建立专题，并在对话中提醒你验收。</p></>}
+      <p className="side-note">机器人可以接多张工单。执行名额已满时，新单会排队，有空位后自动开工。</p></>}
       </div>
     </div>}
     {job && <p role="status">{planeBotStatus(job)}</p>}

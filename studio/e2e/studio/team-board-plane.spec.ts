@@ -72,7 +72,7 @@ function boardFixture(mainIssueId: string) {
     .fixture-add { color: var(--txt-secondary); font-size: 12px; }
     article:not([hidden]) { position: absolute; z-index: 2; right: 0; top: 49px; bottom: 0; width: 360px; padding: 20px; background: var(--bg-layer-2); border-left: 1px solid var(--border-subtle); }
     [role="menu"] { position: fixed; z-index: 3; left: 38%; top: 180px; padding: 4px; background: var(--bg-layer-2); border: 1px solid var(--border-subtle); border-radius: 6px; }
-    [role="menuitem"] { display: flex; width: 100%; padding: 4px 8px; border: 0; }
+    [role="menuitem"] { display: flex; justify-content: flex-start; align-items: center; gap: 6px; width: 100%; padding: 4px 8px; border: 0; color: inherit; }
   </style>
   <div class="desktop-header">Plane 工作区导航</div>
   <div><div id="main-sidebar">Plane 侧栏</div></div>
@@ -710,16 +710,14 @@ test("Plane replaces the right work area and Studio keeps its title bar and side
           menu.setAttribute('data-open', '');
           menu.setAttribute('data-rootownerid', 'fixture');
           Object.assign(menu.style, { position: 'fixed', left: event.clientX + 'px', top: event.clientY + 'px', zIndex: '20', background: 'var(--bg-layer-2)' });
-          menu.innerHTML = '<div role="menuitem">编辑</div><div role="menuitem">复制链接</div>';
+          menu.innerHTML = '<div role="menuitem">${icon("m3 10 7.5-7.5 3 3L6 13H3z")}<span>编辑</span></div><div role="menuitem">${icon("m6 10 4-4M5.5 7.5 3.7 9.3a2.1 2.1 0 0 0 3 3l1.8-1.8m-1-5 1.8-1.8a2.1 2.1 0 0 1 3 3l-1.8 1.8")}<span>复制链接</span></div>';
           menu.addEventListener('keydown', (key) => { if (key.key === 'Escape') menu.remove(); });
           document.body.append(menu);
         });
       </script>`);
   });
-  await new Promise<void>((resolve) => remote.listen(0, "127.0.0.1", resolve));
-  const address = remote.address();
-  if (!address || typeof address === "string") throw new Error("Invalid Plane fixture address");
-  const origin = `http://127.0.0.1:${address.port}`;
+  const port = await listenInStudioRange(remote);
+  const origin = `http://127.0.0.1:${port}`;
   const { app, page, api, workspace, close } = await launchStudio();
   const catalog: PlaneBoardConnection = {
     available: true, legacy: false, server: origin, selected: { workspace: "taluo", project: projectId },
@@ -930,6 +928,18 @@ test("Plane replaces the right work area and Studio keeps its title bar and side
       return child.executeJavaScript("Array.from(document.querySelectorAll('[role=menuitem]'), (item) => item.textContent)");
     }, origin + path);
     await expect.poll(guestMenuItems).toEqual(["创建个人任务", "交给 Bot", "编辑", "复制链接"]);
+    const actionIcons = await app.evaluate(async ({ webContents }, url) => {
+      const child = webContents.getAllWebContents().find((candidate) => candidate.getURL() === url)!;
+      return child.executeJavaScript(`Array.from(document.querySelectorAll('#amo-studio-create-personal-task, #amo-studio-delegate-to-bot'), (item) => {
+        const icon = item.firstElementChild;
+        if (!icon?.matches('svg[aria-hidden="true"]')) return null;
+        const { x, width, height } = icon.getBoundingClientRect();
+        return { x, width, height, labelX: item.lastElementChild.getBoundingClientRect().x };
+      })`);
+    }, origin + path);
+    expect(actionIcons[0]).toMatchObject({ width: 16, height: 16 });
+    expect(actionIcons[1]).toEqual(actionIcons[0]);
+    await capture("team-tasks-bot-menu-dark");
     await page.route(`**/api/team-board/plane/work-items/${issueId}/bot`, (route) => route.fulfill({ json: null }));
     await clickGuest("#amo-studio-delegate-to-bot", "left");
     const botIntake = page.getByRole("dialog", { name: "交给 Bot" });

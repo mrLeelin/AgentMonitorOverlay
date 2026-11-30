@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { splitRoleUpdate, type PlaneBotJob } from "@amo-studio/protocol";
+import { splitRoleUpdate, type PlaneBotJob, type PlaneContextQuery } from "@amo-studio/protocol";
 import type { FeatureHost } from "../../core/feature.js";
 import { HostError } from "../../core/shared.js";
 import { PLANE_BOT_FEEDBACK_TOOL, PLANE_BOT_ORDERS_TOOL } from "../../mcp/names.js";
@@ -20,7 +20,7 @@ export function planeBotChatTools(service: FeatureHost<"bots" | "teamTasks">, ca
     return bot;
   };
   const summary = (job: PlaneBotJob) => ({
-    jobId: job.jobId, ...job.item, state: job.state, requesterReview: job.requesterReview,
+    jobId: job.jobId, ...job.item, state: job.state, requesterReview: job.requesterReview, archiveReason: job.archiveReason,
     resultId: job.delivery?.resultId, summary: job.delivery?.summary, verification: job.delivery?.verification,
   });
   return [{
@@ -29,13 +29,14 @@ export function planeBotChatTools(service: FeatureHost<"bots" | "teamTasks">, ca
     inputSchema: { jobId: z.string().max(100).optional(), commentId: z.uuid().optional(), offset: z.number().int().min(0).max(9_999_999).optional() },
     run: (args) => writeAsync(caller, async ({ sessionId }) => {
       const bot = owner(sessionId);
-      const jobs = (await service.teamTasks.planeBots.forBot(bot.id, true)).filter((job) => job.manualIntake && job.mode === "managed"
-        && job.rootTaskId && !service.store.getTask(job.rootTaskId)?.archivedAt);
+      const jobs = (await service.teamTasks.planeBots.forBot(bot.id, true)).filter((job) => job.manualIntake &&
+        (job.rootTaskId ? job.mode === "managed" && !service.store.getTask(job.rootTaskId)?.archivedAt : job.state === "queued" || job.state === "starting"));
       if (!args.jobId) return jobs.map(summary);
       const job = jobs.find((candidate) => candidate.jobId === args.jobId);
-      if (!job?.rootTaskId) throw new HostError("not_found", "当前机器人没有这张工单。");
-      const page = await service.teamTasks.board.context(job.rootTaskId, { section: args.commentId ? "comment" : "comments",
-        offset: args.offset as number | undefined, commentId: args.commentId as string | undefined });
+      if (!job?.jobId) throw new HostError("not_found", "当前机器人没有这张工单。");
+      const query: PlaneContextQuery = { section: args.commentId ? "comment" : "comments", offset: args.offset as number | undefined, commentId: args.commentId as string | undefined };
+      const page = job.rootTaskId ? await service.teamTasks.board.context(job.rootTaskId, query)
+        : await service.teamTasks.board.pendingBotContext(bot.id, job.jobId, query);
       owner(sessionId);
       return { ...summary(job), ...(args.commentId ? { comment: page.comment } : { comments: page.comments }) };
     }),

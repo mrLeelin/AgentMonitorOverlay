@@ -21,7 +21,7 @@ interface BotRow {
 }
 
 type GroupRequest = { groupId: Id; postId: Id };
-type SavedRequest = BotRequest & { group?: GroupRequest; planningWorkspace?: Id; direct?: true };
+type SavedRequest = BotRequest & { group?: GroupRequest; planningWorkspace?: Id; direct?: true; attachments?: Id[] };
 type WorkerTarget = { workspaceId: Id; topicId?: Id; title: string; commit?: string; text: string; link(task: Task): void };
 
 interface RequestRow {
@@ -69,10 +69,17 @@ function botPreferences(value: unknown, previous?: BotPreferences): BotPreferenc
   if (value === undefined) return previous;
   const data = value as Partial<BotPreferences> | null;
   if (!data || typeof data.allowGroupAsk !== "boolean" || (data.inactiveDays !== 5 && data.inactiveDays !== 7 && data.inactiveDays !== 14)
+      || (data.allowPlaneIntake !== undefined && typeof data.allowPlaneIntake !== "boolean")
       || !data.notifications || typeof data.notifications.approval !== "boolean" || typeof data.notifications.completed !== "boolean" || typeof data.notifications.failed !== "boolean") {
-    throw new HostError("bad_request", "请检查 Bot 的访问、自动化和通知设置。");
+    throw new HostError("bad_request", "请检查 Bot 的接收、访问、自动化和通知设置。");
   }
-  return { allowGroupAsk: data.allowGroupAsk, inactiveDays: data.inactiveDays, notifications: {
+  const allowPlaneIntake = data.allowPlaneIntake ?? previous?.allowPlaneIntake;
+  const planeConcurrency = data.planeConcurrency === undefined ? previous?.planeConcurrency : data.planeConcurrency;
+  if (planeConcurrency !== undefined && (!Number.isSafeInteger(planeConcurrency) || planeConcurrency < 1)) {
+    throw new HostError("bad_request", "同时执行工单数必须是正整数。");
+  }
+  return { allowGroupAsk: data.allowGroupAsk, ...(allowPlaneIntake !== undefined ? { allowPlaneIntake } : {}),
+    ...(planeConcurrency !== undefined ? { planeConcurrency } : {}), inactiveDays: data.inactiveDays, notifications: {
     approval: data.notifications.approval, completed: data.notifications.completed, failed: data.notifications.failed,
   } };
 }
@@ -615,7 +622,7 @@ export class BotsFeature extends Feature<"tasks" | "sessions" | "duty"> {
   }
 
   async newChat(id: Id, raw: Record<string, unknown>): Promise<Session> {
-    const sent = await this.request(id, { id: raw.id, text: raw.text, destination: "new" }, false, undefined, undefined, true);
+    const sent = await this.request(id, { id: raw.id, text: raw.text, attachments: raw.attachments, destination: "new" }, false, undefined, undefined, true);
     if (sent.sessionId && this.store.getItem(chatMessageId(sent.id))) return this.requireSession(sent.sessionId);
     throw new HostError("conflict", sent.result ?? "这条消息未能开启聊天，请重试。");
   }
@@ -626,12 +633,17 @@ export class BotsFeature extends Feature<"tasks" | "sessions" | "duty"> {
     return this.serial(id, async () => {
       const bot = this.bot(id);
       const text = boundedText(raw.text, "消息", 20_000);
+      const attachments = direct && raw.attachments !== undefined ? raw.attachments : [];
+      if (!Array.isArray(attachments) || attachments.some((attachment) => typeof attachment !== "string")) {
+        throw new HostError("bad_request", "附件必须是图片编号列表。");
+      }
       const source = raw.sourceSessionId === undefined ? null : this.requireSession(boundedText(raw.sourceSessionId, "发起会话", 200));
       if (source && (source.archivedAt || isRemoteCopy(source))) throw new HostError("bad_request", "请选择可用的本机会话。");
       const destination = this.destination(raw.destination);
       const previous = this.getRequest(requestId);
       if (previous) {
         if (previous.botId !== bot.id || previous.sourceSessionId !== (source?.id ?? null) || previous.text !== text || JSON.stringify(previous.destination) !== JSON.stringify(destination) || previous.planningWorkspace !== planningWorkspace || (previous.direct === true) !== direct
+          || JSON.stringify(previous.attachments ?? []) !== JSON.stringify(attachments)
           || (previous.group && (previous.group.groupId !== group?.groupId || previous.group.postId !== group?.postId))) {
           throw new HostError("conflict", "请求编号已用于另一条 Bot 消息。");
         }
@@ -645,7 +657,7 @@ export class BotsFeature extends Feature<"tasks" | "sessions" | "duty"> {
       assertBotsEnabled(this.store);
       if (!bot.enabled) throw new HostError("conflict", "这个 Bot 已停用。");
       if (source?.taskId && source.taskId === bot.taskId) throw new HostError("bad_request", "请在当前 Bot 会话直接发送消息。");
-      const queued: SavedRequest = { id: requestId, botId: id, botName: bot.name, sourceSessionId: source?.id ?? null, destination, sessionId: null, text, createdAt: new Date().toISOString(), status: "queued", ...(reportToSource ? { reportToSource: true } : {}), ...(group ? { group } : {}), ...(planningWorkspace ? { planningWorkspace } : {}), ...(direct ? { direct: true } : {}) };
+      const queued: SavedRequest = { id: requestId, botId: id, botName: bot.name, sourceSessionId: source?.id ?? null, destination, sessionId: null, text, createdAt: new Date().toISOString(), status: "queued", ...(reportToSource ? { reportToSource: true } : {}), ...(group ? { group } : {}), ...(planningWorkspace ? { planningWorkspace } : {}), ...(direct ? { direct: true } : {}), ...(attachments.length ? { attachments } : {}) };
       this.store.db.prepare("INSERT INTO studio_bot_requests (id, bot_id, source_session_id, created_at, data) VALUES (?, ?, ?, ?, ?)").run(requestId, id, queued.sourceSessionId, queued.createdAt, JSON.stringify(queued));
       return this.deliver(queued);
     });
@@ -846,6 +858,7 @@ export class BotsFeature extends Feature<"tasks" | "sessions" | "duty"> {
       if (!bot.enabled) throw new HostError("conflict", "这个 Bot 已停用。");
       const source = request.sourceSessionId ? this.store.getSession(request.sourceSessionId) : undefined;
       if (request.sourceSessionId && (!source || source.archivedAt)) throw new HostError("conflict", "发起会话已不可用。");
+      const images = request.attachments?.length ? this.f.sessions.images(request.attachments) : undefined;
       const selected = request.destination;
       const session = request.sessionId ? this.requireSession(request.sessionId)
         : selected === "home" ? await this.openHome(bot, false)
@@ -861,7 +874,7 @@ export class BotsFeature extends Feature<"tasks" | "sessions" | "duty"> {
       this.store.db.prepare("UPDATE studio_bot_requests SET session_id = ? WHERE id = ?").run(session.id, request.id);
       request = { ...request, sessionId: session.id };
       if (request.direct) {
-        await this.f.sessions.inbox.put(session.id, request.text, undefined, messageId, { fromPerson: true, afterTurn: true });
+        await this.f.sessions.inbox.put(session.id, request.text, undefined, messageId, { fromPerson: true, afterTurn: true, images });
         return this.settled({ ...request, status: "completed" });
       }
       const cwd = source && (source.cwd ?? this.store.getWorkspace(source.workspaceId)?.path);

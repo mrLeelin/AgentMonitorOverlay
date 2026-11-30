@@ -592,4 +592,21 @@ export const MIGRATIONS: readonly Migration[] = [
   `
   ALTER TABLE plane_bot_jobs ADD COLUMN use_worktree INTEGER NOT NULL DEFAULT 1 CHECK (use_worktree IN (0, 1));
   `,
+  // 48: A failed Plane job can be archived before there is an associated task to archive.
+  `
+  ALTER TABLE plane_bot_jobs ADD COLUMN archived_at TEXT;
+  `,
+  // 49: New intakes and returned deliveries share the same durable FIFO for each Bot.
+  `
+  CREATE TABLE plane_bot_run_queue (
+    job_id TEXT NOT NULL UNIQUE REFERENCES plane_bot_jobs(id) ON DELETE CASCADE,
+    result_id TEXT
+  );
+  INSERT INTO plane_bot_run_queue (job_id) SELECT id FROM plane_bot_jobs
+    WHERE manual_intake = 1 AND root_task_id IS NULL AND archived_at IS NULL AND declined_at IS NULL ORDER BY rowid;
+  INSERT INTO plane_bot_run_queue (job_id, result_id)
+    SELECT j.id, w.result_id FROM plane_bot_jobs j JOIN plane_bot_writebacks w ON w.job_id = j.id AND w.result_id = j.sent_result_id
+    JOIN tasks t ON t.id = j.root_task_id AND t.column_name IN ('review', 'done') AND t.archived_at IS NULL
+    WHERE j.manual_intake = 1 AND j.archived_at IS NULL AND w.rework_text IS NOT NULL AND w.requester_comment_id IS NULL ORDER BY w.rowid;
+  `,
 ];

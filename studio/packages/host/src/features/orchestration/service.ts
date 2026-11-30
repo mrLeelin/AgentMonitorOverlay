@@ -25,6 +25,7 @@ export class OrchestrationFeature extends Feature<"tasks" | "sessions" | "collab
   projectBotLead?: (taskId: Id) => BotLeadTaskState | null;
   verifyWorktrees?: (task: Task, session: Session, input: unknown) => TaskWorktreeEvidence[] | undefined;
   assertPlaneEvidence?: (worktrees: readonly TaskWorktreeEvidence[]) => void;
+  queuePlaneReturn?: (taskId: Id, resultId: Id) => boolean;
 
   workflow(taskId: Id, view: "full" | "pending" = "full"): TaskWorkflow {
     this.requireTask(taskId);
@@ -426,12 +427,18 @@ export class OrchestrationFeature extends Feature<"tasks" | "sessions" | "collab
       this.saveResults(child.id, [...currentResults.slice(0, -1), next]);
       // Done again: tasks that started on its earlier delivery go on from this one (2026-11-17, plans/done/task-dependencies.md).
       if (accept) this.f.sharedContext.refreshPrerequisites(child.id, next.id);
-      if (!accept) this.queue({ id: `i-${next.id}-return`, sourceTaskId: expectedManager ?? child.id, targetTaskId: child.id, direction: expectedManager ? "down" : "user-return", resultId, text: returnNotice(next) });
+      const queuedReturn = !accept && !expectedManager && this.queuePlaneReturn?.(child.id, resultId);
+      if (!accept && !queuedReturn) this.queue({ id: `i-${next.id}-return`, sourceTaskId: expectedManager ?? child.id, targetTaskId: child.id, direction: expectedManager ? "down" : "user-return", resultId, text: returnNotice(next) });
       this.f.tasks.updateTask(child.id, { column: accept ? "done" : "doing" });
       return next;
     });
     this.deliver();
     return next;
+  }
+
+  resumePlaneReturn(taskId: Id, result: TaskResult): void {
+    this.queue({ id: `i-${result.id}-return`, sourceTaskId: taskId, targetTaskId: taskId, direction: "user-return", resultId: result.id, text: returnNotice(result) });
+    this.changed(taskId);
   }
 
   answerDecision(sessionId: Id, decisionId: Id, answer: unknown): DecisionRequest {
@@ -444,7 +451,7 @@ export class OrchestrationFeature extends Feature<"tasks" | "sessions" | "collab
     return this.f.collab.answerDecision(decisionId, requiredText(answer, "决定"));
   }
 
-  answerDecisionByUser(decisionId: Id, answer: unknown): DecisionRequest {
+  answerDecisionByUser(decisionId: Id, answer: unknown, source?: "plane-requester"): DecisionRequest {
     const decision = this.store.getDecision(decisionId);
     if (!decision) throw new HostError("not_found", "问题不存在。");
     if (decision.state !== "open") throw new HostError("conflict", "这条问题已经处理，请刷新。");
@@ -452,7 +459,7 @@ export class OrchestrationFeature extends Feature<"tasks" | "sessions" | "collab
     if (task?.archivedAt || task?.remote) throw new HostError("conflict", "问题对应的任务已失效，请刷新。");
     if (task?.topicId) this.requireLiveTopic(task.topicId);
     if (task?.managerTaskId || decision.routedToTaskId) throw new HostError("conflict", "这条问题由直属主控处理。总主控提交给你的问题会出现在待办中。");
-    return this.f.collab.answerDecision(decisionId, answer);
+    return this.f.collab.answerDecision(decisionId, answer, source);
   }
 
   validateMessage(item: { id: Id; sessionId: Id }): void {

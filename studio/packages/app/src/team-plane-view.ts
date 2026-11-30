@@ -117,7 +117,7 @@ function projectControlsScript(projectPath: string, name: string, settingsUrl: s
     bot.id = ${JSON.stringify(botMenuItem)};
     bot.tabIndex = -1;
     bot.setAttribute("role", "menuitem");
-    bot.textContent = "交给 Bot";
+    bot.innerHTML = '<svg class="shrink-0" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" aria-hidden="true"><rect x="2.5" y="4" width="11" height="9.5" rx="2"/><path d="M8 4V2M1 8.75h1.5m11 0H15M6 8.25v1m4-1v1"/></svg><span>交给 Bot</span>';
     let pending = null;
     let itemId = null;
     const insert = () => {

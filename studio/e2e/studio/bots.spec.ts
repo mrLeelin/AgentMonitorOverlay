@@ -325,6 +325,87 @@ test("discarding a Codex memory turn that tries to edit a file leaves the chat a
   expect(await memory()).toContain(evidence);
 });
 
+test("Bot reception settings show and save message and Plane intake independently", async () => {
+  studio = await launchStudio();
+  const { page, app } = studio;
+  const bot = await studio.api<StudioBot>("POST", "/api/bots", { name: "工单助手", avatar: "mascot:G1", purpose: "协助跟进工单和答复消息。", memory: "", profileId: "codex-mock", workspaceId: null, enabled: true });
+  const savedReception = async () => {
+    const saved = (await studio!.api<StudioBot[]>("GET", "/api/bots")).find(({ id }) => id === bot.id);
+    return [saved?.enabled, saved?.preferences?.allowPlaneIntake];
+  };
+  await openBotsWorkbench(page);
+  await page.getByRole("button", { name: "管理 Bots", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "设置", exact: true });
+  const settings = dialog.getByTestId("studio-bots-settings");
+  const roster = settings.getByRole("group", { name: "Bot 列表" });
+  await roster.getByRole("button", { name: bot.name, exact: true }).click();
+  const status = settings.getByRole("button", { name: "接收设置", exact: true });
+  const tabs = settings.getByRole("navigation", { name: "Bot 设置分区" });
+  const reception = tabs.getByRole("button", { name: "接收与接单", exact: true });
+  const messages = settings.getByRole("switch", { name: "接收消息", exact: true });
+  const intake = settings.getByRole("switch", { name: "接收 Plane 工单", exact: true });
+
+  await expect(status).toContainText("消息开启");
+  await expect(status).toContainText("接单开启");
+  await status.click();
+  await expect(reception).toHaveAttribute("aria-current", "page");
+  await expect(messages).toBeChecked();
+  await expect(intake).toBeChecked();
+  const capacity = settings.getByRole("spinbutton", { name: "同时执行工单数" });
+  await expect(capacity).toHaveValue("2");
+  await capacity.fill("3");
+  await capacity.press("Enter");
+  await expect.poll(async () => (await studio!.api<StudioBot[]>("GET", "/api/bots")).find((row) => row.id === bot.id)?.preferences?.planeConcurrency).toBe(3);
+  await expect(settings.getByText("暂未开放", { exact: true })).toBeVisible();
+  await page.evaluate(() => document.documentElement.setAttribute("data-theme", "light"));
+  await screenshot(app, "studio", "bots-reception-light", page);
+
+  await intake.uncheck();
+  await expect.poll(savedReception).toEqual([true, false]);
+  await expect(status).toContainText("消息开启");
+  await expect(status).toContainText("接单暂停");
+  await tabs.getByRole("button", { name: "概览", exact: true }).click();
+  await reception.click();
+  await expect(intake).not.toBeChecked();
+  await expect(capacity).toHaveValue("3");
+  await page.evaluate(() => document.documentElement.setAttribute("data-theme", "dark"));
+  await screenshot(app, "studio", "bots-reception-dark", page);
+
+  await messages.uncheck();
+  await expect.poll(savedReception).toEqual([false, false]);
+  await expect(status).toContainText("消息暂停");
+  await intake.check();
+  await expect.poll(savedReception).toEqual([false, true]);
+  await expect(status).toContainText("接单暂停");
+  await messages.check();
+  await expect.poll(savedReception).toEqual([true, true]);
+  await expect(status).toContainText("接单开启");
+
+  const grip = (await dialog.getByTestId("settings-grip").boundingBox())!;
+  await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(grip.x - 194, grip.y - 104, { steps: 8 });
+  await page.mouse.up();
+  await expect(roster).toBeHidden();
+  await tabs.getByRole("button", { name: "概览", exact: true }).click();
+  await status.click();
+  await expect(reception).toBeInViewport({ ratio: 1 });
+  await expect(messages).toBeInViewport({ ratio: 1 });
+  await expect(intake).toBeInViewport({ ratio: 1 });
+  await expect(settings.getByText("暂未开放", { exact: true })).toBeInViewport({ ratio: 1 });
+  await screenshot(app, "studio", "bots-reception-narrow", page);
+
+  await intake.uncheck();
+  await expect.poll(savedReception).toEqual([true, false]);
+  await dialog.getByRole("button", { name: "关闭设置" }).click();
+  await page.getByTestId("bots-nav").getByRole("button", { name: bot.name, exact: true }).click();
+  const panel = page.getByRole("complementary", { name: `${bot.name} 的 Bot 侧栏` });
+  await panel.getByRole("button", { name: "Bot 设置", exact: true }).click();
+  await panel.getByRole("button", { name: "接收与接单", exact: true }).click();
+  await expect(panel.getByRole("switch", { name: "接收消息", exact: true })).toBeChecked();
+  await expect(panel.getByRole("switch", { name: "接收 Plane 工单", exact: true })).not.toBeChecked();
+});
+
 test("autosave preserves a Bot document updated outside Settings", async () => {
   studio = await launchStudio();
   const { page, dataDir } = studio;
@@ -338,9 +419,11 @@ test("autosave preserves a Bot document updated outside Settings", async () => {
   await expect(memory).toHaveValue("原始记忆");
   const file = join(dataDir, "bots", bot.id, "MEMORY.md");
   writeFileSync(file, "外部更新\r\n", "utf8");
+  await settings.getByRole("button", { name: "接收设置", exact: true }).click();
   await settings.getByRole("switch", { name: "接收消息" }).uncheck();
   await expect(settings.getByRole("status")).toHaveText("已自动保存");
   expect(readFileSync(file, "utf8")).toBe("外部更新\r\n");
+  await settings.getByRole("navigation", { name: "Bot 设置分区" }).getByRole("button", { name: "角色与记忆", exact: true }).click();
   writeFileSync(file, "第二次外部更新", "utf8");
   await memory.fill("本次编辑");
   await expect(settings.getByRole("alert")).toContainText("MEMORY.md 已在其他地方修改");
@@ -509,7 +592,8 @@ test("creates a Bot from settings and routes a task mention to its own main chat
   await expect(page.getByTestId("bot-workspace")).toBeVisible();
   await expect(head).toHaveText("审核员");
   await expect(head.getByRole("button")).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "任务工具", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "任务工具", exact: true })).toHaveCount(0);
+  await expect(page.locator(".bot-workspace-conversation").getByTestId("back")).toHaveCount(0);
   await expect(page.getByRole("textbox", { name: "输入消息" })).toBeVisible();
   await page.getByRole("button", { name: "全部任务", exact: true }).click();
   await expect(page.getByTestId("task-card").filter({ hasText: task.title })).toBeVisible();

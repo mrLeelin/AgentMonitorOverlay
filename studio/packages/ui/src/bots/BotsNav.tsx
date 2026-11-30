@@ -12,12 +12,13 @@ import type { useLeadWorkStatus } from "../focus/leadAttention.js";
 import { useStoredIds } from "../lib/storedIds.js";
 import { needsPerson, relativeTime } from "../lib/status.js";
 import { showToast } from "../lib/toast.js";
+import { SidebarPlaneJob } from "../teamtasks/PlaneBotConversation.js";
 import { BotAvatar, BotGroupAvatar } from "./BotAvatar.js";
 import { BotCreation, type BotCreationEntry } from "./BotCreation.js";
 import { BotEntityDialog, type BotEntity, type BotEntityEdit } from "./BotEntityDialog.js";
 import { BOT_SORTS, BotNavMenu, type BotFilters, type BotMenuAnchor, type BotSort } from "./BotNavMenu.js";
 import { groupMembers, useBotGroups, useBots } from "./roster.js";
-import { BOT_NAV_STATUS_LABELS, botNavStatuses, type BotNavStatus } from "./botNavStatus.js";
+import { BOT_NAV_STATUS_LABELS, botNavStatuses, botNavTickets, botTicketSummary, type BotNavStatus } from "./botNavStatus.js";
 
 const FOLD_KEY = "amo.bots.folded";
 const FILTER_KEY = "amo.bots.filters";
@@ -34,7 +35,10 @@ const statusPaths: Record<BotNavStatus, string> = {
   working: "M2 11h2.5V8H8V5h3.5V3H14",
   help: "M8 2l6 6-6 6-6-6z M8 5.3v3m0 2.1h.01",
   review: "M9.5 2.5H4a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1V6Z M9.5 2.5V6H13M5.5 8.5h5m-5 2.5H9",
-  accepted: "M14 8a6 6 0 1 1-12 0 6 6 0 0 1 12 0Z M5.4 8l1.7 1.8 3.5-3.7",
+  archivable: "M2.5 3h11v3h-11z M3.5 6v7h9V6 M6.5 8.5h3",
+  waiting: "M13.5 8a5.5 5.5 0 1 1-11 0 5.5 5.5 0 0 1 11 0Z M8 4.5V8l2 1.5",
+  queued: "M5 4h8M5 8h8M5 12h8M2 4h.1M2 8h.1M2 12h.1",
+  paused: "M5 3.5v9M11 3.5v9",
 };
 
 export interface BotsNavActions {
@@ -75,6 +79,8 @@ export function BotsNav({ link, live, profiles, workspaces, tasks, sessions, nav
   const [context, setContext] = useState<{ entity: BotEntity; x: number; y: number; trigger: HTMLButtonElement }>();
   const [edit, setEdit] = useState<BotEntityEdit>();
   const [creation, setCreation] = useState<BotCreationEntry>();
+  const [expandedTickets, setExpandedTickets] = useState<ReadonlySet<string>>(() => new Set());
+  const [selectedTicket, setSelectedTicket] = useState<{ botId: string; job: PlaneBotAttention }>();
   const dragging = useRef<string>(null);
   const [dragTarget, setDragTarget] = useState<{ id: string; after: boolean }>();
   const searchBox = useRef<HTMLInputElement>(null);
@@ -102,7 +108,8 @@ export function BotsNav({ link, live, profiles, workspaces, tasks, sessions, nav
     return map;
   }, [sessions]);
   const tasksById = useMemo(() => new Map(tasks.map((task) => [task.id, task])), [tasks]);
-  const statuses = botNavStatuses(tasks, sessions, detail.workers, nav.decisions, nav.leadWork, nav.planeJobs);
+  const ticketsByTask = useMemo(() => botNavTickets(nav.planeJobs), [nav.planeJobs]);
+  const statuses = botNavStatuses(tasks, sessions, detail.workers, nav.decisions, nav.leadWork, nav.planeJobs, ticketsByTask);
   const term = normalizeSearch(query);
   const rows = bots.map((bot) => {
     const chats = bot.taskId ? byTask.get(bot.taskId) ?? [] : [];
@@ -218,6 +225,10 @@ export function BotsNav({ link, live, profiles, workspaces, tasks, sessions, nav
           {unread.has(`group:${group.id}`) && <span className="bot-unread-dot" role="img" aria-label="未读" />}
         </button>)}
         {shown.map(({ bot, home, preview, stamp, status }) => {
+          const tickets = bot.taskId ? ticketsByTask.get(bot.taskId) ?? [] : [];
+          const summary = botTicketSummary(tickets);
+          const listId = `bot-nav-tickets-${bot.id}`;
+          const expanded = expandedTickets.has(bot.id);
           const workers = detail.workers.filter((item) => item.botId === bot.id).flatMap(({ taskId }) => {
             const task = tasksById.get(taskId);
             const workerChats = byTask.get(taskId) ?? [];
@@ -228,8 +239,8 @@ export function BotsNav({ link, live, profiles, workspaces, tasks, sessions, nav
           const statusId = `bot-nav-status-${bot.id}`;
           const label = bot.enabled ? BOT_NAV_STATUS_LABELS[status] : "已暂停";
           const timestamp = stamp ? relativeTime(stamp) : "";
-          const tooltip = [bot.name, label, bot.enabled && status === "accepted" && "发起者已验收，等待归档", timestamp, manual && "拖动或 Alt + ↑ / ↓ 调整顺序"].filter(Boolean).join(" · ");
-          return <div className="bot-nav-item" key={bot.id} data-bot-id={bot.id} data-paused={!bot.enabled || undefined}
+          const tooltip = [bot.name, label, bot.enabled && status === "archivable" && "可以归档工单专题", timestamp, manual && "拖动或 Alt + ↑ / ↓ 调整顺序"].filter(Boolean).join(" · ");
+          return <div className="bot-nav-item" key={bot.id} data-bot-id={bot.id} data-paused={!bot.enabled || undefined} data-tickets={!!summary || undefined}
             data-drop={dragTarget?.id === bot.id ? dragTarget.after ? "after" : "before" : undefined}>
             <button type="button" className="nav-row bot-nav-profile" aria-label={bot.name} aria-describedby={statusId} aria-current={selected || undefined} draggable={manual}
               title={tooltip}
@@ -270,14 +281,28 @@ export function BotsNav({ link, live, profiles, workspaces, tasks, sessions, nav
                     {bot.enabled && <svg viewBox="0 0 16 16" aria-hidden="true"><path d={statusPaths[status]} /></svg>}{label}
                   </span>
                 </span>
-                {bot.enabled && <span className="bot-nav-secondary"><span className="bot-nav-preview" title={preview}>{preview}</span>
+                {bot.enabled && !summary && <span className="bot-nav-secondary"><span className="bot-nav-preview" title={preview}>{preview}</span>
                   {stamp && <time dateTime={stamp}>{timestamp}</time>}
                 </span>}
               </span>
             </button>
+            {summary && <button type="button" className="bot-nav-ticket-summary" aria-label={`${bot.name} · ${summary}`} aria-controls={listId} aria-expanded={expanded}
+              title={summary} onClick={() => setExpandedTickets((current) => {
+                const next = new Set(current);
+                if (next.has(bot.id)) next.delete(bot.id); else next.add(bot.id);
+                return next;
+              })}><span className="bot-nav-ticket-full">{summary}</span><span className="bot-nav-ticket-short">{botTicketSummary(tickets, true)}</span>{expanded ? <IconChevronDown /> : <IconChevronRight />}</button>}
             <div className="bot-nav-chats">
               <button type="button" className="nav-row bot-nav-chat" aria-label={`${bot.name} 主聊天`} aria-current={nav.sessionId && nav.sessionId === home?.id || undefined}
                 onClick={() => { markRead(`bot:${bot.id}`); openHome(bot, home); }}><IconAgent /><span>主聊天</span>{home && <small>{relativeTime(home.updatedAt)}</small>}</button>
+              {!!tickets.length && <div id={listId} className="bot-nav-tickets" role="group" aria-label={`${bot.name} 的工单`} hidden={!expanded}>
+                {tickets.map(({ job, status: ticketStatus, label: ticketLabel }) => <button key={job.id} type="button" className="nav-row bot-nav-ticket" aria-haspopup="dialog"
+                  title={`${job.item.number} · ${job.item.title} · ${ticketLabel}`} onClick={() => setSelectedTicket({ botId: bot.id, job })}>
+                  <span className="bot-nav-ticket-meta"><span>{job.item.number}</span><span className="bot-nav-status" data-state={ticketStatus}>
+                    <svg viewBox="0 0 16 16" aria-hidden="true"><path d={statusPaths[ticketStatus]} /></svg>{ticketLabel}</span></span>
+                  <span className="bot-nav-ticket-title">{job.item.title}</span>
+                </button>)}
+              </div>}
               {workers.map(({ task, session }) => <button key={task.id} type="button" className="nav-row bot-nav-chat" title={task.title}
                 aria-current={nav.taskId === task.id || undefined} onClick={() => nav.openChat(task.id, session?.id, bot.id)}><IconWorktree /><span>{task.title}</span></button>)}
             </div>
@@ -286,6 +311,8 @@ export function BotsNav({ link, live, profiles, workspaces, tasks, sessions, nav
         {!shown.length && !shownGroups.length && <p className="bot-nav-empty">{term ? "没有匹配的 Bot 或群组" : bots.length ? "当前没有显示的 Bot" : "还没有 Bot"}</p>}
       </div>
     </div>}
+    {selectedTicket && <SidebarPlaneJob key={selectedTicket.job.id} link={link} ticket={selectedTicket.job} botId={selectedTicket.botId} tasks={tasks}
+      onClose={() => setSelectedTicket(undefined)} onOpen={(taskId, sessionId) => { setSelectedTicket(undefined); nav.openChat(taskId, sessionId, selectedTicket.botId); }} />}
     {menu && <BotNavMenu anchor={menu} key={menu.type} sort={sort} filters={filters} onClose={() => setMenu(undefined)}
       onSort={(value) => { setSort(value); writeStored(SORT_KEY, value); }}
       onFilter={(key) => { const next = { ...filters, [key]: !filters[key] }; setFilters(next); writeStoredJson(FILTER_KEY, next); }}

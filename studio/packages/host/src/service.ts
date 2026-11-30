@@ -209,7 +209,7 @@ export class HostService extends EventEmitter<HostServiceEvents> {
     this.orchestration.prepareInbox();
     this.sessions.inbox.canAutoDispatch = (id) => {
       if (!this.relays.canAutoDispatch(id)) return false;
-      try { this.botLeads.assertTurn(id); return true; }
+      try { this.botLeads.assertTurn(id); return this.teamTasks.planeQuestions.canAutoDispatch(id); }
       catch { return false; }
     };
     this.sessions.inbox.validateProducerMessage = (item) => {
@@ -226,6 +226,7 @@ export class HostService extends EventEmitter<HostServiceEvents> {
     this.botLeads.watch();
     this.orchestration.watch();
     this.teamTasks.planeBots.watch();
+    this.teamTasks.planeQuestions.watch();
     this.taskPlans.watch();
     this.relays.watch();
     this.duty.registerCheck(this.issues.dutyCheck());
@@ -245,6 +246,7 @@ export class HostService extends EventEmitter<HostServiceEvents> {
     };
     this.orchestration.verifyWorktrees = (task, session, input) => this.taskPlans.verifyWorktrees(task, session, input);
     this.orchestration.assertPlaneEvidence = (worktrees) => this.taskPlans.worktrees.assertPlaneEvidence(worktrees);
+    this.orchestration.queuePlaneReturn = (taskId, resultId) => this.teamTasks.planeBots.queueEngineeringReturn(taskId, resultId);
     this.taskPlans.appointPlannedLead = (task, bot, plan, key, run) => this.botLeads.appointPlannedLead(task, bot, plan, key, run);
     this.tasks.leadHandoffsUnblocked = () => { void this.botLeads.flush(); };
     this.tasks.prepareWorktree = (taskId, beforeAllocate) => this.taskPlans.worktrees.prepare(taskId, beforeAllocate);

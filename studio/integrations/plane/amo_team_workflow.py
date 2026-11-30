@@ -10,7 +10,7 @@ from plane.db.models import IssueAssignee, State
 ALIASES = {
     "pending": ("todo",),
     "doing": ("进行中", "in progress", "doing", "started"),
-    "review": ("审查", "待审查", "待审核", "待审阅", "in review", "review", "in-review"),
+    "review": ("待验收", "待审核", "待审查", "待审阅", "审查", "in review", "review", "in-review"),
     "done": ("完成", "已完成", "done", "completed"),
 }
 GROUPS = {"backlog": "pending", "unstarted": "pending", "started": "doing", "completed": "done"}

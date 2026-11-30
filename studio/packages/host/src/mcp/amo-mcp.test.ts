@@ -145,6 +145,34 @@ describe("AMO MCP", () => {
     }
   });
 
+  it("lists queued Plane orders in the Bot's home chat and reads comments for the selected order before its lead starts", async () => {
+    const enabled = service.teamTasksEnabled();
+    service.config.updateSettings({ teamTasksEnabled: true });
+    const bot = service.bots.save({ name: "队列测试", purpose: "查看接单", profileId: "p-ds", memory: "", enabled: true, workspaceId: null });
+    const chat = await service.bots.home(bot.id);
+    const client = await connect(MCP_TOKEN, identities.tokenFor(chat.id, true));
+    const jobs = vi.spyOn(service.teamTasks.planeBots, "forBot").mockResolvedValue(["DEMO-1", "DEMO-2"].map((number) => ({
+      jobId: number, botId: bot.id, workspaceId: importTask.workspaceId!, itemId: number, botTaskId: chat.taskId, botSessionId: chat.id,
+      manualIntake: true, item: { number, title: number }, taskId: null, state: "queued",
+    })));
+    const comments = vi.spyOn(service.teamTasks.board, "pendingBotContext").mockResolvedValue({
+      item: { id: "DEMO-2", url: "", number: "DEMO-2", title: "工单二", state: null, assignees: [] }, readAt: 0, comments: { items: [], nextOffset: null },
+    });
+    try {
+      expect((await call(client, "plane_bot_orders")).data.map((job: { jobId: string }) => job.jobId)).toEqual(["DEMO-1", "DEMO-2"]);
+      expect((await call(client, "plane_bot_orders", { jobId: "DEMO-2", offset: 5 })).data).toMatchObject({ jobId: "DEMO-2", comments: { items: [] } });
+      expect(comments).toHaveBeenCalledWith(bot.id, "DEMO-2", { section: "comments", offset: 5, commentId: undefined });
+      expect((await call(client, "plane_bot_orders", { jobId: "unassigned" })).isError).toBe(true);
+      expect(comments).toHaveBeenCalledTimes(1);
+    } finally {
+      comments.mockRestore();
+      jobs.mockRestore();
+      await client.close();
+      await service.tasks.archiveTask(chat.taskId!);
+      service.config.updateSettings({ teamTasksEnabled: enabled });
+    }
+  });
+
   it("turns off only features that exist; 扩展包 (removed 2026-10-31) left in the settings is ignored", async () => {
     expect(() => service.config.updateSettings({ disabledFeatures: ["nope"] })).toThrow(/disabledFeatures/);
     expect(() => service.config.updateSettings({ disabledFeatures: ["packs"] })).toThrow(/disabledFeatures/);

@@ -38,12 +38,14 @@
 .plane-bot-conversation-job { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; padding: 8px 10px; border-bottom: 1px solid var(--divider); }
 .plane-bot-conversation[data-single="true"] .plane-bot-conversation-job { border: 1px solid var(--border); border-radius: var(--r-m); background: var(--panel-raised); }
 .plane-bot-conversation[data-single="true"] .plane-bot-conversation-job[data-attention="true"] { border-color: var(--attention-border); background: var(--attention-bg); }
-.plane-bot-conversation-job .plane-bot-delivery-copy { flex: 1 1 130px; line-height: 1.35; }
+.plane-bot-conversation-job .plane-bot-delivery-copy { flex: 1 1 130px; grid-template-columns: minmax(0, 1fr); line-height: 1.35; }
 .plane-bot-conversation-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; font-size: var(--fs-sm); }
 .plane-bot-conversation-meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; color: var(--text-dim); font-size: var(--fs-cap); font-variant-numeric: tabular-nums; }
-.plane-bot-conversation-job .plane-bot-delivery-status { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: inherit; }
+.plane-bot-conversation-job .plane-bot-delivery-status { min-width: 0; overflow-wrap: anywhere; font-size: inherit; }
 .plane-bot-conversation-job .plane-bot-delivery-status:not([data-state="failed"], [data-state="review"], [data-state="awaiting-approval"], [data-state="awaiting-user"]) { color: var(--text-dim); }
-.plane-bot-conversation-job > button { margin-inline-start: auto; white-space: nowrap; }
+.plane-bot-conversation-question { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; color: var(--text-dim); font-size: var(--fs-cap); }
+.plane-bot-conversation-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px 8px; margin-inline-start: auto; }
+.plane-bot-conversation-actions > button { white-space: nowrap; }
 
 .modal.plane-bot-intake-plan { width: 640px; }
 .modal.plane-bot-intake { resize: both; min-width: min(360px, calc(100vw - 40px)); min-height: 280px; max-width: calc(100vw - 40px); max-height: calc(100vh - 40px); }

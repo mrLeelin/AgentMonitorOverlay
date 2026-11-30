@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { statSync } from "node:fs";
 import { isAbsolute, relative, resolve, sep } from "node:path";
-import { inTurn, isCommon, recordedFileEdits, taskManagement, topicWorkspaceIds, type BotRequest, type BotLeadTopicTarget, type FileDiff, type PlaneBotApproval, type PlaneBotAttention, type PlaneBotCheck, type PlaneBotDecision, type PlaneBotDelivery, type PlaneBotExecutionChoice, type PlaneBotIntake, type PlaneBotJob, type PlaneBotPlanChoice, type PlaneBotReplan, type PlaneBotWriteback, type PlaneWorkItemDetail, type Session, type SessionItem, type TaskResult } from "@amo-studio/protocol";
+import { DEFAULT_PLANE_BOT_CONCURRENCY, inTurn, isCommon, planeBotTopicTaskCount, recordedFileEdits, taskManagement, topicWorkspaceIds, type BotRequest, type BotLeadTopicTarget, type FileDiff, type PlaneBotApproval, type PlaneBotAttention, type PlaneBotCheck, type PlaneBotDecision, type PlaneBotDelivery, type PlaneBotExecutionChoice, type PlaneBotIntake, type PlaneBotJob, type PlaneBotOriginalArchiveReason, type PlaneBotPlanChoice, type PlaneBotReplan, type PlaneBotWriteback, type PlaneWorkItemDetail, type Session, type SessionItem, type TaskResult } from "@amo-studio/protocol";
 import { activeManagementTerm, leadBotUnavailable } from "../../core/bot-lead-access.js";
 import type { FeatureHost } from "../../core/feature.js";
 import { HostError } from "../../core/shared.js";
@@ -9,6 +9,7 @@ import { assertPlaneManagedBase, inPlaneBotWorktree, planeBotWorkerSession, plan
 import { git, parseNameStatus } from "../gitreview/git.js";
 import { forkGitOptions } from "../sessions/fork-worktree.js";
 import type { TeamBoardHost } from "./board.js";
+import type { PlaneBotFeedback } from "./plane-bot-feedback.js";
 
 type JobRow = {
   manual_intake: number;
@@ -16,6 +17,7 @@ type JobRow = {
   id: string; request_id: string; source: string; viewer_id: string; item_id: string; bot_id: string;
   workspace_id: string; topic_id: string | null; prompt: string; item_data: string; task_id: string | null;
   sent_result_id: string | null; comment_id: string | null; error: string | null;
+  archived_at: string | null;
   base_commit: string | null; plan: string | null; plan_hash: string | null; approved_at: string | null; declined_at: string | null;
   check_result_id: string | null; check_request_id: string | null;
   root_task_id: string | null; approved_plan_hash: string | null; planned_project_path: string | null;
@@ -94,10 +96,20 @@ async function checkFiles(cwd: string | undefined, baseCommit: string | null): P
 
 export class PlaneBotJobs {
   private readonly advancing = new Map<string, Promise<void>>();
+  private readonly archiving = new Set<string>();
   private readonly checking = new Map<string, { resultId: string; operation: Promise<PlaneBotJob> }>();
+  private queueWakeScheduled = false;
+  private archiveStates = new Map<string, PlaneBotOriginalArchiveReason>();
+  private archiveCheckAt = 0;
+  private archiveCheckAccount: string | undefined;
+  private archiveCheckRunning = false;
+  private archiveCheckVersion = 0;
   private get store() { return this.host.store; }
 
-  constructor(private readonly host: FeatureHost<"bots" | "orchestration" | "sessions" | "tasks" | "botLeads">, private readonly board: TeamBoardHost) {}
+  constructor(private readonly host: FeatureHost<"bots" | "orchestration" | "sessions" | "tasks" | "botLeads" | "topics">, private readonly board: TeamBoardHost,
+    private readonly feedback: PlaneBotFeedback) {
+    feedback.canResumeRework = (botId, jobId) => this.hasSlot(botId, jobId);
+  }
 
   private itemJob(source: string, viewerId: string, itemId: string): JobRow | undefined {
     return this.store.db.prepare("SELECT * FROM plane_bot_jobs WHERE source = ? AND viewer_id = ? AND item_id = ?").get(source, viewerId, itemId) as JobRow | undefined;
@@ -126,34 +138,74 @@ export class PlaneBotJobs {
     return job.root_task_id ?? job.task_id;
   }
 
-  private occupiesBot(job: JobRow): boolean {
-    if (job.declined_at) return false;
-    const taskId = this.currentTaskId(job);
-    if (!taskId) return !!(job.manual_intake || job.approved_at);
-    const task = this.store.getTask(taskId);
-    if (!task || task.archivedAt) return false;
-    if (!job.sent_result_id || (task.column !== "done" && task.column !== "review")) return true;
-    const result = this.host.orchestration.results(task.id).at(-1);
-    if (result?.id !== job.sent_result_id || result.state !== "accepted"
-      || (job.root_task_id && (!job.approved_at || result.planePlanHash !== job.approved_plan_hash))) return true;
-    if (!job.manual_intake) return false;
-    return !this.store.db.prepare("SELECT 1 FROM plane_bot_writebacks WHERE job_id = ? AND result_id = ? AND requester_comment_id IS NOT NULL")
-      .get(job.id, job.sent_result_id);
+  private readyJobs(botId: string): JobRow[] {
+    if (leadBotUnavailable(this.store, botId)) return [];
+    const rows = this.store.db.prepare(`SELECT j.*, q.job_id AS waiting_id FROM plane_bot_jobs j LEFT JOIN tasks t ON t.id = COALESCE(j.root_task_id, j.task_id)
+      LEFT JOIN plane_bot_run_queue q ON q.job_id = j.id
+      WHERE j.bot_id = ? AND j.declined_at IS NULL AND j.archived_at IS NULL AND j.error IS NULL
+        AND ((j.root_task_id IS NULL AND j.task_id IS NULL) OR (t.id IS NOT NULL AND t.archived_at IS NULL AND (q.job_id IS NOT NULL OR t.column_name NOT IN ('review', 'done'))))
+      ORDER BY q.rowid, j.rowid`).all(botId) as (JobRow & { waiting_id: string | null })[];
+    const pref = this.store.db.prepare("SELECT json_extract(data, '$.preferences.planeConcurrency') AS capacity FROM studio_bots WHERE id = ?").get(botId);
+    if (!pref) return [];
+    const capacity = Number(pref.capacity ?? DEFAULT_PLANE_BOT_CONCURRENCY);
+    let running = 0;
+    const waiting: JobRow[] = [];
+    for (const row of rows) {
+      if (row.waiting_id || (row.manual_intake && !row.root_task_id)) {
+        if (this.sameAccount(row)) waiting.push(row);
+      } else if (row.approved_at) {
+        // Human prompts can pause one descendant while its siblings continue to execute. Reserve the slot
+        // for the job until it submits a delivery (or fails), so answering the prompt can resume that work.
+        running++;
+      }
+    }
+    // Including claims still in flight reserves their FIFO positions before either network call finishes.
+    return waiting.slice(0, Math.max(0, capacity - running));
   }
 
-  private assertCanTakeJob(botId: string, job?: JobRow, resumingIntake = false): void {
-    // Older installs could save multiple pending intakes. Let the oldest reservation start first.
-    const rows = this.store.db.prepare(`SELECT * FROM plane_bot_jobs WHERE bot_id = ? AND id IS NOT ? AND declined_at IS NULL
-      AND (? = 0 OR root_task_id IS NOT NULL OR task_id IS NOT NULL OR approved_at IS NOT NULL
-        OR rowid < (SELECT rowid FROM plane_bot_jobs WHERE id = ?))
-      ORDER BY rowid`).all(botId, job?.id ?? null, Number(resumingIntake), job?.id ?? null) as JobRow[];
-    const active = rows.find((row) => this.occupiesBot(row));
-    if (!active) return;
-    const { number } = JSON.parse(active.item_data) as Item;
-    throw new HostError("conflict", `该机器人已有进行中的 Plane 工单${number ? ` ${number}` : ""}。请先处理完这张工单，或选择其他机器人。`);
+  private hasSlot(botId: string, jobId: string): boolean {
+    return this.host.teamTasksEnabled() && !this.archiving.has(jobId) && this.readyJobs(botId).some((job) => job.id === jobId);
+  }
+
+  /** Called in the review transaction, before a returned delivery can wake its lead. */
+  queueEngineeringReturn(taskId: string, resultId: string): boolean {
+    const job = this.taskJob(taskId);
+    if (!job?.manual_intake || job.root_task_id !== taskId) return false;
+    if (job.error) this.store.db.prepare("UPDATE plane_bot_jobs SET error = NULL WHERE id = ?").run(job.id);
+    this.store.db.prepare("INSERT INTO plane_bot_run_queue (job_id, result_id) VALUES (?, ?) ON CONFLICT(job_id) DO UPDATE SET result_id = excluded.result_id").run(job.id, resultId);
+    if (!this.hasSlot(job.bot_id, job.id)) return true;
+    this.store.db.prepare("DELETE FROM plane_bot_run_queue WHERE job_id = ?").run(job.id);
+    return false;
+  }
+
+  private pendingReturn(jobId: string): string | undefined {
+    return this.store.db.prepare("SELECT result_id FROM plane_bot_run_queue WHERE job_id = ? AND result_id IS NOT NULL").get(jobId)?.result_id as string | undefined;
+  }
+
+  private wakeQueue(): void {
+    if (this.queueWakeScheduled || !this.host.teamTasksEnabled()) return;
+    this.queueWakeScheduled = true;
+    queueMicrotask(() => {
+      this.queueWakeScheduled = false;
+      if (!this.host.teamTasksEnabled()) return;
+      const bots = this.store.db.prepare(`SELECT DISTINCT bot_id FROM plane_bot_jobs WHERE manual_intake = 1 AND (root_task_id IS NULL OR id IN (SELECT job_id FROM plane_bot_run_queue))
+        AND declined_at IS NULL AND archived_at IS NULL AND error IS NULL`).all() as { bot_id: string }[];
+      for (const { bot_id } of bots) {
+        for (const job of this.readyJobs(bot_id)) if (!this.advancing.has(job.id) && !this.feedback.isReopening(job.id)) void this.advance(job.id);
+      }
+    });
+  }
+
+  private assertNewIntakeAllowed(botId: string): void {
+    const reason = leadBotUnavailable(this.store, botId);
+    if (reason) throw new HostError("bad_request", reason);
+    if (this.store.db.prepare("SELECT 1 FROM studio_bots WHERE id = ? AND json_extract(data, '$.preferences.allowPlaneIntake') = 0").get(botId)) {
+      throw new HostError("bad_request", "这个 Bot 已关闭「接收 Plane 工单」，请选择其他 Bot 或在「接收与接单」重新开启。");
+    }
   }
 
   async forItem(itemId: string): Promise<PlaneBotJob | null> {
+    this.refreshArchiveStates();
     const target = this.board.planeBotTarget();
     const job = target && this.itemJob(target.source, target.viewerId, itemId);
     return job ? this.view(job) : null;
@@ -162,6 +214,12 @@ export class PlaneBotJobs {
   async forTask(taskId: string): Promise<PlaneBotJob | null> {
     const job = this.taskJob(taskId);
     return job ? this.view(job) : null;
+  }
+
+  async forBotJob(botId: string, jobId: string): Promise<PlaneBotJob | null> {
+    this.refreshArchiveStates();
+    const job = this.findJob(jobId);
+    return job?.bot_id === botId ? this.view(job) : null;
   }
 
   reviewFiles(taskId: string, resultId: string, workspaceId: string | null): FileDiff[] {
@@ -196,26 +254,28 @@ export class PlaneBotJobs {
   }
 
   async forBot(botId: string, includeUnfinished = false): Promise<PlaneBotJob[]> {
-    const jobs = this.store.db.prepare(`SELECT * FROM plane_bot_jobs WHERE bot_id = ? AND (
-      (? = 1 AND declined_at IS NULL AND (comment_id IS NULL OR error IS NOT NULL
+    this.refreshArchiveStates();
+    const jobs = this.store.db.prepare(`SELECT * FROM plane_bot_jobs WHERE bot_id = :botId AND (:unfinished = 0 OR archived_at IS NULL) AND (
+      ((:unfinished = 1 OR manual_intake = 1) AND archived_at IS NULL AND declined_at IS NULL AND (comment_id IS NULL OR error IS NOT NULL
         OR EXISTS (SELECT 1 FROM tasks WHERE id = plane_bot_jobs.root_task_id AND archived_at IS NULL AND (plane_bot_jobs.manual_intake = 1 OR column_name <> 'done'))))
-      OR id IN (SELECT id FROM plane_bot_jobs WHERE bot_id = ? ORDER BY rowid DESC LIMIT 20)
-    ) ORDER BY rowid DESC`).all(botId, Number(includeUnfinished), botId) as JobRow[];
+      OR id IN (SELECT id FROM plane_bot_jobs WHERE bot_id = :botId AND (:unfinished = 0 OR archived_at IS NULL) ORDER BY rowid DESC LIMIT 20)
+    ) ORDER BY rowid DESC`).all({ botId, unfinished: Number(includeUnfinished) }) as JobRow[];
     return Promise.all(jobs.map((job) => this.view(job)));
   }
 
   async attention(): Promise<PlaneBotAttention[]> {
+    this.refreshArchiveStates();
     const bots = new Map(this.host.bots.list().map((bot) => [bot.id, bot]));
-    const rows = this.store.db.prepare("SELECT * FROM plane_bot_jobs WHERE declined_at IS NULL ORDER BY rowid DESC").all() as JobRow[];
+    const rows = this.store.db.prepare("SELECT * FROM plane_bot_jobs WHERE declined_at IS NULL AND archived_at IS NULL ORDER BY rowid DESC").all() as JobRow[];
     const notices: PlaneBotAttention[] = [];
     for (const row of rows) {
       const bot = bots.get(row.bot_id);
       const botTask = bot?.taskId ? this.store.getTask(bot.taskId) : undefined;
       const linkedId = this.currentTaskId(row);
       if (!bot || !botTask || botTask.archivedAt || (linkedId && this.store.getTask(linkedId)?.archivedAt)) continue;
-      const { item, state, taskId, rootTaskId, mode, botSessionId, failureStage, requesterReview, requestTaskIds } = await this.view(row, true);
+      const { item, state, taskId, rootTaskId, mode, botSessionId, failureStage, requesterReview, archiveReason, manualIntake, requestTaskIds } = await this.view(row, true);
       const chat = botSessionId ? this.store.getSession(botSessionId) : undefined;
-      notices.push({ id: row.id, state, taskId, rootTaskId, mode, item, botName: bot.name, botAvatar: bot.avatar, botTaskId: botTask.id, botSessionId: chat && !chat.archivedAt ? chat.id : null, ...(failureStage ? { failureStage } : {}), ...(requesterReview ? { requesterReview } : {}), ...(requestTaskIds ? { requestTaskIds } : {}) });
+      notices.push({ id: row.id, state, taskId, rootTaskId, mode, item, botName: bot.name, botAvatar: bot.avatar, botTaskId: botTask.id, botSessionId: chat && !chat.archivedAt ? chat.id : null, failureStage, requesterReview, archiveReason, manualIntake, requestTaskIds });
     }
     return notices;
   }
@@ -227,6 +287,7 @@ export class PlaneBotJobs {
       throw new HostError("conflict", "请刷新团队看板并选择 Bot 和本地 Git 项目。");
     }
     const existing = this.itemJob(input.source, input.viewerId, itemId);
+    if (existing?.archived_at) return this.view(existing);
     if (existing?.root_task_id) return this.reopenIntake(existing);
     const legacy = existing && !existing.task_id && !existing.base_commit;
     if (existing && !existing.declined_at && !legacy) return this.reopenIntake(existing);
@@ -235,17 +296,15 @@ export class PlaneBotJobs {
     const workspace = this.store.getWorkspace(workspaceId);
     if (!workspace || workspace.archivedAt || isCommon(workspace)) throw new HostError("bad_request", "请选择一个可用的本地 Git 项目。");
     if (topicId) this.host.requireLiveTopic(topicId);
+    const freshIntake = !legacy || !!existing?.declined_at;
     if (existing) this.host.bots.requirePlanningBot(botId);
-    else {
-      const reason = leadBotUnavailable(this.store, botId);
-      if (reason) throw new HostError("bad_request", reason);
-    }
+    if (freshIntake) this.assertNewIntakeAllowed(botId);
     const base = (await forkGitOptions(workspace.path))?.head;
     if (!base) throw new HostError("bad_request", "请选择已有提交的 Git 项目。");
     const item = await this.board.planeBotItem(input.source, itemId, input.viewerId);
     this.requireTarget(input);
     const other = this.itemJob(input.source, input.viewerId, itemId);
-    if (other && (other.request_id !== existing?.request_id || (!other.declined_at && other.base_commit))) return this.reopenIntake(other);
+    if (other && (other.archived_at || other.request_id !== existing?.request_id || (!other.declined_at && other.base_commit))) return this.reopenIntake(other);
     const currentWorkspace = this.store.getWorkspace(workspaceId);
     if (!currentWorkspace || currentWorkspace.archivedAt || currentWorkspace.path !== workspace.path) throw new HostError("conflict", "本地项目已变更，请重新选择。");
     if (topicId) this.host.requireLiveTopic(topicId);
@@ -253,7 +312,7 @@ export class PlaneBotJobs {
     const id = other?.id ?? randomUUID(), request = randomUUID();
     const itemData = JSON.stringify(itemScope(item));
     this.store.transaction(() => {
-      this.assertCanTakeJob(botId, other);
+      if (freshIntake) this.assertNewIntakeAllowed(botId);
       if (other) {
         this.store.db.prepare(`UPDATE plane_bot_jobs SET request_id = ?, bot_id = ?, workspace_id = ?, topic_id = ?, prompt = ?, item_data = ?,
           base_commit = ?, planned_project_path = ?, plan = NULL, plan_hash = NULL, approved_at = NULL, declined_at = NULL, error = NULL WHERE id = ?`)
@@ -265,6 +324,7 @@ export class PlaneBotJobs {
       }
       this.store.db.prepare(`INSERT INTO plane_bot_jobs (id, request_id, source, viewer_id, item_id, bot_id, workspace_id, topic_id, prompt, item_data, base_commit, planned_project_path, manual_intake, use_worktree)
         VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, 1, ?)`).run(id, request, input.source, input.viewerId, itemId, botId, workspaceId, "", itemData, base, workspace.path, input.useWorktree === false ? 0 : 1);
+      this.store.db.prepare("INSERT INTO plane_bot_run_queue (job_id) VALUES (?)").run(id);
     });
     if (!other) return this.reopenIntake(this.job(id));
     this.changed(itemId);
@@ -273,6 +333,7 @@ export class PlaneBotJobs {
   }
 
   private async reopenIntake(job: JobRow): Promise<PlaneBotJob> {
+    if (job.archived_at || this.archiving.has(job.id)) return this.view(job);
     if (job.manual_intake && !job.root_task_id) {
       await this.advance(job.id, true);
       return this.view(this.job(job.id));
@@ -289,7 +350,7 @@ export class PlaneBotJobs {
         if (!base) throw new HostError("conflict", "读不到本地项目的当前提交，无法重新分析。");
       }
       // Reading the commit awaits git, so a second click must not replace the request the first one started.
-      const reopened = this.store.db.prepare("UPDATE plane_bot_jobs SET request_id = ?, base_commit = ?, planned_project_path = ?, error = NULL WHERE id = ? AND request_id = ? AND error IS NOT NULL")
+      const reopened = !this.archiving.has(job.id) && this.store.db.prepare("UPDATE plane_bot_jobs SET request_id = ?, base_commit = ?, planned_project_path = ?, error = NULL WHERE id = ? AND request_id = ? AND error IS NOT NULL AND archived_at IS NULL")
         .run(restartAnalysis ? randomUUID() : job.request_id, base, path, job.id, job.request_id).changes > 0;
       if (reopened) this.schedule(job.id);
     }
@@ -307,11 +368,12 @@ export class PlaneBotJobs {
     this.requireTarget(input);
     const job = this.itemJob(input.source, input.viewerId, itemId);
     if (!job) throw new HostError("not_found", "找不到这张工单的 Bot 接单记录。");
+    if (job.archived_at || this.archiving.has(job.id)) throw new HostError("conflict", "这张工单已归档或正在归档。");
     return job;
   }
 
   private awaitingApproval(job: JobRow): boolean {
-    return !!(job.plan && job.plan_hash && job.base_commit && !job.approved_at && !job.declined_at && !job.task_id && !job.error);
+    return !!(job.plan && job.plan_hash && job.base_commit && !job.approved_at && !job.declined_at && !job.archived_at && !this.archiving.has(job.id) && !job.task_id && !job.error);
   }
 
   async approve(itemId: string, input: PlaneBotApproval): Promise<PlaneBotJob> {
@@ -321,6 +383,7 @@ export class PlaneBotJobs {
   private botJob(botId: string, jobId: string): JobRow {
     const job = this.job(jobId);
     if (job.bot_id !== botId) throw new HostError("bad_request", "此工单不属于当前 Bot。");
+    if (job.archived_at || this.archiving.has(job.id)) throw new HostError("conflict", "这张工单已归档或正在归档。");
     if (!this.sameAccount(job)) throw new HostError("conflict", "请使用发起接单时的 Plane 账号。");
     return job;
   }
@@ -337,6 +400,46 @@ export class PlaneBotJobs {
   private sameAccount(job: JobRow): boolean {
     const target = this.board.planeBotTarget();
     return target?.viewerId === job.viewer_id && new URL(target.source).origin === new URL(job.source).origin;
+  }
+
+  private refreshArchiveStates(): void {
+    const target = this.host.teamTasksEnabled() ? this.board.planeBotTarget() : null;
+    const account = target ? JSON.stringify([new URL(target.source).origin, target.viewerId]) : undefined;
+    if (account !== this.archiveCheckAccount) {
+      this.archiveCheckAccount = account;
+      this.archiveCheckAt = 0;
+      this.archiveStates.clear();
+      if (account) this.wakeQueue();
+    }
+    if (!target || this.archiveCheckRunning || this.archiveCheckAt > Date.now()) return;
+    const jobs = (this.store.db.prepare(`SELECT j.* FROM plane_bot_jobs j JOIN tasks t ON t.id = j.root_task_id
+      WHERE j.manual_intake = 1 AND j.archived_at IS NULL AND t.archived_at IS NULL AND j.viewer_id = ?`).all(target.viewerId) as JobRow[])
+      .filter((job) => this.sameAccount(job));
+    if (!jobs.length) return;
+    this.archiveCheckAt = Date.now() + 25_000;
+    this.archiveCheckRunning = true;
+    const version = this.archiveCheckVersion;
+    // Read each linked project once per refresh, including when a different project is selected in Studio.
+    void (async () => {
+      const sources = new Map<string, JobRow[]>();
+      for (const job of jobs) {
+        const rows = sources.get(job.source);
+        if (rows) rows.push(job);
+        else sources.set(job.source, [job]);
+      }
+      for (const [source, rows] of sources) {
+        const states = await this.board.readPlaneBotArchiveStates(source, target.viewerId, rows.map((job) => job.item_id)).catch(() => undefined);
+        if (this.archiveCheckAccount !== account || this.archiveCheckVersion !== version) return;
+        for (const job of rows) this.setArchiveState(job, states?.get(job.item_id));
+      }
+    })().finally(() => { this.archiveCheckRunning = false; });
+  }
+
+  private setArchiveState(job: JobRow, state: PlaneBotOriginalArchiveReason | undefined): void {
+    if (this.archiveStates.get(job.id) === state) return;
+    if (state) this.archiveStates.set(job.id, state);
+    else this.archiveStates.delete(job.id);
+    this.changed(job.item_id, null, job.root_task_id);
   }
 
   private async approveJob(job: JobRow, planHash: string, checkAccount: () => void, execution?: PlaneBotExecutionChoice): Promise<PlaneBotJob> {
@@ -371,7 +474,6 @@ export class PlaneBotJobs {
           !currentWorkspace || currentWorkspace.archivedAt || currentWorkspace.path !== workspace.path) {
         throw new HostError("conflict", "工单或本地项目已变更，请刷新后再开工。");
       }
-      this.assertCanTakeJob(current.bot_id, current);
       return this.store.db.prepare(`UPDATE plane_bot_jobs SET approved_at = ? WHERE id = ? AND request_id = ? AND plan_hash = ?
         AND approved_at IS NULL AND declined_at IS NULL AND task_id IS NULL AND error IS NULL`)
         .run(new Date().toISOString(), current.id, current.request_id, planHash).changes > 0;
@@ -399,12 +501,16 @@ export class PlaneBotJobs {
 
   private async startManaged(job: JobRow): Promise<void> {
     if (!this.sameAccount(job)) throw new HostError("conflict", "请使用接单时的 Plane 账号。");
-    this.assertCanTakeJob(job.bot_id, job, true);
+    const canStart = () => this.hasSlot(job.bot_id, job.id);
+    if (job.error) this.store.db.prepare("UPDATE plane_bot_jobs SET error = NULL WHERE id = ?").run(job.id);
+    if (job.plan_hash && !canStart()) return;
     await this.host.bots.home(job.bot_id);
     const workspace = this.store.getWorkspace(job.workspace_id);
     const base = workspace && !workspace.archivedAt ? planeGitHead(workspace.path) : null;
     if (!base || !workspace) throw new HostError("conflict", "接单项目的 Git 基准不可用。");
-    const item = await this.board.startPlaneBotItem(job.source, job.item_id, job.viewer_id);
+    // A saved manual plan is the durable receipt that Plane has moved the item to In Progress.
+    const item = job.plan_hash ? await this.board.planeBotItem(job.source, job.item_id, job.viewer_id, true)
+      : await this.board.startPlaneBotItem(job.source, job.item_id, job.viewer_id);
     this.host.requireTeamTasks();
     const checkAccount = () => {
       if (!this.sameAccount(job)) throw new HostError("conflict", "Plane 账号已变更，请用接单账号重试。");
@@ -414,6 +520,10 @@ export class PlaneBotJobs {
     const planHash = hashPlan(job.request_id, base, scope);
     this.store.db.prepare(`UPDATE plane_bot_jobs SET item_data = ?, plan = ?, plan_hash = ?, base_commit = ?, planned_project_path = ?, error = NULL
       WHERE id = ? AND root_task_id IS NULL`).run(JSON.stringify(itemScope(item)), scope, planHash, base, workspace.path, job.id);
+    if (!canStart()) {
+      this.changed(job.item_id);
+      return;
+    }
     await this.approveManaged(this.job(job.id), { mode: "managed", operationId: `plane-intake:${job.id}`, baseCommit: base }, checkAccount, item);
   }
 
@@ -460,11 +570,10 @@ export class PlaneBotJobs {
       if (this.store.db.prepare("SELECT 1 FROM plane_bot_jobs WHERE source = ? AND item_id = ? AND root_task_id IS NOT NULL AND id <> ?").get(job.source, job.item_id, job.id)) {
         throw new HostError("conflict", "这张 Plane 原单已有专属主控，请用发起接单的账号打开。");
       }
-      if (!this.occupiesBot(current)) this.assertCanTakeJob(current.bot_id, current);
       const at = new Date().toISOString();
       const text = [
         claimedItem ? "【Plane 机器人接单】用户已将本单交给你负责。根据原单制定计划并通过 task_plan_propose 派工，跟进、验证并汇总下级交付。" : `【用户批准的 Plane 计划 ${job.plan_hash}】\n${checkExcerpt(job.plan!, 9500)}`,
-        claimedItem ? "交付时向用户说明本轮改动、可直接验收的工程目录和验证步骤。用户只在机器人工单与你沟通，退回后沿原单修改，再提醒验收。" : LEAD_DISPATCH_INSTRUCTION,
+        claimedItem ? "需要原单发起人补充资料、澄清需求或决定下一步时，向 decision_request 提交一个可直接公开在原单的完整问题。Studio 会在 Plane 原单评论提问并通知发起人。提问后结束本轮，等 Studio 把发起人的评论答复送回当前会话再继续。交付时向用户说明本轮改动、可直接验收的工程目录和验证步骤，退回后沿原单修改。" : LEAD_DISPATCH_INSTRUCTION,
         `【批准的执行范围】\n项目：${workspace.name}（${workspace.id}）\n目录：${workspace.path}\nGit 基准：${job.base_commit}`,
         "仅在以上项目和计划范围内派工。若需要改变范围、项目或基准，请先停住并通过 decision_request 提请重新批准。汇总需列各执行结果、实际改动和整体验证。用户验收后由 Studio 写回 Plane。",
         planeExecutionInstruction(job),
@@ -494,6 +603,7 @@ export class PlaneBotJobs {
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(job.id, job.plan_hash, execution.operationId, job.plan, job.base_commit, workspace.id, workspace.path, targetJson, at);
       this.store.db.prepare("UPDATE plane_bot_jobs SET root_task_id = ?, topic_id = ?, approved_plan_hash = ?, approved_at = ?, error = NULL WHERE id = ?")
         .run(rootTaskId, topicId ?? null, job.plan_hash, at, job.id);
+      if (claimedItem) this.store.db.prepare("DELETE FROM plane_bot_run_queue WHERE job_id = ?").run(job.id);
       this.changed(job.item_id, null, rootTaskId);
     });
     return this.view(this.job(job.id));
@@ -513,7 +623,6 @@ export class PlaneBotJobs {
     if (current.request_id !== job.request_id || current.plan_hash !== job.plan_hash || current.approved_at !== job.approved_at || this.advancing.has(job.id) ||
       !liveWorkspace || liveWorkspace.archivedAt || liveWorkspace.path !== workspace.path || planeGitHead(workspace.path) !== base) throw new HostError("conflict", "工单或项目正在变化，请刷新后重试。");
     if (!job.manual_intake) this.host.bots.requirePlanningBot(botId);
-    if (current.root_task_id && !this.occupiesBot(current)) this.assertCanTakeJob(botId, current);
     const change = this.store.db.prepare(`UPDATE plane_bot_jobs SET request_id = ?, workspace_id = ?, base_commit = ?, planned_project_path = ?, prompt = ?, item_data = ?,
       plan = NULL, plan_hash = NULL, approved_at = NULL, declined_at = NULL, error = NULL
       WHERE id = ? AND request_id = ? AND plan_hash = ? AND approved_at IS ?`)
@@ -544,7 +653,7 @@ export class PlaneBotJobs {
 
   async retry(taskId: string): Promise<PlaneBotJob> {
     const job = this.taskJob(taskId);
-    if (!job || (!this.accepted(job) && !(job.approved_at && (this.needsWorkerSession(job) || this.workerProgress(job).idle)))) {
+    if (!job || job.archived_at || this.archiving.has(job.id) || (!this.accepted(job) && !(job.approved_at && (this.needsWorkerSession(job) || this.workerProgress(job).idle)))) {
       throw new HostError("conflict", "此任务当前没有可以重试的操作。");
     }
     await this.advance(job.id, true);
@@ -558,9 +667,66 @@ export class PlaneBotJobs {
     return this.reopenIntake(job);
   }
 
+  async archiveFailed(botId: string, jobId: string): Promise<void> {
+    const job = this.job(jobId);
+    if (job.bot_id !== botId) throw new HostError("bad_request", "此工单不属于当前 Bot。");
+    if (job.archived_at) return;
+    if (this.archiving.has(jobId) || this.advancing.has(jobId) || this.checking.has(jobId)) {
+      throw new HostError("conflict", "工单正在处理，请刷新后再归档。");
+    }
+    this.archiving.add(jobId);
+    try {
+      if ((await this.view(job, true)).state !== "failed") throw new HostError("conflict", "只有执行失败的工单可以手动归档。");
+      if (this.feedback.isReopening(jobId)) throw new HostError("conflict", "工单正在发起返工，请刷新后再归档。");
+      const { manual_intake, root_task_id, topic_id } = job;
+      if (manual_intake && root_task_id && topic_id && planeBotTopicTaskCount(this.store.listTasks(), root_task_id, topic_id)) {
+        await this.host.topics.archiveTopic(topic_id);
+      }
+      this.store.db.prepare("UPDATE plane_bot_jobs SET archived_at = ? WHERE id = ?").run(new Date().toISOString(), jobId);
+      this.changed(job.item_id, job.task_id, job.root_task_id);
+    } finally {
+      this.archiving.delete(jobId);
+    }
+  }
+
+  async archiveTopic(botId: string, jobId: string, resultId: unknown): Promise<void> {
+    this.host.requireTeamTasks();
+    const job = this.job(jobId);
+    const { root_task_id: rootId, topic_id: topicId } = job;
+    if (job.bot_id !== botId || !job.manual_intake || !rootId || !topicId || job.archived_at) {
+      throw new HostError("not_found", "这张机器人工单已经归档或不属于此机器人。");
+    }
+    if (this.archiving.has(jobId) || this.advancing.has(jobId) || this.checking.has(jobId)) {
+      throw new HostError("conflict", "工单正在处理，请刷新后再归档。");
+    }
+    this.archiving.add(jobId);
+    try {
+      if (!this.feedback.confirmedForArchive(botId, jobId, resultId ?? job.sent_result_id)) {
+        const states = await this.board.readPlaneBotArchiveStates(job.source, job.viewer_id, [job.item_id]);
+        const state = states.get(job.item_id);
+        this.archiveCheckVersion++;
+        this.archiveCheckAt = 0;
+        this.setArchiveState(job, state);
+        const current = this.job(jobId);
+        if (!state && !this.feedback.confirmedForArchive(botId, jobId, resultId ?? current.sent_result_id)) {
+          throw new HostError("conflict", "发起人评论验收通过，或 Plane 原单已完成（Done）、已取消（Cancelled）、已归档或在原项目中已找不到时，可以归档本地工单专题。");
+        }
+      }
+      if (this.feedback.isReopening(jobId)) throw new HostError("conflict", "工单正在发起返工，请刷新后再归档。");
+      if (!planeBotTopicTaskCount(this.store.listTasks(), rootId, topicId)) {
+        throw new HostError("conflict", "专题任务范围已变化，无法从这张工单归档。");
+      }
+      await this.host.topics.archiveTopic(topicId);
+      this.archiveStates.delete(jobId);
+      this.changed(job.item_id, null, rootId);
+    } finally {
+      this.archiving.delete(jobId);
+    }
+  }
+
   async check(taskId: string, resultId: unknown): Promise<PlaneBotJob> {
     const job = this.taskJob(taskId);
-    if (!job) throw new HostError("not_found", "找不到这张工单的 Bot 接单记录。");
+    if (!job || job.archived_at || this.archiving.has(job.id)) throw new HostError("not_found", "找不到可检查的 Bot 工单记录。");
     const result = this.requireSubmitted(taskId, resultId);
     const pending = this.checking.get(job.id);
     if (pending) {
@@ -627,13 +793,14 @@ export class PlaneBotJobs {
 
   watch(): void {
     this.host.bots.onRequestSettled = (requestId) => {
-      const job = this.store.db.prepare("SELECT id FROM plane_bot_jobs WHERE request_id = ? AND task_id IS NULL AND approved_at IS NULL").get(requestId) as { id: string } | undefined;
+      const job = this.store.db.prepare("SELECT id FROM plane_bot_jobs WHERE request_id = ? AND task_id IS NULL AND approved_at IS NULL AND archived_at IS NULL").get(requestId) as { id: string } | undefined;
       if (job) this.schedule(job.id);
       const checked = this.store.db.prepare("SELECT item_id, task_id, root_task_id FROM plane_bot_jobs WHERE check_request_id = ?").get(requestId) as Pick<JobRow, "item_id" | "task_id" | "root_task_id"> | undefined;
       if (checked) this.changed(checked.item_id, checked.task_id, checked.root_task_id);
     };
     let enabled = this.host.teamTasksEnabled();
     this.host.on("event", (event) => {
+      if (event.type === "plane.bot.changed" || event.type === "bots.changed") this.wakeQueue();
       if (event.type === "settings.updated") {
         const wasEnabled = enabled;
         enabled = this.host.teamTasksEnabled();
@@ -648,10 +815,11 @@ export class PlaneBotJobs {
           if (taskId && event.type !== "decision.upserted" && (event.type !== "session.upserted" || event.session.archivedAt)) {
             const scope = planeManagedScope(this.store, taskId);
             const owner = scope && this.findJob(scope.job_id);
-            if (owner?.manual_intake) this.changed(owner.item_id, null, owner.root_task_id);
+            if (owner?.manual_intake && !owner.archived_at) this.changed(owner.item_id, null, owner.root_task_id);
           }
           return;
         }
+        if (job.archived_at || this.archiving.has(job.id)) return;
         this.changed(job.item_id, job.task_id, job.root_task_id);
         if (event.type === "session.upserted" && !job.error
           && (job.task_id ? this.workerProgress(job).idle?.automatic : this.leadDispatch(job))) this.schedule(job.id);
@@ -659,7 +827,7 @@ export class PlaneBotJobs {
       }
       if (event.type !== "task.upserted") return;
       const job = this.taskJob(event.task.id);
-      if (!job) return;
+      if (!job || job.archived_at || this.archiving.has(job.id)) return;
       if (job.error && event.task.column === "review" && this.host.orchestration.results(event.task.id).at(-1)?.state === "submitted") {
         this.store.db.prepare("UPDATE plane_bot_jobs SET error = NULL WHERE id = ?").run(job.id);
       }
@@ -672,10 +840,10 @@ export class PlaneBotJobs {
   private resumeJobs(retryFailed: boolean): void {
     if (!this.host.teamTasksEnabled()) return;
     // A saved plan must still wait for the user, even after enabling the feature again.
-    for (const row of this.store.db.prepare("SELECT * FROM plane_bot_jobs").all() as JobRow[]) {
+    for (const row of this.store.db.prepare("SELECT * FROM plane_bot_jobs WHERE archived_at IS NULL").all() as JobRow[]) {
       if (row.declined_at || (row.error && !retryFailed)) continue;
       if (row.manual_intake && !row.root_task_id) {
-        if (this.sameAccount(row)) void this.advance(row.id, retryFailed);
+        if ((!row.plan_hash || row.error) && this.sameAccount(row)) void this.advance(row.id, retryFailed);
         continue;
       }
       const accepted = this.accepted(row);
@@ -687,6 +855,7 @@ export class PlaneBotJobs {
         else this.schedule(row.id);
       }
     }
+    this.wakeQueue();
   }
 
   private schedule(id: string): void {
@@ -702,9 +871,25 @@ export class PlaneBotJobs {
     if (pending) return pending;
     const operation = Promise.resolve().then(async () => {
       const job = this.findJob(id);
-      if (!job || !this.host.teamTasksEnabled() || job.declined_at || (job.error && !retry)) return;
+      if (!job || !this.host.teamTasksEnabled() || job.declined_at || job.archived_at || this.archiving.has(id) || (job.error && !retry)) return;
+      const returned = job.manual_intake && job.root_task_id ? this.pendingReturn(id) : undefined;
       try {
-        if (job.manual_intake && !job.root_task_id) await this.startManaged(job);
+        if (returned && job.root_task_id) {
+          if (retry && job.error) this.store.db.prepare("UPDATE plane_bot_jobs SET error = NULL WHERE id = ?").run(id);
+          if (!this.hasSlot(job.bot_id, id)) return;
+          const latest = this.host.orchestration.results(job.root_task_id).at(-1);
+          if (latest?.id === returned && latest.state === "accepted" && job.sent_result_id === returned) {
+            await this.feedback.resume(job.bot_id, id, returned);
+          } else {
+            this.host.transaction(() => {
+              this.store.db.prepare("DELETE FROM plane_bot_run_queue WHERE job_id = ? AND result_id = ?").run(id, returned);
+              if (latest?.id === returned && latest.state === "returned" && latest.reviewedBy === "user") {
+                this.host.orchestration.resumePlaneReturn(job.root_task_id!, latest);
+              }
+              this.changed(job.item_id, null, job.root_task_id);
+            });
+          }
+        } else if (job.manual_intake && !job.root_task_id) await this.startManaged(job);
         else if (job.root_task_id) {
           const dispatch = this.leadDispatch(job);
           if (dispatch) await this.continueLead(job, dispatch);
@@ -717,6 +902,8 @@ export class PlaneBotJobs {
           else await this.publish(job);
         } else if (!job.plan) await this.plan(job);
       } catch (error) {
+        // A requester confirmation can retire a queued return while its original is being read.
+        if (returned && this.pendingReturn(id) !== returned) return;
         this.store.db.prepare("UPDATE plane_bot_jobs SET error = ? WHERE id = ?")
           .run(error instanceof Error ? error.message : "Plane Bot 任务处理失败。", id);
         const current = this.findJob(id);
@@ -759,7 +946,7 @@ export class PlaneBotJobs {
 
   private leadDispatch(job: JobRow, pendingId?: string) {
     const rootId = job.root_task_id, planHash = job.approved_plan_hash;
-    if (!rootId || !job.approved_at || !planHash || planHash !== job.plan_hash) return;
+    if (!rootId || job.archived_at || this.archiving.has(job.id) || !job.approved_at || !planHash || planHash !== job.plan_hash) return;
     const messageId = `${LEAD_DISPATCH}${job.id}:${planHash}`;
     if (pendingId ? pendingId !== messageId : this.store.getItem(messageId)) return;
     const root = this.store.getTask(rootId);
@@ -841,7 +1028,7 @@ export class PlaneBotJobs {
     const task = session?.taskId ? this.store.getTask(session.taskId) : undefined;
     const job = task ? this.taskJob(task.id) : undefined;
     const phase = task && this.workerPhase(task.id);
-    if (!this.host.teamTasksEnabled() || !task || task.archivedAt || task.column === "done" || task.column === "todo" || !job?.approved_at
+    if (!this.host.teamTasksEnabled() || !task || task.archivedAt || task.column === "done" || task.column === "todo" || !job?.approved_at || job.archived_at || this.archiving.has(job.id)
       || !phase || !item.id.startsWith(`${WORKER_CONTINUATION}${job.id}:${phase.id}:`) || !inPlaneBotWorktree(session, task.id, job.workspace_id)
       || !this.sameAccount(job) || this.workerQuestions(task.id, this.store.listSessions({ taskId: task.id }).filter((s) => !s.archivedAt))) {
       throw new HostError("conflict", "执行任务或验收状态已变更，已停止自动续跑。");
@@ -919,6 +1106,7 @@ export class PlaneBotJobs {
   }
 
   private accepted(job: JobRow): TaskResult | undefined {
+    if (job.archived_at) return undefined;
     const taskId = this.currentTaskId(job);
     const task = taskId ? this.store.getTask(taskId) : undefined;
     if (!task || task.archivedAt || task.managerTaskId || (task.column !== "done" && task.column !== "review")) return undefined;
@@ -947,6 +1135,10 @@ export class PlaneBotJobs {
     this.host.transaction(() => {
       this.store.db.prepare("UPDATE plane_bot_writebacks SET comment_id = ?, sent_at = ? WHERE job_id = ? AND result_id = ?").run(comment, new Date().toISOString(), job.id, result.id);
       this.store.db.prepare("UPDATE plane_bot_jobs SET sent_result_id = ?, comment_id = ?, error = NULL WHERE id = ?").run(result.id, comment, job.id);
+      if (job.manual_intake) {
+        this.archiveCheckVersion++;
+        this.archiveCheckAt = 0;
+      }
       this.changed(job.item_id, job.task_id, job.root_task_id);
     });
   }
@@ -962,17 +1154,19 @@ export class PlaneBotJobs {
     const acceptance = this.accepted(job);
     const taskId = this.currentTaskId(job), approved = this.approval(job);
     const linkedTask = taskId ? this.store.getTask(taskId) : undefined;
-    const archived = !!linkedTask?.archivedAt;
+    const archived = !!(job.archived_at || linkedTask?.archivedAt);
     const last = taskId ? this.host.orchestration.results(taskId).at(-1) : undefined;
     const latest = job.root_task_id && (!job.approved_at || last?.planePlanHash !== approved?.plan_hash) ? undefined : last;
     const progress = !archived && job.task_id && !acceptance && latest?.state !== "submitted" ? this.workerProgress(job) : undefined;
     const rootQuestions = !archived && job.root_task_id && !acceptance && latest?.state !== "submitted"
       ? this.managedQuestions(job, job.root_task_id, compact) : undefined;
     const error = archived || progress?.state === "awaiting-user" ? undefined : job.error ?? progress?.error;
-    const state = archived ? "archived" : acceptance && acceptance.id === job.sent_result_id ? "sent"
+    const returning = job.manual_intake && job.root_task_id && this.pendingReturn(job.id);
+    const state = archived ? "archived" : returning && error ? "failed" : returning ? "queued" : acceptance && acceptance.id === job.sent_result_id ? "sent"
       : error ? "failed" : acceptance ? "sending" : latest?.state === "submitted" ? "review"
       : job.task_id ? progress?.state ?? "executing" : job.root_task_id && job.approved_at ? rootQuestions ? "awaiting-user" : "executing"
-      : job.declined_at ? "declined" : job.approved_at || (job.manual_intake && !job.root_task_id) ? "starting" : job.plan ? "awaiting-approval" : "planning";
+      : job.declined_at ? "declined" : job.manual_intake && !job.root_task_id && job.plan_hash ? "queued"
+      : job.approved_at || (job.manual_intake && !job.root_task_id) ? "starting" : job.plan ? "awaiting-approval" : "planning";
     let behind: number | undefined;
     const checkBase = !compact && !archived && (state === "awaiting-approval" || !!job.root_task_id && !!job.approved_at && !acceptance);
     const workspace = checkBase ? this.store.getWorkspace(job.workspace_id) : undefined;
@@ -1010,14 +1204,19 @@ export class PlaneBotJobs {
     const writeback: PlaneBotWriteback | undefined = acceptance && (history.find((row) => row.resultId === acceptance.id && row.state === "sent") ??
       { resultId: acceptance.id, state: "pending", ...(error ? { reason: error } : {}) });
     const questions = progress ?? rootQuestions;
-    const requesterReceipt = job.manual_intake && state === "sent" ? this.store.db.prepare("SELECT requester_comment_id FROM plane_bot_writebacks WHERE job_id = ? AND result_id = ?")
+    const requesterReceipt = job.manual_intake && state === "sent" ? this.store.db.prepare("SELECT requester_comment_id FROM plane_bot_writebacks WHERE job_id = ? AND result_id = ? AND comment_id IS NOT NULL")
       .get(job.id, job.sent_result_id) : undefined;
+    const originalArchiveReason = this.archiveStates.get(job.id);
+    const originalUnavailable = originalArchiveReason === "original-archived" || originalArchiveReason === "original-missing";
+    const archiveReason = !job.manual_intake || !job.root_task_id || !job.topic_id || archived ? undefined
+      : requesterReceipt?.requester_comment_id && !originalUnavailable ? "requester-confirmed" as const : originalArchiveReason;
     const bot = job.manual_intake ? this.store.db.prepare("SELECT task_id, home_session_id FROM studio_bots WHERE id = ?").get(job.bot_id) as { task_id: string | null; home_session_id: string | null } | undefined : undefined;
     const view = {
       jobId: job.id, botId: job.bot_id, workspaceId: job.workspace_id, itemId: job.item_id, item: { number, title }, topicId: linkedTask?.topicId ?? job.topic_id, botTaskId: bot?.task_id ?? plan?.taskId ?? null, botSessionId: bot?.home_session_id ?? plan?.sessionId ?? null, state,
       ...(job.manual_intake ? { manualIntake: true, useWorktree: !!job.use_worktree } : {}),
       ...(rootQuestions?.requestTaskIds ? { requestTaskIds: rootQuestions.requestTaskIds } : {}),
       ...(requesterReceipt ? { requesterReview: requesterReceipt.requester_comment_id ? "confirmed" as const : "waiting" as const } : {}),
+      ...(archiveReason ? { archiveReason } : {}),
       ...(check ? { check } : {}),
       ...(!compact && questions?.decisions?.length ? { decisions: questions.decisions } : {}),
       ...(!compact && questions?.requests?.length ? { requests: questions.requests } : {}),
@@ -1026,7 +1225,8 @@ export class PlaneBotJobs {
       ...(baseDrift ? { baseDrift } : {}),
       ...(writeback ? { writeback } : {}),
       ...(history.length ? { writebackHistory: history } : {}),
-      ...(error ? { error, failureStage: acceptance ? "writeback" as const : "execution" as const, canRetry: !!acceptance || !taskId || !!job.approved_at && (this.needsWorkerSession(job) || !!progress?.idle) || !!job.root_task_id && !job.approved_at } : {}),
+      ...(state === "failed" ? { canArchiveFailed: true } : {}),
+      ...(error ? { error, failureStage: acceptance && !returning ? "writeback" as const : "execution" as const, canRetry: !!acceptance || !taskId || !!job.approved_at && (this.needsWorkerSession(job) || !!progress?.idle) || !!job.root_task_id && !job.approved_at } : {}),
     } satisfies Omit<PlaneBotJob, "taskId" | "mode">;
     if (!job.root_task_id || !approved) return { ...view, taskId: job.task_id, ...(delivery ? { delivery } : {}) };
     const reapproval = !job.approved_at ? { planHash: approved.plan_hash, baseCommit: approved.base_commit, plan: approved.plan, workspaceId: approved.workspace_id, projectPath: approved.project_path,

@@ -22,12 +22,18 @@ export interface BotInput {
 
 export interface BotPreferences {
   allowGroupAsk: boolean;
+  /** Older settings default to accepting new Plane work items handed to this Bot. */
+  allowPlaneIntake?: boolean;
+  /** Maximum concurrently executing Plane jobs. Older settings use DEFAULT_PLANE_BOT_CONCURRENCY. */
+  planeConcurrency?: number;
   inactiveDays: 5 | 7 | 14;
   notifications: { approval: boolean; completed: boolean; failed: boolean };
 }
 
+export const DEFAULT_PLANE_BOT_CONCURRENCY = 2;
+
 export const DEFAULT_BOT_PREFERENCES: BotPreferences = {
-  allowGroupAsk: true, inactiveDays: 5, notifications: { approval: false, completed: false, failed: false },
+  allowGroupAsk: true, allowPlaneIntake: true, planeConcurrency: DEFAULT_PLANE_BOT_CONCURRENCY, inactiveDays: 5, notifications: { approval: false, completed: false, failed: false },
 };
 
 export interface BotFiles { folder: string; notes: string[] }
@@ -173,7 +179,7 @@ export interface BotRoutes {
   "GET /api/bots/:id/notes/:name": { req: void; res: { text: string } };
   "PUT /api/bots/:id/notes/:name": { req: { text: string; expected: string | null }; res: BotFiles };
   "POST /api/bots/:id/home": { req: { reset?: boolean }; res: Session };
-  "POST /api/bots/:id/chat": { req: Pick<BotRouteInput, "id" | "text">; res: Session };
+  "POST /api/bots/:id/chat": { req: Pick<BotRouteInput, "id" | "text"> & { attachments?: Id[] }; res: Session };
   "POST /api/bots/:id/requests": { req: BotRouteInput; res: BotRequest };
   "GET /api/bot-requests": { req: void; res: BotRequest[] };
   "GET /api/bot-groups": { req: void; res: BotGroup[] };

@@ -32,6 +32,7 @@ export function teamTasksRoutes(service: HostService): Route[] {
     route("POST /api/team-board/plane/work-items/:id/bot/approve", ({ params, body }) => bots.approve(params.id, body as PlaneBotApproval)),
     route("POST /api/team-board/plane/work-items/:id/bot/decline", ({ params, body }) => bots.decline(params.id, body as PlaneBotDecision)),
     route("GET /api/team-board/plane/bots/:id/jobs", ({ params, query }) => bots.forBot(params.id, query.get("unfinished") === "1")),
+    route("GET /api/team-board/plane/bots/:id/jobs/:jobId", ({ params }) => bots.forBotJob(params.id, params.jobId)),
     route("POST /api/team-board/plane/bots/:id/jobs/:jobId/decision", ({ params, body }) => bots.decideForBot(params.id, params.jobId, body as PlaneBotPlanChoice)),
     route("POST /api/team-board/plane/bots/:id/jobs/:jobId/retry", ({ params }) => bots.retryForBot(params.id, params.jobId)),
     route("POST /api/team-board/plane/bots/:id/jobs/:jobId/replan", ({ params, body }) => bots.replan(params.id, params.jobId, body as PlaneBotReplan)),
@@ -43,8 +44,10 @@ export function teamTasksRoutes(service: HostService): Route[] {
       return job;
     }),
     route("POST /api/team-board/plane/bots/:id/jobs/:jobId/archive", async ({ params, body }) => {
-      const topic = service.teamTasks.planeFeedback.topicForArchive(params.id, params.jobId, obj(body).resultId);
-      await service.topics.archiveTopic(topic);
+      const { resultId, scope } = obj(body);
+      if (scope === "failed" && resultId === undefined) await bots.archiveFailed(params.id, params.jobId);
+      else if (scope === "topic" || scope === undefined) await bots.archiveTopic(params.id, params.jobId, resultId);
+      else throw new HostError("bad_request", "无法识别工单归档范围。");
       return { ok: true };
     }),
     route("GET /api/team-board/plane/bot-attention", () => { service.teamTasks.planeFeedback.refresh(); return bots.attention(); }),

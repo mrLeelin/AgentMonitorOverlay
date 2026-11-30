@@ -43,18 +43,21 @@ export type PlaneBotPlanChoice = { planHash: string } & (
 );
 export type PlaneBotDelivery = { resultId: string; state: "submitted" | "accepted"; summary: string; verification: string; sessionId: string | null; baseCommit?: string };
 export type PlaneBotCheck = { resultId: string; status: BotRequest["status"]; opinion?: string; error?: string; taskId: string | null; sessionId: string | null };
+export type PlaneBotOriginalArchiveReason = "done" | "cancelled" | "original-archived" | "original-missing";
+export type PlaneBotArchiveReason = "requester-confirmed" | PlaneBotOriginalArchiveReason;
 export type PlaneBotJob = {
   jobId?: string; botId: string; workspaceId: string; itemId: string; botTaskId: string | null; botSessionId: string | null;
-  state: "planning" | "awaiting-approval" | "starting" | "declined" | "executing" | "awaiting-user" | "paused" | "review" | "sending" | "sent" | "failed" | "archived";
+  state: "planning" | "awaiting-approval" | "queued" | "starting" | "declined" | "executing" | "awaiting-user" | "paused" | "review" | "sending" | "sent" | "failed" | "archived";
   item: { number: string; title: string }; check?: PlaneBotCheck;
   plan?: string; planHash?: string; baseCommit?: string; behind?: number;
   project?: { name: string; path: string };
   baseDrift?: { head: string | null; reason: string };
   reapproval?: { planHash: string; baseCommit: string; plan: string; workspaceId: string; projectPath: string; remainingTasks: number };
-  error?: string; failureStage?: "execution" | "writeback"; canRetry?: boolean;
+  error?: string; failureStage?: "execution" | "writeback"; canRetry?: boolean; canArchiveFailed?: boolean;
   writeback?: PlaneBotWriteback;
   writebackHistory?: PlaneBotWriteback[];
   requesterReview?: "waiting" | "confirmed";
+  archiveReason?: PlaneBotArchiveReason;
   /** Native prompts from these managed tasks are answered in the receiving Bot's work item. */
   requestTaskIds?: string[];
   manualIntake?: boolean;
@@ -77,7 +80,7 @@ export type PlaneBotWriteback = { resultId: string; startedAt?: string } & (
   | { state: "sent"; commentId: string; sentAt?: string }
 );
 export type PlaneBotReplan = { planHash: string; workspaceId?: string };
-export type PlaneBotAttention = Pick<PlaneBotJob, "state" | "taskId" | "item" | "failureStage" | "mode" | "rootTaskId" | "requesterReview" | "requestTaskIds"> & { id: string; botName: string; botAvatar?: string | null; botTaskId: string; botSessionId: string | null };
+export type PlaneBotAttention = Pick<PlaneBotJob, "state" | "taskId" | "item" | "failureStage" | "mode" | "rootTaskId" | "requesterReview" | "archiveReason" | "manualIntake" | "requestTaskIds"> & { id: string; botName: string; botAvatar?: string | null; botTaskId: string; botSessionId: string | null };
 export type PlaneBoardProject = { id: string; name: string; writable: boolean; missing: string[] };
 export type PlaneBoardWorkspace = { slug: string; name: string; projects: PlaneBoardProject[] };
 export type PlaneBoardCatalog = { identity: PlaneBoardIdentity; workspaces: PlaneBoardWorkspace[] };
@@ -191,7 +194,7 @@ export class TeamBoardClient {
   changeWorkItem(id: string, input: PlaneWorkItemChange): Promise<{ item: PlaneWorkItemDetail | null }> {
     return this.call("POST", `/work-items/${encodeURIComponent(id)}`, input);
   }
-  private async botWorkItem<T>(id: string, input: { action: "bot-start" | "bot-finish" | "bot-feedback"; viewerId: string; resultId?: string; text?: string }): Promise<T> {
+  private async botWorkItem<T>(id: string, input: { action: "bot-start" | "bot-finish" | "bot-feedback" | "bot-question"; viewerId: string; resultId?: string; questionId?: string; text?: string }): Promise<T> {
     try { return await this.call<T>("POST", `/work-items/${encodeURIComponent(id)}`, input); }
     catch (error) {
       if (error instanceof TeamBoardError && error.status === 400 && error.message === "不支持的工作项操作") {
@@ -214,6 +217,14 @@ export class TeamBoardClient {
     if (reply.status === "waiting") return { status: "waiting" };
     if (reply.status === "confirmed" && typeof reply.commentId === "string" && reply.commentId) return { status: "confirmed", commentId: reply.commentId };
     throw new TeamBoardError(502, "Plane 未返回有效的发起人验收回执。");
+  }
+  async botQuestion(id: string, viewerId: string, questionId: string, text: string): Promise<{ commentId: string; answer: string } | null> {
+    const reply = await this.botWorkItem<{ status: string; commentId?: string; answer?: string }>(id, { action: "bot-question", viewerId, questionId, text });
+    if (reply.status === "waiting") return null;
+    if (reply.status === "answered" && typeof reply.commentId === "string" && reply.commentId && typeof reply.answer === "string" && reply.answer.trim()) {
+      return { commentId: reply.commentId, answer: reply.answer };
+    }
+    throw new TeamBoardError(502, "Plane 未返回有效的发起人答复。");
   }
   async postAcceptedResult(id: string, viewerId: string, resultId: string, text: string): Promise<string> {
     const reply = await this.call<{ id: string }>("POST", `/work-items/${encodeURIComponent(id)}`, { action: "bot-comment", viewerId, resultId, text });
@@ -285,11 +296,12 @@ export interface TeamBoardHostRoutes {
   "POST /api/team-board/plane/work-items/:id/bot/approve": { req: PlaneBotApproval; res: PlaneBotJob };
   "POST /api/team-board/plane/work-items/:id/bot/decline": { req: PlaneBotDecision; res: PlaneBotJob };
   "GET /api/team-board/plane/bots/:id/jobs": { req: void; res: PlaneBotJob[] };
+  "GET /api/team-board/plane/bots/:id/jobs/:jobId": { req: void; res: PlaneBotJob | null };
   "POST /api/team-board/plane/bots/:id/jobs/:jobId/decision": { req: PlaneBotPlanChoice; res: PlaneBotJob };
   "POST /api/team-board/plane/bots/:id/jobs/:jobId/retry": { req: void; res: PlaneBotJob };
   "POST /api/team-board/plane/bots/:id/jobs/:jobId/replan": { req: PlaneBotReplan; res: PlaneBotJob };
   "POST /api/team-board/plane/bots/:id/jobs/:jobId/feedback": { req: { resultId: string; text: string }; res: PlaneBotJob };
-  "POST /api/team-board/plane/bots/:id/jobs/:jobId/archive": { req: { resultId: string }; res: { ok: true } };
+  "POST /api/team-board/plane/bots/:id/jobs/:jobId/archive": { req: { resultId?: string; scope?: "topic" } | { scope: "failed"; resultId?: never }; res: { ok: true } };
   "GET /api/team-board/plane/bot-attention": { req: void; res: PlaneBotAttention[] };
   "GET /api/team-board/local/:id/bot": { req: void; res: PlaneBotJob | null };
   "POST /api/team-board/local/:id/bot/retry": { req: void; res: PlaneBotJob };

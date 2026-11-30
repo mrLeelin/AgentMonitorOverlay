@@ -1,5 +1,5 @@
 import { useEffect, useId, useState, type ReactNode } from "react";
-import { DEFAULT_BOT_PREFERENCES, type BotFiles, type BotInput, type BotPreferences, type BotSkillRef, type DutyItem, type Session, type StateSnapshot, type StudioBot } from "@amo-studio/protocol";
+import { DEFAULT_BOT_PREFERENCES, DEFAULT_PLANE_BOT_CONCURRENCY, type BotFiles, type BotInput, type BotPreferences, type BotSkillRef, type DutyItem, type Session, type StateSnapshot, type StudioBot } from "@amo-studio/protocol";
 import { IconAgent, IconCheck, IconChevronRight, IconClock, IconEdit, IconEnvironment, IconGlobe, IconPeople, IconPlan, IconPlus, IconRead, IconShield, IconThink, IconTrash } from "../chat/icons.js";
 import { setDuty, useDuty } from "../duty/duty.js";
 import { call, type HostLink } from "../host/client.js";
@@ -10,12 +10,61 @@ import { scheduleText } from "../settings/DutyPage.js";
 import { BotAvatar } from "./BotAvatar.js";
 import type { ChangeBotDraft } from "./BotProfileFields.js";
 
-export const botSettingsTabs = [["overview", "概览"], ["runtime", "运行配置"], ["memory", "角色与记忆"], ["automation", "自动化"], ["access", "访问与技能"], ["notifications", "通知"]] as const;
+export const botSettingsTabs = [["overview", "概览"], ["runtime", "运行配置"], ["memory", "角色与记忆"], ["automation", "自动化"], ["access", "访问与技能"], ["notifications", "通知"], ["reception", "接收与接单"]] as const;
 export type BotSettingsTab = typeof botSettingsTabs[number][0];
 export type BotMemoryPage = "purpose" | "memory" | "notes";
 
 const notificationLabels = { approval: "需要授权", completed: "任务完成", failed: "无法完成" };
 const permissionLabels: Record<string, string> = { "read-only": "只读", plan: "只读", "workspace-write": "工作区可写", acceptEdits: "允许编辑", "full-access": "完全访问", bypassPermissions: "完全访问" };
+
+export function BotPreference({ label, hint, checked, disabled, onChange }: { label: string; hint: string; checked: boolean; disabled: boolean; onChange(on: boolean): void }) {
+  const hintId = useId();
+  return <label className="bot-preference">
+    <span><strong>{label}</strong><small className="settings-hint" id={hintId}>{hint}</small></span>
+    <input className="bot-setting-switch" type="checkbox" role="switch" aria-label={label} aria-describedby={hintId} checked={checked} disabled={disabled}
+      onChange={(event) => onChange(event.currentTarget.checked)} />
+  </label>;
+}
+
+export function BotReceptionSettings({ draft, enabled, disabled, change }: { draft: BotInput; enabled: boolean; disabled: boolean; change: ChangeBotDraft }) {
+  const preferences = draft.preferences ?? DEFAULT_BOT_PREFERENCES;
+  const acceptsPlane = preferences.allowPlaneIntake !== false;
+  const limit = preferences.planeConcurrency ?? DEFAULT_PLANE_BOT_CONCURRENCY;
+  const [editedLimit, setEditedLimit] = useState<string>();
+  const limitHint = useId();
+  const value = Number(editedLimit ?? limit);
+  const valid = Number.isSafeInteger(value) && value > 0;
+  function saveLimit() {
+    if (!valid) return;
+    if (value !== limit) change("preferences", { ...preferences, planeConcurrency: value });
+    setEditedLimit(undefined);
+  }
+  return <div className="bot-settings-details bot-reception-settings">
+    {!enabled && <p className="settings-hint">本机的 Bots 已停用，开启后才会应用这里的设置。</p>}
+    <section className="bot-settings-card" aria-label="消息">
+      <h4>消息</h4>
+      <BotPreference label="接收消息" hint="关闭会暂停新消息、值守和主控操作，并从 @ 列表隐藏此 Bot。" checked={draft.enabled} disabled={disabled}
+        onChange={(value) => change("enabled", value)} />
+    </section>
+    <section className="bot-settings-card" aria-label="Plane 工单">
+      <h4>Plane 工单</h4>
+      <BotPreference label="接收 Plane 工单" hint={draft.enabled ? "开启后，可在团队看板把新工单交给此 Bot。已接工单可继续处理。" : "恢复接收消息后，这项设置才会生效。"}
+        checked={acceptsPlane} disabled={disabled} onChange={(allowPlaneIntake) => change("preferences", { ...preferences, allowPlaneIntake })} />
+      <label className="bot-preference">
+        <span><strong>同时执行工单数</strong><small className={valid ? "settings-hint" : "form-error"} id={limitHint}>
+          {valid ? "超过这个数量的新工单会排队，有空位时自动开始。" : "请输入大于 0 的整数。"}
+        </small></span>
+        <input className="field bot-plane-concurrency" type="number" min={1} step={1} aria-label="同时执行工单数" aria-describedby={limitHint}
+          aria-invalid={!valid} disabled={disabled} value={editedLimit ?? limit} onChange={(event) => setEditedLimit(event.currentTarget.value)}
+          onBlur={saveLimit} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); saveLimit(); } }} />
+      </label>
+      <div className="bot-preference bot-reception-unavailable">
+        <span><strong>自动接单</strong><small className="settings-hint">由符合条件的工单触发接单。</small></span>
+        <small>暂未开放</small>
+      </div>
+    </section>
+  </div>;
+}
 
 function OverviewRow({ label, value, open }: { label: string; value: ReactNode; open(): void }) {
   return <button className="bot-settings-summary-row" type="button" onClick={open}><span>{label}</span><span>{value}<IconChevronRight /></span></button>;
@@ -123,9 +172,7 @@ export function BotWorkspaceSettingsOverview({ botId, link, draft, state, shared
         <WorkspaceSettingsRow label="模型" icon={<IconAgent />} value={draft.model ?? profile?.label ?? "请选择模型"} onOpen={runtime} />
         <WorkspaceSettingsRow label="权限" icon={<IconShield />} value={permissionLabels[draft.permission ?? "read-only"] ?? "自定义权限"} onOpen={runtime} />
         <WorkspaceSettingsRow label="电脑" icon={<IconEnvironment />} value="本地 Windows" onOpen={runtime} />
-        <label className="bot-workspace-settings-row"><IconCheck /><span>接收消息</span>
-          <input type="checkbox" className="bot-setting-switch" role="switch" checked={draft.enabled} disabled={disabled} onChange={(event) => change("enabled", event.currentTarget.checked)} />
-        </label>
+        <WorkspaceSettingsRow label="接收与接单" icon={<IconCheck />} value={draft.enabled ? "消息开启" : "消息暂停"} onOpen={() => open("reception")} />
         {workspace && <WorkspaceSettingsRow label="默认项目" icon={<IconPlan />} value={workspace.name} onOpen={runtime} />}
       </div>
     </section>

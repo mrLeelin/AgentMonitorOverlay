@@ -40,7 +40,7 @@ const GRAPH: Record<string, string[]> = {
   taskplans: ["canvas", "collab", "orchestration", "sessions", "sharedcontext", "tasks", "topics"],
   tasks: ["canvas", "config", "mcp", "remote", "sessions"],
   teamrelay: ["config", "sessions"],
-  teamtasks: ["botleads", "bots", "orchestration", "sessions", "tasks"],
+  teamtasks: ["botleads", "bots", "orchestration", "sessions", "tasks", "topics"],
   topics: ["tasks"],
   viewpacks: ["remote"],
 };

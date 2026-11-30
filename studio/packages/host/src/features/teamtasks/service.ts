@@ -5,13 +5,15 @@ import { HostError } from "../../core/shared.js";
 import { TeamBoardHost } from "./board.js";
 import { PlaneBotJobs } from "./plane-bot-jobs.js";
 import { PlaneBotFeedback } from "./plane-bot-feedback.js";
+import { PlaneBotQuestions } from "./plane-bot-questions.js";
 
 type Link = { task_id: string; server: string; ticket_id: string; started: number; awaiting_review: number };
 
-export class TeamTasksFeature extends Feature<"tasks" | "bots" | "orchestration" | "sessions" | "botLeads"> {
+export class TeamTasksFeature extends Feature<"tasks" | "bots" | "orchestration" | "sessions" | "botLeads" | "topics"> {
   readonly board = new TeamBoardHost(this.host);
-  readonly planeBots = new PlaneBotJobs(this.host, this.board);
   readonly planeFeedback = new PlaneBotFeedback(this.host, this.board);
+  readonly planeBots = new PlaneBotJobs(this.host, this.board, this.planeFeedback);
+  readonly planeQuestions = new PlaneBotQuestions(this.host, this.board);
   private client(server?: string): RelayClient {
     const account = this.teamLink.account;
     if (!account) throw new HostError("bad_request", "请先在 AMO 平台里登录");

@@ -297,9 +297,9 @@ export class SessionInbox extends Feature<"sharedContext"> {
     // that would not be a steer.
     let before: number | null = null;
     for (const it of held) {
-      if (!this.canAutoDispatch(sessionId)) break;
       if (!goes(this.store.getItem(it.id))) continue; // without waiting for the last one's turn (2026-11-17)
       if (before !== null) await this.turnSeen(sessionId, before);
+      if (!this.canAutoDispatch(sessionId)) break;
       const current = this.store.getItem(it.id);
       if (!goes(current)) continue;
       const latest = this.store.getSession(sessionId) ?? s;

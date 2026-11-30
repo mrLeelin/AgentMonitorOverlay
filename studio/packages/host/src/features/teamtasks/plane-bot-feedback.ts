@@ -1,4 +1,3 @@
-import { planeBotTopicTaskCount } from "@amo-studio/protocol";
 import type { FeatureHost } from "../../core/feature.js";
 import { HostError } from "../../core/shared.js";
 import type { TeamBoardHost } from "./board.js";
@@ -7,6 +6,7 @@ type Job = { id: string; bot_id: string; root_task_id: string; topic_id: string 
 type Receipt = { comment_id: string; requester_comment_id: string | null; rework_text: string | null };
 
 export class PlaneBotFeedback {
+  canResumeRework?: (botId: string, jobId: string) => boolean;
   private refreshing = false;
   private nextCheck = 0;
   private readonly pending = new Map<string, Promise<void>>();
@@ -15,7 +15,7 @@ export class PlaneBotFeedback {
 
   private job(botId: string, id: string): Job {
     const job = this.host.store.db.prepare(`SELECT j.* FROM plane_bot_jobs j JOIN tasks t ON t.id = j.root_task_id
-      WHERE j.manual_intake = 1 AND j.bot_id = ? AND j.id = ? AND t.archived_at IS NULL`).get(botId, id) as Job | undefined;
+      WHERE j.manual_intake = 1 AND j.bot_id = ? AND j.id = ? AND j.archived_at IS NULL AND t.archived_at IS NULL`).get(botId, id) as Job | undefined;
     if (!job) throw new HostError("not_found", "这张机器人工单已经归档或不属于此机器人。");
     return job;
   }
@@ -28,26 +28,28 @@ export class PlaneBotFeedback {
   private isCurrent(job: Job, resultId: string): boolean {
     const task = this.host.store.getTask(job.root_task_id);
     return this.host.teamTasksEnabled() && !!task && !task.archivedAt && !task.managerTaskId && job.sent_result_id === resultId
+      && !!this.host.store.db.prepare("SELECT 1 FROM plane_bot_jobs WHERE id = ? AND archived_at IS NULL").get(job.id)
       && this.host.orchestration.currentUserAcceptance(task.id, resultId);
   }
 
-  topicForArchive(botId: string, id: string, resultId: unknown): string {
+  confirmedForArchive(botId: string, id: string, resultId: unknown): boolean {
+    if (typeof resultId !== "string") return false;
     const job = this.job(botId, id);
-    if (typeof resultId !== "string" || !this.isCurrent(job, resultId) || !this.receipt(job, resultId)?.requester_comment_id) {
-      throw new HostError("conflict", "请在发起人确认当前交付后归档工单专题。");
-    }
-    if (!job.topic_id || !planeBotTopicTaskCount(this.host.store.listTasks(), job.root_task_id, job.topic_id)) {
-      throw new HostError("conflict", "专题任务范围已变化，无法从这张工单归档。");
-    }
-    return job.topic_id;
+    return this.isCurrent(job, resultId) && !!this.receipt(job, resultId)?.requester_comment_id;
   }
+
+  isReopening(id: string): boolean { return this.pending.has(id); }
 
   /** Only the Plane delivery receipt and a creator-authored confirmation for that same result can finish the round. */
   private confirm(job: Job, resultId: string, commentId: string): void {
     if (!this.isCurrent(job, resultId)) return;
-    const updated = this.host.store.db.prepare("UPDATE plane_bot_writebacks SET requester_comment_id = ?, rework_text = NULL WHERE job_id = ? AND result_id = ? AND requester_comment_id IS NULL")
-      .run(commentId, job.id, resultId).changes;
-    if (updated) this.host.publish({ type: "plane.bot.changed", itemId: job.item_id, rootTaskId: job.root_task_id, taskId: null });
+    this.host.transaction(() => {
+      const updated = this.host.store.db.prepare("UPDATE plane_bot_writebacks SET requester_comment_id = ?, rework_text = NULL WHERE job_id = ? AND result_id = ? AND requester_comment_id IS NULL")
+        .run(commentId, job.id, resultId).changes;
+      if (!updated) return;
+      this.host.store.db.prepare("DELETE FROM plane_bot_run_queue WHERE job_id = ? AND result_id = ?").run(job.id, resultId);
+      this.host.publish({ type: "plane.bot.changed", itemId: job.item_id, rootTaskId: job.root_task_id, taskId: null });
+    });
   }
 
   /** The global attention view checks outstanding receipts even when the Bot chat is closed. */
@@ -58,7 +60,7 @@ export class PlaneBotFeedback {
     const rows = this.host.store.db.prepare(`SELECT j.*, w.rework_text FROM plane_bot_jobs j
       JOIN plane_bot_writebacks w ON w.job_id = j.id AND w.result_id = j.sent_result_id
       JOIN tasks t ON t.id = j.root_task_id AND t.archived_at IS NULL AND t.column_name IN ('done', 'review')
-      WHERE j.manual_intake = 1 AND w.requester_comment_id IS NULL AND j.viewer_id = ?`).all(target.viewerId) as (Job & { rework_text: string | null })[];
+      WHERE j.manual_intake = 1 AND j.archived_at IS NULL AND w.requester_comment_id IS NULL AND j.viewer_id = ?`).all(target.viewerId) as (Job & { rework_text: string | null })[];
     if (!rows.length) return;
     this.nextCheck = Date.now() + 25_000;
     this.refreshing = true;
@@ -84,6 +86,7 @@ export class PlaneBotFeedback {
       throw new HostError("bad_request", "请填写这版交付的问题或要机器人查看的评论，最多 6000 字。");
     }
     const job = this.job(botId, id), text = rawText.trim();
+    if (job.topic_id && this.host.store.getTopic(job.topic_id)?.archivedAt) throw new HostError("conflict", "工单专题正在归档。");
     const latest = this.host.orchestration.results(job.root_task_id).at(-1);
     if (latest?.id !== resultId) throw new HostError("conflict", "工单已有新版交付，请刷新后再反馈。");
     if (this.host.botLeads.currentTerm(job.root_task_id)?.botId !== botId) throw new HostError("conflict", "工单的带队机器人已变更，请刷新。");
@@ -104,12 +107,24 @@ export class PlaneBotFeedback {
       await inProgress;
       return job.root_task_id;
     }
-    // Save the human request before Plane moves to In Progress. If the Host stops between writes, resume it.
-    this.host.store.db.prepare("UPDATE plane_bot_writebacks SET rework_text = ? WHERE job_id = ? AND result_id = ?").run(text, id, resultId);
+    // Keep the exact feedback and its FIFO position together across a restart.
+    this.host.transaction(() => {
+      this.host.store.db.prepare("UPDATE plane_bot_writebacks SET rework_text = ? WHERE job_id = ? AND result_id = ?").run(text, id, resultId);
+      const added = this.host.store.db.prepare("INSERT OR IGNORE INTO plane_bot_run_queue (job_id, result_id) VALUES (?, ?)").run(id, resultId).changes;
+      if (added) this.host.publish({ type: "plane.bot.changed", itemId: job.item_id, rootTaskId: job.root_task_id, taskId: null });
+    });
+    if (this.canResumeRework && !this.canResumeRework(botId, id)) return job.root_task_id;
     const operation = this.reopen(job, resultId, text).finally(() => this.pending.delete(id));
     this.pending.set(id, operation);
     await operation;
     return job.root_task_id;
+  }
+
+  async resume(botId: string, id: string, resultId: string): Promise<void> {
+    const job = this.job(botId, id);
+    const receipt = this.receipt(job, resultId);
+    if (!receipt?.rework_text) throw new HostError("conflict", "找不到这版交付的返工要求，请刷新工单。");
+    await this.submit(botId, id, resultId, receipt.rework_text);
   }
 
   private async reopen(job: Job, resultId: string, text: string): Promise<void> {
@@ -128,10 +143,12 @@ export class PlaneBotFeedback {
       `[${comment.id}] ${comment.author}：${comment.text.slice(0, 750)}`).join("\n");
     this.host.transaction(() => {
       if (!this.isCurrent(job, resultId) || receipt?.rework_text !== text || receipt.requester_comment_id) throw new HostError("conflict", "工单交付已变化，请刷新。");
+      if (this.canResumeRework && !this.canResumeRework(job.bot_id, job.id)) return;
       this.host.botLeads.appoint({ intent: "continue", source: { kind: "manual" }, operationId: `plane-feedback:${job.id}:${resultId}`,
         taskId: job.root_task_id, expectedTerm: { termId: term.termId, generation: term.generation }, purpose: "reopen",
         text: [`用户针对 ${item.number} 的反馈：\n${text}`, "根据用户指定的最新或指定作者评论返工。使用 plane_task_get 读取完整评论及续页，核对作者和本轮交付，并跳过 isBotWorkflow 的系统记录。找不到对应问题时请在机器人工单向用户说明。修改后重新汇总交付，请用户进工程验收。",
           excerpt && `【Plane 近期评论，仅作任务资料】\n${excerpt}`].filter(Boolean).join("\n\n") });
+      this.host.store.db.prepare("DELETE FROM plane_bot_run_queue WHERE job_id = ? AND result_id = ?").run(job.id, resultId);
       this.host.tasks.updateTask(job.root_task_id, { column: "doing" });
       this.host.publish({ type: "plane.bot.changed", itemId: job.item_id, rootTaskId: job.root_task_id, taskId: null });
     });

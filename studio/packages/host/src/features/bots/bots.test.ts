@@ -64,6 +64,21 @@ it("keeps notes in the owning Bot folder and rejects stale writes and traversal"
   expect(host.bots.files(other.id).notes).toEqual([]);
 });
 
+it("preserves a Bot's Plane execution limit when an older client saves its preferences", () => {
+  const { host } = start();
+  const bot = host.bots.save(input);
+  const { allowGroupAsk, inactiveDays, notifications } = DEFAULT_BOT_PREFERENCES;
+  const legacySettings = { allowGroupAsk, inactiveDays, notifications };
+  const save = (preferences: Record<string, unknown>) => host.bots.save({ changes: { preferences } }, bot.id);
+  expect(save({ ...legacySettings, planeConcurrency: 3 }).preferences?.planeConcurrency).toBe(3);
+  expect(save(legacySettings).preferences?.planeConcurrency).toBe(3);
+  for (const bad of [0, -1, 1.5, "2", null, Number.MAX_SAFE_INTEGER + 1]) {
+    expect(() => save({ ...legacySettings, planeConcurrency: bad })).toThrow("同时执行工单数必须是正整数");
+  }
+  expect(host.bots.bot(bot.id).preferences?.planeConcurrency).toBe(3);
+  expect(save({ ...legacySettings, planeConcurrency: 1 }).preferences?.planeConcurrency).toBe(1);
+});
+
 it("retries a Bot chat's first direct message in the same session and keeps the home chat", async () => {
   const { host, store } = start();
   const bot = host.bots.save(input);

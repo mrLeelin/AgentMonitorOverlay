@@ -2,13 +2,46 @@ import type { BotSidebarData, DecisionRequest, Id, PlaneBotAttention, Session, T
 import { workflowRoots } from "../canvas/useTaskFlow.js";
 import type { useLeadWorkStatus } from "../focus/leadAttention.js";
 import { needsPerson } from "../lib/status.js";
-import { planeBotTaskIds } from "../teamtasks/planeBotAttention.js";
+import { planeBotArchiveReason, planeBotTaskIds } from "../teamtasks/planeBotAttention.js";
 
-export const BOT_NAV_STATUS_LABELS = { idle: "空闲", working: "工作中", help: "需要你", review: "待验收", accepted: "验收通过" } as const;
+export const BOT_NAV_STATUS_LABELS = { idle: "空闲", working: "工作中", help: "需要你", review: "待验收", archivable: "待归档", waiting: "等发起人", queued: "排队中", paused: "已暂停" } as const;
 export type BotNavStatus = keyof typeof BOT_NAV_STATUS_LABELS;
-const priority: Record<BotNavStatus, number> = { idle: 0, working: 1, accepted: 2, review: 3, help: 4 };
+const priority: Record<BotNavStatus, number> = { idle: 0, paused: 1, waiting: 2, queued: 3, working: 4, archivable: 5, review: 6, help: 7 };
 
-export function botNavStatuses(tasks: readonly Task[], sessions: readonly Session[], workers: BotSidebarData["workers"], decisions: readonly DecisionRequest[], leadWork: ReturnType<typeof useLeadWorkStatus>, planeJobs: readonly PlaneBotAttention[]) {
+type TicketStatus = Exclude<BotNavStatus, "idle">;
+const jobLabels: Partial<Record<PlaneBotAttention["state"], [TicketStatus, string]>> = {
+  planning: ["working", "分析中"], starting: ["working", "启动中"], executing: ["working", "执行中"], sending: ["working", "回写中"],
+  "awaiting-approval": ["help", "等你确认计划"], "awaiting-user": ["help", "等你答复"], failed: ["help", "需要处理"],
+  review: ["review", "等你验收"], paused: ["paused", "已暂停"], queued: ["queued", "排队中"],
+};
+const summaryLabels: Record<TicketStatus, string> = { working: "执行中", help: "等你处理", review: "等你验收", queued: "排队中", waiting: "等发起人", archivable: "待归档", paused: "已暂停" };
+export type BotNavTicket = { job: PlaneBotAttention; status: TicketStatus; label: string };
+
+export function botNavTickets(jobs: readonly PlaneBotAttention[]) {
+  const byTask = new Map<Id, BotNavTicket[]>();
+  for (const job of jobs) {
+    if (job.state === "archived" || job.state === "declined") continue;
+    let entry = jobLabels[job.state];
+    if (planeBotArchiveReason(job)) entry = ["archivable", "待归档"];
+    else if (job.state === "sent" && job.requesterReview === "waiting") entry = ["waiting", "等发起人确认"];
+    if (!entry) continue;
+    const [status, label] = entry;
+    const tickets = byTask.get(job.botTaskId) ?? [];
+    tickets.push({ job, status, label });
+    byTask.set(job.botTaskId, tickets);
+  }
+  for (const tickets of byTask.values()) tickets.sort((a, b) => priority[b.status] - priority[a.status]);
+  return byTask;
+}
+
+export function botTicketSummary(tickets: readonly BotNavTicket[], compact = false) {
+  const first = tickets[0];
+  if (!first) return "";
+  const count = tickets.filter(({ status }) => status === first.status || (first.status === "help" && status === "review")).length;
+  return compact ? `${tickets.length} 单 · ${count} ${summaryLabels[first.status]}` : `${tickets.length} 张工单 · ${count} 张${summaryLabels[first.status]}`;
+}
+
+export function botNavStatuses(tasks: readonly Task[], sessions: readonly Session[], workers: BotSidebarData["workers"], decisions: readonly DecisionRequest[], leadWork: ReturnType<typeof useLeadWorkStatus>, planeJobs: readonly PlaneBotAttention[], tickets: ReadonlyMap<Id, readonly BotNavTicket[]>) {
   const states = new Map<Id, BotNavStatus>();
   function show(botId: Id | undefined, status: BotNavStatus) {
     if (botId && priority[status] > priority[states.get(botId) ?? "idle"]) states.set(botId, status);
@@ -49,12 +82,6 @@ export function botNavStatuses(tasks: readonly Task[], sessions: readonly Sessio
     if (decision.taskId && liveSessions.has(decision.sessionId)) show(owner(decision.taskId), "help");
   }
 
-  for (const job of planeJobs) {
-    const botId = local.get(job.botTaskId)?.botId;
-    if (job.state === "awaiting-approval" || job.state === "awaiting-user" || job.state === "failed") show(botId, "help");
-    else if (job.state === "review" || (job.state === "sent" && job.requesterReview === "waiting")) show(botId, "review");
-    else if (job.state === "sent" && job.requesterReview === "confirmed") show(botId, "accepted");
-    else if (job.state === "planning" || job.state === "starting" || job.state === "executing" || job.state === "sending") show(botId, "working");
-  }
+  for (const [taskId, rows] of tickets) show(local.get(taskId)?.botId, rows[0]!.status);
   return states;
 }

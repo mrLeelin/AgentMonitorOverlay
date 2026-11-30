@@ -12,19 +12,12 @@ import { botChatName, useBots } from "./roster.js";
 import { OPEN_SETTINGS_EVENT } from "../mcp/shared.js";
 import { BotEntityDialog } from "./BotEntityDialog.js";
 import { botSettingsSave } from "./BotSettingsSave.js";
-import { BotAutomation, BotMemoryFiles, BotNotificationSettings, BotSettingsOverview, BotWorkspaceSettingsOverview, botSettingsTabs, type BotMemoryPage, type BotSettingsTab } from "./BotSettingsSections.js";
+import { BotAutomation, BotMemoryFiles, BotNotificationSettings, BotPreference, BotReceptionSettings, BotSettingsOverview, BotWorkspaceSettingsOverview, botSettingsTabs, type BotMemoryPage, type BotSettingsTab } from "./BotSettingsSections.js";
 import { useSettings } from "../settings/useSettings.js";
 import { useLiveResource } from "../host/live.js";
 import "./BotWorkspaceSettings.css";
 
 type BotPreferences = Partial<Pick<StudioSettings, "botsEnabled" | "confirmBotHomeReset">>;
-
-function BotPreference({ label, hint, checked, disabled, onChange }: { label: string; hint: string; checked: boolean; disabled: boolean; onChange(on: boolean): void }) {
-  return <label className="bot-preference">
-    <span><strong>{label}</strong><small className="settings-hint">{hint}</small></span>
-    <input className="bot-setting-switch" type="checkbox" role="switch" aria-label={label} checked={checked} disabled={disabled} onChange={(event) => onChange(event.target.checked)} />
-  </label>;
-}
 
 export function BotsPage({ link, state, settings, startBotId, onOpenChat }: { link: HostLink; state: StateSnapshot; settings: StudioSettings | null; startBotId?: string; onOpenChat?(session: Session): void }) {
   const bots = useBots(link);
@@ -157,6 +150,7 @@ function BotSettingsEditor({ bot: selected, initialSection, link, state, enabled
   const [memoryPage, setMemoryPage] = useState<BotMemoryPage>("memory");
   const [askDelete, setAskDelete] = useState(false);
   const scroll = useRef<HTMLDivElement>(null);
+  const tabs = useRef<HTMLElement>(null);
   const breadcrumbBack = useRef<HTMLButtonElement>(null);
   const workspaceReturnFocus = useRef<string | null>(null);
   const previousSection = useRef(section);
@@ -168,6 +162,7 @@ function BotSettingsEditor({ bot: selected, initialSection, link, state, enabled
   const purposeId = useId();
   const memoryId = useId();
   const memoryHintId = useId();
+  const receptionStatusId = useId();
 
   useLayoutEffect(() => { save.receive(selected); }, [save, selected]);
   useEffect(() => () => {
@@ -199,6 +194,10 @@ function BotSettingsEditor({ bot: selected, initialSection, link, state, enabled
     setSection(tab);
     scroll.current?.scrollTo({ top: 0 });
   }
+
+  useLayoutEffect(() => {
+    tabs.current?.querySelector('[aria-current="page"]')?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [section]);
 
   useLayoutEffect(() => {
     if (!workspace || previousSection.current === section) return;
@@ -253,7 +252,8 @@ function BotSettingsEditor({ bot: selected, initialSection, link, state, enabled
       <button className="link-btn" type="button" disabled={busy} onClick={() => { editText(undefined); save.discard(); }}>放弃未保存的改动</button>
     </div> : (saving || saved || Object.keys(changes).length > 0) && <p className="settings-hint" role="status">{saving || !saved ? "正在自动保存…" : "已自动保存"}</p>}
   </>;
-  const chatActions = enabled && draft.enabled;
+  const acceptsMessages = enabled && draft.enabled;
+  const acceptsPlane = acceptsMessages && preferences.allowPlaneIntake !== false;
   const hasFeedback = Boolean(actionError || error || saving || saved || Object.keys(changes).length);
   const memorySupported = supportsBotMemory(state.profiles.find((profile) => profile.id === draft.profileId && !profile.unavailable)?.runtime);
   const deleteBot = () => setAskDelete(true);
@@ -266,11 +266,14 @@ function BotSettingsEditor({ bot: selected, initialSection, link, state, enabled
       {section !== "overview" && <><span aria-hidden="true">/</span><strong>{botSettingsTabs.find(([key]) => key === section)?.[1]}</strong></>}
     </header> : <><header className="bot-editor-heading">
       <h3 title={bot.name}>{bot.name}</h3>
-      <label className="bot-editor-enabled" title="接收消息并出现在 @ 列表">
-        <input type="checkbox" className="bot-setting-switch" role="switch" aria-description="启用后出现在 @ 列表" checked={draft.enabled} disabled={busy} onChange={(event) => change("enabled", event.target.checked)} /> 接收消息
-      </label>
+      <button type="button" className="bot-editor-reception" aria-label="接收设置" aria-describedby={receptionStatusId} onClick={() => openSection("reception")}>
+        <span id={receptionStatusId} className="bot-reception-status">
+          <span data-active={acceptsMessages}>{acceptsMessages ? "消息开启" : "消息暂停"}</span>
+          <span data-active={acceptsPlane}>{acceptsPlane ? "接单开启" : "接单暂停"}</span>
+        </span><IconChevronRight />
+      </button>
     </header>
-    <nav className="bot-settings-tabs" aria-label="Bot 设置分区">
+    <nav ref={tabs} className="bot-settings-tabs" aria-label="Bot 设置分区">
       {botSettingsTabs.map(([key, label]) => <button key={key} type="button" aria-current={section === key ? "page" : undefined} onClick={() => openSection(key)}>{label}</button>)}
     </nav></>}
     <div className="bot-editor-scroll" ref={scroll}>
@@ -281,6 +284,7 @@ function BotSettingsEditor({ bot: selected, initialSection, link, state, enabled
         {section === "overview" && (workspace ? <BotWorkspaceSettingsOverview botId={id} link={link} draft={draft} state={state} shared={shared} disabled={busy}
           canDelete={!busy && !saving} memorySupported={memorySupported} open={openSection} onConnectors={workspace.onOpenConnectors} onShare={workspace.onShare} onDelete={deleteBot} change={change} />
           : <BotSettingsOverview bot={selected} draft={draft} state={state} shared={shared} chats={chats} open={openSection} />)}
+        {section === "reception" && <BotReceptionSettings draft={draft} enabled={enabled} disabled={busy} change={change} />}
         <div className="bot-settings-details" hidden={section !== "runtime"}><div className="bot-editor-identity">
           <BotAvatarPicker draft={draft} busy={busy} change={change} run={perform} />
           <label className="bot-form-field">名称<input className="field" required maxLength={40} disabled={busy} {...textField("name")} /></label>
@@ -330,9 +334,9 @@ function BotSettingsEditor({ bot: selected, initialSection, link, state, enabled
       </section>}
       {section === "access" && <BotWebhooks link={link} id={id} />}
     </div>
-    {((chatActions && !workspace) || hasFeedback) && <footer className="bot-editor-actions">
+    {((acceptsMessages && !workspace) || hasFeedback) && <footer className="bot-editor-actions">
       {!askReset && feedback}
-      {chatActions && !workspace && <div className="settings-row">
+      {acceptsMessages && !workspace && <div className="settings-row">
         <button type="button" className="btn-ghost small" disabled={busy} onClick={() => void openHome(false)}>打开主聊天</button>
         {!!selected.homeSessionId && <button type="button" className="btn-ghost small" disabled={busy} onClick={() => {
           if (confirmReset) { setActionError(""); setAskReset(true); }

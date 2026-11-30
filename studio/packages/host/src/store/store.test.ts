@@ -31,6 +31,8 @@ function makeStore(path = ":memory:"): Store {
 
 function removePlaneManagedSchema(store: Store): void {
   store.db.exec(`
+    DROP TABLE plane_bot_run_queue;
+    ALTER TABLE plane_bot_jobs DROP COLUMN archived_at;
     ALTER TABLE plane_bot_jobs DROP COLUMN use_worktree;
     ALTER TABLE plane_bot_jobs DROP COLUMN manual_intake;
     DROP TABLE plane_bot_managed_members;
@@ -103,6 +105,28 @@ describe("Store", () => {
     expect(makeStore(path).schemaVersion()).toBe(MIGRATIONS.length);
     open.pop()!.close();
     expect(makeStore(path).schemaVersion()).toBe(MIGRATIONS.length);
+  });
+
+  it("recovers pending Plane intakes and only the current outstanding feedback from v48", () => {
+    const path = tempDbPath();
+    const old = makeStore(path);
+    old.db.exec("DROP TABLE plane_bot_run_queue; DELETE FROM schema_migrations WHERE version = 49;");
+    const { ws, task } = seed(old);
+    old.updateTask(task.id, { column: "done" });
+    const add = old.db.prepare(`INSERT INTO plane_bot_jobs
+      (id, request_id, source, viewer_id, item_id, bot_id, workspace_id, prompt, item_data, manual_intake, root_task_id, sent_result_id, archived_at)
+      VALUES (?, ?, 'source', 'viewer', ?, 'bot', ?, '', '{}', 1, ?, ?, ?)`);
+    add.run("pending", "request-1", "item-1", ws.id, null, null, null);
+    add.run("returned", "request-2", "item-2", ws.id, task.id, "result-2", null);
+    add.run("archived", "request-3", "item-3", ws.id, null, null, "now");
+    const feedback = old.db.prepare("INSERT INTO plane_bot_writebacks (job_id, result_id, started_at, comment_id, rework_text) VALUES ('returned', ?, 'start', 'receipt', 'request')");
+    feedback.run("result-1");
+    feedback.run("result-2");
+    open.pop()!.close();
+    const migrated = makeStore(path);
+    expect(migrated.db.prepare("SELECT job_id, result_id FROM plane_bot_run_queue ORDER BY rowid").all()).toEqual([
+      { job_id: "pending", result_id: null }, { job_id: "returned", result_id: "result-2" },
+    ]);
   });
 
   it("reopens a v44 independent Plane worker with its original task, approval and migrated comment receipt", () => {
@@ -216,7 +240,7 @@ describe("Store", () => {
 
     const migrated = makeStore(path);
     expect(migrated.schemaVersion()).toBe(MIGRATIONS.length);
-    expect(migrated.db.prepare("SELECT * FROM plane_bot_jobs WHERE id = 'job'").get()).toEqual({ ...existing, check_result_id: null, check_request_id: null, root_task_id: null, approved_plan_hash: null, planned_project_path: null, manual_intake: 0, use_worktree: 1 });
+    expect(migrated.db.prepare("SELECT * FROM plane_bot_jobs WHERE id = 'job'").get()).toEqual({ ...existing, check_result_id: null, check_request_id: null, root_task_id: null, approved_plan_hash: null, planned_project_path: null, manual_intake: 0, use_worktree: 1, archived_at: null });
   });
 
   it("adds deferred first-message attachment storage without changing existing task data", () => {

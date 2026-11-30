@@ -51,7 +51,8 @@ ROLLBACK_SALT = "amo-team-board-release-v1"
 ROLLBACK_SECONDS = 120
 BOT_DELIVERY_SOURCE = "AMO Studio Plane"
 BOT_START_SOURCE = "AMO Studio Plane · 接单"
-BOT_COMMENT_SOURCES = (BOT_START_SOURCE, BOT_DELIVERY_SOURCE, "AMO Studio")
+BOT_QUESTION_SOURCE = "AMO Studio Plane · 提问"
+BOT_COMMENT_SOURCES = (BOT_START_SOURCE, BOT_DELIVERY_SOURCE, BOT_QUESTION_SOURCE, "AMO Studio")
 CREATOR_REVIEW_PROMPT = "请工单发起人验收。通过后请在本单单独评论「验收通过」，需要修改请直接留言说明。"
 
 
@@ -608,6 +609,8 @@ class ProjectWorkItemView(BaseAPIView):
             raise BoardProblem(409, "请先恢复这张工作项")
         if action in ("bot-start", "bot-finish", "bot-feedback"):
             return bot_workflow(request, issue, project, action)
+        if action == "bot-question":
+            return bot_question(request, issue, project)
         if action == "bot-comment":
             return result_comment(request, issue)
         if action == "edit":
@@ -650,13 +653,13 @@ class ProjectWorkItemView(BaseAPIView):
         return Response({"item": work_item_detail(request, issue, project, role)})
 
 
-def dispatch_activity(request, issue, kind, data, current=None):
+def dispatch_activity(request, issue, kind, data, current=None, *, notify=True):
     origin = base_host(request=request, is_app=True)
     packed = json.dumps(data, cls=DjangoJSONEncoder)
     actor = str(request.user.id)
     transaction.on_commit(lambda: issue_activity.delay(
         type=kind, requested_data=packed, actor_id=actor, issue_id=str(issue.id), project_id=str(issue.project_id),
-        current_instance=current, epoch=int(timezone.now().timestamp()), notification=True, origin=origin,
+        current_instance=current, epoch=int(timezone.now().timestamp()), notification=notify, origin=origin,
     ), robust=True)
 
 
@@ -707,7 +710,7 @@ def result_comment(request, issue):
     return Response({"id": str(comment.id)})
 
 
-def note(request, issue, text, *, result_id=None, source="AMO Studio"):
+def note(request, issue, text, *, result_id=None, source="AMO Studio", notify=True):
     if not text:
         return None
     comment = IssueComment.objects.create(
@@ -716,7 +719,7 @@ def note(request, issue, text, *, result_id=None, source="AMO Studio"):
         comment_stripped=text,
         **({"external_source": source, "external_id": result_id} if result_id else {}),
     )
-    dispatch_activity(request, issue, "comment.activity.created", {"id": str(comment.id), "comment_html": comment.comment_html})
+    dispatch_activity(request, issue, "comment.activity.created", {"id": str(comment.id), "comment_html": comment.comment_html}, notify=notify)
     return comment
 
 
@@ -728,6 +731,50 @@ def creator_confirmation(issue, delivery):
         issue=issue, actor_id=issue.created_by_id, created_at__gt=delivery.created_at,
         comment_stripped__in=("验收通过", "验收成功"),
     ).order_by("-created_at", "-id").first()
+
+
+def bot_question(request, issue, project):
+    check_bot_viewer(request)
+    question_id = request.data.get("questionId")
+    text = request.data.get("text")
+    if not isinstance(question_id, str) or not fullmatch(r"dec-[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}", question_id):
+        raise BoardProblem(400, "提问编号无效")
+    if not isinstance(text, str) or not text.strip() or len(text) > 6000:
+        raise BoardProblem(400, "提问内容无效")
+    starts = IssueComment.objects.filter(issue=issue, external_source=BOT_START_SOURCE).order_by("-created_at", "-id")
+    start = starts.first()
+    if not start or start.actor_id != request.user.id or not issue.created_by_id:
+        raise BoardProblem(409, "只有接单账号可以向原单发起人提问")
+    state = issue.state
+    if not state or state.group in ("completed", "cancelled") or IssueComment.objects.filter(
+        issue=issue, external_source=BOT_DELIVERY_SOURCE, created_at__gt=start.created_at,
+    ).exists():
+        raise BoardProblem(409, "工单本轮已结束")
+
+    # The issue lock makes the comment and explicit notification a single idempotent write.
+    prefix = f"回复 {question_id}"
+    question = IssueComment.objects.filter(issue=issue, external_source=BOT_QUESTION_SOURCE, external_id=question_id).first()
+    if question is None:
+        prompt = "机器人正在等待你答复后继续"
+        question = note(request, issue, f"{text.strip()}\n\n{prompt}。请在原单评论中填写（答复最多 2000 字）：\n{prefix}：你的答复",
+                        result_id=question_id, source=BOT_QUESTION_SOURCE, notify=False)
+        notify_creator(request, issue, project, state, question, prompt)
+        return Response({"status": "waiting"})
+    if question.actor_id != request.user.id or question.created_at < start.created_at:
+        raise BoardProblem(409, "提问已失效")
+    replies = IssueComment.objects.filter(
+        Q(external_source__isnull=True) | Q(external_source=""), issue=issue, actor_id=issue.created_by_id,
+        created_at__gt=question.created_at, comment_stripped__contains=question_id,
+    ).order_by("created_at", "id")
+    for reply in replies.iterator():
+        reply_text = plain_text(reply.comment_html, reply.comment_stripped).strip()
+        if not reply_text.startswith(prefix):
+            continue
+        suffix = reply_text[len(prefix):].lstrip()
+        answer = suffix[1:].strip()
+        if suffix.startswith(("：", ":")) and answer and len(answer.encode("utf-16-le")) // 2 <= 2000:
+            return Response({"status": "answered", "commentId": str(reply.id), "answer": answer})
+    return Response({"status": "waiting"})
 
 
 def bot_workflow(request, issue, project, action):
@@ -749,8 +796,7 @@ def bot_workflow(request, issue, project, action):
             if confirmation:
                 return Response({"status": "confirmed", "commentId": str(confirmation.id)})
         return Response({"status": "waiting"})
-    lane = "doing" if action == "bot-start" else "done"
-    mapping = state_map(project.id)
+    lane = "doing" if action == "bot-start" else "review"
     if action == "bot-start":
         if (current.external_id if current else None) != result_id:
             raise BoardProblem(409, "新一轮返工须使用当前工单的最新交付编号")
@@ -761,7 +807,7 @@ def bot_workflow(request, issue, project, action):
     else:
         text = bot_result_text(request)
         # A delayed retry may arrive after a new round started. Return its original receipt
-        # without moving the issue back to Done or sending a second review request.
+        # without changing the issue's current state or sending a second review request.
         receipt = deliveries.filter(external_id=result_id).first()
         if receipt:
             if receipt.actor_id != request.user.id:
@@ -771,9 +817,9 @@ def bot_workflow(request, issue, project, action):
             raise BoardProblem(409, "上一轮已交付，请先在机器人工单发起返工")
         if not issue.created_by_id:
             raise BoardProblem(409, "原单缺少发起人，无法送达验收通知")
-    state = mapping.get(lane)
+    state = state_map(project.id).get(lane)
     if not state:
-        raise BoardProblem(409, "项目缺少进行中状态" if lane == "doing" else "项目缺少完成状态")
+        raise BoardProblem(409, "项目缺少进行中状态" if lane == "doing" else "Plane 项目缺少「待验收」或「待审核」状态")
     if issue.state_id != state.id:
         update_issue(request, issue, project, {"state": str(state.id)})
     if action == "bot-start":
@@ -783,20 +829,24 @@ def bot_workflow(request, issue, project, action):
     comment = note(request, issue, f"{text}\n\n{CREATOR_REVIEW_PROMPT}", result_id=result_id, source=BOT_DELIVERY_SOURCE)
     # Plane's ordinary activity worker only notifies subscribers and excludes the actor.
     # Keep the explicit review request durable even when the submitter is also the creator.
+    notify_creator(request, issue, project, state, comment, CREATOR_REVIEW_PROMPT)
+    return Response({"id": str(comment.id)})
+
+
+def notify_creator(request, issue, project, state, comment, text):
     Notification.objects.create(
         workspace_id=issue.workspace_id, project=project, receiver_id=issue.created_by_id,
         triggered_by=request.user, entity_identifier=issue.id, entity_name="issue",
-        sender="in_app:issue_activities:created", title=CREATOR_REVIEW_PROMPT,
+        sender="in_app:issue_activities:created", title=text,
         data={
             "issue": {"id": str(issue.id), "identifier": project.identifier, "sequence_id": issue.sequence_id,
                       "name": issue.name, "state_name": state.name, "state_group": state.group},
             "issue_activity": {"id": str(comment.id), "actor": str(request.user.id), "field": "comment",
                                "verb": "created", "new_value": comment.comment_html, "old_value": "",
                                "new_identifier": str(comment.id), "old_identifier": None,
-                               "issue_comment": CREATOR_REVIEW_PROMPT},
+                               "issue_comment": text},
         },
     )
-    return Response({"id": str(comment.id)})
 
 
 def decode_files(items):
