@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { isCommon, type ModelProfile, type PlannedTask, type Task, type TaskPlan, type Workspace } from "@amo-studio/protocol";
 import { call, HostApiError, type HostLink } from "../host/client.js";
-import { upsertById, useLiveResource } from "../host/live.js";
+import { removeById, upsertById, useLiveResource } from "../host/live.js";
 import { effortLabel } from "../lib/choices.js";
 import { Modal } from "../lib/Modal.js";
 import { useBots } from "../bots/roster.js";
@@ -9,10 +9,20 @@ import { useBots } from "../bots/roster.js";
 // 拆任务提案 (stage 16, from the stage 15 design): a 主控 proposes tasks; the person looks at them here, changes what
 // they want, and accepts (立刻开跑 or 放进待办) or dismisses. Shown on the topic's canvas and on the 主控's task page.
 
-/** The proposals the Host lists (open ones, and those decided in the last day), kept current. */
+// Older resident Hosts may still return unsuccessful automatic Plane dispatches as open proposals.
+const showTaskPlan = (plan: TaskPlan) => plan.state !== "open" || !plan.planePlanHash;
+
+/** Proposals visible in the workbench and in Focus, kept current. */
 export function useTaskPlans(link: HostLink): TaskPlan[] {
   const [plans] = useLiveResource<TaskPlan[]>(
-    { load: () => call(link, "GET /api/task-plans", {}), initial: [], onEvent: (cur, e) => (e.type === "taskplan.upserted" ? upsertById(cur, e.plan) : cur) },
+    {
+      load: async () => (await call(link, "GET /api/task-plans")).filter(showTaskPlan),
+      initial: [],
+      onEvent: (cur, e) => {
+        if (e.type !== "taskplan.upserted") return cur;
+        return showTaskPlan(e.plan) ? upsertById(cur, e.plan) : removeById(cur, e.plan.id);
+      },
+    },
     [link],
   );
   return plans;

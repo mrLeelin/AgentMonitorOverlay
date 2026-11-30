@@ -162,6 +162,30 @@ describe("task plans (拆任务提案)", () => {
     expect(store.getTask(second.created![0]!.taskId)?.column).toBe("doing");
   });
 
+  it("returns failed automatic dispatch to the lead and allows a corrected retry with the same key", async () => {
+    vi.spyOn(service.sessions.inbox, "put").mockResolvedValue({ delivered: true, waiting: 0 });
+    const input = { summary: "执行获批工单", operationKey: "retry-dispatch", tasks: [{ title: "执行修复", description: "a".repeat(1500), completionCriteria: "b".repeat(600) }] };
+    const before = store.listTaskPlans();
+    await expect(service.taskPlans.propose(leadSession.id, input)).rejects.toThrow(/任务说明和完成标准合计不得超过 2000 字符/);
+    expect(store.listTaskPlans()).toEqual(before);
+    expect(store.listTasks().filter((task) => task.managerTaskId === leadTask.id)).toHaveLength(0);
+    const corrected = { ...input, tasks: [{ ...input.tasks[0]!, description: "修复并验证" }] };
+    const plan = await service.taskPlans.propose(leadSession.id, corrected);
+    expect(plan.state).toBe("accepted");
+    expect(plan.created).toHaveLength(1);
+    expect((await service.taskPlans.propose(leadSession.id, corrected)).id).toBe(plan.id);
+  });
+
+  it("keeps a legacy failed Plane dispatch out of the human proposal queue", async () => {
+    const session = store.createSession({ ...leadSession, id: undefined, taskId: null, topicId: topic.id, runtimeRef: null });
+    const proposal = await service.taskPlans.propose(session.id, { summary: "待确认分工", tasks: [{ title: "确认分工" }] });
+    const failed = { ...proposal, id: "legacy-failed-plane-dispatch", fromTaskId: leadTask.id, fromSessionId: leadSession.id, planePlanHash: "plane-approved-plan" };
+    store.putTaskPlan(failed);
+    expect(service.taskPlans.list().map((plan) => plan.id)).toEqual([proposal.id]);
+    await expect(service.taskPlans.accept(failed.id, { run: true })).rejects.toThrow(/由机器人主控处理/);
+    expect(store.getTaskPlan(failed.id)?.state).toBe("open");
+  });
+
   it("uses an explicit operation key for cross-turn retries and rejects reusing it for changed work", async () => {
     vi.spyOn(service.sessions.inbox, "put").mockResolvedValue({ delivered: true, waiting: 0 });
     const input = { summary: "明确的一次检查请求", operationKey: "review-operation-1", tasks: [{ title: "检查分支" }] };

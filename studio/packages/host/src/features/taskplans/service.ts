@@ -80,7 +80,8 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "sessions"
 
   list(): TaskPlan[] {
     const since = Date.now() - DECIDED_SHOWN_MS;
-    return this.store.listTaskPlans().filter((p) => p.state === "open" || Date.parse(p.decidedAt ?? p.createdAt) > since);
+    // Older Hosts could leave an open Plane dispatch after automatic creation failed.
+    return this.store.listTaskPlans().filter((p) => p.state === "open" ? !p.planePlanHash : Date.parse(p.decidedAt ?? p.createdAt) > since);
   }
 
   private requirePlan(id: Id): TaskPlan {
@@ -152,7 +153,7 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "sessions"
       && (p.fromSessionId === sessionId || (!!operationKey && !!facts.task)) && (p.state !== "dismissed" || !!operationKey)) : [];
     if (operationKey && sameOperation.some((p) => p.requestKey !== requestKey)) throw new HostError("conflict", "operationKey 已用于另一份分工；重试保留原参数，新一批工作使用新的 operationKey 或省略它按当前回合派工。");
     const previous = sameOperation.find((p) => p.requestKey === requestKey);
-    if (previous) return previous.state !== "open" ? previous : facts.role === "lead" ? this.accept(previous.id, { run: true }, true, term ?? undefined) : previous;
+    if (previous) return previous.state !== "open" ? previous : facts.role === "lead" ? this.acceptPlan(previous, { run: true }, true, term ?? undefined) : previous;
     if (current.task?.topicId !== facts.task?.topicId) throw new HostError("conflict", "提案期间专题已变化，请重新核对后提案。");
     if (current.task) this.f.topics.leadTopicTitle(current.task.id, input.topicTitle);
     const at = new Date().toISOString();
@@ -164,14 +165,19 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "sessions"
         assertDistinctLeadChain(this.store, { id: "", managerTaskId: facts.task.id }, task.leadBotId);
       }
     }
-    const plan = this.save({ id: newId("plan"), requestKey, ...(operationId ? { operationId } : {}), ...(plane ? { planePlanHash: plane.plan_hash } : {}), topicId: current.topic?.id ?? null, ...(topicTitle ? { topicTitle } : {}), fromSessionId: sessionId, fromTaskId: facts.task?.id ?? null, summary, tasks, state: "open", createdAt: at, decidedAt: null });
-    // A real lead already has the person's authority to organise its own work (2026-11-09).
-    return facts.role === "lead" ? this.accept(plan.id, { run: true }, true, term ?? undefined) : plan;
+    const plan: TaskPlan = { id: newId("plan"), requestKey, ...(operationId ? { operationId } : {}), ...(plane ? { planePlanHash: plane.plan_hash } : {}), topicId: current.topic?.id ?? null, ...(topicTitle ? { topicTitle } : {}), fromSessionId: sessionId, fromTaskId: facts.task?.id ?? null, summary, tasks, state: "open", createdAt: at, decidedAt: null };
+    // Automatic dispatch is recorded by the same transaction that creates the managed tasks.
+    return facts.role === "lead" ? this.acceptPlan(plan, { run: true }, true, term ?? undefined) : this.save(plan);
   }
 
   /** The person accepts, with their changes: the tasks are made (and started, with `run`). */
-  async accept(id: Id, input: { tasks?: unknown; run?: unknown }, returnedToCaller = false, expectedTerm?: BotLeadTermRef): Promise<TaskPlan> {
+  async accept(id: Id, input: { tasks?: unknown; run?: unknown }): Promise<TaskPlan> {
     const plan = this.requirePlan(id);
+    if (plan.state === "open" && plan.planePlanHash) throw new HostError("conflict", "这份 Plane 工单的派工由机器人主控处理。");
+    return this.acceptPlan(plan, input, false);
+  }
+
+  private async acceptPlan(plan: TaskPlan, input: { tasks?: unknown; run?: unknown }, returnedToCaller: boolean, expectedTerm?: BotLeadTermRef): Promise<TaskPlan> {
     if (plan.state === "accepted") return plan;
     if (plan.state !== "open") throw new HostError("conflict", "this proposal was decided already");
     const run = input.run === true;

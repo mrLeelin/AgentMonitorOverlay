@@ -13,6 +13,45 @@ test.afterEach(async () => {
   studio = undefined;
 });
 
+test("hides failed automatic Plane dispatches from the workbench and Focus on an older Host", async () => {
+  studio = await launchStudio();
+  const { app, page } = studio;
+  const workspace = await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("plane") });
+  const topic = await studio.api<Topic>("POST", "/api/topics", { title: "Plane 工单专题" });
+  const proposal: TaskPlan = {
+    id: "manual-proposal", topicId: topic.id, fromSessionId: "topic-session", fromTaskId: null, summary: "需要人工确认的专题分工",
+    tasks: [{ key: "manual", title: "专题分工", workspaceId: workspace.id, dependsOn: [] }], state: "open", createdAt: new Date().toISOString(), decidedAt: null,
+  };
+  const failed = { ...proposal, id: "old-plane-proposal", planePlanHash: "approved-plane-plan", summary: "TALUO-25 的旧派工" };
+  let plans = [failed, proposal];
+  await app.context().route("**/api/task-plans", (route) => route.fulfill({ json: plans }));
+  await page.getByRole("button", { name: "画布", exact: true }).click();
+  const banner = page.getByTestId("plan-banner");
+  await expect(banner).toContainText(proposal.summary);
+  await expect(banner).not.toContainText(failed.summary);
+
+  const opened = app.waitForEvent("window");
+  await page.getByRole("button", { name: /^Focus/ }).click();
+  const focus = await opened;
+  await expect(focus.getByTestId("focus-plan")).toHaveCount(1);
+  await expect(focus.getByTestId("focus-plan")).toContainText(proposal.summary);
+  await expect(focus.getByTestId("focus-needs")).toHaveText("需要你 1");
+  plans = [failed];
+  const reloadedPlans = page.waitForResponse((response) => new URL(response.url()).pathname === "/api/task-plans");
+  await page.reload();
+  await reloadedPlans;
+  await expect(banner).toHaveCount(0);
+  await page.getByRole("button", { name: /^Focus/ }).click();
+  await expect.poll(() => focus.isClosed()).toBe(true);
+  const reopened = app.waitForEvent("window");
+  await page.getByRole("button", { name: /^Focus/ }).click();
+  const refreshedFocus = await reopened;
+  await expect(refreshedFocus.getByTestId("focus-needs")).toHaveText("没有待处理");
+  await expect(refreshedFocus.getByTestId("focus-plan")).toHaveCount(0);
+  await screenshot(app, "studio", "task-plans-older-host-workbench", page);
+  await screenshot(app, "studio", "task-plans-older-host-focus", refreshedFocus, "focus");
+});
+
 test("a 主控's proposal on the canvas: changed, accepted into 待办, on the canvas by project with dependencies (stage 16)", async () => {
   studio = await launchStudio();
   const { page } = studio;
