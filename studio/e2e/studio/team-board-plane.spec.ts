@@ -452,7 +452,7 @@ for (const { name, approve, botOnly, managed } of planeBotScenarios) test(name, 
       await dialog.getByRole("button", { name: "打开 Bot 对话" }).click();
       const jobCard = page.getByTestId("plane-bot-conversation-job").filter({ hasText: item.number });
       await expect(jobCard.getByRole("status")).toHaveText("计划待确认");
-      await page.getByRole("button", { name: "试点审核员 主聊天", exact: true }).click();
+      await page.getByTestId("bots-nav").getByRole("button", { name: "试点审核员", exact: true }).getByText("试点审核员", { exact: true }).click();
       await expect(jobCard.getByRole("status")).toHaveText("计划待确认");
       await jobCard.getByRole("button", { name: "查看计划" }).click();
       const botDialog = page.getByRole("dialog", { name: "Bot 工单" });

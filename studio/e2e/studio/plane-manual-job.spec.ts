@@ -133,7 +133,8 @@ test("takes three Plane tickets with one bot and opens each from its sidebar", a
     }
     await summary.click();
     await expect(summary).toHaveAttribute("aria-expanded", "false");
-    await botNav.getByRole("button", { name: bot.name + " 主聊天", exact: true }).click();
+    // 卡片下半行是「N 张工单」按钮，点名字那一行才进主聊天
+    await botNav.getByRole("button", { name: bot.name, exact: true }).getByText(bot.name, { exact: true }).click();
     await expect(page.getByTestId("plane-bot-conversation")).toBeVisible();
   } finally {
     await studio?.close();
@@ -467,7 +468,7 @@ for (const { name, reason, status } of [
       }).toPass({ timeout: 10_000 });
     };
     await expectArchiveBlocked(/Done.*Cancelled/);
-    await page.getByTestId("bots-nav").locator(".bot-nav-profile").filter({ hasText: bot.name }).click();
+    await page.getByTestId("bots-nav").locator(".bot-nav-profile").filter({ hasText: bot.name }).getByText(bot.name, { exact: true }).click();
     const card = page.getByTestId("plane-bot-conversation-job").filter({ hasText: number });
     await expect(card).toBeVisible();
     await card.getByRole("button", { name: "查看工单", exact: true }).click();

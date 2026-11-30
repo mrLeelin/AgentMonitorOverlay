@@ -13,7 +13,7 @@ test("Bot 新聊天识别网址并把添加的图片随首条消息发送", asyn
     const home = await studio.api<Session>("POST", `/api/bots/${bot.id}/home`, {});
     const chats = () => studio.api<Session[]>("GET", `/api/bots/${bot.id}/chats`);
     await page.getByRole("button", { name: "深色模式", exact: true }).click();
-    const main = page.getByRole("button", { name: `${bot.name} 主聊天`, exact: true });
+    const main = page.getByTestId("bots-nav").getByRole("button", { name: bot.name, exact: true });
     await main.click();
     const sidebar = page.getByRole("complementary", { name: `${bot.name} 的 Bot 侧栏` });
     await sidebar.getByRole("button", { name: "聊天", exact: true }).click();

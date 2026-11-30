@@ -43,7 +43,8 @@ test("archives a failed Plane intake from the Bot chat without changing the orig
     expect(job).toMatchObject({ state: "failed", taskId: null, topicId: null, canArchiveFailed: true });
     expect(planeWrites).toEqual([`POST ${projectPath}/work-items/${itemId}`]);
 
-    await page.getByRole("group", { name: "Bot 主聊天" }).getByRole("button", { name: bot.name, exact: true }).click();
+    // 卡片下半行是「N 张工单」按钮，点名字那一行才进主聊天
+    await page.getByRole("group", { name: "Bots", exact: true }).getByRole("button", { name: bot.name, exact: true }).getByText(bot.name, { exact: true }).click();
     const card = page.getByTestId("plane-bot-conversation-job");
     await expect(card.getByRole("status")).toHaveText("Bot 执行失败");
     const archive = card.getByRole("button", { name: "归档工单", exact: true });

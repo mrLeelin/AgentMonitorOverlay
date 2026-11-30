@@ -215,7 +215,7 @@ export function BotsNav({ link, live, profiles, workspaces, tasks, sessions, nav
         }} />
         {query && <button type="button" className="bot-icon-button" aria-label="清空 Bot 搜索" onClick={() => { setQuery(""); searchBox.current?.focus(); }}><IconX /></button>}
       </div>}
-      <div className="bot-nav-list" role="group" aria-label="Bot 主聊天">
+      <div className="bot-nav-list" role="group" aria-label="Bots">
         {shownGroups.map(({ group, members }) => <button key={group.id} type="button" className="nav-row bot-nav-group" aria-label={group.name}
           aria-current={nav.groupId === group.id || undefined} onContextMenu={(event) => rightClick(event, { kind: "group", item: group })}
           onClick={() => { markRead(`group:${group.id}`); nav.open({ groupId: group.id }); }}>
@@ -292,9 +292,8 @@ export function BotsNav({ link, live, profiles, workspaces, tasks, sessions, nav
                 if (next.has(bot.id)) next.delete(bot.id); else next.add(bot.id);
                 return next;
               })}><span className="bot-nav-ticket-full">{summary}</span><span className="bot-nav-ticket-short">{botTicketSummary(tickets, true)}</span>{expanded ? <IconChevronDown /> : <IconChevronRight />}</button>}
-            <div className="bot-nav-chats">
-              <button type="button" className="nav-row bot-nav-chat" aria-label={`${bot.name} 主聊天`} aria-current={nav.sessionId && nav.sessionId === home?.id || undefined}
-                onClick={() => { markRead(`bot:${bot.id}`); openHome(bot, home); }}><IconAgent /><span>主聊天</span>{home && <small>{relativeTime(home.updatedAt)}</small>}</button>
+            {/* 2026-11-30 用户定：机器人下面不再单列「主聊天」行，点机器人本身就进主聊天；这里只在工单展开或有执行任务时出现，免得空着一段竖线 */}
+            {(expanded && !!tickets.length || !!workers.length) && <div className="bot-nav-chats">
               {!!tickets.length && <div id={listId} className="bot-nav-tickets" role="group" aria-label={`${bot.name} 的工单`} hidden={!expanded}>
                 {tickets.map(({ job, status: ticketStatus, label: ticketLabel }) => <button key={job.id} type="button" className="nav-row bot-nav-ticket" aria-haspopup="dialog"
                   title={`${job.item.number} · ${job.item.title} · ${ticketLabel}`} onClick={() => setSelectedTicket({ botId: bot.id, job })}>
@@ -305,7 +304,7 @@ export function BotsNav({ link, live, profiles, workspaces, tasks, sessions, nav
               </div>}
               {workers.map(({ task, session }) => <button key={task.id} type="button" className="nav-row bot-nav-chat" title={task.title}
                 aria-current={nav.taskId === task.id || undefined} onClick={() => nav.openChat(task.id, session?.id, bot.id)}><IconWorktree /><span>{task.title}</span></button>)}
-            </div>
+            </div>}
           </div>;
         })}
         {!shown.length && !shownGroups.length && <p className="bot-nav-empty">{term ? "没有匹配的 Bot 或群组" : bots.length ? "当前没有显示的 Bot" : "还没有 Bot"}</p>}

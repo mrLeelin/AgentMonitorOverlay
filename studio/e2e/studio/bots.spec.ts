@@ -597,7 +597,7 @@ test("creates a Bot from settings and routes a task mention to its own main chat
   await expect(page.getByRole("textbox", { name: "输入消息" })).toBeVisible();
   await page.getByRole("button", { name: "全部任务", exact: true }).click();
   await expect(page.getByTestId("task-card").filter({ hasText: task.title })).toBeVisible();
-  await page.getByTestId("bots-nav").getByRole("button", { name: "审核员 主聊天", exact: true }).click();
+  await page.getByTestId("bots-nav").getByRole("button", { name: "审核员", exact: true }).click();
   await expect(page.getByTestId("task-title")).toContainText("审核员");
   await expect(head).toHaveText("审核员");
   const avatar = head.locator(".bot-avatar img");
@@ -978,9 +978,9 @@ test("the Bots section folds independently and remembers sorting and filters", a
   await expect(options.getByRole("menuitem", { name: /排序方式/ })).toContainText("最近");
   await controls.click();
   await expect(options).toHaveCount(0);
-  await nav.getByRole("button", { name: "Alpha 主聊天" }).click();
+  await nav.getByRole("button", { name: "Alpha", exact: true }).click();
   await expect(page.getByTestId("task-title")).toContainText("Alpha");
-  await expect(nav.getByRole("button", { name: "Alpha 主聊天" })).toHaveAttribute("aria-current", "true");
+  await expect(nav.getByRole("button", { name: "Alpha", exact: true })).toHaveAttribute("aria-current", "true");
 
   await controls.click();
   await options.getByRole("menuitem", { name: "Bots 设置" }).click();

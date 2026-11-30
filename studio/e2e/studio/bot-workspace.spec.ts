@@ -50,15 +50,13 @@ test("restores the original main chat when the Bot task is archived", async () =
     const chats = () => studio.api<Session[]>("GET", `/api/bots/${bot.id}/chats`);
     const nav = page.getByTestId("bots-nav");
     const name = nav.getByRole("button", { name: bot.name, exact: true });
-    const mainRow = nav.getByRole("button", { name: `${bot.name} 主聊天`, exact: true });
     const restored = async () => {
-      await expect(mainRow).toHaveAttribute("aria-current", "true");
+      await expect(name).toHaveAttribute("aria-current", "true");
       await expect(page.getByRole("textbox", { name: "输入消息" })).toBeVisible();
       expect(await chats()).toMatchObject([{ id: home.id, archivedAt: null }]);
     };
 
     await archive();
-    await expect(mainRow.locator("small")).toHaveCount(0);
     await name.click();
     await expect(page.getByText("小鲸鱼的聊天任务已归档。", { exact: true })).toBeVisible({ timeout: 5_000 });
     const recovery = page.getByRole("button", { name: "恢复任务并打开主聊天", exact: true });
@@ -69,7 +67,6 @@ test("restores the original main chat when the Bot task is archived", async () =
     await restored();
 
     await archive();
-    await expect(mainRow.locator("small")).toHaveCount(0);
     await openBotsWorkbench(page);
     await page.getByRole("region", { name: "Bots 工作台" }).getByRole("button", { name: "恢复任务并打开主聊天", exact: true }).click();
     await restored();
@@ -90,7 +87,7 @@ test("archives and restores a regular Bot chat from its context menu", async () 
     const chat = await studio.api<Session>("POST", `/api/bots/${bot.id}/chat`, { id: "archive-chat-test", text: message });
     const chats = () => studio.api<Session[]>("GET", `/api/bots/${bot.id}/chats`);
     await page.getByRole("button", { name: "深色模式", exact: true }).click();
-    await page.getByRole("button", { name: "审核员 主聊天", exact: true }).click();
+    await page.getByTestId("bots-nav").getByRole("button", { name: "审核员", exact: true }).click();
     const panel = page.getByRole("complementary", { name: "审核员 的 Bot 侧栏" });
     await panel.getByRole("button", { name: "聊天", exact: true }).click();
     const list = panel.getByRole("region", { name: "Bot 聊天列表" });
@@ -164,7 +161,7 @@ test("opens a Plane ticket row in a dedicated page and restores the ticket list"
       item: { number: `DEMO-${index}`, title: `执行工单 ${index}` }, state: "executing", taskId: null,
     });
     await page.route(`**/api/team-board/plane/bots/${bot.id}/jobs*`, (route) => route.fulfill({ json: route.request().url().includes("unfinished=1") ? [] : jobs }));
-    await page.getByRole("button", { name: "交付机器人 主聊天", exact: true }).click();
+    await page.getByTestId("bots-nav").getByRole("button", { name: "交付机器人", exact: true }).click();
     const panel = page.getByRole("complementary", { name: "交付机器人 的 Bot 侧栏" });
     await panel.getByRole("button", { name: "工单", exact: true }).click();
     const tickets = panel.getByRole("region", { name: "Plane 工单" });
@@ -218,10 +215,11 @@ test("opens the main conversation and keeps Bot tools in the right panel", async
     const row = page.getByTestId("bots-nav").getByRole("button", { name: bot.name, exact: true });
     await page.getByRole("button", { name: "深色模式", exact: true }).click();
     await row.click();
-    const mainRow = page.getByTestId("bots-nav").getByRole("button", { name: `${bot.name} 主聊天`, exact: true });
     const panel = page.getByRole("complementary", { name: `${bot.name} 的 Bot 侧栏` });
     const tabs = panel.getByRole("navigation", { name: "Bot 页面" });
-    await expect(mainRow).toHaveAttribute("aria-current", "true");
+    await expect(row).toHaveAttribute("aria-current", "true");
+    // 机器人卡片一点下去就是选中态，主聊天要等 Host 建好；以前等的是「主聊天」行的选中态，那一行 2026-11-30 去掉了
+    await expect.poll(async () => (await chats()).length).toBe(1);
     const [home] = await chats();
     expect(home?.id).toBe((await bots())[0]?.homeSessionId);
     await expect(page.getByTestId("thread-head")).toHaveText(bot.name);
@@ -296,7 +294,7 @@ test("opens the main conversation and keeps Bot tools in the right panel", async
     expect(await chats()).toHaveLength(1);
     await screenshot(app, "studio", "bot-workspace-new-chat-dark", page);
     await chatList.getByRole("button", { name: /^主聊天/ }).click();
-    await expect(mainRow).toHaveAttribute("aria-current", "true");
+    await expect(chatList.getByRole("button", { name: /^主聊天/ })).toHaveAttribute("aria-current", "true");
     expect(await chats()).toHaveLength(1);
     await chatList.getByRole("button", { name: "新建聊天" }).click();
     await page.getByRole("textbox", { name: "聊天消息" }).fill("检查项目的回归用例");
@@ -407,7 +405,7 @@ test("shows one Plane job above the Bot composer and prioritizes actionable jobs
     let jobs: PlaneBotJob[] = [{ ...executing, manualIntake: true }];
     await page.route(`**/api/team-board/plane/bots/${bot.id}/jobs*`, (route) => route.fulfill({ json: route.request().url().includes("unfinished=1") ? jobs : [] }));
     await page.getByRole("button", { name: "深色模式", exact: true }).click();
-    await page.getByRole("button", { name: "处理大师 主聊天", exact: true }).click();
+    await page.getByTestId("bots-nav").getByRole("button", { name: "处理大师", exact: true }).click();
     const bar = page.getByTestId("plane-bot-conversation");
     const toggle = bar.getByRole("button", { name: /^Plane 工单/ });
     const rows = bar.getByTestId("plane-bot-conversation-job");
@@ -438,7 +436,7 @@ test("shows one Plane job above the Bot composer and prioritizes actionable jobs
 
     jobs = [{ ...review, manualIntake: true }];
     await page.reload();
-    await page.getByRole("button", { name: "处理大师 主聊天", exact: true }).click();
+    await page.getByTestId("bots-nav").getByRole("button", { name: "处理大师", exact: true }).click();
     await expect(rows.getByRole("status")).toHaveText("请到工程中验收");
     await expect(toggle).toHaveCount(0);
     await expect(rows).toHaveAttribute("data-attention", "true");
@@ -452,7 +450,7 @@ test("shows one Plane job above the Bot composer and prioritizes actionable jobs
 
     jobs = [executing, plan, review];
     await page.reload();
-    await page.getByRole("button", { name: "处理大师 主聊天", exact: true }).click();
+    await page.getByTestId("bots-nav").getByRole("button", { name: "处理大师", exact: true }).click();
     await expect(toggle).toHaveAttribute("aria-expanded", "true");
     await expect(toggle).toContainText("2 项待处理");
     await expect(rows.getByRole("status")).toHaveText(["计划待确认", "等待人工验收", "Bot 已进入独立工作树"]);
@@ -469,7 +467,7 @@ test("shows one Plane job above the Bot composer and prioritizes actionable jobs
       id: "decision-25", sessionId: home.id, taskId: home.taskId, question, options: [], state: "open", answer: null, createdAt: home.updatedAt, answeredAt: null,
     }] }];
     await page.reload();
-    await page.getByRole("button", { name: "处理大师 主聊天", exact: true }).click();
+    await page.getByTestId("bots-nav").getByRole("button", { name: "处理大师", exact: true }).click();
     const reply = rows.getByRole("button", { name: "答复 Bot" });
     const preview = rows.getByText(question, { exact: true });
     await expectAboveComposer();
