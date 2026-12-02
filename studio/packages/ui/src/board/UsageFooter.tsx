@@ -2,15 +2,15 @@ import { useCallback, useEffect, useState } from "react";
 import type { ReactNode } from "react";
 import type { AccountUsage, ModelProfile, Session } from "@amo-studio/protocol";
 import { call, HostApiError, type HostLink } from "../host/client.js";
-import { IconClock } from "../chat/icons.js";
+import { IconChevronDown, IconChevronUp, IconClock } from "../chat/icons.js";
 import { useSettings } from "../settings/useSettings.js";
 import { balanceText, money, useBalance, useProfiles } from "../lib/balance.js";
 import { quotaOf } from "../lib/quota.js";
 import { readStored, writeStored, readStoredJson, writeStoredJson } from "../lib/stored.js";
 
 // Bottom of the left column: whether the Host runs, how much of the GPT and Claude subscriptions is used, and the
-// balance of channels whose site tells it — the accounts 设置 → 额度 shows here. One line folded (the highest use of
-// each account, each balance); click for every window with what is left and when it resets.
+// balance of channels whose site tells it — the accounts 设置 → 额度 shows here. The folded line shows the lowest
+// remaining quota on each account. Open it to see each window and when it resets.
 
 // Claude 多账号 (2026-11-03, the user): the Claude subscription shows one entry per account — the one in use as before,
 // the others folded together under it, each with 切换 (refused while a Claude session is at work).
@@ -48,6 +48,8 @@ export const peak = (u: AccountUsage) => {
   return known.length ? Math.max(...known) : null;
 };
 
+const remaining = (used: number) => Math.max(0, Math.min(100, 100 - used));
+
 /** The time now, again every 30 seconds (the countdowns go to the minute). */
 export function useNow(on: boolean): Date {
   const [now, setNow] = useState(() => new Date());
@@ -64,10 +66,12 @@ export function UsageFooter({ link, live, sessions = [] }: { link: HostLink; liv
   const [open, setOpen] = useState(() => readStored(OPEN_KEY) === "1");
   const [usage, setUsage] = useState<AccountUsage[]>(readSavedUsage);
   const [loading, setLoading] = useState(false);
+  const [refreshError, setRefreshError] = useState(false);
   const now = useNow(open);
   const settings = useSettings(link);
   const balances = (useProfiles(link) ?? []).filter((p) => p.balance && quotaOf(settings, p.id).footer);
   const shown = usage.filter((u) => quotaOf(settings, u.profileId).footer);
+  const primaryAccounts = shown.filter((u) => !u.account || u.account.current);
   // The accounts not in use, folded together under the one in use.
   const others = shown.filter((u) => u.account && !u.account.current);
   const [othersOpen, setOthersOpen] = useState(() => readStored(OTHERS_KEY) === "1");
@@ -78,15 +82,18 @@ export function UsageFooter({ link, live, sessions = [] }: { link: HostLink; liv
   const load = useCallback(
     (refresh: boolean) => {
       if (!link.url) return;
-      setLoading(refresh);
+      if (refresh) {
+        setLoading(true);
+        setRefreshError(false);
+      }
       call(link, "GET /api/usage", {}, undefined, refresh ? { refresh: "1" } : {})
         .then((list) => {
           // A plain read without numbers keeps the numbers known from before.
           setUsage((cur) => list.map((u) => (u.windows.length || refresh ? u : { ...(cur.find((c) => keyOf(c) === keyOf(u)) ?? u), ...(u.account ? { account: u.account } : {}) })));
           if (refresh) writeStoredJson(STORED_KEY, list);
         })
-        .catch(() => undefined)
-        .finally(() => setLoading(false));
+        .catch(() => { if (refresh) setRefreshError(true); })
+        .finally(() => { if (refresh) setLoading(false); });
     },
     [link],
   );
@@ -127,67 +134,79 @@ export function UsageFooter({ link, live, sessions = [] }: { link: HostLink; liv
     });
 
   return (
-    <div className={open ? "nav-footer open" : "nav-footer"}>
+    <div className="nav-footer">
       {open && (
-        <div className="usage-list" data-testid="usage-list">
-          {shown.length === 0 && balances.length === 0 && <span className="usage-note">没有要显示的额度。在 设置 → 额度 里选。</span>}
-          {shown
-            .filter((u) => !u.account || u.account.current)
-            .map((u) => (
-              <UsageAccount key={keyOf(u)} usage={u} now={now} />
-            ))}
-          {others.length > 0 && (
-            <div className="usage-others" data-testid="usage-others">
-              <button type="button" className="usage-others-toggle" aria-expanded={othersOpen} onClick={toggleOthers} data-testid="usage-others-toggle">
-                <span aria-hidden="true">{othersOpen ? "▾" : "▸"}</span>
-                <span>其他 Claude 账号（{others.length}）</span>
-                {!othersOpen && <span className="usage-others-peaks">{others.map((u) => `${u.account!.label} ${peak(u) === null ? "—" : `${peak(u)}%`}`).join(" · ")}</span>}
-              </button>
-              {othersOpen &&
-                others.map((u) => (
-                  <UsageAccount
-                    key={keyOf(u)}
-                    usage={u}
-                    now={now}
-                    action={
-                      <button
-                        type="button"
-                        className="btn-ghost small usage-switch"
-                        disabled={!!switching || busy}
-                        title={busy ? "有 Claude 会话正在进行，等它结束（或停止）后再切换" : `切换到「${u.account!.label}」：之后 Claude 订阅的会话都用这个账号`}
-                        onClick={() => void switchTo(u)}
-                        data-testid="usage-switch"
-                      >
-                        {switching === u.account!.id ? "切换中…" : "切换"}
+        <section className="usage-panel-nav" id="nav-usage-panel" aria-label="额度与余额" data-testid="usage-list">
+          <header className="usage-panel-head">
+            <h2>额度与余额</h2>
+            <button type="button" className="usage-action usage-refresh" onClick={() => load(true)} disabled={loading || !link.url}>
+              {loading ? "刷新中…" : "刷新额度"}
+            </button>
+          </header>
+          <div className="usage-list">
+            {refreshError && <div className="usage-note error" role="status">订阅额度刷新失败，请重试。</div>}
+            {shown.length === 0 && balances.length === 0 && !refreshError && <div className="usage-note">{loading ? "正在读取额度…" : "没有要显示的额度。可前往「设置 → 额度」选择。"}</div>}
+            {shown.length > 0 && (
+              <section className="usage-group" aria-label="订阅额度">
+                <h3>订阅额度</h3>
+                <div className="usage-group-body">
+                  {primaryAccounts.map((u) => <UsageAccount key={keyOf(u)} usage={u} now={now} remainingBar />)}
+                  {others.length > 0 && (
+                    <div className="usage-others" data-testid="usage-others">
+                      <button type="button" className="usage-others-toggle" aria-expanded={othersOpen} onClick={toggleOthers} data-testid="usage-others-toggle">
+                        <span>其他 Claude 账号（{others.length}）</span>
+                        {othersOpen ? <IconChevronUp /> : <IconChevronDown />}
                       </button>
-                    }
-                  />
-                ))}
-              {othersOpen && busy && <span className="usage-note">有 Claude 会话正在进行，结束（或停止）后才能切换。</span>}
-              {switchError && (
-                <span className="usage-note error" role="alert">
-                  {switchError}
-                </span>
-              )}
-            </div>
-          )}
-          {balances.map((p) => (
-            <BalanceAccount key={p.id} link={link} profile={p} />
-          ))}
-          <button type="button" className="link-btn" onClick={() => load(true)} disabled={loading}>
-            {loading ? "正在读取…" : "刷新"}
-          </button>
-        </div>
+                      {othersOpen && others.map((u) => (
+                        <UsageAccount
+                          key={keyOf(u)}
+                          usage={u}
+                          now={now}
+                          remainingBar
+                          action={
+                            <button
+                              type="button"
+                              className="usage-action usage-switch"
+                              disabled={!!switching || busy}
+                              title={busy ? "有 Claude 会话正在进行，等它结束（或停止）后再切换" : `切换到「${u.account!.label}」：之后 Claude 订阅的会话都用这个账号`}
+                              onClick={() => void switchTo(u)}
+                              data-testid="usage-switch"
+                            >
+                              {switching === u.account!.id ? "切换中…" : "切换"}
+                            </button>
+                          }
+                        />
+                      ))}
+                      {othersOpen && busy && <div className="usage-others-note usage-note">有 Claude 会话正在进行，结束（或停止）后才能切换。</div>}
+                      {switchError && <div className="usage-others-note usage-note error" role="alert">{switchError}</div>}
+                    </div>
+                  )}
+                </div>
+              </section>
+            )}
+            {balances.length > 0 && (
+              <section className="usage-group" aria-label="渠道余额">
+                <h3>渠道余额</h3>
+                <div className="usage-group-body">
+                  {balances.map((p) => <BalanceAccount key={p.id} link={link} profile={p} />)}
+                </div>
+              </section>
+            )}
+          </div>
+        </section>
       )}
-      <button type="button" className="usage-toggle" aria-expanded={open} onClick={toggle} title={open ? "收起额度" : "展开额度：订阅用量和渠道余额"}>
-        <span className={live ? "dot live" : "dot"} aria-hidden="true" />
-        <span data-testid="host-status">{live ? "Host 运行中" : "Host 重新连接中…"}</span>
-        <span className="usage-peaks">
-          {shown.filter((u) => !u.account || u.account.current).map((u) => {
+      <button type="button" className="usage-toggle" aria-expanded={open} aria-controls={open ? "nav-usage-panel" : undefined} onClick={toggle} title={open ? "收起额度" : "展开额度：订阅用量和渠道余额"}>
+        <span className="usage-toggle-line">
+          <span className={live ? "dot live" : "dot"} aria-hidden="true" />
+          <span data-testid="host-status">{live ? "Host 运行中" : "Host 重新连接中…"}</span>
+          <span className="usage-toggle-label">{open ? "收起" : "额度"}{open ? <IconChevronDown /> : <IconChevronUp />}</span>
+        </span>
+        <span className="usage-peaks" hidden={open || (primaryAccounts.length === 0 && balances.length === 0)}>
+          {primaryAccounts.map((u) => {
             const p = peak(u);
             return (
               <span key={keyOf(u)} className={p !== null && p >= 80 ? "hot" : undefined}>
-                {u.label} {p === null ? "—" : `${p}%`}
+                {u.label} {p === null ? "—" : `剩 ${remaining(p)}%`}
               </span>
             );
           })}
@@ -201,7 +220,7 @@ export function UsageFooter({ link, live, sessions = [] }: { link: HostLink; liv
 }
 
 /** One subscription account in the open list: its windows (what is left, when it resets); `action`: 切换. Also the 远程 line's (RemoteBanner). */
-export function UsageAccount({ usage: u, now, action }: { usage: AccountUsage; now: Date; action?: ReactNode }) {
+export function UsageAccount({ usage: u, now, action, remainingBar = false }: { usage: AccountUsage; now: Date; action?: ReactNode; remainingBar?: boolean }) {
   const other = !!u.account && !u.account.current;
   return (
     <div className={other ? "usage-acct other" : "usage-acct"} data-testid="usage-account" data-account={u.account?.id} data-current={u.account ? (u.account.current ? "1" : "0") : undefined}>
@@ -219,23 +238,28 @@ export function UsageAccount({ usage: u, now, action }: { usage: AccountUsage; n
         )}
         {u.windows.map((w) => {
           const used = w.usedPercent;
+          const left = used === null ? null : remaining(used);
+          const low = used !== null && used >= 80;
+          const reset = w.resetsAt && (
+            <span className="usage-reset" title={`${new Date(w.resetsAt).toLocaleString()} 重置`}>
+              <IconClock />
+              <span data-testid="usage-reset">{resetIn(w.resetsAt, now)}</span>
+              {remainingBar && new Date(w.resetsAt) > now && " 后重置"}
+            </span>
+          );
           return (
             <div key={w.label} className="usage-win" data-testid="usage-window">
               <div className="usage-win-line">
                 <span>{w.label}</span>
-                <span className="usage-left" title={used === null ? "账号没有告诉用了多少" : `已用 ${used}%`}>
-                  {used === null ? "剩 —" : `剩 ${Math.max(0, 100 - used)}%`}
+                <span className={remainingBar && low ? "usage-left hot" : "usage-left"} title={used === null ? "账号没有告诉用了多少" : `已用 ${used}%`}>
+                  {left === null ? "剩 —" : `剩 ${left}%`}
                 </span>
-                {w.resetsAt && (
-                  <span className="usage-reset" title={`${new Date(w.resetsAt).toLocaleString()} 重置`} data-testid="usage-reset">
-                    <IconClock />
-                    {resetIn(w.resetsAt, now)}
-                  </span>
-                )}
+                {!remainingBar && reset}
               </div>
-              <div className="usage-bar" aria-label={used === null ? `${w.label} 用量未知` : `${w.label} 已用 ${used}%`}>
-                {used !== null && <span className={used >= 80 ? "hot" : undefined} style={{ width: `${Math.min(100, used)}%` }} />}
+              <div className="usage-bar" aria-hidden="true">
+                {used !== null && <span className={low ? "hot" : undefined} style={{ width: `${remainingBar ? left : Math.min(100, used)}%` }} />}
               </div>
+              {remainingBar && reset}
             </div>
           );
         })}
@@ -249,14 +273,16 @@ export function UsageAccount({ usage: u, now, action }: { usage: AccountUsage; n
 function BalanceAccount({ link, profile }: { link: HostLink; profile: ModelProfile }) {
   const { balance, loading, refresh } = useBalance(link, profile);
   return (
-    <div className="usage-acct" data-testid="usage-balance">
-      <b className="usage-acct-name">{profile.label}</b>
-      <div className="usage-win-line">
-        <span className={balance && !balance.ok ? "usage-note" : undefined}>{loading && !balance ? "正在查询…" : balance ? balanceText(balance) : "—"}</span>
-        <button type="button" className="link-btn usage-query" onClick={refresh} disabled={loading}>
-          查询
-        </button>
+    <div className="usage-balance-row" data-testid="usage-balance">
+      <div>
+        <b className="usage-acct-name" title={profile.label}>{profile.label}</b>
+        <div className={balance && !balance.ok ? "usage-note error" : "usage-balance-value"} aria-live="polite">
+          {balance ? balanceText(balance) : loading ? "正在读取…" : "暂无余额"}
+        </div>
       </div>
+      <button type="button" className="usage-action usage-query" aria-label={`${loading ? "正在查询" : "查询"} ${profile.label} 余额`} onClick={refresh} disabled={loading || !link.url}>
+        {loading ? "查询中…" : "查询"}
+      </button>
     </div>
   );
 }
