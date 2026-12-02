@@ -135,3 +135,20 @@ export const DSH_DEFAULT_PERMISSION = "workspace-write";
 export function dshPermissionMode(id: string | undefined): "read-only" | "workspace-write" | "danger-full-access" {
   return id === "read-only" ? "read-only" : id === "full-access" ? "danger-full-access" : "workspace-write";
 }
+
+// ---- Antigravity CLI (agy acp) ----------------------------------------------------------------------------------
+
+export type AntigravityPermissionMode = "ask" | "sandbox" | "full-access";
+
+/** User decision 2026-12-02: Antigravity defaults to 询问审批 (approval cards in Studio). */
+export const ANTIGRAVITY_DEFAULT_PERMISSION: AntigravityPermissionMode = "ask";
+
+export const ANTIGRAVITY_PERMISSIONS: PermissionOption[] = [
+  { id: "ask", label: "询问审批", description: "按 Antigravity 规则运行，需要授权的编辑与命令在 Studio 弹出批准卡片（默认）" },
+  { id: "sandbox", label: "沙箱限制", description: "开启 Antigravity 终端沙箱（--sandbox），高危或越界操作仍会询问批准" },
+  { id: "full-access", label: "完全访问", description: "跳过工具审批，命令与文件修改直接执行（--dangerously-skip-permissions）" },
+];
+
+export function antigravityPermissionMode(id: string | undefined): AntigravityPermissionMode {
+  return id === "sandbox" ? "sandbox" : id === "full-access" ? "full-access" : ANTIGRAVITY_DEFAULT_PERMISSION;
+}

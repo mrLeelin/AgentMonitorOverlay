@@ -28,6 +28,8 @@
 
 ## 还开着的事
 
+- Antigravity（反重力）已接入：本机已安装 `agy.exe` v1.5.22（`%LOCALAPPDATA%\agy\bin\agy.exe`），通过 `agy acp --process-per-session` 复用本机登录态，默认「询问审批」，支持动态型号与思考强度、沙箱/完全访问、图片、排队/立即发送/中断、冷恢复及 AMO MCP；首版暂不支持只读主控、终端接管和分支。方案 `plans/done/antigravity-runtime.md`；已通过类型检查、构建、39 条定向单测（含本机 `agy.exe` 离线探针）及隔离 Electron e2e，已检查深浅主题与审批卡片截图 `screenshots/studio/antigravity-*.png`。未提交、发布或重启当前 Host，需会话空闲后手动重启源码版加载。
+
 - Orca Bots 迁移在 `feat/studio-bots`。本机 Bot、头像、主聊天与 `@` 路由、群组、值守、独立工作树和通用 Webhook 已接入。单个 Bot 的分区设置、独立资料目录、巡视和记忆整理已接入。群聊支持近期同群记录及 Bot 代用户向群成员提问。第三方连接器、移动端和跨设备 Bot 尚待补齐。见 `plans/studio-bots.md`。
 
 - 新建任务先选专题，才可开启「主控任务」，使用所选模型启动只读协调会话。机器人带队从团队工单接单发起，旧树可从原主控卡选「绑定机器人」。等待当前工作区会话空闲后，由人双击本工作区根目录 `restart-amo.bat` 构建并加载 Host 和界面。脚本使用 `studio/.data`，先检查运行会话，关闭后备份数据库再升级。方案见 `plans/bot-topic-leads.md`。

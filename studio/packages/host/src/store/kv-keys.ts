@@ -78,6 +78,7 @@ export const KV_KEYS: readonly KvKey[] = [
   { key: "dsh:check", scope: "global", owner: "runtime/dsh/install.ts", what: "DSH 上次「检查」的结果" },
   { key: "dsh:config-options", scope: "global", owner: "runtime/dsh/install.ts", what: "DSH 上次给的模型和选项（API Key）" },
   { key: "dsh:config-options:account", scope: "global", owner: "runtime/dsh/install.ts", what: "同上，用桌面版账号时" },
+  { key: "antigravity:choices", scope: "global", owner: "runtime/antigravity/antigravity-runtime.ts", what: "Antigravity 上次返回的模型和思考强度选项" },
   { key: "duty.items", scope: "global", owner: "features/duty/service.ts", what: "值守项" },
   { key: "duty.runs", scope: "global", owner: "features/duty/service.ts", what: "值守的运行记录" },
   { key: "duty.found", scope: "global", owner: "features/duty/service.ts", what: "值守检查上次找到的" },

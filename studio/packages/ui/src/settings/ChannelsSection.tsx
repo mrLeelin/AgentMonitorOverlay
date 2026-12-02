@@ -20,6 +20,7 @@ const BUILTIN_SUB: Record<string, string> = {
   "claude-subscription": "Claude Code · Claude 订阅",
   "dsh-deepseek": "DeepSeek 官方 · 支持 API 直连、DSH 桌面版和源码克隆",
   pi: "Pi · 本机 Pi 的模型和登录",
+  antigravity: "Antigravity · 本机 agy CLI 的模型和登录",
 };
 
 /** A third-party channel's scheme, as the list and the page call it. */

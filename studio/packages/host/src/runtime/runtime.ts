@@ -84,8 +84,8 @@ export interface SessionRuntimeApi {
   outsidePreview?(ref: string): Promise<OutsideSessionPreview | null>;
   /** Claude only: throws why a new session of the profile cannot go on from that outside session. */
   checkResume?(profileId: Id, ref: string): Promise<void>;
-  /** Models (with efforts) and permission settings the profile's CLI offers. */
-  choices(profileId: Id): Promise<ProfileChoices>;
+  /** Models (with efforts) and permission settings the profile's CLI offers. `refresh`: re-probe the CLI now. */
+  choices(profileId: Id, refresh?: boolean): Promise<ProfileChoices>;
   choicesForSession?(sessionId: Id): Promise<ProfileChoices>;
   /** Switches the session's model, effort or permissions (Claude: at once; Codex: from the next turn). */
   setOptions(sessionId: Id, options: SessionOptions): Promise<Session>;
@@ -516,8 +516,8 @@ export class RuntimeRouter extends EventEmitter<RuntimeEvents> implements Sessio
       if (session) this.emit("event", this.store.appendEvent({ type: "session.upserted", session }));
     }
   }
-  choices(profileId: Id) {
-    return this.requireProfileRuntime(profileId).choices(profileId);
+  choices(profileId: Id, refresh?: boolean) {
+    return this.requireProfileRuntime(profileId).choices(profileId, refresh);
   }
   choicesForSession(sessionId: Id): Promise<ProfileChoices> {
     const session = this.store.getSession(sessionId);

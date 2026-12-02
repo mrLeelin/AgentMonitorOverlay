@@ -28,6 +28,14 @@ export function AutoCompactSection({ link, settings, profile }: { link: HostLink
       </section>
     );
 
+  if (profile.runtime === "antigravity")
+    return (
+      <section className="settings-section" aria-label="自动压缩点">
+        <span className="settings-heading">自动压缩点</span>
+        <span className="settings-hint" data-testid="auto-compact-antigravity">Antigravity 自己管理上下文压缩，沿用本机 agy 设置；需要时也可在会话里发送 /compact 手动压缩。</span>
+      </section>
+    );
+
   if (profile.runtime === "dsh")
     return (
       <section className="settings-section" aria-label="自动压缩点">

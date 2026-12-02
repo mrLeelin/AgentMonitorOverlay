@@ -370,11 +370,11 @@ export class ConfigFeature extends Feature<"claudeAccounts" | "scratchpad"> {
   }
 
   /** The profile's models, efforts and permissions as its CLI offers them, in the person's order and with their defaults. */
-  async choices(profileId: Id): Promise<ProfileChoices> {
+  async choices(profileId: Id, refresh = false): Promise<ProfileChoices> {
     // A model of a remote task's device (远程 step 2): its list is that device's; here it has none to offer.
     if (parseRemoteProfileId(profileId)) return { profileId, models: [], permissions: [], defaultPermission: "", source: "builtin" };
     if (!this.profiles.some((p) => p.id === profileId)) throw new HostError("not_found", `profile ${profileId} not found`);
-    const choices = await this.wrap(() => this.runtime.choices(profileId));
+    const choices = await this.wrap(() => this.runtime.choices(profileId, refresh));
     return applyModelPrefs(choices, readModelPrefs(this.store)[profileId]);
   }
 

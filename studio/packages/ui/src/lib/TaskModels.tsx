@@ -3,7 +3,7 @@ import { Mark } from "../chat/pickers.js";
 import { taskModelBadges } from "./task-models.js";
 import "./task-models.css";
 
-const LETTERS: Record<Session["runtime"], string> = { claude: "C", codex: "G", dsh: "D", deepseek: "D", pi: "P", remote: "R" };
+const LETTERS: Record<Session["runtime"], string> = { claude: "C", codex: "G", dsh: "D", deepseek: "D", pi: "P", antigravity: "A", remote: "R" };
 
 /** One line on task cards: a running or newest main's model and a count of other current models. */
 export function TaskModels({ sessions, profiles, choices }: { sessions: readonly Session[]; profiles: readonly ModelProfile[]; choices: ReadonlyMap<string, ProfileChoices | null> }) {

@@ -43,14 +43,14 @@ export function sdkServer(spec: McpServerSpec): Record<string, unknown> {
   return { type: spec.type, url: spec.url ?? "", ...(spec.headers ? { headers: spec.headers } : {}) };
 }
 
-/** A spec as ACP's session/new and session/resume take it (DSH). */
-export function acpServer(name: string, spec: McpServerSpec, env: NodeJS.ProcessEnv = process.env, cwd = process.cwd()): Record<string, unknown> {
-  if (spec.type === "stdio") return { name, command: acpCommand(name, spec, env, cwd), args: spec.args ?? [], env: Object.entries(spec.env ?? {}).map(([k, value]) => ({ name: k, value })) };
+/** A spec as ACP's session/new and session/resume take it (DSH, Antigravity). */
+export function acpServer(name: string, spec: McpServerSpec, env: NodeJS.ProcessEnv = process.env, cwd = process.cwd(), runtimeLabel = "DSH"): Record<string, unknown> {
+  if (spec.type === "stdio") return { name, command: acpCommand(name, spec, env, cwd, runtimeLabel), args: spec.args ?? [], env: Object.entries(spec.env ?? {}).map(([k, value]) => ({ name: k, value })) };
   return { type: spec.type, name, url: spec.url ?? "", headers: Object.entries(spec.headers ?? {}).map(([k, value]) => ({ name: k, value })) };
 }
 
 /** ACP rejects bare commands before starting any MCP (2026-11-07); Claude's config commonly has node/npx/codegraph. */
-function acpCommand(name: string, spec: McpServerSpec, env: NodeJS.ProcessEnv, cwd: string): string {
+function acpCommand(name: string, spec: McpServerSpec, env: NodeJS.ProcessEnv, cwd: string, runtimeLabel: string): string {
   const command = spec.command ?? "";
   if (isAbsolute(command)) return command;
   const windows = process.platform === "win32";
@@ -66,5 +66,5 @@ function acpCommand(name: string, spec: McpServerSpec, env: NodeJS.ProcessEnv, c
       return file;
     } catch { /* Try the next PATH entry. */ }
   }
-  throw new Error(`DSH 的 MCP「${name}」找不到启动命令「${command}」：请在 MCP 设置中填写程序的绝对路径，或把它加入 PATH`);
+  throw new Error(`${runtimeLabel} 的 MCP「${name}」找不到启动命令「${command}」：请在 MCP 设置中填写程序的绝对路径，或把它加入 PATH`);
 }

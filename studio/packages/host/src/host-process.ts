@@ -13,6 +13,7 @@ import { DeepSeekRuntime, type DeepSeekOptions } from "./runtime/deepseek/deepse
 import type { FolderAccess } from "./runtime/dsh/folder-access.js";
 import { dshUnavailable } from "./runtime/dsh/install.js";
 import { PiRuntime, piUnavailable, type PiOptions } from "./runtime/pi/pi-runtime.js";
+import { AntigravityRuntime, agyUnavailable, type AntigravityOptions } from "./runtime/antigravity/antigravity-runtime.js";
 import { localClaudeHome as localClaudeHomeOf } from "./runtime/claude/claude-login.js";
 import { RuntimeRouter } from "./runtime/runtime.js";
 import { personClaudeConfig } from "./features/mcp/local.js";
@@ -74,6 +75,8 @@ export interface StartHostOptions {
   dshEnv?: NodeJS.ProcessEnv;
   /** Tests: replace Pi's RPC command and environment; regular sessions use the person's local Pi installation. */
   pi?: Omit<PiOptions, "dir">;
+  /** Tests: replace Antigravity's ACP command and environment; regular sessions use the local `agy` CLI. */
+  antigravity?: Omit<AntigravityOptions, "store" | "profiles" | "dir">;
   /** Tests: what reads and fixes a DSH session's folder permissions (folder-access.ts); null for none. */
   dshFolderAccess?: FolderAccess | null;
   /** Tests: the wait between a set-up folder's scans after write turns. */
@@ -189,6 +192,7 @@ export async function startHost(options: StartHostOptions): Promise<RunningHost>
   let claude: ClaudeRuntime | undefined;
   let dsh: DshRuntime | undefined;
   let pi: PiRuntime | undefined;
+  let antigravity: AntigravityRuntime | undefined;
   let deepseek: DeepSeekRuntime | undefined;
   try {
     // An earlier Host's 「asked to stop」 mark: this one has not been asked.
@@ -223,7 +227,7 @@ export async function startHost(options: StartHostOptions): Promise<RunningHost>
       // DSH sessions need a built clone (设置 → 模型), Claude sessions a Claude Code (the portable build ships none); until
       // then the profile stays out of the pickers.
       unavailable: (p) =>
-        p.runtime === "deepseek" ? (credentials.read(p.credentialId ?? "deepseek-v4") ? undefined : "请先保存 DeepSeek API Key") : p.runtime === "dsh" && !options.dshAgent ? (dshUnavailable(liveKv) ?? undefined) : p.runtime === "claude" && !findClaudeCode() ? CLAUDE_CODE_MISSING : p.runtime === "pi" && !options.pi?.command ? (piUnavailable() ?? undefined) : undefined,
+        p.runtime === "deepseek" ? (credentials.read(p.credentialId ?? "deepseek-v4") ? undefined : "请先保存 DeepSeek API Key") : p.runtime === "dsh" && !options.dshAgent ? (dshUnavailable(liveKv) ?? undefined) : p.runtime === "claude" && !findClaudeCode() ? CLAUDE_CODE_MISSING : p.runtime === "pi" && !options.pi?.command ? (piUnavailable() ?? undefined) : p.runtime === "antigravity" && !options.antigravity?.agent ? (agyUnavailable() ?? undefined) : undefined,
     });
     const profiles = channels.profiles;
     manager = options.servers
@@ -328,8 +332,18 @@ export async function startHost(options: StartHostOptions): Promise<RunningHost>
       mcpServers: { launch: (target, native): McpLaunch => service.mcp.launch(target, native) },
       ...options.pi,
     });
+    antigravity = new AntigravityRuntime({
+      store,
+      profiles,
+      dir: join(options.dataDir, "antigravity"),
+      mcp: () => mcp,
+      identities,
+      mcpServers: { launch: (target, native): McpLaunch => service.mcp.launch(target, native) },
+      ...(options.stopGraceMs !== undefined ? { stopGraceMs: options.stopGraceMs } : {}),
+      ...options.antigravity,
+    });
     deepseek = new DeepSeekRuntime(store, profiles, { credentials, ...(options.deepseekClient ? { client: options.deepseekClient } : {}), tools: (id): ReturnType<typeof amoToolsFor> => amoToolsFor(service, { sessionId: id }), instructions: (id): string => `${amoInstructions(service)}\n\n${roleCard(service, id)}`, skills: { ...(options.codexEnv?.CODEX_HOME ? { codexHome: options.codexEnv.CODEX_HOME } : {}), claudeHome: localClaudeHome } });
-    const runtime = new RuntimeRouter(store, profiles, { codex, claude, dsh, deepseek, pi });
+    const runtime = new RuntimeRouter(store, profiles, { codex, claude, dsh, deepseek, pi, antigravity });
     const liveStore = store;
     const service = new HostService(store, runtime, profiles, {
       deferWorkflows: true,
@@ -397,6 +411,7 @@ export async function startHost(options: StartHostOptions): Promise<RunningHost>
     const finalClaude = claude;
     const finalDsh = dsh;
     const finalPi = pi;
+    const finalAntigravity = antigravity;
     const finalDeepSeek = deepseek;
     // 2026-10-27: DSH turns that ended without their tokens and speed get them from DSH's logs, once the Host settled.
     setTimeout(() => {
@@ -436,6 +451,7 @@ export async function startHost(options: StartHostOptions): Promise<RunningHost>
         await finalClaude.closeAll();
         await finalDsh.closeAll();
         await finalPi.closeAll();
+        await finalAntigravity.closeAll();
         await finalDeepSeek.closeAll();
         const s = finalManager ?? options.servers;
         if (keepServers) s?.detachAll?.();
@@ -452,6 +468,7 @@ export async function startHost(options: StartHostOptions): Promise<RunningHost>
     await http?.close();
     await dsh?.closeAll();
     await pi?.closeAll();
+    await antigravity?.closeAll();
     await deepseek?.closeAll();
     await manager?.stopAll();
     store?.close();

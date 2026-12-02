@@ -829,6 +829,7 @@ const PERMISSIONS: Record<PeerRuntime, Record<PermissionLevel, string>> = {
   claude: { "read-only": "plan", write: "auto", full: "bypassPermissions" },
   dsh: { "read-only": "read-only", write: "workspace-write", full: "full-access" },
   pi: { "read-only": "read-only", write: "workspace-write", full: "full-access" },
+  antigravity: { "read-only": "read-only", write: "ask", full: "full-access" },
   deepseek: { "read-only": "read-only", write: "workspace-write", full: "full-access" },
 };
 /** Each runtime's permission options, narrowest first (for 「不比开它的会话宽」 on the same CLI). */
@@ -837,6 +838,7 @@ const PERMISSION_ORDER: Record<PeerRuntime, string[]> = {
   claude: ["plan", "default", "acceptEdits", "auto", "bypassPermissions"],
   dsh: ["read-only", "workspace-write", "full-access"],
   pi: ["full-access"],
+  antigravity: ["sandbox", "ask", "full-access"],
   deepseek: ["read-only", "full-access"],
 };
 
@@ -866,6 +868,10 @@ export function peerPermission(caller: { runtime: PeerRuntime; permission: strin
     if (level && level !== "full") throw new HostError("bad_request", "Pi 暂不支持只读或工作区沙箱权限，请选择支持这些权限的模型；Pi 只能使用完全访问。");
     if (caller && permissionLevel(caller.runtime, caller.permission) < 2) throw new HostError("bad_request", `你自己的权限是 ${caller.permission}，开的 Pi 会话不能比你宽；Pi 只能使用完全访问，请选择支持只读或工作区沙箱的模型。`);
     return caller || level ? "full-access" : undefined;
+  }
+  if (runtime === "antigravity") {
+    if (level === "read-only") throw new HostError("bad_request", "Antigravity 首版暂不支持只读权限，请选择支持只读权限的模型。");
+    if (caller && permissionLevel(caller.runtime, caller.permission) === 0) throw new HostError("bad_request", `你自己的权限是 ${caller.permission}，开的 Antigravity 会话不能比你宽；Antigravity 首版暂不支持只读权限，请选择支持只读的模型。`);
   }
   const usable = (id: string) => !choices || choices.permissions.some((p) => p.id === id && !p.unavailable);
   const forLevel = (l: PermissionLevel) => {

@@ -185,13 +185,18 @@ export function SubSessionDialog({
       <details className="subsession-more">
         <summary>更多：权限（现在：{LEVELS.find((l) => l.id === (chosenPermission ?? null))!.label}）</summary>
         <div className="settings-row" role="group" aria-label="权限">
-          {LEVELS.map((l) => (
-            <button key={l.label} type="button" className="chip small" title={profile?.runtime === "pi" && l.id && l.id !== "full" ? "Pi 不支持只读或工作区沙箱" : l.hint} disabled={profile?.runtime === "pi" && l.id !== null && l.id !== "full"} aria-pressed={(chosenPermission ?? null) === l.id} onClick={() => setPermission(l.id)}>
-              {l.label}
-            </button>
-          ))}
+          {LEVELS.map((l) => {
+            const disabled = (profile?.runtime === "pi" && l.id !== null && l.id !== "full") || (profile?.runtime === "antigravity" && l.id === "read-only");
+            const title = profile?.runtime === "pi" && l.id && l.id !== "full" ? "Pi 不支持只读或工作区沙箱" : profile?.runtime === "antigravity" && l.id === "read-only" ? "Antigravity 首版暂不支持只读" : l.hint;
+            return (
+              <button key={l.label} type="button" className="chip small" title={title} disabled={disabled} aria-pressed={(chosenPermission ?? null) === l.id} onClick={() => setPermission(l.id)}>
+                {l.label}
+              </button>
+            );
+          })}
         </div>
         {profile?.runtime === "pi" && <span className="settings-hint">Pi 仅支持完全访问。从只读或工作区会话开启时，默认会拒绝；选择「完全放开」表示你明确允许完全访问。</span>}
+        {profile?.runtime === "antigravity" && <span className="settings-hint">Antigravity 首版暂不支持只读权限；默认使用询问审批。</span>}
       </details>
       {spec && (
         <span className="subsession-preview" data-testid="subsession-preview">

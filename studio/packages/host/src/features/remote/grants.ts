@@ -57,6 +57,7 @@ export const PERMISSION_OF: Record<Exclude<ModelProfile["runtime"], "remote">, R
   claude: { "read-only": "plan", write: "acceptEdits", full: "bypassPermissions" },
   dsh: { "read-only": "read-only", write: "workspace-write", full: "full-access" },
   pi: { "read-only": "read-only", write: "workspace-write", full: "full-access" },
+  antigravity: { "read-only": "read-only", write: "ask", full: "full-access" },
   deepseek: { "read-only": "read-only", write: "workspace-write", full: "full-access" },
 };
 

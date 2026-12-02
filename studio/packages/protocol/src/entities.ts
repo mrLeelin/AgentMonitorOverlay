@@ -100,13 +100,14 @@ export interface Topic {
 /**
  * `dsh`: DeepSeek through a DeepSeek Harness source clone over ACP (stage 17, plans/done/stage-17-dsh.md).
  * `deepseek`: Studio's direct official API client, with its own persisted history and tools; no external CLI.
- * `pi`: the person's installed Pi CLI over RPC, with Pi's own provider login and model configuration. `remote`
- * (远程, step 2, 2026-10-29): this computer's copy of a session that runs on a paired device; what is sent to it goes
+ * `pi`: the person's installed Pi CLI over RPC, with Pi's own provider login and model configuration.
+ * `antigravity`: the person's installed Antigravity CLI (`agy acp`) over ACP, reusing local Antigravity sign-in.
+ * `remote` (远程, step 2, 2026-10-29): this computer's copy of a session that runs on a paired device; what is sent to it goes
  * there through the team server (features/remote/).
  */
-export type SessionRuntime = "codex" | "claude" | "dsh" | "deepseek" | "pi" | "remote";
+export type SessionRuntime = "codex" | "claude" | "dsh" | "deepseek" | "pi" | "antigravity" | "remote";
 /** How the runtime is named next to a profile ("Codex · DeepSeek", "DSH · DeepSeek"). */
-export const RUNTIME_LABELS: Record<SessionRuntime, string> = { codex: "Codex", claude: "Claude", dsh: "DSH", deepseek: "API 直连", pi: "Pi", remote: "远程" };
+export const RUNTIME_LABELS: Record<SessionRuntime, string> = { codex: "Codex", claude: "Claude", dsh: "DSH", deepseek: "API 直连", pi: "Pi", antigravity: "Antigravity", remote: "远程" };
 export type SessionKind = "main" | "fork" | "sub";
 
 /**

@@ -312,7 +312,7 @@
         { "label": "内置 profile", "path": "studio/packages/host/src/runtime/profiles.ts", "anchor": "BUILTIN" },
         { "label": "额度栏", "path": "studio/packages/ui/src/board/UsageFooter.tsx" }
       ],
-      "related": ["runtime.claude", "runtime.codex", "runtime.dsh", "runtime.pi", "flow.remoteUsage", "studio.config"],
+      "related": ["runtime.claude", "runtime.codex", "runtime.dsh", "runtime.pi", "runtime.antigravity", "flow.remoteUsage", "studio.config"],
       "next": ["studio/plans/done/stage-14.md"]
     },
     {
@@ -441,14 +441,14 @@
       "label": "runtime 公共层：路由、发送、自动压缩",
       "aliases": ["runtime", "RuntimeRouter", "RuntimeBase", "agent-env", "自动压缩", "auto compact", "items"],
       "category": "runtime",
-      "purpose": "五个模型后端（Codex、Claude、DSH、DeepSeek API 直连、Pi）共用的接口和路由：RuntimeRouter 按 profile 启动新会话，已有会话按自身 runtime 路由；会话行（items）、自动压缩、agent 命令的环境变量和 PATH。",
+      "purpose": "六个模型后端（Codex、Claude、DSH、DeepSeek API 直连、Pi、Antigravity）共用的接口和路由：RuntimeRouter 按 profile 启动新会话，已有会话按自身 runtime 路由；会话行（items）、自动压缩、agent 命令的环境变量和 PATH。",
       "anchors": [
         { "label": "接口和路由", "path": "studio/packages/host/src/runtime/runtime.ts", "anchor": "export class RuntimeRouter" },
         { "label": "会话行", "path": "studio/packages/host/src/runtime/items.ts" },
         { "label": "自动压缩", "path": "studio/packages/host/src/runtime/compact.ts" },
         { "label": "agent 命令的环境", "path": "studio/packages/host/src/runtime/agent-env.ts" }
       ],
-      "related": ["runtime.claude", "runtime.codex", "runtime.dsh", "runtime.pi", "studio.sessions"],
+      "related": ["runtime.claude", "runtime.codex", "runtime.dsh", "runtime.pi", "runtime.antigravity", "studio.sessions"],
       "next": ["studio/plans/host-structure.md"]
     },
     {
@@ -494,7 +494,7 @@
       "anchors": [
         { "label": "DshRuntime", "path": "studio/packages/host/src/runtime/dsh/dsh-runtime.ts", "anchor": "export class DshRuntime" },
         { "label": "API 直连", "path": "studio/packages/host/src/runtime/deepseek/deepseek-runtime.ts", "anchor": "export class DeepSeekRuntime" },
-        { "label": "ACP 连接", "path": "studio/packages/host/src/runtime/dsh/acp.ts", "anchor": "export class AcpConnection" },
+        { "label": "ACP 连接", "path": "studio/packages/host/src/runtime/acp/connection.ts", "anchor": "export class AcpConnection" },
         { "label": "子 agent", "path": "studio/packages/host/src/runtime/dsh/subagents.ts", "anchor": "export class DshSubagents" },
         { "label": "会话日志", "path": "studio/packages/host/src/runtime/dsh/session-log.ts" },
         { "label": "设置 → DSH", "path": "studio/packages/host/src/features/dsh/service.ts", "anchor": "export class DshFeature" }
@@ -517,6 +517,21 @@
       ],
       "related": ["runtime.common", "studio.channels", "studio.sessions", "host.agentMcp"],
       "next": ["studio/plans/done/pi-runtime.md", "studio/packages/host/src/runtime/pi/pi-runtime.ts"]
+    },
+    {
+      "id": "runtime.antigravity",
+      "label": "Antigravity runtime（本机 agy CLI，ACP）",
+      "aliases": ["Antigravity", "反重力", "agy", "AntigravityRuntime", "Gemini", "ACP"],
+      "category": "runtime",
+      "purpose": "Antigravity 会话通过本机 agy acp --process-per-session 运行，复用本机 Antigravity App / agy 登录态（或 GEMINI_API_KEY）；共用 AcpConnection 传输层。动态读取模型与思考强度，默认询问审批，支持沙箱与完全访问、图片、排队/立即发送/中断、冷恢复及 AMO MCP。首版暂不支持只读主控、终端接管和分支。",
+      "anchors": [
+        { "label": "AntigravityRuntime", "path": "studio/packages/host/src/runtime/antigravity/antigravity-runtime.ts", "anchor": "export class AntigravityRuntime" },
+        { "label": "agy 定位与启动", "path": "studio/packages/host/src/runtime/antigravity/launch.ts", "anchor": "export function resolveAgyCommand" },
+        { "label": "ACP 公共连接", "path": "studio/packages/host/src/runtime/acp/connection.ts", "anchor": "export class AcpConnection" },
+        { "label": "设置中的 Antigravity 说明", "path": "studio/packages/ui/src/settings/ModelsPage.tsx", "anchor": "antigravity-section" }
+      ],
+      "related": ["runtime.common", "runtime.dsh", "studio.channels", "studio.sessions", "host.agentMcp"],
+      "next": ["studio/plans/done/antigravity-runtime.md", "studio/packages/host/src/runtime/antigravity/antigravity-runtime.ts"]
     },
     {
       "id": "app.shell",

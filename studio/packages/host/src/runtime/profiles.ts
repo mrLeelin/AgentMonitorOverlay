@@ -45,6 +45,8 @@ export const BUILTIN_PROFILES: readonly ModelProfile[] = [
   { id: "dsh-deepseek", label: "DeepSeek", runtime: "dsh", provider: "deepseek-official", model: null, credentialId: "deepseek-v4" },
   // Pi keeps its own provider login and model configuration in ~/.pi/agent.
   { id: "pi", label: "Pi", runtime: "pi", provider: null, model: null },
+  // Antigravity runs through the local `agy acp` server and reuses the local Antigravity sign-in.
+  { id: "antigravity", label: "Antigravity", runtime: "antigravity", provider: null, model: null },
 ];
 
 /** Built-in profiles whose site tells the balance (设置 → 模型, 左下角额度). */

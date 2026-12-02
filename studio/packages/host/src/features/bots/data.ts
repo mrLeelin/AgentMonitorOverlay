@@ -2,7 +2,7 @@ import { defaultBotPermission, type BotInput, type BotSkillRef, type Id, type Se
 import type { Store } from "../../store/store.js";
 import { TASK_EXECUTOR_PREFIX } from "../../store/kv-keys.js";
 import { HostError } from "../../core/shared.js";
-import { claudePermissions, codexPermissions, DSH_PERMISSIONS } from "../../runtime/choices.js";
+import { ANTIGRAVITY_PERMISSIONS, claudePermissions, codexPermissions, DSH_PERMISSIONS } from "../../runtime/choices.js";
 import { readBotFiles } from "./files.js";
 
 export const BOTS_ENABLED_KEY = "bots.enabled";
@@ -38,7 +38,7 @@ export function enabledExecutorBot(store: Store, botId: Id): BotInput {
 
 export function botPermission(value: unknown, runtime: Session["runtime"], claudeBaseUrl?: string): string {
   if (value == null) return defaultBotPermission(runtime);
-  const choices = runtime === "claude" ? claudePermissions(claudeBaseUrl) : runtime === "dsh" ? DSH_PERMISSIONS : codexPermissions(null);
+  const choices = runtime === "claude" ? claudePermissions(claudeBaseUrl) : runtime === "dsh" ? DSH_PERMISSIONS : runtime === "antigravity" ? ANTIGRAVITY_PERMISSIONS : codexPermissions(null);
   const option = choices.find((item) => item.id === value);
   if (!option || option.unavailable) throw new HostError("bad_request", option?.unavailable ?? "请选择该 Bot 模型渠道支持的权限。");
   return option.id;

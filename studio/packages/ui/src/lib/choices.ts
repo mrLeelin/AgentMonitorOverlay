@@ -14,6 +14,7 @@ export const effortLabel = (e: string) => EFFORT_LABELS[e] ?? e;
 // and the channels themselves (a channel's model list, 10-22) change what the Host answers, so a change to either drops
 // the cache and the pickers ask again. `profiles.updated` does not say which channel changed: every profile is asked.
 const cache = new Map<string, Promise<ProfileChoices>>();
+const forceRefresh = new Set<string>();
 const CHANGED = "amo:choices-changed";
 let prefsSeen: string | null = null;
 const dropChoices = () => {
@@ -23,6 +24,7 @@ const dropChoices = () => {
 
 /** Native CLIs can change their login and model list outside Studio, without a Host settings event. */
 export function reloadProfileChoices(profileId: string): void {
+  forceRefresh.add(profileId);
   cache.delete(profileId);
   window.dispatchEvent(new Event(CHANGED));
 }
@@ -47,7 +49,8 @@ export function storedChoices(profileId: string): ProfileChoices | null {
 export function loadChoices(link: HostLink, profileId: string): Promise<ProfileChoices> {
   let p = cache.get(profileId);
   if (!p) {
-    p = call(link, "GET /api/profiles/:id/choices", { id: profileId });
+    const refresh = forceRefresh.delete(profileId);
+    p = call(link, "GET /api/profiles/:id/choices", { id: profileId }, undefined, refresh ? { refresh: "1" } : {});
     p.then((c) => writeStoredJson(storedKey(profileId), c), () => cache.delete(profileId));
     cache.set(profileId, p);
   }
