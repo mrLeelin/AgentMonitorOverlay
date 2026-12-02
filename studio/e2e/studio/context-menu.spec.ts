@@ -23,6 +23,39 @@ async function openMarkdownReply(s: Studio) {
   return { reply, session: created.session };
 }
 
+test("mouse-selected text is visible on the sent message in both themes", async () => {
+  studio = await launchStudio();
+  const { app, page } = studio;
+  await openMarkdownReply(studio);
+  const message = page.getByTestId("msg-user").first();
+  const text = message.locator(".msg-text");
+  for (const theme of ["dark", "light"]) {
+    await page.evaluate((value) => { document.documentElement.dataset.theme = value; }, theme);
+    await text.scrollIntoViewIfNeeded();
+    const { x, y, width, height } = (await text.boundingBox())!;
+    await page.mouse.move(x + 1, y + height / 2);
+    await page.mouse.down();
+    await page.mouse.move(x + width - 1, y + height / 2, { steps: 8 });
+    await page.mouse.up();
+    await expect.poll(() => page.evaluate(() => window.getSelection()?.toString())).toBe("[[markdown]]");
+
+    const contrast = await text.evaluate((span) => {
+      const selection = getComputedStyle(span, "::selection");
+      const bubble = getComputedStyle(span.closest(".msg-user")!);
+      const luminance = (rgb: string) => rgb.match(/\d+/g)!.slice(0, 3).reduce((total, channel, i) => {
+        const value = Number(channel) / 255;
+        return total + [0.2126, 0.7152, 0.0722][i]! * (value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4);
+      }, 0);
+      const ratio = (a: number, b: number) => (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+      const highlight = luminance(selection.backgroundColor);
+      return { bubble: ratio(highlight, luminance(bubble.backgroundColor)), text: ratio(highlight, luminance(selection.color)) };
+    });
+    expect(contrast.bubble, `${theme} highlight against the message bubble`).toBeGreaterThanOrEqual(1.5);
+    expect(contrast.text, `${theme} selected text against the highlight`).toBeGreaterThanOrEqual(4.5);
+    await screenshot(app, "studio", `chat-selection-${theme}`, page);
+  }
+});
+
 // 2026-10-19: what was the right-click menu on selected text (添加批注 / 引用到输入框 / 复制) is the bar that comes up
 // with the selection — 批注 / 引用 / 复制 / 书签; a right-click on a selection opens nothing.
 test("selection bar: annotate, quote into the composer, copy; no right-click menu", async () => {

@@ -50,6 +50,8 @@
   --r-l: 10px;
   --r-btn: 6px;
 }
+/* The message bubble uses --selected already, so text selection needs its own colour. */
+.studio-workbench .thread ::selection { background: light-dark(#a2be74, #92b466); color: #182311; }
 .studio-workbench .btn-primary { background: var(--action-fill); color: #1a2414; border-color: var(--action-fill); }
 .studio-workbench .btn-primary:hover:not(:disabled) { background: var(--action-fill-hover); }
 .studio-workbench :is(.topbar, .column-head) { border-bottom-color: var(--border); }
