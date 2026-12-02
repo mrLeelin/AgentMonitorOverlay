@@ -11,7 +11,8 @@ import { readSetups, rememberSetups } from "./setups.js";
 import { newId } from "../../store/store.js";
 import type { ContextBreakdown, SessionContextUsage, SessionForkOptions, SessionForkRequest, SessionGoalState, SessionGoalUpdate } from "@amo-studio/protocol";
 import { createForkWorktree, forkGitOptions } from "./fork-worktree.js";
-import { planeManagedScope, planeSharedUnityWorker } from "../../store/plane-bot.js";
+import { planeManagedScope, planeSharedUnityWorker, usesPlaneLeadTree } from "../../store/plane-bot.js";
+import { keptInPlace, leadPolicyRoot, usesLeadTree } from "../../store/lead-tree.js";
 import { assertBotTaskEnabled, isBotHome, isBotTask, taskExecutor } from "../bots/data.js";
 import { hasLeadAppointment } from "../../core/bot-lead-access.js";
 
@@ -314,8 +315,23 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
   async forkOptions(sessionId: Id): Promise<SessionForkOptions> {
     const s = this.requireTurnForkSession(sessionId);
     const cwd = s.cwd ?? this.store.getWorkspace(s.workspaceId)?.path;
-    if (planeSharedUnityWorker(this.store, s.taskId) || s.taskId && planeManagedScope(this.store, s.taskId)?.use_worktree === 0) return { git: null };
+    if (planeSharedUnityWorker(this.store, s.taskId) || s.taskId && planeManagedScope(this.store, s.taskId)?.use_worktree === 0 || this.ownCheckoutRefusal(s.taskId)) return { git: null };
     return { git: cwd && !this.isLeadSession(s) ? await this.wrap(() => forkGitOptions(cwd)) : null };
+  }
+
+  /**
+   * Why a task's branch may not get a checkout of its own (总主控的共享执行树, 2026-12-02): under a top lead that decided
+   * where its management tree works, cards stay in its tree or the project folder, as task creation and dispatch already
+   * hold them. Tasks under leads from before keep branching into new worktrees.
+   */
+  private ownCheckoutRefusal(taskId: Id | null): string | null {
+    if (!taskId) return null;
+    const plane = planeManagedScope(this.store, taskId);
+    if (plane && usesPlaneLeadTree(this.store, plane)) return "这张卡在本单的共享执行树里工作，分支会话也留在这棵树里，不能新建工作树。";
+    const root = leadPolicyRoot(this.store, taskId);
+    if (!root || root.id === taskId) return null;
+    if (!usesLeadTree(this.store, root.id)) return "总主控选择了不用工作树，分支会话也在原项目目录，不能新建工作树。";
+    return keptInPlace(this.store, taskId) ? "这张卡在执行树建好之前已经在原项目目录开工，分支会话也留在原目录，不能新建工作树。" : "这张卡在总主控的执行树里工作，分支会话也留在这棵树里，不能新建工作树。";
   }
 
   async fork(sessionId: Id, profileId?: Id, target?: Pick<SessionForkRequest, "newWorktree" | "branch"> & { turnItemId: Id }): Promise<Session> {
@@ -335,6 +351,8 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
     }
     if (target.newWorktree && this.isLeadSession(s)) throw new HostError("read_only", "主控会话只能在当前目录创建会话分支。");
     if (target.newWorktree && s.taskId && planeManagedScope(this.store, s.taskId)?.use_worktree === 0) throw new HostError("conflict", "此 Plane 工单的执行目录已锁定为项目原目录。");
+    const refusal = target.newWorktree ? this.ownCheckoutRefusal(s.taskId) : null;
+    if (refusal) throw new HostError("conflict", refusal);
     return this.f.tasks.trackSessionStart(s.taskId, () => this.wrap(async () => {
       const projectDir = this.store.getWorkspace(s.workspaceId)?.path;
       if (!target.newWorktree) return this.runtime.fork(sessionId, profileId, { lastTurnId: turn.turnId });

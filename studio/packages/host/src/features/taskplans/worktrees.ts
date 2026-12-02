@@ -8,7 +8,7 @@ import { isCommon, isManagedBy, isObjectId, type Id, type Session, type Task, ty
 import { HostError } from "../../core/shared.js";
 import { newId, type Store } from "../../store/store.js";
 import { assertPlaneManagedBase, planeManagedMemberVersion, planeManagedScope, usesPlaneLeadTree, usesPlaneSharedTree, usesPlaneSharedUnity, type PlaneManagedScope } from "../../store/plane-bot.js";
-import { enableLeadTree, keepLeadInProject, keepStartedInPlace, keptInPlace, leadHomeInPlace, leadPolicyRoot, leadTreeRoot, underIncludingArchived, usesLeadTree } from "../../store/lead-tree.js";
+import { enableLeadTree, keepLeadInProject, keepStartedInPlace, keptInPlace, leadHomeInPlace, leadPolicyRoot, leadTreeRoot, setLeadHomeInPlace, underIncludingArchived, usesLeadTree } from "../../store/lead-tree.js";
 import { git } from "../gitreview/git.js";
 import { prepareWorktreeDirectory, refsWorktreeStorage, type RefsWorktree } from "../sessions/refs-worktree.js";
 import { finishUnityClone, tryUnityClone, unityCacheRoot, unityProjects } from "../sessions/unity-worktree.js";
@@ -485,6 +485,19 @@ export class TaskPlanWorktrees {
     if (!usesLeadTree(this.store, rootId) || !head || leadHomeInPlace(this.store, rootId)) return false;
     this.assignLeadTree(rootId, root.workspaceId, head);
     return true;
+  }
+
+  /**
+   * A top lead that has not run yet moved to another project (2026-12-02): its own project's place is decided again there,
+   * as at its appointment. A tree written for the old project stays that project's tree for cards dispatched there.
+   */
+  moveLeadHome(rootId: Id): void {
+    const root = this.liveTask(rootId);
+    if (root.managerTaskId || !usesLeadTree(this.store, rootId)) return;
+    const workspace = this.store.getWorkspace(root.workspaceId);
+    const head = workspace && !isCommon(workspace) ? this.projectHead(root.workspaceId) : null;
+    setLeadHomeInPlace(this.store, rootId, !head);
+    if (head) this.assignLeadTree(rootId, root.workspaceId, head);
   }
 
   /**

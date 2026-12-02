@@ -107,6 +107,12 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "sessions"
     const term = facts.task ? this.assertLead(sessionId, facts.task.id) : null;
     const plane = facts.task ? planeManagedScope(this.store, facts.task.id) : undefined;
     if (plane) assertPlaneManagedBase(this.store, plane);
+    // 总主控的共享执行树 (2026-12-02): a re-approved job's new version has a tree of its own, and the lead's session moves
+    // into it only after its current turn. Until then the old session must not dispatch: its cards would work in a tree
+    // it cannot read.
+    if (plane && term && usesPlaneLeadTree(this.store, plane) && !this.worktrees.isLeadCheckout(facts.task!.id, this.requireSession(sessionId).cwd ?? "")) {
+      throw new HostError("conflict", "Plane 计划已换版，这个主控会话还在旧版的执行树里，不能再派工。新版主控会话开工后会在新版的执行树里按新计划派工；如果这次交接被取消了，请在任务页点「更换机器人」重新开一个主控会话。");
+    }
     if (facts.topic?.archivedAt || this.requireSession(sessionId).archivedAt || this.requireSession(sessionId).writer === "archived") throw new HostError("read_only", "提案来源会话或专题已归档。");
     const operationKey = optionalText(input.operationKey, "operationKey", 200);
     if (input.operationKey !== undefined && !operationKey) throw new HostError("bad_request", "operationKey must be non-empty text");

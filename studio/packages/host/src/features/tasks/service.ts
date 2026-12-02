@@ -449,6 +449,10 @@ export class TasksFeature extends Feature<"canvases" | "config" | "mcp" | "remot
         if (current.leadMode === "local" && this.store.listSessions({ taskId: id }).some((session) => session.kind === "main")) throw new HostError("conflict", "已有主控会话使用当前项目，请在新项目新建主控任务。");
         if (this.f.remote.grants.of(id).length) throw new HostError("conflict", "请先收回这个任务的远程授权，再切换工作区。");
         if (this.hasStartingSession(id)) throw new HostError("conflict", "任务有会话正在创建，等待创建结束后再切换工作区。");
+        // 总主控的共享执行树 (2026-12-02): a top lead's sessions read in its own project's tree; one that ran stays with it.
+        if (usesLeadTree(this.store, id) && !current.managerTaskId && this.store.listSessions({ taskId: id }).some((session) => !session.archivedAt)) {
+          throw new HostError("conflict", "总主控已在当前项目的执行树里开过会话，换项目请在新项目新建主控任务。");
+        }
       }
       clean.workspaceId = workspaceId;
     }
@@ -460,6 +464,7 @@ export class TasksFeature extends Feature<"canvases" | "config" | "mcp" | "remot
     const startingTopicTask = !!nextTopic && current.column === "todo" && clean.column === "doing";
     if (reassigning) this.checkManagementPlacement({ ...current, ...clean });
     const treeBefore = reassigning ? leadTreeRoot(this.store, id)?.id ?? null : null;
+    const movingProject = clean.workspaceId !== undefined && clean.workspaceId !== current.workspaceId;
     const update = () => {
       const movingLocalLead = current.leadMode === "local" && clean.topicId !== undefined;
       if (!movingLocalLead && clean.topicId !== undefined && current.topicId) this.f.canvases.leaveCanvas(current.topicId, id);
@@ -480,9 +485,11 @@ export class TasksFeature extends Feature<"canvases" | "config" | "mcp" | "remot
       // within the same management tree changes nothing.
       const treeAfter = reassigning ? leadTreeRoot(this.store, id) : null;
       if (treeAfter && treeAfter.id !== treeBefore) keepStartedInPlace(this.store, [task, ...underIncludingArchived(this.store, id)]);
+      // A top lead that has not run yet moved to another project: its own project's tree follows it.
+      if (movingProject) this.moveLeadHome?.(id);
       return task;
     };
-    return reassigning || clean.topicId !== undefined || startingTopicTask ? this.host.transaction(update) : update();
+    return reassigning || clean.topicId !== undefined || startingTopicTask || movingProject ? this.host.transaction(update) : update();
   }
 
   /** Archives the task with all its sessions (forks and subagents included). */
@@ -786,6 +793,8 @@ export class TasksFeature extends Feature<"canvases" | "config" | "mcp" | "remot
   prepareWorktree?: (taskId: Id, beforeAllocate?: () => void) => Promise<{ cwd: string } | null>;
   /** Records a new top lead's tree policy (总主控的共享执行树, 2026-12-02); wired to taskPlans in service.ts. */
   startLeadTree?: (rootId: Id, useTree: boolean) => boolean;
+  /** A top lead that has not run yet moved to another project: decides its own project's place there again (2026-12-02). */
+  moveLeadHome?: (rootId: Id) => void;
 
   private async startPreparedSession(owner: { taskId: Id | null; topicId: Id | null }, workspace: Workspace, input: NewSessionInput, cwd?: string, beforeDispatch?: () => void, confirmedEarly?: readonly Id[]): Promise<Session> {
     const purpose = publicMessagePurpose(input.purpose);

@@ -225,9 +225,15 @@ export function ResultEvidence({ link, rootId, header, review, tasks, onRefresh,
         // When no session ever ran in that tree, the Host leaves the lead's own session in the row: nothing to open it with.
         const workspaceId = tree.workspaceId ?? task?.workspaceId;
         const reviewable = !!workspaceId && !(tree.workspaceId && tree.workspaceId !== task?.workspaceId && tree.sessionId === result.sessionId);
-        const changed = tree.changedPaths ? ` · 改动 ${tree.changedPaths.length} 个文件${tree.workingTreeDirty ? "（含未提交）" : ""}` : "";
+        // Every frozen file is listed (2026-12-02): Git Review opens in the project's folder, so a project in a subfolder of its
+        // repository does not show the root files (a lock file) its tree's evidence holds.
+        const paths = tree.changedPaths;
         return <div className="lead-workflow-row" key={`${tree.taskId}:${tree.sessionId}:${tree.cwd}`}>
-          <strong>{tree.title || task?.title || "执行任务"}</strong><span className="side-note">{tree.cwd}</span><span className="side-note">基准 {tree.baseCommit}{tree.headCommit ? ` · 提交 ${tree.headCommit}` : ""}{changed}</span>
+          <strong>{tree.title || task?.title || "执行任务"}</strong><span className="side-note">{tree.cwd}</span><span className="side-note">基准 {tree.baseCommit}{tree.headCommit ? ` · 提交 ${tree.headCommit}` : ""}{paths?.length === 0 ? " · 没有改动文件" : ""}</span>
+          {!!paths?.length && <details className="lead-workflow-files"><summary>改动 {paths.length} 个文件{tree.workingTreeDirty ? "（含未提交）" : ""}</summary>
+            <span className="side-note">路径从仓库根目录算起。「查看实际改动」只显示项目文件夹里的改动，文件夹外的以这份清单为准。</span>
+            <ul>{paths.map((path) => <li key={path}>{path}</li>)}</ul>
+          </details>}
           {reviewable && <button type="button" className="link-btn" onClick={() => openReview({ workspaceId: workspaceId!, sessionId: tree.sessionId, worktreeSessionId: tree.sessionId, base: tree.baseCommit })}>查看实际改动</button>}
         </div>;
       })}

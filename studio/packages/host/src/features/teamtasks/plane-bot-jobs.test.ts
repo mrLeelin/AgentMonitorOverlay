@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { dpapi } from "@amo-studio/account";
@@ -619,6 +619,21 @@ it("routes a managed worker's native questions and permissions through its Bot w
   expect((await jobs.attention())[0]).toMatchObject({ state: "executing" });
   expect((await jobs.forItem(itemId))?.requests).toBeUndefined();
   host.off("event", events);
+});
+
+it("refuses an intake with its own worktree before Plane moves the item when the base records the project folder as a file", async () => {
+  const { host, request, jobs, repo, git } = prepare(undefined, "tool", false);
+  // The base records tool as a file; on disk the person made it the registered folder and has not committed that yet.
+  git("rm", "-r", "-q", "--", "tool");
+  writeFileSync(join(repo, "tool"), "a file");
+  git("add", "--", "tool");
+  git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "-qm", "tool as a file");
+  rmSync(join(repo, "tool"));
+  mkdirSync(join(repo, "tool"));
+  const claim = vi.spyOn(host.teamTasks.board, "startPlaneBotItem");
+  const failed = await jobs.intake(itemId, { ...request, useWorktree: true });
+  expect(failed).toMatchObject({ manualIntake: true, state: "failed", error: expect.stringContaining("Git 基准里的「tool」不是文件夹"), taskId: null });
+  expect(claim).not.toHaveBeenCalled();
 });
 
 it("retries an interrupted manual intake without an independent worker or a duplicate topic", async () => {
@@ -1834,3 +1849,60 @@ it("gives a new job's lead one tree at approval, reads in it, and runs every car
   expect(gitAt(repo, "worktree", "list", "--porcelain").match(/^worktree /gm)).toHaveLength(2);
   await host.botLeads.flush();
 }, 30_000);
+
+// A re-approval whose old lead session still waits on a question: the handoff to the new version's session waits too.
+async function reapproveWhileOldLeadAsks() {
+  const fixture = prepare();
+  const { jobs, host, store, servers, request } = fixture;
+  servers.fakes.set("test", await startFakeAppServer({ script: (ctx) => ctx.agentMessage("计划完成。") }));
+  await jobs.intake(itemId, request);
+  const plan = await waitForPlan(jobs);
+  const job = await jobs.approve(itemId, { ...approvalTarget, planHash: plan.planHash, execution: managedChoice(plan, "old-version") });
+  const rootId = job.rootTaskId!;
+  const lead = await vi.waitFor(() => {
+    const session = store.getSession(host.botLeads.currentTerm(rootId)?.sessionId ?? "");
+    expect(session?.status).toBe("idle");
+    return session!;
+  }, waitOptions);
+  const question = store.appendItem({ id: "old-lead-question", sessionId: lead.id, createdAt: new Date().toISOString(), type: "question", source: "codex-async", state: "pending", questions: [] });
+  await jobs.replan(job.botId, job.jobId!, { planHash: plan.planHash });
+  const newPlan = await waitForPlan(jobs);
+  expect(newPlan.planHash).not.toBe(plan.planHash);
+  await jobs.approve(itemId, { ...approvalTarget, planHash: newPlan.planHash, execution: managedChoice(newPlan, "new-version", job.topicId!) });
+  const term = host.botLeads.currentTerm(rootId)!;
+  expect(term).toMatchObject({ sessionId: lead.id, state: "handing-off" });
+  return { ...fixture, rootId, lead, question, term };
+}
+
+it("keeps a re-approved job's old lead session from dispatching in the old version's tree when the handoff is cancelled", async () => {
+  const { host, store, rootId, lead, term } = await reapproveWhileOldLeadAsks();
+  await expect(host.taskPlans.propose(lead.id, { summary: "交接中派工", tasks: [{ title: "实现" }] })).rejects.toThrow("只有现任主控");
+  // Cancelled, the old term is active again but its session still reads in the old version's tree.
+  const handoff = host.botLeads.taskView(rootId).state;
+  if (handoff?.kind !== "appointed" || !handoff.handoff) throw new Error("expected a pending handoff");
+  host.botLeads.control(rootId, { action: "cancel-handoff", operationId: "cancel-reapproval", expectedTerm: term, handoffOperationId: handoff.handoff.operationId });
+  expect(host.botLeads.currentTerm(rootId)).toMatchObject({ termId: term.termId, state: "active" });
+  await expect(host.taskPlans.propose(lead.id, { summary: "旧会话派工", tasks: [{ title: "实现" }] })).rejects.toThrow("Plane 计划已换版");
+  expect(store.listTasks().filter((task) => task.managerTaskId === rootId)).toEqual([]);
+  await host.botLeads.flush();
+}, 60_000);
+
+it("lets a re-approved job's new lead session dispatch in the new version's tree", async () => {
+  const { host, store, rootId, lead, question } = await reapproveWhileOldLeadAsks();
+  // Answered, the handoff goes on: the new session reads in the new version's tree and dispatches there.
+  if (question.type !== "question") throw new Error("expected a question");
+  host.publish({ type: "item.updated", item: store.replaceItem({ ...question, state: "answered" }) });
+  // A real session goes on with its turn and comes back idle, which wakes the handoff.
+  host.publish({ type: "session.upserted", session: store.updateSession(lead.id, { status: "idle" }) });
+  const next = await vi.waitFor(() => {
+    const term = host.botLeads.currentTerm(rootId), session = store.getSession(term?.sessionId ?? "");
+    expect(term?.generation).toBe(2);
+    expect(session?.status).toBe("idle");
+    return session!;
+  }, waitOptions);
+  expect(next.cwd).toBeTruthy();
+  expect(next.cwd).not.toBe(lead.cwd);
+  const dispatched = await host.taskPlans.propose(next.id, { summary: "新版派工", tasks: [{ title: "实现" }] });
+  expect(dispatched.created).toHaveLength(1);
+  await host.botLeads.flush();
+}, 60_000);

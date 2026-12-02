@@ -256,6 +256,7 @@ export class HostService extends EventEmitter<HostServiceEvents> {
     this.tasks.leadHandoffsUnblocked = () => { void this.botLeads.flush(); };
     this.tasks.prepareWorktree = (taskId, beforeAllocate) => this.taskPlans.worktrees.prepare(taskId, beforeAllocate);
     this.tasks.startLeadTree = (rootId, useTree) => this.taskPlans.worktrees.startLeadTree(rootId, useTree);
+    this.tasks.moveLeadHome = (rootId) => this.taskPlans.worktrees.moveLeadHome(rootId);
     router.checkTaskWorktree = (taskId, cwd, work) => this.taskPlans.worktrees.assertStartable(taskId, cwd ?? "", work);
     router.checkTaskDependencies = (taskId, purpose, sessionId, confirmed) => this.taskPlans.assertDependencyExecution(taskId, purpose, sessionId, confirmed);
   }

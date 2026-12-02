@@ -65,6 +65,10 @@ it("runs the top lead and every card it dispatches in one checkout, with no inte
   expect(() => service.taskPlans.worktrees.assign(store.getTask(first)!, base, [])).toThrow(/不能另建工作树/);
 
   await vi.waitFor(() => expect(store.getSession(source.id)?.status).toBe("idle"));
+  // A branch of the card stays in the tree as well: it offers no checkout of its own and refuses one.
+  expect(await service.sessions.forkOptions(source.id)).toEqual({ git: null });
+  const [done] = store.findItems(source.id, "turn", {}, { newest: true, limit: 1 });
+  await expect(service.sessions.fork(source.id, undefined, { newWorktree: true, turnItemId: done!.id })).rejects.toThrow(/在总主控的执行树里工作，分支会话也留在这棵树里/);
   const result = service.orchestration.submit(source.id, "已实现", "单测通过");
   expect(result.worktrees).toEqual([expect.objectContaining({ taskId: first, cwd: tree.cwd, baseCommit: base })]);
   service.orchestration.review(leadSession.id, result.id, true, "验收通过");
@@ -134,6 +138,13 @@ it("gives a new local top lead its tree when it is created, its session starts t
     .rejects.toThrow(/选择了不用工作树/);
   await expect(service.taskPlans.propose(inPlace.id, { summary: "不能另建", tasks: [{ title: "实现", execution: { kind: "worktree", baseCommit: base } }] })).rejects.toThrow(/选择了不用工作树/);
   expect(() => service.taskPlans.worktrees.assign(store.createTask({ title: "直接分配", workspaceId: alpha.id, topicId: topic.id, managerTaskId: plain.id }), base, [])).toThrow(/选择了不用工作树/);
+  // Nor does a branch of a card working in the project folder.
+  const inPlacePlan = await service.taskPlans.propose(inPlace.id, { summary: "原目录派一张", tasks: [{ title: "原目录卡" }] });
+  const inPlaceCard = store.listSessions({ taskId: inPlacePlan.created![0]!.taskId })[0]!;
+  await vi.waitFor(() => expect(store.getSession(inPlaceCard.id)?.status).toBe("idle"));
+  expect(await service.sessions.forkOptions(inPlaceCard.id)).toEqual({ git: null });
+  const [inPlaceTurn] = store.findItems(inPlaceCard.id, "turn", {}, { newest: true, limit: 1 });
+  await expect(service.sessions.fork(inPlaceCard.id, undefined, { newWorktree: true, turnItemId: inPlaceTurn!.id })).rejects.toThrow(/选择了不用工作树，分支会话也在原项目目录/);
   // The lead created before the tree existed keeps working where it was (decision C: no migration).
   expect(usesLeadTree(store, leadTask.id)).toBe(false);
 
@@ -447,6 +458,32 @@ it("pins the versions of a conflict left unresolved in a frozen tree", async () 
   expect(() => service.orchestration.reviewByUser(leadTask.id, final.id, true, "通过")).toThrow(/最终交付后又有改动/);
   conflict("theirs A");
   expect(service.orchestration.reviewByUser(leadTask.id, final.id, true, "通过").state).toBe("accepted");
+}, 30_000);
+
+it("moves a top lead's own tree with it when it changes project before it ran, and keeps one that ran in its project", async () => {
+  repo(alpha.path);
+  const betaBase = repo(beta.path);
+  const { task: todo } = await service.tasks.createTask({ title: "待办总主控", workspaceId: alpha.id, topicId: topic.id, lead: true, leadMode: "local" });
+  expect(service.taskPlans.worktrees.hasLeadTree(todo.id, alpha.id)).toBe(true);
+  service.tasks.updateTask(todo.id, { workspaceId: beta.id });
+  expect(service.taskPlans.worktrees.hasLeadTree(todo.id, beta.id)).toBe(true);
+  const session = await service.tasks.addSession(todo.id, { profileId: "p-ds" });
+  expect(session.cwd).toBeTruthy();
+  expect(session.cwd).not.toBe(beta.path);
+  expect(git(session.cwd!, "rev-parse", "HEAD")).toBe(betaBase);
+  // Its cards in beta work in the same tree.
+  const plan = await service.taskPlans.propose(session.id, { summary: "beta 派一张", tasks: [{ title: "beta 卡" }] });
+  expect(store.listSessions({ taskId: plan.created![0]!.taskId })[0]?.cwd).toBe(session.cwd);
+  // It ran in beta's tree: it stays there.
+  expect(() => service.tasks.updateTask(todo.id, { workspaceId: alpha.id })).toThrow(/新建主控任务/);
+
+  // Moved to a project without a commit, its own project stays in the folder there.
+  mkdirSync(join(root, "gamma"));
+  const gamma = store.addWorkspace({ path: join(root, "gamma"), name: "gamma" });
+  const { task: other } = await service.tasks.createTask({ title: "另一个待办总主控", workspaceId: alpha.id, topicId: topic.id, lead: true, leadMode: "local" });
+  service.tasks.updateTask(other.id, { workspaceId: gamma.id });
+  expect(service.taskPlans.worktrees.hasLeadTree(other.id, gamma.id)).toBe(false);
+  expect((await service.tasks.addSession(other.id, { profileId: "p-ds" })).cwd ?? gamma.path).toBe(gamma.path);
 }, 30_000);
 
 it("records the repository's root files for a project that is a subfolder of it", async () => {

@@ -33,6 +33,14 @@ export function leadHomeInPlace(store: Store, rootId: Id): boolean {
   return !!record(store, rootId)?.homeInPlace;
 }
 
+/** A lead moved to another project before it ran: whether its new own project stays in the folder (see enableLeadTree). */
+export function setLeadHomeInPlace(store: Store, rootId: Id, homeInPlace: boolean): void {
+  const value = record(store, rootId);
+  if (!value || value.inPlace) return;
+  const { homeInPlace: _previous, ...rest } = value;
+  store.setKv(LEAD_TREE_KEY + rootId, JSON.stringify({ ...rest, ...(homeInPlace ? { homeInPlace: true } : {}) }));
+}
+
 /** The person turned the tree off for this top lead: it and everything it manages work in the project folder. */
 export function keepLeadInProject(store: Store, rootId: Id): void {
   if (!store.getKv(LEAD_TREE_KEY + rootId)) store.setKv(LEAD_TREE_KEY + rootId, JSON.stringify({ inPlace: true, since: new Date().toISOString() }));

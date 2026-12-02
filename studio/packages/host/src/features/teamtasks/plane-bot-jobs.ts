@@ -59,6 +59,9 @@ const planeLeadTree = (unity: boolean) => "开工时已在批准基准上为本�
   + (unity ? "派工时只在执行卡要用还没检出的路径时按下面的说明写 execution.sparsePaths，其余情况省略 execution。" : "派工时省略 execution。")
   + "修改同一批文件的卡用 dependsOn 排成先后，不要同时派。汇总以这棵树的实际改动为准。";
 
+// The job's tree is a checkout of its base: a project folder the base records as a file cannot be in it (2026-12-02).
+const projectPathBlockedMessage = (path: string) => `Git 基准里的「${path}」不是文件夹，独立工作树里放不下这个项目。请先提交把它改成文件夹的改动，再重新交给 Bot 或重新分析后批准。`;
+
 function planeExecutionInstruction(job: JobRow, leadTree = false, unity = false): string {
   return job.use_worktree
     ? (leadTree ? planeLeadTree(unity) : "执行任务使用批准基准上的独立工作树，汇总时列出前置改动的接入情况。") + "验证记录写明实际环境、运行的提交及未提交文件、操作、预期、实际结果和未测原因，附上已有的截图、视频或测试记录。若批准计划要求检查原项目当前未提交的改动，独立工作树只包含基准提交，不能反映原项目的暂存、未暂存和未跟踪文件。派工时明确让执行者从上述批准的原项目目录只读取证（例如 git --no-optional-locks -C <原项目目录> status、diff），并在验证证据中记录实际取证目录及基准；不要复制、提交或修改原项目的改动。"
@@ -757,6 +760,9 @@ export class PlaneBotJobs {
     const workspace = this.store.getWorkspace(job.workspace_id);
     const base = workspace && !workspace.archivedAt ? this.managedBase(workspace.path, job) : null;
     if (!base || !workspace) throw new HostError("conflict", "接单项目的 Git 基准不可用。");
+    // Before Plane moves the item to In Progress: an approval that cannot make the job's tree would leave it claimed.
+    const blocked = job.use_worktree ? planeProjectPathBlocked(workspace.path, base) : null;
+    if (blocked) throw new HostError("conflict", projectPathBlockedMessage(blocked));
     // A saved manual plan is the durable receipt that Plane has moved the item to In Progress.
     const item = job.plan_hash ? await this.board.planeBotItem(job.source, job.item_id, job.viewer_id, true)
       : await this.board.startPlaneBotItem(job.source, job.item_id, job.viewer_id);
@@ -806,7 +812,7 @@ export class PlaneBotJobs {
     }
     // An independent worktree is a checkout of the base: a project folder the base records as a file cannot be in it.
     const blocked = job.use_worktree && job.base_commit ? planeProjectPathBlocked(workspace.path, job.base_commit) : null;
-    if (blocked) throw new HostError("conflict", `批准基准里的「${blocked}」不是文件夹，独立工作树里放不下这个项目。请先提交把它改成文件夹的改动，再重新分析后批准。`);
+    if (blocked) throw new HostError("conflict", projectPathBlockedMessage(blocked));
     const liveItem = claimedItem ?? await this.board.planeBotItem(job.source, job.item_id, job.viewer_id);
     if (item.scopeHash !== itemScope(liveItem).scopeHash) throw new HostError("conflict", "Plane 原单范围已更新，请按原单重新分析并批准。");
     const oldScope = job.root_task_id ? planeManagedScope(this.store, job.root_task_id) : undefined;
