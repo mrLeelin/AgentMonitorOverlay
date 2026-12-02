@@ -10,6 +10,7 @@ import { HostError } from "../../core/shared.js";
 import type { Store } from "../../store/store.js";
 import { git } from "../gitreview/git.js";
 import { reviewGit, reviewRef, reviewRoot, withinReviewPath } from "./plane-original-review-git.js";
+import { sourceUnityBuildTarget } from "./plane-unity-build-target.js";
 import { resolveUnityLayout } from "./plane-unity-layout.js";
 import type { UnityLaunch, UnityProcessState } from "./plane-unity-process.js";
 import { readUnityChecks } from "./plane-unity-process.js";
@@ -28,6 +29,20 @@ const pidAlive = (pid: unknown) => {
 
 function read<T>(file: string): T | undefined {
   try { return JSON.parse(readFileSync(file, "utf8")) as T; } catch { return; }
+}
+
+/**
+ * Where an Editor of this version may be installed, in order: the Host's own setting, the install location set in Unity
+ * Hub (2026-12-02: a team machine had moved it to another drive, and the bot's verification could not find any Editor),
+ * then Hub's default under Program Files.
+ */
+export function unityEditorCandidates(version: string, env: NodeJS.ProcessEnv = process.env): string[] {
+  const hub = env.APPDATA ? read<unknown>(join(env.APPDATA, "UnityHub", "secondaryInstallPath.json")) : undefined;
+  return [
+    ...(env.AMO_STUDIO_UNITY_EDITOR ? [env.AMO_STUDIO_UNITY_EDITOR] : []),
+    ...(typeof hub === "string" && isAbsolute(hub) ? [join(hub, version, "Editor", "Unity.exe")] : []),
+    ...[env.ProgramFiles, env["ProgramFiles(x86)"]].filter((dir): dir is string => !!dir).map((dir) => join(dir, "Unity", "Hub", "Editor", version, "Editor", "Unity.exe")),
+  ];
 }
 
 function lockEditor(cwd: string): void {
@@ -111,18 +126,19 @@ export class PlaneUnityReviews {
     if (process.platform !== "win32") throw conflict("共享 Unity 录像目前支持 Windows。");
     const layout = resolveUnityLayout(candidate.path, candidate.base, candidate.commit);
     if (!layout) throw conflict("批准的 Git 版本在登记目录内没有 Unity 工程。");
-    const { editor, method, buildTarget, seconds = 20 } = input;
+    const { editor, method, buildTarget: requestedTarget, seconds = 20 } = input;
     if (typeof editor !== "string" || !isAbsolute(editor) || basename(editor).toLowerCase() !== "unity.exe" || !statSync(editor, { throwIfNoEntry: false })?.isFile()) {
       throw new HostError("bad_request", "请选择本机已安装的 Unity.exe 的完整路径。");
     }
     if (method !== undefined && (typeof method !== "string" || method.length > 250 || !/^(?:[A-Za-z_]\w*\.)+[A-Za-z_]\w*$/.test(method)) ||
         !Number.isInteger(seconds) || seconds < 3 || seconds > 600) throw new HostError("bad_request", "请填写 3 至 600 秒的录制时长，以及可选的 Unity 类名.方法名。");
-    if (buildTarget !== undefined && (typeof buildTarget !== "string" || !Object.hasOwn(PLANE_UNITY_BUILD_TARGETS, buildTarget))) {
+    if (requestedTarget !== undefined && (typeof requestedTarget !== "string" || !Object.hasOwn(PLANE_UNITY_BUILD_TARGETS, requestedTarget))) {
       throw new HostError("bad_request", "请选择支持的 Unity 构建目标。");
     }
     if (automated && !method) throw new HostError("bad_request", "机器人验收须提供自动运行游戏的 Unity Editor 入口。");
     const old = this.runs().findLast((run) => same(candidate, run));
     if (old && (live(old) || old.state === "queued" || old.state === "ready" && (!automated || old.automated))) return old.id;
+    const buildTarget = requestedTarget ?? (automated ? sourceUnityBuildTarget(join(layout.root, layout.directory)) : undefined);
     const id = randomUUID();
     this.save({ ...candidate, unityDirectory: layout.directory, key: this.key(layout.root, layout.directory), editor: realpathSync(editor), buildTarget, method, seconds, id, state: "queued", ...(automated ? { automated } : {}) });
     this.resume();
@@ -137,11 +153,10 @@ export class PlaneUnityReviews {
     const version = /^m_EditorVersion:\s*([\w.]+)\s*$/m.exec(text)?.[1];
     if (!version) throw conflict("验收提交的 ProjectVersion.txt 缺少 Unity 版本。");
     const key = this.key(layout.root, layout.directory);
-    const editors = [process.env.AMO_STUDIO_UNITY_EDITOR,
-      ...[process.env.ProgramFiles, process.env["ProgramFiles(x86)"]].filter((dir): dir is string => !!dir).map((dir) => join(dir, "Unity", "Hub", "Editor", version, "Editor", "Unity.exe")),
+    const editors = [...unityEditorCandidates(version),
       this.runs().findLast((run) => run.key === key && run.editor.split(/[\\/]/).includes(version))?.editor];
     const editor = editors.find((path): path is string => !!path && isAbsolute(path) && basename(path).toLowerCase() === "unity.exe" && !!statSync(path, { throwIfNoEntry: false })?.isFile());
-    if (!editor) throw conflict(`找不到 Unity ${version}。请安装对应 Editor，或为 Host 配置 AMO_STUDIO_UNITY_EDITOR。`);
+    if (!editor) throw conflict(`找不到 Unity ${version}（已查 Unity Hub 安装位置和 Program Files）。请在 Unity Hub 安装该版本，或为 Host 配置 AMO_STUDIO_UNITY_EDITOR。`);
     return editor;
   }
 

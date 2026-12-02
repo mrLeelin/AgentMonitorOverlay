@@ -43,14 +43,15 @@ export class PlaneOriginalReviews {
     return eligibleEvidence(review) ?? (review.commit ? this.unityProof?.(review.scope, review.resultId, review.commit) : undefined);
   }
 
-  assertUnityCandidate(scope: Scope, resultId: string, commit: string): void {
+  /** callerSessionId: the root lead's management session starting or reporting its bot verification from its own turn. */
+  assertUnityCandidate(scope: Scope, resultId: string, commit: string, callerSessionId?: string): void {
     this.latest(scope, resultId);
     const review = this.read(scope.taskId);
     if (!review?.commit || !review.target || review.resultId !== resultId || review.commit !== commit || review.scope.planHash !== scope.planHash ||
         review.integration || reviewRef(scope.path, branchRef(review.branch)) !== review.target) {
       throw conflict("工单或目标分支已换版，请先准备最新验收提交。");
     }
-    this.host.orchestration.assertUserAcceptance(scope.taskId, resultId);
+    this.host.orchestration.assertUserAcceptance(scope.taskId, resultId, callerSessionId);
   }
 
   private read(id: string): SavedReview | undefined {

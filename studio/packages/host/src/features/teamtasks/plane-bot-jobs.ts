@@ -247,7 +247,8 @@ export class PlaneBotJobs {
     }
     const candidate = this.unityCandidate(job, result, review.commit);
     if (input.action === "start") {
-      this.originalReviews.assertUnityCandidate(scope, result.id, candidate.commit);
+      // The lead starts this from its own turn, often one the person asked to retry; its own session is not open work.
+      this.originalReviews.assertUnityCandidate(scope, result.id, candidate.commit, sessionId);
       if (!criteria.length) throw new HostError("conflict", "候选交付缺少完成条件，请补上 acceptanceChecks 后重新提交。");
       const editor = this.unityReviews.botEditor(candidate);
       const runId = this.unityReviews.enqueue(candidate, { resultId: result.id, commit: candidate.commit, editor,
@@ -258,7 +259,7 @@ export class PlaneBotJobs {
     const previous = this.botUnityReport(job.id, result.id, candidate.commit);
     if (input.action === "status") return { resultId: result.id, commit: candidate.commit, criteria, outcome, report: previous };
     this.host.botLeads.assertManagementSession(sessionId, term);
-    this.originalReviews.assertUnityCandidate(scope, result.id, candidate.commit);
+    this.originalReviews.assertUnityCandidate(scope, result.id, candidate.commit, sessionId);
     if (!outcome || outcome.id !== input.runId || !["ready", "failed"].includes(outcome.state)) throw new HostError("conflict", "请先等本版机器人验收运行结束。");
     if (previous?.runId === input.runId && previous.passed === input.passed && previous.verdict === input.verdict) return previous;
     if (previous) throw new HostError("conflict", "本版已有机器人验收结论，如需变更请提交新版交付。");
@@ -346,7 +347,8 @@ export class PlaneBotJobs {
     this.unityReviews = new PlaneUnityReviews(() => host.store, (run) => {
       const job = this.findJob(run.jobId), scope = job && this.originalScope(job);
       if (!scope || scope.taskId !== run.taskId || scope.path !== run.path || run.base !== undefined && scope.base !== run.base) return false;
-      try { this.originalReviews.assertUnityCandidate(scope, run.resultId, run.commit); return true; } catch { return false; }
+      // The current lead's own turn (read-only; it may be the one that just started this run) does not make the run stale.
+      try { this.originalReviews.assertUnityCandidate(scope, run.resultId, run.commit, host.botLeads.currentTerm(scope.taskId)?.sessionId ?? undefined); return true; } catch { return false; }
     }, (id) => {
       changed(id);
       setImmediate(() => {

@@ -9,6 +9,7 @@ import { removeTempDir, startFakeAppServer } from "@amo-studio/testkit";
 import { afterEach, expect, it, vi } from "vitest";
 import * as gitReview from "../gitreview/git.js";
 import { CodexRuntime } from "../../runtime/codex/codex-runtime.js";
+import { queueMessagePurpose, startTurnPurpose } from "../../runtime/message-purpose.js";
 import { FakeServers } from "../../runtime/codex/fake-servers.test-support.js";
 import { HostService } from "../../service.js";
 import { Store } from "../../store/store.js";
@@ -225,6 +226,13 @@ it.skipIf(process.platform !== "win32")("shares each Plane execution tree, queue
   writeFileSync(editor, "isolated runner fixture; no GUI");
   vi.spyOn(jobs.unityReviews, "botEditor").mockReturnValue(editor);
   const startCheck = { action: "start" as const, method: "Fixture.Play" };
+  // 2026-12-02: the person asks the lead to retry in an ordinary work turn. Its own turn does not block the start or make
+  // the run stale, while the person's acceptance still waits for the lead to be idle.
+  queueMessagePurpose(store, a.leadId, "work", false);
+  startTurnPurpose(store, a.leadId, "turn-retry-unity");
+  host.publish({ type: "session.upserted", session: store.updateSession(a.leadId, { status: "running" }) });
+  expect(() => host.orchestration.assertUserAcceptance(a.rootTaskId, a.resultId)).toThrow("执行任务仍在工作");
+  expect(() => host.orchestration.assertUserAcceptance(a.rootTaskId, a.resultId, a.leadId)).not.toThrow();
   const aRun = await jobs.verifyUnityByBot(a.leadId, startCheck) as { runId: string };
   expect(await jobs.verifyUnityByBot(a.leadId, startCheck)).toMatchObject(aRun);
   const bRun = await jobs.verifyUnityByBot(b.leadId, { ...startCheck, buildTarget: "android" }) as { runId: string };
@@ -233,6 +241,7 @@ it.skipIf(process.platform !== "win32")("shares each Plane execution tree, queue
     expect(view?.current?.state).toBe("recording");
     return view!.current!;
   }, later);
+  host.publish({ type: "session.upserted", session: store.updateSession(a.leadId, { status: "idle" }) });
   expect((await jobs.forTask(b.rootTaskId))?.originalReview?.unity).toMatchObject({ position: 1, occupant: { item: "DEMO-3" } });
   expect(launches).toHaveLength(1);
   writeFileSync(join(launches[0]!, "runtime.mp4"), "first isolated video fixture");

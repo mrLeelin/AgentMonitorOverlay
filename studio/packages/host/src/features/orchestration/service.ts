@@ -350,12 +350,13 @@ export class OrchestrationFeature extends Feature<"tasks" | "sessions" | "collab
     if (this.store.listDecisions({ state: "open" }).some((d) => d.taskId && ids.has(d.taskId))) throw new HostError("conflict", "本任务或下辖还有未处理的业务问题，请先解决再交付。");
   }
 
-  private hasOpenWork(taskId: Id): boolean {
-    return this.store.listSessions({ taskId }).some((s) => !s.archivedAt && (this.store.findItems(s.id, "background", { state: "running" }).length > 0 || sessionMoving(s) && !keepsAcceptance(currentMessagePurpose(this.store, s.id))));
+  /** `caller` is a session checking from inside its own turn (a root lead starting its bot verification); it does not count. */
+  private hasOpenWork(taskId: Id, caller?: Id): boolean {
+    return this.store.listSessions({ taskId }).some((s) => !s.archivedAt && s.id !== caller && (this.store.findItems(s.id, "background", { state: "running" }).length > 0 || sessionMoving(s) && !keepsAcceptance(currentMessagePurpose(this.store, s.id))));
   }
 
-  private assertReviewSettled(taskId: Id): void {
-    if (this.hasOpenWork(taskId)) throw new HostError("conflict", "执行任务仍在工作，请等本轮结束后再验收。");
+  private assertReviewSettled(taskId: Id, caller?: Id): void {
+    if (this.hasOpenWork(taskId, caller)) throw new HostError("conflict", "执行任务仍在工作，请等本轮结束后再验收。");
   }
 
   submit(sessionId: Id, summaryIn: unknown, verificationIn: unknown, input?: SubmissionInput): TaskResult {
@@ -417,18 +418,23 @@ export class OrchestrationFeature extends Feature<"tasks" | "sessions" | "collab
     return this.reviewResult(task, null, resultId, accept, requiredText(reviewIn, "验收结论或退回原因"), contextExplanation);
   }
 
-  assertUserAcceptance(taskId: Id, resultId: Id): void {
+  /**
+   * callerSessionId: the root lead's own management session asking from its turn (2026-12-02: a lead told by the person
+   * to retry its bot Unity verification was refused because its own running turn counted as unfinished work). The
+   * person's own checks pass none, so they still wait for the lead to be idle.
+   */
+  assertUserAcceptance(taskId: Id, resultId: Id, callerSessionId?: Id): void {
     const task = this.requireTask(taskId), latest = this.results(taskId).at(-1);
     if (task.archivedAt || task.remote || task.managerTaskId || !this.humanReviewable(task) || task.column !== "review" ||
         latest?.id !== resultId || latest.state !== "submitted" || latest.managerTaskId !== null) {
       throw new HostError("conflict", "只能接入当前等待人工验收的最新交付，请刷新后重试。");
     }
     if (task.topicId) this.requireLiveTopic(task.topicId);
-    this.assertAcceptance(task, latest);
+    this.assertAcceptance(task, latest, callerSessionId);
     this.f.sharedContext.assertAcceptable(task.id, latest);
   }
 
-  private assertAcceptance(task: Task, result: TaskResult): void {
+  private assertAcceptance(task: Task, result: TaskResult, callerSessionId?: Id): void {
     const planeWorkspace = planeBotWorkspaceId(this.store, task.id);
     if (planeWorkspace && !inPlaneBotWorktree(this.store.getSession(result.sessionId), task.id, planeWorkspace)) throw new HostError("conflict", "这份交付未关联独立工作树，请退回后从执行工作树重新提交。");
     const plane = planeManagedScope(this.store, task.id);
@@ -438,7 +444,7 @@ export class OrchestrationFeature extends Feature<"tasks" | "sessions" | "collab
       if (task.lead) this.assertCurrentPlaneWorkers(task, result);
       this.assertPlaneEvidence?.(result.worktrees ?? [], task.id === plane.root_task_id || !usesPlaneSharedTree(this.store, plane));
     } else if (task.lead && !task.managerTaskId) this.assertLeadTreeEvidence?.(task, result.worktrees ?? []);
-    this.assertReviewSettled(task.id);
+    this.assertReviewSettled(task.id, callerSessionId);
     this.ready(task);
   }
 

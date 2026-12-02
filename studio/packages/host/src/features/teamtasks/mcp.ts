@@ -26,7 +26,8 @@ export function teamTasksTools({ caller, service }: ToolContext): AmoTool[] {
     action: z.enum(["status", "start", "report"]),
     method: z.string().trim().max(250).optional(),
     seconds: z.number().int().min(3).max(600).optional(),
-    buildTarget: z.enum(Object.keys(PLANE_UNITY_BUILD_TARGETS) as [PlaneUnityBuildTarget, ...PlaneUnityBuildTarget[]]).optional(),
+    buildTarget: z.enum(Object.keys(PLANE_UNITY_BUILD_TARGETS) as [PlaneUnityBuildTarget, ...PlaneUnityBuildTarget[]]).optional()
+      .describe("If omitted, Studio uses the original project's saved active build target when it can read it."),
     runId: z.uuid().optional(),
     passed: z.boolean().optional(),
     verdict: z.string().trim().min(1).max(4000).optional(),

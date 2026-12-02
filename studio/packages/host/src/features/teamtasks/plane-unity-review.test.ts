@@ -6,11 +6,97 @@ import { expect, it, vi } from "vitest";
 import { Store } from "../../store/store.js";
 import { TaskPlanWorktrees } from "../taskplans/worktrees.js";
 import { prepareReviewCommit, reviewGit, reviewRef } from "./plane-original-review-git.js";
+import { sourceUnityBuildTarget } from "./plane-unity-build-target.js";
 import { resolveUnityLayout } from "./plane-unity-layout.js";
 import { readyLog, type UnityLaunch, type UnityProcessState } from "./plane-unity-process.js";
-import { PlaneUnityReviews } from "./plane-unity-review.js";
+import { PlaneUnityReviews, unityEditorCandidates } from "./plane-unity-review.js";
 
 const git = (cwd: string, ...args: string[]) => reviewGit(cwd, ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "-c", "commit.gpgsign=false", ...args]);
+
+function editorSettings(active: number, selected: number, locations: string[] = []): Buffer {
+  const fields = [
+    ["Base", 0, -1], ["m_ObjectHideFlags", 1, 4], ["m_BuildLocation", 1, -1], ["Array", 2, -1],
+    ["size", 3, 4], ["data", 3, -1], ["Array", 4, -1], ["size", 5, 4], ["data", 5, 1],
+    ["m_ActiveBuildTarget", 1, 4], ["m_ActivePlatformGuid", 1, 16], ["m_SelectedBuildTarget", 1, 4],
+  ] as const;
+  const names = Buffer.from(fields.map(([name]) => name + "\0").join(""));
+  const encodedLocations = Buffer.concat(locations.map((location) => {
+    const bytes = Buffer.from(location);
+    const encoded = Buffer.alloc(4 + Math.ceil(bytes.length / 4) * 4);
+    encoded.writeUInt32LE(bytes.length);
+    bytes.copy(encoded, 4);
+    return encoded;
+  }));
+  const headerSize = 48, version = Buffer.from("6000.3.6f1\0");
+  const flag = headerSize + version.length + 4, type = flag + 5, tree = type + 23;
+  const strings = tree + 8 + fields.length * 32, stringsEnd = strings + names.length;
+  const object = Math.ceil((stringsEnd + 8) / 4) * 4;
+  const data = object + 24, objectSize = 32 + encodedLocations.length;
+  const asset = Buffer.alloc(data + objectSize);
+  asset.writeUInt32BE(22, 8);
+  asset.writeUInt32BE(data - headerSize, 20);
+  asset.writeBigUInt64BE(BigInt(asset.length), 24);
+  asset.writeBigUInt64BE(BigInt(data), 32);
+  version.copy(asset, headerSize);
+  asset[flag] = 1;
+  asset.writeUInt32LE(1, flag + 1);
+  asset.writeUInt32LE(1051, type);
+  asset.writeUInt32LE(fields.length, tree);
+  asset.writeUInt32LE(names.length, tree + 4);
+  let nameOffset = 0;
+  fields.forEach(([name, level, size], index) => {
+    const node = tree + 8 + index * 32;
+    asset[node + 2] = level;
+    asset.writeUInt32LE(nameOffset, node + 8);
+    asset.writeInt32LE(size, node + 12);
+    nameOffset += Buffer.byteLength(name) + 1;
+  });
+  names.copy(asset, strings);
+  asset.writeUInt32LE(1, stringsEnd + 4);
+  asset.writeUInt32LE(objectSize, object + 16);
+  asset.writeUInt32LE(locations.length, data + 4);
+  encodedLocations.copy(asset, data + 8);
+  asset.writeInt32LE(active, data + 8 + encodedLocations.length);
+  asset.writeInt32LE(selected, data + 28 + encodedLocations.length);
+  return asset;
+}
+
+it("reads the active Unity target rather than the selected target or an earlier build location", () => {
+  const project = mkdtempSync(join(tmpdir(), "amo-unity-target-"));
+  const library = join(project, "Library"), file = join(library, "EditorUserBuildSettings.asset");
+  try {
+    expect(sourceUnityBuildTarget(project)).toBeUndefined();
+    mkdirSync(library);
+    const android = editorSettings(13, 19, ["", "Builds/Windows/Demo.exe", "Builds/安卓.apk"]);
+    writeFileSync(file, android);
+    expect(sourceUnityBuildTarget(project)).toBe("android");
+    writeFileSync(file, editorSettings(19, 13));
+    expect(sourceUnityBuildTarget(project)).toBe("win64");
+    writeFileSync(file, editorSettings(999, 13));
+    expect(sourceUnityBuildTarget(project)).toBeUndefined();
+    writeFileSync(file, android.subarray(0, -2));
+    expect(sourceUnityBuildTarget(project)).toBeUndefined();
+  } finally { removeTempDir(project); }
+});
+
+it("looks for the Editor in Unity Hub's install location before Program Files, skipping an unreadable setting", () => {
+  const appData = mkdtempSync(join(tmpdir(), "amo-unity-hub-"));
+  const installs = join(appData, "Installs");
+  const programFiles = join(appData, "Program Files");
+  const env = { APPDATA: appData, ProgramFiles: programFiles };
+  const hubDefault = join(programFiles, "Unity", "Hub", "Editor", "6000.3.6f1", "Editor", "Unity.exe");
+  try {
+    // No Hub setting: only the Host's own setting and Hub's default, as before.
+    expect(unityEditorCandidates("6000.3.6f1", { ...env, AMO_STUDIO_UNITY_EDITOR: "C:\\Own\\Unity.exe" })).toEqual(["C:\\Own\\Unity.exe", hubDefault]);
+    mkdirSync(join(appData, "UnityHub"));
+    writeFileSync(join(appData, "UnityHub", "secondaryInstallPath.json"), JSON.stringify(installs));
+    expect(unityEditorCandidates("6000.3.6f1", env)).toEqual([join(installs, "6000.3.6f1", "Editor", "Unity.exe"), hubDefault]);
+    for (const broken of ["{not json", JSON.stringify({ path: installs }), JSON.stringify("relative\\Installs")]) {
+      writeFileSync(join(appData, "UnityHub", "secondaryInstallPath.json"), broken);
+      expect(unityEditorCandidates("6000.3.6f1", env)).toEqual([hubDefault]);
+    }
+  } finally { removeTempDir(appData); }
+});
 
 it("keeps a readiness marker split across reads even when Unity writes more log output", async () => {
   const root = mkdtempSync(join(tmpdir(), "amo-unity-ready-"));
@@ -82,6 +168,10 @@ it.skipIf(process.platform !== "win32")("queues two sparse Plane deliveries thro
   git(repo, "add", ".");
   git(repo, "commit", "-qm", "base");
   const base = reviewRef(repo)!, project = join(repo, "Game");
+  const originalLibrary = join(project, "Library"), originalSettings = join(originalLibrary, "EditorUserBuildSettings.asset");
+  const android = editorSettings(13, 19);
+  mkdirSync(originalLibrary);
+  writeFileSync(originalSettings, android);
   let store = new Store(db);
   try {
     const workspace = store.addWorkspace({ path: project, name: "Unity" });
@@ -120,13 +210,15 @@ it.skipIf(process.platform !== "win32")("queues two sparse Plane deliveries thro
     };
     const launchQueue = (db: Store) => new PlaneUnityReviews(() => db, (run) => latest.get(run.jobId)?.resultId === run.resultId, () => {}, () => true, mock);
     let queue = launchQueue(store);
-    queue.enqueue(first, { ...first, editor, seconds: 3 });
-    queue.enqueue(first, { ...first, editor, seconds: 3 });
-    queue.enqueue(second, { ...second, editor });
+    const firstInput = { ...first, editor, seconds: 3, method: "Fixture.Run" };
+    const runId = queue.enqueue(first, firstInput, true);
+    expect(queue.enqueue(first, firstInput, true)).toBe(runId);
+    queue.enqueue(second, { ...second, editor, method: "Fixture.Run", buildTarget: "win64" }, true);
     const waitOptions = { timeout: 15_000 };
     await vi.waitFor(() => expect(queue.view(first)?.current?.state).toBe("recording"), waitOptions);
     expect(queue.view(second)).toMatchObject({ occupant: { item: "QA-1" }, position: 1 });
     const [firstDir, a] = launches[0]!;
+    expect(a.buildTarget).toBe("android");
     const asset = (file: string) => join(a.cwd, "Assets", "Included", file);
     expect(readFileSync(asset("QA-1.bin"))).toEqual(Buffer.from([0, 1, 255]));
     expect(readFileSync(asset("QA-1.bin.meta"), "utf8")).toBe("guid: QA-1");
@@ -148,11 +240,14 @@ it.skipIf(process.platform !== "win32")("queues two sparse Plane deliveries thro
     await vi.waitFor(() => expect(launches).toHaveLength(2), waitOptions);
     const [secondDir, b] = launches[1]!;
     expect(a.cwd).toBe(b.cwd);
+    expect(b.buildTarget).toBe("win64");
     expect(reviewRef(b.cwd)).toBe(second.commit);
     expect(existsSync(asset("QA-1.bin"))).toBe(false);
     expect(readFileSync(asset("QA-2.bin"))).toEqual(Buffer.from([0, 2, 255]));
     expect(readFileSync(join(b.cwd, "Library", "private"), "utf8")).toContain("dedicated Editor");
-    expect(!existsSync(join(project, "Library")) && reviewRef(repo) === base).toBe(true);
+    expect(readFileSync(originalSettings)).toEqual(android);
+    expect(existsSync(join(originalLibrary, "private"))).toBe(false);
+    expect(reviewRef(repo)).toBe(base);
     writeFileSync(join(secondDir, "runtime.mp4"), "second recorder fixture");
     saveStatus(secondDir, { state: "ready", video: true });
     await vi.waitFor(() => expect(queue.view(second)?.current?.state).toBe("ready"), waitOptions);
@@ -160,7 +255,8 @@ it.skipIf(process.platform !== "win32")("queues two sparse Plane deliveries thro
     latest.set(first.jobId, rerun);
     queue.enqueue(rerun, { ...rerun, editor });
     await vi.waitFor(() => expect(launches).toHaveLength(3), waitOptions);
-    const [thirdDir] = launches[2]!;
+    const [thirdDir, c] = launches[2]!;
+    expect(c.buildTarget).toBeUndefined();
     expect(existsSync(asset("QA-2.bin"))).toBe(false);
     expect(readFileSync(asset("QA-3.bin"))).toEqual(Buffer.from([0, 3, 255]));
     expect(queue.view(rerun)).toMatchObject({ current: { resultId: "result-3" }, history: [{ resultId: "result-1", video: true }] });
