@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 import type { CanvasDoc, Session, Task, Topic, Workspace } from "@amo-studio/protocol";
 import { startMockAnthropic, type ClaudeMockServer } from "@amo-studio/testkit";
 import { launchStudio, screenshot, type Studio } from "../support/studio.js";
+import { selectSettingsPage } from "../support/settings.js";
 
 let studio: Studio | undefined;
 let claude: ClaudeMockServer | undefined;
@@ -33,6 +34,24 @@ test("Claude uses the approved runner on board, canvas and references while othe
   const oldImage = await oldBoard.evaluate((el) => getComputedStyle(el).backgroundImage);
   expect(orangeImage).not.toBe(oldImage);
   expect(await orangeBoard.evaluate(async (el) => { const img = new Image(); img.src = getComputedStyle(el).backgroundImage.slice(5, -2); await img.decode(); return [img.naturalWidth, img.naturalHeight]; })).toEqual([768, 96]);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  for (const runner of [orangeBoard, oldBoard]) await expect(runner).toHaveCSS("animation-name", "none");
+
+  const selectMotion = async (value: "system" | "on") => {
+    await page.getByRole("button", { name: "设置", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "设置", exact: true });
+    await selectSettingsPage(dialog, "界面");
+    await dialog.getByLabel("工作状态小人", { exact: true }).selectOption(value);
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+  };
+  await selectMotion("on");
+  for (const runner of [orangeBoard, oldBoard]) {
+    await expect(runner).toHaveCSS("animation-name", "card-runner-frames");
+    const firstPose = await runner.evaluate((el) => getComputedStyle(el).backgroundPositionX);
+    await expect.poll(() => runner.evaluate((el) => getComputedStyle(el).backgroundPositionX)).not.toBe(firstPose);
+  }
+  await page.evaluate(() => { document.documentElement.dataset.theme = "dark"; });
   await screenshot(app, "studio", "claude-runner-board", page);
 
   await page.getByRole("button", { name: "画布", exact: true }).click();
@@ -42,6 +61,7 @@ test("Claude uses the approved runner on board, canvas and references while othe
   await expect(orangeCanvas).toHaveAttribute("data-skin", "claude");
   await expect(oldCanvas).toHaveAttribute("data-skin", "default");
   await expect(ref).toHaveAttribute("data-skin", "claude");
+  for (const runner of [orangeCanvas, oldCanvas, ref]) await expect(runner).toHaveCSS("animation-name", "card-runner-frames");
   expect(await ref.evaluate((el) => getComputedStyle(el).backgroundImage)).toBe(orangeImage);
   expect(await oldCanvas.evaluate((el) => getComputedStyle(el).backgroundImage)).toBe(oldImage);
   const poses: string[] = [];
@@ -53,8 +73,8 @@ test("Claude uses the approved runner on board, canvas and references while othe
   expect(poses[0]).not.toBe(poses[1]);
   await page.evaluate(() => { document.documentElement.dataset.theme = "light"; });
   await screenshot(app, "studio", "claude-runner-canvas-light", page);
-  await page.emulateMedia({ reducedMotion: "reduce" });
-  await expect.poll(() => orangeCanvas.evaluate((el) => el.getAnimations().length)).toBe(0);
+  await selectMotion("system");
+  for (const runner of [orangeCanvas, oldCanvas, ref]) await expect(runner).toHaveCSS("animation-name", "none");
   await expect(orangeCanvas).toBeVisible();
   await studio.api("POST", `/api/sessions/${orange.session.id}/interrupt`, {});
   await expect(orangeCanvas).toHaveCount(0);

@@ -12,7 +12,7 @@ test("canvas task and reference cards share the board runner and remove it when 
   const ws = await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("canvas-runner") });
   const topic = await studio.api<Topic>("POST", "/api/topics", { title: "画布运行状态" });
   const create = (title: string, lead = false, external = false) => studio!.api<{ task: Task; session: Session }>("POST", "/api/tasks", {
-    title, lead, workspaceId: ws.id, topicId: external ? undefined : topic.id, firstSession: { profileId: "dsh-mock", text: "[[slow]]" },
+    title, lead, leadMode: lead ? "local" : undefined, workspaceId: ws.id, topicId: external ? undefined : topic.id, firstSession: { profileId: "dsh-mock", text: "[[slow]]" },
   });
   const lead = await create("游戏开发主控", true);
   const worker = await create("校验掉落表");

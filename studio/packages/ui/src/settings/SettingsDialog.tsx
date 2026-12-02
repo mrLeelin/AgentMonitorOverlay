@@ -18,6 +18,7 @@ import { DutyPage } from "./DutyPage.js";
 import { McpPage } from "./McpPage.js";
 import { FolderAccessSection } from "./FolderAccessSection.js";
 import { setScrollOnSend, setTranscriptView, TRANSCRIPT_VIEW_HINTS, TRANSCRIPT_VIEW_LABELS, useScrollOnSend, useTranscriptView, type TranscriptView } from "../chat/prefs.js";
+import { setRunnerMotion, useRunnerMotion } from "../board/runnerMotion.js";
 import { useChatSettings } from "../chat/cli/chatSettings.js";
 import { CHAT_SHORTCUTS, FOLLOWUP_MODES, TODO_SHORTCUTS, setChatShortcuts, todoCtrlConflict, useEnterMode, useFollowupMode, useNewlineShortcut, useTodoShortcut } from "../chat/inputPrefs.js";
 import { defaultFolder, setDefaultFolder } from "../lib/profiles.js";
@@ -44,7 +45,7 @@ type SettingsGroup = (typeof GROUPS)[number]["id"];
 
 /** Stable page ids keep links from the rest of Studio opening the right group. */
 const PAGES = [
-  { id: "ui", group: "general", label: "界面", keywords: "主题 深色 浅色 外观 大小 缩放 Focus 皮肤 对话 工作步骤 发送 跳到最新 建议 远程 输入 Enter 回车 换行 快捷键 排队 插话 后续消息 放进待办" },
+  { id: "ui", group: "general", label: "界面", keywords: "主题 深色 浅色 外观 大小 缩放 Focus 皮肤 对话 工作步骤 工作状态 小人 动画 发送 跳到最新 建议 远程 输入 Enter 回车 换行 快捷键 排队 插话 后续消息 放进待办" },
   { id: "common", group: "general", label: "项目与目录", keywords: "默认 公共 工作 文件夹 访问 权限" },
   { id: "scratchpad", group: "general", label: "便签", keywords: "随手记 快捷键" },
   { id: "models", group: "models", label: "模型与渠道", keywords: "渠道 Claude GPT Codex DeepSeek Pi 登录 账号 密钥 API Key 常用预设 型号 排序 隐藏 压缩 Fast" },
@@ -323,6 +324,8 @@ export function SettingsDialog({ link, state, settings, page: startPage, startBo
 function UiPage({ link, onOpenRemote }: { link: HostLink; onOpenRemote?: () => void }) {
   const theme = useThemePref();
   const view = useTranscriptView();
+  const runnerMotion = useRunnerMotion();
+  const runnerMotionId = useId();
   const jumpOnSend = useScrollOnSend();
   const chat = useChatSettings(link);
   const [error, setError] = useState<string | null>(null);
@@ -340,6 +343,12 @@ function UiPage({ link, onOpenRemote }: { link: HostLink; onOpenRemote?: () => v
           </div>
         </SettingField>
         {window.amo?.uiScale && <UiScaleRow />}
+        <SettingField label="工作状态小人" htmlFor={runnerMotionId} hint="会话、看板和画布共用。选择「始终播放」后，即使系统关闭动画，小人也会跑动。">
+          <select id={runnerMotionId} className="field" value={runnerMotion} onChange={(event) => setRunnerMotion(event.target.value === "on" ? "on" : "system")}>
+            <option value="system">跟随系统</option>
+            <option value="on">始终播放</option>
+          </select>
+        </SettingField>
         <PetSkinRow />
       </section>
       <section className="settings-section" aria-label="对话">

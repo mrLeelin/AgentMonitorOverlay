@@ -1,4 +1,5 @@
 import type { Session } from "@amo-studio/protocol";
+import { useRunnerMotion } from "./runnerMotion.js";
 
 /** Mixed-model tasks follow the newest running main session; a running branch is the fallback. */
 export function taskRunnerSkin(sessions: readonly Session[]): "claude" | "default" {
@@ -8,5 +9,6 @@ export function taskRunnerSkin(sessions: readonly Session[]): "claude" | "defaul
 }
 
 export function TaskRunner({ sessions }: { sessions: readonly Session[] }) {
-  return <span className="card-runner" data-skin={taskRunnerSkin(sessions)} aria-hidden="true" />;
+  const motion = useRunnerMotion();
+  return <span className="card-runner" data-skin={taskRunnerSkin(sessions)} data-always-animate={motion === "on" ? "" : undefined} aria-hidden="true" />;
 }

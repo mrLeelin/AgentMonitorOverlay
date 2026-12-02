@@ -11,11 +11,11 @@
     },
     "gpt": {
       "limit": 300,
-      "used": 250
+      "used": 254
     },
     "claude": {
       "limit": 300,
-      "used": 0
+      "used": 2
     },
     "dsh-dxx-ds": {
       "limit": 1000,
@@ -1667,6 +1667,36 @@
       "at": "2026-12-01T09:55:03.778Z",
       "provider": "gpt",
       "note": "Plane TALUO-32 JellybeanUnity 公司Codex rehearsal: possible automatic delivery follow-up"
+    },
+    {
+      "at": "2026-12-02T03:40:08.830Z",
+      "provider": "gpt",
+      "note": "AMO lightning real check, GPT-6.2 Sol default"
+    },
+    {
+      "at": "2026-12-02T03:40:24.808Z",
+      "provider": "gpt",
+      "note": "AMO lightning real check, GPT-6.2 Sol priority"
+    },
+    {
+      "at": "2026-12-02T03:41:28.091Z",
+      "provider": "gpt",
+      "note": "AMO lightning real check, Dxx_Codex GPT-6.2 Sol default"
+    },
+    {
+      "at": "2026-12-02T03:41:35.573Z",
+      "provider": "gpt",
+      "note": "AMO lightning real check, Dxx_Codex GPT-6.2 Sol priority"
+    },
+    {
+      "at": "2026-12-02T03:42:56.990Z",
+      "provider": "claude",
+      "note": "AMO lightning real check, Claude Opus 5.5 Fast"
+    },
+    {
+      "at": "2026-12-02T03:43:43.839Z",
+      "provider": "claude",
+      "note": "AMO lightning real check, Claude Opus 5.5 Fast with the account's configured gateway"
     }
   ]
 }

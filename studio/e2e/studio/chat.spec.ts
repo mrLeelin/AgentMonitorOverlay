@@ -121,6 +121,58 @@ test("steers a running reply and interrupts another", async () => {
   await expect(status).toHaveCount(0);
 });
 
+test("the chat runner can animate while Windows has animations off", async () => {
+  studio = await launchStudio({
+    claudeMockScript: (req) => req.tools.length ? { kind: "text", text: "running ".repeat(200), chunks: 200, delayMs: 200 } : { kind: "text", text: "runner" },
+  });
+  const { app, page } = studio;
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const ws = await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("chat-runner-motion") });
+  const { task, session } = await studio.api<{ task: Task; session: Session }>("POST", "/api/tasks", {
+    title: "会话工作动画",
+    workspaceId: ws.id,
+    firstSession: { profileId: "claude-mock", text: "[[slow]]" },
+  });
+  await page.getByTestId("task-card").filter({ hasText: task.title }).click();
+  const status = page.getByTestId("run-status");
+  const runner = status.locator(".card-runner");
+  await expect(status.locator(".run-text")).toContainText("正在工作");
+  await expect(runner).toBeVisible();
+  await expect(runner).toHaveAttribute("data-skin", "claude");
+  await expect(runner).toHaveCSS("animation-name", "none");
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await expect(runner).toHaveCSS("animation-name", "card-runner-frames");
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await expect(runner).toHaveCSS("animation-name", "none");
+
+  await page.getByRole("button", { name: "设置", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "设置", exact: true });
+  await selectSettingsPage(dialog, "界面");
+  const motion = dialog.getByLabel("工作状态小人", { exact: true });
+  await expect(motion).toHaveValue("system");
+  await motion.selectOption("on");
+  await screenshot(app, "studio", "chat-runner-motion-settings", page);
+  await dialog.getByRole("radio", { name: "深色", exact: true }).click();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await expect(runner).toHaveCSS("animation-name", "card-runner-frames");
+  await expect(status.locator(".run-text")).toHaveCSS("animation-name", "none");
+  const firstPose = await runner.evaluate((el) => getComputedStyle(el).backgroundPositionX);
+  await expect.poll(() => runner.evaluate((el) => getComputedStyle(el).backgroundPositionX)).not.toBe(firstPose);
+  await screenshot(app, "studio", "chat-runner-motion-playing", page);
+
+  await page.reload();
+  await expect(runner).toHaveCSS("animation-name", "card-runner-frames");
+  await page.getByRole("button", { name: "设置", exact: true }).click();
+  await selectSettingsPage(dialog, "界面");
+  await expect(motion).toHaveValue("on");
+  await motion.selectOption("system");
+  await page.keyboard.press("Escape");
+  await expect(runner).toHaveCSS("animation-name", "none");
+  await studio.api("POST", `/api/sessions/${session.id}/interrupt`, {});
+  await expect(status).toHaveCount(0);
+});
+
 test("input settings keep follow-ups in separate Codex turns and allow Enter to make a newline", async () => {
   studio = await launchStudio();
   const { app, page } = studio;
