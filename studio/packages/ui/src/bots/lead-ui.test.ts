@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { StateSnapshot, Task, TaskResultHeader, Topic, Workspace } from "@amo-studio/protocol";
+import type { StateSnapshot, Task, TaskAcceptanceCheck, TaskResultHeader, Topic, Workspace } from "@amo-studio/protocol";
 import { appointmentTargets, leadTargetLabel, operationKey } from "./LeadAppointment.js";
 import { readLeadResult } from "./LeadWorkflow.js";
 import { canvasBridgeView, focusCanvasTarget } from "./lead-navigation.js";
@@ -53,17 +53,19 @@ describe("local Bot lead UI", () => {
 
   it("joins UTF-16 evidence pages and rejects a result changed while reading", async () => {
     const header = { id: "result", taskId: "root", updatedAt: "version-one" } as TaskResultHeader;
-    const result = { ...header, verification: "已检查：🐳" };
+    const result = { ...header, verification: "已检查：🐳", planeBotVerification: { documentId: "unity-report" } };
+    const verifiedAcceptanceChecks: TaskAcceptanceCheck[] = [{ criterion: "初始金额显示 999.9K", status: "verified", detail: "实测首帧显示 999.9K。" }];
     const body = JSON.stringify(result);
     const split = body.indexOf("🐳") + 1;
-    const reply = (text: string, nextOffset: number | null, updatedAt = header.updatedAt) => new Response(JSON.stringify({ result: { ...header, updatedAt }, text, nextOffset, length: body.length }));
+    const reply = (text: string, nextOffset: number | null, updatedAt = header.updatedAt) => new Response(JSON.stringify({ result: { ...header, updatedAt }, text, nextOffset, length: body.length,
+      ...(nextOffset !== null ? { verifiedAcceptanceChecks } : {}) }));
     const fetch = vi.fn<typeof globalThis.fetch>()
       .mockResolvedValueOnce(reply(body.slice(0, split), split))
       .mockResolvedValueOnce(reply(body.slice(split), null))
       .mockResolvedValueOnce(reply(body.slice(0, split), split))
       .mockResolvedValueOnce(reply(body.slice(split), null, "version-two"));
     vi.stubGlobal("fetch", fetch);
-    await expect(readLeadResult(link, "root", header)).resolves.toEqual(result);
+    await expect(readLeadResult(link, "root", header)).resolves.toEqual({ ...result, planeBotVerification: { ...result.planeBotVerification, acceptanceChecks: verifiedAcceptanceChecks } });
     expect(String(fetch.mock.calls[1]?.[0])).toContain(`/workflow/results/result?offset=${split}`);
     await expect(readLeadResult(link, "root", header)).rejects.toThrow("交付状态或版本已变化");
   });

@@ -55,7 +55,7 @@ export function TaskWorkflow({ link, task, tasks, onOpenTask, planeBot = false, 
       return <details key={result.id} open={planeBot && index === 0 ? true : undefined} className="workflow-result" data-testid="workflow-result" data-state={result.state}>
       <summary><span>{planeBot ? index === 0 ? "交付摘要" : "历史交付" : title(result.taskId)}</span>{!inSidebar && <span className="workflow-state">{pendingBot(result) ? "机器人验收中" : !result.managerTaskId && result.state === "submitted" ? "待用户审核" : !result.managerTaskId && result.state === "accepted" && result.reviewedBy === "user" ? "用户已验收" : !result.managerTaskId && result.state === "accepted" && !result.reviewedBy ? "历史交付" : RESULT_LABEL[result.state]}</span>}</summary>
       <p className="workflow-text">{result.summary}</p>
-      <AcceptanceChecks checks={result.acceptanceChecks} />
+      <AcceptanceChecks checks={result.planeBotVerification?.acceptanceChecks ?? result.acceptanceChecks} />
       <strong>验证记录</strong><p className="workflow-text">{result.verification}</p>
       {(!planeBot || binding || result.contextBasis || result.contextResolution || mismatch || !!result.prerequisiteResultIds?.length) && <div className="workflow-context" data-mismatch={!!mismatch}>
         <strong>交付依据</strong><p data-testid="workflow-context-basis">{result.contextBasis ? `实际依据：第 ${result.contextBasis.version} 版共同需求` : "未记录共同需求版本（旧任务不推测版本）"}</p>

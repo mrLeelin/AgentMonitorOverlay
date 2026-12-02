@@ -45,6 +45,7 @@ export type PlaneBotPlanChoice = { planHash: string } & (
 export type PlaneBotDelivery = { resultId: string; state: "submitted" | "accepted"; summary: string; verification: string; acceptanceChecks?: TaskAcceptanceCheck[]; sessionId: string | null; baseCommit?: string };
 export type PlaneReviewEvidence = { environment: string; tested: string; untested: string; artifacts: string; commandLog?: string };
 export type PlaneUnityBotReport = { docId: string; passed: boolean; verdict: string };
+export const UNITY_PLAYMODE_TEST_NAME = /^(?:[A-Za-z_]\w*\.)+[A-Za-z_]\w*$/;
 export type PlaneReviewCheckCommand = { command: string; cwd: string; exitCode: number | null; completed: boolean; check: boolean };
 export type PlaneReviewSelfTest = {
   state: "running" | "passed" | "failed" | "blocked" | "unverified"; taskId?: string; sessionId?: string; message?: string; evidence?: PlaneReviewEvidence;

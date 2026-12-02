@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { managementRoot, taskManagement, type BotLeadTaskState, type BotLeadTerm, type BotLeadTermRef, type DecisionRequest, type Id, type Session, type SessionItem, type Task, type TaskResult, type TaskResultHeader, type TaskResultPage, type TaskWorkflow, type TaskWorkflowSummaryPage, type TaskWorkflowSummaryQuery, type TaskWorktreeEvidence, type WorktreeIntegrationRequirement } from "@amo-studio/protocol";
+import { managementRoot, taskManagement, UNITY_PLAYMODE_TEST_NAME, type BotLeadTaskState, type BotLeadTerm, type BotLeadTermRef, type DecisionRequest, type Id, type Session, type SessionItem, type Task, type TaskResult, type TaskResultHeader, type TaskResultPage, type TaskWorkflow, type TaskWorkflowSummaryPage, type TaskWorkflowSummaryQuery, type TaskWorktreeEvidence, type WorktreeIntegrationRequirement } from "@amo-studio/protocol";
 import { Feature } from "../../core/feature.js";
 import { isLocalLeadSession } from "../../core/bot-lead-access.js";
 import { HostError, sessionMoving } from "../../core/shared.js";
@@ -12,7 +12,7 @@ const RESULTS_KEY = "task-results:";
 const OUTBOX_KEY = "orchestration.outbox";
 const RETARGET_REASON = "原主控任期或会话已变化，旧通知终止。";
 type Notice = { id: Id; sourceTaskId: Id; targetTaskId: Id; text: string; rootTaskId?: Id; targetSessionId?: Id; targetTerm?: BotLeadTermRef; requiresTerm?: boolean; messageId?: Id; sent?: boolean; error?: string; expiredAt?: string; expiredReason?: string; retiredAt?: string; replacesNoticeId?: Id; replacesItemId?: Id; decisionId?: Id; resultId?: Id; turnId?: Id; direction: "up" | "down" | "user-return" };
-export type SubmissionInput = Pick<TaskResult, "acceptanceChecks" | "contextBasis" | "prerequisiteResultIds" | "worktrees">;
+export type SubmissionInput = Pick<TaskResult, "acceptanceChecks" | "contextBasis" | "prerequisiteResultIds" | "worktrees" | "unityPlayModeTest">;
 type SummaryInputs = { waitingFor: (taskId: Id) => readonly Id[]; waitingForWorktree: (taskId: Id) => WorktreeIntegrationRequirement[] };
 const SUMMARY_PAGE_SIZE = 30;
 const SUMMARY_PAGE_MAX = 100;
@@ -364,6 +364,11 @@ export class OrchestrationFeature extends Feature<"tasks" | "sessions" | "collab
     const term = this.managementSession(session, task);
     const summary = requiredText(summaryIn, "交付摘要"), verification = requiredText(verificationIn, "验证证据");
     const acceptanceChecks = parseAcceptanceChecks(input?.acceptanceChecks);
+    const unityPlayModeTest = input?.unityPlayModeTest;
+    if (unityPlayModeTest !== undefined && (typeof unityPlayModeTest !== "string" || unityPlayModeTest.length > 230 ||
+        unityPlayModeTest.startsWith("UnityTests.PlayMode.") || !UNITY_PLAYMODE_TEST_NAME.test(unityPlayModeTest) || !acceptanceChecks?.length)) {
+      throw new HostError("bad_request", "请提供完整的 PlayMode 测试方法名和对应的 acceptanceChecks。方法名从命名空间开始。");
+    }
     const result = this.host.transaction(() => {
       const { task: current, session: source } = this.own(sessionId, true);
       const currentTerm = this.managementSession(source, current, term ?? undefined);
@@ -384,12 +389,13 @@ export class OrchestrationFeature extends Feature<"tasks" | "sessions" | "collab
       if (plane && current.lead) this.assertPlaneEvidence?.(worktrees ?? [], !!sharedRoot || !usesPlaneSharedTree(this.store, plane));
       // Only a shared Unity job waits for the lead's game run before the person can accept (2026-12-02).
       const botVerification = !!workerIds && !!plane && usesPlaneSharedCheckout(this.store, plane);
+      if (unityPlayModeTest && !botVerification) throw new HostError("bad_request", "只有共享 Unity 工单的总主控交付可以指定自动排队的 PlayMode 测试。");
       const results = this.results(current.id), previous = results.at(-1);
-      if (previous && previous.planePlanHash === plane?.plan_hash && (previous.state === "submitted" || this.acceptedCurrent(current, previous, previous.id)) && previous.summary === summary && previous.verification === verification && JSON.stringify(previous.acceptanceChecks) === JSON.stringify(acceptanceChecks) && previous.managerTaskId === (current.managerTaskId ?? null) && JSON.stringify(previous.contextBasis) === JSON.stringify(basis.contextBasis) && JSON.stringify(previous.prerequisiteResultIds) === JSON.stringify(basis.prerequisiteResultIds) && JSON.stringify(previous.worktrees) === JSON.stringify(worktrees) && JSON.stringify(previous.planeWorkerResultIds) === JSON.stringify(workerIds)) return previous;
+      if (previous && previous.planePlanHash === plane?.plan_hash && (previous.state === "submitted" || this.acceptedCurrent(current, previous, previous.id)) && previous.summary === summary && previous.verification === verification && previous.unityPlayModeTest === unityPlayModeTest && JSON.stringify(previous.acceptanceChecks) === JSON.stringify(acceptanceChecks) && previous.managerTaskId === (current.managerTaskId ?? null) && JSON.stringify(previous.contextBasis) === JSON.stringify(basis.contextBasis) && JSON.stringify(previous.prerequisiteResultIds) === JSON.stringify(basis.prerequisiteResultIds) && JSON.stringify(previous.worktrees) === JSON.stringify(worktrees) && JSON.stringify(previous.planeWorkerResultIds) === JSON.stringify(workerIds)) return previous;
       if (previous?.state === "submitted") throw new HostError("conflict", current.managerTaskId ? "交付已提交，等待直属主控验收；需修改时由主控先退回。" : "最终交付已提交，等待用户在 Studio 验收或退回；AI 不能自行验收。");
       const at = new Date().toISOString();
       const submittedByLead = currentTerm ? { termId: currentTerm.termId, generation: currentTerm.generation, botId: currentTerm.botId, name: currentTerm.name } : undefined;
-      const next: TaskResult = { id: newId("result"), taskId: current.id, sessionId, managerTaskId: current.managerTaskId ?? null, summary, verification, ...(acceptanceChecks ? { acceptanceChecks } : {}), ...basis, ...(plane ? { planePlanHash: plane.plan_hash } : {}), ...(submittedByLead ? { submittedByLead } : {}), ...(worktrees?.length ? { worktrees } : {}), ...(workerIds ? { planeWorkerResultIds: workerIds, ...(botVerification ? { planeBotVerification: {} } : {}) } : {}), state: "submitted", createdAt: at, updatedAt: at };
+      const next: TaskResult = { id: newId("result"), taskId: current.id, sessionId, managerTaskId: current.managerTaskId ?? null, summary, verification, ...(acceptanceChecks ? { acceptanceChecks } : {}), ...(unityPlayModeTest ? { unityPlayModeTest } : {}), ...basis, ...(plane ? { planePlanHash: plane.plan_hash } : {}), ...(submittedByLead ? { submittedByLead } : {}), ...(worktrees?.length ? { worktrees } : {}), ...(workerIds ? { planeWorkerResultIds: workerIds, ...(botVerification ? { planeBotVerification: {} } : {}) } : {}), state: "submitted", createdAt: at, updatedAt: at };
       this.saveResults(current.id, [...results, next]);
       if (current.managerTaskId) this.queue({ id: `i-${next.id}-submit`, sourceTaskId: current.id, targetTaskId: current.managerTaskId, direction: "up", resultId: next.id, text: submissionNotice(current.title, next) });
       if (this.f.tasks.updateTask(current.id, { column: "review" }).column !== "review") throw new HostError("conflict", "下辖仍有正在进行的工作，等安定后再提交交付。");

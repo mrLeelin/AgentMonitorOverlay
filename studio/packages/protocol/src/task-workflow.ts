@@ -37,11 +37,13 @@ export interface TaskResult {
   summary: string;
   verification: string;
   acceptanceChecks?: TaskAcceptanceCheck[];
+  /** Exact PlayMode test selected for automatic shared Unity verification of this delivery. */
+  unityPlayModeTest?: string;
   /** Captured by the Host from the actual submitting session. */
   submittedByLead?: BotLeadAttribution;
   worktrees?: TaskWorktreeEvidence[];
   planeWorkerResultIds?: Id[];
-  planeBotVerification?: { documentId?: Id };
+  planeBotVerification?: { documentId?: Id; acceptanceChecks?: TaskAcceptanceCheck[] };
   contextBasis?: ContextBasis;
   prerequisiteResultIds?: Id[];
   /** Submission is saved even when its declared evidence needs a manager's decision. */
@@ -81,6 +83,8 @@ export interface TaskResultPage {
   text: string;
   nextOffset: number | null;
   length: number;
+  /** Checks verified by the matching shared Unity run, returned with the first page. */
+  verifiedAcceptanceChecks?: TaskAcceptanceCheck[];
 }
 
 /** Query on a root route. Omitted parentTaskId starts with the root and its direct children. */

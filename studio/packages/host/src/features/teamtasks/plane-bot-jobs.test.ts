@@ -153,7 +153,7 @@ it.skipIf(process.platform !== "win32")("shares each Plane execution tree, queue
   servers.fakes.set("test", fake);
   host.bots.save({ changes: { preferences: { ...DEFAULT_BOT_PREFERENCES, planeConcurrency: 2 } } }, request.botId);
   const later = { timeout: 25_000 };
-  const deliver = async (item: string, name: string) => {
+  const deliver = async (item: string, name: string, unityPlayModeTest?: string) => {
     const intake = await jobs.intake(item, { ...request, useWorktree: true });
     const rootTaskId = intake.rootTaskId!;
     const lead = await vi.waitFor(() => {
@@ -197,6 +197,7 @@ it.skipIf(process.platform !== "win32")("shares each Plane execution tree, queue
     host.orchestration.review(lead.id, next.id, true, "通过");
     const result = await vi.waitFor(() => host.orchestration.submit(lead.id, name, "等待隔离工程运行", {
       acceptanceChecks: [{ criterion: "游戏场景加载后能显示工单指定内容", status: "unverified", detail: "等待共享项目运行" }],
+      unityPlayModeTest,
     }), later);
     expect(result.worktrees).toHaveLength(1);
     expect(result.planeWorkerResultIds).toEqual([leaf.id, next.id].sort());
@@ -214,7 +215,7 @@ it.skipIf(process.platform !== "win32")("shares each Plane execution tree, queue
     await expect(jobs.originalReview(rootTaskId, { action: "self-test", resultId: result.id, commit: review.commit! })).rejects.toThrow("共享 Unity 验收");
     return { rootTaskId, leadId: lead.id, topicId: intake.topicId!, id: item, jobId: intake.jobId!, resultId: result.id, commit: review.commit! };
   };
-  const a = await deliver(itemId, "First"), b = await deliver(otherItemId, "Second");
+  const a = await deliver(itemId, "First");
   const launches: string[] = [];
   const phase = (path: string, value: unknown) => writeFileSync(join(path, "status.json"), JSON.stringify(value));
   Object.assign(jobs.unityReviews, { startProcess: (path: string) => {
@@ -225,7 +226,7 @@ it.skipIf(process.platform !== "win32")("shares each Plane execution tree, queue
   const editor = join(root, "Unity.exe");
   writeFileSync(editor, "isolated runner fixture; no GUI");
   vi.spyOn(jobs.unityReviews, "botEditor").mockReturnValue(editor);
-  const startCheck = { action: "start" as const, method: "Fixture.Play" };
+  const startCheck = { action: "start" as const, method: "Fixture.Play", buildTarget: "android" as const };
   // 2026-12-02: the person asks the lead to retry in an ordinary work turn. Its own turn does not block the start or make
   // the run stale, while the person's acceptance still waits for the lead to be idle.
   queueMessagePurpose(store, a.leadId, "work", false);
@@ -235,7 +236,13 @@ it.skipIf(process.platform !== "win32")("shares each Plane execution tree, queue
   expect(() => host.orchestration.assertUserAcceptance(a.rootTaskId, a.resultId, a.leadId)).not.toThrow();
   const aRun = await jobs.verifyUnityByBot(a.leadId, startCheck) as { runId: string };
   expect(await jobs.verifyUnityByBot(a.leadId, startCheck)).toMatchObject(aRun);
-  const bRun = await jobs.verifyUnityByBot(b.leadId, { ...startCheck, buildTarget: "android" }) as { runId: string };
+  const b = await deliver(otherItemId, "Second", "Fixture.Tests.Play");
+  const bRun = await vi.waitFor(async () => {
+    const status = await jobs.verifyUnityByBot(b.leadId, { action: "status" }) as { method: string; outcome?: { id: string; state: string } };
+    expect(status).toMatchObject({ method: "UnityTests.PlayMode.Fixture.Tests.Play", outcome: { state: "queued" } });
+    return { runId: status.outcome!.id };
+  }, later);
+  await expect(jobs.verifyUnityByBot(b.leadId, startCheck)).rejects.toThrow("这版交付固定的 PlayMode 测试");
   const active = await vi.waitFor(async () => {
     const view = (await jobs.forTask(a.rootTaskId))?.originalReview?.unity;
     expect(view?.current?.state).toBe("recording");
@@ -244,22 +251,27 @@ it.skipIf(process.platform !== "win32")("shares each Plane execution tree, queue
   host.publish({ type: "session.upserted", session: store.updateSession(a.leadId, { status: "idle" }) });
   expect((await jobs.forTask(b.rootTaskId))?.originalReview?.unity).toMatchObject({ position: 1, occupant: { item: "DEMO-3" } });
   expect(launches).toHaveLength(1);
-  writeFileSync(join(launches[0]!, "runtime.mp4"), "first isolated video fixture");
+  expect(JSON.parse(readFileSync(join(launches[0]!, "launch.json"), "utf8")).buildTarget).toBe("android");
   writeFileSync(join(launches[0]!, "editor.log"), 'AMO_UNITY_CHECK {"index":1,"passed":false,"observed":"实际游戏中没有显示目标内容"}\nAMO_UNITY_RUN_COMPLETE\n');
-  phase(launches[0]!, { state: "ready", video: true });
+  phase(launches[0]!, { state: "failed", message: "场景断言失败，未生成回放" });
   await vi.waitFor(() => expect(launches).toHaveLength(2), later);
   const current = JSON.parse(readFileSync(join(launches[1]!, "launch.json"), "utf8"));
   expect(current.cwd).toBe(active.project);
   expect(current.cwd).toMatch(/[\\/]worktree[\\/]JellybeanUnity$/);
   expect(current.commit).toBe(b.commit);
-  expect(current.buildTarget).toBe("android");
+  expect(current.method).toBe("UnityTests.PlayMode.Fixture.Tests.Play");
+  expect(current.expectedChecks).toBe(1);
   expect(readFileSync(join(current.cwd, "Assets", "Second.bytes"), "utf8")).toBe("Second");
   expect(readFileSync(join(current.cwd, "Assets", "Second-second.bytes"), "utf8")).toBe("Second");
   writeFileSync(join(launches[1]!, "runtime.mp4"), "second isolated video fixture");
-  writeFileSync(join(launches[1]!, "editor.log"), 'AMO_UNITY_CHECK {"index":1,"passed":true,"observed":"实际游戏中显示了目标内容"}\nAMO_UNITY_RUN_COMPLETE\n');
+  writeFileSync(join(launches[1]!, "editor.log"), 'AMO_UNITY_RUN_READY\nAMO_UNITY_CHECK {"index":1,"passed":true,"observed":"实际游戏中显示了目标内容"}\nAMO_UNITY_RUN_COMPLETE\n');
   phase(launches[1]!, { state: "ready", video: true });
   await vi.waitFor(async () => expect((await jobs.forTask(b.rootTaskId))?.originalReview?.evidenceSource).toBe("unity"), later);
-  expect((await jobs.forTask(a.rootTaskId))?.originalReview?.evidenceSource).toBe("unity");
+  expect((await jobs.forTask(b.rootTaskId))?.delivery?.acceptanceChecks?.[0]?.status).toBe("unverified");
+  expect((await jobs.forTask(a.rootTaskId))?.originalReview?.evidenceSource).toBeUndefined();
+  expect(await jobs.verifyUnityByBot(a.leadId, { action: "status" })).toMatchObject({ outcome: {
+    state: "failed", checks: [{ passed: false, observed: "实际游戏中没有显示目标内容" }],
+  } });
   await expect(jobs.verifyUnityByBot(a.leadId, { action: "report", runId: aRun.runId, passed: true, verdict: "误判" })).rejects.toThrow("实测通过全部");
   await jobs.verifyUnityByBot(a.leadId, { action: "report", runId: aRun.runId, passed: false, verdict: "场景缺少目标内容，退回原执行树" });
   expect(host.orchestration.results(a.rootTaskId).at(-1)).toMatchObject({ state: "returned" });
@@ -268,7 +280,20 @@ it.skipIf(process.platform !== "win32")("shares each Plane execution tree, queue
   await jobs.verifyUnityByBot(b.leadId, { action: "report", runId: bRun.runId, passed: true, verdict: "游戏实测符合完成条件" });
   expect(store.listTopicDocs(b.topicId)[0]?.body).toContain("实际游戏中显示了目标内容");
   expect((await jobs.forTask(b.rootTaskId))?.originalReview?.unity?.botReport?.passed).toBe(true);
-  expect(host.orchestration.results(b.rootTaskId).at(-1)).toMatchObject({ state: "submitted", planeBotVerification: { documentId: store.listTopicDocs(b.topicId)[0]!.id } });
+  const docId = store.listTopicDocs(b.topicId)[0]!.id;
+  const verifiedChecks = [{ criterion: "游戏场景加载后能显示工单指定内容", status: "verified", detail: "实际游戏中显示了目标内容" }];
+  expect((await jobs.forTask(b.rootTaskId))?.delivery?.acceptanceChecks).toEqual(verifiedChecks);
+  expect(host.orchestration.results(b.rootTaskId).at(-1)).toMatchObject({
+    state: "submitted", planeBotVerification: { documentId: docId },
+    acceptanceChecks: [{ status: "unverified", detail: "等待共享项目运行" }],
+  });
+  await expect(jobs.verifiedUnityChecks(b.rootTaskId, a.resultId, docId)).resolves.toBeUndefined();
+  await expect(jobs.verifiedUnityChecks(b.rootTaskId, b.resultId, "another-document")).resolves.toBeUndefined();
+  const receiptKey = `plane-unity.bot-report:${b.jobId}:${b.resultId}:${b.commit}`;
+  const legacyReceipt = JSON.parse(store.getKv(receiptKey)!.value);
+  delete legacyReceipt.acceptanceChecks;
+  store.setKv(receiptKey, JSON.stringify(legacyReceipt));
+  await expect(jobs.verifiedUnityChecks(b.rootTaskId, b.resultId, docId)).resolves.toEqual(verifiedChecks);
   expect(git("rev-parse", "HEAD")).toBe(base);
   const finish = vi.spyOn(board, "finishPlaneBotItem").mockResolvedValue("unity-review-comment");
   await jobs.originalReview(b.rootTaskId, { action: "integrate", resultId: b.resultId, commit: b.commit });

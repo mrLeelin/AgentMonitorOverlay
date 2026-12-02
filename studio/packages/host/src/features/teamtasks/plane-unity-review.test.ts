@@ -253,10 +253,10 @@ it.skipIf(process.platform !== "win32")("queues two sparse Plane deliveries thro
     await vi.waitFor(() => expect(queue.view(second)?.current?.state).toBe("ready"), waitOptions);
     const rerun = { ...first, resultId: "result-3", commit: await candidate("QA-3", 3) };
     latest.set(first.jobId, rerun);
-    queue.enqueue(rerun, { ...rerun, editor });
+    queue.enqueue(rerun, { ...rerun, editor, method: "Fixture.Run" }, true);
     await vi.waitFor(() => expect(launches).toHaveLength(3), waitOptions);
     const [thirdDir, c] = launches[2]!;
-    expect(c.buildTarget).toBeUndefined();
+    expect(c.buildTarget).toBe("android");
     expect(existsSync(asset("QA-2.bin"))).toBe(false);
     expect(readFileSync(asset("QA-3.bin"))).toEqual(Buffer.from([0, 3, 255]));
     expect(queue.view(rerun)).toMatchObject({ current: { resultId: "result-3" }, history: [{ resultId: "result-1", video: true }] });
@@ -265,9 +265,12 @@ it.skipIf(process.platform !== "win32")("queues two sparse Plane deliveries thro
     expect(() => queue.media(second.taskId, firstVideo, "video")).toThrow(/找不到/);
     expect(queue.proof(rerun)).toBeUndefined();
     writeFileSync(join(thirdDir, "runtime.mp4"), "rework recorder fixture");
+    writeFileSync(join(thirdDir, "editor.log"), 'AMO_UNITY_CHECK {"index":1,"passed":true,"observed":"Rendered the updated scene"}\nAMO_UNITY_RUN_COMPLETE\n');
     writeFileSync(join(b.cwd, "Assets", "uncommitted.txt"), "unexpected residue");
     saveStatus(thirdDir, { state: "ready", video: true });
     await vi.waitFor(() => expect(queue.view(rerun)?.current).toMatchObject({ state: "failed", message: expect.stringContaining("残留") }), waitOptions);
+    expect(await queue.botOutcome(rerun)).toMatchObject({ state: "failed", complete: true,
+      checks: [{ index: 1, passed: true, observed: "Rendered the updated scene" }] });
     expect(queue.proof(rerun)).toBeUndefined();
   } finally {
     store.close();

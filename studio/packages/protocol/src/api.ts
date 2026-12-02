@@ -777,7 +777,7 @@ export interface HostRoutes
   /** Every live task still waiting for prerequisites: task id → their ids (the board, the task page, the canvas). */
   "GET /api/prerequisites": { req: void; res: Record<Id, Id[]> };
   "POST /api/tasks/:id/workflow/retry-notice": { req: { noticeId: Id }; res: { ok: true } };
-  "POST /api/tasks/:id/workflow/submit": { req: { sessionId: Id } & Pick<TaskResult, "summary" | "verification" | "acceptanceChecks" | "worktrees"> & ContextSubmissionInput; res: TaskResult };
+  "POST /api/tasks/:id/workflow/submit": { req: { sessionId: Id } & Pick<TaskResult, "summary" | "verification" | "acceptanceChecks" | "worktrees" | "unityPlayModeTest"> & ContextSubmissionInput; res: TaskResult };
   "POST /api/tasks/:id/workflow/review": { req: { sessionId: Id; resultId: Id; accept: boolean; review: string; contextExplanation?: string }; res: TaskResult };
   /** Studio user only, guarded by the REST credential, never exposed as an AI tool. */
   "POST /api/tasks/:id/workflow/user-review": { req: { resultId: Id; accept: boolean; review: string; contextExplanation?: string }; res: TaskResult };

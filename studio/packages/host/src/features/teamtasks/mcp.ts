@@ -36,7 +36,7 @@ export function teamTasksTools({ caller, service }: ToolContext): AmoTool[] {
     ...(caller && service.teamTasks.planeBots.canVerifyUnity(caller.sessionId) ? [{
       name: "plane_unity_verification",
       title: "安排共享 Unity 验收与生成报告",
-      description: "Current Plane root lead only. Submit the candidate with ordered acceptanceChecks first. start requires the project's Unity Editor static method that runs the game and emits AMO_UNITY_RUN_READY, one AMO_UNITY_CHECK JSON per criterion, and AMO_UNITY_RUN_COMPLETE. End the turn while waiting. On notification read status, then report with runId, passed and verdict. A passing report requires all actual game assertions and the recorded video. A failure reopens this work for correction. Studio saves a Markdown topic document and the user alone performs final acceptance.",
+      description: "Current Plane root lead only. Supply ordered acceptanceChecks and unityPlayModeTest in task_submit_result to queue the frozen candidate automatically. Use start for a legacy Editor entry or an explicit retry. End the turn while waiting. On notification use status and review the candidate commit, run ID, test outcome and evidence. Use report with that runId, passed and verdict. A passing report requires all actual game assertions and the recorded video. A failure reopens the work for correction. The user performs final acceptance in Studio.",
       inputSchema: verification.shape,
       readOnly: false,
       autoApprove: true,

@@ -170,13 +170,19 @@ export function LeadRun({ link, task, sessions, directory, botsEnabled = true, s
 export async function readLeadResult(link: HostLink, rootId: Id, header: TaskResultHeader): Promise<TaskResult> {
   let offset = 0;
   let json = "";
+  let verified: TaskResult["acceptanceChecks"];
   for (;;) {
     const page = await call(link, "GET /api/tasks/:id/workflow/results/:resultId", { id: rootId, resultId: header.id }, undefined, { offset: String(offset) });
     if (page.result.id !== header.id || page.result.taskId !== header.taskId || page.result.updatedAt !== header.updatedAt) throw new Error("交付状态或版本已变化，请刷新后再查看。");
     json += page.text;
+    if (!offset) verified = page.verifiedAcceptanceChecks;
     if (page.nextOffset === null) {
       if (json.length !== page.length) throw new Error("交付证据未完整返回，请重试。");
-      return JSON.parse(json) as TaskResult;
+      const result = JSON.parse(json) as TaskResult;
+      if (verified && result.planeBotVerification?.documentId) {
+        result.planeBotVerification = { ...result.planeBotVerification, acceptanceChecks: verified };
+      }
+      return result;
     }
     if (page.nextOffset <= offset || page.nextOffset !== json.length || page.nextOffset >= page.length) throw new Error("交付证据分页已变化，请重试。");
     offset = page.nextOffset;
@@ -207,7 +213,7 @@ export function ResultEvidence({ link, rootId, header, review, tasks, onRefresh,
   const sameBot = result.state === "submitted" && manager?.botLead?.kind === "appointed" && manager.botLead.term.botId === result.submittedByLead?.botId;
   return <div className="lead-workflow">
     <p className="workflow-text">{result.summary}</p>
-    <AcceptanceChecks checks={result.acceptanceChecks} />
+    <AcceptanceChecks checks={result.planeBotVerification?.acceptanceChecks ?? result.acceptanceChecks} />
     <strong>验证记录</strong><p className="workflow-text">{result.verification}</p>
     <span className="side-note">{result.submittedByLead?.name ? `${result.submittedByLead.name} · ` : ""}{new Date(result.createdAt).toLocaleString()} · {result.id}</span>
     {sameBot && <p role="status" className="side-note">需要另一位主控验收。<button type="button" className="link-btn" onClick={() => onOpen(manager.id)}>打开直属主控换任</button></p>}

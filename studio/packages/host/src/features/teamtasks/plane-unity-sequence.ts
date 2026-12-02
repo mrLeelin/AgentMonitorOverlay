@@ -2,6 +2,7 @@ import { execFile, spawn } from "node:child_process";
 import { lstat, mkdtemp, readFile, readdir, realpath, rename, rmdir, symlink, unlink, writeFile } from "node:fs/promises";
 import { join, parse, relative, resolve } from "node:path";
 import { promisify } from "node:util";
+import { UNITY_PLAYMODE_TEST_NAME } from "@amo-studio/protocol";
 import type { UnityLaunch } from "./plane-unity-process.js";
 
 const exec = promisify(execFile);
@@ -11,7 +12,7 @@ const fps = 15;
 export function sequenceTestName(method?: string): string | undefined {
   if (!method?.startsWith(methodPrefix) && method !== "UnityTests.PlayMode") return;
   const test = method.slice(methodPrefix.length);
-  if (!/^(?:[A-Za-z_]\w*\.)+[A-Za-z_]\w*$/.test(test)) throw new Error("序列帧验收须指定完整的 PlayMode 测试名称。");
+  if (!UNITY_PLAYMODE_TEST_NAME.test(test)) throw new Error("序列帧验收须指定完整的 PlayMode 测试名称。");
   return test;
 }
 

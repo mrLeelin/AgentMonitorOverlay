@@ -5,7 +5,7 @@ import { createServer } from "node:http";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
-import { PLANE_BOARD_API, PLANE_WORK_ITEM_DRAG, type BotRequest, type PlaneBoardConnection, type PlaneBotJob, type SessionItem, type StateSnapshot, type StudioBot, type Task, type Workspace } from "@amo-studio/protocol";
+import { PLANE_BOARD_API, PLANE_WORK_ITEM_DRAG, type BotRequest, type PlaneBoardConnection, type PlaneBotJob, type SessionItem, type StateSnapshot, type StudioBot, type Task, type TaskAcceptanceCheck, type TaskWorkflow, type Workspace } from "@amo-studio/protocol";
 import { defaultScript, listenInStudioRange } from "@amo-studio/testkit";
 import { firstSession, items as sessionItems, resultIn, submitMessage } from "../support/bot-lead-local.js";
 import { launchStudio, screenshot } from "../support/studio.js";
@@ -400,7 +400,9 @@ for (const { name, approve, botOnly, managed, verdicts, unityLayout } of planeBo
       await resultIn(own, worker.taskId!, "accepted", 25_000);
       const expected = verdicts ? "交付倍率为 5" : "发布说明和开发分支文件检查通过。";
       const check = { command: "node verify.cjs", cwd: ".", expected, outputIncludes: verdicts ? "FIXTURE_RATE_5_VERIFIED" : "PLANE_FIXTURE_PASSED" };
-      await send(lead.id, "task_submit_result", { summary: "发布说明最终交付", verification: `功能检查：${JSON.stringify(check)}` });
+      const unityCheck: TaskAcceptanceCheck = { criterion: "初始金额清晰显示 999.9K", status: "unverified", detail: "待本次共享 Unity PlayMode 复验。" };
+      await send(lead.id, "task_submit_result", { summary: "发布说明最终交付", verification: `功能检查：${JSON.stringify(check)}`,
+        ...(unityLayout ? { acceptanceChecks: [unityCheck] } : {}) });
       const rootResult = await resultIn(own, rootId, "submitted", 25_000);
       await settled(lead.id);
       await page.getByTestId("canvas-detail").getByRole("button", { name: "打开任务", exact: true }).click();
@@ -409,20 +411,42 @@ for (const { name, approve, botOnly, managed, verdicts, unityLayout } of planeBo
         await expect.poll(async () => (await getJob()).originalReview?.state, { timeout: 25_000 }).toBe("ready");
         await openTaskActivity(page);
         await taskSource(page).getByRole("button", { name: "查看交付", exact: true }).click();
-        const review = page.getByRole("dialog", { name: "交付与验收" }).getByRole("region", { name: "原工程验收" });
+        const dialog = page.getByRole("dialog", { name: "交付与验收" });
+        const review = dialog.getByRole("region", { name: "原工程验收" });
         const unity = review.getByRole("region", { name: "共享 Unity 验收" });
         await expect(unity.getByText("JellybeanUnity", { exact: true })).toBeVisible({ timeout: 25_000 });
         await expect(review.getByText("机器人验收中", { exact: true })).toBeVisible();
-        await expect(page.getByTestId("workflow-result").filter({ hasText: "发布说明最终交付" })).toBeVisible();
+        const checks = dialog.getByTestId("workflow-result").filter({ hasText: "发布说明最终交付" }).getByRole("region", { name: "完成条件" });
+        await expect(checks.getByText("未验证", { exact: true })).toBeVisible();
         await expect(unity.getByText("等待机器人跑完游戏并生成验收文档。")).toBeVisible();
         await expect(unity.getByRole("button", { name: "在共享验收树运行并录制" })).toHaveCount(0);
         await expect(review.getByRole("button", { name: "通过并接入" })).toHaveCount(0);
-        await expect(page.getByRole("dialog", { name: "交付与验收" }).getByRole("button", { name: "验收通过", exact: true })).toHaveCount(0);
+        await expect(dialog.getByRole("button", { name: "验收通过", exact: true })).toHaveCount(0);
         await testInfo.attach("plane-unity-nested-entry", { path: await screenshot(app, "studio", "plane-unity-nested-entry", page), contentType: "image/png" });
         const latest = await getJob();
         expect(latest).toMatchObject({ state: "executing", originalReview: { unity: { projectDirectory: "JellybeanUnity", usesSharedRunner: true, botVerification: true } } });
         expect(latest.originalReview?.selfTest).toBeUndefined();
         expect(methods).toEqual([]);
+
+        // The Host's Unity tests cover how a verified report supplies these rows. Check the task dialog's display here.
+        const workflowPath = `/api/tasks/${rootId}/workflow`;
+        const workflow = await own.api<TaskWorkflow>("GET", workflowPath);
+        const report = { docId: "fixture-verified-unity-report", passed: true, verdict: "实测首帧显示 999.9K。" };
+        const results = workflow.results.map((result) => result.id === rootResult.id ? { ...result, planeBotVerification: {
+          documentId: report.docId, acceptanceChecks: [{ ...unityCheck, status: "verified", detail: report.verdict }],
+        } } : result);
+        const original = latest.originalReview!;
+        const job: PlaneBotJob = { ...latest, state: "review", originalReview: { ...original, unity: { ...original.unity!, botReport: report } } };
+        const headers = { "access-control-allow-origin": "*" };
+        await page.route(`**${workflowPath}`, (route) => route.fulfill({ json: { ...workflow, results }, headers }));
+        await page.route(`**/api/team-board/local/${rootId}/bot`, (route) => route.fulfill({ json: job, headers }));
+        await own.api("PATCH", `/api/tasks/${rootId}`, { description: "刷新交付实测结果" });
+        await expect(dialog.getByRole("status").filter({ hasText: "待用户审核" })).toBeVisible();
+        await expect(checks.getByText("已验证", { exact: true })).toBeVisible();
+        await expect(checks.getByText(report.verdict, { exact: true })).toBeVisible();
+        await expect(checks.getByText(unityCheck.detail)).toHaveCount(0);
+        await checks.scrollIntoViewIfNeeded();
+        await testInfo.attach("plane-unity-verified-checks", { path: await screenshot(app, "studio", "plane-unity-verified-checks", page), contentType: "image/png" });
         return;
       }
       if (verdicts) {

@@ -10,7 +10,7 @@ import { git, parseNameStatus } from "../gitreview/git.js";
 import { forkGitOptions } from "../sessions/fork-worktree.js";
 import type { TeamBoardHost } from "./board.js";
 import type { PlaneBotFeedback } from "./plane-bot-feedback.js";
-import type { PlaneOriginalReviewAction, PlaneUnityBotReport, PlaneUnityBuildTarget, PlaneUnityReviewInput } from "@amo-studio/protocol";
+import type { PlaneOriginalReview, PlaneOriginalReviewAction, PlaneUnityBotReport, PlaneUnityBuildTarget, PlaneUnityReviewInput, TaskAcceptanceCheck } from "@amo-studio/protocol";
 import { PlaneOriginalReviews } from "./plane-original-review.js";
 import { PlaneOriginalSelfTest } from "./plane-original-self-test.js";
 import { PlaneUnityReviews, type UnityCandidate } from "./plane-unity-review.js";
@@ -45,11 +45,17 @@ const SELF_TEST_DECLARATION = "能在隔离项目自动复验的功能，每条�
 const SHARED_UNITY_INSTRUCTION = "本单从复现、批准后修改到返工都复用同一张 Codex 执行卡和同一棵稀疏工作树。需确认时在原卡暂停并等待，再向原卡传话继续；只读取证可由同一张卡的会话完成。用 execution.sparsePaths 声明必要路径。交付时写清已做的静态检查及需要 Unity 实测的步骤，先提交本版供 Studio 准备验收提交。完整工程启动、Play Mode 和录像使用工单的「共享 Unity 验收」；执行会话不要另行 clone、建 worktree、复制完整工程或启动另一个 Unity Editor。";
 const BOT_UNITY_TREE = "由总主控第一次派 Codex 执行卡时用 execution.sparsePaths 初始化本单的共享执行树，后续子卡沿用。";
 const BOT_UNITY_LEAD_TREE = "本单的共享执行树开工时已建好，只检出了说明文件。执行卡要读写还没检出的路径时，派卡用 execution: { kind: \"worktree\", baseCommit: 批准基准, sparsePaths: [...] } 声明这些路径，Host 在这棵树里追加检出（不另建工作树），后续子卡沿用；需要的路径都已检出时省略 execution。";
-const BOT_UNITY_INSTRUCTION = "修改同一组文件的子卡按依赖顺序安排。将同一批完成条件按顺序写入子任务和最终交付 acceptanceChecks。安排执行者准备项目内可自动进入游戏并执行断言的 Unity Editor 静态方法，注明完整的类名.方法名。方法让游戏进入可录制画面后输出 AMO_UNITY_RUN_READY，逐条完成条件输出 AMO_UNITY_CHECK 后接单行 JSON（index 从 1 开始，passed 为布尔，observed 为实际观察），最后输出 AMO_UNITY_RUN_COMPLETE。不要用版本检查或打开编辑器充当游戏断言。提交候选后，等 Studio 通知，通过 plane_unity_verification 排入共享 Unity 工程；游戏运行完成后核对实测、生成验收文档，失败回原树修复，通过后才请人做最终验收。";
-type BotReportReceipt = PlaneUnityBotReport & { runId: string; documentDigest: string };
+const BOT_UNITY_INSTRUCTION = "修改同一组文件的子卡按依赖顺序安排。先固定按序编号的完成条件，执行卡和最终 acceptanceChecks 沿用同一顺序。为 UI 或动画安排一个加载真实示例场景的 PlayMode 测试，直接断言画面对象的值、可见性和时间或位置。在 60 Hz 模拟中每四帧取样，在 AMO_UNITY_EVIDENCE_DIR 下保存 frames/frame-0000.png 起的连续帧和 frame-index.tsv（index、unityFrame、seconds）。游戏画面就绪时输出一次 AMO_UNITY_RUN_READY，按序输出 AMO_UNITY_CHECK 单行 JSON（index 从 1 开始，passed 为布尔，observed 写实际读到的值），最后输出一次 AMO_UNITY_RUN_COMPLETE。最终交付填写 unityPlayModeTest 为执行卡确认的完整测试方法名（命名空间.类.方法）。Studio 冻结候选后直接排队。沿用 Editor 静态入口时等通知调用 plane_unity_verification start。让出回合等待，收到结果后用 status 核对候选提交、运行 ID、逐项结果和失败原因，再用 report 写报告。业务失败在原树修复，环境阻塞先查日志。由用户做最终验收。";
+type BotReportReceipt = PlaneUnityBotReport & { runId: string; documentDigest: string; acceptanceChecks?: TaskAcceptanceCheck[] };
 type BotUnityVerification = { action: "status" } |
   { action: "start"; method: string; seconds?: number; buildTarget?: PlaneUnityBuildTarget } |
   { action: "report"; runId: string; passed: boolean; verdict: string };
+
+function passingUnityChecks(criteria: readonly string[], outcome: Awaited<ReturnType<PlaneUnityReviews["botOutcome"]>>): TaskAcceptanceCheck[] | undefined {
+  if (!outcome || outcome.state !== "ready" || !outcome.complete || !outcome.video || !criteria.length ||
+      outcome.checks.length !== criteria.length || outcome.checks.some((row, index) => row.index !== index + 1 || !row.passed)) return;
+  return outcome.checks.map((row, index) => ({ criterion: criteria[index]!, status: "verified", detail: row.observed }));
+}
 
 const botUnityInstruction = (leadTree: boolean) => (leadTree ? BOT_UNITY_LEAD_TREE : BOT_UNITY_TREE) + BOT_UNITY_INSTRUCTION;
 
@@ -232,6 +238,30 @@ export class PlaneBotJobs {
       item: (JSON.parse(job.item_data) as Item).number, resultId: result.id, commit };
   }
 
+  /** The submitted checks stay as filed. Display completed checks only for the matching current candidate and report. */
+  async verifiedUnityChecks(taskId: string, resultId: string, documentId?: string): Promise<TaskAcceptanceCheck[] | undefined> {
+    if (!documentId) return;
+    const job = this.taskJob(taskId), scope = job && this.originalScope(job);
+    if (!job || !scope || scope.taskId !== taskId) return;
+    const result = this.host.orchestration.results(taskId).at(-1);
+    if (result?.id !== resultId || result.planePlanHash !== scope.planHash || result.state === "returned" || result.planeBotVerification?.documentId !== documentId) return;
+    const review = this.originalReviews.view(scope, resultId);
+    if (!review || review.resultId !== resultId || !review.commit) return;
+    const receipt = this.botUnityReport(job.id, resultId, review.commit);
+    return this.unityChecksForDelivery(job, result, review, receipt);
+  }
+
+  private async unityChecksForDelivery(job: JobRow, result: TaskResult, review: PlaneOriginalReview | undefined, receipt: BotReportReceipt | undefined): Promise<TaskAcceptanceCheck[] | undefined> {
+    if (!review?.commit || review.resultId !== result.id || !["ready", "integrating", "integrated"].includes(review.state) ||
+        !receipt?.passed || receipt.docId !== result.planeBotVerification?.documentId) return;
+    const candidate = this.unityCandidate(job, result, review.commit);
+    const run = (review.unity ?? this.unityReviews.view(candidate))?.current;
+    if (run?.id !== receipt.runId || run.state !== "ready" || !run.video) return;
+    if (receipt.acceptanceChecks) return receipt.acceptanceChecks;
+    const outcome = await this.unityReviews.botOutcome(candidate);
+    return outcome?.id === receipt.runId ? passingUnityChecks(result.acceptanceChecks?.map((row) => row.criterion) ?? [], outcome) : undefined;
+  }
+
   async verifyUnityByBot(sessionId: string, input: BotUnityVerification): Promise<unknown> {
     this.host.requireTeamTasks();
     const term = this.host.botLeads.assertManagementSession(sessionId);
@@ -247,24 +277,28 @@ export class PlaneBotJobs {
     }
     const candidate = this.unityCandidate(job, result, review.commit);
     if (input.action === "start") {
+      if (result.unityPlayModeTest && input.method !== `UnityTests.PlayMode.${result.unityPlayModeTest}`) {
+        throw new HostError("conflict", "请输入这版交付固定的 PlayMode 测试。需要更换测试时先提交新版交付。");
+      }
       // The lead starts this from its own turn, often one the person asked to retry; its own session is not open work.
       this.originalReviews.assertUnityCandidate(scope, result.id, candidate.commit, sessionId);
       if (!criteria.length) throw new HostError("conflict", "候选交付缺少完成条件，请补上 acceptanceChecks 后重新提交。");
       const editor = this.unityReviews.botEditor(candidate);
       const runId = this.unityReviews.enqueue(candidate, { resultId: result.id, commit: candidate.commit, editor,
-        method: input.method, seconds: input.seconds, buildTarget: input.buildTarget }, true);
+        method: input.method, seconds: input.seconds, buildTarget: input.buildTarget }, true, criteria.length);
       return { runId, resultId: result.id, commit: candidate.commit, criteria };
     }
     const outcome = await this.unityReviews.botOutcome(candidate);
     const previous = this.botUnityReport(job.id, result.id, candidate.commit);
-    if (input.action === "status") return { resultId: result.id, commit: candidate.commit, criteria, outcome, report: previous };
+    if (input.action === "status") return { resultId: result.id, commit: candidate.commit, criteria, outcome, report: previous,
+      ...(result.unityPlayModeTest ? { method: `UnityTests.PlayMode.${result.unityPlayModeTest}` } : {}) };
     this.host.botLeads.assertManagementSession(sessionId, term);
     this.originalReviews.assertUnityCandidate(scope, result.id, candidate.commit, sessionId);
     if (!outcome || outcome.id !== input.runId || !["ready", "failed"].includes(outcome.state)) throw new HostError("conflict", "请先等本版机器人验收运行结束。");
     if (previous?.runId === input.runId && previous.passed === input.passed && previous.verdict === input.verdict) return previous;
     if (previous) throw new HostError("conflict", "本版已有机器人验收结论，如需变更请提交新版交付。");
-    if (input.passed && (outcome.state !== "ready" || !outcome.complete || !outcome.video || !criteria.length ||
-        outcome.checks.length !== criteria.length || outcome.checks.some((row, index) => row.index !== index + 1 || !row.passed))) {
+    const verified = input.passed ? passingUnityChecks(criteria, outcome) : undefined;
+    if (input.passed && !verified) {
       throw new HostError("conflict", "本轮游戏运行尚未实测通过全部完成条件，不能出具通过结论。");
     }
     const topicId = this.store.getTask(result.taskId)?.topicId;
@@ -280,7 +314,8 @@ export class PlaneBotJobs {
       outcome.video ? "本版录像和 Unity 日志在工单的「共享 Unity 验收」中查看。" : "本轮未保存有效录像，请查看运行日志。"].join("\n\n");
     return this.host.transaction(() => {
       const doc = this.host.topicDocs.create(topicId, { title: `${candidate.item} · 机器人验收 ${candidate.commit.slice(0, 8)}`, body });
-      const receipt = { runId: outcome.id, docId: doc.id, passed: input.passed, verdict: input.verdict, documentDigest: createHash("sha256").update(doc.body).digest("hex") };
+      const receipt: BotReportReceipt = { runId: outcome.id, docId: doc.id, passed: input.passed, verdict: input.verdict,
+        documentDigest: createHash("sha256").update(doc.body).digest("hex"), ...(verified ? { acceptanceChecks: verified } : {}) };
       this.store.setKv(this.unityReportKey(job.id, result.id, candidate.commit), JSON.stringify(receipt));
       this.host.orchestration.recordPlaneBotVerification(result.taskId, result.id, doc.id, input.passed ? undefined : `机器人验收未通过（专题文档 ${doc.id}）\n${input.verdict}`);
       this.changed(job.item_id, null, result.taskId);
@@ -333,8 +368,21 @@ export class PlaneBotJobs {
     if (run && run.state !== "ready" && run.state !== "failed") return;
     const id = `plane-unity-notice:${result.id}:${candidate.commit}:${run?.id ?? "prepare"}:${sessionId}`;
     if (this.store.getItem(id)) return;
+    let startError: string | undefined;
+    if (!run && result.unityPlayModeTest) {
+      try {
+        await this.verifyUnityByBot(sessionId, { action: "start", method: `UnityTests.PlayMode.${result.unityPlayModeTest}` });
+        return;
+      } catch (error) {
+        if (!(error instanceof HostError)) throw error;
+        startError = error.message;
+      }
+    }
     await this.host.sessions.inbox.put(sessionId, run
-      ? "【机器人验收运行结束】调用 plane_unity_verification(action=status) 核对本版实际运行结果，再调用 action=report 写出通过或失败及理由。未通过则在原执行树返工。"
+      ? run.state === "ready"
+        ? "【机器人验收运行结束】调用 plane_unity_verification(action=status) 核对本版提交、运行 ID 和逐项实测，再调用 action=report。业务断言失败时在原执行树修复。"
+        : "【机器人验收运行受阻】先用 plane_unity_verification(action=status) 读本轮失败原因，再查测试报告及运行日志。环境或工作树拦截排除后用同一入口重试，业务失败须有断言证据。"
+      : startError ? `【共享 Unity 验收未能自动排队】${startError}。排除阻塞后用 plane_unity_verification(action=start, method=UnityTests.PlayMode.${result.unityPlayModeTest}) 重试。`
       : "【机器人验收版本已准备】调用 plane_unity_verification(action=start, method=执行卡提供的完整 Unity Editor 静态入口) 在共享工程运行游戏并录制。检查以本版 acceptanceChecks 顺序为准。", undefined, id, { purpose: "notification", afterTurn: true });
   }
 
@@ -1562,6 +1610,10 @@ export class PlaneBotJobs {
     if (originalReview?.unity && usesBotVerification) {
       originalReview.unity.botVerification = true;
       if (receipt) originalReview.unity.botReport = { docId: receipt.docId, passed: receipt.passed, verdict: receipt.verdict };
+    }
+    if (!compact && delivery && latest) {
+      const verified = await this.unityChecksForDelivery(job, latest, originalReview, receipt);
+      if (verified) delivery = { ...delivery, acceptanceChecks: verified };
     }
     if (originalReview?.state === "stale" && !originalReview.canReturn && delivery?.state === "submitted") this.scheduleOriginalReview(job);
     return {

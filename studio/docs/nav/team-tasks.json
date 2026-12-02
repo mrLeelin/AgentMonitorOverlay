@@ -3,7 +3,7 @@
   "topics": [{
     "id": "studio.teamTasks",
     "label": "Plane 团队看板与本地任务副本",
-    "aliases": ["团队任务", "提单", "团队收件箱", "原单", "接单", "多工单", "工单排队", "验收", "独立客户端", "Plane", "工作区选择", "交给 Bot"],
+    "aliases": ["团队任务", "提单", "团队收件箱", "原单", "接单", "多工单", "工单排队", "验收", "Unity 验收", "PlayMode", "独立客户端", "Plane", "工作区选择", "交给 Bot"],
     "category": "host",
     "purpose": "Studio 在右侧工作区切换本地页面与 Plane 原生团队看板，标题栏和左侧项目栏照常使用。",
     "steps": ["从左栏打开团队任务，直接填 Plane 地址和令牌，选择工作区和项目。通过看板右上角的齿轮更改连接。", "Studio 可直接使用令牌显示团队看板，已有同账号网页会话时复用原生页面。读写都由 Plane 项目权限控制。", "从团队工作项创建个人任务后保存原单信息，并在 Plane 添加当前执行人。", "手动把新工单交给 Bot，原单进入 In Progress，接单机器人在专属专题带队。在机器人对话退回或验收。工程验收通过后原单进入待验收并通知发起人。", "发起人评论确认当前交付，或 Plane 原单处于 Done、Cancelled、已归档，或原项目已找不到原单时，可以在机器人对话归档本地工单专题。"],
@@ -33,6 +33,8 @@
       { "label": "共享 Unity 验收排队与录像证据", "path": "studio/packages/host/src/features/teamtasks/plane-unity-review.ts", "anchor": "export class PlaneUnityReviews" },
       { "label": "Unity 人工最终验收前核对本版机器人报告", "path": "studio/packages/host/src/features/teamtasks/plane-bot-jobs.ts", "anchor": "assertSharedUnityAcceptance(" },
       { "label": "总主控排队运行、读取实测并生成验收文档", "path": "studio/packages/host/src/features/teamtasks/plane-bot-jobs.ts", "anchor": "async verifyUnityByBot(" },
+      { "label": "PlayMode 候选自动排队", "path": "studio/packages/host/src/features/teamtasks/plane-bot-jobs.ts", "anchor": "private async notifyUnityBot(" },
+      { "label": "回查 Unity 断言、帧和耗时", "path": "studio/scripts/review-unity-evidence.mjs", "anchor": "async function main()" },
       { "label": "执行卡追加稀疏检出路径", "path": "studio/packages/host/src/features/taskplans/worktrees.ts", "anchor": "async expand(" },
       { "label": "隔离验收提交的 Bot 自测", "path": "studio/packages/host/src/features/teamtasks/plane-original-self-test.ts", "anchor": "export class PlaneOriginalSelfTest" },
       { "label": "Bot 对话中的计划、提问和验收", "path": "studio/packages/ui/src/teamtasks/PlaneBotConversation.tsx", "anchor": "export function PlaneBotConversation" },
@@ -42,6 +44,6 @@
       { "label": "浏览器入口和登录", "path": "studio/packages/team-board-server/web/main.tsx", "anchor": "function App()" }
     ],
     "related": ["studio.tasks", "tool.account", "tool.relayService"],
-    "next": ["studio/plans/lead-shared-worktree.md", "studio/plans/done/plane-team-tasks.md", "studio/plans/studio-bots.md", "studio/plans/done/bot-work-loop.md", "studio/integrations/plane/README.md", "studio/plans/done/team-board-server.md", "studio/plans/done/unity-refs-worktrees.md"]
+    "next": ["studio/plans/plane-original-project-review.md", ".agents/skills/amo-unity-acceptance/SKILL.md", "studio/plans/lead-shared-worktree.md", "studio/plans/done/plane-team-tasks.md", "studio/plans/studio-bots.md", "studio/plans/done/bot-work-loop.md", "studio/integrations/plane/README.md", "studio/plans/done/team-board-server.md", "studio/plans/done/unity-refs-worktrees.md"]
   }]
 }

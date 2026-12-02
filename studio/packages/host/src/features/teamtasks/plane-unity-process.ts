@@ -8,8 +8,9 @@ import { promisify } from "node:util";
 import { pathToFileURL } from "node:url";
 import type { PlaneUnityBuildTarget } from "@amo-studio/protocol";
 import { encodeSequence, runSequenceEditor, sequenceTestName, verifySequenceResults } from "./plane-unity-sequence.js";
+import { archiveSequenceEditorOutput } from "./plane-unity-generated.js";
 
-export type UnityLaunch = { cwd: string; editor: string; buildTarget?: PlaneUnityBuildTarget; method?: string; seconds: number; commit: string; automated?: true };
+export type UnityLaunch = { cwd: string; editor: string; buildTarget?: PlaneUnityBuildTarget; method?: string; seconds: number; commit: string; automated?: true; expectedChecks?: number };
 export type UnityProcessState = { state: "opening" | "recording" | "playing" | "ready" | "failed"; editorPid?: number; video?: true; awaitingRecord?: true; message?: string };
 const exec = promisify(execFile);
 const shell = (code: string) => exec("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", code], { windowsHide: true, timeout: 8000 });
@@ -23,18 +24,27 @@ const mainWindow = async (editor: ChildProcess) => {
 
 const UNITY_COMPLETE = "AMO_UNITY_RUN_COMPLETE";
 const UNITY_CHECK = "AMO_UNITY_CHECK ";
+const UNITY_READY = "AMO_UNITY_RUN_READY";
 
-export async function readUnityChecks(path: string) {
+export async function readUnityChecks(path: string, ordered = false) {
   const rows = new Map<number, { index: number; passed: boolean; observed: string }>();
-  let complete = false, invalid = false;
+  let ready = false, complete = false, invalid = false;
   const stream = createReadStream(path, { encoding: "utf8" });
   const lines = createInterface({ input: stream, crlfDelay: Infinity });
   for await (const line of lines) {
-    if (line.trim() === UNITY_COMPLETE) complete = true;
+    const marker = line.trim();
+    if (marker === UNITY_READY) {
+      if (ordered && (ready || complete)) invalid = true;
+      ready = true;
+    }
+    if (marker === UNITY_COMPLETE) {
+      if (ordered && (!ready || complete || !rows.size)) invalid = true;
+      complete = true;
+    }
     if (!line.startsWith(UNITY_CHECK)) continue;
     try {
       const row = JSON.parse(line.slice(UNITY_CHECK.length)) as { index: number; passed: boolean; observed: string };
-      if (complete || !Number.isInteger(row.index) || row.index < 1 || row.index > 100 || rows.has(row.index) ||
+      if (complete || ordered && (!ready || row.index !== rows.size + 1) || !Number.isInteger(row.index) || row.index < 1 || row.index > 100 || rows.has(row.index) ||
           typeof row.passed !== "boolean" || typeof row.observed !== "string" || !row.observed.trim() || row.observed.length > 1800) {
         invalid = true;
       } else rows.set(row.index, { index: row.index, passed: row.passed, observed: row.observed });
@@ -43,7 +53,7 @@ export async function readUnityChecks(path: string) {
   return { complete: complete && !invalid, checks: [...rows.values()].sort((a, b) => a.index - b.index) };
 }
 
-export function readyLog(path: string, expected = "AMO_UNITY_RUN_READY"): () => Promise<boolean> {
+export function readyLog(path: string, expected = UNITY_READY): () => Promise<boolean> {
   const marker = Buffer.from(expected);
   let offset = 0;
   let ready = false;
@@ -123,12 +133,17 @@ async function run(dir: string): Promise<void> {
     if (test) {
       await runSequenceEditor(dir, spec, test, (editorPid) => write({ state: "opening", editorPid, message: `正在运行 PlayMode 用例 ${test}。` }));
       await verifySequenceResults(join(dir, "tests.xml"), test);
-      const outcome = await readUnityChecks(log);
-      if (!outcome.complete || !outcome.checks.length || outcome.checks.some((row, i) => row.index !== i + 1 || !row.passed)) {
+      const outcome = await readUnityChecks(log, true);
+      if (spec.expectedChecks !== undefined && outcome.checks.length !== spec.expectedChecks) {
+        throw new Error(`本轮记录了 ${outcome.checks.length} 项断言，候选交付固定了 ${spec.expectedChecks} 项。`);
+      }
+      if (!outcome.complete || !outcome.checks.length || outcome.checks.some((row) => !row.passed)) {
         throw new Error("本轮 Editor 日志缺少完整且通过的逐项实测回执。");
       }
       await write({ state: "recording", message: "正在将本轮 Unity 渲染的连续画面编码为验收录像。" });
       await encodeSequence(dir);
+      videosaved = true;
+      await archiveSequenceEditorOutput(spec.cwd, spec.commit, dir);
       await write({ state: "ready", video: true });
       return;
     }
@@ -185,7 +200,7 @@ async function run(dir: string): Promise<void> {
       await wait(1500);
     }
   }
-  if (videosaved && editor?.exitCode !== 0) {
+  if (videosaved && editor && editor.exitCode !== 0) {
     await write({ state: "failed", video: true, message: `Editor 异常退出（${editor?.exitCode ?? editor?.signalCode}）。请结合录像与 Editor 日志复核。` });
     return;
   }

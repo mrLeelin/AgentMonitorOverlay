@@ -14,11 +14,12 @@ import { sourceUnityBuildTarget } from "./plane-unity-build-target.js";
 import { resolveUnityLayout } from "./plane-unity-layout.js";
 import type { UnityLaunch, UnityProcessState } from "./plane-unity-process.js";
 import { readUnityChecks } from "./plane-unity-process.js";
+import { sequenceTestName } from "./plane-unity-sequence.js";
 
 const KEY = "plane-unity.runs";
 const conflict = (message: string) => new HostError("conflict", message);
 export type UnityCandidate = { jobId: string; taskId: string; path: string; base: string; item: string; resultId: string; commit: string };
-type Run = PlaneUnityRun & Omit<UnityCandidate, "base"> & { base?: string; unityDirectory?: string; key: string; started?: number; launches?: number; automated?: true };
+type Run = PlaneUnityRun & Omit<UnityCandidate, "base"> & { base?: string; unityDirectory?: string; key: string; started?: number; launches?: number; automated?: true; expectedChecks?: number };
 const live = (run: Run) => ["preparing", "opening", "recording", "playing"].includes(run.state);
 const own = (candidate: Pick<UnityCandidate, "taskId" | "jobId">, run: Run) => run.taskId === candidate.taskId && run.jobId === candidate.jobId;
 const same = (candidate: Omit<UnityCandidate, "path" | "item" | "base">, run: Run) => own(candidate, run) && run.resultId === candidate.resultId && run.commit === candidate.commit;
@@ -122,7 +123,7 @@ export class PlaneUnityReviews {
       ...(current?.state === "queued" ? { position: runs.filter((run) => run.state === "queued").findIndex((run) => run.id === current.id) + 1 } : {}) };
   }
 
-  enqueue(candidate: UnityCandidate, input: PlaneUnityReviewInput, automated?: true): string {
+  enqueue(candidate: UnityCandidate, input: PlaneUnityReviewInput, automated?: true, expectedChecks?: number): string {
     if (process.platform !== "win32") throw conflict("共享 Unity 录像目前支持 Windows。");
     const layout = resolveUnityLayout(candidate.path, candidate.base, candidate.commit);
     if (!layout) throw conflict("批准的 Git 版本在登记目录内没有 Unity 工程。");
@@ -140,7 +141,7 @@ export class PlaneUnityReviews {
     if (old && (live(old) || old.state === "queued" || old.state === "ready" && (!automated || old.automated))) return old.id;
     const buildTarget = requestedTarget ?? (automated ? sourceUnityBuildTarget(join(layout.root, layout.directory)) : undefined);
     const id = randomUUID();
-    this.save({ ...candidate, unityDirectory: layout.directory, key: this.key(layout.root, layout.directory), editor: realpathSync(editor), buildTarget, method, seconds, id, state: "queued", ...(automated ? { automated } : {}) });
+    this.save({ ...candidate, unityDirectory: layout.directory, key: this.key(layout.root, layout.directory), editor: realpathSync(editor), buildTarget, method, seconds, id, state: "queued", ...(automated ? { automated, expectedChecks } : {}) });
     this.resume();
     return id;
   }
@@ -164,11 +165,13 @@ export class PlaneUnityReviews {
     const run = this.runs().findLast((row) => same(candidate, row) && row.automated);
     if (!run) return;
     const view = this.viewRun(run);
-    if (run.state !== "ready") return { ...view, checks: [], complete: false };
+    const empty = { ...view, checks: [], complete: false };
+    if (run.state !== "ready" && run.state !== "failed") return empty;
     try {
-      return { ...view, ...await readUnityChecks(this.media(run.taskId, run.id, "log").path) };
+      return { ...view, ...await readUnityChecks(this.media(run.taskId, run.id, "log").path, !!sequenceTestName(run.method)) };
     } catch {
-      return { ...view, state: "failed" as const, message: "找不到可读取的本轮 Unity 运行日志。", checks: [], complete: false };
+      if (run.state === "failed") return empty;
+      return { ...empty, state: "failed" as const, message: "找不到可读取的本轮 Unity 运行日志。" };
     }
   }
 
@@ -230,7 +233,7 @@ export class PlaneUnityReviews {
         if (!this.store.db.isOpen) return;
         if (!this.current(run)) throw conflict("准备期间工单已换版，请从最新交付重新排队。");
         await mkdir(dir, { recursive: true });
-        const spec: UnityLaunch = { cwd, editor: run.editor, buildTarget: run.buildTarget, method: run.method, seconds: run.seconds, commit: run.commit, automated: run.automated };
+        const spec: UnityLaunch = { cwd, editor: run.editor, buildTarget: run.buildTarget, method: run.method, seconds: run.seconds, commit: run.commit, automated: run.automated, expectedChecks: run.expectedChecks };
         await writeFile(join(dir, "launch.json"), JSON.stringify(spec));
         this.save({ ...run, project: cwd, state: "opening", started: Date.now(), launches: 1 });
         this.startProcess(dir);

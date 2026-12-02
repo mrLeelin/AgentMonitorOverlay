@@ -10,6 +10,9 @@
 - 之前已接的 Unity 工单沿用原执行树和验收记录。
 
 - 单页动画可用 `UnityTests.PlayMode.<完整测试方法名>` 指定 PlayMode 用例。测试在共享全量工程内运行，在 `AMO_UNITY_EVIDENCE_DIR` 指定的本轮目录保存 `frames/frame-0000.png` 起的连续图像及 `frame-index.tsv`（序号、Unity 帧号、相对秒数）。以 60 Hz 模拟、每四帧采样一次。通过该用例及逐项检查后，Studio 将同一运行的 PNG 按 15 fps 编为工单回放。
+- PlayMode 回放生成后，将 Git 已忽略的 Unity 项目根目录 `.csproj`、`.sln`、空目录以及 `LogData` 中的本轮日志移动到该次运行的 `editor-generated`。若 Unity 重写的是候选字节和 Git 文件模式均相同的文件，刷新索引条目并确认暂存区仍等于候选。随后执行原有的提交和工作树检查。
+- 2026-12-02，单页工单由总主控在 `task_submit_result` 一并提交 `unityPlayModeTest` 和有序完成条件。Host 将这一入口绑定到候选交付，冻结候选后在共享工程自动排队。机器人收到运行结束通知后核对并出报告。PlayMode 日志包含一次就绪、从 1 开始的连续断言和一次完成，NUnit 对应同名用例，录像对应同轮序列帧。
+- 工作步骤见仓库的 `amo-unity-acceptance` Skill。构建 Host 后运行 `node scripts/review-unity-evidence.mjs <运行目录> <候选完整提交> <完成条件数>`，用同一套校验回查断言、帧索引和各产物可证实的耗时。
 
 ## 平时怎么用
 
