@@ -2,7 +2,8 @@ import { isCommon, managementRoot, taskManagement, type Id, type Task } from "@a
 import type { FeatureHost } from "../../core/feature.js";
 import { ROLE_DUTY, ROLE_NAME, roleFacts, subjectFacts, type RoleFacts, type RoleSubject } from "../../core/role.js";
 import { WORKFLOW_READING_GUIDE } from "./guide.js";
-import { isPlaneBotWorker } from "../../store/plane-bot.js";
+import { isPlaneBotWorker, planeManagedScope, usesPlaneLeadTree, usesPlaneSharedCheckout } from "../../store/plane-bot.js";
+import { leadPolicyRoot, usesLeadTree } from "../../store/lead-tree.js";
 
 // Who a session is in AMO (stage 16, from the stage 15 design): its role card. Claude sessions get it in their MCP
 // server's instructions (each Claude session has its own in-process server); Codex threads get it as developer
@@ -52,6 +53,16 @@ function cardOf(service: CardHost, f: RoleFacts): string {
     if (!root && isPlaneBotWorker(service.store, f.task.id)) lines.push("- Plane Bot 执行任务：完成后调用 task_submit_result 提交摘要和验证证据，等待用户在 Studio 验收。验收通过后由 Studio 回写原单评论。");
     if (root) {
       lines.push(`- 统一沟通入口：${taskName(root)}（${root.id}）。业务问题用 decision_request 交直属主控，只有总主控向人提问；命令授权和工具原生问答照常。`);
+      const plane = planeManagedScope(service.store, root.id);
+      if (usesLeadTree(service.store, root.id) || (plane && usesPlaneLeadTree(service.store, plane))) {
+        // A Unity job's tree checks out only the docs at first: its cards still name the paths they need (2026-12-02).
+        const dispatch = plane && usesPlaneSharedCheckout(service.store, plane)
+          ? "派工时只在执行卡要用还没检出的路径时写 execution: { kind: \"worktree\", baseCommit: 批准基准, sparsePaths: [...] }（Host 在这棵树里追加检出），其余情况省略 execution"
+          : "派工时省略 execution";
+        lines.push(`- 执行树：本管理树共用总主控的工作树（每个项目一棵；没有可用提交的项目在原项目目录，总主控所在项目任命时没有提交的就一直在原目录）。主控在其中只读，执行任务在其中修改；${dispatch}，修改同一批文件的任务用 dependsOn 排成先后。`);
+      } else if (leadPolicyRoot(service.store, root.id)) {
+        lines.push("- 执行位置：总主控选择了不用工作树，本管理树的任务都在原项目目录执行；派工时省略 execution，修改同一批文件的任务用 dependsOn 排成先后。");
+      }
       lines.push(f.task.lead ? "- 分工与验收：task_plan_propose 自动创建并启动下级任务。用 task_workflow 读取交付和待决问题，用 task_review_result 验收或退回、task_decision_answer 回答直属问题。全部下辖验收完成后用 task_submit_result 汇总交付，不能把会话停止当成任务完成。" : "- 工作完成后必须用 task_submit_result 提交摘要和实际验证证据，自动回报直属主控；等待验收或按退回意见修改。handoff_submit 和普通回复不代替交付。不要自己用 task_update 标记完成。");
       if (f.role === "lead" && f.task.leadMode !== "local") lines.push("- 需要中控时，用 task_lead_bots 查询可用机器人，为中控项填写 leadBotId。");
       if (f.task.lead) lines.push(f.task.managerTaskId ? "- 汇总交付提交给直属主控，等待直属主控验收或退回；二级主控不能自行验收。" : "- 最终交付提交给用户：task_submit_result 后保持待审阅，等待用户在 Studio「交付与验收」中明确验收或退回。不能自行 task_review_result 验收，也不能用 task_update 标记完成。");

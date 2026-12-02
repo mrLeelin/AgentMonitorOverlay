@@ -1,12 +1,14 @@
 import { execFile, execFileSync } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, type Hash } from "node:crypto";
 import { mkdir, realpath } from "node:fs/promises";
-import { lstatSync, readFileSync, readlinkSync, realpathSync } from "node:fs";
+import { closeSync, copyFileSync, existsSync, lstatSync, mkdtempSync, openSync, readdirSync, readlinkSync, readSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
-import { isManagedBy, isObjectId, type Id, type Session, type Task, type TaskResult, type TaskWorktreeEvidence, type TaskWorktreeIntegrations, type TaskWorktreeTarget, type WorktreeIntegrationInput, type WorktreeIntegrationReceipt, type WorktreeIntegrationReviewInput } from "@amo-studio/protocol";
+import { isCommon, isManagedBy, isObjectId, type Id, type Session, type Task, type TaskResult, type TaskWorktreeEvidence, type TaskWorktreeIntegrations, type TaskWorktreeTarget, type WorktreeIntegrationInput, type WorktreeIntegrationReceipt, type WorktreeIntegrationReviewInput } from "@amo-studio/protocol";
 import { HostError } from "../../core/shared.js";
 import { newId, type Store } from "../../store/store.js";
-import { assertPlaneManagedBase, planeManagedMemberVersion, planeManagedScope, usesPlaneSharedCheckout, type PlaneManagedScope } from "../../store/plane-bot.js";
+import { assertPlaneManagedBase, planeManagedMemberVersion, planeManagedScope, usesPlaneLeadTree, usesPlaneSharedTree, usesPlaneSharedUnity, type PlaneManagedScope } from "../../store/plane-bot.js";
+import { enableLeadTree, keepLeadInProject, keepStartedInPlace, keptInPlace, leadHomeInPlace, leadPolicyRoot, leadTreeRoot, underIncludingArchived, usesLeadTree } from "../../store/lead-tree.js";
 import { git } from "../gitreview/git.js";
 import { prepareWorktreeDirectory, refsWorktreeStorage, type RefsWorktree } from "../sessions/refs-worktree.js";
 import { finishUnityClone, tryUnityClone, unityCacheRoot, unityProjects } from "../sessions/unity-worktree.js";
@@ -68,23 +70,281 @@ function gitSnapshot(cwd: string, ...args: string[]): Buffer {
   }
 }
 
-function planeChanges(target: TaskWorktreeTarget): Pick<TaskWorktreeEvidence, "changedPaths" | "changeDigest" | "workingTreeDirty"> {
-  const { cwd, baseCommit } = target;
-  const root = localGit(cwd, "rev-parse", "--show-toplevel");
-  if (!root) throw new HostError("conflict", "无法定位 Plane 执行工作树。");
-  const prefix = gitSnapshot(cwd, "rev-parse", "--show-prefix").toString("utf8").replace(/\r?\n$/, "");
-  const paths = (bytes: Buffer) => bytes.toString("utf8").split("\0").filter(Boolean);
-  const untracked = paths(gitSnapshot(root, "ls-files", "--others", "--exclude-standard", "-z"));
-  const tracked = paths(gitSnapshot(root, "diff", "--no-renames", "--name-only", "-z", baseCommit, "--"));
-  const changedPaths = [...new Set([...tracked, ...untracked])].sort();
-  if (changedPaths.some((file) => !file.startsWith(prefix))) throw new HostError("conflict", "工作树存在批准项目目录之外的改动，请核对范围。");
-  const dirty = gitSnapshot(root, "status", "--porcelain=v1", "-z", "--untracked-files=normal").length > 0;
-  const digest = createHash("sha256").update(gitSnapshot(root, "diff", "--binary", "--no-ext-diff", "--no-textconv", baseCommit, "--"));
-  for (const file of untracked.sort()) {
-    const path = join(root, file), stat = lstatSync(path);
-    const bytes = stat.isSymbolicLink() ? Buffer.from(readlinkSync(path)) : readFileSync(path);
-    digest.update(JSON.stringify([file, stat.mode, bytes.length])).update(bytes);
+/**
+ * Hashes `git diff <args>` without holding it in memory (2026-12-02): a large binary asset in a shared tree would pass any
+ * fixed output buffer. Git writes the same bytes to the file as to stdout, so digests recorded before stay comparable.
+ */
+function hashDiff(digest: Hash, cwd: string, ...args: string[]): number {
+  const dir = mkdtempSync(join(tmpdir(), "amo-tree-diff-")), file = join(dir, "diff");
+  try {
+    try {
+      execFileSync("git", ["diff", `--output=${file}`, ...args], { cwd, timeout: 120_000, windowsHide: true, stdio: ["ignore", "ignore", "ignore"] });
+    } catch {
+      throw new HostError("conflict", "无法读取这份交付的 Git 差异，请检查实际工作树。");
+    }
+    return hashFile(digest, file);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
+}
+
+/** Returns the number of bytes hashed. */
+function hashFile(digest: Hash, path: string): number {
+  const fd = openSync(path, "r"), chunk = Buffer.allocUnsafe(1 << 20);
+  let total = 0;
+  try {
+    for (let read = readSync(fd, chunk, 0, chunk.length, null); read > 0; read = readSync(fd, chunk, 0, chunk.length, null)) {
+      digest.update(chunk.subarray(0, read));
+      total += read;
+    }
+  } finally {
+    closeSync(fd);
+  }
+  return total;
+}
+
+/**
+ * Untracked entries by content, read in pieces (an asset can be larger than one buffer). Files and symbolic links hash as
+ * they did before 2026-12-02; Git lists an untracked nested repository as one directory entry, hashed as a repository.
+ */
+function hashUntracked(digest: Hash, root: string, files: string[], depth = 0): void {
+  for (const file of [...files].sort()) {
+    const path = join(root, file), stat = lstatSync(path);
+    if (stat.isSymbolicLink()) {
+      const bytes = Buffer.from(readlinkSync(path));
+      digest.update(JSON.stringify([file, stat.mode, bytes.length])).update(bytes);
+      continue;
+    }
+    if (stat.isDirectory()) {
+      digest.update(JSON.stringify([file, "repository"]));
+      hashRepository(digest, path, depth + 1);
+      continue;
+    }
+    digest.update(JSON.stringify([file, stat.mode, stat.size]));
+    hashFile(digest, path);
+  }
+}
+
+const listPaths = (bytes: Buffer) => bytes.toString("utf8").split("\0").filter(Boolean);
+
+type IndexEntry = { tag: string; mode: string; object: string; stage: string; path: string };
+
+/** The index with each entry's tag (`git ls-files -v -s`): lowercase is assume-unchanged, S is skip-worktree. */
+function indexEntries(root: string): IndexEntry[] {
+  return listPaths(gitSnapshot(root, "ls-files", "-v", "-s", "-z")).map((entry) => {
+    const tab = entry.indexOf("\t"), [tag = "", mode = "", object = "", stage = ""] = entry.slice(0, tab).split(" ");
+    return { tag, mode, object, stage, path: entry.slice(tab + 1) };
+  });
+}
+
+/**
+ * Tracked files whose index entry hides their changes from diff and status (assume-unchanged, skip-worktree): a frozen tree
+ * pins their content on disk directly (2026-12-02), without touching the person's index.
+ */
+function hashHidden(digest: Hash, root: string, entries: IndexEntry[]): void {
+  const hidden = [...new Set(entries.filter((entry) => entry.mode !== "160000" && (entry.tag === "S" || /^[a-z]$/.test(entry.tag))).map((entry) => entry.path))].sort();
+  for (const file of hidden) {
+    const path = join(root, file);
+    let stat;
+    try { stat = lstatSync(path); } catch { digest.update(JSON.stringify([file, null])); continue; }
+    if (stat.isSymbolicLink()) {
+      const bytes = Buffer.from(readlinkSync(path));
+      digest.update(JSON.stringify([file, "hidden", stat.mode, bytes.length])).update(bytes);
+    } else if (stat.isFile()) {
+      digest.update(JSON.stringify([file, "hidden", stat.mode, stat.size]));
+      hashFile(digest, path);
+    } else {
+      digest.update(JSON.stringify([file, "hidden", stat.mode]));
+    }
+  }
+}
+
+const lfsPointer = Buffer.from("version https://git-lfs.github.com/spec/v1");
+
+/**
+ * An unresolved conflict's versions (index stages 1 to 3, 2026-12-02): diff shows only that the path is unmerged, so a
+ * frozen tree pins which versions are in conflict.
+ */
+function hashUnmerged(digest: Hash, entries: IndexEntry[]): void {
+  digest.update(JSON.stringify(["unmerged", entries.filter((entry) => entry.stage !== "0").map((entry) => [entry.path, entry.mode, entry.stage, entry.object])]));
+}
+
+/**
+ * Files in a folder Git does not look into, as `ls-files --others` would list them: files and links, and a repository
+ * inside as one `dir/` entry. Paths use `/`.
+ */
+function plainFiles(dir: string, prefix = ""): string[] {
+  let names;
+  try { names = readdirSync(join(dir, prefix), { withFileTypes: true }); } catch { return []; }
+  return names.flatMap((entry) => {
+    const path = prefix ? `${prefix}/${entry.name}` : entry.name;
+    if (!entry.isDirectory()) return [path];
+    return existsSync(join(dir, path, ".git")) ? [`${path}/`] : plainFiles(dir, path);
+  });
+}
+
+/**
+ * Tracked Git LFS files as they are on disk (2026-12-02): an asset and its pointer clean to the same blob, so diff and status
+ * do not tell a texture from the pointer a checkout that skipped the download leaves. A frozen tree pins which of the two
+ * each one is, and its size; the content itself is pinned by the pointer Git compares. Reads only each file's first bytes.
+ */
+function hashLfs(digest: Hash, root: string): void {
+  const files = [...new Set(listPaths(gitSnapshot(root, "ls-files", "-z", "--", ":(attr:filter=lfs)")))].sort();
+  if (!files.length) return;
+  digest.update("\0lfs\0");
+  const head = Buffer.alloc(lfsPointer.length);
+  for (const file of files) {
+    const path = join(root, file);
+    let stat;
+    try { stat = lstatSync(path); } catch { digest.update(JSON.stringify([file, null])); continue; }
+    if (!stat.isFile()) { digest.update(JSON.stringify([file, stat.mode])); continue; }
+    const fd = openSync(path, "r");
+    let read: number;
+    try { read = readSync(fd, head, 0, head.length, 0); } finally { closeSync(fd); }
+    digest.update(JSON.stringify([file, stat.size, read === head.length && head.equals(lfsPointer)]));
+  }
+}
+
+/**
+ * Every submodule of a frozen tree (2026-12-02): the commit its index records, and each checked-out one's own state, clean
+ * or not. The parent's diff and status record only a submodule's commit and that it is dirty, and repository settings
+ * (`.gitmodules` ignore, diff.ignoreSubmodules) can hide even that. Returns the submodules that hold a change of their own.
+ */
+function hashSubmodules(digest: Hash, root: string, entries: IndexEntry[], depth: number): string[] {
+  const gitlinks = entries.filter((entry) => entry.mode === "160000");
+  digest.update(JSON.stringify(["gitlinks", gitlinks.map((entry) => [entry.path, entry.stage, entry.object])]));
+  const changed: string[] = [];
+  for (const path of [...new Set(gitlinks.map((entry) => entry.path))].sort()) {
+    const inner = join(root, path);
+    if (!existsSync(join(inner, ".git"))) {
+      // Not checked out: only the commit recorded above, unless files were put in its folder (Git does not see them).
+      const files = plainFiles(inner);
+      if (files.length) {
+        digest.update(`\0unchecked\0${path}\0`);
+        hashUntracked(digest, inner, files, depth);
+        changed.push(path);
+      }
+      continue;
+    }
+    digest.update(`\0submodule\0${path}\0`);
+    // A checkout moved to another commit than its index records is a change, even where the index hides the gitlink.
+    const recorded = gitlinks.find((entry) => entry.path === path && entry.stage === "0")?.object;
+    if (hashRepository(digest, inner, depth + 1) || localGit(inner, "rev-parse", "--verify", "HEAD^{commit}") !== recorded) changed.push(path);
+  }
+  return changed;
+}
+
+/**
+ * A nested checkout's own state: its commit, its changes against it (working tree and index), and what it holds besides.
+ * Returns whether anything in it changed, including what its own index or settings hide.
+ */
+function hashRepository(digest: Hash, dir: string, depth: number): boolean {
+  if (depth > 8) throw new HostError("conflict", "执行树里的子模块或嵌套仓库层数过多，无法核对。");
+  const head = localGit(dir, "rev-parse", "--verify", "HEAD^{commit}");
+  // A repository without a commit yet compares with the empty tree.
+  const base = head ?? localGit(dir, "hash-object", "-t", "tree", "--stdin");
+  if (!base) throw new HostError("conflict", "无法读取执行树里的子模块或嵌套仓库。");
+  digest.update(`\0head\0${head ?? ""}\0`);
+  const worktree = hashDiff(digest, dir, "--binary", "--no-ext-diff", "--no-textconv", "--ignore-submodules=none", base, "--");
+  digest.update("\0index\0");
+  const index = hashDiff(digest, dir, "--cached", "--binary", "--no-ext-diff", "--no-textconv", "--ignore-submodules=none", base, "--");
+  const untracked = listPaths(gitSnapshot(dir, "ls-files", "--others", "--exclude-standard", "-z"));
+  hashUntracked(digest, dir, untracked, depth);
+  const entries = indexEntries(dir);
+  hashHidden(digest, dir, entries);
+  hashUnmerged(digest, entries);
+  hashLfs(digest, dir);
+  const hidden = changedHidden(dir, entries, base);
+  const nested = hashSubmodules(digest, dir, entries, depth);
+  return worktree > 0 || index > 0 || untracked.length > 0 || hidden.length > 0 || nested.length > 0;
+}
+
+/**
+ * Of these paths, the ones the checkout's sparse rules leave out (`git sparse-checkout check-rules`, Git 2.41+). Without it,
+ * all of them: a sparse checkout then lists none of its missing skip-worktree files rather than every file it never had.
+ */
+function sparseLeftOut(root: string, paths: string[]): Set<string> {
+  try {
+    const kept = new Set(listPaths(execFileSync("git", ["sparse-checkout", "check-rules", "-z"], { cwd: root, input: paths.join("\0") + "\0", timeout: 60_000, maxBuffer: 256 * 1024 * 1024, windowsHide: true, stdio: ["pipe", "pipe", "ignore"] })));
+    return new Set(paths.filter((path) => !kept.has(path)));
+  } catch {
+    return new Set(paths);
+  }
+}
+
+/**
+ * Hidden entries (see hashHidden) that differ from the base, read through a copy of the index without their flags, so a
+ * frozen tree's files list names them too (2026-12-02). The person's own index is never written.
+ */
+function changedHidden(root: string, entries: IndexEntry[], baseCommit: string): string[] {
+  // A skip-worktree file (tag S, or s with assume-unchanged too) missing on disk was deleted, unless the checkout's sparse
+  // rules leave it out.
+  const missing = entries.filter((entry) => entry.mode !== "160000" && entry.tag.toUpperCase() === "S" && !existsSync(join(root, entry.path))).map((entry) => entry.path);
+  const leftOut = missing.length && localGit(root, "config", "--bool", "core.sparseCheckout") === "true" ? sparseLeftOut(root, missing) : new Set<string>();
+  const hidden = [...new Set(entries.filter((entry) => entry.mode !== "160000" && (/^[a-z]$/.test(entry.tag) || entry.tag === "S") && !leftOut.has(entry.path)).map((entry) => entry.path))];
+  if (!hidden.length) return [];
+  const indexPath = localGit(root, "rev-parse", "--git-path", "index");
+  if (!indexPath) throw new HostError("conflict", "无法读取执行树的 Git 索引。");
+  const dir = mkdtempSync(join(tmpdir(), "amo-tree-index-")), copy = join(dir, "index");
+  try {
+    copyFileSync(isAbsolute(indexPath) ? indexPath : join(root, indexPath), copy);
+    const env = { ...process.env, GIT_INDEX_FILE: copy, GIT_OPTIONAL_LOCKS: "0" };
+    // One flag per call: given both, update-index clears only one of them on each path.
+    for (const flag of ["--no-assume-unchanged", "--no-skip-worktree"]) {
+      execFileSync("git", ["update-index", flag, "-z", "--stdin"], { cwd: root, env, input: hidden.join("\0") + "\0", timeout: 60_000, windowsHide: true, stdio: ["pipe", "ignore", "ignore"] });
+    }
+    const changed = new Set(listPaths(execFileSync("git", ["diff", "--no-renames", "--name-only", "-z", baseCommit, "--"], { cwd: root, env, timeout: 60_000, maxBuffer: 64 * 1024 * 1024, windowsHide: true, stdio: ["ignore", "pipe", "ignore"] })));
+    return hidden.filter((file) => changed.has(file));
+  } catch {
+    throw new HostError("conflict", "无法读取执行树里被 Git 索引隐藏的文件。");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+/**
+ * plane: a Plane tree's evidence, checked against its approved folder and against digests recorded by earlier Hosts.
+ * topic: a card's row in a top lead's shared tree (2026-12-02). topic-frozen: the top lead's final freeze of that tree.
+ */
+type TreeEvidence = "plane" | "topic" | "topic-frozen";
+
+/**
+ * What a tree holds against its base. A topic tree is the whole checkout the person commits from, so it is not limited to
+ * the project's folder (a subfolder project may change the repository's root files, a lock file say). Its freeze also pins
+ * and lists what is staged, files whose index entry hides their changes, and submodules' own state (listed even when
+ * `.gitmodules` says to ignore it). Plane leaves these out: it takes the files from disk through a private index and
+ * checks its files list against them.
+ */
+function treeChanges(target: TaskWorktreeTarget, kind: TreeEvidence = "plane"): Pick<TaskWorktreeEvidence, "changedPaths" | "changeDigest" | "workingTreeDirty"> {
+  const { cwd, baseCommit } = target;
+  const frozen = kind === "topic-frozen";
+  // A frozen tree sees its submodules whatever the repository's ignore settings say.
+  const submodules = frozen ? ["--ignore-submodules=none"] : [];
+  const root = localGit(cwd, "rev-parse", "--show-toplevel");
+  if (!root) throw new HostError("conflict", "无法定位执行工作树。");
+  const untracked = listPaths(gitSnapshot(root, "ls-files", "--others", "--exclude-standard", "-z"));
+  const tracked = listPaths(gitSnapshot(root, "diff", "--no-renames", "--name-only", "-z", ...submodules, baseCommit, "--"));
+  if (kind === "plane") {
+    const prefix = gitSnapshot(cwd, "rev-parse", "--show-prefix").toString("utf8").replace(/\r?\n$/, "");
+    if ([...tracked, ...untracked].some((file) => !file.startsWith(prefix))) throw new HostError("conflict", "工作树存在批准项目目录之外的改动，请核对范围。");
+  }
+  const digest = createHash("sha256");
+  hashDiff(digest, root, "--binary", "--no-ext-diff", "--no-textconv", ...submodules, baseCommit, "--");
+  hashUntracked(digest, root, untracked);
+  let staged: string[] = [], hidden: string[] = [];
+  if (frozen) {
+    staged = listPaths(gitSnapshot(root, "diff", "--cached", "--no-renames", "--name-only", "-z", ...submodules, baseCommit, "--"));
+    digest.update("\0index\0");
+    hashDiff(digest, root, "--cached", "--binary", "--no-ext-diff", "--no-textconv", ...submodules, baseCommit, "--");
+    const entries = indexEntries(root);
+    hashHidden(digest, root, entries);
+    hashUnmerged(digest, entries);
+    hashLfs(digest, root);
+    // Hidden files of the tree, and submodules whose own files changed (even where only their index hides it).
+    hidden = [...changedHidden(root, entries, baseCommit), ...hashSubmodules(digest, root, entries, 0)];
+  }
+  const changedPaths = [...new Set([...tracked, ...untracked, ...staged, ...hidden])].sort();
+  const dirty = gitSnapshot(root, "status", "--porcelain=v1", "-z", "--untracked-files=normal", ...submodules).length > 0 || hidden.length > 0;
   return { changedPaths, changeDigest: digest.digest("hex"), workingTreeDirty: dirty };
 }
 
@@ -99,11 +359,26 @@ export class TaskPlanWorktrees {
 
   private sharedKey(scope: PlaneManagedScope): Id { return `${scope.root_task_id}:${scope.plan_hash}`; }
 
+  private leadKey(rootId: Id, workspaceId: Id): Id { return `lead:${rootId}:${workspaceId}`; }
+
   private owner(taskId: Id): Id {
+    const root = leadTreeRoot(this.store, taskId);
+    // A checkout frozen for the task itself (before 2026-12-02, or before it joined a lead's tree) stays where it is. A
+    // card made top lead keeps its old checkout as evidence and reads in its new shared tree.
+    if (this.store.getKv(KEY + taskId) && root?.id !== taskId) return taskId;
     const scope = planeManagedScope(this.store, taskId);
-    return scope && usesPlaneSharedCheckout(this.store, scope) && !this.store.getTask(taskId)?.lead &&
-      planeManagedMemberVersion(this.store, taskId) === scope.plan_hash ? this.sharedKey(scope) : taskId;
+    if (scope && usesPlaneSharedTree(this.store, scope)) {
+      const member = planeManagedMemberVersion(this.store, taskId) === scope.plan_hash;
+      // A Unity job's shared checkout from before 2026-12-02 leaves its leads in the project; a lead's tree includes them.
+      if (usesPlaneLeadTree(this.store, scope) ? member || taskId === scope.root_task_id : member && !this.store.getTask(taskId)?.lead) return this.sharedKey(scope);
+    }
+    // A task that already ran in its project when the tree came to it stays there (decision C).
+    const task = root && this.store.getTask(taskId);
+    return root && task && (task.id === root.id || !keptInPlace(this.store, taskId)) ? this.leadKey(root.id, task.workspaceId) : taskId;
   }
+
+  /** The task works in its top lead's shared tree (a Plane job's, or a topic lead's), not in a checkout of its own. */
+  sharesTree(taskId: Id): boolean { return this.owner(taskId) !== taskId; }
 
   private read(key: Id): WorktreeSpec | null {
     return JSON.parse(this.store.getKv(KEY + key)?.value ?? "null") as WorktreeSpec | null;
@@ -112,7 +387,20 @@ export class TaskPlanWorktrees {
   private save(key: Id, spec: WorktreeSpec): void { this.store.setKv(KEY + key, JSON.stringify(spec)); }
   hasSparse(taskId: Id): boolean { return !!this.spec(taskId)?.sparsePaths; }
 
+  /** The job's tree is fixed by its approval: written on first use, at the approved base, sparse for a shared Unity job. */
+  private ensurePlaneTree(scope: PlaneManagedScope): void {
+    const key = this.sharedKey(scope);
+    if (!usesPlaneLeadTree(this.store, scope) || this.read(key)) return;
+    assertPlaneManagedBase(this.store, scope);
+    // Unity: the cards add the paths they need, and the game itself runs in the job's shared Unity project.
+    this.save(key, { id: newId("checkout"), workspaceId: scope.workspace_id, baseCommit: scope.base_commit, ...(usesPlaneSharedUnity(this.store, scope) ? { sparsePaths: [] } : {}), prerequisites: [], receipts: [] });
+  }
+
   checkSharedDispatch(managerId: Id, scope: PlaneManagedScope, paths: string[]): void {
+    if (usesPlaneLeadTree(this.store, scope)) {
+      this.sparseToAdd(scope, paths);
+      return;
+    }
     const spec = this.read(this.sharedKey(scope));
     if (!spec && (managerId !== scope.root_task_id || !paths.length)) {
       throw new HostError("conflict", "由总主控先派执行卡并声明 execution.sparsePaths，才能建立工单共享执行树。");
@@ -123,11 +411,35 @@ export class TaskPlanWorktrees {
     }
   }
 
-  assignShared(managerId: Id, scope: PlaneManagedScope, paths: string[]): void {
+  /**
+   * The paths a dispatch adds to a lead's Unity tree (2026-12-02): those its spec does not cover yet, once each, with the
+   * 100-path limit checked on what the spec would hold. Each card's own list was checked when the plan was read. A full
+   * checkout (not Unity) adds nothing.
+   */
+  private sparseToAdd(scope: PlaneManagedScope, paths: string[]): string[] {
+    if (!usesPlaneSharedUnity(this.store, scope)) return [];
+    const wanted = this.read(this.sharedKey(scope))?.sparsePaths ?? [];
+    const added = [...new Set(paths)].filter((path) => !wanted.some((existing) => path === existing || path.startsWith(existing + "/")));
+    if (added.length) normalizeSparsePaths([...new Set([...wanted, ...added])]);
+    return added;
+  }
+
+  /** Returns the sparse paths this dispatch adds to a lead's tree; `prepare` applies them once the transaction commits. */
+  assignShared(managerId: Id, scope: PlaneManagedScope, paths: string[]): string[] {
     this.checkSharedDispatch(managerId, scope, paths);
-    const key = this.sharedKey(scope), current = this.read(key);
+    const key = this.sharedKey(scope);
+    if (usesPlaneLeadTree(this.store, scope)) {
+      this.ensurePlaneTree(scope);
+      const spec = this.read(key)!;
+      const added = spec.sparsePaths ? this.sparseToAdd(scope, paths) : [];
+      // Saved as wanted; the next prepare applies them to the checkout (allocate), and a failure there is retried at each start.
+      if (added.length) this.save(key, { ...spec, sparsePaths: normalizeSparsePaths([...new Set([...spec.sparsePaths!, ...added])]) });
+      return added;
+    }
+    const current = this.read(key);
     if (!current) this.save(key, { id: newId("checkout"), workspaceId: scope.workspace_id, baseCommit: scope.base_commit,
       sparsePaths: normalizeSparsePaths(paths), prerequisites: [], receipts: [] });
+    return [];
   }
 
   checkBase(workspaceId: Id, baseCommit: string): void {
@@ -135,7 +447,63 @@ export class TaskPlanWorktrees {
     if (!workspace || workspace.archivedAt || !isObjectId(baseCommit) || localGit(workspace.path, "rev-parse", "--verify", `${baseCommit}^{commit}`) !== baseCommit) throw new HostError("conflict", "所选项目找不到批准的 Git 工作树基准。");
   }
 
+  /**
+   * The top lead's checkout for one project (2026-12-02): written by the Host at appointment, or for another project when
+   * the first card is dispatched there. Idempotent; the base of an existing tree never moves.
+   */
+  assignLeadTree(rootId: Id, workspaceId: Id, baseCommit: string): void {
+    const root = this.liveTask(rootId);
+    if (leadTreeRoot(this.store, rootId)?.id !== rootId) throw new HostError("conflict", "只有登记了共享执行树的总主控能建工作树。");
+    if (workspaceId === root.workspaceId && leadHomeInPlace(this.store, rootId)) throw new HostError("conflict", "总主控所在项目在任命时没有提交，这个项目一直在原目录执行。");
+    const key = this.leadKey(rootId, workspaceId);
+    if (this.read(key)) return;
+    this.checkBase(workspaceId, baseCommit);
+    // Cards that already ran in this project (put there by the person before the first dispatch, archived ones too) keep their directory.
+    keepStartedInPlace(this.store, underIncludingArchived(this.store, rootId).filter((task) => task.workspaceId === workspaceId));
+    this.save(key, { id: newId("checkout"), workspaceId, baseCommit, prerequisites: [], receipts: [] });
+  }
+
+  hasLeadTree(rootId: Id, workspaceId: Id): boolean { return !!this.read(this.leadKey(rootId, workspaceId)); }
+
+  /**
+   * A new top lead's execution policy (2026-12-02, at appointment): its shared trees, or with useTree false everyone in the
+   * project folder. Its own project gets the tree at HEAD now; a project without a commit runs in place, and another
+   * project gets its tree at the first card there. Nothing happens for a lead with a manager or a Plane root.
+   */
+  startLeadTree(rootId: Id, useTree = true): boolean {
+    const root = this.liveTask(rootId);
+    if (!root.lead || root.managerTaskId || planeManagedScope(this.store, rootId)) return false;
+    if (!useTree) {
+      keepLeadInProject(this.store, rootId);
+      return false;
+    }
+    // Its own project's place is fixed now: a tree at HEAD, or the project folder when there is no commit to start from.
+    const workspace = this.store.getWorkspace(root.workspaceId);
+    const head = workspace && !isCommon(workspace) ? this.projectHead(root.workspaceId) : null;
+    enableLeadTree(this.store, rootId, !head);
+    // An earlier record wins (a repeated call never moves a lead that already reads in its folder into a tree).
+    if (!usesLeadTree(this.store, rootId) || !head || leadHomeInPlace(this.store, rootId)) return false;
+    this.assignLeadTree(rootId, root.workspaceId, head);
+    return true;
+  }
+
+  /**
+   * The commit a new lead tree starts from; null when the project is not a Git repository with a commit, or its folder
+   * is not in that commit yet (only on this machine: a checkout would not have it).
+   */
+  projectHead(workspaceId: Id): string | null {
+    const workspace = this.store.getWorkspace(workspaceId);
+    const head = workspace && !workspace.archivedAt ? localGit(workspace.path, "rev-parse", "--verify", "HEAD^{commit}") : null;
+    if (!workspace || !head || !isObjectId(head)) return null;
+    const prefix = localGit(workspace.path, "rev-parse", "--show-prefix")?.replace(/\/$/, "");
+    return prefix === "" || (prefix && localGit(workspace.path, "cat-file", "-t", `${head}:${prefix}`) === "tree") ? head : null;
+  }
+
   assign(task: Task, baseCommit: string, prerequisites: Id[], branch?: string, sparsePaths?: string[]): void {
+    // Under a top lead that chose where its tree works (2026-12-02), only that lead's trees exist.
+    const policyRoot = leadPolicyRoot(this.store, task.id);
+    if (policyRoot && policyRoot.id !== task.id && !usesLeadTree(this.store, policyRoot.id)) throw new HostError("conflict", "总主控选择了不用工作树，下级任务都在原项目目录执行，不能另建工作树。");
+    if (this.owner(task.id) !== task.id || (policyRoot && policyRoot.id !== task.id)) throw new HostError("conflict", "这张卡在总主控的工作树里执行，不能另建工作树。");
     const previous = this.spec(task.id);
     if (previous) {
       if (previous.baseCommit === baseCommit && previous.workspaceId === task.workspaceId && previous.branch === branch && JSON.stringify(previous.prerequisites) === JSON.stringify(prerequisites) &&
@@ -147,8 +515,14 @@ export class TaskPlanWorktrees {
 
   prepare(taskId: Id, beforeAllocate?: () => void): Promise<TaskWorktreeTarget | null> {
     const key = this.owner(taskId);
+    const scope = planeManagedScope(this.store, taskId);
+    if (scope && key === this.sharedKey(scope)) {
+      try { this.ensurePlaneTree(scope); } catch (error) { return Promise.reject(error); }
+    }
     const prior = this.opening.get(key);
-    if (prior) return prior;
+    // A running operation (an allocation, or a card adding paths) finishes first; then this start checks the spec again,
+    // so paths a dispatch saved meanwhile are applied before the card works (2026-12-02).
+    if (prior) return prior.then(() => this.prepare(taskId, beforeAllocate));
     const opening = this.allocate(taskId, key, beforeAllocate).finally(() => {
       if (this.opening.get(key) === opening) this.opening.delete(key);
     });
@@ -163,7 +537,11 @@ export class TaskPlanWorktrees {
     const plane = planeManagedScope(this.store, taskId);
     if (plane) assertPlaneManagedBase(this.store, plane);
     if (!workspace || workspace.archivedAt || task.workspaceId !== spec.workspaceId) throw new HostError("conflict", "执行项目已变化，不能接入原工作树。");
-    if (spec.ready && spec.target) return spec.target;
+    if (spec.ready && spec.target) {
+      // Paths a dispatch added to a ready sparse tree (2026-12-02) are applied before anyone works in it.
+      const applied = spec.target.sparsePaths ?? [];
+      return spec.sparsePaths && (spec.sparsePaths.length !== applied.length || spec.sparsePaths.some((path) => !applied.includes(path))) ? this.applySparse(taskId, key, spec) : spec.target;
+    }
     const [root, resolved] = await Promise.all([
       git(workspace.path, ["rev-parse", "--show-toplevel"]).then((v) => v.trim()),
       git(workspace.path, ["rev-parse", "--verify", `${spec.baseCommit}^{commit}`]).then((v) => v.trim()).catch(() => ""),
@@ -201,14 +579,29 @@ export class TaskPlanWorktrees {
       if (localGit(checkout, "rev-parse", "HEAD") !== spec.baseCommit) throw new HostError("conflict", "待准备的稀疏工作树基准已变化。");
       await setSparsePaths(checkout, within, spec.sparsePaths);
       await git(checkout, ["read-tree", "-m", "-u", "HEAD"], undefined, 180_000);
-      await mkdir(target.cwd, { recursive: true });
     }
+    // A project folder the base commit does not have yet (new in its repository) starts empty in the checkout, sparse or full.
+    await mkdir(target.cwd, { recursive: true });
     const current = this.liveTask(taskId), fresh = this.spec(taskId);
     if (this.owner(taskId) !== key || !fresh || fresh.id !== spec.id || !this.sameTaskScope(task, current)) throw new HostError("conflict", "分配工作树期间任务归属已变化。");
     this.assertCheckout(current, fresh);
     this.save(key, { ...fresh, ready: true });
     this.changed(taskId);
     return target;
+  }
+
+  /** Brings a ready sparse checkout to the paths its spec wants; on failure the difference stays and the next start retries. */
+  private async applySparse(taskId: Id, key: Id, spec: WorktreeSpec): Promise<TaskWorktreeTarget> {
+    const target = this.assertCheckout(this.liveTask(taskId), spec);
+    const root = localGit(target.cwd, "rev-parse", "--show-toplevel");
+    if (!root) throw new HostError("conflict", "无法定位执行工作树。");
+    await setSparsePaths(root, relative(root, target.cwd), spec.sparsePaths!);
+    const fresh = this.read(key);
+    if (this.owner(taskId) !== key || !fresh || fresh.id !== spec.id) throw new HostError("conflict", "分配工作树期间任务归属已变化。");
+    const next = { ...target, sparsePaths: spec.sparsePaths! };
+    this.save(key, { ...fresh, target: next });
+    this.changed(taskId);
+    return next;
   }
 
   async expand(taskId: Id, value: unknown): Promise<TaskWorktreeTarget> {
@@ -221,12 +614,16 @@ export class TaskPlanWorktrees {
       const target = this.assertCheckout(task, spec);
       const root = localGit(target.cwd, "rev-parse", "--show-toplevel")!;
       const sparsePaths = normalizeSparsePaths([...new Set([...spec.sparsePaths, ...added])]);
+      // Wanted before git runs (2026-12-02): a dispatch meanwhile checks the 100-path limit against these paths too, and if
+      // git fails the next start applies them.
+      this.save(key, { ...spec, sparsePaths });
       await setSparsePaths(root, relative(root, target.cwd), sparsePaths);
       this.assertCheckout(this.liveTask(taskId), spec);
       const fresh = this.spec(taskId)!;
       const next = { ...target, sparsePaths };
       if (this.owner(taskId) !== key) throw new HostError("conflict", "任务已离开此共享工作树。");
-      this.save(key, { ...fresh, sparsePaths, target: next });
+      // Paths a dispatch saved while git ran stay wanted; the next start applies them.
+      this.save(key, { ...fresh, sparsePaths: [...new Set([...(fresh.sparsePaths ?? []), ...sparsePaths])].sort(), target: next });
       this.changed(taskId);
       return next;
     })();
@@ -277,10 +674,25 @@ export class TaskPlanWorktrees {
     });
   }
 
+  /**
+   * The checkout a lead's session reads in: its top lead's shared tree only. A lead that was an execution card keeps
+   * running in its project, its old checkout stays as evidence (decision C); null then, and for a tree not ready.
+   */
+  prepareLead(taskId: Id): Promise<TaskWorktreeTarget | null> {
+    return this.sharesTree(taskId) ? this.prepare(taskId) : Promise.resolve(null);
+  }
+
+  /** A lead's session may run in its top lead's shared tree, read-only (2026-12-02), and in no other checkout. */
+  isLeadCheckout(taskId: Id, cwd: string): boolean {
+    const spec = this.spec(taskId), task = this.store.getTask(taskId);
+    if (!task?.lead || !spec?.ready || !this.sharesTree(taskId)) return false;
+    return samePath(cwd, this.assertCheckout(this.liveTask(taskId), spec).cwd);
+  }
+
   view(taskId: Id): TaskWorktreeIntegrations {
     if (!this.store.getTask(taskId)) throw new HostError("not_found", "找不到工作树所属任务。");
     const spec = this.spec(taskId);
-    return { taskId, worktree: spec?.ready ? spec.target ?? null : null, waiting: spec ? this.waiting(taskId, spec) : [], receipts: spec?.receipts ?? [] };
+    return { taskId, worktree: spec?.ready ? spec.target ?? null : null, ...(spec && this.owner(taskId) !== taskId ? { shared: true as const } : {}), waiting: spec ? this.waiting(taskId, spec) : [], receipts: spec?.receipts ?? [] };
   }
 
   assertStartable(taskId: Id, cwd?: string, work = true): void {
@@ -362,7 +774,7 @@ export class TaskPlanWorktrees {
       if (!headCommit) throw new HostError("conflict", "无法确认 Plane 执行工作树的实际提交。");
       const integrations = own.receipts.filter((row) => (row.verification === "git" || row.verification === "reviewed") &&
         this.liveDependencies(task.id).includes(row.prerequisiteTaskId) && this.accepted(task.id, row.prerequisiteTaskId)?.id === row.prerequisiteResultId);
-      return [{ taskId: task.id, sessionId: session.id, cwd: target.cwd, baseCommit: own.baseCommit, headCommit, ...planeChanges(target), ...(integrations.length ? { integrations } : {}) }];
+      return [{ taskId: task.id, sessionId: session.id, cwd: target.cwd, baseCommit: own.baseCommit, headCommit, ...treeChanges(target), ...(integrations.length ? { integrations } : {}) }];
     }
     const verified = rows.map((row) => {
       const taskId = row?.taskId, source = typeof taskId === "string" ? this.store.getTask(taskId) : undefined;
@@ -377,15 +789,64 @@ export class TaskPlanWorktrees {
       } else if (submittedBy.id !== session.id) throw new HostError("conflict", "只能登记实际交付会话的工作树证据。");
       const commit = row.headCommit;
       if (commit !== undefined && (!isObjectId(commit) || !ancestor(target.cwd, commit) || !ancestor(target.cwd, spec.baseCommit, commit))) throw new HostError("conflict", "证据提交不在批准基准及实际工作树的提交范围内。");
-      return { taskId: source.id, sessionId: submittedBy.id, cwd: target.cwd, baseCommit: spec.baseCommit, ...(commit ? { headCommit: commit } : {}) };
+      // A card in a shared tree records what the tree holds whether or not it lists the row itself, and the Host reads its
+      // commit too: an older commit beside the current files would describe neither.
+      const sharedOwn = !task.lead && source.id === task.id && this.owner(task.id) !== task.id;
+      const head = sharedOwn ? localGit(target.cwd, "rev-parse", "--verify", "HEAD^{commit}") : commit;
+      return { taskId: source.id, sessionId: submittedBy.id, cwd: target.cwd, baseCommit: spec.baseCommit, ...(head ? { headCommit: head } : {}), ...(sharedOwn ? treeChanges(target, "topic") : {}) };
     });
-    if (own && !verified.length) {
+    // A lead changes no files: its own submission cites accepted cards, or the Plane root's frozen shared tree.
+    if (own && !verified.length && !task.lead) {
       const target = this.assertCheckout(task, own);
       if (!own.ready || !session.cwd || !samePath(session.cwd, target.cwd)) throw new HostError("conflict", "交付未来自任务已分配的独立工作树。");
       const head = localGit(target.cwd, "rev-parse", "--verify", "HEAD^{commit}");
-      verified.push({ taskId: task.id, sessionId: session.id, cwd: target.cwd, baseCommit: own.baseCommit, ...(head ? { headCommit: head } : {}) });
+      // In a top lead's shared tree the commit says little: the card's files are what the tree holds at its delivery.
+      verified.push({ taskId: task.id, sessionId: session.id, cwd: target.cwd, baseCommit: own.baseCommit, ...(head ? { headCommit: head } : {}), ...(this.owner(task.id) !== task.id ? treeChanges(target, "topic") : {}) });
     }
+    // The top lead's final delivery freezes each of its trees (2026-12-02); the person's acceptance checks them unchanged.
+    const frozen = !task.lead || task.managerTaskId || plane ? [] : this.leadTrees(task).map(({ spec, target }) => {
+      const head = localGit(target.cwd, "rev-parse", "--verify", "HEAD^{commit}");
+      if (!head) throw new HostError("conflict", "无法读取总主控执行树的实际提交。");
+      // Git Review opens a tree through a session in that project whose directory is the tree: the lead's own, or the
+      // latest one there (an archived card's too). Without one the row keeps the lead's session and the UI offers no review.
+      const inTree = session.cwd && samePath(session.cwd, target.cwd) ? session : this.store.listSessions()
+        .filter((item) => item.workspaceId === spec.workspaceId && !!item.cwd && (item.cwd === target.cwd || samePath(item.cwd, target.cwd))).at(-1) ?? session;
+      return { taskId: task.id, sessionId: inTree.id, workspaceId: spec.workspaceId, cwd: target.cwd, baseCommit: spec.baseCommit, headCommit: head, title: "总主控执行树", ...treeChanges(target, "topic-frozen") };
+    });
+    // A row the lead lists for its own tree gives way to the frozen one.
+    if (frozen.length) return [...verified.filter((row) => row.taskId !== task.id), ...frozen];
     return verified.length ? verified : undefined;
+  }
+
+  /**
+   * A registered top lead's ready trees, one per project: its own project first, then the others in the order they were
+   * added. A project archived since keeps its tree in the delivery while the checkout is still on disk.
+   */
+  private leadTrees(task: Task): Array<{ spec: WorktreeSpec; target: TaskWorktreeTarget }> {
+    if (!usesLeadTree(this.store, task.id)) return [];
+    const workspaces = this.store.listWorkspaces();
+    return [...workspaces.filter((item) => item.id === task.workspaceId), ...workspaces.filter((item) => item.id !== task.workspaceId)].flatMap((workspace) => {
+      const spec = this.read(this.leadKey(task.id, workspace.id));
+      if (!spec?.ready || !spec.target) return [];
+      if (!workspace.archivedAt) return [{ spec, target: this.assertCheckout({ ...task, workspaceId: workspace.id }, spec) }];
+      return localGit(spec.target.cwd, "rev-parse", "--show-toplevel") ? [{ spec, target: spec.target }] : [];
+    });
+  }
+
+  /** The person accepts the top lead's trees as frozen at its final delivery: a later change needs a new delivery. */
+  assertLeadTreeEvidence(task: Task, rows: readonly TaskWorktreeEvidence[]): void {
+    if (!task.lead || task.managerTaskId || planeManagedScope(this.store, task.id)) return;
+    const frozen = rows.filter((row) => row.taskId === task.id && row.changeDigest);
+    const trees = this.leadTrees(task);
+    for (const { spec, target } of trees) {
+      const row = frozen.find((item) => samePath(item.cwd, target.cwd));
+      const actual = row && treeChanges(target, "topic-frozen");
+      if (!row || !actual || row.baseCommit !== spec.baseCommit || localGit(target.cwd, "rev-parse", "--verify", "HEAD^{commit}") !== row.headCommit ||
+          actual.changeDigest !== row.changeDigest || actual.workingTreeDirty !== row.workingTreeDirty) {
+        throw new HostError("conflict", "总主控执行树在最终交付后又有改动，请退回并让总主控重新汇总。");
+      }
+    }
+    if (frozen.some((row) => !trees.some(({ target }) => samePath(row.cwd, target.cwd)))) throw new HostError("conflict", "交付记录的总主控执行树已不在，请退回并重新汇总。");
   }
 
   captureSharedDelivery(row: TaskWorktreeEvidence): TaskWorktreeEvidence {
@@ -395,7 +856,7 @@ export class TaskPlanWorktrees {
     if (!samePath(row.cwd, target.cwd) || row.baseCommit !== spec.baseCommit) throw new HostError("conflict", "交付与工单共享执行树不匹配。");
     const headCommit = localGit(target.cwd, "rev-parse", "--verify", "HEAD^{commit}");
     if (!headCommit) throw new HostError("conflict", "无法读取工单共享执行树的实际提交。");
-    return { ...row, headCommit, ...planeChanges(target) };
+    return { ...row, headCommit, ...treeChanges(target) };
   }
 
   assertPlaneEvidence(rows: readonly TaskWorktreeEvidence[], exact = true): void {
@@ -406,7 +867,7 @@ export class TaskPlanWorktrees {
       this.assertStartable(row.taskId, row.cwd);
       // Accepted children describe their own review point. Only the root freezes the final shared tree.
       if (!exact && this.owner(row.taskId) !== row.taskId) continue;
-      const actual = planeChanges(target);
+      const actual = treeChanges(target);
       if (!row.changeDigest || !samePath(row.cwd, target.cwd) || localGit(target.cwd, "rev-parse", "--verify", "HEAD^{commit}") !== row.headCommit ||
           actual.changeDigest !== row.changeDigest || actual.workingTreeDirty !== row.workingTreeDirty) throw new HostError("conflict", "工作树改动与已提交的证据不同，请退回并从实际执行任务重新提交。");
     }

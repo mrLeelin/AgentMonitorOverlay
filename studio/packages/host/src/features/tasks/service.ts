@@ -12,6 +12,7 @@ import { assertBotTaskEnabled, botInstructions, botPermission, enabledExecutorBo
 import { readBotFiles } from "../bots/files.js";
 import { configuredBotSkills } from "../bots/skills.js";
 import { assertPlaneManagedBase, isPlaneBotWorker, planeBotWorkerSession, planeBotWorkspaceId, planeManagedMemberVersion, planeManagedScope, planeSelfTestTask, planeSharedUnityWorker } from "../../store/plane-bot.js";
+import { keepStartedInPlace, leadPolicyRoot, leadTreeRoot, underIncludingArchived, usesLeadTree } from "../../store/lead-tree.js";
 import { defaultBotPermission, supportsBotRuntime } from "@amo-studio/protocol";
 import { createForkWorktree } from "../sessions/fork-worktree.js";
 import { TaskLeadPromotion } from "./lead-promotion.js";
@@ -238,7 +239,9 @@ export class TasksFeature extends Feature<"canvases" | "config" | "mcp" | "remot
     const localLead = input.leadMode === "local" && input.lead === true;
     if (input.lead === true && !localLead) appointmentRequired();
     if (localLead && input.worktree !== undefined) throw new HostError("bad_request", "主控任务在项目目录中只读运行，请将独立工作树分配给执行任务。");
+    if (input.leadWorktree !== undefined && typeof input.leadWorktree !== "boolean") throw new HostError("bad_request", "请明确主控是否使用独立工作树。");
     if (input.managerTaskId && planeManagedScope(this.store, input.managerTaskId)) throw new HostError("conflict", "请在 Plane 主控的已批准计划下派工。");
+    if (input.worktree !== undefined && input.managerTaskId) this.refuseOwnWorktree(input.managerTaskId);
     const workspace = input.workspaceId ? this.requireLiveWorkspace(input.workspaceId) : this.commonWorkspace();
     const topic = input.topicId ? this.requireLiveTopic(input.topicId) : null;
     if (input.firstSession && typeof input.firstMessage === "object" && input.firstMessage !== null) {
@@ -274,7 +277,13 @@ export class TasksFeature extends Feature<"canvases" | "config" | "mcp" | "remot
         saveTaskExecutor(this.store, created.id, executor);
         link?.(created);
       } : link;
-      task = this.createTaskRecord({ ...input, title: input.title?.trim() || input.firstSession?.text?.trim().slice(0, 60), firstMessage: input.firstSession ? "" : input.firstMessage, column: input.firstSession ? "doing" : input.column }, bind);
+      // 总主控的共享执行树 (2026-12-02): a top local lead records with the task where its tree works: one shared tree, or
+      // (the person turned it off) everyone in the project folder.
+      const startTree = localLead && !input.managerTaskId ? this.startLeadTree : undefined;
+      const record = startTree ? (created: Task) => { bind?.(created); startTree(created.id, input.leadWorktree !== false); } : bind;
+      // Making the checkout awaited: a lead above may have recorded its policy meanwhile (the catch removes the checkout).
+      if (worktree && input.managerTaskId) this.refuseOwnWorktree(input.managerTaskId);
+      task = this.createTaskRecord({ ...input, title: input.title?.trim() || input.firstSession?.text?.trim().slice(0, 60), firstMessage: input.firstSession ? "" : input.firstMessage, column: input.firstSession ? "doing" : input.column }, record);
       const { subsessions: _setups, ...first } = input.firstSession ?? { profileId: "" };
       const session = input.firstSession ? await this.startSession({ taskId: task.id, topicId: null }, workspace, first, worktree?.cwd) : null;
       if (session && setups.length) this.f.sessions.rememberSetups(session.id, setups);
@@ -285,6 +294,12 @@ export class TasksFeature extends Feature<"canvases" | "config" | "mcp" | "remot
       }
       throw err;
     }
+  }
+
+  /** Under a top lead that chose where its tree works (2026-12-02), only that lead's trees exist. */
+  private refuseOwnWorktree(managerTaskId: Id): void {
+    const policyRoot = leadPolicyRoot(this.store, managerTaskId);
+    if (policyRoot) throw new HostError("conflict", usesLeadTree(this.store, policyRoot.id) ? "上级总主控已有共享工作树，下级任务在其中执行，不能另建工作树。" : "上级总主控选择了不用工作树，下级任务都在原项目目录执行，不能另建工作树。");
   }
 
   private prepareExecutor(input: NewTaskInput): TaskExecutor | undefined {
@@ -444,6 +459,7 @@ export class TasksFeature extends Feature<"canvases" | "config" | "mcp" | "remot
     const reassigning = clean.managerTaskId !== undefined && clean.managerTaskId !== (current.managerTaskId ?? null);
     const startingTopicTask = !!nextTopic && current.column === "todo" && clean.column === "doing";
     if (reassigning) this.checkManagementPlacement({ ...current, ...clean });
+    const treeBefore = reassigning ? leadTreeRoot(this.store, id)?.id ?? null : null;
     const update = () => {
       const movingLocalLead = current.leadMode === "local" && clean.topicId !== undefined;
       if (!movingLocalLead && clean.topicId !== undefined && current.topicId) this.f.canvases.leaveCanvas(current.topicId, id);
@@ -460,6 +476,10 @@ export class TasksFeature extends Feature<"canvases" | "config" | "mcp" | "remot
       if (clean.topicId) this.f.canvases.joinCanvas(clean.topicId, id);
       if (startingTopicTask) this.f.canvases.setTaskOnCanvas(id, { onCanvas: true });
       if (reassigning && task.topicId) this.f.canvases.ensureAppointedCards(task.topicId);
+      // Moved under another top lead's shared tree (2026-12-02): what already ran keeps its directory (decision C). A move
+      // within the same management tree changes nothing.
+      const treeAfter = reassigning ? leadTreeRoot(this.store, id) : null;
+      if (treeAfter && treeAfter.id !== treeBefore) keepStartedInPlace(this.store, [task, ...underIncludingArchived(this.store, id)]);
       return task;
     };
     return reassigning || clean.topicId !== undefined || startingTopicTask ? this.host.transaction(update) : update();
@@ -764,6 +784,8 @@ export class TasksFeature extends Feature<"canvases" | "config" | "mcp" | "remot
   }
 
   prepareWorktree?: (taskId: Id, beforeAllocate?: () => void) => Promise<{ cwd: string } | null>;
+  /** Records a new top lead's tree policy (总主控的共享执行树, 2026-12-02); wired to taskPlans in service.ts. */
+  startLeadTree?: (rootId: Id, useTree: boolean) => boolean;
 
   private async startPreparedSession(owner: { taskId: Id | null; topicId: Id | null }, workspace: Workspace, input: NewSessionInput, cwd?: string, beforeDispatch?: () => void, confirmedEarly?: readonly Id[]): Promise<Session> {
     const purpose = publicMessagePurpose(input.purpose);

@@ -61,6 +61,8 @@ test("a local lead created from the new-task form dispatches work and delivers i
   await page.getByLabel("第一句话").fill("组织制作投币提示音，验收后汇总交付。");
   await page.getByTestId("draft-lead").check();
   await expect(page.getByTestId("draft-lead-permission")).toContainText("主控只读项目");
+  // 总主控的共享执行树 (2026-12-02): on by default for a Git project.
+  await expect(page.getByTestId("draft-lead-worktree")).toBeChecked();
   await expect(page.getByText("机器人带队", { exact: true })).toHaveCount(0);
   await capture(own, info, "managed-workflow-new-local-lead");
   await page.getByTestId("draft-start").click();
@@ -72,6 +74,9 @@ test("a local lead created from the new-task form dispatches work and delivers i
   const rootSession = await firstSession(own, root.id);
   expect(rootSession).toMatchObject({ profileId: "codex-mock", options: { permission: "read-only" } });
   expect(rootSession.botLeadTerm).toBeUndefined();
+  expect(rootSession.cwd).toMatch(/[\\/]worktree$/);
+  await expect(page.getByTestId("env-facts")).toContainText("执行树");
+  await screenshot(app, "studio", "managed-workflow-lead-tree", page);
   await settled(rootSession.id);
   await submitMessage(own, rootSession.id, command("task_plan_propose", plan));
 
@@ -81,6 +86,7 @@ test("a local lead created from the new-task form dispatches work and delivers i
   const formalCards = (await own.api<CanvasDoc>("GET", `/api/topics/${topic.id}/canvas`)).nodes.flatMap((node) => node.kind === "task" ? [node.taskId] : []);
   expect(formalCards).toEqual(expect.arrayContaining([root.id, sound.id]));
   const soundSession = await firstSession(own, sound.id);
+  expect(soundSession.cwd).toBe(rootSession.cwd);
   await settled(soundSession.id);
   const resultInput = { summary: "已准备投币提示音", verification: "教学验证：确认音效名称、触发时机及播放次数。" };
   await submitMessage(own, soundSession.id, command("task_submit_result", resultInput));

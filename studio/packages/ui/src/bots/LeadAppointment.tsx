@@ -5,6 +5,7 @@ import { Modal } from "../lib/Modal.js";
 import { readStored, writeStored } from "../lib/stored.js";
 import { botProfiles, newBotDraft } from "./roster.js";
 import type { LeadAttentionTarget } from "./lead-navigation.js";
+import { useSettings } from "../settings/useSettings.js";
 import "./lead-appointment.css";
 
 export type LeadCanvasOpen = (topicId: Id, taskId: Id, attention?: LeadAttentionTarget) => void;
@@ -82,6 +83,10 @@ export function LeadAppointment({ directory, seed, onClose, onReceipt }: { direc
   const [topicTitle, setTopicTitle] = useState(seed.topicTitle ?? seed.title?.slice(0, 100) ?? "");
   const [text, setText] = useState(seed.summary ?? seed.text ?? "");
   const [reopen, setReopen] = useState(false);
+  // 总主控的共享执行树 (2026-12-02): on by default for a task becoming a top lead; off keeps everyone in the project folder.
+  // Offered only by a Host that has it (an older one would ignore the choice).
+  const [useWorktree, setUseWorktree] = useState(true);
+  const leadTrees = useSettings(link)?.leadTrees === true;
   const [newBotName, setNewBotName] = useState("");
   const [profileId, setProfileId] = useState(eligibleProfiles.find((profile) => profile.id === seed.profileId)?.id ?? eligibleProfiles[0]?.id ?? "");
   const [busy, setBusy] = useState(false);
@@ -115,7 +120,8 @@ export function LeadAppointment({ directory, seed, onClose, onReceipt }: { direc
     if (intent === "continue" && picked && term) {
       input = { ...base, intent, taskId: picked.id, expectedTerm: { termId: term.termId, generation: term.generation }, text: text.trim(), purpose: reopen ? "reopen" : "work" };
     } else if (intent === "upgrade" && original && choice) {
-      input = { ...base, ...choice, intent, taskId: original.id, expectedTerm: null, summary: text.trim(), ...(!original.topicId ? { topicTitle: topicTitle.trim() } : {}) };
+      input = { ...base, ...choice, intent, taskId: original.id, expectedTerm: null, summary: text.trim(), ...(!original.topicId ? { topicTitle: topicTitle.trim() } : {}),
+        ...(leadTrees && !original.managerTaskId && !original.lead && !useWorktree ? { useWorktree: false } : {}) };
     } else return;
     const payload = JSON.stringify(input);
     if (attempt.current?.payload !== payload) attempt.current = { payload, id: crypto.randomUUID() };
@@ -180,6 +186,10 @@ export function LeadAppointment({ directory, seed, onClose, onReceipt }: { direc
           <label className="stack-field">机器人名称<input className="field" maxLength={100} value={newBotName} onChange={(event) => setNewBotName(event.target.value)} /></label>
           <label className="stack-field">模型配置<select className="field" value={profileId} onChange={(event) => setProfileId(event.target.value)}>{eligibleProfiles.map((profile) => <option key={profile.id} value={profile.id}>{profile.label}</option>)}</select></label>
         </>}
+        {leadTrees && original && !original.managerTaskId && !original.lead && <div className="lead-mode">
+          <label><input type="checkbox" checked={useWorktree} onChange={(event) => setUseWorktree(event.target.checked)} />使用独立工作树</label>
+          <span className="side-note">{useWorktree ? "Git 项目里主控和下级任务共用一棵工作树，主控在里面只读查看。工作树从项目当前提交开始，原目录里没提交的改动不会带过去。" : "主控和下级任务都在项目原目录里执行。"}</span>
+        </div>}
       </>}
       <label className="stack-field" htmlFor={`${heading}-text`}>
         {upgrade ? "交接说明、未决问题与证据" : "追加工作"}

@@ -249,11 +249,13 @@ export class HostService extends EventEmitter<HostServiceEvents> {
     this.orchestration.verifyWorktrees = (task, session, input) => this.taskPlans.verifyWorktrees(task, session, input);
     this.orchestration.assertPlaneEvidence = (worktrees, exact) => this.taskPlans.worktrees.assertPlaneEvidence(worktrees, exact);
     this.orchestration.captureSharedPlaneDelivery = (row) => this.taskPlans.worktrees.captureSharedDelivery(row);
+    this.orchestration.assertLeadTreeEvidence = (task, worktrees) => this.taskPlans.worktrees.assertLeadTreeEvidence(task, worktrees);
     this.orchestration.assertSharedUnityAcceptance = (taskId, result) => this.teamTasks.planeBots.assertSharedUnityAcceptance(taskId, result);
     this.orchestration.queuePlaneReturn = (taskId, resultId) => this.teamTasks.planeBots.queueEngineeringReturn(taskId, resultId);
     this.taskPlans.appointPlannedLead = (task, bot, plan, key, run) => this.botLeads.appointPlannedLead(task, bot, plan, key, run);
     this.tasks.leadHandoffsUnblocked = () => { void this.botLeads.flush(); };
     this.tasks.prepareWorktree = (taskId, beforeAllocate) => this.taskPlans.worktrees.prepare(taskId, beforeAllocate);
+    this.tasks.startLeadTree = (rootId, useTree) => this.taskPlans.worktrees.startLeadTree(rootId, useTree);
     router.checkTaskWorktree = (taskId, cwd, work) => this.taskPlans.worktrees.assertStartable(taskId, cwd ?? "", work);
     router.checkTaskDependencies = (taskId, purpose, sessionId, confirmed) => this.taskPlans.assertDependencyExecution(taskId, purpose, sessionId, confirmed);
   }

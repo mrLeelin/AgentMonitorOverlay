@@ -7,7 +7,8 @@ import { roleFacts } from "../../core/role.js";
 import { appointmentRequired, assertDistinctLeadChain, isLocalLeadSession, leadBotUnavailable } from "../../core/bot-lead-access.js";
 import { keepsAcceptance } from "../../runtime/message-purpose.js";
 import { normalizeSparsePaths, TaskPlanWorktrees } from "./worktrees.js";
-import { assertPlaneManagedBase, planeManagedScope, usesPlaneSharedCheckout, usesPlaneSharedUnity, type PlaneManagedScope } from "../../store/plane-bot.js";
+import { assertPlaneManagedBase, planeManagedScope, usesPlaneLeadTree, usesPlaneSharedCheckout, usesPlaneSharedTree, usesPlaneSharedUnity, type PlaneManagedScope } from "../../store/plane-bot.js";
+import { leadHomeInPlace, leadPolicyRoot, usesLeadTree } from "../../store/lead-tree.js";
 
 const SUMMARY_MAX = 2000;
 const FIRST_MESSAGE_MAX = 20_000;
@@ -218,6 +219,23 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "sessions"
     if (plan.fromTaskId && (!manager || !manager.lead || manager.archivedAt || manager.remote || manager.topicId !== topicId)) throw new HostError("conflict", "提案来源主控已失效或离开范围，请重新提案后确认。");
     const term = manager && returnedToCaller ? this.assertLead(plan.fromSessionId, manager.id, expectedTerm) : null;
     const plane = manager ? this.checkPlanePlan(manager.id, plan.planePlanHash, kept) : undefined;
+    // 总主控的共享执行树 (2026-12-02): cards work in the top lead's checkout of their project. A project without one yet gets
+    // it now at its current HEAD, still owned by the top lead; a project that is not a Git repository runs in place. A top
+    // lead that turned the tree off keeps everyone in the project folder.
+    const policyRoot = manager && !plane ? leadPolicyRoot(this.store, manager.id) : null;
+    const leadRoot = policyRoot && usesLeadTree(this.store, policyRoot.id) ? policyRoot : null;
+    const leadBases = new Map<Id, string>();
+    if (policyRoot) for (const t of kept) {
+      // execution kind "project" (the default) stays accepted: older lead prompts send it, and it means the tree here.
+      if (t.execution?.kind === "worktree") throw new HostError("bad_request", leadRoot ? "总主控已为这棵管理树准备了工作树，下级任务都在其中执行，派工时不要另指定工作树 execution。" : "总主控选择了不用工作树，下级任务都在原项目目录执行，派工时不要指定工作树 execution。");
+      const workspace = this.store.getWorkspace(t.workspaceId);
+      if (!leadRoot || leadBases.has(t.workspaceId) || !workspace || isCommon(workspace) || this.worktrees.hasLeadTree(leadRoot.id, t.workspaceId)) continue;
+      // The lead's own project had no commit at its appointment, so the lead reads in the folder: its cards stay there too
+      // (a tree made later would leave the lead outside its cards' directory).
+      if (t.workspaceId === leadRoot.workspaceId && leadHomeInPlace(this.store, leadRoot.id)) continue;
+      const head = this.worktrees.projectHead(t.workspaceId);
+      if (head) leadBases.set(t.workspaceId, head);
+    }
     for (const t of kept) {
       if (manager && returnedToCaller) this.checkProjectScope(manager, t.workspaceId);
       if (t.lead && (!t.leadBotId || !this.appointPlannedLead)) appointmentRequired(manager?.id);
@@ -227,6 +245,7 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "sessions"
     }
     if (manager) this.f.topics.leadTopicTitle(manager.id, plan.topicTitle);
     const made: Array<{ key: string; task: Task }> = [];
+    let sparseAdded: string[] = [];
     // No runtime await inside: topic binding, cards, tasks and start receipts commit or roll back together.
     const accepted = this.host.transaction(() => {
       if (manager) {
@@ -260,14 +279,15 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "sessions"
         made.push({ key: t.key, task });
       }
       const taskIdFor = (key: Id) => made.find((m) => m.key === key)?.task.id ?? key;
-      const shared = manager && plane && usesPlaneSharedCheckout(this.store, plane);
+      const shared = manager && plane && usesPlaneSharedTree(this.store, plane);
       if (shared && kept.some((task) => !task.lead)) {
-        this.worktrees.assignShared(manager.id, plane, kept.flatMap((task) => task.execution?.kind === "worktree" ? task.execution.sparsePaths ?? [] : []));
+        sparseAdded = this.worktrees.assignShared(manager.id, plane, kept.flatMap((task) => task.execution?.kind === "worktree" ? task.execution.sparsePaths ?? [] : []));
       }
       for (const t of kept) if (!shared && t.execution?.kind === "worktree") {
         const task = made.find((m) => m.key === t.key)!.task;
         this.worktrees.assign(task, t.execution.baseCommit, (t.execution.integrateFrom ?? []).map(taskIdFor), t.execution.branch, t.execution.sparsePaths);
       }
+      if (leadRoot) for (const [workspaceId, base] of leadBases) this.worktrees.assignLeadTree(leadRoot.id, workspaceId, base);
       if (manager && topicId) this.f.canvases.layoutNewManagedCards(made.map((m) => m.task.id));
       if (topicId) {
         for (const t of kept) {
@@ -288,6 +308,10 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "sessions"
       }
       return saved;
     });
+    // Paths this dispatch added to the job's sparse tree: prepare applies them (and every card's start retries a failure).
+    if (manager && sparseAdded.length) await this.worktrees.prepare(manager.id).catch((error: unknown) => this.log(`worktree paths for ${manager.id}: ${String(error)}`));
+    // A mid lead's session needs its checkout too; workers get theirs when they start, as before.
+    if (leadRoot) for (const { task } of made) if (task.lead) await this.worktrees.prepare(task.id).catch((error: unknown) => this.log(`worktree for ${task.id}: ${String(error)}`));
     if (run) await this.startReady();
     else for (const { task } of made) await this.worktrees.prepare(task.id).catch((error: unknown) => this.log(`worktree for ${task.id}: ${String(error)}`));
     const lines = made.map((m) => `- ${m.task.title}（${m.task.id}）`);
@@ -567,9 +591,9 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "sessions"
     if (!scope || scope.plan_hash !== planHash) throw new HostError("conflict", "Plane 批准的计划已换版，请从当前主控重新派工。");
     assertPlaneManagedBase(this.store, scope);
     const sharedUnity = usesPlaneSharedUnity(this.store, scope);
-    const sharedCheckout = usesPlaneSharedCheckout(this.store, scope);
+    const sharedCheckout = usesPlaneSharedCheckout(this.store, scope), sharedTree = usesPlaneSharedTree(this.store, scope), leadTree = usesPlaneLeadTree(this.store, scope);
     const workers = tasks.filter((task) => !task.lead);
-    if (sharedCheckout && workers.length) {
+    if (sharedTree && workers.length) {
       this.worktrees.checkSharedDispatch(managerId, scope, workers.flatMap((task) => task.execution?.kind === "worktree" ? task.execution.sparsePaths ?? [] : []));
     }
     if (sharedUnity && !sharedCheckout && workers.length) {
@@ -581,12 +605,16 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "sessions"
     for (const task of tasks) {
       if (task.workspaceId !== scope.workspace_id) throw new HostError("conflict", "此执行项目不在 Plane 已批准范围内，请在原单重新批准。");
       if (task.lead) continue;
-      const execution = task.execution;
+      // In the top lead's shared tree (2026-12-02) kind "project", which lead prompts send for "no checkout of its own",
+      // means that tree, as it does under a topic lead.
+      const execution = leadTree && task.execution?.kind === "project" ? undefined : task.execution;
       if (!scope.use_worktree) {
         if (execution?.kind === "worktree") throw new HostError("conflict", "此 Plane 工单接单时已选定项目目录，执行任务须使用该目录。");
         continue;
       }
       if (execution && (execution.kind !== "worktree" || execution.baseCommit !== scope.base_commit || execution.branch)) throw new HostError("conflict", "Plane 执行任务须使用批准提交上的独立工作树。");
+      // Only the new shared tree refuses it; a legacy shared Unity job ("2") keeps accepting it (it needs no integration).
+      if (leadTree && execution?.kind === "worktree" && execution.integrateFrom?.length) throw new HostError("bad_request", "本单的执行卡共用总主控的一棵工作树，不需要 integrateFrom，请用 dependsOn 排先后。");
       if (sharedUnity) {
         if (!sharedCheckout && (execution?.kind !== "worktree" || !execution.sparsePaths?.length)) throw new HostError("bad_request", "请在执行卡的 execution.sparsePaths 中列出需要检出的文件或目录。");
         if (task.profileId && this.requireProfile(task.profileId).runtime !== "codex") throw new HostError("bad_request", "共享 Unity 工单当前须使用支持工作区隔离的 Codex 执行会话。");

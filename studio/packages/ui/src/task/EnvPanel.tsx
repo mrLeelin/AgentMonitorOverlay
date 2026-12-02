@@ -98,7 +98,7 @@ export function EnvPanel({ link, session, items, workspace, branch, machine }: E
       </div>
       <div id={sectionsId} className="env-sections" hidden={folded}>
         {!folded && <>
-          <EnvFacts session={session} workspace={workspace} branch={branch} machine={machine} />
+          <EnvFacts link={link} session={session} workspace={workspace} branch={branch} machine={machine} />
           {session && <ContextBlock session={session} items={items[0]?.sessionId === session.id ? items : []} usage={usage} />}
           {session && session.runtime !== "remote" && <McpBlock key={session.id} link={link} session={session} refreshKey={usage} />}
         </>}
@@ -107,8 +107,24 @@ export function EnvPanel({ link, session, items, workspace, branch, machine }: E
   );
 }
 
-function EnvFacts({ session, workspace, branch, machine }: { session: Session | null; workspace: Workspace | undefined; branch: string | null; machine: string | null }) {
+/** 会话是不是在总主控的共享执行树里（2026-12-02）；读不到时按普通会话目录显示。 */
+function useSharedTree(link: HostLink, taskId: string | null, cwd: string | null): boolean {
+  const [sharedCwd, setSharedCwd] = useState<string | null>(null);
+  useEffect(() => {
+    setSharedCwd(null);
+    if (!taskId || !cwd) return;
+    let current = true;
+    call(link, "GET /api/tasks/:id/worktree-integrations", { id: taskId })
+      .then((view) => { if (current && view.shared) setSharedCwd(view.worktree?.cwd ?? null); })
+      .catch(() => undefined);
+    return () => { current = false; };
+  }, [link, taskId, cwd]);
+  return !!cwd && sharedCwd === cwd;
+}
+
+function EnvFacts({ link, session, workspace, branch, machine }: { link: HostLink; session: Session | null; workspace: Workspace | undefined; branch: string | null; machine: string | null }) {
   const cwd = session?.cwd && session.cwd !== workspace?.path ? session.cwd : null;
+  const shared = useSharedTree(link, session && session.runtime !== "remote" ? session.taskId : null, cwd);
   return (
     <div className="env-block" data-testid="env-facts">
       <h3 className="env-sub">运行位置</h3>
@@ -116,7 +132,7 @@ function EnvFacts({ session, workspace, branch, machine }: { session: Session | 
         {machine && <EnvRow label="电脑" value={machine} />}
         {workspace && <EnvRow label="项目" value={workspace.name} path={workspace.path} />}
         {branch && <EnvRow label={cwd ? "项目分支" : "分支"} value={branch} />}
-        {cwd && <EnvRow label="会话目录" value={baseName(cwd)} path={cwd} />}
+        {cwd && <EnvRow label={shared ? "执行树" : "会话目录"} value={baseName(cwd)} path={cwd} />}
       </dl>
       {session?.runtime === "remote" && <div className="env-note">这个会话在另一台电脑上运行。</div>}
     </div>

@@ -373,11 +373,9 @@ for (const { name, approve, botOnly, managed, verdicts, unityLayout } of planeBo
       await settled(worker.id);
       expect(worker.cwd).not.toBe(workspace.path);
       if (verdicts) {
-        await expect(readFile(join(worker.cwd!, "verify.cjs"))).rejects.toMatchObject({ code: "ENOENT" });
-        await send(worker.id, "task_worktree_add_paths", { paths: ["reference.txt"] });
-        await expect.poll(() => readFile(join(worker.cwd!, "reference.txt"), "utf8").catch((error: NodeJS.ErrnoException) => error.code), { timeout: 25_000 })
-          .toBe("Approved baseline reference");
-        await settled(worker.id);
+        // 总主控的共享执行树 (2026-12-02): a non-Unity job's cards work in the lead's full tree; declared paths add nothing.
+        expect(worker.cwd).toBe(lead.cwd);
+        expect(await readFile(join(worker.cwd!, "reference.txt"), "utf8")).toBe("Approved baseline reference");
       }
       for (const name of ["dev-one", "dev-two", "dev-three"]) {
         await writeFile(join(repo, `${name}.txt`), name);

@@ -22,6 +22,9 @@
       { "label": "Plane 计划和执行方式", "path": "studio/packages/ui/src/teamtasks/PlaneBotPlan.tsx", "anchor": "export function PlaneBotPlan" },
       { "label": "带队工单批准范围", "path": "studio/packages/host/src/store/plane-bot.ts", "anchor": "export function planeManagedScope" },
       { "label": "总主控初始化 Unity 工单共享执行树，下级复用", "path": "studio/packages/host/src/features/taskplans/service.ts", "anchor": "private checkPlanePlan(" },
+      { "label": "总主控共享执行树的归属", "path": "studio/packages/host/src/features/taskplans/worktrees.ts", "anchor": "private owner(taskId: Id)" },
+      { "label": "总主控登记共享执行树", "path": "studio/packages/host/src/store/lead-tree.ts", "anchor": "export function enableLeadTree" },
+      { "label": "最终交付冻结的执行树核对", "path": "studio/packages/host/src/features/taskplans/worktrees.ts", "anchor": "assertLeadTreeEvidence(" },
       { "label": "受管工作树路径与恢复", "path": "studio/packages/host/src/features/taskplans/worktrees.ts", "anchor": "private async allocate(" },
       { "label": "Unity 工作树的 ReFS 位置", "path": "studio/packages/host/src/features/sessions/refs-worktree.ts", "anchor": "export async function refsWorktreeStorage" },
       { "label": "Plane Bot 交付与检查卡片", "path": "studio/packages/ui/src/teamtasks/PlaneBot.tsx", "anchor": "export function PlaneBotDeliveryCard" },
@@ -39,6 +42,6 @@
       { "label": "浏览器入口和登录", "path": "studio/packages/team-board-server/web/main.tsx", "anchor": "function App()" }
     ],
     "related": ["studio.tasks", "tool.account", "tool.relayService"],
-    "next": ["studio/plans/done/plane-team-tasks.md", "studio/plans/studio-bots.md", "studio/plans/done/bot-work-loop.md", "studio/integrations/plane/README.md", "studio/plans/done/team-board-server.md", "studio/plans/done/unity-refs-worktrees.md"]
+    "next": ["studio/plans/lead-shared-worktree.md", "studio/plans/done/plane-team-tasks.md", "studio/plans/studio-bots.md", "studio/plans/done/bot-work-loop.md", "studio/integrations/plane/README.md", "studio/plans/done/team-board-server.md", "studio/plans/done/unity-refs-worktrees.md"]
   }]
 }

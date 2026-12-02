@@ -32,6 +32,8 @@ export interface LeadUpgrade {
   workspaceId: Id;
   replaces?: BotLeadTermRef;
   lastError?: string;
+  /** The person turned off the shared tree for this new top lead (2026-12-02). */
+  useWorktree?: false;
 }
 
 export interface LeadDelivery {

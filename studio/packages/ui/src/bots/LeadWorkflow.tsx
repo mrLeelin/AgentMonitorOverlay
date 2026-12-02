@@ -221,9 +221,14 @@ export function ResultEvidence({ link, rootId, header, review, tasks, onRefresh,
     {!!result.worktrees?.length && <details><summary>工作树证据 · {result.worktrees.length} 项</summary>
       {result.worktrees.map((tree) => {
         const task = tasks.find((item) => item.id === tree.taskId);
-        return <div className="lead-workflow-row" key={`${tree.taskId}:${tree.sessionId}`}>
-          <strong>{task?.title || "执行任务"}</strong><span className="side-note">{tree.cwd}</span><span className="side-note">基准 {tree.baseCommit}{tree.headCommit ? ` · 提交 ${tree.headCommit}` : ""}</span>
-          {task && <button type="button" className="link-btn" onClick={() => openReview({ workspaceId: task.workspaceId, sessionId: tree.sessionId, worktreeSessionId: tree.sessionId, base: tree.baseCommit })}>查看实际改动</button>}
+        // A top lead's frozen tree (2026-12-02) names itself and its project; it may be in another project than the lead.
+        // When no session ever ran in that tree, the Host leaves the lead's own session in the row: nothing to open it with.
+        const workspaceId = tree.workspaceId ?? task?.workspaceId;
+        const reviewable = !!workspaceId && !(tree.workspaceId && tree.workspaceId !== task?.workspaceId && tree.sessionId === result.sessionId);
+        const changed = tree.changedPaths ? ` · 改动 ${tree.changedPaths.length} 个文件${tree.workingTreeDirty ? "（含未提交）" : ""}` : "";
+        return <div className="lead-workflow-row" key={`${tree.taskId}:${tree.sessionId}:${tree.cwd}`}>
+          <strong>{tree.title || task?.title || "执行任务"}</strong><span className="side-note">{tree.cwd}</span><span className="side-note">基准 {tree.baseCommit}{tree.headCommit ? ` · 提交 ${tree.headCommit}` : ""}{changed}</span>
+          {reviewable && <button type="button" className="link-btn" onClick={() => openReview({ workspaceId: workspaceId!, sessionId: tree.sessionId, worktreeSessionId: tree.sessionId, base: tree.baseCommit })}>查看实际改动</button>}
         </div>;
       })}
     </details>}

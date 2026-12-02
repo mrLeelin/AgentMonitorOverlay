@@ -85,6 +85,8 @@ export type NewTaskInput = {
   /** A plain sentence for old callers, or a filed first message with uploaded images. Older Hosts reject the object. */
   firstMessage?: string | { text: string; attachments: Id[] };
   worktree?: { branch?: string; commit?: string };
+  /** A top local lead (leadMode "local") gets one shared tree for itself and its cards unless this is false (2026-12-02). */
+  leadWorktree?: boolean;
 };
 
 /** 接续已有会话 (2026-11-05): a Claude session started outside Studio, as GET /api/claude/outside-sessions lists it. */
@@ -289,6 +291,11 @@ export interface StudioSettings {
   confirmBotHomeReset?: boolean;
   /** Features still being tried out that the person turned on (设置 → 测试功能); off by default. */
   experimentalFeatures: ExperimentalFeature[];
+  /**
+   * 总主控的共享执行树 (2026-12-02): this Host gives a new top lead one shared tree per project and takes the person's
+   * 「使用独立工作树」 choice. An older Host leaves it out, and the UI then offers no such choice.
+   */
+  leadTrees?: true;
   /**
    * 设置 → 测试功能 → 开发界面目录 (2026-11-05, the user: iterate 全景's view without a release each time): a folder holding
    * a UI build (its index.html) the Host serves instead of the installed one; null when off. Kept in memory only, so

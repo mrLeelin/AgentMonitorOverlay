@@ -31,6 +31,8 @@ export const KV_KEYS: readonly KvKey[] = [
   { key: "orchestration.outbox", scope: "global", owner: "features/orchestration/service.ts", what: "管理树通知的持久投递记录与去重" },
   { key: "taskplans.pending-starts", scope: "global", owner: "features/taskplans/service.ts", what: "主控分配任务的待启动项和前置依赖" },
   { key: "taskplans.worktree:", scope: "task", owner: "features/taskplans/worktrees.ts", what: "执行任务批准的 Git 基准、工作树分配与逐版接入证据" },
+  { key: "taskplans.lead-tree:", scope: "task", owner: "store/lead-tree.ts", what: "总主控登记的执行方式：共享执行树（下辖任务按项目共用总主控的工作树），或人关掉后都在原项目目录" },
+  { key: "taskplans.lead-tree-in-place:", scope: "task", owner: "store/lead-tree.ts", what: "执行树来到之前已经开工的任务，留在原项目目录执行，不迁移" },
   { key: "taskplans.early-start:", scope: "session", owner: "features/taskplans/service.ts", what: "用户对该次会话提前开工明确确认的前置任务" },
   { key: "canvas.review-returns", scope: "global", owner: "features/canvasreview/returns.ts", what: "画布结论回传记录和整轮继续通知，Host 重启后接续待送消息" },
   // Settings (设置)
@@ -97,6 +99,7 @@ export const KV_KEYS: readonly KvKey[] = [
   { key: "plane-bot.original-review:", scope: "task", owner: "features/teamtasks/plane-original-review.ts", what: "Plane 原工程验收版本、实测记录及接入恢复凭据" },
   { key: "plane-unity.runs", scope: "global", owner: "features/teamtasks/plane-unity-review.ts", what: "同一项目跨工单的 Unity 验收队列、占用和录像记录" },
   { key: "plane-bot.shared-unity:", scope: "task", owner: "store/plane-bot.ts", what: "新 Unity 工单启用单执行树、受限执行与共享验收" },
+  { key: "plane-bot.shared-tree:", scope: "task", owner: "store/plane-bot.ts", what: "工单批准时给总主控建一棵执行树，主控和下级执行卡都在其中" },
   { key: "plane-bot.self-test:", scope: "task", owner: "store/plane-bot.ts", what: "隔离自测任务所属的 Plane 工单任务，用于隔离工具权限和回传证据" },
   // 远程
   { key: "remote.enabled", scope: "global", owner: "features/remote/service.ts", what: "远程为哪个账号打开（默认关闭）" },

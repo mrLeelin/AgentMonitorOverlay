@@ -28,6 +28,12 @@ function botChoice(body: Record<string, unknown>) {
   throw new HostError("bad_request", "请选择一个现有机器人或填写新机器人配置。");
 }
 
+/** 总主控的共享执行树 (2026-12-02): on unless the person turned it off; only a recorded false changes anything. */
+function worktreeChoice(body: Record<string, unknown>): { useWorktree?: false } {
+  if (body.useWorktree !== undefined && typeof body.useWorktree !== "boolean") throw new HostError("bad_request", "请明确是否使用独立工作树。");
+  return body.useWorktree === false ? { useWorktree: false } : {};
+}
+
 export function appointmentInput(value: unknown): BotLeadAppointmentInput {
   const body = obj(value);
   const base = { operationId: id(body.operationId, "operationId"), source: userSource(body.source) };
@@ -39,7 +45,7 @@ export function appointmentInput(value: unknown): BotLeadAppointmentInput {
       if (body.start !== undefined && typeof body.start !== "boolean") throw new HostError("bad_request", "请选择现在开始或放进待办。");
       return { ...base, ...botChoice(body), intent: "create", workspaceId: id(body.workspaceId, "workspaceId"), title: boundedText(body.title, "任务目标", 200),
         description: optionalText(body.description, "任务说明", TASK_DESCRIPTION_MAX), firstMessage: optionalText(body.firstMessage, "初始消息", TASK_FIRST_MESSAGE_MAX),
-        sourceUse: body.sourceUse ?? "initial", ...(body.start === false ? { start: false } : {}), topic: topic.topicId === undefined ? { topicTitle: boundedText(topic.topicTitle, "专题标题", 100) } : { topicId: id(topic.topicId, "topicId") } };
+        sourceUse: body.sourceUse ?? "initial", ...(body.start === false ? { start: false } : {}), ...worktreeChoice(body), topic: topic.topicId === undefined ? { topicTitle: boundedText(topic.topicTitle, "专题标题", 100) } : { topicId: id(topic.topicId, "topicId") } };
     }
     case "continue": {
       if (body.purpose !== "work" && body.purpose !== "reopen") throw new HostError("bad_request", "请选择追加工作或重新开工。");
@@ -48,7 +54,7 @@ export function appointmentInput(value: unknown): BotLeadAppointmentInput {
     case "upgrade": {
       if (body.expectedTerm !== null) throw new HostError("bad_request", "升级普通任务的预期任期必须为空。");
       return { ...base, ...botChoice(body), intent: "upgrade", taskId: id(body.taskId, "taskId"), expectedTerm: null, summary: boundedText(body.summary, "交接摘要", 20_000),
-        topicTitle: optionalText(body.topicTitle, "专题标题", 100) };
+        topicTitle: optionalText(body.topicTitle, "专题标题", 100), ...worktreeChoice(body) };
     }
     default: throw new HostError("bad_request", "请选择新建、接续或升级主控任务。");
   }

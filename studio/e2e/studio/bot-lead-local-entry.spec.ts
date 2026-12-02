@@ -209,8 +209,11 @@ test("a running ordinary task waits for its turn before upgrading the same forma
   const parentBot = await createBot(own, ws, "原直属主控机器人");
   const parent = await own.api<BotLeadOperationReceipt>("POST", "/api/bot-leads/appointments", { operationId: "upgrade-original-parent", source: { kind: "manual" }, intent: "create", workspaceId: ws.id, title: "原直属主控", topic: { topicId: topic.id }, botId: parentBot.id });
   const title = "原执行任务";
-  const initial = await own.api<{ task: Task; session: Session }>("POST", "/api/tasks", { title, description: "保留原清单与改动。", workspaceId: ws.id, topicId: topic.id, managerTaskId: parent.taskId, worktree: {},
+  // The card got its own worktree before it joined the parent's management (2026-12-02: a checkout assigned before
+  // joining a top lead's shared tree stays the card's, decision C); under the parent it could not get one.
+  const initial = await own.api<{ task: Task; session: Session }>("POST", "/api/tasks", { title, description: "保留原清单与改动。", workspaceId: ws.id, topicId: topic.id, worktree: {},
     firstSession: { profileId: "codex-mock", text: "[[slow]] 保留执行上下文，完成后等待人工升级。" } });
+  await own.api("PATCH", `/api/tasks/${initial.task.id}`, { managerTaskId: parent.taskId });
   const originalCwd = initial.session.cwd;
   if (!originalCwd) throw new Error("Expected an independent worktree in the original session");
   const withinFixture = relative(own.root, originalCwd);

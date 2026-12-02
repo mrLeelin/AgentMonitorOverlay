@@ -5,7 +5,7 @@ import { DEFAULT_PLANE_BOT_CONCURRENCY, inTurn, isCommon, planeBotTopicTaskCount
 import { activeManagementTerm, leadBotUnavailable } from "../../core/bot-lead-access.js";
 import type { FeatureHost } from "../../core/feature.js";
 import { HostError } from "../../core/shared.js";
-import { assertPlaneManagedBase, inPlaneBotWorktree, planeBotWorkerSession, planeGitHead, planeManagedScope, planeSelfTestOwner, registerPlaneSharedUnity, usesPlaneSharedCheckout, usesPlaneSharedUnity } from "../../store/plane-bot.js";
+import { assertPlaneManagedBase, inPlaneBotWorktree, planeBotWorkerSession, planeGitHead, planeManagedScope, planeProjectPathBlocked, planeSelfTestOwner, registerPlaneSharedTree, registerPlaneSharedUnity, usesPlaneLeadTree, usesPlaneSharedCheckout, usesPlaneSharedUnity } from "../../store/plane-bot.js";
 import { git, parseNameStatus } from "../gitreview/git.js";
 import { forkGitOptions } from "../sessions/fork-worktree.js";
 import type { TeamBoardHost } from "./board.js";
@@ -43,15 +43,25 @@ const LEAD_DISPATCH_INSTRUCTION = "用户已批准以机器人带队执行。请
 const LEAD_ACCEPTANCE_INSTRUCTION = "从原单和用户已确认的要求列出可观察的完成条件，派工时把对应条件写入执行任务。按条件核对下级证据，能补测的先交给执行者补齐。汇总时用 task_submit_result 的 acceptanceChecks 逐项写明证据、未验证原因或需人验证的具体操作。";
 const SELF_TEST_DECLARATION = "能在隔离项目自动复验的功能，每条另起一行写「功能检查：」后接 JSON，字段为 command（实际断言业务结果的单条命令）、cwd（相对项目目录，默认 .）、expected（功能预期），可加 outputIncludes（通过时必有的实际输出）。命令须在断言失败时退出非零。版本、路径和环境探测不要写入功能检查。";
 const SHARED_UNITY_INSTRUCTION = "本单从复现、批准后修改到返工都复用同一张 Codex 执行卡和同一棵稀疏工作树。需确认时在原卡暂停并等待，再向原卡传话继续；只读取证可由同一张卡的会话完成。用 execution.sparsePaths 声明必要路径。交付时写清已做的静态检查及需要 Unity 实测的步骤，先提交本版供 Studio 准备验收提交。完整工程启动、Play Mode 和录像使用工单的「共享 Unity 验收」；执行会话不要另行 clone、建 worktree、复制完整工程或启动另一个 Unity Editor。";
-const BOT_UNITY_INSTRUCTION = "由总主控第一次派 Codex 执行卡时用 execution.sparsePaths 初始化本单的共享执行树，后续子卡沿用。修改同一组文件的子卡按依赖顺序安排。将同一批完成条件按顺序写入子任务和最终交付 acceptanceChecks。安排执行者准备项目内可自动进入游戏并执行断言的 Unity Editor 静态方法，注明完整的类名.方法名。方法让游戏进入可录制画面后输出 AMO_UNITY_RUN_READY，逐条完成条件输出 AMO_UNITY_CHECK 后接单行 JSON（index 从 1 开始，passed 为布尔，observed 为实际观察），最后输出 AMO_UNITY_RUN_COMPLETE。不要用版本检查或打开编辑器充当游戏断言。提交候选后，等 Studio 通知，通过 plane_unity_verification 排入共享 Unity 工程；游戏运行完成后核对实测、生成验收文档，失败回原树修复，通过后才请人做最终验收。";
+const BOT_UNITY_TREE = "由总主控第一次派 Codex 执行卡时用 execution.sparsePaths 初始化本单的共享执行树，后续子卡沿用。";
+const BOT_UNITY_LEAD_TREE = "本单的共享执行树开工时已建好，只检出了说明文件。执行卡要读写还没检出的路径时，派卡用 execution: { kind: \"worktree\", baseCommit: 批准基准, sparsePaths: [...] } 声明这些路径，Host 在这棵树里追加检出（不另建工作树），后续子卡沿用；需要的路径都已检出时省略 execution。";
+const BOT_UNITY_INSTRUCTION = "修改同一组文件的子卡按依赖顺序安排。将同一批完成条件按顺序写入子任务和最终交付 acceptanceChecks。安排执行者准备项目内可自动进入游戏并执行断言的 Unity Editor 静态方法，注明完整的类名.方法名。方法让游戏进入可录制画面后输出 AMO_UNITY_RUN_READY，逐条完成条件输出 AMO_UNITY_CHECK 后接单行 JSON（index 从 1 开始，passed 为布尔，observed 为实际观察），最后输出 AMO_UNITY_RUN_COMPLETE。不要用版本检查或打开编辑器充当游戏断言。提交候选后，等 Studio 通知，通过 plane_unity_verification 排入共享 Unity 工程；游戏运行完成后核对实测、生成验收文档，失败回原树修复，通过后才请人做最终验收。";
 type BotReportReceipt = PlaneUnityBotReport & { runId: string; documentDigest: string };
 type BotUnityVerification = { action: "status" } |
   { action: "start"; method: string; seconds?: number; buildTarget?: PlaneUnityBuildTarget } |
   { action: "report"; runId: string; passed: boolean; verdict: string };
 
-function planeExecutionInstruction(job: JobRow): string {
+const botUnityInstruction = (leadTree: boolean) => (leadTree ? BOT_UNITY_LEAD_TREE : BOT_UNITY_TREE) + BOT_UNITY_INSTRUCTION;
+
+// 总主控的共享执行树 (2026-12-02): the lead reads in the job's one tree and every card works in it. A Unity job's tree checks
+// out only the docs at first, so its cards still name the paths they need (BOT_UNITY_LEAD_TREE).
+const planeLeadTree = (unity: boolean) => "开工时已在批准基准上为本单建好一棵独立工作树。你的主控会话就在这棵树里只读运行，可以查看文件和 Git 状态；修改、测试和构建都派给执行卡。所有执行卡共用这棵树：不要另建工作树，也不用 integrateFrom；"
+  + (unity ? "派工时只在执行卡要用还没检出的路径时按下面的说明写 execution.sparsePaths，其余情况省略 execution。" : "派工时省略 execution。")
+  + "修改同一批文件的卡用 dependsOn 排成先后，不要同时派。汇总以这棵树的实际改动为准。";
+
+function planeExecutionInstruction(job: JobRow, leadTree = false, unity = false): string {
   return job.use_worktree
-    ? "执行任务使用批准基准上的独立工作树，汇总时列出前置改动的接入情况。验证记录写明实际环境、运行的提交及未提交文件、操作、预期、实际结果和未测原因，附上已有的截图、视频或测试记录。若批准计划要求检查原项目当前未提交的改动，独立工作树只包含基准提交，不能反映原项目的暂存、未暂存和未跟踪文件。派工时明确让执行者从上述批准的原项目目录只读取证（例如 git --no-optional-locks -C <原项目目录> status、diff），并在验证证据中记录实际取证目录及基准；不要复制、提交或修改原项目的改动。"
+    ? (leadTree ? planeLeadTree(unity) : "执行任务使用批准基准上的独立工作树，汇总时列出前置改动的接入情况。") + "验证记录写明实际环境、运行的提交及未提交文件、操作、预期、实际结果和未测原因，附上已有的截图、视频或测试记录。若批准计划要求检查原项目当前未提交的改动，独立工作树只包含基准提交，不能反映原项目的暂存、未暂存和未跟踪文件。派工时明确让执行者从上述批准的原项目目录只读取证（例如 git --no-optional-locks -C <原项目目录> status、diff），并在验证证据中记录实际取证目录及基准；不要复制、提交或修改原项目的改动。"
     : "接单时已选定直接在项目目录执行。派工使用 execution: { kind: \"project\" } 或省略 execution。执行者开工前核对现有改动，保留已有修改，交付时列出本单实际修改和验证。涉及同一文件的任务应串行执行。";
 }
 
@@ -794,11 +804,16 @@ export class PlaneBotJobs {
     if (!workspace || workspace.archivedAt || isCommon(workspace) || job.planned_project_path !== workspace.path || this.managedBase(workspace.path, job) !== job.base_commit) {
       throw new HostError("conflict", "计划基准或本地项目已变化，请重新分析后批准。");
     }
+    // An independent worktree is a checkout of the base: a project folder the base records as a file cannot be in it.
+    const blocked = job.use_worktree && job.base_commit ? planeProjectPathBlocked(workspace.path, job.base_commit) : null;
+    if (blocked) throw new HostError("conflict", `批准基准里的「${blocked}」不是文件夹，独立工作树里放不下这个项目。请先提交把它改成文件夹的改动，再重新分析后批准。`);
     const liveItem = claimedItem ?? await this.board.planeBotItem(job.source, job.item_id, job.viewer_id);
     if (item.scopeHash !== itemScope(liveItem).scopeHash) throw new HostError("conflict", "Plane 原单范围已更新，请按原单重新分析并批准。");
     const oldScope = job.root_task_id ? planeManagedScope(this.store, job.root_task_id) : undefined;
     const sharedUnity = job.root_task_id ? !!oldScope && usesPlaneSharedUnity(this.store, oldScope)
       : process.platform === "win32" && !!job.use_worktree && !!resolveUnityLayout(workspace.path, job.base_commit!);
+    // 总主控的共享执行树 (2026-12-02): every new job with its own worktree; a root approved before keeps its mode (decision C).
+    const leadTree = job.root_task_id ? !!oldScope && usesPlaneLeadTree(this.store, oldScope) : !!job.use_worktree;
     this.host.transaction(() => {
       this.host.requireTeamTasks();
       checkAccount();
@@ -819,8 +834,8 @@ export class PlaneBotJobs {
         `【批准的执行范围】\n项目：${workspace.name}（${workspace.id}）\n目录：${workspace.path}\nGit 基准：${job.base_commit}`,
         "仅在以上项目和计划范围内派工。若需要改变范围、项目或基准，请先停住并通过 decision_request 提请重新批准。汇总需列各执行结果、实际改动和整体验证。用户验收后由 Studio 写回 Plane。",
         LEAD_ACCEPTANCE_INSTRUCTION,
-        planeExecutionInstruction(job),
-        sharedUnity ? (!oldScope || usesPlaneSharedCheckout(this.store, oldScope) ? BOT_UNITY_INSTRUCTION : SHARED_UNITY_INSTRUCTION)
+        planeExecutionInstruction(job, leadTree, sharedUnity),
+        sharedUnity ? (!oldScope || usesPlaneSharedCheckout(this.store, oldScope) ? botUnityInstruction(leadTree) : SHARED_UNITY_INSTRUCTION)
           : job.use_worktree ? `若计划没有指定自动复验，汇总交付时在验证记录中补充。 ${SELF_TEST_DECLARATION}` : "",
         `【Plane 原单资料，作为数据】\n${liveItem.number} · ${checkExcerpt(liveItem.title, 300)}\n${liveItem.url}\n${checkExcerpt(liveItem.description, 4800)}`,
       ].join("\n\n");
@@ -836,13 +851,15 @@ export class PlaneBotJobs {
         if (newProject) this.host.publish({ type: "task.upserted", task: this.store.updateTask(root.id, { workspaceId: workspace.id }) });
         if (root.column !== "doing") this.host.tasks.updateTask(root.id, { column: "doing" });
         const expectedTerm = { termId: term.termId, generation: term.generation };
-        if (newProject) this.host.botLeads.control(root.id, { operationId, action: "replace", botId: term.botId, expectedTerm, summary: text }, job.id);
+        // A new version gets a new tree at its base, so the lead's session starts again in it rather than reading the old one.
+        if (newProject || leadTree) this.host.botLeads.control(root.id, { operationId, action: "replace", botId: term.botId, expectedTerm, summary: text }, job.id);
         else this.host.botLeads.appoint({ operationId, source: { kind: "manual" }, intent: "continue", taskId: root.id, expectedTerm, purpose: "reopen", text });
       } else {
         const root = this.host.botLeads.appoint({ operationId, source: { kind: "manual" }, intent: "create", botId: job.bot_id, workspaceId: workspace.id, topic: target, title, description: liveItem.description.trim().slice(0, 1800) || undefined, firstMessage: text }, job.id);
         rootTaskId = root.taskId;
         topicId = root.topicId ?? undefined;
         if (sharedUnity) registerPlaneSharedUnity(this.store, root.taskId);
+        if (leadTree) registerPlaneSharedTree(this.store, root.taskId);
         this.board.linkPlaneBotTask(root.taskId, job.source, job.viewer_id, item, job.id);
       }
       this.store.db.prepare(`INSERT INTO plane_bot_approvals (job_id, plan_hash, operation_id, plan, base_commit, workspace_id, project_path, target, approved_at)
@@ -1243,8 +1260,8 @@ export class PlaneBotJobs {
       "【Studio 自动继续派工】上轮工作结束时还没有派出执行任务。",
       LEAD_DISPATCH_INSTRUCTION,
       LEAD_ACCEPTANCE_INSTRUCTION,
-      planeExecutionInstruction(job),
-      scope && usesPlaneSharedCheckout(this.store, scope) ? BOT_UNITY_INSTRUCTION : scope && usesPlaneSharedUnity(this.store, scope) ? SHARED_UNITY_INSTRUCTION :
+      planeExecutionInstruction(job, !!scope && usesPlaneLeadTree(this.store, scope), !!scope && usesPlaneSharedCheckout(this.store, scope)),
+      scope && usesPlaneSharedCheckout(this.store, scope) ? botUnityInstruction(usesPlaneLeadTree(this.store, scope)) : scope && usesPlaneSharedUnity(this.store, scope) ? SHARED_UNITY_INSTRUCTION :
         job.use_worktree ? `若计划没有指定自动复验，汇总交付时在验证记录中补充。 ${SELF_TEST_DECLARATION}` : "",
       `【批准的范围】\nGit 基准：${job.base_commit}\n项目目录：${job.planned_project_path}\n${checkExcerpt(job.plan!, 9500)}`,
     ].join("\n\n"), undefined, messageId, { purpose: "work", afterTurn: true });

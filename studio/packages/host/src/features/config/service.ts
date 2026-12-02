@@ -43,6 +43,7 @@ export class ConfigFeature extends Feature<"claudeAccounts" | "scratchpad"> {
       botsEnabled: botsEnabled(this.store),
       confirmBotHomeReset: this.store.getKv(CONFIRM_BOT_HOME_RESET_KEY)?.value !== "0",
       experimentalFeatures: this.experimentalFeatures(),
+      leadTrees: true,
       devUiDir: this.devUiDir(),
       teamAutoSend: this.teamAutoSend(),
       shellHelp: this.shellHelp(),

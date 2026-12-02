@@ -17,6 +17,13 @@ const SHARED_UNITY_KEY = "plane-bot.shared-unity:";
 export const registerPlaneSharedUnity = (store: Store, rootTaskId: Id) => store.setKv(SHARED_UNITY_KEY + rootTaskId, "2");
 export const usesPlaneSharedUnity = (store: Store, scope: PlaneManagedScope) => !!scope.use_worktree && ["1", "2"].includes(store.getKv(SHARED_UNITY_KEY + scope.root_task_id)?.value ?? "");
 export const usesPlaneSharedCheckout = (store: Store, scope: PlaneManagedScope) => !!scope.use_worktree && store.getKv(SHARED_UNITY_KEY + scope.root_task_id)?.value === "2";
+// 总主控的共享执行树 (2026-12-02, plans/lead-shared-worktree.md): a job approved with its own worktree gives the root lead one
+// checkout at the approved base, and the lead and all its cards work in it. usesPlaneSharedCheckout keeps meaning the
+// Unity job's bot verification; usesPlaneSharedTree is any job whose cards share one checkout.
+const SHARED_TREE_KEY = "plane-bot.shared-tree:";
+export const registerPlaneSharedTree = (store: Store, rootTaskId: Id) => store.setKv(SHARED_TREE_KEY + rootTaskId, "1");
+export const usesPlaneLeadTree = (store: Store, scope: PlaneManagedScope) => !!scope.use_worktree && store.getKv(SHARED_TREE_KEY + scope.root_task_id)?.value === "1";
+export const usesPlaneSharedTree = (store: Store, scope: PlaneManagedScope) => usesPlaneSharedCheckout(store, scope) || usesPlaneLeadTree(store, scope);
 
 export function planeSharedUnityWorker(store: Store, taskId: Id | null): boolean {
   if (!taskId || store.getTask(taskId)?.lead) return false;
@@ -42,6 +49,25 @@ export function planeGitHead(path: string, ref = "HEAD"): string | null {
   } catch {
     return null;
   }
+}
+
+/**
+ * The first level of a project's folder that its base commit records as something other than a folder (2026-12-02): a
+ * checkout of that base cannot hold the project's folder, so the job's lead could not start in its tree. Null when every
+ * level is a folder or missing (a missing one starts empty in the checkout).
+ */
+export function planeProjectPathBlocked(path: string, baseCommit: string): string | null {
+  const run = (...args: string[]) => {
+    try { return execFileSync("git", args, { cwd: path, encoding: "utf8", timeout: 5000, windowsHide: true, stdio: ["ignore", "pipe", "ignore"] }).trim(); } catch { return null; }
+  };
+  const parts = (run("rev-parse", "--show-prefix") ?? "").split("/").filter(Boolean);
+  for (let level = 1; level <= parts.length; level++) {
+    const folder = parts.slice(0, level).join("/");
+    const type = run("cat-file", "-t", `${baseCommit}:${folder}`);
+    if (type === null) return null;
+    if (type !== "tree") return folder;
+  }
+  return null;
 }
 
 function onPlaneReviewBranch(path: string): boolean {

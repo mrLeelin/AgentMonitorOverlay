@@ -15,6 +15,8 @@ export interface TaskWorktreeEvidence {
   /** When quoted by a lead, the exact accepted worker delivery that supplied this checkout. */
   resultId?: Id;
   title?: string;
+  /** A top lead's frozen tree (2026-12-02): the project it checks out, which may differ from the lead's. */
+  workspaceId?: Id;
   cwd: string;
   baseCommit: string;
   headCommit?: string;
@@ -68,6 +70,8 @@ export interface WorktreeIntegrationReviewInput {
 export interface TaskWorktreeIntegrations {
   taskId: Id;
   worktree: TaskWorktreeTarget | null;
+  /** The worktree is the top lead's, used by its whole management tree (2026-12-02). */
+  shared?: true;
   waiting: WorktreeIntegrationRequirement[];
   receipts: WorktreeIntegrationReceipt[];
 }

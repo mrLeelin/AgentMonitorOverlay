@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { dpapi } from "@amo-studio/account";
@@ -14,7 +14,6 @@ import { HostService } from "../../service.js";
 import { Store } from "../../store/store.js";
 import { PlaneBoardSettings } from "./plane-settings.js";
 import { amoToolsFor } from "../../mcp/tools.js";
-import { planeManagedScope } from "../../store/plane-bot.js";
 
 const origin = "https://plane.test";
 const project = "71eac826-1d93-4182-9832-b640d4ca1369";
@@ -162,8 +161,13 @@ it.skipIf(process.platform !== "win32")("shares each Plane execution tree, queue
       return session!;
     }, later);
     const task = { key: "first", title: name, firstMessage: name, execution: { kind: "worktree" as const, baseCommit: base, sparsePaths: ["JellybeanUnity/Assets"] } };
-    const scope = planeManagedScope(store, rootTaskId)!;
-    expect(() => host.taskPlans.worktrees.checkSharedDispatch("child", scope, task.execution.sparsePaths)).toThrow("由总主控先派");
+    // 总主控的共享执行树 (2026-12-02): the lead reads in the job's sparse tree from approval; the first card adds its paths.
+    expect(lead.cwd).toMatch(/[\\/]worktree$/);
+    expect(existsSync(join(lead.cwd!, "JellybeanUnity", "Assets", "seed.txt"))).toBe(false);
+    // Its instructions and first message agree: a card names the paths it needs that are not checked out yet.
+    const said = JSON.stringify(fake.calls.filter((call) => call.method === "thread/start" || call.method === "turn/start"));
+    expect(said).toContain("只在执行卡要用还没检出的路径时");
+    expect(said).not.toContain("派工时省略 execution");
     const proposal = await host.taskPlans.propose(lead.id, { summary: name, tasks: [task, { key: "second", title: "第二个执行任务", dependsOn: ["first"] }] });
     const worker = await vi.waitFor(() => {
       const session = store.listSessions({ taskId: proposal.created![0]!.taskId })[0];
@@ -171,6 +175,8 @@ it.skipIf(process.platform !== "win32")("shares each Plane execution tree, queue
       return session!;
     }, later);
     expect(await host.sessions.forkOptions(worker.id)).toEqual({ git: null });
+    expect(worker.cwd).toBe(lead.cwd);
+    expect(readFileSync(join(worker.cwd!, "JellybeanUnity", "Assets", "seed.txt"), "utf8")).toBe("base");
     expect(fake.calls).toContainEqual(expect.objectContaining({ method: "turn/start", params: expect.objectContaining({
       threadId: worker.runtimeRef, approvalPolicy: "never",
       sandboxPolicy: { type: "workspaceWrite", writableRoots: [], networkAccess: false, excludeTmpdirEnvVar: true, excludeSlashTmp: true },
@@ -1335,7 +1341,11 @@ it("holds dependent work until its accepted commit is actually integrated and ho
   const plan = await waitForPlan(jobs);
   expect(plan.baseCommit).not.toBe(old.baseCommit);
   expect(plan.planHash).not.toBe(old.planHash);
+  // A root approved before 2026-12-02 has no shared tree: each card keeps its own checkout (the user's decision C).
+  const setKv = store.setKv.bind(store);
+  const legacyApproval = vi.spyOn(store, "setKv").mockImplementation((key, value) => key.startsWith("plane-bot.shared-tree:") ? { value, updatedAt: "" } : setKv(key, value));
   const job = await jobs.approve(itemId, { ...approvalTarget, planHash: plan.planHash, execution: managedChoice(plan, "current") });
+  legacyApproval.mockRestore();
   const rootId = job.rootTaskId!;
   const lead = await vi.waitFor(() => {
     const session = store.getSession(host.botLeads.currentTerm(rootId)?.sessionId ?? "");
@@ -1768,3 +1778,59 @@ it("allows a fresh intake after the person permanently deletes the old worker", 
   expect(fresh.botSessionId).not.toBe(analysis.sessionId);
   await host.botLeads.flush();
 }, 15_000);
+
+it("gives a new job's lead one tree at approval, reads in it, and runs every card there without integration waits", async () => {
+  const { jobs, host, store, servers, request, repo } = prepare();
+  servers.fakes.set("test", await startFakeAppServer({ script: (ctx) => ctx.agentMessage("在共享执行树中完成。") }));
+  await jobs.intake(itemId, request);
+  const plan = await waitForPlan(jobs);
+  const job = await jobs.approve(itemId, { ...approvalTarget, planHash: plan.planHash, execution: managedChoice(plan, "shared-tree") });
+  const rootId = job.rootTaskId!;
+  const lead = await vi.waitFor(() => {
+    const session = store.getSession(host.botLeads.currentTerm(rootId)?.sessionId ?? "");
+    expect(session?.status).toBe("idle");
+    return session!;
+  }, waitOptions);
+  // 总主控的共享执行树 (2026-12-02): the lead reads in the tree made at approval, read-only, at the approved base.
+  expect(lead.cwd).toBeTruthy();
+  expect(lead.cwd).not.toBe(repo);
+  expect(lead.options.permission).toBe("read-only");
+  expect(gitAt(lead.cwd!, "rev-parse", "HEAD")).toBe(plan.baseCommit);
+  await expect(host.taskPlans.propose(lead.id, { summary: "另接改动", tasks: [{ key: "a", title: "上游" },
+    { key: "b", title: "下游", dependsOn: ["a"], execution: { kind: "worktree", baseCommit: plan.baseCommit, integrateFrom: ["a"] } }] })).rejects.toThrow("integrateFrom");
+
+  const proposal = await host.taskPlans.propose(lead.id, { summary: "共享执行树", tasks: [
+    { key: "up", title: "产出代码", firstMessage: "修改文件" },
+    // kind "project" (what a topic lead sends for "no checkout of its own") means the shared tree here too.
+    { key: "down", title: "集成验证", firstMessage: "验证上游改动", dependsOn: ["up"], execution: { kind: "project" } },
+  ] });
+  const [up, down] = proposal.created!.map((row) => row.taskId) as [string, string];
+  const first = await vi.waitFor(() => {
+    const session = store.listSessions({ taskId: up })[0];
+    expect(session?.status).toBe("idle");
+    return session!;
+  }, waitOptions);
+  expect(first.cwd).toBe(lead.cwd);
+  writeFileSync(join(first.cwd!, "shared.txt"), "upstream change");
+  const upstream = host.orchestration.submit(first.id, "上游改动", "文件核验");
+  host.orchestration.review(lead.id, upstream.id, true, "通过");
+  const second = await vi.waitFor(() => {
+    const session = store.listSessions({ taskId: down })[0];
+    expect(session?.status).toBe("idle");
+    expect(store.findItems(session!.id, "turn", {}, { newest: true, limit: 1 })[0]).toMatchObject({ state: "completed" });
+    return session!;
+  }, waitOptions);
+  expect(second.cwd).toBe(lead.cwd);
+  expect(host.taskPlans.worktreeIntegrations(down).waiting).toEqual([]);
+  expect(readFileSync(join(second.cwd!, "shared.txt"), "utf8")).toBe("upstream change");
+  const downstream = host.orchestration.submit(second.id, "验证完成", "读到上游改动");
+  host.orchestration.review(lead.id, downstream.id, true, "通过");
+
+  const final = await vi.waitFor(() => host.orchestration.submit(lead.id, "完成", "共享执行树核验"), waitOptions);
+  expect(final.worktrees).toHaveLength(1);
+  expect(final.worktrees![0]).toMatchObject({ cwd: lead.cwd, baseCommit: plan.baseCommit, changedPaths: ["shared.txt"] });
+  expect(final.planeWorkerResultIds).toEqual([upstream.id, downstream.id].sort());
+  expect(final.planeBotVerification).toBeUndefined();
+  expect(gitAt(repo, "worktree", "list", "--porcelain").match(/^worktree /gm)).toHaveLength(2);
+  await host.botLeads.flush();
+}, 30_000);

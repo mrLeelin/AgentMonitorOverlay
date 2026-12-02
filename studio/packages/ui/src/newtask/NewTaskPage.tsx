@@ -213,6 +213,8 @@ export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], pr
       const { text, ids: images } = resourceMessage(draftText(draft), attach.images);
       const setups = draft.refs ? subSessionSetups(draft.text, new Map(Object.entries(draft.refs))) : [];
       const { refs: _refs, ...rest } = draft;
+      // An older Host has no shared lead tree (2026-12-02): it is not offered the choice, so it gets none.
+      if (!settings?.leadTrees) delete rest.leadWorktree;
       const title = rest.title.trim() || (resume ? resume.title : resourceTitle(draft.text)) || "";
       const created = await submitDraft(link, { ...rest, title, text, localLead, ...(executorBot ? { pick: { profileId, model: null }, options: {} } : {}) }, file, images, resume?.id, setups, runtime, worktree, dialog?.create);
       setResume(null);
@@ -390,6 +392,14 @@ export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], pr
                 <span className="drawer-note">{localLead && localLeadUnavailable ? localLeadUnavailable : "拆分任务、派工和验收"}</span>
               </label>
             )}
+            {!dialog && topic && localLead && settings?.leadTrees && (
+              <label className="pick-row draft-oncanvas">
+                <span className="pick-lab" />
+                <input type="checkbox" checked={draft.leadWorktree !== false} disabled={busy} onChange={(e) => update({ leadWorktree: e.target.checked ? undefined : false })} data-testid="draft-lead-worktree" />
+                使用独立工作树
+                <span className="drawer-note">{draft.leadWorktree === false ? "主控和执行任务都在项目原目录" : "Git 项目里主控和执行任务共用一棵工作树，主控只读"}</span>
+              </label>
+            )}
           </div>
 
           {resume && (
@@ -484,7 +494,7 @@ export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], pr
                 aria-haspopup="dialog"
                 aria-expanded={!!worktreeWorkspace && worktreeDialog === worktreeWorkspace}
                 aria-pressed={!!worktree}
-                title={worktree ? `新建工作树 · ${worktree.branch ?? "当前提交"}` : worktreeWorkspace ? "分支与工作树" : resume ? "接续已有会话时无法设置分支与工作树" : localLead ? "主控任务使用当前项目，执行任务可以设置工作树" : "选择项目后可设置分支与工作树"}
+                title={worktree ? `新建工作树 · ${worktree.branch ?? "当前提交"}` : worktreeWorkspace ? "分支与工作树" : resume ? "接续已有会话时无法设置分支与工作树" : localLead ? (settings?.leadTrees ? "主控任务的工作树由「使用独立工作树」决定，执行任务共用它" : "主控任务使用当前项目，执行任务可以设置工作树") : "选择项目后可设置分支与工作树"}
                 disabled={busy || !worktreeWorkspace}
                 onClick={() => setWorktreeDialog(worktreeWorkspace)}
                 data-testid="draft-worktree-open"
