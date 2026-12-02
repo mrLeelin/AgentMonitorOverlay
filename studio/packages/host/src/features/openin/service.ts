@@ -3,7 +3,7 @@ import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
 import { dirname, extname, isAbsolute, join, normalize, relative, sep } from "node:path";
-import { MAX_TEXT_FILE_BYTES, PAGE_ASSET_TYPES, PREVIEW_IMAGE_TYPES, PREVIEW_VIDEO_TYPES, type GitEditorOpenResult, type GitEditorState, type Id, type OpenInApp, type OpenInApps, type OpenInRequest, type OpenInResult, type PageBase, type TextFile } from "@amo-studio/protocol";
+import { MAX_HTML_PREVIEW_BYTES, MAX_TEXT_FILE_BYTES, PAGE_ASSET_TYPES, PREVIEW_IMAGE_TYPES, PREVIEW_VIDEO_TYPES, type GitEditorOpenResult, type GitEditorState, type Id, type OpenInApp, type OpenInApps, type OpenInRequest, type OpenInResult, type PageBase, type TextFile } from "@amo-studio/protocol";
 import { HostError } from "../../core/shared.js";
 import { Feature } from "../../core/feature.js";
 import { checkedGitEditorPath, detectGitEditors, GIT_EDITOR_KEY, gitEditorArgs, gitEditorName, gitRepositoryRoot, startGitEditor } from "./git-editor.js";
@@ -95,14 +95,17 @@ export class OpenInFeature extends Feature {
     return { app, path, dryRun: this.dryRun };
   }
 
-  async readText(pathIn: unknown, workspaceId: unknown): Promise<TextFile> {
+  async readText(pathIn: unknown, workspaceId: unknown, htmlPreview = false): Promise<TextFile> {
     const path = this.resolve(pathIn, workspaceId);
     const info = await stat(path).catch(() => null);
     if (!info) throw new HostError("not_found", `${path} does not exist`);
     if (info.isDirectory()) throw new HostError("bad_request", `${path} is a folder`);
     const base = { path, size: info.size, modifiedAt: info.mtime.toISOString() };
-    if (info.size > MAX_TEXT_FILE_BYTES) return { ...base, tooLarge: true };
+    const max = htmlPreview && /^\.html?$/i.test(extname(path)) ? MAX_HTML_PREVIEW_BYTES : MAX_TEXT_FILE_BYTES;
+    if (info.size > max) return { ...base, tooLarge: true };
     const data = await readFile(path);
+    base.size = data.byteLength;
+    if (base.size > max) return { ...base, tooLarge: true };
     const text = decode(data);
     return text === null ? { ...base, binary: true } : { ...base, text };
   }

@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { REMOTE_ATTACHMENTS_FOLDER, REMOTE_TASK_FOLDER, type StateSnapshot, type Workspace } from "@amo-studio/protocol";
+import { MAX_TEXT_FILE_BYTES, REMOTE_ATTACHMENTS_FOLDER, REMOTE_TASK_FOLDER, type StateSnapshot, type Workspace } from "@amo-studio/protocol";
 import { copyText, HostApiError, type HostLink } from "../host/client.js";
 import { useHostState } from "../host/useHostState.js";
-import { openInEditor, revealInExplorer, type FileRef } from "../lib/openin.js";
+import { isWebPage, openInEditor, revealInExplorer, type FileRef } from "../lib/openin.js";
 import { showToast } from "../lib/toast.js";
 import { useFitWidth } from "../lib/fitWidth.js";
 import { FileContent, isHtmlText, isImage, isMarkdownText, isVideo, RenderedToggle, useTextFile } from "../files/FilePreview.js";
@@ -110,7 +110,7 @@ function ViewerPage({ link, state, target, remote }: { link: HostLink; state: St
   // Every open is a fresh read, including the same path after the agent saved another edit.
   const readVersion = `${reload}:${target.nonce ?? ""}`;
   const media = isImage(file.path) || isVideo(file.path);
-  const loaded = useTextFile(link, file, !media, readVersion);
+  const loaded = useTextFile(link, file, !media, readVersion, !remote && isWebPage(file.path));
   const absolute = !media && loaded.state === "ok" ? loaded.file.path : file.path;
   /** A remote file as its computer has it, without that computer's own folder (任务文件夹/…). */
   const remotePath = remote ? (remote.rel.startsWith(`${REMOTE_ATTACHMENTS_FOLDER}/`) ? remote.rel : `${REMOTE_TASK_FOLDER}/${remote.rel}`) : "";
@@ -149,7 +149,8 @@ function ViewerPage({ link, state, target, remote }: { link: HostLink; state: St
   };
   const where = linesLabel(target.line, target.endLine);
   // Text source is drawn by FileReview: comments, Ctrl+G, Ctrl+F.
-  const code = !media && loaded.state === "ok" && !loaded.file.binary && !loaded.file.tooLarge && loaded.file.text !== undefined && !(renderable && rendered);
+  const sourceTooLarge = loaded.state === "ok" && loaded.file.text !== undefined && loaded.file.size > MAX_TEXT_FILE_BYTES;
+  const code = !media && loaded.state === "ok" && !loaded.file.binary && !loaded.file.tooLarge && !sourceTooLarge && loaded.file.text !== undefined && !(renderable && rendered);
   // Comments go to the conversation that opened the file, else the project's most recently active session; fixed
   // per open, so sessions updating does not move the choice.
   const defaultSession = useMemo(
@@ -310,7 +311,11 @@ function ViewerPage({ link, state, target, remote }: { link: HostLink; state: St
             />
           ) : (
             <div className="vw-content" ref={plain}>
-              <FileContent link={link} file={file} loaded={loaded} line={target.line} endLine={target.endLine} rendered={rendered} reload={readVersion} videoActive={mode === "file"} />
+              {!media && sourceTooLarge ? (
+                <div className="fp-empty">源码超过 {MAX_TEXT_FILE_BYTES / (1024 * 1024)} MiB。可以切到「渲染」，或用编辑器打开源码。</div>
+              ) : (
+                <FileContent link={link} file={file} loaded={loaded} line={target.line} endLine={target.endLine} rendered={rendered} reload={readVersion} videoActive={mode === "file"} />
+              )}
             </div>
           )}
           </RemoteReviewProvider>

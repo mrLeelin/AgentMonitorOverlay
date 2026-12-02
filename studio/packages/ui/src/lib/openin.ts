@@ -34,8 +34,8 @@ export const openInDefault = (link: HostLink, file: FileRef) => openIn(link, fil
 /** A web page (.html / .htm): a click opens it in the browser rather than the viewer (2026-10-26). */
 export const isWebPage = (path: string) => /\.html?$/i.test(path);
 
-export function readTextFile(link: HostLink, file: FileRef): Promise<TextFile> {
-  return call(link, "GET /api/fs/text", {}, undefined, { path: file.path, ...(file.workspaceId ? { workspaceId: file.workspaceId } : {}) });
+export function readTextFile(link: HostLink, file: FileRef, htmlPreview = false): Promise<TextFile> {
+  return call(link, "GET /api/fs/text", {}, undefined, { path: file.path, ...(file.workspaceId ? { workspaceId: file.workspaceId } : {}), ...(htmlPreview ? { preview: "html" } : {}) });
 }
 
 /** A URL a media element can load (the token rides in the query; the Host serves only preview types). */

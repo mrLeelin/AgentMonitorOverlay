@@ -13,7 +13,7 @@ export function openInRoutes(service: HostService): Route[] {
     route("POST /api/workspaces/:id/git/open", ({ params }) => service.openIn.openGit(params.id)),
     route("GET /api/open-in/apps", () => service.openIn.apps()),
     route("POST /api/open-in", ({ body }) => service.openIn.open((body ?? {}) as never)),
-    route("GET /api/fs/text", ({ query }) => service.openIn.readText(query.get("path"), query.get("workspaceId"))),
+    route("GET /api/fs/text", ({ query }) => service.openIn.readText(query.get("path"), query.get("workspaceId"), query.get("preview") === "html")),
     route(
       "GET /api/fs/raw",
       ({ query }) => {

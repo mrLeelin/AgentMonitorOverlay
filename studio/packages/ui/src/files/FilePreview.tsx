@@ -60,13 +60,13 @@ export const isVideo = (path: string) => {
 export type Loaded = { state: "loading" } | { state: "ok"; file: TextFile } | { state: "error"; message: string };
 
 /** The file's text from the Host; `enabled` false asks nothing (media, or a change shown instead). */
-export function useTextFile(link: HostLink, file: FileRef, enabled: boolean, reload: number | string): Loaded {
+export function useTextFile(link: HostLink, file: FileRef, enabled: boolean, reload: number | string, htmlPreview = false): Loaded {
   const [loaded, setLoaded] = useState<Loaded>({ state: "loading" });
   useEffect(() => {
     if (!enabled) return;
     let live = true;
     setLoaded({ state: "loading" });
-    readTextFile(link, file)
+    readTextFile(link, file, htmlPreview)
       .then((f) => live && setLoaded({ state: "ok", file: f }))
       .catch((err: unknown) => {
         if (!live) return;
@@ -76,7 +76,7 @@ export function useTextFile(link: HostLink, file: FileRef, enabled: boolean, rel
     return () => {
       live = false;
     };
-  }, [link, file.path, file.workspaceId, enabled, reload]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [link, file.path, file.workspaceId, enabled, reload, htmlPreview]); // eslint-disable-line react-hooks/exhaustive-deps
   return loaded;
 }
 

@@ -71,6 +71,31 @@ async function select(where: Page | Frame, root: string, words: string) {
 
 const painted = (where: Page | Frame) => where.evaluate(() => (CSS.highlights.get("amo-passage") as Set<Range> | undefined)?.size ?? 0);
 
+test("local HTML over 2 MiB opens rendered and keeps the source preview limit", async () => {
+  studio = await launchStudio();
+  const { app, page } = studio;
+  const path = join(studio.workspace("preview"), "index.html");
+  const html = (title: string) => `<!doctype html><!--${"x".repeat(Math.round(6.7 * 1024 * 1024))}--><h1>${title}</h1>`;
+  writeFileSync(path, html("大文件预览"));
+
+  const viewer = await openViewer(app, page, { path });
+  const heading = viewer.frameLocator('[data-testid="viewer-html"]').getByRole("heading");
+  await expect(heading).toHaveText("大文件预览");
+  await screenshot(app, "studio", "viewer-large-html", viewer, "viewer");
+
+  const toggle = viewer.getByRole("group", { name: "HTML" });
+  await toggle.getByRole("button", { name: "源码" }).click();
+  await expect(viewer.getByText("源码超过 2 MiB", { exact: false })).toBeVisible();
+  await expect(viewer.getByTestId("viewer-code")).toHaveCount(0);
+  await screenshot(app, "studio", "viewer-large-html-source-limit", viewer, "viewer");
+  await toggle.getByRole("button", { name: "渲染" }).click();
+  await expect(heading).toHaveText("大文件预览");
+
+  writeFileSync(path, html("重新载入后的预览"));
+  await viewer.getByTestId("viewer-reload").click();
+  await expect(heading).toHaveText("重新载入后的预览");
+});
+
 test("passages of rendered HTML and Markdown take comments; HTML keeps its scripts; HTML from Markdown names the Markdown", async () => {
   studio = await launchStudio();
   const { app, page } = studio;

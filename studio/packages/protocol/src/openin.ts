@@ -51,6 +51,9 @@ export interface GitEditorOpenResult {
 /** Largest file a quick look reads. */
 export const MAX_TEXT_FILE_BYTES = 2 * 1024 * 1024;
 
+/** Local HTML rendering can load larger pages with embedded assets. */
+export const MAX_HTML_PREVIEW_BYTES = 10 * 1024 * 1024;
+
 /** A file read for a quick look. `text` is absent when the file is binary or too large. */
 export interface TextFile {
   /** The absolute path. */
@@ -120,7 +123,7 @@ export interface OpenInRoutes {
   "GET /api/open-in/apps": { req: void; res: OpenInApps };
   /** Opens an existing file or folder (404 when it does not exist). */
   "POST /api/open-in": { req: OpenInRequest; res: OpenInResult };
-  /** Reads a text file for a quick look: `?path=` (absolute, or relative with `?workspaceId=`). */
+  /** Reads a text file for a quick look: `?path=` (absolute, or relative with `?workspaceId=`). Local HTML rendering opts in with `?preview=html`. */
   "GET /api/fs/text": { req: void; res: TextFile };
   /** An image or video file for previews; videos support byte ranges. Also takes `?token=`. */
   "GET /api/fs/raw": { req: void; res: Blob };

@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { GitEditorOpenResult, GitEditorState, ModelProfile, OpenInResult, TextFile, Workspace } from "@amo-studio/protocol";
+import { MAX_HTML_PREVIEW_BYTES, MAX_TEXT_FILE_BYTES, type GitEditorOpenResult, type GitEditorState, type ModelProfile, type OpenInResult, type TextFile, type Workspace } from "@amo-studio/protocol";
 import { removeTempDir } from "@amo-studio/testkit";
 import { CodexRuntime } from "../../runtime/codex/codex-runtime.js";
 import { FakeServers } from "../../runtime/codex/fake-servers.test-support.js";
@@ -181,6 +181,25 @@ describe("quick look", () => {
     expect(bin.data.binary).toBe(true);
     expect(bin.data.text).toBeUndefined();
     expect((await api("GET", `/api/fs/text?path=${encodeURIComponent(join(ws.path, "Assets"))}`)).status).toBe(400);
+  });
+
+  it("allows up to 10 MiB only for opt-in HTML previews", async () => {
+    const html = join(root, "page.HTM");
+    const plain = join(root, "page.txt");
+    const read = (path: string, preview = "") => api<TextFile>("GET", `/api/fs/text?path=${encodeURIComponent(path)}${preview}`);
+    writeFileSync(html, Buffer.alloc(MAX_HTML_PREVIEW_BYTES, 0x20));
+    writeFileSync(plain, Buffer.alloc(MAX_TEXT_FILE_BYTES + 1, 0x20));
+
+    expect((await read(html)).data).toMatchObject({ size: MAX_HTML_PREVIEW_BYTES, tooLarge: true });
+    expect((await read(plain, "&preview=html")).data).toMatchObject({ size: MAX_TEXT_FILE_BYTES + 1, tooLarge: true });
+    const accepted = await read(html, "&preview=html");
+    expect(accepted.status).toBe(200);
+    expect(accepted.data.text).toHaveLength(MAX_HTML_PREVIEW_BYTES);
+
+    writeFileSync(html, Buffer.alloc(MAX_HTML_PREVIEW_BYTES + 1, 0x20));
+    const rejected = await read(html, "&preview=html");
+    expect(rejected.data).toMatchObject({ size: MAX_HTML_PREVIEW_BYTES + 1, tooLarge: true });
+    expect(rejected.data.text).toBeUndefined();
   });
 
   it("serves images with the token in the query and rejects source files", async () => {
