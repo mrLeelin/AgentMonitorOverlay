@@ -112,7 +112,7 @@ async function capture(editor: ChildProcess, seconds: number, video: string, cap
   }
 }
 
-async function run(dir: string): Promise<void> {
+export async function runUnityReviewProcess(dir: string): Promise<void> {
   const lock = await open(join(dir, "owner.json"), "wx").catch((error: NodeJS.ErrnoException) => {
     if (error.code === "EEXIST") return null;
     throw error;
@@ -128,10 +128,14 @@ async function run(dir: string): Promise<void> {
     await rename(file + ".tmp", file);
   };
   let editor: ChildProcess | undefined, videosaved = false, message: string | undefined;
+  const test = sequenceTestName(spec.method);
+  let sequenceStarted = false;
   try {
-    const test = sequenceTestName(spec.method);
     if (test) {
-      await runSequenceEditor(dir, spec, test, (editorPid) => write({ state: "opening", editorPid, message: `正在运行 PlayMode 用例 ${test}。` }));
+      await runSequenceEditor(dir, spec, test, (editorPid) => {
+        sequenceStarted = true;
+        return write({ state: "opening", editorPid, message: `正在运行 PlayMode 用例 ${test}。` });
+      });
       await verifySequenceResults(join(dir, "tests.xml"), test);
       const outcome = await readUnityChecks(log, true);
       if (spec.expectedChecks !== undefined && outcome.checks.length !== spec.expectedChecks) {
@@ -143,46 +147,44 @@ async function run(dir: string): Promise<void> {
       await write({ state: "recording", message: "正在将本轮 Unity 渲染的连续画面编码为验收录像。" });
       await encodeSequence(dir);
       videosaved = true;
-      await archiveSequenceEditorOutput(spec.cwd, spec.commit, dir);
-      await write({ state: "ready", video: true });
-      return;
-    }
-    const filters = await exec("ffmpeg", ["-hide_banner", "-filters"], { windowsHide: true, timeout: 8000 });
-    if (!/\bgfxcapture\b/.test(filters.stdout)) throw new Error("本机 FFmpeg 缺少 Windows 窗口录制滤镜 gfxcapture。");
-    const args = ["-projectPath", spec.cwd, "-logFile", log, ...(spec.buildTarget ? ["-buildTarget", spec.buildTarget] : []), ...(spec.method ? ["-executeMethod", spec.method] : [])];
-    editor = spawn(spec.editor, args, { cwd: spec.cwd, stdio: "ignore", windowsHide: false });
-    await new Promise<void>((resolve, reject) => { editor!.once("spawn", resolve); editor!.once("error", reject); });
-    await write({ state: "opening", editorPid: pid(editor) });
-    let hwnd = "";
-    const ready = readyLog(log);
-    const until = Date.now() + 45 * 60_000;
-    while (alive(editor) && Date.now() < until) {
-      hwnd = await mainWindow(editor);
-      if (hwnd && (!spec.method || await ready())) break;
-      hwnd = "";
-      await wait(1500);
-    }
-    if (!hwnd) throw new Error(spec.method ? "没有收到运行入口的 AMO_UNITY_RUN_READY，请查看 Editor 日志。" : "找不到此验收 Editor 的窗口，请查看 Editor 日志。");
-    if (!spec.method) {
-      await write({ state: "playing", editorPid: pid(editor), awaitingRecord: true, message: "在隔离 Editor 中进入要验证的画面，再回工单点击「开始录制」。" });
-      while (alive(editor) && !await access(join(dir, "record")).then(() => true, () => false)) await wait(750);
-      if (!alive(editor) || !(hwnd = await mainWindow(editor))) throw new Error("隔离 Editor 已关闭，没有保存试玩录像。");
-    }
-    await write({ state: "recording", editorPid: pid(editor) });
-    // The first Game View surface can be recreated while Unity finishes entering Play Mode.
-    await wait(2000);
-    try { await capture(editor, spec.seconds, video, captureLog); }
-    catch (error) {
-      if (!alive(editor)) throw error;
-      await wait(1800);
-      await capture(editor, spec.seconds, video, captureLog);
-    }
-    videosaved = true;
-    if (spec.automated) {
-      const completed = readyLog(log, UNITY_COMPLETE);
-      const deadline = Date.now() + 180_000;
-      while (alive(editor) && Date.now() < deadline && !await completed()) await wait(500);
-      if (!await completed()) throw new Error("游戏运行未输出完成回执 AMO_UNITY_RUN_COMPLETE，请查看 Unity 日志。");
+    } else {
+      const filters = await exec("ffmpeg", ["-hide_banner", "-filters"], { windowsHide: true, timeout: 8000 });
+      if (!/\bgfxcapture\b/.test(filters.stdout)) throw new Error("本机 FFmpeg 缺少 Windows 窗口录制滤镜 gfxcapture。");
+      const args = ["-projectPath", spec.cwd, "-logFile", log, ...(spec.buildTarget ? ["-buildTarget", spec.buildTarget] : []), ...(spec.method ? ["-executeMethod", spec.method] : [])];
+      editor = spawn(spec.editor, args, { cwd: spec.cwd, stdio: "ignore", windowsHide: false });
+      await new Promise<void>((resolve, reject) => { editor!.once("spawn", resolve); editor!.once("error", reject); });
+      await write({ state: "opening", editorPid: pid(editor) });
+      let hwnd = "";
+      const ready = readyLog(log);
+      const until = Date.now() + 45 * 60_000;
+      while (alive(editor) && Date.now() < until) {
+        hwnd = await mainWindow(editor);
+        if (hwnd && (!spec.method || await ready())) break;
+        hwnd = "";
+        await wait(1500);
+      }
+      if (!hwnd) throw new Error(spec.method ? "没有收到运行入口的 AMO_UNITY_RUN_READY，请查看 Editor 日志。" : "找不到此验收 Editor 的窗口，请查看 Editor 日志。");
+      if (!spec.method) {
+        await write({ state: "playing", editorPid: pid(editor), awaitingRecord: true, message: "在隔离 Editor 中进入要验证的画面，再回工单点击「开始录制」。" });
+        while (alive(editor) && !await access(join(dir, "record")).then(() => true, () => false)) await wait(750);
+        if (!alive(editor) || !(hwnd = await mainWindow(editor))) throw new Error("隔离 Editor 已关闭，没有保存试玩录像。");
+      }
+      await write({ state: "recording", editorPid: pid(editor) });
+      // The first Game View surface can be recreated while Unity finishes entering Play Mode.
+      await wait(2000);
+      try { await capture(editor, spec.seconds, video, captureLog); }
+      catch (error) {
+        if (!alive(editor)) throw error;
+        await wait(1800);
+        await capture(editor, spec.seconds, video, captureLog);
+      }
+      videosaved = true;
+      if (spec.automated) {
+        const completed = readyLog(log, UNITY_COMPLETE);
+        const deadline = Date.now() + 180_000;
+        while (alive(editor) && Date.now() < deadline && !await completed()) await wait(500);
+        if (!await completed()) throw new Error("游戏运行未输出完成回执 AMO_UNITY_RUN_COMPLETE，请查看 Unity 日志。");
+      }
     }
   } catch (error) {
     message = error instanceof Error ? error.message.slice(0, 1200) : "无法运行 Unity 或录制窗口。";
@@ -194,19 +196,26 @@ async function run(dir: string): Promise<void> {
     const closeDeadline = Date.now() + 30_000;
     while (alive(editor)) {
       if (spec.automated && Date.now() > closeDeadline) {
-        message = "隔离 Editor 未正常退出，已结束本轮验收进程。";
+        message = [message, "隔离 Editor 未正常退出，已结束本轮验收进程。"].filter(Boolean).join(" ");
         editor.kill();
       }
       await wait(1500);
     }
   }
   if (videosaved && editor && editor.exitCode !== 0) {
-    await write({ state: "failed", video: true, message: `Editor 异常退出（${editor?.exitCode ?? editor?.signalCode}）。请结合录像与 Editor 日志复核。` });
-    return;
+    message = [message, `Editor 异常退出（${editor.exitCode ?? editor.signalCode}）。请结合录像与 Editor 日志复核。`].filter(Boolean).join(" ");
+  }
+  // Run after either Editor path has exited, including failed tests and recordings. Until then the queue still owns the tree.
+  if (sequenceStarted || editor?.pid) {
+    try { await archiveSequenceEditorOutput(spec.cwd, spec.commit, dir); }
+    catch (error) {
+      const detail = error instanceof Error ? error.message.slice(0, 600) : String(error).slice(0, 600);
+      message = [message, `共享验收树的 Unity 生成物归档失败：${detail}`].filter(Boolean).join(" ");
+    }
   }
   await write({ state: videosaved && !message ? "ready" : "failed", ...(videosaved ? { video: true } : {}), message });
 }
 
 if (process.argv[1] && process.argv[2] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
-  void run(process.argv[2]).catch((error: unknown) => { console.error(error); process.exitCode = 1; });
+  void runUnityReviewProcess(process.argv[2]).catch((error: unknown) => { console.error(error); process.exitCode = 1; });
 }

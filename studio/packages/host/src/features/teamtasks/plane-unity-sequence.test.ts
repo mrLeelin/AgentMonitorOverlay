@@ -1,12 +1,13 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { removeTempDir } from "@amo-studio/testkit";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
+import * as sequence from "./plane-unity-sequence.js";
 import { sequenceTestName, validateSequenceIndex, verifySequenceResults } from "./plane-unity-sequence.js";
 import { archiveSequenceEditorOutput } from "./plane-unity-generated.js";
-import { readUnityChecks } from "./plane-unity-process.js";
+import { readUnityChecks, runUnityReviewProcess } from "./plane-unity-process.js";
 
 const method = "Game.Tests.CoinRollAndAlignment";
 const header = "index\tunityFrame\tseconds\tamount\ttext";
@@ -89,4 +90,34 @@ it("archives ignored editor output and preserves tracked changes and unknown ass
     expect(existsSync(join(project, "Library", "asset"))).toBe(true);
     expect(git("status", "--short")).toContain("M Tracked.csproj");
   } finally { removeTempDir(dir); }
+});
+
+it("archives a failed PlayMode run before the shared checkout is reused", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "amo-unity-failed-output-"));
+  const project = join(dir, "checkout"), report = join(dir, "run");
+  const git = (...args: string[]) => execFileSync("git", ["-C", project, ...args], { encoding: "utf8", windowsHide: true }).trim();
+  const editor = vi.spyOn(sequence, "runSequenceEditor").mockImplementation(async (_dir, _spec, _test, started) => {
+    await started(process.pid);
+    writeFileSync(join(project, "Generated.csproj"), "generated");
+    mkdirSync(join(project, "LogData"));
+    writeFileSync(join(project, "LogData", "2026_12_02-20_40_32.log"), "compiler error");
+    throw new Error("Unity 测试退出码为 2");
+  });
+  try {
+    mkdirSync(project);
+    mkdirSync(report);
+    git("init", "-q");
+    writeFileSync(join(project, ".gitignore"), "*.csproj\n/LogData/\n");
+    git("add", "--", ".gitignore");
+    git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "-c", "commit.gpgsign=false", "commit", "-qm", "baseline");
+    writeFileSync(join(report, "launch.json"), JSON.stringify({ cwd: project, commit: git("rev-parse", "HEAD"), method: "UnityTests.PlayMode." + method }));
+    await runUnityReviewProcess(report);
+    expect(JSON.parse(readFileSync(join(report, "status.json"), "utf8"))).toMatchObject({ state: "failed", message: "Unity 测试退出码为 2" });
+    expect(git("status", "--porcelain", "--ignored=matching")).toBe("");
+    expect(readFileSync(join(report, "editor-generated", "Generated.csproj"), "utf8")).toBe("generated");
+    expect(readFileSync(join(report, "editor-generated", "LogData", "2026_12_02-20_40_32.log"), "utf8")).toBe("compiler error");
+  } finally {
+    editor.mockRestore();
+    removeTempDir(dir);
+  }
 });
