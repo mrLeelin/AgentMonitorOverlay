@@ -120,7 +120,7 @@ export function SessionTree({ link, task, sessions, workspaces, profiles, select
   const setCreating = (v: boolean) => onCreating(v);
   // An archived task takes no new sessions (stage 14): its banner restores it first.
   const closed = !!task.archivedAt;
-  const formOpen = !closed && (creating || live.length === 0);
+  const formOpen = !closed && (!task.executorBot || !!remote) && (creating || live.length === 0);
   const profile = (id: string) => profiles.find((p) => p.id === id);
 
   // Folded sessions (10-22): their subagents, forks and 委派 sessions hide under「▸ N」, remembered per machine. A

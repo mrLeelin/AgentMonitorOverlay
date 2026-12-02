@@ -1,16 +1,18 @@
 import { createHash, randomUUID } from "node:crypto";
 import { managementRoot, taskManagement, type BotLeadTaskState, type BotLeadTerm, type BotLeadTermRef, type DecisionRequest, type Id, type Session, type SessionItem, type Task, type TaskResult, type TaskResultHeader, type TaskResultPage, type TaskWorkflow, type TaskWorkflowSummaryPage, type TaskWorkflowSummaryQuery, type TaskWorktreeEvidence, type WorktreeIntegrationRequirement } from "@amo-studio/protocol";
 import { Feature } from "../../core/feature.js";
+import { isLocalLeadSession } from "../../core/bot-lead-access.js";
 import { HostError, sessionMoving } from "../../core/shared.js";
 import { newId } from "../../store/store.js";
-import { assertPlaneManagedBase, inPlaneBotWorktree, isPlaneBotWorker, planeBotWorkspaceId, planeManagedScope } from "../../store/plane-bot.js";
+import { assertPlaneManagedBase, inPlaneBotWorktree, isPlaneBotWorker, planeBotWorkspaceId, planeManagedScope, usesPlaneSharedCheckout } from "../../store/plane-bot.js";
 import { currentMessagePurpose, keepsAcceptance } from "../../runtime/message-purpose.js";
+import { parseAcceptanceChecks } from "./acceptance-checks.js";
 
 const RESULTS_KEY = "task-results:";
 const OUTBOX_KEY = "orchestration.outbox";
 const RETARGET_REASON = "原主控任期或会话已变化，旧通知终止。";
 type Notice = { id: Id; sourceTaskId: Id; targetTaskId: Id; text: string; rootTaskId?: Id; targetSessionId?: Id; targetTerm?: BotLeadTermRef; requiresTerm?: boolean; messageId?: Id; sent?: boolean; error?: string; expiredAt?: string; expiredReason?: string; retiredAt?: string; replacesNoticeId?: Id; replacesItemId?: Id; decisionId?: Id; resultId?: Id; turnId?: Id; direction: "up" | "down" | "user-return" };
-type SubmissionInput = Pick<TaskResult, "contextBasis" | "prerequisiteResultIds" | "worktrees">;
+export type SubmissionInput = Pick<TaskResult, "acceptanceChecks" | "contextBasis" | "prerequisiteResultIds" | "worktrees">;
 type SummaryInputs = { waitingFor: (taskId: Id) => readonly Id[]; waitingForWorktree: (taskId: Id) => WorktreeIntegrationRequirement[] };
 const SUMMARY_PAGE_SIZE = 30;
 const SUMMARY_PAGE_MAX = 100;
@@ -24,7 +26,9 @@ export class OrchestrationFeature extends Feature<"tasks" | "sessions" | "collab
   assertManagementSession?: (sessionId: Id, expectedTerm?: BotLeadTermRef) => BotLeadTerm;
   projectBotLead?: (taskId: Id) => BotLeadTaskState | null;
   verifyWorktrees?: (task: Task, session: Session, input: unknown) => TaskWorktreeEvidence[] | undefined;
-  assertPlaneEvidence?: (worktrees: readonly TaskWorktreeEvidence[]) => void;
+  assertPlaneEvidence?: (worktrees: readonly TaskWorktreeEvidence[], exact: boolean) => void;
+  captureSharedPlaneDelivery?: (row: TaskWorktreeEvidence) => TaskWorktreeEvidence;
+  assertSharedUnityAcceptance?: (taskId: Id, result: TaskResult) => void;
   queuePlaneReturn?: (taskId: Id, resultId: Id) => boolean;
 
   workflow(taskId: Id, view: "full" | "pending" = "full"): TaskWorkflow {
@@ -177,7 +181,7 @@ export class OrchestrationFeature extends Feature<"tasks" | "sessions" | "collab
     if (!task || !result || result.id !== resultId || result.reviewedBy !== "user" || !this.acceptedInTree(task, result, resultId, this.store.listTasks())) return false;
     if (!result.planePlanHash) return true;
     try {
-      this.assertCurrentPlaneWorkers(task, result.worktrees ?? []);
+      this.assertCurrentPlaneWorkers(task, result);
       return true;
     } catch {
       return false;
@@ -196,13 +200,22 @@ export class OrchestrationFeature extends Feature<"tasks" | "sessions" | "collab
     });
   }
 
-  private assertCurrentPlaneWorkers(task: Task, worktrees: readonly TaskWorktreeEvidence[]): void {
+  private assertCurrentPlaneWorkers(task: Task, result: TaskResult): void {
     const scope = planeManagedScope(this.store, task.id);
     if (!scope?.approved_at) throw new HostError("conflict", "Plane 工单没有当前批准的执行计划。");
     const current = this.planeWorkerEvidence(task, scope.plan_hash, !!scope.use_worktree);
+    const worktrees = result.worktrees ?? [];
+    if (task.id === scope.root_task_id && usesPlaneSharedCheckout(this.store, scope)) {
+      if (worktrees.length === 1 && JSON.stringify(result.planeWorkerResultIds) === JSON.stringify(this.planeWorkerResultIds(current))) return;
+      throw new HostError("conflict", "共享执行树的下级交付已换版，请重新汇总本轮改动。");
+    }
     if (current.length !== worktrees.length || current.some((row) => !worktrees.some((recorded) => row.taskId === recorded.taskId && row.resultId === recorded.resultId && row.changeDigest === recorded.changeDigest))) {
       throw new HostError("conflict", "执行交付已换版，请退回并重新汇总实际工作树。");
     }
+  }
+
+  private planeWorkerResultIds(rows: readonly TaskWorktreeEvidence[]): Id[] {
+    return [...new Set(rows.flatMap((row) => row.resultId ?? []))].sort();
   }
 
   readReply(sessionId: Id, itemId: Id, offset = 0): { text: string; nextOffset: number | null; length: number } {
@@ -296,6 +309,7 @@ export class OrchestrationFeature extends Feature<"tasks" | "sessions" | "collab
   private managementSession(session: Session, task: Task, expected?: BotLeadTermRef): BotLeadTerm | null {
     const term = this.currentTerm?.(task.id);
     if (!task.lead && !term && !session.botLeadTerm && !expected) return null;
+    if (!expected && isLocalLeadSession(this.store, session)) return null;
     if (!term || !this.assertManagementSession) throw new HostError("read_only", "当前主控任期无法校验，请使用现任主控会话。");
     return this.assertManagementSession(session.id, expected ?? term);
   }
@@ -312,7 +326,10 @@ export class OrchestrationFeature extends Feature<"tasks" | "sessions" | "collab
       catch { return undefined; } // The durable notice waits for the current term to become available.
       return session;
     }
-    if (this.store.getTask(taskId)?.lead) return undefined;
+    const task = this.store.getTask(taskId);
+    if (task?.lead) return task.leadMode === "local"
+      ? this.store.listSessions({ taskId }).find((session) => isLocalLeadSession(this.store, session, options))
+      : undefined;
     return this.store.listSessions({ taskId }).filter((s) => usable(s) && !s.botLeadTerm).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
   }
 
@@ -343,6 +360,7 @@ export class OrchestrationFeature extends Feature<"tasks" | "sessions" | "collab
     const { session, task } = this.own(sessionId, true);
     const term = this.managementSession(session, task);
     const summary = requiredText(summaryIn, "交付摘要"), verification = requiredText(verificationIn, "验证证据");
+    const acceptanceChecks = parseAcceptanceChecks(input?.acceptanceChecks);
     const result = this.host.transaction(() => {
       const { task: current, session: source } = this.own(sessionId, true);
       const currentTerm = this.managementSession(source, current, term ?? undefined);
@@ -354,14 +372,19 @@ export class OrchestrationFeature extends Feature<"tasks" | "sessions" | "collab
       const basis = this.f.sharedContext.captureBasis(sessionId, input);
       if (input?.worktrees !== undefined && !this.verifyWorktrees) throw new HostError("conflict", "当前 Host 没有工作树证据核验能力。");
       const checkedWorktrees = this.verifyWorktrees?.(current, source, input?.worktrees);
-      const worktrees = plane && current.lead ? this.planeWorkerEvidence(current, plane.plan_hash, !!plane.use_worktree) : checkedWorktrees;
-      if (plane && current.lead) this.assertPlaneEvidence?.(worktrees ?? []);
+      const workers = plane && current.lead ? this.planeWorkerEvidence(current, plane.plan_hash, !!plane.use_worktree) : undefined;
+      const sharedRoot = plane && current.id === plane.root_task_id && usesPlaneSharedCheckout(this.store, plane);
+      const snapshot = sharedRoot && workers?.[0] ? this.captureSharedPlaneDelivery?.({ ...workers[0], title: "工单共享执行树" }) : undefined;
+      if (sharedRoot && !snapshot) throw new HostError("conflict", "找不到可冻结的工单共享执行树。");
+      const workerIds = sharedRoot ? this.planeWorkerResultIds(workers ?? []) : undefined;
+      const worktrees = snapshot ? [snapshot] : workers ?? checkedWorktrees;
+      if (plane && current.lead) this.assertPlaneEvidence?.(worktrees ?? [], !!sharedRoot || !usesPlaneSharedCheckout(this.store, plane));
       const results = this.results(current.id), previous = results.at(-1);
-      if (previous && previous.planePlanHash === plane?.plan_hash && (previous.state === "submitted" || this.acceptedCurrent(current, previous, previous.id)) && previous.summary === summary && previous.verification === verification && previous.managerTaskId === (current.managerTaskId ?? null) && JSON.stringify(previous.contextBasis) === JSON.stringify(basis.contextBasis) && JSON.stringify(previous.prerequisiteResultIds) === JSON.stringify(basis.prerequisiteResultIds) && JSON.stringify(previous.worktrees) === JSON.stringify(worktrees)) return previous;
+      if (previous && previous.planePlanHash === plane?.plan_hash && (previous.state === "submitted" || this.acceptedCurrent(current, previous, previous.id)) && previous.summary === summary && previous.verification === verification && JSON.stringify(previous.acceptanceChecks) === JSON.stringify(acceptanceChecks) && previous.managerTaskId === (current.managerTaskId ?? null) && JSON.stringify(previous.contextBasis) === JSON.stringify(basis.contextBasis) && JSON.stringify(previous.prerequisiteResultIds) === JSON.stringify(basis.prerequisiteResultIds) && JSON.stringify(previous.worktrees) === JSON.stringify(worktrees) && JSON.stringify(previous.planeWorkerResultIds) === JSON.stringify(workerIds)) return previous;
       if (previous?.state === "submitted") throw new HostError("conflict", current.managerTaskId ? "交付已提交，等待直属主控验收；需修改时由主控先退回。" : "最终交付已提交，等待用户在 Studio 验收或退回；AI 不能自行验收。");
       const at = new Date().toISOString();
       const submittedByLead = currentTerm ? { termId: currentTerm.termId, generation: currentTerm.generation, botId: currentTerm.botId, name: currentTerm.name } : undefined;
-      const next: TaskResult = { id: newId("result"), taskId: current.id, sessionId, managerTaskId: current.managerTaskId ?? null, summary, verification, ...basis, ...(plane ? { planePlanHash: plane.plan_hash } : {}), ...(submittedByLead ? { submittedByLead } : {}), ...(worktrees?.length ? { worktrees } : {}), state: "submitted", createdAt: at, updatedAt: at };
+      const next: TaskResult = { id: newId("result"), taskId: current.id, sessionId, managerTaskId: current.managerTaskId ?? null, summary, verification, ...(acceptanceChecks ? { acceptanceChecks } : {}), ...basis, ...(plane ? { planePlanHash: plane.plan_hash } : {}), ...(submittedByLead ? { submittedByLead } : {}), ...(worktrees?.length ? { worktrees } : {}), ...(workerIds ? { planeWorkerResultIds: workerIds, planeBotVerification: {} } : {}), state: "submitted", createdAt: at, updatedAt: at };
       this.saveResults(current.id, [...results, next]);
       if (current.managerTaskId) this.queue({ id: `i-${next.id}-submit`, sourceTaskId: current.id, targetTaskId: current.managerTaskId, direction: "up", resultId: next.id, text: submissionNotice(current.title, next) });
       if (this.f.tasks.updateTask(current.id, { column: "review" }).column !== "review") throw new HostError("conflict", "下辖仍有正在进行的工作，等安定后再提交交付。");
@@ -390,6 +413,31 @@ export class OrchestrationFeature extends Feature<"tasks" | "sessions" | "collab
     return this.reviewResult(task, null, resultId, accept, requiredText(reviewIn, "验收结论或退回原因"), contextExplanation);
   }
 
+  assertUserAcceptance(taskId: Id, resultId: Id): void {
+    const task = this.requireTask(taskId), latest = this.results(taskId).at(-1);
+    if (task.archivedAt || task.remote || task.managerTaskId || !this.humanReviewable(task) || task.column !== "review" ||
+        latest?.id !== resultId || latest.state !== "submitted" || latest.managerTaskId !== null) {
+      throw new HostError("conflict", "只能接入当前等待人工验收的最新交付，请刷新后重试。");
+    }
+    if (task.topicId) this.requireLiveTopic(task.topicId);
+    this.assertAcceptance(task, latest);
+    this.f.sharedContext.assertAcceptable(task.id, latest);
+  }
+
+  private assertAcceptance(task: Task, result: TaskResult): void {
+    const planeWorkspace = planeBotWorkspaceId(this.store, task.id);
+    if (planeWorkspace && !inPlaneBotWorktree(this.store.getSession(result.sessionId), task.id, planeWorkspace)) throw new HostError("conflict", "这份交付未关联独立工作树，请退回后从执行工作树重新提交。");
+    const plane = planeManagedScope(this.store, task.id);
+    if (plane) {
+      assertPlaneManagedBase(this.store, plane);
+      if (result.planePlanHash !== plane.plan_hash) throw new HostError("conflict", "这份交付属于旧版 Plane 计划，请退回后重新提交。");
+      if (task.lead) this.assertCurrentPlaneWorkers(task, result);
+      this.assertPlaneEvidence?.(result.worktrees ?? [], task.id === plane.root_task_id || !usesPlaneSharedCheckout(this.store, plane));
+    }
+    this.assertReviewSettled(task.id);
+    this.ready(task);
+  }
+
   private reviewResult(child: Task, expectedManager: Id | null, resultId: Id, accept: boolean, review: string, contextExplanation?: string, actor?: { sessionId: Id; term: BotLeadTerm | null }): TaskResult {
     const state = accept ? "accepted" : "returned";
     const reviewer = expectedManager ? "manager" : "user";
@@ -408,19 +456,8 @@ export class OrchestrationFeature extends Feature<"tasks" | "sessions" | "collab
         return currentLatest;
       }
       if (currentLatest.state !== "submitted" || current.column !== "review") throw new HostError("conflict", "此交付已经处理或任务已重新开始，请读取最新状态。");
-      if (accept) {
-        const planeWorkspace = planeBotWorkspaceId(this.store, current.id);
-        if (planeWorkspace && !inPlaneBotWorktree(this.store.getSession(currentLatest.sessionId), current.id, planeWorkspace)) throw new HostError("conflict", "这份交付未关联独立工作树，请退回后从执行工作树重新提交。");
-        const plane = planeManagedScope(this.store, current.id);
-        if (plane) {
-          assertPlaneManagedBase(this.store, plane);
-          if (currentLatest.planePlanHash !== plane.plan_hash) throw new HostError("conflict", "这份交付属于旧版 Plane 计划，请退回后重新提交。");
-          if (current.lead) this.assertCurrentPlaneWorkers(current, currentLatest.worktrees ?? []);
-          this.assertPlaneEvidence?.(currentLatest.worktrees ?? []);
-        }
-        this.assertReviewSettled(current.id);
-        this.ready(current);
-      }
+      if (accept) this.assertAcceptance(current, currentLatest);
+      if (!expectedManager && (accept || currentLatest.planeBotVerification)) this.assertSharedUnityAcceptance?.(current.id, currentLatest);
       const contextResolution = accept ? this.f.sharedContext.assertAcceptable(current.id, currentLatest, contextExplanation) : undefined;
       const updatedAt = new Date().toISOString();
       const next: TaskResult = { ...currentLatest, state, review, reviewedBy: reviewer, ...(!expectedManager ? { userReview: { state, review, reviewedAt: updatedAt } } : {}), ...(contextResolution ? { contextResolution } : {}), updatedAt };
@@ -439,6 +476,18 @@ export class OrchestrationFeature extends Feature<"tasks" | "sessions" | "collab
   resumePlaneReturn(taskId: Id, result: TaskResult): void {
     this.queue({ id: `i-${result.id}-return`, sourceTaskId: taskId, targetTaskId: taskId, direction: "user-return", resultId: result.id, text: returnNotice(result) });
     this.changed(taskId);
+  }
+
+  recordPlaneBotVerification(taskId: Id, resultId: Id, documentId: Id, failure?: string): void {
+    const scope = planeManagedScope(this.store, taskId), results = this.results(taskId), result = results.at(-1);
+    if (!scope || scope.root_task_id !== taskId || !usesPlaneSharedCheckout(this.store, scope) ||
+        result?.id !== resultId || result.state !== "submitted" || result.planePlanHash !== scope.plan_hash) {
+      throw new HostError("conflict", "待复验的机器人交付已更新。");
+    }
+    this.saveResults(taskId, [...results.slice(0, -1), { ...result, planeBotVerification: { documentId },
+      ...(failure ? { state: "returned", review: failure } : {}), updatedAt: new Date().toISOString() }]);
+    if (failure) this.f.tasks.updateTask(taskId, { column: "doing" });
+    else this.changed(taskId);
   }
 
   answerDecision(sessionId: Id, decisionId: Id, answer: unknown): DecisionRequest {
@@ -557,7 +606,7 @@ export class OrchestrationFeature extends Feature<"tasks" | "sessions" | "collab
     if (!session.taskId || session.kind !== "main" || session.archivedAt || session.runtime === "remote" || !["idle", "completed", "error", "interrupted"].includes(session.status)) return;
     const task = this.store.getTask(session.taskId);
     if (!task?.managerTaskId || !managementRoot(this.store.listTasks(), task.id)) return;
-    if (task.lead && (session.botLeadTerm || this.currentTerm?.(task.id)) && this.targetSession(task.id, { allowPaused: true })?.id !== session.id) return;
+    if (task.lead && (task.leadMode === "local" || session.botLeadTerm || this.currentTerm?.(task.id)) && this.targetSession(task.id, { allowPaused: true })?.id !== session.id) return;
     const [turn] = this.store.findItems(session.id, "turn", {}, { newest: true, limit: 1 });
     if (turn?.type !== "turn" || turn.state === "running") return;
     // Coordinators routinely finish a turn to wait for their children. Only explicit deliveries/questions
@@ -745,7 +794,7 @@ function requiredText(value: unknown, label: string): string {
 }
 
 function resultHeader(result: TaskResult): TaskResultHeader {
-  const { summary, verification, review, userReview, contextMismatch, contextResolution, worktrees: _worktrees, ...metadata } = result;
+  const { summary, verification, acceptanceChecks: _acceptanceChecks, review, userReview, contextMismatch, contextResolution, worktrees: _worktrees, ...metadata } = result;
   return { ...metadata, ...(userReview ? { userReview: { state: userReview.state, reviewedAt: userReview.reviewedAt } } : {}), hasContextMismatch: !!contextMismatch, hasContextResolution: !!contextResolution, textLengths: { summary: summary.length, verification: verification.length, review: review?.length ?? 0, userReview: userReview?.review.length ?? 0 } };
 }
 
@@ -763,7 +812,8 @@ function noticeData(data: object): string {
 
 function submissionNotice(title: string, result: TaskResult): string {
   const { taskId, id: resultId, sessionId, summary, verification, contextBasis, prerequisiteResultIds, contextMismatch } = result;
-  return `【下级任务提交交付】\n${noticeData({ taskId, title, resultId, sessionId, summary, verification, contextBasis, prerequisiteResultIds, contextMismatch })}\n使用 task_review_result 验收或退回。用 task_workflow({view:"pending"}) 核对其他待办，验收直属任务后再提交汇总。`;
+  const checks = result.acceptanceChecks?.length ? `以 task_read_result 读取本版的 ${result.acceptanceChecks.length} 条完成条件和对应证据，核对尚需补测或需人工验证的项目。` : "";
+  return `【下级任务提交交付】\n${noticeData({ taskId, title, resultId, sessionId, summary, verification, contextBasis, prerequisiteResultIds, contextMismatch })}\n${checks}使用 task_review_result 验收或退回。用 task_workflow({view:"pending"}) 核对其他待办，验收直属任务后再提交汇总。`;
 }
 
 function returnNotice(result: TaskResult): string {

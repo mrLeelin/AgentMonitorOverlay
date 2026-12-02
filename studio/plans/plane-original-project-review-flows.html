@@ -1,0 +1,1052 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <link rel="icon" href="data:,">
+  <title>Plane 工单验收流程图 · AMO Studio</title>
+  <style>
+    :root { color-scheme: light; font-family: "Microsoft YaHei UI", "PingFang SC", "Noto Sans CJK SC", "Segoe UI", sans-serif; color: #1f302a; background: #f6f6f1; }
+    * { box-sizing: border-box; }
+    body { margin: 0; }
+    a { color: inherit; }
+    a:focus-visible, [tabindex]:focus-visible { outline: 3px solid #177762; outline-offset: 3px; }
+    .layout { display: grid; grid-template-columns: 218px minmax(0, 1fr); width: min(100%, 1390px); margin: 0 auto; padding: 0 clamp(20px, 3vw, 52px); gap: clamp(26px, 3.5vw, 58px); }
+    .sidebar { position: sticky; top: 0; align-self: start; max-height: 100vh; overflow-y: auto; padding: 41px 0 32px; }
+    .brand { display: inline-flex; align-items: center; gap: 9px; text-decoration: none; font: 750 18px/1.3 "Segoe UI", "Microsoft YaHei UI", sans-serif; letter-spacing: -.02em; }
+    .brand::before { content: ""; width: 9px; height: 9px; background: #19745c; border-radius: 2px; }
+    nav { margin-top: 48px; }
+    nav h2 { margin: 0 0 12px; font-size: 13px; font-weight: 600; color: #53635b; }
+    nav ol { list-style: none; padding: 0; margin: 0; }
+    nav a { display: flex; align-items: center; gap: 11px; padding: 10px 12px; margin: 2px 0; border-left: 3px solid transparent; border-radius: 0 6px 6px 0; text-decoration: none; font-size: 14px; line-height: 1.45; }
+    nav a:hover { background: #ebeee6; }
+    nav a[aria-current] { color: #0d5d48; background: #e2eade; border-left-color: #25735a; font-weight: 700; }
+    .figure-index, .figure-no { font-family: Consolas, "Microsoft YaHei UI", monospace; font-variant-numeric: tabular-nums; }
+    .figure-index { font-size: 12px; color: #586b61; }
+    main { min-width: 0; padding-bottom: 55px; }
+    .mast { padding: 38px 0 24px; border-bottom: 1px solid #bcc8bb; }
+    .meta { margin: 0 0 9px; color: #53645c; font-size: 13px; font-weight: 600; }
+    h1 { margin: 0; font-size: clamp(28px, 3.1vw, 44px); line-height: 1.25; font-weight: 730; letter-spacing: -.035em; }
+    .legend { display: flex; flex-wrap: wrap; gap: 9px 19px; margin: 16px 0 0; color: #46584d; font-size: 13px; }
+    .legend span { display: inline-flex; align-items: center; gap: 6px; }
+    .legend i { width: 11px; height: 11px; border: 1px solid var(--outline); border-radius: 3px; background: var(--fill); }
+    .you { --fill: #fff1d9; --outline: #bd8b49; --ink: #744611; }
+    .bot { --fill: #e4f2e9; --outline: #75a88d; --ink: #195d43; }
+    .studio { --fill: #e9effa; --outline: #879fbe; --ink: #355681; }
+    .plane { --fill: #eee8f7; --outline: #ac92c3; --ink: #684880; }
+    .chapter { padding-top: 26px; margin: 0 0 32px; scroll-margin-top: 10px; }
+    .chapter-head { display: flex; align-items: baseline; gap: 12px; }
+    .back-to-contents { display: none; margin-left: auto; flex-shrink: 0; font-size: 12px; color: #355b47; text-underline-offset: 3px; }
+    .figure-no { font-size: 13px; font-weight: 650; color: #43735b; white-space: nowrap; }
+    .chapter h2 { margin: 0; font-size: clamp(20px, 2.2vw, 28px); line-height: 1.4; letter-spacing: -.025em; }
+    .blurb { margin: 9px 0 14px; color: #4d6056; font-size: 14px; line-height: 1.72; }
+    figure { margin: 0; border: 1px solid #cbd5c9; border-radius: 12px; overflow: hidden; background: #fffefa; }
+    .chart-scroll { overflow-x: auto; overscroll-behavior-x: contain; }
+    .chart { display: block; width: 100%; min-width: 740px; height: auto; font-family: "Microsoft YaHei UI", "PingFang SC", "Noto Sans CJK SC", sans-serif; }
+    .connector { fill: none; stroke: #60726c; stroke-width: 1.85; stroke-linecap: round; stroke-linejoin: round; }
+    .retry { stroke-dasharray: 5 5; }
+    .node-face { fill: var(--fill); stroke: var(--outline); stroke-width: 1.35; }
+    .node-role { font-size: 11.5px; fill: var(--ink); font-weight: 700; }
+    .node-title { font-size: 16.5px; fill: #1c2c28; font-weight: 700; }
+    .node-sub { font-size: 12.5px; fill: #40544a; }
+    .jump-mark { fill: none; stroke: var(--ink); stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
+    svg a { text-decoration: none; cursor: pointer; }
+    svg a:hover .node-face, svg a:focus-visible .node-face { stroke: var(--ink); stroke-width: 2; }
+    .edge-label rect { fill: #fffefa; }
+    .edge-label text { fill: #3f5249; font-size: 12px; font-weight: 550; }
+    figcaption { border-top: 1px solid #dee4d9; padding: 12px 17px 13px; background: #f1f4ed; font-size: 13px; color: #45594b; line-height: 1.7; }
+    .narrow-help { display: none; margin: 12px 0 0; color: #53645c; font-size: 12px; }
+    .layout:has(#full:not([open])) { display: block; max-width: 980px; }
+    .layout:has(#full:not([open])) .sidebar { display: none; }
+    .quick-steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 22px; margin: 26px 0 18px; padding: 0; list-style: none; }
+    .quick-steps li { position: relative; padding: 16px; border: 1px solid var(--outline); background: var(--fill); border-radius: 8px; }
+    .quick-steps li + li::before { content: "→"; color: #54665b; position: absolute; left: -19px; top: calc(50% - .7em); }
+    .quick-steps strong { display: block; font-size: 17px; color: var(--ink); }
+    .quick-steps p, .quick-check p { font-size: 14px; line-height: 1.7; margin: 7px 0 0; }
+    .quick-check { padding: 0 0 20px; }
+    .quick-check h2 { font-size: 18px; margin: 0; }
+    #full > summary { cursor: pointer; font-size: 14px; font-weight: 650; color: #275e46; padding: 12px 0; border-top: 1px solid #ccd5c9; }
+    #full[open] .more-label, #full:not([open]) .less-label { display: none; }
+    @media (max-width: 650px) {
+      .quick-steps { grid-template-columns: 1fr; gap: 18px; }
+      .quick-steps li + li::before { content: "↓"; left: 18px; top: -20px; }
+    }
+    @media (max-width: 980px) {
+      .layout { grid-template-columns: minmax(0, 1fr); gap: 0; padding: 0 18px; }
+      .sidebar { position: static; padding: 16px 0 13px; overflow: visible; max-height: none; border-bottom: 1px solid #ccd5c9; }
+      nav { margin-top: 12px; }
+      nav h2 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+      nav ol { display: flex; flex-wrap: wrap; gap: 4px; }
+      nav a { border: 1px solid #d7dfd2; border-radius: 4px; padding: 5px 7px; gap: 5px; margin: 0; font-size: 12px; }
+      nav a[aria-current] { border-color: #8ead96; }
+      .figure-index { font-size: 10px; }
+      .mast { padding: 20px 0 17px; }
+      .chapter { margin-bottom: 14px; }
+      .back-to-contents { display: inline-block; }
+    }
+    @media (max-width: 775px) { .narrow-help { display: block; } .layout { padding: 0 12px; } }
+    @media print {
+      @page { size: A4 landscape; margin: 10mm 13mm; }
+      :root, body { background: white; color: black; }
+      .layout { display: block; padding: 0; width: auto; }
+      .sidebar, .mast, .back-to-contents, .quick-steps, .quick-check, #full > summary, #full > .legend, #full > .narrow-help { display: none; }
+      main { padding: 0; }
+      .chapter { break-after: page; break-inside: avoid; margin: 0; padding: 0; }
+      .chapter:last-child { break-after: auto; }
+      .chapter h2 { font-size: 18pt; }
+      .blurb { font-size: 10pt; margin: 5px 0 8px; }
+      figure, .chart-scroll { overflow: visible; }
+      figure { break-inside: avoid; }
+      .chart { width: 100%; min-width: 0; height: auto; max-height: 140mm; }
+      figcaption { padding: 5px 10px; font-size: 9pt; }
+      * { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+    }
+  </style>
+</head>
+<body>
+  <div class="layout">
+    <aside class="sidebar" id="contents">
+      <a class="brand" href="#top">AMO Studio</a>
+      <nav aria-labelledby="contents-heading">
+        <h2 id="contents-heading">流程图目录</h2>
+        <ol>
+        <li><a href="#overview" aria-current="location"><span class="figure-index">01</span>工单总览</a></li>
+        <li><a href="#candidate"><span class="figure-index">02</span>生成验收版本</a></li>
+        <li><a href="#evidence"><span class="figure-index">03</span>Bot 自测与证据</a></li>
+        <li><a href="#editor"><span class="figure-index">04</span>原工程演示与亲测</a></li>
+        <li><a href="#switching"><span class="figure-index">05</span>切回开发与切单</a></li>
+        <li><a href="#drift"><span class="figure-index">06</span>分支前进与新版复测</a></li>
+        <li><a href="#accept"><span class="figure-index">07</span>通过并接入</a></li>
+        <li><a href="#rework"><span class="figure-index">08</span>退回与返工</a></li>
+        <li><a href="#recovery"><span class="figure-index">09</span>中断与异常恢复</a></li>
+        <li><a href="#direct"><span class="figure-index">10</span>原目录直接执行</a></li>
+        </ol>
+      </nav>
+    </aside>
+    <main id="top">
+      <header class="mast">
+        <p class="meta">Plane 工单 · 设计方案待确认</p>
+        <h1>一张工单怎么验收</h1>
+      </header>
+      <ol class="quick-steps" aria-label="日常验收三步">
+        <li class="you"><strong>你交代想要的效果</strong><p>选日常使用的工程，点「交给 Bot」。</p></li>
+        <li class="bot"><strong>Bot 改好并检查</strong><p>工单列出实际结果和待测项。按任务附视频、截图或测试记录。</p></li>
+        <li class="you"><strong>你看结果做决定</strong><p>效果对就「通过并接入」，有问题就写一句原因并「退回修改」。</p></li>
+      </ol>
+      <div class="quick-check">
+        <h2>什么时候需要自己打开 Unity？</h2>
+        <p>如果这版已经实测，证据也看得出你要的效果，可以直接决定。想体验手感，或关键操作还没测到，再点「在我的工程里验证」。</p>
+        <p>比如 Combo 倍率锁，只要看清触发后连点仍是 ×5、结束后可以换档。准备接入的版本又有改动时，Bot 先复测，再提示你看新结果。</p>
+      </div>
+      <details id="full">
+        <summary><span class="more-label">查看 10 张详细流程图</span><span class="less-label">收起详细流程图</span></summary>
+        <div class="legend" aria-label="节点颜色对应的操作者">
+          <span class="you"><i aria-hidden="true"></i>你</span><span class="bot"><i aria-hidden="true"></i>Bot</span><span class="studio"><i aria-hidden="true"></i>Studio</span><span class="plane"><i aria-hidden="true"></i>Plane</span>
+        </div>
+        <p class="narrow-help">可左右滑动图面，看完整连线。</p>
+      <section class="chapter" id="overview" aria-labelledby="overview-heading">
+        <header class="chapter-head">
+          <span class="figure-no">图 01</span>
+          <h2 id="overview-heading">一张工单怎样完成</h2>
+          <a class="back-to-contents" href="#contents">返回目录</a>
+        </header>
+        <p class="blurb">Bot 在独立工作树开发。你先看证据，需要时再在自己的 Unity 工程里验证。</p>
+        <figure>
+          <div class="chart-scroll" tabindex="0" role="region" aria-label="工单总览流程图">
+            <svg class="chart" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 492" role="img" aria-labelledby="overview-svg-title overview-svg-desc">
+              <title id="overview-svg-title">一张工单怎样完成</title>
+              <desc id="overview-svg-desc">Bot 在独立工作树开发。你先看证据，需要时再在自己的 Unity 工程里验证。 验证环境受阻或合并有冲突时，工单显示卡点和可选操作。点图里的相关节点可跳到对应分图。</desc>
+              <defs><marker id="arrow-overview" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto" markerUnits="userSpaceOnUse"><path d="M 0 0 L 8 4 L 0 8 L 1.5 4 Z" fill="#60726c"/></marker></defs>
+              <path class="connector" data-from="claim" data-to="work" d="M 293 68 L 357 68" marker-end="url(#arrow-overview)" />
+              <path class="connector" data-from="work" data-to="prepare" d="M 603 68 L 667 68" marker-end="url(#arrow-overview)" />
+              <path class="connector" data-from="prepare" data-to="test" d="M 790 106 L 790 150" marker-end="url(#arrow-overview)" />
+              <path class="connector" data-from="test" data-to="look" d="M 667 188 L 603 188" marker-end="url(#arrow-overview)" />
+              <path class="connector" data-from="look" data-to="personal" d="M 357 188 L 293 188" marker-end="url(#arrow-overview)" />
+              <path class="connector" data-from="look" data-to="decide" d="M 480 226 L 480 270" marker-end="url(#arrow-overview)" />
+              <path class="connector" data-from="personal" data-to="decide" d="M 170 226 L 170 301 Q 170 308 177 308 L 357 308" marker-end="url(#arrow-overview)" />
+              <path class="connector" data-from="decide" data-to="return" d="M 480 346 L 480 361 Q 480 368 473 368 L 177 368 Q 170 368 170 375 L 170 390" marker-end="url(#arrow-overview)" />
+              <path class="connector" data-from="decide" data-to="pass" d="M 480 346 L 480 361 Q 480 368 487 368 L 783 368 Q 790 368 790 375 L 790 390" marker-end="url(#arrow-overview)" />
+              <path class="connector retry" data-from="return" data-to="work" d="M 47 428 L 25 428 Q 18 428 18 421 L 18 16 Q 18 9 25 9 L 473 9 Q 480 9 480 16 L 480 30" marker-end="url(#arrow-overview)" />
+              <g class="edge-label" transform="translate(326 169)"><rect x="-31" y="-9" width="62" height="18" rx="3"/><text text-anchor="middle" y="4">需要亲测</text></g>
+              <g class="edge-label" transform="translate(535 250)"><rect x="-31" y="-9" width="62" height="18" rx="3"/><text text-anchor="middle" y="4">证据足够</text></g>
+              <g class="edge-label" transform="translate(310 369)"><rect x="-31" y="-9" width="62" height="18" rx="3"/><text text-anchor="middle" y="4">需要修改</text></g>
+              <g class="edge-label" transform="translate(647 369)"><rect x="-31" y="-9" width="62" height="18" rx="3"/><text text-anchor="middle" y="4">符合预期</text></g>
+              <g class="node you" data-node="claim" transform="translate(47 30)">
+                <rect class="node-face" x="0" y="0" width="246" height="76" rx="9"/>
+                <text class="node-role" x="15" y="18">你</text>
+                <text class="node-title" x="15" y="42">交给 Bot</text>
+                <text class="node-sub" x="15" y="62">选工单、工程和目标分支</text>
+              </g>
+              <g class="node bot" data-node="work" transform="translate(357 30)">
+                <rect class="node-face" x="0" y="0" width="246" height="76" rx="9"/>
+                <text class="node-role" x="15" y="18">Bot</text>
+                <text class="node-title" x="15" y="42">开发并编译</text>
+                <text class="node-sub" x="15" y="62">改动留在独立工作树</text>
+              </g>
+              <a href="#candidate" aria-label="准备验收版本，查看生成验收版本流程图"><g class="node studio" data-node="prepare" transform="translate(667 30)">
+                <rect class="node-face" x="0" y="0" width="246" height="76" rx="9"/>
+                <text class="node-role" x="15" y="18">Studio</text>
+                <text class="node-title" x="15" y="42">准备验收版本</text>
+                <text class="node-sub" x="15" y="62">合入目标分支的当前提交</text>
+                <path class="jump-mark" d="M 223 19 L 230 12 M 224 12 H 230 V 18" />
+              </g></a>
+              <a href="#evidence" aria-label="自测并留证，查看Bot 自测与证据流程图"><g class="node bot" data-node="test" transform="translate(667 150)">
+                <rect class="node-face" x="0" y="0" width="246" height="76" rx="9"/>
+                <text class="node-role" x="15" y="18">Bot</text>
+                <text class="node-title" x="15" y="42">自测并留证</text>
+                <text class="node-sub" x="15" y="62">验证实际准备接入的版本</text>
+                <path class="jump-mark" d="M 223 19 L 230 12 M 224 12 H 230 V 18" />
+              </g></a>
+              <a href="#evidence" aria-label="查看验证记录，查看Bot 自测与证据流程图"><g class="node you" data-node="look" transform="translate(357 150)">
+                <rect class="node-face" x="0" y="0" width="246" height="76" rx="9"/>
+                <text class="node-role" x="15" y="18">你</text>
+                <text class="node-title" x="15" y="42">查看验证记录</text>
+                <text class="node-sub" x="15" y="62">看视频、截图或测试结果</text>
+                <path class="jump-mark" d="M 223 19 L 230 12 M 224 12 H 230 V 18" />
+              </g></a>
+              <a href="#editor" aria-label="在我的工程里验证，查看原工程演示与亲测流程图"><g class="node you" data-node="personal" transform="translate(47 150)">
+                <rect class="node-face" x="0" y="0" width="246" height="76" rx="9"/>
+                <text class="node-role" x="15" y="18">你</text>
+                <text class="node-title" x="15" y="42">在我的工程里验证</text>
+                <text class="node-sub" x="15" y="62">亲测或让 Bot 在原工程演示</text>
+                <path class="jump-mark" d="M 223 19 L 230 12 M 224 12 H 230 V 18" />
+              </g></a>
+              <g class="node you" data-node="decide" transform="translate(357 270)">
+                <rect class="node-face" x="0" y="0" width="246" height="76" rx="9"/>
+                <text class="node-role" x="15" y="18">你 · 决定</text>
+                <text class="node-title" x="15" y="42">决定验收结果</text>
+                <text class="node-sub" x="15" y="62">根据证据或亲测作决定</text>
+              </g>
+              <a href="#rework" aria-label="退回修改，查看退回与返工流程图"><g class="node you" data-node="return" transform="translate(47 390)">
+                <rect class="node-face" x="0" y="0" width="246" height="76" rx="9"/>
+                <text class="node-role" x="15" y="18">你</text>
+                <text class="node-title" x="15" y="42">退回修改</text>
+                <text class="node-sub" x="15" y="62">原 Bot 收到原因并返工</text>
+                <path class="jump-mark" d="M 223 19 L 230 12 M 224 12 H 230 V 18" />
+              </g></a>
+              <a href="#accept" aria-label="通过并接入，查看通过并接入流程图"><g class="node you" data-node="pass" transform="translate(667 390)">
+                <rect class="node-face" x="0" y="0" width="246" height="76" rx="9"/>
+                <text class="node-role" x="15" y="18">你</text>
+                <text class="node-title" x="15" y="42">通过并接入</text>
+                <text class="node-sub" x="15" y="62">本地接入后由 Studio 回写 Plane</text>
+                <path class="jump-mark" d="M 223 19 L 230 12 M 224 12 H 230 V 18" />
+              </g></a>
+            </svg>
+          </div>
+          <figcaption>验证环境受阻或合并有冲突时，工单显示卡点和可选操作。点图里的相关节点可跳到对应分图。</figcaption>
+        </figure>
+      </section>
+
+      <section class="chapter" id="candidate" aria-labelledby="candidate-heading">
+        <header class="chapter-head">
+          <span class="figure-no">图 02</span>
+          <h2 id="candidate-heading">开发分支前进后，测哪一版</h2>
+          <a class="back-to-contents" href="#contents">返回目录</a>
+        </header>
+        <p class="blurb">假设 Bot 从 A 开工，开发分支又经过三次提交到达 D。实际验证的版本要同时包含 D 和本单改动。</p>
+        <figure>
+          <div class="chart-scroll" tabindex="0" role="region" aria-label="生成验收版本流程图">
+            <svg class="chart" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 612" role="img" aria-labelledby="candidate-svg-title candidate-svg-desc">
+              <title id="candidate-svg-title">开发分支前进后，测哪一版</title>
+              <desc id="candidate-svg-desc">假设 Bot 从 A 开工，开发分支又经过三次提交到达 D。实际验证的版本要同时包含 D 和本单改动。 若多个执行工作树尚无完整集成结果，由主控先补交。目标历史已重写或换了分支时，先确认新的集成目标。</desc>
+              <defs><marker id="arrow-candidate" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto" markerUnits="userSpaceOnUse"><path d="M 0 0 L 8 4 L 0 8 L 1.5 4 Z" fill="#60726c"/></marker></defs>
+              <path class="connector" data-from="base" data-to="delivery" d="M 480 106 L 480 121 Q 480 128 473 128 L 177 128 Q 170 128 170 135 L 170 150" marker-end="url(#arrow-candidate)" />
+              <path class="connector" data-from="base" data-to="dev" d="M 480 106 L 480 121 Q 480 128 487 128 L 783 128 Q 790 128 790 135 L 790 150" marker-end="url(#arrow-candidate)" />
+              <path class="connector" data-from="base" data-to="merge" d="M 480 106 L 480 270" marker-end="url(#arrow-candidate)" />
+              <path class="connector" data-from="delivery" data-to="merge" d="M 170 226 L 170 301 Q 170 308 177 308 L 357 308" marker-end="url(#arrow-candidate)" />
+              <path class="connector" data-from="dev" data-to="merge" d="M 790 226 L 790 301 Q 790 308 783 308 L 603 308" marker-end="url(#arrow-candidate)" />
+              <path class="connector" data-from="merge" data-to="adapt" d="M 480 346 L 480 361 Q 480 368 473 368 L 177 368 Q 170 368 170 375 L 170 390" marker-end="url(#arrow-candidate)" />
+              <path class="connector" data-from="merge" data-to="already" d="M 480 346 L 480 390" marker-end="url(#arrow-candidate)" />
+              <path class="connector" data-from="merge" data-to="build" d="M 480 346 L 480 361 Q 480 368 487 368 L 783 368 Q 790 368 790 375 L 790 390" marker-end="url(#arrow-candidate)" />
+              <path class="connector" data-from="already" data-to="ready" d="M 480 466 L 480 510" marker-end="url(#arrow-candidate)" />
+              <path class="connector" data-from="build" data-to="ready" d="M 790 466 L 790 541 Q 790 548 783 548 L 603 548" marker-end="url(#arrow-candidate)" />
+              <path class="connector retry" data-from="adapt" data-to="delivery" d="M 47 428 L 25 428 Q 18 428 18 421 L 18 195 Q 18 188 25 188 L 47 188" marker-end="url(#arrow-candidate)" />
+              <g class="edge-label" transform="translate(534 189)"><rect x="-31" y="-9" width="62" height="18" rx="3"/><text text-anchor="middle" y="4">共同基准</text></g>
+              <g class="edge-label" transform="translate(312 369)"><rect x="-24.75" y="-9" width="49.5" height="18" rx="3"/><text text-anchor="middle" y="4">有冲突</text></g>
+              <g class="edge-label" transform="translate(651 369)"><rect x="-24.75" y="-9" width="49.5" height="18" rx="3"/><text text-anchor="middle" y="4">可合并</text></g>
+              <g class="node studio" data-node="base" transform="translate(357 30)">
+                <rect class="node-face" x="0" y="0" width="246" height="76" rx="9"/>
+                <text class="node-role" x="15" y="18">Studio</text>
+                <text class="node-title" x="15" y="42">记录开工提交 A</text>
+                <text class="node-sub" x="15" y="62">同时记录仓库与开发分支</text>
+              </g>
+              <g class="node bot" data-node="delivery" transform="translate(47 150)">
+                <rect class="node-face" x="0" y="0" width="246" height="76" rx="9"/>
+                <text class="node-role" x="15" y="18">Bot</text>
+                <text class="node-title" x="15" y="42">固定本单交付</text>
+                <text class="node-sub" x="15" y="62">包括本单尚未提交的文件差异</text>
+              </g>
+              <g class="node studio" data-node="dev" transform="translate(667 150)">
+                <rect class="node-face" x="0" y="0" width="246" height="76" rx="9"/>
+                <text class="node-role" x="15" y="18">Studio</text>
+                <text class="node-title" x="15" y="42">读取开发分支 D</text>
+                <text class="node-sub" x="15" y="62">已有 B、C、D 三次新提交</text>
+              </g>
+              <g class="node studio" data-node="merge" transform="translate(357 270)">
+                <rect class="node-face" x="0" y="0" width="246" height="76" rx="9"/>
+                <text class="node-role" x="15" y="18">Studio · 后台</text>
+                <text class="node-title" x="15" y="42">三方合并预演</text>
+                <text class="node-sub" x="15" y="62">用 A、交付快照和 D 计算结果</text>
+              </g>
+              <g class="node you" data-node="adapt" transform="translate(47 390)">
+                <rect class="node-face" x="0" y="0" width="246" height="76" rx="9"/>
+                <text class="node-role" x="15" y="18">你</text>
+                <text class="node-title" x="15" y="42">让 Bot 适配当前版本</text>
+                <text class="node-sub" x="15" y="62">先确认目标，再在独立目录处理</text>
+              </g>
+              <g class="node studio" data-node="already" transform="translate(357 390)">
+                <rect class="node-face" x="0" y="0" width="246" height="76" rx="9"/>
+                <text class="node-role" x="15" y="18">Studio</text>
+                <text class="node-title" x="15" y="42">直接验证 D</text>
+                <text class="node-sub" x="15" y="62">D 已经包含这份交付</text>
+              </g>
+              <g class="node studio" data-node="build" transform="translate(667 390)">
+                <rect class="node-face" x="0" y="0" width="246" height="76" rx="9"/>
+                <text class="node-role" x="15" y="18">Studio</text>
+                <text class="node-title" x="15" y="42">生成验收提交 R</text>
+                <text class="node-sub" x="15" y="62">R 以 D 为父提交</text>
+              </g>
+              <a href="#evidence" aria-label="验证选定的版本，查看Bot 自测与证据流程图"><g class="node bot" data-node="ready" transform="translate(357 510)">
+                <rect class="node-face" x="0" y="0" width="246" height="76" rx="9"/>
+                <text class="node-role" x="15" y="18">Bot</text>
+                <text class="node-title" x="15" y="42">验证选定的版本</text>
+                <text class="node-sub" x="15" y="62">记录实际使用的 D 或 R</text>
+                <path class="jump-mark" d="M 223 19 L 230 12 M 224 12 H 230 V 18" />
+              </g></a>
+            </svg>
+          </div>
+          <figcaption>若多个执行工作树尚无完整集成结果，由主控先补交。目标历史已重写或换了分支时，先确认新的集成目标。</figcaption>
+        </figure>
+      </section>
+
+      <section class="chapter" id="evidence" aria-labelledby="evidence-heading">
+        <header class="chapter-head">
+          <span class="figure-no">图 03</span>
+          <h2 id="evidence-heading">Bot 测什么，你看到什么</h2>
+          <a class="back-to-contents" href="#contents">返回目录</a>
+        </header>
+        <p class="blurb">Bot 在可运行的隔离环境执行工单步骤。每份证据关联交付 ID、实际提交和验证环境。</p>
+        <figure>
+          <div class="chart-scroll" tabindex="0" role="region" aria-label="Bot 自测与证据流程图">
+            <svg class="chart" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 612" role="img" aria-labelledby="evidence-svg-title evidence-svg-desc">
+              <title id="evidence-svg-title">Bot 测什么，你看到什么</title>
+              <desc id="evidence-svg-desc">Bot 在可运行的隔离环境执行工单步骤。每份证据关联交付 ID、实际提交和验证环境。 以 TALUO-28 为例，依次录下「选 ×5 → 触发 Combo → 连点仍是 ×5 → Combo 和结算结束后能切档」。这是演示脚本，现有交付只有离线验证。</desc>
+              <defs><marker id="arrow-evidence" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto" markerUnits="userSpaceOnUse"><path d="M 0 0 L 8 4 L 0 8 L 1.5 4 Z" fill="#60726c"/></marker></defs>
+              <path class="connector" data-from="run" data-to="exercise" d="M 293 68 L 357 68" marker-end="url(#arrow-evidence)" />
+              <path class="connector" data-from="exercise" data-to="blocked" d="M 603 68 L 667 68" marker-end="url(#arrow-evidence)" />
+              <path class="connector" data-from="exercise" data-to="outcome" d="M 480 106 L 480 150" marker-end="url(#arrow-evidence)" />
+              <path class="connector" data-from="outcome" data-to="fix" d="M 357 188 L 293 188" marker-end="url(#arrow-evidence)" />
+              <path class="connector" data-from="outcome" data-to="capture" d="M 480 226 L 480 270" marker-end="url(#arrow-evidence)" />
+              <path class="connector" data-from="capture" data-to="video" d="M 480 346 L 480 361 Q 480 368 473 368 L 177 368 Q 170 368 170 375 L 170 390" marker-end="url(#arrow-evidence)" />
+              <path class="connector" data-from="capture" data-to="images" d="M 480 346 L 480 390" marker-end="url(#arrow-evidence)" />
+              <path class="connector" data-from="capture" data-to="logic" d="M 480 346 L 480 361 Q 480 368 487 368 L 783 368 Q 790 368 790 375 L 790 390" marker-end="url(#arrow-evidence)" />
+              <path class="connector" data-from="video" data-to="card" d="M 170 466 L 170 481 Q 170 488 177 488 L 473 488 Q 480 488 480 495 L 480 510" marker-end="url(#arrow-evidence)" />
+              <path class="connector" data-from="images" data-to="card" d="M 480 466 L 480 510" marker-end="url(#arrow-evidence)" />
+              <path class="connector" data-from="logic" data-to="card" d="M 790 466 L 790 481 Q 790 488 783 488 L 487 488 Q 480 488 480 495 L 480 510" marker-end="url(#arrow-evidence)" />
+              <g class="edge-label" transform="translate(635 51)"><rect x="-31" y="-9" width="62" height="18" rx="3"/><text text-anchor="middle" y="4">环境受阻</text></g>
+              <g class="edge-label" transform="translate(325 170)"><rect x="-24.75" y="-9" width="49.5" height="18" rx="3"/><text text-anchor="middle" y="4">有问题</text></g>
+              <g class="edge-label" transform="translate(536 250)"><rect x="-31" y="-9" width="62" height="18" rx="3"/><text text-anchor="middle" y="4">符合预期</text></g>
+              <g class="node studio" data-node="run" transform="translate(47 30)">
+                <rect class="node-face" x="0" y="0" width="246" height="76" rx="9"/>
+                <text class="node-role" x="15" y="18">Studio</text>
+                <text class="node-title" x="15" y="42">提供验收版本</text>
+                <text class="node-sub" x="15" y="62">自测与将来接入使用同一版</text>
+              </g>
+              <g class="node bot" data-node="exercise" transform="translate(357 30)">
+                <rect class="node-face" x="0" y="0" width="246" height="76" rx="9"/>
+                <text class="node-role" x="15" y="18">Bot</text>
+                <text class="node-title" x="15" y="42">运行工单验证步骤</text>
+                <text class="node-sub" x="15" y="62">记录输入、预期与实际反馈</text>
+              </g>
+              <a href="#editor" aria-label="选原工程演示或亲测，查看原工程演示与亲测流程图"><g class="node you" data-node="blocked" transform="translate(667 30)">
+                <rect class="node-face" x="0" y="0" width="246" height="76" rx="9"/>
+                <text class="node-role" x="15" y="18">需要你</text>
+                <text class="node-title" x="15" y="42">选原工程演示或亲测</text>
+                <text class="node-sub" x="15" y="62">卡片说明环境卡点和待测项</text>
+                <path class="jump-mark" d="M 223 19 L 230 12 M 224 12 H 230 V 18" />
+              </g></a>
+              <a href="#candidate" aria-label="修复并重新交付，查看生成验收版本流程图"><g class="node bot" data-node="fix" transform="translate(47 150)">
+                <rect class="node-face" x="0" y="0" width="246" height="76" rx="9"/>
+                <text class="node-role" x="15" y="18">Bot</text>
+                <text class="node-title" x="15" y="42">修复并重新交付</text>
+                <text class="node-sub" x="15" y="62">带上复现步骤，再准备验收版</text>
+                <path class="jump-mark" d="M 223 19 L 230 12 M 224 12 H 230 V 18" />
+              </g></a>
+              <g class="node bot" data-node="outcome" transform="translate(357 150)">
+                <rect class="node-face" x="0" y="0" width="246" height="76" rx="9"/>
+                <text class="node-role" x="15" y="18">Bot · 判断</text>
+                <text class="node-title" x="15" y="42">核对实际表现</text>
+                <text class="node-sub" x="15" y="62">按工单逐项检查</text>
+              </g>
+              <g class="node bot" data-node="capture" transform="translate(357 270)">
+                <rect class="node-face" x="0" y="0" width="246" height="76" rx="9"/>
+                <text class="node-role" x="15" y="18">Bot</text>
+                <text class="node-title" x="15" y="42">保存实测证据</text>
+                <text class="node-sub" x="15" y="62">按验证内容选择一种或多种</text>
+              </g>
+              <g class="node bot" data-node="video" transform="translate(47 390)">
+                <rect class="node-face" x="0" y="0" width="246" height="76" rx="9"/>
+                <text class="node-role" x="15" y="18">Bot</text>
+                <text class="node-title" x="15" y="42">交互或动画用短视频</text>
+                <text class="node-sub" x="15" y="62">录到点击、状态变化和反馈</text>
+              </g>
+              <g class="node bot" data-node="images" transform="translate(357 390)">
+                <rect class="node-face" x="0" y="0" width="246" height="76" rx="9"/>
+                <text class="node-role" x="15" y="18">Bot</text>
+                <text class="node-title" x="15" y="42">静态布局用前后截图</text>
+                <text class="node-sub" x="15" y="62">同一场景、同一视口对照</text>
+              </g>
+              <g class="node bot" data-node="logic" transform="translate(667 390)">
+                <rect class="node-face" x="0" y="0" width="246" height="76" rx="9"/>
+                <text class="node-role" x="15" y="18">Bot</text>
+                <text class="node-title" x="15" y="42">逻辑用测试记录</text>
+                <text class="node-sub" x="15" y="62">保留实际数值与断言结果</text>
+              </g>
+              <a href="#overview" aria-label="查看工单证据，查看工单总览流程图"><g class="node you" data-node="card" transform="translate(357 510)">
+                <rect class="node-face" x="0" y="0" width="246" height="76" rx="9"/>
+                <text class="node-role" x="15" y="18">你</text>
+                <text class="node-title" x="15" y="42">查看工单证据</text>
+                <text class="node-sub" x="15" y="62">卡片同时列出未覆盖项目</text>
+                <path class="jump-mark" d="M 223 19 L 230 12 M 224 12 H 230 V 18" />
+              </g></a>
+            </svg>
+          </div>
+          <figcaption>以 TALUO-28 为例，依次录下「选 ×5 → 触发 Combo → 连点仍是 ×5 → Combo 和结算结束后能切档」。这是演示脚本，现有交付只有离线验证。</figcaption>
+        </figure>
+      </section>
+
+      <section class="chapter" id="editor" aria-labelledby="editor-heading">
+        <header class="chapter-head">
+          <span class="figure-no">图 04</span>
+          <h2 id="editor-heading">谁来操作你正在用的 Unity</h2>
+          <a class="back-to-contents" href="#contents">返回目录</a>
+        </header>
+        <p class="blurb">两种入口都使用原工程目录、现有编辑器和 Library。按钮决定由你操作，还是让出编辑器给 Bot 演示。</p>
+        <figure>
+          <div class="chart-scroll" tabindex="0" role="region" aria-label="原工程演示与亲测流程图">
+            <svg class="chart" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 732" role="img" aria-labelledby="editor-svg-title editor-svg-desc">
+              <title id="editor-svg-title">谁来操作你正在用的 Unity</title>
+              <desc id="editor-svg-desc">两种入口都使用原工程目录、现有编辑器和 Library。按钮决定由你操作，还是让出编辑器给 Bot 演示。 切换前保存场景并退出 PlayMode。未连接到编辑器时，Studio 提示你在 Unity 查看编译状态。与切换路径无关的本地改动可以保留。</desc>
+              <defs><marker id="arrow-editor" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto" markerUnits="userSpaceOnUse"><path d="M 0 0 L 8 4 L 0 8 L 1.5 4 Z" fill="#60726c"/></marker></defs>
+              <path class="connector" data-from="human" data-to="check" d="M 170 106 L 170 121 Q 170 128 177 128 L 473 128 Q 480 128 480 135 L 480 150" marker-end="url(#arrow-editor)" />
+              <path class="connector" data-from="demo" data-to="check" d="M 790 106 L 790 121 Q 790 128 783 128 L 487 128 Q 480 128 480 135 L 480 150" marker-end="url(#arrow-editor)" />
+              <path class="connector" data-from="check" data-to="pause" d="M 357 188 L 293 188" marker-end="url(#arrow-editor)" />
+              <path class="connector" data-from="check" data-to="switch" d="M 480 226 L 480 270" marker-end="url(#arrow-editor)" />
+              <path class="connector" data-from="switch" data-to="unity" d="M 480 346 L 480 390" marker-end="url(#arrow-editor)" />
+              <path class="connector" data-from="unity" data-to="manual" d="M 480 466 L 480 481 Q 480 488 473 488 L 177 488 Q 170 488 170 495 L 170 510" marker-end="url(#arrow-editor)" />
+              <path class="connector" data-from="unity" data-to="auto" d="M 480 466 L 480 481 Q 480 488 487 488 L 783 488 Q 790 488 790 495 L 790 510" marker-end="url(#arrow-editor)" />
+              <path class="connector" data-from="manual" data-to="review" d="M 170 586 L 170 601 Q 170 608 177 608 L 473 608 Q 480 608 480 615 L 480 630" marker-end="url(#arrow-editor)" />
+              <path class="connector" data-from="auto" data-to="review" d="M 790 586 L 790 601 Q 790 608 783 608 L 487 608 Q 480 608 480 615 L 480 630" marker-end="url(#arrow-editor)" />
+              <g class="edge-label" transform="translate(325 170)"><rect x="-24.75" y="-9" width="49.5" height="18" rx="3"/><text text-anchor="middle" y="4">有阻挡</text></g>
+              <g class="edge-label" transform="translate(537 250)"><rect x="-31" y="-9" width="62" height="18" rx="3"/><text text-anchor="middle" y="4">可以切换</text></g>
+              <g class="edge-label" transform="translate(311 488)"><rect x="-31" y="-9" width="62" height="18" rx="3"/><text text-anchor="middle" y="4">选择亲测</text></g>
+              <g class="edge-label" transform="translate(652 488)"><rect x="-31" y="-9" width="62" height="18" rx="3"/><text text-anchor="middle" y="4">选择演示</text></g>
+              <g class="node you" data-node="human" transform="translate(47 30)">
+                <rect class="node-face" x="0" y="0" width="246" height="76" rx="9"/>
+                <text class="node-role" x="15" y="18">你</text>
+                <text class="node-title" x="15" y="42">在我的工程里验证</text>
+                <text class="node-sub" x="15" y="62">你亲自操作游戏</text>
+              </g>
+              <g class="node you" data-node="demo" transform="translate(667 30)">
+                <rect class="node-face" x="0" y="0" width="246" height="76" rx="9"/>
+                <text class="node-role" x="15" y="18">你</text>
+                <text class="node-title" x="15" y="42">让 Bot 在我的工程里演示</text>
+                <text class="node-sub" x="15" y="62">由你决定何时让出编辑器</text>
+              </g>
+              <g class="node studio" data-node="check" transform="translate(357 150)">
+                <rect class="node-face" x="0" y="0" width="246" height="76" rx="9"/>
+                <text class="node-role" x="15" y="18">Studio · 核对</text>
+                <text class="node-title" x="15" y="42">检查能否安全切换</text>
+                <text class="node-sub" x="15" y="62">核对目录占用与待写入的文件</text>
+              </g>
+              <g class="node you" data-node="pause" transform="translate(47 150)">
+                <rect class="node-face" x="0" y="0" width="246" height="76" rx="9"/>
+                <text class="node-role" x="15" y="18">需要你</text>
+                <text class="node-title" x="15" y="42">处理重叠编辑或占用</text>
+                <text class="node-sub" x="15" y="62">保留现场，工单列出具体路径</text>
+              </g>
+              <g class="node studio" data-node="switch" transform="translate(357 270)">
+                <rect class="node-face" x="0" y="0" width="246" height="76" rx="9"/>
+                <text class="node-role" x="15" y="18">Studio</text>
+                <text class="node-title" x="15" y="42">切到登记的验收版本</text>
+                <text class="node-sub" x="15" y="62">记录原分支、目标及交付版本</text>
+              </g>
+              <g class="node studio" data-node="unity" transform="translate(357 390)">
+                <rect class="node-face" x="0" y="0" width="246" height="76" rx="9"/>
+                <text class="node-role" x="15" y="18">Studio</text>
+                <text class="node-title" x="15" y="42">等待 Unity 刷新与编译</text>
+                <text class="node-sub" x="15" y="62">进入可验证的编辑器状态</text>
+              </g>
+              <g class="node you" data-node="manual" transform="translate(47 510)">
+                <rect class="node-face" x="0" y="0" width="246" height="76" rx="9"/>
+                <text class="node-role" x="15" y="18">你</text>
+                <text class="node-title" x="15" y="42">亲自验证游戏</text>
+                <text class="node-sub" x="15" y="62">可检查手感、节奏与边界</text>
+              </g>
+              <g class="node bot" data-node="auto" transform="translate(667 510)">
+                <rect class="node-face" x="0" y="0" width="246" height="76" rx="9"/>
+                <text class="node-role" x="15" y="18">Bot</text>
+                <text class="node-title" x="15" y="42">在原工程演示</text>
+                <text class="node-sub" x="15" y="62">记录实际操作和反馈</text>
+              </g>
+              <a href="#accept" aria-label="回到工单决定结果，查看通过并接入流程图"><g class="node you" data-node="review" transform="translate(357 630)">
+                <rect class="node-face" x="0" y="0" width="246" height="76" rx="9"/>
+                <text class="node-role" x="15" y="18">你</text>
+                <text class="node-title" x="15" y="42">回到工单决定结果</text>
+                <text class="node-sub" x="15" y="62">也可随时选择「切回开发」</text>
+                <path class="jump-mark" d="M 223 19 L 230 12 M 224 12 H 230 V 18" />
+              </g></a>
+            </svg>
+          </div>
+          <figcaption>切换前保存场景并退出 PlayMode。未连接到编辑器时，Studio 提示你在 Unity 查看编译状态。与切换路径无关的本地改动可以保留。</figcaption>
+        </figure>
+      </section>
+
+      <section class="chapter" id="switching" aria-labelledby="switching-heading">
+        <header class="chapter-head">
+          <span class="figure-no">图 05</span>
+          <h2 id="switching-heading">先去开发，或换一张工单验证</h2>
+          <a class="back-to-contents" href="#contents">返回目录</a>
+        </header>
+        <p class="blurb">每个原工程同时验证一张工单。其他工单可以在后台准备，已准备好的验收提交可以再次使用。</p>
+        <figure>
+          <div class="chart-scroll" tabindex="0" role="region" aria-label="切回开发与切单流程图">
+            <svg class="chart" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 492" role="img" aria-labelledby="switching-svg-title switching-svg-desc">
+              <title id="switching-svg-title">先去开发，或换一张工单验证</title>
+              <desc id="switching-svg-desc">每个原工程同时验证一张工单。其他工单可以在后台准备，已准备好的验收提交可以再次使用。 切单或切回属于本地操作。只有点击「退回修改」才会向 Bot 发送返工要求。Studio 重开后仍能找回正在验证的工单。</desc>
+              <defs><marker id="arrow-switching" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto" markerUnits="userSpaceOnUse"><path d="M 0 0 L 8 4 L 0 8 L 1.5 4 Z" fill="#60726c"/></marker></defs>
+              <path class="connector" data-from="active" data-to="back" d="M 480 106 L 480 121 Q 480 128 473 128 L 177 128 Q 170 128 170 135 L 170 150" marker-end="url(#arrow-switching)" />
+              <path class="connector" data-from="active" data-to="other" d="M 480 106 L 480 121 Q 480 128 487 128 L 783 128 Q 790 128 790 135 L 790 150" marker-end="url(#arrow-switching)" />
+              <path class="connector" data-from="back" data-to="guard" d="M 170 226 L 170 241 Q 170 248 177 248 L 473 248 Q 480 248 480 255 L 480 270" marker-end="url(#arrow-switching)" />
+              <path class="connector" data-from="other" data-to="guard" d="M 790 226 L 790 241 Q 790 248 783 248 L 487 248 Q 480 248 480 255 L 480 270" marker-end="url(#arrow-switching)" />
+              <path class="connector" data-from="guard" data-to="hold" d="M 480 346 L 480 361 Q 480 368 473 368 L 177 368 Q 170 368 170 375 L 170 390" marker-end="url(#arrow-switching)" />
+              <path class="connector" data-from="guard" data-to="dev" d="M 480 346 L 480 390" marker-end="url(#arrow-switching)" />
+              <path class="connector" data-from="guard" data-to="next" d="M 480 346 L 480 361 Q 480 368 487 368 L 783 368 Q 790 368 790 375 L 790 390" marker-end="url(#arrow-switching)" />
+              <path class="connector retry" data-from="hold" data-to="guard" d="M 47 428 L 24 428 Q 17 428 17 421 L 17 314 Q 17 307 24 307 L 357 308" marker-end="url(#arrow-switching)" />
+              <g class="edge-label" transform="translate(306 369)"><rect x="-49.75" y="-9" width="99.5" height="18" rx="3"/><text text-anchor="middle" y="4">会覆盖本地编辑</text></g>
+              <g class="edge-label" transform="translate(536 370)"><rect x="-31" y="-9" width="62" height="18" rx="3"/><text text-anchor="middle" y="4">切回开发</text></g>
+              <g class="edge-label" transform="translate(657 369)"><rect x="-31" y="-9" width="62" height="18" rx="3"/><text text-anchor="middle" y="4">切换工单</text></g>
+              <g class="node you" data-node="active" transform="translate(357 30)">
+                <rect class="node-face" x="0" y="0" width="246" height="76" rx="9"/>
+                <text class="node-role" x="15" y="18">你</text>
+                <text class="node-title" x="15" y="42">正在原工程验证</text>
+                <text class="node-sub" x="15" y="62">项目栏显示当前工单与版本</text>
+              </g>
+              <g class="node you" data-node="back" transform="translate(47 150)">
+                <rect class="node-face" x="0" y="0" width="246" height="76" rx="9"/>
+                <text class="node-role" x="15" y="18">你</text>
+                <text class="node-title" x="15" y="42">切回开发</text>
+                <text class="node-sub" x="15" y="62">当前工单继续待验收</text>
+              </g>
+              <g class="node you" data-node="other" transform="translate(667 150)">
+                <rect class="node-face" x="0" y="0" width="246" height="76" rx="9"/>
+                <text class="node-role" x="15" y="18">你</text>
+                <text class="node-title" x="15" y="42">选择另一张工单</text>
+                <text class="node-sub" x="15" y="62">选定对方已准备的验收版</text>
+              </g>
+              <g class="node studio" data-node="guard" transform="translate(357 270)">
+                <rect class="node-face" x="0" y="0" width="246" height="76" rx="9"/>
+                <text class="node-role" x="15" y="18">Studio · 核对</text>
+                <text class="node-title" x="15" y="42">复核文件与分支状态</text>
+                <text class="node-sub" x="15" y="62">检查新编辑、暂存及同名文件</text>
+              </g>
+              <g class="node you" data-node="hold" transform="translate(47 390)">
+                <rect class="node-face" x="0" y="0" width="246" height="76" rx="9"/>
+                <text class="node-role" x="15" y="18">需要你</text>
+                <text class="node-title" x="15" y="42">保留当前现场</text>
+                <text class="node-sub" x="15" y="62">列出有冲突的路径，处理后重试</text>
+              </g>
+              <g class="node studio" data-node="dev" transform="translate(357 390)">
+                <rect class="node-face" x="0" y="0" width="246" height="76" rx="9"/>
+                <text class="node-role" x="15" y="18">Studio</text>
+                <text class="node-title" x="15" y="42">返回开发分支</text>
+                <text class="node-sub" x="15" y="62">使用该分支此刻的提交</text>
+              </g>
+              <g class="node studio" data-node="next" transform="translate(667 390)">
+                <rect class="node-face" x="0" y="0" width="246" height="76" rx="9"/>
+                <text class="node-role" x="15" y="18">Studio</text>
+                <text class="node-title" x="15" y="42">直接切到另一验收版</text>
+                <text class="node-sub" x="15" y="62">沿用同一目录和 Unity 窗口</text>
+              </g>
+            </svg>
+          </div>
+          <figcaption>切单或切回属于本地操作。只有点击「退回修改」才会向 Bot 发送返工要求。Studio 重开后仍能找回正在验证的工单。</figcaption>
+        </figure>
+      </section>
+
+      <section class="chapter" id="drift" aria-labelledby="drift-heading">
+        <header class="chapter-head">
+          <span class="figure-no">图 06</span>
+          <h2 id="drift-heading">验证期间，原分支又提交了</h2>
+          <a class="back-to-contents" href="#contents">返回目录</a>
+        </header>
+        <p class="blurb">验收证据始终指向实际测过的提交。每次开始验证、准备接入时，Studio 都会再次核对目标。</p>
+        <figure>
+          <div class="chart-scroll" tabindex="0" role="region" aria-label="分支前进与新版复测流程图">
+            <svg class="chart" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 732" role="img" aria-labelledby="drift-svg-title drift-svg-desc">
+              <title id="drift-svg-title">验证期间，原分支又提交了</title>
+              <desc id="drift-svg-desc">验收证据始终指向实际测过的提交。每次开始验证、准备接入时，Studio 都会再次核对目标。 分支正常前进时保留 Bot 开工基准，验收使用新目标。用过期目标做的验证记录可以查看，接入需要与新目标匹配的版本。</desc>
+              <defs><marker id="arrow-drift" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto" markerUnits="userSpaceOnUse"><path d="M 0 0 L 8 4 L 0 8 L 1.5 4 Z" fill="#60726c"/></marker></defs>
+              <path class="connector" data-from="record" data-to="gate" d="M 480 106 L 480 150" marker-end="url(#arrow-drift)" />
+              <path class="connector" data-from="gate" data-to="same" d="M 480 226 L 480 241 Q 480 248 473 248 L 177 248 Q 170 248 170 255 L 170 270" marker-end="url(#arrow-drift)" />
+              <path class="connector" data-from="gate" data-to="new" d="M 480 226 L 480 270" marker-end="url(#arrow-drift)" />
+              <path class="connector" data-from="gate" data-to="branch" d="M 480 226 L 480 241 Q 480 248 487 248 L 783 248 Q 790 248 790 255 L 790 270" marker-end="url(#arrow-drift)" />
+              <path class="connector" data-from="new" data-to="rebuild" d="M 480 346 L 480 390" marker-end="url(#arrow-drift)" />
+              <path class="connector" data-from="branch" data-to="rebuild" d="M 790 346 L 790 421 Q 790 428 783 428 L 603 428" marker-end="url(#arrow-drift)" />
+              <path class="connector" data-from="rebuild" data-to="bg" d="M 480 466 L 480 481 Q 480 488 473 488 L 177 488 Q 170 488 170 495 L 170 510" marker-end="url(#arrow-drift)" />
+              <path class="connector" data-from="rebuild" data-to="local" d="M 480 466 L 480 481 Q 480 488 487 488 L 783 488 Q 790 488 790 495 L 790 510" marker-end="url(#arrow-drift)" />
+              <path class="connector" data-from="bg" data-to="latest" d="M 170 586 L 170 601 Q 170 608 177 608 L 473 608 Q 480 608 480 615 L 480 630" marker-end="url(#arrow-drift)" />
+              <path class="connector" data-from="local" data-to="latest" d="M 790 586 L 790 601 Q 790 608 783 608 L 487 608 Q 480 608 480 615 L 480 630" marker-end="url(#arrow-drift)" />
+
+              <g class="node studio" data-node="record" transform="translate(357 30)">
+                <rect class="node-face" x="0" y="0" width="246" height="76" rx="9"/>
+                <text class="node-role" x="15" y="18">Studio</text>
+                <text class="node-title" x="15" y="42">记录 R 对应目标 D</text>
+                <text class="node-sub" x="15" y="62">同时绑定本次工单交付 ID</text>
+              </g>
+              <g class="node studio" data-node="gate" transform="translate(357 150)">
+                <rect class="node-face" x="0" y="0" width="246" height="76" rx="9"/>
+                <text class="node-role" x="15" y="18">Studio · 核对</text>
+                <text class="node-title" x="15" y="42">核对当前目标与交付</text>
+                <text class="node-sub" x="15" y="62">工单或分支是否已更新？</text>
+              </g>
+              <a href="#accept" aria-label="仍是 D 和同一交付，查看通过并接入流程图"><g class="node studio" data-node="same" transform="translate(47 270)">
+                <rect class="node-face" x="0" y="0" width="246" height="76" rx="9"/>
+                <text class="node-role" x="15" y="18">Studio</text>
+                <text class="node-title" x="15" y="42">仍是 D 和同一交付</text>
+                <text class="node-sub" x="15" y="62">沿用已经验证的 R</text>
+                <path class="jump-mark" d="M 223 19 L 230 12 M 224 12 H 230 V 18" />
+              </g></a>
+              <g class="node studio" data-node="new" transform="translate(357 270)">
+                <rect class="node-face" x="0" y="0" width="246" height="76" rx="9"/>
+                <text class="node-role" x="15" y="18">Studio</text>
+                <text class="node-title" x="15" y="42">目标到了 E 或 Bot 交新版</text>
+                <text class="node-sub" x="15" y="62">用当前交付和最新目标重新准备</text>
+              </g>
+              <g class="node you" data-node="branch" transform="translate(667 270)">
+                <rect class="node-face" x="0" y="0" width="246" height="76" rx="9"/>
+                <text class="node-role" x="15" y="18">需要你</text>
+                <text class="node-title" x="15" y="42">明确新的集成目标</text>
+                <text class="node-sub" x="15" y="62">适用于换目标分支或历史重写</text>
+              </g>
+              <a href="#candidate" aria-label="生成更新后的验收版本，查看生成验收版本流程图"><g class="node studio" data-node="rebuild" transform="translate(357 390)">
+                <rect class="node-face" x="0" y="0" width="246" height="76" rx="9"/>
+                <text class="node-role" x="15" y="18">Studio</text>
+                <text class="node-title" x="15" y="42">生成更新后的验收版本</text>
+                <text class="node-sub" x="15" y="62">旧证据保留在历史记录中</text>
+                <path class="jump-mark" d="M 223 19 L 230 12 M 224 12 H 230 V 18" />
+              </g></a>
+              <a href="#evidence" aria-label="后台复测最新版，查看Bot 自测与证据流程图"><g class="node bot" data-node="bg" transform="translate(47 510)">
+                <rect class="node-face" x="0" y="0" width="246" height="76" rx="9"/>
+                <text class="node-role" x="15" y="18">Bot</text>
+                <text class="node-title" x="15" y="42">后台复测最新版</text>
+                <text class="node-sub" x="15" y="62">更新视频、截图或测试记录</text>
+                <path class="jump-mark" d="M 223 19 L 230 12 M 224 12 H 230 V 18" />
+              </g></a>
+              <a href="#editor" aria-label="按最新版本复测，查看原工程演示与亲测流程图"><g class="node you" data-node="local" transform="translate(667 510)">
+                <rect class="node-face" x="0" y="0" width="246" height="76" rx="9"/>
+                <text class="node-role" x="15" y="18">你</text>
+                <text class="node-title" x="15" y="42">按最新版本复测</text>
+                <text class="node-sub" x="15" y="62">需要原工程时发出提示</text>
+                <path class="jump-mark" d="M 223 19 L 230 12 M 224 12 H 230 V 18" />
+              </g></a>
+              <a href="#accept" aria-label="核对最新版证据，查看通过并接入流程图"><g class="node you" data-node="latest" transform="translate(357 630)">
+                <rect class="node-face" x="0" y="0" width="246" height="76" rx="9"/>
+                <text class="node-role" x="15" y="18">你</text>
+                <text class="node-title" x="15" y="42">核对最新版证据</text>
+                <text class="node-sub" x="15" y="62">确认后接入实际验证的提交</text>
+                <path class="jump-mark" d="M 223 19 L 230 12 M 224 12 H 230 V 18" />
+              </g></a>
+            </svg>
+          </div>
+          <figcaption>分支正常前进时保留 Bot 开工基准，验收使用新目标。用过期目标做的验证记录可以查看，接入需要与新目标匹配的版本。</figcaption>
+        </figure>
+      </section>
+
+      <section class="chapter" id="accept" aria-labelledby="accept-heading">
+        <header class="chapter-head">
+          <span class="figure-no">图 07</span>
+          <h2 id="accept-heading">你点通过，代码怎样进入原分支</h2>
+          <a class="back-to-contents" href="#contents">返回目录</a>
+        </header>
+        <p class="blurb">用户确认的是特定版本。Studio 把同一个验收提交接入本地目标分支，正式登记验收后再回写 Plane。</p>
+        <figure>
+          <div class="chart-scroll" tabindex="0" role="region" aria-label="通过并接入流程图">
+            <svg class="chart" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 612" role="img" aria-labelledby="accept-svg-title accept-svg-desc">
+              <title id="accept-svg-title">你点通过，代码怎样进入原分支</title>
+              <desc id="accept-svg-desc">用户确认的是特定版本。Studio 把同一个验收提交接入本地目标分支，正式登记验收后再回写 Plane。 开发分支已包含全部交付时，只需核对并登记已测版本。「通过并接入」授权本地接入，远端 Git 推送由用户另行发起。</desc>
+              <defs><marker id="arrow-accept" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto" markerUnits="userSpaceOnUse"><path d="M 0 0 L 8 4 L 0 8 L 1.5 4 Z" fill="#60726c"/></marker></defs>
+              <path class="connector" data-from="yes" data-to="valid" d="M 480 106 L 480 150" marker-end="url(#arrow-accept)" />
+              <path class="connector" data-from="valid" data-to="stale" d="M 603 188 L 667 188" marker-end="url(#arrow-accept)" />
+              <path class="connector" data-from="valid" data-to="dev" d="M 480 226 L 480 241 Q 480 248 473 248 L 177 248 Q 170 248 170 255 L 170 270" marker-end="url(#arrow-accept)" />
+              <path class="connector" data-from="valid" data-to="same" d="M 480 226 L 480 241 Q 480 248 487 248 L 783 248 Q 790 248 790 255 L 790 270" marker-end="url(#arrow-accept)" />
+              <path class="connector" data-from="dev" data-to="register" d="M 170 346 L 170 361 Q 170 368 177 368 L 473 368 Q 480 368 480 375 L 480 390" marker-end="url(#arrow-accept)" />
+              <path class="connector" data-from="same" data-to="register" d="M 790 346 L 790 361 Q 790 368 783 368 L 487 368 Q 480 368 480 375 L 480 390" marker-end="url(#arrow-accept)" />
+              <path class="connector" data-from="register" data-to="plane" d="M 480 466 L 480 510" marker-end="url(#arrow-accept)" />
+              <path class="connector" data-from="plane" data-to="failed" d="M 603 548 L 667 548" marker-end="url(#arrow-accept)" />
+              <g class="edge-label" transform="translate(634 169)"><rect x="-24.75" y="-9" width="49.5" height="18" rx="3"/><text text-anchor="middle" y="4">已变化</text></g>
+              <g class="edge-label" transform="translate(309 249)"><rect x="-56" y="-9" width="112" height="18" rx="3"/><text text-anchor="middle" y="4">看证据后直接通过</text></g>
+              <g class="edge-label" transform="translate(653 249)"><rect x="-49.75" y="-9" width="99.5" height="18" rx="3"/><text text-anchor="middle" y="4">曾在原工程验证</text></g>
+              <g class="edge-label" transform="translate(635 530)"><rect x="-31" y="-9" width="62" height="18" rx="3"/><text text-anchor="middle" y="4">回写失败</text></g>
+              <g class="node you" data-node="yes" transform="translate(357 30)">
+                <rect class="node-face" x="0" y="0" width="246" height="76" rx="9"/>
+                <text class="node-role" x="15" y="18">你</text>
+                <text class="node-title" x="15" y="42">通过并接入</text>
+                <text class="node-sub" x="15" y="62">已查看证据或亲自验证</text>
+              </g>
+              <g class="node studio" data-node="valid" transform="translate(357 150)">
+                <rect class="node-face" x="0" y="0" width="246" height="76" rx="9"/>
+                <text class="node-role" x="15" y="18">Studio · 核对</text>
+                <text class="node-title" x="15" y="42">核对验收资格与版本</text>
+                <text class="node-sub" x="15" y="62">交付、实测 R 和目标 D 仍匹配</text>
+              </g>
+              <a href="#drift" aria-label="处理版本或现场变化，查看分支前进与新版复测流程图"><g class="node studio" data-node="stale" transform="translate(667 150)">
+                <rect class="node-face" x="0" y="0" width="246" height="76" rx="9"/>
+                <text class="node-role" x="15" y="18">Studio</text>
+                <text class="node-title" x="15" y="42">处理版本或现场变化</text>
+                <text class="node-sub" x="15" y="62">目标前进先复测，文件冲突先处理</text>
+                <path class="jump-mark" d="M 223 19 L 230 12 M 224 12 H 230 V 18" />
+              </g></a>
+              <g class="node studio" data-node="dev" transform="translate(47 270)">
+                <rect class="node-face" x="0" y="0" width="246" height="76" rx="9"/>
+                <text class="node-role" x="15" y="18">Studio</text>
+                <text class="node-title" x="15" y="42">原工程在开发分支 D</text>
+                <text class="node-sub" x="15" y="62">核对本地文件后，正常快进到 R</text>
+              </g>
+              <g class="node studio" data-node="same" transform="translate(667 270)">
+                <rect class="node-face" x="0" y="0" width="246" height="76" rx="9"/>
+                <text class="node-role" x="15" y="18">Studio</text>
+                <text class="node-title" x="15" y="42">原工程在验收分支 R</text>
+                <text class="node-sub" x="15" y="62">核对现场，目标快进到 R 后切回</text>
+              </g>
+              <g class="node studio" data-node="register" transform="translate(357 390)">
+                <rect class="node-face" x="0" y="0" width="246" height="76" rx="9"/>
+                <text class="node-role" x="15" y="18">Studio</text>
+                <text class="node-title" x="15" y="42">登记本地接入和验收</text>
+                <text class="node-sub" x="15" y="62">记录实际分支、提交和交付 ID</text>
+              </g>
+              <g class="node plane" data-node="plane" transform="translate(357 510)">
+                <rect class="node-face" x="0" y="0" width="246" height="76" rx="9"/>
+                <text class="node-role" x="15" y="18">Plane</text>
+                <text class="node-title" x="15" y="42">写回 Plane 原单</text>
+                <text class="node-sub" x="15" y="62">按交付 ID 核对回执，通知发起人</text>
+              </g>
+              <a href="#recovery" aria-label="已接入，待回写，查看中断与异常恢复流程图"><g class="node studio" data-node="failed" transform="translate(667 510)">
+                <rect class="node-face" x="0" y="0" width="246" height="76" rx="9"/>
+                <text class="node-role" x="15" y="18">Studio</text>
+                <text class="node-title" x="15" y="42">已接入，待回写</text>
+                <text class="node-sub" x="15" y="62">保留本地结果并重试回写</text>
+                <path class="jump-mark" d="M 223 19 L 230 12 M 224 12 H 230 V 18" />
+              </g></a>
+            </svg>
+          </div>
+          <figcaption>开发分支已包含全部交付时，只需核对并登记已测版本。工单保留单独验收入口。「通过并接入」授权本地接入，远端 Git 推送由用户另行发起。</figcaption>
+        </figure>
+      </section>
+
+      <section class="chapter" id="rework" aria-labelledby="rework-heading">
+        <header class="chapter-head">
+          <span class="figure-no">图 08</span>
+          <h2 id="rework-heading">验收不过，工单和工程分别去哪</h2>
+          <a class="back-to-contents" href="#contents">返回目录</a>
+        </header>
+        <p class="blurb">退回操作分别跟踪工单的返工要求和原工程的切回状态。旧版本的证据保留供对照。</p>
+        <figure>
+          <div class="chart-scroll" tabindex="0" role="region" aria-label="退回与返工流程图">
+            <svg class="chart" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 492" role="img" aria-labelledby="rework-svg-title rework-svg-desc">
+              <title id="rework-svg-title">验收不过，工单和工程分别去哪</title>
+              <desc id="rework-svg-desc">退回操作分别跟踪工单的返工要求和原工程的切回状态。旧版本的证据保留供对照。 如果原工程已切回而退回意见尚未送达，卡片显示「已切回，退回意见待发送」，恢复连接后沿同一次退回操作重试。</desc>
+              <defs><marker id="arrow-rework" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto" markerUnits="userSpaceOnUse"><path d="M 0 0 L 8 4 L 0 8 L 1.5 4 Z" fill="#60726c"/></marker></defs>
+              <path class="connector" data-from="why" data-to="job" d="M 480 106 L 480 121 Q 480 128 473 128 L 177 128 Q 170 128 170 135 L 170 150" marker-end="url(#arrow-rework)" />
+              <path class="connector" data-from="why" data-to="location" d="M 480 106 L 480 121 Q 480 128 487 128 L 783 128 Q 790 128 790 135 L 790 150" marker-end="url(#arrow-rework)" />
+              <path class="connector" data-from="job" data-to="redo" d="M 170 226 L 170 270" marker-end="url(#arrow-rework)" />
+              <path class="connector" data-from="redo" data-to="new" d="M 170 346 L 170 390" marker-end="url(#arrow-rework)" />
+              <path class="connector" data-from="location" data-to="skip" d="M 790 226 L 790 241 Q 790 248 783 248 L 487 248 Q 480 248 480 255 L 480 270" marker-end="url(#arrow-rework)" />
+              <path class="connector" data-from="location" data-to="back" d="M 790 226 L 790 270" marker-end="url(#arrow-rework)" />
+              <path class="connector" data-from="back" data-to="ok" d="M 790 346 L 790 361 Q 790 368 783 368 L 487 368 Q 480 368 480 375 L 480 390" marker-end="url(#arrow-rework)" />
+              <path class="connector" data-from="back" data-to="hold" d="M 790 346 L 790 390" marker-end="url(#arrow-rework)" />
+              <g class="edge-label" transform="translate(650 249)"><rect x="-31" y="-9" width="62" height="18" rx="3"/><text text-anchor="middle" y="4">已经切回</text></g>
+              <g class="edge-label" transform="translate(640 369)"><rect x="-37.25" y="-9" width="74.5" height="18" rx="3"/><text text-anchor="middle" y="4">可安全切换</text></g>
+              <g class="node you" data-node="why" transform="translate(357 30)">
+                <rect class="node-face" x="0" y="0" width="246" height="76" rx="9"/>
+                <text class="node-role" x="15" y="18">你</text>
+                <text class="node-title" x="15" y="42">填写原因并退回</text>
+                <text class="node-sub" x="15" y="62">写实际表现，可附截图</text>
+              </g>
+              <g class="node studio" data-node="job" transform="translate(47 150)">
+                <rect class="node-face" x="0" y="0" width="246" height="76" rx="9"/>
+                <text class="node-role" x="15" y="18">Studio</text>
+                <text class="node-title" x="15" y="42">将意见发回原工单</text>
+                <text class="node-sub" x="15" y="62">记录针对哪一版交付</text>
+              </g>
+              <g class="node studio" data-node="location" transform="translate(667 150)">
+                <rect class="node-face" x="0" y="0" width="246" height="76" rx="9"/>
+                <text class="node-role" x="15" y="18">Studio · 核对</text>
+                <text class="node-title" x="15" y="42">判断原工程的位置</text>
+                <text class="node-sub" x="15" y="62">是否仍在本单的验收分支？</text>
+              </g>
+              <g class="node bot" data-node="redo" transform="translate(47 270)">
+                <rect class="node-face" x="0" y="0" width="246" height="76" rx="9"/>
+                <text class="node-role" x="15" y="18">Bot</text>
+                <text class="node-title" x="15" y="42">在独立工作树返工</text>
+                <text class="node-sub" x="15" y="62">按复现步骤检查并修改</text>
+              </g>
+              <g class="node studio" data-node="skip" transform="translate(357 270)">
+                <rect class="node-face" x="0" y="0" width="246" height="76" rx="9"/>
+                <text class="node-role" x="15" y="18">Studio</text>
+                <text class="node-title" x="15" y="42">原工程已在开发分支</text>
+                <text class="node-sub" x="15" y="62">可继续日常开发</text>
+              </g>
+              <g class="node studio" data-node="back" transform="translate(667 270)">
+                <rect class="node-face" x="0" y="0" width="246" height="76" rx="9"/>
+                <text class="node-role" x="15" y="18">Studio</text>
+                <text class="node-title" x="15" y="42">尝试安全切回开发</text>
+                <text class="node-sub" x="15" y="62">保留其他本地改动</text>
+              </g>
+              <a href="#candidate" aria-label="提交新版并重新自测，查看生成验收版本流程图"><g class="node bot" data-node="new" transform="translate(47 390)">
+                <rect class="node-face" x="0" y="0" width="246" height="76" rx="9"/>
+                <text class="node-role" x="15" y="18">Bot</text>
+                <text class="node-title" x="15" y="42">提交新版并重新自测</text>
+                <text class="node-sub" x="15" y="62">新交付和新证据再次提醒你</text>
+                <path class="jump-mark" d="M 223 19 L 230 12 M 224 12 H 230 V 18" />
+              </g></a>
+              <g class="node studio" data-node="ok" transform="translate(357 390)">
+                <rect class="node-face" x="0" y="0" width="246" height="76" rx="9"/>
+                <text class="node-role" x="15" y="18">Studio</text>
+                <text class="node-title" x="15" y="42">已切回开发</text>
+                <text class="node-sub" x="15" y="62">返回原开发分支的当前版本</text>
+              </g>
+              <a href="#recovery" aria-label="已退回，原工程待切回，查看中断与异常恢复流程图"><g class="node you" data-node="hold" transform="translate(667 390)">
+                <rect class="node-face" x="0" y="0" width="246" height="76" rx="9"/>
+                <text class="node-role" x="15" y="18">需要你</text>
+                <text class="node-title" x="15" y="42">已退回，原工程待切回</text>
+                <text class="node-sub" x="15" y="62">现场有新编辑，处理后再切回</text>
+                <path class="jump-mark" d="M 223 19 L 230 12 M 224 12 H 230 V 18" />
+              </g></a>
+            </svg>
+          </div>
+          <figcaption>如果原工程已切回而退回意见尚未送达，卡片显示「已切回，退回意见待发送」，恢复连接后沿同一次退回操作重试。</figcaption>
+        </figure>
+      </section>
+
+      <section class="chapter" id="recovery" aria-labelledby="recovery-heading">
+        <header class="chapter-head">
+          <span class="figure-no">图 09</span>
+          <h2 id="recovery-heading">断网、重启或现场变化后如何恢复</h2>
+          <a class="back-to-contents" href="#contents">返回目录</a>
+        </header>
+        <p class="blurb">Studio 保存操作记录。恢复时先核对 Git 实际指向、当前文件、工单状态和 Plane 回执，再决定从哪里继续。</p>
+        <figure>
+          <div class="chart-scroll" tabindex="0" role="region" aria-label="中断与异常恢复流程图">
+            <svg class="chart" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 612" role="img" aria-labelledby="recovery-svg-title recovery-svg-desc">
+              <title id="recovery-svg-title">断网、重启或现场变化后如何恢复</title>
+              <desc id="recovery-svg-desc">Studio 保存操作记录。恢复时先核对 Git 实际指向、当前文件、工单状态和 Plane 回执，再决定从哪里继续。 本地 Git 已完成而 Studio 登记尚未完成时，先核对实际分支指向，再补登记并回写。恢复以已完成的步骤为依据。</desc>
+              <defs><marker id="arrow-recovery" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto" markerUnits="userSpaceOnUse"><path d="M 0 0 L 8 4 L 0 8 L 1.5 4 Z" fill="#60726c"/></marker></defs>
+              <path class="connector" data-from="issue" data-to="audit" d="M 480 106 L 480 150" marker-end="url(#arrow-recovery)" />
+              <path class="connector" data-from="audit" data-to="sent" d="M 480 226 L 480 241 Q 480 248 473 248 L 177 248 Q 170 248 170 255 L 170 270" marker-end="url(#arrow-recovery)" />
+              <path class="connector" data-from="audit" data-to="return" d="M 480 226 L 480 270" marker-end="url(#arrow-recovery)" />
+              <path class="connector" data-from="audit" data-to="dirty" d="M 480 226 L 480 241 Q 480 248 487 248 L 783 248 Q 790 248 790 255 L 790 270" marker-end="url(#arrow-recovery)" />
+              <path class="connector" data-from="sent" data-to="receipt" d="M 170 346 L 170 390" marker-end="url(#arrow-recovery)" />
+              <path class="connector" data-from="return" data-to="resend" d="M 480 346 L 480 390" marker-end="url(#arrow-recovery)" />
+              <path class="connector" data-from="dirty" data-to="resolve" d="M 790 346 L 790 390" marker-end="url(#arrow-recovery)" />
+              <path class="connector" data-from="receipt" data-to="status" d="M 170 466 L 170 481 Q 170 488 177 488 L 473 488 Q 480 488 480 495 L 480 510" marker-end="url(#arrow-recovery)" />
+              <path class="connector" data-from="resend" data-to="status" d="M 480 466 L 480 510" marker-end="url(#arrow-recovery)" />
+              <path class="connector" data-from="resolve" data-to="status" d="M 790 466 L 790 481 Q 790 488 783 488 L 487 488 Q 480 488 480 495 L 480 510" marker-end="url(#arrow-recovery)" />
+
+              <g class="node studio" data-node="issue" transform="translate(357 30)">
+                <rect class="node-face" x="0" y="0" width="246" height="76" rx="9"/>
+                <text class="node-role" x="15" y="18">Studio</text>
+                <text class="node-title" x="15" y="42">处理一次中断的操作</text>
+                <text class="node-sub" x="15" y="62">网络中断、Host 重启或并发变化</text>
+              </g>
+              <g class="node studio" data-node="audit" transform="translate(357 150)">
+                <rect class="node-face" x="0" y="0" width="246" height="76" rx="9"/>
+                <text class="node-role" x="15" y="18">Studio · 核对</text>
+                <text class="node-title" x="15" y="42">核对已有记录与现场</text>
+                <text class="node-sub" x="15" y="62">按工单、交付版本和操作识别</text>
+              </g>
+              <g class="node studio" data-node="sent" transform="translate(47 270)">
+                <rect class="node-face" x="0" y="0" width="246" height="76" rx="9"/>
+                <text class="node-role" x="15" y="18">Studio</text>
+                <text class="node-title" x="15" y="42">本地已接入</text>
+                <text class="node-sub" x="15" y="62">Plane 回写仍待确认</text>
+              </g>
+              <g class="node studio" data-node="return" transform="translate(357 270)">
+                <rect class="node-face" x="0" y="0" width="246" height="76" rx="9"/>
+                <text class="node-role" x="15" y="18">Studio</text>
+                <text class="node-title" x="15" y="42">原工程已切回</text>
+                <text class="node-sub" x="15" y="62">退回意见尚未送达</text>
+              </g>
+              <g class="node you" data-node="dirty" transform="translate(667 270)">
+                <rect class="node-face" x="0" y="0" width="246" height="76" rx="9"/>
+                <text class="node-role" x="15" y="18">需要你</text>
+                <text class="node-title" x="15" y="42">Git 或文件现场已变化</text>
+                <text class="node-sub" x="15" y="62">列出占用或差异，保留现场</text>
+              </g>
+              <g class="node plane" data-node="receipt" transform="translate(47 390)">
+                <rect class="node-face" x="0" y="0" width="246" height="76" rx="9"/>
+                <text class="node-role" x="15" y="18">Plane</text>
+                <text class="node-title" x="15" y="42">核对回执并补写</text>
+                <text class="node-sub" x="15" y="62">同一交付避免重复评论</text>
+              </g>
+              <g class="node studio" data-node="resend" transform="translate(357 390)">
+                <rect class="node-face" x="0" y="0" width="246" height="76" rx="9"/>
+                <text class="node-role" x="15" y="18">Studio</text>
+                <text class="node-title" x="15" y="42">重送原有退回意见</text>
+                <text class="node-sub" x="15" y="62">同一退回避免重复派工</text>
+              </g>
+              <a href="#drift" aria-label="处理后重新核对，查看分支前进与新版复测流程图"><g class="node studio" data-node="resolve" transform="translate(667 390)">
+                <rect class="node-face" x="0" y="0" width="246" height="76" rx="9"/>
+                <text class="node-role" x="15" y="18">Studio</text>
+                <text class="node-title" x="15" y="42">处理后重新核对</text>
+                <text class="node-sub" x="15" y="62">目标已前进时转入新版复测</text>
+                <path class="jump-mark" d="M 223 19 L 230 12 M 224 12 H 230 V 18" />
+              </g></a>
+              <g class="node studio" data-node="status" transform="translate(357 510)">
+                <rect class="node-face" x="0" y="0" width="246" height="76" rx="9"/>
+                <text class="node-role" x="15" y="18">Studio</text>
+                <text class="node-title" x="15" y="42">更新工单的真实状态</text>
+                <text class="node-sub" x="15" y="62">需要用户决定时显示下一步</text>
+              </g>
+            </svg>
+          </div>
+          <figcaption>本地 Git 已完成而 Studio 登记尚未完成时，先核对实际分支指向，再补登记并回写。恢复以已完成的步骤为依据。</figcaption>
+        </figure>
+      </section>
+
+      <section class="chapter" id="direct" aria-labelledby="direct-heading">
+        <header class="chapter-head">
+          <span class="figure-no">图 10</span>
+          <h2 id="direct-heading">接单时就选择「项目原目录」</h2>
+          <a class="back-to-contents" href="#contents">返回目录</a>
+        </header>
+        <p class="blurb">接单时选定执行位置。图 01 至 09 描述独立工作树开发后怎样在原工程验收。本图补充直接在项目原目录执行的基准检查。</p>
+        <figure>
+          <div class="chart-scroll" tabindex="0" role="region" aria-label="原目录直接执行流程图">
+            <svg class="chart" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 612" role="img" aria-labelledby="direct-svg-title direct-svg-desc">
+              <title id="direct-svg-title">接单时选择执行目录与基准变化的处理</title>
+              <desc id="direct-svg-desc">独立工作树走总览流程。原目录执行时，提交须核对批准的 Git 基准。基准变化后重新分析，请用户批准新版再复核交付。</desc>
+              <defs><marker id="arrow-direct" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto" markerUnits="userSpaceOnUse"><path d="M 0 0 L 8 4 L 0 8 L 1.5 4 Z" fill="#60726c"/></marker></defs>
+              <path class="connector" data-from="choose" data-to="independent" d="M 480 106 V 121 Q 480 128 473 128 H 177 Q 170 128 170 135 V 150" marker-end="url(#arrow-direct)" />
+              <path class="connector" data-from="choose" data-to="original" d="M 480 106 V 121 Q 480 128 487 128 H 783 Q 790 128 790 135 V 150" marker-end="url(#arrow-direct)" />
+              <path class="connector" data-from="original" data-to="base" d="M 790 226 V 270" marker-end="url(#arrow-direct)" />
+              <path class="connector" data-from="base" data-to="submit" d="M 790 346 V 361 Q 790 368 783 368 H 487 Q 480 368 480 375 V 390" marker-end="url(#arrow-direct)" />
+              <path class="connector" data-from="base" data-to="replan" d="M 790 346 V 390" marker-end="url(#arrow-direct)" />
+              <path class="connector" data-from="replan" data-to="approve" d="M 790 466 V 510" marker-end="url(#arrow-direct)" />
+              <path class="connector" data-from="approve" data-to="submit" d="M 667 548 H 642 Q 635 548 635 541 V 435 Q 635 428 628 428 H 603" marker-end="url(#arrow-direct)" />
+              <path class="connector" data-from="submit" data-to="review" d="M 480 466 V 510" marker-end="url(#arrow-direct)" />
+              <g class="edge-label" transform="translate(635 369)"><rect x="-31.5" y="-9" width="63" height="18" rx="3"/><text text-anchor="middle" y="4">基准一致</text></g>
+              <g class="edge-label" transform="translate(843 369)"><rect x="-31.5" y="-9" width="63" height="18" rx="3"/><text text-anchor="middle" y="4">基准变化</text></g>
+              <g class="node you" data-node="choose" transform="translate(357 30)">
+                <rect class="node-face" x="0" y="0" width="246" height="76" rx="9"/>
+                <text class="node-role" x="15" y="18">你</text>
+                <text class="node-title" x="15" y="42">选择执行位置</text>
+                <text class="node-sub" x="15" y="62">选定项目并记录开工基准</text>
+              </g>
+              <a href="#overview" aria-label="独立工作树验收，查看工单总览"><g class="node bot" data-node="independent" transform="translate(47 150)">
+                <rect class="node-face" x="0" y="0" width="246" height="76" rx="9"/>
+                <text class="node-role" x="15" y="18">Bot</text>
+                <text class="node-title" x="15" y="42">在独立工作树开发</text>
+                <text class="node-sub" x="15" y="62">原工程验收见图 01 至 09</text>
+                <path class="jump-mark" d="M 223 19 L 230 12 M 224 12 H 230 V 18" />
+              </g></a>
+              <g class="node bot" data-node="original" transform="translate(667 150)">
+                <rect class="node-face" x="0" y="0" width="246" height="76" rx="9"/>
+                <text class="node-role" x="15" y="18">Bot</text>
+                <text class="node-title" x="15" y="42">直接在项目原目录执行</text>
+                <text class="node-sub" x="15" y="62">改动写在日常使用的工程里</text>
+              </g>
+              <g class="node studio" data-node="base" transform="translate(667 270)">
+                <rect class="node-face" x="0" y="0" width="246" height="76" rx="9"/>
+                <text class="node-role" x="15" y="18">Studio · 核对</text>
+                <text class="node-title" x="15" y="42">核对批准的 Git 基准</text>
+                <text class="node-sub" x="15" y="62">提交和验收时检查原目录 HEAD</text>
+              </g>
+              <g class="node bot" data-node="submit" transform="translate(357 390)">
+                <rect class="node-face" x="0" y="0" width="246" height="76" rx="9"/>
+                <text class="node-role" x="15" y="18">Bot</text>
+                <text class="node-title" x="15" y="42">复核并提交交付</text>
+                <text class="node-sub" x="15" y="62">列出本单的改动和验证记录</text>
+              </g>
+              <g class="node you" data-node="replan" transform="translate(667 390)">
+                <rect class="node-face" x="0" y="0" width="246" height="76" rx="9"/>
+                <text class="node-role" x="15" y="18">你</text>
+                <text class="node-title" x="15" y="42">按当前提交重新分析</text>
+                <text class="node-sub" x="15" y="62">Bot 重新准备计划</text>
+              </g>
+              <g class="node you" data-node="approve" transform="translate(667 510)">
+                <rect class="node-face" x="0" y="0" width="246" height="76" rx="9"/>
+                <text class="node-role" x="15" y="18">你</text>
+                <text class="node-title" x="15" y="42">批准新版计划</text>
+                <text class="node-sub" x="15" y="62">有旧版下级任务时按提示先归档</text>
+              </g>
+              <g class="node you" data-node="review" transform="translate(357 510)">
+                <rect class="node-face" x="0" y="0" width="246" height="76" rx="9"/>
+                <text class="node-role" x="15" y="18">你</text>
+                <text class="node-title" x="15" y="42">在原工程验收</text>
+                <text class="node-sub" x="15" y="62">核对效果后通过或退回</text>
+              </g>
+            </svg>
+          </div>
+          <figcaption>选择「项目原目录」后沿用原目录的基准校验。独立工作树的验收方案会分别核对 Bot 的开工基准和用户实际验证的目标提交。</figcaption>
+        </figure>
+      </section>
+      </details>
+    </main>
+  </div>
+  <script>
+    (() => {
+      const links = Array.from(document.querySelectorAll('nav a'));
+      const sections = Array.from(document.querySelectorAll('.chapter'));
+      const full = document.getElementById('full');
+      function revealChapter() {
+        const target = document.getElementById(location.hash.slice(1));
+        if (target && target.classList.contains('chapter')) {
+          full.open = true;
+          requestAnimationFrame(() => target.scrollIntoView({ block: 'start' }));
+        }
+      }
+      revealChapter();
+      window.addEventListener('hashchange', revealChapter);
+      let wasOpenBeforePrint = false;
+      window.addEventListener('beforeprint', () => { wasOpenBeforePrint = full.open; full.open = true; });
+      window.addEventListener('afterprint', () => { full.open = wasOpenBeforePrint; });
+      function mark(id) {
+        links.forEach(link => {
+          if (link.getAttribute('href') === '#' + id) link.setAttribute('aria-current', 'location');
+          else link.removeAttribute('aria-current');
+        });
+      }
+      // Host previews may set a base URL. Keep local diagram links inside this document.
+      document.addEventListener('click', event => {
+        const link = event.target.closest('a[href^="#"]');
+        if (!link || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+        const id = link.getAttribute('href').slice(1);
+        const target = document.getElementById(id);
+        if (!target) return;
+        event.preventDefault();
+        if (id === 'top') full.open = false;
+        else if (target.classList.contains('chapter') || id === 'contents') full.open = true;
+        if (window.parent === window && location.hash !== '#' + id) location.hash = id;
+        target.scrollIntoView({ block: 'start' });
+        mark(id === 'top' || id === 'contents' ? 'overview' : id);
+      });
+      let queued = false;
+      document.addEventListener('scroll', () => {
+        if (!full.open || queued) return;
+        queued = true;
+        requestAnimationFrame(() => {
+          queued = false;
+          if (window.scrollY + innerHeight >= document.documentElement.scrollHeight - 3) {
+            mark(sections[sections.length - 1].id);
+            return;
+          }
+          const active = sections.filter(section => section.getBoundingClientRect().top <= Math.min(180, innerHeight * 0.28)).pop();
+          mark(active ? active.id : 'overview');
+        });
+      }, { passive: true });
+    })();
+  </script>
+</body>
+</html>

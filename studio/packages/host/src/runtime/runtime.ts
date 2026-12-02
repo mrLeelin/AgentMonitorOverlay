@@ -5,7 +5,7 @@ import { newId, type HostEventInput, type SessionItemInput, type Store } from ".
 import { unreadDelivery, withDelivery } from "./items.js";
 import { profileGone } from "./profiles.js";
 import { consumeMessagePurpose, currentMessagePurpose, isBotConversationInput, joinsPurpose, keepsAcceptance, queueMessagePurpose, startTurnPurpose } from "./message-purpose.js";
-import { botSessionPromptKey } from "../features/bots/data.js";
+import { assertBotTaskEnabled, botSessionPromptKey, taskExecutor } from "../features/bots/data.js";
 import type { SessionGoalState, SessionGoalUpdate, ContextBreakdown } from "@amo-studio/protocol";
 
 // What HostService needs from a runtime, and a router that sends each call to the runtime a session (or profile)
@@ -184,6 +184,8 @@ export class RuntimeRouter extends EventEmitter<RuntimeEvents> implements Sessio
   checkTaskWorktree: (taskId: Id, cwd: string | undefined, work: boolean) => void = () => undefined;
   checkTaskDependencies: (taskId: Id, purpose: MessagePurpose, sessionId?: Id, confirmedEarly?: readonly Id[]) => void = () => undefined;
   checkLeadBoundary: (sessionId: Id) => void = () => undefined;
+  checkLeadRestore: (sessionId: Id) => void = (sessionId) => this.checkLeadBoundary(sessionId);
+  checkLeadOptions: (sessionId: Id, options: SessionOptions) => void = (sessionId) => this.checkLeadBoundary(sessionId);
   private context: { task: (taskId: Id) => string; session: (sessionId: Id) => string; goal?: (sessionId: Id) => string; startup?: (taskId: Id) => string; validate: (sessionId: Id, itemId: Id) => boolean; checkStart?: (taskId: Id, freeze: boolean, sessionId?: Id) => void; defer?: (sessionId: Id, text: string, images: readonly Attachment[], options: SendOptions) => Promise<{ mode: SendMode }> } | null = null;
   private readonly purposeBoundaries = new Map<Id, Id>();
   private readonly dispatching = new Map<Id, { purpose: MessagePurpose; done: Promise<void> }>();
@@ -327,6 +329,7 @@ export class RuntimeRouter extends EventEmitter<RuntimeEvents> implements Sessio
     const checkStart = (freeze: boolean) => {
       this.checkLeadStart(input);
       if (!input.taskId) return;
+      if (!input.leadSessionId && taskExecutor(this.store, input.taskId)) assertBotTaskEnabled(this.store, input.taskId);
       // A reserved read-only lead uses the project directory. A prior execution checkout stays with the handoff.
       if (!input.leadSessionId) this.checkTaskWorktree(input.taskId, input.cwd, !!purpose && !keepsAcceptance(purpose));
       if (purpose) this.checkTaskDependencies(input.taskId, purpose, undefined, input.confirmedEarly);
@@ -377,6 +380,7 @@ export class RuntimeRouter extends EventEmitter<RuntimeEvents> implements Sessio
     this.checkLeadTurn(sessionId);
     const session = this.store.getSession(sessionId);
     if (!session?.taskId) return;
+    if (!session.botLeadTerm && taskExecutor(this.store, session.taskId)) assertBotTaskEnabled(this.store, session.taskId);
     if (!session.botLeadTerm) this.checkTaskWorktree(session.taskId, session.cwd ?? undefined, !keepsAcceptance(purpose));
     this.checkTaskDependencies(session.taskId, purpose, sessionId, confirmedEarly);
     this.context?.checkStart?.(session.taskId, false, sessionId);
@@ -521,7 +525,7 @@ export class RuntimeRouter extends EventEmitter<RuntimeEvents> implements Sessio
     return this.forSession(sessionId).choices(session.profileId);
   }
   setOptions(sessionId: Id, options: SessionOptions) {
-    this.checkLeadBoundary(sessionId);
+    this.checkLeadOptions(sessionId, options);
     return this.forSession(sessionId).setOptions(sessionId, options);
   }
   async usage(profileId: Id, refresh: boolean): Promise<AccountUsage | AccountUsage[] | null> {
@@ -565,7 +569,7 @@ export class RuntimeRouter extends EventEmitter<RuntimeEvents> implements Sessio
   }
   unarchive(sessionId: Id) {
     const session = this.store.getSession(sessionId);
-    if (session?.taskId && !session.botLeadTerm) this.checkLeadBoundary(sessionId);
+    if (session?.taskId && !session.botLeadTerm) this.checkLeadRestore(sessionId);
     return this.forSession(sessionId).unarchive(sessionId);
   }
   respondApproval(sessionId: Id, approvalId: string, decision: ApprovalDecision) {

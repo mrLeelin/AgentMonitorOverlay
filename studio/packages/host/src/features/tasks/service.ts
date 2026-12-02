@@ -8,15 +8,17 @@ import { Feature } from "../../core/feature.js";
 import { managesTask } from "../../core/role.js";
 import { fillDefaults, readModelPrefs } from "../../core/model-prefs.js";
 import { checkSetups } from "../sessions/setups.js";
-import { assertBotTaskEnabled, isBotTask } from "../bots/data.js";
-import { assertPlaneManagedBase, isPlaneBotWorker, planeBotWorkerSession, planeBotWorkspaceId, planeManagedMemberVersion, planeManagedScope } from "../../store/plane-bot.js";
-import { supportsBotRuntime } from "@amo-studio/protocol";
+import { assertBotTaskEnabled, botInstructions, botPermission, enabledExecutorBot, isBotTask, saveTaskExecutor, taskExecutor, type TaskExecutor } from "../bots/data.js";
+import { readBotFiles } from "../bots/files.js";
+import { configuredBotSkills } from "../bots/skills.js";
+import { assertPlaneManagedBase, isPlaneBotWorker, planeBotWorkerSession, planeBotWorkspaceId, planeManagedMemberVersion, planeManagedScope, planeSelfTestTask, planeSharedUnityWorker } from "../../store/plane-bot.js";
+import { defaultBotPermission, supportsBotRuntime } from "@amo-studio/protocol";
 import { createForkWorktree } from "../sessions/fork-worktree.js";
 import { TaskLeadPromotion } from "./lead-promotion.js";
 import { currentMessagePurpose, keepsAcceptance } from "../../runtime/message-purpose.js";
 import { publicMessagePurpose } from "../../core/public-message-purpose.js";
 import { BotLeadStore, leadSessionShape } from "../../store/bot-leads.js";
-import { appointmentRequired, assertDistinctLeadChain } from "../../core/bot-lead-access.js";
+import { appointmentRequired, assertDistinctLeadChain, isLocalLeadSession } from "../../core/bot-lead-access.js";
 
 /** Tasks: creating, renaming, moving, archiving, their sessions; bringing older data into structure v2. */
 export class TasksFeature extends Feature<"canvases" | "config" | "mcp" | "remote" | "sessions"> {
@@ -232,7 +234,10 @@ export class TasksFeature extends Feature<"canvases" | "config" | "mcp" | "remot
    * session starts at once; without, the task is only filed (待办 unless another column is given).
    */
   async createTask(input: NewTaskInput, link?: (task: Task) => void): Promise<{ task: Task; session: Session | null }> {
-    if (input.lead === true) appointmentRequired();
+    const executor = this.prepareExecutor(input);
+    const localLead = input.leadMode === "local" && input.lead === true;
+    if (input.lead === true && !localLead) appointmentRequired();
+    if (localLead && input.worktree !== undefined) throw new HostError("bad_request", "主控任务在项目目录中只读运行，请将独立工作树分配给执行任务。");
     if (input.managerTaskId && planeManagedScope(this.store, input.managerTaskId)) throw new HostError("conflict", "请在 Plane 主控的已批准计划下派工。");
     const workspace = input.workspaceId ? this.requireLiveWorkspace(input.workspaceId) : this.commonWorkspace();
     const topic = input.topicId ? this.requireLiveTopic(input.topicId) : null;
@@ -241,6 +246,7 @@ export class TasksFeature extends Feature<"canvases" | "config" | "mcp" | "remot
     }
     if (input.firstSession) {
       this.requireProfile(input.firstSession.profileId);
+      if (localLead) this.checkLocalLeadInput(input.firstSession);
       if (input.firstSession.workspaceId && input.firstSession.workspaceId !== workspace.id) throw new HostError("bad_request", "a task's sessions run in the task's own workspace");
       this.firstImages(input.firstSession);
       const resumeFrom = this.resumeFrom(input.firstSession);
@@ -263,7 +269,12 @@ export class TasksFeature extends Feature<"canvases" | "config" | "mcp" | "remot
     }
     let task: Task | undefined;
     try {
-      task = this.createTaskRecord({ ...input, title: input.title?.trim() || input.firstSession?.text?.trim().slice(0, 60), firstMessage: input.firstSession ? "" : input.firstMessage, column: input.firstSession ? "doing" : input.column }, link);
+      const bind = executor ? (created: Task) => {
+        enabledExecutorBot(this.store, executor.bot.id);
+        saveTaskExecutor(this.store, created.id, executor);
+        link?.(created);
+      } : link;
+      task = this.createTaskRecord({ ...input, title: input.title?.trim() || input.firstSession?.text?.trim().slice(0, 60), firstMessage: input.firstSession ? "" : input.firstMessage, column: input.firstSession ? "doing" : input.column }, bind);
       const { subsessions: _setups, ...first } = input.firstSession ?? { profileId: "" };
       const session = input.firstSession ? await this.startSession({ taskId: task.id, topicId: null }, workspace, first, worktree?.cwd) : null;
       if (session && setups.length) this.f.sessions.rememberSetups(session.id, setups);
@@ -276,32 +287,59 @@ export class TasksFeature extends Feature<"canvases" | "config" | "mcp" | "remot
     }
   }
 
+  private prepareExecutor(input: NewTaskInput): TaskExecutor | undefined {
+    const id = input.executorBotId;
+    if (id === undefined) return;
+    if (typeof id !== "string" || !id.trim() || id.length > 200) throw new HostError("bad_request", "请选择有效的机器人。");
+    const first = input.firstSession;
+    if (!first || typeof first.text !== "string" || !first.text.trim() || first.resumeFrom !== undefined || input.lead || input.leadMode) {
+      throw new HostError("bad_request", "机器人执行需要填写第一句话并直接开始新的任务会话。");
+    }
+    const bot = readBotFiles(this.store, id, enabledExecutorBot(this.store, id));
+    const profile = this.requireProfile(bot.profileId);
+    if (!supportsBotRuntime(profile.runtime) || profile.unavailable || profile.hidden) throw new HostError("bad_request", "这个机器人的模型渠道当前不可用，请检查机器人运行配置。");
+    if (first.profileId !== profile.id) throw new HostError("conflict", "机器人的模型渠道已变更，请刷新后重新选择。");
+    const claudeBaseUrl = profile.provider ? this.options.channels?.claudeProviders[profile.provider]?.baseUrl : undefined;
+    return {
+      bot: { id, name: bot.name, profileId: profile.id, avatar: bot.avatar }, profileId: profile.id,
+      options: { model: bot.model ?? undefined, effort: bot.effort ?? undefined, fast: bot.fast ?? undefined, permission: botPermission(bot.permission, profile.runtime, claudeBaseUrl) },
+      prompt: botInstructions(bot), skills: configuredBotSkills(this.store, bot.skills),
+    };
+  }
+
   /** The same task creation rules, without a runtime await: plans can file their whole split atomically. */
   createTaskRecord(input: Omit<NewTaskInput, "firstSession">, link?: (task: Task) => void, planePlanHash?: string): Task {
-    if (input.lead === true && !link) appointmentRequired();
+    if (input.leadMode !== undefined && (input.leadMode !== "local" || input.lead !== true)) throw new HostError("bad_request", "主控任务设置无效。");
+    const localLead = input.leadMode === "local";
+    if (input.lead === true && !localLead && !link) appointmentRequired();
+    if (localLead && !input.topicId) throw new HostError("bad_request", "请先选择专题，再新建主控任务。");
     const workspace = input.workspaceId ? this.requireLiveWorkspace(input.workspaceId) : this.commonWorkspace();
     const topic = input.topicId ? this.requireLiveTopic(input.topicId) : null;
     if (input.column !== undefined && !TASK_COLUMNS.includes(input.column)) throw new HostError("bad_request", `unknown column ${String(input.column)}`);
     const first = firstMessageInput(input.firstMessage);
     const firstMessage = first.text;
     const firstMessageAttachments = this.f.sessions.images(first.attachments).map((a) => a.id);
-    const title = input.title?.trim() || firstMessage.split("\n")[0]!.slice(0, 60);
+    const title = input.title?.trim() || firstMessage.split("\n")[0]!.slice(0, 60) || (localLead ? "主控任务" : "");
     const column = input.column ?? "todo";
     const managerTaskId = this.checkManager({ id: "", workspaceId: workspace.id, topicId: topic?.id ?? null }, input.managerTaskId ?? null);
     const plane = managerTaskId ? planeManagedScope(this.store, managerTaskId) : undefined;
     if (plane && (plane.plan_hash !== planePlanHash || plane.workspace_id !== workspace.id)) throw new HostError("conflict", "Plane 工单下级须从已批准的本地项目和派工计划创建。");
     const description = input.description?.trim() ?? "";
     if (description.length > TASK_DESCRIPTION_MAX) throw new HostError("bad_request", "任务说明过长。");
-    const create = () => this.store.createTask({ title, workspaceId: workspace.id, topicId: topic?.id ?? null, column, lead: input.lead === true, managerTaskId, description, firstMessage, firstMessageAttachments });
+    const create = () => this.store.createTask({ title, workspaceId: workspace.id, topicId: topic?.id ?? null, column, lead: input.lead === true, ...(localLead ? { leadMode: "local" as const } : {}), managerTaskId, description, firstMessage, firstMessageAttachments });
     const appointments = new BotLeadStore(this.store);
-    let managedCard = false;
-    for (let id = managerTaskId; id && !managedCard; id = this.store.getTask(id)?.managerTaskId ?? null) managedCard = !!appointments.currentTerm(id);
-    const task = managedCard || link ? this.host.transaction(() => {
+    let managedCard = localLead && column !== "todo";
+    for (let id = managerTaskId; id && !managedCard; id = this.store.getTask(id)?.managerTaskId ?? null) {
+      managedCard = !!appointments.currentTerm(id) || this.store.getTask(id)?.leadMode === "local";
+    }
+    const placeOnStart = !!topic && column !== "todo";
+    const task = managedCard || link || placeOnStart ? this.host.transaction(() => {
       const created = create();
       if (plane) this.store.db.prepare("INSERT INTO plane_bot_managed_members (task_id, job_id, plan_hash) VALUES (?, ?, ?)").run(created.id, plane.job_id, plane.plan_hash);
       link?.(created);
-      if (created.lead && !appointments.currentTerm(created.id)) appointmentRequired(created.id);
+      if (created.lead && !localLead && !appointments.currentTerm(created.id)) appointmentRequired(created.id);
       if (managedCard) this.f.canvases.ensureManagementCards(created.id);
+      else if (placeOnStart) this.f.canvases.setTaskOnCanvas(created.id, { onCanvas: true });
       return this.store.getTask(created.id)!;
     }) : create();
     this.publish({ type: "task.upserted", task });
@@ -336,19 +374,20 @@ export class TasksFeature extends Feature<"canvases" | "config" | "mcp" | "remot
     }
     const current = this.requireTask(id);
     if (current.remote) throw new HostError("read_only", `这是 ${current.remote.name} 上的远程任务：状态、说明和专题跟着那台电脑走，这里不能改（名字可以改，会改到那边）`);
-    if (patch.lead === true && !new BotLeadStore(this.store).currentTerm(id)) appointmentRequired(id);
+    if (patch.lead === true && current.leadMode !== "local" && !new BotLeadStore(this.store).currentTerm(id)) appointmentRequired(id);
     const clean: Partial<Pick<Task, "title" | "column" | "workspaceId" | "topicId" | "description" | "firstMessage" | "firstMessageAttachments" | "lead" | "relayAuto" | "managerTaskId">> = {};
     const children = this.store.listTasks().filter((t) => t.managerTaskId === id);
     if (patch.lead === false && children.length) throw new HostError("conflict", "请先转交或解除所有直属任务，再取消主控。");
     const nextTopic = patch.topicId === undefined ? current.topicId : (patch.topicId === null || patch.topicId === "" ? null : String(patch.topicId));
     const nextWorkspace = patch.workspaceId === undefined ? current.workspaceId : (patch.workspaceId ? String(patch.workspaceId) : this.commonWorkspace().id);
+    if (current.leadMode === "local" && patch.lead !== false && !nextTopic) throw new HostError("conflict", "主控任务需要保留在专题里。");
     const plane = planeManagedScope(this.store, id);
     if (plane && (nextWorkspace !== current.workspaceId || nextTopic !== current.topicId || (patch.managerTaskId !== undefined && (patch.managerTaskId || null) !== (current.managerTaskId ?? null)))) {
       throw new HostError("conflict", "Plane 专属主控和下级的项目、专题及归属由已批准计划绑定。");
     }
     if (!plane && typeof patch.managerTaskId === "string" && planeManagedScope(this.store, patch.managerTaskId)) throw new HostError("conflict", "Plane 工单的执行任务须由主控按批准计划派工。");
     const assignments = new BotLeadStore(this.store);
-    if (patch.column === "done" && current.lead && !current.managerTaskId && assignments.currentTerm(id)) {
+    if (patch.column === "done" && current.lead && !current.managerTaskId && (current.leadMode === "local" || assignments.currentTerm(id))) {
       const result = this.latestDelivery(id);
       if (result?.state !== "accepted" || result.reviewedBy !== "user") throw new HostError("conflict", "请在「交付与验收」中验收当前最终交付后再完成任务。");
     }
@@ -392,6 +431,7 @@ export class TasksFeature extends Feature<"canvases" | "config" | "mcp" | "remot
       if (workspaceId !== current.workspaceId) {
         const planeWorkspace = planeBotWorkspaceId(this.store, id);
         if (planeWorkspace && workspaceId !== planeWorkspace) throw new HostError("conflict", "Plane Bot 执行任务须保留接单时的 Git 项目。");
+        if (current.leadMode === "local" && this.store.listSessions({ taskId: id }).some((session) => session.kind === "main")) throw new HostError("conflict", "已有主控会话使用当前项目，请在新项目新建主控任务。");
         if (this.f.remote.grants.of(id).length) throw new HostError("conflict", "请先收回这个任务的远程授权，再切换工作区。");
         if (this.hasStartingSession(id)) throw new HostError("conflict", "任务有会话正在创建，等待创建结束后再切换工作区。");
       }
@@ -402,10 +442,13 @@ export class TasksFeature extends Feature<"canvases" | "config" | "mcp" | "remot
       if (topicId !== current.topicId) clean.topicId = topicId;
     }
     const reassigning = clean.managerTaskId !== undefined && clean.managerTaskId !== (current.managerTaskId ?? null);
+    const startingTopicTask = !!nextTopic && current.column === "todo" && clean.column === "doing";
     if (reassigning) this.checkManagementPlacement({ ...current, ...clean });
     const update = () => {
-      if (clean.topicId !== undefined && current.topicId) this.f.canvases.leaveCanvas(current.topicId, id);
+      const movingLocalLead = current.leadMode === "local" && clean.topicId !== undefined;
+      if (!movingLocalLead && clean.topicId !== undefined && current.topicId) this.f.canvases.leaveCanvas(current.topicId, id);
       const task = this.store.updateTask(id, clean);
+      if (movingLocalLead && current.topicId) this.f.canvases.leaveCanvas(current.topicId, id);
       // A former lead can load writable tools as a worker. Its old isolation proof must not survive another promotion.
       if (clean.lead === false && current.lead) {
         for (const session of this.store.listSessions({ taskId: id })) {
@@ -415,10 +458,11 @@ export class TasksFeature extends Feature<"canvases" | "config" | "mcp" | "remot
       }
       this.publish({ type: "task.upserted", task });
       if (clean.topicId) this.f.canvases.joinCanvas(clean.topicId, id);
+      if (startingTopicTask) this.f.canvases.setTaskOnCanvas(id, { onCanvas: true });
       if (reassigning && task.topicId) this.f.canvases.ensureAppointedCards(task.topicId);
       return task;
     };
-    return reassigning || clean.topicId !== undefined ? this.host.transaction(update) : update();
+    return reassigning || clean.topicId !== undefined || startingTopicTask ? this.host.transaction(update) : update();
   }
 
   /** Archives the task with all its sessions (forks and subagents included). */
@@ -521,9 +565,10 @@ export class TasksFeature extends Feature<"canvases" | "config" | "mcp" | "remot
     this.host.transaction(() => {
       const restored = this.store.updateTask(id, { archivedAt: null });
       this.publish({ type: "task.upserted", task: restored });
-      if (restored.topicId) this.f.canvases.ensureAppointedCards(restored.topicId);
+      if (restored.leadMode === "local" && restored.column !== "todo") this.f.canvases.ensureManagementCards(restored.id);
+      else if (restored.topicId) this.f.canvases.ensureAppointedCards(restored.topicId);
     });
-    if (!task.lead) await this.unarchiveSessions(this.store.listSessions({ taskId: id }), since);
+    if (!task.lead || task.leadMode === "local") await this.unarchiveSessions(this.store.listSessions({ taskId: id }), since);
     return this.store.getTask(id)!;
   }
 
@@ -535,17 +580,30 @@ export class TasksFeature extends Feature<"canvases" | "config" | "mcp" | "remot
     if (input.workspaceId && input.workspaceId !== task.workspaceId) throw new HostError("bad_request", "a task's sessions run in the task's own workspace");
     this.requireProfile(input.profileId);
     this.firstImages(input);
-    const first = this.store.listSessions({ taskId }).length === 0;
-    return this.trackSessionStart(taskId, async () => {
+    const first = this.store.listSessions({ taskId }).length === 0 || this.isUnstartedTopicTodo(taskId);
+    const start = async () => {
       const session = await this.startSession({ taskId: task.id, topicId: null }, this.requireWorkspace(task.workspaceId), input, undefined, beforeDispatch, confirmedEarly);
       // Keep first-turn initialization active through the column event: the same frozen requirement is already
       // in the initial input, so the inbox must not race it with another automatic notification.
-      if (first && (input.text?.trim() || input.attachments?.length) && this.followsSessions(taskId, "todo")) {
-        this.updateTask(taskId, { column: "doing" });
-        if (!this.store.listSessions({ taskId }).some(sessionMoving)) this.sessionStopped(taskId);
+      if (first && input.purpose !== "inquiry" && (input.text?.trim() || input.attachments?.length)) {
+        this.startFiledTask(taskId);
       }
       return session;
-    }, publicMessagePurpose(input.purpose) === "inquiry");
+    };
+    return task.leadMode === "local" ? start() : this.trackSessionStart(taskId, start, publicMessagePurpose(input.purpose) === "inquiry");
+  }
+
+  /** An empty session on a filed task only opens its composer. The first accepted work input starts it. */
+  isUnstartedTopicTodo(taskId: Id | null): boolean {
+    const task = taskId && this.store.getTask(taskId);
+    return !!task && !!task.topicId && !task.archivedAt && !task.remote && task.column === "todo" &&
+      !this.store.listSessions({ taskId: task.id }).some((s) => s.goal?.status === "active" || this.store.hasWorkInput(s.id));
+  }
+
+  startFiledTask(taskId: Id): void {
+    if (!this.followsSessions(taskId, "todo")) return;
+    this.updateTask(taskId, { column: "doing" });
+    if (!this.store.listSessions({ taskId }).some(sessionMoving)) this.sessionStopped(taskId);
   }
 
   /** The images the first message carries, checked before anything is created; DSH sessions take none. */
@@ -578,7 +636,21 @@ export class TasksFeature extends Feature<"canvases" | "config" | "mcp" | "remot
   }
 
   async startSession(owner: { taskId: Id | null; topicId: Id | null }, workspace: Workspace, input: NewSessionInput, cwd?: string, beforeDispatch?: () => void, confirmedEarly?: readonly Id[]): Promise<Session> {
+    const task = owner.taskId ? this.requireTask(owner.taskId) : undefined;
+    const localLead = task?.leadMode === "local";
+    if (localLead) {
+      this.checkLocalLeadInput(input);
+      if (cwd || this.hasStartingSession(task.id) || this.store.listSessions({ taskId: task.id }).some((session) => session.kind === "main" && !session.archivedAt)) {
+        throw new HostError("conflict", "主控任务只能有一个只读主会话，请继续使用已有会话。");
+      }
+    }
+    const selfTest = planeSelfTestTask(this.store, owner.taskId);
+    if (selfTest && (cwd !== selfTest.cwd || input.resumeFrom || this.requireProfile(input.profileId).runtime !== "codex")) {
+      throw new HostError("read_only", "Plane 自测只能在它的隔离验收目录启动。请从工单重跑自测。");
+    }
     assertBotTaskEnabled(this.store, owner.taskId);
+    const executor = taskExecutor(this.store, owner.taskId);
+    if (executor && (input.profileId !== executor.profileId || input.resumeFrom !== undefined)) throw new HostError("bad_request", "这个任务的会话须使用所选机器人及其模型渠道。");
     if (isBotTask(this.store, owner.taskId) && !supportsBotRuntime(this.requireProfile(input.profileId).runtime)) throw new HostError("bad_request", "请选择支持 Bot 的模型渠道。");
     const planeWorkspace = owner.taskId ? planeBotWorkspaceId(this.store, owner.taskId) : undefined;
     if (owner.taskId && planeWorkspace) {
@@ -587,13 +659,29 @@ export class TasksFeature extends Feature<"canvases" | "config" | "mcp" | "remot
       cwd ??= planeBotWorkerSession(this.store, owner.taskId, planeWorkspace)?.cwd ?? undefined;
       if (!cwd || !statSync(cwd, { throwIfNoEntry: false })?.isDirectory()) throw new HostError("conflict", "执行任务的独立工作树不可用，请检查原执行会话的工作目录。");
     }
-    return this.trackSessionStart(owner.taskId, () => this.startPreparedSession(owner, workspace, input, cwd, beforeDispatch, confirmedEarly), publicMessagePurpose(input.purpose) === "inquiry");
+    const start = () => this.startPreparedSession(owner, workspace, input, cwd, beforeDispatch, confirmedEarly);
+    const preservesAcceptance = publicMessagePurpose(input.purpose) === "inquiry";
+    return localLead ? this.trackStart(owner.taskId, start, preservesAcceptance) : this.trackSessionStart(owner.taskId, start, preservesAcceptance);
+  }
+
+  private checkLocalLeadInput(input: NewSessionInput): void {
+    const profile = this.requireProfile(input.profileId);
+    if (input.resumeFrom) throw new HostError("bad_request", "主控任务需要新建只读会话。");
+    if (!supportsBotRuntime(profile.runtime) || profile.unavailable || profile.hidden) throw new HostError("bad_request", "请选择支持只读主控的 Codex、Claude 或 DeepSeek 模型渠道。");
   }
 
   /** Includes forks: an in-flight runtime request may not have saved its session yet. */
   async trackSessionStart<T>(taskId: Id | null, start: () => Promise<T>, preservesAcceptance = false): Promise<T> {
     if (taskId && new BotLeadStore(this.store).currentTerm(taskId)) throw new HostError("read_only", "任命主控使用任务上指定的只读会话。");
-    if (taskId && this.store.getTask(taskId)?.lead) appointmentRequired(taskId);
+    if (taskId) {
+      const task = this.store.getTask(taskId);
+      if (task?.leadMode === "local") throw new HostError("read_only", "主控任务请使用原有只读主会话。");
+      if (task?.lead) appointmentRequired(taskId);
+    }
+    return this.trackStart(taskId, start, preservesAcceptance);
+  }
+
+  private async trackStart<T>(taskId: Id | null, start: () => Promise<T>, preservesAcceptance: boolean): Promise<T> {
     if (taskId) {
       this.sessionStarts.set(taskId, (this.sessionStarts.get(taskId) ?? 0) + 1);
       if (!preservesAcceptance) this.workSessionStarts.set(taskId, (this.workSessionStarts.get(taskId) ?? 0) + 1);
@@ -664,6 +752,10 @@ export class TasksFeature extends Feature<"canvases" | "config" | "mcp" | "remot
         if (!session || !leadSessionShape(this.store, session, term)) throw new HostError("conflict", "正在等待主控专属会话启动。");
         return session;
       }
+      if (task.leadMode === "local") {
+        const session = this.store.listSessions({ taskId }).find((candidate) => isLocalLeadSession(this.store, candidate, { allowPaused: true }));
+        return session ?? this.addSession(taskId, { profileId });
+      }
       const session = this.store.listSessions({ taskId }).filter((s) => s.kind === "main" && !s.archivedAt && s.writer !== "archived").sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
       return session ?? this.addSession(taskId, { profileId });
     })().finally(() => this.mainSessionStarts.delete(taskId));
@@ -676,9 +768,14 @@ export class TasksFeature extends Feature<"canvases" | "config" | "mcp" | "remot
   private async startPreparedSession(owner: { taskId: Id | null; topicId: Id | null }, workspace: Workspace, input: NewSessionInput, cwd?: string, beforeDispatch?: () => void, confirmedEarly?: readonly Id[]): Promise<Session> {
     const purpose = publicMessagePurpose(input.purpose);
     const original = owner.taskId ? this.requireTask(owner.taskId) : undefined;
+    if (planeSharedUnityWorker(this.store, owner.taskId) && this.requireProfile(input.profileId).runtime !== "codex") {
+      throw new HostError("bad_request", "共享 Unity 工单当前须使用支持工作区隔离的 Codex 执行会话。");
+    }
+    const executor = taskExecutor(this.store, owner.taskId);
     const check = () => {
       if (original) {
         const current = this.requireTask(original.id);
+        if (executor) assertBotTaskEnabled(this.store, current.id);
         const plane = planeManagedScope(this.store, current.id);
         if (plane && !current.lead && purpose !== "inquiry") assertPlaneManagedBase(this.store, plane);
         if (current.archivedAt || current.remote || current.workspaceId !== original.workspaceId || current.topicId !== original.topicId || current.managerTaskId !== original.managerTaskId) {
@@ -687,12 +784,14 @@ export class TasksFeature extends Feature<"canvases" | "config" | "mcp" | "remot
         this.requireLiveWorkspace(workspace.id);
         if (current.topicId) this.requireLiveTopic(current.topicId);
         if (new BotLeadStore(this.store).currentTerm(current.id)) throw new HostError("read_only", "任命主控使用任务上指定的只读会话。");
-        if (current.lead) appointmentRequired(current.id);
+        if (current.leadMode !== original.leadMode) throw new HostError("conflict", "会话启动前任务职责已变化，请刷新后重试。");
+        if (current.lead && current.leadMode !== "local") appointmentRequired(current.id);
       }
       beforeDispatch?.();
     };
     check();
-    const options = await this.withDefaults(input.profileId, sessionOptions(input.options));
+    const options = await this.withDefaults(input.profileId, executor ? { ...executor.options } : sessionOptions(input.options));
+    if (original?.leadMode === "local") options.permission = defaultBotPermission(this.requireProfile(input.profileId).runtime);
     // MCP 设置 (2026-11-04): no level of its own for a task; a new session goes on with the task's latest choices.
     if (!options.mcp) {
       const inherited = this.f.mcp.inherited(owner.taskId);

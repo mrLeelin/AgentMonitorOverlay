@@ -44,7 +44,7 @@ const status = (status: Session["status"]) => host.publish({ type: "session.upse
 
 it("returns instructions to the old MCP entry without writing a promotion", async () => {
   const tool = amoToolsFor(host, { sessionId: source.id }).find((candidate) => candidate.name === "task_set_lead")!;
-  expect(await tool.run({ summary })).toMatchObject({ isError: true, content: [{ text: expect.stringContaining("选择机器人带队") }] });
+  expect(await tool.run({ summary })).toMatchObject({ isError: true, content: [{ text: expect.stringContaining("总主控在团队工单接单时建立") }] });
   expect(store.getKv(key)).toBeUndefined();
   expect(store.getTask(task.id)?.lead).toBeFalsy();
   expect(store.getSession(source.id)?.archivedAt).toBeNull();

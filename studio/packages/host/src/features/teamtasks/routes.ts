@@ -1,6 +1,6 @@
-import { TEAM_TASK_BODY_LIMIT, type PlaneBotApproval, type PlaneBotDecision, type PlaneBotIntake, type PlaneBotPlanChoice, type PlaneBotReplan, type PlanePersonalDraft, type PlaneTaskDraft, type PlaneWorkItemChange, type TeamBoardChange, type TeamTaskChange } from "@amo-studio/protocol";
+import { TEAM_TASK_BODY_LIMIT, type PlaneBotApproval, type PlaneBotDecision, type PlaneBotIntake, type PlaneBotPlanChoice, type PlaneBotReplan, type PlaneOriginalReviewAction, type PlanePersonalDraft, type PlaneTaskDraft, type PlaneUnityReviewInput, type PlaneWorkItemChange, type TeamBoardChange, type TeamTaskChange } from "@amo-studio/protocol";
 import { HostError } from "../../core/shared.js";
-import { bytes, obj, route, type Route } from "../../http/route.js";
+import { bytes, FileReply, obj, route, type Route } from "../../http/route.js";
 import type { HostService } from "../../service.js";
 
 export function teamTasksRoutes(service: HostService): Route[] {
@@ -54,6 +54,19 @@ export function teamTasksRoutes(service: HostService): Route[] {
     route("GET /api/team-board/local/:id/bot", ({ params }) => bots.forTask(params.id)),
     route("POST /api/team-board/local/:id/bot/retry", ({ params }) => bots.retry(params.id)),
     route("POST /api/team-board/local/:id/bot/check", ({ params, body }) => bots.check(params.id, obj(body).resultId)),
+    route("POST /api/team-board/local/:id/bot/original-review", ({ params, body }) => bots.originalReview(params.id, obj(body) as PlaneOriginalReviewAction)),
+    route("POST /api/team-board/local/:id/bot/unity-review", ({ params, body }) => bots.unityReview(params.id, obj(body) as PlaneUnityReviewInput)),
+    route("POST /api/team-board/local/:id/bot/unity-review/:runId/record", async ({ params }) => {
+      service.requireTeamTasks();
+      await bots.unityReviews.record(params.id, params.runId);
+      return bots.forTask(params.id);
+    }),
+    route("GET /api/team-board/local/:id/bot/unity-review/:runId/:kind", ({ params }) => {
+      service.requireTeamTasks();
+      if (params.kind !== "video" && params.kind !== "log" && params.kind !== "capture") throw new HostError("not_found", "找不到运行证据。");
+      const media = bots.unityReviews.media(params.id, params.runId, params.kind);
+      return new FileReply(media.path, params.kind === "video" ? "video/mp4" : "text/plain; charset=utf-8", { rangeSize: media.size, fresh: true });
+    }, { queryToken: true }),
     route("GET /api/team-board/local/:id/bot/review-files/:resultId", ({ params, query }) => bots.reviewFiles(params.id, params.resultId, query.get("workspace"))),
     route("POST /api/team-board/plane/work-items/:id/copy", ({ params, body }) => {
       const input = body as { source?: unknown; workspaceId?: unknown; viewerId?: unknown; topicId?: unknown; requestId?: unknown; draft?: PlanePersonalDraft } | undefined;

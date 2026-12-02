@@ -25,6 +25,7 @@ export function toTask(r: Row): Task {
   return {
     id: str(r.id),
     ...(typeof r.bot_id === "string" ? { botId: r.bot_id } : {}),
+    ...(typeof r.executor_bot === "string" ? { executorBot: JSON.parse(r.executor_bot) as NonNullable<Task["executorBot"]> } : {}),
     title: str(r.title),
     // NULL only for tasks of the old cross-workspace area until the Host resolves them at start-up.
     workspaceId: strOrNull(r.workspace_id) ?? "",
@@ -36,6 +37,7 @@ export function toTask(r: Row): Task {
     ...(typeof r.first_message === "string" && r.first_message ? { firstMessage: r.first_message } : {}),
     ...(r.first_message_attachments ? { firstMessageAttachments: JSON.parse(str(r.first_message_attachments)) as Id[] } : {}),
     ...(Number(r.lead) === 1 ? { lead: true } : {}),
+    ...(Number(r.lead) === 1 && r.lead_mode === "local" ? { leadMode: "local" as const } : {}),
     ...(Number(r.relay_auto) === 1 ? { relayAuto: true } : {}),
     ...parseRemote(r.remote),
     createdAt: str(r.created_at),

@@ -6,6 +6,8 @@ import { fail, toolContext, type AmoTool, type McpCaller } from "./tool-kit.js";
 import { botConversationTool, LEAD_MANAGEMENT_TOOLS } from "./names.js";
 import { currentMessagePurpose } from "../runtime/message-purpose.js";
 import { isBotTask } from "../features/bots/data.js";
+import { planeSelfTestOwner } from "../store/plane-bot.js";
+import { isLocalLeadSession } from "../core/bot-lead-access.js";
 
 // The AMO MCP tools, defined once: the Host serves them over HTTP at /mcp (Codex sessions), and Claude sessions get the
 // same tools in-process through the SDK, so no token has to reach the Claude CLI.
@@ -25,13 +27,13 @@ export const BOT_MCP_INSTRUCTIONS = "Use bot_group_ask only when the person asks
 export const AMO_MCP_INSTRUCTIONS = [
   "Shared requirements are explicitly bound to a management root and selected managed tasks. Use context_get for the frozen version, context_adopt to declare adoption; queued or delivered does not mean adopted. The root lead may context_save and context_publish without repeated human approval, then separately context_apply selected affected tasks. Publishing never upgrades tasks automatically. Include actual contextBasis and prerequisiteResultIds when submitting. Differences require explicit manager resolution at acceptance. Topic/group/reference proximity grants no context or authority.",
   "AMO Studio: the workbench the person uses to run and watch AI work. Work is organised as projects (a folder, usually a git repository), tasks (one piece of work in one project, optionally in a topic; each has its own sessions, a board column, a description, progress notes and a handoff) and topics (专题: related tasks, possibly across projects, on one canvas with groups, dependencies, notes, colour marks, and the topic's own documents).",
-  "A Bot appointed as 主控 (lead) coordinates work from its current read-only management session. The person appoints a lead in Studio. An execution session can pass the work scope, existing results and evidence to the person for appointment. On a task upgrade, Studio keeps the task and its management relationships and finishes the transition after the old session settles. Legacy leads awaiting appointment keep their history in Studio. An appointed lead may maintain topic documents and arrange its own management tree. Implementation and file changes happen in execution tasks. The person decides when to branch and when to merge.",
+  "A 主控 (lead) coordinates work from its current read-only management session. The person can create a lead with the selected model in New Task or appoint a Bot when taking a team work item. Legacy leads awaiting appointment keep their history in Studio. Current leads may maintain topic documents and arrange their own management tree. Implementation and file changes happen in execution tasks. The person decides when to branch and when to merge.",
   // 2026-10-22: an agent's xargs -P 12 burst and a grep -r over a big checkout made the person's desktop lag.
   "The person works on this same machine while you run, often with several agents and big game projects open, so keep your commands light: do not fan out many processes at once (xargs -P, parallel loops, more than a few background jobs), search with rg or git grep limited to the folders that matter instead of grep -r over a whole checkout or drive, and cap test runners' workers (for example vitest --maxWorkers=4, dotnet test -m:2) unless the person asks for speed.",
   "Your role card (who you are, your task, topic, its 主控 and documents) is given to you when the session starts; when you do not have it, or need the current one, call amo_whoami. amo_guide explains each part (tasks, topics, canvas, collab, lead, files). Leads manage only themselves and their stored descendants (task_management), never all same-topic tasks; reference cards and annotation lines grant no authority. Task relations are management and dependency. Initial assignment and cross-tree transfer belong to the user or topic session. For other roles, writes to other tasks or the canvas's structure ask the person first; your own task's notes, descriptions and colour marks do not.",
   // 2026-10-30: workers use the canvas when asked; 2026-11-07: leads may manage their topic's canvas directly.
   "Leads may arrange cards, groups, dependencies and colour marks within their management range, and propose execution tasks with task_plan_propose; accepted tasks receive their manager before the first session starts. Other roles use the canvas when the person asks for it, in the way amo_guide describes (section canvas). Without such a request leave the canvas as it is, and reports and reviews go in your reply as usual.",
-  "Managed work returns up the explicit management tree. A current lead's task_plan_propose creates tasks, and starts them as their prerequisites are met. For a middle lead, use task_lead_bots to choose an eligible leadBotId. task_message dispatches to descendants. Workers and managed leads submit task_submit_result with verification evidence; direct managers use task_workflow and task_review_result to accept or return. A root lead's final submission stays in review until the person accepts or returns it in Studio. Use decision_request for business questions: it goes to the direct manager, who answers with task_decision_answer; the root lead asks the person and delivers the integrated result. Native approval requests remain attached to the session that initiated them.",
+  "Managed work returns up the explicit management tree. A current lead's task_plan_propose creates tasks and starts them as their prerequisites are met. For a Bot appointment within a management tree, task_lead_bots lists eligible leadBotId values. task_message dispatches to descendants. Workers and managed leads submit task_submit_result with verification evidence; direct managers use task_workflow and task_review_result to accept or return. A root lead's final submission stays in review until the person accepts or returns it in Studio. Use decision_request for business questions: it goes to the direct manager, who answers with task_decision_answer; the root lead asks the person and delivers the integrated result. Native approval requests remain attached to the session that initiated them.",
   "When the person wants to review a file or saved changes, use review_open: mode=file for its current content (optional line/endLine), mode=changes for its Git diff (optional base, commit or range). It opens the person's reviewer and defaults comments back to your session; it does not perform or approve a review. Save edits before reopening to show the latest content.",
   // 会话里用中转 (2026-10-30, plans/done/relay-in-sessions.md).
   "When the work needs someone on the team other than the person you work for — a programmer to confirm an implementation, an interface or the work it takes, or to check a plan — ask them with team_ask (AMO 中转; team_members lists who does what). It usually waits for the person's OK in Studio (the answer says), goes as the person marked as their AI's, and the reply comes back into this conversation by itself: end your turn after it instead of going on in the unconfirmed direction; then team_followup to ask again, team_done once settled. (task_message is different: it talks to another task's session inside Studio.)",
@@ -57,11 +59,13 @@ export function amoToolsFor(service: HostService, caller: McpCaller | null, botO
   const off = new Set<string>(service.config.disabledFeatures());
   const bot = botOnly || isBotCaller(service, caller);
   const session = caller && service.store.getSession(caller.sessionId);
-  const appointed = !!session && !!(session.botLeadTerm || session.taskId && service.store.getTask(session.taskId)?.lead);
-  const lead = isLeadCaller(service, caller);
+  if (session && planeSelfTestOwner(service.store, session.taskId)) return [];
+  const leadTask = !!session && !!(session.botLeadTerm || session.taskId && service.store.getTask(session.taskId)?.lead);
+  // Claude registers its SDK tool list before a new user message clears the pause. Invocation still checks the pause.
+  const lead = !!(session?.runtime === "claude" && isLocalLeadSession(service.store, session, { allowPaused: true })) || isLeadCaller(service, caller);
   const tools = FEATURES.filter((f) => !off.has(f.name) && (!bot || f.name === "bots")).flatMap((f) => f.tools?.(ctx) ?? [])
     .filter((t) => botConversationTool(t.name) === bot)
-    .filter((t) => t.readOnly || (appointed ? lead && leadMayUse(t) && t.name !== "task_set_lead" : !lead || leadMayUse(t)))
+    .filter((t) => t.readOnly || (leadTask ? lead && leadMayUse(t) && t.name !== "task_set_lead" : !lead || leadMayUse(t)))
     .map((t) => keepLeadReadOnly(service, caller, keepOffRemoteCopies(service, t), lead));
   return [...tools.filter((t) => t.readOnly), ...tools.filter((t) => !t.readOnly)];
 }
@@ -78,6 +82,7 @@ const leadMayUse = (tool: AmoTool): boolean => tool.readOnly || leadManagementTo
 export function isLeadCaller(service: HostService, caller: McpCaller | null): boolean {
   const session = caller && service.store.getSession(caller.sessionId);
   if (!session?.taskId) return false;
+  if (isLocalLeadSession(service.store, session)) return true;
   try { service.botLeads.assertManagementSession(session.id); return true; }
   catch { return false; }
 }
@@ -91,10 +96,13 @@ function keepLeadReadOnly(service: HostService, caller: McpCaller | null, tool: 
       if (caller) {
         if (!tool.readOnly && currentMessagePurpose(service.store, caller.sessionId) === "inquiry") return fail("本轮是只读询问，不能修改任务、提交交付或执行其他写操作；需要继续工作时由主控明确派工。");
         const session = service.store.getSession(caller.sessionId);
+        if (session && planeSelfTestOwner(service.store, session.taskId)) return fail("Plane 自测会话只在隔离验收目录运行测试。");
         const task = session?.taskId ? service.store.getTask(session.taskId) : null;
         if (!tool.readOnly && session && (session.botLeadTerm || task?.lead) && !isLeadCaller(service, caller)) {
-          return fail(task?.lead && !service.botLeads.currentTerm(task.id)
-            ? "主控待绑定机器人，请在 Studio 任务或专题中选择机器人带队。"
+          return fail(task?.leadMode === "local"
+            ? "此会话没有本地主控的写权限，请打开任务上的只读主会话。"
+            : task?.lead && !service.botLeads.currentTerm(task.id)
+            ? "主控待绑定机器人，请在原任务侧栏的「主控」中选择「绑定机器人」。"
             : "此会话没有当前任期的写权限，请打开任务的现任主控会话。");
         }
         const topic = session?.topicId ? service.store.getTopic(session.topicId) : task?.topicId ? service.store.getTopic(task.topicId) : null;

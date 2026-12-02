@@ -3,7 +3,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { isAbsolute, join, relative } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import type { BotLeadOperationReceipt, BotLeadTerm, CanvasDoc, Session, Task, Topic } from "@amo-studio/protocol";
-import { capture, createBot, evidence, firstSession, holdRequest, items, leadState, otherWindow, project, requestById, snapshot, workbench } from "../support/bot-lead-local.js";
+import { appointment, capture, createBot, evidence, firstSession, holdRequest, items, leadState, otherWindow, project, requestById, snapshot, workbench } from "../support/bot-lead-local.js";
 import { launchStudio, type Studio } from "../support/studio.js";
 
 let studio: Studio | undefined;
@@ -29,23 +29,26 @@ async function completedRequest(own: Studio) {
   return { ws, bot };
 }
 
-async function prepareAppointment(page: Page) {
-  await requestRow(page).getByRole("button", { name: "让清单机器人带队", exact: true }).click();
-  const form = page.getByTestId("lead-appointment");
-  await form.getByLabel("交付目标", { exact: true }).fill(leadTitle);
-  await form.getByLabel("新专题名称", { exact: true }).fill("清单验收专题");
-  return form.getByRole("button", { name: "任命机器人", exact: true });
+function requestAppointment(own: Studio, workspaceId: string, botId: string) {
+  return appointment(own, { operationId: "request-lead-fixture", source: { kind: "bot-request", requestId }, intent: "create",
+    workspaceId, title: leadTitle, topic: { topicTitle: "清单验收专题" }, botId });
 }
 
-for (const winner of ["create", "worker"] as const) {
+for (const winner of ["continue", "worker"] as const) {
   test(`two renderers contend for one completed Bot request, ${winner} wins`, async ({}, info) => {
     studio = await launchStudio();
     const own = studio;
-    const { ws } = await completedRequest(own);
+    const { ws, bot } = await completedRequest(own);
+    const { receipt: root } = await appointment(own, { operationId: "existing-request-lead", source: { kind: "manual" }, intent: "create",
+      workspaceId: ws.id, title: leadTitle, topic: { topicTitle: "清单验收专题" }, botId: bot.id, start: false });
     const main = own.page;
     const second = await otherWindow(own);
     await Promise.all([workbench(main), workbench(second)]);
-    const starting = await prepareAppointment(main);
+    await expect(requestRow(main).getByRole("button", { name: "让清单机器人带队", exact: true })).toHaveCount(0);
+    await requestRow(main).getByRole("button", { name: "交给主控安排", exact: true }).click();
+    const form = main.getByTestId("lead-appointment");
+    await form.getByRole("combobox", { name: "收件目标", exact: true }).selectOption(root.taskId);
+    const starting = form.getByRole("button", { name: "发送给主控", exact: true });
     const workerButton = requestRow(second).getByRole("button", { name: "在独立工作树开始执行", exact: true });
     const before = await snapshot(own);
     const leadPath = "/api/bot-leads/appointments";
@@ -64,7 +67,7 @@ for (const winner of ["create", "worker"] as const) {
     expect(leadInput.operationId).not.toBe(workerInput.operationId);
     expect((await requestById(own, requestId))?.acceptance).toBeFalsy();
     // Both clicks occurred against stale, unclaimed UI state. Control arrival order, keeping each Host response real.
-    if (winner === "create") {
+    if (winner === "continue") {
       await lead.continue();
       try { expect((await leadResponse).ok()).toBe(true); }
       finally { await worker.continue(); }
@@ -78,17 +81,18 @@ for (const winner of ["create", "worker"] as const) {
     const accepted = (await requestById(own, requestId))!.acceptance!;
     expect(accepted.action).toBe(winner);
     const after = await snapshot(own);
-    expect(after.tasks.filter((task) => !before.tasks.some((entry) => entry.id === task.id)).map((task) => task.id)).toEqual([accepted.taskId]);
-    if (winner === "create") {
-      expect(after.topics.filter((topic) => !before.topics.some((entry) => entry.id === topic.id)).map((topic) => topic.id)).toEqual([accepted.topicId]);
+    expect(after.tasks.filter((task) => !before.tasks.some((entry) => entry.id === task.id)).map((task) => task.id)).toEqual(winner === "worker" ? [accepted.taskId] : []);
+    expect(after.topics).toEqual(before.topics);
+    if (winner === "continue") {
+      expect(accepted.taskId).toBe(root.taskId);
       const doc = await own.api<CanvasDoc>("GET", `/api/topics/${accepted.topicId}/canvas`);
       expect(doc.nodes.filter((node) => node.kind === "task").map((node) => node.taskId)).toEqual([accepted.taskId]);
       await expect(canvasCard(second, leadTitle)).toHaveClass(/selected/);
-      await requestRow(main).getByRole("button", { name: "打开专题画布", exact: true }).click();
+      await expect(requestRow(main).getByRole("button", { name: "作为新目标", exact: true })).toHaveCount(0);
+      await originalLink(main).click();
       await expect(canvasCard(main, leadTitle)).toHaveClass(/selected/);
       expect(await own.api("GET", `/api/topics/${accepted.topicId}/canvas`)).toEqual(doc);
     } else {
-      expect(after.topics).toEqual(before.topics);
       await expect(main.getByTestId("task-title")).toContainText(requestText);
       await expect(second.getByTestId("task-title")).toContainText(requestText);
       await expect.poll(async () => (await snapshot(own)).sessions.find((session) => session.taskId === accepted.taskId)?.cwd).toBeTruthy();
@@ -104,21 +108,17 @@ for (const winner of ["create", "worker"] as const) {
 
 test("a missing Codex executable retains the first appointment and original Bot link across isolated restarts", async ({}, info) => {
   studio = await launchStudio();
-  await completedRequest(studio);
+  const { ws, bot } = await completedRequest(studio);
   const root = studio.root;
   await studio.close({ keepData: true });
   studio = undefined;
   studio = await launchStudio({ root, env: { AMO_STUDIO_CODEX: join(root, "absent-codex.exe") } });
   const { page } = studio;
   await workbench(page);
-  const confirm = await prepareAppointment(page);
-  const response = page.waitForResponse((value) => new URL(value.url()).pathname === "/api/bot-leads/appointments" && value.request().method() === "POST");
   const requestedAt = performance.now();
-  await confirm.dblclick();
-  const receipt = await (await response).json() as BotLeadOperationReceipt;
+  const { receipt, term } = await requestAppointment(studio, ws.id, bot.id);
   expect(receipt).toMatchObject({ action: "create", state: { kind: "appointed", term: { runState: "pending" } } });
-  if (receipt.action !== "create" || receipt.state.kind !== "appointed") throw new Error("Expected a new appointment receipt");
-  const termId = receipt.state.term.termId;
+  const termId = term.termId;
   const view = () => leadState(studio!, receipt.taskId);
   const path = `/api/topics/${receipt.topicId}/canvas`;
   await originalLink(page).click();
@@ -156,7 +156,7 @@ test("a missing Codex executable retains the first appointment and original Bot 
 
 test("closing the isolated app before its first model turn preserves the Bot receipt and formal card", async ({}, info) => {
   studio = await launchStudio();
-  await completedRequest(studio);
+  const { ws, bot } = await completedRequest(studio);
   const root = studio.root;
   const startingProgram = join(root, "hold-codex-start.js");
   const marker = join(root, "codex-launch-attempted");
@@ -167,12 +167,9 @@ test("closing the isolated app before its first model turn preserves the Bot rec
   studio = await launchStudio({ root, env: { AMO_STUDIO_CODEX: startingProgram } });
   const { page } = studio;
   await workbench(page);
-  const confirm = await prepareAppointment(page);
-  await confirm.click();
+  const { receipt, term } = await requestAppointment(studio, ws.id, bot.id);
   await expect(originalLink(page)).toBeVisible();
-  const receipt = (await requestById(studio, requestId))!.acceptance!;
-  if (receipt.action !== "create" || receipt.state.kind !== "appointed") throw new Error("Expected a new appointment receipt");
-  const termId = receipt.state.term.termId;
+  const termId = term.termId;
   await originalLink(page).click();
   await expect(canvasCard(page, leadTitle)).toHaveClass(/selected/);
   await expect.poll(() => existsSync(marker)).toBe(true);
@@ -222,13 +219,19 @@ test("a running ordinary task waits for its turn before upgrading the same forma
   await page.getByTestId(`scope-topic-${topic.title}`).click();
   await page.getByTestId("task-card").filter({ hasText: title }).click();
   await page.getByTestId("task-more").click();
-  await page.getByRole("menuitem", { name: "请机器人带队…", exact: true }).click();
-  const form = page.getByTestId("lead-appointment");
-  await expect(form.getByLabel("交接说明、未决问题与证据")).toHaveValue(/保留原清单与改动/);
-  await form.getByRole("combobox", { name: "负责机器人", exact: true }).selectOption(bot.id);
-  await form.getByRole("button", { name: "任命机器人", exact: true }).click();
-  const trace = (await leadState(own, initial.task.id)).state;
+  await expect(page.getByRole("menu", { name: "任务", exact: true })).toBeVisible();
+  await expect(page.getByRole("menuitem", { name: "请机器人带队…", exact: true })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  const upgrade = await own.api<BotLeadOperationReceipt>("POST", "/api/bot-leads/appointments", {
+    operationId: "upgrade-original-execution", source: { kind: "manual" }, intent: "upgrade", taskId: initial.task.id, expectedTerm: null,
+    botId: bot.id, summary: "保留原清单与改动。\n未提交文件\n?? draft.txt",
+  });
+  if (upgrade.action !== "upgrade") throw new Error("Expected an existing upgrade operation");
+  const trace = upgrade.state;
   expect(trace).toMatchObject({ kind: "pending-upgrade", botId: bot.id, blockers: [{ kind: "turn", sessionId: initial.session.id }] });
+  const expand = page.getByTestId("sidebar-expand");
+  if (await expand.isVisible()) await expand.click();
+  await page.getByTestId("sidebar-lead").click();
   await expect(page.getByRole("button", { name: /等待当前回合结束/ })).toBeVisible();
   await expect(page.getByRole("button", { name: "取消此次切换", exact: true })).toBeVisible();
   await expect.poll(async () => (await leadState(own, initial.task.id)).state, { timeout: 30_000 }).toMatchObject({ kind: "appointed", term: { botId: bot.id } });
@@ -247,7 +250,7 @@ test("a running ordinary task waits for its turn before upgrading the same forma
   const term = await own.api<BotLeadTerm>("GET", `/api/tasks/${upgraded.id}/bot-lead/terms/${state.term.termId}`);
   expect(term.handoff).toContain(originalCwd);
   expect(term.handoff).toContain(initial.session.id);
-  expect(term.handoff).toContain("?? draft.txt");
+  expect(readFileSync(join(originalCwd, "draft.txt"), "utf8")).toBe("uncommitted fixture");
   await page.getByRole("button", { name: "在专题画布定位", exact: true }).click();
   await expect(canvasCard(page, title)).toHaveClass(/selected/);
   const canvas = await own.api<CanvasDoc>("GET", `/api/topics/${topic.id}/canvas`);

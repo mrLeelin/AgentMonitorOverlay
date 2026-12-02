@@ -3,7 +3,11 @@ import { call, HostApiError, type HostLink } from "../host/client.js";
 import { readStoredJson, writeStoredJson } from "../lib/stored.js";
 
 export interface DraftGoal { tokenBudget: string; roundBudget: string }
-export interface PendingGoalStart { taskId: string; sessionId: string; goal: SessionGoalUpdate; onCanvas?: boolean }
+export interface PendingGoalStart {
+  taskId: string; sessionId: string; goal: SessionGoalUpdate;
+  /** Finish placement requested by an older build when recovering its interrupted Goal startup. */
+  onCanvas?: boolean;
+}
 const KEY = "amo.pendingGoalStart";
 
 export const supportsDraftGoal = (runtime?: SessionRuntime) => runtime === "codex" || runtime === "claude" || runtime === "dsh";

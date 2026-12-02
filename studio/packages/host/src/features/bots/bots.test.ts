@@ -408,6 +408,56 @@ it("pins the Bot's chosen permission at chat creation and preserves it on turns,
   expect(last("thread/start")).toMatchObject({ approvalPolicy: "never", sandbox: "read-only" });
 });
 
+it("starts one board-task session with the selected Bot's project, role, skill and permission", async () => {
+  const { host, store, root, servers } = start();
+  const path = join(root, "project");
+  const skillPath = join(path, ".agents", "skills", "project-executor", "SKILL.md");
+  mkdirSync(dirname(skillPath), { recursive: true });
+  writeFileSync(skillPath, "---\nname: project-executor\ndescription: Verify the project.\n---\nReview the task.\n", "utf8");
+  const workspace = host.projects.addWorkspace({ path });
+  const { skills } = await host.bots.skillCatalog({ profileId: "mock", workspaceId: workspace.id });
+  const bot = host.bots.save({ ...input, model: "mock-model", effort: "high", skills: [skills.find((skill) => skill.name === "project-executor")!] });
+  const { task, session } = await host.tasks.createTask({
+    title: "Review the project", executorBotId: bot.id, workspaceId: workspace.id,
+    firstSession: { profileId: "mock", text: "Review the fixture", options: { model: "other", permission: "full-auto" } },
+  });
+  expect(task).toMatchObject({ executorBot: { id: bot.id, name: bot.name }, workspaceId: workspace.id });
+  expect(task.botId).toBeUndefined();
+  expect(store.listTasks()).toEqual([task]);
+  expect(host.bots.bot(bot.id)).toMatchObject({ taskId: null, homeSessionId: null });
+  expect(store.listSessions({ taskId: task.id })).toEqual([session]);
+  expect(session).toMatchObject({ taskId: task.id, profileId: "mock", options: { model: "mock-model", effort: "high", permission: "read-only" } });
+  const calls = servers.fakes.get("mock")!.calls;
+  const last = (method: string) => calls.filter((c) => c.method === method).at(-1)?.params;
+  const prompt = botSessionPrompt(store, session!.id);
+  expect(prompt).toContain(bot.purpose);
+  expect(prompt).toContain(skillPath.replaceAll("\\", "/"));
+  expect(last("thread/start")).toMatchObject({ cwd: path, developerInstructions: prompt, sandbox: "read-only" });
+  expect(last("turn/start")).toMatchObject({ input: [{ type: "text", text: "Review the fixture" }] });
+
+  host.bots.save({ ...input, permission: "full-auto" }, bot.id);
+  expect((await host.sessions.updateSessionOptions(session!.id, { permission: "full-auto" })).options.permission).toBe("read-only");
+  await vi.waitFor(() => expect(store.getSession(session!.id)?.status).toBe("idle"));
+  const fork = await host.sessions.fork(session!.id);
+  expect(fork.options.permission).toBe("read-only");
+  expect(last("thread/fork")).toMatchObject({ developerInstructions: prompt, sandbox: "read-only" });
+  host.bots.patch(bot.id, { enabled: false });
+  await expect(host.sessions.sendMessage(session!.id, "Follow up")).rejects.toThrow("已停用");
+});
+
+it("rejects invalid executor selections before creating any task or session", async () => {
+  const { host, store } = start();
+  const bot = host.bots.save(input);
+  const firstSession = { profileId: "mock", text: "Review the fixture" };
+  await expect(host.tasks.createTask({ executorBotId: bot.id })).rejects.toThrow("直接开始");
+  await expect(host.tasks.createTask({ executorBotId: bot.id, firstSession: { ...firstSession, resumeFrom: "existing" } })).rejects.toThrow("直接开始");
+  await expect(host.tasks.createTask({ executorBotId: bot.id, firstSession: { ...firstSession, profileId: "dsh-memory-fixture" } })).rejects.toThrow("模型渠道已变更");
+  host.bots.patch(bot.id, { enabled: false });
+  await expect(host.tasks.createTask({ executorBotId: bot.id, firstSession })).rejects.toThrow("已停用");
+  expect(store.listTasks()).toEqual([]);
+  expect(store.listSessions()).toEqual([]);
+});
+
 it("keeps saved chats and blocks new Bot work while Bots is disabled", async () => {
   const { host } = start();
   const bot = host.bots.save(input);

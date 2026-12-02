@@ -21,8 +21,17 @@
       { "label": "机器人侧栏工单摘要", "path": "studio/packages/ui/src/bots/botNavStatus.ts", "anchor": "export function botNavTickets" },
       { "label": "Plane 计划和执行方式", "path": "studio/packages/ui/src/teamtasks/PlaneBotPlan.tsx", "anchor": "export function PlaneBotPlan" },
       { "label": "带队工单批准范围", "path": "studio/packages/host/src/store/plane-bot.ts", "anchor": "export function planeManagedScope" },
+      { "label": "总主控初始化 Unity 工单共享执行树，下级复用", "path": "studio/packages/host/src/features/taskplans/service.ts", "anchor": "private checkPlanePlan(" },
+      { "label": "受管工作树路径与恢复", "path": "studio/packages/host/src/features/taskplans/worktrees.ts", "anchor": "private async allocate(" },
+      { "label": "Unity 工作树的 ReFS 位置", "path": "studio/packages/host/src/features/sessions/refs-worktree.ts", "anchor": "export async function refsWorktreeStorage" },
       { "label": "Plane Bot 交付与检查卡片", "path": "studio/packages/ui/src/teamtasks/PlaneBot.tsx", "anchor": "export function PlaneBotDeliveryCard" },
       { "label": "原目录工单的专题文件 Review", "path": "studio/packages/host/src/features/teamtasks/plane-bot-jobs.ts", "anchor": "reviewFiles(taskId:" },
+      { "label": "原工程验收版本、试跑与接入", "path": "studio/packages/host/src/features/teamtasks/plane-original-review.ts", "anchor": "export class PlaneOriginalReviews" },
+      { "label": "共享 Unity 验收排队与录像证据", "path": "studio/packages/host/src/features/teamtasks/plane-unity-review.ts", "anchor": "export class PlaneUnityReviews" },
+      { "label": "Unity 人工最终验收前核对本版机器人报告", "path": "studio/packages/host/src/features/teamtasks/plane-bot-jobs.ts", "anchor": "assertSharedUnityAcceptance(" },
+      { "label": "总主控排队运行、读取实测并生成验收文档", "path": "studio/packages/host/src/features/teamtasks/plane-bot-jobs.ts", "anchor": "async verifyUnityByBot(" },
+      { "label": "执行卡追加稀疏检出路径", "path": "studio/packages/host/src/features/taskplans/worktrees.ts", "anchor": "async expand(" },
+      { "label": "隔离验收提交的 Bot 自测", "path": "studio/packages/host/src/features/teamtasks/plane-original-self-test.ts", "anchor": "export class PlaneOriginalSelfTest" },
       { "label": "Bot 对话中的计划、提问和验收", "path": "studio/packages/ui/src/teamtasks/PlaneBotConversation.tsx", "anchor": "export function PlaneBotConversation" },
       { "label": "Bots 工作台的 Plane 工单", "path": "studio/packages/ui/src/teamtasks/PlaneBotJobs.tsx", "anchor": "export function PlaneBotJobs" },
       { "label": "Studio 团队看板", "path": "studio/packages/ui/src/teamtasks/StudioTeamBoard.tsx", "anchor": "export function StudioTeamBoard" },
@@ -30,6 +39,6 @@
       { "label": "浏览器入口和登录", "path": "studio/packages/team-board-server/web/main.tsx", "anchor": "function App()" }
     ],
     "related": ["studio.tasks", "tool.account", "tool.relayService"],
-    "next": ["studio/plans/done/plane-team-tasks.md", "studio/plans/studio-bots.md", "studio/plans/done/bot-work-loop.md", "studio/integrations/plane/README.md", "studio/plans/done/team-board-server.md"]
+    "next": ["studio/plans/done/plane-team-tasks.md", "studio/plans/studio-bots.md", "studio/plans/done/bot-work-loop.md", "studio/integrations/plane/README.md", "studio/plans/done/team-board-server.md", "studio/plans/done/unity-refs-worktrees.md"]
   }]
 }

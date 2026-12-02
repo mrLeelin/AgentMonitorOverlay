@@ -30,8 +30,10 @@ test("a Bot chat routes a real user message by task id across same-name topics, 
   await page.getByRole("button", { name: "打开主聊天", exact: true }).click();
   const row = page.locator(".msg-user-row").filter({ hasText: input });
   await row.getByText("安排这条请求", { exact: true }).click();
+  await expect(row.getByRole("button", { name: "让路由助手带队", exact: true })).toHaveCount(0);
   await row.getByRole("button", { name: "交给已有主控", exact: true }).click();
   const form = page.getByTestId("lead-appointment");
+  await expect(form.getByRole("button", { name: "建立独立主控任务", exact: true })).toHaveCount(0);
   const target = form.getByRole("combobox", { name: "收件目标", exact: true });
   await expect(target).toHaveValue("");
   const choices = await target.locator("option").allTextContents();
@@ -58,6 +60,7 @@ test("a Bot chat routes a real user message by task id across same-name topics, 
   }
   await page.reload();
   await expect(row.getByTestId("lead-acceptance")).toContainText("路由项目乙");
+  await expect(row.getByRole("button", { name: "作为新目标", exact: true })).toHaveCount(0);
   await row.getByRole("button", { name: "打开专题画布", exact: true }).click();
   const selectedNode = moved.nodes.find((node) => node.kind === "task" && node.taskId === selected.taskId)!;
   await expect(page.locator(`[data-node-id="${selectedNode.id}"]`)).toHaveClass(/selected/);

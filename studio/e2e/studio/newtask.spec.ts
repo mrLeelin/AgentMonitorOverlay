@@ -18,6 +18,62 @@ async function registerWorkspaces(s: Studio, names: string[]): Promise<Workspace
   return out;
 }
 
+test("local lead creation is available only inside a selected topic", async () => {
+  studio = await launchStudio();
+  const { app, page } = studio;
+  const ws = await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("AmoStudio") });
+  const topic = await studio.api<Topic>("POST", "/api/topics", { title: "机器人接单流程", workspaceIds: [ws.id] });
+  await page.evaluate(() => {
+    localStorage.setItem("amo.taskDraft", JSON.stringify({ localLead: true, topicId: null, pick: { profileId: "codex-mock", model: null } }));
+  });
+  await page.getByRole("button", { name: "+ 新任务" }).click();
+  await page.evaluate(() => { document.documentElement.dataset.theme = "dark"; });
+  const topics = page.getByRole("group", { name: "专题", exact: true });
+  await page.getByRole("group", { name: "项目", exact: true }).getByRole("button", { name: ws.name }).click();
+  await expect(page.getByTestId("draft-lead")).toHaveCount(0);
+  await expect(page.getByText("正在读取这个模型的选项…")).toHaveCount(0);
+  await screenshot(app, "studio", "newtask-project-without-lead", page);
+
+  await topics.getByRole("button", { name: topic.title }).click();
+  const lead = page.getByTestId("draft-lead");
+  await expect(lead).not.toBeChecked();
+  await lead.check();
+  await expect(page.getByRole("checkbox", { name: "显示在画布上" })).toHaveCount(0);
+  await screenshot(app, "studio", "newtask-topic-with-lead", page);
+  await topics.getByRole("button", { name: "不选", exact: true }).click();
+  await expect(lead).toHaveCount(0);
+  await page.getByLabel("第一句话").fill("核对项目文件");
+  await page.getByTestId("draft-file").click();
+  await expect(page.getByLabel("第一句话")).toHaveCount(0);
+  const state = await studio.api<StateSnapshot>("GET", "/api/state");
+  const ordinary = state.tasks.find((t) => t.title === "核对项目文件");
+  expect(ordinary).toMatchObject({ topicId: null, workspaceId: ws.id });
+  expect(ordinary?.lead).toBeFalsy();
+  expect(state.topics.map((t) => t.id)).toEqual([topic.id]);
+
+  await page.keyboard.press("Control+N");
+  const quick = page.getByRole("dialog", { name: "快速新任务" });
+  const quickLead = quick.getByTestId("quick-lead");
+  await expect(quickLead).toHaveCount(0);
+  const pickTopic = async (name: string) => {
+    await quick.getByTestId("quick-topic").click();
+    await page.getByTestId("choice-picker").getByRole("option", { name: new RegExp(name) }).click();
+  };
+  await pickTopic(topic.title);
+  await quickLead.check();
+  await pickTopic("不选");
+  await expect(quickLead).toHaveCount(0);
+  await pickTopic(topic.title);
+  await expect(quickLead).not.toBeChecked();
+  await quickLead.check();
+  await quick.getByLabel("快速新任务").fill("协调接单流程检查");
+  await quick.getByRole("button", { name: "开始", exact: true }).click();
+  await expect(quick).toHaveCount(0);
+  const after = await studio.api<StateSnapshot>("GET", "/api/state");
+  expect(after.tasks.find((t) => t.title === "协调接单流程检查")).toMatchObject({ topicId: topic.id, workspaceId: ws.id, lead: true, leadMode: "local" });
+  expect(after.topics.map((t) => t.id)).toEqual([topic.id]);
+});
+
 test("the configured to-do shortcut works in both new-task inputs", async () => {
   studio = await launchStudio();
   const { page } = studio;

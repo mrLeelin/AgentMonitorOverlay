@@ -501,9 +501,6 @@ export function App() {
           tasks={state.tasks}
           sessions={state.sessions}
           profiles={state.profiles}
-          leadDirectory={botsEnabled ? { link, bots: availableBots, tasks: state.tasks, workspaces: state.workspaces, topics: state.topics, profiles: state.profiles,
-            onTask: (taskId) => setView({ kind: "task", taskId }),
-            onCanvas: (topicId, taskId) => setView({ kind: "canvas", topicId, taskId, nav: Date.now() }) } : undefined}
           onClose={() => setQuickOpen(false)}
           onExpand={() => {
             setQuickOpen(false);

@@ -88,7 +88,7 @@ test("canvas: the new-task page and the new task's page return to the canvas the
   await expect(page.getByTestId("task-card")).toHaveCount(1);
 });
 
-test("canvas: tasks from the canvas are always on it, others only when asked; the task page toggles it", async () => {
+test("canvas: filing from the board or the canvas leaves the task off the canvas until started", async () => {
   studio = await launchStudio();
   const { page } = studio;
   await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("alpha") });
@@ -96,10 +96,10 @@ test("canvas: tasks from the canvas are always on it, others only when asked; th
   const canvas = () => studio!.api<CanvasDoc>("GET", `/api/topics/${topic.id}/canvas`);
   const cards = page.getByTestId("canvas-card");
 
-  // From the board, with the topic picked: "显示在画布上" is offered, off by default.
+  // Filing from the topic board keeps the task in its topic.
   await page.getByTestId("scope-topic-显示").click();
   await page.getByRole("button", { name: "+ 新任务" }).click();
-  await expect(page.getByTestId("draft-on-canvas")).not.toBeChecked();
+  await expect(page.getByRole("checkbox", { name: "显示在画布上" })).toHaveCount(0);
   await page.getByLabel("第一句话").fill("看板上建的任务");
   await page.getByRole("button", { name: "放进待办" }).click();
   await expect(page.getByTestId("task-card")).toHaveCount(1);
@@ -111,12 +111,21 @@ test("canvas: tasks from the canvas are always on it, others only when asked; th
   await expect(page.getByTestId("agent-view")).toContainText("还没放到画布上的任务");
   await expect(page.getByTestId("agent-view")).toContainText("看板上建的任务");
 
-  // From the canvas: always on it (the box is ticked and fixed); filing it returns to the canvas.
+  // Filing a task directly from the canvas also returns to a canvas without that task.
   await page.getByRole("button", { name: "+ 在专题里新建任务" }).click();
-  await expect(page.getByTestId("draft-on-canvas")).toBeChecked();
-  await expect(page.getByTestId("draft-on-canvas")).toBeDisabled();
+  await expect(page.getByRole("checkbox", { name: "显示在画布上" })).toHaveCount(0);
   await page.getByLabel("第一句话").fill("画布上建的任务");
   await page.getByRole("button", { name: "放进待办" }).click();
+  await expect(page.getByTestId("canvas-viewport")).toBeVisible();
+  await expect(cards).toHaveCount(0);
+  await page.getByRole("button", { name: "看板", exact: true }).click();
+  await page.getByTestId("task-card").filter({ hasText: "画布上建的任务" }).click();
+  await page.getByTestId("new-session-toggle").click();
+  await page.getByRole("button", { name: "开始新会话" }).click();
+  await expect(page.getByLabel("输入消息")).toHaveText("画布上建的任务");
+  await page.getByRole("button", { name: "发送", exact: true }).click();
+  await expect(page.getByTestId("msg-agent")).toContainText("MOCK: 画布上建的任务", { timeout: 30_000 });
+  await page.getByRole("button", { name: "画布", exact: true }).click();
   await expect(cards).toHaveCount(1);
   await expect(cards).toContainText("画布上建的任务");
 

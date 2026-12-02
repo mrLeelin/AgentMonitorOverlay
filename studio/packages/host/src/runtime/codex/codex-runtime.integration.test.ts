@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -225,8 +225,10 @@ describe("Codex runtime against the real app-server", () => {
     if (!turn) throw new Error("missing source turn");
     await host.runtime.sendMessage(source.id, "after fork point");
     await until(() => lastAgent(source.id)?.markdown === "MOCK: after fork point" && settled(source.id)(), "second reply");
+    const physical = join(root, "physical checkout");
     const cwd = join(root, "isolated checkout");
-    mkdirSync(cwd);
+    mkdirSync(physical);
+    symlinkSync(physical, cwd, "junction");
     const fork = await host.runtime.fork(source.id, undefined, { lastTurnId: turn.turnId, cwd });
     expect(host.store.getSession(fork.id)).toMatchObject({ parentId: source.id, cwd, workspaceId: workspace.id });
     const { client } = await host.manager.ensure(source.profileId);

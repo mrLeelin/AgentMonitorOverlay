@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { BotLeadControlInput, BotLeadRunState, DecisionRequest, Id, Session, Task, TaskResult, TaskResultHeader, TaskWorkflowSummaryPage, TaskWorkflowSummaryRow } from "@amo-studio/protocol";
+import { defaultBotPermission, supportsBotRuntime } from "@amo-studio/protocol";
 import { call, HostApiError, type HostLink } from "../host/client.js";
 import { DecisionCard } from "../collab/DecisionPanel.js";
 import { UserReview } from "../task/TaskWorkflow.js";
+import { AcceptanceChecks } from "../task/AcceptanceChecks.js";
 import { BotAvatar } from "./BotAvatar.js";
-import { COLUMN_NAMES } from "../lib/status.js";
+import { COLUMN_NAMES, SESSION_LOOK } from "../lib/status.js";
 import { openReview } from "../gitreview/open.js";
 import { decisionNeedsPerson } from "../focus/managedAttention.js";
 import type { LeadDirectory } from "./LeadAppointment.js";
@@ -21,11 +23,23 @@ const RUN_STATE: Record<BotLeadRunState, string> = {
 const BLOCKER = { turn: "等待当前回合结束", "background-command": "等待后台命令结束", terminal: "等待收回终端",
   approval: "有原生审批或提问待处理", "unsent-message": "有未发送的消息" } as const;
 
-export function leadRunLabel(task: Task) {
+export function localLeadSession(task: Task, sessions: readonly Session[]) {
+  if (!task.lead || task.leadMode !== "local" || task.botLead || task.botId || task.archivedAt || task.remote) return undefined;
+  const session = sessions.find((item) => item.taskId === task.id && item.kind === "main" && !item.parentId && !item.archivedAt);
+  return session && session.workspaceId === task.workspaceId && session.writer === "workbench" && !session.botLeadTerm &&
+    supportsBotRuntime(session.runtime) && session.options.permission === defaultBotPermission(session.runtime) ? session : undefined;
+}
+
+export function leadRunLabel(task: Task, sessions?: readonly Session[]) {
   const state = task.botLead;
   if (state?.kind === "appointed") return state.term.state === "handing-off" ? "正在交接" : RUN_STATE[state.term.runState];
   if (state?.kind === "pending-upgrade") return "等待安全交接";
   if (state?.kind === "legacy") return state.state === "historical" ? "历史主控" : "待绑定机器人";
+  if (task.leadMode === "local" && sessions) {
+    if (task.archivedAt) return "历史主控";
+    const session = localLeadSession(task, sessions);
+    return session ? SESSION_LOOK[session.status].label : "等待主控启动";
+  }
   return "";
 }
 
@@ -41,9 +55,11 @@ export function LeadRun({ link, task, sessions, directory, botsEnabled = true, s
   const attempted = useRef<{ key: string; operationId: Id } | undefined>(undefined);
   const inFlight = useRef(false);
   const projected = task.botLead;
+  const local = task.lead && task.leadMode === "local" && !projected;
+  const localSession = local ? localLeadSession(task, sessions) : undefined;
   const term = projected?.kind === "appointed" ? projected.term : undefined;
   const handoff = projected?.kind === "pending-upgrade" ? projected : projected?.kind === "appointed" ? projected.handoff : undefined;
-  if (!projected) return null;
+  if (!projected && !local) return null;
 
   async function control(input: Omit<Extract<BotLeadControlInput, { action: "cancel-handoff" }>, "operationId"> | Omit<Extract<BotLeadControlInput, { action: "retry-start" | "pause" | "resume" }>, "operationId">) {
     if (inFlight.current) return;
@@ -61,12 +77,12 @@ export function LeadRun({ link, task, sessions, directory, botsEnabled = true, s
   const termRef = term ? { termId: term.termId, generation: term.generation } : null;
   const live = !task.archivedAt;
   const controllable = live && term?.state === "active";
-  const legacy = projected.kind === "legacy" && projected.state === "needs-bot" ? projected : null;
-  const reason = term?.reason ?? (projected.kind === "pending-upgrade" ? projected.reason : legacy?.issue);
+  const legacy = projected?.kind === "legacy" && projected.state === "needs-bot" ? projected : null;
+  const reason = term?.reason ?? (projected?.kind === "pending-upgrade" ? projected.reason : legacy?.issue);
   const role = task.managerTaskId ? "中控" : "总主控";
-  const status = live ? leadRunLabel(task) : "历史主控";
-  const runState = live ? term?.state === "handing-off" ? "handing-off" : term?.runState ?? projected.kind : "historical";
-  const sessionId = term?.sessionId;
+  const status = live ? leadRunLabel(task, sessions) : "历史主控";
+  const runState = live ? term?.state === "handing-off" ? "handing-off" : term?.runState ?? projected?.kind ?? localSession?.status ?? "pending" : "historical";
+  const sessionId = term?.sessionId ?? localSession?.id;
   const canAsk = controllable && (runState === "idle" || runState === "running");
   const pause = controllable && botsEnabled && termRef && term?.runState !== "paused" && {
     label: "暂停主控", icon: <IconPause />, disabled: busy, run: () => void control({ action: "pause", expectedTerm: termRef }),
@@ -95,7 +111,8 @@ export function LeadRun({ link, task, sessions, directory, botsEnabled = true, s
   const details = <>
     {sidebar && reason && <p className="side-note" role="status">{reason}</p>}
     {legacy?.summary && <p className="workflow-text">{legacy.summary}</p>}
-    {live && !botsEnabled && <p className="side-note">在「设置 → 工具与自动化 → Bots」启用后可继续管理这棵树。</p>}
+    {local && live && <p className="side-note">主控只读项目，安排执行任务并验收交付。</p>}
+    {projected && live && !botsEnabled && <p className="side-note">在「设置 → 工具与自动化 → Bots」启用后可继续管理这棵树。</p>}
     {!!handoff?.blockers.length && <ul className="lead-handoff-blockers">{handoff.blockers.map((blocker, index) => <li key={`${blocker.kind}:${blocker.sessionId}:${index}`}>
       <button type="button" className="link-btn" onClick={() => onOpen(task.id, blocker.sessionId)}>{BLOCKER[blocker.kind]} · {sessions.find((item) => item.id === blocker.sessionId)?.title || "打开原会话"}</button>
       {blocker.kind === "unsent-message" && <button type="button" className="link-btn" onClick={() => {
@@ -116,6 +133,7 @@ export function LeadRun({ link, task, sessions, directory, botsEnabled = true, s
         {term && <BotAvatar name={term.name} avatar={term.avatar} size={40} />}
         <div className="lead-run-person">
           {term && <strong title={term.name}>{term.name}</strong>}
+          {local && <strong>{role}</strong>}
           <div className="lead-run-meta">
             {term && <span>{role}</span>}
             <span className="lead-run-status" data-state={runState} role="status">{status}</span>
@@ -137,6 +155,7 @@ export function LeadRun({ link, task, sessions, directory, botsEnabled = true, s
       }} />, document.body)}
     </> : <>
       {term && <strong className="bot-identity"><BotAvatar name={term.name} avatar={term.avatar} size={19} />{role} · {term.name}</strong>}
+      {local && <strong>{role}</strong>}
       <span className="side-note" role="status">{status}{reason ? ` · ${reason}` : ""}</span>
       {details}
       {actions}
@@ -188,6 +207,7 @@ export function ResultEvidence({ link, rootId, header, review, tasks, onRefresh,
   const sameBot = result.state === "submitted" && manager?.botLead?.kind === "appointed" && manager.botLead.term.botId === result.submittedByLead?.botId;
   return <div className="lead-workflow">
     <p className="workflow-text">{result.summary}</p>
+    <AcceptanceChecks checks={result.acceptanceChecks} />
     <strong>验证记录</strong><p className="workflow-text">{result.verification}</p>
     <span className="side-note">{result.submittedByLead?.name ? `${result.submittedByLead.name} · ` : ""}{new Date(result.createdAt).toLocaleString()} · {result.id}</span>
     {sameBot && <p role="status" className="side-note">需要另一位主控验收。<button type="button" className="link-btn" onClick={() => onOpen(manager.id)}>打开直属主控换任</button></p>}

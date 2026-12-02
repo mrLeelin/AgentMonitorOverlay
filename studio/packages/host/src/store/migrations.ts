@@ -609,4 +609,8 @@ export const MIGRATIONS: readonly Migration[] = [
     JOIN tasks t ON t.id = j.root_task_id AND t.column_name IN ('review', 'done') AND t.archived_at IS NULL
     WHERE j.manual_intake = 1 AND j.archived_at IS NULL AND w.rework_text IS NOT NULL AND w.requester_comment_id IS NULL ORDER BY w.rowid;
   `,
+  // 50: Local coordinators keep their mode across restart without a Bot assignment.
+  `
+  ALTER TABLE tasks ADD COLUMN lead_mode TEXT CHECK (lead_mode IS NULL OR lead_mode = 'local');
+  `,
 ];

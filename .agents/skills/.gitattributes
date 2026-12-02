@@ -1,0 +1,2 @@
+# Git Bash needs LF even on checkouts with core.autocrlf enabled.
+unity-worktree-cow/** text=auto eol=lf

@@ -6,8 +6,7 @@ import { samePick } from "../lib/recents.js";
 import { EffortBars, FastToggle } from "../chat/pickers.js";
 import { MentionList, useComposerMentions } from "../attach/useMentions.js";
 import { ResourceInput, type ResourceInputHandle } from "../attach/ResourceInput.js";
-import { draftText, submitDraft, useTaskDraft } from "./draft.js";
-import { LeadAppointment, openLeadReceipt, type LeadDirectory, type LeadSeed } from "../bots/LeadAppointment.js";
+import { LOCAL_LEAD_MODEL_REQUIRED, submitDraft, supportsLocalLead, useTaskDraft } from "./draft.js";
 import { ModelRow, tilePicks } from "./ModelRow.js";
 import { ChoicePicker } from "./ChoiceRow.js";
 import { GROUP_HEADINGS } from "./choices.js";
@@ -32,7 +31,6 @@ export function QuickStart({
   onClose,
   onExpand,
   onCreated,
-  leadDirectory,
 }: {
   link: HostLink;
   workspaces: readonly Workspace[];
@@ -44,7 +42,6 @@ export function QuickStart({
   /** Continue on the draft task page. */
   onExpand(): void;
   onCreated(task: Task, session: Session | null): void;
-  leadDirectory?: LeadDirectory;
 }) {
   const { draft, update, reset } = useTaskDraft(profiles);
   const taskEnter = useTaskEnter(draft.text);
@@ -52,11 +49,12 @@ export function QuickStart({
   const rows = useDraftChoices({ draft, update, workspaces, topics, tasks });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [leadSeed, setLeadSeed] = useState<LeadSeed>();
   const [picking, setPicking] = useState<"topic" | "project" | null>(null);
   const input = useRef<ResourceInputHandle>(null);
   const { choices } = useProfileChoices(link, draft.pick.profileId);
   const model = choices ? activeModel(choices, draft.pick.model ? { model: draft.pick.model } : {}) : undefined;
+  const runtime = profiles.find((profile) => profile.id === draft.pick.profileId)?.runtime;
+  const canLead = supportsLocalLead(runtime);
   // No files here (the bar has no place for them): projects, tasks and their sessions.
   const mentions = useComposerMentions({
     link,
@@ -75,22 +73,21 @@ export function QuickStart({
     templates: false,
   });
   useEffect(() => input.current?.focus(), []);
-  const hasResources = resourceSpans(draft.text).length > 0 || !!draft.goal || !!readPendingGoalStart();
-  // A draft with inline resources belongs on the full page, where its previews and upload state are available.
-  useEffect(() => { if (hasResources) onExpand(); }, [hasResources, onExpand]);
+  const needsFullPage = resourceSpans(draft.text).length > 0 || !!draft.executor || !!draft.goal || !!readPendingGoalStart();
+  // The full page displays the selected executor, resource previews and upload state.
+  useEffect(() => { if (needsFullPage) onExpand(); }, [needsFullPage, onExpand]);
 
   const project = rows.projects.find((w) => w.id === draft.projectId);
   const topic = rows.topic;
 
   async function submit(file: boolean) {
-    if (hasResources) return onExpand();
+    if (needsFullPage) return onExpand();
     if (busy) return;
     if (!draft.text.trim()) return setError("写一句话再开始。");
-    if (draft.lead) return appoint(file);
     setBusy(true);
     setError("");
     try {
-      const created = await submitDraft(link, draft, file);
+      const created = await submitDraft(link, { ...draft, localLead: !!topic && !!draft.localLead }, file, [], undefined, undefined, runtime);
       reset();
       onCreated(created.task, created.session);
     } catch (err) {
@@ -98,28 +95,11 @@ export function QuickStart({
       setBusy(false);
     }
   }
-  function appoint(file: boolean) {
-    if (!leadDirectory) return setError("请在「设置 → 工具与自动化 → Bots」开启 Bots，或到完整新建页取消机器人带队。");
-    const text = draftText(draft);
-    const title = draft.title.trim() || draft.text.trim().split("\n")[0]?.slice(0, 100);
-    if (!title) return setError("先写一句交付目标。");
-    setError("");
-    setLeadSeed({ source: { kind: "manual" }, intent: "create", title, text, workspaceId: project?.id, topicId: topic?.id, profileId: draft.pick.profileId, start: !file });
-  }
 
   const closePicker = () => {
     setPicking(null);
     requestAnimationFrame(() => input.current?.focus());
   };
-
-  if (leadSeed && leadDirectory) return <LeadAppointment directory={leadDirectory} seed={leadSeed} onClose={() => {
-    setLeadSeed(undefined);
-    requestAnimationFrame(() => input.current?.focus());
-  }} onReceipt={(receipt) => {
-    reset();
-    onClose();
-    openLeadReceipt(leadDirectory, receipt);
-  }} />;
 
   return (
     <div className="quick-scrim" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
@@ -130,7 +110,7 @@ export function QuickStart({
           </span>
           <ResourceInput
             ref={input}
-            value={hasResources ? resourceText(draft.text) : draft.text}
+            value={needsFullPage ? resourceText(draft.text) : draft.text}
             resources={[]}
             aria-label="快速新任务"
             placeholder="一句话开始新任务，@ 引用项目或任务"
@@ -172,7 +152,12 @@ export function QuickStart({
             {project && rows.preferred.includes(project.id) && <span className="chip-tag">{GROUP_HEADINGS.topic}</span>}
             <span aria-hidden="true">▾</span>
           </button>
+          {topic && <label className="quick-pick quick-lead" title={canLead ? "主控只读项目，负责派工和验收" : LOCAL_LEAD_MODEL_REQUIRED}>
+            <input type="checkbox" checked={!!draft.localLead} disabled={busy || (!draft.localLead && !canLead)} onChange={(e) => { update({ localLead: e.target.checked }); setError(""); }} data-testid="quick-lead" />
+            主控任务
+          </label>}
         </div>
+        {topic && draft.localLead && !canLead && <span className="form-error quick-error" role="status">{LOCAL_LEAD_MODEL_REQUIRED}</span>}
         <MentionList mentions={mentions} inline />
         {error && (
           <span className="form-error quick-error" role="alert">
@@ -186,7 +171,6 @@ export function QuickStart({
           )}
           <FastToggle fast={model?.fast} value={draft.options.fast ?? choices?.defaultFast} onChange={(fast) => update({ options: { ...draft.options, fast } })} small />
           <span className="quick-hints">
-            {leadDirectory && <button type="button" className="link-btn" onClick={() => appoint(false)} disabled={busy}>机器人带队</button>}
             <button type="button" className="link-btn" onClick={() => void submit(false)} disabled={busy}>
               <kbd aria-hidden="true">{PRIMARY_ENTER_LABELS[taskEnter.startKey]}</kbd>开始
             </button>

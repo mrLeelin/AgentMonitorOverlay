@@ -79,7 +79,9 @@ export interface NewSessionInput {
 /** Either file a personal task for later, or start its first session in the selected project. */
 export type NewTaskInput = {
   title?: string; description?: string; workspaceId?: Id | null; topicId?: Id | null; managerTaskId?: Id | null;
-  column?: TaskColumn; lead?: boolean; firstSession?: NewSessionInput;
+  column?: TaskColumn; lead?: boolean; leadMode?: "local"; firstSession?: NewSessionInput;
+  /** Start a local task with this Bot's saved settings. Requires firstSession. */
+  executorBotId?: Id;
   /** A plain sentence for old callers, or a filed first message with uploaded images. Older Hosts reject the object. */
   firstMessage?: string | { text: string; attachments: Id[] };
   worktree?: { branch?: string; commit?: string };
@@ -751,6 +753,11 @@ export interface HostRoutes
     req: NewTaskInput;
     res: { task: Task; session: Session | null };
   };
+  /** A separate route ensures an older Host cannot silently start a plain model session. */
+  "POST /api/tasks/execute-with-bot": {
+    req: NewTaskInput & { executorBotId: Id };
+    res: { task: Task; session: Session | null };
+  };
   /**
    * `workspaceId` (null: the common space) only while the task has no sessions. `topicId` moves the task to another
    * topic or out of its topic (null); its place, group and dependencies on the old topic's canvas are removed.
@@ -763,7 +770,7 @@ export interface HostRoutes
   /** Every live task still waiting for prerequisites: task id → their ids (the board, the task page, the canvas). */
   "GET /api/prerequisites": { req: void; res: Record<Id, Id[]> };
   "POST /api/tasks/:id/workflow/retry-notice": { req: { noticeId: Id }; res: { ok: true } };
-  "POST /api/tasks/:id/workflow/submit": { req: { sessionId: Id; summary: string; verification: string; worktrees?: TaskResult["worktrees"] } & ContextSubmissionInput; res: TaskResult };
+  "POST /api/tasks/:id/workflow/submit": { req: { sessionId: Id } & Pick<TaskResult, "summary" | "verification" | "acceptanceChecks" | "worktrees"> & ContextSubmissionInput; res: TaskResult };
   "POST /api/tasks/:id/workflow/review": { req: { sessionId: Id; resultId: Id; accept: boolean; review: string; contextExplanation?: string }; res: TaskResult };
   /** Studio user only, guarded by the REST credential, never exposed as an AI tool. */
   "POST /api/tasks/:id/workflow/user-review": { req: { resultId: Id; accept: boolean; review: string; contextExplanation?: string }; res: TaskResult };

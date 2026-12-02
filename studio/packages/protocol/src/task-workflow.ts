@@ -19,6 +19,13 @@ export function managementRoot(tasks: readonly Task[], taskId: Id): Task | null 
   return null;
 }
 
+/** Each result records the submitter's evidence, gap or specific action requested of the reviewer. */
+export interface TaskAcceptanceCheck {
+  criterion: string;
+  status: "verified" | "failed" | "unverified" | "needs-human";
+  detail: string;
+}
+
 /** A submitted delivery is separate from a session ending and from a manager accepting it. */
 export interface TaskResult {
   /** The user-approved Plane scope in force when this delivery was filed. */
@@ -29,9 +36,12 @@ export interface TaskResult {
   managerTaskId: Id | null;
   summary: string;
   verification: string;
+  acceptanceChecks?: TaskAcceptanceCheck[];
   /** Captured by the Host from the actual submitting session. */
   submittedByLead?: BotLeadAttribution;
   worktrees?: TaskWorktreeEvidence[];
+  planeWorkerResultIds?: Id[];
+  planeBotVerification?: { documentId?: Id };
   contextBasis?: ContextBasis;
   prerequisiteResultIds?: Id[];
   /** Submission is saved even when its declared evidence needs a manager's decision. */
@@ -56,7 +66,7 @@ export interface TaskWorkflow {
   deliveryNotices?: Array<{ id: Id; taskId: Id; state: "waiting" | "delivered" | "expired" | "failed"; detail: string; replacesNoticeId?: Id }>;
 }
 
-export interface TaskResultHeader extends Omit<TaskResult, "summary" | "verification" | "review" | "userReview" | "contextMismatch" | "contextResolution" | "worktrees"> {
+export interface TaskResultHeader extends Omit<TaskResult, "summary" | "verification" | "acceptanceChecks" | "review" | "userReview" | "contextMismatch" | "contextResolution" | "worktrees"> {
   userReview?: Omit<NonNullable<TaskResult["userReview"]>, "review">;
   hasContextMismatch: boolean;
   hasContextResolution: boolean;

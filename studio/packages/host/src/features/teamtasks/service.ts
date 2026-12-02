@@ -9,7 +9,7 @@ import { PlaneBotQuestions } from "./plane-bot-questions.js";
 
 type Link = { task_id: string; server: string; ticket_id: string; started: number; awaiting_review: number };
 
-export class TeamTasksFeature extends Feature<"tasks" | "bots" | "orchestration" | "sessions" | "botLeads" | "topics"> {
+export class TeamTasksFeature extends Feature<"tasks" | "bots" | "orchestration" | "sessions" | "botLeads" | "topics" | "topicDocs"> {
   readonly board = new TeamBoardHost(this.host);
   readonly planeFeedback = new PlaneBotFeedback(this.host, this.board);
   readonly planeBots = new PlaneBotJobs(this.host, this.board, this.planeFeedback);

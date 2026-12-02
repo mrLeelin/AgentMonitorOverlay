@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { isManagedBy, projectWorkspaces, remoteHeldTasks, type Annotation, type ApprovalDecision, type ChecklistItem, type ModelProfile, type Session, type SessionOptions, type SubsessionSetup, type Task, type TaskColumn, type TodoView, type Topic, type Workspace } from "@amo-studio/protocol";
+import { isManagedBy, projectWorkspaces, remoteHeldTasks, supportsBotRuntime, type Annotation, type ApprovalDecision, type ChecklistItem, type ModelProfile, type Session, type SessionOptions, type SubsessionSetup, type Task, type TaskColumn, type TodoView, type Topic, type Workspace } from "@amo-studio/protocol";
 import { call, HostApiError, type HostLink, type Passage } from "../host/client.js";
 import { useSessionItems } from "../host/useSessionItems.js";
 import { useAnnotations } from "../review/useAnnotations.js";
@@ -69,7 +69,7 @@ import { LinkPlaneTaskDialog } from "../teamtasks/PlaneTaskDialogs.js";
 import { TaskWorkspaceDialog } from "./TaskWorkspaceDialog.js";
 import { LeadAppointment, openLeadReceipt, type LeadSeed } from "../bots/LeadAppointment.js";
 import { MessageLeadAction } from "../bots/LeadConversation.js";
-import { LeadRun } from "../bots/LeadWorkflow.js";
+import { LeadRun, localLeadSession } from "../bots/LeadWorkflow.js";
 import type { LeadAttentionTarget } from "../bots/lead-navigation.js";
 
 /** The right column starts open on 环境 and remembers the person's choices. */
@@ -114,10 +114,14 @@ type Toast = { text: string; command?: string; error?: boolean } | null;
 export function TaskPage({ link, task, sessions, tasks = [task], workspaces, topics = [], profiles, checklist = [], initialSessionId, passage, restoreScroll, justCreated = false, inBotWorkspace = false, backLabel = "看板", onBack, onOpenTask, onOpenCanvas, onOpenPlaneOriginal }: TaskPageProps) {
   const bots = useBots(link, !task.remote);
   const ownerBot = bots.find((bot) => bot.taskId === task.id);
+  const executor = task.remote ? undefined : task.executorBot;
+  const executorBot = executor && bots.find((bot) => bot.id === executor.id);
   useMarkReviewSeen(task);
   const own = sessions.filter((s) => s.taskId === task.id);
+  const localLead = task.lead && task.leadMode === "local";
+  const localMain = localLeadSession(task, own);
   // The first live session; in an archived task (or one whose sessions are all archived), the latest archived one.
-  const firstSession = () => own.find((s) => !s.archivedAt) ?? [...own].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
+  const firstSession = () => localMain ?? own.find((s) => !s.archivedAt) ?? [...own].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
   const [selected, setSelected] = useState<string | null>(initialSessionId ?? firstSession()?.id ?? null);
   // Notices float over the window (lib/toast); null clears nothing, they go away by themselves.
   const setToast = (t: Toast) => void (t && showToast(t));
@@ -143,7 +147,8 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
   const settings = useSettings(link);
   const teamTasksEnabled = settings?.teamTasksEnabled === true;
   const botsEnabled = settings?.botsEnabled !== false;
-  const botBlock = (task.botId || ownerBot) && (!botsEnabled ? "Bots 已关闭" : !ownerBot ? "Bot 配置不可用" : !ownerBot.enabled ? "这个 Bot 已停用" : undefined);
+  const conversationBot = executor ? executorBot : ownerBot;
+  const botBlock = (task.botId || ownerBot || executor) && (!botsEnabled ? "Bots 已关闭" : !conversationBot ? "Bot 配置不可用" : !conversationBot.enabled ? "这个 Bot 已停用" : undefined);
   const { items } = useSessionItems(link, session?.id ?? null);
   const annotations = useAnnotations(link, session?.id ?? null);
   const annotationRefs = useAnnotationRefs(session?.id ?? null, annotations);
@@ -215,7 +220,7 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
   };
   // Active Plane Bot tasks show their local description from the original-work-item menu.
   const showDescriptionTab = !planeBotJob || !!task.archivedAt;
-  const showLeadTab = !copy && !!task.botLead;
+  const showLeadTab = !copy && (localLead || !!task.botLead);
   const activeSidebarView = (sidebarView === "description" && !showDescriptionTab) || (sidebarView === "lead" && !showLeadTab) ? "environment" : sidebarView;
   // A task just made opens with its list hidden (it has one session: nothing to choose between); otherwise the list is
   // as the person last left it. The page is keyed by task, so this is read once per task opened.
@@ -346,7 +351,8 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
 
   const appointedSession = task.botLead?.kind === "appointed" && task.botLead.term.state === "active" && task.botLead.term.sessionId === session?.id &&
     (task.botLead.term.runState === "idle" || task.botLead.term.runState === "running");
-  const readOnly = !session || session.writer === "archived" || session.writer === "terminal-handoff" || (!!task.lead && !appointedSession);
+  const leadReadOnly = !!task.lead && (localLead ? !!session && session.id !== localMain?.id : !appointedSession);
+  const readOnly = !session || session.writer === "archived" || session.writer === "terminal-handoff" || leadReadOnly;
   // Show what's waiting even when the activity view or the whole sidebar is hidden.
   const sideCount =
     decisions.filter((d) => d.taskId === task.id).length + mail.filter((m) => m.state === "unread").length + annotations.filter((a) => !a.sentAt).length +
@@ -448,13 +454,13 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
   const openCanvas = (topicId: string, id: string, attention?: LeadAttentionTarget) => onOpenCanvas?.(topicId, id, attention, session?.id);
   const directory = { link, tasks, topics, workspaces, profiles, bots, decisions, originTopicId: task.topicId ?? undefined, onCanvas: openCanvas, onTask: openTask };
   const pendingLegacyUpgrade = !task.lead && task.botLead?.kind === "legacy" && task.botLead.state === "needs-bot" ? task.botLead : undefined;
-  const canUpgrade = botsEnabled && !task.lead && (!task.botLead || !!pendingLegacyUpgrade && !pendingLegacyUpgrade.issue) && !task.archivedAt && !task.remote && !task.botId && !ownerBot && !copy && !planeBotJob;
+  const canContinueLegacyUpgrade = !!pendingLegacyUpgrade && !pendingLegacyUpgrade.issue && botsEnabled && !task.archivedAt && !task.remote && !task.botId && !ownerBot && !copy && !planeBotJob;
   const appointed = task.botLead?.kind === "appointed";
   const requiredCard = appointed || !!task.managerTaskId && tasks.some((item) => item.botLead?.kind === "appointed" && !item.archivedAt && item.topicId === task.topicId && isManagedBy(tasks, task.id, item.id));
-  const changingLead = task.lead || task.botLead?.kind === "pending-upgrade";
+  const changingLead = (task.lead && (!localLead || !!localMain)) || task.botLead?.kind === "pending-upgrade";
   const topicIsLive = !!task.topicId && !!taskTopic && !taskTopic.archivedAt;
-  const beginUpgrade = async () => {
-    if (preparingHandoff || !canUpgrade) return;
+  const continueLegacyUpgrade = async () => {
+    if (preparingHandoff || !canContinueLegacyUpgrade) return;
     setPreparingHandoff(true);
     const original = items.filter((item) => item.sessionId === session?.id);
     const lastUser = original.findLast((item) => item.type === "user" && item.fromPerson && !item.queueCancelled);
@@ -501,10 +507,13 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
               onSave={(title) => void run(() => call(link, "PATCH /api/tasks/:id", { id: task.id }, { title }))}
             />
             {task.lead && (
-              <span className={`lead-badge${!task.managerTaskId ? " root-lead-badge" : ""}`} title={`${!task.managerTaskId ? "总主控：管理树的最顶层主控，汇总下辖任务的交付" : "主控：管理明确归属的下辖任务"}。在 ⋯ 里可以取消`} data-testid="task-lead">
+              <span className={`lead-badge${!task.managerTaskId ? " root-lead-badge" : ""}`} title={!task.managerTaskId ? "总主控：管理树的最顶层主控，汇总下辖任务的交付" : "主控：管理明确归属的下辖任务"} data-testid="task-lead">
                 {task.managerTaskId ? "主控" : "总主控"}
               </span>
             )}
+            {executor && <span className="bot-identity drawer-note" data-testid="task-executor">
+              <BotAvatar name={executor.name} avatar={executor.avatar} size={20} />{executor.name} 执行
+            </span>}
           </h1>
           <TaskMeta
             task={task}
@@ -532,9 +541,14 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
             <button
               type="button"
               className="btn-primary small with-icon"
-              aria-expanded={creating}
-              title={copy ? `在这个任务里开一个新会话（在 ${copy.name} 上跑，只能选那边允许的模型）` : "在这个任务里开一个新会话"}
+              aria-expanded={executor ? undefined : creating}
+              disabled={!!executor && (busy || !!botBlock)}
+              title={localLead ? "启动主控会话，只读项目并安排工作" : copy ? `在这个任务里开一个新会话（在 ${copy.name} 上跑，只能选那边允许的模型）` : "在这个任务里开一个新会话"}
               onClick={() => {
+                if (executor && !copy) {
+                  void newSession({ profileId: executor.profileId });
+                  return;
+                }
                 setCreating(!creating);
                 if (!creating) setSessionsHidden(false);
               }}
@@ -544,7 +558,7 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
                 <path d="M2.5 3.5h11v7h-6l-3 2.5v-2.5h-2z" />
                 <path d="M8 5.2v3.6M6.2 7h3.6" />
               </svg>
-              新会话
+              {localLead ? "启动主控" : "新会话"}
             </button>
           )}
           {!copy && (gitRepo || reviewSession?.cwd) && (
@@ -655,7 +669,6 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
       {taskMenu && (
         <PopMenu at={taskMenu} label="任务" onClose={() => setTaskMenu(null)} testId="task-menu">
           {copy && <span className="menu-note">远程任务：名字、状态、说明在 {copy.name} 上改</span>}
-          {canUpgrade && <button type="button" role="menuitem" data-testid="task-lead-toggle" disabled={preparingHandoff} onClick={() => { setTaskMenu(null); void beginUpgrade(); }}>请机器人带队…</button>}
           {!task.archivedAt && !copy && (
             <button
               type="button"
@@ -795,7 +808,7 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
             task={task}
             sessions={own}
             workspaces={workspaces}
-            profiles={profiles}
+            profiles={localLead ? profiles.filter((profile) => supportsBotRuntime(profile.runtime)) : profiles}
             selected={selected}
             busy={busy}
             onSelect={setSelected}
@@ -827,8 +840,8 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
               busy={busy}
               {...(!task.archivedAt ? { tracked: focusPins.has(task.id), onTrack: () => focusPins.toggle(task.id) } : {})}
               onRename={(title) => void run(() => call(link, "PATCH /api/sessions/:id", { id: session.id }, { title }))}
-              onTerminal={() => void openTerminal(session)}
-              onFork={() => void fork(session.id)}
+              onTerminal={executor || localLead ? undefined : () => void openTerminal(session)}
+              onFork={localLead ? undefined : () => void fork(session.id)}
               onArchive={() => void archive(session.id)}
               onError={showError}
               {...(!copy && canBindTodo() ? { onBindTodo: () => bindTodo({ taskId: task.id, taskTitle: task.title, sessionId: session.id, sessionTitle: session.title }) } : {})}
@@ -837,14 +850,15 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
           {session && <SessionBanners session={session} taskArchived={!!task.archivedAt} busy={busy} onRestore={() => void restore(session.id)} onReclaim={() => void reclaim(session.id)} />}
           <FileLinks link={link} workspaceId={session?.workspaceId ?? task.workspaceId} sessionId={session?.id ?? null} cwd={session?.cwd} onPreview={setPreview} onError={showError} {...(copy ? { remoteTask: task.id } : {})}>
             <Thread
-              leadReadOnly={!!task.lead && !appointedSession}
+              leadReadOnly={leadReadOnly}
+              lockPermission={localLead}
               link={link}
               {...(!copy && botsEnabled && !task.archivedAt && !session?.archivedAt ? { leadDirectory: directory,
                 ...(ownerBot ? { messageAction: (item) => item.fromPerson && !item.botLetter && !item.queueCancelled && item.sessionId === session?.id ? <MessageLeadAction key={item.id} directory={directory} bot={ownerBot} item={item} conversation={items} /> : null } : {}),
               } : {})}
               bots={bots}
               botsEnabled={botsEnabled}
-              botChat={!!ownerBot && session?.kind === "main" && !session.parentId}
+              botChat={!!executor || !!ownerBot && session?.kind === "main" && !session.parentId}
               botBlock={botBlock || undefined}
               emptyBot={inBotWorkspace && session && !session.endedAt && !session.archivedAt ? ownerBot : undefined}
               {...(copy ? { remote: { blocked: copy.blocked, revoked: copy.state === "revoked" } } : {})}
@@ -945,9 +959,9 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
             </div>
             {showLeadTab && <div id="task-sidebar-lead" className="task-sidebar-body" hidden={activeSidebarView !== "lead"}>
               <LeadRun sidebar link={link} task={task} sessions={sessions} directory={directory} botsEnabled={botsEnabled}
-                onChooseUpgrade={canUpgrade ? () => void beginUpgrade() : undefined} onRepair={() => setManagementOpen(true)} onOpen={openTask}
+                onChooseUpgrade={canContinueLegacyUpgrade ? () => void continueLegacyUpgrade() : undefined} onRepair={() => setManagementOpen(true)} onOpen={openTask}
                 onAppendWork={appointed && !task.managerTaskId && topicIsLive && botsEnabled && !task.archivedAt ? () => setLeadSeed({
-                  source: { kind: "manual" }, intent: "continue", taskId: task.id, topicId: task.topicId!, workspaceId: task.workspaceId, title: task.title, fixedTarget: true,
+                  source: { kind: "manual" }, intent: "continue", taskId: task.id, topicId: task.topicId!, fixedTarget: true,
                 }) : undefined} />
             </div>}
             {showDescriptionTab && <section id="task-sidebar-description" className="task-sidebar-description" aria-label="任务说明" hidden={activeSidebarView !== "description"}>

@@ -7,9 +7,9 @@ import { createForkWorktree } from "../sessions/fork-worktree.js";
 import { planeBotWorkerSession } from "../../store/plane-bot.js";
 import { BotLeadStore, botRequestSourceKey, botWorkerOperationId, leadFingerprint } from "../../store/bot-leads.js";
 import { BotWebhookBridge } from "./webhooks.js";
-import { assertBotsEnabled, botsEnabled, botInstructions, botPermission, isBotTask } from "./data.js";
+import { assertBotsEnabled, botsEnabled, botInstructions, botPermission, isBotTask, taskExecutor } from "./data.js";
 import { botMascotId, supportsBotMemory, supportsBotRuntime } from "@amo-studio/protocol";
-import { botSkillPrompt, botSkillRefs, readBotSkills, saveSharedBotSkills, sharedBotSkills } from "./skills.js";
+import { botSkillPrompt, botSkillRefs, configuredBotSkills, readBotSkills, saveSharedBotSkills, sharedBotSkills } from "./skills.js";
 import { BOT_MEMORY_SUMMARY, ensureBotFiles, listBotNotes, readBotFiles, readBotNote, removeBotFiles, updateBotFiles, writeBotNote } from "./files.js";
 import { clearBotMemorySources, organizeBotMemory } from "./memory.js";
 
@@ -280,9 +280,9 @@ export class BotsFeature extends Feature<"tasks" | "sessions" | "duty"> {
   async chatSkillContext(input: Parameters<BotsFeature["runtime"]["startSession"]>[0]) {
     if (!input.taskId || input.resumeFrom) return undefined;
     const term = input.leadSessionId ? new BotLeadStore(this.store).currentTerm(input.taskId) : null;
-    const row = term ? null : this.store.db.prepare("SELECT data FROM studio_bots WHERE task_id = ?").get(input.taskId) as { data: string } | undefined;
-    if (!term && !row) return undefined;
-    const assigned = term ? term.snapshot.skills ?? [] : this.configuredSkills((JSON.parse(row!.data) as BotInput).skills);
+    const executor = taskExecutor(this.store, input.taskId);
+    const row = term || executor ? null : this.store.db.prepare("SELECT data FROM studio_bots WHERE task_id = ?").get(input.taskId) as { data: string } | undefined;
+    const assigned = term ? term.snapshot.skills ?? [] : executor?.skills ?? (row ? this.configuredSkills((JSON.parse(row.data) as BotInput).skills) : []);
     if (!assigned.length) return undefined;
     const profile = this.requireProfile(input.profileId);
     const workspace = input.cwd ? { ...input.workspace, path: input.cwd } : input.workspace;
@@ -291,7 +291,7 @@ export class BotsFeature extends Feature<"tasks" | "sessions" | "duty"> {
   }
 
   configuredSkills(skills: BotInput["skills"]) {
-    return [...new Map([...this.sharedSkills(), ...(skills ?? [])].map((skill) => [skill.id, skill])).values()];
+    return configuredBotSkills(this.store, skills);
   }
 
   patch(id: Id, raw: Record<string, unknown>): StudioBot {

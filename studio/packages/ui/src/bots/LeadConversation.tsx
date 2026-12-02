@@ -12,19 +12,19 @@ import { leadRunLabel } from "./LeadWorkflow.js";
 
 const DELIVERY_STAGE = { queued: "已排队", delivered: "已送达主控会话", processed: "主控已处理", failed: "发送失败", "needs-reconciliation": "投递状态待核对" } as const;
 
-function CurrentAcceptance({ directory, receipt, showWork, newGoal }: {
-  directory: LeadDirectory; receipt: BotLeadOperationReceipt; showWork?: boolean; newGoal?(): void;
+function CurrentAcceptance({ directory, receipt }: {
+  directory: LeadDirectory; receipt: BotLeadOperationReceipt;
 }) {
   const task = directory.tasks.find((item) => item.id === receipt.taskId);
   const topicId = task?.topicId ?? receipt.topicId;
   const topic = directory.topics.find((item) => item.id === topicId);
   const [operation] = useLiveResource<BotLeadOperationView | null>({
-    load: showWork && receipt.action === "continue" ? () => call(directory.link, "GET /api/bot-leads/operations/:id", { id: receipt.operationId }) : null,
+    load: receipt.action === "continue" ? () => call(directory.link, "GET /api/bot-leads/operations/:id", { id: receipt.operationId }) : null,
     initial: null, reset: true, reloadDelay: 120,
     reloadOn: (event) => event.type === "bot-lead.changed" && event.taskId === receipt.taskId ||
       event.type === "session.upserted" && event.session.taskId === receipt.taskId ||
       (event.type === "item.updated" || event.type === "item.appended") && event.item.sessionId === (task?.botLead?.kind === "appointed" ? task.botLead.term.sessionId : undefined),
-  }, [directory.link.url, directory.link.token, receipt.operationId, showWork]);
+  }, [directory.link.url, directory.link.token, receipt.operationId]);
   const delivery = operation?.delivery;
   return <div className="lead-topic-card" data-testid="lead-acceptance">
     <strong>{task ? leadTargetLabel(task, directory.topics, directory.workspaces) || task.title : topic?.title || "已接受请求"}</strong>
@@ -36,7 +36,6 @@ function CurrentAcceptance({ directory, receipt, showWork, newGoal }: {
         else if (receipt.action !== "worker" && topicId && task?.botLead?.kind !== "pending-upgrade") directory.onCanvas(topicId, receipt.taskId);
         else openLeadReceipt(directory, receipt);
       }}>{receipt.action === "worker" ? "打开执行任务" : task?.archivedAt || topic?.archivedAt ? "打开历史任务" : topicId ? "打开专题画布" : "打开任务"}</button>
-      {newGoal && <button type="button" className="link-btn" onClick={newGoal}>作为新目标</button>}
     </div>
   </div>;
 }
@@ -50,12 +49,7 @@ export function RequestLeadActions({ directory, row, onChanged }: { directory: L
   const workerId = useRef<Id | null>(null);
   const source = { kind: "bot-request", requestId: row.id } as const;
   const acceptance = row.acceptance ?? recorded;
-  const bot = directory.bots.find((item) => item.id === row.botId);
-  const originTask = directory.tasks.find((item) => item.id === row.taskId);
-  const title = row.text.trim().split(/\r?\n/, 1)[0]?.slice(0, 100);
   const text = [row.text, row.result && `相关结论\n${row.result}`].filter(Boolean).join("\n\n").slice(0, 20000);
-  const select = (intent: LeadSeed["intent"], newGoal = false) => setSeed({ source, botId: row.botId, workspaceId: bot?.workspaceId ?? originTask?.workspaceId, title, text, intent,
-    ...(intent === "continue" && directory.originTopicId ? { topicId: directory.originTopicId } : {}), ...(newGoal ? { sourceUse: "new-goal" } : {}) });
   const receive = (result: BotLeadOperationReceipt, sessionId?: Id) => {
     setRecorded(result);
     onChanged?.();
@@ -76,17 +70,15 @@ export function RequestLeadActions({ directory, row, onChanged }: { directory: L
     } finally { inFlight.current = false; setBusy(false); }
   };
   return <>
-    {acceptance ? <CurrentAcceptance directory={directory} receipt={acceptance} showWork newGoal={bot?.enabled ? () => select("create", true) : undefined} />
+    {acceptance ? <CurrentAcceptance directory={directory} receipt={acceptance} />
       : row.status === "completed" && row.result ? <div className="lead-chat-tools">
-        {bot?.enabled && <button type="button" className="btn-ghost small" disabled={busy} onClick={() => select("create")}>让{bot.name}带队</button>}
-        <button type="button" className="btn-ghost small" disabled={busy} onClick={() => select("continue")}>交给主控安排</button>
+        <button type="button" className="btn-ghost small" disabled={busy} onClick={() => setSeed({ source, intent: "continue", topicId: directory.originTopicId, text })}>交给主控安排</button>
         <button type="button" className="btn-ghost small" disabled={busy} onClick={() => void startWorker()}>在独立工作树开始执行</button>
       </div> : null}
     {error && <p className="form-error" role="alert">{error}</p>}
     {seed && <LeadAppointment directory={directory} seed={seed} onClose={() => { setSeed(undefined); onChanged?.(); }} onReceipt={(result) => {
       setSeed(undefined);
-      if (seed.sourceUse) openLeadReceipt(directory, result);
-      else receive(result);
+      receive(result);
     }} />}
   </>;
 }
@@ -103,22 +95,19 @@ export function MessageLeadAction({ directory, bot, item, conversation }: { dire
   }, [directory.link.url, directory.link.token, id, saved?.operationId]);
   const receipt = saved ?? operation?.receipt;
   const command = /(?:来带|带队|你来负责|交给你安排)/u.test(item.text) && item.text.trim().length <= 32;
-  const select = (intent: "create" | "continue", newGoal = false) => {
+  const select = () => {
     const prior = command ? conversation.findLast((other) => other.type === "user" && other.fromPerson && !other.botLetter && !other.queueCancelled && other.sessionId === item.sessionId && other.seq < item.seq) : undefined;
     const conclusion = prior && conversation.findLast((other) => other.type === "agent" && !other.streaming && other.sessionId === item.sessionId && other.seq > prior.seq && other.seq < item.seq);
-    const goalText = prior?.type === "user" ? prior.text : command ? "" : item.text;
     const text = [item.text, prior?.type === "user" && `上文目标\n${prior.text}`, conclusion?.type === "agent" && `相关结论\n${conclusion.markdown}`].filter(Boolean).join("\n\n");
-    setSeed({ source, botId: bot.id, workspaceId: bot.workspaceId ?? undefined, title: goalText.trim().split(/\r?\n/, 1)[0]?.slice(0, 100), text: text.slice(0, 20000), intent, ...(newGoal ? { sourceUse: "new-goal" } : {}) });
+    setSeed({ source, text: text.slice(0, 20000), intent: "continue" });
   };
   return <div className="lead-message-action">
-    {receipt ? <CurrentAcceptance directory={directory} receipt={receipt} showWork newGoal={bot.enabled ? () => select("create", true) : undefined} />
+    {receipt ? <CurrentAcceptance directory={directory} receipt={receipt} />
       : bot.enabled && <details open={command ? true : undefined}><summary className="link-btn">安排这条请求</summary><div className="lead-chat-tools">
-        <button type="button" className="btn-ghost small" onClick={() => select("create")}>让{bot.name}带队</button>
-        <button type="button" className="btn-ghost small" onClick={() => select("continue")}>交给已有主控</button>
+        <button type="button" className="btn-ghost small" onClick={select}>交给已有主控</button>
       </div></details>}
     {seed && <LeadAppointment directory={directory} seed={seed} onClose={() => { setSeed(undefined); setId(readStored(storageKey)); }} onReceipt={(result) => {
-      if (!seed.sourceUse) { writeStored(storageKey, result.operationId); setId(result.operationId); setSaved(result); }
-      else openLeadReceipt(directory, result);
+      writeStored(storageKey, result.operationId); setId(result.operationId); setSaved(result);
       setSeed(undefined);
     }} />}
   </div>;
@@ -136,7 +125,6 @@ export function BotLeadTopicsDialog({ directory, bot, sessions, canAppoint, onCl
   return <Modal portal className="lead-topics-dialog" labelledBy={heading} onClose={onClose}>
     <header className="lead-topics-heading">
       <h2 className="modal-title bot-identity" id={heading}><BotAvatar name={bot.name} avatar={bot.avatar} />{bot.name} · 带队专题</h2>
-      <button type="button" className="btn-primary small" disabled={!canManage} onClick={() => setSeed({ source: { kind: "manual" }, botId: bot.id, workspaceId: bot.workspaceId ?? undefined, intent: "create" })}>让{bot.name}带队</button>
     </header>
     <div className="lead-topic-list">
       {!led.length && <p className="side-note">还没有负责的专题。</p>}
@@ -156,7 +144,7 @@ export function BotLeadTopicsDialog({ directory, bot, sessions, canAppoint, onCl
             <button type="button" className="btn-ghost small" onClick={() => live ? directory.onCanvas(task.topicId!, task.id) : directory.onTask(task.id)}> {live ? "打开专题画布" : "打开历史任务"}</button>
             {review && <button type="button" className="btn-ghost small" onClick={() => directory.onCanvas(task.topicId!, task.id, { resultId: review })}>待你验收</button>}
             {!!waiting.length && <button type="button" className="link-btn" onClick={() => directory.onCanvas(task.topicId!, task.id, { decisionId: waiting[0]!.id })}>{waiting.length} 项待你决定</button>}
-            {canManage && live && !task.managerTaskId && <button type="button" className="link-btn" onClick={() => setSeed({ source: { kind: "manual" }, botId: bot.id, workspaceId: task.workspaceId, title: task.title, taskId: task.id, topicId: task.topicId!, intent: "continue", fixedTarget: true })}>追加给此主控</button>}
+            {canManage && live && !task.managerTaskId && <button type="button" className="link-btn" onClick={() => setSeed({ source: { kind: "manual" }, taskId: task.id, topicId: task.topicId!, intent: "continue", fixedTarget: true })}>追加给此主控</button>}
           </div>
           {native.map((session) => <button key={session.id} type="button" className="link-btn" onClick={() => directory.onTask(session.taskId!, session.id)}>{session.status === "awaiting-approval" ? "处理原生审批" : "回答会话问题"} · {directory.tasks.find((item) => item.id === session.taskId)?.title || session.title || "原会话"}</button>)}
         </article>;

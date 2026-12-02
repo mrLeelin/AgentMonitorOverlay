@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, type Page, type Route, type TestInfo } from "@playwright/test";
-import type { BotLeadOperationReceipt, BotLeadTaskView, BotRequest, Session, SessionItem, StateSnapshot, StudioBot, TaskResult, TaskWorkflow, Workspace } from "@amo-studio/protocol";
+import type { BotLeadAppointmentInput, BotLeadOperationReceipt, BotLeadTaskView, BotRequest, Session, SessionItem, StateSnapshot, StudioBot, TaskResult, TaskWorkflow, Workspace } from "@amo-studio/protocol";
 import { screenshot, studioRoot, type Studio } from "./studio.js";
 
 export async function project(studio: Studio, name: string) {
@@ -53,19 +53,8 @@ export function holdRequest(page: Page, path: string, method: "POST" | "PUT" = "
   return { installed, arrived };
 }
 
-export async function appointment(studio: Studio, topicTitle: string, title: string, instructions: string) {
-  const { page } = studio;
-  await page.getByTestId(`scope-topic-${topicTitle}`).click();
-  await page.getByRole("button", { name: "画布", exact: true }).click();
-  await page.getByRole("button", { name: "请机器人带队", exact: true }).click();
-  const form = page.getByTestId("lead-appointment");
-  await form.getByLabel("交付目标", { exact: true }).fill(title);
-  await form.getByLabel("原话与相关结论", { exact: true }).fill(instructions);
-  const accepted = page.waitForResponse((response) => new URL(response.url()).pathname === "/api/bot-leads/appointments" && response.request().method() === "POST");
-  await form.getByRole("button", { name: "任命机器人", exact: true }).click();
-  const response = await accepted;
-  expect(response.ok(), await response.text()).toBe(true);
-  const receipt = await response.json() as BotLeadOperationReceipt;
+export async function appointment(studio: Studio, input: Extract<BotLeadAppointmentInput, { intent: "create" }>) {
+  const receipt = await studio.api<BotLeadOperationReceipt>("POST", "/api/bot-leads/appointments", input);
   if (receipt.action !== "create" || receipt.state.kind !== "appointed") throw new Error("Expected a new appointment receipt");
   return { receipt, term: receipt.state.term };
 }

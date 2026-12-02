@@ -4,6 +4,7 @@ import { answer, writeAsync, type AmoTool, type ToolContext } from "../../mcp/to
 
 /** The AMO MCP tools of this feature (gathered in mcp/tools.ts). */
 export function taskPlansTools({ service, caller }: ToolContext): AmoTool[] {
+  const taskId = caller ? service.store.getSession(caller.sessionId)?.taskId : undefined;
   return [
     {
       name: "task_lead_bots",
@@ -26,14 +27,14 @@ export function taskPlansTools({ service, caller }: ToolContext): AmoTool[] {
             title: z.string(),
             project: z.string().optional(),
             description: z.string().optional(),
-            completionCriteria: z.string().optional(),
+            completionCriteria: z.string().describe("Observable completion conditions from the request that this task owns, one per line. Match the delivery's acceptanceChecks to these conditions.").optional(),
             lead: z.boolean().optional(),
             leadBotId: z.string().optional(),
             firstMessage: z.string().describe("Complete execution contract: interfaces, file ownership, constraints and verification; designate who gathers shared evidence so downstream tasks can cite accepted resultIds instead of rereading the same sources. Short reports distinguish direct observations, upstream references, source conclusions and untested items. If details are stored in description, explicitly tell the executor to read its complete task_get description before starting; a role-card preview is not the full contract.").optional(),
             model: z.string().optional(),
             effort: z.string().optional(),
             dependsOn: z.array(z.string()).optional(),
-            execution: z.discriminatedUnion("kind", [z.object({ kind: z.literal("project") }), z.object({ kind: z.literal("worktree"), baseCommit: z.string(), branch: z.string().optional(), integrateFrom: z.array(z.string()).optional() })]).optional(),
+            execution: z.discriminatedUnion("kind", [z.object({ kind: z.literal("project") }), z.object({ kind: z.literal("worktree"), baseCommit: z.string(), branch: z.string().optional(), sparsePaths: z.array(z.string()).min(1).max(100).describe("Literal project-relative file or directory paths to check out on demand. Omit for a full worktree.").optional(), integrateFrom: z.array(z.string()).optional() })]).optional(),
             contextBasis: z.object({ contextId: z.string(), version: z.number().int().positive() }).optional(),
           }),
         ),
@@ -46,5 +47,16 @@ export function taskPlansTools({ service, caller }: ToolContext): AmoTool[] {
           return { proposalId: plan.id, tasks: plan.tasks.length, state: plan.state, created: plan.created, note: plan.state === "accepted" ? "已自动建立受管任务，无前置依赖的已启动，其余等前置任务验收后自动启动。" : "专题提案已交给人确认。" };
         }),
     },
+    ...(taskId && service.taskPlans.worktrees.hasSparse(taskId) ? [{
+      name: "task_worktree_add_paths",
+      title: "追加任务工作树路径",
+      description: "Expand your own assigned sparse worktree with literal project-relative files or directories. Existing changes and the approved Git baseline are kept.",
+      inputSchema: { paths: z.array(z.string()).min(1).max(100) }, readOnly: false, autoApprove: true,
+      run: (args) => writeAsync(caller, async (c) => {
+        const taskId = service.store.getSession(c.sessionId)?.taskId;
+        if (!taskId) throw new Error("当前会话没有执行任务。");
+        return service.taskPlans.worktrees.expand(taskId, args.paths);
+      }),
+    } satisfies AmoTool] : []),
   ];
 }

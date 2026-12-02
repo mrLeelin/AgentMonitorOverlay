@@ -32,6 +32,10 @@ export function sharedBotSkills(store: Store): BotSkillRef[] {
   return value ? JSON.parse(value) as BotSkillRef[] : [];
 }
 
+export function configuredBotSkills(store: Store, skills: readonly BotSkillRef[] = []): BotSkillRef[] {
+  return [...new Map([...sharedBotSkills(store), ...skills].map((skill) => [skill.id, skill])).values()];
+}
+
 export function saveSharedBotSkills(store: Store, skills: BotSkillRef[]): void {
   store.setKv(SHARED_SKILLS_KEY, JSON.stringify(skills));
 }

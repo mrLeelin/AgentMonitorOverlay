@@ -11,6 +11,7 @@ import { diffRows, type DiffRow } from "./changes.js";
 import { useVsCode } from "./FileLinks.js";
 import { fileName, folderOf } from "./paths.js";
 import { openViewer } from "../viewer/open.js";
+import { ImageZoom } from "../viewer/ImageZoom.js";
 import { readStored, writeStored } from "../lib/stored.js";
 
 // The quick look (stage 12, S12-C, after DSH's document preview): a file beside the conversation without leaving it.
@@ -108,12 +109,10 @@ export function FileContent({
   /** Omit for sources without local video streaming, such as a remote pack. */
   videoActive?: boolean | undefined;
 }) {
-  if (isImage(file.path))
-    return (
-      <div className="fp-image">
-        <img src={`${rawFileUrl(link, file)}&v=${reload}`} alt={fileName(file.path)} data-testid="file-preview-image" />
-      </div>
-    );
+  if (isImage(file.path)) {
+    const url = `${rawFileUrl(link, file)}&v=${encodeURIComponent(reload)}`;
+    return <ImageZoom key={url} image={{ url, name: fileName(file.path) }} />;
+  }
   if (videoActive !== undefined && isVideo(file.path)) {
     const src = `${rawFileUrl(link, file)}&v=${encodeURIComponent(reload)}`;
     return <VideoPreview key={src} src={src} name={fileName(file.path)} active={videoActive} />;

@@ -18,6 +18,30 @@ beforeEach(() => {
 });
 afterEach(() => { vi.unstubAllGlobals(); fetcher.mockReset(); });
 
+describe("new-task topic scope", () => {
+  it.each([false, true])("submits an old project-only lead draft as an ordinary task (file: %s)", async (file) => {
+    fetcher.mockResolvedValueOnce(reply({ task, session: file ? null : session }));
+    await submitDraft(link, { ...emptyDraft([profile]), projectId: "workspace", localLead: true, text: "继续项目任务" }, file, [], undefined, undefined, "codex");
+    const request = JSON.parse(fetcher.mock.calls[0]![1]!.body as string);
+    expect(request).toMatchObject({ workspaceId: "workspace", topicId: null, ...(file ? { firstMessage: "继续项目任务" } : { firstSession: { text: "继续项目任务" } }) });
+    expect(request).not.toHaveProperty("lead");
+    expect(request).not.toHaveProperty("leadMode");
+    expect(request.firstSession?.options?.permission).toBeUndefined();
+  });
+
+  it("keeps the selected topic when creating a local coordinator in a project", async () => {
+    fetcher.mockResolvedValueOnce(reply({ task, session }));
+    await submitDraft(link, {
+      ...emptyDraft([profile]), topicId: "topic", projectId: "workspace", localLead: true, text: "分工验收",
+      pick: { profileId: profile.id, model: "chosen-model" }, options: { permission: "workspace-write", effort: "high" },
+    }, false, [], undefined, undefined, "codex");
+    expect(JSON.parse(fetcher.mock.calls[0]![1]!.body as string)).toMatchObject({
+      topicId: "topic", workspaceId: "workspace", lead: true, leadMode: "local",
+      firstSession: { profileId: profile.id, text: "分工验收", options: { model: "chosen-model", effort: "high", permission: "read-only" } },
+    });
+  });
+});
+
 describe("new-task native Goal startup", () => {
   it.each([
     ["codex", { tokenBudget: 12000 }], ["dsh", { roundBudget: 8 }], ["claude", {}],
@@ -26,7 +50,7 @@ describe("new-task native Goal startup", () => {
   });
 
   it.each(["0", "-1", "1.5", "no", "9007199254740992"])("rejects invalid budget %s before any task is made", async (tokenBudget) => {
-    await expect(submitDraft(link, { ...emptyDraft([profile]), text: "目标", goal: { ...budgets, tokenBudget } }, false, false, [], undefined, undefined, "codex")).rejects.toThrow("大于 0 的整数");
+    await expect(submitDraft(link, { ...emptyDraft([profile]), text: "目标", goal: { ...budgets, tokenBudget } }, false, [], undefined, undefined, "codex")).rejects.toThrow("大于 0 的整数");
     expect(fetcher).not.toHaveBeenCalled();
   });
 
@@ -39,7 +63,7 @@ describe("new-task native Goal startup", () => {
 
   it("starts an empty session then activates Goal without sending the objective twice", async () => {
     fetcher.mockResolvedValueOnce(reply({ task, session })).mockResolvedValueOnce(reply({ goal: { objective: "目标" } }));
-    await submitDraft(link, { ...emptyDraft([profile]), text: "目标", goal: budgets }, false, false, [], undefined, undefined, "codex");
+    await submitDraft(link, { ...emptyDraft([profile]), text: "目标", goal: budgets }, false, [], undefined, undefined, "codex");
     expect(JSON.parse(fetcher.mock.calls[0]![1]!.body as string)).toMatchObject({ title: "目标", description: "目标", firstSession: { profileId: profile.id } });
     expect(JSON.parse(fetcher.mock.calls[0]![1]!.body as string).firstSession.text).toBeUndefined();
     expect(fetcher.mock.calls[1]![0]).toBe(`${link.url}/api/sessions/${session.id}/goal`);
@@ -50,7 +74,7 @@ describe("new-task native Goal startup", () => {
   it("preserves a failed creation for recovery, and refuses duplicate creation", async () => {
     fetcher.mockResolvedValueOnce(reply({ task, session })).mockResolvedValueOnce(reply({ error: { code: "not_found", message: "no route" } }, 404));
     const draft = { ...emptyDraft([profile]), text: "目标", goal: budgets };
-    await expect(submitDraft(link, draft, false, false, [], undefined, undefined, "codex")).rejects.toBeInstanceOf(GoalStartError);
+    await expect(submitDraft(link, draft, false, [], undefined, undefined, "codex")).rejects.toBeInstanceOf(GoalStartError);
     const pending = readPendingGoalStart()!;
     expect(pending).toMatchObject({ taskId: task.id, sessionId: session.id, goal: { objective: "目标" } });
     await expect(submitDraft(link, draft, false)).rejects.toThrow("尚未完成");
@@ -65,8 +89,8 @@ describe("new-task native Goal startup", () => {
   it("rejects filing, resumed sessions and pictures before creating a task", async () => {
     const draft = { ...emptyDraft([profile]), text: "目标", goal: budgets };
     await expect(submitDraft(link, draft, true)).rejects.toThrow("不能放进待办");
-    await expect(submitDraft(link, draft, false, false, ["image"])).rejects.toThrow("暂不带图片");
-    await expect(submitDraft(link, draft, false, false, [], "resume")).rejects.toThrow("会话内开启");
+    await expect(submitDraft(link, draft, false, ["image"])).rejects.toThrow("暂不带图片");
+    await expect(submitDraft(link, draft, false, [], "resume")).rejects.toThrow("会话内开启");
     expect(fetcher).not.toHaveBeenCalled();
   });
 

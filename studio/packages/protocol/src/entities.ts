@@ -38,6 +38,8 @@ export interface Task {
   id: Id;
   /** Owner of a Bot's conversations. These records back its chats in the Bots area. */
   botId?: Id;
+  /** Launch identity of the Bot selected to execute this task on the board. */
+  executorBot?: { id: Id; name: string; profileId: Id; avatar?: string | null };
   /** Empty until named; the UI falls back to the first user message. */
   title: string;
   /** Project on the board and default for new sessions. Existing sessions keep their own workspace. */
@@ -58,6 +60,8 @@ export interface Task {
   firstMessageAttachments?: Id[];
   /** Structural lead flag, also present on legacy trees. Appointment authority is resolved by the Host. */
   lead?: boolean;
+  /** A coordinator started with the model selected for a local task. */
+  leadMode?: "local";
   /** Optional projection in Host snapshots. The task still owns its topic and management relations. */
   botLead?: BotLeadTaskState;
   /** On local live task snapshots and upserts. Null means no cue; omission means the projection is unavailable. */

@@ -6,6 +6,16 @@
 .workflow-result[data-state="submitted"] .workflow-state { color: var(--attention); }
 .workflow-result[data-state="returned"] .workflow-state { color: var(--error-text); }
 .workflow-text { margin: 8px 0; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.6; }
+.acceptance-checks { min-width: 0; margin-block: 6px; overflow-wrap: anywhere; }
+.acceptance-checks dl { margin: 4px 0 0; }
+.acceptance-check { padding-block: 7px; border-top: 1px solid var(--border); }
+.acceptance-check dt { display: flex; align-items: baseline; gap: 8px; font-weight: 600; white-space: pre-wrap; }
+.acceptance-check-status { flex: none; color: var(--text-dim); font-size: var(--fs-cap); font-weight: 500; }
+.acceptance-check[data-status="verified"] .acceptance-check-status { color: var(--running-text); }
+.acceptance-check[data-status="failed"] .acceptance-check-status { color: var(--error-text); }
+.acceptance-check[data-status="needs-human"] .acceptance-check-status { color: var(--attention); }
+.acceptance-check dd { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: baseline; gap: 8px; margin: 3px 0 0; }
+.acceptance-check-detail-label { color: var(--text-dim); font-size: var(--fs-cap); }
 .workflow-decision { border-left: 3px solid var(--attention); }
 .workflow-decision > .link-btn { display: block; margin-top: 8px; }
 .workflow-delivery-issue { padding: 10px 12px; border: 1px solid var(--error-border); border-radius: var(--r-m); background: var(--error-bg); color: var(--error-text); }

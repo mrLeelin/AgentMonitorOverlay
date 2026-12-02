@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { PLANE_CONTEXT_SECTIONS } from "@amo-studio/protocol";
+import { PLANE_CONTEXT_SECTIONS, PLANE_UNITY_BUILD_TARGETS, type PlaneUnityBuildTarget } from "@amo-studio/protocol";
 import { HostError } from "../../core/shared.js";
 import { fail, json, type AmoTool, type ToolContext } from "../../mcp/tool-kit.js";
 
@@ -22,7 +22,35 @@ export function teamTasksTools({ caller, service }: ToolContext): AmoTool[] {
   };
   const get = z.object({ url, section: z.enum(PLANE_CONTEXT_SECTIONS).optional(), offset: z.number().int().min(0).max(9_999_999).optional(), commentId: z.uuid().optional() });
   const file = z.object({ url, fileId: z.uuid().describe("File ID from plane_task_get's files section.") });
+  const verification = z.object({
+    action: z.enum(["status", "start", "report"]),
+    method: z.string().trim().max(250).optional(),
+    seconds: z.number().int().min(3).max(600).optional(),
+    buildTarget: z.enum(Object.keys(PLANE_UNITY_BUILD_TARGETS) as [PlaneUnityBuildTarget, ...PlaneUnityBuildTarget[]]).optional(),
+    runId: z.uuid().optional(),
+    passed: z.boolean().optional(),
+    verdict: z.string().trim().min(1).max(4000).optional(),
+  });
   return [
+    ...(caller && service.teamTasks.planeBots.canVerifyUnity(caller.sessionId) ? [{
+      name: "plane_unity_verification",
+      title: "安排共享 Unity 验收与生成报告",
+      description: "Current Plane root lead only. Submit the candidate with ordered acceptanceChecks first. start requires the project's Unity Editor static method that runs the game and emits AMO_UNITY_RUN_READY, one AMO_UNITY_CHECK JSON per criterion, and AMO_UNITY_RUN_COMPLETE. End the turn while waiting. On notification read status, then report with runId, passed and verdict. A passing report requires all actual game assertions and the recorded video. A failure reopens this work for correction. Studio saves a Markdown topic document and the user alone performs final acceptance.",
+      inputSchema: verification.shape,
+      readOnly: false,
+      autoApprove: true,
+      run: (args: Record<string, unknown>) => run(() => {
+        const parsed = verification.safeParse(args);
+        if (!parsed.success) throw new HostError("bad_request", "验收操作参数无效。");
+        const input = parsed.data;
+        if (input.action === "status") return service.teamTasks.planeBots.verifyUnityByBot(caller.sessionId, { action: "status" });
+        if (input.action === "start" && input.method) return service.teamTasks.planeBots.verifyUnityByBot(caller.sessionId, { action: "start", method: input.method, seconds: input.seconds, buildTarget: input.buildTarget });
+        if (input.action === "report" && input.runId && input.passed !== undefined && input.verdict) {
+          return service.teamTasks.planeBots.verifyUnityByBot(caller.sessionId, { action: "report", runId: input.runId, passed: input.passed, verdict: input.verdict });
+        }
+        throw new HostError("bad_request", "启动需填写 Unity 入口，报告需填写运行 ID、通过与否和结论。");
+      }),
+    } satisfies AmoTool] : []),
     {
       name: "plane_task_get",
       title: "读取 Plane 原单",

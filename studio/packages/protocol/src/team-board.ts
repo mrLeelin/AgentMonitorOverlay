@@ -3,6 +3,7 @@ import type { NewTaskInput } from "./api.js";
 import type { BotRequest } from "./bots.js";
 import type { BotLeadTopicTarget } from "./bot-leads.js";
 import type { TaskWorktreeEvidence } from "./worktree-integrations.js";
+import type { TaskAcceptanceCheck } from "./task-workflow.js";
 import { taskManagement } from "./task-management.js";
 import type { TeamTaskFile, TeamTaskFileInput, TeamTaskIdentity, TeamTaskStatus } from "./team-tasks.js";
 
@@ -41,7 +42,38 @@ export type PlaneBotPlanChoice = { planHash: string } & (
   | { approve: true; execution?: PlaneBotExecutionChoice }
   | { approve: false; execution?: never }
 );
-export type PlaneBotDelivery = { resultId: string; state: "submitted" | "accepted"; summary: string; verification: string; sessionId: string | null; baseCommit?: string };
+export type PlaneBotDelivery = { resultId: string; state: "submitted" | "accepted"; summary: string; verification: string; acceptanceChecks?: TaskAcceptanceCheck[]; sessionId: string | null; baseCommit?: string };
+export type PlaneReviewEvidence = { environment: string; tested: string; untested: string; artifacts: string; commandLog?: string };
+export type PlaneUnityBotReport = { docId: string; passed: boolean; verdict: string };
+export type PlaneReviewCheckCommand = { command: string; cwd: string; exitCode: number | null; completed: boolean; check: boolean };
+export type PlaneReviewSelfTest = {
+  state: "running" | "passed" | "failed" | "blocked" | "unverified"; taskId?: string; sessionId?: string; message?: string; evidence?: PlaneReviewEvidence;
+  commands?: PlaneReviewCheckCommand[]; verification?: { commit: string; specId: string; checks: Array<Pick<PlaneReviewCheckCommand, "command" | "cwd">> };
+};
+export const PLANE_UNITY_BUILD_TARGETS = { android: "Android", ios: "iOS", win64: "Windows", osxuniversal: "macOS", linux64: "Linux", webgl: "WebGL", tvos: "tvOS", windowsstoreapps: "UWP", visionos: "visionOS" } as const;
+export type PlaneUnityBuildTarget = keyof typeof PLANE_UNITY_BUILD_TARGETS;
+export type PlaneUnityRun = {
+  id: string; resultId: string; commit: string; item: string; state: "queued" | "preparing" | "opening" | "recording" | "playing" | "ready" | "failed";
+  seconds: number; method?: string; editor: string; buildTarget?: PlaneUnityBuildTarget; project?: string; video?: true; awaitingRecord?: true; message?: string;
+};
+export type PlaneUnityReview = { occupant?: Pick<PlaneUnityRun, "id" | "item" | "state">; current?: PlaneUnityRun; history: PlaneUnityRun[]; position?: number; usesSharedRunner?: true; requiresRecording?: true; editorHint?: string; buildTargetHint?: PlaneUnityBuildTarget; projectDirectory?: string; blocked?: string; botVerification?: true; botReport?: PlaneUnityBotReport };
+export type PlaneUnityReviewInput = { resultId: string; commit: string; editor: string; buildTarget?: PlaneUnityBuildTarget; method?: string; seconds?: number };
+export type PlaneOriginalReview = {
+  resultId: string; branch: string; target: string | null; commit?: string;
+  state: "pending" | "blocked" | "ready" | "testing" | "stale" | "integrating" | "integrated";
+  message?: string; canReturn?: boolean; needsCheckoutConfirmation?: boolean; localEdits?: string[]; evidence?: PlaneReviewEvidence;
+  evidenceSource?: "manual" | "automatic" | "unity";
+  unity?: PlaneUnityReview;
+  selfTest?: PlaneReviewSelfTest;
+  previousSelfTests?: PlaneReviewSelfTest[];
+  previous?: Array<{ resultId: string; commit: string; evidence: PlaneReviewEvidence; selfTest?: PlaneReviewSelfTest }>;
+};
+export type PlaneOriginalReviewAction = { resultId: string } & (
+  | { action: "prepare"; branch?: string }
+  | { action: "evidence"; commit: string; evidence: PlaneReviewEvidence }
+  | { action: "switch" | "back" | "integrate" | "self-test"; commit: string }
+  | { action: "return"; commit?: string; text: string }
+);
 export type PlaneBotCheck = { resultId: string; status: BotRequest["status"]; opinion?: string; error?: string; taskId: string | null; sessionId: string | null };
 export type PlaneBotOriginalArchiveReason = "done" | "cancelled" | "original-archived" | "original-missing";
 export type PlaneBotArchiveReason = "requester-confirmed" | PlaneBotOriginalArchiveReason;
@@ -51,6 +83,7 @@ export type PlaneBotJob = {
   item: { number: string; title: string }; check?: PlaneBotCheck;
   plan?: string; planHash?: string; baseCommit?: string; behind?: number;
   project?: { name: string; path: string };
+  originalReview?: PlaneOriginalReview;
   baseDrift?: { head: string | null; reason: string };
   reapproval?: { planHash: string; baseCommit: string; plan: string; workspaceId: string; projectPath: string; remainingTasks: number };
   error?: string; failureStage?: "execution" | "writeback"; canRetry?: boolean; canArchiveFailed?: boolean;
@@ -80,7 +113,7 @@ export type PlaneBotWriteback = { resultId: string; startedAt?: string } & (
   | { state: "sent"; commentId: string; sentAt?: string }
 );
 export type PlaneBotReplan = { planHash: string; workspaceId?: string };
-export type PlaneBotAttention = Pick<PlaneBotJob, "state" | "taskId" | "item" | "failureStage" | "mode" | "rootTaskId" | "requesterReview" | "archiveReason" | "manualIntake" | "requestTaskIds"> & { id: string; botName: string; botAvatar?: string | null; botTaskId: string; botSessionId: string | null };
+export type PlaneBotAttention = Pick<PlaneBotJob, "state" | "taskId" | "item" | "failureStage" | "mode" | "rootTaskId" | "requesterReview" | "archiveReason" | "manualIntake" | "requestTaskIds" | "baseDrift"> & { id: string; botName: string; botAvatar?: string | null; botTaskId: string; botSessionId: string | null };
 export type PlaneBoardProject = { id: string; name: string; writable: boolean; missing: string[] };
 export type PlaneBoardWorkspace = { slug: string; name: string; projects: PlaneBoardProject[] };
 export type PlaneBoardCatalog = { identity: PlaneBoardIdentity; workspaces: PlaneBoardWorkspace[] };
@@ -306,6 +339,10 @@ export interface TeamBoardHostRoutes {
   "GET /api/team-board/local/:id/bot": { req: void; res: PlaneBotJob | null };
   "POST /api/team-board/local/:id/bot/retry": { req: void; res: PlaneBotJob };
   "POST /api/team-board/local/:id/bot/check": { req: { resultId: string }; res: PlaneBotJob };
+  "POST /api/team-board/local/:id/bot/original-review": { req: PlaneOriginalReviewAction; res: PlaneBotJob };
+  "POST /api/team-board/local/:id/bot/unity-review": { req: PlaneUnityReviewInput; res: PlaneBotJob };
+  "POST /api/team-board/local/:id/bot/unity-review/:runId/record": { req: void; res: PlaneBotJob | null };
+  "GET /api/team-board/local/:id/bot/unity-review/:runId/:kind": { req: void; res: Blob };
   "GET /api/team-board/local/:id/bot/review-files/:resultId": { req: void; res: FileDiff[] };
   "GET /api/team-board/:id": { req: void; res: TeamBoardTicket };
   "GET /api/team-board/:id/file/:fileId": { req: void; res: { base64: string } };

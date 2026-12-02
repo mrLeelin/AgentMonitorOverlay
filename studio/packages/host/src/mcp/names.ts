@@ -12,7 +12,7 @@ export const PLANE_BOT_FEEDBACK_TOOL = "plane_bot_feedback";
 export function botConversationTool(name: string): boolean {
   return name === BOT_GROUP_ASK_TOOL || name === PLANE_BOT_ORDERS_TOOL || name === PLANE_BOT_FEEDBACK_TOOL;
 }
-export const AUTO_APPROVED_WRITE_TOOLS = ["bot_ask", BOT_GROUP_ASK_TOOL, PLANE_BOT_FEEDBACK_TOOL, "context_save", "context_publish", "context_apply", "context_adopt", "task_set_lead", "task_note_add", "handoff_submit", "mailbox_send", "mailbox_read", "decision_request", "task_submit_result", "task_review_result", "task_decision_answer", "checklist_check", "schedule_propose", "session_start", "session_send", "session_archive", "review_open", "view_open"] as const;
+export const AUTO_APPROVED_WRITE_TOOLS = ["bot_ask", BOT_GROUP_ASK_TOOL, PLANE_BOT_FEEDBACK_TOOL, "context_save", "context_publish", "context_apply", "context_adopt", "task_set_lead", "task_note_add", "handoff_submit", "mailbox_send", "mailbox_read", "decision_request", "task_submit_result", "task_review_result", "task_decision_answer", "task_worktree_add_paths", "checklist_check", "schedule_propose", "session_start", "session_send", "session_archive", "review_open", "view_open"] as const;
 
 // Writes the person approves first. Codex's default ("auto") lets tools annotated as non-destructive run unasked
 // (S5-05: canvas_group_create ran without a prompt), so these are set to "prompt" explicitly.
@@ -27,6 +27,7 @@ export const LEAD_MANAGEMENT_TOOLS = [
   "context_save", "context_publish", "context_apply", "context_adopt",
   "task_plan_propose", "task_describe", "task_message", "mailbox_send", "mailbox_read", "decision_request",
   "task_submit_result", "task_review_result", "task_decision_answer",
+  "plane_unity_verification",
   "task_update", "task_set_lead", "task_manager_set", "task_note_add", "handoff_submit", "checklist_check", "topic_doc_write",
   "canvas_group_create", "canvas_depend", "canvas_color", "canvas_place", "canvas_arrange", "canvas_move",
   "canvas_items_post", "canvas_item_update", "canvas_callout", "canvas_callout_close",

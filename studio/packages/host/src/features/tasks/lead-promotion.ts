@@ -21,7 +21,7 @@ export type LegacyPromotion = {
 export class TaskLeadPromotion extends Feature {
   request(sessionId: Id, _summary: unknown, _topicTitle?: unknown): never {
     const source = this.requireSession(sessionId);
-    if (source.kind !== "main" || source.parentId || !source.taskId) throw new HostError("bad_request", "请打开要交接的任务，再选择机器人带队。");
+    if (source.kind !== "main" || source.parentId || !source.taskId) throw new HostError("bad_request", "已有主控需要交接时，请打开原任务侧栏的「主控」按提示操作。");
     if (isPlaneBotWorker(this.store, source.taskId)) throw new HostError("conflict", "Plane Bot 执行任务由用户直接验收，不能设为主控。");
     appointmentRequired(source.taskId);
   }

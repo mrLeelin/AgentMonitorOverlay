@@ -1,8 +1,8 @@
 import { execFile } from "node:child_process";
 import { statSync } from "node:fs";
 import { promisify } from "node:util";
-import { inTurn, isCommon, topicWorkspaceIds, type BotInput, type BotLeadConfigSnapshot, type BotLeadHandoffBlocker, type BotLeadOperationReceipt, type BotLeadOperationView, type BotLeadSource, type BotLeadTaskState, type BotLeadTaskView, type BotLeadTerm, type BotLeadTermRef, type Id, type Session, type Task } from "@amo-studio/protocol";
-import { appointmentRequired, assertManagementSession, assertDistinctLeadChain, hasLeadAppointment, leadBotUnavailable, leadScopeIssue } from "../../core/bot-lead-access.js";
+import { defaultBotPermission, inTurn, isCommon, supportsBotRuntime, topicWorkspaceIds, type BotInput, type BotLeadConfigSnapshot, type BotLeadHandoffBlocker, type BotLeadOperationReceipt, type BotLeadOperationView, type BotLeadSource, type BotLeadTaskState, type BotLeadTaskView, type BotLeadTerm, type BotLeadTermRef, type Id, type Session, type SessionOptions, type Task } from "@amo-studio/protocol";
+import { appointmentRequired, assertManagementSession, assertDistinctLeadChain, hasLeadAppointment, isLocalLeadSession, leadBotUnavailable, leadScopeIssue } from "../../core/bot-lead-access.js";
 import { Feature } from "../../core/feature.js";
 import { HostError, boundedText } from "../../core/shared.js";
 import type { SessionRuntimeApi } from "../../runtime/runtime.js";
@@ -79,7 +79,7 @@ export class BotLeadsFeature extends Feature<"bots" | "canvases" | "sessions" | 
       if (Array.isArray(prior.control)) return prior.control;
       const members = this.legacy.members(rootId);
       for (const member of members) this.assertScope(member, false);
-      const eligible = members.filter((task) => task.lead && task.column !== "done" && !this.currentTerm(task.id));
+      const eligible = members.filter((task) => task.lead && task.leadMode !== "local" && task.column !== "done" && !this.currentTerm(task.id));
       if (!eligible.length || eligible.some((task) => !choices.has(task.id)) || choices.size !== eligible.length) throw new HostError("conflict", "请刷新并为本树每个待绑定的总主控和中控选择机器人。");
       const root = members[0]!;
       this.f.topics.ensureLeadTopic(rootId, root.topicId ? undefined : this.legacy.title(root));
@@ -329,7 +329,15 @@ export class BotLeadsFeature extends Feature<"bots" | "canvases" | "sessions" | 
   assertStart(input: Parameters<SessionRuntimeApi["startSession"]>[0]): void {
     const term = input.taskId ? this.currentTerm(input.taskId) : null;
     if (!term && !input.leadSessionId) {
-      if (input.taskId && this.store.getTask(input.taskId)?.lead) appointmentRequired(input.taskId);
+      const task = input.taskId ? this.store.getTask(input.taskId) : undefined;
+      if (!task?.lead) return;
+      if (task.leadMode !== "local") appointmentRequired(task.id);
+      const profile = this.requireProfile(input.profileId);
+      if (leadScopeIssue(this.store, task) || task.botId || input.topicId || input.resumeFrom || input.cwd || input.reopenSessionId ||
+          input.workspace.id !== task.workspaceId || !supportsBotRuntime(profile.runtime) || input.options?.permission !== defaultBotPermission(profile.runtime) ||
+          !this.f.tasks.hasStartingSession(task.id)) {
+        throw new HostError("read_only", "主控任务只能从有效的本地项目启动只读主会话。");
+      }
       return;
     }
     const reservation = term && this.records.launch(term.termId);
@@ -346,7 +354,12 @@ export class BotLeadsFeature extends Feature<"bots" | "canvases" | "sessions" | 
   assertTurn(sessionId: Id): void {
     const session = this.store.getSession(sessionId);
     if (!session?.taskId) return;
-    if (this.store.getTask(session.taskId)?.lead && !this.currentTerm(session.taskId)) appointmentRequired(session.taskId);
+    const task = this.store.getTask(session.taskId);
+    if (task?.lead && !this.currentTerm(session.taskId)) {
+      if (task.leadMode !== "local") appointmentRequired(session.taskId);
+      if (!isLocalLeadSession(this.store, session, { allowPaused: true })) throw new HostError("read_only", "请打开主控任务的只读主会话。");
+      return;
+    }
     if (session.botLeadTerm || hasLeadAppointment(this.store, session.taskId)) this.assertManagementSession(sessionId);
   }
 
@@ -354,6 +367,29 @@ export class BotLeadsFeature extends Feature<"bots" | "canvases" | "sessions" | 
     const session = this.store.getSession(sessionId);
     if (!session?.taskId) return;
     if (session.botLeadTerm || this.store.getTask(session.taskId)?.lead || hasLeadAppointment(this.store, session.taskId)) throw new HostError("read_only", "该操作不能用于任命主控或交接前的历史会话。");
+  }
+
+  assertSessionRestore(sessionId: Id): void {
+    const session = this.store.getSession(sessionId);
+    const task = session?.taskId ? this.store.getTask(session.taskId) : undefined;
+    if (session && task?.leadMode === "local") {
+      if (this.f.tasks.hasStartingSession(task.id) || !isLocalLeadSession(this.store, session, { allowPaused: true, allowArchived: true })) {
+        throw new HostError("conflict", "请先结束正在启动的会话并归档现有只读主会话，再恢复这条主控会话。");
+      }
+      return;
+    }
+    this.assertOrdinarySession(sessionId);
+  }
+
+  assertSessionOptions(sessionId: Id, options: SessionOptions): void {
+    const session = this.store.getSession(sessionId);
+    if (!session || !isLocalLeadSession(this.store, session, { allowPaused: true })) {
+      this.assertOrdinarySession(sessionId);
+      return;
+    }
+    if (options.permission !== session.options.permission || JSON.stringify(options.mcp) !== JSON.stringify(session.options.mcp)) {
+      throw new HostError("read_only", "主控会话的只读权限和 MCP 配置在启动后固定。");
+    }
   }
 
   private async advance(): Promise<void> {
@@ -543,7 +579,7 @@ export class BotLeadsFeature extends Feature<"bots" | "canvases" | "sessions" | 
       return { kind: "appointed", term: { ...leadTermSummary(visible), state: handoff ? "handing-off" : "active", ...(reason ? { reason } : {}) }, ...(handoff ? { handoff } : {}) };
     }
     if (upgrade && incoming) return { kind: "pending-upgrade", operationId: upgrade.id, botId: incoming.botId, blockers: this.blockers(task.id), ...(switchReason ? { reason: switchReason } : {}) };
-    if (task.remote) return null;
+    if (task.remote || task.leadMode === "local") return null;
     if (task.archivedAt || task.column === "done") return task.lead ? { kind: "legacy", state: "historical" } : null;
     const pending = promotion && (promotion.state !== "done" && (promotion.state !== "failed" || promotion.retryState !== "pending")) && !isPlaneBotWorker(this.store, task.id);
     if (!task.lead && !pending) return null;

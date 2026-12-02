@@ -3,7 +3,26 @@ import type { Id, Session } from "@amo-studio/protocol";
 import { HostError } from "../core/shared.js";
 import type { Store } from "./store.js";
 
+const PLANE_SELF_TEST_KEY = "plane-bot.self-test:";
+export function planeSelfTestTask(store: Store, taskId: Id | null): { rootTaskId: Id; cwd: string } | undefined {
+  const record = taskId ? store.getKv(PLANE_SELF_TEST_KEY + taskId) : undefined;
+  return record ? JSON.parse(record.value) : undefined;
+}
+export const planeSelfTestOwner = (store: Store, taskId: Id | null) => planeSelfTestTask(store, taskId)?.rootTaskId;
+export const registerPlaneSelfTest = (store: Store, taskId: Id, rootTaskId: Id, cwd: string) => store.setKv(PLANE_SELF_TEST_KEY + taskId, JSON.stringify({ rootTaskId, cwd }));
+
 export type PlaneManagedScope = { job_id: Id; root_task_id: Id; approved_at: string | null; plan_hash: string; base_commit: string; workspace_id: Id; project_path: string; use_worktree: number };
+
+const SHARED_UNITY_KEY = "plane-bot.shared-unity:";
+export const registerPlaneSharedUnity = (store: Store, rootTaskId: Id) => store.setKv(SHARED_UNITY_KEY + rootTaskId, "2");
+export const usesPlaneSharedUnity = (store: Store, scope: PlaneManagedScope) => !!scope.use_worktree && ["1", "2"].includes(store.getKv(SHARED_UNITY_KEY + scope.root_task_id)?.value ?? "");
+export const usesPlaneSharedCheckout = (store: Store, scope: PlaneManagedScope) => !!scope.use_worktree && store.getKv(SHARED_UNITY_KEY + scope.root_task_id)?.value === "2";
+
+export function planeSharedUnityWorker(store: Store, taskId: Id | null): boolean {
+  if (!taskId || store.getTask(taskId)?.lead) return false;
+  const scope = planeManagedScope(store, taskId);
+  return !!scope && usesPlaneSharedUnity(store, scope);
+}
 
 export function planeManagedScope(store: Store, taskId: Id): PlaneManagedScope | undefined {
   return store.db.prepare(`WITH RECURSIVE chain(id, parent) AS (
@@ -15,9 +34,9 @@ export function planeManagedScope(store: Store, taskId: Id): PlaneManagedScope |
   JOIN plane_bot_approvals a ON a.job_id = j.id AND a.plan_hash = j.approved_plan_hash`).get(taskId) as PlaneManagedScope | undefined;
 }
 
-export function planeGitHead(path: string): string | null {
+export function planeGitHead(path: string, ref = "HEAD"): string | null {
   try {
-    return execFileSync("git", ["rev-parse", "--verify", "HEAD^{commit}"], {
+    return execFileSync("git", ["rev-parse", "--verify", `${ref}^{commit}`], {
       cwd: path, encoding: "utf8", timeout: 5000, windowsHide: true, stdio: ["ignore", "pipe", "ignore"],
     }).trim();
   } catch {
@@ -25,10 +44,20 @@ export function planeGitHead(path: string): string | null {
   }
 }
 
+function onPlaneReviewBranch(path: string): boolean {
+  try {
+    return execFileSync("git", ["symbolic-ref", "--quiet", "HEAD"], { cwd: path, encoding: "utf8", windowsHide: true, timeout: 5000, stdio: ["ignore", "pipe", "ignore"] }).startsWith("refs/heads/amo/review/");
+  } catch {
+    return false;
+  }
+}
+
 export function assertPlaneManagedBase(store: Store, scope: PlaneManagedScope): void {
   if (!scope.approved_at) throw new HostError("conflict", "Plane 计划正在重新确认，请在工单上批准新版后继续。");
   const workspace = store.getWorkspace(scope.workspace_id);
-  if (!workspace || workspace.archivedAt || workspace.path !== scope.project_path || planeGitHead(workspace.path) !== scope.base_commit) {
+  const ref = scope.use_worktree ? scope.base_commit : "HEAD";
+  if (workspace && !scope.use_worktree && onPlaneReviewBranch(workspace.path)) throw new HostError("conflict", "原工程正在试跑 Plane 验收版本，请先切回开发再继续原目录执行。");
+  if (!workspace || workspace.archivedAt || workspace.path !== scope.project_path || planeGitHead(workspace.path, ref) !== scope.base_commit) {
     throw new HostError("conflict", "Plane 批准的项目或 Git 基准已变化，请重新分析并批准计划。");
   }
 }

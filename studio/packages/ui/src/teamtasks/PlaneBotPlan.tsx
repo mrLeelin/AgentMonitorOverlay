@@ -3,6 +3,7 @@ import { isCommon, topicWorkspaceIds, type PlaneBotExecutionChoice, type PlaneBo
 import { loadState, type HostLink } from "../host/client.js";
 import { useLiveResource } from "../host/live.js";
 import { Markdown } from "../lib/markdown.js";
+import { planeBotNeedsReplan } from "./planeBotAttention.js";
 
 export function PlaneBotPlan({ link, job, busy, approve, decline }: {
   link: HostLink; job: PlaneBotJob; busy: boolean; approve(execution?: PlaneBotExecutionChoice): void; decline(): void;
@@ -26,7 +27,7 @@ export function PlaneBotPlan({ link, job, busy, approve, decline }: {
       <p className="side-note">上一版基准 <code>{job.reapproval.baseCommit.slice(0, 12)}</code>{job.reapproval.workspaceId !== job.workspaceId ? " · 执行项目已变更" : ""}</p>
       {job.reapproval.projectPath !== job.project?.path && <p className="side-note">上一版目录 <code>{job.reapproval.projectPath}</code></p>}
       <details><summary>上一版批准的计划</summary><div className="plane-bot-plan"><Markdown source={job.reapproval.plan} /></div></details>
-      {job.reapproval.remainingTasks > 0 && <p className="side-note" aria-live="polite">请先在原专题归档旧版的 {job.reapproval.remainingTasks} 项下级任务，再批准新版。历史交付和工作树仍可查看。</p>}
+      {job.reapproval.remainingTasks > 0 && <p className="side-note" aria-live="polite">请打开{job.manualIntake ? "「查看执行画布」" : "原专题"}，归档旧版的 {job.reapproval.remainingTasks} 项下级任务，再回来批准新版。历史交付和工作树仍可查看。</p>}
     </>}
     {job.plan && <section className="plane-bot-plan" aria-label="Bot 计划"><Markdown source={job.plan} /></section>}
     {!job.rootTaskId && <label className="stack-field">执行方式
@@ -62,6 +63,15 @@ export function PlaneBotReplanControl({ link, job, busy, replan }: {
   const [snapshot] = useLiveResource({ load: open ? () => loadState(link) : null, initial: null, reset: true }, [link, open]);
   if (job.taskId || !job.planHash || !job.jobId || job.state === "planning" || (!job.rootTaskId && job.state !== "awaiting-approval") ||
       job.state === "sending" || job.failureStage === "writeback" || (job.reapproval && job.state === "failed")) return null;
+  if (job.manualIntake) {
+    if (!planeBotNeedsReplan(job)) return null;
+    const head = job.baseDrift?.head;
+    return <section className="plane-bot-replan" aria-label="处理基准变化">
+      <p>执行和交付需要重新批准项目基准。{head ? "请先让 Bot 按当前提交重新分析，再查看并批准新版计划。" : "Studio 读不到项目的当前提交，请先检查项目目录。"}</p>
+      <p className="side-note">计划基准 <code>{job.baseCommit?.slice(0, 12)}</code>{head && <> · 当前提交 <code>{head.slice(0, 12)}</code></>}</p>
+      <div><button type="button" className="btn-primary small" disabled={busy || !head} onClick={() => replan()}>按当前提交重新分析</button></div>
+    </section>;
+  }
   const topic = snapshot?.topics.find((candidate) => candidate.id === job.topicId);
   const allowed = topic && snapshot ? topicWorkspaceIds(topic, snapshot.tasks, snapshot.workspaces) : null;
   const workspaces = snapshot?.workspaces.filter((ws) => !ws.archivedAt && !isCommon(ws) && (!allowed || allowed.includes(ws.id))) ?? [];

@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
-import type { DecisionRequest, Session, SessionItem, StateSnapshot, Task, TaskResult, Workspace } from "@amo-studio/protocol";
+import type { CanvasDoc, DecisionRequest, Session, SessionItem, StateSnapshot, Task, TaskResult, Topic, Workspace } from "@amo-studio/protocol";
+import { capture, firstSession, items, project, resultIn, snapshot, submitMessage } from "../support/bot-lead-local.js";
 import { launchStudio, screenshot, type Studio } from "../support/studio.js";
 
 let studio: Studio | undefined;
@@ -8,7 +9,8 @@ test.afterEach(async () => { await studio?.close(); studio = undefined; });
 test("coordinator progress stays local while formal delivery still wakes the upstream lead", async () => {
   studio = await launchStudio();
   const ws = await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("coordinator-progress") });
-  const create = (title: string, managerTaskId?: string) => studio!.api<{ task: Task; session: Session }>("POST", "/api/tasks", { title, workspaceId: ws.id, lead: true, managerTaskId, firstSession: { profileId: "codex-mock", text: "已派工，等待下级交付。" } });
+  const topic = await studio.api<Topic>("POST", "/api/topics", { title: "进度通知", workspaceIds: [ws.id] });
+  const create = (title: string, managerTaskId?: string) => studio!.api<{ task: Task; session: Session }>("POST", "/api/tasks", { title, workspaceId: ws.id, topicId: topic.id, lead: true, leadMode: "local", managerTaskId, firstSession: { profileId: "codex-mock", text: "已派工，等待下级交付。" } });
   const items = (id: string) => studio!.api<SessionItem[]>("GET", `/api/sessions/${id}/items`);
   const settled = async (id: string, turns: number) => {
     await expect.poll(async () => (await items(id)).filter((i) => i.type === "turn" && i.state === "completed").length).toBe(turns);
@@ -36,51 +38,89 @@ test("coordinator progress stays local while formal delivery still wakes the ups
   expect((await items(top.session.id)).some((i) => i.type === "user" && i.text.includes(result.id))).toBe(true);
 });
 
-test("a new lead is the single contact and sees delegated deliveries for review", async () => {
+test("a local lead created from the new-task form dispatches work and delivers it for user review", async ({}, info) => {
   studio = await launchStudio();
-  const { page, app } = studio;
-  const ws = await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("managed-workflow") });
-  await expect(page.getByTestId(`scope-ws-${ws.name}`)).toBeVisible();
-  await page.getByRole("button", { name: "+ 新任务" }).click();
-  await page.getByRole("group", { name: "项目" }).getByRole("button", { name: ws.name, exact: true }).click();
+  const own = studio;
+  const { page, app } = own;
+  const ws = await project(own, "managed-workflow");
+  const topic = await own.api<Topic>("POST", "/api/topics", { title: "投币小游戏", workspaceIds: [ws.id] });
+  const title = "投币小游戏音效验收";
+  const soundTitle = "投币音效";
+  const plan = { summary: "分配投币音效制作", tasks: [{ key: "sound", title: soundTitle, firstMessage: "准备一声投币提示音，完成验证后提交交付。" }] };
+  const command = (tool: string, args: object) => `[[mcp: ${tool} ${JSON.stringify(args)}]]`;
+  const settled = async (sessionId: string) => {
+    await expect.poll(async () => (await snapshot(own)).sessions.find((session) => session.id === sessionId)?.status).toMatch(/idle|completed/);
+  };
+
+  await page.getByTestId(`scope-topic-${topic.title}`).click();
+  await page.getByRole("button", { name: "+ 新任务", exact: true }).click();
+  await expect(page.getByRole("group", { name: "项目" }).getByRole("button", { name: ws.name })).toHaveAttribute("aria-pressed", "true");
+  await page.getByTestId("all-models").click();
+  await page.getByTestId("model-drawer").getByRole("group", { name: "Mock 模型", exact: true }).getByRole("button", { name: "Mock Model", exact: true }).click();
+  await page.getByRole("textbox", { name: "任务名", exact: true }).fill(title);
+  await page.getByLabel("第一句话").fill("组织制作投币提示音，验收后汇总交付。");
   await page.getByTestId("draft-lead").check();
   await expect(page.getByTestId("draft-lead-permission")).toContainText("主控只读项目");
-  await page.getByLabel("第一句话").fill("投币小游戏总主控：组织资源、音效与逻辑负责人，验收后汇总交付。");
-  await screenshot(app, "studio", "managed-workflow-new-lead", page);
+  await expect(page.getByText("机器人带队", { exact: true })).toHaveCount(0);
+  await capture(own, info, "managed-workflow-new-local-lead");
   await page.getByTestId("draft-start").click();
+  await expect(page.getByTestId("task-title")).toContainText(title);
   await expect(page.getByTestId("task-lead")).toBeVisible();
-  await expect(page.getByTestId("msg-agent")).toBeVisible({ timeout: 30_000 });
-  const state = await studio.api<StateSnapshot>("GET", "/api/state");
-  const root = state.tasks.find((t) => t.lead)!;
-  const rootSession = state.sessions.find((s) => s.taskId === root.id)!;
-  expect(rootSession.options.permission).toBe("read-only");
-  const profileId = rootSession.profileId;
-  const sound = await studio.api<{ task: Task; session: Session }>("POST", "/api/tasks", { title: "音效负责人", workspaceId: ws.id, managerTaskId: root.id, lead: true, firstSession: { profileId, text: "音效负责人，仅登记教学用交付。" } });
-  const worker = await studio.api<{ task: Task; session: Session }>("POST", "/api/tasks", { title: "投币音效", workspaceId: ws.id, managerTaskId: sound.task.id, firstSession: { profileId, text: "教学用交付：一声投币提示音，完成验证后交给音效负责人。" } });
-  await expect.poll(async () => (await studio!.api<StateSnapshot>("GET", "/api/state")).sessions.find((s) => s.id === worker.session.id)?.status).toMatch(/idle|completed/);
-  const result = await studio.api<TaskResult>("POST", `/api/tasks/${worker.task.id}/workflow/submit`, { sessionId: worker.session.id, summary: "已准备投币提示音", verification: "教学验证：确认音效名称、触发时机及播放次数。" });
+  const root = (await snapshot(own)).tasks.find((task) => task.title === title)!;
+  expect(root).toMatchObject({ lead: true, leadMode: "local", topicId: topic.id, workspaceId: ws.id });
+  expect(root.botLead).toBeUndefined();
+  const rootSession = await firstSession(own, root.id);
+  expect(rootSession).toMatchObject({ profileId: "codex-mock", options: { permission: "read-only" } });
+  expect(rootSession.botLeadTerm).toBeUndefined();
+  await settled(rootSession.id);
+  await submitMessage(own, rootSession.id, command("task_plan_propose", plan));
+
+  const findSound = async () => (await snapshot(own)).tasks.find((task) => task.managerTaskId === root.id && task.title === soundTitle);
+  await expect.poll(findSound, { timeout: 30_000 }).toBeTruthy();
+  const sound = (await findSound())!;
+  const formalCards = (await own.api<CanvasDoc>("GET", `/api/topics/${topic.id}/canvas`)).nodes.flatMap((node) => node.kind === "task" ? [node.taskId] : []);
+  expect(formalCards).toEqual(expect.arrayContaining([root.id, sound.id]));
+  const soundSession = await firstSession(own, sound.id);
+  await settled(soundSession.id);
+  const resultInput = { summary: "已准备投币提示音", verification: "教学验证：确认音效名称、触发时机及播放次数。" };
+  await submitMessage(own, soundSession.id, command("task_submit_result", resultInput));
+  const result = await resultIn(own, sound.id, "submitted", 30_000);
+  await expect.poll(async () => (await items(own, rootSession.id)).some((item) => item.type === "user" && item.text.includes(result.id))).toBe(true);
   await page.getByTestId("task-management-toggle").click();
   await expect(page.getByTestId("task-workflow")).toBeVisible();
-  await expect(page.getByTestId("task-management")).toContainText("音效负责人");
-  const delivery = page.getByTestId("workflow-result").filter({ hasText: "投币音效" });
+  await expect(page.getByTestId("task-management")).toContainText(soundTitle);
+  const delivery = page.getByTestId("workflow-result").filter({ hasText: soundTitle });
   await expect(delivery).toHaveAttribute("data-state", "submitted");
   await delivery.locator("summary").first().click();
   await expect(delivery).toContainText("教学验证");
   await delivery.scrollIntoViewIfNeeded();
   await screenshot(app, "studio", "managed-workflow-submitted", page);
-  await studio.api("POST", `/api/tasks/${sound.task.id}/workflow/review`, { sessionId: sound.session.id, resultId: result.id, accept: true, review: "投币音效命名与触发约定通过。" });
+  await settled(soundSession.id);
+  await settled(rootSession.id);
+  await submitMessage(own, rootSession.id, command("task_review_result", { resultId: result.id, accept: true, review: "投币音效命名与触发约定通过。" }));
   await expect(delivery).toHaveAttribute("data-state", "accepted");
   await expect(delivery).toContainText("投币音效命名与触发约定通过");
   await delivery.scrollIntoViewIfNeeded();
   await screenshot(app, "studio", "managed-workflow-accepted", page);
+
+  await settled(rootSession.id);
+  await submitMessage(own, rootSession.id, command("task_submit_result", { summary: "投币音效最终交付", verification: "直属执行任务已验收。" }));
+  const final = await resultIn(own, root.id, "submitted", 30_000);
+  await settled(rootSession.id);
+  const rootDelivery = page.getByTestId("workflow-result").filter({ hasText: "投币音效最终交付" });
+  await rootDelivery.locator("summary").first().click();
+  await rootDelivery.getByRole("button", { name: "验收通过", exact: true }).click();
+  expect(await resultIn(own, root.id, "accepted", 30_000)).toMatchObject({ id: final.id, reviewedBy: "user" });
+  expect((await snapshot(own)).sessions.filter((session) => session.taskId === root.id)).toHaveLength(1);
 });
 
 test("routed business questions wait with the manager while unrelated person decisions stay visible", async () => {
   studio = await launchStudio();
   const { page, app } = studio;
   const ws = await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("managed-decisions") });
-  const root = await studio.api<{ task: Task; session: Session }>("POST", "/api/tasks", { title: "游戏总主控", workspaceId: ws.id, lead: true, firstSession: { profileId: "codex-mock", text: "整理音效任务的业务问题。" } });
-  const worker = await studio.api<{ task: Task; session: Session }>("POST", "/api/tasks", { title: "音效制作", workspaceId: ws.id, managerTaskId: root.task.id, firstSession: { profileId: "codex-mock", text: '[[mcp: decision_request {"question":"投币音效用Q版还是写实？","options":["Q版","写实"]}]]' } });
+  const topic = await studio.api<Topic>("POST", "/api/topics", { title: "音效决策", workspaceIds: [ws.id] });
+  const root = await studio.api<{ task: Task; session: Session }>("POST", "/api/tasks", { title: "游戏总主控", workspaceId: ws.id, topicId: topic.id, lead: true, leadMode: "local", firstSession: { profileId: "codex-mock", text: "整理音效任务的业务问题。" } });
+  const worker = await studio.api<{ task: Task; session: Session }>("POST", "/api/tasks", { title: "音效制作", workspaceId: ws.id, topicId: topic.id, managerTaskId: root.task.id, firstSession: { profileId: "codex-mock", text: '[[mcp: decision_request {"question":"投币音效用Q版还是写实？","options":["Q版","写实"]}]]' } });
   const decisions = () => studio!.api<DecisionRequest[]>("GET", "/api/decisions?state=open");
   await expect.poll(async () => (await decisions()).find((d) => d.taskId === worker.task.id)?.routedToTaskId, { timeout: 60_000 }).toBe(root.task.id);
   await expect.poll(async () => (await studio!.api<StateSnapshot>("GET", "/api/state")).sessions.find((s) => s.id === worker.session.id)?.status).toMatch(/idle|completed/);

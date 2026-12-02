@@ -1,5 +1,6 @@
-import { defaultBotPermission, type BotInput, type Id, type Session, type SessionOptions } from "@amo-studio/protocol";
+import { defaultBotPermission, type BotInput, type BotSkillRef, type Id, type Session, type SessionOptions, type Task } from "@amo-studio/protocol";
 import type { Store } from "../../store/store.js";
+import { TASK_EXECUTOR_PREFIX } from "../../store/kv-keys.js";
 import { HostError } from "../../core/shared.js";
 import { claudePermissions, codexPermissions, DSH_PERMISSIONS } from "../../runtime/choices.js";
 import { readBotFiles } from "./files.js";
@@ -8,6 +9,32 @@ export const BOTS_ENABLED_KEY = "bots.enabled";
 export const CONFIRM_BOT_HOME_RESET_KEY = "bots.confirmHomeReset";
 
 export const botsEnabled = (store: Store): boolean => store.getKv(BOTS_ENABLED_KEY)?.value !== "0";
+
+export interface TaskExecutor {
+  bot: NonNullable<Task["executorBot"]>;
+  profileId: Id;
+  options: SessionOptions;
+  prompt: string;
+  skills: BotSkillRef[];
+}
+
+export function taskExecutor(store: Store, taskId: Id | null): TaskExecutor | undefined {
+  const saved = taskId && store.getKv(TASK_EXECUTOR_PREFIX + taskId);
+  return saved ? JSON.parse(saved.value) as TaskExecutor : undefined;
+}
+
+export function saveTaskExecutor(store: Store, taskId: Id, executor: TaskExecutor): void {
+  store.setKv(TASK_EXECUTOR_PREFIX + taskId, JSON.stringify(executor));
+}
+
+export function enabledExecutorBot(store: Store, botId: Id): BotInput {
+  assertBotsEnabled(store);
+  const row = store.db.prepare("SELECT data FROM studio_bots WHERE id = ?").get(botId) as { data: string } | undefined;
+  const bot = row && JSON.parse(row.data) as BotInput & { deletedAt?: string };
+  if (!bot || bot.deletedAt) throw new HostError("not_found", "找不到选中的机器人，请重新选择。");
+  if (!bot.enabled) throw new HostError("read_only", "选中的机器人已停用。");
+  return bot;
+}
 
 export function botPermission(value: unknown, runtime: Session["runtime"], claudeBaseUrl?: string): string {
   if (value == null) return defaultBotPermission(runtime);
@@ -23,6 +50,11 @@ export function assertBotsEnabled(store: Store): void {
 
 export function assertBotTaskEnabled(store: Store, taskId: Id | null): void {
   if (!taskId) return;
+  const executor = taskExecutor(store, taskId);
+  if (executor && !store.getTask(taskId)?.lead) {
+    enabledExecutorBot(store, executor.bot.id);
+    return;
+  }
   const row = store.db.prepare("SELECT json_extract(data, '$.enabled') AS enabled FROM studio_bots WHERE task_id = ?").get(taskId) as { enabled: number } | undefined;
   if (!row) return;
   assertBotsEnabled(store);
@@ -38,6 +70,8 @@ export function newChatOptions(store: Store, taskId: Id | null, profileId: Id, r
   if (!taskId) return options;
   const fallback = defaultBotPermission(runtime);
   if (store.getTask(taskId)?.lead) return { ...options, permission: fallback };
+  const executor = taskExecutor(store, taskId);
+  if (executor) return { ...options, permission: executor.options.permission ?? fallback };
   const bot = store.db.prepare("SELECT json_extract(data, '$.profileId') AS profileId, json_extract(data, '$.permission') AS permission FROM studio_bots WHERE task_id = ?").get(taskId) as { profileId: string; permission: string | null } | undefined;
   if (!bot) return options;
   const permission = bot.profileId === profileId && options.permission !== fallback ? bot.permission ?? fallback : fallback;
@@ -49,12 +83,12 @@ export function updatedChatOptions(store: Store, session: Session, options: Sess
   if (!session.taskId) return options;
   const fallback = defaultBotPermission(session.runtime);
   if (store.getTask(session.taskId)?.lead) return { ...options, permission: fallback };
-  return isBotTask(store, session.taskId) ? { ...options, permission: session.options.permission ?? fallback } : options;
+  return isBotTask(store, session.taskId) || taskExecutor(store, session.taskId) ? { ...options, permission: session.options.permission ?? fallback } : options;
 }
 
 export function isReadOnlyTask(store: Store, taskId: Id | null, runtime: string, options: SessionOptions): boolean {
   if (!taskId) return false;
-  return !!store.getTask(taskId)?.lead || ((!options.permission || options.permission === defaultBotPermission(runtime)) && isBotTask(store, taskId));
+  return !!store.getTask(taskId)?.lead || ((!options.permission || options.permission === defaultBotPermission(runtime)) && !!(isBotTask(store, taskId) || taskExecutor(store, taskId)));
 }
 
 export function isBotHome(store: Store, id: Id): boolean {
@@ -66,6 +100,8 @@ export function botInstructions(bot: { name: string; purpose: string; memory?: s
 }
 
 export function botTaskInstructions(store: Store, taskId: Id | null): string | undefined {
+  const executor = taskExecutor(store, taskId);
+  if (executor && !store.getTask(taskId!)?.lead) return executor.prompt;
   const row = taskId && store.db.prepare("SELECT id, data FROM studio_bots WHERE task_id = ?").get(taskId) as { id: string; data: string } | undefined;
   if (!row) return;
   const data = JSON.parse(row.data) as BotInput & { deletedAt?: string };

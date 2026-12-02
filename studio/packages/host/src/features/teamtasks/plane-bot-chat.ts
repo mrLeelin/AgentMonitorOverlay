@@ -38,7 +38,7 @@ export function planeBotChatTools(service: FeatureHost<"bots" | "teamTasks">, ca
       const page = job.rootTaskId ? await service.teamTasks.board.context(job.rootTaskId, query)
         : await service.teamTasks.board.pendingBotContext(bot.id, job.jobId, query);
       owner(sessionId);
-      return { ...summary(job), ...(args.commentId ? { comment: page.comment } : { comments: page.comments }) };
+      return { ...summary(job), ...(job.delivery?.acceptanceChecks?.length ? { acceptanceChecks: job.delivery.acceptanceChecks } : {}), ...(args.commentId ? { comment: page.comment } : { comments: page.comments }) };
     }),
   }, {
     name: PLANE_BOT_FEEDBACK_TOOL, title: "把用户反馈交回这张机器人工单", readOnly: false, autoApprove: true,

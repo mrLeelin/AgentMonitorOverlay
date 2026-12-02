@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { execFileSync } from "node:child_process";
 import { createServer } from "node:http";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import { PLANE_BOARD_API, PLANE_WORK_ITEM_DRAG, type BotRequest, type PlaneBoardConnection, type PlaneBotJob, type SessionItem, type StateSnapshot, type StudioBot, type Task, type Workspace } from "@amo-studio/protocol";
@@ -195,9 +195,11 @@ const planeBotScenarios = [
   { name: "abandons a legacy Plane Bot plan and analyzes again without starting a worker", approve: false, botOnly: false },
   { name: "handles a legacy Plane plan, question and acceptance from the Bot conversation", approve: true, botOnly: true },
   { name: "approves a legacy Plane plan for a dedicated managed root and reviews its worktree delivery", approve: true, botOnly: false, managed: true },
+  { name: "uses the actual functional check verdict for three Plane self-test paths", approve: true, botOnly: false, managed: true, verdicts: true },
+  { name: "shows robot verification before human acceptance for a nested Unity project", approve: true, botOnly: false, managed: true, unityLayout: true },
 ];
-for (const { name, approve, botOnly, managed } of planeBotScenarios) test(name, async ({}, testInfo) => {
-  test.setTimeout(90_000);
+for (const { name, approve, botOnly, managed, verdicts, unityLayout } of planeBotScenarios) test(name, async ({}, testInfo) => {
+  test.setTimeout(verdicts ? 185_000 : managed ? 120_000 : 90_000);
   const projectId = "8af9b331-e9aa-4f1d-ae07-fcbb149ece27";
   const itemId = "9e1afba8-22ae-44c1-b4ad-223fad55ce4a";
   const projectPath = `/workspaces/demo/projects/${projectId}`;
@@ -236,9 +238,24 @@ for (const { name, approve, botOnly, managed } of planeBotScenarios) test(name, 
   const remotePort = await listenInStudioRange(remote);
   let studio: Awaited<ReturnType<typeof launchStudio>> | undefined;
   const checkOpinion = "建议验收：发布说明与变更记录一致，已核对内容和链接。";
+  let verdictRun = 0;
   try {
     const launch = (root?: string) => launchStudio({ root, mockScript: (request) => {
       const { lastUserText } = request;
+      if (lastUserText.startsWith("【Plane 验收提交自动自测】")) {
+        if (verdicts) {
+          if (!request.afterToolOutput) verdictRun++;
+          const progress = request.toolOutputsSinceUser;
+          const commands = verdictRun === 1 ? ["node --version", "node verify.cjs"] : verdictRun === 2 ? ["node --version"] : ["node verify.cjs", "node verify.cjs"];
+          const command = commands[progress];
+          if (command) return defaultScript({ ...request, afterToolOutput: false, lastUserText: `[[shell: ${command}]]` });
+          return { kind: "text", text: JSON.stringify({ status: "passed", checks: [commands.at(-1)], tested: "倍率检查已通过。", untested: "隔离夹具未运行 Unity。", next: "" }) };
+        }
+        if (!request.afterToolOutput) return defaultScript({ ...request, lastUserText: "[[shell: node verify.cjs]]" });
+        const passed = request.lastTool?.output.includes("PLANE_FIXTURE_PASSED") ?? false;
+        const error = request.lastTool?.output.match(/Error: Cannot find module[^\r\n]*/)?.[0] ?? request.lastTool?.output;
+        return { kind: "text", text: JSON.stringify({ status: passed ? "passed" : "blocked", checks: ["node verify.cjs"], tested: passed ? "发布说明和开发分支文件检查通过。" : "", untested: "隔离夹具没有 Unity 或可运行的场景。", next: passed ? "" : `${error}。请补齐验证依赖后重试。` }) };
+      }
       if (lastUserText.startsWith("[[mcp:") || lastUserText.startsWith("[[ask-async]]") || lastUserText.startsWith("[[shell:")) return defaultScript(request);
       return { kind: "text", text: approve && lastUserText.includes("对照检查 Plane 工作项") ? checkOpinion : lastUserText.includes("独立工作树执行") ? "已核对发布说明。" : planeBotPlan };
     } });
@@ -247,7 +264,34 @@ for (const { name, approve, botOnly, managed } of planeBotScenarios) test(name, 
     const git = (...args: string[]) => execFileSync("git", ["-C", repo, ...args], { windowsHide: true });
     git("init", "--quiet", "-b", "main");
     await writeFile(join(repo, "release.md"), "Fixture release notes\n");
-    git("add", "release.md");
+    if (verdicts) {
+      await mkdir(join(repo, "ProjectSettings"));
+      await writeFile(join(repo, "ProjectSettings", "ProjectVersion.txt"), "m_EditorVersion: 6000.3.6f1\n");
+      await writeFile(join(repo, "reference.txt"), "Approved baseline reference");
+    }
+    if (unityLayout) {
+      const game = join(repo, "JellybeanUnity");
+      for (const dir of ["Assets", "Packages", "ProjectSettings"]) await mkdir(join(game, dir), { recursive: true });
+      await writeFile(join(game, "Assets", "seed.txt"), "Unity asset");
+      await writeFile(join(game, "Packages", "manifest.json"), "{}");
+      await writeFile(join(game, "ProjectSettings", "ProjectVersion.txt"), "m_EditorVersion: 6000.3.6f1\n");
+    }
+    if (managed) await writeFile(join(repo, "verify.cjs"), verdicts ? [
+      'const { existsSync, writeFileSync, readFileSync } = require("node:fs");',
+      'const assert = require("node:assert/strict");',
+      'const rerun = existsSync(".fixture-verification-attempt");',
+      'writeFileSync(".fixture-verification-attempt", "test fixture retry counter");',
+      'assert.equal(rerun ? Number(readFileSync("new-proof.txt", "utf8").trim()) : 10, 5);',
+      'console.log("FIXTURE_RATE_5_VERIFIED");',
+    ].join("\n") : [
+      'const { readFileSync } = require("node:fs");',
+      'const assert = require("node:assert/strict");',
+      'require("./validation-ready.cjs");',
+      'assert.match(readFileSync("new-proof.txt", "utf8"), /Untracked delivery file/);',
+      'assert.equal(readFileSync("dev-three.txt", "utf8"), "dev-three");',
+      'console.log("PLANE_FIXTURE_PASSED");',
+    ].join("\n"));
+    git("add", "--", ".");
     git("-c", "user.name=Test fixture", "-c", "user.email=fixture@example.test", "commit", "-qm", "fixture");
     const baseCommit = git("rev-parse", "HEAD").toString().trim();
     if (!approve) await studio.api("POST", "/api/workspaces", { path: studio.workspace("PlaneBotOtherProject") });
@@ -321,22 +365,135 @@ for (const { name, approve, botOnly, managed } of planeBotScenarios) test(name, 
       };
       const lead = await firstSession(own, rootId);
       await settled(lead.id);
-      await send(lead.id, "task_plan_propose", { summary: "落实批准的发布说明范围", tasks: [{ key: "release-note", title: "核对发布说明改动", firstMessage: "执行批准的发布说明任务" }] });
+      await send(lead.id, "task_plan_propose", { summary: "落实批准的发布说明范围", tasks: [{ key: "release-note", title: "核对发布说明改动", firstMessage: "执行批准的发布说明任务",
+        ...(verdicts || unityLayout ? { execution: { kind: "worktree", baseCommit, sparsePaths: ["release.md"] } } : {}) }] });
       const findWorker = async () => (await state()).tasks.find((task) => task.managerTaskId === rootId);
       await expect.poll(async () => (await findWorker())?.title).toBe("核对发布说明改动");
       const worker = await firstSession(own, (await findWorker())!.id);
       await settled(worker.id);
       expect(worker.cwd).not.toBe(workspace.path);
-      await writeFile(join(worker.cwd!, "release.md"), "Fixture release notes\nRechecked all release links.\n");
+      if (verdicts) {
+        await expect(readFile(join(worker.cwd!, "verify.cjs"))).rejects.toMatchObject({ code: "ENOENT" });
+        await send(worker.id, "task_worktree_add_paths", { paths: ["reference.txt"] });
+        await expect.poll(() => readFile(join(worker.cwd!, "reference.txt"), "utf8").catch((error: NodeJS.ErrnoException) => error.code), { timeout: 25_000 })
+          .toBe("Approved baseline reference");
+        await settled(worker.id);
+      }
+      for (const name of ["dev-one", "dev-two", "dev-three"]) {
+        await writeFile(join(repo, `${name}.txt`), name);
+        git("add", `${name}.txt`);
+        git("-c", "user.name=Test fixture", "-c", "user.email=fixture@example.test", "commit", "-qm", name);
+      }
+      const deliveredRelease = "Fixture release notes\nRechecked all release links.\n";
+      await writeFile(join(repo, "release.md"), deliveredRelease);
+      git("add", "release.md");
+      git("-c", "user.name=Test fixture", "-c", "user.email=fixture@example.test", "commit", "-qm", "developer already included the release change");
+      let advanced = git("rev-parse", "HEAD").toString().trim();
+      await writeFile(join(repo, "staged.txt"), "Keep staged\n");
+      git("add", "staged.txt");
+      await writeFile(join(repo, "staged.txt"), "Keep staged and unstaged\n");
+      await writeFile(join(repo, "local.txt"), "Keep untracked\n");
+      await writeFile(join(worker.cwd!, "release.md"), deliveredRelease);
+      await writeFile(join(worker.cwd!, "new-proof.txt"), verdicts ? "5\n" : "Untracked delivery file\n");
       await send(worker.id, "task_submit_result", { summary: "发布说明链接核对完毕", verification: "核对了独立工作树中 release.md 的实际差异" });
       const leaf = await resultIn(own, worker.taskId!, "submitted", 25_000);
       await settled(worker.id);
       await send(lead.id, "task_review_result", { accept: true, resultId: leaf.id, review: "核对执行工作树证据后通过" });
       await resultIn(own, worker.taskId!, "accepted", 25_000);
-      await send(lead.id, "task_submit_result", { summary: "发布说明最终交付", verification: "在执行工作树核对整体验证" });
+      const expected = verdicts ? "交付倍率为 5" : "发布说明和开发分支文件检查通过。";
+      const check = { command: "node verify.cjs", cwd: ".", expected, outputIncludes: verdicts ? "FIXTURE_RATE_5_VERIFIED" : "PLANE_FIXTURE_PASSED" };
+      await send(lead.id, "task_submit_result", { summary: "发布说明最终交付", verification: `功能检查：${JSON.stringify(check)}` });
       const rootResult = await resultIn(own, rootId, "submitted", 25_000);
       await settled(lead.id);
       await page.getByTestId("canvas-detail").getByRole("button", { name: "打开任务", exact: true }).click();
+
+      if (unityLayout) {
+        await expect.poll(async () => (await getJob()).originalReview?.state, { timeout: 25_000 }).toBe("ready");
+        await openTaskActivity(page);
+        await taskSource(page).getByRole("button", { name: "查看交付", exact: true }).click();
+        const review = page.getByRole("dialog", { name: "交付与验收" }).getByRole("region", { name: "原工程验收" });
+        const unity = review.getByRole("region", { name: "共享 Unity 验收" });
+        await expect(unity.getByText("JellybeanUnity", { exact: true })).toBeVisible({ timeout: 25_000 });
+        await expect(review.getByText("机器人验收中", { exact: true })).toBeVisible();
+        await expect(page.getByTestId("workflow-result").filter({ hasText: "发布说明最终交付" })).toBeVisible();
+        await expect(unity.getByText("等待机器人跑完游戏并生成验收文档。")).toBeVisible();
+        await expect(unity.getByRole("button", { name: "在共享验收树运行并录制" })).toHaveCount(0);
+        await expect(review.getByRole("button", { name: "通过并接入" })).toHaveCount(0);
+        await expect(page.getByRole("dialog", { name: "交付与验收" }).getByRole("button", { name: "验收通过", exact: true })).toHaveCount(0);
+        await testInfo.attach("plane-unity-nested-entry", { path: await screenshot(app, "studio", "plane-unity-nested-entry", page), contentType: "image/png" });
+        const latest = await getJob();
+        expect(latest).toMatchObject({ state: "executing", originalReview: { unity: { projectDirectory: "JellybeanUnity", usesSharedRunner: true, botVerification: true } } });
+        expect(latest.originalReview?.selfTest).toBeUndefined();
+        expect(methods).toEqual([]);
+        return;
+      }
+      if (verdicts) {
+        await openTaskActivity(page);
+        await taskSource(page).getByRole("button", { name: "验收交付", exact: true }).click();
+        const review = page.getByRole("dialog", { name: "交付与验收" }).getByRole("region", { name: "原工程验收" });
+        await expect(review.getByRole("region", { name: "共享 Unity 验收" })).toHaveCount(0);
+        const integrate = review.getByRole("button", { name: "通过并接入" });
+        const retry = review.getByRole("button", { name: "重跑这版自测" });
+        const assertRejected = async (commit: string) => {
+          await expect(integrate).toHaveCount(0);
+          await expect(review.getByRole("button", { name: "登记这版实测" })).toBeEnabled();
+          await expect(own.api("POST", `/api/team-board/local/${rootId}/bot/original-review`, { action: "integrate", resultId: rootResult.id, commit })).rejects.toThrow("没有可用于接入的验证记录");
+          expect(git("rev-parse", "HEAD").toString().trim()).toBe(advanced);
+          expect((await getJob()).state).toBe("review");
+          expect(methods).toEqual([]);
+        };
+        await expect.poll(async () => (await getJob()).originalReview?.selfTest?.state, { timeout: 45_000 }).toBe("failed");
+        const failed = (await getJob()).originalReview!;
+        const candidate = failed.commit!;
+        expect(failed.selfTest?.commands?.map(({ command, exitCode }) => [command, exitCode])).toEqual([["node --version", 0], ["node verify.cjs", 1]]);
+        expect(failed.selfTest?.evidence?.commandLog).toContain("10 !== 5");
+        expect(failed.evidence).toBeUndefined();
+        await expect(review.getByText("Bot 自测失败", { exact: true })).toBeVisible();
+        await assertRejected(candidate);
+        await review.getByText("查看命令和退出码", { exact: true }).first().click();
+        await expect(review.getByText(/10 !== 5/)).toBeVisible();
+        await review.getByText("Bot 自测失败", { exact: true }).evaluate((element) => element.scrollIntoView({ block: "start" }));
+        await testInfo.attach("mixed-command-verdict", { path: await screenshot(app, "studio", "plane-self-test-functional-failure", page), contentType: "image/png" });
+
+        await retry.click();
+        await expect.poll(async () => (await getJob()).originalReview?.selfTest?.state, { timeout: 45_000 }).toBe("unverified");
+        const unverified = (await getJob()).originalReview!;
+        expect(unverified.selfTest?.commands?.map(({ command, exitCode }) => [command, exitCode])).toEqual([["node --version", 0]]);
+        expect(unverified.evidence).toBeUndefined();
+        await expect(review.getByText("功能未验证", { exact: true })).toBeVisible();
+        await expect(review.getByText(/尚未在指定目录取得这些功能检查的通过结果/)).toBeVisible();
+        await assertRejected(candidate);
+        await testInfo.attach("environment-only-verdict", { path: await screenshot(app, "studio", "plane-self-test-environment-only", page), contentType: "image/png" });
+
+        await retry.click();
+        await expect.poll(async () => (await getJob()).originalReview?.selfTest?.state, { timeout: 55_000 }).toBe("passed");
+        const rerun = (await getJob()).originalReview!;
+        expect(rerun).toMatchObject({
+          commit: candidate, evidenceSource: "automatic", previousSelfTests: [{ state: "failed" }, { state: "unverified" }],
+          selfTest: { verification: { commit: candidate, checks: [{ command: "node verify.cjs", cwd: "." }] } },
+        });
+        expect(rerun.selfTest?.commands?.map(({ command, exitCode }) => [command, exitCode])).toEqual([["node verify.cjs", 1], ["node verify.cjs", 0]]);
+        expect(rerun.selfTest?.evidence?.commandLog).toContain("10 !== 5");
+        expect(rerun.selfTest?.evidence?.commandLog).toContain("FIXTURE_RATE_5_VERIFIED");
+        await expect(review.getByText("Bot 自测通过", { exact: true })).toBeVisible();
+        const output = review.getByText("查看命令和退出码", { exact: true }).first();
+        if (await output.locator("..").getAttribute("open") === null) await output.click();
+        await expect(review.getByText(/FIXTURE_RATE_5_VERIFIED/)).toBeVisible();
+        await output.click();
+        await review.getByRole("checkbox", { name: /已保存工程/ }).check();
+        await expect(integrate).toBeEnabled();
+        await review.getByText("Bot 自测通过", { exact: true }).evaluate((element) => element.scrollIntoView({ block: "start" }));
+        await testInfo.attach("rerun-success-verdict", { path: await screenshot(app, "studio", "plane-self-test-rerun-success", page), contentType: "image/png" });
+        rejectNative = false;
+        await integrate.click();
+        await expect.poll(getJob).toMatchObject({ state: "sent", originalReview: { state: "integrated", commit: candidate }, writeback: { resultId: rootResult.id, commentId: "confirmed-comment" } });
+        expect(git("rev-parse", "HEAD").toString().trim()).toBe(candidate);
+        expect(comments).toHaveLength(1);
+        const evidence = testInfo.outputPath("plane-functional-verdicts.json");
+        await writeFile(evidence, JSON.stringify({ failed, unverified, rerun, final: await getJob(), gitHead: git("rev-parse", "HEAD").toString().trim(), commentCount: comments.length }, null, 2));
+        await testInfo.attach("plane-functional-verdicts", { path: evidence, contentType: "application/json" });
+        return;
+      }
 
       const sidebar = taskSidebar(page);
       const leadPanel = sidebar.getByRole("region", { name: "主控运行状态" });
@@ -415,11 +572,117 @@ for (const { name, approve, botOnly, managed } of planeBotScenarios) test(name, 
       await expect(rootReview.getByRole("button", { name: "验收通过", exact: true })).toBeVisible();
       await testInfo.attach("plane-managed-review", { path: await screenshot(app, "studio", "plane-bot-managed-review", page), contentType: "image/png" });
       expect(methods).toEqual([]);
+      const originalReview = rootReview.getByRole("region", { name: "原工程验收" });
+      await expect.poll(async () => (await getJob())?.originalReview, { timeout: 12_000 }).toMatchObject({ state: "ready", target: advanced, resultId: rootResult.id, message: "验收版本已准备。" });
+      let candidate = (await getJob())!.originalReview!.commit!;
+      expect(git("show", `${candidate}:new-proof.txt`).toString()).toContain("Untracked delivery file");
+      expect(git("show", `${candidate}:dev-three.txt`).toString()).toBe("dev-three");
+      expect(git("diff", "--name-only", advanced, candidate).toString()).not.toContain("release.md");
+      const saved = originalReview.getByRole("checkbox", { name: /已保存工程/ });
+      await saved.check();
+      await writeFile(join(repo, "release.md"), "我的暂存改动\n");
+      git("add", "release.md");
+      await writeFile(join(repo, "release.md"), "我的本地改动\n");
+      await originalReview.getByRole("button", { name: "在我的工程里验证" }).click();
+      await expect(originalReview.getByRole("alert")).toContainText("release.md");
+      expect(git("rev-parse", "HEAD").toString().trim()).toBe(advanced);
+      expect(git("diff", "--", "release.md").toString()).toContain("+我的本地改动");
+      expect(git("show", ":release.md").toString()).toContain("我的暂存改动");
+      await expect(own.api("POST", `/api/team-board/local/${rootId}/bot/original-review`, { action: "evidence", resultId: rootResult.id, commit: candidate,
+        evidence: { environment: "故障夹具", tested: "这个登记应该被阻止", untested: "", artifacts: "" },
+      })).rejects.toThrow("release.md");
+      await writeFile(join(repo, "release.md"), deliveredRelease);
+      git("add", "release.md");
+      await originalReview.getByRole("button", { name: "在我的工程里验证" }).click();
+      await expect.poll(() => git("rev-parse", "HEAD").toString().trim()).toBe(candidate);
+      await expect(originalReview.getByText("正在验证", { exact: true })).toBeVisible();
+      await expect(saved).not.toBeChecked();
+      await testInfo.attach("plane-original-review-testing", { path: await screenshot(app, "studio", "plane-original-review-testing", page), contentType: "image/png" });
+      await saved.check();
+      await originalReview.getByRole("button", { name: "切回开发" }).click();
+      await expect.poll(() => git("rev-parse", "HEAD").toString().trim()).toBe(advanced);
+      expect(git("status", "--porcelain").toString()).toContain("AM staged.txt");
+      expect(git("status", "--porcelain").toString()).toContain("?? local.txt");
+      try {
+        await expect.poll(async () => (await getJob())?.originalReview?.selfTest, { timeout: 35_000 }).toMatchObject({ state: "blocked", evidence: { commandLog: expect.stringContaining("MODULE_NOT_FOUND") } });
+      } finally {
+        const initialReview = (await getJob())!.originalReview!;
+        const session = (await state()).sessions.find((row) => row.id === initialReview.selfTest?.sessionId || row.taskId === initialReview.selfTest?.taskId);
+        const diagnostics = testInfo.outputPath("plane-self-test-initial.json");
+        await writeFile(diagnostics, JSON.stringify({ review: initialReview, session, items: session ? (await sessionItems(own, session.id)).map(({ id, ...item }) => item) : [] }, null, 2));
+        await testInfo.attach("plane-self-test-initial", { path: diagnostics, contentType: "application/json" });
+      }
+      const previousCandidate = candidate;
+      await writeFile(join(repo, "validation-ready.cjs"), "module.exports = true;\n");
+      git("add", "validation-ready.cjs");
+      git("-c", "user.name=Test fixture", "-c", "user.email=fixture@example.test", "commit", "-qm", "restore validation prerequisite", "--", "validation-ready.cjs");
+      advanced = git("rev-parse", "HEAD").toString().trim();
+      await expect.poll(async () => (await getJob())?.originalReview, { timeout: 25_000 }).toMatchObject({ target: advanced, state: "ready", previous: [
+        { commit: previousCandidate, selfTest: { state: "blocked" } },
+      ] });
+      candidate = (await getJob())!.originalReview!.commit!;
+      expect(candidate).not.toBe(previousCandidate);
+      expect(git("rev-parse", "HEAD").toString().trim()).toBe(advanced);
+      await expect(own.api("POST", `/api/team-board/local/${rootId}/bot/original-review`, { action: "integrate", resultId: rootResult.id, commit: previousCandidate })).rejects.toThrow("验收版本已变化");
+      await expect.poll(async () => (await getJob())?.originalReview?.selfTest, { timeout: 35_000 }).toMatchObject({ state: "passed", evidence: { commandLog: expect.stringContaining("PLANE_FIXTURE_PASSED") } });
+      await expect(originalReview.getByText("Bot 自测通过")).toBeVisible();
+      await expect(originalReview.getByText(/预期：发布说明和开发分支文件检查通过。/)).toBeVisible();
+      await expect(originalReview.getByText("隔离夹具没有 Unity 或可运行的场景。", { exact: true }).first()).toBeVisible();
+      await expect(originalReview.getByRole("button", { name: "打开自测会话" })).toBeVisible();
+      await originalReview.getByText("查看命令和退出码", { exact: true }).first().click();
+      await expect(originalReview.getByText(/PLANE_FIXTURE_PASSED/)).toBeVisible();
+      const tested = (await getJob())!.originalReview!;
+      const testConversation = (await state()).sessions.find((session) => session.id === tested.selfTest!.sessionId);
+      expect(testConversation?.cwd).toContain("plane-self-tests");
+      expect(execFileSync("git", ["-C", testConversation!.cwd!, "rev-parse", "HEAD"], { encoding: "utf8", windowsHide: true }).trim()).toBe(candidate);
+      const report = testInfo.outputPath("plane-self-test-evidence.json");
+      await writeFile(report, JSON.stringify(tested, null, 2));
+      await testInfo.attach("plane-self-test-evidence", { path: report, contentType: "application/json" });
+      await originalReview.scrollIntoViewIfNeeded();
+      await testInfo.attach("plane-original-review-evidence", { path: await screenshot(app, "studio", "plane-original-review-evidence", page), contentType: "image/png" });
+      const fault = new DatabaseSync(join(dataDir, "studio.db"));
+      try {
+        fault.exec(`CREATE TRIGGER qa_fail_accept BEFORE UPDATE ON kv WHEN NEW.key = 'task-results:${rootId}'
+          AND json_extract(NEW.value, '$[#-1].state') = 'accepted' BEGIN SELECT RAISE(ABORT, 'fixture transient acceptance error'); END`);
+      } finally { fault.close(); }
+      await saved.check();
+      await originalReview.getByRole("button", { name: "通过并接入" }).click();
+      await expect.poll(async () => (await getJob())?.originalReview).toMatchObject({ state: "integrating", needsCheckoutConfirmation: false });
+      expect(git("rev-parse", "HEAD").toString().trim()).toBe(candidate);
+      const heal = new DatabaseSync(join(dataDir, "studio.db"));
+      try {
+        heal.exec(`DROP TRIGGER qa_fail_accept;
+          CREATE TABLE qa_acceptances (result_id TEXT);
+          CREATE TRIGGER qa_count_accept AFTER UPDATE ON kv WHEN NEW.key = 'task-results:${rootId}'
+          AND json_extract(NEW.value, '$[#-1].state') = 'accepted' BEGIN INSERT INTO qa_acceptances VALUES (json_extract(NEW.value, '$[#-1].id')); END`);
+      } finally { heal.close(); }
+      await rootReview.getByRole("button", { name: "关闭", exact: true }).click();
+      await taskSource(page).getByRole("button", { name: "验收交付", exact: true }).click();
+      const resume = originalReview.getByRole("button", { name: "核对并继续接入" });
+      await expect(resume).toBeEnabled();
+      await resume.scrollIntoViewIfNeeded();
+      await testInfo.attach("plane-original-review-recovery", { path: await screenshot(app, "studio", "plane-original-review-recovery", page), contentType: "image/png" });
+      await resume.click();
+      await own.api("POST", `/api/team-board/local/${rootId}/bot/original-review`, { action: "integrate", resultId: rootResult.id, commit: candidate });
+      await expect.poll(getJob).toMatchObject({ originalReview: { state: "integrated", commit: candidate }, state: "failed", failureStage: "writeback" });
+      const audit = new DatabaseSync(join(dataDir, "studio.db"), { readOnly: true });
+      let formalAcceptances: number;
+      try {
+        const rows = audit.prepare("SELECT result_id FROM qa_acceptances").all();
+        expect(rows).toEqual([{ result_id: rootResult.id }]);
+        formalAcceptances = rows.length;
+      } finally { audit.close(); }
+      expect(git("rev-parse", "HEAD").toString().trim()).toBe(candidate);
+      expect(git("status", "--porcelain").toString()).toContain("AM staged.txt");
       rejectNative = false;
-      await rootReview.getByRole("button", { name: "验收通过", exact: true }).click();
+      await own.api("POST", `/api/team-board/local/${rootId}/bot/retry`, {});
       await expect.poll(getJob).toMatchObject({ state: "sent", writeback: { resultId: rootResult.id, commentId: "confirmed-comment" } });
       expect(comments).toHaveLength(1);
       expect(comments[0]).toMatchObject({ actor: viewer, external_id: rootResult.id, comment_html: expect.stringContaining("发布说明最终交付") });
+      const recovery = testInfo.outputPath("plane-recovery-evidence.json");
+      await writeFile(recovery, JSON.stringify({ resultId: rootResult.id, acceptedCommit: candidate, gitHead: git("rev-parse", "HEAD").toString().trim(),
+        formalAcceptances, planeComments: comments.map(({ id, external_id }) => ({ id, resultId: external_id })), job: await getJob() }, null, 2));
+      await testInfo.attach("plane-recovery-evidence", { path: recovery, contentType: "application/json" });
       return;
     }
 

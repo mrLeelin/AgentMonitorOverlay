@@ -1,10 +1,13 @@
-import { taskManagement, type BotLeadTerm, type BotLeadTermRef, type Id, type Session, type Task } from "@amo-studio/protocol";
+import { defaultBotPermission, supportsBotRuntime, taskManagement, type BotLeadTerm, type BotLeadTermRef, type Id, type Session, type Task } from "@amo-studio/protocol";
 import { BotLeadStore, leadSessionShape, matchesLeadTerm } from "../store/bot-leads.js";
 import type { Store } from "../store/store.js";
 import { HostError } from "./shared.js";
 
 export function appointmentRequired(taskId?: Id): never {
-  throw new HostError("conflict", "主控需要任命机器人。请更新 Studio，在新建、专题或任务页选择机器人带队。", { reason: "appointment-required", action: "select-bot", ...(taskId ? { taskId } : {}) });
+  const message = taskId
+    ? "旧主控需要任命机器人后才能继续，请在任务侧栏「主控」中绑定或继续交接。"
+    : "本地主控请在新建任务时先选专题，再勾选「主控任务」。团队工单接单时可选择机器人带队。";
+  throw new HostError("conflict", message, { reason: "appointment-required", action: "select-bot", ...(taskId ? { taskId } : {}) });
 }
 
 /** Check a prospective appointment or reparenting against both ends of the moved branch. */
@@ -51,14 +54,30 @@ export function leadScopeIssue(store: Store, task: Task, requireTopic = true): s
   }
 }
 
+function managementPaused(store: Store, sessionId: Id): boolean {
+  return !!store.db.prepare(`SELECT 1 FROM kv, json_each(CASE WHEN json_valid(kv.value) THEN kv.value ELSE '[]' END)
+    WHERE kv.key = 'sessions.inbox.paused' AND json_each.value = ?`).get(sessionId);
+}
+
+/** A manually created coordinator has one live primary session, secured by the runtime's read-only policy. */
+export function isLocalLeadSession(store: Store, session: Session, options?: { allowPaused?: boolean; allowArchived?: boolean }): boolean {
+  const restoring = options?.allowArchived === true && !!session.archivedAt && session.writer === "archived";
+  if (!session.taskId || session.kind !== "main" || session.parentId || (!restoring && (session.archivedAt || session.writer !== "workbench")) ||
+      session.botLeadTerm || !session.runtimeRef || !supportsBotRuntime(session.runtime) || session.options.permission !== defaultBotPermission(session.runtime)) return false;
+  const task = store.getTask(session.taskId);
+  if (!task?.lead || task.leadMode !== "local" || task.botId || session.workspaceId !== task.workspaceId ||
+      leadScopeIssue(store, task, false) || hasLeadAppointment(store, task.id)) return false;
+  if (session.runtime !== "claude" && store.getKv(`${session.runtime}-lead-readonly:${session.id}`)?.value !== session.runtimeRef) return false;
+  const primary = store.listSessions({ taskId: task.id }).find((candidate) => candidate.kind === "main" && !candidate.parentId && !candidate.archivedAt);
+  return (restoring ? !primary : primary?.id === session.id) && (options?.allowPaused === true || !managementPaused(store, session.id));
+}
+
 export function activeManagementTerm(store: Store, session: Session, expectedTerm?: BotLeadTermRef): BotLeadTerm | null {
   const task = session.taskId && store.getTask(session.taskId);
   if (!task || !task.lead || leadScopeIssue(store, task)) return null;
   const term = new BotLeadStore(store).currentTerm(task.id);
-  const stopped = store.db.prepare(`SELECT 1 FROM kv, json_each(CASE WHEN json_valid(kv.value) THEN kv.value ELSE '[]' END)
-    WHERE kv.key = 'sessions.inbox.paused' AND json_each.value = ?`).get(session.id);
   if (!term || term.state !== "active" || (expectedTerm && !matchesLeadTerm(term, expectedTerm)) || term.sessionId !== session.id
-    || stopped || (term.runState !== "running" && term.runState !== "idle") || leadBotUnavailable(store, term.botId)
+    || managementPaused(store, session.id) || (term.runState !== "running" && term.runState !== "idle") || leadBotUnavailable(store, term.botId)
     || !leadSessionShape(store, session, term)) return null;
   return term;
 }

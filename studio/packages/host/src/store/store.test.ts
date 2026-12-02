@@ -31,6 +31,7 @@ function makeStore(path = ":memory:"): Store {
 
 function removePlaneManagedSchema(store: Store): void {
   store.db.exec(`
+    ALTER TABLE tasks DROP COLUMN lead_mode;
     DROP TABLE plane_bot_run_queue;
     ALTER TABLE plane_bot_jobs DROP COLUMN archived_at;
     ALTER TABLE plane_bot_jobs DROP COLUMN use_worktree;
@@ -110,9 +111,9 @@ describe("Store", () => {
   it("recovers pending Plane intakes and only the current outstanding feedback from v48", () => {
     const path = tempDbPath();
     const old = makeStore(path);
-    old.db.exec("DROP TABLE plane_bot_run_queue; DELETE FROM schema_migrations WHERE version = 49;");
     const { ws, task } = seed(old);
     old.updateTask(task.id, { column: "done" });
+    old.db.exec("ALTER TABLE tasks DROP COLUMN lead_mode; DROP TABLE plane_bot_run_queue; DELETE FROM schema_migrations WHERE version >= 49;");
     const add = old.db.prepare(`INSERT INTO plane_bot_jobs
       (id, request_id, source, viewer_id, item_id, bot_id, workspace_id, prompt, item_data, manual_intake, root_task_id, sent_result_id, archived_at)
       VALUES (?, ?, 'source', 'viewer', ?, 'bot', ?, '', '{}', 1, ?, ?, ?)`);
@@ -127,6 +128,25 @@ describe("Store", () => {
     expect(migrated.db.prepare("SELECT job_id, result_id FROM plane_bot_run_queue ORDER BY rowid").all()).toEqual([
       { job_id: "pending", result_id: null }, { job_id: "returned", result_id: "result-2" },
     ]);
+  });
+
+  it("persists an explicitly local coordinator without changing legacy leads on migration", () => {
+    const path = tempDbPath();
+    const old = makeStore(path);
+    const workspace = old.addWorkspace({ path: "C:/sandbox/local", name: "local" });
+    const legacy = old.createTask({ title: "旧主控", workspaceId: workspace.id, lead: true });
+    old.db.exec("ALTER TABLE tasks DROP COLUMN lead_mode; DELETE FROM schema_migrations WHERE version = 50;");
+    open.pop()!.close();
+
+    const store = makeStore(path);
+    expect(store.getTask(legacy.id)?.leadMode).toBeUndefined();
+    const local = store.createTask({ title: "本地主控", workspaceId: workspace.id, lead: true, leadMode: "local" });
+    expect(store.updateTask(local.id, { title: "本地主控目标" }).leadMode).toBe("local");
+    open.pop()!.close();
+
+    const restarted = makeStore(path);
+    expect(restarted.getTask(local.id)).toMatchObject({ lead: true, leadMode: "local" });
+    expect(restarted.getTask(legacy.id)?.leadMode).toBeUndefined();
   });
 
   it("reopens a v44 independent Plane worker with its original task, approval and migrated comment receipt", () => {

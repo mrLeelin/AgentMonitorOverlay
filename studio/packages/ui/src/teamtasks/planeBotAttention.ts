@@ -25,9 +25,13 @@ export function planeBotArchiveReason(job: ArchiveState): PlaneBotArchiveReason 
   return job.archiveReason ?? (job.state === "sent" && job.requesterReview === "confirmed" ? "requester-confirmed" : undefined);
 }
 
-export function planeBotNeedsAttention(job: ArchiveState): boolean {
+export function planeBotNeedsReplan(job: Pick<PlaneBotAttention, "manualIntake" | "rootTaskId" | "baseDrift">): boolean {
+  return !!(job.manualIntake && job.rootTaskId && job.baseDrift);
+}
+
+export function planeBotNeedsAttention(job: ArchiveState & Pick<PlaneBotAttention, "manualIntake" | "rootTaskId" | "baseDrift">): boolean {
   return job.state === "awaiting-approval" || job.state === "awaiting-user" || job.state === "review" || job.state === "failed"
-    || !!planeBotArchiveReason(job);
+    || planeBotNeedsReplan(job) || !!planeBotArchiveReason(job);
 }
 
 export function planeBotTaskIds(jobs: readonly PlaneBotAttention[]) {

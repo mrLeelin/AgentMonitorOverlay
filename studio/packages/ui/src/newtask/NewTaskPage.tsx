@@ -1,9 +1,11 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { BackButton } from "../shell/BackButton.js";
-import type { ModelProfile, Session, Task, Topic, Workspace } from "@amo-studio/protocol";
+import { defaultBotPermission, type ModelProfile, type Session, type Task, type Topic, type Workspace } from "@amo-studio/protocol";
+import { BotAvatar } from "../bots/BotAvatar.js";
+import { botProfiles, useBots } from "../bots/roster.js";
 import type { Scope } from "../board/Board.js";
 import { call, HostApiError, type HostLink } from "../host/client.js";
-import { activeModel, sameOptions, useChoicesFor, useProfileChoices } from "../lib/choices.js";
+import { activeModel, effortLabel, sameOptions, useChoicesFor, useProfileChoices } from "../lib/choices.js";
 import { isHiddenPick, samePick } from "../lib/recents.js";
 import { pickable, pickFolder, shortModel } from "../lib/profiles.js";
 import { StartingCover } from "../lib/StartingCover.js";
@@ -12,7 +14,7 @@ import { PRIMARY_ENTER_LABELS, TODO_SHORTCUTS, useTaskEnter } from "../chat/inpu
 import { ComposerMore, FastToggle, Mark, nextEffort, pickLabel, RISKY_PERMISSIONS } from "../chat/pickers.js";
 import { EffortPicker, withEffort } from "../chat/EffortPicker.js";
 import { DSH_FULL_ACCESS, SandboxHint } from "../settings/SandboxHint.js";
-import { draftText, submitDraft, useTaskDraft, type CreateTaskFromDraft, type TaskDraft, type WorktreeChoice } from "./draft.js";
+import { draftText, LOCAL_LEAD_MODEL_REQUIRED, submitDraft, supportsLocalLead, useTaskDraft, type CreateTaskFromDraft, type TaskDraft, type WorktreeChoice } from "./draft.js";
 import { Modal } from "../lib/Modal.js";
 import { ModelDrawer, tilePicks } from "./ModelRow.js";
 import { WorktreeDialog } from "./WorktreeDialog.js";
@@ -38,7 +40,6 @@ import { relativeTime } from "../lib/status.js";
 import type { OutsideSession } from "@amo-studio/protocol";
 import { activateDraftGoal, existingGoalStart, GoalStartError, readPendingGoalStart, savePendingGoalStart, supportsDraftGoal } from "./goalStart.js";
 import "../chat/goal.css";
-import { LeadAppointment, openLeadReceipt, type LeadDirectory, type LeadSeed } from "../bots/LeadAppointment.js";
 
 /** 接续已有会话 runs on this profile only: the outside sessions are the local Claude Code login's. */
 const CLAUDE_SUBSCRIPTION = "claude-subscription";
@@ -56,8 +57,6 @@ interface NewTaskPageProps {
   profiles: readonly ModelProfile[];
   /** Where the page was opened from: preselects the project or the topic of a fresh draft. */
   scope: Scope;
-  /** Opened from this topic's canvas: a task created in that topic always goes on it (S11-A). */
-  canvasTopicId?: string;
   /** What "←" says: where it returns (看板 or 画布). */
   backLabel?: string;
   onBack(): void;
@@ -68,14 +67,13 @@ interface NewTaskPageProps {
   remoteDevice?: { account: string; device: string };
   /** A task created on another device: its copy here, once it has come. */
   onOpenRemote?(taskId: string, sessionId: string | null): void;
-  leadDirectory?: LeadDirectory;
 }
 
 /**
  * 草稿任务页 (design/ui-directions/new-task.html): no dialog, the main area becomes an empty task. Projects and topics are
  * rows of chips (both may stay unpicked: no project runs in the common folder). The draft follows the shared composer shortcuts.
  */
-export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], profiles, scope, canvasTopicId, backLabel = "看板", onBack, onCreated, dialog, remoteDevice, onOpenRemote, leadDirectory }: NewTaskPageProps) {
+export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], profiles, scope, backLabel = "看板", onBack, onCreated, dialog, remoteDevice, onOpenRemote }: NewTaskPageProps) {
   const { draft, update, reset } = useTaskDraft(profiles, dialog?.initial);
   const taskEnter = useTaskEnter(draft.text);
   const { todoShortcut } = taskEnter;
@@ -83,7 +81,7 @@ export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], pr
   const remote = useRemote(link);
   const [side, setSide] = useState<"here" | "remote">(remoteDevice ? "remote" : "here");
   const remoteShown = !dialog && remoteModeShown(remote);
-  const remoteMode = remoteShown && side === "remote" && !!remote;
+  const remoteMode = remoteShown && side === "remote" && !!remote && !draft.executor;
   const rows = useDraftChoices({ draft, update, workspaces, topics, tasks });
   const projects = rows.projects;
   const [drawer, setDrawer] = useState(false);
@@ -97,26 +95,37 @@ export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], pr
   // 正在启动: the page is covered while the first session starts (filing in 待办 is quick).
   const [starting, setStarting] = useState<string | null>(null);
   const [error, setError] = useState("");
-  const [leadSeed, setLeadSeed] = useState<LeadSeed>();
   const [pendingGoal, setPendingGoal] = useState(() => dialog ? null : readPendingGoalStart());
-  // "显示在画布上" for a task in a topic: off unless the page was opened from that topic's canvas (then always on).
-  const [showOnCanvas, setShowOnCanvas] = useState(false);
   const input = useRef<ResourceInputHandle>(null);
   // Images and files pasted, dropped or picked go with the first sentence (2026-10-19); they are not kept in the draft.
   const attach = useAttachments(link, { text: draft.text, insert: (text) => input.current?.insert(text) });
   const [dragging, setDragging] = useState(false);
   const settings = useSettings(link);
   const presets = settings?.presets ?? [];
-  const { choices } = useProfileChoices(link, draft.pick.profileId);
-  const model = choices ? activeModel(choices, draft.pick.model ? { model: draft.pick.model } : {}) : undefined;
-  const profile = profiles.find((p) => p.id === draft.pick.profileId);
+  const botsEnabled = !dialog && settings?.botsEnabled !== false;
+  const bots = useBots(link, botsEnabled);
+  const executor = draft.executor;
+  const topic = rows.topic;
+  const localLead = !dialog && !!topic && !!draft.localLead;
+  const eligibleProfiles = botProfiles(profiles);
+  const executorBots = bots.filter((bot) => bot.enabled && eligibleProfiles.some((p) => p.id === bot.profileId));
+  const executorBot = executorBots.find((bot) => bot.id === executor?.id);
+  const profileId = executor ? executorBot?.profileId ?? "" : draft.pick.profileId;
+  const selectedModel = executor ? executorBot?.model ?? null : draft.pick.model;
+  const { choices } = useProfileChoices(link, profileId);
+  const model = choices ? activeModel(choices, selectedModel ? { model: selectedModel } : {}) : undefined;
+  const profile = profiles.find((p) => p.id === profileId);
   const runtime = profile?.runtime;
+  const readOnlyPermission = defaultBotPermission(runtime ?? "");
+  const botPermission = executorBot?.permission ?? readOnlyPermission;
+  const botPermissionLabel = choices?.permissions.find((p) => p.id === botPermission)?.label ?? (botPermission === readOnlyPermission ? "只读" : botPermission);
+  const botEffort = executorBot?.effort ?? model?.defaultEffort;
   const permission = draft.options.permission ?? choices?.defaultPermission;
   const fastProps = { fast: model?.fast, value: draft.options.fast ?? choices?.defaultFast, onChange: (fast: boolean) => update({ options: { ...draft.options, fast } }), disabled: busy };
   // 接续已有会话 (2026-11-05): the outside session picked; not kept in the draft (it may be taken on elsewhere meanwhile).
   const [resume, setResume] = useState<OutsideSession | null>(null);
   const [pickingResume, setPickingResume] = useState(false);
-  const goalDisabled = busy || !!resume || (!draft.goal && !supportsDraftGoal(runtime));
+  const goalDisabled = busy || !!resume || !!executor || (!draft.goal && !supportsDraftGoal(runtime));
   const toggleGoal = () => {
     update({ goal: draft.goal ? undefined : { tokenBudget: "", roundBudget: "" } });
     setError("");
@@ -124,8 +133,9 @@ export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], pr
   const subscription = profiles.find((p) => p.id === CLAUDE_SUBSCRIPTION && !p.hidden && !p.unavailable);
   const [worktreeSelection, setWorktreeSelection] = useState<{ workspaceId: string; choice: WorktreeChoice }>();
   const [worktreeDialog, setWorktreeDialog] = useState<string>();
-  const worktreeWorkspace = !remoteMode && !resume ? projects.find((p) => p.id === draft.projectId)?.id : undefined;
+  const worktreeWorkspace = !remoteMode && !resume && !localLead ? projects.find((p) => p.id === draft.projectId)?.id : undefined;
   const worktree = worktreeWorkspace && worktreeSelection?.workspaceId === worktreeWorkspace ? worktreeSelection.choice : undefined;
+  const localLeadUnavailable = executor ? "移除执行机器人后可新建主控任务。" : resume ? "取消接续后可新建主控任务。" : worktree ? "取消新建工作树后可新建主控任务。" : !supportsLocalLead(runtime) ? LOCAL_LEAD_MODEL_REQUIRED : "";
 
   useEffect(() => {
     if (worktreeWorkspace !== worktreeSelection?.workspaceId) setWorktreeSelection(undefined);
@@ -135,7 +145,7 @@ export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], pr
   // A fresh draft starts where the page was opened from (in a topic, with its one preferred project); a draft with text
   // keeps its own choices.
   useEffect(() => {
-    if (!dialog && !draft.text.trim()) {
+    if (!dialog && !executor && !draft.text.trim()) {
       const projectId = scope.kind === "workspace" ? scope.id : null;
       update({ projectId, ...rows.topicPatch(scope.kind === "topic" ? scope.id : null, projectId) });
     }
@@ -144,11 +154,10 @@ export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], pr
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const topic = rows.topic;
-  const fromCanvas = !!topic && topic.id === canvasTopicId;
-  const onCanvas = !!topic && (fromCanvas || showOnCanvas);
   // 找文件 from the @ list: the picked project's files.
   const [finding, setFinding] = useState<{ query: string } | null>(null);
+  const canChooseExecutor = botsEnabled && !remoteMode && !resume && !draft.goal && !localLead;
+  const canMentionExecutor = canChooseExecutor && executorBots.length > 0;
 
   // @ refers to a project, a task or one of its sessions, or (once a project is picked) a file, as in a session's
   // composer (2026-10-29); it never sets the task's own project or topic.
@@ -157,6 +166,14 @@ export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], pr
     text: draft.text,
     setText: (text) => update({ text }),
     tasks,
+    bots: canChooseExecutor ? executorBots : undefined,
+    onChooseBot: (bot, text, caret) => {
+      update({ executor: { id: bot.id, name: bot.name }, localLead: undefined, text });
+      setDrawer(false);
+      setMoreOptions(false);
+      setError("");
+      requestAnimationFrame(() => input.current?.setSelectionRange(caret, caret));
+    },
     sessions,
     current: null,
     projects,
@@ -170,44 +187,34 @@ export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], pr
     // 2026-11-05: the task's first session may start sub-sessions, so 开子会话… is offered here too.
     subsession: true,
   });
-  const slash = useSlashCommands({ link, session: null, draft: { profileId: draft.pick.profileId, workspaceId: draft.projectId }, text: draft.text, setText: (text) => update({ text }), actions: mentions.actions, onComplete: (caret) => requestAnimationFrame(() => input.current?.setSelectionRange(caret, caret)) });
+  const slash = useSlashCommands({ link, session: null, draft: { profileId, workspaceId: draft.projectId }, text: draft.text, setText: (text) => update({ text }), actions: mentions.actions, onComplete: (caret) => requestAnimationFrame(() => input.current?.setSelectionRange(caret, caret)) });
 
   const where = `${draft.projectId ? `在 ${projects.find((w) => w.id === draft.projectId)?.name ?? "?"} 里运行` : "不指定项目：在公共目录里运行"}${topic ? ` · 放进「${topic.title}」` : ""}`;
 
   async function submit(file: boolean) {
     if (busy) return;
-    if (draft.lead && !dialog) {
-      if (!leadDirectory) return setError("请在「设置 → 工具与自动化 → Bots」开启 Bots，或取消机器人带队。");
-      if (resume || worktree || draft.goal || !attach.empty || Object.values(draft.refs ?? {}).some((ref) => ref.kind === "subsession")) {
-        return setError("请先取消接续、工作树、Goal、附件或子会话设置，再建立只读主控。");
-      }
-      const text = draftText(draft);
-      const title = draft.title.trim() || resourceTitle(draft.text) || text.trim().split(/\r?\n/)[0]?.slice(0, 100);
-      if (!title) return setError("请填写交付目标。");
-      setError("");
-      setLeadSeed({ source: { kind: "manual" }, intent: "create", title, text, workspaceId: draft.projectId ?? undefined,
-        topicId: draft.topicId ?? undefined, profileId: draft.pick.profileId, start: !file });
-      return;
-    }
+    if (localLead && localLeadUnavailable) return setError(localLeadUnavailable);
+    if (executor && (!executorBot || !canChooseExecutor)) return setError("当前选择的执行机器人不可用，请移除后重新选择。");
+    if (executor && file) return setError("选择执行机器人后请直接开始，移除机器人后可放进待办。");
     if (draft.goal && file) return setError("Goal 需要直接开始，不能放进待办；关闭 Goal 后可以存为待办。");
     if (worktree && file) return setError("新建工作树需要直接开始。取消新建工作树后可以放进待办。");
     if (resume && file) return setError("接续的会话不能放进待办：直接点「接续」，第一句话可以不写。");
     if (resume && draft.pick.profileId !== CLAUDE_SUBSCRIPTION) return setError("接续已有会话只能用 Claude 订阅：先在下面选回它。");
     if (!resume && !draft.text.trim() && (file || attach.empty)) return setError(file ? "写一句话再放进待办。" : "写一句话或添加图片、文件再开始。");
-    if (!file && !draft.pick.profileId) return setError("先选一个模型。");
+    if (!file && !profileId) return setError("先选一个模型。");
     // A 子会话设定 lives with the session it is sent to: a filed task has none yet (2026-11-05).
     if (file && Object.entries(draft.refs ?? {}).some(([name, r]) => r.kind === "subsession" && draft.text.includes(`@${name}`))) return setError("放进待办不带子会话设定：直接开始，或者先去掉 @子会话。");
     if (attach.uploading) return setError("图片还在上传，稍等一下。");
     if (attach.failed) return setError("有图片上传失败，请移除或重新添加后再试。");
     setBusy(true);
-    if (!file) setStarting(resume ? "正在接续会话…" : `正在启动 ${shortModel(profiles.find((p) => p.id === draft.pick.profileId))}…`);
+    if (!file) setStarting(resume ? "正在接续会话…" : `正在启动 ${executorBot?.name ?? shortModel(profile)}…`);
     setError("");
     try {
       const { text, ids: images } = resourceMessage(draftText(draft), attach.images);
       const setups = draft.refs ? subSessionSetups(draft.text, new Map(Object.entries(draft.refs))) : [];
       const { refs: _refs, ...rest } = draft;
       const title = rest.title.trim() || (resume ? resume.title : resourceTitle(draft.text)) || "";
-      const created = await submitDraft(link, { ...rest, title, text }, file, onCanvas, images, resume?.id, setups, runtime, worktree, dialog?.create);
+      const created = await submitDraft(link, { ...rest, title, text, localLead, ...(executorBot ? { pick: { profileId, model: null }, options: {} } : {}) }, file, images, resume?.id, setups, runtime, worktree, dialog?.create);
       setResume(null);
       attach.reset();
       reset({ projectId: draft.projectId, topicId: draft.topicId });
@@ -244,7 +251,7 @@ export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], pr
     setPickingResume(false);
     setResume(s);
     setError("");
-    update({ title: s.title.slice(0, 100), lead: false, goal: undefined, ...(subscription ? { pick: { profileId: subscription.id, model: null } } : {}) });
+    update({ title: s.title.slice(0, 100), goal: undefined, localLead: undefined, ...(subscription ? { pick: { profileId: subscription.id, model: null } } : {}) });
     if (s.workspaceId) rows.pickProject(s.workspaceId);
     requestAnimationFrame(() => input.current?.focus());
   }
@@ -264,7 +271,7 @@ export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], pr
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       // Not in 「在别的设备上」: its models are the other computer's.
-      if (!e.altKey || e.ctrlKey || remoteMode) return;
+      if (!e.altKey || e.ctrlKey || remoteMode || draft.executor) return;
       if (/^[1-6]$/.test(e.key)) {
         const t = tilePicks(profiles, draft.pick)[Number(e.key) - 1];
         if (t) {
@@ -321,7 +328,7 @@ export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], pr
           <div className="draft-ask-row">
             <h1 className="draft-ask">要推进什么？</h1>
             {!remoteMode && subscription && (
-              <button type="button" className="btn-ghost small draft-resume-btn" onClick={() => setPickingResume(true)} title="把终端或 Claude 桌面版里开的 Claude 会话接过来，在这里接着做" data-testid="draft-resume-open">
+              <button type="button" className="btn-ghost small draft-resume-btn" disabled={!!executor} onClick={() => setPickingResume(true)} title={executor ? "移除执行机器人后可接续已有会话" : "把终端或 Claude 桌面版里开的 Claude 会话接过来，在这里接着做"} data-testid="draft-resume-open">
                 接续已有会话…
               </button>
             )}
@@ -330,7 +337,7 @@ export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], pr
                 <button type="button" aria-pressed={!remoteMode} onClick={() => setSide("here")}>
                   在这台电脑上
                 </button>
-                <button type="button" aria-pressed={remoteMode} onClick={() => { setSide("remote"); update({ goal: undefined }); }} data-testid="draft-side-remote">
+                <button type="button" aria-pressed={remoteMode} disabled={!!executor} title={executor ? "移除执行机器人后可切换设备" : undefined} onClick={() => { setSide("remote"); update({ goal: undefined, localLead: undefined }); }} data-testid="draft-side-remote">
                   在别的设备上
                 </button>
               </span>
@@ -375,20 +382,14 @@ export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], pr
                 </button>
               )}
             </ChoiceRow>
-            {topic && (
-              <label className="pick-row draft-oncanvas" title="在专题的画布上显示这个任务的卡片；之后在任务页随时可以改">
+            {!dialog && topic && (
+              <label className="pick-row draft-oncanvas" title={localLeadUnavailable || undefined}>
                 <span className="pick-lab" />
-                <input type="checkbox" checked={onCanvas} disabled={fromCanvas} onChange={(e) => setShowOnCanvas(e.target.checked)} data-testid="draft-on-canvas" />
-                显示在画布上
-                {fromCanvas && <span className="drawer-note">从画布新建，总在画布上</span>}
+                <input type="checkbox" checked={localLead} disabled={busy || !localLead && !!localLeadUnavailable} onChange={(e) => { update({ localLead: e.target.checked }); setError(""); }} data-testid="draft-lead" />
+                主控任务
+                <span className="drawer-note">{localLead && localLeadUnavailable ? localLeadUnavailable : "拆分任务、派工和验收"}</span>
               </label>
             )}
-            {!dialog && (leadDirectory || draft.lead) && <label className="pick-row draft-oncanvas">
-              <span className="pick-lab" />
-              <input type="checkbox" checked={!!draft.lead} disabled={!draft.lead && !!resume} onChange={(e) => update({ lead: e.target.checked })} data-testid="draft-lead" />
-              机器人带队
-              <span className="drawer-note">提交时选择负责人，任务会显示在专题画布上</span>
-            </label>}
           </div>
 
           {resume && (
@@ -446,7 +447,7 @@ export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], pr
               value={draft.text}
               rows={3}
               aria-label="第一句话"
-              placeholder={resume ? "接过来后先说的话，可以不写。打 @ 引用项目、任务或文件。" : "比如：导入器遇到网络错误直接崩，给 fetch 加上失败重试，最多 3 次。打 @ 引用项目、任务或文件。"}
+              placeholder={resume ? "接过来后先说的话，可以不写。打 @ 引用项目、任务或文件。" : `比如：导入器遇到网络错误直接崩，给 fetch 加上失败重试，最多 3 次。打 @ ${canMentionExecutor ? "选择执行机器人，或" : ""}引用项目、任务或文件。`}
               onChange={(text) => {
                 update({ text });
               }}
@@ -468,7 +469,7 @@ export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], pr
             <SlashMenu slash={slash} inline />
             <div className="cbar draft-tools">
               <ComposerAddMenu attach={attach} fileInputId="draft-attach-input" disabled={busy} goal={{
-                detail: resume ? "接续后可在会话内开启" : draft.goal ? "已开启，点击关闭" : supportsDraftGoal(runtime) ? "把第一句话作为持续目标" : "当前模型暂不支持",
+                detail: executor ? "移除执行机器人后可开启" : resume ? "接续后可在会话内开启" : draft.goal ? "已开启，点击关闭" : supportsDraftGoal(runtime) ? "把第一句话作为持续目标" : "当前模型暂不支持",
                 action: goalDisabled ? undefined : () => {
                   toggleGoal();
                   setDrawer(false);
@@ -483,34 +484,49 @@ export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], pr
                 aria-haspopup="dialog"
                 aria-expanded={!!worktreeWorkspace && worktreeDialog === worktreeWorkspace}
                 aria-pressed={!!worktree}
-                title={worktree ? `新建工作树 · ${worktree.branch ?? "当前提交"}` : worktreeWorkspace ? "分支与工作树" : resume ? "接续已有会话时无法设置分支与工作树" : "选择项目后可设置分支与工作树"}
+                title={worktree ? `新建工作树 · ${worktree.branch ?? "当前提交"}` : worktreeWorkspace ? "分支与工作树" : resume ? "接续已有会话时无法设置分支与工作树" : localLead ? "主控任务使用当前项目，执行任务可以设置工作树" : "选择项目后可设置分支与工作树"}
                 disabled={busy || !worktreeWorkspace}
                 onClick={() => setWorktreeDialog(worktreeWorkspace)}
                 data-testid="draft-worktree-open"
               >
                 <IconBranch />
               </button>
-              <button ref={modelButton} type="button" className="seg-btn composer-model-pick" aria-expanded={drawer} aria-controls={drawer ? modelPickerId : undefined} title="选择模型" data-testid="all-models" onClick={() => setDrawer(!drawer)}>
-                <Mark profile={profile} small /><span>{pickLabel(profile, model?.id ?? draft.pick.model, choices?.models).main}</span><IconChevronDown />
-              </button>
-              {model && model.efforts.length > 0 && (
-                <EffortPicker key={draft.pick.profileId + "/" + model.id} efforts={model.efforts} value={draft.options.effort ?? null} fallback={model.defaultEffort}
-                  fastControl={<FastToggle {...fastProps} iconOnly />}
-                  modelLabel={pickLabel(profile, model.id, choices?.models).main} onChange={effort => update({ options: withEffort(draft.options, effort) })}
-                  onOpen={() => setDrawer(false)} onModel={() => setDrawer(true)} />
-              )}
-              {draft.lead ? <span className="drawer-note" data-testid="draft-lead-permission">主控只读项目，具体修改交给执行任务</span> : choices ? (
-                <label className="composer-permission" data-risky={permission && (RISKY_PERMISSIONS.has(permission) || permission === DSH_FULL_ACCESS) || undefined}>
-                  <IconShield /><select aria-label="权限" value={permission ?? ""} onChange={e => update({ options: { ...draft.options, permission: e.target.value } })}>
-                    {choices.permissions.map(p => <option key={p.id} value={p.id} disabled={!!p.unavailable} title={p.unavailable ?? p.description}>{p.label}</option>)}
-                  </select>
-                </label>
-              ) : (
-                <span className="drawer-note">正在读取这个模型的选项…</span>
-              )}
-              <ComposerMore expanded={moreOptions} controls={optionsId} onClick={() => { setMoreOptions(!moreOptions); setDrawer(false); }} />
+              {executor ? <>
+                <span className="bot-identity draft-executor" data-testid="draft-executor">
+                  <BotAvatar name={executorBot?.name ?? executor.name} avatar={executorBot?.avatar} size={20} />
+                  <span>{executorBot?.name ?? executor.name} 执行</span>
+                  <button type="button" className="btn-ghost small" aria-label="移除执行机器人" disabled={busy} data-testid="draft-executor-clear" onClick={() => {
+                    update({ executor: undefined });
+                    setError("");
+                    input.current?.focus();
+                  }}>×</button>
+                </span>
+                {executorBot ? <span className="composer-permission" data-risky={RISKY_PERMISSIONS.has(botPermission) || botPermission === DSH_FULL_ACCESS || undefined}>
+                  <IconShield />{[pickLabel(profile, model?.id ?? selectedModel, choices?.models).main, botEffort ? effortLabel(botEffort) : "", botPermissionLabel].filter(Boolean).join(" · ")}
+                </span> : <span className="drawer-note">执行机器人不可用</span>}
+              </> : <>
+                <button ref={modelButton} type="button" className="seg-btn composer-model-pick" aria-expanded={drawer} aria-controls={drawer ? modelPickerId : undefined} title="选择模型" data-testid="all-models" onClick={() => setDrawer(!drawer)}>
+                  <Mark profile={profile} small /><span>{pickLabel(profile, model?.id ?? draft.pick.model, choices?.models).main}</span><IconChevronDown />
+                </button>
+                {model && model.efforts.length > 0 && (
+                  <EffortPicker key={draft.pick.profileId + "/" + model.id} efforts={model.efforts} value={draft.options.effort ?? null} fallback={model.defaultEffort}
+                    fastControl={<FastToggle {...fastProps} iconOnly />}
+                    modelLabel={pickLabel(profile, model.id, choices?.models).main} onChange={effort => update({ options: withEffort(draft.options, effort) })}
+                    onOpen={() => setDrawer(false)} onModel={() => setDrawer(true)} />
+                )}
+                {localLead ? <span className="drawer-note" data-testid="draft-lead-permission">主控只读项目，具体修改交给执行任务</span> : choices ? (
+                  <label className="composer-permission" data-risky={permission && (RISKY_PERMISSIONS.has(permission) || permission === DSH_FULL_ACCESS) || undefined}>
+                    <IconShield /><select aria-label="权限" value={permission ?? ""} onChange={e => update({ options: { ...draft.options, permission: e.target.value } })}>
+                      {choices.permissions.map(p => <option key={p.id} value={p.id} disabled={!!p.unavailable} title={p.unavailable ?? p.description}>{p.label}</option>)}
+                    </select>
+                  </label>
+                ) : (
+                  <span className="drawer-note">正在读取这个模型的选项…</span>
+                )}
+                <ComposerMore expanded={moreOptions} controls={optionsId} onClick={() => { setMoreOptions(!moreOptions); setDrawer(false); }} />
+              </>}
             </div>
-            {drawer && <div className="draft-model-picker" id={modelPickerId} onKeyDown={e => {
+            {!executor && drawer && <div className="draft-model-picker" id={modelPickerId} onKeyDown={e => {
               if (e.key === "Escape") { setDrawer(false); modelButton.current?.focus(); }
             }}>
               <ModelDrawer profiles={drawerProfiles} choices={drawerChoices} pick={draft.pick} onPick={(pick, isDefault) => {
@@ -519,10 +535,10 @@ export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], pr
                 modelButton.current?.focus();
               }} />
             </div>}
-            <div className="composer-extra draft-extra" id={optionsId} hidden={!moreOptions}>
+            {!executor && <div className="composer-extra draft-extra" id={optionsId} hidden={!moreOptions}>
               <FastToggle {...fastProps} small />
               <button type="button" className="chip small" aria-pressed={!!draft.goal} disabled={goalDisabled} onClick={toggleGoal} title={resume ? "接续后在会话内开启 Goal" : "把第一句话作为目标，开始后自动继续执行"} data-testid="draft-goal-toggle">Goal {draft.goal ? "已开启" : "关闭"}</button>
-            </div>
+            </div>}
             {moreOptions && draft.goal && <div className="draft-goal goal-content" data-testid="draft-goal-options">
               <div className="tray-note">第一句话就是 Goal 目标，开始后 Agent 会围绕目标自动继续执行；最多 4000 个字符（含引用内容）。</div>
               {runtime === "codex" && <label className="goal-field goal-budget">Token 预算（可选）<input inputMode="numeric" value={draft.goal.tokenBudget} placeholder="留空不设预算" onChange={(e) => update({ goal: { ...draft.goal!, tokenBudget: e.target.value } })} data-testid="draft-goal-budget" /></label>}
@@ -534,10 +550,10 @@ export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], pr
             <SandboxHint
               link={link}
               workspaceId={draft.projectId ?? workspaces.find((w) => w.builtin === "common")?.id}
-              active={profiles.find((p) => p.id === draft.pick.profileId)?.runtime === "dsh" && !!choices && (draft.options.permission ?? choices.defaultPermission) === "workspace-write"}
-              onUseFull={() => update({ options: { ...draft.options, permission: DSH_FULL_ACCESS } })}
+              active={!localLead && runtime === "dsh" && (executor ? botPermission : permission) === "workspace-write"}
+              onUseFull={executor ? undefined : () => update({ options: { ...draft.options, permission: DSH_FULL_ACCESS } })}
             />
-            {moreOptions && presets.length > 0 && (
+            {!executor && moreOptions && presets.length > 0 && (
               <div className="cbar presets" role="group" aria-label="常用预设">
                 <span className="pick-lab">预设</span>
                 {presets
@@ -555,13 +571,13 @@ export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], pr
               </div>
             )}
             <div className="cbar draft-actions">
-              <button type="button" className="btn-primary" onClick={() => void submit(false)} disabled={busy || !draft.pick.profileId || (!resume && !draft.text.trim() && attach.empty)} data-testid="draft-start">
+              <button type="button" className="btn-primary" onClick={() => void submit(false)} disabled={busy || !profileId || (!resume && !draft.text.trim() && attach.empty)} data-testid="draft-start">
                 {busy ? (resume ? "正在接续…" : "正在开始…") : resume ? "接续" : draft.goal ? "开始 Goal" : "开始"} <kbd aria-hidden="true">{PRIMARY_ENTER_LABELS[taskEnter.startKey]}</kbd>
               </button>
               <button type="button" className="btn-ghost draft-templates" onClick={() => mentions.askTemplate(input.current?.selectionStart ?? draft.text.length)} disabled={busy} title="打开提示词模板，选择后插入第一句话" data-testid="draft-templates">
                 提示词模板
               </button>
-              <button type="button" className="btn-ghost" onClick={() => void submit(true)} disabled={busy || !!resume || !!worktree || !!draft.goal || !draft.text.trim() || attach.uploading || attach.failed} title={resume ? "接续的会话不能放进待办" : worktree ? "新建工作树需要直接开始" : draft.goal ? "关闭 Goal 后可以放进待办" : attach.uploading ? "图片正在上传" : attach.failed ? "请移除或重新添加上传失败的图片" : "保存第一句话和附件，稍后再开会话"} data-testid="draft-file">
+              <button type="button" className="btn-ghost" onClick={() => void submit(true)} disabled={busy || !!executor || !!resume || !!worktree || !!draft.goal || !draft.text.trim() || attach.uploading || attach.failed} title={executor ? "移除执行机器人后可放进待办" : resume ? "接续的会话不能放进待办" : worktree ? "新建工作树需要直接开始" : draft.goal ? "关闭 Goal 后可以放进待办" : attach.uploading ? "图片正在上传" : attach.failed ? "请移除或重新添加上传失败的图片" : "保存第一句话和附件，稍后再开会话"} data-testid="draft-file">
                 放进待办 {todoShortcut !== "off" && <kbd>{TODO_SHORTCUTS[todoShortcut]}</kbd>}
               </button>
             </div>
@@ -569,14 +585,12 @@ export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], pr
 
           <div className="foot-hints">
             <span>
-              <kbd>@</kbd>引用项目、任务、文件
+              <kbd>@</kbd>{canMentionExecutor ? "选择执行机器人，引用项目、任务、文件" : "引用项目、任务、文件"}
             </span>
-            <span>
-              <kbd>Alt 1–4</kbd>换常用模型
-            </span>
-            <span>
-              <kbd>Alt E</kbd>思考强度加一档
-            </span>
+            {!executor && <>
+              <span><kbd>Alt 1–4</kbd>换常用模型</span>
+              <span><kbd>Alt E</kbd>思考强度加一档</span>
+            </>}
             <span className="foot-where" data-testid="scope-hint">
               {where}
             </span>
@@ -645,11 +659,6 @@ export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], pr
         />
       )}
       {pickingResume && <ResumePicker link={link} projects={projects} projectId={draft.projectId} onPick={pickResume} onClose={() => setPickingResume(false)} />}
-      {leadSeed && leadDirectory && <LeadAppointment directory={leadDirectory} seed={leadSeed} onClose={() => setLeadSeed(undefined)} onReceipt={(receipt) => {
-        reset();
-        setLeadSeed(undefined);
-        openLeadReceipt(leadDirectory, receipt);
-      }} />}
       {starting && <StartingCover label={starting} />}
     </section>
   );

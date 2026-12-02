@@ -4,10 +4,10 @@ import { newId } from "../../store/store.js";
 import { HostError, sessionMoving } from "../../core/shared.js";
 import { Feature } from "../../core/feature.js";
 import { roleFacts } from "../../core/role.js";
-import { appointmentRequired, assertDistinctLeadChain, leadBotUnavailable } from "../../core/bot-lead-access.js";
+import { appointmentRequired, assertDistinctLeadChain, isLocalLeadSession, leadBotUnavailable } from "../../core/bot-lead-access.js";
 import { keepsAcceptance } from "../../runtime/message-purpose.js";
-import { TaskPlanWorktrees } from "./worktrees.js";
-import { assertPlaneManagedBase, planeManagedScope, type PlaneManagedScope } from "../../store/plane-bot.js";
+import { normalizeSparsePaths, TaskPlanWorktrees } from "./worktrees.js";
+import { assertPlaneManagedBase, planeManagedScope, usesPlaneSharedCheckout, usesPlaneSharedUnity, type PlaneManagedScope } from "../../store/plane-bot.js";
 
 const SUMMARY_MAX = 2000;
 const FIRST_MESSAGE_MAX = 20_000;
@@ -44,6 +44,7 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "sessions"
   private assertLead(sessionId: Id, taskId: Id, expectedTerm?: BotLeadTermRef): BotLeadTerm | null {
     const session = this.requireSession(sessionId);
     if (session.taskId !== taskId || session.kind !== "main" || session.archivedAt || session.writer === "archived") throw new HostError("read_only", "派工须由当前有效的主控会话发起。");
+    if (!expectedTerm && isLocalLeadSession(this.store, session)) return null;
     if (!expectedTerm && !this.currentTerm?.(taskId) && !session.botLeadTerm) appointmentRequired(taskId);
     if (!this.assertManagementSession) throw new HostError("read_only", "当前主控任期无法校验。");
     return this.assertManagementSession(sessionId, expectedTerm);
@@ -100,7 +101,7 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "sessions"
   async propose(sessionId: Id, input: { summary?: unknown; tasks?: unknown; topicTitle?: unknown; operationKey?: unknown }): Promise<TaskPlan> {
     const facts = roleFacts(this.host, sessionId);
     if (facts.role !== "lead" && facts.role !== "topic") {
-      throw new HostError("bad_request", "只有现任主控或专题会话能提拆任务的提案。请打开当前主控会话，或在任务页选择机器人带队。");
+      throw new HostError("bad_request", "只有现任主控或专题会话能提拆任务的提案。");
     }
     const term = facts.task ? this.assertLead(sessionId, facts.task.id) : null;
     const plane = facts.task ? planeManagedScope(this.store, facts.task.id) : undefined;
@@ -128,6 +129,7 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "sessions"
       const leadBotId = optionalText(t.leadBotId, `task ${key}: leadBotId`, 200);
       if (t.lead !== undefined && typeof t.lead !== "boolean") throw new HostError("bad_request", `task ${key}: lead must be true or false`);
       if (leadBotId && t.lead === false) throw new HostError("bad_request", "选择中控机器人时不能将 lead 设为 false。");
+      if (facts.role === "topic" && (t.lead || leadBotId)) throw new HostError("bad_request", "专题提案可以创建执行任务。请在新建任务页选择专题后开启「主控任务」，或在团队工单接单时选择机器人带队。");
       const execution = plannedExecution(t.execution);
       const firstMessage = optionalText(t.firstMessage, `task ${key}: firstMessage`, FIRST_MESSAGE_MAX);
       // model: an account, or "<account>/<model>"; effort: checked against the model it will run (as session_start).
@@ -199,6 +201,7 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "sessions"
       if (lead !== undefined && typeof lead !== "boolean") throw new HostError("bad_request", "lead must be true or false");
       const leadBotId = t.leadBotId === undefined ? original.leadBotId : optionalText(t.leadBotId, "leadBotId", 200);
       if (leadBotId && lead === false) throw new HostError("bad_request", "选择中控机器人时不能将 lead 设为 false。");
+      if (!plan.fromTaskId && !original.lead && (lead || leadBotId)) throw new HostError("bad_request", "专题提案中的执行任务不能改为总主控。");
       const execution = t.execution === undefined ? original.execution : plannedExecution(t.execution);
       const contextBasis = plannedBasis(t.contextBasis === undefined ? original.contextBasis : t.contextBasis);
       if (contextBasis) this.f.sharedContext.validatePlanBasis(plan.fromSessionId, contextBasis);
@@ -216,7 +219,7 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "sessions"
     const term = manager && returnedToCaller ? this.assertLead(plan.fromSessionId, manager.id, expectedTerm) : null;
     const plane = manager ? this.checkPlanePlan(manager.id, plan.planePlanHash, kept) : undefined;
     for (const t of kept) {
-      if (manager && term && returnedToCaller) this.checkProjectScope(manager, t.workspaceId);
+      if (manager && returnedToCaller) this.checkProjectScope(manager, t.workspaceId);
       if (t.lead && (!t.leadBotId || !this.appointPlannedLead)) appointmentRequired(manager?.id);
       if (t.lead && t.execution?.kind === "worktree") throw new HostError("bad_request", "只读主控不能使用执行工作树策略。");
       if (t.execution?.kind === "worktree") this.worktrees.checkBase(t.workspaceId, t.execution.baseCommit);
@@ -257,9 +260,13 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "sessions"
         made.push({ key: t.key, task });
       }
       const taskIdFor = (key: Id) => made.find((m) => m.key === key)?.task.id ?? key;
-      for (const t of kept) if (t.execution?.kind === "worktree") {
+      const shared = manager && plane && usesPlaneSharedCheckout(this.store, plane);
+      if (shared && kept.some((task) => !task.lead)) {
+        this.worktrees.assignShared(manager.id, plane, kept.flatMap((task) => task.execution?.kind === "worktree" ? task.execution.sparsePaths ?? [] : []));
+      }
+      for (const t of kept) if (!shared && t.execution?.kind === "worktree") {
         const task = made.find((m) => m.key === t.key)!.task;
-        this.worktrees.assign(task, t.execution.baseCommit, (t.execution.integrateFrom ?? []).map(taskIdFor), t.execution.branch);
+        this.worktrees.assign(task, t.execution.baseCommit, (t.execution.integrateFrom ?? []).map(taskIdFor), t.execution.branch, t.execution.sparsePaths);
       }
       if (manager && topicId) this.f.canvases.layoutNewManagedCards(made.map((m) => m.task.id));
       if (topicId) {
@@ -347,7 +354,10 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "sessions"
       if (seen.has(id)) return true;
       seen.add(id);
       const term = this.currentTerm?.(id);
-      if (!term) return true;
+      if (!term) {
+        if (this.store.listSessions({ taskId: id }).some((session) => isLocalLeadSession(this.store, session))) continue;
+        return true;
+      }
       if (!term.sessionId || !this.assertManagementSession) return true;
       try { this.assertManagementSession(term.sessionId, term); } catch { return true; }
     }
@@ -556,6 +566,18 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "sessions"
     if (!scope && !planHash) return undefined;
     if (!scope || scope.plan_hash !== planHash) throw new HostError("conflict", "Plane 批准的计划已换版，请从当前主控重新派工。");
     assertPlaneManagedBase(this.store, scope);
+    const sharedUnity = usesPlaneSharedUnity(this.store, scope);
+    const sharedCheckout = usesPlaneSharedCheckout(this.store, scope);
+    const workers = tasks.filter((task) => !task.lead);
+    if (sharedCheckout && workers.length) {
+      this.worktrees.checkSharedDispatch(managerId, scope, workers.flatMap((task) => task.execution?.kind === "worktree" ? task.execution.sparsePaths ?? [] : []));
+    }
+    if (sharedUnity && !sharedCheckout && workers.length) {
+      const existing = this.store.db.prepare(`SELECT t.title FROM plane_bot_managed_members m JOIN tasks t ON t.id = m.task_id
+        WHERE m.job_id = ? AND m.plan_hash = ? AND t.lead = 0 LIMIT 1`).get(scope.job_id, scope.plan_hash) as { title: string } | undefined;
+      if (existing) throw new HostError("conflict", `此 Unity 工单已有执行卡「${existing.title}」。请在原卡继续复现、修复或返工，复用同一棵工作树。`);
+      if (workers.length > 1) throw new HostError("conflict", "此 Unity 工单只使用一张执行卡。请把复现、修复和验证步骤放进同一张卡。");
+    }
     for (const task of tasks) {
       if (task.workspaceId !== scope.workspace_id) throw new HostError("conflict", "此执行项目不在 Plane 已批准范围内，请在原单重新批准。");
       if (task.lead) continue;
@@ -565,6 +587,10 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "sessions"
         continue;
       }
       if (execution && (execution.kind !== "worktree" || execution.baseCommit !== scope.base_commit || execution.branch)) throw new HostError("conflict", "Plane 执行任务须使用批准提交上的独立工作树。");
+      if (sharedUnity) {
+        if (!sharedCheckout && (execution?.kind !== "worktree" || !execution.sparsePaths?.length)) throw new HostError("bad_request", "请在执行卡的 execution.sparsePaths 中列出需要检出的文件或目录。");
+        if (task.profileId && this.requireProfile(task.profileId).runtime !== "codex") throw new HostError("bad_request", "共享 Unity 工单当前须使用支持工作区隔离的 Codex 执行会话。");
+      }
       task.execution = execution ?? { kind: "worktree", baseCommit: scope.base_commit };
     }
     return scope;
@@ -606,10 +632,10 @@ function plannedBasis(value: unknown): PlannedTask["contextBasis"] {
 function plannedExecution(value: unknown): PlannedTask["execution"] {
   if (value === undefined || value === null) return undefined;
   if (typeof value === "object" && !Array.isArray(value)) {
-    const { kind, baseCommit, branch, integrateFrom } = value as Record<string, unknown>;
-    if (kind === "project" && baseCommit === undefined && branch === undefined && integrateFrom === undefined) return { kind };
+    const { kind, baseCommit, branch, integrateFrom, sparsePaths } = value as Record<string, unknown>;
+    if (kind === "project" && baseCommit === undefined && branch === undefined && integrateFrom === undefined && sparsePaths === undefined) return { kind };
     if (kind === "worktree" && isObjectId(baseCommit) && (branch === undefined || (typeof branch === "string" && branch.length > 0 && branch.length <= 200)) && (integrateFrom === undefined || (Array.isArray(integrateFrom) && integrateFrom.length <= 100 && integrateFrom.every((id) => typeof id === "string" && !!id)))) {
-      return { kind, baseCommit, ...(branch ? { branch } : {}), ...(integrateFrom ? { integrateFrom: [...new Set(integrateFrom)] } : {}) };
+      return { kind, baseCommit, ...(branch ? { branch } : {}), ...(sparsePaths === undefined ? {} : { sparsePaths: normalizeSparsePaths(sparsePaths) }), ...(integrateFrom ? { integrateFrom: [...new Set(integrateFrom)] } : {}) };
     }
   }
   throw new HostError("bad_request", "执行目录策略须选择项目目录，或提供完整批准基准与需要接入的前置任务。");

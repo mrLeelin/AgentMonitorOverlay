@@ -5,6 +5,7 @@ export type GuideSection = (typeof GUIDE_SECTIONS)[number];
 
 /** Shared by the actual role injection and amo_guide, so the working convention is present before dispatch. */
 export const WORKFLOW_READING_GUIDE = `- 分工时指定集中取证的负责人和文件范围；下游先复用已验收交付，仅在验收确需复核时回查源码。启动消息已附前置摘要、验证证据和 resultId，交付必须核对实际采用的前置，不能把背景报告冒充启动依据。
+- 接单时从原单和用户已确认的要求列出可观察的完成条件，派工时写入相应任务的 completionCriteria。验收下级时逐条核对，能修或能补测的交回执行者。汇总时在 task_submit_result 的 acceptanceChecks 写出每项的实测证据、失败表现、未测原因或需要人操作的步骤和预期结果。
 - 交付和问题通知已附全文和 id 时直接处理；待办用 task_workflow({view:"pending"})，空列表不代表全部完成。最终用一次 view:"summary" 核对全树的 column、acceptedCurrent、实际前置和待决问题；完整历史才用 view:"full"。
 - 要补读一份交付，用 task_read_result({taskId,resultId,offset}) 按 nextOffset 分页直到 null，完整证据不会丢失；会话回复截断则用 task_read_reply。不要在输出截断后重复全量查询。
 - 短报告区分直接观察、上游 resultId 引用、源码结论和未测项；逐层汇总保留引用与新增验证，不复制上游全文。summary 的 sessions.createdAt 是会话记录创建时间，waitingForTaskIds 是查询时等待状态，均不证明独立调度来源或历史启动时刻。`;
@@ -17,14 +18,14 @@ const GUIDE: Record<GuideSection, string> = {
 - **项目**（workspace）：一个文件夹，通常是一个 git 工程。
 - **任务**：一件要做的事，属于一个项目，可以放进一个专题。每个任务有自己的会话（你可能就是其中之一）、看板上的状态（todo / doing / review / done）、说明、进度记录和交接摘要。
 - **专题**：几个相关的任务（可以跨项目）放在一张**画布**上，画布上有分组、任务之间的依赖、便签、颜色标记，还有**专题文档**。
-- **主控**：负责分配工作和管理任务、画布的会话。人在 Studio 任命机器人，当前任期的专属主会话拥有管理权限。主控读项目、提议拆任务、写分工说明和传话，可以直接移动排序卡片、整理分组和依赖、维护 Studio 内的专题文档；本地文件只读，具体实现和文件修改由执行任务做。
+- **主控**：负责分配工作和管理任务、画布的会话。新建任务时先选专题，再勾选「主控任务」，由所选模型启动主会话。团队工单接单时可选择机器人带队。主控读项目、提议拆任务、写分工说明和传话，可以直接移动排序卡片、整理分组和依赖、维护 Studio 内的专题文档；本地文件只读，具体实现和文件修改由执行任务做。
 - **人**：在看板、画布、任务页里看你的工作。人决定什么时候开分支、什么时候合并；Studio 不替人做这些。
 
 先调 amo_whoami 看自己的角色。各部分的用法：amo_guide 加 section（tasks / topics / canvas / collab / lead / files）。`,
   tasks: `# 任务
 
 - board_list：看板上的任务（可按项目、专题、状态筛选）。task_get：一个任务的详情（说明、依赖、分组、进度、会话）。
-- 旧客户端的 task_set_lead 会返回兼容提示。在任务页选「请机器人带队」，填写交接说明和专题目标。Host 等待原会话、终端、后台命令和待送消息安定，保存旧会话并启动新任期。
+- 旧客户端的 task_set_lead 会返回兼容提示。已有主控需要绑定或交接时，由人在原任务侧栏的「主控」中按提示操作。
 - task_describe：写任务说明（自己的任务，或管理范围内的任务）。说明显示在画布卡片和任务页上，几行讲清楚要做什么、目标和范围。
 - task_update：改任务标题、看板状态（column），或移动到其他专题（topicId，null 移出专题）。主控只能直接管理自身与下辖任务；专题会话可管理本专题任务。执行会话只能管理自己的任务，操作要人批准。不执行任务、不改权限或本地文件。
 - task_management：读取直属与完整下辖树，含去重后的直属主控数和下辖执行数。task_manager_set：设置、转交或解除直属主控（managerTaskId: null）。主控只能将下辖任务转交给自身或下辖主控；首次分配、跨范围转交由用户或专题会话处理。旧任务未分配就保持未分配。同专题、画布位置、普通线和协作都不授予管理权。
@@ -71,10 +72,10 @@ const GUIDE: Record<GuideSection, string> = {
 - 不要直接改别的任务的文件或会话；需要别的任务配合时留言给它（或它的主控）。`,
   lead: `# 主控
 
-机器人被任命且专属主控会话已启动后：
+在任务的只读主控会话中：
 
 1. 先读专题（topic_get、canvas_read、topic_docs），弄清对象与具体交付。任务 ID、上下级和专题持续沿用。
-2. 用 task_plan_propose 自动创建并启动下级任务，不再等待人逐个确认。每项写清范围、第一句话、model 和 effort；需要中控时用 task_lead_bots 查询可用机器人，再为分工项填写 leadBotId。管理归属、角色和说明在首会话之前落库，前置任务验收完成后再启动后续任务。专题会话没有任务主控身份时仍走人确认的提案。
+2. 用 task_plan_propose 自动创建并启动下级任务，不再等待人逐个确认。每项写清范围、第一句话、model 和 effort。接单机器人的主控需要中控时，可用 task_lead_bots 查询可用机器人，再为分工项填写 leadBotId。管理归属、角色和说明在首会话之前落库，前置任务验收完成后再启动后续任务。专题会话没有任务主控身份时仍走人确认的提案。
 3. 新任务在首个会话启动前自动归属提案来源主控；主控、子任务和同专题管理祖先缺失的画布卡自动补齐，已有坐标/分组不变，管理虚线由归属自动显示，不要用 dependsOn 伪造管理线。已经是主控但没有专题时，直接 task_plan_propose 带 summary/topicTitle/tasks 一次建专题和派工；未传 topicTitle 兼容有业务意义的任务名，泛称会提示补具体标题，不能静默创建无画布子任务。已有专题不改名。同一真实回合内重试相同参数返回已有结果；新回合可以再次派相同工作。跨回合重试同一次操作可传 operationKey，重试保留键和参数；新工作用新键，相同键改参数会拒绝。没有可识别回合又不传键的旧调用保持每次新提案。用 task_management 查看直属和下辖，task_manager_set 在范围内转交或解除归属。给受管任务写分工说明（task_describe），用 task_update 管理标题、状态和专题。只整理范围内的画布内容。
 4. 用 task_message 自动交代下辖工作；用 task_workflow 读最新交付，用 task_review_result 验收或退回。下级业务问题用 task_decision_answer 回答，解决不了再用 decision_request 向你的直属主控上报，只有总主控向人提问。全部直属交付验收通过、待决问题解决后，用 task_submit_result 汇总上报。有直属主控（含二级主控）的交付等待直属主控验收；总主控最后向用户交付，保持 submitted 和待审阅，等待用户在 Studio「交付与验收」明确验收或退回。AI 不能自行验收最终交付，不要用 task_update 跳过验收标记完成。
 

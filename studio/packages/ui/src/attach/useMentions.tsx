@@ -28,6 +28,8 @@ export function useComposerMentions(input: {
   setText(next: string): void;
   tasks: readonly Task[];
   bots?: Parameters<typeof mentionGroups>[0]["bots"];
+  /** A new-task executor is a draft setting. Consume the query and pass the remaining text to the draft. */
+  onChooseBot?(bot: Pick<MentionOption, "id" | "name">, text: string, caret: number): void;
   sessions: readonly Session[];
   current: Session | null;
   /** A file was picked: its absolute path. */
@@ -130,6 +132,11 @@ export function useComposerMentions(input: {
   const choose = (option: MentionOption) => {
     if (!active) return;
     setHighlight(0);
+    if (option.kind === "bot" && input.onChooseBot) {
+      setCaret(null);
+      input.onChooseBot(option, text.slice(0, active.start) + text.slice(active.end), active.start);
+      return;
+    }
     if (input.inlineFiles && (option.kind === "file" || option.kind === "mark")) {
       const mark = option.kind === "mark" ? marks?.find((m) => m.id === option.id) : null;
       const ref: FileRefItem | null = mark

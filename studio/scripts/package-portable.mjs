@@ -276,6 +276,10 @@ function build(id) {
     if (existsSync(join(from, "assets"))) cpSync(join(from, "assets"), join(dest, "assets"), { recursive: true });
     if (byPath && byName) forwardPackage(name, from, app);
   }
+  if (id === "studio") {
+    const skill = join(".agents", "skills", "unity-worktree-cow");
+    cpSync(join(studio, "..", skill), join(app, skill), { recursive: true });
+  }
 
   // 3. The launcher: this exe's own program, or the one --amo-app= names (only programs that are in this download).
   const mains = Object.fromEntries(spec.programs.map((p) => [p, MAINS[p]]));

@@ -16,7 +16,7 @@ import { localClaudeHome, readClaudeLogin, rememberSessionLogin, sessionClaudeLo
 import { keepsProcess } from "./wake.js";
 import { shellHelpEnv } from "../agent-env.js";
 import { agentNetworkEnv } from "../network.js";
-import { agentsMdInstructions } from "./project-instructions.js";
+import { agentsMdInstructions, botProjectInstructions } from "./project-instructions.js";
 import { AMO_MCP_INSTRUCTIONS, AMO_MCP_NAME, BOT_MCP_INSTRUCTIONS, type AmoTool } from "../../mcp/tools.js";
 import { BOT_GROUP_ASK_TOOL, PLANE_BOT_FEEDBACK_TOOL } from "../../mcp/names.js";
 import { sameProcessPart, sdkServer, type McpLaunch, type McpSource } from "../mcp-launch.js";
@@ -36,7 +36,7 @@ import { ClaudeAccounts } from "./accounts.js";
 import { ClaudeWake } from "./wake-control.js";
 import { adoptedKey, isCompactSummary, listOutsideSessions, previewOutsideSession, sameFolder } from "./outside.js";
 import { leadReadOnlyHooks, leadToolAllowed, LEAD_READ_ONLY_REASON } from "./lead-policy.js";
-import { isBotTask, botSessionPrompt, botTaskInstructions, isReadOnlyTask, newChatOptions, updatedChatOptions } from "../../features/bots/data.js";
+import { isBotTask, botSessionPrompt, botTaskInstructions, isReadOnlyTask, newChatOptions, taskExecutor, updatedChatOptions } from "../../features/bots/data.js";
 import { currentMessagePurpose, isBotConversationInput, queueMessagePurpose } from "../message-purpose.js";
 import { claudeSkillPaths } from "./skill-paths.js";
 import { ClaudeGoals } from "./goals.js";
@@ -816,7 +816,10 @@ export class ClaudeRuntime extends RuntimeBase implements SessionRuntimeApi {
     const ref = session.runtimeRef!;
     const home = this.homeOf(session.id);
     const bot = isBotTask(this.store, session.taskId);
-    const agentsMd = [bot ? botTaskInstructions(this.store, session.taskId) : agentsMdInstructions(cwd), botSessionPrompt(this.store, session.id)].filter(Boolean).join("\n\n");
+    const executor = !session.botLeadTerm && taskExecutor(this.store, session.taskId);
+    const isolated = bot || !!executor;
+    const project = bot ? null : executor ? botProjectInstructions(cwd) : agentsMdInstructions(cwd);
+    const agentsMd = [project, botTaskInstructions(this.store, session.taskId), botSessionPrompt(this.store, session.id)].filter(Boolean).join("\n\n");
     // Before anything is set up: without a Claude Code the person is told so, not a spawn error.
     const exe = requireClaudeCode();
 
@@ -852,10 +855,10 @@ export class ClaudeRuntime extends RuntimeBase implements SessionRuntimeApi {
         cwd,
         // 自动压缩点 (设置 → 模型) over the provider's own window; 命令行适配 (agent-env.ts) under everything. A Bot on the
         // local login also gets the person's settings.json env (claudeSettingsEnv), after Studio's as the CLI applies it.
-        env: agentNetworkEnv(this.store, { ...shellHelpEnv(this.store), ...claudeEnv(profile, this.options.providers, this.options.credentials, home, this.options.baseEnv), ...(bot && home.login === "local" && this.isSubscription(profile) ? claudeSettingsEnv(home.dir) : {}), ...claudeAutoCompactEnv(this.store, profile.id) }),
+        env: agentNetworkEnv(this.store, { ...shellHelpEnv(this.store), ...claudeEnv(profile, this.options.providers, this.options.credentials, home, this.options.baseEnv), ...(isolated && home.login === "local" && this.isSubscription(profile) ? claudeSettingsEnv(home.dir) : {}), ...claudeAutoCompactEnv(this.store, profile.id) }),
         // As in a terminal: CLAUDE.md, settings, hooks, commands and skills of the project and of the config dir (Studio's
         // own with the token, the person's with the local login).
-        settingSources: bot ? [] : CLI_SETTING_SOURCES,
+        settingSources: isolated ? [] : CLI_SETTING_SOURCES,
         // Claude Code's own system prompt, as in a terminal (without it the SDK sends a one-line prompt), plus a project's
         // AGENTS.md when it has no CLAUDE.md.
         systemPrompt: { type: "preset", preset: "claude_code", ...(agentsMd ? { append: agentsMd } : {}) },
@@ -881,7 +884,7 @@ export class ClaudeRuntime extends RuntimeBase implements SessionRuntimeApi {
         },
         hooks: { PreToolUse: [...(leadReadOnlyHooks(() => this.readOnlyTask(session.id) || currentMessagePurpose(this.store, session.id) === "inquiry").PreToolUse ?? []), ...(STRIP_SUBAGENT_MODE.PreToolUse ?? [])] },
         ...this.mcpOptions(session.id, plan, live),
-        ...(bot ? { ...(this.readOnlyTask(session.id) ? { tools: ["Read", "Glob", "Grep"] } : {}), plugins: [] } : {}),
+        ...(isolated ? { ...(this.readOnlyTask(session.id) ? { tools: ["Read", "Glob", "Grep"] } : {}), plugins: [] } : {}),
         // MCP 设置 (2026-11-04): in the person's own config dir the CLI loads their servers itself (OAuth, plugins and
         // its approvals as in a terminal); those turned off are denied to this process only (managedSettings is the
         // SDK's policy tier: nothing is written, unlike toggleMcpServer, which writes ~/.claude.json), .mcp.json ones
@@ -889,8 +892,8 @@ export class ClaudeRuntime extends RuntimeBase implements SessionRuntimeApi {
         ...(plan.strict ? { strictMcpConfig: true } : {}),
         ...(plan.deny.length ? { managedSettings: { deniedMcpServers: plan.deny.map((serverName) => ({ serverName })) } } : {}),
         // Fast mode (2026-11-05): only when chosen (on or off); never chosen, the person's own setting applies.
-        ...(bot || plan.enableJson.length || session.options.fast !== undefined
-          ? { settings: { ...(bot ? { disableAllHooks: true } : {}), ...(plan.enableJson.length ? { enabledMcpjsonServers: plan.enableJson } : {}), ...(session.options.fast !== undefined ? { fastMode: session.options.fast } : {}) } }
+        ...(isolated || plan.enableJson.length || session.options.fast !== undefined
+          ? { settings: { ...(isolated ? { disableAllHooks: true } : {}), ...(plan.enableJson.length ? { enabledMcpjsonServers: plan.enableJson } : {}), ...(session.options.fast !== undefined ? { fastMode: session.options.fast } : {}) } }
           : {}),
         // A session that already has a transcript continues it; a new one starts under the id Studio chose.
         ...(hasTranscript(ref, home) ? { resume: ref } : { sessionId: ref }),
@@ -1077,7 +1080,8 @@ export class ClaudeRuntime extends RuntimeBase implements SessionRuntimeApi {
 
   /** The session's MCP servers now. `native`: it runs in the person's own config dir (the default account's). */
   private mcpPlan(sessionId: Id, home: ClaudeHome): McpLaunch {
-    if (isBotTask(this.store, this.requireSession(sessionId).taskId)) return { explicit: {}, deny: [], enableJson: [], strict: true };
+    const taskId = this.requireSession(sessionId).taskId;
+    if (isBotTask(this.store, taskId) || taskExecutor(this.store, taskId)) return { explicit: {}, deny: [], enableJson: [], strict: true };
     const native = home.login === "local" && sameDir(home.dir, this.local.dir);
     return this.options.mcp?.launch(sessionId, native) ?? { explicit: {}, deny: [], enableJson: [], strict: home.login === "local" };
   }

@@ -48,11 +48,17 @@ for (const real of [false, true]) {
     const command = (tool: string, args: object, instruction: string) => real
       ? `隔离验收。${instruction}\n请在本回合实际调用 AMO 工具 ${tool}，参数为 ${JSON.stringify(args)}。完成后等待下一条明确指示。`
       : `[[mcp: ${tool} ${JSON.stringify(args)}]]`;
-    const { receipt, term } = await appointment(own, topic.title, rootTitle, command("task_plan_propose", plan, "一次派工两个直属任务，第二个依赖第一个的验收。"));
+    const { receipt, term } = await appointment(own, {
+      operationId: "local-workflow-root", source: { kind: "manual" }, intent: "create",
+      workspaceId: ws.id, topic: { topicId: topic.id }, title: rootTitle, botId: bot.id,
+      firstMessage: command("task_plan_propose", plan, "一次派工两个直属任务，第二个依赖第一个的验收。"),
+    });
     expect(receipt).toMatchObject({ action: "create", topicId: topic.id, state: { kind: "appointed", term: { botId: bot.id, runState: "pending" } } });
     const rootId = receipt.taskId;
     const rootSession = await firstSession(own, rootId, timeout);
     expect(rootSession).toMatchObject({ workspaceId: ws.id, options: { permission: "read-only" }, botLeadTerm: { termId: term.termId } });
+    await page.getByTestId(`scope-topic-${topic.title}`).click();
+    await page.getByRole("button", { name: "画布", exact: true }).click();
     const canvas = () => own.api<CanvasDoc>("GET", `/api/topics/${topic.id}/canvas`);
     const card = (title: string) => page.getByTestId("canvas-card").and(page.getByRole("button", { name: title, exact: true }));
     const plans = () => own.api<TaskPlan[]>("GET", "/api/task-plans");

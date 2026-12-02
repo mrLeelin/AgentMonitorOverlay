@@ -248,13 +248,8 @@ test("opens the main conversation and keeps Bot tools in the right panel", async
     await leadMenu.getByRole("menuitem", { name: "带队专题…", exact: true }).click();
     const leadTopics = page.getByRole("dialog", { name: "审核员 · 带队专题" });
     await expect(leadTopics.getByText("还没有负责的专题。")).toBeVisible();
+    await expect(leadTopics.getByRole("button", { name: "让审核员带队" })).toHaveCount(0);
     await screenshot(app, "studio", "bot-lead-topics-dialog", page);
-    await leadTopics.getByRole("button", { name: "让审核员带队" }).click();
-    const appointment = page.getByTestId("lead-appointment");
-    await expect(appointment.getByRole("heading", { name: "建立独立主控任务" })).toBeVisible();
-    await page.keyboard.press("Escape");
-    await expect(appointment).toHaveCount(0);
-    await expect(leadTopics).toBeVisible();
     await leadTopics.getByRole("button", { name: "关闭", exact: true }).click();
     await expect(row).toBeFocused();
 
@@ -484,6 +479,56 @@ test("shows one Plane job above the Bot composer and prioritizes actionable jobs
     }
     await reply.click();
     await expect(dialog.getByTestId("decision-card").getByText(question, { exact: true })).toBeVisible();
+  } finally {
+    await studio.close();
+  }
+});
+
+test("offers a next step when a manually accepted Plane job has a changed baseline", async () => {
+  const studio = await launchStudio();
+  try {
+    const { page, app } = studio;
+    await studio.api("PUT", "/api/settings", { teamTasksEnabled: true });
+    const bot = await studio.api<StudioBot>("POST", "/api/bots", { name: "公司 Codex", purpose: "跟进团队工单", memory: "", profileId: "codex-mock", workspaceId: null, enabled: true });
+    const home = await studio.api<Session>("POST", `/api/bots/${bot.id}/home`, {});
+    const baseCommit = "fe7a366ee57d568ca269258316bee6c4f77bbb57";
+    const head = "06306d5491000000000000000000000000000000";
+    const running: PlaneBotJob = {
+      jobId: "job-changed-base", botId: bot.id, workspaceId: home.workspaceId, itemId: "item-27", botTaskId: home.taskId, botSessionId: home.id,
+      item: { number: "TALUO-27", title: "第三张初始移动过来的位置还是不对" }, mode: "managed", taskId: null, rootTaskId: "root-27", topicId: "topic-27",
+      state: "executing", manualIntake: true, useWorktree: false, baseCommit, planHash: "original-plan", baseDrift: { head, reason: "项目 Git 基准已变化。" },
+    };
+    let job = running;
+    const jobsPath = `/api/team-board/plane/bots/${bot.id}/jobs`;
+    const detailPath = `${jobsPath}/${running.jobId}`;
+    await page.route("**/api/team-board/plane/bot-attention", (route) => route.fulfill({ json: [{ ...job, id: job.jobId, botName: bot.name }] }));
+    await page.route(`**${detailPath}`, (route) => route.fulfill({ status: 404, json: { error: { code: "not_found", message: `no route for GET ${detailPath}` } } }));
+    await page.route(`**${jobsPath}?unfinished=1`, (route) => route.fulfill({ json: [job] }));
+    await page.route(`**${detailPath}/replan`, async (route) => {
+      expect(route.request().postDataJSON()).toEqual({ planHash: "original-plan" });
+      job = { ...running, state: "awaiting-approval", baseCommit: head, planHash: "revised-plan", baseDrift: undefined, plan: "在项目原目录复核已提交的镜头修复。",
+        reapproval: { baseCommit, planHash: "original-plan", plan: "修复镜头过渡。", workspaceId: home.workspaceId, projectPath: "E:/Fixture/Project", remainingTasks: 0 } };
+      await route.fulfill({ json: job });
+    });
+    await page.route(`**${detailPath}/decision`, async (route) => {
+      expect(route.request().postDataJSON()).toMatchObject({ approve: true, planHash: "revised-plan", execution: { baseCommit: head, topic: { topicId: "topic-27" } } });
+      job = { ...running, baseCommit: head, planHash: "revised-plan", baseDrift: undefined };
+      await route.fulfill({ json: job });
+    });
+    await page.reload();
+    await page.getByRole("button", { name: /公司 Codex · 1 张工单/ }).click();
+    const ticket = page.getByRole("group", { name: "公司 Codex 的工单" }).getByRole("button", { name: /TALUO-27/ });
+    await expect(ticket).toContainText("基准变化待处理");
+    await ticket.click();
+    const dialog = page.getByRole("dialog", { name: "Bot 工单" });
+    await expect(dialog.getByText("项目基准已变化，需要重新分析", { exact: true })).toBeVisible();
+    const replan = dialog.getByRole("button", { name: "按当前提交重新分析" });
+    await expect(replan).toBeEnabled();
+    await screenshot(app, "studio", "plane-bot-baseline-recovery", page);
+    await replan.click();
+    await expect(dialog.getByText("在项目原目录复核已提交的镜头修复。", { exact: true })).toBeVisible();
+    await dialog.getByRole("button", { name: "批准新版" }).click();
+    await expect(dialog.getByText("机器人正在处理", { exact: true })).toBeVisible();
   } finally {
     await studio.close();
   }

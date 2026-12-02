@@ -7,7 +7,7 @@ import { HostError } from "../../core/shared.js";
 export class LegacyLeadTrees extends Feature<"canvases" | "topics"> {
   issue(task: Task): string | undefined {
     const reason = leadScopeIssue(this.store, task, false);
-    if (reason || task.topicId || !task.lead) return reason;
+    if (reason || task.topicId || !task.lead || task.leadMode === "local") return reason;
     let root = task;
     while (root.managerTaskId) root = this.requireTask(root.managerTaskId);
     try { this.f.topics.leadTopicTitle(root.id, this.title(root)); }
@@ -25,7 +25,7 @@ export class LegacyLeadTrees extends Feature<"canvases" | "topics"> {
 
   members(rootId: Id): Task[] {
     const root = this.requireTask(rootId);
-    if (!root.lead || root.managerTaskId || root.remote || root.archivedAt) throw new HostError("conflict", "请在有效的总主控任务上绑定整棵树。");
+    if (!root.lead || root.leadMode === "local" || root.managerTaskId || root.remote || root.archivedAt) throw new HostError("conflict", "请在有效的待绑定总主控任务上绑定整棵树。");
     const tasks = this.store.listTasks();
     const children = new Map<Id, Task[]>();
     for (const task of tasks) {
@@ -48,7 +48,7 @@ export class LegacyLeadTrees extends Feature<"canvases" | "topics"> {
 
   repair(): void {
     for (const root of this.store.listTasks()) {
-      if (!root.lead || root.managerTaskId || root.remote || root.archivedAt || this.issue(root)) continue;
+      if (!root.lead || root.leadMode === "local" || root.managerTaskId || root.remote || root.archivedAt || this.issue(root)) continue;
       if (root.column === "done" && !this.members(root.id).some((task) => task.lead && task.column !== "done")) continue;
       this.host.transaction(() => {
         const topic = this.f.topics.ensureLeadTopic(root.id, root.topicId ? undefined : this.title(root));

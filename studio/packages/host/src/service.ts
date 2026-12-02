@@ -168,6 +168,8 @@ export class HostService extends EventEmitter<HostServiceEvents> {
     router.checkLeadStart = (input) => this.botLeads.assertStart(input);
     router.checkLeadTurn = (sessionId) => this.botLeads.assertTurn(sessionId);
     router.checkLeadBoundary = (sessionId) => this.botLeads.assertOrdinarySession(sessionId);
+    router.checkLeadRestore = (sessionId) => this.botLeads.assertSessionRestore(sessionId);
+    router.checkLeadOptions = (sessionId, options) => this.botLeads.assertSessionOptions(sessionId, options);
     router.setBotSkillContext((input) => this.bots.chatSkillContext(input));
     router.setMessageContext({
       task: (id) => this.sharedContext.taskContext(id),
@@ -245,7 +247,9 @@ export class HostService extends EventEmitter<HostServiceEvents> {
       return task ? this.botLeads.projectTask(task).botLead ?? null : null;
     };
     this.orchestration.verifyWorktrees = (task, session, input) => this.taskPlans.verifyWorktrees(task, session, input);
-    this.orchestration.assertPlaneEvidence = (worktrees) => this.taskPlans.worktrees.assertPlaneEvidence(worktrees);
+    this.orchestration.assertPlaneEvidence = (worktrees, exact) => this.taskPlans.worktrees.assertPlaneEvidence(worktrees, exact);
+    this.orchestration.captureSharedPlaneDelivery = (row) => this.taskPlans.worktrees.captureSharedDelivery(row);
+    this.orchestration.assertSharedUnityAcceptance = (taskId, result) => this.teamTasks.planeBots.assertSharedUnityAcceptance(taskId, result);
     this.orchestration.queuePlaneReturn = (taskId, resultId) => this.teamTasks.planeBots.queueEngineeringReturn(taskId, resultId);
     this.taskPlans.appointPlannedLead = (task, bot, plan, key, run) => this.botLeads.appointPlannedLead(task, bot, plan, key, run);
     this.tasks.leadHandoffsUnblocked = () => { void this.botLeads.flush(); };

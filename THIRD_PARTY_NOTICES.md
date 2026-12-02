@@ -17,6 +17,7 @@ This file summarizes the principal components used by the current Windows applic
 | Tauri Notification plugin | <https://github.com/tauri-apps/plugins-workspace> | Apache-2.0 OR MIT |
 | Tauri Global Shortcut plugin | <https://github.com/tauri-apps/plugins-workspace> | Apache-2.0 OR MIT |
 | Orca Bot mascot artwork (`studio/packages/ui/src/bots/mascots/`) | <https://github.com/stablyai/orca> | MIT |
+| Unity worktree skill (`.agents/skills/unity-worktree-cow/`) | <https://github.com/Unity-Technologies/unity-worktree-cow/tree/a25d3037bfed13c0456ee5aa9bc85dbffcfb0b1b> | [Unity Companion License](https://unity.com/legal/licenses/unity-companion-license), for Unity project development |
 
 The Portable package includes a pinned Node.js executable for the bundled AMO Broker. The Node.js upstream license is copied as `runtime/NODE-LICENSE.txt`. DeepSeek Harness global installation and updates use the user's system npm and are not bundled into AMO.
 

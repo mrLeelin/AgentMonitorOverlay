@@ -87,6 +87,15 @@ function acceptPrerequisite(taskId: string): void {
 }
 
 describe("task plans (拆任务提案)", () => {
+  it("keeps new standalone lead creation out of a topic session's proposal", async () => {
+    const session = store.createSession({ ...leadSession, id: undefined, taskId: null, topicId: topic.id, runtimeRef: null });
+    await expect(service.taskPlans.propose(session.id, { summary: "专题提案", tasks: [{ title: "新主控", lead: true }] })).rejects.toThrow(/新建任务页/);
+    const plan = await service.taskPlans.propose(session.id, { summary: "专题提案", tasks: [{ key: "worker", title: "执行任务" }] });
+    await expect(service.taskPlans.accept(plan.id, { tasks: [{ key: "worker", lead: true }] })).rejects.toThrow(/不能改为总主控/);
+    const accepted = await service.taskPlans.accept(plan.id, { run: false });
+    expect(store.getTask(accepted.created![0]!.taskId)?.lead).toBeUndefined();
+  });
+
   it("waits for the actual accepted prerequisite commit before starting a separate checkout and rejects stale evidence on reopen", async () => {
     vi.spyOn(service.sessions.inbox, "put").mockResolvedValue({ delivered: false, waiting: 1 });
     const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.invalid", ...args], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
@@ -219,7 +228,7 @@ describe("task plans (拆任务提案)", () => {
     const repaired = store.getTask(legacy.id)!;
     expect(store.getTopic(repaired.topicId!)?.title).toContain("投币按钮");
     expect(service.canvases.canvas(repaired.topicId!).nodes).toHaveLength(1);
-    await expect(service.taskPlans.propose(source.id, { summary: "拆资源与音效", tasks: [{ title: "资源交付" }] })).rejects.toThrow(/选择机器人带队/);
+    await expect(service.taskPlans.propose(source.id, { summary: "拆资源与音效", tasks: [{ title: "资源交付" }] })).rejects.toThrow(/只有现任主控/);
   });
 
   it("places an unplaced manager with both children without inventing dependencies", async () => {
@@ -299,7 +308,7 @@ describe("task plans (拆任务提案)", () => {
     store.updateTask(leadTask.id, { topicId: null, title: "审查" });
     const before = store.listTopics().length;
     expect(() => service.topics.leadTopicTitle(leadTask.id)).toThrow(/topicTitle/);
-    await expect(service.taskPlans.propose(leadSession.id, { summary: "分工", topicTitle: "分支检查：交付风险报告", tasks: [{ title: "检查", project: "不存在" }] })).rejects.toThrow(/选择机器人带队/);
+    await expect(service.taskPlans.propose(leadSession.id, { summary: "分工", topicTitle: "分支检查：交付风险报告", tasks: [{ title: "检查", project: "不存在" }] })).rejects.toThrow(/只有现任主控/);
     expect(store.listTopics()).toHaveLength(before);
     expect(store.listTaskPlans()).toHaveLength(0);
     const top = store.createTask({ title: "原上级", lead: true, workspaceId: alpha.id, topicId: null });

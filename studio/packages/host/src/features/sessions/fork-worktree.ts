@@ -1,8 +1,11 @@
-import { mkdtemp, realpath, rmdir, stat } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { mkdtemp, realpath, stat } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
 import { HostError } from "../../core/shared.js";
 import { git, GitError, resolveCommit } from "../gitreview/git.js";
 import { isObjectId, type SessionForkOptions } from "@amo-studio/protocol";
+import { prepareWorktreeDirectory, refsWorktreeStorage, removeWorktreeDirectory } from "./refs-worktree.js";
+import { tryUnityClone, unityCacheRoot, unityProjects } from "./unity-worktree.js";
 
 export async function forkGitOptions(cwd: string): Promise<SessionForkOptions["git"]> {
   const inside = await git(cwd, ["rev-parse", "--is-inside-work-tree"]).catch((err: unknown) => {
@@ -45,15 +48,22 @@ export async function createForkWorktree(cwd: string, projectDir: string, branch
   const within = relative(await realpath(sourceRoot.trim()), await realpath(cwd));
   if (!isWithin(within)) throw new HostError("conflict", "会话目录不在 Git 工作树下。");
   // Keep the checkout beside the project, even when the Studio data directory is inside that project.
-  const dir = await mkdtemp(join(dirname(root), `${basename(root)}-amo-`));
-  const worktree = join(dir, "worktree");
-  const target = join(worktree, within);
+  const projects = await unityProjects(root, projectDir, commit.trim());
+  const prefix = join(dirname(root), `${basename(root)}-amo-`);
+  const dir = projects.length ? `${prefix}checkout-${randomUUID()}` : await mkdtemp(prefix);
+  const cache = projects.length === 1 ? await unityCacheRoot(root) : undefined;
+  const storage = projects.length ? await refsWorktreeStorage(dir, cache) : undefined;
+  const worktree = join(storage?.directory ?? dir, "worktree");
+  const target = join(dir, "worktree", within);
   const remove = async () => {
     await git(cwd, ["worktree", "remove", "--", worktree]);
-    await rmdir(dir);
+    await removeWorktreeDirectory(dir, storage);
   };
   try {
-    await git(cwd, ["worktree", "add", "--detach", "--", worktree, commit.trim()], undefined, 180_000);
+    await prepareWorktreeDirectory(dir, storage);
+    if (!storage || !cache || !await tryUnityClone(sourceRoot.trim(), worktree, commit.trim(), projects, cache)) {
+      await git(cwd, ["worktree", "add", "--detach", "--", worktree, commit.trim()], undefined, 180_000);
+    }
     const resolved = await realpath(target).catch(() => null);
     if (!resolved || !isWithin(relative(await realpath(worktree), resolved)) || !(await stat(resolved)).isDirectory()) {
       throw new HostError("conflict", pinnedCommit === undefined ? "所选分支没有当前项目的子目录，请选另一个分支。" : "基准提交没有当前项目的子目录。");
@@ -61,7 +71,7 @@ export async function createForkWorktree(cwd: string, projectDir: string, branch
     return { cwd: target, remove };
   } catch (err) {
     // Git refuses to remove a dirty checkout. Never force cleanup or discard files left by another process.
-    await remove().catch(() => rmdir(dir).catch(() => undefined));
+    await remove().catch(() => removeWorktreeDirectory(dir, storage).catch(() => undefined));
     throw err;
   }
 }

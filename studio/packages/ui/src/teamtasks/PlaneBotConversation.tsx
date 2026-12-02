@@ -9,9 +9,10 @@ import { useLiveResource } from "../host/live.js";
 import { ConfirmDialog } from "../lib/ConfirmDialog.js";
 import { TaskWorkflow } from "../task/TaskWorkflow.js";
 import { PlaneBotCanvasLink, PlaneBotDeliveryCard, PlaneBotExecutionLocation, PlaneBotWritebackHistory, planeBotCheckChanged, planeBotStatus } from "./PlaneBot.js";
+import { PlaneOriginalReview } from "./PlaneOriginalReview.js";
 import { PlaneBotPlan, PlaneBotReplanControl } from "./PlaneBotPlan.js";
 import { PlaneBotReviewDialog } from "./PlaneBotReviewDialog.js";
-import { planeBotArchiveReason, planeBotNeedsAttention } from "./planeBotAttention.js";
+import { planeBotArchiveReason, planeBotNeedsAttention, planeBotNeedsReplan } from "./planeBotAttention.js";
 import { teamBoardMessage } from "./SharedTeamBoard.js";
 
 /** The sidebar can open a queued order before the Bot has a conversation or a lead task. */
@@ -97,7 +98,8 @@ function ConversationJob({ link, job, botName, tasks, onUpdate, onArchived, onRe
   const ticketLabel = job.delivery ? `${job.item.number} · ${botName}` : `${botName} · ${job.item.number}`;
   const status = task?.archivedAt ? "工单已归档" : planeBotStatus(job, task?.column === "done");
   const decisionPreview = job.decisions?.[0]?.question;
-  const next = canArchiveTopic ? "查看工单" : plan ? "查看计划" : job.state === "awaiting-user" ? "答复 Bot" : job.state === "review" ? "验收交付" : "查看工单";
+  const needsReplan = planeBotNeedsReplan(job);
+  const next = canArchiveTopic ? "查看工单" : needsReplan ? "处理基准变化" : plan ? "查看计划" : job.state === "awaiting-user" ? "答复 Bot" : job.state === "review" ? "验收交付" : "查看工单";
   const act = async (operation: () => Promise<PlaneBotJob | { ok: true }>) => {
     setError(""); setBusy(true);
     try {
@@ -149,7 +151,7 @@ function ConversationJob({ link, job, botName, tasks, onUpdate, onArchived, onRe
     </div>
     <div className="plane-bot-conversation-actions">
       {failedArchiveButton}
-      <button type="button" className={`btn-${plan || job.state === "awaiting-user" || job.state === "review" ? "primary" : "ghost"} small`} aria-haspopup="dialog" onClick={() => setOpen(true)}>{next}</button>
+      <button type="button" className={`btn-${needsReplan || plan || job.state === "awaiting-user" || job.state === "review" ? "primary" : "ghost"} small`} aria-haspopup="dialog" onClick={() => setOpen(true)}>{next}</button>
     </div></li>}
     {open && <PlaneBotReviewDialog label="Bot 工单" title={job.delivery ? job.item.title : ticketLabel} subtitle={job.delivery ? ticketLabel : job.item.title} status={status}
       hasDelivery={!!job.delivery} awaitingReview={!canArchiveTopic && !task?.archivedAt && job.state === "review"} onClose={close}
@@ -161,12 +163,13 @@ function ConversationJob({ link, job, botName, tasks, onUpdate, onArchived, onRe
       </>}>
       {(reviewTarget) => <>
         {loadError && <p className="form-error" role="alert">{loadError} <button type="button" className="btn-ghost small" onClick={onReload}>重试</button></p>}
-        {task && job.delivery && <TaskWorkflow link={link} task={task} tasks={tasks} onOpenTask={onOpen} planeBot={job.manualIntake ? "manual" : true} reviewTarget={reviewTarget} />}
+        {task && job.delivery && <TaskWorkflow link={link} task={task} tasks={tasks} onOpenTask={onOpen} planeBot={job.manualIntake ? "manual" : true}
+          separatePlaneReview={!!job.originalReview} waitingForBot={!!job.originalReview?.unity?.botVerification && job.state === "executing"} reviewTarget={reviewTarget} />}
         <PlaneBotExecutionLocation job={job} />
-        {hasTopic && !archiveReason && <p className="side-note">发起人在 Plane 评论「验收通过」或「验收成功」，或原单进入 Done、Cancelled、已归档，或在原项目中已找不到原单，都可以归档本地工单专题。</p>}
+        {hasTopic && !archiveReason && !needsReplan && !job.reapproval && <p className="side-note">发起人在 Plane 评论「验收通过」或「验收成功」，或原单进入 Done、Cancelled、已归档，或在原项目中已找不到原单，都可以归档本地工单专题。</p>}
         {hasTopic && archiveReason && !canArchiveTopic && <p className="side-note">专题任务范围已变化，无法从这张工单归档。</p>}
         {plan && <PlaneBotPlan key={job.planHash} link={link} job={job} busy={busy} approve={(execution) => decide(true, execution)} decline={() => decide(false)} />}
-        {!job.manualIntake && <PlaneBotReplanControl link={link} job={job} busy={busy} replan={(workspaceId) => void act(() => call(link, "POST /api/team-board/plane/bots/:id/jobs/:jobId/replan",
+        {!archiveReason && <PlaneBotReplanControl link={link} job={job} busy={busy} replan={(workspaceId) => void act(() => call(link, "POST /api/team-board/plane/bots/:id/jobs/:jobId/replan",
           { id: job.botId, jobId: job.jobId! }, { planHash: job.planHash!, workspaceId }))} />}
         {job.decisions?.map((decision) => <DecisionCard key={decision.id} link={link} decision={decision} sessionTitle={botName} />)}
         {job.requests?.map((item) => item.type === "approval"
@@ -174,6 +177,7 @@ function ConversationJob({ link, job, botName, tasks, onUpdate, onArchived, onRe
           : activeQuestion === item.id ? <QuestionCard key={item.id} link={link} sessionId={item.sessionId} item={item} onClose={() => setActiveQuestion(null)} />
           : <button key={item.id} type="button" className="btn-ghost small" onClick={() => setActiveQuestion(item.id)}>答复「{item.questions?.[0]?.question || "需要确认"}」</button>)}
         {job.delivery && <PlaneBotDeliveryCard key={job.delivery.resultId} link={link} job={job} onJobChange={onUpdate} onReload={onReload} onOpen={(id, sessionId) => { close(); onOpen(id, sessionId); }} compact={!!task} />}
+        {job.originalReview?.canReturn && !job.delivery && <PlaneOriginalReview link={link} job={job} onJobChange={onUpdate} onReload={onReload} />}
         {job.state === "sent" && job.requesterReview === "waiting" && !task?.archivedAt && <form className="plane-bot-feedback" onSubmit={(event) => { event.preventDefault(); void sendFeedback(); }}>
           <label className="stack-field">给机器人留言<textarea className="field" value={feedback} onChange={(event) => setFeedback(event.target.value)} disabled={busy} maxLength={6000}
             placeholder="例如：看看最新评论，或看看小王的评论" /></label>

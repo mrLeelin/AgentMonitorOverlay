@@ -131,11 +131,11 @@ export function PlanDialog({ link, plan, tasks = [], workspaces, profiles, onClo
             {d.dependsOn.length > 0 && <span className="plan-deps">依赖：{d.dependsOn.map(titleOf).join("、")}</span>}
             {d.include && (
               <>
-                <label className="plan-field"><span className="plan-lab">职责</span>
+                {(plan.fromTaskId || plan.tasks.find((task) => task.key === d.key)?.lead) && <label className="plan-field"><span className="plan-lab">职责</span>
                   <select className="field" aria-label="任务职责" value={d.lead ? "lead" : "worker"} onChange={(e) => change(d.key, { lead: e.target.value === "lead", leadBotId: "" })}>
                     <option value="worker">执行任务</option><option value="lead">{plan.fromTaskId ? "中控" : "总主控"}</option>
                   </select>
-                </label>
+                </label>}
                 {d.lead && <label className="plan-field"><span className="plan-lab">机器人</span>
                   <select className="field" aria-label="负责机器人" value={d.leadBotId ?? ""} onChange={(e) => change(d.key, { leadBotId: e.target.value })}>
                     <option value="">待选机器人</option>

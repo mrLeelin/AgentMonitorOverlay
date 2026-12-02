@@ -31,6 +31,7 @@ export function SessionOptionsBar({
   sessions,
   projects,
   botChat = false,
+  lockPermission = false,
 }: {
   attach: AttachmentsState;
   composerDisabled: boolean;
@@ -43,6 +44,7 @@ export function SessionOptionsBar({
   sessions: readonly Session[];
   projects: readonly Workspace[];
   botChat?: boolean;
+  lockPermission?: boolean;
 }) {
   const { choices } = useSessionChoices(link, session, profile);
   const [tray, setTray] = useState<Tray>(null);
@@ -88,7 +90,7 @@ export function SessionOptionsBar({
         link,
         "PATCH /api/sessions/:id/options",
         { id: session.id },
-        fast === undefined ? { model: next.model ?? null, effort: next.effort ?? null, permission: next.permission ?? null } : { fast },
+        fast === undefined ? { model: next.model ?? null, effort: next.effort ?? null, ...(lockPermission ? {} : { permission: next.permission ?? null }) } : { fast },
       );
       setNote({ text: `${what}，${when}` });
     } catch (err) {
@@ -117,7 +119,7 @@ export function SessionOptionsBar({
     const onKey = (e: KeyboardEvent) => {
       if (!e.altKey || e.ctrlKey) return;
       const k = e.key.toLowerCase();
-      if (k === "m" || k === "p") {
+      if (k === "m" || (k === "p" && !lockPermission)) {
         e.preventDefault();
         const want: Tray = k === "m" ? "model" : "permission";
         setTray((t) => (t === want ? null : want));
@@ -147,7 +149,7 @@ export function SessionOptionsBar({
           <SessionGoalTray control={goal} disabled={disabled || !!session.archivedAt} tasks={tasks} sessions={sessions} projects={projects} />
         </div>
       )}
-      {(tray === "model" || tray === "permission") && choices && (
+      {(tray === "model" || (tray === "permission" && !lockPermission)) && choices && (
         <div className="tray" role="dialog" aria-label={tray === "model" ? "换型号" : "权限"} data-testid="options-tray">
           <div className="tray-h">
             {tray === "model" ? "换型号" : "权限"}
@@ -216,7 +218,8 @@ export function SessionOptionsBar({
           type="button"
           className="seg-btn"
           aria-expanded={tray === "permission"}
-          disabled={disabled || !choices}
+          disabled={disabled || !choices || lockPermission}
+          title={lockPermission ? "主控会话只读项目" : undefined}
           onClick={() => setTray((t) => (t === "permission" ? null : "permission"))}
           data-testid="switch-permission"
           data-risky={permission && (RISKY_PERMISSIONS.has(permission.id) || permission.id === DSH_FULL_ACCESS) || undefined}

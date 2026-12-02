@@ -1,4 +1,4 @@
-import { useRef } from "react";
+import { useEffect, useRef } from "react";
 import { projectWorkspaces, topicWorkspaceIds, type Task, type Topic, type Workspace } from "@amo-studio/protocol";
 import { pinnedFirst, usePins } from "../lib/pins.js";
 import { rankChoices, recentIds, topicProject, type Choice } from "./choices.js";
@@ -38,6 +38,9 @@ export function useDraftChoices({
     return t ? topicWorkspaceIds(t, tasks, workspaces).filter((id) => projectIds.has(id)) : [];
   };
   const topic = liveTopics.find((t) => t.id === draft.topicId) ?? null;
+  useEffect(() => {
+    if (!topic && draft.localLead) update({ localLead: undefined });
+  }, [topic, draft.localLead, update]);
   const preferred = preferredOf(draft.topicId);
 
   const projectChoices: Choice[] = rankChoices(projects, (w) => ({ id: w.id, name: w.name, hint: w.path }), {

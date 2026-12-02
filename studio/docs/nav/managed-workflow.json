@@ -17,6 +17,7 @@
       { "label": "人工拖动完成与普通对话保留交付", "path": "studio/packages/host/src/features/tasks/service.ts", "anchor": "patchTask(id:" },
       { "label": "自动拆分与依赖启动", "path": "studio/packages/host/src/features/taskplans/service.ts", "anchor": "startReady():" },
       { "label": "任务交付面板", "path": "studio/packages/ui/src/task/TaskWorkflow.tsx", "anchor": "export function TaskWorkflow" },
+      { "label": "验收卡中的完成条件、验证证据与人工验证动作", "path": "studio/packages/ui/src/task/AcceptanceChecks.tsx", "anchor": "export function AcceptanceChecks" },
       { "label": "业务提醒路由", "path": "studio/packages/ui/src/focus/managedAttention.ts", "anchor": "export function decisionNeedsPerson" }
     ],
     "related": ["studio.leadManagement", "studio.topics", "studio.sessions", "studio.canvas"],

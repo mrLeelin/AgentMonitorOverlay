@@ -1,6 +1,5 @@
-import { copyFileSync, mkdirSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { expect, test, type ElectronApplication, type Page } from "@playwright/test";
 import type { Workspace } from "@amo-studio/protocol";
 import { launchStudio, screenshot, type Studio } from "../support/studio.js";
@@ -34,6 +33,23 @@ const HTML = `<!doctype html>
 
 const MD = "# 源文件\n\n![看板](../shots/board.png)\n\n[回到报告](../out/report.html)\n";
 
+async function writeBoardImage(page: Page, path: string) {
+  const png = await page.evaluate(() => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 1600;
+    canvas.height = 1200;
+    const context = canvas.getContext("2d")!;
+    context.fillStyle = "#182a3a";
+    context.fillRect(0, 0, 1600, 1200);
+    context.fillStyle = "#225579";
+    context.fillRect(100, 100, 650, 1000);
+    context.fillStyle = "#346854";
+    context.fillRect(850, 100, 650, 1000);
+    return canvas.toDataURL("image/png").split(",")[1]!;
+  });
+  writeFileSync(path, png, "base64");
+}
+
 async function openViewer(app: ElectronApplication, page: Page, target: Record<string, unknown>): Promise<Page> {
   const opened = app.waitForEvent("window");
   await page.evaluate((t) => (window as unknown as { amo: { openViewer(t: unknown): Promise<void> } }).amo.openViewer(t), target);
@@ -42,6 +58,49 @@ async function openViewer(app: ElectronApplication, page: Page, target: Record<s
   return win;
 }
 
+test("the wheel zooms a directly opened image in and out", async () => {
+  studio = await launchStudio();
+  const { app, page } = studio;
+  const path = join(studio.workspace("design"), "board.png");
+  await writeBoardImage(page, path);
+
+  const viewer = await openViewer(app, page, { path });
+  await expect(viewer.getByTestId("viewer-name")).toHaveText("board.png");
+  const preview = viewer.getByTestId("file-image-zoom");
+  const image = viewer.getByTestId("file-preview-image");
+  await expect.poll(() => image.evaluate((el: HTMLImageElement) => el.naturalWidth)).toBeGreaterThan(100);
+  const width = () => image.evaluate((el) => el.getBoundingClientRect().width);
+  const fitButton = preview.getByRole("button", { name: "适应窗口" });
+  await image.hover();
+  const fitted = await width();
+  await expect(fitButton).toBeDisabled();
+  await screenshot(app, "studio", "viewer-file-image-fit", viewer, "viewer");
+
+  await viewer.mouse.wheel(0, -120);
+  await expect.poll(width).toBeGreaterThan(fitted);
+  const enlarged = await width();
+  await viewer.mouse.wheel(0, 120);
+  await expect.poll(width).toBeLessThan(enlarged);
+
+  await preview.getByRole("button", { name: "原始大小" }).click();
+  await expect.poll(width).toBe(1600);
+  const stage = (await preview.locator(".iz-stage").boundingBox())!;
+  const x = stage.x + stage.width / 2;
+  const y = stage.y + stage.height / 2;
+  const imageLeft = () => image.evaluate((el) => el.getBoundingClientRect().left);
+  const beforeDrag = await imageLeft();
+  await viewer.mouse.move(x, y);
+  await viewer.mouse.down();
+  await viewer.mouse.move(x + 90, y, { steps: 4 });
+  await viewer.mouse.up();
+  await expect.poll(imageLeft).toBeGreaterThan(beforeDrag + 50);
+  await screenshot(app, "studio", "viewer-file-image-zoom", viewer, "viewer");
+
+  await fitButton.click();
+  await expect.poll(width).toBeCloseTo(fitted);
+  await expect(fitButton).toBeDisabled();
+});
+
 test("a picture of a rendered page shows enlarged over it, and ← brings the page back where it was", async () => {
   studio = await launchStudio();
   const { app, page } = studio;
@@ -49,7 +108,7 @@ test("a picture of a rendered page shows enlarged over it, and ← brings the pa
   for (const d of ["plans", "out", "shots"]) mkdirSync(join(dir, d), { recursive: true });
   writeFileSync(join(dir, "out", "report.html"), HTML);
   writeFileSync(join(dir, "plans", "report.md"), MD);
-  copyFileSync(join(dirname(fileURLToPath(import.meta.url)), "..", "..", "screenshots", "platform", "P46-changelog.png"), join(dir, "shots", "board.png"));
+  await writeBoardImage(page, join(dir, "shots", "board.png"));
   const ws = await studio.api<Workspace>("POST", "/api/workspaces", { path: dir });
 
   const viewer = await openViewer(app, page, { path: join(dir, "out", "report.html"), workspaceId: ws.id });
@@ -126,7 +185,7 @@ test("an HTML page's stylesheet, script and pictures beside it load in the viewe
   const outside = join(dir, "..", "outside");
   mkdirSync(outside, { recursive: true });
   writeFileSync(join(outside, "evil.css"), "body { background: rgb(255, 0, 0); }");
-  copyFileSync(join(dirname(fileURLToPath(import.meta.url)), "..", "..", "screenshots", "platform", "P46-changelog.png"), join(dir, "shots", "board.png"));
+  await writeBoardImage(page, join(dir, "shots", "board.png"));
   writeFileSync(join(dir, "out", "style.css"), "h1 { color: rgb(1, 2, 3); } .card { background-image: url(../shots/board.png); width: 40px; height: 40px; }");
   writeFileSync(join(dir, "out", "app.js"), "document.addEventListener('DOMContentLoaded', () => { document.getElementById('js').textContent = '脚本已加载'; });");
   writeFileSync(

@@ -7,6 +7,9 @@ import { removeTempDir } from "@amo-studio/testkit";
 import { CodexRuntime } from "../../runtime/codex/codex-runtime.js";
 import { FakeServers } from "../../runtime/codex/fake-servers.test-support.js";
 import { McpIdentities } from "../../mcp/identity.js";
+import { amoToolsFor } from "../../mcp/tools.js";
+import { isLocalLeadSession } from "../../core/bot-lead-access.js";
+import { managesTask } from "../../core/role.js";
 import { HostService } from "../../service.js";
 import { Store } from "../../store/store.js";
 import { startLeadFixture } from "../botleads/lead.test-support.js";
@@ -130,5 +133,47 @@ describe("role card (2026-10-17)", () => {
     expect(() => service.relays.send(leadSession.id, { taskId: task.id, text: "x" })).toThrow(/不在你的管理范围/);
     reference(topic.id, task.id);
     expect(() => service.relays.send(leadSession.id, { taskId: task.id, text: "先做数据" })).toThrow(/不在你的管理范围/);
+  });
+
+  it("gives the selected read-only local session management tools only within its task tree", async () => {
+    const lead = store.createTask({ title: "本地主控", workspaceId: alpha.id, topicId: topic.id, lead: true, leadMode: "local" });
+    const child = store.createTask({ title: "执行任务", workspaceId: alpha.id, topicId: topic.id, managerTaskId: lead.id });
+    store.updateTask(task.id, { topicId: topic.id });
+    const session = await start(lead.id);
+    const thread = servers.fakes.get("p-ds")!.calls.find((entry) => entry.method === "thread/start");
+    expect(thread?.params).toMatchObject({
+      sandbox: "read-only",
+      developerInstructions: expect.stringContaining("你在 AMO Studio 里的角色：主控"),
+    });
+    expect(session.botLeadTerm).toBeUndefined();
+    expect(isLocalLeadSession(store, session)).toBe(true);
+    expect(managesTask(service, session.id, child.id)).toBe(true);
+    expect(managesTask(service, session.id, task.id)).toBe(false);
+    const tools = () => amoToolsFor(service, { sessionId: session.id });
+    expect(tools().find((tool) => tool.name === "task_plan_propose")?.autoApprove).toBe(true);
+    expect(tools().some((tool) => tool.name === "session_start")).toBe(false);
+
+    store.setKv("sessions.inbox.paused", JSON.stringify([session.id]));
+    expect(isLocalLeadSession(store, session)).toBe(false);
+    expect(isLocalLeadSession(store, session, { allowPaused: true })).toBe(true);
+    expect(roleCard(service, session.id)).toContain("你在 AMO Studio 里的角色：主控");
+    expect(tools().every((tool) => tool.readOnly)).toBe(true);
+    store.deleteKv(`codex-lead-readonly:${session.id}`);
+    expect(isLocalLeadSession(store, session, { allowPaused: true })).toBe(false);
+  });
+
+  it("keeps fixed Claude tools registered for manual resume without allowing work while paused", async () => {
+    const lead = store.createTask({ title: "Claude 主控", workspaceId: alpha.id, lead: true, leadMode: "local" });
+    const session = store.createSession({ taskId: lead.id, topicId: null, parentId: null, kind: "main", runtime: "claude",
+      profileId: "claude-local", workspaceId: alpha.id, title: "", status: "idle", writer: "workbench", runtimeRef: "native-claude-session", options: { permission: "plan" } });
+    store.setKv("sessions.inbox.paused", JSON.stringify([session.id]));
+    const tools = amoToolsFor(service, { sessionId: session.id });
+    const describe = tools.find((tool) => tool.name === "task_describe");
+    expect(describe?.autoApprove).toBe(true);
+    const args = { description: "分工目标" };
+    expect((await describe?.run(args))?.isError).toBe(true);
+    store.deleteKv("sessions.inbox.paused");
+    expect((await describe?.run(args))?.isError).toBeUndefined();
+    expect(store.getTask(lead.id)?.description).toBe(args.description);
   });
 });

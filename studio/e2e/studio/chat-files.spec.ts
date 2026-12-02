@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, type ElectronApplication, type Page } from "@playwright/test";
 import type { OpenInApps, OpenInResult, Session, Task, Workspace } from "@amo-studio/protocol";
@@ -39,6 +39,51 @@ async function nextWindow(app: ElectronApplication, act: () => Promise<void>): P
 }
 
 const viewers = (app: ElectronApplication) => app.windows().filter((w) => w.url().includes("#viewer"));
+
+test("explicit directory links in a reply open their folders in Explorer", async () => {
+  studio = await launchStudio({ transcriptView: "compact", mockScript: ({ lastUserText }) => ({ kind: "text", text: lastUserText }) });
+  const { app, page } = studio;
+  const dir = studio.workspace("alpha");
+  const prefab = join(dir, "Assets", "Prefab Files");
+  const sprite = join(dir, "Assets", "Sprite");
+  mkdirSync(prefab, { recursive: true });
+  mkdirSync(sprite, { recursive: true });
+  const { id: workspaceId } = await studio.api<Workspace>("POST", "/api/workspaces", { path: dir });
+  await studio.api("POST", "/api/tasks", {
+    title: "看交付目录",
+    workspaceId,
+    firstSession: {
+      profileId: "codex-mock",
+      text: `[Prefab 目录](${encodeURI(prefab.replaceAll("\\", "/"))}) · [Sprite 目录](Assets/Sprite)\n\n\`Assets/Sprite\` · [不存在的目录](Assets/Missing)`,
+    },
+  });
+  await page.getByTestId("task-card").first().click();
+  const reply = page.getByTestId("msg-agent").filter({ hasText: "Prefab 目录" });
+  await expect(reply).toBeVisible({ timeout: 30_000 });
+
+  for (const [label, path] of [["Prefab 目录", prefab], ["Sprite 目录", sprite]] as const) {
+    const folder = reply.getByText(label, { exact: true });
+    await expect(folder).toHaveAttribute("data-path", path, { timeout: 4_000 });
+    await expect(folder).toHaveRole("link");
+    const { asked, result } = await nextOpenIn(page, () => folder.click());
+    expect(asked).toEqual({ app: "explorer", path });
+    expect(result).toEqual({ app: "explorer", path, dryRun: true });
+  }
+
+  const folder = reply.getByRole("link", { name: "Sprite 目录" });
+  const viaKeyboard = await nextOpenIn(page, () => folder.press("Enter"));
+  expect(viaKeyboard.asked).toEqual({ app: "explorer", path: sprite });
+  await folder.click({ button: "right" });
+  const menu = page.getByTestId("file-menu");
+  await expect(menu.getByRole("menuitem")).toHaveText(["在资源管理器中打开E", "复制路径C", "复制名称N"]);
+  const viaMenu = await nextOpenIn(page, () => menu.getByRole("menuitem", { name: "在资源管理器中打开" }).click());
+  expect(viaMenu.asked).toEqual({ app: "explorer", path: sprite });
+
+  await expect(reply.locator("code", { hasText: "Assets/Sprite" })).toBeVisible();
+  await expect(reply.getByTestId("file-link")).toHaveCount(2);
+  expect(viewers(app)).toHaveLength(0);
+  await screenshot(app, "studio", "chat-directory-links", page);
+});
 
 test("a web page named in the conversation opens in the viewer on a click, rendered; the browser is on the menu (2026-10-28)", async () => {
   studio = await launchStudio();

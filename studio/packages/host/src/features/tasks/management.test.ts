@@ -41,6 +41,30 @@ const task = (title: string, lead = false, managerTaskId: string | null = null) 
 const session = (owner: Task | null) => bindLeadFixture(service, store.createSession({ taskId: owner?.id ?? null, topicId: owner ? null : topic.id, parentId: null, kind: "main", runtime: "codex", profileId: "test", workspaceId: workspace.id, title: "", status: "idle", writer: "workbench", runtimeRef: null }));
 
 describe("stored management ownership", () => {
+  it("requires a selected live topic when creating a local lead, while ordinary project tasks stay in their project", async () => {
+    const input = { title: "协调验证", workspaceId: workspace.id, lead: true, leadMode: "local" as const };
+    const topicIds = store.listTopics().map((item) => item.id);
+    const taskIds = store.listTasks().map((item) => item.id);
+    await expect(service.tasks.createTask(input)).rejects.toThrow(/选择专题/);
+    await expect(service.tasks.createTask({ ...input, topicId: null, firstSession: { profileId: "test", text: "开始" } })).rejects.toThrow(/选择专题/);
+    expect(store.listTopics().map((item) => item.id)).toEqual(topicIds);
+    expect(store.listTasks().map((item) => item.id)).toEqual(taskIds);
+
+    const { task: ordinary } = await service.tasks.createTask({ title: "执行验证", workspaceId: workspace.id });
+    expect(ordinary.topicId).toBeNull();
+    expect(ordinary.lead).toBeFalsy();
+    const { task: lead } = await service.tasks.createTask({ ...input, topicId: topic.id });
+    expect(lead).toMatchObject({ topicId: topic.id, lead: true, leadMode: "local" });
+    expect(service.canvases.canvas(topic.id).nodes).toEqual([]);
+    await service.tasks.archiveTask(lead.id);
+    await service.tasks.unarchiveTask(lead.id);
+    expect(service.canvases.canvas(topic.id).nodes).toEqual([]);
+    await service.tasks.addSession(lead.id, { profileId: "test", text: "开始分工" });
+    expect(service.canvases.canvas(topic.id).nodes).toContainEqual(expect.objectContaining({ kind: "task", taskId: lead.id }));
+    await service.topics.archiveTopic(topic.id);
+    await expect(service.tasks.createTask({ ...input, topicId: topic.id })).rejects.toThrow(/archived/);
+  });
+
   it("lets an executor recover the complete multiline contract beyond its role-card preview", async () => {
     const owner = task("完整契约"), worker = session(owner);
     const description = "接口契约\n" + "金额必须是安全整数。".repeat(120) + "\n尾部要求：200元九折支付188元。";
@@ -52,6 +76,30 @@ describe("stored management ownership", () => {
     expect(card).not.toContain("尾部要求：200元九折支付188元。");
     expect(card).toContain("task_get");
     expect(card).toContain("description");
+  });
+
+  it("restores only the active coordinator's isolated read-only main session", async () => {
+    const { task: local } = await service.tasks.createTask({
+      title: "主控会话验证", workspaceId: workspace.id, topicId: topic.id, lead: true, leadMode: "local",
+    });
+    const input = { profileId: "test", options: { permission: "danger-full-access" } };
+    const opening = service.tasks.addSession(local.id, input);
+    await expect(service.tasks.addSession(local.id, input)).rejects.toThrow(/只能有一个/);
+    const original = await opening;
+    expect(original.options.permission).toBe("read-only");
+    expect((await service.sessions.updateSessionOptions(original.id, { model: "new-test-model" })).options).toMatchObject({ model: "new-test-model", permission: "read-only" });
+    await expect(service.sessions.updateSessionOptions(original.id, { permission: "danger-full-access" })).rejects.toThrow(/只读权限/);
+    expect(service.botLeads.taskView(local.id).state).toBeNull();
+    expect(service.botLeads.assertTurn(original.id)).toBeUndefined();
+    await service.tasks.archiveTask(local.id);
+    expect(store.getSession(original.id)?.archivedAt).toBeTruthy();
+    await service.tasks.unarchiveTask(local.id);
+    expect(store.getSession(original.id)?.archivedAt).toBeNull();
+
+    await service.sessions.archive(original.id);
+    const replacement = await service.tasks.addSession(local.id, input);
+    await expect(service.sessions.unarchive(original.id)).rejects.toThrow(/归档现有只读主会话/);
+    expect(store.listSessions({ taskId: local.id }).filter((item) => !item.archivedAt).map((item) => item.id)).toEqual([replacement.id]);
   });
 
   it("counts the unique multi-level tree without treating a sibling or old unassigned task as owned", () => {

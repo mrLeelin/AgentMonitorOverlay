@@ -446,6 +446,39 @@ describe("managed delivery workflow", () => {
     expect(store.getTask(child.id)?.column).toBe("review");
   });
 
+  it("keeps criterion evidence with the submitted version and its retry, outside compact workflow headers", async () => {
+    const send = delivery(), top = task("总主控", true), child = task("倍率", false, top.id);
+    const manager = session(top), worker = session(child);
+    const submit = amoToolsFor(service, { sessionId: worker.id }).find((tool) => tool.name === "task_submit_result")!;
+    const input = { summary: "倍率切换已调整", verification: "编辑器验证记录" };
+    const checks = [
+      { criterion: "Combo 期间保持倍率", status: "verified" as const, detail: "用例 ComboLock 通过" },
+      { criterion: "结算后恢复切换", status: "unverified" as const, detail: "待补结算用例" },
+      { criterion: "真机操作可切换", status: "needs-human" as const, detail: "在真机结算后点倍率，确认切到下一档" },
+      { criterion: "提示随倍率更新", status: "failed" as const, detail: "界面仍显示上一档" },
+    ];
+    for (const invalid of [null, {}, [null], [{ ...checks[0], detail: " " }], [{ ...checks[0], status: "passed" }], Array(101).fill(checks[0])]) {
+      expect(await submit.run({ ...input, acceptanceChecks: invalid })).toHaveProperty("isError", true);
+    }
+    expect(service.orchestration.results(child.id)).toEqual([]);
+    const response = await submit.run({ ...input, acceptanceChecks: checks });
+    expect(response.isError).not.toBe(true);
+    const result = service.orchestration.results(child.id)[0]!;
+    expect(result.acceptanceChecks).toEqual(checks);
+    const full = service.orchestration.readResult(top.id, result.id);
+    expect(JSON.parse(full.text).acceptanceChecks).toEqual(checks);
+    expect(full.result).not.toHaveProperty("acceptanceChecks");
+    expect(service.orchestration.workflowSummaryPage(top.id, {}, summaryInputs).tasks[1]?.latestResult).not.toHaveProperty("acceptanceChecks");
+    expect(service.orchestration.submit(worker.id, input.summary, input.verification, { acceptanceChecks: checks }).id).toBe(result.id);
+    await vi.waitFor(() => expect(send.mock.calls[0]?.[1]).toContain("4 条完成条件"));
+    const revised = checks.map((check) => check.status === "unverified" ? { ...check, status: "verified" as const, detail: "用例 EndCombo 通过" } : check);
+    expect(() => service.orchestration.submit(worker.id, input.summary, input.verification, { acceptanceChecks: revised })).toThrow(/已提交/);
+    service.orchestration.review(manager.id, result.id, false, "请补结算用例");
+    const next = service.orchestration.submit(worker.id, input.summary, input.verification, { acceptanceChecks: revised });
+    expect(next.id).not.toBe(result.id);
+    expect(service.orchestration.results(child.id).map((version) => version.acceptanceChecks)).toEqual([checks, revised]);
+  });
+
   it("waits for the worker turn before notifying or accepting, and invalidates ancestors when accepted work restarts", async () => {
     const send = delivery(), top = task("总主控", true), child = task("逻辑", false, top.id);
     const manager = session(top), worker = session(child);

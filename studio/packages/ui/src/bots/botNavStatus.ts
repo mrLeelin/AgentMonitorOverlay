@@ -2,7 +2,7 @@ import type { BotSidebarData, DecisionRequest, Id, PlaneBotAttention, Session, T
 import { workflowRoots } from "../canvas/useTaskFlow.js";
 import type { useLeadWorkStatus } from "../focus/leadAttention.js";
 import { needsPerson } from "../lib/status.js";
-import { planeBotArchiveReason, planeBotTaskIds } from "../teamtasks/planeBotAttention.js";
+import { planeBotArchiveReason, planeBotNeedsReplan, planeBotTaskIds } from "../teamtasks/planeBotAttention.js";
 
 export const BOT_NAV_STATUS_LABELS = { idle: "空闲", working: "工作中", help: "需要你", review: "待验收", archivable: "待归档", waiting: "等发起人", queued: "排队中", paused: "已暂停" } as const;
 export type BotNavStatus = keyof typeof BOT_NAV_STATUS_LABELS;
@@ -23,6 +23,7 @@ export function botNavTickets(jobs: readonly PlaneBotAttention[]) {
     if (job.state === "archived" || job.state === "declined") continue;
     let entry = jobLabels[job.state];
     if (planeBotArchiveReason(job)) entry = ["archivable", "待归档"];
+    else if (planeBotNeedsReplan(job)) entry = ["help", "基准变化待处理"];
     else if (job.state === "sent" && job.requesterReview === "waiting") entry = ["waiting", "等发起人确认"];
     if (!entry) continue;
     const [status, label] = entry;

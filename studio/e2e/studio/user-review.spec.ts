@@ -1,10 +1,68 @@
 import { expect, test } from "@playwright/test";
-import type { Session, SessionItem, StateSnapshot, Task, TaskResult, TaskWorkflow, Workspace } from "@amo-studio/protocol";
+import type { Session, SessionItem, StateSnapshot, Task, TaskResult, TaskWorkflow, Topic, Workspace } from "@amo-studio/protocol";
+import { items, project, resultIn, workflow } from "../support/bot-lead-local.js";
 import { launchStudio, screenshot, type Studio } from "../support/studio.js";
 
 let studio: Studio | undefined;
 test.afterEach(async () => { await studio?.close(); studio = undefined; });
 const settled = async (taskId: string) => expect.poll(async () => (await studio!.api<StateSnapshot>("GET", "/api/state")).sessions.filter((s) => s.taskId === taskId).every((s) => /idle|completed|interrupted/.test(s.status)), { timeout: 30_000 }).toBe(true);
+
+test("per-criterion evidence belongs to the delivery being reviewed after a return", async () => {
+  studio = await launchStudio();
+  const own = studio, { page, app } = own;
+  const ws = await project(own, "acceptance-checks");
+  const topic = await own.api<Topic>("POST", "/api/topics", { title: "倍率切换", workspaceIds: [ws.id] });
+  const title = "验证连击倍率切换";
+  const first = { summary: "连击期间倍率已锁定，按钮文字仍需修复。", verification: "本次验证使用编辑器中的回放场景。", acceptanceChecks: [
+    { criterion: "连击期间锁定倍率", status: "verified", detail: "回放中连续点击三次，倍率始终为 2 倍。" },
+    { criterion: "结算结束后恢复切档", status: "unverified", detail: "当前回放在结算前结束。" },
+    { criterion: "手机触屏可以切档", status: "needs-human", detail: "请在手机上结束一轮连击，轻点倍率按钮，观察是否切到下一档。" },
+    { criterion: "按钮显示当前倍率", status: "failed", detail: "回放中切到 3 倍后，按钮仍显示 2 倍。" },
+  ] };
+  const { task, session } = await own.api<{ task: Task; session: Session }>("POST", "/api/tasks", {
+    title, workspaceId: ws.id, topicId: topic.id, lead: true, leadMode: "local", firstSession: { profileId: "codex-mock", text: `[[mcp: task_submit_result ${JSON.stringify(first)}]]` },
+  });
+  const v1 = await resultIn(own, task.id, "submitted", 30_000);
+  expect(v1.acceptanceChecks).toEqual(first.acceptanceChecks);
+  await settled(task.id);
+  await page.getByTestId(`scope-topic-${topic.title}`).click();
+  await page.getByRole("button", { name: "画布", exact: true }).click();
+  await page.getByTestId("canvas-card").and(page.getByRole("button", { name: title, exact: true })).click();
+  const detail = page.getByTestId("canvas-detail");
+  const openEvidence = () => detail.getByRole("button", { name: "待你验收 · 查看证据", exact: true }).click();
+  await openEvidence();
+  const checks = detail.getByRole("region", { name: "完成条件" });
+  for (const check of first.acceptanceChecks) {
+    const row = checks.locator(`[data-status="${check.status}"]`);
+    await expect(row.getByText(check.criterion, { exact: true })).toBeVisible();
+    await expect(row.getByText(check.detail, { exact: true })).toBeVisible();
+  }
+  await checks.evaluate((element) => element.scrollIntoView({ block: "center" }));
+  await screenshot(app, "studio", "delivery-acceptance-checks", page);
+  const reason = "请修复倍率文字，并补测结算结束后的切档。";
+  await detail.getByLabel("验收意见或退回原因").fill(reason);
+  await detail.getByRole("button", { name: "退回修改", exact: true }).click();
+  expect((await resultIn(own, task.id, "returned", 10_000)).id).toBe(v1.id);
+  await expect.poll(async () => (await items(own, session.id)).some((item) => item.type === "user" && item.text.includes(reason))).toBe(true);
+  await settled(task.id);
+  const revised = [
+    first.acceptanceChecks[0]!, { criterion: first.acceptanceChecks[1]!.criterion, status: "verified", detail: "完整回放到结算后，按钮可切换为 3 倍。" },
+    first.acceptanceChecks[2]!, { criterion: first.acceptanceChecks[3]!.criterion, status: "verified", detail: "修复后回放同一场景，按钮文字随倍率更新为 3 倍。" },
+  ];
+  const v2 = await own.api<TaskResult>("POST", `/api/tasks/${task.id}/workflow/submit`, { sessionId: session.id, summary: "已补测结算后的切档。", verification: "重新运行完整回放。", acceptanceChecks: revised });
+  expect(v2.id).not.toBe(v1.id);
+  await openEvidence();
+  await expect(detail.getByText(revised[1]!.detail, { exact: true })).toBeVisible();
+  await expect(detail).not.toContainText(first.acceptanceChecks[1]!.detail);
+  await expect(detail).not.toContainText(first.acceptanceChecks[3]!.detail);
+  await expect(detail.getByText(revised[2]!.detail, { exact: true })).toBeVisible();
+  await detail.getByLabel("验收意见或退回原因").fill("已在手机检查触屏切档。");
+  await detail.getByRole("button", { name: "验收通过", exact: true }).click();
+  expect((await resultIn(own, task.id, "accepted", 10_000)).id).toBe(v2.id);
+  const history = (await workflow(own, task.id)).results;
+  expect(history.find((result) => result.id === v1.id)).toMatchObject({ state: "returned", acceptanceChecks: first.acceptanceChecks });
+  expect(history.find((result) => result.id === v2.id)).toMatchObject({ state: "accepted", reviewedBy: "user", acceptanceChecks: revised });
+});
 
 test("root final delivery waits for explicit user return and acceptance with matching persisted board state", async () => {
   studio = await launchStudio();

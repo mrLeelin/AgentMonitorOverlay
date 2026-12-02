@@ -209,6 +209,15 @@
 .plane-bot-worktrees li + li { margin-top: 6px; }
 .plane-bot-worktrees li > button { margin-inline-end: 8px; }
 .plane-bot-worktrees { display: grid; gap: 10px; }
+.plane-original-review { display: grid; grid-column: 1 / -1; min-width: 0; gap: 8px; padding: 12px; border: 1px solid var(--line); border-radius: 8px; overflow-wrap: anywhere; }
+.plane-original-review-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: 12px; }
+.plane-original-review p, .plane-original-review-evidence { margin: 0; }
+.plane-original-review-evidence { display: grid; gap: 4px; }
+.plane-original-review-evidence dt { font-weight: 600; }
+.plane-original-review-evidence dd { margin: 0; white-space: pre-wrap; }
+.plane-original-review-confirm { display: flex; align-items: baseline; gap: 6px; }
+.plane-original-review-form, .plane-original-review-form label { display: grid; gap: 6px; }
+.plane-original-review-form textarea { min-height: 48px; resize: vertical; }
 .plane-bot-files-review { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; padding-block: 10px; border-block-start: 1px solid var(--border); }
 .plane-bot-files-review > div { flex: 1 1 210px; }
 .plane-bot-files-review .side-note { margin-top: 3px; }
@@ -216,3 +225,6 @@
 .plane-bot-review-location > code { color: var(--text-dim); }
 .plane-bot-feedback { display: grid; gap: 8px; margin-block: 12px; }
 .plane-bot-feedback button { justify-self: start; }
+.plane-unity-review { margin: 8px 0; padding: 8px; border: 1px solid var(--line); border-radius: 6px; overflow-wrap: anywhere; }
+.plane-unity-evidence video { display: block; width: 100%; max-height: 300px; margin-top: 6px; background: #151515; }
+.plane-unity-review input { width: 100%; }

@@ -8,7 +8,7 @@ import { noteOwnDescription } from "../guide/role.js";
 export function tasksTools({ service, caller, model, ownTask, inOwnTopic }: ToolContext): AmoTool[] {
   return [
     {
-      name: "task_set_lead", title: "查看旧主控入口的操作指引", description: "Compatibility entry point. To appoint a Bot for an existing task, the person opens the task menu and chooses 请机器人带队. This tool returns the same action hint to older clients.",
+      name: "task_set_lead", title: "查看旧主控入口的操作指引", description: "Returns guidance to older clients. Start a new lead when accepting a team work item. Complete an existing handoff from its task's 主控 panel.",
       inputSchema: { summary: z.string().min(1).max(20_000), topicTitle: z.string().min(1).max(100).optional() }, readOnly: false, autoApprove: true,
       run: (args) => write(caller, (c) => service.tasks.leadPromotion.request(c.sessionId, args.summary, args.topicTitle)),
     },

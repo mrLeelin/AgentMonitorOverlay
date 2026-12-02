@@ -5,6 +5,7 @@ import { addDependency, addGroupAuto, CANVAS_COLORS, CanvasLayoutError, canvasNo
 import { newId } from "../../store/store.js";
 import { HostError } from "../../core/shared.js";
 import { Feature } from "../../core/feature.js";
+import { isLocalLeadSession } from "../../core/bot-lead-access.js";
 import { managesTask } from "../../core/role.js";
 import { checkWaitGraph } from "./wait-graph.js";
 
@@ -374,7 +375,7 @@ export class CanvasFeature extends Feature {
     if (session.taskId && (!own || own.archivedAt || own.remote)) throw new HostError("read_only", "调用任务不存在、已归档或为远程副本，不能修改画布。");
     if ((session.topicId ?? own?.topicId) !== topicId) throw new HostError("read_only", "只能修改所在专题的画布。");
     const term = own && this.currentTerm?.(own.id);
-    if (term || session.botLeadTerm || own?.lead) {
+    if ((term || session.botLeadTerm || own?.lead) && !isLocalLeadSession(this.store, session)) {
       if (!this.assertManagementSession) throw new HostError("read_only", "当前主控任期无法验证，不能修改画布。");
       this.assertManagementSession(actorSessionId, term ?? undefined);
     }

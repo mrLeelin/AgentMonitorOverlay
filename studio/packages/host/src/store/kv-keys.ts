@@ -86,6 +86,7 @@ export const KV_KEYS: readonly KvKey[] = [
   { key: "bots.sharedSkills", scope: "global", owner: "features/bots/skills.ts", what: "本机 Bot 共有技能" },
   { key: "bots.memorySource:", scope: "bot", owner: "features/bots/memory.ts", what: "Bot 已整理的聊天消息，随 Bot 删除" },
   { key: "bots.sessionPrompt:", scope: "session", owner: "features/bots/data.ts", what: "Bot 聊天启动时解析的技能引用" },
+  { key: "bots.taskExecutor:", scope: "task", owner: "features/bots/data.ts", what: "由机器人执行的任务所保存的身份和运行设置" },
   { key: "issues.sessions", scope: "global", owner: "features/issues/service.ts", what: "问题页：每个问题最后写它的会话（留最近 300 个）" },
   { key: "sessions.inbox", scope: "global", owner: "features/sessions/inbox.ts", what: "收件箱里有待送消息的会话" },
   { key: "sessions.inbox.paused", scope: "global", owner: "features/sessions/inbox.ts", what: "用户停止会话后暂停自动投递，重启仍保持" },
@@ -93,6 +94,10 @@ export const KV_KEYS: readonly KvKey[] = [
   { key: "teamrelay.sends", scope: "global", owner: "features/teamrelay/service.ts", what: "中转：会话要发的（等人确认、已发出）" },
   { key: "teamrelay.threads", scope: "global", owner: "features/teamrelay/service.ts", what: "中转：会话发出的中转会话" },
   { key: "plane-task-drafts", scope: "global", owner: "features/teamtasks/board.ts", what: "每个 AMO 账号待发布的 Plane 草稿及重试编号" },
+  { key: "plane-bot.original-review:", scope: "task", owner: "features/teamtasks/plane-original-review.ts", what: "Plane 原工程验收版本、实测记录及接入恢复凭据" },
+  { key: "plane-unity.runs", scope: "global", owner: "features/teamtasks/plane-unity-review.ts", what: "同一项目跨工单的 Unity 验收队列、占用和录像记录" },
+  { key: "plane-bot.shared-unity:", scope: "task", owner: "store/plane-bot.ts", what: "新 Unity 工单启用单执行树、受限执行与共享验收" },
+  { key: "plane-bot.self-test:", scope: "task", owner: "store/plane-bot.ts", what: "隔离自测任务所属的 Plane 工单任务，用于隔离工具权限和回传证据" },
   // 远程
   { key: "remote.enabled", scope: "global", owner: "features/remote/service.ts", what: "远程为哪个账号打开（默认关闭）" },
   { key: "remote.pairs", scope: "global", owner: "features/remote/service.ts", what: "配对的设备" },
@@ -133,3 +138,4 @@ export const kvPrefixes = (scope: "session" | "task" | "workspace"): string[] =>
 export const MCP_SESSION_PREFIX = "mcp-identity:session:";
 export const MCP_TOKEN_PREFIX = "mcp-identity:token:";
 export const MESSAGE_PURPOSE_PREFIX = "message-purpose:";
+export const TASK_EXECUTOR_PREFIX = "bots.taskExecutor:";

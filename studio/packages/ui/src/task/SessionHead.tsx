@@ -52,8 +52,8 @@ export function SessionHead({
   /** Absent where Focus would not show the task (an archived one). */
   onTrack?(): void;
   onRename(title: string): void;
-  onTerminal(): void;
-  onFork(): void;
+  onTerminal?(): void;
+  onFork?(): void;
   onArchive(): void;
   onError(text: string): void;
   /** 绑定到待办 (问题 #10): absent where it cannot be done (a plain browser, a remote task's copy). */
@@ -68,7 +68,7 @@ export function SessionHead({
   const fail = (err: unknown) => onError(err instanceof HostApiError ? err.message : String(err));
   const dir = remote ? undefined : workdir;
   // DSH sessions (stage 17) have no terminal of their own to hand to, and no fork.
-  const terminal = !session.archivedAt && !remote && session.writer !== "terminal-handoff" && (session.runtime === "codex" || (session.runtime === "claude" && session.kind !== "sub"));
+  const terminal = onTerminal && !session.archivedAt && !remote && session.writer !== "terminal-handoff" && (session.runtime === "codex" || (session.runtime === "claude" && session.kind !== "sub")) ? onTerminal : undefined;
   const pick = (f: () => void) => () => {
     setSessionMenu(null);
     f();
@@ -116,7 +116,7 @@ export function SessionHead({
           <span className="bar-label">{tracked ? "追踪中" : "追踪"}</span>
         </button>
       )}
-      {!session.archivedAt && !remote && (session.runtime === "codex" || (session.runtime === "claude" && session.kind !== "sub")) && (
+      {onFork && !session.archivedAt && !remote && (session.runtime === "codex" || (session.runtime === "claude" && session.kind !== "sub")) && (
         <>
           {onTrack && <span className="head-sep" aria-hidden="true" />}
           <button type="button" className="bar-btn labeled" aria-label="分支" title="分支：从这里分出一个新会话，原会话不受影响" disabled={busy || !session.runtimeRef} onClick={onFork} data-testid="session-fork">
@@ -171,7 +171,7 @@ export function SessionHead({
               role="menuitem"
               title={session.runtime === "claude" ? "交给终端里的 Claude 继续，工作台暂时只读" : "终端接入同一会话，两边都能输入"}
               disabled={busy || !session.runtimeRef || (session.runtime === "claude" && session.status === "running")}
-              onClick={pick(onTerminal)}
+              onClick={pick(terminal)}
               data-testid="session-terminal"
             >
               在终端打开

@@ -68,6 +68,7 @@ interface ThreadProps {
   link: HostLink;
   leadDirectory?: LeadDirectory;
   leadReadOnly?: boolean;
+  lockPermission?: boolean;
   messageAction?: React.ContextType<typeof BotConversation>["messageAction"];
   bots: readonly StudioBot[];
   botsEnabled: boolean;
@@ -129,7 +130,7 @@ interface ThreadProps {
 
 
 /** Conversation of one session plus its composer. */
-export function Thread({ link, bots, botsEnabled, botBlock, emptyBot, botChat = false, composerNotice, presets, session, firstMessage, profile, profiles = [], subsessionNotes = [], tasks = [], sessions = [], projects, items, annotations, annotationRefs, model, busy, onApprove, onJump, onSend, onInterrupt, onDelivery, onSaveAnnotation, onEditAnnotation, onDeleteAnnotation, onBookmark, initialScroll, atPassage = false, onError, decisions = [], remote, leadDirectory, leadReadOnly, messageAction }: ThreadProps) {
+export function Thread({ link, bots, botsEnabled, botBlock, emptyBot, botChat = false, composerNotice, presets, session, firstMessage, profile, profiles = [], subsessionNotes = [], tasks = [], sessions = [], projects, items, annotations, annotationRefs, model, busy, onApprove, onJump, onSend, onInterrupt, onDelivery, onSaveAnnotation, onEditAnnotation, onDeleteAnnotation, onBookmark, initialScroll, atPassage = false, onError, decisions = [], remote, leadDirectory, leadReadOnly, lockPermission, messageAction }: ThreadProps) {
   const scroller = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
   const [atBottom, setAtBottom] = useState(true);
@@ -870,7 +871,7 @@ ${d}` : restored));
             <MentionList mentions={mentions} />
             <SlashMenu slash={slash} />
             <div className="chat-bar">
-              <SessionOptionsBar link={link} session={session} attach={attach} composerDisabled={readOnly} profile={profile} presets={presets} disabled={readOnly || isRemote} tasks={tasks} sessions={sessions} projects={projects ?? []} botChat={botChat} />
+              <SessionOptionsBar link={link} session={session} attach={attach} composerDisabled={readOnly} profile={profile} presets={presets} disabled={readOnly || isRemote} tasks={tasks} sessions={sessions} projects={projects ?? []} botChat={botChat} lockPermission={lockPermission} />
               <div className="chat-send-actions">
                 <span
                   className="composer-hint"

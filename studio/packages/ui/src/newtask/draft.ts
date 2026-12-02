@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { HostRoutes, ModelProfile, NewTaskInput, Session, SessionOptions, SubsessionSetup, Task } from "@amo-studio/protocol";
-import { call, type HostLink } from "../host/client.js";
+import { defaultBotPermission, supportsBotRuntime, type HostRoutes, type ModelProfile, type NewTaskInput, type Session, type SessionOptions, type SubsessionSetup, type Task } from "@amo-studio/protocol";
+import { call, HostApiError, type HostLink } from "../host/client.js";
 import { defaultProfile, rememberProfile, rememberWorkspace, repick } from "../lib/profiles.js";
 import { isHiddenPick, rememberPick, type ModelPick } from "../lib/recents.js";
 import { subSessionSetups, withMentionRefs, type MentionPick, type SubSessionSpec } from "../attach/mentions.js";
@@ -20,10 +20,12 @@ export interface TaskDraft {
   pick: ModelPick;
   /** Effort and permissions; the model comes from `pick`. */
   options: Omit<SessionOptions, "model">;
-  /** 主控 (stage 16): the task coordinates its topic (or project). */
-  lead?: boolean;
+  /** Coordinate a task in the selected topic with a local read-only session. */
+  localLead?: boolean;
   /** Explicit Goal mode; the first sentence is the native objective. */
   goal?: DraftGoal;
+  /** The Bot selected to start the task's first session. */
+  executor?: { id: string; name: string };
   /**
    * What the「@名字」in the text point at (2026-10-29: projects, tasks, sessions, as in a session's composer); the first
    * message says so (withMentionRefs). Never the task's own project or topic.
@@ -52,8 +54,9 @@ function load(profiles: readonly ModelProfile[]): TaskDraft {
       topicId: typeof d.topicId === "string" ? d.topicId : null,
       pick,
       options: d.options && typeof d.options === "object" ? d.options : {},
-      ...(d.lead === true ? { lead: true } : {}),
+      ...(d.localLead === true && typeof d.topicId === "string" && d.topicId ? { localLead: true } : {}),
       ...(d.goal && typeof d.goal === "object" ? { goal: { tokenBudget: typeof d.goal.tokenBudget === "string" ? d.goal.tokenBudget : "", roundBudget: typeof d.goal.roundBudget === "string" ? d.goal.roundBudget : "" } } : {}),
+      ...(typeof d.executor?.id === "string" && typeof d.executor.name === "string" ? { executor: { id: d.executor.id, name: d.executor.name } } : {}),
       ...(d.refs && typeof d.refs === "object" ? { refs: cleanRefs(d.refs) } : {}),
     };
   } catch {
@@ -120,6 +123,7 @@ export function useTaskDraft(profiles: readonly ModelProfile[], initial?: Partia
   const update = useCallback((patch: Partial<TaskDraft>) => {
     setDraft((cur) => {
       const next = { ...cur, ...patch };
+      if (!next.topicId) delete next.localLead;
       if (patch.pick && patch.pick.profileId !== cur.pick.profileId) next.options = {};
       if (!isolated) save(next);
       return next;
@@ -138,25 +142,34 @@ export function useTaskDraft(profiles: readonly ModelProfile[], initial?: Partia
 
 /**
  * Creates the task: `file` only files it in 待办 (no session, no model call); otherwise its first session starts.
- * `onCanvas`: a task in a topic also goes on that topic's canvas ("显示在画布上"). `attachments`: uploaded images that go
- * with the first message, or stay with a filed task until its first session starts.
+ * Uploaded images go with the first message, or stay with a filed task until its first session starts.
  */
 /** `resumeFrom` (接续已有会话, 2026-11-05): the outside Claude session the first session goes on from; the text may be empty then. */
 export type CreateTaskFromDraft = (input: NewTaskInput) => Promise<{ task: Task; session: Session | null; existing?: boolean }>;
 
-export async function submitDraft(link: HostLink, draft: TaskDraft, file: boolean, onCanvas = false, attachments: readonly string[] = [], resumeFrom?: string, subsessions?: readonly SubsessionSetup[], goalRuntime?: ModelProfile["runtime"], worktree?: WorktreeChoice, create?: CreateTaskFromDraft): Promise<{ task: Task; session: Session | null }> {
+export const LOCAL_LEAD_MODEL_REQUIRED = "主控任务需要支持只读的 Codex、Claude 或 DeepSeek 模型。";
+export const supportsLocalLead = (runtime?: ModelProfile["runtime"]): boolean => !!runtime && supportsBotRuntime(runtime);
+
+export async function submitDraft(link: HostLink, draft: TaskDraft, file: boolean, attachments: readonly string[] = [], resumeFrom?: string, subsessions?: readonly SubsessionSetup[], runtime?: ModelProfile["runtime"], worktree?: WorktreeChoice, create?: CreateTaskFromDraft): Promise<{ task: Task; session: Session | null }> {
   if ((!create || draft.goal) && readPendingGoalStart()) throw new Error("已有一次 Goal 开启尚未完成，请回到新建任务页重试或进入已建会话。");
-  if (draft.lead) throw new Error("请先选择机器人带队。");
+  if (draft.executor && (file || resumeFrom || draft.goal || create)) throw new Error("执行机器人需要在本机直接开始新的任务会话。");
+  const localLead = !!draft.topicId && draft.localLead === true;
+  if (localLead) {
+    if (!supportsLocalLead(runtime)) throw new Error(LOCAL_LEAD_MODEL_REQUIRED);
+    if (resumeFrom || worktree || draft.executor || create) throw new Error("主控任务需要使用所选模型启动新的本地只读会话。");
+  }
   const text = draftText(draft);
   if (draft.goal && (file || resumeFrom || attachments.length)) throw new Error(file ? "Goal 需要直接开始，不能放进待办。" : resumeFrom ? "接续已有会话请在会话内开启 Goal。" : "Goal 直接启动暂不带图片，请关闭 Goal 发送图片，再在会话内开启。");
-  const goal = draft.goal ? draftGoalInput(text, draft.goal, goalRuntime) : undefined;
+  const goal = draft.goal ? draftGoalInput(text, draft.goal, runtime) : undefined;
   // 子会话设定 named in the first message (2026-11-05): kept by the Host for the task's first session.
   const setups = subsessions ?? (draft.refs ? subSessionSetups(draft.text, new Map(Object.entries(draft.refs))) : []);
   const options: SessionOptions = { ...draft.options, ...(draft.pick.model ? { model: draft.pick.model } : {}) };
+  if (localLead) options.permission = defaultBotPermission(runtime ?? "");
   const request: NewTaskInput = {
     ...(draft.title.trim() ? { title: draft.title.trim() } : file || goal ? { title: text.split("\n")[0]!.slice(0, 60) } : {}),
     workspaceId: draft.projectId,
     topicId: draft.topicId,
+    ...(localLead ? { lead: true, leadMode: "local" as const } : {}),
     // The native setter may fail after the task exists. Keep the objective visible on that task too.
     ...(goal ? { description: text } : {}),
     ...(worktree ? { worktree } : {}),
@@ -165,20 +178,29 @@ export async function submitDraft(link: HostLink, draft: TaskDraft, file: boolea
       ? { firstMessage: attachments.length ? { text, attachments: [...attachments] } : text }
       : { firstSession: { profileId: draft.pick.profileId, ...(!goal && text ? { text } : {}), ...(Object.keys(options).length ? { options } : {}), ...(attachments.length ? { attachments: [...attachments] } : {}), ...(resumeFrom ? { resumeFrom } : {}), ...(setups.length ? { subsessions: [...setups] } : {}) } }),
   };
-  const created = create ? await create(request) : { ...await call(link, "POST /api/tasks", {}, request), existing: false };
+  let created: Awaited<ReturnType<CreateTaskFromDraft>>;
+  try {
+    created = create ? await create(request) : draft.executor
+      ? await call(link, "POST /api/tasks/execute-with-bot", {}, { ...request, executorBotId: draft.executor.id })
+      : await call(link, "POST /api/tasks", {}, request);
+  } catch (err) {
+    if (draft.executor && err instanceof HostApiError && err.status === 404 && err.message.startsWith("no route for ")) {
+      throw new Error("当前 Studio 后台版本不支持从新建任务启动机器人。草稿已保留，请在会话结束后重启新版 Studio。");
+    }
+    throw err;
+  }
   if (created.existing) return created;
   if (goal && created.session) {
     // Persist before activation: an error or a renderer reload must not turn Retry into a duplicate task.
-    const pending = { taskId: created.task.id, sessionId: created.session.id, goal, ...(onCanvas && created.task.topicId ? { onCanvas: true } : {}) };
+    const pending = { taskId: created.task.id, sessionId: created.session.id, goal };
     savePendingGoalStart(pending);
     await activateDraftGoal(link, pending);
   }
-  if (!file) {
+  if (!file && !draft.executor) {
     rememberProfile(draft.pick.profileId);
     rememberPick(draft.pick);
   }
   if (draft.projectId) rememberWorkspace(draft.projectId);
-  if (!goal && onCanvas && created.task.topicId) await call(link, "PUT /api/tasks/:id/canvas", { id: created.task.id }, { onCanvas: true });
   return created;
 }
 

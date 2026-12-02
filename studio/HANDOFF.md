@@ -30,8 +30,9 @@
 
 - Orca Bots 迁移在 `feat/studio-bots`。本机 Bot、头像、主聊天与 `@` 路由、群组、值守、独立工作树和通用 Webhook 已接入。单个 Bot 的分区设置、独立资料目录、巡视和记忆整理已接入。群聊支持近期同群记录及 Bot 代用户向群成员提问。第三方连接器、移动端和跨设备 Bot 尚待补齐。见 `plans/studio-bots.md`。
 
-- 机器人带队已接入源码版。本地可从 Bot 原对话、专题画布或任务任命，旧树从原主控卡选「绑定机器人」。等待当前工作区会话空闲后，由人双击本工作区根目录 `restart-amo.bat` 构建并加载 Host 和界面。脚本使用 `studio/.data`，先检查运行会话，关闭后备份数据库再升级。方案见 `plans/bot-topic-leads.md`。
+- 新建任务先选专题，才可开启「主控任务」，使用所选模型启动只读协调会话。机器人带队从团队工单接单发起，旧树可从原主控卡选「绑定机器人」。等待当前工作区会话空闲后，由人双击本工作区根目录 `restart-amo.bat` 构建并加载 Host 和界面。脚本使用 `studio/.data`，先检查运行会话，关闭后备份数据库再升级。方案见 `plans/bot-topic-leads.md`。
 - 同一个机器人可接多张 Plane 工单，在各自专题带队。接单时可选独立工作树（默认）或项目原目录，接单后锁定。侧栏工单摘要可展开查看执行、排队和验收状态。源码版同上手动加载，数据库第 49 版保存新单和返工队列。团队环境中的多单接单、两轮验收与通知仍待业务验收。入口与配套 Plane API 覆盖层更新见 `integrations/plane/README.md`。
+- 新 Unity 工单按批准版本共用总主控分配的稀疏执行树。机器人排入共享 Unity 工程实测并生成专题验收文档，人工做最终验收。真实 Unity 项目、运行入口和录像仍待业务验收。见 `plans/plane-original-project-review.md`。
 - Studio 接入 Unity 方案待确认：首版在会话点击 `@Prefab`，打开对应工程并选中资源。方案见 `plans/studio-unity-connection.md`。
 
 - 输入框快捷项方案待确认：在 `/` 菜单按项目和公用分组，可配置提示词与子会话快捷项。方案见 `plans/composer-shortcuts.md`。

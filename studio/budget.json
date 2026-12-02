@@ -11,7 +11,7 @@
     },
     "gpt": {
       "limit": 300,
-      "used": 223
+      "used": 250
     },
     "claude": {
       "limit": 300,
@@ -1532,6 +1532,141 @@
       "at": "2026-11-28T10:21:36.013Z",
       "provider": "gpt",
       "note": "TALUO-16 actual Studio intake using user Bot, planning turn"
+    },
+    {
+      "at": "2026-11-30T16:46:33.977Z",
+      "provider": "gpt",
+      "note": "Plane round 3 isolated company Codex functional evidence"
+    },
+    {
+      "at": "2026-12-01T04:34:58.906Z",
+      "provider": "gpt",
+      "note": "TALUO-30 real Company Codex managed acceptance expected turn 1"
+    },
+    {
+      "at": "2026-12-01T04:34:58.909Z",
+      "provider": "gpt",
+      "note": "TALUO-30 real Company Codex managed acceptance expected turn 2"
+    },
+    {
+      "at": "2026-12-01T04:34:58.911Z",
+      "provider": "gpt",
+      "note": "TALUO-30 real Company Codex managed acceptance expected turn 3"
+    },
+    {
+      "at": "2026-12-01T04:45:12.506Z",
+      "provider": "gpt",
+      "note": "TALUO-30 real Company Codex managed acceptance observed already-started turn 4"
+    },
+    {
+      "at": "2026-12-01T04:45:12.508Z",
+      "provider": "gpt",
+      "note": "TALUO-30 real Company Codex managed acceptance observed already-started turn 5"
+    },
+    {
+      "at": "2026-12-01T04:45:12.510Z",
+      "provider": "gpt",
+      "note": "TALUO-30 real Company Codex managed acceptance observed already-started turn 6"
+    },
+    {
+      "at": "2026-12-01T04:45:12.512Z",
+      "provider": "gpt",
+      "note": "TALUO-30 real Company Codex managed acceptance observed already-started turn 7"
+    },
+    {
+      "at": "2026-12-01T04:45:12.513Z",
+      "provider": "gpt",
+      "note": "TALUO-30 real Company Codex managed acceptance reserved automatic continuation 8"
+    },
+    {
+      "at": "2026-12-01T04:45:12.514Z",
+      "provider": "gpt",
+      "note": "TALUO-30 real Company Codex managed acceptance reserved automatic continuation 9"
+    },
+    {
+      "at": "2026-12-01T04:45:12.516Z",
+      "provider": "gpt",
+      "note": "TALUO-30 real Company Codex managed acceptance reserved automatic continuation 10"
+    },
+    {
+      "at": "2026-12-01T04:53:37.994Z",
+      "provider": "gpt",
+      "note": "TALUO-30 real Company Codex managed acceptance observed automatic turn 11"
+    },
+    {
+      "at": "2026-12-01T04:53:37.998Z",
+      "provider": "gpt",
+      "note": "TALUO-30 real Company Codex managed acceptance reserved automatic continuation 12"
+    },
+    {
+      "at": "2026-12-01T04:53:38.000Z",
+      "provider": "gpt",
+      "note": "TALUO-30 real Company Codex managed acceptance reserved automatic continuation 13"
+    },
+    {
+      "at": "2026-12-01T04:53:38.002Z",
+      "provider": "gpt",
+      "note": "TALUO-30 real Company Codex managed acceptance reserved automatic continuation 14"
+    },
+    {
+      "at": "2026-12-01T04:53:38.004Z",
+      "provider": "gpt",
+      "note": "TALUO-30 real Company Codex managed acceptance reserved automatic continuation 15"
+    },
+    {
+      "at": "2026-12-01T09:26:51.984Z",
+      "provider": "gpt",
+      "note": "Plane TALUO-31 live worktree acceptance: Bot intake and dispatch"
+    },
+    {
+      "at": "2026-12-01T09:26:51.987Z",
+      "provider": "gpt",
+      "note": "Plane TALUO-31 live worktree acceptance: worker changes and submits"
+    },
+    {
+      "at": "2026-12-01T09:26:51.988Z",
+      "provider": "gpt",
+      "note": "Plane TALUO-31 live worktree acceptance: lead reviews and submits"
+    },
+    {
+      "at": "2026-12-01T09:26:51.989Z",
+      "provider": "gpt",
+      "note": "Plane TALUO-31 live worktree acceptance: workflow follow-up if triggered"
+    },
+    {
+      "at": "2026-12-01T09:55:03.771Z",
+      "provider": "gpt",
+      "note": "Plane TALUO-32 JellybeanUnity 公司Codex rehearsal: lead intake"
+    },
+    {
+      "at": "2026-12-01T09:55:03.773Z",
+      "provider": "gpt",
+      "note": "Plane TALUO-32 JellybeanUnity 公司Codex rehearsal: first worker"
+    },
+    {
+      "at": "2026-12-01T09:55:03.774Z",
+      "provider": "gpt",
+      "note": "Plane TALUO-32 JellybeanUnity 公司Codex rehearsal: lead reviews prerequisite"
+    },
+    {
+      "at": "2026-12-01T09:55:03.775Z",
+      "provider": "gpt",
+      "note": "Plane TALUO-32 JellybeanUnity 公司Codex rehearsal: dependent worker"
+    },
+    {
+      "at": "2026-12-01T09:55:03.776Z",
+      "provider": "gpt",
+      "note": "Plane TALUO-32 JellybeanUnity 公司Codex rehearsal: lead reviews and submits"
+    },
+    {
+      "at": "2026-12-01T09:55:03.777Z",
+      "provider": "gpt",
+      "note": "Plane TALUO-32 JellybeanUnity 公司Codex rehearsal: possible automatic delivery follow-up"
+    },
+    {
+      "at": "2026-12-01T09:55:03.778Z",
+      "provider": "gpt",
+      "note": "Plane TALUO-32 JellybeanUnity 公司Codex rehearsal: possible automatic delivery follow-up"
     }
   ]
 }

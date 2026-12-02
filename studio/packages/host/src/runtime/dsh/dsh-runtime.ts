@@ -5,7 +5,7 @@ import type { Store } from "../../store/store.js";
 import { newId } from "../../store/store.js";
 import { MCP_SESSION_HEADER, type McpIdentities } from "../../mcp/identity.js";
 import { DSH_DEFAULT_PERMISSION, DSH_PERMISSIONS, dshPermissionMode } from "../choices.js";
-import { botSessionPrompt, botTaskInstructions, isBotTask, isReadOnlyTask, newChatOptions, updatedChatOptions } from "../../features/bots/data.js";
+import { botSessionPrompt, botTaskInstructions, isBotTask, isReadOnlyTask, newChatOptions, taskExecutor, updatedChatOptions } from "../../features/bots/data.js";
 import type { CredentialReader } from "../credentials.js";
 import { RuntimeBase, STOP_GRACE_MS, type SendMode, type SendOptions, type SessionRuntimeApi } from "../runtime.js";
 import { withDelivery } from "../items.js";
@@ -390,7 +390,7 @@ export class DshRuntime extends RuntimeBase implements SessionRuntimeApi {
     const readOnly = isReadOnlyTask(this.store, input.taskId, "dsh", options);
     const permission = dshPermissionMode(options.permission);
     const cwd = input.cwd ?? input.workspace.path;
-    const extra = bot || readOnly ? { list: [], key: "" } : this.extraMcp({ workspaceId: input.workspace.id, cwd, ...(options.mcp ? { mcp: options.mcp } : {}) });
+    const extra = bot || readOnly || taskExecutor(this.store, input.taskId) ? { list: [], key: "" } : this.extraMcp({ workspaceId: input.workspace.id, cwd, ...(options.mcp ? { mcp: options.mcp } : {}) });
     input.beforeStart?.();
     const token = this.options.identities?.issue(bot);
     const conn = this.spawn(cwd, profile, permission, `new-${Date.now()}`, options.model);
@@ -1341,7 +1341,7 @@ export class DshRuntime extends RuntimeBase implements SessionRuntimeApi {
   private extraMcp(target: Id | { workspaceId: Id; cwd: string; mcp?: Record<string, boolean> }, forLaunch = true): { list: unknown[]; key: string } {
     if (typeof target === "string") {
       const session = this.store.getSession(target);
-      if (session && (isBotTask(this.store, session.taskId) || this.readOnlyTask(session))) return { list: [], key: "" };
+      if (session && (isBotTask(this.store, session.taskId) || this.readOnlyTask(session) || taskExecutor(this.store, session.taskId))) return { list: [], key: "" };
     }
     let plan: McpLaunch | undefined;
     try {

@@ -3,6 +3,8 @@ import type { Id, Timestamp } from "./entities.js";
 export type PlannedTaskExecution =
   | { kind: "project" }
   | { kind: "worktree"; baseCommit: string; branch?: string;
+      /** Literal file or directory paths relative to the selected project. Omitted selects a full checkout. */
+      sparsePaths?: string[];
       /** Subset of dependsOn, with the same planned keys or existing task IDs. */
       integrateFrom?: string[] };
 
@@ -27,6 +29,7 @@ export interface TaskWorktreeTarget {
   id: Id;
   cwd: string;
   baseCommit: string;
+  sparsePaths?: string[];
 }
 
 export interface WorktreeIntegrationRequirement {
@@ -70,6 +73,7 @@ export interface TaskWorktreeIntegrations {
 }
 
 export interface WorktreeIntegrationRoutes {
+  "POST /api/tasks/:id/worktree-paths": { req: { paths: string[] }; res: TaskWorktreeTarget };
   "GET /api/tasks/:id/worktree-integrations": { req: void; res: TaskWorktreeIntegrations };
   "POST /api/tasks/:id/worktree-integrations": { req: WorktreeIntegrationInput; res: WorktreeIntegrationReceipt };
   "POST /api/tasks/:id/worktree-integrations/:operationId/review": { req: WorktreeIntegrationReviewInput; res: WorktreeIntegrationReceipt };

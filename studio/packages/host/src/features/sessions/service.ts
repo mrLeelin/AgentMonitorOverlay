@@ -11,8 +11,8 @@ import { readSetups, rememberSetups } from "./setups.js";
 import { newId } from "../../store/store.js";
 import type { ContextBreakdown, SessionContextUsage, SessionForkOptions, SessionForkRequest, SessionGoalState, SessionGoalUpdate } from "@amo-studio/protocol";
 import { createForkWorktree, forkGitOptions } from "./fork-worktree.js";
-import { planeManagedScope } from "../../store/plane-bot.js";
-import { assertBotTaskEnabled, isBotHome, isBotTask } from "../bots/data.js";
+import { planeManagedScope, planeSharedUnityWorker } from "../../store/plane-bot.js";
+import { assertBotTaskEnabled, isBotHome, isBotTask, taskExecutor } from "../bots/data.js";
 import { hasLeadAppointment } from "../../core/bot-lead-access.js";
 
 /** Most images one message can carry. */
@@ -80,7 +80,11 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
     if (!Object.keys(input).length) throw new HostError("bad_request", "请填写 Goal 目标或状态。");
     if (input.status !== "paused" || input.objective !== undefined) assertBotTaskEnabled(this.store, session.taskId);
     if (!this.runtime.setGoal) throw new HostError("bad_request", "这个 Agent 尚未接入原生 Goal。");
-    return this.wrap(() => this.runtime.setGoal!(sessionId, input));
+    const firstWork = input.status !== "paused" && this.f.tasks.isUnstartedTopicTodo(session.taskId);
+    return this.wrap(() => this.runtime.setGoal!(sessionId, input)).then((state) => {
+      if (firstWork && session.taskId && state.goal?.status === "active") this.f.tasks.startFiledTask(session.taskId);
+      return state;
+    });
   }
 
   clearGoal(sessionId: Id): Promise<SessionGoalState> {
@@ -152,6 +156,7 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
     const runtime = this.store.getSession(sessionId)?.runtime ?? "?";
     const slow = setTimeout(() => this.log(`${sessionId} (${runtime}): a message from the person is still on its way after ${SLOW_SEND_MS} ms`), SLOW_SEND_MS);
     slow.unref?.();
+    const firstWork = options.purpose !== "inquiry" && options.purpose !== "notification" && this.f.tasks.isUnstartedTopicTodo(session.taskId);
     let result: { mode: SendMode };
     try {
       result = await this.wrap(() => this.runtime.sendMessage(sessionId, composeRoleUpdate(text ?? "", update.lines), images, { ...options, skillText: options.skillText ?? text }));
@@ -166,7 +171,10 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
     // A read-only question or automatic notice does not authorize resuming work the person deliberately paused.
     if (options.purpose !== "inquiry" && options.purpose !== "notification") {
       this.inbox.resume(sessionId);
-      if (session.taskId && result.mode !== "queue") this.host.reportTaskExecutionStarted(session.taskId);
+      if (session.taskId && result.mode !== "queue") {
+        if (firstWork) this.f.tasks.startFiledTask(session.taskId);
+        this.host.reportTaskExecutionStarted(session.taskId);
+      }
     }
     return result;
   }
@@ -306,7 +314,7 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
   async forkOptions(sessionId: Id): Promise<SessionForkOptions> {
     const s = this.requireTurnForkSession(sessionId);
     const cwd = s.cwd ?? this.store.getWorkspace(s.workspaceId)?.path;
-    if (s.taskId && planeManagedScope(this.store, s.taskId)?.use_worktree === 0) return { git: null };
+    if (planeSharedUnityWorker(this.store, s.taskId) || s.taskId && planeManagedScope(this.store, s.taskId)?.use_worktree === 0) return { git: null };
     return { git: cwd && !this.isLeadSession(s) ? await this.wrap(() => forkGitOptions(cwd)) : null };
   }
 
@@ -314,7 +322,11 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
     const s = this.requireSession(sessionId);
     assertBotTaskEnabled(this.store, s.taskId);
     if (s.archivedAt) throw new HostError("read_only", "archived sessions cannot be forked");
+    if (profileId && profileId !== s.profileId && taskExecutor(this.store, s.taskId)) throw new HostError("bad_request", "机器人任务的分支须沿用原会话的模型渠道。");
     if (profileId) this.requireProfile(profileId);
+    if (planeSharedUnityWorker(this.store, s.taskId) && (target?.newWorktree || profileId && this.requireProfile(profileId).runtime !== "codex")) {
+      throw new HostError("conflict", "共享 Unity 工单的分支会话须沿用同一棵执行工作树，并使用 Codex。");
+    }
     if (!target) return this.f.tasks.trackSessionStart(s.taskId, () => this.wrap(() => this.runtime.fork(sessionId, profileId)));
     this.requireTurnForkSession(sessionId);
     const turn = this.store.getItem(target.turnItemId);
@@ -400,6 +412,7 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
     const s = this.requireSession(sessionId);
     if (hasLeadAppointment(this.store, s.taskId)) throw new HostError("read_only", "任命主控会话不能交给终端。");
     if (isBotTask(this.store, s.taskId)) throw new HostError("read_only", "Bot 聊天由 Studio 管理，不能交给终端。");
+    if (taskExecutor(this.store, s.taskId)) throw new HostError("read_only", "机器人任务的会话由 Studio 管理，不能交给终端。");
     if (s.archivedAt) throw new HostError("read_only", "archived sessions cannot be opened in a terminal");
     if (s.runtime === "claude") return this.handToTerminal(s, launch);
     const info = await this.wrap(() => this.runtime.attachInfo(sessionId));

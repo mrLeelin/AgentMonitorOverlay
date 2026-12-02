@@ -9,10 +9,12 @@ import { Modal } from "../lib/Modal.js";
 import { Markdown } from "../lib/markdown.js";
 import { revealInExplorer } from "../lib/openin.js";
 import { TaskWorkflow } from "../task/TaskWorkflow.js";
+import { AcceptanceChecks } from "../task/AcceptanceChecks.js";
 import { teamBoardMessage } from "./SharedTeamBoard.js";
 import { PlaneBotPlan, PlaneBotReplanControl } from "./PlaneBotPlan.js";
+import { PlaneOriginalReview } from "./PlaneOriginalReview.js";
 import { PlaneBotReviewDialog } from "./PlaneBotReviewDialog.js";
-import { planeBotArchiveReason } from "./planeBotAttention.js";
+import { planeBotArchiveReason, planeBotNeedsReplan } from "./planeBotAttention.js";
 import "./plane-bot.css";
 
 const status: Record<PlaneBotJob["state"], string> = {
@@ -25,7 +27,7 @@ function writebackFailed(job: Pick<PlaneBotJob, "state" | "error" | "failureStag
   return job.state === "failed" && (job.failureStage === "writeback" || !job.failureStage && (taskDone || job.error === "不支持的工作项操作"));
 }
 
-export function planeBotStatus(job: Pick<PlaneBotJob, "state" | "error" | "failureStage" | "mode" | "baseDrift" | "requesterReview" | "archiveReason" | "manualIntake">, taskDone = false): string {
+export function planeBotStatus(job: Pick<PlaneBotJob, "state" | "error" | "failureStage" | "mode" | "baseDrift" | "requesterReview" | "archiveReason" | "manualIntake" | "rootTaskId">, taskDone = false): string {
   const archiveReason = planeBotArchiveReason(job);
   if (archiveReason === "requester-confirmed") return "发起人已评论验收通过，可以归档";
   if (archiveReason === "done") return "Plane 原单已进入 Done，可以归档";
@@ -33,6 +35,7 @@ export function planeBotStatus(job: Pick<PlaneBotJob, "state" | "error" | "failu
   if (archiveReason === "original-archived") return "Plane 原单已归档，可以归档本地专题";
   if (archiveReason === "original-missing") return "在 Plane 原项目中已找不到原单，可以归档本地专题";
   if (job.state === "sent" && job.requesterReview === "waiting") return "已通知发起人，等待验收";
+  if (planeBotNeedsReplan(job)) return "项目基准已变化，需要重新分析";
   if (job.manualIntake && job.state === "review") return "请到工程中验收";
   if (job.manualIntake && job.state === "executing") return "机器人正在处理";
   if (writebackFailed(job, taskDone)) return job.mode === "managed" ? "已验收，回写待处理" : "交付已验收，Plane 回写失败";
@@ -123,6 +126,7 @@ export function PlaneBotDeliveryCard({ link, job, onJobChange, onReload, onOpen,
   };
   const evidence = !compact && <>
     <div><strong>交付摘要</strong><p className="plane-bot-evidence">{delivery.summary}</p></div>
+    <AcceptanceChecks checks={delivery.acceptanceChecks} />
     {verificationLong ? <details><summary>验证记录</summary><p className="plane-bot-evidence">{delivery.verification}</p></details>
       : <div><strong>验证记录</strong><p className="plane-bot-evidence">{delivery.verification}</p></div>}
   </>;
@@ -180,6 +184,7 @@ export function PlaneBotDeliveryCard({ link, job, onJobChange, onReload, onOpen,
       {check?.taskId && check.sessionId && <button className="btn-ghost small" type="button" onClick={() => onOpen(check.taskId!, check.sessionId!)}>打开 Bot 聊天</button>}
     </div>;
   return <section className="plane-bot-delivery-card" data-layout={pageActions ? "page" : undefined} aria-label="交付">
+    {job.originalReview && <PlaneOriginalReview key={job.originalReview.commit ?? job.originalReview.resultId} link={link} job={job} onJobChange={onJobChange} onReload={onReload} onOpen={onOpen} />}
     {pageActions ? <>
       <div className="plane-bot-page-evidence">{evidence}{checkFeedback}</div>
       <div className="plane-bot-page-tools">{engineering}{controls}{pageActions}</div>
@@ -297,8 +302,9 @@ export function PlaneBotIntakeDialog({ link, item, source, viewerId, projects, p
     {pending && <PlaneBotPlan key={planHash} link={link} job={pending} busy={busy}
       approve={(execution) => { if (planHash) void approve(planHash, execution); }}
       decline={() => { if (planHash) void decline(planHash); }} />}
-    {job && !job.manualIntake && <PlaneBotReplanControl link={link} job={job} busy={busy} replan={(workspaceId) => void update(() => call(link, "POST /api/team-board/plane/bots/:id/jobs/:jobId/replan", { id: job.botId, jobId: job.jobId! }, { planHash: job.planHash!, workspaceId }))} />}
+    {job && <PlaneBotReplanControl link={link} job={job} busy={busy} replan={(workspaceId) => void update(() => call(link, "POST /api/team-board/plane/bots/:id/jobs/:jobId/replan", { id: job.botId, jobId: job.jobId! }, { planHash: job.planHash!, workspaceId }))} />}
     {job?.delivery && <PlaneBotDeliveryCard key={job.delivery.resultId} link={link} job={job} onJobChange={setJob} onReload={reloadJob} onOpen={onOpen} />}
+    {job?.originalReview?.canReturn && !job.delivery && <PlaneOriginalReview link={link} job={job} onJobChange={setJob} onReload={reloadJob} />}
     {job && <PlaneBotWritebackHistory job={job} />}
     {(error || job?.error) && <p className="team-return-error" role="alert">{error || job?.error}</p>}
     <div className={`settings-row end${choosing ? " plane-intake-footer" : ""}`}>
@@ -363,7 +369,8 @@ export function PlaneBotTaskAction({ link, task, tasks, job, setJob, openOrigina
       hasDelivery={!!job.delivery} awaitingReview={!task.archivedAt && job.state === "review"} onClose={() => setOpen(false)}
       footer={job.canRetry && <button type="button" className="btn-primary small" disabled={busy} onClick={() => void retry()}>{busy ? "正在处理…" : failedWriteback ? "重试回写" : "重试执行"}</button>}>
       {(reviewTarget) => <>
-        {!task.managerTaskId && <TaskWorkflow link={link} task={task} tasks={tasks} onOpenTask={(id) => onOpen(id)} planeBot reviewTarget={reviewTarget} />}
+        {!task.managerTaskId && <TaskWorkflow link={link} task={task} tasks={tasks} onOpenTask={(id) => onOpen(id)} planeBot separatePlaneReview={!!job.originalReview}
+          waitingForBot={!!job.originalReview?.unity?.botVerification && job.state === "executing"} reviewTarget={reviewTarget} />}
         {job.delivery && <PlaneBotDeliveryCard key={job.delivery.resultId} link={link} job={job} onJobChange={setJob} onOpen={onOpen} compact={!task.managerTaskId} />}
         {issue && <p className="form-error" role="alert">{issue}</p>}
         <PlaneBotWritebackHistory job={job} />

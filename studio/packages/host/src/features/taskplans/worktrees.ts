@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdir, realpath } from "node:fs/promises";
 import { lstatSync, readFileSync, readlinkSync, realpathSync } from "node:fs";
@@ -6,12 +6,46 @@ import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
 import { isManagedBy, isObjectId, type Id, type Session, type Task, type TaskResult, type TaskWorktreeEvidence, type TaskWorktreeIntegrations, type TaskWorktreeTarget, type WorktreeIntegrationInput, type WorktreeIntegrationReceipt, type WorktreeIntegrationReviewInput } from "@amo-studio/protocol";
 import { HostError } from "../../core/shared.js";
 import { newId, type Store } from "../../store/store.js";
-import { assertPlaneManagedBase, planeManagedMemberVersion, planeManagedScope } from "../../store/plane-bot.js";
+import { assertPlaneManagedBase, planeManagedMemberVersion, planeManagedScope, usesPlaneSharedCheckout, type PlaneManagedScope } from "../../store/plane-bot.js";
 import { git } from "../gitreview/git.js";
+import { prepareWorktreeDirectory, refsWorktreeStorage, type RefsWorktree } from "../sessions/refs-worktree.js";
+import { finishUnityClone, tryUnityClone, unityCacheRoot, unityProjects } from "../sessions/unity-worktree.js";
 
 const KEY = "taskplans.worktree:";
 const now = () => new Date().toISOString();
-type WorktreeSpec = { id: Id; workspaceId: Id; baseCommit: string; branch?: string; prerequisites: Id[]; target?: TaskWorktreeTarget; ready?: true; receipts: WorktreeIntegrationReceipt[] };
+type WorktreeSpec = { id: Id; workspaceId: Id; baseCommit: string; branch?: string; sparsePaths?: string[]; prerequisites: Id[]; target?: TaskWorktreeTarget; storage?: RefsWorktree; ready?: true; receipts: WorktreeIntegrationReceipt[] };
+
+export function normalizeSparsePaths(value: unknown): string[] {
+  if (!Array.isArray(value) || !value.length || value.length > 100) throw new HostError("bad_request", "请填写 1 至 100 个项目内的文件或目录。");
+  return [...new Set(value.map((value) => {
+    if (typeof value !== "string") throw new HostError("bad_request", "检出路径必须是项目内的文件或目录。");
+    const path = value.replaceAll("\\", "/").replace(/\/$/, "");
+    if (!path || path.length > 400 || /[:\u0000-\u001f]/.test(path) || path.split("/").some((part) => !part || /^\.{1,2}$|^\.git$/i.test(part) || /[ .]$/.test(part))) {
+      throw new HostError("bad_request", "检出路径须是项目相对路径，不能包含上级目录或 Git 元数据。");
+    }
+    return path;
+  }))].sort();
+}
+
+async function setSparsePaths(checkout: string, within: string, paths: string[]): Promise<void> {
+  const prefix = within.split(sep).filter(Boolean);
+  const patterns = new Set<string>();
+  // Guidance also applies when the task receives only a single source file. Unity sidecars travel with assets and their folders.
+  for (let i = 0; i <= prefix.length; i++) for (const file of ["AGENTS.md", "CLAUDE.md", ".gitattributes", ".gitignore"]) patterns.add([...prefix.slice(0, i), file].join("/"));
+  for (const path of paths) {
+    const parts = path.split("/");
+    patterns.add([...prefix, ...parts].join("/"));
+    for (let i = 1; i <= parts.length; i++) if (!parts[i - 1]!.endsWith(".meta")) patterns.add([...prefix, ...parts.slice(0, i)].join("/") + ".meta");
+    for (let i = 1; i < parts.length; i++) patterns.add([...prefix, ...parts.slice(0, i), "AGENTS.md"].join("/"));
+  }
+  const input = [...patterns].map((pattern) => "/" + pattern.replace(/[\\[\]*?]/g, "\\$&")).join("\n") + "\n";
+  await new Promise<void>((resolve, reject) => {
+    const git = execFile("git", ["sparse-checkout", "set", "--no-cone", "--stdin"], { cwd: checkout, windowsHide: true, timeout: 180_000 },
+      (error, _stdout, stderr) => error ? reject(new HostError("conflict", `无法检出指定路径。 ${stderr.trim().slice(0, 500)}`)) : resolve());
+    git.stdin?.on("error", () => {});
+    git.stdin?.end(input);
+  });
+}
 
 function localGit(cwd: string, ...args: string[]): string | null {
   try {
@@ -63,35 +97,67 @@ export class TaskPlanWorktrees {
 
   private get store(): Store { return this.getStore(); }
 
-  private spec(taskId: Id): WorktreeSpec | null {
-    return JSON.parse(this.store.getKv(KEY + taskId)?.value ?? "null") as WorktreeSpec | null;
+  private sharedKey(scope: PlaneManagedScope): Id { return `${scope.root_task_id}:${scope.plan_hash}`; }
+
+  private owner(taskId: Id): Id {
+    const scope = planeManagedScope(this.store, taskId);
+    return scope && usesPlaneSharedCheckout(this.store, scope) && !this.store.getTask(taskId)?.lead &&
+      planeManagedMemberVersion(this.store, taskId) === scope.plan_hash ? this.sharedKey(scope) : taskId;
   }
-  private save(taskId: Id, spec: WorktreeSpec): void { this.store.setKv(KEY + taskId, JSON.stringify(spec)); }
+
+  private read(key: Id): WorktreeSpec | null {
+    return JSON.parse(this.store.getKv(KEY + key)?.value ?? "null") as WorktreeSpec | null;
+  }
+  private spec(taskId: Id): WorktreeSpec | null { return this.read(this.owner(taskId)); }
+  private save(key: Id, spec: WorktreeSpec): void { this.store.setKv(KEY + key, JSON.stringify(spec)); }
+  hasSparse(taskId: Id): boolean { return !!this.spec(taskId)?.sparsePaths; }
+
+  checkSharedDispatch(managerId: Id, scope: PlaneManagedScope, paths: string[]): void {
+    const spec = this.read(this.sharedKey(scope));
+    if (!spec && (managerId !== scope.root_task_id || !paths.length)) {
+      throw new HostError("conflict", "由总主控先派执行卡并声明 execution.sparsePaths，才能建立工单共享执行树。");
+    }
+    if (paths.length) normalizeSparsePaths([...new Set(paths)]);
+    if (spec && paths.some((path) => !spec.sparsePaths?.some((existing) => path === existing || path.startsWith(existing + "/")))) {
+      throw new HostError("conflict", "工单已有共享执行树。派工沿用该目录，在执行卡用 task_worktree_add_paths 追加需要的路径。");
+    }
+  }
+
+  assignShared(managerId: Id, scope: PlaneManagedScope, paths: string[]): void {
+    this.checkSharedDispatch(managerId, scope, paths);
+    const key = this.sharedKey(scope), current = this.read(key);
+    if (!current) this.save(key, { id: newId("checkout"), workspaceId: scope.workspace_id, baseCommit: scope.base_commit,
+      sparsePaths: normalizeSparsePaths(paths), prerequisites: [], receipts: [] });
+  }
 
   checkBase(workspaceId: Id, baseCommit: string): void {
     const workspace = this.store.getWorkspace(workspaceId);
     if (!workspace || workspace.archivedAt || !isObjectId(baseCommit) || localGit(workspace.path, "rev-parse", "--verify", `${baseCommit}^{commit}`) !== baseCommit) throw new HostError("conflict", "所选项目找不到批准的 Git 工作树基准。");
   }
 
-  assign(task: Task, baseCommit: string, prerequisites: Id[], branch?: string): void {
+  assign(task: Task, baseCommit: string, prerequisites: Id[], branch?: string, sparsePaths?: string[]): void {
     const previous = this.spec(task.id);
     if (previous) {
-      if (previous.baseCommit === baseCommit && previous.workspaceId === task.workspaceId && previous.branch === branch && JSON.stringify(previous.prerequisites) === JSON.stringify(prerequisites)) return;
+      if (previous.baseCommit === baseCommit && previous.workspaceId === task.workspaceId && previous.branch === branch && JSON.stringify(previous.prerequisites) === JSON.stringify(prerequisites) &&
+          (!sparsePaths ? !previous.sparsePaths : sparsePaths.every((path) => previous.sparsePaths?.includes(path)))) return;
       throw new HostError("conflict", "任务已有冻结的工作树基准及接入范围。");
     }
-    this.save(task.id, { id: newId("checkout"), workspaceId: task.workspaceId, baseCommit, ...(branch ? { branch } : {}), prerequisites, receipts: [] });
+    this.save(task.id, { id: newId("checkout"), workspaceId: task.workspaceId, baseCommit, ...(branch ? { branch } : {}), ...(sparsePaths ? { sparsePaths } : {}), prerequisites, receipts: [] });
   }
 
   prepare(taskId: Id, beforeAllocate?: () => void): Promise<TaskWorktreeTarget | null> {
-    const prior = this.opening.get(taskId);
+    const key = this.owner(taskId);
+    const prior = this.opening.get(key);
     if (prior) return prior;
-    const opening = this.allocate(taskId, beforeAllocate).finally(() => this.opening.delete(taskId));
-    this.opening.set(taskId, opening);
+    const opening = this.allocate(taskId, key, beforeAllocate).finally(() => {
+      if (this.opening.get(key) === opening) this.opening.delete(key);
+    });
+    this.opening.set(key, opening);
     return opening;
   }
 
-  private async allocate(taskId: Id, beforeAllocate?: () => void): Promise<TaskWorktreeTarget | null> {
-    const spec = this.spec(taskId);
+  private async allocate(taskId: Id, key: Id, beforeAllocate?: () => void): Promise<TaskWorktreeTarget | null> {
+    const spec = this.read(key);
     if (!spec) return null;
     const task = this.liveTask(taskId), workspace = this.store.getWorkspace(spec.workspaceId);
     const plane = planeManagedScope(this.store, taskId);
@@ -109,25 +175,63 @@ export class TaskPlanWorktrees {
     }
     const within = relative(await realpath(root), await realpath(workspace.path));
     if (isAbsolute(within) || within === ".." || within.startsWith(`..${sep}`)) throw new HostError("conflict", "项目目录不在批准基准所属仓库内。");
-    const dir = join(dirname(root), `${basename(root)}-amo-${spec.id}`), checkout = join(dir, "worktree");
-    const target = { id: spec.id, cwd: join(checkout, within), baseCommit: spec.baseCommit };
+    const dir = join(dirname(root), `${basename(root)}-amo-${spec.id}`);
+    const target = { id: spec.id, cwd: join(dir, "worktree", within), baseCommit: spec.baseCommit, ...(spec.sparsePaths ? { sparsePaths: spec.sparsePaths } : {}) };
     if (spec.target && relative(spec.target.cwd, target.cwd) !== "") throw new HostError("conflict", "项目路径已变化，请核对原工作树位置。");
     beforeAllocate?.();
-    if (!this.sameTaskScope(task, this.liveTask(taskId))) throw new HostError("conflict", "分配工作树期间任务归属已变化。");
+    const projects = !spec.sparsePaths && (!spec.target || spec.storage) ? await unityProjects(root, workspace.path, spec.baseCommit) : [];
+    const cache = projects.length === 1 ? await unityCacheRoot(root) : undefined;
+    const storage = spec.target ? spec.storage : projects.length ? await refsWorktreeStorage(dir, cache) : undefined;
+    const checkout = join(storage?.directory ?? dir, "worktree");
+    beforeAllocate?.();
+    if (this.owner(taskId) !== key || !this.sameTaskScope(task, this.liveTask(taskId))) throw new HostError("conflict", "分配工作树期间任务归属已变化。");
     // Persist the intended directory before git creates it so recovering the same intent cannot create another checkout.
-    this.save(taskId, { ...spec, target });
-    await mkdir(dir, { recursive: true });
+    this.save(key, { ...spec, target, ...(storage ? { storage } : {}) });
+    await prepareWorktreeDirectory(dir, storage);
     const checkoutRoot = localGit(checkout, "rev-parse", "--show-toplevel");
     if (!checkoutRoot || !samePath(checkoutRoot, checkout)) {
       beforeAllocate?.();
-      await git(workspace.path, ["worktree", "add", "--detach", "--", checkout, spec.baseCommit], undefined, 180_000);
+      if (!storage || !cache || !await tryUnityClone(root, checkout, spec.baseCommit, projects, cache)) {
+        await git(workspace.path, ["worktree", "add", "--detach", ...(spec.sparsePaths ? ["--no-checkout"] : []), "--", checkout, spec.baseCommit], undefined, 180_000);
+      }
+    } else if (storage) {
+      await finishUnityClone(workspace.path, checkout, spec.baseCommit, projects);
+    }
+    if (spec.sparsePaths) {
+      if (localGit(checkout, "rev-parse", "HEAD") !== spec.baseCommit) throw new HostError("conflict", "待准备的稀疏工作树基准已变化。");
+      await setSparsePaths(checkout, within, spec.sparsePaths);
+      await git(checkout, ["read-tree", "-m", "-u", "HEAD"], undefined, 180_000);
+      await mkdir(target.cwd, { recursive: true });
     }
     const current = this.liveTask(taskId), fresh = this.spec(taskId);
-    if (!fresh || fresh.id !== spec.id || !this.sameTaskScope(task, current)) throw new HostError("conflict", "分配工作树期间任务归属已变化。");
+    if (this.owner(taskId) !== key || !fresh || fresh.id !== spec.id || !this.sameTaskScope(task, current)) throw new HostError("conflict", "分配工作树期间任务归属已变化。");
     this.assertCheckout(current, fresh);
-    this.save(taskId, { ...fresh, ready: true });
+    this.save(key, { ...fresh, ready: true });
     this.changed(taskId);
     return target;
+  }
+
+  async expand(taskId: Id, value: unknown): Promise<TaskWorktreeTarget> {
+    const added = normalizeSparsePaths(value);
+    const key = this.owner(taskId), prior = this.opening.get(key);
+    const operation = (async () => {
+      await prior;
+      const task = this.liveTask(taskId), spec = this.spec(taskId);
+      if (this.owner(taskId) !== key || !spec?.ready || !spec.sparsePaths) throw new HostError("conflict", "这张执行卡没有可追加路径的稀疏工作树。");
+      const target = this.assertCheckout(task, spec);
+      const root = localGit(target.cwd, "rev-parse", "--show-toplevel")!;
+      const sparsePaths = normalizeSparsePaths([...new Set([...spec.sparsePaths, ...added])]);
+      await setSparsePaths(root, relative(root, target.cwd), sparsePaths);
+      this.assertCheckout(this.liveTask(taskId), spec);
+      const fresh = this.spec(taskId)!;
+      const next = { ...target, sparsePaths };
+      if (this.owner(taskId) !== key) throw new HostError("conflict", "任务已离开此共享工作树。");
+      this.save(key, { ...fresh, sparsePaths, target: next });
+      this.changed(taskId);
+      return next;
+    })();
+    this.opening.set(key, operation);
+    try { return await operation; } finally { if (this.opening.get(key) === operation) this.opening.delete(key); }
   }
 
   private sameTaskScope(before: Task, after: Task): boolean {
@@ -144,6 +248,9 @@ export class TaskPlanWorktrees {
   private assertCheckout(task: Task, spec: WorktreeSpec): TaskWorktreeTarget {
     const target = spec.target, workspace = this.store.getWorkspace(spec.workspaceId);
     if (!target || !workspace || workspace.archivedAt || task.workspaceId !== workspace.id) throw new HostError("conflict", "任务的独立工作树尚未可用。");
+    if (spec.storage && !samePath(localGit(target.cwd, "rev-parse", "--show-toplevel") ?? "", join(spec.storage.directory, "worktree"))) {
+      throw new HostError("conflict", "任务的 ReFS 工作树无法访问，请检查原来的卷和工作树目录。");
+    }
     const source = localGit(workspace.path, "rev-parse", "--path-format=absolute", "--git-common-dir");
     const dest = localGit(target.cwd, "rev-parse", "--path-format=absolute", "--git-common-dir");
     if (!source || !dest || !samePath(source, dest) || samePath(source, localGit(target.cwd, "rev-parse", "--path-format=absolute", "--git-dir") ?? "") || !ancestor(target.cwd, spec.baseCommit)) throw new HostError("conflict", "独立工作树已不可用或不再包含批准的基准。");
@@ -151,6 +258,7 @@ export class TaskPlanWorktrees {
   }
 
   private requiresIntegration(taskId: Id, spec: WorktreeSpec, prerequisiteId: Id): boolean {
+    if (this.spec(prerequisiteId)?.id === spec.id) return false;
     if (spec.prerequisites.includes(prerequisiteId)) return true;
     const plane = planeManagedScope(this.store, taskId);
     if (!plane) return false;
@@ -216,7 +324,7 @@ export class TaskPlanWorktrees {
         if (!source || !ancestor(target.cwd, evidence.commit)) throw new HostError("conflict", "该提交须来自当前已验收前置交付，并已接入此工作树。");
       }
       const receipt: WorktreeIntegrationReceipt = { operationId, taskId, prerequisiteTaskId, prerequisiteResultId, worktreeId, evidence, recordedAt: now(), verification: evidence.kind === "commit" ? "git" : "needs-review" };
-      this.save(taskId, { ...spec, receipts: [...spec.receipts, receipt] });
+      this.save(this.owner(taskId), { ...spec, receipts: [...spec.receipts, receipt] });
       this.changed(taskId);
       return receipt;
     });
@@ -231,7 +339,7 @@ export class TaskPlanWorktrees {
       if (old.verification !== "needs-review" || spec.id !== old.worktreeId || input.prerequisiteResultId !== old.prerequisiteResultId || !this.liveDependencies(taskId).includes(old.prerequisiteTaskId) || this.accepted(taskId, old.prerequisiteTaskId)?.id !== old.prerequisiteResultId) throw new HostError("conflict", "接入证据已处理或前置交付已变化，请刷新。");
       this.assertCheckout(this.liveTask(taskId), spec);
       const receipt: WorktreeIntegrationReceipt = { ...old, verification: input.accept ? "reviewed" : "returned", review: { text: input.review.trim(), reviewedAt: now() } };
-      this.save(taskId, { ...spec, receipts: spec.receipts.map((row) => row.operationId === operationId ? receipt : row) });
+      this.save(this.owner(taskId), { ...spec, receipts: spec.receipts.map((row) => row.operationId === operationId ? receipt : row) });
       this.changed(taskId);
       return receipt;
     });
@@ -280,15 +388,27 @@ export class TaskPlanWorktrees {
     return verified.length ? verified : undefined;
   }
 
-  assertPlaneEvidence(rows: readonly TaskWorktreeEvidence[]): void {
+  captureSharedDelivery(row: TaskWorktreeEvidence): TaskWorktreeEvidence {
+    const spec = this.spec(row.taskId);
+    if (!spec?.ready || this.owner(row.taskId) === row.taskId) throw new HostError("conflict", "工单共享执行树未就绪。");
+    const target = this.assertCheckout(this.liveTask(row.taskId), spec);
+    if (!samePath(row.cwd, target.cwd) || row.baseCommit !== spec.baseCommit) throw new HostError("conflict", "交付与工单共享执行树不匹配。");
+    const headCommit = localGit(target.cwd, "rev-parse", "--verify", "HEAD^{commit}");
+    if (!headCommit) throw new HostError("conflict", "无法读取工单共享执行树的实际提交。");
+    return { ...row, headCommit, ...planeChanges(target) };
+  }
+
+  assertPlaneEvidence(rows: readonly TaskWorktreeEvidence[], exact = true): void {
     for (const row of rows) {
       const spec = this.spec(row.taskId);
       if (!spec?.ready || spec.baseCommit !== row.baseCommit) throw new HostError("conflict", "Plane 执行工作树或批准基准已变化。");
       const target = this.assertCheckout(this.liveTask(row.taskId), spec);
+      this.assertStartable(row.taskId, row.cwd);
+      // Accepted children describe their own review point. Only the root freezes the final shared tree.
+      if (!exact && this.owner(row.taskId) !== row.taskId) continue;
       const actual = planeChanges(target);
       if (!row.changeDigest || !samePath(row.cwd, target.cwd) || localGit(target.cwd, "rev-parse", "--verify", "HEAD^{commit}") !== row.headCommit ||
           actual.changeDigest !== row.changeDigest || actual.workingTreeDirty !== row.workingTreeDirty) throw new HostError("conflict", "工作树改动与已提交的证据不同，请退回并从实际执行任务重新提交。");
-      this.assertStartable(row.taskId, row.cwd);
     }
   }
 }

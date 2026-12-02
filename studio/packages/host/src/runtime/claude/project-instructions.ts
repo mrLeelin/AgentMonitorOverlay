@@ -29,19 +29,33 @@ function hasClaudeMd(dir: string): boolean {
 export function agentsMdInstructions(dir: string): string | null {
   if (hasClaudeMd(dir)) return null;
   const name = find(dir, "agents.md");
-  if (!name) return null;
+  return name ? instructions(join(dir, name), "AGENTS.md", "project instructions, checked into the codebase") : null;
+}
+
+/** Bot execution disables native settings and hooks, so project instructions are loaded directly. */
+export function botProjectInstructions(dir: string): string | null {
+  const paths = [[dir, "claude.md"], [join(dir, ".claude"), "claude.md"], [dir, "claude.local.md"]] as const;
+  const claude = paths.flatMap(([folder, file]) => {
+    const name = find(folder, file);
+    const prompt = name && instructions(join(folder, name), name, "project instructions");
+    return prompt ? [prompt] : [];
+  });
+  return claude.length ? claude.join("\n\n") : agentsMdInstructions(dir);
+}
+
+function instructions(path: string, label: string, description: string): string | null {
   let text: string;
   try {
-    text = readFileSync(join(dir, name), "utf8");
+    text = readFileSync(path, "utf8");
   } catch {
     return null;
   }
   if (!text.trim()) return null;
-  if (text.length > MAX_CHARS) text = `${text.slice(0, MAX_CHARS)}\n\n[AGENTS.md continues past ${MAX_CHARS} characters; the rest is left out]`;
+  if (text.length > MAX_CHARS) text = `${text.slice(0, MAX_CHARS)}\n\n[${label} continues past ${MAX_CHARS} characters; the rest is left out]`;
   return [
     "Codebase instructions are shown below. Be sure to adhere to these instructions. IMPORTANT: These instructions OVERRIDE any default behavior and you MUST follow them exactly as written.",
     "",
-    `Contents of ${join(dir, name)} (project instructions, checked into the codebase):`,
+    `Contents of ${path} (${description}):`,
     "",
     text.trimEnd(),
   ].join("\n");

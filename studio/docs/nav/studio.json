@@ -109,11 +109,11 @@
     {
       "id": "studio.topics",
       "label": "专题、主控、传话和拆任务",
-        "aliases": ["topic", "专题", "主控", "lead", "task_set_lead", "自行设置主控", "带队初始化", "topicTitle", "主控落卡", "topic_doc", "专题文档", "task_plan_propose", "TaskPlansFeature", "TopicDocsFeature"],
+        "aliases": ["topic", "专题", "主控", "lead", "task_set_lead", "自行设置主控", "带队初始化", "topicTitle", "主控落卡", "topic_doc", "专题文档", "拆任务提案", "task_plan_propose", "TaskPlansFeature", "TopicDocsFeature"],
       "category": "host",
-      "purpose": "专题把相关任务（可跨项目）放在一张画布上，可容纳多个独立的管理根。现任机器人在专属只读会话里拆分、派工和验收直属交付。总主控的最终交付由人确认。专题会话的提案由人确认后办理。逐层回报见 studio.managedWorkflow。",
+      "purpose": "专题把相关任务放在一张画布上，可容纳多个独立的管理根。本地主控使用新建任务时选择的模型在只读会话里拆分、派工和验收，团队工单接单可以任命负责机器人。总主控的最终交付由人确认。专题会话的执行提案由人确认后办理。逐层回报见 studio.managedWorkflow。",
       "steps": [
-        "从 Bot 原对话的消息操作、专题画布、新建任务或普通任务发起任命。选明确的专题、目标和机器人，接单后从原处打开正式卡。",
+        "在新建任务或快速新建中选择专题后开启「主控任务」，或在团队工单接单时发起机器人带队。Bot 对话可以把请求交给已有主控。",
         "从旧任务或专题画布打开原主控树。选择「绑定机器人」为活动总主控和中控分配负责人，异常关系从画布菜单查看。",
         "测试画布时核对管理虚线、依赖实线、待前置文字、同一验收编号和布局。首屏按根取摘要，展开一个分支时再取该分支的数据。"
       ],
@@ -122,7 +122,7 @@
         { "label": "专题文档", "path": "studio/packages/host/src/features/topicdocs/service.ts", "anchor": "export class TopicDocsFeature" },
         { "label": "机器人任命及任期", "path": "studio/packages/host/src/features/botleads/service.ts", "anchor": "export class BotLeadsFeature" },
         { "label": "旧主控树绑定及异常", "path": "studio/packages/host/src/features/botleads/legacy.ts", "anchor": "export class LegacyLeadTrees" },
-        { "label": "Studio 任命入口", "path": "studio/packages/ui/src/bots/LeadAppointment.tsx", "anchor": "export function LeadAppointment" },
+        { "label": "给已有主控追加工作或完成旧交接", "path": "studio/packages/ui/src/bots/LeadAppointment.tsx", "anchor": "export function LeadAppointment" },
         { "label": "画布主控详情与验收", "path": "studio/packages/ui/src/bots/LeadWorkflow.tsx", "anchor": "export function LeadWorkflowPanel" },
         { "label": "主控提议拆任务", "path": "studio/packages/host/src/features/taskplans/service.ts", "anchor": "export class TaskPlansFeature" },
         { "label": "任务自行设主控与只读会话交接", "path": "studio/packages/host/src/features/tasks/lead-promotion.ts", "anchor": "export class TaskLeadPromotion" },
@@ -612,9 +612,10 @@
     {
       "id": "ui.newTask",
       "label": "新建任务页",
-      "aliases": ["新建任务", "新任务", "创建个人任务", "放进待办", "NewTaskPage", "接续已有会话", "ResumePicker", "远程新建", "分支与工作树", "worktree"],
+      "aliases": ["新建任务", "新任务", "创建个人任务", "放进待办", "NewTaskPage", "接续已有会话", "ResumePicker", "远程新建", "分支与工作树", "worktree", "执行机器人", "@Bot"],
       "category": "ui",
         "purpose": "新建任务：选项目、模型、强度，第一句话；本机新开会话时，附件按钮旁可为 Codex、Claude、DSH 或 Pi 设置启动分支和独立工作树；「更多选项」中可开启 Goal，以第一句话作为原生目标启动 Codex、Claude、DSH，按模型显示预算，失败或刷新后使用已建会话重试，暂不支持同时带图片、接续或存为待办；底部操作行可直接打开提示词模板，右下角放进待办可保留第一句话里的图片和文件引用，之后新建会话时恢复到输入框；接续终端或 Claude 桌面版里已有的会话；给远程电脑新建任务。",
+      "steps": ["专题任务首次开始时自动放上画布；从新建页、快速新建或画布入口选择「放进待办」只保存任务，开工后再放卡。", "核对新建任务和快速新建只在已选专题时显示「主控任务」，取消选择专题后按普通任务提交。", "调整新建任务的 @Bot 时，核对输入框能选择执行机器人，任务首会话采用保存的机器人配置，并使用任务选定的项目或工作树。"],
       "anchors": [
         { "label": "新建任务页", "path": "studio/packages/ui/src/newtask/NewTaskPage.tsx", "anchor": "export function NewTaskPage" },
         { "label": "新建任务与对话共用的发送和换行按键", "path": "studio/packages/ui/src/chat/inputPrefs.ts", "anchor": "export function useTaskEnter" },
@@ -624,7 +625,7 @@
         { "label": "接续已有会话", "path": "studio/packages/ui/src/newtask/ResumePicker.tsx" },
         { "label": "远程新建", "path": "studio/packages/ui/src/newtask/RemoteDraft.tsx" }
       ],
-        "related": ["runtime.goals", "runtime.claude", "studio.remote", "studio.tasks"],
+        "related": ["runtime.goals", "runtime.claude", "studio.remote", "studio.tasks", "studio.bots"],
         "next": ["studio/e2e/studio/newtask-goal.spec.ts", "studio/plans/done/resume-cli-sessions.md", "studio/plans/done/remote-page-and-new-task.md"]
     },
     {

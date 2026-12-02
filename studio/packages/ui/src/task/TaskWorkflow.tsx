@@ -4,14 +4,15 @@ import type { Id, SharedContextView, Task, TaskResult, TaskWorkflow as Workflow 
 import { call, type HostLink } from "../host/client.js";
 import { useLiveResource } from "../host/live.js";
 import { DecisionDetail } from "../collab/DecisionPanel.js";
+import { AcceptanceChecks } from "./AcceptanceChecks.js";
 import "./workflow.css";
 import "./context.css";
 
 const RESULT_LABEL = { submitted: "待主控验收", accepted: "已验收", returned: "已退回" } as const;
 
 /** The board remains inspectable while the manager handles routine decisions and verifies deliveries. */
-export function TaskWorkflow({ link, task, tasks, onOpenTask, planeBot = false, reviewTarget }: {
-  link: HostLink; task: Task; tasks: readonly Task[]; onOpenTask(id: Id): void; planeBot?: boolean | "manual"; reviewTarget?: HTMLElement | null;
+export function TaskWorkflow({ link, task, tasks, onOpenTask, planeBot = false, separatePlaneReview = false, waitingForBot = false, reviewTarget }: {
+  link: HostLink; task: Task; tasks: readonly Task[]; onOpenTask(id: Id): void; planeBot?: boolean | "manual"; separatePlaneReview?: boolean; waitingForBot?: boolean; reviewTarget?: HTMLElement | null;
 }) {
   const [error, setError] = useState("");
   const [retrying, setRetrying] = useState<string | null>(null);
@@ -31,11 +32,12 @@ export function TaskWorkflow({ link, task, tasks, onOpenTask, planeBot = false, 
     initial: {}, reset: true, reloadOn: (e) => e.type === "task.upserted", reloadDelay: 80,
   }, [link, task.id, JSON.stringify(resultTasks)]);
   const title = (id: Id) => tasks.find((t) => t.id === id)?.title || "未命名任务";
-  const canUserReview = (result: TaskResult) => result.state === "submitted" && !result.managerTaskId
+  const pendingBot = (result: TaskResult) => result.state === "submitted" && !!result.planeBotVerification && (waitingForBot || !result.planeBotVerification.documentId);
+  const canUserReview = (result: TaskResult) => result.state === "submitted" && !result.managerTaskId && !pendingBot(result)
     && tasks.some((t) => t.id === result.taskId && (t.lead || planeBot && t.id === task.id) && !t.managerTaskId && !t.archivedAt && !t.remote)
     && workflow.results.filter((r) => r.taskId === result.taskId).at(-1)?.id === result.id;
   const reviewInSidebar = !!(planeBot && reviewTarget && visibleResults[0] && canUserReview(visibleResults[0]));
-  const reviewHint = planeBot === "manual"
+  const reviewHint = visibleResults[0] && pendingBot(visibleResults[0]) ? "" : separatePlaneReview ? "单独验收只更新工单状态。接入本地开发分支请使用「通过并接入」。" : planeBot === "manual"
     ? visibleResults[0]?.state === "submitted" ? "请在工程中验收。通过后原单将移到 Done，并通知发起人。" : ""
     : planeBot ? "验收通过后，Studio 会将交付摘要和验证记录写回 Plane 原单。" : "下级（含二级主控）的交付由直属主控验收或退回；总主控的最终交付等待你在这里明确验收或退回，通过后才完成。";
   const noticeHistory = !!workflow.deliveryNotices?.length && <details className="workflow-notice-history" data-testid="workflow-delivery-history"><summary>管理通知 · {workflow.deliveryNotices.filter((n) => n.state === "waiting").length} 条等待发送 · 查看历史</summary>{workflow.deliveryNotices.map((notice) => <div key={notice.id} className="workflow-text" data-testid="workflow-notice" data-state={notice.state}><strong>{{ waiting: "等待发送", delivered: "已送入会话", expired: "已过期", failed: "发送失败" }[notice.state]}</strong><p>{notice.detail}</p>{notice.replacesNoticeId && <span className="dim">已按当前要求重新生成，原通知保留在历史中。</span>}</div>)}</details>;
@@ -51,8 +53,9 @@ export function TaskWorkflow({ link, task, tasks, onOpenTask, planeBot = false, 
       const inSidebar = index === 0 && reviewInSidebar && reviewTarget;
       const review = canUserReview(result) && <UserReview key={result.id} link={link} result={result} mismatch={!!mismatch} planeBot={planeBot} hint={inSidebar ? reviewHint : undefined} />;
       return <details key={result.id} open={planeBot && index === 0 ? true : undefined} className="workflow-result" data-testid="workflow-result" data-state={result.state}>
-      <summary><span>{planeBot ? index === 0 ? "交付摘要" : "历史交付" : title(result.taskId)}</span>{!inSidebar && <span className="workflow-state">{!result.managerTaskId && result.state === "submitted" ? "待用户审核" : !result.managerTaskId && result.state === "accepted" && result.reviewedBy === "user" ? "用户已验收" : !result.managerTaskId && result.state === "accepted" && !result.reviewedBy ? "历史交付" : RESULT_LABEL[result.state]}</span>}</summary>
+      <summary><span>{planeBot ? index === 0 ? "交付摘要" : "历史交付" : title(result.taskId)}</span>{!inSidebar && <span className="workflow-state">{pendingBot(result) ? "机器人验收中" : !result.managerTaskId && result.state === "submitted" ? "待用户审核" : !result.managerTaskId && result.state === "accepted" && result.reviewedBy === "user" ? "用户已验收" : !result.managerTaskId && result.state === "accepted" && !result.reviewedBy ? "历史交付" : RESULT_LABEL[result.state]}</span>}</summary>
       <p className="workflow-text">{result.summary}</p>
+      <AcceptanceChecks checks={result.acceptanceChecks} />
       <strong>验证记录</strong><p className="workflow-text">{result.verification}</p>
       {(!planeBot || binding || result.contextBasis || result.contextResolution || mismatch || !!result.prerequisiteResultIds?.length) && <div className="workflow-context" data-mismatch={!!mismatch}>
         <strong>交付依据</strong><p data-testid="workflow-context-basis">{result.contextBasis ? `实际依据：第 ${result.contextBasis.version} 版共同需求` : "未记录共同需求版本（旧任务不推测版本）"}</p>
@@ -83,6 +86,7 @@ export function UserReview({ link, result, mismatch, planeBot = false, hint, onR
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const inFlight = useRef(false);
+  if (result.planeBotVerification && !result.planeBotVerification.documentId) return null;
   const submit = async (accept: boolean) => {
     if (inFlight.current) return;
     inFlight.current = true;

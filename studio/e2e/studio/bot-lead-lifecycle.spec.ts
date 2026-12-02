@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { expect, test, type Page } from "@playwright/test";
-import type { BotLeadOperationReceipt, CanvasDoc, Session, Task, TaskPlan, Topic, Workspace } from "@amo-studio/protocol";
+import type { CanvasDoc, Session, Task, TaskPlan, Topic, Workspace } from "@amo-studio/protocol";
 import { capture, createBot, evidence, leadState, project, snapshot } from "../support/bot-lead-local.js";
 import { launchStudio, type Studio } from "../support/studio.js";
 
@@ -93,48 +93,86 @@ test("binds an existing root and middle, then replaces the owner and resumes aft
   await evidence(info, "legacy-tree-lifecycle", { rootId: root.id, middleId: middle.id, childId: child.id, topicId: topic.id, preservedCard: keep, history });
 });
 
-test("routes the full draft, QuickStart and canvas menu to real appointments", async ({}, info) => {
+test("starts ordinary tasks from the canvas and QuickStart even with a legacy lead draft", async ({}, info) => {
   studio = await launchStudio();
   const ws = await project(studio, "entry-lead-project");
-  const bot = await createBot(studio, ws, "入口负责人");
+  await createBot(studio, ws, "接单机器人");
   const topic = await studio.api<Topic>("POST", "/api/topics", { title: "入口验证专题", workspaceIds: [ws.id] });
   const { page } = studio;
 
-  async function receive() {
-    const form = page.getByTestId("lead-appointment");
-    await form.getByLabel("负责机器人").selectOption(bot.id);
-    if (await form.getByLabel("项目", { exact: true }).isVisible()) await form.getByLabel("项目", { exact: true }).selectOption(ws.id);
-    const pending = page.waitForResponse((res) => new URL(res.url()).pathname === "/api/bot-leads/appointments" && res.request().method() === "POST");
-    await form.getByRole("button", { name: "任命机器人", exact: true }).click();
-    const response = await pending;
-    expect(response.ok(), await response.text()).toBe(true);
-    return await response.json() as BotLeadOperationReceipt;
-  }
   await page.getByRole("button", { name: "+ 新任务", exact: true }).click();
-  await page.getByLabel("第一句话").fill("新建页负责人交付");
-  await page.getByTestId("draft-lead").check();
-  await page.getByTestId("draft-file").click();
-  const filed = await receive();
-  await expect(card(page, "新建页负责人交付")).toHaveClass(/selected/);
-  expect(await phase(filed.taskId)).toBe("paused");
-  expect((await snapshot(studio)).sessions.filter((session) => session.taskId === filed.taskId)).toEqual([]);
+  await expect(page.getByTestId("draft-lead")).toHaveCount(0);
+  await page.getByRole("button", { name: "返回看板" }).click();
 
-  await page.keyboard.press("Control+N");
-  const quick = page.getByRole("dialog", { name: "快速新任务" });
-  await quick.getByLabel("快速新任务").fill("快速开始负责人交付");
-  await quick.getByRole("button", { name: "机器人带队", exact: true }).click();
-  await capture(studio, info, "bot-lead-stage2-quick-start");
-  const quickLead = await receive();
-  await expect(card(page, "快速开始负责人交付")).toHaveClass(/selected/);
+  const savedDraft = { projectId: ws.id, topicId: topic.id, pick: { profileId: "codex-mock", model: null }, lead: true, showOnCanvas: false };
+  const restoreOldDraft = (title: string) => page.evaluate((draft) => {
+    localStorage.setItem("amo.taskDraft", JSON.stringify(draft));
+  }, { ...savedDraft, title, text: title });
 
   await openCanvas(page, topic.title);
-  await page.getByTestId("canvas-viewport").click({ button: "right" });
-  await page.getByRole("menuitem", { name: "请机器人带队…", exact: true }).click();
-  await page.getByTestId("lead-appointment").getByLabel("交付目标").fill("画布菜单负责人交付");
-  const menu = await receive();
-  expect(menu.topicId).toBe(topic.id);
-  await expect(card(page, "画布菜单负责人交付")).toHaveClass(/selected/);
-  await evidence(info, "lead-entry-receipts", { filed, quickLead, menu });
+  await expect(page.getByRole("button", { name: "请机器人带队", exact: true })).toHaveCount(0);
+  await restoreOldDraft("画布上的普通任务");
+  await page.getByRole("button", { name: "+ 在专题里新建任务", exact: true }).click();
+  await expect(page.getByLabel("第一句话")).toHaveText("画布上的普通任务");
+  await expect(page.getByRole("checkbox", { name: "显示在画布上" })).toHaveCount(0);
+  await expect(page.getByTestId("draft-lead")).not.toBeChecked();
+  await expect(page.getByText("机器人带队", { exact: true })).toHaveCount(0);
+  await expect(page.getByTestId("draft-lead-permission")).toHaveCount(0);
+  await capture(studio, info, "new-task-from-canvas-without-bot-lead");
+  await page.getByTestId("draft-start").click();
+  await expect(page.getByTestId("task-title")).toHaveText("画布上的普通任务");
+  await page.getByTestId("task-more").click();
+  await expect(page.getByTestId("task-menu")).toBeVisible();
+  await expect(page.getByRole("menuitem", { name: "请机器人带队…" })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "返回画布" }).click();
+  await expect(card(page, "画布上的普通任务")).toBeVisible();
+  const viewport = (await page.getByTestId("canvas-viewport").boundingBox())!;
+  await page.mouse.click(viewport.x + 120, viewport.y + viewport.height - 140, { button: "right" });
+  const canvasMenu = page.getByTestId("canvas-menu");
+  await expect(canvasMenu).toHaveAttribute("aria-label", "画布");
+  await expect(canvasMenu.getByRole("menuitem", { name: "请机器人带队…" })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+
+  await restoreOldDraft("快速新建普通任务");
+  await page.keyboard.press("Control+N");
+  const quick = page.getByRole("dialog", { name: "快速新任务" });
+  await expect(quick.getByLabel("快速新任务")).toHaveText("快速新建普通任务");
+  await expect(quick.getByTestId("quick-lead")).not.toBeChecked();
+  await expect(quick.getByRole("button", { name: "机器人带队", exact: true })).toHaveCount(0);
+  await capture(studio, info, "quick-new-task-without-bot-lead");
+  await quick.getByRole("button", { name: "开始", exact: true }).click();
+  await expect(quick).toHaveCount(0);
+
+  const state = await snapshot(studio);
+  const created = state.tasks.filter((task) => ["画布上的普通任务", "快速新建普通任务"].includes(task.title));
+  expect(created).toHaveLength(2);
+  const canvas = () => studio!.api<CanvasDoc>("GET", `/api/topics/${topic.id}/canvas`);
+  const startedCanvas = await canvas();
+  for (const task of created) {
+    expect(startedCanvas.nodes).toContainEqual(expect.objectContaining({ kind: "task", taskId: task.id }));
+    expect(task.topicId).toBe(topic.id);
+    expect(task.lead).toBeFalsy();
+    expect(task.botLead).toBeFalsy();
+    expect(state.sessions.find((session) => session.taskId === task.id)?.profileId).toBe("codex-mock");
+  }
+
+  await restoreOldDraft("稍后启动的主控任务");
+  await page.keyboard.press("Control+N");
+  await quick.getByTestId("quick-lead").check();
+  await expect(quick.getByTestId("quick-lead")).toBeChecked();
+  await capture(studio, info, "quick-new-local-lead");
+  await quick.getByRole("button", { name: "放进待办", exact: true }).click();
+  await expect(quick).toHaveCount(0);
+  const filed = (await snapshot(studio)).tasks.find((task) => task.title === "稍后启动的主控任务")!;
+  expect(filed).toMatchObject({ topicId: topic.id, lead: true, leadMode: "local", column: "todo" });
+  expect((await snapshot(studio)).sessions.filter((session) => session.taskId === filed.id)).toEqual([]);
+  expect((await canvas()).nodes).not.toContainEqual(expect.objectContaining({ kind: "task", taskId: filed.id }));
+  const session = await studio.api<Session>("POST", `/api/tasks/${filed.id}/sessions`, { profileId: "codex-mock" });
+  expect(session).toMatchObject({ options: { permission: "read-only" } });
+  expect(session.botLeadTerm).toBeUndefined();
+  await studio.api("POST", `/api/sessions/${session.id}/messages`, { text: "开始协调" });
+  await expect.poll(async () => (await canvas()).nodes).toContainEqual(expect.objectContaining({ kind: "task", taskId: filed.id }));
 });
 
 test("keeps a pending topic proposal and lets the person pick a Bot before adopting it", async ({}, info) => {

@@ -15,11 +15,14 @@ import { fileName, parseInlinePath, parseLinkTarget } from "./paths.js";
 // window (查看器; a change of this turn still opens in the quick look beside the conversation), Ctrl+click opens VS
 // Code, and a right click offers 在查看器中打开 / 在侧栏预览 / 在 Review 里看 / 用 VS Code 打开 / 在资源管理器中显示 /
 // 复制路径 / 复制名称 / 加书签, each with a letter (2026-10-28). A web page opens in the viewer too (2026-10-28; in the browser
-// from 10-26), 用浏览器打开 on the menu. The page wraps its conversation in <FileLinks>; outside it, plain text.
+// from 10-26), 用浏览器打开 on the menu. An explicit Markdown link to a local directory opens Explorer.
+// The page wraps its conversation in <FileLinks>; outside it, plain text.
 
-/** What the quick look shows: a file (at a line or range), or a change to it first (本轮改动). */
+/** The path to open and any line range or change to preview (本轮改动). */
 export interface PreviewTarget {
   file: FileRef;
+  /** An existing local directory opens in Explorer. */
+  dir?: true;
   line?: number;
   endLine?: number;
   column?: number;
@@ -36,7 +39,7 @@ interface FileLinksValue {
   sessionId: string | null;
   cwd?: string | undefined;
   vscode: boolean;
-  /** A click: the viewer window, or the quick look for a change of this turn. */
+  /** A click: the viewer, the quick look for this turn's changes, or Explorer for a directory. */
   open(target: PreviewTarget): void;
   preview(target: PreviewTarget): void;
   editor(target: PreviewTarget): void;
@@ -153,7 +156,12 @@ export function FileLinks({
     [link, workspaceId, fail],
   );
   // A web page too opens in the viewer (2026-10-28): rendered there, its passages take comments; the browser is on the menu.
-  const open = useCallback((t: PreviewTarget) => (t.diff ? onPreview(t) : viewFile(t, workspaceId, sessionId)), [onPreview, workspaceId, sessionId]);
+  const reveal = useCallback((t: PreviewTarget) => void revealInExplorer(link, t.file).catch(fail), [link, fail]);
+  const open = useCallback((t: PreviewTarget) => {
+    if (t.dir) reveal(t);
+    else if (t.diff) onPreview(t);
+    else viewFile(t, workspaceId, sessionId);
+  }, [reveal, onPreview, workspaceId, sessionId]);
   const value = useMemo<FileLinksValue>(
     () => ({ link, workspaceId, sessionId, cwd, vscode, open, preview: onPreview, editor, menu: (e, target) => setMenu({ x: e.clientX, y: e.clientY, target }) }),
     [link, workspaceId, sessionId, cwd, vscode, open, onPreview, editor],
@@ -188,12 +196,12 @@ export function FileLinks({
       {menu && t && (
         // 2026-10-28: ways to look at it, then Explorer, then the path and 书签; a letter for each.
         <ActionMenu
-          label="文件"
+          label={t.dir ? "目录" : "文件"}
           at={menu}
           testId="file-menu"
           onClose={() => setMenu(null)}
           groups={[
-            [
+            t.dir ? [] : [
               {
                 label: "在查看器中打开",
                 key: "O",
@@ -223,11 +231,11 @@ export function FileLinks({
               vscode && { label: "用 VS Code 打开", key: "V", title: "Ctrl+单击文件名也是这样打开", run: () => void openInEditor(link, t.file, t.line, t.column).catch(fail) },
               isWebPage(t.file.path) && { label: "用浏览器打开", key: "W", title: "在系统默认浏览器里打开", run: () => browse(t) },
             ],
-            [{ label: "在资源管理器中显示", key: "E", run: () => void revealInExplorer(link, t.file).catch(fail) }],
+            [{ label: t.dir ? "在资源管理器中打开" : "在资源管理器中显示", key: "E", run: () => reveal(t) }],
             [
               { label: "复制路径", key: "C", run: () => void copyText(t.file.path) },
               copyName,
-              { label: "加书签", key: "B", run: () => void markOrShow(link, t.file, t.line, sessionId ?? undefined).catch(fail) },
+              !t.dir && { label: "加书签", key: "B", run: () => void markOrShow(link, t.file, t.line, sessionId ?? undefined).catch(fail) },
             ],
           ]}
         />
@@ -237,8 +245,8 @@ export function FileLinks({
 }
 
 /**
- * A file name that becomes a link once the Host says the file exists (until then, and when it does not, `fallback`
- * or the children show as they are). `nested` renders a span for use inside a button (a tool row).
+ * A path that becomes a link once the Host confirms it exists. Explicit Markdown links may also link to directories.
+ * `nested` renders a span for use inside a button (a tool row).
  */
 export function FileLink({
   path,
@@ -247,6 +255,7 @@ export function FileLink({
   column,
   cwd,
   nested,
+  allowDirectory = false,
   className,
   fallback,
   testId = "file-link",
@@ -260,6 +269,7 @@ export function FileLink({
   /** Where a relative name starts, when not the project folder (a tool call's working directory). */
   cwd?: string | undefined;
   nested?: boolean;
+  allowDirectory?: boolean;
   className?: string;
   fallback?: ReactNode;
   testId?: string;
@@ -269,14 +279,17 @@ export function FileLink({
   const checked = useExistingPath(ctx?.link ?? null, { workspaceId: ctx?.cwd ? null : ctx?.workspaceId ?? null, cwd: cwd ?? ctx?.cwd }, ctx && !ctx.remote ? path : null);
   // A remote session's files are on its own computer: this one cannot tell whether they exist (a click fetches it).
   const found = ctx?.remote ? { path, dir: false } : checked;
-  if (!ctx || !found || found.dir) return <>{fallback ?? children}</>;
+  if (!ctx || !found || (found.dir && !allowDirectory)) return <>{fallback ?? children}</>;
   const range = !!line && !!endLine && endLine > line;
-  const target: PreviewTarget = { file: { path: found.path }, ...(line ? { line, ...(range ? { endLine } : {}) } : {}), ...(line && column ? { column } : {}), ...(ctx.remote && cwd ? { cwd } : {}) };
-  const where = `${found.path}${line ? `:${line}${range ? `-${endLine}` : column ? `:${column}` : ""}` : ""}`;
+  const target: PreviewTarget = found.dir
+    ? { file: { path: found.path }, dir: true }
+    : { file: { path: found.path }, ...(line ? { line, ...(range ? { endLine } : {}) } : {}), ...(line && column ? { column } : {}), ...(ctx.remote && cwd ? { cwd } : {}) };
+  const where = `${found.path}${target.line ? `:${target.line}${target.endLine ? `-${target.endLine}` : target.column ? `:${target.column}` : ""}` : ""}`;
+  const openHint = found.dir ? "点击在资源管理器中打开" : `点击在查看器里打开${ctx.vscode ? " · Ctrl+点击用 VS Code 打开" : ""}`;
   const open = (e: MouseEvent | KeyboardEvent) => {
     e.preventDefault();
     e.stopPropagation();
-    if (e.ctrlKey || e.metaKey) ctx.editor(target);
+    if (!found.dir && (e.ctrlKey || e.metaKey)) ctx.editor(target);
     else ctx.open(target);
   };
   const props = {
@@ -285,7 +298,7 @@ export function FileLink({
     "data-testid": testId,
     "data-file-link": "",
     "data-path": found.path,
-    title: `${where}\n点击在查看器里打开${ctx.vscode ? " · Ctrl+点击用 VS Code 打开" : ""} · 右键更多`,
+    title: `${where}\n${openHint} · 右键更多`,
     onClick: open,
     onContextMenu: (e: MouseEvent) => {
       e.preventDefault();
@@ -308,12 +321,12 @@ export function FileLink({
   );
 }
 
-/** Inline code or a Markdown link in a reply: a file link when it names an existing file. */
+/** Inline code may name a file. Explicit Markdown links may also name a directory. */
 function MentionLink({ kind, target, children, fallback }: { kind: "code" | "link"; target: string; children: ReactNode; fallback: ReactNode }) {
   const mention = kind === "code" ? parseInlinePath(target) : parseLinkTarget(target);
   if (!mention) return <>{fallback}</>;
   return (
-    <FileLink path={mention.path} line={mention.line} endLine={mention.endLine} column={mention.column} fallback={fallback} className={kind === "code" ? "file-link-code" : "md-link"}>
+    <FileLink path={mention.path} line={mention.line} endLine={mention.endLine} column={mention.column} allowDirectory={kind === "link"} fallback={fallback} className={kind === "code" ? "file-link-code" : "md-link"}>
       {children}
     </FileLink>
   );

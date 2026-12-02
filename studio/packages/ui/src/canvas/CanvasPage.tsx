@@ -549,6 +549,8 @@ export function CanvasPage({ link, topic, tasks, allTasks = tasks, topics = [top
   const nodeById = new Map((shown?.nodes ?? []).map((n) => [n.id, n]));
   const selectedNode = selection?.kind === "node" ? nodeById.get(selection.id) : undefined;
   const selectedTask = selectedNode && (selectedNode.kind === "task" || selectedNode.kind === "ref") ? anyTaskById.get(selectedNode.taskId) : undefined;
+  const selectedLead = selectedTask?.botLead;
+  const pendingLegacyUpgrade = !selectedTask?.lead && selectedLead?.kind === "legacy" && selectedLead.state === "needs-bot" ? selectedLead : undefined;
   const rootByTask = useMemo(() => workflowRoots(tasks), [tasks]);
   const selectedRoot = selectedNode?.kind === "task" && selectedTask ? rootByTask.get(selectedTask.id) : null;
   const branch = selectedRoot && selectedTask && !foldedBranches.has(selectedTask.id) ? {
@@ -871,7 +873,6 @@ export function CanvasPage({ link, topic, tasks, allTasks = tasks, topics = [top
       item("新分组", () => newGroup(at), { testId: "menu-new-group" }),
       item("引用任务…", () => setPicking(true)),
       ...(onNewTask ? [item("在专题里新建任务", onNewTask)] : []),
-      ...(botsEnabled && !topic.archivedAt ? [item("请机器人带队…", () => setLeadSeed({ source: { kind: "manual" }, topicId: topic.id }))] : []),
       item("查看管理关系异常…", () => setLegacyIssues(true)),
       SEP,
       item("全部显示", fitAll, { testId: "menu-fit" }),
@@ -896,9 +897,6 @@ export function CanvasPage({ link, topic, tasks, allTasks = tasks, topics = [top
       colorOf({ kind: "node", id: node.id }, node.color),
       item(task.description ? "编辑说明…" : "添加说明…", () => setDescribing(task.id), { testId: "menu-describe" }),
       item("打开任务", () => onOpenTask(task.id)),
-      ...(botsEnabled && !task.remote && !task.lead && !task.botId && !task.botLead ? [item("请机器人带队…", () => setLeadSeed({
-        source: { kind: "manual" }, intent: "upgrade", taskId: task.id, topicId: topic.id, title: task.title, summary: task.description || task.firstMessage || task.title,
-      }))] : []),
       item("连依赖：选它之后的任务…", () => setLinkFrom(task.id), { hint: "再点一张任务卡片：那个任务要等这个做完才开始", testId: "menu-link" }),
       ...groupItems(node),
       centreItem(node),
@@ -1036,7 +1034,6 @@ export function CanvasPage({ link, topic, tasks, allTasks = tasks, topics = [top
         {focusTask && doc && tasks.some((item) => item.id === focusTask.id) && !doc.nodes.some((node) => node.kind === "task" && node.taskId === focusTask.id) && <button type="button" className="link-btn" onClick={() => onOpenTask(focusTask.id)}>正式卡暂未显示 · 打开任务</button>}
         <button type="button" className="link-btn" aria-pressed={taskList} onClick={() => setListChoice(!taskList)}>{taskList ? "显示画布" : "任务列表"}</button>
         {selectedTree && !taskList && <button type="button" className="link-btn" onClick={fitTree}>聚焦本树</button>}
-        {botsEnabled && !topic.archivedAt && <button type="button" className="link-btn" onClick={() => setLeadSeed({ source: { kind: "manual" }, topicId: topic.id })}>请机器人带队</button>}
       </div>}
       {doc && <CanvasRelationProblems doc={doc} tasks={allTasks} onLocate={(node) => { setSelection({ kind: "node", id: node.id }); centreOf(rectOf(node)); }} onRemove={(source, id) => edit((d) => source === "link" ? removeLink(d, id) : removeEdge(d, id))} />}
       {!compact && reviewChanges.size > 0 && <div className="canvas-review-changes" role="group" aria-label="审阅变化" data-testid="canvas-review-changes">
@@ -1290,7 +1287,7 @@ export function CanvasPage({ link, topic, tasks, allTasks = tasks, topics = [top
                 onDetails={() => locateTask(task.id)}
                 sessions={sessionsByTask.get(task.id) ?? []}
                 workspaces={workspaces}
-                runLabel={leadRunLabel(task)}
+                runLabel={leadRunLabel(task, sessionsByTask.get(task.id) ?? [])}
                 deliveryLabel={rootPage?.pendingUserReviewResultId ? "待你验收" : taskFlow.results.get(task.id)?.state === "submitted" ? "已提交 · 待验收" : taskFlow.rows.get(task.id)?.acceptedCurrent ? "已验收" : undefined}
                 waitingOn={taskFlow.rows.get(task.id)?.waitingForWorktree?.length ? "等待接入前置改动" : (prerequisites?.[task.id]?.length ? `等待「${anyTaskById.get(prerequisites[task.id]![0]!)?.title || "前置任务"}」${prerequisites[task.id]!.length > 1 ? `等 ${prerequisites[task.id]!.length} 项` : ""}` : undefined)}
                 selected={selected}
@@ -1453,7 +1450,13 @@ export function CanvasPage({ link, topic, tasks, allTasks = tasks, topics = [top
           </button>
         )}
         {taskList && shown && <div className="lead-narrow-cards" role="region" aria-label="专题任务列表" onMouseDown={(event) => event.stopPropagation()}>
-          {shown.nodes.flatMap((node) => node.kind === "task" && visibleNode(node) && cardTaskById.has(node.taskId) ? [<button type="button" key={node.id} className="btn-ghost small" aria-pressed={selection?.kind === "node" && selection.id === node.id} onClick={() => locateTask(node.taskId)}>{cardTaskById.get(node.taskId)!.title || "未命名任务"}{leadRunLabel(cardTaskById.get(node.taskId)!) ? ` · ${leadRunLabel(cardTaskById.get(node.taskId)!)}` : ""}</button>] : [])}
+          {shown.nodes.flatMap((node) => {
+            if (node.kind !== "task" || !visibleNode(node)) return [];
+            const task = cardTaskById.get(node.taskId);
+            if (!task) return [];
+            const status = leadRunLabel(task, sessionsByTask.get(task.id) ?? []);
+            return <button type="button" key={node.id} className="btn-ghost small" aria-pressed={selection?.kind === "node" && selection.id === node.id} onClick={() => locateTask(node.taskId)}>{task.title || "未命名任务"}{status && ` · ${status}`}</button>;
+          })}
         </div>}
         {shown && selection && !compact && (
           <CanvasDetail
@@ -1476,11 +1479,11 @@ export function CanvasPage({ link, topic, tasks, allTasks = tasks, topics = [top
             keepTaskCard={requiredTaskIds.has(selectedTask?.id ?? "")}
             onFold={selectedTask?.lead ? () => toggleFold(selectedTask.id) : undefined}
             folded={foldedBranches.has(selectedTask?.id ?? "")}
-            renderWorkflow={selectedTask && (selectedRoot || selectedTask.botLead) ? <div className="lead-workflow" key={`${selectedTask.id}:${attentionFromNavigation ? focusTask?.nav : ""}`}>
+            renderWorkflow={selectedTask && (selectedRoot || selectedTask.botLead || selectedTask.leadMode === "local") ? <div className="lead-workflow" key={`${selectedTask.id}:${attentionFromNavigation ? focusTask?.nav : ""}`}>
               <LeadRun link={link} task={selectedTask} sessions={sessions} botsEnabled={botsEnabled} onOpen={onOpenTask} directory={{
                 link, bots, tasks: allTasks, topics, workspaces, profiles, onTask: onOpenTask, onCanvas: (_topic, id) => locateTask(id),
-              }} onChooseUpgrade={() => setLeadSeed({ source: { kind: "manual" }, intent: "upgrade", taskId: selectedTask.id, title: selectedTask.title,
-                summary: selectedTask.botLead?.kind === "legacy" ? selectedTask.botLead.summary || selectedTask.title : selectedTask.title })} />
+              }} onChooseUpgrade={pendingLegacyUpgrade ? () => setLeadSeed({ source: { kind: "manual" }, intent: "upgrade", taskId: selectedTask.id, title: selectedTask.title,
+                topicTitle: pendingLegacyUpgrade.topicTitle, summary: pendingLegacyUpgrade.summary || selectedTask.title }) : undefined} />
               {selectedRoot && <LeadWorkflowPanel link={link} task={selectedTask} root={taskFlow.homes.get(selectedRoot)} pages={taskFlow.selected?.pages ?? []} selectedRow={taskFlow.rows.get(selectedTask.id)} pending={taskFlow.selected?.loading ?? taskFlow.loading} error={taskFlow.selected?.error}
                 decisions={decisions} tasks={allTasks} online={online} focusReview={attentionFromNavigation?.resultId} focusDecision={attentionFromNavigation?.decisionId} onRefresh={() => taskFlow.refresh(selectedRoot)} onMore={taskFlow.more} onLocate={locateTask} onOpen={onOpenTask} />
               }

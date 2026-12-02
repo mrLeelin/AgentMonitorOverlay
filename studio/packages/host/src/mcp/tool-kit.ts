@@ -3,6 +3,7 @@ import type { Id } from "@amo-studio/protocol";
 import type { HostService } from "../service.js";
 import { HostError } from "../core/shared.js";
 import { managesTask } from "../core/role.js";
+import { isLocalLeadSession } from "../core/bot-lead-access.js";
 import { NotFoundError, ReadModel } from "./read-model.js";
 
 // What every AMO MCP tool is built from: the tool shape, the result helpers and the caller's context. The tools live
@@ -102,8 +103,9 @@ export function toolContext(service: HostService, caller: McpCaller | null): Too
   const inOwnTopic = (c: McpCaller, ...taskIds: unknown[]) => {
     const session = service.store.getSession(c.sessionId)!;
     if (session.botLeadTerm || (session.taskId && service.botLeads.currentTerm(session.taskId))) service.botLeads.assertManagementSession(c.sessionId);
-    const lead = session.taskId ? service.store.getTask(session.taskId)?.lead : false;
-    if (lead) {
+    const task = session.taskId ? service.store.getTask(session.taskId) : undefined;
+    if (task?.leadMode === "local" && !isLocalLeadSession(service.store, session)) throw new HostError("read_only", "请在本地主控任务的当前只读主会话操作。");
+    if (task?.lead) {
       for (const id of taskIds) if (!managesTask(service, c.sessionId, String(id))) throw new HostError("read_only", `任务 ${String(id)} 不在你的管理范围内；同专题或协作关系不授予管理权限。`);
       return;
     }

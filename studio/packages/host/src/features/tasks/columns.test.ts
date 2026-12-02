@@ -197,6 +197,32 @@ describe("主控等待下辖任务返回", () => {
 });
 
 describe("放进待办 (2026-11-05)", () => {
+  it("places topic tasks started at creation or from a filed draft without re-adding a removed card on later work", async () => {
+    const topicId = service.topics.createTopic({ title: "画布归属" }).id;
+    const base = { workspaceId: alpha.id, topicId };
+    const cards = () => service.canvases.canvas(topicId).nodes.flatMap((node) => node.kind === "task" ? [node.taskId] : []);
+    const filed = (await service.tasks.createTask({ ...base, firstMessage: "晚些开工" })).task;
+    const empty = await service.tasks.addSession(filed.id, { profileId: "p-ds" });
+    expect(cards()).toEqual([]);
+    const started = await service.tasks.createTask({ ...base, firstSession: { profileId: "p-ds", text: "直接开工" } });
+    expect(cards()).toEqual([started.task.id]);
+    await service.sessions.sendMessage(empty.id, "现在开始");
+    expect(cards()).toEqual([started.task.id, filed.id]);
+    service.canvases.setTaskOnCanvas(filed.id, { onCanvas: false });
+    await service.tasks.addSession(filed.id, { profileId: "p-ds", text: "继续之前的工作" });
+    expect(cards()).toEqual([started.task.id]);
+  });
+
+  it("places a filed topic task when its first native goal is activated", async () => {
+    const topicId = service.topics.createTopic({ title: "目标专题" }).id;
+    const { task } = await service.tasks.createTask({ title: "待启动目标", workspaceId: alpha.id, topicId });
+    const idle = await service.tasks.addSession(task.id, { profileId: "p-ds" });
+    await service.sessions.setGoal(idle.id, { objective: "检查工单", status: "paused" });
+    expect(service.canvases.canvas(topicId).nodes).toEqual([]);
+    await service.sessions.setGoal(idle.id, { status: "active" });
+    expect(service.canvases.canvas(topicId).nodes).toEqual([expect.objectContaining({ kind: "task", taskId: task.id })]);
+  });
+
   it("moves a waiting task into doing when its first session starts with work", async () => {
     const bot = service.bots.save({ name: "待办负责人", purpose: "验收工作", memory: "", workspaceId: alpha.id, profileId: "p-ds", enabled: true });
     const { taskId } = service.botLeads.appoint({ intent: "create", start: false, source: { kind: "manual" }, operationId: "queue-lead", workspaceId: alpha.id, title: "待办主控", firstMessage: "[[slow]]", topic: { topicTitle: "验证待办开工" }, botId: bot.id });

@@ -1,5 +1,6 @@
 import { managementRoot, projectTaskContextHint, type BotLeadTerm, type BotLeadTermRef, type ContextApplyInput, type ContextBasis, type ContextReceipt, type ContextResolution, type ContextSaveInput, type ContextSubmissionInput, type Id, type Session, type SharedContext, type SharedContextView, type Task, type TaskContextBinding, type TaskResult } from "@amo-studio/protocol";
 import { Feature } from "../../core/feature.js";
+import { isLocalLeadSession } from "../../core/bot-lead-access.js";
 import { managesTask } from "../../core/role.js";
 import { HostError } from "../../core/shared.js";
 import { newId } from "../../store/store.js";
@@ -35,6 +36,7 @@ export class SharedContextFeature extends Feature {
   }
   private assertLeadSession(session: Session, task: Task): void {
     if (!task.lead && !session.botLeadTerm) return;
+    if (isLocalLeadSession(this.store, session)) return;
     if (!this.assertManagementSession) throw new HostError("read_only", "当前主控任期无法校验。");
     this.assertManagementSession(session.id);
   }

@@ -1,10 +1,12 @@
 import { randomUUID } from "node:crypto";
+import { realpath } from "node:fs/promises";
 import { relative } from "node:path";
 import { inTurn, type ApprovalDecision, type Attachment, type Id, type ModelOption, type ModelProfile, type ProfileChoices, type QuestionReply, type Session, type SessionOptions, type SlashCommand, type SlashCommandList, type SlashCommandResult, type UserDelivery, type Workspace, type AccountUsage, type codex } from "@amo-studio/protocol";
+import { planeSelfTestOwner, planeSharedUnityWorker } from "../../store/plane-bot.js";
 import type { Store } from "../../store/store.js";
 import { codexThreadParams, profileGone, type CodexConfig } from "../profiles.js";
 import { McpIdentities } from "../../mcp/identity.js";
-import { botSessionPrompt, botSessionPromptKey, botTaskInstructions, isBotTask, isReadOnlyTask, newChatOptions, updatedChatOptions } from "../../features/bots/data.js";
+import { botSessionPrompt, botSessionPromptKey, botTaskInstructions, isBotTask, isReadOnlyTask, newChatOptions, taskExecutor, updatedChatOptions } from "../../features/bots/data.js";
 import { LEAD_MANAGEMENT_TOOLS } from "../../mcp/names.js";
 import { codexAutoCompactConfig } from "../compact.js";
 import { CODEX_DEFAULT_PERMISSION, codexPermission, codexPermissions } from "../choices.js";
@@ -137,11 +139,14 @@ export class CodexRuntime extends RuntimeBase {
     const profile = this.profile(input.profileId);
     const handle = await this.handleFor(profile.id);
     const bot = isBotTask(this.store, input.taskId);
-    const token = this.options.identities?.issue(bot);
+    const token = planeSelfTestOwner(this.store, input.taskId) ? undefined : this.options.identities?.issue(bot);
     const options = newChatOptions(this.store, input.taskId, profile.id, "codex", input.options);
     const role = token && !bot && !input.leadSessionId ? this.options.roleInstructions?.({ taskId: input.taskId, topicId: input.topicId, workspaceId: input.workspace.id }) : undefined;
-    const persona = input.developerInstructions ?? role ?? botTaskInstructions(this.store, input.taskId);
-    const developerInstructions = [persona, input.botSkillPrompt].filter(Boolean).join("\n\n");
+    const executor = !input.leadSessionId && taskExecutor(this.store, input.taskId);
+    const persona = input.developerInstructions ?? (executor ? [role, executor.prompt].filter(Boolean).join("\n\n") : role ?? botTaskInstructions(this.store, input.taskId));
+    const unityWorker = planeSharedUnityWorker(this.store, input.taskId);
+    const unityInstructions = unityWorker ? "本工单的执行目录是已分配的稀疏工作树。复现、修改和返工都在该目录进行。需要其他文件请用 task_worktree_add_paths。不要新建克隆、工作树或完整 Unity 工程，不要直接启动 Unity。提交时记录已做的检查和需实测的步骤，由 Studio 的共享 Unity 验收运行交付版本。" : "";
+    const developerInstructions = [persona, input.botSkillPrompt, unityInstructions].filter(Boolean).join("\n\n");
     const params = this.threadParams(profile, token);
     const cwd = input.cwd ?? input.workspace.path;
     const lead = await this.leadConfig(handle, input.taskId, cwd);
@@ -180,7 +185,7 @@ export class CodexRuntime extends RuntimeBase {
       title: input.title ?? "",
       runtimeRef: started.thread.id,
       options,
-    }, input.botSkillPrompt ? developerInstructions : undefined);
+    }, input.botSkillPrompt || executor || unityWorker ? developerInstructions : undefined);
     if (lead.config && permissions.sandbox === "read-only" && permissions.approvalPolicy === "never") this.store.setKv(`codex-lead-readonly:${session.id}`, started.thread.id);
     if (token) this.options.identities!.bind(token, session.id);
     if (role) this.options.roleGiven?.(session.id);
@@ -654,13 +659,17 @@ export class CodexRuntime extends RuntimeBase {
         ...(lead.config ? { config: { ...params.config, ...lead.config } } : {}),
       });
       created = r.thread.id;
-      if (cwd && (!r.cwd || relative(cwd, r.cwd))) throw new Error("Codex 没有在所选工作目录创建分支。");
+      if (cwd && (!r.cwd || relative(cwd, r.cwd))) {
+        // Codex may return the physical ReFS path for a session started through its AMO junction.
+        const sameDirectory = r.cwd && await Promise.all([realpath(cwd), realpath(r.cwd)]).then(([requested, reported]) => !relative(requested, reported), () => false);
+        if (!sameDirectory) throw new Error("Codex 没有在所选工作目录创建分支。");
+      }
       if (target) {
         const last = r.thread.turns.at(-1) ?? (await handle.client.request("thread/turns/list", { threadId: created, limit: 1, sortDirection: "desc" })).data[0];
         if (last?.id !== target.lastTurnId) throw new Error("Codex 未能从这轮回复创建分支，请更新 Codex 后重试。");
       }
       if (this.requireSession(sessionId).archivedAt) throw new Error("原会话已归档，请恢复后重试。");
-      const fork = this.events.adoptThread(r.thread, parent, "fork", parent.profileId);
+      const fork = this.events.adoptThread(cwd ? { ...r.thread, cwd } : r.thread, parent, "fork", parent.profileId);
       if (forkPrompt) this.store.setKv(botSessionPromptKey(fork.id), forkPrompt);
       if (lead.config && permissions.sandbox === "read-only" && permissions.approvalPolicy === "never") this.store.setKv(`codex-lead-readonly:${fork.id}`, r.thread.id);
       if (token) this.options.identities!.bind(token, fork.id);
@@ -948,8 +957,10 @@ export class CodexRuntime extends RuntimeBase {
   }
 
   private permissionOf(options: SessionOptions, taskId: Id | null) {
+    if (planeSelfTestOwner(this.store, taskId)) return { approvalPolicy: "never" as const, sandbox: "workspace-write" as const, reviewer: "user" as const };
     // 2026-11-07: 主控 manages tasks and canvases through AMO, never escalates into local file editing.
     if (this.restrictedTask(taskId, options)) return { approvalPolicy: "never" as const, sandbox: "read-only" as const, reviewer: "user" as const };
+    if (planeSharedUnityWorker(this.store, taskId)) return { approvalPolicy: "never" as const, sandbox: "workspace-write" as const, reviewer: "user" as const };
     const p = codexPermission(options.permission);
     return { approvalPolicy: this.options.approvalPolicy ?? p.approvalPolicy, sandbox: this.options.sandbox ?? p.sandbox, reviewer: p.reviewer };
   }
@@ -961,12 +972,13 @@ export class CodexRuntime extends RuntimeBase {
    */
   private turnOptions(options: SessionOptions, taskId: Id | null, purpose: SendOptions["purpose"] = "work") {
     const { approvalPolicy, sandbox, reviewer } = purpose === "inquiry" ? { approvalPolicy: "never" as const, sandbox: "read-only" as const, reviewer: "user" as const } : this.permissionOf(options, taskId);
+    const onlyWorktree = sandbox === "workspace-write" && planeSharedUnityWorker(this.store, taskId);
     const sandboxPolicy: codex.v2.SandboxPolicy =
       sandbox === "danger-full-access"
         ? { type: "dangerFullAccess" }
         : sandbox === "read-only"
           ? { type: "readOnly", networkAccess: false }
-          : { type: "workspaceWrite", writableRoots: [], networkAccess: false, excludeTmpdirEnvVar: false, excludeSlashTmp: false };
+          : { type: "workspaceWrite", writableRoots: [], networkAccess: false, excludeTmpdirEnvVar: onlyWorktree, excludeSlashTmp: onlyWorktree };
     return {
       approvalPolicy,
       approvalsReviewer: reviewer,
@@ -1028,23 +1040,31 @@ export class CodexRuntime extends RuntimeBase {
   /** MCP servers run outside the command sandbox: a read-only lead must not inherit their write tools. */
   private async leadConfig(handle: CodexServerHandle, taskId: Id | null, cwd?: string): Promise<{ config?: CodexConfig }> {
     const bot = isBotTask(this.store, taskId);
-    if (!bot && !this.leadTask(taskId)) return {};
+    const selfTest = planeSelfTestOwner(this.store, taskId);
+    const unityWorker = planeSharedUnityWorker(this.store, taskId);
+    const lead = this.leadTask(taskId);
+    if (!selfTest && !bot && !lead && !unityWorker && !taskExecutor(this.store, taskId)) return {};
     const read = await handle.client.request("config/read", { includeLayers: false, ...(cwd ? { cwd } : {}) }) as codex.v2.ConfigReadResponse;
     if (!read.config || typeof read.config !== "object") throw new Error("无法读取 Codex 配置，不能安全启动只读主控。");
     const config: CodexConfig = {};
+    // This automatic run needs an actual Windows sandbox. Apply a per-thread default without changing the user's config.
+    const windows = read.config.windows;
+    if ((selfTest || unityWorker) && process.platform === "win32" && (!windows || typeof windows !== "object" || !("sandbox" in windows))) {
+      config["windows.sandbox"] = "unelevated";
+    }
     // These native tools and hooks can act outside the filesystem sandbox; keys verified with `codex features list`.
     for (const feature of ["plugins", "apps", "multi_agent", "multi_agent_v2", "computer_use", "browser_use", "browser_use_external", "in_app_local_automation", "hooks", "image_generation", "artifact"]) config[`features.${feature}`] = false;
     const servers = read.config.mcp_servers;
     if (servers && typeof servers === "object" && !Array.isArray(servers)) {
       // Only amend an existing server: tool settings alone would create an AMO entry with no transport.
       const amo = servers.amo;
-      if (amo && typeof amo === "object" && !Array.isArray(amo)) {
+      if (!selfTest && amo && typeof amo === "object" && !Array.isArray(amo)) {
         if (bot && this.options.identities) config["mcp_servers.amo.enabled"] = true;
-        if (!bot) for (const name of LEAD_MANAGEMENT_TOOLS) config[`mcp_servers.amo.tools.${name}.approval_mode`] = "approve";
+        if (lead) for (const name of LEAD_MANAGEMENT_TOOLS) config[`mcp_servers.amo.tools.${name}.approval_mode`] = "approve";
       }
       for (const name of Object.keys(servers)) {
         if (!/^[A-Za-z0-9_-]+$/.test(name)) throw new Error("Codex MCP 服务名无法安全隔离，不能启动只读主控。");
-        if (name !== "amo" || (bot && !this.options.identities)) config[`mcp_servers.${name}.enabled`] = false;
+        if (selfTest || name !== "amo" || (bot && !this.options.identities)) config[`mcp_servers.${name}.enabled`] = false;
       }
     }
     return { config };
@@ -1061,7 +1081,7 @@ export class CodexRuntime extends RuntimeBase {
   /** thread/resume's config: the AMO MCP identity header and the 自动压缩点. */
   private identityConfig(sessionId: Id): { config: CodexConfig } {
     const session = this.requireSession(sessionId);
-    const ids = this.options.identities;
+    const ids = planeSelfTestOwner(this.store, session.taskId) ? undefined : this.options.identities;
     return { config: { ...codexAutoCompactConfig(this.store, session.profileId), ...(ids ? McpIdentities.threadConfig(ids.tokenFor(sessionId, isBotTask(this.store, session.taskId))) : {}) } };
   }
 
