@@ -1,0 +1,139 @@
+import { execFile, spawn } from "node:child_process";
+import { lstat, mkdtemp, readFile, readdir, realpath, rename, rmdir, symlink, unlink, writeFile } from "node:fs/promises";
+import { join, parse, relative, resolve } from "node:path";
+import { promisify } from "node:util";
+import type { UnityLaunch } from "./plane-unity-process.js";
+
+const exec = promisify(execFile);
+const methodPrefix = "UnityTests.PlayMode.";
+const fps = 15;
+
+export function sequenceTestName(method?: string): string | undefined {
+  if (!method?.startsWith(methodPrefix) && method !== "UnityTests.PlayMode") return;
+  const test = method.slice(methodPrefix.length);
+  if (!/^(?:[A-Za-z_]\w*\.)+[A-Za-z_]\w*$/.test(test)) throw new Error("序列帧验收须指定完整的 PlayMode 测试名称。");
+  return test;
+}
+
+async function regularFile(path: string): Promise<void> {
+  const info = await lstat(path);
+  if (!info.isFile() || !info.size) throw new Error(`本轮运行文件为空或类型无效：${path}`);
+}
+
+export async function runSequenceEditor(dir: string, spec: UnityLaunch, test: string, started: (pid: number) => Promise<void>): Promise<void> {
+  if ((await readdir(dir)).some((name) => name !== "launch.json" && name !== "owner.json")) throw new Error("本轮运行目录已有测试或录制产物，请重新排队。");
+  // Some Unity Editor plug-ins still use the Windows 260-character path limit when opening files in Library.
+  // Give Unity a short, temporary name for the exact same checkout and keep the physical path as the Host identity.
+  const aliasRoot = process.platform === "win32" && spec.cwd.length > 90
+    ? await mkdtemp(join(parse(spec.cwd).root, "amo-unity-")) : undefined;
+  const cwd = aliasRoot ? join(aliasRoot, "project") : spec.cwd;
+  let linked = false;
+  try {
+    if (aliasRoot) {
+      await symlink(spec.cwd, cwd, "junction");
+      linked = true;
+      if (relative(await realpath(spec.cwd), await realpath(cwd))) throw new Error("验收短路径没有指向本轮全量工作树。");
+    }
+    await runEditor(dir, spec, cwd, test, started);
+  } finally {
+    if (linked) await unlink(cwd);
+    if (aliasRoot) await rmdir(aliasRoot);
+  }
+}
+
+async function runEditor(dir: string, spec: UnityLaunch, cwd: string, test: string, started: (pid: number) => Promise<void>): Promise<void> {
+  const args = ["-batchmode", "-projectPath", cwd, "-logFile", join(dir, "editor.log"), ...(spec.buildTarget ? ["-buildTarget", spec.buildTarget] : []),
+    "-runTests", "-testPlatform", "PlayMode", "-testFilter", test, "-testResults", join(dir, "tests.xml")];
+  const editor = spawn(spec.editor, args, { cwd, windowsHide: true, stdio: "ignore", env: { ...process.env, AMO_UNITY_EVIDENCE_DIR: resolve(dir) } });
+  let expired = false;
+  const timeout = setTimeout(() => { expired = true; editor.kill(); }, 45 * 60_000);
+  const exit = new Promise<void>((accept, reject) => {
+    editor.once("error", reject);
+    editor.once("exit", (code, signal) => {
+      if (expired) reject(new Error("Unity PlayMode 测试超时。"));
+      else if (code !== 0) reject(new Error(`Unity PlayMode 测试退出码为 ${code ?? signal}，请查看 tests.xml 和 Editor 日志。`));
+      else accept();
+    });
+  });
+  try {
+    await Promise.all([exit, editor.pid ? started(editor.pid) : Promise.resolve()]);
+  } finally {
+    clearTimeout(timeout);
+    if (editor.pid && editor.exitCode === null && editor.signalCode === null) editor.kill();
+    await exit.catch(() => {});
+  }
+}
+
+export async function verifySequenceResults(path: string, test: string): Promise<void> {
+  await regularFile(path);
+  // XML arrives from Unity's NUnit runner and may contain arbitrary CDATA/log text. Compare XML elements only.
+  const inspect = `$ErrorActionPreference = 'Stop'
+$settings = New-Object System.Xml.XmlReaderSettings
+$settings.DtdProcessing = 'Prohibit'
+$settings.XmlResolver = $null
+$settings.MaxCharactersInDocument = 67108864
+$reader = [System.Xml.XmlReader]::Create($env:AMO_NUNIT_RESULT_PATH, $settings)
+try {
+  $xml = New-Object System.Xml.XmlDocument
+  $xml.XmlResolver = $null
+  $xml.Load($reader)
+  $root = $xml.DocumentElement
+  $cases = $root.SelectNodes('.//test-case')
+  if ($root.Name -cne 'test-run' -or $root.GetAttribute('result') -cne 'Passed' -or
+      $root.GetAttribute('total') -ne '1' -or $root.GetAttribute('passed') -ne '1' -or $cases.Count -ne 1 -or
+      $cases[0].GetAttribute('fullname') -cne $env:AMO_NUNIT_TEST_NAME -or $cases[0].GetAttribute('result') -cne 'Passed' -or
+      !$cases[0].SelectSingleNode("ancestor::test-suite/properties/property[@name='platform' and @value='PlayMode']")) { exit 2 }
+} finally { $reader.Dispose() }`;
+  try {
+    await exec("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", inspect], {
+      windowsHide: true, timeout: 30_000, env: { ...process.env, AMO_NUNIT_RESULT_PATH: resolve(path), AMO_NUNIT_TEST_NAME: test },
+    });
+  } catch { throw new Error(`本轮 tests.xml 未证实指定 PlayMode 用例单独通过：${test}`); }
+}
+
+export function validateSequenceIndex(index: string): number {
+  const [header, ...rows] = index.trimEnd().split(/\r?\n/);
+  if (header?.replace(/^\uFEFF/, "").split("\t").slice(0, 3).join("\t") !== "index\tunityFrame\tseconds" || rows.length < 2) {
+    throw new Error("序列帧索引缺少表头或连续画面。");
+  }
+  let first = 0;
+  for (const [i, line] of rows.entries()) {
+    const [order, frame, time] = line.split("\t");
+    if (order !== String(i) || !frame || !/^\d+$/.test(frame) || !Number.isSafeInteger(Number(frame)) || !time || !/^\d+(?:\.\d+)?$/.test(time)) {
+      throw new Error(`第 ${i + 1} 行序列帧索引无效。`);
+    }
+    if (!i) first = Number(frame);
+    if (Number(frame) !== first + i * 4 || Math.abs(Number(time) - i / fps) > 0.000001) {
+      throw new Error(`第 ${i + 1} 行序列帧与 60 Hz 模拟、15 fps 采样不符。`);
+    }
+  }
+  return rows.length;
+}
+
+export async function encodeSequence(dir: string): Promise<void> {
+  const index = join(dir, "frame-index.tsv"), frames = join(dir, "frames");
+  await regularFile(index);
+  const count = validateSequenceIndex(await readFile(index, "utf8"));
+  if (!(await lstat(frames)).isDirectory()) throw new Error("序列帧目录无效。");
+  const entries = await readdir(frames, { withFileTypes: true });
+  const actual = new Set(entries.filter((entry) => entry.isFile()).map((entry) => entry.name));
+  if (entries.length !== count || Array.from({ length: count }, (_, i) => `frame-${String(i).padStart(4, "0")}.png`).some((name) => !actual.has(name))) {
+    throw new Error("序列帧数量或文件名与本轮索引不一致。");
+  }
+  const partial = join(dir, "runtime.partial.mp4");
+  const options = { windowsHide: true, timeout: 10 * 60_000, maxBuffer: 16 * 1024 * 1024 };
+  // Measure decoded source frames before compression so codec noise in a static image cannot qualify as movement.
+  const stats = "format=yuv420p,signalstats,metadata=print:key=lavfi.signalstats.YMAX,metadata=print:key=lavfi.signalstats.YDIF";
+  const encode = await exec("ffmpeg", ["-nostdin", "-hide_banner", "-n", "-xerror", "-framerate", String(fps), "-start_number", "0",
+    "-i", join(frames, "frame-%04d.png"), "-map", "0:v:0", "-frames:v", String(count), "-vf", stats, "-an", "-c:v", "libx264", "-threads", "4",
+    "-pix_fmt", "yuv420p", "-movflags", "+faststart", partial], options);
+  await writeFile(join(dir, "capture.log"), encode.stderr, "utf8");
+  if (![...encode.stderr.matchAll(/lavfi\.signalstats\.YMAX=([\d.]+)/g)].some((m) => Number(m[1]) > 24) ||
+      ![...encode.stderr.matchAll(/lavfi\.signalstats\.YDIF=([\d.eE+-]+)/g)].some((m) => Number(m[1]) > 0)) {
+    throw new Error("序列帧没有可核对的可见运动。");
+  }
+  const decode = await exec("ffmpeg", ["-nostdin", "-hide_banner", "-xerror", "-progress", "pipe:1", "-i", partial,
+    "-map", "0:v:0", "-an", "-f", "null", "-"], options);
+  if (Number([...decode.stdout.matchAll(/^frame=(\d+)\r?$/gm)].at(-1)?.[1]) !== count) throw new Error("录像解码后的帧数与本轮索引不一致。");
+  await rename(partial, join(dir, "runtime.mp4"));
+}

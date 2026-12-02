@@ -9,6 +9,8 @@
 - 游戏到达可录制画面时输出独立一行 `AMO_UNITY_RUN_READY`。每条完成条件按顺序输出 `AMO_UNITY_CHECK {"index":1,"passed":true,"observed":"游戏内观察结果"}`，运行结束后输出独立一行 `AMO_UNITY_RUN_COMPLETE`。总主控读实际结果并给出判定。Host 将结论、实测和提交写入专题验收文档。失败回到原执行树修复。机器人报告通过后，人查阅文档和证据，决定是否最终通过并接入。
 - 之前已接的 Unity 工单沿用原执行树和验收记录。
 
+- 单页动画可用 `UnityTests.PlayMode.<完整测试方法名>` 指定 PlayMode 用例。测试在共享全量工程内运行，在 `AMO_UNITY_EVIDENCE_DIR` 指定的本轮目录保存 `frames/frame-0000.png` 起的连续图像及 `frame-index.tsv`（序号、Unity 帧号、相对秒数）。以 60 Hz 模拟、每四帧采样一次。通过该用例及逐项检查后，Studio 将同一运行的 PNG 按 15 fps 编为工单回放。
+
 ## 平时怎么用
 
 1. **你交代想要的效果。** 选日常使用的工程，点「交给 Bot」。

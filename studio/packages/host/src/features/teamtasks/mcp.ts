@@ -24,8 +24,8 @@ export function teamTasksTools({ caller, service }: ToolContext): AmoTool[] {
   const file = z.object({ url, fileId: z.uuid().describe("File ID from plane_task_get's files section.") });
   const verification = z.object({
     action: z.enum(["status", "start", "report"]),
-    method: z.string().trim().max(250).optional(),
-    seconds: z.number().int().min(3).max(600).optional(),
+    method: z.string().trim().max(250).optional().describe("Unity Editor entry point, or UnityTests.PlayMode.<fully qualified test method> for a PlayMode test that exports a 15 fps frame sequence."),
+    seconds: z.number().int().min(3).max(600).optional().describe("Recording duration in seconds, after the game is ready."),
     buildTarget: z.enum(Object.keys(PLANE_UNITY_BUILD_TARGETS) as [PlaneUnityBuildTarget, ...PlaneUnityBuildTarget[]]).optional()
       .describe("If omitted, Studio uses the original project's saved active build target when it can read it."),
     runId: z.uuid().optional(),

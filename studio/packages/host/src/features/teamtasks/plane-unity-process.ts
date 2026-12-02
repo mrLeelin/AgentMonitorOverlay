@@ -7,6 +7,7 @@ import { setTimeout as wait } from "node:timers/promises";
 import { promisify } from "node:util";
 import { pathToFileURL } from "node:url";
 import type { PlaneUnityBuildTarget } from "@amo-studio/protocol";
+import { encodeSequence, runSequenceEditor, sequenceTestName, verifySequenceResults } from "./plane-unity-sequence.js";
 
 export type UnityLaunch = { cwd: string; editor: string; buildTarget?: PlaneUnityBuildTarget; method?: string; seconds: number; commit: string; automated?: true };
 export type UnityProcessState = { state: "opening" | "recording" | "playing" | "ready" | "failed"; editorPid?: number; video?: true; awaitingRecord?: true; message?: string };
@@ -118,6 +119,19 @@ async function run(dir: string): Promise<void> {
   };
   let editor: ChildProcess | undefined, videosaved = false, message: string | undefined;
   try {
+    const test = sequenceTestName(spec.method);
+    if (test) {
+      await runSequenceEditor(dir, spec, test, (editorPid) => write({ state: "opening", editorPid, message: `正在运行 PlayMode 用例 ${test}。` }));
+      await verifySequenceResults(join(dir, "tests.xml"), test);
+      const outcome = await readUnityChecks(log);
+      if (!outcome.complete || !outcome.checks.length || outcome.checks.some((row, i) => row.index !== i + 1 || !row.passed)) {
+        throw new Error("本轮 Editor 日志缺少完整且通过的逐项实测回执。");
+      }
+      await write({ state: "recording", message: "正在将本轮 Unity 渲染的连续画面编码为验收录像。" });
+      await encodeSequence(dir);
+      await write({ state: "ready", video: true });
+      return;
+    }
     const filters = await exec("ffmpeg", ["-hide_banner", "-filters"], { windowsHide: true, timeout: 8000 });
     if (!/\bgfxcapture\b/.test(filters.stdout)) throw new Error("本机 FFmpeg 缺少 Windows 窗口录制滤镜 gfxcapture。");
     const args = ["-projectPath", spec.cwd, "-logFile", log, ...(spec.buildTarget ? ["-buildTarget", spec.buildTarget] : []), ...(spec.method ? ["-executeMethod", spec.method] : [])];
