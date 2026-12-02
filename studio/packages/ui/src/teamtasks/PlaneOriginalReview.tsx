@@ -39,7 +39,7 @@ export function PlaneOriginalReview({ link, job, onJobChange, onReload, onOpen }
   const canPrepare = submitted && !review.canReturn && ["pending", "blocked", "stale"].includes(review.state);
   const canTest = submitted && (review.state === "ready" || review.state === "testing") && !!commit;
   const canRecord = !botVerifies && (canTest || submitted && !!commit && review.state === "integrating" && !review.evidence);
-  const canReturnDelivery = submitted && !waitingForBot && review.state !== "integrating" && review.state !== "integrated";
+  const canReturnDelivery = submitted && review.state !== "integrating" && review.state !== "integrated";
   const confirmGit = review.state !== "integrating" || review.needsCheckoutConfirmation !== false;
   const selfTest = review.selfTest;
   const selfTestBlocked = selfTest?.state === "blocked" || selfTest?.state === "failed" || selfTest?.state === "unverified";

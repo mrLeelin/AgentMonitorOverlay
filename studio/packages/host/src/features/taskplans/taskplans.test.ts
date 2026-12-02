@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { HostEvent, ModelProfile, Session, Task, Topic, Workspace } from "@amo-studio/protocol";
 import { removeTempDir } from "@amo-studio/testkit";
+import { amoToolsFor } from "../../mcp/tools.js";
 import { CodexRuntime } from "../../runtime/codex/codex-runtime.js";
 import { FakeServers } from "../../runtime/codex/fake-servers.test-support.js";
 import { HostService } from "../../service.js";
@@ -52,6 +53,8 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
+  service.taskPlans.stop();
+  await service.taskPlans.startReady();
   vi.restoreAllMocks();
   await servers.close();
   store.close();
@@ -384,6 +387,106 @@ describe("task plans (拆任务提案)", () => {
     expect(service.sessions.inbox.held(leadSession.id).filter((item) => item.id.startsWith("i-taskplan-"))).toEqual([]);
   });
 
+  it("replies to MCP with the durable dispatch before a slow checkout, and reuses the receipt while it starts", async () => {
+    let release!: () => void, entered!: (replied: boolean) => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const preparing = new Promise<boolean>((resolve) => { entered = resolve; });
+    const prepare = service.taskPlans.worktrees.prepare.bind(service.taskPlans.worktrees);
+    let replied = false;
+    vi.spyOn(service.taskPlans.worktrees, "prepare").mockImplementationOnce(async (taskId) => {
+      entered(replied);
+      await gate;
+      return prepare(taskId);
+    });
+    const logs: string[] = [];
+    service.on("log", (line) => logs.push(line));
+    const tool = amoToolsFor(service, { sessionId: leadSession.id }).find((tool) => tool.name === "task_plan_propose")!;
+    const args = { summary: "立即返回已建立的任务", operationKey: "deferred-start", tasks: [
+      { key: "first", title: "先执行" }, { key: "after", title: "等验收", dependsOn: ["first"] },
+    ] };
+    const reply = Promise.resolve(tool.run(args)).then((result) => { replied = true; return result; });
+    let ids: string[] = [];
+    try {
+      expect(await preparing).toBe(true);
+      const result = await reply;
+      expect(result.isError).toBeUndefined();
+      const { proposalId, state, created, note } = JSON.parse(result.content[0]!.text);
+      expect(state).toBe("accepted");
+      expect(note).toContain("满足启动条件后自动启动");
+      expect(store.getTaskPlan(proposalId)).toMatchObject({ state, created });
+      ids = created.map((row: { taskId: string }) => row.taskId);
+      expect(ids).toHaveLength(2);
+      expect(ids.map((id) => store.listSessions({ taskId: id }).length)).toEqual([0, 0]);
+      expect(service.taskPlans.waitingFor(ids[1]!).map((task) => task.id)).toEqual([ids[0]]);
+      expect(await tool.run(args)).toEqual(result);
+      expect(logs.some((line) => line.startsWith("[task-dispatch] ") && line.includes('"stage":"proposal-reply-ready"') && line.includes(proposalId))).toBe(true);
+    } finally {
+      release();
+      await reply;
+      await service.taskPlans.startReady();
+    }
+    expect(ids.map((id) => store.listSessions({ taskId: id }).length)).toEqual([1, 0]);
+    await vi.waitFor(() => expect(logs.some((line) => line.startsWith("[task-dispatch] ") && line.includes('"stage":"first-work-turn"') && line.includes(ids[0]!))).toBe(true));
+  });
+
+  it("starts the other ready cards while the first card is waiting for its runtime", async () => {
+    let release!: () => void, enter!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const entered = new Promise<void>((resolve) => { enter = resolve; });
+    const start = service.runtime.startSession.bind(service.runtime);
+    vi.spyOn(service.runtime, "startSession").mockImplementation(async (input) => {
+      if (input.text === "第一个任务") { enter(); await gate; }
+      return start(input);
+    });
+    const tool = amoToolsFor(service, { sessionId: leadSession.id }).find(({ name }) => name === "task_plan_propose")!;
+    const result = await tool.run({ summary: "独立派工", tasks: ["第一个任务", "第二个任务", "第三个任务", "第四个任务"]
+      .map((title) => ({ title, firstMessage: title })) });
+    expect(result.isError).toBeUndefined();
+    const { created } = JSON.parse(result.content[0]!.text) as { created: Array<{ taskId: string }> };
+    const ids = created.map(({ taskId }) => taskId);
+    const counts = () => ids.map((taskId) => store.listSessions({ taskId }).length);
+    try {
+      await entered;
+      const followupScan = service.taskPlans.startReady();
+      await vi.waitFor(() => expect(counts()).toEqual([0, 1, 1, 1]));
+      release();
+      await followupScan;
+      expect(counts()).toEqual([1, 1, 1, 1]);
+    } finally {
+      release();
+      await service.taskPlans.startReady();
+    }
+  });
+
+  it.each([true, false])("returns the committed human approval before checkout (run: %s)", async (run) => {
+    const session = store.createSession({ ...leadSession, id: undefined, taskId: null, topicId: topic.id, runtimeRef: null });
+    const plan = await service.taskPlans.propose(session.id, { summary: "人工确认分工", tasks: [{ title: "执行任务" }] });
+    let release!: () => void, enter!: () => void, finish!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const entered = new Promise<void>((resolve) => { enter = resolve; });
+    const prepare = service.taskPlans.worktrees.prepare.bind(service.taskPlans.worktrees);
+    const prepared = new Promise<void>((resolve) => { finish = resolve; });
+    vi.spyOn(service.taskPlans.worktrees, "prepare").mockImplementationOnce(async (taskId) => {
+      enter();
+      await gate;
+      try { return await prepare(taskId); } finally { finish(); }
+    });
+    let reply: typeof plan | undefined;
+    const accept = service.taskPlans.accept(plan.id, { run }).then((accepted) => { reply = accepted; });
+    try {
+      await entered;
+      await vi.waitFor(() => expect(reply).toMatchObject({ id: plan.id, state: "accepted" }));
+      expect(store.getTaskPlan(plan.id)?.created).toEqual(reply!.created);
+      expect(store.listSessions({ taskId: reply!.created![0]!.taskId })).toHaveLength(0);
+    } finally {
+      release();
+      await accept;
+      await prepared;
+      await service.taskPlans.startReady();
+    }
+    expect(store.listSessions({ taskId: reply!.created![0]!.taskId })).toHaveLength(run ? 1 : 0);
+  });
+
   it("takes a proposal only from a 主控, and checks it", async () => {
     await expect(service.taskPlans.propose(worker.id, proposal)).rejects.toThrow(/只有现任主控/);
     await expect(service.taskPlans.propose(leadSession.id, { ...proposal, summary: " " })).rejects.toThrow(/summary/);
@@ -426,9 +529,11 @@ describe("task plans (拆任务提案)", () => {
       [ui!.id, "beta"],
     ]);
     expect(canvas.edges.map((e) => [e.from, e.to])).toEqual([[data!.id, ui!.id]]);
-    const mail = service.collab.readMailFromSession(leadSession.id);
-    expect(mail.at(-1)!.text).toContain("建了 2 个任务（1 个没有采用）");
-    expect(mail.at(-1)!.text).toContain(data!.id);
+    await vi.waitFor(() => {
+      const mail = service.collab.readMailFromSession(leadSession.id);
+      expect(mail.at(-1)?.text).toContain("建了 2 个任务（1 个没有采用）");
+      expect(mail.at(-1)?.text).toContain(data!.id);
+    });
     expect(await service.taskPlans.accept(plan.id, { run: false })).toEqual(accepted);
   });
 
@@ -450,6 +555,7 @@ describe("task plans (拆任务提案)", () => {
     ]);
     const done = await service.taskPlans.accept(plan.id, { run: true, tasks: plan.tasks.map((t) => (t.key === "c" ? { ...t, profileId: "p-gpt" } : t)) });
     expect(done.state).toBe("accepted");
+    await service.taskPlans.startReady();
     const started = (title: string) => {
       const task = store.listTasks().find((t) => t.title === title)!;
       return store.listSessions({ taskId: task.id })[0]!;
@@ -477,6 +583,7 @@ describe("task plans (拆任务提案)", () => {
       return store.createSession({ ...leadSession, id: undefined, taskId: owner.taskId, topicId: null, runtimeRef: null });
     });
     await service.taskPlans.accept(plan.id, { run: true });
+    await service.taskPlans.startReady();
     expect(cards).toHaveLength(1);
     expect(cards[0]).toContain(`直属主控：${leadTask.title}（${leadTask.id}）`);
     expect(cards[0]).toContain("执行范围");
@@ -537,11 +644,12 @@ describe("task plans (拆任务提案)", () => {
       { key: "a", title: "先做" }, { key: "b", title: "后做", dependsOn: ["a"] },
     ] });
     const first = plan.created![0]!.taskId, second = plan.created![1]!.taskId;
+    service.taskPlans.stop();
     acceptPrerequisite(first);
-    const { TaskPlansFeature } = await import("./service.js");
-    const restored = new TaskPlansFeature(service);
-    await restored.startReady();
-    await restored.startReady();
+    const restored = new HostService(store, new CodexRuntime({ store, servers, profiles: PROFILES }), PROFILES, { commonDir: join(root, "common"), deferWorkflows: true });
+    vi.spyOn(restored.tasks, "startSession").mockImplementation(async (owner) => store.createSession({ ...leadSession, id: undefined, taskId: owner.taskId, runtimeRef: null }));
+    await restored.taskPlans.startReady();
+    await restored.taskPlans.startReady();
     expect(store.listSessions({ taskId: first })).toHaveLength(1);
     expect(store.listSessions({ taskId: second })).toHaveLength(1);
   });

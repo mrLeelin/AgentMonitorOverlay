@@ -173,7 +173,8 @@ export class PlaneOriginalReviews {
     if (!this.host.store.db.isOpen) return;
     const current = this.read(scope.taskId);
     if (current?.scope.planHash && current.scope.planHash !== scope.planHash && current.scope.planHash !== saved?.scope.planHash) return;
-    if (this.host.orchestration.results(scope.taskId).at(-1)?.id === resultId) {
+    const latest = this.host.orchestration.results(scope.taskId).at(-1);
+    if (latest?.id === resultId && latest.state === "submitted") {
       this.save(next);
       if (next.commit && !next.selfTest) void this.runSelfTest(scope, next, result);
     }
@@ -302,7 +303,6 @@ export class PlaneOriginalReviews {
   async act(scope: Scope, input: PlaneOriginalReviewAction): Promise<void> {
     if (!input || typeof input.resultId !== "string") throw new HostError("bad_request", "请选择工单交付版本。");
     if (input.action === "prepare") return this.prepare(scope, input.resultId, input.branch);
-    if (this.preparing.has(scope.id)) throw conflict("正在准备验收版本，请等卡片更新后再试。");
     const review = this.read(scope.taskId);
     if (input.action === "return") {
       if (typeof input.text !== "string" || !input.text.trim() || input.text.length > 6000) throw new HostError("bad_request", "请填写实际表现和退回原因，最多 6000 字。");
@@ -318,6 +318,7 @@ export class PlaneOriginalReviews {
       }
       return;
     }
+    if (this.preparing.has(scope.id)) throw conflict("正在准备验收版本，请等卡片更新后再试。");
     if (!review || review.resultId !== input.resultId || review.scope.planHash !== scope.planHash || !review.commit || !review.target || input.commit !== review.commit) {
       throw conflict("验收版本已变化，请刷新后再操作。");
     }

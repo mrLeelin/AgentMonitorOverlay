@@ -7,7 +7,7 @@ import { needsPerson } from "../lib/status.js";
 import { noteFocusJump } from "../lib/focusJump.js";
 import { toggleTheme } from "../lib/theme.js";
 import { hangsUnderOf, interruptedSince, noteSeen, runningSubs, subsByParent, unseenSessions, useSessionSeen, withGrants } from "../lib/sessionSeen.js";
-import { DecisionCard, useOpenDecisions } from "../collab/DecisionPanel.js";
+import { DecisionCard, decisionAudienceLabel, useOpenDecisions } from "../collab/DecisionPanel.js";
 import { planeBotStatus } from "../teamtasks/PlaneBot.js";
 import { planeBotArchiveReason, planeBotNeedsAttention, planeBotTaskIds, usePlaneBotAttention } from "../teamtasks/planeBotAttention.js";
 import { usePendingProposals } from "../planning/ProposalsPanel.js";
@@ -575,12 +575,17 @@ export function FocusApp() {
                 </button>
               </div>
             ))}
-            {planeNeeds.map((job) => <div key={job.id} className="focus-entry" data-tone="att" data-testid="focus-plane-bot">
-              <button type="button" className="focus-row" onClick={() => goToBot(job)}>
-                <BotAvatar name={job.botName} avatar={job.botAvatar} size={32} />
-                <span className="focus-row-text"><span className="focus-title">{job.botName} · {job.item.number}</span><span className="focus-sub">{planeBotStatus(job)} · {job.item.title}</span></span>
-              </button>
-            </div>)}
+            {planeNeeds.map((job) => {
+              const questions = job.state === "awaiting-user" ? decisions.filter((d) => d.taskId === (job.rootTaskId ?? job.taskId) && !d.routedToTaskId
+                && state.sessions.some((s) => s.id === d.sessionId && !s.archivedAt)) : [];
+              const question = questions.find((d) => d.audience !== "plane-requester") ?? questions.find((d) => d.planeDelivery?.state === "failed") ?? questions[0];
+              return <div key={job.id} className="focus-entry" data-tone="att" data-testid="focus-plane-bot">
+                <button type="button" className="focus-row" onClick={() => goToBot(job)}>
+                  <BotAvatar name={job.botName} avatar={job.botAvatar} size={32} />
+                  <span className="focus-row-text"><span className="focus-title">{job.botName} · {job.item.number}</span><span className="focus-sub">{question ? decisionAudienceLabel(question) : planeBotStatus(job)} · {job.item.title}</span></span>
+                </button>
+              </div>;
+            })}
             {asks.map((d) => {
               const s = state.sessions.find((x) => x.id === d.sessionId)!;
               return (

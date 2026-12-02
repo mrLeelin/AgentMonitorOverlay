@@ -135,7 +135,7 @@ describe("Store", () => {
     const old = makeStore(path);
     const workspace = old.addWorkspace({ path: "C:/sandbox/local", name: "local" });
     const legacy = old.createTask({ title: "旧主控", workspaceId: workspace.id, lead: true });
-    old.db.exec("ALTER TABLE tasks DROP COLUMN lead_mode; DELETE FROM schema_migrations WHERE version = 50;");
+    old.db.exec("ALTER TABLE tasks DROP COLUMN lead_mode; DELETE FROM schema_migrations WHERE version >= 50;");
     open.pop()!.close();
 
     const store = makeStore(path);

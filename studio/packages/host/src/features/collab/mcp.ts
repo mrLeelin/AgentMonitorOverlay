@@ -65,14 +65,14 @@ export function collabTools({ service, caller, ownTask }: ToolContext): AmoTool[
       title: "请求决策",
       description:
         // 2026-11-17: a question that carried its whole evidence went over the 2000 limit and was refused; the evidence goes in detail.
-        "Ask for a business decision (offer short options). question: the decision itself in a few sentences. detail (Markdown, optional): the evidence and background behind it (files, cells, commits, what you checked); it shows folded under the question. In a managed task it automatically goes to your direct manager, who answers with task_decision_answer; only the root lead asks the person directly. For the root lead of a manually accepted Plane issue, use this for missing information and blockers that require the requester's input: question and options are published on the original issue, and detail stays in Studio. End your turn and wait for the answer to arrive as a message. In other tasks the tool does not block your turn; your direct manager's answer may join your running turn or arrive through your inbox afterward. End the turn when waiting instead of sleeping or polling mailbox_read. CLI security approvals and native tool questions remain separate.",
-      inputSchema: { question: z.string().max(MAX_QUESTION_CHARS), options: z.array(z.string().max(MAX_OPTION_CHARS)).max(MAX_DECISION_OPTIONS).optional(), detail: z.string().max(MAX_NOTE_CHARS).optional() },
+        "Ask for a business decision (offer short options). question: the decision itself in a few sentences. detail (Markdown, optional): evidence and background in Studio. The default audience is local: managed tasks ask their direct manager; root leads ask the Studio user. Keep project, Git baseline and authorization decisions local. Only the current root lead of a manually accepted Plane issue may explicitly use audience=plane-requester for questions that belong on the original issue. Plane publishes question and options to the issue and notifies its requester; detail stays in Studio. End the turn when waiting for the answer instead of sleeping or polling mailbox_read. CLI security approvals and native tool questions remain separate.",
+      inputSchema: { question: z.string().max(MAX_QUESTION_CHARS), options: z.array(z.string().max(MAX_OPTION_CHARS)).max(MAX_DECISION_OPTIONS).optional(), detail: z.string().max(MAX_NOTE_CHARS).optional(), audience: z.enum(["local", "plane-requester"]).optional() },
       readOnly: false,
       autoApprove: true,
       run: (args) =>
         write(caller, (c) => {
-          const d = service.collab.requestDecisionFromSession(c.sessionId, args.question, args.options, args.detail);
-          return { id: d.id, state: d.state, routedToTaskId: d.routedToTaskId ?? null, note: d.routedToTaskId ? "问题已交直属主控，答案将自动回到本会话。" : "问题已交给人决定，答案将自动回到本会话。" };
+          const d = service.collab.requestDecisionFromSession(c.sessionId, args.question, args.options, args.detail, args.audience);
+          return { id: d.id, state: d.state, audience: d.audience, routedToTaskId: d.routedToTaskId ?? null, note: d.routedToTaskId ? "问题已交直属主控，答案将自动回到本会话。" : d.audience === "plane-requester" ? "正准备在 Plane 原单发表问题并通知发起人，答案将自动回到本会话。" : "问题已在 Studio 等待本地用户决定，答案将自动回到本会话。" };
         }),
     },
     {

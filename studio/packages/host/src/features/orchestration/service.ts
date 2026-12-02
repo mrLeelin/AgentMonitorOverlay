@@ -473,7 +473,7 @@ export class OrchestrationFeature extends Feature<"tasks" | "sessions" | "collab
       }
       if (currentLatest.state !== "submitted" || current.column !== "review") throw new HostError("conflict", "此交付已经处理或任务已重新开始，请读取最新状态。");
       if (accept) this.assertAcceptance(current, currentLatest);
-      if (!expectedManager && (accept || currentLatest.planeBotVerification)) this.assertSharedUnityAcceptance?.(current.id, currentLatest);
+      if (!expectedManager && accept) this.assertSharedUnityAcceptance?.(current.id, currentLatest);
       const contextResolution = accept ? this.f.sharedContext.assertAcceptable(current.id, currentLatest, contextExplanation) : undefined;
       const updatedAt = new Date().toISOString();
       const next: TaskResult = { ...currentLatest, state, review, reviewedBy: reviewer, ...(!expectedManager ? { userReview: { state, review, reviewedAt: updatedAt } } : {}), ...(contextResolution ? { contextResolution } : {}), updatedAt };

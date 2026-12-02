@@ -800,7 +800,8 @@ export interface HostRoutes
   "GET /api/task-plans": { req: void; res: TaskPlan[] };
   /**
    * Accepts a proposal with the person's changes: the tasks kept (each may be edited) are made, put on the topic's
-   * canvas with their dependencies; `run` starts each one's first session at once (else they wait in 待办).
+   * canvas with their dependencies. Returns the committed decision. With `run`, eligible first sessions start in
+   * the background as their prerequisites are met. Otherwise, the tasks wait in 待办.
    */
   "POST /api/task-plans/:id/accept": { req: { tasks: Array<PlannedTask & { include?: boolean }>; run: boolean }; res: TaskPlan };
   "POST /api/task-plans/:id/dismiss": { req: { note?: string }; res: TaskPlan };

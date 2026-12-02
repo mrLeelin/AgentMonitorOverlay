@@ -33,7 +33,7 @@ export function TaskWorkflow({ link, task, tasks, onOpenTask, planeBot = false, 
   }, [link, task.id, JSON.stringify(resultTasks)]);
   const title = (id: Id) => tasks.find((t) => t.id === id)?.title || "未命名任务";
   const pendingBot = (result: TaskResult) => result.state === "submitted" && !!result.planeBotVerification && (waitingForBot || !result.planeBotVerification.documentId);
-  const canUserReview = (result: TaskResult) => result.state === "submitted" && !result.managerTaskId && !pendingBot(result)
+  const canUserReview = (result: TaskResult) => result.state === "submitted" && !result.managerTaskId && !(separatePlaneReview && pendingBot(result))
     && tasks.some((t) => t.id === result.taskId && (t.lead || planeBot && t.id === task.id) && !t.managerTaskId && !t.archivedAt && !t.remote)
     && workflow.results.filter((r) => r.taskId === result.taskId).at(-1)?.id === result.id;
   const reviewInSidebar = !!(planeBot && reviewTarget && visibleResults[0] && canUserReview(visibleResults[0]));
@@ -51,7 +51,7 @@ export function TaskWorkflow({ link, task, tasks, onOpenTask, planeBot = false, 
     {!error && visibleResults.length === 0 && <span className="side-note" data-testid="workflow-empty">{planeBot ? task.lead ? "主控还未提交最终交付。" : "执行任务还未提交交付。" : "还没有提交结果。主控会在这里收齐各负责人的交付。"}</span>}
     {visibleResults.map((result, index) => { const view = contexts[result.taskId]; const binding = view?.binding; const mismatch = result.contextMismatch || (binding && (!view.validBinding ? "原共同需求归属已失效。" : result.contextBasis?.contextId !== binding.contextId || result.contextBasis?.version !== binding.version ? "实际交付依据与当前任务要求不同。" : ""));
       const inSidebar = index === 0 && reviewInSidebar && reviewTarget;
-      const review = canUserReview(result) && <UserReview key={result.id} link={link} result={result} mismatch={!!mismatch} planeBot={planeBot} hint={inSidebar ? reviewHint : undefined} />;
+      const review = canUserReview(result) && <UserReview key={result.id} link={link} result={result} mismatch={!!mismatch} planeBot={planeBot} waitingForBot={pendingBot(result)} hint={inSidebar ? reviewHint : undefined} />;
       return <details key={result.id} open={planeBot && index === 0 ? true : undefined} className="workflow-result" data-testid="workflow-result" data-state={result.state}>
       <summary><span>{planeBot ? index === 0 ? "交付摘要" : "历史交付" : title(result.taskId)}</span>{!inSidebar && <span className="workflow-state">{pendingBot(result) ? "机器人验收中" : !result.managerTaskId && result.state === "submitted" ? "待用户审核" : !result.managerTaskId && result.state === "accepted" && result.reviewedBy === "user" ? "用户已验收" : !result.managerTaskId && result.state === "accepted" && !result.reviewedBy ? "历史交付" : RESULT_LABEL[result.state]}</span>}</summary>
       <p className="workflow-text">{result.summary}</p>
@@ -80,13 +80,12 @@ export function TaskWorkflow({ link, task, tasks, onOpenTask, planeBot = false, 
   </section>;
 }
 
-export function UserReview({ link, result, mismatch, planeBot = false, hint, onRefresh }: { link: HostLink; result: TaskResult; mismatch: boolean; planeBot?: boolean | "manual"; hint?: string; onRefresh?(): void }) {
+export function UserReview({ link, result, mismatch, planeBot = false, waitingForBot = !!result.planeBotVerification && !result.planeBotVerification.documentId, hint, onRefresh }: { link: HostLink; result: TaskResult; mismatch: boolean; planeBot?: boolean | "manual"; waitingForBot?: boolean; hint?: string; onRefresh?(): void }) {
   const [review, setReview] = useState("");
   const [explanation, setExplanation] = useState("");
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const inFlight = useRef(false);
-  if (result.planeBotVerification && !result.planeBotVerification.documentId) return null;
   const submit = async (accept: boolean) => {
     if (inFlight.current) return;
     inFlight.current = true;
@@ -96,12 +95,12 @@ export function UserReview({ link, result, mismatch, planeBot = false, hint, onR
     finally { inFlight.current = false; setPending(false); onRefresh?.(); }
   };
   return <div className="workflow-user-review" data-testid="workflow-user-review">
-    {!planeBot && <><strong>等待你审核最终交付</strong>
+    {waitingForBot ? <p className="side-note">机器人验收中。需要修改时，可填写原因并退回。</p> : !planeBot && <><strong>等待你审核最终交付</strong>
     <p className="side-note">核对成果与验证记录后点击验收；需要修改请填写原因并退回。AI 不能自行通过这项审核。</p></>}
     {hint && <p className="side-note workflow-review-hint">{hint}</p>}
     <label>验收意见或退回原因<textarea className={planeBot ? "field" : undefined} value={review} maxLength={20_000} disabled={pending} onChange={(e) => setReview(e.target.value)} placeholder={planeBot === "manual" ? "告诉机器人哪里需要修改，改好后它会再次提醒你验收" : "验收时可补充意见；退回时必须填写修改要求"} /></label>
-    {mismatch && <label>依据差异处理说明<textarea value={explanation} maxLength={20_000} disabled={pending} onChange={(e) => setExplanation(e.target.value)} placeholder="如接受版本差异，说明为什么不影响此次交付；无效前置结果仍需重新交付" /></label>}
+    {mismatch && !waitingForBot && <label>依据差异处理说明<textarea value={explanation} maxLength={20_000} disabled={pending} onChange={(e) => setExplanation(e.target.value)} placeholder="如接受版本差异，说明为什么不影响此次交付；无效前置结果仍需重新交付" /></label>}
     {error && <p className="error" role="alert">审核未完成：{error}</p>}
-    <div className="workflow-review-actions"><button type="button" className={planeBot ? "btn-primary small" : undefined} disabled={pending} onClick={() => void submit(true)}>{pending ? "正在处理…" : "验收通过"}</button><button type="button" className={planeBot ? "btn-ghost small" : undefined} disabled={pending || !review.trim()} onClick={() => void submit(false)}>退回修改</button></div>
+    <div className="workflow-review-actions">{!waitingForBot && <button type="button" className={planeBot ? "btn-primary small" : undefined} disabled={pending} onClick={() => void submit(true)}>{pending ? "正在处理…" : "验收通过"}</button>}<button type="button" className={planeBot ? "btn-ghost small" : undefined} disabled={pending || !review.trim()} onClick={() => void submit(false)}>退回修改</button></div>
   </div>;
 }

@@ -11,7 +11,7 @@ function candidates(directory: LeadDirectory) {
   return directory.bots.filter((bot) => bot.enabled && profiles.some((profile) => profile.id === bot.profileId));
 }
 
-export function ReplaceLeadDialog({ directory, task, term, onClose }: { directory: LeadDirectory; task: Task; term: BotLeadTermSummary; onClose(): void }) {
+export function ReplaceLeadDialog({ directory, task, term, canReopen, onClose }: { directory: LeadDirectory; task: Task; term: BotLeadTermSummary; canReopen?: boolean; onClose(): void }) {
   const heading = useId();
   const [botId, setBotId] = useState("");
   const [summary, setSummary] = useState("");
@@ -21,7 +21,7 @@ export function ReplaceLeadDialog({ directory, task, term, onClose }: { director
   const used = new Set(directory.tasks.filter((item) => item.id === task.id || isManagedBy(directory.tasks, task.id, item.id) || isManagedBy(directory.tasks, item.id, task.id))
     .flatMap((item) => item.botLead?.kind === "appointed" ? [item.botLead.term.botId] : []));
   used.add(term.botId);
-  const bots = candidates(directory).filter((bot) => !used.has(bot.id));
+  const bots = candidates(directory).filter((bot) => !used.has(bot.id) || canReopen && bot.id === term.botId);
   async function replace() {
     if (busy || !botId) return;
     const input = { action: "replace", expectedTerm: { termId: term.termId, generation: term.generation }, botId, ...(summary.trim() ? { summary: summary.trim() } : {}) } satisfies Omit<Extract<BotLeadControlInput, { action: "replace" }>, "operationId">;
@@ -39,7 +39,7 @@ export function ReplaceLeadDialog({ directory, task, term, onClose }: { director
     <p className="side-note">{task.title} · 当前由 {term.name} 负责。原任务、画布位置和交付记录会保留。</p>
     <label className="lead-field">接任机器人
       <select className="field" value={botId} onChange={(e) => setBotId(e.target.value)}><option value="">选择机器人</option>
-        {bots.map((bot) => <option key={bot.id} value={bot.id}>{bot.name}</option>)}
+        {bots.map((bot) => <option key={bot.id} value={bot.id}>{bot.name}{bot.id === term.botId ? "（重开主控会话）" : ""}</option>)}
       </select>
     </label>
     {!bots.length && <p className="side-note">请在 Bots 设置中启用或创建一位可用机器人。</p>}
@@ -47,7 +47,7 @@ export function ReplaceLeadDialog({ directory, task, term, onClose }: { director
       <textarea className="field" value={summary} maxLength={20000} rows={3} onChange={(e) => setSummary(e.target.value)} />
     </label>
     {error && <p role="alert" className="form-error">{error}</p>}
-    <div className="lead-actions"><button type="button" className="btn-ghost" onClick={onClose}>取消</button><button type="button" className="btn-primary" disabled={!botId || busy} onClick={() => void replace()}>确认换任</button></div>
+    <div className="lead-actions"><button type="button" className="btn-ghost" onClick={onClose}>取消</button><button type="button" className="btn-primary" disabled={!botId || busy} onClick={() => void replace()}>{botId === term.botId ? "重开主控会话" : "确认换任"}</button></div>
   </Modal>;
 }
 

@@ -53,7 +53,7 @@ export type BotLeadHandoffBlocker =
   | { kind: "approval" | "unsent-message"; sessionId: Id; itemId: Id };
 
 export type BotLeadTaskState =
-  | { kind: "appointed"; term: BotLeadTermSummary & { state: "active" | "handing-off" }; handoff?: { operationId: Id; blockers: BotLeadHandoffBlocker[] } }
+  | { kind: "appointed"; term: BotLeadTermSummary & { state: "active" | "handing-off" }; handoff?: { operationId: Id; blockers: BotLeadHandoffBlocker[] }; canReopen?: true }
   | { kind: "pending-upgrade"; operationId: Id; botId: Id; blockers: BotLeadHandoffBlocker[]; reason?: string }
   | { kind: "legacy"; state: "needs-bot" | "historical"; issue?: string; summary?: string; topicTitle?: string };
 

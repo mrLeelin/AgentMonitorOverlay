@@ -21,6 +21,13 @@ export function DecisionDetail({ detail }: { detail?: string }) {
   );
 }
 
+export function decisionAudienceLabel(decision: DecisionRequest): string {
+  if (decision.audience !== "plane-requester") return "需要你在 Studio 决定";
+  if (decision.planeDelivery?.state === "posted") return "等待 Plane 发起人评论回复";
+  if (decision.planeDelivery?.state === "failed") return `Plane 提问同步失败：${decision.planeDelivery.error}`;
+  return "等待发送到 Plane 原单";
+}
+
 /** Open decision requests across all tasks, kept live. */
 export function useOpenDecisions(link: HostLink) {
   const [open] = useLiveResource<readonly DecisionRequest[]>(
@@ -71,7 +78,7 @@ export function DecisionCard({
   return (
     <div className={className} data-testid="decision-card">
       <div className="decision-head">
-        <span className="decision-from">{sessionTitle ? `${sessionTitle} 在等你决定` : "等你决定"}</span>
+        <span className="decision-from">{decision.audience === "plane-requester" ? decisionAudienceLabel(decision) : sessionTitle ? `${sessionTitle} 在等你决定` : "等你决定"}</span>
         <span className="decision-kind">AMO MCP · 非阻断</span>
         <span className="decision-hint">回答会作为留言发回</span>
       </div>
@@ -133,7 +140,7 @@ export function DecisionPrompt({ link, decision, onClose }: { link: HostLink; de
       return err instanceof Error ? err.message : String(err);
     }
   };
-  return <PromptCard key={decision.id} link={link} sessionId={decision.sessionId} item={item} eyebrow="等你决定" origin="跨工具请求 · AMO MCP" interaction="mail" onClose={onClose} onReply={answer} allowSkip={false} detail={<DecisionDetail detail={decision.detail} />} />;
+  return <PromptCard key={decision.id} link={link} sessionId={decision.sessionId} item={item} eyebrow={decision.audience === "plane-requester" ? "Plane 原单提问" : "等你决定"} origin="跨工具请求 · AMO MCP" interaction="mail" onClose={onClose} onReply={answer} allowSkip={false} detail={<>{decision.audience === "plane-requester" && <p className="side-note">{decisionAudienceLabel(decision)}</p>}<DecisionDetail detail={decision.detail} /></>} />;
 }
 
 /** Compact rows reopen a decision's popup; options no longer take space from the conversation. */
@@ -144,7 +151,7 @@ export function SessionDecisions({ decisions, openId, onOpen }: { decisions: rea
       {decisions.map((d) => (
         <div className="q-pending" key={d.id} data-testid="decision-record">
           <span className="decision-kind">AMO MCP · 非阻断</span>
-          <span className="q-pending-text" title={d.question}>等你决定：{d.question}</span>
+          <span className="q-pending-text" title={d.question}>{d.audience === "plane-requester" ? decisionAudienceLabel(d) : "等你决定"}：{d.question}</span>
           {openId === d.id ? <span className="q-pending-hint">在弹出的卡片里回答</span> : <button type="button" className="btn-ghost small" disabled={!onOpen} onClick={() => onOpen?.(d.id)}>回答</button>}
         </div>
       ))}

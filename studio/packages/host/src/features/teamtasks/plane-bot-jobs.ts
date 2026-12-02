@@ -886,9 +886,9 @@ export class PlaneBotJobs {
       const at = new Date().toISOString();
       const text = [
         claimedItem ? "【Plane 机器人接单】用户已将本单交给你负责。根据原单制定计划并通过 task_plan_propose 派工，跟进、验证并汇总下级交付。" : `【用户批准的 Plane 计划 ${job.plan_hash}】\n${checkExcerpt(job.plan!, 9500)}`,
-        claimedItem ? "需要原单发起人补充资料、澄清需求或决定下一步时，向 decision_request 提交一个可直接公开在原单的完整问题。Studio 会在 Plane 原单评论提问并通知发起人。提问后结束本轮，等 Studio 把发起人的评论答复送回当前会话再继续。交付时向用户说明本轮改动、可直接验收的工程目录和验证步骤，退回后沿原单修改。" : LEAD_DISPATCH_INSTRUCTION,
+        claimedItem ? "需要原单发起人补充资料或澄清需求时，用 decision_request 的 audience: \"plane-requester\" 提交可以公开在原单的问题和选项。Studio 会在 Plane 原单评论并通知发起人；detail 留在 Studio。提问后结束本轮，等答复送回当前会话再继续。交付时向用户说明本轮改动、可直接验收的工程目录和验证步骤，退回后沿原单修改。" : LEAD_DISPATCH_INSTRUCTION,
         `【批准的执行范围】\n项目：${workspace.name}（${workspace.id}）\n目录：${workspace.path}\nGit 基准：${job.base_commit}`,
-        "仅在以上项目和计划范围内派工。若需要改变范围、项目或基准，请先停住并通过 decision_request 提请重新批准。汇总需列各执行结果、实际改动和整体验证。用户验收后由 Studio 写回 Plane。",
+        "仅在以上项目和计划范围内派工。若需要改变已批准范围、项目、Git 基准或授权，请先停住，用 decision_request 的 audience: \"local\" 提请本地用户重新批准。汇总需列各执行结果、实际改动和整体验证。用户验收后由 Studio 写回 Plane。",
         LEAD_ACCEPTANCE_INSTRUCTION,
         planeExecutionInstruction(job, leadTree, sharedUnity),
         sharedUnity ? (!oldScope || usesPlaneSharedCheckout(this.store, oldScope) ? botUnityInstruction(leadTree) : SHARED_UNITY_INSTRUCTION)

@@ -423,6 +423,9 @@ for (const { name, approve, botOnly, managed, verdicts, unityLayout } of planeBo
         await expect(review.getByRole("button", { name: "通过并接入" })).toHaveCount(0);
         await expect(dialog.getByRole("button", { name: "验收通过", exact: true })).toHaveCount(0);
         await testInfo.attach("plane-unity-nested-entry", { path: await screenshot(app, "studio", "plane-unity-nested-entry", page), contentType: "image/png" });
+        await review.getByRole("button", { name: "退回修改", exact: true }).click();
+        await expect(review.getByRole("button", { name: "确认退回", exact: true })).toBeDisabled();
+        await testInfo.attach("plane-unity-return-pending", { path: await screenshot(app, "studio", "plane-unity-return-pending", page), contentType: "image/png" });
         const latest = await getJob();
         expect(latest).toMatchObject({ state: "executing", originalReview: { unity: { projectDirectory: "JellybeanUnity", usesSharedRunner: true, botVerification: true } } });
         expect(latest.originalReview?.selfTest).toBeUndefined();

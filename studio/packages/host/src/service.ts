@@ -38,6 +38,7 @@ import { IssuesFeature } from "./features/issues/service.js";
 import { DutyFeature } from "./features/duty/service.js";
 import { BotsFeature } from "./features/bots/service.js";
 import { BotLeadsFeature } from "./features/botleads/service.js";
+import { botLeadRoleCardFor } from "./features/guide/role.js";
 import { OrchestrationFeature } from "./features/orchestration/service.js";
 import { SharedContextFeature } from "./features/sharedcontext/service.js";
 import { ChatFilesFeature } from "./features/chatfiles/service.js";
@@ -49,6 +50,7 @@ import { MaintenanceFeature } from "./features/maintenance/service.js";
 import { RemoteFeature } from "./features/remote/service.js";
 import { RemoteRuntime } from "./features/remote/runtime.js";
 import { RuntimeRouter } from "./runtime/runtime.js";
+import { DispatchTiming } from "./core/dispatch-timing.js";
 import { TeamLink } from "./core/teamlink.js";
 import type { Feature, FeatureName } from "./core/feature.js";
 import { HostError, TEAM_TASKS_ENABLED_KEY, type HostServiceEvents } from "./core/shared.js";
@@ -60,6 +62,7 @@ export { HostError, PROPOSALS_PER_ROUND, TERMINAL_TOKEN_ENV, type HostServiceEve
 
 export class HostService extends EventEmitter<HostServiceEvents> {
   private transactionEvents: HostEvent[] | null = null;
+  readonly dispatchTiming = new DispatchTiming(this);
   /** Studio windows listening to the event socket (the HTTP server counts them): 外部打开 Review needs one. */
   liveWindows = 0;
   readonly projects: ProjectsFeature = new ProjectsFeature(this);
@@ -209,6 +212,7 @@ export class HostService extends EventEmitter<HostServiceEvents> {
     this.relays.prepareInbox();
     this.sharedContext.watch();
     this.orchestration.prepareInbox();
+    this.collab.canAskPlaneRequester = (decision) => this.teamTasks.planeQuestions.canAskRequester(decision);
     this.sessions.inbox.canAutoDispatch = (id) => {
       if (!this.relays.canAutoDispatch(id)) return false;
       try { this.botLeads.assertTurn(id); return this.teamTasks.planeQuestions.canAutoDispatch(id); }
@@ -253,6 +257,8 @@ export class HostService extends EventEmitter<HostServiceEvents> {
     this.orchestration.assertSharedUnityAcceptance = (taskId, result) => this.teamTasks.planeBots.assertSharedUnityAcceptance(taskId, result);
     this.orchestration.queuePlaneReturn = (taskId, resultId) => this.teamTasks.planeBots.queueEngineeringReturn(taskId, resultId);
     this.taskPlans.appointPlannedLead = (task, bot, plan, key, run) => this.botLeads.appointPlannedLead(task, bot, plan, key, run);
+    this.botLeads.openingRoleCard = (task, term) => botLeadRoleCardFor(this, task, term);
+    this.on("event", (event) => this.dispatchTiming.observe(event));
     this.tasks.leadHandoffsUnblocked = () => { void this.botLeads.flush(); };
     this.tasks.prepareWorktree = (taskId, beforeAllocate) => this.taskPlans.worktrees.prepare(taskId, beforeAllocate);
     this.tasks.startLeadTree = (rootId, useTree) => this.taskPlans.worktrees.startLeadTree(rootId, useTree);

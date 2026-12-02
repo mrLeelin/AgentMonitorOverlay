@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { isCommon, isObjectId, managementRoot, TASK_DESCRIPTION_MAX, TASK_PLAN_MAX_TASKS, wouldCycle, type BotLeadTerm, type BotLeadTermRef, type Id, type MessagePurpose, type PlannedTask, type Session, type Task, type TaskPlan, type TaskResult } from "@amo-studio/protocol";
 import { newId } from "../../store/store.js";
+import { forEachDispatch } from "../../core/dispatch-queue.js";
 import { HostError, sessionMoving } from "../../core/shared.js";
 import { Feature } from "../../core/feature.js";
 import { roleFacts } from "../../core/role.js";
@@ -32,6 +33,8 @@ function withPrerequisiteDeliveries(text: string, results: readonly TaskResult[]
  */
 export class TaskPlansFeature extends Feature<"canvases" | "collab" | "sessions" | "tasks" | "topics" | "orchestration" | "sharedContext"> {
   private starting: Promise<void> | null = null;
+  private startScheduled: NodeJS.Immediate | undefined;
+  private stopped = false;
   currentTerm?: (taskId: Id) => BotLeadTerm | null;
   assertManagementSession?: (sessionId: Id, expectedTerm?: BotLeadTermRef) => BotLeadTerm;
   appointPlannedLead?: (task: Task, botId: Id, planId: Id, taskKey: string, run: boolean) => void;
@@ -61,6 +64,7 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "sessions"
   /** Only accepted plans enter this durable queue; installing it never starts old unaccepted proposals. */
   watch(): void {
     this.host.on("event", (event) => {
+      if (this.stopped) return;
       if (event.type === "task.upserted") {
         // Revoke synchronously: transferring away and back before the async scan must not revive old dispatch.
         const pending = this.pending(), tasks = this.store.listTasks();
@@ -71,13 +75,28 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "sessions"
           if (!task || (task.managerTaskId ?? null) !== entry.managerTaskId || (managementRoot(tasks, entry.taskId)?.id ?? null) !== entry.rootTaskId) { delete pending[entry.taskId]; changed = true; }
         }
         if (changed) this.store.setKv(STARTS_KEY, JSON.stringify(pending));
-        void this.startReady();
+        this.scheduleStarts();
       }
       // A dependency line drawn or taken away holds or frees queued work (2026-11-17).
-      if (event.type === "canvas.updated" || event.type === "bot-lead.changed") void this.startReady();
-      if (event.type === "session.upserted" && event.session.taskId && this.pending()[event.session.taskId] && !sessionMoving(event.session)) void this.startReady();
+      if (event.type === "canvas.updated" || event.type === "bot-lead.changed") this.scheduleStarts();
+      if (event.type === "session.upserted" && event.session.taskId && this.pending()[event.session.taskId] && !sessionMoving(event.session)) this.scheduleStarts();
     });
-    void this.startReady();
+    this.scheduleStarts();
+  }
+
+  private scheduleStarts(): void {
+    // Commit events also arrive during MCP proposals. Yield an event-loop turn before a scan can run synchronous Git checks.
+    this.startScheduled ??= setImmediate(() => { void this.startReady(); }).unref();
+  }
+
+  stop(): void {
+    this.stopped = true;
+    this.clearScheduledStart();
+  }
+
+  private clearScheduledStart(): void {
+    if (this.startScheduled) clearImmediate(this.startScheduled);
+    this.startScheduled = undefined;
   }
 
   list(): TaskPlan[] {
@@ -99,7 +118,7 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "sessions"
   }
 
   /** A 主控's proposal (MCP task_plan_propose). */
-  async propose(sessionId: Id, input: { summary?: unknown; tasks?: unknown; topicTitle?: unknown; operationKey?: unknown }): Promise<TaskPlan> {
+  async propose(sessionId: Id, input: { summary?: unknown; tasks?: unknown; topicTitle?: unknown; operationKey?: unknown }, options: { deferStart?: boolean } = {}): Promise<TaskPlan> {
     const facts = roleFacts(this.host, sessionId);
     if (facts.role !== "lead" && facts.role !== "topic") {
       throw new HostError("bad_request", "只有现任主控或专题会话能提拆任务的提案。");
@@ -162,7 +181,7 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "sessions"
       && (p.fromSessionId === sessionId || (!!operationKey && !!facts.task)) && (p.state !== "dismissed" || !!operationKey)) : [];
     if (operationKey && sameOperation.some((p) => p.requestKey !== requestKey)) throw new HostError("conflict", "operationKey 已用于另一份分工；重试保留原参数，新一批工作使用新的 operationKey 或省略它按当前回合派工。");
     const previous = sameOperation.find((p) => p.requestKey === requestKey);
-    if (previous) return previous.state !== "open" ? previous : facts.role === "lead" ? this.acceptPlan(previous, { run: true }, true, term ?? undefined) : previous;
+    if (previous) return previous.state !== "open" ? previous : facts.role === "lead" ? this.acceptPlan(previous, { run: true }, true, term ?? undefined, options.deferStart) : previous;
     if (current.task?.topicId !== facts.task?.topicId) throw new HostError("conflict", "提案期间专题已变化，请重新核对后提案。");
     if (current.task) this.f.topics.leadTopicTitle(current.task.id, input.topicTitle);
     const at = new Date().toISOString();
@@ -176,17 +195,17 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "sessions"
     }
     const plan: TaskPlan = { id: newId("plan"), requestKey, ...(operationId ? { operationId } : {}), ...(plane ? { planePlanHash: plane.plan_hash } : {}), topicId: current.topic?.id ?? null, ...(topicTitle ? { topicTitle } : {}), fromSessionId: sessionId, fromTaskId: facts.task?.id ?? null, summary, tasks, state: "open", createdAt: at, decidedAt: null };
     // Automatic dispatch is recorded by the same transaction that creates the managed tasks.
-    return facts.role === "lead" ? this.acceptPlan(plan, { run: true }, true, term ?? undefined) : this.save(plan);
+    return facts.role === "lead" ? this.acceptPlan(plan, { run: true }, true, term ?? undefined, options.deferStart) : this.save(plan);
   }
 
-  /** The person accepts, with their changes: the tasks are made (and started, with `run`). */
+  /** Return the person's committed approval, then prepare or start the tasks in the background. */
   async accept(id: Id, input: { tasks?: unknown; run?: unknown }): Promise<TaskPlan> {
     const plan = this.requirePlan(id);
     if (plan.state === "open" && plan.planePlanHash) throw new HostError("conflict", "这份 Plane 工单的派工由机器人主控处理。");
-    return this.acceptPlan(plan, input, false);
+    return this.acceptPlan(plan, input, false, undefined, true);
   }
 
-  private async acceptPlan(plan: TaskPlan, input: { tasks?: unknown; run?: unknown }, returnedToCaller: boolean, expectedTerm?: BotLeadTermRef): Promise<TaskPlan> {
+  private async acceptPlan(plan: TaskPlan, input: { tasks?: unknown; run?: unknown }, returnedToCaller: boolean, expectedTerm?: BotLeadTermRef, deferStart = false): Promise<TaskPlan> {
     if (plan.state === "accepted") return plan;
     if (plan.state !== "open") throw new HostError("conflict", "this proposal was decided already");
     const run = input.run === true;
@@ -314,19 +333,29 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "sessions"
       }
       return saved;
     });
-    // Paths this dispatch added to the job's sparse tree: prepare applies them (and every card's start retries a failure).
-    if (manager && sparseAdded.length) await this.worktrees.prepare(manager.id).catch((error: unknown) => this.log(`worktree paths for ${manager.id}: ${String(error)}`));
-    // A mid lead's session needs its checkout too; workers get theirs when they start, as before.
-    if (leadRoot) for (const { task } of made) if (task.lead) await this.worktrees.prepare(task.id).catch((error: unknown) => this.log(`worktree for ${task.id}: ${String(error)}`));
-    if (run) await this.startReady();
-    else for (const { task } of made) await this.worktrees.prepare(task.id).catch((error: unknown) => this.log(`worktree for ${task.id}: ${String(error)}`));
-    const lines = made.map((m) => `- ${m.task.title}（${m.task.id}）`);
-    const dropped = plan.tasks.length - made.length;
-    this.tellLead(
-      plan,
-      `${manager ? "已按你的分工" : "人确认了你的拆任务提案"}「${firstLine(plan.summary)}」，建了 ${made.length} 个任务${dropped ? `（${dropped} 个没有采用）` : ""}，${run ? "满足派工和接入条件的任务自动启动，等待项以画布为准" : "放在待办里，等人开始"}：\n${lines.join("\n")}${topicId ? "\n它们已经在专题画布上，依赖也连好了。" : ""}`,
-      !returnedToCaller,
-    );
+    if (manager) this.host.dispatchTiming.log("proposal-committed", { planId: plan.id, taskId: manager.id, termId: term?.termId, sessionId: plan.fromSessionId, taskCount: made.length });
+    const finish = async () => {
+      // Paths this dispatch added to the job's sparse tree: prepare applies them (and every card's start retries a failure).
+      if (manager && sparseAdded.length) await this.worktrees.prepare(manager.id).catch((error: unknown) => this.log(`worktree paths for ${manager.id}: ${String(error)}`));
+      // Ready leads and workers prepare their own checkout in their respective start queues.
+      if (run) await this.startReady();
+      else for (const { task } of made) {
+        if (this.stopped) return;
+        await this.worktrees.prepare(task.id).catch((error: unknown) => this.log(`worktree for ${task.id}: ${String(error)}`));
+      }
+      if (this.stopped) return;
+      const lines = made.map((m) => `- ${m.task.title}（${m.task.id}）`);
+      const dropped = plan.tasks.length - made.length;
+      this.tellLead(
+        plan,
+        `${manager ? "已按你的分工" : "人确认了你的拆任务提案"}「${firstLine(plan.summary)}」，建了 ${made.length} 个任务${dropped ? `（${dropped} 个没有采用）` : ""}，${run ? "满足派工和接入条件的任务自动启动，等待项以画布为准" : "放在待办里，等人开始"}：\n${lines.join("\n")}${topicId ? "\n它们已经在专题画布上，依赖也连好了。" : ""}`,
+        !returnedToCaller,
+      );
+    };
+    if (deferStart) setImmediate(() => {
+      if (!this.stopped) void finish().catch((error: unknown) => this.log(`task plan ${plan.id} preparation: ${String(error)}`));
+    }).unref();
+    else await finish();
     return accepted;
   }
 
@@ -403,73 +432,80 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "sessions"
     if (JSON.stringify(results) !== JSON.stringify(expected.map((result) => result.id))) throw new HostError("conflict", START_HELD);
   }
 
-  /** Serialised starts and a stable persisted entry prevent task events or a restart from duplicating sessions. */
+  /** One scan at a time owns the persisted entries. Within a scan, different tasks can start together. */
   startReady(): Promise<void> {
+    this.clearScheduledStart();
     // Enqueue rather than reuse the current promise: acceptance may persist new entries while an earlier
     // event's empty scan is finishing, and its caller must await a scan that can see those entries.
     const running = (this.starting ?? Promise.resolve()).then(async () => {
-        for (const entry of Object.values(this.pending())) {
-          // A relay or explicit session creation can precede this scan without having saved a row yet.
-          while (this.f.tasks.hasStartingSession(entry.taskId)) await this.f.tasks.waitForSessionStarts(entry.taskId);
-          if (this.pending()[entry.taskId]?.planId !== entry.planId) continue;
-          let task = this.store.getTask(entry.taskId);
-          const existing = this.store.listSessions({ taskId: entry.taskId });
-          if (task?.lead) continue;
-          if (!this.validStart(entry, task) || existing.some((s) => this.store.hasWorkInput(s.id))) { this.dropPending(entry.taskId); continue; }
-          if (entry.starting && !entry.error) {
-            this.startFailed(entry, "上次启动尚无已确认的工作回执，需核对实际会话后恢复。");
-            continue;
-          }
-          if (entry.error || task.column !== "todo" || this.pausedStart(entry)) continue;
-          try {
-            const checkout = await this.worktrees.prepare(task.id);
-            if (this.pending()[entry.taskId]?.planId !== entry.planId) continue;
-            task = this.store.getTask(entry.taskId);
-            if (!this.validStart(entry, task)) { this.dropPending(entry.taskId); continue; }
-            if (this.pausedStart(entry) || task.column !== "todo" || this.f.tasks.hasStartingSession(task.id)) continue;
-            const sessions = this.store.listSessions({ taskId: task.id });
-            if (sessions.some((s) => this.store.hasWorkInput(s.id))) { this.dropPending(task.id); continue; }
-            const prior = sessions.find((s) => s.kind === "main" && !s.archivedAt && s.writer !== "archived" && (!checkout || s.cwd === checkout.cwd));
-            if (prior && (sessionMoving(prior) || this.f.sessions.inbox.isPaused(prior.id))) continue;
-            const dependencies = this.prerequisiteIds(task, entry).map((id) => this.store.getTask(id));
-            if (dependencies.some((dep) => !dep || !this.finished(dep, task!)) || (checkout && this.worktrees.view(task.id).waiting.length)) continue;
-            if (checkout) this.worktrees.assertStartable(task.id, checkout.cwd);
-            const results = dependencies.flatMap((dep) => {
-              const result = this.acceptedPrerequisite(task!.id, dep!.id);
-              return result ? [result] : [];
-            });
-            const taskId = task.id;
-            this.host.transaction(() => {
-              this.f.sharedContext.setPrerequisites(taskId, results.map((result) => result.id));
-              this.setPending({ ...entry, starting: true });
-              this.f.tasks.updateTask(taskId, { column: "doing" });
-            });
-            const text = withPrerequisiteDeliveries(entry.text, results);
-            const beforeDispatch = () => this.verifyDispatch(entry, results);
-            if (prior) await this.f.sessions.sendMessage(prior.id, text, [], [], { purpose: "work", beforeDispatch });
-            else await this.f.tasks.addSession(task.id, { profileId: entry.profileId, text, ...(entry.options ? { options: entry.options } : {}) }, beforeDispatch);
-            this.host.transaction(() => {
-              this.f.tasks.updateTask(taskId, { firstMessage: "" });
-              this.dropPending(taskId);
-            });
-          } catch (error) {
-            // A runtime failure can happen after the session was saved. Never silently make another one.
-            if (this.store.listSessions({ taskId: entry.taskId }).some((s) => this.store.hasWorkInput(s.id))) this.dropPending(entry.taskId);
-            else if (error instanceof Error && error.message === START_HELD) {
-              const current = this.store.getTask(entry.taskId);
-              if (this.pending()[entry.taskId]?.planId === entry.planId && this.validStart(entry, current) && current.column === "doing") this.host.transaction(() => {
-                this.setPending(entry);
-                this.f.tasks.updateTask(entry.taskId, { column: "todo" });
-              });
-              continue;
-            }
-            else this.startFailed(entry, String(error));
-          }
-        }
+      if (this.stopped) return;
+      await forEachDispatch(Object.values(this.pending()), (entry) => this.startPending(entry).catch((error: unknown) => {
+        this.log(`task plan start ${entry.taskId}: ${String(error)}`);
+      }));
     }).catch((error: unknown) => this.log(`task plan starts: ${String(error)}`));
     this.starting = running;
     void running.finally(() => { if (this.starting === running) this.starting = null; });
     return running;
+  }
+
+  private async startPending(entry: PendingStart): Promise<void> {
+    const { taskId, planId } = entry;
+    // A relay or explicit session creation can precede this scan without having saved a row yet.
+    while (!this.stopped && this.f.tasks.hasStartingSession(taskId)) await this.f.tasks.waitForSessionStarts(taskId);
+    if (this.stopped || this.pending()[taskId]?.planId !== planId) return;
+    let task = this.store.getTask(taskId);
+    const existing = this.store.listSessions({ taskId });
+    if (task?.lead) return;
+    if (!this.validStart(entry, task) || existing.some((s) => this.store.hasWorkInput(s.id))) { this.dropPending(taskId); return; }
+    if (entry.starting && !entry.error) {
+      this.startFailed(entry, "上次启动尚无已确认的工作回执，需核对实际会话后恢复。");
+      return;
+    }
+    if (entry.error || task.column !== "todo" || this.pausedStart(entry)) return;
+    let stopTiming: (() => void) | undefined;
+    try {
+      const treeStart = performance.now();
+      const checkout = await this.worktrees.prepare(taskId);
+      if (this.stopped || this.pending()[taskId]?.planId !== planId) return;
+      const checkoutReadyAt = new Date().toISOString(), checkoutMs = Math.round(performance.now() - treeStart);
+      task = this.store.getTask(taskId);
+      if (!this.validStart(entry, task)) { this.dropPending(taskId); return; }
+      if (this.pausedStart(entry) || task.column !== "todo" || this.f.tasks.hasStartingSession(taskId)) return;
+      const sessions = this.store.listSessions({ taskId });
+      if (sessions.some((s) => this.store.hasWorkInput(s.id))) { this.dropPending(taskId); return; }
+      const prior = sessions.find((s) => s.kind === "main" && !s.archivedAt && s.writer !== "archived" && (!checkout || s.cwd === checkout.cwd));
+      if (prior && (sessionMoving(prior) || this.f.sessions.inbox.isPaused(prior.id))) return;
+      const dependencies = this.prerequisiteIds(task, entry).map((id) => this.store.getTask(id));
+      if (dependencies.some((dep) => !dep || !this.finished(dep, task!)) || (checkout && this.worktrees.view(taskId).waiting.length)) return;
+      if (checkout) this.worktrees.assertStartable(taskId, checkout.cwd);
+      const results = dependencies.flatMap((dep) => this.acceptedPrerequisite(taskId, dep!.id) ?? []);
+      this.host.transaction(() => {
+        this.f.sharedContext.setPrerequisites(taskId, results.map((result) => result.id));
+        this.setPending({ ...entry, starting: true });
+        this.f.tasks.updateTask(taskId, { column: "doing" });
+      });
+      const text = withPrerequisiteDeliveries(entry.text, results);
+      const beforeDispatch = () => this.verifyDispatch(entry, results);
+      this.host.dispatchTiming.log("worker-checkout-ready", { planId, taskId, checkoutReadyAt, hasWorktree: !!checkout, elapsedMs: checkoutMs });
+      stopTiming = this.host.dispatchTiming.expectFirstWork({ kind: "worker", taskId, planId, ...(prior ? { sessionId: prior.id } : {}) });
+      if (prior) await this.f.sessions.sendMessage(prior.id, text, [], [], { purpose: "work", beforeDispatch });
+      else await this.f.tasks.addSession(taskId, { profileId: entry.profileId, text, ...(entry.options ? { options: entry.options } : {}) }, beforeDispatch);
+      this.host.transaction(() => {
+        this.f.tasks.updateTask(taskId, { firstMessage: "" });
+        this.dropPending(taskId);
+      });
+    } catch (error) {
+      stopTiming?.();
+      // A runtime failure can happen after the session was saved. Never silently make another one.
+      if (this.store.listSessions({ taskId }).some((s) => this.store.hasWorkInput(s.id))) this.dropPending(taskId);
+      else if (error instanceof Error && error.message === START_HELD) {
+        const current = this.store.getTask(taskId);
+        if (this.pending()[taskId]?.planId === planId && this.validStart(entry, current) && current.column === "doing") this.host.transaction(() => {
+          this.setPending(entry);
+          this.f.tasks.updateTask(taskId, { column: "todo" });
+        });
+      } else this.startFailed(entry, String(error));
+    }
   }
 
   private dropPending(taskId: Id): void {

@@ -891,6 +891,9 @@ export interface DecisionRequest {
   mailId?: Id;
   /** A managed business question goes to this lead first; absent/null means it needs the person. */
   routedToTaskId?: Id | null;
+  /** Absent on older requests, which are kept in Studio. External posting requires explicit opt-in. */
+  audience?: "local" | "plane-requester";
+  planeDelivery?: { state: "pending" | "posted" } | { state: "failed"; error: string };
 }
 
 /** One quota window of a subscription (e.g. GPT's 5-hour and weekly limits). */

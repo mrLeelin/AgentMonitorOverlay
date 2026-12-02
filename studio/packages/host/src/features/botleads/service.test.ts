@@ -287,6 +287,40 @@ it("starts a middle lead with the accepted prerequisite delivery after it stops 
   expect(host.sharedContext.prerequisites(middle!)).toEqual([result.id]);
 });
 
+it("starts independent middle leads while another middle lead waits for checkout", async () => {
+  const accepted = host.botLeads.appoint(newRoot());
+  await settled("appoint");
+  const lead = host.botLeads.currentTerm(accepted.taskId)!;
+  let release!: () => void, enter!: (taskId: string) => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  const entered = new Promise<string>((resolve) => { enter = resolve; });
+  const prepare = host.taskPlans.worktrees.prepareLead.bind(host.taskPlans.worktrees);
+  const titles = ["中控甲", "中控乙", "中控丙"];
+  let held: string | undefined;
+  vi.spyOn(host.taskPlans.worktrees, "prepareLead").mockImplementation(async (taskId) => {
+    if (!held && titles.includes(store.getTask(taskId)?.title ?? "")) {
+      held = taskId;
+      enter(taskId);
+      await gate;
+    }
+    return prepare(taskId);
+  });
+  const plan = await host.taskPlans.propose(lead.sessionId!, { summary: "并行分工", tasks: titles.map((title) => ({ title, leadBotId: makeBot(title).id })) });
+  const ids = plan.created!.map(({ taskId }) => taskId);
+  const counts = () => ids.map((taskId) => store.listSessions({ taskId }).length);
+  try {
+    const waiting = await entered;
+    const flush = host.botLeads.flush();
+    await vi.waitFor(() => expect(counts()).toEqual(ids.map((id) => id === waiting ? 0 : 1)));
+    release();
+    await flush;
+    expect(counts()).toEqual([1, 1, 1]);
+  } finally {
+    release();
+    await host.botLeads.flush();
+  }
+});
+
 function completedBotRequest(id: string) {
   const at = new Date().toISOString();
   store.db.prepare("INSERT INTO studio_bot_requests (id, bot_id, created_at, data, delivered) VALUES (?, ?, ?, ?, 1)")
@@ -294,8 +328,12 @@ function completedBotRequest(id: string) {
 }
 
 it("commits one topic, one formal card and one pending term before a read-only runtime call", async () => {
+  const candidate = makeBot("中控候选");
+  const disabled = host.bots.save({ name: "已停用机器人", purpose: "安排工作", memory: "", workspaceId: workspace.id, profileId: "local", enabled: false });
   const start = vi.spyOn(runtime, "startSession");
-  const body = newRoot();
+  const logs: string[] = [];
+  host.on("log", (line) => logs.push(line));
+  const body = { ...newRoot(), description: `第一条要求\n${"资料".repeat(260)}\n最后一条必须验收` };
   const accepted = host.botLeads.appoint(body);
   expect(start).not.toHaveBeenCalled();
   expect(accepted).toMatchObject({ action: "create", state: { kind: "appointed", term: { runState: "pending", sessionId: null } } });
@@ -310,11 +348,22 @@ it("commits one topic, one formal card and one pending term before a read-only r
   const threadStart = servers.fakes.get("local")?.calls.find((call) => call.method === "thread/start");
   expect(threadStart?.params).toMatchObject({
     sandbox: "read-only",
-    developerInstructions: expect.stringMatching(/搜索.*mcp__amo.*amo_whoami/s),
+    developerInstructions: expect.stringContaining("最后一条必须验收"),
   });
   const instructions = (threadStart?.params as { developerInstructions: string }).developerInstructions;
+  expect(instructions).toContain("拆任务时可用的模型：Local");
+  expect(instructions).toContain(`${candidate.id} · ${candidate.name} · ${candidate.purpose}`);
+  expect(instructions).not.toContain(disabled.id);
+  expect(instructions).not.toContain(bot.id);
+  expect(instructions).toMatch(/需要.*再调用 amo_whoami/);
+  expect(instructions).toContain("搜索要调用的工具名");
   for (const name of ["task_plan_propose", "task_workflow", "task_review_result", "task_submit_result", "decision_request"]) expect(instructions).toContain(name);
   await vi.waitFor(async () => expect((await api<BotLeadOperationView>("GET", "/api/bot-leads/operations/appoint")).data.delivery?.stage).toBe("processed"));
+  const timing = logs.filter((line) => line.startsWith("[task-dispatch] ")).map((line) => JSON.parse(line.slice("[task-dispatch] ".length)));
+  expect(timing).toEqual(expect.arrayContaining([
+    expect.objectContaining({ stage: "lead-checkout-ready", taskId: accepted.taskId, termId: term.termId, appointedAt: term.startedAt }),
+    expect.objectContaining({ stage: "first-work-turn", kind: "lead", taskId: accepted.taskId, sessionId: term.sessionId, termId: term.termId }),
+  ]));
   expect(store.listSessions({ taskId: accepted.taskId })).toEqual([expect.objectContaining({ botLeadTerm: { termId: term.termId, generation: 1, botId: bot.id, name: bot.name } })]);
 });
 

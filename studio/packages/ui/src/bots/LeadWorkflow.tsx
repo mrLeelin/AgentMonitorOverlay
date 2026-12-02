@@ -161,7 +161,7 @@ export function LeadRun({ link, task, sessions, directory, botsEnabled = true, s
       {actions}
     </>}
     {error && <span className="form-error" role="alert">{error}</span>}
-    {dialog === "replace" && directory && term && <ReplaceLeadDialog directory={directory} task={task} term={term} onClose={() => setDialog(undefined)} />}
+    {dialog === "replace" && directory && term && <ReplaceLeadDialog directory={directory} task={task} term={term} canReopen={projected?.kind === "appointed" && projected.canReopen} onClose={() => setDialog(undefined)} />}
     {dialog === "legacy" && directory && <LegacyLeadBindingDialog directory={directory} task={task} onClose={() => setDialog(undefined)} />}
     {dialog === "history" && directory && <LeadHistory directory={directory} task={task} onClose={() => setDialog(undefined)} />}
   </section>;

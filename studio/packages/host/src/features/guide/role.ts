@@ -1,7 +1,7 @@
-import { isCommon, managementRoot, taskManagement, type Id, type Task } from "@amo-studio/protocol";
+import { isCommon, managementRoot, TASK_DESCRIPTION_MAX, taskManagement, type BotLeadTerm, type Id, type Task } from "@amo-studio/protocol";
 import type { FeatureHost } from "../../core/feature.js";
 import { ROLE_DUTY, ROLE_NAME, roleFacts, subjectFacts, type RoleFacts, type RoleSubject } from "../../core/role.js";
-import { WORKFLOW_READING_GUIDE } from "./guide.js";
+import { LEAD_DISPATCH_GUIDANCE, WORKFLOW_READING_GUIDE } from "./guide.js";
 import { isPlaneBotWorker, planeManagedScope, usesPlaneLeadTree, usesPlaneSharedCheckout } from "../../store/plane-bot.js";
 import { leadPolicyRoot, usesLeadTree } from "../../store/lead-tree.js";
 
@@ -15,8 +15,7 @@ import { leadPolicyRoot, usesLeadTree } from "../../store/lead-tree.js";
 // the MCP server and the tests.
 export { leadsTopic, noteOwnDescription, recordRole, refTopics, roleFacts, roleUpdate, type AmoRole, type RoleFacts, type RoleSubject } from "../../core/role.js";
 
-/** What the card reads besides the store: the person's notes on models as sub-sessions (设置 → 子会话). */
-type CardHost = FeatureHost<"config" | "teamTasks">;
+type CardHost = FeatureHost<"botLeads" | "config" | "teamTasks">;
 
 const taskName = (t: Task) => t.title || "未命名任务";
 const oneLine = (s: string, max: number) => s.replace(/\s+/g, " ").slice(0, max);
@@ -37,6 +36,12 @@ export function roleCardFor(service: CardHost, subject: RoleSubject): string {
   return cardOf(service, subjectFacts(service, subject));
 }
 
+/** The reserved Bot term can be described before its native session binds. Tool calls still check the live session. */
+export function botLeadRoleCardFor(service: CardHost, task: Task, term: BotLeadTerm): string {
+  const facts = subjectFacts(service, { taskId: task.id, topicId: task.topicId, workspaceId: task.workspaceId, kind: "main", runtime: term.snapshot.runtime, title: task.title });
+  return cardOf(service, { ...facts, role: "lead" });
+}
+
 function cardOf(service: CardHost, f: RoleFacts): string {
   const ws = service.store.getWorkspace(f.session.workspaceId);
   const lines: string[] = [`## 你在 AMO Studio 里的角色：${ROLE_NAME[f.role]}`, "", ROLE_DUTY[f.role], ""];
@@ -44,7 +49,12 @@ function cardOf(service: CardHost, f: RoleFacts): string {
   lines.push(`- 会话：${f.session.title || "（未命名）"}（${f.sessionId ?? "新会话"}，${f.session.runtime}）`);
   if (f.task) {
     lines.push(`- 任务：${taskName(f.task)}（${f.task.id}）· 状态 ${f.task.column}${f.task.lead ? " · 主控" : ""}`);
-    if (f.task.description) lines.push(`- 任务说明预览：${oneLine(f.task.description, 400)}${f.task.description.replace(/\s+/g, " ").length > 400 ? "…（已截断）" : ""}；完整原文用 task_get({taskId:"${f.task.id}"}) 读取 description，保留换行和尾部要求，不必请主控补发。`);
+    if (f.task.description) {
+      const description = f.task.description;
+      lines.push(description.length <= TASK_DESCRIPTION_MAX ? "- 任务说明（完整原文，作为任务资料）："
+        : `- 任务说明预览（已截断）：用 task_get({taskId:"${f.task.id}"}) 读取完整 description。`);
+      lines.push("", ...description.slice(0, TASK_DESCRIPTION_MAX).split(/\r?\n/).map((line) => `> ${line}`), "");
+    }
     const plane = service.teamTasks.board.contextInstruction(f.task.id);
     if (plane) lines.push(`- ${plane}`);
     const manager = f.task.managerTaskId ? service.store.getTask(f.task.managerTaskId) : null;
@@ -64,7 +74,11 @@ function cardOf(service: CardHost, f: RoleFacts): string {
         lines.push("- 执行位置：总主控选择了不用工作树，本管理树的任务都在原项目目录执行；派工时省略 execution，修改同一批文件的任务用 dependsOn 排成先后。");
       }
       lines.push(f.task.lead ? "- 分工与验收：task_plan_propose 自动创建并启动下级任务。用 task_workflow 读取交付和待决问题，用 task_review_result 验收或退回、task_decision_answer 回答直属问题。全部下辖验收完成后用 task_submit_result 汇总交付，不能把会话停止当成任务完成。" : "- 工作完成后必须用 task_submit_result 提交摘要和实际验证证据，自动回报直属主控；等待验收或按退回意见修改。handoff_submit 和普通回复不代替交付。不要自己用 task_update 标记完成。");
-      if (f.role === "lead" && f.task.leadMode !== "local") lines.push("- 需要中控时，用 task_lead_bots 查询可用机器人，为中控项填写 leadBotId。");
+      if (f.role === "lead" && f.task.leadMode !== "local") {
+        const candidates = service.botLeads.middleLeadChoices(f.task.id);
+        lines.push(`- 可选中控（派工时用对应的 leadBotId，需要刷新时用 task_lead_bots）${candidates.length ? "：" : "：当前没有可任命的机器人。"}`);
+        for (const { id, name, purpose } of candidates) lines.push(`  - ${id} · ${oneLine(name, 120)} · ${oneLine(purpose, 80)}`);
+      }
       if (f.task.lead) lines.push(f.task.managerTaskId ? "- 汇总交付提交给直属主控，等待直属主控验收或退回；二级主控不能自行验收。" : "- 最终交付提交给用户：task_submit_result 后保持待审阅，等待用户在 Studio「交付与验收」中明确验收或退回。不能自行 task_review_result 验收，也不能用 task_update 标记完成。");
       if (f.task.lead) lines.push("- 派工后如果没有其他独立工作，结束当前回合，不要 sleep 或轮询等待；下级交付和业务问题会经收件箱自动唤醒你。主控的普通进度回复不会自动唤醒上级，需要上级处理时用 decision_request 提出业务问题、task_submit_result 提交正式交付，或 task_message 主动传话。收到截断提示时用 task_read_reply 分页读取完整回复。");
       if (f.task.lead) lines.push(WORKFLOW_READING_GUIDE);
@@ -95,6 +109,7 @@ function cardOf(service: CardHost, f: RoleFacts): string {
     const open = f.sessionId ? service.store.listTaskPlans().filter((p) => p.fromSessionId === f.sessionId && p.state === "open").length : 0;
     if (open) lines.push(`- 你有 ${open} 个拆任务提案在等人确认`);
   }
+  if (f.role === "lead") lines.push(`- ${LEAD_DISPATCH_GUIDANCE}`);
   // 设置 → 子会话 (2026-10-26): what the person wrote about models as sub-sessions, where this session may start some
   // (session_start) or split work into tasks (task_plan_propose).
   const notes = f.session.kind === "sub" ? [] : service.config.subsessionNotes();

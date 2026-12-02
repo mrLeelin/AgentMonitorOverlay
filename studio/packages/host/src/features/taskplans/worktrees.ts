@@ -533,9 +533,9 @@ export class TaskPlanWorktrees {
       try { this.ensurePlaneTree(scope); } catch (error) { return Promise.reject(error); }
     }
     const prior = this.opening.get(key);
-    // A running operation (an allocation, or a card adding paths) finishes first; then this start checks the spec again,
-    // so paths a dispatch saved meanwhile are applied before the card works (2026-12-02).
-    if (prior) return prior.then(() => this.prepare(taskId, beforeAllocate));
+    // Recheck the latest spec after the current operation settles. A previous card can lose permission to start
+    // during allocation without invalidating this card's access to the shared checkout.
+    if (prior) return prior.catch(() => undefined).then(() => this.prepare(taskId, beforeAllocate));
     const opening = this.allocate(taskId, key, beforeAllocate).finally(() => {
       if (this.opening.get(key) === opening) this.opening.delete(key);
     });

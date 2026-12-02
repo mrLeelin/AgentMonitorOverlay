@@ -14,7 +14,7 @@ export class PlaneBotQuestions {
 
   watch(): void {
     this.host.on("event", (event) => {
-      if (event.type === "decision.upserted" && this.jobFor(event.decision)) void this.refresh();
+      if (event.type === "decision.upserted" && event.decision.planeDelivery?.state === "pending" && this.jobFor(event.decision)) void this.refresh();
     });
   }
 
@@ -40,36 +40,57 @@ export class PlaneBotQuestions {
     if (session?.taskId === decision.taskId && activeManagementTerm(store, session)?.botId === job?.bot_id) return job;
   }
 
+  canAskRequester(decision: DecisionRequest): boolean {
+    return decision.audience === "plane-requester" && this.host.teamTasksEnabled() && !!this.jobFor(decision);
+  }
+
   canAutoDispatch(sessionId: string): boolean {
     const rows = this.host.store.db.prepare("SELECT body FROM decisions WHERE session_id = ? AND state = 'open'").all(sessionId) as { body: string }[];
     return !rows.some(({ body }) => this.jobFor(JSON.parse(body) as DecisionRequest));
   }
 
   async refresh(): Promise<void> {
-    if (this.stopped || !this.host.teamTasksEnabled()) return;
+    if (this.stopped || !this.host.store.db.isOpen || !this.host.teamTasksEnabled()) return;
     if (this.pending) return this.pending;
-    this.pending = this.checkOpenQuestions().finally(() => { this.pending = undefined; });
+    this.pending = Promise.resolve().then(() => this.checkOpenQuestions()).finally(() => { this.pending = undefined; });
     return this.pending;
   }
 
   private async checkOpenQuestions(): Promise<void> {
     const { store } = this.host;
+    if (!store.db.isOpen) return;
     for (const decision of store.listDecisions({ state: "open" })) {
-      if (this.stopped || !this.host.teamTasksEnabled()) return;
+      if (this.stopped || !store.db.isOpen || !this.host.teamTasksEnabled()) return;
       const current = store.getDecision(decision.id);
-      const job = current && this.jobFor(current);
-      if (!job || job.viewer_id !== this.board.planeBotTarget()?.viewerId) continue;
+      const job = current?.audience === "plane-requester" ? this.jobFor(current) : undefined;
+      if (!job) continue;
       // The decision is the durable outbox. Its ID lets Plane recover a lost comment receipt without notifying twice.
       const options = decision.options.map((option, i) => `${i + 1}. ${option}`).join("\n");
       const text = [`机器人需要确认：${decision.question}`, options].filter(Boolean).join("\n\n");
       try {
-        const reply = await this.board.syncPlaneBotQuestion(job.source, job.item_id, job.viewer_id, decision.id, text);
-        if (this.stopped || !reply || !this.host.teamTasksEnabled()) continue;
+        const reply = await this.board.syncPlaneBotQuestion(job.source, job.item_id, job.viewer_id, decision.id, text, () => {
+          const latest = this.stopped || !store.db.isOpen ? undefined : store.getDecision(decision.id);
+          return !!latest && this.canAskRequester(latest);
+        });
+        if (this.stopped || !store.db.isOpen || !this.host.teamTasksEnabled()) continue;
         const latest = store.getDecision(decision.id);
-        if (latest && this.jobFor(latest)) this.host.orchestration.answerDecisionByUser(decision.id, reply.answer, "plane-requester");
-      } catch {
-        // A disconnected account or lost response leaves the question open for the next check or a local answer.
+        if (latest && this.jobFor(latest)) {
+          this.setDelivery(latest, { state: "posted" });
+          if (reply) this.host.orchestration.answerDecisionByUser(decision.id, reply.answer, "plane-requester");
+        }
+      } catch (error) {
+        const latest = this.stopped || !store.db.isOpen ? undefined : store.getDecision(decision.id);
+        if (latest && this.jobFor(latest)) {
+          this.setDelivery(latest, { state: "failed", error: (error instanceof Error ? error.message : "无法与 Plane 同步提问。").slice(0, 300) });
+        }
       }
     }
+  }
+
+  private setDelivery(decision: DecisionRequest, planeDelivery: NonNullable<DecisionRequest["planeDelivery"]>): void {
+    if (JSON.stringify(decision.planeDelivery) === JSON.stringify(planeDelivery)) return;
+    const next = { ...decision, planeDelivery };
+    this.host.store.putDecision(next);
+    this.host.publish({ type: "decision.upserted", decision: next });
   }
 }

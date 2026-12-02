@@ -97,6 +97,23 @@ it("builds the top lead's tree for another project at the first card there, one 
   expect(() => service.taskPlans.worktrees.assignLeadTree(existing.id, beta.id, betaBase)).toThrow(/总主控/);
 }, 20_000);
 
+it("rechecks the next card's shared checkout when the first card's start is cancelled during allocation", async () => {
+  const base = repo(alpha.path);
+  enableLeadTree(store, leadTask.id);
+  const worktrees = service.taskPlans.worktrees;
+  worktrees.assignLeadTree(leadTask.id, alpha.id, base);
+  const createCard = (title: string) => store.createTask({ title, workspaceId: alpha.id, topicId: topic.id, managerTaskId: leadTask.id });
+  const first = createCard("暂停的执行卡"), second = createCard("继续的执行卡");
+  const cancelled = new Error("这张卡的启动已暂停");
+  const [a, b] = await Promise.allSettled([
+    worktrees.prepare(first.id, () => { throw cancelled; }),
+    worktrees.prepare(second.id),
+  ]);
+  expect(a).toEqual({ status: "rejected", reason: cancelled });
+  expect(b).toMatchObject({ status: "fulfilled", value: { baseCommit: base } });
+  expect(checkouts(alpha.path)).toBe(2);
+}, 20_000);
+
 it("keeps a card's own earlier checkout and leaves trees of unregistered leads per card", async () => {
   const base = repo(alpha.path);
   const earlier = store.createTask({ title: "旧卡", workspaceId: alpha.id, topicId: topic.id, managerTaskId: leadTask.id });

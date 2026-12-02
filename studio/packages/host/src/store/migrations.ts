@@ -613,4 +613,11 @@ export const MIGRATIONS: readonly Migration[] = [
   `
   ALTER TABLE tasks ADD COLUMN lead_mode TEXT CHECK (lead_mode IS NULL OR lead_mode = 'local');
   `,
+  // 51: A live Plane job follows its root's current term, including replacements made before this fix.
+  `
+  UPDATE plane_bot_jobs AS j SET bot_id = term.bot_id
+  FROM studio_bot_lead_terms AS term JOIN tasks AS t ON t.id = term.task_id
+  WHERE term.task_id = j.root_task_id AND term.ended_at IS NULL AND term.bot_id <> j.bot_id
+    AND j.archived_at IS NULL AND j.declined_at IS NULL AND t.archived_at IS NULL;
+  `,
 ];

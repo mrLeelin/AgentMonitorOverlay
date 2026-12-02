@@ -328,6 +328,9 @@ export class BotsFeature extends Feature<"tasks" | "sessions" | "duty"> {
       ]);
       const appointments = [...taskIds].map((taskId) => this.store.getTask(taskId)).filter((task): task is Task => !!task && !task.archivedAt && !(task.topicId && this.store.getTopic(task.topicId)?.archivedAt));
       if (appointments.length) throw new HostError("conflict", `「${bot.name}」还负责 ${appointments.map((task) => `「${task.title}」`).join("、")}。请先到任务卡换任、取消交接或归档。`);
+      if (this.store.db.prepare("SELECT 1 FROM plane_bot_jobs WHERE bot_id = ? AND archived_at IS NULL AND declined_at IS NULL LIMIT 1").get(id)) {
+        throw new HostError("conflict", `「${bot.name}」还有未归档的 Plane 工单。请先换任或归档工单。`);
+      }
       const sessions = bot.taskId ? this.store.listSessions({ taskId: bot.taskId }) : [];
       if (sessions.some((session) => this.chatHasWork(session))) throw new HostError("conflict", "这个 Bot 还有运行或排队的消息，请处理完再删除。");
       const groups = this.groups().filter((group) => group.memberIds.includes(id));

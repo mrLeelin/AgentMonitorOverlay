@@ -267,8 +267,11 @@ export class TeamBoardHost {
     return this.withPlaneBotClient(source, viewerId, (client) => client.botFeedback(itemId, viewerId, resultId));
   }
 
-  syncPlaneBotQuestion(source: string, itemId: string, viewerId: string, questionId: string, text: string) {
-    return this.withPlaneBotClient(source, viewerId, (client) => client.botQuestion(itemId, viewerId, questionId, text));
+  syncPlaneBotQuestion(source: string, itemId: string, viewerId: string, questionId: string, text: string, current: () => boolean) {
+    return this.withPlaneBotClient(source, viewerId, (client) => {
+      if (!current()) throw new HostError("conflict", "提问已回答或主控已更换。");
+      return client.botQuestion(itemId, viewerId, questionId, text);
+    });
   }
 
   readPlaneBotArchiveStates(source: string, viewerId: string, itemIds: readonly string[]): Promise<Map<string, PlaneBotOriginalArchiveReason>> {

@@ -443,6 +443,7 @@ export async function startHost(options: StartHostOptions): Promise<RunningHost>
         service.data.stop();
         service.duty.stop();
         service.bots.webhooks.stop();
+        service.taskPlans.stop();
         service.teamTasks.planeQuestions.stop();
         service.teamRelay.stop();
         service.remote.stop();

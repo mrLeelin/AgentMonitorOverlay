@@ -153,7 +153,7 @@ it.skipIf(process.platform !== "win32")("shares each Plane execution tree, queue
   servers.fakes.set("test", fake);
   host.bots.save({ changes: { preferences: { ...DEFAULT_BOT_PREFERENCES, planeConcurrency: 2 } } }, request.botId);
   const later = { timeout: 25_000 };
-  const deliver = async (item: string, name: string, unityPlayModeTest?: string) => {
+  const deliver = async (item: string, name: string, unityPlayModeTest?: string, conflict = false) => {
     const intake = await jobs.intake(item, { ...request, useWorktree: true });
     const rootTaskId = intake.rootTaskId!;
     const lead = await vi.waitFor(() => {
@@ -161,7 +161,7 @@ it.skipIf(process.platform !== "win32")("shares each Plane execution tree, queue
       expect(session?.status).toBe("idle");
       return session!;
     }, later);
-    const task = { key: "first", title: name, firstMessage: name, execution: { kind: "worktree" as const, baseCommit: base, sparsePaths: ["JellybeanUnity/Assets"] } };
+    const task = { key: "first", title: name, firstMessage: name, execution: { kind: "worktree" as const, baseCommit: intake.baseCommit!, sparsePaths: ["JellybeanUnity/Assets"] } };
     // 总主控的共享执行树 (2026-12-02): the lead reads in the job's sparse tree from approval; the first card adds its paths.
     expect(lead.cwd).toMatch(/[\\/]worktree$/);
     expect(existsSync(join(lead.cwd!, "JellybeanUnity", "Assets", "seed.txt"))).toBe(false);
@@ -193,6 +193,12 @@ it.skipIf(process.platform !== "win32")("shares each Plane execution tree, queue
     }, later);
     expect(second.cwd).toBe(worker.cwd);
     writeFileSync(join(second.cwd!, "JellybeanUnity", "Assets", name + "-second.bytes"), Buffer.from(name));
+    if (conflict) {
+      writeFileSync(join(second.cwd!, "JellybeanUnity", "Assets", "seed.txt"), "worker change");
+      writeFileSync(join(game, "Assets", "seed.txt"), "developer change");
+      git("add", "--", "JellybeanUnity/Assets/seed.txt");
+      git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "-qm", "conflicting development change");
+    }
     const next = host.orchestration.submit(second.id, "第二张卡完成", "验证共享执行目录");
     host.orchestration.review(lead.id, next.id, true, "通过");
     const result = await vi.waitFor(() => host.orchestration.submit(lead.id, name, "等待隔离工程运行", {
@@ -205,14 +211,15 @@ it.skipIf(process.platform !== "win32")("shares each Plane execution tree, queue
     await expect(jobs.verifyUnityByBot(second.id, { action: "status" })).rejects.toThrow();
     const review = await vi.waitFor(async () => {
       const view = await jobs.forTask(rootTaskId);
-      expect(view?.originalReview?.state).toBe("ready");
+      expect(view?.originalReview?.state).toBe(conflict ? "blocked" : "ready");
+      if (conflict) expect(view?.originalReview?.message).toContain("冲突");
       return view!.originalReview!;
     }, later);
     expect(review.selfTest).toBeUndefined();
-    expect(review.unity).toMatchObject({ usesSharedRunner: true, requiresRecording: true, botVerification: true, projectDirectory: "JellybeanUnity" });
+    if (!conflict) expect(review.unity).toMatchObject({ usesSharedRunner: true, requiresRecording: true, botVerification: true, projectDirectory: "JellybeanUnity" });
     expect(() => host.orchestration.reviewByUser(rootTaskId, result.id, true, "通过")).toThrow("生成验收文档");
     await expect(jobs.originalReview(rootTaskId, { action: "switch", resultId: result.id, commit: review.commit! })).rejects.toThrow("共享 Unity 验收");
-    await expect(jobs.originalReview(rootTaskId, { action: "self-test", resultId: result.id, commit: review.commit! })).rejects.toThrow("共享 Unity 验收");
+    if (!conflict) await expect(jobs.originalReview(rootTaskId, { action: "self-test", resultId: result.id, commit: review.commit! })).rejects.toThrow("共享 Unity 验收");
     return { rootTaskId, leadId: lead.id, topicId: intake.topicId!, id: item, jobId: intake.jobId!, resultId: result.id, commit: review.commit! };
   };
   const a = await deliver(itemId, "First");
@@ -306,6 +313,11 @@ it.skipIf(process.platform !== "win32")("shares each Plane execution tree, queue
   await jobs.archiveTopic(request.botId, b.jobId, b.resultId);
   expect(store.getTask(b.rootTaskId)?.archivedAt).toBeTruthy();
   expect(store.getTask(a.rootTaskId)?.archivedAt).toBeFalsy();
+  const blocked = await deliver(thirdItemId, "Conflicting", undefined, true);
+  expect(blocked.commit).toBeUndefined();
+  await jobs.originalReview(blocked.rootTaskId, { action: "return", resultId: blocked.resultId, text: "请适配开发分支的修改。" });
+  expect(host.orchestration.results(blocked.rootTaskId).at(-1)).toMatchObject({ state: "returned", reviewedBy: "user", review: "请适配开发分支的修改。" });
+  await vi.waitFor(() => expect(store.getItem(`i-${blocked.resultId}-return`)).toMatchObject({ type: "user", text: expect.stringContaining("请适配开发分支的修改。") }), later);
 }, 100_000);
 
 it("claims a new Plane item once and gives the accepting Bot its own topic and lead immediately", async () => {
@@ -361,10 +373,17 @@ it("holds a Plane lead while its question is open and resumes it with the origin
   await vi.waitFor(() => expect(store.getSession(sessionId)?.status).toBe("idle"), waitOptions);
   const plane = host.teamTasks.planeQuestions;
   const sync = vi.spyOn(host.teamTasks.board, "syncPlaneBotQuestion");
-  fetchPlane.mockResolvedValueOnce(Response.json({ status: "waiting" }));
-  const decision = host.collab.requestDecisionFromSession(sessionId, "请确认目标尺寸", ["横版", "竖版"], "内部排查细节");
+  const local = host.collab.requestDecisionFromSession(sessionId, "请重新批准 Git 基准", ["继续"]);
   await plane.refresh();
-  expect(sync).toHaveBeenCalledExactlyOnceWith(source, itemId, viewerId, decision.id, "机器人需要确认：请确认目标尺寸\n\n1. 横版\n2. 竖版");
+  expect(local).toMatchObject({ audience: "local" });
+  expect(sync).not.toHaveBeenCalled();
+  expect(plane.canAutoDispatch(sessionId)).toBe(false);
+  host.orchestration.answerDecisionByUser(local.id, "继续");
+  fetchPlane.mockResolvedValueOnce(Response.json({ status: "waiting" }));
+  const decision = host.collab.requestDecisionFromSession(sessionId, "请确认目标尺寸", ["横版", "竖版"], "内部排查细节", "plane-requester");
+  await plane.refresh();
+  expect(store.getDecision(decision.id)?.planeDelivery).toEqual({ state: "posted" });
+  expect(sync).toHaveBeenCalledExactlyOnceWith(source, itemId, viewerId, decision.id, "机器人需要确认：请确认目标尺寸\n\n1. 横版\n2. 竖版", expect.any(Function));
   expect(await jobs.forItem(itemId)).toMatchObject({ state: "awaiting-user" });
   await expect(host.sessions.inbox.put(sessionId, "已有的工作更新", undefined, "queued-while-waiting")).resolves.toMatchObject({ delivered: false });
   expect(store.getItem("queued-while-waiting")).toMatchObject({ delivery: "held" });
@@ -372,6 +391,7 @@ it("holds a Plane lead while its question is open and resumes it with the origin
   fetchPlane.mockRejectedValueOnce(new Error("网络断开"));
   await plane.refresh();
   expect(store.getDecision(decision.id)?.state).toBe("open");
+  expect(store.getDecision(decision.id)?.planeDelivery?.state).toBe("failed");
   fetchPlane.mockResolvedValueOnce(Response.json({ status: "answered", commentId: "requester-comment", answer: "使用竖版" }));
   await plane.refresh();
   expect(store.getDecision(decision.id)).toMatchObject({ state: "answered", answer: "使用竖版" });
@@ -383,6 +403,66 @@ it("holds a Plane lead while its question is open and resumes it with the origin
   await plane.refresh();
   expect(sync).toHaveBeenCalledTimes(3);
 }, 20_000);
+
+it("moves a Plane job's questions and rework to the new lead and reopens the current Bot", async () => {
+  const { host, store, servers, request, jobs, fetchPlane, bot, root, close } = prepare(undefined, undefined, false);
+  servers.fakes.set("test", await startFakeAppServer({ script: (ctx) => ctx.agentMessage("已查看。") }));
+  const job = await jobs.intake(itemId, { ...request, useWorktree: false });
+  const rootId = job.rootTaskId!;
+  const idleLead = (expectedBot = bot.id, afterTerm?: string) => vi.waitFor(() => {
+    const term = host.botLeads.currentTerm(rootId)!;
+    expect(term.botId).toBe(expectedBot);
+    if (afterTerm) expect(term.termId).not.toBe(afterTerm);
+    expect(store.getSession(term.sessionId ?? "")?.status).toBe("idle");
+    return term;
+  }, waitOptions);
+  const original = await idleLead();
+  const next = host.bots.save({ name: "接任审核员", purpose: "处理 Plane 工单", memory: "", profileId: "test", workspaceId: null, enabled: true });
+  host.botLeads.control(rootId, { action: "replace", operationId: "plane-handoff", expectedTerm: original, botId: next.id });
+  await host.botLeads.flush();
+  const current = await idleLead(next.id, original.termId);
+  expect(current).toMatchObject({ botId: next.id, source: { kind: "plane", jobId: job.jobId } });
+  expect(await jobs.forBotJob(next.id, job.jobId!)).toMatchObject({ rootTaskId: rootId, botId: next.id });
+  expect(await jobs.forBotJob(bot.id, job.jobId!)).toBeNull();
+  expect(() => host.collab.requestDecisionFromSession(original.sessionId!, "过期问题", [], undefined, "plane-requester")).toThrow();
+  fetchPlane.mockResolvedValueOnce(Response.json({ status: "answered", commentId: "question-answer", answer: "保持原尺寸" }));
+  const decision = host.collab.requestDecisionFromSession(current.sessionId!, "发起人需要的尺寸？", [], undefined, "plane-requester");
+  await host.teamTasks.planeQuestions.refresh();
+  expect(store.getDecision(decision.id)).toMatchObject({ state: "answered", answer: "保持原尺寸" });
+  await vi.waitFor(() => expect(store.findItems(current.sessionId!, "user", { answersDecisionId: decision.id })).toHaveLength(1), waitOptions);
+  await idleLead(next.id);
+  const plan = await host.taskPlans.propose(current.sessionId!, { summary: "核对工单", tasks: [{ title: "核对尺寸", firstMessage: "核对尺寸" }] });
+  const worker = await vi.waitFor(() => {
+    const session = store.listSessions({ taskId: plan.created![0]!.taskId })[0];
+    expect(session?.status).toBe("idle");
+    return session!;
+  }, waitOptions);
+  const leaf = host.orchestration.submit(worker.id, "核对尺寸", "已验证");
+  host.orchestration.review(current.sessionId!, leaf.id, true, "通过");
+  const result = await vi.waitFor(() => host.orchestration.submit(current.sessionId!, "本轮交付", "已验证"), waitOptions);
+  vi.spyOn(host.teamTasks.board, "finishPlaneBotItem").mockResolvedValue("delivery-after-handoff");
+  vi.spyOn(host.teamTasks.board, "readPlaneBotFeedback").mockResolvedValue({ status: "waiting" });
+  host.orchestration.reviewByUser(rootId, result.id, true, "工程验收通过");
+  await vi.waitFor(async () => expect(await jobs.forItem(itemId)).toMatchObject({ state: "sent", requesterReview: "waiting" }), waitOptions);
+  const rework = "按发起人反馈补验证";
+  await expect(host.teamTasks.planeFeedback.submit(bot.id, job.jobId!, result.id, rework)).rejects.toThrow("不属于此机器人");
+  await host.teamTasks.planeFeedback.submit(next.id, job.jobId!, result.id, rework);
+  await vi.waitFor(() => expect(store.listItems(current.sessionId!).filter((item) => item.type === "user" && item.text.includes(rework) && !item.delivery)).toHaveLength(1), waitOptions);
+  await idleLead(next.id);
+  host.botLeads.control(rootId, { action: "replace", operationId: "plane-reopen", expectedTerm: current, botId: next.id });
+  await host.botLeads.flush();
+  const reopened = await idleLead(next.id, current.termId);
+  expect(reopened.termId).not.toBe(current.termId);
+  expect(reopened.botId).toBe(next.id);
+  expect(await jobs.forBotJob(next.id, job.jobId!)).toMatchObject({ rootTaskId: rootId, botId: next.id });
+  await host.bots.remove(bot.id);
+  // Simulate a 50-era DB where the work order still referenced the original Bot after a completed handoff.
+  store.db.prepare("UPDATE plane_bot_jobs SET bot_id = ? WHERE id = ?").run(bot.id, job.jobId!);
+  store.db.exec("DELETE FROM schema_migrations WHERE version = 51;");
+  await close();
+  const migrated = start(root, true);
+  expect(migrated.store.db.prepare("SELECT bot_id FROM plane_bot_jobs WHERE id = ?").get(job.jobId!)).toEqual({ bot_id: next.id });
+}, 45_000);
 
 it("keeps the original project directory choice on a duplicate intake and rejects worktree dispatch", async () => {
   const { host, request, jobs } = prepare(undefined, undefined, false);

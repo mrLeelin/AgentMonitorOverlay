@@ -133,8 +133,8 @@ export class PlaneBotFeedback {
       this.confirm(job, resultId, review.commentId);
       throw new HostError("conflict", "发起人已经确认这版交付，可以归档。");
     }
-    const term = this.host.botLeads.currentTerm(job.root_task_id);
-    if (!term || term.botId !== job.bot_id || !this.isCurrent(job, resultId)) throw new HostError("conflict", "工单的机器人或交付已变化，请刷新。");
+    const term = this.reworkTerm(job, resultId);
+    if (this.canResumeRework && !this.canResumeRework(term.botId, job.id)) return;
     const item = await this.board.startPlaneBotItem(job.source, job.item_id, job.viewer_id, resultId);
     const receipt = this.receipt(job, resultId);
     const comments = item.comments ?? [];
@@ -142,8 +142,10 @@ export class PlaneBotFeedback {
     const excerpt = comments.slice(start < 0 ? 0 : start + 1).filter((comment) => !comment.isBotWorkflow).slice(-12).map((comment) =>
       `[${comment.id}] ${comment.author}：${comment.text.slice(0, 750)}`).join("\n");
     this.host.transaction(() => {
-      if (!this.isCurrent(job, resultId) || receipt?.rework_text !== text || receipt.requester_comment_id) throw new HostError("conflict", "工单交付已变化，请刷新。");
-      if (this.canResumeRework && !this.canResumeRework(job.bot_id, job.id)) return;
+      // The recorded feedback belongs to the delivery. A concurrent handoff may change who can resume it.
+      const term = this.reworkTerm(job, resultId);
+      if (receipt?.rework_text !== text || receipt.requester_comment_id) throw new HostError("conflict", "工单交付已变化，请刷新。");
+      if (this.canResumeRework && !this.canResumeRework(term.botId, job.id)) return;
       this.host.botLeads.appoint({ intent: "continue", source: { kind: "manual" }, operationId: `plane-feedback:${job.id}:${resultId}`,
         taskId: job.root_task_id, expectedTerm: { termId: term.termId, generation: term.generation }, purpose: "reopen",
         text: [`用户针对 ${item.number} 的反馈：\n${text}`, "根据用户指定的最新或指定作者评论返工。使用 plane_task_get 读取完整评论及续页，核对作者和本轮交付，并跳过 isBotWorkflow 的系统记录。找不到对应问题时请在机器人工单向用户说明。修改后重新汇总交付，请用户进工程验收。",
@@ -152,5 +154,13 @@ export class PlaneBotFeedback {
       this.host.tasks.updateTask(job.root_task_id, { column: "doing" });
       this.host.publish({ type: "plane.bot.changed", itemId: job.item_id, rootTaskId: job.root_task_id, taskId: null });
     });
+  }
+
+  private reworkTerm(job: Job, resultId: string) {
+    const term = this.host.botLeads.currentTerm(job.root_task_id);
+    if (!term || !this.isCurrent(job, resultId) || !this.host.store.db.prepare("SELECT 1 FROM plane_bot_jobs WHERE id = ? AND bot_id = ?").get(job.id, term.botId)) {
+      throw new HostError("conflict", "工单的机器人或交付已变化，请刷新。");
+    }
+    return term;
   }
 }

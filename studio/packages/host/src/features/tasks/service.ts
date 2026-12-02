@@ -837,8 +837,12 @@ export class TasksFeature extends Feature<"canvases" | "config" | "mcp" | "remot
       if (resumeFrom) throw new HostError("conflict", "请在 Plane 工单选定的项目目录中开启 Studio 会话。");
       cwd ??= plane.project_path;
     }
+    const openingLead = original?.leadMode === "local" && !this.store.listSessions({ taskId: original.id }).length ? original : undefined;
     if (owner.taskId && this.prepareWorktree) {
+      const treeStart = openingLead ? performance.now() : undefined;
       const checkout = await this.prepareWorktree(owner.taskId, check);
+      if (openingLead && treeStart !== undefined) this.host.dispatchTiming.log("lead-checkout-ready", { taskId: openingLead.id, appointedAt: openingLead.createdAt,
+        hasWorktree: !!checkout, elapsedMs: Math.round(performance.now() - treeStart) });
       if (checkout) {
         if (resumeFrom) throw new HostError("conflict", "已分配工作树的任务须在该目录开启 Studio 会话。");
         cwd ??= checkout.cwd;
@@ -847,7 +851,11 @@ export class TasksFeature extends Feature<"canvases" | "config" | "mcp" | "remot
     check();
     const deferredFirst = purpose === "inquiry" || purpose === "reopen" || images.length > 0;
     const firstMessagePurpose = input.text?.trim() || images.length ? purpose ?? "work" : undefined;
-    const session = await this.wrap(() => this.runtime.startSession({ ...owner, profileId: input.profileId, workspace, cwd, ...(input.text && !deferredFirst ? { text: input.text } : {}), options, resumeFrom, firstMessagePurpose, beforeDispatch: check, confirmedEarly }));
+    const stopTiming = openingLead && firstMessagePurpose === "work" ? this.host.dispatchTiming.expectFirstWork({ kind: "lead", taskId: openingLead.id }) : undefined;
+    const session = await this.wrap(() => this.runtime.startSession({ ...owner, profileId: input.profileId, workspace, cwd, ...(input.text && !deferredFirst ? { text: input.text } : {}), options, resumeFrom, firstMessagePurpose, beforeDispatch: check, confirmedEarly })).catch((error: unknown) => {
+      stopTiming?.();
+      throw error;
+    });
     if (deferredFirst && firstMessagePurpose) await this.f.sessions.sendMessage(session.id, input.text ?? "", images, [], { purpose: firstMessagePurpose, beforeDispatch: check, confirmedEarly });
     // The owner's updatedAt moves with its sessions so the board can sort by activity.
     if (owner.taskId) this.publish({ type: "task.upserted", task: this.store.updateTask(owner.taskId, {}) });

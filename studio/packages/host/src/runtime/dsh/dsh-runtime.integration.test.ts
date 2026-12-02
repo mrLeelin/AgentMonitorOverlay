@@ -88,6 +88,23 @@ afterEach(async () => {
 });
 
 describe("DSH runtime", () => {
+  it("delivers the Bot lead's role card with its first work input without a role lookup", async () => {
+    const { service } = await boot();
+    const ws = service.store.addWorkspace({ name: "派工项目", path: join(root, "ws") });
+    const lead = service.bots.save({ name: "DSH 主控 Bot", purpose: "拆分任务", memory: "", workspaceId: ws.id, profileId: "dsh-deepseek", enabled: true });
+    const middle = service.bots.save({ name: "可用中控 Bot", purpose: "整理迁移工作", memory: "", workspaceId: ws.id, profileId: "p-ds", enabled: true });
+    const received = vi.fn<(sessionId: string, text: string) => void>();
+    service.runtime.on("message-delivered", received);
+    const receipt = service.botLeads.appoint({ operationId: "dsh-lead-opening", source: { kind: "manual" }, intent: "create", botId: lead.id,
+      workspaceId: ws.id, title: "迁移资源", topic: { topicTitle: "迁移资源和验收" }, description: "核对范围\n保留尾部验收要求", firstMessage: "按已知范围派工" });
+    const term = await until(() => service.botLeads.currentTerm(receipt.taskId), (term) => !!term?.sessionId);
+    const opening = await until(() => received.mock.calls.find(([id]) => id === term!.sessionId)?.[1], (text) => !!text);
+    expect(opening).toContain("\n> 核对范围\n> 保留尾部验收要求\n");
+    expect(opening).toContain("拆任务时可用的模型：DS、DeepSeek");
+    expect(opening).toContain(`${middle.id} · ${middle.name} · ${middle.purpose}`);
+    expect(opening).toContain("搜索要调用的工具名");
+  });
+
   it("fails writable DSH inquiries closed with a retryable inbox reason and preserves accepted work", async () => {
     const host = await boot();
     const s = await start(host, "历史可写会话");

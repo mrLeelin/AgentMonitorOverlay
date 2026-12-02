@@ -107,14 +107,22 @@ export class CollabFeature extends Feature<"sessions"> {
     return this.store.listDecisions(filter);
   }
 
-  requestDecisionFromSession(sessionId: Id, questionIn: unknown, optionsIn: unknown, detailIn?: unknown): DecisionRequest {
+  canAskPlaneRequester?: (decision: DecisionRequest) => boolean;
+
+  requestDecisionFromSession(sessionId: Id, questionIn: unknown, optionsIn: unknown, detailIn?: unknown, audienceIn?: unknown): DecisionRequest {
     const s = this.requireSession(sessionId);
     const question = boundedText(questionIn, "question", MAX_QUESTION_CHARS);
     const options = Array.isArray(optionsIn) ? optionsIn.filter((o): o is string => typeof o === "string" && !!o.trim()).map((o) => o.trim().slice(0, MAX_OPTION_CHARS)).slice(0, MAX_DECISION_OPTIONS) : [];
     const detail = typeof detailIn === "string" && detailIn.trim() ? boundedText(detailIn, "detail", MAX_NOTE_CHARS) : undefined;
-    const d: DecisionRequest = { id: newId("dec"), sessionId, taskId: s.taskId, topicId: s.topicId, question, options, ...(detail ? { detail } : {}), state: "open", answer: null, createdAt: new Date().toISOString(), answeredAt: null };
+    if (audienceIn !== undefined && audienceIn !== "local" && audienceIn !== "plane-requester") throw new HostError("bad_request", "请选择有效的提问对象。");
+    const audience = audienceIn ?? "local";
+    const d: DecisionRequest = { id: newId("dec"), sessionId, taskId: s.taskId, topicId: s.topicId, question, options, ...(detail ? { detail } : {}), audience, state: "open", answer: null, createdAt: new Date().toISOString(), answeredAt: null };
     const task = s.taskId ? this.store.getTask(s.taskId) : undefined;
     if (task?.managerTaskId && managementRoot(this.store.listTasks(), task.id)) d.routedToTaskId = task.managerTaskId;
+    if (audience === "plane-requester") {
+      if (!this.canAskPlaneRequester?.(d)) throw new HostError("read_only", "只有手动接单的现任 Plane 总主控可以向原单发起人提问。");
+      d.planeDelivery = { state: "pending" };
+    }
     this.store.putDecision(d);
     this.publish({ type: "decision.upserted", decision: d });
     return d;

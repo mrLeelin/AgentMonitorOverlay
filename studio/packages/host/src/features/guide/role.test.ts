@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { emptyCanvas, splitRoleUpdate, type ModelProfile, type Session, type Task, type Topic, type Workspace } from "@amo-studio/protocol";
+import { emptyCanvas, splitRoleUpdate, TASK_DESCRIPTION_MAX, type ModelProfile, type Session, type Task, type Topic, type Workspace } from "@amo-studio/protocol";
 import { removeTempDir } from "@amo-studio/testkit";
 import { CodexRuntime } from "../../runtime/codex/codex-runtime.js";
 import { FakeServers } from "../../runtime/codex/fake-servers.test-support.js";
@@ -77,6 +77,22 @@ describe("role card (2026-10-17)", () => {
     expect(instructions).toContain("你在 AMO Studio 里的角色：执行");
     expect(instructions).toContain("任务：装甲车");
     expect(instructions).toContain("新会话");
+  });
+
+  it("preserves task description lines and links to the full text only for an oversized description", () => {
+    const subject = { taskId: task.id, topicId: null, workspaceId: alpha.id, kind: "main", runtime: "codex" } as const;
+    const description = `${"需求".repeat((TASK_DESCRIPTION_MAX - 4) / 2)}\n尾要求`;
+    expect(description).toHaveLength(TASK_DESCRIPTION_MAX);
+    store.updateTask(task.id, { description });
+    const full = roleCardFor(service, subject);
+    expect(full).toContain("\n> 尾要求\n");
+    expect(full).not.toContain("task_get");
+
+    store.updateTask(task.id, { description: `${description}\n更多要求` });
+    const preview = roleCardFor(service, subject);
+    expect(preview).toContain("任务说明预览（已截断）");
+    expect(preview).toContain(`task_get({taskId:"${task.id}"})`);
+    expect(preview).not.toContain("更多要求");
   });
 
   it("tells the session what changed with its next message, once", async () => {
