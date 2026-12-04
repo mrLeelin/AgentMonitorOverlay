@@ -1,4 +1,4 @@
-import { app, BrowserWindow } from "electron";
+import { app, BrowserWindow, powerMonitor, screen } from "electron";
 import { appendFileSync, mkdirSync } from "node:fs";
 import { appendFile, rename, stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
@@ -54,7 +54,8 @@ export class ResizeTrace {
         // tracing never breaks the app
       }
     });
-    this.write(`--- start ${new Date().toLocaleString("sv-SE")} (local times from here on) · Electron ${process.versions.electron} · Chrome ${process.versions.chrome} · ${process.platform} ${process.getSystemVersion()}`);
+    this.write(`--- start ${new Date().toLocaleString("sv-SE")} (local times from here on) · Electron ${process.versions.electron} · Chrome ${process.versions.chrome} · ${process.platform} ${process.getSystemVersion()} · pid ${process.pid}`);
+    this.watchIdleTransitions();
     // Software compositing makes resizing slow and flickery. Whether the GPU is used, again whenever that changes, and
     // why a GPU process went away (a crash falls back to software until the app restarts).
     let last = "";
@@ -102,6 +103,23 @@ export class ResizeTrace {
         this.write(`${stamp()} gpu devices: ${devices.map((d) => `${d.vendorId.toString(16)}:${d.deviceId.toString(16)}${d.active ? " active" : ""}${d.driverVersion ? ` driver ${d.driverVersion}` : ""}`).join("; ") || "none"}`);
       })
       .catch((err: unknown) => this.write(`${stamp()} gpu info failed: ${String(err)}`));
+  }
+
+  /** These events can leave a final clue when the Windows compositor aborts without a window-close event. */
+  private watchIdleTransitions(): void {
+    if (process.platform !== "win32") return;
+    const power = (event: string) => this.mark("power", event);
+    powerMonitor.on("suspend", () => power("suspend"));
+    powerMonitor.on("resume", () => power("resume"));
+    powerMonitor.on("lock-screen", () => power("lock-screen"));
+    powerMonitor.on("unlock-screen", () => power("unlock-screen"));
+    const display = (event: string, d: Electron.Display) => {
+      const { x, y, width, height } = d.bounds;
+      this.write(`${stamp()} display ${event} id=${d.id} bounds=${width}×${height}@${x},${y} scale=${d.scaleFactor}`);
+    };
+    screen.on("display-added", (_event, d) => display("added", d));
+    screen.on("display-removed", (_event, d) => display("removed", d));
+    screen.on("display-metrics-changed", (_event, d, metrics) => display(`changed(${metrics.join(",")})`, d));
   }
 
   /**

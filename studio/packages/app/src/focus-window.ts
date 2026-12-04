@@ -1,8 +1,8 @@
 import { BrowserWindow, screen, type WebContents } from "electron";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { CaptionDrag, EatenClicks } from "./focus-clicks.js";
-import { HTCAPTION, HTCLIENT, onWindowMessage, WM_ENTERSIZEMOVE, WM_EXITSIZEMOVE, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE } from "./window-messages.js";
+import { DragActivation, EatenClicks } from "./focus-clicks.js";
+import { HTCLIENT, onWindowMessage, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE } from "./window-messages.js";
 import { placeFocus, placeMain, refitFocus, type DisplayInfo, type Point, type Rect, type Size } from "./placement.js";
 
 // The Focus window: a small frameless, transparent, always-on-top panel in a corner of the screen that answers one
@@ -27,14 +27,13 @@ export interface FocusOptions {
   scale: number;
   /** Where the person last left it, if anywhere. */
   saved: Point | null;
-  onMoved(pos: Point): void;
 }
 
 export function displays(): DisplayInfo[] {
   return screen.getAllDisplays().map((d) => ({ id: d.id, workArea: d.workArea, scaleFactor: d.scaleFactor }));
 }
 
-export function createFocusWindow({ url, preload, testMode, scale, saved, onMoved }: FocusOptions): BrowserWindow {
+export function createFocusWindow({ url, preload, testMode, scale, saved }: FocusOptions): BrowserWindow {
   const size = focusSize(scale);
   const pos = testMode ? { x: -32000, y: -32000 } : placeFocus(saved, size, displays(), screen.getPrimaryDisplay().id);
   const win = new BrowserWindow({
@@ -68,21 +67,6 @@ export function createFocusWindow({ url, preload, testMode, scale, saved, onMove
     if (new URL(target).origin !== origin) event.preventDefault();
   });
   win.once("ready-to-show", () => win.showInactive());
-  // A right-click on the title row (a drag area) would open the system window menu and never reach the page; the
-  // page shows its own menu instead (S14-J).
-  win.on("system-context-menu", (event, point) => {
-    event.preventDefault();
-    const b = win.getContentBounds();
-    const z = win.webContents.getZoomFactor() || 1;
-    win.webContents.send("amo:focus-context-menu", { x: Math.round((point.x - b.x) / z), y: Math.round((point.y - b.y) / z) });
-  });
-  if (!testMode) {
-    // Dragged by its title row: remember where it was left.
-    win.on("moved", () => {
-      const [x = 0, y = 0] = win.getPosition();
-      onMoved({ x, y });
-    });
-  }
   void win.loadURL(`${url}#focus`);
   return win;
 }
@@ -99,14 +83,17 @@ export function rescaleFocusWindow(win: BrowserWindow, scale: number): void {
   const b = win.getBounds();
   const size = focusSize(scale);
   win.setBounds({ x: b.x, y: b.y + b.height - size.height, ...size });
-  refitFocusWindow(win);
+  refitFocusWindow(win, scale);
 }
 
 /** Keeps a Focus window on screen when displays are unplugged, rearranged or rescaled. */
-export function refitFocusWindow(win: BrowserWindow): void {
-  const { x, y } = refitFocus(win.getBounds(), displays(), screen.getPrimaryDisplay().id);
+export function refitFocusWindow(win: BrowserWindow, scale?: number): void {
+  const size = focusSize(scale ?? (win.webContents.getZoomFactor() || 1));
+  const b = win.getBounds();
+  const { x, y } = refitFocus({ x: b.x, y: b.y, ...size }, displays(), screen.getPrimaryDisplay().id);
   const [cx, cy] = win.getPosition();
-  if (x !== cx || y !== cy) win.setPosition(x, y);
+  // Use setBounds with the fixed target size so Windows fractional DPI cannot grow the window via setPosition().
+  if (x !== cx || y !== cy || b.width !== size.width || b.height !== size.height) win.setBounds({ x, y, ...size });
 }
 
 /** Bounds for the workbench window from what was remembered, pulled back on screen if needed. */
@@ -183,6 +170,10 @@ export function pagePressed(sender: WebContents): void {
   lostClicks.get(sender)?.pagePressed();
 }
 
+function cursorPoint(testMode: boolean): Point {
+  return (testMode && (globalThis as { __amoTestCursor?: Point }).__amoTestCursor) || screen.getCursorScreenPoint();
+}
+
 /**
  * Gives back the clicks Chromium drops on a window that never activates (Focus, the flying robot; focus-clicks.ts):
  * a left press that came with WM_MOUSEACTIVATE and that the page did not see is clicked into the page where it was
@@ -201,7 +192,7 @@ export function recoverLostClicks(win: BrowserWindow, { testMode, note, testHook
   });
   // Where the pointer is in the window's content, in DIP (sendInputEvent's units; the page's zoom applies after).
   const pointer = (): Point => {
-    const cursor = (testMode && (globalThis as { __amoTestCursor?: Point }).__amoTestCursor) || screen.getCursorScreenPoint();
+    const cursor = cursorPoint(testMode);
     const b = win.getContentBounds();
     return { x: Math.round(cursor.x - b.x), y: Math.round(cursor.y - b.y) };
   };
@@ -217,35 +208,74 @@ export function recoverLostClicks(win: BrowserWindow, { testMode, note, testHook
   return clicks;
 }
 
-/**
- * Lets Focus activate (true) or never again (false): 移动位置 and a drag of the title row. Ending, focus goes on to the
- * window below and Focus stays off the taskbar (setFocusable shows it there).
- */
-export function setFocusActivatable(win: BrowserWindow, on: boolean): void {
-  if (win.isDestroyed()) return;
-  win.setFocusable(on);
-  win.setSkipTaskbar(true);
-  if (!on && win.isFocused()) win.blur();
-}
-
-/**
- * Makes a drag of Focus's title row move it even when Chromium would drop the press (focus-clicks.ts, CaptionDrag).
- * `note` hears each drag let through and its end. Tests drive it through `globalThis.__amoFocusCaption`.
- */
-export function letTitleDragsMove(win: BrowserWindow, { testMode, note }: { testMode: boolean; note(what: string): void }): CaptionDrag {
-  const drag = new CaptionDrag({
+/** Moves Focus without Windows drawing a drag outline around its entire transparent window. */
+export function trackFocusDrag(win: BrowserWindow, { testMode, onMoved }: { testMode: boolean; onMoved(pos: Point): void }) {
+  let area: Rect[] = [];
+  let grab: Point | null = null;
+  let moved = false;
+  const activation = new DragActivation({
     allow: (on) => {
-      setFocusActivatable(win, on);
-      note(on ? "title drag: may activate" : "title drag: done");
+      if (win.isDestroyed()) return;
+      win.setFocusable(on);
+      win.setSkipTaskbar(true);
+      if (!on && win.isFocused()) win.blur();
     },
-    allowed: () => !win.isDestroyed() && win.isFocusable(),
   });
+  const zoom = () => win.webContents.getZoomFactor() || 1;
+  const hit = ({ x, y }: Point) => {
+    const contains = (r: Rect) => x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height;
+    const [handle, ...buttons] = area;
+    return !!handle && contains(handle) && !buttons.some(contains);
+  };
+  const finish = () => {
+    const save = moved;
+    grab = null;
+    moved = false;
+    activation.finished();
+    if (!save || win.isDestroyed()) return;
+    const { x, y } = win.getBounds();
+    onMoved({ x, y });
+  };
+  const preparePress = (cursor: Point) => {
+    const b = win.getContentBounds();
+    const z = zoom();
+    if (hit({ x: (cursor.x - b.x) / z, y: (cursor.y - b.y) / z })) activation.pressed();
+  };
   onWindowMessage(win, WM_MOUSEACTIVATE, (_w, l) => {
-    if (l.readUInt16LE(0) === HTCAPTION && l.readUInt16LE(2) === WM_LBUTTONDOWN) drag.pressed();
+    if (l.readUInt16LE(0) === HTCLIENT && l.readUInt16LE(2) === WM_LBUTTONDOWN) preparePress(cursorPoint(testMode));
   });
-  onWindowMessage(win, WM_ENTERSIZEMOVE, () => drag.entered());
-  onWindowMessage(win, WM_EXITSIZEMOVE, () => drag.exited());
-  // Tests cannot make Windows send these messages; they drive the drag itself.
-  if (testMode) (globalThis as Record<string, unknown>).__amoFocusCaption = { pressed: () => drag.pressed(), entered: () => drag.entered(), exited: () => drag.exited() };
-  return drag;
+  win.on("blur", finish);
+  win.webContents.on("did-start-loading", () => {
+    area = [];
+    finish();
+  });
+  win.webContents.on("render-process-gone", finish);
+  // Playwright's off-screen presses do not send WM_MOUSEACTIVATE.
+  if (testMode) (globalThis as Record<string, unknown>).__amoFocusDragPress = () => preparePress(cursorPoint(true));
+  return {
+    setArea(rects: Rect[]) {
+      area = rects;
+      if (!rects.length) finish();
+    },
+    handle(step: unknown, point: Point | null) {
+      if (step === "end") return finish();
+      if (step === "start" && point && hit(point)) {
+        const content = win.getContentBounds();
+        const bounds = win.getBounds();
+        const z = zoom();
+        grab = { x: content.x - bounds.x + Math.round(point.x * z), y: content.y - bounds.y + Math.round(point.y * z) };
+        activation.started();
+      }
+      if (step !== "move" || !grab) return;
+      const cursor = cursorPoint(testMode);
+      const { x, y } = win.getBounds();
+      const nx = cursor.x - grab.x;
+      const ny = cursor.y - grab.y;
+      if (nx === x && ny === y) return;
+      if (!moved && Math.hypot(nx - x, ny - y) < 3) return;
+      moved = true;
+      // setPosition drifts in size on Windows fractional DPI; always pass the intended size.
+      win.setBounds({ x: nx, y: ny, ...focusSize(zoom()) });
+    },
+  };
 }

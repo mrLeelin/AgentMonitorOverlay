@@ -1,48 +1,70 @@
 import { expect, test } from "@playwright/test";
-import type { Session, StateSnapshot, StudioBot, Task, Topic } from "@amo-studio/protocol";
+import type { PlaneBotAttention, Session, StateSnapshot, StudioBot, Task, Topic } from "@amo-studio/protocol";
 import { defaultScript } from "@amo-studio/testkit";
 import { launchStudio, screenshot } from "../support/studio.js";
 
-test("Focus shows the Bot and topic once while its managed tasks are running", async () => {
+test("Focus groups each Bot's running topic, chat and Plane notices above ordinary work", async () => {
   const studio = await launchStudio();
   try {
     const { page, app, api } = studio;
     const bot = await api<StudioBot>("POST", "/api/bots", {
-      name: "处理大师", avatar: "mascot:B1", purpose: "处理工单", memory: "", profileId: "codex-mock", workspaceId: null, enabled: true,
+      name: "小鲸鱼", avatar: "mascot:B1", purpose: "处理工单", memory: "", profileId: "codex-mock", workspaceId: null, enabled: true,
     });
     const home = await api<Session>("POST", `/api/bots/${bot.id}/home`, {});
+    const other = await api<StudioBot>("POST", "/api/bots", {
+      name: "检查员", avatar: "mascot:A1", purpose: "检查用例", memory: "", profileId: "codex-mock", workspaceId: null, enabled: true,
+    });
+    const otherHome = await api<Session>("POST", `/api/bots/${other.id}/home`, {});
     const topic = await api<Topic>("POST", "/api/topics", { title: "TALUO-25 · 修复第三张卡片位置" });
     const { task: root } = await api<{ task: Task }>("POST", "/api/tasks", { title: "TALUO-25 主控", topicId: topic.id });
     const { task: worker } = await api<{ task: Task }>("POST", "/api/tasks", { title: "定位并修复第三张首次移动落点", topicId: topic.id });
     const { task: unrelated } = await api<{ task: Task }>("POST", "/api/tasks", { title: "独立任务" });
+    const { task: older } = await api<{ task: Task }>("POST", "/api/tasks", { title: "较早的独立任务" });
+    await api("PUT", "/api/settings", { teamTasksEnabled: true });
     const state = await api<StateSnapshot>("GET", "/api/state");
+    const [olderTime, chatTime, otherTime, newestTime] = [4, 3, 2, 1].map((minute) => new Date(Date.now() - minute * 60_000).toISOString());
     const leadSession = { ...home, id: "lead-session", taskId: root.id, status: "idle" as const };
     state.tasks = state.tasks.map((task) => task.id === root.id ? {
       ...task, lead: true, botLead: { kind: "appointed", term: {
         termId: "focus-term", generation: 1, botId: bot.id, name: bot.name, avatar: bot.avatar, sessionId: leadSession.id, state: "active", runState: "idle",
       } },
     } : task.id === worker.id ? { ...task, managerTaskId: root.id } : task);
+    state.sessions = state.sessions.map((session) => session.id === home.id ? { ...session, status: "running", updatedAt: chatTime! }
+      : session.id === otherHome.id ? { ...session, status: "running", updatedAt: otherTime! } : session);
     state.sessions.push(leadSession,
       { ...home, id: "managed-session-one", taskId: worker.id, status: "running" },
       { ...home, id: "managed-session-two", taskId: worker.id, status: "running" },
-      { ...home, id: "standalone-session", taskId: unrelated.id, status: "running" },
+      { ...home, id: "older-session", taskId: older.id, status: "running", updatedAt: olderTime! },
+      { ...home, id: "standalone-session", taskId: unrelated.id, status: "running", updatedAt: newestTime! },
     );
+    const notices: PlaneBotAttention[] = [
+      { id: "other-notice", state: "awaiting-approval", taskId: null, item: { number: "TALUO-23", title: "检查回归用例" }, botTaskId: otherHome.taskId!, botSessionId: otherHome.id, botName: other.name, botAvatar: other.avatar ?? null },
+      { id: "whale-notice", state: "review", taskId: null, item: { number: "TALUO-24", title: "验收卡片样式" }, botTaskId: home.taskId!, botSessionId: home.id, botName: bot.name, botAvatar: bot.avatar ?? null },
+    ];
     await app.context().route("**/api/state", (route) => route.fulfill({ json: state }));
+    await app.context().route("**/api/team-board/plane/bot-attention", (route) => route.fulfill({ json: notices }));
     const opened = app.waitForEvent("window");
     await page.getByRole("button", { name: /^Focus/ }).click();
     const focus = await opened;
-    await expect(focus.getByTestId("focus-panel")).toContainText("运行中 2");
+    await expect(focus.getByTestId("focus-panel")).toContainText("运行中 5");
     const working = focus.getByTestId("focus-working");
+    const botGroup = focus.getByTestId("focus-bots");
     await expect(working).toContainText("进行中 2");
-    await expect(working).toContainText(unrelated.title);
-    await expect(working).not.toContainText(worker.title);
-    await expect(working).not.toContainText(root.title);
-    const row = working.getByTestId("focus-bot-topic");
+    await expect(focus.locator(".focus-list .focus-title")).toHaveText([
+      bot.name, "小鲸鱼 · 主聊天", "小鲸鱼 · TALUO-24", "检查员 · 主聊天", "检查员 · TALUO-23", unrelated.title, older.title,
+    ]);
+    await expect(focus.getByTestId("focus-needs")).toHaveText("需要你 2");
+    const row = botGroup.getByTestId("focus-bot-topic");
     await expect(row).toHaveCount(1);
     await expect(row).toContainText(bot.name);
     await expect(row).toContainText(topic.title);
     await expect(row.locator(".bot-avatar img")).toBeVisible();
-    await screenshot(app, "studio", "focus-bot-managed-topic", focus, "focus");
+    if (await focus.locator("html").getAttribute("data-theme") !== "dark") await focus.getByTestId("focus-theme-toggle").click();
+    await expect(focus.locator("html")).toHaveAttribute("data-theme", "dark");
+    await screenshot(app, "studio", "focus-bots-sorted", focus, "focus");
+    await working.getByTestId("focus-working-entry").first().getByRole("button", { name: "置顶", exact: true }).click();
+    await expect(focus.locator(".focus-list .focus-title").first()).toHaveText(unrelated.title);
+    await focus.getByTestId("focus-pinned").getByRole("button", { name: "取消置顶", exact: true }).click();
     await row.getByRole("button").click();
     await expect(page.getByRole("button", { name: "画布", exact: true })).toHaveAttribute("aria-current", "page");
     await expect(page.getByRole("banner")).toContainText(topic.title);
@@ -83,7 +105,7 @@ test("Focus shows avatars for concurrent Bot chats and opens the selected conver
     expect(other.id).not.toBe(home.id);
 
     await expect(panel).toContainText("运行中 2", { timeout: 15_000 });
-    await expect(focus.getByTestId("focus-working")).toContainText("进行中 2");
+    await expect(focus.getByTestId("focus-bots").getByTestId("focus-working-entry")).toHaveCount(2);
     await expect(entries).toHaveCount(2);
     const homeRow = entries.getByRole("button", { name: "小鲸鱼 · 主聊天" });
     const otherRow = entries.getByRole("button", { name: `小鲸鱼 · ${otherText}` });

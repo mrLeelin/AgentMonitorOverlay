@@ -93,10 +93,9 @@ electron.contextBridge.exposeInMainWorld("amo", {
     },
     /** Focus window only: let clicks through (true) or catch them (false); used by 点击穿透. */
     setIgnoreMouse: (ignore: boolean): void => electron.ipcRenderer.send("amo:focus-mouse", ignore),
-    /** Focus window only: 移动位置 starts (true) or ends; while it lasts the window may activate, so a drag moves it. */
-    setMoving: (on: boolean): void => electron.ipcRenderer.send("amo:focus-moving", on),
-    /** Focus window only: the parts of the window that are Focus (panel, robot, settings); clicks elsewhere go through. */
-    setShape: (rects: Array<{ x: number; y: number; width: number; height: number }>): void => electron.ipcRenderer.send("amo:focus-shape", rects),
+    drag: (phase: "start" | "move" | "end", point?: { x: number; y: number }): void => electron.ipcRenderer.send("amo:focus-drag", phase, point),
+    /** Focus window only: the visible regions, and the drag handle and any buttons inside it. */
+    setShape: (rects: PlaneRegion[], dragRects: PlaneRegion[]): void => electron.ipcRenderer.send("amo:focus-shape", rects, dragRects),
     /** Focus window only: the page saw a press (a click Chromium dropped is given back otherwise; focus-clicks.ts). */
     pressed: (): void => electron.ipcRenderer.send("amo:focus-pointer"),
     /** Focus window only: the robot leaves Focus and flies about the screen saying `message` (or says it, flying). */
@@ -110,12 +109,6 @@ electron.contextBridge.exposeInMainWorld("amo", {
       const listener = () => cb();
       electron.ipcRenderer.on("amo:bot-caught", listener);
       return () => electron.ipcRenderer.removeListener("amo:bot-caught", listener);
-    },
-    /** Focus window only: a right-click on its title row (a drag area the page never hears about), in page pixels. */
-    onContextMenu: (cb: (at: { x: number; y: number }) => void): (() => void) => {
-      const listener = (_event: unknown, at: { x: number; y: number }) => cb(at);
-      electron.ipcRenderer.on("amo:focus-context-menu", listener);
-      return () => electron.ipcRenderer.removeListener("amo:focus-context-menu", listener);
     },
   },
   /** The flying robot's own window (#bot). */

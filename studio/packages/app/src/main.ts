@@ -1,10 +1,10 @@
-import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, Menu, nativeImage, nativeTheme, powerSaveBlocker, screen, shell, Tray } from "electron";
+import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, Menu, nativeImage, nativeTheme, powerMonitor, powerSaveBlocker, screen, shell, Tray } from "electron";
 import { installTeamPlaneView } from "./team-plane-view.js";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { connectHost, HostStartError, keepHostAlive, putHostJson, readHostJson, requestShutdown, stopHost, waitForExit, type HostConnection, type HostLinkOptions } from "./host-link.js";
 import { remoteInUse, remoteQuitNote, type RemoteState } from "@amo-studio/protocol";
-import { createFocusWindow, displays, letTitleDragsMove, mainBounds, pagePressed, recoverLostClicks, refitFocusWindow, rescaleFocusWindow, setFocusActivatable, ShellPrefs, UI_SCALES, uiScaleOk } from "./focus-window.js";
+import { createFocusWindow, displays, mainBounds, pagePressed, recoverLostClicks, refitFocusWindow, rescaleFocusWindow, ShellPrefs, trackFocusDrag, UI_SCALES, uiScaleOk } from "./focus-window.js";
 import { centreIn, displayFor } from "./placement.js";
 import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { rm, writeFile } from "node:fs/promises";
@@ -70,6 +70,7 @@ let host: HostConnection | null = null;
 let stopKeepAlive: (() => void) | null = null;
 let mainWindow: BrowserWindow | null = null;
 let focusWindow: BrowserWindow | null = null;
+let focusDrag: ReturnType<typeof trackFocusDrag> | null = null;
 let tray: Tray | null = null;
 /** The app is quitting: the workbench window really closes (otherwise × only hides it). */
 let appQuitting = false;
@@ -106,16 +107,16 @@ function setFocusVisible(on: boolean): void {
       testMode,
       scale: prefs.uiScale(),
       saved: prefs.focusPos(),
-      onMoved: (pos) => prefs.setFocusPos(pos),
     });
     focusWindow.on("closed", () => {
       focusWindow = null;
+      focusDrag = null;
       bot.land();
     });
     // Every mouse message of Focus, written on the main thread: only when asked for (2026-10-15 click investigation).
     if (process.env.AMO_STUDIO_TRACE_INPUT === "1") trace?.watchInput(focusWindow, "focus");
     recoverLostClicks(focusWindow, { testMode, note: (at) => trace?.note("focus", "click given back", `at ${at.x},${at.y}`) });
-    letTitleDragsMove(focusWindow, { testMode, note: (what) => trace?.note("focus", what) });
+    focusDrag = trackFocusDrag(focusWindow, { testMode, onMoved: (pos) => prefs.setFocusPos(pos) });
   } else if (!on && focusWindow) {
     focusWindow.destroy();
     focusWindow = null;
@@ -469,11 +470,13 @@ if (!app.requestSingleInstanceLock() || quitAsked(process.argv)) {
   ipcMain.handle("amo:focus-get", () => focusWindow !== null);
   ipcMain.handle("amo:focus-set", (_event, on: unknown) => setFocusVisible(on === true));
   // Only the Focus window may set its own shape and click-through.
-  ipcMain.on("amo:focus-shape", (event, rects: unknown) => {
+  ipcMain.on("amo:focus-shape", (event, rects: unknown, dragRects: unknown) => {
     if (!focusWindow || event.sender !== focusWindow.webContents || !Array.isArray(rects)) return;
+    const isRect = (r: unknown): r is { x: number; y: number; width: number; height: number } => !!r && ["x", "y", "width", "height"].every((k) => Number.isFinite((r as Record<string, unknown>)[k]));
+    focusDrag?.setArea(Array.isArray(dragRects) && isRect(dragRects[0]) ? dragRects.slice(0, 12).filter(isRect) : []);
     const ok = rects
       .slice(0, 8)
-      .filter((r): r is { x: number; y: number; width: number; height: number } => !!r && ["x", "y", "width", "height"].every((k) => Number.isFinite((r as Record<string, unknown>)[k])))
+      .filter(isRect)
       .map((r) => ({ x: Math.round(r.x), y: Math.round(r.y), width: Math.max(1, Math.round(r.width)), height: Math.max(1, Math.round(r.height)) }));
     if (!ok.length) return;
     // The page reports its own (zoomed) CSS pixels; the window's shape is in screen points.
@@ -506,16 +509,11 @@ if (!app.requestSingleInstanceLock() || quitAsked(process.argv)) {
     focusWindow.setIgnoreMouseEvents(ignore === true, { forward: true });
     if (testMode) (globalThis as { __amoFocusIgnore?: boolean }).__amoFocusIgnore = ignore === true;
   });
-  // 移动位置 (10-22): while it lasts, Focus may activate. A press on a window that cannot activate may come with
-  // WM_MOUSEACTIVATE, which Chromium answers by dropping the press (focus-clicks.ts); a click is given back, a drag is
-  // not, and in some runs that was every press, so Focus could not be moved at all. Activatable, the press starts
-  // Windows' own move. Done: it never takes focus again, hands it on to the window below, and stays off the taskbar.
-  // (The title row does the same for each drag, 10-26: letTitleDragsMove.)
-  ipcMain.on("amo:focus-moving", (event, on: unknown) => {
+  ipcMain.on("amo:focus-drag", (event, step: unknown, point?: { x?: unknown; y?: unknown }) => {
     if (!focusWindow || event.sender !== focusWindow.webContents) return;
-    setFocusActivatable(focusWindow, on === true);
-    trace?.note("focus", on === true ? "moving on" : "moving off");
-    if (testMode) (globalThis as { __amoFocusMoving?: boolean }).__amoFocusMoving = on === true;
+    const x = point?.x;
+    const y = point?.y;
+    focusDrag?.handle(step, typeof x === "number" && typeof y === "number" && Number.isFinite(x) && Number.isFinite(y) ? { x, y } : null);
   });
   // 在中转里打开 (2026-11-05, relay-link.ts): the AMO 中转 client shows a thread a session sent. Tests only record it.
   ipcMain.handle("amo:relay-available", () => testMode || findRelayExe() !== null);
@@ -687,7 +685,7 @@ if (!app.requestSingleInstanceLock() || quitAsked(process.argv)) {
       if (!testMode) {
         // Displays unplugged, rearranged or rescaled: keep both windows reachable.
         const refit = () => {
-          if (focusWindow) refitFocusWindow(focusWindow);
+          if (focusWindow) refitFocusWindow(focusWindow, prefs.uiScale());
           if (mainWindow && !mainWindow.isMaximized() && !mainWindow.isFullScreen()) {
             const current = mainWindow.getBounds();
             const next = mainBounds(current, current);
@@ -705,6 +703,10 @@ if (!app.requestSingleInstanceLock() || quitAsked(process.argv)) {
         screen.on("display-added", refitSoon);
         screen.on("display-removed", refitSoon);
         screen.on("display-metrics-changed", refitSoon);
+        powerMonitor.on("lock-screen", () => bot.setPaused(true));
+        powerMonitor.on("suspend", () => bot.setPaused(true));
+        powerMonitor.on("unlock-screen", () => bot.setPaused(false));
+        powerMonitor.on("resume", () => bot.setPaused(false));
       }
     })
     .catch((err: unknown) => {

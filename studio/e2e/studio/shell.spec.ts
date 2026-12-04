@@ -33,6 +33,21 @@ test("stops an attached Host when the app quits in test mode", async () => {
   await expect.poll(() => existsSync(join(dataDir, "host.lock")), { timeout: 15_000 }).toBe(false);
 });
 
+test("resize trace: Windows idle transitions can be matched to the crashing process", async () => {
+  test.skip(process.platform !== "win32", "Windows power and display trace");
+  studio = await launchStudio({ env: { AMO_STUDIO_TRACE_RESIZE: "1" } });
+  const pid = await studio.app.evaluate(({ powerMonitor, screen }) => {
+    for (const event of ["lock-screen", "suspend", "resume", "unlock-screen"]) powerMonitor.emit(event);
+    screen.emit("display-metrics-changed", {}, { id: 123, bounds: { x: -1920, y: 0, width: 1920, height: 1080 }, scaleFactor: 1.25 }, ["bounds", "scaleFactor"]);
+    return process.pid;
+  });
+  const log = join(studio.dataDir, "logs", "resize-trace.log");
+  const beforeCrash = readFileSync(log, "utf8");
+  expect(beforeCrash).toContain(`· pid ${pid}`);
+  expect(beforeCrash.match(/ power [^\r\n]+/g)).toEqual([" power lock-screen", " power suspend", " power resume", " power unlock-screen"]);
+  await expect.poll(() => readFileSync(log, "utf8")).toContain("display changed(bounds,scaleFactor) id=123 bounds=1920×1080@-1920,0 scale=1.25");
+});
+
 test("resize trace: each drag of a window is summarised in logs/resize-trace.log, with what the page saw", async () => {
   studio = await launchStudio({ env: { AMO_STUDIO_TRACE_RESIZE: "1" } });
   const { app, page, dataDir } = studio;

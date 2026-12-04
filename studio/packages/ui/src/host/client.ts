@@ -61,11 +61,10 @@ declare global {
         set(on: boolean): Promise<void>;
         onChange(cb: (on: boolean) => void): () => void;
         setIgnoreMouse(ignore: boolean): void;
-        /** Focus window: 移动位置 starts or ends (10-22); while it lasts a drag moves the window. */
-        setMoving?(on: boolean): void;
+        drag?(phase: "start" | "move" | "end", point?: { x: number; y: number }): void;
         /** Focus window: the parts of the window that take clicks (2026-10-15); the rest lets them through. */
-        setShape?(rects: Array<{ x: number; y: number; width: number; height: number }>): void;
-        /** Focus window: a right-click on its title row, passed on by the main process (S14-J). */
+        setShape?(rects: Array<{ x: number; y: number; width: number; height: number }>, dragRects: Array<{ x: number; y: number; width: number; height: number }>): void;
+        /** Focus window: the page saw a press. */
         pressed?(): void;
         /** Focus window: the robot flies about the screen saying `message`; `land` calls it back (2026-10-15). */
         fly?(message: string): void;
@@ -73,7 +72,6 @@ declare global {
         /** 主窗口回到屏幕中央 (2026-10-19): the main window in the middle of the display Focus is on, in front. */
         centerMain?(): Promise<void>;
         onBotCaught?(cb: () => void): () => void;
-        onContextMenu?(cb: (at: { x: number; y: number }) => void): () => void;
       };
       /** The flying robot's own window (#bot). */
       bot?: {

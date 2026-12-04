@@ -1,4 +1,6 @@
 import { selectSettingsPage } from "../support/settings.js";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { expect, test } from "@playwright/test";
 import type { BotRequest, Session, SessionItem, StateSnapshot, StudioBot, Task, Workspace } from "@amo-studio/protocol";
 import { defaultScript } from "@amo-studio/testkit";
@@ -12,6 +14,85 @@ test.afterEach(async () => {
 });
 
 const focusIgnore = (s: Studio) => s.app.evaluate(() => (globalThis as { __amoFocusIgnore?: boolean }).__amoFocusIgnore);
+
+test("Focus follows a drag without entering Windows' native window move", async () => {
+  studio = await launchStudio();
+  const { app, page, dataDir } = studio;
+  const opened = app.waitForEvent("window");
+  await page.getByRole("button", { name: /^Focus/ }).click();
+  const focus = await opened;
+  const fold = focus.getByTestId("focus-compact");
+  await fold.click();
+  const head = focus.locator(".focus-head");
+  await expect(head).not.toHaveCSS("-webkit-app-region", "drag");
+
+  const bounds = () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().endsWith("#focus"))!.getBounds());
+  const cursor = (x: number, y: number) => app.evaluate((_electron, point) => {
+    (globalThis as { __amoTestCursor?: { x: number; y: number } }).__amoTestCursor = point;
+  }, { x, y });
+  const activationPress = () => app.evaluate(() => (globalThis as { __amoFocusDragPress?: () => void }).__amoFocusDragPress?.());
+  const savedPosition = () => JSON.parse(readFileSync(join(dataDir, "shell-prefs.json"), "utf8")).focusPos;
+  const drag = async (x: number, y: number, name: string, moves = true) => {
+    const before = await bounds();
+    const savedBefore = savedPosition();
+    await cursor(before.x + x, before.y + y);
+    await activationPress();
+    expect((await windowState(app, "focus")).focusable).toBe(moves);
+    await focus.mouse.move(x, y);
+    await focus.mouse.down();
+    await expect.poll(bounds).toEqual(before);
+    await cursor(before.x + x + 48, before.y + y - 72);
+    await focus.mouse.move(x + 48, y - 72);
+    const expected = moves ? { ...before, x: before.x + 48, y: before.y - 72 } : before;
+    await expect.poll(bounds).toEqual(expected);
+    expect(savedPosition()).toEqual(savedBefore);
+    if (moves) await screenshot(app, "studio", name, focus, "focus");
+    await focus.mouse.up();
+    await cursor(before.x + x + 80, before.y + y - 80);
+    await focus.mouse.move(x + 80, y - 80);
+    await expect.poll(bounds).toEqual(expected);
+    await expect.poll(savedPosition).toEqual(moves ? { x: expected.x, y: expected.y } : savedBefore);
+    expect(await windowState(app, "focus")).toMatchObject({ focusable: false, anyFocused: false, onScreen: false });
+  };
+
+  const handlePoint = () => head.evaluate((el) => {
+    const header = el.getBoundingClientRect();
+    const spacer = el.querySelector(".spacer")!.getBoundingClientRect();
+    return { x: Math.round(spacer.x + spacer.width / 2 - header.x), y: Math.round(header.height / 2) };
+  });
+  const dragHead = async (name: string, moves = true) => {
+    const { x, y } = (await head.boundingBox())!;
+    const point = await handlePoint();
+    await drag(Math.round(x + point.x), Math.round(y + point.y), name, moves);
+  };
+  await dragHead("focus-drag-compact");
+  await fold.click();
+  const ws = await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("alpha") });
+  await studio.api("POST", "/api/tasks", {
+    title: "测试 Focus 拖动",
+    workspaceId: ws.id,
+    firstSession: { profileId: "codex-mock", text: "[[shell: cmd /c echo drag]]" },
+  });
+  await expect(focus.getByTestId("focus-entry")).toBeVisible();
+  await head.click({ button: "right", position: await handlePoint() });
+  await focus.getByTestId("focus-menu-move").click();
+  const move = focus.getByTestId("focus-move");
+  await expect(move).not.toHaveCSS("-webkit-app-region", "drag");
+  const frame = (await move.boundingBox())!;
+  await drag(Math.round(frame.x + 10), Math.round(frame.y + 10), "focus-drag-move-mode");
+  const done = (await focus.getByTestId("focus-move-done").boundingBox())!;
+  const beforeDone = await bounds();
+  await cursor(beforeDone.x + done.x + done.width / 2, beforeDone.y + done.y + done.height / 2);
+  await activationPress();
+  expect((await windowState(app, "focus")).focusable).toBe(false);
+  await focus.getByTestId("focus-move-done").click();
+  await expect(move).toHaveCount(0);
+
+  await head.click({ button: "right", position: await handlePoint() });
+  await focus.getByTestId("focus-menu-lock").click();
+  await focus.getByTestId("focus-menu-close").click();
+  await dragHead("", false);
+});
 
 test("Focus shows the Bot chat during a mention and keeps the relayed reply in the originating chat", async () => {
   studio = await launchStudio({ mockScript: (req) => {
@@ -158,7 +239,7 @@ test("Focus lists what needs me, approves in place and opens the workbench", asy
   await focus.getByTestId("focus-menu-through").click();
   await focus.getByTestId("focus-menu-close").click();
   const needs = focus.getByRole("button", { name: "需要你 1", exact: true });
-  await expect(needs).toHaveCSS("-webkit-app-region", "no-drag");
+  await expect(needs).not.toHaveCSS("-webkit-app-region", "drag");
   await needs.hover();
   await expect.poll(() => focusIgnore(studio!)).toBe(false);
   await screenshot(app, "studio", "focus-needs-compact", focus, "focus");
@@ -286,22 +367,10 @@ test("Focus: the robot dances until looked at; 「Focus 设置」 moves, locks, 
   await focus.getByTestId("focus-menu-move").click();
   await expect(menu).toHaveCount(0);
   await expect(focus.getByTestId("focus-move")).toBeVisible();
-  // While moving the window may activate, so a press on the frame starts Windows' own move (10-22: Chromium dropped
-  // the press on a window that cannot activate, and Focus would not move).
-  await expect.poll(() => windowState(app, "focus")).toMatchObject({ focusable: true });
+  await expect.poll(() => windowState(app, "focus")).toMatchObject({ focusable: false });
   await screenshot(app, "stage-14", "S14-J-focus-move", focus, "focus");
   await focus.getByTestId("focus-move-done").click();
   await expect(focus.getByTestId("focus-move")).toHaveCount(0);
-  await expect.poll(() => windowState(app, "focus")).toMatchObject({ focusable: false, anyFocused: false });
-
-  // A drag of the title row (10-26): the press that would be dropped makes the window activatable, so Windows' own move
-  // starts; when the move ends it is unactivatable again. Tests drive the window messages themselves.
-  const caption = (step: "pressed" | "entered" | "exited") =>
-    app.evaluate((_e, s) => (globalThis as unknown as { __amoFocusCaption: Record<string, () => unknown> }).__amoFocusCaption[s]!(), step);
-  await caption("pressed");
-  await expect.poll(() => windowState(app, "focus")).toMatchObject({ focusable: true });
-  await caption("entered");
-  await caption("exited");
   await expect.poll(() => windowState(app, "focus")).toMatchObject({ focusable: false, anyFocused: false });
 
   // 锁定位置: a switch — the box stays open; shown in the head, moving is off; remembered after a reload.

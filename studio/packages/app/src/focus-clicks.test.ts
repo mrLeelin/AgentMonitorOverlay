@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CaptionDrag, EatenClicks, type Point } from "./focus-clicks.js";
+import { DragActivation, EatenClicks, type Point } from "./focus-clicks.js";
 
 function setup() {
   let time = 0;
@@ -62,16 +62,11 @@ describe("Focus clicks dropped by Chromium", () => {
 });
 
 describe("Focus title-row drags", () => {
-  function drag(alreadyAllowed = false) {
+  function drag() {
     const calls: boolean[] = [];
     const timers: Array<() => void> = [];
-    let allowed = alreadyAllowed;
-    const d = new CaptionDrag({
-      allow: (on) => {
-        calls.push(on);
-        allowed = on;
-      },
-      allowed: () => allowed,
+    const d = new DragActivation({
+      allow: (on) => calls.push(on),
       later: (fn) => void timers.push(fn),
     });
     return { d, calls, flush: () => timers.splice(0).forEach((fn) => fn()) };
@@ -80,12 +75,12 @@ describe("Focus title-row drags", () => {
   it("lets the window activate for the press and stops when the move ends", () => {
     const t = drag();
     expect(t.d.pressed()).toBe(true);
-    t.d.entered();
+    t.d.started();
     t.flush();
     expect(t.calls).toEqual([true]);
-    t.d.exited();
+    t.d.finished();
     expect(t.calls).toEqual([true, false]);
-    t.d.exited();
+    t.d.finished();
     expect(t.calls).toEqual([true, false]);
   });
 
@@ -94,15 +89,14 @@ describe("Focus title-row drags", () => {
     t.d.pressed();
     t.flush();
     expect(t.calls).toEqual([true, false]);
-    t.d.exited();
+    t.d.finished();
     expect(t.calls).toEqual([true, false]);
   });
 
-  it("does nothing while 移动位置 already lets the window activate", () => {
-    const t = drag(true);
-    expect(t.d.pressed()).toBe(false);
-    t.d.entered();
-    t.d.exited();
+  it("does not change activation when the page receives a drag without a Windows activation request", () => {
+    const t = drag();
+    t.d.started();
+    t.d.finished();
     t.flush();
     expect(t.calls).toEqual([]);
   });
@@ -111,7 +105,7 @@ describe("Focus title-row drags", () => {
     const t = drag();
     t.d.pressed();
     expect(t.d.pressed()).toBe(false);
-    t.d.exited();
+    t.d.finished();
     expect(t.calls).toEqual([true, false]);
   });
 });

@@ -81,12 +81,9 @@ html.focus-mode, html.focus-mode body, html.bot-mode, html.bot-mode body { backg
 .focus-btn { height: 28px; padding: 0 12px; border-radius: 3px; border: 1px solid var(--border-strong); background: var(--panel); color: var(--text); cursor: pointer; }
 .focus-btn:hover { background: var(--chip); }
 
-/* S3-08: drag the Focus window by its title row */
-.focus-head { -webkit-app-region: drag; user-select: none; }
-.focus-head button { -webkit-app-region: no-drag; }
-
-/* S14-J: 锁定位置 — the title row no longer drags the window. */
-.focus-panel.locked .focus-head { -webkit-app-region: no-drag; }
+/* The shell moves Focus from pointer events so Windows never draws an outline of its transparent area. */
+.focus-head { user-select: none; }
+[data-focus-drag] { cursor: move; touch-action: none; }
 
 /* S14-J: the right-click menu */
 .focus-menu { min-width: 180px; }
@@ -98,12 +95,12 @@ html.focus-mode, html.focus-mode body, html.bot-mode, html.bot-mode body { backg
 /* S14-J: 移动位置 — the whole panel is a drag area under a dashed frame, with 完成 the one button left. */
 .focus-panel.moving { position: relative; }
 .focus-move {
-  position: absolute; inset: 0; border-radius: inherit; -webkit-app-region: drag; cursor: move;
+  position: absolute; inset: 0; border-radius: inherit;
   border: 2px dashed var(--primary); background: color-mix(in srgb, var(--overlay-strong) 70%, transparent);
   display: flex; align-items: center; justify-content: center; gap: 10px; flex-wrap: wrap; padding: 8px;
 }
 .focus-move-badge { display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border-radius: 3px; background: var(--primary); color: var(--on-primary); font-size: 12.5px; font-weight: 600; }
-.focus-move-done { -webkit-app-region: no-drag; height: 28px; padding: 0 12px; border-radius: 3px; border: 1px solid var(--border-strong); background: var(--panel); color: var(--text); cursor: pointer; }
+.focus-move-done { height: 28px; padding: 0 12px; border-radius: 3px; border: 1px solid var(--border-strong); background: var(--panel); color: var(--text); cursor: pointer; }
 
 /* 2026-10-15: the alert colour; green (calm) when all that is new is finished work to look at. */
 .focus-root { --focus-alert: var(--attention); }
@@ -183,15 +180,14 @@ html.focus-mode, html.focus-mode body, html.bot-mode, html.bot-mode body { backg
 .focus-switch::after { content: ""; position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 50%; background: var(--panel); transition: transform 0.15s; }
 .focus-switch.on { background: var(--primary); }
 .focus-switch.on::after { transform: translateX(12px); }
-/* 点击穿透: nothing drags (clicks fall through anyway); the panel reads a little lighter. */
-.focus-panel.passthrough .focus-head { -webkit-app-region: no-drag; }
+/* 点击穿透: the panel reads a little lighter. */
 .focus-panel.passthrough { background: color-mix(in srgb, var(--overlay-strong) 82%, transparent); }
 
 /* The app's icon and "Focus" at the front of the head: one see-through button that opens the main window (2026-10-19:
    the name joined the icon); hovering lights it and nudges the icon. */
 .focus-head { padding-left: 6px; }
 .focus-home {
-  -webkit-app-region: no-drag; flex: none; height: 28px; padding: 0 9px 0 4px; gap: 6px;
+  flex: none; height: 28px; padding: 0 9px 0 4px; gap: 6px;
   border: 1px solid transparent; border-radius: 3px; background: transparent; color: var(--text); font: inherit; cursor: pointer;
   display: inline-flex; align-items: center;
   transition: background 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease, transform 0.1s ease;
