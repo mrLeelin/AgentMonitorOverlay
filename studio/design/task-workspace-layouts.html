@@ -1,0 +1,867 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AMO Studio · 任务页布局体验</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --canvas: #191a17;
+    --surface: #1e201c;
+    --rail: #161814;
+    --bar: #20221e;
+    --raised: #252821;
+    --hover: #30352b;
+    --line: #343932;
+    --soft-line: #2a2f28;
+    --text: #f0f1e9;
+    --muted: #a9b0a3;
+    --dim: #929b8d;
+    --green: #c7eb9c;
+    --green-text: #141e0d;
+    --green-wash: #2b3825;
+    --amber: #efbb90;
+    --red: #ef9e99;
+    --mono: 'Cascadia Mono', Consolas, 'Microsoft YaHei UI', monospace;
+    font: 14px/1.5 'Segoe UI', 'Microsoft YaHei UI', 'PingFang SC', sans-serif;
+    background: var(--canvas);
+    color: var(--text);
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; min-width: 0; }
+  button, input, textarea { font: inherit; }
+  button { color: inherit; cursor: pointer; }
+  button:disabled { cursor: default; opacity: .48; }
+  button, textarea, input { outline-offset: 3px; }
+  :focus-visible { outline: 2px solid var(--green); }
+  textarea:focus { outline: none; }
+  h1, h2, h3, p { margin: 0; }
+  svg { width: 16px; height: 16px; flex: 0 0 auto; }
+  .mono, kbd { font-family: var(--mono); }
+  .quiet { color: var(--dim); }
+  .sr { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .prototype { height: 100dvh; min-height: 420px; display: flex; flex-direction: column; overflow: hidden; }
+  .variants {
+    position: relative; display: flex; flex: none; align-items: center; justify-content: space-between;
+    gap: 15px; padding: 11px 20px; min-height: 60px; background: #10120f; border-bottom: 1px solid #33382f;
+  }
+  .lab-title { display: flex; gap: 9px; align-items: center; white-space: nowrap; font-weight: 650; }
+  .lab-title .mark { width: 26px; height: 26px; }
+  .mark { display: grid; place-items: center; width: 22px; height: 22px; border-radius: 6px; color: var(--green); background: var(--green-wash); }
+  .mark svg { width: 15px; height: 15px; }
+  .variant-list { display: flex; align-items: center; gap: 3px; min-width: 0; padding: 3px; border: 1px solid #33382f; border-radius: 9px; background: #181b16; }
+  .variant-btn { min-height: 33px; display: inline-flex; align-items: center; justify-content: center; white-space: nowrap; gap: 7px; padding: 4px 11px; background: transparent; border: 1px solid transparent; border-radius: 6px; font-size: 12px; color: var(--muted); }
+  .variant-btn:hover, .button:hover:not(:disabled), .row-button:hover, .tabs button:hover { background: var(--hover); color: var(--text); }
+  .variant-btn[aria-pressed=true] { background: #2b3525; color: var(--green); border-color: #475840; }
+  .variant-btn svg { width: 14px; height: 14px; }
+  .stage { position: relative; display: flex; flex: 1; flex-direction: column; min-height: 0; overflow: hidden; }
+  .windowbar { flex: none; min-height: 47px; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 18px; border-bottom: 1px solid var(--line); background: var(--bar); }
+  .brandline, .row, .tools { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .windowbar > .tools, .hero > .tools { flex: none; }
+  .brandline { gap: 10px; }
+  .brandline .sep { height: 16px; width: 1px; background: var(--line); margin: 0 1px; }
+  .brand { font-size: 13px; font-weight: 660; white-space: nowrap; }
+  .bar-task { min-width: 0; font-size: 13px; font-weight: 660; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .path { color: var(--dim); font-size: 12px; white-space: nowrap; display: flex; align-items: center; gap: 6px; }
+  .path svg { width: 12px; height: 12px; }
+  .button { display: inline-flex; align-items: center; justify-content: center; flex: none; gap: 7px; min-height: 34px; padding: 5px 9px; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--muted); white-space: nowrap; font-size: 12px; }
+  .button, .row-button, .variant-btn, .tabs button { transition: color 150ms, background-color 150ms, border-color 150ms; }
+  .button.outline { border-color: var(--line); color: var(--text); }
+  .button.primary { background: var(--green); border-color: var(--green); color: var(--green-text); font-weight: 720; }
+  .button.primary:hover:not(:disabled) { background: #dbf6bc; color: var(--green-text); }
+  .button.selected { background: var(--green-wash); color: var(--green); border-color: #3c4c34; }
+  .button.danger, .row-button.danger { color: var(--red); }
+  .button.icon { width: 34px; padding: 0; }
+  .button.icon svg { width: 16px; height: 16px; }
+  .button.compact { min-height: 29px; }
+  .button.compact svg { width: 14px; height: 14px; }
+  .tag { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; padding: 2px 7px; border-radius: 5px; border: 1px solid #54503b; background: #393023; color: #f5c69e; font-size: 11px; }
+  .tag.archived { color: var(--muted); border-color: var(--line); background: var(--raised); }
+  .dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex: none; }
+  .body { flex: 1; min-height: 0; min-width: 0; display: grid; }
+  .rail { background: var(--rail); display: flex; flex-direction: column; min-height: 0; min-width: 0; overflow: auto; }
+  .left { border-right: 1px solid var(--line); }
+  .right { border-left: 1px solid var(--line); }
+  .right .group { padding-inline: 19px; }
+  .rail-head, .thread-head { height: 52px; display: flex; align-items: center; justify-content: space-between; flex: none; gap: 9px; padding: 0 16px; border-bottom: 1px solid var(--line); }
+  .rail-head h2, .thread-head h2 { font-size: 13px; font-weight: 660; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .thread-head h2 { font-size: 14px; }
+  .thread-head .row > svg { color: var(--green); }
+  .group { padding: 15px; }
+  .group + .group { border-top: 1px solid var(--soft-line); }
+  .group h3 { color: var(--dim); font-size: 11px; font-weight: 650; margin-bottom: 9px; }
+  .group h1 { font-size: 20px; letter-spacing: -.035em; line-height: 1.42; margin: 9px 0 12px; overflow-wrap: anywhere; }
+  .row-button { display: flex; width: 100%; align-items: center; text-align: left; gap: 9px; min-height: 39px; padding: 7px 8px; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--muted); font-size: 12px; }
+  .row-button > svg:first-child { color: var(--dim); }
+  .row-button.danger > svg:first-child { color: inherit; }
+  .row-button strong { color: var(--text); font-weight: 630; }
+  .row-button .end { margin-left: auto; font-size: 11px; color: var(--dim); text-align: right; }
+  .row-button[aria-current=true] { border-color: #414f36; background: var(--green-wash); color: var(--green); }
+  .row-button[aria-current=true] strong, .row-button[aria-current=true] > svg:first-child { color: var(--green); }
+  .session-row { margin: 3px 0; align-items: flex-start; padding-block: 9px; }
+  .session-row > svg { margin-top: 2px; }
+  .session-row .summary { display: grid; gap: 2px; min-width: 0; flex: 1; }
+  .session-row strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .session-row small { font-size: 11px; color: var(--dim); }
+  .context-list { display: grid; gap: 9px; margin: 0; font-size: 12px; }
+  .context-list > div { display: grid; grid-template-columns: 75px minmax(0, 1fr); align-items: baseline; gap: 7px; }
+  .context-list dt { color: var(--dim); }
+  .context-list dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+  .context-list dd .button { margin: -5px 0 -5px -8px; }
+  .rail-footer { margin-top: auto; padding: 12px 16px; display: flex; align-items: center; gap: 8px; border-top: 1px solid var(--soft-line); }
+  .rail-footer .button { flex: 1; }
+  .tabs { display: flex; gap: 12px; flex: none; min-width: 0; overflow: auto hidden; padding: 0 15px; border-bottom: 1px solid var(--line); scrollbar-width: thin; }
+  .tabs button { display: inline-flex; position: relative; align-items: center; gap: 7px; min-height: 41px; padding: 0 6px; color: var(--muted); background: transparent; border: 0; border-bottom: 2px solid transparent; font-size: 12px; white-space: nowrap; }
+  .tabs button[aria-pressed=true] { color: var(--green); border-bottom-color: var(--green); }
+  .tabs button:focus-visible { outline-offset: -3px; }
+  .pane-text { color: var(--muted); font-size: 13px; line-height: 1.7; }
+  .mini-activity { display: grid; gap: 10px; }
+  .activity-row { padding-left: 13px; border-left: 2px solid #495640; color: var(--muted); font-size: 12px; }
+  .activity-row strong { display: block; color: var(--text); font-weight: 600; }
+  .chat { display: flex; flex-direction: column; min-height: 0; min-width: 0; position: relative; overflow: hidden; background: var(--canvas); }
+  .chat-scroll { flex: 1; min-height: 0; overflow: auto; scrollbar-width: thin; scrollbar-color: #50584a transparent; }
+  .reading { width: min(100%, 810px); margin-inline: auto; padding: 26px 29px 24px; }
+  .date { display: flex; align-items: center; gap: 12px; color: var(--dim); font-size: 11px; margin: 0 0 24px; white-space: nowrap; }
+  .date::before, .date::after { content: ''; height: 1px; background: var(--soft-line); flex: 1; }
+  .message { margin-bottom: 23px; }
+  .message:last-child { margin-bottom: 0; }
+  .message p { margin-top: 8px; line-height: 1.75; overflow-wrap: anywhere; }
+  .author { display: flex; align-items: center; gap: 8px; font-size: 12px; font-weight: 650; }
+  .author time { font: 10px var(--mono); color: var(--dim); font-weight: 400; }
+  .avatar { width: 24px; height: 24px; display: grid; place-items: center; flex: none; color: var(--green); background: #2b3a29; border: 1px solid #3b4b34; border-radius: 7px; }
+  .avatar svg { width: 14px; height: 14px; }
+  .from-user { max-width: min(87%, 480px); margin-left: auto; }
+  .from-user .author { justify-content: flex-end; padding-right: 1px; }
+  .from-user p { padding: 11px 14px; background: #292d25; border: 1px solid #3a4135; border-radius: 10px 3px 10px 10px; }
+  .from-user .avatar { background: #323832; color: var(--muted); border-color: #484e45; }
+  .assistant-message { max-width: 646px; }
+  .artifact { display: flex; align-items: center; text-align: left; gap: 12px; margin-top: 13px; padding: 10px 12px; min-width: 0; max-width: 100%; width: 380px; border-radius: 9px; border: 1px solid #404b39; background: #22271f; }
+  .artifact:hover { background: #2c3428; }
+  .artifact-thumb { width: 48px; height: 35px; flex: none; display: grid; grid-template-columns: 1fr 14px; grid-template-rows: 6px 1fr; gap: 3px; padding: 5px; border-radius: 5px; border: 1px solid #516248; background: #191e16; }
+  .artifact-thumb i { background: #35442e; border-radius: 2px; }
+  .artifact-thumb i:first-child { grid-column: 1 / -1; background: #506446; }
+  .artifact-thumb i:last-child { background: #809a64; }
+  .artifact-copy { flex: 1; display: flex; flex-direction: column; min-width: 0; gap: 1px; }
+  .artifact-copy strong { font-size: 12px; }
+  .artifact-copy small { font: 10px/1.4 var(--mono); color: var(--dim); overflow: hidden; text-overflow: ellipsis; }
+  .artifact > svg { color: var(--dim); }
+  .composer-wrap { flex: none; width: min(100%, 810px); margin-inline: auto; padding: 0 29px 16px; }
+  .composer { border: 1px solid #464d40; background: #22251f; border-radius: 10px; padding: 9px 10px 8px; }
+  .composer:focus-within { border-color: #789565; }
+  .composer textarea { display: block; width: 100%; min-height: 40px; resize: vertical; max-height: 110px; border: 0; padding: 2px 4px; color: var(--text); background: transparent; }
+  .composer textarea::placeholder { color: var(--dim); }
+  .composer-foot { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  .compose-meta { display: flex; align-items: center; gap: 8px; color: var(--dim); font-size: 11px; }
+  .empty { padding: 30px 0; color: var(--muted); }
+  .empty strong { display: block; color: var(--text); font-size: 16px; margin-bottom: 5px; }
+  .view-a .body { grid-template-columns: 218px minmax(0, 1fr) 326px; }
+  .view-a .body.no-sessions { grid-template-columns: minmax(0, 1fr) 326px; }
+  .view-a .body.no-side { grid-template-columns: 218px minmax(0, 1fr); }
+  .view-a .body.no-sessions.no-side { grid-template-columns: minmax(0, 1fr); }
+  .view-a .identity { padding-top: 19px; }
+  .board-back { height: 30px; padding: 0 10px 0 6px; display: inline-flex; align-items: center; gap: 5px; flex: none; border: 1px solid #373733; border-radius: 6px; background: #1a1a1a; color: #efefec; font-size: 13px; white-space: nowrap; }
+  .board-back:hover { background: #252523; border-color: #51514a; }
+  .board-back svg { width: 15px; height: 15px; }
+  .board-back svg:first-child { width: 14px; height: 14px; color: #9c9b92; margin-right: -1px; }
+  .workspace-board { flex: 1; min-height: 0; overflow: auto; background: #171717; }
+  .board-inner { width: min(100%, 1130px); margin-inline: auto; padding: 26px 20px; }
+  .board-inner h1 { font-size: 21px; margin-bottom: 16px; }
+  .board-lanes { display: grid; grid-template-columns: repeat(var(--lane-count, 4), minmax(150px, 1fr)); gap: 12px; overflow: auto; }
+  .board-lane { min-height: 220px; padding: 12px; border: 1px solid #353532; border-radius: 7px; background: #20201e; }
+  .board-lane h2 { display: flex; justify-content: space-between; align-items: center; gap: 6px; margin-bottom: 10px; font-size: 13px; }
+  .board-lane h2 small { font: 11px var(--mono); color: var(--dim); }
+  .board-task-card { width: 100%; text-align: left; padding: 11px; border: 1px solid #484b40; border-radius: 6px; background: #272923; overflow-wrap: anywhere; }
+  .board-task-card:hover { background: #30352b; border-color: #6a765d; }
+  .board-task-card small { display: block; color: var(--muted); margin-top: 6px; }
+  .view-a .studio-compose { position: relative; padding: 8px 10px; }
+  .view-a .studio-compose textarea { min-height: 48px; max-height: 160px; padding: 3px 4px; resize: none; field-sizing: content; line-height: 21px; }
+  .studio-compose .composer-foot { align-items: flex-end; padding-top: 2px; }
+  .compose-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-width: 0; }
+  .compose-control { min-height: 30px; background: transparent; border: 1px solid transparent; border-radius: 6px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 3px 6px; color: #e6e6e1; font-size: 12px; white-space: nowrap; }
+  .compose-control:hover, .compose-control[aria-expanded=true] { background: #2c2e27; color: #eef4e5; }
+  .compose-control svg { width: 14px; height: 14px; }
+  .compose-control svg:last-child { color: #b3b5aa; }
+  .compose-control svg:last-child:not(:first-child) { width: 11px; height: 11px; }
+  .compose-add { color: #a4a397; width: 28px; margin-right: 2px; padding: 0; }
+  .compose-add svg { width: 17px; height: 17px; }
+  .compose-more { color: #aaa99e; }
+  .model-icon { background: #42423b; color: #d2d1c8; border-radius: 4px; display: grid; place-items: center; width: 17px; height: 17px; }
+  .model-icon svg { width: 12px; height: 12px; }
+  .studio-send { width: 32px; height: 32px; flex: none; align-self: flex-end; border: 0; border-radius: 50%; background: #c8ed9b; color: #202714; display: grid; place-items: center; transition: background-color 150ms; }
+  .studio-send:hover:not(:disabled) { background: #d9f5b9; }
+  .studio-send:disabled { opacity: 1; background: #292b25; color: #a19f91; }
+  .compose-extra { display: flex; gap: 5px; padding: 0 12px 7px; flex-wrap: wrap; }
+  .compose-extra .button { min-height: 26px; }
+  .compose-popover { position: absolute; z-index: 2; left: 12px; bottom: calc(100% + 6px); width: min(315px, calc(100% - 24px)); padding: 6px; border: 1px solid #4a4b42; border-radius: 8px; box-shadow: 0 6px 20px #0005; background: #20211d; }
+  .compose-popover h3 { padding: 5px 8px; font-size: 11px; color: var(--muted); }
+  .compose-popover .row-button { min-height: 32px; }
+  .composer-reference { margin: 2px 16px 4px; align-self: flex-start; max-width: calc(100% - 32px); display: flex; align-items: center; gap: 5px; padding-left: 7px; color: var(--text); font-size: 12px; border: 1px solid var(--line); border-radius: 5px; background: var(--raised); white-space: nowrap; }
+  .composer-reference .button { min-height: 23px; width: 23px; }
+  .composer-reference span { overflow: hidden; text-overflow: ellipsis; }
+  .wide-button { width: 100%; }
+  .view-b .body { grid-template-columns: minmax(0, 1fr); }
+  .view-b .windowbar { padding-inline: 20px; }
+  .focus-top { position: relative; display: flex; justify-content: space-between; align-items: center; min-height: 75px; flex: none; gap: 12px; padding: 10px 22px; border-bottom: 1px solid var(--line); }
+  .focus-title { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); width: max-content; max-width: min(51%, 650px); text-align: center; }
+  .focus-title h1 { font-size: 19px; letter-spacing: -.035em; margin-bottom: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .view-b .reading { padding-top: 31px; }
+  .view-b .chat { background: #181b17; }
+  .view-b .composer-wrap { padding-bottom: 19px; }
+  .scrim { position: absolute; inset: 47px 0 0; z-index: 3; border: 0; background: #0b0d0a9e; }
+  .floating-panel { position: absolute; inset: 47px 0 0 auto; z-index: 4; width: min(380px, 100%); border-left: 1px solid #485340; box-shadow: -18px 0 48px #0006; }
+  .view-c .body { grid-template-columns: 288px minmax(0, 1fr) 264px; }
+  .view-c .body.no-side { grid-template-columns: 288px minmax(0, 1fr); }
+  .view-c .left { background: #191d18; }
+  .view-c .right { background: #191d18; }
+  .view-c .left .identity { padding-top: 23px; }
+  .view-c .thread-head { padding-inline: 19px; }
+  .view-c .identity h1 { font-size: 23px; }
+  .hero { display: flex; align-items: end; justify-content: space-between; gap: 18px; padding: 20px max(24px, calc((100% - 1150px)/2)) 16px; background: var(--rail); flex: none; }
+  .hero > div:first-child { min-width: 0; }
+  .hero h1 { font-size: clamp(20px, 2.2vw, 31px); line-height: 1.35; letter-spacing: -.043em; margin: 7px 0; overflow-wrap: anywhere; }
+  .hero-meta { flex-wrap: wrap; gap: 13px; color: var(--muted); font-size: 12px; }
+  .hero-meta > span { display: inline-flex; align-items: center; gap: 6px; }
+  .hero-meta svg { width: 13px; height: 13px; color: var(--dim); }
+  .view-d .page-tabs { background: var(--rail); padding-inline: max(24px, calc((100% - 1150px)/2)); gap: 20px; }
+  .page-tabs button { padding-inline: 3px; min-height: 45px; font-size: 13px; }
+  .view-d .body { grid-template-columns: minmax(0, 1fr); }
+  .view-d .thread-head { padding-inline: max(24px, calc((100% - 1150px)/2)); }
+  .main-panel { overflow: auto; min-width: 0; }
+  .main-panel-content { width: min(100%, 1130px); margin: 0 auto; padding: 23px 24px; }
+  .main-panel-content > h2 { font-size: 21px; margin-bottom: 5px; }
+  .main-panel-content .pane-text { margin-bottom: 14px; }
+  .main-panel-content > .group { border: 1px solid var(--line); border-radius: 8px; margin-top: 12px; }
+  .compact-task { display: flex; align-items: center; gap: 9px; min-width: 0; }
+  .compact-task h1 { font-size: 13px; font-weight: 660; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .compact-task .tag { flex: none; }
+  .view-e .body { grid-template-columns: minmax(0, 1fr); }
+  .view-e .chat > .tabs { padding-inline: 19px; gap: 14px; background: var(--rail); }
+  .view-e .reading { padding-top: 16px; padding-bottom: 13px; }
+  .view-e .date { margin-bottom: 16px; }
+  .view-e .message { margin-bottom: 14px; }
+  .view-e .chat-scroll:has(.from-user) .message:last-child { margin-bottom: 0; }
+  .view-e .composer-wrap { padding-bottom: 12px; }
+  .dock { flex: none; background: #151813; border-top: 1px solid #46513d; min-width: 0; }
+  .dock-head { display: flex; justify-content: space-between; align-items: center; gap: 4px; border-bottom: 1px solid var(--line); padding-right: 13px; }
+  .dock-head .tabs { border-bottom: 0; flex: 1; }
+  .dock-body { height: clamp(127px, 24dvh, 225px); overflow: auto; }
+  .dock-body .group { max-width: 820px; margin-inline: auto; }
+  .review-grid { display: grid; min-height: 100%; grid-template-columns: minmax(190px, 255px) minmax(0, 1fr); min-width: 0; }
+  .main-panel-content .review-grid { border: 1px solid var(--line); border-radius: 8px; min-height: 290px; overflow: hidden; }
+  .files { min-width: 0; padding: 11px 10px; border-right: 1px solid var(--line); background: #181c16; }
+  .files h3 { font-size: 11px; color: var(--dim); margin: 0 0 4px 8px; }
+  .files .row-button { min-height: 32px; }
+  .files .row-button span:nth-child(2) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .diff { min-width: 0; }
+  .diff-header { padding: 9px 15px; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; font: 11px/1.45 var(--mono); color: var(--muted); }
+  .diff pre { padding: 9px 0; margin: 0; overflow: auto; font: 11px/1.75 var(--mono); color: var(--muted); }
+  .diff pre span { display: block; padding-inline: 15px; width: max-content; min-width: 100%; }
+  .diff .added { background: #273722; color: #c4e9a7; }
+  .diff .removed { background: #382823; color: #efb0aa; }
+  dialog { width: min(570px, calc(100vw - 32px)); max-height: min(85dvh, 650px); padding: 0; border: 1px solid #4a5544; color: var(--text); background: var(--surface); border-radius: 13px; box-shadow: 0 20px 60px #0008; }
+  dialog::backdrop { background: #090b09bb; }
+  .dialog-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 11px 15px; background: var(--bar); border-bottom: 1px solid var(--line); }
+  .dialog-head h2 { font-size: 15px; }
+  .dialog-body { padding: 18px; }
+  .dialog-body .review-grid { margin-top: 13px; border: 1px solid var(--line); border-radius: 7px; overflow: hidden; }
+  .field { display: grid; gap: 6px; margin-bottom: 15px; color: var(--muted); }
+  .field input { border: 1px solid #4a5544; border-radius: 6px; padding: 9px; background: var(--canvas); color: var(--text); width: 100%; }
+  .dialog-buttons { display: flex; justify-content: flex-end; gap: 8px; margin-top: 17px; }
+  .notice { position: absolute; bottom: 15px; right: 15px; z-index: 5; padding: 8px 12px; border: 1px solid #4c5b42; border-radius: 7px; background: #2b3526; color: var(--green); }
+  @media (max-width: 1150px) {
+    .view-a .body { grid-template-columns: 170px minmax(0, 1fr) 278px; }
+    .view-a .body.no-sessions { grid-template-columns: minmax(0, 1fr) 278px; }
+    .view-a .body.no-side { grid-template-columns: 170px minmax(0, 1fr); }
+    .view-c .body { grid-template-columns: 229px minmax(0, 1fr) 222px; }
+    .view-c .body.no-side { grid-template-columns: 229px minmax(0, 1fr); }
+    .reading, .composer-wrap { padding-inline: 20px; }
+  }
+  @media (max-width: 900px) {
+    .variants { gap: 8px; padding-inline: 10px; }
+    .lab-title { font-size: 12px; }
+    .variant-btn { gap: 4px; padding-inline: 6px; }
+    .view-a .body, .view-a .body.no-sessions { grid-template-columns: minmax(0, 1fr) 254px; }
+    .view-a .body.no-side, .view-a .body.no-sessions.no-side { grid-template-columns: minmax(0, 1fr); }
+    .view-a .rail.left { position: absolute; z-index: 2; inset: 47px auto 0 0; width: 247px; box-shadow: 0 0 25px #0007; }
+    .view-c .right { position: absolute; z-index: 2; top: 47px; bottom: 0; width: 247px; box-shadow: 0 0 25px #0007; }
+    .view-c .body, .view-c .body.no-side { grid-template-columns: 225px minmax(0, 1fr); }
+    .view-c .right { display: none; right: 0; }
+    .view-c .body.mobile-right .right { display: flex; }
+  }
+  @media (max-width: 640px) {
+    .variants { min-height: 48px; padding-block: 6px; }
+    .variants .lab-title { display: none; }
+    .variant-list { flex: 1; gap: 1px; overflow-x: auto; scrollbar-width: none; }
+    .variant-list .variant-btn:focus-visible { outline-offset: -2px; }
+    .lab-title span:last-child, .variant-btn svg, .fullscreen-text, .brand, .brandline .sep, .path { display: none; }
+    .variant-btn { padding-inline: 4px; font-size: 10px; min-height: 27px; }
+    .windowbar { padding-inline: 9px; }
+    .tools { gap: 3px; }
+    .view-a .body, .view-a .body.no-sessions, .view-c .body, .view-c .body.no-side { grid-template-columns: minmax(0, 1fr); }
+    .view-a .rail.right { position: absolute; z-index: 2; inset: 47px 0 0 auto; width: min(290px, 100%); box-shadow: 0 0 26px #0007; }
+    .view-c .left { position: absolute; z-index: 2; top: 47px; bottom: 0; width: min(290px, 100%); box-shadow: 0 0 26px #0007; }
+    .view-c .left { display: none; }
+    .view-c .body.mobile-left .left { display: flex; left: 0; }
+    .focus-top { padding: 49px 9px 8px; }
+    .focus-title { top: 7px; transform: translateX(-50%); width: 100%; max-width: calc(100% - 22px); }
+    .focus-title h1 { font-size: 14px; }
+    .focus-top .button { gap: 3px; padding-inline: 4px; }
+    .focus-top .button svg { display: none; }
+    .hero { padding: 14px 12px 10px; gap: 7px; align-items: flex-start; }
+    .hero h1 { font-size: 18px; }
+    .hero .button { padding-inline: 5px; }
+    .hero-meta { font-size: 10px; gap: 7px; }
+    .view-d .page-tabs { gap: 11px; padding-inline: 12px; }
+    .page-tabs button { font-size: 11px; }
+    .page-tabs button svg { display: none; }
+    .view-d .thread-head { padding-inline: 12px; }
+    .reading, .composer-wrap { padding-inline: 13px; }
+    .compose-controls { gap: 1px; }
+    .compose-control { padding-inline: 4px; }
+    .compose-more span { display: none; }
+    .thread-head { padding-inline: 11px; }
+    .thread-head .optional, .compact-task .tag, .view-e .windowbar .back-text { display: none; }
+    .compact-task { flex: 1; }
+    .compact-task h1 { font-size: 11px; }
+    .review-grid { grid-template-columns: 112px minmax(0, 1fr); }
+    .files { padding-inline: 4px; }
+    .files .row-button svg { display: none; }
+    .diff-header { padding-inline: 8px; }
+  }
+  @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; } }
+</style>
+</head>
+<body>
+<div class="prototype" id="prototype">
+  <header class="variants">
+    <div class="lab-title"><span class="mark" id="lab-mark"></span><span>任务页布局体验</span></div>
+    <nav class="variant-list" id="variants" aria-label="切换设计方案"></nav>
+    <button type="button" id="fullscreen" class="button outline compact" data-act="fullscreen" aria-label="全屏预览"></button>
+  </header>
+  <main class="stage" id="stage" aria-label="任务界面原型"></main>
+  <div class="notice" id="notice" role="status" hidden></div>
+  <dialog id="dialog" aria-labelledby="dialog-title">
+    <div class="dialog-head"><h2 id="dialog-title"></h2><form method="dialog"><button class="button icon" id="dialog-close" aria-label="关闭"></button></form></div>
+    <div class="dialog-body" id="dialog-body"></div>
+  </dialog>
+</div>
+<script>
+  const icons = {
+    amo: '<path d="m4 19 6-14h4l6 14M7 14h10M10 5h4"/>',
+    left: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/>',
+    right: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/>',
+    columns: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M8 4v16m8-16v16"/>',
+    tabs: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M8 4v5m5-5v5"/>',
+    bottom: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 14h18"/>',
+    focus: '<path d="M8 4H4v4m12-4h4v4M4 16v4h4m12-4v4h-4"/><rect x="9" y="9" width="6" height="6" rx="1"/>',
+    expand: '<path d="M8 4H4v4m12-4h4v4M4 16v4h4m12-4v4h-4"/>',
+    contract: '<path d="M4 8h4V4m12 4h-4V4M8 20v-4H4m12 4v-4h4"/>',
+    back: '<path d="m14 6-6 6 6 6"/>', next: '<path d="m9 6 6 6-6 6"/>',
+    chevron: '<path d="m6 9 6 6 6-6"/>', close: '<path d="m6 6 12 12M18 6 6 18"/>',
+    chat: '<path d="M20 11a7 7 0 0 1-7 7H6l-3 2v-6l1-1a7 7 0 0 1 7-9h2a7 7 0 0 1 7 7Z"/>',
+    plus: '<path d="M12 5v14M5 12h14"/>', more: '<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>',
+    file: '<path d="M6 3h7l5 5v13H6zM13 3v6h5"/>', review: '<path d="M6 3h7l5 5v13H6zM13 3v6h5M9 13h6m-6 4h4"/>',
+    bookmark: '<path d="M6 4h12v16l-6-4-6 4z"/>', archive: '<path d="M4 4h16v4H4zm2 4v12h12V8m-8 4h4"/>',
+    folder: '<path d="M3 6h7l2 2h9v11H3z"/>', branch: '<circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="6" r="2"/><path d="M6 7v10m12-9c0 5-12 3-12 9"/>',
+    terminal: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 9 3 3-3 3m6 0h4"/>',
+    activity: '<path d="M3 12h4l3-6 4 12 3-6h4"/>', info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-8v.1"/>',
+    external: '<path d="M13 5h6v6m0-6-8 8m6 1v5H5V7h5"/>', send: '<path d="M12 19V5m-6 6 6-6 6 6"/>',
+    bot: '<rect x="5" y="7" width="14" height="12" rx="3"/><path d="M12 4v3M2 12v3m20-3v3M9 12v1m6-1v1"/>',
+    user: '<circle cx="12" cy="8" r="3"/><path d="M5 20v-1a6 6 0 0 1 6-6h2a6 6 0 0 1 6 6v1"/>',
+    check: '<path d="m5 12 4 4L19 6"/>', pin: '<path d="m14 3 7 7-4 1-3 5-6-6 5-3 1-4ZM5 19l5-5"/>',
+    bolt: '<path d="m13 2-8 12h6l-1 8 9-12h-6z"/>', shield: '<path d="M12 3 5 6v5c0 4 3 7 7 9 4-2 7-5 7-9V6zM9 12l2 2 4-4"/>',
+    adjust: '<path d="M4 8h16m-16 8h16M9 5v6m6 2v6"/>', clip: '<path d="m9 13 6-6a2 2 0 0 1 3 3l-8 8a4 4 0 0 1-6-6l8-8"/>',
+    pen: '<path d="m4 20 4-1L20 7l-3-3L5 16zm10-13 3 3"/>'
+  };
+  const icon = (name) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[name]}</svg>`;
+  const escape = (value) => String(value).replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
+  const concepts = [
+    { id: 'a', name: '右侧任务栏', icon: 'right' }, { id: 'b', name: '专注对话', icon: 'focus' },
+    { id: 'c', name: '左侧任务台', icon: 'columns' }, { id: 'd', name: '顶部页签', icon: 'tabs' },
+    { id: 'e', name: '底部工作区', icon: 'bottom' }
+  ];
+  const taskTitle = '使用 $ui-ux-pro-max 重新设计一下 出几版设计稿';
+  const stage = document.querySelector('#stage');
+  const dialog = document.querySelector('#dialog');
+  const variants = document.querySelector('#variants');
+  const compactViewport = matchMedia('(max-width: 900px)');
+  const handsetViewport = matchMedia('(max-width: 640px)');
+  const sessions = [
+    { id: 'main', title: '主会话 · 任务页设计', model: 'Codex · GPT', status: '待审阅', messages: [], draft: '' },
+    { id: 'ideas', title: '顶栏操作整理', model: 'Codex · GPT', status: '已结束', messages: [], draft: '' },
+    { id: 'notes', title: '全屏布局记录', model: 'Codex · GPT', status: '已结束', messages: [], draft: '' }
+  ];
+  const state = { view: hashView(), session: 'main', sidebar: !handsetViewport.matches, workbenchRight: true, sessions: true, mobileSessions: false, mobileRight: false, mobileLeft: false, sideTab: 'environment', leftTab: 'sessions', drawer: null, tab: 'chat', dock: 'review', dockOpen: true, reviewFile: 0, changesFile: 0, archived: false, board: false, composerTray: null, composerMore: false };
+  let noticeTimer;
+  let pointerSession = sessions.length;
+  let focusReturn = null;
+  function hashView() {
+    const id = location.hash.slice(1).toLowerCase();
+    return concepts.some(concept => concept.id === id) ? id : 'a';
+  }
+  const activeSession = () => sessions.find(session => session.id === state.session);
+  function button(label, action, glyph, cls = '', value = '', options = {}) {
+    const content = options.iconOnly ? '' : escape(label);
+    const pressed = options.pressed === undefined ? '' : ` aria-pressed="${options.pressed}"`;
+    const name = options.iconOnly ? ` aria-label="${escape(label)}" title="${escape(label)}"` : '';
+    return `<button type="button" class="button ${cls}${options.iconOnly ? ' icon' : ''}" data-act="${action}"${value ? ` data-value="${value}"` : ''}${pressed}${name}${options.disabled ? ' disabled' : ''}>${glyph ? icon(glyph) : ''}${content}</button>`;
+  }
+  const projectPath = `<span class="path">工作台 ${icon('next')} AmoStudio</span>`;
+  const windowTaskTitle = `<h1 class="bar-task">${escape(taskTitle)}</h1>`;
+  const tag = () => `<span class="tag${state.archived ? ' archived' : ''}"><span class="dot"></span>${state.archived ? '已归档' : '待审阅'}</span>`;
+  const title = () => `<h1>${escape(taskTitle)}</h1>`;
+  const identity = () => `<section class="group identity">${tag()}${title()}${metadata()}</section>`;
+  const create = () => button('新会话', 'new', 'plus', 'primary', '', { disabled: state.archived });
+  const taskMenu = () => button('任务更多操作', 'more', 'more', '', '', { iconOnly: true });
+  function rowButton(label, action, glyph, end = '', value = '', cls = '') {
+    return `<button type="button" class="row-button ${cls}" data-act="${action}"${value ? ` data-value="${value}"` : ''}>${icon(glyph)}<span>${escape(label)}</span>${end ? `<span class="end">${escape(end)}</span>` : ''}</button>`;
+  }
+  function metadata() {
+    const project = '<div><dt>项目</dt><dd>AmoStudio</dd></div><div><dt>分支</dt><dd class="mono">feat/studio-bots</dd></div><div><dt>当前提交</dt><dd class="mono">91652cf0</dd></div>';
+    return `<dl class="context-list">${project}<div><dt>直属主控</dt><dd>${button('未分配 · 设置归属', 'manager', null, 'compact')}</dd></div><div><dt>共同需求</dt><dd>${button('未绑定 · 查看', 'context', null, 'compact')}</dd></div></dl>`;
+  }
+  const back = () => `<button type="button" class="button compact" data-act="board" aria-label="返回看板">${icon('back')}<span class="back-text">看板</span></button>`;
+  const boardBack = () => `<button type="button" class="board-back" data-act="board" aria-label="返回看板" title="返回看板"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3 5 8l5 5"/></svg><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2.5" width="12" height="11" rx="1"/><path d="M6 2.5v11M10 2.5v11"/></svg><span>看板</span></button>`;
+  const windowbar = (actions, content = '') => `<header class="windowbar"><div class="brandline">${state.view === 'a' ? boardBack() : back()}<span class="sep"></span><span class="mark">${icon('amo')}</span><span class="brand">AMO Studio</span>${content || projectPath}</div><div class="tools">${actions}</div></header>`;
+  const sessionToggle = (pressed) => button('会话列表', 'sessions', 'left', pressed ? 'selected' : '', '', { iconOnly: true, pressed });
+  const sideToggle = (pressed) => button('任务侧栏', 'side', 'right', pressed ? 'selected' : '', '', { iconOnly: true, pressed });
+  const railHeading = (label, actions = '') => `<header class="rail-head"><h2>${escape(label)}</h2><div class="tools">${actions}</div></header>`;
+  function sessionList() {
+    return sessions.map(session => `<button type="button" class="row-button session-row" data-act="session" data-value="${session.id}" aria-current="${session.id === state.session}">${icon('chat')}<span class="summary"><strong>${escape(session.title)}</strong><small>${escape(session.model)} · ${escape(session.status)}</small></span>${session.id === state.session ? icon('next') : ''}</button>`).join('');
+  }
+  function tabList(entries, current, action, cls = '', label = '切换内容') {
+    return `<nav class="tabs ${cls}" aria-label="${label}">${entries.map(([id, text, glyph]) => `<button type="button" data-act="${action}" data-value="${id}" aria-pressed="${current === id}">${glyph ? icon(glyph) : ''}${escape(text)}</button>`).join('')}</nav>`;
+  }
+  const sideTabs = [['environment', '环境'], ['activity', '进度和批注'], ['description', '任务说明']];
+  const workspaceTabs = [['chat', '会话', 'chat'], ['review', 'Review', 'review'], ['changes', '会话改动', 'file'], ['marks', '书签', 'bookmark'], ['task', '任务详情', 'info']];
+  const dockTabs = [['review', 'Review', 'review'], ['changes', '会话改动', 'file'], ['task', '任务详情', 'info'], ['marks', '书签', 'bookmark']];
+  function contextContent() {
+    if (state.sideTab === 'activity') return `<section class="group mini-activity"><h3>进度和批注</h3><p class="activity-row"><strong>设计草稿已交付</strong>今天 11:18 · 主会话</p><p class="activity-row"><strong>开始布局探索</strong>今天 11:16 · 主会话</p></section>`;
+    if (state.sideTab === 'description') return `<section class="group"><h3>任务说明</h3><p class="pane-text">为 AMO Studio 任务页尝试五种全屏布局。对比任务信息、会话与 Review 的摆放，并试用右侧任务栏。</p></section>`;
+    return `<section class="group"><h3>当前会话环境</h3><dl class="context-list"><div><dt>运行设备</dt><dd>本机 · Windows</dd></div><div><dt>模型</dt><dd>${escape(activeSession().model)}</dd></div><div><dt>工作目录</dt><dd class="mono">E:/Project/Tools/AmoStudio</dd></div></dl></section>`;
+  }
+  function taskActions() {
+    return `<section class="group"><h3>任务操作</h3>${rowButton('Review', 'review', 'review', '工作树未提交')}${rowButton('会话改动', 'changes', 'file', '会话已记录')}${rowButton('书签', 'marks', 'bookmark')}</section>`;
+  }
+  function inspector(overlay = false) {
+    const drawerSessions = overlay && state.drawer === 'sessions';
+    const close = button('收起面板', overlay ? 'drawer-close' : 'side', 'close', '', '', { iconOnly: true });
+    if (drawerSessions) return `<aside class="rail floating-panel" aria-label="会话列表">${railHeading('会话列表', close)}<div class="group">${sessionList()}</div><div class="rail-footer">${create()}</div></aside>`;
+    return `<aside class="rail right${overlay ? ' floating-panel' : ''}" aria-label="任务侧栏">${railHeading('任务详情', close)}${identity()}${taskActions()}${tabList(sideTabs, state.sideTab, 'side-tab', '', '任务侧栏内容')}${contextContent()}<div class="rail-footer">${button(state.archived ? '恢复任务' : '归档任务', 'archive', 'archive', 'danger')}${taskMenu()}</div></aside>`;
+  }
+  function taskPane() {
+    return `<div class="main-panel-content"><h2>任务详情</h2><p class="pane-text">${escape(taskTitle)}　${tag()}</p>${metadata()}${tabList(sideTabs, state.sideTab, 'side-tab', '', '任务详情内容')}${contextContent()}</div>`;
+  }
+  const messageAuthor = (user, time) => `<div class="author"><span class="avatar">${icon(user ? 'user' : 'bot')}</span>${user ? '你' : 'Codex'} <time>${time}</time></div>`;
+  function transcript() {
+    const session = activeSession();
+    const initial = {
+      main: `<div class="date">今天 · 12 月 4 日</div><article class="message from-user">${messageAuthor(true, '11:16')}<p>试五版全屏任务页。任务信息和操作可以移到右侧栏，也想看看其他布局。</p></article>
+        <article class="message assistant-message">${messageAuthor(false, '11:18')}<p>我先把任务信息、会话列表和 Review 分开安排。每版用同一段会话，可以直接比较对话空间和找操作的路径。</p>
+        <button type="button" class="artifact" data-act="artifact"><span class="artifact-thumb" aria-hidden="true"><i></i><i></i><i></i></span><span class="artifact-copy"><strong>任务页布局草稿</strong><small>task-workspace-layouts.html</small></span>${icon('external')}</button></article>`,
+      ideas: `<div class="date">今天 · 12 月 4 日</div><article class="message assistant-message">${messageAuthor(false, '11:12')}<p>新会话放在会话列表附近。Review 和会话改动保留各自的入口，任务归档收到任务详情或更多操作里。</p></article>`,
+      notes: `<div class="date">今天 · 12 月 4 日</div><article class="message assistant-message">${messageAuthor(false, '11:14')}<p>先用全屏检查长会话，再试打开侧栏和查看文件改动。位置切换时保留选中的会话。</p></article>`
+    }[session.id] || (session.messages.length ? '' : '<div class="empty"><strong>会话已创建</strong>可以在下方输入一条示例消息。</div>');
+    return initial + session.messages.map(msg => `<article class="message from-user">${messageAuthor(true, '刚刚')}<p>${escape(msg)}</p></article>`).join('');
+  }
+  function threadHead() {
+    const session = activeSession();
+    return `<header class="thread-head"><div class="row">${icon('chat')}<h2>${escape(session.title)}</h2></div><div class="tools"><span class="quiet optional mono">${escape(session.model)}</span>${button(session.pinned ? '取消置顶' : '置顶会话', 'pin', 'pin', session.pinned ? 'selected' : '', '', { iconOnly: true, pressed: !!session.pinned })}</div></header>`;
+  }
+  const composeSettings = {
+    modelName: { title: '模型', rows: ['GPT-6.2-Sol', 'GPT-6.2-Astra', 'GPT-6.1 Terra'], glyph: 'bot' },
+    effort: { title: '思考强度', rows: ['高', '中', '超高'], glyph: 'bolt' },
+    permission: { title: '权限', rows: ['工作区可写', '只读', '逐条询问'], glyph: 'shield' }
+  };
+  function composerControl(label, key, content, cls = '') {
+    return `<button type="button" class="compose-control ${cls}" data-act="compose-tray" data-value="${key}" aria-label="${escape(label)}" title="${escape(label)}" aria-expanded="${state.composerTray === key}">${content}</button>`;
+  }
+  function composerTray(session) {
+    const key = state.composerTray;
+    if (!key) return '';
+    if (key === 'commands') return `<section class="compose-popover" aria-label="会话命令"><h3>会话命令</h3>${rowButton('/开子会话…', 'compose-command', 'chat', '', 'session')}${rowButton('/提示词模板…', 'compose-command', 'file', '', 'template')}</section>`;
+    const setting = composeSettings[key];
+    const heading = setting?.title ?? '添加';
+    const rows = setting ? setting.rows.map((label, index) => rowButton(label, 'compose-setting', setting.glyph, label === (session[key] ?? setting.rows[0]) ? '已选' : '', `${key}-${index}`)).join('')
+      : rowButton('文件和文件夹', 'compose-reference', 'clip', '插入示例文件', 'file') + rowButton('绘图', 'compose-reference', 'pen', '插入示例草图', 'drawing') + rowButton('目标模式', 'compose-goal', 'focus', session.goal ? '已开启' : '已关闭');
+    return `<section class="compose-popover" aria-label="${heading}"><h3>${heading}</h3>${rows}</section>`;
+  }
+  function studioComposer(session) {
+    const modelName = session.modelName ?? composeSettings.modelName.rows[0];
+    const effort = session.effort ?? composeSettings.effort.rows[0];
+    const permission = session.permission ?? composeSettings.permission.rows[0];
+    const more = `<button type="button" class="compose-control compose-more" data-act="compose-more" aria-label="更多选项" aria-expanded="${state.composerMore}">${icon('adjust')}<span>更多选项</span></button>`;
+    const extra = state.composerMore ? `<div class="compose-extra">${button(session.fast ? 'Fast 开' : 'Fast 关', 'compose-fast', null, 'outline compact', '', { pressed: !!session.fast })}${button('MCP 0', 'compose-mcp', null, 'outline compact')}${button(session.goal ? '目标模式开' : '目标模式关', 'compose-goal', null, 'outline compact', '', { pressed: !!session.goal })}</div>` : '';
+    const reference = session.reference ? `<div class="composer-reference">${icon('file')}<span>${escape(session.reference)}</span>${button('移除引用', 'compose-remove', 'close', 'compact', '', { iconOnly: true })}</div>` : '';
+    return `<form class="composer studio-compose" id="composer"><label class="sr" for="draft">输入消息</label>${reference}<textarea id="draft" rows="2" placeholder="继续推进这个会话，Ctrl+Enter 发送，Enter 换行，输入 / 看命令">${escape(session.draft)}</textarea>
+      <div class="composer-foot"><div class="compose-controls">${composerControl('添加', 'add', icon('plus'), 'compose-add')}${composerControl(`模型：${modelName}`, 'modelName', `<span class="model-icon">${icon('terminal')}</span>${escape(modelName)}${icon('chevron')}`)}${composerControl(`思考强度：${effort}`, 'effort', `${icon('bolt')}${escape(effort)}${icon('chevron')}`)}${composerControl(`权限：${permission}`, 'permission', `${icon('shield')}${escape(permission)}`)}${more}</div><button class="studio-send" type="submit" aria-label="发送" title="Ctrl+Enter 发送"${session.draft.trim() || session.reference ? '' : ' disabled'}>${icon('send')}</button></div>${extra}${composerTray(session)}</form>`;
+  }
+  function chat(heading = threadHead()) {
+    const session = activeSession();
+    const composer = state.view === 'a' ? studioComposer(session) : `<form class="composer" id="composer"><label class="sr" for="draft">消息</label><textarea id="draft" rows="1" placeholder="输入消息…">${escape(session.draft)}</textarea><div class="composer-foot"><div class="compose-meta">${icon('bot')}${escape(session.model)}<span>·</span>${icon('folder')}<span>AmoStudio</span></div><button class="button primary compact" type="submit">${icon('send')}发送</button></div></form>`;
+    const composerContent = state.archived ? '<p class="pane-text">任务已归档。恢复任务后可以继续会话。</p>' : composer;
+    return `<section class="chat" aria-label="会话内容">${heading}<div class="chat-scroll" tabindex="0" aria-label="消息记录"><div class="reading">${transcript()}</div></div><div class="composer-wrap">${composerContent}</div></section>`;
+  }
+  const fileSets = {
+    review: [
+      { name: 'TaskPage.tsx', path: 'packages/ui/src/task/TaskPage.tsx', removed: '<TaskHeader><TaskMeta /></TaskHeader>', added: '<TaskHeader><TaskTitle /></TaskHeader>', next: '<TaskSidebar><TaskMeta /></TaskSidebar>' },
+      { name: 'task.css', path: 'packages/ui/src/task/task.css', removed: 'grid-template-columns: 220px 1fr;', added: 'grid-template-columns: 220px minmax(0, 1fr) 326px;', next: 'min-height: 0;' }
+    ],
+    changes: [
+      { name: 'task-workspace-layouts.html', path: 'design/task-workspace-layouts.html', removed: '', added: '<main aria-label="任务界面原型">', next: '  <section aria-label="会话内容">' },
+      { name: 'TaskHeader.tsx', path: 'packages/ui/src/task/TaskHeader.tsx', removed: 'const panel = "session";', added: 'const panel = "task";', next: 'return <TaskPanel />;' }
+    ]
+  };
+  function reviewPanel(kind) {
+    const files = fileSets[kind];
+    const key = `${kind}File`;
+    const file = files[state[key]];
+    return `<div class="review-grid"><div class="files"><h3>${kind === 'review' ? '未提交文件' : '会话记录'} · ${files.length}</h3>${files.map((entry, index) => `<button type="button" class="row-button" data-act="file-${kind}" data-value="${index}" aria-current="${index === state[key]}">${icon('file')}<span title="${escape(entry.name)}">${escape(entry.name)}</span></button>`).join('')}</div><div class="diff"><div class="diff-header">${escape(file.path)}</div><pre aria-label="示例文件差异"><span>@@ 示例差异 @@</span>${file.removed ? `<span class="removed">− ${escape(file.removed)}</span>` : ''}<span class="added">+ ${escape(file.added)}</span><span class="added">+ ${escape(file.next)}</span></pre></div></div>`;
+  }
+  const marksContent = () => `<div class="group"><h3>任务书签</h3>${rowButton('任务页布局草稿', 'artifact', 'bookmark', '交付文件')}${rowButton('开始布局探索', 'session', 'chat', '主会话', 'main')}</div>`;
+  function workspacePanel(tab) {
+    if (tab === 'task') return taskPane();
+    const label = tab === 'review' ? 'Review' : tab === 'changes' ? '会话改动' : '书签';
+    const context = tab === 'review' ? '当前会话所在工作树的未提交文件。' : '当前会话记录下来的文件改动。';
+    if (tab === 'marks') return `<div class="main-panel-content"><h2>${label}</h2>${marksContent()}</div>`;
+    return `<div class="main-panel-content"><h2>${label}</h2><p class="pane-text">${context}</p>${reviewPanel(tab)}</div>`;
+  }
+  function layoutA() {
+    const leftOpen = compactViewport.matches ? state.mobileSessions : state.sessions;
+    const left = leftOpen ? `<aside class="rail left" aria-label="会话列表">${railHeading('会话列表', button('收起会话列表', 'sessions', 'left', '', '', { iconOnly: true }))}<div class="group">${sessionList()}</div><div class="rail-footer">${create()}</div></aside>` : '';
+    return `${windowbar(sessionToggle(leftOpen) + sideToggle(state.sidebar), state.sidebar ? '' : windowTaskTitle)}<div class="body${leftOpen ? '' : ' no-sessions'}${state.sidebar ? '' : ' no-side'}">${left}${chat()}${state.sidebar ? inspector() : ''}</div>`;
+  }
+  function boardPreview() {
+    const selectedLane = state.archived ? '已归档' : '待审阅';
+    const lanes = ['待办', '进行中', '待审阅', '已完成', ...(state.archived ? ['已归档'] : [])];
+    const card = `<button type="button" class="board-task-card" data-act="return-task">${escape(taskTitle)}<small>feat/studio-bots · ${sessions.length} 个会话</small></button>`;
+    return `<header class="windowbar"><div class="brandline"><span class="mark">${icon('amo')}</span><span class="brand">AMO Studio</span>${projectPath}</div></header><section class="workspace-board" aria-label="看板预览"><div class="board-inner"><h1 tabindex="-1">AmoStudio 看板</h1><div class="board-lanes" style="--lane-count: ${lanes.length}">${lanes.map(lane => `<section class="board-lane"><h2>${lane}<small>${lane === selectedLane ? 1 : 0}</small></h2>${lane === selectedLane ? card : ''}</section>`).join('')}</div></div></section>`;
+  }
+  function layoutB() {
+    const inert = state.drawer ? ' inert' : '';
+    const focusHead = `<header class="focus-top"${inert}><div class="tools">${button('会话', 'drawer', 'left', 'outline', 'sessions', { pressed: state.drawer === 'sessions' })}${create()}</div><div class="focus-title">${title()}${tag()}</div><div class="tools">${button('任务详情', 'drawer', 'right', 'outline', 'task', { pressed: state.drawer === 'task' })}${taskMenu()}</div></header>`;
+    return `${windowbar('')}${focusHead}<div class="body"${inert}>${chat()}</div>${state.drawer ? `<button type="button" class="scrim" data-act="drawer-close" aria-label="关闭侧栏" tabindex="-1"></button>${inspector(true)}` : ''}`;
+  }
+  function layoutC() {
+    const rightOpen = compactViewport.matches ? state.mobileRight : state.workbenchRight;
+    const leftOpen = !handsetViewport.matches || state.mobileLeft;
+    const left = `<aside class="rail left" aria-label="任务导航">${identity()}${taskActions()}<div class="rail-footer">${button(state.archived ? '恢复任务' : '归档任务', 'archive', 'archive', 'danger')}${taskMenu()}</div></aside>`;
+    const tabs = [['sessions', '会话列表', 'chat'], ['details', '任务上下文', 'info']];
+    const right = `<aside class="rail right" aria-label="会话与上下文">${railHeading('会话与上下文', button('收起右栏', 'side', 'right', '', '', { iconOnly: true }))}${tabList(tabs, state.leftTab, 'left-tab', '', '会话与上下文内容')}${state.leftTab === 'sessions' ? `<div class="group">${sessionList()}</div><div class="rail-footer">${create()}</div>` : tabList(sideTabs, state.sideTab, 'side-tab', '', '任务上下文内容') + contextContent()}</aside>`;
+    const toggleLeft = handsetViewport.matches ? button('任务导航', 'mobile-left', 'left', state.mobileLeft ? 'selected' : '', '', { iconOnly: true, pressed: state.mobileLeft }) : '';
+    return `${windowbar(toggleLeft + sideToggle(rightOpen), leftOpen ? '' : windowTaskTitle)}<div class="body${rightOpen ? ' mobile-right' : ' no-side'}${state.mobileLeft ? ' mobile-left' : ''}">${leftOpen ? left : ''}${chat()}${rightOpen ? right : ''}</div>`;
+  }
+  function layoutD() {
+    const hero = `<section class="hero"><div>${tag()}${title()}<div class="row hero-meta"><span>${icon('folder')} AmoStudio</span><span class="mono">${icon('branch')} feat/studio-bots</span><span class="mono">#91652cf0</span></div></div><div class="tools">${create()}${taskMenu()}</div></section>`;
+    const sessionPicker = button('切换会话', 'session-picker', 'chevron', 'outline compact');
+    const head = `<header class="thread-head"><div class="row">${icon('chat')}<h2>${escape(activeSession().title)}</h2></div><div class="tools"><span class="quiet optional mono">${escape(activeSession().model)}</span>${sessionPicker}</div></header>`;
+    return `${windowbar('')}${hero}${tabList(workspaceTabs, state.tab, 'workspace-tab', 'page-tabs', '任务工作区')}<div class="body">${state.tab === 'chat' ? chat(head) : `<section class="main-panel">${workspacePanel(state.tab)}</section>`}</div>`;
+  }
+  function layoutE() {
+    const compactTop = `<header class="windowbar"><div class="compact-task">${back()}${title()}${tag()}</div><div class="tools">${create()}${taskMenu()}</div></header>`;
+    const sessionTabs = sessions.map(session => [session.id, session.title, 'chat']);
+    const head = tabList(sessionTabs, state.session, 'session', '', '切换会话');
+    const dock = `<section class="dock" aria-label="底部工作区"><div class="dock-head">${tabList(dockTabs, state.dockOpen ? state.dock : '', 'dock-tab', '', '底部工作区内容')}${button(state.dockOpen ? '折叠底部工作区' : '展开底部工作区', 'dock-toggle', 'bottom', state.dockOpen ? 'selected' : '', '', { iconOnly: true, pressed: state.dockOpen })}</div>${state.dockOpen ? `<div class="dock-body">${state.dock === 'review' || state.dock === 'changes' ? reviewPanel(state.dock) : state.dock === 'task' ? taskPane() : marksContent()}</div>` : ''}</section>`;
+    return `${compactTop}<div class="body">${chat(head)}</div>${dock}`;
+  }
+  const layouts = { a: layoutA, b: layoutB, c: layoutC, d: layoutD, e: layoutE };
+  function render({ keepScroll = false, preserveFocus = true } = {}) {
+    const focused = document.activeElement;
+    const oldScroll = stage.querySelector('.chat-scroll')?.scrollTop ?? 0;
+    const selection = focused?.id === 'draft' ? [focused.selectionStart, focused.selectionEnd] : null;
+    const focusAct = focused?.dataset.act;
+    const focusVal = focused?.dataset.value;
+    variants.innerHTML = concepts.map(concept => `<button type="button" class="variant-btn" aria-pressed="${state.view === concept.id}" data-act="view" data-value="${concept.id}">${icon(concept.icon)}${concept.name}</button>`).join('');
+    stage.className = `stage view-${state.view}`;
+    stage.innerHTML = state.board ? boardPreview() : layouts[state.view]();
+    if (keepScroll) {
+      const scroll = stage.querySelector('.chat-scroll');
+      if (scroll) scroll.scrollTop = oldScroll;
+    }
+    if (!preserveFocus || dialog.open) return;
+    if (selection) {
+      const draft = document.querySelector('#draft');
+      draft?.focus({ preventScroll: true });
+      draft?.setSelectionRange(...selection);
+    } else if (focusAct && !focused.isConnected) {
+      const match = [...document.querySelectorAll('[data-act]')].find(element => element.dataset.act === focusAct && element.dataset.value === focusVal);
+      match?.focus({ preventScroll: true });
+    }
+  }
+  function openDialog(label, content, mode = null) {
+    const wasOpen = dialog.open;
+    if (!wasOpen && document.activeElement instanceof HTMLElement) focusReturn = document.activeElement;
+    document.querySelector('#dialog-title').textContent = label;
+    document.querySelector('#dialog-body').innerHTML = content;
+    if (!wasOpen) dialog.showModal();
+    if (mode === 'new') document.querySelector('#new-name').focus();
+  }
+  function openReview(kind) {
+    const label = kind === 'review' ? 'Review' : '会话改动';
+    const scope = kind === 'review' ? '当前会话所在工作树的未提交文件。' : '当前会话记录下来的文件改动。';
+    openDialog(label, `<p class="pane-text">${scope}</p>${reviewPanel(kind)}`, kind);
+  }
+  const menuEntries = () => rowButton('Review', 'review', 'review', '工作树未提交') + rowButton('会话改动', 'changes', 'file', '会话已记录') + rowButton('书签', 'marks', 'bookmark') + rowButton('设置归属', 'manager', 'user', '未分配') + rowButton('共同需求', 'context', 'info', '未绑定') + rowButton(state.archived ? '恢复任务' : '归档任务', 'archive', 'archive', '', '', 'danger');
+  function notify(message) {
+    const notice = document.querySelector('#notice');
+    notice.textContent = message;
+    notice.hidden = false;
+    clearTimeout(noticeTimer);
+    noticeTimer = setTimeout(() => { notice.hidden = true; }, 2600);
+  }
+  function syncFullscreen() {
+    const full = !!document.fullscreenElement;
+    const control = document.querySelector('#fullscreen');
+    const label = full ? '退出全屏' : '全屏预览';
+    control.innerHTML = `${icon(full ? 'contract' : 'expand')}<span class="fullscreen-text">${label}</span>`;
+    control.setAttribute('aria-label', label);
+    control.setAttribute('aria-pressed', String(full));
+  }
+  function sendMock() {
+    const session = activeSession();
+    const message = session.draft.trim();
+    const reference = state.view === 'a' ? session.reference : null;
+    if (!message && !reference) return;
+    session.messages.push([message, reference].filter(Boolean).join(' · '));
+    session.draft = '';
+    if (reference) session.reference = null;
+    state.composerTray = null;
+    render();
+    const scroller = document.querySelector('.chat-scroll');
+    scroller.scrollTop = scroller.scrollHeight;
+    document.querySelector('#draft').focus();
+    notify('消息已加入原型会话');
+  }
+  function updateView(view) {
+    if (state.view === view && !state.board) return;
+    state.view = view;
+    state.board = false;
+    state.drawer = null;
+    state.composerTray = null;
+    render({ keepScroll: true });
+  }
+  function closeComposerTray({ restoreFocus = false } = {}) {
+    const key = state.composerTray;
+    state.composerTray = null;
+    render({ keepScroll: true });
+    if (restoreFocus) stage.querySelector(key === 'commands' ? '#draft' : `[data-act=compose-tray][data-value=${key}]`)?.focus({ preventScroll: true });
+  }
+  const newSessionForm = '<form id="new-session"><label class="field">会话名称<input id="new-name" maxlength="50" placeholder="例如：审阅右侧任务栏" required></label><div class="dialog-buttons"><button class="button primary" type="submit">创建示例会话</button></div></form>';
+  document.addEventListener('click', async event => {
+    const control = event.target.closest('button[data-act]');
+    if (!control && state.composerTray && !event.target.closest('.compose-popover')) {
+      if (event.target.closest('#composer button[type=submit]')) return;
+      closeComposerTray();
+    }
+    if (!control || control.disabled) return;
+    const { act, value } = control.dataset;
+    if (act === 'fullscreen') {
+      try {
+        if (document.fullscreenElement) await document.exitFullscreen();
+        else await document.querySelector('#prototype').requestFullscreen();
+      } catch { notify('请用浏览器的 F11 进入全屏'); }
+      return;
+    }
+    switch (act) {
+      case 'view':
+        history.replaceState(null, '', `#${value}`);
+        updateView(value);
+        return;
+      case 'sessions':
+        if (compactViewport.matches) state.mobileSessions = !state.mobileSessions;
+        else state.sessions = !state.sessions;
+        break;
+      case 'side':
+        if (state.view === 'c') {
+          if (compactViewport.matches) state.mobileRight = !state.mobileRight;
+          else state.workbenchRight = !state.workbenchRight;
+        }
+        else state.sidebar = !state.sidebar;
+        break;
+      case 'mobile-left': state.mobileLeft = !state.mobileLeft; break;
+      case 'side-tab': state.sideTab = value; break;
+      case 'left-tab': state.leftTab = value; break;
+      case 'drawer':
+        state.drawer = value;
+        render({ keepScroll: true, preserveFocus: false });
+        stage.querySelector('.floating-panel [data-act=drawer-close]').focus();
+        return;
+      case 'drawer-close':
+        { const drawer = state.drawer; state.drawer = null; render({ keepScroll: true }); document.querySelector(`[data-act=drawer][data-value=${drawer}]`)?.focus(); return; }
+      case 'workspace-tab': state.tab = value; break;
+      case 'dock-tab': state.dock = value; state.dockOpen = true; break;
+      case 'dock-toggle': state.dockOpen = !state.dockOpen; break;
+      case 'session':
+        state.session = value;
+        state.composerTray = null;
+        state.drawer = null;
+        state.mobileSessions = false;
+        state.mobileRight = false;
+        state.tab = 'chat';
+        if (dialog.open) dialog.close();
+        render();
+        return;
+      case 'review': case 'changes':
+        openReview(act);
+        return;
+      case 'file-review': case 'file-changes': {
+        const kind = act.slice(5);
+        state[`${kind}File`] = Number(value);
+        if (dialog.open) {
+          openReview(kind);
+          dialog.querySelector(`[data-act="${act}"][data-value="${value}"]`).focus();
+          return;
+        }
+        break;
+      }
+      case 'marks':
+        openDialog('书签', marksContent());
+        return;
+      case 'session-picker':
+        openDialog('切换会话', sessionList());
+        return;
+      case 'new':
+        openDialog('新会话', newSessionForm, 'new');
+        return;
+      case 'more':
+        openDialog('任务操作', menuEntries());
+        return;
+      case 'manager':
+        openDialog('直属主控', '<p class="pane-text">当前任务未分配直属主控。这里预览设置归属入口。</p>');
+        return;
+      case 'context':
+        openDialog('共同需求', '<p class="pane-text">当前任务未绑定共同需求。</p>');
+        return;
+      case 'board':
+        if (state.view === 'a') {
+          state.board = true;
+          state.composerTray = null;
+          state.boardScroll = stage.querySelector('.chat-scroll').scrollTop;
+          render({ preserveFocus: false });
+          stage.querySelector('.board-inner h1').focus();
+          return;
+        }
+        openDialog('AmoStudio · 看板', `<p class="pane-text">待审阅</p>${rowButton(taskTitle, 'board-task', 'chat', '打开任务')}`);
+        return;
+      case 'return-task':
+        state.board = false;
+        render({ preserveFocus: false });
+        stage.querySelector('.chat-scroll').scrollTop = state.boardScroll;
+        stage.querySelector('.board-back').focus();
+        return;
+      case 'board-task': dialog.close(); return;
+      case 'artifact':
+        openDialog('任务页布局草稿', `<p class="pane-text">选择一种布局，继续在全屏任务页里试用。</p>${concepts.map(concept => rowButton(concept.name, 'artifact-view', concept.icon, '', concept.id)).join('')}`);
+        return;
+      case 'artifact-view':
+        dialog.close();
+        history.replaceState(null, '', `#${value}`);
+        updateView(value);
+        return;
+      case 'pin': activeSession().pinned = !activeSession().pinned; break;
+      case 'compose-tray':
+        if (state.composerTray === value) { closeComposerTray({ restoreFocus: true }); return; }
+        state.composerTray = value;
+        render({ keepScroll: true });
+        stage.querySelector('.compose-popover button').focus();
+        return;
+      case 'compose-setting': {
+        const [key, index] = value.split('-');
+        activeSession()[key] = composeSettings[key].rows[Number(index)];
+        closeComposerTray({ restoreFocus: true });
+        return;
+      }
+      case 'compose-more': state.composerTray = null; state.composerMore = !state.composerMore; break;
+      case 'compose-fast': activeSession().fast = !activeSession().fast; break;
+      case 'compose-goal': {
+        const session = activeSession();
+        session.goal = !session.goal;
+        if (state.composerTray) { closeComposerTray({ restoreFocus: true }); notify(session.goal ? '示例目标模式已开启' : '示例目标模式已关闭'); return; }
+        break;
+      }
+      case 'compose-mcp': openDialog('MCP', '<p class="pane-text">此示例会话未启用额外的 MCP 服务。</p>'); return;
+      case 'compose-command':
+        activeSession().draft = value === 'template' ? '请汇总当前会话的进度、交付文件和待确认事项。' : '';
+        closeComposerTray({ restoreFocus: true });
+        if (value === 'session') openDialog('开子会话', newSessionForm, 'new');
+        return;
+      case 'compose-reference':
+        activeSession().reference = value === 'drawing' ? '图片 1 · 示例草图.png' : 'task-workspace-layouts.html';
+        closeComposerTray();
+        stage.querySelector('#draft').focus();
+        return;
+      case 'compose-remove': activeSession().reference = null; break;
+      case 'archive':
+        if (state.archived) { state.archived = false; if (dialog.open) dialog.close(); notify('示例任务已恢复'); break; }
+        openDialog('归档任务', `<p class="pane-text">归档后，任务和会话会进入只读状态。之后可以恢复。</p><div class="dialog-buttons">${button('取消', 'board-task', null, 'outline')}${button('归档示例任务', 'archive-confirm', 'archive', 'outline danger')}</div>`);
+        return;
+      case 'archive-confirm': state.archived = true; dialog.close(); notify('示例任务已归档'); break;
+      default: return;
+    }
+    render({ keepScroll: true });
+  });
+  document.addEventListener('input', event => {
+    if (event.target.id !== 'draft') return;
+    const session = activeSession();
+    session.draft = event.target.value;
+    const send = stage.querySelector('.studio-send');
+    if (send) send.disabled = !session.draft.trim() && !session.reference;
+    if (state.view !== 'a' || event.isComposing) return;
+    if (session.draft === '/' && state.composerTray !== 'commands') {
+      state.composerTray = 'commands';
+      render({ keepScroll: true });
+    } else if (session.draft !== '/' && state.composerTray === 'commands') {
+      closeComposerTray();
+    }
+  });
+  document.addEventListener('submit', event => {
+    if (event.target.id === 'composer') { event.preventDefault(); sendMock(); }
+    if (event.target.id !== 'new-session') return;
+    event.preventDefault();
+    const name = document.querySelector('#new-name');
+    const title = name.value.trim();
+    if (!title) { name.value = ''; name.reportValidity(); return; }
+    const id = `local-${++pointerSession}`;
+    sessions.push({ id, title, model: 'Codex · GPT', status: '新会话', messages: [], draft: '' });
+    state.session = id;
+    state.composerTray = null;
+    state.drawer = null;
+    state.tab = 'chat';
+    dialog.close();
+    render();
+    document.querySelector('#draft')?.focus();
+  });
+  document.addEventListener('keydown', event => {
+    if (event.target.id === 'draft' && event.key === 'Enter' && (event.ctrlKey || event.metaKey) && !event.isComposing) {
+      event.preventDefault();
+      sendMock();
+    }
+    if (event.key === 'Escape' && state.composerTray && !dialog.open) {
+      event.preventDefault();
+      closeComposerTray({ restoreFocus: true });
+    }
+    if (event.key === 'Escape' && state.drawer && !dialog.open) {
+      const drawer = state.drawer;
+      state.drawer = null;
+      render({ keepScroll: true });
+      document.querySelector(`[data-act=drawer][data-value=${drawer}]`)?.focus();
+    }
+  });
+  dialog.addEventListener('close', () => {
+    if (dialog.open) return;
+    if (focusReturn?.isConnected && document.activeElement === document.body) focusReturn.focus();
+    focusReturn = null;
+  });
+  document.addEventListener('fullscreenchange', syncFullscreen);
+  window.addEventListener('hashchange', () => updateView(hashView()));
+  compactViewport.addEventListener('change', () => render({ keepScroll: true }));
+  handsetViewport.addEventListener('change', () => render({ keepScroll: true }));
+  document.querySelector('#lab-mark').innerHTML = icon('amo');
+  document.querySelector('#dialog-close').innerHTML = icon('close');
+  syncFullscreen();
+  render();
+</script>
+</body>
+</html>

@@ -1,0 +1,316 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AMO Studio · 任务页顶栏设计稿</title>
+<style>
+  * { box-sizing: border-box; }
+  :root { color-scheme: dark; font-family: 'Segoe UI', 'Microsoft YaHei UI', 'PingFang SC', sans-serif; background: #0b0d10; color: #f1f3f6; }
+  body { margin: 0; }
+  button, summary { font: inherit; color: inherit; cursor: pointer; }
+  button:disabled { cursor: default; }
+  button, summary, a { -webkit-tap-highlight-color: transparent; }
+  :focus-visible { outline: 2px solid var(--accent, #b7d2ff); outline-offset: 3px; }
+  [hidden] { display: none !important; }
+  a { color: inherit; }
+  .sheet { max-width: 1536px; margin: 0 auto; padding: 31px clamp(16px, 3.4vw, 52px) 34px; }
+  .sheet-header { display: flex; justify-content: space-between; align-items: end; gap: 22px; padding-bottom: 22px; border-bottom: 1px solid #292e35; }
+  .wordmark { display: flex; align-items: center; gap: 8px; color: #acb7c5; font-size: 13px; font-weight: 650; letter-spacing: .04em; }
+  .wordmark svg { color: #c4eda2; }
+  h1 { margin: 8px 0 6px; font-size: clamp(25px, 2.6vw, 37px); line-height: 1.25; letter-spacing: -.04em; }
+  .sheet-header p, .caption p { margin: 0; color: #aab4c3; font-size: 13px; line-height: 1.6; }
+  .index { display: flex; gap: 5px; flex-wrap: wrap; }
+  .index a { padding: 7px 10px; border: 1px solid #343b45; border-radius: 7px; text-decoration: none; font-size: 12px; color: #d4dde9; }
+  .index a:hover { background: #222832; }
+  .direction { margin-top: 22px; scroll-margin-top: 12px; }
+  .caption { display: flex; align-items: center; gap: 11px; margin-bottom: 9px; flex-wrap: wrap; }
+  .caption h2 { margin: 0; font-size: 16px; font-weight: 650; letter-spacing: .01em; }
+  .sample { border-radius: 50%; width: 8px; height: 8px; background: var(--accent); box-shadow: 0 0 0 4px var(--tint); margin: 0 3px 0 4px; }
+  .a { --page: #181b18; --layer: #1e231e; --foot: #171a17; --border: #333c32; --text: #eef4ec; --muted: #adb9ac; --accent: #c5ef9f; --ink: #162411; --tint: #293821; --hover: #30392f; --danger: #ffaca6; }
+  .b { --page: #121922; --layer: #1a2532; --foot: #151e29; --border: #354459; --text: #edf4ff; --muted: #adbbce; --accent: #a9ceff; --ink: #10223b; --tint: #203651; --hover: #29384a; --danger: #ffafa8; }
+  .c { --page: #1b191f; --layer: #24212b; --foot: #211e27; --border: #3d3748; --text: #f5f0fb; --muted: #bdb4c8; --accent: #d6baff; --ink: #271739; --tint: #39284e; --hover: #332b40; --danger: #ffafa8; }
+  .mock { background: var(--page); color: var(--text); border: 1px solid var(--border); border-radius: 11px; font-size: 13px; box-shadow: 0 6px 18px #0002; }
+  .row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .wrap { flex-wrap: wrap; }
+  .spread { justify-content: space-between; }
+  .push { margin-inline-start: auto; }
+  .muted { color: var(--muted); }
+  .mono { font-family: 'Cascadia Mono', Consolas, monospace; font-size: .96em; }
+  .ellipsis { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sep { flex: none; width: 1px; height: 16px; background: var(--border); margin: 0 3px; }
+  .icon { display: inline-block; width: 15px; height: 15px; flex: none; }
+  .control { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 32px; padding: 4px 9px; white-space: nowrap; border: 1px solid transparent; border-radius: 6px; background: transparent; line-height: 1.25; transition: background-color 150ms, border-color 150ms, color 150ms; text-align: start; }
+  .control:hover:not(:disabled) { background: var(--hover); }
+  .control.outline { border-color: var(--border); }
+  .control.primary { background: var(--accent); color: var(--ink); font-weight: 700; }
+  .control.primary:hover { background: color-mix(in srgb, var(--accent) 86%, white); }
+  .control:disabled { color: color-mix(in srgb, var(--muted) 66%, var(--page)); }
+  .control.icon-only { width: 32px; padding-inline: 0; }
+  .control.danger { color: var(--danger); }
+  .control.meta { min-height: 29px; padding: 3px 6px; color: var(--muted); }
+  .control.meta strong { font-weight: 600; color: var(--text); }
+  .identity h3 { margin: 0; font-size: 26px; letter-spacing: -.035em; line-height: 1.3; font-weight: 690; overflow-wrap: anywhere; }
+  .state { display: inline-flex; gap: 6px; align-items: center; flex: none; background: #26382a; color: #bfe8b3; border: 1px solid #3b5240; border-radius: 99px; padding: 3px 8px; font-size: 12px; font-weight: 600; }
+  .state::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+  .controls { gap: 3px; flex-wrap: wrap; }
+  .toggles { gap: 1px; padding: 2px; border: 1px solid var(--border); border-radius: 8px; background: var(--foot); width: max-content; }
+  .toggles .control { min-height: 27px; padding: 3px 7px; color: var(--muted); }
+  .toggles .control[aria-pressed="true"] { color: var(--accent); background: var(--tint); }
+  .session-strip { display: grid; grid-template-columns: minmax(0, 1fr) auto; background: var(--foot); border-radius: 0 0 10px 10px; }
+  .session-card { gap: 8px; min-height: 56px; padding: 8px 13px; }
+  .session-lead { display: inline-grid; place-items: center; flex: none; width: 29px; height: 29px; border-radius: 7px; color: var(--accent); background: var(--tint); }
+  .session-name { font-size: 14px; font-weight: 650; flex: 0 1 auto; }
+  .model { flex: none; color: var(--muted); font-size: 12px; padding: 3px 7px; border: 1px solid var(--border); border-radius: 5px; white-space: nowrap; }
+  .sid { white-space: nowrap; }
+  .session-actions { gap: 1px; flex: none; }
+  .session-actions .control { padding-inline: 7px; color: var(--muted); }
+  .session-actions .danger { color: var(--danger); }
+  .side-tabs { padding: 7px 13px; border-left: 1px solid var(--border); gap: 2px; }
+  .side-tabs .control { color: var(--muted); padding-inline: 8px; }
+  .side-tabs [aria-pressed="true"] { color: var(--accent); background: var(--tint); border-color: color-mix(in srgb, var(--accent) 25%, var(--border)); }
+  .preview-content { padding: 12px 16px; border-top: 1px solid var(--border); color: var(--muted); line-height: 1.65; overflow-wrap: anywhere; }
+  .preview-content strong { color: var(--text); }
+  details.pop { position: relative; }
+  details.pop summary { list-style: none; }
+  details.pop summary::-webkit-details-marker { display: none; }
+  .popover { position: absolute; z-index: 2; inset-inline-end: 0; top: calc(100% + 5px); width: max-content; max-width: min(260px, calc(100vw - 54px)); padding: 5px; background: var(--layer); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 8px 24px #0007; }
+  .popover .control { display: flex; width: 100%; justify-content: start; white-space: normal; }
+  .popover dl { margin: 3px; padding: 4px 8px; overflow-wrap: anywhere; }
+  dt { color: var(--muted); }
+  dd { margin: 2px 0 7px; }
+  .a .header { padding: 15px 17px 10px; display: grid; gap: 10px; }
+  .a .header-top { gap: 13px; }
+  .a .actions { min-height: 39px; border-top: 1px solid var(--border); padding-top: 8px; }
+  .a .session-strip { border-top: 1px solid var(--border); }
+  .a .context { gap: 4px; }
+  .a .context .sep { margin: 0 6px; }
+  .a .back { color: var(--muted); }
+  .b .topline { min-height: 46px; padding: 7px 15px; border-bottom: 1px solid var(--border); }
+  .b .crumbs { gap: 5px; }
+  .b .identity { padding: 11px 17px 6px; }
+  .b .identity h3 { font-size: 24px; }
+  .b .session-strip { margin: 4px 13px 12px; background: var(--layer); border: 1px solid var(--border); border-radius: 8px; }
+  .b .session-card { padding-inline: 10px; }
+  .b .session-lead { width: 24px; height: 24px; }
+  .b .side-tabs { padding-inline: 8px; }
+  .b .tools { gap: 2px; flex: none; }
+  .b .more-task { margin-left: 2px; }
+  .c .workspace { display: grid; grid-template-columns: minmax(0, 1fr) 335px; }
+  .c .left { min-width: 0; }
+  .c .header { padding: 10px 16px 9px; display: grid; gap: 4px; }
+  .c .back { padding-left: 0; }
+  .c .identity { gap: 10px; padding-bottom: 2px; }
+  .c .actions { gap: 4px; padding-top: 3px; }
+  .c .left > .session-card { border-top: 1px solid var(--border); background: var(--foot); border-radius: 0 0 0 10px; }
+  .c .rail { background: var(--layer); border-left: 1px solid var(--border); border-radius: 0 10px 10px 0; display: flex; flex-direction: column; }
+  .c .rail[hidden] { display: none; }
+  .c .rail-title { padding: 8px 10px 5px 14px; min-height: 45px; }
+  .c .rail-title strong { font-size: 13px; font-weight: 650; }
+  .c .context-grid { display: grid; gap: 3px; padding: 0 14px 10px; }
+  .c .context-grid .control { padding-inline: 2px; width: 100%; justify-content: space-between; }
+  .c .context-grid .control > span { display: flex; align-items: center; gap: 6px; }
+  .c .context-grid .control > span:last-child { color: var(--text); }
+  .c .side-tabs { margin-top: auto; border-left: 0; border-top: 1px solid var(--border); min-height: 56px; padding-inline: 10px; }
+  .c .mock:has(.rail[hidden]) .workspace { grid-template-columns: minmax(0, 1fr); }
+  dialog { background: #1b2029; color: #edf3ff; border: 1px solid #4a5568; border-radius: 11px; padding: 20px; width: min(380px, calc(100% - 32px)); }
+  dialog::backdrop { background: #080b10aa; }
+  dialog h2 { font-size: 18px; margin: 0 0 10px; }
+  dialog p { color: #bbc5d5; font-size: 14px; line-height: 1.6; margin: 0 0 15px; }
+  dialog .control { --border: #536178; --hover: #273246; }
+  @media (max-width: 1190px) {
+    .b .session-strip { grid-template-columns: minmax(0, 1fr); }
+    .b .side-tabs { border-left: 0; border-top: 1px solid var(--border); }
+    .c .workspace { grid-template-columns: minmax(0, 1fr) 290px; }
+  }
+  @media (max-width: 890px) {
+    .sid { display: none; }
+    .session-strip { grid-template-columns: minmax(0, 1fr); }
+    .side-tabs { border-left: 0; border-top: 1px solid var(--border); }
+    .a .actions { row-gap: 6px; }
+    .c .workspace { grid-template-columns: minmax(0, 1fr) 260px; }
+    .b .session-card, .c .session-card { flex-wrap: wrap; }
+  }
+  @media (max-width: 620px) {
+    .sheet-header { align-items: start; flex-direction: column; gap: 12px; }
+    .a .header-top, .a .session-card { flex-wrap: wrap; }
+    .a .header-top .context { margin-inline-start: 0; }
+    .a .actions > .push, .b .topline .push, .b .identity .push { margin-inline-start: 0; }
+    .identity h3, .b .identity h3 { font-size: 22px; }
+    .a .header, .c .header { padding-inline: 12px; }
+    .b .topline, .b .identity { padding-inline: 12px; }
+    .b .session-strip { margin-inline: 8px; }
+    .session-card .session-actions { width: 100%; margin-inline-start: 0; flex-wrap: wrap; }
+    .c .workspace { grid-template-columns: minmax(0, 1fr); }
+    .c .rail { border-left: 0; border-top: 1px solid var(--border); border-radius: 0 0 10px 10px; }
+    .c .rail-title { padding-top: 6px; }
+  }
+  @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; } }
+</style>
+</head>
+<body>
+<main class="sheet">
+  <header class="sheet-header">
+    <div><div class="wordmark" id="wordmark">AMO Studio</div><h1>任务页顶栏</h1><p>三版布局对照 · 可展开菜单、切换面板和侧栏标签</p></div>
+    <nav class="index" aria-label="查看方案"><a href="#a">A · 任务总览</a><a href="#b">B · 会话优先</a><a href="#c">C · 协作侧栏</a></nav>
+  </header>
+  <div id="directions"></div>
+</main>
+<dialog aria-labelledby="demo-title"><h2 id="demo-title"></h2><p id="demo-text"></p><form method="dialog"><button class="control outline" autofocus>关闭</button></form></dialog>
+<script>
+const paths = {
+  board: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16m6-16v16"/>',
+  back: '<path d="m15 18-6-6 6-6"/>', next: '<path d="m9 18 6-6-6-6"/>', down: '<path d="m6 9 6 6 6-6"/>',
+  folder: '<path d="M20 20H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h5l2 2h9a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2Z"/>',
+  git: '<circle cx="6" cy="6" r="2"/><circle cx="18" cy="6" r="2"/><circle cx="6" cy="18" r="2"/><path d="M6 8v8m0 0c0-7 12-2 12-8"/>',
+  layers: '<path d="m12 3 9 5-9 5-9-5 9-5Zm-9 9 9 5 9-5M3 16l9 5 9-5"/>',
+  task: '<path d="M4 6h16M4 11h12M4 16h8"/>',
+  user: '<circle cx="12" cy="8" r="3"/><path d="M5 20v-2a4 4 0 0 1 4-4h6a4 4 0 0 1 4 4v2"/>',
+  link: '<path d="M10 13a4 4 0 0 0 6 .5l4-4a4 4 0 1 0-5.6-5.6l-2.3 2.3m1.9 4.8a4 4 0 0 0-6-.5l-4 4a4 4 0 1 0 5.6 5.6l2.3-2.3"/>',
+  locate: '<circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3"/>',
+  new: '<path d="M21 15a2 2 0 0 1-2 2H9l-5 4v-4H3V5h18Z"/><path d="M9 11h6m-3-3v6"/>',
+  review: '<path d="M7 3h7l4 4v14H5V5a2 2 0 0 1 2-2Z"/><path d="m8 14 2 2 5-5"/>',
+  file: '<path d="M7 3h7l4 4v14H5V5a2 2 0 0 1 2-2Z"/><path d="M14 3v5h4M8 13h7m-7 4h5"/>',
+  bookmark: '<path d="M6 4h12v16l-6-4-6 4z"/>',
+  archive: '<rect x="3" y="4" width="18" height="4" rx="1"/><path d="M5 8v12h14V8m-9 4h4"/>',
+  more: '<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>',
+  left: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/>',
+  right: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/>',
+  chat: '<path d="M4 5h16v11h-9l-5 4v-4H4z"/><path d="M8 10h8"/>',
+  info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-8h.01"/>'
+};
+const icon = name => `<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[name]}</svg>`;
+const button = (label, image = '', classes = '', attributes = '') => `<button type="button" class="control ${classes}" ${attributes}>${image ? icon(image) : ''}${label}</button>`;
+const action = (label, image, classes = '', title = label) => button(label, image, classes, `data-demo="${label}" title="${title}"`);
+const iconAction = (label, image, classes = '') => button('', image, `icon-only ${classes}`, `data-demo="${label}" aria-label="${label}" title="${label}"`);
+const separator = '<span class="sep" aria-hidden="true"></span>';
+const status = '<span class="state">进行中</span>';
+const identity = '<h3>先读取一下案子。</h3>';
+const back = action('看板', 'back', 'back', '返回看板');
+const create = action('新会话', 'new', 'primary');
+const review = action('Review', 'review', '', '查看当前会话工作树的未提交改动');
+const changes = button('会话改动', 'file', '', 'disabled title="当前会话没有已记录的文件改动"');
+const marks = action('书签', 'bookmark');
+const archive = action('归档', 'archive', 'danger', '归档任务');
+const repo = `<span class="row muted">${icon('folder')}JellybeanUnity</span>`;
+const git = `<span class="row mono muted" title="Feature/Lin/MergeGame">${icon('git')}<span class="ellipsis">Feature/Lin/MergeGame</span></span>`;
+const topic = `<span class="row muted">${icon('layers')}MergeGame</span>`;
+const revision = '<span class="mono muted">#c11678b3</span>';
+const manager = action('直属主控 · 未分配', 'user', 'meta', '设置直属主控');
+const requirements = action('共同需求 · 未绑定', 'link', 'meta');
+const canvas = action('在专题画布定位', 'locate', 'meta');
+const toggle = (label, image, key, pressed, title) => button(label, image, '', `aria-pressed="${pressed}" data-toggle="${key}" title="${title}"`);
+const panels = `<div class="row toggles" role="group" aria-label="显示面板">${toggle('会话', 'left', 'sessions', false, '切换会话列表')}${toggle('侧栏', 'right', 'side', true, '切换任务侧栏')}</div>`;
+const tabs = (fold = true) => `<div class="row side-tabs" role="group" aria-label="侧栏内容" data-side>
+  ${['环境', '进度和批注', '任务说明'].map(label => button(label, '', '', `aria-pressed="${label === '进度和批注'}" data-view="${label}"`)).join('')}
+  ${fold ? button('', 'next', 'icon-only push', 'data-collapse aria-label="折叠侧栏" title="折叠侧栏"') : ''}
+</div>`;
+const sessionIdentity = `<span class="session-lead">${icon('chat')}</span><span class="session-name ellipsis" title="https://my.feishu.cn/wi…">https://my.feishu.cn/wi…</span><span class="model">GPT · GPT-6.2-Sol</span><span class="sid mono muted">#176997d3</span>`;
+const sessionActions = (compact = false) => `<div class="row push session-actions" role="group" aria-label="会话操作">${compact ? iconAction('追踪', 'locate') + iconAction('分支', 'git') + iconAction('归档会话', 'archive', 'danger') : action('追踪', 'locate') + action('分支', 'git') + button('归档', 'archive', 'danger', 'data-demo="归档会话" aria-label="归档会话" title="归档会话"')}</div>`;
+const menu = (items = '') => `<details class="pop more-task"><summary class="control icon-only" aria-label="任务更多操作" title="任务更多操作">${icon('more')}</summary><div class="popover">${items}${action('任务详情', 'info')}</div></details>`;
+const taskInfo = `<details class="pop"><summary class="control outline">${icon('info')}任务信息${icon('down')}</summary><div class="popover"><dl><dt>源码版本</dt><dd class="mono">#c11678b3</dd></dl>${manager}${requirements}${canvas}</div></details>`;
+const previews = '<div class="preview-content" data-session-preview hidden><strong>会话列表</strong>　https://my.feishu.cn/wi…　<span class="mono">#176997d3</span></div><div class="preview-content" data-side-preview hidden></div>';
+const concepts = [
+  { id: 'a', name: '任务总览', description: '保留项目、分支、专题和归属。任务操作与会话操作各占一行。', markup: `
+    <div class="header">
+      <div class="header-top row spread">
+        <div class="identity row wrap">${back}${identity}${status}</div>
+        <div class="context row wrap push">${manager}${requirements}${canvas}</div>
+      </div>
+      <div class="row wrap muted" aria-label="任务来源">${repo}${separator}${git}${separator}${topic}${revision}</div>
+      <div class="actions row wrap spread">
+        <div class="row controls">${create}${review}${changes}${marks}${separator}${archive}${menu()}</div><div class="push">${panels}</div>
+      </div>
+    </div>
+    <div class="session-strip"><div class="session-card row">${sessionIdentity}${sessionActions()}</div>${tabs()}</div>` },
+  { id: 'b', name: '会话优先', description: 'Review 和会话改动靠近当前会话。归属、需求与画布入口集中在「任务信息」。', markup: `
+    <div class="topline row wrap spread">
+      <div class="crumbs row wrap">${back}${icon('next')}${repo}${icon('next')}${topic}${separator}${git}</div>
+      <div class="row wrap push">${taskInfo}${panels}</div>
+    </div>
+    <div class="identity row wrap spread"><div class="row wrap">${identity}${status}</div>
+      <div class="row controls push">${marks}${menu(archive)}${create}</div>
+    </div>
+    <div class="session-strip"><div class="session-card row">${sessionIdentity}${separator}<div class="row tools">${review}${changes}</div>${sessionActions(true)}</div>${tabs()}</div>` },
+  { id: 'c', name: '协作侧栏', description: '右栏集中显示主控、共同需求和画布入口，左侧留给任务与当前会话。', markup: `
+    <div class="workspace"><div class="left">
+      <div class="header">
+        <div class="row wrap spread"><div class="row wrap">${back}${icon('next')}${repo}${icon('next')}${topic}</div><div class="push">${panels}</div></div>
+        <div class="identity row wrap">${identity}${status}</div>
+        <div class="row wrap">${git}${revision}</div>
+        <div class="actions row controls">${create}${review}${changes}${marks}${menu(archive)}</div>
+      </div>
+      <div class="session-card row">${sessionIdentity}${sessionActions()}</div>
+    </div><aside class="rail" data-side aria-label="任务侧栏">
+      <div class="rail-title row spread"><strong>任务协作</strong>${button('', 'next', 'icon-only', 'data-collapse aria-label="折叠侧栏" title="折叠侧栏"')}</div>
+      <div class="context-grid">
+        ${[['直属主控', '未分配', 'user', '直属主控 · 未分配'], ['共同需求', '未绑定', 'link', '共同需求 · 未绑定'], ['在专题画布定位', '', 'locate', '在专题画布定位']].map(([label, value, image, demo]) => button(`<span>${icon(image)}${label}</span><span>${value}${icon('next')}</span>`, '', 'meta', `data-demo="${demo}"`)).join('')}
+      </div>${tabs(false)}
+    </aside></div>` }
+];
+document.querySelector('#wordmark').insertAdjacentHTML('afterbegin', icon('layers'));
+document.querySelector('#directions').innerHTML = concepts.map(concept => `<section id="${concept.id}" class="direction ${concept.id}" aria-labelledby="caption-${concept.id}">
+  <header class="caption"><span class="sample" aria-hidden="true"></span><h2 id="caption-${concept.id}">${concept.id.toUpperCase()} · ${concept.name}</h2><p>${concept.description}</p></header>
+  <div class="mock">${concept.markup}${previews}</div></section>`).join('');
+
+const demoText = {
+  看板: '返回任务所属的看板。',
+  新会话: '在当前任务中选择模型并创建会话。',
+  Review: '查看当前会话工作树的未提交改动。',
+  书签: '查看当前专题收藏的文件与对话片段。',
+  归档: '归档当前任务及其会话。',
+  归档会话: '归档当前会话及其分支，之后可恢复。',
+  追踪: '把这个任务置顶到 Focus。',
+  分支: '从当前会话分出一个新会话。',
+  '直属主控 · 未分配': '在这里设置任务的直属主控。',
+  '共同需求 · 未绑定': '在这里查看任务与共同需求的绑定状态。',
+  在专题画布定位: '在 MergeGame 专题画布中定位当前任务。',
+  任务详情: 'JellybeanUnity · MergeGame · #c11678b3'
+};
+const sideContent = {
+  环境: 'JellybeanUnity · Feature/Lin/MergeGame · #c11678b3',
+  进度和批注: '查看这个任务的进度和会话批注。',
+  任务说明: '查看当前任务的说明。'
+};
+const dialog = document.querySelector('dialog');
+function setToggle(mock, key, pressed) {
+  const toggleButton = mock.querySelector(`[data-toggle="${key}"]`);
+  toggleButton.setAttribute('aria-pressed', String(pressed));
+  if (key === 'sessions') {
+    mock.querySelector('[data-session-preview]').hidden = !pressed;
+  } else {
+    mock.querySelectorAll('[data-side]').forEach(side => { side.hidden = !pressed; });
+    mock.querySelector('[data-side-preview]').hidden = true;
+  }
+  return toggleButton;
+}
+document.addEventListener('click', event => {
+  const popover = event.target.closest('details.pop');
+  document.querySelectorAll('details.pop[open]').forEach(item => { if (popover !== item) item.open = false; });
+  const clicked = event.target.closest('button');
+  const mock = clicked?.closest('.mock');
+  if (!mock || clicked.disabled) return;
+  if (clicked.dataset.toggle) setToggle(mock, clicked.dataset.toggle, clicked.getAttribute('aria-pressed') !== 'true');
+  if (clicked.hasAttribute('data-collapse')) setToggle(mock, 'side', false).focus();
+  if (clicked.dataset.view) {
+    mock.querySelectorAll('[data-view]').forEach(tab => tab.setAttribute('aria-pressed', String(tab === clicked)));
+    const preview = mock.querySelector('[data-side-preview]');
+    preview.textContent = sideContent[clicked.dataset.view];
+    preview.hidden = false;
+  }
+  if (clicked.dataset.demo) {
+    dialog.querySelector('h2').textContent = clicked.dataset.demo;
+    dialog.querySelector('p').textContent = demoText[clicked.dataset.demo];
+    dialog.showModal();
+  }
+});
+document.addEventListener('keydown', event => {
+  if (event.key !== 'Escape' || dialog.open) return;
+  document.querySelectorAll('details.pop[open]').forEach(item => {
+    item.open = false;
+    item.querySelector('summary').focus();
+  });
+});
+</script>
+</body>
+</html>

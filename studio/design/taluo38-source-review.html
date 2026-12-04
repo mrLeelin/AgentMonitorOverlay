@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>TALUO-38 · 源码交付验收</title>
+<style>
+:root{color-scheme:dark;--bg:#14161c;--panel:#1b1e26;--line:#373d4a;--text:#f0f2f6;--muted:#b5bdcd;--pass:#a2dcba;--accent:#c5bafa;font:15px/1.6 "Segoe UI","Microsoft YaHei",sans-serif}
+*{box-sizing:border-box}
+body{max-width:1308px;margin:auto;padding:0 24px 40px;color:var(--text);background:var(--bg)}
+h1,h2,h3,p,blockquote{margin:0}
+h1{font-size:26px;line-height:1.3}h2{font-size:20px}h3{font-size:15px}
+header{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;border-top:1px solid var(--line);padding:20px 0}
+.brand{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:64px;font-weight:700}
+.brand span{font-weight:400;margin-left:8px;color:var(--muted)}
+.brand .active{color:#eee5ff;background:#302944;border:1px solid #534568;border-radius:7px;padding:6px 12px}
+.muted{color:var(--muted)}.pass{color:var(--pass);font-size:13px;white-space:nowrap}
+.state{border:1px solid var(--line);border-radius:6px;padding:5px 10px;font-weight:600}
+.layout{display:grid;grid-template-columns:minmax(265px,.8fr) minmax(0,1.65fr);gap:22px;align-items:start}
+.panel{padding:18px;border:1px solid var(--line);border-radius:14px;background:var(--panel);min-width:0}
+.panel>p{margin:3px 0 10px}
+details{border-top:1px solid var(--line)}
+summary{cursor:pointer;padding:11px 0;list-style:none;display:grid;align-items:baseline;grid-template-columns:auto minmax(0,1fr) 16px;gap:10px}
+summary::-webkit-details-marker{display:none}
+summary svg{width:15px;height:15px}
+details[open]>summary svg{transform:rotate(180deg)}
+.detail{padding:0 0 12px}
+.detail p{margin-top:4px}
+code{font:13px/1.55 Consolas,monospace;overflow-wrap:anywhere}
+.code-block{padding:8px 10px;margin-top:7px;background:var(--bg);border-radius:6px;display:block}
+blockquote{margin-top:6px;color:var(--muted)}
+.aside-section{border-top:1px solid var(--line);padding-top:12px;margin-top:14px}
+.evidence-list{margin-top:14px}
+.evidence-list div{padding:8px 0;border-top:1px solid var(--line)}
+.stage{padding:14px 0 0;margin-top:18px;border-top:1px solid var(--line)}
+.stage p{margin:4px 0 8px}
+.stage summary{grid-template-columns:minmax(0,1fr) 16px}
+.stage ol{padding-left:21px}
+.toc{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:8px}
+button{cursor:pointer;font:inherit;font-size:13px;background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:6px;padding:6px 9px}
+button:hover{border-color:var(--muted)}
+:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+@media(max-width:740px){.layout{grid-template-columns:minmax(0,1fr);gap:12px}.layout>section{order:-1}body{padding:0 12px 24px}h1{font-size:21px}.panel{padding:13px}}
+</style>
+</head>
+<body>
+<div class="brand"><div>AMO Studio <span>验收原型</span></div><span class="active">七项核验</span></div>
+<header>
+  <div><h1>抢劫结算 · 源码准备验收</h1><p class="muted">TALUO-38 · JellybeanUnity · 直属执行交付</p></div>
+  <span class="pass state">主控已接受源码交付</span>
+</header>
+<main>
+  <div class="layout">
+    <aside class="panel" aria-labelledby="record-title">
+      <h2 id="record-title">源码交付证据</h2>
+      <p class="muted">执行报告 · <time datetime="2026-12-02T16:29:06.851Z">2026-12-03 00:29（UTC+8）</time></p>
+      <div class="evidence-list">
+        <div><h3>变更范围</h3><p class="muted">25 个路径 · 19 新增、5 修改、1 删除</p></div>
+        <div><h3>批准基准</h3><code>2b573f4fd92be6913624f8b973ce785131c8d2fd</code></div>
+        <div><h3>候选源码提交</h3><code>bc90a8c8e5b7b1e0231c6f42247c1f3c4257c947</code></div>
+        <div><h3>交付记录</h3><code>result-100c9c51-d032-4c91-8354-6e62ba4b96a1</code></div>
+      </div>
+      <section class="aside-section">
+        <h3>主控意见</h3>
+        <blockquote>接受作为 Host 排队所需的源码前置交付。基准与索引保持原样，25 个路径与候选等价，指定忽略规则和入口保护已保留。</blockquote>
+      </section>
+    </aside>
+    <section class="panel" aria-labelledby="checks-title">
+      <div class="toc"><h2 id="checks-title">七项源码核验均通过</h2><button type="button" id="expand">展开全部</button></div>
+      <p class="muted">逐项展开查看源码差异、基准和实际核对结果。</p>
+      <details class="check" open>
+        <summary><span class="pass">通过</span><strong>1. 变更范围与候选版本一致</strong><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.5"/></svg></summary>
+        <div class="detail"><p>工作树共变更 25 个路径，19 新增、5 修改、1 删除。</p></div>
+      </details>
+      <details class="check">
+        <summary><span class="pass">通过</span><strong>2. 24 个现存文件的内容一致</strong><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.5"/></svg></summary>
+        <div class="detail"><p>逐一比对 Git 规范化内容哈希，24 个路径均与候选一致。</p><code class="code-block">候选树 19f75f64ae20a4a5c9a9192dd8044d9b059ddc10</code></div>
+      </details>
+      <details class="check">
+        <summary><span class="pass">通过</span><strong>3. 候选中的删除仍然生效</strong><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.5"/></svg></summary>
+        <div class="detail"><p>日志资产的孤立 meta 已从工作树删除，基准索引仍保留该路径的记录。</p><code class="code-block">JellybeanUnity/Assets/FrameworkEditor/Editor/Log/LogChannelSettings.asset.meta</code></div>
+      </details>
+      <details class="check">
+        <summary><span class="pass">通过</span><strong>4. HEAD 保持在批准基准</strong><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.5"/></svg></summary>
+        <div class="detail"><p><code>git rev-parse HEAD</code> 返回批准基准。</p><code class="code-block">2b573f4fd92be6913624f8b973ce785131c8d2fd</code></div>
+      </details>
+      <details class="check">
+        <summary><span class="pass">通过</span><strong>5. 索引无暂存差异</strong><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.5"/></svg></summary>
+        <div class="detail"><p><code>git diff --cached</code> 无输出。</p></div>
+      </details>
+      <details class="check">
+        <summary><span class="pass">通过</span><strong>6. 工作树与候选差异检查通过</strong><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.5"/></svg></summary>
+        <div class="detail"><p>工作树差异及基准到候选的差异均通过 <code>git diff --check</code>。</p></div>
+      </details>
+      <details class="check">
+        <summary><span class="pass">通过</span><strong>7. 日志忽略规则和测试入口保护已保留</strong><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.5"/></svg></summary>
+        <div class="detail"><p>保留日志生成忽略规则，以及两个 batchmode 入口保护。</p></div>
+      </details>
+    </section>
+  </div>
+  <section class="stage" aria-labelledby="scope-title">
+    <h2 id="scope-title">下一阶段 · Unity PlayMode 验收</h2>
+    <p class="muted">这份交付提交时，七项运行检查尚未实测。运行结果由 Host 的独立验收报告提供。</p>
+    <details><summary>查看下一阶段的七项检查<svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.5"/></svg></summary>
+      <ol><li>首轮从 999 跨入千档，稳定显示 1.3K。</li><li>第二轮从 999.9K 至 2M，记录至少两个中间文本。</li><li>第三轮从 999.9M 至 1.2B，检查跨档与稳定终态。</li><li>两次切换读取下一轮初值。</li><li>图标跟随文字，间距符合容差。</li><li>采样覆盖三轮全过程。</li><li>帧索引匹配 15 fps，核对 NUnit、运行日志与回放。</li></ol>
+    </details>
+  </section>
+</main>
+<script>
+const checks=[...document.querySelectorAll('.check')];
+const expand=document.querySelector('#expand');
+if(checks.length){
+  const sync=()=>{expand.textContent=checks.every(check=>check.open)?'收起全部':'展开全部'};
+  expand.addEventListener('click',()=>{
+    const shouldOpen=!checks.every(check=>check.open);
+    checks.forEach(check=>{check.open=shouldOpen});
+    sync();
+  });
+  checks.forEach(check=>check.addEventListener('toggle',sync));
+}
+</script>
+</body>
+</html>

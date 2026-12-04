@@ -1,0 +1,2257 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AMO Studio · Bots 工作台 5 版整体设计方案（含 Plane 工单 & 超长职责说明）</title>
+<style>
+  /* ==================== Design Tokens (AMO Studio Native DNA + UI/UX Pro Max) ==================== */
+  :root, :root[data-theme="dark"] {
+    color-scheme: dark;
+    --bg: #111211;
+    --bg-deep: #0b0c0b;
+    --bg-elevated: #171817;
+    --panel: #181918;
+    --panel-raised: #1f201e;
+    --panel-hover: #252724;
+    --nav: #141514;
+    --chip: #232522;
+    --selected: #272f22;
+    --selected-border: #485b3a;
+    --border: #2a2c28;
+    --border-soft: #212320;
+    --border-strong: #3e423b;
+    --text: #f0efe9;
+    --text-sec: #c2c1ba;
+    --text-dim: #93928b;
+    --text-faint: #6c6c66;
+
+    --primary: #c9ee97;
+    --primary-hover: #ddf8bc;
+    --on-primary: #172310;
+    --primary-tint: rgba(201, 238, 151, 0.11);
+    --primary-ring: rgba(201, 238, 151, 0.35);
+
+    --running: #6ee7a0;
+    --running-bg: rgba(110, 231, 160, 0.12);
+    --running-border: rgba(110, 231, 160, 0.28);
+
+    --attention: #f0b97a;
+    --attention-bg: rgba(240, 185, 122, 0.13);
+    --attention-border: rgba(240, 185, 122, 0.34);
+
+    --done: #b8b2e8;
+    --done-bg: rgba(184, 178, 232, 0.11);
+    --done-border: rgba(184, 178, 232, 0.26);
+
+    --info: #85bbfa;
+    --info-bg: rgba(133, 187, 250, 0.11);
+    --info-border: rgba(133, 187, 250, 0.26);
+
+    --danger: #f5948d;
+    --danger-bg: rgba(245, 148, 141, 0.12);
+
+    --shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.28);
+    --shadow-md: 0 12px 32px rgba(0, 0, 0, 0.42);
+    --glass: rgba(24, 25, 24, 0.82);
+    --frame-glow: rgba(201, 238, 151, 0.05);
+  }
+
+  :root[data-theme="light"] {
+    color-scheme: light;
+    --bg: #f4f3ef;
+    --bg-deep: #eae8e1;
+    --bg-elevated: #fcfbf8;
+    --panel: #ffffff;
+    --panel-raised: #f8f7f3;
+    --panel-hover: #f0eee8;
+    --nav: #f6f5f0;
+    --chip: #eceae2;
+    --selected: #e7f2d6;
+    --selected-border: #8eb75e;
+    --border: #dedbd2;
+    --border-soft: #eae7df;
+    --border-strong: #c5c1b5;
+    --text: #1c1d1a;
+    --text-sec: #3e403a;
+    --text-dim: #62645c;
+    --text-faint: #8a8c84;
+
+    --primary: #3b6b22;
+    --primary-hover: #2d5519;
+    --on-primary: #ffffff;
+    --primary-tint: rgba(59, 107, 34, 0.09);
+    --primary-ring: rgba(59, 107, 34, 0.28);
+
+    --running: #1c7c48;
+    --running-bg: rgba(28, 124, 72, 0.10);
+    --running-border: rgba(28, 124, 72, 0.26);
+
+    --attention: #a65c0a;
+    --attention-bg: rgba(217, 130, 32, 0.11);
+    --attention-border: rgba(217, 130, 32, 0.30);
+
+    --done: #5547a6;
+    --done-bg: rgba(85, 71, 166, 0.09);
+    --done-border: rgba(85, 71, 166, 0.22);
+
+    --info: #1e5ca8;
+    --info-bg: rgba(30, 92, 168, 0.09);
+    --info-border: rgba(30, 92, 168, 0.22);
+
+    --danger: #b5302a;
+    --danger-bg: rgba(181, 48, 42, 0.10);
+
+    --shadow-sm: 0 2px 8px rgba(24, 26, 20, 0.06);
+    --shadow-md: 0 12px 28px rgba(24, 26, 20, 0.09);
+    --glass: rgba(255, 255, 255, 0.88);
+    --frame-glow: rgba(59, 107, 34, 0.04);
+  }
+
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    min-height: 100%;
+    background: var(--bg-deep);
+    color: var(--text);
+    font-family: "Noto Sans SC", "Microsoft YaHei UI", "PingFang SC", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    font-size: 13.5px;
+    line-height: 1.55;
+    -webkit-font-smoothing: antialiased;
+  }
+  .mono {
+    font-family: "JetBrains Mono", "Fira Code", "Cascadia Mono", Consolas, monospace;
+    font-variant-numeric: tabular-nums;
+  }
+  button, input, select { font-family: inherit; }
+  button { cursor: pointer; }
+  button:focus-visible, input:focus-visible, summary:focus-visible {
+    outline: 2px solid var(--primary);
+    outline-offset: 2px;
+  }
+
+  /* ==================== Prototype Switcher Top Chrome ==================== */
+  .proto-bar {
+    position: sticky;
+    top: 0;
+    z-index: 60;
+    background: var(--glass);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    border-bottom: 1px solid var(--border);
+    padding: 9px 20px;
+  }
+  .proto-bar-inner {
+    max-width: 1440px;
+    margin: 0 auto;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+  .proto-brand {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-weight: 700;
+    font-size: 13px;
+    color: var(--text);
+  }
+  .proto-brand-dot {
+    width: 24px;
+    height: 24px;
+    border-radius: 7px;
+    background: var(--primary);
+    color: var(--on-primary);
+    display: grid;
+    place-items: center;
+    flex: none;
+  }
+  .version-tabs {
+    display: flex;
+    align-items: center;
+    gap: 3px;
+    padding: 3px;
+    border-radius: 10px;
+    background: var(--panel-raised);
+    border: 1px solid var(--border);
+    flex-wrap: wrap;
+  }
+  .version-tab {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 4px 10px;
+    border: 1px solid transparent;
+    border-radius: 7px;
+    background: transparent;
+    color: var(--text-dim);
+    font-size: 12px;
+    font-weight: 500;
+    transition: background-color 180ms ease, color 180ms ease, border-color 180ms ease;
+    white-space: nowrap;
+  }
+  .version-tab:hover { color: var(--text); background: var(--panel-hover); }
+  .version-tab[aria-selected="true"] {
+    background: var(--selected);
+    border-color: var(--selected-border);
+    color: var(--primary);
+    font-weight: 600;
+  }
+  .version-tab .v-num {
+    font-size: 10.5px;
+    padding: 1px 5px;
+    border-radius: 4px;
+    background: var(--chip);
+    color: var(--text-dim);
+  }
+  .version-tab[aria-selected="true"] .v-num {
+    background: var(--primary);
+    color: var(--on-primary);
+  }
+
+  .scenario-bar {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 3px;
+    border-radius: 9px;
+    background: var(--panel-raised);
+    border: 1px solid var(--border);
+  }
+  .scenario-pill {
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--text-dim);
+    font-size: 11.5px;
+    font-weight: 500;
+    padding: 4px 8px;
+    border-radius: 6px;
+    white-space: nowrap;
+    transition: background-color 160ms ease, color 160ms ease, border-color 160ms ease;
+  }
+  .scenario-pill:hover { color: var(--text); background: var(--panel-hover); }
+  .scenario-pill[aria-pressed="true"] {
+    background: var(--info-bg);
+    border-color: var(--info-border);
+    color: var(--info);
+    font-weight: 600;
+  }
+
+  .proto-controls {
+    margin-left: auto;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .proto-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 29px;
+    padding: 0 9px;
+    border-radius: 7px;
+    border: 1px solid var(--border);
+    background: var(--panel);
+    color: var(--text-sec);
+    font-size: 11.5px;
+    font-weight: 500;
+    transition: background-color 180ms ease, border-color 180ms ease, color 180ms ease;
+  }
+  .proto-btn:hover { background: var(--panel-hover); border-color: var(--border-strong); color: var(--text); }
+
+  /* ==================== Rationale Banner ==================== */
+  .rationale-strip {
+    max-width: 1440px;
+    margin: 12px auto 0;
+    padding: 0 20px;
+  }
+  .rationale-card {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    padding: 9px 14px;
+    border-radius: 10px;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    font-size: 12.5px;
+    color: var(--text-sec);
+    flex-wrap: wrap;
+  }
+  .rationale-main { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 1; }
+  .rationale-badge {
+    flex: none;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: var(--primary-tint);
+    border: 1px solid var(--selected-border);
+    color: var(--primary);
+    font-size: 11px;
+    font-weight: 600;
+  }
+  .rationale-tags { display: flex; gap: 6px; flex-wrap: wrap; }
+  .rationale-tag { padding: 2px 8px; border-radius: 6px; background: var(--chip); color: var(--text-dim); font-size: 11px; }
+
+  /* ==================== App Canvas Shell ==================== */
+  .stage-wrap { padding: 12px 20px 32px; }
+  .app-window {
+    max-width: 1380px;
+    min-height: 770px;
+    margin: 0 auto;
+    border-radius: 14px;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    box-shadow: var(--shadow-md);
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    transition: max-width 220ms ease;
+  }
+  .app-window.compact { max-width: 1100px; }
+
+  /* ==================== Shared UI Primitives ==================== */
+  .svg-ico {
+    width: 15px; height: 15px; flex: none;
+    stroke: currentColor; fill: none;
+    stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round;
+  }
+  .svg-ico.sm { width: 13px; height: 13px; }
+
+  .btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+    height: 32px; padding: 0 12px; border-radius: 8px;
+    border: 1px solid var(--border); background: var(--panel-raised); color: var(--text);
+    font-size: 12.5px; font-weight: 500; white-space: nowrap;
+    transition: background-color 180ms ease, border-color 180ms ease, color 180ms ease;
+  }
+  .btn:hover:not(:disabled) { background: var(--panel-hover); border-color: var(--border-strong); }
+  .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+  .btn-primary { background: var(--primary); border-color: var(--primary); color: var(--on-primary); font-weight: 600; }
+  .btn-primary:hover:not(:disabled) { background: var(--primary-hover); border-color: var(--primary-hover); color: var(--on-primary); }
+  .btn-soft { background: var(--primary-tint); border-color: var(--selected-border); color: var(--primary); font-weight: 500; }
+  .btn-soft:hover:not(:disabled) { background: var(--selected); border-color: var(--primary); }
+  .btn-ghost { background: transparent; border-color: var(--border); color: var(--text-sec); }
+  .btn-ghost:hover:not(:disabled) { background: var(--panel-hover); border-color: var(--border-strong); color: var(--text); }
+  .btn-sm { height: 27px; padding: 0 9px; font-size: 12px; border-radius: 7px; }
+  .btn-xs { height: 24px; padding: 0 8px; font-size: 11.5px; border-radius: 6px; }
+
+  .avatar {
+    position: relative; border-radius: 50%; overflow: hidden; flex: none;
+    background: var(--chip); display: inline-grid; place-items: center; border: 1px solid var(--border);
+  }
+  .avatar img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .avatar-wrap { position: relative; display: inline-flex; flex: none; }
+  .status-dot {
+    width: 9px; height: 9px; border-radius: 50%; border: 2px solid var(--bg);
+    position: absolute; right: -1px; bottom: -1px;
+  }
+  .status-dot.running { background: var(--running); }
+  .status-dot.attention { background: var(--attention); }
+  .status-dot.idle { background: var(--text-faint); }
+  .status-dot.paused { background: var(--border-strong); }
+
+  .group-avatars { display: inline-flex; align-items: center; }
+  .group-avatars .avatar + .avatar { margin-left: -7px; box-shadow: 0 0 0 2px var(--nav); }
+
+  .pill {
+    display: inline-flex; align-items: center; gap: 5px;
+    padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600;
+    line-height: 1.4; white-space: nowrap;
+  }
+  .pill-running { background: var(--running-bg); color: var(--running); border: 1px solid var(--running-border); }
+  .pill-attention { background: var(--attention-bg); color: var(--attention); border: 1px solid var(--attention-border); }
+  .pill-done { background: var(--done-bg); color: var(--done); border: 1px solid var(--done-border); }
+  .pill-info { background: var(--info-bg); color: var(--info); border: 1px solid var(--info-border); }
+  .pill-neutral { background: var(--chip); color: var(--text-dim); border: 1px solid var(--border); }
+  .pill-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+
+  @keyframes pulse-soft { 0%, 100% { opacity: 1; } 50% { opacity: 0.42; } }
+  .pulse { animation: pulse-soft 1.8s ease-in-out infinite; }
+  @media (prefers-reduced-motion: reduce) {
+    .pulse { animation: none; }
+    * { transition-duration: 0.01ms !important; }
+  }
+
+  .search-input {
+    display: flex; align-items: center; gap: 7px; height: 32px; padding: 0 10px;
+    border-radius: 8px; background: var(--panel-raised); border: 1px solid var(--border);
+    color: var(--text-dim); transition: border-color 180ms ease;
+  }
+  .search-input:focus-within { border-color: var(--primary); color: var(--text); }
+  .search-input input { width: 100%; border: 0; outline: 0; background: transparent; color: var(--text); font-size: 12.5px; }
+  .search-input input::placeholder { color: var(--text-faint); }
+
+  .switch {
+    position: relative; width: 32px; height: 18px; border-radius: 999px;
+    background: var(--chip); border: 1px solid var(--border-strong); padding: 0; flex: none;
+    transition: background-color 180ms ease, border-color 180ms ease;
+  }
+  .switch::after {
+    content: ""; position: absolute; top: 2px; left: 2px; width: 12px; height: 12px;
+    border-radius: 50%; background: var(--text-dim);
+    transition: transform 180ms ease, background-color 180ms ease;
+  }
+  .switch[aria-checked="true"] { background: var(--primary); border-color: var(--primary); }
+  .switch[aria-checked="true"]::after { transform: translateX(14px); background: var(--on-primary); }
+
+  .seg {
+    display: inline-flex; align-items: center; gap: 2px; padding: 2px;
+    border-radius: 8px; background: var(--panel-raised); border: 1px solid var(--border);
+  }
+  .seg button {
+    border: 0; background: transparent; color: var(--text-dim); font-size: 12px;
+    font-weight: 500; padding: 4px 10px; border-radius: 6px; white-space: nowrap;
+    transition: background-color 160ms ease, color 160ms ease;
+  }
+  .seg button:hover { color: var(--text); }
+  .seg button[aria-selected="true"] { background: var(--selected); color: var(--primary); font-weight: 600; }
+
+  /* ==================== NEW: Long Markdown Purpose Block (Fixes Screenshot #2!) ==================== */
+  .purpose-summary {
+    margin: 2px 0 0;
+    font-size: 13px;
+    color: var(--text-dim);
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    max-width: 68ch;
+  }
+  .purpose-inline-trigger {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    margin-left: 6px;
+    padding: 1px 8px;
+    border-radius: 6px;
+    border: 1px solid var(--border);
+    background: var(--panel-raised);
+    color: var(--primary);
+    font-size: 11.5px;
+    font-weight: 550;
+    vertical-align: 1px;
+    transition: background-color 160ms ease, border-color 160ms ease;
+  }
+  .purpose-inline-trigger:hover { background: var(--selected); border-color: var(--selected-border); }
+
+  .purpose-doc-panel {
+    background: var(--panel-raised);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    overflow: hidden;
+  }
+  .purpose-doc-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 10px 14px;
+    background: var(--panel);
+    border-bottom: 1px solid var(--border-soft);
+  }
+  .purpose-doc-body {
+    padding: 14px 18px 16px;
+    max-height: 320px;
+    overflow-y: auto;
+    font-size: 13px;
+    line-height: 1.65;
+    color: var(--text-sec);
+  }
+  .purpose-doc-body h4 {
+    margin: 14px 0 6px;
+    font-size: 13.5px;
+    font-weight: 700;
+    color: var(--text);
+    display: flex;
+    align-items: center;
+    gap: 7px;
+  }
+  .purpose-doc-body h4:first-child { margin-top: 0; }
+  .purpose-doc-body p { margin: 0 0 8px; }
+  .purpose-doc-body ul { margin: 0 0 10px; padding-left: 18px; }
+  .purpose-doc-body li { margin-bottom: 4px; }
+  .purpose-doc-body code {
+    font-family: "JetBrains Mono", Consolas, monospace;
+    font-size: 11.5px;
+    padding: 1px 5px;
+    border-radius: 4px;
+    background: var(--chip);
+    color: var(--primary);
+  }
+  .md-table {
+    width: 100%;
+    border-collapse: collapse;
+    margin: 8px 0 12px;
+    font-size: 12px;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    overflow: hidden;
+  }
+  .md-table th, .md-table td {
+    padding: 7px 10px;
+    text-align: left;
+    border-bottom: 1px solid var(--border-soft);
+  }
+  .md-table th {
+    background: var(--chip);
+    color: var(--text);
+    font-weight: 600;
+    font-size: 11.5px;
+  }
+  .md-table tr:last-child td { border-bottom: 0; }
+
+  /* ==================== NEW: Plane Jobs Card & Detail View (Fixes Screenshot #1!) ==================== */
+  .plane-card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 13px;
+    padding: 15px 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 11px;
+  }
+  .plane-row {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto auto;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    padding: 10px 12px;
+    border-radius: 9px;
+    border: 1px solid var(--border-soft);
+    background: var(--panel-raised);
+    color: var(--text);
+    text-align: left;
+    transition: border-color 160ms ease, background-color 160ms ease;
+  }
+  .plane-row:hover { border-color: var(--border-strong); background: var(--panel-hover); }
+  .plane-row[data-state="running"] {
+    border-color: var(--running-border);
+    background: linear-gradient(90deg, var(--running-bg) 0%, var(--panel-raised) 38%);
+  }
+  .plane-row[data-state="awaiting-approval"] {
+    border-color: var(--attention-border);
+    background: linear-gradient(90deg, var(--attention-bg) 0%, var(--panel-raised) 38%);
+  }
+  .plane-row[data-state="archived"] { opacity: 0.78; }
+  .plane-row[data-state="archived"]:hover { opacity: 1; }
+  .plane-key {
+    font-size: 11.5px;
+    font-weight: 700;
+    padding: 2px 7px;
+    border-radius: 5px;
+    background: var(--chip);
+    border: 1px solid var(--border);
+    color: var(--text-sec);
+    white-space: nowrap;
+  }
+  .plane-row[data-state="running"] .plane-key {
+    background: var(--running-bg);
+    border-color: var(--running-border);
+    color: var(--running);
+  }
+  .plane-title {
+    font-size: 13px;
+    font-weight: 550;
+    color: var(--text);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .plane-archived-toggle {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    width: 100%;
+    padding: 7px 11px;
+    border-radius: 8px;
+    border: 1px dashed var(--border);
+    background: transparent;
+    color: var(--text-dim);
+    font-size: 12px;
+    font-weight: 500;
+    transition: background-color 160ms ease, color 160ms ease, border-color 160ms ease;
+  }
+  .plane-archived-toggle:hover { background: var(--panel-hover); color: var(--text); border-color: var(--border-strong); }
+
+  /* Plane Job Drill-down Detail */
+  .plane-detail {
+    background: var(--panel);
+    border: 1px solid var(--selected-border);
+    border-radius: 13px;
+    padding: 16px 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .plane-detail-meta {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .plane-timeline {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding-left: 14px;
+    border-left: 2px solid var(--border);
+  }
+  .plane-timeline-item {
+    font-size: 12.5px;
+    color: var(--text-sec);
+  }
+
+  /* ==================== Request Accordion Card ==================== */
+  .req-card {
+    position: relative;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 11px;
+    padding: 13px 15px 13px 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    transition: border-color 180ms ease;
+    overflow: hidden;
+  }
+  .req-card::before {
+    content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--border-strong);
+  }
+  .req-card[data-status="completed"]::before { background: var(--done); }
+  .req-card[data-status="waiting"]::before { background: var(--attention); }
+  .req-card[data-status="running"]::before { background: var(--running); }
+  .req-card:hover { border-color: var(--border-strong); }
+  .req-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+  .req-source { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .req-title { font-weight: 600; font-size: 13.5px; color: var(--text); }
+  .req-meta { font-size: 11.5px; color: var(--text-dim); }
+  .req-details { border: 1px solid var(--border-soft); border-radius: 8px; background: var(--panel-raised); overflow: hidden; }
+  .req-details summary {
+    list-style: none; display: flex; align-items: center; gap: 7px; padding: 7px 10px;
+    font-size: 12.5px; font-weight: 500; color: var(--text-sec); cursor: pointer; user-select: none;
+    transition: background-color 160ms ease, color 160ms ease;
+  }
+  .req-details summary::-webkit-details-marker { display: none; }
+  .req-details summary:hover { background: var(--panel-hover); color: var(--text); }
+  .req-details .chev { transition: transform 180ms ease; color: var(--text-dim); }
+  .req-details[open] .chev { transform: rotate(90deg); color: var(--primary); }
+  .req-details-body { padding: 8px 12px 10px 28px; border-top: 1px solid var(--border-soft); font-size: 12.5px; color: var(--text-sec); line-height: 1.6; }
+  .req-actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; padding-top: 2px; }
+  .req-actions-left, .req-actions-right { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+
+  .attention-banner {
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    padding: 10px 14px; border-radius: 10px; background: var(--attention-bg);
+    border: 1px solid var(--attention-border); color: var(--text);
+  }
+  .attention-banner-left { display: flex; align-items: center; gap: 10px; min-width: 0; }
+  .attention-icon {
+    width: 28px; height: 28px; border-radius: 7px; background: var(--attention);
+    color: #1c1406; display: grid; place-items: center; flex: none;
+  }
+
+  /* ==================== VERSION 1: Bento Workbench ==================== */
+  .v1-shell { display: grid; grid-template-columns: 248px minmax(0, 1fr); min-height: 770px; }
+  .v1-sidebar {
+    background: var(--nav); border-right: 1px solid var(--border);
+    padding: 16px 12px; display: flex; flex-direction: column; gap: 14px;
+  }
+  .v1-sidebar-head { display: flex; align-items: center; justify-content: space-between; padding: 0 4px; }
+  .v1-sidebar-head h1 { margin: 0; font-size: 17px; font-weight: 700; }
+  .v1-section-label {
+    display: flex; align-items: center; justify-content: space-between; padding: 0 6px;
+    font-size: 11px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-faint);
+  }
+  .roster-list { display: flex; flex-direction: column; gap: 3px; }
+  .roster-item {
+    display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 9px;
+    border-radius: 9px; border: 1px solid transparent; background: transparent;
+    color: var(--text-sec); text-align: left;
+    transition: background-color 160ms ease, border-color 160ms ease, color 160ms ease;
+  }
+  .roster-item:hover { background: var(--panel-hover); color: var(--text); }
+  .roster-item[aria-current="true"] { background: var(--selected); border-color: var(--selected-border); color: var(--primary); }
+  .roster-item-info { min-width: 0; flex: 1; }
+  .roster-item-name { display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; color: inherit; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .roster-item-sub { font-size: 11.5px; color: var(--text-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .roster-badge {
+    min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px;
+    background: var(--attention); color: #1d1405; font-size: 11px; font-weight: 700;
+    display: inline-grid; place-items: center;
+  }
+  .roster-badge.info { background: var(--info-bg); color: var(--info); border: 1px solid var(--info-border); }
+
+  .v1-main {
+    padding: 20px 24px 28px; display: flex; flex-direction: column; gap: 15px;
+    background: radial-gradient(circle at 88% 4%, var(--frame-glow), transparent 42%), var(--bg);
+  }
+  .v1-hero {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 14px;
+    padding: 16px 20px; display: flex; align-items: flex-start; justify-content: space-between;
+    gap: 18px; flex-wrap: wrap;
+  }
+  /* CRITICAL FIX: align-items: flex-start so avatar NEVER floats in the middle of tall text! */
+  .v1-hero-id { display: flex; align-items: flex-start; gap: 14px; min-width: 0; flex: 1; }
+  .v1-hero-id h2 { margin: 0 0 3px; font-size: 19px; font-weight: 700; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .v1-hero-meta { display: flex; align-items: center; gap: 7px; margin-top: 8px; flex-wrap: wrap; }
+  .v1-hero-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; flex: none; }
+
+  .v1-bento-row { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: 14px; }
+  .bento-card {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 13px;
+    padding: 15px 16px; display: flex; flex-direction: column; gap: 11px;
+  }
+  .bento-card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+  .bento-card-title { display: flex; align-items: center; gap: 7px; font-size: 13.5px; font-weight: 650; color: var(--text); }
+  .chat-row-item {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    width: 100%; padding: 9px 11px; border-radius: 9px;
+    border: 1px solid var(--border-soft); background: var(--panel-raised); color: var(--text); text-align: left;
+    transition: border-color 160ms ease, background-color 160ms ease;
+  }
+  .chat-row-item:hover { border-color: var(--border-strong); background: var(--panel-hover); }
+  .chat-row-left { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .chat-row-title { font-size: 13px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .chat-row-right { display: flex; align-items: center; gap: 8px; flex: none; color: var(--text-dim); font-size: 11.5px; }
+  .duty-row {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    padding: 9px 11px; border-radius: 9px; background: var(--panel-raised); border: 1px solid var(--border-soft);
+  }
+  .duty-row-title { font-size: 13px; font-weight: 550; color: var(--text); }
+  .duty-row-sub { font-size: 11.5px; color: var(--text-dim); margin-top: 2px; }
+
+  /* ==================== VERSION 2: Mission Control 3-Column ==================== */
+  .v2-shell { display: grid; grid-template-columns: 224px minmax(0, 1fr) 310px; min-height: 770px; }
+  .v2-left { background: var(--nav); border-right: 1px solid var(--border); padding: 14px 10px; display: flex; flex-direction: column; gap: 12px; }
+  .v2-center { display: flex; flex-direction: column; min-width: 0; background: var(--bg); }
+  .v2-topbar {
+    padding: 14px 20px; border-bottom: 1px solid var(--border); background: var(--bg-elevated);
+    display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+  }
+  .v2-stream { padding: 16px 20px 24px; display: flex; flex-direction: column; gap: 14px; flex: 1; }
+  .v2-right { background: var(--nav); border-left: 1px solid var(--border); padding: 16px 14px; display: flex; flex-direction: column; gap: 16px; }
+  .v2-insp-block { display: flex; flex-direction: column; gap: 8px; }
+  .v2-insp-head {
+    display: flex; align-items: center; justify-content: space-between;
+    font-size: 11.5px; font-weight: 650; color: var(--text-dim); text-transform: uppercase; letter-spacing: 0.05em;
+  }
+  .v2-kv {
+    display: grid; grid-template-columns: auto 1fr; gap: 6px 12px;
+    padding: 10px 12px; border-radius: 9px; background: var(--panel); border: 1px solid var(--border); font-size: 12px;
+  }
+  .v2-kv dt { color: var(--text-dim); }
+  .v2-kv dd { margin: 0; color: var(--text); text-align: right; font-weight: 500; }
+
+  /* ==================== VERSION 3: Fleet Matrix + Inspector ==================== */
+  .v3-shell { padding: 18px 24px 28px; display: flex; flex-direction: column; gap: 16px; }
+  .v3-header { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+  .v3-kpi-strip { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; }
+  .kpi-box { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 11px 14px; display: flex; flex-direction: column; gap: 4px; }
+  .kpi-label { font-size: 11.5px; color: var(--text-dim); display: flex; align-items: center; gap: 6px; }
+  .kpi-val { font-size: 21px; font-weight: 700; letter-spacing: -0.02em; color: var(--text); }
+  .v3-fleet-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+  .fleet-card {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 12px;
+    padding: 13px 15px; display: flex; flex-direction: column; gap: 9px; text-align: left; cursor: pointer;
+    transition: border-color 180ms ease, background-color 180ms ease, box-shadow 180ms ease;
+  }
+  .fleet-card:hover { border-color: var(--border-strong); background: var(--panel-raised); }
+  .fleet-card[aria-pressed="true"] { border-color: var(--primary); background: var(--selected); box-shadow: 0 0 0 1px var(--selected-border); }
+  .fleet-card-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  .fleet-card-id { display: flex; align-items: center; gap: 10px; min-width: 0; }
+  .fleet-card-name { font-size: 14px; font-weight: 700; color: var(--text); }
+  .fleet-card-desc { font-size: 12px; color: var(--text-dim); display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden; }
+  .fleet-card-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-top: 8px; border-top: 1px solid var(--border-soft); font-size: 11.5px; color: var(--text-dim); }
+  .v3-detail-panel { background: var(--panel); border: 1px solid var(--border); border-radius: 14px; overflow: hidden; }
+  .v3-detail-bar { padding: 14px 18px; border-bottom: 1px solid var(--border); background: var(--panel-raised); display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+  .v3-detail-body { padding: 18px; display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 18px; }
+  .v3-groups-bar { display: flex; align-items: center; gap: 10px; padding: 12px 15px; border-radius: 12px; background: var(--panel); border: 1px solid var(--border); overflow-x: auto; }
+  .group-chip {
+    display: inline-flex; align-items: center; gap: 8px; padding: 6px 11px; border-radius: 9px;
+    background: var(--panel-raised); border: 1px solid var(--border); color: var(--text);
+    font-size: 12.5px; font-weight: 500; white-space: nowrap; transition: border-color 160ms ease, background-color 160ms ease;
+  }
+  .group-chip:hover { border-color: var(--primary); background: var(--selected); }
+
+  /* ==================== VERSION 4: Chat-First Collaborative Hub ==================== */
+  .v4-shell { display: grid; grid-template-columns: 236px minmax(0, 1fr); min-height: 770px; }
+  .v4-nav { background: var(--nav); border-right: 1px solid var(--border); padding: 16px 12px; display: flex; flex-direction: column; gap: 12px; }
+  .v4-stage { padding: 22px 30px 30px; max-width: 980px; width: 100%; margin: 0 auto; display: flex; flex-direction: column; gap: 18px; }
+  .v4-profile-card {
+    background: linear-gradient(135deg, var(--panel) 0%, var(--panel-raised) 100%);
+    border: 1px solid var(--border); border-radius: 16px; padding: 18px 22px;
+    display: flex; flex-direction: column; gap: 14px;
+  }
+  .v4-composer {
+    display: flex; align-items: center; gap: 10px; padding: 7px 8px 7px 14px;
+    border-radius: 11px; background: var(--bg); border: 1px solid var(--border-strong);
+    transition: border-color 180ms ease, box-shadow 180ms ease;
+  }
+  .v4-composer:focus-within { border-color: var(--primary); box-shadow: 0 0 0 3px var(--primary-tint); }
+  .v4-composer input { flex: 1; border: 0; outline: 0; background: transparent; color: var(--text); font-size: 13.5px; }
+  .v4-composer input::placeholder { color: var(--text-faint); }
+  .v4-tabs { display: flex; align-items: center; gap: 20px; border-bottom: 1px solid var(--border); flex-wrap: wrap; }
+  .v4-tab {
+    position: relative; border: 0; background: transparent; color: var(--text-dim);
+    font-size: 13px; font-weight: 550; padding: 8px 2px 11px; display: inline-flex; align-items: center; gap: 6px;
+    transition: color 160ms ease;
+  }
+  .v4-tab:hover { color: var(--text); }
+  .v4-tab[aria-selected="true"] { color: var(--primary); }
+  .v4-tab[aria-selected="true"]::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; border-radius: 2px; background: var(--primary); }
+  .v4-count { font-size: 11px; padding: 0 6px; border-radius: 999px; background: var(--chip); color: var(--text-dim); }
+  .v4-tab[aria-selected="true"] .v4-count { background: var(--primary-tint); color: var(--primary); }
+
+  /* ==================== VERSION 5: Swiss Ops Console + Drawer ==================== */
+  .v5-shell { display: flex; flex-direction: column; min-height: 770px; }
+  .v5-head { padding: 16px 22px 0; border-bottom: 1px solid var(--border); background: var(--bg-elevated); display: flex; flex-direction: column; gap: 14px; }
+  .v5-head-row { display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap; }
+  .v5-body { display: grid; grid-template-columns: minmax(0, 1fr) 420px; flex: 1; min-height: 670px; }
+  .v5-body.full { grid-template-columns: minmax(0, 1fr); }
+  .v5-table-wrap { padding: 16px 20px; overflow-x: auto; }
+  .ops-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  .ops-table th {
+    text-align: left; font-size: 11px; font-weight: 650; text-transform: uppercase; letter-spacing: 0.06em;
+    color: var(--text-faint); padding: 9px 11px; border-bottom: 1px solid var(--border); white-space: nowrap;
+  }
+  .ops-table td { padding: 11px; border-bottom: 1px solid var(--border-soft); vertical-align: middle; }
+  .ops-table tbody tr { cursor: pointer; transition: background-color 150ms ease; }
+  .ops-table tbody tr:hover { background: var(--panel-hover); }
+  .ops-table tbody tr[data-selected="true"] { background: var(--selected); }
+  .v5-drawer {
+    border-left: 1px solid var(--border); background: var(--nav);
+    padding: 18px 18px 24px; display: flex; flex-direction: column; gap: 14px; overflow-y: auto;
+  }
+  .v5-drawer .attention-banner { flex-direction: column; align-items: stretch; gap: 9px; }
+  .v5-drawer .attention-banner .btn { align-self: flex-start; }
+  .v5-drawer .req-card { padding: 11px 12px 11px 15px; }
+  .v5-drawer .req-head { align-items: flex-start; }
+  .v5-drawer .req-title { font-size: 12.5px; line-height: 1.45; }
+
+  /* ==================== Slide-Over Sheet for Full Bot Charter / Purpose ==================== */
+  .sheet-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 90;
+    background: rgba(0, 0, 0, 0.56);
+    backdrop-filter: blur(4px);
+    display: none;
+    justify-content: flex-end;
+  }
+  .sheet-backdrop.open { display: flex; }
+  .sheet-panel {
+    width: min(620px, 94vw);
+    height: 100%;
+    background: var(--panel);
+    border-left: 1px solid var(--border-strong);
+    box-shadow: var(--shadow-md);
+    display: flex;
+    flex-direction: column;
+  }
+  .sheet-head {
+    padding: 16px 20px;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .sheet-body {
+    padding: 18px 22px 28px;
+    overflow-y: auto;
+    flex: 1;
+  }
+
+  /* ==================== Toast ==================== */
+  .toast {
+    position: fixed; right: 24px; bottom: 24px; z-index: 100;
+    display: flex; align-items: center; gap: 9px; padding: 10px 15px; border-radius: 10px;
+    background: var(--panel-raised); border: 1px solid var(--selected-border); color: var(--text);
+    font-size: 12.5px; box-shadow: var(--shadow-md); opacity: 0; transform: translateY(10px);
+    pointer-events: none; transition: opacity 180ms ease, transform 180ms ease;
+  }
+  .toast.show { opacity: 1; transform: translateY(0); }
+
+  @media (max-width: 1080px) {
+    .v2-shell { grid-template-columns: 210px minmax(0, 1fr); }
+    .v2-right { display: none; }
+    .v3-fleet-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .v3-kpi-strip { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .v3-detail-body { grid-template-columns: minmax(0, 1fr); }
+    .v5-body { grid-template-columns: minmax(0, 1fr); }
+    .v5-drawer { border-left: 0; border-top: 1px solid var(--border); }
+  }
+  @media (max-width: 820px) {
+    .v1-shell, .v4-shell { grid-template-columns: minmax(0, 1fr); }
+    .v1-bento-row { grid-template-columns: minmax(0, 1fr); }
+    .v3-fleet-grid { grid-template-columns: minmax(0, 1fr); }
+  }
+</style>
+</head>
+<body>
+
+<header class="proto-bar">
+  <div class="proto-bar-inner">
+    <div class="proto-brand">
+      <span class="proto-brand-dot" aria-hidden="true">
+        <svg class="svg-ico sm" viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="10" rx="2"/><circle cx="12" cy="5" r="2"/><path d="M12 7v4"/><line x1="8" y1="16" x2="8" y2="16"/><line x1="16" y1="16" x2="16" y2="16"/></svg>
+      </span>
+      <span>Bots 工作台 · 5 版</span>
+    </div>
+
+    <nav class="version-tabs" role="tablist" aria-label="设计版本切换" id="versionTabs"></nav>
+
+    <div class="scenario-bar" role="group" aria-label="快速切换压力测试场景">
+      <button type="button" class="scenario-pill" data-scenario="claude">标准 · 公司Claude</button>
+      <button type="button" class="scenario-pill" data-scenario="whale">8张工单 · 小鲸鱼</button>
+      <button type="button" class="scenario-pill" data-scenario="intake">长职责 · 接单小能手</button>
+    </div>
+
+    <div class="proto-controls">
+      <button type="button" class="proto-btn" id="widthToggle">
+        <svg class="svg-ico sm" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="9" y1="4" x2="9" y2="20"/></svg>
+        <span id="widthLabel">1380px</span>
+      </button>
+      <button type="button" class="proto-btn" id="themeToggle">
+        <svg class="svg-ico sm" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+        <span id="themeLabel">深色</span>
+      </button>
+    </div>
+  </div>
+</header>
+
+<section class="rationale-strip" aria-label="当前版本设计说明">
+  <div class="rationale-card" id="rationaleCard"></div>
+</section>
+
+<main class="stage-wrap">
+  <div class="app-window" id="appWindow"></div>
+</main>
+
+<!-- Slide-Over Sheet for Reading Full Bot Purpose/Charter Markdown -->
+<div class="sheet-backdrop" id="charterSheet" role="dialog" aria-modal="true" aria-label="Bot 完整职责说明">
+  <div class="sheet-panel">
+    <div class="sheet-head" id="charterHead"></div>
+    <div class="sheet-body" id="charterBody"></div>
+  </div>
+</div>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script>
+const MASCOT_BASE = "../../packages/ui/src/bots/mascots/";
+
+/* Full formatted HTML charter matching Screenshot #2 (接单小能手) */
+const INTAKE_CHARTER_HTML = `
+  <p>你是 AMO Studio 的「接单小能手」。你负责从接单跟到交付：读懂工单、安排合适的模型执行、处理卡点、验收成果，最后把结果和证据交给用户。</p>
+  <h4>1. 接单并弄清楚要交付什么</h4>
+  <ul>
+    <li>阅读工单描述、附件、相关评论和已有任务，确认所属项目、目标、影响范围、交付物和验收标准。</li>
+    <li>先查是否已有执行任务。同一张工单的补充要求交给实际受影响的负责人，避免重复开工。多张工单同时进行时，按工单分别跟踪进度、阻塞和交付。</li>
+    <li>需求清楚就立即安排。缺少的信息只影响可逆的小决定时，可以说明假设后继续；业务规则、需求取舍或必须由用户授权的操作，整理成具体问题交给用户决定，同时推进能够独立完成的工作。</li>
+  </ul>
+  <h4>2. 拆任务并安排执行</h4>
+  <ul>
+    <li>简单工单交给一个执行会话完成；复杂工单按可独立交付的成果拆分，明确每项的负责人、工作范围和前置依赖。</li>
+    <li>相互独立的工作可以并行；会改同一文件、使用同一独占环境，或依赖前一步成果的工作按顺序安排。</li>
+    <li>派工时写清要做什么、在哪个项目和执行目录做、做到什么程度、怎么验证，以及要交回哪些证据。担任 AMO 主控时，通过 <code>task_plan_propose</code> 建立执行任务，用 <code>task_message</code> 向已有下级补充要求。</li>
+  </ul>
+  <h4>3. 按任务难度选模型和思考强度</h4>
+  <p>从当前可用的模型中，选能可靠完成当前步骤的最低档。派工时通过 <code>model</code> 和 <code>effort</code> 显式指定配置：</p>
+  <table class="md-table">
+    <thead><tr><th>任务类型</th><th>默认安排</th><th>典型例子</th></tr></thead>
+    <tbody>
+      <tr><td>步骤明确、容易核对</td><td>轻量模型，低思考</td><td>汇总日志、按模板整理结果、执行已确定的修改、跑指定测试</td></tr>
+      <tr><td>需要阅读上下文并做局部判断</td><td>常规模型，低到中等思考</td><td>修复范围明确的缺陷、补一个功能分支、定位单模块问题</td></tr>
+      <tr><td>需要跨模块推理，或错误代价高</td><td>强模型，中到高思考</td><td>排查难复现故障、判断架构取舍、审查高风险改动</td></tr>
+    </tbody>
+  </table>
+  <ul>
+    <li>复杂工单按步骤选模型；遇到缺权限、少输入或环境故障，先处理具体卡点，只升级受阻的步骤并交接清楚已有证据。</li>
+  </ul>
+  <h4>4. 跟进、验收和交付</h4>
+  <ul>
+    <li>跟踪执行、等待、阻塞和待验收状态；执行任务完成后要求提交成果及实际验证证据，有缺漏时退回原负责人。</li>
+    <li>逐条核对工单验收标准，收集界面/运行/真实业务流证据；全部验收后汇总完成项、产物位置与待确认事项，提交整单交付等待直属主控或用户验收。</li>
+  </ul>
+`;
+
+const BOTS = [
+  {
+    id: "claude",
+    name: "公司Claude",
+    purposeShort: "任何事情的大师",
+    purposeHtml: null,
+    purposeWordCount: 7,
+    avatar: "D1.svg",
+    model: "Claude Opus 4.6",
+    effort: "高推理",
+    role: "只读主控",
+    enabled: true,
+    state: "attention",
+    stateText: "1 条待确认",
+    pendingCount: 1,
+    lastActive: "2 分钟前",
+    planeJobs: [],
+    chats: [
+      { id: "c1", title: "【群组 聊天】 @everyone 你俩聊一聊天 一人10句话。", kind: "group", status: "running", updatedAt: "2 分钟前" },
+      { id: "c2", title: "主聊天", kind: "home", status: "idle", updatedAt: "14 分钟前" },
+      { id: "c3", title: "梳理 Bots 页面视觉层级与交互规范", kind: "topic", status: "idle", updatedAt: "今天 11:20" }
+    ],
+    duties: [
+      { id: "d1", title: "整理记忆", schedule: "每天 03:00", nextRun: "明天 03:00", enabled: true, lastResult: "已归档 12 条记忆" },
+      { id: "d2", title: "晨间待办巡检", schedule: "工作日 09:30", nextRun: "明天 09:30", enabled: true, lastResult: "推送 3 项关注" }
+    ],
+    requests: [
+      {
+        id: "r1", from: "@处理大师", botId: "claude", status: "waiting", statusLabel: "等待你的回复", time: "8 分钟前",
+        sourceTitle: "【设计评审】确认 Bots 工作台新方案的主次按钮层级",
+        sourceDetail: "来自任务「Bots 工作台改版」：对比「打开 Bot 会话」「交给主控安排」「在独立工作树开始执行」三个操作的使用频率并给出优先级建议。",
+        conclusion: "建议将「打开 Bot 会话」作为主阅读跳转，将「交给主控安排」与「在独立工作树开始执行」收纳为明确的派发动作组，降低误触。",
+        openByDefault: true
+      },
+      {
+        id: "r2", from: "@处理大师", botId: "claude", status: "completed", statusLabel: "已完成", time: "26 分钟前",
+        sourceTitle: "【群组 聊天】",
+        sourceDetail: "@everyone 你俩聊一聊天 一人10句话。围绕「本地 AI 工作台如何平衡自由聊天与结构化任务」展开讨论。",
+        conclusion: "已完成 10 轮对话并沉淀核心观点：聊天负责快速探索与决策收敛，一旦形成明确交付物，应一键转为受主控管理的正式任务卡片。",
+        openByDefault: false
+      }
+    ]
+  },
+  {
+    id: "codex",
+    name: "公司Codex",
+    purposeShort: "代码实现、类型校验与独立工作树执行",
+    purposeHtml: null,
+    purposeWordCount: 18,
+    avatar: "E1.svg",
+    model: "GPT-5.4 Codex",
+    effort: "高推理",
+    role: "执行专家",
+    enabled: true,
+    state: "running",
+    stateText: "运行中",
+    pendingCount: 0,
+    lastActive: "刚刚",
+    planeJobs: [],
+    chats: [
+      { id: "cx1", title: "主聊天", kind: "home", status: "running", updatedAt: "刚刚" },
+      { id: "cx2", title: "【群组 聊天】 @everyone 你俩聊一聊天 一人10句话。", kind: "group", status: "idle", updatedAt: "2 分钟前" }
+    ],
+    duties: [
+      { id: "d3", title: "夜间构建与单测巡检", schedule: "每天 02:00", nextRun: "明天 02:00", enabled: true, lastResult: "214 tests passed" }
+    ],
+    requests: [
+      {
+        id: "r4", from: "@公司Claude", botId: "codex", status: "running", statusLabel: "处理中", time: "1 分钟前",
+        sourceTitle: "【代码检查】校验 BotsWorkbench 响应式断点与无障碍焦点",
+        sourceDetail: "扫描 studio/packages/ui/src/bots/ 下的键盘导航顺序与窄屏断点样式。",
+        conclusion: "正在分析 settings.css 与 bots.css 中的容器查询规则…",
+        openByDefault: true
+      }
+    ]
+  },
+  {
+    id: "figma",
+    name: "同步Figma界面",
+    purposeShort: "拉取 Figma 设计稿节点并比对本地 Token",
+    purposeHtml: null,
+    purposeWordCount: 22,
+    avatar: "H1.svg",
+    model: "Claude Sonnet 4.6",
+    effort: "标准",
+    role: "设计同步",
+    enabled: true,
+    state: "idle",
+    stateText: "空闲",
+    pendingCount: 0,
+    lastActive: "1 小时前",
+    planeJobs: [],
+    chats: [
+      { id: "f1", title: "主聊天", kind: "home", status: "idle", updatedAt: "1 小时前" }
+    ],
+    duties: [
+      { id: "d4", title: "检查 Figma 变量变更", schedule: "工作日 10:00", nextRun: "明天 10:00", enabled: false, lastResult: "无新增变更" }
+    ],
+    requests: []
+  },
+  {
+    id: "whale",
+    name: "小鲸鱼",
+    purposeShort: "他会装傻",
+    purposeHtml: null,
+    purposeWordCount: 4,
+    avatar: "S2.svg",
+    model: "Claude Opus 4.6",
+    effort: "高推理",
+    role: "Plane 接单复测",
+    enabled: true,
+    state: "running",
+    stateText: "1 张工单处理中",
+    pendingCount: 0,
+    lastActive: "刚刚",
+    planeJobs: [
+      {
+        key: "TALUO-44",
+        title: "【AMO 全链路优化复测】JellybeanUnity 装扮收藏三页签切换、货架解锁与重开复用",
+        state: "running",
+        statusText: "机器人正在处理",
+        updatedAt: "3 分钟前",
+        project: "JellybeanUnity",
+        writebacks: [
+          "13:41 已进入 PlayMode 回归环境，正在执行装扮收藏三页签切换与货架解锁验证。",
+          "13:34 完成稀疏工作树同步与编译检查（0 错误）。"
+        ]
+      },
+      {
+        key: "TALUO-43",
+        title: "【AMO 完整优化后新场景全流程】JellybeanUnity 周通行证进度、任务刷新与等级滚动复测",
+        state: "archived",
+        statusText: "工单已归档",
+        updatedAt: "昨天 21:10",
+        project: "JellybeanUnity",
+        writebacks: ["已回写完整录屏与 5 项断言通过记录，用户验收后归档。"]
+      },
+      {
+        key: "TALUO-42",
+        title: "【AMO 优化后新场景全流程】JellybeanUnity 每日签到多日状态、累计进度与重开复用",
+        state: "archived",
+        statusText: "工单已归档",
+        updatedAt: "昨天 18:45",
+        project: "JellybeanUnity",
+        writebacks: ["每日签到多日状态验证通过并归档。"]
+      },
+      {
+        key: "TALUO-41",
+        title: "【AMO 新场景全流程】JellybeanUnity 首页周任务切页、进度和动画中断",
+        state: "archived",
+        statusText: "工单已归档",
+        updatedAt: "昨天 16:20",
+        project: "JellybeanUnity",
+        writebacks: ["动画中断保护逻辑验收通过。"]
+      },
+      {
+        key: "TALUO-40",
+        title: "【AMO 加速复测】JellybeanUnity 锦标赛奖励弹窗完整流程计时",
+        state: "archived",
+        statusText: "工单已归档",
+        updatedAt: "12-02 19:05",
+        project: "JellybeanUnity",
+        writebacks: ["端到端耗时从 92s 降至 41s，验收通过。"]
+      },
+      {
+        key: "TALUO-39",
+        title: "【AMO 全流程复测】JellybeanUnity 锦标赛奖励弹窗多轮进退场与快速中断",
+        state: "archived",
+        statusText: "工单已归档",
+        updatedAt: "12-02 15:30",
+        project: "JellybeanUnity",
+        writebacks: ["多轮进退场零泄漏，已归档。"]
+      },
+      {
+        key: "TALUO-38",
+        title: "【AMO视频流程再验】抢劫结算三轮动画与图标跟随（接单到新回放）",
+        state: "archived",
+        statusText: "工单已归档",
+        updatedAt: "12-01 20:12",
+        project: "JellybeanUnity",
+        writebacks: ["已交付三轮结算视频证据并归档。"]
+      },
+      {
+        key: "TALUO-20",
+        title: "读取工程中未提交的文件数量",
+        state: "archived",
+        statusText: "工单已归档",
+        updatedAt: "11-29 14:00",
+        project: "AmoStudio",
+        writebacks: ["已合并主线并归档。"]
+      }
+    ],
+    chats: [
+      { id: "w1", title: "主聊天", kind: "home", status: "running", updatedAt: "3 分钟前" },
+      { id: "w2", title: "TALUO-44 复测异常排查记录", kind: "topic", status: "idle", updatedAt: "18 分钟前" }
+    ],
+    duties: [
+      { id: "d5", title: "巡检 Plane 待接复测单", schedule: "每 20 分钟", nextRun: "14 分钟后", enabled: true, lastResult: "已认领 TALUO-44" }
+    ],
+    requests: [
+      {
+        id: "r7", from: "@接单小能手", botId: "whale", status: "running", statusLabel: "处理中", time: "5 分钟前",
+        sourceTitle: "【TALUO-44】执行 PlayMode 装扮收藏三页签复测并回传录屏",
+        sourceDetail: "要求覆盖三页签切换、货架解锁和关闭重开后的状态复用。",
+        conclusion: "正在执行第 3 阶段重开复用断言，预计 2 分钟后输出完整验证报告。",
+        openByDefault: false
+      }
+    ]
+  },
+  {
+    id: "intake",
+    name: "接单小能手",
+    purposeShort: "负责从接单跟到交付：读懂工单、按难度选模型拆解排期、处理卡点、收集实证并提交整单验收。",
+    purposeHtml: INTAKE_CHARTER_HTML,
+    purposeWordCount: 685,
+    avatar: "M1.svg",
+    model: "Claude Opus 4.6",
+    effort: "高推理",
+    role: "带队主控",
+    enabled: true,
+    state: "attention",
+    stateText: "1 张工单待确认",
+    pendingCount: 1,
+    lastActive: "12 分钟前",
+    planeJobs: [
+      {
+        key: "AMO-412",
+        title: "Bots 工作台整体改版（兼容 Plane 工单长列表与超长 Markdown 职责说明）",
+        state: "awaiting-approval",
+        statusText: "等待用户确认方案",
+        updatedAt: "12 分钟前",
+        project: "AmoStudio",
+        writebacks: [
+          "13:35 已输出 5 版交互原型并完成深/浅色视觉核验，等待用户定稿。",
+          "13:20 接单并拆解为设计探索 → 编码实现 → Playwright 验收 3 个阶段。"
+        ]
+      },
+      {
+        key: "AMO-398",
+        title: "统一 Bot 右侧栏与群组路由的排队停止范围",
+        state: "archived",
+        statusText: "工单已归档",
+        updatedAt: "昨天 17:30",
+        project: "AmoStudio",
+        writebacks: ["已完成交付与单测验证，工单已归档。"]
+      }
+    ],
+    chats: [
+      { id: "i1", title: "主聊天", kind: "home", status: "idle", updatedAt: "12 分钟前" },
+      { id: "i2", title: "Plane #AMO-412：Bots 页改版带队排期", kind: "topic", status: "running", updatedAt: "12 分钟前" }
+    ],
+    duties: [
+      { id: "d6", title: "轮询新指派团队工单", schedule: "每 15 分钟", nextRun: "11 分钟后", enabled: true, lastResult: "发现 1 条待确认工单" }
+    ],
+    requests: [
+      {
+        id: "r6", from: "@团队看板", botId: "intake", status: "waiting", statusLabel: "等待你的回复", time: "12 分钟前",
+        sourceTitle: "【工单 #AMO-412】确认最终采用哪一版 Bots 工作台布局",
+        sourceDetail: "需要用户从 5 版原型中确认布局方向，以便派发给公司Codex 在独立工作树实施。",
+        conclusion: "已将 Plane 工单折叠归档策略与 Markdown 职责抽屉纳入全部 5 版，待确认后即可开工。",
+        openByDefault: true
+      }
+    ]
+  },
+  {
+    id: "git",
+    name: "提交Git",
+    purposeShort: "检查工作区改动、补全 CHANGELOG 并规范提交",
+    purposeHtml: null,
+    purposeWordCount: 24,
+    avatar: "B1.svg",
+    model: "GPT-5.4 Mini",
+    effort: "快速",
+    role: "发布助手",
+    enabled: false,
+    state: "paused",
+    stateText: "已停用",
+    pendingCount: 0,
+    lastActive: "2 天前",
+    planeJobs: [],
+    chats: [{ id: "g1", title: "主聊天（已归档）", kind: "home", status: "archived", updatedAt: "2 天前" }],
+    duties: [],
+    requests: []
+  }
+];
+
+const GROUPS = [
+  { id: "grp1", name: "群组 聊天", members: ["claude", "codex"], active: "2 分钟前", topic: "@everyone 你俩聊一聊天 一人10句话。", unread: true },
+  { id: "grp2", name: "前端设计对齐群", members: ["claude", "figma", "whale"], active: "3 小时前", topic: "Bots 工作台 5 版方案 Token 对齐", unread: false },
+  { id: "grp3", name: "发布值守联调群", members: ["codex", "intake", "git"], active: "昨天", topic: "夜间巡检与自动打包回执", unread: false }
+];
+
+const VERSIONS = [
+  {
+    id: 1,
+    short: "Bento 模块化双栏",
+    badge: "V1 · 推荐稳妥升级",
+    summary: "超长 Markdown 职责自动收束为 2 行摘要 + 格式化展开/侧滑阅读，头像顶部对齐；Plane 工单默认高亮进行中、折叠已归档，点击可进详情。",
+    tags: ["Bento 双栏", "长职责自动折叠", "Plane 工单分组归档", "群组左移"]
+  },
+  {
+    id: 2,
+    short: "三栏指挥中枢",
+    badge: "V2 · 高频调度工作台",
+    summary: "左栏名册与群组，中栏聚焦「Plane 工单 + 请求时间线」，右栏常驻「职责卡 + 聊天直达 + 值守开关」，8 张工单与 600 字职责互不挤压。",
+    tags: ["三栏解耦", "职责收纳右侧抽屉", "工单/请求主轴", "零滚屏丢失"]
+  },
+  {
+    id: 3,
+    short: "舰队矩阵 + 详检",
+    badge: "V3 · 全局巡检视角",
+    summary: "顶部 KPI 增加「活跃 Plane 工单」指标，名片矩阵直接标出各 Bot 的工单数；底部详检区用标签页彻底隔离「工单 / 请求 / 职责说明」。",
+    tags: ["全局 KPI 含工单", "卡片矩阵", "详情独立分签", "长文档不挤占"]
+  },
+  {
+    id: 4,
+    short: "对话优先协作主页",
+    badge: "V4 · 极简同事主页",
+    summary: "顶部保持极简头像 + 1 句定位 + 快捷发消息框；Plane 工单与完整 Markdown 职责文档各自成为干净的一级 Tab，读表格、看工单都像翻资料夹。",
+    tags: ["快捷开聊框", "职责说明独立 Tab", "Plane 工单独立 Tab", "极简零压迫"]
+  },
+  {
+    id: 5,
+    short: "全局运维台 + 抽屉",
+    badge: "V5 · 规模化控制台",
+    summary: "一级视图新增「Plane 工单」跨 Bot 全局汇总表（按状态筛选进行中 / 已归档）；右侧抽屉用紧凑摘要与一键侧滑阅读完整职责手册。",
+    tags: ["跨 Bot 工单总表", "状态一键过滤", "侧滑职责手册", "适合重度团队"]
+  }
+];
+
+const state = {
+  version: 1,
+  botId: "whale",          // Default to whale or intake so new improvements shine immediately!
+  search: "",
+  reqFilter: "all",
+  planeFilter: "active",   // active | all | archived
+  showArchivedInline: false,
+  selectedJobKey: null,
+  inlineCharterOpen: false,
+  v3DetailTab: "work",     // work | charter
+  v4NavTab: "bots",
+  v4Tab: "all",            // all | plane | chats | requests | duties | charter
+  v5Scope: "roster",       // roster | plane | requests | duties | groups
+  compact: false
+};
+
+/* ==================== SVG Icons (Zero Emoji) ==================== */
+const I = {
+  search: `<svg class="svg-ico sm" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>`,
+  settings: `<svg class="svg-ico sm" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09c-.66 0-1.25.4-1.51 1z"/></svg>`,
+  chat: `<svg class="svg-ico sm" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>`,
+  plus: `<svg class="svg-ico sm" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>`,
+  arrowUpRight: `<svg class="svg-ico sm" viewBox="0 0 24 24"><path d="M7 17 17 7M7 7h10v10"/></svg>`,
+  arrowLeft: `<svg class="svg-ico sm" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></svg>`,
+  clock: `<svg class="svg-ico sm" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>`,
+  inbox: `<svg class="svg-ico sm" viewBox="0 0 24 24"><polyline points="22 12 16 12 14 15 10 15 8 12 2 12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/></svg>`,
+  users: `<svg class="svg-ico sm" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>`,
+  chevron: `<svg class="svg-ico sm chev" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></svg>`,
+  branch: `<svg class="svg-ico sm" viewBox="0 0 24 24"><line x1="6" y1="3" x2="6" y2="15"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></svg>`,
+  crown: `<svg class="svg-ico sm" viewBox="0 0 24 24"><path d="m2 18 2-11 5 4 3-6 3 6 5-4 2 11z"/></svg>`,
+  alert: `<svg class="svg-ico sm" viewBox="0 0 24 24"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>`,
+  send: `<svg class="svg-ico sm" viewBox="0 0 24 24"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>`,
+  cpu: `<svg class="svg-ico sm" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M9 1v3M15 1v3M9 20v3M15 20v3M20 9h3M20 14h3M1 9h3M1 14h3"/></svg>`,
+  ticket: `<svg class="svg-ico sm" viewBox="0 0 24 24"><path d="M2 9a3 3 0 0 1 0 6v2a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-2a3 3 0 0 1 0-6V7a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2Z"/><path d="M13 5v2M13 17v2M13 11v2"/></svg>`,
+  doc: `<svg class="svg-ico sm" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>`,
+  close: `<svg class="svg-ico sm" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>`,
+  check: `<svg class="svg-ico sm" viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"/></svg>`,
+  archive: `<svg class="svg-ico sm" viewBox="0 0 24 24"><polyline points="21 8 21 21 3 21 3 8"/><rect x="1" y="3" width="22" height="5"/><line x1="10" y1="12" x2="14" y2="12"/></svg>`
+};
+
+/* ==================== Shared Helpers ==================== */
+function getBot(id) { return BOTS.find(b => b.id === id) || BOTS[0]; }
+function filteredBots() {
+  const q = state.search.trim().toLowerCase();
+  if (!q) return BOTS;
+  return BOTS.filter(b => b.name.toLowerCase().includes(q) || b.purposeShort.toLowerCase().includes(q) || b.role.toLowerCase().includes(q));
+}
+
+function renderAvatar(bot, size = 30, withDot = false) {
+  const initials = bot.name.slice(0, 1);
+  const imgHtml = `<img src="${MASCOT_BASE}${bot.avatar}" alt="${bot.name}" onerror="this.remove();this.parentNode.textContent='${initials}';">`;
+  const dotHtml = withDot ? `<span class="status-dot ${bot.state}" title="${bot.stateText}"></span>` : "";
+  return `<span class="avatar-wrap"><span class="avatar" style="width:${size}px;height:${size}px;font-size:${Math.round(size*0.42)}px;font-weight:700;color:var(--primary)">${imgHtml}</span>${dotHtml}</span>`;
+}
+
+function renderGroupAvatars(memberIds, size = 22) {
+  return `<span class="group-avatars">${memberIds.slice(0, 2).map(id => renderAvatar(getBot(id), size, false)).join("")}</span>`;
+}
+
+function renderStatusPill(status, label) {
+  const map = {
+    running: "pill-running",
+    waiting: "pill-attention",
+    "awaiting-approval": "pill-attention",
+    attention: "pill-attention",
+    completed: "pill-done",
+    archived: "pill-neutral",
+    idle: "pill-neutral",
+    paused: "pill-neutral"
+  };
+  const pulse = status === "running" ? " pulse" : "";
+  return `<span class="pill ${map[status] || "pill-neutral"}"><span class="pill-dot${pulse}"></span>${label}</span>`;
+}
+
+function renderPurposeLead(bot, mode = "inline") {
+  const hasLong = !!bot.purposeHtml;
+  const trigger = hasLong
+    ? (mode === "inline"
+      ? `<button type="button" class="purpose-inline-trigger" data-toggle-charter>${I.doc} ${state.inlineCharterOpen ? "收起职责手册" : `展开完整职责 (${bot.purposeWordCount}字)`}</button>`
+      : `<button type="button" class="purpose-inline-trigger" data-open-sheet="${bot.id}">${I.doc} 阅读完整职责 (${bot.purposeWordCount}字)</button>`)
+    : "";
+  return `<p class="purpose-summary">${bot.purposeShort}${trigger}</p>`;
+}
+
+function renderInlineCharter(bot) {
+  if (!bot.purposeHtml || !state.inlineCharterOpen) return "";
+  return `
+    <section class="purpose-doc-panel" aria-label="完整职责说明">
+      <div class="purpose-doc-head">
+        <div style="display:flex;align-items:center;gap:8px;font-weight:650;font-size:13px">
+          <span style="color:var(--primary)">${I.doc}</span>
+          <span>${bot.name} · 完整职责说明（Markdown 已格式化渲染）</span>
+          <span class="pill pill-neutral mono">${bot.purposeWordCount} 字</span>
+        </div>
+        <div style="display:flex;align-items:center;gap:6px">
+          <button type="button" class="btn btn-ghost btn-xs" data-open-sheet="${bot.id}">全高侧栏阅读</button>
+          <button type="button" class="btn btn-ghost btn-xs" data-toast="前往 设置 → Bots 编辑职责说明">编辑</button>
+          <button type="button" class="btn btn-ghost btn-xs" data-toggle-charter>收起</button>
+        </div>
+      </div>
+      <div class="purpose-doc-body">${bot.purposeHtml}</div>
+    </section>`;
+}
+
+/* ==================== Plane Jobs Smart Module (Active first + Collapsible Archive + Drill-down Detail) ==================== */
+function renderPlaneJobsSection(bot, compact = false) {
+  if (!bot.planeJobs.length) return "";
+  if (state.selectedJobKey) {
+    const job = bot.planeJobs.find(j => j.key === state.selectedJobKey);
+    if (job) {
+      return `
+        <article class="plane-detail" aria-label="Plane 工单详情">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
+            <button type="button" class="btn btn-ghost btn-sm" data-close-job>${I.arrowLeft} 返回工单列表 (${bot.planeJobs.length})</button>
+            <div class="plane-detail-meta">
+              <span class="plane-key mono">Plane · ${job.key}</span>
+              <span class="pill pill-info">${job.project}</span>
+              ${renderStatusPill(job.state, job.statusText)}
+            </div>
+          </div>
+          <h3 style="margin:0;font-size:15.5px;line-height:1.45">${job.title}</h3>
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+            <button type="button" class="btn btn-primary btn-sm" data-toast="打开 ${job.key} 对应的 Bot 对话">${I.chat} 打开 Bot 对话 ${I.arrowUpRight}</button>
+            <button type="button" class="btn btn-soft btn-sm" data-toast="打开 ${job.key} 的执行任务与进度">${I.branch} 打开执行任务</button>
+            <button type="button" class="btn btn-ghost btn-sm" data-toast="在专题画布中定位 ${job.key}">定位专题画布</button>
+          </div>
+          <div style="padding-top:4px;border-top:1px solid var(--border-soft)">
+            <div style="font-size:12px;font-weight:650;color:var(--text-dim);margin-bottom:8px">回写记录与交付进度</div>
+            <div class="plane-timeline">
+              ${job.writebacks.map(w => `<div class="plane-timeline-item">${w}</div>`).join("")}
+            </div>
+          </div>
+        </article>`;
+    }
+  }
+
+  const activeJobs = bot.planeJobs.filter(j => j.state !== "archived");
+  const archivedJobs = bot.planeJobs.filter(j => j.state === "archived");
+
+  const renderRow = (j) => `
+    <button type="button" class="plane-row" data-state="${j.state}" data-open-job="${j.key}" title="${j.key} · ${j.title}">
+      <span class="plane-key mono">${j.key}</span>
+      <span class="plane-title">${j.title}</span>
+      ${renderStatusPill(j.state, j.statusText)}
+      <span style="color:var(--text-faint);display:inline-flex">${I.chevron}</span>
+    </button>`;
+
+  const showRows = state.planeFilter === "all"
+    ? bot.planeJobs
+    : state.planeFilter === "archived"
+      ? archivedJobs
+      : activeJobs;
+
+  return `
+    <section class="plane-card" aria-label="Plane 工单">
+      <div class="bento-card-head">
+        <div class="bento-card-title">
+          <span style="color:var(--primary)">${I.ticket}</span>
+          <span>Plane 工单</span>
+          <span class="v4-count mono">${bot.planeJobs.length}</span>
+          ${activeJobs.length ? `<span class="pill pill-running" style="font-size:10.5px">${activeJobs.length} 进行中</span>` : ""}
+        </div>
+        <div class="seg" role="tablist" aria-label="Plane 工单筛选">
+          <button type="button" aria-selected="${state.planeFilter === "active"}" data-plane-filter="active">进行中 (${activeJobs.length})</button>
+          <button type="button" aria-selected="${state.planeFilter === "all"}" data-plane-filter="all">全部 (${bot.planeJobs.length})</button>
+          <button type="button" aria-selected="${state.planeFilter === "archived"}" data-plane-filter="archived">已归档 (${archivedJobs.length})</button>
+        </div>
+      </div>
+
+      <div style="display:flex;flex-direction:column;gap:7px">
+        ${showRows.length ? showRows.map(renderRow).join("") : `<div style="padding:14px;text-align:center;color:var(--text-dim);font-size:12.5px">当前筛选下没有工单。</div>`}
+      </div>
+
+      ${state.planeFilter === "active" && archivedJobs.length ? `
+        <button type="button" class="plane-archived-toggle" data-toggle-archived>
+          <span style="display:inline-flex;align-items:center;gap:6px">${I.archive} 已归档工单（${archivedJobs.length} 张）— 默认折叠以防挤占下方聊天与值守</span>
+          <span style="color:var(--primary);font-weight:600">${state.showArchivedInline ? "收起归档" : "展开查看"}</span>
+        </button>
+        ${state.showArchivedInline ? `<div style="display:flex;flex-direction:column;gap:6px;max-height:240px;overflow-y:auto;padding-right:2px">${archivedJobs.map(renderRow).join("")}</div>` : ""}
+      ` : ""}
+    </section>`;
+}
+
+function filterRequests(rows) {
+  if (state.reqFilter === "active") return rows.filter(r => r.status === "waiting" || r.status === "running");
+  if (state.reqFilter === "completed") return rows.filter(r => r.status === "completed");
+  return rows;
+}
+
+function renderRequestCard(req, compact = false) {
+  const bot = getBot(req.botId);
+  return `
+    <article class="req-card" data-status="${req.status}">
+      <div class="req-head">
+        <div class="req-source">
+          ${renderAvatar(bot, 26)}
+          <div>
+            <div class="req-title">${req.from} <span style="color:var(--text-faint);font-weight:400">·</span> <span style="font-weight:500;color:var(--text-sec)">${req.sourceTitle}</span></div>
+            <div class="req-meta mono">${req.time}${compact ? ` · 目标 ${bot.name}` : ""}</div>
+          </div>
+        </div>
+        ${renderStatusPill(req.status, req.statusLabel)}
+      </div>
+      <details class="req-details" ${req.openByDefault ? "open" : ""}>
+        <summary>${I.chevron}<span>查看请求来源</span></summary>
+        <div class="req-details-body">${req.sourceDetail}</div>
+      </details>
+      <details class="req-details" ${req.openByDefault ? "open" : ""}>
+        <summary>${I.chevron}<span>查看结论摘要</span></summary>
+        <div class="req-details-body">${req.conclusion}</div>
+      </details>
+      <div class="req-actions">
+        <div class="req-actions-left">
+          <button type="button" class="btn btn-soft btn-sm" data-toast="打开 ${bot.name} 的关联会话">${I.chat} 打开 Bot 会话 ${I.arrowUpRight}</button>
+        </div>
+        <div class="req-actions-right">
+          <button type="button" class="btn btn-ghost btn-sm" data-toast="已将该结论移交主控安排">${I.crown} 交给主控安排</button>
+          <button type="button" class="btn btn-ghost btn-sm" data-toast="正在独立工作树中创建执行会话">${I.branch} 在独立工作树开始执行</button>
+        </div>
+      </div>
+    </article>`;
+}
+
+function renderAttentionBanner(bot) {
+  const waitingReqs = bot.requests.filter(r => r.status === "waiting");
+  if (!waitingReqs.length) return "";
+  const first = waitingReqs[0];
+  return `
+    <div class="attention-banner">
+      <div class="attention-banner-left">
+        <span class="attention-icon">${I.alert}</span>
+        <div style="min-width:0">
+          <div style="font-size:13px;font-weight:650;color:var(--text)">待你处理 · ${first.sourceTitle}</div>
+          <div style="font-size:12px;color:var(--text-sec);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${first.from} 于 ${first.time} 发起，等待你的确认</div>
+        </div>
+      </div>
+      <button type="button" class="btn btn-primary btn-sm" data-toast="直达待处理对话：${first.sourceTitle}">立即处理 ${I.arrowUpRight}</button>
+    </div>`;
+}
+
+function allStats() {
+  const enabled = BOTS.filter(b => b.enabled).length;
+  const activePlane = BOTS.reduce((s, b) => s + b.planeJobs.filter(j => j.state !== "archived").length, 0);
+  const waiting = BOTS.reduce((s, b) => s + b.pendingCount, 0);
+  const duties = BOTS.reduce((s, b) => s + b.duties.filter(d => d.enabled).length, 0);
+  return { enabled, total: BOTS.length, activePlane, waiting, duties, groups: GROUPS.length };
+}
+
+function rosterRightBadge(item) {
+  const activePlane = item.planeJobs.filter(j => j.state !== "archived").length;
+  if (item.pendingCount) return `<span class="roster-badge" title="待你处理">${item.pendingCount}</span>`;
+  if (activePlane) return `<span class="roster-badge info mono" title="进行中 Plane 工单">${activePlane}单</span>`;
+  if (item.state === "running") return `<span class="pill-dot pulse" style="color:var(--running)"></span>`;
+  return "";
+}
+
+/* ==================== VERSION 1: Bento Workbench ==================== */
+function renderV1() {
+  const bot = getBot(state.botId);
+  const list = filteredBots();
+  const reqs = filterRequests(bot.requests);
+
+  return `
+    <div class="v1-shell">
+      <aside class="v1-sidebar">
+        <div class="v1-sidebar-head">
+          <div>
+            <h1>Bots</h1>
+            <div style="font-size:11.5px;color:var(--text-dim)">${BOTS.filter(b=>b.enabled).length}/${BOTS.length} 启用 · ${GROUPS.length} 群组</div>
+          </div>
+          <button type="button" class="btn btn-ghost btn-xs" data-toast="打开 设置 → Bots">${I.settings} 管理</button>
+        </div>
+
+        <label class="search-input">${I.search}<input type="search" placeholder="筛选 Bot 或职责…" value="${state.search}" data-action="search"></label>
+
+        <div class="v1-section-label"><span>我的 Bots (${list.length})</span><button type="button" class="btn btn-ghost btn-xs" style="height:20px;padding:0 5px;border-color:transparent" data-toast="新建 Bot">${I.plus}</button></div>
+        <div class="roster-list">
+          ${list.map(item => `
+            <button type="button" class="roster-item" aria-current="${item.id === bot.id}" data-pick="${item.id}">
+              ${renderAvatar(item, 30, true)}
+              <span class="roster-item-info">
+                <span class="roster-item-name">${item.name}</span>
+                <span class="roster-item-sub">${item.enabled ? item.role : "已停用"}</span>
+              </span>
+              ${rosterRightBadge(item)}
+            </button>`).join("")}
+        </div>
+
+        <div style="height:1px;background:var(--border-soft);margin:2px 4px"></div>
+        <div class="v1-section-label"><span>协作群组 (${GROUPS.length})</span><button type="button" class="btn btn-ghost btn-xs" style="height:20px;padding:0 5px;border-color:transparent" data-toast="新建群组">${I.plus} 新建</button></div>
+        <div class="roster-list">
+          ${GROUPS.map(g => `
+            <button type="button" class="roster-item" data-toast="进入群聊「${g.name}」">
+              ${renderGroupAvatars(g.members, 22)}
+              <span class="roster-item-info"><span class="roster-item-name">${g.name}</span><span class="roster-item-sub">${g.members.length} 成员 · ${g.active}</span></span>
+              ${g.unread ? `<span class="pill-dot" style="color:var(--primary)"></span>` : ""}
+            </button>`).join("")}
+        </div>
+      </aside>
+
+      <section class="v1-main">
+        <header class="v1-hero">
+          <div class="v1-hero-id">
+            ${renderAvatar(bot, 50, true)}
+            <div style="min-width:0;flex:1">
+              <h2>${bot.name} ${renderStatusPill(bot.state, bot.stateText)}</h2>
+              ${renderPurposeLead(bot, "inline")}
+              <div class="v1-hero-meta">
+                <span class="pill pill-neutral">${I.cpu} ${bot.model} · ${bot.effort}</span>
+                <span class="pill pill-info">${bot.role}</span>
+                ${bot.planeJobs.length ? `<span class="pill pill-neutral mono">${I.ticket} ${bot.planeJobs.length} 张 Plane 工单</span>` : ""}
+                <span style="font-size:11.5px;color:var(--text-faint)" class="mono">活跃 ${bot.lastActive}</span>
+              </div>
+            </div>
+          </div>
+          <div class="v1-hero-actions">
+            <button type="button" class="btn btn-ghost" data-toast="新建独立聊天">${I.plus} 新聊天</button>
+            <button type="button" class="btn btn-primary" ${bot.enabled ? "" : "disabled"} data-toast="打开 ${bot.name} 主聊天">${I.chat} ${bot.enabled ? "打开主聊天" : "已停用"}</button>
+          </div>
+        </header>
+
+        ${renderInlineCharter(bot)}
+        ${renderAttentionBanner(bot)}
+        ${renderPlaneJobsSection(bot)}
+
+        <div class="v1-bento-row">
+          <div class="bento-card">
+            <div class="bento-card-head">
+              <div class="bento-card-title">${I.chat} 聊天记录 <span class="v4-count">${bot.chats.length}</span></div>
+              <button type="button" class="btn btn-ghost btn-xs" data-toast="新建话题聊天">${I.plus} 新建</button>
+            </div>
+            <div style="display:flex;flex-direction:column;gap:7px">
+              ${bot.chats.map(c => `
+                <button type="button" class="chat-row-item" data-toast="打开「${c.title}」">
+                  <span class="chat-row-left">
+                    <span class="pill ${c.kind === "home" ? "pill-info" : c.kind === "group" ? "pill-done" : "pill-neutral"}" style="padding:1px 6px;font-size:10.5px">${c.kind === "home" ? "主" : c.kind === "group" ? "群" : "话"}</span>
+                    <span class="chat-row-title">${c.title}</span>
+                  </span>
+                  <span class="chat-row-right">${c.status === "running" ? renderStatusPill("running", "运行中") : ""}<span class="mono">${c.updatedAt}</span>${I.arrowUpRight}</span>
+                </button>`).join("")}
+            </div>
+          </div>
+
+          <div class="bento-card">
+            <div class="bento-card-head">
+              <div class="bento-card-title">${I.clock} 值守排班 <span class="v4-count">${bot.duties.length}</span></div>
+              <button type="button" class="btn btn-ghost btn-xs" data-toast="打开 设置 → 值守">管理值守</button>
+            </div>
+            ${bot.duties.length ? bot.duties.map(d => `
+              <div class="duty-row">
+                <div style="min-width:0">
+                  <div class="duty-row-title">${d.title}</div>
+                  <div class="duty-row-sub mono">${d.schedule} · 下次 ${d.nextRun}</div>
+                  <div class="duty-row-sub" style="color:var(--text-faint)">上次：${d.lastResult}</div>
+                </div>
+                <button type="button" class="switch" role="switch" aria-checked="${d.enabled}" data-toggle-duty="${d.id}"></button>
+              </div>`).join("") : `<div style="padding:18px 12px;text-align:center;color:var(--text-dim);font-size:12.5px;border:1px dashed var(--border);border-radius:9px">暂无值守任务</div>`}
+          </div>
+        </div>
+
+        ${bot.requests.length ? `
+          <div class="bento-card">
+            <div class="bento-card-head">
+              <div class="bento-card-title">${I.inbox} 请求记录 <span class="v4-count">${bot.requests.length}</span></div>
+              <div class="seg">
+                <button type="button" aria-selected="${state.reqFilter === "all"}" data-req-filter="all">全部 (${bot.requests.length})</button>
+                <button type="button" aria-selected="${state.reqFilter === "active"}" data-req-filter="active">待处理 (${bot.requests.filter(r=>r.status!=="completed").length})</button>
+                <button type="button" aria-selected="${state.reqFilter === "completed"}" data-req-filter="completed">已完成 (${bot.requests.filter(r=>r.status==="completed").length})</button>
+              </div>
+            </div>
+            <div style="display:flex;flex-direction:column;gap:10px">${reqs.map(r => renderRequestCard(r)).join("")}</div>
+          </div>` : ""}
+      </section>
+    </div>`;
+}
+
+/* ==================== VERSION 2: Mission Control 3-Column ==================== */
+function renderV2() {
+  const bot = getBot(state.botId);
+  const list = filteredBots();
+  const reqs = filterRequests(bot.requests);
+
+  return `
+    <div class="v2-shell">
+      <aside class="v2-left">
+        <div style="display:flex;align-items:center;justify-content:space-between;padding:0 4px">
+          <strong style="font-size:15px">Bots 中枢</strong>
+          <button type="button" class="btn btn-ghost btn-xs" data-toast="管理 Bots">${I.settings}</button>
+        </div>
+        <label class="search-input" style="height:29px">${I.search}<input type="search" placeholder="快速定位…" value="${state.search}" data-action="search"></label>
+        <div class="v1-section-label"><span>代理队列</span><span>${list.length}</span></div>
+        <div class="roster-list">
+          ${list.map(item => `
+            <button type="button" class="roster-item" style="padding:7px 8px" aria-current="${item.id === bot.id}" data-pick="${item.id}">
+              ${renderAvatar(item, 26, true)}
+              <span class="roster-item-info"><span class="roster-item-name" style="font-size:12.5px">${item.name}</span><span class="roster-item-sub mono" style="font-size:11px">${item.lastActive}</span></span>
+              ${rosterRightBadge(item)}
+            </button>`).join("")}
+        </div>
+        <div style="height:1px;background:var(--border-soft);margin:2px 4px"></div>
+        <div class="v1-section-label"><span>协作群组</span><button type="button" class="btn btn-ghost btn-xs" style="height:18px;padding:0 4px;border:0" data-toast="新建群组">${I.plus}</button></div>
+        <div class="roster-list">
+          ${GROUPS.map(g => `<button type="button" class="roster-item" style="padding:6px 8px" data-toast="进入群组「${g.name}」">${renderGroupAvatars(g.members, 19)}<span class="roster-item-info"><span class="roster-item-name" style="font-size:12px">${g.name}</span></span></button>`).join("")}
+        </div>
+      </aside>
+
+      <section class="v2-center">
+        <header class="v2-topbar">
+          <div style="display:flex;align-items:flex-start;gap:11px;min-width:0;flex:1">
+            ${renderAvatar(bot, 38, true)}
+            <div style="min-width:0;flex:1">
+              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+                <strong style="font-size:16px">${bot.name}</strong>
+                ${renderStatusPill(bot.state, bot.stateText)}
+              </div>
+              ${renderPurposeLead(bot, "sheet")}
+            </div>
+          </div>
+          <div style="display:flex;align-items:center;gap:7px;flex:none">
+            <button type="button" class="btn btn-primary btn-sm" ${bot.enabled ? "" : "disabled"} data-toast="打开 ${bot.name} 主聊天">${I.chat} 打开主聊天</button>
+          </div>
+        </header>
+
+        <div class="v2-stream">
+          ${renderAttentionBanner(bot)}
+          ${renderPlaneJobsSection(bot)}
+
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
+            <div style="display:flex;align-items:center;gap:8px"><strong style="font-size:13.5px">请求与协作时间线</strong><span class="v4-count">${bot.requests.length}</span></div>
+            <div class="seg">
+              <button type="button" aria-selected="${state.reqFilter === "all"}" data-req-filter="all">全部</button>
+              <button type="button" aria-selected="${state.reqFilter === "active"}" data-req-filter="active">待处理</button>
+              <button type="button" aria-selected="${state.reqFilter === "completed"}" data-req-filter="completed">已完成</button>
+            </div>
+          </div>
+
+          ${reqs.length ? reqs.map(r => renderRequestCard(r)).join("")
+            : `<div class="bento-card" style="align-items:center;padding:30px 16px;text-align:center;color:var(--text-dim)">暂无匹配请求记录。</div>`}
+        </div>
+      </section>
+
+      <aside class="v2-right">
+        <div class="v2-insp-block">
+          <div class="v2-insp-head"><span>职责与能力档案</span><span class="mono">${bot.enabled ? "ACTIVE" : "PAUSED"}</span></div>
+          <dl class="v2-kv">
+            <dt>模型</dt><dd class="mono">${bot.model}</dd>
+            <dt>推理档</dt><dd>${bot.effort}</dd>
+            <dt>职责定位</dt><dd>${bot.role}</dd>
+            <dt>Plane 工单</dt><dd class="mono">${bot.planeJobs.length} 张</dd>
+          </dl>
+          ${bot.purposeHtml ? `<button type="button" class="btn btn-soft btn-sm" style="width:100%" data-open-sheet="${bot.id}">${I.doc} 侧栏阅读完整职责手册 (${bot.purposeWordCount}字)</button>` : ""}
+        </div>
+
+        <div class="v2-insp-block">
+          <div class="v2-insp-head"><span>最近聊天 (${bot.chats.length})</span><button type="button" class="btn btn-ghost btn-xs" style="height:21px;padding:0 6px" data-toast="新建聊天">${I.plus} 新聊</button></div>
+          <div style="display:flex;flex-direction:column;gap:6px">
+            ${bot.chats.map(c => `<button type="button" class="chat-row-item" style="padding:8px 9px" data-toast="打开「${c.title}」"><span class="chat-row-left" style="gap:6px"><span style="color:var(--primary)">${I.chat}</span><span class="chat-row-title" style="font-size:12px">${c.title}</span></span><span class="chat-row-right">${I.arrowUpRight}</span></button>`).join("")}
+          </div>
+        </div>
+
+        <div class="v2-insp-block">
+          <div class="v2-insp-head"><span>值守排班 (${bot.duties.length})</span><button type="button" class="btn btn-ghost btn-xs" style="height:21px;padding:0 6px" data-toast="管理值守">管理</button></div>
+          ${bot.duties.length ? bot.duties.map(d => `<div class="duty-row" style="padding:8px 10px"><div style="min-width:0"><div class="duty-row-title" style="font-size:12.5px">${d.title}</div><div class="duty-row-sub mono" style="font-size:11px">${d.schedule}</div></div><button type="button" class="switch" role="switch" aria-checked="${d.enabled}" data-toggle-duty="${d.id}"></button></div>`).join("") : `<div style="font-size:12px;color:var(--text-faint)">暂无绑定的值守任务。</div>`}
+        </div>
+      </aside>
+    </div>`;
+}
+
+/* ==================== VERSION 3: Fleet Matrix + Inspector ==================== */
+function renderV3() {
+  const bot = getBot(state.botId);
+  const stats = allStats();
+  const reqs = filterRequests(bot.requests);
+
+  return `
+    <div class="v3-shell">
+      <header class="v3-header">
+        <div>
+          <h1 style="margin:0 0 3px;font-size:21px;font-weight:700">Bots 舰队总览</h1>
+          <div style="font-size:13px;color:var(--text-dim)">一屏巡检所有 Bot 的运行态、Plane 工单与值守；超长职责说明隔离在独立标签页中阅读。</div>
+        </div>
+        <div style="display:flex;align-items:center;gap:8px">
+          <button type="button" class="btn btn-ghost" data-toast="新建群组">${I.users} 新建群组</button>
+          <button type="button" class="btn btn-ghost" data-toast="管理 Bots">${I.settings} 管理 Bots</button>
+          <button type="button" class="btn btn-primary" data-toast="新建 Bot">${I.plus} 新建 Bot</button>
+        </div>
+      </header>
+
+      <section class="v3-kpi-strip">
+        <div class="kpi-box"><span class="kpi-label">${I.cpu} 在线 Bot</span><span class="kpi-val mono">${stats.enabled}<span style="font-size:13px;color:var(--text-faint)"> / ${stats.total}</span></span></div>
+        <div class="kpi-box"><span class="kpi-label" style="color:var(--running)">${I.ticket} 进行中工单</span><span class="kpi-val mono">${stats.activePlane}</span></div>
+        <div class="kpi-box"><span class="kpi-label" style="color:var(--attention)"><span class="pill-dot"></span>待你处理</span><span class="kpi-val mono">${stats.waiting}</span></div>
+        <div class="kpi-box"><span class="kpi-label">${I.clock} 启用值守</span><span class="kpi-val mono">${stats.duties}</span></div>
+        <div class="kpi-box"><span class="kpi-label">${I.users} 协作群组</span><span class="kpi-val mono">${stats.groups}</span></div>
+      </section>
+
+      <section class="v3-fleet-grid">
+        ${BOTS.map(item => `
+          <div class="fleet-card" role="button" tabindex="0" aria-pressed="${item.id === bot.id}" data-pick="${item.id}">
+            <div class="fleet-card-top">
+              <div class="fleet-card-id">
+                ${renderAvatar(item, 36, true)}
+                <div style="min-width:0">
+                  <div class="fleet-card-name">${item.name}</div>
+                  <div class="fleet-card-desc">${item.purposeShort}</div>
+                </div>
+              </div>
+              ${renderStatusPill(item.state, item.stateText)}
+            </div>
+            <div class="fleet-card-foot">
+              <span class="mono">${item.planeJobs.length ? `${item.planeJobs.length} 工单 · ` : ""}${item.chats.length} 聊天 · ${item.duties.length} 值守</span>
+              <button type="button" class="btn btn-ghost btn-xs" data-toast="打开 ${item.name} 主聊天" onclick="event.stopPropagation()">开聊 ${I.arrowUpRight}</button>
+            </div>
+          </div>`).join("")}
+      </section>
+
+      <section class="v3-detail-panel">
+        <div class="v3-detail-bar">
+          <div style="display:flex;align-items:flex-start;gap:12px;min-width:0;flex:1">
+            ${renderAvatar(bot, 38, true)}
+            <div style="min-width:0">
+              <div style="font-size:15.5px;font-weight:700;display:flex;align-items:center;gap:8px;flex-wrap:wrap">${bot.name} <span class="pill pill-neutral">${bot.model}</span></div>
+              <div class="purpose-summary" style="-webkit-line-clamp:1">${bot.purposeShort}</div>
+            </div>
+          </div>
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+            ${bot.purposeHtml ? `
+              <div class="seg">
+                <button type="button" aria-selected="${state.v3DetailTab === "work"}" data-v3-tab="work">工作台</button>
+                <button type="button" aria-selected="${state.v3DetailTab === "charter"}" data-v3-tab="charter">职责手册 (${bot.purposeWordCount}字)</button>
+              </div>` : ""}
+            <button type="button" class="btn btn-primary btn-sm" ${bot.enabled ? "" : "disabled"} data-toast="打开 ${bot.name} 主聊天">${I.chat} 打开主聊天</button>
+          </div>
+        </div>
+
+        ${state.v3DetailTab === "charter" && bot.purposeHtml ? `
+          <div style="padding:18px 22px">
+            <div class="purpose-doc-body" style="max-height:none;padding:0">${bot.purposeHtml}</div>
+          </div>`
+        : `<div class="v3-detail-body">
+            <div style="display:flex;flex-direction:column;gap:13px">
+              ${renderAttentionBanner(bot)}
+              ${renderPlaneJobsSection(bot)}
+              ${bot.requests.length ? `<div style="display:flex;align-items:center;justify-content:space-between"><strong style="font-size:13.5px">请求记录 (${bot.requests.length})</strong><div class="seg"><button type="button" aria-selected="${state.reqFilter === "all"}" data-req-filter="all">全部</button><button type="button" aria-selected="${state.reqFilter === "active"}" data-req-filter="active">待处理</button><button type="button" aria-selected="${state.reqFilter === "completed"}" data-req-filter="completed">已完成</button></div></div>${reqs.map(r => renderRequestCard(r)).join("")}` : ""}
+            </div>
+            <div style="display:flex;flex-direction:column;gap:14px">
+              <div>
+                <div style="font-size:12.5px;font-weight:650;margin-bottom:8px;color:var(--text-sec)">聊天记录 (${bot.chats.length})</div>
+                <div style="display:flex;flex-direction:column;gap:6px">${bot.chats.map(c => `<button type="button" class="chat-row-item" data-toast="打开「${c.title}」"><span class="chat-row-left"><span class="chat-row-title" style="font-size:12.5px">${c.title}</span></span><span class="chat-row-right">${I.arrowUpRight}</span></button>`).join("")}</div>
+              </div>
+              <div>
+                <div style="font-size:12.5px;font-weight:650;margin-bottom:8px;color:var(--text-sec)">值守排班 (${bot.duties.length})</div>
+                <div style="display:flex;flex-direction:column;gap:6px">${bot.duties.length ? bot.duties.map(d => `<div class="duty-row"><div><div class="duty-row-title" style="font-size:12.5px">${d.title}</div><div class="duty-row-sub mono">${d.schedule}</div></div><button type="button" class="switch" role="switch" aria-checked="${d.enabled}" data-toggle-duty="${d.id}"></button></div>`).join("") : `<div style="font-size:12px;color:var(--text-faint)">暂无值守</div>`}</div>
+              </div>
+            </div>
+          </div>`}
+      </section>
+
+      <section class="v3-groups-bar">
+        <span style="font-size:12px;font-weight:650;color:var(--text-dim);white-space:nowrap;display:inline-flex;align-items:center;gap:6px">${I.users} 协作群组</span>
+        ${GROUPS.map(g => `<button type="button" class="group-chip" data-toast="进入群聊「${g.name}」">${renderGroupAvatars(g.members, 20)}<span>${g.name}</span><span style="font-size:11px;color:var(--text-faint)" class="mono">${g.active}</span></button>`).join("")}
+        <button type="button" class="btn btn-ghost btn-sm" style="margin-left:auto" data-toast="新建群组">${I.plus} 新建群组</button>
+      </section>
+    </div>`;
+}
+
+/* ==================== VERSION 4: Chat-First Collaborative Hub ==================== */
+function renderV4() {
+  const bot = getBot(state.botId);
+
+  return `
+    <div class="v4-shell">
+      <aside class="v4-nav">
+        <div style="display:flex;align-items:center;justify-content:space-between;padding:0 4px">
+          <strong style="font-size:16px">Bots</strong>
+          <button type="button" class="btn btn-ghost btn-xs" data-toast="管理 Bots">${I.settings} 管理</button>
+        </div>
+        <div class="seg" style="width:100%;display:grid;grid-template-columns:1fr 1fr">
+          <button type="button" aria-selected="${state.v4NavTab === "bots"}" data-v4-nav="bots">Bots (${BOTS.length})</button>
+          <button type="button" aria-selected="${state.v4NavTab === "groups"}" data-v4-nav="groups">群组 (${GROUPS.length})</button>
+        </div>
+        <div class="roster-list">
+          ${state.v4NavTab === "bots" ? BOTS.map(item => `
+            <button type="button" class="roster-item" aria-current="${item.id === bot.id}" data-pick="${item.id}">
+              ${renderAvatar(item, 30, true)}
+              <span class="roster-item-info"><span class="roster-item-name">${item.name}</span><span class="roster-item-sub">${item.stateText}</span></span>
+              ${rosterRightBadge(item)}
+            </button>`).join("")
+          : GROUPS.map(g => `<button type="button" class="roster-item" data-toast="打开群聊「${g.name}」">${renderGroupAvatars(g.members, 22)}<span class="roster-item-info"><span class="roster-item-name">${g.name}</span><span class="roster-item-sub">${g.topic}</span></span></button>`).join("")}
+        </div>
+      </aside>
+
+      <section class="v4-stage">
+        <div class="v4-profile-card">
+          <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:14px;flex-wrap:wrap">
+            <div style="display:flex;align-items:flex-start;gap:14px;min-width:0;flex:1">
+              ${renderAvatar(bot, 52, true)}
+              <div style="min-width:0;flex:1">
+                <div style="display:flex;align-items:center;gap:9px;flex-wrap:wrap">
+                  <h2 style="margin:0;font-size:20px;font-weight:700">${bot.name}</h2>
+                  ${renderStatusPill(bot.state, bot.stateText)}
+                  <span class="pill pill-neutral">${bot.model}</span>
+                </div>
+                ${renderPurposeLead(bot, "sheet")}
+              </div>
+            </div>
+            <button type="button" class="btn btn-primary" ${bot.enabled ? "" : "disabled"} data-toast="进入 ${bot.name} 主聊天">${I.chat} 打开主聊天</button>
+          </div>
+
+          <form class="v4-composer" onsubmit="event.preventDefault(); const v=this.querySelector('input').value.trim(); showToast(v ? '已向 ${bot.name} 发送并打开主聊天：「'+v+'」' : '正在打开 ${bot.name} 主聊天…'); this.reset();">
+            <input type="text" placeholder="${bot.enabled ? `直接向 ${bot.name} 说一句话，回车立即进入主聊天…` : `${bot.name} 已停用`}" ${bot.enabled ? "" : "disabled"}>
+            <button type="submit" class="btn btn-primary btn-sm" ${bot.enabled ? "" : "disabled"}>${I.send} 发送</button>
+          </form>
+        </div>
+
+        <div class="v4-tabs" role="tablist">
+          <button type="button" class="v4-tab" aria-selected="${state.v4Tab === "all"}" data-v4-tab="all">全部动态</button>
+          ${bot.planeJobs.length ? `<button type="button" class="v4-tab" aria-selected="${state.v4Tab === "plane"}" data-v4-tab="plane">Plane 工单 <span class="v4-count">${bot.planeJobs.length}</span></button>` : ""}
+          <button type="button" class="v4-tab" aria-selected="${state.v4Tab === "chats"}" data-v4-tab="chats">聊天记录 <span class="v4-count">${bot.chats.length}</span></button>
+          <button type="button" class="v4-tab" aria-selected="${state.v4Tab === "requests"}" data-v4-tab="requests">请求记录 <span class="v4-count">${bot.requests.length}</span></button>
+          <button type="button" class="v4-tab" aria-selected="${state.v4Tab === "duties"}" data-v4-tab="duties">值守 <span class="v4-count">${bot.duties.length}</span></button>
+          ${bot.purposeHtml ? `<button type="button" class="v4-tab" aria-selected="${state.v4Tab === "charter"}" data-v4-tab="charter">职责手册 <span class="v4-count">MD</span></button>` : ""}
+        </div>
+
+        ${state.v4Tab === "all" ? `
+          ${renderAttentionBanner(bot)}
+          ${renderPlaneJobsSection(bot)}
+          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:12px">
+            <div class="bento-card">
+              <div class="bento-card-head"><span class="bento-card-title">${I.chat} 最近聊天</span><button type="button" class="btn btn-ghost btn-xs" data-v4-tab="chats">查看全部</button></div>
+              ${bot.chats.slice(0, 2).map(c => `<button type="button" class="chat-row-item" data-toast="打开「${c.title}」"><span class="chat-row-left"><span class="chat-row-title">${c.title}</span></span><span class="chat-row-right">${I.arrowUpRight}</span></button>`).join("")}
+            </div>
+            <div class="bento-card">
+              <div class="bento-card-head"><span class="bento-card-title">${I.clock} 自动值守</span><button type="button" class="btn btn-ghost btn-xs" data-toast="管理值守">管理值守</button></div>
+              ${bot.duties.length ? bot.duties.map(d => `<div class="duty-row"><div><div class="duty-row-title">${d.title}</div><div class="duty-row-sub mono">${d.schedule}</div></div><button type="button" class="switch" role="switch" aria-checked="${d.enabled}" data-toggle-duty="${d.id}"></button></div>`).join("") : `<div style="font-size:12.5px;color:var(--text-dim)">暂无值守安排</div>`}
+            </div>
+          </div>
+          ${bot.requests.length ? `<div style="display:flex;flex-direction:column;gap:10px">${bot.requests.map(r => renderRequestCard(r)).join("")}</div>` : ""}
+        ` : ""}
+
+        ${state.v4Tab === "plane" ? renderPlaneJobsSection(bot) : ""}
+        ${state.v4Tab === "chats" ? `<div style="display:flex;flex-direction:column;gap:8px">${bot.chats.map(c => `<button type="button" class="chat-row-item" style="padding:12px 14px" data-toast="打开「${c.title}」"><span class="chat-row-left"><span style="color:var(--primary)">${I.chat}</span><span class="chat-row-title">${c.title}</span></span><span class="chat-row-right"><span class="mono">${c.updatedAt}</span>${I.arrowUpRight}</span></button>`).join("")}</div>` : ""}
+        ${state.v4Tab === "requests" ? `<div style="display:flex;flex-direction:column;gap:10px">${bot.requests.length ? bot.requests.map(r => renderRequestCard(r)).join("") : `<div style="padding:32px;text-align:center;color:var(--text-dim)">暂无请求记录</div>`}</div>` : ""}
+        ${state.v4Tab === "duties" ? `<div style="display:flex;flex-direction:column;gap:9px">${bot.duties.length ? bot.duties.map(d => `<div class="duty-row" style="padding:13px 15px"><div><div class="duty-row-title">${d.title}</div><div class="duty-row-sub mono">${d.schedule} · 下次 ${d.nextRun} · 上次：${d.lastResult}</div></div><button type="button" class="switch" role="switch" aria-checked="${d.enabled}" data-toggle-duty="${d.id}"></button></div>`).join("") : `<div style="padding:32px;text-align:center;color:var(--text-dim)">暂无值守排班</div>`}</div>` : ""}
+        ${state.v4Tab === "charter" && bot.purposeHtml ? `<div class="purpose-doc-panel"><div class="purpose-doc-head"><strong>${bot.name} · 完整职责手册</strong><button type="button" class="btn btn-ghost btn-xs" data-toast="前往 设置 → Bots 编辑职责">编辑职责</button></div><div class="purpose-doc-body" style="max-height:none">${bot.purposeHtml}</div></div>` : ""}
+      </section>
+    </div>`;
+}
+
+/* ==================== VERSION 5: Swiss Ops Console + Drawer ==================== */
+function renderV5() {
+  const bot = getBot(state.botId);
+  const allPlane = BOTS.flatMap(b => b.planeJobs.map(j => ({ ...j, bot: b })));
+  const allReqs = BOTS.flatMap(b => b.requests);
+  const allDuties = BOTS.flatMap(b => b.duties.map(d => ({ ...d, bot: b })));
+
+  return `
+    <div class="v5-shell">
+      <header class="v5-head">
+        <div class="v5-head-row">
+          <div>
+            <h1 style="margin:0;font-size:19px;font-weight:700">Bots 运维工作台</h1>
+            <div style="font-size:12.5px;color:var(--text-dim);margin-top:2px">跨 Bot 汇总查看 Plane 工单、请求与值守；长职责说明在侧滑抽屉中按 Markdown 完整阅读。</div>
+          </div>
+          <div style="display:flex;align-items:center;gap:8px">
+            <label class="search-input" style="width:190px">${I.search}<input type="search" placeholder="过滤名称 / 模型…" value="${state.search}" data-action="search"></label>
+            <button type="button" class="btn btn-ghost btn-sm" data-toast="管理 Bots">${I.settings} 管理 Bots</button>
+            <button type="button" class="btn btn-primary btn-sm" data-toast="新建 Bot">${I.plus} 新建 Bot</button>
+          </div>
+        </div>
+
+        <div class="v4-tabs" style="border-bottom:0">
+          <button type="button" class="v4-tab" aria-selected="${state.v5Scope === "roster"}" data-v5-scope="roster">Bot 名册 <span class="v4-count">${BOTS.length}</span></button>
+          <button type="button" class="v4-tab" aria-selected="${state.v5Scope === "plane"}" data-v5-scope="plane">Plane 工单 <span class="v4-count">${allPlane.length}</span></button>
+          <button type="button" class="v4-tab" aria-selected="${state.v5Scope === "requests"}" data-v5-scope="requests">全部请求 <span class="v4-count">${allReqs.length}</span></button>
+          <button type="button" class="v4-tab" aria-selected="${state.v5Scope === "duties"}" data-v5-scope="duties">全部值守 <span class="v4-count">${allDuties.length}</span></button>
+          <button type="button" class="v4-tab" aria-selected="${state.v5Scope === "groups"}" data-v5-scope="groups">群组协作 <span class="v4-count">${GROUPS.length}</span></button>
+        </div>
+      </header>
+
+      <div class="v5-body ${state.v5Scope === "roster" ? "" : "full"}">
+        ${state.v5Scope === "roster" ? `
+          <div class="v5-table-wrap">
+            <table class="ops-table">
+              <thead><tr><th>Bot</th><th>状态</th><th>模型与角色</th><th>工单</th><th>聊天</th><th>值守</th><th style="text-align:right">操作</th></tr></thead>
+              <tbody>
+                ${filteredBots().map(item => `
+                  <tr data-pick="${item.id}" data-selected="${item.id === bot.id}">
+                    <td>
+                      <div style="display:flex;align-items:center;gap:10px">
+                        ${renderAvatar(item, 30, true)}
+                        <div>
+                          <div style="font-weight:650;color:var(--text);display:flex;align-items:center;gap:6px">${item.name}${item.purposeHtml ? `<span class="pill pill-neutral" style="padding:0 5px;font-size:10px">长职责</span>` : ""}</div>
+                          <div style="font-size:11.5px;color:var(--text-dim);max-width:220px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${item.purposeShort}</div>
+                        </div>
+                      </div>
+                    </td>
+                    <td>${renderStatusPill(item.state, item.stateText)}</td>
+                    <td><div class="mono" style="font-size:12px">${item.model}</div><div style="font-size:11px;color:var(--text-dim)">${item.role}</div></td>
+                    <td class="mono">${item.planeJobs.length ? `${item.planeJobs.filter(j=>j.state!=="archived").length}/${item.planeJobs.length}` : "—"}</td>
+                    <td class="mono">${item.chats.length}</td>
+                    <td class="mono">${item.duties.filter(d=>d.enabled).length}/${item.duties.length}</td>
+                    <td style="text-align:right"><button type="button" class="btn btn-soft btn-xs" ${item.enabled ? "" : "disabled"} onclick="event.stopPropagation()" data-toast="打开 ${item.name} 主聊天">主聊天 ${I.arrowUpRight}</button></td>
+                  </tr>`).join("")}
+              </tbody>
+            </table>
+          </div>
+
+          <aside class="v5-drawer">
+            <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:10px">
+              <div style="display:flex;align-items:flex-start;gap:11px;min-width:0;flex:1">
+                ${renderAvatar(bot, 40, true)}
+                <div style="min-width:0">
+                  <div style="font-size:16px;font-weight:700">${bot.name}</div>
+                  <div class="purpose-summary" style="font-size:12px">${bot.purposeShort}</div>
+                </div>
+              </div>
+              <button type="button" class="btn btn-primary btn-sm" ${bot.enabled ? "" : "disabled"} data-toast="打开 ${bot.name} 主聊天">打开主聊天</button>
+            </div>
+
+            ${bot.purposeHtml ? `<button type="button" class="btn btn-soft btn-sm" style="width:100%" data-open-sheet="${bot.id}">${I.doc} 阅读完整 Markdown 职责说明 (${bot.purposeWordCount}字)</button>` : ""}
+
+            ${renderAttentionBanner(bot)}
+            ${renderPlaneJobsSection(bot, true)}
+
+            <div class="v2-insp-block">
+              <div class="v2-insp-head"><span>聊天记录 (${bot.chats.length})</span><button type="button" class="btn btn-ghost btn-xs" data-toast="新建聊天">${I.plus}</button></div>
+              ${bot.chats.map(c => `<button type="button" class="chat-row-item" style="padding:8px 10px" data-toast="打开「${c.title}」"><span class="chat-row-left"><span class="chat-row-title" style="font-size:12.5px">${c.title}</span></span><span class="chat-row-right mono">${c.updatedAt} ${I.arrowUpRight}</span></button>`).join("")}
+            </div>
+
+            <div class="v2-insp-block">
+              <div class="v2-insp-head"><span>值守 (${bot.duties.length})</span><button type="button" class="btn btn-ghost btn-xs" data-toast="管理值守">管理值守</button></div>
+              ${bot.duties.length ? bot.duties.map(d => `<div class="duty-row"><div><div class="duty-row-title" style="font-size:12.5px">${d.title}</div><div class="duty-row-sub mono">${d.schedule}</div></div><button type="button" class="switch" role="switch" aria-checked="${d.enabled}" data-toggle-duty="${d.id}"></button></div>`).join("") : `<div style="font-size:12px;color:var(--text-faint)">暂无值守</div>`}
+            </div>
+          </aside>
+        ` : ""}
+
+        ${state.v5Scope === "plane" ? `
+          <div class="v5-table-wrap">
+            <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;flex-wrap:wrap;gap:10px">
+              <strong style="font-size:14px">全部 Plane 工单 (${allPlane.length})</strong>
+              <div class="seg">
+                <button type="button" aria-selected="${state.planeFilter === "active"}" data-plane-filter="active">仅看进行中 (${allPlane.filter(j=>j.state!=="archived").length})</button>
+                <button type="button" aria-selected="${state.planeFilter === "all"}" data-plane-filter="all">全部 (${allPlane.length})</button>
+                <button type="button" aria-selected="${state.planeFilter === "archived"}" data-plane-filter="archived">已归档 (${allPlane.filter(j=>j.state==="archived").length})</button>
+              </div>
+            </div>
+            <table class="ops-table">
+              <thead><tr><th>单号</th><th>工单标题</th><th>负责 Bot</th><th>状态</th><th>更新时间</th></tr></thead>
+              <tbody>
+                ${allPlane.filter(j => state.planeFilter === "all" ? true : state.planeFilter === "archived" ? j.state === "archived" : j.state !== "archived").map(j => `
+                  <tr data-jump-job="${j.bot.id}:${j.key}">
+                    <td><span class="plane-key mono">${j.key}</span></td>
+                    <td style="font-weight:550;max-width:480px">${j.title}</td>
+                    <td><div style="display:flex;align-items:center;gap:7px">${renderAvatar(j.bot, 22)}<span>${j.bot.name}</span></div></td>
+                    <td>${renderStatusPill(j.state, j.statusText)}</td>
+                    <td class="mono" style="color:var(--text-dim)">${j.updatedAt}</td>
+                  </tr>`).join("")}
+              </tbody>
+            </table>
+          </div>` : ""}
+
+        ${state.v5Scope === "requests" ? `<div style="padding:18px 22px;display:flex;flex-direction:column;gap:12px;max-width:980px">${allReqs.map(r => renderRequestCard(r, true)).join("")}</div>` : ""}
+        ${state.v5Scope === "duties" ? `<div class="v5-table-wrap"><table class="ops-table"><thead><tr><th>值守任务</th><th>执行 Bot</th><th>排班周期</th><th>下次运行</th><th>上次结果</th><th style="text-align:right">开关</th></tr></thead><tbody>${allDuties.map(d => `<tr><td style="font-weight:600">${d.title}</td><td><div style="display:flex;align-items:center;gap:8px">${renderAvatar(d.bot, 24)}<span>${d.bot.name}</span></div></td><td class="mono">${d.schedule}</td><td class="mono" style="color:var(--primary)">${d.nextRun}</td><td style="color:var(--text-dim)">${d.lastResult}</td><td style="text-align:right"><button type="button" class="switch" role="switch" aria-checked="${d.enabled}" data-toggle-duty="${d.id}"></button></td></tr>`).join("")}</tbody></table></div>` : ""}
+        ${state.v5Scope === "groups" ? `<div style="padding:20px 22px;display:grid;grid-template-columns:repeat(auto-fill,minmax(310px,1fr));gap:14px">${GROUPS.map(g => `<div class="bento-card"><div style="display:flex;align-items:center;justify-content:space-between"><div style="display:flex;align-items:center;gap:10px">${renderGroupAvatars(g.members, 28)}<strong>${g.name}</strong></div><span class="mono" style="font-size:11.5px;color:var(--text-faint)">${g.active}</span></div><div style="font-size:12.5px;color:var(--text-dim)">${g.topic}</div><div style="display:flex;align-items:center;justify-content:space-between;padding-top:6px;border-top:1px solid var(--border-soft)"><span style="font-size:12px;color:var(--text-dim)">${g.members.map(id => getBot(id).name).join(" · ")}</span><button type="button" class="btn btn-soft btn-xs" data-toast="进入群聊「${g.name}」">进入群聊 ${I.arrowUpRight}</button></div></div>`).join("")}</div>` : ""}
+      </div>
+    </div>`;
+}
+
+/* ==================== Sheet & Render Loop ==================== */
+function openCharterSheet(botId) {
+  const bot = getBot(botId);
+  if (!bot.purposeHtml) return;
+  document.getElementById("charterHead").innerHTML = `
+    <div style="display:flex;align-items:center;gap:10px">
+      ${renderAvatar(bot, 32)}
+      <div>
+        <div style="font-weight:700;font-size:15px">${bot.name} · 完整职责手册</div>
+        <div style="font-size:11.5px;color:var(--text-dim)">已将原始 Markdown 标题、列表与决策表格自动格式化渲染</div>
+      </div>
+    </div>
+    <div style="display:flex;align-items:center;gap:6px">
+      <button type="button" class="btn btn-ghost btn-xs" data-toast="前往 设置 → Bots 编辑职责">编辑</button>
+      <button type="button" class="btn btn-ghost btn-xs" id="closeSheetBtn">${I.close}</button>
+    </div>`;
+  document.getElementById("charterBody").innerHTML = `<div class="purpose-doc-body" style="max-height:none;padding:0">${bot.purposeHtml}</div>`;
+  document.getElementById("charterSheet").classList.add("open");
+}
+
+function closeCharterSheet() {
+  document.getElementById("charterSheet").classList.remove("open");
+}
+
+function renderChrome() {
+  document.getElementById("versionTabs").innerHTML = VERSIONS.map(v => `
+    <button type="button" class="version-tab" role="tab" aria-selected="${v.id === state.version}" data-ver="${v.id}">
+      <span class="v-num mono">V${v.id}</span><span>${v.short}</span>
+    </button>`).join("");
+
+  document.querySelectorAll("[data-scenario]").forEach(btn => {
+    btn.setAttribute("aria-pressed", String(btn.dataset.scenario === state.botId));
+  });
+
+  const cur = VERSIONS.find(v => v.id === state.version);
+  document.getElementById("rationaleCard").innerHTML = `
+    <div class="rationale-main"><span class="rationale-badge">${cur.badge}</span><span>${cur.summary}</span></div>
+    <div class="rationale-tags">${cur.tags.map(t => `<span class="rationale-tag">${t}</span>`).join("")}</div>`;
+}
+
+function renderApp() {
+  renderChrome();
+  const win = document.getElementById("appWindow");
+  win.classList.toggle("compact", state.compact);
+  const map = { 1: renderV1, 2: renderV2, 3: renderV3, 4: renderV4, 5: renderV5 };
+  win.innerHTML = map[state.version]();
+}
+
+let toastTimer;
+function showToast(msg) {
+  const el = document.getElementById("toast");
+  el.innerHTML = `<span style="color:var(--primary)">${I.check}</span><span>${msg}</span>`;
+  el.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove("show"), 2400);
+}
+
+document.addEventListener("click", (e) => {
+  if (e.target.id === "charterSheet" || e.target.closest("#closeSheetBtn")) { closeCharterSheet(); return; }
+
+  const verBtn = e.target.closest("[data-ver]");
+  if (verBtn) { state.version = Number(verBtn.dataset.ver); state.selectedJobKey = null; renderApp(); return; }
+
+  const scenBtn = e.target.closest("[data-scenario]");
+  if (scenBtn) {
+    state.botId = scenBtn.dataset.scenario;
+    state.selectedJobKey = null;
+    state.inlineCharterOpen = false;
+    state.v3DetailTab = "work";
+    state.v4Tab = "all";
+    state.v5Scope = "roster";
+    renderApp();
+    return;
+  }
+
+  const pickEl = e.target.closest("[data-pick]");
+  if (pickEl) {
+    state.botId = pickEl.dataset.pick;
+    state.reqFilter = "all";
+    state.selectedJobKey = null;
+    state.inlineCharterOpen = false;
+    state.v3DetailTab = "work";
+    state.v4Tab = "all";
+    renderApp();
+    return;
+  }
+
+  const filterBtn = e.target.closest("[data-req-filter]");
+  if (filterBtn) { state.reqFilter = filterBtn.dataset.reqFilter; renderApp(); return; }
+
+  const planeFilterBtn = e.target.closest("[data-plane-filter]");
+  if (planeFilterBtn) { state.planeFilter = planeFilterBtn.dataset.planeFilter; state.showArchivedInline = false; renderApp(); return; }
+
+  if (e.target.closest("[data-toggle-archived]")) { state.showArchivedInline = !state.showArchivedInline; renderApp(); return; }
+
+  const openJob = e.target.closest("[data-open-job]");
+  if (openJob) { state.selectedJobKey = openJob.dataset.openJob; renderApp(); return; }
+
+  if (e.target.closest("[data-close-job]")) { state.selectedJobKey = null; renderApp(); return; }
+
+  const jumpJob = e.target.closest("[data-jump-job]");
+  if (jumpJob) {
+    const [bId, jKey] = jumpJob.dataset.jumpJob.split(":");
+    state.botId = bId;
+    state.selectedJobKey = jKey;
+    state.v5Scope = "roster";
+    renderApp();
+    return;
+  }
+
+  if (e.target.closest("[data-toggle-charter]")) { state.inlineCharterOpen = !state.inlineCharterOpen; renderApp(); return; }
+
+  const sheetBtn = e.target.closest("[data-open-sheet]");
+  if (sheetBtn) { openCharterSheet(sheetBtn.dataset.openSheet); return; }
+
+  const v3Tab = e.target.closest("[data-v3-tab]");
+  if (v3Tab) { state.v3DetailTab = v3Tab.dataset.v3Tab; renderApp(); return; }
+
+  const v4Nav = e.target.closest("[data-v4-nav]");
+  if (v4Nav) { state.v4NavTab = v4Nav.dataset.v4Nav; renderApp(); return; }
+
+  const v4Tab = e.target.closest("[data-v4-tab]");
+  if (v4Tab) { state.v4Tab = v4Tab.dataset.v4Tab; renderApp(); return; }
+
+  const v5Scope = e.target.closest("[data-v5-scope]");
+  if (v5Scope) { state.v5Scope = v5Scope.dataset.v5Scope; renderApp(); return; }
+
+  const dutyBtn = e.target.closest("[data-toggle-duty]");
+  if (dutyBtn) {
+    e.stopPropagation();
+    const id = dutyBtn.dataset.toggleDuty;
+    for (const b of BOTS) {
+      const d = b.duties.find(x => x.id === id);
+      if (d) { d.enabled = !d.enabled; showToast(`值守「${d.title}」已${d.enabled ? "开启" : "暂停"}`); break; }
+    }
+    renderApp();
+    return;
+  }
+
+  const toastEl = e.target.closest("[data-toast]");
+  if (toastEl) { showToast(toastEl.dataset.toast); return; }
+});
+
+document.addEventListener("input", (e) => {
+  if (e.target.matches('[data-action="search"]')) {
+    const pos = e.target.selectionStart;
+    state.search = e.target.value;
+    renderApp();
+    const next = document.querySelector('[data-action="search"]');
+    if (next) { next.focus(); next.setSelectionRange(pos, pos); }
+  }
+});
+
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") { closeCharterSheet(); return; }
+  if (document.activeElement?.tagName === "INPUT") return;
+  if (["1", "2", "3", "4", "5"].includes(e.key)) { state.version = Number(e.key); state.selectedJobKey = null; renderApp(); }
+});
+
+document.getElementById("themeToggle").addEventListener("click", () => {
+  const root = document.documentElement;
+  const next = root.dataset.theme === "dark" ? "light" : "dark";
+  root.dataset.theme = next;
+  document.getElementById("themeLabel").textContent = next === "dark" ? "深色" : "浅色";
+});
+
+document.getElementById("widthToggle").addEventListener("click", () => {
+  state.compact = !state.compact;
+  document.getElementById("widthLabel").textContent = state.compact ? "1100px" : "1380px";
+  renderApp();
+});
+
+renderApp();
+</script>
+</body>
+</html>

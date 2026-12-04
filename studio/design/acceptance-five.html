@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AMO Studio · 验收界面设计</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#121416;color:#ecefed;font:14px/1.6 "Segoe UI","Microsoft YaHei",sans-serif}
+button,textarea{font:inherit;color:inherit}
+button{cursor:pointer;border:1px solid var(--line,#393e40);border-radius:6px;background:transparent;padding:8px 13px;transition:background .18s}
+button:hover:not(:disabled){background:var(--hover,#292f33)}
+button:disabled{opacity:.45;cursor:default}
+:focus-visible{outline:2px solid var(--accent,#bbdcff);outline-offset:3px}
+[hidden]{display:none!important}
+.toolbar{max-width:1320px;margin:auto;padding:20px 24px;display:flex;gap:14px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+.brand{letter-spacing:.06em;font-weight:700}.brand span{font-weight:400;color:#aeb6b9;margin-left:12px;letter-spacing:0}
+nav{display:flex;gap:5px;flex-wrap:wrap}nav button[aria-pressed=true],nav button[aria-pressed=true]:hover{background:#e9efec;color:#17201e;border-color:#e9efec}
+main{--surface:#202421;--panel:#262b26;--ink:#eef2eb;--muted:#b1bdb1;--line:#414a41;--accent:#cae6a4;--hover:#323b32;--good:#c2e7ab;color:var(--ink);background:var(--surface);border:1px solid var(--line);border-radius:14px;max-width:1272px;margin:0 auto 28px;overflow:hidden;box-shadow:0 20px 60px #0005}
+main[data-view="2"]{--surface:#f4f1e9;--panel:#eae6dc;--ink:#252b27;--muted:#515d54;--line:#c9c7bb;--accent:#28583e;--hover:#deded2;--good:#28583e}
+main[data-view="3"]{--surface:#161e2a;--panel:#202b3b;--ink:#f0f4fa;--muted:#aebed2;--line:#3b4a60;--accent:#aacdff;--hover:#2a3950;--good:#a7dfc3}
+main[data-view="4"]{--surface:#201c24;--panel:#2c2531;--ink:#f3edf5;--muted:#c7b8cc;--line:#4b3f52;--accent:#e5c7f1;--hover:#3b3042;--good:#b9e2bb}
+main[data-view="5"]{--surface:#171b1c;--panel:#202627;--ink:#edf4f2;--muted:#afc1bd;--line:#384748;--accent:#a7dfd5;--hover:#293535;--good:#a7dfd5}
+header{padding:26px 32px 24px;border-bottom:1px solid var(--line)}
+.meta,.section-head,.actions{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.meta,.muted,small{color:var(--muted)}.status{color:#f1c58e}.status.done{color:var(--good)}[data-view="2"] .status:not(.done){color:#805418}
+h1{font-size:23px;line-height:1.35;margin:10px 0 0;text-wrap:balance}h2{font-size:15px;margin:0}h3{font-size:14px;margin:0}
+p{margin:8px 0 0}code{font:13px/1.5 Consolas,monospace;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.workspace{display:grid;grid-template-columns:minmax(0,1fr) 310px}.reader{padding:24px 32px;min-width:0}
+.intro{max-width:72ch;margin-bottom:22px}.intro p{color:var(--muted)}
+.review{padding:24px;background:var(--panel);border-left:1px solid var(--line)}.review form{position:sticky;top:20px}
+.checks{margin-top:8px}details{border-bottom:1px solid var(--line);padding:0 0 0}summary{cursor:pointer;padding:12px 0;display:flex;gap:10px;align-items:baseline;list-style:none}summary::-webkit-details-marker{display:none}summary::after{content:"+";margin-left:auto;color:var(--muted);font:18px Consolas}details[open]>summary::after{content:"−"}
+.verified{color:var(--good);font-size:12px;white-space:nowrap}.detail{padding:0 0 13px;color:var(--muted);overflow-wrap:anywhere}
+.record{margin-top:18px;border-top:1px solid var(--line)}
+.overview{margin:0 0 24px;border-block:1px solid var(--line)}
+.overview section{padding:14px 0}.overview section+section{border-top:1px solid var(--line)}
+.overview p{color:var(--muted)}.overview strong{color:var(--ink)}
+.outcomes{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:8px}
+.outcomes button{text-align:left;background:var(--panel);padding:8px}.outcomes strong,.outcomes small{display:block}
+.video{display:flex;align-items:baseline;justify-content:space-between;gap:8px;flex-wrap:wrap}
+@media(max-width:470px){.outcomes{grid-template-columns:1fr}}
+.review label{display:block;font-weight:600;margin-top:16px}textarea{display:block;width:100%;min-height:98px;resize:vertical;padding:10px;margin:6px 0 12px;border-radius:6px;border:1px solid var(--line);background:var(--surface)}textarea::placeholder{color:var(--muted)}
+.primary{background:var(--accent);color:#17201d;border-color:transparent;font-weight:700}.primary:hover:not(:disabled){background:var(--accent);filter:brightness(1.08)}[data-view="2"] .primary{color:white}
+.secondary{justify-content:flex-start;margin-top:14px;padding-top:14px;border-top:1px solid var(--line)}
+.result{color:var(--accent);overflow-wrap:anywhere}.picker{display:none}
+[data-view="2"] .workspace{display:block}[data-view="2"] .reader{max-width:900px;margin:auto}[data-view="2"] header{text-align:center}[data-view="2"] .meta{justify-content:center}[data-view="2"] .review{border:0;border-top:1px solid var(--line)}[data-view="2"] form{max-width:836px;margin:auto}
+[data-view="3"] .outcomes button{padding:14px}[data-view="3"] .review{border-left:0;border-top:1px solid var(--line)}[data-view="3"] .workspace{grid-template-columns:minmax(0,1fr)}[data-view="3"] form{display:grid;grid-template-columns:1fr 1fr;column-gap:24px;align-items:start}[data-view="3"] label{grid-column:2;grid-row:1 / span 2;margin:0}
+[data-view="4"] .workspace{grid-template-columns:270px minmax(0,1fr)}[data-view="4"] .review{grid-area:1/1;border-left:0;border-right:1px solid var(--line)}[data-view="4"] .reader{grid-area:1/2}[data-view="4"] .picker{display:block;margin:8px 0 12px}[data-view="4"] .picker button{display:block;text-align:left;width:100%;margin:3px 0;font-size:12px;padding:5px 8px}
+[data-view="5"] .checks summary{display:grid;grid-template-columns:58px minmax(0,1fr) 18px}[data-view="5"] .checks .detail{margin-left:68px}[data-view="5"] .checks details:nth-child(odd){background:var(--panel)}[data-view="5"] .checks details{padding-inline:10px}
+dialog{max-width:min(480px,calc(100% - 30px));background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:12px;padding:24px}dialog::backdrop{background:#0009}dialog .actions{justify-content:flex-end;margin-top:18px}
+@media(max-width:1320px){main{margin-inline:24px}}
+@media(max-width:760px){.toolbar{padding:14px 12px}main{margin-inline:12px}header,.reader,.review{padding:16px}.workspace,main[data-view="4"] .workspace{display:block}.review{border-left:0;border-top:1px solid var(--line)}h1{font-size:19px}[data-view="3"] form{display:block}.rounds strong{font-size:12px}.rounds button{padding:8px}[data-view="4"] .picker{display:none}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+<div class="toolbar">
+  <div class="brand">AMO Studio<span>验收设计预览</span></div>
+  <nav aria-label="设计版本"></nav>
+</div>
+<main data-view="1" id="preview">
+  <header><div class="meta"><code>TALUO-38 · 小鲸鱼</code><span class="status" role="status">待用户审核</span></div>
+  <h1>【AMO视频流程再验】抢劫结算三轮动画与图标跟随（接单到新回放）</h1></header>
+  <div class="workspace">
+    <section class="reader">
+      <div class="intro"><h2>这次交付了什么</h2><p>抢劫结算时，金额滚动连续跨过千、百万、十亿三个单位。金币图标跟着金额文字移动，每轮重新开始时清掉上一轮动画。</p></div>
+      <div class="overview">
+        <section>
+          <h2>验证结果</h2>
+          <p><strong>报告记录 7 项已验证，待你人工确认。</strong> 三轮都能看到金额滚动，终态保持约半秒。</p>
+          <div class="outcomes" aria-label="各轮实测结果"></div>
+          <p>两次切换均从下一轮的初始金额开始。三轮实测金币图标与文字均无重叠，间距保持 24。</p>
+        </section>
+        <section>
+          <div class="video"><h2>验收视频</h2><small>预览缺少 MP4 附件</small></div>
+          <p>报告记录 Host 已生成三轮回放，约 7 秒。看片时依次确认三次金额跨档、轮次切换和金币图标跟随。</p>
+        </section>
+      </div>
+      <div class="section-head"><h2>逐项验证证据</h2><small>展开查看实测数据</small></div>
+      <div class="checks"></div>
+      <details class="record"><summary><h2>验证记录</h2></summary><div class="detail">直属执行结果 <code>result-100c9c51-d032-4c91-8354-6e62ba4b96a1</code> 已由主控验收，范围仅含源码准备与候选差异核对。Host 验收证据包括 NUnit、七条日志、候选提交和视频可读性核对。最终结论由人工提交。</div></details>
+    </section>
+    <aside class="review">
+      <div class="picker"><h2>证据索引</h2></div>
+      <form id="review-form">
+        <h2>你的验收结论</h2><p class="muted">确认三轮回放符合预期后，点「验收通过」。发现问题时，填写出现问题的轮次和现象，再退回修改。</p><p class="muted">验收通过只更新工单状态。接入本地开发分支请使用工单里的「通过并接入」。</p>
+        <label>验收意见或退回原因<textarea maxlength="20000" placeholder="填写验收意见，或告诉机器人哪里需要修改"></textarea></label>
+        <div class="actions"><button type="button" class="primary" data-decision="验收通过">验收通过</button><button type="button" data-decision="退回修改" disabled>退回修改</button></div>
+        <p class="result" role="status" hidden></p>
+        <div class="actions secondary"><button type="button" id="canvas">查看执行画布</button><button type="button" id="close-preview">关闭</button><button type="button" id="reset" hidden>重置演示</button></div>
+      </form>
+    </aside>
+  </div>
+  <dialog><h2 id="dialog-title"></h2><p class="muted"></p><div class="actions"><button id="dismiss">取消</button><button class="primary" id="confirm">确认</button></div></dialog>
+</main>
+<button id="reopen" hidden style="margin:0 24px">重新打开验收</button>
+<script>
+const versions = ['双栏审核','通栏报告','三轮总览','证据导航','紧凑清单'];
+const checks = [
+ ['首轮跨入千档','首轮从 999 跨入千档并停在 1.25K 对应的一位小数显示 1.3K（若项目舍入契约不同则使用 1260）','ROUND 1 / 3 · 999 @ frame 56 · 首次 1K (1017) @ 99 · 中间文本 1K / 1.1K / 1.2K · 1.3K (1250) @ 157 · 稳定 0.533s。'],
+ ['第二轮跨入百万档','第二轮从 999.9K 至 2M，至少记录两个不同动画中间文本并验证终态连续保持','ROUND 2 / 3 · 999.9K @ frame 202 · 首次 1.1M (1071336) @ 244 · 中间文本 1.1M / 1.2M / 1.4M / 1.5M / 1.6M / 1.8M / 1.9M · 2M @ 301 · 稳定 0.517s。'],
+ ['第三轮跨入十亿档','第三轮从 999.9M 至 1.2B，记录跨档前后实际文本、可见过渡与稳定终态','ROUND 3 / 3 · 999.9M @ frame 346 · 首次 1B (1014192858) @ 388 · 中间文本 1B / 1.1B · 1.2B @ 445 · 稳定 0.517s。'],
+ ['轮次重置','两次重置读取下一轮初始金额，验证旧动画与上轮终态不串入下一轮','1.3K → 999.9K；2M → 999.9M。两次转换均为 144 帧，monotonic=True，newRound=True，closed=True。'],
+ ['金币图标跟随','三轮逐帧验证金币图标与文本可见且无重叠，图标随文本宽度变化，间距符合布局容差','CoinRow 目标间距 24 ± 0.5，实测三轮均为 24.000。图标和字形同帧可见 102/102、100/100、100/100。字形宽度范围 127.427–248.415、166.690–390.023、127.941–413.012。'],
+ ['录像覆盖','录像覆盖三轮初始、动画和终态，固定 60 Hz 每四帧采样，终态保持约半秒','433 个连续 Unity 帧，delta 0.016667s；109 张 PNG，标签可见 109/109；三轮初始/动画/终态样本为 11/6/9、10/7/8、10/7/8。'],
+ ['视频与索引','帧序、实际索引与 15 fps 匹配且三轮样本齐全，Host 生成可播放 MP4','109 张 PNG 与 109 行 frame-index.tsv；索引 0–108，Unity 帧 13–445，步长 4，输入 15 fps（7.267s），三轮可见样本为 26/25/25。']
+];
+const main = document.querySelector('main');
+const nav = document.querySelector('nav');
+const list = document.querySelector('.checks');
+const picker = document.querySelector('.picker');
+const form = document.querySelector('form');
+const field = document.querySelector('textarea');
+const decisions = [...document.querySelectorAll('[data-decision]')];
+const status = document.querySelector('.status');
+const result = document.querySelector('.result');
+const reset = document.querySelector('#reset');
+const dialog = document.querySelector('dialog');
+const confirm = document.querySelector('#confirm');
+const dismiss = document.querySelector('#dismiss');
+const reopen = document.querySelector('#reopen');
+let decision = '';
+let pending = '';
+function visit(index) {
+  const entry = list.children[index];
+  entry.open = true;
+  entry.scrollIntoView({block:'nearest'});
+  entry.querySelector('summary').focus({preventScroll:true});
+}
+checks.forEach(([short, title, evidence], index) => {
+  list.insertAdjacentHTML('beforeend', `<details><summary><span class="verified">已验证</span><strong>${title}</strong></summary><div class="detail"><small>验证证据</small><p><code>${evidence}</code></p></div></details>`);
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.textContent = short;
+  button.onclick = () => visit(index);
+  picker.append(button);
+});
+['999 → 1.3K','999.9K → 2M','999.9M → 1.2B'].forEach((range,index) => {
+  const button = document.createElement('button');
+  button.innerHTML = `<small>第${['一','二','三'][index]}轮 · 终态稳定 ${['0.533','0.517','0.517'][index]} 秒</small><strong>${range}</strong>`;
+  button.onclick = () => visit(index);
+  document.querySelector('.outcomes').append(button);
+});
+versions.forEach((label,index) => {
+  const button = document.createElement('button');
+  button.textContent = label;
+  button.onclick = () => show(index + 1);
+  nav.append(button);
+});
+function show(version) {
+  main.hidden = false;
+  reopen.hidden = true;
+  main.dataset.view = version;
+  nav.querySelectorAll('button').forEach((button,index) => button.setAttribute('aria-pressed', index + 1 === version));
+  [...list.children].forEach(entry => entry.open = false);
+  history.replaceState(null,'','#'+version);
+}
+function update() {
+  status.textContent = decision || '待用户审核';
+  status.classList.toggle('done',decision === '验收通过');
+  field.disabled = Boolean(decision);
+  decisions[0].disabled = Boolean(decision);
+  decisions[1].disabled = Boolean(decision) || !field.value.trim();
+  reset.hidden = !decision;
+  result.hidden = !decision;
+  result.textContent = decision ? '演示结果 · ' + decision + (field.value.trim() ? ' · ' + field.value.trim() : '') : '';
+}
+function prompt(title, message, action = '') {
+  pending = action;
+  dialog.querySelector('h2').textContent = title;
+  dialog.querySelector('p').textContent = message;
+  confirm.hidden = !action;
+  dismiss.textContent = action ? '取消' : '关闭';
+  dialog.showModal();
+}
+field.oninput = update;
+form.onsubmit = event => event.preventDefault();
+decisions.forEach(button => button.onclick = () => prompt(button.dataset.decision,'此操作仅用于预览验收结果。',button.dataset.decision));
+confirm.onclick = () => { decision = pending; dialog.close(); update(); reset.focus(); };
+dismiss.onclick = () => dialog.close();
+reset.onclick = () => { decision = ''; field.value = ''; update(); field.focus(); };
+document.querySelector('#canvas').onclick = () => prompt('执行画布','此 HTML 展示使用截图中的交付数据。执行画布可在 AMO Studio 工单中查看。');
+document.querySelector('#close-preview').onclick = () => { main.hidden = true; reopen.hidden = false; reopen.focus(); };
+reopen.onclick = () => { show(Number(main.dataset.view)); nav.querySelector('[aria-pressed="true"]').focus(); };
+show(/^[1-5]$/.test(location.hash.slice(1)) ? Number(location.hash.slice(1)) : 1);
+</script>
+</html>
