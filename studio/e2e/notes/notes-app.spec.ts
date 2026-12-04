@@ -111,6 +111,37 @@ test("the window: an empty page lists its keys, typing saves to the work folder,
   await expect.poll(() => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().endsWith("#scratchpad"))!.webContents.getZoomFactor())).toBeCloseTo(1.1);
 });
 
+test("Enter continues a numbered list and ends it on an empty item", async () => {
+  const { app, pad } = await launch();
+  const text = pad.getByLabel("便签内容");
+  const first = "1. 确认数据表";
+  const second = `${first}\n2. 核对配置`;
+  await text.fill(first);
+  await text.press("End");
+  await text.press("Enter");
+  await expect(text).toHaveValue(`${first}\n2. `);
+  await pad.keyboard.insertText("核对配置");
+  await text.press("Enter");
+  await expect(text).toHaveValue(`${second}\n3. `);
+  await screenshot(app, "notes", "N-numbered-list", pad, "scratchpad");
+
+  await text.press("Control+Z");
+  await expect(text).toHaveValue(second);
+  await text.press("Control+Shift+Z");
+  await expect(text).toHaveValue(`${second}\n3. `);
+  await text.press("Enter");
+  await expect(text).toHaveValue(`${second}\n`);
+  await pad.keyboard.insertText("3.14 是小数");
+  await text.press("Enter");
+  await expect(text).toHaveValue(`${second}\n3.14 是小数\n`);
+  await expect(pad.getByTestId("pad-status")).toContainText("已保存");
+  expect(JSON.parse(readFileSync(join(home, "data", "pages.json"), "utf8")).pages[0].text).toBe(`${second}\n3.14 是小数\n`);
+
+  await text.press("Control+Enter");
+  await expect.poll(() => copied(app)).toBe(`${second.replaceAll("\n", "\r\n")}\r\n3.14 是小数`);
+  await expect.poll(() => padVisible(app)).toBe(false);
+});
+
 test("starting shows 便签启动中 until the window is ready; the tray menu is AMO's, and opens the settings", async () => {
   const { app } = await launch();
   // The bar was shown while it started, and is gone now the window is there.

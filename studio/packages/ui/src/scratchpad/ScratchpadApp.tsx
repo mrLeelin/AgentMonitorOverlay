@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { call, copyRich, type HostLink, type NotesAbout } from "../host/client.js";
 import { useHostState } from "../host/useHostState.js";
 import { attachmentUrl, imagesOf } from "../lib/attachments.js";
+import { numberedListBreak } from "../lib/numberedList.js";
 import { scratchpadBridge } from "./bridge.js";
 import { clipboardText, pageFromKey, shortcutLabel } from "./logic.js";
 import { inNotesProgram, notesCall } from "../notes/api.js";
@@ -269,6 +270,18 @@ function ScratchpadWindow({ link }: { link: HostLink }) {
           spellCheck={false}
           placeholder="随手记下要回复的要点。"
           value={text}
+          onKeyDown={(e) => {
+            if (e.key !== "Enter" || e.ctrlKey || e.metaKey || e.altKey || e.nativeEvent.isComposing) return;
+            const el = e.currentTarget;
+            const end = el.selectionEnd;
+            const edit = numberedListBreak(el.value, el.selectionStart, end);
+            if (!edit) return;
+            e.preventDefault();
+            // Use the native edit so undo and autosave treat the list change like typing.
+            el.setSelectionRange(edit.from, end);
+            if (edit.text) document.execCommand("insertText", false, edit.text);
+            else document.execCommand("delete");
+          }}
           onChange={(e) => {
             setNote(null);
             pad.setText(active, e.target.value);

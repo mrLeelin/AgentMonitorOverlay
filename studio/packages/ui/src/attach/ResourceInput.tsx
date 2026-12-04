@@ -4,6 +4,7 @@ import { replaceResources } from "./inlineResources.js";
 import { skillTokens } from "./skillTokens.js";
 import { botAvatarHue, botAvatarSrc } from "../bots/BotAvatar.js";
 import { enterKey, useNewlineShortcut } from "../chat/inputPrefs.js";
+import { numberedListBreak } from "../lib/numberedList.js";
 
 export const RESOURCE_CLIPBOARD_MIME = "application/x-amo-composer-text";
 
@@ -310,19 +311,8 @@ export function ResourceInput(props: ResourceInputProps) {
 
   function insertLineBreak() {
     const before = track();
-    const { text, start, end } = before;
-    if (start === 0 || start !== end || (end < text.length && text[end] !== "\n")) {
-      insert("\n", before);
-      return;
-    }
-    const lineStart = text.lastIndexOf("\n", start - 1) + 1;
-    const item = /^([ \t]*)(\d{1,9})\.[ \t]+(.*)$/.exec(text.slice(lineStart, start));
-    if (!item) insert("\n", before);
-    else if (!item[3]!.trim()) insert("", before, lineStart);
-    else {
-      const number = item[2]!;
-      insert(`\n${item[1]}${String(Number(number) + 1).padStart(number.length, "0")}. `, before);
-    }
+    const edit = numberedListBreak(before.text, before.start, before.end);
+    insert(edit?.text ?? "\n", before, edit?.from);
   }
 
   function undo(direction: number) {
