@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ModelProfile, Session, SessionItem } from "@amo-studio/protocol";
 import { removeTempDir, TINY_PNG_BASE64 } from "@amo-studio/testkit";
 import { Store } from "../../store/store.js";
+import { McpIdentities } from "../../mcp/identity.js";
 import { PiRuntime, piCommands } from "./pi-runtime.js";
 
 const profiles: ModelProfile[] = [{ id: "pi", label: "Pi", runtime: "pi", provider: null, model: null }];
@@ -156,11 +157,16 @@ describe("Pi sessions against a subprocess RPC peer", () => {
     expect(replies(s).at(-1)?.markdown).toContain("-> 继续");
   });
 
-  it("rejects read-only and lead sessions before starting Pi", async () => {
+  it("uses a separate read-only launch for coordinators and preserves regular Pi access", async () => {
     await expect(start("cannot", { permission: "read-only" })).rejects.toThrow(/Pi/);
+    runtime = new PiRuntime(store, profiles, { dir: join(root, "pi"), command,
+      identities: new McpIdentities(store), mcp: () => ({ url: "http://127.0.0.1:47900/mcp", token: "fake-token" }) });
     store.updateTask(task.id, { lead: true });
-    await expect(start("cannot")).rejects.toThrow(/Pi/);
-    expect(store.listSessions()).toHaveLength(0);
+    const lead = await start("派工", { permission: "full-access" });
+    await ended(lead);
+    expect(lead.options.permission).toBe("read-only");
+    expect(store.getKv(`pi-lead-readonly:${lead.id}`)?.value).toBe(lead.runtimeRef);
+    expect((await runtime.setOptions(lead.id, { permission: "full-access" })).options.permission).toBe("read-only");
   });
 
   it("reports provider and child-process failures and can continue after a failure", async () => {

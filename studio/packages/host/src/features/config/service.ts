@@ -378,11 +378,13 @@ export class ConfigFeature extends Feature<"claudeAccounts" | "scratchpad"> {
     return applyModelPrefs(choices, readModelPrefs(this.store)[profileId]);
   }
 
-  /** Quota use of the subscription profiles (GPT login, Claude token), in profile order. */
+  /** Quota use of the subscription profiles (GPT login, Claude, Antigravity), in profile order. */
   async usage(refresh: boolean): Promise<AccountUsage[]> {
+    const results = await Promise.all(
+      this.profiles.map((p) => (this.runtime.usage ? this.runtime.usage(p.id, refresh).catch(() => null) : Promise.resolve(null))),
+    );
     const out: AccountUsage[] = [];
-    for (const p of this.profiles) {
-      const u = this.runtime.usage ? await this.runtime.usage(p.id, refresh).catch(() => null) : null;
+    for (const u of results) {
       // Claude with several accounts: one entry per account (Claude 多账号, 2026-11-03).
       if (Array.isArray(u)) out.push(...u);
       else if (u) out.push(u);

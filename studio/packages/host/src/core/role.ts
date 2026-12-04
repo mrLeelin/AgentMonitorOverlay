@@ -1,5 +1,5 @@
 import type { Id, Session, Task, Topic } from "@amo-studio/protocol";
-import { isManagedBy, supportsBotRuntime } from "@amo-studio/protocol";
+import { isManagedBy, supportsLeadRuntime } from "@amo-studio/protocol";
 import type { Store } from "../store/store.js";
 import { activeManagementTerm, isLocalLeadSession, leadScopeIssue } from "./bot-lead-access.js";
 
@@ -40,7 +40,7 @@ export function subjectFacts(host: RoleHost, session: RoleSubject): RoleFacts {
   const stored = session.id ? host.store.getSession(session.id) : undefined;
   // Before a native thread exists this is the opening role card, never an authorization check.
   const startingLocal = !session.id && task?.leadMode === "local" && session.kind === "main" &&
-    supportsBotRuntime(session.runtime) && session.workspaceId === task.workspaceId && !leadScopeIssue(host.store, task, false);
+    supportsLeadRuntime(session.runtime) && session.workspaceId === task.workspaceId && !leadScopeIssue(host.store, task, false);
   const lead = task?.lead && (startingLocal || !!(stored && (isLocalLeadSession(host.store, stored, { allowPaused: true }) || activeManagementTerm(host.store, stored))));
   const role: AmoRole = !task ? "topic" : session.kind === "fork" ? "fork" : lead ? "lead" : "worker";
   return { sessionId: session.id ?? null, role, session, task, topic, refTopics: task ? refTopics(host, task) : [] };

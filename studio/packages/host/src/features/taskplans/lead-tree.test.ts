@@ -114,6 +114,27 @@ it("rechecks the next card's shared checkout when the first card's start is canc
   expect(checkouts(alpha.path)).toBe(2);
 }, 20_000);
 
+it("recovers queued sparse path expansion when an earlier expansion rejects", async () => {
+  repo(alpha.path);
+  writeFileSync(join(alpha.path, "a.txt"), "a\n");
+  mkdirSync(join(alpha.path, "docs"), { recursive: true });
+  writeFileSync(join(alpha.path, "docs", "guide.md"), "guide\n");
+  git(alpha.path, "add", ".");
+  git(alpha.path, "commit", "-m", "docs");
+  const head = git(alpha.path, "rev-parse", "HEAD");
+  const card = store.createTask({ title: "稀疏卡", workspaceId: alpha.id, topicId: topic.id, managerTaskId: leadTask.id });
+  service.taskPlans.worktrees.assign(card, head, [], undefined, ["a.txt"]);
+  await service.taskPlans.worktrees.prepare(card.id);
+  const tooMany = Array.from({ length: 100 }, (_, i) => `p${i}`);
+  const [failed, ok] = await Promise.allSettled([
+    service.taskPlans.worktrees.expand(card.id, tooMany),
+    service.taskPlans.worktrees.expand(card.id, ["docs"]),
+  ]);
+  expect(failed.status).toBe("rejected");
+  expect(ok).toMatchObject({ status: "fulfilled", value: { sparsePaths: ["a.txt", "docs"] } });
+  expect(existsSync(join((ok as PromiseFulfilledResult<{ cwd: string }>).value.cwd, "docs", "guide.md"))).toBe(true);
+}, 20_000);
+
 it("keeps a card's own earlier checkout and leaves trees of unregistered leads per card", async () => {
   const base = repo(alpha.path);
   const earlier = store.createTask({ title: "旧卡", workspaceId: alpha.id, topicId: topic.id, managerTaskId: leadTask.id });

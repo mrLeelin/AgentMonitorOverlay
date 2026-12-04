@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { isCommon, type ModelProfile, type PlannedTask, type Task, type TaskPlan, type Workspace } from "@amo-studio/protocol";
+import { isCommon, supportsLeadRuntime, type ModelProfile, type PlannedTask, type Task, type TaskPlan, type Workspace } from "@amo-studio/protocol";
 import { call, HostApiError, type HostLink } from "../host/client.js";
 import { removeById, upsertById, useLiveResource } from "../host/live.js";
 import { effortLabel } from "../lib/choices.js";
@@ -65,7 +65,7 @@ export function PlanDialog({ link, plan, tasks = [], workspaces, profiles, onClo
   const [dismissing, setDismissing] = useState<string | null>(null);
   const projects = workspaces.filter((w) => !w.archivedAt);
   const models = profiles.filter((p) => !p.hidden && !p.unavailable);
-  const bots = useBots(link).filter((bot) => bot.enabled && models.some((profile) => profile.id === bot.profileId && ["codex", "claude", "dsh"].includes(profile.runtime)));
+  const bots = useBots(link).filter((bot) => bot.enabled && models.some((profile) => profile.id === bot.profileId && supportsLeadRuntime(profile.runtime)));
   const ancestorBots = new Set<string>();
   const seen = new Set<string>();
   for (let id = plan.fromTaskId; id && !seen.has(id);) {

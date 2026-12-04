@@ -3,11 +3,11 @@ import { isManagedBy, managementRoot, type BotLeadControlInput, type BotLeadLega
 import { call, type HostLink } from "../host/client.js";
 import { useLiveResource } from "../host/live.js";
 import { Modal } from "../lib/Modal.js";
-import { botProfiles } from "./roster.js";
+import { leadBotProfiles } from "./roster.js";
 import type { LeadDirectory } from "./LeadAppointment.js";
 
 function candidates(directory: LeadDirectory) {
-  const profiles = botProfiles(directory.profiles);
+  const profiles = leadBotProfiles(directory.profiles);
   return directory.bots.filter((bot) => bot.enabled && profiles.some((profile) => profile.id === bot.profileId));
 }
 

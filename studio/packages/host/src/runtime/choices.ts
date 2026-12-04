@@ -152,3 +152,14 @@ export const ANTIGRAVITY_PERMISSIONS: PermissionOption[] = [
 export function antigravityPermissionMode(id: string | undefined): AntigravityPermissionMode {
   return id === "sandbox" ? "sandbox" : id === "full-access" ? "full-access" : ANTIGRAVITY_DEFAULT_PERMISSION;
 }
+
+// ---- Pi (pi --mode rpc) -----------------------------------------------------------------------------------------
+
+export const PI_PERMISSIONS: PermissionOption[] = [
+  { id: "full-access", label: "完全访问", description: "Pi 直接执行工具，不提供 Studio 的只读沙箱或逐项审批。" },
+];
+
+export const DEEPSEEK_PERMISSIONS: PermissionOption[] = [
+  { id: "read-only", label: "只读", description: "只提供读文件、列目录和只读 AMO 工具，不执行命令或写文件。" },
+  { id: "full-access", label: "完全访问", description: "允许直接读写文件和执行命令，没有逐项审批。" },
+];

@@ -1,4 +1,4 @@
-import { defaultBotPermission, supportsBotRuntime, taskManagement, type BotLeadTerm, type BotLeadTermRef, type Id, type Session, type Task } from "@amo-studio/protocol";
+import { readOnlyBotPermission, supportsLeadRuntime, taskManagement, type BotLeadTerm, type BotLeadTermRef, type Id, type Session, type Task } from "@amo-studio/protocol";
 import { BotLeadStore, leadSessionShape, matchesLeadTerm } from "../store/bot-leads.js";
 import type { Store } from "../store/store.js";
 import { HostError } from "./shared.js";
@@ -63,7 +63,7 @@ function managementPaused(store: Store, sessionId: Id): boolean {
 export function isLocalLeadSession(store: Store, session: Session, options?: { allowPaused?: boolean; allowArchived?: boolean }): boolean {
   const restoring = options?.allowArchived === true && !!session.archivedAt && session.writer === "archived";
   if (!session.taskId || session.kind !== "main" || session.parentId || (!restoring && (session.archivedAt || session.writer !== "workbench")) ||
-      session.botLeadTerm || !session.runtimeRef || !supportsBotRuntime(session.runtime) || session.options.permission !== defaultBotPermission(session.runtime)) return false;
+      session.botLeadTerm || !session.runtimeRef || !supportsLeadRuntime(session.runtime) || session.options.permission !== readOnlyBotPermission(session.runtime)) return false;
   const task = store.getTask(session.taskId);
   if (!task?.lead || task.leadMode !== "local" || task.botId || session.workspaceId !== task.workspaceId ||
       leadScopeIssue(store, task, false) || hasLeadAppointment(store, task.id)) return false;

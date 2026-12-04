@@ -1,5 +1,5 @@
-import type { BotInput } from "./bots.js";
-import type { Id, SessionOptions, SessionRuntime, Timestamp } from "./entities.js";
+import type { BotInput, BotRuntime } from "./bots.js";
+import type { Id, SessionOptions, Timestamp } from "./entities.js";
 
 export type BotLeadTermRef = { termId: Id; generation: number };
 
@@ -16,7 +16,7 @@ export type BotLeadSource = BotLeadUserSource
   | { kind: "legacy-binding" };
 
 export type BotLeadConfigSnapshot = Pick<BotInput, "name" | "avatar" | "purpose" | "profileId" | "skills"> & {
-  runtime: Extract<SessionRuntime, "codex" | "claude" | "dsh">;
+  runtime: BotRuntime;
   options: Pick<SessionOptions, "model" | "effort" | "fast"> & { permission: "read-only" | "plan" };
 };
 

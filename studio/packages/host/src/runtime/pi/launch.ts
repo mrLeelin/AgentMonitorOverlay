@@ -94,3 +94,46 @@ export function piMcpExtension(dir: string): string {
   if (!existsSync(file) || readFileSync(file, "utf8") !== MCP_EXTENSION) writeFileSync(file, MCP_EXTENSION, "utf8");
   return file;
 }
+
+export const PI_LEAD_TOOLS = ["read", "grep", "find", "ls", "amo_studio"] as const;
+
+// The coordinator loads only this explicit extension, so user and project extensions cannot add execution tools.
+const LEAD_EXTENSION = `export default function (pi) {
+  const allowedTools = ${JSON.stringify(PI_LEAD_TOOLS)};
+  const server = Object.values(JSON.parse(process.env.AMO_PI_MCP_SERVERS || "{}"))[0];
+  delete process.env.AMO_PI_MCP_SERVERS;
+  if (!server?.url) throw new Error("Studio MCP is required for a Pi coordinator.");
+  const request = async (method, params, signal) => {
+    const response = await fetch(server.url, {
+      method: "POST",
+      headers: { ...server.headers, "Content-Type": "application/json", Accept: "application/json, text/event-stream" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+      signal,
+    });
+    if (!response.ok) throw new Error("Studio MCP request failed: " + response.status);
+    const reply = await response.json();
+    if (reply.error) throw new Error(reply.error.message);
+    return reply.result;
+  };
+  pi.registerTool({
+    name: "amo_studio",
+    label: "AMO Studio",
+    description: "Call Studio coordination tools. Omit name to list available tools and their input schemas.",
+    parameters: { type: "object", properties: { name: { type: "string" }, arguments: { type: "object", additionalProperties: true } }, additionalProperties: false },
+    async execute(_id, input, signal) {
+      if (input.name) return request("tools/call", { name: input.name, arguments: input.arguments || {} }, signal);
+      const result = await request("tools/list", {}, signal);
+      return { content: [{ type: "text", text: JSON.stringify(result.tools) }] };
+    },
+  });
+  pi.on("session_start", () => pi.setActiveTools(allowedTools));
+  pi.on("tool_call", (event) => allowedTools.includes(event.toolName) ? undefined : { block: true, reason: "Studio coordinators use read-only tools." });
+};
+`;
+
+export function piLeadExtension(dir: string): string {
+  mkdirSync(dir, { recursive: true });
+  const file = join(dir, "amo-lead.mjs");
+  if (!existsSync(file) || readFileSync(file, "utf8") !== LEAD_EXTENSION) writeFileSync(file, LEAD_EXTENSION, "utf8");
+  return file;
+}

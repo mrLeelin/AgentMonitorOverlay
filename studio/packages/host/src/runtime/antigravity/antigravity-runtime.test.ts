@@ -1,8 +1,8 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ModelProfile, SessionItem } from "@amo-studio/protocol";
 import { removeTempDir } from "@amo-studio/testkit";
 import { startHostServer } from "../../http/server.js";
@@ -14,6 +14,7 @@ import { RuntimeRouter } from "../runtime.js";
 import { AntigravityRuntime, parseAntigravityModels } from "./antigravity-runtime.js";
 import { agyUnavailable, resolveAgyCommand } from "./launch.js";
 import { describeAgyTool } from "./transcript.js";
+import { parseAntigravityUsage } from "./usage.js";
 
 const MOCK_AGENT = fileURLToPath(new URL("../../../../testkit/scripts/mock-agy-acp.mjs", import.meta.url));
 const PROFILE: ModelProfile = { id: "antigravity", label: "Antigravity", runtime: "antigravity", provider: null, model: null };
@@ -107,6 +108,37 @@ describe("Antigravity CLI locator and parsers", () => {
     expect(() => peerPermission({ runtime: "codex", permission: "read-only" }, "antigravity", null, null)).toThrow(/暂不支持只读/);
     expect(peerPermission({ runtime: "codex", permission: "workspace-write" }, "antigravity", "write", null)).toBe("ask");
   });
+
+  it("parses agy usage JSON for Gemini windows, ordering 5h before weekly and ignoring epoch-zero resets", () => {
+    const windows = parseAntigravityUsage(JSON.stringify({
+      status: "SUCCESS",
+      command: {
+        name: "usage",
+        data: {
+          groups: [
+            {
+              name: "Claude and GPT models",
+              buckets: [
+                { id: "3p-5h", name: "Five Hour Limit Remaining", window: "5h", remaining_fraction: 1, reset_time: "1970-01-01T00:00:00Z" },
+              ],
+            },
+            {
+              name: "Gemini Models",
+              buckets: [
+                { id: "gemini-weekly", name: "Weekly Limit Remaining", window: "weekly", remaining_fraction: 0.5964, reset_time: "2026-12-09T11:30:57Z" },
+                { id: "gemini-5h", name: "Five Hour Limit Remaining", window: "5h", remaining_fraction: 0.9034, reset_time: "1970-01-01T00:00:00Z" },
+              ],
+            },
+          ],
+        },
+      },
+    }));
+    expect(windows).toEqual([
+      { label: "Gemini 5 小时", usedPercent: 10, resetsAt: null },
+      { label: "Gemini 每周", usedPercent: 40, resetsAt: "2026-12-09T11:30:57.000Z" },
+    ]);
+    expect(() => parseAntigravityUsage(JSON.stringify({ status: "ERROR", error: "Authentication required" }))).toThrow(/Antigravity 尚未登录/);
+  });
 });
 
 describe("AntigravityRuntime lifecycle (mock ACP)", () => {
@@ -137,6 +169,36 @@ describe("AntigravityRuntime lifecycle (mock ACP)", () => {
     });
     return { root, wsDir, store, ws, task, runtime };
   }
+
+  it("lists Gemini skills from the user's home and actual working tree even when the ACP process is closed", async () => {
+    const { root, wsDir, ws, task, runtime } = setup();
+    const writeSkill = (parent: string, name: string) => {
+      const folder = join(parent, name);
+      mkdirSync(folder, { recursive: true });
+      const file = join(folder, "SKILL.md");
+      writeFileSync(file, `---\nname: ${name}\ndescription: Example skill\n---\n\nExample instructions.\n`);
+      return realpathSync(file);
+    };
+    const global = writeSkill(join(root, "test-skill-home", ".gemini", "config", "skills"), "global-review");
+    writeSkill(join(wsDir, ".agents", "skills"), "workspace-only");
+    const repo = join(root, "worktree");
+    const cwd = join(repo, "subfolder");
+    mkdirSync(cwd, { recursive: true });
+    writeFileSync(join(repo, ".git"), "gitdir: ../shared/.git/worktrees/worktree\n");
+    const project = writeSkill(join(repo, ".agents", "skills"), "project-review");
+    const draft = await runtime.listProfileCommands(PROFILE.id, ws);
+    expect(draft.commands.map((c) => c.name)).toEqual(["workspace-only", "global-review"]);
+
+    const session = await runtime.startSession({ taskId: task.id, topicId: null, profileId: PROFILE.id, workspace: ws, cwd });
+    const active = await runtime.listCommands(session.id);
+    expect(active.commands).toContainEqual(expect.objectContaining({ name: "plan", group: "custom" }));
+    await runtime.closeAll();
+    const cold = await runtime.listCommands(session.id);
+    expect(cold.commands).toEqual([
+      { name: "project-review", description: "Example skill", group: "skill", skillPath: project, skillScope: "project" },
+      { name: "global-review", description: "Example skill", group: "skill", skillPath: global, skillScope: "global" },
+    ]);
+  });
 
   it("discovers models, runs turns with thought/tools/usage, and resumes after idle close", async () => {
     const { store, ws, task, runtime } = setup();
@@ -253,12 +315,82 @@ describe("AntigravityRuntime lifecycle (mock ACP)", () => {
   it("explains authentication errors cleanly and rejects read-only lead tasks", async () => {
     const { store, ws, runtime } = setup({ MOCK_AGY_AUTH_FAIL: "1" });
     await expect(runtime.choices("antigravity")).rejects.toThrow(/Antigravity 尚未登录/);
+    const authUsage = await runtime.usage("antigravity", true);
+    expect(authUsage?.windows).toEqual([]);
+    expect(authUsage?.note).toMatch(/Antigravity 尚未登录/);
 
-    const lead = store.createTask({ title: "主控", workspaceId: ws.id, lead: true });
-    await expect(runtime.startSession({ taskId: lead.id, topicId: null, profileId: "antigravity", workspace: ws, text: "hi" })).rejects.toThrow(/暂不支持只读模式或只读主控/);
   });
 
-  it("offline probe against local agy.exe returns real models without spending turns", async () => {
+  it("starts a coordinator in plan mode and rejects native approval requests", async () => {
+    const { root, store, ws, runtime } = setup();
+    const lead = store.createTask({ title: "主控", workspaceId: ws.id, lead: true });
+    const session = await runtime.startSession({ taskId: lead.id, topicId: null, profileId: "antigravity", workspace: ws,
+      options: { permission: "full-access" }, text: "核对 [[ask: npm test]]" });
+    expect(session.options.permission).toBe("read-only");
+    expect(store.getKv(`antigravity-lead-readonly:${session.id}`)?.value).toBe(session.runtimeRef);
+    expect(JSON.parse(readFileSync(join(root, "antigravity", "lead-profile", ".gemini", "antigravity-cli", "settings.json"), "utf8"))
+      .permissions.deny).toEqual(expect.arrayContaining(["command(*)", "write_file(*)"]));
+    await vi.waitFor(() => expect(store.listItems(session.id)).toContainEqual(expect.objectContaining({ type: "tool", status: "failed" })));
+    expect(store.listItems(session.id).some((item) => item.type === "approval")).toBe(false);
+    await expect(runtime.runCommand(session.id, "mode", "auto")).rejects.toThrow("主控不运行原生会话命令");
+  });
+
+  it("runs ordinary Bot chats with injected instructions instead of rejecting them as read-only", async () => {
+    const { store, ws, runtime } = setup();
+    const botTask = store.createTask({ title: "AGY Bot", workspaceId: ws.id });
+    store.db.prepare("INSERT INTO studio_bots (id, name_key, task_id, data) VALUES (?, ?, ?, ?)").run(
+      "bot-agy", "agy bot", botTask.id,
+      JSON.stringify({ name: "AGY Bot", profileId: "antigravity", permission: "ask", purpose: "只回复中文", memory: "", workspaceId: null, enabled: true }),
+    );
+    const session = await runtime.startSession({
+      taskId: botTask.id,
+      topicId: null,
+      profileId: "antigravity",
+      workspace: ws,
+      developerInstructions: "你是 AGY Bot。\n\n【职责】\n只回复中文",
+      text: "你好",
+    });
+    await waitFor(() => store.getSession(session.id)?.status === "idle");
+    const reply = store.listItems(session.id).find((i): i is Extract<SessionItem, { type: "agent" }> => i.type === "agent");
+    expect(reply?.markdown).toContain("只回复中文");
+    expect(reply?.markdown).toContain("你好");
+  });
+
+  it("reads Gemini subscription usage on refresh, caches it, and returns null when agy is not installed", async () => {
+    const { runtime } = setup();
+    expect(runtime.cachedUsage("antigravity")).toBeNull();
+    const initial = await runtime.usage("antigravity", false);
+    expect(initial).toMatchObject({ profileId: "antigravity", label: "Antigravity", windows: [], note: "展开刷新后显示", updatedAt: null });
+
+    const refreshed = await runtime.usage("antigravity", true);
+    expect(refreshed?.note).toBeNull();
+    expect(refreshed?.updatedAt).toBeTruthy();
+    expect(refreshed?.windows.map((w) => [w.label, w.usedPercent])).toEqual([
+      ["Gemini 5 小时", 10],
+      ["Gemini 每周", 40],
+    ]);
+    expect(refreshed?.windows[0]?.resetsAt).toBeTruthy();
+    expect(runtime.cachedUsage("antigravity")).toEqual(refreshed);
+    expect(await runtime.usage("antigravity", false)).toEqual(refreshed);
+
+    // Without agy installed on PATH / LOCALAPPDATA, usage() returns null so the footer stays clean.
+    const root = mkdtempSync(join(tmpdir(), "amo-studio-test-agy-missing-"));
+    const store = new Store(join(root, "studio.db"));
+    const missing = new AntigravityRuntime({
+      store,
+      profiles: [PROFILE],
+      dir: join(root, "antigravity"),
+      env: { PATH: "", Path: "", LOCALAPPDATA: join(root, "none"), HOME: join(root, "none"), USERPROFILE: join(root, "none") },
+    });
+    cleanups.push(async () => {
+      await missing.closeAll();
+      store.close();
+      removeTempDir(root);
+    });
+    expect(await missing.usage("antigravity", true)).toBeNull();
+  });
+
+  it("offline probe against local agy.exe returns real models and Gemini usage without spending turns", async () => {
     const localBin = resolveAgyCommand();
     if (!localBin) return;
     const root = mkdtempSync(join(tmpdir(), "amo-studio-test-agy-real-probe-"));
@@ -275,5 +407,9 @@ describe("AntigravityRuntime lifecycle (mock ACP)", () => {
     expect(choices.source).toBe("cli");
     expect(choices.models.length).toBeGreaterThan(0);
     expect(choices.models.some((m) => m.id.includes("gemini"))).toBe(true);
+
+    const usage = await runtime.usage("antigravity", true);
+    expect(usage).not.toBeNull();
+    expect(usage!.windows.length > 0 || !!usage!.note).toBe(true);
   }, 30_000);
 });

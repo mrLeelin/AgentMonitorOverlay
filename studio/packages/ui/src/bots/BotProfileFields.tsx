@@ -1,4 +1,4 @@
-import { botMascotAvatar, botMascotId, defaultBotPermission, PICKABLE_BOT_MASCOT_IDS, projectWorkspaces, type BotInput, type ModelProfile, type Workspace } from "@amo-studio/protocol";
+import { botMascotAvatar, botMascotId, defaultBotPermission, PICKABLE_BOT_MASCOT_IDS, projectWorkspaces, supportsReadOnlyBotRuntime, type BotInput, type ModelProfile, type Workspace } from "@amo-studio/protocol";
 import { useId, useRef, useState } from "react";
 import { IconChevronDown, IconChevronRight, IconEnvironment } from "../chat/icons.js";
 import { EffortPicker } from "../chat/EffortPicker.js";
@@ -57,7 +57,8 @@ export function BotModelField({ link, profiles, draft, change, disabled }: { lin
   const catalogs = useChoicesFor(link, open ? choices.map((p) => p.id) : []);
   const close = () => { setOpen(false); trigger.current?.focus(); };
   const title = modelName(model) ?? draft.model ?? current?.label ?? "选择模型";
-  const readOnlyPermission = defaultBotPermission(current?.runtime ?? "");
+  const defaultPermission = defaultBotPermission(current?.runtime ?? "");
+  const readOnlySupported = !current || supportsReadOnlyBotRuntime(current.runtime);
   const loadingCatalog = !!current && !catalog && !error;
   const effortHint = draft.effort ? `${effortLabel(draft.effort)} · 已保存` : loadingCatalog ? "正在读取…" : "此型号不提供强度设置";
   const fastProps = { fast: model?.fast, value: draft.fast ?? catalog?.defaultFast, onChange: (fast: boolean) => change("fast", fast), disabled };
@@ -98,9 +99,10 @@ export function BotModelField({ link, profiles, draft, change, disabled }: { lin
     </div>
     <div className="bot-permission-panel">
       <div className="tray-h">权限 <span className="tray-note">新聊天生效</span></div>
-      {catalog?.permissions.length ? <PermissionTiles choices={catalog} value={draft.permission ?? readOnlyPermission} onChange={(id) => change("permission", id)} disabled={disabled}
-        descriptions={{ [readOnlyPermission]: "只读项目文件，不能写入" }} />
+      {catalog?.permissions.length ? <PermissionTiles choices={catalog} value={draft.permission ?? defaultPermission} onChange={(id) => change("permission", id)} disabled={disabled}
+        descriptions={readOnlySupported ? { [defaultPermission]: "只读项目文件，不能写入" } : undefined} />
         : <small className="settings-hint">{loadingCatalog ? "正在读取…" : "暂无可选权限"}</small>}
+      {!readOnlySupported && <small className="settings-hint">这里的权限用于聊天和执行任务。担任主控时使用只读会话。</small>}
     </div>
     {error && <small className="form-error">{error}</small>}
   </>;

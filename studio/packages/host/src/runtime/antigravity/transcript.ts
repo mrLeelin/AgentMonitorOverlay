@@ -1,11 +1,11 @@
-import type { ApprovalKind, FileDiff, Id, SessionItem, SlashCommand, ToolFields, ToolKind, ToolStatus } from "@amo-studio/protocol";
+import type { ApprovalKind, FileDiff, Id, SessionItem, ToolFields, ToolKind, ToolStatus } from "@amo-studio/protocol";
 import { newId } from "../../store/store.js";
 import type { RuntimeCore } from "../runtime.js";
 import { classifyCommand, fileDiff, formatInput, head, shortPath, tail, textDiff } from "../items.js";
 
 // Antigravity ACP (`agy acp`) `session/update` notifications mapped to Studio SessionItems.
 // Antigravity streams incremental text/thought chunks, tool_call / tool_call_update (with ACP `kind` and optional diff
-// content blocks), usage_update (context used & window), and available_commands_update.
+// content blocks) and usage_update (context used & window).
 
 export interface AgyAcpUpdate {
   sessionUpdate: string;
@@ -27,13 +27,11 @@ export class AntigravityTranscript {
   private turn: { turnId: string; itemId: Id } | null = null;
   private last: { type: "agent" | "reasoning"; messageId: string | undefined; itemId: Id } | null = null;
   private readonly tools = new Map<string, { itemId: Id; name: string; kind?: string; rawInput: unknown }>();
-  private commands: SlashCommand[] = [];
 
   constructor(
     private readonly core: RuntimeCore,
     private readonly sessionId: Id,
     private readonly cwd?: string,
-    private readonly onCommands?: (commands: SlashCommand[]) => void,
     private readonly onConfigOptions?: (options: unknown[]) => void,
   ) {}
 
@@ -43,10 +41,6 @@ export class AntigravityTranscript {
 
   turnItemId(): Id | null {
     return this.turn?.itemId ?? null;
-  }
-
-  availableCommands(): SlashCommand[] {
-    return this.commands;
   }
 
   openTurn(): void {
@@ -145,14 +139,6 @@ export class AntigravityTranscript {
           if (context === 0 && (it.usage?.context ?? 0) > 0) return it;
           return { ...it, usage: { input: it.usage?.input ?? 0, cachedInput: it.usage?.cachedInput ?? 0, output: it.usage?.output ?? 0, reasoning: 0, context, ...(window ? { contextWindow: window } : {}) } };
         });
-        return;
-      }
-      case "available_commands_update": {
-        if (!Array.isArray(u.availableCommands)) return;
-        this.commands = u.availableCommands
-          .filter((c): c is { name: string; description?: string } => !!c && typeof c === "object" && typeof (c as { name?: unknown }).name === "string")
-          .map((c) => ({ name: c.name, description: typeof c.description === "string" ? c.description : "", group: "custom" as const }));
-        this.onCommands?.(this.commands);
         return;
       }
       case "config_option_update": {

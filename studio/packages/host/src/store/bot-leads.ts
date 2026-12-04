@@ -250,7 +250,7 @@ export class BotLeadStore {
 }
 
 export function leadSessionShape(store: Store, session: Session, term: BotLeadTerm): boolean {
-  const nativeProof = session.runtime === "codex" || session.runtime === "dsh" ? store.getKv(`${session.runtime}-lead-readonly:${session.id}`)?.value : session.runtimeRef;
+  const nativeProof = session.runtime === "claude" ? session.runtimeRef : store.getKv(`${session.runtime}-lead-readonly:${session.id}`)?.value;
   return session.taskId === term.taskId && session.kind === "main" && !session.parentId && !session.archivedAt && session.writer === "workbench"
     && !!session.runtimeRef && session.profileId === term.snapshot.profileId && session.runtime === term.snapshot.runtime && session.options.permission === term.snapshot.options.permission
     && nativeProof === session.runtimeRef && matchesLeadTerm(session.botLeadTerm ?? null, term);

@@ -10,7 +10,7 @@ import { scanSkillSource } from "../cli/skill-catalog.js";
 const SHARED_SKILLS_KEY = "bots.sharedSkills";
 const caseKey = (path: string) => process.platform === "win32" ? path.toLowerCase() : path;
 const key = (...parts: string[]) => JSON.stringify(parts);
-const runtimeLabel = { codex: "Codex", claude: "Claude Code", dsh: "DSH" } as Record<string, string>;
+const runtimeLabel = { codex: "Codex", claude: "Claude Code", dsh: "DSH", antigravity: "Antigravity", pi: "Pi" } as Record<string, string>;
 
 export function botSkillRefs(raw: unknown, shared = false): BotSkillRef[] {
   if (!Array.isArray(raw) || raw.length > BOT_SKILL_LIMIT) throw new HostError("bad_request", `最多可设置 ${BOT_SKILL_LIMIT} 个技能。`);

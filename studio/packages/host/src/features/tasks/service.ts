@@ -13,7 +13,7 @@ import { readBotFiles } from "../bots/files.js";
 import { configuredBotSkills } from "../bots/skills.js";
 import { assertPlaneManagedBase, isPlaneBotWorker, planeBotWorkerSession, planeBotWorkspaceId, planeManagedMemberVersion, planeManagedScope, planeSelfTestTask, planeSharedUnityWorker } from "../../store/plane-bot.js";
 import { keepStartedInPlace, leadPolicyRoot, leadTreeRoot, underIncludingArchived, usesLeadTree } from "../../store/lead-tree.js";
-import { defaultBotPermission, supportsBotRuntime } from "@amo-studio/protocol";
+import { readOnlyBotPermission, supportsBotRuntime, supportsLeadRuntime } from "@amo-studio/protocol";
 import { createForkWorktree } from "../sessions/fork-worktree.js";
 import { TaskLeadPromotion } from "./lead-promotion.js";
 import { currentMessagePurpose, keepsAcceptance } from "../../runtime/message-purpose.js";
@@ -473,8 +473,7 @@ export class TasksFeature extends Feature<"canvases" | "config" | "mcp" | "remot
       // A former lead can load writable tools as a worker. Its old isolation proof must not survive another promotion.
       if (clean.lead === false && current.lead) {
         for (const session of this.store.listSessions({ taskId: id })) {
-          this.store.setKv(`codex-lead-readonly:${session.id}`, "");
-          this.store.setKv(`dsh-lead-readonly:${session.id}`, "");
+          if (supportsLeadRuntime(session.runtime) && session.runtime !== "claude") this.store.deleteKv(`${session.runtime}-lead-readonly:${session.id}`);
         }
       }
       this.publish({ type: "task.upserted", task });
@@ -694,7 +693,7 @@ export class TasksFeature extends Feature<"canvases" | "config" | "mcp" | "remot
   private checkLocalLeadInput(input: NewSessionInput): void {
     const profile = this.requireProfile(input.profileId);
     if (input.resumeFrom) throw new HostError("bad_request", "主控任务需要新建只读会话。");
-    if (!supportsBotRuntime(profile.runtime) || profile.unavailable || profile.hidden) throw new HostError("bad_request", "请选择支持只读主控的 Codex、Claude 或 DeepSeek 模型渠道。");
+    if (!supportsLeadRuntime(profile.runtime) || profile.unavailable || profile.hidden) throw new HostError("bad_request", "请选择可用的本机模型渠道。");
   }
 
   /** Includes forks: an in-flight runtime request may not have saved its session yet. */
@@ -822,7 +821,7 @@ export class TasksFeature extends Feature<"canvases" | "config" | "mcp" | "remot
     };
     check();
     const options = await this.withDefaults(input.profileId, executor ? { ...executor.options } : sessionOptions(input.options));
-    if (original?.leadMode === "local") options.permission = defaultBotPermission(this.requireProfile(input.profileId).runtime);
+    if (original?.leadMode === "local") options.permission = readOnlyBotPermission(this.requireProfile(input.profileId).runtime);
     // MCP 设置 (2026-11-04): no level of its own for a task; a new session goes on with the task's latest choices.
     if (!options.mcp) {
       const inherited = this.f.mcp.inherited(owner.taskId);

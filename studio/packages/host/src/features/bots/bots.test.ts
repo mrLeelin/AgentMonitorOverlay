@@ -11,11 +11,13 @@ import { CodexRuntime } from "../../runtime/codex/codex-runtime.js";
 import { FakeServers } from "../../runtime/codex/fake-servers.test-support.js";
 import { HostService } from "../../service.js";
 import { Store } from "../../store/store.js";
-import { botPermission, botSessionPrompt } from "./data.js";
+import { botPermission, botPromptText, botSessionPrompt, botSessionPromptKey, isReadOnlyTask } from "./data.js";
 
 const profiles: ModelProfile[] = [
   { id: "mock", label: "Mock", runtime: "codex", provider: null, model: null },
   { id: "dsh-memory-fixture", label: "DSH", runtime: "dsh", provider: null, model: null },
+  { id: "antigravity", label: "Antigravity", runtime: "antigravity", provider: null, model: null },
+  { id: "pi", label: "Pi", runtime: "pi", provider: null, model: null },
 ];
 const input = { name: "审核员", profileId: "mock", purpose: "Review changes", memory: "Read staged changes", workspaceId: null, enabled: true };
 const cleanup: Array<() => Promise<void>> = [];
@@ -333,6 +335,40 @@ it("validates Bot permission choices against the runtime and the selected Claude
   expect(() => botPermission("auto", "claude", "https://provider.example")).toThrow("第三方模型");
   expect(botPermission("full-access", "dsh")).toBe("full-access");
   expect(() => botPermission("full-auto", "dsh")).toThrow("支持的权限");
+  expect(botPermission("full-access", "deepseek")).toBe("full-access");
+  expect(() => botPermission("full-auto", "deepseek")).toThrow("支持的权限");
+  expect(botPermission(null, "antigravity")).toBe("ask");
+  expect(botPermission("sandbox", "antigravity")).toBe("sandbox");
+  expect(() => botPermission("read-only", "antigravity")).toThrow("支持的权限");
+  expect(botPermission(null, "pi")).toBe("full-access");
+  expect(() => botPermission("ask", "pi")).toThrow("支持的权限");
+});
+
+it("allows Antigravity and Pi Bots to coordinate with isolated permissions, without changing their chat defaults", () => {
+  const { host, store, root } = start();
+  const agy = host.bots.save({ ...input, name: "AGY 助手", profileId: "antigravity" });
+  const pi = host.bots.save({ ...input, name: "Pi 助手", profileId: "pi" });
+  expect(agy.permission).toBe("ask");
+  expect(pi.permission).toBe("full-access");
+  expect(() => host.bots.save({ ...input, name: "AGY Fast", profileId: "antigravity", fast: true })).toThrow("快速模式");
+  expect(() => host.bots.save({ ...input, name: "Pi Fast", profileId: "pi", fast: true })).toThrow("快速模式");
+  expect(() => host.bots.requirePlanningBot(agy.id)).toThrow("只读");
+  expect(() => host.bots.requirePlanningBot(pi.id)).toThrow("只读");
+  const ws = store.addWorkspace({ name: "Proj", path: join(root, "proj") });
+  const lead = store.createTask({ title: "Lead", workspaceId: ws.id, lead: true });
+  expect(host.botLeads.middleLeadChoices(lead.id).map((entry) => entry.id)).toEqual(expect.arrayContaining([agy.id, pi.id]));
+
+  const botTask = store.createTask({ title: "AGY Bot", workspaceId: ws.id });
+  store.db.prepare("UPDATE studio_bots SET task_id = ? WHERE id = ?").run(botTask.id, agy.id);
+  expect(isReadOnlyTask(store, botTask.id, "antigravity", { permission: "ask" })).toBe(false);
+  expect(isReadOnlyTask(store, botTask.id, "pi", { permission: "full-access" })).toBe(false);
+  expect(isReadOnlyTask(store, lead.id, "antigravity", { permission: "ask" })).toBe(true);
+
+  const session = store.createSession({ taskId: botTask.id, topicId: null, parentId: null, kind: "main", profileId: "antigravity", runtime: "antigravity", runtimeRef: "agy-ref", workspaceId: ws.id, title: "主聊天", status: "idle", writer: "workbench", options: { permission: "ask" } });
+  const persona = "你是 AGY 助手。\n\n【职责】\nReview changes\n\n【记忆】\nRead staged changes";
+  store.setKv(botSessionPromptKey(session.id), `${persona}\n\n【Bot 技能】\n- "demo"`);
+  expect(botPromptText(store, session.id, botTask.id, ["user-1"], "你好")).toBe(`${persona}\n\n【Bot 技能】\n- "demo"\n\n你好`);
+  expect(botPromptText(store, session.id, botTask.id, ["bot-request:req-1"], `${persona}\n\n【本次请求】\n帮我看下`)).toBe(`【Bot 技能】\n- "demo"\n\n${persona}\n\n【本次请求】\n帮我看下`);
 });
 
 it("stores a square PNG avatar, preserves it on older input and resets it with null", () => {

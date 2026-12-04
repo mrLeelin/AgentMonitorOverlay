@@ -1,5 +1,5 @@
 import type { BotGroup, BotInput, ModelProfile, Session, StudioBot } from "@amo-studio/protocol";
-import { supportsBotRuntime } from "@amo-studio/protocol";
+import { supportsBotRuntime, supportsLeadRuntime } from "@amo-studio/protocol";
 import { call, type HostLink } from "../host/client.js";
 import { sharedLive } from "../host/shared.js";
 
@@ -36,6 +36,7 @@ export function groupMembers(group: BotGroup, bots: readonly StudioBot[]): Studi
 }
 
 export const botProfiles = (profiles: readonly ModelProfile[]) => profiles.filter((profile) => supportsBotRuntime(profile.runtime) && !profile.unavailable && !profile.hidden);
+export const leadBotProfiles = (profiles: readonly ModelProfile[]) => profiles.filter((profile) => supportsLeadRuntime(profile.runtime) && !profile.unavailable && !profile.hidden);
 
 export function newBotDraft(profiles: readonly ModelProfile[]): BotInput {
   return { name: "", purpose: "", memory: "", profileId: botProfiles(profiles)[0]?.id ?? "", workspaceId: null, enabled: true };

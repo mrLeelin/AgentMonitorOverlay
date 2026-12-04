@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ChangeEvent, type ReactNode } from "react";
-import { DEFAULT_BOT_PREFERENCES, supportsBotMemory, type BotInput, type BotSkillRef, type Session, type StateSnapshot, type StudioBot, type StudioSettings } from "@amo-studio/protocol";
+import { DEFAULT_BOT_PREFERENCES, supportsBotMemory, supportsLeadRuntime, type BotInput, type BotSkillRef, type Session, type StateSnapshot, type StudioBot, type StudioSettings } from "@amo-studio/protocol";
 import { call, type HostLink } from "../host/client.js";
 import { IconCheck, IconChevronDown, IconChevronRight, IconEnvironment, IconPlus } from "../chat/icons.js";
 import { ConfirmDialog } from "../lib/ConfirmDialog.js";
@@ -252,10 +252,12 @@ function BotSettingsEditor({ bot: selected, initialSection, link, state, enabled
       <button className="link-btn" type="button" disabled={busy} onClick={() => { editText(undefined); save.discard(); }}>放弃未保存的改动</button>
     </div> : (saving || saved || Object.keys(changes).length > 0) && <p className="settings-hint" role="status">{saving || !saved ? "正在自动保存…" : "已自动保存"}</p>}
   </>;
+  const selectedProfile = state.profiles.find((profile) => profile.id === draft.profileId && !profile.unavailable);
+  const supportsPlane = !selectedProfile || supportsLeadRuntime(selectedProfile.runtime);
   const acceptsMessages = enabled && draft.enabled;
-  const acceptsPlane = acceptsMessages && preferences.allowPlaneIntake !== false;
+  const acceptsPlane = acceptsMessages && supportsPlane && preferences.allowPlaneIntake !== false;
   const hasFeedback = Boolean(actionError || error || saving || saved || Object.keys(changes).length);
-  const memorySupported = supportsBotMemory(state.profiles.find((profile) => profile.id === draft.profileId && !profile.unavailable)?.runtime);
+  const memorySupported = supportsBotMemory(selectedProfile?.runtime);
   const deleteBot = () => setAskDelete(true);
   return <div className={workspace ? "bot-settings-editor bot-settings-sections bot-workspace-settings" : "bot-settings-editor bot-settings-sections"}
     role={workspace ? "region" : undefined} aria-label={workspace ? "Bot 设置" : undefined}>
@@ -269,7 +271,7 @@ function BotSettingsEditor({ bot: selected, initialSection, link, state, enabled
       <button type="button" className="bot-editor-reception" aria-label="接收设置" aria-describedby={receptionStatusId} onClick={() => openSection("reception")}>
         <span id={receptionStatusId} className="bot-reception-status">
           <span data-active={acceptsMessages}>{acceptsMessages ? "消息开启" : "消息暂停"}</span>
-          <span data-active={acceptsPlane}>{acceptsPlane ? "接单开启" : "接单暂停"}</span>
+          <span data-active={acceptsPlane}>{!supportsPlane ? "接单不可用" : acceptsPlane ? "接单开启" : "接单暂停"}</span>
         </span><IconChevronRight />
       </button>
     </header>
@@ -284,7 +286,7 @@ function BotSettingsEditor({ bot: selected, initialSection, link, state, enabled
         {section === "overview" && (workspace ? <BotWorkspaceSettingsOverview botId={id} link={link} draft={draft} state={state} shared={shared} disabled={busy}
           canDelete={!busy && !saving} memorySupported={memorySupported} open={openSection} onConnectors={workspace.onOpenConnectors} onShare={workspace.onShare} onDelete={deleteBot} change={change} />
           : <BotSettingsOverview bot={selected} draft={draft} state={state} shared={shared} chats={chats} open={openSection} />)}
-        {section === "reception" && <BotReceptionSettings draft={draft} enabled={enabled} disabled={busy} change={change} />}
+        {section === "reception" && <BotReceptionSettings draft={draft} enabled={enabled} disabled={busy} supportsPlane={supportsPlane} change={change} />}
         <div className="bot-settings-details" hidden={section !== "runtime"}><div className="bot-editor-identity">
           <BotAvatarPicker draft={draft} busy={busy} change={change} run={perform} />
           <label className="bot-form-field">名称<input className="field" required maxLength={40} disabled={busy} {...textField("name")} /></label>

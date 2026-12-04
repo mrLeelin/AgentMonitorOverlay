@@ -75,7 +75,7 @@ export function ModelsPage({ link, settings }: { link: HostLink; settings: Studi
       <section className="settings-section" aria-label="Antigravity 配置" data-testid="antigravity-section">
         <span className="settings-heading">本机 Antigravity CLI（agy）</span>
         <span className="settings-hint">复用本机 Antigravity App / agy CLI 的登录态（也可通过 GEMINI_API_KEY 认证）。未登录时在终端运行 agy 或 agy acp --login 登录后，点「重新读取型号」。</span>
-        <span className="settings-hint">通过外部 ACP 客户端连接时提供账号可用的 Gemini 系列型号；暂不支持只读主控、终端接管和会话分支。</span>
+        <span className="settings-hint">通过外部 ACP 客户端连接时提供账号可用的 Gemini 系列型号；支持只读主控；暂不支持终端接管和会话分支。</span>
         <button type="button" className="btn-ghost small" onClick={() => reloadProfileChoices(profile.id)} data-testid="antigravity-models-reload">重新读取型号</button>
         {profile.unavailable && <span className="form-error">{profile.unavailable}</span>}
       </section>

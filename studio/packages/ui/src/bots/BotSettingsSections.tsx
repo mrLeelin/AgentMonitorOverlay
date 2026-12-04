@@ -1,5 +1,5 @@
 import { useEffect, useId, useState, type ReactNode } from "react";
-import { DEFAULT_BOT_PREFERENCES, DEFAULT_PLANE_BOT_CONCURRENCY, type BotFiles, type BotInput, type BotPreferences, type BotSkillRef, type DutyItem, type Session, type StateSnapshot, type StudioBot } from "@amo-studio/protocol";
+import { DEFAULT_BOT_PREFERENCES, DEFAULT_PLANE_BOT_CONCURRENCY, defaultBotPermission, type BotFiles, type BotInput, type BotPreferences, type BotSkillRef, type DutyItem, type Session, type StateSnapshot, type StudioBot } from "@amo-studio/protocol";
 import { IconAgent, IconCheck, IconChevronRight, IconClock, IconEdit, IconEnvironment, IconGlobe, IconPeople, IconPlan, IconPlus, IconRead, IconShield, IconThink, IconTrash } from "../chat/icons.js";
 import { setDuty, useDuty } from "../duty/duty.js";
 import { call, type HostLink } from "../host/client.js";
@@ -15,7 +15,11 @@ export type BotSettingsTab = typeof botSettingsTabs[number][0];
 export type BotMemoryPage = "purpose" | "memory" | "notes";
 
 const notificationLabels = { approval: "需要授权", completed: "任务完成", failed: "无法完成" };
-const permissionLabels: Record<string, string> = { "read-only": "只读", plan: "只读", "workspace-write": "工作区可写", acceptEdits: "允许编辑", "full-access": "完全访问", bypassPermissions: "完全访问" };
+const permissionLabels: Record<string, string> = {
+  "read-only": "只读", plan: "只读", "workspace-write": "工作区可写", acceptEdits: "允许编辑",
+  "full-access": "完全访问", "full-auto": "完全访问", bypassPermissions: "完全访问",
+  ask: "询问审批", sandbox: "沙箱限制", default: "每次询问", auto: "帮我审批", "auto-review": "帮我审批", "on-request": "需要时询问",
+};
 
 export function BotPreference({ label, hint, checked, disabled, onChange }: { label: string; hint: string; checked: boolean; disabled: boolean; onChange(on: boolean): void }) {
   const hintId = useId();
@@ -26,7 +30,7 @@ export function BotPreference({ label, hint, checked, disabled, onChange }: { la
   </label>;
 }
 
-export function BotReceptionSettings({ draft, enabled, disabled, change }: { draft: BotInput; enabled: boolean; disabled: boolean; change: ChangeBotDraft }) {
+export function BotReceptionSettings({ draft, enabled, disabled, supportsPlane = true, change }: { draft: BotInput; enabled: boolean; disabled: boolean; supportsPlane?: boolean; change: ChangeBotDraft }) {
   const preferences = draft.preferences ?? DEFAULT_BOT_PREFERENCES;
   const acceptsPlane = preferences.allowPlaneIntake !== false;
   const limit = preferences.planeConcurrency ?? DEFAULT_PLANE_BOT_CONCURRENCY;
@@ -48,8 +52,8 @@ export function BotReceptionSettings({ draft, enabled, disabled, change }: { dra
     </section>
     <section className="bot-settings-card" aria-label="Plane 工单">
       <h4>Plane 工单</h4>
-      <BotPreference label="接收 Plane 工单" hint={draft.enabled ? "开启后，可在团队看板把新工单交给此 Bot。已接工单可继续处理。" : "恢复接收消息后，这项设置才会生效。"}
-        checked={acceptsPlane} disabled={disabled} onChange={(allowPlaneIntake) => change("preferences", { ...preferences, allowPlaneIntake })} />
+      <BotPreference label="接收 Plane 工单" hint={!supportsPlane ? "当前模型渠道不能接收 Plane 工单，请选择可用的本机模型。" : draft.enabled ? "开启后，可在团队看板把新工单交给此 Bot。已接工单可继续处理。" : "恢复接收消息后，这项设置才会生效。"}
+        checked={supportsPlane && acceptsPlane} disabled={disabled || !supportsPlane} onChange={(allowPlaneIntake) => change("preferences", { ...preferences, allowPlaneIntake })} />
       <label className="bot-preference">
         <span><strong>同时执行工单数</strong><small className={valid ? "settings-hint" : "form-error"} id={limitHint}>
           {valid ? "超过这个数量的新工单会排队，有空位时自动开始。" : "请输入大于 0 的整数。"}
@@ -87,7 +91,7 @@ export function BotSettingsOverview({ bot, draft, state, shared, chats, open }: 
   return <div className="bot-settings-summary">
     <section className="bot-settings-card"><h4>运行配置</h4>
       <OverviewRow label="模型" value={draft.model ?? profile?.label ?? "请选择模型"} open={() => open("runtime")} />
-      <OverviewRow label="执行权限" value={permissionLabels[draft.permission ?? "read-only"] ?? "自定义权限"} open={() => open("runtime")} />
+      <OverviewRow label="执行权限" value={permissionLabels[draft.permission ?? defaultBotPermission(profile?.runtime ?? "")] ?? "自定义权限"} open={() => open("runtime")} />
       <OverviewRow label="默认项目" value={workspace?.name ?? "公共目录"} open={() => open("runtime")} />
     </section>
     <section className="bot-settings-card bot-settings-memory-card"><h4>角色与记忆</h4>
@@ -170,7 +174,7 @@ export function BotWorkspaceSettingsOverview({ botId, link, draft, state, shared
       <h4>智能体</h4>
       <div className="bot-workspace-settings-group">
         <WorkspaceSettingsRow label="模型" icon={<IconAgent />} value={draft.model ?? profile?.label ?? "请选择模型"} onOpen={runtime} />
-        <WorkspaceSettingsRow label="权限" icon={<IconShield />} value={permissionLabels[draft.permission ?? "read-only"] ?? "自定义权限"} onOpen={runtime} />
+        <WorkspaceSettingsRow label="权限" icon={<IconShield />} value={permissionLabels[draft.permission ?? defaultBotPermission(profile?.runtime ?? "")] ?? "自定义权限"} onOpen={runtime} />
         <WorkspaceSettingsRow label="电脑" icon={<IconEnvironment />} value="本地 Windows" onOpen={runtime} />
         <WorkspaceSettingsRow label="接收与接单" icon={<IconCheck />} value={draft.enabled ? "消息开启" : "消息暂停"} onOpen={() => open("reception")} />
         {workspace && <WorkspaceSettingsRow label="默认项目" icon={<IconPlan />} value={workspace.name} onOpen={runtime} />}

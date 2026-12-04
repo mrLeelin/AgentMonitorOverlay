@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { StateSnapshot, Task, TaskAcceptanceCheck, TaskResultHeader, Topic, Workspace } from "@amo-studio/protocol";
+import type { ModelProfile, StateSnapshot, Task, TaskAcceptanceCheck, TaskResultHeader, Topic, Workspace } from "@amo-studio/protocol";
 import { appointmentTargets, leadTargetLabel, operationKey } from "./LeadAppointment.js";
 import { readLeadResult } from "./LeadWorkflow.js";
+import { botProfiles, leadBotProfiles } from "./roster.js";
 import { canvasBridgeView, focusCanvasTarget } from "./lead-navigation.js";
 import { applyEvent } from "../host/useHostState.js";
 import { canvasContextHints } from "../canvas/useContextHints.js";
@@ -68,5 +69,21 @@ describe("local Bot lead UI", () => {
     await expect(readLeadResult(link, "root", header)).resolves.toEqual({ ...result, planeBotVerification: { ...result.planeBotVerification, acceptanceChecks: verifiedAcceptanceChecks } });
     expect(String(fetch.mock.calls[1]?.[0])).toContain(`/workflow/results/result?offset=${split}`);
     await expect(readLeadResult(link, "root", header)).rejects.toThrow("交付状态或版本已变化");
+  });
+
+  it("exposes all available local runtimes in the Bot and lead pickers", () => {
+    const profiles: ModelProfile[] = [
+      { id: "codex-default", label: "GPT", runtime: "codex", provider: null, model: null },
+      { id: "claude-subscription", label: "Claude", runtime: "claude", provider: "anthropic", model: null },
+      { id: "dsh-deepseek", label: "DeepSeek", runtime: "dsh", provider: "deepseek-official", model: null },
+      { id: "deepseek-api", label: "DeepSeek API", runtime: "deepseek", provider: null, model: null },
+      { id: "antigravity", label: "Antigravity", runtime: "antigravity", provider: null, model: null },
+      { id: "pi", label: "Pi", runtime: "pi", provider: null, model: null },
+      { id: "hidden-agy", label: "Hidden AGY", runtime: "antigravity", provider: null, model: null, hidden: true },
+      { id: "unavailable-pi", label: "Missing Pi", runtime: "pi", provider: null, model: null, unavailable: "not installed" },
+    ];
+    const local = ["codex-default", "claude-subscription", "dsh-deepseek", "deepseek-api", "antigravity", "pi"];
+    expect(botProfiles(profiles).map((p) => p.id)).toEqual(local);
+    expect(leadBotProfiles(profiles).map((p) => p.id)).toEqual(local);
   });
 });

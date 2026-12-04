@@ -3,7 +3,7 @@ import type { BotLeadAppointmentInput, BotLeadChoice, BotLeadOperationReceipt, B
 import { call, HostApiError, type HostLink } from "../host/client.js";
 import { Modal } from "../lib/Modal.js";
 import { readStored, writeStored } from "../lib/stored.js";
-import { botProfiles, newBotDraft } from "./roster.js";
+import { leadBotProfiles, newBotDraft } from "./roster.js";
 import type { LeadAttentionTarget } from "./lead-navigation.js";
 import { useSettings } from "../settings/useSettings.js";
 import "./lead-appointment.css";
@@ -70,7 +70,7 @@ export function LeadAppointment({ directory, seed, onClose, onReceipt }: { direc
   const heading = useId();
   const intent = seed.intent;
   const upgrade = intent === "upgrade";
-  const eligibleProfiles = botProfiles(profiles);
+  const eligibleProfiles = leadBotProfiles(profiles);
   const eligibleBots = bots.filter((item) => item.enabled && eligibleProfiles.some((profile) => profile.id === item.profileId));
   const targets = appointmentTargets(tasks, topics, seed.topicId).filter((item) => !seed.fixedTarget || item.id === seed.taskId);
   const original = upgrade ? tasks.find((item) => item.id === seed.taskId) : undefined;

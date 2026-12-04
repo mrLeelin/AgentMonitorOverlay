@@ -1,8 +1,8 @@
-import { defaultBotPermission, type BotInput, type BotSkillRef, type Id, type Session, type SessionOptions, type Task } from "@amo-studio/protocol";
+import { defaultBotPermission, readOnlyBotPermission, supportsReadOnlyBotRuntime, type BotInput, type BotSkillRef, type Id, type Session, type SessionOptions, type Task } from "@amo-studio/protocol";
 import type { Store } from "../../store/store.js";
 import { TASK_EXECUTOR_PREFIX } from "../../store/kv-keys.js";
 import { HostError } from "../../core/shared.js";
-import { ANTIGRAVITY_PERMISSIONS, claudePermissions, codexPermissions, DSH_PERMISSIONS } from "../../runtime/choices.js";
+import { ANTIGRAVITY_PERMISSIONS, claudePermissions, codexPermissions, DEEPSEEK_PERMISSIONS, DSH_PERMISSIONS, PI_PERMISSIONS } from "../../runtime/choices.js";
 import { readBotFiles } from "./files.js";
 
 export const BOTS_ENABLED_KEY = "bots.enabled";
@@ -38,7 +38,9 @@ export function enabledExecutorBot(store: Store, botId: Id): BotInput {
 
 export function botPermission(value: unknown, runtime: Session["runtime"], claudeBaseUrl?: string): string {
   if (value == null) return defaultBotPermission(runtime);
-  const choices = runtime === "claude" ? claudePermissions(claudeBaseUrl) : runtime === "dsh" ? DSH_PERMISSIONS : runtime === "antigravity" ? ANTIGRAVITY_PERMISSIONS : codexPermissions(null);
+  const choices = runtime === "claude" ? claudePermissions(claudeBaseUrl) : runtime === "dsh" ? DSH_PERMISSIONS
+    : runtime === "antigravity" ? ANTIGRAVITY_PERMISSIONS : runtime === "pi" ? PI_PERMISSIONS
+    : runtime === "deepseek" ? DEEPSEEK_PERMISSIONS : codexPermissions(null);
   const option = choices.find((item) => item.id === value);
   if (!option || option.unavailable) throw new HostError("bad_request", option?.unavailable ?? "请选择该 Bot 模型渠道支持的权限。");
   return option.id;
@@ -69,7 +71,7 @@ export function isBotTask(store: Store, taskId: Id | null): boolean {
 export function newChatOptions(store: Store, taskId: Id | null, profileId: Id, runtime: string, options: SessionOptions = {}): SessionOptions {
   if (!taskId) return options;
   const fallback = defaultBotPermission(runtime);
-  if (store.getTask(taskId)?.lead) return { ...options, permission: fallback };
+  if (store.getTask(taskId)?.lead) return { ...options, permission: readOnlyBotPermission(runtime) };
   const executor = taskExecutor(store, taskId);
   if (executor) return { ...options, permission: executor.options.permission ?? fallback };
   const bot = store.db.prepare("SELECT json_extract(data, '$.profileId') AS profileId, json_extract(data, '$.permission') AS permission FROM studio_bots WHERE task_id = ?").get(taskId) as { profileId: string; permission: string | null } | undefined;
@@ -82,13 +84,15 @@ export function newChatOptions(store: Store, taskId: Id | null, profileId: Id, r
 export function updatedChatOptions(store: Store, session: Session, options: SessionOptions): SessionOptions {
   if (!session.taskId) return options;
   const fallback = defaultBotPermission(session.runtime);
-  if (store.getTask(session.taskId)?.lead) return { ...options, permission: fallback };
+  if (store.getTask(session.taskId)?.lead) return { ...options, permission: readOnlyBotPermission(session.runtime) };
   return isBotTask(store, session.taskId) || taskExecutor(store, session.taskId) ? { ...options, permission: session.options.permission ?? fallback } : options;
 }
 
 export function isReadOnlyTask(store: Store, taskId: Id | null, runtime: string, options: SessionOptions): boolean {
   if (!taskId) return false;
-  return !!store.getTask(taskId)?.lead || ((!options.permission || options.permission === defaultBotPermission(runtime)) && !!(isBotTask(store, taskId) || taskExecutor(store, taskId)));
+  if (store.getTask(taskId)?.lead) return true;
+  if (!supportsReadOnlyBotRuntime(runtime)) return false;
+  return (options.permission ?? defaultBotPermission(runtime)) === readOnlyBotPermission(runtime) && !!(isBotTask(store, taskId) || taskExecutor(store, taskId));
 }
 
 export function isBotHome(store: Store, id: Id): boolean {
@@ -112,4 +116,18 @@ export const botSessionPromptKey = (id: Id): string => `bots.sessionPrompt:${id}
 
 export function botSessionPrompt(store: Store, id: Id): string | undefined {
   return store.getKv(botSessionPromptKey(id))?.value;
+}
+
+/** Prepend Bot instructions and session skill prompt for runtimes that carry Bot context in prompt text. */
+export function botPromptText(store: Store, sessionId: Id, taskId: Id | null, itemIds: readonly Id[], text: string): string {
+  const isRequest = itemIds.some((id) => id.startsWith("bot-request:"));
+  const persona = botTaskInstructions(store, taskId);
+  const saved = botSessionPrompt(store, sessionId);
+  const parts: string[] = [];
+  if (persona && !isRequest && !(saved && saved.includes(persona))) parts.push(persona);
+  if (saved) {
+    const trimmed = isRequest && persona && saved.startsWith(persona) ? saved.slice(persona.length).trim() : saved;
+    if (trimmed) parts.push(trimmed);
+  }
+  return parts.length ? `${parts.join("\n\n")}\n\n${text}` : text;
 }

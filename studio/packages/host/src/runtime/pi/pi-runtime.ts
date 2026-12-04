@@ -8,9 +8,11 @@ import { RuntimeBase, STOP_GRACE_MS, type SendMode, type SendOptions, type Sessi
 import { shellHelpEnv, withoutHostEnv } from "../agent-env.js";
 import { agentNetworkEnv } from "../network.js";
 import { withDelivery } from "../items.js";
+import { PI_PERMISSIONS } from "../choices.js";
 import { currentMessagePurpose, isBotConversationInput, queueMessagePurpose } from "../message-purpose.js";
+import { botPromptText, isBotTask, newChatOptions, taskExecutor, updatedChatOptions } from "../../features/bots/data.js";
 import type { McpSource } from "../mcp-launch.js";
-import { piMcpExtension, PI_MCP_SERVERS_ENV, resolvePiCommand } from "./launch.js";
+import { piLeadExtension, piMcpExtension, PI_LEAD_TOOLS, PI_MCP_SERVERS_ENV, resolvePiCommand } from "./launch.js";
 import { PiRpc, type PiCommand } from "./rpc.js";
 import { PiTranscript } from "./transcript.js";
 
@@ -45,7 +47,6 @@ type Live = {
   compactEvents?: boolean;
 };
 
-const PERMISSIONS = [{ id: "full-access", label: "完全访问", description: "Pi 直接执行工具，不提供 Studio 的只读沙箱或逐项审批。" }];
 const CONFIGURE = "Pi 没有可用的模型：请先在 Pi 中登录模型服务，或配置 ~/.pi/agent/models.json，然后重试。";
 const unsupported = (message: string) => Object.assign(new Error(message), { code: "bad_request" });
 const errorText = (error: unknown) => error instanceof Error ? error.message : String(error);
@@ -81,11 +82,11 @@ export class PiRuntime extends RuntimeBase implements SessionRuntimeApi {
 
   async startSession(input: Parameters<SessionRuntimeApi["startSession"]>[0]): Promise<Session> {
     const profile = this.profile(input.profileId);
-    const options: SessionOptions = { ...(profile.model ? { model: profile.model } : {}), ...(input.options ?? {}), permission: input.options?.permission ?? "full-access" };
+    const options: SessionOptions = newChatOptions(this.store, input.taskId, profile.id, "pi", { ...(profile.model ? { model: profile.model } : {}), ...(input.options ?? {}), permission: input.options?.permission ?? "full-access" });
     this.checkAccess(input.taskId, options);
     if (input.resumeFrom) throw unsupported("Pi 暂不支持接续 Studio 外的会话。");
     input.beforeStart?.();
-    const session = this.createSession({ taskId: input.taskId, topicId: input.topicId, parentId: null, kind: "main", profileId: profile.id, workspaceId: input.workspace.id, ...(input.cwd ? { cwd: input.cwd } : {}), title: input.title ?? "", runtimeRef: randomUUID(), options });
+    const session = this.createSession({ id: input.leadSessionId, taskId: input.taskId, topicId: input.topicId, parentId: null, kind: "main", profileId: profile.id, workspaceId: input.workspace.id, ...(input.cwd ? { cwd: input.cwd } : {}), title: input.title ?? "", runtimeRef: randomUUID(), options }, [input.developerInstructions, input.botSkillPrompt].filter(Boolean).join("\n\n") || undefined);
     const stopVersion = this.stopVersions.get(session.id) ?? 0;
     try {
       await this.ensureLive(session);
@@ -116,7 +117,7 @@ export class PiRuntime extends RuntimeBase implements SessionRuntimeApi {
         models.push({ id, label: `${model.name || model.id} · ${model.provider}`, efforts, ...(isDefault ? { isDefault: true, ...(typeof state.thinkingLevel === "string" ? { defaultEffort: state.thinkingLevel } : {}) } : {}) });
       }
       if (!models.length) throw unsupported(CONFIGURE);
-      return { profileId, models, permissions: PERMISSIONS, defaultPermission: "full-access", source: "cli" };
+      return { profileId, models, permissions: PI_PERMISSIONS, defaultPermission: "full-access", source: "cli" };
     } finally { await conn.close(); }
   }
 
@@ -194,8 +195,9 @@ export class PiRuntime extends RuntimeBase implements SessionRuntimeApi {
   async setOptions(sessionId: Id, options: SessionOptions): Promise<Session> {
     return this.serial(sessionId, async () => {
       const session = this.writable(sessionId);
-      this.checkAccess(session.taskId, options);
-      const next = { ...session, options: { ...options, permission: "full-access" } };
+      if (session.options.permission !== "read-only") this.checkAccess(session.taskId, options);
+      const next = { ...session, options: updatedChatOptions(this.store, session, { ...options, permission: session.options.permission ?? "full-access" }) };
+      this.checkAccess(session.taskId, next.options);
       const live = this.live.get(sessionId);
       if (live && !live.inflight) {
         const previous = { model: live.model, effort: live.effort };
@@ -316,7 +318,11 @@ export class PiRuntime extends RuntimeBase implements SessionRuntimeApi {
   }
 
   private checkAccess(taskId: Id | null, options: SessionOptions, purpose?: string): void {
-    if ((options.permission && options.permission !== "full-access") || (taskId && this.store.getTask(taskId)?.lead)) throw unsupported("Pi 不提供可核验的只读沙箱，不能用于只读会话或主控；请选择 Codex、Claude 或 DSH。");
+    if (taskId && this.store.getTask(taskId)?.lead) {
+      if (options.permission !== "read-only") throw unsupported("Pi 主控必须通过只读工具启动。");
+      return;
+    }
+    if (options.permission && options.permission !== "full-access") throw unsupported("Pi 普通执行会话需要完全访问权限。");
     if (purpose === "inquiry") throw unsupported("Pi 不提供可核验的只读沙箱，不能接收只读询问；请选择支持只读的模型。");
   }
 
@@ -352,7 +358,12 @@ export class PiRuntime extends RuntimeBase implements SessionRuntimeApi {
       mkdirSync(dir, { recursive: true });
       const extra = this.mcp(session);
       const args = ["--mode", "rpc", "--session-id", session.runtimeRef, "--session-dir", dir];
-      if (Object.keys(extra).length) args.push("--extension", piMcpExtension(join(this.options.dir, "extensions")));
+      const lead = session.options.permission === "read-only";
+      if (lead) {
+        if (!Object.keys(extra).length) throw unsupported("Pi 主控需要可用的 Studio MCP。");
+        args.push("--no-extensions", "--no-mcp", "--no-skills", "--no-prompt-templates", "--no-context-files",
+          "--tools", PI_LEAD_TOOLS.join(","), "--extension", piLeadExtension(join(this.options.dir, "extensions")));
+      } else if (Object.keys(extra).length) args.push("--extension", piMcpExtension(join(this.options.dir, "extensions")));
       const conn = this.spawn(cwd, args, Object.keys(extra).length ? { [PI_MCP_SERVERS_ENV]: JSON.stringify(extra) } : {});
       const live: Live = { conn, transcript: new PiTranscript(this.makeCore(), session.id, cwd), queue: [], dialogs: new Map(), inflight: false, seenStart: false, stopping: null, restart: false };
       this.live.set(session.id, live);
@@ -377,6 +388,7 @@ export class PiRuntime extends RuntimeBase implements SessionRuntimeApi {
         await this.applyOptions(session, live);
         if (!live.model) throw unsupported(CONFIGURE);
         if (session.title) await conn.request("set_session_name", { name: session.title });
+        if (lead) this.store.setKv(`pi-lead-readonly:${session.id}`, session.runtimeRef);
         return live;
       } catch (error) {
         if (this.live.get(session.id) === live) this.live.delete(session.id);
@@ -392,16 +404,19 @@ export class PiRuntime extends RuntimeBase implements SessionRuntimeApi {
 
   private mcp(session: Session): Record<string, Value> {
     const servers: Record<string, Value> = {};
-    for (const [name, spec] of Object.entries(this.options.mcpServers?.launch(session.id, false).explicit ?? {})) {
-      if (spec.type === "sse") throw unsupported(`Pi 不支持 MCP「${name}」的旧版 SSE 地址，请改用 HTTP 地址。`);
-      servers[name] = this.mcpSpec(spec);
+    const bot = isBotTask(this.store, session.taskId);
+    if (session.options.permission !== "read-only" && !bot && !taskExecutor(this.store, session.taskId)) {
+      for (const [name, spec] of Object.entries(this.options.mcpServers?.launch(session.id, false).explicit ?? {})) {
+        if (spec.type === "sse") throw unsupported(`Pi 不支持 MCP「${name}」的旧版 SSE 地址，请改用 HTTP 地址。`);
+        servers[name] = this.mcpSpec(spec);
+      }
     }
     const amo = this.options.mcp?.();
     if (amo) {
       if (!this.options.identities) throw unsupported("Pi 的 Studio MCP 缺少会话身份，不能启动；请重新打开 Studio 后重试。");
       const name = `amo_studio_${session.id.replace(/[^A-Za-z0-9_]/g, "_")}`;
       if (servers[name]) throw unsupported("Pi 的 Studio MCP 名称与已有服务器冲突，请修改服务器名称。");
-      servers[name] = { type: "http", url: amo.url, headers: { Authorization: `Bearer ${amo.token}`, [MCP_SESSION_HEADER]: this.options.identities.tokenFor(session.id) } };
+      servers[name] = { type: "http", url: amo.url, headers: { Authorization: `Bearer ${amo.token}`, [MCP_SESSION_HEADER]: this.options.identities.tokenFor(session.id, bot) } };
     }
     return servers;
   }
@@ -449,6 +464,9 @@ export class PiRuntime extends RuntimeBase implements SessionRuntimeApi {
     this.checkAccess(session.taskId, this.writable(sessionId).options, item?.type === "user" ? item.messagePurpose : undefined);
     queueMessagePurpose(this.store, sessionId, item?.type === "user" ? item.messagePurpose ?? "work" : "work", false, isBotConversationInput(item));
     live.transcript.openTurn();
+    if (queued.itemId.startsWith("bot-request:") || queued.itemId.startsWith("lead-input-")) {
+      this.updateItem(queued.itemId, (it) => ({ ...it, raw: { runtime: "pi", method: it.raw?.method ?? "user/inbox", itemId: queued.itemId, ...live.transcript.turnRef() } }));
+    }
     live.inflight = true;
     live.seenStart = false;
     live.stopping = null;
@@ -458,10 +476,11 @@ export class PiRuntime extends RuntimeBase implements SessionRuntimeApi {
       this.assertCurrentMessage(sessionId, queued.itemId, queued.confirmedEarly);
       const current = this.writable(sessionId);
       this.checkAccess(current.taskId, current.options, item?.type === "user" ? item.messagePurpose : undefined);
-      const accepted = await live.conn.request<Value>("prompt", { message: queued.text, ...(queued.images.length ? { images: queued.images } : {}) });
+      const promptText = botPromptText(this.store, sessionId, current.taskId, [queued.itemId], queued.text);
+      const accepted = await live.conn.request<Value>("prompt", { message: promptText, ...(queued.images.length ? { images: queued.images } : {}) });
       this.updateItem(queued.itemId, (item) => item.type === "user" ? withDelivery(item, undefined) : item);
       this.messagePurposeConsumed(sessionId, queued.itemId);
-      this.emit("message-delivered", sessionId, queued.text);
+      this.emit("message-delivered", sessionId, promptText);
       if (accepted?.disposition === "handled" && !live.seenStart) this.finishTurn(sessionId, live);
     } catch (error) {
       if (error && typeof error === "object" && "code" in error && error.code === "pi_timeout") {

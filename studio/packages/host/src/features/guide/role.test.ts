@@ -179,7 +179,7 @@ describe("role card (2026-10-17)", () => {
   });
 
   it("keeps fixed Claude tools registered for manual resume without allowing work while paused", async () => {
-    const lead = store.createTask({ title: "Claude 主控", workspaceId: alpha.id, lead: true, leadMode: "local" });
+    const lead = store.createTask({ title: "Claude 主控", workspaceId: alpha.id, topicId: topic.id, lead: true, leadMode: "local" });
     const session = store.createSession({ taskId: lead.id, topicId: null, parentId: null, kind: "main", runtime: "claude",
       profileId: "claude-local", workspaceId: alpha.id, title: "", status: "idle", writer: "workbench", runtimeRef: "native-claude-session", options: { permission: "plan" } });
     store.setKv("sessions.inbox.paused", JSON.stringify([session.id]));

@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { statSync } from "node:fs";
 import { promisify } from "node:util";
-import { defaultBotPermission, inTurn, isCommon, supportsBotRuntime, topicWorkspaceIds, type BotInput, type BotLeadConfigSnapshot, type BotLeadHandoffBlocker, type BotLeadOperationReceipt, type BotLeadOperationView, type BotLeadSource, type BotLeadTaskState, type BotLeadTaskView, type BotLeadTerm, type BotLeadTermRef, type Id, type Session, type SessionOptions, type Task } from "@amo-studio/protocol";
+import { inTurn, isCommon, readOnlyBotPermission, supportsLeadRuntime, topicWorkspaceIds, type BotInput, type BotLeadConfigSnapshot, type BotLeadHandoffBlocker, type BotLeadOperationReceipt, type BotLeadOperationView, type BotLeadSource, type BotLeadTaskState, type BotLeadTaskView, type BotLeadTerm, type BotLeadTermRef, type Id, type Session, type SessionOptions, type Task } from "@amo-studio/protocol";
 import { appointmentRequired, assertManagementSession, assertDistinctLeadChain, hasLeadAppointment, isLocalLeadSession, leadBotUnavailable, leadScopeIssue } from "../../core/bot-lead-access.js";
 import { forEachDispatch } from "../../core/dispatch-queue.js";
 import { Feature } from "../../core/feature.js";
@@ -345,7 +345,7 @@ export class BotLeadsFeature extends Feature<"bots" | "canvases" | "sessions" | 
       if (task.leadMode !== "local") appointmentRequired(task.id);
       const profile = this.requireProfile(input.profileId);
       if (leadScopeIssue(this.store, task) || task.botId || input.topicId || input.resumeFrom || !this.leadCwd(task.id, input.cwd) || input.reopenSessionId ||
-          input.workspace.id !== task.workspaceId || !supportsBotRuntime(profile.runtime) || input.options?.permission !== defaultBotPermission(profile.runtime) ||
+          input.workspace.id !== task.workspaceId || !supportsLeadRuntime(profile.runtime) || input.options?.permission !== readOnlyBotPermission(profile.runtime) ||
           !this.f.tasks.hasStartingSession(task.id)) {
         throw new HostError("read_only", "主控任务只能从有效的本地项目启动只读主会话。");
       }
@@ -757,7 +757,7 @@ export class BotLeadsFeature extends Feature<"bots" | "canvases" | "sessions" | 
     const bot = this.f.bots.bot(id);
     const runtime = this.profile(bot.profileId);
     return { name: bot.name, avatar: bot.avatar, purpose: bot.purpose, profileId: bot.profileId,
-      runtime, skills: this.f.bots.configuredSkills(bot.skills), options: { permission: runtime === "claude" ? "plan" : "read-only",
+      runtime, skills: this.f.bots.configuredSkills(bot.skills), options: { permission: readOnlyBotPermission(runtime),
         ...(bot.model ? { model: bot.model } : {}), ...(bot.effort ? { effort: bot.effort } : {}), ...(bot.fast != null ? { fast: bot.fast } : {}) } };
   }
 
@@ -777,7 +777,7 @@ export class BotLeadsFeature extends Feature<"bots" | "canvases" | "sessions" | 
     }
     return this.f.bots.list().filter((bot) => {
       const channel = this.profiles.find((profile) => profile.id === bot.profileId);
-      return bot.enabled && !unavailable.has(bot.id) && channel && !channel.unavailable && ["codex", "claude", "dsh"].includes(channel.runtime);
+      return bot.enabled && !unavailable.has(bot.id) && channel && !channel.unavailable && supportsLeadRuntime(channel.runtime);
     }).map((bot) => ({ id: bot.id, name: bot.name, purpose: bot.purpose }));
   }
 
@@ -841,7 +841,7 @@ export class BotLeadsFeature extends Feature<"bots" | "canvases" | "sessions" | 
   private profile(profileId: Id, expected?: BotLeadConfigSnapshot["runtime"]): BotLeadConfigSnapshot["runtime"] {
     const profile = this.requireProfile(profileId);
     const runtime = profile.runtime;
-    if (profile.unavailable || (runtime !== "codex" && runtime !== "claude" && runtime !== "dsh") || (expected && runtime !== expected)) throw new HostError("bad_request", "请选择支持只读主控且可用的 Bot 模型渠道。");
+    if (profile.unavailable || !supportsLeadRuntime(runtime) || (expected && runtime !== expected)) throw new HostError("bad_request", "请选择可用的本机模型渠道。");
     return runtime;
   }
 

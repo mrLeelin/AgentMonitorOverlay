@@ -70,9 +70,17 @@ export function botMascotId(avatar: string | null | undefined): BotMascotId | nu
   return BOT_MASCOT_IDS.find((known) => known === id) ?? null;
 }
 
-export const supportsBotRuntime = (runtime: string): boolean => ["codex", "claude", "dsh"].includes(runtime);
+const localBotRuntimes = ["codex", "claude", "dsh", "deepseek", "antigravity", "pi"] as const;
+export type BotRuntime = typeof localBotRuntimes[number];
+
+export const supportsBotRuntime = (runtime: string): runtime is BotRuntime => localBotRuntimes.some((candidate) => candidate === runtime);
+export const supportsLeadRuntime = supportsBotRuntime;
+/** Runtimes that expose read-only permissions for ordinary Bot chats. */
+export const supportsReadOnlyBotRuntime = (runtime: string): boolean => ["codex", "claude", "dsh", "deepseek"].includes(runtime);
+export const readOnlyBotPermission = (runtime: string): "plan" | "read-only" => runtime === "claude" ? "plan" : "read-only";
 export const supportsBotMemory = (runtime: string | undefined): boolean => runtime === "codex" || runtime === "claude";
-export const defaultBotPermission = (runtime: string): string => runtime === "claude" ? "plan" : "read-only";
+export const defaultBotPermission = (runtime: string): string =>
+  runtime === "antigravity" ? "ask" : runtime === "pi" ? "full-access" : readOnlyBotPermission(runtime);
 
 export interface StudioBot extends BotInput {
   id: Id;

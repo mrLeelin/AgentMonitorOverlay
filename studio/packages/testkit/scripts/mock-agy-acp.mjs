@@ -7,6 +7,50 @@ const skipPermissions = args.includes("--dangerously-skip-permissions");
 const sandboxed = args.includes("--sandbox");
 const failAuth = process.env.MOCK_AGY_AUTH_FAIL === "1";
 
+if (args[0] === "usage") {
+  if (failAuth) {
+    process.stderr.write("Authentication required: run agy to sign in.\n");
+    process.exit(1);
+  }
+  if (process.env.MOCK_AGY_USAGE_JSON) {
+    process.stdout.write(`${process.env.MOCK_AGY_USAGE_JSON}\n`);
+    process.exit(0);
+  }
+  const now = Date.now();
+  const fiveHourReset = new Date(now + (4 * 60 + 35) * 60_000).toISOString();
+  const weeklyReset = new Date(now + (5 * 24 * 60 + 8 * 60) * 60_000).toISOString();
+  const payload = {
+    conversation_id: "",
+    status: "SUCCESS",
+    response: `Gemini Models\tWeekly Limit Remaining\t60%\t${weeklyReset}\nGemini Models\tFive Hour Limit Remaining\t90%\t${fiveHourReset}\n`,
+    duration_seconds: 0,
+    num_turns: 0,
+    command: {
+      name: "usage",
+      data: {
+        groups: [
+          {
+            name: "Gemini Models",
+            buckets: [
+              { id: "gemini-weekly", name: "Weekly Limit Remaining", window: "weekly", remaining_fraction: 0.5964, reset_time: weeklyReset },
+              { id: "gemini-5h", name: "Five Hour Limit Remaining", window: "5h", remaining_fraction: 0.9034, reset_time: fiveHourReset },
+            ],
+          },
+          {
+            name: "Claude and GPT models",
+            buckets: [
+              { id: "3p-weekly", name: "Weekly Limit Remaining", window: "weekly", remaining_fraction: 1, reset_time: "1970-01-01T00:00:00Z" },
+              { id: "3p-5h", name: "Five Hour Limit Remaining", window: "5h", remaining_fraction: 1, reset_time: "1970-01-01T00:00:00Z" },
+            ],
+          },
+        ],
+      },
+    },
+  };
+  process.stdout.write(`${JSON.stringify(payload)}\n`);
+  process.exit(0);
+}
+
 const MODELS_PAYLOAD = {
   currentModelId: "gemini-4-neon-high",
   availableModels: [

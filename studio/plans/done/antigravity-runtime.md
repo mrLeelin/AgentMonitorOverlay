@@ -2,6 +2,8 @@
 
 > 状态：做完（2026-12-02）。用户已确认：渠道显示名 `Antigravity`、默认权限 `询问审批`、首版暂不做只读主控。本机已安装 `agy.exe` v1.5.22 并完成离线探针、Host/Protocol/UI 接入及自动化验证。
 
+2026-12-04 用户决定开放所有本机模型作为主控。Antigravity 的只读主控接入见[机器人主控方案](../bot-topic-leads.md)。以下保留首版的接入记录。
+
 ## 为什么选 `agy acp`
 
 Antigravity 提供三种外部调用形态，对比如下：
@@ -61,7 +63,7 @@ Antigravity ACP 支持细粒度审批回调、`--sandbox` 和 `--dangerously-ski
   - 图片附件（经 ACP image content block 传入）；
   - 取消回合（`session/cancel`，超时兜底终止子进程，沿用 `STOP_GRACE_MS`）。
 - **运行中发消息**：文档写明 `agy acp` 支持运行中插话（steering），但实际行为需探针确认；若原生支持插话则接 `steerable() => true`，否则沿用 Host 排队 +「立即发送」取消当前轮再发送的通用机制（与 DSH 一致），在派发前重核冻结输入与归属校验。
-- **斜杠命令与技能**：读取 ACP 返回的命令列表接入 `/` 菜单；项目/全局 `.gemini/skills` 已被现有技能扫描器支持（[skill-catalog.ts](../packages/host/src/features/cli/skill-catalog.ts)）。
+- **斜杠命令与技能**：ACP 提供 `/` 命令的名称和描述。Studio 另外读取实际工作目录所在仓库的 `.agents/skills` 和用户的公共、Gemini 技能目录，为首条消息和会话提供 `$` 补全与 `SKILL.md` 链接。发送已知的 `$技能` 引用时，ACP 提示附上相应的技能文件路径。
 
 ## 首版能力边界
 

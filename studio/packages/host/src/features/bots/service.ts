@@ -8,7 +8,7 @@ import { planeBotWorkerSession } from "../../store/plane-bot.js";
 import { BotLeadStore, botRequestSourceKey, botWorkerOperationId, leadFingerprint } from "../../store/bot-leads.js";
 import { BotWebhookBridge } from "./webhooks.js";
 import { assertBotsEnabled, botsEnabled, botInstructions, botPermission, isBotTask, taskExecutor } from "./data.js";
-import { botMascotId, supportsBotMemory, supportsBotRuntime } from "@amo-studio/protocol";
+import { botMascotId, supportsBotMemory, supportsBotRuntime, supportsReadOnlyBotRuntime } from "@amo-studio/protocol";
 import { botSkillPrompt, botSkillRefs, configuredBotSkills, readBotSkills, saveSharedBotSkills, sharedBotSkills } from "./skills.js";
 import { BOT_MEMORY_SUMMARY, ensureBotFiles, listBotNotes, readBotFiles, readBotNote, removeBotFiles, updateBotFiles, writeBotNote } from "./files.js";
 import { clearBotMemorySources, organizeBotMemory } from "./memory.js";
@@ -236,7 +236,7 @@ export class BotsFeature extends Feature<"tasks" | "sessions" | "duty"> {
     const sameModel = sameProfile && previous?.model === model;
     const effort = fields.effort === undefined ? (sameModel ? previous?.effort : null) : fields.effort === null ? null : boundedText(fields.effort, "推理强度", 50);
     const fast = fields.fast === undefined ? (sameModel ? previous?.fast : null) : fields.fast;
-    if (fast != null && (typeof fast !== "boolean" || profile.runtime === "dsh")) throw new HostError("bad_request", "请检查模型的快速模式设置。");
+    if (fast != null && (typeof fast !== "boolean" || (profile.runtime !== "codex" && profile.runtime !== "claude"))) throw new HostError("bad_request", "请检查模型的快速模式设置。");
     const claudeBaseUrl = profile.provider ? this.options.channels?.claudeProviders[profile.provider]?.baseUrl : undefined;
     const permission = botPermission(fields.permission === undefined && sameProfile ? previous?.permission : fields.permission, profile.runtime, claudeBaseUrl);
     const workspaceId = raw.workspaceId === null ? null : boundedText(raw.workspaceId, "项目", 200);
@@ -328,7 +328,13 @@ export class BotsFeature extends Feature<"tasks" | "sessions" | "duty"> {
       ]);
       const appointments = [...taskIds].map((taskId) => this.store.getTask(taskId)).filter((task): task is Task => !!task && !task.archivedAt && !(task.topicId && this.store.getTopic(task.topicId)?.archivedAt));
       if (appointments.length) throw new HostError("conflict", `「${bot.name}」还负责 ${appointments.map((task) => `「${task.title}」`).join("、")}。请先到任务卡换任、取消交接或归档。`);
-      if (this.store.db.prepare("SELECT 1 FROM plane_bot_jobs WHERE bot_id = ? AND archived_at IS NULL AND declined_at IS NULL LIMIT 1").get(id)) {
+      // Normal topic archival archives tasks/topics without setting plane_bot_jobs.archived_at (so topics can be unarchived).
+      if (this.store.db.prepare(`SELECT 1 FROM plane_bot_jobs j
+        LEFT JOIN tasks t ON t.id = COALESCE(j.root_task_id, j.task_id)
+        LEFT JOIN topics tp ON tp.id = COALESCE(t.topic_id, j.topic_id)
+        WHERE j.bot_id = ? AND j.archived_at IS NULL AND j.declined_at IS NULL
+          AND ((j.root_task_id IS NULL AND j.task_id IS NULL) OR (t.id IS NOT NULL AND t.archived_at IS NULL AND (tp.id IS NULL OR tp.archived_at IS NULL)))
+        LIMIT 1`).get(id)) {
         throw new HostError("conflict", `「${bot.name}」还有未归档的 Plane 工单。请先换任或归档工单。`);
       }
       const sessions = bot.taskId ? this.store.listSessions({ taskId: bot.taskId }) : [];
@@ -612,8 +618,9 @@ export class BotsFeature extends Feature<"tasks" | "sessions" | "duty"> {
   requirePlanningBot(id: Id): StudioBot {
     assertBotsEnabled(this.store);
     const bot = this.bot(id);
-    const readOnly = defaultBotPermission(this.requireProfile(bot.profileId).runtime);
-    if (!bot.enabled || (bot.permission ?? readOnly) !== readOnly) {
+    const runtime = this.requireProfile(bot.profileId).runtime;
+    const readOnly = defaultBotPermission(runtime);
+    if (!bot.enabled || !supportsReadOnlyBotRuntime(runtime) || (bot.permission ?? readOnly) !== readOnly) {
       throw new HostError("bad_request", "请选择已启用且设置为只读的 Bot。");
     }
     return bot;
@@ -846,7 +853,9 @@ export class BotsFeature extends Feature<"tasks" | "sessions" | "duty"> {
     if (task.archivedAt) throw new HostError("conflict", "请先恢复 Bot 的任务。");
     const selected = source ? this.requireLiveWorkspace(source.workspaceId) : workspace;
     // A Plane analysis always reads the chosen project, including when this Bot normally uses wider permissions in its own chat.
-    const permission = planningWorkspace ? defaultBotPermission(this.requireProfile(bot.profileId).runtime) : bot.permission ?? undefined;
+    const runtime = this.requireProfile(bot.profileId).runtime;
+    if (planningWorkspace && !supportsReadOnlyBotRuntime(runtime)) throw new HostError("bad_request", "请选择支持只读权限的模型渠道。");
+    const permission = planningWorkspace ? defaultBotPermission(runtime) : bot.permission ?? undefined;
     const options = await this.f.tasks.withDefaults(bot.profileId, { model: bot.model ?? undefined, effort: bot.effort ?? undefined, fast: bot.fast ?? undefined, permission });
     return this.f.tasks.trackSessionStart(task.id, () => this.wrap(() => this.runtime.startSession({ taskId: task.id, topicId: null, profileId: bot.profileId, workspace: selected, ...(source?.cwd ? { cwd: source.cwd } : {}), title, developerInstructions: botInstructions(bot), options })));
   }
@@ -868,7 +877,7 @@ export class BotsFeature extends Feature<"tasks" | "sessions" | "duty"> {
         : selected === "new" ? await this.startChat(bot, request.text.slice(0, 50), source, request.planningWorkspace)
         : this.requireSession(selected.sessionId);
       const currentBot = this.bot(bot.id);
-      if (request.planningWorkspace && session.options.permission !== defaultBotPermission(session.runtime)) throw new HostError("conflict", "Bot 的权限已变更，请检查只读设置。");
+      if (request.planningWorkspace && (!supportsReadOnlyBotRuntime(session.runtime) || session.options.permission !== defaultBotPermission(session.runtime))) throw new HostError("conflict", "Bot 的权限已变更，请检查只读设置。");
       assertBotsEnabled(this.store);
       if (!currentBot.enabled) throw new HostError("conflict", "这个 Bot 已停用。");
       if (!currentBot.taskId || session.taskId !== currentBot.taskId || session.archivedAt || session.kind !== "main" || !supportsBotRuntime(session.runtime)) {

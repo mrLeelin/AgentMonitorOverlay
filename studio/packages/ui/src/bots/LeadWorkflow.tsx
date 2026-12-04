@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { BotLeadControlInput, BotLeadRunState, DecisionRequest, Id, Session, Task, TaskResult, TaskResultHeader, TaskWorkflowSummaryPage, TaskWorkflowSummaryRow } from "@amo-studio/protocol";
-import { defaultBotPermission, supportsBotRuntime } from "@amo-studio/protocol";
+import { readOnlyBotPermission, supportsLeadRuntime } from "@amo-studio/protocol";
 import { call, HostApiError, type HostLink } from "../host/client.js";
 import { DecisionCard } from "../collab/DecisionPanel.js";
 import { UserReview } from "../task/TaskWorkflow.js";
@@ -27,7 +27,7 @@ export function localLeadSession(task: Task, sessions: readonly Session[]) {
   if (!task.lead || task.leadMode !== "local" || task.botLead || task.botId || task.archivedAt || task.remote) return undefined;
   const session = sessions.find((item) => item.taskId === task.id && item.kind === "main" && !item.parentId && !item.archivedAt);
   return session && session.workspaceId === task.workspaceId && session.writer === "workbench" && !session.botLeadTerm &&
-    supportsBotRuntime(session.runtime) && session.options.permission === defaultBotPermission(session.runtime) ? session : undefined;
+    supportsLeadRuntime(session.runtime) && session.options.permission === readOnlyBotPermission(session.runtime) ? session : undefined;
 }
 
 export function leadRunLabel(task: Task, sessions?: readonly Session[]) {

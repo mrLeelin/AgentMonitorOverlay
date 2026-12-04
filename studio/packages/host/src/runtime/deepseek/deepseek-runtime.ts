@@ -11,6 +11,8 @@ import type { CredentialReader } from "../credentials.js";
 import { DSH_KEY_CREDENTIAL } from "../dsh/install.js";
 import { RuntimeBase, type SessionRuntimeApi, type SendOptions, type SendMode } from "../runtime.js";
 import { queueMessagePurpose } from "../message-purpose.js";
+import { DEEPSEEK_PERMISSIONS } from "../choices.js";
+import { botPromptText, newChatOptions, updatedChatOptions } from "../../features/bots/data.js";
 import { deepSeekClient } from "./api.js";
 import { amoDirectTool, fileTools } from "./tools.js";
 import { readDeepSeekMaxOutput } from "./settings.js";
@@ -57,15 +59,16 @@ export class DeepSeekRuntime extends RuntimeBase implements SessionRuntimeApi {
     return { profileId, source: "builtin", models: [
       { id: "deepseek-flash", label: "DeepSeek Flash", efforts: ["off", "high", "max"], defaultEffort: "high", isDefault: true },
       { id: "deepseek-v4-pro", label: "DeepSeek V4 Pro", efforts: ["off", "high", "max"], defaultEffort: "high" },
-    ], permissions: [{ id: "read-only", label: "只读", description: "只提供读文件、列目录和只读 AMO 工具，不执行命令或写文件。" }, { id: "full-access", label: "完全访问", description: "允许直接读写文件和执行命令，没有逐项审批。" }], defaultPermission: "read-only" };
+    ], permissions: DEEPSEEK_PERMISSIONS, defaultPermission: "read-only" };
   }
 
   async startSession(input: Parameters<SessionRuntimeApi["startSession"]>[0]): Promise<Session> {
     this.key();
     if (input.resumeFrom) throw fail("API 直连不能接续外部客户端会话。");
-    const options = await this.validOptions(input.profileId, input.options ?? {});
+    const options = await this.validOptions(input.profileId, newChatOptions(this.store, input.taskId, input.profileId, "deepseek", input.options));
     input.beforeStart?.();
-    const session = this.createSession({ taskId: input.taskId, topicId: input.topicId, parentId: null, kind: "main", profileId: input.profileId, workspaceId: input.workspace.id, ...(input.cwd ? { cwd: input.cwd } : {}), title: input.title ?? "", runtimeRef: randomUUID(), options }, input.botSkillPrompt);
+    const session = this.createSession({ id: input.leadSessionId, taskId: input.taskId, topicId: input.topicId, parentId: null, kind: "main", profileId: input.profileId, workspaceId: input.workspace.id, ...(input.cwd ? { cwd: input.cwd } : {}), title: input.title ?? "", runtimeRef: randomUUID(), options }, input.botSkillPrompt);
+    if (session.taskId && this.store.getTask(session.taskId)?.lead) this.store.setKv(`deepseek-lead-readonly:${session.id}`, session.runtimeRef!);
     if (input.developerInstructions || input.botSkillPrompt) this.store.setKv(instructionsKey(session.id), [input.developerInstructions, input.botSkillPrompt].filter(Boolean).join("\n\n"));
     if (input.text) await this.sendMessage(session.id, input.text, [], { purpose: input.firstMessagePurpose, beforeDispatch: input.beforeDispatch, confirmedEarly: input.confirmedEarly });
     return this.requireSession(session.id);
@@ -73,7 +76,7 @@ export class DeepSeekRuntime extends RuntimeBase implements SessionRuntimeApi {
 
   async setOptions(id: Id, options: SessionOptions): Promise<Session> {
     const session = this.writable(id);
-    return this.updateSession(id, { options: await this.validOptions(session.profileId, options) });
+    return this.updateSession(id, { options: await this.validOptions(session.profileId, updatedChatOptions(this.store, session, options)) });
   }
 
   private async validOptions(profileId: Id, options: SessionOptions): Promise<SessionOptions> {
@@ -152,15 +155,22 @@ export class DeepSeekRuntime extends RuntimeBase implements SessionRuntimeApi {
       pending.options.beforeDispatch?.();
       secret = this.key();
       const session = this.requireSession(id), client = (this.options.client ?? deepSeekClient)(secret);
-      const readOnly = session.options.permission !== "full-access" || pending.options.purpose === "inquiry" || !!(session.taskId && this.store.getTask(session.taskId)?.lead);
+      const lead = !!(session.taskId && this.store.getTask(session.taskId)?.lead);
+      const inquiry = pending.options.purpose === "inquiry";
+      const readOnly = session.options.permission !== "full-access" || inquiry || lead;
       const cwd = session.cwd ?? this.store.getWorkspace(session.workspaceId)!.path;
-      const tools = [...fileTools(cwd, readOnly), ...(this.options.tools?.(id) ?? []).filter((t) => readOnly ? t.readOnly : t.autoApprove).map(amoDirectTool)];
+      const tools = [...fileTools(cwd, readOnly), ...(this.options.tools?.(id) ?? [])
+        .filter((tool) => readOnly ? tool.readOnly || (lead && !inquiry && tool.autoApprove) : tool.autoApprove).map(amoDirectTool)];
       const toolMap = new Map(tools.map((t) => [t.name, t]));
       let projectInstructions = "";
       try { projectInstructions = readFileSync(join(cwd, "AGENTS.md"), "utf8"); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
       let system = ["你是 AMO Studio 中的编程助手，用中文交流。工具路径相对于工作目录。先读文件再修改，遵循工程 AGENTS.md，完成后报告验证结果。", `工作目录：${cwd}。当前权限：${readOnly ? "只读" : "完全访问（工具不逐项审批）"}。`, projectInstructions, this.store.getKv(instructionsKey(id))?.value, this.options.instructions?.(id)].filter(Boolean).join("\n\n");
       const history = this.loadHistory(id);
-      history.push({ role: "user", content: pending.content });
+      const promptText = botPromptText(this.store, id, session.taskId, [pending.itemId], pending.text);
+      const content = typeof pending.content === "string" ? promptText : [
+        ...(promptText ? [{ type: "text" as const, text: promptText }] : []), ...pending.content.filter((block) => block.type !== "text"),
+      ];
+      history.push({ role: "user", content });
       this.store.setKv(historyKey(id), JSON.stringify(history));
       queueMessagePurpose(this.store, id, pending.options.purpose ?? "work", false);
       const nativeTurn = randomUUID();

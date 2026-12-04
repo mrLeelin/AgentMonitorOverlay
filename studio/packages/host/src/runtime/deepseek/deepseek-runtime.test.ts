@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { removeTempDir, startMockAnthropic, type ClaudeMockScript, type ClaudeMockServer } from "@amo-studio/testkit";
 import type { ModelProfile, Session } from "@amo-studio/protocol";
 import { Store } from "../../store/store.js";
+import { json } from "../../mcp/tool-kit.js";
 import { DeepSeekRuntime } from "./deepseek-runtime.js";
 import { deepSeekClient } from "./api.js";
 import { DEEPSEEK_MAX_OUTPUT_DEFAULT, DEEPSEEK_MAX_OUTPUT_KEY } from "./settings.js";
@@ -127,6 +128,26 @@ it("read-only omits write and shell tools and rejects a model's fabricated write
   const s = await start(); await ended(s);
   expect(replies(s).at(-1)).toContain("当前权限不允许");
   expect(() => readFileSync(join(workspace.path, "forbidden.txt"))).toThrow();
+});
+
+it("lets a coordinator call AMO management tools with the filesystem kept read-only", async () => {
+  await runtime.closeAll();
+  const run = vi.fn(() => json({ assigned: true }));
+  runtime = new DeepSeekRuntime(store, profiles, {
+    credentials: { read: () => "test-key" }, client: (key) => deepSeekClient(key, mock.baseUrl),
+    tools: () => [{ name: "task_plan_propose", title: "派工", description: "安排执行任务", inputSchema: {}, readOnly: false, autoApprove: true, run }],
+  });
+  store.updateTask(task.id, { lead: true });
+  script = (req) => {
+    expect(req.tools).toEqual(["read", "ls", "mcp__amo__task_plan_propose"]);
+    return req.afterToolOutput ? { kind: "text", text: req.lastTool!.result } : { kind: "tool_use", name: "mcp__amo__task_plan_propose", input: {} };
+  };
+  const s = await start("派工", { permission: "full-access" });
+  await ended(s);
+  expect(s.options.permission).toBe("read-only");
+  expect(store.getKv(`deepseek-lead-readonly:${s.id}`)?.value).toBe(s.runtimeRef);
+  expect(run).toHaveBeenCalledOnce();
+  expect(replies(s).at(-1)).toContain("assigned");
 });
 
 it("queues a second message and sends it only after the first reply", async () => {
