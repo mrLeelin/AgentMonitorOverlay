@@ -9,11 +9,12 @@ import { HostError, boundedText } from "../../core/shared.js";
 import type { SessionRuntimeApi } from "../../runtime/runtime.js";
 import { BotLeadStore, botRequestSourceKey, botWorkerOperationId, leadFingerprint, leadSessionShape, leadTermSummary, matchesLeadTerm, type LeadDelivery, type LeadOperation, type LeadUpgrade } from "../../store/bot-leads.js";
 import { isPlaneBotWorker, planeManagedScope, usesPlaneSharedCheckout } from "../../store/plane-bot.js";
+import { CODEX_PROMOTED_THREAD_PREFIX } from "../../store/kv-keys.js";
 import { newId } from "../../store/store.js";
-import { isBotTask } from "../bots/data.js";
+import { isBotTask, taskExecutor } from "../bots/data.js";
 import { appointmentInput, controlInput } from "./input.js";
 import { LegacyLeadTrees } from "./legacy.js";
-import type { LegacyPromotion } from "../tasks/lead-promotion.js";
+import type { LeadPromotionRecord, LocalPromotion } from "../tasks/lead-promotion.js";
 
 const git = promisify(execFile);
 const deliveryId = () => newId("lead-input");
@@ -145,6 +146,31 @@ export class BotLeadsFeature extends Feature<"bots" | "canvases" | "sessions" | 
     return { receipt: entry.receipt, ...(delivery ? { delivery: this.deliveryState(delivery) } : {}) };
   }
 
+  requestUpgrade(sessionId: Id, rawSummary: unknown, rawTopicTitle?: unknown) {
+    const source = this.requireSession(sessionId);
+    if (!source.taskId || source.kind !== "main" || source.parentId || source.archivedAt || source.writer !== "workbench") {
+      throw new HostError("bad_request", "请从任务当前的工作台主会话提交主控升级申请。");
+    }
+    const task = this.requireTask(source.taskId);
+    this.assertUpgradeTask(task, true);
+    if (this.records.pendingUpgrade(task.id)) throw new HostError("conflict", "该任务已有机器人交接，请先处理原交接。");
+    const reply = { taskId: task.id, state: "pending", message: source.runtime === "codex"
+      ? "已登记主控升级。请完成当前回合，Host 验证原 Codex 线程已切为只读后，会在同一会话接续。"
+      : "已登记主控升级。请完成当前回合，Host 会在原工作安定后启动只读主控会话。" };
+    if (this.f.tasks.leadPromotion.pendingLocal(task.id)) return reply;
+    this.assertLocalUpgradeProfile(source);
+    const summary = boundedText(rawSummary, "交接摘要", 20_000);
+    const topicTitle = this.f.topics.leadTopicTitle(task.id, rawTopicTitle);
+    const request: LocalPromotion = { taskId: task.id, sourceSessionId: source.id, summary, ...(topicTitle ? { topicTitle } : {}), oldSessionIds: [], state: "pending",
+      local: { workspaceId: task.workspaceId, topicId: task.topicId, managerTaskId: task.managerTaskId ?? null, messageId: newId("lead-handoff") } };
+    this.host.transaction(() => {
+      this.f.tasks.leadPromotion.save(request);
+      this.localUpgradeNotice(source.id, reply.message);
+    });
+    this.schedule();
+    return reply;
+  }
+
   appoint(raw: unknown, planeJobId?: Id): BotLeadOperationReceipt {
     const input = appointmentInput(raw);
     const provenance: BotLeadSource = planeJobId ? { kind: "plane", jobId: planeJobId } : input.source;
@@ -187,10 +213,11 @@ export class BotLeadsFeature extends Feature<"bots" | "canvases" | "sessions" | 
       const task = this.requireTask(input.taskId);
       this.checkUpgrade(task, input.topicTitle);
       if (source.session?.taskId && source.session.taskId !== task.id) throw new HostError("bad_request", "这条用户消息不属于要升级的任务。");
-      if (this.records.pendingUpgrade(task.id)) throw new HostError("conflict", "该任务已有带队交接，请先查看或取消原操作。");
+      if (this.records.pendingUpgrade(task.id) || this.f.tasks.leadPromotion.pendingLocal(task.id)) throw new HostError("conflict", "该任务已有带队交接，请先处理原交接。");
       const { botId, snapshot } = this.prepareBot(input, fingerprint);
       assertDistinctLeadChain(this.store, task, botId);
-      const legacySummary = this.f.tasks.leadPromotion.status(task.id)?.summary;
+      const promotion = this.f.tasks.leadPromotion.status(task.id);
+      const legacySummary = promotion?.local ? undefined : promotion?.summary;
       const upgrade: LeadUpgrade = { botId, snapshot, source: input.source, summary: [input.summary, legacySummary, source.material].filter(Boolean).join("\n\n"),
         topicTitle: input.topicTitle, topicId: task.topicId, managerTaskId: task.managerTaskId ?? null, workspaceId: task.workspaceId, ...(input.useWorktree === false ? { useWorktree: false as const } : {}) };
       const result: BotLeadOperationReceipt = { operationId, action: "upgrade", taskId: task.id, topicId: task.topicId,
@@ -314,7 +341,7 @@ export class BotLeadsFeature extends Feature<"bots" | "canvases" | "sessions" | 
       if (event.type === "topic.upserted" || event.type === "bots.changed" || event.type === "settings.updated" || event.type === "canvas.updated") this.schedule();
       else if (event.type === "task.upserted") this.schedule();
       else if (event.type === "session.upserted") this.scheduleForSession(event.session);
-      else if ((event.type === "item.appended" || event.type === "item.updated") && ["user", "approval", "background", "turn"].includes(event.item.type)) {
+      else if ((event.type === "item.appended" || event.type === "item.updated") && ["user", "approval", "question", "background", "turn"].includes(event.item.type)) {
         const session = this.store.getSession(event.item.sessionId);
         if (session) this.scheduleForSession(session);
       }
@@ -338,6 +365,7 @@ export class BotLeadsFeature extends Feature<"bots" | "canvases" | "sessions" | 
   }
 
   assertStart(input: Parameters<SessionRuntimeApi["startSession"]>[0]): void {
+    this.f.tasks.leadPromotion.assertAvailable(input.taskId);
     const term = input.taskId ? this.currentTerm(input.taskId) : null;
     if (!term && !input.leadSessionId) {
       const task = input.taskId ? this.store.getTask(input.taskId) : undefined;
@@ -365,6 +393,7 @@ export class BotLeadsFeature extends Feature<"bots" | "canvases" | "sessions" | 
   assertTurn(sessionId: Id): void {
     const session = this.store.getSession(sessionId);
     if (!session?.taskId) return;
+    this.f.tasks.leadPromotion.assertAvailable(session.taskId);
     const task = this.store.getTask(session.taskId);
     if (task?.lead && !this.currentTerm(session.taskId)) {
       if (task.leadMode !== "local") appointmentRequired(session.taskId);
@@ -377,6 +406,7 @@ export class BotLeadsFeature extends Feature<"bots" | "canvases" | "sessions" | 
   assertOrdinarySession(sessionId: Id): void {
     const session = this.store.getSession(sessionId);
     if (!session?.taskId) return;
+    this.f.tasks.leadPromotion.assertAvailable(session.taskId);
     if (session.botLeadTerm || this.store.getTask(session.taskId)?.lead || hasLeadAppointment(this.store, session.taskId)) throw new HostError("read_only", "该操作不能用于任命主控或交接前的历史会话。");
   }
 
@@ -404,6 +434,17 @@ export class BotLeadsFeature extends Feature<"bots" | "canvases" | "sessions" | 
   }
 
   private async advance(): Promise<void> {
+    const localQueue = this.f.tasks.leadPromotion.localQueue();
+    if (localQueue.length) await forEachDispatch(localQueue, async (entry) => {
+      try { await this.advanceLocalUpgrade(entry); }
+      catch (error) {
+        const current = this.f.tasks.leadPromotion.pendingLocal(entry.taskId);
+        if (current?.local.messageId !== entry.local.messageId) return;
+        const reason = error instanceof Error ? error.message : String(error);
+        this.f.tasks.leadPromotion.save({ ...current, state: "failed", error: reason });
+        this.localUpgradeNotice(entry.sourceSessionId, `主控升级未完成：${reason}`, "warning");
+      }
+    });
     for (const entry of this.records.upgrades()) {
       if (entry.upgrade?.lastError) continue;
       const reason = this.snapshotUnavailable(entry.upgrade!.botId, entry.upgrade!.snapshot);
@@ -432,6 +473,109 @@ export class BotLeadsFeature extends Feature<"bots" | "canvases" | "sessions" | 
         if (term && matchesLeadTerm(term, entry)) await this.advanceTerm(term);
       } catch (error) { this.log(`bot lead ${entry.taskId}: ${String(error)}`); }
     });
+  }
+
+  private async advanceLocalUpgrade(entry: LocalPromotion): Promise<void> {
+    const task = this.requireTask(entry.taskId);
+    const source = this.requireSession(entry.sourceSessionId);
+    this.checkHandoffScope(task, entry.local);
+    this.assertLocalUpgradeProfile(source);
+    if (entry.state === "pending" || entry.state === "switching") {
+      this.checkUpgrade(task, entry.topicTitle, true);
+      const [turn] = this.store.findItems(source.id, "turn", {}, { newest: true, limit: 1 });
+      if (source.archivedAt || this.f.sessions.inbox.isPaused(source.id) || source.status === "interrupted" || source.status === "error" ||
+          (turn?.type === "turn" && (turn.state === "interrupted" || turn.state === "failed"))) {
+        throw new HostError("conflict", "原会话已停止、失败或归档，请在执行会话中重新发起。");
+      }
+      if (this.f.tasks.hasStartingSession(task.id) || this.blockers(task.id).length) return;
+      entry = source.runtime === "codex" ? await this.switchCodexLead(entry, source) : this.commitLocalLead(entry, task);
+    }
+
+    const check = () => {
+      const current = this.requireTask(entry.taskId);
+      this.assertScope(current);
+      this.checkHandoffScope(current, entry.local);
+      if (current.leadMode !== "local" || !current.lead || this.currentTerm(current.id)) throw new HostError("conflict", "任务的主控身份已变化。");
+    };
+    check();
+    if (this.f.tasks.hasStartingSession(task.id)) return;
+    // Recover the one local main session if the Host exited between creating it and saving the handoff receipt.
+    const existing = entry.sessionId ? this.requireSession(entry.sessionId) : this.store.listSessions({ taskId: task.id })
+      .find((session) => session.kind === "main" && !session.parentId && !session.archivedAt);
+    const { model, effort, fast } = source.options;
+    const target = existing ?? await this.f.tasks.addSession(task.id, { profileId: source.profileId, options: { model, effort, fast } }, check);
+    check();
+    if (target.profileId !== source.profileId || !isLocalLeadSession(this.store, target, { allowPaused: true })) {
+      throw new HostError("conflict", "主控交接需要使用与原会话相同模型渠道的只读会话。");
+    }
+    const text = `本任务已升级为主控。请接续以下交接，用 amo_whoami 核对角色，把具体实现和文件修改交给执行任务。\n\n${entry.local.handoff ?? entry.summary}`;
+    this.f.tasks.leadPromotion.save({ ...entry, sessionId: target.id });
+    await this.f.sessions.inbox.put(target.id, text, undefined, entry.local.messageId);
+    const message = this.store.getItem(entry.local.messageId);
+    if (message?.type === "user" && message.delivery === "unsent") throw new HostError("conflict", "主控会话已就绪，交接消息可在该会话中重发。");
+    this.f.tasks.leadPromotion.save({ ...entry, sessionId: target.id, state: "done" });
+    this.localUpgradeNotice(source.id, `已升级为主控，只读主控会话：${target.id}。`);
+  }
+
+  private async switchCodexLead(entry: LocalPromotion, source: Session): Promise<LocalPromotion> {
+    if (!source.runtimeRef || !this.runtime.promoteLeadThread) throw new HostError("conflict", "当前 Codex 会话无法验证原线程的只读切换。");
+    const switching = { ...entry, state: "switching" as const };
+    this.f.tasks.leadPromotion.save(switching);
+    const check = () => {
+      const task = this.requireTask(entry.taskId);
+      const current = this.requireSession(source.id);
+      this.checkUpgrade(task, entry.topicTitle, true);
+      this.checkHandoffScope(task, entry.local);
+      this.assertLocalUpgradeProfile(current);
+      if (current.taskId !== task.id || current.profileId !== source.profileId || current.workspaceId !== task.workspaceId || current.runtimeRef !== source.runtimeRef || current.archivedAt ||
+          current.writer !== "workbench" || this.f.sessions.inbox.isPaused(source.id) || this.f.tasks.hasStartingSession(task.id) || this.blockers(task.id).length) {
+        throw new HostError("conflict", "切换期间会话状态或归属已变化，请等原工作安定后重试。");
+      }
+    };
+    let next: LocalPromotion = switching;
+    await this.runtime.promoteLeadThread(source.id, check, () => {
+      next = this.commitLocalLead(switching, this.requireTask(entry.taskId), this.requireSession(source.id));
+    });
+    return next;
+  }
+
+  private commitLocalLead(entry: LocalPromotion, task: Task, retained?: Session): LocalPromotion {
+    const sessions = this.store.listSessions({ taskId: task.id }).filter((session) => !session.archivedAt);
+    const handoff = this.handoffRecords(task, sessions, entry.summary, "交接摘要");
+    const { archived, next } = this.host.transaction(() => {
+      const topic = this.f.topics.ensureLeadTopic(task.id, entry.topicTitle);
+      const archived = sessions.filter((session) => session.id !== retained?.id && (!session.parentId || session.parentId === retained?.id))
+        .flatMap((session) => this.store.archiveSubtree(session.id));
+      const updated = this.store.updateTask(task.id, { lead: true, leadMode: "local" });
+      this.f.canvases.ensureManagementCards(task.id);
+      if (retained?.runtimeRef) {
+        const session = this.store.updateSession(retained.id, { options: { ...retained.options, permission: "read-only" } });
+        this.store.setKv(`codex-lead-readonly:${retained.id}`, retained.runtimeRef);
+        this.store.setKv(CODEX_PROMOTED_THREAD_PREFIX + retained.id, retained.runtimeRef);
+        this.publish({ type: "session.upserted", session });
+      }
+      const next: LocalPromotion = { ...entry, state: "starting", ...(retained ? { sessionId: retained.id } : {}), oldSessionIds: archived.map((session) => session.id),
+        local: { ...entry.local, topicId: topic.id, handoff } };
+      this.f.tasks.leadPromotion.save(next);
+      for (const session of archived) this.publish({ type: "session.upserted", session });
+      this.publish({ type: "task.upserted", task: updated });
+      return { archived, next };
+    });
+    void this.runtime.finishArchive?.(archived).catch((error: unknown) => this.log(`lead archive: ${String(error)}`));
+    return next;
+  }
+
+  private assertLocalUpgradeProfile(source: Session): void {
+    const profile = this.requireProfile(source.profileId);
+    if (profile.hidden || profile.unavailable || profile.runtime !== source.runtime || !supportsLeadRuntime(profile.runtime)) {
+      throw new HostError("bad_request", "此会话的模型渠道无法启动只读主控。");
+    }
+  }
+
+  private localUpgradeNotice(sessionId: Id, message: string, level: "info" | "warning" = "info"): void {
+    if (!this.store.getSession(sessionId)) return;
+    const item = this.store.appendItem({ id: newId("i"), sessionId, createdAt: new Date().toISOString(), type: "notice", level, message });
+    this.publish({ type: "item.appended", item });
   }
 
   private async advanceUpgrade(entry: LeadOperation): Promise<void> {
@@ -612,7 +756,7 @@ export class BotLeadsFeature extends Feature<"bots" | "canvases" | "sessions" | 
     }).finally(() => { this.retrying.delete(term.termId); this.schedule(); });
   }
 
-  private state(task: Task, term: BotLeadTerm | null, upgrade: LeadOperation | null, promotion: LegacyPromotion | null = this.f.tasks.leadPromotion.status(task.id)): BotLeadTaskState | null {
+  private state(task: Task, term: BotLeadTerm | null, upgrade: LeadOperation | null, promotion: LeadPromotionRecord | null = this.f.tasks.leadPromotion.status(task.id)): BotLeadTaskState | null {
     const incoming = upgrade?.upgrade;
     const switchReason = incoming ? incoming.lastError ?? this.snapshotUnavailable(incoming.botId, incoming.snapshot) : undefined;
     if (term) {
@@ -624,7 +768,7 @@ export class BotLeadsFeature extends Feature<"bots" | "canvases" | "sessions" | 
     if (upgrade && incoming) return { kind: "pending-upgrade", operationId: upgrade.id, botId: incoming.botId, blockers: this.blockers(task.id), ...(switchReason ? { reason: switchReason } : {}) };
     if (task.remote || task.leadMode === "local") return null;
     if (task.archivedAt || task.column === "done") return task.lead ? { kind: "legacy", state: "historical" } : null;
-    const pending = promotion && (promotion.state !== "done" && (promotion.state !== "failed" || promotion.retryState !== "pending")) && !isPlaneBotWorker(this.store, task.id);
+    const pending = promotion && !promotion.local && (promotion.state !== "done" && (promotion.state !== "failed" || promotion.retryState !== "pending")) && !isPlaneBotWorker(this.store, task.id);
     if (!task.lead && !pending) return null;
     const issue = this.legacy.issue(task);
     return { kind: "legacy", state: "needs-bot", ...(issue ? { issue } : {}), ...(pending ? { summary: promotion.summary, ...(promotion.topicTitle ? { topicTitle: promotion.topicTitle } : {}) } : {}) };
@@ -660,23 +804,31 @@ export class BotLeadsFeature extends Feature<"bots" | "canvases" | "sessions" | 
     if (!profile || profile.unavailable || profile.runtime !== snapshot.runtime) return "任期使用的只读模型渠道当前不可用。";
   }
 
-  private checkUpgrade(task: Task, topicTitle?: string): void {
+  private assertUpgradeTask(task: Task, automatic = false): void {
     this.assertScope(task, false);
     this.project(task.workspaceId);
-    if (task.lead || this.currentTerm(task.id) || isBotTask(this.store, task.id) || isPlaneBotWorker(this.store, task.id)) {
+    if (isPlaneBotWorker(this.store, task.id)) throw new HostError("conflict", "Plane Bot 执行任务由用户直接验收，不能设为主控。");
+    if (task.lead || this.currentTerm(task.id) || isBotTask(this.store, task.id)) {
       throw new HostError("conflict", "请选择可以升级的本地普通任务。");
     }
+    if (automatic && (task.column === "done" || taskExecutor(this.store, task.id))) {
+      throw new HostError("conflict", "只有尚未完成且未绑定执行机器人的普通任务可自动升级。");
+    }
+  }
+
+  private checkUpgrade(task: Task, topicTitle?: string, automatic = false): void {
+    this.assertUpgradeTask(task, automatic);
     this.f.topics.leadTopicTitle(task.id, topicTitle);
   }
 
-  private checkHandoffScope(task: Task, upgrade: LeadUpgrade): void {
+  private checkHandoffScope(task: Task, upgrade: Pick<LeadUpgrade, "workspaceId" | "topicId" | "managerTaskId">): void {
     if (task.topicId !== upgrade.topicId || (task.managerTaskId ?? null) !== upgrade.managerTaskId || task.workspaceId !== upgrade.workspaceId) {
       throw new HostError("conflict", "任务项目、专题或直属主控已变化，请重新申请交接。");
     }
   }
 
   private scheduleForSession(session: Session): void {
-    if (session.taskId && (session.botLeadTerm || this.records.pendingUpgrade(session.taskId))) this.schedule();
+    if (session.taskId && (session.botLeadTerm || this.records.pendingUpgrade(session.taskId) || this.f.tasks.leadPromotion.pendingLocal(session.taskId))) this.schedule();
   }
 
   private blockers(taskId: Id, replacing = false): BotLeadHandoffBlocker[] {
@@ -709,7 +861,7 @@ export class BotLeadsFeature extends Feature<"bots" | "canvases" | "sessions" | 
     return [summary, status.length ? `【原工作目录和未提交改动】\n${status.join("\n\n")}` : ""].filter(Boolean).join("\n\n");
   }
 
-  private handoffRecords(task: Task, sessions: Session[], summary: string): string {
+  private handoffRecords(task: Task, sessions: Session[], summary: string, heading = "用户交接摘要"): string {
     const workspace = this.requireWorkspace(task.workspaceId);
     const questions = this.store.listDecisions({ state: "open" }).filter((q) => q.taskId === task.id || q.routedToTaskId === task.id)
       .map((q) => `${q.id} ${q.question}`).join("\n");
@@ -720,7 +872,7 @@ export class BotLeadsFeature extends Feature<"bots" | "canvases" | "sessions" | 
       const latest = this.f.tasks.latestDelivery(child.id);
       return `${child.id} · ${child.title} · ${child.column}${latest ? ` · ${latest.id} ${latest.state}` : ""}`;
     });
-    return [`【用户交接摘要】\n${summary}`, `【原会话证据】\n${sessions.map((s) => `${s.id} ${s.title} · ${s.cwd ?? workspace.path}`).join("\n")}`,
+    return [`【${heading}】\n${summary}`, `【原会话证据】\n${sessions.map((s) => `${s.id} ${s.title} · ${s.cwd ?? workspace.path}`).join("\n")}`,
       questions ? `【未决问题】\n${questions}` : "", children.length ? `【直属任务与最新交付】\n${children.join("\n")}` : "",
       unsent.length ? `【用户保留的待发消息】\n${unsent.join("\n\n")}` : "",
       result ? `【最近交付】\n${result.id} · ${result.state}` : ""].filter(Boolean).join("\n\n");

@@ -76,6 +76,8 @@ export interface SessionRuntimeApi {
   /** Current execution eligibility can change without expiring a saved message. */
   setExecutionValidation?(validate: (sessionId: Id, purpose: MessagePurpose, confirmedEarly?: readonly Id[]) => void): void;
   hasPendingDispatch?(sessionId: Id): boolean;
+  /** Reconfigure an existing native thread and commit its new role only after the restrictions are verified. */
+  promoteLeadThread?(sessionId: Id, recheck: () => void, commit: () => void): Promise<void>;
   /** `resumeFrom` (Claude only, 接续已有会话 2026-11-05): an outside Claude session the new one goes on from (a copy of it). */
   startSession(input: { taskId: Id | null; topicId: Id | null; profileId: Id; workspace: Workspace; cwd?: string; title?: string; text?: string; skillText?: string; options?: SessionOptions; resumeFrom?: string; firstMessagePurpose?: MessagePurpose; beforeStart?: () => void; beforeDispatch?: () => void; confirmedEarly?: readonly Id[]; developerInstructions?: string; botSkillPrompt?: string; leadSessionId?: Id; reopenSessionId?: Id }, checkReplacement?: () => void): Promise<Session>;
   /** Claude only (接续已有会话, 2026-11-05): sessions started outside Studio that a new task can go on from. */
@@ -136,7 +138,7 @@ export interface SessionRuntimeApi {
    */
   cachedUsage?(profileId: Id): AccountUsage | AccountUsage[] | null;
   /** Codex only: where an attached TUI connects. */
-  attachInfo(sessionId: Id): Promise<{ url: string; token: string; threadId: string }>;
+  attachInfo(sessionId: Id, beforeAttach?: () => void): Promise<{ url: string; token: string; threadId: string }>;
   setWriter(sessionId: Id, writer: Session["writer"]): Session;
   /** Claude only: hand the session to `claude --resume` in a terminal (Studio read-only meanwhile). */
   handoff?(sessionId: Id): Promise<{ command: string; cwd: string; env: Record<string, string> }>;
@@ -547,6 +549,12 @@ export class RuntimeRouter extends EventEmitter<RuntimeEvents> implements Sessio
     this.checkLeadBoundary(sessionId);
     return this.forSession(sessionId).fork(sessionId, profileId, target);
   }
+
+  promoteLeadThread(sessionId: Id, recheck: () => void, commit: () => void): Promise<void> {
+    const native = this.forSession(sessionId);
+    if (!native.promoteLeadThread) throw Object.assign(new Error("此模型渠道无法验证原线程的只读切换。"), { code: "conflict" });
+    return native.promoteLeadThread(sessionId, recheck, commit);
+  }
   archive(sessionId: Id) {
     const descendants = new Set([sessionId]);
     for (let previous = -1; previous !== descendants.size;) {
@@ -580,7 +588,7 @@ export class RuntimeRouter extends EventEmitter<RuntimeEvents> implements Sessio
   }
   attachInfo(sessionId: Id) {
     this.checkLeadBoundary(sessionId);
-    return this.forSession(sessionId).attachInfo(sessionId);
+    return this.forSession(sessionId).attachInfo(sessionId, () => this.checkLeadBoundary(sessionId));
   }
   setWriter(sessionId: Id, writer: Session["writer"]) {
     if (writer === "terminal-shared" || writer === "terminal-handoff") this.checkLeadBoundary(sessionId);

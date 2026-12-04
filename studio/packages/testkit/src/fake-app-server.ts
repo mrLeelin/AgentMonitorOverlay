@@ -22,6 +22,9 @@ export interface FakeThread {
   modelProvider: string;
   model: string;
   cwd: string;
+  sandbox: string;
+  approvalPolicy: string;
+  approvalsReviewer: string;
   archived: boolean;
   turns: FakeTurn[];
   activeTurn: FakeTurn | null;
@@ -323,6 +326,9 @@ export async function startFakeAppServer(options: FakeAppServerOptions = {}): Pr
       modelProvider: (params.modelProvider as string | undefined) ?? defaultProvider,
       model: (params.model as string | undefined) ?? defaultModel,
       cwd: (params.cwd as string | undefined) ?? process.cwd(),
+      sandbox: typeof params.sandbox === "string" ? params.sandbox : "workspace-write",
+      approvalPolicy: typeof params.approvalPolicy === "string" ? params.approvalPolicy : "on-request",
+      approvalsReviewer: typeof params.approvalsReviewer === "string" ? params.approvalsReviewer : "user",
       archived: false,
       turns: [],
       activeTurn: null,
@@ -337,7 +343,9 @@ export async function startFakeAppServer(options: FakeAppServerOptions = {}): Pr
     model: t.model,
     modelProvider: t.modelProvider,
     cwd: t.cwd,
-    approvalPolicy: "on-request",
+    sandbox: t.sandbox === "read-only" ? { type: "readOnly", networkAccess: false } : { type: t.sandbox === "danger-full-access" ? "dangerFullAccess" : "workspaceWrite" },
+    approvalPolicy: t.approvalPolicy,
+    approvalsReviewer: t.approvalsReviewer,
   });
 
   function emitItem(thread: FakeThread, turn: FakeTurn, item: Record<string, unknown>) {
@@ -519,11 +527,18 @@ export async function startFakeAppServer(options: FakeAppServerOptions = {}): Pr
     "thread/resume": (client, params) => {
       const t = requireThread(params);
       if (!t.turns.length) throw rpcError(-32600, `no rollout found for thread id ${t.id}`);
+      if (!t.activeTurn && !subscribers(t.id).length) {
+        if (typeof params.sandbox === "string") t.sandbox = params.sandbox;
+        if (typeof params.approvalPolicy === "string") t.approvalPolicy = params.approvalPolicy;
+        if (typeof params.approvalsReviewer === "string") t.approvalsReviewer = params.approvalsReviewer;
+      }
       client.subscriptions.add(t.id);
       // Late subscribers receive approvals that are still pending.
       for (const p of pending.values()) if (p.threadId === t.id) send(client, { id: p.requestId, method: p.method, params: p.params });
       return threadResponse(t);
     },
+    "thread/unsubscribe": (client, params) => ({ status: client.subscriptions.delete(requireThread(params).id) ? "unsubscribed" : "notSubscribed" }),
+    "mcpServerStatus/list": () => ({ data: [], nextCursor: null }),
     "thread/fork": (client, params) => {
       const parent = requireThread(params);
       const last = params.lastTurnId === undefined ? parent.turns.length - 1 : parent.turns.findIndex((turn) => turn.id === params.lastTurnId && turn.status !== "inProgress");

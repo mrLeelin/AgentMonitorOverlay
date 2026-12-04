@@ -12,6 +12,7 @@ import { assertBotTaskEnabled, botInstructions, botPermission, enabledExecutorBo
 import { readBotFiles } from "../bots/files.js";
 import { configuredBotSkills } from "../bots/skills.js";
 import { assertPlaneManagedBase, isPlaneBotWorker, planeBotWorkerSession, planeBotWorkspaceId, planeManagedMemberVersion, planeManagedScope, planeSelfTestTask, planeSharedUnityWorker } from "../../store/plane-bot.js";
+import { CODEX_PROMOTED_THREAD_PREFIX } from "../../store/kv-keys.js";
 import { keepStartedInPlace, leadPolicyRoot, leadTreeRoot, underIncludingArchived, usesLeadTree } from "../../store/lead-tree.js";
 import { readOnlyBotPermission, supportsBotRuntime, supportsLeadRuntime } from "@amo-studio/protocol";
 import { createForkWorktree } from "../sessions/fork-worktree.js";
@@ -474,6 +475,7 @@ export class TasksFeature extends Feature<"canvases" | "config" | "mcp" | "remot
       if (clean.lead === false && current.lead) {
         for (const session of this.store.listSessions({ taskId: id })) {
           if (supportsLeadRuntime(session.runtime) && session.runtime !== "claude") this.store.deleteKv(`${session.runtime}-lead-readonly:${session.id}`);
+          if (session.runtime === "codex") this.store.deleteKv(CODEX_PROMOTED_THREAD_PREFIX + session.id);
         }
       }
       this.publish({ type: "task.upserted", task });
@@ -599,6 +601,7 @@ export class TasksFeature extends Feature<"canvases" | "config" | "mcp" | "remot
   }
 
   async addSession(taskId: Id, input: NewSessionInput, beforeDispatch?: () => void, confirmedEarly?: readonly Id[]): Promise<Session> {
+    this.leadPromotion.assertAvailable(taskId);
     const task = this.requireTask(taskId);
     if (task.archivedAt) throw new HostError("read_only", "archived tasks cannot get new sessions");
     // A copy of a remote task (远程 step 2): the session starts where the task runs, on a model allowed there.
@@ -698,6 +701,7 @@ export class TasksFeature extends Feature<"canvases" | "config" | "mcp" | "remot
 
   /** Includes forks: an in-flight runtime request may not have saved its session yet. */
   async trackSessionStart<T>(taskId: Id | null, start: () => Promise<T>, preservesAcceptance = false): Promise<T> {
+    this.leadPromotion.assertAvailable(taskId);
     if (taskId && new BotLeadStore(this.store).currentTerm(taskId)) throw new HostError("read_only", "任命主控使用任务上指定的只读会话。");
     if (taskId) {
       const task = this.store.getTask(taskId);

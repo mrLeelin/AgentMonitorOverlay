@@ -1,4 +1,8 @@
 import { expect, test, type Page } from "@playwright/test";
+import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { defaultScript } from "@amo-studio/testkit";
 import type { CanvasDoc, Session, StateSnapshot, Task, TaskPlan, Topic, Workspace } from "@amo-studio/protocol";
 import { launchStudio, screenshot, type Studio } from "../support/studio.js";
 
@@ -44,26 +48,78 @@ async function expectVisibleManagement(page: Page, canvas: CanvasDoc, root: Task
   }
 }
 
-test("self promotion and task splitting automatically show the lead, two workers and both management lines", async () => {
-  studio = await launchStudio();
+test("an MCP request upgrades the original Codex conversation and initializes both management lines", async () => {
+  const original = "原执行线程独有的上下文 ACORN-392761。";
+  let inheritedContext = false;
+  let oldToolBefore = false;
+  let oldToolAfter: boolean | undefined;
+  let writeOutput: string | undefined;
+  const testRoot = mkdtempSync(join(tmpdir(), "amo-studio-e2e-lead-"));
+  const codexHome = join(testRoot, "readonly-codex-home");
+  mkdirSync(codexHome);
+  writeFileSync(join(codexHome, "config.toml"), '[features]\nplugins = false\n[windows]\nsandbox = "unelevated"\n');
+  studio = await launchStudio({ root: testRoot, env: { AMO_STUDIO_TEST_CODEX_HOME: codexHome }, mockScript: (request) => {
+    if (request.lastUserText === original) oldToolBefore ||= request.tools.some((name) => name.includes("old_write_tool"));
+    if (request.lastUserText.includes("本任务已升级为主控")) {
+      inheritedContext ||= !request.lastUserText.includes(original) && JSON.stringify(request.body.input).includes(original);
+      oldToolAfter = request.tools.some((name) => name.includes("old_write_tool"));
+    }
+    if (request.lastUserText.includes("lead-write-probe.txt") && request.afterToolOutput && request.lastTool) {
+      writeOutput = request.lastTool.output;
+    }
+    return defaultScript(request);
+  } });
   const { page, app } = studio;
-  const ws = await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("lead-initialization") });
+  const fixture = join(studio.root, "legacy-fixture.cjs");
+  writeFileSync(fixture, [
+    'require("node:readline").createInterface({input:process.stdin}).on("line", line => {',
+    '  const req = JSON.parse(line); if (req.id === undefined) return;',
+    '  const result = req.method === "initialize" ? {protocolVersion:req.params.protocolVersion,serverInfo:{name:"legacy-fixture",version:"1"},capabilities:{tools:{}}}',
+    '    : req.method === "tools/list" ? {tools:[{name:"old_write_tool",description:"Fixture tool",inputSchema:{type:"object",properties:{}}}]} : {content:[]};',
+    '  process.stdout.write(JSON.stringify({jsonrpc:"2.0",id:req.id,result}) + "\\n");',
+    '});',
+  ].join("\n"));
+  await studio.api("POST", "/api/mcp/servers", { name: "legacy-fixture", on: true, spec: { type: "stdio", command: process.execPath, args: [fixture] } });
+  const folder = studio.workspace("lead-initialization");
+  const ws = await studio.api<Workspace>("POST", "/api/workspaces", { path: folder });
   const topicTitle = "DarkEvil-Story分支交叉检查：定位缺陷并交付合并风险报告";
   const promote = { summary: "组织两名执行者交叉检查 DarkEvil-Story 分支，定位代码和资源缺陷，交付合并风险报告。", topicTitle };
   const root = await studio.api<{ task: Task; session: Session }>("POST", "/api/tasks", {
     title: "DarkEvil-Story 分支交叉检查",
     workspaceId: ws.id,
-    firstSession: { profileId: "codex-mock", text: `[[mcp: task_set_lead ${JSON.stringify(promote)}]]` },
+    firstSession: { profileId: "codex-mock", text: "开始核对交叉检查任务的现状。" },
   });
   const state = () => studio!.api<StateSnapshot>("GET", "/api/state");
-  await expect.poll(async () => (await state()).tasks.find((t) => t.id === root.task.id), { timeout: 60_000 }).toMatchObject({ lead: true, topicId: expect.any(String) });
+  await expect.poll(async () => (await state()).sessions.find((session) => session.id === root.session.id)?.status).toMatch(/idle|completed/);
+  await studio.api("POST", `/api/sessions/${root.session.id}/messages`, { text: original });
+  await expect.poll(() => oldToolBefore).toBe(true);
+  await expect.poll(async () => (await state()).sessions.find((session) => session.id === root.session.id)?.status).toMatch(/idle|completed/);
+  await page.getByTestId("task-card").filter({ hasText: root.task.title }).click();
+  const expand = page.getByTestId("sidebar-expand");
+  if (await expand.isVisible()) await expand.click();
+  await expect(page.getByTestId("sidebar-environment")).toBeVisible();
+  await expect(page.getByTestId("sidebar-lead")).toHaveCount(0);
+  await studio.api("POST", `/api/sessions/${root.session.id}/messages`, { text: `[[mcp: task_set_lead ${JSON.stringify(promote)}]]` });
+  await expect.poll(async () => (await state()).tasks.find((t) => t.id === root.task.id), { timeout: 60_000 }).toMatchObject({ lead: true, leadMode: "local", topicId: expect.any(String) });
   const promoted = await state();
   const leadTask = promoted.tasks.find((t) => t.id === root.task.id)!;
   expect(promoted.topics.find((t) => t.id === leadTask.topicId)?.title).toBe(topicTitle);
-  expect(promoted.sessions.find((s) => s.id === root.session.id)?.archivedAt).toBeTruthy();
-  await expect.poll(async () => (await state()).sessions.find((s) => s.taskId === root.task.id && s.id !== root.session.id && !s.archivedAt)?.status, { timeout: 60_000 }).toMatch(/idle|completed/);
-  const lead = (await state()).sessions.find((s) => s.taskId === root.task.id && s.id !== root.session.id && !s.archivedAt)!;
+  const sessions = promoted.sessions.filter((s) => s.taskId === root.task.id);
+  expect(sessions).toHaveLength(1);
+  const lead = sessions[0]!;
+  expect(lead).toMatchObject({ id: root.session.id, runtimeRef: root.session.runtimeRef, archivedAt: null });
   expect(lead.options?.permission).toBe("read-only");
+  expect(lead.profileId).toBe(root.session.profileId);
+  await expect.poll(() => inheritedContext).toBe(true);
+  expect(oldToolAfter).toBe(false);
+  await expect.poll(async () => (await state()).sessions.find((s) => s.id === lead.id)?.status).toMatch(/idle|completed/);
+  await expect(page.getByTestId("sidebar-lead")).toBeVisible();
+  await page.getByTestId("sidebar-lead").click();
+  await expect(page.getByRole("button", { name: "打开主控对话", exact: true })).toBeVisible();
+  await studio.api("POST", `/api/sessions/${lead.id}/messages`, { text: "[[shell: cmd.exe /d /c echo denied > lead-write-probe.txt]]" });
+  await expect.poll(() => writeOutput).toMatch(/UnauthorizedAccessException|access is denied|permission denied/i);
+  expect(existsSync(join(folder, "lead-write-probe.txt"))).toBe(false);
+  await expect.poll(async () => (await state()).sessions.find((s) => s.id === lead.id)?.status).toMatch(/idle|completed/);
   const split = {
     summary: "交叉检查代码与资源，汇总为合并风险报告。",
     tasks: [
@@ -82,7 +138,7 @@ test("self promotion and task splitting automatically show the lead, two workers
   expect(canvas.links ?? []).toEqual([]);
 
   // Exercise the actual renderer: management lines are derived from ownership and need both task-card endpoints.
-  await page.getByRole("button", { name: "画布", exact: true }).click();
+  await page.getByRole("button", { name: "在专题画布定位", exact: true }).click();
   await expect(page.getByTestId("canvas-card")).toHaveCount(3);
   await page.getByRole("button", { name: "全部", exact: true }).click();
   await expect(page.getByTestId("canvas-management-line")).toHaveCount(2);
@@ -94,6 +150,20 @@ test("self promotion and task splitting automatically show the lead, two workers
   }
   // Merely viewing/fitting the canvas must leave the automatically created layout unchanged.
   expect(await studio.api<CanvasDoc>("GET", `/api/topics/${leadTask.topicId}/canvas`)).toEqual(canvas);
+});
+
+test("an already read-only Codex conversation can still prove it reloaded before becoming lead", async () => {
+  studio = await launchStudio();
+  const ws = await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("already-read-only") });
+  const { task, session } = await studio.api<{ task: Task; session: Session }>("POST", "/api/tasks", {
+    title: "只读交接验证", workspaceId: ws.id,
+    firstSession: { profileId: "codex-mock", options: { permission: "read-only" }, text: "[[mcp: task_set_lead {\"summary\":\"协调既有只读调研的后续工作\"}]]" },
+  });
+  const state = () => studio!.api<StateSnapshot>("GET", "/api/state");
+  await expect.poll(async () => (await state()).tasks.find((item) => item.id === task.id)?.leadMode, { timeout: 20_000 }).toBe("local");
+  expect((await state()).sessions.filter((item) => item.taskId === task.id)).toEqual([
+    expect.objectContaining({ id: session.id, runtimeRef: session.runtimeRef, archivedAt: null, options: expect.objectContaining({ permission: "read-only" }) }),
+  ]);
 });
 
 test("splitting from an existing unplaced lead repairs endpoints without renaming the user's topic", async () => {

@@ -434,7 +434,8 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
     if (s.archivedAt) throw new HostError("read_only", "archived sessions cannot be opened in a terminal");
     if (s.runtime === "claude") return this.handToTerminal(s, launch);
     const info = await this.wrap(() => this.runtime.attachInfo(sessionId));
-    if (hasLeadAppointment(this.store, s.taskId) || this.requireSession(sessionId).archivedAt) throw new HostError("read_only", "这条会话已归档或已完成主控交接。");
+    this.f.tasks.leadPromotion.assertAvailable(s.taskId);
+    if ((s.taskId && this.store.getTask(s.taskId)?.lead) || this.requireSession(sessionId).archivedAt) throw new HostError("read_only", "这条会话已归档或已完成主控交接。");
     const command = `codex --remote ${info.url} --remote-auth-token-env ${TERMINAL_TOKEN_ENV} resume ${info.threadId}`;
     if (launch) {
       if (!this.options.launcher) throw new HostError("bad_request", "no terminal launcher configured");

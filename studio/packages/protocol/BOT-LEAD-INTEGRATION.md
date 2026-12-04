@@ -44,7 +44,7 @@ Host 接线归阶段一派工任务的 `SharedContextFeature` 投影与受影响
 |---|---|---|
 | POST `/api/tasks` | 本机 Host 用户凭据 | `tasks/routes.ts → TasksFeature.createTask → createTaskRecord`。UI 新建、QuickStart、草稿及画布新建共用 `submitDraft`。第二阶段在创建与副作用前统一任命门禁。 |
 | PATCH `/api/tasks/:id` | 本机 Host 用户凭据 | `tasks/routes.ts → TasksFeature.patchTask → updateTask`。任务页设置或取消主控。第二阶段收口提升、撤销和变更管理关系。 |
-| MCP `task_set_lead` | 自己的有效本地任务根主会话，工作台持有写权 | `tasks/lead-promotion.ts` 的 `TaskLeadPromotion.request → watch/flush/advance`，`advance` 可在冷恢复时写 flag。第一阶段复用安定交接；第二阶段旧申请转成待选 Bot，含冷恢复。 |
+| MCP `task_set_lead` | 自己的有效本地普通任务根主会话，工作台持有写权 | `tasks/mcp.ts → BotLeadsFeature.requestUpgrade → TaskLeadPromotion.save`。保存交接并排队。Codex 原线程安定后重新订阅并验证只读配置，保留同一会话。其他渠道归档执行会话后启动同模型的只读本地主控。 |
 | MCP `task_plan_propose` | 当前主控自动采用，专题会话提案由人确认 | `taskplans/mcp.ts → TaskPlansFeature.propose → accept → createTaskRecord`。第二阶段把 `lead:true` 项与 Bot 任命同事务写入。 |
 | POST `/api/task-plans/:id/accept` | 本机 Host 用户凭据 | `TaskPlansFeature.accept` 会消费分工项或接受编辑的 lead，`ui/src/taskplans/TaskPlans.tsx` 的 `PlanDialog` 原样带回旧 lead。第二阶段包括已排队提案。 |
 | POST `/api/team-board/plane/work-items/:id/copy` | 本机 Host 用户凭据，另核对 Plane 来源和账号 | `teamtasks/routes.ts → TeamBoardHost.copyWorkItem → createPersonalWork → TasksFeature.createTask`。`PlanePersonalDraft.lead` 来自原生 Plane 个人副本的新建草稿。第二阶段兼容门禁在对 Plane 指派前执行。 |
@@ -57,7 +57,7 @@ Host 接线归阶段一派工任务的 `SharedContextFeature` 投影与受影响
 |---|---|
 | `packages/host/src/store/migrations.ts` #43 | 交接时已有改动 `studio_bot_lead_terms`，包括 task/Bot/session 外键、task+generation 唯一、未结束任期按任务唯一、非空 session 唯一、现任 Bot 索引。存 `snapshot/handoff/started_at/ended_at`，未含承接、来源、启动阶段或历次替代会话映射。后续存储接线保留 #43 和 `store.test.ts` 夹具。Bot 删除当前以墓碑保留 Bot ID。 |
 | Bot 常驻聊天、接单 | `features/bots/service.ts:request/requests/openHome/startChat/worker/deliver/recover`，`features/bots/routes.ts`。常驻聊天的 `studio_bots.task_id/home_session_id` 与任期独立；`studio_bot_workers.request_id` 保证旧单动作幂等。用同源承接约束补齐跨动作竞态。 |
-| 持久任务与消息 | `store/kv-keys.ts` 的 `tasks.lead-promotions`、`taskplans.pending-starts`、`orchestration.outbox`，以及 `task-results:<taskId>`、`sessions.inbox`、`sessions.inbox.paused`、`sessions.peer-queue`。复用 `TaskLeadPromotion.watch/flush`、`TaskPlansFeature.watch/startReady`、`OrchestrationFeature.prepareInbox/valid/validateMessage/deliver/retry`、`sessions/inbox.ts:put/watch/checkSource`。送达以真实消息为准，处理以回合证据为准。现有按最近 main 选择的管理通知需改为指定任期会话并在发送前复验。 |
+| 持久任务与消息 | `tasks.lead-promotions` 保存本地升级队列、交接消息 ID 和旧记录。机器人任命的切换从 `BotLeadStore` 恢复。分工和投递使用 `taskplans.pending-starts`、`orchestration.outbox`、`task-results:<taskId>`、`sessions.inbox`、`sessions.inbox.paused` 和 `sessions.peer-queue`。送达以真实消息为准，处理以回合证据为准。 |
 | 注册、事务、事件 | `packages/host/src/features/index.ts:FEATURES` 同时供 HTTP routes 和 MCP tools 枚举。新 Feature 同步接 `core/feature.ts:FeatureName/FeatureHost` 和 `service.ts:HostService`，受 `features/feature-deps.test.ts` 检查。复用 `HostService.transaction/publish/snapshot` 的提交后广播、全局 seq 和重连快照。 |
 | 错误与页面同步 | `packages/host/src/core/shared.ts:HostError`、`http/server.ts:statusOf/fail`、`packages/ui/src/host/client.ts:call` 当前传 code/message，接入时透传可选 details。`ui/src/host/useHostState.ts:applyEvent` 消费快照和增量；`canvas/useTaskFlow.ts` 当前每根读取整份 workflow，换按根加载摘要和按需证据。 |
 

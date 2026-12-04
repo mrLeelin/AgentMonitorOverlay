@@ -1,11 +1,9 @@
 import type { Id } from "@amo-studio/protocol";
-import { appointmentRequired } from "../../core/bot-lead-access.js";
 import { Feature } from "../../core/feature.js";
 import { HostError } from "../../core/shared.js";
-import { isPlaneBotWorker } from "../../store/plane-bot.js";
 
 const KEY = "tasks.lead-promotions";
-export type LegacyPromotion = {
+export type LeadPromotionRecord = {
   taskId: Id;
   sourceSessionId: Id;
   summary: string;
@@ -15,28 +13,50 @@ export type LegacyPromotion = {
   sessionId?: Id;
   error?: string;
   retryState?: "pending" | "switching" | "starting";
+  local?: {
+    workspaceId: Id;
+    topicId: Id | null;
+    managerTaskId: Id | null;
+    messageId: Id;
+    handoff?: string;
+  };
 };
 
-/** Old approvals and handoff text are retained as evidence. The user supplies a Bot before advancing them. */
-export class TaskLeadPromotion extends Feature {
-  request(sessionId: Id, _summary: unknown, _topicTitle?: unknown): never {
-    const source = this.requireSession(sessionId);
-    if (source.kind !== "main" || source.parentId || !source.taskId) throw new HostError("bad_request", "已有主控需要交接时，请打开原任务侧栏的「主控」按提示操作。");
-    if (isPlaneBotWorker(this.store, source.taskId)) throw new HostError("conflict", "Plane Bot 执行任务由用户直接验收，不能设为主控。");
-    appointmentRequired(source.taskId);
-  }
+export type LocalPromotion = LeadPromotionRecord & { local: NonNullable<LeadPromotionRecord["local"]> };
 
-  status(taskId: Id): LegacyPromotion | null {
+function isPendingLocal(entry: LeadPromotionRecord | null): entry is LocalPromotion {
+  return !!entry?.local && (entry.state === "pending" || entry.state === "switching" || entry.state === "starting");
+}
+
+/** Only explicitly queued local promotions advance automatically. Older records remain available for legacy binding. */
+export class TaskLeadPromotion extends Feature {
+  status(taskId: Id): LeadPromotionRecord | null {
     return this.records()[taskId] ?? null;
   }
 
-  completeLegacyBinding(taskId: Id): void {
-    const records = this.records();
-    const previous = records[taskId];
-    if (previous && previous.state !== "done") this.store.setKv(KEY, JSON.stringify({ ...records, [taskId]: { ...previous, state: "done" } }));
+  pendingLocal(taskId: Id): LocalPromotion | null {
+    const entry = this.status(taskId);
+    return isPendingLocal(entry) ? entry : null;
   }
 
-  records(): Record<Id, LegacyPromotion> {
-    return JSON.parse(this.store.getKv(KEY)?.value ?? "{}") as Record<Id, LegacyPromotion>;
+  assertAvailable(taskId: Id | null): void {
+    if (taskId && this.pendingLocal(taskId)?.state === "switching") throw new HostError("conflict", "任务正在切换原会话的主控权限，请稍后继续。");
+  }
+
+  localQueue(): LocalPromotion[] {
+    return Object.values(this.records()).filter(isPendingLocal);
+  }
+
+  save(entry: LeadPromotionRecord): void {
+    this.store.setKv(KEY, JSON.stringify({ ...this.records(), [entry.taskId]: entry }));
+  }
+
+  completeLegacyBinding(taskId: Id): void {
+    const previous = this.status(taskId);
+    if (previous && !previous.local && previous.state !== "done") this.save({ ...previous, state: "done" });
+  }
+
+  records(): Record<Id, LeadPromotionRecord> {
+    return JSON.parse(this.store.getKv(KEY)?.value ?? "{}") as Record<Id, LeadPromotionRecord>;
   }
 }

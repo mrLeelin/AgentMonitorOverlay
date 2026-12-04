@@ -18,6 +18,8 @@ export interface KvKey {
   what: string;
 }
 
+export const CODEX_PROMOTED_THREAD_PREFIX = "codex-lead-promoted-thread:";
+
 export const KV_KEYS: readonly KvKey[] = [
   { key: "deepseek:history:", scope: "session", owner: "runtime/deepseek/deepseek-runtime.ts", what: "DeepSeek API 直连的完整请求历史，随会话清理" },
   { key: "deepseek:instructions:", scope: "session", owner: "runtime/deepseek/deepseek-runtime.ts", what: "DeepSeek API 会话启动时的开发者指令" },
@@ -120,6 +122,7 @@ export const KV_KEYS: readonly KvKey[] = [
   { key: "role-stamp:", scope: "session", owner: "core/role.ts", what: "会话上次看到的角色卡" },
   { key: "message-purpose:", scope: "session", owner: "runtime/message-purpose.ts", what: "结构化消息用途、实际回合用途和 Bot 对话标记" },
   { key: "codex-lead-readonly:", scope: "session", owner: "runtime/codex/codex-runtime.ts", what: "Codex 主控只读会话的运行时标识" },
+  { key: CODEX_PROMOTED_THREAD_PREFIX, scope: "session", owner: "runtime/codex/codex-runtime.ts", what: "Codex 原地升级的线程，重连时复验权限和工具" },
   { key: "dsh-lead-readonly:", scope: "session", owner: "runtime/dsh/dsh-runtime.ts", what: "DSH 主控只读会话的运行时标识" },
   { key: "deepseek-lead-readonly:", scope: "session", owner: "runtime/deepseek/deepseek-runtime.ts", what: "API 直连主控只读会话的运行时标识" },
   { key: "pi-lead-readonly:", scope: "session", owner: "runtime/pi/pi-runtime.ts", what: "Pi 主控只读会话的运行时标识" },

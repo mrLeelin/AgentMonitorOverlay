@@ -207,17 +207,17 @@ export class Store extends DocumentStore {
   }
 
   /** `description`, `firstMessage`, `firstMessageAttachments`: empty removes it. */
-  updateTask(id: Id, patch: Partial<Pick<Task, "title" | "column" | "workspaceId" | "topicId" | "managerTaskId" | "archivedAt" | "description" | "firstMessage" | "firstMessageAttachments" | "lead" | "relayAuto" | "remote">>): Task {
+  updateTask(id: Id, patch: Partial<Pick<Task, "title" | "column" | "workspaceId" | "topicId" | "managerTaskId" | "archivedAt" | "description" | "firstMessage" | "firstMessageAttachments" | "lead" | "leadMode" | "relayAuto" | "remote">>): Task {
     const task = this.getTask(id);
     if (!task) throw new Error(`task ${id} not found`);
-    const { description: _old, firstMessage: _oldFirst, firstMessageAttachments: _oldImages, lead: _wasLead, leadMode, relayAuto: _wasAuto, remote: _wasRemote, ...rest } = task;
+    const { description: _old, firstMessage: _oldFirst, firstMessageAttachments: _oldImages, lead: _wasLead, leadMode: oldLeadMode, relayAuto: _wasAuto, remote: _wasRemote, ...rest } = task;
     const description = patch.description !== undefined ? patch.description.trim() : (task.description ?? "");
     const firstMessage = patch.firstMessage !== undefined ? patch.firstMessage.trim() : (task.firstMessage ?? "");
     const firstMessageAttachments = patch.firstMessageAttachments ?? task.firstMessageAttachments ?? [];
     const lead = patch.lead !== undefined ? patch.lead : !!task.lead;
     const relayAuto = patch.relayAuto !== undefined ? patch.relayAuto : !!task.relayAuto;
     const remote = patch.remote !== undefined ? patch.remote : task.remote;
-    const { description: _d, firstMessage: _f, firstMessageAttachments: _fa, lead: _l, relayAuto: _r, remote: _m, ...plain } = patch;
+    const { description: _d, firstMessage: _f, firstMessageAttachments: _fa, lead: _l, leadMode = oldLeadMode, relayAuto: _r, remote: _m, ...plain } = patch;
     const next: Task = { ...rest, ...plain, ...(description ? { description } : {}), ...(firstMessage ? { firstMessage } : {}), ...(firstMessageAttachments.length ? { firstMessageAttachments } : {}), ...(lead ? { lead: true } : {}), ...(lead && leadMode ? { leadMode } : {}), ...(relayAuto ? { relayAuto: true } : {}), ...(remote ? { remote } : {}), updatedAt: this.timestamp() };
     // Even two transitions within a millisecond must identify different review rounds.
     next.reviewEnteredAt = next.column === "review" && task.column !== "review"

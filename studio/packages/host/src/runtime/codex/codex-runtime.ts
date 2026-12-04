@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { realpath } from "node:fs/promises";
 import { relative } from "node:path";
-import { inTurn, type ApprovalDecision, type Attachment, type Id, type ModelOption, type ModelProfile, type ProfileChoices, type QuestionReply, type Session, type SessionOptions, type SlashCommand, type SlashCommandList, type SlashCommandResult, type UserDelivery, type Workspace, type AccountUsage, type codex } from "@amo-studio/protocol";
+import { AMO_MCP_SERVER_NAME, inTurn, type ApprovalDecision, type Attachment, type Id, type ModelOption, type ModelProfile, type ProfileChoices, type QuestionReply, type Session, type SessionOptions, type SlashCommand, type SlashCommandList, type SlashCommandResult, type UserDelivery, type Workspace, type AccountUsage, type codex } from "@amo-studio/protocol";
 import { planeSelfTestOwner, planeSharedUnityWorker } from "../../store/plane-bot.js";
+import { CODEX_PROMOTED_THREAD_PREFIX } from "../../store/kv-keys.js";
 import type { Store } from "../../store/store.js";
 import { codexThreadParams, profileGone, type CodexConfig } from "../profiles.js";
 import { McpIdentities } from "../../mcp/identity.js";
@@ -191,6 +192,66 @@ export class CodexRuntime extends RuntimeBase {
     if (role) this.options.roleGiven?.(session.id);
     if (input.text) await this.sendMessage(session.id, input.text, [], { purpose: input.firstMessagePurpose, beforeDispatch: input.beforeDispatch, confirmedEarly: input.confirmedEarly, ...(input.skillText !== undefined ? { skillText: input.skillText } : {}) });
     return this.store.getSession(session.id)!;
+  }
+
+  promoteLeadThread(sessionId: Id, recheck: () => void, commit: () => void): Promise<void> {
+    return this.withGoalMutation(sessionId, async () => {
+      const source = this.writable(sessionId);
+      if (!source.taskId || !source.runtimeRef || source.kind !== "main" || source.parentId || source.writer !== "workbench") {
+        throw Object.assign(new Error("只支持在 Codex 工作台主会话中原地升级。"), { code: "conflict" });
+      }
+      const threadId = source.runtimeRef;
+      const handle = await this.handleFor(source.profileId);
+      recheck();
+      const before = await handle.client.request("thread/resume", { threadId, excludeTurns: true }, { timeoutMs: 10000 });
+      await this.readGoal(handle, source);
+      const lead = await this.leadConfig(handle, source.taskId, before.cwd, true);
+      const config = { ...this.identityConfig(source.id).config, ...lead.config };
+      try {
+        await this.reloadLeadThread(handle, threadId, before, config, recheck);
+        recheck();
+        commit();
+        this.blockedRestores.delete(source.id);
+      } catch (error) {
+        // If the native reload happened but the task commit failed, the next ordinary turn must reload its own settings.
+        this.blockedRestores.add(source.id);
+        await handle.client.request("thread/unsubscribe", { threadId }, { timeoutMs: 5000 }).catch(() => undefined);
+        throw error;
+      }
+    });
+  }
+
+  private async reloadLeadThread(handle: CodexServerHandle, threadId: Id, before: codex.v2.ThreadResumeResponse, config: CodexConfig, recheck: () => void): Promise<codex.v2.ThreadResumeResponse> {
+    const conflict = (message: string) => Object.assign(new Error(message), { code: "conflict" });
+    if (before.thread.id !== threadId || before.thread.status?.type !== "idle") throw conflict("Codex 原线程尚未空闲，请等当前工作结束后重试。");
+    const reload = async (reviewer: "user" | "auto_review") => {
+      recheck();
+      await handle.client.request("thread/unsubscribe", { threadId }, { timeoutMs: 10000 });
+      recheck();
+      const result = await handle.client.request("thread/resume", {
+        threadId, cwd: before.cwd, sandbox: "read-only", approvalPolicy: "never", approvalsReviewer: reviewer, config, excludeTurns: true,
+      }, { timeoutMs: 10000 });
+      if (result.thread.id !== threadId || result.thread.status?.type !== "idle" || relative(before.cwd, result.cwd) ||
+          result.sandbox?.type !== "readOnly" || result.sandbox.networkAccess || result.approvalPolicy !== "never" || result.approvalsReviewer !== reviewer) {
+        throw conflict("Codex 未确认原线程已重新加载为只读。若有连接此会话的终端或窗口，请先退出再重试。");
+      }
+      return result;
+    };
+    // A hot rejoin ignores options. When the old thread was already read-only, prove it reloaded by changing the
+    // approval reviewer with approvals disabled, then restore the normal reviewer before committing the role.
+    if (before.sandbox?.type === "readOnly" && !before.sandbox.networkAccess && before.approvalPolicy === "never" && before.approvalsReviewer === "user") {
+      await reload("auto_review");
+    }
+    const result = await reload("user");
+    await this.verifyLeadTools(handle, threadId);
+    return result;
+  }
+
+  private async verifyLeadTools(handle: CodexServerHandle, threadId: Id): Promise<void> {
+    const inventory = await handle.client.request("mcpServerStatus/list", { threadId, detail: "toolsAndAuthOnly", limit: 100 }, { timeoutMs: 10000 });
+    if (inventory.nextCursor || inventory.data.some((server) => server.name !== AMO_MCP_SERVER_NAME && server.runtimeStatus !== "disabled")) {
+      throw Object.assign(new Error("原线程仍有非 AMO 的 MCP 工具，无法确认主控的只读限制。"), { code: "conflict" });
+    }
   }
 
   /**
@@ -803,6 +864,7 @@ export class CodexRuntime extends RuntimeBase {
     if (name === "compact" || name === "code-review") {
       if (st.activeTurnId) throw Object.assign(new Error("回复还在生成，这一轮结束后再运行这个命令"), { code: "conflict" });
       const handle = await this.handleFor(session.profileId);
+      if (this.blockedRestores.has(sessionId)) await this.resumeThread(handle, session, "inquiry");
       this.assertExecutionReady(sessionId, name === "compact" ? "inquiry" : "work");
       // The person's command opens the turn in the conversation (Codex writes no message of its own for it).
       this.appendItem(sessionId, { type: "user", text: `/${name}${args ? ` ${args}` : ""}` }, { method: "command" });
@@ -823,11 +885,12 @@ export class CodexRuntime extends RuntimeBase {
   }
 
   /** Where an attached terminal should connect. The token must only travel through an env var. */
-  async attachInfo(sessionId: Id): Promise<{ url: string; token: string; threadId: string }> {
+  async attachInfo(sessionId: Id, beforeAttach?: () => void): Promise<{ url: string; token: string; threadId: string }> {
     const s = this.requireSession(sessionId);
     if (this.leadTask(s.taskId)) throw new Error("主控的本地文件只读，不能接管到终端。");
     if (!s.runtimeRef) throw new Error(`session ${sessionId} has no thread yet`);
     const handle = await this.handleFor(s.profileId);
+    beforeAttach?.();
     // Make sure the thread is loaded on this server so `codex --remote … resume` finds it.
     await handle.client.request("thread/resume", { threadId: s.runtimeRef, ...this.identityConfig(s.id), ...this.permissions(s.options, s.taskId) }).catch(() => undefined);
     return { url: handle.url, token: handle.token, threadId: s.runtimeRef };
@@ -927,11 +990,23 @@ export class CodexRuntime extends RuntimeBase {
       this.blockedRestores.add(current.id);
       throw error;
     }
-    const r = await handle.client.request("thread/resume", { threadId: current.runtimeRef, ...config, ...this.permissions(current.options, current.taskId) }).catch((error: unknown) => {
+    const promoted = this.leadTask(current.taskId) && this.store.getKv(CODEX_PROMOTED_THREAD_PREFIX + current.id)?.value === current.runtimeRef;
+    let r = await handle.client.request("thread/resume", { threadId: current.runtimeRef, ...config, ...this.permissions(current.options, current.taskId), ...(promoted ? { excludeTurns: true } : {}) }).catch((error: unknown) => {
       // A thread created without a turn can still be live in the app-server but have no rollout to resume.
       if (error instanceof Error && /no rollout found/i.test(error.message) && !this.store.findItems(current.id, "turn", {}, { limit: 1 }).length) return null;
       throw error;
     });
+    if (promoted && r) {
+      this.blockedRestores.add(current.id);
+      if (r.thread.status?.type === "idle") {
+        r = await this.reloadLeadThread(handle, current.runtimeRef, r, config.config, () => this.assertExecutionReady(current.id, purpose ?? "inquiry"));
+      } else {
+        if (r.thread.id !== current.runtimeRef || r.sandbox?.type !== "readOnly" || r.sandbox.networkAccess || r.approvalPolicy !== "never" || r.approvalsReviewer !== "user") {
+          throw Object.assign(new Error("Codex 重连时未能确认原地升级线程的只读权限。"), { code: "conflict" });
+        }
+        await this.verifyLeadTools(handle, current.runtimeRef);
+      }
+    }
     this.blockedRestores.delete(current.id);
     if (!r) return;
     await this.readGoal(handle, current);
@@ -1038,11 +1113,11 @@ export class CodexRuntime extends RuntimeBase {
   }
 
   /** MCP servers run outside the command sandbox: a read-only lead must not inherit their write tools. */
-  private async leadConfig(handle: CodexServerHandle, taskId: Id | null, cwd?: string): Promise<{ config?: CodexConfig }> {
+  private async leadConfig(handle: CodexServerHandle, taskId: Id | null, cwd?: string, promoting = false): Promise<{ config?: CodexConfig }> {
     const bot = isBotTask(this.store, taskId);
     const selfTest = planeSelfTestOwner(this.store, taskId);
     const unityWorker = planeSharedUnityWorker(this.store, taskId);
-    const lead = this.leadTask(taskId);
+    const lead = promoting || this.leadTask(taskId);
     if (!selfTest && !bot && !lead && !unityWorker && !taskExecutor(this.store, taskId)) return {};
     const read = await handle.client.request("config/read", { includeLayers: false, ...(cwd ? { cwd } : {}) }) as codex.v2.ConfigReadResponse;
     if (!read.config || typeof read.config !== "object") throw new Error("无法读取 Codex 配置，不能安全启动只读主控。");

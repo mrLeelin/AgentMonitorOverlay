@@ -2074,7 +2074,7 @@ it("rejects Plane worker promotion before changing sessions, including a saved r
   const fixture = prepare();
   const { host, store } = fixture;
   const { worker, taskId } = await dispatchForReview(fixture);
-  expect(() => host.tasks.leadPromotion.request(worker.id, "已检查现状，继续处理工单")).toThrow(/不能设为主控/);
+  expect(() => host.botLeads.requestUpgrade(worker.id, "已检查现状，继续处理工单")).toThrow(/不能设为主控/);
   expect(host.tasks.leadPromotion.status(taskId)).toBeNull();
   store.setKv("tasks.lead-promotions", JSON.stringify({ [taskId]: {
     taskId, sourceSessionId: worker.id, state: "switching", oldSessionIds: [worker.id], summary: "旧的切换申请",
