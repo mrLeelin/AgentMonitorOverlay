@@ -9,40 +9,386 @@
 .acceptance-checks { min-width: 0; margin-block: 6px; overflow-wrap: anywhere; }
 .acceptance-checks dl { margin: 4px 0 0; }
 .acceptance-check { padding-block: 7px; border-top: 1px solid var(--border); }
-.acceptance-check dt { display: flex; align-items: baseline; gap: 8px; font-weight: 600; white-space: pre-wrap; }
-.acceptance-check-status { flex: none; color: var(--text-dim); font-size: var(--fs-cap); font-weight: 500; }
-.acceptance-check[data-status="verified"] .acceptance-check-status { color: var(--running-text); }
-.acceptance-check[data-status="failed"] .acceptance-check-status { color: var(--error-text); }
-.acceptance-check[data-status="needs-human"] .acceptance-check-status { color: var(--attention); }
-.acceptance-check dd { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: baseline; gap: 8px; margin: 3px 0 0; }
-.acceptance-check-detail-label { color: var(--text-dim); font-size: var(--fs-cap); }
-.workflow-evidence-layout { container-type: inline-size; margin-block: 8px 12px; }
-.workflow-evidence-grid { display: grid; gap: 12px; align-items: start; }
-@container (min-width: 500px) {
-  .workflow-evidence-grid[data-paired="true"] { grid-template-columns: minmax(0, 1fr) minmax(0, 1.85fr); }
+.acceptance-check dt { display: flex; align-items: center; gap: 8px; font-weight: 600; white-space: pre-wrap; }
+.acceptance-check-status {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 5px;
+  background: var(--chip);
+  color: var(--text-dim);
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.35;
 }
-.workflow-evidence-panel, .acceptance-checks-folded { min-width: 0; margin: 0; padding: 12px; border: 1px solid var(--border); border-radius: var(--r-m); background: var(--panel-raised); overflow-wrap: anywhere; }
-.workflow-evidence-video { margin: 8px 0 0; }
-.workflow-evidence-video video { display: block; width: 100%; height: auto; max-height: min(48vh, 460px); object-fit: contain; background: #111; border-radius: var(--r-m); }
-.workflow-evidence-video figcaption { margin-top: 5px; }
-.workflow-evidence-downloads { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 8px; }
-.workflow-evidence-record { margin-top: 8px; }
+.acceptance-check-icon { width: 12px; height: 12px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.acceptance-check[data-status="verified"] .acceptance-check-status {
+  background: color-mix(in srgb, var(--running) 15%, transparent);
+  color: var(--running-text);
+}
+.acceptance-check[data-status="failed"] .acceptance-check-status {
+  background: var(--error-bg);
+  color: var(--error-text);
+}
+.acceptance-check[data-status="needs-human"] .acceptance-check-status {
+  background: var(--attention-bg);
+  color: var(--attention);
+}
+.acceptance-check dd { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: baseline; gap: 8px; margin: 4px 0 0; }
+.acceptance-check-detail-label { color: var(--text-dim); font-size: var(--fs-cap); }
+.workflow-evidence-layout { container-type: inline-size; margin-block: 0 10px; }
+.workflow-evidence-grid { display: grid; gap: 14px; align-items: start; }
+@container (min-width: 540px) {
+  .workflow-evidence-grid[data-paired="true"] { grid-template-columns: minmax(230px, 280px) minmax(0, 1fr); gap: 16px; }
+}
+.workflow-evidence-main {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.workflow-summary-card {
+  padding: 11px 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--panel-raised);
+  display: grid;
+  gap: 4px;
+}
+.workflow-summary-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.workflow-summary-head > strong { font-size: 12.5px; font-weight: 600; color: var(--text); }
+.workflow-summary-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  background: var(--chip);
+  border: 1px solid var(--border);
+  color: var(--text-dim);
+}
+.workflow-summary-badge[data-tone="ok"] {
+  background: color-mix(in srgb, var(--running) 14%, transparent);
+  border-color: color-mix(in srgb, var(--running) 34%, transparent);
+  color: var(--running-text);
+}
+.workflow-summary-badge[data-tone="pending"] {
+  background: var(--attention-bg);
+  border-color: var(--attention-border);
+  color: var(--attention);
+}
+.workflow-summary-badge[data-tone="error"] {
+  background: var(--error-bg);
+  border-color: var(--error-border);
+  color: var(--error-text);
+}
+.workflow-summary-card > .workflow-summary-text { margin: 0; line-height: 1.55; color: var(--text); }
+.workflow-mismatch-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 10px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--attention-border);
+  background: var(--attention-bg);
+  color: var(--attention);
+  font-size: 12.5px;
+}
+.workflow-diag-group { display: grid; gap: 12px; margin-top: 12px; }
+.workflow-diag-card {
+  display: grid;
+  gap: 8px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--panel-raised);
+}
+.workflow-diag-card > strong, .workflow-diag-card > summary { font-size: 13px; font-weight: 600; cursor: pointer; }
+.workflow-diag-history { display: grid; gap: 8px; margin-top: 6px; }
+.workflow-diag-history-item { padding-top: 8px; border-top: 1px solid var(--divider); }
+.workflow-diag-history-item:first-child { padding-top: 0; border-top: 0; }
+.workflow-evidence-panel {
+  min-width: 0;
+  margin: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--panel-raised);
+  overflow-wrap: anywhere;
+}
+.acceptance-checks-folded {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  overflow-wrap: anywhere;
+}
+.workflow-evidence-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.workflow-evidence-head > strong { font-size: 13px; font-weight: 600; }
+.workflow-evidence-commit {
+  font-family: var(--font-code);
+  font-size: 11px;
+  color: var(--text-dim);
+  background: var(--chip);
+  border: 1px solid var(--border);
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-variant-numeric: tabular-nums;
+}
+.workflow-evidence-video { margin: 10px 0 0; }
+.workflow-evidence-video video {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: min(46vh, 385px);
+  object-fit: contain;
+  background: #0c0e12;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.workflow-evidence-downloads { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.workflow-evidence-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--panel);
+  color: var(--text-dim);
+  font-size: 11.5px;
+  text-decoration: none;
+  cursor: pointer;
+  transition: border-color 150ms ease, color 150ms ease, background-color 150ms ease;
+}
+.workflow-evidence-chip:hover { border-color: var(--border-strong); color: var(--text); background: var(--chip); }
+.workflow-evidence-chip-icon { width: 12px; height: 12px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
+.workflow-evidence-record { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--divider); }
 .workflow-evidence-record .workflow-text { margin-bottom: 0; }
-.workflow-evidence-record > summary { cursor: pointer; }
+.workflow-evidence-record > summary { cursor: pointer; color: var(--text-dim); font-size: var(--fs-cap); font-weight: 500; }
+.workflow-evidence-record > summary:hover { color: var(--text); }
 .workflow-evidence-trees { margin: 8px 0 0; }
 .workflow-evidence-trees > div { padding: 6px 0; border-top: 1px solid var(--border); }
 .workflow-evidence-trees dd { margin: 2px 0 0; }
-.acceptance-checks-heading { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; margin-bottom: 8px; }
-.acceptance-checks-folded .acceptance-check { padding: 0; }
-.acceptance-checks-folded .acceptance-check > summary { display: grid; grid-template-columns: max-content minmax(0, 1fr) 8px; gap: 8px; align-items: baseline; padding: 8px 0; cursor: pointer; list-style: none; font-weight: 600; white-space: pre-wrap; }
+.acceptance-checks-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  margin-bottom: 10px;
+}
+.acceptance-checks-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+}
+.acceptance-checks-summary > strong { font-size: 13px; font-weight: 600; }
+.acceptance-checks-bar {
+  width: 72px;
+  height: 5px;
+  border-radius: 999px;
+  background: var(--chip);
+  overflow: hidden;
+  flex: none;
+}
+.acceptance-checks-bar > span {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--attention);
+  transition: width 200ms ease, background-color 200ms ease;
+}
+.acceptance-checks-bar[data-complete="true"] > span { background: var(--running); }
+.acceptance-checks-count { font-size: 12px; font-variant-numeric: tabular-nums; }
+.acceptance-checks-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 7px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+}
+.acceptance-checks-filter button {
+  border: 0;
+  border-radius: 5px;
+  padding: 2px 8px;
+  background: transparent;
+  color: var(--text-dim);
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 150ms ease, color 150ms ease;
+}
+.acceptance-checks-filter button:hover { color: var(--text); }
+.acceptance-checks-filter button[aria-pressed="true"] {
+  background: var(--chip);
+  color: var(--text);
+  font-weight: 600;
+}
+.acceptance-checks-list {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--panel-raised);
+  overflow: hidden;
+}
+.acceptance-checks-empty {
+  margin: 0;
+  padding: 18px 12px;
+  text-align: center;
+  border: 1px dashed var(--border);
+  border-radius: 10px;
+  font-size: 12.5px;
+}
+.acceptance-checks-folded .acceptance-check { padding: 0; border-top: 1px solid var(--divider); }
+.acceptance-checks-folded .acceptance-check:first-child { border-top: 0; }
+.acceptance-checks-folded .acceptance-check > summary {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr) 16px;
+  gap: 8px 10px;
+  align-items: center;
+  padding: 8.5px 12px;
+  cursor: pointer;
+  list-style: none;
+  font-weight: 500;
+  white-space: pre-wrap;
+  transition: background-color 150ms ease;
+}
+.acceptance-checks-list[data-numbered="true"] .acceptance-check > summary {
+  grid-template-columns: 20px max-content minmax(0, 1fr) 16px;
+}
+.acceptance-checks-folded .acceptance-check > summary:hover { background: color-mix(in srgb, var(--chip) 65%, transparent); }
 .acceptance-checks-folded .acceptance-check > summary::-webkit-details-marker { display: none; }
-.acceptance-checks-folded .acceptance-check > summary::after { content: ""; width: 5px; height: 5px; align-self: center; border-right: 1px solid var(--text-dim); border-bottom: 1px solid var(--text-dim); transform: rotate(45deg); }
-.acceptance-checks-folded .acceptance-check[open] > summary::after { transform: rotate(225deg); }
-.acceptance-check-evidence { padding: 0 0 8px; }
+.acceptance-check-index {
+  font-family: var(--font-code);
+  font-size: 11px;
+  color: var(--text-faint);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.acceptance-check-title { min-width: 0; color: var(--text); line-height: 1.45; }
+.acceptance-check-chevron {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: var(--text-faint);
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  transition: transform 180ms ease, stroke 150ms ease;
+}
+.acceptance-checks-folded .acceptance-check[open] .acceptance-check-chevron { transform: rotate(180deg); stroke: var(--text-dim); }
+.acceptance-check-evidence {
+  padding: 2px 12px 10px 14px;
+  color: var(--text-dim);
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+.acceptance-checks-list[data-numbered="true"] .acceptance-check-evidence { padding-left: 42px; }
 .workflow-decision { border-left: 3px solid var(--attention); }
 .workflow-decision > .link-btn { display: block; margin-top: 8px; }
 .workflow-delivery-issue { padding: 10px 12px; border: 1px solid var(--error-border); border-radius: var(--r-m); background: var(--error-bg); color: var(--error-text); }
 .workflow-user-review { display: grid; gap: 8px; margin: 12px 0; padding: 12px; border: 1px solid var(--border); border-radius: 6px; }
-.workflow-user-review label { display: grid; gap: 5px; }
-.workflow-user-review textarea { width: 100%; min-height: 68px; resize: vertical; box-sizing: border-box; }
-.workflow-review-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.workflow-user-review label, .workflow-review-field { display: grid; gap: 5px; font-size: var(--fs-cap); color: var(--text-dim); font-weight: 500; }
+.workflow-review-label-row { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 14px; }
+.workflow-review-label-row > label { display: inline; font-size: 12px; color: var(--text-dim); font-weight: 500; }
+.workflow-review-hint { margin: 0; font-size: 11.5px; font-weight: 400; color: var(--text-faint); }
+.workflow-user-review textarea { width: 100%; min-height: 68px; resize: vertical; box-sizing: border-box; font-size: var(--fs-sm); color: var(--text); }
+.workflow-review-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.workflow-accept-btn { display: inline-flex; align-items: center; gap: 5px; }
+.workflow-accept-icon { width: 13px; height: 13px; flex: none; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+.workflow-user-review-unified { display: grid; gap: 10px; }
+.workflow-unified-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+}
+.workflow-unified-left {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  min-width: 0;
+  flex: 1 1 280px;
+}
+.workflow-mode-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 8px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+}
+.workflow-mode-switch button {
+  border: 0;
+  border-radius: 6px;
+  padding: 4px 10px;
+  background: transparent;
+  color: var(--text-dim);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 150ms ease, color 150ms ease;
+}
+.workflow-mode-switch button:hover { color: var(--text); }
+.workflow-mode-switch button[aria-pressed="true"] {
+  background: var(--panel-raised);
+  color: var(--text);
+  font-weight: 600;
+  box-shadow: 0 0 0 1px var(--border) inset;
+}
+.workflow-unity-confirm {
+  display: inline-flex !important;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  color: var(--text-dim);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.workflow-unity-confirm:hover { color: var(--text); }
+.workflow-reject-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--panel);
+  border: 1px solid var(--error-border);
+}
+.workflow-reject-input {
+  flex: 1 1 220px;
+  min-width: 0;
+  height: 32px;
+}
+.workflow-user-review-unified .workflow-review-actions button { min-height: 34px; padding-inline: 14px; }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+@media (prefers-reduced-motion: reduce) {
+  .acceptance-checks-bar > span, .acceptance-check-chevron, .acceptance-checks-folded .acceptance-check > summary, .workflow-evidence-chip, .workflow-mode-switch button { transition: none; }
+}

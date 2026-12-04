@@ -19,8 +19,8 @@ function Evidence({ evidence }: { evidence: PlaneReviewEvidence }) {
   </dl>;
 }
 
-export function PlaneOriginalReview({ link, job, onJobChange, onReload, onOpen }: {
-  link: HostLink; job: PlaneBotJob; onJobChange(job: PlaneBotJob): void; onReload?(): void; onOpen?(taskId: string, sessionId?: string): void;
+export function PlaneOriginalReview({ link, job, onJobChange, onReload, onOpen, hidePrimaryDecision = false }: {
+  link: HostLink; job: PlaneBotJob; onJobChange(job: PlaneBotJob): void; onReload?(): void; onOpen?(taskId: string, sessionId?: string): void; hidePrimaryDecision?: boolean;
 }) {
   const review = job.originalReview;
   const [busy, setBusy] = useState(false);
@@ -60,10 +60,17 @@ export function PlaneOriginalReview({ link, job, onJobChange, onReload, onOpen }
       }
     } finally { setBusy(false); }
   };
+  const reviewStatus = failedUnity ? "Unity 验收未通过" : waitingForBot && review.state === "ready" ? "机器人验收中" : labels[review.state];
+  const reviewTone = failedUnity || review.state === "blocked" ? "error" : review.state === "integrated" ? "ok" : "pending";
   return <section className="plane-original-review" aria-label="原工程验收">
-    <div className="plane-original-review-title"><strong>原工程验收</strong><span>{failedUnity ? "Unity 验收未通过" : waitingForBot && review.state === "ready" ? "机器人验收中" : labels[review.state]}</span></div>
-    {review.branch && <p className="side-note">目标开发分支 <code>{review.branch}</code>{review.target && <> · <code title={review.target}>{review.target.slice(0, 10)}</code></>}</p>}
-    {commit && <p className="side-note">验收提交 <code title={commit}>{commit}</code></p>}
+    <div className="plane-original-review-title">
+      <strong>原工程验收</strong>
+      <span className="plane-original-review-badge" data-tone={reviewTone}>{reviewStatus}</span>
+    </div>
+    {(review.branch || commit) && <div className="plane-original-review-meta">
+      {review.branch && <p className="side-note">目标开发分支 <code>{review.branch}</code>{review.target && <> · <code title={review.target}>{review.target.slice(0, 10)}</code></>}</p>}
+      {commit && <p className="side-note">验收提交 <code title={commit}>{commit}</code></p>}
+    </div>}
     {review.message && <p className="side-note">{review.message}</p>}
     {review.canReturn && <p className="side-note">正在验证 {job.item.number}。退出 Unity 的运行模式并保存场景后切回开发。</p>}
     {!!review.localEdits?.length && <details><summary>原工程携带的本地改动 · {review.localEdits.length} 项</summary><ul>{review.localEdits.map((path) => <li key={path}>{path}</li>)}</ul></details>}
@@ -101,25 +108,37 @@ export function PlaneOriginalReview({ link, job, onJobChange, onReload, onOpen }
       <button type="button" className="btn-primary small" disabled={busy || !reason.trim() || !!review.canReturn && !savedUnity}
         onClick={() => void update({ action: "return", resultId, commit, text: reason })}>确认退回</button>
     </div>}
-    {(!waitingForBot && canTest || review.canReturn || review.state === "integrating" && confirmGit) && <label className="plane-original-review-confirm">
-      <input type="checkbox" checked={savedUnity} onChange={(event) => setSavedUnity(event.target.checked)} /> 已保存工程，Unity 已退出运行模式或未打开
-    </label>}
     {error && <p className="form-error" role="alert">{error}</p>}
-    <div className="plane-bot-card-actions">
-      {onOpen && selfTest?.taskId && <button type="button" className="btn-ghost small" onClick={() => onOpen(selfTest.taskId!, selfTest.sessionId)}>打开自测会话</button>}
-      {canRecord && selfTestBlocked && !review.unity?.usesSharedRunner && <button type="button" className="btn-ghost small" disabled={busy}
-        onClick={() => void update({ action: "self-test", resultId, commit: commit! })}>重跑这版自测</button>}
-      {canPrepare && <button type="button" className="btn-primary small" disabled={busy || !review.branch && !branch.trim()}
-        onClick={() => void update({ action: "prepare", resultId, branch: branch.trim() })}>{review.state === "stale" ? "准备最新版本" : "准备验收版本"}</button>}
-      {canTest && !review.canReturn && !review.unity?.requiresRecording && <button type="button" className="btn-ghost small" disabled={busy || !savedUnity}
-        onClick={() => void update({ action: "switch", resultId, commit: commit! })}>在我的工程里验证</button>}
-      {review.canReturn && review.state !== "integrating" && commit && <button type="button" className="btn-ghost small" disabled={busy || !savedUnity}
-        onClick={() => void update({ action: "back", resultId, commit })}>切回开发</button>}
-      {canRecord && editor !== "evidence" && <button type="button" className="btn-ghost small" disabled={busy}
-        onClick={() => { setEvidence(review.evidenceSource === "manual" ? review.evidence ?? noEvidence : noEvidence); setEditor("evidence"); }}>登记这版实测</button>}
-      {canReturnDelivery && editor !== "return" && <button type="button" className="btn-ghost small" disabled={busy} onClick={() => setEditor("return")}>退回修改</button>}
-      {!waitingForBot && review.evidence && (canTest || review.state === "integrating") && commit && <button type="button" className="btn-primary small" disabled={busy || confirmGit && !savedUnity || review.unity?.requiresRecording && review.unity.current?.state !== "ready"}
-        onClick={() => void update({ action: "integrate", resultId, commit })}>{review.state === "integrating" ? "核对并继续接入" : "通过并接入"}</button>}
-    </div>
+    {(() => {
+      const showSwitch = canTest && !review.canReturn && !review.unity?.requiresRecording;
+      const showBack = review.canReturn && review.state !== "integrating" && !!commit;
+      const showIntegrate = !hidePrimaryDecision && !waitingForBot && !!review.evidence && (canTest || review.state === "integrating") && !!commit;
+      const showReturn = !hidePrimaryDecision && canReturnDelivery && editor !== "return";
+      const showCheckbox = (!hidePrimaryDecision && (!waitingForBot && canTest || review.state === "integrating" && confirmGit)) || showSwitch || showBack;
+      const hasAnyAction = (onOpen && !!selfTest?.taskId) || (canRecord && selfTestBlocked && !review.unity?.usesSharedRunner) || canPrepare || showSwitch || showBack || (canRecord && editor !== "evidence") || showReturn || showIntegrate;
+      if (!showCheckbox && !hasAnyAction) return null;
+      return <div className="plane-original-review-footer">
+        {showCheckbox && <label className="plane-original-review-confirm">
+          <input type="checkbox" checked={savedUnity} onChange={(event) => setSavedUnity(event.target.checked)} />
+          <span>已保存工程，Unity 已退出运行模式或未打开</span>
+        </label>}
+        <div className="plane-bot-card-actions">
+          {onOpen && selfTest?.taskId && <button type="button" className="btn-ghost small" onClick={() => onOpen(selfTest.taskId!, selfTest.sessionId)}>打开自测会话</button>}
+          {canRecord && selfTestBlocked && !review.unity?.usesSharedRunner && <button type="button" className="btn-ghost small" disabled={busy}
+            onClick={() => void update({ action: "self-test", resultId, commit: commit! })}>重跑这版自测</button>}
+          {canPrepare && <button type="button" className="btn-primary small" disabled={busy || !review.branch && !branch.trim()}
+            onClick={() => void update({ action: "prepare", resultId, branch: branch.trim() })}>{review.state === "stale" ? "准备最新版本" : "准备验收版本"}</button>}
+          {showSwitch && <button type="button" className="btn-ghost small" disabled={busy || !savedUnity}
+            onClick={() => void update({ action: "switch", resultId, commit: commit! })}>在我的工程里验证</button>}
+          {showBack && <button type="button" className="btn-ghost small" disabled={busy || !savedUnity}
+            onClick={() => void update({ action: "back", resultId, commit })}>切回开发</button>}
+          {canRecord && editor !== "evidence" && <button type="button" className="btn-ghost small" disabled={busy}
+            onClick={() => { setEvidence(review.evidenceSource === "manual" ? review.evidence ?? noEvidence : noEvidence); setEditor("evidence"); }}>登记这版实测</button>}
+          {showReturn && <button type="button" className="btn-ghost small" disabled={busy} onClick={() => setEditor("return")}>退回修改</button>}
+          {showIntegrate && <button type="button" className="btn-primary small" disabled={busy || confirmGit && !savedUnity || review.unity?.requiresRecording && review.unity.current?.state !== "ready"}
+            onClick={() => void update({ action: "integrate", resultId, commit })}>{review.state === "integrating" ? "核对并继续接入" : "通过并接入"}</button>}
+        </div>
+      </div>;
+    })()}
   </section>;
 }

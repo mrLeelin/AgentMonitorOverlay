@@ -1,19 +1,20 @@
-import { useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import type { Id, PlaneUnityRun, SharedContextView, Task, TaskResult, TaskWorkflow as Workflow } from "@amo-studio/protocol";
+import type { Id, PlaneBotJob, PlaneOriginalReview as OriginalReviewState, PlaneUnityRun, SharedContextView, Task, TaskResult, TaskWorkflow as Workflow } from "@amo-studio/protocol";
 import { call, type HostLink } from "../host/client.js";
 import { useLiveResource } from "../host/live.js";
 import { DecisionDetail } from "../collab/DecisionPanel.js";
 import { AcceptanceChecks } from "./AcceptanceChecks.js";
-import { DeliveryEvidence } from "./DeliveryEvidence.js";
+import { DeliveryArtifacts, DeliveryEvidence } from "./DeliveryEvidence.js";
 import "./workflow.css";
 import "./context.css";
 
 const RESULT_LABEL = { submitted: "待主控验收", accepted: "已验收", returned: "已退回" } as const;
 
 /** The board remains inspectable while the manager handles routine decisions and verifies deliveries. */
-export function TaskWorkflow({ link, task, tasks, onOpenTask, planeBot = false, separatePlaneReview = false, waitingForBot = false, reviewTarget, unityRun, splitDelivery = false }: {
+export function TaskWorkflow({ link, task, tasks, onOpenTask, planeBot = false, separatePlaneReview = false, waitingForBot = false, reviewTarget, unityRun, splitDelivery = false, originalReview, onJobChange, onOpenDiagnostics }: {
   link: HostLink; task: Task; tasks: readonly Task[]; onOpenTask(id: Id): void; planeBot?: boolean | "manual"; separatePlaneReview?: boolean; waitingForBot?: boolean; reviewTarget?: HTMLElement | null; unityRun?: PlaneUnityRun; splitDelivery?: boolean;
+  originalReview?: OriginalReviewState; onJobChange?(job: PlaneBotJob): void; onOpenDiagnostics?(): void;
 }) {
   const [error, setError] = useState("");
   const [retrying, setRetrying] = useState<string | null>(null);
@@ -43,44 +44,74 @@ export function TaskWorkflow({ link, task, tasks, onOpenTask, planeBot = false, 
     : planeBot ? "验收通过后，Studio 会将交付摘要和验证记录写回 Plane 原单。" : "下级（含二级主控）的交付由直属主控验收或退回；总主控的最终交付等待你在这里明确验收或退回，通过后才完成。";
   const noticeHistory = !!workflow.deliveryNotices?.length && <details className="workflow-notice-history" data-testid="workflow-delivery-history"><summary>管理通知 · {workflow.deliveryNotices.filter((n) => n.state === "waiting").length} 条等待发送 · 查看历史</summary>{workflow.deliveryNotices.map((notice) => <div key={notice.id} className="workflow-text" data-testid="workflow-notice" data-state={notice.state}><strong>{{ waiting: "等待发送", delivered: "已送入会话", expired: "已过期", failed: "发送失败" }[notice.state]}</strong><p>{notice.detail}</p>{notice.replacesNoticeId && <span className="dim">已按当前要求重新生成，原通知保留在历史中。</span>}</div>)}</details>;
   const current = visibleResults[0];
+  const historicalResults = splitDelivery ? visibleResults.slice(1) : [];
+  const runtimeResults = splitDelivery ? visibleResults.slice(0, 1) : visibleResults;
   const sourceIds = new Set([...(current?.planeWorkerResultIds ?? []), ...(current?.worktrees?.map((tree) => tree.resultId) ?? [])]);
   const sources = splitDelivery ? workflow.results.filter((result) => sourceIds.has(result.id)) : [];
+  const botReport = originalReview?.unity?.botReport;
+  const currentView = current ? contexts[current.taskId] : undefined;
+  const currentBinding = currentView?.binding;
+  const currentMismatch = current ? (current.contextMismatch || (currentBinding && (!currentView?.validBinding ? "原共同需求归属已失效。" : current.contextBasis?.contextId !== currentBinding.contextId || current.contextBasis?.version !== currentBinding.version ? "实际交付依据与当前任务要求不同。" : ""))) : "";
+  const hasCurrentContext = !!(current && (currentBinding || current.contextBasis || current.contextResolution || currentMismatch || !!current.prerequisiteResultIds?.length));
+
+  const renderContextBlock = (result: TaskResult, view: SharedContextView | undefined, binding: SharedContextView["binding"] | undefined, mismatch: string | null | undefined) => (
+    <div className="workflow-context" data-mismatch={!!mismatch}>
+      <strong>交付依据</strong><p data-testid="workflow-context-basis">{result.contextBasis ? `实际依据：第 ${result.contextBasis.version} 版共同需求` : "未记录共同需求版本（旧任务不推测版本）"}</p>
+      <p className="dim">{view ? binding ? `当前任务要求：第 ${binding.version} 版${!view.validBinding ? "（归属待核对）" : ""}` : "当前任务未绑定共同需求" : "当前任务要求暂不可读"}</p>
+      {result.contextBasis && <details><summary>版本标识</summary><p className="workflow-text">{result.contextBasis.contextId}</p></details>}
+      {mismatch && <div data-testid="workflow-context-mismatch" role="status"><strong>{result.state === "submitted" ? "依据差异待主控处理" : "依据差异记录"}</strong>{result.state === "submitted" ? <p className="side-note">成果已保留。主控需对照当前要求及有效前置结果，退回更新、明确调整要求，或在允许的差异范围说明不影响接受的原因。</p> : <p className="side-note">历史交付保留实际依据，当前任务的要求变化不改写这份记录。</p>}<details><summary>查看差异记录</summary><p className="workflow-text">{mismatch}</p></details></div>}
+      {result.contextResolution && <p className="workflow-text">差异处理说明：{result.contextResolution.explanation}{result.contextResolution.requiredBasis ? `（对照要求第 ${result.contextResolution.requiredBasis.version} 版）` : ""}</p>}
+      <details data-testid="workflow-prerequisites"><summary>前置交付依据 · {result.prerequisiteResultIds?.length ?? 0} 项</summary>{result.prerequisiteResultIds?.length ? result.prerequisiteResultIds.map((id) => { const source = workflow.results.find((r) => r.id === id); return <p className="workflow-text" key={id}>{source ? `${title(source.taskId)} · ${RESULT_LABEL[source.state]}` : "前置结果"}<br />{id}</p>; }) : <p className="side-note">未记录具体前置结果，不推测历史依据。</p>}</details>
+    </div>
+  );
+
   return <><section className="task-workflow" data-testid="task-workflow" aria-label="交付与验收" data-review-pane={splitDelivery ? "runtime" : undefined}>
     {!planeBot && <div className="workflow-heading"><strong>交付与验收</strong><span className="dim">{workflow.results.filter((r) => r.state === "submitted").length} 项待验收 · {workflow.decisions.length} 个问题待主控处理</span></div>}
-    {!reviewInSidebar && reviewHint && <span className="side-note">{reviewHint}</span>}
+    {!reviewInSidebar && !splitDelivery && reviewHint && <span className="side-note">{reviewHint}</span>}
     {error && <span className="error" role="alert">交付状态读取失败：{error}</span>}
     {retryError && <span className="error" role="alert">通知重试失败：{retryError}</span>}
     {workflow.deliveryIssues?.map((issue) => <div key={issue.id} className="workflow-delivery-issue" data-testid="workflow-delivery-issue" role="status"><strong>主控通知发送失败</strong><p className="workflow-text">{issue.detail}</p><button type="button" className="link-btn" disabled={retrying === issue.id} onClick={() => { setRetryError(""); setRetrying(issue.id); void call(link, "POST /api/tasks/:id/workflow/retry-notice", { id: task.id, noticeId: issue.id }).catch((err: unknown) => setRetryError(err instanceof Error ? err.message : String(err))).finally(() => setRetrying(null)); }}>{retrying === issue.id ? "正在重试…" : "重试通知"}</button><button type="button" className="link-btn" onClick={() => onOpenTask(issue.taskId)}>进入相关任务</button></div>)}
-    {!reviewInSidebar && noticeHistory}
+    {!reviewInSidebar && !splitDelivery && noticeHistory}
     {!error && visibleResults.length === 0 && <span className="side-note" data-testid="workflow-empty">{planeBot ? task.lead ? "主控还未提交最终交付。" : "执行任务还未提交交付。" : "还没有提交结果。主控会在这里收齐各负责人的交付。"}</span>}
-    {visibleResults.map((result, index) => { const view = contexts[result.taskId]; const binding = view?.binding; const mismatch = result.contextMismatch || (binding && (!view.validBinding ? "原共同需求归属已失效。" : result.contextBasis?.contextId !== binding.contextId || result.contextBasis?.version !== binding.version ? "实际交付依据与当前任务要求不同。" : ""));
+    {runtimeResults.map((result, index) => { const view = contexts[result.taskId]; const binding = view?.binding; const mismatch = result.contextMismatch || (binding && (!view.validBinding ? "原共同需求归属已失效。" : result.contextBasis?.contextId !== binding.contextId || result.contextBasis?.version !== binding.version ? "实际交付依据与当前任务要求不同。" : ""));
       const inSidebar = index === 0 && reviewInSidebar && reviewTarget;
-      const review = canUserReview(result) && <UserReview key={result.id} link={link} result={result} mismatch={!!mismatch} planeBot={planeBot} waitingForBot={pendingBot(result)} hint={inSidebar ? reviewHint : undefined} />;
+      const review = canUserReview(result) && <UserReview key={result.id} link={link} result={result} mismatch={!!mismatch} planeBot={planeBot} waitingForBot={pendingBot(result)} hint={inSidebar ? reviewHint : undefined} unified={splitDelivery} originalReview={splitDelivery ? originalReview : undefined} onJobChange={onJobChange} />;
       const failedUnityRun = unityRun?.resultId === result.id && unityRun.state === "failed";
       const checks = (failedUnityRun ? undefined : result.planeBotVerification?.acceptanceChecks) ?? result.acceptanceChecks;
       const splitEvidence = !!(result.verification.trim() || (!splitDelivery && result.worktrees?.length) || (unityRun?.resultId === result.id && (unityRun.video || unityRun.evidenceFiles?.length)));
-      return <details key={result.id} open={planeBot && index === 0 ? true : undefined} className="workflow-result" data-testid="workflow-result" data-state={result.state}>
+      const pairedEvidence = !!(planeBot && (checks?.length || splitEvidence));
+      const summaryBadge = failedUnityRun ? { tone: "error", text: "Unity 验收未通过" }
+        : pendingBot(result) ? { tone: "pending", text: "机器人验收中" }
+        : botReport?.passed ? { tone: "ok", text: "机器人实测通过" }
+        : botReport && !botReport.passed ? { tone: "error", text: "机器人验收未通过" }
+        : undefined;
+      return <details key={result.id} open={planeBot && index === 0 ? true : undefined} className="workflow-result" data-testid="workflow-result" data-state={result.state} data-plane-bot={planeBot ? "true" : undefined} data-paired-card={pairedEvidence && index === 0 ? "true" : undefined}>
       <summary><span>{planeBot ? index === 0 ? "交付摘要" : "历史交付" : title(result.taskId)}</span>{!inSidebar && <span className="workflow-state">{pendingBot(result) ? "机器人验收中" : !result.managerTaskId && result.state === "submitted" ? "待用户审核" : !result.managerTaskId && result.state === "accepted" && result.reviewedBy === "user" ? "用户已验收" : !result.managerTaskId && result.state === "accepted" && !result.reviewedBy ? "历史交付" : RESULT_LABEL[result.state]}</span>}</summary>
-      <p className="workflow-text">{result.summary}</p>
-      {planeBot && (checks?.length || splitEvidence) ? <div className="workflow-evidence-layout">
+      {pairedEvidence ? <div className="workflow-evidence-layout">
         <div className="workflow-evidence-grid" data-paired={!!checks?.length && splitEvidence}>
-          {splitEvidence && <DeliveryEvidence link={link} result={result} run={unityRun} showWorktrees={!splitDelivery} />}
-          <AcceptanceChecks checks={checks} collapsible />
+          {splitEvidence && <DeliveryEvidence link={link} result={result} run={unityRun} showWorktrees={!splitDelivery} compact={splitDelivery} />}
+          <div className="workflow-evidence-main">
+            <div className="workflow-summary-card">
+              <div className="workflow-summary-head">
+                <strong>{index === 0 ? "交付摘要" : "历史交付摘要"}</strong>
+                {summaryBadge && <span className="workflow-summary-badge" data-tone={summaryBadge.tone}>{summaryBadge.text}</span>}
+              </div>
+              <p className="workflow-text workflow-summary-text">{result.summary}</p>
+            </div>
+            <AcceptanceChecks checks={checks} collapsible />
+          </div>
         </div>
-      </div> : <><AcceptanceChecks checks={checks} /><strong>验证记录</strong><p className="workflow-text">{result.verification}</p></>}
-      {(!planeBot || binding || result.contextBasis || result.contextResolution || mismatch || !!result.prerequisiteResultIds?.length) && <div className="workflow-context" data-mismatch={!!mismatch}>
-        <strong>交付依据</strong><p data-testid="workflow-context-basis">{result.contextBasis ? `实际依据：第 ${result.contextBasis.version} 版共同需求` : "未记录共同需求版本（旧任务不推测版本）"}</p>
-        <p className="dim">{view ? binding ? `当前任务要求：第 ${binding.version} 版${!view.validBinding ? "（归属待核对）" : ""}` : "当前任务未绑定共同需求" : "当前任务要求暂不可读"}</p>
-        {result.contextBasis && <details><summary>版本标识</summary><p className="workflow-text">{result.contextBasis.contextId}</p></details>}
-        {mismatch && <div data-testid="workflow-context-mismatch" role="status"><strong>{result.state === "submitted" ? "依据差异待主控处理" : "依据差异记录"}</strong>{result.state === "submitted" ? <p className="side-note">成果已保留。主控需对照当前要求及有效前置结果，退回更新、明确调整要求，或在允许的差异范围说明不影响接受的原因。</p> : <p className="side-note">历史交付保留实际依据，当前任务的要求变化不改写这份记录。</p>}<details><summary>查看差异记录</summary><p className="workflow-text">{mismatch}</p></details></div>}
-        {result.contextResolution && <p className="workflow-text">差异处理说明：{result.contextResolution.explanation}{result.contextResolution.requiredBasis ? `（对照要求第 ${result.contextResolution.requiredBasis.version} 版）` : ""}</p>}
-        <details data-testid="workflow-prerequisites"><summary>前置交付依据 · {result.prerequisiteResultIds?.length ?? 0} 项</summary>{result.prerequisiteResultIds?.length ? result.prerequisiteResultIds.map((id) => { const source = workflow.results.find((r) => r.id === id); return <p className="workflow-text" key={id}>{source ? `${title(source.taskId)} · ${RESULT_LABEL[source.state]}` : "前置结果"}<br />{id}</p>; }) : <p className="side-note">未记录具体前置结果，不推测历史依据。</p>}</details>
+      </div> : <><p className="workflow-text workflow-summary-text">{result.summary}</p><AcceptanceChecks checks={checks} /><strong>验证记录</strong><p className="workflow-text">{result.verification}</p></>}
+      {!splitDelivery && (!planeBot || binding || result.contextBasis || result.contextResolution || mismatch || !!result.prerequisiteResultIds?.length) && renderContextBlock(result, view, binding, mismatch)}
+      {splitDelivery && mismatch && <div className="workflow-mismatch-banner" role="status">
+        <span>当前交付依据与任务要求存在差异。</span>
+        {onOpenDiagnostics && <button type="button" className="link-btn" onClick={onOpenDiagnostics}>到「诊断与日志」查看</button>}
       </div>}
       {result.review && <><strong>验收意见</strong><p className="workflow-text">{result.review}</p></>}
       {inSidebar ? createPortal(review, inSidebar) : review}
       {!planeBot && <button type="button" className="link-btn" onClick={() => onOpenTask(result.taskId)}>进入任务</button>}
     </details>; })}
-    {reviewInSidebar && noticeHistory}
+    {reviewInSidebar && !splitDelivery && noticeHistory}
     {workflow.decisions.map((decision) => <div key={decision.id} className="workflow-decision" data-testid="workflow-decision">
       <span className="dim">{decision.taskId ? title(decision.taskId) : "下级任务"} · 待主控处理</span>
       <p className="workflow-text">{decision.question}</p>
@@ -98,30 +129,125 @@ export function TaskWorkflow({ link, task, tasks, onOpenTask, planeBot = false, 
         {result.review && <details className="workflow-evidence-record"><summary>主控验收意见</summary><p className="workflow-text">{result.review}</p></details>}
       </details>)}
     </section>}
+    {splitDelivery && current && <div className="workflow-diag-group" data-review-pane="diagnostics">
+      <DeliveryArtifacts link={link} result={current} run={unityRun} />
+      {hasCurrentContext && renderContextBlock(current, currentView, currentBinding, currentMismatch)}
+      {noticeHistory}
+      {!!historicalResults.length && <details className="workflow-diag-card">
+        <summary>历史交付记录 · {historicalResults.length} 项</summary>
+        <div className="workflow-diag-history">{historicalResults.map((item) => <div key={item.id} className="workflow-diag-history-item">
+          <div className="workflow-heading"><strong>{RESULT_LABEL[item.state]}</strong>{item.review && <span className="dim">意见：{item.review}</span>}</div>
+          <p className="workflow-text">{item.summary}</p>
+        </div>)}</div>
+      </details>}
+    </div>}
   </>;
 }
 
-export function UserReview({ link, result, mismatch, planeBot = false, waitingForBot = !!result.planeBotVerification && !result.planeBotVerification.documentId, hint, onRefresh }: { link: HostLink; result: TaskResult; mismatch: boolean; planeBot?: boolean | "manual"; waitingForBot?: boolean; hint?: string; onRefresh?(): void }) {
+export function UserReview({ link, result, mismatch, planeBot = false, waitingForBot = !!result.planeBotVerification && !result.planeBotVerification.documentId, hint, unified = false, originalReview, onJobChange, onRefresh }: {
+  link: HostLink; result: TaskResult; mismatch: boolean; planeBot?: boolean | "manual"; waitingForBot?: boolean; hint?: string; unified?: boolean; originalReview?: OriginalReviewState; onJobChange?(job: PlaneBotJob): void; onRefresh?(): void;
+}) {
+  const reviewId = useId();
   const [review, setReview] = useState("");
   const [explanation, setExplanation] = useState("");
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
+  const [mode, setMode] = useState<"integrate" | "only">("integrate");
+  const [savedUnity, setSavedUnity] = useState(false);
+  const [rejecting, setRejecting] = useState(false);
   const inFlight = useRef(false);
-  const submit = async (accept: boolean) => {
+
+  const matchingOriginal = originalReview?.resultId === result.id ? originalReview : undefined;
+  const canIntegrate = !waitingForBot && !!matchingOriginal?.evidence
+    && (matchingOriginal.state === "ready" || matchingOriginal.state === "testing" || matchingOriginal.state === "integrating")
+    && !!matchingOriginal.commit
+    && !(matchingOriginal.unity?.requiresRecording && matchingOriginal.unity.current?.state !== "ready");
+  const confirmGit = !!matchingOriginal && (matchingOriginal.state !== "integrating" || matchingOriginal.needsCheckoutConfirmation !== false);
+  const canOriginalReturn = !!matchingOriginal && matchingOriginal.state !== "integrating" && matchingOriginal.state !== "integrated";
+  const effectiveMode: "integrate" | "only" = canIntegrate ? mode : "only";
+
+  const submitUserReview = async (accept: boolean) => {
     if (inFlight.current) return;
     inFlight.current = true;
     setPending(true); setError("");
-    try { await call(link, "POST /api/tasks/:id/workflow/user-review", { id: result.taskId }, { resultId: result.id, accept, review: review.trim() || "用户验收通过", ...(explanation.trim() ? { contextExplanation: explanation.trim() } : {}) }); }
-    catch (err) { setError(err instanceof Error ? err.message : String(err)); }
+    try {
+      await call(link, "POST /api/tasks/:id/workflow/user-review", { id: result.taskId }, { resultId: result.id, accept, review: review.trim() || "用户验收通过", ...(explanation.trim() ? { contextExplanation: explanation.trim() } : {}) });
+      setRejecting(false);
+    } catch (err) { setError(err instanceof Error ? err.message : String(err)); }
     finally { inFlight.current = false; setPending(false); onRefresh?.(); }
   };
-  return <div className="workflow-user-review" data-testid="workflow-user-review">
+
+  const submitOriginal = async (action: "integrate" | "return") => {
+    if (inFlight.current || !matchingOriginal) return;
+    inFlight.current = true;
+    setPending(true); setError("");
+    try {
+      const payload = action === "integrate"
+        ? { action: "integrate" as const, resultId: result.id, commit: matchingOriginal.commit! }
+        : { action: "return" as const, resultId: result.id, commit: matchingOriginal.commit, text: review.trim() };
+      const updated = await call(link, "POST /api/team-board/local/:id/bot/original-review", { id: result.taskId }, payload);
+      onJobChange?.(updated);
+      setSavedUnity(false);
+      setRejecting(false);
+    } catch (err) { setError(err instanceof Error ? err.message : String(err)); }
+    finally { inFlight.current = false; setPending(false); onRefresh?.(); }
+  };
+
+  if (unified) {
+    const needsUnityForReject = !!(canOriginalReturn && matchingOriginal?.canReturn);
+    const acceptLabel = pending ? "正在处理…" : effectiveMode === "integrate"
+      ? (matchingOriginal?.state === "integrating" ? "核对并继续接入" : "确认通过并接入")
+      : "验收通过";
+    const acceptDisabled = pending || (effectiveMode === "integrate" && confirmGit && !savedUnity);
+    return <div className="workflow-user-review workflow-user-review-unified" data-testid="workflow-user-review">
+      {error && <p className="error" role="alert">审核未完成：{error}</p>}
+      {mismatch && !waitingForBot && <label className="workflow-review-field">依据差异处理说明<textarea className="field" value={explanation} maxLength={20_000} disabled={pending} onChange={(e) => setExplanation(e.target.value)} placeholder="如接受版本差异，说明为什么不影响此次交付；无效前置结果仍需重新交付" /></label>}
+      {rejecting && <div className="workflow-reject-bar">
+        <label htmlFor={reviewId} className="sr-only">验收意见或退回原因</label>
+        <input id={reviewId} className="field workflow-reject-input" type="text" value={review} maxLength={6000} disabled={pending}
+          onChange={(e) => setReview(e.target.value)}
+          placeholder="写明需要机器人修改的问题，改好后它会再次提醒你验收" />
+        <button type="button" className="btn-danger small" disabled={pending || !review.trim() || (needsUnityForReject && !savedUnity)}
+          onClick={() => void (canOriginalReturn && onJobChange ? submitOriginal("return") : submitUserReview(false))}>{pending ? "正在退回…" : "确认退回"}</button>
+        <button type="button" className="btn-ghost small" disabled={pending} onClick={() => setRejecting(false)}>取消</button>
+      </div>}
+      <div className="workflow-unified-bar">
+        <div className="workflow-unified-left">
+          {canIntegrate && <div className="workflow-mode-switch" role="group" aria-label="通过方式">
+            <button type="button" aria-pressed={effectiveMode === "integrate"} disabled={pending} onClick={() => setMode("integrate")}>通过并接入{matchingOriginal?.branch ? ` ${matchingOriginal.branch}` : ""}</button>
+            <button type="button" aria-pressed={effectiveMode === "only"} disabled={pending} onClick={() => setMode("only")}>仅标记通过</button>
+          </div>}
+          {((effectiveMode === "integrate" && confirmGit) || needsUnityForReject) && <label className="workflow-unity-confirm">
+            <input type="checkbox" checked={savedUnity} disabled={pending} onChange={(e) => setSavedUnity(e.target.checked)} />
+            <span>Unity 已退出运行模式</span>
+          </label>}
+          {!canIntegrate && waitingForBot && <span className="side-note">机器人验收中，需要修改时可直接点右侧「退回修改」。</span>}
+          {!canIntegrate && !waitingForBot && <span className="side-note">{matchingOriginal ? "仅更新工单状态；如需接入本地分支请在「诊断与日志」准备验收版本。" : hint}</span>}
+        </div>
+        <div className="workflow-review-actions">
+          <button type="button" className="btn-ghost small workflow-return-btn" disabled={pending} aria-expanded={rejecting} onClick={() => setRejecting((open) => !open)}>退回修改</button>
+          {!waitingForBot && <button type="button" className="btn-primary small workflow-accept-btn" disabled={acceptDisabled}
+            onClick={() => void (effectiveMode === "integrate" ? submitOriginal("integrate") : submitUserReview(true))}>
+            <svg className="workflow-accept-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5 6.5 11.5 12.5 4.5" /></svg>
+            {acceptLabel}
+          </button>}
+        </div>
+      </div>
+    </div>;
+  }
+
+  return <div className="workflow-user-review" data-testid="workflow-user-review" data-has-hint={!!hint}>
     {waitingForBot ? <p className="side-note">机器人验收中。需要修改时，可填写原因并退回。</p> : !planeBot && <><strong>等待你审核最终交付</strong>
     <p className="side-note">核对成果与验证记录后点击验收；需要修改请填写原因并退回。AI 不能自行通过这项审核。</p></>}
-    {hint && <p className="side-note workflow-review-hint">{hint}</p>}
-    <label>验收意见或退回原因<textarea className={planeBot ? "field" : undefined} value={review} maxLength={20_000} disabled={pending} onChange={(e) => setReview(e.target.value)} placeholder={planeBot === "manual" ? "告诉机器人哪里需要修改，改好后它会再次提醒你验收" : "验收时可补充意见；退回时必须填写修改要求"} /></label>
+    <div className="workflow-review-field">
+      <div className="workflow-review-label-row">
+        <label htmlFor={reviewId}>验收意见或退回原因</label>
+        {hint && <span className="side-note workflow-review-hint">{hint}</span>}
+      </div>
+      <textarea id={reviewId} className={planeBot ? "field" : undefined} value={review} maxLength={20_000} disabled={pending} onChange={(e) => setReview(e.target.value)} placeholder={planeBot === "manual" ? "告诉机器人哪里需要修改，改好后它会再次提醒你验收" : "验收时可补充意见；退回时必须填写修改要求"} />
+    </div>
     {mismatch && !waitingForBot && <label>依据差异处理说明<textarea value={explanation} maxLength={20_000} disabled={pending} onChange={(e) => setExplanation(e.target.value)} placeholder="如接受版本差异，说明为什么不影响此次交付；无效前置结果仍需重新交付" /></label>}
     {error && <p className="error" role="alert">审核未完成：{error}</p>}
-    <div className="workflow-review-actions">{!waitingForBot && <button type="button" className={planeBot ? "btn-primary small" : undefined} disabled={pending} onClick={() => void submit(true)}>{pending ? "正在处理…" : "验收通过"}</button>}<button type="button" className={planeBot ? "btn-ghost small" : undefined} disabled={pending || !review.trim()} onClick={() => void submit(false)}>退回修改</button></div>
+    <div className="workflow-review-actions">{!waitingForBot && <button type="button" className={planeBot ? "btn-primary small workflow-accept-btn" : "workflow-accept-btn"} disabled={pending} onClick={() => void submitUserReview(true)}><svg className="workflow-accept-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5 6.5 11.5 12.5 4.5" /></svg>{pending ? "正在处理…" : "验收通过"}</button>}<button type="button" className={planeBot ? "btn-ghost small workflow-return-btn" : "workflow-return-btn"} disabled={pending || !review.trim()} onClick={() => void submitUserReview(false)}>退回修改</button></div>
   </div>;
 }
