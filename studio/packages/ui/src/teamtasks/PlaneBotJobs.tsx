@@ -17,6 +17,8 @@ function scrollContainer(row: HTMLElement): Element | null {
 export function PlaneBotJobs({ link, botId, onOpen, showEmpty = false }: { link: HostLink; botId: string; onOpen(taskId: string, sessionId?: string, botId?: string): void; showEmpty?: boolean }) {
   const [error, setError] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
+  const [filter, setFilter] = useState<"active" | "all" | "archived">("active");
+  const [archivedExpanded, setArchivedExpanded] = useState(false);
   const listHeading = useRef<HTMLHeadingElement>(null);
   const detailHeading = useRef<HTMLHeadingElement>(null);
   const entry = useRef<{ row: HTMLButtonElement; scroller: Element | null; scrollTop: number } | null>(null);
@@ -28,6 +30,11 @@ export function PlaneBotJobs({ link, botId, onOpen, showEmpty = false }: { link:
     onError: () => setError(true),
   }, [link, botId]);
   const visible = (jobs ?? []).filter((job) => !!job.item);
+  const activeJobs = visible.filter((row) => row.state !== "archived");
+  const archivedJobs = visible.filter((row) => row.state === "archived");
+  const hasMixedStates = activeJobs.length > 0 && archivedJobs.length > 0;
+  const effectiveFilter = hasMixedStates ? filter : "all";
+  const shown = effectiveFilter === "active" ? activeJobs : effectiveFilter === "archived" ? archivedJobs : visible;
   const job = selected ? visible.find((item) => jobKey(item) === selected) : undefined;
   const inDetail = !!job;
   useLayoutEffect(() => {
@@ -46,6 +53,18 @@ export function PlaneBotJobs({ link, botId, onOpen, showEmpty = false }: { link:
   if (!visible.length && !showEmpty) return null;
   const open = (taskId: string, sessionId?: string) => onOpen(taskId, sessionId, botId);
   const update = (updated: PlaneBotJob) => setJobs((rows) => rows?.map((row) => jobKey(row) === jobKey(updated) ? updated : row) ?? null);
+  const openRow = (row: PlaneBotJob, trigger: HTMLButtonElement) => {
+    const scroller = scrollContainer(trigger);
+    entry.current = { row: trigger, scroller, scrollTop: scroller?.scrollTop ?? 0 };
+    setSelected(jobKey(row));
+  };
+  const renderJobRow = (row: PlaneBotJob) => <li key={jobKey(row)}>
+    <button type="button" className="plane-bot-job" data-state={row.state} title={`${row.item.number} · ${row.item.title}`} onClick={(event) => openRow(row, event.currentTarget)}>
+      <strong>{row.item.number} · {row.item.title}</strong>
+      <span className="plane-bot-job-status">{planeBotStatus(row)}</span>
+      <IconChevronRight />
+    </button>
+  </li>;
   const related = job && (job.topicId || job.botTaskId || job.taskId) ? <section className="plane-bot-job-related" aria-label="相关工作">
     <strong>相关工作</strong>
     <div className="plane-bot-card-actions">
@@ -56,20 +75,29 @@ export function PlaneBotJobs({ link, botId, onOpen, showEmpty = false }: { link:
   </section> : null;
   return <section aria-label="Plane 工单" className="settings-section plane-bot-jobs">
     <div className="plane-bot-job-list" hidden={inDetail}>
-      <header><h2 ref={listHeading} tabIndex={-1}>Plane 工单</h2>{!!visible.length && <span className="plane-bot-job-status">{visible.length} 张工单</span>}</header>
+      <header>
+        <div className="plane-bot-job-title-row">
+          <h2 ref={listHeading} tabIndex={-1}>Plane 工单</h2>
+          {!!visible.length && <span className="plane-bot-job-count">{visible.length} 张工单</span>}
+          {activeJobs.length > 0 && hasMixedStates && <span className="plane-bot-job-active-pill">{activeJobs.length} 进行中</span>}
+        </div>
+        {hasMixedStates && <div className="plane-bot-job-filters" role="group" aria-label="筛选 Plane 工单">
+          <button type="button" aria-pressed={filter === "active"} onClick={() => { setFilter("active"); setArchivedExpanded(false); }}>进行中 ({activeJobs.length})</button>
+          <button type="button" aria-pressed={filter === "all"} onClick={() => setFilter("all")}>全部 ({visible.length})</button>
+          <button type="button" aria-pressed={filter === "archived"} onClick={() => setFilter("archived")}>已归档 ({archivedJobs.length})</button>
+        </div>}
+      </header>
       {error && <p className="form-error">工单加载失败。<button type="button" className="btn-ghost small" onClick={reload}>重试</button></p>}
       {!error && !jobs && <p className="settings-hint" role="status">正在加载工单…</p>}
       {!error && jobs && !visible.length && <p className="settings-hint">这个机器人还没有接手工单。</p>}
-      {!!visible.length && <ul>{visible.map((row) => <li key={jobKey(row)}>
-        <button type="button" className="plane-bot-job" data-state={row.state} onClick={(event) => {
-          const trigger = event.currentTarget;
-          const scroller = scrollContainer(trigger);
-          entry.current = { row: trigger, scroller, scrollTop: scroller?.scrollTop ?? 0 };
-          setSelected(jobKey(row));
-        }}>
-          <strong>{row.item.number} · {row.item.title}</strong><span className="plane-bot-job-status">{planeBotStatus(row)}</span><IconChevronRight />
+      {!!shown.length && <ul>{shown.map(renderJobRow)}</ul>}
+      {hasMixedStates && effectiveFilter === "active" && <>
+        <button type="button" className="plane-bot-archived-toggle" aria-expanded={archivedExpanded} onClick={() => setArchivedExpanded((open) => !open)}>
+          <span>已归档工单（{archivedJobs.length} 张）</span>
+          <span>{archivedExpanded ? "收起归档" : "展开查看"}</span>
         </button>
-      </li>)}</ul>}
+        {archivedExpanded && <ul className="plane-bot-archived-list">{archivedJobs.map(renderJobRow)}</ul>}
+      </>}
     </div>
     {job && <article className="plane-bot-job-page">
       <button type="button" className="btn-ghost small plane-bot-job-back" onClick={() => setSelected(null)}><IconChevronRight />返回工单列表</button>

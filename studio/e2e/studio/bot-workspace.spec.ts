@@ -533,3 +533,73 @@ test("offers a next step when a manually accepted Plane job has a changed baseli
     await studio.close();
   }
 });
+
+test("folds long Markdown purpose and archived Plane jobs in the Bots workbench", async () => {
+  const studio = await launchStudio();
+  try {
+    const { page, app } = studio;
+    await studio.api("PUT", "/api/settings", { teamTasksEnabled: true });
+    const longPurpose = [
+      "# 接单小能手",
+      "你是 AMO Studio 的「接单小能手」。你负责从接单跟到交付：读懂工单、安排合适的模型执行、处理卡点、验收成果。",
+      "## 1. 按任务难度选模型和思考强度",
+      "| 任务类型 | 默认安排 | 典型例子 |",
+      "| --- | --- | --- |",
+      "| 步骤明确、容易核对 | 轻量模型，低思考 | 汇总日志、跑指定测试 |",
+      "| 需要跨模块推理 | 强模型，高思考 | 排查难复现故障、架构取舍 |",
+    ].join("\n");
+    const intake = await studio.api<StudioBot>("POST", "/api/bots", {
+      name: "接单小能手", purpose: longPurpose, memory: "", profileId: "codex-mock", workspaceId: null, enabled: true,
+    });
+    const home = await studio.api<Session>("POST", `/api/bots/${intake.id}/home`, {});
+    const jobs: PlaneBotJob[] = [
+      {
+        jobId: "job-active", botId: intake.id, workspaceId: home.workspaceId, itemId: "item-44", botTaskId: home.taskId, botSessionId: home.id,
+        item: { number: "TALUO-44", title: "【AMO 全链路优化复测】装扮收藏三页签切换、货架解锁与重开复用" },
+        state: "review", manualIntake: true, taskId: null,
+      },
+      ...Array.from({ length: 5 }, (_, index): PlaneBotJob => ({
+        jobId: `job-arch-${index}`, botId: intake.id, workspaceId: home.workspaceId, itemId: `item-arch-${index}`, botTaskId: home.taskId, botSessionId: home.id,
+        item: { number: `TALUO-${43 - index}`, title: `历史已归档复测工单 ${index + 1}` },
+        state: "archived", manualIntake: true, taskId: null,
+      })),
+    ];
+    await page.route("**/api/team-board/plane/bot-attention", (route) => route.fulfill({
+      json: [{ ...jobs[0]!, id: jobs[0]!.jobId, botName: intake.name }],
+    }));
+    await page.route(`**/api/team-board/plane/bots/${intake.id}/jobs*`, (route) => route.fulfill({ json: jobs }));
+    await page.reload();
+    await page.getByRole("button", { name: "深色模式", exact: true }).click();
+    await openBotsWorkbench(page);
+    const workbench = page.getByRole("region", { name: "Bots 工作台" });
+    await workbench.getByRole("complementary", { name: "Bot 列表" }).getByRole("button", { name: "接单小能手", exact: true }).click();
+
+    await expect(workbench.locator(".bots-wb-hero").getByText("待验收", { exact: true })).toBeVisible();
+    await expect(workbench.locator(".bots-roster-status-tag[data-state='review']")).toHaveText("待验收");
+
+    const planeJobs = workbench.getByRole("region", { name: "Plane 工单" });
+    await expect(planeJobs.getByText(/TALUO-44/)).toBeVisible();
+    await expect(planeJobs.getByText(/TALUO-43/)).toHaveCount(0);
+    await expect(planeJobs.getByRole("button", { name: /已归档工单（5 张）/ })).toBeVisible();
+    await screenshot(app, "studio", "bots-workbench-v1-rich", page);
+
+    await planeJobs.getByRole("button", { name: /已归档工单（5 张）/ }).click();
+    await expect(planeJobs.getByText(/TALUO-43/)).toBeVisible();
+
+    const expandCharter = workbench.getByRole("button", { name: /^展开完整职责/ });
+    await expect(expandCharter).toBeVisible();
+    await expandCharter.click();
+    const charterDoc = workbench.getByRole("region", { name: "完整职责说明" });
+    await expect(charterDoc.locator("table")).toBeVisible();
+    await expect(charterDoc.getByText("轻量模型，低思考")).toBeVisible();
+    await screenshot(app, "studio", "bots-workbench-v1-charter-open", page);
+
+    await charterDoc.getByRole("button", { name: "全高侧栏阅读", exact: true }).click();
+    const sheet = page.getByRole("dialog", { name: "接单小能手 完整职责说明" });
+    await expect(sheet.locator("table")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(sheet).toHaveCount(0);
+  } finally {
+    await studio.close();
+  }
+});
