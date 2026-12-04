@@ -28,7 +28,7 @@
 
 ## 还开着的事
 
-- Antigravity（反重力）已接入：本机已安装 `agy.exe` v1.5.22（`%LOCALAPPDATA%\agy\bin\agy.exe`），通过 `agy acp --process-per-session` 复用本机登录态，默认「询问审批」，支持动态型号与思考强度、沙箱/完全访问、图片、排队/立即发送/中断、冷恢复及 AMO MCP；首版暂不支持只读主控、终端接管和分支。方案 `plans/done/antigravity-runtime.md`；已通过类型检查、构建、39 条定向单测（含本机 `agy.exe` 离线探针）及隔离 Electron e2e，已检查深浅主题与审批卡片截图 `screenshots/studio/antigravity-*.png`。未提交、发布或重启当前 Host，需会话空闲后手动重启源码版加载。
+- Antigravity（反重力）已接入，本机已安装 `agy.exe` v1.5.22，终端接管和分支暂不支持。包括 Antigravity、Pi 和 DeepSeek API 直连在内的本机模型，已统一开放主控和 Plane 接单入口。方案见 `plans/bot-topic-leads.md`，源码版待会话空闲后手动重启 Host，真实 Plane 工单待验收。
 
 - Orca Bots 迁移在 `feat/studio-bots`。本机 Bot、头像、主聊天与 `@` 路由、群组、值守、独立工作树和通用 Webhook 已接入。单个 Bot 的分区设置、独立资料目录、巡视和记忆整理已接入。群聊支持近期同群记录及 Bot 代用户向群成员提问。第三方连接器、移动端和跨设备 Bot 尚待补齐。见 `plans/studio-bots.md`。
 
@@ -80,7 +80,7 @@
 
 - Claude 运行中人物：已按确认的预览接入橙发八帧跑步动画，看板、画布任务卡与引用卡共用，其他模型保留原版；类型检查、15 条相关单测、构建和 2 条隔离 Electron 测试通过，截图 `screenshots/studio/claude-runner-*.png`。只需刷新当前窗口加载，未重启 Host，未提交或发布。
 
-- Pi 已接入：本机 RPC、模型设置、消息与图片、工具结果、问答、排队/停止/恢复及 AMO MCP；仅完全访问，不能作为只读主控。方案 `plans/done/pi-runtime.md`；定向测试、类型检查、构建和隔离 Electron 验证通过，截图 `screenshots/studio/pi-*.png`。11-11 修复 `pi-mcp-adapter` 替换内置连接器导致启动失败，已用本机 Pi 离线验证适配器和原生 MCP 连接。未提交、发布或重启当前 Host，待人在空闲时重启加载。
+- Pi 已接入，普通会话使用完全访问，主控使用限定的只读工具及 Studio 管理工具。方案见 `plans/done/pi-runtime.md` 和 `plans/bot-topic-leads.md`。源码版待会话空闲后手动重启 Host。
 - 看板待审阅「未查看」提示：卡片橙黄色标签与左侧细色边，打开后按本轮清除，刷新保留，再次进入待审阅重新提醒。24 条相关单测、类型检查、构建和隔离 Electron 验证通过，深浅主题截图在 `screenshots/studio/board-review-unseen-*.png`。未提交、发布或加载当前使用中的 Host。
 
 - 共同需求：后台与界面及通知/询问修复已实现（`plans/done/shared-task-context.md`），待主控与独立验收复核；未提交、发布或加载用户 Host。通知保留永久过期或已送达历史、按当前有效业务重建并显示真实失败重试；结构化询问与工作跨真实回合，询问和自动状态保留验收，冷恢复派发前重核版本。旧未绑定任务与普通消息兼容；无法核验原只读权限的 DSH 询问及未协商用途的远程询问明确拒绝。

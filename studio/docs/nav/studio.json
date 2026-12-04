@@ -93,7 +93,7 @@
         { "label": "看板", "path": "studio/packages/ui/src/board/Board.tsx", "anchor": "export function Board" },
         { "label": "看板和画布共用的型号标签", "path": "studio/packages/ui/src/lib/TaskModels.tsx", "anchor": "export function TaskModels" },
         { "label": "任务当前主会话与型号汇总", "path": "studio/packages/ui/src/lib/task-models.ts", "anchor": "export function taskModelSessions" },
-        { "label": "运行中人物（Claude 新版、其余原版）", "path": "studio/packages/ui/src/board/TaskRunner.tsx", "anchor": "export function TaskRunner" },
+        { "label": "运行中人物（Claude、Gemini 专属奔跑动作）", "path": "studio/packages/ui/src/board/TaskRunner.tsx", "anchor": "export function TaskRunner" },
         { "label": "看板框选", "path": "studio/packages/ui/src/board/useBoardSelection.ts", "anchor": "export function useBoardSelection" },
         { "label": "本轮待审阅查看记录", "path": "studio/packages/ui/src/board/reviewSeen.ts", "anchor": "export function useMarkReviewSeen" },
         { "label": "任务页", "path": "studio/packages/ui/src/task/TaskPage.tsx", "anchor": "export function TaskPage" },
@@ -253,7 +253,7 @@
       "label": "Git Review 和批注发回会话（Host 侧）",
       "aliases": ["gitreview", "GitReview", "review_open", "diff", "批注", "annotation", "ReviewFeature", "最近改动", "会话改动", "本轮改动", "Rider 对比"],
       "category": "host",
-      "purpose": "Host 读 git（状态、diff、提交范围）给 Reviewer 窗口用；批注发回会话（review）。任务页「会话改动」读取当前会话记录的全部文件编辑，「本轮改动」读取单轮记录。界面和独立程序见 tool.reviewer。",
+      "purpose": "Host 读 git（状态、diff、提交范围）给 Reviewer 窗口用；批注发回会话（review）。任务页「会话改动」读取当前会话记录的全部文件编辑，入口在右侧栏，折叠后也可在工具栏打开。「本轮改动」读取单轮记录。界面和独立程序见 tool.reviewer。",
       "anchors": [
         { "label": "git 读取", "path": "studio/packages/host/src/features/gitreview/git.ts", "anchor": "export async function readStatus" },
         { "label": "GitReviewFeature", "path": "studio/packages/host/src/features/gitreview/service.ts" },
@@ -308,6 +308,7 @@
         { "label": "ChannelsFeature（余额）", "path": "studio/packages/host/src/features/channels/service.ts", "anchor": "cachedBalance" },
         { "label": "问余额", "path": "studio/packages/host/src/runtime/balance.ts", "anchor": "export async function askBalance" },
         { "label": "Claude 订阅额度", "path": "studio/packages/host/src/runtime/claude/claude-usage.ts", "anchor": "fetchClaudeUsage" },
+        { "label": "Antigravity（Gemini）订阅额度", "path": "studio/packages/host/src/runtime/antigravity/usage.ts", "anchor": "fetchAntigravityUsage" },
         { "label": "Claude 多账号", "path": "studio/packages/host/src/runtime/claude/accounts.ts", "anchor": "export class ClaudeAccounts" },
         { "label": "内置 profile", "path": "studio/packages/host/src/runtime/profiles.ts", "anchor": "BUILTIN" },
         { "label": "额度栏", "path": "studio/packages/ui/src/board/UsageFooter.tsx" }
@@ -507,7 +508,7 @@
       "label": "Pi runtime（本机 Pi，RPC）",
       "aliases": ["Pi", "PiRuntime", "pi-mono", "pi-coding-agent", "earendil", "mariozechner"],
       "category": "runtime",
-      "purpose": "Pi 会话通过本机 pi --mode rpc 运行，沿用 Pi 的模型和登录；会话日志保存在 Studio 数据目录。动态读取模型列表，支持消息、图片、工具输出、排队和中断、会话恢复、扩展提问、手动压缩及 AMO MCP。Pi 暂无只读或工作区沙箱权限，不能用作只读主控；终端接管和分支暂不支持。",
+      "purpose": "Pi 会话通过本机 pi --mode rpc 运行，沿用 Pi 的模型和登录；会话日志保存在 Studio 数据目录。动态读取模型列表，支持消息、图片、工具输出、排队和中断、会话恢复、扩展提问、手动压缩及 AMO MCP。Pi 主控使用限定的只读工具和 Studio 管理工具，普通会话使用完全访问；终端接管和分支暂不支持。",
       "anchors": [
         { "label": "PiRuntime", "path": "studio/packages/host/src/runtime/pi/pi-runtime.ts", "anchor": "export class PiRuntime" },
         { "label": "Pi 安装与 RPC 启动", "path": "studio/packages/host/src/runtime/pi/launch.ts" },
@@ -523,10 +524,12 @@
       "label": "Antigravity runtime（本机 agy CLI，ACP）",
       "aliases": ["Antigravity", "反重力", "agy", "AntigravityRuntime", "Gemini", "ACP"],
       "category": "runtime",
-      "purpose": "Antigravity 会话通过本机 agy acp --process-per-session 运行，复用本机 Antigravity App / agy 登录态（或 GEMINI_API_KEY）；共用 AcpConnection 传输层。动态读取模型与思考强度，默认询问审批，支持沙箱与完全访问、图片、排队/立即发送/中断、冷恢复及 AMO MCP。首版暂不支持只读主控、终端接管和分支。",
+      "purpose": "Antigravity 会话通过本机 agy acp --process-per-session 运行，复用本机 Antigravity App / agy 登录态（或 GEMINI_API_KEY）；共用 AcpConnection 传输层。动态读取模型与思考强度，默认询问审批，支持沙箱与完全访问、图片、排队/立即发送/中断、冷恢复、AMO MCP 及通过 agy usage --json 查询 Gemini 订阅额度。主控在隔离配置中进入计划模式，禁止命令和文件写入；终端接管和分支暂不支持。",
       "anchors": [
         { "label": "AntigravityRuntime", "path": "studio/packages/host/src/runtime/antigravity/antigravity-runtime.ts", "anchor": "export class AntigravityRuntime" },
+        { "label": "Gemini 的 $ 技能列表", "path": "studio/packages/host/src/runtime/antigravity/skills.ts", "anchor": "export async function antigravitySkillCommands" },
         { "label": "agy 定位与启动", "path": "studio/packages/host/src/runtime/antigravity/launch.ts", "anchor": "export function resolveAgyCommand" },
+        { "label": "Gemini 订阅额度", "path": "studio/packages/host/src/runtime/antigravity/usage.ts", "anchor": "export async function fetchAntigravityUsage" },
         { "label": "ACP 公共连接", "path": "studio/packages/host/src/runtime/acp/connection.ts", "anchor": "export class AcpConnection" },
         { "label": "设置中的 Antigravity 说明", "path": "studio/packages/ui/src/settings/ModelsPage.tsx", "anchor": "antigravity-section" }
       ],
@@ -612,7 +615,7 @@
       "label": "Focus 窗口（浮窗）",
       "aliases": ["Focus", "FocusApp", "置顶", "pin", "机器人", "bot", "等你", "太阳按钮", "主题切换", "任务栏", "角标", "badge"],
       "category": "ui",
-      "purpose": "常驻的小浮窗：哪些会话在跑、哪些在等人（审批、提问、确认），置顶一个任务，机器人形象。机器人正在回复的聊天带头像显示在「进行中」，点击打开对应聊天。点击顶栏「需要你」在工作台打开第一个待处理项；太阳按钮切换浅色／深色主题；右键打开 Focus 设置。",
+      "purpose": "常驻的小浮窗：哪些会话在跑、哪些在等人（审批、提问、确认），置顶一个任务，机器人形象。同一个机器人的聊天、工单和待处理事项排在一起，显示在普通会话上方；手动置顶排在最前。点击顶栏「需要你」在工作台打开第一个待处理项；太阳按钮切换浅色／深色主题；右键打开 Focus 设置。",
       "anchors": [
         { "label": "Focus 界面", "path": "studio/packages/ui/src/focus/FocusApp.tsx", "anchor": "export function FocusApp" },
         { "label": "任务栏待处理统计与角标图片（主窗口持续更新）", "path": "studio/packages/ui/src/focus/useTaskbarBadge.ts", "anchor": "export function useTaskbarBadge" },
