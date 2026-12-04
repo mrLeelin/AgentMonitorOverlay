@@ -1,5 +1,6 @@
-import { RELAY_TEXT_MAX, type Id, type Relay, type Session, type SessionItem, type Task } from "@amo-studio/protocol";
+import { RELAY_TEXT_MAX, type Id, type Relay, type Session, type SessionItem, type Task, type TaskResult } from "@amo-studio/protocol";
 import { newId } from "../../store/store.js";
+import { planeManagedScope, usesPlaneSharedCheckout } from "../../store/plane-bot.js";
 import { HostError, sessionMoving } from "../../core/shared.js";
 import { Feature } from "../../core/feature.js";
 import { managesTask, roleFacts } from "../../core/role.js";
@@ -113,6 +114,19 @@ export class RelaysFeature extends Feature<"collab" | "sessions" | "sharedContex
     if (text.length > RELAY_TEXT_MAX) throw new HostError("bad_request", `text is limited to ${RELAY_TEXT_MAX} characters`);
     const purpose = input.purpose ?? "work";
     if (purpose !== "inquiry" && purpose !== "work" && purpose !== "reopen") throw new HostError("bad_request", "purpose must be inquiry, work or reopen");
+    // A root lead with a pending submitted candidate must not send work/reopen to descendants (2026-12-04):
+    // moving a done worker back to doing revokes the root submission and cancels queued shared Unity runs.
+    if (purpose !== "inquiry" && facts.role === "lead" && facts.task && !facts.task.managerTaskId && facts.task.column === "review") {
+      const raw = this.store.getKv(`task-results:${facts.task.id}`)?.value;
+      const latest = raw ? (JSON.parse(raw) as TaskResult[]).at(-1) : undefined;
+      if (latest?.state === "submitted") {
+        const scope = planeManagedScope(this.store, facts.task.id);
+        const sharedUnity = !!scope && usesPlaneSharedCheckout(this.store, scope);
+        throw new HostError("conflict", sharedUnity
+          ? "当前已提交共享 Unity 验收候选，Studio 正在冻结或排队运行。请勿在候选未退回前向执行卡发送 work/reopen 传话（这会撤销候选并取消排队）；请直接结束本轮等待运行通知，只读核对请使用 purpose=\"inquiry\"。"
+          : "当前最终交付已提交并在「待审阅」等待验收；请勿在候选未退回前向执行卡发送 work/reopen 传话（这会撤销当前提交）。只读询问请使用 purpose=\"inquiry\"。");
+      }
+    }
     // Work that would start the task, or reopen it, waits for its prerequisites (2026-11-17, plans/done/task-dependencies.md).
     this.f.taskPlans.checkDispatch(target.id, purpose);
     const restart = purpose === "reopen" ? this.boundRestart(fromSessionId, target, text) : undefined;

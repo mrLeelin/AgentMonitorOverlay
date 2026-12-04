@@ -53,9 +53,14 @@ export type PlaneReviewSelfTest = {
 };
 export const PLANE_UNITY_BUILD_TARGETS = { android: "Android", ios: "iOS", win64: "Windows", osxuniversal: "macOS", linux64: "Linux", webgl: "WebGL", tvos: "tvOS", windowsstoreapps: "UWP", visionos: "visionOS" } as const;
 export type PlaneUnityBuildTarget = keyof typeof PLANE_UNITY_BUILD_TARGETS;
+export type PlaneUnityEvidenceFile = "nunit" | "frame-index" | "observations";
+export type PlaneUnityTimings = { freezeMs?: number; queueMs?: number; checkoutMs?: number; editorMs?: number; importMs?: number; testMs?: number };
 export type PlaneUnityRun = {
   id: string; resultId: string; commit: string; item: string; state: "queued" | "preparing" | "opening" | "recording" | "playing" | "ready" | "failed";
   seconds: number; method?: string; editor: string; buildTarget?: PlaneUnityBuildTarget; project?: string; video?: true; awaitingRecord?: true; message?: string;
+  failureStage?: "environment" | "candidate";
+  evidenceFiles?: PlaneUnityEvidenceFile[];
+  timings?: PlaneUnityTimings;
 };
 export type PlaneUnityReview = { occupant?: Pick<PlaneUnityRun, "id" | "item" | "state">; current?: PlaneUnityRun; history: PlaneUnityRun[]; position?: number; usesSharedRunner?: true; requiresRecording?: true; editorHint?: string; buildTargetHint?: PlaneUnityBuildTarget; projectDirectory?: string; blocked?: string; botVerification?: true; botReport?: PlaneUnityBotReport };
 export type PlaneUnityReviewInput = { resultId: string; commit: string; editor: string; buildTarget?: PlaneUnityBuildTarget; method?: string; seconds?: number };
@@ -91,6 +96,9 @@ export type PlaneBotJob = {
   writeback?: PlaneBotWriteback;
   writebackHistory?: PlaneBotWriteback[];
   requesterReview?: "waiting" | "confirmed";
+  /** True when the only open blocker on an awaiting-user job is already posted to Plane for the external requester. */
+  awaitingRequester?: boolean;
+  unityFailure?: { runId: string; message: string };
   archiveReason?: PlaneBotArchiveReason;
   /** Native prompts from these managed tasks are answered in the receiving Bot's work item. */
   requestTaskIds?: string[];
@@ -114,7 +122,7 @@ export type PlaneBotWriteback = { resultId: string; startedAt?: string } & (
   | { state: "sent"; commentId: string; sentAt?: string }
 );
 export type PlaneBotReplan = { planHash: string; workspaceId?: string };
-export type PlaneBotAttention = Pick<PlaneBotJob, "state" | "taskId" | "item" | "failureStage" | "mode" | "rootTaskId" | "requesterReview" | "archiveReason" | "manualIntake" | "requestTaskIds" | "baseDrift"> & { id: string; botName: string; botAvatar?: string | null; botTaskId: string; botSessionId: string | null };
+export type PlaneBotAttention = Pick<PlaneBotJob, "state" | "taskId" | "item" | "failureStage" | "mode" | "rootTaskId" | "requesterReview" | "awaitingRequester" | "unityFailure" | "archiveReason" | "manualIntake" | "requestTaskIds" | "baseDrift"> & { id: string; botName: string; botAvatar?: string | null; botTaskId: string; botSessionId: string | null };
 export type PlaneBoardProject = { id: string; name: string; writable: boolean; missing: string[] };
 export type PlaneBoardWorkspace = { slug: string; name: string; projects: PlaneBoardProject[] };
 export type PlaneBoardCatalog = { identity: PlaneBoardIdentity; workspaces: PlaneBoardWorkspace[] };

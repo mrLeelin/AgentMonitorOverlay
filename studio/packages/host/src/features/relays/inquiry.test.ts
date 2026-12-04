@@ -82,6 +82,26 @@ it.each([undefined, "work", "reopen"])("keeps legacy and explicit %s work reopen
   await service.sessions.interrupt(worker.id);
 });
 
+it("blocks work/reopen relays while the root lead has a pending submitted delivery, while still allowing read-only inquiry", async () => {
+  const rootResult = service.orchestration.submit(manager.id, "最终汇总交付", "静态检查通过");
+  expect(store.getTask(manager.taskId!)?.column).toBe("review");
+  expect(rootResult.state).toBe("submitted");
+  const tool = amoToolsFor(service, { sessionId: manager.id }).find((t) => t.name === "task_message")!;
+  for (const purpose of [undefined, "work", "reopen"] as const) {
+    const res = await tool.run({ taskId: worker.taskId, text: "不要冲掉提交", ...(purpose ? { purpose } : {}) });
+    expect(res).toMatchObject({ isError: true, content: [expect.objectContaining({ text: expect.stringContaining("请勿在候选未退回前") })] });
+  }
+  expect(store.getTask(worker.taskId!)?.column).toBe("done");
+  expect(store.getTask(manager.taskId!)?.column).toBe("review");
+  expect(service.orchestration.results(manager.taskId!).at(-1)?.state).toBe("submitted");
+  const inquiry = await tool.run({ taskId: worker.taskId, text: "[[slow]] 只读核对产物路径", purpose: "inquiry" });
+  expect(inquiry.isError).not.toBe(true);
+  await vi.waitFor(() => expect(store.getSession(worker.id)?.status).toBe("running"));
+  expect(store.getTask(manager.taskId!)?.column).toBe("review");
+  expect(service.orchestration.results(manager.taskId!).at(-1)?.state).toBe("submitted");
+  await service.sessions.interrupt(worker.id);
+});
+
 it("preserves acceptance for automatic notifications while retaining the recipient's original write capabilities", async () => {
   await service.sessions.inbox.put(worker.id, "[[slow]] 自动状态通知", undefined, "i-auto-status", { purpose: "notification" });
   await vi.waitFor(() => expect(store.getSession(worker.id)?.status).toBe("running"));

@@ -23,7 +23,7 @@ export function teamTasksTools({ caller, service }: ToolContext): AmoTool[] {
   const get = z.object({ url, section: z.enum(PLANE_CONTEXT_SECTIONS).optional(), offset: z.number().int().min(0).max(9_999_999).optional(), commentId: z.uuid().optional() });
   const file = z.object({ url, fileId: z.uuid().describe("File ID from plane_task_get's files section.") });
   const verification = z.object({
-    action: z.enum(["status", "start", "report"]),
+    action: z.enum(["status", "start", "report", "log", "correct-repair-paths"]),
     method: z.string().trim().max(250).optional().describe("Unity Editor entry point, or UnityTests.PlayMode.<fully qualified test method> for a PlayMode test that exports a 15 fps frame sequence."),
     seconds: z.number().int().min(3).max(600).optional().describe("Recording duration in seconds, after the game is ready."),
     buildTarget: z.enum(Object.keys(PLANE_UNITY_BUILD_TARGETS) as [PlaneUnityBuildTarget, ...PlaneUnityBuildTarget[]]).optional()
@@ -31,12 +31,21 @@ export function teamTasksTools({ caller, service }: ToolContext): AmoTool[] {
     runId: z.uuid().optional(),
     passed: z.boolean().optional(),
     verdict: z.string().trim().min(1).max(4000).optional(),
+    repairPaths: z.array(z.string().trim().min(1).max(500)).max(32).optional()
+      .describe("For a failed report or correct-repair-paths: existing files in the failed run's frozen Git commit. Use exact repository-relative paths returned by git ls-tree."),
+    newRepairPaths: z.array(z.string().trim().min(1).max(500)).max(32).optional()
+      .describe("For a failed report or correct-repair-paths: repository-relative files that did not exist in the failed commit and must be added."),
+    file: z.enum(["log", "nunit", "capture", "frame-index"]).optional().describe("For action=log: evidence file to inspect (default: log for editor.log; nunit for tests.xml)."),
+    offset: z.number().int().min(0).max(999_999_999).optional().describe("For action=log: byte offset to read from. Omit with tail=true (default) to inspect the tail of the file."),
+    limit: z.number().int().min(256).max(32_000).optional().describe("For action=log: max characters to return (default 12000)."),
+    tail: z.boolean().optional().describe("For action=log: when true (default if offset and query are omitted), read from the end of the file."),
+    query: z.string().trim().min(1).max(200).optional().describe("For action=log: case-insensitive substring filter returning matching lines with line numbers."),
   });
   return [
     ...(caller && service.teamTasks.planeBots.canVerifyUnity(caller.sessionId) ? [{
       name: "plane_unity_verification",
       title: "安排共享 Unity 验收与生成报告",
-      description: "Current Plane root lead only. Supply ordered acceptanceChecks and unityPlayModeTest in task_submit_result to queue the frozen candidate automatically. Use start for a legacy Editor entry or an explicit retry. End the turn while waiting. On notification use status and review the candidate commit, run ID, test outcome and evidence. Use report with that runId, passed and verdict. A passing report requires all actual game assertions and the recorded video. A failure reopens the work for correction. The user performs final acceptance in Studio.",
+      description: "Current Plane root lead only. Supply ordered acceptanceChecks and UnityPlayModeTest in task_submit_result to queue a frozen candidate. Use start for a legacy Editor entry or explicit retry. End the turn while waiting. On notification use status, then log as needed to inspect editor.log or tests.xml. Use report with runId, passed and verdict. On failure use exact existing repairPaths or explicitly declare newRepairPaths. If a saved failure report lists wrong paths, use correct-repair-paths with its runId and the complete corrected path lists. The Host preserves the report and automatically resumes an eligible candidate returned for those paths. A passing report requires actual game assertions and a recording; the user performs final acceptance.",
       inputSchema: verification.shape,
       readOnly: false,
       autoApprove: true,
@@ -45,9 +54,17 @@ export function teamTasksTools({ caller, service }: ToolContext): AmoTool[] {
         if (!parsed.success) throw new HostError("bad_request", "验收操作参数无效。");
         const input = parsed.data;
         if (input.action === "status") return service.teamTasks.planeBots.verifyUnityByBot(caller.sessionId, { action: "status" });
+        if (input.action === "log") {
+          return service.teamTasks.planeBots.verifyUnityByBot(caller.sessionId, {
+            action: "log", runId: input.runId, file: input.file, offset: input.offset, limit: input.limit, tail: input.tail, query: input.query,
+          });
+        }
         if (input.action === "start" && input.method) return service.teamTasks.planeBots.verifyUnityByBot(caller.sessionId, { action: "start", method: input.method, seconds: input.seconds, buildTarget: input.buildTarget });
+        if (input.action === "correct-repair-paths" && input.runId) {
+          return service.teamTasks.planeBots.verifyUnityByBot(caller.sessionId, { action: "correct-repair-paths", runId: input.runId, repairPaths: input.repairPaths, newRepairPaths: input.newRepairPaths });
+        }
         if (input.action === "report" && input.runId && input.passed !== undefined && input.verdict) {
-          return service.teamTasks.planeBots.verifyUnityByBot(caller.sessionId, { action: "report", runId: input.runId, passed: input.passed, verdict: input.verdict });
+          return service.teamTasks.planeBots.verifyUnityByBot(caller.sessionId, { action: "report", runId: input.runId, passed: input.passed, verdict: input.verdict, repairPaths: input.repairPaths, newRepairPaths: input.newRepairPaths });
         }
         throw new HostError("bad_request", "启动需填写 Unity 入口，报告需填写运行 ID、通过与否和结论。");
       }),

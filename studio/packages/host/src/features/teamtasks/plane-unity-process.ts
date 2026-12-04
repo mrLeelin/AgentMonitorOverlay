@@ -6,12 +6,13 @@ import { createInterface } from "node:readline";
 import { setTimeout as wait } from "node:timers/promises";
 import { promisify } from "node:util";
 import { pathToFileURL } from "node:url";
-import type { PlaneUnityBuildTarget } from "@amo-studio/protocol";
+import type { PlaneUnityBuildTarget, PlaneUnityRun, PlaneUnityTimings } from "@amo-studio/protocol";
+import { readUnityFailureDiagnostics } from "./plane-unity-diagnostics.js";
 import { encodeSequence, runSequenceEditor, sequenceTestName, verifySequenceResults } from "./plane-unity-sequence.js";
 import { archiveSequenceEditorOutput } from "./plane-unity-generated.js";
 
 export type UnityLaunch = { cwd: string; editor: string; buildTarget?: PlaneUnityBuildTarget; method?: string; seconds: number; commit: string; automated?: true; expectedChecks?: number };
-export type UnityProcessState = { state: "opening" | "recording" | "playing" | "ready" | "failed"; editorPid?: number; video?: true; awaitingRecord?: true; message?: string };
+export type UnityProcessState = { state: "opening" | "recording" | "playing" | "ready" | "failed"; editorPid?: number; video?: true; awaitingRecord?: true; message?: string; failureStage?: PlaneUnityRun["failureStage"]; timings?: PlaneUnityTimings };
 const exec = promisify(execFile);
 const shell = (code: string) => exec("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", code], { windowsHide: true, timeout: 8000 });
 const pid = (child: ChildProcess) => child.pid ?? 0;
@@ -25,6 +26,28 @@ const mainWindow = async (editor: ChildProcess) => {
 const UNITY_COMPLETE = "AMO_UNITY_RUN_COMPLETE";
 const UNITY_CHECK = "AMO_UNITY_CHECK ";
 const UNITY_READY = "AMO_UNITY_RUN_READY";
+
+export async function readUnityTimings(dir: string): Promise<PlaneUnityTimings> {
+  const timings: PlaneUnityTimings = {};
+  try {
+    const file = await open(join(dir, "tests.xml"), "r");
+    try {
+      const head = Buffer.alloc(8192), { bytesRead } = await file.read(head);
+      const seconds = /<test-run\b[^>]*\bduration="(\d+(?:\.\d+)?)"/.exec(head.toString("utf8", 0, bytesRead))?.[1];
+      if (seconds !== undefined) timings.testMs = Number(seconds) * 1000;
+    } finally { await file.close(); }
+  } catch { /* The Editor can exit before NUnit writes a result. */ }
+  const stream = createReadStream(join(dir, "editor.log"), { encoding: "utf8", end: 32 * 1024 * 1024 });
+  try {
+    for await (const line of createInterface({ input: stream, crlfDelay: Infinity })) {
+      const seconds = /^Asset Pipeline Refresh .*?Total: (\d+(?:\.\d+)?) seconds.*InitialRefreshV2/.exec(line)?.[1];
+      if (seconds !== undefined) { timings.importMs = Number(seconds) * 1000; break; }
+      if (line.startsWith(UNITY_READY)) break;
+    }
+  } catch { /* The Editor can exit before writing a log. */ }
+  finally { stream.destroy(); }
+  return timings;
+}
 
 export async function readUnityChecks(path: string, ordered = false) {
   const rows = new Map<number, { index: number; passed: boolean; observed: string }>();
@@ -127,15 +150,20 @@ export async function runUnityReviewProcess(dir: string): Promise<void> {
     await writeFile(file + ".tmp", JSON.stringify(value));
     await rename(file + ".tmp", file);
   };
-  let editor: ChildProcess | undefined, videosaved = false, message: string | undefined;
-  const test = sequenceTestName(spec.method);
+  let editor: ChildProcess | undefined, videosaved = false, message: string | undefined, failureStage: PlaneUnityRun["failureStage"];
   let sequenceStarted = false;
+  let sequenceEncoding = false;
+  let editorMs: number | undefined;
   try {
+    const test = sequenceTestName(spec.method);
     if (test) {
-      await runSequenceEditor(dir, spec, test, (editorPid) => {
-        sequenceStarted = true;
-        return write({ state: "opening", editorPid, message: `正在运行 PlayMode 用例 ${test}。` });
-      });
+      const started = Date.now();
+      try {
+        await runSequenceEditor(dir, spec, test, (editorPid) => {
+          sequenceStarted = true;
+          return write({ state: "opening", editorPid, message: `正在运行 PlayMode 用例 ${test}。` });
+        });
+      } finally { if (sequenceStarted) editorMs = Date.now() - started; }
       await verifySequenceResults(join(dir, "tests.xml"), test);
       const outcome = await readUnityChecks(log, true);
       if (spec.expectedChecks !== undefined && outcome.checks.length !== spec.expectedChecks) {
@@ -144,6 +172,7 @@ export async function runUnityReviewProcess(dir: string): Promise<void> {
       if (!outcome.complete || !outcome.checks.length || outcome.checks.some((row) => !row.passed)) {
         throw new Error("本轮 Editor 日志缺少完整且通过的逐项实测回执。");
       }
+      sequenceEncoding = true;
       await write({ state: "recording", message: "正在将本轮 Unity 渲染的连续画面编码为验收录像。" });
       await encodeSequence(dir);
       videosaved = true;
@@ -188,6 +217,19 @@ export async function runUnityReviewProcess(dir: string): Promise<void> {
     }
   } catch (error) {
     message = error instanceof Error ? error.message.slice(0, 1200) : "无法运行 Unity 或录制窗口。";
+    if (sequenceStarted && !sequenceEncoding) {
+      const outcome = await readUnityChecks(log, true).catch(() => undefined);
+      if (outcome?.complete && outcome.checks.some((row) => !row.passed)) {
+        try {
+          await write({ state: "recording", message: "本轮断言未通过，正在编码诊断录像。" });
+          await encodeSequence(dir);
+          videosaved = true;
+        } catch (error) {
+          const detail = error instanceof Error ? error.message.slice(0, 400) : String(error).slice(0, 400);
+          message += ` 诊断录像未能保存：${detail}`;
+        }
+      }
+    }
   }
   if (spec.method && editor && alive(editor)) await shell(`$p = Get-Process -Id ${pid(editor)} -ErrorAction SilentlyContinue; if ($p) { [void]$p.CloseMainWindow() }`).catch(() => {});
   if (editor && alive(editor)) {
@@ -212,8 +254,18 @@ export async function runUnityReviewProcess(dir: string): Promise<void> {
       const detail = error instanceof Error ? error.message.slice(0, 600) : String(error).slice(0, 600);
       message = [message, `共享验收树的 Unity 生成物归档失败：${detail}`].filter(Boolean).join(" ");
     }
+    if (!videosaved || message) {
+      const diagnostics = await readUnityFailureDiagnostics(dir).catch(() => undefined);
+      if (diagnostics) {
+        if (diagnostics.category === "environment") failureStage = "environment";
+        if (!message?.includes(diagnostics.summary)) {
+          message = [message, diagnostics.summary].filter(Boolean).join("\n").slice(0, 1400);
+        }
+      }
+    }
   }
-  await write({ state: videosaved && !message ? "ready" : "failed", ...(videosaved ? { video: true } : {}), message });
+  const timings = sequenceStarted ? { editorMs, ...await readUnityTimings(dir) } : undefined;
+  await write({ state: videosaved && !message ? "ready" : "failed", ...(videosaved ? { video: true } : {}), ...(failureStage ? { failureStage } : {}), ...(timings && { timings }), message });
 }
 
 if (process.argv[1] && process.argv[2] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {

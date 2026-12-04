@@ -439,6 +439,7 @@ for (const { name, approve, botOnly, managed, verdicts, unityLayout } of planeBo
           documentId: report.docId, acceptanceChecks: [{ ...unityCheck, status: "verified", detail: report.verdict }],
         } } : result);
         const original = latest.originalReview!;
+        const oldRun = { id: "fixture-unity-run", resultId: "older-delivery", item: "Unity 验收", commit: baseCommit, state: "ready", editor: "Unity", seconds: 7, video: true } as const;
         const job: PlaneBotJob = { ...latest, state: "review", originalReview: { ...original, unity: { ...original.unity!, botReport: report } } };
         const headers = { "access-control-allow-origin": "*" };
         await page.route(`**${workflowPath}`, (route) => route.fulfill({ json: { ...workflow, results }, headers }));
@@ -446,10 +447,70 @@ for (const { name, approve, botOnly, managed, verdicts, unityLayout } of planeBo
         await own.api("PATCH", `/api/tasks/${rootId}`, { description: "刷新交付实测结果" });
         await expect(dialog.getByRole("status").filter({ hasText: "待用户审核" })).toBeVisible();
         await expect(checks.getByText("已验证", { exact: true })).toBeVisible();
+        const evidence = dialog.getByTestId("workflow-result").filter({ hasText: "发布说明最终交付" }).getByRole("region", { name: "交付证据" });
+        await expect(evidence.getByText("交付证据", { exact: true })).toBeVisible();
+        await expect(evidence.locator("video")).toHaveCount(0);
+        await expect(checks.getByText(report.verdict, { exact: true })).toBeHidden();
+        await checks.locator("summary").click();
         await expect(checks.getByText(report.verdict, { exact: true })).toBeVisible();
         await expect(checks.getByText(unityCheck.detail)).toHaveCount(0);
-        await checks.scrollIntoViewIfNeeded();
+        await checks.evaluate((element) => { element.closest(".plane-bot-review-body")!.scrollTop = 0; });
         await testInfo.attach("plane-unity-verified-checks", { path: await screenshot(app, "studio", "plane-unity-verified-checks", page), contentType: "image/png" });
+
+        await expect(dialog.getByRole("button", { name: "打开专题 Review" })).toHaveCount(0);
+        const opinion = dialog.getByTestId("workflow-user-review").locator("textarea").first();
+        await opinion.fill("暂存本次验收意见");
+        await dialog.getByRole("button", { name: "源码交付", exact: true }).click();
+        await expect(dialog.getByTestId("workflow-user-review")).toBeHidden();
+        await expect(dialog.getByRole("region", { name: "共享 Unity 验收" })).toHaveCount(0);
+        const sourceRecord = dialog.getByRole("region", { name: "源码交付记录" });
+        await expect(sourceRecord.getByText("发布说明链接核对完毕", { exact: true })).toBeVisible();
+        await sourceRecord.getByText("核对记录", { exact: true }).click();
+        await expect(sourceRecord.getByText("核对了独立工作树中 release.md 的实际差异", { exact: true })).toBeVisible();
+        const engineering = dialog.getByRole("region", { name: "验收工程" });
+        await expect(engineering.getByRole("button", { name: "打开专题 Review" })).toBeVisible();
+        await expect(engineering.getByRole("button", { name: "打开工程目录" })).toBeVisible();
+        const worktrees = engineering.locator("details").filter({ has: page.locator("summary").filter({ hasText: "执行工作树 · 1 项" }) });
+        if (await worktrees.getAttribute("open") === null) await worktrees.locator("summary").first().click();
+        await expect(worktrees.getByRole("button", { name: "查看改动", exact: true })).toBeVisible();
+        await worktrees.getByText("核对执行证据", { exact: true }).click();
+        await expect(worktrees.getByText(leaf.id, { exact: true })).toBeVisible();
+        await expect(dialog.getByRole("button", { name: "让 Bot 对照检查" })).toBeVisible();
+        await engineering.scrollIntoViewIfNeeded();
+        await testInfo.attach("plane-delivery-worktrees", { path: await screenshot(app, "studio", "plane-delivery-worktrees", page), contentType: "image/png" });
+        await dialog.getByRole("button", { name: "运行验收", exact: true }).click();
+        await expect(opinion).toHaveValue("暂存本次验收意见");
+
+        job.originalReview!.unity!.current = oldRun;
+        await own.api("PATCH", `/api/tasks/${rootId}`, { description: "刷新上次交付的回放附件" });
+        await expect(unity.getByRole("button", { name: "查看视频" })).toBeVisible();
+        await expect(evidence.locator("video")).toHaveCount(0);
+        await page.route(`**/api/team-board/local/${rootId}/bot/unity-review/${oldRun.id}/video?*`, (route) => route.fulfill({ status: 404, headers }));
+        job.originalReview!.unity!.current = { ...oldRun, resultId: rootResult.id, evidenceFiles: ["nunit", "frame-index"] };
+        await own.api("PATCH", `/api/tasks/${rootId}`, { description: "刷新本次交付的回放附件" });
+        await expect(evidence.getByText("验收回放", { exact: true })).toBeVisible();
+        await expect(evidence.getByText("回放加载失败。", { exact: false })).toBeVisible();
+        await expect(evidence.getByRole("link", { name: "下载回放" })).toBeVisible();
+        await expect(evidence.getByRole("link", { name: "NUnit 结果" })).toHaveAttribute("download", "tests.xml");
+        await expect(evidence.getByRole("link", { name: "帧索引 TSV" })).toHaveAttribute("download", "frame-index.tsv");
+        await expect(evidence.getByRole("link", { name: "逐帧观测 TSV" })).toHaveCount(0);
+
+        job.state = "executing";
+        job.unityFailure = { runId: "fixture-unity-diagnostic", message: "奖励未显示。" };
+        job.originalReview!.unity!.botReport = undefined;
+        job.originalReview!.unity!.current = { ...oldRun, id: "fixture-unity-diagnostic", resultId: rootResult.id, state: "failed",
+          message: "奖励未显示。", evidenceFiles: ["nunit", "frame-index"],
+          timings: { freezeMs: 3000, queueMs: 1200, checkoutMs: 4000, editorMs: 140000, importMs: 66500, testMs: 6800 } };
+        await own.api("PATCH", `/api/tasks/${rootId}`, { description: "刷新失败轮次的诊断录像" });
+        await expect(unity.getByRole("button", { name: "查看诊断录像" })).toBeVisible();
+        await expect(review.getByText("Unity 验收未通过", { exact: true })).toBeVisible();
+        await expect(checks.getByText("已验证", { exact: true })).toHaveCount(0);
+        await expect(unity.getByText("本轮已结束，等待机器人处理失败结果。", { exact: true })).toBeVisible();
+        await expect(unity.getByText("冻结候选 3.0 秒 · 排队 1.2 秒 · 准备工作树 4.0 秒 · Editor 总耗时 140.0 秒 · 首次导入 66.5 秒 · PlayMode 用例 6.8 秒", { exact: true })).toBeVisible();
+        await expect(evidence.getByText("诊断录像", { exact: true })).toBeVisible();
+        await expect(evidence.getByText("验收回放", { exact: true })).toHaveCount(0);
+        await unity.scrollIntoViewIfNeeded();
+        await testInfo.attach("plane-unity-diagnostic-video", { path: await screenshot(app, "studio", "plane-unity-diagnostic-video", page), contentType: "image/png" });
         return;
       }
       if (verdicts) {
@@ -589,10 +650,12 @@ for (const { name, approve, botOnly, managed, verdicts, unityLayout } of planeBo
       await openTaskActivity(page);
       await taskSource(page).getByRole("button", { name: "验收交付", exact: true }).click();
       const rootReview = page.getByRole("dialog", { name: "交付与验收" });
+      await rootReview.getByRole("button", { name: "源码交付", exact: true }).click();
       await expect(rootReview.getByText("执行工作树 · 1 项")).toBeVisible();
       const evidence = rootReview.locator("details").filter({ has: page.locator("summary").filter({ hasText: "执行工作树 · 1 项" }) });
       if (await evidence.getAttribute("open") === null) await evidence.locator("summary").first().click();
       await expect(rootReview.getByRole("button", { name: "查看改动", exact: true })).toBeVisible();
+      await rootReview.getByRole("button", { name: "运行验收", exact: true }).click();
       await expect(rootReview.getByTestId("workflow-result")).toContainText("发布说明最终交付");
       await expect(rootReview.getByRole("button", { name: "验收通过", exact: true })).toBeVisible();
       await testInfo.attach("plane-managed-review", { path: await screenshot(app, "studio", "plane-bot-managed-review", page), contentType: "image/png" });

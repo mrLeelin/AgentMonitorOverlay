@@ -168,6 +168,7 @@ it.skipIf(process.platform !== "win32")("shares each Plane execution tree, queue
     // Its instructions and first message agree: a card names the paths it needs that are not checked out yet.
     const said = JSON.stringify(fake.calls.filter((call) => call.method === "thread/start" || call.method === "turn/start"));
     expect(said).toContain("只在执行卡要用还没检出的路径时");
+    expect(said).toContain("所有已接工单均允许在批准的项目与 Git 基准上直接修复完成条件涉及的生产缺陷");
     expect(said).not.toContain("派工时省略 execution");
     const proposal = await host.taskPlans.propose(lead.id, { summary: name, tasks: [task, { key: "second", title: "第二个执行任务", dependsOn: ["first"] }] });
     const worker = await vi.waitFor(() => {
@@ -183,7 +184,17 @@ it.skipIf(process.platform !== "win32")("shares each Plane execution tree, queue
       sandboxPolicy: { type: "workspaceWrite", writableRoots: [], networkAccess: false, excludeTmpdirEnvVar: true, excludeSlashTmp: true },
     }) }));
     writeFileSync(join(worker.cwd!, "JellybeanUnity", "Assets", name + ".bytes"), Buffer.from(name));
-    const leaf = host.orchestration.submit(worker.id, name, "核对自己的二进制文件");
+    const leaf = host.orchestration.submit(worker.id, name, "核对自己的二进制文件", unityPlayModeTest ? {
+      acceptanceChecks: [{ criterion: "游戏画面可见", status: "unverified", detail: "等主控提交候选后由 Host 运行" }],
+    } : {});
+    if (unityPlayModeTest) {
+      const prematureReturn = () => host.orchestration.review(lead.id, leaf.id, false, "尚无 Unity runId、逐项 CHECK、帧回放及 frame-index.tsv。");
+      expect(prematureReturn).toThrow("必须由总主控先提交候选");
+      expect(prematureReturn).toThrow("必须由总主控先提交候选");
+      expect(host.orchestration.results(leaf.taskId).at(-1)).toMatchObject({ id: leaf.id, state: "submitted" });
+      const notices = JSON.parse(store.getKv("orchestration.outbox")!.value) as { resultId?: string; text: string }[];
+      expect(notices.filter((notice) => notice.resultId === leaf.id && notice.text.includes("自动纠正共享 Unity 交付顺序"))).toHaveLength(1);
+    }
     host.orchestration.review(lead.id, leaf.id, true, "通过");
     const second = await vi.waitFor(() => {
       const session = store.listSessions({ taskId: proposal.created![1]!.taskId })[0];
@@ -201,10 +212,27 @@ it.skipIf(process.platform !== "win32")("shares each Plane execution tree, queue
     }
     const next = host.orchestration.submit(second.id, "第二张卡完成", "验证共享执行目录");
     host.orchestration.review(lead.id, next.id, true, "通过");
-    const result = await vi.waitFor(() => host.orchestration.submit(lead.id, name, "等待隔离工程运行", {
-      acceptanceChecks: [{ criterion: "游戏场景加载后能显示工单指定内容", status: "unverified", detail: "等待共享项目运行" }],
-      unityPlayModeTest,
-    }), later);
+    if (name === "First") {
+      // The lead accepts the implementation but ends without a submission, as with a tool script syntax error.
+      const recoveries = () => store.findItems(lead.id, "user", {}).filter((item) => item.id.startsWith("plane-bot-lead-summary:"));
+      await vi.waitFor(async () => {
+        expect(recoveries()).toHaveLength(1);
+        expect(recoveries()[0]).toMatchObject({ type: "user", text: expect.stringContaining("本轮修正并重试") });
+        const view = await jobs.forTask(rootTaskId);
+        expect(view).toMatchObject({ state: "failed", error: expect.stringContaining("仍未提交 Unity 验收候选") });
+      }, later);
+      host.publish({ type: "session.upserted", session: store.getSession(lead.id)! });
+      expect(recoveries()).toHaveLength(1);
+      expect(host.orchestration.results(rootTaskId)).toEqual([]);
+    }
+    const acceptanceChecks = [{ criterion: "游戏场景加载后能显示工单指定内容", status: "unverified" as const, detail: "等待共享项目运行" }];
+    if (unityPlayModeTest) {
+      expect(() => host.orchestration.submit(lead.id, name, "携带旧交付", {
+        acceptanceChecks, unityPlayModeTest, prerequisiteResultIds: ["revoked-result", next.id],
+      })).toThrow(/前置交付 revoked-result/);
+      expect(host.orchestration.results(rootTaskId)).toEqual([]);
+    }
+    const result = await vi.waitFor(() => host.orchestration.submit(lead.id, name, "等待隔离工程运行", { acceptanceChecks, unityPlayModeTest }), later);
     expect(result.worktrees).toHaveLength(1);
     expect(result.planeWorkerResultIds).toEqual([leaf.id, next.id].sort());
     expect(result.planeBotVerification).toEqual({});
@@ -220,7 +248,7 @@ it.skipIf(process.platform !== "win32")("shares each Plane execution tree, queue
     expect(() => host.orchestration.reviewByUser(rootTaskId, result.id, true, "通过")).toThrow("生成验收文档");
     await expect(jobs.originalReview(rootTaskId, { action: "switch", resultId: result.id, commit: review.commit! })).rejects.toThrow("共享 Unity 验收");
     if (!conflict) await expect(jobs.originalReview(rootTaskId, { action: "self-test", resultId: result.id, commit: review.commit! })).rejects.toThrow("共享 Unity 验收");
-    return { rootTaskId, leadId: lead.id, topicId: intake.topicId!, id: item, jobId: intake.jobId!, resultId: result.id, commit: review.commit! };
+    return { rootTaskId, leadId: lead.id, second, topicId: intake.topicId!, id: item, jobId: intake.jobId!, resultId: result.id, commit: review.commit! };
   };
   const a = await deliver(itemId, "First");
   const launches: string[] = [];
@@ -244,7 +272,7 @@ it.skipIf(process.platform !== "win32")("shares each Plane execution tree, queue
   const aRun = await jobs.verifyUnityByBot(a.leadId, startCheck) as { runId: string };
   expect(await jobs.verifyUnityByBot(a.leadId, startCheck)).toMatchObject(aRun);
   const b = await deliver(otherItemId, "Second", "Fixture.Tests.Play");
-  const bRun = await vi.waitFor(async () => {
+  const bQueued = await vi.waitFor(async () => {
     const status = await jobs.verifyUnityByBot(b.leadId, { action: "status" }) as { method: string; outcome?: { id: string; state: string } };
     expect(status).toMatchObject({ method: "UnityTests.PlayMode.Fixture.Tests.Play", outcome: { state: "queued" } });
     return { runId: status.outcome!.id };
@@ -259,8 +287,20 @@ it.skipIf(process.platform !== "win32")("shares each Plane execution tree, queue
   expect((await jobs.forTask(b.rootTaskId))?.originalReview?.unity).toMatchObject({ position: 1, occupant: { item: "DEMO-3" } });
   expect(launches).toHaveLength(1);
   expect(JSON.parse(readFileSync(join(launches[0]!, "launch.json"), "utf8")).buildTarget).toBe("android");
+  const residue = join(active.project!, "Assets", "editor-residue.txt");
+  writeFileSync(residue, "left by the first isolated runner");
   writeFileSync(join(launches[0]!, "editor.log"), 'AMO_UNITY_CHECK {"index":1,"passed":false,"observed":"实际游戏中没有显示目标内容"}\nAMO_UNITY_RUN_COMPLETE\n');
   phase(launches[0]!, { state: "failed", message: "场景断言失败，未生成回放" });
+  await vi.waitFor(async () => expect(await jobs.verifyUnityByBot(b.leadId, { action: "status" })).toMatchObject({ outcome: {
+    id: bQueued.runId, state: "failed", failureStage: "environment", checks: [],
+  } }), later);
+  expect(launches).toHaveLength(1);
+  await expect(jobs.verifyUnityByBot(b.leadId, { action: "report", runId: bQueued.runId, passed: false, verdict: "环境受阻" })).rejects.toThrow("已保留候选");
+  expect(host.orchestration.results(b.rootTaskId).at(-1)).toMatchObject({ id: b.resultId, state: "submitted" });
+  expect(store.listTopicDocs(b.topicId)).toEqual([]);
+  rmSync(residue);
+  const bRun = await jobs.verifyUnityByBot(b.leadId, { ...startCheck, method: "UnityTests.PlayMode.Fixture.Tests.Play" }) as { runId: string };
+  expect(bRun.runId).not.toBe(bQueued.runId);
   await vi.waitFor(() => expect(launches).toHaveLength(2), later);
   const current = JSON.parse(readFileSync(join(launches[1]!, "launch.json"), "utf8"));
   expect(current.cwd).toBe(active.project);
@@ -279,10 +319,121 @@ it.skipIf(process.platform !== "win32")("shares each Plane execution tree, queue
   expect(await jobs.verifyUnityByBot(a.leadId, { action: "status" })).toMatchObject({ outcome: {
     state: "failed", checks: [{ passed: false, observed: "实际游戏中没有显示目标内容" }],
   } });
+  expect(await jobs.verifyUnityByBot(a.leadId, { action: "log", runId: aRun.runId, file: "log", query: "实际游戏中没有显示" })).toMatchObject({
+    runId: aRun.runId, file: "log", matchedLines: 1, content: expect.stringContaining("L1:"),
+  });
+  await expect(jobs.verifyUnityByBot(b.leadId, { action: "log", runId: aRun.runId, file: "log" })).rejects.toThrow(/找不到/);
   await expect(jobs.verifyUnityByBot(a.leadId, { action: "report", runId: aRun.runId, passed: true, verdict: "误判" })).rejects.toThrow("实测通过全部");
-  await jobs.verifyUnityByBot(a.leadId, { action: "report", runId: aRun.runId, passed: false, verdict: "场景缺少目标内容，退回原执行树" });
+  await expect(jobs.verifyUnityByBot(a.leadId, { action: "report", runId: aRun.runId, passed: false, verdict: "错误路径", repairPaths: ["../outside"] })).rejects.toThrow("相对于 Git 根目录");
+  await expect(jobs.verifyUnityByBot(a.leadId, { action: "report", runId: aRun.runId, passed: false, verdict: "填写了实际不存在的路径",
+    repairPaths: ["JellybeanUnity/Assets/wrong/First.bytes"] })).rejects.toThrow("冻结提交中找不到");
+  expect(store.listTopicDocs(a.topicId)).toEqual([]);
+  expect(host.orchestration.results(a.rootTaskId).at(-1)).toMatchObject({ id: a.resultId, state: "submitted" });
+  await expect(jobs.verifyUnityByBot(a.leadId, { action: "report", runId: aRun.runId, passed: false, verdict: "场景缺少目标内容，退回原执行树", repairPaths: ["JellybeanUnity/Assets/First.bytes"] }))
+    .resolves.toMatchObject({ repairPaths: ["JellybeanUnity/Assets/First.bytes"], failureSignature: expect.any(String) });
   expect(host.orchestration.results(a.rootTaskId).at(-1)).toMatchObject({ state: "returned" });
+  expect(await jobs.forTask(a.rootTaskId)).toMatchObject({ unityFailure: { runId: aRun.runId } });
+  await vi.waitFor(() => {
+    expect(store.findItems(a.leadId, "user", {}).filter((item) => item.type === "user" && item.text.includes("【Studio 自动继续 Unity 返工】"))).toHaveLength(1);
+  }, later);
   expect(store.listTopicDocs(a.topicId)[0]?.body).toContain("实际游戏中没有显示目标内容");
+  // Resubmitting the exact same Git tree after a reported failure must block duplicate Unity queuing.
+  const duplicateResubmit = host.orchestration.submit(a.leadId, "原样重复提交", "未改动代码", {
+    acceptanceChecks: [{ criterion: "游戏场景加载后能显示工单指定内容", status: "unverified", detail: "等待共享项目运行" }],
+  });
+  await vi.waitFor(async () => expect((await jobs.forTask(a.rootTaskId))?.originalReview).toMatchObject({ resultId: duplicateResubmit.id, state: "ready" }), later);
+  await expect(jobs.verifyUnityByBot(a.leadId, startCheck)).rejects.toThrow("已停止重复排队");
+  const noMatchingTree = vi.spyOn(jobs.unityReviews, "sameTreeFailedRun").mockReturnValueOnce(undefined);
+  try { await expect(jobs.verifyUnityByBot(a.leadId, startCheck)).rejects.toThrow("返工文件没有变化"); }
+  finally { noMatchingTree.mockRestore(); }
+  const runHistory = store.getKv("plane-unity.runs")!.value;
+  const earlierRunId = "00000000-0000-4000-8000-000000000401", earlierResultId = "earlier-unity-failure";
+  const failedRun = JSON.parse(runHistory).find((entry: { id: string }) => entry.id === aRun.runId);
+  const failedReceipt = JSON.parse(store.getKv(`plane-unity.bot-report:${a.jobId}:${a.resultId}:${a.commit}`)!.value);
+  const earlierReceiptKey = `plane-unity.bot-report:${a.jobId}:${earlierResultId}:${a.commit}`;
+  store.setKv(earlierReceiptKey, JSON.stringify({ ...failedReceipt, runId: earlierRunId }));
+  store.setKv("plane-unity.runs", JSON.stringify([{ ...failedRun, id: earlierRunId, resultId: earlierResultId }, ...JSON.parse(runHistory)]));
+  const differentTree = vi.spyOn(jobs.unityReviews, "sameTreeFailedRun").mockReturnValueOnce(undefined);
+  const changedRepair = vi.spyOn(jobs.unityReviews, "hasRepairChange").mockReturnValueOnce(true);
+  try { await expect(jobs.verifyUnityByBot(a.leadId, startCheck, true)).rejects.toThrow("连续两轮复现同一组失败"); }
+  finally {
+    differentTree.mockRestore();
+    changedRepair.mockRestore();
+    store.setKv("plane-unity.runs", runHistory);
+    store.db.prepare("DELETE FROM kv WHERE key = ?").run(earlierReceiptKey);
+  }
+  expect(launches).toHaveLength(2);
+  // Once the lead goes idle with no active Unity run after the grace window, the job must stop showing "executing".
+  const nowIso = new Date().toISOString();
+  store.appendItem({ id: "turn-stalled-unity", sessionId: a.leadId, type: "turn", turnId: "turn-stalled-unity", state: "completed", startedAt: nowIso, endedAt: nowIso, createdAt: nowIso });
+  jobs.managedIdleGraceMs = 0;
+  try {
+    expect(await jobs.forTask(a.rootTaskId)).toMatchObject({ state: "failed", error: expect.stringContaining("共享 Unity 验收") });
+    host.sessions.inbox.pause(a.leadId);
+    expect(await jobs.forTask(a.rootTaskId)).toMatchObject({ state: "paused" });
+    host.sessions.inbox.resume(a.leadId);
+    // Also cover the TALUO-43 scenario: root moved back to doing while both lead and workers sit idle.
+    host.tasks.updateTask(a.rootTaskId, { column: "doing" });
+    expect(await jobs.forTask(a.rootTaskId)).toMatchObject({ state: "failed", error: expect.stringContaining("主控与执行任务均已空闲") });
+    expect((await jobs.attention()).find((row) => row.rootTaskId === a.rootTaskId)).toMatchObject({ state: "failed" });
+  } finally {
+    jobs.managedIdleGraceMs = 15_000;
+  }
+
+  // A bad receipt saved by the old Host must not make the corrected, already-frozen delivery unusable.
+  const aReceiptKey = `plane-unity.bot-report:${a.jobId}:${a.resultId}:${a.commit}`;
+  const wrong = ["JellybeanUnity/Assets/wrong/First-second.bytes"];
+  const historicDoc = store.getTopicDoc(failedReceipt.docId)!;
+  const retryName = "Fixture.Repair.Retest", method = "UnityTests.PlayMode." + retryName;
+  store.setKv(aReceiptKey, JSON.stringify({ ...failedReceipt, repairPaths: wrong }));
+  store.setKv("plane-unity.runs", JSON.stringify(JSON.parse(runHistory).map((entry: { id: string }) =>
+    entry.id === aRun.runId ? { ...entry, method } : entry)));
+  host.tasks.updateTask(a.second.taskId!, { column: "doing" });
+  const fixedPath = "JellybeanUnity/Assets/First-second.bytes";
+  writeFileSync(join(a.second.cwd!, fixedPath), "repair is present");
+  const fixedWorker = host.orchestration.submit(a.second.id, "修复文件已更新", "按批准范围修改");
+  host.orchestration.review(a.leadId, fixedWorker.id, true, "核对生产修复");
+  const repaired = await vi.waitFor(() => host.orchestration.submit(a.leadId, "已修复待复测", "核对实际差异", {
+    unityPlayModeTest: retryName, acceptanceChecks: [{ criterion: "游戏场景内容", status: "unverified", detail: "等待复测" }],
+  }), later);
+  const frozenRepair = await vi.waitFor(async () => {
+    const view = await jobs.forTask(a.rootTaskId);
+    expect(view).toMatchObject({ state: "failed", error: expect.stringContaining("返工文件没有变化") });
+    expect(host.orchestration.results(a.rootTaskId).at(-1)).toMatchObject({ id: repaired.id, state: "returned" });
+    expect(view!.originalReview?.commit).toBeTruthy();
+    return view!.originalReview!.commit!;
+  }, later);
+  expect(launches).toHaveLength(2);
+  jobs["resumeJobs"](true);
+  const repairNoticeId = `plane-unity-repair-paths:${repaired.id}:${a.leadId}`;
+  await vi.waitFor(() => expect(store.getItem(repairNoticeId)).toMatchObject({ type: "user", text: expect.stringContaining("action=correct-repair-paths") }), later);
+  jobs["resumeJobs"](true);
+  expect(store.findItems(a.leadId, "user", {}).filter((item) => item.id === repairNoticeId)).toHaveLength(1);
+  await expect(jobs.verifyUnityByBot(b.leadId, { action: "correct-repair-paths", runId: aRun.runId, repairPaths: [fixedPath] })).rejects.toThrow("当前工单批准范围");
+  const correction = amoToolsFor(host, { sessionId: a.leadId }).find((tool) => tool.name === "plane_unity_verification")!;
+  const args = { action: "correct-repair-paths", runId: aRun.runId, repairPaths: [fixedPath] };
+  expect((await correction.run(args)).isError).not.toBe(true);
+  expect((await correction.run(args)).isError).not.toBe(true);
+  const corrected = JSON.parse(store.getKv(aReceiptKey)!.value);
+  expect(corrected).toMatchObject({ runId: aRun.runId, docId: historicDoc.id, passed: false, repairPaths: wrong,
+    repairPathCorrections: [{ repairPaths: [fixedPath], newRepairPaths: [], sessionId: a.leadId }] });
+  expect(corrected.repairPathCorrections).toHaveLength(1);
+  expect(store.getTopicDoc(historicDoc.id)?.body).toBe(historicDoc.body);
+  await vi.waitFor(() => expect(launches).toHaveLength(3), later);
+  const recoveredSpec = JSON.parse(readFileSync(join(launches[2]!, "launch.json"), "utf8"));
+  expect(recoveredSpec).toMatchObject({ commit: frozenRepair, method });
+  expect(host.orchestration.results(a.rootTaskId).at(-1)).toMatchObject({ id: repaired.id, state: "submitted" });
+  writeFileSync(join(launches[2]!, "runtime.mp4"), "recovered candidate video fixture");
+  writeFileSync(join(launches[2]!, "editor.log"), 'AMO_UNITY_RUN_READY\nAMO_UNITY_CHECK {"index":1,"passed":true,"observed":"修复通过"}\nAMO_UNITY_RUN_COMPLETE\n');
+  phase(launches[2]!, { state: "ready", video: true });
+  const recoveredRun = await vi.waitFor(async () => {
+    const status = await jobs.verifyUnityByBot(a.leadId, { action: "status" }) as { outcome?: { id: string; state: string } };
+    expect(status.outcome?.state).toBe("ready");
+    return status.outcome!.id;
+  }, later);
+  await jobs.verifyUnityByBot(a.leadId, { action: "report", runId: recoveredRun, passed: true, verdict: "修复候选实测通过" });
+  expect(await jobs.forTask(a.rootTaskId)).toMatchObject({ state: "review", delivery: { resultId: repaired.id } });
+
   expect(() => host.orchestration.reviewByUser(b.rootTaskId, b.resultId, true, "只有录像")).toThrow("生成验收文档");
   await jobs.verifyUnityByBot(b.leadId, { action: "report", runId: bRun.runId, passed: true, verdict: "游戏实测符合完成条件" });
   expect(store.listTopicDocs(b.topicId)[0]?.body).toContain("实际游戏中显示了目标内容");
@@ -378,13 +529,17 @@ it("holds a Plane lead while its question is open and resumes it with the origin
   expect(local).toMatchObject({ audience: "local" });
   expect(sync).not.toHaveBeenCalled();
   expect(plane.canAutoDispatch(sessionId)).toBe(false);
+  expect(await jobs.forItem(itemId)).toMatchObject({ state: "awaiting-user" });
+  expect((await jobs.forItem(itemId))?.awaitingRequester).toBeUndefined();
+  expect((await jobs.attention()).find((entry) => entry.id === job.jobId)?.awaitingRequester).toBeUndefined();
   host.orchestration.answerDecisionByUser(local.id, "继续");
   fetchPlane.mockResolvedValueOnce(Response.json({ status: "waiting" }));
   const decision = host.collab.requestDecisionFromSession(sessionId, "请确认目标尺寸", ["横版", "竖版"], "内部排查细节", "plane-requester");
   await plane.refresh();
   expect(store.getDecision(decision.id)?.planeDelivery).toEqual({ state: "posted" });
   expect(sync).toHaveBeenCalledExactlyOnceWith(source, itemId, viewerId, decision.id, "机器人需要确认：请确认目标尺寸\n\n1. 横版\n2. 竖版", expect.any(Function));
-  expect(await jobs.forItem(itemId)).toMatchObject({ state: "awaiting-user" });
+  expect(await jobs.forItem(itemId)).toMatchObject({ state: "awaiting-user", awaitingRequester: true });
+  expect(await jobs.attention()).toMatchObject([{ id: job.jobId, state: "awaiting-user", awaitingRequester: true }]);
   await expect(host.sessions.inbox.put(sessionId, "已有的工作更新", undefined, "queued-while-waiting")).resolves.toMatchObject({ delivered: false });
   expect(store.getItem("queued-while-waiting")).toMatchObject({ delivery: "held" });
 
@@ -392,16 +547,28 @@ it("holds a Plane lead while its question is open and resumes it with the origin
   await plane.refresh();
   expect(store.getDecision(decision.id)?.state).toBe("open");
   expect(store.getDecision(decision.id)?.planeDelivery?.state).toBe("failed");
-  fetchPlane.mockResolvedValueOnce(Response.json({ status: "answered", commentId: "requester-comment", answer: "使用竖版" }));
-  await plane.refresh();
+  expect((await jobs.forItem(itemId))?.awaitingRequester).toBeUndefined();
+  expect((await jobs.attention()).find((entry) => entry.id === job.jobId)?.awaitingRequester).toBeUndefined();
+  // A second question queued while a refresh is in flight is picked up immediately in a follow-up pass.
+  let releaseInFlight!: (value: Response) => void;
+  fetchPlane
+    .mockImplementationOnce(() => new Promise<Response>((resolve) => { releaseInFlight = resolve; }))
+    .mockResolvedValueOnce(Response.json({ status: "waiting" }));
+  const inFlight = plane.refresh();
+  await vi.waitFor(() => expect(releaseInFlight).toBeTypeOf("function"));
+  const followUp = host.collab.requestDecisionFromSession(sessionId, "是否保留旧样式", ["保留", "替换"], undefined, "plane-requester");
+  releaseInFlight(Response.json({ status: "answered", commentId: "requester-comment", answer: "使用竖版" }));
+  await inFlight;
   expect(store.getDecision(decision.id)).toMatchObject({ state: "answered", answer: "使用竖版" });
+  expect(store.getDecision(followUp.id)?.planeDelivery).toEqual({ state: "posted" });
+  host.orchestration.answerDecisionByUser(followUp.id, "保留");
   await vi.waitFor(() => {
     const answer = store.findItems(sessionId, "user", { answersDecisionId: decision.id })[0];
     expect(answer).toMatchObject({ type: "user", text: expect.stringContaining("Plane 原单发起人") });
     if (answer?.type === "user") expect(answer.delivery).toBeUndefined();
   }, waitOptions);
   await plane.refresh();
-  expect(sync).toHaveBeenCalledTimes(3);
+  expect(sync).toHaveBeenCalledTimes(4);
 }, 20_000);
 
 it("moves a Plane job's questions and rework to the new lead and reopens the current Bot", async () => {
@@ -463,6 +630,31 @@ it("moves a Plane job's questions and rework to the new lead and reopens the cur
   const migrated = start(root, true);
   expect(migrated.store.db.prepare("SELECT bot_id FROM plane_bot_jobs WHERE id = ?").get(job.jobId!)).toEqual({ bot_id: next.id });
 }, 45_000);
+
+it("allows removing a Bot once its Plane work order topic is archived", async () => {
+  const { host, store, servers, request, jobs, bot } = prepare(undefined, undefined, false);
+  servers.fakes.set("test", await startFakeAppServer({ script: (ctx) => ctx.agentMessage("已处理。") }));
+  const job = await jobs.intake(itemId, { ...request, useWorktree: false });
+  const rootId = job.rootTaskId!;
+  await vi.waitFor(() => {
+    const sessionId = host.botLeads.currentTerm(rootId)?.sessionId;
+    expect(sessionId).toBeTruthy();
+    expect(store.getSession(sessionId!)?.status).toBe("idle");
+    expect(store.listItems(sessionId!).filter((item) => item.type === "agent")).toHaveLength(2);
+  }, waitOptions);
+  await expect(host.bots.remove(bot.id)).rejects.toThrow(/负责|未归档的 Plane 工单/);
+  vi.spyOn(host.teamTasks.board, "readPlaneBotArchiveStates").mockResolvedValue(new Map([[itemId, "done"]]));
+  await jobs.archiveTopic(bot.id, job.jobId!, null);
+  expect(store.db.prepare("SELECT archived_at FROM plane_bot_jobs WHERE id = ?").get(job.jobId!)).toEqual({ archived_at: null });
+  await expect(host.bots.remove(bot.id)).resolves.toEqual({ ok: true });
+
+  // A pre-task Plane work order without any archived task still blocks removing its Bot.
+  const waitingBot = host.bots.save({ name: "排队机器人", purpose: "接单", memory: "", profileId: "test", workspaceId: null, enabled: true });
+  store.db.prepare(`INSERT INTO plane_bot_jobs (id, request_id, source, viewer_id, item_id, bot_id, workspace_id, prompt, item_data, manual_intake, use_worktree)
+    VALUES ('pre-task-job', 'req-pre', ?, ?, 'item-pre', ?, ?, '', '{"id":"item-pre","number":"AMO-99","title":"排队单"}', 1, 1)`)
+    .run(source, viewerId, waitingBot.id, request.workspaceId);
+  await expect(host.bots.remove(waitingBot.id)).rejects.toThrow(/未归档的 Plane 工单/);
+}, 25_000);
 
 it("keeps the original project directory choice on a duplicate intake and rejects worktree dispatch", async () => {
   const { host, request, jobs } = prepare(undefined, undefined, false);

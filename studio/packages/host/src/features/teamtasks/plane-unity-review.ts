@@ -1,28 +1,34 @@
 import { spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, lstatSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, realpathSync, statSync, unlinkSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
-import { PLANE_UNITY_BUILD_TARGETS, type PlaneReviewEvidence, type PlaneUnityReview, type PlaneUnityReviewInput, type PlaneUnityRun } from "@amo-studio/protocol";
+import { PLANE_UNITY_BUILD_TARGETS, type PlaneReviewEvidence, type PlaneUnityEvidenceFile, type PlaneUnityReview, type PlaneUnityReviewInput, type PlaneUnityRun } from "@amo-studio/protocol";
 import { HostError } from "../../core/shared.js";
 import type { Store } from "../../store/store.js";
 import { git } from "../gitreview/git.js";
 import { reviewGit, reviewRef, reviewRoot, withinReviewPath } from "./plane-original-review-git.js";
 import { sourceUnityBuildTarget } from "./plane-unity-build-target.js";
+import { readUnityFailureDiagnostics, readUnityRunFile, type UnityFailureDiagnostics } from "./plane-unity-diagnostics.js";
+import { restoreRegeneratedUnityFiles } from "./plane-unity-generated.js";
 import { resolveUnityLayout } from "./plane-unity-layout.js";
 import type { UnityLaunch, UnityProcessState } from "./plane-unity-process.js";
 import { readUnityChecks } from "./plane-unity-process.js";
 import { sequenceTestName } from "./plane-unity-sequence.js";
 
 const KEY = "plane-unity.runs";
+const EVIDENCE_FILES = { nunit: "tests.xml", "frame-index": "frame-index.tsv", observations: "observations.tsv" } satisfies Record<PlaneUnityEvidenceFile, string>;
 const conflict = (message: string) => new HostError("conflict", message);
-export type UnityCandidate = { jobId: string; taskId: string; path: string; base: string; item: string; resultId: string; commit: string };
-type Run = PlaneUnityRun & Omit<UnityCandidate, "base"> & { base?: string; unityDirectory?: string; key: string; started?: number; launches?: number; automated?: true; expectedChecks?: number };
+export type UnityCandidate = { jobId: string; taskId: string; path: string; base: string; item: string; resultId: string; commit: string; submittedAt?: string };
+type Run = PlaneUnityRun & Omit<UnityCandidate, "base"> & { base?: string; tree?: string; unityDirectory?: string; key: string; queuedAt?: number; preparingAt?: number; started?: number; launches?: number; automated?: true; expectedChecks?: number };
 const live = (run: Run) => ["preparing", "opening", "recording", "playing"].includes(run.state);
 const own = (candidate: Pick<UnityCandidate, "taskId" | "jobId">, run: Run) => run.taskId === candidate.taskId && run.jobId === candidate.jobId;
 const same = (candidate: Omit<UnityCandidate, "path" | "item" | "base">, run: Run) => own(candidate, run) && run.resultId === candidate.resultId && run.commit === candidate.commit;
+const commitTree = (repoRoot: string, commit: string): string | undefined => {
+  try { return reviewGit(repoRoot, ["rev-parse", "--verify", `${commit}^{tree}`]).trim() || undefined; } catch { return; }
+};
 const pidAlive = (pid: unknown) => {
   if (typeof pid !== "number" || !Number.isInteger(pid) || pid <= 0) return false;
   try { process.kill(pid, 0); return true; } catch (error) { return (error as NodeJS.ErrnoException).code === "EPERM"; }
@@ -30,6 +36,25 @@ const pidAlive = (pid: unknown) => {
 
 function read<T>(file: string): T | undefined {
   try { return JSON.parse(readFileSync(file, "utf8")) as T; } catch { return; }
+}
+
+class UnityReviewFailure extends Error {
+  constructor(readonly stage: NonNullable<PlaneUnityRun["failureStage"]>, message: string) { super(message); }
+}
+
+function verifyScriptGuids(checkout: string, directory: string, base: string, commit: string): void {
+  const assets = directory ? `${directory}/Assets` : "Assets";
+  const changed = reviewGit(checkout, ["diff", "--name-only", "--no-renames", "--diff-filter=AM", "-z", base, commit, "--", `:(glob)${assets}/**/*.cs.meta`]);
+  const seen = new Map<string, string>();
+  for (const path of changed.split("\0").filter(Boolean)) {
+    const file = join(checkout, path);
+    const meta = lstatSync(file).isFile() ? readFileSync(file, "utf8") : "";
+    const guid = /^guid:[ \t]*([a-f0-9]{32})[ \t]*\r?$/mi.exec(meta)?.[1]?.toLowerCase();
+    if (!guid) throw new UnityReviewFailure("candidate", `候选脚本的 .meta 缺少合法的 32 位 GUID：${path}。请修正后提交新版候选。`);
+    const previous = seen.get(guid);
+    if (previous) throw new UnityReviewFailure("candidate", `候选脚本的 .meta GUID 重复：${previous}、${path}。请修正后提交新版候选。`);
+    seen.set(guid, path);
+  }
 }
 
 /**
@@ -46,13 +71,22 @@ export function unityEditorCandidates(version: string, env: NodeJS.ProcessEnv = 
   ];
 }
 
-function lockEditor(cwd: string): void {
+// Clear a 0-byte Temp/UnityLockfile left behind by an exited Editor (e.g. batchmode compile failure, 2026-12-03).
+// On Windows an active Editor holds an exclusive handle so unlink fails with EBUSY/EPERM/EACCES and still blocks.
+export function lockEditor(cwd: string): void {
   for (const name of ["Library", "Temp", "Logs", "UserSettings", "obj"]) {
     const dir = join(cwd, name);
     if (existsSync(dir) && lstatSync(dir).isSymbolicLink()) throw conflict(`验收树的 ${name} 指向其他目录，请检查隔离目录后重试。`);
   }
   const instance = read<{ process_id?: number }>(join(cwd, "Library", "EditorInstance.json"));
-  if (pidAlive(instance?.process_id) || existsSync(join(cwd, "Temp", "UnityLockfile"))) throw conflict("共享验收树仍有 Editor 或锁文件，请关闭该验收 Editor 并确认已退出。");
+  if (pidAlive(instance?.process_id)) throw new UnityReviewFailure("environment", "共享验收树仍有 Editor 或锁文件，请关闭该验收 Editor 并确认已退出。");
+  const lockfile = join(cwd, "Temp", "UnityLockfile");
+  const stat = lstatSync(lockfile, { throwIfNoEntry: false });
+  if (!stat) return;
+  if (stat.isFile() && stat.size === 0) {
+    try { unlinkSync(lockfile); return; } catch { /* Still held by an active process or protected; fall through to block. */ }
+  }
+  throw new UnityReviewFailure("environment", "共享验收树仍有 Editor 或锁文件，请关闭该验收 Editor 并确认已退出。");
 }
 
 function unityCwd(checkout: string, directory: string): string {
@@ -73,7 +107,7 @@ function verifyTree(checkout: string, cwd: string, commit?: string): void {
     const path = row.slice(3).replace(/\/$/, "");
     return ![...cache].some((prefix) => path === prefix || path.startsWith(prefix + "/"));
   });
-  if (unexpected.length) throw conflict(`共享验收树有残留，已停止切换：${unexpected.slice(0, 6).map((row) => row.slice(3)).join("、")}。请在隔离目录移走这些文件后重试。`);
+  if (unexpected.length) throw new UnityReviewFailure("environment", `共享验收树有残留，已停止切换：${unexpected.slice(0, 6).map((row) => row.slice(3)).join("、")}。请在隔离目录移走这些文件后重试。`);
 }
 
 export class PlaneUnityReviews {
@@ -103,8 +137,13 @@ export class PlaneUnityReviews {
     for (const jobId of new Set(runs.filter((row) => row.key === run.key && (live(row) || row.state === "queued" || row.id === run.id)).map((row) => row.jobId))) this.changed(jobId);
   }
   private directory(run: Run) { return join(this.root(), run.key, "runs", run.id); }
-  private viewRun({ id, resultId, commit, item, state, seconds, method, editor, buildTarget, project, video, awaitingRecord, message }: Run): PlaneUnityRun {
-    return { id, resultId, commit, item, state, seconds, method, editor, buildTarget, project, video, awaitingRecord, message };
+  private viewRun(run: Run, includeEvidence = false): PlaneUnityRun {
+    const { id, resultId, commit, item, state, seconds, method, editor, buildTarget, project, video, awaitingRecord, message, failureStage, timings } = run;
+    const evidenceFiles = includeEvidence && (state === "ready" || state === "failed") && method
+      ? (Object.keys(EVIDENCE_FILES) as PlaneUnityEvidenceFile[]).filter((kind) => this.evidenceFile(run, EVIDENCE_FILES[kind]))
+      : [];
+    return { id, resultId, commit, item, state, seconds, method, editor, buildTarget, project, video, awaitingRecord, message,
+      ...(failureStage && { failureStage }), ...(evidenceFiles.length && { evidenceFiles }), ...(timings && { timings }) };
   }
 
   view(candidate: UnityCandidate): PlaneUnityReview | undefined {
@@ -113,11 +152,11 @@ export class PlaneUnityReviews {
     const history = all.filter((run) => own(candidate, run) && run.id !== current?.id).reverse().map((run) => this.viewRun(run));
     let layout: ReturnType<typeof resolveUnityLayout>;
     try { layout = resolveUnityLayout(candidate.path, candidate.base, candidate.commit); }
-    catch (error) { return { usesSharedRunner: true, blocked: (error as Error).message, history, current: current && this.viewRun(current) }; }
+    catch (error) { return { usesSharedRunner: true, blocked: (error as Error).message, history, current: current && this.viewRun(current, true) }; }
     if (!layout) return;
     const key = this.key(layout.root, layout.directory), runs = all.filter((row) => row.key === key);
     const occupant = runs.find(live);
-    return { current: current && this.viewRun(current), occupant: occupant && { id: occupant.id, item: occupant.item, state: occupant.state },
+    return { current: current && this.viewRun(current, true), occupant: occupant && { id: occupant.id, item: occupant.item, state: occupant.state },
       usesSharedRunner: true, projectDirectory: layout.directory || ".", editorHint: runs.at(-1)?.editor, history,
       buildTargetHint: runs.findLast((run) => run.buildTarget)?.buildTarget,
       ...(current?.state === "queued" ? { position: runs.filter((run) => run.state === "queued").findIndex((run) => run.id === current.id) + 1 } : {}) };
@@ -140,10 +179,69 @@ export class PlaneUnityReviews {
     const old = this.runs().findLast((run) => same(candidate, run));
     if (old && (live(old) || old.state === "queued" || old.state === "ready" && (!automated || old.automated))) return old.id;
     const buildTarget = requestedTarget ?? (automated ? sourceUnityBuildTarget(join(layout.root, layout.directory)) : undefined);
+    const tree = commitTree(layout.root, candidate.commit);
     const id = randomUUID();
-    this.save({ ...candidate, unityDirectory: layout.directory, key: this.key(layout.root, layout.directory), editor: realpathSync(editor), buildTarget, method, seconds, id, state: "queued", ...(automated ? { automated, expectedChecks } : {}) });
+    const queuedAt = Date.now(), submittedAt = Date.parse(candidate.submittedAt ?? "");
+    const freezeMs = old?.timings?.freezeMs ?? (Number.isFinite(submittedAt) ? Math.max(0, queuedAt - submittedAt) : undefined);
+    this.save({ ...candidate, ...(tree ? { tree } : {}), unityDirectory: layout.directory, key: this.key(layout.root, layout.directory), editor: realpathSync(editor), buildTarget, method, seconds, id, state: "queued", queuedAt,
+      ...(freezeMs !== undefined && { timings: { freezeMs } }), ...(automated ? { automated, expectedChecks } : {}) });
     this.resume();
     return id;
+  }
+
+  /** Lightweight KV-only lookup of the latest run for one candidate (no Git I/O; safe for compact sidebar views). */
+  latestRun(jobId: string, taskId: string, resultId: string, commit?: string): PlaneUnityRun | undefined {
+    const run = this.runs().findLast((row) => row.jobId === jobId && row.taskId === taskId && row.resultId === resultId && (!commit || row.commit === commit));
+    return run && this.viewRun(run);
+  }
+
+  failedBotRuns(candidate: UnityCandidate, method: string): PlaneUnityRun[] {
+    // An environmental retry can reuse the same result; only completed failures can justify a new candidate.
+    const runs = this.runs().filter((run) => own(candidate, run) && run.automated && run.method === method && (run.base === undefined || run.base === candidate.base));
+    return runs.slice(runs.findLastIndex((run) => run.state === "ready") + 1)
+      .filter((run) => run.state === "failed" && run.failureStage !== "environment").reverse().map((run) => this.viewRun(run));
+  }
+
+  failedBotRun(jobId: string, taskId: string, runId: string): PlaneUnityRun | undefined {
+    const run = this.runs().find((row) => row.jobId === jobId && row.taskId === taskId && row.id === runId && row.automated &&
+      row.state === "failed" && row.failureStage !== "environment");
+    return run && this.viewRun(run);
+  }
+
+  validateRepairFiles(candidate: UnityCandidate, paths: readonly string[], newPaths: readonly string[]): void {
+    if (!paths.length && !newPaths.length) return;
+    const layout = resolveUnityLayout(candidate.path, candidate.base, candidate.commit);
+    if (!layout) throw conflict("找不到失败运行的冻结提交，无法核对返工文件。");
+    const names = [...new Set([...paths, ...newPaths])];
+    const entries = new Map<string, string>();
+    const tree = reviewGit(layout.root, ["--literal-pathspecs", "ls-tree", "-z", "--full-tree", candidate.commit, "--", ...names]);
+    for (const entry of tree.split("\0")) {
+      const match = /^\d+ (blob|tree|commit) [0-9a-f]+\t(.+)$/s.exec(entry);
+      if (match) entries.set(match[2]!, match[1]!);
+    }
+    const missing = paths.filter((path) => entries.get(path) !== "blob");
+    if (missing.length) throw new HostError("bad_request", "失败运行的冻结提交中找不到以下返工文件：" + missing.join("、") + "。请用 git ls-tree 核对实际相对路径；确实需要新增的文件填写 newRepairPaths。");
+    const unavailable = newPaths.filter((path) => entries.has(path));
+    if (unavailable.length) throw new HostError("bad_request", "以下新增文件路径已被占用：" + unavailable.join("、") + "。修改已有文件请使用 repairPaths。");
+  }
+
+  hasRepairChange(candidate: UnityCandidate, failedCommit: string, paths: readonly string[]): boolean {
+    const layout = resolveUnityLayout(candidate.path, candidate.base, candidate.commit);
+    if (!layout) throw conflict("无法核对验收候选中的返工文件。");
+    const changed = new Set(reviewGit(layout.root, ["diff", "--name-only", "--no-renames", "-z", failedCommit, candidate.commit, "--", ...paths.map((path) => `:(literal)${path}`)]).split("\0"));
+    return paths.some((path) => changed.has(path));
+  }
+
+  /** Detect a prior non-environment failed run in the same job whose Git tree and test entry are identical (2026-12-04). */
+  sameTreeFailedRun(candidate: UnityCandidate, method?: string): Pick<Run, "id" | "resultId" | "commit" | "method"> | undefined {
+    let layout: ReturnType<typeof resolveUnityLayout>;
+    try { layout = resolveUnityLayout(candidate.path, candidate.base, candidate.commit); } catch { return; }
+    if (!layout) return;
+    const targetTree = commitTree(layout.root, candidate.commit);
+    if (!targetTree) return;
+    const match = this.runs().findLast((row) => own(candidate, row) && row.resultId !== candidate.resultId && row.state === "failed"
+      && row.failureStage !== "environment" && row.method === method && (row.tree ?? commitTree(layout.root, row.commit)) === targetTree);
+    return match ? { id: match.id, resultId: match.resultId, commit: match.commit, method: match.method } : undefined;
   }
 
   botEditor(candidate: UnityCandidate): string {
@@ -161,18 +259,34 @@ export class PlaneUnityReviews {
     return editor;
   }
 
-  async botOutcome(candidate: UnityCandidate) {
+  async botOutcome(candidate: UnityCandidate): Promise<(PlaneUnityRun & { checks: { index: number; passed: boolean; observed: string }[]; complete: boolean; diagnostics?: UnityFailureDiagnostics }) | undefined> {
     const run = this.runs().findLast((row) => same(candidate, row) && row.automated);
     if (!run) return;
-    const view = this.viewRun(run);
-    const empty = { ...view, checks: [], complete: false };
+    const view = this.viewRun(run, true);
+    const empty = { ...view, checks: [] as { index: number; passed: boolean; observed: string }[], complete: false };
     if (run.state !== "ready" && run.state !== "failed") return empty;
+    const diagnostics = run.state === "failed" ? await readUnityFailureDiagnostics(this.directory(run)).catch(() => undefined) : undefined;
     try {
-      return { ...view, ...await readUnityChecks(this.media(run.taskId, run.id, "log").path, !!sequenceTestName(run.method)) };
+      return { ...view, ...await readUnityChecks(this.media(run.taskId, run.id, "log").path, !!sequenceTestName(run.method)), ...(diagnostics ? { diagnostics } : {}) };
     } catch {
-      if (run.state === "failed") return empty;
+      if (run.state === "failed") return { ...empty, ...(diagnostics ? { diagnostics } : {}) };
       return { ...empty, state: "failed" as const, message: "找不到可读取的本轮 Unity 运行日志。" };
     }
+  }
+
+  async readRunLog(
+    candidate: Pick<UnityCandidate, "jobId" | "taskId" | "resultId" | "commit">,
+    input: { runId?: string; file?: "log" | "nunit" | "capture" | "frame-index"; offset?: number; limit?: number; tail?: boolean; query?: string },
+  ) {
+    const all = this.runs();
+    const run = input.runId
+      ? all.find((row) => own(candidate, row) && row.id === input.runId)
+      : all.findLast((row) => same(candidate, row)) ?? all.findLast((row) => own(candidate, row));
+    if (!run) throw new HostError("not_found", "找不到该工单对应的 Unity 运行记录。");
+    const file = input.file ?? "log";
+    const { path } = this.media(run.taskId, run.id, file);
+    const result = await readUnityRunFile(path, { offset: input.offset, limit: input.limit, tail: input.tail, query: input.query });
+    return { runId: run.id, resultId: run.resultId, commit: run.commit, state: run.state, file, ...result };
   }
 
   proof(candidate: Omit<UnityCandidate, "path" | "item" | "base">): PlaneReviewEvidence | undefined {
@@ -195,13 +309,18 @@ export class PlaneUnityReviews {
     await writeFile(marker, "");
   }
 
-  media(taskId: string, runId: string, kind: "video" | "log" | "capture"): { path: string; size: number } {
+  private evidenceFile(run: Run, name: string): { path: string; size: number } | undefined {
+    const path = join(this.directory(run), name);
+    const stat = lstatSync(path, { throwIfNoEntry: false });
+    return stat?.isFile() ? { path, size: stat.size } : undefined;
+  }
+
+  media(taskId: string, runId: string, kind: "video" | "log" | "capture" | PlaneUnityEvidenceFile): { path: string; size: number } {
     const run = this.runs().find((row) => row.taskId === taskId && row.id === runId);
     if (!run || kind === "video" && !run.video) throw new HostError("not_found", "找不到这版运行证据。");
-    const path = join(this.directory(run), { video: "runtime.mp4", log: "editor.log", capture: "capture.log" }[kind]);
-    const stat = statSync(path, { throwIfNoEntry: false });
-    if (!stat?.isFile() || lstatSync(path).isSymbolicLink()) throw new HostError("not_found", "运行证据未保存。");
-    return { path, size: stat.size };
+    const file = this.evidenceFile(run, { video: "runtime.mp4", log: "editor.log", capture: "capture.log", ...EVIDENCE_FILES }[kind]);
+    if (!file) throw new HostError("not_found", "运行证据未保存。");
+    return file;
   }
 
   resume(): void {
@@ -226,19 +345,25 @@ export class PlaneUnityReviews {
     const dir = this.directory(run);
     if (run.state === "queued" || run.state === "preparing") {
       if (!this.enabled()) return;
+      const preparingAt = run.preparingAt ?? Date.now();
+      const timings = { ...run.timings, ...(run.queuedAt !== undefined && { queueMs: preparingAt - run.queuedAt }) };
+      let preparing = run.state === "preparing";
       try {
         if (!this.current(run)) throw conflict("工单已换版或已验收，请从最新交付重新排队。");
-        if (run.state === "queued") this.save({ ...run, state: "preparing" });
+        if (run.state === "queued") this.save({ ...run, state: "preparing", preparingAt, timings });
+        preparing = true;
         const cwd = await this.prepare(run);
         if (!this.store.db.isOpen) return;
         if (!this.current(run)) throw conflict("准备期间工单已换版，请从最新交付重新排队。");
         await mkdir(dir, { recursive: true });
         const spec: UnityLaunch = { cwd, editor: run.editor, buildTarget: run.buildTarget, method: run.method, seconds: run.seconds, commit: run.commit, automated: run.automated, expectedChecks: run.expectedChecks };
         await writeFile(join(dir, "launch.json"), JSON.stringify(spec));
-        this.save({ ...run, project: cwd, state: "opening", started: Date.now(), launches: 1 });
+        const started = Date.now();
+        this.save({ ...run, project: cwd, state: "opening", preparingAt, started, launches: 1, timings: { ...timings, checkoutMs: started - preparingAt } });
         this.startProcess(dir);
       } catch (error) {
-        this.save({ ...run, state: "failed", message: error instanceof Error ? error.message.slice(0, 900) : "无法准备共享验收树。" });
+        this.save({ ...run, state: "failed", timings: { ...timings, ...(preparing && { checkoutMs: Date.now() - preparingAt }) }, failureStage: error instanceof UnityReviewFailure ? error.stage : undefined,
+          message: error instanceof Error ? error.message.slice(0, 900) : "无法准备共享验收树。" });
       }
       return;
     }
@@ -246,15 +371,21 @@ export class PlaneUnityReviews {
     const ownerFile = join(dir, "owner.json"), owner = read<{ pid: number }>(ownerFile);
     if (status?.state === "ready" || status?.state === "failed") {
       let { state, message } = status;
+      let failureStage: PlaneUnityRun["failureStage"] = status.failureStage;
       if (state === "ready") {
         try {
           const { checkout, cwd } = this.runTree(run);
           if (!run.project || relative(cwd, run.project)) throw conflict("录制使用的 Unity 工程目录与这版验收记录不匹配。");
           verifyTree(checkout, cwd, run.commit);
           if (!this.current(run)) throw conflict("录制期间工单已换版，视频保留为历史。");
-        } catch (error) { state = "failed"; message = error instanceof Error ? error.message : "无法核对运行版本。"; }
+        } catch (error) {
+          state = "failed";
+          failureStage = error instanceof UnityReviewFailure ? error.stage : undefined;
+          message = error instanceof Error ? error.message : "无法核对运行版本。";
+        }
       }
-      this.save({ ...run, state, message, video: status.video, awaitingRecord: undefined });
+      this.save({ ...run, state, message, failureStage, video: status.video, awaitingRecord: undefined,
+        timings: { ...run.timings, ...status.timings, ...(run.started !== undefined && status.timings?.editorMs === undefined && { editorMs: Date.now() - run.started }) } });
       return;
     }
     if (status && (status.state !== run.state || status.message !== run.message || status.video !== run.video || status.awaitingRecord !== run.awaitingRecord)) {
@@ -294,6 +425,9 @@ export class PlaneUnityReviews {
       if (relative(checkout, reviewRoot(checkout)) || relative(common(source), common(checkout)) || !lstatSync(join(checkout, ".git")).isFile()) {
         throw conflict("共享验收目录与已登记的 Git 工作树不匹配。");
       }
+      lockEditor(cwd);
+      const previousCommit = reviewRef(checkout);
+      if (previousCommit) await restoreRegeneratedUnityFiles(cwd, previousCommit, join(directory, "environment-recovery", run.id));
       verifyTree(checkout, cwd);
       if (!this.current(run)) throw conflict("工单已换版，已停止切换运行版本。");
       await git(checkout, ["-c", "core.hooksPath=/dev/null", "checkout", "--detach", "--no-overwrite-ignore", run.commit], undefined, 180_000);
@@ -302,6 +436,7 @@ export class PlaneUnityReviews {
     unityCwd(checkout, unityDirectory);
     if (!existsSync(join(cwd, "ProjectSettings", "ProjectVersion.txt"))) throw conflict("待验收版本没有 Unity 项目设置。");
     verifyTree(checkout, cwd, run.commit);
+    if (run.base && sequenceTestName(run.method)) verifyScriptGuids(checkout, unityDirectory, run.base, run.commit);
     return cwd;
   }
 }

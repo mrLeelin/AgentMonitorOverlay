@@ -1,6 +1,8 @@
-import type { PlaneBotAttention } from "@amo-studio/protocol";
+import type { DecisionRequest, PlaneBotAttention, Session, Task } from "@amo-studio/protocol";
 import { expect, it } from "vitest";
-import { botNavTickets, botTicketSummary } from "./botNavStatus.js";
+import { planeBotNeedsAttention } from "../teamtasks/planeBotAttention.js";
+import { planeBotStatus } from "../teamtasks/PlaneBot.js";
+import { botNavStatuses, botNavTickets, botTicketSummary } from "./botNavStatus.js";
 
 function job(id: string, state: PlaneBotAttention["state"], changes: Partial<PlaneBotAttention> = {}): PlaneBotAttention {
   return { id, state, item: { number: id, title: id }, botName: "公司Codex", botTaskId: "home", botSessionId: null, taskId: null, ...changes };
@@ -23,4 +25,28 @@ it("prioritizes the user's next action and distinguishes an external review from
   expect(group(waiting)[0]!.status).toBe("waiting");
   expect(group({ ...waiting, requesterReview: "confirmed" })[0]!.status).toBe("archivable");
   expect(botTicketSummary([])).toBe("");
+});
+
+it("treats a posted Plane requester question as waiting externally without raising local attention", () => {
+  const posted = job("1", "awaiting-user", { rootTaskId: "t-root", manualIntake: true, awaitingRequester: true });
+  const local = job("2", "awaiting-user", { rootTaskId: "t-local", manualIntake: true });
+  expect(planeBotNeedsAttention(posted)).toBe(false);
+  expect(planeBotNeedsAttention(local)).toBe(true);
+  expect(planeBotStatus(posted)).toBe("已发 Plane，等发起人回复");
+  const tickets = botNavTickets([posted]);
+  expect(tickets.get("home")![0]).toMatchObject({ status: "waiting", label: "等发起人回复" });
+
+  const now = "2026-12-02T00:00:00.000Z";
+  const tasks: Task[] = [
+    { id: "home", title: "Bot", description: "", workspaceId: "ws", topicId: null, column: "todo", createdAt: now, updatedAt: now, archivedAt: null, botId: "b-1" },
+    { id: "t-root", title: "工单", description: "", workspaceId: "ws", topicId: "tp-1", column: "doing", createdAt: now, updatedAt: now, archivedAt: null, lead: true },
+  ];
+  const sessions: Session[] = [
+    { id: "s-1", taskId: "t-root", topicId: null, parentId: null, kind: "main", runtime: "codex", profileId: "p", workspaceId: "ws", title: "", status: "idle", writer: "workbench", runtimeRef: "r", options: {}, createdAt: now, updatedAt: now, archivedAt: null },
+  ];
+  const postedDecision: DecisionRequest = { id: "d-1", taskId: "t-root", sessionId: "s-1", question: "确认尺寸", options: [], state: "open", answer: null, answeredAt: null, audience: "plane-requester", planeDelivery: { state: "posted" }, createdAt: now };
+  const leadWork = { reviews: [], unfinished: new Set<string>() };
+  expect(botNavStatuses(tasks, sessions, [], [postedDecision], leadWork, [posted], tickets).get("b-1")).toBe("waiting");
+  const failedDecision: DecisionRequest = { ...postedDecision, planeDelivery: { state: "failed", error: "网络断开" } };
+  expect(botNavStatuses(tasks, sessions, [], [failedDecision], leadWork, [job("1", "awaiting-user", { rootTaskId: "t-root" })], botNavTickets([job("1", "awaiting-user", { rootTaskId: "t-root" })])).get("b-1")).toBe("help");
 });

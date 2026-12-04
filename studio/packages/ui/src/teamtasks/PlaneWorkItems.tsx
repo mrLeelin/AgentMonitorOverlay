@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type DragEvent } from "react";
-import type { PlaneProjectBoard, PlaneState, PlaneWorkItem, PlaneWorkItemChange, Workspace } from "@amo-studio/protocol";
+import type { ModelProfile, PlaneProjectBoard, PlaneState, PlaneWorkItem, PlaneWorkItemChange, Workspace } from "@amo-studio/protocol";
 import { call, type HostLink } from "../host/client.js";
 import { showToast } from "../lib/toast.js";
 import { BOARD_DRAG, teamBoardMessage } from "./SharedTeamBoard.js";
@@ -8,10 +8,11 @@ import { PlaneBotIntakeDialog } from "./PlaneBot.js";
 import { PLANE_PRIORITIES, PlaneWorkItemLayouts, planeAssignees, planeStateName, type WorkItemLayout } from "./PlaneWorkItemLayouts.js";
 import "./plane-work-items.css";
 
-export function PlaneWorkItems({ link, target, projects, topicId, onNew, onLocalOpen, onProject, publishVersion, originalUrl }: {
+export function PlaneWorkItems({ link, target, projects, profiles, topicId, onNew, onLocalOpen, onProject, publishVersion, originalUrl }: {
   link: HostLink;
   target?: Workspace;
   projects?: readonly Workspace[];
+  profiles?: readonly ModelProfile[];
   topicId?: string;
   onNew(state: PlaneState): void;
   onLocalOpen(id: string, sessionId?: string): void;
@@ -217,7 +218,7 @@ export function PlaneWorkItems({ link, target, projects, topicId, onNew, onLocal
         </div>}
     {selected && (intake
       ? <PlaneBotIntakeDialog link={link} item={selected} source={board.source} viewerId={board.viewerId}
-        projects={projects ?? (target ? [target] : [])} projectId={target?.id} topicId={topicId}
+        projects={projects ?? (target ? [target] : [])} profiles={profiles} projectId={target?.id} topicId={topicId}
         onOpen={onLocalOpen} onClose={() => setIntake(false)} />
       : <PlaneWorkItemDialog key={selected.id} link={link} item={selected} board={board} target={target} projects={projects} onProject={onProject}
         onCopy={async () => { await copy(selected.id); setSelected(null); }} onBot={() => setIntake(true)} onChange={change} onClose={() => setSelected(null)} />)}

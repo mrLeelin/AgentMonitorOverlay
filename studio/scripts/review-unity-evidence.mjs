@@ -1,6 +1,6 @@
 import { readFile, stat } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { readUnityChecks } from "../packages/host/dist/features/teamtasks/plane-unity-process.js";
+import { readUnityChecks, readUnityTimings } from "../packages/host/dist/features/teamtasks/plane-unity-process.js";
 import { sequenceTestName, validateSequenceIndex, verifySequenceResults } from "../packages/host/dist/features/teamtasks/plane-unity-sequence.js";
 
 async function main() {
@@ -17,8 +17,8 @@ async function main() {
   if (!test) throw new Error("本轮未使用指定 PlayMode 用例的序列帧验收。");
   const status = JSON.parse(await read("status.json"));
   if (status.state !== "ready" || !status.video) throw new Error(status.message || "本轮没有生成可核对的回放。");
-  const [xml, log, index, video, from, to, checks] = await Promise.all([
-    read("tests.xml"), read("editor.log"), read("frame-index.tsv"), stat(file("runtime.mp4")), stat(file("launch.json")), stat(file("status.json")),
+  const [timings, index, video, from, to, checks] = await Promise.all([
+    readUnityTimings(dir), read("frame-index.tsv"), stat(file("runtime.mp4")), stat(file("launch.json")), stat(file("status.json")),
     readUnityChecks(file("editor.log"), true), verifySequenceResults(file("tests.xml"), test),
   ]);
   const frames = validateSequenceIndex(index);
@@ -26,12 +26,10 @@ async function main() {
   if (!checks.complete || checks.checks.length !== Number(count) || checks.checks.some((row) => !row.passed)) {
     throw new Error(`本轮缺少完整的通过断言（记录 ${checks.checks.length} 项，预期 ${count} 项）。`);
   }
-  const nunitSeconds = /<test-run\b[^>]*\bduration="([\d.]+)"/.exec(xml)?.[1];
-  const initialRefresh = /^Asset Pipeline Refresh [^\r\n]*Total: ([\d.]+) seconds[^\r\n]*InitialRefreshV2/m.exec(log)?.[1];
   console.log(JSON.stringify({ commit, test, frames, checks: checks.checks, timings: {
     launchToArtifactsSeconds: Math.round((to.mtimeMs - from.mtimeMs) / 1000),
-    nunitSeconds: nunitSeconds === undefined ? null : Number(nunitSeconds),
-    initialAssetRefreshSeconds: initialRefresh === undefined ? null : Number(initialRefresh),
+    nunitSeconds: timings.testMs === undefined ? null : timings.testMs / 1000,
+    initialAssetRefreshSeconds: timings.importMs === undefined ? null : timings.importMs / 1000,
   } }, null, 2));
 }
 

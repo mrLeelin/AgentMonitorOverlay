@@ -16,6 +16,29 @@
 .acceptance-check[data-status="needs-human"] .acceptance-check-status { color: var(--attention); }
 .acceptance-check dd { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: baseline; gap: 8px; margin: 3px 0 0; }
 .acceptance-check-detail-label { color: var(--text-dim); font-size: var(--fs-cap); }
+.workflow-evidence-layout { container-type: inline-size; margin-block: 8px 12px; }
+.workflow-evidence-grid { display: grid; gap: 12px; align-items: start; }
+@container (min-width: 500px) {
+  .workflow-evidence-grid[data-paired="true"] { grid-template-columns: minmax(0, 1fr) minmax(0, 1.85fr); }
+}
+.workflow-evidence-panel, .acceptance-checks-folded { min-width: 0; margin: 0; padding: 12px; border: 1px solid var(--border); border-radius: var(--r-m); background: var(--panel-raised); overflow-wrap: anywhere; }
+.workflow-evidence-video { margin: 8px 0 0; }
+.workflow-evidence-video video { display: block; width: 100%; height: auto; max-height: min(48vh, 460px); object-fit: contain; background: #111; border-radius: var(--r-m); }
+.workflow-evidence-video figcaption { margin-top: 5px; }
+.workflow-evidence-downloads { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 8px; }
+.workflow-evidence-record { margin-top: 8px; }
+.workflow-evidence-record .workflow-text { margin-bottom: 0; }
+.workflow-evidence-record > summary { cursor: pointer; }
+.workflow-evidence-trees { margin: 8px 0 0; }
+.workflow-evidence-trees > div { padding: 6px 0; border-top: 1px solid var(--border); }
+.workflow-evidence-trees dd { margin: 2px 0 0; }
+.acceptance-checks-heading { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; margin-bottom: 8px; }
+.acceptance-checks-folded .acceptance-check { padding: 0; }
+.acceptance-checks-folded .acceptance-check > summary { display: grid; grid-template-columns: max-content minmax(0, 1fr) 8px; gap: 8px; align-items: baseline; padding: 8px 0; cursor: pointer; list-style: none; font-weight: 600; white-space: pre-wrap; }
+.acceptance-checks-folded .acceptance-check > summary::-webkit-details-marker { display: none; }
+.acceptance-checks-folded .acceptance-check > summary::after { content: ""; width: 5px; height: 5px; align-self: center; border-right: 1px solid var(--text-dim); border-bottom: 1px solid var(--text-dim); transform: rotate(45deg); }
+.acceptance-checks-folded .acceptance-check[open] > summary::after { transform: rotate(225deg); }
+.acceptance-check-evidence { padding: 0 0 8px; }
 .workflow-decision { border-left: 3px solid var(--attention); }
 .workflow-decision > .link-btn { display: block; margin-top: 8px; }
 .workflow-delivery-issue { padding: 10px 12px; border: 1px solid var(--error-border); border-radius: var(--r-m); background: var(--error-bg); color: var(--error-text); }

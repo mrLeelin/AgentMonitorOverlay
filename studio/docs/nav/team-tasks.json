@@ -35,6 +35,8 @@
       { "label": "总主控排队运行、读取实测并生成验收文档", "path": "studio/packages/host/src/features/teamtasks/plane-bot-jobs.ts", "anchor": "async verifyUnityByBot(" },
       { "label": "PlayMode 候选自动排队", "path": "studio/packages/host/src/features/teamtasks/plane-bot-jobs.ts", "anchor": "private async notifyUnityBot(" },
       { "label": "回查 Unity 断言、帧和耗时", "path": "studio/scripts/review-unity-evidence.mjs", "anchor": "async function main()" },
+      { "label": "Unity 失败日志诊断与主控只读分页读取", "path": "studio/packages/host/src/features/teamtasks/plane-unity-diagnostics.ts", "anchor": "export async function readUnityFailureDiagnostics(" },
+      { "label": "提交前本地 Unity Roslyn 预编译与 GUID 校验", "path": "studio/scripts/unity-precompile-check.mjs", "anchor": "async function main()" },
       { "label": "执行卡追加稀疏检出路径", "path": "studio/packages/host/src/features/taskplans/worktrees.ts", "anchor": "async expand(" },
       { "label": "隔离验收提交的 Bot 自测", "path": "studio/packages/host/src/features/teamtasks/plane-original-self-test.ts", "anchor": "export class PlaneOriginalSelfTest" },
       { "label": "Bot 对话中的计划、提问和验收", "path": "studio/packages/ui/src/teamtasks/PlaneBotConversation.tsx", "anchor": "export function PlaneBotConversation" },

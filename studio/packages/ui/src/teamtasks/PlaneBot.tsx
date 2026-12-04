@@ -1,5 +1,5 @@
 import { useId, useState, type Dispatch, type ReactNode, type SetStateAction } from "react";
-import type { HostEvent, PlaneBotExecutionChoice, PlaneBotJob, StudioBot, Task, Workspace } from "@amo-studio/protocol";
+import { supportsLeadRuntime, type HostEvent, type ModelProfile, type PlaneBotExecutionChoice, type PlaneBotJob, type StudioBot, type Task, type Workspace } from "@amo-studio/protocol";
 import { BotAvatar } from "../bots/BotAvatar.js";
 import { focusCanvasTarget } from "../bots/lead-navigation.js";
 import { openReview } from "../gitreview/open.js";
@@ -27,7 +27,7 @@ function writebackFailed(job: Pick<PlaneBotJob, "state" | "error" | "failureStag
   return job.state === "failed" && (job.failureStage === "writeback" || !job.failureStage && (taskDone || job.error === "不支持的工作项操作"));
 }
 
-export function planeBotStatus(job: Pick<PlaneBotJob, "state" | "error" | "failureStage" | "mode" | "baseDrift" | "requesterReview" | "archiveReason" | "manualIntake" | "rootTaskId">, taskDone = false): string {
+export function planeBotStatus(job: Pick<PlaneBotJob, "state" | "error" | "failureStage" | "mode" | "baseDrift" | "requesterReview" | "awaitingRequester" | "unityFailure" | "archiveReason" | "manualIntake" | "rootTaskId">, taskDone = false): string {
   const archiveReason = planeBotArchiveReason(job);
   if (archiveReason === "requester-confirmed") return "发起人已评论验收通过，可以归档";
   if (archiveReason === "done") return "Plane 原单已进入 Done，可以归档";
@@ -35,7 +35,11 @@ export function planeBotStatus(job: Pick<PlaneBotJob, "state" | "error" | "failu
   if (archiveReason === "original-archived") return "Plane 原单已归档，可以归档本地专题";
   if (archiveReason === "original-missing") return "在 Plane 原项目中已找不到原单，可以归档本地专题";
   if (job.state === "sent" && job.requesterReview === "waiting") return "已通知发起人，等待验收";
+  if (job.state === "awaiting-user" && job.awaitingRequester) return "已发 Plane，等发起人回复";
   if (planeBotNeedsReplan(job)) return "项目基准已变化，需要重新分析";
+  if (job.unityFailure && job.state === "awaiting-user") return "验收未通过，等待答复";
+  if (job.unityFailure && job.state === "executing") return "验收未通过，机器人正在返工";
+  if (job.unityFailure && job.state === "failed") return "Unity 验收未通过";
   if (job.manualIntake && job.state === "review") return "请到工程中验收";
   if (job.manualIntake && job.state === "executing") return "机器人正在处理";
   if (writebackFailed(job, taskDone)) return job.mode === "managed" ? "已验收，回写待处理" : "交付已验收，Plane 回写失败";
@@ -84,8 +88,8 @@ function fuzzyMatch(value: string, query: string): boolean {
   return index === needle.length;
 }
 
-export function PlaneBotDeliveryCard({ link, job, onJobChange, onReload, onOpen, compact = false, pageActions }: {
-  link: HostLink; job: PlaneBotJob; onJobChange(job: PlaneBotJob): void; onReload?(): void; onOpen(id: string, sessionId?: string): void; compact?: boolean; pageActions?: ReactNode;
+export function PlaneBotDeliveryCard({ link, job, onJobChange, onReload, onOpen, compact = false, pageActions, splitDelivery = false }: {
+  link: HostLink; job: PlaneBotJob; onJobChange(job: PlaneBotJob): void; onReload?(): void; onOpen(id: string, sessionId?: string): void; compact?: boolean; pageActions?: ReactNode; splitDelivery?: boolean;
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -183,8 +187,15 @@ export function PlaneBotDeliveryCard({ link, job, onJobChange, onReload, onOpen,
       {canCheck && <button className="btn-ghost small" type="button" disabled={busy} onClick={() => void start()}>{busy ? "正在发送…" : check ? "再让 Bot 检查" : "让 Bot 对照检查"}</button>}
       {check?.taskId && check.sessionId && <button className="btn-ghost small" type="button" onClick={() => onOpen(check.taskId!, check.sessionId!)}>打开 Bot 聊天</button>}
     </div>;
+  const originalReview = job.originalReview && <PlaneOriginalReview key={job.originalReview.commit ?? job.originalReview.resultId} link={link} job={job} onJobChange={onJobChange} onReload={onReload} onOpen={onOpen} />;
+  if (splitDelivery) return <>
+    <div data-review-pane="runtime" className="plane-bot-runtime-tools">{evidence}{originalReview}</div>
+    <section data-review-pane="source" className="plane-bot-delivery-card plane-bot-source-tools" aria-label="文件与工作树">
+      <PlaneBotExecutionLocation job={job} />{engineering}{controls}{checkFeedback}
+    </section>
+  </>;
   return <section className="plane-bot-delivery-card" data-layout={pageActions ? "page" : undefined} aria-label="交付">
-    {job.originalReview && <PlaneOriginalReview key={job.originalReview.commit ?? job.originalReview.resultId} link={link} job={job} onJobChange={onJobChange} onReload={onReload} onOpen={onOpen} />}
+    {originalReview}
     {pageActions ? <>
       <div className="plane-bot-page-evidence">{evidence}{checkFeedback}</div>
       <div className="plane-bot-page-tools">{engineering}{controls}{pageActions}</div>
@@ -192,9 +203,9 @@ export function PlaneBotDeliveryCard({ link, job, onJobChange, onReload, onOpen,
   </section>;
 }
 
-export function PlaneBotIntakeDialog({ link, item, source, viewerId, projects, projectId, onOpen, onClose }: {
+export function PlaneBotIntakeDialog({ link, item, source, viewerId, projects, profiles, projectId, onOpen, onClose }: {
   link: HostLink; item: { id: string; number: string; title: string }; source: string; viewerId: string;
-  projects: readonly Workspace[]; projectId?: string | null; topicId?: string; onOpen(id: string, sessionId?: string): void; onClose(): void;
+  projects: readonly Workspace[]; profiles?: readonly ModelProfile[]; projectId?: string | null; topicId?: string; onOpen(id: string, sessionId?: string): void; onClose(): void;
 }) {
   const [selectedBotId, setSelectedBotId] = useState<string>();
   const [selectedWorkspaceId, setSelectedWorkspaceId] = useState<string>();
@@ -217,8 +228,14 @@ export function PlaneBotIntakeDialog({ link, item, source, viewerId, projects, p
     onError: (cause) => setError(teamBoardMessage(cause)),
   }, [link]);
   const declined = job?.state === "declined" && !job.rootTaskId ? job : null;
-  const available = bots?.filter((bot) => bot.enabled && bot.preferences?.allowPlaneIntake !== false
-    && (!declined || bot.permission == null || bot.permission === "plan" || bot.permission === "read-only")) ?? [];
+  const available = bots?.filter((bot) => {
+    if (!bot.enabled || bot.preferences?.allowPlaneIntake === false) return false;
+    if (profiles) {
+      const profile = profiles.find((entry) => entry.id === bot.profileId);
+      if (!profile || profile.unavailable || !supportsLeadRuntime(profile.runtime)) return false;
+    }
+    return !declined || bot.permission == null || bot.permission === "plan" || bot.permission === "read-only";
+  }) ?? [];
   const matchingBots = available.filter((bot) => fuzzyMatch(bot.name, botSearch));
   const matchingProjects = projects.filter((project) => fuzzyMatch(project.name, projectSearch));
   const choosing = !job || !!declined;
@@ -354,6 +371,7 @@ export function PlaneBotTaskAction({ link, task, tasks, job, setJob, openOrigina
       <button type="button" className="btn-primary small" onClick={() => onOpen(job.botTaskId!, job.botSessionId ?? undefined)}>打开 Bot 对话</button>
     </div>
   </div>;
+  const splitDelivery = !!job.delivery && job.mode === "managed";
   return <div className="plane-bot-delivery" aria-label="Plane Bot 交付">
     <div className="plane-bot-delivery-copy">
       <strong className="plane-bot-delivery-status" data-state={job.state} role="status">{message}</strong>
@@ -366,12 +384,12 @@ export function PlaneBotTaskAction({ link, task, tasks, job, setJob, openOrigina
       {failedWriteback && job.canRetry && <button type="button" className="btn-primary small" disabled={busy} onClick={() => void retry()}>{busy ? "正在回写…" : "重试回写"}</button>}
     </div>
     {open && <PlaneBotReviewDialog label="交付与验收" title={task.title} subtitle={job.item.number} status={message}
-      hasDelivery={!!job.delivery} awaitingReview={!task.archivedAt && job.state === "review"} onClose={() => setOpen(false)}
+      hasDelivery={!!job.delivery} splitDelivery={splitDelivery} awaitingReview={!task.archivedAt && job.state === "review"} onClose={() => setOpen(false)}
       footer={job.canRetry && <button type="button" className="btn-primary small" disabled={busy} onClick={() => void retry()}>{busy ? "正在处理…" : failedWriteback ? "重试回写" : "重试执行"}</button>}>
       {(reviewTarget) => <>
         {!task.managerTaskId && <TaskWorkflow link={link} task={task} tasks={tasks} onOpenTask={(id) => onOpen(id)} planeBot separatePlaneReview={!!job.originalReview}
-          waitingForBot={!!job.originalReview?.unity?.botVerification && job.state === "executing"} reviewTarget={reviewTarget} />}
-        {job.delivery && <PlaneBotDeliveryCard key={job.delivery.resultId} link={link} job={job} onJobChange={setJob} onOpen={onOpen} compact={!task.managerTaskId} />}
+          waitingForBot={!!job.originalReview?.unity?.botVerification && job.state === "executing"} reviewTarget={reviewTarget} unityRun={job.originalReview?.unity?.current} splitDelivery={splitDelivery} />}
+        {job.delivery && <PlaneBotDeliveryCard key={job.delivery.resultId} link={link} job={job} onJobChange={setJob} onOpen={onOpen} compact={!task.managerTaskId} splitDelivery={splitDelivery} />}
         {issue && <p className="form-error" role="alert">{issue}</p>}
         <PlaneBotWritebackHistory job={job} />
       </>}

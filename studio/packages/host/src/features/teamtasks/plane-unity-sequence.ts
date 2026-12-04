@@ -1,6 +1,7 @@
 import { execFile, spawn } from "node:child_process";
-import { lstat, mkdtemp, readFile, readdir, realpath, rename, rmdir, symlink, unlink, writeFile } from "node:fs/promises";
-import { join, parse, relative, resolve } from "node:path";
+import { createHash } from "node:crypto";
+import { lstat, mkdir, readFile, readdir, realpath, rename, symlink, unlink, writeFile } from "node:fs/promises";
+import { dirname, join, parse, relative, resolve } from "node:path";
 import { promisify } from "node:util";
 import { UNITY_PLAYMODE_TEST_NAME } from "@amo-studio/protocol";
 import type { UnityLaunch } from "./plane-unity-process.js";
@@ -21,25 +22,31 @@ async function regularFile(path: string): Promise<void> {
   if (!info.isFile() || !info.size) throw new Error(`本轮运行文件为空或类型无效：${path}`);
 }
 
+// Some Unity Editor plug-ins still hit the Windows 260-character path limit when opening files in Library.
+// Keep one stable junction per shared checkout (2026-12-03): random per-run temp junctions invalidated Bee's DAG cache
+// and broke the next run with DirectoryNotFoundException on deleted short paths.
+export async function ensureUnityShortPath(target: string, aliasBase?: string): Promise<string> {
+  if (process.platform !== "win32" || target.length <= 90) return target;
+  const realTarget = await realpath(target);
+  const hash = createHash("sha256").update(realTarget.toLowerCase()).digest("hex").slice(0, 12);
+  const alias = join(aliasBase ?? join(parse(realTarget).root, "amo-u"), hash);
+  await mkdir(dirname(alias), { recursive: true });
+  const existing = await lstat(alias).catch((error: NodeJS.ErrnoException) => error.code === "ENOENT" ? null : Promise.reject(error));
+  if (existing) {
+    if (!existing.isSymbolicLink()) throw new Error(`共享验收短路径已被非链接占用：${alias}`);
+    const resolved = await realpath(alias).catch(() => "");
+    if (resolved && !relative(realTarget, resolved)) return alias;
+    await unlink(alias);
+  }
+  await symlink(realTarget, alias, "junction");
+  if (relative(realTarget, await realpath(alias))) throw new Error("验收短路径没有指向本轮全量工作树。");
+  return alias;
+}
+
 export async function runSequenceEditor(dir: string, spec: UnityLaunch, test: string, started: (pid: number) => Promise<void>): Promise<void> {
   if ((await readdir(dir)).some((name) => name !== "launch.json" && name !== "owner.json")) throw new Error("本轮运行目录已有测试或录制产物，请重新排队。");
-  // Some Unity Editor plug-ins still use the Windows 260-character path limit when opening files in Library.
-  // Give Unity a short, temporary name for the exact same checkout and keep the physical path as the Host identity.
-  const aliasRoot = process.platform === "win32" && spec.cwd.length > 90
-    ? await mkdtemp(join(parse(spec.cwd).root, "amo-unity-")) : undefined;
-  const cwd = aliasRoot ? join(aliasRoot, "project") : spec.cwd;
-  let linked = false;
-  try {
-    if (aliasRoot) {
-      await symlink(spec.cwd, cwd, "junction");
-      linked = true;
-      if (relative(await realpath(spec.cwd), await realpath(cwd))) throw new Error("验收短路径没有指向本轮全量工作树。");
-    }
-    await runEditor(dir, spec, cwd, test, started);
-  } finally {
-    if (linked) await unlink(cwd);
-    if (aliasRoot) await rmdir(aliasRoot);
-  }
+  const cwd = await ensureUnityShortPath(spec.cwd);
+  await runEditor(dir, spec, cwd, test, started);
 }
 
 async function runEditor(dir: string, spec: UnityLaunch, cwd: string, test: string, started: (pid: number) => Promise<void>): Promise<void> {

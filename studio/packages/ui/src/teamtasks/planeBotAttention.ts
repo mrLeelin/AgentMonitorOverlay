@@ -29,8 +29,8 @@ export function planeBotNeedsReplan(job: Pick<PlaneBotAttention, "manualIntake" 
   return !!(job.manualIntake && job.rootTaskId && job.baseDrift);
 }
 
-export function planeBotNeedsAttention(job: ArchiveState & Pick<PlaneBotAttention, "manualIntake" | "rootTaskId" | "baseDrift">): boolean {
-  return job.state === "awaiting-approval" || job.state === "awaiting-user" || job.state === "review" || job.state === "failed"
+export function planeBotNeedsAttention(job: ArchiveState & Pick<PlaneBotAttention, "manualIntake" | "rootTaskId" | "baseDrift" | "awaitingRequester">): boolean {
+  return job.state === "awaiting-approval" || (job.state === "awaiting-user" && !job.awaitingRequester) || job.state === "review" || job.state === "failed"
     || planeBotNeedsReplan(job) || !!planeBotArchiveReason(job);
 }
 

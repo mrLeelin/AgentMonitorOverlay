@@ -1,0 +1,198 @@
+import { createReadStream } from "node:fs";
+import { open, stat } from "node:fs/promises";
+import { join } from "node:path";
+import { createInterface } from "node:readline";
+
+export type UnityFailureCategory = "compile" | "environment" | "nunit" | "unknown";
+export type UnityFailureDiagnostics = {
+  category: UnityFailureCategory;
+  summary: string;
+  details: string[];
+};
+
+const COMPILE_ERROR = /\berror CS\d+:/;
+const ENV_ERROR = /DirectoryNotFoundException:.*(?:amo-unity-|Library[\\/]Bee|\.mvfrm)|Multiple Unity instances cannot open the same project|Another Unity instance is running/i;
+const RUNTIME_ERROR = /\b(?:AssertionException|NullReferenceException|MissingReferenceException|ArgumentException|InvalidOperationException|KeyNotFoundException|DirectoryNotFoundException|FileNotFoundException|UnityException)\b/;
+
+function decodeXml(text: string): string {
+  return text
+    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&amp;/g, "&")
+    .trim();
+}
+
+function clamp(text: string, max: number): string {
+  return text.length <= max ? text : text.slice(0, max - 1) + "…";
+}
+
+function pushUnique(list: string[], seen: Set<string>, key: string, value: string, maxItems: number, maxLineLength = 260): void {
+  const normKey = key.replace(/\s+/g, " ").trim();
+  const cleaned = clamp(value.replace(/\s+/g, " ").trim(), maxLineLength);
+  if (!normKey || !cleaned || seen.has(normKey) || list.length >= maxItems) return;
+  seen.add(normKey);
+  list.push(cleaned);
+}
+
+async function readNunitFailure(testsXmlPath: string): Promise<{ details: string[]; empty: boolean } | undefined> {
+  const info = await stat(testsXmlPath).catch(() => null);
+  if (!info?.isFile() || !info.size) return;
+  const handle = await open(testsXmlPath, "r").catch(() => null);
+  if (!handle) return;
+  let xml = "";
+  try {
+    const length = Math.min(info.size, 2 * 1024 * 1024);
+    const buf = Buffer.alloc(length);
+    const { bytesRead } = await handle.read(buf, 0, length, 0);
+    xml = buf.subarray(0, bytesRead).toString("utf8");
+  } finally {
+    await handle.close();
+  }
+  const total = /<test-run\b[^>]*\btotal="(\d+)"/.exec(xml)?.[1];
+  if (total === "0") return { details: ["tests.xml 显示匹配并执行的 PlayMode 用例数为 0（请检查测试全名、程序集或 .meta GUID）。"], empty: true };
+  const details: string[] = [];
+  const seen = new Set<string>();
+  const caseRegex = /<test-case\b[^>]*\bresult="Failed"[^>]*>([\s\S]*?)<\/test-case>/g;
+  for (const match of xml.matchAll(caseRegex)) {
+    const openTag = match[0].slice(0, match[0].indexOf(">") + 1);
+    const fullname = /\bfullname="([^"]+)"/.exec(openTag)?.[1];
+    const body = match[1] ?? "";
+    const msg = /<message>([\s\S]*?)<\/message>/.exec(body)?.[1];
+    const stack = /<stack-trace>([\s\S]*?)<\/stack-trace>/.exec(body)?.[1];
+    if (fullname) { const v = `用例失败：${decodeXml(fullname)}`; pushUnique(details, seen, v, v, 8, 260); }
+    if (msg) {
+      for (const line of decodeXml(msg).split(/\r?\n/).slice(0, 4)) pushUnique(details, seen, line, line, 8, 260);
+    }
+    if (stack) {
+      for (const line of decodeXml(stack).split(/\r?\n/).slice(0, 3)) pushUnique(details, seen, line, line, 8, 260);
+    }
+    if (details.length >= 6) break;
+  }
+  if (!details.length) return;
+  return { details, empty: false };
+}
+
+async function scanEditorLog(logPath: string): Promise<{ compile: string[]; environment: string[]; runtime: string[] } | undefined> {
+  const info = await stat(logPath).catch(() => null);
+  if (!info?.isFile() || !info.size) return;
+  const compile: string[] = [];
+  const environment: string[] = [];
+  const runtime: string[] = [];
+  const seenCompile = new Set<string>(), seenEnv = new Set<string>(), seenRuntime = new Set<string>();
+  const stream = createReadStream(logPath, { encoding: "utf8" });
+  const lines = createInterface({ input: stream, crlfDelay: Infinity });
+  try {
+    let lineNo = 0;
+    for await (const raw of lines) {
+      lineNo++;
+      const line = raw.trim();
+      if (!line) continue;
+      if (COMPILE_ERROR.test(line)) {
+        pushUnique(compile, seenCompile, line, `L${lineNo}: ${line}`, 10, 260);
+      } else if (ENV_ERROR.test(line)) {
+        pushUnique(environment, seenEnv, line, `L${lineNo}: ${line}`, 6, 260);
+      } else if (RUNTIME_ERROR.test(line)) {
+        pushUnique(runtime, seenRuntime, line, `L${lineNo}: ${line}`, 6, 260);
+      }
+    }
+  } finally {
+    lines.close();
+    stream.destroy();
+  }
+  return { compile, environment, runtime };
+}
+
+/** Extract concise compile/NUnit/environment failure details from a Unity run directory for leads and status notices. */
+export async function readUnityFailureDiagnostics(dir: string): Promise<UnityFailureDiagnostics | undefined> {
+  const [nunit, log] = await Promise.all([
+    readNunitFailure(join(dir, "tests.xml")),
+    scanEditorLog(join(dir, "editor.log")),
+  ]);
+  if (log?.compile.length) {
+    const details = log.compile;
+    return { category: "compile", details, summary: clamp(`Unity 脚本编译失败：\n${details.slice(0, 6).join("\n")}`, 900) };
+  }
+  if (nunit && !nunit.empty && nunit.details.length) {
+    return { category: "nunit", details: nunit.details, summary: clamp(`PlayMode 用例失败：\n${nunit.details.slice(0, 6).join("\n")}`, 900) };
+  }
+  if (log?.environment.length) {
+    return { category: "environment", details: log.environment, summary: clamp(`共享 Unity 环境异常：\n${log.environment.slice(0, 4).join("\n")}`, 900) };
+  }
+  if (nunit?.empty) {
+    return { category: "nunit", details: nunit.details, summary: clamp(nunit.details.join("\n"), 900) };
+  }
+  if (log?.runtime.length) {
+    return { category: "unknown", details: log.runtime, summary: clamp(`Unity 运行异常：\n${log.runtime.slice(0, 5).join("\n")}`, 900) };
+  }
+  return undefined;
+}
+
+export async function readUnityRunFile(
+  path: string,
+  options: { offset?: number; limit?: number; tail?: boolean; query?: string } = {},
+): Promise<{ totalBytes: number; offset: number; nextOffset: number | null; truncated: boolean; content: string; matchedLines?: number }> {
+  const info = await stat(path);
+  const totalBytes = info.size;
+  const limit = Math.max(256, Math.min(options.limit ?? 12_000, 32_000));
+  if (options.query) {
+    const needle = options.query.toLowerCase();
+    const matches: string[] = [];
+    let matchedLines = 0;
+    let contentChars = 0;
+    let truncated = false;
+    const stream = createReadStream(path, { encoding: "utf8" });
+    const lines = createInterface({ input: stream, crlfDelay: Infinity });
+    try {
+      let lineNo = 0;
+      for await (const line of lines) {
+        lineNo++;
+        if (!line.toLowerCase().includes(needle)) continue;
+        matchedLines++;
+        const formatted = `L${lineNo}: ${clamp(line, 400)}`;
+        if (matches.length < 80 && contentChars + formatted.length + 1 <= limit) {
+          matches.push(formatted);
+          contentChars += formatted.length + 1;
+        } else {
+          truncated = true;
+        }
+      }
+    } finally {
+      lines.close();
+      stream.destroy();
+    }
+    return { totalBytes, offset: 0, nextOffset: null, truncated, content: matches.join("\n"), matchedLines };
+  }
+  const useTail = options.offset === undefined && options.tail !== false;
+  const start = useTail ? Math.max(0, totalBytes - limit) : Math.min(Math.max(0, options.offset ?? 0), totalBytes);
+  const toRead = Math.min(limit, totalBytes - start);
+  const handle = await open(path, "r");
+  let raw = "";
+  try {
+    const buf = Buffer.alloc(toRead);
+    const { bytesRead } = await handle.read(buf, 0, toRead, start);
+    raw = buf.subarray(0, bytesRead).toString("utf8");
+  } finally {
+    await handle.close();
+  }
+  // When reading from the tail of a larger file, drop a potentially partial first line.
+  let content = raw;
+  let actualOffset = start;
+  if (useTail && start > 0) {
+    const nl = raw.indexOf("\n");
+    if (nl >= 0 && nl < raw.length - 1) {
+      actualOffset = start + Buffer.byteLength(raw.slice(0, nl + 1), "utf8");
+      content = raw.slice(nl + 1);
+    }
+  }
+  const end = start + toRead;
+  return {
+    totalBytes,
+    offset: actualOffset,
+    nextOffset: end < totalBytes ? end : null,
+    truncated: actualOffset > 0 || end < totalBytes,
+    content,
+  };
+}

@@ -24,6 +24,10 @@ export function botNavTickets(jobs: readonly PlaneBotAttention[]) {
     let entry = jobLabels[job.state];
     if (planeBotArchiveReason(job)) entry = ["archivable", "待归档"];
     else if (planeBotNeedsReplan(job)) entry = ["help", "基准变化待处理"];
+    else if (job.state === "awaiting-user" && job.awaitingRequester) entry = ["waiting", "等发起人回复"];
+    else if (job.unityFailure && job.state === "awaiting-user") entry = ["help", "验收失败，等你决定"];
+    else if (job.unityFailure && job.state === "executing") entry = ["working", "验收未通过，返工中"];
+    else if (job.unityFailure && job.state === "failed") entry = ["help", "验收未通过"];
     else if (job.state === "sent" && job.requesterReview === "waiting") entry = ["waiting", "等发起人确认"];
     if (!entry) continue;
     const [status, label] = entry;
@@ -80,6 +84,7 @@ export function botNavStatuses(tasks: readonly Task[], sessions: readonly Sessio
     else if (session.status === "running") show(owners.get(session.taskId), "working");
   }
   for (const decision of decisions) {
+    if (decision.audience === "plane-requester" && decision.planeDelivery?.state === "posted") continue;
     if (decision.taskId && liveSessions.has(decision.sessionId)) show(owner(decision.taskId), "help");
   }
 

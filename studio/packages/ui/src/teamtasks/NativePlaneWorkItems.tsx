@@ -201,7 +201,7 @@ function CopyPlaneWorkItem({ link, target, accountName, item, projects, projectI
   </Modal>;
   const original = detail.task;
   if (item.bot) return <PlaneBotIntakeDialog link={link} item={original} source={detail.source} viewerId={target.identity}
-    projects={projects} projectId={projectId} topicId={topicId} onOpen={onOpen} onClose={onClose} />;
+    projects={projects} profiles={profiles} projectId={projectId} topicId={topicId} onOpen={onOpen} onClose={onClose} />;
   return <NewTaskPage link={link} workspaces={projects} topics={topics} tasks={tasks} sessions={sessions} profiles={profiles}
     scope={{ kind: "all" }} onBack={onClose} onCreated={(task, session) => {
       onOpen(task.id, session?.id);

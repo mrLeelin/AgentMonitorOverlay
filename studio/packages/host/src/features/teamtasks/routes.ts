@@ -63,7 +63,8 @@ export function teamTasksRoutes(service: HostService): Route[] {
     }),
     route("GET /api/team-board/local/:id/bot/unity-review/:runId/:kind", ({ params }) => {
       service.requireTeamTasks();
-      if (params.kind !== "video" && params.kind !== "log" && params.kind !== "capture") throw new HostError("not_found", "找不到运行证据。");
+      if (params.kind !== "video" && params.kind !== "log" && params.kind !== "capture" && params.kind !== "nunit" && params.kind !== "frame-index" && params.kind !== "observations")
+        throw new HostError("not_found", "找不到运行证据。");
       const media = bots.unityReviews.media(params.id, params.runId, params.kind);
       return new FileReply(media.path, params.kind === "video" ? "video/mp4" : "text/plain; charset=utf-8", { rangeSize: media.size, fresh: true });
     }, { queryToken: true }),

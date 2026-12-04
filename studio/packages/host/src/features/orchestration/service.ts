@@ -17,6 +17,12 @@ type SummaryInputs = { waitingFor: (taskId: Id) => readonly Id[]; waitingForWork
 const SUMMARY_PAGE_SIZE = 30;
 const SUMMARY_PAGE_MAX = 100;
 
+class PlaneUnityCandidateOrderError extends HostError {
+  constructor() {
+    super("conflict", "共享 Unity 必须由总主控先提交候选才会启动。请核对执行卡的可冻结源码、测试入口和静态证据；如果具备这些证据，验收本次源码交付，再由总主控提交含 unityPlayModeTest 的候选。各项实测暂记未验证。若有源码或静态证据问题，请指出执行卡能直接修正的具体问题。");
+  }
+}
+
 /** The management tree runs work; the inbox remains the sole automatic conversation delivery path. */
 export class OrchestrationFeature extends Feature<"tasks" | "sessions" | "collab" | "sharedContext"> {
   private readonly sending = new Set<Id>();
@@ -335,6 +341,22 @@ export class OrchestrationFeature extends Feature<"tasks" | "sessions" | "collab
     return this.store.listSessions({ taskId }).filter((s) => usable(s) && !s.botLeadTerm).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
   }
 
+  /** Return the current accepted basis for a recovery notice, using the same checks as submit. */
+  planeSummaryBasis(taskId: Id): { resultIds: Id[]; acceptedAt: string } | undefined {
+    const task = this.store.getTask(taskId);
+    if (!task?.lead || task.archivedAt || task.managerTaskId || task.column !== "doing") return;
+    const { descendants } = taskManagement(this.store.listTasks(), taskId);
+    if (!descendants.length) return;
+    try {
+      this.ready(task);
+    } catch (error) {
+      if (error instanceof HostError && error.code === "conflict") return;
+      throw error;
+    }
+    const results = descendants.map((child) => this.results(child.id).at(-1)!);
+    return { resultIds: results.map((result) => result.id).sort(), acceptedAt: results.map((result) => result.updatedAt).sort().at(-1)! };
+  }
+
   private ready(task: Task): void {
     const { descendants, direct } = taskManagement(this.store.listTasks(), task.id);
     const unfinished = descendants.filter((t) => {
@@ -396,6 +418,8 @@ export class OrchestrationFeature extends Feature<"tasks" | "sessions" | "collab
       const at = new Date().toISOString();
       const submittedByLead = currentTerm ? { termId: currentTerm.termId, generation: currentTerm.generation, botId: currentTerm.botId, name: currentTerm.name } : undefined;
       const next: TaskResult = { id: newId("result"), taskId: current.id, sessionId, managerTaskId: current.managerTaskId ?? null, summary, verification, ...(acceptanceChecks ? { acceptanceChecks } : {}), ...(unityPlayModeTest ? { unityPlayModeTest } : {}), ...basis, ...(plane ? { planePlanHash: plane.plan_hash } : {}), ...(submittedByLead ? { submittedByLead } : {}), ...(worktrees?.length ? { worktrees } : {}), ...(workerIds ? { planeWorkerResultIds: workerIds, ...(botVerification ? { planeBotVerification: {} } : {}) } : {}), state: "submitted", createdAt: at, updatedAt: at };
+      // A PlayMode candidate is queued automatically. Reject invalid evidence while the lead can still correct its submission.
+      if (unityPlayModeTest) this.f.sharedContext.assertAcceptable(current.id, next);
       this.saveResults(current.id, [...results, next]);
       if (current.managerTaskId) this.queue({ id: `i-${next.id}-submit`, sourceTaskId: current.id, targetTaskId: current.managerTaskId, direction: "up", resultId: next.id, text: submissionNotice(current.title, next) });
       if (this.f.tasks.updateTask(current.id, { column: "review" }).column !== "review") throw new HostError("conflict", "下辖仍有正在进行的工作，等安定后再提交交付。");
@@ -413,7 +437,17 @@ export class OrchestrationFeature extends Feature<"tasks" | "sessions" | "collab
     if (this.results(manager.id).some((r) => r.id === resultId)) throw new HostError("bad_request", "不能自行验收交付：总主控等待用户在 Studio 验收或退回，受管主控交给直属主控。");
     const child = this.store.listTasks().find((t) => t.managerTaskId === manager.id && !t.archivedAt && this.results(t.id).some((r) => r.id === resultId));
     if (!child) throw new HostError("bad_request", "结果不属于你的有效直属任务，归属可能已变更。");
-    return this.reviewResult(child, manager.id, resultId, accept, review, contextExplanation, { sessionId, term });
+    try {
+      return this.reviewResult(child, manager.id, resultId, accept, review, contextExplanation, { sessionId, term });
+    } catch (error) {
+      if (error instanceof PlaneUnityCandidateOrderError) {
+        // The submitted child remains the basis of this one recovery notice. Acceptance retires it automatically.
+        this.queue({ id: `i-${resultId}-unity-candidate-order`, sourceTaskId: child.id, targetTaskId: manager.id,
+          direction: "up", resultId, text: `【Studio 自动纠正共享 Unity 交付顺序】\n执行交付 ${resultId} 仍待审核。\n${error.message}` });
+        this.deliver();
+      }
+      throw error;
+    }
   }
 
   /** Human-only REST entry; the MCP credential cannot reach REST and no AI tool exposes this operation. */
@@ -472,6 +506,13 @@ export class OrchestrationFeature extends Feature<"tasks" | "sessions" | "collab
         return currentLatest;
       }
       if (currentLatest.state !== "submitted" || current.column !== "review") throw new HostError("conflict", "此交付已经处理或任务已重新开始，请读取最新状态。");
+      const plane = !accept && expectedManager ? planeManagedScope(this.store, current.id) : undefined;
+      if (plane && plane.root_task_id === expectedManager && usesPlaneSharedCheckout(this.store, plane) &&
+          currentLatest.acceptanceChecks?.some((check) => check.status === "unverified") &&
+          this.results(plane.root_task_id).at(-1)?.state !== "submitted" &&
+          /(?:尚无|尚未|没有|缺少|未提供|未生成)\s*(?:同轮|本轮|正式|真实|实际)?\s*(?:共享\s*)?(?:Unity\s*)?(?:run\s*Id|PlayMode|NUnit|录像|帧回放|frame-index)|\b(?:missing|no|without)\s+(?:shared\s+)?(?:Unity\s+)?(?:run\s*id|PlayMode|NUnit|recording)\b/i.test(review)) {
+        throw new PlaneUnityCandidateOrderError();
+      }
       if (accept) this.assertAcceptance(current, currentLatest);
       if (!expectedManager && accept) this.assertSharedUnityAcceptance?.(current.id, currentLatest);
       const contextResolution = accept ? this.f.sharedContext.assertAcceptable(current.id, currentLatest, contextExplanation) : undefined;
@@ -494,16 +535,35 @@ export class OrchestrationFeature extends Feature<"tasks" | "sessions" | "collab
     this.changed(taskId);
   }
 
-  recordPlaneBotVerification(taskId: Id, resultId: Id, documentId: Id, failure?: string): void {
+  recordPlaneBotVerification(taskId: Id, resultId: Id, documentId: Id | undefined, failure?: string): void {
     const scope = planeManagedScope(this.store, taskId), results = this.results(taskId), result = results.at(-1);
-    if (!scope || scope.root_task_id !== taskId || !usesPlaneSharedCheckout(this.store, scope) ||
+    if ((!documentId && !failure) || !scope || scope.root_task_id !== taskId || !usesPlaneSharedCheckout(this.store, scope) ||
         result?.id !== resultId || result.state !== "submitted" || result.planePlanHash !== scope.plan_hash) {
       throw new HostError("conflict", "待复验的机器人交付已更新。");
     }
-    this.saveResults(taskId, [...results.slice(0, -1), { ...result, planeBotVerification: { documentId },
+    this.saveResults(taskId, [...results.slice(0, -1), { ...result, planeBotVerification: documentId ? { documentId } : {},
       ...(failure ? { state: "returned", review: failure } : {}), updatedAt: new Date().toISOString() }]);
     if (failure) this.f.tasks.updateTask(taskId, { column: "doing" });
     else this.changed(taskId);
+  }
+
+  resumePlaneUnityCandidate(sessionId: Id, resultId: Id, block: string): void {
+    const taskId = this.requireSession(sessionId).taskId;
+    const task = taskId && this.store.getTask(taskId), scope = task && planeManagedScope(this.store, task.id);
+    const results = task ? this.results(task.id) : [], result = results.at(-1);
+    if (!task || task.archivedAt || task.remote || task.managerTaskId || task.column !== "doing" || !scope || scope.root_task_id !== task.id ||
+        !usesPlaneSharedCheckout(this.store, scope) || result?.id !== resultId || result.planePlanHash !== scope.plan_hash ||
+        result.state !== "returned" || result.review !== block || result.reviewedBy || result.userReview ||
+        !result.planeBotVerification || result.planeBotVerification.documentId || !result.unityPlayModeTest) {
+      throw new HostError("conflict", "只能恢复因返工文件未变化而退回的最新共享 Unity 候选。");
+    }
+    this.managementSession(this.requireSession(sessionId), task);
+    if (task.topicId) this.requireLiveTopic(task.topicId);
+    this.assertAcceptance(task, result, sessionId);
+    this.f.sharedContext.assertAcceptable(task.id, result);
+    const resumedAt = new Date().toISOString();
+    this.saveResults(task.id, [...results.slice(0, -1), { ...result, state: "submitted", review: undefined, planeBotVerification: { resumedAt }, updatedAt: resumedAt }]);
+    if (this.f.tasks.updateTask(task.id, { column: "review" }).column !== "review") throw new HostError("conflict", "下辖仍有正在进行的工作，暂时无法恢复验收候选。");
   }
 
   answerDecision(sessionId: Id, decisionId: Id, answer: unknown): DecisionRequest {

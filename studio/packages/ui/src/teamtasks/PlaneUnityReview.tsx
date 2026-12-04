@@ -3,24 +3,34 @@ import { PLANE_UNITY_BUILD_TARGETS, type PlaneUnityBuildTarget, type PlaneUnityR
 import { call, type HostLink } from "../host/client.js";
 import { Markdown } from "../lib/markdown.js";
 import { teamBoardMessage } from "./SharedTeamBoard.js";
+import { planeUnityArtifactUrl } from "./planeUnityArtifact.js";
 
 const labels: Record<PlaneUnityRun["state"], string> = {
   queued: "排队中", preparing: "正在接入验收提交", opening: "正在打开 Unity", recording: "正在录制",
-  playing: "试玩占用中", ready: "录像已保存", failed: "运行受阻",
+  playing: "试玩占用中", ready: "录像已保存", failed: "运行未通过",
 };
+const timingLabels = {
+  freezeMs: "冻结候选", queueMs: "排队", checkoutMs: "准备工作树", editorMs: "Editor 总耗时", importMs: "首次导入", testMs: "PlayMode 用例",
+} as const;
 
 function RunEvidence({ link, taskId, run }: { link: HostLink; taskId: string; run: PlaneUnityRun }) {
   const [playing, setPlaying] = useState(false);
-  const url = (kind: string) => `${link.url}/api/team-board/local/${encodeURIComponent(taskId)}/bot/unity-review/${encodeURIComponent(run.id)}/${kind}?token=${encodeURIComponent(link.token)}`;
+  const url = (kind: "video" | "log" | "capture") => planeUnityArtifactUrl(link, taskId, run.id, kind);
+  const label = run.failureStage === "environment" ? "环境受阻" : run.failureStage === "candidate" ? "候选预检失败" : labels[run.state];
+  const timings = Object.entries(timingLabels).flatMap(([key, title]) => {
+    const ms = run.timings?.[key as keyof typeof timingLabels];
+    return ms === undefined ? [] : [title + " " + (ms / 1000).toFixed(1) + " 秒"];
+  });
   return <div className="plane-unity-evidence">
-    <p className="side-note">{labels[run.state]}{run.buildTarget && ` · ${PLANE_UNITY_BUILD_TARGETS[run.buildTarget]}`} · <code title={run.commit}>{run.commit.slice(0, 12)}</code>{run.state === "recording" && ` · 计划录制 ${run.seconds} 秒`}</p>
+    <p className="side-note">{label}{run.buildTarget && ` · ${PLANE_UNITY_BUILD_TARGETS[run.buildTarget]}`} · <code title={run.commit}>{run.commit.slice(0, 12)}</code>{run.state === "recording" && ` · 计划录制 ${run.seconds} 秒`}</p>
     {run.project && <p className="side-note">隔离工程 <code>{run.project}</code></p>}
+    {!!timings.length && <p className="side-note">{timings.join(" · ")}</p>}
     {run.message && <p className={run.state === "failed" ? "form-error" : "side-note"}>{run.message}</p>}
     <div className="plane-bot-card-actions">
-      {run.video && <button type="button" className="btn-ghost small" onClick={() => setPlaying(!playing)}>{playing ? "收起视频" : "查看视频"}</button>}
+      {run.video && <button type="button" className="btn-ghost small" onClick={() => setPlaying(!playing)}>{playing ? "收起视频" : run.state === "failed" ? "查看诊断录像" : "查看视频"}</button>}
       {run.project && <><a href={url("log")} download="Unity-Editor.log">Unity 日志</a><a href={url("capture")} download="capture.log">录制日志</a></>}
     </div>
-    {playing && <video controls preload="metadata" src={url("video")} aria-label="本版 Unity 验收录像" />}
+    {playing && <video controls preload="metadata" src={url("video")} aria-label={run.state === "failed" ? "本轮 Unity 诊断录像" : "本版 Unity 验收录像"} />}
   </div>;
 }
 
@@ -68,7 +78,8 @@ export function PlaneUnityReview({ link, review, taskId, topicId, resultId, comm
     {review.occupant && <p className="side-note">当前工单 {review.occupant.item} · {labels[review.occupant.state]}</p>}
     {review.position && <p className="side-note">本单排队第 {review.position} 位</p>}
     {current && <RunEvidence key={current.id} link={link} taskId={taskId} run={current} />}
-    {review.botVerification && !report && <p className="side-note" aria-live="polite">等待机器人跑完游戏并生成验收文档。</p>}
+    {review.botVerification && !report && <p className="side-note" aria-live="polite">{current?.failureStage === "environment" ? "已保留本版候选，待环境恢复后重试。"
+      : current?.state === "failed" ? "本轮已结束，等待机器人处理失败结果。" : "等待机器人跑完游戏并生成验收文档。"}</p>}
     {report && <div className="plane-unity-evidence">
       <strong>{report.passed ? "机器人验收通过，待人工最终验收" : "机器人验收未通过"}</strong>
       {topicId && <div className="plane-bot-card-actions"><button type="button" className="btn-ghost small"

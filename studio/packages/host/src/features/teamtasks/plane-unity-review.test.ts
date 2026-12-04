@@ -1,6 +1,6 @@
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { removeTempDir } from "@amo-studio/testkit";
 import { expect, it, vi } from "vitest";
 import { Store } from "../../store/store.js";
@@ -9,7 +9,7 @@ import { prepareReviewCommit, reviewGit, reviewRef } from "./plane-original-revi
 import { sourceUnityBuildTarget } from "./plane-unity-build-target.js";
 import { resolveUnityLayout } from "./plane-unity-layout.js";
 import { readyLog, type UnityLaunch, type UnityProcessState } from "./plane-unity-process.js";
-import { PlaneUnityReviews, unityEditorCandidates } from "./plane-unity-review.js";
+import { PlaneUnityReviews, lockEditor, unityEditorCandidates } from "./plane-unity-review.js";
 
 const git = (cwd: string, ...args: string[]) => reviewGit(cwd, ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "-c", "commit.gpgsign=false", ...args]);
 
@@ -164,6 +164,11 @@ it.skipIf(process.platform !== "win32")("queues two sparse Plane deliveries thro
   writeFileSync(join(repo, "Game", "Assets", "Included", "edit.txt"), "base");
   writeFileSync(join(repo, "Game", "Assets", "Included", "delete.txt"), "remove this");
   writeFileSync(join(repo, "Game", "Assets", "Other", "always.bin"), Buffer.from([255, 0, 100, 1]));
+  const es3 = "Assets/Plugins/Easy Save 3/Resources/ES3/ES3Defaults.asset";
+  const es3Source = join(repo, "Game", es3);
+  const assemblies = "  assemblyNames:\n    - CutsceneEngine\n    - CutsceneEngine.Samples\n    - DOTween.Modules\n";
+  mkdirSync(dirname(es3Source), { recursive: true });
+  writeFileSync(es3Source, assemblies);
   git(repo, "init", "-qb", "main");
   git(repo, "add", ".");
   git(repo, "commit", "-qm", "base");
@@ -176,7 +181,7 @@ it.skipIf(process.platform !== "win32")("queues two sparse Plane deliveries thro
   try {
     const workspace = store.addWorkspace({ path: project, name: "Unity" });
     const worktrees = new TaskPlanWorktrees(() => store, () => undefined, () => [], () => {});
-    const candidate = async (item: string, letter: number) => {
+    const candidate = async (item: string, letter: number, scriptGuid?: string) => {
       const task = store.createTask({ title: item, workspaceId: workspace.id });
       worktrees.assign(task, base, [], undefined, ["Assets/Included"]);
       const target = (await worktrees.prepare(task.id))!;
@@ -195,6 +200,11 @@ it.skipIf(process.platform !== "win32")("queues two sparse Plane deliveries thro
         expect(git(target.cwd, "diff", "--cached", "--name-only")).toContain("edit.txt");
       }
       const changedPaths = ["edit.txt", "delete.txt", `${item}.bin`, `${item}.bin.meta`].map((name) => "Game/Assets/Included/" + name);
+      if (scriptGuid) {
+        writeFileSync(path("Test.cs"), "class Test {}");
+        writeFileSync(path("Test.cs.meta"), `fileFormatVersion: 2\r\nguid: ${scriptGuid}\r\n`);
+        changedPaths.push("Game/Assets/Included/Test.cs", "Game/Assets/Included/Test.cs.meta");
+      }
       return prepareReviewCommit(project, { taskId: task.id, sessionId: "fixture", cwd: target.cwd, baseCommit: base, changedPaths }, base, `refs/amo/test/${item}`, () => {});
     };
     const first = { jobId: "job-1", taskId: "root-1", resultId: "result-1", item: "QA-1", path: repo, base, commit: await candidate("QA-1", 1) };
@@ -249,8 +259,19 @@ it.skipIf(process.platform !== "win32")("queues two sparse Plane deliveries thro
     expect(existsSync(join(originalLibrary, "private"))).toBe(false);
     expect(reviewRef(repo)).toBe(base);
     writeFileSync(join(secondDir, "runtime.mp4"), "second recorder fixture");
+    writeFileSync(join(secondDir, "tests.xml"), "<test-run />");
+    writeFileSync(join(secondDir, "frame-index.tsv"), "index\tframe\n");
     saveStatus(secondDir, { state: "ready", video: true });
     await vi.waitFor(() => expect(queue.view(second)?.current?.state).toBe("ready"), waitOptions);
+    const secondRun = queue.view(second)!.current!;
+    expect(secondRun.evidenceFiles).toEqual(["nunit", "frame-index"]);
+    expect(readFileSync(queue.media(second.taskId, secondRun.id, "nunit").path, "utf8")).toBe("<test-run />");
+    expect(() => queue.media(second.taskId, secondRun.id, "observations")).toThrow(/未保存/);
+    expect(() => queue.media(first.taskId, secondRun.id, "frame-index")).toThrow(/找不到/);
+    writeFileSync(join(secondDir, "editor.log"), "line1\nAssets/Tests/Foo.cs(10,5): error CS0246: Missing type\nline3\n");
+    const logSlice = await queue.readRunLog(second, { runId: secondRun.id, file: "log", query: "CS0246" });
+    expect(logSlice).toMatchObject({ runId: secondRun.id, file: "log", matchedLines: 1, content: expect.stringContaining("L2:") });
+    await expect(queue.readRunLog(first, { runId: secondRun.id, file: "log" })).rejects.toThrow(/找不到/);
     const rerun = { ...first, resultId: "result-3", commit: await candidate("QA-3", 3) };
     latest.set(first.jobId, rerun);
     queue.enqueue(rerun, { ...rerun, editor, method: "Fixture.Run" }, true);
@@ -269,11 +290,74 @@ it.skipIf(process.platform !== "win32")("queues two sparse Plane deliveries thro
     writeFileSync(join(b.cwd, "Assets", "uncommitted.txt"), "unexpected residue");
     saveStatus(thirdDir, { state: "ready", video: true });
     await vi.waitFor(() => expect(queue.view(rerun)?.current).toMatchObject({ state: "failed", message: expect.stringContaining("残留") }), waitOptions);
-    expect(await queue.botOutcome(rerun)).toMatchObject({ state: "failed", complete: true,
+    expect(await queue.botOutcome(rerun)).toMatchObject({ state: "failed", failureStage: "environment", complete: true,
       checks: [{ index: 1, passed: true, observed: "Rendered the updated scene" }] });
     expect(queue.proof(rerun)).toBeUndefined();
+    rmSync(join(b.cwd, "Assets", "uncommitted.txt"));
+    const invalid = { ...first, resultId: "result-4", commit: await candidate("QA-4", 4, "a".repeat(33)) };
+    latest.set(first.jobId, invalid);
+    queue.enqueue(invalid, { ...invalid, editor, method: "UnityTests.PlayMode.Fixture.Test.Run" }, true);
+    await vi.waitFor(() => expect(queue.view(invalid)?.current).toMatchObject({ state: "failed", failureStage: "candidate",
+      message: expect.stringContaining("32 位 GUID") }), waitOptions);
+    expect(launches).toHaveLength(3);
+    const fixed = { ...first, resultId: "result-5", commit: await candidate("QA-5", 5, "a".repeat(32)) };
+    latest.set(first.jobId, fixed);
+    queue.enqueue(fixed, { ...fixed, editor, method: "UnityTests.PlayMode.Fixture.Test.Run" }, true);
+    await vi.waitFor(() => expect(launches).toHaveLength(4), waitOptions);
+    saveStatus(launches[3]![0], { state: "failed", message: "end of fixture run" });
+    await vi.waitFor(() => expect(queue.view(fixed)?.current?.state).toBe("failed"), waitOptions);
+    // A replacement candidate with a new commit hash but identical Git tree and test entry must be detected as a duplicate failed run.
+    const sameTreeCommit = git(repo, "commit-tree", git(repo, "rev-parse", `${fixed.commit}^{tree}`).trim(), "-p", base, "-m", "duplicate tree").trim();
+    const dupCandidate = { ...first, resultId: "result-6", commit: sameTreeCommit };
+    expect(queue.sameTreeFailedRun(dupCandidate, "UnityTests.PlayMode.Fixture.Test.Run")).toMatchObject({ resultId: "result-5", commit: fixed.commit });
+    expect(queue.sameTreeFailedRun(dupCandidate, "UnityTests.PlayMode.Fixture.Test.Other")).toBeUndefined();
+    expect(queue.sameTreeFailedRun(fixed, "UnityTests.PlayMode.Fixture.Test.Run")).toBeUndefined();
+    expect(queue.sameTreeFailedRun({ ...first, resultId: "result-7", commit: rerun.commit }, "Fixture.Run")).toBeUndefined();
+    const unrelated = { ...dupCandidate, commit: await candidate("QA-7", 7, "a".repeat(32)) };
+    expect(queue.sameTreeFailedRun(unrelated, "UnityTests.PlayMode.Fixture.Test.Run")).toBeUndefined();
+    expect(queue.hasRepairChange(unrelated, fixed.commit, ["Game/Assets/Included/Test.cs"])).toBe(false);
+    expect(queue.hasRepairChange(unrelated, fixed.commit, ["Game/Assets/Included/edit.txt"])).toBe(true);
+    expect(() => queue.validateRepairFiles(fixed, ["Game/Assets/Included/Test.cs"], ["Game/Assets/Included/New.cs"])).not.toThrow();
+    expect(() => queue.validateRepairFiles(fixed, ["Game/Assets/Included"], [])).toThrow("冻结提交中找不到");
+    expect(() => queue.validateRepairFiles(fixed, [], ["Game/Assets/Included/Test.cs", "Game/Assets/Included/Test.cs/New.cs"])).toThrow("路径已被占用");
+    expect(queue.failedBotRuns(unrelated, "UnityTests.PlayMode.Fixture.Test.Run").map((run) => run.resultId)).toEqual(["result-5", "result-4"]);
+    // A previous runner may already have exited with this known tracked residue when the Host restarts.
+    const regenerated = assemblies.replace("    - CutsceneEngine.Samples\n", "");
+    writeFileSync(join(c.cwd, es3), regenerated);
+    latest.set(first.jobId, unrelated);
+    const recovered = queue.enqueue(unrelated, { ...unrelated, editor, method: "UnityTests.PlayMode.Fixture.Test.Run" }, true);
+    await vi.waitFor(() => expect(launches).toHaveLength(5), waitOptions);
+    const [recoveredDir, spec] = launches[4]!;
+    expect(reviewRef(spec.cwd)).toBe(unrelated.commit);
+    expect(readFileSync(join(dirname(dirname(spec.cwd)), "environment-recovery", recovered, es3), "utf8")).toBe(regenerated);
+    expect(readFileSync(es3Source, "utf8").replace(/\r\n/g, "\n")).toBe(assemblies);
+    saveStatus(recoveredDir, { state: "failed", message: "end of recovered run" });
+    await vi.waitFor(() => expect(queue.view(unrelated)?.current?.state).toBe("failed"), waitOptions);
   } finally {
     store.close();
     removeTempDir(root);
   }
 }, 60_000);
+
+it("clears a 0-byte stale Temp/UnityLockfile when no Editor PID is alive, but still blocks active PIDs and non-empty lockfiles", () => {
+  const cwd = mkdtempSync(join(tmpdir(), "amo-unity-lock-"));
+  try {
+    mkdirSync(join(cwd, "Library"), { recursive: true });
+    mkdirSync(join(cwd, "Temp"), { recursive: true });
+    // Exited PID + 0-byte stale lockfile -> cleared automatically.
+    writeFileSync(join(cwd, "Library", "EditorInstance.json"), JSON.stringify({ process_id: 999999999 }));
+    writeFileSync(join(cwd, "Temp", "UnityLockfile"), "");
+    expect(() => lockEditor(cwd)).not.toThrow();
+    expect(existsSync(join(cwd, "Temp", "UnityLockfile"))).toBe(false);
+    // Alive PID -> must still block even without a lockfile.
+    writeFileSync(join(cwd, "Library", "EditorInstance.json"), JSON.stringify({ process_id: process.pid }));
+    expect(() => lockEditor(cwd)).toThrow(/仍有 Editor 或锁文件/);
+    // Exited PID + non-empty lockfile -> refuse to delete unknown content and block.
+    writeFileSync(join(cwd, "Library", "EditorInstance.json"), JSON.stringify({ process_id: 999999999 }));
+    writeFileSync(join(cwd, "Temp", "UnityLockfile"), "unexpected");
+    expect(() => lockEditor(cwd)).toThrow(/仍有 Editor 或锁文件/);
+    expect(existsSync(join(cwd, "Temp", "UnityLockfile"))).toBe(true);
+  } finally {
+    removeTempDir(cwd);
+  }
+});

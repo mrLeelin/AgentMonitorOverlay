@@ -7,6 +7,7 @@ type QuestionJob = { bot_id: string; source: string; item_id: string; viewer_id:
 
 export class PlaneBotQuestions {
   private pending?: Promise<void>;
+  private dirty = false;
   private timer?: ReturnType<typeof setInterval>;
   private stopped = false;
 
@@ -51,8 +52,19 @@ export class PlaneBotQuestions {
 
   async refresh(): Promise<void> {
     if (this.stopped || !this.host.store.db.isOpen || !this.host.teamTasksEnabled()) return;
-    if (this.pending) return this.pending;
-    this.pending = Promise.resolve().then(() => this.checkOpenQuestions()).finally(() => { this.pending = undefined; });
+    if (this.pending) {
+      this.dirty = true;
+      return this.pending;
+    }
+    this.pending = Promise.resolve().then(async () => {
+      do {
+        this.dirty = false;
+        await this.checkOpenQuestions();
+      } while (this.dirty && !this.stopped && this.host.store.db.isOpen && this.host.teamTasksEnabled());
+    }).finally(() => {
+      this.dirty = false;
+      this.pending = undefined;
+    });
     return this.pending;
   }
 

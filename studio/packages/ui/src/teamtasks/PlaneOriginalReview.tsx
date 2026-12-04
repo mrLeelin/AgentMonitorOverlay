@@ -35,6 +35,7 @@ export function PlaneOriginalReview({ link, job, onJobChange, onReload, onOpen }
   const botVerifies = !!review.unity?.botVerification;
   const botPassed = !!review.unity?.botReport?.passed;
   const waitingForBot = botVerifies && !botPassed;
+  const failedUnity = job.unityFailure?.runId === review.unity?.current?.id && !!job.unityFailure;
   const submitted = job.delivery?.state === "submitted" && job.delivery.resultId === resultId;
   const canPrepare = submitted && !review.canReturn && ["pending", "blocked", "stale"].includes(review.state);
   const canTest = submitted && (review.state === "ready" || review.state === "testing") && !!commit;
@@ -60,7 +61,7 @@ export function PlaneOriginalReview({ link, job, onJobChange, onReload, onOpen }
     } finally { setBusy(false); }
   };
   return <section className="plane-original-review" aria-label="原工程验收">
-    <div className="plane-original-review-title"><strong>原工程验收</strong><span>{waitingForBot && review.state === "ready" ? "机器人验收中" : labels[review.state]}</span></div>
+    <div className="plane-original-review-title"><strong>原工程验收</strong><span>{failedUnity ? "Unity 验收未通过" : waitingForBot && review.state === "ready" ? "机器人验收中" : labels[review.state]}</span></div>
     {review.branch && <p className="side-note">目标开发分支 <code>{review.branch}</code>{review.target && <> · <code title={review.target}>{review.target.slice(0, 10)}</code></>}</p>}
     {commit && <p className="side-note">验收提交 <code title={commit}>{commit}</code></p>}
     {review.message && <p className="side-note">{review.message}</p>}

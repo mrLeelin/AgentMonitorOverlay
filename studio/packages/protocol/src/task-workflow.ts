@@ -43,7 +43,7 @@ export interface TaskResult {
   submittedByLead?: BotLeadAttribution;
   worktrees?: TaskWorktreeEvidence[];
   planeWorkerResultIds?: Id[];
-  planeBotVerification?: { documentId?: Id; acceptanceChecks?: TaskAcceptanceCheck[] };
+  planeBotVerification?: { documentId?: Id; acceptanceChecks?: TaskAcceptanceCheck[]; resumedAt?: Timestamp };
   contextBasis?: ContextBasis;
   prerequisiteResultIds?: Id[];
   /** Submission is saved even when its declared evidence needs a manager's decision. */

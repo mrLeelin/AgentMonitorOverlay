@@ -621,7 +621,7 @@ export class TaskPlanWorktrees {
     const added = normalizeSparsePaths(value);
     const key = this.owner(taskId), prior = this.opening.get(key);
     const operation = (async () => {
-      await prior;
+      await prior?.catch(() => undefined);
       const task = this.liveTask(taskId), spec = this.spec(taskId);
       if (this.owner(taskId) !== key || !spec?.ready || !spec.sparsePaths) throw new HostError("conflict", "这张执行卡没有可追加路径的稀疏工作树。");
       const target = this.assertCheckout(task, spec);
