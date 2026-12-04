@@ -5,9 +5,17 @@ import { taskRunnerSkin } from "./TaskRunner.js";
 const session = (patch: Partial<Session> = {}): Session => ({ ...exampleSessions[0]!, id: "runner", runtime: "claude", kind: "main", status: "running", archivedAt: null, createdAt: "2026-11-11T00:00:00Z", ...patch });
 
 describe("task runner skin", () => {
-  it("uses the orange runner only for Claude", () => {
+  it("uses the orange runner for Claude and the original for the other models", () => {
     expect(taskRunnerSkin([session()])).toBe("claude");
     for (const runtime of ["codex", "dsh", "pi", "remote"] as const) expect(taskRunnerSkin([session({ runtime })])).toBe("default");
+  });
+
+  it("uses the Gemini runner for the Antigravity default and explicit Gemini models across channels", () => {
+    expect(taskRunnerSkin([session({ runtime: "antigravity" })])).toBe("gemini");
+    expect(taskRunnerSkin([session({ runtime: "antigravity", options: { model: "gemini-4-neon" } })])).toBe("gemini");
+    expect(taskRunnerSkin([session({ runtime: "pi", options: { model: "google/Gemini-3-pro" } })])).toBe("gemini");
+    expect(taskRunnerSkin([session({ runtime: "antigravity", options: { model: "other-model" } })])).toBe("default");
+    expect(taskRunnerSkin([session({ runtime: "pi", options: { model: "geminiish" } })])).toBe("default");
   });
 
   it("ignores archived and stopped Claude sessions", () => {
@@ -18,9 +26,9 @@ describe("task runner skin", () => {
 
   it("keeps the running main session's skin when a different model runs a branch", () => {
     const main = session({ runtime: "codex" });
-    const branch = session({ id: "branch", kind: "sub", createdAt: "2026-11-11T01:00:00Z" });
+    const branch = session({ id: "branch", runtime: "antigravity", kind: "sub", createdAt: "2026-11-11T01:00:00Z" });
     expect(taskRunnerSkin([branch, main])).toBe("default");
-    expect(taskRunnerSkin([{ ...main, status: "idle" }, branch])).toBe("claude");
+    expect(taskRunnerSkin([{ ...main, status: "idle" }, branch])).toBe("gemini");
   });
 
   it("uses the newest running main consistently regardless of input order", () => {
