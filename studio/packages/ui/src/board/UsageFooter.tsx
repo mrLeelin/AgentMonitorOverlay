@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useState } from "react";
-import type { ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { CSSProperties, ReactNode } from "react";
 import type { AccountUsage, ModelProfile, Session } from "@amo-studio/protocol";
 import { call, HostApiError, type HostLink } from "../host/client.js";
 import { IconChevronDown, IconChevronUp, IconClock } from "../chat/icons.js";
+import { useMenuDismiss } from "../lib/ContextMenu.js";
 import { useSettings } from "../settings/useSettings.js";
 import { balanceText, money, useBalance, useProfiles } from "../lib/balance.js";
 import { quotaOf } from "../lib/quota.js";
@@ -62,8 +63,10 @@ export function useNow(on: boolean): Date {
   return now;
 }
 
-export function UsageFooter({ link, live, sessions = [] }: { link: HostLink; live: boolean; sessions?: readonly Session[] }) {
-  const [open, setOpen] = useState(() => readStored(OPEN_KEY) === "1");
+export function UsageFooter({ link, live, sessions = [], rail = false }: { link: HostLink; live: boolean; sessions?: readonly Session[]; rail?: boolean }) {
+  const [open, setOpen] = useState(() => !rail && readStored(OPEN_KEY) === "1");
+  const [anchor, setAnchor] = useState<{ left: number; bottom: number } | null>(null);
+  const railBtn = useRef<HTMLButtonElement>(null);
   const [usage, setUsage] = useState<AccountUsage[]>(readSavedUsage);
   const [loading, setLoading] = useState(false);
   const [refreshError, setRefreshError] = useState(false);
@@ -133,66 +136,115 @@ export function UsageFooter({ link, live, sessions = [] }: { link: HostLink; liv
       return !v;
     });
 
+  const toggleRail = (el: HTMLButtonElement) => {
+    if (open) {
+      setOpen(false);
+      return;
+    }
+    const r = el.getBoundingClientRect();
+    const railRight = el.closest(".scope-nav")?.getBoundingClientRect().right ?? r.right;
+    setAnchor({
+      left: Math.round(Math.max(r.right + 12, railRight + 8)),
+      bottom: Math.max(8, Math.round(window.innerHeight - r.bottom)),
+    });
+    setOpen(true);
+  };
+
+  const panelBody = (
+    <>
+      <header className="usage-panel-head">
+        <h2>额度与余额</h2>
+        <button type="button" className="usage-action usage-refresh" onClick={() => load(true)} disabled={loading || !link.url}>
+          {loading ? "刷新中…" : "刷新额度"}
+        </button>
+      </header>
+      <div className="usage-list">
+        {refreshError && <div className="usage-note error" role="status">订阅额度刷新失败，请重试。</div>}
+        {shown.length === 0 && balances.length === 0 && !refreshError && <div className="usage-note">{loading ? "正在读取额度…" : "没有要显示的额度。可前往「设置 → 额度」选择。"}</div>}
+        {shown.length > 0 && (
+          <section className="usage-group" aria-label="订阅额度">
+            <h3>订阅额度</h3>
+            <div className="usage-group-body">
+              {primaryAccounts.map((u) => <UsageAccount key={keyOf(u)} usage={u} now={now} remainingBar />)}
+              {others.length > 0 && (
+                <div className="usage-others" data-testid="usage-others">
+                  <button type="button" className="usage-others-toggle" aria-expanded={othersOpen} onClick={toggleOthers} data-testid="usage-others-toggle">
+                    <span>其他 Claude 账号（{others.length}）</span>
+                    {othersOpen ? <IconChevronUp /> : <IconChevronDown />}
+                  </button>
+                  {othersOpen && others.map((u) => (
+                    <UsageAccount
+                      key={keyOf(u)}
+                      usage={u}
+                      now={now}
+                      remainingBar
+                      action={
+                        <button
+                          type="button"
+                          className="usage-action usage-switch"
+                          disabled={!!switching || busy}
+                          title={busy ? "有 Claude 会话正在进行，等它结束（或停止）后再切换" : `切换到「${u.account!.label}」：之后 Claude 订阅的会话都用这个账号`}
+                          onClick={() => void switchTo(u)}
+                          data-testid="usage-switch"
+                        >
+                          {switching === u.account!.id ? "切换中…" : "切换"}
+                        </button>
+                      }
+                    />
+                  ))}
+                  {othersOpen && busy && <div className="usage-others-note usage-note">有 Claude 会话正在进行，结束（或停止）后才能切换。</div>}
+                  {switchError && <div className="usage-others-note usage-note error" role="alert">{switchError}</div>}
+                </div>
+              )}
+            </div>
+          </section>
+        )}
+        {balances.length > 0 && (
+          <section className="usage-group" aria-label="渠道余额">
+            <h3>渠道余额</h3>
+            <div className="usage-group-body">
+              {balances.map((p) => <BalanceAccount key={p.id} link={link} profile={p} />)}
+            </div>
+          </section>
+        )}
+      </div>
+    </>
+  );
+
+  if (rail) {
+    return (
+      <>
+        <button
+          ref={railBtn}
+          type="button"
+          className="nav-rail-host"
+          data-testid="nav-rail-host"
+          aria-expanded={open}
+          aria-controls={open ? "nav-usage-panel" : undefined}
+          aria-label={live ? "Host 运行中，查看额度与余额" : "Host 重新连接中，查看额度与余额"}
+          title={live ? "Host 运行中 · 点击查看额度与余额" : "Host 重新连接中… · 点击查看额度与余额"}
+          onClick={(e) => toggleRail(e.currentTarget)}
+        >
+          <span className={live ? "dot live" : "dot"} aria-hidden="true" />
+        </button>
+        {open && anchor && (
+          <RailUsagePopover anchor={anchor} trigger={railBtn.current} onClose={() => setOpen(false)}>
+            <div className="usage-rail-status">
+              <span className={live ? "dot live" : "dot"} aria-hidden="true" />
+              <span data-testid="host-status">{live ? "Host 运行中" : "Host 重新连接中…"}</span>
+            </div>
+            {panelBody}
+          </RailUsagePopover>
+        )}
+      </>
+    );
+  }
+
   return (
     <div className="nav-footer">
       {open && (
         <section className="usage-panel-nav" id="nav-usage-panel" aria-label="额度与余额" data-testid="usage-list">
-          <header className="usage-panel-head">
-            <h2>额度与余额</h2>
-            <button type="button" className="usage-action usage-refresh" onClick={() => load(true)} disabled={loading || !link.url}>
-              {loading ? "刷新中…" : "刷新额度"}
-            </button>
-          </header>
-          <div className="usage-list">
-            {refreshError && <div className="usage-note error" role="status">订阅额度刷新失败，请重试。</div>}
-            {shown.length === 0 && balances.length === 0 && !refreshError && <div className="usage-note">{loading ? "正在读取额度…" : "没有要显示的额度。可前往「设置 → 额度」选择。"}</div>}
-            {shown.length > 0 && (
-              <section className="usage-group" aria-label="订阅额度">
-                <h3>订阅额度</h3>
-                <div className="usage-group-body">
-                  {primaryAccounts.map((u) => <UsageAccount key={keyOf(u)} usage={u} now={now} remainingBar />)}
-                  {others.length > 0 && (
-                    <div className="usage-others" data-testid="usage-others">
-                      <button type="button" className="usage-others-toggle" aria-expanded={othersOpen} onClick={toggleOthers} data-testid="usage-others-toggle">
-                        <span>其他 Claude 账号（{others.length}）</span>
-                        {othersOpen ? <IconChevronUp /> : <IconChevronDown />}
-                      </button>
-                      {othersOpen && others.map((u) => (
-                        <UsageAccount
-                          key={keyOf(u)}
-                          usage={u}
-                          now={now}
-                          remainingBar
-                          action={
-                            <button
-                              type="button"
-                              className="usage-action usage-switch"
-                              disabled={!!switching || busy}
-                              title={busy ? "有 Claude 会话正在进行，等它结束（或停止）后再切换" : `切换到「${u.account!.label}」：之后 Claude 订阅的会话都用这个账号`}
-                              onClick={() => void switchTo(u)}
-                              data-testid="usage-switch"
-                            >
-                              {switching === u.account!.id ? "切换中…" : "切换"}
-                            </button>
-                          }
-                        />
-                      ))}
-                      {othersOpen && busy && <div className="usage-others-note usage-note">有 Claude 会话正在进行，结束（或停止）后才能切换。</div>}
-                      {switchError && <div className="usage-others-note usage-note error" role="alert">{switchError}</div>}
-                    </div>
-                  )}
-                </div>
-              </section>
-            )}
-            {balances.length > 0 && (
-              <section className="usage-group" aria-label="渠道余额">
-                <h3>渠道余额</h3>
-                <div className="usage-group-body">
-                  {balances.map((p) => <BalanceAccount key={p.id} link={link} profile={p} />)}
-                </div>
-              </section>
-            )}
-          </div>
+          {panelBody}
         </section>
       )}
       <button type="button" className="usage-toggle" aria-expanded={open} aria-controls={open ? "nav-usage-panel" : undefined} onClick={toggle} title={open ? "收起额度" : "展开额度：订阅用量和渠道余额"}>
@@ -216,6 +268,40 @@ export function UsageFooter({ link, live, sessions = [] }: { link: HostLink; liv
         </span>
       </button>
     </div>
+  );
+}
+
+/** Popover beside the collapsed left rail (2026-12-04): shows Host status and usage without expanding the sidebar. */
+function RailUsagePopover({
+  anchor,
+  trigger,
+  onClose,
+  children,
+}: {
+  anchor: { left: number; bottom: number };
+  trigger: HTMLButtonElement | null;
+  onClose(): void;
+  children: ReactNode;
+}) {
+  const box = useRef<HTMLElement>(null);
+  useMenuDismiss(box, onClose, { trigger: trigger ?? undefined });
+  const style = {
+    left: anchor.left,
+    bottom: anchor.bottom,
+    "--rail-usage-bottom": `${anchor.bottom}px`,
+  } as CSSProperties;
+  return (
+    <section
+      ref={box}
+      className="usage-panel-nav usage-rail-popover"
+      id="nav-usage-panel"
+      role="dialog"
+      aria-label="Host 状态与额度"
+      data-testid="usage-list"
+      style={style}
+    >
+      {children}
+    </section>
   );
 }
 

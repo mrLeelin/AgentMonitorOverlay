@@ -399,6 +399,10 @@ export function App() {
             <ShortcutMenu label="最近会话" icon={<RecentGlyph />} items={recent} empty="还没有最近会话" />
             <ShortcutMenu label="待你处理" icon={<NeedsGlyph />} items={() => waiting} count={waiting.length} empty="当前没有待处理事项" />
           </>}
+          railShortcuts={<>
+            <ShortcutMenu label="最近会话" icon={<RecentGlyph />} items={recent} empty="还没有最近会话" rail />
+            <ShortcutMenu label="待你处理" icon={<NeedsGlyph />} items={() => waiting} count={waiting.length} empty="当前没有待处理事项" rail />
+          </>}
           onScope={(s) => {
             setScope(s);
             // 切专题只换画布内容；全部任务和项目仍打开看板。

@@ -58,6 +58,8 @@ interface ScopeNavProps {
   teamBoard?: { open: boolean; toggle(): void };
   bots?: BotsNavActions;
   shortcuts?: ReactNode;
+  /** Icon-only shortcuts for the 48px collapsed rail (2026-12-04). */
+  railShortcuts?: ReactNode;
   onScope(scope: Scope): void;
   /**
    * 全景 (测试功能, 11-04, the user's call): its own entry under 全部任务 — later the list of panoramas, one for now. Left
@@ -79,7 +81,7 @@ function readFolded(): Record<PinKind, boolean> {
  * pinned (they come first, here and wherever they are picked) and each section folds down to its pinned entries. The
  * lists scroll between the fixed top and the Host / usage footer.
  */
-export function ScopeNav({ link, workspaces, topics, tasks, sessions = [], profiles, scope, live, onScope, onSettings, teamBoard, bots, shortcuts, panorama }: ScopeNavProps) {
+export function ScopeNav({ link, workspaces, topics, tasks, sessions = [], profiles, scope, live, onScope, onSettings, teamBoard, bots, shortcuts, railShortcuts, panorama }: ScopeNavProps) {
   const [adding, setAdding] = useState(false);
   const [newTopic, setNewTopic] = useState<string | null>(null);
   const [path, setPath] = useState("");
@@ -136,6 +138,7 @@ export function ScopeNav({ link, workspaces, topics, tasks, sessions = [], profi
   const groupFolded = useStoredIds(GROUP_FOLD_KEY);
   const [groupMenu, setGroupMenu] = useState<{ kind: PinKind; id: string; x: number; y: number } | null>(null);
   const [editingGroup, setEditingGroup] = useState<EditingGroup | null>(null);
+  const [railPicker, setRailPicker] = useState<{ kind: "project" | "topic"; x: number; y: number } | null>(null);
   const saveGroups = async (kind: PinKind, next: readonly NavGroup[]) => {
     await call(link, "PUT /api/settings", {}, kind === "project" ? { projectGroups: toProjectGroups(next) } : { topicGroups: toTopicGroups(next) });
   };
@@ -425,30 +428,100 @@ export function ScopeNav({ link, workspaces, topics, tasks, sessions = [], profi
   }
 
   const teamButton = teamBoard && (
-    <button type="button" className="nav-row nav-shortcut wb-nav-team" aria-label="团队任务" aria-pressed={teamBoard.open}
+    <button type="button" className={collapsed ? "nav-rail-btn" : "nav-row nav-shortcut wb-nav-team"} aria-label="团队任务" aria-pressed={teamBoard.open}
       title={teamBoard.open ? "返回本地任务" : "团队任务"} onClick={teamBoard.toggle}>
       <BoardGlyph />{!collapsed && <span className="name">团队任务</span>}
     </button>
   );
 
+  const openRailPicker = (kind: "project" | "topic", el: HTMLElement) => {
+    const r = el.getBoundingClientRect();
+    setRailPicker((cur) => cur?.kind === kind ? null : { kind, x: r.right + 8, y: r.top });
+  };
+
   if (collapsed)
     return (
+      <>
       <nav className="scope-nav collapsed" aria-label="范围">
+        <button type="button" className="nav-rail-btn" aria-label="展开左栏" title="展开左栏" onClick={() => setCollapsed(false)} data-testid="nav-expand">
+          <FoldIcon dir="right" />
+        </button>
+        <div className="nav-rail-sep" aria-hidden="true" />
         {teamButton}
-        {bots && <button type="button" className="fold-btn" aria-label="打开 Bots 工作台" aria-current={bots.current} title="打开 Bots 工作台" onClick={() => bots.open()}><IconAgent /></button>}
+        <button
+          type="button"
+          className="nav-rail-btn"
+          data-testid="nav-rail-all"
+          aria-label={`全部任务（${liveTasks.length}）`}
+          title={`全部任务（${liveTasks.length}）`}
+          aria-current={scope.kind === "all" && !teamBoard?.open && !panorama?.current && !bots?.current}
+          onClick={() => onScope({ kind: "all" })}
+        >
+          <BoardGlyph />
+          {liveTasks.length > 0 && <span className="nav-rail-pip">{liveTasks.length > 99 ? "99+" : liveTasks.length}</span>}
+        </button>
+        {railShortcuts}
+        {bots && <button type="button" className="nav-rail-btn" aria-label="打开 Bots 工作台" aria-current={bots.current} title="打开 Bots 工作台" onClick={() => bots.open()}><IconAgent /></button>}
+        <div className="nav-rail-sep" aria-hidden="true" />
+        <button
+          type="button"
+          className="nav-rail-btn"
+          data-testid="nav-rail-projects"
+          aria-label="切换项目"
+          aria-haspopup="menu"
+          aria-expanded={railPicker?.kind === "project"}
+          aria-current={scope.kind === "workspace" && !teamBoard?.open && !panorama?.current && !bots?.current}
+          title={scope.kind === "workspace" ? `当前项目：${projects.find((w) => w.id === scope.id)?.name ?? "项目"}（点击切换）` : `项目（${projects.length}）`}
+          onClick={(e) => openRailPicker("project", e.currentTarget)}
+        >
+          <NavKindIcon kind="project" />
+          {waiting.project.size > 0 && <span className="nav-rail-dot attention" aria-hidden="true" />}
+        </button>
+        <button
+          type="button"
+          className="nav-rail-btn"
+          data-testid="nav-rail-topics"
+          aria-label="切换专题"
+          aria-haspopup="menu"
+          aria-expanded={railPicker?.kind === "topic"}
+          aria-current={scope.kind === "topic" && !teamBoard?.open && !panorama?.current && !bots?.current}
+          title={scope.kind === "topic" ? `当前专题：${liveTopics.find((t) => t.id === scope.id)?.title ?? "专题"}（点击切换）` : `专题（${liveTopics.length}）`}
+          onClick={(e) => openRailPicker("topic", e.currentTarget)}
+        >
+          <NavKindIcon kind="topic" />
+          {waiting.topic.size > 0 && <span className="nav-rail-dot attention" aria-hidden="true" />}
+        </button>
         <span className="spacer" />
+        <UsageFooter link={link} live={live} sessions={sessions} rail />
         {onSettings && (
-          <button type="button" className="fold-btn nav-settings-folded" onClick={onSettings} aria-label="设置" title="设置">
-            <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true">
+          <button type="button" className="nav-rail-btn nav-settings-folded" onClick={onSettings} aria-label="设置" title={settingsTitle}>
+            <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
               <path d="M6.9 1.5h2.2l.4 1.8 1.2.5 1.6-1 1.5 1.5-1 1.6.5 1.2 1.8.4v2.2l-1.8.4-.5 1.2 1 1.6-1.5 1.5-1.6-1-1.2.5-.4 1.8H6.9l-.4-1.8-1.2-.5-1.6 1-1.5-1.5 1-1.6-.5-1.2-1.8-.4V6.9l1.8-.4.5-1.2-1-1.6 1.5-1.5 1.6 1 1.2-.5Z" />
               <circle cx="8" cy="8" r="2.2" />
             </svg>
           </button>
         )}
-        <button type="button" className="fold-btn" aria-label="展开左栏" title="展开左栏" onClick={() => setCollapsed(false)} data-testid="nav-expand">
-          <FoldIcon dir="right" />
-        </button>
       </nav>
+      {railPicker && (
+        <ContextMenu at={{ x: railPicker.x, y: railPicker.y }} label={railPicker.kind === "project" ? "切换项目" : "切换专题"} onClose={() => setRailPicker(null)} testId="nav-rail-menu">
+          {railPicker.kind === "project" ? (
+            lists.project.length ? lists.project.map((w) => (
+              <button key={w.id} type="button" role="menuitemradio" aria-checked={scope.kind === "workspace" && scope.id === w.id}
+                onClick={() => { setRailPicker(null); onScope({ kind: "workspace", id: w.id }); }}>
+                {w.name}
+              </button>
+            )) : <span className="menu-note">还没有项目</span>
+          ) : (
+            lists.topic.length ? lists.topic.map((t) => (
+              <button key={t.id} type="button" role="menuitemradio" aria-checked={scope.kind === "topic" && scope.id === t.id}
+                onClick={() => { setRailPicker(null); onScope({ kind: "topic", id: t.id }); }}>
+                {t.title}
+              </button>
+            )) : <span className="menu-note">还没有专题</span>
+          )}
+        </ContextMenu>
+      )}
+      </>
     );
 
   return (

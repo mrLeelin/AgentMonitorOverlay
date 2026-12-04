@@ -47,8 +47,8 @@ export function pendingItems(state: StateSnapshot, decisions: readonly DecisionR
   return items;
 }
 
-export function ShortcutMenu({ label, icon, items, empty, count, toolbar = false }: {
-  label: string; icon: ReactNode; items(): ShortcutItem[]; empty: string; count?: number; toolbar?: boolean;
+export function ShortcutMenu({ label, icon, items, empty, count, toolbar = false, rail = false }: {
+  label: string; icon: ReactNode; items(): ShortcutItem[]; empty: string; count?: number; toolbar?: boolean; rail?: boolean;
 }) {
   const id = useId();
   const panel = useRef<HTMLDivElement>(null);
@@ -58,10 +58,13 @@ export function ShortcutMenu({ label, icon, items, empty, count, toolbar = false
   const closeOnBlur = (event: FocusEvent) => {
     if (event.relatedTarget !== trigger.current && !panel.current?.contains(event.relatedTarget)) panel.current?.hidePopover();
   };
+  const cls = toolbar ? "wb-bell" : rail ? "nav-rail-btn" : "nav-row nav-shortcut";
   return <>
-    <button ref={trigger} type="button" className={toolbar ? "wb-bell" : "nav-row nav-shortcut"} popoverTarget={id} aria-label={label} onBlur={closeOnBlur}
-      aria-expanded={open} aria-controls={id} title={toolbar ? label : undefined}>
-      {icon}{!toolbar && <span className="name">{label}</span>}{count !== undefined && <span className="nav-count">{count}</span>}
+    <button ref={trigger} type="button" className={cls} popoverTarget={id} aria-label={label} onBlur={closeOnBlur}
+      aria-expanded={open} aria-controls={id} title={toolbar || rail ? (count ? `${label}（${count}）` : label) : undefined}>
+      {icon}{!toolbar && !rail && <span className="name">{label}</span>}
+      {rail && count !== undefined && count > 0 && <span className="nav-rail-pip attention">{count > 99 ? "99+" : count}</span>}
+      {!rail && count !== undefined && <span className="nav-count">{count}</span>}
     </button>
     <div id={id} ref={panel} className={toolbar ? "wb-shortcuts below" : "wb-shortcuts beside"} popover="auto"
       role="region" aria-label={label} onBlur={closeOnBlur} onToggle={e => setOpen(e.newState === "open")}>
