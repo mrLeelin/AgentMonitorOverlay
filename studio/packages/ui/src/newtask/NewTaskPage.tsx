@@ -620,7 +620,7 @@ export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], pr
                   aria-haspopup="dialog"
                   aria-expanded={(!!worktreeWorkspace && worktreeDialog === worktreeWorkspace) || (leadWorktreeAvailable && leadWorktreeDialog)}
                   aria-pressed={worktreeActive}
-                  title={worktree ? `独立工作树 · ${worktree.branch ?? "当前提交"}` : leadWorktreeOn ? "独立工作树：Git 项目里主控和执行任务共用一棵工作树，主控只读" : leadWorktreeAvailable ? "独立工作树已关闭：主控和执行任务都在项目原目录" : worktreeWorkspace ? "分支与工作树" : resume ? "接续已有会话时无法设置分支与工作树" : localLead ? "主控任务使用当前项目，执行任务可以设置工作树" : "选择项目后可设置分支与工作树"}
+                  title={worktree ? `新建工作树 · ${worktree.branch ?? "当前提交"}` : leadWorktreeOn ? "独立工作树：Git 项目里主控和执行任务共用一棵工作树，主控只读" : leadWorktreeAvailable ? "独立工作树已关闭：主控和执行任务都在项目原目录" : worktreeWorkspace ? "分支与工作树" : resume ? "接续已有会话时无法设置分支与工作树" : localLead ? "主控任务使用当前项目，执行任务可以设置工作树" : "选择项目后可设置分支与工作树"}
                   disabled={busy || (!worktreeWorkspace && !leadWorktreeAvailable)}
                   onClick={() => {
                     if (leadWorktreeAvailable) setLeadWorktreeDialog(true);

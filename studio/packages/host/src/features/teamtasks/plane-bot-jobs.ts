@@ -5,7 +5,8 @@ import { DEFAULT_PLANE_BOT_CONCURRENCY, inTurn, isCommon, planeBotTopicTaskCount
 import { activeManagementTerm, leadBotUnavailable } from "../../core/bot-lead-access.js";
 import type { FeatureHost } from "../../core/feature.js";
 import { HostError } from "../../core/shared.js";
-import { assertPlaneManagedBase, inPlaneBotWorktree, planeBotWorkerSession, planeGitHead, planeManagedScope, planeProjectPathBlocked, planeSelfTestOwner, registerPlaneSharedTree, registerPlaneSharedUnity, usesPlaneLeadTree, usesPlaneSharedCheckout, usesPlaneSharedUnity } from "../../store/plane-bot.js";
+import { underIncludingArchived } from "../../store/lead-tree.js";
+import { assertPlaneManagedBase, inPlaneBotWorktree, planeBotWorkerSession, planeGitHead, planeManagedScope, planeProjectPathBlocked, planeSelfTestOwner, planeWorktreeRetentionDays, registerPlaneSharedTree, registerPlaneSharedUnity, usesPlaneLeadTree, usesPlaneSharedCheckout, usesPlaneSharedUnity, type PlaneManagedScope } from "../../store/plane-bot.js";
 import { git, parseNameStatus } from "../gitreview/git.js";
 import { forkGitOptions } from "../sessions/fork-worktree.js";
 import type { TeamBoardHost } from "./board.js";
@@ -196,6 +197,14 @@ export class PlaneBotJobs {
   readonly unityReviews: PlaneUnityReviews;
   private readonly pendingOriginalReviews = new Set<string>();
   private readonly stallTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  private reclaimTimer?: ReturnType<typeof setInterval>;
+  private reclaimStartup?: ReturnType<typeof setImmediate>;
+  private stopReclaiming = false;
+  private reclaimPass?: Promise<void>;
+  private readonly restoringTopics = new Map<string, Promise<void>>();
+  private readonly reclaimErrors = new Map<string, string>();
+  reclaimExecution?: (scope: PlaneManagedScope, result: TaskResult, eligible: () => boolean) => Promise<void>;
+  restoreExecution?: (scope: PlaneManagedScope, result: TaskResult) => Promise<void>;
   managedIdleGraceMs = 45_000;
 
   private originalScope(job: JobRow) {
@@ -208,6 +217,122 @@ export class PlaneBotJobs {
   private managedBase(path: string, job: JobRow): string | null {
     const branch = this.originalReviews.developmentBranch(path, !!job.use_worktree);
     return branch ? planeGitHead(path, branch) : null;
+  }
+
+  startWorktreeReclamation(): void {
+    if (this.reclaimTimer) return;
+    this.stopReclaiming = false;
+    const poll = () => void this.reclaimArchivedWorktrees().catch((error: unknown) => this.host.log(`Plane worktree reclamation: ${String(error)}`));
+    this.reclaimTimer = setInterval(poll, 60_000).unref();
+    this.reclaimStartup = setImmediate(poll).unref();
+  }
+
+  async stopWorktreeReclamation(): Promise<void> {
+    this.stopReclaiming = true;
+    clearImmediate(this.reclaimStartup);
+    clearInterval(this.reclaimTimer);
+    this.reclaimTimer = undefined;
+    await this.reclaimPass?.catch(() => undefined);
+  }
+
+  reclaimArchivedWorktrees(at = Date.now()): Promise<void> {
+    if (this.reclaimPass) return this.reclaimPass;
+    this.reclaimPass = this.scanArchivedWorktrees(at).finally(() => { this.reclaimPass = undefined; });
+    return this.reclaimPass;
+  }
+
+  private archivedExecution(rootId: string, topicId: string) {
+    const root = this.store.getTask(rootId);
+    if (!root?.archivedAt || root.topicId !== topicId || !this.store.getTopic(topicId)?.archivedAt) return;
+    const scope = planeManagedScope(this.store, rootId);
+    const result = this.host.orchestration.results(rootId).at(-1);
+    if (!scope?.use_worktree || !scope.approved_at || scope.root_task_id !== rootId || result?.state !== "accepted" ||
+        result.planePlanHash !== scope.plan_hash) return;
+    return { scope, result };
+  }
+
+  private archivedRoots(topicId: string): { rootId: string }[] {
+    return this.store.db.prepare("SELECT root_task_id AS rootId FROM plane_bot_jobs WHERE topic_id = ? AND root_task_id IS NOT NULL AND manual_intake = 1 AND use_worktree = 1")
+      .all(topicId) as { rootId: string }[];
+  }
+
+  /** Manual and scheduled removal must preserve the same Plane delivery and restoration evidence. */
+  worktreeReclamation(rootId: string) {
+    const topicId = this.store.getTask(rootId)?.topicId;
+    const topic = topicId ? this.store.getTopic(topicId) : undefined;
+    if (!topicId || !topic?.archivedAt) return;
+    const job = this.archivedExecution(rootId, topicId);
+    if (!job || !this.archivedRoots(topicId).some((root) => root.rootId === rootId)) return;
+    const { scope, result } = job;
+    const id = scope.job_id;
+    const integration = { id, taskId: rootId, planHash: scope.plan_hash, path: scope.project_path };
+    const eligible = () => {
+      if (this.archiving.has(id) || this.restoringTopics.has(topicId) || this.feedback.isReopening(id) || this.pendingReturn(id) ||
+          this.store.listTasks().some((task) => task.topicId === topicId && !task.archivedAt)) return false;
+      const current = this.archivedExecution(rootId, topicId);
+      return current?.result.id === result.id && current.scope.plan_hash === scope.plan_hash &&
+        this.originalReviews.containsIntegratedDelivery(integration, result.id);
+    };
+    if (!this.originalReviews.integratedDelivery(integration, result.id) || !eligible()) return;
+    const days = planeWorktreeRetentionDays(this.store), archivedAt = Date.parse(topic.archivedAt);
+    return { scope, result, eligible, reclaimAt: days === null || !Number.isFinite(archivedAt) ? null : new Date(archivedAt + days * 86_400_000).toISOString() };
+  }
+
+  /** Keep the proof and restore path available independently of the general archived-task deletion delay. */
+  retainedWorktreeTasks(topicId: string): ReadonlySet<string> {
+    const tasks = new Set<string>();
+    for (const { rootId } of this.archivedRoots(topicId)) {
+      const job = this.archivedExecution(rootId, topicId);
+      if (!job) continue;
+      const { scope, result } = job;
+      if (!this.originalReviews.integratedDelivery({ id: scope.job_id, taskId: rootId, planHash: scope.plan_hash, path: scope.project_path }, result.id)) continue;
+      tasks.add(rootId);
+      for (const member of underIncludingArchived(this.store, rootId)) tasks.add(member.id);
+    }
+    return tasks;
+  }
+
+  private async scanArchivedWorktrees(at: number): Promise<void> {
+    if (this.stopReclaiming || !this.store.db.isOpen || !this.reclaimExecution || planeWorktreeRetentionDays(this.store) === null) return;
+    const candidates = this.store.db.prepare(`SELECT j.id, j.root_task_id AS rootId, j.topic_id AS topicId
+      FROM plane_bot_jobs j JOIN tasks t ON t.id = j.root_task_id JOIN topics p ON p.id = j.topic_id
+      WHERE j.manual_intake = 1 AND j.use_worktree = 1 AND j.archived_at IS NULL AND t.archived_at IS NOT NULL AND p.archived_at IS NOT NULL`)
+      .all() as Array<{ id: string; rootId: string; topicId: string }>;
+    for (const { id, rootId, topicId } of candidates) {
+      if (this.stopReclaiming) break;
+      const job = this.worktreeReclamation(rootId);
+      if (!job || job.scope.job_id !== id) continue;
+      const { scope, result } = job;
+      const eligible = () => {
+        const days = planeWorktreeRetentionDays(this.store);
+        const archivedAt = Date.parse(this.store.getTopic(topicId)?.archivedAt ?? "");
+        return !this.stopReclaiming && days !== null && Number.isFinite(archivedAt) && at - archivedAt >= days * 86_400_000 && job.eligible();
+      };
+      try {
+        await this.reclaimExecution(scope, result, eligible);
+        this.reclaimErrors.delete(id);
+      } catch (error) {
+        const message = String(error);
+        if (this.reclaimErrors.get(id) !== message) this.host.log(`Plane worktree reclamation for ${id}: ${message}`);
+        this.reclaimErrors.set(id, message);
+      }
+    }
+  }
+
+  restoreTopicWorktrees(topicId: string): Promise<void> {
+    const prior = this.restoringTopics.get(topicId);
+    if (prior) return prior;
+    const restore = this.restoreArchivedWorktrees(topicId).finally(() => { this.restoringTopics.delete(topicId); });
+    this.restoringTopics.set(topicId, restore);
+    return restore;
+  }
+
+  private async restoreArchivedWorktrees(topicId: string): Promise<void> {
+    if (!this.restoreExecution) return;
+    for (const { rootId } of this.archivedRoots(topicId)) {
+      const job = this.archivedExecution(rootId, topicId);
+      if (job) await this.restoreExecution(job.scope, job.result);
+    }
   }
 
   async originalReview(taskId: string, input: PlaneOriginalReviewAction): Promise<PlaneBotJob> {

@@ -24,6 +24,7 @@ interface PurgeSet {
  */
 export class DataFeature extends Feature<"attachments" | "projects"> {
   private cleanupTimer: ReturnType<typeof setInterval> | undefined;
+  retainedWorktreeTasks?: (topicId: Id) => ReadonlySet<Id>;
 
   retention(): ArchiveRetention {
     const raw = this.store.getKv(RETENTION_KEY)?.value;
@@ -59,8 +60,14 @@ export class DataFeature extends Feature<"attachments" | "projects"> {
     const { taskRetentionDays } = this.retention();
     if (taskRetentionDays === null) return [];
     const deleted: Id[] = [];
+    const retainedTopics = new Map<Id, ReadonlySet<Id>>();
     for (const task of this.store.listTasks()) {
       if (!task.archivedAt || Date.parse(task.archivedAt) > now - taskRetentionDays * DAY_MS || !Number.isFinite(Date.parse(task.archivedAt))) continue;
+      if (task.topicId && this.retainedWorktreeTasks) {
+        const retained = retainedTopics.get(task.topicId) ?? this.retainedWorktreeTasks(task.topicId);
+        retainedTopics.set(task.topicId, retained);
+        if (retained.has(task.id)) continue;
+      }
       try {
         this.purge("task", task.id);
         deleted.push(task.id);

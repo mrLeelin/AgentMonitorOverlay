@@ -634,6 +634,11 @@ export class Store extends DocumentStore {
     return r && { value: str(r.value), updatedAt: str(r.updated_at) };
   }
 
+  listKv(prefix: string): { key: string; value: string; updatedAt: string }[] {
+    return (this.db.prepare("SELECT key, value, updated_at FROM kv WHERE key >= ? AND key < ? ORDER BY key")
+      .all(prefix, prefix + "\uffff") as Row[]).map((row) => ({ key: str(row.key), value: str(row.value), updatedAt: str(row.updated_at) }));
+  }
+
   setKv(key: string, value: string): { value: string; updatedAt: string } {
     const updatedAt = this.timestamp();
     this.db

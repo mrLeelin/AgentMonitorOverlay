@@ -12,6 +12,7 @@ import type { DutyRoutes } from "./duty.js";
 import type { BotRoutes } from "./bots.js";
 import type { BotLeadOperationReceipt, BotLeadRoutes, BotLeadTaskState, BotLeadTermSummary } from "./bot-leads.js";
 import type { WorktreeIntegrationRequirement, WorktreeIntegrationRoutes } from "./worktree-integrations.js";
+import type { WorktreeRoutes } from "./worktrees.js";
 import type { FileRoutes } from "./files.js";
 import type { GitReviewRoutes } from "./gitreview.js";
 import type { MaintenanceRoutes } from "./maintenance.js";
@@ -274,6 +275,9 @@ export interface NetworkTestResult {
   checks: Array<{ name: string; ok: boolean; message: string }>;
 }
 
+export const PLANE_WORKTREE_RETENTION_DAYS = [1, 3, 7, 14, 30, 90] as const;
+export type PlaneWorktreeRetentionDays = typeof PLANE_WORKTREE_RETENTION_DAYS[number];
+
 export interface StudioSettings {
   network?: NetworkSettings;
   /**
@@ -287,6 +291,8 @@ export interface StudioSettings {
   disabledFeatures: OptionalFeature[];
   /** This installation shows the team board and allows its Host routes and MCP tools. */
   teamTasksEnabled?: boolean;
+  /** Days after local topic archive. Null means retain the execution worktrees. */
+  planeWorktreeRetentionDays?: PlaneWorktreeRetentionDays | null;
   botsEnabled?: boolean;
   confirmBotHomeReset?: boolean;
   /** Features still being tried out that the person turned on (设置 → 测试功能); off by default. */
@@ -641,6 +647,7 @@ export interface HostRoutes
     FileRoutes,
     GitReviewRoutes,
     MaintenanceRoutes,
+    WorktreeRoutes,
     MarkRoutes,
     McpRoutes,
     OpenInRoutes,
@@ -743,7 +750,7 @@ export interface HostRoutes
   /** The file itself; also accepts `?token=` so an <img> can load it. */
   "GET /api/attachments/:id": { req: void; res: Blob };
   /** `commonDir`: moves the common space to this folder (created if missing; it must not be a registered project). */
-  "PUT /api/settings": { req: { network?: NetworkSettings; commonDir?: string; devUiDir?: string | null; presets?: SessionPreset[]; disabledFeatures?: OptionalFeature[]; experimentalFeatures?: ExperimentalFeature[]; teamTasksEnabled?: boolean; botsEnabled?: boolean; confirmBotHomeReset?: boolean; teamAutoSend?: boolean; shellHelp?: boolean; scratchpadShortcut?: string; modelPrefs?: Record<string, ModelPrefs | null>; scratchpadSafeNewlines?: boolean; quotaDisplay?: Record<string, QuotaDisplay | null>; quickModels?: QuickModel[]; autoCompactTokens?: number | null; autoCompactProfiles?: Record<string, AutoCompactChoice | null>; projectGroups?: Array<Omit<ProjectGroup, "id"> & { id?: Id }>; topicGroups?: Array<Omit<TopicGroup, "id"> & { id?: Id }>; subsessionNotes?: SubsessionNote[] }; res: StudioSettings };
+  "PUT /api/settings": { req: { network?: NetworkSettings; commonDir?: string; devUiDir?: string | null; presets?: SessionPreset[]; disabledFeatures?: OptionalFeature[]; experimentalFeatures?: ExperimentalFeature[]; teamTasksEnabled?: boolean; planeWorktreeRetentionDays?: PlaneWorktreeRetentionDays | null; botsEnabled?: boolean; confirmBotHomeReset?: boolean; teamAutoSend?: boolean; shellHelp?: boolean; scratchpadShortcut?: string; modelPrefs?: Record<string, ModelPrefs | null>; scratchpadSafeNewlines?: boolean; quotaDisplay?: Record<string, QuotaDisplay | null>; quickModels?: QuickModel[]; autoCompactTokens?: number | null; autoCompactProfiles?: Record<string, AutoCompactChoice | null>; projectGroups?: Array<Omit<ProjectGroup, "id"> & { id?: Id }>; topicGroups?: Array<Omit<TopicGroup, "id"> & { id?: Id }>; subsessionNotes?: SubsessionNote[] }; res: StudioSettings };
   /** Models (with reasoning efforts) and permission settings of a profile, asked from its CLI. */
   "GET /api/profiles/:id/choices": { req: void; res: ProfileChoices };
   "GET /api/credentials": { req: void; res: CredentialStatus[] };

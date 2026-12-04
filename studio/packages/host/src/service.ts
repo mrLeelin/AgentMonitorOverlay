@@ -44,6 +44,7 @@ import { SharedContextFeature } from "./features/sharedcontext/service.js";
 import { ChatFilesFeature } from "./features/chatfiles/service.js";
 import { CliFeature } from "./features/cli/service.js";
 import { DataFeature } from "./features/datamgmt/service.js";
+import { WorktreesFeature } from "./features/worktrees/service.js";
 import { StatsFeature } from "./features/stats/service.js";
 import { ChannelsFeature } from "./features/channels/service.js";
 import { MaintenanceFeature } from "./features/maintenance/service.js";
@@ -95,6 +96,7 @@ export class HostService extends EventEmitter<HostServiceEvents> {
   readonly chatFiles: ChatFilesFeature = new ChatFilesFeature(this);
   readonly cli: CliFeature = new CliFeature(this);
   readonly data: DataFeature = new DataFeature(this);
+  readonly worktrees: WorktreesFeature = new WorktreesFeature(this);
   readonly stats: StatsFeature = new StatsFeature(this);
   readonly channels: ChannelsFeature = new ChannelsFeature(this);
   readonly dsh: DshFeature = new DshFeature(this);
@@ -170,8 +172,14 @@ export class HostService extends EventEmitter<HostServiceEvents> {
     this.wireTaskWorkflow(router);
     router.checkLeadStart = (input) => this.botLeads.assertStart(input);
     router.checkLeadTurn = (sessionId) => this.botLeads.assertTurn(sessionId);
-    router.checkLeadBoundary = (sessionId) => this.botLeads.assertOrdinarySession(sessionId);
-    router.checkLeadRestore = (sessionId) => this.botLeads.assertSessionRestore(sessionId);
+    router.checkLeadBoundary = (sessionId) => {
+      this.worktrees.assertAvailable(this.store.getSession(sessionId)?.cwd);
+      this.botLeads.assertOrdinarySession(sessionId);
+    };
+    router.checkLeadRestore = (sessionId) => {
+      this.worktrees.assertAvailable(this.store.getSession(sessionId)?.cwd);
+      this.botLeads.assertSessionRestore(sessionId);
+    };
     router.checkLeadOptions = (sessionId, options) => this.botLeads.assertSessionOptions(sessionId, options);
     router.setBotSkillContext((input) => this.bots.chatSkillContext(input));
     router.setMessageContext({
@@ -256,14 +264,28 @@ export class HostService extends EventEmitter<HostServiceEvents> {
     this.orchestration.assertLeadTreeEvidence = (task, worktrees) => this.taskPlans.worktrees.assertLeadTreeEvidence(task, worktrees);
     this.orchestration.assertSharedUnityAcceptance = (taskId, result) => this.teamTasks.planeBots.assertSharedUnityAcceptance(taskId, result);
     this.orchestration.queuePlaneReturn = (taskId, resultId) => this.teamTasks.planeBots.queueEngineeringReturn(taskId, resultId);
+    this.teamTasks.planeBots.reclaimExecution = (scope, result, eligible) => this.taskPlans.worktrees.reclaimPlaneExecution(scope, result, eligible);
+    this.teamTasks.planeBots.restoreExecution = (scope, result) => this.taskPlans.worktrees.restorePlaneExecution(scope, result);
+    this.topics.restorePlaneWorktrees = (topicId) => this.teamTasks.planeBots.restoreTopicWorktrees(topicId);
+    this.data.retainedWorktreeTasks = (topicId) => this.teamTasks.planeBots.retainedWorktreeTasks(topicId);
     this.taskPlans.appointPlannedLead = (task, bot, plan, key, run) => this.botLeads.appointPlannedLead(task, bot, plan, key, run);
     this.botLeads.openingRoleCard = (task, term) => botLeadRoleCardFor(this, task, term);
-    this.on("event", (event) => this.dispatchTiming.observe(event));
+    this.on("event", (event) => {
+      this.dispatchTiming.observe(event);
+      if (event.type === "session.upserted") this.worktrees.noteArchivedSession(event.session);
+      if (event.type === "item.updated" && event.item.type === "background" && event.item.endedAt) {
+        const session = this.store.getSession(event.item.sessionId);
+        if (session) this.worktrees.noteArchivedSession(session, event.item.endedAt);
+      }
+    });
     this.tasks.leadHandoffsUnblocked = () => { void this.botLeads.flush(); };
     this.tasks.prepareWorktree = (taskId, beforeAllocate) => this.taskPlans.worktrees.prepare(taskId, beforeAllocate);
     this.tasks.startLeadTree = (rootId, useTree) => this.taskPlans.worktrees.startLeadTree(rootId, useTree);
     this.tasks.moveLeadHome = (rootId) => this.taskPlans.worktrees.moveLeadHome(rootId);
-    router.checkTaskWorktree = (taskId, cwd, work) => this.taskPlans.worktrees.assertStartable(taskId, cwd ?? "", work);
+    router.checkTaskWorktree = (taskId, cwd, work) => {
+      this.worktrees.assertAvailable(cwd);
+      this.taskPlans.worktrees.assertStartable(taskId, cwd ?? "", work);
+    };
     router.checkTaskDependencies = (taskId, purpose, sessionId, confirmed) => this.taskPlans.assertDependencyExecution(taskId, purpose, sessionId, confirmed);
   }
 

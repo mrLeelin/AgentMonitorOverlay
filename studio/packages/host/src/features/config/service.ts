@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, statSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
-import { parseRemoteProfileId, AUTO_COMPACT_MAX, AUTO_COMPACT_MIN, MAX_PROJECT_GROUPS, MAX_QUICK_MODELS, MAX_SUBSESSION_NOTES, SUBSESSION_NOTE_MAX, SUBSESSION_PERMISSIONS, type SubsessionNote, type SubsessionPermission, OPTIONAL_FEATURES, EXPERIMENTAL_FEATURES, type ExperimentalFeature, type ProjectGroup, type TopicGroup, type QuickModel, type AccountUsage, type CredentialStatus, type OptionalFeature, type ProfileChoices, type SessionPreset, type Id, type QuotaDisplay, type StudioSettings } from "@amo-studio/protocol";
+import { PLANE_WORKTREE_RETENTION_DAYS, parseRemoteProfileId, AUTO_COMPACT_MAX, AUTO_COMPACT_MIN, MAX_PROJECT_GROUPS, MAX_QUICK_MODELS, MAX_SUBSESSION_NOTES, SUBSESSION_NOTE_MAX, SUBSESSION_PERMISSIONS, type SubsessionNote, type SubsessionPermission, OPTIONAL_FEATURES, EXPERIMENTAL_FEATURES, type ExperimentalFeature, type ProjectGroup, type TopicGroup, type QuickModel, type AccountUsage, type CredentialStatus, type OptionalFeature, type ProfileChoices, type SessionPreset, type Id, type QuotaDisplay, type StudioSettings } from "@amo-studio/protocol";
 import { localClaudeHome, localClaudeSignedIn } from "../../runtime/claude/claude-login.js";
 import { readAutoCompact, readAutoCompactProfiles, writeAutoCompact, writeAutoCompactProfiles } from "../../runtime/compact.js";
 import { readShellHelp, SHELL_HELP_KEY } from "../../runtime/agent-env.js";
@@ -12,6 +12,7 @@ import { HostError, sessionOptions, boundedText, PRESETS_KEY, MAX_PRESETS, WRITA
 import { Feature } from "../../core/feature.js";
 import { checkNetwork, readNetwork, NETWORK_KEY } from "../../runtime/network.js";
 import { inTurn } from "@amo-studio/protocol";
+import { PLANE_WORKTREE_RETENTION_KEY, planeWorktreeRetentionDays } from "../../store/plane-bot.js";
 import { BOTS_ENABLED_KEY, CONFIRM_BOT_HOME_RESET_KEY, botsEnabled } from "../bots/data.js";
 
 /** Studio settings, 常用预设, model credentials, model choices and subscription usage. */
@@ -40,6 +41,7 @@ export class ConfigFeature extends Feature<"claudeAccounts" | "scratchpad"> {
       presets: this.presets(),
       disabledFeatures: this.disabledFeatures(),
       teamTasksEnabled: this.host.teamTasksEnabled(),
+      planeWorktreeRetentionDays: planeWorktreeRetentionDays(this.store),
       botsEnabled: botsEnabled(this.store),
       confirmBotHomeReset: this.store.getKv(CONFIRM_BOT_HOME_RESET_KEY)?.value !== "0",
       experimentalFeatures: this.experimentalFeatures(),
@@ -245,7 +247,7 @@ export class ConfigFeature extends Feature<"claudeAccounts" | "scratchpad"> {
    * Moves the common space to another folder, replaces the 常用预设 list, turns optional features on or off, sets the
    * scratchpad shortcut (便签) and/or how the Claude subscription signs in (sessions started from then on).
    */
-  updateSettings(input: { network?: unknown; commonDir?: unknown; devUiDir?: unknown; presets?: unknown; disabledFeatures?: unknown; experimentalFeatures?: unknown; teamTasksEnabled?: unknown; botsEnabled?: unknown; confirmBotHomeReset?: unknown; teamAutoSend?: unknown; shellHelp?: unknown; scratchpadShortcut?: unknown; modelPrefs?: unknown; scratchpadSafeNewlines?: unknown; quotaDisplay?: unknown; quickModels?: unknown; autoCompactTokens?: unknown; autoCompactProfiles?: unknown; projectGroups?: unknown; topicGroups?: unknown; subsessionNotes?: unknown }): StudioSettings {
+  updateSettings(input: { network?: unknown; commonDir?: unknown; devUiDir?: unknown; presets?: unknown; disabledFeatures?: unknown; experimentalFeatures?: unknown; teamTasksEnabled?: unknown; planeWorktreeRetentionDays?: unknown; botsEnabled?: unknown; confirmBotHomeReset?: unknown; teamAutoSend?: unknown; shellHelp?: unknown; scratchpadShortcut?: unknown; modelPrefs?: unknown; scratchpadSafeNewlines?: unknown; quotaDisplay?: unknown; quickModels?: unknown; autoCompactTokens?: unknown; autoCompactProfiles?: unknown; projectGroups?: unknown; topicGroups?: unknown; subsessionNotes?: unknown }): StudioSettings {
     for (const [field, key] of [["botsEnabled", BOTS_ENABLED_KEY], ["confirmBotHomeReset", CONFIRM_BOT_HOME_RESET_KEY]] as const) {
       const value = input[field];
       if (value === undefined) continue;
@@ -300,6 +302,11 @@ export class ConfigFeature extends Feature<"claudeAccounts" | "scratchpad"> {
       } catch (err) {
         throw new HostError("bad_request", (err as Error).message);
       }
+    }
+    if (input.planeWorktreeRetentionDays !== undefined) {
+      const days = input.planeWorktreeRetentionDays;
+      if (days !== null && !PLANE_WORKTREE_RETENTION_DAYS.some((value) => days === value)) throw new HostError("bad_request", "请选择列表中的工单工作树回收时间。");
+      this.store.setKv(PLANE_WORKTREE_RETENTION_KEY, days === null ? "" : String(days));
     }
     if (input.teamTasksEnabled !== undefined) {
       if (typeof input.teamTasksEnabled !== "boolean") throw new HostError("bad_request", "teamTasksEnabled must be true or false");

@@ -43,6 +43,7 @@ const GRAPH: Record<string, string[]> = {
   teamtasks: ["botleads", "bots", "orchestration", "sessions", "tasks", "topicdocs", "topics"],
   topics: ["tasks"],
   viewpacks: ["remote"],
+  worktrees: ["taskplans", "tasks", "teamtasks"],
 };
 
 /**

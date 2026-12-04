@@ -4,6 +4,7 @@ import { Feature } from "../../core/feature.js";
 import { boundedText, HostError, isRemoteCopy } from "../../core/shared.js";
 import type { DutyFeature } from "../duty/service.js";
 import { createForkWorktree } from "../sessions/fork-worktree.js";
+import { rememberDirectWorktree } from "../worktrees/registry.js";
 import { planeBotWorkerSession } from "../../store/plane-bot.js";
 import { BotLeadStore, botRequestSourceKey, botWorkerOperationId, leadFingerprint } from "../../store/bot-leads.js";
 import { BotWebhookBridge } from "./webhooks.js";
@@ -712,6 +713,7 @@ export class BotsFeature extends Feature<"tasks" | "sessions" | "duty"> {
         const worktree = await createForkWorktree(workspace.path, workspace.path, undefined, target?.commit);
         try {
           const session = await this.f.tasks.startSession({ taskId: previousTask.id, topicId: null }, workspace, firstSession, worktree.cwd);
+          rememberDirectWorktree(this.store, worktree, workspace, previousTask.id, "task");
           return { task: this.requireTask(previousTask.id), session };
         } catch (error) {
           if (!this.store.listSessions({ taskId: previousTask.id }).some((session) => session.cwd === worktree.cwd)) await worktree.remove().catch(() => {});

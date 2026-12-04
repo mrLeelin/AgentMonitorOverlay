@@ -10,6 +10,7 @@ import { DevUiSection } from "./DevUi.js";
 import { ExperimentalSection } from "./ExperimentalSection.js";
 import { ScratchpadSettings } from "../scratchpad/ScratchpadSettings.js";
 import { DataPage } from "./DataPage.js";
+import { WorktreesPage } from "./WorktreesPage.js";
 import { QuotaPage } from "./QuotaPage.js";
 import { StatsPage } from "./StatsPage.js";
 import { useDialogSize } from "./dialogSize.js";
@@ -63,6 +64,7 @@ const PAGES = [
   { id: "features", group: "advanced", layout: "form", label: "功能开关", keywords: "开关 命令行 Windows 适配 中转 确认 自动发送 团队任务 Plane 原单" },
   { id: "experimental", group: "advanced", layout: "form", label: "测试功能", keywords: "实验 开关 开发 界面 dev UI" },
   { id: "data", group: "maintenance", layout: "wide", label: "数据管理", keywords: "归档 恢复 删除 清理 自动删除 保留天数" },
+  { id: "worktrees", group: "maintenance", layout: "wide", label: "工作树管理", keywords: "Git worktree 释放时间 目录 占用 删除 工单 回收" },
   { id: "maintenance", group: "maintenance", layout: "form", label: "维护", keywords: "版本 运行方式 终端 CLI 更新 安装 Claude Codex Pi" },
 ] as const;
 export type SettingsPage = (typeof PAGES)[number]["id"];
@@ -78,7 +80,8 @@ const INTROS: Partial<Record<SettingsPage, string>> = {
   "git-editor": "点击任务标题下的分支名，用这里选的 Git 编辑器打开该项目的仓库。",
   duty: "到点了就做一件事：开一个会话、跑一条命令，或者 Studio 自带的任务。等待和计时不用模型，只有动作是开会话时才用额度；同一项上一次还没结束，这次就跳过。Studio 退出时值守也停。",
   experimental: "还在试的新功能，默认都关着。打开后入口才出现；用着别扭、出错可以随时关掉，关掉不影响任务和会话的数据。",
-  data: "已归档的项目、专题、任务和会话。恢复后回到原处；彻底删除后找不回来。项目文件夹里的文件，以及 Codex、Claude Code 自己保存的对话记录，都不会被删除。",
+  data: "可恢复或彻底删除已归档的项目、专题、任务和会话。手动删除只清理 Studio 数据，原工程和模型 CLI 保存的对话会保留。",
+  worktrees: "查看 AMO 创建的工作树、占用和释放时间。",
 };
 
 // The page and expanded groups last open, for the next time 设置 opens in this window.
@@ -365,6 +368,7 @@ export function SettingsDialog({ link, state, settings, page: startPage, startBo
                   )}
                   {page === "scratchpad" && <ScratchpadSettings link={link} settings={settings} />}
                   {page === "data" && <DataPage link={link} />}
+                  {page === "worktrees" && <WorktreesPage link={link} retentionDays={settings?.planeWorktreeRetentionDays} />}
                   {page === "duty" && <DutyPage link={link} state={state} />}
                   {page === "mcp" && <McpPage link={link} />}
                   {page === "skills" && <SkillsPage link={link} projects={state.workspaces.filter((w) => !isCommon(w) && !w.archivedAt)} />}

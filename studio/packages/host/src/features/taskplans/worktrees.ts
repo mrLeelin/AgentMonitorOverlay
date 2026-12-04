@@ -1,10 +1,10 @@
 import { execFile, execFileSync } from "node:child_process";
 import { createHash, type Hash } from "node:crypto";
-import { mkdir, realpath } from "node:fs/promises";
-import { closeSync, copyFileSync, existsSync, lstatSync, mkdtempSync, openSync, readdirSync, readlinkSync, readSync, realpathSync, rmSync } from "node:fs";
+import { mkdir, realpath, rmdir } from "node:fs/promises";
+import { closeSync, copyFileSync, existsSync, lstatSync, mkdtempSync, openSync, readFileSync, readdirSync, readlinkSync, readSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
-import { isCommon, isManagedBy, isObjectId, type Id, type Session, type Task, type TaskResult, type TaskWorktreeEvidence, type TaskWorktreeIntegrations, type TaskWorktreeTarget, type WorktreeIntegrationInput, type WorktreeIntegrationReceipt, type WorktreeIntegrationReviewInput } from "@amo-studio/protocol";
+import { isCommon, isManagedBy, isObjectId, type Id, type Session, type StudioWorktreeKind, type Task, type TaskResult, type TaskWorktreeEvidence, type TaskWorktreeIntegrations, type TaskWorktreeTarget, type WorktreeIntegrationInput, type WorktreeIntegrationReceipt, type WorktreeIntegrationReviewInput } from "@amo-studio/protocol";
 import { HostError } from "../../core/shared.js";
 import { newId, type Store } from "../../store/store.js";
 import { assertPlaneManagedBase, planeManagedMemberVersion, planeManagedScope, usesPlaneLeadTree, usesPlaneSharedTree, usesPlaneSharedUnity, type PlaneManagedScope } from "../../store/plane-bot.js";
@@ -12,10 +12,13 @@ import { enableLeadTree, keepLeadInProject, keepStartedInPlace, keptInPlace, lea
 import { git } from "../gitreview/git.js";
 import { prepareWorktreeDirectory, refsWorktreeStorage, type RefsWorktree } from "../sessions/refs-worktree.js";
 import { finishUnityClone, tryUnityClone, unityCacheRoot, unityProjects } from "../sessions/unity-worktree.js";
+import { rememberDirectWorktree, sessionUsesWorktree } from "../worktrees/registry.js";
 
 const KEY = "taskplans.worktree:";
 const now = () => new Date().toISOString();
-type WorktreeSpec = { id: Id; workspaceId: Id; baseCommit: string; branch?: string; sparsePaths?: string[]; prerequisites: Id[]; target?: TaskWorktreeTarget; storage?: RefsWorktree; ready?: true; receipts: WorktreeIntegrationReceipt[] };
+type PlaneReclamation = { resultId: Id; head: string; removed?: true };
+type WorktreeSpec = { id: Id; workspaceId: Id; baseCommit: string; branch?: string; sparsePaths?: string[]; prerequisites: Id[]; target?: TaskWorktreeTarget; storage?: RefsWorktree; ready?: true; receipts: WorktreeIntegrationReceipt[]; reclamation?: PlaneReclamation; manualRemovalHead?: string };
+export type ManagedCheckout = { key: Id; taskId: Id; workspaceId: Id; id: Id; cwd: string; storage?: RefsWorktree; kind: StudioWorktreeKind; ready: boolean; busy: boolean };
 
 export function normalizeSparsePaths(value: unknown): string[] {
   if (!Array.isArray(value) || !value.length || value.length > 100) throw new HostError("bad_request", "请填写 1 至 100 个项目内的文件或目录。");
@@ -60,6 +63,39 @@ const ancestor = (cwd: string, commit: string, head = "HEAD") => localGit(cwd, "
 function samePath(a: string, b: string): boolean {
   if (!a || !b) return false;
   try { return relative(realpathSync(a), realpathSync(b)) === ""; } catch { return false; }
+}
+
+function withinPath(root: string, path: string): boolean {
+  const child = relative(root, path);
+  return !isAbsolute(child) && child !== ".." && !child.startsWith(".." + sep);
+}
+
+function missingPath(path: string): boolean {
+  try { lstatSync(path); return false; }
+  catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return true; throw error; }
+}
+
+export function unityEditorPresent(cwd: string): boolean {
+  if (!missingPath(join(cwd, "Temp", "UnityLockfile"))) return true;
+  const instance = join(cwd, "Library", "EditorInstance.json");
+  if (missingPath(instance)) return false;
+  let pid: unknown;
+  try { pid = JSON.parse(readFileSync(instance, "utf8")).process_id; }
+  catch { return true; }
+  if (typeof pid !== "number" || !Number.isSafeInteger(pid) || pid < 1) return true;
+  try { process.kill(pid, 0); return true; }
+  catch (error) { return (error as NodeJS.ErrnoException).code !== "ESRCH"; }
+}
+
+const reclaimedRef = (spec: WorktreeSpec, head: string) => `refs/amo/reclaimed-worktrees/${spec.id}/${head}`;
+
+export function readyToRemove(checkout: string, head: string, detached = true): boolean {
+  const admin = localGit(checkout, "rev-parse", "--absolute-git-dir");
+  if (!admin || ["index.lock", "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "BISECT_START", "rebase-merge", "rebase-apply", "sequencer"]
+    .some((name) => !missingPath(join(admin, name)))) return false;
+  const status = localGit(checkout, "status", "--porcelain=v2", "--branch", "--untracked-files=normal", "--ignored=matching", "--ignore-submodules=none")?.split(/\r?\n/);
+  return !!status?.length && (!detached || status.includes("# branch.head (detached)")) && status.every((line) => line.startsWith("# ")) &&
+    !changedHidden(checkout, indexEntries(checkout), head).length;
 }
 
 function gitSnapshot(cwd: string, ...args: string[]): Buffer {
@@ -351,6 +387,7 @@ function treeChanges(target: TaskWorktreeTarget, kind: TreeEvidence = "plane"): 
 /** Checkout identity and input receipts persist independently of a pending automatic start or a particular session. */
 export class TaskPlanWorktrees {
   private readonly opening = new Map<Id, Promise<TaskWorktreeTarget | null>>();
+  private readonly reclaiming = new Map<Id, Promise<void>>();
 
   constructor(private readonly getStore: () => Store, private readonly accepted: (taskId: Id, prerequisiteId: Id) => TaskResult | undefined,
     private readonly liveDependencies: (taskId: Id) => Id[], private readonly changed: (taskId: Id) => void) {}
@@ -386,6 +423,172 @@ export class TaskPlanWorktrees {
   private spec(taskId: Id): WorktreeSpec | null { return this.read(this.owner(taskId)); }
   private save(key: Id, spec: WorktreeSpec): void { this.store.setKv(KEY + key, JSON.stringify(spec)); }
   hasSparse(taskId: Id): boolean { return !!this.spec(taskId)?.sparsePaths; }
+
+  managedCheckouts(): ManagedCheckout[] {
+    return this.store.listKv(KEY).flatMap(({ key: storageKey, value }) => {
+      const key = storageKey.slice(KEY.length), spec = JSON.parse(value) as WorktreeSpec;
+      if (!spec.target || spec.reclamation?.removed) return [];
+      const ownerKey = key.startsWith("lead:") ? key.slice(5) : key;
+      const taskId = ownerKey.split(":")[0]!;
+      const plane = planeManagedScope(this.store, taskId);
+      const kind = key.startsWith("lead:") ? "lead" : key.includes(":") || plane ? "plane" : "task";
+      return [{ key, taskId: kind === "plane" ? plane?.root_task_id ?? taskId : taskId, workspaceId: spec.workspaceId, id: spec.id, cwd: spec.target.cwd,
+        storage: spec.storage, kind, ready: spec.ready === true, busy: this.opening.has(key) || this.reclaiming.has(key) }];
+    });
+  }
+
+  checkoutMembers(key: Id): Task[] {
+    return this.store.listTasks().filter((task) => this.owner(task.id) === key);
+  }
+
+  async removeManagedCheckout(entry: ManagedCheckout, head: string, remove: () => Promise<void>): Promise<void> {
+    const spec = this.read(entry.key);
+    if (!spec?.ready || spec.target?.id !== entry.id || this.opening.has(entry.key) || this.reclaiming.has(entry.key)) {
+      throw new HostError("conflict", "工作树状态已变化，请刷新后重试。");
+    }
+    // Keep the exact checkout HEAD for a future allocation on a restored task.
+    this.save(entry.key, { ...spec, manualRemovalHead: head });
+    const removal = Promise.resolve().then(remove);
+    this.reclaiming.set(entry.key, removal);
+    try {
+      await removal;
+      this.save(entry.key, { ...spec, ready: undefined, manualRemovalHead: head });
+    } catch (error) {
+      this.save(entry.key, spec);
+      throw error;
+    } finally { this.reclaiming.delete(entry.key); }
+  }
+
+  private planeExecutionTrees(scope: PlaneManagedScope, result: TaskResult) {
+    const keys = new Set<Id>();
+    return (result.worktrees ?? []).flatMap((row) => {
+      const shared = this.sharedKey(scope);
+      const task = this.store.getTask(row.taskId);
+      if (!task || planeManagedScope(this.store, task.id)?.job_id !== scope.job_id ||
+          (task.id !== scope.root_task_id && planeManagedMemberVersion(this.store, task.id) !== scope.plan_hash)) return [];
+      const [matching] = [shared, task.id].flatMap((key) => {
+        const spec = this.read(key);
+        return spec?.ready && spec.target && spec.workspaceId === scope.workspace_id && spec.baseCommit === scope.base_commit &&
+          row.baseCommit === spec.baseCommit && relative(row.cwd, spec.target.cwd) === "" ? [{ key, spec, row }] : [];
+      });
+      if (!matching || keys.has(matching.key)) return [];
+      keys.add(matching.key);
+      return [matching];
+    });
+  }
+
+  canReclaimPlaneCheckout(scope: PlaneManagedScope, result: TaskResult, key: Id, head: string): boolean {
+    return this.planeExecutionTrees(scope, result).some((entry) => entry.key === key && entry.row.headCommit === head &&
+      !!entry.row.changeDigest && !entry.row.workingTreeDirty);
+  }
+
+  private reclamationPaths(scope: PlaneManagedScope, spec: WorktreeSpec) {
+    const workspace = this.store.getWorkspace(scope.workspace_id);
+    if (!workspace || workspace.archivedAt || workspace.path !== scope.project_path || !spec.target ||
+        !/^checkout-[0-9a-f-]{36}$/.test(spec.id)) return;
+    const root = localGit(workspace.path, "rev-parse", "--show-toplevel");
+    if (!root || !isAbsolute(root)) return;
+    const repo = realpathSync(root), project = realpathSync(workspace.path);
+    if (!withinPath(repo, project)) return;
+    const directory = join(dirname(root), `${basename(root)}-amo-${spec.id}`);
+    const checkout = join(spec.storage?.directory ?? directory, "worktree");
+    const cwd = spec.target.cwd;
+    if (relative(cwd, join(directory, "worktree", relative(repo, project))) ||
+        (spec.storage && basename(spec.storage.directory) !== basename(directory))) return;
+    return { workspace, directory, checkout, cwd };
+  }
+
+  /** Keep the exact clean source HEAD referenced before Git removes its detached checkout. */
+  async reclaimPlaneExecution(scope: PlaneManagedScope, result: TaskResult, stillEligible: () => boolean, onlyKey?: Id): Promise<void> {
+    let failure: unknown;
+    for (const { key, spec, row } of this.planeExecutionTrees(scope, result)) {
+      if (onlyKey && onlyKey !== key) continue;
+      if (spec.reclamation?.removed || this.opening.has(key) || this.reclaiming.has(key) || !stillEligible()) continue;
+      const reclaim = this.reclaimPlaneTree(scope, key, spec, row, result.id, stillEligible);
+      this.reclaiming.set(key, reclaim);
+      try { await reclaim; }
+      catch (error) { failure ??= error; }
+      finally { this.reclaiming.delete(key); }
+    }
+    if (failure) throw failure;
+    if (onlyKey && !this.read(onlyKey)?.reclamation?.removed) throw new HostError("conflict", "工作树不符合回收条件，请刷新后检查交付、占用和 Git 状态。");
+  }
+
+  private async reclaimPlaneTree(scope: PlaneManagedScope, key: Id, spec: WorktreeSpec, row: TaskWorktreeEvidence, resultId: Id, stillEligible: () => boolean): Promise<void> {
+    const paths = this.reclamationPaths(scope, spec);
+    const head = row.headCommit;
+    if (!paths || !head || !isObjectId(head) || !row.changeDigest || row.workingTreeDirty) return;
+    const { workspace, directory, checkout, cwd } = paths;
+    const prior = spec.reclamation;
+    if (prior && (prior.head !== head || prior.resultId !== resultId)) return;
+    if (missingPath(checkout)) {
+      // A Host can exit between Git removal and recording success. Require our saved intent and a missing registration.
+      if (prior && localGit(workspace.path, "rev-parse", "--verify", reclaimedRef(spec, head)) === head && this.unregistered(workspace.path, checkout)) {
+        if (relative(directory, dirname(checkout)) === "") await rmdir(directory).catch(() => undefined);
+        this.save(key, { ...spec, reclamation: { ...prior, removed: true } });
+      }
+      return;
+    }
+    if (!samePath(join(directory, "worktree"), checkout) || relative(checkout, realpathSync(checkout)) ||
+        !samePath(localGit(cwd, "rev-parse", "--show-toplevel") ?? "", checkout)) return;
+    this.assertCheckout(this.store.getTask(scope.root_task_id)!, spec);
+    // Archive state alone cannot prove nobody is using the checkout. Include all sessions, even ones from another task.
+    const usesCheckout = (path: string) => {
+      if (withinPath(join(directory, "worktree"), path) || withinPath(checkout, path)) return true;
+      try { return withinPath(checkout, realpathSync(path)); } catch { return false; }
+    };
+    if (this.store.listSessions().some((session) => session.cwd && usesCheckout(session.cwd) && sessionUsesWorktree(this.store, session))) return;
+    if (localGit(checkout, "rev-parse", "--verify", "HEAD^{commit}") !== head || !readyToRemove(checkout, head) || unityEditorPresent(cwd)) return;
+    if (!stillEligible()) return;
+    const ref = reclaimedRef(spec, head);
+    const pinned = localGit(workspace.path, "rev-parse", "--verify", ref);
+    if (pinned ? pinned !== head : localGit(workspace.path, "update-ref", ref, head, "") === null) return;
+    this.save(key, { ...spec, reclamation: { resultId, head } });
+    // Git rejects locked checkouts, submodules and changes discovered since the checks above. Never use --force.
+    await git(workspace.path, ["worktree", "remove", "--", checkout], undefined, 180_000);
+    // The ReFS junction may be needed to reach the original volume during restoration.
+    if (relative(directory, dirname(checkout)) === "") await rmdir(directory).catch(() => undefined);
+    this.save(key, { ...spec, reclamation: { resultId, head, removed: true } });
+  }
+
+  private unregistered(repo: string, checkout: string): boolean {
+    const registered = localGit(repo, "worktree", "list", "--porcelain", "-z");
+    return registered !== null && !registered.split("\0").some((line) => line.startsWith("worktree ") && relative(line.slice(9), checkout) === "");
+  }
+
+  /** Restore before publishing the topic as active so its existing sessions keep the same working directory. */
+  async restorePlaneExecution(scope: PlaneManagedScope, result: TaskResult): Promise<void> {
+    for (const { key } of this.planeExecutionTrees(scope, result)) {
+      await this.reclaiming.get(key)?.catch(() => undefined);
+      const spec = this.read(key);
+      const record = spec?.reclamation;
+      if (!spec?.target || !record || record.resultId !== result.id) continue;
+      const paths = this.reclamationPaths(scope, spec);
+      if (!paths) throw new HostError("conflict", "找不到工单原来的工作树位置，暂时无法恢复专题。");
+      const { workspace, directory, checkout, cwd } = paths;
+      if (!missingPath(checkout) && !record.removed) {
+        this.assertCheckout(this.store.getTask(scope.root_task_id)!, spec);
+      } else {
+        if (localGit(workspace.path, "rev-parse", "--verify", reclaimedRef(spec, record.head)) !== record.head) {
+          throw new HostError("conflict", "找不到已回收工作树的 Git 提交，暂时无法恢复专题。");
+        }
+        await prepareWorktreeDirectory(directory, spec.storage);
+        if (missingPath(checkout)) {
+          await git(workspace.path, ["worktree", "add", "--detach", ...(spec.target.sparsePaths ? ["--no-checkout"] : []), "--", checkout, record.head], undefined, 180_000);
+        }
+        if (relative(checkout, realpathSync(checkout)) || localGit(checkout, "rev-parse", "--verify", "HEAD^{commit}") !== record.head) {
+          throw new HostError("conflict", "工作树位置已被占用或提交已变化，暂时无法恢复专题。");
+        }
+        if (spec.target.sparsePaths) {
+          await setSparsePaths(checkout, relative(join(directory, "worktree"), cwd), spec.target.sparsePaths);
+          await git(checkout, ["read-tree", "-m", "-u", "HEAD"], undefined, 180_000);
+        }
+        await mkdir(cwd, { recursive: true });
+        this.assertCheckout(this.store.getTask(scope.root_task_id)!, spec);
+      }
+      this.save(key, { ...spec, reclamation: undefined });
+    }
+  }
 
   /** The job's tree is fixed by its approval: written on first use, at the approved base, sparse for a shared Unity job. */
   private ensurePlaneTree(scope: PlaneManagedScope): void {
@@ -528,6 +731,7 @@ export class TaskPlanWorktrees {
 
   prepare(taskId: Id, beforeAllocate?: () => void): Promise<TaskWorktreeTarget | null> {
     const key = this.owner(taskId);
+    if (this.reclaiming.has(key)) return Promise.reject(new HostError("conflict", "工作树正在回收，请稍后重试。"));
     const scope = planeManagedScope(this.store, taskId);
     if (scope && key === this.sharedKey(scope)) {
       try { this.ensurePlaneTree(scope); } catch (error) { return Promise.reject(error); }
@@ -550,16 +754,18 @@ export class TaskPlanWorktrees {
     const plane = planeManagedScope(this.store, taskId);
     if (plane) assertPlaneManagedBase(this.store, plane);
     if (!workspace || workspace.archivedAt || task.workspaceId !== spec.workspaceId) throw new HostError("conflict", "执行项目已变化，不能接入原工作树。");
-    if (spec.ready && spec.target) {
+    if (spec.ready && spec.target && !(spec.manualRemovalHead && missingPath(spec.target.cwd))) {
       // Paths a dispatch added to a ready sparse tree (2026-12-02) are applied before anyone works in it.
       const applied = spec.target.sparsePaths ?? [];
       return spec.sparsePaths && (spec.sparsePaths.length !== applied.length || spec.sparsePaths.some((path) => !applied.includes(path))) ? this.applySparse(taskId, key, spec) : spec.target;
     }
+    const checkoutCommit = spec.manualRemovalHead ?? spec.baseCommit;
     const [root, resolved] = await Promise.all([
       git(workspace.path, ["rev-parse", "--show-toplevel"]).then((v) => v.trim()),
       git(workspace.path, ["rev-parse", "--verify", `${spec.baseCommit}^{commit}`]).then((v) => v.trim()).catch(() => ""),
     ]);
     if (resolved !== spec.baseCommit) throw new HostError("conflict", "批准的工作树基准已不可用。");
+    if (checkoutCommit !== spec.baseCommit && !ancestor(workspace.path, spec.baseCommit, checkoutCommit)) throw new HostError("conflict", "找不到手动回收前的工作树提交。");
     if (!spec.target && spec.branch) {
       const branchHead = await git(workspace.path, ["rev-parse", "--verify", `refs/heads/${spec.branch}^{commit}`]).then((v) => v.trim()).catch(() => "");
       if (!isObjectId(branchHead) || !ancestor(workspace.path, spec.baseCommit, branchHead)) throw new HostError("conflict", "所选本地分支已不包含批准的工作树基准。");
@@ -582,14 +788,14 @@ export class TaskPlanWorktrees {
     const checkoutRoot = localGit(checkout, "rev-parse", "--show-toplevel");
     if (!checkoutRoot || !samePath(checkoutRoot, checkout)) {
       beforeAllocate?.();
-      if (!storage || !cache || !await tryUnityClone(root, checkout, spec.baseCommit, projects, cache)) {
-        await git(workspace.path, ["worktree", "add", "--detach", ...(spec.sparsePaths ? ["--no-checkout"] : []), "--", checkout, spec.baseCommit], undefined, 180_000);
+      if (!storage || !cache || !await tryUnityClone(root, checkout, checkoutCommit, projects, cache)) {
+        await git(workspace.path, ["worktree", "add", "--detach", ...(spec.sparsePaths ? ["--no-checkout"] : []), "--", checkout, checkoutCommit], undefined, 180_000);
       }
     } else if (storage) {
-      await finishUnityClone(workspace.path, checkout, spec.baseCommit, projects);
+      await finishUnityClone(workspace.path, checkout, checkoutCommit, projects);
     }
     if (spec.sparsePaths) {
-      if (localGit(checkout, "rev-parse", "HEAD") !== spec.baseCommit) throw new HostError("conflict", "待准备的稀疏工作树基准已变化。");
+      if (localGit(checkout, "rev-parse", "HEAD") !== checkoutCommit) throw new HostError("conflict", "待准备的稀疏工作树基准已变化。");
       await setSparsePaths(checkout, within, spec.sparsePaths);
       await git(checkout, ["read-tree", "-m", "-u", "HEAD"], undefined, 180_000);
     }
@@ -598,7 +804,9 @@ export class TaskPlanWorktrees {
     const current = this.liveTask(taskId), fresh = this.spec(taskId);
     if (this.owner(taskId) !== key || !fresh || fresh.id !== spec.id || !this.sameTaskScope(task, current)) throw new HostError("conflict", "分配工作树期间任务归属已变化。");
     this.assertCheckout(current, fresh);
-    this.save(key, { ...fresh, ready: true });
+    this.save(key, { ...fresh, ready: true, manualRemovalHead: undefined });
+    rememberDirectWorktree(this.store, { cwd: target.cwd, checkout, directory: dir, storage }, workspace,
+      key.replace(/^lead:/, "").split(":")[0]!, plane ? "plane" : key.startsWith("lead:") ? "lead" : "task");
     this.changed(taskId);
     return target;
   }
@@ -705,10 +913,11 @@ export class TaskPlanWorktrees {
   view(taskId: Id): TaskWorktreeIntegrations {
     if (!this.store.getTask(taskId)) throw new HostError("not_found", "找不到工作树所属任务。");
     const spec = this.spec(taskId);
-    return { taskId, worktree: spec?.ready ? spec.target ?? null : null, ...(spec && this.owner(taskId) !== taskId ? { shared: true as const } : {}), waiting: spec ? this.waiting(taskId, spec) : [], receipts: spec?.receipts ?? [] };
+    return { taskId, worktree: spec?.ready && !spec.reclamation?.removed ? spec.target ?? null : null, ...(spec && this.owner(taskId) !== taskId ? { shared: true as const } : {}), waiting: spec ? this.waiting(taskId, spec) : [], receipts: spec?.receipts ?? [] };
   }
 
   assertStartable(taskId: Id, cwd?: string, work = true): void {
+    if (this.reclaiming.has(this.owner(taskId))) throw new HostError("conflict", "工作树正在回收，请稍后重试。");
     const spec = this.spec(taskId);
     const plane = planeManagedScope(this.store, taskId);
     if (plane) {

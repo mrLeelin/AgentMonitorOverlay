@@ -48,6 +48,7 @@ import { relaysTools } from "./relays/mcp.js";
 import { chatFilesRoutes } from "./chatfiles/routes.js";
 import { cliRoutes } from "./cli/routes.js";
 import { dataRoutes } from "./datamgmt/routes.js";
+import { worktreeRoutes } from "./worktrees/routes.js";
 import { channelsRoutes } from "./channels/routes.js";
 import { dshRoutes } from "./dsh/routes.js";
 import { maintenanceRoutes } from "./maintenance/routes.js";
@@ -108,6 +109,7 @@ export const FEATURES: readonly HostFeature[] = [
   { name: "chatfiles", routes: chatFilesRoutes },
   { name: "cli", routes: cliRoutes },
   { name: "datamgmt", routes: dataRoutes },
+  { name: "worktrees", routes: worktreeRoutes },
   { name: "maintenance", routes: maintenanceRoutes },
   { name: "stats", routes: statsRoutes },
   { name: "remote", routes: remoteRoutes },

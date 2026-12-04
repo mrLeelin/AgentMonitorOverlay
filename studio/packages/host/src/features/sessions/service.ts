@@ -11,6 +11,7 @@ import { readSetups, rememberSetups } from "./setups.js";
 import { newId } from "../../store/store.js";
 import type { ContextBreakdown, SessionContextUsage, SessionForkOptions, SessionForkRequest, SessionGoalState, SessionGoalUpdate } from "@amo-studio/protocol";
 import { createForkWorktree, forkGitOptions } from "./fork-worktree.js";
+import { rememberDirectWorktree } from "../worktrees/registry.js";
 import { planeManagedScope, planeSharedUnityWorker, usesPlaneLeadTree } from "../../store/plane-bot.js";
 import { keptInPlace, leadPolicyRoot, usesLeadTree } from "../../store/lead-tree.js";
 import { assertBotTaskEnabled, isBotHome, isBotTask, taskExecutor } from "../bots/data.js";
@@ -354,13 +355,15 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
     const refusal = target.newWorktree ? this.ownCheckoutRefusal(s.taskId) : null;
     if (refusal) throw new HostError("conflict", refusal);
     return this.f.tasks.trackSessionStart(s.taskId, () => this.wrap(async () => {
-      const projectDir = this.store.getWorkspace(s.workspaceId)?.path;
+      const project = this.store.getWorkspace(s.workspaceId), projectDir = project?.path;
       if (!target.newWorktree) return this.runtime.fork(sessionId, profileId, { lastTurnId: turn.turnId });
-      if (!projectDir) throw new HostError("conflict", "找不到会话的项目目录。");
+      if (!project || !projectDir) throw new HostError("conflict", "找不到会话的项目目录。");
       const worktree = await createForkWorktree(s.cwd ?? projectDir, projectDir, target.branch);
       try {
         this.requireTurnForkSession(sessionId);
-        return await this.runtime.fork(sessionId, profileId, { lastTurnId: turn.turnId, cwd: worktree.cwd });
+        const fork = await this.runtime.fork(sessionId, profileId, { lastTurnId: turn.turnId, cwd: worktree.cwd });
+        rememberDirectWorktree(this.store, worktree, project, s.taskId ?? undefined, "fork");
+        return fork;
       } catch (err) {
         await worktree.remove().catch((cleanupError: unknown) => this.host.log(`could not remove failed fork worktree ${worktree.cwd}: ${String(cleanupError)}`));
         throw err;

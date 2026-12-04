@@ -1,7 +1,13 @@
 import { execFileSync } from "node:child_process";
-import type { Id, Session } from "@amo-studio/protocol";
+import { PLANE_WORKTREE_RETENTION_DAYS, type Id, type PlaneWorktreeRetentionDays, type Session } from "@amo-studio/protocol";
 import { HostError } from "../core/shared.js";
 import type { Store } from "./store.js";
+
+export const PLANE_WORKTREE_RETENTION_KEY = "settings:plane-worktree-retention-days";
+export function planeWorktreeRetentionDays(store: Store): PlaneWorktreeRetentionDays | null {
+  const saved = store.getKv(PLANE_WORKTREE_RETENTION_KEY)?.value;
+  return PLANE_WORKTREE_RETENTION_DAYS.find((days) => String(days) === saved) ?? null;
+}
 
 const PLANE_SELF_TEST_KEY = "plane-bot.self-test:";
 export function planeSelfTestTask(store: Store, taskId: Id | null): { rootTaskId: Id; cwd: string } | undefined {

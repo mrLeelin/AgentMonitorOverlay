@@ -5,6 +5,8 @@ import { Feature } from "../../core/feature.js";
 
 /** Topics (专题): their own sessions, archiving with their tasks. */
 export class TopicsFeature extends Feature<"tasks"> {
+  restorePlaneWorktrees?: (topicId: Id) => Promise<void>;
+
   private storedTree(taskId: Id): Task[] {
     const all = this.store.listTasks();
     const ids = new Set([taskId]);
@@ -94,6 +96,8 @@ export class TopicsFeature extends Feature<"tasks"> {
     const since = current.archivedAt;
     const pending = this.store.listTasks().filter((x) => x.topicId === id && x.archivedAt && x.archivedAt >= since);
     this.f.tasks.checkTopicRestore(id, new Set(pending.map((task) => task.id)));
+    await this.restorePlaneWorktrees?.(id);
+    if (!this.requireTopic(id).archivedAt) return { topic: this.requireTopic(id), tasks: [] };
     const topic = this.store.updateTopic(id, { archivedAt: null });
     this.publish({ type: "topic.upserted", topic });
     await this.f.tasks.unarchiveSessions(this.store.listSessions({ topicId: id }), since);

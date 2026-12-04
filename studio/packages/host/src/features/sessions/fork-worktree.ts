@@ -68,7 +68,7 @@ export async function createForkWorktree(cwd: string, projectDir: string, branch
     if (!resolved || !isWithin(relative(await realpath(worktree), resolved)) || !(await stat(resolved)).isDirectory()) {
       throw new HostError("conflict", pinnedCommit === undefined ? "所选分支没有当前项目的子目录，请选另一个分支。" : "基准提交没有当前项目的子目录。");
     }
-    return { cwd: target, remove };
+    return { cwd: target, checkout: worktree, directory: dir, storage, remove };
   } catch (err) {
     // Git refuses to remove a dirty checkout. Never force cleanup or discard files left by another process.
     await remove().catch(() => removeWorktreeDirectory(dir, storage).catch(() => undefined));

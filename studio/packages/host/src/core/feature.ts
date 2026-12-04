@@ -32,6 +32,7 @@ export type FeatureName =
   | "marks"
   | "topicDocs"
   | "taskPlans"
+  | "worktrees"
   | "orchestration"
   | "sharedContext"
   | "relays"

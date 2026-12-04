@@ -16,6 +16,7 @@ import { CODEX_PROMOTED_THREAD_PREFIX } from "../../store/kv-keys.js";
 import { keepStartedInPlace, leadPolicyRoot, leadTreeRoot, underIncludingArchived, usesLeadTree } from "../../store/lead-tree.js";
 import { readOnlyBotPermission, supportsBotRuntime, supportsLeadRuntime } from "@amo-studio/protocol";
 import { createForkWorktree } from "../sessions/fork-worktree.js";
+import { rememberDirectWorktree } from "../worktrees/registry.js";
 import { TaskLeadPromotion } from "./lead-promotion.js";
 import { currentMessagePurpose, keepsAcceptance } from "../../runtime/message-purpose.js";
 import { publicMessagePurpose } from "../../core/public-message-purpose.js";
@@ -287,6 +288,7 @@ export class TasksFeature extends Feature<"canvases" | "config" | "mcp" | "remot
       task = this.createTaskRecord({ ...input, title: input.title?.trim() || input.firstSession?.text?.trim().slice(0, 60), firstMessage: input.firstSession ? "" : input.firstMessage, column: input.firstSession ? "doing" : input.column }, record);
       const { subsessions: _setups, ...first } = input.firstSession ?? { profileId: "" };
       const session = input.firstSession ? await this.startSession({ taskId: task.id, topicId: null }, workspace, first, worktree?.cwd) : null;
+      if (worktree && session) rememberDirectWorktree(this.store, worktree, workspace, task.id, "task");
       if (session && setups.length) this.f.sessions.rememberSetups(session.id, setups);
       return { task: this.store.getTask(task.id)!, session };
     } catch (err) {

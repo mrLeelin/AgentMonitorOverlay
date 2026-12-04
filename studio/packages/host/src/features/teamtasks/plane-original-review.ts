@@ -69,6 +69,22 @@ export class PlaneOriginalReviews {
     return !!saved && onBranch(saved.scope.path, saved.checkout);
   }
 
+  /** The saved integration is scoped to the latest accepted delivery and its original repository. */
+  integratedDelivery(scope: { id: string; taskId: string; planHash: string; path: string }, resultId: string) {
+    const saved = this.read(scope.taskId);
+    if (saved?.state !== "integrated" || saved.integration || saved.resultId !== resultId || saved.scope.id !== scope.id ||
+        saved.scope.planHash !== scope.planHash || saved.scope.path !== scope.path || !saved.branch || !saved.commit) return;
+    return { branch: saved.branch, commit: saved.commit };
+  }
+
+  containsIntegratedDelivery(scope: { id: string; taskId: string; planHash: string; path: string }, resultId: string): boolean {
+    const saved = this.integratedDelivery(scope, resultId);
+    const head = saved && reviewRef(scope.path, branchRef(saved.branch));
+    if (!head) return false;
+    try { reviewGit(scope.path, ["merge-base", "--is-ancestor", saved.commit, head]); return true; }
+    catch { return false; }
+  }
+
   developmentBranch(path: string, useWorktree: boolean): string | null {
     const current = reviewBranch(path);
     if (!current?.startsWith("refs/heads/amo/review/")) return current ?? "HEAD";

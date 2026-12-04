@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { dpapi } from "@amo-studio/account";
@@ -1795,6 +1795,178 @@ it("recovers a candidate already fast-forwarded when interrupted before the form
   expect(git("rev-parse", "HEAD")).toBe(commit);
   expect(post).toHaveBeenCalledTimes(1);
 }, 35_000);
+
+const RECLAIM_DAY = 86_400_000;
+
+async function deliverForWorktreeReclamation(integrate = true, applySparse = false) {
+  const fixture = prepare(undefined, "registered-project", false);
+  const { host, store, request, jobs, git, servers } = fixture;
+  servers.fakes.set("test", await startFakeAppServer({ script: (ctx) => ctx.agentMessage("在指定基准读取 fixture.txt，验证内容，保持项目只读。") }));
+  vi.spyOn(host.teamTasks.board, "finishPlaneBotItem").mockResolvedValue("reclaim-test-comment");
+  const job = await jobs.intake(itemId, request);
+  const plan = { planHash: job.planHash! };
+  const rootId = job.rootTaskId!, topicId = job.topicId!, base = git("rev-parse", "HEAD");
+  const lead = await vi.waitFor(() => {
+    const session = store.getSession(host.botLeads.currentTerm(rootId)?.sessionId ?? "");
+    expect(session?.status).toBe("idle");
+    return session!;
+  }, waitOptions);
+  const planWork = await host.taskPlans.propose(lead.id, { summary: "准备验收交付", tasks: [{ title: "提交改动", firstMessage: "开始任务" }] });
+  const worker = await vi.waitFor(() => {
+    const session = store.listSessions({ taskId: planWork.created![0]!.taskId })[0];
+    expect(session?.status).toBe("idle");
+    return session!;
+  }, waitOptions);
+  const cwd = worker.cwd!, checkout = gitAt(cwd, "rev-parse", "--show-toplevel");
+  writeFileSync(join(cwd, "fixture.txt"), "approved change");
+  gitAt(cwd, "add", "fixture.txt");
+  gitAt(cwd, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "-qm", "source change");
+  const sourceHead = gitAt(cwd, "rev-parse", "HEAD");
+  if (applySparse) {
+    // Use a real sparse checkout and its saved spec while keeping this non-Unity fixture on the ordinary review path.
+    gitAt(checkout, "sparse-checkout", "set", "--no-cone", "/registered-project/fixture.txt");
+    const key = `taskplans.worktree:${rootId}:${plan.planHash}`;
+    const spec = JSON.parse(store.getKv(key)!.value);
+    store.setKv(key, JSON.stringify({ ...spec, sparsePaths: ["fixture.txt"], target: { ...spec.target, sparsePaths: ["fixture.txt"] } }));
+  }
+  const executed = host.orchestration.submit(worker.id, "已交付", "检查文件");
+  host.orchestration.review(lead.id, executed.id, true, "执行交付通过");
+  const result = await vi.waitFor(() => host.orchestration.submit(lead.id, "最终交付", "已核对源文件"), waitOptions);
+  const prepared = await jobs.originalReview(rootId, { action: "prepare", resultId: result.id });
+  expect(prepared.originalReview?.state).toBe("ready");
+  const commit = prepared.originalReview!.commit!;
+  if (integrate) {
+    await jobs.originalReview(rootId, { action: "evidence", resultId: result.id, commit,
+      evidence: { environment: "隔离仓库", tested: "核对 fixture.txt", untested: "", artifacts: "验收证据" } });
+    await jobs.originalReview(rootId, { action: "integrate", resultId: result.id, commit });
+  } else {
+    host.orchestration.reviewByUser(rootId, result.id, true, "仅标记通过");
+  }
+  await vi.waitFor(async () => expect(await jobs.forTask(rootId)).toMatchObject({ state: "sent" }), waitOptions);
+  const archive = async () => Date.parse((await host.topics.archiveTopic(topicId)).topic.archivedAt!);
+  return { ...fixture, archive, rootId, topicId, cwd, checkout, commit, base, sourceHead, result, worker, lead, plan };
+}
+
+it("reclaims after the selected archive deadline, preserves delivery history and restores an exact sparse checkout after restart", async () => {
+  const fixture = await deliverForWorktreeReclamation(true, true);
+  const { host, store, jobs, git, archive, cwd, commit, topicId, rootId, result, sourceHead, worker } = fixture;
+  expect(host.config.settings().planeWorktreeRetentionDays).toBeNull();
+  expect(() => host.config.updateSettings({ planeWorktreeRetentionDays: -1 })).toThrow("回收时间");
+  host.config.updateSettings({ planeWorktreeRetentionDays: 14 });
+  await jobs.reclaimArchivedWorktrees(Date.now() + 90 * RECLAIM_DAY);
+  expect(existsSync(cwd)).toBe(true);
+  const unrelated = store.createTask({ title: "同专题的普通任务", workspaceId: fixture.workspace.id, topicId });
+  const archived = await archive();
+  expect(host.data.cleanupExpiredTasks(archived + 8 * RECLAIM_DAY)).toContain(unrelated.id);
+  expect(store.getTask(rootId)?.archivedAt).toBeTruthy();
+  await jobs.reclaimArchivedWorktrees(archived + 14 * RECLAIM_DAY - 1);
+  expect(existsSync(cwd)).toBe(true);
+  host.config.updateSettings({ planeWorktreeRetentionDays: null });
+  await jobs.reclaimArchivedWorktrees(archived + 14 * RECLAIM_DAY);
+  expect(existsSync(cwd)).toBe(true);
+  host.config.updateSettings({ planeWorktreeRetentionDays: 7 });
+  await Promise.all([jobs.reclaimArchivedWorktrees(archived + 7 * RECLAIM_DAY), jobs.reclaimArchivedWorktrees(archived + 7 * RECLAIM_DAY)]);
+  expect(existsSync(cwd)).toBe(false);
+  expect(git("worktree", "list", "--porcelain").match(/^worktree /gm)).toHaveLength(1);
+  expect(git("rev-parse", "HEAD")).toBe(commit);
+  expect(git("show", `${commit}:registered-project/fixture.txt`)).toBe("approved change");
+  expect(host.orchestration.results(rootId).at(-1)).toMatchObject({ id: result.id, state: "accepted" });
+  expect(host.data.cleanupExpiredTasks(archived + 45 * RECLAIM_DAY)).not.toContain(rootId);
+  // Simulate losing the final database write after Git removed the checkout.
+  const key = `taskplans.worktree:${rootId}:${fixture.plan.planHash}`;
+  const spec = JSON.parse(store.getKv(key)!.value);
+  expect(spec.reclamation).toMatchObject({ removed: true, head: sourceHead });
+  delete spec.reclamation.removed;
+  store.setKv(key, JSON.stringify(spec));
+  await fixture.close();
+
+  const resumed = start(fixture.root, true);
+  expect(resumed.host.config.settings().planeWorktreeRetentionDays).toBe(7);
+  await resumed.jobs.reclaimArchivedWorktrees(archived + 7 * RECLAIM_DAY);
+  expect(JSON.parse(resumed.store.getKv(key)!.value).reclamation.removed).toBe(true);
+  await resumed.host.topics.unarchiveTopic(topicId);
+  expect(gitAt(cwd, "rev-parse", "HEAD")).toBe(sourceHead);
+  expect(gitAt(cwd, "config", "--bool", "core.sparseCheckout")).toBe("true");
+  expect(readFileSync(join(cwd, "fixture.txt"), "utf8")).toBe("approved change");
+  expect(resumed.store.getSession(worker.id)).toMatchObject({ cwd, archivedAt: null });
+  await resumed.jobs.reclaimArchivedWorktrees(archived + 90 * RECLAIM_DAY);
+  expect(existsSync(cwd)).toBe(true);
+}, 45_000);
+
+it("keeps a worktree when the delivery was only marked as passed", async () => {
+  const { host, jobs, archive, cwd, git, base } = await deliverForWorktreeReclamation(false);
+  host.config.updateSettings({ planeWorktreeRetentionDays: 1 });
+  const archived = await archive();
+  await jobs.reclaimArchivedWorktrees(archived + 90 * RECLAIM_DAY);
+  expect(git("rev-parse", "HEAD")).toBe(base);
+  expect(existsSync(cwd)).toBe(true);
+}, 35_000);
+
+it("lists an integrated archived Plane worktree with its deadline and restores it after manual removal", async () => {
+  const { host, archive, cwd, topicId, rootId, result, sourceHead } = await deliverForWorktreeReclamation(true, true);
+  const archived = await archive();
+  host.config.updateSettings({ planeWorktreeRetentionDays: 7 });
+  const inventory = await host.worktrees.list();
+  const entry = inventory.find((row) => row.kind === "plane");
+  expect(entry).toMatchObject({ state: "ready", head: sourceHead, reclaimAt: new Date(archived + 7 * RECLAIM_DAY).toISOString() });
+  expect(entry?.releasedAt).toBeTruthy();
+  await host.worktrees.remove(entry!.id);
+  expect(existsSync(cwd)).toBe(false);
+  expect(host.orchestration.results(rootId).at(-1)).toMatchObject({ id: result.id, state: "accepted" });
+  await host.topics.unarchiveTopic(topicId);
+  expect(gitAt(cwd, "rev-parse", "HEAD")).toBe(sourceHead);
+}, 35_000);
+
+it("preserves rewound targets, active sessions, Unity locks and uncommitted work, and retries a locked Git checkout", async () => {
+  const { host, store, jobs, archive, cwd, checkout, repo, git, base, commit, worker, workspace, topicId } = await deliverForWorktreeReclamation();
+  host.config.updateSettings({ planeWorktreeRetentionDays: 1 });
+  const due = (await archive()) + RECLAIM_DAY;
+  const stillExists = async () => {
+    await jobs.reclaimArchivedWorktrees(due);
+    expect(existsSync(cwd)).toBe(true);
+  };
+  git("update-ref", "refs/heads/main", base, commit);
+  await stillExists();
+  git("update-ref", "refs/heads/main", commit, base);
+  const other = store.createTask({ title: "引用同目录的独立会话", workspaceId: workspace.id });
+  const { id: _id, createdAt: _created, updatedAt: _updated, archivedAt: _archived, ...fields } = worker;
+  const session = store.createSession({ ...fields, taskId: other.id, cwd, runtimeRef: null });
+  await stillExists();
+  await host.tasks.archiveTask(other.id);
+  mkdirSync(join(cwd, "Temp"));
+  writeFileSync(join(cwd, "Temp", "UnityLockfile"), "");
+  await stillExists();
+  rmSync(join(cwd, "Temp", "UnityLockfile"));
+  appendFileSync(join(repo, ".git", "info", "exclude"), "\nignored.tmp\n");
+  writeFileSync(join(cwd, "ignored.tmp"), "keep ignored contents");
+  await stillExists();
+  expect(readFileSync(join(cwd, "ignored.tmp"), "utf8")).toBe("keep ignored contents");
+  rmSync(join(cwd, "ignored.tmp"));
+  writeFileSync(join(cwd, "untracked.txt"), "keep untracked contents");
+  await stillExists();
+  gitAt(cwd, "add", "untracked.txt");
+  await stillExists();
+  gitAt(cwd, "restore", "--staged", "--", "untracked.txt");
+  rmSync(join(cwd, "untracked.txt"));
+  gitAt(cwd, "update-index", "--assume-unchanged", "fixture.txt");
+  writeFileSync(join(cwd, "fixture.txt"), "new unsaved change");
+  await stillExists();
+  expect(readFileSync(join(cwd, "fixture.txt"), "utf8")).toBe("new unsaved change");
+  gitAt(cwd, "update-index", "--no-assume-unchanged", "fixture.txt");
+  gitAt(cwd, "restore", "--", "fixture.txt");
+  git("worktree", "lock", "--reason", "fixture lock", checkout);
+  await stillExists();
+  expect(store.getSession(session.id)?.archivedAt).toBeTruthy();
+  git("worktree", "unlock", checkout);
+  git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "--allow-empty", "-qm", "target advanced");
+  const advanced = git("rev-parse", "HEAD");
+  store.updateTopic(topicId, { archivedAt: new Date(Date.now() - 2 * RECLAIM_DAY).toISOString() });
+  jobs.startWorktreeReclamation();
+  try { await vi.waitFor(() => expect(existsSync(cwd)).toBe(false), waitOptions); }
+  finally { await jobs.stopWorktreeReclamation(); }
+  expect(existsSync(cwd)).toBe(false);
+  expect(git("rev-parse", "HEAD")).toBe(advanced);
+}, 45_000);
 
 it("shows the latest delivery without requesting a check, then checks in the original read-only Bot chat on demand", async () => {
   const fixture = prepare(undefined, "registered-project");

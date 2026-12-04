@@ -444,6 +444,7 @@ export async function startHost(options: StartHostOptions): Promise<RunningHost>
         service.duty.stop();
         service.bots.webhooks.stop();
         service.taskPlans.stop();
+        await service.teamTasks.planeBots.stopWorktreeReclamation();
         service.teamTasks.planeQuestions.stop();
         service.teamRelay.stop();
         service.remote.stop();
@@ -464,6 +465,7 @@ export async function startHost(options: StartHostOptions): Promise<RunningHost>
     };
     service.data.start();
     service.teamTasks.planeQuestions.startPolling();
+    service.teamTasks.planeBots.startWorktreeReclamation();
     return self;
   } catch (err) {
     await http?.close();

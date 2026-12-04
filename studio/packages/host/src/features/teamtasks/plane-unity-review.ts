@@ -22,7 +22,7 @@ const KEY = "plane-unity.runs";
 const EVIDENCE_FILES = { nunit: "tests.xml", "frame-index": "frame-index.tsv", observations: "observations.tsv" } satisfies Record<PlaneUnityEvidenceFile, string>;
 const conflict = (message: string) => new HostError("conflict", message);
 export type UnityCandidate = { jobId: string; taskId: string; path: string; base: string; item: string; resultId: string; commit: string; submittedAt?: string };
-type Run = PlaneUnityRun & Omit<UnityCandidate, "base"> & { base?: string; tree?: string; unityDirectory?: string; key: string; queuedAt?: number; preparingAt?: number; started?: number; launches?: number; automated?: true; expectedChecks?: number };
+type Run = PlaneUnityRun & Omit<UnityCandidate, "base"> & { base?: string; tree?: string; unityDirectory?: string; key: string; queuedAt?: number; preparingAt?: number; started?: number; launches?: number; automated?: true; expectedChecks?: number; releasedAt?: string };
 const live = (run: Run) => ["preparing", "opening", "recording", "playing"].includes(run.state);
 const own = (candidate: Pick<UnityCandidate, "taskId" | "jobId">, run: Run) => run.taskId === candidate.taskId && run.jobId === candidate.jobId;
 const same = (candidate: Omit<UnityCandidate, "path" | "item" | "base">, run: Run) => own(candidate, run) && run.resultId === candidate.resultId && run.commit === candidate.commit;
@@ -113,6 +113,7 @@ function verifyTree(checkout: string, cwd: string, commit?: string): void {
 export class PlaneUnityReviews {
   private timer?: ReturnType<typeof setTimeout>;
   private readonly running = new Set<string>();
+  private readonly removing = new Set<string>();
   constructor(private readonly getStore: () => Store, private readonly current: (run: Run) => boolean, private readonly changed: (jobId: string) => void,
     private readonly enabled: () => boolean, private readonly startProcess = (dir: string) => {
       const child = spawn(process.execPath, [fileURLToPath(new URL("./plane-unity-process.js", import.meta.url)), dir],
@@ -132,9 +133,30 @@ export class PlaneUnityReviews {
   private save(run: Run): void {
     if (!this.store.db.isOpen) return;
     const runs = this.runs(), i = runs.findIndex((row) => row.id === run.id);
+    if (i >= 0 && live(runs[i]!) && run.state === "ready") run = { ...run, releasedAt: new Date().toISOString() };
     if (i < 0) runs.push(run); else runs[i] = run;
     this.store.setKv(KEY, JSON.stringify(runs));
     for (const jobId of new Set(runs.filter((row) => row.key === run.key && (live(row) || row.state === "queued" || row.id === run.id)).map((row) => row.jobId))) this.changed(jobId);
+  }
+
+  worktreeCheckouts() {
+    const runs = this.runs();
+    return [...new Map(runs.map((run) => [run.key, run])).values()].map((run) => ({
+      key: run.key, taskId: run.taskId, source: run.path, name: `${run.item} 全量验收树`,
+      checkout: join(this.root(), run.key, "worktree"), cwd: run.project ?? join(this.root(), run.key, "worktree"),
+      releasedAt: run.releasedAt ?? null, busy: this.worktreeBusy(run.key),
+    }));
+  }
+
+  private worktreeBusy(key: string): boolean {
+    return this.running.has(key) || this.runs().some((run) => run.key === key && (live(run) || run.state === "queued"));
+  }
+
+  async removeWorktree(key: string, remove: () => Promise<void>): Promise<void> {
+    if (this.removing.has(key) || this.worktreeBusy(key)) throw conflict("Unity 验收正在使用这棵工作树。");
+    this.removing.add(key);
+    try { await remove(); }
+    finally { this.removing.delete(key); }
   }
   private directory(run: Run) { return join(this.root(), run.key, "runs", run.id); }
   private viewRun(run: Run, includeEvidence = false): PlaneUnityRun {
@@ -330,7 +352,7 @@ export class PlaneUnityReviews {
       if (!this.store.db.isOpen) return;
       const rows = this.runs().filter((run) => live(run) || run.state === "queued");
       for (const key of new Set(rows.map((row) => row.key))) {
-        if (this.running.has(key)) continue;
+        if (this.running.has(key) || this.removing.has(key)) continue;
         const run = rows.find((row) => row.key === key && live(row)) ?? (this.enabled() ? rows.find((row) => row.key === key) : undefined);
         if (!run) continue;
         this.running.add(key);
