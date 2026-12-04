@@ -30,9 +30,9 @@ import { PromptTemplateManager } from "../attach/PromptTemplateDialog.js";
 import { SkillsPage } from "./SkillsPage.js";
 import { BotsPage } from "../bots/BotsPage.js";
 import type { Session } from "@amo-studio/protocol";
-import { IconAgent, IconChevronRight, IconEnvironment, IconPlan, IconSearch, IconShield, IconTerminal, IconX } from "../chat/icons.js";
+import { IconAgent, IconCheck, IconChevronRight, IconEnvironment, IconPlan, IconSearch, IconShield, IconTerminal, IconX } from "../chat/icons.js";
 import { PageActionsSlot } from "./PageActions.js";
-import { SettingField } from "./SettingField.js";
+import { SettingCard, SettingField, SettingSwitch } from "./SettingField.js";
 
 const GROUPS = [
   { id: "general", label: "通用", icon: IconPlan },
@@ -42,27 +42,28 @@ const GROUPS = [
   { id: "maintenance", label: "数据与维护", icon: IconEnvironment },
 ] as const;
 type SettingsGroup = (typeof GROUPS)[number]["id"];
+type SettingsLayout = "form" | "wide" | "split" | "stats";
 
 /** Stable page ids keep links from the rest of Studio opening the right group. */
 const PAGES = [
-  { id: "ui", group: "general", label: "界面", keywords: "主题 深色 浅色 外观 大小 缩放 Focus 皮肤 对话 工作步骤 工作状态 小人 动画 发送 跳到最新 建议 远程 输入 Enter 回车 换行 快捷键 排队 插话 后续消息 放进待办" },
-  { id: "common", group: "general", label: "项目与目录", keywords: "默认 公共 工作 文件夹 访问 权限" },
-  { id: "scratchpad", group: "general", label: "便签", keywords: "随手记 快捷键" },
-  { id: "models", group: "models", label: "模型与渠道", keywords: "渠道 Claude GPT Codex DeepSeek Pi 登录 账号 密钥 API Key 常用预设 型号 排序 隐藏 压缩 Fast" },
-  { id: "subsession", group: "models", label: "子会话", keywords: "型号 渠道 Fast 启动选项 权限 默认" },
-  { id: "prompt-templates", group: "models", label: "提示词模板", keywords: "提示词 模板 prompt template 常用 新建 编辑 全局 项目" },
-  { id: "quota", group: "models", label: "额度", keywords: "用量 余额 订阅 GPT Claude DeepSeek 左下角" },
-  { id: "stats", group: "models", label: "用量统计", keywords: "用量 token 费用 花费 消耗" },
-  { id: "mcp", group: "tools", label: "MCP", keywords: "服务 工具 stdio HTTP" },
-  { id: "skills", group: "tools", label: "技能展览", keywords: "技能 Skills Agent 全局 项目 发现 来源 目录 Codex Claude ClawHub skills.sh" },
-  { id: "bots", group: "tools", label: "Bots", keywords: "Bot 机器人 审核员 主聊天 记忆 技能 共有技能 专用技能 插件 启用 群组 模板 链接 Webhook" },
-  { id: "git-editor", group: "tools", label: "Git 编辑器", keywords: "程序 路径 自动 检测 打开方式" },
-  { id: "duty", group: "tools", label: "值守", keywords: "调度 定时 任务 自动" },
-  { id: "network", group: "advanced", label: "网络", keywords: "连接 代理 proxy HTTP SOCKS 连通性" },
-  { id: "features", group: "advanced", label: "功能开关", keywords: "开关 命令行 Windows 适配 中转 确认 自动发送 团队任务 Plane 原单" },
-  { id: "experimental", group: "advanced", label: "测试功能", keywords: "实验 开关 开发 界面 dev UI" },
-  { id: "data", group: "maintenance", label: "数据管理", keywords: "归档 恢复 删除 清理 自动删除 保留天数" },
-  { id: "maintenance", group: "maintenance", label: "维护", keywords: "版本 运行方式 终端 CLI 更新 安装 Claude Codex Pi" },
+  { id: "ui", group: "general", layout: "form", label: "界面", keywords: "主题 深色 浅色 外观 大小 缩放 Focus 皮肤 桌宠 对话 工作步骤 工作状态 小人 动画 发送 跳到最新 建议 远程 输入 Enter 回车 换行 快捷键 排队 插话 后续消息 放进待办" },
+  { id: "common", group: "general", layout: "form", label: "项目与目录", keywords: "默认 公共 工作 文件夹 访问 权限 沙箱" },
+  { id: "scratchpad", group: "general", layout: "form", label: "便签", keywords: "随手记 快捷键" },
+  { id: "models", group: "models", layout: "split", label: "模型与渠道", keywords: "渠道 Claude GPT Codex DeepSeek Pi Antigravity 登录 账号 密钥 API Key 常用预设 型号 排序 隐藏 压缩 Fast" },
+  { id: "subsession", group: "models", layout: "split", label: "子会话", keywords: "型号 渠道 Fast 启动选项 权限 默认" },
+  { id: "prompt-templates", group: "models", layout: "wide", label: "提示词模板", keywords: "提示词 模板 prompt template 常用 新建 编辑 全局 项目" },
+  { id: "quota", group: "models", layout: "wide", label: "额度", keywords: "用量 余额 订阅 GPT Claude DeepSeek 左下角" },
+  { id: "stats", group: "models", layout: "stats", label: "用量统计", keywords: "用量 token 费用 花费 消耗 图表" },
+  { id: "mcp", group: "tools", layout: "wide", label: "MCP", keywords: "服务 工具 stdio HTTP 本机配置" },
+  { id: "skills", group: "tools", layout: "wide", label: "技能展览", keywords: "技能 Skills Agent 全局 项目 发现 来源 目录 Codex Claude ClawHub skills.sh" },
+  { id: "bots", group: "tools", layout: "split", label: "Bots", keywords: "Bot 机器人 审核员 主聊天 记忆 技能 共有技能 专用技能 插件 启用 群组 模板 链接 Webhook" },
+  { id: "git-editor", group: "tools", layout: "form", label: "Git 编辑器", keywords: "程序 路径 自动 检测 打开方式 Fork Sourcetree" },
+  { id: "duty", group: "tools", layout: "wide", label: "值守", keywords: "调度 定时 任务 自动" },
+  { id: "network", group: "advanced", layout: "form", label: "网络", keywords: "连接 代理 proxy HTTP SOCKS 连通性" },
+  { id: "features", group: "advanced", layout: "form", label: "功能开关", keywords: "开关 命令行 Windows 适配 中转 确认 自动发送 团队任务 Plane 原单" },
+  { id: "experimental", group: "advanced", layout: "form", label: "测试功能", keywords: "实验 开关 开发 界面 dev UI" },
+  { id: "data", group: "maintenance", layout: "wide", label: "数据管理", keywords: "归档 恢复 删除 清理 自动删除 保留天数" },
+  { id: "maintenance", group: "maintenance", layout: "form", label: "维护", keywords: "版本 运行方式 终端 CLI 更新 安装 Claude Codex Pi" },
 ] as const;
 export type SettingsPage = (typeof PAGES)[number]["id"];
 
@@ -80,33 +81,60 @@ const INTROS: Partial<Record<SettingsPage, string>> = {
   data: "已归档的项目、专题、任务和会话。恢复后回到原处；彻底删除后找不回来。项目文件夹里的文件，以及 Codex、Claude Code 自己保存的对话记录，都不会被删除。",
 };
 
-// The page last open, for the next time 设置 opens in this window.
+// The page and expanded groups last open, for the next time 设置 opens in this window.
 let lastPage: SettingsPage = "ui";
-let lastGroup: SettingsGroup | null = "general";
+let lastExpanded: ReadonlySet<SettingsGroup> = new Set(GROUPS.map((g) => g.id));
 const groupFor = (page: SettingsPage): SettingsGroup => PAGES.find((p) => p.id === page)!.group;
+const pageMeta = (page: SettingsPage) => PAGES.find((p) => p.id === page)!;
 
-/** Settings keeps one category expanded; search temporarily previews matching pages across all categories. */
+/** Find a matching keyword badge when a search hits a page's keywords rather than its title. */
+function matchedKeyword(page: (typeof PAGES)[number], terms: readonly string[]): string | null {
+  if (!terms.length) return null;
+  const titleLower = page.label.toLowerCase();
+  if (terms.every((t) => titleLower.includes(t))) return null;
+  const tokens = page.keywords.split(/\s+/);
+  return tokens.find((k) => terms.some((t) => k.toLowerCase().includes(t))) ?? null;
+}
+
+/** Settings defaults to all groups open for fast scanning while allowing independent collapse; search temporarily previews matches. */
 export function SettingsDialog({ link, state, settings, page: startPage, startBotId, onClose, onOpenRemote, onOpenBotChat }: { link: HostLink; /** The window's live snapshot (值守's forms offer its tasks, projects and models). */ state: StateSnapshot; settings: StudioSettings | null; /** Opens on this page. */ page?: SettingsPage; startBotId?: string; onClose(): void; /** 远程 left 设置 for a page of its own (2026-10-29): the line on 界面 opens it. */ onOpenRemote?: () => void; onOpenBotChat?: (session: Session) => void }) {
   const [selectedPage, setPage] = useState<SettingsPage>(startPage ?? lastPage);
-  const [expanded, setExpanded] = useState<SettingsGroup | null>(startPage ? groupFor(startPage) : lastGroup);
+  const [expanded, setExpanded] = useState<Set<SettingsGroup>>(() => {
+    const next = new Set(lastExpanded);
+    if (startPage) next.add(groupFor(startPage));
+    return next;
+  });
   const [search, setSearch] = useState("");
   const searchInput = useRef<HTMLInputElement>(null);
   const [searchPage, setSearchPage] = useState<SettingsPage | null>(null);
   const terms = search.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const searching = terms.length > 0;
   const pages = PAGES.filter((p) => terms.every((term) => `${GROUPS.find((g) => g.id === p.group)!.label} ${p.label} ${p.keywords}`.toLowerCase().includes(term)));
-  // Search previews never overwrite the page/group to restore when it is cleared.
+  // Search previews never overwrite the page/groups to restore when it is cleared.
   const page = searching ? pages.find((p) => p.id === searchPage)?.id ?? pages.find((p) => p.id === selectedPage)?.id ?? pages[0]?.id : selectedPage;
+  const activeMeta = page ? pageMeta(page) : null;
+  const activeGroup = activeMeta ? GROUPS.find((g) => g.id === activeMeta.group)! : null;
+  const layout: SettingsLayout = activeMeta?.layout ?? "form";
   const [dir, setDir] = useState(settings?.commonWorkspace?.path ?? "");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ text: string; error?: boolean } | null>(null);
   const [actionsSlot, setActionsSlot] = useState<HTMLElement | null>(null);
   const size = useDialogSize();
 
-  useEffect(() => { lastPage = selectedPage; lastGroup = expanded; }, [selectedPage, expanded]);
+  useEffect(() => { lastPage = selectedPage; lastExpanded = new Set(expanded); }, [selectedPage, expanded]);
   useEffect(() => setDir(settings?.commonWorkspace?.path ?? ""), [settings?.commonWorkspace?.path]);
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        onClose();
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        searchInput.current?.focus();
+        searchInput.current?.select();
+      }
+    };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
@@ -133,29 +161,36 @@ export function SettingsDialog({ link, state, settings, page: startPage, startBo
     if (searching) setSearchPage(next);
     else {
       setPage(next);
-      setExpanded(groupFor(next));
+      setExpanded((prev) => {
+        const g = groupFor(next);
+        if (prev.has(g)) return prev;
+        const copy = new Set(prev);
+        copy.add(g);
+        return copy;
+      });
     }
     setMessage(null);
   }
 
   function toggleGroup(group: SettingsGroup) {
-    const next = expanded === group ? null : group;
-    setExpanded(next);
-    if (next && groupFor(selectedPage) !== next) {
-      const first = PAGES.find((p) => p.group === next)!;
-      setPage(first.id);
-      setMessage(null);
-    }
+    setExpanded((prev) => {
+      const next = new Set(prev);
+      if (next.has(group)) next.delete(group);
+      else next.add(group);
+      return next;
+    });
   }
 
   return (
     <div className="modal-backdrop settings-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div className="modal settings-modal" role="dialog" aria-modal="true" aria-label="设置" style={size.style}>
-        <button type="button" className="settings-close" onClick={onClose} aria-label="关闭设置" title="关闭设置"><IconX /></button>
         <div className="settings-body">
           <div className="settings-sidebar">
             <div className="settings-sidebar-head">
-              <span className="settings-title" aria-hidden="true">设置</span>
+              <div className="settings-sidebar-title-row">
+                <span className="settings-title" aria-hidden="true">设置</span>
+                {searching && <span className="settings-pill brand" aria-hidden="true">匹配 {pages.length}</span>}
+              </div>
               <div className="settings-search">
                 <span className="settings-search-icon" aria-hidden="true"><IconSearch /></span>
                 <input
@@ -163,7 +198,7 @@ export function SettingsDialog({ link, state, settings, page: startPage, startBo
                   className="field"
                   type="search"
                   aria-label="搜索设置"
-                  placeholder="搜索设置"
+                  placeholder="搜索设置…"
                   value={search}
                   onChange={(e) => { setSearch(e.target.value); setSearchPage(null); }}
                   onKeyDown={(e) => {
@@ -174,6 +209,7 @@ export function SettingsDialog({ link, state, settings, page: startPage, startBo
                     }
                   }}
                 />
+                {!search && <span className="settings-search-kbd" aria-hidden="true">Ctrl K</span>}
                 {search && <button type="button" className="settings-search-clear" aria-label="清空设置搜索" onClick={() => {
                   setSearch("");
                   searchInput.current?.focus();
@@ -190,8 +226,8 @@ export function SettingsDialog({ link, state, settings, page: startPage, startBo
               if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
                 if (searching) return;
                 const group = target.closest<HTMLElement>("[data-settings-group]")!.dataset.settingsGroup as SettingsGroup;
-                if (e.key === "ArrowRight" && expanded !== group) toggleGroup(group);
-                if (e.key === "ArrowLeft" && expanded === group) {
+                if (e.key === "ArrowRight" && !expanded.has(group)) toggleGroup(group);
+                if (e.key === "ArrowLeft" && expanded.has(group)) {
                   document.getElementById(`settings-group-${group}`)?.focus();
                   toggleGroup(group);
                 }
@@ -204,7 +240,7 @@ export function SettingsDialog({ link, state, settings, page: startPage, startBo
               {GROUPS.map((group) => {
                 const children = pages.filter((p) => p.group === group.id);
                 if (!children.length) return null;
-                const isOpen = searching || expanded === group.id;
+                const isOpen = searching || expanded.has(group.id);
                 return <div className="settings-group" data-settings-group={group.id} key={group.id}>
                   {searching ? <div className="settings-group-label"><group.icon />{group.label}</div> : <button
                     type="button"
@@ -222,91 +258,118 @@ export function SettingsDialog({ link, state, settings, page: startPage, startBo
                   <div className="settings-group-reveal" data-expanded={isOpen}>
                     <div className="settings-group-pages" id={`settings-group-pages-${group.id}`} inert={!isOpen} aria-hidden={!isOpen} role="tablist" aria-label={group.label} aria-orientation="vertical">
                       <div className="settings-group-tabs">
-                        {children.map((p) => (
-                          <button
-                            key={p.id}
-                            type="button"
-                            role="tab"
-                            id={`settings-tab-${p.id}`}
-                            aria-selected={page === p.id}
-                            aria-controls="settings-page"
-                            data-page={p.id}
-                            tabIndex={page === p.id ? 0 : -1}
-                            className="settings-tab"
-                            onClick={() => open(p.id)}
-                          >
-                            {p.label}
-                          </button>
-                        ))}
+                        {children.map((p) => {
+                          const kw = searching ? matchedKeyword(p, terms) : null;
+                          return (
+                            <button
+                              key={p.id}
+                              type="button"
+                              role="tab"
+                              id={`settings-tab-${p.id}`}
+                              aria-label={p.label}
+                              aria-selected={page === p.id}
+                              aria-controls="settings-page"
+                              data-page={p.id}
+                              tabIndex={page === p.id ? 0 : -1}
+                              className="settings-tab"
+                              onClick={() => open(p.id)}
+                            >
+                              <span>{p.label}</span>
+                              {kw && <span className="settings-tab-match" aria-hidden="true">{kw}</span>}
+                            </button>
+                          );
+                        })}
                       </div>
                     </div>
                   </div>
                 </div>;
               })}
             </nav>
+            <div className="settings-sidebar-foot">
+              <button
+                type="button"
+                className="settings-foot-btn"
+                onClick={() => { setSearch(""); setSearchPage(null); open("maintenance"); }}
+                title="查看运行方式与 CLI 更新"
+              >
+                <span className="settings-foot-dot" aria-hidden="true" />
+                <span>环境与维护</span>
+              </button>
+            </div>
           </div>
           <div className="settings-page" id="settings-page" role={page ? "tabpanel" : undefined} aria-labelledby={page ? `settings-tab-${page}` : undefined} key={page}>
             <header className="settings-page-head">
-              <h2 className="settings-page-title">{page ? PAGES.find((p) => p.id === page)!.label : "搜索设置"}</h2>
+              <div className="settings-page-titles">
+                {activeGroup && <span className="settings-page-crumb" aria-hidden="true">{activeGroup.label}</span>}
+                <h2 className="settings-page-title">{activeMeta ? activeMeta.label : "搜索设置"}</h2>
+              </div>
               {page && <div className="settings-page-actions" ref={setActionsSlot} />}
+              <button type="button" className="settings-close" onClick={onClose} aria-label="关闭设置" title="关闭设置"><IconX /></button>
             </header>
             <PageActionsSlot.Provider value={actionsSlot}>
-              <div className="settings-page-content">
-                {page ? INTROS[page] && <p className="settings-page-intro">{INTROS[page]}</p> : (
-                  <div className="settings-search-empty" role="status">
-                    <IconSearch />
-                    <strong>没有匹配的设置</strong>
-                    <span>试试其他关键词。</span>
-                  </div>
-                )}
-                {page === "network" && <NetworkPage link={link} value={settings?.network} />}
-                {page === "bots" && <BotsPage link={link} state={state} settings={settings} startBotId={startBotId} onOpenChat={onOpenBotChat} />}
-                {page === "ui" && <UiPage link={link} onOpenRemote={onOpenRemote} />}
-
-                {page === "models" && <ModelsPage link={link} settings={settings} />}
-                {page === "subsession" && <SubsessionPage link={link} settings={settings} />}
-                {page === "prompt-templates" && <PromptTemplateManager link={link} projects={state.workspaces.filter((w) => !isCommon(w))} />}
-                {page === "quota" && <QuotaPage link={link} settings={settings} />}
-                {page === "stats" && <StatsPage link={link} />}
-
-                {page === "common" && <DefaultFolderSection />}
-                {page === "git-editor" && <GitEditorPage link={link} />}
-                {page === "common" && (
-                  <section className="settings-section" aria-label="公共目录">
-                    <span className="settings-heading">公共目录</span>
-                    <span className="settings-hint">没有指定项目的任务、调度 agent，以及没选项目的专题会话都在这个文件夹里运行。默认是数据目录下的 common 文件夹。</span>
-                    <div className="settings-row">
-                      <input className="field" value={dir} onChange={(e) => setDir(e.target.value)} placeholder="例如 D:\AMO\common" aria-label="公共目录" />
-                      {window.amo?.pickDirectory && (
-                        <button type="button" className="btn-ghost small" onClick={() => void pick()} disabled={busy}>
-                          选择…
-                        </button>
-                      )}
-                      <button type="button" className="btn-primary small" onClick={() => void saveCommon(dir.trim())} disabled={busy || !dir.trim() || dir.trim() === settings?.commonWorkspace?.path}>
-                        保存
-                      </button>
+              <div className="settings-page-content" data-layout={layout}>
+                <div className="settings-page-inner">
+                  {page ? INTROS[page] && <p className="settings-page-intro">{INTROS[page]}</p> : (
+                    <div className="settings-search-empty" role="status">
+                      <IconSearch />
+                      <strong>没有匹配的设置</strong>
+                      <span>试试其他关键词，例如「代理」「开关」「桌宠」。</span>
                     </div>
-                    {message && (
-                      <span className={message.error ? "form-error" : "settings-hint"} role={message.error ? "alert" : "status"} data-testid="settings-message">
-                        {message.text}
-                      </span>
-                    )}
-                  </section>
-                )}
-                {page === "common" && <FolderAccessSection link={link} />}
-                {page === "features" && <FeaturesSection link={link} disabled={settings?.disabledFeatures ?? []} teamTasksEnabled={settings?.teamTasksEnabled} teamAutoSend={settings?.teamAutoSend ?? false} shellHelp={settings?.shellHelp ?? true} />}
-                {page === "experimental" && (
-                  <>
-                    <ExperimentalSection link={link} on={settings?.experimentalFeatures ?? []} />
-                    <DevUiSection link={link} dir={settings?.devUiDir ?? null} />
-                  </>
-                )}
-                {page === "scratchpad" && <ScratchpadSettings link={link} settings={settings} />}
-                {page === "data" && <DataPage link={link} />}
-                {page === "duty" && <DutyPage link={link} state={state} />}
-                {page === "mcp" && <McpPage link={link} />}
-                {page === "skills" && <SkillsPage link={link} projects={state.workspaces.filter((w) => !isCommon(w) && !w.archivedAt)} />}
-                {page === "maintenance" && <MaintenancePage link={link} />}
+                  )}
+                  {page === "network" && <NetworkPage link={link} value={settings?.network} />}
+                  {page === "bots" && <BotsPage link={link} state={state} settings={settings} startBotId={startBotId} onOpenChat={onOpenBotChat} />}
+                  {page === "ui" && <UiPage link={link} onOpenRemote={onOpenRemote} />}
+
+                  {page === "models" && <ModelsPage link={link} settings={settings} />}
+                  {page === "subsession" && <SubsessionPage link={link} settings={settings} />}
+                  {page === "prompt-templates" && <PromptTemplateManager link={link} projects={state.workspaces.filter((w) => !isCommon(w))} />}
+                  {page === "quota" && <QuotaPage link={link} settings={settings} />}
+                  {page === "stats" && <StatsPage link={link} />}
+
+                  {page === "common" && <DefaultFolderSection />}
+                  {page === "git-editor" && <GitEditorPage link={link} />}
+                  {page === "common" && (
+                    <SettingCard title="公共目录" ariaLabel="公共目录">
+                      <SettingField
+                        label="公共工作目录"
+                        htmlFor="settings-common-dir"
+                        hint="没有指定项目的任务、调度 agent，以及没选项目的专题会话都在这个文件夹里运行。默认是数据目录下的 common 文件夹。"
+                        stack
+                      >
+                        <div className="settings-row">
+                          <input id="settings-common-dir" className="field mono" value={dir} onChange={(e) => setDir(e.target.value)} placeholder="例如 D:\AMO\common" aria-label="公共目录" />
+                          {window.amo?.pickDirectory && (
+                            <button type="button" className="btn-ghost small" onClick={() => void pick()} disabled={busy}>
+                              选择…
+                            </button>
+                          )}
+                          <button type="button" className="btn-primary small" onClick={() => void saveCommon(dir.trim())} disabled={busy || !dir.trim() || dir.trim() === settings?.commonWorkspace?.path}>
+                            保存
+                          </button>
+                        </div>
+                        {message && (
+                          <span className={message.error ? "form-error" : "settings-hint"} role={message.error ? "alert" : "status"} data-testid="settings-message">
+                            {message.text}
+                          </span>
+                        )}
+                      </SettingField>
+                    </SettingCard>
+                  )}
+                  {page === "common" && <FolderAccessSection link={link} />}
+                  {page === "features" && <FeaturesSection link={link} disabled={settings?.disabledFeatures ?? []} teamTasksEnabled={settings?.teamTasksEnabled} teamAutoSend={settings?.teamAutoSend ?? false} shellHelp={settings?.shellHelp ?? true} />}
+                  {page === "experimental" && (
+                    <>
+                      <ExperimentalSection link={link} on={settings?.experimentalFeatures ?? []} />
+                      <DevUiSection link={link} dir={settings?.devUiDir ?? null} />
+                    </>
+                  )}
+                  {page === "scratchpad" && <ScratchpadSettings link={link} settings={settings} />}
+                  {page === "data" && <DataPage link={link} />}
+                  {page === "duty" && <DutyPage link={link} state={state} />}
+                  {page === "mcp" && <McpPage link={link} />}
+                  {page === "skills" && <SkillsPage link={link} projects={state.workspaces.filter((w) => !isCommon(w) && !w.archivedAt)} />}
+                  {page === "maintenance" && <MaintenancePage link={link} />}
+                </div>
               </div>
             </PageActionsSlot.Provider>
           </div>
@@ -317,27 +380,77 @@ export function SettingsDialog({ link, state, settings, page: startPage, startBo
   );
 }
 
+const THEME_SUBS: Record<ThemePref, string> = {
+  system: "自动匹配系统外观",
+  light: "纸感暖白 · 橄榄绿",
+  dark: "暖炭黑 · 嫩芽绿",
+};
+
+const PET_SUBS: Record<PetSkin, string> = {
+  robot: "经典极客风格",
+  reader: "橙发像素伴读",
+  mascot: "窗口图标同步切换",
+};
+
+function ThemePreview({ pref }: { pref: ThemePref }) {
+  const mini = (cls: "dark" | "light") => (
+    <div className={`theme-mini theme-mini-${cls}`} aria-hidden="true">
+      <div className="tm-nav">
+        <div className="tm-bar accent" />
+        <div className="tm-bar" />
+        <div className="tm-bar" />
+      </div>
+      <div className="tm-main">
+        <div className="tm-bar accent" />
+        <div className="tm-card" />
+      </div>
+    </div>
+  );
+  if (pref === "system") {
+    return (
+      <div className="theme-mini-sys" aria-hidden="true">
+        {mini("light")}
+        {mini("dark")}
+      </div>
+    );
+  }
+  return mini(pref);
+}
+
 /**
- * 设置 → 界面, in three parts since 2026-11-23 (设置整理): how Studio looks, how a conversation shows, how the composer
- * sends. Everything here is kept on this machine except 建议的下一句 (the Host's chat settings).
+ * 设置 → 界面: grouped into 外观 / 对话 / 输入 cards. Everything here is kept on this machine except 建议的下一句
+ * (the Host's chat settings).
  */
 function UiPage({ link, onOpenRemote }: { link: HostLink; onOpenRemote?: () => void }) {
   const theme = useThemePref();
   const view = useTranscriptView();
   const runnerMotion = useRunnerMotion();
   const runnerMotionId = useId();
+  const scrollOnSendId = useId();
+  const suggestionsId = useId();
   const jumpOnSend = useScrollOnSend();
   const chat = useChatSettings(link);
   const [error, setError] = useState<string | null>(null);
   return (
     <>
-      <section className="settings-section" aria-label="外观">
-        <span className="settings-heading">外观</span>
-        <SettingField label="主题" hint="只影响这台电脑上的 Studio；Focus 悬浮窗会一起切换。">
-          <div role="radiogroup" aria-label="主题" className="chips">
+      <SettingCard title="外观" ariaLabel="外观" extra={<span className="settings-pill">仅影响本机 Studio 与 Focus</span>}>
+        <SettingField label="主题" hint="只影响这台电脑上的 Studio；Focus 悬浮窗会一起切换。" stack>
+          <div role="radiogroup" aria-label="主题" className="settings-visual-grid">
             {(Object.keys(THEME_LABELS) as ThemePref[]).map((p) => (
-              <button key={p} type="button" role="radio" className="chip" aria-checked={theme === p} aria-pressed={theme === p} onClick={() => setThemePref(p)}>
-                {THEME_LABELS[p]}
+              <button
+                key={p}
+                type="button"
+                role="radio"
+                className="settings-visual-card"
+                aria-label={THEME_LABELS[p]}
+                aria-checked={theme === p}
+                aria-pressed={theme === p}
+                onClick={() => setThemePref(p)}
+              >
+                <span className="settings-visual-check" aria-hidden="true"><IconCheck /></span>
+                <div className="settings-visual-stage"><ThemePreview pref={p} /></div>
+                <span className="settings-visual-title" aria-hidden="true">{THEME_LABELS[p]}</span>
+                <span className="settings-visual-sub" aria-hidden="true">{THEME_SUBS[p]}</span>
               </button>
             ))}
           </div>
@@ -350,9 +463,9 @@ function UiPage({ link, onOpenRemote }: { link: HostLink; onOpenRemote?: () => v
           </select>
         </SettingField>
         <PetSkinRow />
-      </section>
-      <section className="settings-section" aria-label="对话">
-        <span className="settings-heading">对话</span>
+      </SettingCard>
+
+      <SettingCard title="对话" ariaLabel="对话">
         <SettingField label="工作步骤展示" hint={`${TRANSCRIPT_VIEW_HINTS[view]}。`}>
           <div role="radiogroup" aria-label="工作步骤展示" className="chips">
             {(Object.keys(TRANSCRIPT_VIEW_LABELS) as TranscriptView[]).map((v) => (
@@ -362,44 +475,32 @@ function UiPage({ link, onOpenRemote }: { link: HostLink; onOpenRemote?: () => v
             ))}
           </div>
         </SettingField>
-        <SettingField label="发送后跳到最新" hint="在输入框发出消息后，对话直接跳到最末尾并跟着回复往下走，不管之前看到哪里。关闭后停在原来看的位置。">
-          <div role="radiogroup" aria-label="发送后跳到最新" className="chips">
-            {([true, false] as const).map((on) => (
-              <button key={String(on)} type="button" role="radio" className="chip" aria-checked={jumpOnSend === on} aria-pressed={jumpOnSend === on} onClick={() => setScrollOnSend(on)} data-testid={`scroll-on-send-${on ? "on" : "off"}`}>
-                {on ? "开启" : "关闭"}
-              </button>
-            ))}
-          </div>
+        <SettingField label="发送后跳到最新" htmlFor={scrollOnSendId} hint="在输入框发出消息后，对话直接跳到最末尾并跟着回复往下走，不管之前看到哪里。关闭后停在原来看的位置。">
+          <SettingSwitch id={scrollOnSendId} checked={jumpOnSend} onChange={setScrollOnSend} ariaLabel="发送后跳到最新" testId="scroll-on-send" />
         </SettingField>
-        <SettingField label="建议的下一句" hint="Claude 会话每轮回答后，在输入框上方给出建议的下一句，点一下填进输入框。默认关闭：每轮会多一次很小的模型请求。">
-          <div role="radiogroup" aria-label="建议的下一句" className="chips">
-            {([true, false] as const).map((on) => (
-              <button
-                key={String(on)}
-                type="button"
-                role="radio"
-                className="chip"
-                aria-checked={chat.settings.promptSuggestions === on}
-                aria-pressed={chat.settings.promptSuggestions === on}
-                onClick={() => { setError(null); void chat.update({ promptSuggestions: on }).catch((err: unknown) => setError(err instanceof HostApiError ? err.message : String(err))); }}
-              >
-                {on ? "显示" : "关闭"}
-              </button>
-            ))}
-          </div>
+        <SettingField label="建议的下一句" htmlFor={suggestionsId} badge={<span className="settings-pill">仅 Claude</span>} hint="Claude 会话每轮回答后，在输入框上方给出建议的下一句，点一下填进输入框。默认关闭：每轮会多一次很小的模型请求。">
+          <SettingSwitch
+            id={suggestionsId}
+            checked={chat.settings.promptSuggestions}
+            ariaLabel="建议的下一句"
+            onChange={(on) => {
+              setError(null);
+              void chat.update({ promptSuggestions: on }).catch((err: unknown) => setError(err instanceof HostApiError ? err.message : String(err)));
+            }}
+          />
         </SettingField>
         {error && <span className="form-error" role="alert" data-testid="settings-message">{error}</span>}
-      </section>
-      <section className="settings-section" aria-label="输入">
-        <span className="settings-heading">输入</span>
+      </SettingCard>
+
+      <SettingCard title="输入与快捷键" ariaLabel="输入">
         <InputSettings />
-      </section>
-      {/* 2026-10-29: 远程 was a page of 设置 until it got its own; this line is for whoever looks for it here (a note
-          under the page since 2026-11-23). */}
+      </SettingCard>
+
+      {/* 2026-10-29: 远程 was a page of 设置 until it got its own; this bar is for whoever looks for it here. */}
       <p className="settings-footnote" data-testid="settings-remote-moved">
-        远程功能在顶栏的「远程」里。
+        <span>远程功能在顶栏的「远程」里。</span>
         {onOpenRemote && (
-          <button type="button" className="link-btn primary" onClick={onOpenRemote} data-testid="settings-open-remote">
+          <button type="button" className="btn-ghost small" onClick={onOpenRemote} data-testid="settings-open-remote">
             打开
           </button>
         )}
@@ -453,26 +554,31 @@ function DefaultFolderSection() {
     if (chosen) save(chosen);
   };
   return (
-    <section className="settings-section" aria-label="默认路径">
-      <span className="settings-heading">默认路径</span>
-      <span className="settings-hint">添加项目时点「选择文件夹」，从这个文件夹开始选（比如放所有工程的目录）。不填就从系统默认的位置开始。只存在这台电脑上。</span>
-      <div className="settings-row">
-        <input className="field" value={path} onChange={(e) => setPath(e.target.value)} onKeyDown={(e) => e.key === "Enter" && save(path)} placeholder="例如 G:\PROJECT" aria-label="默认路径" />
-        {window.amo?.pickDirectory && (
-          <button type="button" className="btn-ghost small" onClick={() => void browse()}>
-            选择…
+    <SettingCard title="默认路径" ariaLabel="默认路径">
+      <SettingField
+        label="选择项目起始目录"
+        htmlFor="settings-default-folder"
+        hint="添加项目时点「选择文件夹」，从这个文件夹开始选（比如放所有工程的目录）。不填就从系统默认的位置开始。只存在这台电脑上。"
+        stack
+      >
+        <div className="settings-row">
+          <input id="settings-default-folder" className="field mono" value={path} onChange={(e) => setPath(e.target.value)} onKeyDown={(e) => e.key === "Enter" && save(path)} placeholder="例如 G:\PROJECT" aria-label="默认路径" />
+          {window.amo?.pickDirectory && (
+            <button type="button" className="btn-ghost small" onClick={() => void browse()}>
+              选择…
+            </button>
+          )}
+          <button type="button" className="btn-primary small" onClick={() => save(path)} disabled={path.trim() === saved}>
+            保存
           </button>
-        )}
-        <button type="button" className="btn-primary small" onClick={() => save(path)} disabled={path.trim() === saved}>
-          保存
-        </button>
-        {saved && (
-          <button type="button" className="btn-ghost small" onClick={() => save("")}>
-            清除
-          </button>
-        )}
-      </div>
-    </section>
+          {saved && (
+            <button type="button" className="btn-ghost small" onClick={() => save("")}>
+              清除
+            </button>
+          )}
+        </div>
+      </SettingField>
+    </SettingCard>
   );
 }
 
@@ -494,8 +600,19 @@ function UiScaleRow() {
     return api.onChange(setScale);
   }, []);
   return (
-    <SettingField label="界面大小" hint="文字和图标一起放大缩小，所有 Studio 窗口（含 Focus）一起变。快捷键：Ctrl + = 放大，Ctrl + - 缩小，Ctrl + 0 恢复标准。">
-      <div role="radiogroup" aria-label="界面大小" className="chips">
+    <SettingField
+      label="界面大小"
+      badge={
+        <span className="settings-kbd-group" aria-hidden="true">
+          <span className="settings-kbd">Ctrl +</span>
+          <span className="settings-kbd">Ctrl -</span>
+          <span className="settings-kbd">Ctrl 0</span>
+        </span>
+      }
+      hint="文字和图标一起放大缩小，所有 Studio 窗口（含 Focus）一起变。快捷键：Ctrl + = 放大，Ctrl + - 缩小，Ctrl + 0 恢复标准。"
+      stack
+    >
+      <div role="radiogroup" aria-label="界面大小" className="chips settings-seg full">
         {UI_SCALE_LABELS.map(([s, label]) => (
           <button
             key={s}
@@ -521,22 +638,34 @@ function UiScaleRow() {
 function PetSkinRow() {
   const skin = usePetSkin();
   return (
-    <SettingField label="Focus 桌宠">
-      <div className="settings-row">
-        <div role="radiogroup" aria-label="Focus 桌宠" className="chips">
-          {(Object.keys(PET_SKINS) as PetSkin[]).map((k) => (
-            <button key={k} type="button" role="radio" className="chip" aria-checked={skin === k} aria-pressed={skin === k} onClick={() => writePetSkin(k)} data-testid={`pet-skin-${k}`}>
-              {PET_SKINS[k]}
+    <SettingField label="Focus 桌宠" hint="有事时在 Focus 上冒出来提醒你；放着 5 分钟不管会生气、满屏乱飞。只影响这台电脑。" stack>
+      <div role="radiogroup" aria-label="Focus 桌宠" className="settings-visual-grid">
+        {(Object.keys(PET_SKINS) as PetSkin[]).map((k) => {
+          const selected = skin === k;
+          return (
+            <button
+              key={k}
+              type="button"
+              role="radio"
+              className="settings-visual-card"
+              aria-label={PET_SKINS[k]}
+              aria-checked={selected}
+              aria-pressed={selected}
+              onClick={() => writePetSkin(k)}
+              data-testid={`pet-skin-${k}`}
+            >
+              <span className="settings-visual-check" aria-hidden="true"><IconCheck /></span>
+              <span className="settings-visual-stage pet-stage" data-testid={selected ? "pet-skin-preview" : undefined}>
+                {k === "reader" ? <ReaderArt mood="calm" /> : k === "mascot" ? <MascotArt mood="calm" /> : <BotArt mood="calm" />}
+              </span>
+              <span className="settings-visual-title" aria-hidden="true">{PET_SKINS[k]}</span>
+              <span className="settings-visual-sub" aria-hidden="true">{PET_SUBS[k]}</span>
             </button>
-          ))}
-        </div>
-        <span className="settings-pet-preview" data-testid="pet-skin-preview">
-          {skin === "reader" ? <ReaderArt mood="calm" /> : skin === "mascot" ? <MascotArt mood="calm" /> : <BotArt mood="calm" />}
-        </span>
+          );
+        })}
       </div>
-      <span className="settings-hint">有事时在 Focus 上冒出来提醒你；放着 5 分钟不管会生气、满屏乱飞。只影响这台电脑。</span>
       {skin === "mascot" && (
-        <span className="settings-hint" data-testid="pet-skin-mascot-hint">
+        <span className="settings-callout-note" data-testid="pet-skin-mascot-hint">
           选了 AMO 娘，左上角和窗口（标题栏、任务栏）的图标也换成她，并跟着换表情：出错或等你审批是「待命」，没额度是「睿智」，有会话在跑是「认真」，只剩等你审核是「开心」，什么都没有是她的头像。
         </span>
       )}

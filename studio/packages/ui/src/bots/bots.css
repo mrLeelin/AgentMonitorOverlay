@@ -171,7 +171,8 @@
 .bot-template-info button { align-self: flex-start; }
 
 /* The roster and the configuration scroll independently, leaving creation and saving within reach. */
-.settings-page-content:has(> .bots-settings) { overflow: hidden; padding: 0; }
+.settings-page-content:has(.bots-settings) { overflow: hidden; padding: 0; }
+.settings-page-content:has(.bots-settings) > .settings-page-inner { gap: 0; }
 .bots-settings {
   --bot-editor-gutter: 24px;
   flex: 1; min-width: 0; min-height: 0; display: grid; grid-template-columns: 200px minmax(0, 1fr);

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { call, HostApiError, type HostLink } from "../host/client.js";
+import { SettingCard, SettingField } from "./SettingField.js";
 
 // 设置 → 测试功能 → 开发界面目录 (2026-11-05, the user: 全景's view will take many rounds, and a release for each is too
 // slow): the Host serves a UI build from a worktree instead of the installed one, so a change is a build there and a
@@ -29,40 +30,44 @@ export function DevUiSection({ link, dir }: { link: HostLink; dir: string | null
   }
 
   return (
-    <section className="settings-section" aria-label="开发界面目录">
-      <span className="settings-heading">开发界面目录</span>
-      <span className="settings-hint">
-        开发 Studio 界面时用：填一个构建好的界面目录（里面有 index.html，比如某个 worktree 的 studio\packages\ui\dist），Studio 的窗口就从那里载入界面，那边重新构建后按「重新载入」就能看到，不用发版、不用重启。只换界面，后台（Host）和会话不受影响。重启 Studio 后自动回到安装版的界面。
-      </span>
-      <div className="settings-row">
-        <input
-          className="field mono dev-ui-input"
-          value={text}
-          spellCheck={false}
-          disabled={busy}
-          placeholder="G:\PROJECT\…\studio\packages\ui\dist"
-          aria-label="开发界面目录"
-          onChange={(e) => setText(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && text.trim()) void save(text.trim());
-          }}
-          data-testid="dev-ui-dir"
-        />
-        <button type="button" className="btn-primary small" disabled={busy || !text.trim() || text.trim() === dir} onClick={() => void save(text.trim())} data-testid="dev-ui-use">
-          使用并重新载入
-        </button>
-        {dir && (
-          <button type="button" className="btn-ghost small" disabled={busy} onClick={() => void save(null)} data-testid="dev-ui-off">
-            恢复安装版
+    <SettingCard title="开发界面目录" ariaLabel="开发界面目录">
+      <SettingField
+        label="本地构建目录"
+        htmlFor="dev-ui-dir-input"
+        hint="开发 Studio 界面时用：填一个构建好的界面目录（里面有 index.html，比如某个 worktree 的 studio\packages\ui\dist），Studio 的窗口就从那里载入界面，那边重新构建后按「重新载入」就能看到，不用发版、不用重启。只换界面，后台（Host）和会话不受影响。重启 Studio 后自动回到安装版的界面。"
+        stack
+      >
+        <div className="settings-row">
+          <input
+            id="dev-ui-dir-input"
+            className="field mono dev-ui-input"
+            value={text}
+            spellCheck={false}
+            disabled={busy}
+            placeholder="G:\PROJECT\…\studio\packages\ui\dist"
+            aria-label="开发界面目录"
+            onChange={(e) => setText(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && text.trim()) void save(text.trim());
+            }}
+            data-testid="dev-ui-dir"
+          />
+          <button type="button" className="btn-primary small" disabled={busy || !text.trim() || text.trim() === dir} onClick={() => void save(text.trim())} data-testid="dev-ui-use">
+            使用并重新载入
           </button>
+          {dir && (
+            <button type="button" className="btn-ghost small" disabled={busy} onClick={() => void save(null)} data-testid="dev-ui-off">
+              恢复安装版
+            </button>
+          )}
+        </div>
+        {error && (
+          <span className="form-error" role="alert">
+            {error}
+          </span>
         )}
-      </div>
-      {error && (
-        <span className="form-error" role="alert">
-          {error}
-        </span>
-      )}
-    </section>
+      </SettingField>
+    </SettingCard>
   );
 }
 

@@ -4,7 +4,7 @@ import { launchStudio, screenshot, type Studio } from "../support/studio.js";
 let studio: Studio | undefined;
 test.afterEach(async () => { await studio?.close(); studio = undefined; });
 
-test("settings groups collapse, remember selection and restore after cross-group search", async () => {
+test("settings groups default expanded, allow independent collapse, remember state and restore after cross-group search", async () => {
   studio = await launchStudio();
   const { page, app } = studio;
   await studio.api("POST", "/api/prompt-templates", { title: "每日巡检", body: "检查近期改动，列出需要关注的问题。" });
@@ -12,13 +12,19 @@ test("settings groups collapse, remember selection and restore after cross-group
   const dialog = page.getByRole("dialog", { name: "设置", exact: true });
   const nav = dialog.getByRole("navigation", { name: "设置分类" });
   const group = (name: string) => nav.getByRole("button", { name, exact: true });
-  await expect(nav.getByRole("button", { expanded: true })).toHaveCount(1);
+
+  // All 5 groups open by default so pages are immediately scannable without accordion hunting.
+  await expect(nav.getByRole("button", { expanded: true })).toHaveCount(5);
   await expect(group("通用")).toHaveAttribute("aria-expanded", "true");
-  await expect(nav.getByRole("tab")).toHaveCount(3);
   await expect(nav.getByRole("tab", { name: "界面", exact: true })).toHaveAttribute("aria-selected", "true");
-  await group("模型与会话").click();
-  await expect(nav.getByRole("button", { expanded: true })).toHaveCount(1);
-  await expect(nav.getByRole("tab")).toHaveCount(5);
+
+  // Capture redesigned 界面 page in dark and light themes.
+  await page.evaluate(() => { document.documentElement.dataset.theme = "dark"; });
+  await screenshot(app, "studio", "settings-redesign-ui-dark", page);
+  await page.evaluate(() => { document.documentElement.dataset.theme = "light"; });
+  await screenshot(app, "studio", "settings-redesign-ui-light", page);
+
+  // Switch across groups and capture 提示词模板 in dark and light themes.
   await nav.getByRole("tab", { name: "提示词模板", exact: true }).click();
   await expect(dialog.getByTestId("prompt-preview")).toContainText("检查近期改动");
   await page.evaluate(() => { document.documentElement.dataset.theme = "dark"; });
@@ -26,7 +32,10 @@ test("settings groups collapse, remember selection and restore after cross-group
   await page.evaluate(() => { document.documentElement.dataset.theme = "light"; });
   await screenshot(app, "studio", "settings-groups-light", page);
 
+  // Ctrl+K focuses search; cross-group search filters tabs and restores original selection/expansion on clear.
+  await page.keyboard.press("Control+k");
   const search = dialog.getByLabel("搜索设置");
+  await expect(search).toBeFocused();
   await search.fill("代理");
   await expect(nav.getByRole("tab")).toHaveCount(1);
   await expect(nav.getByRole("tab", { name: "网络", exact: true })).toHaveAttribute("aria-selected", "true");
@@ -45,35 +54,41 @@ test("settings groups collapse, remember selection and restore after cross-group
   await expect(search).toBeFocused();
   await expect(dialog.getByTestId("prompt-manager")).toBeVisible();
 
+  // Independent collapse persists across closing & reopening 设置.
   await group("模型与会话").click();
-  await expect(nav.getByRole("tab")).toHaveCount(0);
+  await expect(group("模型与会话")).toHaveAttribute("aria-expanded", "false");
+  await expect(group("通用")).toHaveAttribute("aria-expanded", "true");
   await dialog.getByRole("button", { name: "关闭设置" }).click();
   await page.getByRole("button", { name: "设置", exact: true }).click();
-  await expect(nav.getByRole("tab")).toHaveCount(0);
+  await expect(group("模型与会话")).toHaveAttribute("aria-expanded", "false");
   await expect(dialog.getByTestId("prompt-manager")).toBeVisible();
+
+  // Keyboard navigation: ArrowLeft collapses current group, ArrowRight re-expands, ArrowDown selects tab, Home/End jump.
   await group("模型与会话").click();
   await nav.getByRole("tab", { name: "提示词模板", exact: true }).focus();
   await page.keyboard.press("ArrowLeft");
   await expect(group("模型与会话")).toBeFocused();
-  await expect(nav.getByRole("tab")).toHaveCount(0);
+  await expect(group("模型与会话")).toHaveAttribute("aria-expanded", "false");
   await page.keyboard.press("ArrowRight");
-  await expect(nav.getByRole("tab")).toHaveCount(5);
+  await expect(group("模型与会话")).toHaveAttribute("aria-expanded", "true");
   await page.keyboard.press("ArrowDown");
   await expect(nav.getByRole("tab", { name: "模型与渠道", exact: true })).toBeFocused();
   await expect(nav.getByRole("tab", { name: "模型与渠道", exact: true })).toHaveAttribute("aria-selected", "true");
-  await page.keyboard.press("End");
-  await expect(group("数据与维护")).toBeFocused();
   await page.keyboard.press("Home");
   await expect(group("通用")).toBeFocused();
-  await group("通用").click();
+  await page.keyboard.press("End");
+  await expect(nav.getByRole("tab", { name: "维护", exact: true })).toBeFocused();
+
+  // Narrow window snapshot (640x460).
+  await nav.getByRole("tab", { name: "界面", exact: true }).click();
   await dialog.getByRole("button", { name: "关闭设置" }).click();
   await page.evaluate(() => { localStorage.setItem("amo.settings.size", JSON.stringify({ w: 640, h: 460 })); });
   await page.getByRole("button", { name: "设置", exact: true }).click();
   await screenshot(app, "studio", "settings-groups-small", page);
-  await expect(nav.getByRole("tab")).toHaveCount(3);
+  await expect(nav.getByRole("tab", { name: "界面", exact: true })).toBeVisible();
 });
 
-test("settings reopens the last page with its parent group expanded", async () => {
+test("settings reopens the last page and exposes every group's pages", async () => {
   studio = await launchStudio();
   const { page } = studio;
   await page.getByRole("button", { name: "设置", exact: true }).click();
@@ -81,17 +96,14 @@ test("settings reopens the last page with its parent group expanded", async () =
   const groups = [
     ["通用", ["界面", "项目与目录", "便签"]],
     ["模型与会话", ["模型与渠道", "子会话", "提示词模板", "额度", "用量统计"]],
-    ["工具与自动化", ["MCP", "技能展览", "Git 编辑器", "值守"]],
+    ["工具与自动化", ["MCP", "技能展览", "Bots", "Git 编辑器", "值守"]],
     ["高级设置", ["网络", "功能开关", "测试功能"]],
     ["数据与维护", ["数据管理", "维护"]],
   ] as const;
   for (const [name, children] of groups) {
-    const toggle = dialog.getByRole("button", { name, exact: true });
-    if ((await toggle.getAttribute("aria-expanded")) !== "true") await toggle.click();
-    await expect(dialog.getByRole("tab")).toHaveText([...children]);
-    await expect(dialog.getByRole("button", { expanded: true })).toHaveCount(1);
+    const list = dialog.getByRole("tablist", { name, exact: true });
+    await expect(list.getByRole("tab")).toHaveText([...children]);
   }
-  await dialog.getByRole("button", { name: "工具与自动化", exact: true }).click();
   await dialog.getByRole("tab", { name: "MCP", exact: true }).click();
   await dialog.getByRole("button", { name: "关闭设置" }).click();
   await page.getByRole("button", { name: "设置", exact: true }).click();
@@ -119,7 +131,6 @@ test("settings keeps the page title in view and respects reduced motion", async 
   await general.press("ArrowDown");
   const models = dialog.getByRole("button", { name: "模型与会话", exact: true });
   await expect(models).toBeFocused();
-  await models.press("ArrowRight");
   await models.press("ArrowDown");
   await expect(dialog.getByRole("tab", { name: "模型与渠道", exact: true })).toBeFocused();
   await expect(dialog.getByRole("heading", { name: "模型与渠道", exact: true })).toBeVisible();

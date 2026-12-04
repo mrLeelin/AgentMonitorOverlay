@@ -42,8 +42,10 @@ test("sending jumps to the end of the conversation, unless turned off in 设置 
   await page.getByRole("button", { name: "设置", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "设置" });
   await selectSettingsPage(dialog, "界面");
-  await dialog.getByTestId("scroll-on-send-off").click();
-  await expect(dialog.getByTestId("scroll-on-send-off")).toHaveAttribute("aria-checked", "true");
+  const toggle = dialog.getByTestId("scroll-on-send");
+  await expect(toggle).toBeChecked();
+  await toggle.uncheck();
+  await expect(toggle).not.toBeChecked();
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
   await page.getByTestId("thread").evaluate((el) => (el.scrollTop = 0));

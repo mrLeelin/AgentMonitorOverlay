@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { OPTIONAL_FEATURES, type OptionalFeature } from "@amo-studio/protocol";
 import { call, HostApiError, type HostLink } from "../host/client.js";
+import { SettingCard } from "./SettingField.js";
 
 // 设置 → 功能: optional features on or off. Off hides their pages and panels in both windows and their tools from the
 // agents (sessions started from then on); their data stays and comes back when the feature is turned on again.
@@ -35,38 +36,37 @@ export function FeaturesSection({ link, disabled, teamTasksEnabled, teamAutoSend
 
   return (
     <>
-    <section className="settings-section" aria-label="功能">
-      <span className="settings-heading">功能</span>
-      <span className="settings-hint">不常用的功能可以关掉：页面和入口会隐藏，agent 也看不到它们的工具（之后新开的会话）。数据都保留，再打开就回来。</span>
-      {OPTIONAL_FEATURES.map((f) => {
-        const on = !shown.includes(f.id);
-        return (
-          <label key={f.id} className="settings-row feature-row">
-            <input type="checkbox" checked={on} disabled={busy} onChange={(e) => void toggle(f.id, e.target.checked)} data-testid={`feature-${f.id}`} />
+      <p className="settings-page-intro">不常用的功能可以关掉：页面和入口会隐藏，agent 也看不到它们的工具（之后新开的会话）。数据都保留，再打开就回来。</p>
+      <SettingCard title="工作区功能" ariaLabel="功能">
+        {OPTIONAL_FEATURES.map((f) => {
+          const on = !shown.includes(f.id);
+          return (
+            <label key={f.id} className="settings-row feature-row">
+              <input type="checkbox" role="switch" checked={on} disabled={busy} onChange={(e) => void toggle(f.id, e.target.checked)} data-testid={`feature-${f.id}`} />
+              <span className="feature-text">
+                <span className="settings-label">{f.label}</span>
+                <span className="settings-hint">{f.hint}</span>
+              </span>
+            </label>
+          );
+        })}
+        {teamTasksEnabled !== undefined && (
+          <label className="settings-row feature-row">
+            <input type="checkbox" role="switch" checked={teamTasksEnabled} disabled={busy} onChange={(e) => void save({ teamTasksEnabled: e.target.checked })} data-testid="feature-teamtasks" />
             <span className="feature-text">
-              <span className="settings-label">{f.label}</span>
-              <span className="settings-hint">{f.hint}</span>
+              <span className="settings-label">团队任务 <span className="settings-pill">Plane</span></span>
+              <span className="settings-hint">在左栏显示团队看板，并允许 AI 读取 Plane 原单。关闭后，已保存的连接和原单关联会保留。</span>
             </span>
           </label>
-        );
-      })}
-      {teamTasksEnabled !== undefined && (
-        <label className="settings-row feature-row">
-          <input type="checkbox" checked={teamTasksEnabled} disabled={busy} onChange={(e) => void save({ teamTasksEnabled: e.target.checked })} data-testid="feature-teamtasks" />
-          <span className="feature-text">
-            <span className="settings-label">团队任务</span>
-            <span className="settings-hint">在左栏显示团队看板，并允许 AI 读取 Plane 原单。关闭后，已保存的连接和原单关联会保留。</span>
+        )}
+        {error && (
+          <span className="form-error" role="alert">
+            {error}
           </span>
-        </label>
-      )}
-      {error && (
-        <span className="form-error" role="alert">
-          {error}
-        </span>
-      )}
-    </section>
-    <TeamAutoSend link={link} on={teamAutoSend} />
-    <ShellHelp link={link} on={shellHelp} />
+        )}
+      </SettingCard>
+      <TeamAutoSend link={link} on={teamAutoSend} />
+      <ShellHelp link={link} on={shellHelp} />
     </>
   );
 }
@@ -97,10 +97,9 @@ function ShellHelp({ link, on }: { link: HostLink; on: boolean }) {
   }
 
   return (
-    <section className="settings-section" aria-label="命令行">
-      <span className="settings-heading">命令行</span>
+    <SettingCard title="命令行" ariaLabel="命令行">
       <label className="settings-row feature-row">
-        <input type="checkbox" checked={shown} disabled={busy} onChange={(e) => void toggle(e.target.checked)} data-testid="shell-help" />
+        <input type="checkbox" role="switch" checked={shown} disabled={busy} onChange={(e) => void toggle(e.target.checked)} data-testid="shell-help" />
         <span className="feature-text">
           <span className="settings-label">命令行适配（Windows）</span>
           <span className="settings-hint">让 agent 跑的 Python 按 UTF-8 输出中文（设置 PYTHONUTF8、PYTHONIOENCODING，你自己设过的以你的为准），并告诉 agent 几条 Windows 命令行的注意事项：Bash 里路径用正斜杠，带反斜杠和多层引号的脚本写成文件再跑，PowerShell 里不用 bash 写法、读写文件带 -Encoding utf8。之后新开的会话生效，Codex 下次启动后生效。默认开着。</span>
@@ -111,7 +110,7 @@ function ShellHelp({ link, on }: { link: HostLink; on: boolean }) {
           {error}
         </span>
       )}
-    </section>
+    </SettingCard>
   );
 }
 
@@ -140,12 +139,11 @@ function TeamAutoSend({ link, on }: { link: HostLink; on: boolean }) {
   }
 
   return (
-    <section className="settings-section" aria-label="中转">
-      <span className="settings-heading">中转</span>
+    <SettingCard title="中转" ariaLabel="中转">
       <label className="settings-row feature-row">
-        <input type="checkbox" checked={shown} disabled={busy} onChange={(e) => void toggle(e.target.checked)} data-testid="team-auto-send" />
+        <input type="checkbox" role="switch" checked={shown} disabled={busy} onChange={(e) => void toggle(e.target.checked)} data-testid="team-auto-send" />
         <span className="feature-text">
-          <span className="settings-label">AI 找人确认时直接发出，不用先问我</span>
+          <span className="settings-label">AI 找人确认时直接发出，不用先问我 <span className="settings-pill warn">跳过人工确认</span></span>
           <span className="settings-hint">会话通过 AMO 中转找团队里的人确认、追问时，不再等你点「发送」。发出去照样用你的账号、标着「AI 代发」，看板卡片上照样显示在等谁。对方是真人，开之前想清楚；默认关着，每次都先问你。</span>
         </span>
       </label>
@@ -154,6 +152,6 @@ function TeamAutoSend({ link, on }: { link: HostLink; on: boolean }) {
           {error}
         </span>
       )}
-    </section>
+    </SettingCard>
   );
 }

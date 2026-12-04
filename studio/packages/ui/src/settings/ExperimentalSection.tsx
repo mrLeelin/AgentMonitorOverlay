@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { EXPERIMENTAL_FEATURES, type ExperimentalFeature } from "@amo-studio/protocol";
 import { call, HostApiError, type HostLink } from "../host/client.js";
+import { SettingCard } from "./SettingField.js";
 
 // 设置 → 测试功能 (2026-11-01, the user: 设置里加个测试功能页，这个功能加个开关): features still being tried out, each
 // off until turned on. Kept by the Host like 功能, so both windows follow the settings event; but the list here is the
@@ -31,12 +32,12 @@ export function ExperimentalSection({ link, on }: { link: HostLink; on: readonly
   }
 
   return (
-    <section className="settings-section" aria-label="测试功能">
+    <SettingCard title="实验特性" ariaLabel="测试功能">
       {EXPERIMENTAL_FEATURES.map((f) => (
         <label key={f.id} className="settings-row feature-row">
-          <input type="checkbox" checked={shown.includes(f.id)} disabled={busy} onChange={(e) => void toggle(f.id, e.target.checked)} data-testid={`experimental-${f.id}`} />
+          <input type="checkbox" role="switch" checked={shown.includes(f.id)} disabled={busy} onChange={(e) => void toggle(f.id, e.target.checked)} data-testid={`experimental-${f.id}`} />
           <span className="feature-text">
-            <span className="settings-label">{f.label}</span>
+            <span className="settings-label">{f.label} <span className="settings-pill">实验</span></span>
             <span className="settings-hint">{f.hint}</span>
           </span>
         </label>
@@ -46,6 +47,6 @@ export function ExperimentalSection({ link, on }: { link: HostLink; on: readonly
           {error}
         </span>
       )}
-    </section>
+    </SettingCard>
   );
 }
