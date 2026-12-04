@@ -3,8 +3,9 @@ import type { Scope } from "../board/Board.js";
 import { scratchpadBridge } from "../scratchpad/bridge.js";
 import { showToast } from "../lib/toast.js";
 import type { AnyViewDef, View } from "./views.js";
-import { RemoteIcon } from "./BackButton.js";
+import { BackButton, RemoteIcon } from "./BackButton.js";
 import { WindowControls } from "./WindowControls.js";
+import { CopyId } from "../lib/CopyId.js";
 
 /** Focus window on/off, mirrored from the Electron shell (absent in a plain browser). */
 export function useFocusToggle(): { on: boolean; available: boolean; set(on: boolean): void } {
@@ -160,7 +161,20 @@ export function TopBar({
   );
 }
 
-/** The row under the title bar: the views' tabs on the left, the search box (stage 14) and "+ 新任务" on the right. */
+export interface TaskBarMeta {
+  id: string;
+  title: string;
+  backLabel: string;
+  backKind: View["kind"];
+  onBack(): void;
+  projectName?: string;
+  remoteLabel?: string;
+  branch?: string | null;
+  topicId?: string | null;
+  onOpenTopicCanvas?(): void;
+}
+
+/** The row under the title bar: the views' tabs on the left (or the task's back/breadcrumb when inside a task), the search box (stage 14) and "+ 新任务" on the right. */
 export function ViewBar({
   views,
   view,
@@ -168,6 +182,7 @@ export function ViewBar({
   onView,
   onNew,
   search,
+  taskBar,
   disabled = false,
 }: {
   views: readonly AnyViewDef[];
@@ -177,24 +192,65 @@ export function ViewBar({
   onNew(): void;
   /** 搜索 (stage 14), left of "+ 新任务". */
   search?: ReactNode;
+  /** Task-page breadcrumb bar (2026-12-04, 1B layout): merges < 看板 / < 画布 + project/branch/id into ViewBar so no thick TaskHeader is needed. */
+  taskBar?: TaskBarMeta;
   disabled?: boolean;
 }) {
   return (
-    <div className="viewbar">
-      <nav className="view-tabs" aria-label="视图">
-        {views.map((def) => {
-          const target = def.tab?.open(scope, view);
-          if (!def.tab || !target) return null;
-          // A page opened from another one (a task from the canvas) keeps that one's tab current.
-          const from = view && "back" in view ? view.back : undefined;
-          const current = !!view && (view.kind === def.kind || (from ? from.kind === def.kind : !!def.tab.alsoFor?.includes(view.kind)));
-          return (
-            <button key={def.kind} type="button" className="view-tab" aria-current={current ? "page" : undefined} onClick={() => onView(target)} disabled={disabled}>
-              {def.tab.label}
-            </button>
-          );
-        })}
-      </nav>
+    <div className={taskBar ? "viewbar viewbar-task" : "viewbar"}>
+      {taskBar ? (
+        <div className="viewbar-crumbs" aria-label="任务导航">
+          <BackButton label={taskBar.backLabel} onClick={taskBar.onBack} />
+          <nav className="viewbar-siblings" aria-label="视图">
+            {views.map((def) => {
+              const target = def.tab?.open(scope, view);
+              if (!def.tab || !target || def.kind === taskBar.backKind) return null;
+              return (
+                <button
+                  key={def.kind}
+                  type="button"
+                  className="view-tab viewbar-sibling"
+                  onClick={() => (def.kind === "canvas" && taskBar.onOpenTopicCanvas ? taskBar.onOpenTopicCanvas() : onView(target))}
+                  disabled={disabled}
+                >
+                  {def.tab.label}
+                </button>
+              );
+            })}
+          </nav>
+          <span className="viewbar-slash" aria-hidden="true">/</span>
+          {taskBar.remoteLabel ? (
+            <span className="viewbar-chip" title={taskBar.remoteLabel}>{taskBar.remoteLabel}</span>
+          ) : taskBar.projectName && (
+            <span className="viewbar-chip" title={`项目：${taskBar.projectName}`}>
+              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4.5h4l1.5 1.5H14v6.5H2z" /></svg>
+              <span>{taskBar.projectName}</span>
+            </span>
+          )}
+          {taskBar.branch && (
+            <span className="viewbar-chip mono" title={`当前分支：${taskBar.branch}`}>
+              <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="5" cy="4" r="1.6" /><circle cx="5" cy="12" r="1.6" /><circle cx="11" cy="6" r="1.6" /><path d="M5 5.6v4.8M11 7.6c0 2-3 2-5.4 3" /></svg>
+              <span>{taskBar.branch}</span>
+            </span>
+          )}
+          <CopyId id={taskBar.id} label="任务" className="viewbar-id" testId="viewbar-task-id" />
+        </div>
+      ) : (
+        <nav className="view-tabs" aria-label="视图">
+          {views.map((def) => {
+            const target = def.tab?.open(scope, view);
+            if (!def.tab || !target) return null;
+            // A page opened from another one (a task from the canvas) keeps that one's tab current.
+            const from = view && "back" in view ? view.back : undefined;
+            const current = !!view && (view.kind === def.kind || (from ? from.kind === def.kind : !!def.tab.alsoFor?.includes(view.kind)));
+            return (
+              <button key={def.kind} type="button" className="view-tab" aria-current={current ? "page" : undefined} onClick={() => onView(target)} disabled={disabled}>
+                {def.tab.label}
+              </button>
+            );
+          })}
+        </nav>
+      )}
       <div className="spacer" />
       {search}
       <button type="button" className="btn-primary" onClick={onNew} disabled={disabled} title="新建任务（Ctrl N 在任何页面打开快速启动条）">

@@ -41,7 +41,31 @@
 .main { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: auto; }
 
 /* The row under the title bar (stage 12): the views' tabs, then "+ 新任务" at the right. It does not drag the window. */
-.viewbar { flex: none; display: flex; align-items: center; gap: 12px; padding: 8px 16px; border-bottom: 1px solid var(--border); background: var(--bg-header); }
+.viewbar { flex: none; display: flex; align-items: center; gap: 12px; padding: 7px 16px; border-bottom: 1px solid var(--border); background: var(--bg-header); }
+.viewbar-crumbs { display: flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; }
+.viewbar-siblings { display: inline-flex; align-items: center; gap: 2px; flex: none; }
+.viewbar-sibling { height: 28px; padding: 0 9px; border-radius: var(--r-btn); }
+.viewbar-sibling:hover:not(:disabled) { background: var(--chip); color: var(--text); }
+.viewbar-slash { color: var(--text-faint); flex: none; margin: 0 1px; user-select: none; }
+.viewbar-chip {
+  display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 7px; border-radius: var(--r-s);
+  background: var(--chip); border: 1px solid var(--divider); color: var(--text-dim); font-size: 12px;
+  min-width: 0; max-width: 200px; white-space: nowrap;
+}
+.viewbar-chip span { overflow: hidden; text-overflow: ellipsis; }
+.viewbar-chip.mono { font-family: var(--font-code); font-size: 11.5px; }
+.viewbar-chip svg { width: 13px; height: 13px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; color: var(--text-faint); }
+.viewbar-id {
+  flex: none; height: 24px; padding: 0 5px; border: 0; border-radius: var(--r-s); background: transparent;
+  font-family: var(--font-code); font-size: 11.5px; color: var(--text-faint); cursor: pointer; white-space: nowrap;
+}
+.viewbar-id:hover { background: var(--chip); color: var(--text); }
+@container workbench-main (max-width: 920px) {
+  .viewbar-id { display: none; }
+}
+@container workbench-main (max-width: 780px) {
+  .viewbar-chip.mono { display: none; }
+}
 
 /* Title-bar buttons with an icon: 便签, Focus. */
 .tb-btn {

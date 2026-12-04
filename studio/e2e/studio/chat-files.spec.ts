@@ -417,11 +417,22 @@ test("会话改动汇总多轮文件记录，并随当前会话切换", async ()
   const turnReview = await nextWindow(app, () => page.getByTestId("turn-changes-review").click());
   await expect(turnReview.getByTestId("review-scope")).toHaveText("本轮改动");
 
-  // The task header has a separate session window, refreshed when opened again.
-  const sessionReview = await nextWindow(app, () => sessionChanges.click());
+  await page.getByTestId("sidebar-collapse").click();
+  const rail = page.locator(".sidebar-rail");
+  const railChanges = rail.getByRole("button", { name: "会话改动", exact: true });
+  await expect(rail.getByTestId("task-review").locator("xpath=following-sibling::button[1]")).toHaveAccessibleName("会话改动");
+  await expect(railChanges.locator("xpath=following-sibling::button[1]")).toHaveAccessibleName("书签");
+  await screenshot(app, "studio", "task-session-changes-collapsed", page);
+  await page.locator(".wb-theme").click();
+  await screenshot(app, "studio", "task-session-changes-collapsed-dark", page);
+  await page.locator(".wb-theme").click();
+
+  // Both sidebar states open the same session window, refreshed when opened again.
+  const sessionReview = await nextWindow(app, () => railChanges.click());
   await expect(sessionReview.getByTestId("review-scope")).toHaveText("会话改动");
   await expect(sessionReview.getByTestId("review-file")).toHaveCount(1);
   await expect(sessionReview.getByTestId("diff-lines")).toContainText("retries=3");
+  await page.getByTestId("sidebar-expand").click();
 
   await studio.api("POST", `/api/sessions/${session.id}/messages`, { text: second });
   await approveUntilAnswered(page, `已完成：${second}`);
@@ -452,4 +463,7 @@ test("会话改动汇总多轮文件记录，并随当前会话切换", async ()
   await expect(page.getByTestId("msg-agent").last()).toContainText("MOCK: 另一个会话");
   await expect(sessionChanges).toBeVisible();
   await expect(sessionChanges).toBeDisabled();
+  await page.getByTestId("sidebar-collapse").click();
+  await expect(railChanges).toBeVisible();
+  await expect(railChanges).toBeDisabled();
 });

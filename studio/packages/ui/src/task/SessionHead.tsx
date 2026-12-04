@@ -1,10 +1,11 @@
 import { useState } from "react";
-import type { Session } from "@amo-studio/protocol";
+import type { ModelProfile, Session } from "@amo-studio/protocol";
 import { HostApiError, type HostLink } from "../host/client.js";
 import { openMarks } from "../marks/open.js";
 import { CopyId } from "../lib/CopyId.js";
 import { openInEditor, revealInExplorer } from "../lib/openin.js";
 import { useVsCode } from "../files/FileLinks.js";
+import { Mark } from "../chat/pickers.js";
 import { ArchiveIcon, formatDay } from "./Archived.js";
 import { EditableName } from "./EditableName.js";
 import { PopMenu, below, type Anchor } from "./TaskHead.js";
@@ -25,6 +26,8 @@ const WRITER = {
 export function SessionHead({
   link,
   session,
+  sessions,
+  profiles,
   topicId,
   model,
   workdir,
@@ -32,6 +35,9 @@ export function SessionHead({
   tracked,
   onTrack,
   onRename,
+  onSelectSession,
+  onNewSession,
+  rightPanel,
   onTerminal,
   onFork,
   onArchive,
@@ -40,6 +46,9 @@ export function SessionHead({
 }: {
   link: HostLink;
   session: Session;
+  /** All sessions of this task, for the compact dropdown switcher (1B layout). */
+  sessions?: readonly Session[];
+  profiles?: readonly ModelProfile[];
   /** The task's topic: where 书签 opens. */
   topicId?: string | null;
   /** The model as shown ("Opus 5.5 · 高"). */
@@ -52,6 +61,10 @@ export function SessionHead({
   /** Absent where Focus would not show the task (an archived one). */
   onTrack?(): void;
   onRename(title: string): void;
+  onSelectSession?(id: string): void;
+  onNewSession?(): void;
+  /** Restore the right task hub sidebar when folded. */
+  rightPanel?: { open: boolean; count: number; toggle(): void };
   onTerminal?(): void;
   onFork?(): void;
   onArchive(): void;
@@ -60,6 +73,9 @@ export function SessionHead({
   onBindTodo?(): void;
 }) {
   const [sessionMenu, setSessionMenu] = useState<Anchor | null>(null);
+  const [switcherMenu, setSwitcherMenu] = useState<Anchor | null>(null);
+  const liveSessions = (sessions ?? []).filter((s) => !s.archivedAt);
+  const currentProfile = profiles?.find((p) => p.id === session.profileId);
   const writer = WRITER[session.writer];
   // 远程 (step 2): a copy of another computer's session — its folder, terminal and branches are there
   // (its name and 归档 too, but they are done from here: sent there, 2026-10-30).
@@ -75,6 +91,22 @@ export function SessionHead({
   };
   return (
     <div className="thread-head" data-testid="thread-head">
+      {onSelectSession && liveSessions.length > 0 && (
+        <button
+          type="button"
+          className="thread-session-picker"
+          aria-label={`切换会话（共 ${liveSessions.length} 个）`}
+          aria-haspopup="menu"
+          aria-expanded={!!switcherMenu}
+          title={`切换会话（共 ${liveSessions.length} 个）`}
+          onClick={(e) => setSwitcherMenu(below(e.currentTarget))}
+          data-testid="session-switcher"
+        >
+          {currentProfile && <Mark profile={currentProfile} small />}
+          <span className="thread-session-count">{liveSessions.length}</span>
+          <svg width="11" height="11" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4" /></svg>
+        </button>
+      )}
       <span className="thread-title">
         <EditableName
           value={session.title}
@@ -152,6 +184,53 @@ export function SessionHead({
           <circle cx="12.5" cy="8" r="1.3" />
         </svg>
       </button>
+      {rightPanel && !rightPanel.open && (
+        <button
+          type="button"
+          className="bar-btn labeled"
+          aria-pressed={false}
+          title="展开右侧任务中枢"
+          onClick={rightPanel.toggle}
+          data-testid="sidebar-toggle"
+        >
+          <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2.5" width="12" height="11" rx="1" /><path d="M10 2.5v11" /></svg>
+          <span className="bar-label">任务</span>
+          {rightPanel.count > 0 && <span className="sidebar-count">{rightPanel.count}</span>}
+        </button>
+      )}
+      {switcherMenu && onSelectSession && (
+        <PopMenu at={switcherMenu} label="切换会话" onClose={() => setSwitcherMenu(null)} testId="session-switcher-menu">
+          {liveSessions.map((s) => (
+            <button
+              key={s.id}
+              type="button"
+              role="menuitemradio"
+              aria-checked={s.id === session.id}
+              onClick={() => {
+                setSwitcherMenu(null);
+                onSelectSession(s.id);
+              }}
+            >
+              {s.title || "新会话"}
+            </button>
+          ))}
+          {onNewSession && (
+            <>
+              <div className="menu-sep" role="separator" />
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setSwitcherMenu(null);
+                  onNewSession();
+                }}
+              >
+                + 新会话
+              </button>
+            </>
+          )}
+        </PopMenu>
+      )}
       {sessionMenu && (
         <PopMenu at={sessionMenu} label="会话" onClose={() => setSessionMenu(null)} testId="session-menu">
           {/* Where the session works, opened outside Studio (on the bar until 2026-11-03, 问题 #15). */}

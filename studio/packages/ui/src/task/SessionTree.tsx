@@ -46,6 +46,8 @@ interface SessionTreeProps {
   creating: boolean;
   onCreating(open: boolean): void;
   onCollapse(): void;
+  /** Embedded inside the right task hub sidebar (2026-12-04, 1B layout): no standalone column width or resize handle. */
+  embedded?: boolean;
   /**
    * 远程 (step 2): a copy of another computer's task — new sessions start there, on the models it allows (this
    * computer's ids of them), and not while `blocked` says why.
@@ -87,7 +89,7 @@ function RemoteNewSession({ name, allowed, blocked, profiles, busy, onStart }: {
 }
 
 /** Left column of the task page: session tree (forks and subagents indented), new session, archived area. Shown or hidden as a whole by 会话 in the task head (2026-10-15). */
-export function SessionTree({ link, task, sessions, workspaces, profiles, selected, busy, onSelect, onNewSession, onRestore, unread, creating, onCreating, onCollapse, remote }: SessionTreeProps) {
+export function SessionTree({ link, task, sessions, workspaces, profiles, selected, busy, onSelect, onNewSession, onRestore, unread, creating, onCreating, onCollapse, embedded = false, remote }: SessionTreeProps) {
   const live = sessions.filter((s) => !s.archivedAt);
   // An archived subtree shows once, by its top-most archived session.
   const archivedRoots = sessions.filter((s) => s.archivedAt && !sessions.some((p) => p.id === s.parentId && p.archivedAt));
@@ -149,18 +151,19 @@ export function SessionTree({ link, task, sessions, workspaces, profiles, select
     return w ? (w.builtin === "common" ? "公共目录" : w.name) : null;
   };
 
-  return (
+  const inner = (
     <>
-    <aside className="session-list" aria-label="会话" style={{ flexBasis: listW.width }}>
-      <div className="slist-head">
-        <span className="nav-label">会话 {live.length}</span>
-        <button type="button" className="session-list-fold" aria-label="折叠会话列表" aria-expanded={true} title="折叠会话列表" onClick={onCollapse} data-testid="sessions-collapse">‹</button>
-        {formOpen && live.length > 0 && (
-          <button type="button" className="btn-ghost small" onClick={() => setCreating(false)}>
-            收起
-          </button>
-        )}
-      </div>
+      {!embedded && (
+        <div className="slist-head">
+          <span className="nav-label">会话 {live.length}</span>
+          <button type="button" className="session-list-fold" aria-label="折叠会话列表" aria-expanded={true} title="折叠会话列表" onClick={onCollapse} data-testid="sessions-collapse">‹</button>
+          {formOpen && live.length > 0 && (
+            <button type="button" className="btn-ghost small" onClick={() => setCreating(false)}>
+              收起
+            </button>
+          )}
+        </div>
+      )}
 
       {formOpen && remote && <RemoteNewSession name={remote.name} allowed={remote.allowed} blocked={remote.blocked} profiles={profiles} busy={busy} onStart={(profileId) => {
         onNewSession({ profileId });
@@ -183,27 +186,34 @@ export function SessionTree({ link, task, sessions, workspaces, profiles, select
           />
           {model && model.efforts.length > 0 && <EffortBars efforts={model.efforts} value={effort} fallback={model.defaultEffort} onChange={setEffort} small />}
           <FastToggle fast={model?.fast} value={fast ?? choices?.defaultFast} onChange={setFast} small />
-          <button
-            type="button"
-            className="btn-primary small"
-            disabled={busy || !pick.profileId}
-            onClick={() => {
-              rememberProfile(pick.profileId);
-              rememberPick(pick);
-              const options: SessionOptions = { ...(pick.model ? { model: pick.model } : {}), ...(effort ? { effort } : {}), ...(fast !== undefined && model?.fast ? { fast } : {}) };
-              onNewSession({ profileId: pick.profileId, ...(Object.keys(options).length ? { options } : {}) });
-              setCreating(false);
-            }}
-          >
-            开始新会话
-          </button>
+          <div className="new-session-actions">
+            <button
+              type="button"
+              className="btn-primary small"
+              disabled={busy || !pick.profileId}
+              onClick={() => {
+                rememberProfile(pick.profileId);
+                rememberPick(pick);
+                const options: SessionOptions = { ...(pick.model ? { model: pick.model } : {}), ...(effort ? { effort } : {}), ...(fast !== undefined && model?.fast ? { fast } : {}) };
+                onNewSession({ profileId: pick.profileId, ...(Object.keys(options).length ? { options } : {}) });
+                setCreating(false);
+              }}
+            >
+              开始新会话
+            </button>
+            {embedded && live.length > 0 && (
+              <button type="button" className="btn-ghost small" onClick={() => setCreating(false)}>
+                取消
+              </button>
+            )}
+          </div>
         </div>
       )}
 
       <div className="slist tree" role="tree" aria-label="会话树">
         <TreeLevel nodes={tree} all={live} elsewhere={elsewhere} depth={0} parentProfile={null} selected={selected} unread={unread} profileOf={profile} onSelect={onSelect} modelOf={modelOf} folded={folded} />
       </div>
-      {selectedLive && <SessionDetail session={selectedLive} all={live} project={elsewhere(selectedLive)} model={modelOf(selectedLive)} letters={unread?.get(selectedLive.id) ?? 0} />}
+      {!embedded && selectedLive && <SessionDetail session={selectedLive} all={live} project={elsewhere(selectedLive)} model={modelOf(selectedLive)} letters={unread?.get(selectedLive.id) ?? 0} />}
 
       {archivedRoots.length > 0 && (
         <div className="archived">
@@ -225,8 +235,7 @@ export function SessionTree({ link, task, sessions, workspaces, profiles, select
                     type="button"
                     className="srow-open"
                     onClick={() => onSelect(s.id)}
-                    title={`查看这个已归档的会话（只读）${s.archivedAt ? `
-${formatDay(s.archivedAt)} 归档` : ""}`}
+                    title={`查看这个已归档的会话（只读）${s.archivedAt ? `\n${formatDay(s.archivedAt)} 归档` : ""}`}
                   >
                     <span className="srow-top">
                       <ArchiveIcon size={13} />
@@ -251,6 +260,17 @@ ${formatDay(s.archivedAt)} 归档` : ""}`}
             })}
         </div>
       )}
+    </>
+  );
+
+  if (embedded) {
+    return <div className="session-list embedded" role="region" aria-label="会话">{inner}</div>;
+  }
+
+  return (
+    <>
+    <aside className="session-list" aria-label="会话" style={{ flexBasis: listW.width }}>
+      {inner}
     </aside>
     {listW.handle("调整会话列表宽度")}
     </>

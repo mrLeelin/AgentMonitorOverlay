@@ -21,8 +21,10 @@ import { SettingsDialog, type SettingsPage } from "./settings/SettingsDialog.js"
 import { useSettings } from "./settings/useSettings.js";
 import { DevUiBar } from "./settings/DevUi.js";
 import { setModelPickerSettings } from "./lib/recents.js";
-import { TopBar, useFocusToggle, ViewBar } from "./shell/TopBar.js";
-import { withOrigin, type View, type ViewContext, type ViewDef } from "./shell/views.js";
+import { TopBar, useFocusToggle, ViewBar, type TaskBarMeta } from "./shell/TopBar.js";
+import { backTo, withOrigin, type View, type ViewContext, type ViewDef } from "./shell/views.js";
+import { isCommon } from "@amo-studio/protocol";
+import { useGitBranch } from "./task/TaskHead.js";
 import { readPlace, savePlace } from "./shell/lastPlace.js";
 import { SearchBox } from "./shell/SearchBox.js";
 import type { SearchHit } from "./shell/search.js";
@@ -275,6 +277,9 @@ export function App() {
     if (gone) setScope({ kind: "all" });
   }, [ready, view, scope]);
 
+  const readyTask = ready && view.kind === "task" ? ready.tasks.find((t) => t.id === view.taskId) : undefined;
+  const activeTaskBranch = useGitBranch(host.kind === "ready" ? host.link : NO_LINK, readyTask && !readyTask.remote ? readyTask.workspaceId : null);
+
   if (host.kind !== "ready") {
     return (
       <div className="app">
@@ -357,6 +362,26 @@ export function App() {
     }
   };
 
+  const activeTask = shown.kind === "task" && !workspaceBot ? state.tasks.find((t) => t.id === shown.taskId) : undefined;
+  const activeTaskWs = activeTask ? state.workspaces.find((w) => w.id === activeTask.workspaceId) : undefined;
+  const activeTaskTopic = activeTask?.topicId ? state.topics.find((t) => t.id === activeTask.topicId && !t.archivedAt) : undefined;
+  const taskBar: TaskBarMeta | undefined = activeTask && shown.kind === "task" ? (() => {
+    const back = backTo(shown.back, teamTasksEnabled, botsEnabled);
+    return {
+      id: activeTask.id,
+      title: activeTask.title,
+      backLabel: back.label,
+      backKind: back.view.kind,
+      onBack: () => setView(back.view),
+      ...(activeTask.remote
+        ? { remoteLabel: `远程 · ${activeTask.remote.name}` }
+        : { projectName: activeTaskWs && !isCommon(activeTaskWs) ? activeTaskWs.name : "未指定项目" }),
+      branch: activeTaskBranch,
+      topicId: activeTask.topicId,
+      ...(activeTaskTopic ? { onOpenTopicCanvas: () => setView(leadCanvasView(activeTaskTopic.id, activeTask.id, undefined, shown)) } : {}),
+    };
+  })() : undefined;
+
   const team = shown.kind === "team" ? shown : null;
 
   return (
@@ -419,6 +444,7 @@ export function App() {
             scope={scope}
             onView={setView}
             onNew={() => setView(canvasTopic ? { kind: "new", topicId: canvasTopic.id, back: { kind: "canvas" } } : { kind: "new" })}
+            taskBar={taskBar}
             search={<div className="wb-search-tools">
               <SearchBox state={navState} onOpen={openHit} />
               <ShortcutMenu label="待处理通知" icon={<BellGlyph />} items={() => waiting} empty="当前没有待处理事项" toolbar />

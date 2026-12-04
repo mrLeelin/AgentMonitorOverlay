@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { isManagedBy, projectWorkspaces, remoteHeldTasks, supportsBotRuntime, type Annotation, type ApprovalDecision, type ChecklistItem, type ModelProfile, type Session, type SessionOptions, type SubsessionSetup, type Task, type TaskColumn, type TodoView, type Topic, type Workspace } from "@amo-studio/protocol";
+import { isManagedBy, projectWorkspaces, remoteHeldTasks, supportsLeadRuntime, type Annotation, type ApprovalDecision, type ChecklistItem, type ModelProfile, type Session, type SessionOptions, type SubsessionSetup, type Task, type TaskColumn, type TodoView, type Topic, type Workspace } from "@amo-studio/protocol";
 import { call, HostApiError, type HostLink, type Passage } from "../host/client.js";
 import { useSessionItems } from "../host/useSessionItems.js";
 import { useAnnotations } from "../review/useAnnotations.js";
@@ -36,9 +36,11 @@ import { recordedEdits } from "../files/changes.js";
 import { IconFile } from "../attach/icons.js";
 import { FilePreview } from "../files/FilePreview.js";
 import { ArchiveIcon, formatDay, TaskArchivedDialog } from "./Archived.js";
-import { BackButton } from "../shell/BackButton.js";
-import { PopMenu, StatusMenu, TaskMeta, TopicPicker, below, useGitBranch, type Anchor } from "./TaskHead.js";
+import { PopMenu, STATUS_DOT, StatusMenu, TaskMeta, TopicPicker, below, useGitBranch, type Anchor } from "./TaskHead.js";
 import { SessionBanners, SessionHead } from "./SessionHead.js";
+import { CopyId } from "../lib/CopyId.js";
+import { COLUMN_NAMES } from "../lib/status.js";
+import { useDragWidth } from "../lib/dragWidth.js";
 import { DescriptionDialog } from "./DescriptionDialog.js";
 import { canBindTodo, loadTodoForBind, TodoBindDialog, type TodoBindTarget } from "./TodoBindDialog.js";
 import { PlanBanner, useTaskPlans } from "../taskplans/TaskPlans.js";
@@ -59,7 +61,6 @@ import { usePrerequisites, waitingTitles, WAITING_HINT } from "./prerequisites.j
 import { ConfirmDialog } from "../lib/ConfirmDialog.js";
 import { decisionNeedsPerson } from "../focus/managedAttention.js";
 import { useMarkReviewSeen } from "../board/reviewSeen.js";
-import { TaskHeader } from "./TaskHeader.js";
 import { LocalTeamTask } from "../teamtasks/StudioTeamTasks.js";
 import { LocalTeamBoardTask } from "../teamtasks/StudioTeamBoard.js";
 import { PlaneBotTaskAction, usePlaneBotJob } from "../teamtasks/PlaneBot.js";
@@ -75,8 +76,9 @@ import type { LeadAttentionTarget } from "../bots/lead-navigation.js";
 /** The right column starts open on 环境 and remembers the person's choices. */
 const SIDEBAR_KEY = "amo.taskSidebar";
 const SIDEBAR_VIEW_KEY = "amo.taskSidebarView";
+const HUB_COMPACT_KEY = "amo.taskHubCompact";
 type SidebarView = "environment" | "activity" | "lead" | "description";
-/** Whether the session list is hidden (会话 in the head; the key is from when it folded to a strip). */
+/** Whether the embedded session list in the right hub is folded. */
 const SESSIONS_KEY = "amo.sessionsFolded";
 const readFlag = (key: string): boolean => readStored(key) === "1";
 const writeFlag = (key: string, on: boolean): void => writeStored(key, on ? "1" : "0");
@@ -166,6 +168,14 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
     // The previous session's items can still be present on the first render after switching.
     return !!localSessionId && items[0]?.sessionId === localSessionId && items.some((item) => recordedEdits(item).length > 0);
   }, [items, localSessionId]);
+  const sessionChangesAction = {
+    title: hasSessionChanges ? "查看当前会话所有已记录的文件改动" : "当前会话没有已记录的文件改动",
+    disabled: !hasSessionChanges,
+    onClick: () => {
+      if (session && hasSessionChanges) openReview({ workspaceId: session.workspaceId, sessionId: session.id, sessionChanges: true });
+    },
+    "data-testid": "task-session-changes",
+  };
   const granted = grantsOf(remote, task.id);
   const remoteHeld = remoteHeldTasks(remote).has(task.id);
   const prerequisites = usePrerequisites(link);
@@ -210,6 +220,12 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
     setSidebarState(on);
     if (!inBotWorkspace) writeFlag(SIDEBAR_KEY, on);
   };
+  const [hubCompact, setHubCompactState] = useState(() => readFlag(HUB_COMPACT_KEY));
+  const setHubCompact = (on: boolean) => {
+    setHubCompactState(on);
+    writeFlag(HUB_COMPACT_KEY, on);
+  };
+  const sidebarW = useDragWidth("amo.taskSidebarWidth", 324, 272, 540, true);
   const [sidebarView, setSidebarViewState] = useState<SidebarView>(() => {
     const stored = readStored(SIDEBAR_VIEW_KEY);
     return stored === "activity" || stored === "lead" || stored === "description" ? stored : "environment";
@@ -224,10 +240,22 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
   const activeSidebarView = (sidebarView === "description" && !showDescriptionTab) || (sidebarView === "lead" && !showLeadTab) ? "environment" : sidebarView;
   // A task just made opens with its list hidden (it has one session: nothing to choose between); otherwise the list is
   // as the person last left it. The page is keyed by task, so this is read once per task opened.
-  const [sessionsHidden, setSessionsHiddenState] = useState(() => inBotWorkspace || justCreated || readFlag(SESSIONS_KEY));
+  const [sessionsHidden, setSessionsHiddenState] = useState(() => inBotWorkspace || (!justCreated && readFlag(SESSIONS_KEY)));
   const setSessionsHidden = (on: boolean) => {
     setSessionsHiddenState(on);
     if (!inBotWorkspace) writeFlag(SESSIONS_KEY, on);
+  };
+  const triggerNewSession = () => {
+    if (executor && !copy) {
+      void newSession({ profileId: executor.profileId });
+      return;
+    }
+    const next = !creating;
+    setCreating(next);
+    if (next) {
+      setSidebar(true);
+      setSessionsHidden(false);
+    }
   };
   // The new-session form in the session list, opened from 新会话 in the head.
   const [creating, setCreating] = useState(false);
@@ -492,164 +520,7 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
 
   return (
     <section className="taskpage" aria-label="任务" data-bot-workspace={inBotWorkspace || undefined}>
-      {inBotWorkspace ? <h1 className="sr-only" data-testid="task-title">{ownerBot?.name ?? task.title}</h1> : <TaskHeader>
-      <div className="page-head task-head">
-        <BackButton label={backLabel} onClick={onBack} />
-        <div className="task-head-main">
-          <h1 className="task-title" data-testid="task-title">
-            {ownerBot && <BotAvatar name={ownerBot.name} avatar={ownerBot.avatar} size={30} />}
-            <EditableName
-              value={task.title}
-              placeholder="未命名任务"
-              label="任务名"
-              // A remote task is renamed on its own computer (2026-10-30), not while it is away or the grant is gone.
-              disabled={!!task.archivedAt || (!!copy && (copy.state === "revoked" || !!copy.blocked))}
-              onSave={(title) => void run(() => call(link, "PATCH /api/tasks/:id", { id: task.id }, { title }))}
-            />
-            {task.lead && (
-              <span className={`lead-badge${!task.managerTaskId ? " root-lead-badge" : ""}`} title={!task.managerTaskId ? "总主控：管理树的最顶层主控，汇总下辖任务的交付" : "主控：管理明确归属的下辖任务"} data-testid="task-lead">
-                {task.managerTaskId ? "主控" : "总主控"}
-              </span>
-            )}
-            {executor && <span className="bot-identity drawer-note" data-testid="task-executor">
-              <BotAvatar name={executor.name} avatar={executor.avatar} size={20} />{executor.name} 执行
-            </span>}
-          </h1>
-          <TaskMeta
-            task={task}
-            workspace={taskWorkspace}
-            topic={taskTopic}
-            branch={git}
-            disabled={!!task.archivedAt || busy || !!copy}
-            {...(granted.length ? { workspaceDisabledReason: "请先收回这个任务的远程授权，再切换工作区" } : {})}
-            onStatus={setStatusAt}
-            onWorkspace={() => setPicking("workspace")}
-            onTopic={() => setPicking("topic")}
-            onGitOpen={() => void run(() => call(link, "POST /api/workspaces/:id/git/open", { id: task.workspaceId }))}
-          />
-          <button type="button" className="link-btn" aria-expanded={managementOpen} onClick={() => setManagementOpen(!managementOpen)} data-testid="task-management-toggle">{task.lead && !task.managerTaskId ? "总主控 · 查看管理与交付" : <>直属主控：{tasks.find((t) => t.id === task.managerTaskId)?.title || "未分配"}{task.lead ? " · 查看管理与交付" : " · 设置归属"}</>}</button>
-          {!copy && <TaskContext link={link} task={task} tasks={tasks} session={session} />}
-          {!copy && topicIsLive && !task.archivedAt && <button type="button" className="link-btn" onClick={() => openCanvas(task.topicId!, task.id)}>在专题画布定位</button>}
-          {waitingOn.length > 0 && (
-            <span className="task-waiting" data-testid="task-waiting" title={WAITING_HINT}>
-              等待前置：{waitingOn.join("、")}
-            </span>
-          )}
-        </div>
-        <div className="task-head-actions">
-          {!task.archivedAt && !changingLead && !(copy && copy.state === "revoked") && (
-            <button
-              type="button"
-              className="btn-primary small with-icon"
-              aria-expanded={executor ? undefined : creating}
-              disabled={!!executor && (busy || !!botBlock)}
-              title={localLead ? "启动主控会话，只读项目并安排工作" : copy ? `在这个任务里开一个新会话（在 ${copy.name} 上跑，只能选那边允许的模型）` : "在这个任务里开一个新会话"}
-              onClick={() => {
-                if (executor && !copy) {
-                  void newSession({ profileId: executor.profileId });
-                  return;
-                }
-                setCreating(!creating);
-                if (!creating) setSessionsHidden(false);
-              }}
-              data-testid="new-session-toggle"
-            >
-              <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true">
-                <path d="M2.5 3.5h11v7h-6l-3 2.5v-2.5h-2z" />
-                <path d="M8 5.2v3.6M6.2 7h3.6" />
-              </svg>
-              {localLead ? "启动主控" : "新会话"}
-            </button>
-          )}
-          {!copy && (gitRepo || reviewSession?.cwd) && (
-            <button
-              type="button"
-              className="btn-ghost small with-icon"
-              title={reviewSession?.cwd ? "Git Review：查看当前会话工作树的未提交改动" : reviewSession ? "Git Review：查看当前会话所在项目的未提交改动" : "Git Review：查看项目工作区的未提交改动"}
-              onClick={() => {
-                openReview({
-                  workspaceId: reviewWorkspaceId,
-                  ...(reviewSession ? { sessionId: reviewSession.id } : {}),
-                  ...(reviewSession?.cwd ? { worktreeSessionId: reviewSession.id } : {}),
-                });
-              }}
-              data-testid="task-review"
-            >
-              <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true">
-                <path d="M3 2.5h7l3 3v8H3z" />
-                <path d="M6 7.5h4M8 5.5v4M6 11.5h4" />
-              </svg>
-              Review
-            </button>
-          )}
-          {!copy && (
-            <button
-              type="button"
-              className="btn-ghost small with-icon"
-              title={hasSessionChanges ? "查看当前会话所有已记录的文件改动" : "当前会话没有已记录的文件改动"}
-              disabled={!hasSessionChanges}
-              onClick={() => {
-                if (session && hasSessionChanges) openReview({ workspaceId: session.workspaceId, sessionId: session.id, sessionChanges: true });
-              }}
-              data-testid="task-session-changes"
-            >
-              <IconFile />
-              会话改动
-            </button>
-          )}
-          {!copy && (
-          <button type="button" className="btn-ghost small with-icon" title="书签：这个专题记下的文件和对话片段（Ctrl+Shift+M）" onClick={() => openMarks({ topicId: task.topicId ?? "none", workspaceId: task.workspaceId, taskId: task.id })} data-testid="task-marks">
-            <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true">
-              <path d="M4.5 2.5h7v11l-3.5-2.6-3.5 2.6z" />
-            </svg>
-            书签
-          </button>
-          )}
-          {/* 归档 on its own, left of ⋯ (2026-10-23). */}
-          {!task.archivedAt && (
-            <button type="button" className="btn-ghost small with-icon soft-danger" title={copy ? `归档：清掉这台电脑上的副本（任务在 ${copy.name} 上照常${copy.state === "revoked" ? "" : "；以后那边重新授权才会再出现"}）` : "归档任务：任务和它的会话变成只读，之后可以恢复"} disabled={busy} onClick={() => void archiveTask()} data-testid="task-archive">
-              <ArchiveIcon size={15} />
-              归档
-            </button>
-          )}
-          <button type="button" className="btn-ghost small icon-only" aria-label="任务的更多操作" title="更多" onClick={(e) => setTaskMenu(below(e.currentTarget))} data-testid="task-more">
-            ⋯
-          </button>
-          <div className="task-head-panels" role="group" aria-label="显示面板">
-            <button
-              type="button"
-              className="btn-ghost small sidebar-toggle"
-              aria-pressed={!sessionsHidden}
-              title={sessionsHidden ? "显示会话列表" : "隐藏会话列表"}
-              onClick={() => setSessionsHidden(!sessionsHidden)}
-              data-testid="sessions-toggle"
-            >
-              <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true">
-                <rect x="2" y="2.5" width="12" height="11" rx="1" />
-                <path d="M6 2.5v11" />
-              </svg>
-              会话
-              {sessionsHidden && liveCount > 1 && <span className="sidebar-count">{liveCount}</span>}
-            </button>
-            <button
-              type="button"
-              className="btn-ghost small sidebar-toggle"
-              aria-pressed={sidebar}
-              title={sidebar ? "收起侧栏" : "显示任务侧栏"}
-              onClick={() => setSidebar(!sidebar)}
-              data-testid="sidebar-toggle"
-            >
-              <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true">
-                <rect x="2" y="2.5" width="12" height="11" rx="1" />
-                <path d="M10 2.5v11" />
-              </svg>
-              侧栏
-              {!sidebar && sideCount > 0 && <span className="sidebar-count">{sideCount}</span>}
-            </button>
-          </div>
-        </div>
-      </div>
-      </TaskHeader>}
+      {inBotWorkspace && <h1 className="sr-only" data-testid="task-title">{ownerBot?.name ?? task.title}</h1>}
       {leadSeed && <LeadAppointment directory={directory} seed={leadSeed} onClose={() => setLeadSeed(undefined)} onReceipt={(receipt) => {
         setLeadSeed(undefined);
         if (receipt.action === "upgrade" && receipt.state.kind === "pending-upgrade") showToast("已登记任命，等待原会话安全交接。");
@@ -802,26 +673,6 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
       )}
 
       <div className="task-body">
-        {!sessionsHidden && (
-          <SessionTree
-            link={link}
-            task={task}
-            sessions={own}
-            workspaces={workspaces}
-            profiles={localLead ? profiles.filter((profile) => supportsBotRuntime(profile.runtime)) : profiles}
-            selected={selected}
-            busy={busy}
-            onSelect={setSelected}
-            onNewSession={(input) => void newSession(input)}
-            onRestore={(id) => void restore(id)}
-            unread={unread}
-            creating={creating}
-            onCreating={setCreating}
-            onCollapse={() => setSessionsHidden(true)}
-            {...(copy ? { remote: { name: copy.name, allowed: task.remote!.allowed, blocked: copy.blocked } } : {})}
-          />
-        )}
-        {sessionsHidden && !inBotWorkspace && <div className="session-list-rail"><button type="button" className="session-list-fold" aria-label="展开会话列表" aria-expanded={false} title="展开会话列表" onClick={() => setSessionsHidden(false)} data-testid="sessions-expand">›</button></div>}
         <div className="thread-col">
           {chatBot ? (
             <div className="thread-head bot-chat-head" data-testid="thread-head">
@@ -834,6 +685,13 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
             <SessionHead
               link={link}
               session={session}
+              {...(!inBotWorkspace ? {
+                sessions: own,
+                profiles,
+                onSelectSession: setSelected,
+                ...(!task.archivedAt && !changingLead && !(copy && copy.state === "revoked") ? { onNewSession: triggerNewSession } : {}),
+                rightPanel: { open: sidebar, count: sideCount, toggle: () => setSidebar(!sidebar) },
+              } : {})}
               topicId={task.topicId}
               model={[shortModel(profile(session.profileId)), modelText].filter(Boolean).join(" · ")}
               workdir={workdir}
@@ -909,7 +767,224 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
           />
         )}
         {sidebar && (
-          <aside className="task-sidebar" aria-label="任务侧栏">
+          <>
+          {!preview && sidebarW.handle("调整右侧任务中枢宽度")}
+          <aside className={inBotWorkspace ? "task-sidebar" : "task-sidebar task-hub"} style={inBotWorkspace ? undefined : { flexBasis: sidebarW.width }} aria-label="任务侧栏">
+            {!inBotWorkspace && (
+              <section className={hubCompact ? "task-hub-card compact" : "task-hub-card"} aria-label="任务信息与操作">
+                <div className="task-hub-top">
+                  <button
+                    type="button"
+                    className="task-hub-status"
+                    data-column={task.archivedAt ? "archived" : task.column}
+                    disabled={!!task.archivedAt || busy || !!copy}
+                    title="改状态"
+                    aria-label={`状态：${COLUMN_NAMES[task.column]}`}
+                    onClick={(e) => setStatusAt(below(e.currentTarget))}
+                    data-testid="task-status"
+                  >
+                    <span className="meta-dot" style={{ background: task.archivedAt ? "var(--text-faint)" : STATUS_DOT[task.column] }} />
+                    {task.archivedAt ? "已归档" : COLUMN_NAMES[task.column]}
+                  </button>
+                  <CopyId id={task.id} label="任务" className="task-hub-id" testId="task-id" />
+                  <span className="spacer" />
+                  <button
+                    type="button"
+                    className="task-hub-icon-btn"
+                    aria-label={hubCompact ? "展开任务名片" : "收起任务名片"}
+                    aria-expanded={!hubCompact}
+                    title={hubCompact ? "展开任务名片" : "收起任务名片给下方腾出空间"}
+                    onClick={() => setHubCompact(!hubCompact)}
+                    data-testid="task-hub-compact"
+                  >
+                    <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
+                      <path d={hubCompact ? "m4 6 4 4 4-4" : "m4 10 4-4 4 4"} />
+                    </svg>
+                  </button>
+                  <button
+                    type="button"
+                    className="task-hub-icon-btn"
+                    aria-label="任务的更多操作"
+                    title="更多"
+                    onClick={(e) => setTaskMenu(below(e.currentTarget))}
+                    data-testid="task-more"
+                  >
+                    ⋯
+                  </button>
+                  <button
+                    type="button"
+                    className="task-hub-icon-btn"
+                    aria-label="折叠侧栏"
+                    aria-expanded={true}
+                    title="折叠侧栏"
+                    onClick={() => setSidebar(false)}
+                    data-testid="sidebar-collapse"
+                  >
+                    ›
+                  </button>
+                </div>
+
+                <h1 className="task-title task-hub-title" data-testid="task-title">
+                  {ownerBot && <BotAvatar name={ownerBot.name} avatar={ownerBot.avatar} size={24} />}
+                  <EditableName
+                    value={task.title}
+                    placeholder="未命名任务"
+                    label="任务名"
+                    disabled={!!task.archivedAt || (!!copy && (copy.state === "revoked" || !!copy.blocked))}
+                    onSave={(title) => void run(() => call(link, "PATCH /api/tasks/:id", { id: task.id }, { title }))}
+                  />
+                  {task.lead && (
+                    <span className={`lead-badge${!task.managerTaskId ? " root-lead-badge" : ""}`} title={!task.managerTaskId ? "总主控：管理树的最顶层主控，汇总下辖任务的交付" : "主控：管理明确归属的下辖任务"} data-testid="task-lead">
+                      {task.managerTaskId ? "主控" : "总主控"}
+                    </span>
+                  )}
+                  {executor && <span className="bot-identity drawer-note" data-testid="task-executor">
+                    <BotAvatar name={executor.name} avatar={executor.avatar} size={18} />{executor.name} 执行
+                  </span>}
+                </h1>
+
+                {!hubCompact && (
+                  <>
+                    <TaskMeta
+                      task={task}
+                      workspace={taskWorkspace}
+                      topic={taskTopic}
+                      branch={git}
+                      hideStatus
+                      hideId
+                      disabled={!!task.archivedAt || busy || !!copy}
+                      {...(granted.length ? { workspaceDisabledReason: "请先收回这个任务的远程授权，再切换工作区" } : {})}
+                      onStatus={setStatusAt}
+                      onWorkspace={() => setPicking("workspace")}
+                      onTopic={() => setPicking("topic")}
+                      onGitOpen={() => void run(() => call(link, "POST /api/workspaces/:id/git/open", { id: task.workspaceId }))}
+                    />
+                    <div className="task-hub-actions">
+                      {!copy && (gitRepo || reviewSession?.cwd) && (
+                        <button
+                          type="button"
+                          className="task-hub-tile with-icon"
+                          title={reviewSession?.cwd ? "Git Review：查看当前会话工作树的未提交改动" : reviewSession ? "Git Review：查看当前会话所在项目的未提交改动" : "Git Review：查看项目工作区的未提交改动"}
+                          onClick={() => {
+                            openReview({
+                              workspaceId: reviewWorkspaceId,
+                              ...(reviewSession ? { sessionId: reviewSession.id } : {}),
+                              ...(reviewSession?.cwd ? { worktreeSessionId: reviewSession.id } : {}),
+                            });
+                          }}
+                          data-testid="task-review"
+                        >
+                          <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
+                            <path d="M3 2.5h7l3 3v8H3z" />
+                            <path d="M6 7.5h4M8 5.5v4M6 11.5h4" />
+                          </svg>
+                          Review
+                        </button>
+                      )}
+                      {!copy && (
+                        <button type="button" className="task-hub-tile with-icon" {...sessionChangesAction}>
+                          <IconFile />
+                          会话改动
+                        </button>
+                      )}
+                      {!copy && (
+                        <button
+                          type="button"
+                          className="task-hub-tile with-icon"
+                          title="书签：这个专题记下的文件和对话片段（Ctrl+Shift+M）"
+                          onClick={() => openMarks({ topicId: task.topicId ?? "none", workspaceId: task.workspaceId, taskId: task.id })}
+                          data-testid="task-marks"
+                        >
+                          <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
+                            <path d="M4.5 2.5h7v11l-3.5-2.6-3.5 2.6z" />
+                          </svg>
+                          书签
+                        </button>
+                      )}
+                      {!task.archivedAt && (
+                        <button
+                          type="button"
+                          className="task-hub-tile with-icon soft-danger"
+                          title={copy ? `归档：清掉这台电脑上的副本（任务在 ${copy.name} 上照常${copy.state === "revoked" ? "" : "；以后那边重新授权才会再出现"}）` : "归档任务：任务和它的会话变成只读，之后可以恢复"}
+                          disabled={busy}
+                          onClick={() => void archiveTask()}
+                          data-testid="task-archive"
+                        >
+                          <ArchiveIcon size={14} />
+                          归档
+                        </button>
+                      )}
+                    </div>
+                    <div className="task-hub-gov">
+                      <button type="button" className="link-btn" aria-expanded={managementOpen} onClick={() => setManagementOpen(!managementOpen)} data-testid="task-management-toggle">
+                        {task.lead && !task.managerTaskId ? "总主控 · 查看管理与交付" : <>直属主控：{tasks.find((t) => t.id === task.managerTaskId)?.title || "未分配"}{task.lead ? " · 查看管理与交付" : " · 设置归属"}</>}
+                      </button>
+                      {!copy && <TaskContext link={link} task={task} tasks={tasks} session={session} />}
+                      {!copy && topicIsLive && !task.archivedAt && <button type="button" className="link-btn" onClick={() => openCanvas(task.topicId!, task.id)}>在专题画布定位</button>}
+                      {waitingOn.length > 0 && (
+                        <span className="task-waiting" data-testid="task-waiting" title={WAITING_HINT}>
+                          等待前置：{waitingOn.join("、")}
+                        </span>
+                      )}
+                    </div>
+                  </>
+                )}
+              </section>
+            )}
+
+            {!inBotWorkspace && (
+              <section className={creating ? "task-hub-sessions creating" : "task-hub-sessions"} aria-label="任务会话">
+                <div className="task-hub-sessions-head">
+                  <button
+                    type="button"
+                    className="task-hub-sessions-toggle"
+                    aria-pressed={!sessionsHidden}
+                    onClick={() => setSessionsHidden(!sessionsHidden)}
+                    data-testid="sessions-toggle"
+                  >
+                    <span className="archived-caret" aria-hidden="true">{sessionsHidden ? "▸" : "▾"}</span>
+                    <span>会话 {liveCount}</span>
+                  </button>
+                  {!task.archivedAt && !changingLead && !(copy && copy.state === "revoked") && (
+                    <button
+                      type="button"
+                      className="btn-primary small with-icon task-hub-new-session"
+                      aria-expanded={executor ? undefined : creating}
+                      disabled={!!executor && (busy || !!botBlock)}
+                      title={localLead ? "启动主控会话，只读项目并安排工作" : copy ? `在这个任务里开一个新会话（在 ${copy.name} 上跑，只能选那边允许的模型）` : "在这个任务里开一个新会话"}
+                      onClick={triggerNewSession}
+                      data-testid="new-session-toggle"
+                    >
+                      <svg width="13" height="13" viewBox="0 0 16 16" aria-hidden="true">
+                        <path d="M8 3v10M3 8h10" />
+                      </svg>
+                      {localLead ? "启动主控" : "新会话"}
+                    </button>
+                  )}
+                </div>
+                {(!sessionsHidden || creating || liveCount === 0) && (
+                  <SessionTree
+                    embedded
+                    link={link}
+                    task={task}
+                    sessions={own}
+                    workspaces={workspaces}
+                    profiles={localLead ? profiles.filter((profile) => supportsLeadRuntime(profile.runtime)) : profiles}
+                    selected={selected}
+                    busy={busy}
+                    onSelect={setSelected}
+                    onNewSession={(input) => void newSession(input)}
+                    onRestore={(id) => void restore(id)}
+                    unread={unread}
+                    creating={creating}
+                    onCreating={setCreating}
+                    onCollapse={() => setSessionsHidden(true)}
+                    {...(copy ? { remote: { name: copy.name, allowed: task.remote!.allowed, blocked: copy.blocked } } : {})}
+                  />
+                )}
+              </section>
+            )}
+
             <div className="task-sidebar-head">
               <div className="task-sidebar-views" role="group" aria-label="侧栏内容">
                 <button type="button" className="btn-ghost small" aria-pressed={activeSidebarView === "environment"} aria-controls="task-sidebar-environment" onClick={() => setSidebarView("environment")} data-testid="sidebar-environment">环境</button>
@@ -920,7 +995,7 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
                 {showLeadTab && <button type="button" className="btn-ghost small" aria-pressed={activeSidebarView === "lead"} aria-controls="task-sidebar-lead" onClick={() => setSidebarView("lead")} data-testid="sidebar-lead">主控</button>}
                 {showDescriptionTab && <button type="button" className="btn-ghost small" aria-pressed={activeSidebarView === "description"} aria-controls="task-sidebar-description" onClick={() => setSidebarView("description")} data-testid="sidebar-description">任务说明</button>}
               </div>
-              <button type="button" className="session-list-fold" aria-label="折叠侧栏" aria-expanded={true} title="折叠侧栏" onClick={() => setSidebar(false)} data-testid="sidebar-collapse">›</button>
+              {inBotWorkspace && <button type="button" className="session-list-fold" aria-label="折叠侧栏" aria-expanded={true} title="折叠侧栏" onClick={() => setSidebar(false)} data-testid="sidebar-collapse">›</button>}
             </div>
             {/* Keep views mounted so switching preserves edits and the environment's refresh state. */}
             <div id="task-sidebar-environment" className="task-sidebar-body" hidden={activeSidebarView !== "environment"}>
@@ -973,8 +1048,33 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
               </div>
             </section>}
           </aside>
+          </>
         )}
-        {!sidebar && (!inBotWorkspace || showLeadTab || planeBotJob) && <div className="session-list-rail sidebar-rail"><button type="button" className="session-list-fold" aria-label="展开侧栏" aria-expanded={false} title={sideCount ? `展开任务侧栏 · ${sideCount} 项待处理` : "展开任务侧栏"} onClick={() => setSidebar(true)} data-testid="sidebar-expand">‹</button></div>}
+        {!sidebar && (!inBotWorkspace || showLeadTab || planeBotJob) && (
+          <div className="session-list-rail sidebar-rail">
+            <button type="button" className="session-list-fold" aria-label="展开侧栏" aria-expanded={false} title={sideCount ? `展开任务侧栏 · ${sideCount} 项待处理` : "展开任务侧栏"} onClick={() => setSidebar(true)} data-testid="sidebar-expand">‹</button>
+            {!inBotWorkspace && !task.archivedAt && !changingLead && !(copy && copy.state === "revoked") && (
+              <button type="button" className="rail-quick-btn primary" aria-label="新会话" title="新会话" onClick={triggerNewSession} data-testid="new-session-toggle">
+                <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10" /></svg>
+              </button>
+            )}
+            {!inBotWorkspace && !copy && (gitRepo || reviewSession?.cwd) && (
+              <button type="button" className="rail-quick-btn" aria-label="Review" title="Git Review" onClick={() => openReview({ workspaceId: reviewWorkspaceId, ...(reviewSession ? { sessionId: reviewSession.id } : {}), ...(reviewSession?.cwd ? { worktreeSessionId: reviewSession.id } : {}) })} data-testid="task-review">
+                <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 2.5h7l3 3v8H3zM6 7.5h4M8 5.5v4M6 11.5h4" /></svg>
+              </button>
+            )}
+            {!inBotWorkspace && !copy && (
+              <button type="button" className="rail-quick-btn" aria-label="会话改动" {...sessionChangesAction}>
+                <IconFile />
+              </button>
+            )}
+            {!inBotWorkspace && !copy && (
+              <button type="button" className="rail-quick-btn" aria-label="书签" title="书签" onClick={() => openMarks({ topicId: task.topicId ?? "none", workspaceId: task.workspaceId, taskId: task.id })} data-testid="task-marks">
+                <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 2.5h7v11l-3.5-2.6-3.5 2.6z" /></svg>
+              </button>
+            )}
+          </div>
+        )}
       </div>
       {early && (
         <ConfirmDialog

@@ -10,7 +10,7 @@ import { dutyOfTask, openDuty, useDuty } from "../duty/duty.js";
 // project, branch, topic — each a word that opens its own small picker. No boxes until hovered.
 
 /** The status colours of the line under the title (the board's columns). */
-const STATUS_DOT: Record<TaskColumn, string> = { todo: "var(--muted-dot)", doing: "var(--running)", review: "var(--attention)", done: "var(--text-dim)" };
+export const STATUS_DOT: Record<TaskColumn, string> = { todo: "var(--muted-dot)", doing: "var(--running)", review: "var(--attention)", done: "var(--text-dim)" };
 
 /** The current branch of a git project, asked again when the window comes back (it changes outside Studio). */
 export function useGitBranch(link: HostLink, workspaceId: string | null | undefined): string | null {
@@ -214,6 +214,8 @@ export function TaskMeta({
   branch,
   disabled,
   workspaceDisabledReason,
+  hideStatus = false,
+  hideId = false,
   onStatus,
   onWorkspace,
   onTopic,
@@ -225,13 +227,15 @@ export function TaskMeta({
   branch: string | null;
   disabled: boolean;
   workspaceDisabledReason?: string;
+  hideStatus?: boolean;
+  hideId?: boolean;
   onStatus(at: Anchor): void;
   onWorkspace(): void;
   onTopic(): void;
   onGitOpen(): void;
 }) {
   const duty = dutyOfTask(useDuty(), task.id);
-  const parts: ReactNode[] = [
+  const parts: ReactNode[] = hideStatus ? [] : [
     <button key="status" type="button" className="meta-item status" disabled={disabled} title="改状态" aria-label={`状态：${COLUMN_NAMES[task.column]}`} onClick={(e) => onStatus(below(e.currentTarget))} data-testid="task-status">
       <span className="meta-dot" style={{ background: STATUS_DOT[task.column] }} />
       {COLUMN_NAMES[task.column]}
@@ -271,7 +275,7 @@ export function TaskMeta({
         {duty.length > 1 ? `${duty.length} 项` : duty[0]!.title}
       </button>,
     );
-  parts.push(<CopyId key="id" id={task.id} label="任务" className="meta-item mono" testId="task-id" />);
+  if (!hideId) parts.push(<CopyId key="id" id={task.id} label="任务" className="meta-item mono" testId="task-id" />);
   return (
     <div className="task-meta" data-testid="task-meta">
       {parts.flatMap((p, i) => (i ? [<span key={`sep${i}`} className="meta-sep" aria-hidden="true">·</span>, p] : [p]))}
