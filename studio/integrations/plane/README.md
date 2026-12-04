@@ -2,6 +2,8 @@
 
 点击 Studio 左栏「团队任务」，即可在右侧工作区查看 Plane Community Edition v1.5.0 的团队看板。
 
+复测接单、真实 Unity 运行及验收时，可以复用 [JellybeanUnity 锦标赛奖励弹窗回归基准](baselines/README.md)，每张新工单生成自己的实测证据。
+
 ## 准备 Plane
 
 1. 从对应的 Plane v1.5.0 源码生成覆盖目录。

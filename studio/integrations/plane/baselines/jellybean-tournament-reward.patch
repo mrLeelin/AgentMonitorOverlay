@@ -1,0 +1,1092 @@
+diff --git a/JellybeanUnity/Assets/Tests.meta b/JellybeanUnity/Assets/Tests.meta
+new file mode 100644
+index 0000000000000000000000000000000000000000..3ff97742def57211d7b55ab9803ebc403db02d45
+--- /dev/null
++++ b/JellybeanUnity/Assets/Tests.meta
+@@ -0,0 +1,5 @@
++fileFormatVersion: 2
++guid: 4efc50e331a34cd795a2ad882c5fd6c8
++folderAsset: yes
++DefaultImporter:
++  externalObjects: {}
+diff --git a/JellybeanUnity/Assets/Tests/PlayMode.meta b/JellybeanUnity/Assets/Tests/PlayMode.meta
+new file mode 100644
+index 0000000000000000000000000000000000000000..6df168e65e62bf6642db833083fd08ddd89e1c77
+--- /dev/null
++++ b/JellybeanUnity/Assets/Tests/PlayMode.meta
+@@ -0,0 +1,5 @@
++fileFormatVersion: 2
++guid: 8850af1ffb604ac58bd680b3f2d63e84
++folderAsset: yes
++DefaultImporter:
++  externalObjects: {}
+diff --git a/JellybeanUnity/Assets/Tests/PlayMode/MagicWarrior.Tests.PlayMode.asmdef b/JellybeanUnity/Assets/Tests/PlayMode/MagicWarrior.Tests.PlayMode.asmdef
+new file mode 100644
+index 0000000000000000000000000000000000000000..92fbaaa3126c70b9195bb9030bd5d22a7d8302d9
+--- /dev/null
++++ b/JellybeanUnity/Assets/Tests/PlayMode/MagicWarrior.Tests.PlayMode.asmdef
+@@ -0,0 +1,19 @@
++{
++    "name": "com.amo.taluo39.playmode-tests",
++    "references": [
++        "MagicWarrior.Hotfix",
++        "MagicWarrior.Runtime",
++        "GameFramework",
++        "UnityGameFramework.Runtime",
++        "LFramework.Runtime",
++        "Luban.Runtime",
++        "UniRx",
++        "UniTask",
++        "Unity.TextMeshPro",
++        "UnityEngine.UI"
++    ],
++    "optionalUnityReferences": [
++        "TestAssemblies"
++    ],
++    "autoReferenced": false
++}
+diff --git a/JellybeanUnity/Assets/Tests/PlayMode/MagicWarrior.Tests.PlayMode.asmdef.meta b/JellybeanUnity/Assets/Tests/PlayMode/MagicWarrior.Tests.PlayMode.asmdef.meta
+new file mode 100644
+index 0000000000000000000000000000000000000000..fefdb29fa40c1f3e2215f63c571b130c5c136ed7
+--- /dev/null
++++ b/JellybeanUnity/Assets/Tests/PlayMode/MagicWarrior.Tests.PlayMode.asmdef.meta
+@@ -0,0 +1,4 @@
++fileFormatVersion: 2
++guid: a96adc725d674304b4eb6768914935ed
++AssemblyDefinitionImporter:
++  externalObjects: {}
+diff --git a/JellybeanUnity/Assets/Tests/PlayMode/OfflineRewardAssets.cs b/JellybeanUnity/Assets/Tests/PlayMode/OfflineRewardAssets.cs
+new file mode 100644
+index 0000000000000000000000000000000000000000..fce7cfd8c27b9d7da340461719f37a7ed5c3b7cd
+--- /dev/null
++++ b/JellybeanUnity/Assets/Tests/PlayMode/OfflineRewardAssets.cs
+@@ -0,0 +1,82 @@
++#if UNITY_EDITOR
++using System;
++using GameFramework.Resource;
++using UnityEditor;
++using UnityEngine;
++using UnityGameFramework.Runtime;
++using Object = UnityEngine.Object;
++
++namespace MagicWarrior.Tests.PlayMode
++{
++    /// <summary>Loads imported local artwork and Prefabs for the isolated reward test.</summary>
++    public sealed class OfflineRewardAssets : ResourceHelperBase
++    {
++        public override void LoadAsset(string path, Type type, LoadAssetCallbacks callbacks, object userData)
++        {
++            var asset = LoadLocal(path, type ?? typeof(Object));
++            callbacks.LoadAssetSuccessCallback(path, asset, 0f, userData);
++        }
++
++        public override ResourceAssetHandle<T> LoadAssetHandle<T>(string path)
++        {
++            var handle = new ResourceAssetHandle<T>();
++            handle.SetResult((T)LoadLocal(path, typeof(T)));
++            return handle;
++        }
++
++        public override void InstantiateAsset(string path, LoadAssetCallbacks callbacks, object userData)
++        {
++            if (path is not (
++                "Assets/MagicWarrior/_Dlc/Activity/Tournaments/All/Prefabs/TournamentsFinishedRewardView.prefab" or
++                "Assets/MagicWarrior/_Resources/Prefabs/UGUI/_Common/Item/NormalItemGrid.prefab" or
++                "Assets/MagicWarrior/_Resources/Prefabs/Entities/ParticleImage/GuiVi.prefab" or
++                "Assets/MagicWarrior/_Resources/Prefabs/Entities/ParticleImage/_GuiCommonFly.prefab"))
++            {
++                callbacks.LoadAssetFailureCallback?.Invoke(path, LoadResourceStatus.NotExist,
++                    $"Prefab '{path}' is outside the offline tournament fixture allowlist.", userData);
++                return;
++            }
++
++            var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(path);
++            if (!prefab)
++            {
++                callbacks.LoadAssetFailureCallback?.Invoke(path, LoadResourceStatus.NotExist,
++                    $"Offline tournament prefab '{path}' could not be loaded.", userData);
++                return;
++            }
++
++            // Managers pool the instance passed to the callback. They never receive the imported prefab asset.
++            var instance = Object.Instantiate(prefab, transform, worldPositionStays: false);
++            callbacks.LoadAssetSuccessCallback(path, instance, 0f, userData);
++        }
++
++        private static Object LoadLocal(string path, Type type)
++        {
++            if (!path.StartsWith("Assets/", StringComparison.Ordinal))
++            {
++                throw new InvalidOperationException($"Expected a project-local asset path, got '{path}'.");
++            }
++
++            return AssetDatabase.LoadAssetAtPath(path, type)
++                ?? throw new InvalidOperationException($"Missing offline {type.Name} at '{path}'.");
++        }
++
++        public override HasAssetResult HasAsset(string path) =>
++            AssetDatabase.LoadMainAssetAtPath(path) ? HasAssetResult.Exist : HasAssetResult.NotExist;
++
++        public override void Release(object asset)
++        {
++            // AssetDatabase owns the imported asset. Framework helpers own the runtime instances.
++        }
++
++        public override void InitializeResources(ResourceInitCallBack callback) => throw new NotSupportedException();
++        public override void UnloadScene(string path, UnloadSceneCallbacks callbacks, object userData) => throw new NotSupportedException();
++        public override void LoadScene(string path, LoadSceneCallbacks callbacks, object userData) => throw new NotSupportedException();
++        public override void LoadBinary(string path, LoadBinaryCallbacks callbacks, object userData) => throw new NotSupportedException();
++        public override ResourceAssetHandle<GameObject> InstantiateAssetHandle(string path) => throw new NotSupportedException();
++        public override ResourceSceneHandle LoadSceneHandle(string path) => throw new NotSupportedException();
++        public override ResourceRawFileHandle LoadRawFileHandle(string path) => throw new NotSupportedException();
++        public override ResourceBatchHandle<T> LoadAssetsByTagHandle<T>(string tag) => throw new NotSupportedException();
++    }
++}
++#endif
+diff --git a/JellybeanUnity/Assets/Tests/PlayMode/OfflineRewardAssets.cs.meta b/JellybeanUnity/Assets/Tests/PlayMode/OfflineRewardAssets.cs.meta
+new file mode 100644
+index 0000000000000000000000000000000000000000..91e28ac480a84cf176f80472eaac253942eb6e5f
+--- /dev/null
++++ b/JellybeanUnity/Assets/Tests/PlayMode/OfflineRewardAssets.cs.meta
+@@ -0,0 +1,2 @@
++fileFormatVersion: 2
++guid: 8d09aa73c0204643aeddf1085c5b66da
+diff --git a/JellybeanUnity/Assets/Tests/PlayMode/TournamentFrameCapture.cs b/JellybeanUnity/Assets/Tests/PlayMode/TournamentFrameCapture.cs
+new file mode 100644
+index 0000000000000000000000000000000000000000..fe017bd5999dfa1900346c9a75725766c72d5b29
+--- /dev/null
++++ b/JellybeanUnity/Assets/Tests/PlayMode/TournamentFrameCapture.cs
+@@ -0,0 +1,91 @@
++#if UNITY_EDITOR
++using System;
++using System.IO;
++using UnityEngine;
++
++namespace MagicWarrior.Tests.PlayMode
++{
++    internal sealed class TournamentFrameCapture : IDisposable
++    {
++        public const int SimulationRate = 60;
++        private const int FrameStride = 4;
++        private const int Width = 540;
++        private const int Height = 960;
++
++        private readonly Camera _camera;
++        private readonly RenderTexture _target;
++        private readonly Texture2D _pixels;
++        private readonly StreamWriter _index;
++        private readonly string _frames;
++        private int _nextFrame;
++        private int _count;
++
++        public TournamentFrameCapture(Camera camera, string directory)
++        {
++            _camera = camera;
++            _target = new RenderTexture(Width, Height, 24, RenderTextureFormat.ARGB32);
++            _target.Create();
++            _camera.targetTexture = _target;
++
++            if (string.IsNullOrWhiteSpace(directory))
++            {
++                return;
++            }
++
++            _frames = Path.Combine(directory, "frames");
++            Directory.CreateDirectory(_frames);
++            _index = new StreamWriter(Path.Combine(directory, "frame-index.tsv"), append: false) { AutoFlush = true };
++            _index.WriteLine("index\tunityFrame\tseconds");
++            _pixels = new Texture2D(Width, Height, TextureFormat.RGB24, mipChain: false);
++        }
++
++        public void SamplePreviousFrame()
++        {
++            if (_index == null)
++            {
++                return;
++            }
++
++            // The camera renders into the texture at the end of the preceding Unity frame.
++            int renderedFrame = Time.frameCount - 1;
++            if (_count > 0 && renderedFrame < _nextFrame)
++            {
++                return;
++            }
++
++            if (_count > 0 && renderedFrame != _nextFrame)
++            {
++                throw new InvalidOperationException($"Missed Unity frame {_nextFrame}. Current rendered frame: {renderedFrame}.");
++            }
++
++            var previous = RenderTexture.active;
++            try
++            {
++                RenderTexture.active = _target;
++                _pixels.ReadPixels(new Rect(0, 0, Width, Height), 0, 0, recalculateMipMaps: false);
++                File.WriteAllBytes(Path.Combine(_frames, $"frame-{_count:0000}.png"), _pixels.EncodeToPNG());
++            }
++            finally
++            {
++                RenderTexture.active = previous;
++            }
++
++            _index.WriteLine(FormattableString.Invariant($"{_count}\t{renderedFrame}\t{(_count * FrameStride / (double)SimulationRate):0.000000000}"));
++            _nextFrame = renderedFrame + FrameStride;
++            _count++;
++        }
++
++        public void Dispose()
++        {
++            _index?.Dispose();
++            _camera.targetTexture = null;
++            _target.Release();
++            UnityEngine.Object.Destroy(_target);
++            if (_pixels)
++            {
++                UnityEngine.Object.Destroy(_pixels);
++            }
++        }
++    }
++}
++#endif
+diff --git a/JellybeanUnity/Assets/Tests/PlayMode/TournamentFrameCapture.cs.meta b/JellybeanUnity/Assets/Tests/PlayMode/TournamentFrameCapture.cs.meta
+new file mode 100644
+index 0000000000000000000000000000000000000000..f05fb49642c7aa1308c7fcf89590853da5f48737
+--- /dev/null
++++ b/JellybeanUnity/Assets/Tests/PlayMode/TournamentFrameCapture.cs.meta
+@@ -0,0 +1,2 @@
++fileFormatVersion: 2
++guid: c9514e02558540a08b4016403c5ca903
+diff --git a/JellybeanUnity/Assets/Tests/PlayMode/TournamentRewardEnvironment.cs b/JellybeanUnity/Assets/Tests/PlayMode/TournamentRewardEnvironment.cs
+new file mode 100644
+index 0000000000000000000000000000000000000000..780b17ab11c8f6d74b56df512bae9b0f8770e6eb
+--- /dev/null
++++ b/JellybeanUnity/Assets/Tests/PlayMode/TournamentRewardEnvironment.cs
+@@ -0,0 +1,340 @@
++#if UNITY_EDITOR
++using System;
++using System.Collections.Generic;
++using System.Reflection;
++using GameFramework;
++using GameFramework.Entity;
++using GameFramework.Localization;
++using GameFramework.ObjectPool;
++using GameFramework.Resource;
++using GameFramework.UI;
++using LFramework.Runtime;
++using Luban;
++using MagicWarrior.Hotfix;
++using MagicWarrior.Hotfix.DataTable;
++using MagicWarrior.Hotfix.DataTable.Assets;
++using MagicWarrior.Hotfix.DataTable.Game;
++using MagicWarrior.Hotfix.MonopolySystem;
++using MagicWarrior.Hotfix.Systems;
++using MagicWarrior.Hotfix.Systems.HomeSystem;
++using MagicWarrior.Runtime;
++using UniRx;
++using UnityEngine;
++using UnityGameFramework.Runtime;
++using Object = UnityEngine.Object;
++using RewardAssets = MagicWarrior.Hotfix.DataTable.Game.Assets;
++
++namespace MagicWarrior.Tests.PlayMode
++{
++    internal sealed class TournamentRewardEnvironment : IDisposable
++    {
++        private const string PrefabPath = "Assets/MagicWarrior/_Dlc/Activity/Tournaments/All/Prefabs/TournamentsFinishedRewardView.prefab";
++        private const string AvatarPath = "Assets/_Art/Texture/Sprite/HeadIcon/1.png";
++        private const string StaminaIcon = "Assets/_Art/Texture/Sprite/CurrenciesIcon/Currency_Power.png";
++        private const string DiamondIcon = "Assets/_Art/Texture/Sprite/CurrenciesIcon/Currency_Diamond.png";
++        private const string WindowGroup = "TournamentsTest";
++        private readonly GameObject _root;
++        private readonly LFrameworkAspect _aspect;
++        private readonly SoundSingleton _sound;
++        private readonly AccountInfo _account = new();
++        private readonly ReactiveProperty<bool> _auto = new(false);
++        private readonly SequenceLineComponent _sequence;
++        private readonly TimerComponent _timer;
++        private readonly FieldInfo _timerTimestamp;
++        private readonly UIComponent _ui;
++        private readonly IEntityManager _entities;
++        private readonly GameFramework.UI.IUIManager _windows;
++        private readonly GameObject _flyTarget;
++        private int _serial;
++
++        public EventComponent Events { get; }
++        public EntityComponent Entities { get; }
++        public TournamentsFinishedRewardView View { get; private set; }
++        public int ExitStarts { get; private set; }
++        public int EnterCompletions { get; private set; }
++        public int ClosedForms { get; private set; }
++        public int OfflineParticleSpawns { get; private set; }
++        public int CurrencyRefreshEvents { get; private set; }
++        public bool IsLoaded => _ui.HasUIForm(_serial);
++        public int LoadedRewardForms => _windows.GetUIForms(PrefabPath).Length;
++        public string LastEntityFailure { get; private set; }
++
++        public TournamentRewardEnvironment(Transform canvas)
++        {
++            _root = new GameObject("Offline Tournament Services");
++            _aspect = new LFrameworkAspect();
++            _aspect.Register();
++            _sound = new SoundSingleton();
++            _sound.Register();
++
++            Events = StartComponent(new EventComponent());
++            _timer = StartComponent(new TimerComponent());
++            _timerTimestamp = FindField(_timer, "_serverTimeStamp");
++            _ui = StartComponent(new UIComponent());
++            Entities = StartComponent(new EntityComponent());
++            _sequence = StartComponent(new SequenceLineComponent());
++            _sequence.SetUpComponent();
++            StartComponent(new ViewComponent());
++            StartComponent(new SoundComponent());
++            StartComponent(new GestureComponent(), initialize: false);
++            StartComponent(new ProcedureComponent(), initialize: false);
++
++            var resource = StartComponent(new ResourceComponent());
++            var loader = _root.AddComponent<OfflineRewardAssets>();
++            SetField(resource, "m_ResourceHelperTypeName", string.Empty);
++            SetField(resource, "m_CustomResourceHelper", loader);
++            resource.StartComponent();
++            var resourceManager = GameFrameworkEntry.GetModule<IResourceManager>();
++            var pool = GameFrameworkEntry.GetModule<IObjectPoolManager>();
++
++            _windows = GameFrameworkEntry.GetModule<IUIManager>();
++            _entities = GameFrameworkEntry.GetModule<IEntityManager>();
++            ConfigureWindowManager(resourceManager, pool, canvas);
++            ConfigureEntityManager(resourceManager, pool);
++            _flyTarget = new GameObject("[OfflineFlyTarget]", typeof(RectTransform));
++            _flyTarget.transform.SetParent(canvas, false);
++            ((RectTransform)_flyTarget.transform).anchoredPosition = new Vector2(200, 500);
++            BindOfflineData();
++            Subscribe();
++        }
++
++        private T StartComponent<T>(T component, bool initialize = true) where T : GameFrameworkComponent
++        {
++            component.Parent = _root;
++            LServices.Register(component);
++            if (initialize)
++            {
++                component.AwakeComponent();
++            }
++            return component;
++        }
++
++        private void ConfigureWindowManager(IResourceManager resources, IObjectPoolManager pool, Transform canvas)
++        {
++            SetField(_ui, "m_EventComponent", Events);
++            SetField(_ui, "m_ChildEntityGroupName", "UIChild");
++            _windows.SetResourceManager(resources);
++            _windows.SetObjectPoolManager(pool);
++            _windows.InstanceCapacity = 8;
++            _windows.InstanceExpireTime = 60;
++            _windows.SetUIFormHelper(_root.AddComponent<LFramework.Runtime.DefaultUIFormHelper>());
++            AddWindowGroup(canvas, WindowGroup, 0);
++            AddWindowGroup(canvas, "Fly", 100);
++        }
++
++        private void AddWindowGroup(Transform canvas, string name, int depth)
++        {
++            var group = new GameObject($"[{name}]", typeof(RectTransform));
++            group.transform.SetParent(canvas, false);
++            _windows.AddUIGroup(name, depth, disableInstancePool: false, group.AddComponent<LFramework.Runtime.DefaultUIGroupHelper>());
++        }
++
++        private void ConfigureEntityManager(IResourceManager resources, IObjectPoolManager pool)
++        {
++            SetField(Entities, "m_EventComponent", Events);
++            _entities.SetResourceManager(resources);
++            _entities.SetObjectPoolManager(pool);
++            _entities.SetEntityHelper(_root.AddComponent<LFramework.Runtime.DefaultEntityHelper>());
++            AddEntityGroup("UIChild");
++            AddEntityGroup("Default");
++            string configuredGroup = LFramework.Runtime.Settings.SettingManager.GetProjectSelector()
++                ?.GetComponentSetting<LFramework.Runtime.Settings.UIComponentSetting>()?.ChildEntityGroupName;
++            if (!string.IsNullOrEmpty(configuredGroup) && configuredGroup != "UIChild" && configuredGroup != "Default")
++            {
++                AddEntityGroup(configuredGroup);
++            }
++        }
++
++        private void AddEntityGroup(string name)
++        {
++            var group = new GameObject($"[{name}]", typeof(RectTransform));
++            group.transform.SetParent(_root.transform, false);
++            _entities.AddEntityGroup(name, 60, 16, 60, 0, group.AddComponent<DefaultEntityGroupHelper>());
++        }
++
++        private void BindOfflineData()
++        {
++            ((ReactiveProperty<AvatarData>)_account.Avatar).Value = new AvatarData(0, true, AvatarPath);
++            Register<IAccountProvider>(method => method switch
++            {
++                "get_AccountInfo" => _account,
++                "get_UiD" => 1L,
++                _ => throw Unsupported(method)
++            });
++            Register<ICityProvider>(method => method switch
++            {
++                "get_Auto" => _auto,
++                "get_ActiveCityID" or "get_ActiveZoneID" => 1,
++                _ => throw Unsupported(method)
++            });
++            Register<IActivityFinishedReceiveProvider>(method => method == "ClearTournamentsFinishedData" ? null : throw Unsupported(method));
++            Register<IWeekPassProvider>(method => method == "IsExistSequence" ? false : throw Unsupported(method));
++            Register<IGuideComponent>(method => throw Unsupported(method));
++            Register<IActivityProvider>(method => throw Unsupported(method));
++
++            var language = StartComponent(new LanguageComponent());
++            language.Language = Language.English;
++            language.SetLocalizationHelper(OfflineProvider.Create<ILanguageHelper>((method, args) =>
++                method == "GetRawString" ? Translate((string)args[0]) : throw Unsupported(method)));
++            // Use the ResourceComponent already configured with the fixture's local asset loader.
++            StartComponent(new BaseComponent { EditorResourceMode = false }, initialize: false);
++            var tables = StartComponent(new TableComponent(), initialize: false);
++            LServices.Inject(tables);
++            tables.AwakeComponent();
++            tables.StartComponent();
++            var currencies = tables.CreateDataTable<TbCurrency>();
++            AddCurrency(currencies, CurrencyType.St, StaminaIcon);
++            AddCurrency(currencies, CurrencyType.Di, DiamondIcon);
++            tables.CreateDataTable<TbEntityArt>();
++            tables.CreateDataTable<TbSoundConfig>();
++        }
++
++        private static string Translate(string key) => key switch
++        {
++            "here_are_your_rewards" => "Here Are Your Rewards!",
++            "collect" => "Collect",
++            _ => key
++        };
++
++        private static void AddCurrency(TbCurrency table, CurrencyType type, string icon)
++        {
++            var row = new ByteBuf();
++            row.WriteInt((int)type);
++            row.WriteString(icon);
++            row.WriteString(icon);
++            row.WriteString(type.ToString());
++            row.WriteString(string.Empty);
++            row.WriteLong(0);
++            row.WriteInt(0);
++            row.WriteInt(0);
++            row.WriteInt(0);
++            row.WriteLong(0);
++            row.WriteInt(0);
++            var currency = new Currency(row);
++            table.DataList.Add(currency);
++            table.DataMap.Add(type, currency);
++        }
++
++        private static void Register<T>(Func<string, object> value) where T : class =>
++            LServices.Register(OfflineProvider.Create<T>((method, _) => value(method)));
++
++        private static Exception Unsupported(string method) =>
++            new NotSupportedException($"Unexpected provider call in the offline reward test: {method}");
++
++        private void Subscribe()
++        {
++            Events.Subscribe(WindowAnimationExitStartArg.EventID, (_, value) =>
++            {
++                if (((WindowAnimationExitStartArg)value).UIForm?.UIFormAssetName == PrefabPath)
++                {
++                    ExitStarts++;
++                }
++            });
++            Events.Subscribe(WindowAnimationEnterCompletedArg.EventID, (_, value) =>
++            {
++                if (((WindowAnimationEnterCompletedArg)value).UIForm?.UIFormAssetName == PrefabPath)
++                {
++                    EnterCompletions++;
++                }
++            });
++            Events.Subscribe(DropCurrencyCallBackArg.EventID, (_, _) => CurrencyRefreshEvents++);
++            _windows.CloseUIFormComplete += (_, value) =>
++            {
++                if (value.UIFormAssetName == PrefabPath)
++                {
++                    ClosedForms++;
++                }
++            };
++            _entities.ShowEntitySuccess += (_, value) =>
++            {
++                if (((Entity)value.Entity).Logic is ParticleImageDropEntityLogic)
++                {
++                    OfflineParticleSpawns++;
++                }
++            };
++            _entities.ShowEntityFailure += (_, value) => LastEntityFailure = value.ErrorMessage;
++        }
++
++        public void Open(int rank, long stamina, long diamonds = 0)
++        {
++            LastEntityFailure = null;
++            var param = ReferencePool.Acquire<TournamentsFinishedRewardView.TournamentsFinishedRewardViewParam>();
++            param.Position = rank;
++            param.Skin = "LilasToy";
++            param.AssetsList = new List<RewardAssets> { new(AssetsType.Currency, (int)CurrencyType.St, stamina) };
++            if (diamonds > 0)
++            {
++                param.AssetsList.Add(new RewardAssets(AssetsType.Currency, (int)CurrencyType.Di, diamonds));
++            }
++
++            _serial = _ui.OpenUIForm(PrefabPath, WindowGroup, priority: 0, pauseCoveredUIForm: false, userData: param);
++            var form = (LFramework.Runtime.UIForm)_ui.GetUIForm(_serial);
++            View = (TournamentsFinishedRewardView)form.UIBehaviour;
++            // Retain the real queue, item scaling, particles and close callback. The currency refresh event is disabled.
++            Field<RewardQueueHandler>(View, "_rewardQueueHandler").DropSettingCreator = assets => new DropSettingResult
++            {
++                DropSetting = MagicWarrior.Hotfix.DropSetting.Create().NotRefreshCoin()
++                    .TargetAt(_flyTarget.transform).SetCustomCount(8).SetLifetime(0.3f)
++                    .SetCustomSpritePath(assets.AssetsId == (int)CurrencyType.St ? StaminaIcon : DiamondIcon)
++            };
++        }
++
++        public void Tick(float step)
++        {
++            // TimerComponent uses the wall-clock frame delta even when the Animator has a capture clock.
++            long compensation = step.ToTicks() - Time.unscaledDeltaTime.ToTicks();
++            _timerTimestamp.SetValue(_timer, _timer.ServerTimeStamp + compensation);
++            _timer.UpdateComponent(step, step);
++            GameFrameworkEntry.Update(step, step);
++        }
++
++        public static T Field<T>(object target, string name) => (T)FindField(target, name).GetValue(target);
++
++        private static void SetField(object target, string name, object value) =>
++            FindField(target, name).SetValue(target, value);
++
++        private static FieldInfo FindField(object target, string name)
++        {
++            for (var type = target.GetType(); type != null; type = type.BaseType)
++            {
++                var field = type.GetField(name, BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.DeclaredOnly);
++                if (field != null)
++                {
++                    return field;
++                }
++            }
++
++            throw new MissingFieldException(target.GetType().FullName, name);
++        }
++
++        public void Dispose()
++        {
++            _windows.CloseAllLoadedUIForms();
++            _entities.HideAllLoadedEntities();
++            _sequence.ShutDown();
++            GameFrameworkEntry.Shutdown();
++            _sound.Dispose();
++            _aspect.Dispose();
++            _account.Dispose();
++            _auto.Dispose();
++            Object.Destroy(_flyTarget);
++            Object.Destroy(_root);
++        }
++    }
++
++    /// <summary>Supplies only the repository interfaces' immutable offline inputs.</summary>
++    public class OfflineProvider : DispatchProxy
++    {
++        private Func<string, object[], object> _value;
++
++        internal static T Create<T>(Func<string, object[], object> value) where T : class
++        {
++            T result = Create<T, OfflineProvider>();
++            ((OfflineProvider)(object)result)._value = value;
++            return result;
++        }
++
++        protected override object Invoke(MethodInfo targetMethod, object[] args) => _value(targetMethod.Name, args);
++    }
++}
++#endif
+diff --git a/JellybeanUnity/Assets/Tests/PlayMode/TournamentRewardEnvironment.cs.meta b/JellybeanUnity/Assets/Tests/PlayMode/TournamentRewardEnvironment.cs.meta
+new file mode 100644
+index 0000000000000000000000000000000000000000..58788a5c62a882bfeeb1d399a63ad7777dea9c73
+--- /dev/null
++++ b/JellybeanUnity/Assets/Tests/PlayMode/TournamentRewardEnvironment.cs.meta
+@@ -0,0 +1,2 @@
++fileFormatVersion: 2
++guid: 29ab543fd8b74c529cf41ddbf1d62894
+diff --git a/JellybeanUnity/Assets/Tests/PlayMode/TournamentsFinishedRewardTests.cs b/JellybeanUnity/Assets/Tests/PlayMode/TournamentsFinishedRewardTests.cs
+new file mode 100644
+index 0000000000000000000000000000000000000000..1ec5859c6a7c20a8d1089c04827efd6a0ec1ae1a
+--- /dev/null
++++ b/JellybeanUnity/Assets/Tests/PlayMode/TournamentsFinishedRewardTests.cs
+@@ -0,0 +1,466 @@
++#if UNITY_EDITOR
++using System;
++using System.Collections;
++using System.Collections.Generic;
++using System.Linq;
++using GameFramework.UI;
++using MagicWarrior.Hotfix.DataTable;
++using MagicWarrior.Hotfix.Systems;
++using LFramework.Runtime;
++using NUnit.Framework;
++using TMPro;
++using UnityEditor.SceneManagement;
++using UnityEngine;
++using UnityEngine.EventSystems;
++using UnityEngine.SceneManagement;
++using UnityEngine.TestTools;
++using UnityEngine.UI;
++
++namespace MagicWarrior.Tests.PlayMode
++{
++    /// <summary>Exercises the shipped tournament reward prefab through the real UI and entity managers.</summary>
++    public sealed class TournamentsFinishedRewardTests
++    {
++        private const string ScenePath = "Assets/UXTools/Res/UX-GUI-Editor-Tools/Assets/Editor/Scene/PreviewScene.unity";
++        private const string RewardHeader = "Here Are Your Rewards!";
++        private const float Step = 1f / TournamentFrameCapture.SimulationRate;
++        private const int WaitLimit = 180;
++        private readonly List<string> _failures = new();
++        private TournamentRewardEnvironment _game;
++        private TournamentFrameCapture _capture;
++        private Animator _animator;
++        private RectTransform _motionRoot;
++        private CanvasGroup _motionGroup;
++        private TMP_Text _rank;
++        private TMP_Text _header;
++        private CustomTouchButton _claim;
++        private RectTransform _panel;
++        private IUIForm _firstForm;
++        private int _firstViewId;
++        private int _lastExitFrame;
++        private float _exitProgress;
++        private float _exitEndAlpha;
++        private float _exitEndY;
++
++        /// <summary>Checks seven conditions in order and records the same PlayMode run for AMO.</summary>
++        [UnityTest]
++        public IEnumerator ReopensAndClosesTournamentRewards()
++        {
++            var sceneLoad = EditorSceneManager.LoadSceneAsyncInPlayMode(ScenePath, new LoadSceneParameters(LoadSceneMode.Single));
++            yield return sceneLoad;
++            Assert.That(SceneManager.GetActiveScene().path, Is.EqualTo(ScenePath));
++            var camera = Camera.main;
++            var canvasObject = GameObject.Find("UXPreviewCanvas");
++            Assert.That(camera, Is.Not.Null);
++            Assert.That(canvasObject, Is.Not.Null);
++            ConfigurePreview(camera, canvasObject.GetComponent<Canvas>());
++
++            var previousRate = Time.captureFramerate;
++            var previousTimeScale = Time.timeScale;
++            Time.captureFramerate = TournamentFrameCapture.SimulationRate;
++            Time.timeScale = 1f;
++            try
++            {
++                using var game = new TournamentRewardEnvironment(canvasObject.transform);
++                using var capture = new TournamentFrameCapture(camera, Environment.GetEnvironmentVariable("AMO_UNITY_EVIDENCE_DIR"));
++                _game = game;
++                _capture = capture;
++                yield return null;
++                Tick();
++                WriteProtocol("AMO_UNITY_RUN_READY");
++
++                foreach (var stage in Stages())
++                {
++                    while (stage.MoveNext())
++                    {
++                        yield return null;
++                        Tick();
++                    }
++                }
++
++                WriteProtocol("AMO_UNITY_RUN_COMPLETE");
++                Assert.That(_failures, Is.Empty, string.Join("\n", _failures));
++            }
++            finally
++            {
++                Time.captureFramerate = previousRate;
++                Time.timeScale = previousTimeScale;
++            }
++        }
++
++        private IEnumerable<IEnumerator> Stages()
++        {
++            yield return FirstOpenAndBind();
++            yield return RepeatClaim();
++            yield return InterruptOpening();
++            yield return ReopenTwice();
++            yield return RefreshAndFinish();
++        }
++
++        private IEnumerator FirstOpenAndBind()
++        {
++            _game.Open(3, 125, 27);
++            CacheViewObjects();
++            _firstViewId = _game.View.GetInstanceID();
++            _firstForm = _game.View.UIForm;
++            bool startedOpening = _game.View.WindowAnimationState == WindowAnimationState.Opening;
++            for (int frame = 0; frame < WaitLimit && !ReadyForClaim(2); frame++)
++            {
++                yield return null;
++            }
++
++            Check(1, startedOpening && ReadyForClaim(2) && _game.EnterCompletions == 1,
++                $"startOpening={startedOpening}, enterCompletions={_game.EnterCompletions}, {ReadWindow()}");
++            var items = Rewards();
++            Check(2, _rank.text == "3" && _rank.isActiveAndEnabled && _header.text == RewardHeader
++                && _header.isActiveAndEnabled && items.Length == 2
++                && HasReward(items, CurrencyType.St, 125) && HasReward(items, CurrencyType.Di, 27),
++                $"rank={_rank.text}/{_rank.isActiveAndEnabled}, header={_header.text}/{_header.isActiveAndEnabled}, {ReadRewards(items)}");
++            for (int frame = 0; frame < 25; frame++)
++            {
++                yield return null;
++            }
++        }
++
++        private IEnumerator RepeatClaim()
++        {
++            int exits = _game.ExitStarts;
++            int closes = _game.ClosedForms;
++            int particles = _game.OfflineParticleSpawns;
++            int refreshes = _game.CurrencyRefreshEvents;
++            var clicks = 0;
++            int pointerClicks = 0;
++            UnityEngine.Events.UnityAction onClick = () => clicks++;
++            _claim.onClick.AddListener(onClick);
++            try
++            {
++                for (int press = 0; press < 5; press++)
++                {
++                    PressClaim();
++                }
++                pointerClicks = clicks;
++
++                // Deliver immediately repeated button events as well to exercise the queue's independent guard.
++                for (int press = 0; press < 4; press++)
++                {
++                    _claim.onClick.Invoke();
++                }
++
++                for (int frame = 0; frame < WaitLimit && !IsClosedSince(closes); frame++)
++                {
++                    yield return null;
++                }
++            }
++            finally
++            {
++                _claim.onClick.RemoveListener(onClick);
++            }
++
++            Check(3, pointerClicks == 1 && clicks == 5 && _game.ExitStarts - exits == 1 && _game.ClosedForms - closes == 1
++                && _game.OfflineParticleSpawns - particles == 2 && _game.CurrencyRefreshEvents == refreshes && Closed(),
++                $"pointerClicks={pointerClicks}, buttonEvents={clicks}, particleEntities={_game.OfflineParticleSpawns - particles}, " +
++                $"currencyRefreshEvents={_game.CurrencyRefreshEvents - refreshes}, " +
++                $"exitStarts={_game.ExitStarts - exits}, closeCompletions={_game.ClosedForms - closes}, {ReadWindow()}");
++
++            // If the claim failed, close it before testing a different operation on the same pooled form.
++            if (!Closed())
++            {
++                _game.View.CloseSelf();
++                for (int frame = 0; frame < WaitLimit && !Closed(); frame++)
++                {
++                    yield return null;
++                }
++            }
++        }
++
++        private IEnumerator InterruptOpening()
++        {
++            int enters = _game.EnterCompletions;
++            int exits = _game.ExitStarts;
++            int closes = _game.ClosedForms;
++            _game.Open(4, 52);
++            CacheViewObjects();
++            _lastExitFrame = 0;
++            for (int frame = 0; frame < 7; frame++)
++            {
++                yield return null;
++            }
++
++            var before = _animator.GetCurrentAnimatorStateInfo(0);
++            bool opening = _game.View.WindowAnimationState == WindowAnimationState.Opening;
++            bool externallyClosable = _game.View.CanBeCloseExternally();
++            int closeRequested = Time.frameCount;
++            _game.View.CloseSelf();
++            _game.View.CloseSelf();
++            bool closing = _game.View.WindowAnimationState == WindowAnimationState.Closing;
++            for (int frame = 0; frame < WaitLimit && !IsClosedSince(closes); frame++)
++            {
++                yield return null;
++            }
++
++            int closeFrames = Time.frameCount - closeRequested;
++            for (int frame = 0; frame < 34; frame++)
++            {
++                yield return null;
++            }
++
++            Check(4, UsesFirstForm() && opening && before.IsName("Enter") && before.normalizedTime is > 0f and < 1f
++                && !externallyClosable && closing && _lastExitFrame >= closeRequested
++                && closeFrames is >= 11 and <= 18 && _game.EnterCompletions == enters
++                && _game.ExitStarts == exits + 1 && _game.ClosedForms == closes + 1 && Closed(),
++                $"beforeEnter={before.IsName("Enter")}/{before.normalizedTime:F3}, Opening={opening}, " +
++                $"externallyClosable={externallyClosable}, closing={closing}, closeFrames={closeFrames}, " +
++                $"enterCompletions={_game.EnterCompletions - enters}, exitStarts={_game.ExitStarts - exits}, " +
++                $"closeCompletions={_game.ClosedForms - closes}, {ReadWindow()}");
++        }
++
++        private IEnumerator ReopenTwice()
++        {
++            bool recovered = true;
++            var observations = new List<string>();
++            for (int round = 0; round < 2; round++)
++            {
++                _game.Open(5, 58);
++                CacheViewObjects();
++                for (int frame = 0; frame < WaitLimit && !ReadyForClaim(1); frame++)
++                {
++                    yield return null;
++                }
++
++                bool opened = ReadyForClaim(1) && UsesFirstForm() && HasReward(Rewards(), CurrencyType.St, 58);
++                string openState = ReadWindow();
++                int closes = _game.ClosedForms;
++                _game.View.CloseSelf();
++                for (int frame = 0; frame < WaitLimit && !IsClosedSince(closes); frame++)
++                {
++                    yield return null;
++                }
++
++                bool closed = IsClosedSince(closes) && Closed();
++                observations.Add($"round={round + 1}, opened={opened}, closed={closed}, {openState}");
++                recovered &= opened && closed;
++                for (int frame = 0; frame < 8; frame++)
++                {
++                    yield return null;
++                }
++            }
++
++            Check(5, recovered, string.Join("; ", observations));
++        }
++
++        private IEnumerator RefreshAndFinish()
++        {
++            _game.Open(8, 319);
++            CacheViewObjects();
++            for (int frame = 0; frame < WaitLimit && !ReadyForClaim(1); frame++)
++            {
++                yield return null;
++            }
++
++            var items = Rewards();
++            Check(6, UsesFirstForm() && _rank.text == "8" && _rank.isActiveAndEnabled
++                && items.Length == 1 && HasReward(items, CurrencyType.St, 319),
++                $"firstInstance={_firstViewId}, instance={_game.View.GetInstanceID()}, sameForm={UsesFirstForm()}, " +
++                $"rank={_rank.text}, {ReadRewards(items)}");
++            for (int frame = 0; frame < 25; frame++)
++            {
++                yield return null;
++            }
++
++            int closes = _game.ClosedForms;
++            int exits = _game.ExitStarts;
++            int closeRequested = Time.frameCount;
++            _lastExitFrame = 0;
++            _game.View.CloseSelf();
++            for (int frame = 0; frame < WaitLimit && !IsClosedSince(closes); frame++)
++            {
++                yield return null;
++            }
++
++            for (int frame = 0; frame < 35; frame++)
++            {
++                yield return null;
++            }
++
++            Check(7, _lastExitFrame >= closeRequested && _exitProgress >= 0.85f
++                && _exitEndAlpha <= 0.2f && _exitEndY < -25f
++                && _game.ClosedForms == closes + 1 && _game.ExitStarts == exits + 1
++                && _game.View.WindowAnimationState == WindowAnimationState.None && Closed()
++                && !_claim.isActiveAndEnabled && !_game.View.GetComponent<GraphicRaycaster>().isActiveAndEnabled
++                && _game.View.GetChildCount() == 0,
++                $"lastExitFrame={_lastExitFrame}, exitNormalized={_exitProgress:F3}, exitAlpha={_exitEndAlpha:F3}, exitY={_exitEndY:F2}, " +
++                $"exitStarts={_game.ExitStarts - exits}, closeCompletions={_game.ClosedForms - closes}, {ReadWindow()}, " +
++                $"raycaster={_game.View.GetComponent<GraphicRaycaster>().isActiveAndEnabled}, children={_game.View.GetChildCount()}");
++        }
++
++        private void CacheViewObjects()
++        {
++            _animator = _game.View.GetComponentInChildren<Animator>(true);
++            _motionRoot = (RectTransform)_animator.transform;
++            _motionGroup = _animator.GetComponent<CanvasGroup>();
++            _rank = TournamentRewardEnvironment.Field<TMP_Text>(_game.View, "positionText");
++            _header = _game.View.GetComponentsInChildren<TMP_Text>(true)
++                .Single(text => text.gameObject.name == "[Here Are Your Rewards!__text]");
++            var panel = _game.View.GetComponentInChildren<DownPanelRoot>(true);
++            _panel = (RectTransform)panel.transform;
++            _claim = panel.ButtonCenter.GetComponent<CustomTouchButton>();
++        }
++
++        private bool UsesFirstForm() => ReferenceEquals(_game.View.UIForm, _firstForm)
++            && _game.View.GetInstanceID() == _firstViewId;
++
++        private bool ReadyForClaim(int count)
++        {
++            var clip = _animator.GetCurrentAnimatorStateInfo(0);
++            return _game.View.Available && _game.View.Visible && _game.IsLoaded && _game.LoadedRewardForms == 1
++                && _game.View.WindowAnimationState == WindowAnimationState.None
++                && clip.IsName("Enter") && clip.normalizedTime >= 0.95f
++                && Mathf.Abs(_motionGroup.alpha - 1f) <= 0.01f
++                && _motionGroup.interactable && _motionGroup.blocksRaycasts
++                && _claim.isActiveAndEnabled && _claim.interactable && Mathf.Abs(_panel.anchoredPosition.y) <= 1f
++                && Rewards().Count(item => item.Visible) == count;
++        }
++
++        private bool IsClosedSince(int previous) => !_game.IsLoaded && _game.ClosedForms > previous;
++
++        private bool Closed() => !_game.IsLoaded && _game.LoadedRewardForms == 0 && !_game.View.Visible && !_game.View.Available
++            && !_game.View.gameObject.activeInHierarchy;
++
++        private void RememberExit()
++        {
++            if (!_animator || !_animator.isActiveAndEnabled
++                || _game.View.WindowAnimationState != WindowAnimationState.Closing)
++            {
++                return;
++            }
++
++            var state = _animator.GetCurrentAnimatorStateInfo(0);
++            if (!state.IsName("Exit"))
++            {
++                return;
++            }
++
++            _lastExitFrame = Time.frameCount - 1;
++            _exitProgress = state.normalizedTime;
++            _exitEndAlpha = _motionGroup.alpha;
++            _exitEndY = _motionRoot.anchoredPosition.y;
++        }
++
++        private RewardRow[] Rewards()
++        {
++            var rows = new List<RewardRow>();
++            foreach (int id in _game.View.GetChildren())
++            {
++                if (_game.Entities.GetEntity(id)?.Logic is not ItemGrid grid || grid.Assets == null)
++                {
++                    continue;
++                }
++
++                var item = grid.GetComponentInChildren<ItemGridInternal>(true);
++                var currency = (CurrencyType)grid.Assets.AssetsId;
++                var label = TournamentRewardEnvironment.Field<TMP_Text>(item,
++                    currency == CurrencyType.St ? "countText" : "normalCountText");
++                var group = TournamentRewardEnvironment.Field<CanvasGroup>(item, "canvasGroup");
++                var icon = TournamentRewardEnvironment.Field<CustomImage>(item, "icon");
++                rows.Add(new RewardRow(currency, grid.Assets.AssetsCount, label.text, icon.sprite?.name,
++                    label.isActiveAndEnabled && group.alpha >= 0.95f && label.canvasRenderer.GetInheritedAlpha() >= 0.95f
++                    && icon.isActiveAndEnabled && icon.color.a >= 0.95f && icon.sprite != null));
++            }
++
++            return rows.ToArray();
++        }
++
++        private static bool HasReward(IEnumerable<RewardRow> rows, CurrencyType currency, long amount) =>
++            rows.Any(row => row.Currency == currency && row.Amount == amount && row.Visible
++                && row.Label == amount.ToString(System.Globalization.CultureInfo.InvariantCulture));
++
++        private static string Describe(IEnumerable<RewardRow> rows) =>
++            string.Join(", ", rows.Select(row => $"{row.Currency}={row.Amount}/{row.Label}/{row.Icon}/{row.Visible}"));
++
++        private string ReadRewards(IEnumerable<RewardRow> rows) =>
++            $"children={_game.View.GetChildCount()}, entityFailure={_game.LastEntityFailure ?? "none"}, rewards=[{Describe(rows)}]";
++
++        private string ReadWindow()
++        {
++            var state = _animator.isActiveAndEnabled ? _animator.GetCurrentAnimatorStateInfo(0) : default;
++            return $"frame={Time.frameCount}, state={_game.View.WindowAnimationState}, animatorEnabled={_animator.isActiveAndEnabled}, " +
++                $"enter={state.IsName("Enter")}/{state.normalizedTime:F3}, loaded={_game.IsLoaded}, visible={_game.View.Visible}, " +
++                $"active={_game.View.gameObject.activeInHierarchy}, alpha={_motionGroup.alpha:F3}, panelY={_panel.anchoredPosition.y:F2}, " +
++                $"claimActive={_claim.isActiveAndEnabled}, claimInteractable={_claim.interactable}, " +
++                $"instance={_game.View.GetInstanceID()}, forms={_game.LoadedRewardForms}";
++        }
++
++        private void PressClaim()
++        {
++            var pointer = new PointerEventData(EventSystem.current) { button = PointerEventData.InputButton.Left, pointerId = -1 };
++            ExecuteEvents.Execute(_claim.gameObject, pointer, ExecuteEvents.pointerEnterHandler);
++            ExecuteEvents.Execute(_claim.gameObject, pointer, ExecuteEvents.pointerDownHandler);
++            ExecuteEvents.Execute(_claim.gameObject, pointer, ExecuteEvents.pointerUpHandler);
++        }
++
++        private void Tick()
++        {
++            _capture.SamplePreviousFrame();
++            // Sample the evaluated Exit pose before the timer can deactivate or recycle the form.
++            RememberExit();
++            _game.Tick(Step);
++        }
++
++        private void Check(int index, bool passed, string observed)
++        {
++            WriteProtocol("AMO_UNITY_CHECK " + JsonUtility.ToJson(new CheckRecord { index = index, passed = passed, observed = observed }));
++            if (!passed)
++            {
++                _failures.Add($"Check {index}: {observed}");
++            }
++        }
++
++        private static void WriteProtocol(string line)
++        {
++            // AMO parses the full line as a wire record. The game logger prefixes and colors ordinary diagnostics.
++            Debug.unityLogger.Log(LogType.Log, (object)line);
++        }
++
++        private static void ConfigurePreview(Camera camera, Canvas canvas)
++        {
++            camera.clearFlags = CameraClearFlags.SolidColor;
++            camera.backgroundColor = new Color32(27, 34, 52, 255);
++            canvas.renderMode = RenderMode.ScreenSpaceCamera;
++            canvas.worldCamera = camera;
++            var scaler = canvas.GetComponent<CanvasScaler>();
++            scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
++            scaler.referenceResolution = new Vector2(1080, 1920);
++            foreach (var input in UnityEngine.Object.FindObjectsByType<BaseInputModule>(FindObjectsSortMode.None))
++            {
++                input.enabled = false;
++            }
++        }
++
++        private readonly struct RewardRow
++        {
++            public RewardRow(CurrencyType currency, long amount, string label, string icon, bool visible)
++            {
++                Currency = currency;
++                Amount = amount;
++                Label = label;
++                Icon = icon;
++                Visible = visible;
++            }
++
++            public CurrencyType Currency { get; }
++            public long Amount { get; }
++            public string Label { get; }
++            public string Icon { get; }
++            public bool Visible { get; }
++        }
++
++        [Serializable]
++        private sealed class CheckRecord
++        {
++            public int index;
++            public bool passed;
++            public string observed;
++        }
++    }
++}
++#endif
+diff --git a/JellybeanUnity/Assets/Tests/PlayMode/TournamentsFinishedRewardTests.cs.meta b/JellybeanUnity/Assets/Tests/PlayMode/TournamentsFinishedRewardTests.cs.meta
+new file mode 100644
+index 0000000000000000000000000000000000000000..c5367a93aaa078ecc65fc7f42cf3c30085ca438c
+--- /dev/null
++++ b/JellybeanUnity/Assets/Tests/PlayMode/TournamentsFinishedRewardTests.cs.meta
+@@ -0,0 +1,2 @@
++fileFormatVersion: 2
++guid: efee7556b5f14ee99894f281a88ce961
