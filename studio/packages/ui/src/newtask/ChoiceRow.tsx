@@ -91,6 +91,7 @@ export function ChoicePicker({
   selected,
   initialQuery = "",
   noneLabel,
+  footerAction,
   onPick,
   onClose,
 }: {
@@ -99,6 +100,7 @@ export function ChoicePicker({
   selected: string | null;
   initialQuery?: string;
   noneLabel?: string;
+  footerAction?: ReactNode;
   onPick(id: string | null): void;
   onClose(): void;
 }) {
@@ -173,6 +175,7 @@ export function ChoicePicker({
         </div>
         <div className="file-picker-foot">
           <span>{query.trim() ? `${found.length} 个匹配` : `共 ${choices.length} 个${noun}`}</span>
+          {footerAction}
           <span className="spacer" />
           <span>↑↓ 选择 · 回车确定 · Esc 关闭</span>
         </div>

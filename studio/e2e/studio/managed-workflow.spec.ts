@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 import type { CanvasDoc, DecisionRequest, Session, SessionItem, StateSnapshot, Task, TaskResult, Topic, Workspace } from "@amo-studio/protocol";
 import { capture, firstSession, items, project, resultIn, snapshot, submitMessage } from "../support/bot-lead-local.js";
+import { expectDraftProject, fillDraftTitle } from "../support/newtask.js";
 import { launchStudio, screenshot, type Studio } from "../support/studio.js";
 
 let studio: Studio | undefined;
@@ -54,15 +55,20 @@ test("a local lead created from the new-task form dispatches work and delivers i
 
   await page.getByTestId(`scope-topic-${topic.title}`).click();
   await page.getByRole("button", { name: "+ 新任务", exact: true }).click();
-  await expect(page.getByRole("group", { name: "项目" }).getByRole("button", { name: ws.name })).toHaveAttribute("aria-pressed", "true");
+  await expectDraftProject(page, ws.name);
   await page.getByTestId("all-models").click();
   await page.getByTestId("model-drawer").getByRole("group", { name: "Mock 模型", exact: true }).getByRole("button", { name: "Mock Model", exact: true }).click();
-  await page.getByRole("textbox", { name: "任务名", exact: true }).fill(title);
+  await fillDraftTitle(page, title);
   await page.getByLabel("第一句话").fill("组织制作投币提示音，验收后汇总交付。");
   await page.getByTestId("draft-lead").check();
   await expect(page.getByTestId("draft-lead-permission")).toContainText("主控只读项目");
-  // 总主控的共享执行树 (2026-12-02): on by default for a Git project.
+  // 总主控的共享执行树 (2026-12-02): on by default for a Git project, shown as an active worktree pill with confirmation dialog.
+  const worktreeBtn = page.getByTestId("draft-worktree-open");
+  await expect(worktreeBtn).toHaveAttribute("aria-pressed", "true");
+  await expect(worktreeBtn).toContainText("独立工作树");
+  await worktreeBtn.click();
   await expect(page.getByTestId("draft-lead-worktree")).toBeChecked();
+  await page.getByTestId("draft-worktree-dialog").getByRole("button", { name: "取消" }).click();
   await expect(page.getByText("机器人带队", { exact: true })).toHaveCount(0);
   await capture(own, info, "managed-workflow-new-local-lead");
   await page.getByTestId("draft-start").click();

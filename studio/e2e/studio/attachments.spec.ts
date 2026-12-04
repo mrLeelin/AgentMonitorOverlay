@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import type { Session, StateSnapshot, Task, Workspace } from "@amo-studio/protocol";
 import { TINY_PNG_BASE64 } from "@amo-studio/testkit";
+import { pickDraftProject } from "../support/newtask.js";
 import { launchStudio, screenshot, type Studio } from "../support/studio.js";
 
 // Stage 11 (S11-B): images and file references in the conversation — paste, drop from Explorer, the paperclip, how the
@@ -118,7 +119,7 @@ test("pastes an image into the new-task page: it goes with the first sentence (2
   const { page } = studio;
   await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("alpha") });
   await page.getByRole("button", { name: "+ 新任务" }).click();
-  await page.getByRole("group", { name: "项目" }).getByRole("button", { name: "alpha" }).click();
+  await pickDraftProject(page, "alpha");
   await page.getByTestId("all-models").click();
   await page.getByTestId("model-drawer").getByRole("group", { name: "Mock 模型", exact: true }).getByRole("button", { name: "Mock Model", exact: true }).click();
   const first = page.getByLabel("第一句话");

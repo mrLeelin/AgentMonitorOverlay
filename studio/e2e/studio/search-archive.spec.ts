@@ -2,6 +2,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
 import type { Session, Task, Topic, Workspace } from "@amo-studio/protocol";
+import { expectDraftTopic } from "../support/newtask.js";
 import { launchStudio, screenshot, windowState, type Studio } from "../support/studio.js";
 
 // Stage 14 (S14-C): the search box left of "+ 新任务", no 置顶 in the title bar (removed 10-31), task pages that return where they were
@@ -67,7 +68,7 @@ test("search: Ctrl K, every word, archived last; it opens a task or a session an
   await page.getByRole("button", { name: "返回画布" }).click();
   await expect(page.getByTestId("canvas-card")).toHaveCount(2);
   await page.getByRole("button", { name: "+ 新任务" }).click();
-  await expect(page.getByRole("group", { name: "专题" }).getByRole("button", { name: "数值平衡" })).toHaveAttribute("aria-pressed", "true");
+  await expectDraftTopic(page, "数值平衡");
   await page.getByRole("button", { name: "返回画布" }).click();
   await expect(page.getByTestId("canvas-viewport")).toBeVisible();
 

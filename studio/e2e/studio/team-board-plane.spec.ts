@@ -8,6 +8,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { PLANE_BOARD_API, PLANE_WORK_ITEM_DRAG, type BotRequest, type PlaneBoardConnection, type PlaneBotJob, type SessionItem, type StateSnapshot, type StudioBot, type Task, type TaskAcceptanceCheck, type TaskWorkflow, type Workspace } from "@amo-studio/protocol";
 import { defaultScript, listenInStudioRange } from "@amo-studio/testkit";
 import { firstSession, items as sessionItems, resultIn, submitMessage } from "../support/bot-lead-local.js";
+import { expectDraftProject, expectDraftTopic } from "../support/newtask.js";
 import { launchStudio, screenshot } from "../support/studio.js";
 
 const taskSidebar = (page: Page) => page.getByRole("complementary", { name: "任务侧栏" });
@@ -1327,14 +1328,13 @@ test("Plane replaces the right work area and Studio keeps its title bar and side
       await expect(target.locator("..")).toHaveAttribute("data-plane-drag-over", "");
       await target.dispatchEvent("drop", { dataTransfer: transfer });
       await expect(personal).toContainText("TALUO-16 · 780");
-      await expect(personal.getByRole("group", { name: "项目", exact: true }).getByRole("button", { name: /TopicWorkspace/ })).toHaveAttribute("aria-pressed", "true");
+      await expectDraftProject(personal, "TopicWorkspace");
     };
     await dropOn(page.getByTestId("scope-ws-TopicWorkspace"));
-    const topicChip = personal.getByRole("group", { name: "专题", exact: true }).getByRole("button", { name: "拖入专题" });
-    await expect(topicChip).toHaveAttribute("aria-pressed", "false");
+    await expectDraftTopic(personal, "不选");
     await personal.getByRole("button", { name: "取消" }).click();
     await dropOn(page.getByTestId("scope-topic-拖入专题"));
-    await expect(topicChip).toHaveAttribute("aria-pressed", "true");
+    await expectDraftTopic(personal, "拖入专题");
     await personal.getByRole("button", { name: "取消" }).click();
     await transfer.dispose();
     await expect.poll(matchRightPane).toBe(true);

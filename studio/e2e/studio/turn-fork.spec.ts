@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test } from "@playwright/test";
 import type { Session, SessionItem, StateSnapshot, Task, Workspace } from "@amo-studio/protocol";
+import { fillDraftTitle, pickDraftProject } from "../support/newtask.js";
 import { launchStudio, screenshot, type Studio } from "../support/studio.js";
 
 let studio: Studio | undefined;
@@ -96,7 +97,7 @@ test("新建任务从附件旁设置分支，并在所选分支的工作树启�
   await page.getByRole("button", { name: "+ 新任务" }).click();
   const trigger = page.getByRole("button", { name: "分支与工作树", exact: true });
   await expect(trigger).toBeDisabled();
-  await page.getByRole("group", { name: "项目", exact: true }).getByRole("button", { name: workspace.name, exact: true }).click();
+  await pickDraftProject(page, workspace.name);
   await expect(trigger).toBeEnabled();
   const attach = (await page.getByRole("button", { name: "添加", exact: true }).boundingBox())!;
   const icon = (await trigger.boundingBox())!;
@@ -189,8 +190,8 @@ test("Claude、DSH 和 Pi 从所选 Git 工作树启动，重开后仍在同一�
       localStorage.setItem("amo.taskDraft", JSON.stringify({ pick: { profileId, model: null }, options: { permission: "full-access" } }));
     }, entry.profileId);
     await page.getByRole("button", { name: "+ 新任务" }).click();
-    await page.getByRole("textbox", { name: "任务名" }).fill(`工作树 ${entry.runtime}`);
-    await page.getByRole("group", { name: "项目", exact: true }).getByRole("button", { name: workspace.name, exact: true }).click();
+    await fillDraftTitle(page, `工作树 ${entry.runtime}`);
+    await pickDraftProject(page, workspace.name);
     await page.getByTestId("draft-worktree-open").click();
     const dialog = page.getByTestId("draft-worktree-dialog");
     await dialog.getByRole("combobox", { name: "分支" }).selectOption("feature/alternate");

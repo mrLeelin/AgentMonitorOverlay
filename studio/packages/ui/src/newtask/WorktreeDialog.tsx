@@ -86,3 +86,34 @@ export function WorktreeDialog({ link, workspaceId, choice, onClose, onApply }: 
     </Modal>
   );
 }
+
+/** Confirmation dialog for local-lead shared worktree, anchored to the same worktree button as ordinary tasks. */
+export function LeadWorktreeDialog({ enabled, onClose, onApply }: {
+  enabled: boolean;
+  onClose(): void;
+  onApply(enabled: boolean): void;
+}) {
+  const [next, setNext] = useState(enabled);
+  return (
+    <Modal label="分支与工作树" className="worktree-dialog" backdropClassName="worktree-backdrop" testId="draft-worktree-dialog" onClose={onClose} portal onSubmit={(e) => {
+      e.preventDefault();
+      onApply(next);
+    }}>
+      <div className="modal-title">分支与工作树</div>
+      <div className="worktree-settings">
+        <label className="worktree-row">
+          <IconWorktree />
+          <span>使用独立工作树</span>
+          <input className="worktree-switch" type="checkbox" role="switch" checked={next} onChange={(e) => setNext(e.target.checked)} data-testid="draft-lead-worktree" />
+        </label>
+      </div>
+      <div className="worktree-hint">
+        {next ? "Git 项目里主控和执行任务共用一棵工作树，主控只读。原目录的未提交改动留在原处。" : "主控和执行任务都在项目原目录中运行。"}
+      </div>
+      <div className="worktree-actions">
+        <button type="button" className="btn-ghost" onClick={onClose}>取消</button>
+        <button type="submit" className="btn-primary">应用</button>
+      </div>
+    </Modal>
+  );
+}

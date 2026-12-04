@@ -2,6 +2,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
 import type { BotSkillCatalog, StateSnapshot, StudioBot, Workspace } from "@amo-studio/protocol";
+import { fillDraftTitle, pickDraftProject } from "../support/newtask.js";
 import { launchStudio, screenshot } from "../support/studio.js";
 
 test("starts the new task's first session as the Bot selected with @", async () => {
@@ -25,8 +26,8 @@ test("starts the new task's first session as the Bot selected with @", async () 
     await page.getByRole("button", { name: "深色模式", exact: true }).click();
     await page.getByRole("button", { name: "+ 新任务" }).click();
     await expect(page.getByText("要推进什么？")).toBeVisible();
-    await page.getByRole("group", { name: "项目" }).getByRole("button", { name: workspace.name, exact: true }).click();
-    await page.getByLabel("任务名").fill("检查交付");
+    await pickDraftProject(page, workspace.name);
+    await fillDraftTitle(page, "检查交付");
     const input = page.getByLabel("第一句话");
     await input.pressSequentially("@");
     const botOption = page.getByRole("option", { name: /交付机器人/ });

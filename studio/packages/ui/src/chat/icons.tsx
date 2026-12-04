@@ -96,6 +96,22 @@ export const IconPlus = () => (
     <path d="M8 3.5v9M3.5 8h9" />
   </Svg>
 );
+export const IconFolder = () => (
+  <Svg>
+    <path d="M13.5 13a1.3 1.3 0 0 0 1.3-1.3V5.8a1.3 1.3 0 0 0-1.3-1.3H8.4a1.3 1.3 0 0 1-1.1-.6L6.6 2.9a1.3 1.3 0 0 0-1.1-.6H2.5A1.3 1.3 0 0 0 1.2 3.6v8.1A1.3 1.3 0 0 0 2.5 13Z" />
+  </Svg>
+);
+export const IconHash = () => (
+  <Svg>
+    <path d="M3 6h10M3 10h10M6.8 2.5 5.3 13.5M10.7 2.5 9.2 13.5" />
+  </Svg>
+);
+export const IconRotateCcw = () => (
+  <Svg>
+    <path d="M2.5 8a5.5 5.5 0 1 0 1.6-3.9L2.5 5.7" />
+    <path d="M2.5 2.5v3.2h3.2" />
+  </Svg>
+);
 export const IconCopy = () => (
   <Svg>
     <rect x="5.2" y="5.2" width="8.6" height="8.6" rx="1.8" />

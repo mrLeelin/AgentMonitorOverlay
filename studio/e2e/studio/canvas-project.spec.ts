@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import type { StateSnapshot, Task, Topic, Workspace } from "@amo-studio/protocol";
+import { expectDraftTopic } from "../support/newtask.js";
 import { launchStudio, screenshot, type Studio } from "../support/studio.js";
 
 let studio: Studio | undefined;
@@ -28,7 +29,7 @@ test("project canvas prefers its common project and new tasks use the displayed 
   await expect(cards).toContainText("项目专用画布任务");
   await screenshot(studio.app, "studio", "canvas-project-preferred", page);
   await page.getByRole("button", { name: "+ 新任务", exact: true }).click();
-  await expect(page.getByRole("group", { name: "专题", exact: true }).getByRole("button", { name: preferred.title, exact: true })).toHaveAttribute("aria-pressed", "true");
+  await expectDraftTopic(page, preferred.title);
   await canvas();
   await expect(cards).toContainText("项目专用画布任务");
   await page.getByTestId("scope-ws-gamma").click();

@@ -199,11 +199,11 @@ export function nextEffort(efforts: readonly string[], current: string | null | 
 export const RISKY_PERMISSIONS = new Set(["full-auto", "bypassPermissions"]);
 
 /** Shared disclosure in the conversation and first-message toolbars. */
-export function ComposerMore({ expanded, controls, onClick }: { expanded: boolean; controls: string; onClick(): void }) {
-  return <button type="button" className="composer-more" aria-expanded={expanded} aria-controls={controls} onClick={onClick}>
+export function ComposerMore({ expanded, controls, onClick, iconOnly = false }: { expanded: boolean; controls: string; onClick(): void; iconOnly?: boolean }) {
+  return <button type="button" className={iconOnly ? "composer-more icon-only" : "composer-more"} aria-label={iconOnly ? "更多选项" : undefined} title={iconOnly ? "更多选项" : undefined} aria-expanded={expanded} aria-controls={controls} onClick={onClick}>
     <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round">
       <path d="M3 7h6m4 0h8M3 17h10m4 0h4" /><circle cx="11" cy="7" r="2" /><circle cx="15" cy="17" r="2" />
-    </svg>更多选项
+    </svg>{!iconOnly && "更多选项"}
   </button>;
 }
 

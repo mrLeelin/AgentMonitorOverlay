@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import type { StateSnapshot, Workspace } from "@amo-studio/protocol";
+import { pickDraftProject } from "../support/newtask.js";
 import { launchStudio, screenshot, type Studio } from "../support/studio.js";
 
 let studio: Studio | undefined;
@@ -14,7 +15,7 @@ test("new-task footer opens templates at the caret and files from the bottom rig
   await studio.api("POST", "/api/prompt-templates", { title: "alpha 检查", body: "alpha 专用", workspaceId: alpha.id });
   await studio.api("POST", "/api/prompt-templates", { title: "beta 检查", body: "beta 专用", workspaceId: beta.id });
   await page.getByRole("button", { name: "+ 新任务" }).click();
-  await page.getByRole("group", { name: "项目", exact: true }).getByRole("button", { name: "alpha", exact: true }).click();
+  await pickDraftProject(page, "alpha");
   const first = page.getByLabel("第一句话");
   const templates = page.getByTestId("draft-templates");
   const file = page.getByTestId("draft-file");
@@ -48,14 +49,14 @@ test("new-task footer opens templates at the caret and files from the bottom rig
     const branchBox = (await page.getByTestId("draft-worktree-open").boundingBox())!;
     const modelBox = (await page.getByTestId("all-models").boundingBox())!;
     expect(attachBox.x + attachBox.width).toBeLessThanOrEqual(branchBox.x);
-    expect(branchBox.x + branchBox.width).toBeLessThanOrEqual(modelBox.x);
+    expect(branchBox.x + branchBox.width).toBeLessThanOrEqual(templateBox.x);
+    expect(templateBox.x + templateBox.width).toBeLessThanOrEqual(modelBox.x);
     expect(Math.abs(attachBox.y + attachBox.height / 2 - modelBox.y - modelBox.height / 2)).toBeLessThan(2);
     await expect(page.getByTestId("draft-goal-toggle")).toBeHidden();
     expect(Math.abs(startBox.y - fileBox.y)).toBeLessThan(3);
-    expect(templateBox.x).toBeGreaterThan(startBox.x + startBox.width);
-    expect(fileBox.x).toBeGreaterThan(templateBox.x + templateBox.width);
-    expect(composerBox.x + composerBox.width - fileBox.x - fileBox.width).toBeLessThan(15);
-    expect(composerBox.y + composerBox.height - fileBox.y - fileBox.height).toBeLessThan(15);
+    expect(startBox.x).toBeGreaterThan(fileBox.x + fileBox.width);
+    expect(composerBox.x + composerBox.width - startBox.x - startBox.width).toBeLessThan(20);
+    expect(composerBox.y + composerBox.height - startBox.y - startBox.height).toBeLessThan(18);
     await screenshot(app, "studio", `newtask-actions-${theme}-${width}`, page);
   }
 

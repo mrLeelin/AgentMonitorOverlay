@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import type { Session, SessionItem, Task, Workspace } from "@amo-studio/protocol";
+import { pickDraftProject } from "../support/newtask.js";
 import { launchStudio, screenshot, type Studio } from "../support/studio.js";
 import { selectSettingsPage } from "../support/settings.js";
 
@@ -302,7 +303,7 @@ test("the newline shortcut swaps the chat send key and cannot collide with filin
   expect((await sent).postDataJSON()).toMatchObject({ text: "1. First\n2. Second" });
 
   await page.getByRole("button", { name: "+ 新任务" }).click();
-  await page.getByRole("group", { name: "项目" }).getByRole("button", { name: "alpha" }).click();
+  await pickDraftProject(page, "alpha");
   const draft = page.getByLabel("第一句话");
   await draft.fill("1. New task");
   await draft.press("End");

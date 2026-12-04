@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { defaultBotPermission, supportsBotRuntime, type HostRoutes, type ModelProfile, type NewTaskInput, type Session, type SessionOptions, type SubsessionSetup, type Task } from "@amo-studio/protocol";
+import { readOnlyBotPermission, supportsLeadRuntime, type HostRoutes, type ModelProfile, type NewTaskInput, type Session, type SessionOptions, type SubsessionSetup, type Task } from "@amo-studio/protocol";
 import { call, HostApiError, type HostLink } from "../host/client.js";
 import { defaultProfile, rememberProfile, rememberWorkspace, repick } from "../lib/profiles.js";
 import { isHiddenPick, rememberPick, type ModelPick } from "../lib/recents.js";
@@ -149,8 +149,8 @@ export function useTaskDraft(profiles: readonly ModelProfile[], initial?: Partia
 /** `resumeFrom` (接续已有会话, 2026-11-05): the outside Claude session the first session goes on from; the text may be empty then. */
 export type CreateTaskFromDraft = (input: NewTaskInput) => Promise<{ task: Task; session: Session | null; existing?: boolean }>;
 
-export const LOCAL_LEAD_MODEL_REQUIRED = "主控任务需要支持只读的 Codex、Claude 或 DeepSeek 模型。";
-export const supportsLocalLead = (runtime?: ModelProfile["runtime"]): boolean => !!runtime && supportsBotRuntime(runtime);
+export const LOCAL_LEAD_MODEL_REQUIRED = "请选择可用的本机模型来启动主控任务。";
+export const supportsLocalLead = (runtime?: ModelProfile["runtime"]): boolean => !!runtime && supportsLeadRuntime(runtime);
 
 export async function submitDraft(link: HostLink, draft: TaskDraft, file: boolean, attachments: readonly string[] = [], resumeFrom?: string, subsessions?: readonly SubsessionSetup[], runtime?: ModelProfile["runtime"], worktree?: WorktreeChoice, create?: CreateTaskFromDraft): Promise<{ task: Task; session: Session | null }> {
   if ((!create || draft.goal) && readPendingGoalStart()) throw new Error("已有一次 Goal 开启尚未完成，请回到新建任务页重试或进入已建会话。");
@@ -166,7 +166,7 @@ export async function submitDraft(link: HostLink, draft: TaskDraft, file: boolea
   // 子会话设定 named in the first message (2026-11-05): kept by the Host for the task's first session.
   const setups = subsessions ?? (draft.refs ? subSessionSetups(draft.text, new Map(Object.entries(draft.refs))) : []);
   const options: SessionOptions = { ...draft.options, ...(draft.pick.model ? { model: draft.pick.model } : {}) };
-  if (localLead) options.permission = defaultBotPermission(runtime ?? "");
+  if (localLead) options.permission = readOnlyBotPermission(runtime ?? "");
   const request: NewTaskInput = {
     ...(draft.title.trim() ? { title: draft.title.trim() } : file || goal ? { title: text.split("\n")[0]!.slice(0, 60) } : {}),
     workspaceId: draft.projectId,

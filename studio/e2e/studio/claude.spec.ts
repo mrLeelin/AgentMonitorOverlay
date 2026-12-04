@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
 import type { StateSnapshot, Workspace } from "@amo-studio/protocol";
+import { pickDraftProject } from "../support/newtask.js";
 import { launchStudio, screenshot, type Studio } from "../support/studio.js";
 
 // Claude sessions end to end: the real Claude Agent SDK in the Host, routed to the mock Anthropic API, inside the test's
@@ -22,7 +23,7 @@ test("a Claude session: approve a command, queue a message, branch, follow a sub
 
   // New task on the Claude profile; the first message asks for a command that needs approval.
   await page.getByRole("button", { name: "+ 新任务" }).click();
-  await page.getByRole("group", { name: "项目" }).getByRole("button", { name: "alpha" }).click();
+  await pickDraftProject(page, "alpha");
   await page.getByTestId("all-models").click();
   await page.getByTestId("model-drawer").getByRole("group", { name: "Mock Claude", exact: true }).getByRole("button", { name: "mock-claude", exact: true }).click();
   await page.getByLabel("第一句话").fill("[[shell: mkdir e2e-claude-dir]]");

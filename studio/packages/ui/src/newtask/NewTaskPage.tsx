@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { BackButton } from "../shell/BackButton.js";
-import { defaultBotPermission, type ModelProfile, type Session, type Task, type Topic, type Workspace } from "@amo-studio/protocol";
+import { defaultBotPermission, supportsReadOnlyBotRuntime, type ModelProfile, type Session, type Task, type Topic, type Workspace } from "@amo-studio/protocol";
 import { BotAvatar } from "../bots/BotAvatar.js";
 import { botProfiles, useBots } from "../bots/roster.js";
 import type { Scope } from "../board/Board.js";
@@ -17,8 +17,9 @@ import { DSH_FULL_ACCESS, SandboxHint } from "../settings/SandboxHint.js";
 import { draftText, LOCAL_LEAD_MODEL_REQUIRED, submitDraft, supportsLocalLead, useTaskDraft, type CreateTaskFromDraft, type TaskDraft, type WorktreeChoice } from "./draft.js";
 import { Modal } from "../lib/Modal.js";
 import { ModelDrawer, tilePicks } from "./ModelRow.js";
-import { WorktreeDialog } from "./WorktreeDialog.js";
-import { ChoiceRow } from "./ChoiceRow.js";
+import { LeadWorktreeDialog, WorktreeDialog } from "./WorktreeDialog.js";
+import { ChoicePicker } from "./ChoiceRow.js";
+import { GROUP_HEADINGS } from "./choices.js";
 import { useDraftChoices } from "./useDraftChoices.js";
 import { MentionList, useComposerMentions } from "../attach/useMentions.js";
 import { FileSelector } from "../attach/FileSelector.js";
@@ -31,7 +32,7 @@ import { SlashMenu, useSlashCommands } from "../chat/cli/SlashMenu.js";
 import type { ResourceInputHandle } from "../attach/ResourceInput.js";
 import { resourceMessage, resourceTitle } from "../attach/inlineResources.js";
 import { ComposerAddMenu } from "../attach/ComposerAddMenu.js";
-import { IconBranch, IconChevronDown, IconShield } from "../chat/icons.js";
+import { IconBranch, IconCheck, IconChevronDown, IconFolder, IconHash, IconPlus, IconRead, IconRotateCcw, IconShield, IconWorktree, IconX } from "../chat/icons.js";
 import { useRemote } from "../remote/remote.js";
 import { RemoteDraft } from "./RemoteDraft.js";
 import { remoteModeShown } from "./remoteTargets.js";
@@ -85,6 +86,12 @@ export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], pr
   const rows = useDraftChoices({ draft, update, workspaces, topics, tasks });
   const projects = rows.projects;
   const [drawer, setDrawer] = useState(false);
+  const [picking, setPicking] = useState<{ kind: "project" | "topic"; query: string } | null>(null);
+  const [titleOpen, setTitleOpen] = useState(() => !!draft.title);
+  const titleInput = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (draft.title) setTitleOpen(true);
+  }, [draft.title]);
   const drawerProfiles = drawer ? pickable(profiles, draft.pick.profileId) : [];
   const drawerChoices = useChoicesFor(link, drawerProfiles.map(p => p.id));
   const modelButton = useRef<HTMLButtonElement>(null);
@@ -116,9 +123,9 @@ export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], pr
   const model = choices ? activeModel(choices, selectedModel ? { model: selectedModel } : {}) : undefined;
   const profile = profiles.find((p) => p.id === profileId);
   const runtime = profile?.runtime;
-  const readOnlyPermission = defaultBotPermission(runtime ?? "");
-  const botPermission = executorBot?.permission ?? readOnlyPermission;
-  const botPermissionLabel = choices?.permissions.find((p) => p.id === botPermission)?.label ?? (botPermission === readOnlyPermission ? "只读" : botPermission);
+  const defaultPermission = defaultBotPermission(runtime ?? "");
+  const botPermission = executorBot?.permission ?? defaultPermission;
+  const botPermissionLabel = choices?.permissions.find((p) => p.id === botPermission)?.label ?? (supportsReadOnlyBotRuntime(runtime ?? "") && botPermission === defaultPermission ? "只读" : botPermission);
   const botEffort = executorBot?.effort ?? model?.defaultEffort;
   const permission = draft.options.permission ?? choices?.defaultPermission;
   const fastProps = { fast: model?.fast, value: draft.options.fast ?? choices?.defaultFast, onChange: (fast: boolean) => update({ options: { ...draft.options, fast } }), disabled: busy };
@@ -133,14 +140,19 @@ export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], pr
   const subscription = profiles.find((p) => p.id === CLAUDE_SUBSCRIPTION && !p.hidden && !p.unavailable);
   const [worktreeSelection, setWorktreeSelection] = useState<{ workspaceId: string; choice: WorktreeChoice }>();
   const [worktreeDialog, setWorktreeDialog] = useState<string>();
+  const [leadWorktreeDialog, setLeadWorktreeDialog] = useState(false);
   const worktreeWorkspace = !remoteMode && !resume && !localLead ? projects.find((p) => p.id === draft.projectId)?.id : undefined;
   const worktree = worktreeWorkspace && worktreeSelection?.workspaceId === worktreeWorkspace ? worktreeSelection.choice : undefined;
+  const leadWorktreeAvailable = !dialog && !remoteMode && !resume && localLead && !!settings?.leadTrees;
+  const leadWorktreeOn = leadWorktreeAvailable && draft.leadWorktree !== false;
+  const worktreeActive = !!worktree || leadWorktreeOn;
   const localLeadUnavailable = executor ? "移除执行机器人后可新建主控任务。" : resume ? "取消接续后可新建主控任务。" : worktree ? "取消新建工作树后可新建主控任务。" : !supportsLocalLead(runtime) ? LOCAL_LEAD_MODEL_REQUIRED : "";
 
   useEffect(() => {
     if (worktreeWorkspace !== worktreeSelection?.workspaceId) setWorktreeSelection(undefined);
     if (worktreeWorkspace !== worktreeDialog) setWorktreeDialog(undefined);
-  }, [worktreeWorkspace, worktreeSelection, worktreeDialog]);
+    if (!leadWorktreeAvailable) setLeadWorktreeDialog(false);
+  }, [worktreeWorkspace, worktreeSelection, worktreeDialog, leadWorktreeAvailable]);
 
   // A fresh draft starts where the page was opened from (in a topic, with its one preferred project); a draft with text
   // keeps its own choices.
@@ -189,7 +201,15 @@ export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], pr
   });
   const slash = useSlashCommands({ link, session: null, draft: { profileId, workspaceId: draft.projectId }, text: draft.text, setText: (text) => update({ text }), actions: mentions.actions, onComplete: (caret) => requestAnimationFrame(() => input.current?.setSelectionRange(caret, caret)) });
 
-  const where = `${draft.projectId ? `在 ${projects.find((w) => w.id === draft.projectId)?.name ?? "?"} 里运行` : "不指定项目：在公共目录里运行"}${topic ? ` · 放进「${topic.title}」` : ""}`;
+  const selectedProject = projects.find((w) => w.id === draft.projectId);
+  const worktreeWhere = worktree ? `（独立工作树 · ${worktree.branch ?? "当前提交"}）` : leadWorktreeOn && selectedProject ? "（共用工作树）" : "";
+  const where = `${draft.projectId ? `在 ${selectedProject?.name ?? "?"}${worktreeWhere} 里运行` : "不指定项目：在公共目录里运行"}${topic ? ` · 放进「${topic.title}」` : ""}`;
+  const openPickerOnType = (kind: "project" | "topic") => (e: React.KeyboardEvent<HTMLButtonElement>) => {
+    if (e.key.length === 1 && /\S/.test(e.key) && !e.ctrlKey && !e.altKey && !e.metaKey) {
+      e.preventDefault();
+      setPicking({ kind, query: e.key });
+    }
+  };
 
   async function submit(file: boolean) {
     if (busy) return;
@@ -327,27 +347,32 @@ export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], pr
       </div>
       <div className="draft-wrap">
         <div className="draft">
-          <div className="draft-ask-row">
-            <h1 className="draft-ask">要推进什么？</h1>
-            {!remoteMode && subscription && (
-              <button type="button" className="btn-ghost small draft-resume-btn" disabled={!!executor} onClick={() => setPickingResume(true)} title={executor ? "移除执行机器人后可接续已有会话" : "把终端或 Claude 桌面版里开的 Claude 会话接过来，在这里接着做"} data-testid="draft-resume-open">
-                接续已有会话…
-              </button>
-            )}
-            {remoteShown && (
-              <span className="perm draft-side" role="group" aria-label="在哪台电脑上" data-testid="draft-side">
-                <button type="button" aria-pressed={!remoteMode} onClick={() => setSide("here")}>
-                  在这台电脑上
-                </button>
-                <button type="button" aria-pressed={remoteMode} disabled={!!executor} title={executor ? "移除执行机器人后可切换设备" : undefined} onClick={() => { setSide("remote"); update({ goal: undefined, localLead: undefined }); }} data-testid="draft-side-remote">
-                  在别的设备上
-                </button>
-              </span>
-            )}
+          <div className="draft-head">
+            <div className="draft-ask-row">
+              <h1 className="draft-ask">要推进什么？</h1>
+              <div className="draft-head-actions">
+                {remoteShown && (
+                  <span className="perm draft-side" role="group" aria-label="在哪台电脑上" data-testid="draft-side">
+                    <button type="button" aria-pressed={!remoteMode} onClick={() => setSide("here")}>
+                      在这台电脑上
+                    </button>
+                    <button type="button" aria-pressed={remoteMode} disabled={!!executor} title={executor ? "移除执行机器人后可切换设备" : undefined} onClick={() => { setSide("remote"); update({ goal: undefined, localLead: undefined }); }} data-testid="draft-side-remote">
+                      在别的设备上
+                    </button>
+                  </span>
+                )}
+                {!remoteMode && subscription && (
+                  <button type="button" className="btn-ghost small draft-resume-btn" disabled={!!executor} onClick={() => setPickingResume(true)} title={executor ? "移除执行机器人后可接续已有会话" : "把终端或 Claude 桌面版里开的 Claude 会话接过来，在这里接着做"} data-testid="draft-resume-open">
+                    <IconRotateCcw />
+                    <span>接续已有会话…</span>
+                  </button>
+                )}
+              </div>
+            </div>
+            <p className="draft-lede">
+              {remoteMode ? "任务建在你的另一台电脑上，会话在那边跑、用那边的模型账号；能选什么、要不要那边点同意，由它的「远程设置」定。" : "写下第一句话就能开始。项目、专题和模型都在下面，点一下就换。"}
+            </p>
           </div>
-          <p className="draft-lede">
-            {remoteMode ? "任务建在你的另一台电脑上，会话在那边跑、用那边的模型账号；能选什么、要不要那边点同意，由它的「远程设置」定。" : "写下第一句话就能开始。项目、模型和思考强度都在下面，点一下就换。"}
-          </p>
           {dialog && <div className="draft-source">{dialog.note}</div>}
 
           {remoteMode ? (
@@ -363,42 +388,98 @@ export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], pr
             />
           ) : (
           <>
+          {/* V1 layout: compact single-row context pills (项目 / 专题 / 自定义名称), reusing ChoicePicker for search & grouping. */}
           <div className="draft-where">
-            <label className="pick-row">
-              <span className="pick-lab">名称</span>
-              <input
-                className="draft-title"
-                value={draft.title}
-                onChange={(e) => update({ title: e.target.value })}
-                placeholder="可不填，用第一句话当名字；之后随时可以改"
-                aria-label="任务名"
-                maxLength={100}
-              />
-            </label>
-            {/* 2026-10-29: the topic first, then the project, its preferred ones first (plans/done/remote-page-and-new-task.md 4.2). */}
-            <ChoiceRow label="专题" noun="专题" choices={rows.topicChoices} selected={draft.topicId} onPick={rows.pickTopic} />
-            <ChoiceRow label="项目" noun="项目" choices={rows.projectChoices} selected={draft.projectId} onPick={rows.pickProject}>
-              {window.amo?.pickDirectory && (
-                <button type="button" className="chip add" onClick={() => void addProject()}>
-                  + 添加项目
+            <div className="draft-context-bar">
+              <button
+                type="button"
+                className={selectedProject ? "draft-pill active" : "draft-pill"}
+                aria-label={`项目：${selectedProject?.name ?? "不选"}`}
+                aria-haspopup="dialog"
+                title={selectedProject?.path ?? "不指定项目：在公共目录里运行"}
+                onClick={() => setPicking({ kind: "project", query: "" })}
+                onKeyDown={openPickerOnType("project")}
+                data-testid="draft-project-pick"
+              >
+                <IconFolder />
+                <span className="draft-pill-k">项目</span>
+                <span className={selectedProject ? "draft-pill-v" : "draft-pill-v none"}>{selectedProject?.name ?? "不选"}</span>
+                {selectedProject && rows.preferred.includes(selectedProject.id) && <span className="chip-tag">{GROUP_HEADINGS.topic}</span>}
+                <IconChevronDown />
+              </button>
+              <button
+                type="button"
+                className={topic ? "draft-pill active" : "draft-pill"}
+                aria-label={`专题：${topic?.title ?? "不选"}`}
+                aria-haspopup="dialog"
+                title={topic?.title ?? "不选专题"}
+                onClick={() => setPicking({ kind: "topic", query: "" })}
+                onKeyDown={openPickerOnType("topic")}
+                data-testid="draft-topic-pick"
+              >
+                <IconHash />
+                <span className="draft-pill-k">专题</span>
+                <span className={topic ? "draft-pill-v" : "draft-pill-v none"}>{topic?.title ?? "不选"}</span>
+                <IconChevronDown />
+              </button>
+              {!dialog && topic && (
+                <label
+                  className={localLead ? "draft-pill active draft-lead-pill" : "draft-pill draft-lead-pill"}
+                  title={localLeadUnavailable || "主控任务：拆分任务、派工和验收"}
+                >
+                  <input
+                    type="checkbox"
+                    checked={localLead}
+                    disabled={busy || !localLead && !!localLeadUnavailable}
+                    onChange={(e) => { update({ localLead: e.target.checked }); setError(""); }}
+                    data-testid="draft-lead"
+                  />
+                  <span className={localLead ? "draft-lead-check on" : "draft-lead-check"} aria-hidden="true">
+                    {localLead && <IconCheck />}
+                  </span>
+                  <span className={localLead ? "draft-pill-v" : undefined}>主控任务</span>
+                </label>
+              )}
+              {!titleOpen && (
+                <button
+                  type="button"
+                  className={draft.title ? "draft-pill active" : "draft-pill ghost"}
+                  onClick={() => {
+                    setTitleOpen(true);
+                    requestAnimationFrame(() => titleInput.current?.focus());
+                  }}
+                  data-testid="draft-title-toggle"
+                >
+                  <IconPlus />
+                  <span className={draft.title ? "draft-pill-v" : undefined}>{draft.title || "自定义名称"}</span>
                 </button>
               )}
-            </ChoiceRow>
-            {!dialog && topic && (
-              <label className="pick-row draft-oncanvas" title={localLeadUnavailable || undefined}>
-                <span className="pick-lab" />
-                <input type="checkbox" checked={localLead} disabled={busy || !localLead && !!localLeadUnavailable} onChange={(e) => { update({ localLead: e.target.checked }); setError(""); }} data-testid="draft-lead" />
-                主控任务
-                <span className="drawer-note">{localLead && localLeadUnavailable ? localLeadUnavailable : "拆分任务、派工和验收"}</span>
-              </label>
+            </div>
+            {!dialog && topic && localLead && localLeadUnavailable && (
+              <div className="draft-lead-note">{localLeadUnavailable}</div>
             )}
-            {!dialog && topic && localLead && settings?.leadTrees && (
-              <label className="pick-row draft-oncanvas">
-                <span className="pick-lab" />
-                <input type="checkbox" checked={draft.leadWorktree !== false} disabled={busy} onChange={(e) => update({ leadWorktree: e.target.checked ? undefined : false })} data-testid="draft-lead-worktree" />
-                使用独立工作树
-                <span className="drawer-note">{draft.leadWorktree === false ? "主控和执行任务都在项目原目录" : "Git 项目里主控和执行任务共用一棵工作树，主控只读"}</span>
-              </label>
+            {titleOpen && (
+              <div className="draft-title-drawer">
+                <span className="draft-title-lab">名称</span>
+                <input
+                  ref={titleInput}
+                  className="draft-title"
+                  value={draft.title}
+                  onChange={(e) => update({ title: e.target.value })}
+                  placeholder="可不填，用第一句话当名字；之后随时可以改"
+                  aria-label="任务名"
+                  maxLength={100}
+                />
+                <button
+                  type="button"
+                  className="draft-title-close"
+                  aria-label="收起任务名"
+                  title="收起任务名"
+                  onClick={() => setTitleOpen(false)}
+                >
+                  <IconX />
+                </button>
+              </div>
             )}
           </div>
 
@@ -477,65 +558,6 @@ export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], pr
             />
             <MentionList mentions={mentions} />
             <SlashMenu slash={slash} inline />
-            <div className="cbar draft-tools">
-              <ComposerAddMenu attach={attach} fileInputId="draft-attach-input" disabled={busy} goal={{
-                detail: executor ? "移除执行机器人后可开启" : resume ? "接续后可在会话内开启" : draft.goal ? "已开启，点击关闭" : supportsDraftGoal(runtime) ? "把第一句话作为持续目标" : "当前模型暂不支持",
-                action: goalDisabled ? undefined : () => {
-                  toggleGoal();
-                  setDrawer(false);
-                  setMoreOptions(true);
-                  input.current?.focus();
-                },
-              }} />
-              <button
-                type="button"
-                className="round-btn attach draft-worktree-btn"
-                aria-label="分支与工作树"
-                aria-haspopup="dialog"
-                aria-expanded={!!worktreeWorkspace && worktreeDialog === worktreeWorkspace}
-                aria-pressed={!!worktree}
-                title={worktree ? `新建工作树 · ${worktree.branch ?? "当前提交"}` : worktreeWorkspace ? "分支与工作树" : resume ? "接续已有会话时无法设置分支与工作树" : localLead ? (settings?.leadTrees ? "主控任务的工作树由「使用独立工作树」决定，执行任务共用它" : "主控任务使用当前项目，执行任务可以设置工作树") : "选择项目后可设置分支与工作树"}
-                disabled={busy || !worktreeWorkspace}
-                onClick={() => setWorktreeDialog(worktreeWorkspace)}
-                data-testid="draft-worktree-open"
-              >
-                <IconBranch />
-              </button>
-              {executor ? <>
-                <span className="bot-identity draft-executor" data-testid="draft-executor">
-                  <BotAvatar name={executorBot?.name ?? executor.name} avatar={executorBot?.avatar} size={20} />
-                  <span>{executorBot?.name ?? executor.name} 执行</span>
-                  <button type="button" className="btn-ghost small" aria-label="移除执行机器人" disabled={busy} data-testid="draft-executor-clear" onClick={() => {
-                    update({ executor: undefined });
-                    setError("");
-                    input.current?.focus();
-                  }}>×</button>
-                </span>
-                {executorBot ? <span className="composer-permission" data-risky={RISKY_PERMISSIONS.has(botPermission) || botPermission === DSH_FULL_ACCESS || undefined}>
-                  <IconShield />{[pickLabel(profile, model?.id ?? selectedModel, choices?.models).main, botEffort ? effortLabel(botEffort) : "", botPermissionLabel].filter(Boolean).join(" · ")}
-                </span> : <span className="drawer-note">执行机器人不可用</span>}
-              </> : <>
-                <button ref={modelButton} type="button" className="seg-btn composer-model-pick" aria-expanded={drawer} aria-controls={drawer ? modelPickerId : undefined} title="选择模型" data-testid="all-models" onClick={() => setDrawer(!drawer)}>
-                  <Mark profile={profile} small /><span>{pickLabel(profile, model?.id ?? draft.pick.model, choices?.models).main}</span><IconChevronDown />
-                </button>
-                {model && model.efforts.length > 0 && (
-                  <EffortPicker key={draft.pick.profileId + "/" + model.id} efforts={model.efforts} value={draft.options.effort ?? null} fallback={model.defaultEffort}
-                    fastControl={<FastToggle {...fastProps} iconOnly />}
-                    modelLabel={pickLabel(profile, model.id, choices?.models).main} onChange={effort => update({ options: withEffort(draft.options, effort) })}
-                    onOpen={() => setDrawer(false)} onModel={() => setDrawer(true)} />
-                )}
-                {localLead ? <span className="drawer-note" data-testid="draft-lead-permission">主控只读项目，具体修改交给执行任务</span> : choices ? (
-                  <label className="composer-permission" data-risky={permission && (RISKY_PERMISSIONS.has(permission) || permission === DSH_FULL_ACCESS) || undefined}>
-                    <IconShield /><select aria-label="权限" value={permission ?? ""} onChange={e => update({ options: { ...draft.options, permission: e.target.value } })}>
-                      {choices.permissions.map(p => <option key={p.id} value={p.id} disabled={!!p.unavailable} title={p.unavailable ?? p.description}>{p.label}</option>)}
-                    </select>
-                  </label>
-                ) : (
-                  <span className="drawer-note">正在读取这个模型的选项…</span>
-                )}
-                <ComposerMore expanded={moreOptions} controls={optionsId} onClick={() => { setMoreOptions(!moreOptions); setDrawer(false); }} />
-              </>}
-            </div>
             {!executor && drawer && <div className="draft-model-picker" id={modelPickerId} onKeyDown={e => {
               if (e.key === "Escape") { setDrawer(false); modelButton.current?.focus(); }
             }}>
@@ -580,16 +602,97 @@ export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], pr
                   })}
               </div>
             )}
-            <div className="cbar draft-actions">
-              <button type="button" className="btn-primary" onClick={() => void submit(false)} disabled={busy || !profileId || (!resume && !draft.text.trim() && attach.empty)} data-testid="draft-start">
-                {busy ? (resume ? "正在接续…" : "正在开始…") : resume ? "接续" : draft.goal ? "开始 Goal" : "开始"} <kbd aria-hidden="true">{PRIMARY_ENTER_LABELS[taskEnter.startKey]}</kbd>
-              </button>
-              <button type="button" className="btn-ghost draft-templates" onClick={() => mentions.askTemplate(input.current?.selectionStart ?? draft.text.length)} disabled={busy} title="打开提示词模板，选择后插入第一句话" data-testid="draft-templates">
-                提示词模板
-              </button>
-              <button type="button" className="btn-ghost" onClick={() => void submit(true)} disabled={busy || !!executor || !!resume || !!worktree || !!draft.goal || !draft.text.trim() || attach.uploading || attach.failed} title={executor ? "移除执行机器人后可放进待办" : resume ? "接续的会话不能放进待办" : worktree ? "新建工作树需要直接开始" : draft.goal ? "关闭 Goal 后可以放进待办" : attach.uploading ? "图片正在上传" : attach.failed ? "请移除或重新添加上传失败的图片" : "保存第一句话和附件，稍后再开会话"} data-testid="draft-file">
-                放进待办 {todoShortcut !== "off" && <kbd>{TODO_SHORTCUTS[todoShortcut]}</kbd>}
-              </button>
+            <div className="cbar draft-foot">
+              <div className="draft-foot-left draft-tools">
+                <ComposerAddMenu attach={attach} fileInputId="draft-attach-input" disabled={busy} goal={{
+                  detail: executor ? "移除执行机器人后可开启" : resume ? "接续后可在会话内开启" : draft.goal ? "已开启，点击关闭" : supportsDraftGoal(runtime) ? "把第一句话作为持续目标" : "当前模型暂不支持",
+                  action: goalDisabled ? undefined : () => {
+                    toggleGoal();
+                    setDrawer(false);
+                    setMoreOptions(true);
+                    input.current?.focus();
+                  },
+                }} />
+                <button
+                  type="button"
+                  className={worktreeActive ? "draft-worktree-btn active" : "round-btn attach draft-worktree-btn"}
+                  aria-label="分支与工作树"
+                  aria-haspopup="dialog"
+                  aria-expanded={(!!worktreeWorkspace && worktreeDialog === worktreeWorkspace) || (leadWorktreeAvailable && leadWorktreeDialog)}
+                  aria-pressed={worktreeActive}
+                  title={worktree ? `独立工作树 · ${worktree.branch ?? "当前提交"}` : leadWorktreeOn ? "独立工作树：Git 项目里主控和执行任务共用一棵工作树，主控只读" : leadWorktreeAvailable ? "独立工作树已关闭：主控和执行任务都在项目原目录" : worktreeWorkspace ? "分支与工作树" : resume ? "接续已有会话时无法设置分支与工作树" : localLead ? "主控任务使用当前项目，执行任务可以设置工作树" : "选择项目后可设置分支与工作树"}
+                  disabled={busy || (!worktreeWorkspace && !leadWorktreeAvailable)}
+                  onClick={() => {
+                    if (leadWorktreeAvailable) setLeadWorktreeDialog(true);
+                    else if (worktreeWorkspace) setWorktreeDialog(worktreeWorkspace);
+                  }}
+                  data-testid="draft-worktree-open"
+                >
+                  {worktreeActive ? (
+                    <>
+                      <IconWorktree />
+                      <span className="draft-worktree-label">{leadWorktreeOn ? "独立工作树" : `工作树 · ${worktree?.branch ?? "当前提交"}`}</span>
+                    </>
+                  ) : (
+                    <IconBranch />
+                  )}
+                </button>
+                <button
+                  type="button"
+                  className="draft-tool-btn draft-templates"
+                  aria-label="提示词模板"
+                  onClick={() => mentions.askTemplate(input.current?.selectionStart ?? draft.text.length)}
+                  disabled={busy}
+                  title="打开提示词模板，选择后插入第一句话"
+                  data-testid="draft-templates"
+                >
+                  <IconRead />
+                  <span>模板</span>
+                </button>
+                <span className="draft-foot-sep" aria-hidden="true" />
+                {executor ? <>
+                  <span className="bot-identity draft-executor" data-testid="draft-executor">
+                    <BotAvatar name={executorBot?.name ?? executor.name} avatar={executorBot?.avatar} size={20} />
+                    <span>{executorBot?.name ?? executor.name} 执行</span>
+                    <button type="button" className="btn-ghost small" aria-label="移除执行机器人" disabled={busy} data-testid="draft-executor-clear" onClick={() => {
+                      update({ executor: undefined });
+                      setError("");
+                      input.current?.focus();
+                    }}>×</button>
+                  </span>
+                  {executorBot ? <span className="composer-permission" data-risky={RISKY_PERMISSIONS.has(botPermission) || botPermission === DSH_FULL_ACCESS || undefined}>
+                    <IconShield />{[pickLabel(profile, model?.id ?? selectedModel, choices?.models).main, botEffort ? effortLabel(botEffort) : "", botPermissionLabel].filter(Boolean).join(" · ")}
+                  </span> : <span className="drawer-note">执行机器人不可用</span>}
+                </> : <>
+                  <button ref={modelButton} type="button" className="seg-btn composer-model-pick" aria-expanded={drawer} aria-controls={drawer ? modelPickerId : undefined} title="选择模型" data-testid="all-models" onClick={() => setDrawer(!drawer)}>
+                    <Mark profile={profile} small /><span>{pickLabel(profile, model?.id ?? draft.pick.model, choices?.models).main}</span><IconChevronDown />
+                  </button>
+                  {model && model.efforts.length > 0 && (
+                    <EffortPicker key={draft.pick.profileId + "/" + model.id} efforts={model.efforts} value={draft.options.effort ?? null} fallback={model.defaultEffort}
+                      fastControl={<FastToggle {...fastProps} iconOnly />}
+                      modelLabel={pickLabel(profile, model.id, choices?.models).main} onChange={effort => update({ options: withEffort(draft.options, effort) })}
+                      onOpen={() => setDrawer(false)} onModel={() => setDrawer(true)} />
+                  )}
+                  {localLead ? <span className="drawer-note" data-testid="draft-lead-permission">主控只读项目，具体修改交给执行任务</span> : choices ? (
+                    <label className="composer-permission" data-risky={permission && (RISKY_PERMISSIONS.has(permission) || permission === DSH_FULL_ACCESS) || undefined}>
+                      <IconShield /><select aria-label="权限" value={permission ?? ""} onChange={e => update({ options: { ...draft.options, permission: e.target.value } })}>
+                        {choices.permissions.map(p => <option key={p.id} value={p.id} disabled={!!p.unavailable} title={p.unavailable ?? p.description}>{p.label}</option>)}
+                      </select>
+                    </label>
+                  ) : (
+                    <span className="drawer-note">正在读取这个模型的选项…</span>
+                  )}
+                  <ComposerMore iconOnly expanded={moreOptions} controls={optionsId} onClick={() => { setMoreOptions(!moreOptions); setDrawer(false); }} />
+                </>}
+              </div>
+              <div className="draft-foot-right draft-actions">
+                <button type="button" className="btn-ghost" onClick={() => void submit(true)} disabled={busy || !!executor || !!resume || !!worktree || !!draft.goal || !draft.text.trim() || attach.uploading || attach.failed} title={executor ? "移除执行机器人后可放进待办" : resume ? "接续的会话不能放进待办" : worktree ? "新建工作树需要直接开始" : draft.goal ? "关闭 Goal 后可以放进待办" : attach.uploading ? "图片正在上传" : attach.failed ? "请移除或重新添加上传失败的图片" : "保存第一句话和附件，稍后再开会话"} data-testid="draft-file">
+                  放进待办 {todoShortcut !== "off" && <kbd>{TODO_SHORTCUTS[todoShortcut]}</kbd>}
+                </button>
+                <button type="button" className="btn-primary" onClick={() => void submit(false)} disabled={busy || !profileId || (!resume && !draft.text.trim() && attach.empty)} data-testid="draft-start">
+                  {busy ? (resume ? "正在接续…" : "正在开始…") : resume ? "接续" : draft.goal ? "开始 Goal" : "开始"} <kbd aria-hidden="true">{PRIMARY_ENTER_LABELS[taskEnter.startKey]}</kbd>
+                </button>
+              </div>
             </div>
           </div>
 
@@ -602,6 +705,7 @@ export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], pr
               <span><kbd>Alt E</kbd>思考强度加一档</span>
             </>}
             <span className="foot-where" data-testid="scope-hint">
+              <span className="draft-where-dot" aria-hidden="true" />
               {where}
             </span>
           </div>
@@ -614,6 +718,17 @@ export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], pr
           )}
         </div>
       </div>
+      {leadWorktreeAvailable && leadWorktreeDialog && (
+        <LeadWorktreeDialog
+          enabled={leadWorktreeOn}
+          onClose={() => setLeadWorktreeDialog(false)}
+          onApply={(enabled) => {
+            update({ leadWorktree: enabled ? undefined : false });
+            setLeadWorktreeDialog(false);
+            setError("");
+          }}
+        />
+      )}
       {worktreeWorkspace && worktreeDialog === worktreeWorkspace && (
         <WorktreeDialog
           link={link}
@@ -665,6 +780,30 @@ export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], pr
               input.current?.focus();
               if (caret !== null) input.current?.setSelectionRange(caret, caret);
             });
+          }}
+        />
+      )}
+      {picking && (
+        <ChoicePicker
+          noun={picking.kind === "topic" ? "专题" : "项目"}
+          choices={picking.kind === "topic" ? rows.topicChoices : rows.projectChoices}
+          selected={picking.kind === "topic" ? draft.topicId : draft.projectId}
+          initialQuery={picking.query}
+          noneLabel="不选"
+          footerAction={picking.kind === "project" && window.amo?.pickDirectory ? (
+            <button type="button" className="link-btn" onClick={() => { setPicking(null); void addProject(); }}>
+              + 添加项目
+            </button>
+          ) : undefined}
+          onPick={(id) => {
+            if (picking.kind === "topic") rows.pickTopic(id);
+            else rows.pickProject(id);
+            setPicking(null);
+            requestAnimationFrame(() => input.current?.focus());
+          }}
+          onClose={() => {
+            setPicking(null);
+            requestAnimationFrame(() => input.current?.focus());
           }}
         />
       )}

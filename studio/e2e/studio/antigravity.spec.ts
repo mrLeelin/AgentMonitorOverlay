@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { expect, test } from "@playwright/test";
 import type { Session, SessionItem, SlashCommandList, StateSnapshot, Task, Topic, Workspace } from "@amo-studio/protocol";
 import { selectSettingsPage } from "../support/settings.js";
+import { pickDraftProject } from "../support/newtask.js";
 import { launchStudio, screenshot, type Studio } from "../support/studio.js";
 import { appointment, createBot, firstSession, project, submitMessage } from "../support/bot-lead-local.js";
 
@@ -21,7 +22,7 @@ test("Gemini offers project skills in the first message and session composer", a
   writeFileSync(skillFile, "---\nname: release-notes\ndescription: 根据改动写发布说明\n---\n\n先按模块整理改动。\n");
   await studio.api<Workspace>("POST", "/api/workspaces", { path: project });
   await page.getByRole("button", { name: "+ 新任务" }).click();
-  await page.getByRole("group", { name: "项目" }).getByRole("button", { name: "agy-skills", exact: true }).click();
+  await pickDraftProject(page, "agy-skills");
   await page.getByTestId("all-models").click();
   await page.getByTestId("model-drawer").getByRole("group", { name: "Antigravity", exact: true }).getByRole("button", { name: "Gemini 4 Neon", exact: true }).click();
   const draft = page.getByLabel("第一句话");

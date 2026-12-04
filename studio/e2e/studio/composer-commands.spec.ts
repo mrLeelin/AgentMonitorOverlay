@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { SlashCommand, StateSnapshot, Workspace } from "@amo-studio/protocol";
+import { pickDraftProject } from "../support/newtask.js";
 import { launchStudio, screenshot, type Studio } from "../support/studio.js";
 
 let studio: Studio | undefined;
@@ -84,7 +85,7 @@ test("new-task / and $ menus follow the selected project and model without creat
     await route.fulfill({ json: { commands: body.workspaceId === beta.id ? [{ name: "beta-skill", description: "beta 项目技能", group: "skill" }] : commands } });
   });
   await page.getByRole("button", { name: "+ 新任务" }).click();
-  await page.getByRole("group", { name: "项目" }).getByRole("button", { name: "alpha", exact: true }).click();
+  await pickDraftProject(page, "alpha");
   await page.getByTestId("all-models").click();
   await page.getByTestId("model-drawer").getByRole("group", { name: "Mock 模型", exact: true }).getByRole("button", { name: "Mock Model", exact: true }).click();
   const composer = page.getByLabel("第一句话");
@@ -102,7 +103,7 @@ test("new-task / and $ menus follow the selected project and model without creat
   await composer.fill("$");
   await page.evaluate(() => { document.documentElement.dataset.theme = "light"; });
   await screenshot(app, "studio", "newtask-skills-light", page);
-  await page.getByRole("group", { name: "项目" }).getByRole("button", { name: "beta", exact: true }).click();
+  await pickDraftProject(page, "beta");
   await expect(menu.getByRole("option")).toContainText("$beta-skill");
   expect(requests.at(-1)).toEqual({ profileId: "codex-mock", workspaceId: beta.id });
   await page.getByTestId("all-models").click();
@@ -125,7 +126,7 @@ test("new-task discovers a real Codex project skill and sends it in the first me
   writeFileSync(join(folder, "SKILL.md"), "---\nname: release-notes\ndescription: 根据改动写发布说明\n---\n\n写发布说明。\n");
   await studio.api<Workspace>("POST", "/api/workspaces", { path: dir });
   await page.getByRole("button", { name: "+ 新任务" }).click();
-  await page.getByRole("group", { name: "项目" }).getByRole("button", { name: "skill-project", exact: true }).click();
+  await pickDraftProject(page, "skill-project");
   await page.getByTestId("all-models").click();
   await page.getByTestId("model-drawer").getByRole("group", { name: "Mock 模型", exact: true }).getByRole("button", { name: "Mock Model", exact: true }).click();
   const composer = page.getByLabel("第一句话");

@@ -3,6 +3,7 @@ import { existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
 import type { StateSnapshot, StudioSettings, Task, Topic, Workspace } from "@amo-studio/protocol";
+import { expectDraftProject, expectDraftTopic, pickDraftProject, pickDraftTopic } from "../support/newtask.js";
 import { launchStudio, screenshot, type Studio } from "../support/studio.js";
 
 let studio: Studio | undefined;
@@ -28,19 +29,32 @@ test("local lead creation is available only inside a selected topic", async () =
   });
   await page.getByRole("button", { name: "+ 新任务" }).click();
   await page.evaluate(() => { document.documentElement.dataset.theme = "dark"; });
-  const topics = page.getByRole("group", { name: "专题", exact: true });
-  await page.getByRole("group", { name: "项目", exact: true }).getByRole("button", { name: ws.name }).click();
+  await pickDraftProject(page, ws.name);
   await expect(page.getByTestId("draft-lead")).toHaveCount(0);
   await expect(page.getByText("正在读取这个模型的选项…")).toHaveCount(0);
   await screenshot(app, "studio", "newtask-project-without-lead", page);
 
-  await topics.getByRole("button", { name: topic.title }).click();
+  await pickDraftTopic(page, topic.title);
   const lead = page.getByTestId("draft-lead");
   await expect(lead).not.toBeChecked();
   await lead.check();
   await expect(page.getByRole("checkbox", { name: "显示在画布上" })).toHaveCount(0);
+  const worktreeBtn = page.getByTestId("draft-worktree-open");
+  await expect(worktreeBtn).toHaveAttribute("aria-pressed", "true");
+  await expect(worktreeBtn).toContainText("独立工作树");
   await screenshot(app, "studio", "newtask-topic-with-lead", page);
-  await topics.getByRole("button", { name: "不选", exact: true }).click();
+  await worktreeBtn.click();
+  const worktreeDlg = page.getByTestId("draft-worktree-dialog");
+  await expect(worktreeDlg.getByTestId("draft-lead-worktree")).toBeChecked();
+  await screenshot(app, "studio", "newtask-lead-worktree-dialog", page);
+  await worktreeDlg.getByTestId("draft-lead-worktree").uncheck();
+  await worktreeDlg.getByRole("button", { name: "应用" }).click();
+  await expect(worktreeBtn).toHaveAttribute("aria-pressed", "false");
+  await worktreeBtn.click();
+  await worktreeDlg.getByTestId("draft-lead-worktree").check();
+  await worktreeDlg.getByRole("button", { name: "应用" }).click();
+  await expect(worktreeBtn).toHaveAttribute("aria-pressed", "true");
+  await pickDraftTopic(page, "不选");
   await expect(lead).toHaveCount(0);
   await page.getByLabel("第一句话").fill("核对项目文件");
   await page.getByTestId("draft-file").click();
@@ -87,7 +101,7 @@ test("the configured to-do shortcut works in both new-task inputs", async () => 
   await page.keyboard.press("Escape");
 
   await page.getByRole("button", { name: "+ 新任务" }).click();
-  await page.getByRole("group", { name: "项目" }).getByRole("button", { name: "alpha" }).click();
+  await pickDraftProject(page, "alpha");
   const full = page.getByLabel("第一句话");
   await full.fill("完整新任务待办");
   await expect(page.getByTestId("draft-file")).toContainText("Alt+Enter");
@@ -150,10 +164,9 @@ test("creates a task from the blank task page and streams the first reply", asyn
   await expect(page.getByText("要推进什么？")).toBeVisible();
   // No dialog: the main area is the draft. No project is picked until the person picks one.
   await expect(page.getByLabel("第一句话")).toBeFocused();
-  const projects = page.getByRole("group", { name: "项目" });
-  await expect(projects.getByRole("button", { name: "不选" })).toHaveAttribute("aria-pressed", "true");
+  await expectDraftProject(page, "不选");
   await expect(page.getByTestId("scope-hint")).toContainText("不指定项目：在公共目录里运行");
-  await projects.getByRole("button", { name: "alpha" }).click();
+  await pickDraftProject(page, "alpha");
   await expect(page.getByTestId("scope-hint")).toContainText("在 alpha 里运行");
   // The model control opens the grouped catalog directly.
   const modelButton = page.getByTestId("all-models");
@@ -206,8 +219,8 @@ test("files a task into 待办 in the topic in scope, without starting a session
   const topic = await studio.api<Topic>("POST", "/api/topics", { title: "掉落表重构" });
   await page.getByTestId("scope-topic-掉落表重构").click();
   await page.getByRole("button", { name: "+ 新任务" }).click();
-  await expect(page.getByRole("group", { name: "专题" }).getByRole("button", { name: "掉落表重构" })).toHaveAttribute("aria-pressed", "true");
-  await page.getByRole("group", { name: "项目" }).getByRole("button", { name: "beta" }).click();
+  await expectDraftTopic(page, "掉落表重构");
+  await pickDraftProject(page, "beta");
   await page.getByLabel("第一句话").fill("Elite 掉落表补单元测试\n先补边界：0 掉落和满背包");
   await page.getByRole("button", { name: "放进待办" }).click();
 
@@ -256,29 +269,29 @@ test("the topic comes first and picks its one preferred project; Ctrl N opens th
   await studio.api("POST", "/api/tasks", { title: "Boxer 墙距", workspaceId: gamma!.id, topicId: battle.id });
   await page.getByRole("button", { name: "+ 新任务" }).click();
 
-  // 专题 is above 项目.
-  const topics = page.getByRole("group", { name: "专题" });
-  const projects = page.getByRole("group", { name: "项目" });
-  expect((await topics.boundingBox())!.y).toBeLessThan((await projects.boundingBox())!.y);
-  await expect(topics.getByRole("button").first()).toHaveText("不选");
-  await expect(projects.getByRole("button").first()).toHaveText("不选");
+  await expectDraftTopic(page, "不选");
+  await expectDraftProject(page, "不选");
 
-  // One preferred project: picked with the topic, first in the row and marked 专题常用.
-  await topics.getByRole("button", { name: "掉落表重构" }).click();
-  await expect(projects.getByRole("button", { name: /beta/ })).toHaveAttribute("aria-pressed", "true");
-  await expect(projects.getByRole("button").nth(1)).toHaveText("beta专题常用");
+  // One preferred project: picked with the topic and marked 专题常用.
+  await pickDraftTopic(page, "掉落表重构");
+  await expectDraftProject(page, "beta");
+  await expect(page.getByTestId("draft-project-pick")).toContainText("专题常用");
   await expect(page.getByTestId("scope-hint")).toContainText("在 beta 里运行 · 放进「掉落表重构」");
-  // Two: both first, neither picked (the one picked by the topic goes again).
-  await topics.getByRole("button", { name: "战斗数值" }).click();
-  await expect(projects.locator('button[aria-pressed="true"]')).toHaveText("不选");
-  await expect(projects.locator(".chip-tag")).toHaveCount(2);
-  await expect(projects.getByRole("button").nth(3)).toHaveText("beta");
+  // Two: both listed first in the picker under 专题常用, neither auto-picked (the one picked by the topic clears).
+  await pickDraftTopic(page, "战斗数值");
+  await expectDraftProject(page, "不选");
+  await page.getByTestId("draft-project-pick").click();
+  const draftPicker = page.getByTestId("choice-picker");
+  await expect(draftPicker.locator(".choice-picker-h").first()).toHaveText("专题常用");
+  await expect(draftPicker.getByRole("option").nth(1)).toContainText("alpha");
+  await expect(draftPicker.getByRole("option").nth(2)).toContainText("gamma");
+  await page.keyboard.press("Escape");
   // A project picked by hand stays when the topic changes.
-  await projects.getByRole("button", { name: "beta" }).click();
-  await topics.getByRole("button", { name: "掉落表重构" }).click();
-  await topics.getByRole("button", { name: "不选" }).click();
-  await expect(projects.getByRole("button", { name: /beta/ })).toHaveAttribute("aria-pressed", "true");
-  await topics.getByRole("button", { name: "掉落表重构" }).click();
+  await pickDraftProject(page, "beta");
+  await pickDraftTopic(page, "掉落表重构");
+  await pickDraftTopic(page, "不选");
+  await expectDraftProject(page, "beta");
+  await pickDraftTopic(page, "掉落表重构");
 
   // # is plain text now.
   const text = page.getByLabel("第一句话");
@@ -345,26 +358,22 @@ test("编辑专题 sets its 常用项目, which the new-task page then picks wit
   // In the topic's scope, the new task starts in its one project.
   await page.getByTestId("scope-topic-数值").click();
   await page.getByRole("button", { name: "+ 新任务" }).click();
-  await expect(page.getByRole("group", { name: "专题" }).getByRole("button", { name: "数值" })).toHaveAttribute("aria-pressed", "true");
-  await expect(page.getByRole("group", { name: "项目" }).getByRole("button", { name: /beta/ })).toHaveAttribute("aria-pressed", "true");
+  await expectDraftTopic(page, "数值");
+  await expectDraftProject(page, "beta");
 });
 
-test("「更多…」 opens a search over every project: typing filters, Enter picks (2026-10-29)", async () => {
+test("project pill opens a search over every project: typing filters, Enter picks", async () => {
   studio = await launchStudio();
   const { page } = studio;
   const names = ["alpha", "beta", "gamma", "delta", "epsilon", "zeta", "eta", "BattleConfig", "battle-sim"];
   await registerWorkspaces(studio, names);
   await page.getByRole("button", { name: "+ 新任务" }).click();
-  const projects = page.getByRole("group", { name: "项目" });
-  // Six chips besides 不选, then 更多… with the rest.
-  await expect(projects.locator(".chip:not(.none):not(.more):not(.add)")).toHaveCount(6);
-  const more = projects.getByTestId("more-项目");
-  await expect(more).toHaveText("更多… 3");
-  await more.click();
+  const projectPick = page.getByTestId("draft-project-pick");
+  await projectPick.click();
   const picker = page.getByTestId("choice-picker");
   await expect(picker.getByLabel("搜索项目")).toBeFocused();
   await expect(picker.locator(".choice-picker-h")).toHaveText(["全部"]);
-  await expect(picker.getByRole("option")).toHaveCount(names.length);
+  await expect(picker.getByRole("option")).toHaveCount(names.length + 1);
   await picker.getByLabel("搜索项目").pressSequentially("battle");
   const options = picker.getByRole("option");
   await expect(options).toHaveCount(2);
@@ -379,12 +388,11 @@ test("「更多…」 opens a search over every project: typing filters, Enter p
   await page.evaluate(() => document.documentElement.setAttribute("data-theme", "light"));
   await picker.getByLabel("搜索项目").press("Enter");
   await expect(picker).toHaveCount(0);
-  // The one picked is in the row now, still six chips, and the page says where the task runs.
-  await expect(projects.getByRole("button", { name: second, exact: true })).toHaveAttribute("aria-pressed", "true");
-  await expect(projects.locator(".chip:not(.none):not(.more):not(.add)")).toHaveCount(6);
+  // The one picked shows on the pill, and the page says where the task runs.
+  await expectDraftProject(page, second);
   await expect(page.getByTestId("scope-hint")).toContainText(`在 ${second} 里运行`);
-  // Typing while a chip has the focus opens the search with that letter; Esc closes it and keeps the pick.
-  await projects.getByRole("button", { name: "不选" }).focus();
+  // Typing while the pill has the focus opens the search with that letter; Esc closes it and keeps the pick.
+  await projectPick.focus();
   await page.keyboard.press("z");
   await expect(picker.getByLabel("搜索项目")).toHaveValue("z");
   await expect(picker.getByRole("option")).toHaveCount(1);
@@ -392,7 +400,7 @@ test("「更多…」 opens a search over every project: typing filters, Enter p
   await page.keyboard.press("Escape");
   await expect(picker).toHaveCount(0);
   await expect(page.getByText("要推进什么？")).toBeVisible();
-  await expect(projects.getByRole("button", { name: second, exact: true })).toHaveAttribute("aria-pressed", "true");
+  await expectDraftProject(page, second);
 });
 
 test("@ in the first sentence refers to a task (and its sessions) without changing the task's project (2026-10-29)", async () => {
@@ -415,13 +423,13 @@ test("@ in the first sentence refers to a task (and its sessions) without changi
   await text.press("Enter");
   await expect(text).toHaveText("按 @冰冻炮迭代复核 ");
   // The task's project was not picked by it.
-  await expect(page.getByRole("group", { name: "项目" }).getByRole("button", { name: "不选" })).toHaveAttribute("aria-pressed", "true");
+  await expectDraftProject(page, "不选");
   // Projects are offered too; picking one keeps it in the text only.
   await text.pressSequentially("的结论改 @be");
   await expect(suggest.getByRole("option", { name: /beta/ })).toBeVisible();
   await text.press("Enter");
   await expect(text).toHaveText("按 @冰冻炮迭代复核 的结论改 @beta ");
-  await expect(page.getByRole("group", { name: "项目" }).getByRole("button", { name: "不选" })).toHaveAttribute("aria-pressed", "true");
+  await expectDraftProject(page, "不选");
   await text.press("Enter");
 
   // The first message says which task and project the names are; the bubble colours them.
