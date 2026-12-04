@@ -1,0 +1,415 @@
+<!doctype html>
+<html lang="zh-CN" data-mode="settings" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>AMO Studio · 设置页工作树管理</title>
+<style>
+  :root{color-scheme:light;--outer:#e9ede6;--shell:#fdfefb;--rail:#f1f4ed;--surface:#fff;--subtle:#f7f8f4;--text:#202620;--muted:#536256;--line:#dfe5dc;--accent:#2e593e;--accent-bg:#e3f0df;--green:#2c6947;--green-bg:#e7f2e9;--busy:#845203;--busy-bg:#fff2d8;--hold:#534683;--hold-bg:#f0ebfa;--danger:#a33135;--danger-bg:#fae9e9;--focus:#376b9f;--radius:10px;--mono:Consolas,"SFMono-Regular",monospace}
+  :root[data-theme=dark]{color-scheme:dark;--outer:#161d19;--shell:#202823;--rail:#1c2420;--surface:#252e28;--subtle:#222b25;--text:#eef3ed;--muted:#b3c3b7;--line:#3c4c42;--accent:#b8e4c2;--accent-bg:#304b38;--green:#a2d8b2;--green-bg:#293f30;--busy:#f3cb80;--busy-bg:#47391f;--hold:#d7c3fa;--hold-bg:#3a314d;--danger:#ffb4b5;--danger-bg:#522d31;--focus:#a9d2ff}
+  :root[data-mode=projects][data-theme=light]{--outer:#eceff4;--shell:#f8faff;--rail:#edf1f7;--surface:#fff;--subtle:#f3f6fb;--text:#212a3a;--muted:#506177;--line:#dce3ee;--accent:#365e9a;--accent-bg:#e3ecfa;--focus:#345c97}
+  :root[data-mode=inspector][data-theme=light]{--outer:#eaeae7;--shell:#faf9f6;--rail:#f3f1eb;--surface:#fffefa;--subtle:#f4f2ed;--text:#292a24;--muted:#5d6055;--line:#e4e1d8;--accent:#4d6140;--accent-bg:#e8edde;--focus:#586f47}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--outer);color:var(--text);font:14px/1.55 "Segoe UI","Microsoft YaHei UI","PingFang SC",sans-serif}
+  button,input,select{font:inherit}
+  button{cursor:pointer}
+  button,select,input{transition:background-color .16s,border-color .16s,color .16s}
+  :focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+  [hidden]{display:none!important}
+  .window{max-width:1360px;margin:25px auto;width:calc(100% - 56px);border:1px solid var(--line);border-radius:15px;background:var(--shell);box-shadow:0 14px 48px #10291815;overflow:hidden}
+  .windowbar{height:55px;padding:0 21px;display:flex;align-items:center;justify-content:space-between;gap:10px;border-bottom:1px solid var(--line);background:var(--surface)}
+  .brandline,.top-actions,.head-row,.filters,.chips,.metrics,.item-foot,.dialog-actions{display:flex;align-items:center;gap:10px}
+  .brandline{font-weight:650;white-space:nowrap}.brand{width:26px;height:26px;border-radius:8px;background:var(--accent-bg);color:var(--accent);display:grid;place-items:center;font:800 15px var(--mono);letter-spacing:-.1em}
+  .window-section{font-weight:500;color:var(--muted);border-left:1px solid var(--line);padding-left:12px}
+  .top-actions .preview{color:var(--muted);font-size:12px;white-space:nowrap}
+  .head-row{justify-content:space-between;align-items:flex-start;gap:16px}
+  .shell{display:grid;grid-template-columns:174px minmax(0,1fr);min-height:715px}
+  .rail{border-right:1px solid var(--line);background:var(--rail);padding:25px 12px;min-width:0}
+  .rail h2{font-size:12px;color:var(--muted);font-weight:650;margin:0 9px 10px}
+  .rail nav{display:grid;gap:4px}.rail button{width:100%;justify-content:flex-start;text-align:left}
+  .rail button .number{margin-left:auto;font:12px var(--mono);color:var(--muted)}
+  .rail .hint-link{margin-top:22px;border-top:1px solid var(--line);padding-top:12px}
+  .icon-box{width:13px;height:13px;display:inline-block;border:1.45px solid currentColor;border-radius:3px;flex:none;position:relative}
+  .icon-box.folder{height:10px;margin-top:2px;border-radius:2px}
+  .icon-box.folder:before{content:"";position:absolute;left:0;top:-4px;width:5px;height:3px;border:1.4px solid currentColor;border-bottom:0;border-radius:2px 2px 0 0}
+  .icon-box.stack:after{content:"";position:absolute;left:2px;right:2px;top:4px;border-top:1px solid currentColor}
+  .icon-box.route:after{content:"";position:absolute;left:4px;top:2px;bottom:2px;border-left:1px solid currentColor}
+  .main{padding:30px 34px 25px;min-width:0}
+  h1,h2,h3,p{margin:0}
+  h1{font-size:30px;line-height:1.23;font-weight:700;letter-spacing:-.045em}
+  .crumb{display:block;color:var(--muted);font-size:12px;margin-bottom:8px}
+  .subtitle{margin-top:8px;color:var(--muted)}
+  h2{font-size:17px;font-weight:670}
+  .toolbar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;margin:26px 0 12px}
+  .chips,.filters,.metrics{flex-wrap:wrap}
+  .btn,.chip{border:1px solid var(--line);background:var(--surface);color:var(--text);border-radius:8px;display:inline-flex;align-items:center;justify-content:center;gap:7px;text-decoration:none;min-height:34px;padding:5px 11px;white-space:nowrap}
+  .btn:hover,.chip:hover{background:var(--subtle);border-color:var(--muted)}
+  .btn:active,.chip:active{background:var(--accent-bg)}
+  .btn.ghost{background:transparent;border-color:transparent}
+  .btn.ghost:hover{background:var(--subtle);border-color:var(--line)}
+  .btn.active,.chip[aria-pressed=true]{color:var(--accent);background:var(--accent-bg);border-color:transparent;font-weight:650}
+  .btn.danger{color:var(--danger)}.btn.danger:hover{background:var(--danger-bg);border-color:transparent}
+  .btn.solid-danger{background:#a8383d;color:white;border-color:#a8383d}.btn.solid-danger:hover{background:#852a30}
+  .btn.compact{min-height:30px;padding:3px 9px;font-size:12px}
+  .chip{padding:4px 10px;font-size:12px;color:var(--muted)}
+  .chip .count{font:12px var(--mono);font-variant-numeric:tabular-nums}
+  .field{border:1px solid var(--line);background:var(--surface);color:var(--text);min-height:35px;border-radius:8px;padding:5px 10px;max-width:100%}
+  .field::placeholder{color:var(--muted)}
+  input[type=search]{width:218px}
+  .section-top{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:13px 0 9px}
+  .section-top p,.foot-note{color:var(--muted);font-size:12px}
+  .status{display:inline-flex;align-items:center;gap:6px;font-size:12px;line-height:1.4;padding:4px 8px;border-radius:6px;white-space:nowrap;color:var(--hold);background:var(--hold-bg)}
+  .status:before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor}
+  .status.using,.status.dirty{color:var(--busy);background:var(--busy-bg)}
+  .status.ready{color:var(--green);background:var(--green-bg)}
+  .panel,.tree-card,.ins-list,.details{border:1px solid var(--line);border-radius:var(--radius);background:var(--surface);min-width:0}
+  .table-scroll{overflow:auto;border-radius:var(--radius)}
+  table{width:100%;border-collapse:collapse;min-width:660px;table-layout:fixed}
+  th{text-align:left;font-size:12px;font-weight:600;color:var(--muted);background:var(--subtle)}
+  td,th{padding:12px 14px;border-bottom:1px solid var(--line);vertical-align:middle}
+  tr:last-child td{border-bottom:none}
+  th:nth-child(1){width:33%} th:nth-child(2){width:13%} th:nth-child(3){width:19%} th:nth-child(4){width:12%} th:nth-child(5){width:15%} th:nth-child(6){width:8%}
+  td:last-child,th:last-child{text-align:right}
+  td .secondary{color:var(--muted);font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .release-time{white-space:nowrap}
+  .release-pending{color:var(--muted);font-size:13px}
+  .release-cell .secondary{white-space:normal;text-overflow:clip}
+  .release-label{display:none}
+  .link-name{border:0;padding:0;background:transparent;color:var(--text);font-weight:650;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%;vertical-align:bottom}
+  .link-name:hover{text-decoration:underline;text-underline-offset:3px;color:var(--accent)}
+  .mono{font-family:var(--mono);font-size:12px}.ellipsis{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+  .row-note{margin-top:4px;color:var(--muted);font-size:12px}
+  .note{margin-top:14px;color:var(--muted);font-size:12px}
+  .project-group{margin:20px 0 23px}
+  .group-heading{display:flex;align-items:center;gap:10px;margin-bottom:9px}
+  .group-heading span{color:var(--muted);font-size:12px}
+  .cards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+  .tree-card{padding:13px;display:grid;gap:9px}
+  .tree-card .head-row{align-items:center;gap:8px}
+  .tree-card h3{font-size:14px;overflow:hidden}
+  .tree-card .path{color:var(--muted);border-radius:6px;padding:6px 8px;background:var(--subtle)}
+  .tree-card .type{font-size:12px;color:var(--muted);margin-top:-6px}
+  .item-foot{justify-content:space-between;gap:4px}
+  .item-foot .secondary{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted);font-size:12px}
+  .overview{display:grid;grid-template-columns:minmax(245px,0.82fr) minmax(335px,1.18fr);gap:15px}
+  .ins-list{padding:4px}
+  .ins-list button{display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:8px;align-items:center;text-align:left;width:100%;border:1px solid transparent;border-bottom-color:var(--line);border-radius:7px;background:transparent;color:var(--text);padding:10px;min-height:50px}
+  .ins-list button:last-child{border-bottom-color:transparent}
+  .ins-list button:hover{background:var(--subtle)}
+  .ins-list button[aria-current=true]{background:var(--accent-bg);border-color:transparent}
+  .ins-list button .title{display:block;font-weight:650}
+  .ins-list button .secondary{display:block;color:var(--muted);font-size:12px}
+  .details{padding:18px;align-self:start}
+  .details .top{display:flex;justify-content:space-between;align-items:start;gap:8px;margin-bottom:12px}
+  .details .top .secondary{color:var(--muted);font-size:12px}
+  .facts{display:grid;grid-template-columns:94px minmax(0,1fr);align-items:start;gap:8px 12px;margin:12px 0}
+  .facts dt{color:var(--muted)}
+  .facts dd{margin:0;min-width:0;overflow-wrap:anywhere}
+  .pathbox{border:1px solid var(--line);background:var(--subtle);border-radius:8px;padding:10px;overflow-wrap:anywhere}
+  .callout{padding:12px;border-radius:8px;background:var(--hold-bg);color:var(--hold);margin-top:13px}
+  .callout.ready{background:var(--green-bg);color:var(--green)}
+  .callout.using,.callout.dirty{background:var(--busy-bg);color:var(--busy)}
+  .callout p{margin-top:4px}
+  .usage{padding:0;list-style:none;margin:7px 0 0}
+  .usage li{border-bottom:1px solid var(--line);padding:7px 0;display:flex;align-items:center;justify-content:space-between;gap:8px;color:var(--text)}
+  .usage li:last-child{border-bottom:0}
+  .usage em{font-size:12px;color:var(--muted);font-style:normal;white-space:nowrap}
+  .details-footer{margin-top:16px;display:flex;flex-wrap:wrap;justify-content:space-between;gap:7px}
+  .empty{padding:28px;text-align:center;color:var(--muted)}
+  dialog{width:min(488px,calc(100% - 30px));border:1px solid var(--line);border-radius:14px;padding:21px;background:var(--surface);color:var(--text);box-shadow:0 18px 80px #101a2050}
+  dialog::backdrop{background:#15201a58}
+  dialog h2{margin-bottom:5px;font-size:20px}
+  .dialog-sub{color:var(--muted);margin-bottom:12px}
+  .dialog-actions{justify-content:flex-end;margin-top:17px}
+  .toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);width:max-content;max-width:calc(100% - 30px);padding:9px 14px;border:1px solid var(--line);border-radius:8px;color:var(--text);background:var(--surface);box-shadow:0 8px 24px #14271b29;z-index:2}
+  .data-section{max-width:610px;border-top:1px solid var(--line);margin-top:22px;padding-top:18px}
+  .data-section p{color:var(--muted);margin:6px 0 14px}
+  [data-mode=projects] .main{padding-inline:29px}
+  [data-mode=projects] .rail{padding-top:30px}
+  [data-mode=inspector] .shell{grid-template-columns:minmax(0,1fr)}
+  [data-mode=inspector] .rail{display:none}
+  [data-mode=inspector] .main{padding-inline:39px}
+  @media(max-width:1120px){.cards{grid-template-columns:repeat(2,minmax(0,1fr))}.main{padding-inline:24px}}
+  @media(max-width:760px){.window{width:calc(100% - 20px);margin:10px auto}.shell{grid-template-columns:minmax(0,1fr)}.rail{border-right:0;border-bottom:1px solid var(--line);padding:8px 12px}.rail h2,.rail .hint-link{display:none}.rail nav{display:flex;overflow:auto}.rail button{width:max-content}.rail .number{display:none}.main,[data-mode=projects] .main,[data-mode=inspector] .main{padding:21px 15px}.overview{grid-template-columns:minmax(0,1fr)}.ins-list{max-height:250px;overflow:auto}.windowbar{padding:0 12px}.toolbars{margin-top:18px}h1{font-size:27px}}
+  @media(max-width:540px){
+    #manager>header.head-row{flex-wrap:wrap}
+    .cards{grid-template-columns:minmax(0,1fr)}
+    table{min-width:0}
+    thead{position:absolute;clip-path:inset(50%);height:1px;width:1px;overflow:hidden}
+    tbody,tr{display:block}
+    tr{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:0 8px;padding:9px 11px;border-bottom:1px solid var(--line)}
+    tr:last-child{border-bottom:0}
+    td,th{border:0;padding:3px 0}
+    td:first-child{grid-column:1/-1}
+    td:nth-child(2){grid-column:1}
+    td:nth-child(3){grid-column:1/-1;grid-row:3}
+    td:nth-child(4){grid-column:2;grid-row:2;justify-self:end}
+    td:nth-child(5){grid-column:1;grid-row:4}
+    .release-label{display:inline;margin-right:5px}
+    td:last-child{grid-column:2;grid-row:4;align-self:end}
+  }
+  @media(max-width:460px){.window-section{display:none}.filters{width:100%}.filters .field{flex:1 1 125px;min-width:0}.head-row h1{font-size:24px}.ins-list{max-height:215px}.details{padding:14px}.facts{grid-template-columns:76px minmax(0,1fr)}}
+  @media(prefers-reduced-motion:reduce){*{transition:none!important;scroll-behavior:auto!important}}
+</style>
+</head>
+<body>
+<div class="window">
+  <header class="windowbar">
+    <div class="brandline"><span class="brand" aria-hidden="true">A</span>AMO Studio<span id="window-section" class="window-section"></span></div>
+    <div class="top-actions"><span class="preview">交互原型 · 示例数据</span><button type="button" class="btn compact ghost" id="theme">切换深色</button></div>
+  </header>
+  <div class="shell">
+    <aside class="rail" id="rail"></aside>
+    <main class="main" id="main">
+      <section id="manager" aria-labelledby="heading">
+        <header class="head-row">
+          <div><span class="crumb" id="crumb"></span><h1 id="heading">工作树管理</h1><p class="subtitle" id="subtitle"></p></div>
+          <div class="top-actions"><button class="btn" type="button" id="policy">回收设置</button><button class="btn" type="button" id="refresh">刷新状态</button></div>
+        </header>
+        <div class="toolbar">
+          <div class="chips" id="chips" aria-label="按状态筛选"></div>
+          <div class="filters">
+            <select id="project" class="field" aria-label="按项目筛选"></select>
+            <input type="search" class="field" id="search" aria-label="搜索工作树" placeholder="搜索名称、分支或路径">
+          </div>
+        </div>
+        <div class="section-top"><h2 id="view-title">已创建的工作树</h2><p id="view-count" aria-live="polite"></p></div>
+        <div id="view"></div>
+        <p class="note">释放时间记录最后一项占用结束的时间。目录能否删除还取决于 Git 状态。</p>
+      </section>
+      <section id="archive" aria-labelledby="archive-heading" hidden>
+        <span class="crumb">设置 / 维护</span><h1 id="archive-heading">数据管理</h1>
+        <div class="data-section"><h2>归档记录</h2><p>管理已归档的项目、专题、任务和会话。</p><button class="btn" type="button" data-page="manager">前往工作树管理</button></div>
+      </section>
+    </main>
+  </div>
+</div>
+<dialog id="dialog" aria-labelledby="dialog-title" aria-describedby="dialog-description">
+  <h2 id="dialog-title"></h2><p class="dialog-sub" id="dialog-description"></p>
+  <div id="dialog-body"></div><form method="dialog" class="dialog-actions" id="dialog-actions"></form>
+</dialog>
+<div class="toast" id="toast" role="status" hidden></div>
+<script>
+  const mode = document.documentElement.dataset.mode;
+  const designs = {
+    settings: {section:"设置",crumb:"设置 / 维护",subtitle:"查看 AMO 已创建的工作树并手动清理目录。"},
+    projects: {section:"项目工作台",crumb:"项目 / 工作树",subtitle:"按项目查找工作树，查看所属任务、分支和使用状态。"},
+    inspector: {section:"工作树检查",crumb:"项目 / 工作树 / 检查",subtitle:"逐个核对工作树的路径、占用和 Git 状态。"}
+  };
+  const names = { using: "正在使用", ready: "可删除", dirty: "有未提交改动", hold: "待接入" };
+  const base = String.raw`E:\AMO\worktrees`;
+  const trees = [
+    {id:"unity-run",name:"TALUO-35 共享执行树",project:"JellybeanUnity",type:"Plane 工单执行树",owner:"TALUO-35 合成小棋盘",dir:"JellybeanUnity\\taluo-35-execution",branch:"amo/taluo-35-exec",head:"a41d9f2",date:"2026-12-04",state:"using",git:"工作区干净",usage:[["合成小棋盘 · 总主控","只读会话"],["棋盘拖拽 · 执行","会话运行中"],["棋子配置 · 执行","等待验收"]]},
+    {id:"unity-accept",name:"TALUO-35 全量验收树",project:"JellybeanUnity",type:"Unity 全量验收树",owner:"TALUO-35 PlayMode 验收",dir:"JellybeanUnity\\taluo-35-acceptance",branch:"detached HEAD",head:"f09cc07",date:"2026-12-04",state:"using",git:"工作区干净",usage:[["Unity PlayMode 验收","测试运行中"],["正式验收工作项","待人工确认"]]},
+    {id:"amo-task",name:"任务页导航",project:"AmoStudio",type:"任务独立工作树",owner:"任务页导航调整",dir:"AmoStudio\\task-nav",branch:"feat/task-navigation",head:"c10fd34",date:"2026-12-03",state:"using",git:"工作区干净",usage:[["任务页导航 · 开发会话","终端已接管"]]},
+    {id:"amo-dirty",name:"新建任务表单",project:"AmoStudio",type:"会话分支工作树",owner:"新建任务页改版",dir:"AmoStudio\\new-task-form",branch:"feat/new-task-form",head:"2f7b0ad",date:"2026-12-03",state:"dirty",releasedAt:"2026-12-04T16:20",git:"3 个已修改文件，1 个未跟踪文件",usage:[]},
+    {id:"unity-old",name:"TALUO-28 旧执行树",project:"JellybeanUnity",type:"Plane 工单执行树",owner:"TALUO-28 道具预览",dir:"JellybeanUnity\\taluo-28-execution",branch:"amo/taluo-28-exec",head:"b0173ac",date:"2026-11-29",state:"ready",releasedAt:"2026-12-03T17:40",archivedAt:"2026-12-03T18:05",git:"工作区干净，提交已接入 main",usage:[]},
+    {id:"amo-clean",name:"设置页整理",project:"AmoStudio",type:"会话分支工作树",owner:"设置导航整理",dir:"AmoStudio\\settings-navigation",branch:"feat/settings-navigation",head:"481c6e2",date:"2026-11-28",state:"ready",releasedAt:"2026-12-02T19:05",git:"工作区干净，提交已接入 master",usage:[]},
+    {id:"relay-hold",name:"Figma 图层导入",project:"FigmaMcpRelay",type:"任务独立工作树",owner:"图层导入修复",dir:"FigmaMcpRelay\\layer-import",branch:"fix/layer-import",head:"0980ca1",date:"2026-12-02",state:"hold",releasedAt:"2026-12-04T13:15",git:"2 个提交尚未接入 main",usage:[]},
+    {id:"relay-clean",name:"资源命名校验",project:"FigmaMcpRelay",type:"任务独立工作树",owner:"校验导出资源名",dir:"FigmaMcpRelay\\asset-names",branch:"feat/asset-names",head:"ef0b262",date:"2026-11-26",state:"ready",releasedAt:"2026-12-01T11:30",git:"工作区干净，提交已接入 main",usage:[]}
+  ].map(tree => ({...tree,path:base + "\\" + tree.dir}));
+  const projects = [...new Set(trees.map(tree => tree.project))];
+  const $ = selector => document.querySelector(selector);
+  const removed = new Set();
+  let activeState = "all", activeProject = "all", selected = "unity-old", retention = "off", timer, lastTrigger;
+  const dialog = $("#dialog");
+  function esc(value) { return String(value).replace(/[&<>"']/g, char => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[char])); }
+  function all() { return trees.filter(tree => !removed.has(tree.id)); }
+  function visible() {
+    const query = $("#search").value.trim().toLocaleLowerCase();
+    return all().filter(tree => (activeProject === "all" || tree.project === activeProject) && (activeState === "all" || tree.state === activeState) &&
+      [tree.name,tree.branch,tree.path,tree.owner,tree.type].join(" ").toLocaleLowerCase().includes(query));
+  }
+  function stateChip(tree) { return `<span class="status ${tree.state}">${names[tree.state]}</span>`; }
+  function timeLabel(value) {
+    return `<time class="release-time mono" datetime="${value}+08:00">${value.replace("T", " ")}</time>`;
+  }
+  function released(tree) {
+    if (tree.state === "using") return '<span class="release-pending">尚未释放</span>';
+    return tree.releasedAt ? timeLabel(tree.releasedAt) : '<span class="release-pending">暂无记录</span>';
+  }
+  function expectedReclaim(tree) {
+    if (retention === "off" || tree.state !== "ready" || !tree.archivedAt) return "";
+    // The fixture's dates share one UTC+08:00 wall clock. Count from the archive time.
+    const cutoff = new Date(tree.archivedAt + "Z");
+    cutoff.setUTCDate(cutoff.getUTCDate() + Number(retention));
+    return timeLabel(cutoff.toISOString().slice(0, 16));
+  }
+  function btn(text, action, id, css = "ghost compact", label = "") {
+    return `<button class="btn ${css}" type="button" data-action="${action}" data-id="${id}"${label ? ` aria-label="${esc(label)}"` : ""}>${text}</button>`;
+  }
+  function title(tree) { return `<button type="button" class="link-name" data-action="inspect" data-id="${tree.id}" title="${esc(tree.name)}">${esc(tree.name)}</button>`; }
+  function deletion(tree) { return btn("删除", "remove", tree.id, tree.state === "ready" ? "danger ghost compact" : "ghost compact", "删除 " + tree.name); }
+  function projectOptions() {
+    $("#project").innerHTML = '<option value="all">全部项目</option>' + projects.map(project => `<option>${esc(project)}</option>`).join("");
+    $("#project").value = activeProject;
+  }
+  function navButton(label, target, active, count) {
+    return `<button type="button" class="btn ghost ${active ? "active" : ""}" ${target === "archive" || target === "manager" ? `data-page="${target}"` : `data-project="${esc(target)}"`}${active ? ' aria-current="page"' : ""}><span class="icon-box ${mode === "projects" ? "folder" : target === "archive" ? "stack" : "route"}" aria-hidden="true"></span>${esc(label)}${count === undefined ? "" : `<span class="number">${count}</span>`}</button>`;
+  }
+  function rail(page = "manager") {
+    if (mode === "inspector") return;
+    if (mode === "settings") {
+      $("#rail").innerHTML = `<h2>维护</h2><nav aria-label="维护设置">${navButton("数据管理","archive",page === "archive")}${navButton("工作树管理","manager",page === "manager")}</nav>`;
+      return;
+    }
+    $("#rail").innerHTML = `<h2>项目</h2><nav aria-label="项目选择">${navButton("全部项目","all",page === "manager" && activeProject === "all",all().length)}${projects.map(project =>
+      navButton(project,project,page === "manager" && activeProject === project,all().filter(tree => tree.project === project).length)).join("")}</nav><div class="hint-link">${navButton("数据管理","archive",page === "archive")}</div>`;
+  }
+  function table(list) {
+    return `<div class="panel table-scroll" tabindex="0" aria-label="工作树列表"><table><thead><tr><th scope="col">工作树 / 路径</th><th scope="col">项目</th><th scope="col">来源 / 归属</th><th scope="col">状态</th><th scope="col">释放时间</th><th scope="col">操作</th></tr></thead><tbody>${list.map(tree =>
+      `<tr><td>${title(tree)}<span class="secondary ellipsis mono" title="${esc(tree.path)}">${esc(tree.path)}</span></td><td><span class="ellipsis" title="${esc(tree.project)}">${esc(tree.project)}</span></td><td><span class="ellipsis" title="${esc(tree.owner)}">${esc(tree.owner)}</span><div class="secondary">${esc(tree.type)}</div></td><td>${stateChip(tree)}</td><td class="release-cell"><span class="release-label release-pending">释放</span>${released(tree)}${expectedReclaim(tree) ? `<div class="secondary">预计回收 ${expectedReclaim(tree)}</div>` : ""}</td><td>${deletion(tree)}</td></tr>`
+    ).join("")}</tbody></table></div>`;
+  }
+  function cards(list) {
+    return projects.map(project => {
+      const items = list.filter(tree => tree.project === project);
+      if (!items.length) return "";
+      return `<section class="project-group" aria-label="${esc(project)}"><header class="group-heading"><span class="icon-box folder" aria-hidden="true"></span><h2>${esc(project)}</h2><span>${items.length} 棵</span></header>
+        <div class="cards">${items.map(tree => `<article class="tree-card">
+          <div class="head-row"><h3>${title(tree)}</h3>${stateChip(tree)}</div>
+          <p class="type">${esc(tree.type)} · ${esc(tree.owner)}</p>
+          <span class="mono path ellipsis" title="${esc(tree.path)}">${esc(tree.path)}</span>
+          <div class="item-foot"><span class="secondary mono" title="${esc(tree.branch)}">${esc(tree.branch)}</span>${deletion(tree)}</div>
+        </article>`).join("")}</div></section>`;
+    }).join("");
+  }
+  function usage(tree) {
+    if (!tree.usage.length) return "";
+    return `<ul class="usage" aria-label="占用来源">${tree.usage.map(([name,reason]) => `<li><span>${esc(name)}</span><em>${esc(reason)}</em></li>`).join("")}</ul>`;
+  }
+  const reasons = {
+    using:"以下会话、终端或验收仍在使用这棵工作树。结束占用后，刷新状态再删除。",
+    dirty:"请先提交、转移或清理本地改动，再刷新状态。",
+    hold:"这一目录还有待接入的提交。确认交付已接入目标分支后再删除。",
+    ready:"当前无占用，工作区干净，相关提交已接入目标分支。"
+  };
+  function detail(tree) {
+    return `<div class="top"><div><h2>${esc(tree.name)}</h2><p class="secondary">${esc(tree.project)} · ${esc(tree.type)}</p></div>${stateChip(tree)}</div>
+      <div class="pathbox mono">${esc(tree.path)}</div>
+      <dl class="facts"><dt>关联任务</dt><dd>${esc(tree.owner)}</dd><dt>分支</dt><dd class="mono">${esc(tree.branch)}</dd><dt>提交</dt><dd class="mono">${esc(tree.head)}</dd><dt>创建日期</dt><dd>${esc(tree.date)}</dd><dt>释放时间</dt><dd>${released(tree)}</dd>${expectedReclaim(tree) ? `<dt>预计回收</dt><dd>${expectedReclaim(tree)}</dd>` : ""}<dt>Git 状态</dt><dd>${esc(tree.git)}</dd></dl>
+      <section class="callout ${tree.state}"><strong>${tree.state === "using" ? "工作树正在使用" : tree.state === "ready" ? "可以删除目录" : "当前不能删除"}</strong><p>${reasons[tree.state]}</p>${usage(tree)}</section>`;
+  }
+  function inspector(list) {
+    if (!list.some(tree => tree.id === selected)) selected = list[0].id;
+    const tree = list.find(item => item.id === selected);
+    return `<div class="overview"><nav class="ins-list" aria-label="选择工作树">${list.map(item => `<button type="button" data-action="select" data-id="${item.id}"${item.id === selected ? ' aria-current="true"' : ""}>
+      <span><span class="title ellipsis">${esc(item.name)}</span><span class="secondary ellipsis">${esc(item.project)} · ${esc(item.type)}</span></span>${stateChip(item)}</button>`).join("")}</nav>
+      <article class="details" aria-label="工作树详情">${detail(tree)}<div class="details-footer">${btn("复制路径","copy",tree.id,"compact")}${btn("删除工作树","remove",tree.id,"danger")}</div></article></div>`;
+  }
+  function refreshView() {
+    const scoped = all().filter(tree => activeProject === "all" || tree.project === activeProject);
+    const filters = [["all","全部"],["using","正在使用"],["ready","可删除"],["dirty","有未提交改动"],["hold","待接入"]];
+    $("#chips").innerHTML = filters.map(([key,label]) => `<button class="chip" type="button" data-status="${key}" aria-pressed="${key === activeState}">${label}<span class="count">${scoped.filter(tree => key === "all" || tree.state === key).length}</span></button>`).join("");
+    const list = visible();
+    $("#view-count").textContent = "显示 " + list.length + " / " + scoped.length + " 棵";
+    $("#view-title").textContent = mode === "projects" ? (activeProject === "all" ? "全部项目" : activeProject) : "已创建的工作树";
+    $("#view").innerHTML = list.length ? (mode === "projects" ? cards(list) : mode === "inspector" ? inspector(list) : table(list)) : '<p class="panel empty">没有符合条件的工作树。</p>';
+  }
+  function showPage(page) {
+    $("#archive").hidden = page !== "archive";
+    $("#manager").hidden = page !== "manager";
+    rail(page);
+    (page === "archive" ? $("#archive-heading") : $("#heading")).focus();
+  }
+  function message(text) {
+    clearTimeout(timer);
+    $("#toast").textContent = text;
+    $("#toast").hidden = false;
+    timer = setTimeout(() => { $("#toast").hidden = true; }, 3500);
+  }
+  function showDialog(tree, action, trigger) {
+    lastTrigger = trigger;
+    const removing = action === "remove";
+    const ready = tree.state === "ready";
+    $("#dialog-title").textContent = removing ? (ready ? "删除工作树？" : tree.state === "using" ? "工作树正在使用" : "当前不能删除工作树") : "工作树详情";
+    $("#dialog-description").textContent = removing ? tree.name : "查看路径、归属和占用来源。";
+    $("#dialog-body").innerHTML = !removing ? detail(tree) :
+      `<div class="pathbox mono">${esc(tree.path)}</div><section class="callout ${tree.state}">
+      <p>${ready ? "将移除这个工作树目录和 Git 工作树登记。分支、已提交记录和任务记录会保留。" : reasons[tree.state]}</p>
+      ${ready ? "" : `<p>${esc(tree.git)}</p>`}${usage(tree)}</section>`;
+    $("#dialog-actions").innerHTML = `<button type="submit" class="btn" autofocus>${removing && ready ? "取消" : removing ? "我知道了" : "关闭"}</button>` +
+      (removing && ready ? btn("确认删除", "confirm", tree.id, "solid-danger") : !removing ? btn("复制路径","copy",tree.id) : "");
+    dialog.showModal();
+    $("#dialog-actions button").focus();
+  }
+  function showPolicy(trigger) {
+    lastTrigger = trigger;
+    $("#dialog-title").textContent = "工单工作树自动回收";
+    $("#dialog-description").textContent = "从专题归档时开始计时。仅回收已接入本地分支的 Plane 工单执行树。";
+    $("#dialog-body").innerHTML = `<label for="retention">归档后多久回收</label>
+      <select class="field" id="retention"><option value="off">关闭自动回收</option>${[1,3,7,14,30,90].map(day => `<option value="${day}">${day} 天后</option>`).join("")}</select>
+      <p class="note">有会话占用或工作区存在本地改动时保留目录。</p>`;
+    $("#retention").value = retention;
+    $("#dialog-actions").innerHTML = '<button type="submit" class="btn" autofocus>取消</button><button type="button" class="btn active" id="save-retention">保存设置</button>';
+    dialog.showModal();
+  }
+  async function copy(tree) {
+    try {
+      if (!navigator.clipboard) throw new Error();
+      await navigator.clipboard.writeText(tree.path);
+    } catch {
+      const input = document.createElement("textarea");
+      input.value = tree.path;
+      (dialog.open ? dialog : document.body).append(input);
+      input.select();
+      const copied = document.execCommand("copy");
+      input.remove();
+      if (!copied) { message("可在详情中选择路径复制"); return; }
+    }
+    message("已复制路径");
+  }
+  document.documentElement.dataset.theme = "light";
+  $("#window-section").textContent = designs[mode].section;
+  document.title = "AMO Studio · " + designs[mode].section + " · 工作树管理";
+  $("#crumb").textContent = designs[mode].crumb;
+  $("#subtitle").textContent = designs[mode].subtitle;
+  $("#heading").tabIndex = -1;
+  $("#archive-heading").tabIndex = -1;
+  projectOptions(); rail(); refreshView();
+  $("#search").addEventListener("input", refreshView);
+  $("#project").addEventListener("change", event => { activeProject = event.target.value; rail(); refreshView(); });
+  dialog.addEventListener("close", () => { if (lastTrigger?.isConnected) lastTrigger.focus(); else $("#search").focus(); });
+  document.addEventListener("click", event => {
+    const button = event.target.closest("button");
+    if (!button) return;
+    if (button.id === "theme") {
+      const dark = document.documentElement.dataset.theme === "light";
+      document.documentElement.dataset.theme = dark ? "dark" : "light";
+      button.textContent = dark ? "切换浅色" : "切换深色";
+    }
+    if (button.id === "refresh") { refreshView(); message("示例状态已刷新"); }
+    if (button.id === "policy") showPolicy(button);
+    if (button.id === "save-retention") {
+      retention = $("#retention").value;
+      dialog.close();
+      refreshView();
+      message(retention === "off" ? "示例设置已更新 · 自动回收关闭" : "示例设置已更新 · 归档 " + retention + " 天后回收");
+    }
+    if (button.dataset.page) showPage(button.dataset.page);
+    if (button.dataset.project) { activeProject = button.dataset.project; $("#project").value = activeProject; showPage("manager"); refreshView(); }
+    if (button.dataset.status) {
+      activeState = button.dataset.status; refreshView();
+      $("#chips").querySelector("[aria-pressed=true]").focus();
+    }
+    const tree = all().find(item => item.id === button.dataset.id);
+    if (!tree) return;
+    const action = button.dataset.action;
+    if (action === "select") {
+      selected = tree.id; refreshView();
+      $("#view").querySelector("[aria-current=true]").focus();
+    }
+    if (action === "inspect" || action === "remove") showDialog(tree, action, button);
+    if (action === "copy") void copy(tree);
+    if (action === "confirm" && dialog.open && tree.state === "ready") {
+      removed.add(tree.id);
+      dialog.close();
+      rail();
+      refreshView();
+      message("示例已删除 · " + tree.name);
+    }
+  });
+</script>
+</body>
+</html>
