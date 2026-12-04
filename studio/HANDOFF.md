@@ -28,11 +28,13 @@
 
 ## 还开着的事
 
+- 「设置 → 数据与维护 → 工作树管理」独立显示 AMO 工作树、占用与释放时间，可校验后手动删除。Plane 工单回收设置也在此页。已接入工单保留历史，恢复专题可重建已回收的执行树。源码版需在会话空闲时由人重启加载。方案见 `plans/plane-original-project-review.md`。
+
 - Antigravity（反重力）已接入，本机已安装 `agy.exe` v1.5.22，终端接管和分支暂不支持。包括 Antigravity、Pi 和 DeepSeek API 直连在内的本机模型，已统一开放主控和 Plane 接单入口。方案见 `plans/bot-topic-leads.md`，源码版待会话空闲后手动重启 Host，真实 Plane 工单待验收。
 
 - Orca Bots 迁移在 `feat/studio-bots`。本机 Bot、头像、主聊天与 `@` 路由、群组、值守、独立工作树和通用 Webhook 已接入。单个 Bot 的分区设置、独立资料目录、巡视和记忆整理已接入。群聊支持近期同群记录及 Bot 代用户向群成员提问。第三方连接器、移动端和跨设备 Bot 尚待补齐。见 `plans/studio-bots.md`。
 
-- 新建任务先选专题，才可开启「主控任务」，使用所选模型启动只读协调会话。机器人带队从团队工单接单发起，旧树可从原主控卡选「绑定机器人」。等待当前工作区会话空闲后，由人双击本工作区根目录 `restart-amo.bat` 构建并加载 Host 和界面。脚本使用 `studio/.data`，先检查运行会话，关闭后备份数据库再升级。方案见 `plans/bot-topic-leads.md`。
+- 新建任务先选专题，才可开启「主控任务」，使用所选模型启动只读协调会话。已有本地执行任务由根主会话调用 `task_set_lead` 升级。Codex 等原线程安定后复验只读权限和工具，保留同一对话。其他支持的渠道启动只读主控接手。机器人带队从团队工单接单发起，旧树从原主控卡选「绑定机器人」。等待当前工作区会话空闲后，由人双击本工作区根目录 `restart-amo.bat` 构建并加载 Host 和界面。方案见 `plans/done/task-self-lead.md`、`plans/bot-topic-leads.md`。
 - 同一个机器人可接多张 Plane 工单，在各自专题带队。接单时可选独立工作树（默认）或项目原目录，接单后锁定。侧栏工单摘要可展开查看执行、排队和验收状态。源码版同上手动加载，数据库第 49 版保存新单和返工队列。团队环境中的多单接单、两轮验收与通知仍待业务验收。入口与配套 Plane API 覆盖层更新见 `integrations/plane/README.md`。
 - 新的总主控（Plane 工单和专题）与下级共用执行树，每个项目一棵，主控在树里只读，旧主控不迁移。源码已改，等重启 Host 后生效，真实工单和跨项目派工待业务验收。公司Codex 审核的第 4 条（第一次完整检出中断后的恢复）用户定不修，记在方案的已知限制里。见 `plans/lead-shared-worktree.md`。
 - 新 Unity 工单使用共享稀疏执行树与全量验收树。TALUO-35 已完成真实单场景 PlayMode、序列帧回放和运行后工作树核对，待人工最终验收。新增固定入口的候选自动排队，待新版 Host 加载后用新工单复测。见 `plans/plane-original-project-review.md` 和仓库 `amo-unity-acceptance` Skill。
