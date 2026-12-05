@@ -139,14 +139,14 @@ export class ClaudeRuntime extends RuntimeBase implements SessionRuntimeApi {
       });
       try {
         for await (const message of run) {
-          if (message.type === "assistant" && message.message.content.some((part) => part.type === "tool_use")) throw new Error("整理模型尝试调用工具，本次结果未保存。");
+          if (message.type === "assistant" && message.message.content.some((part) => part.type === "tool_use")) throw new Error("模型尝试调用工具，本次结果未保存。");
           if (message.type === "result") {
             if (message.subtype === "success" && !message.is_error && message.result.trim()) return message.result;
             break;
           }
         }
       } finally { run.close(); }
-      throw new Error("Claude 未完成记忆整理回复。");
+      throw new Error("Claude 未返回完整的文本回复。");
     } finally {
       input.signal.removeEventListener("abort", abort);
     }

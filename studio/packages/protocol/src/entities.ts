@@ -62,6 +62,8 @@ export interface Task {
   lead?: boolean;
   /** A coordinator started with the model selected for a local task. */
   leadMode?: "local";
+  /** 设置 → 主控派工组 (2026-12-05): referenced routing group id for a lead task; null/absent uses Bot's group or global default. */
+  routingGroupId?: Id | null;
   /** Optional projection in Host snapshots. The task still owns its topic and management relations. */
   botLead?: BotLeadTaskState;
   /** On local live task snapshots and upserts. Null means no cue; omission means the projection is unavailable. */

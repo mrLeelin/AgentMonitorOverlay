@@ -745,21 +745,34 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
    * the account): a model profile as amo_whoami names it; or "<profile>/<model>", one of that profile's models by id or
    * name; or a model's id or name in any profile's list (the first profile that has it).
    */
-  async modelByRef(ref: string): Promise<{ profileId: Id; model?: string }> {
-    try {
-      return { profileId: this.host.profileByRef(ref).id };
-    } catch (err) {
-      const slash = ref.indexOf("/");
-      const named = slash > 0 ? this.profiles.find((p) => !p.hidden && [p.id, p.label].some((x) => x.toLowerCase() === ref.slice(0, slash).trim().toLowerCase())) : undefined;
-      const want = (named ? ref.slice(slash + 1) : ref).trim().toLowerCase();
-      for (const p of named ? [named] : this.profiles.filter((x) => !x.hidden)) {
-        const choices = await this.f.config.choices(p.id).catch(() => null);
-        const m = choices?.models.find((x) => x.id.toLowerCase() === want || x.label.toLowerCase() === want);
-        if (m) return m.isDefault ? { profileId: p.id } : { profileId: p.id, model: m.id };
+  async modelByRef(ref: string, { pinDefault = false, defaultProfileId }: { pinDefault?: boolean; defaultProfileId?: Id } = {}): Promise<{ profileId: Id; model?: string; isDefault?: true }> {
+    const visible = this.profiles.filter((p) => !p.hidden);
+    const byChannel = (name: string) => visible.find((p) => p.id.toLowerCase() === name || p.label.toLowerCase() === name);
+    if (defaultProfileId) {
+      const explicit = byChannel(ref.trim().toLowerCase());
+      if (explicit) return { profileId: explicit.id };
+    } else {
+      try { return { profileId: this.host.profileByRef(ref).id }; } catch (error) {
+        if (!(error instanceof HostError) || error.code !== "bad_request") throw error;
       }
-      if (named) throw new HostError("bad_request", `${named.label} 没有型号 ${ref.slice(slash + 1).trim()}`);
-      throw err;
     }
+    const slash = ref.indexOf("/");
+    const named = slash > 0 ? byChannel(ref.slice(0, slash).trim().toLowerCase()) : undefined;
+    const current = defaultProfileId ? visible.find((p) => p.id === defaultProfileId) : undefined;
+    const selected = named ?? current;
+    if (defaultProfileId && selected?.unavailable) throw new HostError("bad_request", `执行渠道「${selected.label}」当前不可用：${selected.unavailable}`);
+    const want = (named ? ref.slice(slash + 1) : ref).trim().toLowerCase();
+    for (const p of selected ? [selected] : defaultProfileId ? [] : visible) {
+      const choices = await this.f.config.choices(p.id).catch(() => null);
+      const m = choices?.models.find((x) => x.id.toLowerCase() === want || x.label.toLowerCase() === want);
+      if (m?.isDefault) return pinDefault ? { profileId: p.id, model: m.id, isDefault: true } : { profileId: p.id };
+      if (m) return { profileId: p.id, model: m.id };
+    }
+    if (defaultProfileId) {
+      throw new HostError("bad_request", `${selected ? `「${selected.label}」没有可用型号 ${want}` : "找不到当前派工渠道"}。请用 task_plan_models 查询符合任务的型号；指定其他渠道时使用「渠道/型号」。`);
+    }
+    if (named) throw new HostError("bad_request", `${named.label} 没有型号 ${ref.slice(slash + 1).trim()}`);
+    return { profileId: this.host.profileByRef(ref).id };
   }
 
   /** A live project (or the common space) by id, name or folder path, as project_context lists them. */

@@ -4,6 +4,7 @@ export const GUIDE_SECTIONS = ["overview", "tasks", "topics", "canvas", "collab"
 export type GuideSection = (typeof GUIDE_SECTIONS)[number];
 
 export const LEAD_DISPATCH_GUIDANCE = "目标和分工边界已清楚时，直接用 task_plan_propose 派工，把源码定位、实现和验证交给执行任务。跨模块边界不清楚时，先只查必要的目录或索引，也可以派一张只读调研卡。";
+export const DISPATCH_MODEL_GUIDANCE = "派工时按每张执行卡的难度明确选择 model 和支持的 effort。用户明确指定某个环节用哪个渠道或型号时，严格按环节分配；其余任务在你当前使用的模型渠道内选型。简单取证、机械检查选能胜任的轻量型号和较低强度，复杂实现、疑难排查按需提高。用 task_plan_models 核对真实可用的渠道、型号和强度，已有有效清单可复用；没有强度选项就省略 effort。用户指定的选择不可用或与当前任务的执行限制冲突时，通过 decision_request 说明受限项和可选方案，等待确认后再换。用派工回执核对每张卡的配置。";
 
 /** Shared by the actual role injection and amo_guide, so the working convention is present before dispatch. */
 export const WORKFLOW_READING_GUIDE = `- 分工时指定集中取证的负责人和文件范围；下游先复用已验收交付，仅在验收确需复核时回查源码。启动消息已附前置摘要、验证证据和 resultId，交付必须核对实际采用的前置，不能把背景报告冒充启动依据。
@@ -77,7 +78,7 @@ const GUIDE: Record<GuideSection, string> = {
 在任务的只读主控会话中：
 
 1. ${LEAD_DISPATCH_GUIDANCE} 需要了解专题规则或既有布局时，按需用 topic_get、canvas_read、topic_docs。任务 ID、上下级和专题持续沿用。
-2. task_plan_propose 回执确认任务已创建，满足启动条件的任务在后台启动。每项写清范围和第一句话，按需指定 model 和 effort。需要中控时，从角色卡的可选中控中填 leadBotId，需要刷新时用 task_lead_bots。管理归属、角色和说明在首会话之前落库，前置任务验收完成后再启动后续任务。专题会话没有任务主控身份时仍走人确认的提案。
+2. task_plan_propose 回执确认任务已创建，满足启动条件的任务在后台启动。每项写清范围和第一句话。${DISPATCH_MODEL_GUIDANCE}需要中控时，从角色卡的可选中控中填 leadBotId，需要刷新时用 task_lead_bots。管理归属、角色和说明在首会话之前落库，前置任务验收完成后再启动后续任务。专题会话没有任务主控身份时仍走人确认的提案。
 3. 新任务在首个会话启动前自动归属提案来源主控；主控、子任务和同专题管理祖先缺失的画布卡自动补齐，已有坐标/分组不变，管理虚线由归属自动显示，不要用 dependsOn 伪造管理线。已经是主控但没有专题时，直接 task_plan_propose 带 summary/topicTitle/tasks 一次建专题和派工；未传 topicTitle 兼容有业务意义的任务名，泛称会提示补具体标题，不能静默创建无画布子任务。已有专题不改名。同一真实回合内重试相同参数返回已有结果；新回合可以再次派相同工作。跨回合重试同一次操作可传 operationKey，重试保留键和参数；新工作用新键，相同键改参数会拒绝。没有可识别回合又不传键的旧调用保持每次新提案。用 task_management 查看直属和下辖，task_manager_set 在范围内转交或解除归属。给受管任务写分工说明（task_describe），用 task_update 管理标题、状态和专题。只整理范围内的画布内容。
 4. 用 task_message 自动交代下辖工作；用 task_workflow 读最新交付，用 task_review_result 验收或退回。下级业务问题用 task_decision_answer 回答，解决不了再用 decision_request 向你的直属主控上报，只有总主控向人提问。全部直属交付验收通过、待决问题解决后，用 task_submit_result 汇总上报。有直属主控（含二级主控）的交付等待直属主控验收；总主控最后向用户交付，保持 submitted 和待审阅，等待用户在 Studio「交付与验收」明确验收或退回。AI 不能自行验收最终交付，不要用 task_update 跳过验收标记完成。
 

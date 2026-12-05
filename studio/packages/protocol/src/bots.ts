@@ -13,6 +13,8 @@ export interface BotInput {
   fast?: boolean | null;
   /** A permission id from this profile. Older records and null use the Bot's read-only default. */
   permission?: string | null;
+  /** 设置 → 主控派工组 (2026-12-05): referenced routing group id when this Bot acts as a lead; null/absent inherits global default. */
+  routingGroupId?: Id | null;
   workspaceId: Id | null;
   enabled: boolean;
   /** Saved assignments for chats created from this Bot. */
@@ -78,7 +80,8 @@ export const supportsLeadRuntime = supportsBotRuntime;
 /** Runtimes that expose read-only permissions for ordinary Bot chats. */
 export const supportsReadOnlyBotRuntime = (runtime: string): boolean => ["codex", "claude", "dsh", "deepseek"].includes(runtime);
 export const readOnlyBotPermission = (runtime: string): "plan" | "read-only" => runtime === "claude" ? "plan" : "read-only";
-export const supportsBotMemory = (runtime: string | undefined): boolean => runtime === "codex" || runtime === "claude";
+export const supportsIsolatedReply = (runtime: string | undefined): boolean => runtime === "codex" || runtime === "claude";
+export const supportsBotMemory = supportsIsolatedReply;
 export const defaultBotPermission = (runtime: string): string =>
   runtime === "antigravity" ? "ask" : runtime === "pi" ? "full-access" : readOnlyBotPermission(runtime);
 

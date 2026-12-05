@@ -1,6 +1,9 @@
 import { existsSync, mkdirSync, statSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
-import { PLANE_WORKTREE_RETENTION_DAYS, parseRemoteProfileId, AUTO_COMPACT_MAX, AUTO_COMPACT_MIN, MAX_PROJECT_GROUPS, MAX_QUICK_MODELS, MAX_SUBSESSION_NOTES, SUBSESSION_NOTE_MAX, SUBSESSION_PERMISSIONS, type SubsessionNote, type SubsessionPermission, OPTIONAL_FEATURES, EXPERIMENTAL_FEATURES, type ExperimentalFeature, type ProjectGroup, type TopicGroup, type QuickModel, type AccountUsage, type CredentialStatus, type OptionalFeature, type ProfileChoices, type SessionPreset, type Id, type QuotaDisplay, type StudioSettings } from "@amo-studio/protocol";
+import { PLANE_WORKTREE_RETENTION_DAYS, parseRemoteProfileId, AUTO_COMPACT_MAX, AUTO_COMPACT_MIN, MAX_PROJECT_GROUPS, MAX_QUICK_MODELS, MAX_SUBSESSION_NOTES, SUBSESSION_NOTE_MAX, SUBSESSION_PERMISSIONS, type SubsessionNote, type SubsessionPermission, OPTIONAL_FEATURES, EXPERIMENTAL_FEATURES, type ExperimentalFeature, type ProjectGroup, type TopicGroup, type QuickModel, type AccountUsage, type CredentialStatus, type OptionalFeature, type ProfileChoices, type SessionPreset, type Id, type QuotaDisplay, type StudioSettings, type RoutingConfig, type RoutingGenerateInput, type RoutingGenerateResult } from "@amo-studio/protocol";
+import { MAX_ROUTING_GROUPS, ROUTING_PROMPT_MAX, supportsIsolatedReply } from "@amo-studio/protocol";
+import { checkRoutingConfig, readRoutingConfig, ROUTING_CONFIG_KEY } from "./routing.js";
+import { generateRoutingGroup } from "./routing-ai.js";
 import { localClaudeHome, localClaudeSignedIn } from "../../runtime/claude/claude-login.js";
 import { readAutoCompact, readAutoCompactProfiles, writeAutoCompact, writeAutoCompactProfiles } from "../../runtime/compact.js";
 import { readShellHelp, SHELL_HELP_KEY } from "../../runtime/agent-env.js";
@@ -62,7 +65,34 @@ export class ConfigFeature extends Feature<"claudeAccounts" | "scratchpad"> {
       projectGroups: this.projectGroups(),
       topicGroups: this.topicGroups(),
       subsessionNotes: this.subsessionNotes(),
+      routingConfig: this.routingConfig(),
     };
+  }
+
+  /** 设置 → 主控派工组: shared behavior pool & lead routing groups. */
+  routingConfig(): RoutingConfig {
+    return readRoutingConfig(this.store.getKv(ROUTING_CONFIG_KEY)?.value);
+  }
+
+  /** Generate a group with one isolated model reply. The settings page applies the validated result. */
+  async generateRouting(raw: unknown): Promise<RoutingGenerateResult> {
+    const input = raw && typeof raw === "object" ? (raw as Partial<RoutingGenerateInput>) : {};
+    const prompt = typeof input.prompt === "string" ? input.prompt.trim() : "";
+    if (!prompt || prompt.length > ROUTING_PROMPT_MAX) throw new HostError("bad_request", `请输入分工要求，最多 ${ROUTING_PROMPT_MAX} 字。`);
+    const config = this.routingConfig();
+    const target = input.mode === "overwrite" ? config.groups.find((group) => group.id === input.groupId) : undefined;
+    if (input.mode === "overwrite" && !target) throw new HostError("bad_request", "要覆盖的派工组已不存在。");
+    if (!target && config.groups.length >= MAX_ROUTING_GROUPS) throw new HostError("bad_request", `派工组已达 ${MAX_ROUTING_GROUPS} 个，请选择覆盖现有组。`);
+    const usable = this.profiles.filter((p) => !p.hidden && !p.unavailable && !parseRemoteProfileId(p.id) && p.runtime !== "remote");
+    const generator = usable.find((p) => supportsIsolatedReply(p.runtime) && (input.profileId === undefined || p.id === input.profileId));
+    const replyOnly = this.runtime.replyOnly?.bind(this.runtime);
+    if (!generator || !replyOnly) throw new HostError("bad_request", "请选择可用的 Codex 或 Claude 渠道来生成派工组。");
+    const catalogs = new Map<string, ProfileChoices>();
+    await Promise.all(usable.map(async (p) => {
+      try { catalogs.set(p.id, await this.choices(p.id)); }
+      catch { /* Channels whose catalog cannot be read are omitted from the model's choices. */ }
+    }));
+    return this.wrap(() => generateRoutingGroup({ prompt, target, behaviors: config.behaviors, profiles: usable, catalogs, generator, replyOnly }));
   }
 
   /**
@@ -247,7 +277,7 @@ export class ConfigFeature extends Feature<"claudeAccounts" | "scratchpad"> {
    * Moves the common space to another folder, replaces the 常用预设 list, turns optional features on or off, sets the
    * scratchpad shortcut (便签) and/or how the Claude subscription signs in (sessions started from then on).
    */
-  updateSettings(input: { network?: unknown; commonDir?: unknown; devUiDir?: unknown; presets?: unknown; disabledFeatures?: unknown; experimentalFeatures?: unknown; teamTasksEnabled?: unknown; planeWorktreeRetentionDays?: unknown; botsEnabled?: unknown; confirmBotHomeReset?: unknown; teamAutoSend?: unknown; shellHelp?: unknown; scratchpadShortcut?: unknown; modelPrefs?: unknown; scratchpadSafeNewlines?: unknown; quotaDisplay?: unknown; quickModels?: unknown; autoCompactTokens?: unknown; autoCompactProfiles?: unknown; projectGroups?: unknown; topicGroups?: unknown; subsessionNotes?: unknown }): StudioSettings {
+  updateSettings(input: { network?: unknown; commonDir?: unknown; devUiDir?: unknown; presets?: unknown; disabledFeatures?: unknown; experimentalFeatures?: unknown; teamTasksEnabled?: unknown; planeWorktreeRetentionDays?: unknown; botsEnabled?: unknown; confirmBotHomeReset?: unknown; teamAutoSend?: unknown; shellHelp?: unknown; scratchpadShortcut?: unknown; modelPrefs?: unknown; scratchpadSafeNewlines?: unknown; quotaDisplay?: unknown; quickModels?: unknown; autoCompactTokens?: unknown; autoCompactProfiles?: unknown; projectGroups?: unknown; topicGroups?: unknown; subsessionNotes?: unknown; routingConfig?: unknown }): StudioSettings {
     for (const [field, key] of [["botsEnabled", BOTS_ENABLED_KEY], ["confirmBotHomeReset", CONFIRM_BOT_HOME_RESET_KEY]] as const) {
       const value = input[field];
       if (value === undefined) continue;
@@ -255,6 +285,7 @@ export class ConfigFeature extends Feature<"claudeAccounts" | "scratchpad"> {
       this.store.setKv(key, value ? "1" : "0");
     }
     if (input.subsessionNotes !== undefined) this.store.setKv(SUBSESSION_NOTES_KEY, JSON.stringify(this.checkSubsessionNotes(input.subsessionNotes)));
+    if (input.routingConfig !== undefined) this.store.setKv(ROUTING_CONFIG_KEY, JSON.stringify(checkRoutingConfig(input.routingConfig, this.profiles)));
     if (input.projectGroups !== undefined) this.store.setKv(PROJECT_GROUPS_KEY, JSON.stringify(this.checkProjectGroups(input.projectGroups)));
     if (input.topicGroups !== undefined) this.store.setKv(TOPIC_GROUPS_KEY, JSON.stringify(this.checkTopicGroups(input.topicGroups)));
     if (input.quickModels !== undefined) {

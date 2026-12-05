@@ -178,17 +178,19 @@ export class Store extends DocumentStore {
   // Tasks
 
   /** `id` and `remote`: 远程 step 2, this computer's copy of a paired device's task, under that task's own id. */
-  createTask(input: { title: string; workspaceId: Id; topicId?: Id | null; managerTaskId?: Id | null; column?: TaskColumn; lead?: boolean; leadMode?: Task["leadMode"]; id?: Id; remote?: TaskRemote; firstMessage?: string; firstMessageAttachments?: Id[]; description?: string }): Task {
+  createTask(input: { title: string; workspaceId: Id; topicId?: Id | null; managerTaskId?: Id | null; column?: TaskColumn; lead?: boolean; leadMode?: Task["leadMode"]; routingGroupId?: Id | null; id?: Id; remote?: TaskRemote; firstMessage?: string; firstMessageAttachments?: Id[]; description?: string }): Task {
     const at = this.timestamp();
     const firstMessage = input.firstMessage?.trim() || "";
     const firstMessageAttachments = input.firstMessageAttachments ?? [];
     const description = input.description?.trim() || "";
     const leadMode = input.lead ? input.leadMode : undefined;
-    const task: Task = { id: input.id ?? newId("task"), title: input.title, workspaceId: input.workspaceId, topicId: input.topicId ?? null, managerTaskId: input.managerTaskId ?? null, column: input.column ?? "todo", ...(firstMessage ? { firstMessage } : {}), ...(firstMessageAttachments.length ? { firstMessageAttachments } : {}), ...(description ? { description } : {}), ...(input.lead ? { lead: true } : {}), ...(leadMode ? { leadMode } : {}), ...(input.remote ? { remote: input.remote } : {}), createdAt: at, updatedAt: at, archivedAt: null };
+    const routingGroupId = typeof input.routingGroupId === "string" && input.routingGroupId.trim() ? input.routingGroupId.trim() : undefined;
+    const task: Task = { id: input.id ?? newId("task"), title: input.title, workspaceId: input.workspaceId, topicId: input.topicId ?? null, managerTaskId: input.managerTaskId ?? null, column: input.column ?? "todo", ...(firstMessage ? { firstMessage } : {}), ...(firstMessageAttachments.length ? { firstMessageAttachments } : {}), ...(description ? { description } : {}), ...(input.lead ? { lead: true } : {}), ...(leadMode ? { leadMode } : {}), ...(routingGroupId ? { routingGroupId } : {}), ...(input.remote ? { remote: input.remote } : {}), createdAt: at, updatedAt: at, archivedAt: null };
     task.reviewEnteredAt = task.column === "review" ? at : null;
     this.db
       .prepare("INSERT INTO tasks (id, title, workspace_id, topic_id, manager_task_id, column_name, lead, lead_mode, remote, first_message, first_message_attachments, description, created_at, updated_at, archived_at, review_entered_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)")
       .run(task.id, task.title, task.workspaceId, task.topicId, task.managerTaskId ?? null, task.column, input.lead ? 1 : 0, leadMode ?? null, input.remote ? JSON.stringify(input.remote) : null, firstMessage || null, firstMessageAttachments.length ? JSON.stringify(firstMessageAttachments) : null, description || null, at, at, task.reviewEnteredAt);
+    if (routingGroupId) this.setKv(`task.routing-group:${task.id}`, routingGroupId);
     return task;
   }
 
@@ -199,26 +201,35 @@ export class Store extends DocumentStore {
 
   getTask(id: Id): Task | undefined {
     const r = this.db.prepare(`${TASK_SELECT} WHERE t.id = ?`).get(id) as Row | undefined;
-    return r && toTask(r);
+    if (!r) return undefined;
+    const task = toTask(r);
+    const rg = this.getKv(`task.routing-group:${id}`)?.value;
+    return rg ? { ...task, routingGroupId: rg } : task;
   }
 
   listTasks(): Task[] {
-    return (this.db.prepare(`${TASK_SELECT} ORDER BY t.created_at, t.id`).all() as Row[]).map(toTask);
+    const rows = (this.db.prepare(`${TASK_SELECT} ORDER BY t.created_at, t.id`).all() as Row[]).map(toTask);
+    const kvRows = this.db.prepare("SELECT key, value FROM kv WHERE key LIKE 'task.routing-group:%'").all() as Array<{ key: string; value: string }>;
+    if (!kvRows.length) return rows;
+    const map = new Map<string, string>();
+    for (const k of kvRows) if (k.value) map.set(k.key.slice("task.routing-group:".length), k.value);
+    return rows.map((t) => { const rg = map.get(t.id); return rg ? { ...t, routingGroupId: rg } : t; });
   }
 
   /** `description`, `firstMessage`, `firstMessageAttachments`: empty removes it. */
-  updateTask(id: Id, patch: Partial<Pick<Task, "title" | "column" | "workspaceId" | "topicId" | "managerTaskId" | "archivedAt" | "description" | "firstMessage" | "firstMessageAttachments" | "lead" | "leadMode" | "relayAuto" | "remote">>): Task {
+  updateTask(id: Id, patch: Partial<Pick<Task, "title" | "column" | "workspaceId" | "topicId" | "managerTaskId" | "archivedAt" | "description" | "firstMessage" | "firstMessageAttachments" | "lead" | "leadMode" | "routingGroupId" | "relayAuto" | "remote">>): Task {
     const task = this.getTask(id);
     if (!task) throw new Error(`task ${id} not found`);
-    const { description: _old, firstMessage: _oldFirst, firstMessageAttachments: _oldImages, lead: _wasLead, leadMode: oldLeadMode, relayAuto: _wasAuto, remote: _wasRemote, ...rest } = task;
+    const { description: _old, firstMessage: _oldFirst, firstMessageAttachments: _oldImages, lead: _wasLead, leadMode: oldLeadMode, routingGroupId: oldRoutingGroupId, relayAuto: _wasAuto, remote: _wasRemote, ...rest } = task;
     const description = patch.description !== undefined ? patch.description.trim() : (task.description ?? "");
     const firstMessage = patch.firstMessage !== undefined ? patch.firstMessage.trim() : (task.firstMessage ?? "");
     const firstMessageAttachments = patch.firstMessageAttachments ?? task.firstMessageAttachments ?? [];
     const lead = patch.lead !== undefined ? patch.lead : !!task.lead;
     const relayAuto = patch.relayAuto !== undefined ? patch.relayAuto : !!task.relayAuto;
     const remote = patch.remote !== undefined ? patch.remote : task.remote;
-    const { description: _d, firstMessage: _f, firstMessageAttachments: _fa, lead: _l, leadMode = oldLeadMode, relayAuto: _r, remote: _m, ...plain } = patch;
-    const next: Task = { ...rest, ...plain, ...(description ? { description } : {}), ...(firstMessage ? { firstMessage } : {}), ...(firstMessageAttachments.length ? { firstMessageAttachments } : {}), ...(lead ? { lead: true } : {}), ...(lead && leadMode ? { leadMode } : {}), ...(relayAuto ? { relayAuto: true } : {}), ...(remote ? { remote } : {}), updatedAt: this.timestamp() };
+    const routingGroupId = patch.routingGroupId !== undefined ? (typeof patch.routingGroupId === "string" && patch.routingGroupId.trim() ? patch.routingGroupId.trim() : undefined) : oldRoutingGroupId;
+    const { description: _d, firstMessage: _f, firstMessageAttachments: _fa, lead: _l, leadMode = oldLeadMode, routingGroupId: _rg, relayAuto: _r, remote: _m, ...plain } = patch;
+    const next: Task = { ...rest, ...plain, ...(description ? { description } : {}), ...(firstMessage ? { firstMessage } : {}), ...(firstMessageAttachments.length ? { firstMessageAttachments } : {}), ...(lead ? { lead: true } : {}), ...(lead && leadMode ? { leadMode } : {}), ...(routingGroupId ? { routingGroupId } : {}), ...(relayAuto ? { relayAuto: true } : {}), ...(remote ? { remote } : {}), updatedAt: this.timestamp() };
     // Even two transitions within a millisecond must identify different review rounds.
     next.reviewEnteredAt = next.column === "review" && task.column !== "review"
       ? new Date(Math.max(Date.parse(next.updatedAt), task.reviewEnteredAt ? Date.parse(task.reviewEnteredAt) + 1 : 0)).toISOString()
@@ -226,6 +237,10 @@ export class Store extends DocumentStore {
     this.db
       .prepare("UPDATE tasks SET title = ?, column_name = ?, workspace_id = ?, topic_id = ?, manager_task_id = ?, archived_at = ?, description = ?, first_message = ?, first_message_attachments = ?, lead = ?, lead_mode = ?, relay_auto = ?, remote = ?, updated_at = ?, review_entered_at = ? WHERE id = ?")
       .run(next.title, next.column, next.workspaceId || null, next.topicId, next.managerTaskId ?? null, next.archivedAt, description || null, firstMessage || null, firstMessageAttachments.length ? JSON.stringify(firstMessageAttachments) : null, lead ? 1 : 0, next.leadMode ?? null, relayAuto ? 1 : 0, remote ? JSON.stringify(remote) : null, next.updatedAt, next.reviewEnteredAt, id);
+    if (patch.routingGroupId !== undefined) {
+      if (routingGroupId) this.setKv(`task.routing-group:${id}`, routingGroupId);
+      else this.deleteKv(`task.routing-group:${id}`);
+    }
     return next;
   }
 

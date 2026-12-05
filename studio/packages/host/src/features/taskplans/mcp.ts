@@ -1,11 +1,43 @@
 import { z } from "zod";
 import { TASK_PLAN_MAX_TASKS } from "@amo-studio/protocol";
-import { answer, writeAsync, type AmoTool, type ToolContext } from "../../mcp/tool-kit.js";
+import { answer, fail, json, writeAsync, type AmoTool, type ToolContext } from "../../mcp/tool-kit.js";
+import { HostError } from "../../core/shared.js";
+import { planeManagedScope, usesPlaneSharedUnity } from "../../store/plane-bot.js";
 
 /** The AMO MCP tools of this feature (gathered in mcp/tools.ts). */
 export function taskPlansTools({ service, caller }: ToolContext): AmoTool[] {
   const taskId = caller ? service.store.getSession(caller.sessionId)?.taskId : undefined;
   return [
+    {
+      name: "task_plan_models",
+      title: "查询派工可用模型",
+      description: "List available execution channels and the concrete model identifiers and supported reasoning efforts for one channel, used by task_plan_propose. Without profile, query the current channel when available. Use a returned model reference as the model argument.",
+      inputSchema: { profile: z.string().trim().min(1).optional().describe("Channel ID or name from channels. Omit for the current channel.") },
+      readOnly: true, autoApprove: true,
+      run: async (args) => {
+        const session = caller ? service.store.getSession(caller.sessionId) : undefined;
+        const scope = session?.taskId ? planeManagedScope(service.store, session.taskId) : undefined;
+        const codexOnly = !!scope && usesPlaneSharedUnity(service.store, scope);
+        const profiles = service.profiles.filter((p) => !p.hidden && !p.unavailable && (!codexOnly || p.runtime === "codex"));
+        const channels = profiles.map(({ id, label, runtime }) => ({ id, label, runtime }));
+        try {
+          const explicit = typeof args.profile === "string" ? service.profileByRef(args.profile) : undefined;
+          const profile = explicit?.id ?? session?.profileId;
+          const selected = profiles.find((p) => p.id === profile);
+          if (!selected && explicit) {
+            const reason = explicit.unavailable ?? (codexOnly ? "当前共享 Unity 工单要求使用 Codex 执行会话。" : "该渠道当前不可用于派工。");
+            return fail(`指定的渠道「${explicit.label}」不可用。${reason}`);
+          }
+          if (!selected) return json({ channels, models: [], note: session ? "当前会话的渠道不可用于派工。先核对任务执行限制和用户指定的渠道。" : "请从 channels 选择一个可用渠道，再带 profile 查询型号。" });
+          const choices = await service.config.choices(selected.id);
+          return json({ channels, profile: selected.id, models: choices.models.map(({ id, label, efforts, defaultEffort }) =>
+            ({ model: `${selected.id}/${id}`, label, efforts, defaultEffort })) });
+        } catch (error) {
+          if (error instanceof HostError) return fail(error.message);
+          throw error;
+        }
+      },
+    },
     {
       name: "task_lead_bots",
       title: "可任命的中控机器人",
@@ -31,8 +63,9 @@ export function taskPlansTools({ service, caller }: ToolContext): AmoTool[] {
             lead: z.boolean().optional(),
             leadBotId: z.string().optional(),
             firstMessage: z.string().describe("Complete execution contract: interfaces, file ownership, constraints and verification; designate who gathers shared evidence so downstream tasks can cite accepted resultIds instead of rereading the same sources. Short reports distinguish direct observations, upstream references, source conclusions and untested items. The executor can use the full task description on its role card; use task_get if the description is missing or marked truncated.").optional(),
-            model: z.string().optional(),
-            effort: z.string().optional(),
+            route: z.string().describe("When your role card lists a 主控派工组 (routing group), pass the matching behavior route key (or \"fallback\") here and omit model/effort; Host fills the configured channel, model, effort and Fast automatically.").optional(),
+            model: z.string().describe("For an execution card, choose an available concrete model in your current channel unless the user explicitly assigns another channel or model for this stage. Use the channel-id/model-id reference from task_plan_models. If the user's choice is unavailable for this task, report why and ask before substituting.").optional(),
+            effort: z.string().describe("Choose a reasoning effort supported by the selected model and suited to this task. Omit only when using the person's default effort or the model exposes no effort setting.").optional(),
             dependsOn: z.array(z.string()).optional(),
             execution: z.discriminatedUnion("kind", [z.object({ kind: z.literal("project") }), z.object({ kind: z.literal("worktree"), baseCommit: z.string(), branch: z.string().optional(), sparsePaths: z.array(z.string()).min(1).max(100).describe("Literal project-relative file or directory paths to check out on demand. Omit for a full worktree.").optional(), integrateFrom: z.array(z.string()).optional() })]).describe("Omit under a top lead's shared tree (总主控的共享执行树, named in your role card): every card works in that one checkout and kind project means the same. A topic lead's tree refuses kind worktree; a Plane job's tree takes it only at the approved baseCommit, to list the sparsePaths a Unity card needs.").optional(),
             contextBasis: z.object({ contextId: z.string(), version: z.number().int().positive() }).optional(),
@@ -47,7 +80,9 @@ export function taskPlansTools({ service, caller }: ToolContext): AmoTool[] {
           const plan = await service.taskPlans.propose(c.sessionId, args, { deferStart: true });
           if (plan.state === "accepted") service.dispatchTiming.log("proposal-reply-ready", { planId: plan.id, taskId: plan.fromTaskId,
             sessionId: c.sessionId, requestedAt, decidedAt: plan.decidedAt, elapsedMs: Math.round(performance.now() - started) });
-          return { proposalId: plan.id, tasks: plan.tasks.length, state: plan.state, created: plan.created, note: plan.state === "accepted" ? "受管任务已创建，满足启动条件后自动启动。前置和会话状态以画布为准。" : "专题提案已交给人确认。" };
+          const assignments = plan.tasks.filter((task) => !task.lead).map(({ key, profileId, options }) =>
+            ({ key, profileId, model: options?.model, effort: options?.effort }));
+          return { proposalId: plan.id, tasks: plan.tasks.length, state: plan.state, created: plan.created, assignments, note: plan.state === "accepted" ? "受管任务已创建，满足启动条件后自动启动。前置和会话状态以画布为准。" : "专题提案已交给人确认。" };
         }),
     },
     ...(taskId && service.taskPlans.worktrees.hasSparse(taskId) ? [{

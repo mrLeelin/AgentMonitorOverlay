@@ -1,9 +1,10 @@
 import { isCommon, managementRoot, TASK_DESCRIPTION_MAX, taskManagement, type BotLeadTerm, type Id, type Task } from "@amo-studio/protocol";
 import type { FeatureHost } from "../../core/feature.js";
 import { ROLE_DUTY, ROLE_NAME, roleFacts, subjectFacts, type RoleFacts, type RoleSubject } from "../../core/role.js";
-import { LEAD_DISPATCH_GUIDANCE, WORKFLOW_READING_GUIDE } from "./guide.js";
+import { DISPATCH_MODEL_GUIDANCE, LEAD_DISPATCH_GUIDANCE, WORKFLOW_READING_GUIDE } from "./guide.js";
 import { isPlaneBotWorker, planeManagedScope, usesPlaneLeadTree, usesPlaneSharedCheckout } from "../../store/plane-bot.js";
 import { leadPolicyRoot, usesLeadTree } from "../../store/lead-tree.js";
+import { formatLeadRoutingGuide, resolveLeadRoutingGroup } from "../config/routing-resolve.js";
 
 // Who a session is in AMO (stage 16, from the stage 15 design): its role card. Claude sessions get it in their MCP
 // server's instructions (each Claude session has its own in-process server); Codex threads get it as developer
@@ -104,12 +105,16 @@ function cardOf(service: CardHost, f: RoleFacts): string {
     lines.push(`- 也被引用在专题「${t.title}」（${t.id}）的画布上：那里的主控 ${leadsOf(service, t.id)}，专题文档 ${docs} 篇（topic_docs 加 topic 读）`);
   }
   if (f.role === "lead" || f.role === "topic") {
-    const models = service.profiles.filter((p) => !p.hidden).map((p) => p.label);
-    lines.push(`- 拆任务时可用的模型：${models.join("、")}（task_plan_propose 的 model，「名字/型号」可以指定具体型号；effort 设思考强度；不写就用你自己的模型和人设的默认强度）`);
+    const channels = service.profiles.filter((p) => !p.hidden && !p.unavailable).map((p) => p.label);
+    lines.push(`- 本机模型渠道：${channels.join("、")}。${DISPATCH_MODEL_GUIDANCE}`);
     const open = f.sessionId ? service.store.listTaskPlans().filter((p) => p.fromSessionId === f.sessionId && p.state === "open").length : 0;
     if (open) lines.push(`- 你有 ${open} 个拆任务提案在等人确认`);
   }
-  if (f.role === "lead") lines.push(`- ${LEAD_DISPATCH_GUIDANCE}`);
+  if (f.role === "lead") {
+    lines.push(`- ${LEAD_DISPATCH_GUIDANCE}`);
+    const routingGroup = resolveLeadRoutingGroup(service, f.task);
+    if (routingGroup) lines.push(...formatLeadRoutingGuide(service, routingGroup));
+  }
   // 设置 → 子会话 (2026-10-26): what the person wrote about models as sub-sessions, where this session may start some
   // (session_start) or split work into tasks (task_plan_propose).
   const notes = f.session.kind === "sub" ? [] : service.config.subsessionNotes();

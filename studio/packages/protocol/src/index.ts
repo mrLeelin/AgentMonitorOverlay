@@ -42,3 +42,4 @@ export * from "./bot-leads.js";
 export * from "./worktree-integrations.js";
 export * from "./todo.js";
 export * from "./mcp.js";
+export * from "./routing.js";

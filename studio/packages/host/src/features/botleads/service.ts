@@ -8,6 +8,7 @@ import { Feature } from "../../core/feature.js";
 import { HostError, boundedText } from "../../core/shared.js";
 import type { SessionRuntimeApi } from "../../runtime/runtime.js";
 import { BotLeadStore, botRequestSourceKey, botWorkerOperationId, leadFingerprint, leadSessionShape, leadTermSummary, matchesLeadTerm, type LeadDelivery, type LeadOperation, type LeadUpgrade } from "../../store/bot-leads.js";
+import { readRoutingConfig, ROUTING_CONFIG_KEY } from "../config/routing.js";
 import { isPlaneBotWorker, planeManagedScope, usesPlaneSharedCheckout } from "../../store/plane-bot.js";
 import { CODEX_PROMOTED_THREAD_PREFIX } from "../../store/kv-keys.js";
 import { newId } from "../../store/store.js";
@@ -146,7 +147,7 @@ export class BotLeadsFeature extends Feature<"bots" | "canvases" | "sessions" | 
     return { receipt: entry.receipt, ...(delivery ? { delivery: this.deliveryState(delivery) } : {}) };
   }
 
-  requestUpgrade(sessionId: Id, rawSummary: unknown, rawTopicTitle?: unknown) {
+  requestUpgrade(sessionId: Id, rawSummary: unknown, rawTopicTitle?: unknown, rawRoutingGroup?: unknown) {
     const source = this.requireSession(sessionId);
     if (!source.taskId || source.kind !== "main" || source.parentId || source.archivedAt || source.writer !== "workbench") {
       throw new HostError("bad_request", "请从任务当前的工作台主会话提交主控升级申请。");
@@ -161,9 +162,19 @@ export class BotLeadsFeature extends Feature<"bots" | "canvases" | "sessions" | 
     this.assertLocalUpgradeProfile(source);
     const summary = boundedText(rawSummary, "交接摘要", 20_000);
     const topicTitle = this.f.topics.leadTopicTitle(task.id, rawTopicTitle);
+    const routingConfig = readRoutingConfig(this.store.getKv(ROUTING_CONFIG_KEY)?.value);
+    const explicitGroup = typeof rawRoutingGroup === "string" && rawRoutingGroup.trim()
+      ? routingConfig.groups.find((g) => g.id === rawRoutingGroup.trim() || g.name.toLowerCase() === rawRoutingGroup.trim().toLowerCase())
+      : undefined;
+    if (typeof rawRoutingGroup === "string" && rawRoutingGroup.trim() && !explicitGroup) {
+      const names = routingConfig.groups.map((g) => g.name).join("、");
+      throw new HostError("bad_request", names ? `未找到派工组「${rawRoutingGroup.trim()}」，可选：${names}` : `未找到派工组「${rawRoutingGroup.trim()}」`);
+    }
+    const chosenGroupId = explicitGroup?.id ?? task.routingGroupId ?? routingConfig.defaultGroupId ?? null;
     const request: LocalPromotion = { taskId: task.id, sourceSessionId: source.id, summary, ...(topicTitle ? { topicTitle } : {}), oldSessionIds: [], state: "pending",
       local: { workspaceId: task.workspaceId, topicId: task.topicId, managerTaskId: task.managerTaskId ?? null, messageId: newId("lead-handoff") } };
     this.host.transaction(() => {
+      if (chosenGroupId && chosenGroupId !== task.routingGroupId) this.store.updateTask(task.id, { routingGroupId: chosenGroupId });
       this.f.tasks.leadPromotion.save(request);
       this.localUpgradeNotice(source.id, reply.message);
     });

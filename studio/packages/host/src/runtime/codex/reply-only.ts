@@ -10,7 +10,7 @@ const managedLayers = new Set(["legacyManagedConfigTomlFromFile", "legacyManaged
 async function replyConfig(client: CodexRpcClient, cwd: string): Promise<CodexConfig> {
   const { config, origins } = await client.request("config/read", { cwd, includeLayers: false }) as codex.v2.ConfigReadResponse;
   const servers = config?.mcp_servers ?? {};
-  if (!config || !origins || typeof servers !== "object" || Array.isArray(servers)) throw new Error("无法确认 Codex 的工具已关闭，记忆整理未启动。");
+  if (!config || !origins || typeof servers !== "object" || Array.isArray(servers)) throw new Error("无法确认 Codex 的工具已关闭，未启动文本推理。");
   const result: CodexConfig = {
     web_search: "disabled", project_doc_max_bytes: 0,
     "agents.enabled": false, "multi_agent_v2.disable_native_tools": true, "tools.update_plan.enabled": false,
@@ -23,7 +23,7 @@ async function replyConfig(client: CodexRpcClient, cwd: string): Promise<CodexCo
     const key = `mcp_servers.${name}.enabled`;
     const layer = origins[key]?.name.type;
     if (!/^[A-Za-z0-9_-]+$/u.test(name) || (layer && managedLayers.has(layer))) {
-      throw new Error("无法关闭 Codex 的 MCP 服务，记忆整理未启动。");
+      throw new Error("无法关闭 Codex 的 MCP 服务，未启动文本推理。");
     }
     result[key] = false;
   }
@@ -53,7 +53,7 @@ export async function codexReplyOnly(client: CodexRpcClient, profile: ModelProfi
   let resolve!: (reply: string) => void;
   let reject!: (reason: unknown) => void;
   const completed = new Promise<string>((ok, fail) => { resolve = ok; reject = fail; });
-  const attemptedTool = () => reject(new Error("整理模型尝试调用工具，本次结果未保存。"));
+  const attemptedTool = () => reject(new Error("模型尝试调用工具，本次结果未保存。"));
   const onClose = () => reject(new Error("Codex 连接已关闭。"));
   const onAbort = () => reject(signal.reason);
   const onRequest = ({ method, params, id }: ServerRequest) => {
@@ -80,7 +80,7 @@ export async function codexReplyOnly(client: CodexRpcClient, profile: ModelProfi
       case "turn/completed":
         ended = true;
         if (event.params.turn.status === "completed" && reply.trim()) resolve(reply);
-        else reject(new Error("Codex 未完成记忆整理回复。"));
+        else reject(new Error("Codex 未返回完整的文本回复。"));
         break;
     }
   };

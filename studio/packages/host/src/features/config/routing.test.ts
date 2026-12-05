@@ -1,0 +1,148 @@
+import { describe, expect, it } from "vitest";
+import { DEFAULT_ROUTING_BEHAVIORS, type ModelProfile, type ProfileChoices, type RoutingConfig } from "@amo-studio/protocol";
+import { startFakeAppServer } from "@amo-studio/testkit";
+import { SUBSESSION_NOTES_KEY } from "../../core/shared.js";
+import { CodexRuntime } from "../../runtime/codex/codex-runtime.js";
+import { FakeServers } from "../../runtime/codex/fake-servers.test-support.js";
+import { HostService } from "../../service.js";
+import { Store } from "../../store/store.js";
+import { checkRoutingConfig, defaultRoutingConfig, readRoutingConfig, ROUTING_CONFIG_KEY } from "./routing.js";
+import { generateRoutingGroup } from "./routing-ai.js";
+import { formatLeadRoutingGuide, resolveRouteAssignment, type RoutingHostLike } from "./routing-resolve.js";
+
+const profiles: ModelProfile[] = [
+  { id: "p-claude", label: "Claude", runtime: "claude", provider: "anthropic", model: null },
+  { id: "p-codex", label: "Dxx_Codex", runtime: "codex", provider: "openai", model: null },
+  { id: "p-ds", label: "DeepSeek", runtime: "deepseek", provider: "deepseek", model: null },
+  { id: "p-off", label: "Offline", runtime: "codex", provider: "openai", model: null, unavailable: "未登录" },
+];
+
+describe("routingConfig validation and resolution", () => {
+  it("provides default shared behaviors when unset", () => {
+    const cfg = readRoutingConfig(undefined);
+    expect(cfg.behaviors.length).toBe(DEFAULT_ROUTING_BEHAVIORS.length);
+    expect(cfg.groups).toEqual([]);
+    expect(cfg.defaultGroupId).toBeNull();
+    expect(cfg.askOnUpgrade).toBe(true);
+  });
+
+  it("enforces mutually exclusive behaviors per group, unique group names, and fallback lane", () => {
+    const raw: RoutingConfig = {
+      behaviors: [
+        { id: "b1", key: "plan", name: "方案拆解", description: "架构设计" },
+        { id: "b2", key: "code", name: "常规开发", description: "写代码" },
+      ],
+      groups: [{
+        id: "g1",
+        name: "多模型合作组",
+        lanes: [
+          { id: "l1", profileId: "p-claude", model: "opus", effort: "high", fast: false, behaviorIds: ["b1"] },
+          // b1 duplicated in second lane must be deduplicated cleanly
+          { id: "l2", profileId: "p-codex", model: null, behaviorIds: ["b1", "b2"] },
+        ],
+      }],
+      defaultGroupId: "g1",
+      askOnUpgrade: false,
+    };
+    const checked = checkRoutingConfig(raw, profiles);
+    expect(checked.groups[0]!.lanes[0]!.isFallback).toBe(true);
+    expect(checked.groups[0]!.lanes[1]!.behaviorIds).toEqual(["b2"]);
+    expect(checked.defaultGroupId).toBe("g1");
+    expect(checked.askOnUpgrade).toBe(false);
+
+    expect(() => checkRoutingConfig({ ...raw, groups: [raw.groups[0], { ...raw.groups[0], id: "g2" }] }, profiles)).toThrow(/重复/);
+    expect(() => checkRoutingConfig({ ...raw, groups: [{ id: "g1", name: "Bad", lanes: [{ id: "l1", profileId: "nope", model: null, behaviorIds: [] }] }] }, profiles)).toThrow(/未知的模型渠道/);
+  });
+
+  it("resolves route assignments with fallback on unknown route or unavailable profile and inherits subsession defaults", () => {
+    const config: RoutingConfig = {
+      behaviors: [
+        { id: "b1", key: "plan", name: "架构拆解", description: "方案设计" },
+        { id: "b2", key: "offline_work", name: "离线测试", description: "走不可用渠道" },
+      ],
+      groups: [{
+        id: "g1",
+        name: "测试组",
+        lanes: [
+          { id: "l1", profileId: "p-claude", model: "claude-opus", effort: "high", behaviorIds: ["b1"] },
+          { id: "l2", profileId: "p-off", model: null, behaviorIds: ["b2"] },
+          { id: "l3", profileId: "p-codex", model: null, isFallback: true, behaviorIds: [] },
+        ],
+      }],
+      defaultGroupId: "g1",
+    };
+    const kvMap = new Map<string, string>([
+      [ROUTING_CONFIG_KEY, JSON.stringify(config)],
+      [SUBSESSION_NOTES_KEY, JSON.stringify([{ profileId: "p-codex", model: null, note: "默认", effort: "medium", fast: true }])],
+    ]);
+    const host: RoutingHostLike = {
+      store: { getKv: (k: string) => (kvMap.has(k) ? { key: k, value: kvMap.get(k)!, updatedAt: "" } : undefined) } as unknown as RoutingHostLike["store"],
+      profiles,
+    };
+    const g = config.groups[0]!;
+    const hit = resolveRouteAssignment(host, g, "plan");
+    expect(hit).toMatchObject({ profileId: "p-claude", model: "claude-opus", effort: "high", routeKey: "plan" });
+
+    // Unavailable lane degrades to fallback lane and inherits subsession effort/fast
+    const degraded = resolveRouteAssignment(host, g, "offline_work");
+    expect(degraded).toMatchObject({ profileId: "p-codex", model: null, effort: "medium", fast: true });
+
+    const fb = resolveRouteAssignment(host, g, "fallback");
+    expect(fb).toMatchObject({ profileId: "p-codex", routeKey: "fallback", effort: "medium", fast: true });
+
+    const guide = formatLeadRoutingGuide(host, g).join("\n");
+    expect(guide).toContain("主控派工组「测试组」");
+    expect(guide).toContain('route: "plan"');
+    expect(guide).toContain('route: "fallback"');
+  });
+});
+
+describe("AI routing generation", () => {
+  const generator = profiles[1]!;
+  const behaviors = defaultRoutingConfig().behaviors;
+  const lane = { profileId: generator.id, model: "fake-model", effort: "high", fast: true, isFallback: true, behaviorIds: ["beh-review"] };
+  const catalogs = new Map<string, ProfileChoices>([[generator.id, {
+    profileId: generator.id, models: [{ id: "fake-model", label: "Fake", efforts: ["high"], isDefault: true }],
+    permissions: [], defaultPermission: "", source: "cli",
+  }]]);
+
+  it("uses a real isolated runtime turn and returns the configured channel's output", async () => {
+    const store = new Store(":memory:");
+    const servers = new FakeServers([generator]);
+    const service = new HostService(store, new CodexRuntime({ store, servers, profiles: [generator] }), [generator]);
+    const prompt = "共用一个模型，只分配审查，临时配置叫发布守门";
+    let sent = "";
+    const fake = await startFakeAppServer({ script: (ctx) => {
+      sent = ctx.userText;
+      return ctx.agentMessage(JSON.stringify({ name: "发布守门", lanes: [lane] }));
+    } });
+    servers.fakes.set(generator.id, fake);
+    try {
+      const before = service.config.routingConfig();
+      const result = await service.config.generateRouting({ prompt, mode: "new", profileId: generator.id });
+      expect(JSON.parse(sent)).toMatchObject({ prompt, behaviors, channels: [{ id: generator.id, models: expect.arrayContaining([expect.objectContaining({ id: "fake-model" })]) }] });
+      expect(result).toMatchObject({ name: "发布守门", lanes: [lane], generatedBy: { profileId: generator.id, model: "fake-model" } });
+      expect(fake.calls.filter((call) => call.method === "thread/start").map((call) => call.params))
+        .toMatchObject([{ ephemeral: true, sandbox: "read-only", model: "fake-model" }]);
+      expect(service.config.routingConfig()).toEqual(before);
+      expect(store.listSessions()).toEqual([]);
+    } finally {
+      await servers.close();
+      store.close();
+    }
+  });
+
+  it.each([
+    { lanes: [{ ...lane, model: "invented" }], reason: "不在渠道目录" },
+    { lanes: [{ ...lane, effort: "ultra" }], reason: "不支持强度" },
+    { lanes: [lane], reason: "不支持 Fast" },
+    { lanes: [{ ...lane, fast: false, isFallback: false }], reason: "主力兜底列" },
+    { lanes: [{ ...lane, fast: false }, { ...lane, fast: false, isFallback: false }], reason: "被分配给了多个模型列" },
+    { lanes: [{ ...lane, fast: false, behaviorIds: ["invented"] }], reason: "不在公用行为池" },
+  ])("rejects model output that violates the routing catalog ($reason)", async ({ lanes, reason }) => {
+    await expect(generateRoutingGroup({
+      prompt: "安排当前行为", target: undefined, behaviors, profiles: [generator], catalogs, generator,
+      replyOnly: async () => JSON.stringify({ name: "自定义派工", lanes }),
+    })).rejects.toThrow(reason);
+  });
+});

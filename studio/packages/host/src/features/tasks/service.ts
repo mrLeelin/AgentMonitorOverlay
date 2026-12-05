@@ -344,7 +344,8 @@ export class TasksFeature extends Feature<"canvases" | "config" | "mcp" | "remot
     if (plane && (plane.plan_hash !== planePlanHash || plane.workspace_id !== workspace.id)) throw new HostError("conflict", "Plane 工单下级须从已批准的本地项目和派工计划创建。");
     const description = input.description?.trim() ?? "";
     if (description.length > TASK_DESCRIPTION_MAX) throw new HostError("bad_request", "任务说明过长。");
-    const create = () => this.store.createTask({ title, workspaceId: workspace.id, topicId: topic?.id ?? null, column, lead: input.lead === true, ...(localLead ? { leadMode: "local" as const } : {}), managerTaskId, description, firstMessage, firstMessageAttachments });
+    const routingGroupId = typeof input.routingGroupId === "string" && input.routingGroupId.trim() ? input.routingGroupId.trim() : undefined;
+    const create = () => this.store.createTask({ title, workspaceId: workspace.id, topicId: topic?.id ?? null, column, lead: input.lead === true, ...(localLead ? { leadMode: "local" as const } : {}), ...(routingGroupId ? { routingGroupId } : {}), managerTaskId, description, firstMessage, firstMessageAttachments });
     const appointments = new BotLeadStore(this.store);
     let managedCard = localLead && column !== "todo";
     for (let id = managerTaskId; id && !managedCard; id = this.store.getTask(id)?.managerTaskId ?? null) {
@@ -384,7 +385,7 @@ export class TasksFeature extends Feature<"canvases" | "config" | "mcp" | "remot
     return this.updateTask(id, patch);
   }
 
-  updateTask(id: Id, patch: { title?: unknown; description?: unknown; firstMessage?: unknown; lead?: unknown; managerTaskId?: unknown; relayAuto?: unknown; column?: unknown; workspaceId?: unknown; topicId?: unknown }): Task {
+  updateTask(id: Id, patch: { title?: unknown; description?: unknown; firstMessage?: unknown; lead?: unknown; routingGroupId?: unknown; managerTaskId?: unknown; relayAuto?: unknown; column?: unknown; workspaceId?: unknown; topicId?: unknown }): Task {
     if ((patch.column === "done" || patch.managerTaskId || patch.lead === true) && isPlaneBotWorker(this.store, id)) {
       if (patch.managerTaskId || patch.lead === true) throw new HostError("conflict", "Plane Bot 执行任务由用户直接验收。");
       const result = this.latestDelivery(id);
@@ -393,7 +394,7 @@ export class TasksFeature extends Feature<"canvases" | "config" | "mcp" | "remot
     const current = this.requireTask(id);
     if (current.remote) throw new HostError("read_only", `这是 ${current.remote.name} 上的远程任务：状态、说明和专题跟着那台电脑走，这里不能改（名字可以改，会改到那边）`);
     if (patch.lead === true && current.leadMode !== "local" && !new BotLeadStore(this.store).currentTerm(id)) appointmentRequired(id);
-    const clean: Partial<Pick<Task, "title" | "column" | "workspaceId" | "topicId" | "description" | "firstMessage" | "firstMessageAttachments" | "lead" | "relayAuto" | "managerTaskId">> = {};
+    const clean: Partial<Pick<Task, "title" | "column" | "workspaceId" | "topicId" | "description" | "firstMessage" | "firstMessageAttachments" | "lead" | "routingGroupId" | "relayAuto" | "managerTaskId">> = {};
     const children = this.store.listTasks().filter((t) => t.managerTaskId === id);
     if (patch.lead === false && children.length) throw new HostError("conflict", "请先转交或解除所有直属任务，再取消主控。");
     const nextTopic = patch.topicId === undefined ? current.topicId : (patch.topicId === null || patch.topicId === "" ? null : String(patch.topicId));
@@ -462,6 +463,9 @@ export class TasksFeature extends Feature<"canvases" | "config" | "mcp" | "remot
     if (patch.topicId !== undefined) {
       const topicId = patch.topicId === null || patch.topicId === "" ? null : this.requireLiveTopic(String(patch.topicId)).id;
       if (topicId !== current.topicId) clean.topicId = topicId;
+    }
+    if (patch.routingGroupId !== undefined) {
+      clean.routingGroupId = patch.routingGroupId === null || patch.routingGroupId === "" ? null : String(patch.routingGroupId).trim();
     }
     const reassigning = clean.managerTaskId !== undefined && clean.managerTaskId !== (current.managerTaskId ?? null);
     const startingTopicTask = !!nextTopic && current.column === "todo" && clean.column === "doing";

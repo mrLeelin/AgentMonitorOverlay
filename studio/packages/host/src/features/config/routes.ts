@@ -15,6 +15,7 @@ export function configRoutes(service: HostService): Route[] {
     }),
     route("GET /api/usage", ({ query }) => service.config.usage(query.get("refresh") === "1")),
     route("PUT /api/settings", ({ body }) => service.config.updateSettings(obj(body))),
+    route("POST /api/routing/generate", ({ body }) => service.config.generateRouting(obj(body))),
     route("GET /api/profiles/:id/choices", ({ params, query }) => service.config.choices(params.id!, query.get("refresh") === "1")),
     route("GET /api/sessions/:id/choices", ({ params }) => service.config.sessionChoices(params.id!)),
     route("GET /api/credentials", () => service.config.credentials()),

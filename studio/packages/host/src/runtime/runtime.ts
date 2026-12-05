@@ -306,7 +306,7 @@ export class RuntimeRouter extends EventEmitter<RuntimeEvents> implements Sessio
   async replyOnly(input: ReplyOnlyInput): Promise<string> {
     const runtime = this.forProfile(input.profileId);
     if (!runtime) throw profileGone(input.profileId);
-    if (!runtime.replyOnly) throw new Error("这个模型渠道暂不支持记忆整理。");
+    if (!runtime.replyOnly) throw new Error("这个模型渠道暂不支持独立文本推理。");
     return runtime.replyOnly(input);
   }
 

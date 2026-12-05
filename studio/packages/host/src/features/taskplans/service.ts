@@ -10,6 +10,7 @@ import { keepsAcceptance } from "../../runtime/message-purpose.js";
 import { normalizeSparsePaths, TaskPlanWorktrees } from "./worktrees.js";
 import { assertPlaneManagedBase, planeManagedScope, usesPlaneLeadTree, usesPlaneSharedCheckout, usesPlaneSharedTree, usesPlaneSharedUnity, type PlaneManagedScope } from "../../store/plane-bot.js";
 import { leadHomeInPlace, leadPolicyRoot, usesLeadTree } from "../../store/lead-tree.js";
+import { resolveLeadRoutingGroup, resolveRouteAssignment } from "../config/routing-resolve.js";
 
 const SUMMARY_MAX = 2000;
 const FIRST_MESSAGE_MAX = 20_000;
@@ -143,6 +144,8 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "sessions"
     if (!Array.isArray(input.tasks) || !input.tasks.length) throw new HostError("bad_request", "tasks must list at least one task");
     if (input.tasks.length > TASK_PLAN_MAX_TASKS) throw new HostError("bad_request", `at most ${TASK_PLAN_MAX_TASKS} tasks in one proposal`);
     const defaultWs = facts.task?.workspaceId ?? facts.topic?.workspaceIds[0] ?? this.commonWorkspace().id;
+    const callerSession = this.requireSession(sessionId);
+    const pinnedDefaults = new Set<string>();
     const tasks: PlannedTask[] = [];
     for (const [i, t] of (input.tasks as Array<Record<string, unknown>>).entries()) {
       if (!t || typeof t !== "object") throw new HostError("bad_request", `task ${i + 1} is not an object`);
@@ -158,10 +161,24 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "sessions"
       if (facts.role === "topic" && (t.lead || leadBotId)) throw new HostError("bad_request", "专题提案可以创建执行任务。请在新建任务页选择专题后开启「主控任务」，或在团队工单接单时选择机器人带队。");
       const execution = plannedExecution(t.execution);
       const firstMessage = optionalText(t.firstMessage, `task ${key}: firstMessage`, FIRST_MESSAGE_MAX);
-      // model: an account, or "<account>/<model>"; effort: checked against the model it will run (as session_start).
-      const picked = t.model === undefined || t.model === "" ? { profileId: this.requireSession(sessionId).profileId } : await this.f.sessions.modelByRef(String(t.model));
-      const effort = typeof t.effort === "string" && t.effort.trim() ? await this.f.sessions.effortFor(picked.profileId, picked.model, t.effort.trim()) : undefined;
-      const options = picked.model || effort ? { ...(picked.model ? { model: picked.model } : {}), ...(effort ? { effort } : {}) } : undefined;
+      const routeRef = typeof t.route === "string" ? t.route.trim() : "";
+      const activeGroup = facts.role === "lead" && !t.lead && !leadBotId ? resolveLeadRoutingGroup(this.host, facts.task) : null;
+      const inherit = t.model === undefined || t.model === "";
+      const routed = activeGroup && (routeRef || inherit) ? resolveRouteAssignment(this.host, activeGroup, routeRef || "fallback") : null;
+      // An exact model selection remains fixed while the task waits for prerequisites.
+      const picked = routed
+        ? await this.f.sessions.modelByRef(routed.model ? `${routed.profileId}/${routed.model}` : routed.profileId, { pinDefault: true, defaultProfileId: routed.profileId })
+        : inherit
+          ? { profileId: callerSession.profileId, model: callerSession.options.model }
+          : await this.f.sessions.modelByRef(String(t.model), { pinDefault: true, defaultProfileId: callerSession.profileId });
+      if (!t.lead && !leadBotId) this.requireDispatchProfile(picked.profileId);
+      if (picked.model && !routed && (inherit || "isDefault" in picked && picked.isDefault)) pinnedDefaults.add(key);
+      const rawEffort = typeof t.effort === "string" && t.effort.trim() ? t.effort.trim() : routed?.effort;
+      const effort = rawEffort ? await this.f.sessions.effortFor(picked.profileId, picked.model, rawEffort) : undefined;
+      const fast = routed?.fast;
+      const options = picked.model || effort || typeof fast === "boolean"
+        ? { ...(picked.model ? { model: picked.model } : {}), ...(effort ? { effort } : {}), ...(typeof fast === "boolean" ? { fast } : {}) }
+        : undefined;
       const dependsOn = Array.isArray(t.dependsOn) ? t.dependsOn.map(String) : [];
       const contextBasis = plannedBasis(t.contextBasis);
       if (contextBasis) this.f.sharedContext.validatePlanBasis(sessionId, contextBasis);
@@ -174,7 +191,12 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "sessions"
     if (current.task) this.assertLead(sessionId, current.task.id, term ?? undefined);
     if (plane) this.checkPlanePlan(current.task!.id, plane.plan_hash, tasks);
     const topicTitle = input.topicTitle === undefined ? undefined : optionalText(input.topicTitle, "topicTitle", 100);
-    const requestKey = createHash("sha256").update(JSON.stringify({ summary, topicTitle, tasks, planePlanHash: plane?.plan_hash })).digest("hex");
+    // Existing receipts normalized omitted models and explicit channel defaults to no model selection.
+    // Keep their replay fingerprint while storing the exact model on newly created cards.
+    const requestTasks = tasks.map((task) => pinnedDefaults.has(task.key)
+      ? { ...task, options: task.options?.effort ? { effort: task.options.effort } : undefined }
+      : task);
+    const requestKey = createHash("sha256").update(JSON.stringify({ summary, topicTitle, tasks: requestTasks, planePlanHash: plane?.plan_hash })).digest("hex");
     // Capture the real turn before model lookup awaits. New turns may repeat the same work intentionally.
     if (!operationKey && turn && this.store.findItems(sessionId, "turn", {}, { newest: true, limit: 1 })[0]?.id !== turn.id) throw new HostError("conflict", "提案期间会话回合已变化，请在当前回合重新提案。");
     const sameOperation = operationId ? this.store.listTaskPlans().filter((p) => p.operationId === operationId && p.fromTaskId === (facts.task?.id ?? null) && p.topicId === (current.topic?.id ?? null)
@@ -473,10 +495,14 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "sessions"
       if (this.pausedStart(entry) || task.column !== "todo" || this.f.tasks.hasStartingSession(taskId)) return;
       const sessions = this.store.listSessions({ taskId });
       if (sessions.some((s) => this.store.hasWorkInput(s.id))) { this.dropPending(taskId); return; }
-      const prior = sessions.find((s) => s.kind === "main" && !s.archivedAt && s.writer !== "archived" && (!checkout || s.cwd === checkout.cwd));
+      const prior = sessions.find((s) => s.kind === "main" && !s.archivedAt && s.writer !== "archived" &&
+        (!checkout || s.cwd === checkout.cwd) && s.profileId === entry.profileId &&
+        (!entry.options?.model || s.options.model === entry.options.model) &&
+        (!entry.options?.effort || s.options.effort === entry.options.effort));
       if (prior && (sessionMoving(prior) || this.f.sessions.inbox.isPaused(prior.id))) return;
       const dependencies = this.prerequisiteIds(task, entry).map((id) => this.store.getTask(id));
       if (dependencies.some((dep) => !dep || !this.finished(dep, task!)) || (checkout && this.worktrees.view(taskId).waiting.length)) return;
+      this.requireDispatchProfile(entry.profileId);
       if (checkout) this.worktrees.assertStartable(taskId, checkout.cwd);
       const results = dependencies.flatMap((dep) => this.acceptedPrerequisite(taskId, dep!.id) ?? []);
       this.host.transaction(() => {
@@ -485,7 +511,10 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "sessions"
         this.f.tasks.updateTask(taskId, { column: "doing" });
       });
       const text = withPrerequisiteDeliveries(entry.text, results);
-      const beforeDispatch = () => this.verifyDispatch(entry, results);
+      const beforeDispatch = () => {
+        this.verifyDispatch(entry, results);
+        this.requireDispatchProfile(entry.profileId);
+      };
       this.host.dispatchTiming.log("worker-checkout-ready", { planId, taskId, checkoutReadyAt, hasWorktree: !!checkout, elapsedMs: checkoutMs });
       stopTiming = this.host.dispatchTiming.expectFirstWork({ kind: "worker", taskId, planId, ...(prior ? { sessionId: prior.id } : {}) });
       if (prior) await this.f.sessions.sendMessage(prior.id, text, [], [], { purpose: "work", beforeDispatch });
@@ -664,6 +693,13 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "sessions"
       task.execution = execution ?? { kind: "worktree", baseCommit: scope.base_commit };
     }
     return scope;
+  }
+
+  private requireDispatchProfile(id: Id): void {
+    const profile = this.requireProfile(id);
+    if (profile.hidden || profile.unavailable) {
+      throw new HostError("bad_request", `执行渠道「${profile.label}」当前不可用${profile.unavailable ? `：${profile.unavailable}` : ""}。请用 task_plan_models 核对可用的执行渠道。`);
+    }
   }
 
   /** What a plan's dependsOn may name besides its own keys (2026-11-17): the live tasks of its topic. */
