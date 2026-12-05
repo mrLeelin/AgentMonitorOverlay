@@ -44,6 +44,7 @@ import "../chat/goal.css";
 
 /** 接续已有会话 runs on this profile only: the outside sessions are the local Claude Code login's. */
 const CLAUDE_SUBSCRIPTION = "claude-subscription";
+type DraftPicker = "project" | "topic" | "routing";
 
 /** The same folder, case and slashes aside (Windows paths as the Host gives them). */
 const sameDir = (a: string, b: string) => a.replaceAll("\\", "/").replace(/\/+$/, "").toLowerCase() === b.replaceAll("\\", "/").replace(/\/+$/, "").toLowerCase();
@@ -86,7 +87,7 @@ export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], pr
   const rows = useDraftChoices({ draft, update, workspaces, topics, tasks });
   const projects = rows.projects;
   const [drawer, setDrawer] = useState(false);
-  const [picking, setPicking] = useState<{ kind: "project" | "topic"; query: string } | null>(null);
+  const [picking, setPicking] = useState<{ kind: DraftPicker; query: string } | null>(null);
   const [titleOpen, setTitleOpen] = useState(() => !!draft.title);
   const titleInput = useRef<HTMLInputElement>(null);
   useEffect(() => {
@@ -104,6 +105,7 @@ export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], pr
   const [error, setError] = useState("");
   const [pendingGoal, setPendingGoal] = useState(() => dialog ? null : readPendingGoalStart());
   const input = useRef<ResourceInputHandle>(null);
+  const routingButton = useRef<HTMLButtonElement>(null);
   // Images and files pasted, dropped or picked go with the first sentence (2026-10-19); they are not kept in the draft.
   const attach = useAttachments(link, { text: draft.text, insert: (text) => input.current?.insert(text) });
   const [dragging, setDragging] = useState(false);
@@ -114,6 +116,12 @@ export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], pr
   const executor = draft.executor;
   const topic = rows.topic;
   const localLead = !dialog && !!topic && !!draft.localLead;
+  const routingConfig = settings?.routingConfig;
+  const routingGroups = routingConfig?.groups ?? [];
+  const routingGroup = routingGroups.find((group) => group.id === draft.routingGroupId);
+  const defaultRoutingGroup = routingGroups.find((group) => group.id === routingConfig?.defaultGroupId);
+  const defaultRoutingLabel = defaultRoutingGroup ? `默认（${defaultRoutingGroup.name}）` : "不指定";
+  const routingLabel = routingGroup?.name ?? defaultRoutingLabel;
   const eligibleProfiles = botProfiles(profiles);
   const executorBots = bots.filter((bot) => bot.enabled && eligibleProfiles.some((p) => p.id === bot.profileId));
   const executorBot = executorBots.find((bot) => bot.id === executor?.id);
@@ -204,12 +212,23 @@ export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], pr
   const selectedProject = projects.find((w) => w.id === draft.projectId);
   const worktreeWhere = worktree ? `（独立工作树 · ${worktree.branch ?? "当前提交"}）` : leadWorktreeOn && selectedProject ? "（共用工作树）" : "";
   const where = `${draft.projectId ? `在 ${selectedProject?.name ?? "?"}${worktreeWhere} 里运行` : "不指定项目：在公共目录里运行"}${topic ? ` · 放进「${topic.title}」` : ""}`;
-  const openPickerOnType = (kind: "project" | "topic") => (e: React.KeyboardEvent<HTMLButtonElement>) => {
+  const openPickerOnType = (kind: DraftPicker) => (e: React.KeyboardEvent<HTMLButtonElement>) => {
     if (e.key.length === 1 && /\S/.test(e.key) && !e.ctrlKey && !e.altKey && !e.metaKey) {
       e.preventDefault();
       setPicking({ kind, query: e.key });
     }
   };
+  const currentPicker = picking && {
+    project: { noun: "项目", choices: rows.projectChoices, selected: draft.projectId, noneLabel: "不选", onPick: rows.pickProject },
+    topic: { noun: "专题", choices: rows.topicChoices, selected: draft.topicId, noneLabel: "不选", onPick: rows.pickTopic },
+    routing: {
+      noun: "派工组",
+      choices: routingGroups.map(({ id, name }) => ({ id, name, hint: "", group: "all" as const })),
+      selected: routingGroup?.id ?? null,
+      noneLabel: defaultRoutingLabel,
+      onPick: (id: string | null) => update({ routingGroupId: id }),
+    },
+  }[picking.kind];
 
   async function submit(file: boolean) {
     if (busy) return;
@@ -233,6 +252,7 @@ export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], pr
       const { text, ids: images } = resourceMessage(draftText(draft), attach.images);
       const setups = draft.refs ? subSessionSetups(draft.text, new Map(Object.entries(draft.refs))) : [];
       const { refs: _refs, ...rest } = draft;
+      if (routingConfig && !routingGroup) delete rest.routingGroupId;
       // An older Host has no shared lead tree (2026-12-02): it is not offered the choice, so it gets none.
       if (!settings?.leadTrees) delete rest.leadWorktree;
       const title = rest.title.trim() || (resume ? resume.title : resourceTitle(draft.text)) || "";
@@ -439,6 +459,16 @@ export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], pr
                   </span>
                   <span className={localLead ? "draft-pill-v" : undefined}>主控任务</span>
                 </label>
+              )}
+              {localLead && routingGroups.length > 0 && (
+                <button ref={routingButton} type="button" className="draft-pill active"
+                  aria-label={`主控派工组：${routingLabel}`} aria-haspopup="dialog" aria-expanded={picking?.kind === "routing"}
+                  title={routingLabel} disabled={busy}
+                  onClick={() => setPicking({ kind: "routing", query: "" })} onKeyDown={openPickerOnType("routing")}>
+                  <span className="draft-pill-k">派工组</span>
+                  <span className="draft-pill-v">{routingLabel}</span>
+                  <IconChevronDown />
+                </button>
               )}
               {!titleOpen && (
                 <button
@@ -783,27 +813,26 @@ export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], pr
           }}
         />
       )}
-      {picking && (
+      {picking && currentPicker && (
         <ChoicePicker
-          noun={picking.kind === "topic" ? "专题" : "项目"}
-          choices={picking.kind === "topic" ? rows.topicChoices : rows.projectChoices}
-          selected={picking.kind === "topic" ? draft.topicId : draft.projectId}
+          {...currentPicker}
           initialQuery={picking.query}
-          noneLabel="不选"
           footerAction={picking.kind === "project" && window.amo?.pickDirectory ? (
             <button type="button" className="link-btn" onClick={() => { setPicking(null); void addProject(); }}>
               + 添加项目
             </button>
           ) : undefined}
           onPick={(id) => {
-            if (picking.kind === "topic") rows.pickTopic(id);
-            else rows.pickProject(id);
+            currentPicker.onPick(id);
             setPicking(null);
             requestAnimationFrame(() => input.current?.focus());
           }}
           onClose={() => {
             setPicking(null);
-            requestAnimationFrame(() => input.current?.focus());
+            requestAnimationFrame(() => {
+              if (picking.kind === "routing") routingButton.current?.focus();
+              else input.current?.focus();
+            });
           }}
         />
       )}

@@ -1,4 +1,4 @@
-import { botMascotAvatar, botMascotId, defaultBotPermission, PICKABLE_BOT_MASCOT_IDS, projectWorkspaces, supportsReadOnlyBotRuntime, type BotInput, type ModelProfile, type Workspace } from "@amo-studio/protocol";
+import { botMascotAvatar, botMascotId, defaultBotPermission, PICKABLE_BOT_MASCOT_IDS, projectWorkspaces, supportsReadOnlyBotRuntime, type BotInput, type ModelProfile, type RoutingConfig, type Workspace } from "@amo-studio/protocol";
 import { useId, useRef, useState } from "react";
 import { IconChevronDown, IconChevronRight, IconEnvironment } from "../chat/icons.js";
 import { EffortPicker } from "../chat/EffortPicker.js";
@@ -108,7 +108,9 @@ export function BotModelField({ link, profiles, draft, change, disabled }: { lin
   </>;
 }
 
-export function BotLocalFields({ workspaces, draft, change, disabled }: { workspaces: readonly Workspace[]; draft: BotInput; change: ChangeBotDraft; disabled: boolean }) {
+export function BotLocalFields({ workspaces, draft, change, disabled, routingConfig }: { workspaces: readonly Workspace[]; draft: BotInput; change: ChangeBotDraft; disabled: boolean; routingConfig?: RoutingConfig }) {
+  const groups = routingConfig?.groups ?? [];
+  const defaultGroup = groups.find((g) => g.id === routingConfig?.defaultGroupId);
   return <div className="bot-form-grid">
     <div className="bot-form-field"><span>运行位置</span><span className="bot-device-field"><IconEnvironment /> 本地 Windows</span></div>
     <label className="bot-form-field">默认项目
@@ -117,5 +119,13 @@ export function BotLocalFields({ workspaces, draft, change, disabled }: { worksp
         {projectWorkspaces(workspaces).map((workspace) => <option key={workspace.id} value={workspace.id}>{workspace.name}</option>)}
       </select>
     </label>
+    {groups.length > 0 && (
+      <label className="bot-form-field">主控派工组
+        <select className="field" value={draft.routingGroupId ?? ""} disabled={disabled} onChange={(event) => change("routingGroupId", event.target.value || null)}>
+          <option value="">{defaultGroup ? `沿用全局默认（${defaultGroup.name}）` : "沿用全局默认（未设置）"}</option>
+          {groups.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
+        </select>
+      </label>
+    )}
   </div>;
 }

@@ -22,6 +22,8 @@ export interface TaskDraft {
   options: Omit<SessionOptions, "model">;
   /** Coordinate a task in the selected topic with a local read-only session. */
   localLead?: boolean;
+  /** Optional routing group id referenced when localLead is true; null/absent uses global default. */
+  routingGroupId?: string | null;
   /** 总主控的共享执行树 (2026-12-02): false keeps the lead and its cards in the project folder; unset means one shared tree. */
   leadWorktree?: false;
   /** Explicit Goal mode; the first sentence is the native objective. */
@@ -171,7 +173,7 @@ export async function submitDraft(link: HostLink, draft: TaskDraft, file: boolea
     ...(draft.title.trim() ? { title: draft.title.trim() } : file || goal ? { title: text.split("\n")[0]!.slice(0, 60) } : {}),
     workspaceId: draft.projectId,
     topicId: draft.topicId,
-    ...(localLead ? { lead: true, leadMode: "local" as const, ...(draft.leadWorktree === false ? { leadWorktree: false } : {}) } : {}),
+    ...(localLead ? { lead: true, leadMode: "local" as const, ...(draft.routingGroupId ? { routingGroupId: draft.routingGroupId } : {}), ...(draft.leadWorktree === false ? { leadWorktree: false } : {}) } : {}),
     // The native setter may fail after the task exists. Keep the objective visible on that task too.
     ...(goal ? { description: text } : {}),
     ...(worktree ? { worktree } : {}),

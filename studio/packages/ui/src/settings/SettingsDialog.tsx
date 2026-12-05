@@ -5,6 +5,7 @@ import { setThemePref, THEME_LABELS, useThemePref, type ThemePref } from "../lib
 import { ModelsPage } from "./ModelsPage.js";
 import { NetworkPage } from "./NetworkPage.js";
 import { SubsessionPage } from "./SubsessionPage.js";
+import { RoutingGroupsPage } from "./RoutingGroupsPage.js";
 import { FeaturesSection } from "./FeaturesSection.js";
 import { DevUiSection } from "./DevUi.js";
 import { ExperimentalSection } from "./ExperimentalSection.js";
@@ -52,6 +53,7 @@ const PAGES = [
   { id: "scratchpad", group: "general", layout: "form", label: "便签", keywords: "随手记 快捷键" },
   { id: "models", group: "models", layout: "split", label: "模型与渠道", keywords: "渠道 Claude GPT Codex DeepSeek Pi Antigravity 登录 账号 密钥 API Key 常用预设 型号 排序 隐藏 压缩 Fast" },
   { id: "subsession", group: "models", layout: "split", label: "子会话", keywords: "型号 渠道 Fast 启动选项 权限 默认" },
+  { id: "routing", group: "models", layout: "wide", label: "主控派工组", keywords: "主控 派工 分组 行为池 模型 路由 合作 精密思考 codex AI生成" },
   { id: "prompt-templates", group: "models", layout: "wide", label: "提示词模板", keywords: "提示词 模板 prompt template 常用 新建 编辑 全局 项目" },
   { id: "quota", group: "models", layout: "wide", label: "额度", keywords: "用量 余额 订阅 GPT Claude DeepSeek 左下角" },
   { id: "stats", group: "models", layout: "stats", label: "用量统计", keywords: "用量 token 费用 花费 消耗 图表" },
@@ -73,6 +75,7 @@ export type SettingsPage = (typeof PAGES)[number]["id"];
 const INTROS: Partial<Record<SettingsPage, string>> = {
   scratchpad: "便签是独立的小程序，跟 Studio 一起安装。Studio 重启不会关掉它，它的设置也在它自己那里（托盘图标右键 → 设置…）。",
   subsession: "设置 AI 开子会话时的默认选项，以及如何使用每个模型。",
+  routing: "配置主控派发子任务时，各类行为由哪个模型负责。Bots、新建主控和升级主控可直接引用派工组。",
   "prompt-templates": "管理全局和各项目的常用提示词。在输入框中输入 /，选择「提示词模板…」即可粘入。",
   quota: "Studio 能跟踪的额度：GPT、Claude 订阅的用量，和设置了余额查询的渠道（在 设置 → 模型 里给渠道选查询方式）。左下角点开能看每个窗口剩多少、什么时候重置。",
   mcp: "会话除了 Studio 自带的 amo，还能用哪些 MCP。这里是全局的默认；某个项目可以在「编辑项目」里另外开关，某个会话可以在输入框上方的「MCP」按钮里开关。改了以后，正在运行的 Claude 会话下一次调用工具就能用上 Studio 里加的；换掉本机配置的那几个，要等这一轮回复结束后从下一条消息起生效。DeepSeek 会话从下一条消息起生效。Codex 只用 Studio 里加的、全局开着的，要等 Codex 下次启动（比如重启 Studio）才生效，也不能按项目或会话开关。",
@@ -325,6 +328,7 @@ export function SettingsDialog({ link, state, settings, page: startPage, startBo
 
                   {page === "models" && <ModelsPage link={link} settings={settings} />}
                   {page === "subsession" && <SubsessionPage link={link} settings={settings} />}
+                  {page === "routing" && <RoutingGroupsPage link={link} settings={settings} />}
                   {page === "prompt-templates" && <PromptTemplateManager link={link} projects={state.workspaces.filter((w) => !isCommon(w))} />}
                   {page === "quota" && <QuotaPage link={link} settings={settings} />}
                   {page === "stats" && <StatsPage link={link} />}

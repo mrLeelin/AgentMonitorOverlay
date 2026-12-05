@@ -103,20 +103,22 @@ export function ModelDrawer({ profiles, choices, pick, onPick, note }: {
               <Mark profile={p} small />
               {p.label}
             </span>
-            {c === undefined && <span className="drawer-note">正在读取…</span>}
-            {(c === null || c?.models.length === 0) && (
-              <button type="button" className="chip small" aria-pressed={samePick(pick, { profileId: p.id, model: null })} onClick={() => onPick({ profileId: p.id, model: null }, true)}>
-                默认
-              </button>
-            )}
-            {c?.models.map((m) => {
-              const pressed = pick.profileId === p.id && (pick.model === m.id || (pick.model === null && !!m.isDefault));
-              return (
-                <button key={m.id} type="button" className="chip small" aria-pressed={pressed} title={m.description} onClick={() => onPick({ profileId: p.id, model: m.id }, !!m.isDefault)}>
-                  {m.label}
+            <div className="drawer-models">
+              {c === undefined && <span className="drawer-note">正在读取…</span>}
+              {(c === null || c?.models.length === 0) && (
+                <button type="button" className="chip small" aria-pressed={samePick(pick, { profileId: p.id, model: null })} onClick={() => onPick({ profileId: p.id, model: null }, true)}>
+                  默认
                 </button>
-              );
-            })}
+              )}
+              {c?.models.map((m) => {
+                const pressed = pick.profileId === p.id && (pick.model === m.id || (pick.model === null && !!m.isDefault));
+                return (
+                  <button key={m.id} type="button" className="chip small" aria-pressed={pressed} title={m.description} onClick={() => onPick({ profileId: p.id, model: m.id }, !!m.isDefault)}>
+                    {m.label}
+                  </button>
+                );
+              })}
+            </div>
           </div>
         );
       })}

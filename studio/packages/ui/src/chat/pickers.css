@@ -43,6 +43,7 @@ kbd {
 .model-drawer { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px 12px; border-top: 1px solid var(--border); background: var(--panel-raised); }
 .drawer-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .drawer-acct { width: 104px; flex: none; display: flex; align-items: center; gap: 6px; font-size: var(--fs-cap); color: var(--text-dim); }
+.drawer-models { display: contents; }
 .drawer-note { font-size: var(--fs-cap); color: var(--text-faint); }
 .chip.small { height: 24px; padding: 0 8px; font-size: var(--fs-cap); }
 .chip.none[aria-pressed="true"] { border-color: var(--border-strong); background: var(--panel); color: var(--text); font-weight: 500; }

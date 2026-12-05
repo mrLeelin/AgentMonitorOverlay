@@ -86,7 +86,9 @@ export function LeadAppointment({ directory, seed, onClose, onReceipt }: { direc
   // 总主控的共享执行树 (2026-12-02): on by default for a task becoming a top lead; off keeps everyone in the project folder.
   // Offered only by a Host that has it (an older one would ignore the choice).
   const [useWorktree, setUseWorktree] = useState(true);
-  const leadTrees = useSettings(link)?.leadTrees === true;
+  const liveSettings = useSettings(link);
+  const leadTrees = liveSettings?.leadTrees === true;
+  const routingConfig = liveSettings?.routingConfig;
   const [newBotName, setNewBotName] = useState("");
   const [profileId, setProfileId] = useState(eligibleProfiles.find((profile) => profile.id === seed.profileId)?.id ?? eligibleProfiles[0]?.id ?? "");
   const [busy, setBusy] = useState(false);
@@ -129,6 +131,12 @@ export function LeadAppointment({ directory, seed, onClose, onReceipt }: { direc
     if (storageKey) writeStored(storageKey, id);
     pending.current = true; setBusy(true); setError("");
     try {
+      if (intent === "upgrade" && original && !original.routingGroupId && routingConfig?.groups.length) {
+        const nextGroupId = selectedBot?.routingGroupId || routingConfig.defaultGroupId;
+        if (nextGroupId) {
+          await call(link, "PATCH /api/tasks/:id", { id: original.id }, { routingGroupId: nextGroupId });
+        }
+      }
       const result = await call(link, "POST /api/bot-leads/appointments", {}, { ...input, operationId: id });
       if (storageKey) writeStored(storageKey, result.operationId);
       onReceipt(result);

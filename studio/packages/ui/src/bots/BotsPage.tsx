@@ -143,6 +143,7 @@ function BotSettingsEditor({ bot: selected, initialSection, link, state, enabled
   const { id } = selected;
   const save = botSettingsSave(link, selected);
   const { bot, changes, saving, saved, error } = useSyncExternalStore(save.subscribe, save.read);
+  const liveSettings = useSettings(link);
   const draft: BotInput = { ...bot, ...changes };
   const { change } = save;
   const [textEdit, editText] = useState<{ field: "name" | BotMarkdownField; value: string }>();
@@ -296,7 +297,7 @@ function BotSettingsEditor({ bot: selected, initialSection, link, state, enabled
           <div className="bot-editor-runtime">
             <BotModelField link={link} profiles={state.profiles} draft={draft} change={change} disabled={busy} />
             {selected.homeSessionId && <small className="settings-hint">点「新建主聊天」即可在主聊天中使用新的运行配置。</small>}
-            <BotLocalFields workspaces={state.workspaces} draft={draft} change={change} disabled={busy} />
+            <BotLocalFields workspaces={state.workspaces} draft={draft} change={change} disabled={busy} routingConfig={liveSettings?.routingConfig} />
           </div>
         </section>
         {!workspace && <button className="link-btn bot-settings-delete" type="button" disabled={busy || saving} onClick={deleteBot}>删除 Bot…</button>}
