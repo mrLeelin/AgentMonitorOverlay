@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { removeTempDir } from "@amo-studio/testkit";
-import { CLAUDE_PERMISSIONS, claudePermissionMode, codexPermission, codexPermissions, codexWindowsSandbox } from "./choices.js";
+import { ANTIGRAVITY_PERMISSIONS, CLAUDE_PERMISSIONS, claudePermissionMode, claudePermissions, codexPermission, codexPermissions, codexWindowsSandbox, DEEPSEEK_PERMISSIONS, dispatchPermissionId, DSH_PERMISSIONS, PI_PERMISSIONS, supportsDispatchPermission } from "./choices.js";
 
 describe("Codex permissions", () => {
   it("maps each option to an approval policy and a sandbox, defaulting to ask-every-command", () => {
@@ -40,6 +40,25 @@ describe("Claude permissions", () => {
     expect(claudePermissionMode("auto")).toBe("auto");
     // Modes Studio does not offer fall back (dontAsk would deny what is not pre-approved, without a card).
     expect(claudePermissionMode("dontAsk")).toBe("default");
+  });
+});
+
+describe("dispatch permissions", () => {
+  it("maps Studio workspace-write uniformly to each runtime's direct writable mode", () => {
+    const cases = [
+      { runtime: "codex", permissions: codexPermissions(null), readOnly: true, writeId: "workspace-write" },
+      { runtime: "dsh", permissions: DSH_PERMISSIONS, readOnly: true, writeId: "workspace-write" },
+      { runtime: "claude", permissions: CLAUDE_PERMISSIONS, readOnly: true, writeId: "bypassPermissions" },
+      { runtime: "claude", permissions: claudePermissions("https://provider.example"), readOnly: true, writeId: "bypassPermissions" },
+      { runtime: "deepseek", permissions: DEEPSEEK_PERMISSIONS, readOnly: true, writeId: "full-access" },
+      { runtime: "antigravity", permissions: ANTIGRAVITY_PERMISSIONS, readOnly: false, writeId: "full-access" },
+      { runtime: "pi", permissions: PI_PERMISSIONS, readOnly: false, writeId: "full-access" },
+    ] as const;
+    for (const c of cases) {
+      expect(dispatchPermissionId(c.runtime, "workspace-write")).toBe(c.writeId);
+      expect(supportsDispatchPermission(c.runtime, c.permissions, "workspace-write")).toBe(true);
+      expect(supportsDispatchPermission(c.runtime, c.permissions, "read-only")).toBe(c.readOnly);
+    }
   });
 });
 

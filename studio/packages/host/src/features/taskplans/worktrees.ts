@@ -417,6 +417,9 @@ export class TaskPlanWorktrees {
   /** The task works in its top lead's shared tree (a Plane job's, or a topic lead's), not in a checkout of its own. */
   sharesTree(taskId: Id): boolean { return this.owner(taskId) !== taskId; }
 
+  /** The task owns a dedicated per-card checkout rather than the shared tree or the project folder. */
+  hasOwnCheckout(taskId: Id): boolean { return this.owner(taskId) === taskId && !!this.read(taskId); }
+
   private read(key: Id): WorktreeSpec | null {
     return JSON.parse(this.store.getKv(KEY + key)?.value ?? "null") as WorktreeSpec | null;
   }
@@ -441,22 +444,34 @@ export class TaskPlanWorktrees {
     return this.store.listTasks().filter((task) => this.owner(task.id) === key);
   }
 
-  async removeManagedCheckout(entry: ManagedCheckout, head: string, remove: () => Promise<void>): Promise<void> {
+  async removeManagedCheckout(entry: ManagedCheckout, head: string, remove: (preserveAs?: string) => Promise<void>, force?: { planeResultId?: Id }): Promise<void> {
     const spec = this.read(entry.key);
-    if (!spec?.ready || spec.target?.id !== entry.id || this.opening.has(entry.key) || this.reclaiming.has(entry.key)) {
+    if (this.opening.has(entry.key) || this.reclaiming.has(entry.key)) {
+      throw new HostError("conflict", "工作树正在准备或回收，请稍后重试。");
+    }
+    if (spec?.target?.id !== entry.id || (!force && !spec.ready)) {
       throw new HostError("conflict", "工作树状态已变化，请刷新后重试。");
     }
     // Keep the exact checkout HEAD for a future allocation on a restored task.
-    this.save(entry.key, { ...spec, manualRemovalHead: head });
-    const removal = Promise.resolve().then(remove);
+    const reclamation = force?.planeResultId ? { resultId: force.planeResultId, head } : undefined;
+    this.save(entry.key, { ...spec, ...(reclamation ? { reclamation } : { manualRemovalHead: head }) });
+    const removal = Promise.resolve().then(() => remove(reclamation ? reclaimedRef(spec, head) : undefined));
     this.reclaiming.set(entry.key, removal);
     try {
       await removal;
-      this.save(entry.key, { ...spec, ready: undefined, manualRemovalHead: head });
+      this.save(entry.key, reclamation ? { ...spec, reclamation: { ...reclamation, removed: true } }
+        : { ...spec, ready: undefined, reclamation: undefined, manualRemovalHead: head });
     } catch (error) {
       this.save(entry.key, spec);
       throw error;
     } finally { this.reclaiming.delete(entry.key); }
+  }
+
+  finishInterruptedRemoval(entry: ManagedCheckout, head: string): void {
+    const spec = this.read(entry.key);
+    if (spec?.target?.id !== entry.id || this.opening.has(entry.key) || this.reclaiming.has(entry.key)) return;
+    if (spec.reclamation?.head === head) this.save(entry.key, { ...spec, reclamation: { ...spec.reclamation, removed: true } });
+    else if (spec.manualRemovalHead === head && spec.ready) this.save(entry.key, { ...spec, ready: undefined, reclamation: undefined });
   }
 
   private planeExecutionTrees(scope: PlaneManagedScope, result: TaskResult) {

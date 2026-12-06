@@ -2,7 +2,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ModelProfile, Task, Topic, Workspace } from "@amo-studio/protocol";
+import { TASK_DESCRIPTION_MAX, type ModelProfile, type Task, type Topic, type Workspace } from "@amo-studio/protocol";
 import { removeTempDir } from "@amo-studio/testkit";
 import { managesTask } from "../../core/role.js";
 import { roleCardFor } from "../guide/role.js";
@@ -67,7 +67,8 @@ describe("stored management ownership", () => {
 
   it("lets an executor recover the complete multiline contract beyond its role-card preview", async () => {
     const owner = task("完整契约"), worker = session(owner);
-    const description = "接口契约\n" + "金额必须是安全整数。".repeat(120) + "\n尾部要求：200元九折支付188元。";
+    const requirement = "金额必须是安全整数。";
+    const description = "接口契约\n" + requirement.repeat(Math.ceil(TASK_DESCRIPTION_MAX / requirement.length)) + "\n尾部要求：200元九折支付188元。";
     store.updateTask(owner.id, { description });
     const tool = amoToolsFor(service, { sessionId: worker.id }).find((t) => t.name === "task_get")!;
     const reply = await tool.run({ taskId: owner.id }) as { content: Array<{ text: string }> };

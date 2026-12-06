@@ -541,6 +541,9 @@ describe("task plans (拆任务提案)", () => {
       nonCodex.unavailable = undefined;
       const plan = await service.taskPlans.propose(leadSession.id, { ...input, tasks: [{ ...input.tasks[0], effort: "high" }] }, { deferStart: true });
       expect(plan.tasks).toMatchObject([{ profileId: "p-plain", options: { model: "fake-model", effort: "low" } }]);
+      const workerCard = roleCardFor(service, { taskId: plan.created![0]!.taskId, topicId: topic.id, workspaceId: alpha.id, kind: "main", runtime: "deepseek", title: "修一次简单校验" });
+      expect(workerCard).toContain("AMO_UNITY_RUN_ID");
+      expect(workerCard).toContain("不提供独立 Windows 用户");
     } finally {
       nonCodex.runtime = runtime;
       nonCodex.unavailable = unavailable;

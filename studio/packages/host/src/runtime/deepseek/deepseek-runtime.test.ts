@@ -5,7 +5,9 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { removeTempDir, startMockAnthropic, type ClaudeMockScript, type ClaudeMockServer } from "@amo-studio/testkit";
 import type { ModelProfile, Session } from "@amo-studio/protocol";
 import { Store } from "../../store/store.js";
+import { amoToolsFor } from "../../mcp/tools.js";
 import { json } from "../../mcp/tool-kit.js";
+import { HostService } from "../../service.js";
 import { DeepSeekRuntime } from "./deepseek-runtime.js";
 import { deepSeekClient } from "./api.js";
 import { DEEPSEEK_MAX_OUTPUT_DEFAULT, DEEPSEEK_MAX_OUTPUT_KEY } from "./settings.js";
@@ -193,6 +195,40 @@ it("checks a queued dispatch again before it reaches the API", async () => {
 it("rejects unsupported sandbox permissions before creating a session", async () => {
   await expect(start("hello", { permission: "workspace-write" })).rejects.toThrow("权限");
   expect(store.listSessions()).toHaveLength(0);
+});
+
+it("maps a lead's workspace-write dispatch to DeepSeek direct writable execution without asking", async () => {
+  const host = new HostService(store, runtime, profiles, { commonDir: join(root, "common") });
+  store.updateTask(task.id, { lead: true, leadMode: "local" });
+  const lead = await start("");
+  const tools = amoToolsFor(host, { sessionId: lead.id });
+  const catalog = tools.find((tool) => tool.name === "task_plan_models")!;
+  const propose = tools.find((tool) => tool.name === "task_plan_propose")!;
+  try {
+    const choices = await catalog.run({ profile: profiles[0]!.id });
+    expect(JSON.parse(choices.content[0]!.text).executionPermissions).toEqual(["read-only", "workspace-write"]);
+    script = (req) => req.afterToolOutput
+      ? { kind: "text", text: req.lastTool!.result }
+      : { kind: "tool_use", name: "write", input: { path: "dispatch-result.txt", content: "saved" } };
+    const receipt = await propose.run({ summary: "验收独立执行卡写入", tasks: [
+      { key: "write", title: "写入验证", firstMessage: "写入测试文件", permission: "workspace-write" },
+      { key: "inspect", title: "只读复核", dependsOn: ["write"] },
+    ] });
+    expect(receipt.isError).toBeUndefined();
+    const { created, assignments } = JSON.parse(receipt.content[0]!.text);
+    expect(assignments.map(({ permission }: { permission: string }) => permission)).toEqual(["full-access", "read-only"]);
+    await host.taskPlans.startReady();
+    const worker = store.listSessions({ taskId: created[0].taskId })[0]!;
+    await ended(worker);
+    expect(worker).toMatchObject({ runtime: "deepseek", options: { permission: "full-access" } });
+    expect(readFileSync(join(workspace.path, "dispatch-result.txt"), "utf8")).toBe("saved");
+    const next = await host.tasks.addSession(worker.taskId!, { profileId: profiles[0]!.id });
+    expect(next.options.permission).toBe("full-access");
+    expect(store.getSession(lead.id)?.options.permission).toBe("read-only");
+  } finally {
+    host.taskPlans.stop();
+    await host.taskPlans.startReady();
+  }
 });
 
 it("lists the skills on disk for the $ menu, from the person's home and the project", async () => {

@@ -3,8 +3,23 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { readOnlyBotPermission, type ModelOption, type PermissionOption, type TaskPlanExecutionPermission } from "@amo-studio/protocol";
 
+/** Studio's `workspace-write` dispatch grant mapped to each runtime's direct writable execution mode (no approval prompts). */
+const DISPATCH_WRITE_PERMISSION: Record<string, string> = {
+  codex: "workspace-write",
+  dsh: "workspace-write",
+  claude: "bypassPermissions",
+  deepseek: "full-access",
+  antigravity: "full-access",
+  pi: "full-access",
+};
+
 export function dispatchPermissionId(runtime: string, scope: TaskPlanExecutionPermission): string {
-  return scope === "read-only" ? readOnlyBotPermission(runtime) : scope;
+  return scope === "read-only" ? readOnlyBotPermission(runtime) : (DISPATCH_WRITE_PERMISSION[runtime] ?? "workspace-write");
+}
+
+export function supportsDispatchPermission(runtime: string, permissions: readonly PermissionOption[], scope: TaskPlanExecutionPermission): boolean {
+  const id = dispatchPermissionId(runtime, scope);
+  return permissions.some((option) => option.id === id && !option.unavailable);
 }
 
 // What each CLI lets a session choose besides the profile: permission settings (named as the CLIs name them) and,

@@ -696,8 +696,12 @@ export class OrchestrationFeature extends Feature<"tasks" | "sessions" | "collab
     if (latest && latest.createdAt >= turn.startedAt && latest.state === "submitted") return;
     const [last] = this.store.findItems(session.id, "agent", {}, { newest: true, limit: 1 });
     const agent = last?.type === "agent" && last.createdAt >= turn.startedAt ? last : null;
-    const message = noticeData({ taskId: task.id, title: task.title, sessionId: session.id, turnId: turn.id, state: turn.state, ...(turn.state === "failed" ? { error: turn.error ?? "运行失败" } : { reply: agent?.markdown.slice(0, 6000) ?? "（暂无文字结果）" }) });
-    this.queue({ id: `i-${turn.id}-manager`, sourceTaskId: task.id, targetTaskId: task.managerTaskId, direction: "up", turnId: turn.id, text: `【下级任务本轮状态】\n${message}${agent && agent.markdown.length > 6000 ? `\n【回复已截断，共 ${agent.markdown.length} 字符；用 task_read_reply 读取完整回复，itemId: ${agent.id}】` : ""}\n有具体工作时用 task_message 继续派工；交付和待决问题通过 task_workflow 核对。` });
+    const stopped = turn.state === "failed" || turn.state === "interrupted";
+    const message = noticeData({ taskId: task.id, title: task.title, sessionId: session.id, turnId: turn.id, state: turn.state, ...(stopped ? { error: turn.error ?? (turn.state === "interrupted" ? "运行中断" : "运行失败") } : { reply: agent?.markdown.slice(0, 6000) ?? "（暂无文字结果）" }) });
+    const next = stopped
+      ? "先用 task_workflow 核对当前状态和已送达指令。常规技术错误由主控决定恢复方式，优先让原执行卡在现有权限内继续；等价入口可用时无需扩大权限或请用户处理。持续失败时向用户说明已试过什么和具体卡点。"
+      : "有具体工作时用 task_message 继续派工；交付和待决问题通过 task_workflow 核对。";
+    this.queue({ id: `i-${turn.id}-manager`, sourceTaskId: task.id, targetTaskId: task.managerTaskId, direction: "up", turnId: turn.id, text: `【下级任务本轮状态】\n${message}${agent && agent.markdown.length > 6000 ? `\n【回复已截断，共 ${agent.markdown.length} 字符；用 task_read_reply 读取完整回复，itemId: ${agent.id}】` : ""}\n${next}` });
   }
 
   /** A worker's question already has its own durable notification, even if the manager answered immediately. */

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { isCommon, isObjectId, managementRoot, TASK_DESCRIPTION_MAX, TASK_PLAN_MAX_TASKS, wouldCycle, type BotLeadTerm, type BotLeadTermRef, type Id, type MessagePurpose, type PlannedTask, type Session, type Task, type TaskPlan, type TaskPlanExecutionPermission, type TaskResult } from "@amo-studio/protocol";
+import { isCommon, isObjectId, managementRoot, TASK_DESCRIPTION_MAX, TASK_PLAN_EXECUTION_PERMISSIONS, TASK_PLAN_MAX_TASKS, wouldCycle, type BotLeadTerm, type BotLeadTermRef, type Id, type MessagePurpose, type PlannedTask, type Session, type Task, type TaskPlan, type TaskPlanExecutionPermission, type TaskResult } from "@amo-studio/protocol";
 import { newId } from "../../store/store.js";
 import { forEachDispatch } from "../../core/dispatch-queue.js";
 import { HostError, sessionMoving } from "../../core/shared.js";
@@ -9,9 +9,11 @@ import { appointmentRequired, assertDistinctLeadChain, isLocalLeadSession, leadB
 import { keepsAcceptance } from "../../runtime/message-purpose.js";
 import { normalizeSparsePaths, TaskPlanWorktrees } from "./worktrees.js";
 import { assertPlaneManagedBase, planeManagedScope, usesPlaneLeadTree, usesPlaneSharedCheckout, usesPlaneSharedTree, usesPlaneSharedUnity, type PlaneManagedScope } from "../../store/plane-bot.js";
-import { leadHomeInPlace, leadPolicyRoot, usesLeadTree } from "../../store/lead-tree.js";
+import { keptInPlace, leadHomeInPlace, leadPolicyRoot, usesLeadTree } from "../../store/lead-tree.js";
 import { resolveLeadRoutingGroup, resolveRouteAssignment } from "../config/routing-resolve.js";
-import { setTaskExecutionPermission } from "../../store/task-execution-permission.js";
+import { setTaskExecutionPermission, taskExecutionPermission } from "../../store/task-execution-permission.js";
+import { setTaskOwnership, taskOwnership } from "../../store/task-ownership.js";
+import { normalizeOwnedPaths, plannedPhase, validateTaskOwnership, type ActiveWriteTask } from "./ownership.js";
 
 const SUMMARY_MAX = 2000;
 const FIRST_MESSAGE_MAX = 20_000;
@@ -170,6 +172,8 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "sessions"
       }
       const executionPermission = managedWorker ? proposedExecutionPermission(t.permission) : undefined;
       const execution = plannedExecution(t.execution);
+      const phase = plannedPhase(t.phase, `task ${key}: phase`);
+      const ownedPaths = normalizeOwnedPaths(t.ownedPaths, `task ${key}: ownedPaths`);
       const firstMessage = optionalText(t.firstMessage, `task ${key}: firstMessage`, FIRST_MESSAGE_MAX);
       const routeRef = typeof t.route === "string" ? t.route.trim() : "";
       const activeGroup = !t.lead && !leadBotId ? routingGroup : null;
@@ -194,7 +198,7 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "sessions"
       const dependsOn = Array.isArray(t.dependsOn) ? t.dependsOn.map(String) : [];
       const contextBasis = plannedBasis(t.contextBasis);
       if (contextBasis) this.f.sharedContext.validatePlanBasis(sessionId, contextBasis);
-      tasks.push({ key, title, workspaceId, ...(t.lead || leadBotId ? { lead: true } : {}), ...(leadBotId ? { leadBotId } : {}), ...(description ? { description } : {}), ...(completionCriteria ? { completionCriteria } : {}), ...(execution ? { execution } : {}), ...(firstMessage ? { firstMessage } : {}), profileId: picked.profileId, ...(options ? { options } : {}), ...(contextBasis ? { contextBasis } : {}), dependsOn, ...(executionPermission ? { executionPermission } : {}) });
+      tasks.push({ key, title, workspaceId, ...(t.lead || leadBotId ? { lead: true } : {}), ...(leadBotId ? { leadBotId } : {}), ...(description ? { description } : {}), ...(completionCriteria ? { completionCriteria } : {}), ...(execution ? { execution } : {}), ...(phase ? { phase } : {}), ...(ownedPaths?.length ? { ownedPaths } : {}), ...(firstMessage ? { firstMessage } : {}), profileId: picked.profileId, ...(options ? { options } : {}), ...(contextBasis ? { contextBasis } : {}), dependsOn, ...(executionPermission ? { executionPermission } : {}) });
     }
     checkKeys(tasks, this.liveTopicTasks(facts.topic?.id ?? null));
     // Model lookup may await: re-read the task's role/scope before making anything durable.
@@ -221,6 +225,7 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "sessions"
     const previous = sameOperation.find((p) => p.requestKey === requestKey);
     if (previous) return previous.state !== "open" ? previous : facts.role === "lead" ? this.acceptPlan(previous, { run: true }, true, term ?? undefined, options.deferStart) : previous;
     if (current.task?.topicId !== facts.task?.topicId) throw new HostError("conflict", "提案期间专题已变化，请重新核对后提案。");
+    this.checkOwnership(current.task ?? null, current.topic?.id ?? null, plane, tasks);
     if (current.task) this.f.topics.leadTopicTitle(current.task.id, input.topicTitle);
     const at = new Date().toISOString();
     if (facts.role === "lead" && facts.task) {
@@ -267,13 +272,15 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "sessions"
       if (leadBotId && lead === false) throw new HostError("bad_request", "选择中控机器人时不能将 lead 设为 false。");
       if (!plan.fromTaskId && !original.lead && (lead || leadBotId)) throw new HostError("bad_request", "专题提案中的执行任务不能改为总主控。");
       const execution = t.execution === undefined ? original.execution : plannedExecution(t.execution);
+      const phase = t.phase === undefined ? original.phase : plannedPhase(t.phase, `task ${original.key}: phase`);
+      const ownedPaths = t.ownedPaths === undefined ? original.ownedPaths : normalizeOwnedPaths(t.ownedPaths, `task ${original.key}: ownedPaths`);
       const contextBasis = plannedBasis(t.contextBasis === undefined ? original.contextBasis : t.contextBasis);
       const executionPermission = lead || leadBotId ? undefined : original.executionPermission;
       if (executionPermission && profileId !== original.profileId) {
         throw new HostError("bad_request", "更换执行渠道时需重新派工并核对权限。");
       }
       if (contextBasis) this.f.sharedContext.validatePlanBasis(plan.fromSessionId, contextBasis);
-      kept.push({ key: original.key, title, workspaceId, ...(lead || leadBotId ? { lead: true } : {}), ...(leadBotId ? { leadBotId } : {}), ...(description ? { description } : {}), ...(completionCriteria ? { completionCriteria } : {}), ...(execution ? { execution } : {}), ...(firstMessage ? { firstMessage } : {}), ...(profileId ? { profileId } : {}), ...(options ? { options } : {}), ...(contextBasis ? { contextBasis } : {}), dependsOn: original.dependsOn, ...(executionPermission ? { executionPermission } : {}) });
+      kept.push({ key: original.key, title, workspaceId, ...(lead || leadBotId ? { lead: true } : {}), ...(leadBotId ? { leadBotId } : {}), ...(description ? { description } : {}), ...(completionCriteria ? { completionCriteria } : {}), ...(execution ? { execution } : {}), ...(phase ? { phase } : {}), ...(ownedPaths?.length ? { ownedPaths } : {}), ...(firstMessage ? { firstMessage } : {}), ...(profileId ? { profileId } : {}), ...(options ? { options } : {}), ...(contextBasis ? { contextBasis } : {}), dependsOn: original.dependsOn, ...(executionPermission ? { executionPermission } : {}) });
     }
     if (!kept.length) throw new HostError("bad_request", "keep at least one task, or dismiss the proposal");
     checkKeys(kept, this.liveTopicTasks(plan.topicId));
@@ -310,6 +317,7 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "sessions"
       if (t.execution?.kind === "worktree") this.worktrees.checkBase(t.workspaceId, t.execution.baseCommit);
       if (t.completionCriteria && taskDescription(t).length > TASK_DESCRIPTION_MAX) throw new HostError("bad_request", `任务说明和完成标准合计不得超过 ${TASK_DESCRIPTION_MAX} 字符。`);
     }
+    this.checkOwnership(manager ?? null, topicId, plane, kept);
     if (manager) this.f.topics.leadTopicTitle(manager.id, plan.topicTitle);
     const made: Array<{ key: string; task: Task }> = [];
     let sparseAdded: string[] = [];
@@ -342,6 +350,7 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "sessions"
           ...(t.firstMessage ? { firstMessage: t.firstMessage } : {}),
         }, t.leadBotId ? (created) => this.appointPlannedLead!(created, t.leadBotId!, plan.id, t.key, run) : undefined, plane?.plan_hash);
         if (t.executionPermission) setTaskExecutionPermission(this.store, task.id, t.executionPermission);
+        if (t.phase || t.ownedPaths?.length) setTaskOwnership(this.store, task.id, { ...(t.phase ? { phase: t.phase } : {}), ...(t.ownedPaths?.length ? { ownedPaths: t.ownedPaths } : {}) });
         if (t.contextBasis) this.f.sharedContext.apply(plan.fromSessionId, { ...t.contextBasis, taskIds: [task.id] });
         if (topicId) this.f.canvases.canvasPlaceTask(task.id, groups.get(t.workspaceId) ?? null);
         made.push({ key: t.key, task });
@@ -716,6 +725,55 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "sessions"
     return scope;
   }
 
+  private checkOwnership(manager: Task | null, topicId: Id | null, plane: PlaneManagedScope | undefined, tasks: readonly PlannedTask[]): void {
+    const allTasks = this.store.listTasks();
+    const rootTask = manager ? managementRoot(allTasks, manager.id) ?? manager : null;
+    const rootId = rootTask?.id ?? null;
+    const planeShared = !!plane && usesPlaneSharedTree(this.store, plane);
+    const leadShared = !plane && !!rootId && usesLeadTree(this.store, rootId);
+    const homeInPlace = leadShared && !!rootId && leadHomeInPlace(this.store, rootId);
+    const inLeadSharedTree = (workspaceId: Id): boolean => leadShared && (!homeInPlace || workspaceId !== rootTask?.workspaceId);
+    const directoryKeyOf = (task: PlannedTask): string => {
+      if (planeShared) return `shared:plane:${plane!.root_task_id}:${task.workspaceId}`;
+      if (inLeadSharedTree(task.workspaceId)) return `shared:lead:${rootId}:${task.workspaceId}`;
+      if (task.execution?.kind === "worktree") return `own:${task.key}`;
+      return `project:${task.workspaceId}`;
+    };
+    const existingEdges = topicId
+      ? (this.store.getCanvas(topicId)?.edges ?? []).filter((edge) => edge.kind === "depends").map(({ from, to }) => ({ from, to }))
+      : [];
+    const activeTasks: ActiveWriteTask[] = [];
+    for (const other of allTasks) {
+      if (other.archivedAt || other.lead || other.remote || other.column === "done") continue;
+      const otherRootId = managementRoot(allTasks, other.id)?.id ?? null;
+      const sameScope = (!!topicId && other.topicId === topicId) || (!!rootId && otherRootId === rootId);
+      if (!sameScope) continue;
+      let directoryKey: string;
+      if (this.worktrees.hasOwnCheckout(other.id)) {
+        directoryKey = `own:${other.id}`;
+      } else if (planeShared && this.worktrees.sharesTree(other.id) && otherRootId === rootId) {
+        directoryKey = `shared:plane:${plane!.root_task_id}:${other.workspaceId}`;
+      } else if (otherRootId === rootId && inLeadSharedTree(other.workspaceId) && !keptInPlace(this.store, other.id)) {
+        directoryKey = `shared:lead:${rootId}:${other.workspaceId}`;
+      } else if (this.worktrees.sharesTree(other.id) && !keptInPlace(this.store, other.id)) {
+        directoryKey = `shared:other:${otherRootId ?? other.id}:${other.workspaceId}`;
+      } else {
+        directoryKey = `project:${other.workspaceId}`;
+      }
+      const ownership = taskOwnership(this.store, other.id);
+      const executionPermission = taskExecutionPermission(this.store, other.id);
+      activeTasks.push({
+        id: other.id,
+        title: other.title,
+        directoryKey,
+        ...(ownership?.phase ? { phase: ownership.phase } : {}),
+        ...(ownership?.ownedPaths?.length ? { ownedPaths: ownership.ownedPaths } : {}),
+        ...(executionPermission ? { executionPermission } : {}),
+      });
+    }
+    validateTaskOwnership(tasks, { directoryKeyOf, existingEdges, activeTasks });
+  }
+
   private requireDispatchProfile(id: Id): void {
     const profile = this.requireProfile(id);
     if (profile.hidden || profile.unavailable) {
@@ -749,9 +807,10 @@ function optionalText(v: unknown, what: string, max: number): string | undefined
 }
 
 function proposedExecutionPermission(value: unknown): TaskPlanExecutionPermission {
-  if (value === undefined || value === "read-only") return "read-only";
-  if (value === "workspace-write") return "workspace-write";
-  throw new HostError("bad_request", "主控派工权限须为 read-only（只读）或 workspace-write（工作区可写）。");
+  if (value === undefined) return "read-only";
+  const permission = TASK_PLAN_EXECUTION_PERMISSIONS.find((scope) => scope === value);
+  if (!permission) throw new HostError("bad_request", "主控派工权限须为 read-only（只读）或 workspace-write（工作区可写）。");
+  return permission;
 }
 
 function plannedBasis(value: unknown): PlannedTask["contextBasis"] {

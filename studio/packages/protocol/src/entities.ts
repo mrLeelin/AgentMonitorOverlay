@@ -569,6 +569,9 @@ export interface TaskPlan {
 export const TASK_PLAN_EXECUTION_PERMISSIONS = ["read-only", "workspace-write"] as const;
 export type TaskPlanExecutionPermission = (typeof TASK_PLAN_EXECUTION_PERMISSIONS)[number];
 
+export const TASK_PLAN_PHASES = ["scaffold", "test-only", "impl", "prod-fix", "review"] as const;
+export type TaskPlanPhase = (typeof TASK_PLAN_PHASES)[number];
+
 export interface PlannedTask {
   /** Explicit frozen requirement for this task; absent preserves unbound legacy behavior. */
   contextBasis?: import("./shared-context.js").ContextBasis;
@@ -583,6 +586,10 @@ export interface PlannedTask {
   leadBotId?: Id;
   completionCriteria?: string;
   execution?: PlannedTaskExecution;
+  /** Optional stage classification for this task (2026-12-06). */
+  phase?: TaskPlanPhase;
+  /** Literal project-relative file or directory paths this execution card is allowed to write (2026-12-06). */
+  ownedPaths?: string[];
   /** The first message of its first session when it starts at once. */
   firstMessage?: string;
   /** The model profile to start it with. */

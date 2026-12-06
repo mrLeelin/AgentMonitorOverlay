@@ -1,8 +1,8 @@
 import { z } from "zod";
-import { TASK_PLAN_EXECUTION_PERMISSIONS, TASK_PLAN_MAX_TASKS } from "@amo-studio/protocol";
+import { TASK_PLAN_EXECUTION_PERMISSIONS, TASK_PLAN_MAX_TASKS, TASK_PLAN_PHASES } from "@amo-studio/protocol";
 import { answer, fail, json, writeAsync, type AmoTool, type ToolContext } from "../../mcp/tool-kit.js";
 import { HostError } from "../../core/shared.js";
-import { dispatchPermissionId } from "../../runtime/choices.js";
+import { supportsDispatchPermission } from "../../runtime/choices.js";
 
 /** The AMO MCP tools of this feature (gathered in mcp/tools.ts). */
 export function taskPlansTools({ service, caller }: ToolContext): AmoTool[] {
@@ -28,8 +28,7 @@ export function taskPlansTools({ service, caller }: ToolContext): AmoTool[] {
           }
           if (!selected) return json({ channels, models: [], note: session ? "当前会话的渠道不可用于派工。先核对任务执行限制和用户指定的渠道。" : "请从 channels 选择一个可用渠道，再带 profile 查询型号。" });
           const choices = await service.config.choices(selected.id);
-          const executionPermissions = TASK_PLAN_EXECUTION_PERMISSIONS.filter((scope) => choices.permissions.some(({ id, unavailable }) =>
-            !unavailable && id === dispatchPermissionId(selected.runtime, scope)));
+          const executionPermissions = TASK_PLAN_EXECUTION_PERMISSIONS.filter((scope) => supportsDispatchPermission(selected.runtime, choices.permissions, scope));
           return json({ channels, profile: selected.id, executionPermissions, models: choices.models.map(({ id, label, efforts, defaultEffort }) =>
             ({ model: `${selected.id}/${id}`, label, efforts, defaultEffort })) });
         } catch (error) {
@@ -66,7 +65,9 @@ export function taskPlansTools({ service, caller }: ToolContext): AmoTool[] {
             route: z.string().describe("When your role card lists a 主控派工组 (routing group), pass the matching behavior route key (or \"fallback\" when no behavior matches). Host fills the configured channel, model, effort and Fast. When a shared Unity job refuses the configured channel, keep the task's classification and ask the user to confirm a compatible model and effort before substituting.").optional(),
             model: z.string().describe("For an execution card, choose an available concrete model in your current channel unless the user explicitly assigns another channel or model for this stage. Use the channel-id/model-id reference from task_plan_models. If the user's choice is unavailable for this task, report why and ask before substituting.").optional(),
             effort: z.string().describe("Choose a reasoning effort supported by the selected model and suited to this task. Omit only when using the person's default effort or the model exposes no effort setting.").optional(),
-            permission: z.enum(TASK_PLAN_EXECUTION_PERMISSIONS).describe("Lead grant for this execution card. Use read-only for investigation and review, or workspace-write when the card must edit files or run write-producing tests in its assigned directory. An omitted grant defaults to read-only. Verify the channel supports it with task_plan_models.").optional(),
+            permission: z.enum(TASK_PLAN_EXECUTION_PERMISSIONS).describe("Lead grant for this execution card. Use read-only for investigation and review, or workspace-write for edits and write-producing tests (Host maps it to the channel's direct writable execution mode without asking the user). Omission defaults to read-only. Check task_plan_models for supported grants.").optional(),
+            phase: z.enum(TASK_PLAN_PHASES).describe("Optional execution stage: scaffold (shared fixtures/contracts), test-only (tests and docs without editing shared production files, safe to parallelize with disjoint ownedPaths), impl (feature code), prod-fix (targeted production bug fixes after reproduction, serialize via dependsOn when editing shared files), or review (read-only audit/verification, forbids ownedPaths and write permission).").optional(),
+            ownedPaths: z.array(z.string()).max(100).describe("Literal project-relative file or directory paths this execution card is allowed to write. Host checks for overlaps among concurrent writable cards sharing one tree or project directory and refuses conflicting parallel dispatches without dependsOn.").optional(),
             dependsOn: z.array(z.string()).optional(),
             execution: z.discriminatedUnion("kind", [z.object({ kind: z.literal("project") }), z.object({ kind: z.literal("worktree"), baseCommit: z.string(), branch: z.string().optional(), sparsePaths: z.array(z.string()).min(1).max(100).describe("Literal project-relative file or directory paths to check out on demand. Omit for a full worktree.").optional(), integrateFrom: z.array(z.string()).optional() })]).describe("Omit under a top lead's shared tree (总主控的共享执行树, named in your role card): every card works in that one checkout and kind project means the same. A topic lead's tree refuses kind worktree; a Plane job's tree takes it only at the approved baseCommit, to list the sparsePaths a Unity card needs.").optional(),
             contextBasis: z.object({ contextId: z.string(), version: z.number().int().positive() }).optional(),
@@ -81,8 +82,8 @@ export function taskPlansTools({ service, caller }: ToolContext): AmoTool[] {
           const plan = await service.taskPlans.propose(c.sessionId, args, { deferStart: true });
           if (plan.state === "accepted") service.dispatchTiming.log("proposal-reply-ready", { planId: plan.id, taskId: plan.fromTaskId,
             sessionId: c.sessionId, requestedAt, decidedAt: plan.decidedAt, elapsedMs: Math.round(performance.now() - started) });
-          const assignments = plan.tasks.filter((task) => !task.lead).map(({ key, profileId, options }) =>
-            ({ key, profileId, model: options?.model, effort: options?.effort, permission: options?.permission }));
+          const assignments = plan.tasks.filter((task) => !task.lead).map(({ key, profileId, options, phase, ownedPaths }) =>
+            ({ key, profileId, model: options?.model, effort: options?.effort, permission: options?.permission, ...(phase ? { phase } : {}), ...(ownedPaths?.length ? { ownedPaths } : {}) }));
           return { proposalId: plan.id, tasks: plan.tasks.length, state: plan.state, created: plan.created, assignments, note: plan.state === "accepted" ? "受管任务已创建，满足启动条件后自动启动。前置和会话状态以画布为准。" : "专题提案已交给人确认。" };
         }),
     },

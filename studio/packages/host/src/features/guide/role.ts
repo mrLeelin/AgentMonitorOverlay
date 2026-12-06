@@ -2,9 +2,11 @@ import { isCommon, managementRoot, TASK_DESCRIPTION_MAX, taskManagement, type Bo
 import type { FeatureHost } from "../../core/feature.js";
 import { ROLE_DUTY, ROLE_NAME, roleFacts, subjectFacts, type RoleFacts, type RoleSubject } from "../../core/role.js";
 import { DISPATCH_MODEL_GUIDANCE, LEAD_DISPATCH_GUIDANCE, WORKFLOW_READING_GUIDE } from "./guide.js";
-import { isPlaneBotWorker, planeManagedScope, usesPlaneLeadTree, usesPlaneSharedCheckout, usesPlaneSharedUnity } from "../../store/plane-bot.js";
+import { isPlaneBotWorker, planeManagedScope, planeSharedUnityWorker, usesPlaneLeadTree, usesPlaneSharedCheckout, usesPlaneSharedUnity } from "../../store/plane-bot.js";
 import { leadPolicyRoot, usesLeadTree } from "../../store/lead-tree.js";
+import { taskOwnership } from "../../store/task-ownership.js";
 import { formatLeadRoutingGuide, resolveLeadRoutingGroup } from "../config/routing-resolve.js";
+import { formatOwnershipRoleLine } from "../taskplans/ownership.js";
 
 // Who a session is in AMO (stage 16, from the stage 15 design): its role card. Claude sessions get it in their MCP
 // server's instructions (each Claude session has its own in-process server); Codex threads get it as developer
@@ -15,6 +17,8 @@ import { formatLeadRoutingGuide, resolveLeadRoutingGroup } from "../config/routi
 // Who the session is and what it was last told live in core/role.ts (2026-11-06); they are passed on from here for
 // the MCP server and the tests.
 export { leadsTopic, noteOwnDescription, recordRole, refTopics, roleFacts, roleUpdate, type AmoRole, type RoleFacts, type RoleSubject } from "../../core/role.js";
+
+export const SHARED_UNITY_WORKER_INSTRUCTION = "本工单的执行目录是已分配的稀疏工作树。复现、修改和返工都在该目录进行，需要其他文件请用 task_worktree_add_paths；不要新建克隆、工作树或完整 Unity 工程，也不要直接启动 Unity。Studio 共享 Unity 验收直接在当前用户的共享全量验收树以 -batchmode -runTests -testPlatform PlayMode 启动 Unity.exe，仅额外注入 AMO_UNITY_EVIDENCE_DIR、AMO_UNITY_RUN_ID、AMO_UNITY_COMMIT，不提供独立 Windows 用户、系统断网或外部启动脚本包装器。PlayMode 测试必须在 C# 夹具内自包含完成网络/登录离线拦截和 PlayerPrefs 备份还原（或使用测试隔离键）；禁止编写或要求外部启动器、独立 Windows 账号或自定义环境标记。提交时记录已做的检查和需实测的步骤，由 Studio 共享 Unity 验收运行交付版本。";
 
 type CardHost = FeatureHost<"botLeads" | "config" | "teamTasks">;
 
@@ -70,9 +74,9 @@ function cardOf(service: CardHost, f: RoleFacts): string {
         const dispatch = plane && usesPlaneSharedCheckout(service.store, plane)
           ? "派工时只在执行卡要用还没检出的路径时写 execution: { kind: \"worktree\", baseCommit: 批准基准, sparsePaths: [...] }（Host 在这棵树里追加检出），其余情况省略 execution"
           : "派工时省略 execution";
-        lines.push(`- 执行树：本管理树共用总主控的工作树（每个项目一棵；没有可用提交的项目在原项目目录，总主控所在项目任命时没有提交的就一直在原目录）。主控在其中只读，执行任务在其中修改；${dispatch}，修改同一批文件的任务用 dependsOn 排成先后。`);
+        lines.push(`- 执行树：本管理树共用总主控的工作树（每个项目一棵；没有可用提交的项目在原项目目录，总主控所在项目任命时没有提交的就一直在原目录）。主控在其中只读，执行任务在其中修改；${dispatch}，修改同一批文件的任务用 dependsOn 排成先后。同目录拆多张可写卡时填写 phase（scaffold / test-only / impl / prod-fix / review）与 ownedPaths（项目相对文件或目录）：跨卡共用底座先拆为 scaffold；多模块写测试可先用 test-only 配互不重叠的 ownedPaths 并行（不改共用生产代码），待复现真实缺陷后再以 prod-fix 按共用文件串行修复；Host 会自动校核并行写入路径冲突。`);
       } else if (leadPolicyRoot(service.store, root.id)) {
-        lines.push("- 执行位置：总主控选择了不用工作树，本管理树的任务都在原项目目录执行；派工时省略 execution，修改同一批文件的任务用 dependsOn 排成先后。");
+        lines.push("- 执行位置：总主控选择了不用工作树，本管理树的任务都在原项目目录执行；派工时省略 execution，修改同一批文件的任务用 dependsOn 排成先后。同目录拆多张可写卡时填写 phase 与 ownedPaths，互不重叠的可写路径可并行，重叠路径须用 dependsOn 排先后；Host 会自动校核并行写入冲突。");
       }
       lines.push(f.task.lead ? "- 分工与验收：task_plan_propose 自动创建并启动下级任务。用 task_workflow 读取交付和待决问题，用 task_review_result 验收或退回、task_decision_answer 回答直属问题。全部下辖验收完成后用 task_submit_result 汇总交付，不能把会话停止当成任务完成。" : "- 工作完成后必须用 task_submit_result 提交摘要和实际验证证据，自动回报直属主控；等待验收或按退回意见修改。handoff_submit 和普通回复不代替交付。不要自己用 task_update 标记完成。");
       if (f.role === "lead" && f.task.leadMode !== "local") {
@@ -84,6 +88,12 @@ function cardOf(service: CardHost, f: RoleFacts): string {
       if (f.task.lead) lines.push("- 派工后如果没有其他独立工作，结束当前回合，不要 sleep 或轮询等待；下级交付和业务问题会经收件箱自动唤醒你。主控的普通进度回复不会自动唤醒上级，需要上级处理时用 decision_request 提出业务问题、task_submit_result 提交正式交付，或 task_message 主动传话。收到截断提示时用 task_read_reply 分页读取完整回复。");
       if (f.task.lead) lines.push(WORKFLOW_READING_GUIDE);
       else lines.push("- 交付摘要区分直接观察、上游 resultId 引用、源码结论和未测项；核对实际前置，不逐层复制上游全文。需要复核一份交付时用 task_read_result 分页读取完整证据。");
+    }
+    if (!f.task.lead) {
+      if (planeSharedUnityWorker(service.store, f.task.id)) lines.push(`- 共享 Unity 执行约束：${SHARED_UNITY_WORKER_INSTRUCTION}`);
+      const ownership = taskOwnership(service.store, f.task.id);
+      const line = ownership ? formatOwnershipRoleLine(ownership) : null;
+      if (line) lines.push(line);
     }
     if (f.task.lead) {
       const scope = taskManagement(service.store.listTasks(), f.task.id);

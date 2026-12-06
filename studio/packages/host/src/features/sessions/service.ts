@@ -16,7 +16,7 @@ import { planeManagedScope, planeSharedUnityWorker, usesPlaneLeadTree } from "..
 import { keptInPlace, leadPolicyRoot, usesLeadTree } from "../../store/lead-tree.js";
 import { assertBotTaskEnabled, isBotHome, isBotTask, taskExecutor } from "../bots/data.js";
 import { hasLeadAppointment } from "../../core/bot-lead-access.js";
-import { dispatchPermissionId } from "../../runtime/choices.js";
+import { dispatchPermissionId, supportsDispatchPermission } from "../../runtime/choices.js";
 import { taskExecutionPermission } from "../../store/task-execution-permission.js";
 import type { TaskPlanExecutionPermission } from "@amo-studio/protocol";
 
@@ -132,13 +132,12 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
 
   async resolveDispatchPermission(profileId: Id, scope: TaskPlanExecutionPermission): Promise<string> {
     const profile = this.requireProfile(profileId);
-    const permission = dispatchPermissionId(profile.runtime, scope);
     const choices = await this.f.config.choices(profile.id);
-    if (!choices.permissions.some((item) => item.id === permission && !item.unavailable)) {
+    if (!supportsDispatchPermission(profile.runtime, choices.permissions, scope)) {
       const label = scope === "read-only" ? "只读" : "工作区可写";
       throw new HostError("bad_request", `执行渠道「${profile.label}」不支持「${label}」。请通过 task_plan_models 核对该渠道支持的派工权限。`);
     }
-    return permission;
+    return dispatchPermissionId(profile.runtime, scope);
   }
 
   /** `tail`: only the last that many (0: all), and the questions and approvals still waiting from before them. */
