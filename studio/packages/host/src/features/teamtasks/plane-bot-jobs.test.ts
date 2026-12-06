@@ -10,7 +10,9 @@ import { afterEach, expect, it, vi } from "vitest";
 import * as gitReview from "../gitreview/git.js";
 import { CodexRuntime } from "../../runtime/codex/codex-runtime.js";
 import { queueMessagePurpose, startTurnPurpose } from "../../runtime/message-purpose.js";
+import { HostError } from "../../core/shared.js";
 import { FakeServers } from "../../runtime/codex/fake-servers.test-support.js";
+import { RpcError } from "../../runtime/codex/rpc-client.js";
 import { HostService } from "../../service.js";
 import { Store } from "../../store/store.js";
 import { PlaneBoardSettings } from "./plane-settings.js";
@@ -36,16 +38,21 @@ afterEach(async () => {
 function start(root: string, deferWorkflows = false) {
   const store = new Store(join(root, "studio.db"));
   const servers = new FakeServers(profiles);
-  const host = new HostService(store, new CodexRuntime({ store, servers, profiles }), profiles, { commonDir: join(root, "common"), deferWorkflows });
+  const runtime = new CodexRuntime({ store, servers, profiles });
+  const host = new HostService(store, runtime, profiles, { commonDir: join(root, "common"), deferWorkflows });
+  const jobs = host.teamTasks.planeBots;
   let closed = false;
   const close = async () => {
     if (closed) return;
     closed = true;
+    host.taskPlans.stop();
+    jobs.stopRecoveryRetries();
+    await jobs.stopWorktreeReclamation();
     await servers.close();
     store.close();
   };
   cleanup.push(close);
-  return { host, store, servers, close, jobs: host.teamTasks.planeBots };
+  return { host, store, servers, runtime, close, jobs };
 }
 
 function gitAt(cwd: string, ...args: string[]): string {
@@ -136,6 +143,24 @@ function prepare(transport?: "overlay" | "native", projectSubdir?: string, legac
 const approvalTarget = { source, viewerId };
 const waitOptions = { timeout: 10_000 };
 
+async function proposeAsLead(
+  host: HostService,
+  store: Store,
+  sessionId: string,
+  input: Parameters<HostService["taskPlans"]["propose"]>[1],
+) {
+  // External test dispatches may overlap Plane's one-time automatic lead-dispatch follow-up while
+  // propose() awaits permission/model checks; if that single turn starts mid-call, wait for it to finish and retry once.
+  for (let attempt = 0; ; attempt++) {
+    await vi.waitFor(() => expect(store.getSession(sessionId)?.status).toBe("idle"), waitOptions);
+    try {
+      return await host.taskPlans.propose(sessionId, input);
+    } catch (error) {
+      if (attempt >= 1 || !(error instanceof HostError) || !error.message.includes("提案期间会话回合已变化")) throw error;
+    }
+  }
+}
+
 it.skipIf(process.platform !== "win32")("shares each Plane execution tree, queues bot gameplay, and gates human acceptance on its report", async () => {
   const { host, jobs, request, repo, root, git, store, servers } = prepare(undefined, undefined, false);
   const board = host.teamTasks.board;
@@ -159,9 +184,10 @@ it.skipIf(process.platform !== "win32")("shares each Plane execution tree, queue
     const lead = await vi.waitFor(() => {
       const session = store.getSession(host.botLeads.currentTerm(rootTaskId)?.sessionId ?? "");
       expect(session?.status).toBe("idle");
+      expect(store.findItems(session!.id, "turn")).toContainEqual(expect.objectContaining({ state: "completed" }));
       return session!;
     }, later);
-    const task = { key: "first", title: name, firstMessage: name, execution: { kind: "worktree" as const, baseCommit: intake.baseCommit!, sparsePaths: ["JellybeanUnity/Assets"] } };
+    const task = { key: "first", title: name, firstMessage: name, permission: "workspace-write" as const, execution: { kind: "worktree" as const, baseCommit: intake.baseCommit!, sparsePaths: ["JellybeanUnity/Assets"] } };
     // 总主控的共享执行树 (2026-12-02): the lead reads in the job's sparse tree from approval; the first card adds its paths.
     expect(lead.cwd).toMatch(/[\\/]worktree$/);
     expect(existsSync(join(lead.cwd!, "JellybeanUnity", "Assets", "seed.txt"))).toBe(false);
@@ -170,7 +196,7 @@ it.skipIf(process.platform !== "win32")("shares each Plane execution tree, queue
     expect(said).toContain("只在执行卡要用还没检出的路径时");
     expect(said).toContain("所有已接工单均允许在批准的项目与 Git 基准上直接修复完成条件涉及的生产缺陷");
     expect(said).not.toContain("派工时省略 execution");
-    const proposal = await host.taskPlans.propose(lead.id, { summary: name, tasks: [task, { key: "second", title: "第二个执行任务", dependsOn: ["first"] }] });
+    const proposal = await proposeAsLead(host, store, lead.id, { summary: name, tasks: [task, { key: "second", title: "第二个执行任务", dependsOn: ["first"] }] });
     const worker = await vi.waitFor(() => {
       const session = store.listSessions({ taskId: proposal.created![0]!.taskId })[0];
       expect(session?.status).toBe("idle");
@@ -469,7 +495,7 @@ it.skipIf(process.platform !== "win32")("shares each Plane execution tree, queue
   await jobs.originalReview(blocked.rootTaskId, { action: "return", resultId: blocked.resultId, text: "请适配开发分支的修改。" });
   expect(host.orchestration.results(blocked.rootTaskId).at(-1)).toMatchObject({ state: "returned", reviewedBy: "user", review: "请适配开发分支的修改。" });
   await vi.waitFor(() => expect(store.getItem(`i-${blocked.resultId}-return`)).toMatchObject({ type: "user", text: expect.stringContaining("请适配开发分支的修改。") }), later);
-}, 100_000);
+}, 180_000); // 多份候选和修复提交在 Windows 上串行准备，每一阶段仍有单独的等待上限。
 
 it("claims a new Plane item once and gives the accepting Bot its own topic and lead immediately", async () => {
   const { host, store, request, jobs, workspace, fetchPlane } = prepare(undefined, undefined, false);
@@ -598,7 +624,7 @@ it("moves a Plane job's questions and rework to the new lead and reopens the cur
   expect(store.getDecision(decision.id)).toMatchObject({ state: "answered", answer: "保持原尺寸" });
   await vi.waitFor(() => expect(store.findItems(current.sessionId!, "user", { answersDecisionId: decision.id })).toHaveLength(1), waitOptions);
   await idleLead(next.id);
-  const plan = await host.taskPlans.propose(current.sessionId!, { summary: "核对工单", tasks: [{ title: "核对尺寸", firstMessage: "核对尺寸" }] });
+  const plan = await proposeAsLead(host, store, current.sessionId!, { summary: "核对工单", tasks: [{ title: "核对尺寸", firstMessage: "核对尺寸" }] });
   const worker = await vi.waitFor(() => {
     const session = store.listSessions({ taskId: plan.created![0]!.taskId })[0];
     expect(session?.status).toBe("idle");
@@ -676,7 +702,7 @@ it("surfaces a changed baseline for manually accepted original-directory work an
   const rootId = original.rootTaskId!;
   await host.botLeads.flush();
   const lead = host.botLeads.currentTerm(rootId)!.sessionId!;
-  const { created } = await host.taskPlans.propose(lead, { summary: "复核原目录", tasks: [{ title: "执行复核", firstMessage: "核对工程" }] });
+  const { created } = await proposeAsLead(host, store, lead, { summary: "复核原目录", tasks: [{ title: "执行复核", firstMessage: "核对工程" }] });
   const workerTaskId = created![0]!.taskId;
   const worker = await vi.waitFor(() => {
     const session = store.listSessions({ taskId: workerTaskId })[0];
@@ -711,7 +737,7 @@ it("reads only recorded edits from the original-directory executions behind the 
   await host.botLeads.flush();
   const id = rootTaskId!;
   const lead = host.botLeads.currentTerm(id)!.sessionId!;
-  const proposal = await host.taskPlans.propose(lead, { summary: "修改说明", tasks: [{ key: "edit", title: "修改说明", firstMessage: "检查文件" }] });
+  const proposal = await proposeAsLead(host, store, lead, { summary: "修改说明", tasks: [{ key: "edit", title: "修改说明", firstMessage: "检查文件" }] });
   const worker = await vi.waitFor(() => {
     const session = store.listSessions({ taskId: proposal.created![0]!.taskId })[0];
     expect(session?.status).toBe("idle");
@@ -779,7 +805,7 @@ it("accepts independent Plane jobs for one Bot, keeps overflow in order, and fil
     expect(session?.status).toBe("idle");
     return session!;
   }, waitOptions);
-  const proposal = await host.taskPlans.propose(lead.id, { summary: "检查工单", tasks: [{ title: "检查项目", firstMessage: "查看项目文件" }] });
+  const proposal = await proposeAsLead(host, store, lead.id, { summary: "检查工单", tasks: [{ title: "检查项目", firstMessage: "查看项目文件" }] });
   const worker = await vi.waitFor(() => {
     const session = store.listSessions({ taskId: proposal.created![0]!.taskId })[0];
     expect(session?.status).toBe("idle");
@@ -822,7 +848,7 @@ it.each(["engineering review", "requester feedback"] as const)("queues rework fr
       expect(session?.status).toBe("idle");
       return session!;
     }, waitOptions);
-    const plan = await instance.host.taskPlans.propose(lead.id, { summary: "检查附件", tasks: [{ title: "核对附件", firstMessage: "读取并验证" }] });
+    const plan = await proposeAsLead(instance.host, instance.store, lead.id, { summary: "检查附件", tasks: [{ title: "核对附件", firstMessage: "读取并验证" }] });
     const worker = await vi.waitFor(() => {
       const session = instance.store.listSessions({ taskId: plan.created![0]!.taskId })[0];
       expect(session?.status).toBe("idle");
@@ -957,6 +983,76 @@ it("retries an interrupted manual intake without an independent worker or a dupl
   expect(host.bots.sidebar().workers).toEqual([]);
   await host.botLeads.flush();
 });
+
+it("automatically reconciles a lost initial claim response and creates only one root and topic", async () => {
+  const { host, store, request, jobs } = prepare(undefined, undefined, false);
+  const board = host.teamTasks.board;
+  const startClaim = board.startPlaneBotItem.bind(board);
+  const claim = vi.spyOn(board, "startPlaneBotItem").mockImplementationOnce(async (...args) => {
+    await startClaim(...args);
+    throw new HostError("runtime_error", "initial claim response lost");
+  });
+  const initial = await jobs.intake(itemId, request);
+  expect(initial.jobId).toBeTruthy();
+  await vi.waitFor(async () => expect(await jobs.forItem(itemId)).toMatchObject({ jobId: initial.jobId, mode: "managed", rootTaskId: expect.any(String) }), waitOptions);
+  expect(claim).toHaveBeenCalledTimes(2);
+  expect(claim.mock.calls[1]).toEqual(claim.mock.calls[0]);
+  expect(store.listTopics()).toHaveLength(1);
+  expect(store.listTasks().filter((task) => task.lead && !task.managerTaskId)).toHaveLength(1);
+}, 20_000);
+
+it("shows a rejected lead kickoff that could not recover as a failed Plane job", async () => {
+  const { host, store, servers, request, jobs } = prepare(undefined, undefined, false);
+  const handle = await servers.ensure("test");
+  const native = handle.client.request.bind(handle.client);
+  const dispatch = vi.spyOn(handle.client, "request").mockImplementation((method, args, options) => {
+    if (method === "turn/start") return Promise.reject(new RpcError(method, -32603, "fixture runtime rejected the kickoff"));
+    return native(method, args, options);
+  });
+  const initial = await jobs.intake(itemId, request);
+  await vi.waitFor(async () => expect(await jobs.forItem(itemId)).toMatchObject({
+    jobId: initial.jobId, state: "failed", failureStage: "execution", error: expect.stringContaining("fixture runtime rejected the kickoff"),
+  }), waitOptions);
+  expect(dispatch.mock.calls.filter(([method]) => method === "turn/start")).toHaveLength(2);
+  expect(store.listTasks().filter((task) => task.lead && !task.managerTaskId)).toHaveLength(1);
+  expect((await jobs.attention()).some((row) => row.id === initial.jobId && row.state === "failed")).toBe(true);
+}, 20_000);
+
+it("reattaches an active Plane worker after Host restart and settles its stale approval status", async () => {
+  const { root, host, store, servers, request, jobs, close } = prepare(undefined, undefined, false);
+  const initial = await jobs.intake(itemId, { ...request, useWorktree: true });
+  const lead = await vi.waitFor(() => {
+    const session = store.getSession(host.botLeads.currentTerm(initial.rootTaskId!)?.sessionId ?? "");
+    expect(session?.status).toBe("idle");
+    return session!;
+  }, waitOptions);
+  const plan = await proposeAsLead(host, store, lead.id, { summary: "冷启动恢复夹具", tasks: [{ key: "worker", title: "执行" }] });
+  const worker = await vi.waitFor(() => {
+    const session = store.listSessions({ taskId: plan.created![0]!.taskId })[0];
+    expect(session?.status).toBe("idle");
+    const [turn] = store.findItems(session!.id, "turn", {}, { newest: true, limit: 1 });
+    expect(turn).toMatchObject({ state: "completed" });
+    return session!;
+  }, waitOptions);
+  const [turn] = store.findItems(worker.id, "turn", {}, { newest: true, limit: 1 });
+  if (turn?.type !== "turn") throw new Error("expected the worker's native turn");
+  store.replaceItem({ ...turn, state: "running", endedAt: undefined });
+  store.updateSession(worker.id, { status: "awaiting-approval" });
+  const original = servers.fakes.get("test")!.threads.get(worker.runtimeRef!)!;
+  await close();
+
+  const restarted = start(root, true);
+  const restored = await startFakeAppServer();
+  restored.threads.set(worker.runtimeRef!, original);
+  restarted.servers.fakes.set("test", restored);
+  await restarted.runtime.reconnectPlaneWorktreeSessions();
+  expect(restored.calls.filter((call) => call.method === "thread/resume").map((call) => call.params)).toContainEqual(
+    expect.objectContaining({ threadId: worker.runtimeRef }),
+  );
+  expect(restored.calls.some((call) => call.method === "turn/start")).toBe(false);
+  expect(restarted.store.getSession(worker.id)).toMatchObject({ runtimeRef: worker.runtimeRef, status: "interrupted" });
+  expect(restarted.store.getItem(turn.id)).toMatchObject({ state: "interrupted" });
+}, 25_000);
 
 it("archives a failed intake without a topic, retains its history, and frees the Bot after Host restart", async () => {
   const { host, request, jobs, root, close, fetchPlane } = prepare(undefined, undefined, false);
@@ -1105,12 +1201,13 @@ async function dispatchForReview({ jobs, host, store, request }: ReturnType<type
   return { worker, analysis: analysis!, plan, taskId: worker.taskId! };
 }
 
-it("continues an approved worker that ended without a delivery in the same worktree", async () => {
+it.each(["completed", "failed"] as const)("continues an approved worker after a %s turn without a delivery in the same worktree", async (initialState) => {
   const { jobs, host, store, servers, repo, request, git, writes, bot } = prepare();
   const turns: Array<{ thread: string; cwd: string; text: string }> = [];
   servers.fakes.set("test", await startFakeAppServer({ script: async (ctx) => {
     if (ctx.thread.cwd === repo) return ctx.agentMessage("修正 fixture.txt 并验证。");
     turns.push({ thread: ctx.thread.id, cwd: ctx.thread.cwd, text: ctx.userText });
+    if (initialState === "failed" && turns.length === 1) throw new Error("isolated worker failure");
     if (turns.length === 1) return ctx.agentMessage("只找到了工具目录，这轮没有读取原单或修改文件。");
     const worker = store.listSessions().find((session) => session.runtimeRef === ctx.thread.id)!;
     await vi.waitFor(() => expect(store.getSession(worker.id)?.status).toBe("running"));
@@ -1134,6 +1231,7 @@ it("continues an approved worker that ended without a delivery in the same workt
   expect(turns[0]!.text).toContain("工单详情。");
   expect(turns[0]!.text).not.toContain("请勿修改文件、写入外部系统或创建任务");
   expect(turns[1]!.text).toContain("task_submit_result");
+  if (initialState === "failed") expect(turns[1]!.text).toContain("运行回执仅作诊断数据");
   expect(gitAt(turns[0]!.cwd, "rev-parse", "HEAD")).toBe(plan.baseCommit);
   expect(git("status", "--short")).toBe("");
   expect(writes).toEqual([]);
@@ -1387,6 +1485,7 @@ it("keeps the approved commit when retrying a worker that failed to start", asyn
 
 it.each(["overlay", "native"] as const)("isolates execution, requires user acceptance, and recovers a lost %s comment response once", async (transport) => {
   const { root, repo, item, host, store, close, jobs, bot, workspace, request, writes, comments, fetchPlane, revealReceipt } = prepare(transport);
+  jobs.writebackRetryDelaysMs = [];
   writeFileSync(join(repo, "fixture.txt"), "source checkout is dirty");
   await expect(jobs.intake(itemId, { ...request, viewerId: "other" })).rejects.toThrow(/刷新/);
   const [first, second] = await Promise.all([jobs.intake(itemId, request), jobs.intake(itemId, request)]);
@@ -1441,7 +1540,66 @@ function managedChoice(plan: { baseCommit: string }, operationId: string, topicI
   return { mode: "managed", operationId, baseCommit: plan.baseCommit, ...(topicId ? { topic: { topicId } } : {}) };
 }
 
-it("continues an approved Plane lead once after it ends without dispatching work", async () => {
+it.each(["overlay", "native"] as const)("reconciles a lost %s writeback receipt without a manual retry or duplicate comment", async (transport) => {
+  const fixture = prepare(transport);
+  const { jobs, host, writes, comments, revealReceipt } = fixture;
+  const { worker, taskId } = await dispatchForReview(fixture);
+  host.sessions.inbox.pause(worker.id);
+  const result = host.orchestration.submit(worker.id, "验收回写", "已验证");
+  host.orchestration.reviewByUser(taskId, result.id, true, "通过");
+  await vi.waitFor(() => expect(writes).toEqual([result.id]), waitOptions);
+  revealReceipt();
+  await vi.waitFor(async () => expect(await jobs.forTask(taskId)).toMatchObject({ state: "sent", delivery: { resultId: result.id } }), waitOptions);
+  expect(writes).toEqual([result.id]);
+  expect(comments.size).toBe(1);
+}, 25_000);
+
+it("reconciles a lost native writeback receipt after Host restarts before its scheduled retry", async () => {
+  const fixture = prepare("native");
+  const { root, store, close, jobs, host, writes, comments, revealReceipt } = fixture;
+  jobs.writebackRetryDelaysMs = [30_000];
+  const { worker, taskId } = await dispatchForReview(fixture);
+  host.sessions.inbox.pause(worker.id);
+  const result = host.orchestration.submit(worker.id, "重启前已验收", "已验证");
+  host.orchestration.reviewByUser(taskId, result.id, true, "通过");
+  await vi.waitFor(() => {
+    expect(writes).toEqual([result.id]);
+    expect(store.getKv(`plane-bot.writeback-retry:${taskId}`)?.value).toBe(JSON.stringify({ resultId: result.id, attempts: 0 }));
+  }, waitOptions);
+  await close();
+  revealReceipt();
+
+  const restarted = start(root, true);
+  restarted.jobs.writebackRetryDelaysMs = [25];
+  restarted.host.startWorkflows();
+  restarted.host.startWorkflows();
+  await vi.waitFor(async () => expect(await restarted.jobs.forTask(taskId)).toMatchObject({
+    state: "sent", writeback: { resultId: result.id, state: "sent", commentId: "plane-comment" },
+  }), waitOptions);
+  expect(writes).toEqual([result.id]);
+  expect(comments.size).toBe(1);
+  expect(restarted.store.getKv(`plane-bot.writeback-retry:${taskId}`)).toBeUndefined();
+}, 25_000);
+
+it("limits unattended receipt checks after a lasting native writeback failure", async () => {
+  const fixture = prepare("native");
+  const { jobs, host, writes, comments } = fixture;
+  jobs.writebackRetryDelaysMs = [25, 50];
+  const board = vi.spyOn(host.teamTasks.board, "postPlaneBotResult");
+  const { worker, taskId } = await dispatchForReview(fixture);
+  host.sessions.inbox.pause(worker.id);
+  const result = host.orchestration.submit(worker.id, "长期失败回写", "已验证");
+  host.orchestration.reviewByUser(taskId, result.id, true, "通过");
+  await vi.waitFor(async () => {
+    expect(board).toHaveBeenCalledTimes(3);
+    expect(await jobs.forTask(taskId)).toMatchObject({ state: "failed", failureStage: "writeback", error: expect.stringContaining("避免重复发送") });
+  }, waitOptions);
+  expect((await jobs.attention()).some((row) => row.taskId === taskId && row.state === "failed")).toBe(true);
+  expect(writes).toEqual([result.id]);
+  expect(comments.size).toBe(1);
+}, 25_000);
+
+it.each(["completed", "failed", "interrupted"] as const)("continues an approved Plane lead once after a %s turn without dispatching work", async (initialState) => {
   const { jobs, host, store, servers, request, root, close, writes } = prepare();
   const leadTurns: Array<{ thread: string; text: string }> = [];
   const noDispatch = "本轮没有创建执行任务。";
@@ -1451,6 +1609,11 @@ it("continues an approved Plane lead once after it ends without dispatching work
       return ctx.agentMessage("在指定基准读取 fixture.txt，验证内容，保持项目只读。");
     }
     leadTurns.push({ thread: ctx.thread.id, text: ctx.userText });
+    if (initialState === "failed" && leadTurns.length === 1) throw new Error("isolated first model turn failure");
+    if (initialState === "interrupted" && leadTurns.length === 1) {
+      ctx.turn.interrupted = true;
+      await ctx.sleep(1);
+    }
     await ctx.agentMessage(noDispatch);
   } }));
 
@@ -1460,7 +1623,8 @@ it("continues an approved Plane lead once after it ends without dispatching work
   const lead = await vi.waitFor(() => {
     const session = store.getSession(host.botLeads.currentTerm(rootTaskId!)?.sessionId ?? "");
     expect(session?.status).toBe("idle");
-    expect(store.findItems(session!.id, "turn", { state: "completed" })).toHaveLength(2);
+    expect(store.findItems(session!.id, "turn", { state: initialState })).toHaveLength(initialState === "completed" ? 2 : 1);
+    expect(store.findItems(session!.id, "turn", { state: "completed" })).toHaveLength(initialState === "completed" ? 2 : 1);
     return session!;
   }, waitOptions);
 
@@ -1542,7 +1706,7 @@ it("keeps a Plane root in progress when its first reply has no delivery and show
   host.tasks.recoverColumns();
   expect(store.getTask(rootTaskId!)?.column).toBe("doing");
 
-  const proposal = await host.taskPlans.propose(session.id, { summary: "原项目只读取证", tasks: [{ key: "inspect", title: "检查改动", firstMessage: `只读检查 ${workspace.path}` }] });
+  const proposal = await proposeAsLead(host, store, session.id, { summary: "原项目只读取证", tasks: [{ key: "inspect", title: "检查改动", firstMessage: `只读检查 ${workspace.path}` }] });
   const worker = await vi.waitFor(() => {
     const current = store.listSessions({ taskId: proposal.created![0]!.taskId })[0];
     expect(current?.status).toBe("idle");
@@ -1587,7 +1751,7 @@ it("keeps two Plane roots in one topic independent and binds each comment to its
       expect(session?.status).toBe("idle");
       return session!;
     }, waitOptions);
-    const proposal = await host.taskPlans.propose(lead.id, { summary: "执行批准范围", tasks: [{ key: "worker", title: workerName, firstMessage: "执行并验证" }] });
+    const proposal = await proposeAsLead(host, store, lead.id, { summary: "执行批准范围", tasks: [{ key: "worker", title: workerName, firstMessage: "执行并验证" }] });
     const worker = await vi.waitFor(() => {
       const task = proposal.created![0]!.taskId;
       const session = store.listSessions({ taskId: task })[0];
@@ -1628,20 +1792,19 @@ it("keeps two Plane roots in one topic independent and binds each comment to its
   const revised = await vi.waitFor(() => host.orchestration.submit(a.lead.id, "补齐后的根交付", "整体验证已补齐"), waitOptions);
   expect(revised.id).not.toBe(a.result.id);
   host.orchestration.reviewByUser(first.rootTaskId!, revised.id, true, "用户通过第一张原单");
-  await vi.waitFor(async () => expect(await jobs.forTask(first.rootTaskId!)).toMatchObject({ state: "failed", failureStage: "writeback" }));
-  await jobs.retry(first.rootTaskId!);
-  expect(await jobs.forTask(first.rootTaskId!)).toMatchObject({ state: "sent", writeback: { resultId: revised.id, state: "sent" } });
+  await vi.waitFor(async () => expect(await jobs.forTask(first.rootTaskId!)).toMatchObject({ state: "sent", writeback: { resultId: revised.id, state: "sent" } }), waitOptions);
   expect(writes).toEqual([b.result.id, revised.id]);
   expect(writeTargets.get(revised.id)).toBe(itemId);
   host.tasks.updateTask(other.rootTaskId!, { column: "doing" });
   const later = host.orchestration.submit(b.lead.id, "后续修订交付", "再次核对现有执行证据");
   await vi.waitFor(() => host.orchestration.reviewByUser(other.rootTaskId!, later.id, true, "用户通过后续修订"), waitOptions);
-  await vi.waitFor(async () => expect(await jobs.forTask(other.rootTaskId!)).toMatchObject({ state: "failed", failureStage: "writeback" }));
-  await jobs.retry(other.rootTaskId!);
-  expect(await jobs.forTask(other.rootTaskId!)).toMatchObject({ writebackHistory: [
-    { resultId: later.id, state: "sent", commentId: "plane-comment-2" },
-    { resultId: b.result.id, state: "sent", commentId: "plane-comment" },
-  ] });
+  await vi.waitFor(async () => expect(await jobs.forTask(other.rootTaskId!)).toMatchObject({
+    state: "sent",
+    writebackHistory: [
+      { resultId: later.id, state: "sent", commentId: "plane-comment-2" },
+      { resultId: b.result.id, state: "sent", commentId: "plane-comment" },
+    ],
+  }), waitOptions);
   expect(host.orchestration.results(other.rootTaskId!).find((result) => result.id === b.result.id)?.userReview?.state).toBe("accepted");
   expect(writes).toEqual([b.result.id, revised.id, later.id]);
 }, 60_000);
@@ -1675,7 +1838,7 @@ it("holds dependent work until its accepted commit is actually integrated and ho
   }, waitOptions);
   const wrongWorkspace = store.addWorkspace({ name: "未批准目录", path: repo + "-outside" });
   await expect(host.taskPlans.propose(lead.id, { summary: "越界派工", tasks: [{ title: "错误项目", project: wrongWorkspace.id }] })).rejects.toThrow("已批准范围");
-  const proposal = await host.taskPlans.propose(lead.id, { summary: "逐项接入改动", tasks: [
+  const proposal = await proposeAsLead(host, store, lead.id, { summary: "逐项接入改动", tasks: [
     { key: "up", title: "产出代码", firstMessage: "修改文件" },
     { key: "down", title: "集成验证", firstMessage: "接入后运行验证", dependsOn: ["up"] },
   ] });
@@ -1765,7 +1928,7 @@ it("recovers a candidate already fast-forwarded when interrupted before the form
     expect(session?.status).toBe("idle");
     return session!;
   }, waitOptions);
-  const proposal = await host.taskPlans.propose(lead.id, { summary: "验证接入恢复", tasks: [{ title: "交付一个文件", firstMessage: "准备文件" }] });
+  const proposal = await proposeAsLead(host, store, lead.id, { summary: "验证接入恢复", tasks: [{ title: "交付一个文件", firstMessage: "准备文件" }] });
   const worker = await vi.waitFor(() => {
     const session = store.listSessions({ taskId: proposal.created![0]!.taskId })[0];
     expect(session?.status).toBe("idle");
@@ -1811,7 +1974,7 @@ async function deliverForWorktreeReclamation(integrate = true, applySparse = fal
     expect(session?.status).toBe("idle");
     return session!;
   }, waitOptions);
-  const planWork = await host.taskPlans.propose(lead.id, { summary: "准备验收交付", tasks: [{ title: "提交改动", firstMessage: "开始任务" }] });
+  const planWork = await proposeAsLead(host, store, lead.id, { summary: "准备验收交付", tasks: [{ title: "提交改动", firstMessage: "开始任务" }] });
   const worker = await vi.waitFor(() => {
     const session = store.listSessions({ taskId: planWork.created![0]!.taskId })[0];
     expect(session?.status).toBe("idle");
@@ -1902,7 +2065,7 @@ it("keeps a worktree when the delivery was only marked as passed", async () => {
   expect(existsSync(cwd)).toBe(true);
 }, 35_000);
 
-it("lists an integrated archived Plane worktree with its deadline and restores it after manual removal", async () => {
+it.each(["normal", "force"] as const)("lists an integrated archived Plane worktree and restores it after %s removal", async (mode) => {
   const { host, archive, cwd, topicId, rootId, result, sourceHead } = await deliverForWorktreeReclamation(true, true);
   const archived = await archive();
   host.config.updateSettings({ planeWorktreeRetentionDays: 7 });
@@ -1910,11 +2073,16 @@ it("lists an integrated archived Plane worktree with its deadline and restores i
   const entry = inventory.find((row) => row.kind === "plane");
   expect(entry).toMatchObject({ state: "ready", head: sourceHead, reclaimAt: new Date(archived + 7 * RECLAIM_DAY).toISOString() });
   expect(entry?.releasedAt).toBeTruthy();
-  await host.worktrees.remove(entry!.id);
+  if (mode === "force") {
+    writeFileSync(join(cwd, "local.tmp"), "discard on explicit force");
+    await expect(host.worktrees.remove(entry!.id)).rejects.toThrow("未提交");
+  }
+  await host.worktrees.remove(entry!.id, mode === "force" ? { head: sourceHead } : undefined);
   expect(existsSync(cwd)).toBe(false);
   expect(host.orchestration.results(rootId).at(-1)).toMatchObject({ id: result.id, state: "accepted" });
   await host.topics.unarchiveTopic(topicId);
   expect(gitAt(cwd, "rev-parse", "HEAD")).toBe(sourceHead);
+  expect(existsSync(join(cwd, "local.tmp"))).toBe(false);
 }, 35_000);
 
 it("preserves rewound targets, active sessions, Unity locks and uncommitted work, and retries a locked Git checkout", async () => {
@@ -2200,6 +2368,48 @@ it("lists the newest twenty jobs for a Bot across Plane projects and accounts", 
   expect(fetchPlane).not.toHaveBeenCalled();
 });
 
+it("wakes the same Plane lead after a failed turn with a durable dispatch, without recreating the worker", async () => {
+  const { jobs, host, store, servers, request } = prepare(undefined, undefined, false);
+  const workerText = "等待隔离用例释放执行卡";
+  const pickedUp: string[] = [];
+  let release!: () => void;
+  const workerWait = new Promise<void>((resolve) => { release = resolve; });
+  servers.fakes.set("test", await startFakeAppServer({ script: async (ctx) => {
+    if (ctx.userText.includes(workerText)) { await workerWait; return; }
+    if (ctx.userText.includes("Studio 自动恢复主控")) {
+      pickedUp.push(ctx.thread.id);
+      throw new Error("isolated retry also fails");
+    }
+    if (!ctx.userText.includes("【Plane 机器人接单】")) return;
+    const session = await vi.waitFor(() => {
+      const current = store.listSessions().find((entry) => entry.runtimeRef === ctx.thread.id);
+      expect(current?.status).toBe("running");
+      return current!;
+    }, waitOptions);
+    const tool = amoToolsFor(host, { sessionId: session.id }).find((entry) => entry.name === "task_plan_propose")!;
+    expect((await tool.run({ operationKey: "fixture-durable-dispatch", summary: "验证派工后恢复", tasks: [{ title: "保持执行卡", firstMessage: workerText }] })).isError).toBeFalsy();
+    throw new Error("isolated failure after durable dispatch");
+  } }));
+  try {
+    const job = await jobs.intake(itemId, request);
+    const id = job.rootTaskId!;
+    expect(id).toBeTruthy();
+    const lead = await vi.waitFor(() => {
+      const session = store.getSession(host.botLeads.currentTerm(id)?.sessionId ?? "");
+      expect(session?.status).toBe("error");
+      expect(store.findItems(session!.id, "turn", { state: "failed" })).toHaveLength(2);
+      return session!;
+    }, waitOptions);
+    expect(pickedUp).toEqual([lead.runtimeRef]);
+    expect(store.listTasks().filter((task) => task.managerTaskId === id)).toHaveLength(1);
+    host.publish({ type: "session.upserted", session: lead });
+    await host.botLeads.flush();
+    expect(store.findItems(lead.id, "user").filter((item) => item.type === "user" && item.text.includes("Studio 自动恢复主控"))).toHaveLength(1);
+  } finally {
+    release();
+  }
+}, 25_000);
+
 it("resumes a completed analysis when Team Tasks is enabled again", async () => {
   const { jobs, host, servers, request } = prepare();
   let finish!: () => void;
@@ -2208,6 +2418,18 @@ it("resumes a completed analysis when Team Tasks is enabled again", async () => 
     await waiting;
     await ctx.agentMessage("拟定计划和验证方法。");
   } }));
+  const requestAnalysis = host.bots.request.bind(host.bots);
+  let replyReturned = false;
+  vi.spyOn(host.bots, "request").mockImplementationOnce(async (...args) => {
+    const request = await requestAnalysis(...args);
+    const completed = await vi.waitFor(() => {
+      const status = host.bots.planningStatus(request.id);
+      expect(status?.status).toBe("completed");
+      return status!;
+    }, waitOptions);
+    replyReturned = true;
+    return completed;
+  });
   try {
     await jobs.intake(itemId, request);
     await vi.waitFor(() => expect(host.bots.requests(null)[0]?.sessionId).toEqual(expect.any(String)), waitOptions);
@@ -2215,7 +2437,7 @@ it("resumes a completed analysis when Team Tasks is enabled again", async () => 
   } finally {
     finish();
   }
-  await vi.waitFor(() => expect(host.bots.requests(null)[0]?.status).toBe("completed"), waitOptions);
+  await vi.waitFor(() => expect(replyReturned).toBe(true), waitOptions);
   expect(await jobs.forItem(itemId)).toMatchObject({ state: "planning", taskId: null });
   host.config.updateSettings({ teamTasksEnabled: true });
   expect((await waitForPlan(jobs)).text).toBe("拟定计划和验证方法。");
@@ -2292,10 +2514,10 @@ it("gives a new job's lead one tree at approval, reads in it, and runs every car
   await expect(host.taskPlans.propose(lead.id, { summary: "另接改动", tasks: [{ key: "a", title: "上游" },
     { key: "b", title: "下游", dependsOn: ["a"], execution: { kind: "worktree", baseCommit: plan.baseCommit, integrateFrom: ["a"] } }] })).rejects.toThrow("integrateFrom");
 
-  const proposal = await host.taskPlans.propose(lead.id, { summary: "共享执行树", tasks: [
-    { key: "up", title: "产出代码", firstMessage: "修改文件" },
+  const proposal = await proposeAsLead(host, store, lead.id, { summary: "共享执行树", tasks: [
+    { key: "up", title: "产出代码", firstMessage: "修改文件", permission: "workspace-write" },
     // kind "project" (what a topic lead sends for "no checkout of its own") means the shared tree here too.
-    { key: "down", title: "集成验证", firstMessage: "验证上游改动", dependsOn: ["up"], execution: { kind: "project" } },
+    { key: "down", title: "集成验证", firstMessage: "验证上游改动", permission: "workspace-write", dependsOn: ["up"], execution: { kind: "project" } },
   ] });
   const [up, down] = proposal.created!.map((row) => row.taskId) as [string, string];
   const first = await vi.waitFor(() => {
@@ -2304,6 +2526,14 @@ it("gives a new job's lead one tree at approval, reads in it, and runs every car
     return session!;
   }, waitOptions);
   expect(first.cwd).toBe(lead.cwd);
+  const calls = servers.fakes.get("test")!.calls;
+  expect(calls.filter((row) => row.method === "thread/start").at(-1)?.params).toMatchObject({
+    cwd: first.cwd, sandbox: "workspace-write", approvalPolicy: "never",
+  });
+  expect(calls.filter((row) => row.method === "turn/start").map((row) => row.params)).toContainEqual(expect.objectContaining({
+    threadId: first.runtimeRef, approvalPolicy: "never",
+    sandboxPolicy: { type: "workspaceWrite", writableRoots: [], networkAccess: false, excludeTmpdirEnvVar: true, excludeSlashTmp: true },
+  }));
   writeFileSync(join(first.cwd!, "shared.txt"), "upstream change");
   const upstream = host.orchestration.submit(first.id, "上游改动", "文件核验");
   host.orchestration.review(lead.id, upstream.id, true, "通过");
@@ -2380,7 +2610,7 @@ it("lets a re-approved job's new lead session dispatch in the new version's tree
   }, waitOptions);
   expect(next.cwd).toBeTruthy();
   expect(next.cwd).not.toBe(lead.cwd);
-  const dispatched = await host.taskPlans.propose(next.id, { summary: "新版派工", tasks: [{ title: "实现" }] });
+  const dispatched = await proposeAsLead(host, store, next.id, { summary: "新版派工", tasks: [{ title: "实现" }] });
   expect(dispatched.created).toHaveLength(1);
   await host.botLeads.flush();
 }, 60_000);

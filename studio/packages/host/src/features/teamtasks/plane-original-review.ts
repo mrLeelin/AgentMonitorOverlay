@@ -324,11 +324,14 @@ export class PlaneOriginalReviews {
       if (typeof input.text !== "string" || !input.text.trim() || input.text.length > 6000) throw new HostError("bad_request", "请填写实际表现和退回原因，最多 6000 字。");
       const result = this.host.orchestration.results(scope.taskId).at(-1);
       const matching = review?.resultId === input.resultId && review.scope.planHash === scope.planHash ? review : undefined;
-      if (result?.id !== input.resultId || result.planePlanHash !== scope.planHash || matching?.commit !== input.commit || review?.integration) {
+      // Background preparation may finish after the review dialog opens. A plain return still targets that same delivery.
+      const testing = matching && onBranch(scope.path, matching.checkout);
+      const wrongCommit = input.commit === undefined ? testing : matching?.commit !== input.commit;
+      if (result?.id !== input.resultId || result.planePlanHash !== scope.planHash || wrongCommit || review?.integration) {
         throw conflict("交付或验收版本已变化，请刷新后再退回。");
       }
       this.host.orchestration.reviewByUser(scope.taskId, result.id, false, input.text.trim());
-      if (matching && onBranch(scope.path, matching.checkout)) {
+      if (matching && testing) {
         try { this.back(matching); }
         catch (error) { this.save({ ...matching, message: `工单已退回，原工程待切回。 ${failure(error)}` }); }
       }

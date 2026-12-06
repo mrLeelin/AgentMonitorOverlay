@@ -1,7 +1,7 @@
 import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { lstat, mkdir, readFile, readdir, realpath, rename, symlink, unlink, writeFile } from "node:fs/promises";
-import { dirname, join, parse, relative, resolve } from "node:path";
+import { basename, dirname, join, parse, relative, resolve } from "node:path";
 import { promisify } from "node:util";
 import { UNITY_PLAYMODE_TEST_NAME } from "@amo-studio/protocol";
 import type { UnityLaunch } from "./plane-unity-process.js";
@@ -49,10 +49,21 @@ export async function runSequenceEditor(dir: string, spec: UnityLaunch, test: st
   await runEditor(dir, spec, cwd, test, started);
 }
 
+/** Standard read-only launch environment injected into shared Unity acceptance runs. */
+export function sequenceEditorEnv(dir: string, spec: Pick<UnityLaunch, "runId" | "commit">, baseEnv: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const evidenceDir = resolve(dir);
+  return {
+    ...baseEnv,
+    AMO_UNITY_EVIDENCE_DIR: evidenceDir,
+    AMO_UNITY_RUN_ID: spec.runId ?? basename(evidenceDir),
+    AMO_UNITY_COMMIT: spec.commit,
+  };
+}
+
 async function runEditor(dir: string, spec: UnityLaunch, cwd: string, test: string, started: (pid: number) => Promise<void>): Promise<void> {
   const args = ["-batchmode", "-projectPath", cwd, "-logFile", join(dir, "editor.log"), ...(spec.buildTarget ? ["-buildTarget", spec.buildTarget] : []),
     "-runTests", "-testPlatform", "PlayMode", "-testFilter", test, "-testResults", join(dir, "tests.xml")];
-  const editor = spawn(spec.editor, args, { cwd, windowsHide: true, stdio: "ignore", env: { ...process.env, AMO_UNITY_EVIDENCE_DIR: resolve(dir) } });
+  const editor = spawn(spec.editor, args, { cwd, windowsHide: true, stdio: "ignore", env: sequenceEditorEnv(dir, spec) });
   let expired = false;
   const timeout = setTimeout(() => { expired = true; editor.kill(); }, 45 * 60_000);
   const exit = new Promise<void>((accept, reject) => {

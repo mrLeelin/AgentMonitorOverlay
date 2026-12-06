@@ -9,10 +9,10 @@ import { PLANE_UNITY_BUILD_TARGETS, type PlaneReviewEvidence, type PlaneUnityEvi
 import { HostError } from "../../core/shared.js";
 import type { Store } from "../../store/store.js";
 import { git } from "../gitreview/git.js";
-import { reviewGit, reviewRef, reviewRoot, withinReviewPath } from "./plane-original-review-git.js";
+import { reviewBranch, reviewGit, reviewRef, reviewRoot, withinReviewPath } from "./plane-original-review-git.js";
 import { sourceUnityBuildTarget } from "./plane-unity-build-target.js";
 import { readUnityFailureDiagnostics, readUnityRunFile, type UnityFailureDiagnostics } from "./plane-unity-diagnostics.js";
-import { restoreRegeneratedUnityFiles } from "./plane-unity-generated.js";
+import { archiveSequenceEditorOutput, restoreCheckoutLineEndings, restoreRegeneratedUnityFiles } from "./plane-unity-generated.js";
 import { resolveUnityLayout } from "./plane-unity-layout.js";
 import type { UnityLaunch, UnityProcessState } from "./plane-unity-process.js";
 import { readUnityChecks } from "./plane-unity-process.js";
@@ -22,7 +22,7 @@ const KEY = "plane-unity.runs";
 const EVIDENCE_FILES = { nunit: "tests.xml", "frame-index": "frame-index.tsv", observations: "observations.tsv" } satisfies Record<PlaneUnityEvidenceFile, string>;
 const conflict = (message: string) => new HostError("conflict", message);
 export type UnityCandidate = { jobId: string; taskId: string; path: string; base: string; item: string; resultId: string; commit: string; submittedAt?: string };
-type Run = PlaneUnityRun & Omit<UnityCandidate, "base"> & { base?: string; tree?: string; unityDirectory?: string; key: string; queuedAt?: number; preparingAt?: number; started?: number; launches?: number; automated?: true; expectedChecks?: number; releasedAt?: string };
+type Run = PlaneUnityRun & Omit<UnityCandidate, "base"> & { base?: string; tree?: string; unityDirectory?: string; key: string; queuedAt?: number; preparingAt?: number; started?: number; launches?: number; automated?: true; expectedChecks?: number; releasedAt?: string; recoveredFrom?: string };
 const live = (run: Run) => ["preparing", "opening", "recording", "playing"].includes(run.state);
 const own = (candidate: Pick<UnityCandidate, "taskId" | "jobId">, run: Run) => run.taskId === candidate.taskId && run.jobId === candidate.jobId;
 const same = (candidate: Omit<UnityCandidate, "path" | "item" | "base">, run: Run) => own(candidate, run) && run.resultId === candidate.resultId && run.commit === candidate.commit;
@@ -107,7 +107,7 @@ function verifyTree(checkout: string, cwd: string, commit?: string): void {
     const path = row.slice(3).replace(/\/$/, "");
     return ![...cache].some((prefix) => path === prefix || path.startsWith(prefix + "/"));
   });
-  if (unexpected.length) throw new UnityReviewFailure("environment", `共享验收树有残留，已停止切换：${unexpected.slice(0, 6).map((row) => row.slice(3)).join("、")}。请在隔离目录移走这些文件后重试。`);
+  if (unexpected.length) throw new UnityReviewFailure("environment", `共享验收树有残留，已停止切换：${unexpected.slice(0, 6).map((row) => `${row.slice(0, 2).trim()} ${row.slice(3)}`).join("、")}。请由 Host 管理方核对这些路径，恢复隔离验收环境后重试同一候选。`);
 }
 
 export class PlaneUnityReviews {
@@ -130,11 +130,12 @@ export class PlaneUnityReviews {
     return createHash("sha256").update(process.platform === "win32" ? path.toLowerCase() : path).digest("hex").slice(0, 24);
   }
   private runs(): Run[] { return JSON.parse(this.store.getKv(KEY)?.value ?? "[]") as Run[]; }
-  private save(run: Run): void {
+  private save(run: Run, followup?: Run): void {
     if (!this.store.db.isOpen) return;
     const runs = this.runs(), i = runs.findIndex((row) => row.id === run.id);
     if (i >= 0 && live(runs[i]!) && run.state === "ready") run = { ...run, releasedAt: new Date().toISOString() };
     if (i < 0) runs.push(run); else runs[i] = run;
+    if (followup) runs.push(followup);
     this.store.setKv(KEY, JSON.stringify(runs));
     for (const jobId of new Set(runs.filter((row) => row.key === run.key && (live(row) || row.state === "queued" || row.id === run.id)).map((row) => row.jobId))) this.changed(jobId);
   }
@@ -152,11 +153,15 @@ export class PlaneUnityReviews {
     return this.running.has(key) || this.runs().some((run) => run.key === key && (live(run) || run.state === "queued"));
   }
 
-  async removeWorktree(key: string, remove: () => Promise<void>): Promise<void> {
-    if (this.removing.has(key) || this.worktreeBusy(key)) throw conflict("Unity 验收正在使用这棵工作树。");
+  async removeWorktree(key: string, remove: () => Promise<void>, force = false): Promise<void> {
+    if (this.removing.has(key)) throw conflict("Unity 验收工作树正在删除，请稍后重试。");
+    if (!force && this.worktreeBusy(key)) throw conflict("Unity 验收正在使用这棵工作树。");
     this.removing.add(key);
     try { await remove(); }
-    finally { this.removing.delete(key); }
+    finally {
+      this.removing.delete(key);
+      this.resume();
+    }
   }
   private directory(run: Run) { return join(this.root(), run.key, "runs", run.id); }
   private viewRun(run: Run, includeEvidence = false): PlaneUnityRun {
@@ -378,7 +383,7 @@ export class PlaneUnityReviews {
         if (!this.store.db.isOpen) return;
         if (!this.current(run)) throw conflict("准备期间工单已换版，请从最新交付重新排队。");
         await mkdir(dir, { recursive: true });
-        const spec: UnityLaunch = { cwd, editor: run.editor, buildTarget: run.buildTarget, method: run.method, seconds: run.seconds, commit: run.commit, automated: run.automated, expectedChecks: run.expectedChecks };
+        const spec: UnityLaunch = { runId: run.id, cwd, editor: run.editor, buildTarget: run.buildTarget, method: run.method, seconds: run.seconds, commit: run.commit, automated: run.automated, expectedChecks: run.expectedChecks };
         await writeFile(join(dir, "launch.json"), JSON.stringify(spec));
         const started = Date.now();
         this.save({ ...run, project: cwd, state: "opening", preparingAt, started, launches: 1, timings: { ...timings, checkoutMs: started - preparingAt } });
@@ -420,8 +425,17 @@ export class PlaneUnityReviews {
       this.save({ ...run, started: Date.now(), launches: (run.launches ?? 0) + 1 });
       this.startProcess(dir);
     } else {
-      this.save({ ...run, state: "failed", message: "运行进程已中断。请确认共享验收 Editor 已退出，再重试。", video: status?.video, awaitingRecord: undefined });
+      const followup = owner && run.automated && !run.recoveredFrom && run.base && sequenceTestName(run.method) && this.current(run)
+        ? this.crashRecovery(run) : undefined;
+      const message = followup ? "运行进程已中断，Host 已按同一冻结提交自动重排一次。" : "运行进程已中断。请确认共享验收 Editor 已退出，再重试。";
+      this.save({ ...run, state: "failed", failureStage: "environment", message, video: status?.video, awaitingRecord: undefined }, followup);
     }
+  }
+
+  private crashRecovery(run: Run): Run {
+    const { jobId, taskId, resultId, item, path, base, commit, submittedAt, tree, unityDirectory, key, editor, method, buildTarget, seconds, automated, expectedChecks } = run;
+    return { jobId, taskId, resultId, item, path, base, commit, submittedAt, tree, unityDirectory, key, editor, method, buildTarget, seconds, automated, expectedChecks,
+      id: randomUUID(), state: "queued", queuedAt: Date.now(), recoveredFrom: run.id, timings: { freezeMs: run.timings?.freezeMs } };
   }
 
   private runTree(run: Run) {
@@ -449,10 +463,31 @@ export class PlaneUnityReviews {
       }
       lockEditor(cwd);
       const previousCommit = reviewRef(checkout);
-      if (previousCommit) await restoreRegeneratedUnityFiles(cwd, previousCommit, join(directory, "environment-recovery", run.id));
-      verifyTree(checkout, cwd);
-      if (!this.current(run)) throw conflict("工单已换版，已停止切换运行版本。");
-      await git(checkout, ["-c", "core.hooksPath=/dev/null", "checkout", "--detach", "--no-overwrite-ignore", run.commit], undefined, 180_000);
+      const recovery = join(directory, "environment-recovery", run.id);
+      if (previousCommit) {
+        const previousRuns = this.runs().filter((row) => row.key === run.key && row.started && row.project && !relative(cwd, row.project));
+        const previousRun = previousRuns.findLast((row) => row.commit === previousCommit);
+        const earlierRun = previousRuns.findLast((row) => row.commit !== previousCommit);
+        try {
+          if (earlierRun && commitTree(checkout, earlierRun.commit)) {
+            await restoreCheckoutLineEndings(checkout, earlierRun.commit, previousCommit, join(recovery, "checkout-line-endings-before-switch"));
+          }
+          if (previousRun?.state === "failed") await archiveSequenceEditorOutput(cwd, previousCommit, recovery, { recovery: true });
+          else await restoreRegeneratedUnityFiles(cwd, previousCommit, join(recovery, "editor-regenerated"));
+        } catch (error) {
+          throw new UnityReviewFailure("environment", `共享验收树恢复失败：${error instanceof Error ? error.message : "无法备份或恢复 Unity 生成物"}`);
+        }
+      }
+      // A retry on the same frozen commit still gets the final cleanliness and GUID checks below.
+      if (previousCommit !== run.commit || reviewBranch(checkout)) {
+        verifyTree(checkout, cwd);
+        if (!this.current(run)) throw conflict("工单已换版，已停止切换运行版本。");
+        await git(checkout, ["-c", "core.hooksPath=/dev/null", "checkout", "--detach", "--no-overwrite-ignore", run.commit], undefined, 180_000);
+        if (previousCommit) {
+          try { await restoreCheckoutLineEndings(checkout, previousCommit, run.commit, join(recovery, "checkout-line-endings")); }
+          catch (error) { throw new UnityReviewFailure("environment", `共享验收树检出校正失败：${error instanceof Error ? error.message : "无法校正 Git 换行"}`); }
+        }
+      }
     }
     if ((await git(checkout, ["config", "--bool", "core.sparseCheckout"]).catch(() => "")).trim() === "true") await git(checkout, ["sparse-checkout", "disable"], undefined, 180_000);
     unityCwd(checkout, unityDirectory);

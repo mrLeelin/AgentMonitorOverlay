@@ -8,10 +8,10 @@ import { promisify } from "node:util";
 import { pathToFileURL } from "node:url";
 import type { PlaneUnityBuildTarget, PlaneUnityRun, PlaneUnityTimings } from "@amo-studio/protocol";
 import { readUnityFailureDiagnostics } from "./plane-unity-diagnostics.js";
-import { encodeSequence, runSequenceEditor, sequenceTestName, verifySequenceResults } from "./plane-unity-sequence.js";
+import { encodeSequence, runSequenceEditor, sequenceEditorEnv, sequenceTestName, verifySequenceResults } from "./plane-unity-sequence.js";
 import { archiveSequenceEditorOutput } from "./plane-unity-generated.js";
 
-export type UnityLaunch = { cwd: string; editor: string; buildTarget?: PlaneUnityBuildTarget; method?: string; seconds: number; commit: string; automated?: true; expectedChecks?: number };
+export type UnityLaunch = { runId?: string; cwd: string; editor: string; buildTarget?: PlaneUnityBuildTarget; method?: string; seconds: number; commit: string; automated?: true; expectedChecks?: number };
 export type UnityProcessState = { state: "opening" | "recording" | "playing" | "ready" | "failed"; editorPid?: number; video?: true; awaitingRecord?: true; message?: string; failureStage?: PlaneUnityRun["failureStage"]; timings?: PlaneUnityTimings };
 const exec = promisify(execFile);
 const shell = (code: string) => exec("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", code], { windowsHide: true, timeout: 8000 });
@@ -180,7 +180,7 @@ export async function runUnityReviewProcess(dir: string): Promise<void> {
       const filters = await exec("ffmpeg", ["-hide_banner", "-filters"], { windowsHide: true, timeout: 8000 });
       if (!/\bgfxcapture\b/.test(filters.stdout)) throw new Error("本机 FFmpeg 缺少 Windows 窗口录制滤镜 gfxcapture。");
       const args = ["-projectPath", spec.cwd, "-logFile", log, ...(spec.buildTarget ? ["-buildTarget", spec.buildTarget] : []), ...(spec.method ? ["-executeMethod", spec.method] : [])];
-      editor = spawn(spec.editor, args, { cwd: spec.cwd, stdio: "ignore", windowsHide: false });
+      editor = spawn(spec.editor, args, { cwd: spec.cwd, stdio: "ignore", windowsHide: false, env: sequenceEditorEnv(dir, spec) });
       await new Promise<void>((resolve, reject) => { editor!.once("spawn", resolve); editor!.once("error", reject); });
       await write({ state: "opening", editorPid: pid(editor) });
       let hwnd = "";
@@ -252,6 +252,7 @@ export async function runUnityReviewProcess(dir: string): Promise<void> {
     try { await archiveSequenceEditorOutput(spec.cwd, spec.commit, dir); }
     catch (error) {
       const detail = error instanceof Error ? error.message.slice(0, 600) : String(error).slice(0, 600);
+      if (!message) failureStage = "environment";
       message = [message, `共享验收树的 Unity 生成物归档失败：${detail}`].filter(Boolean).join(" ");
     }
     if (!videosaved || message) {

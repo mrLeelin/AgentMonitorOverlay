@@ -164,7 +164,7 @@ export function StudioTeamBoard({ link, scope, workspaces, topics, tasks, sessio
     {connection && (!legacy || configure) && !fallback && <PlaneTeamBoardPicker link={link} connection={connection}
       onChange={(next) => { connectionRequest.current++; applyConnection(next); }} onDraft={setChoosingWorkspace} />}
     {fallback && <PlaneWorkItems key={nativeKey} link={link} target={localTarget} originalUrl={originalUrl}
-      projects={scopeProject ? undefined : options} profiles={profiles} onProject={setProject} topicId={topicId} onNew={(state) => setPublishing({ state })}
+      projects={options} scopedToProject={!!scopeProject} profiles={profiles} onProject={setProject} topicId={topicId} onNew={(state) => setPublishing({ state })}
       onLocalOpen={onOpen} publishVersion={publishVersion} />}
     {legacy && !configure && <>
       {!loaded && !error && <p className="tb-empty" role="status">正在读取任务…</p>}

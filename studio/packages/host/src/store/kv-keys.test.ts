@@ -40,6 +40,10 @@ function usedKeys(): Map<string, string[]> {
     for (const m of text.matchAll(/\b[A-Z_]*KEY[A-Z_]* = "([\w.:-]+)"/g)) add(m[1]!, file);
     for (const m of text.matchAll(/\b(?:get|set|delete)Kv\("([^"]+)"/g)) add(m[1]!, file);
     for (const key of templatedKvKeys(relative(SRC, file).replaceAll("\\", "/"), text)) add(key, file);
+    for (const m of text.matchAll(/\blistKv\(([A-Z_]+_PREFIX)\)/g)) {
+      const declared = [...text.matchAll(/\bconst (\w+_PREFIX) = "([\w.:-]+)"/g)].find((row) => row[1] === m[1]);
+      if (declared) add(declared[2]!, file);
+    }
   }
   // The prefixes kv-keys.ts itself hands out (MCP_SESSION_PREFIX…), for the files that import them.
   const own = join(SRC, "store", "kv-keys.ts");

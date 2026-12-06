@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
-import { lstat, mkdir, readdir, readFile, realpath, rename, writeFile } from "node:fs/promises";
-import { dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { lstat, mkdir, mkdtemp, readdir, readFile, realpath, rename, rmdir, unlink, writeFile } from "node:fs/promises";
+import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { promisify } from "node:util";
 
 const exec = promisify(execFile);
@@ -10,6 +10,73 @@ const inside = (root: string, path: string) => {
 };
 const META_GUID = /^guid: [0-9a-f]{32}$/m;
 const normalizeMetaGuid = (content: string) => content.replace(/\r\n/g, "\n").replace(META_GUID, "guid: <guid>");
+const normalizeCheckoutLineEndings = (content: Buffer) => content.toString("latin1").replace(/\r\n/g, "\n");
+
+function checkoutAttributes(root: string, commit: string, paths: string[]): Promise<Map<string, string>> {
+  return new Promise((accept, reject) => {
+    const child = execFile("git", ["--no-optional-locks", "-C", root, "check-attr", "--source=" + commit, "-z", "--stdin", "text", "eol"],
+      { windowsHide: true, timeout: 60_000, maxBuffer: 32 * 1024 * 1024 }, (error, stdout) => {
+        if (error) return reject(error);
+        const parts = stdout.split("\0");
+        const attributes = new Map<string, string>();
+        for (let i = 0; i + 2 < parts.length; i += 3) {
+          const path = parts[i]!;
+          attributes.set(path, (attributes.get(path) ?? "") + parts[i + 1] + "=" + parts[i + 2] + "\0");
+        }
+        accept(attributes);
+      });
+    child.stdin?.on("error", reject);
+    child.stdin?.end(paths.join("\0") + "\0");
+  });
+}
+
+/** Git can reuse a worktree file when its blob is unchanged even though its checkout attributes changed. */
+export async function restoreCheckoutLineEndings(root: string, previous: string, commit: string, archive: string): Promise<void> {
+  if (previous === commit) return;
+  const args = (parts: string[]) => ["--no-optional-locks", "--literal-pathspecs", "-C", root, ...parts];
+  const options = { windowsHide: true, timeout: 60_000, maxBuffer: 32 * 1024 * 1024 };
+  const git = async (...parts: string[]) => (await exec("git", args(parts), options)).stdout;
+  const changed = (await git("diff", "--name-only", "--no-renames", "-z", previous, commit)).split("\0");
+  const scopes = [...new Set(changed.filter((path) => basename(path) === ".gitattributes").map((path) => dirname(path)))];
+  if (!scopes.length) return;
+  const staged = () => git("diff", "--cached", "--raw", "-z", commit);
+  const current = async () => (await git("rev-parse", "HEAD")).trim() === commit;
+  if (!await current()) throw new Error("校正 Git 换行之前，验收提交已变化。");
+  if (await staged()) return;
+  const paths = (await git("ls-files", "-z", "--", ...scopes)).split("\0").filter(Boolean);
+  if (!paths.length) return;
+  const [before, after] = await Promise.all([checkoutAttributes(root, previous, paths), checkoutAttributes(root, commit, paths)]);
+  for (const path of paths) {
+    if (before.get(path) === after.get(path)) continue;
+    const source = join(root, path);
+    const stat = await lstat(source).catch(() => null);
+    if (!inside(root, source) || !stat?.isFile() || relative(source, await realpath(source))) continue;
+    const bytes = await readFile(source);
+    const expected = (await exec("git", args(["cat-file", "--filters", commit + ":" + path]), { ...options, encoding: "buffer" })).stdout;
+    if (bytes.equals(expected) || normalizeCheckoutLineEndings(bytes) !== normalizeCheckoutLineEndings(expected)) continue;
+    const backup = join(archive, path);
+    await mkdir(dirname(backup), { recursive: true });
+    await writeFile(backup, bytes, { flag: "wx" }).catch(async (error: NodeJS.ErrnoException) => {
+      if (error.code !== "EEXIST" || !(await readFile(backup)).equals(bytes)) throw error;
+    });
+    // Even checkout-index --force can skip a stat-clean entry. Use the bytes produced by Git's checkout filters.
+    const staging = await mkdtemp(join(dirname(source), ".amo-checkout-"));
+    const replacement = join(staging, "replacement");
+    try {
+      await writeFile(replacement, expected, { flag: "wx", mode: stat.mode });
+      if (!await current() || await staged() || !(await readFile(source)).equals(bytes)) throw new Error("归档换行差异时，验收树已变化。");
+      await rename(replacement, source);
+    } finally {
+      await unlink(replacement).catch((error: NodeJS.ErrnoException) => { if (error.code !== "ENOENT") throw error; });
+      await rmdir(staging);
+    }
+    // Git for Windows can still consider the file dirty until its stat cache is refreshed.
+    const blob = (await git("rev-parse", commit + ":" + path)).trim();
+    if ((await git("hash-object", "--path=" + path, "--", source)).trim() !== blob) throw new Error(`校正后的文件与冻结 Git blob 不符：${path}`);
+    await git("add", "--", path);
+    if (await staged()) throw new Error("刷新换行校验的索引时出现候选内容差异。");
+  }
+}
 
 function catalogContents(text: string): string | undefined {
   const start = text.indexOf("\n  prefabs:\n"), end = text.indexOf("\n  textures:\n", start + 1);
@@ -22,15 +89,27 @@ function catalogContents(text: string): string | undefined {
   return JSON.stringify([text.slice(0, body), entries.sort(), text.slice(end + 1)]);
 }
 
+function es3SettingsWithoutAssemblyNames(text: string, allowEmpty: boolean): string | undefined {
+  if ([...text.matchAll(/^ +assemblyNames:/gm)].length !== 1) return;
+  const settings = /^MonoBehaviour:\n(?: {2}[^\n]*\n)*?  settings:\n((?: {4}[^\n]*\n)*)/m.exec(text)?.[1];
+  const list = settings && /^    assemblyNames:(?: \[\]\n|\n(( {4}(?: {2})?)- [^\n]+\n(?:\2- [^\n]+\n)*))(?= {4}\w+:|$)/m.exec(settings);
+  if (!list) return;
+  if (list[1]) {
+    const names = list[1].slice(0, -1).split("\n").map((line) => line.slice(list[2]!.length + 2));
+    if (names.some((name) => name !== name.trimEnd() || !/^[\p{L}\p{N}_][\p{L}\p{M}\p{N}_. -]*$/u.test(name)) || new Set(names).size !== names.length) return;
+  } else if (!allowEmpty) return;
+  return text.replace(list[0], "    assemblyNames:\n");
+}
+
 const regeneratedFiles = new Map<string, (before: string, after: string) => boolean>([
   ["Assets/PSDLayoutTool2Settings/PsdCommonAssetCatalog.asset", (before, after) => {
     const original = catalogContents(before);
     return original !== undefined && original === catalogContents(after);
   }],
   ["Assets/Plugins/Easy Save 3/Resources/ES3/ES3Defaults.asset", (before, after) => {
-    const sample = "    - CutsceneEngine.Samples\n";
-    // TALUO-46: the Editor removed only its missing sample assembly from the generated assembly list.
-    return before.includes(sample) && before.indexOf(sample) === before.lastIndexOf(sample) && before.replace(sample, "") === after;
+    // Easy Save replaces settings.assemblyNames on script reload when Unity reports at least one assembly.
+    const original = es3SettingsWithoutAssemblyNames(before, true);
+    return original !== undefined && original === es3SettingsWithoutAssemblyNames(after, false);
   }],
 ]);
 
@@ -73,12 +152,18 @@ async function emptyDirectoryTree(path: string): Promise<boolean> {
   return true;
 }
 
-/** A clean checkout is required at launch. Archive only Unity's known ignored outputs after the Editor exits. */
-export async function archiveSequenceEditorOutput(cwd: string, commit: string, runDirectory: string): Promise<void> {
+/** The caller has confirmed that the Editor is stopped. Recovery after an interrupted run requires recognizable output. */
+export async function archiveSequenceEditorOutput(cwd: string, commit: string, runDirectory: string, { recovery = false } = {}): Promise<void> {
   await restoreRegeneratedUnityFiles(cwd, commit, join(runDirectory, "editor-regenerated"));
-  const git = async (...args: string[]) => (await exec("git", ["--no-optional-locks", "--literal-pathspecs", "-C", cwd, ...args],
-    { windowsHide: true, timeout: 60_000, maxBuffer: 8 * 1024 * 1024 })).stdout;
+  const gitDirectory = ["--no-optional-locks", "-C", cwd];
+  const gitArgs = (args: string[]) => [...gitDirectory, "--literal-pathspecs", ...args];
+  const gitOptions = { windowsHide: true, timeout: 60_000, maxBuffer: 8 * 1024 * 1024 };
+  const git = async (...args: string[]) => (await exec("git", gitArgs(args), gitOptions)).stdout;
   const trackedInCommit = (repoRel: string) => git("cat-file", "-e", `${commit}:${repoRel}`).then(() => true, () => false);
+  const isIgnored = (path: string) => exec("git", [...gitDirectory, "check-ignore", "-q", "--", path], gitOptions).then(() => true, (error: { code?: number | string }) => {
+    if (error.code === 1) return false;
+    throw error;
+  });
   const onlyMetaGuidChanged = async (source: string, repoRel: string) => {
     const [disk, committed] = await Promise.all([readFile(source, "utf8"), git("show", `${commit}:${repoRel}`)]);
     return META_GUID.test(disk) && META_GUID.test(committed) && normalizeMetaGuid(disk) === normalizeMetaGuid(committed);
@@ -93,12 +178,47 @@ export async function archiveSequenceEditorOutput(cwd: string, commit: string, r
   const paths: { source: string; projectPath: string }[] = [];
   const statOnly: string[] = [];
   const restoredMeta: string[] = [];
+  const restoredMissingMeta: string[] = [];
   const canRefresh = !(await git("diff", "--cached", "--raw", "-z", commit));
+  if (recovery && !canRefresh) return;
   for (const row of rows) {
-    if (!row.startsWith("!! ") && !(canRefresh && row.startsWith(" M "))) continue;
+    const missingMeta = canRefresh && row.startsWith(" D ") && row.endsWith(".asset.meta");
+    if (!missingMeta && !row.startsWith("!! ") && !(canRefresh && row.startsWith(" M "))) continue;
     const source = resolve(root, row.slice(3).replace(/\/$/, ""));
     if (!inside(cwd, source)) continue;
     const projectPath = relative(cwd, source);
+    if (missingMeta) {
+      // Unity can remove an orphaned meta when its ignored editor asset is absent.
+      if (!projectPath.startsWith("Assets" + sep)) continue;
+      const parent = dirname(source);
+      const physicalParent = await realpath(parent).catch((error: NodeJS.ErrnoException) => {
+        if (error.code === "ENOENT") return undefined;
+        throw error;
+      });
+      if (!physicalParent || relative(parent, physicalParent)) continue;
+      const asset = source.slice(0, -".meta".length);
+      const assetMissing = await lstat(asset).then(() => false, (error: NodeJS.ErrnoException) => {
+        if (error.code === "ENOENT") return true;
+        throw error;
+      });
+      if (!assetMissing || await trackedInCommit(relative(root, asset).split(sep).join("/")) || !await isIgnored(asset)) continue;
+      const repoPath = relative(root, source).split(sep).join("/");
+      const blob = /^100644 blob ([0-9a-f]+)\t/.exec(await git("ls-tree", "--full-tree", commit, "--", repoPath))?.[1];
+      if (!blob) continue;
+      const { stdout: bytes } = await exec("git", gitArgs(["cat-file", "--filters", `${commit}:${repoPath}`]), { ...gitOptions, encoding: "buffer" });
+      const meta = bytes.toString("utf8").replace(/\r\n/g, "\n");
+      if (!META_GUID.test(meta) || !/^NativeFormatImporter:$/m.test(meta)) continue;
+      if ((await git("rev-parse", "HEAD")).trim() !== commit || await git("diff", "--cached", "--raw", "-z", commit)) {
+        throw new Error("恢复缺失 meta 时，验收提交或暂存区已变化。");
+      }
+      await writeFile(source, bytes, { flag: "wx" });
+      // Git for Windows may still report a restored file as modified until its stat entry is refreshed.
+      if ((await git("hash-object", "--path=" + repoPath, "--", source)).trim() !== blob) throw new Error(`恢复的 meta 与冻结 Git blob 不符：${repoPath}`);
+      await git("add", "--", source);
+      if (await git("diff", "--cached", "--raw", "-z", commit)) throw new Error("恢复缺失 meta 后，暂存区与候选不一致。");
+      restoredMissingMeta.push(source);
+      continue;
+    }
     if (["Library", "Logs", "Temp", "UserSettings", "obj"].includes(projectPath.split(sep)[0]!)) continue;
     if (relative(source, await realpath(source)) !== "") continue;
     const entry = await lstat(source);
@@ -110,15 +230,15 @@ export async function archiveSequenceEditorOutput(cwd: string, commit: string, r
       }
       continue;
     }
-    if (entry.isFile() && !projectPath.includes(sep) && [".csproj", ".sln"].includes(extname(source).toLowerCase()) ||
-        entry.isDirectory() && await emptyDirectoryTree(source) ||
-        entry.isDirectory() && projectPath === "LogData" && (await readdir(source, { withFileTypes: true }))
-          .every((file) => file.isFile() && /^\d{4}_\d{2}_\d{2}-\d{2}_\d{2}_\d{2}\.log$/.test(file.name))) {
+    const projectFile = entry.isFile() && !projectPath.includes(sep) && [".csproj", ".sln"].includes(extname(source).toLowerCase());
+    const editorLogs = entry.isDirectory() && projectPath === "LogData" && (await readdir(source, { withFileTypes: true }))
+      .every((file) => file.isFile() && /^\d{4}_\d{2}_\d{2}-\d{2}_\d{2}_\d{2}\.log$/.test(file.name));
+    if (projectFile || editorLogs || !recovery && entry.isDirectory() && await emptyDirectoryTree(source)) {
       paths.push({ source, projectPath });
       continue;
     }
     // Unity recreates gitignored editor settings that have an orphaned tracked .meta and assigns a fresh guid.
-    if (entry.isFile() && canRefresh) {
+    if (!recovery && entry.isFile() && canRefresh) {
       const repoRel = relative(root, source).split(sep).join("/");
       const metaRepoRel = `${repoRel}.meta`;
       const metaSource = `${source}.meta`;
@@ -140,13 +260,17 @@ export async function archiveSequenceEditorOutput(cwd: string, commit: string, r
     await git("checkout", commit, "--", ...restoredMeta);
     if (await git("diff", "--cached", "--raw", "-z", commit)) throw new Error("恢复孤立 meta 文件时出现候选内容差异。");
   }
-  if (paths.length || statOnly.length || restoredMeta.length) {
-    const archive = join(runDirectory, "editor-generated");
+  const allRestoredMeta = [...restoredMeta, ...restoredMissingMeta];
+  if (paths.length || statOnly.length || allRestoredMeta.length) {
+    await mkdir(runDirectory, { recursive: true });
+    // A recovered Host may resume the same preparation after a partial archive. Retain each attempt's evidence.
+    const output = recovery ? await mkdtemp(join(runDirectory, "outputs-")) : runDirectory;
+    const archive = join(output, "editor-generated");
     await mkdir(archive);
-    await writeFile(join(runDirectory, "editor-generated.json"), JSON.stringify({ commit, project: cwd,
+    await writeFile(join(output, "editor-generated.json"), JSON.stringify({ commit, project: cwd,
       paths: paths.map(({ projectPath }) => projectPath),
       refreshed: statOnly.map((path) => relative(cwd, path)),
-      ...(restoredMeta.length ? { restoredMeta: restoredMeta.map((path) => relative(cwd, path)) } : {}) }, null, 2), { flag: "wx" });
+      ...(allRestoredMeta.length ? { restoredMeta: allRestoredMeta.map((path) => relative(cwd, path)) } : {}) }, null, 2), { flag: "wx" });
     for (const { source, projectPath } of paths) {
       const target = join(archive, projectPath);
       await mkdir(dirname(target), { recursive: true });

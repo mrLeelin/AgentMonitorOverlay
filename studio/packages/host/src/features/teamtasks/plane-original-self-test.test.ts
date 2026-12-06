@@ -101,3 +101,20 @@ it.each([false, true])("invalidates old automatic evidence while allowing indepe
   expect(accept).toHaveBeenCalledOnce();
   expect(accept.mock.calls[0]).toEqual(["root", "result", true, expect.stringContaining("人工确认倍率为 5")]);
 });
+
+it("returns the same delivery when its frozen checkout becomes ready after the review dialog opens", async () => {
+  const { cwd, commit, records, host, accept } = fixture();
+  const scope = { id: "job", taskId: "root", path: cwd, planHash: "plan", base: commit };
+  const record = { scope, resultId: "result", branch: "dev", checkout: "amo/review/job", target: commit, commit, state: "ready" };
+  records.set("plane-bot.original-review:root", JSON.stringify(record));
+  const service = new PlaneOriginalReviews(host, () => {});
+  const action = { action: "return" as const, resultId: "result", text: "补充回滚步骤" };
+  await expect(service.act(scope, { ...action, resultId: "obsolete" })).rejects.toThrow("交付或验收版本已变化");
+  await expect(service.act(scope, { ...action, commit: "wrong" })).rejects.toThrow("交付或验收版本已变化");
+  reviewGit(cwd, ["switch", "-c", record.checkout]);
+  await expect(service.act(scope, action)).rejects.toThrow("交付或验收版本已变化");
+  expect(accept).not.toHaveBeenCalled();
+  reviewGit(cwd, ["switch", "dev"]);
+  await service.act(scope, action);
+  expect(accept).toHaveBeenCalledExactlyOnceWith("root", "result", false, action.text);
+});

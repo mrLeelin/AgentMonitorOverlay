@@ -310,58 +310,133 @@ export function PlaneBotIntakeDialog({ link, item, source, viewerId, projects, p
   const start = () => update(() => call(link, "POST /api/team-board/plane/work-items/:id/bot", { id: item.id }, { source, viewerId, botId, workspaceId, ...(!job ? { useWorktree } : {}) }), true);
   const approve = (planHash: string, execution?: PlaneBotExecutionChoice) => update(() => call(link, "POST /api/team-board/plane/work-items/:id/bot/approve", { id: item.id }, { source, viewerId, planHash, ...(execution ? { execution } : {}) }));
   const decline = (planHash: string) => update(() => call(link, "POST /api/team-board/plane/work-items/:id/bot/decline", { id: item.id }, { source, viewerId, planHash }));
+  const selectedBot = available.find((bot) => bot.id === botId);
+  const selectedProject = projects.find((project) => project.id === workspaceId);
+  const botMeta = (bot: StudioBot) => {
+    const profileName = profiles?.find((entry) => entry.id === bot.profileId)?.label;
+    return profileName || bot.purpose?.trim() || "";
+  };
   return <Modal portal label="交给 Bot" className={`team-return-modal plane-bot-intake${choosing ? " plane-bot-intake-choosing" : ""}${pending || job?.delivery ? " plane-bot-intake-plan" : ""}`} onClose={onClose}>
     {!choosing && <><h2 className="modal-title">交给 Bot</h2><p>{item.number} · {item.title}</p></>}
     {choosing && <div className="plane-intake-layout">
       <aside className="plane-intake-aside">
-        <p className="side-note">{item.number} · {item.title}</p>
+        <div className="plane-intake-ticket">
+          <span className="plane-intake-ticket-badge">{item.number}</span>
+          <p className="plane-intake-ticket-title" title={item.title}>{item.title}</p>
+        </div>
         <h2 className="modal-title">交给机器人</h2>
-        <p className="side-note plane-intake-intro">为这项任务选择机器人和本地项目。</p>
-        <div className="plane-intake-steps" aria-label="接单步骤">
-          <div data-active={step === "bot"}><b>01</b> 选择机器人</div>
-          <div data-active={step === "project"}><b>02</b> 选择项目</div>
+        <p className="side-note plane-intake-intro">为这项任务选择接单机器人和本地项目。</p>
+        <div className="plane-intake-steps" role="tablist" aria-label="接单步骤">
+          <button type="button" role="tab" aria-selected={step === "bot"} className="plane-intake-step" data-active={step === "bot"} data-done={!!selectedBot && step !== "bot"} disabled={busy} onClick={() => setStep("bot")}>
+            <span className="plane-intake-step-num" aria-hidden="true">
+              {selectedBot && step !== "bot"
+                ? <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M3.5 8.5 6.5 11.5 12.5 5" /></svg>
+                : "01"}
+            </span>
+            <span className="plane-intake-step-copy">
+              <strong>选择机器人</strong>
+              <small>{selectedBot ? selectedBot.name : "待选择"}</small>
+            </span>
+          </button>
+          <button type="button" role="tab" aria-selected={step === "project"} className="plane-intake-step" data-active={step === "project"} data-done={!!selectedProject && step !== "project"} disabled={busy || !botId} onClick={() => setStep("project")}>
+            <span className="plane-intake-step-num" aria-hidden="true">
+              {selectedProject && step !== "project"
+                ? <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M3.5 8.5 6.5 11.5 12.5 5" /></svg>
+                : "02"}
+            </span>
+            <span className="plane-intake-step-copy">
+              <strong>选择项目</strong>
+              <small>{selectedProject ? selectedProject.name : "待选择"}</small>
+            </span>
+          </button>
         </div>
       </aside>
       <div className="plane-intake-main">
-      {step === "bot" && <><h3>谁来接单？</h3><p className="side-note">选择后可以继续选择工作项目。</p>
-      <div className="stack-field">
-        <input className="field" type="search" aria-label="搜索机器人" placeholder="搜索机器人名称" value={botSearch} disabled={busy} onChange={(event) => setBotSearch(event.target.value)} />
-        <div className="plane-bot-picker" role="group" aria-label="接单机器人">
-          {!bots && <span className="side-note">正在加载机器人…</span>}
-          {bots && available.length > 0 && !matchingBots.length && <span className="side-note">没有找到匹配的机器人</span>}
-          {matchingBots.map((bot) => <button key={bot.id} type="button" className="plane-bot-choice" aria-pressed={botId === bot.id} disabled={busy} title={bot.name} onClick={() => setSelectedBotId(bot.id)}>
-            <BotAvatar name={bot.name} avatar={bot.avatar} size={44} /><span>{bot.name}</span>
-          </button>)}
+      {step === "bot" && <>
+        <div className="plane-intake-head">
+          <div>
+            <h3>谁来接单？</h3>
+            <p className="side-note">选择后可以继续选择工作项目，双击卡片可直接进入下一步。</p>
+          </div>
+          {bots && <span className="plane-intake-count">{matchingBots.length} / {available.length}</span>}
         </div>
-        {botId && !matchingBots.some((bot) => bot.id === botId) && <span className="side-note">已选择：{available.find((bot) => bot.id === botId)?.name}</span>}
-      </div>
-      {bots && !available.length && <p className="side-note">{declined
-        ? "请为一个已启用的只读机器人开启「接收与接单 → 接收 Plane 工单」。"
-        : "请为一个已启用的机器人开启「接收与接单 → 接收 Plane 工单」。"}</p>}
+        <div className="stack-field">
+          <div className="plane-intake-search">
+            <svg className="plane-intake-search-icon" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden="true">
+              <circle cx="7.2" cy="7.2" r="4.8" /><path d="m11 11 3 3" />
+            </svg>
+            <input className="field" type="search" aria-label="搜索机器人" placeholder="搜索机器人名称…" value={botSearch} disabled={busy} onChange={(event) => setBotSearch(event.target.value)} />
+          </div>
+          <div className="plane-bot-picker" role="group" aria-label="接单机器人">
+            {!bots && <span className="side-note plane-intake-empty">正在加载机器人…</span>}
+            {bots && available.length > 0 && !matchingBots.length && <span className="side-note plane-intake-empty">没有找到匹配的机器人</span>}
+            {matchingBots.map((bot) => {
+              const meta = botMeta(bot);
+              const pressed = botId === bot.id;
+              return <button key={bot.id} type="button" className="plane-bot-choice" aria-pressed={pressed} disabled={busy} title={meta ? `${bot.name} · ${meta}` : bot.name} onClick={() => setSelectedBotId(bot.id)} onDoubleClick={() => { setSelectedBotId(bot.id); setStep("project"); }}>
+                <BotAvatar name={bot.name} avatar={bot.avatar} size={38} />
+                <span className="plane-bot-choice-copy">
+                  <strong className="plane-bot-choice-name">{bot.name}</strong>
+                  {meta && <small className="plane-bot-choice-meta">{meta}</small>}
+                </span>
+                <span className="plane-bot-choice-check" aria-hidden="true">
+                  {pressed && <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><path d="M3.5 8.5 6.5 11.5 12.5 5" /></svg>}
+                </span>
+              </button>;
+            })}
+          </div>
+          {botId && !matchingBots.some((bot) => bot.id === botId) && <span className="side-note">已选择：{selectedBot?.name}</span>}
+        </div>
+        {bots && !available.length && <p className="side-note">{declined
+          ? "请为一个已启用的只读机器人开启「接收与接单 → 接收 Plane 工单」。"
+          : "请为一个已启用的机器人开启「接收与接单 → 接收 Plane 工单」。"}</p>}
       </>}
-      {step === "project" && <><h3>在哪个项目工作？</h3><p className="side-note">选择机器人要操作的本地 Git 项目。</p>
-      <div className="stack-field">
-        <input aria-label="搜索项目" className="field" type="search" placeholder="搜索项目名称" value={projectSearch} disabled={busy} onChange={(event) => setProjectSearch(event.target.value)} />
-        <div className="plane-project-picker" role="group" aria-label="本地 Git 项目">
-          {matchingProjects.map((project) => <button key={project.id} type="button" className="plane-project-choice" aria-pressed={workspaceId === project.id} disabled={busy} title={project.path} onClick={() => setSelectedWorkspaceId(project.id)}>
-            <span className="plane-project-choice-copy"><strong>{project.name}</strong><small>{project.path}</small></span>
-            {workspaceId === project.id && <span className="plane-project-selected">已选</span>}
-          </button>)}
-          {!projects.length && <span className="side-note plane-project-empty">没有可用的本地项目</span>}
-          {projects.length > 0 && !matchingProjects.length && <span className="side-note plane-project-empty">没有找到匹配的项目</span>}
+      {step === "project" && <>
+        <div className="plane-intake-head">
+          <div>
+            <h3>在哪个项目工作？</h3>
+            <p className="side-note">选择机器人要操作的本地 Git 项目。</p>
+          </div>
+          <span className="plane-intake-count">{matchingProjects.length} / {projects.length}</span>
         </div>
-        {workspaceId && !matchingProjects.some((project) => project.id === workspaceId) && <span className="side-note">保留已选项目：{projects.find((project) => project.id === workspaceId)?.name}</span>}
-      </div>
-      {!declined && <div className="plane-intake-execution">
-        <label className="plane-intake-worktree">
-          <input type="checkbox" checked={useWorktree} disabled={busy} aria-describedby={executionHintId} onChange={(event) => setUseWorktree(event.target.checked)} />
-          <span>创建独立工作树（worktree）</span>
-        </label>
-        <p id={executionHintId} className="side-note" aria-live="polite">
-          {useWorktree ? "各执行任务在独立目录里工作。" : "执行任务直接使用项目原目录，改动会留在该目录。"}接单后无法更改。
-        </p>
-      </div>}
-      <p className="side-note">机器人可以接多张工单。执行名额已满时，新单会排队，有空位后自动开工。</p></>}
+        <div className="stack-field">
+          <div className="plane-intake-search">
+            <svg className="plane-intake-search-icon" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden="true">
+              <circle cx="7.2" cy="7.2" r="4.8" /><path d="m11 11 3 3" />
+            </svg>
+            <input aria-label="搜索项目" className="field" type="search" placeholder="搜索项目名称…" value={projectSearch} disabled={busy} onChange={(event) => setProjectSearch(event.target.value)} />
+          </div>
+          <div className="plane-project-picker" role="group" aria-label="本地 Git 项目">
+            {matchingProjects.map((project) => {
+              const pressed = workspaceId === project.id;
+              return <button key={project.id} type="button" className="plane-project-choice" aria-pressed={pressed} disabled={busy} title={project.path} onClick={() => setSelectedWorkspaceId(project.id)}>
+                <span className="plane-project-icon" aria-hidden="true">
+                  <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M2.2 4.3a1.3 1.3 0 0 1 1.3-1.3h2.9l1.3 1.5h4.8a1.3 1.3 0 0 1 1.3 1.3v5.9a1.3 1.3 0 0 1-1.3 1.3H3.5a1.3 1.3 0 0 1-1.3-1.3z" />
+                  </svg>
+                </span>
+                <span className="plane-project-choice-copy"><strong>{project.name}</strong><small>{project.path}</small></span>
+                <span className="plane-bot-choice-check" aria-hidden="true">
+                  {pressed && <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><path d="M3.5 8.5 6.5 11.5 12.5 5" /></svg>}
+                </span>
+              </button>;
+            })}
+            {!projects.length && <span className="side-note plane-project-empty">没有可用的本地项目</span>}
+            {projects.length > 0 && !matchingProjects.length && <span className="side-note plane-project-empty">没有找到匹配的项目</span>}
+          </div>
+          {workspaceId && !matchingProjects.some((project) => project.id === workspaceId) && <span className="side-note">保留已选项目：{selectedProject?.name}</span>}
+        </div>
+        {!declined && <div className="plane-intake-execution">
+          <label className="plane-intake-worktree">
+            <input type="checkbox" checked={useWorktree} disabled={busy} aria-describedby={executionHintId} onChange={(event) => setUseWorktree(event.target.checked)} />
+            <span>创建独立工作树（worktree）</span>
+          </label>
+          <p id={executionHintId} className="side-note" aria-live="polite">
+            {useWorktree ? "各执行任务在独立目录里工作。" : "执行任务直接使用项目原目录，改动会留在该目录。"}接单后无法更改。
+          </p>
+        </div>}
+        <p className="side-note">机器人可以接多张工单。执行名额已满时，新单会排队，有空位后自动开工。</p>
+      </>}
       </div>
     </div>}
     {job && <p role="status">{planeBotStatus(job)}</p>}
@@ -376,7 +451,17 @@ export function PlaneBotIntakeDialog({ link, item, source, viewerId, projects, p
     {job && <PlaneBotWritebackHistory job={job} />}
     {(error || job?.error) && <p className="team-return-error" role="alert">{error || job?.error}</p>}
     <div className={`settings-row end${choosing ? " plane-intake-footer" : ""}`}>
-      {choosing && <span className="side-note plane-intake-summary">{available.find((bot) => bot.id === botId)?.name ?? "未选择机器人"} · {projects.find((project) => project.id === workspaceId)?.name ?? "未选择项目"}</span>}
+      {choosing && <div className="plane-intake-summary">
+        <span className="plane-intake-summary-pill" data-filled={!!selectedBot}>
+          <span className="plane-intake-summary-dot" aria-hidden="true" />
+          <span>{selectedBot?.name ?? "未选择机器人"}</span>
+        </span>
+        <span className="plane-intake-summary-sep" aria-hidden="true">/</span>
+        <span className="plane-intake-summary-pill" data-filled={!!selectedProject}>
+          <span className="plane-intake-summary-dot" aria-hidden="true" />
+          <span>{selectedProject?.name ?? "未选择项目"}</span>
+        </span>
+      </div>}
       <button type="button" className="btn-ghost small" onClick={onClose}>{job ? "关闭" : "取消"}</button>
       {job?.taskId && <button type="button" className="btn-primary small" onClick={() => onOpen(job.taskId!)}>打开执行任务</button>}
       {job && <PlaneBotCanvasLink job={job} />}

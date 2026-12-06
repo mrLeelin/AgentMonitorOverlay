@@ -19,6 +19,10 @@ function terminalState(state: PlaneState | undefined): "done" | "cancelled" | un
   if (state.group === "completed" || ["done", "completed", "完成", "已完成"].includes(name)) return "done";
 }
 
+export class PlaneWritebackReceiptPending extends HostError {
+  constructor() { super("conflict", "Plane 未返回确认。重试会重新核对原单评论，避免重复发送。"); }
+}
+
 export class TeamBoardHost {
   private readonly imports = new Map<string, Promise<unknown>>();
   private readonly personalCreates = new Map<string, Promise<PlanePersonalTask>>();
@@ -341,7 +345,7 @@ export class TeamBoardHost {
       const existing = await receipt();
       await checkAccount();
       if (existing) return existing;
-      const pending = () => new HostError("conflict", "Plane 未返回确认。重试会重新核对原单评论，避免重复发送。");
+      const pending = () => new PlaneWritebackReceiptPending();
       if (attempted) throw pending();
       const [project, item] = await Promise.all([client.projectBoard(), client.workItem(itemId)]);
       if (project.viewerId !== viewerId) {

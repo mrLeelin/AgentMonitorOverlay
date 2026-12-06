@@ -1,12 +1,13 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { removeTempDir } from "@amo-studio/testkit";
 import { expect, it, vi } from "vitest";
 import * as sequence from "./plane-unity-sequence.js";
-import { ensureUnityShortPath, sequenceTestName, validateSequenceIndex, verifySequenceResults } from "./plane-unity-sequence.js";
+import { ensureUnityShortPath, sequenceEditorEnv, sequenceTestName, validateSequenceIndex, verifySequenceResults } from "./plane-unity-sequence.js";
 import { readUnityFailureDiagnostics, readUnityRunFile } from "./plane-unity-diagnostics.js";
+import * as generatedOutput from "./plane-unity-generated.js";
 import { archiveSequenceEditorOutput, restoreRegeneratedUnityFiles } from "./plane-unity-generated.js";
 import { readUnityChecks, readUnityTimings, runUnityReviewProcess } from "./plane-unity-process.js";
 
@@ -140,7 +141,41 @@ it("archives a gitignored asset paired with an orphaned tracked meta and restore
   } finally { removeTempDir(dir); }
 });
 
-it("archives the TALUO-46 Editor rewrites while preserving actual catalog changes", async () => {
+it("restores only missing native meta for absent ignored assets without staged edits", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "amo-unity-missing-meta-"));
+  const project = join(dir, "checkout");
+  const git = (...args: string[]) => execFileSync("git", ["-C", project, ...args], { encoding: "utf8", windowsHide: true }).trim();
+  const settings = "Assets/Editor/Settings.asset";
+  const other = "Assets/Editor/Other.asset";
+  const tracked = "Assets/Editor/Tracked.asset";
+  const suffix = ".meta";
+  const meta = "fileFormatVersion: 2\nguid: 41cbd5a1b2f2c694780abf5fc7900702\nNativeFormatImporter:\n  externalObjects: {}\n";
+  try {
+    mkdirSync(join(project, "Assets", "Editor"), { recursive: true });
+    git("init");
+    writeFileSync(join(project, ".gitignore"), `/${settings}\n/${tracked}\n`);
+    writeFileSync(join(project, ".gitattributes"), "*.meta text eol=crlf\n");
+    writeFileSync(join(project, tracked), "tracked asset");
+    for (const asset of [settings, other, tracked]) writeFileSync(join(project, asset + suffix), meta);
+    git("add", ".");
+    git("add", "-f", "--", tracked);
+    git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "-c", "commit.gpgsign=false", "commit", "-m", "baseline");
+    const commit = git("rev-parse", "HEAD");
+    for (const file of [settings + suffix, other + suffix, tracked, tracked + suffix]) unlinkSync(join(project, file));
+    const report = join(dir, "run");
+    await archiveSequenceEditorOutput(project, commit, report);
+    expect(readFileSync(join(project, settings + suffix), "utf8").replace(/\r\n/g, "\n")).toBe(meta);
+    expect(git("status", "--porcelain=v1", "--", settings + suffix)).toBe("");
+    expect(git("status", "--porcelain=v1", "--", other + suffix)).toBe(`D ${other}${suffix}`);
+    expect(git("status", "--porcelain=v1", "--", tracked + suffix)).toBe(`D ${tracked}${suffix}`);
+    git("rm", "--", settings + suffix);
+    await archiveSequenceEditorOutput(project, commit, join(dir, "staged"), { recovery: true });
+    expect(existsSync(join(project, settings + suffix))).toBe(false);
+    expect(git("diff", "--cached", "--name-status")).toBe(`D\t${settings}${suffix}`);
+  } finally { removeTempDir(dir); }
+});
+
+it("archives Editor-generated lists while preserving changes to their surrounding settings", async () => {
   const dir = mkdtempSync(join(tmpdir(), "amo-unity-editor-regenerated-"));
   const project = join(dir, "checkout", "Game"), report = join(dir, "run");
   const catalog = "Assets/PSDLayoutTool2Settings/PsdCommonAssetCatalog.asset";
@@ -148,8 +183,8 @@ it("archives the TALUO-46 Editor rewrites while preserving actual catalog change
   const entry = (key: string, guid: string) => "  - key: " + key + "\n    guid: " + guid + "\n";
   const a = entry("Btn_GreenWide_1_506x128", "first"), b = entry("Btn_GreenWide_1_506x111", "second");
   const yaml = (prefabs: string) => "%YAML 1.1\nMonoBehaviour:\n  prefabs:\n" + prefabs + "  textures:\n  - key: Level\n    guid: third\n";
-  const assemblies = "  assemblyNames:\n    - CutsceneEngine\n    - CutsceneEngine.Samples\n    - DOTween.Modules\n";
-  const regeneratedAssemblies = assemblies.replace("    - CutsceneEngine.Samples\n", "");
+  const assemblies = "MonoBehaviour:\n  settings:\n    assemblyNames:\n    - Game.Runtime\n    - Legacy.Runtime\n    typeChecking: 1\n";
+  const regeneratedAssemblies = assemblies.replace("    - Legacy.Runtime\n", "    - Game.Tests.PlayMode\n");
   const git = (...args: string[]) => execFileSync("git", ["-C", project, ...args], { encoding: "utf8", windowsHide: true }).trim();
   try {
     mkdirSync(join(project, "Assets", "PSDLayoutTool2Settings"), { recursive: true });
@@ -169,19 +204,23 @@ it("archives the TALUO-46 Editor rewrites while preserving actual catalog change
     }
     // The same lines in different entries do not describe the same references.
     const swapped = yaml(entry("Btn_GreenWide_1_506x128", "second") + entry("Btn_GreenWide_1_506x111", "first"));
+    const unsafeAssemblies = regeneratedAssemblies.replace("typeChecking: 1", "typeChecking: 0");
     writeFileSync(join(project, catalog), swapped);
-    writeFileSync(join(project, es3), regeneratedAssemblies.replace("DOTween.Modules", "Another.Assembly"));
+    writeFileSync(join(project, es3), unsafeAssemblies);
     const archive = join(dir, "unsafe");
     await restoreRegeneratedUnityFiles(project, commit, archive);
     expect(existsSync(archive)).toBe(false);
     expect(readFileSync(join(project, catalog), "utf8")).toBe(swapped);
-    expect(git("status", "--short")).toContain("ES3Defaults.asset");
+    expect(readFileSync(join(project, es3), "utf8")).toBe(unsafeAssemblies);
   } finally { removeTempDir(dir); }
 });
 
 it.each([false, true])("archives a failed PlayMode run before the shared checkout is reused (completed checks: %s)", async (complete) => {
   const dir = mkdtempSync(join(tmpdir(), "amo-unity-failed-output-"));
   const project = join(dir, "checkout"), report = join(dir, "run");
+  const es3 = "Assets/Plugins/Easy Save 3/Resources/ES3/ES3Defaults.asset", es3File = join(project, es3);
+  const settings = "MonoBehaviour:\n  settings:\n    assemblyNames:\n    - Base.Runtime\n    typeChecking: 1\n";
+  const generated = settings.replace("    - Base.Runtime\n", "    - Base.Runtime\n    - Tests.Runtime\n");
   const git = (...args: string[]) => execFileSync("git", ["-C", project, ...args], { encoding: "utf8", windowsHide: true }).trim();
   const encode = vi.spyOn(sequence, "encodeSequence").mockImplementation(async (output) => {
     writeFileSync(join(output, "runtime.mp4"), "diagnostic video fixture");
@@ -189,6 +228,7 @@ it.each([false, true])("archives a failed PlayMode run before the shared checkou
   const editor = vi.spyOn(sequence, "runSequenceEditor").mockImplementation(async (_dir, _spec, _test, started) => {
     await started(process.pid);
     writeFileSync(join(project, "Generated.csproj"), "generated");
+    writeFileSync(es3File, generated);
     mkdirSync(join(project, "LogData"));
     writeFileSync(join(project, "LogData", "2026_12_02-20_40_32.log"), "compiler error");
     if (complete) writeFileSync(join(report, "editor.log"), 'AMO_UNITY_RUN_READY\nAMO_UNITY_CHECK {"index":1,"passed":false,"observed":"奖励未显示"}\nAMO_UNITY_RUN_COMPLETE\n');
@@ -199,7 +239,9 @@ it.each([false, true])("archives a failed PlayMode run before the shared checkou
     mkdirSync(report);
     git("init", "-q");
     writeFileSync(join(project, ".gitignore"), "*.csproj\n/LogData/\n");
-    git("add", "--", ".gitignore");
+    mkdirSync(dirname(es3File), { recursive: true });
+    writeFileSync(es3File, settings);
+    git("add", "--", ".gitignore", es3);
     git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "-c", "commit.gpgsign=false", "commit", "-qm", "baseline");
     writeFileSync(join(report, "launch.json"), JSON.stringify({ cwd: project, commit: git("rev-parse", "HEAD"), method: "UnityTests.PlayMode." + method }));
     await runUnityReviewProcess(report);
@@ -208,10 +250,68 @@ it.each([false, true])("archives a failed PlayMode run before the shared checkou
     expect(encode).toHaveBeenCalledTimes(complete ? 1 : 0);
     expect(existsSync(join(report, "runtime.mp4"))).toBe(complete);
     expect(git("status", "--porcelain", "--ignored=matching")).toBe("");
+    expect(readFileSync(es3File, "utf8").replaceAll("\r\n", "\n")).toBe(settings);
+    expect(readFileSync(join(report, "editor-regenerated", es3), "utf8")).toBe(generated);
     expect(readFileSync(join(report, "editor-generated", "Generated.csproj"), "utf8")).toBe("generated");
     expect(readFileSync(join(report, "editor-generated", "LogData", "2026_12_02-20_40_32.log"), "utf8")).toBe("compiler error");
   } finally {
     encode.mockRestore();
+    editor.mockRestore();
+    removeTempDir(dir);
+  }
+});
+
+it("keeps each interrupted recovery attempt and leaves ambiguous ignored files alone", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "amo-unity-interrupted-recovery-"));
+  const project = join(dir, "checkout"), report = join(dir, "recovery");
+  const git = (...args: string[]) => execFileSync("git", ["-C", project, ...args], { encoding: "utf8", windowsHide: true }).trim();
+  try {
+    mkdirSync(join(project, "LogData"), { recursive: true });
+    mkdirSync(join(project, "nested"));
+    mkdirSync(join(project, "empty"));
+    git("init", "-q");
+    writeFileSync(join(project, ".gitignore"), "*.csproj\n/LogData/\n/nested/\n/empty/\n");
+    git("add", "--", ".gitignore");
+    git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "-c", "commit.gpgsign=false", "commit", "-qm", "baseline");
+    const commit = git("rev-parse", "HEAD");
+    writeFileSync(join(project, "nested", "Owned.csproj"), "local project");
+    writeFileSync(join(project, "LogData", "notes.txt"), "local notes");
+    const generated = join(project, "Game.csproj");
+    for (const contents of ["first attempt", "second attempt"]) {
+      writeFileSync(generated, contents);
+      await archiveSequenceEditorOutput(project, commit, report, { recovery: true });
+      expect(existsSync(generated)).toBe(false);
+    }
+    const archived = readdirSync(report).map((attempt) => readFileSync(join(report, attempt, "editor-generated", "Game.csproj"), "utf8"));
+    expect(archived.sort()).toEqual(["first attempt", "second attempt"]);
+    expect(readFileSync(join(project, "nested", "Owned.csproj"), "utf8")).toBe("local project");
+    expect(readFileSync(join(project, "LogData", "notes.txt"), "utf8")).toBe("local notes");
+    expect(existsSync(join(project, "empty"))).toBe(true);
+  } finally { removeTempDir(dir); }
+});
+
+it.each([true, false])("classifies an archive failure without masking the PlayMode outcome (passed: %s)", async (passed) => {
+  const dir = mkdtempSync(join(tmpdir(), "amo-unity-archive-error-"));
+  const editor = vi.spyOn(sequence, "runSequenceEditor").mockImplementation(async (_dir, _spec, _test, started) => {
+    await started(process.pid);
+    writeFileSync(join(dir, "editor.log"), `AMO_UNITY_RUN_READY\nAMO_UNITY_CHECK {"index":1,"passed":${passed},"observed":"fixture assertion"}\nAMO_UNITY_RUN_COMPLETE\n`);
+    if (!passed) throw new Error("PlayMode assertion failed");
+  });
+  const nunit = vi.spyOn(sequence, "verifySequenceResults").mockResolvedValue(undefined);
+  const encode = vi.spyOn(sequence, "encodeSequence").mockResolvedValue(undefined);
+  const cleanup = vi.spyOn(generatedOutput, "archiveSequenceEditorOutput").mockRejectedValue(new Error("archive unavailable"));
+  try {
+    writeFileSync(join(dir, "launch.json"), JSON.stringify({ cwd: dir, commit: "fixture", method: "UnityTests.PlayMode." + method }));
+    await runUnityReviewProcess(dir);
+    const status = JSON.parse(readFileSync(join(dir, "status.json"), "utf8")) as { state: string; failureStage?: string; message: string };
+    expect(status.state).toBe("failed");
+    expect(status.message).toContain("archive unavailable");
+    expect(status.failureStage).toBe(passed ? "environment" : undefined);
+    expect(status.message.startsWith("PlayMode assertion failed")).toBe(!passed);
+  } finally {
+    cleanup.mockRestore();
+    encode.mockRestore();
+    nunit.mockRestore();
     editor.mockRestore();
     removeTempDir(dir);
   }
@@ -287,6 +387,18 @@ it("extracts compile, NUnit and Bee environment diagnostics and supports paged/q
   } finally {
     removeTempDir(dir);
   }
+});
+
+it("injects standard AMO_UNITY_EVIDENCE_DIR, AMO_UNITY_RUN_ID and AMO_UNITY_COMMIT into the Editor launch env", () => {
+  const dir = join(tmpdir(), "amo-unity-env-test", "run-42");
+  const env = sequenceEditorEnv(dir, { runId: "run-custom", commit: "0123456789abcdef" }, { EXISTING: "1" });
+  expect(env).toMatchObject({
+    EXISTING: "1",
+    AMO_UNITY_EVIDENCE_DIR: expect.stringContaining("run-42"),
+    AMO_UNITY_RUN_ID: "run-custom",
+    AMO_UNITY_COMMIT: "0123456789abcdef",
+  });
+  expect(sequenceEditorEnv(dir, { commit: "deadbeef" }, {}).AMO_UNITY_RUN_ID).toBe("run-42");
 });
 
 it("attaches compile error summary and environment failureStage onto status.json when Unity exits non-zero", async () => {

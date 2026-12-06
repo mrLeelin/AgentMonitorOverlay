@@ -8,10 +8,11 @@ import { PlaneBotIntakeDialog } from "./PlaneBot.js";
 import { PLANE_PRIORITIES, PlaneWorkItemLayouts, planeAssignees, planeStateName, type WorkItemLayout } from "./PlaneWorkItemLayouts.js";
 import "./plane-work-items.css";
 
-export function PlaneWorkItems({ link, target, projects, profiles, topicId, onNew, onLocalOpen, onProject, publishVersion, originalUrl }: {
+export function PlaneWorkItems({ link, target, projects, scopedToProject, profiles, topicId, onNew, onLocalOpen, onProject, publishVersion, originalUrl }: {
   link: HostLink;
   target?: Workspace;
-  projects?: readonly Workspace[];
+  projects: readonly Workspace[];
+  scopedToProject: boolean;
   profiles?: readonly ModelProfile[];
   topicId?: string;
   onNew(state: PlaneState): void;
@@ -218,9 +219,9 @@ export function PlaneWorkItems({ link, target, projects, profiles, topicId, onNe
         </div>}
     {selected && (intake
       ? <PlaneBotIntakeDialog link={link} item={selected} source={board.source} viewerId={board.viewerId}
-        projects={projects ?? (target ? [target] : [])} profiles={profiles} projectId={target?.id} topicId={topicId}
+        projects={projects} profiles={profiles} projectId={target?.id} topicId={topicId}
         onOpen={onLocalOpen} onClose={() => setIntake(false)} />
-      : <PlaneWorkItemDialog key={selected.id} link={link} item={selected} board={board} target={target} projects={projects} onProject={onProject}
+      : <PlaneWorkItemDialog key={selected.id} link={link} item={selected} board={board} target={target} projects={scopedToProject ? undefined : projects} onProject={onProject}
         onCopy={async () => { await copy(selected.id); setSelected(null); }} onBot={() => setIntake(true)} onChange={change} onClose={() => setSelected(null)} />)}
   </div>;
 }
