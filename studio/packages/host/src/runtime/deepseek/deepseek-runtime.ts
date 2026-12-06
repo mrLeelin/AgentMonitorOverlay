@@ -155,12 +155,19 @@ export class DeepSeekRuntime extends RuntimeBase implements SessionRuntimeApi {
       pending.options.beforeDispatch?.();
       secret = this.key();
       const session = this.requireSession(id), client = (this.options.client ?? deepSeekClient)(secret);
-      const lead = !!(session.taskId && this.store.getTask(session.taskId)?.lead);
+      const task = session.taskId ? this.store.getTask(session.taskId) : undefined;
+      const lead = !!task?.lead;
       const inquiry = pending.options.purpose === "inquiry";
       const readOnly = session.options.permission !== "full-access" || inquiry || lead;
+      // Delivering one's own work writes Studio workflow state. The tool still checks the caller's live scope.
+      const ownDelivery = !!task?.managerTaskId && !task.lead && !task.archivedAt && !task.remote && session.kind !== "sub";
       const cwd = session.cwd ?? this.store.getWorkspace(session.workspaceId)!.path;
       const tools = [...fileTools(cwd, readOnly), ...(this.options.tools?.(id) ?? [])
-        .filter((tool) => readOnly ? tool.readOnly || (lead && !inquiry && tool.autoApprove) : tool.autoApprove).map(amoDirectTool)];
+        .filter((tool) => {
+          if (!readOnly) return tool.autoApprove;
+          if (tool.readOnly) return true;
+          return !inquiry && tool.autoApprove && (lead || (ownDelivery && tool.name === "task_submit_result"));
+        }).map(amoDirectTool)];
       const toolMap = new Map(tools.map((t) => [t.name, t]));
       let projectInstructions = "";
       try { projectInstructions = readFileSync(join(cwd, "AGENTS.md"), "utf8"); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }

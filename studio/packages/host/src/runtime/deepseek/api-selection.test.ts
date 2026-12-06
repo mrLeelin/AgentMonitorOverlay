@@ -1,4 +1,4 @@
-import { mkdtempSync, mkdirSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
@@ -88,5 +88,66 @@ it("runs the actual Host's AMO tools with the direct session's identity over HTT
     }
     const items = JSON.stringify(await call("GET", `/api/sessions/${session.id}/items`));
     expect(items).toContain(task.id); expect(items).toContain("mcp__amo__amo_whoami");
+  } finally { await host?.shutdown(); host = undefined; await mock.close(); }
+});
+
+it("lets read-only managed DeepSeek workers submit their own delivery without other write tools", async () => {
+  root = mkdtempSync(join(tmpdir(), "amo-studio-test-direct-delivery-"));
+  const workspacePath = join(root, "ws");
+  mkdirSync(workspacePath);
+  const args = { summary: "已核对本卡", verification: "核对了批准的工作目录" };
+  const submit = "mcp__amo__task_submit_result";
+  const exposed = new Map<string, string[]>();
+  const mock = await startMockAnthropic({ script: (req) => {
+    if (req.afterToolOutput) return { kind: "text", text: "已收到工具回执" };
+    const mode = ["写文件探针", "提交本卡", "询问探针", "独立任务探针"].find((label) => req.lastUserText.includes(label))!;
+    exposed.set(mode, req.tools);
+    return mode === "写文件探针"
+      ? { kind: "tool_use", name: "write", input: { path: "forbidden.txt", content: "不应写入" } }
+      : { kind: "tool_use", name: submit, input: args };
+  } });
+  try {
+    host = await startHost({ dataDir: join(root, "data"), port: 0,
+      profiles: [{ id: "dsh-deepseek", label: "DeepSeek", runtime: "deepseek", provider: "deepseek-official", model: "deepseek-flash", credentialId: "deepseek-v4" }],
+      servers: new FakeServers([]), credentials: new StaticCredentialReader({ "deepseek-v4": "test-key" }), deepseekClient: (key) => deepSeekClient(key, mock.baseUrl) });
+    const { service } = host, { store } = service;
+    const ws = store.addWorkspace({ path: workspacePath, name: "交付夹具" });
+    const topic = service.topics.createTopic({ title: "交付验证", workspaceIds: [ws.id] });
+    const manager = store.createTask({ title: "直属主控", workspaceId: ws.id, topicId: topic.id, lead: true });
+    const task = store.createTask({ title: "受管执行卡", workspaceId: ws.id, topicId: topic.id, managerTaskId: manager.id });
+    const worker = await service.tasks.addSession(task.id, { profileId: "dsh-deepseek" });
+    expect(worker.options.permission).toBe("read-only");
+    const settled = (sessionId: string, turns: number) => vi.waitFor(() => {
+      expect(store.findItems(sessionId, "turn").filter((item) => item.type === "turn").map((item) => item.state)).toEqual(Array(turns).fill("completed"));
+    }, { timeout: 5_000 });
+
+    await service.sessions.sendMessage(worker.id, "写文件探针");
+    await settled(worker.id, 1);
+    expect(store.findItems(worker.id, "tool")).toMatchObject([{ name: "write", status: "failed" }]);
+    expect(existsSync(join(workspacePath, "forbidden.txt"))).toBe(false);
+
+    await service.sessions.sendMessage(worker.id, "提交本卡");
+    await settled(worker.id, 2);
+    expect(exposed.get("提交本卡")).toContain(submit);
+    for (const name of ["write", "edit", "shell", "mcp__amo__task_update", "mcp__amo__task_review_result"]) {
+      expect(exposed.get("提交本卡")).not.toContain(name);
+    }
+    const [delivery] = service.orchestration.results(task.id);
+    expect(delivery).toMatchObject({ taskId: task.id, sessionId: worker.id, managerTaskId: manager.id, state: "submitted", ...args });
+    expect(store.getTask(task.id)?.column).toBe("review");
+    expect(service.orchestration.workflow(manager.id).deliveryNotices).toContainEqual(expect.objectContaining({
+      id: `i-${delivery!.id}-submit`, taskId: manager.id,
+    }));
+
+    await service.sessions.sendMessage(worker.id, "询问探针", [], [], { purpose: "inquiry" });
+    await settled(worker.id, 3);
+    expect(exposed.get("询问探针")).not.toContain(submit);
+    expect(service.orchestration.results(task.id)).toEqual([delivery]);
+
+    const standalone = store.createTask({ title: "独立任务", workspaceId: ws.id });
+    const ordinary = await service.tasks.addSession(standalone.id, { profileId: "dsh-deepseek", text: "独立任务探针" });
+    await settled(ordinary.id, 1);
+    expect(exposed.get("独立任务探针")).not.toContain(submit);
+    expect(service.orchestration.results(standalone.id)).toEqual([]);
   } finally { await host?.shutdown(); host = undefined; await mock.close(); }
 });
