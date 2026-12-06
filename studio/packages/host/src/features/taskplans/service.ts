@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { isCommon, isObjectId, managementRoot, TASK_DESCRIPTION_MAX, TASK_PLAN_MAX_TASKS, wouldCycle, type BotLeadTerm, type BotLeadTermRef, type Id, type MessagePurpose, type PlannedTask, type Session, type Task, type TaskPlan, type TaskResult } from "@amo-studio/protocol";
+import { isCommon, isObjectId, managementRoot, TASK_DESCRIPTION_MAX, TASK_PLAN_MAX_TASKS, wouldCycle, type BotLeadTerm, type BotLeadTermRef, type Id, type MessagePurpose, type PlannedTask, type Session, type Task, type TaskPlan, type TaskPlanExecutionPermission, type TaskResult } from "@amo-studio/protocol";
 import { newId } from "../../store/store.js";
 import { forEachDispatch } from "../../core/dispatch-queue.js";
 import { HostError, sessionMoving } from "../../core/shared.js";
@@ -11,6 +11,7 @@ import { normalizeSparsePaths, TaskPlanWorktrees } from "./worktrees.js";
 import { assertPlaneManagedBase, planeManagedScope, usesPlaneLeadTree, usesPlaneSharedCheckout, usesPlaneSharedTree, usesPlaneSharedUnity, type PlaneManagedScope } from "../../store/plane-bot.js";
 import { leadHomeInPlace, leadPolicyRoot, usesLeadTree } from "../../store/lead-tree.js";
 import { resolveLeadRoutingGroup, resolveRouteAssignment } from "../config/routing-resolve.js";
+import { setTaskExecutionPermission } from "../../store/task-execution-permission.js";
 
 const SUMMARY_MAX = 2000;
 const FIRST_MESSAGE_MAX = 20_000;
@@ -145,9 +146,10 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "sessions"
     if (input.tasks.length > TASK_PLAN_MAX_TASKS) throw new HostError("bad_request", `at most ${TASK_PLAN_MAX_TASKS} tasks in one proposal`);
     const defaultWs = facts.task?.workspaceId ?? facts.topic?.workspaceIds[0] ?? this.commonWorkspace().id;
     const callerSession = this.requireSession(sessionId);
-    const pinnedDefaults = new Set<string>();
     const routingGroup = facts.role === "lead" ? resolveLeadRoutingGroup(this.host, facts.task) : null;
     const sharedUnity = !!plane && usesPlaneSharedUnity(this.store, plane);
+    const pinnedDefaults = new Set<string>();
+    const permissionRequests = new Set<string>();
     const tasks: PlannedTask[] = [];
     for (const [i, t] of (input.tasks as Array<Record<string, unknown>>).entries()) {
       if (!t || typeof t !== "object") throw new HostError("bad_request", `task ${i + 1} is not an object`);
@@ -161,6 +163,12 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "sessions"
       if (t.lead !== undefined && typeof t.lead !== "boolean") throw new HostError("bad_request", `task ${key}: lead must be true or false`);
       if (leadBotId && t.lead === false) throw new HostError("bad_request", "选择中控机器人时不能将 lead 设为 false。");
       if (facts.role === "topic" && (t.lead || leadBotId)) throw new HostError("bad_request", "专题提案可以创建执行任务。请在新建任务页选择专题后开启「主控任务」，或在团队工单接单时选择机器人带队。");
+      const managedWorker = facts.role === "lead" && !t.lead && !leadBotId;
+      if (t.permission !== undefined) {
+        if (!managedWorker) throw new HostError("bad_request", "只有主控派出的执行卡可以设置派工权限。");
+        permissionRequests.add(key);
+      }
+      const executionPermission = managedWorker ? proposedExecutionPermission(t.permission) : undefined;
       const execution = plannedExecution(t.execution);
       const firstMessage = optionalText(t.firstMessage, `task ${key}: firstMessage`, FIRST_MESSAGE_MAX);
       const routeRef = typeof t.route === "string" ? t.route.trim() : "";
@@ -179,13 +187,14 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "sessions"
       const rawEffort = routed && routeRef ? routed.effort : explicitEffort || routed?.effort;
       const effort = rawEffort ? await this.f.sessions.effortFor(picked.profileId, picked.model, rawEffort) : undefined;
       const fast = routed?.fast;
-      const options = picked.model || effort || typeof fast === "boolean"
-        ? { ...(picked.model ? { model: picked.model } : {}), ...(effort ? { effort } : {}), ...(typeof fast === "boolean" ? { fast } : {}) }
+      const permission = executionPermission ? await this.f.sessions.resolveDispatchPermission(picked.profileId, executionPermission) : undefined;
+      const options = picked.model || effort || typeof fast === "boolean" || permission
+        ? { ...(picked.model ? { model: picked.model } : {}), ...(effort ? { effort } : {}), ...(typeof fast === "boolean" ? { fast } : {}), ...(permission ? { permission } : {}) }
         : undefined;
       const dependsOn = Array.isArray(t.dependsOn) ? t.dependsOn.map(String) : [];
       const contextBasis = plannedBasis(t.contextBasis);
       if (contextBasis) this.f.sharedContext.validatePlanBasis(sessionId, contextBasis);
-      tasks.push({ key, title, workspaceId, ...(t.lead || leadBotId ? { lead: true } : {}), ...(leadBotId ? { leadBotId } : {}), ...(description ? { description } : {}), ...(completionCriteria ? { completionCriteria } : {}), ...(execution ? { execution } : {}), ...(firstMessage ? { firstMessage } : {}), profileId: picked.profileId, ...(options ? { options } : {}), ...(contextBasis ? { contextBasis } : {}), dependsOn });
+      tasks.push({ key, title, workspaceId, ...(t.lead || leadBotId ? { lead: true } : {}), ...(leadBotId ? { leadBotId } : {}), ...(description ? { description } : {}), ...(completionCriteria ? { completionCriteria } : {}), ...(execution ? { execution } : {}), ...(firstMessage ? { firstMessage } : {}), profileId: picked.profileId, ...(options ? { options } : {}), ...(contextBasis ? { contextBasis } : {}), dependsOn, ...(executionPermission ? { executionPermission } : {}) });
     }
     checkKeys(tasks, this.liveTopicTasks(facts.topic?.id ?? null));
     // Model lookup may await: re-read the task's role/scope before making anything durable.
@@ -196,9 +205,13 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "sessions"
     const topicTitle = input.topicTitle === undefined ? undefined : optionalText(input.topicTitle, "topicTitle", 100);
     // Existing receipts normalized omitted models and explicit channel defaults to no model selection.
     // Keep their replay fingerprint while storing the exact model on newly created cards.
-    const requestTasks = tasks.map((task) => pinnedDefaults.has(task.key)
-      ? { ...task, options: task.options?.effort ? { effort: task.options.effort } : undefined }
-      : task);
+    const requestTasks = tasks.map(({ executionPermission, ...task }) => {
+      const { permission: _permission, ...options } = task.options ?? {};
+      const normalized = pinnedDefaults.has(task.key) ? { ...task, options: options.effort ? { effort: options.effort } : undefined }
+        : { ...task, options: Object.keys(options).length ? options : undefined };
+      // Keep fingerprints from before the default permission was assigned, and distinguish explicit grants.
+      return permissionRequests.has(task.key) ? { ...normalized, executionPermission } : normalized;
+    });
     const requestKey = createHash("sha256").update(JSON.stringify({ summary, topicTitle, tasks: requestTasks, planePlanHash: plane?.plan_hash })).digest("hex");
     // Capture the real turn before model lookup awaits. New turns may repeat the same work intentionally.
     if (!operationKey && turn && this.store.findItems(sessionId, "turn", {}, { newest: true, limit: 1 })[0]?.id !== turn.id) throw new HostError("conflict", "提案期间会话回合已变化，请在当前回合重新提案。");
@@ -255,8 +268,12 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "sessions"
       if (!plan.fromTaskId && !original.lead && (lead || leadBotId)) throw new HostError("bad_request", "专题提案中的执行任务不能改为总主控。");
       const execution = t.execution === undefined ? original.execution : plannedExecution(t.execution);
       const contextBasis = plannedBasis(t.contextBasis === undefined ? original.contextBasis : t.contextBasis);
+      const executionPermission = lead || leadBotId ? undefined : original.executionPermission;
+      if (executionPermission && profileId !== original.profileId) {
+        throw new HostError("bad_request", "更换执行渠道时需重新派工并核对权限。");
+      }
       if (contextBasis) this.f.sharedContext.validatePlanBasis(plan.fromSessionId, contextBasis);
-      kept.push({ key: original.key, title, workspaceId, ...(lead || leadBotId ? { lead: true } : {}), ...(leadBotId ? { leadBotId } : {}), ...(description ? { description } : {}), ...(completionCriteria ? { completionCriteria } : {}), ...(execution ? { execution } : {}), ...(firstMessage ? { firstMessage } : {}), ...(profileId ? { profileId } : {}), ...(options ? { options } : {}), ...(contextBasis ? { contextBasis } : {}), dependsOn: original.dependsOn });
+      kept.push({ key: original.key, title, workspaceId, ...(lead || leadBotId ? { lead: true } : {}), ...(leadBotId ? { leadBotId } : {}), ...(description ? { description } : {}), ...(completionCriteria ? { completionCriteria } : {}), ...(execution ? { execution } : {}), ...(firstMessage ? { firstMessage } : {}), ...(profileId ? { profileId } : {}), ...(options ? { options } : {}), ...(contextBasis ? { contextBasis } : {}), dependsOn: original.dependsOn, ...(executionPermission ? { executionPermission } : {}) });
     }
     if (!kept.length) throw new HostError("bad_request", "keep at least one task, or dismiss the proposal");
     checkKeys(kept, this.liveTopicTasks(plan.topicId));
@@ -324,6 +341,7 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "sessions"
           column: "todo",
           ...(t.firstMessage ? { firstMessage: t.firstMessage } : {}),
         }, t.leadBotId ? (created) => this.appointPlannedLead!(created, t.leadBotId!, plan.id, t.key, run) : undefined, plane?.plan_hash);
+        if (t.executionPermission) setTaskExecutionPermission(this.store, task.id, t.executionPermission);
         if (t.contextBasis) this.f.sharedContext.apply(plan.fromSessionId, { ...t.contextBasis, taskIds: [task.id] });
         if (topicId) this.f.canvases.canvasPlaceTask(task.id, groups.get(t.workspaceId) ?? null);
         made.push({ key: t.key, task });
@@ -501,7 +519,8 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "sessions"
       const prior = sessions.find((s) => s.kind === "main" && !s.archivedAt && s.writer !== "archived" &&
         (!checkout || s.cwd === checkout.cwd) && s.profileId === entry.profileId &&
         (!entry.options?.model || s.options.model === entry.options.model) &&
-        (!entry.options?.effort || s.options.effort === entry.options.effort));
+        (!entry.options?.effort || s.options.effort === entry.options.effort) &&
+        (!entry.options?.permission || s.options.permission === entry.options.permission));
       if (prior && (sessionMoving(prior) || this.f.sessions.inbox.isPaused(prior.id))) return;
       const dependencies = this.prerequisiteIds(task, entry).map((id) => this.store.getTask(id));
       if (dependencies.some((dep) => !dep || !this.finished(dep, task!)) || (checkout && this.worktrees.view(taskId).waiting.length)) return;
@@ -727,6 +746,12 @@ function optionalText(v: unknown, what: string, max: number): string | undefined
   const t = v.trim();
   if (t.length > max) throw new HostError("bad_request", `${what} is limited to ${max} characters`);
   return t || undefined;
+}
+
+function proposedExecutionPermission(value: unknown): TaskPlanExecutionPermission {
+  if (value === undefined || value === "read-only") return "read-only";
+  if (value === "workspace-write") return "workspace-write";
+  throw new HostError("bad_request", "主控派工权限须为 read-only（只读）或 workspace-write（工作区可写）。");
 }
 
 function plannedBasis(value: unknown): PlannedTask["contextBasis"] {

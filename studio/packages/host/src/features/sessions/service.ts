@@ -16,6 +16,9 @@ import { planeManagedScope, planeSharedUnityWorker, usesPlaneLeadTree } from "..
 import { keptInPlace, leadPolicyRoot, usesLeadTree } from "../../store/lead-tree.js";
 import { assertBotTaskEnabled, isBotHome, isBotTask, taskExecutor } from "../bots/data.js";
 import { hasLeadAppointment } from "../../core/bot-lead-access.js";
+import { dispatchPermissionId } from "../../runtime/choices.js";
+import { taskExecutionPermission } from "../../store/task-execution-permission.js";
+import type { TaskPlanExecutionPermission } from "@amo-studio/protocol";
 
 /** Most images one message can carry. */
 const MAX_MESSAGE_IMAGES = 10;
@@ -115,12 +118,27 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
       if (value) next[key] = value;
       else delete next[key];
     }
+    const granted = s.taskId && !this.store.getTask(s.taskId)?.lead ? taskExecutionPermission(this.store, s.taskId) : undefined;
+    if (granted && next.permission !== dispatchPermissionId(s.runtime, granted)) {
+      throw new HostError("bad_request", "此执行卡的权限由主控派工指定。");
+    }
     if ("fast" in p) {
       if (typeof p.fast === "boolean") next.fast = p.fast;
       else if (p.fast === null) delete next.fast;
       else throw new HostError("bad_request", "fast must be true, false or null");
     }
     return this.wrap(() => this.runtime.setOptions(sessionId, next));
+  }
+
+  async resolveDispatchPermission(profileId: Id, scope: TaskPlanExecutionPermission): Promise<string> {
+    const profile = this.requireProfile(profileId);
+    const permission = dispatchPermissionId(profile.runtime, scope);
+    const choices = await this.f.config.choices(profile.id);
+    if (!choices.permissions.some((item) => item.id === permission && !item.unavailable)) {
+      const label = scope === "read-only" ? "只读" : "工作区可写";
+      throw new HostError("bad_request", `执行渠道「${profile.label}」不支持「${label}」。请通过 task_plan_models 核对该渠道支持的派工权限。`);
+    }
+    return permission;
   }
 
   /** `tail`: only the last that many (0: all), and the questions and approvals still waiting from before them. */

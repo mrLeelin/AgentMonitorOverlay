@@ -1,8 +1,9 @@
 import { defaultBotPermission, readOnlyBotPermission, supportsReadOnlyBotRuntime, type BotInput, type BotSkillRef, type Id, type Session, type SessionOptions, type Task } from "@amo-studio/protocol";
 import type { Store } from "../../store/store.js";
 import { TASK_EXECUTOR_PREFIX } from "../../store/kv-keys.js";
+import { taskExecutionPermission } from "../../store/task-execution-permission.js";
 import { HostError } from "../../core/shared.js";
-import { ANTIGRAVITY_PERMISSIONS, claudePermissions, codexPermissions, DEEPSEEK_PERMISSIONS, DSH_PERMISSIONS, PI_PERMISSIONS } from "../../runtime/choices.js";
+import { ANTIGRAVITY_PERMISSIONS, claudePermissions, codexPermissions, DEEPSEEK_PERMISSIONS, dispatchPermissionId, DSH_PERMISSIONS, PI_PERMISSIONS } from "../../runtime/choices.js";
 import { readBotFiles } from "./files.js";
 
 export const BOTS_ENABLED_KEY = "bots.enabled";
@@ -72,6 +73,8 @@ export function newChatOptions(store: Store, taskId: Id | null, profileId: Id, r
   if (!taskId) return options;
   const fallback = defaultBotPermission(runtime);
   if (store.getTask(taskId)?.lead) return { ...options, permission: readOnlyBotPermission(runtime) };
+  const grant = taskExecutionPermission(store, taskId);
+  if (grant) return { ...options, permission: dispatchPermissionId(runtime, grant) };
   const executor = taskExecutor(store, taskId);
   if (executor) return { ...options, permission: executor.options.permission ?? fallback };
   const bot = store.db.prepare("SELECT json_extract(data, '$.profileId') AS profileId, json_extract(data, '$.permission') AS permission FROM studio_bots WHERE task_id = ?").get(taskId) as { profileId: string; permission: string | null } | undefined;
@@ -85,12 +88,15 @@ export function updatedChatOptions(store: Store, session: Session, options: Sess
   if (!session.taskId) return options;
   const fallback = defaultBotPermission(session.runtime);
   if (store.getTask(session.taskId)?.lead) return { ...options, permission: readOnlyBotPermission(session.runtime) };
+  const grant = taskExecutionPermission(store, session.taskId);
+  if (grant) return { ...options, permission: dispatchPermissionId(session.runtime, grant) };
   return isBotTask(store, session.taskId) || taskExecutor(store, session.taskId) ? { ...options, permission: session.options.permission ?? fallback } : options;
 }
 
 export function isReadOnlyTask(store: Store, taskId: Id | null, runtime: string, options: SessionOptions): boolean {
   if (!taskId) return false;
   if (store.getTask(taskId)?.lead) return true;
+  if (taskExecutionPermission(store, taskId) === "read-only") return true;
   if (!supportsReadOnlyBotRuntime(runtime)) return false;
   return (options.permission ?? defaultBotPermission(runtime)) === readOnlyBotPermission(runtime) && !!(isBotTask(store, taskId) || taskExecutor(store, taskId));
 }

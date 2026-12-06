@@ -3,7 +3,7 @@
 export const GUIDE_SECTIONS = ["overview", "tasks", "topics", "canvas", "collab", "lead", "files"] as const;
 export type GuideSection = (typeof GUIDE_SECTIONS)[number];
 
-export const LEAD_DISPATCH_GUIDANCE = "目标和分工边界已清楚时，直接用 task_plan_propose 派工，把源码定位、实现和验证交给执行任务。跨模块边界不清楚时，先只查必要的目录或索引，也可以派一张只读调研卡。";
+export const LEAD_DISPATCH_GUIDANCE = "目标和分工边界已清楚时，直接用 task_plan_propose 派工，把源码定位、实现和验证交给执行任务。为每张执行卡指定 permission，调研、取证和审查用 read-only，改文件或运行会写文件的测试用 workspace-write。用 task_plan_models 核对渠道支持哪一档，回执会显示实际权限。跨模块边界不清楚时，先只查必要的目录或索引，也可以派一张只读调研卡。";
 export const DISPATCH_MODEL_GUIDANCE = "派工时按每张执行卡的难度明确选择 model 和支持的 effort。用户明确指定某个环节用哪个渠道或型号时，严格按环节分配；其余任务在你当前使用的模型渠道内选型。简单取证、机械检查选能胜任的轻量型号和较低强度，复杂实现、疑难排查按需提高。用 task_plan_models 核对真实可用的渠道、型号和强度，已有有效清单可复用；没有强度选项就省略 effort。用户指定的选择不可用或与当前任务的执行限制冲突时，通过 decision_request 说明受限项和可选方案，等待确认后再换。用派工回执核对每张卡的配置。";
 
 /** Shared by the actual role injection and amo_guide, so the working convention is present before dispatch. */

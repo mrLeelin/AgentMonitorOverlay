@@ -13,6 +13,7 @@ import { readBotFiles } from "../bots/files.js";
 import { configuredBotSkills } from "../bots/skills.js";
 import { assertPlaneManagedBase, isPlaneBotWorker, planeBotWorkerSession, planeBotWorkspaceId, planeManagedMemberVersion, planeManagedScope, planeSelfTestTask } from "../../store/plane-bot.js";
 import { CODEX_PROMOTED_THREAD_PREFIX } from "../../store/kv-keys.js";
+import { taskExecutionPermission } from "../../store/task-execution-permission.js";
 import { keepStartedInPlace, leadPolicyRoot, leadTreeRoot, underIncludingArchived, usesLeadTree } from "../../store/lead-tree.js";
 import { readOnlyBotPermission, supportsBotRuntime, supportsLeadRuntime } from "@amo-studio/protocol";
 import { createForkWorktree } from "../sessions/fork-worktree.js";
@@ -827,7 +828,15 @@ export class TasksFeature extends Feature<"canvases" | "config" | "mcp" | "remot
       beforeDispatch?.();
     };
     check();
-    const options = await this.withDefaults(input.profileId, executor ? { ...executor.options } : sessionOptions(input.options));
+    const grant = taskExecutionPermission(this.store, owner.taskId);
+    if (grant && input.resumeFrom) throw new HostError("bad_request", "主控已指定执行卡权限，请在当前卡新建会话。");
+    const requested = executor ? { ...executor.options } : sessionOptions(input.options);
+    if (grant && !original?.lead) {
+      const permission = await this.f.sessions.resolveDispatchPermission(input.profileId, grant);
+      if (requested.permission && requested.permission !== permission) throw new HostError("bad_request", "此执行卡的权限由主控派工指定。");
+      requested.permission = permission;
+    }
+    const options = await this.withDefaults(input.profileId, requested);
     if (original?.leadMode === "local") options.permission = readOnlyBotPermission(this.requireProfile(input.profileId).runtime);
     // MCP 设置 (2026-11-04): no level of its own for a task; a new session goes on with the task's latest choices.
     if (!options.mcp) {

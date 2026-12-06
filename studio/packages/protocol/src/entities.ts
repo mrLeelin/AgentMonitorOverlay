@@ -566,6 +566,9 @@ export interface TaskPlan {
   created?: Array<{ key: string; taskId: Id }>;
 }
 
+export const TASK_PLAN_EXECUTION_PERMISSIONS = ["read-only", "workspace-write"] as const;
+export type TaskPlanExecutionPermission = (typeof TASK_PLAN_EXECUTION_PERMISSIONS)[number];
+
 export interface PlannedTask {
   /** Explicit frozen requirement for this task; absent preserves unbound legacy behavior. */
   contextBasis?: import("./shared-context.js").ContextBasis;
@@ -584,8 +587,10 @@ export interface PlannedTask {
   firstMessage?: string;
   /** The model profile to start it with. */
   profileId?: Id;
-  /** A particular model of that profile and its effort (2026-10-26); dropped when the person picks another profile. */
-  options?: { model?: string; effort?: string };
+  /** Permission granted by the proposing lead. Older cards can lack a stored assignment. */
+  executionPermission?: TaskPlanExecutionPermission;
+  /** Concrete startup options for this profile. */
+  options?: Pick<SessionOptions, "model" | "effort" | "fast" | "permission">;
   /** Keys of the planned tasks that must finish first. */
   dependsOn: string[];
 }

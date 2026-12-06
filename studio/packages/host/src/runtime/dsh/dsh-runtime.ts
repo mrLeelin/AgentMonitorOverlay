@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { inTurn, type AccountUsage, type ApprovalDecision, type Attachment, type DshCheck, type FolderAccessStatus, type Id, type ModelOption, type ModelProfile, type ProfileChoices, type QuestionReply, type Session, type SessionOptions, type UserDelivery, type McpApply } from "@amo-studio/protocol";
 import type { Store } from "../../store/store.js";
 import { newId } from "../../store/store.js";
+import { taskExecutionPermission } from "../../store/task-execution-permission.js";
 import { MCP_SESSION_HEADER, type McpIdentities } from "../../mcp/identity.js";
 import { DSH_DEFAULT_PERMISSION, DSH_PERMISSIONS, dshPermissionMode } from "../choices.js";
 import { botSessionPrompt, botTaskInstructions, isBotTask, isReadOnlyTask, newChatOptions, taskExecutor, updatedChatOptions } from "../../features/bots/data.js";
@@ -390,7 +391,7 @@ export class DshRuntime extends RuntimeBase implements SessionRuntimeApi {
     const readOnly = isReadOnlyTask(this.store, input.taskId, "dsh", options);
     const permission = dshPermissionMode(options.permission);
     const cwd = input.cwd ?? input.workspace.path;
-    const extra = bot || readOnly || taskExecutor(this.store, input.taskId) ? { list: [], key: "" } : this.extraMcp({ workspaceId: input.workspace.id, cwd, ...(options.mcp ? { mcp: options.mcp } : {}) });
+    const extra = bot || readOnly || taskExecutionPermission(this.store, input.taskId) || taskExecutor(this.store, input.taskId) ? { list: [], key: "" } : this.extraMcp({ workspaceId: input.workspace.id, cwd, ...(options.mcp ? { mcp: options.mcp } : {}) });
     input.beforeStart?.();
     const token = this.options.identities?.issue(bot);
     const conn = this.spawn(cwd, profile, permission, `new-${Date.now()}`, options.model);
@@ -1303,7 +1304,8 @@ export class DshRuntime extends RuntimeBase implements SessionRuntimeApi {
     const entry = [...this.live.entries()].find(([, l]) => l.acpId === p.sessionId);
     if (!entry) return { outcome: { outcome: "cancelled" } };
     const [sessionId, live] = entry;
-    if (this.readOnlyTask(this.requireSession(sessionId)) || currentMessagePurpose(this.store, sessionId) === "inquiry") {
+    const session = this.requireSession(sessionId);
+    if (this.readOnlyTask(session) || taskExecutionPermission(this.store, session.taskId) || currentMessagePurpose(this.store, sessionId) === "inquiry") {
       const reject = (p.options ?? []).find((o) => o.kind === DSH_REJECT);
       return { outcome: reject ? { outcome: "selected", optionId: reject.optionId } : { outcome: "cancelled" } };
     }
@@ -1341,7 +1343,7 @@ export class DshRuntime extends RuntimeBase implements SessionRuntimeApi {
   private extraMcp(target: Id | { workspaceId: Id; cwd: string; mcp?: Record<string, boolean> }, forLaunch = true): { list: unknown[]; key: string } {
     if (typeof target === "string") {
       const session = this.store.getSession(target);
-      if (session && (isBotTask(this.store, session.taskId) || this.readOnlyTask(session) || taskExecutor(this.store, session.taskId))) return { list: [], key: "" };
+      if (session && (isBotTask(this.store, session.taskId) || this.readOnlyTask(session) || taskExecutionPermission(this.store, session.taskId) || taskExecutor(this.store, session.taskId))) return { list: [], key: "" };
     }
     let plan: McpLaunch | undefined;
     try {

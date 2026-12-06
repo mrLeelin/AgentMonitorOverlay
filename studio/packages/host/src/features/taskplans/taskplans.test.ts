@@ -388,14 +388,16 @@ describe("task plans (拆任务提案)", () => {
     expect(service.sessions.inbox.held(leadSession.id).filter((item) => item.id.startsWith("i-taskplan-"))).toEqual([]);
   });
 
-  it("lists concrete models and dispatches execution cards with their own frozen selections", async () => {
+  it("lists dispatch capabilities and starts each card with its assigned permission instead of the channel default", async () => {
     store.updateSession(leadSession.id, { options: { ...leadSession.options, model: "fake-slow" } });
+    service.config.updateSettings({ modelPrefs: { "p-plain": { permission: "full-auto" } } });
     const tools = amoToolsFor(service, { sessionId: leadSession.id });
     const catalog = tools.find((tool) => tool.name === "task_plan_models")!;
     const listed = await catalog.run({ profile: "p-plain" });
     expect(listed.isError).toBeUndefined();
     expect(JSON.parse(listed.content[0]!.text)).toMatchObject({
       profile: "p-plain",
+      executionPermissions: ["read-only", "workspace-write"],
       models: expect.arrayContaining([
         expect.objectContaining({ model: "p-plain/fake-slow", efforts: [] }),
         expect.objectContaining({ model: "p-plain/fake-model", efforts: ["low", "high"] }),
@@ -403,30 +405,54 @@ describe("task plans (拆任务提案)", () => {
     });
     const propose = tools.find((tool) => tool.name === "task_plan_propose")!;
     const result = await propose.run({ summary: "按任务难度分配模型", tasks: [
-      { key: "lookup", title: "取证", firstMessage: "读取资料", model: "p-plain/fake-slow" },
-      { key: "fix", title: "修复", firstMessage: "修复问题", model: "p-plain/fake-model", effort: "high", dependsOn: ["lookup"] },
+      { key: "lookup", title: "取证", firstMessage: "读取资料", model: "p-plain/fake-slow", permission: "read-only" },
+      { key: "fix", title: "修复", firstMessage: "修复问题", model: "p-plain/fake-model", effort: "high", permission: "workspace-write", dependsOn: ["lookup"] },
       { key: "fallback", title: "沿用主控型号", firstMessage: "整理结果" },
     ] });
     expect(result.isError).toBeUndefined();
     const { created, assignments } = JSON.parse(result.content[0]!.text);
     expect(assignments).toEqual([
-      { key: "lookup", profileId: "p-plain", model: "fake-slow" },
-      { key: "fix", profileId: "p-plain", model: "fake-model", effort: "high" },
-      { key: "fallback", profileId: "p-ds", model: "fake-slow" },
+      { key: "lookup", profileId: "p-plain", model: "fake-slow", permission: "read-only" },
+      { key: "fix", profileId: "p-plain", model: "fake-model", effort: "high", permission: "workspace-write" },
+      { key: "fallback", profileId: "p-ds", model: "fake-slow", permission: "read-only" },
     ]);
     const [lookup, fix, fallback] = created.map((row: { taskId: string }) => row.taskId);
     await service.taskPlans.startReady();
     const started = (id: string) => store.listSessions({ taskId: id })[0];
-    expect(started(lookup)).toMatchObject({ profileId: "p-plain", options: { model: "fake-slow" } });
+    expect(started(lookup)).toMatchObject({ profileId: "p-plain", options: { model: "fake-slow", permission: "read-only" } });
+    expect(() => service.sessions.updateSessionOptions(started(lookup)!.id, { permission: "full-auto" })).toThrow(/由主控派工指定/);
     expect(started(fix)).toBeUndefined();
     expect(started(fallback)).toMatchObject({ profileId: "p-ds", options: { model: "fake-slow" } });
-    const mismatched = store.createSession({ ...worker, id: undefined, taskId: fix, profileId: "p-plain", runtimeRef: null, options: { model: "fake-slow" } });
+    const mismatched = store.createSession({ ...worker, id: undefined, taskId: fix, profileId: "p-plain", runtimeRef: null,
+      options: { model: "fake-model", effort: "high", permission: "full-auto" } });
     acceptPrerequisite(lookup);
     await service.taskPlans.startReady();
     expect(store.listSessions({ taskId: fix }).find((session) => session.id !== mismatched.id)).toMatchObject({
-      profileId: "p-plain", options: { model: "fake-model", effort: "high" },
+      profileId: "p-plain", options: { model: "fake-model", effort: "high", permission: "workspace-write" },
     });
     expect(store.hasWorkInput(mismatched.id)).toBe(false);
+    const nativeTurns = servers.fakes.get("p-plain")!.calls.filter((call) => call.method === "turn/start").map((call) => call.params);
+    expect(nativeTurns).toEqual(expect.arrayContaining([
+      expect.objectContaining({ approvalPolicy: "never", sandboxPolicy: { type: "readOnly", networkAccess: false } }),
+      expect.objectContaining({ approvalPolicy: "never", sandboxPolicy: expect.objectContaining({ type: "workspaceWrite", writableRoots: [] }) }),
+    ]));
+    const extra = await service.tasks.addSession(lookup, { profileId: "p-plain" });
+    expect(extra.options.permission).toBe("read-only");
+  });
+
+  it("rejects a whole dispatch before creating cards when the assigned channel cannot match its grant", async () => {
+    const choices = service.config.choices.bind(service.config);
+    vi.spyOn(service.config, "choices").mockImplementation(async (profileId, refresh) => {
+      const catalog = await choices(profileId, refresh);
+      return profileId === "p-plain" ? { ...catalog, permissions: catalog.permissions.filter(({ id }) => id !== "workspace-write") } : catalog;
+    });
+    const before = store.listTasks();
+    await expect(service.taskPlans.propose(leadSession.id, { summary: "不支持的权限", tasks: [
+      { title: "先取证", permission: "read-only" },
+      { title: "然后修复", model: "Plain", permission: "workspace-write" },
+    ] })).rejects.toThrow(/Plain.*不支持.*工作区可写/);
+    expect(store.listTasks()).toEqual(before);
+    expect(store.listTaskPlans()).toHaveLength(0);
   });
 
   it("keeps an unqualified model on the lead's channel and honors an explicit execution channel", async () => {
@@ -446,8 +472,8 @@ describe("task plans (拆任务提案)", () => {
       { key: "implement", title: "执行", firstMessage: "修复", model: "p-plain/foreign-model", effort: "low" },
     ] });
     expect(plan.tasks.map(({ profileId, options }) => [profileId, options])).toEqual([
-      ["p-ds", { model: "fake-slow" }],
-      ["p-plain", { model: "foreign-model", effort: "low" }],
+      ["p-ds", { model: "fake-slow", permission: "read-only" }],
+      ["p-plain", { model: "foreign-model", effort: "low", permission: "read-only" }],
     ]);
     await service.taskPlans.startReady();
     expect(store.listSessions({ taskId: plan.created![1]!.taskId })[0]).toMatchObject({
@@ -471,32 +497,6 @@ describe("task plans (拆任务提案)", () => {
     }
   });
 
-  it("keeps a dependent card waiting for its prerequisites and reports if its assigned channel is gone at start", async () => {
-    const plan = await service.taskPlans.propose(leadSession.id, { summary: "先分析再执行", tasks: [
-      { key: "analysis", title: "分析", firstMessage: "读取资料" },
-      { key: "implementation", title: "执行", firstMessage: "修改", model: "Plain", dependsOn: ["analysis"] },
-    ] });
-    const [analysis, implementation] = plan.created!.map(({ taskId }) => taskId) as [string, string];
-    await service.taskPlans.startReady();
-    const profile = service.profiles.find(({ id }) => id === "p-plain")!;
-    const original = profile.unavailable;
-    try {
-      profile.unavailable = "等待时已退出登录";
-      await service.taskPlans.startReady();
-      expect(service.collab.taskNotes(implementation)).toHaveLength(0);
-      acceptPrerequisite(analysis);
-      await service.taskPlans.startReady();
-      expect(store.listSessions({ taskId: implementation })).toHaveLength(0);
-      expect(service.collab.taskNotes(implementation).some((note) => note.text.includes("等待时已退出登录"))).toBe(true);
-    } finally {
-      profile.unavailable = original;
-    }
-  });
-
-  it("replays an existing dispatch when an omitted model would inherit a different model now", async () => {
-    const args = { summary: "使用未显式选择的型号", operationKey: "stable-model-retry", tasks: [{ title: "执行" }] };
-    const previous = await service.taskPlans.propose(leadSession.id, args);
-    expect(previous.tasks[0]?.options).toBeUndefined();
   it("uses the configured runtime and effort for shared Unity and reports an actually unavailable channel", async () => {
     const git = (...args: string[]) => execFileSync("git", ["-C", alpha.path, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", ...args], { encoding: "utf8", windowsHide: true }).trim();
     git("init", "-q");
@@ -547,6 +547,32 @@ describe("task plans (拆任务提案)", () => {
     }
   });
 
+  it("keeps a dependent card waiting for its prerequisites and reports if its assigned channel is gone at start", async () => {
+    const plan = await service.taskPlans.propose(leadSession.id, { summary: "先分析再执行", tasks: [
+      { key: "analysis", title: "分析", firstMessage: "读取资料" },
+      { key: "implementation", title: "执行", firstMessage: "修改", model: "Plain", dependsOn: ["analysis"] },
+    ] });
+    const [analysis, implementation] = plan.created!.map(({ taskId }) => taskId) as [string, string];
+    await service.taskPlans.startReady();
+    const profile = service.profiles.find(({ id }) => id === "p-plain")!;
+    const original = profile.unavailable;
+    try {
+      profile.unavailable = "等待时已退出登录";
+      await service.taskPlans.startReady();
+      expect(service.collab.taskNotes(implementation)).toHaveLength(0);
+      acceptPrerequisite(analysis);
+      await service.taskPlans.startReady();
+      expect(store.listSessions({ taskId: implementation })).toHaveLength(0);
+      expect(service.collab.taskNotes(implementation).some((note) => note.text.includes("等待时已退出登录"))).toBe(true);
+    } finally {
+      profile.unavailable = original;
+    }
+  });
+
+  it("replays an existing dispatch when an omitted model would inherit a different model now", async () => {
+    const args = { summary: "使用未显式选择的型号", operationKey: "stable-model-retry", tasks: [{ title: "执行" }] };
+    const previous = await service.taskPlans.propose(leadSession.id, args);
+    expect(previous.tasks[0]?.options).toEqual({ permission: "read-only" });
     store.updateSession(leadSession.id, { options: { ...leadSession.options, model: "fake-slow" } });
     expect(await service.taskPlans.propose(leadSession.id, args)).toEqual(previous);
     expect(store.listTaskPlans()).toHaveLength(1);

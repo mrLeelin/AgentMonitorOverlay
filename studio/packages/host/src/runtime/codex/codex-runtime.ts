@@ -3,6 +3,7 @@ import { realpath } from "node:fs/promises";
 import { relative } from "node:path";
 import { AMO_MCP_SERVER_NAME, inTurn, type ApprovalDecision, type Attachment, type Id, type ModelOption, type ModelProfile, type ProfileChoices, type QuestionReply, type Session, type SessionOptions, type SlashCommand, type SlashCommandList, type SlashCommandResult, type UserDelivery, type Workspace, type AccountUsage, type codex } from "@amo-studio/protocol";
 import { planeSelfTestOwner, planeSharedUnityWorker } from "../../store/plane-bot.js";
+import { taskExecutionPermission } from "../../store/task-execution-permission.js";
 import { CODEX_PROMOTED_THREAD_PREFIX } from "../../store/kv-keys.js";
 import type { Store } from "../../store/store.js";
 import { codexThreadParams, profileGone, type CodexConfig } from "../profiles.js";
@@ -1035,7 +1036,9 @@ export class CodexRuntime extends RuntimeBase {
     if (planeSelfTestOwner(this.store, taskId)) return { approvalPolicy: "never" as const, sandbox: "workspace-write" as const, reviewer: "user" as const };
     // 2026-11-07: 主控 manages tasks and canvases through AMO, never escalates into local file editing.
     if (this.restrictedTask(taskId, options)) return { approvalPolicy: "never" as const, sandbox: "read-only" as const, reviewer: "user" as const };
-    if (planeSharedUnityWorker(this.store, taskId)) return { approvalPolicy: "never" as const, sandbox: "workspace-write" as const, reviewer: "user" as const };
+    if (taskExecutionPermission(this.store, taskId) || planeSharedUnityWorker(this.store, taskId)) {
+      return { approvalPolicy: "never" as const, sandbox: "workspace-write" as const, reviewer: "user" as const };
+    }
     const p = codexPermission(options.permission);
     return { approvalPolicy: this.options.approvalPolicy ?? p.approvalPolicy, sandbox: this.options.sandbox ?? p.sandbox, reviewer: p.reviewer };
   }
@@ -1047,7 +1050,7 @@ export class CodexRuntime extends RuntimeBase {
    */
   private turnOptions(options: SessionOptions, taskId: Id | null, purpose: SendOptions["purpose"] = "work") {
     const { approvalPolicy, sandbox, reviewer } = purpose === "inquiry" ? { approvalPolicy: "never" as const, sandbox: "read-only" as const, reviewer: "user" as const } : this.permissionOf(options, taskId);
-    const onlyWorktree = sandbox === "workspace-write" && planeSharedUnityWorker(this.store, taskId);
+    const onlyWorktree = sandbox === "workspace-write" && (!!taskExecutionPermission(this.store, taskId) || planeSharedUnityWorker(this.store, taskId));
     const sandboxPolicy: codex.v2.SandboxPolicy =
       sandbox === "danger-full-access"
         ? { type: "dangerFullAccess" }
@@ -1116,7 +1119,7 @@ export class CodexRuntime extends RuntimeBase {
   private async leadConfig(handle: CodexServerHandle, taskId: Id | null, cwd?: string, promoting = false): Promise<{ config?: CodexConfig }> {
     const bot = isBotTask(this.store, taskId);
     const selfTest = planeSelfTestOwner(this.store, taskId);
-    const unityWorker = planeSharedUnityWorker(this.store, taskId);
+    const unityWorker = !!taskExecutionPermission(this.store, taskId) || planeSharedUnityWorker(this.store, taskId);
     const lead = promoting || this.leadTask(taskId);
     if (!selfTest && !bot && !lead && !unityWorker && !taskExecutor(this.store, taskId)) return {};
     const read = await handle.client.request("config/read", { includeLayers: false, ...(cwd ? { cwd } : {}) }) as codex.v2.ConfigReadResponse;

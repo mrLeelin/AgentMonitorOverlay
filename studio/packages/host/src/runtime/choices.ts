@@ -1,7 +1,11 @@
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import type { ModelOption, PermissionOption } from "@amo-studio/protocol";
+import { readOnlyBotPermission, type ModelOption, type PermissionOption, type TaskPlanExecutionPermission } from "@amo-studio/protocol";
+
+export function dispatchPermissionId(runtime: string, scope: TaskPlanExecutionPermission): string {
+  return scope === "read-only" ? readOnlyBotPermission(runtime) : scope;
+}
 
 // What each CLI lets a session choose besides the profile: permission settings (named as the CLIs name them) and,
 // where the CLI cannot be asked, built-in model lists. Codex lists its models through app-server `model/list`;

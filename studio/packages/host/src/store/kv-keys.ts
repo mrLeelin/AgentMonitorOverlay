@@ -33,6 +33,7 @@ export const KV_KEYS: readonly KvKey[] = [
   { key: "orchestration.outbox", scope: "global", owner: "features/orchestration/service.ts", what: "管理树通知的持久投递记录与去重" },
   { key: "taskplans.pending-starts", scope: "global", owner: "features/taskplans/service.ts", what: "主控分配任务的待启动项和前置依赖" },
   { key: "task.routing-group:", scope: "task", owner: "store/store.ts", what: "任务指定的主控派工组" },
+  { key: "task.execution-permission:", scope: "task", owner: "store/task-execution-permission.ts", what: "主控授予执行卡的文件权限" },
   { key: "taskplans.worktree:", scope: "task", owner: "features/taskplans/worktrees.ts", what: "执行任务批准的 Git 基准、工作树分配与逐版接入证据" },
   { key: "worktrees.created:", scope: "global", owner: "features/worktrees/registry.ts", what: "Studio 创建的独立工作树，独立于所属会话的归档保留" },
   { key: "taskplans.lead-tree:", scope: "task", owner: "store/lead-tree.ts", what: "总主控登记的执行方式：共享执行树（下辖任务按项目共用总主控的工作树），或人关掉后都在原项目目录" },

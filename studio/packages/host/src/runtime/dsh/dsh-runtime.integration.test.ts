@@ -126,7 +126,7 @@ describe("DSH runtime", () => {
     const listed = await catalog.run({ profile: "dsh-deepseek" });
     expect(listed.isError).toBeUndefined();
     const proposal = await service.taskPlans.propose(lead.id, { summary: "常规开发使用 DeepSeek Flash", tasks: [
-      { route: "code", title: "常规开发", firstMessage: "[[env]]", execution: { kind: "worktree", baseCommit: base, sparsePaths: ["marker.txt"] } },
+      { route: "code", permission: "workspace-write", title: "常规开发", firstMessage: "[[env]]", execution: { kind: "worktree", baseCommit: base, sparsePaths: ["marker.txt"] } },
     ] });
     const taskId = proposal.created![0]!.taskId;
     const getWorker = () => store.listSessions({ taskId })[0];
