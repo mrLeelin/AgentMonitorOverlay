@@ -4,6 +4,12 @@ import { route, type Route } from "../../http/route.js";
 export function worktreeRoutes(service: HostService): Route[] {
   return [
     route("GET /api/worktrees", () => service.worktrees.list()),
-    route("DELETE /api/worktrees/:id", ({ params }) => service.worktrees.remove(params.id!)),
+    route("GET /api/worktrees/removals", () => service.worktrees.removals()),
+    route("DELETE /api/worktrees/:id", ({ params, query }) => {
+      const force = query.get("force") === "true" ? { head: query.get("head") } : undefined;
+      return force && query.get("background") === "true"
+        ? service.worktrees.queueRemoval(params.id!, force)
+        : service.worktrees.remove(params.id!, force);
+    }),
   ];
 }

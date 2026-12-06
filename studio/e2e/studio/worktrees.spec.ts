@@ -1,4 +1,5 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
+import { once } from "node:events";
 import { existsSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { expect, test } from "@playwright/test";
@@ -11,6 +12,23 @@ test.afterEach(async () => { await studio?.close(); studio = undefined; });
 
 function git(cwd: string, ...args: string[]) {
   return execFileSync("git", args, { cwd, encoding: "utf8", windowsHide: true }).trim();
+}
+
+async function withWindowsFileLock(path: string, share: "Read" | "None", check: () => Promise<void>) {
+  const holder = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", [
+    "$ErrorActionPreference = 'Stop'",
+    "$file = [IO.File]::Open($env:AMO_TEST_LOCKED_FILE, 'Open', 'Read', $env:AMO_TEST_FILE_SHARE)",
+    "try { [Console]::WriteLine('locked'); [Console]::ReadLine() | Out-Null } finally { $file.Dispose() }",
+  ].join("; ")], { env: { ...process.env, AMO_TEST_LOCKED_FILE: path, AMO_TEST_FILE_SHARE: share }, windowsHide: true });
+  const closed = once(holder, "close");
+  try {
+    const received = await Promise.race([once(holder.stdout, "data"), closed]);
+    expect(String(received[0]).trim()).toBe("locked");
+    await check();
+  } finally {
+    holder.stdin.end();
+    await closed;
+  }
 }
 
 test("工作树管理列出真实目录，释放后可手动删除，Git 状态变化时阻止删除", async () => {
@@ -43,11 +61,13 @@ test("工作树管理列出真实目录，释放后可手动删除，Git 状态�
   const remove = row.getByRole("button", { name: `删除 ${title}`, exact: true });
   await expect(row).toContainText("尚未释放");
   await remove.click();
-  const occupied = page.getByRole("dialog", { name: "工作树正在使用", exact: true });
+  const occupied = page.getByRole("alertdialog", { name: "强制删除工作树？", exact: true });
   await expect(occupied).toContainText("会话");
   await expect(occupied.getByRole("button", { name: "确认删除", exact: true })).toHaveCount(0);
-  await screenshot(app, "studio", "worktree-management-occupied", page);
-  await occupied.getByRole("button", { name: "我知道了", exact: true }).click();
+  await expect(occupied.getByRole("button", { name: "强制删除", exact: true })).toBeEnabled();
+  await screenshot(app, "studio", "worktree-management-force-occupied", page);
+  await occupied.getByRole("button", { name: "取消", exact: true }).click();
+  expect(existsSync(entry.path)).toBe(true);
 
   const readSession = async () => (await studio!.api<StateSnapshot>("GET", "/api/state")).sessions.find((item) => item.id === session.id);
   await expect.poll(async () => (await readSession())?.status).toMatch(/idle|completed/);
@@ -75,7 +95,10 @@ test("工作树管理列出真实目录，释放后可手动删除，Git 状态�
   const localFile = join(entry.path, "late-local.txt");
   writeFileSync(localFile, "keep this change\n", "utf8");
   await confirm.getByRole("button", { name: "确认删除", exact: true }).click();
-  await expect(settings.getByRole("alert")).toContainText("未提交");
+  await expect(occupied.getByRole("alert")).toContainText("未提交");
+  await expect(occupied.getByRole("button", { name: "强制删除", exact: true })).toBeEnabled();
+  await screenshot(app, "studio", "worktree-management-force-dirty", page);
+  await occupied.getByRole("button", { name: "取消", exact: true }).click();
   expect(existsSync(localFile)).toBe(true);
   await expect(row).toContainText("有本地改动");
   unlinkSync(localFile);
@@ -105,4 +128,95 @@ test("工作树管理列出真实目录，释放后可手动删除，Git 状态�
   await studio.api("POST", "/api/data/purge", { kind: "session", id: second.session.id });
   expect(await secondSession()).toBeUndefined();
   expect(await list()).toEqual([expect.objectContaining({ name: "保留释放时间", releasedAt: released, state: "ready" })]);
+  if (process.platform === "win32") {
+    const [remaining] = await list();
+    await settings.getByRole("button", { name: "刷新状态", exact: true }).click();
+    const secondRow = settings.getByRole("row").filter({ hasText: "保留释放时间" });
+    const removeSecond = secondRow.getByRole("button", { name: "删除 保留释放时间", exact: true });
+    await withWindowsFileLock(join(remaining!.path, "tracked.txt"), "Read", async () => {
+      await removeSecond.click();
+      await confirm.getByRole("button", { name: "确认删除", exact: true }).click();
+      await expect(occupied.getByRole("alert")).toContainText("无法删除工作树");
+      expect(existsSync(remaining!.path)).toBe(true);
+      await occupied.getByRole("button", { name: "取消", exact: true }).click();
+    });
+    await settings.getByRole("button", { name: "刷新状态", exact: true }).click();
+    await removeSecond.click();
+    await expect(occupied).toContainText("目录里还有文件");
+    await occupied.getByRole("button", { name: "强制删除", exact: true }).click();
+    await expect(secondRow).toHaveCount(0);
+    expect(existsSync(remaining!.path)).toBe(false);
+  }
+});
+
+test("可以强制删除正在使用、含本地改动且被 Git 锁定的工作树，并保留独立提交", async () => {
+  studio = await launchStudio();
+  const { page } = studio;
+  const repo = studio.workspace("force-worktree-demo");
+  git(repo, "init", "-b", "main");
+  writeFileSync(join(repo, "tracked.txt"), "original\n", "utf8");
+  git(repo, "add", "tracked.txt");
+  git(repo, "-c", "user.name=Worktree Test", "-c", "user.email=worktree@example.invalid", "commit", "-m", "baseline");
+  const workspace = await studio.api<Workspace>("POST", "/api/workspaces", { path: repo, name: "强制删除测试项目" });
+  const title = "待强制删除";
+  const { session } = await studio.api<{ session: Session }>("POST", "/api/tasks", {
+    title, workspaceId: workspace.id, worktree: {}, firstSession: { profileId: "codex-mock", text: "验证强制删除" },
+  });
+  const [entry] = await studio.api<StudioWorktreeEntry[]>("GET", "/api/worktrees");
+  expect(entry).toMatchObject({ state: "using" });
+  const tree = entry!;
+  git(tree.path, "-c", "user.name=Worktree Test", "-c", "user.email=worktree@example.invalid", "commit", "--allow-empty", "-m", "detached change");
+  const detachedHead = git(tree.path, "rev-parse", "HEAD");
+  writeFileSync(join(tree.path, "tracked.txt"), "uncommitted\n", "utf8");
+  writeFileSync(join(tree.path, "local.txt"), "local\n", "utf8");
+  git(repo, "worktree", "lock", "--", tree.path);
+  await expect(studio.api("DELETE", `/api/worktrees/${tree.id}`)).rejects.toThrow(/仍在使用/);
+  await expect(studio.api("DELETE", `/api/worktrees/${tree.id}?force=true`)).rejects.toThrow(/请确认/);
+  await expect(studio.api("DELETE", `/api/worktrees/${tree.id}?force=true&head=${tree.head}`)).rejects.toThrow(/提交已变化/);
+  await expect(studio.api("DELETE", `/api/worktrees/${tree.id}?force=true&background=true&head=${tree.head}`)).rejects.toThrow(/提交已变化/);
+  expect(existsSync(join(tree.path, "local.txt"))).toBe(true);
+
+  await page.getByRole("button", { name: "设置", exact: true }).click();
+  const settings = page.getByRole("dialog", { name: "设置", exact: true });
+  await selectSettingsPage(settings, "工作树管理");
+  const row = settings.getByRole("row").filter({ hasText: title });
+  await row.getByRole("button", { name: `删除 ${title}`, exact: true }).click();
+  const confirm = page.getByRole("alertdialog", { name: "强制删除工作树？", exact: true });
+  await expect(confirm).toContainText("仍在使用");
+  await expect(confirm).toContainText("未提交的改动");
+  if (process.platform === "win32") {
+    await withWindowsFileLock(join(tree.path, "local.txt"), "None", async () => {
+      const statusRoute = "**/api/worktrees/removals";
+      // Hold the first status read so even a fast Git failure cannot race the pending-state screenshot.
+      let releaseStatus = () => {};
+      const statusGate = new Promise<void>((resolve) => { releaseStatus = resolve; });
+      await page.route(statusRoute, async (route) => { await statusGate; await route.continue(); });
+      try {
+        await confirm.getByRole("button", { name: "强制删除", exact: true }).click();
+        await expect(confirm).toHaveCount(0);
+        await expect(row).toContainText("后台删除中");
+        await expect(row.getByRole("button", { name: `删除 ${title}`, exact: true })).toBeDisabled();
+        await screenshot(studio!.app, "studio", "worktree-management-background-removing", page);
+      } finally {
+        releaseStatus();
+        await page.unroute(statusRoute);
+      }
+      await expect(row).toContainText("删除失败");
+      expect(existsSync(join(tree.path, "local.txt"))).toBe(true);
+      await screenshot(studio!.app, "studio", "worktree-management-background-failed", page);
+      await selectSettingsPage(settings, "数据管理");
+      await selectSettingsPage(settings, "工作树管理");
+      await row.getByRole("button", { name: `重试删除 ${title}`, exact: true }).click();
+      await expect(confirm.getByRole("alert")).toContainText("无法删除工作树");
+      await expect(confirm).toContainText("目录里还有文件");
+    });
+  }
+  await confirm.getByRole("button", { name: "强制删除", exact: true }).click();
+  await expect(settings.getByRole("status").filter({ hasText: `已删除工作树「${title}」` })).toBeVisible();
+  await expect(row).toHaveCount(0);
+  expect(existsSync(tree.path)).toBe(false);
+  expect(git(repo, "worktree", "list", "--porcelain").match(/^worktree /gm)).toHaveLength(1);
+  expect(git(repo, "rev-parse", `refs/amo/removed-worktrees/${tree.id}/${detachedHead}`)).toBe(detachedHead);
+  expect(git(repo, "rev-parse", "main")).toBe(tree.head);
+  expect((await studio.api<StateSnapshot>("GET", "/api/state")).sessions.find((item) => item.id === session.id)).toBeDefined();
 });

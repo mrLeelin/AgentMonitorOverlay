@@ -12,7 +12,7 @@
 .worktree-table th:nth-child(2) { width: 13%; }
 .worktree-table th:nth-child(3) { width: 17%; }
 .worktree-table th:nth-child(4) { width: 13%; }
-.worktree-table th:nth-child(5) { width: 19%; }
+.worktree-table th:nth-child(5) { width: 16%; }
 .worktree-table time { font: 11px var(--font-code); white-space: nowrap; }
 .worktree-table th:last-child, .worktree-table td:last-child { text-align: right; white-space: nowrap; }
 .worktree-table tr:last-child td { border-bottom: 0; }
@@ -21,12 +21,14 @@
 .worktree-path { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--text-dim); font-size: 11px; }
 .worktree-status { display: inline-flex; align-items: center; gap: 4px; padding: 2px 6px; border-radius: 5px; white-space: nowrap; font-size: 11px; background: var(--chip); }
 .worktree-status::before { content: ""; width: 5px; height: 5px; border-radius: 50%; background: currentColor; }
-.worktree-status[data-state="ready"], .worktree-hint[data-state="ready"] { color: var(--running-text); background: color-mix(in srgb, var(--running) 15%, var(--panel)); }
+.worktree-status:is([data-state="ready"], [data-state="removing"]), .worktree-hint[data-state="ready"] { color: var(--running-text); background: color-mix(in srgb, var(--running) 15%, var(--panel)); }
+.worktree-status[data-state="remove-failed"] { color: var(--error-text); background: var(--error-bg); }
 .worktree-status:is([data-state="using"], [data-state="dirty"]), .worktree-hint:is([data-state="using"], [data-state="dirty"]) { color: var(--attention); background: var(--attention-bg); }
 .worktree-dialog-path { overflow-wrap: anywhere; user-select: text; border: 1px solid var(--border); border-radius: 7px; padding: 8px 10px; font-family: var(--font-code); margin: 0 0 8px; }
 .worktree-facts { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 5px 12px; margin: 0; }
 .worktree-facts dt { color: var(--text-dim); }
 .worktree-facts dd { margin: 0; overflow-wrap: anywhere; }
 .worktree-hint { padding: 8px 10px; border-radius: 6px; margin: 8px 0 0; }
+.worktree-delete-error { overflow-wrap: anywhere; white-space: pre-wrap; }
 .worktree-occupants { margin: 0; padding: 0; list-style: none; }
 .worktree-occupants li { border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; gap: 10px; padding: 6px 0; }

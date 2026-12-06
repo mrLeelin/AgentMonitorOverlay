@@ -1,6 +1,6 @@
-import { realpath } from "node:fs/promises";
+import { lstat, readFile, realpath, rm } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
-import { inTurn, isCommon, isObjectId, type Id, type Session, type StudioWorktreeEntry, type StudioWorktreeKind, type Workspace } from "@amo-studio/protocol";
+import { inTurn, isCommon, isObjectId, type Id, type Session, type StudioWorktreeEntry, type StudioWorktreeKind, type StudioWorktreeRemoval, type Workspace } from "@amo-studio/protocol";
 import { forEachDispatch } from "../../core/dispatch-queue.js";
 import { Feature } from "../../core/feature.js";
 import { HostError } from "../../core/shared.js";
@@ -13,7 +13,13 @@ type Checkout = { path: string; head: string; branch: string | null; locked: boo
 type UnityCheckout = { key: string; taskId: Id; source: string; name: string; checkout: string; cwd: string; releasedAt: string | null; busy: boolean };
 type Project = Pick<Workspace, "id" | "path" | "name">;
 type Registration = { path: string; workspace: Project; taskId?: Id; kind: StudioWorktreeKind; managed?: ManagedCheckout; direct?: DirectWorktree; unity?: UnityCheckout; cwd: string };
-type Inspection = { entry: StudioWorktreeEntry; registration: Registration; checkout: Checkout; repo: string };
+type RegisteredCheckout = { entry: StudioWorktreeEntry; registration: Registration; checkout: Checkout; repo: string };
+type RemovalIntent = { inspection: RegisteredCheckout; directoryId: string; gitLink: string };
+type Inspection = RegisteredCheckout & { remainder?: RemovalIntent };
+type ForceRemoval = { head: string | null };
+type RemovalJob = { target: RemovalIntent; error?: string };
+const REMOVAL_PREFIX = "worktrees.removal:";
+const JOB_PREFIX = "worktrees.force-job:";
 
 function contains(root: string, path: string): boolean {
   const child = relative(root, path);
@@ -43,11 +49,84 @@ function studioCheckoutAncestor(primary: string, cwd: string): string | null {
   return null;
 }
 
+async function checkoutDirectoryId(path: string): Promise<string | null> {
+  const info = await lstat(path, { bigint: true });
+  return info.isDirectory() && info.ino !== 0n ? `${info.dev}:${info.ino}` : null;
+}
+
+async function isRemovalRemainder(intent: RemovalIntent): Promise<boolean> {
+  const { path } = intent.inspection.entry;
+  try {
+    if (worktreePathKey(await realpath(path)) !== worktreePathKey(path) || await checkoutDirectoryId(path) !== intent.directoryId) return false;
+    const link = join(path, ".git");
+    const info = await lstat(link).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") return null;
+      throw error;
+    });
+    return !info || (info.isFile() && info.size <= 64 * 1024 && await readFile(link, "utf8") === intent.gitLink);
+  } catch { return false; }
+}
+
+function removalError(error: unknown): HostError {
+  return error instanceof HostError ? error : new HostError("conflict", `无法删除工作树：${error instanceof Error ? error.message : String(error)}`);
+}
+
 export class WorktreesFeature extends Feature<"taskPlans" | "teamTasks" | "tasks"> {
   private readonly removing = new Map<Id, string[]>();
+  private draining = false;
 
   async list(): Promise<StudioWorktreeEntry[]> {
-    return (await this.inspect()).map(({ entry }) => entry);
+    const entries = new Map((await this.inspect()).map(({ entry }) => [entry.id, entry]));
+    for (const { target, error } of this.jobs()) {
+      const original = target.inspection.entry;
+      const entry = entries.get(original.id) ?? original;
+      entries.set(entry.id, { ...entry, removal: { id: entry.id, error } });
+    }
+    return [...entries.values()];
+  }
+
+  private jobs(): RemovalJob[] {
+    return this.store.listKv(JOB_PREFIX).map(({ value }) => JSON.parse(value) as RemovalJob);
+  }
+
+  removals(): StudioWorktreeRemoval[] {
+    return this.jobs().map(({ target, error }) => ({ id: target.inspection.entry.id, error }));
+  }
+
+  resumeRemovals(): void {
+    if (!this.store.db.isOpen) return;
+    const pending = this.jobs().filter((job) => job.error === undefined);
+    for (const { target: { inspection } } of pending) this.reserve(inspection);
+    if (this.draining || !pending.length) return;
+    this.draining = true;
+    void this.drainRemovals().catch((error: unknown) => this.log(`[worktrees] 后台删除队列出错：${removalError(error).message}`));
+  }
+
+  private async drainRemovals(): Promise<void> {
+    try {
+      // Full Unity trees can saturate the disk even with a single Git process.
+      while (this.store.db.isOpen) {
+        const job = this.jobs().find((row) => row.error === undefined);
+        if (!job) break;
+        const initial = job.target.inspection;
+        const id = initial.entry.id;
+        try {
+          await this.removeSelected(initial, true, job.target);
+          if (this.store.db.isOpen) this.store.deleteKv(JOB_PREFIX + id);
+        } catch (error) {
+          if (this.store.db.isOpen) {
+            this.store.setKv(JOB_PREFIX + id, JSON.stringify({ ...job, error: removalError(error).message } satisfies RemovalJob));
+          }
+        } finally { this.removing.delete(id); }
+      }
+    } finally {
+      this.draining = false;
+      if (this.store.db.isOpen && this.jobs().some((row) => row.error === undefined)) this.resumeRemovals();
+    }
+  }
+
+  private reserve({ entry, registration }: RegisteredCheckout): void {
+    this.removing.set(entry.id, [entry.path, registration.cwd]);
   }
 
   assertAvailable(path: string | undefined): void {
@@ -66,50 +145,141 @@ export class WorktreesFeature extends Feature<"taskPlans" | "teamTasks" | "tasks
     }
   }
 
-  async remove(id: Id): Promise<{ ok: true }> {
+  private async removalCandidate(id: Id, force?: ForceRemoval): Promise<Inspection | undefined> {
     if (!/^[0-9a-f]{64}$/.test(id)) throw new HostError("not_found", "找不到这棵工作树。");
-    const initial = (await this.inspect()).find(({ entry }) => entry.id === id);
-    if (!initial) throw new HostError("not_found", "工作树已不存在，请刷新列表。");
+    if (force && !isObjectId(force.head)) throw new HostError("bad_request", "请确认要强制删除的工作树提交。");
     if (this.removing.has(id)) throw new HostError("conflict", "工作树正在删除，请稍后刷新。");
-    if (initial.entry.state !== "ready") throw new HostError("conflict", initial.entry.reason);
-    this.removing.set(id, [initial.checkout.path, initial.registration.cwd]);
-    try {
-      const current = (await this.inspect(id)).find(({ entry }) => entry.id === id);
-      if (!current || current.entry.head !== initial.entry.head || current.entry.state !== "ready") {
-        throw new HostError("conflict", current && current.entry.state !== "ready" ? current.entry.reason : "工作树已变化，请刷新后确认。");
-      }
-      const { registration, checkout, repo } = current;
-      const plane = registration.managed?.kind === "plane" ? this.f.teamTasks.planeBots.worktreeReclamation(registration.managed.taskId) : undefined;
-      if (registration.managed?.kind === "plane") {
-        if (!plane) throw new HostError("conflict", "Plane 工单的归档或接入状态已变化。");
-        await this.f.taskPlans.worktrees.reclaimPlaneExecution(plane.scope, plane.result, plane.eligible, registration.managed.key);
-      } else {
-        const remove = async () => {
-          const canonical = await this.validateCheckout(repo, checkout.path);
-          const head = (await git(canonical, ["rev-parse", "--verify", "HEAD^{commit}"])).trim();
-          const occupied = await this.occupancy(registration, checkout.path);
-          if (occupied.occupants.length) throw new HostError("conflict", "工作树正在使用，请先结束占用。");
-          if (head !== checkout.head || !readyToRemove(canonical, head, false) || unityEditorPresent(registration.cwd)) {
-            throw new HostError("conflict", "工作树的提交、Git 状态或 Unity 占用已变化，请刷新后确认。");
-          }
-          await git(repo, ["worktree", "remove", "--", canonical], undefined, 180_000);
-          if (registration.direct) {
-            await removeWorktreeDirectory(registration.direct.directory, registration.direct.storage).catch(() => undefined);
-          }
-          this.store.deleteKv(DIRECT_WORKTREE_PREFIX + id);
-        };
-        if (registration.managed) await this.f.taskPlans.worktrees.removeManagedCheckout(registration.managed, checkout.head, remove);
-        else if (registration.unity) await this.f.teamTasks.planeBots.unityReviews.removeWorktree(registration.unity.key, remove);
-        else await remove();
-      }
-      return { ok: true };
-    } catch (error) {
-      if (error instanceof HostError) throw error;
-      throw new HostError("conflict", `无法删除工作树：${error instanceof Error ? error.message : String(error)}`);
-    } finally { this.removing.delete(id); }
+    const [initial] = await this.inspect({ id, force: !!force });
+    if (this.removing.has(id)) throw new HostError("conflict", "工作树正在删除，请稍后刷新。");
+    if (initial && force && force.head !== initial.entry.head) throw new HostError("conflict", "工作树提交已变化，请核对后重新确认。");
+    return initial;
   }
 
-  private async validateCheckout(repo: string, checkout: string): Promise<string> {
+  async queueRemoval(id: Id, force: ForceRemoval): Promise<{ ok: true; queued: true }> {
+    try {
+      const initial = await this.removalCandidate(id, force);
+      const saved = this.store.getKv(JOB_PREFIX + id);
+      const prior = saved && (JSON.parse(saved.value) as RemovalJob);
+      const target = initial ? initial.remainder ?? await this.removalIntent(initial, initial.entry.path) : prior?.target;
+      if (!target) {
+        if (initial) throw new HostError("conflict", "无法确认工作树目录的身份，请刷新后重试。");
+        throw new HostError("not_found", "工作树已不存在，请刷新列表。");
+      }
+      if (target.inspection.entry.head !== force.head) throw new HostError("conflict", "工作树提交已变化，请核对后重新确认。");
+      if (this.removing.has(id)) throw new HostError("conflict", "工作树正在删除，请稍后刷新。");
+      this.store.setKv(JOB_PREFIX + id, JSON.stringify({ target } satisfies RemovalJob));
+      this.resumeRemovals();
+      return { ok: true, queued: true };
+    } catch (error) { throw removalError(error); }
+  }
+
+  async remove(id: Id, force?: ForceRemoval): Promise<{ ok: true }> {
+    const initial = await this.removalCandidate(id, force);
+    if (!initial) throw new HostError("not_found", "工作树已不存在，请刷新列表。");
+    if (this.removing.has(id)) throw new HostError("conflict", "工作树正在删除，请稍后刷新。");
+    if (!force && initial.entry.state !== "ready") throw new HostError("conflict", initial.entry.reason);
+    this.reserve(initial);
+    try {
+      await this.removeSelected(initial, !!force);
+      this.store.deleteKv(JOB_PREFIX + id);
+      return { ok: true };
+    } catch (error) { throw removalError(error); }
+    finally { this.removing.delete(id); }
+  }
+
+  private async removeSelected(initial: RegisteredCheckout, force: boolean, target?: RemovalIntent): Promise<void> {
+    const id = initial.entry.id;
+    const [current] = await this.inspect({ id, ignoreOwnRemoval: true, force });
+    if (!current && target && await this.completeAbsentRemoval(target)) return;
+    if (!current || current.entry.head !== initial.entry.head || current.repo !== initial.repo) {
+      throw new HostError("conflict", "工作树已变化，请刷新后确认。");
+    }
+    if (target && !await isRemovalRemainder(target)) throw new HostError("conflict", "工作树目录已变化，请刷新后重新确认。");
+    if (!force && current.entry.state !== "ready") throw new HostError("conflict", current.entry.reason);
+    const { registration, checkout, repo } = current;
+    const managed = registration.managed;
+    const plane = managed?.kind === "plane" ? this.f.teamTasks.planeBots.worktreeReclamation(managed.taskId) : undefined;
+    if (!force && managed?.kind === "plane") {
+      if (!plane) throw new HostError("conflict", "Plane 工单的归档或接入状态已变化。");
+      const canonical = await this.validateCheckout(repo, checkout.path, false);
+      await this.noteRemoval(current, canonical);
+      await this.f.taskPlans.worktrees.reclaimPlaneExecution(plane.scope, plane.result, plane.eligible, managed.key);
+    } else {
+      const remove = async (preserveAs?: string) => {
+        if (current.remainder) {
+          await git(repo, ["update-ref", preserveAs ?? `refs/amo/removed-worktrees/${id}/${checkout.head}`, checkout.head]);
+          const registered = parseCheckouts(await git(repo, ["worktree", "list", "--porcelain", "-z"]));
+          if (!force || registered.some(({ path }) => worktreePathKey(path) === worktreePathKey(checkout.path)) || !await isRemovalRemainder(current.remainder)) {
+            throw new HostError("conflict", "剩余目录已变化，请刷新后核对。");
+          }
+          await rm(current.entry.path, { recursive: true, force: true });
+          await this.finishRemoval(registration, id);
+          return;
+        }
+        const canonical = await this.validateCheckout(repo, checkout.path, !!force);
+        const head = (await git(canonical, ["rev-parse", "--verify", "HEAD^{commit}"])).trim();
+        if (head !== checkout.head) throw new HostError("conflict", "工作树提交已变化，请核对后重新确认。");
+        if (force) {
+          await git(repo, ["update-ref", preserveAs ?? `refs/amo/removed-worktrees/${id}/${head}`, head]);
+        } else {
+          const occupied = await this.occupancy(registration, canonical);
+          if (occupied.occupants.length) throw new HostError("conflict", "工作树正在使用，请先结束占用。");
+          if (!readyToRemove(canonical, head, false) || unityEditorPresent(registration.cwd)) {
+            throw new HostError("conflict", "工作树的 Git 状态或 Unity 占用已变化，请刷新后确认。");
+          }
+        }
+        await this.noteRemoval(current, canonical, target);
+        // Git requires two force flags for a locked checkout.
+        await git(repo, ["worktree", "remove", ...(force ? ["--force", "--force"] : []), "--", canonical], undefined, 180_000);
+        await this.finishRemoval(registration, id);
+      };
+      if (managed) {
+        const planeResultId = plane?.eligible() && this.f.taskPlans.worktrees.canReclaimPlaneCheckout(plane.scope, plane.result, managed.key, checkout.head)
+          ? plane.result.id : undefined;
+        await this.f.taskPlans.worktrees.removeManagedCheckout(managed, checkout.head, remove, force ? { planeResultId } : undefined);
+      } else if (registration.unity) await this.f.teamTasks.planeBots.unityReviews.removeWorktree(registration.unity.key, remove, !!force);
+      else await remove();
+    }
+    this.store.deleteKv(REMOVAL_PREFIX + id);
+  }
+
+  private async completeAbsentRemoval({ inspection: { entry, registration, checkout, repo } }: RemovalIntent): Promise<boolean> {
+    const exists = await lstat(entry.path).then(() => true, (error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") return false;
+      throw error;
+    });
+    if (exists) return false;
+    const registered = parseCheckouts(await git(repo, ["worktree", "list", "--porcelain", "-z"]));
+    if (registered.some(({ path }) => worktreePathKey(path) === worktreePathKey(checkout.path))) return false;
+    // Host may have exited after Git finished and before the task's checkout record was updated.
+    if (registration.managed && this.store.getKv(REMOVAL_PREFIX + entry.id)) {
+      this.f.taskPlans.worktrees.finishInterruptedRemoval(registration.managed, entry.head);
+    }
+    await this.finishRemoval(registration, entry.id);
+    this.store.deleteKv(REMOVAL_PREFIX + entry.id);
+    return true;
+  }
+
+  private async noteRemoval(inspection: Inspection, canonical: string, expected?: RemovalIntent): Promise<void> {
+    // On Windows Git can remove its registration even when an open file prevents directory removal.
+    const intent = await this.removalIntent(inspection, canonical);
+    if (expected && (!intent || expected.directoryId !== intent.directoryId || expected.gitLink !== intent.gitLink)) {
+      throw new HostError("conflict", "工作树目录已变化，请刷新后重新确认。");
+    }
+    if (intent) this.store.setKv(REMOVAL_PREFIX + inspection.entry.id, JSON.stringify(intent));
+  }
+
+  private async removalIntent(inspection: RegisteredCheckout, canonical: string): Promise<RemovalIntent | undefined> {
+    const [directoryId, gitLink] = await Promise.all([checkoutDirectoryId(canonical), readFile(join(canonical, ".git"), "utf8")]);
+    if (directoryId) return { inspection, directoryId, gitLink };
+  }
+
+  private async finishRemoval(registration: Registration, id: Id): Promise<void> {
+    if (registration.direct) await removeWorktreeDirectory(registration.direct.directory, registration.direct.storage).catch(() => undefined);
+    this.store.deleteKv(DIRECT_WORKTREE_PREFIX + id);
+  }
+
+  private async validateCheckout(repo: string, checkout: string, force: boolean): Promise<string> {
     const canonical = await realpath(checkout);
     if (worktreePathKey(checkout) !== worktreePathKey(canonical)) throw new HostError("conflict", "工作树目录已改为指向其他路径。");
     const [source, target, root, admin] = await Promise.all([
@@ -118,15 +288,18 @@ export class WorktreesFeature extends Feature<"taskPlans" | "teamTasks" | "tasks
       git(canonical, ["rev-parse", "--show-toplevel"]).then((out) => realpath(out.trim())),
       git(canonical, ["rev-parse", "--absolute-git-dir"]).then((out) => realpath(out.trim())),
     ]);
-    const projects = await Promise.all(this.store.listWorkspaces().map((workspace) => realpath(workspace.path).catch(() => workspace.path)));
-    if (worktreePathKey(source) !== worktreePathKey(target) || worktreePathKey(admin) === worktreePathKey(source) ||
-        worktreePathKey(root) !== worktreePathKey(canonical) || projects.some((path) => contains(canonical, path))) {
-      throw new HostError("conflict", "找不到安全匹配的独立 Git 工作树，或该目录仍是已登记项目。");
+    if (worktreePathKey(canonical) === worktreePathKey(repo) || worktreePathKey(source) !== worktreePathKey(target) ||
+        worktreePathKey(admin) === worktreePathKey(source) || worktreePathKey(root) !== worktreePathKey(canonical)) {
+      throw new HostError("conflict", "无法确认该目录是 AMO 登记的独立 Git 工作树。");
+    }
+    if (!force) {
+      const projects = await Promise.all(this.store.listWorkspaces().map((workspace) => realpath(workspace.path).catch(() => workspace.path)));
+      if (projects.some((path) => contains(canonical, path))) throw new HostError("conflict", "工作树目录仍登记为项目。");
     }
     return canonical;
   }
 
-  private async inspect(removing?: Id): Promise<Inspection[]> {
+  private async inspect({ id: onlyId, ignoreOwnRemoval = false, force = false }: { id?: Id; ignoreOwnRemoval?: boolean; force?: boolean } = {}): Promise<Inspection[]> {
     const workspaces = this.store.listWorkspaces().filter((workspace) => !isCommon(workspace));
     const byId = new Map<Id, Project>(workspaces.map((workspace) => [workspace.id, workspace]));
     const managed = this.f.taskPlans.worktrees.managedCheckouts();
@@ -183,6 +356,7 @@ export class WorktreesFeature extends Feature<"taskPlans" | "teamTasks" | "tasks
       const path = await physical(checkout.path);
       if (!path) return;
       const id = worktreeId(path);
+      if (onlyId && onlyId !== id) return;
       const users = sessionPaths.filter((entry) => entry.path && contains(path, entry.path)).map((entry) => entry.session);
       const match = registrations.find((row) => {
         if (!row.path || !repo.workspaceIds.has(row.entry.workspace.id)) return false;
@@ -202,19 +376,31 @@ export class WorktreesFeature extends Feature<"taskPlans" | "teamTasks" | "tasks
       if (!registration) return;
       const actual = { ...checkout, path };
       const occupancy = await this.occupancy(registration, path, users);
-      const locked = (this.removing.has(id) && removing !== id) || registration.managed?.busy || registration.unity?.busy;
+      const locked = (this.removing.has(id) && !ignoreOwnRemoval) || registration.managed?.busy || registration.unity?.busy;
       if (locked) occupancy.occupants.push({ name: "工作树", status: "正在准备、验收或回收" });
       const plane = registration.managed?.kind === "plane" ? this.f.teamTasks.planeBots.worktreeReclamation(registration.managed.taskId) : undefined;
       const canReclaim = !!(plane && registration.managed && this.f.taskPlans.worktrees.canReclaimPlaneCheckout(plane.scope, plane.result, registration.managed.key, checkout.head));
-      const guard = await this.gitState(registration, actual, repo.primary, projectPaths, occupancy.occupants.length > 0, canReclaim);
+      const guard = await this.gitState(registration, actual, repo.primary, projectPaths, occupancy.occupants.length > 0, canReclaim, force);
       const task = registration.taskId ? this.store.getTask(registration.taskId) : undefined;
       const branch = checkout.branch?.replace(/^refs\/heads\//, "") ?? null;
       const name = registration.unity?.name ?? task?.title ?? legacy?.title ?? basename(dirname(path));
-      result.push({ registration, checkout: actual, repo: repo.primary, entry: { id, kind: registration.kind, name, workspaceId: registration.workspace.id,
+      result.push({ registration, checkout, repo: repo.primary, entry: { id, kind: registration.kind, name, workspaceId: registration.workspace.id,
         workspace: registration.workspace.name, owner: task?.title ?? legacy?.title ?? registration.workspace.name, path, branch, head: checkout.head,
         ...guard, occupants: occupancy.occupants, releasedAt: guard.state === "using" ? null :
           [occupancy.releasedAt, releaseDates.get(worktreePathKey(path))].filter(Boolean).sort().at(-1) ?? null,
         reclaimAt: guard.state === "ready" ? plane?.reclaimAt ?? null : null } });
+    });
+    const listed = new Set(result.map(({ entry }) => entry.id));
+    const registered = new Set(rows.map(({ checkout }) => worktreePathKey(checkout.path)));
+    await forEachDispatch(this.store.listKv(REMOVAL_PREFIX), async ({ value }) => {
+      const intent = JSON.parse(value) as RemovalIntent;
+      const { inspection } = intent;
+      const { entry, checkout, repo } = inspection;
+      if (onlyId && onlyId !== entry.id) return;
+      if (listed.has(entry.id) || registered.has(worktreePathKey(checkout.path)) || !repos.has(worktreePathKey(repo)) || !await isRemovalRemainder(intent)) return;
+      const occupancy = await this.occupancy(inspection.registration, entry.path);
+      result.push({ ...inspection, remainder: intent, entry: { ...entry, state: "blocked", reclaimAt: null, occupants: occupancy.occupants,
+        reason: "Git 已移除工作树登记，目录里还有文件。解除文件占用后可强制清理剩余目录。" } });
     });
     return result.sort((a, b) => a.entry.workspace.localeCompare(b.entry.workspace) || a.entry.name.localeCompare(b.entry.name));
   }
@@ -241,9 +427,12 @@ export class WorktreesFeature extends Feature<"taskPlans" | "teamTasks" | "tasks
     return { occupants, releasedAt };
   }
 
-  private async gitState(registration: Registration, checkout: Checkout, repo: string, projects: string[], occupied: boolean, planeEligible: boolean): Promise<Pick<StudioWorktreeEntry, "state" | "reason">> {
+  private async gitState(registration: Registration, checkout: Checkout, repo: string, projects: string[], occupied: boolean, planeEligible: boolean, force: boolean): Promise<Pick<StudioWorktreeEntry, "state" | "reason">> {
     if (occupied) return { state: "using", reason: "会话、终端或验收仍在使用这棵工作树。" };
-    if (checkout.locked || projects.some((path) => contains(checkout.path, path))) return { state: "blocked", reason: "工作树已锁定，或目录仍登记为项目。" };
+    // Force removal rechecks the confirmed HEAD and directory, so it needn't scan the checkout for local changes.
+    if (force) return { state: "blocked", reason: "已确认强制删除工作树。" };
+    if (checkout.locked) return { state: "blocked", reason: "工作树已被 Git 锁定。" };
+    if (projects.some((path) => contains(checkout.path, path))) return { state: "blocked", reason: "工作树目录仍登记为项目。" };
     if (registration.managed && !registration.managed.ready) return { state: "blocked", reason: "工作树尚未分配完成。" };
     const status = await git(checkout.path, ["status", "--porcelain=v1", "-z", "--untracked-files=normal", "--ignored=matching", "--ignore-submodules=none"]).catch(() => null);
     if (status === null) return { state: "blocked", reason: "无法读取 Git 状态。" };

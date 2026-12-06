@@ -2,6 +2,7 @@ import type { Id, Timestamp } from "./entities.js";
 
 export type StudioWorktreeKind = "task" | "fork" | "lead" | "plane" | "unity";
 export type StudioWorktreeState = "using" | "ready" | "dirty" | "unmerged" | "blocked";
+export type StudioWorktreeRemoval = { id: Id; error?: string };
 
 export interface StudioWorktreeEntry {
   id: Id;
@@ -18,9 +19,11 @@ export interface StudioWorktreeEntry {
   occupants: { name: string; status: string }[];
   releasedAt: Timestamp | null;
   reclaimAt: Timestamp | null;
+  removal?: StudioWorktreeRemoval;
 }
 
 export interface WorktreeRoutes {
   "GET /api/worktrees": { req: void; res: StudioWorktreeEntry[] };
-  "DELETE /api/worktrees/:id": { req: void; res: { ok: true } };
+  "GET /api/worktrees/removals": { req: void; res: StudioWorktreeRemoval[] };
+  "DELETE /api/worktrees/:id": { req: void; res: { ok: true; queued?: true } };
 }
