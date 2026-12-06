@@ -3,7 +3,7 @@
   "providers": {
     "deepseek": {
       "limit": 1000,
-      "used": 51
+      "used": 79
     },
     "glm": {
       "limit": 5000,
@@ -11,7 +11,7 @@
     },
     "gpt": {
       "limit": 300,
-      "used": 254
+      "used": 300
     },
     "claude": {
       "limit": 300,
@@ -1697,6 +1697,376 @@
       "at": "2026-12-02T03:43:43.839Z",
       "provider": "claude",
       "note": "AMO lightning real check, Claude Opus 5.5 Fast with the account's configured gateway"
+    },
+    {
+      "at": "2026-12-05T02:25:15.186Z",
+      "provider": "gpt",
+      "note": "接单小能手 TALUO-50：Goal 模式核对并重跑同一 Unity 候选"
+    },
+    {
+      "at": "2026-12-05T02:25:42.593Z",
+      "provider": "gpt",
+      "note": "接单小能手 TALUO-50：恢复验收环境并将同一候选排队"
+    },
+    {
+      "at": "2026-12-05T02:29:42.774Z",
+      "provider": "gpt",
+      "note": "接单小能手：gpt-6-luna 在重启后以 Goal 诊断并恢复隔离接单校验"
+    },
+    {
+      "at": "2026-12-05T02:30:46.742Z",
+      "provider": "gpt",
+      "note": "接单小能手：gpt-6-luna 低推理 Goal 完整运行模拟接单错误恢复"
+    },
+    {
+      "at": "2026-12-05T02:35:02.483Z",
+      "provider": "gpt",
+      "note": "接单小能手：gpt-6-luna 冷重启后验证非法状态、损坏 JSON、重复编号三类恢复"
+    },
+    {
+      "at": "2026-12-05T02:36:54.191Z",
+      "provider": "gpt",
+      "note": "接单小能手：gpt-6-luna 自行修复工作区中的通用接单派工逻辑"
+    },
+    {
+      "at": "2026-12-05T02:44:17.243Z",
+      "provider": "gpt",
+      "note": "接单小能手：gpt-6-luna Goal 对三张真实工单回执做故障分流"
+    },
+    {
+      "at": "2026-12-05T03:20:01.196Z",
+      "provider": "gpt",
+      "note": "接单小能手 TALUO-50：通用 Git 换行恢复加载后复验"
+    },
+    {
+      "at": "2026-12-05T04:00:30.732Z",
+      "provider": "gpt",
+      "note": "Bot 主控实机回归 · 主控开工"
+    },
+    {
+      "at": "2026-12-05T04:00:30.734Z",
+      "provider": "gpt",
+      "note": "Bot 主控实机回归 · 前置执行者自动开工"
+    },
+    {
+      "at": "2026-12-05T04:00:30.735Z",
+      "provider": "gpt",
+      "note": "Bot 主控实机回归 · 依赖满足后自动开工"
+    },
+    {
+      "at": "2026-12-05T04:00:30.736Z",
+      "provider": "gpt",
+      "note": "Bot 主控实机回归 · 前置及根交付的自动返工通知"
+    },
+    {
+      "at": "2026-12-05T04:00:30.738Z",
+      "provider": "gpt",
+      "note": "Bot 主控实机回归 · 交付自动通知主控"
+    },
+    {
+      "at": "2026-12-05T04:00:46.331Z",
+      "provider": "gpt",
+      "note": "Bot 主控实机回归 · task_submit_result"
+    },
+    {
+      "at": "2026-12-05T04:01:43.237Z",
+      "provider": "gpt",
+      "note": "Bot 主控实机回归 · 主控开工"
+    },
+    {
+      "at": "2026-12-05T04:01:43.240Z",
+      "provider": "gpt",
+      "note": "Bot 主控实机回归 · 前置执行者自动开工"
+    },
+    {
+      "at": "2026-12-05T04:01:43.242Z",
+      "provider": "gpt",
+      "note": "Bot 主控实机回归 · 依赖满足后自动开工"
+    },
+    {
+      "at": "2026-12-05T04:01:43.243Z",
+      "provider": "gpt",
+      "note": "Bot 主控实机回归 · 前置及根交付的自动返工通知"
+    },
+    {
+      "at": "2026-12-05T04:01:43.245Z",
+      "provider": "gpt",
+      "note": "Bot 主控实机回归 · 交付自动通知主控"
+    },
+    {
+      "at": "2026-12-05T04:02:07.949Z",
+      "provider": "gpt",
+      "note": "Bot 主控实机回归 · task_submit_result"
+    },
+    {
+      "at": "2026-12-05T04:02:16.507Z",
+      "provider": "gpt",
+      "note": "Bot 主控实机回归 · task_review_result"
+    },
+    {
+      "at": "2026-12-05T04:03:11.831Z",
+      "provider": "gpt",
+      "note": "Bot 主控实机回归 · task_submit_result"
+    },
+    {
+      "at": "2026-12-05T04:05:47.930Z",
+      "provider": "gpt",
+      "note": "Bot 主控实机回归 · 主控开工"
+    },
+    {
+      "at": "2026-12-05T04:05:47.932Z",
+      "provider": "gpt",
+      "note": "Bot 主控实机回归 · 前置执行者自动开工"
+    },
+    {
+      "at": "2026-12-05T04:05:47.933Z",
+      "provider": "gpt",
+      "note": "Bot 主控实机回归 · 依赖满足后自动开工"
+    },
+    {
+      "at": "2026-12-05T04:05:47.935Z",
+      "provider": "gpt",
+      "note": "Bot 主控实机回归 · 前置及根交付的自动返工通知"
+    },
+    {
+      "at": "2026-12-05T04:05:47.937Z",
+      "provider": "gpt",
+      "note": "Bot 主控实机回归 · 交付自动通知主控"
+    },
+    {
+      "at": "2026-12-05T04:06:06.403Z",
+      "provider": "gpt",
+      "note": "Bot 主控实机回归 · task_submit_result"
+    },
+    {
+      "at": "2026-12-05T04:06:13.014Z",
+      "provider": "gpt",
+      "note": "Bot 主控实机回归 · task_review_result"
+    },
+    {
+      "at": "2026-12-05T04:06:18.480Z",
+      "provider": "gpt",
+      "note": "Bot 主控实机回归 · task_submit_result"
+    },
+    {
+      "at": "2026-12-05T04:06:23.362Z",
+      "provider": "gpt",
+      "note": "Bot 主控实机回归 · task_review_result"
+    },
+    {
+      "at": "2026-12-05T04:07:12.586Z",
+      "provider": "gpt",
+      "note": "Bot 主控实机回归 · task_submit_result"
+    },
+    {
+      "at": "2026-12-05T04:07:19.117Z",
+      "provider": "gpt",
+      "note": "Bot 主控实机回归 · task_review_result"
+    },
+    {
+      "at": "2026-12-05T04:07:24.078Z",
+      "provider": "gpt",
+      "note": "Bot 主控实机回归 · task_submit_result"
+    },
+    {
+      "at": "2026-12-05T04:07:31.336Z",
+      "provider": "gpt",
+      "note": "Bot 主控实机回归 · task_submit_result"
+    },
+    {
+      "at": "2026-12-05T04:51:30.354Z",
+      "provider": "gpt",
+      "note": "机器人自治实测 initial work"
+    },
+    {
+      "at": "2026-12-05T04:51:30.356Z",
+      "provider": "gpt",
+      "note": "机器人自治实测 automatic continuation if needed"
+    },
+    {
+      "at": "2026-12-05T04:51:30.357Z",
+      "provider": "gpt",
+      "note": "机器人自治实测 automatic retry if needed"
+    },
+    {
+      "at": "2026-12-05T04:54:47.498Z",
+      "provider": "gpt",
+      "note": "机器人自治复验 initial"
+    },
+    {
+      "at": "2026-12-05T04:54:47.499Z",
+      "provider": "gpt",
+      "note": "机器人自治复验 continuation when necessary"
+    },
+    {
+      "at": "2026-12-05T04:54:47.500Z",
+      "provider": "gpt",
+      "note": "机器人自治复验 recovery when necessary"
+    },
+    {
+      "at": "2026-12-05T05:46:58.045Z",
+      "provider": "gpt",
+      "note": "接单小能手：隔离 Plane 工单的低配自主恢复（1）"
+    },
+    {
+      "at": "2026-12-05T05:47:27.206Z",
+      "provider": "gpt",
+      "note": "接单小能手：隔离 Plane 工单的低配自主恢复（2）"
+    },
+    {
+      "at": "2026-12-05T05:47:41.814Z",
+      "provider": "gpt",
+      "note": "接单小能手：隔离 Plane 工单的低配自主恢复（3）"
+    },
+    {
+      "at": "2026-12-05T05:57:59.632Z",
+      "provider": "gpt",
+      "note": "接单小能手：原隔离工单切回工作树权限后复验"
+    },
+    {
+      "at": "2026-12-05T05:57:59.641Z",
+      "provider": "gpt",
+      "note": "接单小能手：原隔离工单切回工作树权限后复验"
+    },
+    {
+      "at": "2026-12-06T07:08:39.537Z",
+      "provider": "deepseek",
+      "note": "2026-12-06 shared Unity routing real Flash smoke: first run"
+    },
+    {
+      "at": "2026-12-06T07:08:43.727Z",
+      "provider": "deepseek",
+      "note": "2026-12-06 shared Unity routing real Flash smoke: restart and resume"
+    },
+    {
+      "at": "2026-12-06T07:29:02.532Z",
+      "provider": "deepseek",
+      "note": "2026-12-06 real Flash managed read-only delivery smoke"
+    },
+    {
+      "at": "2026-12-06T08:37:47.820Z",
+      "provider": "deepseek",
+      "note": "2026-12-06 shared Unity real Flash: dispatch-assigned read-only overrides model defaults"
+    },
+    {
+      "at": "2026-12-06T15:17:10.964Z",
+      "provider": "deepseek",
+      "note": "real-dispatch-round-1-lead-and-workers (#1)"
+    },
+    {
+      "at": "2026-12-06T15:17:10.964Z",
+      "provider": "deepseek",
+      "note": "real-dispatch-round-1-lead-and-workers (#2)"
+    },
+    {
+      "at": "2026-12-06T15:17:10.964Z",
+      "provider": "deepseek",
+      "note": "real-dispatch-round-1-lead-and-workers (#3)"
+    },
+    {
+      "at": "2026-12-06T15:17:35.037Z",
+      "provider": "deepseek",
+      "note": "real-dispatch-round-1-lead-and-workers (#1)"
+    },
+    {
+      "at": "2026-12-06T15:17:35.037Z",
+      "provider": "deepseek",
+      "note": "real-dispatch-round-1-lead-and-workers (#2)"
+    },
+    {
+      "at": "2026-12-06T15:17:35.037Z",
+      "provider": "deepseek",
+      "note": "real-dispatch-round-1-lead-and-workers (#3)"
+    },
+    {
+      "at": "2026-12-06T15:20:04.168Z",
+      "provider": "deepseek",
+      "note": "real-dispatch-round-1-lead-and-workers (#1)"
+    },
+    {
+      "at": "2026-12-06T15:20:04.168Z",
+      "provider": "deepseek",
+      "note": "real-dispatch-round-1-lead-and-workers (#2)"
+    },
+    {
+      "at": "2026-12-06T15:20:04.168Z",
+      "provider": "deepseek",
+      "note": "real-dispatch-round-1-lead-and-workers (#3)"
+    },
+    {
+      "at": "2026-12-06T15:20:17.676Z",
+      "provider": "deepseek",
+      "note": "real-dispatch-round-2-lead-and-workers (#1)"
+    },
+    {
+      "at": "2026-12-06T15:20:17.676Z",
+      "provider": "deepseek",
+      "note": "real-dispatch-round-2-lead-and-workers (#2)"
+    },
+    {
+      "at": "2026-12-06T15:20:17.676Z",
+      "provider": "deepseek",
+      "note": "real-dispatch-round-2-lead-and-workers (#3)"
+    },
+    {
+      "at": "2026-12-06T15:20:36.833Z",
+      "provider": "deepseek",
+      "note": "real-dispatch-round-3-lead-and-workers (#1)"
+    },
+    {
+      "at": "2026-12-06T15:20:36.833Z",
+      "provider": "deepseek",
+      "note": "real-dispatch-round-3-lead-and-workers (#2)"
+    },
+    {
+      "at": "2026-12-06T15:20:36.833Z",
+      "provider": "deepseek",
+      "note": "real-dispatch-round-3-lead-and-workers (#3)"
+    },
+    {
+      "at": "2026-12-06T15:30:00.323Z",
+      "provider": "deepseek",
+      "note": "real-unity-contract-r1 (#1)"
+    },
+    {
+      "at": "2026-12-06T15:30:00.323Z",
+      "provider": "deepseek",
+      "note": "real-unity-contract-r1 (#2)"
+    },
+    {
+      "at": "2026-12-06T15:30:00.323Z",
+      "provider": "deepseek",
+      "note": "real-unity-contract-r1 (#3)"
+    },
+    {
+      "at": "2026-12-06T15:31:48.234Z",
+      "provider": "deepseek",
+      "note": "real-chain-r1 (#1)"
+    },
+    {
+      "at": "2026-12-06T15:31:48.234Z",
+      "provider": "deepseek",
+      "note": "real-chain-r1 (#2)"
+    },
+    {
+      "at": "2026-12-06T15:31:48.234Z",
+      "provider": "deepseek",
+      "note": "real-chain-r1 (#3)"
+    },
+    {
+      "at": "2026-12-06T15:32:11.993Z",
+      "provider": "deepseek",
+      "note": "real-chain-r2 (#1)"
+    },
+    {
+      "at": "2026-12-06T15:32:11.993Z",
+      "provider": "deepseek",
+      "note": "real-chain-r2 (#2)"
+    },
+    {
+      "at": "2026-12-06T15:32:11.993Z",
+      "provider": "deepseek",
+      "note": "real-chain-r2 (#3)"
     }
   ]
 }

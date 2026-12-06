@@ -11,7 +11,8 @@
         "修改主控能力时同步检查 MCP 白名单、管理工具审批和三个 runtime，不能只改角色提示词。主控管理工具自动批准，执行任务保留原审批规则。",
         "运行中或仍有后台命令的任务不能直接升为主控。已有 Codex、DSH 会话需先归档，再设主控并新开只读会话；缺少只读隔离记录的旧会话拒绝继续，解除主控会清除旧记录。",
         "分配实现工作用 task_plan_propose 建独立执行任务，主控不能用同任务的子会话或终端接管绕过只读。",
-        "主控用 permission 为每张执行卡授予只读或工作区可写，不填按只读。task_plan_models 列出渠道支持的权限，Host 在建卡前校验，并把授权保留到后续会话。"
+        "主控用 permission 为每张执行卡授予只读（read-only）或工作区可写（workspace-write），不填按只读。Host 统一将 workspace-write 映射到各渠道的直接可写执行权限（如 Codex/DSH 为 workspace-write、Claude 为 bypassPermissions、DeepSeek API/Antigravity/Pi 为 full-access），task_plan_models 列出渠道支持的权限，Host 在建卡前校验并把授权保留到后续会话。",
+        "同目录并行派发多张可写执行卡时，用 phase（scaffold / test-only / impl / prod-fix / review）与 ownedPaths（字面项目相对路径）声明写入边界；Host 校验阶段与权限一致性及跨批次写入路径冲突，并把写入边界注入角色卡。"
       ],
       "anchors": [
         { "label": "AMO 管理工具白名单", "path": "studio/packages/host/src/mcp/names.ts", "anchor": "LEAD_MANAGEMENT_TOOLS" },
@@ -20,6 +21,8 @@
         { "label": "任务角色切换", "path": "studio/packages/host/src/features/tasks/service.ts", "anchor": "updateTask(id:" },
         { "label": "派工权限和渠道校验", "path": "studio/packages/host/src/features/sessions/service.ts", "anchor": "async resolveDispatchPermission" },
         { "label": "执行卡授权的持久化", "path": "studio/packages/host/src/store/task-execution-permission.ts", "anchor": "export function setTaskExecutionPermission" },
+        { "label": "执行阶段与写入路径冲突校验", "path": "studio/packages/host/src/features/taskplans/ownership.ts", "anchor": "export function validateTaskOwnership" },
+        { "label": "执行阶段与写入路径持久化", "path": "studio/packages/host/src/store/task-ownership.ts", "anchor": "export function setTaskOwnership" },
         { "label": "Codex 主控隔离", "path": "studio/packages/host/src/runtime/codex/codex-runtime.ts", "anchor": "private requireLeadThread" },
         { "label": "Claude 工具限制", "path": "studio/packages/host/src/runtime/claude/lead-policy.ts", "anchor": "export function leadReadOnlyHooks" },
         { "label": "DSH 会话隔离记录", "path": "studio/packages/host/src/runtime/dsh/dsh-runtime.ts", "anchor": "dsh-lead-readonly:" }
