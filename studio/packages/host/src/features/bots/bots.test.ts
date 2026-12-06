@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { removeTempDir } from "@amo-studio/testkit";
+import { removeTempDir, TINY_PNG_BASE64 } from "@amo-studio/testkit";
 import { DEFAULT_BOT_PREFERENCES, type HostEvent, type ModelProfile } from "@amo-studio/protocol";
 import { saveAccount, type Protector } from "@amo-studio/account";
 import { RelayStore, startRelayServer } from "@amo-studio/relay";
@@ -101,6 +101,78 @@ it("retries a Bot chat's first direct message in the same session and keeps the 
   await host.bots.patch(bot.id, { enabled: false });
   await expect(host.bots.newChat(bot.id, { ...message, id: "paused-new" })).rejects.toThrow("这个 Bot 已停用");
   expect(host.bots.chats(bot.id)).toHaveLength(2);
+});
+
+it.each(["send", "resend"])("recovers a missing empty Bot home thread on %s", async (mode) => {
+  const { host, store, servers } = start();
+  const bot = host.bots.save(input);
+  const home = await host.bots.home(bot.id);
+  const fake = servers.fakes.get("mock")!;
+  const original = fake.calls.find(({ method }) => method === "thread/start")!.params;
+  const image = host.attachments.save(Buffer.from(TINY_PNG_BASE64, "base64"), { name: "a.png", mime: "image/png" });
+  const pictures = [{ id: image.id, path: image.path }];
+  const text = "look at the image";
+  const developerInstructions = (original as { developerInstructions: string }).developerInstructions;
+  if (mode === "send") store.setKv(botSessionPromptKey(home.id), developerInstructions);
+  fake.threads.delete(home.runtimeRef!);
+  servers.handles.get("mock")!.client.close();
+
+  if (mode === "resend") {
+    const older = store.appendItem({ id: "lost-older", sessionId: home.id, type: "user", createdAt: home.createdAt, text: "older draft", delivery: "unsent", fromPerson: true });
+    const lost = store.appendItem({ id: "lost-first", sessionId: home.id, type: "user", createdAt: home.createdAt, text, images: pictures, delivery: "unsent", fromPerson: true });
+    await expect(host.sessions.resend(home.id, lost.id)).resolves.toEqual({ mode: "start" });
+    expect(store.getItem(lost.id)).not.toHaveProperty("delivery");
+    expect(store.getItem(older.id)).toMatchObject({ text: "older draft", delivery: "unsent" });
+  } else {
+    await expect(host.sessions.sendMessage(home.id, text, [image.id], [], { fromPerson: true })).resolves.toEqual({ mode: "start" });
+  }
+
+  await vi.waitFor(() => expect(store.findItems(home.id, "turn")).toMatchObject([{ state: "completed" }]));
+  expect(store.findItems(home.id, "agent")[0]).toMatchObject({ markdown: "FAKE: look at the image [images: 1]" });
+  expect(store.findItems(home.id, "user", { text })).toMatchObject([{ text, images: pictures }]);
+  expect(host.bots.bot(bot.id).homeSessionId).toBe(home.id);
+  expect(host.bots.chats(bot.id)).toHaveLength(1);
+  expect(store.getSession(home.id)?.runtimeRef).not.toBe(home.runtimeRef);
+  const starts = fake.calls.filter(({ method }) => method === "thread/start");
+  expect(starts).toHaveLength(2);
+  expect(starts[1]!.params).toMatchObject(original as object);
+});
+
+it("opens Goal on the same empty Bot home after its native thread is lost", async () => {
+  const { host, store, servers } = start();
+  const bot = host.bots.save(input);
+  const home = await host.bots.home(bot.id);
+  const fake = servers.fakes.get("mock")!;
+  fake.threads.delete(home.runtimeRef!);
+  servers.handles.get("mock")!.client.close();
+
+  await expect(host.sessions.getGoal(home.id)).resolves.toEqual({ goal: null });
+  expect(store.getSession(home.id)?.runtimeRef).toBe(home.runtimeRef);
+  const objective = "Check the workspace and report the result";
+  const { goal } = await host.sessions.setGoal(home.id, { objective, status: "active" });
+  const recovered = store.getSession(home.id)!;
+  expect(goal).toMatchObject({ objective, threadId: recovered.runtimeRef });
+  expect(recovered.runtimeRef).not.toBe(home.runtimeRef);
+  expect(recovered.options).toEqual(home.options);
+  expect(host.bots.bot(bot.id).homeSessionId).toBe(home.id);
+  expect(fake.calls.filter(({ method }) => method === "thread/start")).toHaveLength(2);
+});
+
+it("keeps the original Bot home when its missing thread has a chat history", async () => {
+  const { host, store, servers } = start();
+  const bot = host.bots.save(input);
+  const home = await host.bots.home(bot.id);
+  await host.sessions.sendMessage(home.id, "first turn");
+  await vi.waitFor(() => expect(store.findItems(home.id, "turn")).toMatchObject([{ state: "completed" }]));
+
+  const fake = servers.fakes.get("mock")!;
+  fake.threads.delete(home.runtimeRef!);
+  await expect(host.sessions.getGoal(home.id)).rejects.toThrow("thread not found:");
+  await expect(host.sessions.setGoal(home.id, { objective: "continue", status: "active" })).rejects.toThrow("thread not found:");
+  await expect(host.sessions.sendMessage(home.id, "continue", [], [], { fromPerson: true })).rejects.toThrow("turn/start: thread not found:");
+  expect(store.getSession(home.id)?.runtimeRef).toBe(home.runtimeRef);
+  expect(store.findItems(home.id, "user").at(-1)).toMatchObject({ text: "continue", delivery: "unsent" });
+  expect(fake.calls.filter(({ method }) => method === "thread/start")).toHaveLength(1);
 });
 
 it("organizes direct chats with the Bot's model once a day and consumes them after writing", async () => {

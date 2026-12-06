@@ -37,6 +37,12 @@ export function planeSharedUnityWorker(store: Store, taskId: Id | null): boolean
   return !!scope && usesPlaneSharedUnity(store, scope);
 }
 
+export function planeManagedWorktreeWorker(store: Store, taskId: Id | null): boolean {
+  if (!taskId || store.getTask(taskId)?.lead) return false;
+  const scope = planeManagedScope(store, taskId);
+  return !!scope && (usesPlaneLeadTree(store, scope) || usesPlaneSharedUnity(store, scope));
+}
+
 export function planeManagedScope(store: Store, taskId: Id): PlaneManagedScope | undefined {
   return store.db.prepare(`WITH RECURSIVE chain(id, parent) AS (
     SELECT id, manager_task_id FROM tasks WHERE id = ?

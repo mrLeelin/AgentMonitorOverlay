@@ -1,14 +1,16 @@
 import { randomUUID } from "node:crypto";
-import { realpath } from "node:fs/promises";
+import { readFile, realpath, stat } from "node:fs/promises";
 import { relative } from "node:path";
 import { AMO_MCP_SERVER_NAME, inTurn, type ApprovalDecision, type Attachment, type Id, type ModelOption, type ModelProfile, type ProfileChoices, type QuestionReply, type Session, type SessionOptions, type SlashCommand, type SlashCommandList, type SlashCommandResult, type UserDelivery, type Workspace, type AccountUsage, type codex } from "@amo-studio/protocol";
-import { planeSelfTestOwner, planeSharedUnityWorker } from "../../store/plane-bot.js";
+import { planeManagedWorktreeWorker, planeSelfTestOwner, planeSharedUnityWorker } from "../../store/plane-bot.js";
+import { SHARED_UNITY_WORKER_INSTRUCTION } from "../../features/guide/role.js";
 import { taskExecutionPermission } from "../../store/task-execution-permission.js";
 import { CODEX_PROMOTED_THREAD_PREFIX } from "../../store/kv-keys.js";
 import type { Store } from "../../store/store.js";
 import { codexThreadParams, profileGone, type CodexConfig } from "../profiles.js";
 import { McpIdentities } from "../../mcp/identity.js";
-import { botSessionPrompt, botSessionPromptKey, botTaskInstructions, isBotTask, isReadOnlyTask, newChatOptions, taskExecutor, updatedChatOptions } from "../../features/bots/data.js";
+import { activeManagementTerm } from "../../core/bot-lead-access.js";
+import { botSessionPrompt, botSessionPromptKey, botTaskInstructions, isBotHome, isBotTask, isReadOnlyTask, newChatOptions, taskExecutor, updatedChatOptions } from "../../features/bots/data.js";
 import { LEAD_MANAGEMENT_TOOLS } from "../../mcp/names.js";
 import { codexAutoCompactConfig } from "../compact.js";
 import { CODEX_DEFAULT_PERMISSION, codexPermission, codexPermissions } from "../choices.js";
@@ -133,6 +135,16 @@ export class CodexRuntime extends RuntimeBase {
     return this.asks.pendingApprovals(sessionId);
   }
 
+  /** Reattach worktree execution recorded as active so its inbox can distinguish live work from an interrupted turn. */
+  async reconnectPlaneWorktreeSessions(): Promise<void> {
+    const profiles = new Set(this.store.listSessions().filter((session) =>
+      session.runtime === "codex" && session.writer === "workbench" && !session.archivedAt && session.runtimeRef &&
+      inTurn(session.status) && planeManagedWorktreeWorker(this.store, session.taskId)).map((session) => session.profileId));
+    await Promise.all([...profiles].map(async (id) => {
+      try { await this.handleFor(id); } catch (error) { this.emit("log", `Plane execution reconnect failed for ${id}: ${String(error)}`); }
+    }));
+  }
+
   // ---- operations -------------------------------------------------------------------------------------------------
 
   /** Creates a main session in a task and starts its Codex thread; sends `text` as the first turn when given. */
@@ -147,7 +159,7 @@ export class CodexRuntime extends RuntimeBase {
     const executor = !input.leadSessionId && taskExecutor(this.store, input.taskId);
     const persona = input.developerInstructions ?? (executor ? [role, executor.prompt].filter(Boolean).join("\n\n") : role ?? botTaskInstructions(this.store, input.taskId));
     const unityWorker = planeSharedUnityWorker(this.store, input.taskId);
-    const unityInstructions = unityWorker ? "本工单的执行目录是已分配的稀疏工作树。复现、修改和返工都在该目录进行。需要其他文件请用 task_worktree_add_paths。不要新建克隆、工作树或完整 Unity 工程，不要直接启动 Unity。提交时记录已做的检查和需实测的步骤，由 Studio 的共享 Unity 验收运行交付版本。" : "";
+    const unityInstructions = unityWorker && !persona?.includes(SHARED_UNITY_WORKER_INSTRUCTION) ? SHARED_UNITY_WORKER_INSTRUCTION : "";
     const developerInstructions = [persona, input.botSkillPrompt, unityInstructions].filter(Boolean).join("\n\n");
     const params = this.threadParams(profile, token);
     const cwd = input.cwd ?? input.workspace.path;
@@ -187,7 +199,7 @@ export class CodexRuntime extends RuntimeBase {
       title: input.title ?? "",
       runtimeRef: started.thread.id,
       options,
-    }, input.botSkillPrompt || executor || unityWorker ? developerInstructions : undefined);
+    }, input.botSkillPrompt || executor || unityWorker || input.leadSessionId ? developerInstructions : undefined);
     if (lead.config && permissions.sandbox === "read-only" && permissions.approvalPolicy === "never") this.store.setKv(`codex-lead-readonly:${session.id}`, started.thread.id);
     if (token) this.options.identities!.bind(token, session.id);
     if (role) this.options.roleGiven?.(session.id);
@@ -270,14 +282,27 @@ export class CodexRuntime extends RuntimeBase {
   }
 
   private async sendUnlocked(sessionId: Id, text: string, images: readonly Attachment[], extra: readonly codex.v2.UserInput[], options: SendOptions, again?: Id): Promise<{ mode: "start" | "steer" }> {
-    const session = this.writable(sessionId);
+    let session = this.writable(sessionId);
     if (!options.beforeDispatch) this.assertExecutionReady(sessionId, options.purpose, options.confirmedEarly);
     this.checkGoalPurpose(session, options.purpose);
     this.requireLeadThread(session);
     const handle = await this.handleFor(session.profileId);
-    if (this.blockedRestores.has(sessionId)) await this.resumeThread(handle, session, options.purpose ?? "work");
-    this.requireLeadThread(this.writable(sessionId));
-    this.checkGoalPurpose(this.requireSession(sessionId), options.purpose);
+    if (this.blockedRestores.has(sessionId)) {
+      try { await this.resumeThread(handle, session, options.purpose ?? "work"); }
+      catch (error) {
+        if (!this.missingThreadOnResume(error, session.runtimeRef)) throw error;
+        const recovered = await this.recoverEmptyBotThread(handle, session, again, () => {
+          this.requireLeadThread(this.writable(sessionId));
+          if (again) this.assertCurrentMessage(sessionId, again, options.confirmedEarly);
+          else if (!options.beforeDispatch) this.assertExecutionReady(sessionId, options.purpose, options.confirmedEarly);
+          options.beforeDispatch?.();
+        });
+        if (!recovered) throw error;
+      }
+    }
+    session = this.writable(sessionId);
+    this.requireLeadThread(session);
+    this.checkGoalPurpose(session, options.purpose);
     if (again) this.assertCurrentMessage(sessionId, again, options.confirmedEarly);
     const st = this.sessionState(sessionId);
     // Mentions inserted by either composer must carry the same native skill input as /skill commands.
@@ -339,15 +364,42 @@ export class CodexRuntime extends RuntimeBase {
     }
     // Status and the active turn come from turn/started and turn/completed: a short turn can finish before this
     // response arrives, so setting them here would leave the session stuck in "running".
-    try {
-      const tier = await this.serviceTier(session);
+    const checkDispatch = () => {
       this.requireLeadThread(this.writable(sessionId));
-      if (row) { this.assertCurrentMessage(sessionId, row, options.confirmedEarly); setDelivery(row, undefined); }
+      if (row) this.assertCurrentMessage(sessionId, row, options.confirmedEarly);
       else if (!options.beforeDispatch) this.assertExecutionReady(sessionId, options.purpose, options.confirmedEarly);
       options.beforeDispatch?.();
+    };
+    try {
+      const tier = await this.serviceTier(session);
       const purpose = options.purpose ?? "work";
-      queueMessagePurpose(this.store, sessionId, purpose, false, !!row && isBotConversationInput(this.store.getItem(row)));
-      await handle.client.request("turn/start", { threadId: session.runtimeRef!, input, ...(clientId ? { clientUserMessageId: clientId } : {}), ...this.turnOptions(this.requireSession(sessionId).options, session.taskId, purpose), ...tier });
+      const startTurn = (threadId: Id) => {
+        checkDispatch();
+        if (row) setDelivery(row, undefined);
+        queueMessagePurpose(this.store, sessionId, purpose, false, !!row && isBotConversationInput(this.store.getItem(row)));
+        return handle.client.request("turn/start", { threadId, input, ...(clientId ? { clientUserMessageId: clientId } : {}), ...this.turnOptions(this.requireSession(sessionId).options, session.taskId, purpose), ...tier });
+      };
+      try {
+        await startTurn(session.runtimeRef!);
+      } catch (err) {
+        if (!(err instanceof RpcError) || err.method !== "turn/start") throw err;
+        if (err.message === `turn/start: thread not found: ${session.runtimeRef}`) {
+          const recovered = await this.recoverEmptyBotThread(handle, this.requireSession(sessionId), row, checkDispatch);
+          if (!recovered) throw err;
+          await startTurn(recovered);
+        } else {
+          const current = this.requireSession(sessionId);
+          if (err.code !== -32603 || !row || !clientId || purpose !== "work" || !current.botLeadTerm ||
+              !current.runtimeRef || current.runtimeRef !== session.runtimeRef ||
+              !st.sent.has(clientId) || !this.isEmptyRecoverableThread(current, row) ||
+              !await this.nativeLeadThreadIsEmpty(handle, current.runtimeRef) ||
+              !st.sent.has(clientId) || !this.isEmptyRecoverableThread(current, row)) throw err;
+          // Keep the original message and request identity. A rejected RPC can be retried only after confirming
+          // the same native thread has no turn. An uncertain outcome or an existing turn must be reconciled.
+          this.appendItem(sessionId, { type: "notice", level: "warning", message: `主控首轮请求被运行时拒绝，已核对原会话没有开工，正在重试一次。 ${err.message.slice(0, 500)}` }, { method: "turn/start-retry" });
+          await startTurn(current.runtimeRef);
+        }
+      }
     } catch (err) {
       if (row && clientId) {
         st.sent.delete(clientId);
@@ -356,6 +408,88 @@ export class CodexRuntime extends RuntimeBase {
       throw err;
     }
     return { mode: "start" };
+  }
+
+  private async nativeLeadThreadIsEmpty(handle: CodexServerHandle, threadId: Id): Promise<boolean> {
+    try {
+      try {
+        const { thread } = await handle.client.request("thread/read", { threadId, includeTurns: true }, { timeoutMs: 5000 });
+        return thread.id === threadId && thread.status.type === "idle" && thread.turns.length === 0;
+      } catch (error) {
+        if (!(error instanceof RpcError) || error.method !== "thread/read" || error.code !== -32601) return false;
+      }
+      // Some app-server builds cannot list turns. Their local rollout for a thread with no work has only metadata.
+      const { thread } = await handle.client.request("thread/read", { threadId, includeTurns: false }, { timeoutMs: 5000 });
+      if (thread.id !== threadId || thread.status.type !== "idle" || !thread.path?.endsWith(".jsonl")) return false;
+      const info = await stat(thread.path);
+      if (!info.isFile() || info.size > 128 * 1024) return false;
+      const records = (await readFile(thread.path, "utf8")).trim().split(/\r?\n/);
+      if (records.length !== 1) return false;
+      const record = JSON.parse(records[0]!);
+      return record.type === "session_meta" && record.payload?.id === threadId;
+    } catch {
+      return false;
+    }
+  }
+
+  private isEmptyRecoverableThread(session: Session, sendingRow?: Id): boolean {
+    const { id, runtimeRef } = session;
+    const current = this.store.getSession(id);
+    return !!current && current.runtimeRef === runtimeRef && !current.archivedAt && current.writer === "workbench" && current.status === "idle" && !current.goal &&
+      (isBotHome(this.store, id) || !!current.botLeadTerm && !!botSessionPrompt(this.store, id) && !!activeManagementTerm(this.store, current)) &&
+      !this.store.getKv(CODEX_PROMOTED_THREAD_PREFIX + id) &&
+      !this.store.findItems(id, "turn", {}, { limit: 1 }).length && !this.store.findItems(id, "agent", {}, { limit: 1 }).length &&
+      !this.store.findItems(id, "user").some((item) => item.type === "user" && item.id !== sendingRow && !item.delivery);
+  }
+
+  private missingThreadOnResume(error: unknown, threadId: Id | null | undefined): boolean {
+    return !!threadId && error instanceof RpcError && error.method === "thread/resume" &&
+      (error.message === `thread/resume: thread not found: ${threadId}` || error.message === `thread/resume: no rollout found for thread id ${threadId}`);
+  }
+
+  private async recoverEmptyBotThread(handle: CodexServerHandle, session: Session, sendingRow: Id | undefined, checkDispatch: () => void): Promise<Id | undefined> {
+    const { id, runtimeRef: threadId } = session;
+    const stillEmpty = () => this.isEmptyRecoverableThread(session, sendingRow);
+    if (!threadId || !stillEmpty()) return;
+
+    const config = await this.resumeConfig(handle, session);
+    const permissions = this.permissions(session.options, session.taskId);
+    checkDispatch();
+    if (!stillEmpty()) return;
+    // Codex may have a rollout even if Studio missed its turn events. Reattach to it before considering a fresh thread.
+    try {
+      const resumed = await handle.client.request("thread/resume", { threadId, ...config, ...permissions, excludeTurns: true });
+      if (resumed.thread.id !== threadId || resumed.thread.status.type !== "idle") return;
+      this.blockedRestores.delete(id);
+      return threadId;
+    } catch (error) {
+      if (!this.missingThreadOnResume(error, threadId)) throw error;
+    }
+
+    checkDispatch();
+    if (!stillEmpty()) return;
+    const workspace = this.store.getWorkspace(session.workspaceId);
+    const cwd = session.cwd ?? workspace?.path;
+    if (!cwd) return;
+    const params = this.threadParams(this.profile(session.profileId), undefined);
+    const developerInstructions = config.developerInstructions ?? botTaskInstructions(this.store, session.taskId);
+    const started = await handle.client.request("thread/start", {
+      cwd, ...permissions, ...params, config: { ...params.config, ...config.config },
+      ...(session.options.model ? { model: session.options.model } : {}),
+      ...(developerInstructions ? { developerInstructions } : {}),
+    });
+    try {
+      checkDispatch();
+      if (!stillEmpty()) return;
+      if (permissions.sandbox === "read-only" && permissions.approvalPolicy === "never") this.store.setKv(`codex-lead-readonly:${id}`, started.thread.id);
+      this.blockedRestores.delete(id);
+      this.updateSession(id, { runtimeRef: started.thread.id });
+      return started.thread.id;
+    } finally {
+      if (this.store.getSession(id)?.runtimeRef !== started.thread.id) {
+        await handle.client.request("thread/unsubscribe", { threadId: started.thread.id }, { timeoutMs: 5000 }).catch(() => undefined);
+      }
+    }
   }
 
   /**
@@ -485,9 +619,24 @@ export class CodexRuntime extends RuntimeBase {
       s = this.goalWritable(sessionId);
       check();
       if (input.status !== "paused") {
-        if (this.blockedRestores.has(sessionId)) await this.resumeThread(handle, s, "work");
-        check();
-        await this.syncGoalSettings(handle, s);
+        try {
+          if (this.blockedRestores.has(sessionId)) await this.resumeThread(handle, s, "work");
+          check();
+          await this.syncGoalSettings(handle, s);
+        } catch (error) {
+          if (!input.objective || !(error instanceof RpcError) ||
+              (error.message !== `thread/settings/update: thread not found: ${s.runtimeRef}` &&
+               error.message !== `thread/resume: thread not found: ${s.runtimeRef}` &&
+               error.message !== `thread/resume: no rollout found for thread id ${s.runtimeRef}`)) throw error;
+          const recovered = await this.recoverEmptyBotThread(handle, s, undefined, () => {
+            this.goalWritable(sessionId);
+            check();
+          });
+          if (!recovered) throw error;
+          s = this.goalWritable(sessionId);
+          check();
+          await this.syncGoalSettings(handle, s);
+        }
         this.goalWritable(sessionId);
         check();
         queueMessagePurpose(this.store, sessionId, "work", inTurn(this.requireSession(sessionId).status) && !this.betweenTurns(sessionId));
@@ -544,6 +693,10 @@ export class CodexRuntime extends RuntimeBase {
       if ((this.goalRevisions.get(session.id) ?? 0) === revision) this.recordGoal(session.id, result.goal);
       return { goal: this.requireSession(session.id).goal ?? null };
     } catch (err) {
+      // Reading the panel shouldn't create a thread. An explicit first Goal can recover it.
+      if (err instanceof RpcError && err.message === `thread/goal/get: thread not found: ${session.runtimeRef}` && isBotHome(this.store, session.id) && this.isEmptyRecoverableThread(session)) {
+        return { goal: null };
+      }
       if ((err instanceof RpcError && err.code === -32601) || /goals feature is disabled|does not support goals/i.test(String(err))) {
         this.recordGoal(session.id, null);
         return { goal: null, unavailable: "当前 Codex CLI 未提供 Goal，或尚未启用 Goals 功能。" };
@@ -1036,7 +1189,7 @@ export class CodexRuntime extends RuntimeBase {
     if (planeSelfTestOwner(this.store, taskId)) return { approvalPolicy: "never" as const, sandbox: "workspace-write" as const, reviewer: "user" as const };
     // 2026-11-07: 主控 manages tasks and canvases through AMO, never escalates into local file editing.
     if (this.restrictedTask(taskId, options)) return { approvalPolicy: "never" as const, sandbox: "read-only" as const, reviewer: "user" as const };
-    if (taskExecutionPermission(this.store, taskId) || planeSharedUnityWorker(this.store, taskId)) {
+    if (taskExecutionPermission(this.store, taskId) || planeManagedWorktreeWorker(this.store, taskId)) {
       return { approvalPolicy: "never" as const, sandbox: "workspace-write" as const, reviewer: "user" as const };
     }
     const p = codexPermission(options.permission);
@@ -1050,7 +1203,7 @@ export class CodexRuntime extends RuntimeBase {
    */
   private turnOptions(options: SessionOptions, taskId: Id | null, purpose: SendOptions["purpose"] = "work") {
     const { approvalPolicy, sandbox, reviewer } = purpose === "inquiry" ? { approvalPolicy: "never" as const, sandbox: "read-only" as const, reviewer: "user" as const } : this.permissionOf(options, taskId);
-    const onlyWorktree = sandbox === "workspace-write" && (!!taskExecutionPermission(this.store, taskId) || planeSharedUnityWorker(this.store, taskId));
+    const onlyWorktree = sandbox === "workspace-write" && (!!taskExecutionPermission(this.store, taskId) || planeManagedWorktreeWorker(this.store, taskId));
     const sandboxPolicy: codex.v2.SandboxPolicy =
       sandbox === "danger-full-access"
         ? { type: "dangerFullAccess" }
@@ -1119,15 +1272,15 @@ export class CodexRuntime extends RuntimeBase {
   private async leadConfig(handle: CodexServerHandle, taskId: Id | null, cwd?: string, promoting = false): Promise<{ config?: CodexConfig }> {
     const bot = isBotTask(this.store, taskId);
     const selfTest = planeSelfTestOwner(this.store, taskId);
-    const unityWorker = !!taskExecutionPermission(this.store, taskId) || planeSharedUnityWorker(this.store, taskId);
+    const worktreeWorker = !!taskExecutionPermission(this.store, taskId) || planeManagedWorktreeWorker(this.store, taskId);
     const lead = promoting || this.leadTask(taskId);
-    if (!selfTest && !bot && !lead && !unityWorker && !taskExecutor(this.store, taskId)) return {};
+    if (!selfTest && !bot && !lead && !worktreeWorker && !taskExecutor(this.store, taskId)) return {};
     const read = await handle.client.request("config/read", { includeLayers: false, ...(cwd ? { cwd } : {}) }) as codex.v2.ConfigReadResponse;
-    if (!read.config || typeof read.config !== "object") throw new Error("无法读取 Codex 配置，不能安全启动只读主控。");
+    if (!read.config || typeof read.config !== "object") throw new Error("无法读取 Codex 配置，不能安全启动受限会话。");
     const config: CodexConfig = {};
     // This automatic run needs an actual Windows sandbox. Apply a per-thread default without changing the user's config.
     const windows = read.config.windows;
-    if ((selfTest || unityWorker) && process.platform === "win32" && (!windows || typeof windows !== "object" || !("sandbox" in windows))) {
+    if ((selfTest || worktreeWorker) && process.platform === "win32" && (!windows || typeof windows !== "object" || !("sandbox" in windows))) {
       config["windows.sandbox"] = "unelevated";
     }
     // These native tools and hooks can act outside the filesystem sandbox; keys verified with `codex features list`.

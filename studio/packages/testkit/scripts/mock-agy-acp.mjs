@@ -273,11 +273,25 @@ async function handle(method, params) {
       if (cancelled) return { stopReason: "cancelled" };
     }
 
-    const mcpMatch = /\[\[mcp:\s*([^\]]+)\]\]/.exec(text);
+    const mcpMatch = /\[\[(mcp|ask-mcp):\s*([^\]]+)\]\]/.exec(text);
     if (mcpMatch) {
-      const tool = mcpMatch[1].trim();
+      const tool = mcpMatch[2].trim();
       const amo = s.mcp.find((m) => m.url);
       if (!amo) throw new Error("no HTTP MCP server configured");
+      if (mcpMatch[1] === "ask-mcp") {
+        const toolCall = {
+          toolCallId: `mcp-${s.turns}`, title: `Run mcp_amo_${tool}`, kind: "other",
+          rawInput: { toolSummary: `Call ${tool}` },
+        };
+        notify(s.id, { sessionUpdate: "tool_call", ...toolCall, status: "pending" });
+        const ans = await askHost("session/request_permission", {
+          sessionId: s.id, toolCall,
+          options: [{ optionId: "allow", kind: "allow_once" }, { optionId: "deny", kind: "reject_once" }],
+        });
+        const allowed = ans?.outcome?.outcome === "selected" && ans.outcome.optionId === "allow";
+        notify(s.id, { sessionUpdate: "tool_call_update", toolCallId: toolCall.toolCallId, status: allowed ? "completed" : "failed" });
+        if (!allowed) return { stopReason: "end_turn" };
+      }
       const out = await callMcpTool(amo, tool);
       notify(s.id, { sessionUpdate: "agent_message_chunk", messageId: msgId, content: { type: "text", text: `MCP_OK:${out.instructions.slice(0, 40)}|${out.result.slice(0, 1500)}` } });
       notify(s.id, { sessionUpdate: "usage_update", used: 3000, size: 1048576 });

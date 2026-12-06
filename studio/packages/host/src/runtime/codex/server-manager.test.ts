@@ -126,7 +126,7 @@ describe("CodexServerManager", () => {
     mkdirSync(dir);
     const script = join(dir, "waiting.js");
     const launches = join(dir, "launches.txt");
-    writeFileSync(script, `const fs = require('node:fs');\nfs.appendFileSync(${JSON.stringify(launches)}, process.pid + '\\n');\nsetInterval(() => {}, 1000);\n`);
+    writeFileSync(script, `const fs = require('node:fs');\nfs.appendFileSync(${JSON.stringify(launches)}, JSON.stringify({ pid: process.pid, registered: !!process.env.CODEX_WINDOWS_REGISTERED_CORE, family: !!process.env.CODEX_WINDOWS_SANDBOX_PACKAGE_FAMILY }) + '\\n');\nsetInterval(() => {}, 1000);\n`);
     const command: CodexCommand = nodeRunner(script, "env");
     const m = manager(dir, command);
     const ready = vi.fn();
@@ -134,16 +134,20 @@ describe("CodexServerManager", () => {
     m.on("ready", ready).on("down", down);
     const setTimer = globalThis.setTimeout;
     const deadline = vi.spyOn(globalThis, "setTimeout").mockImplementation((callback, ms, ...args) => setTimer(callback, ms === 30_000 ? 1200 : ms, ...args));
+    vi.stubEnv("CODEX_WINDOWS_REGISTERED_CORE", "1");
+    vi.stubEnv("CODEX_WINDOWS_SANDBOX_PACKAGE_FAMILY", "FixtureFamily");
     try {
       const first = m.ensure(PROFILE.id);
       expect(m.ensure(PROFILE.id)).toBe(first);
       await expect(first).rejects.toThrow("did not become ready");
-      expect(readFileSync(launches, "utf8").trim().split("\n")).toHaveLength(1);
+      const launched = readFileSync(launches, "utf8").trim().split("\n").map((line) => JSON.parse(line));
+      expect(launched).toEqual([{ pid: expect.any(Number), registered: false, family: false }]);
       expect(JSON.parse(readFileSync(join(dir, "codex-servers.json"), "utf8"))[PROFILE.id].pid).toBeNull();
       expect(ready).not.toHaveBeenCalled();
       expect(down).not.toHaveBeenCalled();
     } finally {
       deadline.mockRestore();
+      vi.unstubAllEnvs();
     }
     Object.assign(command, CODEX);
     const again = await m.ensure(PROFILE.id);

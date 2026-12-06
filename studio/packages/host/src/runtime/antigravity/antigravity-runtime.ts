@@ -24,6 +24,21 @@ export const AGY_CHOICES_KEY = "antigravity:choices";
 const ACP_VERSION = 1;
 const IDLE_MS = 20 * 60_000;
 const EFFORT_ORDER = ["low", "medium", "high", "xhigh", "max"] as const;
+const LEAD_AGENT_NAME = "amo-read-only-lead";
+const leadRuntimeKey = (sessionId: Id): string => `antigravity-lead-readonly:${sessionId}`;
+const leadAgentKey = (sessionId: Id): string => `antigravity-lead-agent:${sessionId}`;
+const LEAD_AGENT = `---
+name: ${LEAD_AGENT_NAME}
+description: Read-only AMO Studio coordinator.
+mainAgent: true
+subagent: false
+tools: [read_file]
+commandExecutionPolicy: "off"
+inheritCustomizations: false
+inheritMcp: true
+---
+Coordinate through the AMO Studio tools. Delegate implementation and file changes to execution tasks.
+`;
 const LEAD_SETTINGS = {
   agentMode: "plan",
   toolPermission: "request-review",
@@ -41,6 +56,7 @@ export interface AntigravityOptions {
   mcp?: () => { url: string; token: string } | null;
   mcpServers?: McpSource;
   identities?: McpIdentities;
+  leadMcpToolAllowed?: (sessionId: Id, name: string) => boolean;
   /** Tests: custom ACP executable instead of locating `agy` on this machine. */
   agent?: AgyCommand;
   env?: NodeJS.ProcessEnv;
@@ -94,6 +110,7 @@ interface Live {
   acpId: string;
   transcript: AntigravityTranscript;
   permission: AntigravityPermissionMode | "read-only";
+  leadMcp: boolean;
   images: boolean;
   applied: { model?: string; effort?: string };
   mcpKey: string;
@@ -295,19 +312,23 @@ export class AntigravityRuntime extends RuntimeBase implements SessionRuntimeApi
     const args = [...bin.args, ...(lead ? ["--settings", settings] : []), "acp", "--process-per-session", "--log-file", logFile];
     if (lead) {
       mkdirSync(lead.config, { recursive: true });
-      mkdirSync(lead.cwd, { recursive: true });
+      const agents = join(lead.cwd, ".agents", "agents");
+      mkdirSync(agents, { recursive: true });
       // The front process and its worker both use these rules, independent of the user's ordinary CLI profile.
       const file = join(lead.config, "settings.json");
       if (!existsSync(file) || readFileSync(file, "utf8") !== settings) writeFileSync(file, settings, "utf8");
-      args.push("--include-default-customizations=false");
+      // Plan mode alone can still expose native edit tools. Give the lead an explicit list of built-in tools.
+      const agent = join(agents, `${LEAD_AGENT_NAME}.md`);
+      if (!existsSync(agent) || readFileSync(agent, "utf8") !== LEAD_AGENT) writeFileSync(agent, LEAD_AGENT, "utf8");
+      args.push("--include-default-customizations=false", "--agent", LEAD_AGENT_NAME);
     }
     if (permission === "sandbox") args.push("--sandbox");
     else if (permission === "full-access") args.push("--dangerously-skip-permissions");
     const env = this.buildEnv();
     if (lead) env[process.platform === "win32" ? "USERPROFILE" : "HOME"] = lead.profile;
-    const conn = new AcpConnection(
+    const conn: AcpConnection = new AcpConnection(
       { command: bin.command, args, cwd: lead?.cwd ?? cwd, env, logFile, name: "Antigravity" },
-      (method, params) => this.onRequest(sessionId, method, params),
+      (method, params) => this.onRequest(conn, sessionId, method, params),
     );
     // agy can send the command list before session/new or session/resume has returned.
     conn.on("notification", (method, params) => {
@@ -476,6 +497,7 @@ export class AntigravityRuntime extends RuntimeBase implements SessionRuntimeApi
     input.beforeStart?.();
     const token = this.options.identities?.issue(bot);
     const conn = this.spawn(cwd, permission, `new-${Date.now()}`);
+    const mcpServers = this.mcpServersFor(token, extra.list);
     let session: Session;
     let image = true;
     try {
@@ -483,7 +505,7 @@ export class AntigravityRuntime extends RuntimeBase implements SessionRuntimeApi
       input.beforeDispatch?.();
       const created = await conn.request<{ sessionId: string; configOptions?: ConfigOption[]; models?: ModelsPayload }>("session/new", {
         cwd: permission === "read-only" ? this.leadPaths().cwd : cwd,
-        mcpServers: this.mcpServersFor(token, extra.list),
+        mcpServers,
       });
       if (permission === "read-only") await this.enforceLeadMode(conn, created.sessionId);
       this.rememberChoices({
@@ -507,10 +529,15 @@ export class AntigravityRuntime extends RuntimeBase implements SessionRuntimeApi
       conn.kill();
       throw this.explain(err);
     }
-    if (permission === "read-only") this.store.setKv(`antigravity-lead-readonly:${session.id}`, session.runtimeRef!);
+    if (permission === "read-only") {
+      this.store.transaction(() => {
+        this.store.setKv(leadRuntimeKey(session.id), session.runtimeRef!);
+        this.store.setKv(leadAgentKey(session.id), session.runtimeRef!);
+      });
+    }
     if (token) this.options.identities!.bind(token, session.id);
     // Rebind onRequest's sessionId by adopting live state mapped to this connection.
-    const live = this.adopt(session, conn, createdSessionApplied(session.options), permission, image, extra.key);
+    const live = this.adopt(session, conn, createdSessionApplied(session.options), permission, image, extra.key, !!token && mcpServers.length > 0);
     await this.applyOptions(session.id, live);
     if (input.text) {
       await this.sendMessage(session.id, input.text, [], {
@@ -522,7 +549,7 @@ export class AntigravityRuntime extends RuntimeBase implements SessionRuntimeApi
     return this.requireSession(session.id);
   }
 
-  private adopt(session: Session, conn: AcpConnection, applied: Live["applied"], permission: Live["permission"], images: boolean, mcpKey: string): Live {
+  private adopt(session: Session, conn: AcpConnection, applied: Live["applied"], permission: Live["permission"], images: boolean, mcpKey: string, hasMcpIdentity: boolean): Live {
     const cwd = session.cwd ?? this.store.getWorkspace(session.workspaceId)?.path;
     const transcript = new AntigravityTranscript(
       this.makeCore(),
@@ -535,6 +562,7 @@ export class AntigravityRuntime extends RuntimeBase implements SessionRuntimeApi
       acpId: session.runtimeRef!,
       transcript,
       permission,
+      leadMcp: permission === "read-only" && hasMcpIdentity,
       images,
       applied,
       mcpKey,
@@ -607,22 +635,41 @@ export class AntigravityRuntime extends RuntimeBase implements SessionRuntimeApi
       try {
         const { image } = await this.initialize(conn);
         const mcpServers = this.mcpServersFor(token, extra.list);
-        const acpId = fresh.runtimeRef!;
-        let resumed: { configOptions?: ConfigOption[]; models?: ModelsPayload } | undefined;
-        try {
-          resumed = await conn.request<{ configOptions?: ConfigOption[]; models?: ModelsPayload }>("session/resume", { sessionId: acpId, cwd: nativeCwd, mcpServers });
-        } catch {
-          resumed = await conn.request<{ configOptions?: ConfigOption[]; models?: ModelsPayload }>("session/load", { sessionId: acpId, cwd: nativeCwd, mcpServers });
+        let acpId = fresh.runtimeRef!;
+        const replaceLeadThread = permission === "read-only" && this.store.getKv(leadAgentKey(fresh.id))?.value !== acpId;
+        let choices: CachedChoices;
+        if (replaceLeadThread) {
+          // agy retains the original custom agent on resume. Keep the Studio session and start a restricted native thread.
+          const created = await conn.request<CachedChoices & { sessionId: string }>("session/new", { cwd: nativeCwd, mcpServers });
+          acpId = created.sessionId;
+          choices = created;
+        } else {
+          const params = { sessionId: acpId, cwd: nativeCwd, mcpServers };
+          try {
+            choices = await conn.request<CachedChoices>("session/resume", params);
+          } catch {
+            choices = await conn.request<CachedChoices>("session/load", params);
+          }
         }
         if (permission === "read-only") await this.enforceLeadMode(conn, acpId);
-        if (resumed?.configOptions || resumed?.models) {
+        if (choices?.configOptions || choices?.models) {
           this.rememberChoices({
-            ...(resumed.configOptions ? { configOptions: resumed.configOptions } : {}),
-            ...(resumed.models ? { models: resumed.models } : {}),
+            ...(choices.configOptions ? { configOptions: choices.configOptions } : {}),
+            ...(choices.models ? { models: choices.models } : {}),
           });
         }
+        let active = fresh;
+        if (replaceLeadThread) {
+          active = this.store.transaction(() => {
+            this.store.setKv(leadRuntimeKey(fresh.id), acpId);
+            this.store.setKv(leadAgentKey(fresh.id), acpId);
+            return this.store.updateSession(fresh.id, { runtimeRef: acpId });
+          });
+          this.publish({ type: "session.upserted", session: active });
+          this.appendItem(fresh.id, { type: "notice", level: "info", message: "Antigravity 主控已切换到只读工具配置。Studio 聊天历史保留，模型从新线程继续。" });
+        }
         if (token) this.options.identities!.bind(token, fresh.id);
-        const live = this.adopt(fresh, conn, {}, permission, image, extra.key);
+        const live = this.adopt(active, conn, {}, permission, image, extra.key, !!token && mcpServers.length > 0);
         await this.applyOptions(fresh.id, live);
         return live;
       } catch (err) {
@@ -1014,7 +1061,7 @@ export class AntigravityRuntime extends RuntimeBase implements SessionRuntimeApi
     return null;
   }
 
-  private async onRequest(boundSessionId: Id | undefined, method: string, params: unknown): Promise<unknown> {
+  private async onRequest(conn: AcpConnection, boundSessionId: Id | undefined, method: string, params: unknown): Promise<unknown> {
     if (method !== "session/request_permission") throw new AcpError(`Studio does not handle ${method}`, -32601);
     const req = (params ?? {}) as { sessionId?: string; toolCall?: { toolCallId?: string; title?: string; kind?: string; rawInput?: unknown }; options?: PermissionOption[] };
     const found =
@@ -1024,7 +1071,17 @@ export class AntigravityRuntime extends RuntimeBase implements SessionRuntimeApi
     if (!found) return { outcome: { outcome: "cancelled" } };
 
     const { sessionId, live } = found;
-    if (live.permission === "read-only") return { outcome: { outcome: "cancelled" } };
+    if (live.permission === "read-only") {
+      // agy can request approval for an ACP-injected MCP tool even when the CLI allow rule covers it.
+      // The lead process receives only Studio's identity-bound AMO server, whose tool policy is checked again at invocation.
+      const tool = /^Run mcp_amo_([a-z][a-z0-9_]*)$/.exec(req.toolCall?.title ?? "")?.[1];
+      const allowOnce = options.find((option) => option.kind === "allow_once")?.optionId;
+      if (live.conn === conn && req.sessionId === live.acpId && live.inflight && live.leadMcp &&
+          tool && allowOnce && this.options.leadMcpToolAllowed?.(sessionId, tool)) {
+        return { outcome: { outcome: "selected", optionId: allowOnce } };
+      }
+      return { outcome: { outcome: "cancelled" } };
+    }
     if (live.permission === "full-access") {
       return { outcome: { outcome: "selected", optionId: pickPermissionOption(options, "accept") } };
     }

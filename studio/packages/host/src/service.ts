@@ -239,6 +239,7 @@ export class HostService extends EventEmitter<HostServiceEvents> {
     this.tasks.watchColumns();
     this.botLeads.watch();
     this.orchestration.watch();
+    this.worktrees.resumeRemovals();
     this.teamTasks.planeBots.watch();
     this.teamTasks.planeQuestions.watch();
     this.taskPlans.watch();

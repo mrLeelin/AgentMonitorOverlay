@@ -67,6 +67,7 @@ describe("Host process", () => {
     const token = first.token;
     await first.shutdown();
     running.splice(running.indexOf(first), 1);
+    await expect(first.service.botLeads.flush()).resolves.toBeUndefined();
     expect(existsSync(hostPaths(dataDir).lock)).toBe(false);
     expect(readHostInfo(dataDir)).toBeNull();
     const second = await boot();

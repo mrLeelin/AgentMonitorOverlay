@@ -7,6 +7,7 @@ import type { ModelProfile, SessionItem } from "@amo-studio/protocol";
 import { removeTempDir } from "@amo-studio/testkit";
 import { startHostServer } from "../../http/server.js";
 import { McpIdentities } from "../../mcp/identity.js";
+import { amoToolsFor } from "../../mcp/tools.js";
 import { HostService } from "../../service.js";
 import { Store } from "../../store/store.js";
 import { peerPermission } from "../../features/sessions/service.js";
@@ -277,7 +278,7 @@ describe("AntigravityRuntime lifecycle (mock ACP)", () => {
     expect(store.getSession(session.id)?.status).toBe("idle");
   });
 
-  it("connects to AMO HTTP MCP with per-session identity header", async () => {
+  it("connects to AMO HTTP MCP with per-session identity, including permission requests from lead sessions", async () => {
     const root = mkdtempSync(join(tmpdir(), "amo-studio-test-agy-mcp-"));
     const wsDir = join(root, "ws");
     mkdirSync(wsDir, { recursive: true });
@@ -292,6 +293,7 @@ describe("AntigravityRuntime lifecycle (mock ACP)", () => {
       agent: { command: process.execPath, args: [MOCK_AGENT] },
       mcp: () => mcp,
       identities,
+      leadMcpToolAllowed: (sessionId: string, name: string): boolean => amoToolsFor(service, { sessionId }).some((tool) => tool.name === name && (tool.readOnly || tool.autoApprove)),
     });
     const router = new RuntimeRouter(store, [PROFILE], { antigravity: runtime });
     const service = new HostService(store, router, [PROFILE]);
@@ -310,6 +312,16 @@ describe("AntigravityRuntime lifecycle (mock ACP)", () => {
     const reply = store.listItems(session.id).find((i): i is Extract<SessionItem, { type: "agent" }> => i.type === "agent");
     expect(reply?.markdown).toContain("MCP_OK:");
     expect(reply?.markdown).toContain("Antigravity MCP 验证");
+
+    const lead = store.createTask({ title: "Antigravity 主控 MCP 验证", workspaceId: ws.id, lead: true, leadMode: "local" });
+    const leadSession = await runtime.startSession({ taskId: lead.id, topicId: null, profileId: PROFILE.id, workspace: ws, text: "查自己 [[ask-mcp: amo_whoami]]" });
+    await waitFor(() => store.getSession(leadSession.id)?.status === "idle");
+    expect(store.listItems(leadSession.id)).toContainEqual(expect.objectContaining({ type: "agent", markdown: expect.stringContaining("Antigravity 主控 MCP 验证") }));
+
+    await runtime.sendMessage(leadSession.id, "请求未经授权的工具 [[ask-mcp: mcp_server_save]]");
+    await waitFor(() => store.getSession(leadSession.id)?.status === "idle");
+    expect(store.listItems(leadSession.id)).toContainEqual(expect.objectContaining({ type: "tool", name: "Run mcp_amo_mcp_server_save", status: "failed" }));
+    expect(store.listItems(leadSession.id).some((item) => item.type === "approval")).toBe(false);
   });
 
   it("explains authentication errors cleanly and rejects read-only lead tasks", async () => {
@@ -328,11 +340,32 @@ describe("AntigravityRuntime lifecycle (mock ACP)", () => {
       options: { permission: "full-access" }, text: "核对 [[ask: npm test]]" });
     expect(session.options.permission).toBe("read-only");
     expect(store.getKv(`antigravity-lead-readonly:${session.id}`)?.value).toBe(session.runtimeRef);
+    expect(store.getKv(`antigravity-lead-agent:${session.id}`)?.value).toBe(session.runtimeRef);
     expect(JSON.parse(readFileSync(join(root, "antigravity", "lead-profile", ".gemini", "antigravity-cli", "settings.json"), "utf8"))
       .permissions.deny).toEqual(expect.arrayContaining(["command(*)", "write_file(*)"]));
+    expect(readFileSync(join(root, "antigravity", "lead-workspace", ".agents", "agents", "amo-read-only-lead.md"), "utf8"))
+      .toContain('tools: [read_file]\ncommandExecutionPolicy: "off"');
     await vi.waitFor(() => expect(store.listItems(session.id)).toContainEqual(expect.objectContaining({ type: "tool", status: "failed" })));
     expect(store.listItems(session.id).some((item) => item.type === "approval")).toBe(false);
     await expect(runtime.runCommand(session.id, "mode", "auto")).rejects.toThrow("主控不运行原生会话命令");
+  });
+
+  it("opens a restricted native thread when a legacy lead session resumes", async () => {
+    const { store, ws, runtime } = setup();
+    const lead = store.createTask({ title: "旧主控", workspaceId: ws.id, lead: true });
+    const session = store.createSession({
+      taskId: lead.id, topicId: null, parentId: null, kind: "main", runtime: "antigravity", profileId: PROFILE.id,
+      workspaceId: ws.id, title: "旧主控", status: "idle", writer: "workbench", runtimeRef: "legacy-thread", options: { permission: "read-only" },
+    });
+    store.setKv(`antigravity-lead-readonly:${session.id}`, "legacy-thread");
+
+    await runtime.sendMessage(session.id, "继续原任务");
+    await waitFor(() => store.getSession(session.id)?.status === "idle");
+    const updated = store.getSession(session.id);
+    expect(updated?.runtimeRef).not.toBe("legacy-thread");
+    expect(updated?.taskId).toBe(lead.id);
+    expect(store.getKv(`antigravity-lead-readonly:${session.id}`)?.value).toBe(updated?.runtimeRef);
+    expect(store.getKv(`antigravity-lead-agent:${session.id}`)?.value).toBe(updated?.runtimeRef);
   });
 
   it("runs ordinary Bot chats with injected instructions instead of rejecting them as read-only", async () => {

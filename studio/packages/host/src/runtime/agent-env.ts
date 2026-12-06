@@ -4,7 +4,9 @@
 // --remote-debugging-port") — and AMO_STUDIO_* (DATA_DIR, UI_DIR, VERSION…) — a dev Studio an agent starts would open
 // the installed one's data folder and UI. A runtime that needs one of them (Codex's codex.js under Electron's Node, the
 // MCP token) sets it again on top. The maintenance terminal drops these and more (features/maintenance).
-const HOST_ONLY = /^(ELECTRON_RUN_AS_NODE|AMO_STUDIO_.*)$/i;
+// A Studio started from Codex Desktop doesn't carry its package identity into Studio's own app-server.
+// Inheriting these flags would make an otherwise valid read-only shell try the Desktop package sandbox.
+const HOST_ONLY = /^(ELECTRON_RUN_AS_NODE|AMO_STUDIO_.*|CODEX_WINDOWS_REGISTERED_CORE|CODEX_WINDOWS_SANDBOX_PACKAGE_FAMILY)$/i;
 
 export const hostOnlyEnv = (key: string): boolean => HOST_ONLY.test(key);
 

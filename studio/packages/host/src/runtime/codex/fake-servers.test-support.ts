@@ -11,14 +11,24 @@ import type { CodexServerHandle } from "./server-manager.js";
 export class FakeServers extends EventEmitter<{ ready: [CodexServerHandle] }> implements CodexServers {
   fakes = new Map<string, FakeAppServer>();
   handles = new Map<string, CodexServerHandle>();
+  private starting = new Map<string, Promise<CodexServerHandle>>();
 
   constructor(private readonly profiles: readonly ModelProfile[]) {
     super();
   }
 
-  async ensure(profileId: string): Promise<CodexServerHandle> {
+  ensure(profileId: string): Promise<CodexServerHandle> {
     const known = this.handles.get(profileId);
-    if (known?.client.isOpen) return known;
+    if (known?.client.isOpen) return Promise.resolve(known);
+    // Match the real server manager: simultaneous appointments must not spawn two servers for one profile.
+    const active = this.starting.get(profileId);
+    if (active) return active;
+    const started = this.open(profileId).finally(() => this.starting.delete(profileId));
+    this.starting.set(profileId, started);
+    return started;
+  }
+
+  private async open(profileId: string): Promise<CodexServerHandle> {
     let fake = this.fakes.get(profileId);
     if (!fake) {
       const profile = this.profiles.find((p) => p.id === profileId)!;
@@ -33,6 +43,7 @@ export class FakeServers extends EventEmitter<{ ready: [CodexServerHandle] }> im
   }
 
   async close(): Promise<void> {
+    await Promise.allSettled(this.starting.values());
     for (const h of this.handles.values()) h.client.close();
     for (const f of this.fakes.values()) await f.close();
   }

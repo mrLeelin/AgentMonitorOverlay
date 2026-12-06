@@ -904,7 +904,7 @@ export abstract class RuntimeBase extends EventEmitter<RuntimeEvents> {
    */
   protected armStopGrace(sessionId: Id, ms: number, stillRunning: () => boolean, giveUp: () => void, what: string): void {
     setTimeout(() => {
-      if (!stillRunning()) return;
+      if (!this.store.db.isOpen || !stillRunning()) return;
       this.emit("log", `${sessionId}: the ${this.runtimeName} turn did not stop within ${ms} ms; ${what}`);
       giveUp();
     }, ms).unref?.();

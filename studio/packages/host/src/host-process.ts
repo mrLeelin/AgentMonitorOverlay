@@ -339,6 +339,7 @@ export async function startHost(options: StartHostOptions): Promise<RunningHost>
       mcp: () => mcp,
       identities,
       mcpServers: { launch: (target, native): McpLaunch => service.mcp.launch(target, native) },
+      leadMcpToolAllowed: (sessionId, name): boolean => amoToolsFor(service, { sessionId }).some((tool) => tool.name === name && (tool.readOnly || tool.autoApprove)),
       ...(options.stopGraceMs !== undefined ? { stopGraceMs: options.stopGraceMs } : {}),
       ...options.antigravity,
     });
@@ -393,6 +394,7 @@ export async function startHost(options: StartHostOptions): Promise<RunningHost>
     mcp = { url: `${http.url}/mcp`, token: mcpToken };
     // Recovering a queued Plane job may start the profile's app-server immediately. Its MCP URL is fixed at launch.
     service.startWorkflows();
+    void codex.reconnectPlaneWorktreeSessions();
     if (options.teamLink) {
       service.teamLink.start(options.teamLink);
       service.teamRelay.start();
@@ -444,6 +446,7 @@ export async function startHost(options: StartHostOptions): Promise<RunningHost>
         service.duty.stop();
         service.bots.webhooks.stop();
         service.taskPlans.stop();
+        service.teamTasks.planeBots.stopRecoveryRetries();
         await service.teamTasks.planeBots.stopWorktreeReclamation();
         service.teamTasks.planeQuestions.stop();
         service.teamRelay.stop();
