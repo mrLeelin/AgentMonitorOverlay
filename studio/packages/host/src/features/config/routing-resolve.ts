@@ -1,4 +1,4 @@
-import type { Id, ModelProfile, RoutingBehavior, RoutingConfig, RoutingGroup, RoutingLane, SubsessionNote, Task } from "@amo-studio/protocol";
+import { selectLeadRoutingGroup, type Id, type ModelProfile, type RoutingBehavior, type RoutingConfig, type RoutingGroup, type RoutingLane, type SubsessionNote, type Task } from "@amo-studio/protocol";
 import { HostError, SUBSESSION_NOTES_KEY } from "../../core/shared.js";
 import type { Store } from "../../store/store.js";
 import { BotLeadStore } from "../../store/bot-leads.js";
@@ -33,41 +33,11 @@ export interface ResolvedLeadRoute {
   fast?: boolean;
 }
 
-/** Find a routing group by exact id or case-insensitive name. */
-export function findRoutingGroup(config: RoutingConfig, ref: string | null | undefined): RoutingGroup | null {
-  if (!ref || !ref.trim()) return null;
-  const trimmed = ref.trim();
-  const byId = config.groups.find((g) => g.id === trimmed);
-  if (byId) return byId;
-  const lower = trimmed.toLowerCase();
-  return config.groups.find((g) => g.name.toLowerCase() === lower) ?? null;
-}
-
-/**
- * Effective routing group for a lead task:
- * 1. Explicit `task.routingGroupId`
- * 2. Active lead Bot's `routingGroupId`
- * 3. Global `routingConfig.defaultGroupId`
- */
 export function resolveLeadRoutingGroup(service: RoutingHostLike, task: Task | null | undefined): RoutingGroup | null {
-  const config = loadRoutingConfig(service.store);
-  if (!config.groups.length) return null;
-  if (task?.routingGroupId) {
-    const direct = findRoutingGroup(config, task.routingGroupId);
-    if (direct) return direct;
-  }
-  if (task) {
-    const term = new BotLeadStore(service.store).currentTerm(task.id);
-    if (term?.botId) {
-      const fromBotId = readBotRoutingGroupId(service.store, term.botId);
-      if (fromBotId) {
-        const fromBot = findRoutingGroup(config, fromBotId);
-        if (fromBot) return fromBot;
-      }
-    }
-  }
-  if (config.defaultGroupId) return findRoutingGroup(config, config.defaultGroupId);
-  return null;
+  return selectLeadRoutingGroup(loadRoutingConfig(service.store), task?.routingGroupId, () => {
+    const term = task && new BotLeadStore(service.store).currentTerm(task.id);
+    return term ? readBotRoutingGroupId(service.store, term.botId) : null;
+  });
 }
 
 function readBotRoutingGroupId(store: Store, botId: Id): string | null {

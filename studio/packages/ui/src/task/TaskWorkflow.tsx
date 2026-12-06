@@ -144,8 +144,8 @@ export function TaskWorkflow({ link, task, tasks, onOpenTask, planeBot = false, 
   </>;
 }
 
-export function UserReview({ link, result, mismatch, planeBot = false, waitingForBot = !!result.planeBotVerification && !result.planeBotVerification.documentId, hint, unified = false, originalReview, onJobChange, onRefresh }: {
-  link: HostLink; result: TaskResult; mismatch: boolean; planeBot?: boolean | "manual"; waitingForBot?: boolean; hint?: string; unified?: boolean; originalReview?: OriginalReviewState; onJobChange?(job: PlaneBotJob): void; onRefresh?(): void;
+export function UserReview({ link, result, mismatch, planeBot = false, waitingForBot = !!result.planeBotVerification && !result.planeBotVerification.documentId, hint, unified = false, originalReview, onJobChange, onRefresh, submissionDisabled = false }: {
+  link: HostLink; result: TaskResult; mismatch: boolean; planeBot?: boolean | "manual"; waitingForBot?: boolean; hint?: string; unified?: boolean; originalReview?: OriginalReviewState; onJobChange?(job: PlaneBotJob): void; onRefresh?(): void; submissionDisabled?: boolean;
 }) {
   const reviewId = useId();
   const [review, setReview] = useState("");
@@ -156,6 +156,7 @@ export function UserReview({ link, result, mismatch, planeBot = false, waitingFo
   const [savedUnity, setSavedUnity] = useState(false);
   const [rejecting, setRejecting] = useState(false);
   const inFlight = useRef(false);
+  const cannotSubmit = pending || submissionDisabled;
 
   const matchingOriginal = originalReview?.resultId === result.id ? originalReview : undefined;
   const canIntegrate = !waitingForBot && !!matchingOriginal?.evidence
@@ -167,7 +168,7 @@ export function UserReview({ link, result, mismatch, planeBot = false, waitingFo
   const effectiveMode: "integrate" | "only" = canIntegrate ? mode : "only";
 
   const submitUserReview = async (accept: boolean) => {
-    if (inFlight.current) return;
+    if (inFlight.current || submissionDisabled) return;
     inFlight.current = true;
     setPending(true); setError("");
     try {
@@ -178,7 +179,7 @@ export function UserReview({ link, result, mismatch, planeBot = false, waitingFo
   };
 
   const submitOriginal = async (action: "integrate" | "return") => {
-    if (inFlight.current || !matchingOriginal) return;
+    if (inFlight.current || submissionDisabled || !matchingOriginal) return;
     inFlight.current = true;
     setPending(true); setError("");
     try {
@@ -198,7 +199,7 @@ export function UserReview({ link, result, mismatch, planeBot = false, waitingFo
     const acceptLabel = pending ? "正在处理…" : effectiveMode === "integrate"
       ? (matchingOriginal?.state === "integrating" ? "核对并继续接入" : "确认通过并接入")
       : "验收通过";
-    const acceptDisabled = pending || (effectiveMode === "integrate" && confirmGit && !savedUnity);
+    const acceptDisabled = cannotSubmit || (effectiveMode === "integrate" && confirmGit && !savedUnity);
     return <div className="workflow-user-review workflow-user-review-unified" data-testid="workflow-user-review">
       {error && <p className="error" role="alert">审核未完成：{error}</p>}
       {mismatch && !waitingForBot && <label className="workflow-review-field">依据差异处理说明<textarea className="field" value={explanation} maxLength={20_000} disabled={pending} onChange={(e) => setExplanation(e.target.value)} placeholder="如接受版本差异，说明为什么不影响此次交付；无效前置结果仍需重新交付" /></label>}
@@ -207,7 +208,7 @@ export function UserReview({ link, result, mismatch, planeBot = false, waitingFo
         <input id={reviewId} className="field workflow-reject-input" type="text" value={review} maxLength={6000} disabled={pending}
           onChange={(e) => setReview(e.target.value)}
           placeholder="写明需要机器人修改的问题，改好后它会再次提醒你验收" />
-        <button type="button" className="btn-danger small" disabled={pending || !review.trim() || (needsUnityForReject && !savedUnity)}
+        <button type="button" className="btn-danger small" disabled={cannotSubmit || !review.trim() || (needsUnityForReject && !savedUnity)}
           onClick={() => void (canOriginalReturn && onJobChange ? submitOriginal("return") : submitUserReview(false))}>{pending ? "正在退回…" : "确认退回"}</button>
         <button type="button" className="btn-ghost small" disabled={pending} onClick={() => setRejecting(false)}>取消</button>
       </div>}
@@ -248,6 +249,6 @@ export function UserReview({ link, result, mismatch, planeBot = false, waitingFo
     </div>
     {mismatch && !waitingForBot && <label>依据差异处理说明<textarea value={explanation} maxLength={20_000} disabled={pending} onChange={(e) => setExplanation(e.target.value)} placeholder="如接受版本差异，说明为什么不影响此次交付；无效前置结果仍需重新交付" /></label>}
     {error && <p className="error" role="alert">审核未完成：{error}</p>}
-    <div className="workflow-review-actions">{!waitingForBot && <button type="button" className={planeBot ? "btn-primary small workflow-accept-btn" : "workflow-accept-btn"} disabled={pending} onClick={() => void submitUserReview(true)}><svg className="workflow-accept-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5 6.5 11.5 12.5 4.5" /></svg>{pending ? "正在处理…" : "验收通过"}</button>}<button type="button" className={planeBot ? "btn-ghost small workflow-return-btn" : "workflow-return-btn"} disabled={pending || !review.trim()} onClick={() => void submitUserReview(false)}>退回修改</button></div>
+    <div className="workflow-review-actions">{!waitingForBot && <button type="button" className={planeBot ? "btn-primary small workflow-accept-btn" : "workflow-accept-btn"} disabled={cannotSubmit} onClick={() => void submitUserReview(true)}><svg className="workflow-accept-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5 6.5 11.5 12.5 4.5" /></svg>{pending ? "正在处理…" : "验收通过"}</button>}<button type="button" className={planeBot ? "btn-ghost small workflow-return-btn" : "workflow-return-btn"} disabled={cannotSubmit || !review.trim()} onClick={() => void submitUserReview(false)}>退回修改</button></div>
   </div>;
 }

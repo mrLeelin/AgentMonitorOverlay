@@ -193,8 +193,8 @@ export const resultLabel = (header: TaskResultHeader, userReview: boolean, accep
   header.state === "submitted" ? userReview ? "待你验收" : header.managerTaskId ? "待直属主控验收" : "已提交"
     : header.state === "returned" ? "已退回" : acceptedCurrent ? "已验收" : "历史验收";
 
-export function ResultEvidence({ link, rootId, header, review, tasks, onRefresh, onOpen }: {
-  link: HostLink; rootId: Id; header: TaskResultHeader; review: boolean; tasks: readonly Task[]; onRefresh(): void; onOpen(taskId: Id, sessionId?: Id): void;
+export function ResultEvidence({ link, rootId, header, review, reviewDisabled, tasks, onRefresh, onOpen }: {
+  link: HostLink; rootId: Id; header: TaskResultHeader; review: boolean; reviewDisabled?: boolean; tasks: readonly Task[]; onRefresh(): void; onOpen(taskId: Id, sessionId?: Id): void;
 }) {
   const [result, setResult] = useState<TaskResult>();
   const [error, setError] = useState("");
@@ -244,7 +244,7 @@ export function ResultEvidence({ link, rootId, header, review, tasks, onRefresh,
         </div>;
       })}
     </details>}
-    {review && result.state === "submitted" && !result.managerTaskId && <UserReview link={link} result={result} mismatch={!!result.contextMismatch} onRefresh={onRefresh} />}
+    {review && result.state === "submitted" && !result.managerTaskId && <UserReview link={link} result={result} mismatch={!!result.contextMismatch} submissionDisabled={reviewDisabled} onRefresh={onRefresh} />}
   </div>;
 }
 
@@ -257,7 +257,9 @@ export function LeadWorkflowPanel({ link, task, root, selectedRow, pages, pendin
   const rows = pages.flatMap((page) => page.tasks);
   const selected = selectedRow ?? rows.find((row) => row.taskId === task.id) ?? root?.tasks.find((row) => row.taskId === task.id);
   const header = selected?.latestResult;
-  const canReview = !!header && root?.pendingUserReviewResultId === header.id && root.rootTaskId === task.id && !error && !pending && !task.archivedAt && online;
+  const canReview = !!header && root?.pendingUserReviewResultId === header.id && root.rootTaskId === task.id && !task.archivedAt;
+  // Summary refreshes retain the latest receipt. Keep its draft mounted while temporarily blocking submission.
+  const reviewDisabled = !!error || pending || !online;
   const expanded = !!header && (opened === header.id || opened === undefined && focusReview === header.id);
   const publicDecisions = new Set(root?.decisions.map((item) => item.id));
   const human = decisions.filter((item) => publicDecisions.has(item.id) && decisionNeedsPerson(item, tasks) && root?.rootTaskId === task.id);
@@ -274,7 +276,7 @@ export function LeadWorkflowPanel({ link, task, root, selectedRow, pages, pendin
     {human.map((decision) => <details key={decision.id} open={focusDecision === decision.id ? true : undefined}><summary>待你决定 · {decision.question}</summary><DecisionCard link={link} decision={decision} /></details>)}
     {header ? <>
       <button type="button" className="btn-ghost small" aria-expanded={expanded} onClick={() => setOpened(expanded ? "" : header.id)}>{resultLabel(header, canReview, !!selected?.acceptedCurrent)} · {expanded ? "收起证据" : "查看证据"}</button>
-      {expanded && root && <ResultEvidence key={header.id} link={link} rootId={root.rootTaskId} header={header} review={canReview} tasks={tasks} onRefresh={onRefresh} onOpen={onOpen} />}
+      {expanded && root && <ResultEvidence key={header.id} link={link} rootId={root.rootTaskId} header={header} review={canReview} reviewDisabled={reviewDisabled} tasks={tasks} onRefresh={onRefresh} onOpen={onOpen} />}
     </> : !pending && !error && <span className="side-note">{selected ? "此任务还没有交付。" : "当前页没有此任务的交付状态。"}</span>}
     {!!selected?.waitingForWorktree?.length && <div className="lead-workflow-row">
       <strong>等待接入前置改动</strong>

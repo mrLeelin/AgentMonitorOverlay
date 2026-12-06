@@ -1,0 +1,527 @@
+<!doctype html>
+<!-- 三版派工模型组设置，共用同一组示例配置。?variant=A、B、C；刷新恢复示例。 -->
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>派工模型组 · 交互设计</title>
+<link rel="icon" href="data:,">
+<style>
+  :root {
+    color-scheme: dark;
+    --back: #121410; --nav: #1d201a; --surface: #191b17; --panel: #22251e; --button: #2b3026;
+    --line: #3b4234; --line-soft: #30362b; --text: #edf0e7; --muted: #acb4a2;
+    --accent: #c4e58d; --accent-ink: #1e2b12; --highlight: #333e27; --focus: #d3f59d;
+    --radius: 9px;
+    font: 14px/1.55 "Segoe UI", "Microsoft YaHei UI", sans-serif;
+  }
+  :root[data-theme="light"] {
+    color-scheme: light;
+    --back: #edf0e8; --nav: #eef1e8; --surface: #fbfcf8; --panel: #f4f7ef; --button: #e9eee1;
+    --line: #c0cab6; --line-soft: #d7dfd0; --text: #1e2819; --muted: #53604d;
+    --accent: #375819; --accent-ink: #fff; --highlight: #e3edd5; --focus: #436b20;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--back); color: var(--text); padding: max(16px, 3vh) 24px 86px; }
+  button, input, select { font: inherit; color: inherit; }
+  button { cursor: pointer; border: 1px solid var(--line); border-radius: 6px; background: var(--button); padding: 6px 11px; transition: background-color .16s, border-color .16s; }
+  button:hover { background: var(--highlight); border-color: var(--accent); }
+  button:disabled { opacity: .62; cursor: default; }
+  button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible {
+    outline: 2px solid var(--focus); outline-offset: 3px;
+  }
+  button.primary { background: var(--accent); color: var(--accent-ink); border-color: transparent; font-weight: 650; }
+  button.primary:hover { filter: brightness(1.08); }
+  button.quiet { background: transparent; }
+  button.link { border: 0; color: var(--accent); padding: 4px 0; background: transparent; }
+  input, select { min-width: 0; width: 100%; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); padding: 8px 9px; }
+  h1, h2, h3, p, dl, dd { margin: 0; }
+  h1 { font-size: 26px; line-height: 1.25; letter-spacing: -.018em; }
+  h2 { font-size: 19px; letter-spacing: -.01em; }
+  h3 { font-size: 14px; }
+  .muted { color: var(--muted); }
+  .small { font-size: 12px; }
+  .app { width: min(1270px, 100%); min-height: min(730px, 86vh); margin: 0 auto; display: grid; grid-template-columns: 184px minmax(0, 1fr); background: var(--surface); border: 1px solid var(--line); border-radius: 13px; overflow: hidden; box-shadow: 0 24px 64px #0003; }
+  .sidebar { background: var(--nav); padding: 21px 12px 13px; border-right: 1px solid var(--line-soft); }
+  .sidebar strong { display: block; padding: 0 11px 24px; font-size: 17px; }
+  .sidebar p { margin: 12px 10px 5px; color: var(--muted); font-size: 12px; }
+  .sidebar span { display: block; padding: 7px 10px 7px 14px; border-radius: 6px; color: var(--muted); }
+  .sidebar b { border-left: 3px solid var(--accent); display: block; margin: 2px 0; padding: 7px 10px 7px 11px; color: var(--accent); background: var(--highlight); border-radius: 5px; }
+  .main { min-width: 0; display: flex; flex-direction: column; }
+  .header { display: flex; justify-content: space-between; gap: 14px; align-items: flex-end; padding: 22px 25px 16px; border-bottom: 1px solid var(--line-soft); }
+  .crumb { color: var(--muted); font-size: 12px; margin-bottom: 3px; }
+  .actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .content { padding: 20px 25px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+  .intro { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; flex-wrap: wrap; }
+  .intro p { color: var(--muted); max-width: 64ch; }
+  .panel { background: var(--panel); border: 1px solid var(--line-soft); border-radius: var(--radius); }
+  .toolbar { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 15px 16px; flex-wrap: wrap; border-bottom: 1px solid var(--line-soft); }
+  .toolbar h2, .toolbar h3 { margin-bottom: 3px; }
+  .between { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  .badge { display: inline-block; padding: 2px 6px; border-radius: 4px; vertical-align: middle; line-height: 1.4; font-size: 11px; color: var(--accent); background: var(--highlight); white-space: nowrap; }
+  .badge.neutral { color: var(--muted); background: var(--button); }
+  .config { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-weight: 600; }
+  .provider { min-width: 19px; height: 18px; border-radius: 4px; display: inline-grid; place-items: center; padding: 0 4px; font-size: 10px; font-weight: 700; }
+  .provider.gpt { background: #3d6957; color: #fff; }
+  .provider.claude { background: #8e533a; color: #fff; }
+  .provider.deepseek { background: #365d9c; color: #fff; }
+  .strength { color: var(--muted); font: 12px "Cascadia Mono", Consolas, monospace; font-weight: 400; }
+  .split { display: grid; grid-template-columns: minmax(155px, .29fr) minmax(0, 1fr); gap: 14px; }
+  .group-list { display: grid; gap: 6px; align-content: start; padding: 9px; }
+  .group-list > div { padding: 3px 6px 8px; }
+  .group-list button { padding: 9px 8px; border-color: transparent; text-align: left; background: transparent; min-width: 0; }
+  .group-list button > small { color: var(--muted); }
+  .group-list button[aria-pressed="true"] { background: var(--highlight); border-color: var(--accent); }
+  .group-list button:hover { background: var(--button); }
+  .group-list b { overflow-wrap: anywhere; }
+  .rules-list { padding: 0 15px 5px; }
+  .rule { display: grid; grid-template-columns: minmax(105px, .68fr) minmax(188px, 1fr) minmax(110px, .84fr) auto; gap: 9px; align-items: center; min-height: 55px; border-bottom: 1px solid var(--line-soft); padding: 9px 2px; }
+  .rule:last-child { border-bottom: 0; }
+  .rule.head { min-height: 36px; font-size: 12px; color: var(--muted); }
+  .rule .secondary { font-size: 12px; }
+  .rule button { justify-self: end; }
+  .entries { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; padding: 12px; }
+  .entries > strong { margin: 0 5px; }
+  .entries button { padding: 5px 9px; }
+  .matrix-scroll { overflow-x: auto; }
+  .matrix-scroll table { min-width: 590px; width: 100%; border-collapse: collapse; text-align: left; }
+  .matrix-scroll th, .matrix-scroll td { padding: 8px; border-right: 1px solid var(--line-soft); border-bottom: 1px solid var(--line-soft); vertical-align: top; }
+  .matrix-scroll thead th { padding: 11px 10px; background: var(--surface); }
+  .matrix-scroll th:first-child { min-width: 122px; padding-left: 14px; }
+  .matrix-scroll tbody th { padding-top: 15px; }
+  .matrix-scroll tr:last-child th, .matrix-scroll tr:last-child td { border-bottom: 0; }
+  .matrix-scroll th:last-child, .matrix-scroll td:last-child { border-right: 0; }
+  .matrix-scroll [data-default="true"] { background: color-mix(in srgb, var(--highlight) 61%, var(--surface)); }
+  .matrix-scroll button.cell { width: 100%; min-height: 49px; border-color: transparent; background: transparent; text-align: left; padding: 5px; }
+  .matrix-scroll button.cell:hover { border-color: var(--accent); background: var(--panel); }
+  .matrix-scroll .caption { font-size: 11px; display: block; margin-top: 3px; }
+  .matrix-scroll .group-edit { margin: 3px 0 0; }
+  .workflow { display: grid; grid-template-columns: minmax(230px, .84fr) minmax(320px, 1.16fr); gap: 16px; align-items: start; }
+  .workflow .left { display: grid; gap: 12px; }
+  .path-card { padding: 13px; display: grid; gap: 7px; border-left: 3px solid var(--line); }
+  .path-card.selected { border-left-color: var(--accent); }
+  .path-card button { justify-self: start; }
+  .path-card .plain { padding: 0; font-weight: 650; text-align: left; }
+  .preview-list { margin: 0; padding: 6px 14px 7px; list-style: none; }
+  .preview-list li { display: grid; grid-template-columns: minmax(94px, .6fr) minmax(130px, 1fr) auto; gap: 9px; align-items: center; padding: 9px 1px; min-height: 42px; border-bottom: 1px solid var(--line-soft); }
+  .preview-list li:last-child { border-bottom: 0; }
+  .workflow .group-strip { padding: 11px 14px 13px; border-top: 1px solid var(--line-soft); }
+  .group-strip .actions { margin-top: 8px; }
+  .foot { padding: 9px 25px 12px; border-top: 1px solid var(--line-soft); color: var(--muted); font-size: 12px; margin-top: auto; }
+  .switcher { position: fixed; z-index: 2; bottom: 12px; left: 50%; transform: translateX(-50%); display: flex; gap: 4px; align-items: center; padding: 5px; border: 1px solid var(--line); border-radius: 11px; box-shadow: 0 5px 28px #0006; background: var(--surface); max-width: calc(100vw - 16px); white-space: nowrap; }
+  .switcher button { padding: 5px 10px; font-size: 12px; border-color: transparent; background: transparent; }
+  .switcher button[aria-pressed="true"] { background: var(--highlight); border-color: var(--accent); color: var(--accent); }
+  dialog { color: var(--text); background: var(--surface); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 20px 90px #0008; padding: 0; width: min(530px, calc(100vw - 22px)); max-height: calc(100dvh - 24px); }
+  dialog::backdrop { background: #090a09a8; }
+  .dialog-head, .dialog-body, .dialog-foot { padding: 16px 19px; }
+  .dialog-head { border-bottom: 1px solid var(--line-soft); }
+  .dialog-head button { padding: 1px 8px; font-size: 20px; }
+  .dialog-body { display: grid; gap: 13px; }
+  .dialog-body label { display: grid; gap: 4px; }
+  .duo { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 9px; }
+  .dialog-foot { display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex-wrap: wrap; border-top: 1px solid var(--line-soft); }
+  .flow-result { padding: 11px 13px; display: grid; gap: 6px; }
+  .error { color: #f4a6a2; }
+  :root[data-theme="light"] .error { color: #942f28; }
+  #notice { color: var(--accent); }
+  @media (max-width: 1040px) {
+    .app { grid-template-columns: 143px minmax(0, 1fr); }
+    .header, .content { padding-inline: 16px; }
+    .rule { grid-template-columns: minmax(98px, .66fr) minmax(128px, 1fr) minmax(92px, .8fr) auto; }
+  }
+  @media (max-width: 800px) {
+    body { padding: 12px 10px 74px; }
+    .app { grid-template-columns: minmax(0, 1fr); }
+    .sidebar { display: none; }
+    .workflow { grid-template-columns: minmax(0, 1fr); }
+    .workflow .left { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+  }
+  @media (max-width: 540px) {
+    .header { align-items: flex-start; flex-direction: column; padding-top: 15px; }
+    h1 { font-size: 22px; }
+    .content { padding: 12px; }
+    .split { grid-template-columns: minmax(0, 1fr); }
+    .group-list { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .group-list > div { grid-column: 1 / -1; padding: 3px 6px 0; }
+    .group-list button { padding: 5px; }
+    .group-list button > span { flex-wrap: wrap; }
+    .rule { grid-template-columns: minmax(0, .85fr) minmax(0, 1.15fr) auto; min-height: 51px; }
+    .rule .secondary, .rule.head span:nth-child(3) { display: none; }
+    .rule button { padding-inline: 6px; }
+    .switcher button { padding-inline: 6px; }
+    .switcher .arrow { display: none; }
+    .workflow .left { grid-template-columns: minmax(0, 1fr); }
+    .preview-list li { grid-template-columns: minmax(80px, .65fr) minmax(0, 1fr) auto; }
+    .preview-list li button { padding-inline: 6px; }
+  }
+  @media (prefers-reduced-motion: reduce) { button { transition: none; } }
+</style>
+<main class="app">
+  <aside class="sidebar" aria-label="设置分类">
+    <strong>设置</strong>
+    <p>通用</p><span>界面</span><span>项目与目录</span>
+    <p>模型与会话</p><span>模型与渠道</span><span>子会话</span><b aria-current="page">派工模型组</b><span>提示词模板</span><span>额度</span>
+    <p>工具与自动化</p><span>技能展览</span><span>Bots</span>
+  </aside>
+  <section class="main" aria-labelledby="page-title">
+    <header class="header">
+      <div><p class="crumb">模型与会话</p><h1 id="page-title">派工模型组</h1></div>
+      <div class="actions">
+        <button type="button" class="quiet" data-action="theme">浅色预览</button>
+        <button type="button" class="quiet" data-action="help">生效规则</button>
+        <button type="button" class="primary" data-action="new-group">新建模型组</button>
+      </div>
+    </header>
+    <div class="content" id="content"></div>
+    <footer class="foot">交互原型 · 示例数据随刷新还原 <span id="notice" role="status"></span></footer>
+  </section>
+</main>
+<nav class="switcher" aria-label="切换设计方案">
+  <button type="button" class="arrow" data-action="previous" aria-label="上一个方案">←</button>
+  <button type="button" data-action="variant" data-variant="A">A · 分组编辑</button>
+  <button type="button" data-action="variant" data-variant="B">B · 横向对照</button>
+  <button type="button" data-action="variant" data-variant="C">C · 从使用入口出发</button>
+  <button type="button" class="arrow" data-action="next" aria-label="下一个方案">→</button>
+</nav>
+<dialog id="dialog" aria-labelledby="dialog-title"></dialog>
+<script>
+  const content = document.querySelector("#content");
+  const dialog = document.querySelector("#dialog");
+  const notice = document.querySelector("#notice");
+  const escapeHtml = (value) => String(value ?? "").replace(/[&<>"']/g, (char) => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+  })[char]);
+  const purposes = [
+    { id: "inspect", label: "取证与检查", hint: "定位入口、读日志、收集证据" },
+    { id: "implement", label: "代码实现", hint: "按验收条件完成修改" },
+    { id: "debug", label: "疑难排查", hint: "跨模块故障和复杂边界" },
+    { id: "review", label: "验收复核", hint: "审查差异与核对交付证据" },
+    { id: "other", label: "其他用途", hint: "没有对应规则时使用" },
+  ];
+  const models = {
+    sol: { channel: "GPT", name: "GPT-6.2 Sol", mark: "G", color: "gpt", efforts: ["low", "medium", "high", "xhigh"], effort: "medium" },
+    astra: { channel: "GPT", name: "GPT-6.2 Astra", mark: "G", color: "gpt", efforts: ["low", "medium", "high", "xhigh"], effort: "high" },
+    luna: { channel: "GPT", name: "GPT-6 Luna", mark: "G", color: "gpt", efforts: ["low", "medium", "high"], effort: "low" },
+    sonnet: { channel: "Claude", name: "Sonnet", mark: "C", color: "claude", efforts: ["low", "medium", "high"], effort: "medium" },
+    flash: { channel: "DeepSeek", name: "DeepSeek V4 Flash", mark: "D", color: "deepseek", efforts: [], effort: "" },
+  };
+  const config = (model, effort) => ({ model, effort });
+  const rule = (model, effort, alternate) => ({ primary: config(model, effort), alternate });
+  const groups = [
+    { id: "daily", name: "日常开发", rules: {
+      inspect: rule("luna", "low"), implement: rule("sol", "medium"),
+      debug: rule("astra", "high", config("sol", "high")), review: rule("sol", "medium"), other: rule("sol", "medium"),
+    } },
+    { id: "critical", name: "高可靠交付", rules: {
+      inspect: rule("sol", "medium"), implement: rule("sol", "high", config("sonnet", "high")),
+      debug: rule("astra", "high"), review: rule("astra", "medium"), other: rule("sol", "high"),
+    } },
+    { id: "light", name: "轻量巡检", rules: {
+      inspect: rule("flash", ""), implement: rule("luna", "medium"),
+      review: rule("sol", "low"), other: rule("luna", "low"),
+    } },
+  ];
+  const variants = ["A", "B", "C"];
+  const sourceNames = { robot: "机器人接单", create: "新建主控", upgrade: "升级为主控" };
+  const robot = { name: "小鲸鱼", groupId: "critical" };
+  let variant = new URLSearchParams(location.search).get("variant");
+  if (!variants.includes(variant)) variant = "A";
+  let groupId = "daily";
+  let defaultId = "daily";
+  let source = "robot";
+  let inspectedGroup = "";
+  const leadSelection = { robot: "", create: "", upgrade: "" };
+  let currentDialog = null;
+
+  function getGroup(id) { return groups.find((group) => group.id === id); }
+  function getPurpose(id) { return purposes.find((purpose) => purpose.id === id); }
+  function effectiveGroup(via, explicit = leadSelection[via]) {
+    if (getGroup(explicit)) return { group: getGroup(explicit), origin: "本次指定" };
+    if (via === "robot" && getGroup(robot.groupId)) return { group: getGroup(robot.groupId), origin: "机器人绑定" };
+    return { group: getGroup(defaultId), origin: "系统默认" };
+  }
+  function effectiveRule(group, purpose) { return group.rules[purpose] ?? group.rules.other; }
+  function announce(text) { notice.textContent = text ? " · " + text : ""; }
+  function defaultTag(group) { return group.id === defaultId ? '<span class="badge">默认组</span>' : ""; }
+  function modelLine(selection) {
+    if (!selection) return '<span class="muted">无</span>';
+    const model = models[selection.model];
+    return `<span class="config"><span class="provider ${model.color}" aria-label="${model.channel}">${model.mark}</span>${model.name}${selection.effort ? `<span class="strength">${selection.effort}</span>` : ""}</span>`;
+  }
+  function editButton(group, purpose, copy = "编辑") {
+    return `<button type="button" class="quiet" data-action="edit-rule" data-group="${group.id}" data-purpose="${purpose.id}" aria-label="编辑${escapeHtml(group.name)}的${purpose.label}">${copy}</button>`;
+  }
+  function previewButton() { return '<button type="button" class="quiet" data-action="preview">模拟派工</button>'; }
+  function groupSettingsButton(group) {
+    return `<button type="button" class="quiet" data-action="group-settings" data-group="${group.id}">组设置</button>`;
+  }
+  function sharedEntries() {
+    return `<section class="panel entries" aria-label="体验应用入口"><strong>体验应用入口</strong>
+      <button type="button" data-action="robot-settings">机器人绑定</button>
+      ${Object.entries(sourceNames).map(([id, name]) => `<button type="button" data-action="launch" data-source="${id}">${name}</button>`).join("")}
+      ${previewButton()}</section>`;
+  }
+  function variantA() {
+    const group = getGroup(groupId);
+    return `<div class="intro"><p>按组维护任务用途、优先模型和可选的备选配置。</p></div>
+      <div class="split">
+        <nav class="panel group-list" aria-label="模型组">
+          <div class="between"><strong>模型组</strong><span class="muted small">${groups.length} 组</span></div>
+          ${groups.map((item) => `<button type="button" aria-pressed="${item.id === groupId}" data-action="select-group" data-group="${item.id}"><span class="between"><b>${escapeHtml(item.name)}</b>${defaultTag(item)}</span><small>${Object.keys(item.rules).length} 项配置${robot.groupId === item.id ? " · 小鲸鱼已绑定" : ""}</small></button>`).join("")}
+        </nav>
+        <section class="panel" aria-label="当前组配置">
+          <header class="toolbar"><div><h2>${escapeHtml(group.name)} ${defaultTag(group)}</h2><p class="muted small">主控按任务用途选择，优先使用本组推荐配置。</p></div>${groupSettingsButton(group)}</header>
+          <div class="rules-list">
+            <div class="rule head"><span>任务用途</span><span>优先模型</span><span>备选模型</span><span></span></div>
+            ${purposes.map((purpose) => {
+              const active = effectiveRule(group, purpose.id);
+              return `<div class="rule"><div><b>${purpose.label}</b><p class="small muted">${purpose.hint}</p></div>
+                <div>${modelLine(active.primary)}${group.rules[purpose.id] ? "" : '<span class="small muted">沿用本组其他用途</span>'}</div>
+                <div class="secondary">${modelLine(active.alternate)}</div>${editButton(group, purpose)}</div>`;
+            }).join("")}
+          </div>
+        </section>
+      </div>${sharedEntries()}`;
+  }
+  function variantB() {
+    return `<div class="intro"><p>对照不同组对同一种任务的配置。点任一格直接编辑。</p></div>
+      <section class="panel">
+        <header class="toolbar"><div><h2>按用途对照</h2><p class="muted small">默认组用于未指定模型组的主控。高亮列显示当前默认组。</p></div>${previewButton()}</header>
+        <div class="matrix-scroll" tabindex="0" aria-label="可横向滚动的模型组配置对照">
+          <table aria-label="用途与模型组对照">
+            <thead><tr><th scope="col">任务用途</th>${groups.map((group) => `<th scope="col" data-default="${group.id === defaultId}"><div>${escapeHtml(group.name)} ${defaultTag(group)}</div><button class="link group-edit small" type="button" data-action="group-settings" data-group="${group.id}" aria-label="编辑${escapeHtml(group.name)}组设置">组设置</button></th>`).join("")}</tr></thead>
+            <tbody>${purposes.map((purpose) => `<tr><th scope="row">${purpose.label}<span class="caption muted">${purpose.hint}</span></th>
+            ${groups.map((group) => {
+              const active = effectiveRule(group, purpose.id);
+              const sub = !group.rules[purpose.id] ? "沿用本组其他用途" : active.alternate ? `备选 ${models[active.alternate.model].name}` : " ";
+              return `<td data-default="${group.id === defaultId}"><button type="button" class="cell" data-action="edit-rule" data-group="${group.id}" data-purpose="${purpose.id}" aria-label="编辑${escapeHtml(group.name)}的${purpose.label}">${modelLine(active.primary)}<span class="caption muted">${sub}</span></button></td>`;
+            }).join("")}</tr>`).join("")}</tbody>
+          </table>
+        </div>
+      </section>${sharedEntries()}`;
+  }
+  function variantC() {
+    const effective = effectiveGroup(source);
+    const group = getGroup(inspectedGroup) ?? effective.group;
+    const context = inspectedGroup ? "模型组配置" : `${sourceNames[source]} · ${effective.origin}`;
+    return `<div class="intro"><p>从创建主控的入口看配置来源，再查看该组怎么给任务配模型。</p></div>
+      <div class="workflow">
+        <div class="left" aria-label="主控入口">
+          ${Object.entries(sourceNames).map(([id, name]) => {
+            const result = effectiveGroup(id);
+            return `<section class="panel path-card ${id === source ? "selected" : ""}">
+              <div class="between"><button type="button" class="link plain" data-action="select-source" data-source="${id}" aria-pressed="${id === source}">${name}</button><span class="badge neutral">${result.origin}</span></div>
+              <p class="muted small">${id === "robot" ? `${robot.name} · ` : ""}${escapeHtml(result.group.name)}</p>
+              <div class="actions">${id === "robot" ? '<button type="button" class="quiet small" data-action="robot-settings">修改绑定</button>' : ""}<button type="button" class="quiet small" data-action="launch" data-source="${id}">试选模型组</button></div>
+            </section>`;
+          }).join("")}
+        </div>
+        <section class="panel" aria-label="模型组配置预览">
+          <header class="toolbar"><div><p class="crumb">${context}</p><h2>${escapeHtml(group.name)} ${defaultTag(group)}</h2></div>
+            <div class="actions">${groupSettingsButton(group)}${previewButton()}</div></header>
+          <ul class="preview-list">${purposes.map((purpose) => `<li><b>${purpose.label}</b><div>${modelLine(effectiveRule(group, purpose.id).primary)}${!group.rules[purpose.id] ? '<span class="small muted">沿用本组其他用途</span>' : ""}</div>${editButton(group, purpose)}</li>`).join("")}</ul>
+          <div class="group-strip"><strong>查看其他模型组</strong><div class="actions">${groups.map((item) => `<button type="button" class="quiet small" data-action="inspect-group" data-group="${item.id}" aria-pressed="${inspectedGroup === item.id}">${escapeHtml(item.name)} ${item.id === defaultId ? "· 默认" : ""}</button>`).join("")}</div></div>
+        </section>
+      </div>`;
+  }
+  function render() {
+    content.innerHTML = ({ A: variantA, B: variantB, C: variantC })[variant]();
+    for (const button of document.querySelectorAll("[data-variant]")) button.setAttribute("aria-pressed", String(button.dataset.variant === variant));
+  }
+  function show(title, body, actions = "", onSave = null) {
+    currentDialog = onSave;
+    dialog.innerHTML = `<form id="dialog-form">
+      <header class="dialog-head between"><h2 id="dialog-title">${title}</h2><button type="button" class="quiet" data-action="close" aria-label="关闭">×</button></header>
+      <div class="dialog-body">${body}</div>
+      <footer class="dialog-foot">${actions || '<button type="button" data-action="close">关闭</button>'}</footer>
+    </form>`;
+    if (!dialog.open) dialog.showModal();
+  }
+  function closeDialog() {
+    dialog.close();
+    currentDialog = null;
+  }
+  function submitControls(label) {
+    return `<button type="button" class="quiet" data-action="close">取消</button><button type="submit" class="primary">${label}</button>`;
+  }
+  function options(items, selected) {
+    return items.map(([value, text]) => `<option value="${escapeHtml(value)}"${value === selected ? " selected" : ""}>${escapeHtml(text)}</option>`).join("");
+  }
+  function groupOptions(selected, fallbackLabel) {
+    return options([["", fallbackLabel], ...groups.map((group) => [group.id, group.name + (group.id === defaultId ? "（默认组）" : "")])], selected);
+  }
+  function openGroupSettings(group) {
+    const readonly = group.id === defaultId ? "disabled" : "";
+    show("模型组设置", `<label>组名称<input name="group" maxlength="24" required value="${escapeHtml(group.name)}" autocomplete="off"></label>
+      <div class="flow-result panel"><strong>${group.id === defaultId ? "当前默认组" : "设为默认组"}</strong>
+      <p class="small muted">未指定组的新建或升级主控会使用默认组。机器人有绑定时优先使用绑定的组。</p>
+      <label style="display:flex;align-items:center"><input type="checkbox" style="width:auto" name="default" ${readonly}>替换当前默认组</label></div>
+      <p class="small error" id="group-error" role="alert"></p>`, submitControls("保存组设置"), (data) => {
+      const name = String(data.get("group") ?? "").trim();
+      if (!name || groups.some((item) => item.id !== group.id && item.name === name)) {
+        document.querySelector("#group-error").textContent = "请填写一个未被使用的组名称。";
+        return;
+      }
+      group.name = name;
+      if (data.has("default")) defaultId = group.id;
+      groupId = group.id;
+      closeDialog(); render(); announce("已保存组设置");
+    });
+  }
+  function newGroup() {
+    show("新建模型组", `<label>组名称<input name="name" required maxlength="24" autocomplete="off" placeholder="例如发布验收"></label>
+      <label>从现有组复制<select name="base">${groupOptions(defaultId, "只保留通用配置")}</select></label>
+      <p class="small muted">复制后可以独立修改每个用途的配置。</p><p class="small error" id="group-error" role="alert"></p>`, submitControls("新建模型组"), (data) => {
+      const name = String(data.get("name") ?? "").trim();
+      if (!name || groups.some((group) => group.name === name)) {
+        document.querySelector("#group-error").textContent = "请填写一个未被使用的组名称。";
+        return;
+      }
+      const base = getGroup(data.get("base"));
+      const group = { id: "group-" + Date.now(), name, rules: structuredClone(base?.rules ?? { other: getGroup(defaultId).rules.other }) };
+      groups.push(group);
+      groupId = group.id;
+      if (variant === "C") inspectedGroup = group.id;
+      closeDialog(); render(); announce(`已新建「${name}」`);
+    });
+  }
+  function effortOptions(model, selected) {
+    const record = models[model];
+    const choices = record?.efforts ?? [];
+    return options(choices.length ? choices.map((effort) => [effort, effort]) : [["", "该型号没有强度选项"]], choices.includes(selected) ? selected : record?.effort);
+  }
+  function modelControls(key, label, selected, optional = false) {
+    const choices = Object.entries(models).map(([id, model]) => [id, `${model.channel} · ${model.name}`]);
+    return `<div class="duo"><label>${label}<select name="${key}" data-effort-target="${key}-effort">
+        ${options(optional ? [["", "不设备选"], ...choices] : choices, selected?.model ?? "")}</select></label>
+      <label>思考强度<select name="${key}-effort" ${models[selected?.model]?.efforts.length ? "" : "disabled"}>${effortOptions(selected?.model, selected?.effort)}</select></label></div>`;
+  }
+  function editRule(group, purpose) {
+    const active = effectiveRule(group, purpose.id);
+    show(`编辑 ${purpose.label}`, `<p class="muted">${escapeHtml(group.name)} · ${purpose.hint}</p>
+      ${modelControls("primary", "优先模型", active.primary)}
+      ${modelControls("alternate", "备选模型", active.alternate, true)}
+      <p class="small muted">派工默认用优先模型。主控有需要时，可以选同一用途下的备选。</p>`,
+      `${purpose.id !== "other" && group.rules[purpose.id] ? `<button type="button" class="quiet" data-action="inherit" data-group="${group.id}" data-purpose="${purpose.id}">沿用其他用途</button>` : ""}
+      ${submitControls("保存配置")}`, (data) => {
+      const pick = (key) => config(String(data.get(key)), String(data.get(key + "-effort") ?? ""));
+      group.rules[purpose.id] = { primary: pick("primary"), alternate: data.get("alternate") ? pick("alternate") : undefined };
+      groupId = group.id;
+      closeDialog(); render(); announce(`已保存「${group.name}」的${purpose.label}配置`);
+    });
+  }
+  function robotSettings() {
+    show("机器人模型组", `<p><strong>${robot.name}</strong><span class="small muted"> · Plane 接单机器人</span></p>
+      <label>调用主控时使用<select name="bound">${groupOptions(robot.groupId, `跟随默认组 · ${getGroup(defaultId).name}`)}</select></label>
+      <p class="small muted">机器人接单发起主控时会带上此组。本次也可以单独指定其他组。</p>`, submitControls("保存机器人绑定"), (data) => {
+      robot.groupId = String(data.get("bound") ?? "");
+      closeDialog(); render(); announce(`小鲸鱼使用「${effectiveGroup("robot", "").group.name}」`);
+    });
+  }
+  function launch(via) {
+    const hint = via === "robot" && getGroup(robot.groupId) ? `使用机器人绑定组 · ${getGroup(robot.groupId).name}` : `使用默认组 · ${getGroup(defaultId).name}`;
+    const title = via === "robot" ? "机器人接单并创建主控" : sourceNames[via];
+    show(title, `<p class="muted">${via === "robot" ? robot.name + " · " : ""}TALUO-50 · Steal 验收</p>
+      <label>派工模型组<select id="lead-group" name="group" data-live-source="${via}">${groupOptions(leadSelection[via], hint)}</select></label>
+      <div class="flow-result panel" id="lead-result"></div>
+      <p class="small muted">组内配置用于这个主控后续创建的执行卡。主控自己的会话型号在创建入口单独选择。</p>`, submitControls("确认组并预览"), (data) => {
+      leadSelection[via] = String(data.get("group") ?? "");
+      source = via;
+      inspectedGroup = "";
+      closeDialog(); render(); announce(`${sourceNames[via]}将使用「${effectiveGroup(via).group.name}」`);
+      preview();
+    });
+    updateLaunch(via, dialog.querySelector("#lead-group").value);
+  }
+  function updateLaunch(via, selected) {
+    const result = effectiveGroup(via, selected);
+    dialog.querySelector("#lead-result").innerHTML = `<div class="between"><strong>${escapeHtml(result.group.name)}</strong><span class="badge">${result.origin}</span></div><p class="muted small">代码实现 ${models[effectiveRule(result.group, "implement").primary.model].name}</p>`;
+  }
+  function preview() {
+    show("模拟派工", `<div class="duo">
+      <label>主控来源<select name="via" data-preview>${options(Object.entries(sourceNames), source)}</select></label>
+      <label>任务用途<select name="purpose" data-preview>${options(purposes.map(({ id, label }) => [id, label]), "implement")}</select></label>
+      </div><label style="display:flex;align-items:center"><input type="checkbox" name="try-alternate" data-preview style="width:auto">模拟主控选择备选</label>
+      <div class="flow-result panel" id="preview-result" aria-live="polite"></div>`);
+    updatePreview();
+  }
+  function updatePreview() {
+    const form = dialog.querySelector("form");
+    const via = form.elements.namedItem("via").value;
+    const purpose = form.elements.namedItem("purpose").value;
+    const { group, origin } = effectiveGroup(via);
+    const active = effectiveRule(group, purpose);
+    const alternate = form.elements.namedItem("try-alternate");
+    alternate.disabled = !active.alternate;
+    if (alternate.disabled) alternate.checked = false;
+    const pick = alternate.checked ? active.alternate : active.primary;
+    form.querySelector("#preview-result").innerHTML = `<div class="between"><strong>${escapeHtml(group.name)}</strong><span class="badge">${origin}</span></div>
+      <p class="small muted">${getPurpose(purpose).label}${!group.rules[purpose] ? " · 沿用本组其他用途" : ""} · ${alternate.checked ? "已选备选" : "使用优先模型"}</p>${modelLine(pick)}`;
+  }
+  function help() {
+    show("模型组生效规则", `<p><strong>先确定模型组</strong><br><span class="muted">本次显式选择优先。机器人接单时，其次用机器人绑定的组。没有指定也没有绑定时用全局默认组。</span></p>
+      <p><strong>再按任务用途选型号</strong><br><span class="muted">主控声明用途，由派工配置提供优先模型与可选备选。用途没有单独配置时，使用本组的「其他用途」。</span></p>
+      <p><strong>创建任务卡时记录选型</strong><br><span class="muted">设计假设是主控记录组的归属，新派工读取该组的现行配置。已创建的卡保留原选型。</span></p>`);
+  }
+  function switchVariant(next) {
+    variant = next;
+    const url = new URL(location.href);
+    url.searchParams.set("variant", next);
+    try { history.replaceState(null, "", url); } catch { /* file URLs may restrict history changes */ }
+    announce(""); render();
+  }
+  function cycle(step) { switchVariant(variants[(variants.indexOf(variant) + step + variants.length) % variants.length]); }
+  function renderAndFocus(action, key, value) {
+    render();
+    content.querySelector(`[data-action="${action}"][data-${key}="${value}"]`)?.focus();
+  }
+  document.addEventListener("click", (event) => {
+    const button = event.target.closest("button[data-action]");
+    if (!button) return;
+    const { action, group, purpose, source: via } = button.dataset;
+    const dispatchGroup = getGroup(group);
+    switch (action) {
+      case "theme": {
+        const light = document.documentElement.dataset.theme !== "light";
+        document.documentElement.dataset.theme = light ? "light" : "dark";
+        button.textContent = light ? "深色预览" : "浅色预览";
+        break;
+      }
+      case "variant": switchVariant(button.dataset.variant); break;
+      case "previous": cycle(-1); break;
+      case "next": cycle(1); break;
+      case "help": help(); break;
+      case "new-group": newGroup(); break;
+      case "group-settings": openGroupSettings(dispatchGroup); break;
+      case "select-group": groupId = group; renderAndFocus(action, "group", group); break;
+      case "edit-rule": editRule(dispatchGroup, getPurpose(purpose)); break;
+      case "inherit": delete dispatchGroup.rules[purpose]; closeDialog(); render(); announce("已改为沿用本组其他用途"); break;
+      case "robot-settings": robotSettings(); break;
+      case "launch": launch(via); break;
+      case "select-source": source = via; inspectedGroup = ""; renderAndFocus(action, "source", via); break;
+      case "inspect-group": inspectedGroup = group; renderAndFocus(action, "group", group); break;
+      case "preview": preview(); break;
+      case "close": closeDialog(); break;
+    }
+  });
+  document.addEventListener("change", (event) => {
+    const field = event.target;
+    if (field.dataset.effortTarget) {
+      const effort = field.form.elements.namedItem(field.dataset.effortTarget);
+      effort.innerHTML = effortOptions(field.value, effort.value);
+      effort.disabled = !models[field.value]?.efforts.length;
+    } else if (field.dataset.liveSource) updateLaunch(field.dataset.liveSource, field.value);
+    else if (field.hasAttribute("data-preview")) updatePreview();
+  });
+  dialog.addEventListener("submit", (event) => {
+    event.preventDefault();
+    currentDialog?.(new FormData(event.target));
+  });
+  document.addEventListener("keydown", (event) => {
+    if (dialog.open || event.target.closest("input,select,textarea,[contenteditable]")) return;
+    if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+      event.preventDefault(); cycle(event.key === "ArrowRight" ? 1 : -1);
+    }
+  });
+  render();
+</script>
+</html>

@@ -362,6 +362,7 @@ export class BotLeadsFeature extends Feature<"bots" | "canvases" | "sessions" | 
 
   /** Cold recovery and in-process dispatch share a single consumer. */
   flush(): Promise<void> {
+    if (!this.store.db.isOpen) return Promise.resolve();
     if (this.flushing) { this.dirty = true; return this.flushing; }
     this.flushing = this.advance().finally(() => {
       this.flushing = null;
@@ -653,7 +654,12 @@ export class BotLeadsFeature extends Feature<"bots" | "canvases" | "sessions" | 
       else this.availability.delete(term.termId);
       this.changed(term.taskId);
     }
-    if (term.runState === "paused" || term.runState === "failed" || term.runState === "needs-reconciliation" || this.retrying.has(term.termId)) return;
+    if (term.runState === "paused" || term.runState === "needs-reconciliation" || this.retrying.has(term.termId)) return;
+    if (term.runState === "failed") {
+      const bound = term.sessionId ? this.store.getSession(term.sessionId) : undefined;
+      const startup = this.startupMessage(term);
+      if (!bound || !leadSessionShape(this.store, bound, term) || startup?.type !== "user" || startup.delivery) return;
+    }
     if (reason) return;
     if (term.runState === "starting") {
       const reserved = this.records.launch(term.termId).sessionId;
@@ -719,7 +725,7 @@ export class BotLeadsFeature extends Feature<"bots" | "canvases" | "sessions" | 
       return;
     }
     const startup = this.startupMessage(current);
-    if (session.status === "error" || (startup?.type === "user" && startup.delivery === "unsent")) {
+    if (startup?.type === "user" && startup.delivery === "unsent") {
       this.setState(current, "failed", (startup?.type === "user" && startup.deliveryReason) || "主控会话运行失败，请检查会话后重试。");
       return;
     }
@@ -1029,7 +1035,7 @@ export class BotLeadsFeature extends Feature<"bots" | "canvases" | "sessions" | 
     // A Plane Unity job's tree checks out only the docs at first: its cards still name the paths they need (2026-12-02).
     const plane = inTree ? planeManagedScope(this.store, task.id) : undefined;
     const dispatch = plane && usesPlaneSharedCheckout(this.store, plane) ? "派工时只在执行卡要用还没检出的路径时按工单说明写 execution.sparsePaths，其余情况省略 execution" : "派工时省略 execution";
-    const tree = inTree ? `本管理树使用总主控的共享执行树：你的会话在其中只读运行，下级任务都在同一棵树里执行。${dispatch}；修改同一批文件的任务用 dependsOn 排成先后，不要同时派。` : "";
+    const tree = inTree ? `本管理树使用总主控的共享执行树：你的会话在其中只读运行，下级任务都在同一棵树里执行。${dispatch}；修改同一批文件的任务用 dependsOn 排成先后，不要同时派。同目录拆多张可写卡时用 phase（scaffold / test-only / impl / prod-fix / review）和 ownedPaths 明确写入边界：共用夹具/底座先单独拆 scaffold，互不重叠目录的 test-only 卡可直接并行，待复现缺陷后再按共用文件串行派 prod-fix；Host 会自动拦截并行写入路径冲突。` : "";
     return [`你是本任务的现任机器人主控 ${term.name}。本地文件只读。禁止开写入会话、操作用户级任命、代替用户做最终验收。`,
       "开工时直接采用启动指令和角色卡中的资料。需要刷新角色、任期或收到角色变更提示时，再调用 amo_whoami。工具未直接列出时，搜索要调用的工具名，例如 task_plan_propose 或 task_workflow。发现无结果或调用失败时，报告工具名和实际返回。",
       tree,

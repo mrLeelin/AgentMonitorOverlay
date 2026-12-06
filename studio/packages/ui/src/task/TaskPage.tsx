@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { isManagedBy, projectWorkspaces, remoteHeldTasks, supportsLeadRuntime, type Annotation, type ApprovalDecision, type ChecklistItem, type ModelProfile, type Session, type SessionOptions, type SubsessionSetup, type Task, type TaskColumn, type TodoView, type Topic, type Workspace } from "@amo-studio/protocol";
+import { isManagedBy, projectWorkspaces, remoteHeldTasks, selectLeadRoutingGroup, supportsLeadRuntime, type Annotation, type ApprovalDecision, type ChecklistItem, type ModelProfile, type Session, type SessionOptions, type SubsessionSetup, type Task, type TaskColumn, type TodoView, type Topic, type Workspace } from "@amo-studio/protocol";
 import { call, HostApiError, type HostLink, type Passage } from "../host/client.js";
 import { useSessionItems } from "../host/useSessionItems.js";
 import { useAnnotations } from "../review/useAnnotations.js";
@@ -147,6 +147,11 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
     if (session) navHistory.pickSession(task.id, session.id);
   }, [task.id, session?.id]);
   const settings = useSettings(link);
+  const leadBotId = task.botLead?.kind === "appointed" ? task.botLead.term.botId : undefined;
+  const routingConfig = settings?.routingConfig;
+  const leadRoutingLabel = task.lead && !task.remote && !task.archivedAt && routingConfig
+    ? selectLeadRoutingGroup(routingConfig, task.routingGroupId, () => bots.find((bot) => bot.id === leadBotId)?.routingGroupId)?.name ?? "未配置"
+    : null;
   const teamTasksEnabled = settings?.teamTasksEnabled === true;
   const botsEnabled = settings?.botsEnabled !== false;
   const conversationBot = executor ? executorBot : ownerBot;
@@ -842,6 +847,13 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
                     <BotAvatar name={executor.name} avatar={executor.avatar} size={18} />{executor.name} 执行
                   </span>}
                 </h1>
+
+                {leadRoutingLabel && (
+                  <div className="task-hub-routing" title={`主控派工组：${leadRoutingLabel}`} data-testid="task-routing-group">
+                    <span>主控派工组</span>
+                    <strong>{leadRoutingLabel}</strong>
+                  </div>
+                )}
 
                 {!hubCompact && (
                   <>

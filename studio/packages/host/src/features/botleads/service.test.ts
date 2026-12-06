@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { BotLeadAppointmentInput, BotLeadOperationReceipt, BotLeadOperationView, BotLeadTaskView, HostErrorBody, ModelProfile, StudioBot, Workspace } from "@amo-studio/protocol";
-import { mockCodexProvider, removeTempDir, startMockModel } from "@amo-studio/testkit";
+import { mockCodexProvider, removeTempDir, startFakeAppServer, startMockModel } from "@amo-studio/testkit";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { managesTask } from "../../core/role.js";
 import { HostError } from "../../core/shared.js";
@@ -13,6 +13,7 @@ import { amoToolsFor } from "../../mcp/tools.js";
 import { CodexRuntime } from "../../runtime/codex/codex-runtime.js";
 import { resolveCodexCommand } from "../../runtime/codex/command.js";
 import { FakeServers } from "../../runtime/codex/fake-servers.test-support.js";
+import { RpcError } from "../../runtime/codex/rpc-client.js";
 import { CodexServerManager } from "../../runtime/codex/server-manager.js";
 import { StaticCredentialReader } from "../../runtime/credentials.js";
 import { HostService } from "../../service.js";
@@ -78,6 +79,100 @@ const settled = async (operationId: string) => {
   await host.botLeads.flush();
   await vi.waitFor(() => expect(host.botLeads.operation(operationId).delivery?.stage).toBe("processed"));
 };
+
+it("keeps an appointed lead usable after a failed model turn so another delivered work notice can recover it", async () => {
+  const fake = await startFakeAppServer({ script: async (ctx) => {
+    if (ctx.userText.includes("隔离运行故障")) throw new Error("injected lead turn failure");
+    await ctx.agentMessage("恢复并继续");
+  } });
+  servers.fakes.set("local", fake);
+  const appointed = host.botLeads.appoint(newRoot("lead-turn-failure"));
+  await settled("lead-turn-failure");
+  const sessionId = host.botLeads.currentTerm(appointed.taskId)!.sessionId!;
+  await host.sessions.inbox.put(sessionId, "隔离运行故障");
+  await vi.waitFor(() => expect(store.getSession(sessionId)?.status).toBe("error"));
+  await host.botLeads.flush();
+  expect(host.botLeads.assertManagementSession(sessionId).sessionId).toBe(sessionId);
+  await host.sessions.inbox.put(sessionId, "继续当前任务，核对前一轮的失败");
+  await vi.waitFor(() => expect(store.findItems(sessionId, "turn", { state: "completed" })).toHaveLength(2));
+});
+
+it("restores the same read-only lead session when its empty native thread disappears before kickoff", async () => {
+  const handle = await servers.ensure("local");
+  const fake = servers.fakes.get("local")!;
+  const request = handle.client.request.bind(handle.client);
+  let originalThread: string | undefined;
+  let persistedPrompt: string | undefined;
+  vi.spyOn(handle.client, "request").mockImplementation(async (method, args, options) => {
+    const result = await request(method, args, options);
+    if (method === "thread/start" && !originalThread) {
+      originalThread = (result as { thread: { id: string } }).thread.id;
+      persistedPrompt = (args as { developerInstructions?: string }).developerInstructions;
+      fake.threads.delete(originalThread);
+    }
+    return result;
+  });
+  const receipt = host.botLeads.appoint(newRoot("empty-lead-rpc"));
+  await settled("empty-lead-rpc");
+  const term = host.botLeads.currentTerm(receipt.taskId)!;
+  const session = store.getSession(term.sessionId!)!;
+  expect(store.listSessions({ taskId: receipt.taskId })).toHaveLength(1);
+  expect(session.runtimeRef).not.toBe(originalThread);
+  expect(session.options.permission).toBe("read-only");
+  expect(store.getKv(`codex-lead-readonly:${session.id}`)?.value).toBe(session.runtimeRef);
+  expect(fake.calls.filter((call) => call.method === "thread/start").at(-1)?.params)
+    .toMatchObject({ developerInstructions: persistedPrompt, sandbox: "read-only", approvalPolicy: "never" });
+  expect(store.findItems(session.id, "user")).toHaveLength(1);
+});
+
+it.each([
+  { name: "the native turn list is empty", attempts: 2 },
+  { name: "the local rollout only has session metadata", attempts: 2, legacy: true },
+  { name: "the runtime keeps rejecting requests", attempts: 2, persistent: true },
+  { name: "the native thread already has a turn", attempts: 1, existingTurn: true },
+])("handles a rejected initial Codex request when $name", async (scenario) => {
+  const handle = await servers.ensure("local");
+  const request = handle.client.request.bind(handle.client);
+  const attempts: unknown[] = [];
+  vi.spyOn(handle.client, "request").mockImplementation(async (method, args, options) => {
+    if (method === "turn/start") {
+      attempts.push(args);
+      if (attempts.length === 1 || scenario.persistent) throw new RpcError(method, -32603, "fixture temporarily unavailable");
+    }
+    if (method === "thread/read" && (scenario.legacy || scenario.existingTurn)) {
+      const params = args as { includeTurns: boolean; threadId: string };
+      if (scenario.legacy && params.includeTurns) throw new RpcError(method, -32601, "list_turns is not supported yet");
+      const view = await request("thread/read", params, options);
+      if (scenario.existingTurn) view.thread.turns = [{
+        id: "previous-native-turn", rootTurnId: null, status: "completed", items: [], itemsView: "full",
+        error: null, startedAt: null, completedAt: null, durationMs: null,
+      }];
+      else {
+        view.thread.path = join(root, "empty-rollout.jsonl");
+        writeFileSync(view.thread.path, JSON.stringify({ type: "session_meta", payload: { id: params.threadId } }) + "\n");
+      }
+      return view;
+    }
+    return request(method, args, options);
+  });
+  const receipt = host.botLeads.appoint(newRoot("rejected-kickoff"));
+  const failed = scenario.persistent || scenario.existingTurn;
+  if (failed) {
+    await vi.waitFor(() => expect(host.botLeads.operation("rejected-kickoff").delivery).toMatchObject({
+      stage: "failed", reason: expect.stringContaining("fixture temporarily unavailable"),
+    }));
+    await host.botLeads.flush();
+  } else await settled("rejected-kickoff");
+  const term = host.botLeads.currentTerm(receipt.taskId)!;
+  const session = store.getSession(term.sessionId!)!;
+  expect(store.listSessions({ taskId: receipt.taskId })).toHaveLength(1);
+  expect(session.options.permission).toBe("read-only");
+  expect(attempts).toHaveLength(scenario.attempts);
+  expect(attempts[0]).toMatchObject({ threadId: session.runtimeRef, clientUserMessageId: expect.any(String) });
+  if (scenario.attempts === 2) expect(attempts[1]).toEqual(attempts[0]);
+  expect(store.findItems(session.id, "user")).toHaveLength(1);
+  expect(store.findItems(session.id, "turn")).toHaveLength(failed ? 0 : 1);
+});
 
 it("serializes two replacement windows, preserves the old term and brings across a concurrent child delivery exactly once", async () => {
   const next = makeBot("接任甲"), contender = makeBot("接任乙");
@@ -351,7 +446,8 @@ it("commits one topic, one formal card and one pending term before a read-only r
     developerInstructions: expect.stringContaining("最后一条必须验收"),
   });
   const instructions = (threadStart?.params as { developerInstructions: string }).developerInstructions;
-  expect(instructions).toContain("拆任务时可用的模型：Local");
+  expect(instructions).toContain("本机模型渠道：Local");
+  expect(instructions).toContain("task_plan_models");
   expect(instructions).toContain(`${candidate.id} · ${candidate.name} · ${candidate.purpose}`);
   expect(instructions).not.toContain(disabled.id);
   expect(instructions).not.toContain(bot.id);

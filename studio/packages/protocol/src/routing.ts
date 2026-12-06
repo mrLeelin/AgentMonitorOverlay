@@ -43,6 +43,18 @@ export interface RoutingConfig {
   askOnUpgrade?: boolean;
 }
 
+/** Resolve a task's effective group in dispatch order. References may be IDs or names. */
+export function selectLeadRoutingGroup(config: RoutingConfig, taskGroupRef: Id | null | undefined, botGroupRef: () => Id | null | undefined): RoutingGroup | null {
+  if (!config.groups.length) return null;
+  const find = (ref: string | null | undefined) => {
+    const trimmed = ref?.trim();
+    if (!trimmed) return null;
+    const lower = trimmed.toLowerCase();
+    return config.groups.find((group) => group.id === trimmed) ?? config.groups.find((group) => group.name.toLowerCase() === lower) ?? null;
+  };
+  return find(taskGroupRef) ?? find(botGroupRef()) ?? find(config.defaultGroupId);
+}
+
 export interface RoutingGenerateInput {
   prompt: string;
   mode: "new" | "overwrite";
