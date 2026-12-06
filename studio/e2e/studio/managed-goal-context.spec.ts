@@ -21,7 +21,7 @@ for (const profileId of ["codex-mock", "claude-mock", "dsh-mock"]) {
     };
     const ws = await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("managed-goal-context") });
     const topic = await studio.api<Topic>("POST", "/api/topics", { title: "中控 Goal 共同需求验证" });
-    const lead = await studio.api<{ task: Task; session: Session }>("POST", "/api/tasks", { title: "需求总主控", workspaceId: ws.id, topicId: topic.id, lead: true, firstSession: { profileId: "codex-mock", text: "维护冻结需求并等待下级交付。" } });
+    const lead = await studio.api<{ task: Task; session: Session }>("POST", "/api/tasks", { title: "需求总主控", workspaceId: ws.id, topicId: topic.id, lead: true, leadMode: "local", firstSession: { profileId: "codex-mock", text: "维护冻结需求并等待下级交付。" } });
     await settled(lead.session.id);
     const { task } = await studio.api<{ task: Task }>("POST", "/api/tasks", { title: "直接以 Goal 开始的子任务", workspaceId: ws.id, topicId: topic.id, managerTaskId: lead.task.id });
     const body = "完整冻结需求：初始余额5枚，归零禁用，重置恢复5枚并清除成功提示；只根据真实验证交付。".repeat(120);

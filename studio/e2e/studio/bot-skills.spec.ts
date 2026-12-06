@@ -63,9 +63,8 @@ test("adds shared and project skills and shows a cached plugin as unavailable", 
     await panel.getByRole("button", { name: "审核员", exact: true }).click();
     const section = panel.getByRole("region", { name: "技能", exact: true });
     await expect(section.getByText("项目提交规范", { exact: true })).toBeVisible();
-    await panel.getByRole("button", { name: "保存", exact: true }).click();
-    await expect(panel.getByText("已保存。", { exact: true })).toBeVisible();
-    expect((await studio.api<StudioBot[]>("GET", "/api/bots")).find((bot) => bot.id === reviewer.id)?.skills).toMatchObject([{ name: "项目提交规范" }]);
+    await expect.poll(async () => (await studio.api<StudioBot[]>("GET", "/api/bots")).find((bot) => bot.id === reviewer.id)?.skills)
+      .toMatchObject([{ name: "项目提交规范" }]);
     await page.evaluate(() => { document.documentElement.dataset.theme = "light"; });
     await section.evaluate((el) => el.scrollIntoView({ block: "center" }));
     await screenshot(app, "studio", "bot-skills-individual", page);

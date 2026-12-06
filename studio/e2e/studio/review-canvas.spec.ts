@@ -34,6 +34,7 @@ test("an agent's review on the canvas: items, a question answered in its window,
     workspaceId: ws.id,
     topicId: topic.id,
     lead: true,
+    leadMode: "local",
     firstSession: { profileId: "codex-mock", text: `[[mcp: canvas_items_post ${JSON.stringify(post)}]]` },
   });
   const canvas = () => s.api<CanvasDoc>("GET", `/api/topics/${topic.id}/canvas`);

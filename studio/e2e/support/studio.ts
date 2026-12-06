@@ -104,7 +104,8 @@ export async function launchStudio(
     const token = readFileSync(join(dataDir, "host-token"), "utf8").trim();
     const res = await fetch(`${info.url}${path}`, {
       method,
-      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+      // Playwright starts and stops isolated Hosts on a shared loopback port range.
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json", connection: "close" },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
     const data = (await res.json()) as T;

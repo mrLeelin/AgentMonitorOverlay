@@ -147,13 +147,13 @@ describe("Host API", () => {
     expect(t1.topicId).toBe(topic.id);
 
     // Each topic has its own canvas, holding only its own tasks.
-    const empty = await ok<CanvasDoc>("GET", `/api/topics/${topic.id}/canvas`);
-    expect(empty).toMatchObject({ id: topic.id, version: 0, nodes: [] });
+    const canvas = await ok<CanvasDoc>("GET", `/api/topics/${topic.id}/canvas`);
+    expect(canvas).toMatchObject({ id: topic.id, nodes: [{ kind: "task", taskId: t1.id }] });
     const outsider = (await ok<{ task: Task }>("POST", "/api/tasks", { title: "别处" })).task;
-    const withOutsider = { ...empty, nodes: [{ id: "n9", kind: "task", taskId: outsider.id, groupId: null, pos: { x: 0, y: 0 } }] };
+    const withOutsider = { ...canvas, nodes: [{ id: "n9", kind: "task", taskId: outsider.id, groupId: null, pos: { x: 0, y: 0 } }] };
     expect((await api("PUT", `/api/topics/${topic.id}/canvas`, withOutsider)).status).toBe(400);
     const saved = await ok<CanvasDoc>("PUT", `/api/topics/${topic.id}/canvas`, {
-      ...empty,
+      ...canvas,
       nodes: [
         { id: "n1", kind: "task", taskId: t1.id, groupId: null, pos: { x: 0, y: 0 } },
         { id: "n2", kind: "task", taskId: t2.id, groupId: null, pos: { x: 300, y: 0 } },

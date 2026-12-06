@@ -75,9 +75,10 @@ test("旧 Host 在主控先出现时先删归档下级，再重试主控直到�
   studio = await launchStudio();
   const { page } = studio;
   const ws = await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("alpha") });
-  const { task: manager } = await studio.api<{ task: Task }>("POST", "/api/tasks", { title: "归档主控", workspaceId: ws.id, lead: true });
-  const { task: child } = await studio.api<{ task: Task }>("POST", "/api/tasks", { title: "归档下级", workspaceId: ws.id, managerTaskId: manager.id, lead: true });
-  const { task: worker } = await studio.api<{ task: Task }>("POST", "/api/tasks", { title: "归档执行", workspaceId: ws.id, managerTaskId: child.id });
+  const topic = await studio.api<Topic>("POST", "/api/topics", { title: "归档管理树" });
+  const { task: manager } = await studio.api<{ task: Task }>("POST", "/api/tasks", { title: "归档主控", workspaceId: ws.id, topicId: topic.id, lead: true, leadMode: "local" });
+  const { task: child } = await studio.api<{ task: Task }>("POST", "/api/tasks", { title: "归档下级", workspaceId: ws.id, topicId: topic.id, managerTaskId: manager.id, lead: true, leadMode: "local" });
+  const { task: worker } = await studio.api<{ task: Task }>("POST", "/api/tasks", { title: "归档执行", workspaceId: ws.id, topicId: topic.id, managerTaskId: child.id });
   for (const t of [worker, child, manager]) await studio.api("POST", `/api/tasks/${t.id}/archive`);
   await page.route("**/api/data/purge-*", (route) => route.fulfill({ status: 404, contentType: "application/json", body: JSON.stringify({ error: { code: "not_found", message: `no route for POST ${new URL(route.request().url()).pathname}` } }) }));
   await page.getByRole("button", { name: "设置", exact: true }).click();

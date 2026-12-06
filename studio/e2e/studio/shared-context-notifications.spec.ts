@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
-import type { ModelProfile, Session, SessionItem, StateSnapshot, Task, TaskResult, TaskWorkflow, Workspace } from "@amo-studio/protocol";
+import type { ModelProfile, Session, SessionItem, StateSnapshot, Task, TaskResult, TaskWorkflow, Topic, Workspace } from "@amo-studio/protocol";
 import { HostService, RuntimeRouter, Store, type RuntimeEvents, type SessionRuntimeApi } from "@amo-studio/host";
 import { launchStudio, screenshot, type Studio } from "../support/studio.js";
 
@@ -109,10 +109,11 @@ test("notification states remain distinct and inspectable after an isolated Host
 
 async function acceptedWorker() {
   const workspace = await studio!.api<Workspace>("POST", "/api/workspaces", { path: studio!.workspace("inquiry-acceptance") });
-  const root = await studio!.api<{ task: Task; session: Session }>("POST", "/api/tasks", { title: "询问验证主控", workspaceId: workspace.id, lead: true, firstSession: { profileId: "codex-mock", text: "维护验收记录。" } });
+  const topic = await studio!.api<Topic>("POST", "/api/topics", { title: "询问与交付隔离" });
+  const root = await studio!.api<{ task: Task; session: Session }>("POST", "/api/tasks", { title: "询问验证主控", workspaceId: workspace.id, topicId: topic.id, lead: true, leadMode: "local", firstSession: { profileId: "codex-mock", text: "维护验收记录。" } });
   await expect.poll(async () => (await studio!.api<SessionItem[]>("GET", `/api/sessions/${root.session.id}/items`)).some((i) => i.type === "agent" && !i.streaming), { timeout: 60_000 }).toBe(true);
   await settled(root.session.id);
-  const worker = await studio!.api<{ task: Task; session: Session }>("POST", "/api/tasks", { title: "已验收询问任务", workspaceId: workspace.id, managerTaskId: root.task.id, firstSession: { profileId: "codex-mock", text: "完成原工作。" } });
+  const worker = await studio!.api<{ task: Task; session: Session }>("POST", "/api/tasks", { title: "已验收询问任务", workspaceId: workspace.id, topicId: topic.id, managerTaskId: root.task.id, firstSession: { profileId: "codex-mock", text: "完成原工作。" } });
   await expect.poll(async () => (await studio!.api<SessionItem[]>("GET", `/api/sessions/${worker.session.id}/items`)).some((i) => i.type === "agent" && !i.streaming), { timeout: 60_000 }).toBe(true);
   await settled(worker.session.id);
   const result = await studio!.api<TaskResult>("POST", `/api/tasks/${worker.task.id}/workflow/submit`, { sessionId: worker.session.id, summary: "原工作完成", verification: "隔离模型原回合已结束" });

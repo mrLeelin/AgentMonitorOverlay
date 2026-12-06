@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import type { Session, SessionItem, StateSnapshot, Task, TaskWorkflow, Workspace } from "@amo-studio/protocol";
+import type { Session, SessionItem, StateSnapshot, Task, TaskWorkflow, Topic, Workspace } from "@amo-studio/protocol";
 import { launchStudio, screenshot, windowState, type Studio } from "../support/studio.js";
 
 let studio: Studio | undefined;
@@ -9,7 +9,8 @@ test("human-accepted root survives ordinary follow-up and real board dragging, b
   studio = await launchStudio();
   const { page, app } = studio;
   const ws = await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("root-completion") });
-  const { task, session } = await studio.api<{ task: Task; session: Session }>("POST", "/api/tasks", { title: "总主控：人工验收后保持完成", workspaceId: ws.id, lead: true, firstSession: { profileId: "codex-mock", text: '[[mcp: task_submit_result {"summary":"已完成隔离交付","verification":"等待人工验收；普通追问不代表重新工作。"}]]' } });
+  const topic = await studio.api<Topic>("POST", "/api/topics", { title: "最终验收依赖" });
+  const { task, session } = await studio.api<{ task: Task; session: Session }>("POST", "/api/tasks", { title: "总主控：人工验收后保持完成", workspaceId: ws.id, topicId: topic.id, lead: true, leadMode: "local", firstSession: { profileId: "codex-mock", text: '[[mcp: task_submit_result {"summary":"已完成隔离交付","verification":"等待人工验收；普通追问不代表重新工作。"}]]' } });
   const workflow = () => studio!.api<TaskWorkflow>("GET", `/api/tasks/${task.id}/workflow`);
   const column = async () => (await studio!.api<StateSnapshot>("GET", "/api/state")).tasks.find((t) => t.id === task.id)?.column;
   const items = () => studio!.api<SessionItem[]>("GET", `/api/sessions/${session.id}/items`);
@@ -56,7 +57,7 @@ test("human-accepted root survives ordinary follow-up and real board dragging, b
   expect((await workflow()).results.at(-1)).toEqual(accepted);
   expect(await windowState(app)).toMatchObject({ focused: false, anyFocused: false, onScreen: false });
 
-  await studio.api("POST", "/api/tasks", { title: "新增实际工作", workspaceId: ws.id, managerTaskId: task.id });
+  await studio.api("POST", "/api/tasks", { title: "新增实际工作", workspaceId: ws.id, topicId: topic.id, managerTaskId: task.id });
   await expect.poll(column).toBe("doing");
   expect((await workflow()).results.at(-1)).toMatchObject({ id: accepted.id, state: "returned", userReview: accepted.userReview });
   await expect(studio.api("PATCH", `/api/tasks/${task.id}`, { column: "done" })).rejects.toThrow(/交付与验收/);

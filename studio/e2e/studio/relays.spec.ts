@@ -62,7 +62,7 @@ test("concurrent managed relays automatically reuse one first target conversatio
   studio = await launchStudio();
   const ws = await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("relay-first-session") });
   const topic = await studio.api<Topic>("POST", "/api/topics", { title: "并发传话" });
-  const lead = await studio.api<{ task: Task }>("POST", "/api/tasks", { title: "主控", workspaceId: ws.id, topicId: topic.id, lead: true });
+  const lead = await studio.api<{ task: Task }>("POST", "/api/tasks", { title: "主控", workspaceId: ws.id, topicId: topic.id, lead: true, leadMode: "local" });
   const target = await studio.api<{ task: Task }>("POST", "/api/tasks", { title: "执行", workspaceId: ws.id, topicId: topic.id, managerTaskId: lead.task.id });
   await Promise.all(["要求甲", "要求乙"].map((text) => studio!.api("POST", `/api/tasks/${lead.task.id}/sessions`, { profileId: "codex-mock", text: `[[mcp: task_message ${JSON.stringify({ taskId: target.task.id, text })}]]` })));
   await expect.poll(async () => (await studio!.api<Relay[]>("GET", "/api/relays")).filter((r) => r.state === "delivered").length).toBe(2);

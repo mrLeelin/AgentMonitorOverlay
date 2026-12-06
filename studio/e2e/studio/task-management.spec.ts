@@ -10,7 +10,7 @@ test("management: hierarchy, independent line types, selection, level expansion,
   const { page, app } = studio;
   const ws = await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("hierarchy") });
   const topic = await studio.api<Topic>("POST", "/api/topics", { title: "主控管理与画板关系" });
-  const create = async (title: string, lead = false, managerTaskId?: string) => (await studio!.api<{ task: Task }>("POST", "/api/tasks", { title, workspaceId: ws.id, topicId: topic.id, lead, managerTaskId })).task;
+  const create = async (title: string, lead = false, managerTaskId?: string) => (await studio!.api<{ task: Task }>("POST", "/api/tasks", { title, workspaceId: ws.id, topicId: topic.id, lead, leadMode: lead ? "local" : undefined, managerTaskId })).task;
   const root = await create("游戏开发主控", true);
   const child = await create("玩法主控", true, root.id);
   const worker = await create("关卡执行", false, child.id);

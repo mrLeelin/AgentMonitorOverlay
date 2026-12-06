@@ -24,7 +24,7 @@ const state = () => studio!.api<StateSnapshot>("GET", "/api/state");
 const view = (id: string) => studio!.api<SharedContextView>("GET", `/api/tasks/${id}/context`);
 const items = (id: string) => studio!.api<SessionItem[]>("GET", `/api/sessions/${id}/items`);
 const settled = (id: string) => expect.poll(async () => (await state()).sessions.find(s => s.id === id)?.status).toMatch(/idle|completed/);
-const create = (ws: Workspace, topic: Topic, title: string, lead: boolean, managerTaskId?: string) => studio!.api<{ task: Task; session: Session }>("POST", "/api/tasks", { title, workspaceId: ws.id, topicId: topic.id, lead, managerTaskId, firstSession: { profileId: "codex-mock", text: "Independent acceptance fixture." } });
+const create = (ws: Workspace, topic: Topic, title: string, lead: boolean, managerTaskId?: string) => studio!.api<{ task: Task; session: Session }>("POST", "/api/tasks", { title, workspaceId: ws.id, topicId: topic.id, lead, leadMode: lead ? "local" : undefined, managerTaskId, firstSession: { profileId: "codex-mock", text: "Independent acceptance fixture." } });
 const draft = (root: { task: Task; session: Session }) => ({ sessionId: root.session.id, rootTaskId: root.task.id, baseRevision: 0, title: "Independent shared requirement", body: "Three coins, disable at zero.", changeNote: "Initial authorized target", sources: [{ kind: "user_requirement", source: "Acceptance fixture" }] });
 
 test("independent C: same-topic roots and worker publication stay isolated; invented evidence cannot be waived", async () => {

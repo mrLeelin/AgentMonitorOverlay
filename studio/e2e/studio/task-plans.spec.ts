@@ -70,7 +70,6 @@ test("a 主控's proposal on the canvas: changed, accepted into 待办, on the c
     title: "迁移主控",
     workspaceId: alpha.id,
     topicId: topic.id,
-    lead: true,
     firstSession: { profileId: "claude-mock", text: `[[mcp: task_plan_propose ${JSON.stringify(proposal)}]]` },
   });
   await expect.poll(async () => (await studio!.api<TaskPlan[]>("GET", "/api/task-plans")).length, { timeout: 60_000 }).toBe(1);

@@ -83,6 +83,7 @@ test("takes three Plane tickets with one bot and opens each from its sidebar", a
     studio = await launchStudio();
     const own = studio, { page } = own;
     const workspace = await project(own, "MultiPlaneProject");
+    const scopedWorkspace = await project(own, "PlaneIntakeSource");
     const bot = await createBot(own, workspace, "公司Codex");
     await own.api("PUT", "/api/settings", { teamTasksEnabled: true });
     await own.api("POST", "/api/team-board/plane/connect", { server: `http://127.0.0.1:${fixture.remotePort}`, token: fixture.token });
@@ -91,12 +92,18 @@ test("takes three Plane tickets with one bot and opens each from its sidebar", a
     const botNav = page.getByTestId("bots-nav").locator(`[data-bot-id="${bot.id}"]`);
     const intake = page.getByRole("dialog", { name: "交给 Bot" });
     for (const item of fixture.workItems) {
+      await scope.getByTestId(`scope-ws-${scopedWorkspace.name}`).click();
       await scope.getByRole("button", { name: "团队任务", exact: true }).click();
       await page.getByRole("button", { name: new RegExp(item.title) }).click();
       await page.getByRole("button", { name: "交给 Bot", exact: true }).click();
       await intake.getByRole("group", { name: "接单机器人" }).getByRole("button", { name: bot.name }).click();
       await intake.getByRole("button", { name: "下一步" }).click();
-      await intake.getByRole("group", { name: "本地 Git 项目" }).getByRole("button", { name: /MultiPlaneProject/ }).click();
+      const projects = intake.getByRole("group", { name: "本地 Git 项目" });
+      await expect(projects.getByRole("button", { name: /PlaneIntakeSource/ })).toBeVisible();
+      const executionProject = projects.getByRole("button", { name: /MultiPlaneProject/ });
+      await expect(executionProject).toBeVisible();
+      if (item === fixture.item) await capture(own, info, "plane-intake-all-projects-from-project-scope");
+      await executionProject.click();
       await intake.getByRole("button", { name: "开始接单" }).click();
       await expect(intake).toHaveCount(0, { timeout: 25_000 });
     }
@@ -105,6 +112,7 @@ test("takes three Plane tickets with one bot and opens each from its sidebar", a
     const jobs = await getJobs();
     expect(new Set(jobs.map((job) => job.jobId)).size).toBe(3);
     expect(jobs.every((job) => job.botId === bot.id)).toBe(true);
+    expect(jobs.map((job) => job.workspaceId)).toEqual(fixture.workItems.map(() => workspace.id));
     expect(jobs[0]!.rootTaskId).toBeTruthy();
     expect(jobs[1]!.rootTaskId).toBeTruthy();
     expect(jobs[1]!.rootTaskId).not.toBe(jobs[0]!.rootTaskId);
@@ -129,7 +137,7 @@ test("takes three Plane tickets with one bot and opens each from its sidebar", a
       await botNav.getByRole("button", { name: new RegExp(item.number) }).click();
       await expect(dialog).toContainText(item.title);
       await expect(dialog).toContainText(item.number);
-      await dialog.getByRole("button", { name: "关闭", exact: true }).click();
+      await dialog.getByLabel("关闭", { exact: true }).click();
     }
     await summary.click();
     await expect(summary).toHaveAttribute("aria-expanded", "false");
@@ -242,10 +250,17 @@ for (const useWorktree of [true, false]) test(`keeps a manual Plane job in its $
     await settled(worker.id);
     await submitMessage(own, worker.id, "[[shell: cmd /c echo plane-managed-permission]]");
     const approval = dialog.getByTestId("approval");
-    await expect(approval).toContainText("plane-managed-permission");
-    await approval.getByRole("button", { name: "拒绝", exact: true }).click();
-    await expect.poll(async () => (await items(own, worker.id)).some((i) => i.type === "approval" && i.state === "declined")).toBe(true);
-    await dialog.getByRole("button", { name: "关闭", exact: true }).click();
+    if (useWorktree) {
+      await expect.poll(async () => (await items(own, worker.id)).some((i) =>
+        i.type === "tool" && i.kind === "command" && i.summary.includes("plane-managed-permission") && i.exitCode === 0)).toBe(true);
+      expect((await items(own, worker.id)).some((i) => i.type === "approval" && i.summary.includes("plane-managed-permission"))).toBe(false);
+      await expect(approval).toHaveCount(0);
+    } else {
+      await expect(approval).toContainText("plane-managed-permission");
+      await approval.getByRole("button", { name: "拒绝", exact: true }).click();
+      await expect.poll(async () => (await items(own, worker.id)).some((i) => i.type === "approval" && i.state === "declined")).toBe(true);
+    }
+    await dialog.getByLabel("关闭", { exact: true }).click();
     let previousLeaf: string | undefined, previousRoot: string | undefined;
     async function deliver(round: number) {
       await settled(worker.id);
@@ -265,7 +280,12 @@ for (const useWorktree of [true, false]) test(`keeps a manual Plane job in its $
     }
     const firstDelivery = await deliver(1);
     await card.getByRole("button", { name: "验收交付" }).click();
-    await expect(dialog.getByText(worker.cwd!, { exact: true }).first()).toBeVisible();
+    const sourceTab = dialog.getByRole("tab", { name: /查代码/ });
+    const runtimeTab = dialog.getByRole("tab", { name: /看效果/ });
+    await sourceTab.click();
+    const workingDirectory = dialog.getByText(worker.cwd!, { exact: true }).filter({ visible: true });
+    if (useWorktree && !await workingDirectory.count()) await dialog.getByText(/执行工作树 · \d+ 项/).click();
+    await expect(workingDirectory).toBeVisible();
     await expect(dialog.getByText(`执行位置：${useWorktree ? "独立工作树" : "项目原目录"} · 接单后已锁定`)).toBeVisible();
     await expect(dialog.getByRole("checkbox", { name: /独立工作树/ })).toHaveCount(0);
     if (!useWorktree) await expect(dialog.getByRole("button", { name: "查看项目差异" })).toBeVisible();
@@ -284,15 +304,16 @@ for (const useWorktree of [true, false]) test(`keeps a manual Plane job in its $
       await info.attach("plane-topic-files-review-empty", { path, contentType: "image/png" });
     }
     await review.close();
+    await runtimeTab.click();
+    const returnButton = dialog.getByRole("button", { name: "退回修改", exact: true });
+    const reason = dialog.getByLabel("验收意见或退回原因");
+    await returnButton.click();
+    await reason.fill("补充回滚步骤");
     if (useWorktree) {
-      const layout = dialog.locator(".plane-bot-review-layout");
       const evidence = dialog.locator(".plane-bot-review-body");
       const reviewPane = dialog.locator(".plane-bot-review-decision");
-      const reason = dialog.getByLabel("验收意见或退回原因");
-      await expect(layout).toHaveCSS("display", "grid");
       await expect(evidence.getByText("交付第 1 版发布说明")).toBeVisible();
       await expect(reviewPane.getByRole("button", { name: "验收通过", exact: true })).toBeInViewport({ ratio: 1 });
-      await reason.fill("补充回滚步骤");
       const resize = async (dx: number, dy: number) => {
         const box = await dialog.boundingBox();
         if (!box) throw new Error("工单验收弹窗不可见");
@@ -306,10 +327,10 @@ for (const useWorktree of [true, false]) test(`keeps a manual Plane job in its $
       const initial = await resize(-260, -180);
       await expect.poll(async () => (await dialog.boundingBox())?.width).toBeLessThan(initial.width);
       await expect.poll(async () => (await dialog.boundingBox())?.height).toBeLessThan(initial.height);
-      await expect(layout).toHaveCSS("display", "flex");
+      await expect(runtimeTab).toHaveAttribute("aria-selected", "true");
       await expect(reason).toHaveValue("补充回滚步骤");
       await expect(reviewPane.getByRole("button", { name: "退回修改", exact: true })).toBeInViewport({ ratio: 1 });
-      await expect(dialog.getByRole("button", { name: "关闭", exact: true })).toBeInViewport({ ratio: 1 });
+      await expect(dialog.getByLabel("关闭", { exact: true })).toBeInViewport({ ratio: 1 });
       const theme = await dialog.evaluate(() => {
         const previous = document.documentElement.dataset.theme;
         document.documentElement.dataset.theme = "dark";
@@ -323,13 +344,18 @@ for (const useWorktree of [true, false]) test(`keeps a manual Plane job in its $
       const compact = await resize(300, 220);
       await expect.poll(async () => (await dialog.boundingBox())?.width).toBeGreaterThan(compact.width);
       await expect.poll(async () => (await dialog.boundingBox())?.height).toBeGreaterThan(compact.height);
-      await expect(layout).toHaveCSS("display", "grid");
+      await expect(runtimeTab).toHaveAttribute("aria-selected", "true");
       await expect(reason).toHaveValue("补充回滚步骤");
     }
     await capture(own, info, useWorktree ? "plane-manual-project-review" : "plane-manual-original-project-review");
-    await dialog.getByLabel("验收意见或退回原因").fill("补充回滚步骤");
-    await dialog.getByRole("button", { name: "退回修改", exact: true }).click();
-    await expect.poll(async () => (await items(own, lead.id)).some((i) => i.type === "user" && i.text.includes("补充回滚步骤"))).toBe(true);
+    const unityStopped = dialog.getByRole("checkbox", { name: "Unity 已退出运行模式" });
+    if (await unityStopped.isVisible()) await unityStopped.check();
+    const returned = page.waitForResponse((response) => response.request().method() === "POST" &&
+      (new URL(response.url()).pathname.endsWith("/user-review") || new URL(response.url()).pathname.endsWith("/original-review")));
+    await dialog.getByRole("button", { name: "确认退回", exact: true }).click();
+    const response = await returned;
+    expect(response.ok(), await response.text()).toBe(true);
+    await expect.poll(async () => (await items(own, lead.id)).some((i) => i.type === "user" && i.text.includes("补充回滚步骤")), { timeout: 30_000 }).toBe(true);
     expect(notifications.size).toBe(0);
     if (!useWorktree) {
       await settled(worker.id);
@@ -347,6 +373,7 @@ for (const useWorktree of [true, false]) test(`keeps a manual Plane job in its $
     }
     const firstAccepted = await deliver(2);
     if (!useWorktree) {
+      await sourceTab.click();
       const nextReview = own.app.waitForEvent("window");
       await dialog.getByRole("button", { name: "打开专题 Review" }).click();
       const recorded = await nextReview;
@@ -356,6 +383,7 @@ for (const useWorktree of [true, false]) test(`keeps a manual Plane job in its $
       const path = await screenshot(own.app, "studio", "plane-topic-files-review", recorded, "review");
       await info.attach("plane-topic-files-review", { path, contentType: "image/png" });
       await recorded.close();
+      await runtimeTab.click();
     }
     await dialog.getByRole("button", { name: "验收通过", exact: true }).click();
     await expect.poll(getJob).toMatchObject({ requesterReview: "waiting", writeback: { resultId: firstAccepted } });
@@ -387,7 +415,7 @@ for (const useWorktree of [true, false]) test(`keeps a manual Plane job in its $
     await expect(card.getByRole("status")).toContainText(useWorktree ? /发起人.*验收.*可.*归档/ : /Done.*可.*归档/);
     if (!useWorktree) await expect(dialog.getByRole("textbox", { name: "给机器人留言" })).toBeVisible();
     if (useWorktree) await capture(own, info, "plane-manual-archive-reminder");
-    await dialog.getByRole("button", { name: "关闭", exact: true }).click();
+    await dialog.getByLabel("关闭", { exact: true }).click();
     await expect(botRow).toHaveAccessibleDescription(/归档/);
     await expect(botRow).toHaveAttribute("title", /归档/);
     if (!useWorktree) {

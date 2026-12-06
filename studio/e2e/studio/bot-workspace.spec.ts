@@ -426,7 +426,7 @@ test("shows one Plane job above the Bot composer and prioritizes actionable jobs
     const dialog = page.getByRole("dialog", { name: "Bot 工单" });
     await expect(dialog.getByRole("heading", { level: 2 })).toHaveText(`${bot.name} · ${executing.item.number}`);
     await expect(dialog.getByText(executing.item.title, { exact: true })).toBeVisible();
-    await dialog.getByRole("button", { name: "关闭", exact: true }).click();
+    await dialog.getByLabel("关闭", { exact: true }).click();
     await expect(openJob).toBeFocused();
 
     jobs = [{ ...review, manualIntake: true }];

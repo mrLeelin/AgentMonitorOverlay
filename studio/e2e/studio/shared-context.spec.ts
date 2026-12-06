@@ -43,7 +43,7 @@ test("shared requirements stay explicit through dispatch, upgrade, mismatched de
   const { page, app } = studio;
   const ws = await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("shared-context") });
   const topic = await studio.api<Topic>("POST", "/api/topics", { title: "共同需求集成验证" });
-  const root = await studio.api<{ task: Task; session: Session }>("POST", "/api/tasks", { title: "投币按钮总主控", workspaceId: ws.id, topicId: topic.id, lead: true, firstSession: { profileId: "codex-mock", text: "维护共同需求并核验执行任务。" } });
+  const root = await studio.api<{ task: Task; session: Session }>("POST", "/api/tasks", { title: "投币按钮总主控", workspaceId: ws.id, topicId: topic.id, lead: true, leadMode: "local", firstSession: { profileId: "codex-mock", text: "维护共同需求并核验执行任务。" } });
   await settled(root.session.id);
   const draft = await studio.api<SharedContext>("POST", "/api/shared-context/save", { sessionId: root.session.id, rootTaskId: root.task.id, baseRevision: 0, title: "投币按钮共同需求", body: "初始3枚，每次成功扣1枚；余额0禁用，最后一次成功仍有反馈。", changeNote: "记录用户初始目标", sources: [{ kind: "user_requirement", source: "用户明确要求初始3枚" }] });
   const v1 = await studio.api<SharedContext>("POST", "/api/shared-context/publish", { sessionId: root.session.id, contextId: draft.id, baseRevision: draft.revision });
@@ -164,8 +164,9 @@ test("unbound legacy tasks remain readable without inventing requirements or ado
   studio = await launchStudio();
   const { page, app } = studio;
   const ws = await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("legacy-context") });
-  const root = await studio.api<{ task: Task; session: Session }>("POST", "/api/tasks", { title: "未绑定的旧主控", lead: true, workspaceId: ws.id, firstSession: { profileId: "codex-mock", text: "旧任务不推测需求版本。" } });
-  const legacy = await studio.api<{ task: Task; session: Session }>("POST", "/api/tasks", { title: "旧的未绑定任务", managerTaskId: root.task.id, workspaceId: ws.id, firstSession: { profileId: "codex-mock", text: "保持现有任务行为。" } });
+  const topic = await studio.api<Topic>("POST", "/api/topics", { title: "未绑定需求" });
+  const root = await studio.api<{ task: Task; session: Session }>("POST", "/api/tasks", { title: "未绑定的旧主控", lead: true, leadMode: "local", workspaceId: ws.id, topicId: topic.id, firstSession: { profileId: "codex-mock", text: "旧任务不推测需求版本。" } });
+  const legacy = await studio.api<{ task: Task; session: Session }>("POST", "/api/tasks", { title: "旧的未绑定任务", managerTaskId: root.task.id, workspaceId: ws.id, topicId: topic.id, firstSession: { profileId: "codex-mock", text: "保持现有任务行为。" } });
   await send(legacy.session.id, "旧任务验证已结束，准备按原方式交付。");
   const result = await studio.api<TaskResult>("POST", `/api/tasks/${legacy.task.id}/workflow/submit`, { sessionId: legacy.session.id, summary: "旧任务照常交付", verification: "无共同需求绑定。" });
   expect(result.state).toBe("submitted");
@@ -184,7 +185,8 @@ test("optional draft editing publishes explicitly and preserves unsaved text on 
   studio = await launchStudio();
   const { page, app } = studio;
   const ws = await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("context-editor") });
-  const root = await studio.api<{ task: Task; session: Session }>("POST", "/api/tasks", { title: "共同需求编辑主控", workspaceId: ws.id, lead: true, firstSession: { profileId: "codex-mock", text: "维护共同需求草稿。" } });
+  const topic = await studio.api<Topic>("POST", "/api/topics", { title: "共同需求编辑" });
+  const root = await studio.api<{ task: Task; session: Session }>("POST", "/api/tasks", { title: "共同需求编辑主控", workspaceId: ws.id, topicId: topic.id, lead: true, leadMode: "local", firstSession: { profileId: "codex-mock", text: "维护共同需求草稿。" } });
   await settled(root.session.id);
   await openTask(root.task);
   await page.getByTestId("task-context-toggle").click();

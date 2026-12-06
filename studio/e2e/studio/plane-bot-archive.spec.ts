@@ -53,7 +53,7 @@ test("archives a failed Plane intake from the Bot chat without changing the orig
     await card.getByRole("button", { name: "查看工单" }).click();
     const detail = page.getByRole("dialog", { name: "Bot 工单" });
     await expect(detail.getByRole("button", { name: "归档工单", exact: true })).toBeVisible();
-    await detail.getByRole("button", { name: "关闭", exact: true }).click();
+    await detail.getByLabel("关闭", { exact: true }).click();
     await archive.click();
     const confirmation = page.getByRole("alertdialog");
     await expect(confirmation.getByText(/Plane 原单会保留/)).toBeVisible();

@@ -197,7 +197,7 @@ test("management layout: hierarchy stays aligned and centered with distinct orth
   const { page, app } = studio;
   const ws = await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("canvas-tree") });
   const topic = await studio.api<Topic>("POST", "/api/topics", { title: "管理树布局验收" });
-  const make = async (title: string, lead = false, managerTaskId?: string) => (await studio!.api<{ task: Task }>("POST", "/api/tasks", { title, lead, managerTaskId, workspaceId: ws.id, topicId: topic.id })).task;
+  const make = async (title: string, lead = false, managerTaskId?: string) => (await studio!.api<{ task: Task }>("POST", "/api/tasks", { title, lead, leadMode: lead ? "local" : undefined, managerTaskId, workspaceId: ws.id, topicId: topic.id })).task;
   const root = await make("总主控", true);
   const left = await make("玩法主控", true, root.id);
   const right = await make("表现主控", true, root.id);

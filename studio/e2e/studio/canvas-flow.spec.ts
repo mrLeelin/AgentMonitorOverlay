@@ -10,7 +10,7 @@ test("canvas arrows follow real execution, delivery, return and acceptance, with
   const { page, app } = studio;
   const ws = await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("canvas-flow") });
   const topic = await studio.api<Topic>("POST", "/api/topics", { title: "任务流转动画" });
-  const create = (title: string, lead: boolean, managerTaskId?: string) => studio!.api<{ task: Task; session: Session }>("POST", "/api/tasks", { title, lead, managerTaskId, workspaceId: ws.id, topicId: topic.id, firstSession: { profileId: "codex-mock", text: "登记任务，等待后续工作。" } });
+  const create = (title: string, lead: boolean, managerTaskId?: string) => studio!.api<{ task: Task; session: Session }>("POST", "/api/tasks", { title, lead, leadMode: lead ? "local" : undefined, managerTaskId, workspaceId: ws.id, topicId: topic.id, firstSession: { profileId: "codex-mock", text: "登记任务，等待后续工作。" } });
   const root = await create("游戏开发主控", true);
   const worker = await create("制作投币音效", false, root.task.id);
   const next = await create("接入游戏播放", false, root.task.id);

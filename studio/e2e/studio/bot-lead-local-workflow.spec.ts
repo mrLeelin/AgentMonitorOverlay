@@ -2,17 +2,20 @@ import { expect, test } from "@playwright/test";
 import { copyFileSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { CanvasDoc, SessionItem, TaskPlan, TaskWorkflowSummaryPage, Topic } from "@amo-studio/protocol";
+import type { CanvasDoc, SessionItem, StudioBot, TaskPlan, TaskWorkflowSummaryPage, Topic } from "@amo-studio/protocol";
+import { reserveModelTurn } from "@amo-studio/testkit";
 import { appointment, capture, createBot, evidence, firstSession, holdRequest, items, leadState, otherWindow, project, resultIn, snapshot, submitMessage, workflow } from "../support/bot-lead-local.js";
 import { launchStudio, type Studio } from "../support/studio.js";
 
 const authFile = process.env.AMO_E2E_CODEX_AUTH_FILE;
+const realModel = process.env.AMO_E2E_CODEX_MODEL;
 const upstreamTitle = "核对临时项目清单";
 const downstreamTitle = "验证清单汇总";
 const rootTitle = "验收临时项目清单";
 const evidenceText = "临时清单包含 lark 和 tern，共两项。";
 const childReturn = "请补充每项的字母数，再提交同一个任务。";
 const rootReturn = "请在根交付中写明对应的下级交付编号。";
+const realStepBoundary = "这轮测试由操作员分步推进。收到下级状态、交付或退回通知时只记录并结束本轮，等以「隔离验收」开头的下一条操作员指令后再调用工具。不要自行重复派工、读文件或提交。";
 const plan = { summary: "核对两项清单后验证汇总", operationKey: "local-workflow-list", tasks: [
   { key: "list", title: upstreamTitle, firstMessage: "这是隔离验证。先等待核对清单的明确消息，当前回合不用提交。", execution: { kind: "project" } },
   { key: "check", title: downstreamTitle, firstMessage: "这是隔离验证。先等待验证汇总的明确消息，当前回合不用提交。", dependsOn: ["list"], execution: { kind: "project" } },
@@ -44,25 +47,39 @@ for (const real of [false, true]) {
     const { page, app } = own;
     const ws = await project(own, "list-workflow");
     const topic = await own.api<Topic>("POST", "/api/topics", { title: "临时清单专题", workspaceIds: [ws.id] });
-    const bot = await createBot(own, ws, "清单助手", real ? "codex-default" : "codex-mock");
+    const bot = real && realModel
+      ? await own.api<StudioBot>("POST", "/api/bots", { name: "清单助手", purpose: "仅协调当前临时验证项目", memory: "", profileId: "codex-default",
+        model: realModel, effort: "low", workspaceId: ws.id, enabled: true })
+      : await createBot(own, ws, "清单助手", real ? "codex-default" : "codex-mock");
+    const reserve = (note: string) => { if (real) reserveModelTurn("gpt", `Bot 主控实机回归 · ${note}`); };
     const command = (tool: string, args: object, instruction: string) => real
-      ? `隔离验收。${instruction}\n请在本回合实际调用 AMO 工具 ${tool}，参数为 ${JSON.stringify(args)}。完成后等待下一条明确指示。`
+      ? `隔离验收。${instruction}\n请在本回合实际调用 AMO 工具 ${tool}，参数为 ${JSON.stringify(args)}。完成后等待下一条明确指示。\n${realStepBoundary}`
       : `[[mcp: ${tool} ${JSON.stringify(args)}]]`;
+    reserve("主控开工");
+    reserve("前置执行者自动开工");
+    reserve("依赖满足后自动开工");
+    reserve("前置及根交付的自动返工通知");
+    reserve("交付自动通知主控");
     const { receipt, term } = await appointment(own, {
       operationId: "local-workflow-root", source: { kind: "manual" }, intent: "create",
       workspaceId: ws.id, topic: { topicId: topic.id }, title: rootTitle, botId: bot.id,
-      firstMessage: command("task_plan_propose", plan, "一次派工两个直属任务，第二个依赖第一个的验收。"),
+      firstMessage: command("task_plan_propose", real ? { ...plan, tasks: plan.tasks.map((task) => ({ ...task, firstMessage: `${task.firstMessage}\n${realStepBoundary}` })) } : plan,
+        "一次派工两个直属任务，第二个依赖第一个的验收。"),
     });
     expect(receipt).toMatchObject({ action: "create", topicId: topic.id, state: { kind: "appointed", term: { botId: bot.id, runState: "pending" } } });
     const rootId = receipt.taskId;
     const rootSession = await firstSession(own, rootId, timeout);
     expect(rootSession).toMatchObject({ workspaceId: ws.id, options: { permission: "read-only" }, botLeadTerm: { termId: term.termId } });
+    if (real && realModel) expect(rootSession.options).toMatchObject({ model: realModel, effort: "low" });
     await page.getByTestId(`scope-topic-${topic.title}`).click();
     await page.getByRole("button", { name: "画布", exact: true }).click();
     const canvas = () => own.api<CanvasDoc>("GET", `/api/topics/${topic.id}/canvas`);
     const card = (title: string) => page.getByTestId("canvas-card").and(page.getByRole("button", { name: title, exact: true }));
     const plans = () => own.api<TaskPlan[]>("GET", "/api/task-plans");
-    const send = (sessionId: string, tool: string, args: object, instruction: string) => submitMessage(own, sessionId, command(tool, args, instruction));
+    const send = (sessionId: string, tool: string, args: object, instruction: string) => {
+      reserve(tool);
+      return submitMessage(own, sessionId, command(tool, args, instruction));
+    };
     const result = (taskId: string, state: "submitted" | "accepted" | "returned", except?: string) => resultIn(own, taskId, state, timeout, except);
     const submit = (sessionId: string, summary: string, verification: string, instruction: string) => send(sessionId, "task_submit_result", { summary, verification }, instruction);
     const review = (resultId: string, accept: boolean, text: string) => send(rootSession.id, "task_review_result", { resultId, accept, review: text }, "核对所指定的直属交付和本条明确的验收结论。");
@@ -109,10 +126,11 @@ for (const real of [false, true]) {
           return !!approvedRead || (await workflow(own, upstream.id)).results.some((entry) => entry.taskId === upstream.id);
         }, { timeout }).toBe(true);
         if (approvedRead) {
-          expect(approvedRead).toMatchObject({ kind: "command", sessionId: worker.id, summary: "Get-Content -LiteralPath sample.txt", detail: ws.path });
+          const executionDirectory = worker.cwd ?? ws.path;
+          expect(approvedRead).toMatchObject({ kind: "command", sessionId: worker.id, summary: "Get-Content -LiteralPath sample.txt", detail: executionDirectory });
           await detail.getByRole("button", { name: /^处理原生审批/ }).click();
           const approval = page.getByTestId("approval").filter({ hasText: "Get-Content -LiteralPath sample.txt" });
-          await expect(approval).toContainText(ws.path);
+          await expect(approval).toContainText(executionDirectory);
           await capture(own, info, "bot-lead-e2e-native-read-approval");
           await approval.getByRole("button", { name: "批准", exact: true }).click();
           await expect.poll(async () => (await items(own, worker.id)).find((item) => item.id === approvedRead!.id), { timeout }).toMatchObject({ type: "approval", state: "accepted", sessionId: worker.id });
@@ -146,8 +164,26 @@ for (const real of [false, true]) {
       await card(rootTitle).click();
       await detail.getByRole("button", { name: "待你验收 · 查看证据", exact: true }).click();
       await expect(detail).toContainText(rootV1.id);
-      await detail.getByLabel("验收意见或退回原因").fill(rootReturn);
-      await detail.getByRole("button", { name: "退回修改", exact: true }).click();
+      const reason = detail.getByLabel("验收意见或退回原因");
+      const reject = detail.getByRole("button", { name: "退回修改", exact: true });
+      await reason.fill(rootReturn);
+      if (!real) {
+        let release!: () => void;
+        const hold = new Promise<void>((done) => { release = done; });
+        const path = `/api/tasks/${rootId}/workflow/summary`;
+        await page.route(`**${path}*`, async (route) => { await hold; await route.continue(); });
+        const refreshing = page.waitForRequest((request) => new URL(request.url()).pathname === path && request.method() === "GET");
+        try {
+          await own.api("PATCH", `/api/tasks/${rootId}`, { title: rootTitle });
+          await refreshing;
+          await expect(detail.getByText("正在更新交付状态…")).toBeVisible();
+          await expect(reason).toHaveValue(rootReturn);
+          await expect(reject).toBeDisabled();
+          await capture(own, info, "bot-lead-e2e-review-refresh-draft");
+        } finally { release(); }
+        await expect(reject).toBeEnabled();
+      }
+      await reject.click();
       expect(await result(rootId, "returned")).toMatchObject({ id: rootV1.id, reviewedBy: "user", review: rootReturn });
       await expect.poll(async () => (await items(own, rootSession.id)).some((item) => item.type === "user" && item.text.includes(rootReturn)), { timeout }).toBe(true);
       await submit(rootSession.id, "清单根交付修订版", `清单交付 ${childV2.id}，汇总交付 ${childFinal.id}。两项合计八个字母。`, "按人工退回意见补充两个已验收实际编号，提交新版根交付。");

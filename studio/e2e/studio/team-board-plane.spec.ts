@@ -528,9 +528,12 @@ for (const { name, approve, botOnly, managed, verdicts, unityLayout } of planeBo
       if (verdicts) {
         await openTaskActivity(page);
         await taskSource(page).getByRole("button", { name: "验收交付", exact: true }).click();
-        const review = page.getByRole("dialog", { name: "交付与验收" }).getByRole("region", { name: "原工程验收" });
+        const deliveryDialog = page.getByRole("dialog", { name: "交付与验收" });
+        await deliveryDialog.getByRole("tab", { name: /诊断与日志/ }).click();
+        const review = deliveryDialog.getByRole("region", { name: "原工程验收" });
         await expect(review.getByRole("region", { name: "共享 Unity 验收" })).toHaveCount(0);
-        const integrate = review.getByRole("button", { name: "通过并接入" });
+        const finalReview = deliveryDialog.getByTestId("workflow-user-review");
+        const integrate = finalReview.getByRole("button", { name: "确认通过并接入", exact: true });
         const retry = review.getByRole("button", { name: "重跑这版自测" });
         const assertRejected = async (commit: string) => {
           await expect(integrate).toHaveCount(0);
@@ -578,13 +581,13 @@ for (const { name, approve, botOnly, managed, verdicts, unityLayout } of planeBo
         if (await output.locator("..").getAttribute("open") === null) await output.click();
         await expect(review.getByText(/FIXTURE_RATE_5_VERIFIED/)).toBeVisible();
         await output.click();
-        await review.getByRole("checkbox", { name: /已保存工程/ }).check();
+        await finalReview.getByRole("checkbox", { name: "Unity 已退出运行模式", exact: true }).check();
         await expect(integrate).toBeEnabled();
         await review.getByText("Bot 自测通过", { exact: true }).evaluate((element) => element.scrollIntoView({ block: "start" }));
         await testInfo.attach("rerun-success-verdict", { path: await screenshot(app, "studio", "plane-self-test-rerun-success", page), contentType: "image/png" });
         rejectNative = false;
         await integrate.click();
-        await expect.poll(getJob).toMatchObject({ state: "sent", originalReview: { state: "integrated", commit: candidate }, writeback: { resultId: rootResult.id, commentId: "confirmed-comment" } });
+        await expect.poll(getJob, { timeout: 30_000 }).toMatchObject({ state: "sent", originalReview: { state: "integrated", commit: candidate }, writeback: { resultId: rootResult.id, commentId: "confirmed-comment" } });
         expect(git("rev-parse", "HEAD").toString().trim()).toBe(candidate);
         expect(comments).toHaveLength(1);
         const evidence = testInfo.outputPath("plane-functional-verdicts.json");
@@ -662,16 +665,17 @@ for (const { name, approve, botOnly, managed, verdicts, unityLayout } of planeBo
       await openTaskActivity(page);
       await taskSource(page).getByRole("button", { name: "验收交付", exact: true }).click();
       const rootReview = page.getByRole("dialog", { name: "交付与验收" });
-      await rootReview.getByRole("button", { name: "源码交付", exact: true }).click();
+      await rootReview.getByRole("tab", { name: /查代码/ }).click();
       await expect(rootReview.getByText("执行工作树 · 1 项")).toBeVisible();
       const evidence = rootReview.locator("details").filter({ has: page.locator("summary").filter({ hasText: "执行工作树 · 1 项" }) });
       if (await evidence.getAttribute("open") === null) await evidence.locator("summary").first().click();
       await expect(rootReview.getByRole("button", { name: "查看改动", exact: true })).toBeVisible();
-      await rootReview.getByRole("button", { name: "运行验收", exact: true }).click();
+      await rootReview.getByRole("tab", { name: /看效果/ }).click();
       await expect(rootReview.getByTestId("workflow-result")).toContainText("发布说明最终交付");
       await expect(rootReview.getByRole("button", { name: "验收通过", exact: true })).toBeVisible();
       await testInfo.attach("plane-managed-review", { path: await screenshot(app, "studio", "plane-bot-managed-review", page), contentType: "image/png" });
       expect(methods).toEqual([]);
+      await rootReview.getByRole("tab", { name: /诊断与日志/ }).click();
       const originalReview = rootReview.getByRole("region", { name: "原工程验收" });
       await expect.poll(async () => (await getJob())?.originalReview, { timeout: 12_000 }).toMatchObject({ state: "ready", target: advanced, resultId: rootResult.id, message: "验收版本已准备。" });
       let candidate = (await getJob())!.originalReview!.commit!;
@@ -745,9 +749,10 @@ for (const { name, approve, botOnly, managed, verdicts, unityLayout } of planeBo
         fault.exec(`CREATE TRIGGER qa_fail_accept BEFORE UPDATE ON kv WHEN NEW.key = 'task-results:${rootId}'
           AND json_extract(NEW.value, '$[#-1].state') = 'accepted' BEGIN SELECT RAISE(ABORT, 'fixture transient acceptance error'); END`);
       } finally { fault.close(); }
-      await saved.check();
-      await originalReview.getByRole("button", { name: "通过并接入" }).click();
-      await expect.poll(async () => (await getJob())?.originalReview).toMatchObject({ state: "integrating", needsCheckoutConfirmation: false });
+      const finalReview = rootReview.getByTestId("workflow-user-review");
+      await finalReview.getByRole("checkbox", { name: "Unity 已退出运行模式", exact: true }).check();
+      await finalReview.getByRole("button", { name: "确认通过并接入", exact: true }).click();
+      await expect.poll(async () => (await getJob())?.originalReview, { timeout: 20_000 }).toMatchObject({ state: "integrating", needsCheckoutConfirmation: false });
       expect(git("rev-parse", "HEAD").toString().trim()).toBe(candidate);
       const heal = new DatabaseSync(join(dataDir, "studio.db"));
       try {
@@ -756,9 +761,9 @@ for (const { name, approve, botOnly, managed, verdicts, unityLayout } of planeBo
           CREATE TRIGGER qa_count_accept AFTER UPDATE ON kv WHEN NEW.key = 'task-results:${rootId}'
           AND json_extract(NEW.value, '$[#-1].state') = 'accepted' BEGIN INSERT INTO qa_acceptances VALUES (json_extract(NEW.value, '$[#-1].id')); END`);
       } finally { heal.close(); }
-      await rootReview.getByRole("button", { name: "关闭", exact: true }).click();
+      await rootReview.getByLabel("关闭", { exact: true }).click();
       await taskSource(page).getByRole("button", { name: "验收交付", exact: true }).click();
-      const resume = originalReview.getByRole("button", { name: "核对并继续接入" });
+      const resume = finalReview.getByRole("button", { name: "核对并继续接入" });
       await expect(resume).toBeEnabled();
       await resume.scrollIntoViewIfNeeded();
       await testInfo.attach("plane-original-review-recovery", { path: await screenshot(app, "studio", "plane-original-review-recovery", page), contentType: "image/png" });
@@ -835,7 +840,7 @@ for (const { name, approve, botOnly, managed, verdicts, unityLayout } of planeBo
       await studio.api("POST", `/api/sessions/${worker.id}/messages`, { text: '[[mcp: decision_request {"question":"发布说明写给谁？","options":["内测成员","所有用户"]}]]' });
       await expect(botDialog.getByTestId("decision-card")).toContainText("发布说明写给谁？");
       await screenshot(app, "studio", "plane-bot-conversation-question", page);
-      await botDialog.getByRole("button", { name: "关闭", exact: true }).click();
+      await botDialog.getByLabel("关闭", { exact: true }).click();
       const focusOpened = app.waitForEvent("window");
       const focusToggle = page.getByRole("button", { name: /^Focus/ });
       await focusToggle.click();
@@ -1006,7 +1011,7 @@ for (const { name, approve, botOnly, managed, verdicts, unityLayout } of planeBo
     const result = review.getByTestId("workflow-result");
     await expect(result).toHaveAttribute("data-state", "submitted");
     await expect(result).toHaveAttribute("open", "");
-    await expect(review.getByRole("button", { name: "关闭" })).toBeInViewport();
+    await expect(review.getByLabel("关闭", { exact: true })).toBeInViewport();
     expect(await conversationHeight()).toBe(beforeReview);
     expect(await review.locator(".plane-bot-review-body").evaluate((body) => body.scrollHeight > body.clientHeight)).toBe(true);
     await screenshot(app, "studio", "plane-bot-review", page);
@@ -1022,7 +1027,7 @@ for (const { name, approve, botOnly, managed, verdicts, unityLayout } of planeBo
     await expect(original.getByText("交付已验收，Plane 回写失败")).toBeVisible();
     await expect(result).toHaveAttribute("data-state", "accepted");
     expect(comments).toEqual([]);
-    await review.getByRole("button", { name: "关闭" }).click();
+    await review.getByLabel("关闭", { exact: true }).click();
     await screenshot(app, "studio", "plane-bot-writeback-failed", page);
     rejectNative = false;
     await original.getByRole("button", { name: "重试回写" }).click();

@@ -172,11 +172,12 @@ test("splitting from an existing unplaced lead repairs endpoints without renamin
   const ws = await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("lead-existing-topic") });
   const topic = await studio.api<Topic>("POST", "/api/topics", { title: "审查" });
   const root = await studio.api<{ task: Task; session: Session }>("POST", "/api/tasks", {
-    title: "DarkEvil-Story 分支交叉检查", workspaceId: ws.id, topicId: topic.id, lead: true,
+    title: "DarkEvil-Story 分支交叉检查", workspaceId: ws.id, topicId: topic.id, lead: true, leadMode: "local",
     firstSession: { profileId: "codex-mock", text: "等待安排代码和资源交叉检查。" },
   });
   const state = () => studio!.api<StateSnapshot>("GET", "/api/state");
   await expect.poll(async () => (await state()).sessions.find((s) => s.id === root.session.id)?.status, { timeout: 60_000 }).toMatch(/idle|completed/);
+  await studio.api("PUT", `/api/tasks/${root.task.id}/canvas`, { onCanvas: false });
   expect((await studio.api<CanvasDoc>("GET", `/api/topics/${topic.id}/canvas`)).nodes).toEqual([]);
   const split = {
     summary: "交叉检查 DarkEvil-Story 分支的代码和资源，给出合并风险报告。",

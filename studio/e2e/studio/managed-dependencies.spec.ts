@@ -17,7 +17,7 @@ test("reopening a prerequisite keeps old dependent evidence invalid until the re
   const ws = await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("dependency-recovery") });
   const topic = await studio.api<Topic>("POST", "/api/topics", { title: "同一管理根的前置失效恢复" });
   const create = async (title: string, lead: boolean, managerTaskId?: string) => {
-    const row = await studio!.api<{ task: Task; session: Session }>("POST", "/api/tasks", { title, workspaceId: ws.id, topicId: topic.id, lead, managerTaskId, firstSession: { profileId: "codex-mock", text: "登记隔离任务。" } });
+    const row = await studio!.api<{ task: Task; session: Session }>("POST", "/api/tasks", { title, workspaceId: ws.id, topicId: topic.id, lead, leadMode: lead ? "local" : undefined, managerTaskId, firstSession: { profileId: "codex-mock", text: "登记隔离任务。" } });
     await settled(row.session.id);
     return row;
   };
@@ -95,7 +95,7 @@ test("a coordinator waits for another lead's prerequisite, accepts its dependent
   const ws = await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("managed-dependencies") });
   const topic = await studio.api<Topic>("POST", "/api/topics", { title: "中控与任务依赖回归" });
   const create = async (title: string, lead: boolean, managerTaskId?: string) => {
-    const created = await studio!.api<{ task: Task; session: Session }>("POST", "/api/tasks", { title, workspaceId: ws.id, topicId: topic.id, lead, managerTaskId, firstSession: { profileId: "codex-mock", text: "登记隔离验证任务，等待明确派工或交付。" } });
+    const created = await studio!.api<{ task: Task; session: Session }>("POST", "/api/tasks", { title, workspaceId: ws.id, topicId: topic.id, lead, leadMode: lead ? "local" : undefined, managerTaskId, firstSession: { profileId: "codex-mock", text: "登记隔离验证任务，等待明确派工或交付。" } });
     await settled(created.session.id);
     return created;
   };
