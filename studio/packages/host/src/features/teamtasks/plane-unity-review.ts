@@ -12,7 +12,7 @@ import { git } from "../gitreview/git.js";
 import { reviewBranch, reviewGit, reviewRef, reviewRoot, withinReviewPath } from "./plane-original-review-git.js";
 import { sourceUnityBuildTarget } from "./plane-unity-build-target.js";
 import { readUnityFailureDiagnostics, readUnityRunFile, type UnityFailureDiagnostics } from "./plane-unity-diagnostics.js";
-import { archiveSequenceEditorOutput, restoreCheckoutLineEndings, restoreRegeneratedUnityFiles } from "./plane-unity-generated.js";
+import { archiveSequenceEditorOutput, restoreCheckoutLineEndings, restoreRegeneratedUnityFiles, restoreTrackedEditorModifications } from "./plane-unity-generated.js";
 import { resolveUnityLayout } from "./plane-unity-layout.js";
 import type { UnityLaunch, UnityProcessState } from "./plane-unity-process.js";
 import { readUnityChecks } from "./plane-unity-process.js";
@@ -474,6 +474,7 @@ export class PlaneUnityReviews {
           }
           if (previousRun?.state === "failed") await archiveSequenceEditorOutput(cwd, previousCommit, recovery, { recovery: true });
           else await restoreRegeneratedUnityFiles(cwd, previousCommit, join(recovery, "editor-regenerated"));
+          await restoreTrackedEditorModifications(cwd, previousCommit, join(recovery, "editor-modified"));
         } catch (error) {
           throw new UnityReviewFailure("environment", `共享验收树恢复失败：${error instanceof Error ? error.message : "无法备份或恢复 Unity 生成物"}`);
         }

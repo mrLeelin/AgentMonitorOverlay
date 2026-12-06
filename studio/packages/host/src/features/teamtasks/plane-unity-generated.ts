@@ -145,6 +145,53 @@ export async function restoreRegeneratedUnityFiles(cwd: string, commit: string, 
   }
 }
 
+/**
+ * Studio's private shared Unity acceptance worktree never holds human edits.
+ * Any unstaged modification to a tracked file after an Editor run (e.g. Material Variant property sync,
+ * asset catalog re-serialization, plugin settings) is backed up into `archive` for evidence and restored
+ * to the frozen `commit` so subsequent runs are not blocked. Untracked files and staged edits stay untouched.
+ */
+export async function restoreTrackedEditorModifications(cwd: string, commit: string, archive: string): Promise<string[]> {
+  const git = async (...args: string[]) => (await exec("git", ["--no-optional-locks", "--literal-pathspecs", "-C", cwd, ...args],
+    { windowsHide: true, timeout: 60_000, maxBuffer: 8 * 1024 * 1024 })).stdout;
+  const root = resolve((await git("rev-parse", "--show-toplevel")).trim());
+  const currentHead = async () => (await git("rev-parse", "HEAD")).trim();
+  if (await currentHead() !== commit) throw new Error("恢复 Unity 修改的已跟踪文件前，验收提交已变化。");
+  if (await git("diff", "--cached", "--raw", "-z", commit)) return [];
+  const rows = (await git("status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=no")).split("\0");
+  const restored: string[] = [];
+  for (const row of rows) {
+    if (!row.startsWith(" M ")) continue;
+    const repoPath = row.slice(3);
+    const source = resolve(root, repoPath);
+    if (!inside(cwd, source)) continue;
+    const projectPath = relative(cwd, source);
+    if (["Library", "Logs", "Temp", "UserSettings", "obj"].includes(projectPath.split(sep)[0]!)) continue;
+    const stat = await lstat(source).catch(() => null);
+    if (!stat?.isFile() || relative(source, await realpath(source))) continue;
+    const rawDiff = await git("diff", "--raw", "--no-ext-diff", "--no-textconv", "--", source);
+    if (!/^:100644 100644 [0-9a-f]+ [0-9a-f]+ M\t/.test(rawDiff)) continue;
+    const bytes = await readFile(source);
+    const backup = join(archive, projectPath);
+    await mkdir(dirname(backup), { recursive: true });
+    await writeFile(backup, bytes, { flag: "wx" }).catch(async (error: NodeJS.ErrnoException) => {
+      if (error.code !== "EEXIST" || !(await readFile(backup)).equals(bytes)) throw error;
+    });
+    if (await currentHead() !== commit || !(await readFile(source)).equals(bytes) || await git("diff", "--cached", "--raw", "-z", commit)) {
+      throw new Error("备份已跟踪文件时共享验收树已变化，已停止恢复。");
+    }
+    await git("restore", "--source=" + commit, "--staged", "--worktree", "--", source);
+    if (await git("diff", "--cached", "--raw", "-z", commit)) throw new Error("恢复已跟踪文件后，暂存区与候选不一致。");
+    restored.push(projectPath.split(sep).join("/"));
+  }
+  if (restored.length) {
+    await mkdir(archive, { recursive: true });
+    const manifest = join(dirname(archive), "editor-modified.json");
+    await writeFile(manifest, JSON.stringify({ commit, project: cwd, paths: restored }, null, 2) + "\n", "utf8");
+  }
+  return restored;
+}
+
 async function emptyDirectoryTree(path: string): Promise<boolean> {
   for (const child of await readdir(path, { withFileTypes: true })) {
     if (!child.isDirectory() || !await emptyDirectoryTree(join(path, child.name))) return false;

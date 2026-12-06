@@ -489,11 +489,17 @@ it.skipIf(process.platform !== "win32")("retries the same verified checkout with
     await vi.waitFor(() => expect(queue.view(candidate)?.current).toMatchObject({ id: detach, state: "failed", message: "fixture" }), { timeout: 10_000 });
     expect(launches).toHaveLength(3);
     expect(reviewBranch(cwd)).toBeNull();
+    // Unstaged tracked asset modified by Unity Editor (e.g. Material Variant color sync) is backed up and restored automatically.
+    writeFileSync(join(cwd, "Assets", "seed.txt"), "editor-reserialized");
+    const recoveredTracked = queue.enqueue(candidate, input, true);
+    await vi.waitFor(() => expect(queue.view(candidate)?.current).toMatchObject({ id: recoveredTracked, state: "failed", message: "fixture" }), { timeout: 10_000 });
+    expect(launches).toHaveLength(4);
+    expect(readFileSync(join(cwd, "Assets", "seed.txt"), "utf8")).toBe("original");
     writeFileSync(join(cwd, "Assets", "unregistered.txt"), "keep");
     const blocked = queue.enqueue(candidate, input, true);
     await vi.waitFor(() => expect(queue.view(candidate)?.current).toMatchObject({ id: blocked, state: "failed", failureStage: "environment",
       message: expect.stringContaining("unregistered.txt") }), { timeout: 10_000 });
-    expect(launches).toHaveLength(3);
+    expect(launches).toHaveLength(4);
     expect(readFileSync(join(cwd, "Assets", "unregistered.txt"), "utf8")).toBe("keep");
   } finally {
     store.close();

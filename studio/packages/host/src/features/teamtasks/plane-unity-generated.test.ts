@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { removeTempDir } from "@amo-studio/testkit";
 import { expect, it } from "vitest";
-import { restoreRegeneratedUnityFiles } from "./plane-unity-generated.js";
+import { restoreRegeneratedUnityFiles, restoreTrackedEditorModifications } from "./plane-unity-generated.js";
 
 const es3 = "Assets/Plugins/Easy Save 3/Resources/ES3/ES3Defaults.asset";
 const asset = (names: string[], indent = "    ") => [
@@ -113,4 +113,32 @@ it("resumes recovery if the exact bytes were already backed up", async () => {
     expect(readFileSync(file, "utf8")).toBe(original);
     expect(git("status", "--short")).toBe("");
   });
+});
+
+it("backs up and restores arbitrary Editor-modified tracked assets while keeping untracked and staged files intact", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "amo-tracked-editor-mod-"));
+  const cwd = join(dir, "worktree");
+  const matRel = "Assets/_Art/Materials/card04.mat";
+  const matFile = join(cwd, matRel);
+  const archive = join(dir, "recovery", "editor-modified");
+  const git = (...args: string[]) => execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8", windowsHide: true }).trim();
+  try {
+    mkdirSync(dirname(matFile), { recursive: true });
+    git("init", "-q");
+    git("config", "core.autocrlf", "false");
+    writeFileSync(matFile, "_Color: {r: 1, g: 1, b: 1, a: 1}\n");
+    git("add", "--", matRel);
+    git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "-c", "commit.gpgsign=false", "commit", "-qm", "baseline");
+    const commit = git("rev-parse", "HEAD");
+    const editorChanged = "_Color: {r: 0.8679245, g: 0.7168005, b: 0.6345674, a: 1}\n";
+    writeFileSync(matFile, editorChanged);
+    writeFileSync(join(cwd, "Assets", "untracked.txt"), "keep-me");
+    const restored = await restoreTrackedEditorModifications(cwd, commit, archive);
+    expect(restored).toEqual([matRel]);
+    expect(readFileSync(join(archive, matRel), "utf8")).toBe(editorChanged);
+    expect(JSON.parse(readFileSync(join(dir, "recovery", "editor-modified.json"), "utf8"))).toMatchObject({ commit, paths: [matRel] });
+    expect(readFileSync(matFile, "utf8")).toBe("_Color: {r: 1, g: 1, b: 1, a: 1}\n");
+    expect(readFileSync(join(cwd, "Assets", "untracked.txt"), "utf8")).toBe("keep-me");
+    expect(git("status", "--short")).toBe("?? Assets/untracked.txt");
+  } finally { removeTempDir(dir); }
 });

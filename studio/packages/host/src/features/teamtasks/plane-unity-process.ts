@@ -9,7 +9,7 @@ import { pathToFileURL } from "node:url";
 import type { PlaneUnityBuildTarget, PlaneUnityRun, PlaneUnityTimings } from "@amo-studio/protocol";
 import { readUnityFailureDiagnostics } from "./plane-unity-diagnostics.js";
 import { encodeSequence, runSequenceEditor, sequenceEditorEnv, sequenceTestName, verifySequenceResults } from "./plane-unity-sequence.js";
-import { archiveSequenceEditorOutput } from "./plane-unity-generated.js";
+import { archiveSequenceEditorOutput, restoreTrackedEditorModifications } from "./plane-unity-generated.js";
 
 export type UnityLaunch = { runId?: string; cwd: string; editor: string; buildTarget?: PlaneUnityBuildTarget; method?: string; seconds: number; commit: string; automated?: true; expectedChecks?: number };
 export type UnityProcessState = { state: "opening" | "recording" | "playing" | "ready" | "failed"; editorPid?: number; video?: true; awaitingRecord?: true; message?: string; failureStage?: PlaneUnityRun["failureStage"]; timings?: PlaneUnityTimings };
@@ -249,7 +249,10 @@ export async function runUnityReviewProcess(dir: string): Promise<void> {
   }
   // Run after either Editor path has exited, including failed tests and recordings. Until then the queue still owns the tree.
   if (sequenceStarted || editor?.pid) {
-    try { await archiveSequenceEditorOutput(spec.cwd, spec.commit, dir); }
+    try {
+      await archiveSequenceEditorOutput(spec.cwd, spec.commit, dir);
+      await restoreTrackedEditorModifications(spec.cwd, spec.commit, join(dir, "editor-modified"));
+    }
     catch (error) {
       const detail = error instanceof Error ? error.message.slice(0, 600) : String(error).slice(0, 600);
       if (!message) failureStage = "environment";
