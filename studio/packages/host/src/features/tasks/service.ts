@@ -11,7 +11,7 @@ import { checkSetups } from "../sessions/setups.js";
 import { assertBotTaskEnabled, botInstructions, botPermission, enabledExecutorBot, isBotTask, saveTaskExecutor, taskExecutor, type TaskExecutor } from "../bots/data.js";
 import { readBotFiles } from "../bots/files.js";
 import { configuredBotSkills } from "../bots/skills.js";
-import { assertPlaneManagedBase, isPlaneBotWorker, planeBotWorkerSession, planeBotWorkspaceId, planeManagedMemberVersion, planeManagedScope, planeSelfTestTask, planeSharedUnityWorker } from "../../store/plane-bot.js";
+import { assertPlaneManagedBase, isPlaneBotWorker, planeBotWorkerSession, planeBotWorkspaceId, planeManagedMemberVersion, planeManagedScope, planeSelfTestTask } from "../../store/plane-bot.js";
 import { CODEX_PROMOTED_THREAD_PREFIX } from "../../store/kv-keys.js";
 import { keepStartedInPlace, leadPolicyRoot, leadTreeRoot, underIncludingArchived, usesLeadTree } from "../../store/lead-tree.js";
 import { readOnlyBotPermission, supportsBotRuntime, supportsLeadRuntime } from "@amo-studio/protocol";
@@ -808,9 +808,6 @@ export class TasksFeature extends Feature<"canvases" | "config" | "mcp" | "remot
   private async startPreparedSession(owner: { taskId: Id | null; topicId: Id | null }, workspace: Workspace, input: NewSessionInput, cwd?: string, beforeDispatch?: () => void, confirmedEarly?: readonly Id[]): Promise<Session> {
     const purpose = publicMessagePurpose(input.purpose);
     const original = owner.taskId ? this.requireTask(owner.taskId) : undefined;
-    if (planeSharedUnityWorker(this.store, owner.taskId) && this.requireProfile(input.profileId).runtime !== "codex") {
-      throw new HostError("bad_request", "共享 Unity 工单当前须使用支持工作区隔离的 Codex 执行会话。");
-    }
     const executor = taskExecutor(this.store, owner.taskId);
     const check = () => {
       if (original) {

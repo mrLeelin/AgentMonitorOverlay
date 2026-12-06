@@ -1,5 +1,5 @@
 import type { Id, ModelProfile, RoutingBehavior, RoutingConfig, RoutingGroup, RoutingLane, SubsessionNote, Task } from "@amo-studio/protocol";
-import { SUBSESSION_NOTES_KEY } from "../../core/shared.js";
+import { HostError, SUBSESSION_NOTES_KEY } from "../../core/shared.js";
 import type { Store } from "../../store/store.js";
 import { BotLeadStore } from "../../store/bot-leads.js";
 import { readRoutingConfig, ROUTING_CONFIG_KEY } from "./routing.js";
@@ -90,15 +90,22 @@ function fallbackLaneOf(service: RoutingHostLike, group: RoutingGroup): RoutingL
   return group.lanes.find((l) => isProfileUsable(service, l.profileId)) ?? marked ?? group.lanes[0] ?? null;
 }
 
+function unavailableLaneIssue(service: RoutingHostLike, lane: RoutingLane): string | undefined {
+  const profile = service.profiles.find((p) => p.id === lane.profileId);
+  if (!profile || profile.hidden || profile.unavailable) return `渠道「${profile?.label ?? lane.profileId}」当前不可用`;
+  return undefined;
+}
+
 /**
  * Resolve a route key (behavior key, id, or name; or "fallback" / omitted) inside an active routing group.
- * Automatically falls back to the group's fallback lane when unmatched or when the target lane's profile is unavailable,
- * and inherits unset effort/fast from 设置 → 子会话.
+ * Inherits unset effort/fast from 设置 → 子会话. For shared Unity, a matched route must use its configured
+ * channel or report a conflict before the lead retries. Other tasks can use the group's fallback for unavailable channels.
  */
 export function resolveRouteAssignment(
   service: RoutingHostLike,
   group: RoutingGroup,
   routeRef: string | undefined,
+  { sharedUnity = false }: { sharedUnity?: boolean } = {},
 ): ResolvedLeadRoute | null {
   const config = loadRoutingConfig(service.store);
   const key = (routeRef ?? "").trim();
@@ -121,11 +128,17 @@ export function resolveRouteAssignment(
     }
   }
 
-  const chosen = matchedLane && isProfileUsable(service, matchedLane.profileId)
-    ? matchedLane
-    : fallbackLaneOf(service, group);
+  const routeKey = matchedBehavior?.key ?? "fallback";
+  const configured = matchedLane ?? group.lanes.find((lane) => lane.isFallback) ?? group.lanes[0];
+  const availableLane = matchedLane && isProfileUsable(service, matchedLane.profileId) ? matchedLane : null;
+  const chosen = sharedUnity ? configured : availableLane ?? fallbackLaneOf(service, group);
   if (!chosen) return null;
-
+  if (sharedUnity) {
+    const issue = unavailableLaneIssue(service, chosen);
+    if (issue) {
+      throw new HostError("bad_request", `派工组「${group.name}」的路线「${routeKey}（${matchedBehavior?.name ?? "兜底"}）」不可用：${issue}。请保留任务的原行为分类，调整该路线的配置，或请用户确认兼容的替代型号与强度后再派工。`);
+    }
+  }
   // Inherit unset effort / fast from 设置 → 子会话 (model-specific first, then channel-wide).
   const notes = loadSubsessionNotes(service.store).filter((n) => n.profileId === chosen.profileId);
   const exactNote = chosen.model ? notes.find((n) => n.model === chosen.model) : undefined;
@@ -137,7 +150,7 @@ export function resolveRouteAssignment(
     group,
     lane: chosen,
     behavior: matchedBehavior,
-    routeKey: matchedBehavior ? matchedBehavior.key : "fallback",
+    routeKey,
     profileId: chosen.profileId,
     model: chosen.model ?? null,
     ...(effort ? { effort } : {}),
@@ -146,20 +159,26 @@ export function resolveRouteAssignment(
 }
 
 /** Format concise, mutually-exclusive route instructions for a lead's role card. */
-export function formatLeadRoutingGuide(service: RoutingHostLike, group: RoutingGroup): string[] {
+export function formatLeadRoutingGuide(service: RoutingHostLike, group: RoutingGroup, sharedUnity = false): string[] {
   const config = loadRoutingConfig(service.store);
   const lines: string[] = [];
-  const entries: Array<{ key: string; name: string; desc: string }> = [];
+  const entries: Array<{ behavior: RoutingBehavior; issue?: string }> = [];
   for (const lane of group.lanes) {
+    const issue = sharedUnity ? unavailableLaneIssue(service, lane) : undefined;
     for (const bid of lane.behaviorIds) {
       const b = config.behaviors.find((x) => x.id === bid);
-      if (b) entries.push({ key: b.key, name: b.name, desc: b.description });
+      if (b) entries.push({ behavior: b, issue });
     }
   }
   lines.push(`- 主控派工组「${group.name}」已启用：调用 task_plan_propose 拆子任务卡片时，按以下顺序从上往下判断行为并填写 route 参数（系统自动按组配置填充对应模型、思考强度与 Fast，无需手动指定 model）：`);
-  for (const [i, e] of entries.entries()) {
-    lines.push(`  ${i + 1}. route: "${e.key}"（${e.name}）${e.desc ? `：${e.desc}` : ""}`);
+  for (const [i, { behavior: b, issue }] of entries.entries()) {
+    lines.push(`  ${i + 1}. route: "${b.key}"（${b.name}）${b.description ? `：${b.description}` : ""}${issue ? ` 【${issue}】` : ""}`);
   }
-  lines.push(`  兜底. route: "fallback"（未命中上述任何行为时使用本组主力兜底模型）。`);
+  const fallback = group.lanes.find((lane) => lane.isFallback) ?? group.lanes[0];
+  const fallbackIssue = sharedUnity && fallback ? unavailableLaneIssue(service, fallback) : undefined;
+  lines.push(`  兜底. route: "fallback"（未命中上述任何行为时使用本组主力兜底模型）。${fallbackIssue ? ` 【${fallbackIssue}】` : ""}`);
+  if (entries.some(({ issue }) => issue) || fallbackIssue) {
+    lines.push("  命中不可用路线时保留原行为，通过 decision_request 说明冲突并请用户确认兼容的型号与强度。");
+  }
   return lines;
 }

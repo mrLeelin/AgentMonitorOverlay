@@ -340,9 +340,10 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
     assertBotTaskEnabled(this.store, s.taskId);
     if (s.archivedAt) throw new HostError("read_only", "archived sessions cannot be forked");
     if (profileId && profileId !== s.profileId && taskExecutor(this.store, s.taskId)) throw new HostError("bad_request", "机器人任务的分支须沿用原会话的模型渠道。");
-    if (profileId) this.requireProfile(profileId);
-    if (planeSharedUnityWorker(this.store, s.taskId) && (target?.newWorktree || profileId && this.requireProfile(profileId).runtime !== "codex")) {
-      throw new HostError("conflict", "共享 Unity 工单的分支会话须沿用同一棵执行工作树，并使用 Codex。");
+    const profile = profileId ? this.requireProfile(profileId) : undefined;
+    if (planeSharedUnityWorker(this.store, s.taskId)) {
+      if (target?.newWorktree) throw new HostError("conflict", "共享 Unity 工单的分支会话须沿用同一棵执行工作树。");
+      if (profile && profile.runtime !== s.runtime) throw new HostError("bad_request", "原生会话分支须沿用同一运行时。要切换运行时，请在此执行卡新建会话。");
     }
     if (!target) return this.f.tasks.trackSessionStart(s.taskId, () => this.wrap(() => this.runtime.fork(sessionId, profileId)));
     this.requireTurnForkSession(sessionId);

@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -5,7 +6,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CredentialStatus, DshStatus, ModelProfile, ProfileChoices, Session, SessionItem, StateSnapshot, Task, Workspace } from "@amo-studio/protocol";
 import { fakeAcpAgent, removeTempDir, TINY_PNG_BASE64 } from "@amo-studio/testkit";
 import { startHost, type RunningHost } from "../../host-process.js";
-import { startLeadFixture } from "../../features/botleads/lead.test-support.js";
+import { bindLeadFixture, startLeadFixture } from "../../features/botleads/lead.test-support.js";
+import { amoToolsFor } from "../../mcp/tools.js";
+import { registerPlaneSharedUnity } from "../../store/plane-bot.js";
 import { FakeServers } from "../codex/fake-servers.test-support.js";
 import { StaticCredentialReader } from "../credentials.js";
 import type { FolderAccess } from "./folder-access.js";
@@ -88,6 +91,66 @@ afterEach(async () => {
 });
 
 describe("DSH runtime", () => {
+  it("dispatches DeepSeek Flash in a shared Unity execution tree and resumes there after restart", async () => {
+    const host = await boot();
+    const { service } = host, { store } = service;
+    const ws = store.addWorkspace({ name: "共享执行树测试", path: join(root, "ws") });
+    const git = (...args: string[]) => execFileSync("git", ["-C", ws.path, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", ...args], { encoding: "utf8", windowsHide: true }).trim();
+    git("init", "-q");
+    writeFileSync(join(ws.path, "marker.txt"), "approved checkout");
+    git("add", "marker.txt");
+    git("commit", "-qm", "fixture");
+    const base = git("rev-parse", "HEAD"), at = new Date().toISOString();
+    const rootTask = store.createTask({ title: "Unity 派工", workspaceId: ws.id, lead: true });
+    const lead = bindLeadFixture(service, store.createSession({ taskId: rootTask.id, topicId: null, parentId: null,
+      kind: "main", runtime: "codex", profileId: "p-ds", workspaceId: ws.id, title: "主控", status: "idle", writer: "workbench", runtimeRef: null }));
+    store.db.prepare(`INSERT INTO plane_bot_jobs
+      (id, request_id, source, viewer_id, item_id, bot_id, workspace_id, prompt, item_data, root_task_id, approved_plan_hash, approved_at)
+      VALUES ('dsh-job', 'dsh-request', 'fixture', 'fixture', 'fixture', 'fixture', ?, '', '{}', ?, 'dsh-plan', ?)`)
+      .run(ws.id, rootTask.id, at);
+    store.db.prepare(`INSERT INTO plane_bot_approvals
+      (job_id, plan_hash, operation_id, plan, base_commit, workspace_id, project_path, target, approved_at)
+      VALUES ('dsh-job', 'dsh-plan', 'approve-dsh', '{}', ?, ?, ?, '{}', ?)`)
+      .run(base, ws.id, ws.path, at);
+    registerPlaneSharedUnity(store, rootTask.id);
+    service.config.updateSettings({ routingConfig: {
+      behaviors: [{ id: "code", key: "code", name: "常规开发", description: "处理明确的小改动" }],
+      groups: [{ id: "saving", name: "省额度", lanes: [
+        { id: "daily", profileId: "dsh-deepseek", model: "deepseek-official/deepseek-flash", effort: "off", behaviorIds: ["code"] },
+        { id: "heavy", profileId: "p-ds", model: "fake-model", effort: "high", behaviorIds: [], isFallback: true },
+      ] }],
+      defaultGroupId: "saving",
+    } });
+
+    const catalog = amoToolsFor(service, { sessionId: lead.id }).find((tool) => tool.name === "task_plan_models")!;
+    const listed = await catalog.run({ profile: "dsh-deepseek" });
+    expect(listed.isError).toBeUndefined();
+    const proposal = await service.taskPlans.propose(lead.id, { summary: "常规开发使用 DeepSeek Flash", tasks: [
+      { route: "code", title: "常规开发", firstMessage: "[[env]]", execution: { kind: "worktree", baseCommit: base, sparsePaths: ["marker.txt"] } },
+    ] });
+    const taskId = proposal.created![0]!.taskId;
+    const getWorker = () => store.listSessions({ taskId })[0];
+    const worker = (await until(getWorker, (s) => !!s))!;
+    const cwd = service.taskPlans.worktrees.view(taskId).worktree?.cwd;
+    expect(cwd).toBeTruthy();
+    expect(cwd).not.toBe(ws.path);
+    expect(worker).toMatchObject({ runtime: "dsh", profileId: "dsh-deepseek", cwd,
+      options: { model: "deepseek-official/deepseek-flash", effort: "off" } });
+    const expectedReply = 'ENV permission=workspace-write key=yes home=yes model=["deepseek-official","deepseek-flash"] effort=off';
+    await until(() => items(host, worker.id), (list) => replies(list).includes(expectedReply));
+    await expect(service.tasks.startSession({ taskId, topicId: null }, ws, { profileId: "dsh-deepseek" }, ws.path)).rejects.toThrow("请使用任务已分配的独立工作树");
+    writeFileSync(join(ws.path, "marker.txt"), "original project");
+
+    await host.shutdown();
+    running.splice(running.indexOf(host), 1);
+    const again = await boot();
+    expect(again.service.store.getSession(worker.id)).toMatchObject({ cwd, runtime: "dsh" });
+    await call(again, "POST", `/api/sessions/${worker.id}/messages`, { text: "续跑 [[env]]" });
+    await until(() => items(again, worker.id), (list) => replies(list).filter((reply) => reply === expectedReply).length === 2);
+    await call(again, "POST", `/api/sessions/${worker.id}/messages`, { text: "[[worktree-marker]]" });
+    await until(() => items(again, worker.id), (list) => replies(list).includes("approved checkout / approved checkout"));
+  }, 20_000);
+
   it("delivers the Bot lead's role card with its first work input without a role lookup", async () => {
     const { service } = await boot();
     const ws = service.store.addWorkspace({ name: "派工项目", path: join(root, "ws") });
@@ -100,7 +163,7 @@ describe("DSH runtime", () => {
     const term = await until(() => service.botLeads.currentTerm(receipt.taskId), (term) => !!term?.sessionId);
     const opening = await until(() => received.mock.calls.find(([id]) => id === term!.sessionId)?.[1], (text) => !!text);
     expect(opening).toContain("\n> 核对范围\n> 保留尾部验收要求\n");
-    expect(opening).toContain("拆任务时可用的模型：DS、DeepSeek");
+    expect(opening).toContain("本机模型渠道：DS、DeepSeek");
     expect(opening).toContain(`${middle.id} · ${middle.name} · ${middle.purpose}`);
     expect(opening).toContain("搜索要调用的工具名");
   });

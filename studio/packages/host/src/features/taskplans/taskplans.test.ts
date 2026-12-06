@@ -9,9 +9,10 @@ import { amoToolsFor } from "../../mcp/tools.js";
 import { CodexRuntime } from "../../runtime/codex/codex-runtime.js";
 import { FakeServers } from "../../runtime/codex/fake-servers.test-support.js";
 import { HostService } from "../../service.js";
+import { registerPlaneSharedUnity } from "../../store/plane-bot.js";
 import { Store } from "../../store/store.js";
 import { bindLeadFixture } from "../botleads/lead.test-support.js";
-import { roleCardFor } from "../guide/role.js";
+import { roleCard, roleCardFor } from "../guide/role.js";
 
 // Stage 16: a 主控 proposes splitting the work into tasks; the person accepts (changed) or dismisses it.
 
@@ -496,6 +497,56 @@ describe("task plans (拆任务提案)", () => {
     const args = { summary: "使用未显式选择的型号", operationKey: "stable-model-retry", tasks: [{ title: "执行" }] };
     const previous = await service.taskPlans.propose(leadSession.id, args);
     expect(previous.tasks[0]?.options).toBeUndefined();
+  it("uses the configured runtime and effort for shared Unity and reports an actually unavailable channel", async () => {
+    const git = (...args: string[]) => execFileSync("git", ["-C", alpha.path, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", ...args], { encoding: "utf8", windowsHide: true }).trim();
+    git("init", "-q");
+    writeFileSync(join(alpha.path, "fixture.txt"), "base");
+    git("add", "fixture.txt");
+    git("commit", "-qm", "fixture");
+    const base = git("rev-parse", "HEAD"), approvedAt = new Date().toISOString();
+    store.db.prepare(`INSERT INTO plane_bot_jobs
+      (id, request_id, source, viewer_id, item_id, bot_id, workspace_id, prompt, item_data, root_task_id, approved_plan_hash, approved_at)
+      VALUES ('route-job', 'route-request', 'fixture', 'fixture', 'fixture', 'fixture', ?, '', '{}', ?, 'route-plan', ?)`)
+      .run(alpha.id, leadTask.id, approvedAt);
+    store.db.prepare(`INSERT INTO plane_bot_approvals
+      (job_id, plan_hash, operation_id, plan, base_commit, workspace_id, project_path, target, approved_at)
+      VALUES ('route-job', 'route-plan', 'approve-route', '{}', ?, ?, ?, '{}', ?)`)
+      .run(base, alpha.id, alpha.path, approvedAt);
+    registerPlaneSharedUnity(store, leadTask.id);
+    const nonCodex = service.profiles.find((p) => p.id === "p-plain")!;
+    const runtime = nonCodex.runtime;
+    const unavailable = nonCodex.unavailable;
+    const choices = service.config.choices.bind(service.config);
+    vi.spyOn(service.config, "choices").mockImplementation((profileId, refresh) => profileId === nonCodex.id
+      ? Promise.resolve({ profileId, models: [{ id: "fake-model", label: "Flash", efforts: ["low"] }], permissions: [{ id: "read-only", label: "只读", description: "" }], defaultPermission: "read-only", source: "cli" })
+      : choices(profileId, refresh));
+    const setGroup = (profileId: string) => service.config.updateSettings({ routingConfig: {
+      behaviors: [{ id: "code-id", key: "code", name: "常规开发", description: "处理明确的小改动" }],
+      groups: [{ id: "saving", name: "省额度", lanes: [
+        { id: "daily", profileId, model: "fake-model", effort: "low", behaviorIds: ["code-id"] },
+        { id: "fallback", profileId: "p-ds", model: "fake-model", effort: "high", isFallback: true, behaviorIds: [] },
+      ] }],
+      defaultGroupId: "saving",
+    } });
+    const input = { summary: "处理明确的小改动", tasks: [{
+      key: "daily", title: "修一次简单校验", route: "code", execution: { kind: "worktree", baseCommit: base, sparsePaths: ["fixture.txt"] },
+    }] };
+    nonCodex.runtime = "deepseek";
+    try {
+      setGroup("p-plain");
+      nonCodex.unavailable = "夹具未登录";
+      expect(roleCard(service, leadSession.id)).toMatch(/route: "code".*Plain.*当前不可用/);
+      await expect(service.taskPlans.propose(leadSession.id, input)).rejects.toThrow(/省额度.*code.*Plain.*当前不可用/);
+      expect(store.listTaskPlans()).toHaveLength(0);
+      nonCodex.unavailable = undefined;
+      const plan = await service.taskPlans.propose(leadSession.id, { ...input, tasks: [{ ...input.tasks[0], effort: "high" }] }, { deferStart: true });
+      expect(plan.tasks).toMatchObject([{ profileId: "p-plain", options: { model: "fake-model", effort: "low" } }]);
+    } finally {
+      nonCodex.runtime = runtime;
+      nonCodex.unavailable = unavailable;
+    }
+  });
+
     store.updateSession(leadSession.id, { options: { ...leadSession.options, model: "fake-slow" } });
     expect(await service.taskPlans.propose(leadSession.id, args)).toEqual(previous);
     expect(store.listTaskPlans()).toHaveLength(1);

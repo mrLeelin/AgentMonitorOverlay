@@ -2,7 +2,6 @@ import { z } from "zod";
 import { TASK_PLAN_MAX_TASKS } from "@amo-studio/protocol";
 import { answer, fail, json, writeAsync, type AmoTool, type ToolContext } from "../../mcp/tool-kit.js";
 import { HostError } from "../../core/shared.js";
-import { planeManagedScope, usesPlaneSharedUnity } from "../../store/plane-bot.js";
 
 /** The AMO MCP tools of this feature (gathered in mcp/tools.ts). */
 export function taskPlansTools({ service, caller }: ToolContext): AmoTool[] {
@@ -16,16 +15,14 @@ export function taskPlansTools({ service, caller }: ToolContext): AmoTool[] {
       readOnly: true, autoApprove: true,
       run: async (args) => {
         const session = caller ? service.store.getSession(caller.sessionId) : undefined;
-        const scope = session?.taskId ? planeManagedScope(service.store, session.taskId) : undefined;
-        const codexOnly = !!scope && usesPlaneSharedUnity(service.store, scope);
-        const profiles = service.profiles.filter((p) => !p.hidden && !p.unavailable && (!codexOnly || p.runtime === "codex"));
+        const profiles = service.profiles.filter((p) => !p.hidden && !p.unavailable);
         const channels = profiles.map(({ id, label, runtime }) => ({ id, label, runtime }));
         try {
           const explicit = typeof args.profile === "string" ? service.profileByRef(args.profile) : undefined;
           const profile = explicit?.id ?? session?.profileId;
           const selected = profiles.find((p) => p.id === profile);
           if (!selected && explicit) {
-            const reason = explicit.unavailable ?? (codexOnly ? "当前共享 Unity 工单要求使用 Codex 执行会话。" : "该渠道当前不可用于派工。");
+            const reason = explicit.unavailable ?? "该渠道当前不可用于派工。";
             return fail(`指定的渠道「${explicit.label}」不可用。${reason}`);
           }
           if (!selected) return json({ channels, models: [], note: session ? "当前会话的渠道不可用于派工。先核对任务执行限制和用户指定的渠道。" : "请从 channels 选择一个可用渠道，再带 profile 查询型号。" });
@@ -63,7 +60,7 @@ export function taskPlansTools({ service, caller }: ToolContext): AmoTool[] {
             lead: z.boolean().optional(),
             leadBotId: z.string().optional(),
             firstMessage: z.string().describe("Complete execution contract: interfaces, file ownership, constraints and verification; designate who gathers shared evidence so downstream tasks can cite accepted resultIds instead of rereading the same sources. Short reports distinguish direct observations, upstream references, source conclusions and untested items. The executor can use the full task description on its role card; use task_get if the description is missing or marked truncated.").optional(),
-            route: z.string().describe("When your role card lists a 主控派工组 (routing group), pass the matching behavior route key (or \"fallback\") here and omit model/effort; Host fills the configured channel, model, effort and Fast automatically.").optional(),
+            route: z.string().describe("When your role card lists a 主控派工组 (routing group), pass the matching behavior route key (or \"fallback\" when no behavior matches). Host fills the configured channel, model, effort and Fast. When a shared Unity job refuses the configured channel, keep the task's classification and ask the user to confirm a compatible model and effort before substituting.").optional(),
             model: z.string().describe("For an execution card, choose an available concrete model in your current channel unless the user explicitly assigns another channel or model for this stage. Use the channel-id/model-id reference from task_plan_models. If the user's choice is unavailable for this task, report why and ask before substituting.").optional(),
             effort: z.string().describe("Choose a reasoning effort supported by the selected model and suited to this task. Omit only when using the person's default effort or the model exposes no effort setting.").optional(),
             dependsOn: z.array(z.string()).optional(),

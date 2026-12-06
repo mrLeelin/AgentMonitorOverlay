@@ -146,6 +146,8 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "sessions"
     const defaultWs = facts.task?.workspaceId ?? facts.topic?.workspaceIds[0] ?? this.commonWorkspace().id;
     const callerSession = this.requireSession(sessionId);
     const pinnedDefaults = new Set<string>();
+    const routingGroup = facts.role === "lead" ? resolveLeadRoutingGroup(this.host, facts.task) : null;
+    const sharedUnity = !!plane && usesPlaneSharedUnity(this.store, plane);
     const tasks: PlannedTask[] = [];
     for (const [i, t] of (input.tasks as Array<Record<string, unknown>>).entries()) {
       if (!t || typeof t !== "object") throw new HostError("bad_request", `task ${i + 1} is not an object`);
@@ -162,9 +164,9 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "sessions"
       const execution = plannedExecution(t.execution);
       const firstMessage = optionalText(t.firstMessage, `task ${key}: firstMessage`, FIRST_MESSAGE_MAX);
       const routeRef = typeof t.route === "string" ? t.route.trim() : "";
-      const activeGroup = facts.role === "lead" && !t.lead && !leadBotId ? resolveLeadRoutingGroup(this.host, facts.task) : null;
+      const activeGroup = !t.lead && !leadBotId ? routingGroup : null;
       const inherit = t.model === undefined || t.model === "";
-      const routed = activeGroup && (routeRef || inherit) ? resolveRouteAssignment(this.host, activeGroup, routeRef || "fallback") : null;
+      const routed = activeGroup && (routeRef || inherit) ? resolveRouteAssignment(this.host, activeGroup, routeRef || "fallback", { sharedUnity }) : null;
       // An exact model selection remains fixed while the task waits for prerequisites.
       const picked = routed
         ? await this.f.sessions.modelByRef(routed.model ? `${routed.profileId}/${routed.model}` : routed.profileId, { pinDefault: true, defaultProfileId: routed.profileId })
@@ -173,7 +175,8 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "sessions"
           : await this.f.sessions.modelByRef(String(t.model), { pinDefault: true, defaultProfileId: callerSession.profileId });
       if (!t.lead && !leadBotId) this.requireDispatchProfile(picked.profileId);
       if (picked.model && !routed && (inherit || "isDefault" in picked && picked.isDefault)) pinnedDefaults.add(key);
-      const rawEffort = typeof t.effort === "string" && t.effort.trim() ? t.effort.trim() : routed?.effort;
+      const explicitEffort = typeof t.effort === "string" ? t.effort.trim() : "";
+      const rawEffort = routed && routeRef ? routed.effort : explicitEffort || routed?.effort;
       const effort = rawEffort ? await this.f.sessions.effortFor(picked.profileId, picked.model, rawEffort) : undefined;
       const fast = routed?.fast;
       const options = picked.model || effort || typeof fast === "boolean"
@@ -686,9 +689,8 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "sessions"
       if (execution && (execution.kind !== "worktree" || execution.baseCommit !== scope.base_commit || execution.branch)) throw new HostError("conflict", "Plane 执行任务须使用批准提交上的独立工作树。");
       // Only the new shared tree refuses it; a legacy shared Unity job ("2") keeps accepting it (it needs no integration).
       if (leadTree && execution?.kind === "worktree" && execution.integrateFrom?.length) throw new HostError("bad_request", "本单的执行卡共用总主控的一棵工作树，不需要 integrateFrom，请用 dependsOn 排先后。");
-      if (sharedUnity) {
-        if (!sharedCheckout && (execution?.kind !== "worktree" || !execution.sparsePaths?.length)) throw new HostError("bad_request", "请在执行卡的 execution.sparsePaths 中列出需要检出的文件或目录。");
-        if (task.profileId && this.requireProfile(task.profileId).runtime !== "codex") throw new HostError("bad_request", "共享 Unity 工单当前须使用支持工作区隔离的 Codex 执行会话。");
+      if (sharedUnity && !sharedCheckout && (execution?.kind !== "worktree" || !execution.sparsePaths?.length)) {
+        throw new HostError("bad_request", "请在执行卡的 execution.sparsePaths 中列出需要检出的文件或目录。");
       }
       task.execution = execution ?? { kind: "worktree", baseCommit: scope.base_commit };
     }
