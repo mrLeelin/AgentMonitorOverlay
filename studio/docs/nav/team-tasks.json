@@ -6,7 +6,7 @@
     "aliases": ["团队任务", "提单", "团队收件箱", "原单", "接单", "多工单", "工单排队", "验收", "Unity 验收", "PlayMode", "独立客户端", "Plane", "工作区选择", "交给 Bot"],
     "category": "host",
     "purpose": "Studio 在右侧工作区切换本地页面与 Plane 原生团队看板，标题栏和左侧项目栏照常使用。",
-    "steps": ["从左栏打开团队任务，直接填 Plane 地址和令牌，选择工作区和项目。通过看板右上角的齿轮更改连接。", "Studio 可直接使用令牌显示团队看板，已有同账号网页会话时复用原生页面。读写都由 Plane 项目权限控制。", "从团队工作项创建个人任务后保存原单信息，并在 Plane 添加当前执行人。", "手动把新工单交给 Bot，原单进入 In Progress，接单机器人在专属专题带队。在机器人对话退回或验收。工程验收通过后原单进入待验收并通知发起人。", "发起人评论确认当前交付，或 Plane 原单处于 Done、Cancelled、已归档，或原项目已找不到原单时，可以在机器人对话归档本地工单专题。"],
+    "steps": ["从左栏打开团队任务，直接填 Plane 地址和令牌，选择工作区和项目。通过看板右上角的齿轮更改连接。", "Studio 可直接使用令牌显示团队看板，已有同账号网页会话时复用原生页面。读写都由 Plane 项目权限控制。", "从团队工作项创建个人任务后保存原单信息，并在 Plane 添加当前执行人。", "手动把新工单交给 Bot，选择本地项目、起始分支和是否使用独立工作树。原单进入 In Progress，接单机器人在专属专题带队。在机器人对话退回或验收。工程验收通过后原单进入待验收并通知发起人。", "发起人评论确认当前交付，或 Plane 原单处于 Done、Cancelled、已归档，或原项目已找不到原单时，可以在机器人对话归档本地工单专题。"],
     "anchors": [
       { "label": "共享契约", "path": "studio/packages/protocol/src/team-board.ts", "anchor": "export type TeamBoardTicket" },
       { "label": "Plane 连接与选择", "path": "studio/packages/host/src/features/teamtasks/plane-settings.ts", "anchor": "export class PlaneBoardSettings" },

@@ -30,6 +30,32 @@ export async function forkGitOptions(cwd: string): Promise<SessionForkOptions["g
   return { branch: branch.trim().replace(/^refs\/heads\//, "") || null, head: head.trim() || null, branches: branches.trim().split(/\r?\n/).filter(Boolean) };
 }
 
+export async function resolveLocalBranch(cwd: string, branch: string): Promise<string> {
+  // show-ref verifies a literal ref, even when the supplied name looks like a revision expression.
+  const commit = await git(cwd, ["show-ref", "--verify", "--hash", `refs/heads/${branch}`]).then((ref) => ref.trim()).catch(() => "");
+  if (!isObjectId(commit)) throw new HostError("conflict", "所选本地分支已不存在，请重新选择。");
+  return commit;
+}
+
+export async function resolveProjectBranch(cwd: string, branch: string): Promise<string> {
+  const commit = await resolveLocalBranch(cwd, branch);
+  const prefix = (await git(cwd, ["rev-parse", "--show-prefix"])).trimEnd().replace(/\/$/, "");
+  if (prefix && await git(cwd, ["cat-file", "-t", `${commit}:${prefix}`]).then((type) => type.trim()).catch(() => "") !== "tree") {
+    throw new HostError("conflict", "所选分支没有当前项目的子目录，请选另一个分支。");
+  }
+  return commit;
+}
+
+export async function switchProjectBranch(cwd: string, branch: string): Promise<void> {
+  const current = (await git(cwd, ["symbolic-ref", "--quiet", "HEAD"]).catch(() => "")).trim();
+  if (current === `refs/heads/${branch}`) return;
+  try {
+    await git(cwd, ["switch", "--no-guess", "--no-overwrite-ignore", "--", branch], undefined, 180_000);
+  } catch (error) {
+    throw new HostError("conflict", `无法把项目原目录切换到「${branch}」。${error instanceof Error ? error.message : String(error)}`);
+  }
+}
+
 /** Build a Git-safe branch slug from the user's first message / task title. */
 export function slugFromPrompt(promptHint?: string): string {
   const firstLine = (promptHint ?? "").split(/\r?\n/).map((line) => line.trim()).find(Boolean) ?? "";

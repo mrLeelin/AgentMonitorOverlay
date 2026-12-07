@@ -89,6 +89,8 @@ export type NewTaskInput = {
   worktree?: { branch?: string; commit?: string };
   /** A top local lead (leadMode "local") gets one shared tree for itself and its cards unless this is false (2026-12-02). */
   leadWorktree?: boolean;
+  /** The selected local branch of the top lead's project. Omit to use the current checkout. */
+  leadBranch?: string;
 };
 
 /** 接续已有会话 (2026-11-05): a Claude session started outside Studio, as GET /api/claude/outside-sessions lists it. */
@@ -305,6 +307,9 @@ export interface StudioSettings {
    * 「使用独立工作树」 choice. An older Host leaves it out, and the UI then offers no such choice.
    */
   leadTrees?: true;
+  /** Supports choosing the starting branch of a top local lead. */
+  leadBranches?: true;
+  planeIntakeBranches?: true;
   /**
    * 设置 → 测试功能 → 开发界面目录 (2026-11-05, the user: iterate 全景's view without a release each time): a folder holding
    * a UI build (its index.html) the Host serves instead of the installed one; null when off. Kept in memory only, so

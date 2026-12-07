@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { createServer } from "node:http";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -150,6 +151,65 @@ test("takes three Plane tickets with one bot and opens each from its sidebar", a
   }
 });
 
+for (const useWorktree of [true, false]) test(`starts on the selected intake branch in the ${useWorktree ? "worktree" : "project directory"}`, async ({}, info) => {
+  const fixture = await planeFixture();
+  let studio: Studio | undefined;
+  try {
+    studio = await launchStudio();
+    const own = studio, { page } = own;
+    const workspace = await project(own, "PlaneBranchProject");
+    const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-C", cwd, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgsign=false", ...args], { windowsHide: true, encoding: "utf8" }).trim();
+    const originalBranch = git(workspace.path, "branch", "--show-current");
+    const startBranch = "feature/intake";
+    git(workspace.path, "switch", "-qc", startBranch);
+    git(workspace.path, "commit", "--allow-empty", "-qm", "Plane starting point");
+    const selectedCommit = git(workspace.path, "rev-parse", "HEAD");
+    git(workspace.path, "switch", "-q", originalBranch);
+    const bot = await createBot(own, workspace, "分支验证机器人");
+    await own.api("PUT", "/api/settings", { teamTasksEnabled: true });
+    await own.api("POST", "/api/team-board/plane/connect", { server: `http://127.0.0.1:${fixture.remotePort}`, token: fixture.token });
+    await own.api("POST", "/api/team-board/plane/select", { workspace: "demo", project: fixture.projectId });
+    const getJob = () => own.api<PlaneBotJob>("GET", `/api/team-board/plane/work-items/${fixture.itemId}/bot`);
+    await page.getByRole("navigation", { name: "范围" }).getByRole("button", { name: "团队任务", exact: true }).click();
+    await page.getByRole("button", { name: new RegExp(fixture.title) }).click();
+    await page.getByRole("button", { name: "交给 Bot", exact: true }).click();
+    const intake = page.getByRole("dialog", { name: "交给 Bot" });
+    await intake.getByRole("group", { name: "接单机器人" }).getByRole("button", { name: bot.name }).click();
+    await intake.getByRole("button", { name: "下一步" }).click();
+    await intake.getByRole("group", { name: "本地 Git 项目" }).getByRole("button", { name: /PlaneBranchProject/ }).click();
+    const branches = intake.getByRole("combobox", { name: "起始分支" });
+    await expect(branches).toHaveValue(originalBranch);
+    await branches.selectOption(startBranch);
+    const worktree = intake.getByRole("checkbox", { name: "创建独立工作树（worktree）" });
+    await expect(worktree).toBeChecked();
+    if (!useWorktree) {
+      await intake.evaluate((element) => { element.style.width = "500px"; document.documentElement.dataset.theme = "dark"; });
+      await worktree.uncheck();
+      await worktree.scrollIntoViewIfNeeded();
+      await expect(branches).toBeInViewport();
+      await expect(intake.getByText(`开工时把项目原目录切换到「${startBranch}」。接单后无法更改。`)).toBeVisible();
+    }
+    await capture(own, info, useWorktree ? "plane-intake-start-branch-worktree" : "plane-intake-start-branch-original");
+    expect(git(workspace.path, "branch", "--show-current")).toBe(originalBranch);
+    await intake.getByRole("button", { name: "开始接单" }).click();
+    await expect.poll(getJob).toMatchObject({ mode: "managed", useWorktree, startBranch, baseCommit: selectedCommit, rootTaskId: expect.any(String) });
+    const rootId = (await getJob()).rootTaskId!;
+    const lead = await firstSession(own, rootId);
+    expect(git(lead.cwd ?? workspace.path, "rev-parse", "HEAD")).toBe(selectedCommit);
+    expect(git(workspace.path, "branch", "--show-current")).toBe(useWorktree ? originalBranch : startBranch);
+    await expect.poll(async () => (await snapshot(own)).sessions.find((session) => session.id === lead.id)?.status).toBe("idle");
+    await submitMessage(own, lead.id, '[[mcp: task_plan_propose {"summary":"验证任务目录","tasks":[{"title":"读取选定分支"}]}]]');
+    const findWorker = async () => (await snapshot(own)).tasks.find((task) => task.managerTaskId === rootId);
+    await expect.poll(findWorker).toBeTruthy();
+    const worker = await firstSession(own, (await findWorker())!.id);
+    expect(worker.cwd).toBe(lead.cwd ?? workspace.path);
+    expect(worker.cwd === workspace.path).toBe(!useWorktree);
+  } finally {
+    await studio?.close();
+    await fixture.close();
+  }
+});
+
 for (const useWorktree of [true, false]) test(`keeps a manual Plane job in its ${useWorktree ? "worktree" : "project directory"} through review, requester rework and archive`, async ({}, info) => {
   test.setTimeout(210_000);
   const fixture = await planeFixture();
@@ -286,7 +346,7 @@ for (const useWorktree of [true, false]) test(`keeps a manual Plane job in its $
     const workingDirectory = dialog.getByText(worker.cwd!, { exact: true }).filter({ visible: true });
     if (useWorktree && !await workingDirectory.count()) await dialog.getByText(/执行工作树 · \d+ 项/).click();
     await expect(workingDirectory).toBeVisible();
-    await expect(dialog.getByText(`执行位置：${useWorktree ? "独立工作树" : "项目原目录"} · 接单后已锁定`)).toBeVisible();
+    await expect(dialog.getByText(`执行位置：${useWorktree ? "独立工作树" : "项目原目录"} · 起始分支 ${job.startBranch} · 接单后已锁定`)).toBeVisible();
     await expect(dialog.getByRole("checkbox", { name: /独立工作树/ })).toHaveCount(0);
     if (!useWorktree) await expect(dialog.getByRole("button", { name: "查看项目差异" })).toBeVisible();
     const opening = own.app.waitForEvent("window");

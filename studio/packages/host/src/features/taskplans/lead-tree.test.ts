@@ -222,6 +222,32 @@ it("keeps a lead whose project had no commit at its appointment, and that projec
   expect(await service.taskPlans.worktrees.prepareLead(lead.id)).toBeNull();
 }, 30_000);
 
+it("switches the original checkout only at start and preserves files Git refuses to overwrite", async () => {
+  repo(alpha.path);
+  const original = git(alpha.path, "branch", "--show-current");
+  git(alpha.path, "switch", "-qc", "feature/lead-start");
+  writeFileSync(join(alpha.path, "branch.txt"), "selected");
+  git(alpha.path, "add", "branch.txt");
+  git(alpha.path, "commit", "-qm", "selected branch");
+  const selected = git(alpha.path, "rev-parse", "HEAD");
+  git(alpha.path, "switch", "-q", original);
+  writeFileSync(join(alpha.path, "branch.txt"), "local");
+  const input = { title: "指定分支的主控", workspaceId: alpha.id, topicId: topic.id, lead: true, leadMode: "local" as const, leadWorktree: false, leadBranch: "feature/lead-start" };
+  await expect(service.tasks.createTask(input)).rejects.toThrow(/需要直接开始/);
+  const firstSession = { profileId: "p-ds" };
+  await expect(service.tasks.createTask({ ...input, firstSession, leadBranch: "missing~1" })).rejects.toThrow(/所选本地分支已不存在/);
+  await expect(service.tasks.createTask({ ...input, firstSession })).rejects.toThrow(/无法把项目原目录切换/);
+  expect(store.listTasks().some((task) => task.title === input.title)).toBe(false);
+  expect(git(alpha.path, "branch", "--show-current")).toBe(original);
+  expect(readFileSync(join(alpha.path, "branch.txt"), "utf8")).toBe("local");
+  rmSync(join(alpha.path, "branch.txt"));
+  const { task, session } = await service.tasks.createTask({ ...input, firstSession });
+  expect(session?.cwd ?? alpha.path).toBe(alpha.path);
+  expect(git(alpha.path, "rev-parse", "HEAD")).toBe(selected);
+  expect(usesLeadTree(store, task.id)).toBe(false);
+  expect(checkouts(alpha.path)).toBe(1);
+}, 20_000);
+
 it("records the tree with a Bot appointment or a plain task's upgrade to top lead, not for a lead under a manager or when turned off", async () => {
   repo(alpha.path);
   const bot = service.bots.save({ name: "带队", purpose: "安排并验收", memory: "", workspaceId: alpha.id, profileId: "p-ds", enabled: true });

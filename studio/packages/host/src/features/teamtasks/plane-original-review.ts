@@ -96,11 +96,11 @@ export class PlaneOriginalReviews {
     return saved?.checkout && current === branchRef(saved.checkout) ? branchRef(saved.branch) : null;
   }
 
-  remember(scope: Scope): void {
+  remember(scope: Scope, startBranch?: string): void {
     const saved = this.read(scope.taskId);
     if (saved?.scope.planHash === scope.planHash) return;
     const ref = this.developmentBranch(scope.path, true);
-    const branch = ref?.startsWith("refs/heads/") ? ref.slice("refs/heads/".length) : "";
+    const branch = startBranch ?? (ref?.startsWith("refs/heads/") ? ref.slice("refs/heads/".length) : "");
     this.save({ scope, resultId: "", branch, target: null, state: "pending" }, false);
   }
 

@@ -1,5 +1,5 @@
 import { useId, useState, type Dispatch, type ReactNode, type SetStateAction } from "react";
-import { supportsLeadRuntime, type HostEvent, type ModelProfile, type PlaneBotExecutionChoice, type PlaneBotJob, type StudioBot, type Task, type Workspace } from "@amo-studio/protocol";
+import { supportsLeadRuntime, type HostEvent, type ModelProfile, type PlaneBotExecutionChoice, type PlaneBotJob, type SessionForkOptions, type StudioBot, type Task, type Workspace } from "@amo-studio/protocol";
 import { BotAvatar } from "../bots/BotAvatar.js";
 import { focusCanvasTarget } from "../bots/lead-navigation.js";
 import { openReview } from "../gitreview/open.js";
@@ -8,6 +8,7 @@ import { useLiveResource } from "../host/live.js";
 import { Modal } from "../lib/Modal.js";
 import { Markdown } from "../lib/markdown.js";
 import { revealInExplorer } from "../lib/openin.js";
+import { useSettings } from "../settings/useSettings.js";
 import { TaskWorkflow } from "../task/TaskWorkflow.js";
 import { AcceptanceChecks } from "../task/AcceptanceChecks.js";
 import { teamBoardMessage } from "./SharedTeamBoard.js";
@@ -56,7 +57,7 @@ export function PlaneBotCanvasLink({ job }: { job: PlaneBotJob }) {
 
 export function PlaneBotExecutionLocation({ job }: { job: PlaneBotJob }) {
   if (!job.manualIntake) return null;
-  return <p className="side-note">执行位置：{job.useWorktree === false ? "项目原目录" : "独立工作树"} · 接单后已锁定</p>;
+  return <p className="side-note">执行位置：{job.useWorktree === false ? "项目原目录" : "独立工作树"}{job.startBranch ? ` · 起始分支 ${job.startBranch}` : ""} · 接单后已锁定</p>;
 }
 
 export function PlaneBotWritebackHistory({ job }: { job: PlaneBotJob }) {
@@ -263,6 +264,8 @@ export function PlaneBotIntakeDialog({ link, item, source, viewerId, projects, p
   const [botSearch, setBotSearch] = useState("");
   const [projectSearch, setProjectSearch] = useState("");
   const [useWorktree, setUseWorktree] = useState(true);
+  const [branchChoice, setBranchChoice] = useState<{ workspaceId: string; branch: string }>();
+  const settings = useSettings(link);
   const executionHintId = useId();
   const [step, setStep] = useState<"bot" | "project">("bot");
   const [error, setError] = useState("");
@@ -293,6 +296,26 @@ export function PlaneBotIntakeDialog({ link, item, source, viewerId, projects, p
   const botId = available.find((bot) => bot.id === (selectedBotId ?? declined?.botId))?.id ?? "";
   const defaultWorkspaceId = declined ? declined.workspaceId : projectId ?? (projects.length === 1 ? projects[0]!.id : undefined);
   const workspaceId = projects.find((project) => project.id === (selectedWorkspaceId ?? defaultWorkspaceId))?.id ?? "";
+  const branchWorkspace = settings?.planeIntakeBranches && !job && step === "project" ? workspaceId : "";
+  const [branchOptions, , reloadBranches] = useLiveResource<{ workspaceId: string; git?: SessionForkOptions["git"]; error?: string } | null>({
+    load: branchWorkspace ? async () => {
+      try {
+        const { git } = await call(link, "GET /api/workspaces/:id/git-options", { id: branchWorkspace });
+        return { workspaceId: branchWorkspace, git };
+      } catch (cause) {
+        return { workspaceId: branchWorkspace, error: teamBoardMessage(cause) };
+      }
+    } : null,
+    initial: null, reset: true,
+  }, [link, branchWorkspace]);
+  const branchState = branchOptions?.workspaceId === branchWorkspace ? branchOptions : null;
+  const git = branchState?.git;
+  const branches = git?.branches.filter((name) => !name.startsWith("amo/review/")) ?? [];
+  const currentBranch = git?.branch ?? "";
+  const selection = branchChoice?.workspaceId === workspaceId ? branchChoice.branch : undefined;
+  const branchUnavailable = !!selection && !!git && !branches.includes(selection);
+  const startBranch = git ? selection ?? (branches.includes(currentBranch) ? currentBranch : "") : "";
+  const branchReady = !branchWorkspace || !branchState?.error && !branchUnavailable && (!!git?.head || !!startBranch);
   const pending = job?.state === "awaiting-approval" ? job : null;
   const planHash = pending?.plan && pending.baseCommit ? pending.planHash : undefined;
   const update = async (action: () => Promise<PlaneBotJob>, openConversation = false) => {
@@ -307,7 +330,9 @@ export function PlaneBotIntakeDialog({ link, item, source, viewerId, projects, p
     catch (cause) { setError(teamBoardMessage(cause)); }
     finally { setBusy(false); reloadJob(); }
   };
-  const start = () => update(() => call(link, "POST /api/team-board/plane/work-items/:id/bot", { id: item.id }, { source, viewerId, botId, workspaceId, ...(!job ? { useWorktree } : {}) }), true);
+  const start = () => update(() => call(link, "POST /api/team-board/plane/work-items/:id/bot", { id: item.id }, {
+    source, viewerId, botId, workspaceId, ...(!job ? { useWorktree, ...(startBranch ? { startBranch } : {}) } : {}),
+  }), true);
   const approve = (planHash: string, execution?: PlaneBotExecutionChoice) => update(() => call(link, "POST /api/team-board/plane/work-items/:id/bot/approve", { id: item.id }, { source, viewerId, planHash, ...(execution ? { execution } : {}) }));
   const decline = (planHash: string) => update(() => call(link, "POST /api/team-board/plane/work-items/:id/bot/decline", { id: item.id }, { source, viewerId, planHash }));
   const selectedBot = available.find((bot) => bot.id === botId);
@@ -409,7 +434,10 @@ export function PlaneBotIntakeDialog({ link, item, source, viewerId, projects, p
           <div className="plane-project-picker" role="group" aria-label="本地 Git 项目">
             {matchingProjects.map((project) => {
               const pressed = workspaceId === project.id;
-              return <button key={project.id} type="button" className="plane-project-choice" aria-pressed={pressed} disabled={busy} title={project.path} onClick={() => setSelectedWorkspaceId(project.id)}>
+              return <button key={project.id} type="button" className="plane-project-choice" aria-pressed={pressed} disabled={busy} title={project.path} onClick={() => {
+                if (!pressed) setBranchChoice(undefined);
+                setSelectedWorkspaceId(project.id);
+              }}>
                 <span className="plane-project-icon" aria-hidden="true">
                   <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
                     <path d="M2.2 4.3a1.3 1.3 0 0 1 1.3-1.3h2.9l1.3 1.5h4.8a1.3 1.3 0 0 1 1.3 1.3v5.9a1.3 1.3 0 0 1-1.3 1.3H3.5a1.3 1.3 0 0 1-1.3-1.3z" />
@@ -427,12 +455,25 @@ export function PlaneBotIntakeDialog({ link, item, source, viewerId, projects, p
           {workspaceId && !matchingProjects.some((project) => project.id === workspaceId) && <span className="side-note">保留已选项目：{selectedProject?.name}</span>}
         </div>
         {!declined && <div className="plane-intake-execution">
+          {!!branchWorkspace && <label className="plane-intake-branch">
+            <span>起始分支</span>
+            <select className="field" value={startBranch} disabled={busy || !branches.length && !branchUnavailable}
+              onChange={(event) => setBranchChoice({ workspaceId, branch: event.target.value })}>
+              {branchUnavailable && <option value={startBranch} disabled>{startBranch}（已不存在）</option>}
+              {!branches.includes(currentBranch) && <option value="">
+                {!branchState ? "正在读取分支…" : branchState.error ? "读取失败" : git?.head ? currentBranch ? "当前开发分支" : `当前提交 · ${git.head.slice(0, 7)}` : "项目没有 Git 提交"}
+              </option>}
+              {branches.map((name) => <option key={name} value={name}>{name}</option>)}
+            </select>
+          </label>}
+          {branchState?.error && <p className="team-return-error" role="alert">{branchState.error} <button type="button" className="btn-ghost small" onClick={reloadBranches}>重试</button></p>}
           <label className="plane-intake-worktree">
             <input type="checkbox" checked={useWorktree} disabled={busy} aria-describedby={executionHintId} onChange={(event) => setUseWorktree(event.target.checked)} />
             <span>创建独立工作树（worktree）</span>
           </label>
           <p id={executionHintId} className="side-note" aria-live="polite">
-            {useWorktree ? "各执行任务在独立目录里工作。" : "执行任务直接使用项目原目录，改动会留在该目录。"}接单后无法更改。
+            {useWorktree ? "从所选分支创建工单的共享工作树。" : startBranch && startBranch !== currentBranch
+              ? `开工时把项目原目录切换到「${startBranch}」。` : "执行任务直接使用项目原目录，改动会留在该目录。"}接单后无法更改。
           </p>
         </div>}
         <p className="side-note">机器人可以接多张工单。执行名额已满时，新单会排队，有空位后自动开工。</p>
@@ -468,7 +509,7 @@ export function PlaneBotIntakeDialog({ link, item, source, viewerId, projects, p
       {job?.botTaskId && <button type="button" className="btn-ghost small" onClick={() => onOpen(job.botTaskId!, job.botSessionId ?? undefined)}>{job.jobId ? "打开 Bot 对话" : "查看 Bot 分析"}</button>}
       {choosing && step === "project" && <button type="button" className="btn-ghost small" disabled={busy} onClick={() => setStep("bot")}>上一步</button>}
       {choosing && step === "bot" && <button type="button" className="btn-primary small" disabled={busy || !botId} onClick={() => setStep("project")}>下一步</button>}
-      {choosing && step === "project" && <button type="button" className="btn-primary small" disabled={busy || !botId || !workspaceId} onClick={() => void start()}>{busy ? "正在接单…" : job?.state === "declined" ? "重新交给 Bot" : "开始接单"}</button>}
+      {choosing && step === "project" && <button type="button" className="btn-primary small" disabled={busy || !botId || !workspaceId || !branchReady} onClick={() => void start()}>{busy ? "正在接单…" : job?.state === "declined" ? "重新交给 Bot" : "开始接单"}</button>}
       {job?.canRetry && !job.taskId && !job.rootTaskId && <button type="button" className="btn-primary small" disabled={busy} onClick={() => void (job.manualIntake && job.jobId ? update(() => call(link, "POST /api/team-board/plane/bots/:id/jobs/:jobId/retry", { id: job.botId, jobId: job.jobId! }), true) : start())}>重试接单</button>}
       {job?.canRetry && job.rootTaskId && <button type="button" className="btn-ghost small" disabled={busy} onClick={() => void update(() => call(link, "POST /api/team-board/plane/bots/:id/jobs/:jobId/retry", { id: job.botId, jobId: job.jobId! }))}>{job.failureStage === "writeback" ? "核对并重试回写" : "重试分析"}</button>}
       {job?.canRetry && job.taskId && job.failureStage === "execution" && <button type="button" className="btn-ghost small" disabled={busy} onClick={() => void update(() => call(link, "POST /api/team-board/local/:id/bot/retry", { id: job.taskId! }))}>重试执行</button>}

@@ -624,4 +624,8 @@ export const MIGRATIONS: readonly Migration[] = [
   `
   ALTER TABLE sessions ADD COLUMN pending_handoff TEXT;
   `,
+  // 53: Manual Plane intake keeps the selected branch alongside its worktree policy.
+  `
+  ALTER TABLE plane_bot_jobs ADD COLUMN start_branch TEXT;
+  `,
 ];

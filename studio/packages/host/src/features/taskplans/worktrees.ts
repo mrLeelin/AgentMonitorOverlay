@@ -685,19 +685,19 @@ export class TaskPlanWorktrees {
 
   /**
    * A new top lead's execution policy (2026-12-02, at appointment): its shared trees, or with useTree false everyone in the
-   * project folder. Its own project gets the tree at HEAD now; a project without a commit runs in place, and another
+   * project folder. Its own project gets the tree at the selected commit or HEAD; a project without a commit runs in place, and another
    * project gets its tree at the first card there. Nothing happens for a lead with a manager or a Plane root.
    */
-  startLeadTree(rootId: Id, useTree = true): boolean {
+  startLeadTree(rootId: Id, useTree = true, baseCommit?: string): boolean {
     const root = this.liveTask(rootId);
     if (!root.lead || root.managerTaskId || planeManagedScope(this.store, rootId)) return false;
     if (!useTree) {
       keepLeadInProject(this.store, rootId);
       return false;
     }
-    // Its own project's place is fixed now: a tree at HEAD, or the project folder when there is no commit to start from.
+    // Fix the base at task creation so filing the task and starting its session later use the same commit.
     const workspace = this.store.getWorkspace(root.workspaceId);
-    const head = workspace && !isCommon(workspace) ? this.projectHead(root.workspaceId) : null;
+    const head = workspace && !isCommon(workspace) ? baseCommit ?? this.projectHead(root.workspaceId) : null;
     enableLeadTree(this.store, rootId, !head);
     // An earlier record wins (a repeated call never moves a lead that already reads in its folder into a tree).
     if (!usesLeadTree(this.store, rootId) || !head || leadHomeInPlace(this.store, rootId)) return false;

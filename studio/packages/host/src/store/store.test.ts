@@ -35,6 +35,7 @@ function removePlaneManagedSchema(store: Store): void {
     ALTER TABLE tasks DROP COLUMN lead_mode;
     DROP TABLE plane_bot_run_queue;
     ALTER TABLE plane_bot_jobs DROP COLUMN archived_at;
+    ALTER TABLE plane_bot_jobs DROP COLUMN start_branch;
     ALTER TABLE plane_bot_jobs DROP COLUMN use_worktree;
     ALTER TABLE plane_bot_jobs DROP COLUMN manual_intake;
     DROP TABLE plane_bot_managed_members;
@@ -114,7 +115,7 @@ describe("Store", () => {
     const old = makeStore(path);
     const { ws, task } = seed(old);
     old.updateTask(task.id, { column: "done" });
-    old.db.exec("ALTER TABLE sessions DROP COLUMN pending_handoff; ALTER TABLE tasks DROP COLUMN lead_mode; DROP TABLE plane_bot_run_queue; DELETE FROM schema_migrations WHERE version >= 49;");
+    old.db.exec("ALTER TABLE plane_bot_jobs DROP COLUMN start_branch; ALTER TABLE sessions DROP COLUMN pending_handoff; ALTER TABLE tasks DROP COLUMN lead_mode; DROP TABLE plane_bot_run_queue; DELETE FROM schema_migrations WHERE version >= 49;");
     const add = old.db.prepare(`INSERT INTO plane_bot_jobs
       (id, request_id, source, viewer_id, item_id, bot_id, workspace_id, prompt, item_data, manual_intake, root_task_id, sent_result_id, archived_at)
       VALUES (?, ?, 'source', 'viewer', ?, 'bot', ?, '', '{}', 1, ?, ?, ?)`);
@@ -136,7 +137,7 @@ describe("Store", () => {
     const old = makeStore(path);
     const workspace = old.addWorkspace({ path: "C:/sandbox/local", name: "local" });
     const legacy = old.createTask({ title: "旧主控", workspaceId: workspace.id, lead: true });
-    old.db.exec("ALTER TABLE sessions DROP COLUMN pending_handoff; ALTER TABLE tasks DROP COLUMN lead_mode; DELETE FROM schema_migrations WHERE version >= 50;");
+    old.db.exec("ALTER TABLE plane_bot_jobs DROP COLUMN start_branch; ALTER TABLE sessions DROP COLUMN pending_handoff; ALTER TABLE tasks DROP COLUMN lead_mode; DELETE FROM schema_migrations WHERE version >= 50;");
     open.pop()!.close();
 
     const store = makeStore(path);
@@ -261,7 +262,7 @@ describe("Store", () => {
 
     const migrated = makeStore(path);
     expect(migrated.schemaVersion()).toBe(MIGRATIONS.length);
-    expect(migrated.db.prepare("SELECT * FROM plane_bot_jobs WHERE id = 'job'").get()).toEqual({ ...existing, check_result_id: null, check_request_id: null, root_task_id: null, approved_plan_hash: null, planned_project_path: null, manual_intake: 0, use_worktree: 1, archived_at: null });
+    expect(migrated.db.prepare("SELECT * FROM plane_bot_jobs WHERE id = 'job'").get()).toEqual({ ...existing, check_result_id: null, check_request_id: null, root_task_id: null, approved_plan_hash: null, planned_project_path: null, manual_intake: 0, use_worktree: 1, archived_at: null, start_branch: null });
   });
 
   it("adds deferred first-message attachment storage without changing existing task data", () => {

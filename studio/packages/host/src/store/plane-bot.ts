@@ -17,7 +17,7 @@ export function planeSelfTestTask(store: Store, taskId: Id | null): { rootTaskId
 export const planeSelfTestOwner = (store: Store, taskId: Id | null) => planeSelfTestTask(store, taskId)?.rootTaskId;
 export const registerPlaneSelfTest = (store: Store, taskId: Id, rootTaskId: Id, cwd: string) => store.setKv(PLANE_SELF_TEST_KEY + taskId, JSON.stringify({ rootTaskId, cwd }));
 
-export type PlaneManagedScope = { job_id: Id; root_task_id: Id; approved_at: string | null; plan_hash: string; base_commit: string; workspace_id: Id; project_path: string; use_worktree: number };
+export type PlaneManagedScope = { job_id: Id; root_task_id: Id; approved_at: string | null; plan_hash: string; base_commit: string; workspace_id: Id; project_path: string; use_worktree: number; start_branch?: string | null };
 
 const SHARED_UNITY_KEY = "plane-bot.shared-unity:";
 export const registerPlaneSharedUnity = (store: Store, rootTaskId: Id) => store.setKv(SHARED_UNITY_KEY + rootTaskId, "2");
@@ -48,7 +48,7 @@ export function planeManagedScope(store: Store, taskId: Id): PlaneManagedScope |
     SELECT id, manager_task_id FROM tasks WHERE id = ?
     UNION SELECT t.id, t.manager_task_id FROM tasks t JOIN chain c ON t.id = c.parent
   )
-  SELECT a.job_id, j.root_task_id, j.approved_at, a.plan_hash, a.base_commit, a.workspace_id, a.project_path, j.use_worktree
+  SELECT a.job_id, j.root_task_id, j.approved_at, a.plan_hash, a.base_commit, a.workspace_id, a.project_path, j.use_worktree, j.start_branch
   FROM chain JOIN plane_bot_jobs j ON j.root_task_id = chain.id
   JOIN plane_bot_approvals a ON a.job_id = j.id AND a.plan_hash = j.approved_plan_hash`).get(taskId) as PlaneManagedScope | undefined;
 }
@@ -82,11 +82,11 @@ export function planeProjectPathBlocked(path: string, baseCommit: string): strin
   return null;
 }
 
-function onPlaneReviewBranch(path: string): boolean {
+function checkedOutBranch(path: string): string | null {
   try {
-    return execFileSync("git", ["symbolic-ref", "--quiet", "HEAD"], { cwd: path, encoding: "utf8", windowsHide: true, timeout: 5000, stdio: ["ignore", "pipe", "ignore"] }).startsWith("refs/heads/amo/review/");
+    return execFileSync("git", ["symbolic-ref", "--quiet", "HEAD"], { cwd: path, encoding: "utf8", windowsHide: true, timeout: 5000, stdio: ["ignore", "pipe", "ignore"] }).trim();
   } catch {
-    return false;
+    return null;
   }
 }
 
@@ -94,7 +94,11 @@ export function assertPlaneManagedBase(store: Store, scope: PlaneManagedScope): 
   if (!scope.approved_at) throw new HostError("conflict", "Plane 计划正在重新确认，请在工单上批准新版后继续。");
   const workspace = store.getWorkspace(scope.workspace_id);
   const ref = scope.use_worktree ? scope.base_commit : "HEAD";
-  if (workspace && !scope.use_worktree && onPlaneReviewBranch(workspace.path)) throw new HostError("conflict", "原工程正在试跑 Plane 验收版本，请先切回开发再继续原目录执行。");
+  const branch = workspace && !scope.use_worktree ? checkedOutBranch(workspace.path) : null;
+  if (branch?.startsWith("refs/heads/amo/review/")) throw new HostError("conflict", "原工程正在试跑 Plane 验收版本，请先切回开发再继续原目录执行。");
+  if (!scope.use_worktree && scope.start_branch && branch !== `refs/heads/${scope.start_branch}`) {
+    throw new HostError("conflict", `请先将项目原目录切回工单的起始分支「${scope.start_branch}」。`);
+  }
   if (!workspace || workspace.archivedAt || workspace.path !== scope.project_path || planeGitHead(workspace.path, ref) !== scope.base_commit) {
     throw new HostError("conflict", "Plane 批准的项目或 Git 基准已变化，请重新分析并批准计划。");
   }

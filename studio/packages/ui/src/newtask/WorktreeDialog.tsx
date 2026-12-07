@@ -1,8 +1,8 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import type { SessionForkOptions } from "@amo-studio/protocol";
 import { call, type HostLink } from "../host/client.js";
 import { Modal } from "../lib/Modal.js";
-import { IconBranch, IconWorktree } from "../chat/icons.js";
+import { IconBranch, IconCheck, IconWorktree } from "../chat/icons.js";
 import type { WorktreeChoice } from "./draft.js";
 import "./worktree.css";
 
@@ -87,32 +87,86 @@ export function WorktreeDialog({ link, workspaceId, choice, onClose, onApply }: 
   );
 }
 
-/** Confirmation dialog for local-lead shared worktree, anchored to the same worktree button as ordinary tasks. */
-export function LeadWorktreeDialog({ enabled, onClose, onApply }: {
+/** The local lead and its cards share the selected project's checkout. */
+export function LeadWorktreeDialog({ link, workspaceId, enabled, selectedBranch, onClose, onApply }: {
+  link: HostLink;
+  workspaceId?: string;
   enabled: boolean;
+  selectedBranch?: string;
   onClose(): void;
-  onApply(enabled: boolean): void;
+  onApply(enabled: boolean, branch?: string): void;
 }) {
   const [next, setNext] = useState(enabled);
+  const [options, setOptions] = useState<SessionForkOptions>();
+  const [selection, setSelection] = useState(selectedBranch);
+  const [error, setError] = useState("");
+  const [attempt, setAttempt] = useState(0);
+  const group = useId();
+  useEffect(() => {
+    if (!workspaceId) return;
+    let active = true;
+    void call(link, "GET /api/workspaces/:id/git-options", { id: workspaceId }).then(
+      (result) => { if (active) setOptions(result); },
+      (err: unknown) => { if (active) setError(err instanceof Error ? err.message : String(err)); },
+    );
+    return () => { active = false; };
+  }, [link, workspaceId, attempt]);
+
+  const git = options?.git;
+  const branches = git?.branches ?? [];
+  const current = git?.branch ?? "";
+  const branch = selection ?? current;
+  const unavailable = !!selection && !!options && !branches.includes(selection);
+  const ready = (!workspaceId || !!options) && !unavailable;
+  const switchesBranch = !!branch && branch !== current;
+  const headLabel = git?.head ? `当前提交 · ${git.head.slice(0, 7)}` : "当前目录";
   return (
     <Modal label="分支与工作树" className="worktree-dialog" backdropClassName="worktree-backdrop" testId="draft-worktree-dialog" onClose={onClose} portal onSubmit={(e) => {
       e.preventDefault();
-      onApply(next);
+      if (ready) onApply(next, branch && branches.includes(branch) && (next || switchesBranch) ? branch : undefined);
     }}>
       <div className="modal-title">分支与工作树</div>
       <div className="worktree-settings">
+        {!!branches.length && (
+          <fieldset className="worktree-branches">
+            <legend>起始分支</legend>
+            <div className="worktree-branch-list">
+              {(branches.includes(current) ? branches : [current, ...branches]).map((name) => (
+                <label className="worktree-branch-option" key={name}>
+                  <input type="radio" name={group} checked={!unavailable && branch === name} onChange={() => setSelection(name)} />
+                  <IconBranch />
+                  <span title={name || headLabel}>{name || headLabel}</span>
+                  {!unavailable && branch === name && <IconCheck />}
+                </label>
+              ))}
+            </div>
+          </fieldset>
+        )}
         <label className="worktree-row">
           <IconWorktree />
           <span>使用独立工作树</span>
           <input className="worktree-switch" type="checkbox" role="switch" checked={next} onChange={(e) => setNext(e.target.checked)} data-testid="draft-lead-worktree" />
         </label>
       </div>
+      {workspaceId && !options && !error && <div className="worktree-hint" role="status">正在读取分支…</div>}
+      {options && !branches.length && !unavailable && <div className="worktree-hint">这个项目没有可选的本地分支。</div>}
+      {unavailable && (
+        <div className="worktree-error" role="alert">
+          所选分支「{selection}」已不存在。
+          <button type="button" className="btn-ghost" onClick={() => setSelection(undefined)}>使用当前{current ? "分支" : "目录"}</button>
+        </div>
+      )}
+      {error && <div className="worktree-error" role="alert">{error}</div>}
       <div className="worktree-hint">
-        {next ? "Git 项目里主控和执行任务共用一棵工作树，主控只读。原目录的未提交改动留在原处。" : "主控和执行任务都在项目原目录中运行。"}
+        {next ? "从所选分支创建主控与执行任务共用的工作树。原目录的未提交改动留在原处。" : switchesBranch ? `开始任务时，项目原目录将切换到「${branch}」。` : "主控和执行任务都在项目原目录中运行。"}
       </div>
       <div className="worktree-actions">
         <button type="button" className="btn-ghost" onClick={onClose}>取消</button>
-        <button type="submit" className="btn-primary">应用</button>
+        {error ? (
+          <button type="button" className="btn-primary" onClick={() => { setError(""); setAttempt((n) => n + 1); }}>重试</button>
+        ) : (
+          <button type="submit" className="btn-primary" disabled={!ready}>应用</button>
+        )}
       </div>
     </Modal>
   );

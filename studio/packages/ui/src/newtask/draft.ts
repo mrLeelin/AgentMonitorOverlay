@@ -26,6 +26,7 @@ export interface TaskDraft {
   routingGroupId?: string | null;
   /** 总主控的共享执行树 (2026-12-02): false keeps the lead and its cards in the project folder; unset means one shared tree. */
   leadWorktree?: false;
+  leadBranch?: string;
   /** Explicit Goal mode; the first sentence is the native objective. */
   goal?: DraftGoal;
   /** The Bot selected to start the task's first session. */
@@ -58,7 +59,11 @@ function load(profiles: readonly ModelProfile[]): TaskDraft {
       topicId: typeof d.topicId === "string" ? d.topicId : null,
       pick,
       options: d.options && typeof d.options === "object" ? d.options : {},
-      ...(d.localLead === true && typeof d.topicId === "string" && d.topicId ? { localLead: true, ...(d.leadWorktree === false ? { leadWorktree: false as const } : {}) } : {}),
+      ...(d.localLead === true && typeof d.topicId === "string" && d.topicId ? {
+        localLead: true,
+        ...(d.leadWorktree === false ? { leadWorktree: false as const } : {}),
+        ...(typeof d.projectId === "string" && typeof d.leadBranch === "string" && d.leadBranch ? { leadBranch: d.leadBranch } : {}),
+      } : {}),
       ...(d.goal && typeof d.goal === "object" ? { goal: { tokenBudget: typeof d.goal.tokenBudget === "string" ? d.goal.tokenBudget : "", roundBudget: typeof d.goal.roundBudget === "string" ? d.goal.roundBudget : "" } } : {}),
       ...(typeof d.executor?.id === "string" && typeof d.executor.name === "string" ? { executor: { id: d.executor.id, name: d.executor.name } } : {}),
       ...(d.refs && typeof d.refs === "object" ? { refs: cleanRefs(d.refs) } : {}),
@@ -128,6 +133,7 @@ export function useTaskDraft(profiles: readonly ModelProfile[], initial?: Partia
     setDraft((cur) => {
       const next = { ...cur, ...patch };
       if (!next.topicId) delete next.localLead;
+      if (!next.localLead || next.projectId !== cur.projectId) delete next.leadBranch;
       if (patch.pick && patch.pick.profileId !== cur.pick.profileId) next.options = {};
       if (!isolated) save(next);
       return next;
@@ -173,7 +179,13 @@ export async function submitDraft(link: HostLink, draft: TaskDraft, file: boolea
     ...(draft.title.trim() ? { title: draft.title.trim() } : file || goal ? { title: text.split("\n")[0]!.slice(0, 60) } : {}),
     workspaceId: draft.projectId,
     topicId: draft.topicId,
-    ...(localLead ? { lead: true, leadMode: "local" as const, ...(draft.routingGroupId ? { routingGroupId: draft.routingGroupId } : {}), ...(draft.leadWorktree === false ? { leadWorktree: false } : {}) } : {}),
+    ...(localLead ? {
+      lead: true,
+      leadMode: "local" as const,
+      ...(draft.routingGroupId ? { routingGroupId: draft.routingGroupId } : {}),
+      ...(draft.leadWorktree === false ? { leadWorktree: false } : {}),
+      ...(draft.leadBranch ? { leadBranch: draft.leadBranch } : {}),
+    } : {}),
     // The native setter may fail after the task exists. Keep the objective visible on that task too.
     ...(goal ? { description: text } : {}),
     ...(worktree ? { worktree } : {}),

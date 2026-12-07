@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { expect, test } from "@playwright/test";
 import type { CanvasDoc, DecisionRequest, Session, SessionItem, StateSnapshot, Task, TaskResult, Topic, Workspace } from "@amo-studio/protocol";
 import { capture, firstSession, items, project, resultIn, snapshot, submitMessage } from "../support/bot-lead-local.js";
@@ -6,6 +7,8 @@ import { launchStudio, screenshot, type Studio } from "../support/studio.js";
 
 let studio: Studio | undefined;
 test.afterEach(async () => { await studio?.close(); studio = undefined; });
+
+const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-c", "user.name=AMO test", "-c", "user.email=studio@example.invalid", "-c", "commit.gpgsign=false", ...args], { cwd, windowsHide: true, encoding: "utf8" }).trim();
 
 test("coordinator progress stays local while formal delivery still wakes the upstream lead", async () => {
   studio = await launchStudio();
@@ -44,6 +47,12 @@ test("a local lead created from the new-task form dispatches work and delivers i
   const own = studio;
   const { page, app } = own;
   const ws = await project(own, "managed-workflow");
+  const original = git(ws.path, "branch", "--show-current");
+  const originalHead = git(ws.path, "rev-parse", "HEAD");
+  git(ws.path, "switch", "-qc", "feature/lead-start");
+  git(ws.path, "commit", "-qm", "Lead starting point", "--allow-empty");
+  const selectedHead = git(ws.path, "rev-parse", "HEAD");
+  git(ws.path, "switch", "-q", original);
   const topic = await own.api<Topic>("POST", "/api/topics", { title: "投币小游戏", workspaceIds: [ws.id] });
   const title = "投币小游戏音效验收";
   const soundTitle = "投币音效";
@@ -68,7 +77,13 @@ test("a local lead created from the new-task form dispatches work and delivers i
   await expect(worktreeBtn).toContainText("独立工作树");
   await worktreeBtn.click();
   await expect(page.getByTestId("draft-lead-worktree")).toBeChecked();
-  await page.getByTestId("draft-worktree-dialog").getByRole("button", { name: "取消" }).click();
+  const branches = page.getByTestId("draft-worktree-dialog");
+  await expect(branches.getByRole("radio", { name: original, exact: true })).toBeChecked();
+  await branches.getByText("feature/lead-start", { exact: true }).click();
+  await expect(branches.getByRole("radio", { name: "feature/lead-start" })).toBeChecked();
+  await capture(own, info, "newtask-lead-starting-branch");
+  await branches.getByRole("button", { name: "应用" }).click();
+  await expect(worktreeBtn).toContainText("feature/lead-start");
   await expect(page.getByText("机器人带队", { exact: true })).toHaveCount(0);
   await capture(own, info, "managed-workflow-new-local-lead");
   await page.getByTestId("draft-start").click();
@@ -79,6 +94,9 @@ test("a local lead created from the new-task form dispatches work and delivers i
   expect(root.botLead).toBeUndefined();
   const rootSession = await firstSession(own, root.id);
   expect(rootSession).toMatchObject({ profileId: "codex-mock", options: { permission: "read-only" } });
+  expect(rootSession.cwd).not.toBe(ws.path);
+  expect(git(rootSession.cwd!, "rev-parse", "HEAD")).toBe(selectedHead);
+  expect(git(ws.path, "rev-parse", "HEAD")).toBe(originalHead);
   expect(rootSession.botLeadTerm).toBeUndefined();
   expect(rootSession.cwd).toMatch(/[\\/]worktree$/);
   await expect(page.getByTestId("env-facts")).toContainText("执行树");
@@ -124,6 +142,41 @@ test("a local lead created from the new-task form dispatches work and delivers i
   await rootDelivery.getByRole("button", { name: "验收通过", exact: true }).click();
   expect(await resultIn(own, root.id, "accepted", 30_000)).toMatchObject({ id: final.id, reviewedBy: "user" });
   expect((await snapshot(own)).sessions.filter((session) => session.taskId === root.id)).toHaveLength(1);
+});
+
+test("a local lead can start on a different branch in the project folder", async ({}, info) => {
+  studio = await launchStudio();
+  const { page } = studio;
+  const ws = await project(studio, "lead-branch-in-place");
+  const original = git(ws.path, "branch", "--show-current");
+  const branch = "feature/in-place";
+  git(ws.path, "branch", branch);
+  const topic = await studio.api<Topic>("POST", "/api/topics", { title: "原目录切换分支", workspaceIds: [ws.id] });
+  await page.getByTestId(`scope-topic-${topic.title}`).click();
+  await page.getByRole("button", { name: "+ 新任务", exact: true }).click();
+  await expectDraftProject(page, ws.name);
+  await page.evaluate(() => { document.documentElement.dataset.theme = "dark"; });
+  const title = "在项目原目录开始";
+  await page.getByLabel("第一句话").fill(title);
+  await page.getByTestId("draft-lead").check();
+
+  const button = page.getByTestId("draft-worktree-open");
+  const picker = page.getByTestId("draft-worktree-dialog");
+  await button.click();
+  await picker.getByText(branch, { exact: true }).click();
+  await picker.getByTestId("draft-lead-worktree").uncheck();
+  await expect(picker.getByRole("radio", { name: branch })).toBeChecked();
+  await capture(studio, info, "newtask-lead-starting-branch-in-place");
+  await picker.getByRole("button", { name: "应用" }).click();
+  await expect(button).toContainText(branch);
+  expect(git(ws.path, "branch", "--show-current")).toBe(original);
+
+  await page.getByTestId("draft-start").click();
+  await expect(page.getByTestId("task-title")).toContainText(title);
+  const task = (await snapshot(studio)).tasks.find((row) => row.title === title)!;
+  expect((await firstSession(studio, task.id)).cwd ?? ws.path).toBe(ws.path);
+  expect(git(ws.path, "branch", "--show-current")).toBe(branch);
+  expect(git(ws.path, "worktree", "list", "--porcelain").match(/^worktree /gm)).toHaveLength(1);
 });
 
 test("routed business questions wait with the manager while unrelated person decisions stay visible", async () => {

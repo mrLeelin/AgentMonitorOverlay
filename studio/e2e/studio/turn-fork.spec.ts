@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test } from "@playwright/test";
+import { DEFAULT_WORKTREE_SETTINGS } from "@amo-studio/protocol";
 import type { Session, SessionItem, StateSnapshot, Task, Workspace } from "@amo-studio/protocol";
 import { fillDraftTitle, pickDraftProject } from "../support/newtask.js";
 import { launchStudio, screenshot, type Studio } from "../support/studio.js";
@@ -87,6 +88,7 @@ test("历史回复分支接口从指定轮次在当前目录或新工作树继�
 
 test("新建任务从附件旁设置分支，并在所选分支的工作树启动", async () => {
   studio = await launchStudio({ taskSidebar: false });
+  await studio.api("PUT", "/api/settings", { worktrees: { ...DEFAULT_WORKTREE_SETTINGS, branchNaming: "detached" } });
   const { page, app } = studio;
   const { repo, dir } = repository(studio);
   const workspace = await studio.api<Workspace>("POST", "/api/workspaces", { path: dir });

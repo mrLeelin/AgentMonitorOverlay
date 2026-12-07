@@ -31,7 +31,7 @@ export type PlaneBoardIdentity = { id: string; name: string };
 export type PlaneTaskReference = { url: string; number?: string; title?: string; creator?: string; creatorAvatarUrl?: string | null };
 export type PlanePersonalDraft = Pick<NewTaskInput, "title" | "lead" | "firstMessage" | "firstSession" | "worktree">;
 export type PlanePersonalTask = { task: Task; session: Session | null; existing: boolean; assignee: string };
-export type PlaneBotIntake = { source: string; viewerId: string; botId: string; workspaceId: string; topicId?: string; useWorktree?: boolean };
+export type PlaneBotIntake = { source: string; viewerId: string; botId: string; workspaceId: string; topicId?: string; useWorktree?: boolean; startBranch?: string };
 /** Missing selection preserves the independent workflow for existing clients and approved work. */
 export type PlaneBotExecutionChoice =
   | { mode: "independent" }
@@ -104,6 +104,7 @@ export type PlaneBotJob = {
   requestTaskIds?: string[];
   manualIntake?: boolean;
   useWorktree?: boolean;
+  startBranch?: string;
   topicId?: string | null;
   decisions?: DecisionRequest[];
   requests?: Array<Extract<SessionItem, { type: "approval" | "question" }>>;

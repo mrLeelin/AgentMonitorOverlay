@@ -659,7 +659,7 @@ it("moves a Plane job's questions and rework to the new lead and reopens the cur
   // Simulate a 50-era DB where the work order still referenced the original Bot after a completed handoff.
   const frozen = host.teamTasks.board.approvedPlan(rootId);
   store.db.prepare("UPDATE plane_bot_jobs SET bot_id = ? WHERE id = ?").run(bot.id, job.jobId!);
-  store.db.exec("DELETE FROM schema_migrations WHERE version = 51;");
+  store.db.exec("ALTER TABLE plane_bot_jobs DROP COLUMN start_branch; ALTER TABLE sessions DROP COLUMN pending_handoff; DELETE FROM schema_migrations WHERE version >= 51;");
   await close();
   const migrated = start(root, true);
   expect(migrated.store.db.prepare("SELECT bot_id FROM plane_bot_jobs WHERE id = ?").get(job.jobId!)).toEqual({ bot_id: next.id });
@@ -1128,12 +1128,20 @@ it("recovers a saved manual intake once the Host can start Bot sessions", async 
 
 it("preserves a Bot's queued job across restart without occupying another Bot's slots", async () => {
   const previous = prepare(undefined, undefined, false);
-  const { host, jobs, request } = previous;
+  const { host, jobs, request, git } = previous;
   const otherBot = host.bots.save({ name: "其他机器人", purpose: "处理独立工单", memory: "", profileId: "test", workspaceId: null, enabled: true });
   const [first, second] = await Promise.all([jobs.intake(itemId, request), jobs.intake(otherItemId, request)]);
   host.bots.save({ changes: { preferences: { ...DEFAULT_BOT_PREFERENCES, planeConcurrency: 1 } } }, request.botId);
-  const waiting = await jobs.intake(thirdItemId, request);
-  expect(waiting).toMatchObject({ state: "queued", botId: request.botId });
+  const commit = (...args: string[]) => git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-qm", ...args);
+  git("switch", "-qc", "feature/queued");
+  commit("intake base");
+  const selected = git("rev-parse", "HEAD");
+  git("switch", "-q", "main");
+  const waiting = await jobs.intake(thirdItemId, { ...request, startBranch: "feature/queued" });
+  expect(waiting).toMatchObject({ state: "queued", botId: request.botId, startBranch: "feature/queued" });
+  git("switch", "-q", "feature/queued");
+  commit("branch advanced after intake");
+  git("switch", "-q", "main");
   const independent = await jobs.intake(fourthItemId, { ...request, botId: otherBot.id });
   expect(independent).toMatchObject({ state: "executing", botId: otherBot.id });
   await host.botLeads.flush();
@@ -1148,9 +1156,13 @@ it("preserves a Bot's queued job across restart without occupying another Bot's 
   expect((await restored.jobs.forBot(request.botId, true)).map((job) => job.jobId).sort()).toEqual([first.jobId, second.jobId, waiting.jobId].sort());
   const claim = vi.spyOn(restored.host.teamTasks.board, "startPlaneBotItem");
   restored.host.bots.save({ changes: { preferences: { ...DEFAULT_BOT_PREFERENCES, planeConcurrency: 3 } } }, request.botId);
-  await vi.waitFor(async () => expect(await restored.jobs.forItem(thirdItemId)).toMatchObject({ jobId: waiting.jobId, state: "executing", rootTaskId: expect.any(String) }), waitOptions);
+  await vi.waitFor(async () => expect(await restored.jobs.forItem(thirdItemId)).toMatchObject({ jobId: waiting.jobId, state: "executing", baseCommit: selected, startBranch: "feature/queued", rootTaskId: expect.any(String) }), waitOptions);
   expect(claim).not.toHaveBeenCalled();
   await restored.host.botLeads.flush();
+  const active = (await restored.jobs.forItem(thirdItemId))!;
+  const lead = restored.store.listSessions({ taskId: active.rootTaskId! })[0]!;
+  expect(gitAt(lead.cwd!, "rev-parse", "HEAD")).toBe(selected);
+  expect(git("branch", "--show-current")).toBe("main");
 }, 20_000);
 
 it("keeps a disabled Bot's queue on hold and skips a Plane job cancelled before its slot opens", async () => {
@@ -1176,6 +1188,25 @@ it("keeps a disabled Bot's queue on hold and skips a Plane job cancelled before 
   expect(claim).not.toHaveBeenCalled();
   await host.botLeads.flush();
 }, 15_000);
+
+it("defers an original-directory branch switch until the job gets a slot", async () => {
+  const { host, jobs, request, git } = prepare(undefined, undefined, false);
+  git("branch", "feature/queued-original");
+  host.bots.save({ changes: { preferences: { ...DEFAULT_BOT_PREFERENCES, planeConcurrency: 1 } } }, request.botId);
+  expect(await jobs.intake(itemId, request)).toMatchObject({ state: "executing" });
+  expect(await jobs.intake(otherItemId, { ...request, useWorktree: false, startBranch: "feature/queued-original" }))
+    .toMatchObject({ state: "queued", startBranch: "feature/queued-original" });
+  expect(git("branch", "--show-current")).toBe("main");
+  host.bots.save({ changes: { preferences: { ...DEFAULT_BOT_PREFERENCES, planeConcurrency: 2 } } }, request.botId);
+  await vi.waitFor(async () => expect(await jobs.forItem(otherItemId)).toMatchObject({ state: "executing", startBranch: "feature/queued-original" }), waitOptions);
+  expect(git("branch", "--show-current")).toBe("feature/queued-original");
+  await host.botLeads.flush();
+
+  host.bots.save({ changes: { preferences: { ...DEFAULT_BOT_PREFERENCES, planeConcurrency: 3 } } }, request.botId);
+  expect(await jobs.intake(thirdItemId, { ...request, useWorktree: false, startBranch: "main" }))
+    .toMatchObject({ state: "failed", error: expect.stringContaining("另一张执行中的工单") });
+  expect(git("branch", "--show-current")).toBe("feature/queued-original");
+}, 25_000);
 
 async function waitForPlan(jobs: HostService["teamTasks"]["planeBots"], id = itemId) {
   return vi.waitFor(async () => {

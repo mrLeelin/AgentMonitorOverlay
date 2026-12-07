@@ -8,11 +8,12 @@ import { HostError, textPreview } from "../../core/shared.js";
 import { underIncludingArchived } from "../../store/lead-tree.js";
 import { assertPlaneManagedBase, inPlaneBotWorktree, planeBotWorkerSession, planeGitHead, planeManagedScope, planeProjectPathBlocked, planeSelfTestOwner, planeWorktreeRetentionDays, registerPlaneSharedTree, registerPlaneSharedUnity, usesPlaneLeadTree, usesPlaneSharedCheckout, usesPlaneSharedUnity, type PlaneManagedScope } from "../../store/plane-bot.js";
 import { git, parseNameStatus } from "../gitreview/git.js";
-import { forkGitOptions } from "../sessions/fork-worktree.js";
+import { forkGitOptions, resolveLocalBranch, resolveProjectBranch, switchProjectBranch } from "../sessions/fork-worktree.js";
 import { approvedPlanReference, PlaneWritebackReceiptPending, type TeamBoardHost } from "./board.js";
 import type { PlaneBotFeedback } from "./plane-bot-feedback.js";
 import type { PlaneOriginalReview, PlaneOriginalReviewAction, PlaneUnityBotReport, PlaneUnityBuildTarget, PlaneUnityReviewInput, PlaneUnityRun, TaskAcceptanceCheck } from "@amo-studio/protocol";
 import { PlaneOriginalReviews } from "./plane-original-review.js";
+import { reviewRoot } from "./plane-original-review-git.js";
 import { PlaneOriginalSelfTest } from "./plane-original-self-test.js";
 import { PlaneUnityReviews, type UnityCandidate } from "./plane-unity-review.js";
 import { resolveUnityLayout } from "./plane-unity-layout.js";
@@ -20,6 +21,7 @@ import { resolveUnityLayout } from "./plane-unity-layout.js";
 type JobRow = {
   manual_intake: number;
   use_worktree: number;
+  start_branch: string | null;
   id: string; request_id: string; source: string; viewer_id: string; item_id: string; bot_id: string;
   workspace_id: string; topic_id: string | null; prompt: string; item_data: string; task_id: string | null;
   sent_result_id: string | null; comment_id: string | null; error: string | null;
@@ -205,6 +207,7 @@ export class PlaneBotJobs {
   private readonly originalReviews: PlaneOriginalReviews;
   readonly unityReviews: PlaneUnityReviews;
   private readonly pendingOriginalReviews = new Set<string>();
+  private readonly startingOriginalCheckouts = new Map<string, Promise<void>>();
   private readonly stallTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private readonly writebackTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private readonly intakeTimers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -228,7 +231,9 @@ export class PlaneBotJobs {
   }
 
   private managedBase(path: string, job: JobRow): string | null {
+    if (job.start_branch && job.use_worktree) return job.base_commit ? planeGitHead(path, job.base_commit) : null;
     const branch = this.originalReviews.developmentBranch(path, !!job.use_worktree);
+    if (job.start_branch && branch !== `refs/heads/${job.start_branch}`) return null;
     return branch ? planeGitHead(path, branch) : null;
   }
 
@@ -913,6 +918,10 @@ export class PlaneBotJobs {
     if (existing?.root_task_id) return this.reopenIntake(existing);
     const legacy = existing && !existing.task_id && !existing.base_commit;
     if (existing && !existing.declined_at && !legacy) return this.reopenIntake(existing);
+    const startBranch = existing ? undefined : input.startBranch;
+    if (startBranch !== undefined && (typeof startBranch !== "string" || !startBranch || startBranch.startsWith("amo/review/"))) {
+      throw new HostError("bad_request", "请选择一个本地开发分支。");
+    }
     const { botId, workspaceId } = legacy ? { botId: existing.bot_id, workspaceId: existing.workspace_id } : input;
     const topicId = legacy ? existing.topic_id : existing ? input.topicId : null;
     const workspace = this.store.getWorkspace(workspaceId);
@@ -921,7 +930,8 @@ export class PlaneBotJobs {
     const freshIntake = !legacy || !!existing?.declined_at;
     if (existing) this.host.bots.requirePlanningBot(botId);
     if (freshIntake) this.assertNewIntakeAllowed(botId);
-    const base = (await forkGitOptions(workspace.path))?.head;
+    const resolveBranch = input.useWorktree === false ? resolveProjectBranch : resolveLocalBranch;
+    const base = startBranch ? await resolveBranch(workspace.path, startBranch) : (await forkGitOptions(workspace.path))?.head;
     if (!base) throw new HostError("bad_request", "请选择已有提交的 Git 项目。");
     const item = await this.board.planeBotItem(input.source, itemId, input.viewerId);
     this.requireTarget(input);
@@ -944,8 +954,8 @@ export class PlaneBotJobs {
       if (this.store.db.prepare("SELECT 1 FROM plane_bot_jobs WHERE source = ? AND item_id = ? AND (manual_intake = 1 OR root_task_id IS NOT NULL)").get(input.source, itemId)) {
         throw new HostError("conflict", "这张 Plane 原单已经接单，请使用接单时的账号。");
       }
-      this.store.db.prepare(`INSERT INTO plane_bot_jobs (id, request_id, source, viewer_id, item_id, bot_id, workspace_id, topic_id, prompt, item_data, base_commit, planned_project_path, manual_intake, use_worktree)
-        VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, 1, ?)`).run(id, request, input.source, input.viewerId, itemId, botId, workspaceId, "", itemData, base, workspace.path, input.useWorktree === false ? 0 : 1);
+      this.store.db.prepare(`INSERT INTO plane_bot_jobs (id, request_id, source, viewer_id, item_id, bot_id, workspace_id, topic_id, prompt, item_data, base_commit, planned_project_path, manual_intake, use_worktree, start_branch)
+        VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, 1, ?, ?)`).run(id, request, input.source, input.viewerId, itemId, botId, workspaceId, "", itemData, base, workspace.path, input.useWorktree === false ? 0 : 1, startBranch ?? null);
       this.store.db.prepare("INSERT INTO plane_bot_run_queue (job_id) VALUES (?)").run(id);
     });
     if (!other) return this.reopenIntake(this.job(id));
@@ -1121,6 +1131,39 @@ export class PlaneBotJobs {
     return taskManagement(this.store.listTasks(), rootId).descendants;
   }
 
+  private async startOnOriginalBranch(job: JobRow, path: string, branch: string, start: () => Promise<PlaneBotJob>): Promise<void> {
+    const root = reviewRoot(path);
+    const prior = this.startingOriginalCheckouts.get(root) ?? Promise.resolve();
+    const operation = prior.catch(() => undefined).then(async () => {
+      const current = this.originalReviews.developmentBranch(path, false);
+      if (!current) throw new HostError("conflict", "原工程正在试跑 Plane 验收版本，请先切回开发。");
+      if (current !== `refs/heads/${branch}`) {
+        const sameCheckout = (cwd: string | undefined) => {
+          if (!cwd) return false;
+          const inside = relative(root, cwd);
+          if (isAbsolute(inside) || inside === ".." || inside.startsWith(`..${sep}`)) return false;
+          try { return reviewRoot(cwd) === root; } catch { return false; }
+        };
+        const otherJobs = this.store.db.prepare(`SELECT j.planned_project_path FROM plane_bot_jobs j JOIN tasks t ON t.id = j.root_task_id
+          WHERE j.id <> ? AND j.use_worktree = 0 AND j.archived_at IS NULL AND j.approved_at IS NOT NULL
+            AND t.archived_at IS NULL AND t.column_name NOT IN ('review', 'done')`).all(job.id) as { planned_project_path: string }[];
+        const running = this.store.listSessions().some((session) => !session.archivedAt && (inTurn(session.status) || session.goal?.status === "active") &&
+          sameCheckout(session.cwd ?? this.store.getWorkspace(session.workspaceId)?.path));
+        if (running || otherJobs.some((other) => sameCheckout(other.planned_project_path))) {
+          throw new HostError("conflict", "项目原目录正在被会话或另一张执行中的工单使用，空闲后可重试切换分支。");
+        }
+        await switchProjectBranch(path, branch);
+      }
+      await start();
+    });
+    this.startingOriginalCheckouts.set(root, operation);
+    try {
+      await operation;
+    } finally {
+      if (this.startingOriginalCheckouts.get(root) === operation) this.startingOriginalCheckouts.delete(root);
+    }
+  }
+
   private async startManaged(job: JobRow): Promise<void> {
     if (!this.sameAccount(job)) throw new HostError("conflict", "请使用接单时的 Plane 账号。");
     const canStart = () => this.hasSlot(job.bot_id, job.id);
@@ -1128,8 +1171,10 @@ export class PlaneBotJobs {
     if (job.plan_hash && !canStart()) return;
     await this.host.bots.home(job.bot_id);
     const workspace = this.store.getWorkspace(job.workspace_id);
-    const base = workspace && !workspace.archivedAt ? this.managedBase(workspace.path, job) : null;
-    if (!base || !workspace) throw new HostError("conflict", "接单项目的 Git 基准不可用。");
+    const originalBranch = !job.use_worktree ? job.start_branch : null;
+    if (!workspace || workspace.archivedAt) throw new HostError("conflict", "接单项目的 Git 基准不可用。");
+    const base = originalBranch ? await resolveProjectBranch(workspace.path, originalBranch) : this.managedBase(workspace.path, job);
+    if (!base) throw new HostError("conflict", "接单项目的 Git 基准不可用。");
     // Before Plane moves the item to In Progress: an approval that cannot make the job's tree would leave it claimed.
     const blocked = job.use_worktree ? planeProjectPathBlocked(workspace.path, base) : null;
     if (blocked) throw new HostError("conflict", projectPathBlockedMessage(blocked));
@@ -1149,7 +1194,9 @@ export class PlaneBotJobs {
       this.changed(job.item_id);
       return;
     }
-    await this.approveManaged(this.job(job.id), { mode: "managed", operationId: `plane-intake:${job.id}`, baseCommit: base }, checkAccount, item);
+    const start = () => this.approveManaged(this.job(job.id), { mode: "managed", operationId: `plane-intake:${job.id}`, baseCommit: base }, checkAccount, item);
+    if (originalBranch) await this.startOnOriginalBranch(job, workspace.path, originalBranch, start);
+    else await start();
   }
 
   private async approveManaged(job: JobRow, execution: Extract<PlaneBotExecutionChoice, { mode: "managed" }>, checkAccount: () => void, claimedItem?: PlaneWorkItemDetail): Promise<PlaneBotJob> {
@@ -1245,7 +1292,7 @@ export class PlaneBotJobs {
       this.store.db.prepare("UPDATE plane_bot_jobs SET root_task_id = ?, topic_id = ?, approved_plan_hash = ?, approved_at = ?, error = NULL WHERE id = ?")
         .run(rootTaskId, topicId ?? null, job.plan_hash, at, job.id);
       const reviewScope = this.originalScope(this.job(job.id));
-      if (reviewScope) this.originalReviews.remember(reviewScope);
+      if (reviewScope) this.originalReviews.remember(reviewScope, current.start_branch ?? undefined);
       if (claimedItem) this.store.db.prepare("DELETE FROM plane_bot_run_queue WHERE job_id = ?").run(job.id);
       this.changed(job.item_id, null, rootTaskId);
     });
@@ -1259,18 +1306,22 @@ export class PlaneBotJobs {
     if (input.workspaceId !== undefined && typeof input.workspaceId !== "string") throw new HostError("bad_request", "请选择本地项目。");
     const workspace = this.store.getWorkspace(input.workspaceId ?? job.workspace_id);
     if (!workspace || workspace.archivedAt || isCommon(workspace)) throw new HostError("conflict", "请选择可用的本地 Git 项目。");
-    const base = this.managedBase(workspace.path, job);
+    const startBranch = workspace.id === job.workspace_id ? job.start_branch : null;
+    const replanBase = () => startBranch && job.use_worktree
+      ? planeGitHead(workspace.path, `refs/heads/${startBranch}`)
+      : this.managedBase(workspace.path, { ...job, start_branch: startBranch });
+    const base = replanBase();
     if (!base) throw new HostError("conflict", "读不到当前 Git 基准，请检查所选项目。");
     const item = await this.board.planeBotItem(job.source, job.item_id, job.viewer_id);
     this.host.requireTeamTasks();
     const current = this.botJob(botId, jobId), liveWorkspace = this.store.getWorkspace(workspace.id);
     if (current.request_id !== job.request_id || current.plan_hash !== job.plan_hash || current.approved_at !== job.approved_at || this.advancing.has(job.id) ||
-      !liveWorkspace || liveWorkspace.archivedAt || liveWorkspace.path !== workspace.path || this.managedBase(workspace.path, job) !== base) throw new HostError("conflict", "工单或项目正在变化，请刷新后重试。");
+      !liveWorkspace || liveWorkspace.archivedAt || liveWorkspace.path !== workspace.path || replanBase() !== base) throw new HostError("conflict", "工单或项目正在变化，请刷新后重试。");
     if (!job.manual_intake) this.host.bots.requirePlanningBot(botId);
-    const change = this.store.db.prepare(`UPDATE plane_bot_jobs SET request_id = ?, workspace_id = ?, base_commit = ?, planned_project_path = ?, prompt = ?, item_data = ?,
+    const change = this.store.db.prepare(`UPDATE plane_bot_jobs SET request_id = ?, workspace_id = ?, base_commit = ?, planned_project_path = ?, prompt = ?, item_data = ?, start_branch = ?,
       plan = NULL, plan_hash = NULL, approved_at = NULL, declined_at = NULL, error = NULL
       WHERE id = ? AND request_id = ? AND plan_hash = ? AND approved_at IS ?`)
-      .run(randomUUID(), workspace.id, base, workspace.path, itemPrompt(item), JSON.stringify(itemScope(item)), job.id, job.request_id, job.plan_hash, job.approved_at);
+      .run(randomUUID(), workspace.id, base, workspace.path, itemPrompt(item), JSON.stringify(itemScope(item)), startBranch, job.id, job.request_id, job.plan_hash, job.approved_at);
     if (!change.changes) throw new HostError("conflict", "工单计划已变化，请刷新。");
     this.changed(job.item_id, null, job.root_task_id);
     this.schedule(job.id);
@@ -2146,7 +2197,8 @@ export class PlaneBotJobs {
       }
     }
     const baseDrift = checkBase && !!job.plan_hash && (state === "awaiting-approval" || !job.use_worktree) &&
-      (!workspace || workspace.archivedAt || job.planned_project_path !== workspace.path || head !== job.base_commit)
+      (!workspace || workspace.archivedAt || job.planned_project_path !== workspace.path || head !== job.base_commit ||
+        !!job.start_branch && this.originalReviews.developmentBranch(workspace.path, false) !== `refs/heads/${job.start_branch}`)
       ? { head, reason: "执行项目或 Git 基准已变化。机器人带队须重新分析并批准后开工。" } : undefined;
     let delivery: PlaneBotDelivery | undefined, check: PlaneBotCheck | undefined;
     if (latest && (latest.state === "submitted" || (latest.state === "accepted" && latest.reviewedBy === "user"))) {
@@ -2188,6 +2240,7 @@ export class PlaneBotJobs {
     const view = {
       jobId: job.id, botId: job.bot_id, workspaceId: job.workspace_id, itemId: job.item_id, item: { number, title }, topicId: linkedTask?.topicId ?? job.topic_id, botTaskId: bot?.task_id ?? plan?.taskId ?? null, botSessionId: bot?.home_session_id ?? plan?.sessionId ?? null, state,
       ...(job.manual_intake ? { manualIntake: true, useWorktree: !!job.use_worktree } : {}),
+      ...(job.start_branch ? { startBranch: job.start_branch } : {}),
       ...(rootQuestions?.requestTaskIds ? { requestTaskIds: rootQuestions.requestTaskIds } : {}),
       ...(requesterReceipt ? { requesterReview: requesterReceipt.requester_comment_id ? "confirmed" as const : "waiting" as const } : {}),
       ...(awaitingRequester ? { awaitingRequester: true } : {}),

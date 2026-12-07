@@ -90,6 +90,8 @@
 .plane-intake-search .field { width: 100%; padding-left: 33px; }
 .plane-intake-empty { grid-column: 1 / -1; padding: 24px 12px; text-align: center; }
 .plane-intake-execution { margin-top: 14px; padding: 11px 13px; border: 1px solid var(--border); border-radius: var(--r-m); background: var(--panel-raised); }
+.plane-intake-branch { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 12px; margin-bottom: 9px; font-weight: 600; }
+.plane-intake-branch .field { min-width: 0; padding-block: 5px; font-weight: 400; }
 .plane-intake-worktree { display: flex; align-items: center; gap: 10px; min-height: 26px; width: fit-content; color: var(--text); font-weight: 600; cursor: pointer; }
 .plane-intake-worktree input { margin: 0; inline-size: 16px; block-size: 16px; flex: none; accent-color: var(--primary); }
 .plane-intake-worktree input:focus-visible { outline: 2px solid var(--primary); outline-offset: 3px; }

@@ -155,6 +155,9 @@ export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], pr
   const worktree = worktreeWorkspace && worktreeSelection?.workspaceId === worktreeWorkspace ? worktreeSelection.choice : undefined;
   const leadWorktreeAvailable = !dialog && !remoteMode && !resume && localLead && !!settings?.leadTrees;
   const leadWorktreeOn = leadWorktreeAvailable && draft.leadWorktree !== false;
+  const leadBranchWorkspace = leadWorktreeAvailable && settings?.leadBranches ? projects.find((p) => p.id === draft.projectId)?.id : undefined;
+  const leadBranch = leadBranchWorkspace ? draft.leadBranch : undefined;
+  const switchesLeadBranch = !!leadBranch && !leadWorktreeOn;
   const worktreeActive = !!worktree || leadWorktreeOn;
   const autoRelaxedPerm = useRef<string | null>(null);
   useEffect(() => {
@@ -234,7 +237,9 @@ export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], pr
   const slash = useSlashCommands({ link, session: null, draft: { profileId, workspaceId: draft.projectId }, text: draft.text, setText: (text) => update({ text }), actions: mentions.actions, onComplete: (caret) => requestAnimationFrame(() => input.current?.setSelectionRange(caret, caret)) });
 
   const selectedProject = projects.find((w) => w.id === draft.projectId);
-  const worktreeWhere = worktree ? `（独立工作树 · ${worktree.branch ?? "当前提交"}）` : leadWorktreeOn && selectedProject ? "（共用工作树）" : "";
+  const worktreeWhere = worktree ? `（独立工作树 · ${worktree.branch ?? "当前提交"}）`
+    : leadWorktreeOn && selectedProject ? `（共用工作树${leadBranch ? ` · ${leadBranch}` : ""}）`
+    : leadBranch ? `（${leadBranch} 分支）` : "";
   const where = `${draft.projectId ? `在 ${selectedProject?.name ?? "?"}${worktreeWhere} 里运行` : "不指定项目：在公共目录里运行"}${topic ? ` · 放进「${topic.title}」` : ""}`;
   const openPickerOnType = (kind: DraftPicker) => (e: React.KeyboardEvent<HTMLButtonElement>) => {
     if (e.key.length === 1 && /\S/.test(e.key) && !e.ctrlKey && !e.altKey && !e.metaKey) {
@@ -261,6 +266,7 @@ export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], pr
     if (executor && file) return setError("选择执行机器人后请直接开始，移除机器人后可放进待办。");
     if (draft.goal && file) return setError("Goal 需要直接开始，不能放进待办；关闭 Goal 后可以存为待办。");
     if (worktree && file) return setError("新建工作树需要直接开始。取消新建工作树后可以放进待办。");
+    if (switchesLeadBranch && file) return setError("在项目原目录切换分支需要直接开始任务。");
     if (resume && file) return setError("接续的会话不能放进待办：直接点「接续」，第一句话可以不写。");
     if (resume && draft.pick.profileId !== CLAUDE_SUBSCRIPTION) return setError("接续已有会话只能用 Claude 订阅：先在下面选回它。");
     if (!resume && !draft.text.trim() && (file || attach.empty)) return setError(file ? "写一句话再放进待办。" : "写一句话或添加图片、文件再开始。");
@@ -279,6 +285,7 @@ export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], pr
       if (routingConfig && !routingGroup) delete rest.routingGroupId;
       // An older Host has no shared lead tree (2026-12-02): it is not offered the choice, so it gets none.
       if (!settings?.leadTrees) delete rest.leadWorktree;
+      if (!leadBranch) delete rest.leadBranch;
       const title = rest.title.trim() || (resume ? resume.title : resourceTitle(draft.text)) || "";
       const created = await submitDraft(link, { ...rest, title, text, localLead, ...(executorBot ? { pick: { profileId, model: null }, options: {} } : {}) }, file, images, resume?.id, setups, runtime, worktree, dialog?.create);
       setResume(null);
@@ -669,12 +676,12 @@ export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], pr
                 }} />
                 <button
                   type="button"
-                  className={worktreeActive ? "draft-worktree-btn active" : "round-btn attach draft-worktree-btn"}
+                  className={worktreeActive || leadBranch ? "draft-worktree-btn active" : "round-btn attach draft-worktree-btn"}
                   aria-label="分支与工作树"
                   aria-haspopup="dialog"
                   aria-expanded={(!!worktreeWorkspace && worktreeDialog === worktreeWorkspace) || (leadWorktreeAvailable && leadWorktreeDialog)}
                   aria-pressed={worktreeActive}
-                  title={worktree ? `新建工作树 · ${worktree.branch ?? "当前提交"}` : leadWorktreeOn ? "独立工作树：Git 项目里主控和执行任务共用一棵工作树，主控只读" : leadWorktreeAvailable ? "独立工作树已关闭：主控和执行任务都在项目原目录" : worktreeWorkspace ? "分支与工作树" : resume ? "接续已有会话时无法设置分支与工作树" : localLead ? "主控任务使用当前项目，执行任务可以设置工作树" : "选择项目后可设置分支与工作树"}
+                  title={worktree ? `新建工作树 · ${worktree.branch ?? "当前提交"}` : leadBranch ? `${leadBranch} · ${leadWorktreeOn ? "独立工作树" : "项目原目录"}` : leadWorktreeOn ? "独立工作树：Git 项目里主控和执行任务共用一棵工作树，主控只读" : leadWorktreeAvailable ? "独立工作树已关闭：主控和执行任务都在项目原目录" : worktreeWorkspace ? "分支与工作树" : resume ? "接续已有会话时无法设置分支与工作树" : localLead ? "主控任务使用当前项目，执行任务可以设置工作树" : "选择项目后可设置分支与工作树"}
                   disabled={busy || (!worktreeWorkspace && !leadWorktreeAvailable)}
                   onClick={() => {
                     if (leadWorktreeAvailable) setLeadWorktreeDialog(true);
@@ -682,10 +689,10 @@ export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], pr
                   }}
                   data-testid="draft-worktree-open"
                 >
-                  {worktreeActive ? (
+                  {worktreeActive || leadBranch ? (
                     <>
-                      <IconWorktree />
-                      <span className="draft-worktree-label">{leadWorktreeOn ? "独立工作树" : `工作树 · ${worktree?.branch ?? "当前提交"}`}</span>
+                      {worktreeActive ? <IconWorktree /> : <IconBranch />}
+                      <span className="draft-worktree-label">{leadBranch ? (leadWorktreeOn ? `${leadBranch} · 独立工作树` : leadBranch) : leadWorktreeOn ? "独立工作树" : `工作树 · ${worktree?.branch ?? "当前提交"}`}</span>
                     </>
                   ) : (
                     <IconBranch />
@@ -740,7 +747,7 @@ export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], pr
                 </>}
               </div>
               <div className="draft-foot-right draft-actions">
-                <button type="button" className="btn-ghost" onClick={() => void submit(true)} disabled={busy || !!executor || !!resume || !!worktree || !!draft.goal || !draft.text.trim() || attach.uploading || attach.failed} title={executor ? "移除执行机器人后可放进待办" : resume ? "接续的会话不能放进待办" : worktree ? "新建工作树需要直接开始" : draft.goal ? "关闭 Goal 后可以放进待办" : attach.uploading ? "图片正在上传" : attach.failed ? "请移除或重新添加上传失败的图片" : "保存第一句话和附件，稍后再开会话"} data-testid="draft-file">
+                <button type="button" className="btn-ghost" onClick={() => void submit(true)} disabled={busy || !!executor || !!resume || !!worktree || switchesLeadBranch || !!draft.goal || !draft.text.trim() || attach.uploading || attach.failed} title={executor ? "移除执行机器人后可放进待办" : resume ? "接续的会话不能放进待办" : worktree ? "新建工作树需要直接开始" : switchesLeadBranch ? "在项目原目录切换分支需要直接开始" : draft.goal ? "关闭 Goal 后可以放进待办" : attach.uploading ? "图片正在上传" : attach.failed ? "请移除或重新添加上传失败的图片" : "保存第一句话和附件，稍后再开会话"} data-testid="draft-file">
                   放进待办 {todoShortcut !== "off" && <kbd>{TODO_SHORTCUTS[todoShortcut]}</kbd>}
                 </button>
                 <button type="button" className="btn-primary" onClick={() => void submit(false)} disabled={busy || !profileId || (!resume && !draft.text.trim() && attach.empty)} data-testid="draft-start">
@@ -774,10 +781,14 @@ export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], pr
       </div>
       {leadWorktreeAvailable && leadWorktreeDialog && (
         <LeadWorktreeDialog
+          key={leadBranchWorkspace}
+          link={link}
+          workspaceId={leadBranchWorkspace}
           enabled={leadWorktreeOn}
+          selectedBranch={leadBranch}
           onClose={() => setLeadWorktreeDialog(false)}
-          onApply={(enabled) => {
-            update({ leadWorktree: enabled ? undefined : false });
+          onApply={(enabled, branch) => {
+            update({ leadWorktree: enabled ? undefined : false, leadBranch: branch });
             setLeadWorktreeDialog(false);
             setError("");
           }}
