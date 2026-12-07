@@ -1,6 +1,7 @@
 import { buildSessionTree, isCommon, mostUrgentStatus, RUNTIME_LABELS, taskWhere, topicWorkspaceIds, type Id, type ModelProfile, type Session, type SessionNode, type SessionStatus, type Task, type TaskColumn, type Topic } from "@amo-studio/protocol";
 import type { HostService } from "../service.js";
 import type { McpCaller } from "./tools.js";
+import { HostError, textPage } from "../core/shared.js";
 
 // What agents read through the AMO MCP: plain structures, no coordinates, no full transcripts. Read-only by design;
 // writing tools come in stage 5.
@@ -149,6 +150,21 @@ export class ReadModel {
     return reply.length > EXCERPT ? `${reply.slice(0, EXCERPT)}…` : reply;
   }
 
+  management(taskId: Id) {
+    const { direct, descendants, ...counts } = this.service.tasks.management(taskId);
+    const row = ({ id, title, column, lead, managerTaskId, topicId, workspaceId }: Task) => ({ id, title, column, lead, managerTaskId, topicId, workspaceId });
+    return { ...counts, direct: direct.map(row), descendants: descendants.map(row) };
+  }
+
+  handoffPage(taskId: Id, handoffId: Id, offset = 0) {
+    if (!handoffId.trim()) throw new HostError("bad_request", "读取交接正文需要提供 handoffId。");
+    const session = this.caller && this.store.getSession(this.caller.sessionId), task = this.requireTask(taskId);
+    if (!session || session.taskId !== taskId || task.remote || task.archivedAt || session.runtime === "remote" || session.archivedAt || session.writer === "archived" || session.kind === "sub") throw new HostError("read_only", "请从接手此任务的会话读取交接。");
+    const text = this.service.botLeads.handoffText(session, handoffId) ?? this.service.bots.workerHandoff(taskId, handoffId);
+    if (text === undefined) throw new HostError("not_found", "这份交接不属于当前任务会话。");
+    return { taskId, handoffId, ...textPage(text, offset) };
+  }
+
   /**
    * One task: its latest handoff summary (first: it is what a session taking over needs), where it stands, what it
    * depends on, its group on the canvas, recent progress notes and its sessions (no transcripts).
@@ -169,7 +185,7 @@ export class ReadModel {
       description: t.description ?? "",
       managerTaskId: t.managerTaskId ?? null,
       manager: t.managerTaskId ? { id: t.managerTaskId, title: title(t.managerTaskId) } : null,
-      management: this.service.tasks.management(t.id),
+      management: this.management(t.id),
       leadPromotion: this.service.tasks.leadPromotion.status(t.id),
       handoff: handoff ? { text: handoff.text, by: author(handoff.sessionId), at: handoff.createdAt } : null,
       // The steps from the task's template (empty when it has none); tick them with checklist_check.

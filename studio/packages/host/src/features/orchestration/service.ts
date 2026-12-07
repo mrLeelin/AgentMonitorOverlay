@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { managementRoot, taskManagement, UNITY_PLAYMODE_TEST_NAME, type BotLeadTaskState, type BotLeadTerm, type BotLeadTermRef, type DecisionRequest, type Id, type Session, type SessionItem, type Task, type TaskResult, type TaskResultHeader, type TaskResultPage, type TaskWorkflow, type TaskWorkflowSummaryPage, type TaskWorkflowSummaryQuery, type TaskWorktreeEvidence, type WorktreeIntegrationRequirement } from "@amo-studio/protocol";
 import { Feature } from "../../core/feature.js";
 import { isLocalLeadSession } from "../../core/bot-lead-access.js";
-import { HostError, sessionMoving } from "../../core/shared.js";
+import { HostError, sessionMoving, textPage, textPreview } from "../../core/shared.js";
 import { newId } from "../../store/store.js";
 import { assertPlaneManagedBase, inPlaneBotWorktree, isPlaneBotWorker, planeBotWorkspaceId, planeManagedScope, usesPlaneSharedCheckout, usesPlaneSharedTree } from "../../store/plane-bot.js";
 import { currentMessagePurpose, keepsAcceptance } from "../../runtime/message-purpose.js";
@@ -14,6 +14,7 @@ const RETARGET_REASON = "原主控任期或会话已变化，旧通知终止。"
 type Notice = { id: Id; sourceTaskId: Id; targetTaskId: Id; text: string; rootTaskId?: Id; targetSessionId?: Id; targetTerm?: BotLeadTermRef; requiresTerm?: boolean; messageId?: Id; sent?: boolean; error?: string; expiredAt?: string; expiredReason?: string; retiredAt?: string; replacesNoticeId?: Id; replacesItemId?: Id; decisionId?: Id; resultId?: Id; turnId?: Id; direction: "up" | "down" | "user-return" };
 export type SubmissionInput = Pick<TaskResult, "acceptanceChecks" | "contextBasis" | "prerequisiteResultIds" | "worktrees" | "unityPlayModeTest">;
 type SummaryInputs = { waitingFor: (taskId: Id) => readonly Id[]; waitingForWorktree: (taskId: Id) => WorktreeIntegrationRequirement[] };
+export const RESULT_SECTIONS = ["summary", "verification", "review", "acceptanceChecks"] as const;
 const SUMMARY_PAGE_SIZE = 30;
 const SUMMARY_PAGE_MAX = 100;
 
@@ -24,7 +25,7 @@ class PlaneUnityCandidateOrderError extends HostError {
 }
 
 /** The management tree runs work; the inbox remains the sole automatic conversation delivery path. */
-export class OrchestrationFeature extends Feature<"tasks" | "sessions" | "collab" | "sharedContext"> {
+export class OrchestrationFeature extends Feature<"tasks" | "sessions" | "collab" | "sharedContext" | "bots"> {
   private readonly sending = new Set<Id>();
   private readonly summaryEpoch = randomUUID();
   private readonly summaryChanges = new Map<Id, number>();
@@ -69,6 +70,21 @@ export class OrchestrationFeature extends Feature<"tasks" | "sessions" | "collab
   }
 
   results(taskId: Id): TaskResult[] { return JSON.parse(this.store.getKv(RESULTS_KEY + taskId)?.value ?? "[]") as TaskResult[]; }
+
+  pendingForAgent(taskId: Id) {
+    const pending = this.workflow(taskId, "pending");
+    return { ...pending,
+      results: pending.results.map((result) => ({ ...resultHeader(result), preview: textPreview(result.state === "returned" ? result.review ?? "" : result.summary) })),
+      decisions: pending.decisions.map(({ id, taskId, question, options, detail }) => ({ id, taskId, question: textPreview(question), ...(options?.length ? { options } : {}), hasDetail: !!detail })),
+    };
+  }
+
+  pendingDecision(taskId: Id, decisionId: Id) {
+    this.requireTask(taskId);
+    const decision = this.store.getDecision(decisionId);
+    if (!decision || decision.routedToTaskId !== taskId || decision.state !== "open") throw new HostError("not_found", "该任务没有这项待决问题。");
+    return decision;
+  }
 
   /** Final tree check without copying delivery prose or transport history. Full evidence stays addressable by id. */
   workflowSummary(taskId: Id, waiting: Readonly<Record<Id, readonly Id[]>>) {
@@ -150,7 +166,7 @@ export class OrchestrationFeature extends Feature<"tasks" | "sessions" | "collab
   }
 
   /** Same readable scope as workflow; a result id never grants authority to accept or manage its owner. */
-  readResult(taskId: Id, resultId: Id, offset = 0): TaskResultPage {
+  readResult(taskId: Id, resultId: Id, offset = 0, section?: typeof RESULT_SECTIONS[number]): TaskResultPage {
     const task = this.requireTask(taskId);
     const tasks = this.store.listTasks();
     const owners = [task, ...taskManagement(tasks, taskId).descendants].filter((t) => !t.archivedAt);
@@ -158,11 +174,9 @@ export class OrchestrationFeature extends Feature<"tasks" | "sessions" | "collab
       const results = this.results(owner.id), result = results.find((r) => r.id === resultId);
       if (!result) continue;
       // Paging the complete JSON preserves every field, including review and requirement-resolution evidence.
-      const text = JSON.stringify(result);
-      if (!Number.isSafeInteger(offset) || offset < 0 || offset > text.length) throw new HostError("bad_request", "交付位置无效。");
-      const end = Math.min(offset + 6000, text.length);
+      const text = section === "acceptanceChecks" ? JSON.stringify(result.acceptanceChecks ?? []) : section ? result[section] ?? "" : JSON.stringify(result);
       const latestId = results.at(-1)?.id;
-      return { result: resultHeader(result), latest: latestId === resultId, acceptedCurrent: this.acceptedInTree(owner, result, latestId, tasks), text: text.slice(offset, end), nextOffset: end < text.length ? end : null, length: text.length };
+      return { result: resultHeader(result), latest: latestId === resultId, acceptedCurrent: this.acceptedInTree(owner, result, latestId, tasks), ...textPage(text, offset) };
     }
     throw new HostError("bad_request", "该结果不在指定任务及其当前下辖的可读交付中；请核对 taskId 和当前归属。");
   }
@@ -227,14 +241,24 @@ export class OrchestrationFeature extends Feature<"tasks" | "sessions" | "collab
   }
 
   readReply(sessionId: Id, itemId: Id, offset = 0): { text: string; nextOffset: number | null; length: number } {
-    const { task: manager } = this.own(sessionId);
     const item = this.store.getItem(itemId);
+    const caller = this.requireSession(sessionId);
+    if (caller.archivedAt || caller.writer === "archived" || caller.runtime === "remote") throw new HostError("read_only", "当前会话不能读取回报。");
+    if (item?.type === "user" && item.sessionId === sessionId && item.botLetter?.kind === "reply" && item.id.startsWith("bot-reply:")) {
+      const stored = item.botLetter.text;
+      const original = stored.length === 4000 ? this.f.bots.receivedReply(sessionId, item.id.slice("bot-reply:".length)) : undefined;
+      return textPage(original ?? stored, offset);
+    }
     const source = item && this.store.getSession(item.sessionId);
     const child = source?.taskId && this.store.getTask(source.taskId);
-    if (!manager.lead || !item || item.type !== "agent" || !source || source.archivedAt || !child || child.archivedAt || child.managerTaskId !== manager.id) throw new HostError("read_only", "只能读取当前直属任务的会话回复。");
-    if (!Number.isSafeInteger(offset) || offset < 0 || offset > item.markdown.length) throw new HostError("bad_request", "回复位置无效。");
-    const end = Math.min(offset + 6000, item.markdown.length);
-    return { text: item.markdown.slice(offset, end), nextOffset: end < item.markdown.length ? end : null, length: item.markdown.length };
+    if (!item || !source || source.archivedAt || !child || child.archivedAt) throw new HostError("read_only", "只能读取当前直属任务或向本会话报告的回复。");
+    if (!(source.startedBy === sessionId && source.reportTo === sessionId && caller.taskId === child.id)) {
+      const { task: manager } = this.own(sessionId);
+      if (!manager.lead || child.managerTaskId !== manager.id) throw new HostError("read_only", "只能读取当前直属任务的会话回复。");
+    }
+    const text = item.type === "agent" ? item.markdown : item.type === "turn" ? item.error : undefined;
+    if (text === undefined) throw new HostError("bad_request", "指定记录没有回复或运行错误正文。");
+    return textPage(text, offset);
   }
   private saveResults(taskId: Id, results: TaskResult[]): void { this.store.setKv(RESULTS_KEY + taskId, JSON.stringify(results)); }
   private notices(): Notice[] { return JSON.parse(this.store.getKv(OUTBOX_KEY)?.value ?? "[]") as Notice[]; }
@@ -697,11 +721,14 @@ export class OrchestrationFeature extends Feature<"tasks" | "sessions" | "collab
     const [last] = this.store.findItems(session.id, "agent", {}, { newest: true, limit: 1 });
     const agent = last?.type === "agent" && last.createdAt >= turn.startedAt ? last : null;
     const stopped = turn.state === "failed" || turn.state === "interrupted";
-    const message = noticeData({ taskId: task.id, title: task.title, sessionId: session.id, turnId: turn.id, state: turn.state, ...(stopped ? { error: turn.error ?? (turn.state === "interrupted" ? "运行中断" : "运行失败") } : { reply: agent?.markdown.slice(0, 6000) ?? "（暂无文字结果）" }) });
+    const body = stopped ? turn.error ?? (turn.state === "interrupted" ? "运行中断" : "运行失败") : agent?.markdown ?? "（暂无文字结果）";
+    const preview = textPreview(body);
+    const message = noticeData({ taskId: task.id, title: task.title, sessionId: session.id, turnId: turn.id, state: turn.state, ...(stopped ? { error: preview } : { reply: preview }) });
     const next = stopped
       ? "先用 task_workflow 核对当前状态和已送达指令。常规技术错误由主控决定恢复方式，优先让原执行卡在现有权限内继续；等价入口可用时无需扩大权限或请用户处理。持续失败时向用户说明已试过什么和具体卡点。"
       : "有具体工作时用 task_message 继续派工；交付和待决问题通过 task_workflow 核对。";
-    this.queue({ id: `i-${turn.id}-manager`, sourceTaskId: task.id, targetTaskId: task.managerTaskId, direction: "up", turnId: turn.id, text: `【下级任务本轮状态】\n${message}${agent && agent.markdown.length > 6000 ? `\n【回复已截断，共 ${agent.markdown.length} 字符；用 task_read_reply 读取完整回复，itemId: ${agent.id}】` : ""}\n${next}` });
+    const more = preview === body ? "" : `\n共 ${body.length} 字符，完整记录见 task_read_reply({itemId:"${stopped ? turn.id : agent!.id}"})。`;
+    this.queue({ id: `i-${turn.id}-manager`, sourceTaskId: task.id, targetTaskId: task.managerTaskId, direction: "up", turnId: turn.id, text: `【下级任务本轮状态】\n${message}${more}\n${next}` });
   }
 
   /** A worker's question already has its own durable notification, even if the manager answered immediately. */
@@ -823,7 +850,10 @@ export class OrchestrationFeature extends Feature<"tasks" | "sessions" | "collab
         const batch = notice.resultId && notice.direction === "up"
           ? this.notices().filter((n) => (!n.sent || (heldBatch && n.targetSessionId === target.id && (n.messageId ?? n.id) === messageId)) && !n.error && n.resultId && n.direction === "up" && n.targetTaskId === notice.targetTaskId && (!n.requiresTerm || term) && this.valid(n) && this.sameTarget(n) && !this.store.listSessions({ taskId: n.sourceTaskId }).some(sessionMoving))
           : [notice];
-        const text = batch.length > 1 ? `【下级交付汇总】${batch.length} 个任务提交了交付。请用 task_workflow({view:"pending"}) 读取待处理结果并逐项验收或退回；证据较长时，按下列 taskId/resultId 用 task_read_result 分页读取，不必重读 full。\n${batch.map((n) => `任务 ${n.sourceTaskId}，结果 ${n.resultId}`).join("\n")}` : notice.text;
+        // Outbox entries saved by an older Host can still contain a full report. Compose new inbox rows from the record.
+        const text = batch.length > 1 ? `【下级交付汇总】${batch.length} 个任务提交了交付。用 task_workflow 查看待办，按需用 task_read_result 核对证据。\n${batch.map((n) => `任务 ${n.sourceTaskId}，结果 ${n.resultId}`).join("\n")}`
+          : saved.resultId || saved.decisionId ? this.currentBusiness(saved) : saved.text;
+        if (!text) return;
         let replacesItemId = notice.replacesItemId;
         // Inbox rows are frozen. Expanding a held batch creates a linked replacement, never rewrites history.
         if (heldBatch && batch.some((n) => !n.sent)) {
@@ -873,9 +903,10 @@ function requiredText(value: unknown, label: string): string {
   return value.trim();
 }
 
-function resultHeader(result: TaskResult): TaskResultHeader {
-  const { summary, verification, acceptanceChecks: _acceptanceChecks, review, userReview, contextMismatch, contextResolution, worktrees: _worktrees, ...metadata } = result;
-  return { ...metadata, ...(userReview ? { userReview: { state: userReview.state, reviewedAt: userReview.reviewedAt } } : {}), hasContextMismatch: !!contextMismatch, hasContextResolution: !!contextResolution, textLengths: { summary: summary.length, verification: verification.length, review: review?.length ?? 0, userReview: userReview?.review.length ?? 0 } };
+export function resultHeader(result: TaskResult): TaskResultHeader {
+  const { summary, verification, acceptanceChecks: _acceptanceChecks, review, userReview, contextMismatch, contextResolution, worktrees: _worktrees, planeBotVerification, ...metadata } = result;
+  const { acceptanceChecks: _verifiedChecks, ...report } = planeBotVerification ?? {};
+  return { ...metadata, ...(planeBotVerification ? { planeBotVerification: report } : {}), ...(userReview ? { userReview: { state: userReview.state, reviewedAt: userReview.reviewedAt } } : {}), hasContextMismatch: !!contextMismatch, hasContextResolution: !!contextResolution, textLengths: { summary: summary.length, verification: verification.length, review: review?.length ?? 0, userReview: userReview?.review.length ?? 0 } };
 }
 
 function summaryOffset(rootTaskId: Id, cursor: string | undefined, revision: string, length: number): number {
@@ -891,16 +922,19 @@ function noticeData(data: object): string {
 }
 
 function submissionNotice(title: string, result: TaskResult): string {
-  const { taskId, id: resultId, sessionId, summary, verification, contextBasis, prerequisiteResultIds, contextMismatch } = result;
-  const checks = result.acceptanceChecks?.length ? `以 task_read_result 读取本版的 ${result.acceptanceChecks.length} 条完成条件和对应证据，核对尚需补测或需人工验证的项目。` : "";
-  return `【下级任务提交交付】\n${noticeData({ taskId, title, resultId, sessionId, summary, verification, contextBasis, prerequisiteResultIds, contextMismatch })}\n${checks}使用 task_review_result 验收或退回。用 task_workflow({view:"pending"}) 核对其他待办，验收直属任务后再提交汇总。`;
+  const { taskId, id: resultId, summary, acceptanceChecks } = result;
+  return `【下级任务提交交付】\n${noticeData({ taskId, title, resultId, preview: textPreview(summary), checks: acceptanceChecks?.length ?? 0 })}\n按完成条件用 task_read_result({taskId,resultId}) 核对证据，再用 task_review_result 验收或退回。`;
 }
 
 function returnNotice(result: TaskResult): string {
-  return `【${result.managerTaskId ? "直属主控" : "用户"}退回交付】\n${noticeData({ resultId: result.id, taskId: result.taskId, managerTaskId: result.managerTaskId, review: result.review })}\n请用 task_workflow 核对当前归属与结论，修改和验证后重新 task_submit_result。${result.managerTaskId ? "" : "提交后等待用户审核。"}`;
+  const review = result.review ?? "";
+  const preview = textPreview(review);
+  return `【${result.managerTaskId ? "直属主控" : "用户"}退回交付】\n${noticeData({ resultId: result.id, taskId: result.taskId, review: preview })}\n${preview === review ? "" : '请用 task_read_result({taskId,resultId,section:"review"}) 读取全部修改要求。'}修改和验证后重新 task_submit_result。`;
 }
 
 function decisionNotice(decision: DecisionRequest): string {
   const { id: decisionId, taskId, sessionId, question, options, detail } = decision;
-  return `【直属任务请求决定】\n${noticeData({ decisionId, taskId, sessionId, question, options, detail })}\n纯技术取舍可用 task_decision_answer 回答；需要用户明确的需求含义、业务规则或数值，用 decision_request 逐层提问。`;
+  const preview = textPreview(question);
+  const more = detail || preview !== question ? "完整问题和背景见 task_workflow({decisionId})。" : "";
+  return `【直属任务请求决定】\n${noticeData({ decisionId, taskId, sessionId, question: preview, options })}\n${more}技术取舍用 task_decision_answer 回答，需要用户明确的业务问题用 decision_request 逐层提问。`;
 }

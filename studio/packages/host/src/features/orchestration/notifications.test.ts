@@ -48,7 +48,7 @@ describe("durable management notification lifecycle", () => {
     expect(store.getItem(id)).toHaveProperty("text", frozen?.type === "user" ? frozen.text : "");
     expect(store.getItem(id)).toHaveProperty("deliveryReason", expect.any(String));
     const replacement = store.listItems(manager.id).find((i) => i.type === "user" && "replacesItemId" in i && i.replacesItemId === id);
-    expect(replacement).toMatchObject({ type: "user", delivery: "held", text: expect.stringContaining("v2正文") });
+    expect(replacement).toMatchObject({ type: "user", delivery: "held", text: expect.stringContaining("任务要求 v2") });
     expect(service.orchestration.workflow(root.id).deliveryIssues).toEqual([]);
   });
 
@@ -106,7 +106,7 @@ describe("durable management notification lifecycle", () => {
     expect(store.getItem("i-relay-upgrade")).toMatchObject({ delivery: "expired", text: original?.type === "user" ? original.text : "" });
     const replacements = () => store.listItems(worker.id).filter((i) => i.type === "user" && i.replacesItemId === "i-relay-upgrade");
     expect(replacements()).toHaveLength(1);
-    expect(replacements()[0]).toMatchObject({ delivery: "held", text: expect.stringContaining("v2正文") });
+    expect(replacements()[0]).toMatchObject({ delivery: "held", text: expect.stringContaining("任务要求 v2") });
     const native = vi.spyOn(service.runtime, "resend");
     await expect(service.sessions.resend(worker.id, "i-relay-upgrade")).rejects.toThrow(/升级|失效|过期/);
     expect(native).not.toHaveBeenCalled();

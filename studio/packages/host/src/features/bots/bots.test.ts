@@ -593,10 +593,17 @@ it("lets only the originating agent dispatch a mention and delivers one reply ba
   await host.bots.mention(bot.id, mention);
   expect(host.bots.requests(source)).toHaveLength(0);
   await expect(host.bots.ask("other", mention.id, "wrong")).rejects.toThrow("本会话");
-  const question = "第二个方案是复用已有会话，请核对它的恢复逻辑。";
+  const question = "第二个方案是复用已有会话，请核对它的恢复逻辑。" + "具体问题".repeat(1600);
   const request = await host.bots.ask(source, mention.id, question);
   expect(store.getItem(`bot-request:${request.id}`)).toMatchObject({ text: expect.stringContaining("来源任务") });
-  await vi.waitFor(() => expect(store.getItem(`bot-reply:${request.id}`)).toMatchObject({ sessionId: source, text: expect.stringContaining(question) }));
+  const itemId = `bot-reply:${request.id}`;
+  await vi.waitFor(() => expect(store.getItem(itemId)).toMatchObject({ sessionId: source, text: expect.stringContaining(question.slice(0, 60)) }));
+  const letter = store.getItem(itemId);
+  if (letter?.type !== "user" || !letter.botLetter) throw new Error("Missing Bot reply");
+  expect(letter.text).not.toContain(question);
+  expect(letter.botLetter.text.length).toBeGreaterThan(6000);
+  expect(host.orchestration.readReply(source, itemId, 6000).text).toBe(letter.botLetter.text.slice(6000));
+  expect(() => host.orchestration.readReply(request.sessionId!, itemId)).toThrow();
   await host.bots.ask(source, mention.id, question);
   expect(store.findItems(request.sessionId!, "user")).toHaveLength(1);
   await vi.waitFor(() => expect(store.findItems(source, "turn")).toHaveLength(2));
@@ -684,7 +691,8 @@ it("starts a real isolated Git worktree for an approved result once", async () =
   writeFileSync(join(project, "fixture.txt"), "uncommitted original checkout");
   const workspace = store.addWorkspace({ path: project, name: "worker-project" });
   const bot = host.bots.save({ ...input, workspaceId: workspace.id });
-  await host.bots.request(bot.id, { id: "approve-worker", text: "Check the fixture" });
+  const original = "Check the fixture. ".repeat(340) + "END-OF-REQUEST";
+  await host.bots.request(bot.id, { id: "approve-worker", text: original });
   await vi.waitFor(() => expect(host.bots.requests(null)[0]?.status).toBe("completed"));
   const [first, second] = await Promise.all([host.bots.worker("approve-worker"), host.bots.worker("approve-worker")]);
   expect(first.task.id).toBe(second.task.id);
@@ -692,6 +700,12 @@ it("starts a real isolated Git worktree for an approved result once", async () =
   expect(readFileSync(join(first.session!.cwd!, "fixture.txt"), "utf8")).toBe("committed fixture");
   expect(readFileSync(join(project, "fixture.txt"), "utf8")).toBe("uncommitted original checkout");
   expect(first.session?.options.permission).toBe("workspace-write");
+  const kickoff = store.findItems(first.session!.id, "user")[0];
+  expect(kickoff).toMatchObject({ text: expect.stringContaining('handoffId:"approve-worker"') });
+  expect(kickoff?.type === "user" && kickoff.text).not.toContain("END-OF-REQUEST");
+  const complete = host.bots.workerHandoff(first.task.id, "approve-worker")!;
+  expect(complete.split("【Bot 结论】")[1]).toContain("END-OF-REQUEST");
+  expect(host.bots.workerHandoff(first.task.id, "unrelated-request")).toBeUndefined();
 });
 
 it("fans out to group members, keeps separate conversations and does not repeat on retry", async () => {

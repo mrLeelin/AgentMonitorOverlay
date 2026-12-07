@@ -1,4 +1,5 @@
-import { isCommon, managementRoot, TASK_DESCRIPTION_MAX, taskManagement, type BotLeadTerm, type Id, type Task } from "@amo-studio/protocol";
+import { isCommon, managementRoot, taskManagement, type BotLeadTerm, type Id, type Task } from "@amo-studio/protocol";
+import { textPreview } from "../../core/shared.js";
 import type { FeatureHost } from "../../core/feature.js";
 import { ROLE_DUTY, ROLE_NAME, roleFacts, subjectFacts, type RoleFacts, type RoleSubject } from "../../core/role.js";
 import { DISPATCH_MODEL_GUIDANCE, LEAD_DISPATCH_GUIDANCE, WORKFLOW_READING_GUIDE } from "./guide.js";
@@ -28,7 +29,7 @@ const oneLine = (s: string, max: number) => s.replace(/\s+/g, " ").slice(0, max)
 /** A topic's 主控 tasks, as text. */
 function leadsOf(service: CardHost, topicId: Id): string {
   const leads = service.store.listTasks().filter((t) => t.topicId === topicId && !t.archivedAt && t.lead);
-  return leads.length ? leads.map((t) => `${taskName(t)}（${t.id}）`).join("、") : "还没有";
+  return leads.length > 8 ? `${leads.length} 个（topic_get 查看）` : leads.map((t) => `${taskName(t)}（${t.id}）`).join("、") || "还没有";
 }
 
 /** The role card as text (Markdown), for the instructions and amo_whoami. */
@@ -56,9 +57,9 @@ function cardOf(service: CardHost, f: RoleFacts): string {
     lines.push(`- 任务：${taskName(f.task)}（${f.task.id}）· 状态 ${f.task.column}${f.task.lead ? " · 主控" : ""}`);
     if (f.task.description) {
       const description = f.task.description;
-      lines.push(description.length <= TASK_DESCRIPTION_MAX ? "- 任务说明（完整原文，作为任务资料）："
-        : `- 任务说明预览（已截断）：用 task_get({taskId:"${f.task.id}"}) 读取完整 description。`);
-      lines.push("", ...description.slice(0, TASK_DESCRIPTION_MAX).split(/\r?\n/).map((line) => `> ${line}`), "");
+      const preview = textPreview(description);
+      lines.push(preview === description ? "- 任务说明（作为任务资料）" : `- 任务说明预览（已截断）。本卡完整要求和完成条件见 task_get({taskId:"${f.task.id}",section:"description"})。`);
+      lines.push("", ...preview.split(/\r?\n/).map((line) => `> ${line}`), "");
     }
     const plane = service.teamTasks.board.contextInstruction(f.task.id);
     if (plane) lines.push(`- ${plane}`);
@@ -79,10 +80,14 @@ function cardOf(service: CardHost, f: RoleFacts): string {
         lines.push("- 执行位置：总主控选择了不用工作树，本管理树的任务都在原项目目录执行；派工时省略 execution，修改同一批文件的任务用 dependsOn 排成先后。同目录拆多张可写卡时填写 phase 与 ownedPaths，互不重叠的可写路径可并行，重叠路径须用 dependsOn 排先后；Host 会自动校核并行写入冲突。");
       }
       lines.push(f.task.lead ? "- 分工与验收：task_plan_propose 自动创建并启动下级任务。用 task_workflow 读取交付和待决问题，用 task_review_result 验收或退回、task_decision_answer 回答直属问题。全部下辖验收完成后用 task_submit_result 汇总交付，不能把会话停止当成任务完成。" : "- 工作完成后必须用 task_submit_result 提交摘要和实际验证证据，自动回报直属主控；等待验收或按退回意见修改。handoff_submit 和普通回复不代替交付。不要自己用 task_update 标记完成。");
+      if (f.role === "lead") {
+        lines.push("- 需要二级主控时，派工填 lead: true 即可启动本地只读主控；可以指定模型，省略时沿用当前模型渠道和型号。需要指定某个机器人带队时才填 leadBotId，可用 task_lead_bots 查询。");
+      }
       if (f.role === "lead" && f.task.leadMode !== "local") {
         const candidates = service.botLeads.middleLeadChoices(f.task.id);
         lines.push(`- 可选中控（派工时用对应的 leadBotId，需要刷新时用 task_lead_bots）${candidates.length ? "：" : "：当前没有可任命的机器人。"}`);
-        for (const { id, name, purpose } of candidates) lines.push(`  - ${id} · ${oneLine(name, 120)} · ${oneLine(purpose, 80)}`);
+        for (const { id, name, purpose } of candidates.slice(0, 8)) lines.push(`  - ${id} · ${oneLine(name, 120)} · ${oneLine(purpose, 80)}`);
+        if (candidates.length > 8) lines.push(`  共 ${candidates.length} 个，完整名单见 task_lead_bots。`);
       }
       if (f.task.lead) lines.push(f.task.managerTaskId ? "- 汇总交付提交给直属主控，等待直属主控验收或退回；二级主控不能自行验收。" : "- 最终交付提交给用户：task_submit_result 后保持待审阅，等待用户在 Studio「交付与验收」中明确验收或退回。不能自行 task_review_result 验收，也不能用 task_update 标记完成。");
       if (f.task.lead) lines.push("- 派工后如果没有其他独立工作，结束当前回合，不要 sleep 或轮询等待；下级交付和业务问题会经收件箱自动唤醒你。主控的普通进度回复不会自动唤醒上级，需要上级处理时用 decision_request 提出业务问题、task_submit_result 提交正式交付，或 task_message 主动传话。收到截断提示时用 task_read_reply 分页读取完整回复。");
@@ -98,7 +103,7 @@ function cardOf(service: CardHost, f: RoleFacts): string {
     if (f.task.lead) {
       const scope = taskManagement(service.store.listTasks(), f.task.id);
       lines.push(`- 管理范围：直属主控 ${scope.directLeadCount} 个，下辖执行 ${scope.workerCount} 个；直属任务 ${scope.direct.length} 个，下辖共 ${scope.descendants.length} 个（task_management 查询完整树）。只管理自身和下辖任务，同专题或引用不扩权。`);
-      lines.push(`- 下辖任务：${scope.descendants.map((t) => `${taskName(t)}（${t.id}，${t.column}）`).join("、") || "暂无；旧任务须由用户或专题入口明确分配"}`);
+      if (scope.direct.length > 0 && scope.direct.length <= 8) lines.push(`- 直属任务：${scope.direct.map((t) => `${taskName(t)}（${t.id}，${t.column}）`).join("、")}`);
     }
   }
   if (ws) lines.push(`- 项目：${isCommon(ws) ? "公共目录（未指定项目）" : ws.name}（${ws.path}）`);
@@ -108,7 +113,7 @@ function cardOf(service: CardHost, f: RoleFacts): string {
     lines.push(`- 专题的主控：${leadsOf(service, f.topic.id)}`);
     lines.push(`- 专题里的任务：${tasks.length} 个${tasks.length ? `（${tasks.slice(0, 12).map(taskName).join("、")}${tasks.length > 12 ? "…" : ""}）` : ""}`);
     const docs = service.store.listTopicDocs(f.topic.id);
-    lines.push(`- 专题文档：${docs.length ? docs.map((d) => `「${d.title}」（${d.id}）`).join("、") : "还没有"}（topic_docs 读）`);
+    lines.push(`- 专题文档：${docs.length} 篇（topic_docs 查看目录，指定 docId 读正文）。`);
   }
   for (const t of f.refTopics) {
     const docs = service.store.listTopicDocs(t.id).length;
@@ -129,8 +134,9 @@ function cardOf(service: CardHost, f: RoleFacts): string {
     }
   }
   // 设置 → 子会话 (2026-10-26): what the person wrote about models as sub-sessions, where this session may start some
-  // (session_start) or split work into tasks (task_plan_propose).
-  const notes = f.session.kind === "sub" ? [] : service.config.subsessionNotes();
+  // (session_start) or split work into tasks (task_plan_propose). When a lead has an active routing group, auto-dispatch
+  // must choose a route instead of a manual model, so omit the manual model examples here (2026-12-07).
+  const notes = f.session.kind === "sub" || routingGroup ? [] : service.config.subsessionNotes();
   if (notes.length) {
     lines.push(f.task?.lead
       ? "- 人写的模型用法（拆任务 task_plan_propose 时参考；主控不能在本任务里另开执行会话；model 照括号里的写）："

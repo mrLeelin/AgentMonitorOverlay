@@ -12,6 +12,7 @@
       "改交付同时检查真实启动依据、递归有效性和前置重新验收；绑定共同需求的任务保留原有版本及管理树约束。"
     ],
     "anchors": [
+      { "label": "启动时的简述和完整前置引用目录", "path": "studio/packages/host/src/features/taskplans/service.ts", "anchor": "prerequisitePage(taskId:" },
       { "label": "排队任务启动", "path": "studio/packages/host/src/features/taskplans/service.ts", "anchor": "startReady():" },
       { "label": "主控派工门禁", "path": "studio/packages/host/src/features/taskplans/service.ts", "anchor": "checkDispatch(" },
       { "label": "真实依赖范围", "path": "studio/packages/host/src/features/sharedcontext/service.ts", "anchor": "isPrerequisiteInScope(" },

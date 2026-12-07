@@ -416,10 +416,10 @@ it("starts independent middle leads while another middle lead waits for checkout
   }
 });
 
-function completedBotRequest(id: string) {
+function completedBotRequest(id: string, result = "补充步骤") {
   const at = new Date().toISOString();
   store.db.prepare("INSERT INTO studio_bot_requests (id, bot_id, created_at, data, delivered) VALUES (?, ?, ?, ?, 1)")
-    .run(id, bot.id, at, JSON.stringify({ id, botId: bot.id, botName: bot.name, text: "检查说明", result: "补充步骤", destination: "home", status: "completed", createdAt: at }));
+    .run(id, bot.id, at, JSON.stringify({ id, botId: bot.id, botName: bot.name, text: "检查说明", result, destination: "home", status: "completed", createdAt: at }));
 }
 
 it("commits one topic, one formal card and one pending term before a read-only runtime call", async () => {
@@ -443,9 +443,12 @@ it("commits one topic, one formal card and one pending term before a read-only r
   const threadStart = servers.fakes.get("local")?.calls.find((call) => call.method === "thread/start");
   expect(threadStart?.params).toMatchObject({
     sandbox: "read-only",
-    developerInstructions: expect.stringContaining("最后一条必须验收"),
+    developerInstructions: expect.stringContaining(`task_get({taskId:"${accepted.taskId}",section:"description"})`),
   });
   const instructions = (threadStart?.params as { developerInstructions: string }).developerInstructions;
+  expect(instructions).not.toContain("最后一条必须验收");
+  const get = amoToolsFor(host, { sessionId: term.sessionId! }).find((t) => t.name === "task_get")!;
+  expect(JSON.parse((await get.run({ taskId: accepted.taskId, section: "description" })).content[0]!.text).description).toBe(body.description);
   expect(instructions).toContain("本机模型渠道：Local");
   expect(instructions).toContain("task_plan_models");
   expect(instructions).toContain(`${candidate.id} · ${candidate.name} · ${candidate.purpose}`);
@@ -670,6 +673,11 @@ it("preserves an existing task, manager, topic, handoff evidence and blocks a la
   expect(term.handoff).toContain(old.id);
   expect(term.handoff).toContain("uncommitted.txt");
   expect(term.handoff).toContain("将这条消息放进交接");
+  const handoffTool = amoToolsFor(host, { sessionId: term.sessionId! }).find((t) => t.name === "task_get")!;
+  const handoff = await handoffTool.run({ section: "handoff", handoffId: term.termId });
+  expect(JSON.parse(handoff.content[0]!.text).text).toBe(term.handoff);
+  const oldReader = amoToolsFor(host, { sessionId: old.id }).find((t) => t.name === "task_get")!;
+  expect((await oldReader.run({ section: "handoff", handoffId: term.termId })).isError).toBe(true);
   expect(store.getItem(held.id)).toMatchObject({ delivery: "expired" });
   expect(store.getTask(task.id)).toMatchObject({ topicId: topic.id, managerTaskId: manager.id, lead: true });
   expect(store.getSession(old.id)).toMatchObject({ writer: "archived" });
@@ -723,7 +731,8 @@ it("queues independent continuation messages for the chosen term and pauses befo
     expect(host.sessions.isInterrupting(term.sessionId!)).toBe(false);
   });
   expect(await cached.run({})).toHaveProperty("isError", true);
-  completedBotRequest("followup");
+  const evidence = "补充步骤".repeat(1600) + "宽度验收尾部";
+  completedBotRequest("followup", evidence);
   const continuation = { operationId: "append", intent: "continue", taskId: receipt.taskId, expectedTerm, purpose: "work", text: "补查窄屏",
     source: { kind: "bot-request", requestId: "followup" } };
   const appended = host.botLeads.appoint(continuation);
@@ -732,6 +741,12 @@ it("queues independent continuation messages for the chosen term and pauses befo
   expect(host.botLeads.operation("append").delivery?.stage).toBe("queued");
   host.botLeads.control(receipt.taskId, { operationId: "resume", action: "resume", expectedTerm });
   await vi.waitFor(() => expect(host.botLeads.operation("append").delivery?.stage).toBe("processed"));
+  const forwarded = store.findItems(term.sessionId!, "user").find((i) => i.type === "user" && i.text.includes("补查窄屏"));
+  expect(forwarded).toMatchObject({ text: expect.stringContaining('handoffId:"append"') });
+  expect(forwarded?.type === "user" && forwarded.text).not.toContain("宽度验收尾部");
+  const read = amoToolsFor(host, { sessionId: term.sessionId! }).find((t) => t.name === "task_get")!;
+  const tail = await read.run({ section: "handoff", handoffId: "append", offset: 6000 });
+  expect(JSON.parse(tail.content[0]!.text).text).toContain("宽度验收尾部");
   expect(store.findItems(term.sessionId!, "user").filter((item) => item.type === "user" && item.text.includes("补查窄屏"))).toHaveLength(1);
 });
 

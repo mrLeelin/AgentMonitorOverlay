@@ -38,7 +38,7 @@ function fixture(name: Exclude<SessionRuntime, "remote"> = "codex") {
 }
 
 describe("shared context transport", () => {
-  it.each(["codex", "claude", "dsh"] as const)("uses full first/new-version input and lightweight later turns without forging provision for %s", async (name) => {
+  it.each(["codex", "claude", "dsh"] as const)("sends version references from the first turn and supplies the body only when read for %s", async (name) => {
     const f = fixture(name);
     const lead = f.store.createTask({ title: "lead", workspaceId: f.workspace.id, lead: true });
     const child = f.store.createTask({ title: "child", workspaceId: f.workspace.id, managerTaskId: lead.id });
@@ -53,12 +53,14 @@ describe("shared context transport", () => {
     vi.spyOn(f.runtime, "choices").mockResolvedValue({ profileId: "mock", models: [], permissions: [], defaultPermission: "", source: "builtin" });
     const worker = await service.tasks.addSession(child.id, { profileId: "mock", text: "开始" });
     const initial = f.native.startSession.mock.calls[0]![0].text!;
-    expect(initial).toContain(body);
+    expect(initial).not.toContain(body);
+    expect(initial.length).toBeLessThan(600);
     expect(service.sharedContext.receipts(worker.id).some((r) => r.deliveredAt)).toBe(false);
     const oldQueue = f.store.appendItem({ id: "frozen-full-input", sessionId: worker.id, type: "user", text: initial, delivery: "held", createdAt: new Date().toISOString(), raw: { runtime: name, method: "test" } });
     f.native.emit("message-delivered", worker.id, initial);
     const before = service.sharedContext.receipts(worker.id);
-    expect(before[0]?.deliveredAt).toEqual(expect.any(String));
+    expect(before[0]?.notifiedAt).toEqual(expect.any(String));
+    expect(before[0]?.deliveredAt).toBeUndefined();
     expect(before[0]?.adoptedAt).toBeUndefined();
     const reference = service.sharedContext.sessionContext(worker.id);
     expect(reference).toContain("共同需求轻量引用");
@@ -93,10 +95,10 @@ describe("shared context transport", () => {
     expect(service.sharedContext.sessionContext(worker.id)).toBe(reference); // Publishing alone does not upgrade the task.
     service.sharedContext.apply(manager.id, { contextId: first.id, version: 2, taskIds: [child.id] });
     const upgraded = service.sharedContext.sessionContext(worker.id);
-    expect(upgraded).toContain("新的完整需求正文");
-    expect(upgraded).not.toContain("共同需求轻量引用");
+    expect(upgraded).not.toContain("新的完整需求正文");
+    expect(upgraded).toContain("任务要求 v2");
     expect(service.sharedContext.validateMessage(worker.id, oldQueue.id)).toBe(false);
-    await vi.waitFor(() => expect(service.sessions.inbox.held(worker.id).some((item) => item.type === "user" && item.text.includes("新的完整需求正文"))).toBe(true));
+    await vi.waitFor(() => expect(service.sessions.inbox.held(worker.id).some((item) => item.type === "user" && item.text.includes(upgraded))).toBe(true));
     const view = service.sharedContext.getForSession(worker.id);
     expect(view.context?.versions.find((v) => v.version === view.binding?.version)?.body).toBe("新的完整需求正文");
     expect(service.sharedContext.sessionContext(worker.id)).toContain("共同需求轻量引用");
@@ -122,7 +124,7 @@ describe("shared context transport", () => {
     release();
     await vi.waitFor(() => expect(put).toHaveBeenCalledTimes(2));
     expect(put.mock.calls[1]?.[0]).toBe(worker.id);
-    expect(put.mock.calls[1]?.[1]).toContain("五枚");
+    expect(put.mock.calls[1]?.[1]).toContain("任务要求 v2");
     expect(put.mock.calls[1]?.[3]).not.toBe(put.mock.calls[0]?.[3]);
   });
 

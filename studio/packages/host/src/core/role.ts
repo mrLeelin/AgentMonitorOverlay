@@ -2,6 +2,7 @@ import type { Id, Session, Task, Topic } from "@amo-studio/protocol";
 import { isManagedBy, supportsLeadRuntime } from "@amo-studio/protocol";
 import type { Store } from "../store/store.js";
 import { activeManagementTerm, isLocalLeadSession, leadScopeIssue } from "./bot-lead-access.js";
+import { routingGroupSignature } from "../features/config/routing-resolve.js";
 
 // Who a session is in AMO — 主控, 执行, a topic's own session or a branch — and what it was last told of it: the judgment
 // several features make (relays, task plans, the inbox's role updates), here since 2026-11-06 (plans/host-structure.md
@@ -93,23 +94,25 @@ interface RoleStamp {
   refs: Array<{ id: Id; title: string }>;
   description: string;
   managerTaskId?: Id | null;
+  routingGroup?: { id: Id; name: string; routes: string } | null;
 }
 
 const stampKey = (sessionId: Id) => `role-stamp:${sessionId}`;
 
-function stampOf(f: RoleFacts): RoleStamp {
+function stampOf(host: RoleHost, f: RoleFacts): RoleStamp {
   return {
     role: f.role,
     topic: f.topic ? { id: f.topic.id, title: f.topic.title } : null,
     refs: f.refTopics.map((t) => ({ id: t.id, title: t.title })),
     description: f.task?.description ?? "",
     managerTaskId: f.task?.managerTaskId ?? null,
+    routingGroup: f.role === "lead" ? routingGroupSignature(host.store, f.task) : null,
   };
 }
 
 /** Notes that the session now knows its card (it was just given it: instructions, or an update). */
 export function recordRole(host: RoleHost, sessionId: Id): void {
-  host.store.setKv(stampKey(sessionId), JSON.stringify(stampOf(roleFacts(host, sessionId))));
+  host.store.setKv(stampKey(sessionId), JSON.stringify(stampOf(host, roleFacts(host, sessionId))));
 }
 
 /**
@@ -121,7 +124,7 @@ export function noteOwnDescription(host: RoleHost, sessionId: Id): void {
   if (!raw) return;
   try {
     const stamp = JSON.parse(raw) as RoleStamp;
-    host.store.setKv(stampKey(sessionId), JSON.stringify({ ...stamp, description: stampOf(roleFacts(host, sessionId)).description }));
+    host.store.setKv(stampKey(sessionId), JSON.stringify({ ...stamp, description: stampOf(host, roleFacts(host, sessionId)).description }));
   } catch {
     // A stamp it cannot read is replaced when the session is next told.
   }
@@ -133,7 +136,7 @@ export function noteOwnDescription(host: RoleHost, sessionId: Id): void {
  */
 export function roleUpdate(host: RoleHost, sessionId: Id): { lines: string[]; told: () => void } {
   const raw = host.store.getKv(stampKey(sessionId))?.value;
-  const now = stampOf(roleFacts(host, sessionId));
+  const now = stampOf(host, roleFacts(host, sessionId));
   let before: RoleStamp | null = null;
   try {
     before = raw ? (JSON.parse(raw) as RoleStamp) : null;
@@ -158,5 +161,14 @@ function changes(before: RoleStamp, now: RoleStamp): string[] {
   }
   for (const t of before.refs.filter((b) => !now.refs.some((r) => r.id === b.id) && b.id !== now.topic?.id)) lines.push(`任务不再在专题「${t.title}」的画布上。`);
   if (before.description !== now.description) lines.push(now.description ? `任务说明改成了：${oneLine(now.description, 600)}` : "任务说明删掉了。");
+  const prevRouting = before.routingGroup ?? null;
+  const nextRouting = now.routingGroup ?? null;
+  if (prevRouting?.id !== nextRouting?.id || prevRouting?.name !== nextRouting?.name || prevRouting?.routes !== nextRouting?.routes) {
+    if (nextRouting) {
+      lines.push(`主控派工组${prevRouting ? "已变更为" : "已启用"}「${nextRouting.name}」：调用 task_plan_propose 自动派工执行卡时须填写 route，不要填写 model（可选：${nextRouting.routes}；完整说明见 amo_whoami）。`);
+    } else if (prevRouting && now.role === "lead") {
+      lines.push(`主控派工组「${prevRouting.name}」已停用，后续派工可按模型渠道选择 model 和 effort（详见 amo_whoami）。`);
+    }
+  }
   return lines;
 }

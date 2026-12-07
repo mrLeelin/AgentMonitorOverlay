@@ -46,7 +46,7 @@
 
 - 设置 → 工具与自动化新增「技能展览」：全局/项目按来源浏览，支持搜索、诊断筛选、刷新、查看真实 SKILL.md 和打开目录；发现页提供 Git 仓库、ClawHub、skills.sh 外部入口，暂不提供安装/启停/删除。类型检查、构建、24 条定向测试及 5 条隔离 Electron 用例通过，已检查深浅主题和窄窗口截图 `screenshots/studio/skills-*.png`。方案 `plans/done/skills-exhibition.md`。未提交、发布或重启当前 Studio/Host；需会话空闲后由用户手动重启源码版加载目录接口。
 
-- 主控沟通（2026-11-17，起因是 Free 专题主控卡在「等待回答」）：卡死已修，主控也少被叫醒（下级留言送进直属主控；主控自己引起的重开、和待决问题重复的本轮状态不再叫醒它；需求含义问到人）；直属主控的工作传话和决定答复直接插进下级正在跑的 Codex 回合（`plans/done/lead-instructions-mid-turn.md`）。主控精简全树核对、单份交付分页和集中取证约定已接入并重启加载，R2 复杂依赖与分层验收实测已完成。待实施：`plans/topic-task-default-lead.md`（专题里新建任务默认归主控 / 交给主控安排，用户已定；界面部分等 Goal 改动提交后再做）。
+- 主控沟通（2026-11-17，起因是 Free 专题主控卡在「等待回答」）：卡死已修，主控也少被叫醒（下级留言送进直属主控；主控自己引起的重开、和待决问题重复的本轮状态不再叫醒它；需求含义问到人）；直属主控的工作传话和决定答复直接插进下级正在跑的 Codex 回合（`plans/done/lead-instructions-mid-turn.md`）。主控精简全树核对、单份交付分页和集中取证约定已接入并重启加载，R2 复杂依赖与分层验收实测已完成。派工、交付和待办已改为按引用读取正文，Plane 批准计划按哈希取用，共同需求分别记录通知、正文和采用。待源码版 Host 空闲后由人重启加载。待实施：`plans/topic-task-default-lead.md`（专题里新建任务默认归主控 / 交给主控安排，用户已定；界面部分等 Goal 改动提交后再做）。
 
 - 任务依赖已接入：画布线拦自动启动和主控新派工，人可确认提前开始，等待提示在看板、任务页和画布同步；拆任务可依赖同专题已有任务。跨主控树依赖统一启动、交付和递归验收规则，前置重开重验可继续流转；共同需求和管理权限边界保留。方案 `plans/done/task-dependencies.md`，导航「任务依赖」。已通过隔离单测及隐藏 Electron 的跨主控前置→中控链式子任务→逐层交付→用户验收，截图 `screenshots/studio/managed-dependencies-reviewed.png`。已提交，未发布或重启当前 Host，需人在空闲时手动重启加载。
 
@@ -54,7 +54,7 @@
 
 - Goal 目标输入已接入 `@` 任务/会话/项目/文件引用及提示词模板、`/` 和 `$` 菜单补全与技能高亮；引用以真实 ID/路径传入目标，写入失败保留草稿和引用，填写时不执行命令。27 条单测/导航检查、类型检查、构建与 13 条隔离 Electron 用例通过，新增 2 条输入用例重复通过；已检查深浅主题及窄窗口截图 `screenshots/studio/goal-input-*.png`。仅前端修复，源码版刷新窗口可加载；已提交，未发布或重启用户 Studio/Host。
 
-- Codex、Claude、DSH 原生 Goal 已接入底栏 MCP 右侧，按能力显示目标、预算/续跑轮数和状态；支持暂停/继续/清除、停止和归档联动。受管 Goal 开工前真实送达冻结共同需求，核对轮只读且不计原生预算；DSH 可写会话先用普通工作消息提供完整需求。Claude 冷恢复不残留虚假 active，暂停不再被状态读取抢占；Codex 子 agent 不独立控制 Goal，父任务归档正常。本轮 453 条定向测试通过、1 条 DSH 原生集成按开关跳过，类型检查、构建及 19 条隔离 Electron 回归通过，Claude 暂停最后修正后另单例复测通过；已检查 `screenshots/studio/managed-dependencies-reviewed.png`。方案 `plans/done/codex-goal-bar.md`、`plans/done/agent-goals.md`。已提交，未发布或重启当前 Host，需人在空闲时手动重启加载。
+- Codex、Claude、DSH 原生 Goal 已接入底栏 MCP 右侧，按能力显示目标、预算/续跑轮数和状态；支持暂停/继续/清除、停止和归档联动。受管 Goal 开工前真实送达冻结共同需求，核对轮只读且不计原生预算；绑定版本经 `context_get` 读取，DSH 可写会话可先在普通工作消息中取正文。Claude 冷恢复不残留虚假 active，暂停不再被状态读取抢占；Codex 子 agent 不独立控制 Goal，父任务归档正常。本轮 453 条定向测试通过、1 条 DSH 原生集成按开关跳过，类型检查、构建及 19 条隔离 Electron 回归通过，Claude 暂停最后修正后另单例复测通过；已检查 `screenshots/studio/managed-dependencies-reviewed.png`。方案 `plans/done/codex-goal-bar.md`、`plans/done/agent-goals.md`。已提交，未发布或重启当前 Host，需人在空闲时手动重启加载。
 
 - 看板任务卡、画布任务卡及引用卡已显示具体型号，运行/等待中的主会话优先，多主会话汇总并提供悬浮列表，型号切换随会话事件更新；共享卡片高度和旧尺寸排布已同步。58 条定向单测/导航检查、类型检查、构建及 2 条隔离 mock Electron 回归通过，已检查深浅主题截图 `screenshots/studio/task-models-{board,canvas}-{dark,light}.png`。刷新源码版窗口可加载标签；自动排布使用的新尺寸需会话空闲后由用户手动重启 Host 加载。已提交，未发布或重启当前 Host。
 

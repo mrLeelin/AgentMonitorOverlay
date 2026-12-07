@@ -84,9 +84,9 @@ async function legacyProposal(input: Parameters<typeof service.taskPlans.propose
   return pending;
 }
 
-function acceptPrerequisite(taskId: string): void {
+function acceptPrerequisite(taskId: string, summary = "前置完成", verification = "隔离验证通过"): void {
   const owner = store.listSessions({ taskId })[0]!;
-  const result = service.orchestration.submit(owner.id, "前置完成", "隔离验证通过");
+  const result = service.orchestration.submit(owner.id, summary, verification);
   service.orchestration.review(leadSession.id, result.id, true, "验收通过");
 }
 
@@ -550,6 +550,77 @@ describe("task plans (拆任务提案)", () => {
     }
   });
 
+  it("enforces the active routing group on auto-dispatch, applies runtime switches to new cards, and keeps created cards manually switchable", async () => {
+    const choices = service.config.choices.bind(service.config);
+    vi.spyOn(service.config, "choices").mockImplementation((profileId, refresh) => profileId === "p-plain"
+      ? Promise.resolve({ profileId, models: [{ id: "haiku", label: "Haiku", efforts: ["low", "medium"], defaultEffort: "medium" }], permissions: [{ id: "read-only", label: "只读", description: "" }], defaultPermission: "read-only", source: "cli" })
+      : profileId === "p-gpt"
+        ? Promise.resolve({ profileId, models: [{ id: "gpt-sol", label: "GPT Sol", efforts: ["medium", "high"], defaultEffort: "high" }], permissions: [{ id: "read-only", label: "只读", description: "" }], defaultPermission: "read-only", source: "cli" })
+        : choices(profileId, refresh));
+    service.config.updateSettings({ routingConfig: {
+      behaviors: [
+        { id: "beh-quick", key: "quick", name: "快速取证", description: "目录与依赖核对" },
+        { id: "beh-code", key: "code", name: "常规开发", description: "功能实现" },
+      ],
+      groups: [
+        { id: "grp-a", name: "六类公共行为分工", lanes: [
+          { id: "lane-quick", profileId: "p-plain", model: "haiku", effort: "medium", behaviorIds: ["beh-quick"] },
+          { id: "lane-fb", profileId: "p-gpt", model: "gpt-sol", effort: "high", isFallback: true, behaviorIds: [] },
+        ] },
+        { id: "grp-b", name: "纯开发组", lanes: [
+          { id: "lane-code", profileId: "p-gpt", model: "gpt-sol", effort: "medium", isFallback: true, behaviorIds: ["beh-code"] },
+        ] },
+      ],
+      defaultGroupId: "grp-a",
+    } });
+
+    // Reject manual model override without route, with route, missing route, or unknown route; no card is created.
+    await expect(service.taskPlans.propose(leadSession.id, {
+      summary: "手填模型绕过派工组", tasks: [{ title: "Prefab 核对", model: "p-ds/fake-model" }],
+    })).rejects.toThrow(/六类公共行为分工.*不要指定 model.*"quick".*"fallback"/);
+    await expect(service.taskPlans.propose(leadSession.id, {
+      summary: "同时填 route 与 model", tasks: [{ title: "Prefab 核对", route: "quick", model: "p-ds/fake-model" }],
+    })).rejects.toThrow(/六类公共行为分工.*不要指定 model/);
+    await expect(service.taskPlans.propose(leadSession.id, {
+      summary: "漏填 route", tasks: [{ title: "Prefab 核对" }],
+    })).rejects.toThrow(/六类公共行为分工.*须指定 route.*"quick".*"fallback"/);
+    await expect(service.taskPlans.propose(leadSession.id, {
+      summary: "填错 route", tasks: [{ title: "Prefab 核对", route: "code" }],
+    })).rejects.toThrow(/六类公共行为分工.*不包含路线「code」.*"quick".*"fallback"/);
+    expect(store.listTaskPlans()).toHaveLength(0);
+
+    // Valid route and explicit fallback follow the active routing group.
+    const planA = await service.taskPlans.propose(leadSession.id, {
+      summary: "按派工组派发",
+      tasks: [
+        { key: "check", title: "Prefab 核对", route: "quick", firstMessage: "核对依赖" },
+        { key: "other", title: "兜底任务", route: "fallback", firstMessage: "兜底处理" },
+      ],
+    }, { deferStart: true });
+    expect(planA.tasks).toMatchObject([
+      { key: "check", profileId: "p-plain", options: { model: "haiku", effort: "medium" } },
+      { key: "other", profileId: "p-gpt", options: { model: "gpt-sol", effort: "high" } },
+    ]);
+
+    // Switching the lead's routing group at runtime applies to subsequent dispatches without altering existing cards.
+    service.tasks.updateTask(leadTask.id, { routingGroupId: "grp-b" });
+    turn(leadSession.id, "lead-after-switch-turn");
+    await expect(service.taskPlans.propose(leadSession.id, {
+      summary: "沿用旧组路线", tasks: [{ title: "旧路线", route: "quick" }],
+    })).rejects.toThrow(/纯开发组.*不包含路线「quick」.*"code".*"fallback"/);
+    const planB = await service.taskPlans.propose(leadSession.id, {
+      summary: "按新组派发", tasks: [{ key: "dev", title: "实现", route: "code", firstMessage: "开始开发" }],
+    }, { deferStart: true });
+    expect(planB.tasks).toMatchObject([{ key: "dev", profileId: "p-gpt", options: { model: "gpt-sol", effort: "medium" } }]);
+    expect(store.getTaskPlan(planA.id)?.tasks[0]).toMatchObject({ profileId: "p-plain", options: { model: "haiku", effort: "medium" } });
+
+    // Once an execution card is created, the user can still manually switch its session to another channel/model.
+    const createdCardId = planA.created![0]!.taskId;
+    const cardSession = store.createSession({ taskId: createdCardId, topicId: null, parentId: null, kind: "main", runtime: "codex", profileId: "p-plain", workspaceId: alpha.id, title: "", status: "idle", writer: "workbench", runtimeRef: "thr-check", options: { model: "haiku", effort: "medium" } });
+    const switched = await service.sessions.switchProfile(cardSession.id, { profileId: "p-ds", model: "ds-model" });
+    expect(switched).toMatchObject({ profileId: "p-ds", options: { model: "ds-model" } });
+  });
+
   it("keeps a dependent card waiting for its prerequisites and reports if its assigned channel is gone at start", async () => {
     const plan = await service.taskPlans.propose(leadSession.id, { summary: "先分析再执行", tasks: [
       { key: "analysis", title: "分析", firstMessage: "读取资料" },
@@ -792,6 +863,54 @@ describe("task plans (拆任务提案)", () => {
     expect(service.canvases.canvas(topic.id).groups).toEqual([]);
   });
 
+  it("starts local read-only middle leads with Bots disabled and routes delivery through the parent", async () => {
+    const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false", ...args], { cwd: alpha.path, windowsHide: true, stdio: "pipe" });
+    git("init", "-q");
+    git("commit", "-q", "--allow-empty", "-m", "base");
+    const { task: parent } = await service.tasks.createTask({ title: "本地总主控", workspaceId: alpha.id, topicId: topic.id, lead: true, leadMode: "local" });
+    const main = await service.tasks.addSession(parent.id, { profileId: "p-gpt", options: { model: "gpt-sol" } });
+    expect(service.taskPlans.worktrees.hasLeadTree(parent.id, alpha.id)).toBe(true);
+    const bot = service.bots.save({ name: "可选机器人", purpose: "资源协调", memory: "", workspaceId: alpha.id, profileId: "p-ds", enabled: true });
+    expect(service.botLeads.choices(main.id)).toContainEqual(expect.objectContaining({ id: bot.id }));
+    expect(() => service.botLeads.choices(worker.id)).toThrow(/管理权限/);
+    store.setKv("bots.enabled", "0");
+    expect(service.botLeads.choices(main.id)).toEqual([]);
+
+    const input = { operationKey: "local-middle-leads", summary: "两段分工", tasks: [
+      { key: "animation", title: "动画主控", lead: true, firstMessage: "组织动画制作" },
+      { key: "acceptance", title: "验收主控", lead: true, model: "p-ds/ds-model", dependsOn: ["animation"] },
+    ] };
+    const plan = await service.taskPlans.propose(main.id, input);
+    const [animation, acceptance] = plan.created!.map(({ taskId }) => taskId) as [string, string];
+    for (const taskId of [animation, acceptance]) {
+      expect(store.getTask(taskId)).toMatchObject({ lead: true, leadMode: "local", managerTaskId: parent.id, topicId: topic.id });
+      expect(service.botLeads.currentTerm(taskId)).toBeNull();
+    }
+    expect((await service.taskPlans.propose(main.id, input)).created).toEqual(plan.created);
+    const coordinator = store.listSessions({ taskId: animation })[0]!;
+    expect(coordinator).toMatchObject({ cwd: main.cwd, profileId: "p-gpt", options: { model: "gpt-sol", permission: "read-only" } });
+    expect(roleCard(service, coordinator.id)).toContain("你在 AMO Studio 里的角色：主控");
+    expect(store.listSessions({ taskId: acceptance })).toHaveLength(0);
+
+    const work = await service.taskPlans.propose(coordinator.id, { summary: "分配动画", tasks: [{ title: "动画执行", firstMessage: "核对动画" }] });
+    const executionId = work.created![0]!.taskId;
+    const execution = store.listSessions({ taskId: executionId })[0]!;
+    expect(store.getTask(executionId)?.managerTaskId).toBe(animation);
+    expect(execution.cwd).toBe(main.cwd);
+    await vi.waitFor(() => expect(store.getSession(execution.id)?.status).toBe("idle"));
+    const workResult = service.orchestration.submit(execution.id, "动画已核对", "验证通过");
+    service.orchestration.review(coordinator.id, workResult.id, true, "直属主控验收");
+    await vi.waitFor(() => expect(store.getSession(coordinator.id)?.status).toBe("idle"));
+
+    const delivery = service.orchestration.submit(coordinator.id, "动画分工完成", "已验收执行交付");
+    expect(delivery.managerTaskId).toBe(parent.id);
+    expect(store.listSessions({ taskId: acceptance })).toHaveLength(0);
+    service.orchestration.review(main.id, delivery.id, true, "总主控验收");
+    await service.taskPlans.startReady();
+    expect(store.listSessions({ taskId: acceptance })).toEqual([expect.objectContaining({ cwd: main.cwd, profileId: "p-ds", options: expect.objectContaining({ model: "ds-model", permission: "read-only" }) })]);
+    expect(service.sharedContext.prerequisites(acceptance)).toEqual([delivery.id]);
+  }, 20_000);
+
   it("creates a domain lead before starting it, and starts dependents only after accepted work is done", async () => {
     const seen: Array<{ lead: boolean; manager: string | null | undefined }> = [];
     const start = vi.spyOn(service.tasks, "startSession").mockImplementation(async (owner) => {
@@ -819,7 +938,8 @@ describe("task plans (拆任务提案)", () => {
     service.tasks.updateTask(first, { column: "done" });
     await service.taskPlans.startReady();
     expect(store.listSessions({ taskId: second })).toHaveLength(0);
-    acceptPrerequisite(first);
+    const summary = "前置完成".repeat(2100), verification = "详细验证".repeat(2200);
+    acceptPrerequisite(first, summary, verification);
     await service.taskPlans.startReady();
     await service.taskPlans.startReady();
     expect(store.listSessions({ taskId: second })).toHaveLength(1);
@@ -828,7 +948,11 @@ describe("task plans (拆任务提案)", () => {
     const message = start.mock.calls[0]![2].text;
     expect(message).toContain("接入资源");
     expect(message).toContain("【启动时已验收的前置交付】");
-    expect(JSON.parse(message!.split("\n").at(-1)!)).toEqual([{ taskId: first, resultId: result.id, summary: "前置完成", verification: "隔离验证通过", review: "验收通过" }]);
+    expect(message!.length).toBeLessThan(650);
+    expect(JSON.parse(message!.split("\n").at(-1)!)).toEqual([{ taskId: first, resultId: result.id, title: "资源负责人", preview: expect.stringMatching(/^前置完成.*…$/) }]);
+    expect(message).not.toContain("详细验证");
+    const evidence = service.orchestration.readResult(first, result.id, 6000, "verification");
+    expect(evidence.text).toBe(verification.slice(6000));
     expect(service.sharedContext.prerequisites(second)).toEqual([result.id]);
   });
 

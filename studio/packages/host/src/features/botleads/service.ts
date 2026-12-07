@@ -5,14 +5,14 @@ import { inTurn, isCommon, readOnlyBotPermission, supportsLeadRuntime, topicWork
 import { appointmentRequired, assertManagementSession, assertDistinctLeadChain, hasLeadAppointment, isLocalLeadSession, leadBotUnavailable, leadScopeIssue } from "../../core/bot-lead-access.js";
 import { forEachDispatch } from "../../core/dispatch-queue.js";
 import { Feature } from "../../core/feature.js";
-import { HostError, boundedText } from "../../core/shared.js";
+import { HostError, boundedText, handoffReference } from "../../core/shared.js";
 import type { SessionRuntimeApi } from "../../runtime/runtime.js";
 import { BotLeadStore, botRequestSourceKey, botWorkerOperationId, leadFingerprint, leadSessionShape, leadTermSummary, matchesLeadTerm, type LeadDelivery, type LeadOperation, type LeadUpgrade } from "../../store/bot-leads.js";
 import { readRoutingConfig, ROUTING_CONFIG_KEY } from "../config/routing.js";
 import { isPlaneBotWorker, planeManagedScope, usesPlaneSharedCheckout } from "../../store/plane-bot.js";
 import { CODEX_PROMOTED_THREAD_PREFIX } from "../../store/kv-keys.js";
 import { newId } from "../../store/store.js";
-import { isBotTask, taskExecutor } from "../bots/data.js";
+import { botsEnabled, isBotTask, taskExecutor } from "../bots/data.js";
 import { appointmentInput, controlInput } from "./input.js";
 import { LegacyLeadTrees } from "./legacy.js";
 import type { LeadPromotionRecord, LocalPromotion } from "../tasks/lead-promotion.js";
@@ -50,6 +50,19 @@ export class BotLeadsFeature extends Feature<"bots" | "canvases" | "sessions" | 
   }
 
   repairLegacyTrees(): void { this.legacy.repair(); }
+
+  handoffText(session: Session, handoffId: Id): string | undefined {
+    if (!session.taskId) return undefined;
+    const term = this.currentTerm(session.taskId);
+    if (term?.sessionId === session.id) {
+      if (term.termId === handoffId) return term.handoff;
+      const op = this.records.operation(handoffId);
+      if (op?.taskId === session.taskId && op.delivery?.term.termId === term.termId) return op.delivery.sourceText;
+    }
+    const promotion = this.f.tasks.leadPromotion.status(session.taskId);
+    if (promotion?.local?.messageId === handoffId && promotion.sessionId === session.id) return promotion.local.handoff ?? promotion.summary;
+    return undefined;
+  }
   legacyIssues() { return this.legacy.issues(); }
 
   appointPlannedLead(task: Task, botId: Id, planId: Id, taskKey: string, run: boolean): void {
@@ -58,7 +71,7 @@ export class BotLeadsFeature extends Feature<"bots" | "canvases" | "sessions" | 
     const operationId = `plan-appointment:${planId}:${taskKey}`;
     const snapshot = this.botSnapshot(botId);
     this.records.beginOperation(operationId, leadFingerprint(source));
-    const text = task.firstMessage || task.description || task.title;
+    const text = this.f.taskPlans.startInstruction(task);
     const term = this.install(task.id, botId, snapshot, source, text, operationId);
     if (!run) this.records.setRunState(term.termId, "paused", "分工已放进待办，等待手动启动主控。");
     this.records.finishOperation(operationId, { action: "create", operationId, taskId: task.id, topicId: task.topicId, state: this.taskView(task.id).state! },
@@ -96,7 +109,7 @@ export class BotLeadsFeature extends Feature<"bots" | "canvases" | "sessions" | 
         const snapshot = this.botSnapshot(botId);
         const launchId = newId("legacy-lead-launch");
         const sessions = this.store.listSessions({ taskId: task.id }).filter((session) => !session.archivedAt);
-        const summary = this.f.tasks.leadPromotion.status(task.id)?.summary || this.f.taskPlans.legacyLeadStartText(task.id) || task.firstMessage || task.description || task.title;
+        const summary = this.f.tasks.leadPromotion.status(task.id)?.summary || this.f.taskPlans.legacyLeadStartText(task.id) || this.f.taskPlans.startInstruction(task);
         const text = this.handoffRecords(task, sessions, summary);
         this.records.beginOperation(launchId, leadFingerprint({ operationId, taskId: task.id }));
         const term = this.install(task.id, botId, snapshot, { kind: "legacy-binding" }, text, launchId);
@@ -104,7 +117,7 @@ export class BotLeadsFeature extends Feature<"bots" | "canvases" | "sessions" | 
         this.f.tasks.leadPromotion.completeLegacyBinding(task.id);
         const view = this.taskView(task.id);
         this.records.finishOperation(launchId, { action: "upgrade", operationId: launchId, taskId: task.id, topicId: task.topicId, state: view.state! },
-          undefined, { term, messageId: deliveryId(), text, purpose: "work" });
+          undefined, { term, messageId: deliveryId(), text: handoffReference(text, term.termId), purpose: "work" });
         this.changed(task.id);
         results.push(view);
       }
@@ -207,8 +220,9 @@ export class BotLeadsFeature extends Feature<"bots" | "canvases" | "sessions" | 
       const receipt = this.host.transaction(() => {
         this.records.beginOperation(operationId, fingerprint);
         const result: BotLeadOperationReceipt = { operationId, action: "continue", taskId: task.id, topicId: task.topicId, state: this.state(task, term, null)! };
+        const reference = source.material && handoffReference(source.material, operationId);
         this.records.finishOperation(operationId, result, undefined, { term, messageId: deliveryId(),
-          text: [`【追加工作】\n${input.text}`, source.material].filter(Boolean).join("\n\n"), purpose: input.purpose });
+          text: [`【追加工作】\n${input.text}`, reference].filter(Boolean).join("\n\n"), purpose: input.purpose, ...(reference !== source.material ? { sourceText: source.material } : {}) });
         if (source.key) {
           this.records.claimContinuation(source.key, task.topicId!, operationId);
           if (initial) this.records.claimAcceptance(source.key, operationId);
@@ -256,14 +270,16 @@ export class BotLeadsFeature extends Feature<"bots" | "canvases" | "sessions" | 
       const replay = this.records.operation(operationId)?.receipt ?? (initial ? this.acceptance(input.source, source.key) : null);
       if (replay) return this.rememberReceipt(operationId, fingerprint, replay);
       const topic = existing ?? this.f.topics.createTopic({ title: input.topic.topicTitle, workspaceIds: [workspace.id] });
-      const handoff = [input.firstMessage ?? input.description ?? input.title, source.material].filter(Boolean).join("\n\n");
       this.f.tasks.createTaskRecord({ title: input.title, description: input.description, workspaceId: workspace.id, topicId: topic.id, lead: true, column: input.start === false ? "todo" : "doing" }, (task) => {
+        const instruction = input.firstMessage ?? this.f.taskPlans.startInstruction(task);
+        const handoff = [instruction, source.material].filter(Boolean).join("\n\n");
         const term = this.install(task.id, botId, snapshot, provenance, handoff, operationId);
         // 总主控的共享执行树 (2026-12-02): the tree policy is recorded with the appointment; the lead's start builds it. Plane owns its own.
         if (!planeJobId) this.f.taskPlans.worktrees.startLeadTree(task.id, input.useWorktree !== false);
         if (input.start === false) this.records.setRunState(term.termId, "paused", "任务已放进待办，等待手动启动主控。");
         const result: BotLeadOperationReceipt = { operationId, action: "create", taskId: task.id, topicId: topic.id, state: this.state(task, this.currentTerm(task.id), null)! };
-        this.records.finishOperation(operationId, result, undefined, { term, messageId: deliveryId(), text: handoff, purpose: "work" });
+        const text = source.material ? `${instruction}\n\n${handoffReference(source.material, term.termId)}` : instruction;
+        this.records.finishOperation(operationId, result, undefined, { term, messageId: deliveryId(), text, purpose: "work" });
         if (source.key && initial) this.records.claimAcceptance(source.key, operationId);
         this.publish({ type: "bot-lead.changed", taskId: task.id, topicId: task.topicId, state: result.state });
       });
@@ -520,7 +536,7 @@ export class BotLeadsFeature extends Feature<"bots" | "canvases" | "sessions" | 
     if (target.profileId !== source.profileId || !isLocalLeadSession(this.store, target, { allowPaused: true })) {
       throw new HostError("conflict", "主控交接需要使用与原会话相同模型渠道的只读会话。");
     }
-    const text = `本任务已升级为主控。请接续以下交接，用 amo_whoami 核对角色，把具体实现和文件修改交给执行任务。\n\n${entry.local.handoff ?? entry.summary}`;
+    const text = `本任务已升级为主控。请接续以下交接，用 amo_whoami 核对角色，把具体实现和文件修改交给执行任务。\n\n${handoffReference(entry.local.handoff ?? entry.summary, entry.local.messageId)}`;
     this.f.tasks.leadPromotion.save({ ...entry, sessionId: target.id });
     await this.f.sessions.inbox.put(target.id, text, undefined, entry.local.messageId);
     const message = this.store.getItem(entry.local.messageId);
@@ -638,7 +654,7 @@ export class BotLeadsFeature extends Feature<"bots" | "canvases" | "sessions" | 
       }
       // The original receipt describes the accepted handoff. Live state and the acquired topic are read via the task.
       const receipt = entry.receipt ?? { action: "upgrade", operationId: entry.id, taskId: task.id, topicId: topic.id, state: this.taskView(task.id).state! };
-      this.records.finishOperation(entry.id, receipt, undefined, { term, messageId: deliveryId(), text, purpose: "work" });
+      this.records.finishOperation(entry.id, receipt, undefined, { term, messageId: deliveryId(), text: handoffReference(text, term.termId), purpose: "work" });
       this.changed(task.id);
       if (topic.id !== upgrade.topicId) this.publish({ type: "bots.changed" });
       return old;
@@ -931,12 +947,15 @@ export class BotLeadsFeature extends Feature<"bots" | "canvases" | "sessions" | 
   }
 
   choices(sessionId: Id) {
+    const session = this.store.getSession(sessionId);
+    if (session?.taskId && isLocalLeadSession(this.store, session)) return this.middleLeadChoices(session.taskId);
     const term = this.assertManagementSession(sessionId);
     return this.middleLeadChoices(term.taskId);
   }
 
   /** Startup uses the same candidate snapshot as the live tool, before the new session can authorize a call. */
   middleLeadChoices(taskId: Id) {
+    if (!botsEnabled(this.store)) return [];
     const unavailable = new Set<Id>();
     const seen = new Set<Id>();
     for (let id: Id | null = taskId; id && !seen.has(id); id = this.store.getTask(id)?.managerTaskId ?? null) {

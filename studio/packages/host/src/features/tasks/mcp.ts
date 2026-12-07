@@ -15,7 +15,7 @@ export function tasksTools({ service, caller, model, ownTask, inOwnTopic }: Tool
     {
       name: "task_management", title: "管理范围", description: "Read a task's stored direct and recursive management tree, with unique lead/worker counts. Sharing a topic, reference cards or annotation lines grants no management rights.",
       inputSchema: { taskId: z.string().optional() }, readOnly: true, autoApprove: true,
-      run: (args) => answer(() => service.tasks.management(args.taskId === undefined && caller ? ownTask(caller) : String(args.taskId))),
+      run: (args) => answer(() => model.management(args.taskId === undefined && caller ? ownTask(caller) : String(args.taskId))),
     },
     {
       name: "task_manager_set", title: "转交直属主控", description: "Set, transfer or clear (null) a managed task's direct manager. Leads may only transfer descendants within their management tree; initial assignment and cross-tree transfer require the user or topic session. This never changes local file permissions.",
@@ -35,10 +35,17 @@ export function tasksTools({ service, caller, model, ownTask, inOwnTopic }: Tool
       name: "task_get",
       title: "任务详情",
       description: "One task: its complete untruncated description (including multiline execution requirements), latest handoff summary, column, status, project, topic, dependencies, canvas group, recent progress notes and sessions (no transcripts). Read description here when the role-card preview is incomplete; do not ask the manager to resend an already stored contract.",
-      inputSchema: { taskId: z.string() },
+      inputSchema: { taskId: z.string().optional().describe("Defaults to your task."), section: z.enum(["description", "prerequisites", "handoff"]).optional().describe("Read the task contract, recorded prerequisite references or the handoff named in your assignment."), handoffId: z.string().optional(), offset: z.number().int().nonnegative().optional() },
       readOnly: true,
       autoApprove: true,
-      run: (args) => answer(() => model.taskGet(String(args.taskId))),
+      run: (args) => answer(() => {
+        const taskId = args.taskId === undefined && caller ? ownTask(caller) : String(args.taskId);
+        if (args.section === "prerequisites") return service.taskPlans.prerequisitePage(taskId, Number(args.offset ?? 0));
+        if (args.section === "handoff") return model.handoffPage(taskId, typeof args.handoffId === "string" ? args.handoffId : "", Number(args.offset ?? 0));
+        if (args.section !== "description") return model.taskGet(taskId);
+        const task = service.requireTask(taskId);
+        return { id: task.id, title: task.title, description: task.description ?? "" };
+      }),
     },
     {
       name: "task_update",

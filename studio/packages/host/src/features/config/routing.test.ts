@@ -90,6 +90,11 @@ describe("routingConfig validation and resolution", () => {
     const fb = resolveRouteAssignment(host, g, "fallback");
     expect(fb).toMatchObject({ profileId: "p-codex", routeKey: "fallback", effort: "medium", fast: true });
 
+    expect(() => resolveRouteAssignment(host, g, "", { strict: true })).toThrow(/测试组.*须指定 route.*"plan".*"fallback"/);
+    expect(() => resolveRouteAssignment(host, g, "unknown_route", { strict: true })).toThrow(/测试组.*不包含路线「unknown_route」.*"plan".*"fallback"/);
+    expect(resolveRouteAssignment(host, g, "plan", { strict: true })).toMatchObject({ profileId: "p-claude", model: "claude-opus", effort: "high", routeKey: "plan" });
+    expect(resolveRouteAssignment(host, g, "fallback", { strict: true })).toMatchObject({ profileId: "p-codex", routeKey: "fallback", effort: "medium", fast: true });
+
     const guide = formatLeadRoutingGuide(host, g).join("\n");
     expect(guide).toContain("主控派工组「测试组」");
     expect(guide).toContain('route: "plan"');

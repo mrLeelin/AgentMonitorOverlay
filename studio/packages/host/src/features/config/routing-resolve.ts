@@ -66,19 +66,49 @@ function unavailableLaneIssue(service: RoutingHostLike, lane: RoutingLane): stri
   return undefined;
 }
 
+function groupBehaviors(store: Store, group: RoutingGroup): RoutingBehavior[] {
+  const config = loadRoutingConfig(store);
+  const out: RoutingBehavior[] = [];
+  for (const lane of group.lanes) {
+    for (const bid of lane.behaviorIds) {
+      const b = config.behaviors.find((x) => x.id === bid);
+      if (b) out.push(b);
+    }
+  }
+  return out;
+}
+
+/** Concise list of valid route values for error messages and role updates. */
+export function formatRouteOptions(store: Store, group: RoutingGroup): string {
+  const items = groupBehaviors(store, group).map((b) => `"${b.key}"（${b.name}）`);
+  items.push('"fallback"（兜底）');
+  return items.join("、");
+}
+
+/** Summary of a lead task's active routing group for role-stamp change detection. */
+export function routingGroupSignature(store: Store, task: Task | null | undefined): { id: Id; name: string; routes: string } | null {
+  const group = resolveLeadRoutingGroup({ store, profiles: [] }, task);
+  if (!group) return null;
+  return { id: group.id, name: group.name, routes: formatRouteOptions(store, group) };
+}
+
 /**
  * Resolve a route key (behavior key, id, or name; or "fallback" / omitted) inside an active routing group.
  * Inherits unset effort/fast from 设置 → 子会话. For shared Unity, a matched route must use its configured
  * channel or report a conflict before the lead retries. Other tasks can use the group's fallback for unavailable channels.
+ * When `strict` is true (lead auto-dispatch), omitted or unknown routes fail with the group's valid options.
  */
 export function resolveRouteAssignment(
   service: RoutingHostLike,
   group: RoutingGroup,
   routeRef: string | undefined,
-  { sharedUnity = false }: { sharedUnity?: boolean } = {},
+  { sharedUnity = false, strict = false }: { sharedUnity?: boolean; strict?: boolean } = {},
 ): ResolvedLeadRoute | null {
   const config = loadRoutingConfig(service.store);
   const key = (routeRef ?? "").trim();
+  if (strict && !key) {
+    throw new HostError("bad_request", `当前主控已启用派工组「${group.name}」，自动派工须指定 route（可选：${formatRouteOptions(service.store, group)}）。`);
+  }
   let matchedBehavior: RoutingBehavior | null = null;
   let matchedLane: RoutingLane | null = null;
 
@@ -96,13 +126,19 @@ export function resolveRouteAssignment(
       }
       if (matchedLane) break;
     }
+    if (strict && !matchedBehavior) {
+      throw new HostError("bad_request", `派工组「${group.name}」不包含路线「${key}」（可选：${formatRouteOptions(service.store, group)}）。`);
+    }
   }
 
   const routeKey = matchedBehavior?.key ?? "fallback";
   const configured = matchedLane ?? group.lanes.find((lane) => lane.isFallback) ?? group.lanes[0];
   const availableLane = matchedLane && isProfileUsable(service, matchedLane.profileId) ? matchedLane : null;
   const chosen = sharedUnity ? configured : availableLane ?? fallbackLaneOf(service, group);
-  if (!chosen) return null;
+  if (!chosen) {
+    if (strict) throw new HostError("bad_request", `派工组「${group.name}」未配置模型列，请先在「设置 → 主控派工组」中完善配置。`);
+    return null;
+  }
   if (sharedUnity) {
     const issue = unavailableLaneIssue(service, chosen);
     if (issue) {
@@ -140,7 +176,7 @@ export function formatLeadRoutingGuide(service: RoutingHostLike, group: RoutingG
       if (b) entries.push({ behavior: b, issue });
     }
   }
-  lines.push(`- 主控派工组「${group.name}」已启用：调用 task_plan_propose 拆子任务卡片时，按以下顺序从上往下判断行为并填写 route 参数（系统自动按组配置填充对应模型、思考强度与 Fast，无需手动指定 model）：`);
+  lines.push(`- 主控派工组「${group.name}」已启用：调用 task_plan_propose 自动派工执行卡时，按以下顺序从上往下判断行为并填写 route 参数（系统自动按组配置填充对应模型、思考强度与 Fast，不要填写 model）：`);
   for (const [i, { behavior: b, issue }] of entries.entries()) {
     lines.push(`  ${i + 1}. route: "${b.key}"（${b.name}）${b.description ? `：${b.description}` : ""}${issue ? ` 【${issue}】` : ""}`);
   }

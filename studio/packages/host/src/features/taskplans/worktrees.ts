@@ -942,6 +942,11 @@ export class TaskPlanWorktrees {
         if (spec || (cwd !== undefined && !samePath(cwd, plane.project_path))) throw new HostError("conflict", "此 Plane 执行任务须使用接单时选定的项目目录。");
         return;
       }
+      // Older Plane worktrees were allocated only to workers. A local coordinator reads in the approved project directory.
+      if (!spec && !usesPlaneLeadTree(this.store, plane) && this.store.getTask(taskId)?.leadMode === "local") {
+        if (cwd !== undefined && !samePath(cwd, plane.project_path)) throw new HostError("conflict", "此 Plane 主控须在接单时选定的项目目录中只读运行。");
+        return;
+      }
       if (!spec || spec.baseCommit !== plane.base_commit) throw new HostError("conflict", "此执行任务没有当前 Plane 批准版本的独立工作树。");
     }
     if (!spec) return;

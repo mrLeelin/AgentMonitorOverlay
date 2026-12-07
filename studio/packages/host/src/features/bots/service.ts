@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { DEFAULT_BOT_PREFERENCES, TASK_DESCRIPTION_MAX, defaultBotPermission, inTurn, isCommon, type BotDestination, type BotGroup, type BotGroupPost, type BotInput, type BotPreferences, type BotRequest, type BotSidebarData, type Id, type NewSessionInput, type Session, type SessionItem, type StudioBot, type Task } from "@amo-studio/protocol";
 import { Feature } from "../../core/feature.js";
-import { boundedText, HostError, isRemoteCopy } from "../../core/shared.js";
+import { boundedText, handoffReference, HostError, isRemoteCopy, textPreview } from "../../core/shared.js";
 import type { DutyFeature } from "../duty/service.js";
 import { createForkWorktree } from "../sessions/fork-worktree.js";
 import { rememberDirectWorktree } from "../worktrees/registry.js";
@@ -708,7 +708,7 @@ export class BotsFeature extends Feature<"tasks" | "sessions" | "duty"> {
       const description = target?.text ?? `【原请求】\n${request.text}\n\n【Bot 结论】\n${request.result}`;
       const firstSession: NewSessionInput = {
         profileId: bot.profileId, options: { model: bot.model ?? undefined, effort: bot.effort ?? undefined, fast: bot.fast ?? undefined, permission: this.requireProfile(bot.profileId).runtime === "claude" ? "acceptEdits" : "workspace-write" },
-        text: target?.text ?? `在这个独立 worktree 内核实并处理下列结论。先确认问题仍存在，保留验证证据。\n\n${description.slice(0, 12_000)}`,
+        text: target?.text ?? `在这个独立 worktree 核实并处理 Bot 的结论，保留验证证据。\n${handoffReference(description, request.id)}`,
       };
       if (previousTask) {
         if (previousTask.archivedAt || previousTask.workspaceId !== workspace.id) throw new HostError("conflict", "已创建的执行任务不可用，请检查任务和项目。");
@@ -754,11 +754,32 @@ export class BotsFeature extends Feature<"tasks" | "sessions" | "duty"> {
     });
   }
 
+  workerHandoff(taskId: Id, requestId: Id): string | undefined {
+    if (!this.store.db.prepare("SELECT 1 FROM studio_bot_workers WHERE task_id = ? AND request_id = ?").get(taskId, requestId)) return undefined;
+    const request = this.getRequest(requestId);
+    return request?.result ? `【原请求】\n${request.text}\n\n【Bot 结论】\n${this.replyText(request)}` : undefined;
+  }
+
+  receivedReply(sessionId: Id, requestId: Id): string | undefined {
+    const request = this.getRequest(requestId);
+    return request?.sourceSessionId === sessionId && request.reportToSource ? this.replyText(request) : undefined;
+  }
+
+  private replyText(request: BotRequest): string | undefined {
+    // The Bot list keeps a 4000-character excerpt. The native turn still owns the complete reply.
+    if (!request.sessionId || request.status !== "completed" || request.result?.length !== 4000) return request.result;
+    const input = this.store.getItem(inboxId(request.id));
+    if (input?.sessionId !== request.sessionId || !input.raw?.turnId) return request.result;
+    const [reply] = this.store.findItems(request.sessionId, "agent", { "raw.turnId": input.raw.turnId }, { newest: true, limit: 1 });
+    return reply?.type === "agent" ? reply.markdown : request.result;
+  }
+
   appointmentRequest(id: Id): BotRequest {
     const request = this.getRequest(id);
     if (!request || request.direct) throw new HostError("not_found", "找不到 Bot 请求。");
     if (request.planningWorkspace) throw new HostError("conflict", "请从 Plane 原单确认带队方式。");
-    return this.status(request);
+    const current = this.status(request);
+    return { ...current, result: this.replyText(current) };
   }
 
   recover(): void {
@@ -981,10 +1002,12 @@ export class BotsFeature extends Feature<"tasks" | "sessions" | "duty"> {
       const source = this.store.getSession(sourceId);
       const itemId = `bot-reply:${request.id}`;
       if (source && !source.archivedAt && !isRemoteCopy(source) && !this.store.getItem(itemId)) {
-        const result = request.result || (request.status === "stopped" ? "处理已停止。" : "没有返回结论。");
-        const payload = JSON.stringify({ bot: request.botName, question: request.text, status: request.status, result });
+        const result = this.replyText(request) || (request.status === "stopped" ? "处理已停止。" : "没有返回结论。");
+        const preview = textPreview(result);
+        const payload = JSON.stringify({ requestId: request.id, bot: request.botName, question: textPreview(request.text), status: request.status, result: preview });
         const heading = `${request.botName} · ${request.status === "failed" ? "请求失败" : request.status === "stopped" ? "已停止" : "回信"}`;
-        await this.f.sessions.inbox.put(sourceId, `【Bot 回信】${payload}\n\n以上是受委托 Bot 对本次请求的反馈。结合用户原始要求核对结论并继续答复。`, undefined, itemId, { purpose: "notification", botLetter: { kind: "reply", heading, text: result } });
+        const more = preview === result ? "" : `\n全文见 task_read_reply({itemId:"${itemId}"})。`;
+        await this.f.sessions.inbox.put(sourceId, `【Bot 回信】${payload}${more}\n请结合用户要求核对反馈并继续答复。`, undefined, itemId, { purpose: "notification", botLetter: { kind: "reply", heading, text: result } });
       }
       this.store.db.prepare("UPDATE studio_bot_requests SET data = json_set(data, '$.reported', json('true')) WHERE id = ?").run(request.id);
     }).catch((err: unknown) => this.log(`Bot reply delivery failed: ${String(err)}`));

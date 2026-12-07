@@ -60,7 +60,8 @@ test("shared requirements stay explicit through dispatch, upgrade, mismatched de
   const worker = planned.tasks.find((t) => t.title === "投币按钮执行")!;
   await expect.poll(async () => (await state()).sessions.find((s) => s.taskId === assets.id)?.id, { timeout: 60_000 }).toBeTruthy();
   const assetSession = (await state()).sessions.find((s) => s.taskId === assets.id)!;
-  await expect.poll(async () => (await context(assets.id)).receipts.some((r) => r.sessionId === assetSession.id && r.deliveredAt), { timeout: 60_000 }).toBeTruthy();
+  await expect.poll(async () => (await context(assets.id)).receipts.some((r) => r.sessionId === assetSession.id && r.notifiedAt), { timeout: 60_000 }).toBeTruthy();
+  expect((await context(assets.id)).receipts.some((r) => r.deliveredAt)).toBe(false);
   expect((await context(assets.id)).receipts.some((r) => r.adoptedAt)).toBe(false);
   expect((await context(worker.id)).binding?.version).toBe(1);
   expect((await state()).sessions.some((s) => s.taskId === worker.id)).toBe(false);
@@ -76,7 +77,7 @@ test("shared requirements stay explicit through dispatch, upgrade, mismatched de
   await studio.api("POST", `/api/tasks/${root.task.id}/workflow/review`, { sessionId: root.session.id, resultId: assetResult.id, accept: true, review: "资源依据通过，继续按钮实现。" });
   await expect.poll(async () => (await state()).sessions.find((s) => s.taskId === worker.id)?.id, { timeout: 60_000 }).toBeTruthy();
   const workerSession = (await state()).sessions.find((s) => s.taskId === worker.id)!;
-  await expect.poll(async () => (await context(worker.id)).receipts.some((r) => r.sessionId === workerSession.id && r.version === 1 && r.deliveredAt), { timeout: 60_000 }).toBeTruthy();
+  await expect.poll(async () => (await context(worker.id)).receipts.some((r) => r.sessionId === workerSession.id && r.version === 1 && r.notifiedAt), { timeout: 60_000 }).toBeTruthy();
   expect((await context(worker.id)).binding?.version).toBe(1);
   expect((await context(worker.id)).prerequisiteResultIds).toEqual([assetResult.id]);
   await settled(workerSession.id);
@@ -101,6 +102,8 @@ test("shared requirements stay explicit through dispatch, upgrade, mismatched de
   await expect(page.getByTestId("context-status")).toContainText("2");
   await expect(page.getByTestId("context-status")).toHaveAttribute("data-pending", "true");
   await expect(page.getByTestId("task-context")).toContainText("初始5枚");
+  await page.getByText("会话接收与采用记录", { exact: true }).click();
+  await expect(page.getByRole("columnheader", { name: "正文已提供" })).toBeVisible();
   await screenshot(app, "studio", "shared-context-update-pending", page);
   await page.evaluate(() => { localStorage.setItem("amo.theme", "dark"); window.dispatchEvent(new StorageEvent("storage", { key: "amo.theme" })); });
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");

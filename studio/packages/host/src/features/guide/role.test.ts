@@ -79,20 +79,21 @@ describe("role card (2026-10-17)", () => {
     expect(instructions).toContain("新会话");
   });
 
-  it("preserves task description lines and links to the full text only for an oversized description", () => {
+  it("keeps short task descriptions readable and retrieves a long contract by itself", async () => {
     const subject = { taskId: task.id, topicId: null, workspaceId: alpha.id, kind: "main", runtime: "codex" } as const;
-    const description = `${"需求".repeat((TASK_DESCRIPTION_MAX - 4) / 2)}\n尾要求`;
-    expect(description).toHaveLength(TASK_DESCRIPTION_MAX);
-    store.updateTask(task.id, { description });
+    store.updateTask(task.id, { description: "需求\n尾要求" });
     const full = roleCardFor(service, subject);
     expect(full).toContain("\n> 尾要求\n");
     expect(full).not.toContain("task_get");
 
-    store.updateTask(task.id, { description: `${description}\n更多要求` });
+    const description = `${"需求".repeat(TASK_DESCRIPTION_MAX / 2)}\n更多要求`;
+    store.updateTask(task.id, { description });
     const preview = roleCardFor(service, subject);
     expect(preview).toContain("任务说明预览（已截断）");
-    expect(preview).toContain(`task_get({taskId:"${task.id}"})`);
+    expect(preview).toContain(`task_get({taskId:"${task.id}",section:"description"})`);
     expect(preview).not.toContain("更多要求");
+    const get = amoToolsFor(service, null).find((t) => t.name === "task_get")!;
+    expect(JSON.parse((await get.run({ taskId: task.id, section: "description" })).content[0]!.text)).toEqual({ id: task.id, title: task.title, description });
   });
 
   it("tells the session what changed with its next message, once", async () => {
@@ -191,5 +192,40 @@ describe("role card (2026-10-17)", () => {
     store.deleteKv("sessions.inbox.paused");
     expect((await describe?.run(args))?.isError).toBeUndefined();
     expect(store.getTask(lead.id)?.description).toBe(args.description);
+  });
+
+  it("hides manual subsession model notes when a lead routing group is active and notifies running leads on runtime switch", async () => {
+    service.config.updateSettings({
+      subsessionNotes: [{ profileId: "p-ds", model: "ds-model", note: "手动选型参考" }],
+      routingConfig: {
+        behaviors: [
+          { id: "beh-quick", key: "quick", name: "快速取证", description: "核对目录" },
+          { id: "beh-code", key: "code", name: "常规开发", description: "写代码" },
+        ],
+        groups: [
+          { id: "grp-a", name: "组 A", lanes: [{ id: "l1", profileId: "p-ds", model: "ds-model", isFallback: true, behaviorIds: ["beh-quick"] }] },
+          { id: "grp-b", name: "组 B", lanes: [{ id: "l2", profileId: "p-ds", model: "ds-model", isFallback: true, behaviorIds: ["beh-code"] }] },
+        ],
+        defaultGroupId: "grp-a",
+      },
+    });
+    const lead = store.createTask({ title: "切组主控", workspaceId: alpha.id, topicId: topic.id, lead: true, leadMode: "local" });
+    const session = await start(lead.id);
+    const card = roleCard(service, session.id);
+    expect(card).toContain("主控派工组「组 A」已启用");
+    expect(card).toContain('route: "quick"');
+    expect(card).not.toContain("人写的模型用法");
+    expect(splitRoleUpdate(await send(session, "未切组")).update).toBeNull();
+
+    service.tasks.updateTask(lead.id, { routingGroupId: "grp-b" });
+    const switched = splitRoleUpdate(await send(session, "已切到组 B"));
+    expect(switched.update).toContain("主控派工组已变更为「组 B」");
+    expect(switched.update).toContain('"code"（常规开发）');
+    expect(splitRoleUpdate(await send(session, "再次发送")).update).toBeNull();
+
+    service.config.updateSettings({ routingConfig: { behaviors: [], groups: [], defaultGroupId: null } });
+    const disabled = splitRoleUpdate(await send(session, "停用派工组"));
+    expect(disabled.update).toContain("主控派工组「组 B」已停用");
+    expect(roleCard(service, session.id)).toContain("人写的模型用法");
   });
 });

@@ -505,7 +505,9 @@ describe("AMO MCP", () => {
     expect(listed.docs).toMatchObject([{ id: doc.id, title: "迁移计划" }]);
     expect((await call(leadClient, "topic_docs", { docId: doc.id })).data).toMatchObject({ title: "迁移计划", body: "1. 先导入（已完成）" });
     expect((await call(leadClient, "topic_doc_write", { docId: doc.id, body: "主控已调整分工" })).isError).not.toBe(true);
-    expect((await text(leadClient, "amo_whoami")).text).toContain("「迁移计划」");
+    const leadCard = (await text(leadClient, "amo_whoami")).text;
+    expect(leadCard).toContain("专题文档：1 篇（topic_docs");
+    expect(leadCard).not.toContain("「迁移计划」");
     await leadClient.close();
     // Without an identity: no role card.
     const anonymous = await connect(MCP_TOKEN);

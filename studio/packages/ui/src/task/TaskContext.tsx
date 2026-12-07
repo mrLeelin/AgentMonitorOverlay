@@ -12,7 +12,7 @@ export function contextStatus(view: SharedContextView): string {
   if (!view.binding) return "未绑定共同需求";
   if (!view.validBinding) return "归属待核对";
   const current = view.receipts.filter((r) => r.requirementId === view.binding!.id && r.taskId === view.binding!.taskId && r.contextId === view.binding!.contextId && r.version === view.binding!.version);
-  return current.some((r) => r.adoptedAt) ? "已声明采用" : current.some((r) => r.deliveredAt) ? "等待执行者采用" : current.some((r) => r.queuedAt) ? "更新已排队" : "等待送入会话";
+  return current.some((r) => r.adoptedAt) ? "已声明采用" : current.some((r) => r.deliveredAt) ? "等待执行者采用" : current.some((r) => r.notifiedAt) ? "已通知，等待读取正文" : current.some((r) => r.queuedAt) ? "更新已排队" : "等待送入会话";
 }
 
 /** Reading this panel never impersonates an agent's declaration of adoption. */
@@ -49,7 +49,7 @@ export function TaskContext({ link, task, tasks, session, onDismiss }: { link: H
         </div>
         {required && <section className="context-document"><strong>本任务要求正文 · 第 {required.version} 版{!view.validBinding ? "（原归属记录）" : ""}</strong><p>{required.body}</p><Sources sources={required.sources} /><p className="dim">变更说明：{required.changeNote}</p></section>}
         {!view.binding && !root && <p className="side-note">保持原有任务与交付方式；同专题或画布引用不会自动绑定。</p>}
-        {view.binding && <details className="context-section"><summary>会话接收与采用记录</summary><p className="side-note">排队、送入会话和声明采用分别记录。送入会话不代表理解；采用由执行者通过工具声明。</p><div className="context-table-wrap"><table><thead><tr><th>会话 / 版本</th><th>已排队</th><th>已送入</th><th>已声明采用</th></tr></thead><tbody>{view.receipts.map((r) => <tr key={`${r.sessionId}:${r.requirementId}`}><td>{r.sessionId === session?.id ? "当前会话" : r.sessionId} · 第 {r.version} 版{r.requirementId !== view.binding?.id && "（历史）"}</td><td>{r.queuedAt ? "是" : "—"}</td><td>{r.deliveredAt ? "是" : "—"}</td><td>{r.adoptedAt ? "是" : "—"}</td></tr>)}</tbody></table></div></details>}
+        {view.binding && <details className="context-section"><summary>会话接收与采用记录</summary><div className="context-table-wrap"><table><thead><tr><th>会话 / 版本</th><th>已排队</th><th>引用已送达</th><th>正文已提供</th><th>已声明采用</th></tr></thead><tbody>{view.receipts.map((r) => <tr key={`${r.sessionId}:${r.requirementId}`}><td>{r.sessionId === session?.id ? "当前会话" : r.sessionId} · 第 {r.version} 版{r.requirementId !== view.binding?.id && "（历史）"}</td><td>{r.queuedAt ? "是" : "—"}</td><td>{r.notifiedAt ? "是" : "—"}</td><td>{r.deliveredAt ? "是" : "—"}</td><td>{r.adoptedAt ? "是" : "—"}</td></tr>)}</tbody></table></div></details>}
         {view.context && <details className="context-section" data-testid="context-history"><summary>发布历史 · 当前发布第 {view.context.currentVersion ?? "尚未发布"} 版</summary><p className="side-note">发布不会自动升级任务。历史正文保持原样，回退也通过发布新版本表达。</p>{[...view.context.versions].reverse().map((v) => <details key={v.version} className="context-version"><summary>第 {v.version} 版 · {v.changeNote} <time>{new Date(v.publishedAt).toLocaleString()}</time></summary><p className="context-body">{v.body}</p><Sources sources={v.sources} /></details>)}</details>}
         {root && <details className="context-section" data-testid="context-adoption" onToggle={(event) => setShowAdoption(event.currentTarget.open)}>
           <summary>任务采用情况 · 仅明确管理范围</summary>

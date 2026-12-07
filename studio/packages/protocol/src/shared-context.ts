@@ -16,8 +16,8 @@ export interface SharedContext {
 }
 /** Explicit task requirement, independent of the context's current version. */
 export interface TaskContextBinding extends ContextBasis { id: Id; taskId: Id; rootTaskId: Id; managementPath: Id[]; invalidatedAt?: Timestamp; appliedAt: Timestamp; appliedByTaskId: Id; appliedBySessionId: Id }
-/** Enqueued, delivered to the runtime, and declared adopted are different facts. */
-export interface ContextReceipt extends ContextBasis { requirementId: Id; taskId: Id; rootTaskId: Id; sessionId: Id; queuedAt?: Timestamp; deliveredAt?: Timestamp; adoptedAt?: Timestamp }
+/** Notifying a session of a reference, providing the frozen body and adopting it are distinct facts. */
+export interface ContextReceipt extends ContextBasis { requirementId: Id; taskId: Id; rootTaskId: Id; sessionId: Id; queuedAt?: Timestamp; notifiedAt?: Timestamp; deliveredAt?: Timestamp; adoptedAt?: Timestamp }
 export interface SharedContextView {
   context: SharedContext | null;
   binding: TaskContextBinding | null;

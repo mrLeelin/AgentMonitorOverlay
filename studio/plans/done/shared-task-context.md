@@ -32,7 +32,7 @@ HTTP 写操作均带当前 `sessionId`，后台重新检查实际角色和范围
 
 | HTTP | MCP | 请求与结果 |
 |---|---|---|
-| `GET /api/tasks/:id/context` | `context_get({taskId?})` | 返回 `SharedContextView`：`context`、`binding`、`validBinding`、全部任务会话 `receipts`、`prerequisiteResultIds`。MCP 省略 taskId 为自己；指定时只能自己或受管下级。MCP 读取自己完整正文会记录 delivered，不记录 adopted；HTTP 读界面不改变执行者采用状态。 |
+| `GET /api/tasks/:id/context` | `context_get({taskId?,section?})` | 面板查看完整记录。执行者默认取得本任务绑定版本，管理根未绑定时取得草稿。`draft` 和 `history` 可显式读取。只有向自己的会话提供绑定正文才记录 `deliveredAt`，声明采用另记。 |
 | `POST /api/shared-context/save` | `context_save` | `{rootTaskId,baseRevision,title,body,changeNote,sources:[{kind,source}]}` → `SharedContext`。新建 baseRevision=0；正文最多100000字，标题200字，说明10000字。kind 为 `user_requirement` / `lead_agreement` / `suggestion`。 |
 | `POST /api/shared-context/publish` | `context_publish` | `{contextId,baseRevision}` → `SharedContext`。检查当前 revision，冲突返回409；每次发布完整新版本，递增 revision/currentVersion。 |
 | `POST /api/shared-context/apply` | `context_apply` | `{contextId,version,taskIds}` → `TaskContextBinding[]`。最多200项，原子检查；重复同版本有效绑定返回同 requirement id；已完成任务需先明确重新开始。 |
@@ -50,9 +50,9 @@ HTTP 写操作均带当前 `sessionId`，后台重新检查实际角色和范围
 
 ## 会话组装与通知
 
-`RuntimeRouter.setMessageContext` 接入 Host 统一组装，覆盖 Codex、Claude、DSH 首次输入、恢复后的下一次消息、普通发送、收件箱和重发。角色卡和具体任务原链路保留。首次或任务绑定升级后尚未完整送达的版本提供完整正文、来源性质、变更说明、具体任务要求和前置 resultId；本会话当前绑定版本已有完整送达记录后，后续回合和新入箱消息只附轻量引用（contextId/version/rootTaskId/taskId、前置 resultId、采用状态及 `context_get` 入口），不再反复注入正文、来源和任务说明。恢复或忘记细节时，执行者用 `context_get` 重新读取完整正文；该工具返回完整版本，并直接按完整数据记录 provided/delivered，不经过可能已选择轻量引用的自动注入入口。轻量引用自身不新增正文提供、送达或采用记录。
+2026-12-07 用户决定让执行者按需读取。`RuntimeRouter.setMessageContext` 在启动、普通消息和版本升级时附上绑定编号、版本和读取入口。`notifiedAt` 记录引用送达。执行者调用 `context_get` 取得绑定正文后记录 `deliveredAt`，调用 `context_adopt` 后记录 `adoptedAt`。只读 Goal 核对回合也需要先取得本会话的绑定版本。
 
-业务正文、标题、来源、任务说明以 JSON 数据传入，明确不提高指令优先级、不改变角色或主控/工具权限；正文包含伪造标记也只作为数据字符串。选择完整或轻量是在入箱/发送时进行，已经排队的完整正文保持冻结，不因后来成功送达而改写。发布新版本不变其绑定；显式升级会提供新版本完整正文，旧 token 消息永久过期。仍有效的同树管理业务以新 id、新正文与替代来源重新生成通知，不将旧行改写成新版。
+版本正文和来源作为业务数据返回。显式升级后，旧绑定的排队消息过期，仍有效的同树通知按新绑定重新生成。此前已经冻结的消息保留原始内容和来源，旧版本完整正文的真实送达回执仍然有效。
 
 ### 通知终态与消息用途（2026-11-10 用户授权修复）
 
@@ -92,7 +92,7 @@ review 写事务内重读最新成果、当前直属归属、任务版本、采�
 
 ## 验证边界
 
-后台测试使用临时 SQLite 和模拟运行时；三运行时适配器验证使用 fake Codex app-server、本地 mock Anthropic 和 scripted ACP，不调用真实模型，不操作实时任务。覆盖发布冲突/版本不变、显式范围、排队冻结、送达与采用分离、跨会话去重、持久暂停、排队升级竞态、错版保存/显式接受、验收事务竞态、依赖依据及旧任务/fork兼容。轻量策略在三个运行时入口分别验证：100000字首次正文，送达后多轮发送及新入箱不含正文、无前置时引用不足1000字符；旧排队完整文本不改写；发布不升级，明确升级通知带新全文；把轻量引用送给另一个会话不能提供或采用版本，`context_get` 才返回并记录真实完整正文。
+后台测试使用临时 SQLite 和模拟运行时，覆盖发布冲突、显式范围、排队和换版、错版交付、前置依据、旧消息与 fork。100,000 字需求覆盖首次启动、后续消息和按需读取，核对引用送达、提供完整正文和采用三类回执。
 
 界面完整集成测试在 `e2e/studio/shared-context.spec.ts`：真实 mock MCP 派工、首次提供及声明采用；排队 v1 不跟随 v2 发布；主控显式升级任务，旧版前置即使 done/accepted 仍阻止继续，明确重新开始前置并验收新版后固定新的 resultId；旧版成果保留且不可无声接受，退回后正确 v2 交付验收；未绑定旧任务兼容；可选高级编辑保存、发布、指定任务与外部草稿冲突保留。界面截图通过隔离 Electron 的真实渲染捕获，覆盖浅色/深色更新状态、画布提示、旧版差异、正确接受、发布历史、未绑定和编辑冲突，路径为 `screenshots/studio/shared-context-*.png`。
 

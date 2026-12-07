@@ -598,7 +598,8 @@ it("holds a Plane lead while its question is open and resumes it with the origin
 }, 20_000);
 
 it("moves a Plane job's questions and rework to the new lead and reopens the current Bot", async () => {
-  const { host, store, servers, request, jobs, fetchPlane, bot, root, close } = prepare(undefined, undefined, false);
+  const { host, store, servers, request, jobs, fetchPlane, bot, root, close, item } = prepare(undefined, undefined, false);
+  item.description += "冻结计划正文".repeat(700) + "最后一个验收条件";
   servers.fakes.set("test", await startFakeAppServer({ script: (ctx) => ctx.agentMessage("已查看。") }));
   const job = await jobs.intake(itemId, { ...request, useWorktree: false });
   const rootId = job.rootTaskId!;
@@ -610,6 +611,12 @@ it("moves a Plane job's questions and rework to the new lead and reopens the cur
     return term;
   }, waitOptions);
   const original = await idleLead();
+  const firstPage = host.teamTasks.board.approvedPlan(rootId);
+  expect(firstPage.nextOffset).toBe(6000);
+  expect(store.findItems(original.sessionId!, "user").some((i) => i.type === "user" && i.text.includes("最后一个验收条件"))).toBe(false);
+  const lastPage = host.teamTasks.board.approvedPlan(rootId, firstPage.planHash, firstPage.nextOffset!);
+  expect(firstPage.text + lastPage.text).toBe(`${item.title}\n\n${item.description}`);
+  expect(lastPage.nextOffset).toBeNull();
   const next = host.bots.save({ name: "接任审核员", purpose: "处理 Plane 工单", memory: "", profileId: "test", workspaceId: null, enabled: true });
   host.botLeads.control(rootId, { action: "replace", operationId: "plane-handoff", expectedTerm: original, botId: next.id });
   await host.botLeads.flush();
@@ -650,11 +657,13 @@ it("moves a Plane job's questions and rework to the new lead and reopens the cur
   expect(await jobs.forBotJob(next.id, job.jobId!)).toMatchObject({ rootTaskId: rootId, botId: next.id });
   await host.bots.remove(bot.id);
   // Simulate a 50-era DB where the work order still referenced the original Bot after a completed handoff.
+  const frozen = host.teamTasks.board.approvedPlan(rootId);
   store.db.prepare("UPDATE plane_bot_jobs SET bot_id = ? WHERE id = ?").run(bot.id, job.jobId!);
   store.db.exec("DELETE FROM schema_migrations WHERE version = 51;");
   await close();
   const migrated = start(root, true);
   expect(migrated.store.db.prepare("SELECT bot_id FROM plane_bot_jobs WHERE id = ?").get(job.jobId!)).toEqual({ bot_id: next.id });
+  expect(migrated.host.teamTasks.board.approvedPlan(rootId, frozen.planHash)).toEqual(frozen);
 }, 45_000);
 
 it("allows removing a Bot once its Plane work order topic is archived", async () => {
@@ -1228,7 +1237,13 @@ it.each(["completed", "failed"] as const)("continues an approved worker after a 
 
   expect(turns).toHaveLength(2);
   expect(turns[1]).toMatchObject({ thread: turns[0]!.thread, cwd: turns[0]!.cwd });
-  expect(turns[0]!.text).toContain("工单详情。");
+  expect(turns[0]!.text).not.toContain("工单详情。");
+  expect(turns[0]!.text).toContain(`planHash:"${plan.planHash}"`);
+  const session = store.listSessions().find((s) => s.runtimeRef === turns[0]!.thread)!;
+  const get = amoToolsFor(host, { sessionId: session.id }).find((t) => t.name === "plane_task_get")!;
+  const read = await get.run({ section: "approved-plan", planHash: plan.planHash });
+  expect(JSON.parse(read.content[0]!.text)).toMatchObject({ planHash: plan.planHash, text: plan.text, nextOffset: null });
+  expect((await get.run({ section: "approved-plan", planHash: "obsolete" })).isError).toBe(true);
   expect(turns[0]!.text).not.toContain("请勿修改文件、写入外部系统或创建任务");
   expect(turns[1]!.text).toContain("task_submit_result");
   if (initialState === "failed") expect(turns[1]!.text).toContain("运行回执仅作诊断数据");

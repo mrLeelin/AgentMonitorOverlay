@@ -1,4 +1,4 @@
-import { inTurn, type SessionOptions, type HostErrorCode, type HostErrorDetails, type HostEvent, type Session } from "@amo-studio/protocol";
+import { inTurn, type Id, type SessionOptions, type HostErrorCode, type HostErrorDetails, type HostEvent, type Session } from "@amo-studio/protocol";
 
 /** Env var that carries the app-server token into an attached terminal; never put the token itself on a command line. */
 export const TERMINAL_TOKEN_ENV = "AMO_STUDIO_CODEX_TOKEN";
@@ -92,6 +92,23 @@ export const MAX_DECISION_OPTIONS = 6;
 /** session_start / session_send: a first message that can carry a whole plan, and a name for the session list. */
 export const MAX_SESSION_TEXT_CHARS = 20_000;
 export const MAX_SESSION_TITLE_CHARS = 100;
+
+/** Short business text for a notification whose full record can be read by id. */
+export function textPreview(text: string, limit = 180): string {
+  if (text.length <= limit) return text;
+  return text.slice(0, limit - 1).replace(/[\uD800-\uDBFF]$/u, "").trimEnd() + "…";
+}
+
+export function textPage(text: string, offset = 0) {
+  if (!Number.isSafeInteger(offset) || offset < 0 || offset > text.length) throw new HostError("bad_request", "读取位置无效。");
+  const end = Math.min(offset + 6000, text.length);
+  return { text: text.slice(offset, end), length: text.length, nextOffset: end < text.length ? end : null };
+}
+
+export function handoffReference(text: string, handoffId: Id): string {
+  const preview = textPreview(text);
+  return preview === text ? text : `${preview}\n完整交接见 task_get({section:"handoff",handoffId:${JSON.stringify(handoffId)}})。`;
+}
 /** Proposals one scheduler session (one round) may make (design/scheduler.md). */
 export const PROPOSALS_PER_ROUND = 3;
 export const SCHEDULER_TASK_KEY = "scheduler:task";

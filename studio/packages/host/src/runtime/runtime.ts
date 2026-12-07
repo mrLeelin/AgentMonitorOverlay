@@ -708,7 +708,7 @@ export class RuntimeRouter extends EventEmitter<RuntimeEvents> implements Sessio
   /** A bounded read-only turn supplies business data; only its real transport receipt permits native Goal work. */
   private async prepareGoalContext(runtime: SessionRuntimeApi, session: Session, context: string, objective: string, check: () => void): Promise<void> {
     if (!runtime.resend) throw Object.assign(new Error("当前 Agent 无法先核对共同需求，请先发送一条消息读取完整需求，再开启 Goal。"), { code: "bad_request" });
-    const text = `【Goal 启动前核对】以下是任务的冻结业务依据，请只读核对，先不要实施目标、修改文件或拆分任务。待本轮结束后，Studio 才会开启原生 Goal；本轮不计入原生 Goal 预算。\n用户目标：${objective}\n\n${context}`;
+    const text = `【Goal 启动前核对】请在本轮调用 context_get 读取当前绑定的冻结业务要求，只读核对用户目标。核对结束后 Studio 再开启原生 Goal。\n用户目标：${objective}\n\n${context}`;
     const item = this.store.appendItem({ id: newId("i-goal-context"), sessionId: session.id, type: "user", text, messagePurpose: "inquiry", delivery: "held", createdAt: new Date().toISOString(), raw: { runtime: session.runtime, method: "user/inbox" } });
     let dispatchValid = true;
     const beforeDispatch = () => {
@@ -728,6 +728,7 @@ export class RuntimeRouter extends EventEmitter<RuntimeEvents> implements Sessio
         if (this.inNativeTurn(current)) observedTurn = true;
         if (delivered && observedTurn && !this.inNativeTurn(current)) {
           if (!["idle", "completed"].includes(current.status)) throw new Error("共同需求核对仍在等待处理，Goal 未开启，请先处理当前问题。");
+          if (this.context?.goal?.(session.id)) throw new Error("共同需求正文尚未读取，Goal 未开启。请在本会话用 context_get 核对绑定版本后重试。");
           settled = true; finish();
         }
       } catch (error) { settled = true; fail(error); }
@@ -738,7 +739,7 @@ export class RuntimeRouter extends EventEmitter<RuntimeEvents> implements Sessio
     this.on("message-delivered", onDelivery);
     this.on("event", onEvent);
     this.goalPreparing.set(session.id, cancel);
-    const timer = setTimeout(() => { if (!settled) { settled = true; fail(new Error("共同需求核对未完成或送达未确认，Goal 未开启；请等当前回复结束后重试。")); } }, 30_000);
+    const timer = setTimeout(() => { if (!settled) { settled = true; fail(new Error("共同需求核对未完成或送达未确认，Goal 未开启；请等当前回复结束后重试。")); } }, 90_000);
     timer.unref?.();
     try {
       this.prepareMessagePurpose(session.id, "inquiry");
@@ -748,7 +749,7 @@ export class RuntimeRouter extends EventEmitter<RuntimeEvents> implements Sessio
     } catch (error) {
       const row = this.store.getItem(item.id);
       if (row?.type === "user" && row.delivery) this.emit("event", this.store.appendEvent({ type: "item.updated", item: this.store.replaceItem({ ...row, delivery: "expired", deliveryReason: "Goal 启动前核对已取消；重新开启时核对当前需求。", deliveryEndedAt: new Date().toISOString() }) }));
-      if (session.runtime === "dsh" && (error as { code?: string } | null)?.code === "read_only") throw Object.assign(new Error("这个 DSH 会话不能保证 Goal 启动前的只读核对；Goal 未开启。请先通过普通工作消息提供当前完整共同需求，再开启 Goal。"), { code: "read_only" });
+      if (session.runtime === "dsh" && (error as { code?: string } | null)?.code === "read_only") throw Object.assign(new Error("这个 DSH 会话无法执行只读核对，Goal 未开启。请先通过普通工作消息调用 context_get 读取本版共同需求，再开启 Goal。"), { code: "read_only" });
       throw error;
     } finally {
       dispatchValid = false;

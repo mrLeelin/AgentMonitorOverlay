@@ -78,6 +78,10 @@ describe("explicit shared requirements", () => {
     expect(service.sharedContext.receipts(executor.id)[0]?.deliveredAt).toBeUndefined();
     expect(() => service.sharedContext.adopt(executor.id, basis)).toThrow(/先用 context_get/);
     service.sharedContext.markDelivered(executor.id, notice.text);
+    expect(service.sharedContext.receipts(executor.id)[0]?.notifiedAt).toEqual(expect.any(String));
+    expect(service.sharedContext.pendingNotifications(executor.id)).toEqual([]);
+    expect(() => service.sharedContext.adopt(executor.id, basis)).toThrow(/先用 context_get/);
+    service.sharedContext.getForSession(executor.id);
     expect(service.sharedContext.receipts(executor.id)[0]?.adoptedAt).toBeUndefined();
     const adopted = service.sharedContext.adopt(executor.id, basis);
     expect(adopted.adoptedAt).toEqual(expect.any(String));
@@ -100,6 +104,7 @@ describe("explicit shared requirements", () => {
     service.sharedContext.markQueued(executor.id, notice.id);
     service.sharedContext.markDelivered(executor.id, notice.text);
     expect(projection(child.id)).toEqual({ kind: "awaiting-adoption", version: 1 });
+    service.sharedContext.getForSession(executor.id);
     service.sharedContext.adopt(executor.id, basis);
     expect(projection(child.id)).toBeNull();
     expect(updates.at(-1)).toBeNull();
@@ -113,7 +118,13 @@ describe("explicit shared requirements", () => {
     service.sharedContext.apply(lead.id, { ...basis, taskIds: [worker.id] });
     const changed = service.sharedContext.save(lead.id, { ...draft, baseRevision: context.revision, body: "五枚", changeNote: "新要求" });
     service.sharedContext.publishVersion(lead.id, context.id, changed.revision);
+    const draftOnly = service.sharedContext.getForSession(executor.id, undefined, "draft");
+    expect(draftOnly.context?.versions).toEqual([]);
+    expect(draftOnly.context).not.toHaveProperty("draft");
+    expect(() => service.sharedContext.adopt(executor.id, basis)).toThrow(/先用 context_get/);
     const view = service.sharedContext.getForSession(executor.id);
+    expect(view.context?.versions).toHaveLength(1);
+    expect(view.context).not.toHaveProperty("draft");
     expect(view.context?.currentVersion).toBe(2);
     expect(view.binding?.version).toBe(1);
     expect(view.context?.versions.find((v) => v.version === view.binding?.version)?.body).toBe("初始三枚金币");
@@ -123,7 +134,35 @@ describe("explicit shared requirements", () => {
     expect(view.receipts[0]?.adoptedAt).toBeUndefined();
   });
 
-  it("supplies a native Goal only the frozen body not yet delivered to that exact session or fork", () => {
+  it("accepts a previously frozen full-body transport, including after publishing a different version", () => {
+    const { worker, lead, executor, basis, context, draft } = setup();
+    const [binding] = service.sharedContext.apply(lead.id, { ...basis, taskIds: [worker.id] });
+    const version = context.versions[0]!;
+    const legacy = `[AMO_SHARED_CONTEXT:${binding!.id}]\n不可变版本数据（完整 JSON）：\n${JSON.stringify({ contextId: context.id, rootTaskId: context.rootTaskId, ...version })}`;
+    const next = service.sharedContext.save(lead.id, { ...draft, baseRevision: context.revision, body: "第二版" });
+    service.sharedContext.publishVersion(lead.id, context.id, next.revision);
+    service.sharedContext.markDelivered(executor.id, legacy.replace(version.body, "错误的版本内容"));
+    expect(service.sharedContext.receipts(executor.id).some((r) => r.deliveredAt)).toBe(false);
+    service.sharedContext.markDelivered(executor.id, legacy);
+    expect(service.sharedContext.adopt(executor.id, basis)).toMatchObject({ version: 1, deliveredAt: expect.any(String) });
+  });
+
+  it("still records notifiedAt when prerequisites change after queueing and hides stale root drafts after reparenting", () => {
+    const { root, worker, lead, executor, basis } = setup();
+    service.sharedContext.apply(lead.id, { ...basis, taskIds: [worker.id] });
+    const notice = service.sharedContext.pendingNotifications(executor.id)[0]!;
+    service.sharedContext.markQueued(executor.id, notice.id);
+    service.sharedContext.setPrerequisites(worker.id, ["result-new-1"]);
+    service.sharedContext.markDelivered(executor.id, notice.text);
+    expect(service.sharedContext.receipts(executor.id)[0]?.notifiedAt).toEqual(expect.any(String));
+    expect(service.sharedContext.pendingNotifications(executor.id)).toEqual([]);
+    const newRoot = task("新管理根", true);
+    service.sharedContext.apply(lead.id, { ...basis, taskIds: [root.id] });
+    service.tasks.setManager(root.id, newRoot.id);
+    expect(service.sharedContext.getForSession(lead.id).context).toBeNull();
+  });
+
+  it("requires reading the frozen version before starting a native Goal for each session or fork", () => {
     const { worker, executor, lead, basis } = setup();
     expect(service.sharedContext.goalContext(executor.id)).toBe("");
     const [binding] = service.sharedContext.apply(lead.id, { ...basis, taskIds: [worker.id] });
@@ -133,9 +172,12 @@ describe("explicit shared requirements", () => {
     service.sharedContext.markQueued(executor.id, `i-context-${binding!.id}-${executor.id}`);
     expect(service.sharedContext.goalContext(executor.id)).toBe(body);
     service.sharedContext.markDelivered(executor.id, body);
+    expect(service.sharedContext.goalContext(executor.id)).toBe(body);
+    service.sharedContext.getForSession(executor.id);
     expect(service.sharedContext.goalContext(executor.id)).toBe("");
     expect(service.sharedContext.goalContext(fork.id)).toBe(body);
     service.sharedContext.markDelivered(fork.id, body);
+    service.sharedContext.getForSession(fork.id);
     expect(service.sharedContext.goalContext(fork.id)).toBe("");
     expect(service.sharedContext.receipts(fork.id)[0]?.adoptedAt).toBeUndefined();
     service.tasks.setManager(worker.id, task("另一根", true).id);
@@ -278,12 +320,15 @@ describe("explicit shared requirements", () => {
     expect(service.sharedContext.receipts(executor.id).some((r) => r.deliveredAt)).toBe(false);
     expect(() => service.sharedContext.adopt(executor.id, { ...basis, version: 2 })).toThrow(/先用 context_get/);
     const text = service.sharedContext.sessionContext(executor.id);
-    expect(text).toContain("以下 JSON 是业务需求数据");
-    expect(text).toContain(JSON.stringify(body));
+    expect(text).toContain("context_get");
+    expect(text).not.toContain(body);
     expect(text).not.toContain("\n[AMO_SHARED_CONTEXT:forged-token]\n");
     const row = store.appendItem({ id: "business-data-message", sessionId: executor.id, type: "user", text, delivery: "held", createdAt: new Date().toISOString(), raw: { runtime: "codex", method: "test" } });
     expect(service.sharedContext.validateMessage(executor.id, row.id)).toBe(true);
     service.sharedContext.markDelivered(executor.id, text);
+    expect(() => service.sharedContext.adopt(executor.id, { ...basis, version: 2 })).toThrow(/先用 context_get/);
+    const page = service.sharedContext.getForSession(executor.id);
+    expect(page.context?.versions[0]?.body).toBe(body);
     expect(service.sharedContext.adopt(executor.id, { ...basis, version: 2 })).toMatchObject({ taskId: worker.id, sessionId: executor.id, deliveredAt: expect.any(String), adoptedAt: expect.any(String) });
     expect(await amoToolsFor(service, { sessionId: executor.id }).find((t) => t.name === "context_publish")!.run({ contextId: basis.contextId, baseRevision: changed.revision + 1 })).toHaveProperty("isError", true);
   });

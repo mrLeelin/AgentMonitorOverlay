@@ -108,6 +108,7 @@ async function startOnA() {
   await vi.waitFor(() => expect(store.getRelay(start.relayId)?.state).toBe("delivered"));
   const old = store.getSession(store.getRelay(start.relayId)!.sessionId!)!;
   await settled(old, "使用前置 A");
+  await ok(old, "context_get", {});
   await ok(old, "context_adopt", basis());
   const previous = await review(await submit(old, "使用 A 的交付"));
   expect(previous.prerequisiteResultIds).toEqual([a.id]);
@@ -162,6 +163,7 @@ it("explicitly reopens the same downstream task on B after its A-based session h
   expect(store.getItem(staleItemId)).toEqual(staleItem);
   expect(servers.fakes.get("test")!.calls.filter((entry) => entry.method === "turn/start" && (entry.params as ParamsOf<"turn/start">).threadId === old.runtimeRef && JSON.stringify(entry.params).includes("普通继续"))).toHaveLength(0);
 
+  await ok(current, "context_get", {});
   await ok(current, "context_adopt", basis());
   const result = await submit(current, "使用 B 的交付");
   expect(result).toMatchObject({ sessionId: current.id, state: "submitted", prerequisiteResultIds: [b.id], contextBasis: basis() });
@@ -431,6 +433,7 @@ it.skipIf(!!crashConfig).each<CrashPhase>(["before-inbox", "after-turn-rpc"])("h
     expect(store.getItem(checkpoint.itemId)).toMatchObject({ sessionId: replacement.id, text: expect.stringContaining(b.id) });
     expect(service.sharedContext.prerequisites(downstream.id)).toEqual([b.id]);
     expect(mock.requests.filter((request) => JSON.stringify(request).includes(crashMessage))).toHaveLength(1);
+    await ok(replacement, "context_get", {});
     await ok(replacement, "context_adopt", basis());
     expect(await review(await submit(replacement, "中断恢复交付"))).toMatchObject({ state: "accepted", sessionId: replacement.id, prerequisiteResultIds: [b.id] });
   } finally {

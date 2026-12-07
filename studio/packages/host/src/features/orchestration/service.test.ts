@@ -322,8 +322,9 @@ describe("managed delivery workflow", () => {
     expect(JSON.stringify(compact)).not.toContain("验证正文");
     expect(JSON.stringify(compact)).not.toContain(unrelated.id);
     expect(JSON.stringify(compact).length).toBeLessThan(JSON.stringify(service.orchestration.workflow(top.id)).length / 4);
-    // The default and full callers still receive every byte of every historical result.
-    const full = JSON.parse((await workflow.run({})).content[0]!.text);
+    const pending = JSON.parse((await workflow.run({})).content[0]!.text);
+    expect(pending.results).toEqual([]);
+    const full = JSON.parse((await workflow.run({ view: "full" })).content[0]!.text);
     expect(full.results).toEqual([service.orchestration.results(child.id)[0], accepted]);
     service.sharedContext.setPrerequisites(child.id, ["new-input"]);
     const stale = service.orchestration.workflowSummary(top.id, service.taskPlans.waitingMap());
@@ -411,6 +412,66 @@ describe("managed delivery workflow", () => {
     expect(() => service.orchestration.readReply(manager.id, "long-reply")).toThrow(/直属任务/);
   });
 
+  it("keeps long submissions, pending lists and returns short and retrieves each requested field through MCP", async () => {
+    const send = delivery(), top = task("主控", true), manager = session(top), child = task("执行", false, top.id), worker = session(child);
+    const tools = amoToolsFor(service, { sessionId: manager.id });
+    const markdown = "验证过程".repeat(2000) + "验证尾部";
+    const result = service.orchestration.submit(worker.id, "摘要".repeat(4200), markdown);
+    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+    expect(send.mock.calls[0]![1].length).toBeLessThan(650);
+    const pending = tools.find((t) => t.name === "task_workflow")!;
+    const list = (await pending.run({})).content[0]!.text;
+    expect(list.length).toBeLessThan(1400);
+    expect(JSON.parse(list).results[0]).toMatchObject({ id: result.id, state: "submitted" });
+    expect(list).not.toContain("验证过程");
+    const review = "返工要求".repeat(490) + "最后一项";
+    service.orchestration.review(manager.id, result.id, false, review);
+    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+    expect(send.mock.calls[1]![1]).toContain('section:"review"');
+    expect(send.mock.calls[1]![1]).not.toContain("最后一项");
+    const read = tools.find((t) => t.name === "task_read_result")!;
+    const args = { taskId: child.id, resultId: result.id };
+    expect(JSON.parse((await read.run({ ...args, section: "review" })).content[0]!.text).text).toBe(review);
+    expect(JSON.parse((await read.run({ ...args, section: "verification", offset: 6000 })).content[0]!.text).text).toBe(markdown.slice(6000));
+    service.collab.requestDecisionFromSession(worker.id, "选哪种方案？", ["方案 A", "方案 B"]);
+    expect(JSON.parse((await pending.run({})).content[0]!.text).decisions[0]).toMatchObject({ question: "选哪种方案？", options: ["方案 A", "方案 B"], hasDetail: false });
+    const get = tools.find((t) => t.name === "task_get")!;
+    const missingHandoff = await get.run({ taskId: top.id, section: "handoff" });
+    expect(missingHandoff.isError).toBe(true);
+    expect(missingHandoff.content[0]!.text).toContain("handoffId");
+  });
+
+  it("bounds a many-dependency launch and resolves the remaining frozen references by task", async () => {
+    delivery();
+    const top = task("主控", true), manager = session(top), merge = task("接入", false, top.id);
+    const results = Array.from({ length: 10 }, (_, index) => {
+      const source = task(`前置 ${index}`, false, top.id);
+      const submitted = service.orchestration.submit(session(source).id, "结论".repeat(450), "详细验证");
+      service.orchestration.review(manager.id, submitted.id, true, "验收通过");
+      service.canvases.canvasAddDependency(source.id, merge.id);
+      return submitted;
+    });
+    const launch = service.taskPlans.leadStartText(merge.id, "接入模块");
+    expect(launch).toContain('section:"prerequisites",offset:8');
+    expect(launch).not.toContain(results[8]!.id);
+    const get = amoToolsFor(service, { sessionId: manager.id }).find((t) => t.name === "task_get")!;
+    const { references, nextOffset } = JSON.parse((await get.run({ taskId: merge.id, section: "prerequisites", offset: 8 })).content[0]!.text);
+    expect(nextOffset).toBeNull();
+    expect(references.map((r: { resultId: string }) => r.resultId)).toEqual(results.slice(8).map((r) => r.id));
+  });
+
+  it("pages replies and failures to the exact reporting session's starter", () => {
+    const owner = task("普通任务"), parent = session(owner), source = session(owner), sibling = session(owner);
+    store.setSessionStartedBy(source.id, parent.id);
+    store.setSessionReportTo(source.id, parent.id);
+    const text = "报".repeat(6000) + "尾部";
+    const item = store.appendItem({ id: "peer-result", sessionId: source.id, createdAt: new Date().toISOString(), type: "agent", markdown: text, streaming: false });
+    expect(service.orchestration.readReply(parent.id, item.id, 6000).text).toBe("尾部");
+    const failed = store.appendItem({ id: "peer-error", sessionId: source.id, createdAt: item.createdAt, type: "turn", state: "failed", turnId: "failed", startedAt: item.createdAt, error: text });
+    expect(service.orchestration.readReply(parent.id, failed.id, 6000).text).toBe("尾部");
+    expect(() => service.orchestration.readReply(sibling.id, item.id)).toThrow();
+  });
+
   it("returns work for correction, accepts it at each level and only then completes the root", async () => {
     const send = delivery();
     const top = task("游戏总主控", true), audio = task("音效负责人", true, top.id), coin = task("投币音效", false, audio.id);
@@ -470,7 +531,10 @@ describe("managed delivery workflow", () => {
     expect(full.result).not.toHaveProperty("acceptanceChecks");
     expect(service.orchestration.workflowSummaryPage(top.id, {}, summaryInputs).tasks[1]?.latestResult).not.toHaveProperty("acceptanceChecks");
     expect(service.orchestration.submit(worker.id, input.summary, input.verification, { acceptanceChecks: checks }).id).toBe(result.id);
-    await vi.waitFor(() => expect(send.mock.calls[0]?.[1]).toContain("4 条完成条件"));
+    await vi.waitFor(() => expect(send.mock.calls[0]?.[1]).toContain('"checks":4'));
+    expect(send.mock.calls[0]?.[1]).not.toContain(input.verification);
+    expect(response.content[0]!.text).not.toContain(input.verification);
+    expect(service.orchestration.readResult(child.id, result.id, 0, "acceptanceChecks").text).toBe(JSON.stringify(checks));
     const revised = checks.map((check) => check.status === "unverified" ? { ...check, status: "verified" as const, detail: "用例 EndCombo 通过" } : check);
     expect(() => service.orchestration.submit(worker.id, input.summary, input.verification, { acceptanceChecks: revised })).toThrow(/已提交/);
     service.orchestration.review(manager.id, result.id, false, "请补结算用例");
@@ -518,7 +582,10 @@ describe("managed delivery workflow", () => {
     const question = service.collab.requestDecisionFromSession(sc.id, "需要什么音色？", ["卡通", "写实"], "参考：Audio/coin_old.wav");
     expect(question.routedToTaskId).toBe(middle.id);
     await vi.waitFor(() => expect(send).toHaveBeenCalledWith(sm.id, expect.stringContaining(question.id), undefined, expect.any(String), { purpose: "notification" }));
-    expect(send).toHaveBeenCalledWith(sm.id, expect.stringContaining('"detail":"参考：Audio/coin_old.wav'), undefined, expect.any(String), { purpose: "notification" });
+    expect(send.mock.calls[0]?.[1]).not.toContain("Audio/coin_old.wav");
+    const workflow = amoToolsFor(service, { sessionId: sm.id }).find((t) => t.name === "task_workflow")!;
+    expect((await workflow.run({})).content[0]!.text).not.toContain("Audio/coin_old.wav");
+    expect(JSON.parse((await workflow.run({ decisionId: question.id })).content[0]!.text)).toMatchObject({ detail: "参考：Audio/coin_old.wav" });
     expect(service.orchestration.workflow(middle.id).decisions).toHaveLength(1);
     const escalate = service.collab.requestDecisionFromSession(sm.id, "投币音色需要总主控决定", ["卡通", "写实"]);
     expect(escalate.routedToTaskId).toBe(top.id);

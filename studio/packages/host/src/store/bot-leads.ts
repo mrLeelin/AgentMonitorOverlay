@@ -40,6 +40,7 @@ export interface LeadDelivery {
   term: BotLeadTermRef;
   messageId: Id;
   text: string;
+  sourceText?: string;
   purpose: "work" | "reopen";
 }
 
