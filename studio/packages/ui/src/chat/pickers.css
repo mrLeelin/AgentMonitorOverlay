@@ -103,7 +103,6 @@ kbd {
 .seg-btn:hover:not(:disabled) { background: var(--panel-raised); border-color: var(--border); }
 .seg-btn[aria-expanded="true"] { background: var(--tint); border-color: var(--primary); }
 .seg-btn:disabled { color: var(--text-faint); cursor: default; }
-.seg-btn > span[aria-hidden] { color: var(--text-faint); }
 .status-line .effort { border-color: transparent; background: transparent; }
 .status-line .effort:hover { border-color: var(--border); }
 .tray {

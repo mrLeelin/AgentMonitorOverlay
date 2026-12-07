@@ -218,6 +218,34 @@
 .pr-think-body .md { gap: 6px; }
 .pr-plan { margin: 0; font-family: var(--font-ui); font-size: 13px; line-height: 22px; color: var(--chat-dim-hover); white-space: pre-wrap; }
 
+/* The current plan stays visible alongside, and independent of, grouped tool calls. */
+.execution-plan { min-width: 0; border: 1px solid var(--chat-hairline); border-radius: var(--r-l); background: color-mix(in srgb, var(--chat-label) 2%, transparent); }
+.execution-plan-head {
+  width: 100%; display: flex; align-items: center; gap: 10px; min-height: 36px; padding: 5px 13px;
+  border: 0; border-radius: inherit; background: none; color: var(--chat-dim-hover); font: inherit; font-size: 13px;
+  text-align: start; cursor: pointer;
+}
+.execution-plan-head:hover { background: var(--chat-hover); }
+.execution-plan-head > svg, .execution-plan-chevron { flex: none; }
+.execution-plan-count { flex: none; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--chat-label); }
+.execution-plan-current { min-width: 0; padding-inline-start: 9px; border-inline-start: 1px solid var(--chat-hairline); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.execution-plan-chevron { display: inline-flex; margin-inline-start: auto; }
+.execution-plan-body { max-height: 320px; overflow: auto; padding: 5px 13px 9px; border-top: 1px solid var(--chat-hairline); font-size: 14px; line-height: 23px; }
+.execution-plan-explanation { margin: 3px 0 6px; color: var(--chat-dim-hover); white-space: pre-wrap; overflow-wrap: anywhere; }
+.execution-plan-steps { margin: 0; padding: 0; list-style: none; }
+.execution-plan-steps li { display: flex; align-items: flex-start; gap: 11px; padding: 4px 0; color: var(--chat-label); }
+.execution-plan-steps li[data-state="completed"] { color: color-mix(in srgb, var(--chat-dim) 65%, var(--chat-dim-hover)); }
+.execution-plan-steps li[data-state="in-progress"] { font-weight: 600; }
+.execution-plan-marker { flex: none; display: grid; place-items: center; width: 16px; height: 23px; color: var(--chat-dim); }
+.execution-plan-marker::before, .execution-plan-marker svg { grid-area: 1 / 1; }
+.execution-plan-marker::before { content: ""; width: 12px; height: 12px; border: 1px solid currentColor; border-radius: 50%; }
+.execution-plan-marker svg { width: 10px; height: 10px; }
+[data-state="completed"] > .execution-plan-marker { color: inherit; }
+[data-state="in-progress"] > .execution-plan-marker { color: var(--chat-label); }
+[data-state="in-progress"] > .execution-plan-marker::before { background: radial-gradient(circle, currentColor 2.1px, transparent 2.6px); }
+[data-state="unfinished"] > .execution-plan-marker::before { border-style: dashed; }
+.execution-plan-step { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+
 /* terminal card */
 .pr-term, .pr-io, .pr-diff {
   border: 1px solid var(--chat-hairline); border-radius: var(--r-l); background: var(--chat-code-bg); overflow: hidden;

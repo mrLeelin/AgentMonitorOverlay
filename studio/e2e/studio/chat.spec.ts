@@ -1,5 +1,9 @@
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import type { Session, SessionItem, Task, Workspace } from "@amo-studio/protocol";
+import { removeTempDir, startFakeAppServer, type FakeAppServer } from "@amo-studio/testkit";
 import { pickDraftProject } from "../support/newtask.js";
 import { launchStudio, screenshot, type Studio } from "../support/studio.js";
 import { selectSettingsPage } from "../support/settings.js";
@@ -7,10 +11,19 @@ import { selectSettingsPage } from "../support/settings.js";
 // Chat panel against the real Codex app-server and the mock model: approvals, steer, interrupt, subagents.
 
 let studio: Studio | undefined;
+let planServer: FakeAppServer | undefined;
+let planRoot: string | undefined;
 
 test.afterEach(async () => {
-  await studio?.close();
-  studio = undefined;
+  try {
+    await studio?.close({ keepData: !!planRoot });
+  } finally {
+    await planServer?.close();
+    if (planRoot) removeTempDir(planRoot);
+    studio = undefined;
+    planServer = undefined;
+    planRoot = undefined;
+  }
 });
 
 async function openTask(s: Studio, text: string) {
@@ -27,6 +40,78 @@ async function openTask(s: Studio, text: string) {
 
 const composer = (page: Page) => page.getByLabel("输入消息");
 const lastAgent = (page: Page) => page.getByTestId("msg-agent").last();
+
+test("shows Codex plan updates outside the folded work", async () => {
+  const steps = ["确认会话步骤来源", "在对话里展示进度清单", "检查深浅主题和历史回看", "整理验证结果"];
+  planServer = await startFakeAppServer({
+    defaultProvider: "amo-mock",
+    defaultModel: "mock-model",
+    async script(ctx) {
+      const publishPlan = (current: number) => ctx.notify("turn/plan/updated", {
+        explanation: null,
+        plan: steps.map((step, i) => ({ step, status: i < current ? "completed" : i === current ? "inProgress" : "pending" })),
+      });
+      publishPlan(1);
+      await ctx.command("echo plan-checkpoint", { approval: true });
+      publishPlan(2);
+      await ctx.command("echo review-checkpoint", { approval: true });
+      await ctx.agentMessage("这轮验证结束。");
+    },
+  });
+  planRoot = mkdtempSync(join(tmpdir(), "amo-studio-e2e-"));
+  const codexData = join(planRoot, "data", "codex");
+  mkdirSync(join(codexData, "codex-tokens"), { recursive: true });
+  // The isolated Host adopts the fixture through the same connection it uses after a normal Host restart.
+  writeFileSync(join(codexData, "codex-servers.json"), JSON.stringify({ "codex-mock": { port: planServer.port, pid: null } }));
+  writeFileSync(join(codexData, "codex-tokens", "codex-mock.token"), planServer.token);
+  studio = await launchStudio({ root: planRoot, transcriptView: "standard" });
+  const { page } = studio;
+  const { session } = await openTask(studio, "演示会话执行计划");
+  await expect.poll(() => planServer?.calls.some(({ method }) => method === "turn/start")).toBe(true);
+  const card = page.getByTestId("execution-plan");
+  const toggle = card.getByRole("button");
+  await expect(toggle).toHaveText(`任务 1/4${steps[1]}`, { timeout: 30_000 });
+  await expect(card.locator('[aria-current="step"]')).toHaveText(steps[1]!);
+  await expect(card.getByRole("img", { name: "待开始" })).toHaveCount(2);
+  await toggle.click();
+  await expect(card.getByRole("list")).toBeHidden();
+  await toggle.click();
+  await expect(card.getByRole("list")).toBeVisible();
+
+  await page.getByTestId("approval").getByRole("button", { name: "批准" }).click();
+  await expect(toggle).toHaveText(`任务 2/4${steps[2]}`);
+  await expect(card).toHaveCount(1);
+  await expect(card.getByRole("img", { name: "已完成" })).toHaveCount(2);
+  for (const theme of ["dark", "light"]) {
+    await page.evaluate((value) => { document.documentElement.dataset.theme = value; }, theme);
+    await card.scrollIntoViewIfNeeded();
+    await screenshot(studio.app, "studio", `chat-execution-plan-${theme}`, page);
+  }
+  const items = await studio.api<SessionItem[]>("GET", `/api/sessions/${session.id}/items`);
+  expect(items.filter((item) => item.type === "tool" && item.kind === "plan")).toMatchObject([{ name: "update_plan", summary: "2/4 已完成" }]);
+  await page.getByTestId("approval").filter({ hasText: "review-checkpoint" }).getByRole("button", { name: "批准" }).click();
+  await expect(lastAgent(page)).toHaveText("这轮验证结束。", { timeout: 20_000 });
+  await expect(page.getByTestId("turn-fold")).toHaveAttribute("aria-expanded", "false");
+  await expect(toggle).toHaveText("任务 2/4");
+  await expect(card.getByRole("img", { name: "未完成" })).toBeVisible();
+});
+
+test("shows a plan sent as an ordinary assistant message", async () => {
+  const markdown = "```amo-plan\n✓ 确认当前会话缺少原生计划工具\n✓ 接入会话消息里的步骤清单\n✓ 验证同一张卡片实时更新\n✓ 核对这条会话的记录\n```";
+  studio = await launchStudio({ transcriptView: "standard", mockScript: () => ({ kind: "text", text: markdown }) });
+  const { page } = studio;
+  const { session } = await openTask(studio, "发送一张执行计划");
+  const card = page.getByTestId("execution-plan");
+  const toggle = card.getByRole("button", { name: "任务 4/4" });
+  await expect(page.getByTestId("turn-fold")).toHaveAttribute("aria-expanded", "false", { timeout: 30_000 });
+  await expect(toggle).toBeVisible();
+  await expect(card.getByRole("list")).toBeHidden();
+  await toggle.click();
+  await expect(card.getByRole("img", { name: "已完成" })).toHaveCount(4);
+  const items = await studio.api<SessionItem[]>("GET", `/api/sessions/${session.id}/items`);
+  expect(items).toEqual(expect.arrayContaining([expect.objectContaining({ type: "agent", markdown })]));
+  await screenshot(studio.app, "studio", "chat-execution-plan-message", page);
+});
 
 test("approves and declines commands from the approval card", async () => {
   studio = await launchStudio();
