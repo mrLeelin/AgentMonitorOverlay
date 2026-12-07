@@ -5,9 +5,13 @@ import { taskRunnerSkin } from "./TaskRunner.js";
 const session = (patch: Partial<Session> = {}): Session => ({ ...exampleSessions[0]!, id: "runner", runtime: "claude", kind: "main", status: "running", archivedAt: null, createdAt: "2026-11-11T00:00:00Z", ...patch });
 
 describe("task runner skin", () => {
-  it("uses the orange runner for Claude and the original for the other models", () => {
+  it("uses the orange runner for Claude and the original for runtimes without a dedicated runner", () => {
     expect(taskRunnerSkin([session()])).toBe("claude");
-    for (const runtime of ["codex", "dsh", "pi", "remote"] as const) expect(taskRunnerSkin([session({ runtime })])).toBe("default");
+    for (const runtime of ["codex", "pi", "remote"] as const) expect(taskRunnerSkin([session({ runtime })])).toBe("default");
+  });
+
+  it("uses the DeepSeek runner for both Harness and direct API sessions", () => {
+    for (const runtime of ["dsh", "deepseek"] as const) expect(taskRunnerSkin([session({ runtime })])).toBe("deepseek");
   });
 
   it("uses the Gemini runner for the Antigravity default and explicit Gemini models across channels", () => {

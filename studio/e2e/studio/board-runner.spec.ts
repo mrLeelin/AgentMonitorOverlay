@@ -25,6 +25,7 @@ test("a running card animates its runner, respects reduced motion and removes it
   await expect(card.locator(".card-status")).toContainText("运行中");
   await expect(runner).toBeVisible();
   await expect(runner).toHaveAttribute("aria-hidden", "true");
+  await expect(runner).toHaveAttribute("data-skin", "deepseek");
   await runner.evaluate(async (el) => {
     const image = new Image();
     image.src = getComputedStyle(el).backgroundImage.slice(5, -2);
@@ -43,11 +44,11 @@ test("a running card animates its runner, respects reduced motion and removes it
       return getComputedStyle(el).backgroundPositionX;
     }, time));
     await page.evaluate(() => { document.documentElement.dataset.theme = "dark"; });
-    await screenshot(studio.app, "studio", `board-chibi-runner-dark-${time}`, page);
+    await screenshot(studio.app, "studio", `deepseek-runner-board-dark-${time}`, page);
   }
   expect(poses[0]).not.toBe(poses[1]);
   await page.evaluate(() => { document.documentElement.dataset.theme = "light"; });
-  await screenshot(studio.app, "studio", "board-chibi-runner-light", page);
+  await screenshot(studio.app, "studio", "deepseek-runner-board-light", page);
 
   await page.emulateMedia({ reducedMotion: "reduce" });
   await expect.poll(() => runner.evaluate((el) => el.getAnimations({ subtree: true }).length)).toBe(0);

@@ -93,7 +93,7 @@
         { "label": "看板", "path": "studio/packages/ui/src/board/Board.tsx", "anchor": "export function Board" },
         { "label": "看板和画布共用的型号标签", "path": "studio/packages/ui/src/lib/TaskModels.tsx", "anchor": "export function TaskModels" },
         { "label": "任务当前主会话与型号汇总", "path": "studio/packages/ui/src/lib/task-models.ts", "anchor": "export function taskModelSessions" },
-        { "label": "运行中人物（Claude、Gemini 专属奔跑动作）", "path": "studio/packages/ui/src/board/TaskRunner.tsx", "anchor": "export function TaskRunner" },
+        { "label": "运行中人物（Claude、Gemini、DeepSeek 专属奔跑动作）", "path": "studio/packages/ui/src/board/TaskRunner.tsx", "anchor": "export function TaskRunner" },
         { "label": "看板框选", "path": "studio/packages/ui/src/board/useBoardSelection.ts", "anchor": "export function useBoardSelection" },
         { "label": "本轮待审阅查看记录", "path": "studio/packages/ui/src/board/reviewSeen.ts", "anchor": "export function useMarkReviewSeen" },
         { "label": "任务页", "path": "studio/packages/ui/src/task/TaskPage.tsx", "anchor": "export function TaskPage" },
