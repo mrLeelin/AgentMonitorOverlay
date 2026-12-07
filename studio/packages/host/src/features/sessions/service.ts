@@ -2,7 +2,7 @@ import { resolve } from "node:path";
 import { inTurn, isCommon, type ModelOption, type PendingHandoff, type SubsessionNote, type SubsessionSetup, type Workspace, asyncAnswerText, composeAnnotationRefs, composeHandoffContext, composeRoleUpdate, formContent, type Attachment, type SessionOptions, type ProfileChoices, type ApprovalDecision, type Id, type QuestionAnswer, type QuestionReply, type Session, type SessionItem, type TerminalAttach } from "@amo-studio/protocol";
 import type { SendMode, SendOptions } from "../../runtime/runtime.js";
 import type { TerminalHandle } from "../../terminal/launcher.js";
-import { HostError, isRemoteCopy, optionValue, boundedText, TERMINAL_TOKEN_ENV, MAX_SESSION_TEXT_CHARS, MAX_SESSION_TITLE_CHARS } from "../../core/shared.js";
+import { HostError, isRemoteCopy, optionValue, boundedText, textPreview, TERMINAL_TOKEN_ENV, MAX_SESSION_TEXT_CHARS, MAX_SESSION_TITLE_CHARS } from "../../core/shared.js";
 import { Feature } from "../../core/feature.js";
 import { roleUpdate } from "../../core/role.js";
 import { fillDefaults, readModelPrefs } from "../../core/model-prefs.js";
@@ -510,9 +510,22 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
       fromOptions: s.options,
     };
 
-    const nextOptions: SessionOptions = {
+    const baseOptions: SessionOptions = {
       ...(s.options.mcp ? { mcp: s.options.mcp } : {}),
       ...(input.model ? { model: input.model } : {}),
+    };
+    const targetChoices = await this.f.config.choices(target.id).catch(() => null);
+    const prefs = readModelPrefs(this.store)[target.id];
+    const filled = targetChoices ? fillDefaults(baseOptions, targetChoices, prefs) : baseOptions;
+    const granted = s.taskId && !this.store.getTask(s.taskId)?.lead ? taskExecutionPermission(this.store, s.taskId) : undefined;
+    // Pin the effective permission on the session so the target runtime receives the exact mode the UI displays
+    // (2026-12-07: leaving permission undefined made the UI show defaultPermission like 完全访问 while the runtime fell back to ask/default).
+    const resolvedPermission = granted
+      ? dispatchPermissionId(target.runtime, granted)
+      : filled.permission ?? (targetChoices?.defaultPermission || undefined);
+    const nextOptions: SessionOptions = {
+      ...filled,
+      ...(resolvedPermission ? { permission: resolvedPermission } : {}),
     };
 
     const updated = this.store.updateSession(sessionId, {
@@ -975,12 +988,12 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
     const name = `「${s.title || "未命名会话"}」（${s.id}）`;
     let text: string;
     if (turn.state === "interrupted") text = `【你开的会话${name}被人停下了，还没有结论】它接着做完后，结果会再转给你。`;
-    else if (turn.state === "failed") text = `【你开的会话${name}出错停下了】\n${turn.error ?? "（没有错误信息）"}`;
+    else if (turn.state === "failed") text = `【你开的会话${name}出错停下了】\n${reportExcerpt(turn.error ?? "（没有错误信息）", turn.id)}`;
     else {
       const mailed = this.store.listMail({ sessionId: to }).some((m) => m.fromSessionId === s.id && m.createdAt >= turn.startedAt);
       const [last] = this.store.findItems(s.id, "agent", {}, { newest: true, limit: 1 });
       const reply = last && last.type === "agent" && last.createdAt >= turn.startedAt ? last.markdown.trim() : "";
-      const excerpt = reply.length > REPORT_MAX ? `${reply.slice(0, REPORT_MAX)}…（后面省略；完整的用 session_tree 或打开会话看）` : reply;
+      const excerpt = last && reply ? reportExcerpt(reply, last.id) : "";
       text = mailed ? `【你开的会话${name}这一轮做完了，它已经用留言把结果发给你】` : `【你开的会话${name}这一轮做完了】\n${excerpt || "（它没有回复文字）"}`;
     }
     // Into the caller's inbox (2026-11-04): it goes in once the caller is free, rather than into its running turn.
@@ -1072,7 +1085,10 @@ export function peerPermission(caller: { runtime: PeerRuntime; permission: strin
 }
 
 /** How much of the new session's reply a report carries. */
-const REPORT_MAX = 4000;
+function reportExcerpt(body: string, itemId: Id): string {
+  const preview = textPreview(body);
+  return preview === body ? body : `${preview}\n完整记录见 task_read_reply({itemId:"${itemId}"})。`;
+}
 
 /** Checks the shape of a question reply (the answers' sizes are bounded: they go to the model as they are). */
 function questionReply(body: unknown): QuestionReply {

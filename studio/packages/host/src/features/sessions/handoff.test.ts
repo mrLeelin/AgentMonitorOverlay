@@ -2,6 +2,7 @@ import { EventEmitter } from "node:events";
 import { describe, expect, it, vi } from "vitest";
 import { composeHandoffContext, splitHandoffContext, type Id, type ModelProfile, type Session, type SessionItem, type SessionOptions } from "@amo-studio/protocol";
 import { Store } from "../../store/store.js";
+import { writeModelPrefs } from "../../core/model-prefs.js";
 import { HostService } from "../../service.js";
 import { RuntimeRouter, type RuntimeEvents, type SendMode, type SendOptions, type SessionRuntimeApi } from "../../runtime/runtime.js";
 import { buildHandoffDigest } from "./handoff.js";
@@ -54,8 +55,11 @@ class StubRuntime extends EventEmitter<RuntimeEvents> implements SessionRuntimeA
     this.released.push(sessionId);
   }
 
-  async choices(profileId: Id): Promise<{ profileId: Id; models: []; permissions: []; defaultPermission: string; source: "builtin" }> {
-    return { profileId, models: [], permissions: [], defaultPermission: "workspace-write", source: "builtin" };
+  async choices(profileId: Id): Promise<{ profileId: Id; models: []; permissions: Array<{ id: string; label: string; description: string }>; defaultPermission: string; source: "builtin" }> {
+    const permissions = this.runtime === "claude"
+      ? [{ id: "default", label: "每次询问", description: "" }, { id: "bypassPermissions", label: "完全访问", description: "" }]
+      : [{ id: "ask", label: "逐条询问", description: "" }, { id: "full-auto", label: "完全访问", description: "" }];
+    return { profileId, models: [], permissions, defaultPermission: permissions[0]!.id, source: "builtin" };
   }
   async setOptions(sessionId: Id, options: SessionOptions): Promise<Session> {
     this.setOptionsCalls.push({ sessionId, options });
@@ -150,8 +154,9 @@ describe("in-place cross-runtime switchProfile + lazy sendMessage", () => {
 
     const session = await host.tasks.startSession({ taskId: task.id, topicId: null }, ws, { profileId: "codex-main", text: "第一轮需求" });
     store.appendItem({ id: "a-1", sessionId: session.id, type: "agent", markdown: "Codex 已完成分析。", streaming: false, createdAt: new Date().toISOString() });
+    writeModelPrefs(store, PROFILES, { "claude-main": { permission: "bypassPermissions" } });
 
-    // 1. Switch to Claude in place — no new session, no immediate send.
+    // 1. Switch to Claude in place — no new session, no immediate send, and target permission pref is explicitly written.
     const switched = await host.sessions.switchProfile(session.id, { profileId: "claude-main", model: "claude-opus-4-6" });
     expect(switched.id).toBe(session.id);
     expect(store.listSessions({ taskId: task.id })).toHaveLength(1);
@@ -159,6 +164,7 @@ describe("in-place cross-runtime switchProfile + lazy sendMessage", () => {
     expect(switched.profileId).toBe("claude-main");
     expect(switched.runtimeRef).toBeNull();
     expect(switched.options.model).toBe("claude-opus-4-6");
+    expect(switched.options.permission).toBe("bypassPermissions");
     expect(switched.pendingHandoff).toMatchObject({ fromRuntime: "codex", fromProfileId: "codex-main", fromRuntimeRef: "codex-ref-1" });
     expect(claude.sent).toHaveLength(0);
 
