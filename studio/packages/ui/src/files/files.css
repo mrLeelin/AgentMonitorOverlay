@@ -5,10 +5,13 @@
 .file-link { cursor: pointer; color: inherit; text-decoration: underline dotted; text-decoration-color: var(--chat-dim, var(--text-dim)); text-underline-offset: 3px; }
 .file-link:hover { text-decoration-style: solid; text-decoration-color: currentColor; }
 .file-link:focus-visible { outline: 2px solid var(--attention); outline-offset: 1px; border-radius: 3px; }
-a.file-link-code { text-decoration: none; }
-a.file-link-code .md-code { text-decoration: underline dotted; text-decoration-color: var(--chat-dim, var(--text-dim)); text-underline-offset: 3px; }
-a.file-link-code:hover .md-code { background: var(--chat-hover, var(--selected)); text-decoration-style: solid; text-decoration-color: currentColor; }
-a.file-link.md-link { color: var(--chat-brand, var(--primary)); }
+.file-link-icon { display: inline-block; flex: none; vertical-align: -2px; margin-right: 3px; color: var(--chat-file-icon, var(--chat-dim, var(--text-dim))); }
+/* 2026-12-07: conversation file resources follow t3Code style — inline icon, coloured name and underline without a code box. */
+a.file-link-code { text-decoration: none; color: var(--chat-file-link, var(--chat-brand, var(--primary))); }
+a.file-link-code .md-code { background: none; border: none; padding: 0; border-radius: 0; color: inherit; font-family: inherit; font-size: inherit; text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 45%, transparent); text-underline-offset: 3px; text-decoration-thickness: 1px; }
+a.file-link-code:hover .md-code { background: none; text-decoration-color: currentColor; }
+a.file-link.md-link { color: var(--chat-file-link, var(--chat-brand, var(--primary))); text-decoration: underline; text-decoration-style: solid; text-decoration-color: color-mix(in srgb, currentColor 45%, transparent); text-underline-offset: 3px; text-decoration-thickness: 1px; }
+a.file-link.md-link:hover { text-decoration-color: currentColor; }
 a.file-link.file-chip { text-decoration: none; }
 a.file-link.file-chip:hover { border-color: var(--border-strong); }
 a.file-link.file-chip:hover .file-chip-name { text-decoration: underline; text-underline-offset: 3px; }

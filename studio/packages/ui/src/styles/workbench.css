@@ -51,6 +51,22 @@
   --r-l: 10px;
   --r-btn: 7px;
 }
+.studio-workbench .thread-col {
+  background: light-dark(var(--panel), #000000);
+  --chat-file-link: light-dark(#0e7c8a, #0d9ab4);
+}
+.studio-workbench .thread-col .msg-agent { color: light-dark(var(--chat-label), #dcdcdc); }
+.studio-workbench .thread-col .msg-agent .md-code:not(a *) {
+  background: light-dark(var(--chat-code-bg), #181818);
+  border-color: light-dark(var(--chat-hairline), transparent);
+  color: light-dark(var(--chat-label), #f5f5f5);
+}
+.studio-workbench .thread-col .msg-agent .md-table :is(th, td) {
+  border-color: light-dark(var(--chat-hairline), #0c0c0c);
+}
+.studio-workbench .thread-col .msg-agent .md-table th {
+  background: light-dark(var(--chat-code-banner), transparent);
+}
 /* The message bubble uses --selected already, so text selection needs its own colour. */
 .studio-workbench .thread ::selection { background: light-dark(#c7d2fe, #374999); color: light-dark(#18181b, #ffffff); }
 .studio-workbench .btn-primary { background: var(--action-fill); color: var(--on-primary); border-color: var(--action-fill); }

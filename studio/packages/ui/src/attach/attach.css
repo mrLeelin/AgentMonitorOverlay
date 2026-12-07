@@ -69,12 +69,18 @@ button.file-chip:hover { border-color: var(--border-strong); }
   display: block; max-width: 240px; max-height: 160px; min-width: 40px; min-height: 40px; object-fit: contain; border-radius: var(--r-m);
   border: 1px solid var(--chat-hairline); background: var(--panel);
 }
-.msg-files { display: flex; flex-wrap: wrap; gap: 6px; white-space: normal; }
-.msg-images.inline, .msg-files.inline { display: inline-flex; vertical-align: middle; margin: 2px 4px; }
+.msg-files { display: flex; flex-wrap: wrap; gap: 6px 10px; white-space: normal; }
+.msg-files .file-chip { height: auto; padding: 0; border: none; border-radius: 0; background: transparent; gap: 4px; color: var(--chat-file-link, var(--chat-brand, var(--primary))); font-size: inherit; }
+.msg-files .file-chip .file-link-icon { margin-right: 0; vertical-align: middle; color: var(--chat-file-icon, var(--chat-dim, var(--text-dim))); }
+.msg-files .file-chip-name { font-family: inherit; font-size: inherit; color: inherit; text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 45%, transparent); text-underline-offset: 3px; text-decoration-thickness: 1px; }
+.msg-files .file-chip:hover .file-chip-name { text-decoration-color: currentColor; }
+.msg-images.inline { display: inline-flex; vertical-align: middle; margin: 2px 4px; }
+.msg-files.inline { display: inline-flex; vertical-align: baseline; margin: 0 3px; }
 .msg-images.inline .msg-image img { max-width: 100px; max-height: 64px; }
-.msg-files.inline .file-chip { max-width: 280px; }
+.msg-files.inline .file-chip { max-width: 320px; }
 .msg-url { vertical-align: middle; margin: 2px 4px; max-width: 260px; text-overflow: ellipsis; }
 .msg-user .file-chip { max-width: 100%; background: color-mix(in srgb, var(--panel) 55%, transparent); }
+.msg-user .msg-files .file-chip { background: transparent; }
 
 /* ---- large view ----------------------------------------------------------------------------------------------- */
 

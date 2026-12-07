@@ -10,6 +10,7 @@ import { openViewer } from "../viewer/open.js";
 import { useExistingPath } from "./exists.js";
 import { showToast } from "../lib/toast.js";
 import { fileName, parseInlinePath, parseLinkTarget } from "./paths.js";
+import { IconFileSolid, IconFolderSolid } from "../attach/icons.js";
 
 // Files named in the conversation become links (stage 12, S12-C). Stage 13: a click opens the file in the viewer
 // window (查看器; a change of this turn still opens in the quick look beside the conversation), Ctrl+click opens VS
@@ -256,6 +257,7 @@ export function FileLink({
   cwd,
   nested,
   allowDirectory = false,
+  showIcon = false,
   className,
   fallback,
   testId = "file-link",
@@ -270,6 +272,7 @@ export function FileLink({
   cwd?: string | undefined;
   nested?: boolean;
   allowDirectory?: boolean;
+  showIcon?: boolean;
   className?: string;
   fallback?: ReactNode;
   testId?: string;
@@ -306,8 +309,14 @@ export function FileLink({
       ctx.menu(e, target);
     },
   };
+  const content = (
+    <>
+      {showIcon && (found.dir ? <IconFolderSolid /> : <IconFileSolid />)}
+      {children}
+    </>
+  );
   return nested ? (
-    <span {...props}>{children}</span>
+    <span {...props}>{content}</span>
   ) : (
     <a
       {...props}
@@ -316,7 +325,7 @@ export function FileLink({
         if (e.key === "Enter") open(e);
       }}
     >
-      {children}
+      {content}
     </a>
   );
 }
@@ -326,7 +335,7 @@ function MentionLink({ kind, target, children, fallback }: { kind: "code" | "lin
   const mention = kind === "code" ? parseInlinePath(target) : parseLinkTarget(target);
   if (!mention) return <>{fallback}</>;
   return (
-    <FileLink path={mention.path} line={mention.line} endLine={mention.endLine} column={mention.column} allowDirectory={kind === "link"} fallback={fallback} className={kind === "code" ? "file-link-code" : "md-link"}>
+    <FileLink path={mention.path} line={mention.line} endLine={mention.endLine} column={mention.column} allowDirectory={kind === "link"} showIcon fallback={fallback} className={kind === "code" ? "file-link-code" : "md-link"}>
       {children}
     </FileLink>
   );

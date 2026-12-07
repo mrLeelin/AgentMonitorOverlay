@@ -20,6 +20,8 @@
   --chat-brand: #7aaaff;
   --chat-brand-dim: #5686fe;
   --chat-mention: #8db8ff;
+  --chat-file-link: #36b9c7;
+  --chat-file-icon: #7d8590;
   --chat-cmd: #86c5b9;
   --chat-success: #4ed17e;
   --chat-error: #f25a5a;
@@ -48,6 +50,8 @@
   --chat-brand: #23436f;
   --chat-brand-dim: #182f50;
   --chat-mention: #2a64b0;
+  --chat-file-link: #0e7c8a;
+  --chat-file-icon: #6c727a;
   --chat-cmd: #2c6d63;
   --chat-success: #3b7a4f;
   --chat-error: #a3302b;
@@ -77,6 +81,8 @@
     --chat-brand: #23436f;
     --chat-brand-dim: #182f50;
     --chat-mention: #2a64b0;
+    --chat-file-link: #0e7c8a;
+    --chat-file-icon: #6c727a;
     --chat-cmd: #2c6d63;
     --chat-success: #3b7a4f;
     --chat-error: #a3302b;

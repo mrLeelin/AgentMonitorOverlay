@@ -5,7 +5,7 @@ import { attachmentUrl } from "../lib/attachments.js";
 import { copyText } from "../host/client.js";
 import { lineSuffix } from "@amo-studio/protocol";
 import { baseName, dirName, type FileRefItem } from "./refs.js";
-import { IconFile } from "./icons.js";
+import { IconFile, IconFileSolid } from "./icons.js";
 import { FileLink, useFileLinks, viewFile } from "../files/FileLinks.js";
 
 // What a person's message carries besides its text: thumbnails opening the separate viewer, and referenced files.
@@ -57,7 +57,7 @@ export function MessageFiles({ files, inline = false }: { files: readonly (strin
         const tip = `${path}${lines}${ref.note ? `\n说明：${ref.note}` : ""}`;
         const body = (label: string, extra: boolean) => (
           <>
-            <IconFile />
+            <IconFileSolid />
             <span className="file-chip-name">{label}</span>
             {extra && ref.note && <span className="file-chip-note">{ref.note}</span>}
             {extra && !inline && !ref.note && dirName(path) && <span className="file-chip-dir">{dirName(path)}</span>}
