@@ -1,6 +1,6 @@
 import { lstat, readFile, realpath, rm } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
-import { inTurn, isCommon, isObjectId, type Id, type Session, type StudioWorktreeEntry, type StudioWorktreeKind, type StudioWorktreeRemoval, type Workspace } from "@amo-studio/protocol";
+import { inTurn, isCommon, isObjectId, resolveWorktreeSettings, type Id, type Session, type StudioWorktreeEntry, type StudioWorktreeKind, type StudioWorktreeRemoval, type WorktreeCleanupResult, type WorktreeDirtyPolicy, type Workspace } from "@amo-studio/protocol";
 import { forEachDispatch } from "../../core/dispatch-queue.js";
 import { Feature } from "../../core/feature.js";
 import { HostError } from "../../core/shared.js";
@@ -8,18 +8,45 @@ import { git } from "../gitreview/git.js";
 import { readyToRemove, unityEditorPresent, type ManagedCheckout } from "../taskplans/worktrees.js";
 import { removeWorktreeDirectory } from "../sessions/refs-worktree.js";
 import { DIRECT_WORKTREE_PREFIX, recordedWorktrees, sessionUsesWorktree, worktreeId, worktreePathKey, type DirectWorktree } from "./registry.js";
+import { readWorktreeSettings } from "./settings.js";
 
 type Checkout = { path: string; head: string; branch: string | null; locked: boolean };
 type UnityCheckout = { key: string; taskId: Id; source: string; name: string; checkout: string; cwd: string; releasedAt: string | null; busy: boolean };
 type Project = Pick<Workspace, "id" | "path" | "name">;
 type Registration = { path: string; workspace: Project; taskId?: Id; kind: StudioWorktreeKind; managed?: ManagedCheckout; direct?: DirectWorktree; unity?: UnityCheckout; cwd: string };
-type RegisteredCheckout = { entry: StudioWorktreeEntry; registration: Registration; checkout: Checkout; repo: string };
+type RegisteredCheckout = { entry: StudioWorktreeEntry; registration: Registration; checkout: Checkout; repo: string; sessions?: Session[] };
 type RemovalIntent = { inspection: RegisteredCheckout; directoryId: string; gitLink: string };
 type Inspection = RegisteredCheckout & { remainder?: RemovalIntent };
 type ForceRemoval = { head: string | null };
 type RemovalJob = { target: RemovalIntent; error?: string };
 const REMOVAL_PREFIX = "worktrees.removal:";
 const JOB_PREFIX = "worktrees.force-job:";
+const AUTO_CLEANUP_INITIAL_MS = 30_000;
+const AUTO_CLEANUP_INTERVAL_MS = 30 * 60_000;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+export async function hasLocalChanges(checkoutPath: string, policy: WorktreeDirtyPolicy): Promise<boolean | null> {
+  const args = policy === "any"
+    ? ["status", "--porcelain=v1", "-z", "--untracked-files=normal", "--ignored=matching", "--ignore-submodules=none"]
+    : policy === "uncommitted"
+      ? ["status", "--porcelain=v1", "-z", "--untracked-files=normal", "--ignore-submodules=none"]
+      : ["status", "--porcelain=v1", "-z", "--untracked-files=no", "--ignore-submodules=none"];
+  const status = await git(checkoutPath, args).catch(() => null);
+  return status === null ? null : status.length > 0;
+}
+
+async function defaultBranchRef(repo: string): Promise<string | null> {
+  const originHead = await git(repo, ["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"]).then((out) => out.trim()).catch(() => "");
+  if (originHead) {
+    const exists = await git(repo, ["rev-parse", "--verify", "--quiet", `${originHead}^{commit}`]).then(() => true, () => false);
+    if (exists) return originHead;
+  }
+  for (const candidate of ["refs/heads/main", "refs/heads/master", "refs/remotes/origin/main", "refs/remotes/origin/master"]) {
+    const exists = await git(repo, ["rev-parse", "--verify", "--quiet", `${candidate}^{commit}`]).then(() => true, () => false);
+    if (exists) return candidate;
+  }
+  return null;
+}
 
 function contains(root: string, path: string): boolean {
   const child = relative(root, path);
@@ -74,6 +101,143 @@ function removalError(error: unknown): HostError {
 export class WorktreesFeature extends Feature<"taskPlans" | "teamTasks" | "tasks"> {
   private readonly removing = new Map<Id, string[]>();
   private draining = false;
+  private cleaning = false;
+  private cleanupDelay: ReturnType<typeof setTimeout> | null = null;
+  private cleanupTimer: ReturnType<typeof setInterval> | null = null;
+
+  startAutoCleanup(): void {
+    if (this.cleanupDelay || this.cleanupTimer) return;
+    this.cleanupDelay = setTimeout(() => {
+      this.cleanupDelay = null;
+      if (!this.store.db.isOpen) return;
+      void this.runAutoCleanup("schedule").catch((error: unknown) => this.log(`[worktrees] 自动清理巡检出错：${removalError(error).message}`));
+      this.cleanupTimer = setInterval(() => {
+        if (!this.store.db.isOpen) { this.stopAutoCleanup(); return; }
+        void this.runAutoCleanup("schedule").catch((error: unknown) => this.log(`[worktrees] 自动清理巡检出错：${removalError(error).message}`));
+      }, AUTO_CLEANUP_INTERVAL_MS);
+      this.cleanupTimer.unref?.();
+    }, AUTO_CLEANUP_INITIAL_MS);
+    this.cleanupDelay.unref?.();
+  }
+
+  stopAutoCleanup(): void {
+    if (this.cleanupDelay) { clearTimeout(this.cleanupDelay); this.cleanupDelay = null; }
+    if (this.cleanupTimer) { clearInterval(this.cleanupTimer); this.cleanupTimer = null; }
+  }
+
+  /** Run automatic worktree cleanup according to global & per-project settings (preserves Git branches and session history). */
+  async runAutoCleanup(trigger: "schedule" | "manual" | "session-deleted" | "completed" = "manual", nowMs = Date.now()): Promise<WorktreeCleanupResult> {
+    const summary: WorktreeCleanupResult = { checked: 0, removed: [], skipped: 0, errors: [] };
+    if (!this.store.db.isOpen || this.cleaning) return summary;
+    this.cleaning = true;
+    try {
+      const settings = readWorktreeSettings(this.store);
+      const inspections = await this.inspect();
+      const defaultRefs = new Map<string, Promise<string | null>>();
+      const getDefaultRef = (repo: string) => {
+        let p = defaultRefs.get(repo);
+        if (!p) { p = defaultBranchRef(repo); defaultRefs.set(repo, p); }
+        return p;
+      };
+
+      for (const item of inspections) {
+        if (!this.store.db.isOpen) break;
+        const { entry, registration, checkout, repo } = item;
+        // Plane and Unity managed worktrees keep their dedicated retention/evidence lifecycle.
+        if (item.remainder || (entry.kind !== "task" && entry.kind !== "fork")) continue;
+        if (this.removing.has(entry.id) || entry.state === "using" || entry.state === "blocked") continue;
+
+        const resolved = resolveWorktreeSettings(settings, entry.workspaceId);
+        const override = settings.projects[entry.workspaceId];
+        if (override?.autoCleanup === "disabled") { summary.skipped++; continue; }
+        const rules = resolved.cleanup;
+        const allowByTrigger = trigger === "session-deleted"
+          ? rules.deleteOnSessionDelete
+          : trigger === "completed"
+            ? rules.deleteCompleted && rules.completedDays === 0
+            : (rules.deleteOnSessionDelete || rules.deleteMerged || rules.deleteInactive || rules.deleteCompleted || rules.deleteUnchanged);
+        if (!allowByTrigger) { summary.skipped++; continue; }
+
+        summary.checked++;
+        const dirty = await hasLocalChanges(entry.path, rules.keepDirty);
+        if (dirty !== false) { summary.skipped++; continue; }
+
+        const reason = await this.autoCleanupReason(item, rules, getDefaultRef, trigger, nowMs);
+        if (!reason) { summary.skipped++; continue; }
+
+        this.reserve(item);
+        try {
+          const canonical = await this.validateCheckout(repo, checkout.path, false);
+          const currentHead = (await git(canonical, ["rev-parse", "--verify", "HEAD^{commit}"])).trim();
+          if (currentHead !== checkout.head) { summary.skipped++; continue; }
+          const occupied = await this.occupancy(registration, canonical);
+          if (occupied.occupants.length) { summary.skipped++; continue; }
+          const stillDirty = await hasLocalChanges(canonical, rules.keepDirty);
+          if (stillDirty !== false) { summary.skipped++; continue; }
+          // When keepDirty is "uncommitted" or "tracked", ignored/untracked files may remain; --force removes only those unguarded files while preserving Git branches.
+          await git(repo, ["worktree", "remove", ...(rules.keepDirty === "any" ? [] : ["--force"]), "--", canonical], undefined, 180_000);
+          await this.finishRemoval(registration, entry.id);
+          summary.removed.push({ id: entry.id, name: entry.name, path: entry.path, reason });
+        } catch (error) {
+          summary.errors.push({ id: entry.id, name: entry.name, error: removalError(error).message });
+        } finally {
+          this.removing.delete(entry.id);
+        }
+      }
+      return summary;
+    } finally {
+      this.cleaning = false;
+    }
+  }
+
+  private async autoCleanupReason(
+    item: Inspection,
+    rules: ReturnType<typeof resolveWorktreeSettings>["cleanup"],
+    getDefaultRef: (repo: string) => Promise<string | null>,
+    trigger: "schedule" | "manual" | "session-deleted" | "completed",
+    nowMs: number,
+  ): Promise<string | null> {
+    const { entry, registration, checkout, repo } = item;
+    const sessions = item.sessions ?? [];
+    if (rules.deleteOnSessionDelete && sessions.length === 0 && (!registration.taskId || !this.store.getTask(registration.taskId))) {
+      return "关联会话已删除";
+    }
+    if (trigger === "session-deleted") return null;
+
+    if (rules.deleteCompleted) {
+      const task = registration.taskId ? this.store.getTask(registration.taskId) : undefined;
+      const completed = (task && (task.column === "done" || !!task.archivedAt)) || (sessions.length > 0 && sessions.every((s) => !!s.archivedAt));
+      if (completed) {
+        const doneAt = [entry.releasedAt, task?.archivedAt, task?.updatedAt].filter((v): v is string => !!v).sort().at(-1);
+        const elapsed = doneAt ? nowMs - Date.parse(doneAt) : 0;
+        if (rules.completedDays === 0 || (Number.isFinite(elapsed) && elapsed >= rules.completedDays * DAY_MS)) {
+          return rules.completedDays === 0 ? "会话已搞定（立即清理）" : `会话已搞定超过 ${rules.completedDays} 天`;
+        }
+      }
+    }
+    if (trigger === "completed") return null;
+
+    if (rules.deleteMerged && entry.state === "ready") {
+      return "提交已合并到其他分支";
+    }
+    if (rules.deleteUnchanged) {
+      const defRef = await getDefaultRef(repo);
+      if (defRef) {
+        const ahead = await git(repo, ["rev-list", "--count", `${defRef}..${checkout.head}`]).then((out) => Number(out.trim())).catch(() => NaN);
+        if (ahead === 0) return "相较默认分支无新增提交";
+      }
+    }
+    if (rules.deleteInactive) {
+      const lastActive = [entry.releasedAt, ...sessions.flatMap((s) => [s.updatedAt, s.endedAt, s.archivedAt])].filter((v): v is string => !!v).sort().at(-1);
+      if (lastActive) {
+        const elapsed = nowMs - Date.parse(lastActive);
+        if (Number.isFinite(elapsed) && elapsed >= rules.inactiveDays * DAY_MS) {
+          return `工作树闲置超过 ${rules.inactiveDays} 天`;
+        }
+      }
+    }
+    return null;
+  }
 
   async list(): Promise<StudioWorktreeEntry[]> {
     const entries = new Map((await this.inspect()).map(({ entry }) => [entry.id, entry]));
@@ -384,7 +548,7 @@ export class WorktreesFeature extends Feature<"taskPlans" | "teamTasks" | "tasks
       const task = registration.taskId ? this.store.getTask(registration.taskId) : undefined;
       const branch = checkout.branch?.replace(/^refs\/heads\//, "") ?? null;
       const name = registration.unity?.name ?? task?.title ?? legacy?.title ?? basename(dirname(path));
-      result.push({ registration, checkout, repo: repo.primary, entry: { id, kind: registration.kind, name, workspaceId: registration.workspace.id,
+      result.push({ registration, checkout, repo: repo.primary, sessions: users, entry: { id, kind: registration.kind, name, workspaceId: registration.workspace.id,
         workspace: registration.workspace.name, owner: task?.title ?? legacy?.title ?? registration.workspace.name, path, branch, head: checkout.head,
         ...guard, occupants: occupancy.occupants, releasedAt: guard.state === "using" ? null :
           [occupancy.releasedAt, releaseDates.get(worktreePathKey(path))].filter(Boolean).sort().at(-1) ?? null,

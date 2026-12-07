@@ -50,6 +50,7 @@ export const KV_KEYS: readonly KvKey[] = [
   { key: "settings:experimental-features", scope: "global", owner: "core/shared.ts", what: "设置 → 功能：打开的实验功能" },
   { key: "settings:team-tasks-enabled", scope: "global", owner: "core/shared.ts", what: "设置 → 功能：团队任务的本机开关，首次使用按已有连接判断" },
   { key: "settings:plane-worktree-retention-days", scope: "global", owner: "store/plane-bot.ts", what: "已接入的 Plane 工单专题归档后，保留执行工作树的天数" },
+  { key: "settings:worktrees", scope: "global", owner: "features/worktrees/settings.ts", what: "工作树创建、分支命名与自动清理设置（含按项目覆盖）" },
   { key: "settings:archived-task-retention-days", scope: "global", owner: "features/datamgmt/service.ts", what: "已归档任务的自动清理期限" },
   { key: "settings:team-auto-send", scope: "global", owner: "core/shared.ts", what: "中转：会话发的问题不等「发送」直接发" },
   { key: "settings:agent-shell-help", scope: "global", owner: "runtime/agent-env.ts", what: "设置 → 功能 → 命令行适配：关掉时为 0（默认开）" },

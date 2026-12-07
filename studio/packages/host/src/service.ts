@@ -240,6 +240,7 @@ export class HostService extends EventEmitter<HostServiceEvents> {
     this.botLeads.watch();
     this.orchestration.watch();
     this.worktrees.resumeRemovals();
+    this.worktrees.startAutoCleanup();
     this.teamTasks.planeBots.watch();
     this.teamTasks.planeQuestions.watch();
     this.taskPlans.watch();
@@ -273,7 +274,16 @@ export class HostService extends EventEmitter<HostServiceEvents> {
     this.botLeads.openingRoleCard = (task, term) => botLeadRoleCardFor(this, task, term);
     this.on("event", (event) => {
       this.dispatchTiming.observe(event);
-      if (event.type === "session.upserted") this.worktrees.noteArchivedSession(event.session);
+      if (event.type === "session.upserted") {
+        this.worktrees.noteArchivedSession(event.session);
+        if (event.session.archivedAt) void this.worktrees.runAutoCleanup("completed").catch(() => {});
+      }
+      if (event.type === "task.upserted" && (event.task.archivedAt || event.task.column === "done")) {
+        void this.worktrees.runAutoCleanup("completed").catch(() => {});
+      }
+      if (event.type === "data.purged" && (event.sessionIds.length || event.taskIds.length)) {
+        void this.worktrees.runAutoCleanup("session-deleted").catch(() => {});
+      }
       if (event.type === "item.updated" && event.item.type === "background" && event.item.endedAt) {
         const session = this.store.getSession(event.item.sessionId);
         if (session) this.worktrees.noteArchivedSession(session, event.item.endedAt);

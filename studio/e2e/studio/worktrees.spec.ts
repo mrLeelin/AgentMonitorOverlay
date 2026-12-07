@@ -220,3 +220,53 @@ test("可以强制删除正在使用、含本地改动且被 Git 锁定的工作
   expect(git(repo, "rev-parse", "main")).toBe(tree.head);
   expect((await studio.api<StateSnapshot>("GET", "/api/state")).sessions.find((item) => item.id === session.id)).toBeDefined();
 });
+
+test("工作树设置支持全局配置、高级选项、项目级覆盖与自动建分支", async () => {
+  studio = await launchStudio();
+  const { page, app } = studio;
+  const repo = studio.workspace("worktree-settings-demo");
+  git(repo, "init", "-b", "main");
+  writeFileSync(join(repo, "readme.md"), "hello\n", "utf8");
+  git(repo, "add", "readme.md");
+  git(repo, "-c", "user.name=Worktree Test", "-c", "user.email=worktree@example.invalid", "commit", "-m", "init");
+  const workspace = await studio.api<Workspace>("POST", "/api/workspaces", { path: repo, name: "AmoStudio" });
+
+  await page.getByRole("button", { name: "设置", exact: true }).click();
+  const settings = page.getByRole("dialog", { name: "设置", exact: true });
+  await selectSettingsPage(settings, "工作树管理");
+  await settings.getByRole("tab", { name: "工作树设置", exact: true }).click();
+  const panel = settings.getByTestId("worktree-settings-panel");
+  await expect(panel).toBeVisible();
+
+  // Expand both advanced sections and adjust branch prefix + cleanup toggles.
+  const advancedButtons = panel.getByRole("button", { name: /高级/ });
+  await advancedButtons.nth(0).click();
+  await advancedButtons.nth(1).click();
+  await panel.getByLabel("子模块").selectOption("recursive");
+  await panel.getByLabel("分支前缀").fill("t3");
+  await panel.getByLabel("分支前缀").press("Enter");
+  await panel.getByLabel("删除会话时删除工作树").check();
+  await panel.getByLabel("删除已合并的工作树").check();
+  await panel.getByLabel("删除不活跃的工作树").check();
+  await panel.getByLabel("删除已搞定会话的工作树").check();
+  await panel.getByLabel("删除无改动的工作树").check();
+  await screenshot(app, "studio", "worktree-settings-global", page);
+
+  // Switch scope to specific project and verify project override UI.
+  await panel.getByLabel("设置应用于").selectOption(workspace.id);
+  await expect(panel.getByLabel("工作树位置")).toHaveCount(0);
+  await expect(panel.getByLabel("自动清理工作树")).toBeVisible();
+  await panel.getByLabel("自动清理工作树").selectOption("disabled");
+  await screenshot(app, "studio", "worktree-settings-project", page);
+
+  // Verify a newly created task worktree uses the configured branch prefix.
+  await studio.api<{ task: Task; session: Session }>("POST", "/api/tasks", {
+    title: "Add search bar",
+    workspaceId: workspace.id,
+    worktree: {},
+    firstSession: { profileId: "codex-mock", text: "Add search bar" },
+  });
+  const entries = await studio.api<StudioWorktreeEntry[]>("GET", "/api/worktrees");
+  expect(entries).toHaveLength(1);
+  expect(entries[0]?.branch).toBe("t3/add-search-bar");
+});

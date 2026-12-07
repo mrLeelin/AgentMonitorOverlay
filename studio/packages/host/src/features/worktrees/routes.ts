@@ -5,6 +5,7 @@ export function worktreeRoutes(service: HostService): Route[] {
   return [
     route("GET /api/worktrees", () => service.worktrees.list()),
     route("GET /api/worktrees/removals", () => service.worktrees.removals()),
+    route("POST /api/worktrees/cleanup", () => service.worktrees.runAutoCleanup("manual")),
     route("DELETE /api/worktrees/:id", ({ params, query }) => {
       const force = query.get("force") === "true" ? { head: query.get("head") } : undefined;
       return force && query.get("background") === "true"

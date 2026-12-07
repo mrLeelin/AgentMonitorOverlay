@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { PLANE_WORKTREE_RETENTION_DAYS, type PlaneWorktreeRetentionDays, type StudioWorktreeEntry, type StudioWorktreeState } from "@amo-studio/protocol";
+import { PLANE_WORKTREE_RETENTION_DAYS, type PlaneWorktreeRetentionDays, type StudioWorktreeEntry, type StudioWorktreeState, type WorktreeSettings, type Workspace } from "@amo-studio/protocol";
 import { call, type HostLink } from "../host/client.js";
 import { ConfirmDialog } from "../lib/ConfirmDialog.js";
 import { Modal } from "../lib/Modal.js";
 import { SettingsPageActions } from "./PageActions.js";
 import { SettingField } from "./SettingField.js";
+import { WorktreesSettingsPanel } from "./WorktreesSettingsPanel.js";
 import "./worktrees.css";
 
 const STATES = { all: "全部", using: "正在使用", ready: "可删除", dirty: "有本地改动", unmerged: "待接入", blocked: "暂不可删",
@@ -49,7 +50,13 @@ function WorktreeDetails({ entry, error }: { entry: StudioWorktreeEntry; error?:
   </>;
 }
 
-export function WorktreesPage({ link, retentionDays }: { link: HostLink; retentionDays?: PlaneWorktreeRetentionDays | null }) {
+export function WorktreesPage({ link, retentionDays, worktreeSettings, workspaces = [] }: {
+  link: HostLink;
+  retentionDays?: PlaneWorktreeRetentionDays | null;
+  worktreeSettings?: WorktreeSettings;
+  workspaces?: Workspace[];
+}) {
+  const [tab, setTab] = useState<"list" | "settings">("list");
   const [entries, setEntries] = useState<StudioWorktreeEntry[] | null>(null);
   const [filter, setFilter] = useState<WorktreeFilter>("all");
   const [project, setProject] = useState("");
@@ -162,9 +169,16 @@ export function WorktreesPage({ link, retentionDays }: { link: HostLink; retenti
 
   return <section className="settings-section worktrees-page" aria-label="工作树管理">
     <SettingsPageActions>
-      {retentionDays !== undefined && <button type="button" className="btn-ghost small" onClick={() => { setMessage(undefined); setPolicy({ days: retentionDays }); }}>回收设置</button>}
-      <button type="button" className="btn-ghost small" disabled={loading || working} onClick={() => { setMessage(undefined); void refresh(); }}>刷新状态</button>
+      {tab === "list" && retentionDays !== undefined && <button type="button" className="btn-ghost small" onClick={() => { setMessage(undefined); setPolicy({ days: retentionDays }); }}>回收设置</button>}
+      {tab === "list" && <button type="button" className="btn-ghost small" disabled={loading || working} onClick={() => { setMessage(undefined); void refresh(); }}>刷新状态</button>}
     </SettingsPageActions>
+    <div className="worktree-tabs" role="tablist" aria-label="工作树视图">
+      <button type="button" role="tab" aria-selected={tab === "list"} className="worktree-tab" onClick={() => setTab("list")}>工作树列表</button>
+      <button type="button" role="tab" aria-selected={tab === "settings"} className="worktree-tab" onClick={() => setTab("settings")}>工作树设置</button>
+    </div>
+    {tab === "settings" ? (
+      <WorktreesSettingsPanel link={link} value={worktreeSettings} workspaces={workspaces} retentionDays={retentionDays} onCleaned={() => { void refresh(); }} />
+    ) : <>
     <div className="worktree-toolbar">
       <div role="group" aria-label="状态筛选" className="chips">
         {(Object.keys(STATES) as WorktreeFilter[]).filter((state) => state === filter || counts.has(state) || (state !== "removing" && state !== "remove-failed"))
@@ -202,6 +216,7 @@ export function WorktreesPage({ link, retentionDays }: { link: HostLink; retenti
       </table></div>
     ) : <p className="settings-hint">{entries === null && message?.error ? "暂时无法读取工作树。" : all.length ? "没有符合条件的工作树。" : "还没有 AMO 创建的工作树。"}</p>}
     <p className="settings-hint">释放时间是最后一项占用结束的时间。目录能否删除还取决于 Git 状态。</p>
+    </>}
 
     {selected && dialog?.mode === "remove" && <ConfirmDialog title="删除工作树？" action="确认删除" danger busy={working}
       onCancel={() => setDialog(undefined)} onConfirm={() => void remove(selected)} testId="worktree-delete-confirm">
