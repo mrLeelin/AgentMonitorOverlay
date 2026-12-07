@@ -345,6 +345,7 @@ export class DeepSeekRuntime extends RuntimeBase implements SessionRuntimeApi {
   async interrupt(id: Id): Promise<void> { this.unsent(id); this.running.get(id)?.controller.abort(); }
   async rename(id: Id, title: string): Promise<Session> { return this.updateSession(id, { title }); }
   async archive(id: Id): Promise<Session[]> { const sessions = this.archiveTree(id); for (const session of sessions) await this.interrupt(session.id); return sessions; }
+  async releaseSession(id: Id): Promise<void> { await this.interrupt(id); this.store.setKv(historyKey(id), "[]"); }
   async unarchive(id: Id): Promise<Session[]> { return this.unarchiveTree(id); }
   setWriter(id: Id, writer: Session["writer"]): Session { return this.updateSession(id, { writer }); }
   async fork(): Promise<Session> { throw fail("API 直连暂不支持分支。"); }

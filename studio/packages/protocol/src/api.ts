@@ -12,7 +12,7 @@ import type { DutyRoutes } from "./duty.js";
 import type { BotRoutes } from "./bots.js";
 import type { BotLeadOperationReceipt, BotLeadRoutes, BotLeadTaskState, BotLeadTermSummary } from "./bot-leads.js";
 import type { WorktreeIntegrationRequirement, WorktreeIntegrationRoutes } from "./worktree-integrations.js";
-import type { WorktreeRoutes } from "./worktrees.js";
+import type { WorktreeRoutes, WorktreeSettings } from "./worktrees.js";
 import type { FileRoutes } from "./files.js";
 import type { GitReviewRoutes } from "./gitreview.js";
 import type { MaintenanceRoutes } from "./maintenance.js";
@@ -294,6 +294,8 @@ export interface StudioSettings {
   teamTasksEnabled?: boolean;
   /** Days after local topic archive. Null means retain the execution worktrees. */
   planeWorktreeRetentionDays?: PlaneWorktreeRetentionDays | null;
+  /** 工作树创建、分支命名与自动清理设置（2026-12-07，支持按项目覆盖）。 */
+  worktrees?: WorktreeSettings;
   botsEnabled?: boolean;
   confirmBotHomeReset?: boolean;
   /** Features still being tried out that the person turned on (设置 → 测试功能); off by default. */
@@ -753,7 +755,7 @@ export interface HostRoutes
   /** The file itself; also accepts `?token=` so an <img> can load it. */
   "GET /api/attachments/:id": { req: void; res: Blob };
   /** `commonDir`: moves the common space to this folder (created if missing; it must not be a registered project). */
-  "PUT /api/settings": { req: { network?: NetworkSettings; commonDir?: string; devUiDir?: string | null; presets?: SessionPreset[]; disabledFeatures?: OptionalFeature[]; experimentalFeatures?: ExperimentalFeature[]; teamTasksEnabled?: boolean; planeWorktreeRetentionDays?: PlaneWorktreeRetentionDays | null; botsEnabled?: boolean; confirmBotHomeReset?: boolean; teamAutoSend?: boolean; shellHelp?: boolean; scratchpadShortcut?: string; modelPrefs?: Record<string, ModelPrefs | null>; scratchpadSafeNewlines?: boolean; quotaDisplay?: Record<string, QuotaDisplay | null>; quickModels?: QuickModel[]; autoCompactTokens?: number | null; autoCompactProfiles?: Record<string, AutoCompactChoice | null>; projectGroups?: Array<Omit<ProjectGroup, "id"> & { id?: Id }>; topicGroups?: Array<Omit<TopicGroup, "id"> & { id?: Id }>; subsessionNotes?: SubsessionNote[]; routingConfig?: RoutingConfig }; res: StudioSettings };
+  "PUT /api/settings": { req: { network?: NetworkSettings; commonDir?: string; devUiDir?: string | null; presets?: SessionPreset[]; disabledFeatures?: OptionalFeature[]; experimentalFeatures?: ExperimentalFeature[]; teamTasksEnabled?: boolean; planeWorktreeRetentionDays?: PlaneWorktreeRetentionDays | null; worktrees?: WorktreeSettings; botsEnabled?: boolean; confirmBotHomeReset?: boolean; teamAutoSend?: boolean; shellHelp?: boolean; scratchpadShortcut?: string; modelPrefs?: Record<string, ModelPrefs | null>; scratchpadSafeNewlines?: boolean; quotaDisplay?: Record<string, QuotaDisplay | null>; quickModels?: QuickModel[]; autoCompactTokens?: number | null; autoCompactProfiles?: Record<string, AutoCompactChoice | null>; projectGroups?: Array<Omit<ProjectGroup, "id"> & { id?: Id }>; topicGroups?: Array<Omit<TopicGroup, "id"> & { id?: Id }>; subsessionNotes?: SubsessionNote[]; routingConfig?: RoutingConfig }; res: StudioSettings };
   /** AI-assisted generation of a lead routing group from a natural-language description (2026-12-05). */
   "POST /api/routing/generate": { req: RoutingGenerateInput; res: RoutingGenerateResult };
   /** Models (with reasoning efforts) and permission settings of a profile, asked from its CLI. */
@@ -858,6 +860,8 @@ export interface HostRoutes
   "GET /api/sessions/:id/context-usage": { req: void; res: import("./context-usage.js").SessionContextUsage };
   "GET /api/sessions/:id/fork-options": { req: void; res: SessionForkOptions };
   "POST /api/sessions/:id/fork": { req: SessionForkRequest; res: Session };
+  /** Cross-runtime handoff: starts a continuation session on another profile/runtime in the same task & worktree with recent conversation context. */
+  "POST /api/sessions/:id/switch-profile": { req: { profileId: Id; model?: string; note?: string }; res: Session };
   /** Renames the session in its runtime too (Codex thread name, Claude session title). */
   "PATCH /api/sessions/:id": { req: { title: string }; res: Session };
   /** Switches the session's model, effort or permissions (null clears back to the default). Codex: from the next turn. */
@@ -1116,6 +1120,31 @@ export function splitRoleUpdate(message: string): { text: string; update: string
   const at = message.startsWith(`${ROLE_UPDATE_HEAD}\n`) ? 0 : message.lastIndexOf(`\n\n${ROLE_UPDATE_HEAD}\n`);
   if (at < 0) return { text: message, update: null };
   return { text: at === 0 ? "" : message.slice(0, at), update: message.slice(at === 0 ? 0 : at + 2) };
+}
+
+// Hidden context handoff prelude prepended when a session switches to another runtime/profile in place (2026-12-07).
+// The model reads it before the user's message; the UI strips it so only the person's own message appears in the bubble.
+const HANDOFF_OPEN = "【AMO：上下文交接前情】";
+const HANDOFF_CLOSE = "【/AMO：上下文交接前情】";
+
+/** Prepends a hidden context handoff block ahead of the person's message. */
+export function composeHandoffContext(text: string, digest: string): string {
+  const body = digest.trim();
+  if (!body) return text;
+  const prelude = `${HANDOFF_OPEN}\n${body}\n${HANDOFF_CLOSE}`;
+  return text.trim() ? `${prelude}\n\n${text}` : prelude;
+}
+
+/** Strips a leading hidden context handoff block, returning the person's visible message and the digest. */
+export function splitHandoffContext(message: string): { text: string; handoff: string | null } {
+  if (!message.startsWith(`${HANDOFF_OPEN}\n`)) return { text: message, handoff: null };
+  const closeAt = message.indexOf(`\n${HANDOFF_CLOSE}`, HANDOFF_OPEN.length);
+  if (closeAt < 0) return { text: message, handoff: null };
+  const handoff = message.slice(HANDOFF_OPEN.length + 1, closeAt);
+  let rest = message.slice(closeAt + 1 + HANDOFF_CLOSE.length);
+  if (rest.startsWith("\n\n")) rest = rest.slice(2);
+  else if (rest.startsWith("\n")) rest = rest.slice(1);
+  return { text: rest, handoff };
 }
 
 /**

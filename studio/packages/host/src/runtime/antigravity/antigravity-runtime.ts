@@ -635,23 +635,24 @@ export class AntigravityRuntime extends RuntimeBase implements SessionRuntimeApi
       try {
         const { image } = await this.initialize(conn);
         const mcpServers = this.mcpServersFor(token, extra.list);
-        let acpId = fresh.runtimeRef!;
-        const replaceLeadThread = permission === "read-only" && this.store.getKv(leadAgentKey(fresh.id))?.value !== acpId;
+        let acpId = fresh.runtimeRef;
+        const replaceLeadThread = !!acpId && permission === "read-only" && this.store.getKv(leadAgentKey(fresh.id))?.value !== acpId;
+        const startFreshThread = !acpId || replaceLeadThread;
         let choices: CachedChoices;
-        if (replaceLeadThread) {
-          // agy retains the original custom agent on resume. Keep the Studio session and start a restricted native thread.
+        if (startFreshThread) {
+          // Fresh native thread (in-place cross-runtime handoff, or agy retaining an old custom agent on resume).
           const created = await conn.request<CachedChoices & { sessionId: string }>("session/new", { cwd: nativeCwd, mcpServers });
           acpId = created.sessionId;
           choices = created;
         } else {
-          const params = { sessionId: acpId, cwd: nativeCwd, mcpServers };
+          const params = { sessionId: acpId!, cwd: nativeCwd, mcpServers };
           try {
             choices = await conn.request<CachedChoices>("session/resume", params);
           } catch {
             choices = await conn.request<CachedChoices>("session/load", params);
           }
         }
-        if (permission === "read-only") await this.enforceLeadMode(conn, acpId);
+        if (permission === "read-only") await this.enforceLeadMode(conn, acpId!);
         if (choices?.configOptions || choices?.models) {
           this.rememberChoices({
             ...(choices.configOptions ? { configOptions: choices.configOptions } : {}),
@@ -661,12 +662,14 @@ export class AntigravityRuntime extends RuntimeBase implements SessionRuntimeApi
         let active = fresh;
         if (replaceLeadThread) {
           active = this.store.transaction(() => {
-            this.store.setKv(leadRuntimeKey(fresh.id), acpId);
-            this.store.setKv(leadAgentKey(fresh.id), acpId);
-            return this.store.updateSession(fresh.id, { runtimeRef: acpId });
+            this.store.setKv(leadRuntimeKey(fresh.id), acpId!);
+            this.store.setKv(leadAgentKey(fresh.id), acpId!);
+            return this.store.updateSession(fresh.id, { runtimeRef: acpId! });
           });
           this.publish({ type: "session.upserted", session: active });
           this.appendItem(fresh.id, { type: "notice", level: "info", message: "Antigravity 主控已切换到只读工具配置。Studio 聊天历史保留，模型从新线程继续。" });
+        } else if (!fresh.runtimeRef) {
+          active = this.updateSession(fresh.id, { runtimeRef: acpId! });
         }
         if (token) this.options.identities!.bind(token, fresh.id);
         const live = this.adopt(active, conn, {}, permission, image, extra.key, !!token && mcpServers.length > 0);
@@ -961,6 +964,10 @@ export class AntigravityRuntime extends RuntimeBase implements SessionRuntimeApi
     for (const s of sessions) {
       if (s.runtime === "antigravity") await this.release(s.id);
     }
+  }
+
+  async releaseSession(sessionId: Id): Promise<void> {
+    await this.release(sessionId);
   }
 
   async unarchive(sessionId: Id): Promise<Session[]> {

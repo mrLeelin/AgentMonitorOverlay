@@ -1,17 +1,19 @@
 import { resolve } from "node:path";
-import { inTurn, isCommon, type ModelOption, type SubsessionNote, type SubsessionSetup, type Workspace, asyncAnswerText, composeAnnotationRefs, composeRoleUpdate, formContent, type Attachment, type SessionOptions, type ProfileChoices, type ApprovalDecision, type Id, type QuestionAnswer, type QuestionReply, type Session, type SessionItem, type TerminalAttach } from "@amo-studio/protocol";
+import { inTurn, isCommon, type ModelOption, type PendingHandoff, type SubsessionNote, type SubsessionSetup, type Workspace, asyncAnswerText, composeAnnotationRefs, composeHandoffContext, composeRoleUpdate, formContent, type Attachment, type SessionOptions, type ProfileChoices, type ApprovalDecision, type Id, type QuestionAnswer, type QuestionReply, type Session, type SessionItem, type TerminalAttach } from "@amo-studio/protocol";
 import type { SendMode, SendOptions } from "../../runtime/runtime.js";
 import type { TerminalHandle } from "../../terminal/launcher.js";
 import { HostError, isRemoteCopy, optionValue, boundedText, TERMINAL_TOKEN_ENV, MAX_SESSION_TEXT_CHARS, MAX_SESSION_TITLE_CHARS } from "../../core/shared.js";
 import { Feature } from "../../core/feature.js";
 import { roleUpdate } from "../../core/role.js";
 import { fillDefaults, readModelPrefs } from "../../core/model-prefs.js";
+import { buildHandoffDigest } from "./handoff.js";
 import { SessionInbox } from "./inbox.js";
 import { readSetups, rememberSetups } from "./setups.js";
 import { newId } from "../../store/store.js";
 import type { ContextBreakdown, SessionContextUsage, SessionForkOptions, SessionForkRequest, SessionGoalState, SessionGoalUpdate } from "@amo-studio/protocol";
 import { createForkWorktree, forkGitOptions } from "./fork-worktree.js";
 import { rememberDirectWorktree } from "../worktrees/registry.js";
+import { resolveProjectWorktreeSettings } from "../worktrees/settings.js";
 import { planeManagedScope, planeSharedUnityWorker, usesPlaneLeadTree } from "../../store/plane-bot.js";
 import { keptInPlace, leadPolicyRoot, usesLeadTree } from "../../store/lead-tree.js";
 import { assertBotTaskEnabled, isBotHome, isBotTask, taskExecutor } from "../bots/data.js";
@@ -127,6 +129,12 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
       else if (p.fast === null) delete next.fast;
       else throw new HostError("bad_request", "fast must be true, false or null");
     }
+    // While awaiting a cross-runtime handoff, the target runtime has not started yet; save options directly.
+    if (s.pendingHandoff && !s.runtimeRef) {
+      const updated = this.store.updateSession(sessionId, { options: next });
+      this.publish({ type: "session.upserted", session: updated });
+      return Promise.resolve(updated);
+    }
     return this.wrap(() => this.runtime.setOptions(sessionId, next));
   }
 
@@ -169,6 +177,54 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
     const images = this.images(attachments);
     if (!text?.trim() && !images.length) throw new HostError("bad_request", "text is required");
     const update = this.roleUpdate(sessionId);
+    // In-place cross-runtime handoff (2026-12-07): lazily carry budgeted context into the new runtime on the next send.
+    const pendingHandoff = session.runtime !== "remote" ? session.pendingHandoff ?? null : null;
+    let outboundText = composeRoleUpdate(text ?? "", update.lines);
+    let handoffItem: SessionItem | null = null;
+    if (pendingHandoff) {
+      const workspace = this.store.getWorkspace(session.workspaceId);
+      const toProfile = this.profiles.find((p) => p.id === session.profileId);
+      const toLabel = toProfile?.label ?? session.runtime;
+      const toModel = session.options.model ?? toProfile?.model ?? undefined;
+      const digest = buildHandoffDigest(this.store.listItems(sessionId), {
+        sessionId,
+        fromRuntime: pendingHandoff.fromRuntime,
+        fromLabel: pendingHandoff.fromLabel,
+        ...(pendingHandoff.fromModel ? { fromModel: pendingHandoff.fromModel } : {}),
+        toRuntime: session.runtime,
+        toLabel,
+        ...(toModel ? { toModel } : {}),
+        cwd: session.cwd ?? workspace?.path ?? "",
+        isolatedCwd: !!session.cwd,
+      });
+      if (digest.recentTurns > 0 || digest.editedFiles > 0 || digest.initialRequest) {
+        outboundText = composeHandoffContext(outboundText, digest.text);
+      }
+      await this.runtime.releaseSession?.(sessionId, pendingHandoff.fromRuntime).catch(() => undefined);
+      const cleared = this.store.updateSession(sessionId, { pendingHandoff: null });
+      this.publish({ type: "session.upserted", session: cleared });
+      handoffItem = this.store.appendItem({
+        id: newId("i"),
+        sessionId,
+        type: "handoff",
+        fromRuntime: pendingHandoff.fromRuntime,
+        fromProfileId: pendingHandoff.fromProfileId,
+        fromLabel: pendingHandoff.fromLabel,
+        ...(pendingHandoff.fromModel ? { fromModel: pendingHandoff.fromModel } : {}),
+        toRuntime: session.runtime,
+        toProfileId: session.profileId,
+        toLabel,
+        ...(toModel ? { toModel } : {}),
+        digestChars: digest.digestChars,
+        initialRequest: digest.initialRequest,
+        recentTurns: digest.recentTurns,
+        editedFiles: digest.editedFiles,
+        omittedTurns: digest.omittedTurns,
+        digestText: digest.text,
+        createdAt: new Date().toISOString(),
+      });
+      this.publish({ type: "item.appended", item: handoffItem });
+    }
     // 2026-11-05: a message the person sent right after 停止 (a DSH session) never came back and left no trace; the
     // composer had already cleared it. One that fails, or is still on its way after SLOW_SEND_MS, is written to host.log.
     const started = Date.now();
@@ -178,8 +234,12 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
     const firstWork = options.purpose !== "inquiry" && options.purpose !== "notification" && this.f.tasks.isUnstartedTopicTodo(session.taskId);
     let result: { mode: SendMode };
     try {
-      result = await this.wrap(() => this.runtime.sendMessage(sessionId, composeRoleUpdate(text ?? "", update.lines), images, { ...options, skillText: options.skillText ?? text }));
+      result = await this.wrap(() => this.runtime.sendMessage(sessionId, outboundText, images, { ...options, skillText: options.skillText ?? text }));
     } catch (err) {
+      if (pendingHandoff && !this.store.getSession(sessionId)?.runtimeRef) {
+        const restored = this.store.updateSession(sessionId, { pendingHandoff });
+        this.publish({ type: "session.upserted", session: restored });
+      }
       this.log(`${sessionId} (${runtime}): a message from the person failed after ${Date.now() - started} ms: ${err instanceof Error ? err.message : String(err)}`);
       throw err;
     } finally {
@@ -376,7 +436,10 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
       const project = this.store.getWorkspace(s.workspaceId), projectDir = project?.path;
       if (!target.newWorktree) return this.runtime.fork(sessionId, profileId, { lastTurnId: turn.turnId });
       if (!project || !projectDir) throw new HostError("conflict", "找不到会话的项目目录。");
-      const worktree = await createForkWorktree(s.cwd ?? projectDir, projectDir, target.branch);
+      const worktree = await createForkWorktree(s.cwd ?? projectDir, projectDir, target.branch, undefined, {
+        settings: resolveProjectWorktreeSettings(this.store, project.id),
+        promptHint: s.title || (s.taskId ? this.store.getTask(s.taskId)?.title : undefined),
+      });
       try {
         this.requireTurnForkSession(sessionId);
         const fork = await this.runtime.fork(sessionId, profileId, { lastTurnId: turn.turnId, cwd: worktree.cwd });
@@ -387,6 +450,85 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
         throw err;
       }
     }));
+  }
+
+  /**
+   * In-place cross-runtime handoff (2026-12-07): switches the session to another profile/runtime without splitting
+   * into a second session. Context transfer is deferred until the next message is sent (or runs immediately when
+   * `note` is provided). Switching back to the original profile before sending restores the original runtimeRef cleanly.
+   */
+  async switchProfile(sessionId: Id, input: { profileId: Id; model?: string; note?: string }): Promise<Session> {
+    const s = this.requireSession(sessionId);
+    assertBotTaskEnabled(this.store, s.taskId);
+    if (s.archivedAt) throw new HostError("read_only", "已归档的会话不能切换模型渠道。");
+    if (s.runtime === "remote" || isRemoteCopy(s)) throw new HostError("read_only", "远程会话请到原设备切换模型渠道。");
+    if (busy(s)) throw new HostError("conflict", "会话正在运行，请等待本轮结束或先停止后再切换渠道。");
+    if (this.isLeadSession(s)) throw new HostError("read_only", "主控会话暂不支持跨渠道接力切换。");
+    if (taskExecutor(this.store, s.taskId)) throw new HostError("bad_request", "机器人任务的会话须沿用所选机器人的模型渠道。");
+
+    const target = this.requireProfile(input.profileId);
+    if (target.unavailable) throw new HostError("bad_request", `模型渠道「${target.label}」当前不可用。`);
+
+    const workspace = this.store.getWorkspace(s.workspaceId);
+    if (!workspace) throw new HostError("not_found", "找不到会话所属的项目目录。");
+
+    // Switching back to the origin profile before sending cancels the queued handoff and restores the original native ref.
+    if (s.pendingHandoff && target.id === s.pendingHandoff.fromProfileId) {
+      const nextOptions: SessionOptions = {
+        ...s.pendingHandoff.fromOptions,
+        ...(input.model ? { model: input.model } : {}),
+      };
+      const restored = this.store.updateSession(sessionId, {
+        runtime: s.pendingHandoff.fromRuntime,
+        profileId: s.pendingHandoff.fromProfileId,
+        runtimeRef: s.pendingHandoff.fromRuntimeRef,
+        options: nextOptions,
+        pendingHandoff: null,
+      });
+      this.publish({ type: "session.upserted", session: restored });
+      if (input.note?.trim()) {
+        await this.sendMessage(sessionId, input.note.trim(), [], [], { fromPerson: true });
+        return this.requireSession(sessionId);
+      }
+      return restored;
+    }
+
+    if (target.id === s.profileId) {
+      if (input.model && input.model !== s.options.model) {
+        return this.updateSessionOptions(sessionId, { model: input.model });
+      }
+      throw new HostError("bad_request", "当前已经在这个模型渠道上，直接在底部切换型号即可。");
+    }
+
+    const fromProfile = this.profiles.find((p) => p.id === s.profileId);
+    const pending: PendingHandoff = s.pendingHandoff ?? {
+      fromRuntime: s.runtime,
+      fromProfileId: s.profileId,
+      fromLabel: fromProfile?.label ?? s.runtime,
+      ...(s.options.model ? { fromModel: s.options.model } : fromProfile?.model ? { fromModel: fromProfile.model } : {}),
+      fromRuntimeRef: s.runtimeRef,
+      fromOptions: s.options,
+    };
+
+    const nextOptions: SessionOptions = {
+      ...(s.options.mcp ? { mcp: s.options.mcp } : {}),
+      ...(input.model ? { model: input.model } : {}),
+    };
+
+    const updated = this.store.updateSession(sessionId, {
+      runtime: target.runtime,
+      profileId: target.id,
+      runtimeRef: null,
+      options: nextOptions,
+      pendingHandoff: pending,
+    });
+    this.publish({ type: "session.upserted", session: updated });
+
+    if (input.note?.trim()) {
+      await this.sendMessage(sessionId, input.note.trim(), [], [], { fromPerson: true });
+      return this.requireSession(sessionId);
+    }
+    return updated;
   }
 
   private requireTurnForkSession(sessionId: Id): Session {

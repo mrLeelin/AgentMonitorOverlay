@@ -126,6 +126,8 @@ export interface SessionRuntimeApi {
   archive(sessionId: Id): Promise<Session[]>;
   /** Release native resources for sessions archived by a larger Host transaction. */
   finishArchive?(sessions: readonly Session[]): Promise<void>;
+  /** Release native idle resources when a session hands off to another runtime in place (2026-12-07). */
+  releaseSession?(sessionId: Id, runtime?: SessionRuntime): Promise<void>;
   unarchive(sessionId: Id): Promise<Session[]>;
   respondApproval(sessionId: Id, approvalId: string, decision: ApprovalDecision): Promise<void>;
   /** Answers a pending `question` item (stage 12): the reply must fit its source (see QuestionReply). */
@@ -246,6 +248,12 @@ export class RuntimeRouter extends EventEmitter<RuntimeEvents> implements Sessio
     this.runtimes[name] = runtime;
     if (this.context) this.wireRuntimeChecks(runtime);
     this.listen(runtime);
+  }
+
+  /** Releases idle native resources held by a runtime when a session hands off to another runtime in place. */
+  async releaseSession(sessionId: Id, runtime?: SessionRuntime): Promise<void> {
+    const target = runtime ? this.runtimes[runtime] : this.runtimes[this.store.getSession(sessionId)?.runtime ?? "codex"];
+    await target?.releaseSession?.(sessionId);
   }
 
   private listen(r: SessionRuntimeApi): void {
@@ -855,7 +863,7 @@ export abstract class RuntimeBase extends EventEmitter<RuntimeEvents> {
     if (s.archivedAt || s.writer === "archived") throw Object.assign(new Error("这个会话已归档，不能再发消息"), { code: "read_only" });
     if (s.writer === "terminal-handoff") throw Object.assign(new Error("这个会话交给终端了（在终端打开）：收回到 Studio 后才能在这里发消息"), { code: "read_only" });
     if (!this.knownProfiles.some((p) => p.id === s.profileId)) throw profileGone(s.profileId);
-    if (!s.runtimeRef) throw new Error(`session ${id} has no ${this.runtimeName} session yet`);
+    if (!s.runtimeRef && s.kind === "sub") throw new Error(`session ${id} has no ${this.runtimeName} session yet`);
     return s;
   }
 

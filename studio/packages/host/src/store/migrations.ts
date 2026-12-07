@@ -620,4 +620,8 @@ export const MIGRATIONS: readonly Migration[] = [
   WHERE term.task_id = j.root_task_id AND term.ended_at IS NULL AND term.bot_id <> j.bot_id
     AND j.archived_at IS NULL AND j.declined_at IS NULL AND t.archived_at IS NULL;
   `,
+  // 52: In-place cross-runtime handoff queued on a session until the next message is sent (2026-12-07).
+  `
+  ALTER TABLE sessions ADD COLUMN pending_handoff TEXT;
+  `,
 ];

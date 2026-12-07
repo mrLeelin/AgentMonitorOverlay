@@ -287,6 +287,29 @@ export class CodexRuntime extends RuntimeBase {
     this.checkGoalPurpose(session, options.purpose);
     this.requireLeadThread(session);
     const handle = await this.handleFor(session.profileId);
+    if (!session.runtimeRef) {
+      const profile = this.profile(session.profileId);
+      const workspace = this.store.getWorkspace(session.workspaceId);
+      if (!workspace) throw new Error(`workspace ${session.workspaceId} not found`);
+      const bot = isBotTask(this.store, session.taskId);
+      const token = planeSelfTestOwner(this.store, session.taskId) ? undefined : this.options.identities?.issue(bot);
+      const role = token && !bot ? this.options.roleInstructions?.({ taskId: session.taskId, topicId: session.topicId, workspaceId: workspace.id }) : undefined;
+      const params = this.threadParams(profile, token);
+      const cwd = session.cwd ?? workspace.path;
+      const lead = await this.leadConfig(handle, session.taskId, cwd);
+      const permissions = this.permissions(session.options, session.taskId);
+      const started = await handle.client.request("thread/start", {
+        cwd,
+        ...permissions,
+        ...params,
+        ...(lead.config ? { config: { ...params.config, ...lead.config } } : {}),
+        ...(session.options.model ? { model: session.options.model } : {}),
+        ...(role ? { developerInstructions: role } : {}),
+      });
+      session = this.updateSession(sessionId, { runtimeRef: started.thread.id });
+      if (token) this.options.identities!.bind(token, sessionId);
+      this.blockedRestores.delete(sessionId);
+    }
     if (this.blockedRestores.has(sessionId)) {
       try { await this.resumeThread(handle, session, options.purpose ?? "work"); }
       catch (error) {
@@ -923,6 +946,11 @@ export class CodexRuntime extends RuntimeBase {
         this.emit("log", `thread/archive failed for ${s.id}: ${String(err)}`);
       }
     }
+  }
+
+  async releaseSession(sessionId: Id): Promise<void> {
+    this.blockedRestores.delete(sessionId);
+    this.state.delete(sessionId);
   }
 
   async unarchive(sessionId: Id): Promise<Session[]> {

@@ -177,6 +177,16 @@ export interface SessionOptions {
   mcp?: Record<string, boolean>;
 }
 
+/** Pending cross-runtime handoff queued on the same session until the next message is sent (2026-12-07). */
+export interface PendingHandoff {
+  fromRuntime: SessionRuntime;
+  fromProfileId: Id;
+  fromLabel: string;
+  fromModel?: string;
+  fromRuntimeRef: string | null;
+  fromOptions: SessionOptions;
+}
+
 /**
  * Every session has exactly one owner: a task or a topic (never both, never none). Forks and subagents keep their
  * parent's owner; the owner never changes.
@@ -221,6 +231,8 @@ export interface Session {
   wake?: SessionWake | null;
   /** Latest native Goal snapshot; absent on older sessions, null after it is cleared. */
   goal?: SessionGoal | null;
+  /** Set while the session is switched to another runtime/profile and awaiting the next message to carry context over. */
+  pendingHandoff?: PendingHandoff | null;
   createdAt: Timestamp;
   updatedAt: Timestamp;
   archivedAt: Timestamp | null;
@@ -464,7 +476,25 @@ export type SessionItem =
    */
   | (ItemBase & { type: "background"; taskId: string; command: string; description?: string; state: BackgroundState; startedAt: Timestamp; endedAt?: Timestamp; outputFile?: string; summary?: string })
   /** A predicted next message from the person (Claude's prompt suggestions), offered above the composer. */
-  | (ItemBase & { type: "suggestion"; text: string });
+  | (ItemBase & { type: "suggestion"; text: string })
+  /** Context handoff boundary recorded when the session switches to another runtime/profile in place (2026-12-07). */
+  | (ItemBase & {
+      type: "handoff";
+      fromRuntime: SessionRuntime;
+      fromProfileId: Id;
+      fromLabel: string;
+      fromModel?: string;
+      toRuntime: SessionRuntime;
+      toProfileId: Id;
+      toLabel: string;
+      toModel?: string;
+      digestChars: number;
+      initialRequest?: boolean;
+      recentTurns: number;
+      editedFiles: number;
+      omittedTurns: number;
+      digestText?: string;
+    });
 
 export type SessionItemType = SessionItem["type"];
 

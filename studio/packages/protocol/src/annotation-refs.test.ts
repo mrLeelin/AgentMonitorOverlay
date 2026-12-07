@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { composeAnnotationRefs, composeRoleUpdate, splitAnnotationRefs, splitRoleUpdate } from "./api.js";
+import { composeAnnotationRefs, composeHandoffContext, composeRoleUpdate, splitAnnotationRefs, splitHandoffContext, splitRoleUpdate } from "./api.js";
 
 describe("annotation references in a message", () => {
   it("puts the referenced annotations after the text, numbered, and reads them back", () => {
@@ -30,5 +30,18 @@ describe("role updates (2026-10-17)", () => {
     expect(composeRoleUpdate("原样", [])).toBe("原样");
     expect(splitRoleUpdate("没有更新")).toEqual({ text: "没有更新", update: null });
     expect(splitRoleUpdate(composeRoleUpdate("", ["a"])).text).toBe("");
+  });
+});
+
+describe("hidden handoff context (2026-12-07)", () => {
+  it("prepends digest ahead of user text and strips it cleanly before role updates", () => {
+    const withRole = composeRoleUpdate("继续把单测补上", ["任务说明改成了：支持懒触发"]);
+    const sent = composeHandoffContext(withRole, "## 初始需求\n重构跨渠道交接");
+    const { text, handoff } = splitHandoffContext(sent);
+    expect(handoff).toBe("## 初始需求\n重构跨渠道交接");
+    expect(splitRoleUpdate(text)).toMatchObject({ text: "继续把单测补上" });
+    expect(composeHandoffContext("普通消息", "   ")).toBe("普通消息");
+    expect(splitHandoffContext("普通消息")).toEqual({ text: "普通消息", handoff: null });
+    expect(splitHandoffContext(composeHandoffContext("", "仅前情"))).toEqual({ text: "", handoff: "仅前情" });
   });
 });

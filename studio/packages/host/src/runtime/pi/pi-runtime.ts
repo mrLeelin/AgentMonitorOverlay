@@ -228,6 +228,7 @@ export class PiRuntime extends RuntimeBase implements SessionRuntimeApi {
     for (const session of changed) await this.release(session.id);
     return changed;
   }
+  async releaseSession(sessionId: Id): Promise<void> { await this.release(sessionId); }
   async unarchive(sessionId: Id): Promise<Session[]> { return this.unarchiveTree(sessionId); }
   setWriter(sessionId: Id, writer: Session["writer"]): Session { return this.updateSession(sessionId, { writer }); }
   async fork(): Promise<Session> { throw unsupported("Pi 会话暂不支持在 Studio 中分支。"); }
@@ -353,6 +354,7 @@ export class PiRuntime extends RuntimeBase implements SessionRuntimeApi {
       const workspace = this.store.getWorkspace(session.workspaceId);
       if (!workspace) throw unsupported("Pi 会话的工作目录已不存在。");
       const cwd = session.cwd ?? workspace.path;
+      if (!session.runtimeRef) session = this.updateSession(session.id, { runtimeRef: randomUUID() });
       if (!session.runtimeRef || !/^[A-Za-z0-9][A-Za-z0-9._-]*[A-Za-z0-9]$/.test(session.runtimeRef)) throw unsupported("Pi 会话的恢复标识无效。");
       const dir = join(this.options.dir, "sessions", session.runtimeRef);
       mkdirSync(dir, { recursive: true });

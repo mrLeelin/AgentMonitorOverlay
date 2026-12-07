@@ -52,6 +52,17 @@ export function sessionsRoutes(service: HostService): Route[] {
       }
       return service.sessions.fork(params.id!, typeof profileId === "string" ? profileId : undefined, typeof turnItemId === "string" ? { turnItemId, ...(newWorktree === true ? { newWorktree, ...(typeof branch === "string" ? { branch } : {}) } : {}) } : undefined);
     }),
+    route("POST /api/sessions/:id/switch-profile", ({ params, body }) => {
+      const b = obj(body);
+      const profileId = str(b.profileId, "profileId");
+      if (b.model !== undefined && typeof b.model !== "string") throw new HostError("bad_request", "model must be a string");
+      if (b.note !== undefined && typeof b.note !== "string") throw new HostError("bad_request", "note must be a string");
+      return service.sessions.switchProfile(params.id!, {
+        profileId,
+        ...(b.model ? { model: b.model } : {}),
+        ...(b.note?.trim() ? { note: b.note.trim() } : {}),
+      });
+    }),
     // 归档 / 恢复 one session of a copy (2026-10-30): done on A (RemoteCopies.archive); archiving the task deletes the copy.
     route("POST /api/sessions/:id/archive", ({ params }) => service.sessions.archive(params.id!), { remoteCopy: "forward" }),
     route("POST /api/sessions/:id/unarchive", ({ params }) => service.sessions.unarchive(params.id!), { remoteCopy: "forward" }),

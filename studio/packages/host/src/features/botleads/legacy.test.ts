@@ -52,7 +52,7 @@ it("rehearses schema 42 on a backup copy and preserves ownership, evidence, layo
     };
     for (const [key, data] of Object.entries(kv)) old.prepare("INSERT INTO kv VALUES (?, ?, ?)").run(key, JSON.stringify(data), at);
     old.prepare("INSERT INTO task_plans VALUES ('old-plan', 'open', ?, ?)").run(at, JSON.stringify({ id: "old-plan", topicId: "tp-a", state: "open", tasks: [{ key: "legacy", title: "旧中控提案", lead: true }] }));
-    const durable = ["SELECT id, manager_task_id, column_name FROM tasks ORDER BY id", "SELECT * FROM sessions ORDER BY id", "SELECT * FROM items ORDER BY id", "SELECT * FROM kv ORDER BY key", "SELECT * FROM task_plans"];
+    const durable = ["SELECT id, manager_task_id, column_name FROM tasks ORDER BY id", "SELECT id, task_id, topic_id, parent_id, kind, runtime, profile_id, workspace_id, cwd, title, status, writer, runtime_ref, options, wake, goal, started_by, report_to, created_at, updated_at, archived_at, ended_at FROM sessions ORDER BY id", "SELECT * FROM items ORDER BY id", "SELECT * FROM kv ORDER BY key", "SELECT * FROM task_plans"];
     const before = durable.map((sql) => old.prepare(sql).all());
     old.close();
     copyFileSync(oldPath, copy);

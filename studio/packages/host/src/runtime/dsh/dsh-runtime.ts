@@ -646,6 +646,10 @@ export class DshRuntime extends RuntimeBase implements SessionRuntimeApi {
     for (const s of sessions) await this.release(s.id);
   }
 
+  async releaseSession(sessionId: Id): Promise<void> {
+    await this.release(sessionId);
+  }
+
   async unarchive(sessionId: Id): Promise<Session[]> {
     return this.unarchiveTree(sessionId);
   }
@@ -789,7 +793,6 @@ export class DshRuntime extends RuntimeBase implements SessionRuntimeApi {
     const pending = this.starting.get(session.id);
     if (pending) return pending;
     const p = (async () => {
-      if (!session.runtimeRef) throw new Error(`session ${session.id} has no DSH session`);
       const workspace = this.store.getWorkspace(session.workspaceId);
       if (!workspace) throw new Error(`workspace ${session.workspaceId} not found`);
       const cwd = session.cwd ?? workspace.path;
@@ -797,19 +800,26 @@ export class DshRuntime extends RuntimeBase implements SessionRuntimeApi {
       const extra = this.extraMcp(session.id);
       const conn = this.spawn(cwd, this.profile(session.profileId), permission, session.id, session.options.model);
       let image = false;
+      let active = session;
       try {
         image = (await this.initialize(conn)).image;
         if (purpose || session.goal?.status === "active") this.assertExecutionReady(session.id, session.goal?.status === "active" ? "work" : purpose, confirmedEarly);
         const token = this.options.identities?.tokenFor(session.id, isBotTask(this.store, session.taskId));
-        const resumed = await conn.request<{ configOptions?: ConfigOption[] }>("session/resume", { sessionId: session.runtimeRef, cwd, mcpServers: [...this.mcpServers(token), ...extra.list] });
-        this.remember(resumed.configOptions, this.profile(session.profileId));
+        if (!session.runtimeRef) {
+          const created = await conn.request<{ sessionId: string; configOptions?: ConfigOption[] }>("session/new", { cwd, mcpServers: [...this.mcpServers(token), ...extra.list] });
+          this.remember(created.configOptions, this.profile(session.profileId));
+          active = this.updateSession(session.id, { runtimeRef: created.sessionId });
+        } else {
+          const resumed = await conn.request<{ configOptions?: ConfigOption[] }>("session/resume", { sessionId: session.runtimeRef, cwd, mcpServers: [...this.mcpServers(token), ...extra.list] });
+          this.remember(resumed.configOptions, this.profile(session.profileId));
+        }
       } catch (err) {
         conn.kill();
         throw this.explain(err);
       }
-      const live = this.adopt(session, conn, {}, permission, image, session.options.model);
+      const live = this.adopt(active, conn, {}, permission, image, active.options.model);
       live.mcpKey = extra.key;
-      await this.applyOptions(session.id, live);
+      await this.applyOptions(active.id, live);
       return live;
     })().finally(() => this.starting.delete(session.id));
     this.starting.set(session.id, p);

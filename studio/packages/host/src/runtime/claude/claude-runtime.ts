@@ -652,6 +652,10 @@ export class ClaudeRuntime extends RuntimeBase implements SessionRuntimeApi {
     await Promise.all(sessions.map((s) => this.close(s.id)));
   }
 
+  async releaseSession(sessionId: Id): Promise<void> {
+    await this.close(sessionId);
+  }
+
   async unarchive(sessionId: Id): Promise<Session[]> {
     return this.unarchiveTree(sessionId);
   }
@@ -814,7 +818,12 @@ export class ClaudeRuntime extends RuntimeBase implements SessionRuntimeApi {
     const workspace = this.store.getWorkspace(session.workspaceId);
     if (!workspace) throw new Error(`workspace ${session.workspaceId} not found`);
     const cwd = session.cwd ?? workspace.path;
-    const ref = session.runtimeRef!;
+    const ref = session.runtimeRef ?? (() => {
+      const nextRef = randomUUID();
+      this.updateSession(session.id, { runtimeRef: nextRef });
+      rememberSessionLogin(this.store, session.id, this.newHome(profile).login);
+      return nextRef;
+    })();
     const home = this.homeOf(session.id);
     const bot = isBotTask(this.store, session.taskId);
     const executor = !session.botLeadTerm && taskExecutor(this.store, session.taskId);

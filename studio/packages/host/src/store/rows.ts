@@ -1,5 +1,5 @@
 import type { SQLInputValue } from "node:sqlite";
-import type { Id, Session, SessionGoal, SessionItem, SessionOptions, SessionWake, Task, TaskColumn, TaskRemote, Topic, Workspace } from "@amo-studio/protocol";
+import type { Id, PendingHandoff, Session, SessionGoal, SessionItem, SessionOptions, SessionWake, Task, TaskColumn, TaskRemote, Topic, Workspace } from "@amo-studio/protocol";
 
 // Rows of the store's tables as entities (stage 16 split out of store.ts).
 
@@ -98,6 +98,7 @@ export function toSession(r: Row): Session {
     options: parseOptions(r.options),
     ...parseWake(r.wake),
     ...parseGoal(r.goal),
+    ...parsePendingHandoff(r.pending_handoff),
     createdAt: str(r.created_at),
     updatedAt: str(r.updated_at),
     archivedAt: strOrNull(r.archived_at),
@@ -127,6 +128,17 @@ function parseWake(v: unknown): { wake?: SessionWake } {
   try {
     const o = JSON.parse(v) as SessionWake;
     return o.loop || o.limit ? { wake: o } : {};
+  } catch {
+    return {};
+  }
+}
+
+function parsePendingHandoff(v: unknown): { pendingHandoff?: PendingHandoff } {
+  if (typeof v !== "string" || !v) return {};
+  try {
+    const o = JSON.parse(v) as PendingHandoff;
+    if (!o || typeof o !== "object" || typeof o.fromRuntime !== "string" || typeof o.fromProfileId !== "string" || typeof o.fromLabel !== "string") return {};
+    return { pendingHandoff: o };
   } catch {
     return {};
   }
