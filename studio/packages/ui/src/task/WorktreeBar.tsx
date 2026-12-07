@@ -3,6 +3,7 @@ import type { Session, StudioWorktreeEntry } from "@amo-studio/protocol";
 import { call, HostApiError, type HostLink } from "../host/client.js";
 import { openReview } from "../gitreview/open.js";
 import { ConfirmDialog } from "../lib/ConfirmDialog.js";
+import { revealInExplorer } from "../lib/openin.js";
 import { showToast } from "../lib/toast.js";
 import { readWorkflowPrefs } from "../lib/workflowPrefs.js";
 
@@ -93,6 +94,16 @@ export function WorktreeBar({
           </span>
         )}
         <span className="spacer" />
+        <button
+          type="button"
+          className="btn-ghost small"
+          onClick={() => void revealInExplorer(link, { path: cwd }).catch((err: unknown) => {
+            showToast({ text: `无法打开工作树文件夹：${err instanceof Error ? err.message : String(err)}`, error: true });
+          })}
+          title={`在资源管理器中打开工作树：${cwd}`}
+        >
+          打开文件夹
+        </button>
         <button
           type="button"
           className="btn-ghost small"
