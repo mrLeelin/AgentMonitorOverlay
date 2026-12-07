@@ -15,6 +15,8 @@ import { TaskRunner } from "./TaskRunner.js";
 import { useChoicesFor } from "../lib/choices.js";
 import { taskModelSessions } from "../lib/task-models.js";
 import { TaskModels } from "../lib/TaskModels.js";
+import { Mark } from "../chat/pickers.js";
+import { boardCardSessions, boardSessionCapsules, boardStatusSummary } from "./cardSessions.js";
 import { showError } from "../lib/toast.js";
 import { useStoredIds } from "../lib/storedIds.js";
 import { usePrerequisites, waitingTitles, WAITING_HINT } from "../task/prerequisites.js";
@@ -350,6 +352,12 @@ function TaskCard({
   const live = sessions.filter((s) => !s.archivedAt);
   const mains = live.filter((s) => s.kind === "main");
   const branches = live.length - mains.length;
+  // 多会话看板卡片 (2026-12-07, 版本 B): 2+ 主会话（或无主会话时 2+ 分支）用状态汇总 + 一会话一胶囊，方便一眼扫状态。
+  const orderedSessions = boardCardSessions(sessions);
+  const isMulti = orderedSessions.length > 1;
+  const multiSummary = isMulti ? boardStatusSummary(orderedSessions) : null;
+  const multiCapsules = isMulti ? boardSessionCapsules(orderedSessions, profiles, choices) : null;
+  const hasRunning = orderedSessions.some((s) => s.status === "running");
 
   // 归属行 (2026-10-19): 「专题 › 项目」 above the title, naming only what the scope (or the topic group) does not
   // already say. In 全部任务 a task in no topic says so; a task in the common space names no project.
@@ -420,7 +428,26 @@ function TaskCard({
         {task.title || "未命名任务"}
       </span>
       <span className="card-status">
-        {look ? (
+        {isMulti && multiSummary ? (
+          multiSummary.quietLabel ? (
+            <>
+              <span className="dot" style={{ background: "var(--muted-dot)" }} />
+              <span>{multiSummary.quietLabel}</span>
+            </>
+          ) : (
+            <>
+              <span className="card-status-parts">
+                {multiSummary.items.slice(0, 3).map((item, idx) => (
+                  <span key={item.status} className="card-status-part">
+                    {idx > 0 && <span className="card-status-sep" aria-hidden="true">·</span>}
+                    <span style={{ color: item.look.text }}>{item.look.label} {item.count}</span>
+                  </span>
+                ))}
+              </span>
+              {hasRunning && <TaskRunner sessions={sessions} />}
+            </>
+          )
+        ) : look ? (
           <>
             <span className="dot" style={{ background: look.dot }} />
             <span style={{ color: look.text }}>{look.label}</span>
@@ -435,7 +462,23 @@ function TaskCard({
         <span className="spacer" />
         <span>{relativeTime(task.updatedAt)}</span>
       </span>
-      <TaskModels sessions={sessions} profiles={profiles} choices={choices} />
+      {isMulti && multiCapsules ? (
+        <span className="card-sessions" data-testid="card-sessions" aria-label={`${orderedSessions.length} 个会话`}>
+          {multiCapsules.visible.map((c) => (
+            <span key={c.id} className="card-session-capsule" data-testid="card-session-capsule" data-status={c.tone} data-runtime={c.runtime} title={c.tooltip}>
+              <span className={`dot${c.status === "running" ? " is-running" : ""}`} style={{ background: c.look.dot }} aria-hidden="true" />
+              {c.profile ? <Mark profile={c.profile} small /> : <span className="task-model-letter" aria-hidden="true">{c.letter}</span>}
+            </span>
+          ))}
+          {multiCapsules.overflow.length > 0 && (
+            <span className="card-session-more" data-testid="card-session-more" title={multiCapsules.overflowTooltip}>
+              +{multiCapsules.overflow.length}
+            </span>
+          )}
+        </span>
+      ) : (
+        <TaskModels sessions={sessions} profiles={profiles} choices={choices} />
+      )}
       <span className="card-footer">
         <span className="card-meta">{meta}</span>
         {unseen && <span className="card-review-unseen" data-testid="card-review-unseen" title="进入待审阅后还未打开过，点击任务查看后消失"><span className="dot" aria-hidden="true" />未查看</span>}

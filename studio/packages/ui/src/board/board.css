@@ -21,6 +21,26 @@
 .board-drag-badge { position: fixed; top: 0; left: 0; z-index: 10000; padding: 12px 18px; border: 1px solid var(--primary); border-radius: var(--r-l); background: var(--panel); color: var(--text); font: inherit; pointer-events: none; }
 .card-title { font-family: var(--font-display); font-weight: 600; font-size: var(--fs-title); line-height: 1.35; overflow-wrap: anywhere; }
 .card-status { display: flex; align-items: center; gap: 8px; font-size: var(--fs-sm); color: var(--text-dim); }
+.card-status-parts { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 6px; min-width: 0; }
+.card-status-part { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.card-status-sep { color: var(--text-faint); }
+/* 多会话迷你胶囊 (2026-12-07, 版本 B): 一会话一格，状态色底 + 脉冲运行点 + 渠道标记，悬停看型号与标题。 */
+.card-sessions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; min-width: 0; }
+.card-session-capsule { display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 6px 0 5px; box-sizing: border-box; border-radius: var(--r-m); border: 1px solid var(--border); background: var(--bg-header); color: var(--text-dim); }
+.card-session-capsule[data-status="attention"] { background: var(--attention-bg); border-color: var(--attention-border); }
+.card-session-capsule[data-status="error"] { background: var(--error-bg); border-color: var(--error-border); }
+.card-session-capsule[data-status="running"] { background: color-mix(in srgb, var(--running) 14%, var(--panel)); border-color: color-mix(in srgb, var(--running) 42%, var(--border)); }
+.card-session-capsule .dot { width: 6px; height: 6px; }
+.card-session-capsule .dot.is-running { animation: card-dot-pulse 1.6s ease-in-out infinite; }
+.card-session-capsule .mark.small { width: 14px; height: 14px; font-size: 9px; }
+.card-session-capsule .task-model-letter { width: 13px; height: 13px; font-size: 9px; }
+.card-session-capsule[data-runtime="claude"] .task-model-letter { background: #ce7953; }
+.card-session-capsule[data-runtime="codex"] .task-model-letter { background: #249c80; }
+.card-session-capsule[data-runtime="dsh"] .task-model-letter, .card-session-capsule[data-runtime="deepseek"] .task-model-letter { background: #5276ce; }
+.card-session-capsule[data-runtime="pi"] .task-model-letter { background: #9864ba; }
+.card-session-more { font-size: 11px; color: var(--text-faint); font-variant-numeric: tabular-nums; padding: 0 2px; }
+@keyframes card-dot-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.4; } }
+@media (prefers-reduced-motion: reduce) { .card-session-capsule .dot.is-running { animation: none; } }
 .card-runner { flex: none; width: 24px; height: 24px; margin: -3px 0 -3px -4px; background: url("./assets/chibi-run.png") 0 0 / 192px 24px repeat-x; animation: card-runner-frames 0.8s steps(8) infinite; }
 .card-runner[data-skin="claude"] { background-image: url("./assets/claude-run.png"); }
 .card-runner[data-skin="gemini"] { background-image: url("./assets/gemini-run.png"); }
