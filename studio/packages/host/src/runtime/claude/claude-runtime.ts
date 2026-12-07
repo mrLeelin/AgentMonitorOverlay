@@ -254,7 +254,7 @@ export class ClaudeRuntime extends RuntimeBase implements SessionRuntimeApi {
       title: input.title ?? "",
       runtimeRef: randomUUID(),
       options: newChatOptions(this.store, input.taskId, profile.id, "claude", input.options),
-    }, [input.developerInstructions, input.botSkillPrompt].filter(Boolean).join("\n\n") || undefined);
+    }, [input.developerInstructions, input.supplementalInstructions].filter(Boolean).join("\n\n") || undefined);
     rememberSessionLogin(this.store, session.id, home.login);
     if (input.text) await this.sendMessage(session.id, input.text, [], { purpose: input.firstMessagePurpose, beforeDispatch: input.beforeDispatch, confirmedEarly: input.confirmedEarly });
     return this.store.getSession(session.id)!;

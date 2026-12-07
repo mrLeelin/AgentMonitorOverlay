@@ -2,6 +2,7 @@ import { EventEmitter } from "node:events";
 import { describe, expect, it, vi } from "vitest";
 import { composeHandoffContext, splitHandoffContext, type Id, type ModelProfile, type Session, type SessionItem, type SessionOptions } from "@amo-studio/protocol";
 import { Store } from "../../store/store.js";
+import { setTaskExecutionPermission } from "../../store/task-execution-permission.js";
 import { writeModelPrefs } from "../../core/model-prefs.js";
 import { HostService } from "../../service.js";
 import { RuntimeRouter, type RuntimeEvents, type SendMode, type SendOptions, type SessionRuntimeApi } from "../../runtime/runtime.js";
@@ -10,6 +11,7 @@ import { buildHandoffDigest } from "./handoff.js";
 const PROFILES: ModelProfile[] = [
   { id: "codex-main", label: "Codex", runtime: "codex", provider: null, model: "gpt-5.4" },
   { id: "claude-main", label: "Claude", runtime: "claude", provider: null, model: "claude-opus-4-6" },
+  { id: "pi-main", label: "Pi", runtime: "pi", provider: null, model: null },
 ];
 
 class StubRuntime extends EventEmitter<RuntimeEvents> implements SessionRuntimeApi {
@@ -17,7 +19,7 @@ class StubRuntime extends EventEmitter<RuntimeEvents> implements SessionRuntimeA
   readonly released: Id[] = [];
   readonly setOptionsCalls: Array<{ sessionId: Id; options: SessionOptions }> = [];
 
-  constructor(private readonly store: Store, private readonly runtime: "codex" | "claude") {
+  constructor(private readonly store: Store, private readonly runtime: "codex" | "claude" | "pi") {
     super();
   }
 
@@ -56,7 +58,7 @@ class StubRuntime extends EventEmitter<RuntimeEvents> implements SessionRuntimeA
   }
 
   async choices(profileId: Id): Promise<{ profileId: Id; models: []; permissions: Array<{ id: string; label: string; description: string }>; defaultPermission: string; source: "builtin" }> {
-    const permissions = this.runtime === "claude"
+    const permissions = this.runtime === "pi" ? [{ id: "full-access", label: "完全访问", description: "" }] : this.runtime === "claude"
       ? [{ id: "default", label: "每次询问", description: "" }, { id: "bypassPermissions", label: "完全访问", description: "" }]
       : [{ id: "ask", label: "逐条询问", description: "" }, { id: "full-auto", label: "完全访问", description: "" }];
     return { profileId, models: [], permissions, defaultPermission: permissions[0]!.id, source: "builtin" };
@@ -143,6 +145,21 @@ describe("buildHandoffDigest", () => {
 });
 
 describe("in-place cross-runtime switchProfile + lazy sendMessage", () => {
+  it("refuses a channel incompatible with a task's read-only grant before saving the handoff", async () => {
+    const store = new Store(":memory:");
+    try {
+      const workspace = store.addWorkspace({ name: "amo", path: "/repo" });
+      const manager = store.createTask({ title: "管理", workspaceId: workspace.id, lead: true });
+      const task = store.createTask({ title: "只读任务", workspaceId: workspace.id, managerTaskId: manager.id });
+      setTaskExecutionPermission(store, task.id, "read-only");
+      const codex = new StubRuntime(store, "codex"), pi = new StubRuntime(store, "pi");
+      const host = new HostService(store, new RuntimeRouter(store, PROFILES, { codex, pi }), PROFILES);
+      const session = await codex.startSession({ taskId: task.id, topicId: null, profileId: "codex-main", workspace, options: { permission: "read-only" } });
+      await expect(host.sessions.switchProfile(session.id, { profileId: "pi-main" })).rejects.toThrow(/Pi.*不支持.*只读/);
+      expect(store.getSession(session.id)).toEqual(session);
+    } finally { store.close(); }
+  });
+
   it("switches in place without creating a second session, supports cancelling back, and lazily injects hidden handoff prelude", async () => {
     const store = new Store(":memory:");
     const ws = store.addWorkspace({ name: "amo", path: "/repo" });

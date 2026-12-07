@@ -23,6 +23,7 @@ export interface FakeThread {
   model: string;
   cwd: string;
   sandbox: string;
+  config: Record<string, unknown>;
   approvalPolicy: string;
   approvalsReviewer: string;
   archived: boolean;
@@ -327,6 +328,7 @@ export async function startFakeAppServer(options: FakeAppServerOptions = {}): Pr
       model: (params.model as string | undefined) ?? defaultModel,
       cwd: (params.cwd as string | undefined) ?? process.cwd(),
       sandbox: typeof params.sandbox === "string" ? params.sandbox : "workspace-write",
+      config: (params.config ?? {}) as Record<string, unknown>,
       approvalPolicy: typeof params.approvalPolicy === "string" ? params.approvalPolicy : "on-request",
       approvalsReviewer: typeof params.approvalsReviewer === "string" ? params.approvalsReviewer : "user",
       archived: false,
@@ -343,7 +345,12 @@ export async function startFakeAppServer(options: FakeAppServerOptions = {}): Pr
     model: t.model,
     modelProvider: t.modelProvider,
     cwd: t.cwd,
-    sandbox: t.sandbox === "read-only" ? { type: "readOnly", networkAccess: false } : { type: t.sandbox === "danger-full-access" ? "dangerFullAccess" : "workspaceWrite" },
+    sandbox: t.sandbox === "read-only" ? { type: "readOnly", networkAccess: false } : t.sandbox === "danger-full-access" ? { type: "dangerFullAccess" } : {
+      type: "workspaceWrite", writableRoots: t.config["sandbox_workspace_write.writable_roots"] ?? [],
+      networkAccess: t.config["sandbox_workspace_write.network_access"] === true,
+      excludeTmpdirEnvVar: t.config["sandbox_workspace_write.exclude_tmpdir_env_var"] === true,
+      excludeSlashTmp: t.config["sandbox_workspace_write.exclude_slash_tmp"] === true,
+    },
     approvalPolicy: t.approvalPolicy,
     approvalsReviewer: t.approvalsReviewer,
   });
@@ -529,6 +536,7 @@ export async function startFakeAppServer(options: FakeAppServerOptions = {}): Pr
       if (!t.turns.length) throw rpcError(-32600, `no rollout found for thread id ${t.id}`);
       if (!t.activeTurn && !subscribers(t.id).length) {
         if (typeof params.sandbox === "string") t.sandbox = params.sandbox;
+        if (params.config) t.config = params.config as Record<string, unknown>;
         if (typeof params.approvalPolicy === "string") t.approvalPolicy = params.approvalPolicy;
         if (typeof params.approvalsReviewer === "string") t.approvalsReviewer = params.approvalsReviewer;
       }

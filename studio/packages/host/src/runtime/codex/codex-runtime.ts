@@ -1,10 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { readFile, realpath, stat } from "node:fs/promises";
 import { relative } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { AMO_MCP_SERVER_NAME, inTurn, type ApprovalDecision, type Attachment, type Id, type ModelOption, type ModelProfile, type ProfileChoices, type QuestionReply, type Session, type SessionOptions, type SlashCommand, type SlashCommandList, type SlashCommandResult, type UserDelivery, type Workspace, type AccountUsage, type codex } from "@amo-studio/protocol";
 import { planeManagedWorktreeWorker, planeSelfTestOwner, planeSharedUnityWorker } from "../../store/plane-bot.js";
 import { SHARED_UNITY_WORKER_INSTRUCTION } from "../../features/guide/role.js";
-import { taskExecutionPermission } from "../../store/task-execution-permission.js";
+import { taskExecutionNetworkAccess, taskExecutionPermission } from "../../store/task-execution-permission.js";
 import { CODEX_PROMOTED_THREAD_PREFIX } from "../../store/kv-keys.js";
 import type { Store } from "../../store/store.js";
 import { codexThreadParams, profileGone, type CodexConfig } from "../profiles.js";
@@ -87,6 +88,7 @@ export class CodexRuntime extends RuntimeBase {
   private readonly attached = new WeakSet<CodexServerHandle["client"]>();
   /** A connection is usable for turns only after its persisted threads have been loaded again. */
   private readonly restoring = new WeakMap<CodexServerHandle["client"], Promise<void>>();
+  private readonly appliedThreadPolicies = new WeakMap<CodexServerHandle["client"], Map<Id, string>>();
   private readonly usageCache = new Map<Id, AccountUsage>();
   private readonly modelCache = new Map<Id, { at: number; models: ModelOption[] }>();
   private readonly listingModels = new Map<string, Promise<ModelOption[]>>();
@@ -162,10 +164,10 @@ export class CodexRuntime extends RuntimeBase {
     const persona = input.developerInstructions ?? (executor ? [role, executor.prompt].filter(Boolean).join("\n\n") : role ?? botTaskInstructions(this.store, input.taskId));
     const unityWorker = planeSharedUnityWorker(this.store, input.taskId);
     const unityInstructions = unityWorker && !persona?.includes(SHARED_UNITY_WORKER_INSTRUCTION) ? SHARED_UNITY_WORKER_INSTRUCTION : "";
-    const developerInstructions = [persona, input.botSkillPrompt, unityInstructions].filter(Boolean).join("\n\n");
+    const developerInstructions = [persona, input.supplementalInstructions, unityInstructions].filter(Boolean).join("\n\n");
     const params = this.threadParams(profile, token);
     const cwd = input.cwd ?? input.workspace.path;
-    const lead = await this.leadConfig(handle, input.taskId, cwd);
+    const lead = await this.leadConfig(handle, input.taskId, cwd, input.workspace.id);
     const permissions = this.permissions(options, input.taskId);
     input.beforeStart?.();
     const started = await handle.client.request("thread/start", {
@@ -201,8 +203,9 @@ export class CodexRuntime extends RuntimeBase {
       title: input.title ?? "",
       runtimeRef: started.thread.id,
       options,
-    }, input.botSkillPrompt || executor || unityWorker || input.leadSessionId ? developerInstructions : undefined);
+    }, input.supplementalInstructions || executor || unityWorker || input.leadSessionId ? developerInstructions : undefined);
     if (lead.config && permissions.sandbox === "read-only" && permissions.approvalPolicy === "never") this.store.setKv(`codex-lead-readonly:${session.id}`, started.thread.id);
+    this.rememberThreadPolicy(handle, started.thread.id, lead.policyKey);
     if (token) this.options.identities!.bind(token, session.id);
     if (role) this.options.roleGiven?.(session.id);
     if (input.text) await this.sendMessage(session.id, input.text, [], { purpose: input.firstMessagePurpose, beforeDispatch: input.beforeDispatch, confirmedEarly: input.confirmedEarly, ...(input.skillText !== undefined ? { skillText: input.skillText } : {}) });
@@ -220,12 +223,13 @@ export class CodexRuntime extends RuntimeBase {
       recheck();
       const before = await handle.client.request("thread/resume", { threadId, excludeTurns: true }, { timeoutMs: 10000 });
       await this.readGoal(handle, source);
-      const lead = await this.leadConfig(handle, source.taskId, before.cwd, true);
+      const lead = await this.leadConfig(handle, source.taskId, before.cwd, source.workspaceId, true);
       const config = { ...this.identityConfig(source.id).config, ...lead.config };
       try {
-        await this.reloadLeadThread(handle, threadId, before, config, recheck);
+        await this.reloadRestrictedThread(handle, threadId, before, config, { type: "readOnly", networkAccess: false }, recheck);
         recheck();
         commit();
+        this.rememberThreadPolicy(handle, threadId, lead.policyKey);
         this.blockedRestores.delete(source.id);
       } catch (error) {
         // If the native reload happened but the task commit failed, the next ordinary turn must reload its own settings.
@@ -236,25 +240,26 @@ export class CodexRuntime extends RuntimeBase {
     });
   }
 
-  private async reloadLeadThread(handle: CodexServerHandle, threadId: Id, before: codex.v2.ThreadResumeResponse, config: CodexConfig, recheck: () => void): Promise<codex.v2.ThreadResumeResponse> {
+  private async reloadRestrictedThread(handle: CodexServerHandle, threadId: Id, before: codex.v2.ThreadResumeResponse, config: CodexConfig, expected: codex.v2.SandboxPolicy, recheck: () => void): Promise<codex.v2.ThreadResumeResponse> {
     const conflict = (message: string) => Object.assign(new Error(message), { code: "conflict" });
-    if (before.thread.id !== threadId || before.thread.status?.type !== "idle") throw conflict("Codex 原线程尚未空闲，请等当前工作结束后重试。");
+    if (before.thread.id !== threadId || before.thread.status?.type !== "idle" || (expected.type !== "readOnly" && expected.type !== "workspaceWrite")) throw conflict("Codex 原线程无法重新加载受限权限，请先结束当前工作。");
+    const sandbox = expected.type === "readOnly" ? "read-only" : "workspace-write";
     const reload = async (reviewer: "user" | "auto_review") => {
       recheck();
       await handle.client.request("thread/unsubscribe", { threadId }, { timeoutMs: 10000 });
       recheck();
       const result = await handle.client.request("thread/resume", {
-        threadId, cwd: before.cwd, sandbox: "read-only", approvalPolicy: "never", approvalsReviewer: reviewer, config, excludeTurns: true,
+        threadId, cwd: before.cwd, sandbox, approvalPolicy: "never", approvalsReviewer: reviewer, config, excludeTurns: true,
       }, { timeoutMs: 10000 });
       if (result.thread.id !== threadId || result.thread.status?.type !== "idle" || relative(before.cwd, result.cwd) ||
-          result.sandbox?.type !== "readOnly" || result.sandbox.networkAccess || result.approvalPolicy !== "never" || result.approvalsReviewer !== reviewer) {
-        throw conflict("Codex 未确认原线程已重新加载为只读。若有连接此会话的终端或窗口，请先退出再重试。");
+          !isDeepStrictEqual(result.sandbox, expected) || result.approvalPolicy !== "never" || result.approvalsReviewer !== reviewer) {
+        throw conflict("Codex 未确认原线程已重新加载权限。若有连接此会话的终端或窗口，请先退出再重试。");
       }
       return result;
     };
-    // A hot rejoin ignores options. When the old thread was already read-only, prove it reloaded by changing the
+    // A hot rejoin ignores config. When the old thread already matched the sandbox, prove it reloaded by changing the
     // approval reviewer with approvals disabled, then restore the normal reviewer before committing the role.
-    if (before.sandbox?.type === "readOnly" && !before.sandbox.networkAccess && before.approvalPolicy === "never" && before.approvalsReviewer === "user") {
+    if (isDeepStrictEqual(before.sandbox, expected) && before.approvalPolicy === "never" && before.approvalsReviewer === "user") {
       await reload("auto_review");
     }
     const result = await reload("user");
@@ -287,7 +292,7 @@ export class CodexRuntime extends RuntimeBase {
     let session = this.writable(sessionId);
     if (!options.beforeDispatch) this.assertExecutionReady(sessionId, options.purpose, options.confirmedEarly);
     this.checkGoalPurpose(session, options.purpose);
-    this.requireLeadThread(session);
+    if (session.runtimeRef) this.requireLeadThread(session);
     const handle = await this.handleFor(session.profileId);
     if (!session.runtimeRef) {
       const profile = this.profile(session.profileId);
@@ -298,8 +303,10 @@ export class CodexRuntime extends RuntimeBase {
       const role = token && !bot ? this.options.roleInstructions?.({ taskId: session.taskId, topicId: session.topicId, workspaceId: workspace.id }) : undefined;
       const params = this.threadParams(profile, token);
       const cwd = session.cwd ?? workspace.path;
-      const lead = await this.leadConfig(handle, session.taskId, cwd);
+      const lead = await this.leadConfig(handle, session.taskId, cwd, session.workspaceId);
       const permissions = this.permissions(session.options, session.taskId);
+      options.beforeDispatch?.();
+      if (this.writable(sessionId).profileId !== session.profileId) throw Object.assign(new Error("模型渠道已变化，请重新发送。"), { code: "conflict" });
       const started = await handle.client.request("thread/start", {
         cwd,
         ...permissions,
@@ -308,11 +315,18 @@ export class CodexRuntime extends RuntimeBase {
         ...(session.options.model ? { model: session.options.model } : {}),
         ...(role ? { developerInstructions: role } : {}),
       });
+      if (lead.config && permissions.sandbox === "read-only" && permissions.approvalPolicy === "never") {
+        if (!isDeepStrictEqual(started.sandbox, { type: "readOnly", networkAccess: false }) || started.approvalPolicy !== "never") {
+          throw Object.assign(new Error("Codex 未确认新线程处于只读模式。"), { code: "conflict" });
+        }
+        this.store.setKv(`codex-lead-readonly:${sessionId}`, started.thread.id);
+      }
       session = this.updateSession(sessionId, { runtimeRef: started.thread.id });
+      this.rememberThreadPolicy(handle, started.thread.id, lead.policyKey);
       if (token) this.options.identities!.bind(token, sessionId);
       this.blockedRestores.delete(sessionId);
     }
-    if (this.blockedRestores.has(sessionId)) {
+    if (this.blockedRestores.has(sessionId) || (!inTurn(session.status) && this.staleThreadPolicy(handle, session))) {
       try { await this.resumeThread(handle, session, options.purpose ?? "work"); }
       catch (error) {
         if (!this.missingThreadOnResume(error, session.runtimeRef)) throw error;
@@ -402,16 +416,25 @@ export class CodexRuntime extends RuntimeBase {
         checkDispatch();
         if (row) setDelivery(row, undefined);
         queueMessagePurpose(this.store, sessionId, purpose, false, !!row && isBotConversationInput(this.store.getItem(row)));
-        return handle.client.request("turn/start", { threadId, input, ...(clientId ? { clientUserMessageId: clientId } : {}), ...this.turnOptions(this.requireSession(sessionId).options, session.taskId, purpose), ...tier });
+        return handle.client.request("turn/start", { threadId, input, ...(clientId ? { clientUserMessageId: clientId } : {}), ...this.turnOptions(this.requireSession(sessionId), purpose), ...tier });
       };
       try {
         await startTurn(session.runtimeRef!);
       } catch (err) {
         if (!(err instanceof RpcError) || err.method !== "turn/start") throw err;
         if (err.message === `turn/start: thread not found: ${session.runtimeRef}`) {
-          const recovered = await this.recoverEmptyBotThread(handle, this.requireSession(sessionId), row, checkDispatch);
-          if (!recovered) throw err;
-          await startTurn(recovered);
+          const current = this.requireSession(sessionId);
+          if (!current.runtimeRef || current.runtimeRef !== session.runtimeRef || current.profileId !== session.profileId) throw err;
+          if (this.isEmptyRecoverableThread(current, row)) {
+            const recovered = await this.recoverEmptyBotThread(handle, current, row, checkDispatch);
+            if (!recovered) throw err;
+            await startTurn(recovered);
+          } else {
+            // An explicit "thread not found" did not start a turn. Reattach the existing history and retry that input.
+            checkDispatch();
+            if (!await this.resumeThread(handle, current, purpose, { retryingTurnStart: true })) throw err;
+            await startTurn(current.runtimeRef);
+          }
         } else {
           const current = this.requireSession(sessionId);
           if (err.code !== -32603 || !row || !clientId || purpose !== "work" || !current.botLeadTerm ||
@@ -461,7 +484,8 @@ export class CodexRuntime extends RuntimeBase {
     const { id, runtimeRef } = session;
     const current = this.store.getSession(id);
     return !!current && current.runtimeRef === runtimeRef && !current.archivedAt && current.writer === "workbench" && current.status === "idle" && !current.goal &&
-      (isBotHome(this.store, id) || !!current.botLeadTerm && !!botSessionPrompt(this.store, id) && !!activeManagementTerm(this.store, current)) &&
+      (isBotHome(this.store, id) || (current.botLeadTerm ? !!botSessionPrompt(this.store, id) && !!activeManagementTerm(this.store, current)
+        : this.threadPolicyKey(current.taskId, current.workspaceId) !== undefined)) &&
       !this.store.getKv(CODEX_PROMOTED_THREAD_PREFIX + id) &&
       !this.store.findItems(id, "turn", {}, { limit: 1 }).length && !this.store.findItems(id, "agent", {}, { limit: 1 }).length &&
       !this.store.findItems(id, "user").some((item) => item.type === "user" && item.id !== sendingRow && !item.delivery);
@@ -477,7 +501,7 @@ export class CodexRuntime extends RuntimeBase {
     const stillEmpty = () => this.isEmptyRecoverableThread(session, sendingRow);
     if (!threadId || !stillEmpty()) return;
 
-    const config = await this.resumeConfig(handle, session);
+    const { policyKey, ...config } = await this.resumeConfig(handle, session);
     const permissions = this.permissions(session.options, session.taskId);
     checkDispatch();
     if (!stillEmpty()) return;
@@ -485,6 +509,8 @@ export class CodexRuntime extends RuntimeBase {
     try {
       const resumed = await handle.client.request("thread/resume", { threadId, ...config, ...permissions, excludeTurns: true });
       if (resumed.thread.id !== threadId || resumed.thread.status.type !== "idle") return;
+      if (this.staleThreadPolicy(handle, session)) await this.reloadRestrictedThread(handle, threadId, resumed, config.config, this.turnOptions(session).sandboxPolicy, checkDispatch);
+      this.rememberThreadPolicy(handle, threadId, policyKey);
       this.blockedRestores.delete(id);
       return threadId;
     } catch (error) {
@@ -509,6 +535,7 @@ export class CodexRuntime extends RuntimeBase {
       if (permissions.sandbox === "read-only" && permissions.approvalPolicy === "never") this.store.setKv(`codex-lead-readonly:${id}`, started.thread.id);
       this.blockedRestores.delete(id);
       this.updateSession(id, { runtimeRef: started.thread.id });
+      this.rememberThreadPolicy(handle, started.thread.id, policyKey);
       return started.thread.id;
     } finally {
       if (this.store.getSession(id)?.runtimeRef !== started.thread.id) {
@@ -616,7 +643,7 @@ export class CodexRuntime extends RuntimeBase {
       this.checkGoalPurpose(this.requireSession(sessionId), firstRow?.type === "user" ? firstRow.messagePurpose : undefined);
       queueMessagePurpose(this.store, sessionId, firstRow?.type === "user" ? firstRow.messagePurpose ?? "work" : "work", false, isBotConversationInput(firstRow));
       this.updateItem(first.itemId, (it) => (it.type === "user" ? withDelivery(it, undefined) : it));
-      await handle.client.request("turn/start", { threadId: session.runtimeRef, input: first.input, clientUserMessageId: firstId, ...this.turnOptions(this.requireSession(sessionId).options, session.taskId, firstRow?.type === "user" ? firstRow.messagePurpose ?? "work" : "work"), ...tier });
+      await handle.client.request("turn/start", { threadId: session.runtimeRef, input: first.input, clientUserMessageId: firstId, ...this.turnOptions(this.requireSession(sessionId), firstRow?.type === "user" ? firstRow.messagePurpose ?? "work" : "work"), ...tier });
     } catch (err) {
       this.emit("log", `could not send the unread messages of ${sessionId}: ${String(err)}`);
       for (const [clientId] of left) st.sent.delete(clientId);
@@ -678,7 +705,7 @@ export class CodexRuntime extends RuntimeBase {
       check();
       if (input.status !== "paused") {
         try {
-          if (this.blockedRestores.has(sessionId)) await this.resumeThread(handle, s, "work");
+          if (this.blockedRestores.has(sessionId) || this.staleThreadPolicy(handle, s)) await this.resumeThread(handle, s, "work");
           check();
           await this.syncGoalSettings(handle, s);
         } catch (error) {
@@ -767,7 +794,7 @@ export class CodexRuntime extends RuntimeBase {
     const choices = await this.choices(session.profileId);
     const model = session.options.model ? choices.models.find((m) => m.id === session.options.model) : choices.models.find((m) => m.isDefault);
     const options = { ...session.options, ...(model ? { model: model.id, effort: session.options.effort ?? model.defaultEffort } : {}) };
-    const { summary: _summary, ...settings } = this.turnOptions(options, session.taskId);
+    const { summary: _summary, ...settings } = this.turnOptions({ ...session, options });
     await handle.client.updateThreadSettings({ threadId: session.runtimeRef!, ...settings, ...(await this.serviceTier(session)) });
   }
 
@@ -916,7 +943,7 @@ export class CodexRuntime extends RuntimeBase {
     const handle = await this.handleFor(parent.profileId);
     const token = this.options.identities?.issue(isBotTask(this.store, parent.taskId));
     const cwd = target?.cwd ?? parent.cwd;
-    const lead = await this.leadConfig(handle, parent.taskId, cwd ?? this.store.getWorkspace(parent.workspaceId)?.path);
+    const lead = await this.leadConfig(handle, parent.taskId, cwd ?? this.store.getWorkspace(parent.workspaceId)?.path, parent.workspaceId);
     const permissions = this.permissions(parent.options, parent.taskId);
     const params = this.threadParams(profile, token);
     const storedPrompt = botSessionPrompt(this.store, parent.id);
@@ -945,6 +972,7 @@ export class CodexRuntime extends RuntimeBase {
       const fork = this.events.adoptThread(cwd ? { ...r.thread, cwd } : r.thread, parent, "fork", parent.profileId);
       if (forkPrompt) this.store.setKv(botSessionPromptKey(fork.id), forkPrompt);
       if (lead.config && permissions.sandbox === "read-only" && permissions.approvalPolicy === "never") this.store.setKv(`codex-lead-readonly:${fork.id}`, r.thread.id);
+      this.rememberThreadPolicy(handle, r.thread.id, lead.policyKey);
       if (token) this.options.identities!.bind(token, fork.id);
       return fork;
     } catch (err) {
@@ -1076,12 +1104,13 @@ export class CodexRuntime extends RuntimeBase {
    */
   async runCommand(sessionId: Id, name: string, args: string): Promise<SlashCommandResult> {
     const session = this.writable(sessionId);
-    this.requireLeadThread(session);
+    if (session.runtimeRef) this.requireLeadThread(session);
     const st = this.sessionState(sessionId);
     if (name === "compact" || name === "code-review") {
+      if (!session.runtimeRef) throw Object.assign(new Error("请先在当前模型渠道发一条消息，再运行此命令。"), { code: "conflict" });
       if (st.activeTurnId) throw Object.assign(new Error("回复还在生成，这一轮结束后再运行这个命令"), { code: "conflict" });
       const handle = await this.handleFor(session.profileId);
-      if (this.blockedRestores.has(sessionId)) await this.resumeThread(handle, session, "inquiry");
+      if (this.blockedRestores.has(sessionId) || this.staleThreadPolicy(handle, session)) await this.resumeThread(handle, session, name === "compact" ? "inquiry" : "work");
       this.assertExecutionReady(sessionId, name === "compact" ? "inquiry" : "work");
       // The person's command opens the turn in the conversation (Codex writes no message of its own for it).
       this.appendItem(sessionId, { type: "user", text: `/${name}${args ? ` ${args}` : ""}` }, { method: "command" });
@@ -1103,14 +1132,20 @@ export class CodexRuntime extends RuntimeBase {
 
   /** Where an attached terminal should connect. The token must only travel through an env var. */
   async attachInfo(sessionId: Id, beforeAttach?: () => void): Promise<{ url: string; token: string; threadId: string }> {
-    const s = this.requireSession(sessionId);
-    if (this.leadTask(s.taskId)) throw new Error("主控的本地文件只读，不能接管到终端。");
-    if (!s.runtimeRef) throw new Error(`session ${sessionId} has no thread yet`);
-    const handle = await this.handleFor(s.profileId);
-    beforeAttach?.();
-    // Make sure the thread is loaded on this server so `codex --remote … resume` finds it.
-    await handle.client.request("thread/resume", { threadId: s.runtimeRef, ...this.identityConfig(s.id), ...this.permissions(s.options, s.taskId) }).catch(() => undefined);
-    return { url: handle.url, token: handle.token, threadId: s.runtimeRef };
+    return this.withGoalMutation(sessionId, async () => {
+      const s = this.writable(sessionId);
+      if (this.leadTask(s.taskId)) throw new Error("主控的本地文件只读，不能接管到终端。");
+      if (!s.runtimeRef) throw new Error(`session ${sessionId} has no thread yet`);
+      const handle = await this.handleFor(s.profileId);
+      beforeAttach?.();
+      await this.resumeThread(handle, s, "work", { verifyLoadedPolicy: true });
+      beforeAttach?.();
+      const current = this.writable(sessionId);
+      if (s.runtimeRef !== current.runtimeRef || s.profileId !== current.profileId || this.staleThreadPolicy(handle, current)) {
+        throw Object.assign(new Error("Codex 尚未确认此会话的最新权限，请等当前工作结束后重试。"), { code: "conflict" });
+      }
+      return { url: handle.url, token: handle.token, threadId: s.runtimeRef };
+    });
   }
 
   /** Records who may write; used by terminal attach and reclaim. */
@@ -1195,10 +1230,12 @@ export class CodexRuntime extends RuntimeBase {
     }
   }
 
-  private async resumeThread(handle: CodexServerHandle, session: Session, purpose?: SendOptions["purpose"]): Promise<void> {
-    const config = await this.resumeConfig(handle, session);
+  private async resumeThread(handle: CodexServerHandle, session: Session, purpose?: SendOptions["purpose"], { verifyLoadedPolicy = false, retryingTurnStart = false } = {}): Promise<boolean> {
+    const { policyKey, ...config } = await this.resumeConfig(handle, session);
     const current = this.store.getSession(session.id);
-    if (!current || current.archivedAt || !current.runtimeRef || current.runtimeRef !== session.runtimeRef) return;
+    if (!current || current.archivedAt || !current.runtimeRef || current.runtimeRef !== session.runtimeRef) return false;
+    const threadId = current.runtimeRef;
+    const refresh = this.staleThreadPolicy(handle, current);
     // An automatic reattachment may resume an active Goal. If blocked, an eligible explicit action retries reattachment.
     try {
       const recoveringWork = current.goal?.status === "active" || (!purpose && inTurn(current.status));
@@ -1208,26 +1245,43 @@ export class CodexRuntime extends RuntimeBase {
       throw error;
     }
     const promoted = this.leadTask(current.taskId) && this.store.getKv(CODEX_PROMOTED_THREAD_PREFIX + current.id)?.value === current.runtimeRef;
-    let r = await handle.client.request("thread/resume", { threadId: current.runtimeRef, ...config, ...this.permissions(current.options, current.taskId), ...(promoted ? { excludeTurns: true } : {}) }).catch((error: unknown) => {
+    let r = await handle.client.request("thread/resume", { threadId, ...config, ...this.permissions(current.options, current.taskId), ...(promoted ? { excludeTurns: true } : {}) }).catch((error: unknown) => {
       // A thread created without a turn can still be live in the app-server but have no rollout to resume.
-      if (error instanceof Error && /no rollout found/i.test(error.message) && !this.store.findItems(current.id, "turn", {}, { limit: 1 }).length) return null;
+      if (!refresh && this.missingThreadOnResume(error, threadId) && error instanceof Error && /no rollout found/i.test(error.message) && !this.store.findItems(current.id, "turn", {}, { limit: 1 }).length) return null;
+      this.blockedRestores.add(current.id);
       throw error;
     });
-    if (promoted && r) {
+    const expected = this.turnOptions(current).sandboxPolicy;
+    const differentPolicy = verifyLoadedPolicy && policyKey && r && (!isDeepStrictEqual(r.sandbox, expected) || r.approvalPolicy !== "never" || r.approvalsReviewer !== "user");
+    if ((refresh || promoted || differentPolicy) && r) {
       this.blockedRestores.add(current.id);
-      if (r.thread.status?.type === "idle") {
-        r = await this.reloadLeadThread(handle, current.runtimeRef, r, config.config, () => this.assertExecutionReady(current.id, purpose ?? "inquiry"));
-      } else {
-        if (r.thread.id !== current.runtimeRef || r.sandbox?.type !== "readOnly" || r.sandbox.networkAccess || r.approvalPolicy !== "never" || r.approvalsReviewer !== "user") {
+      if (r.thread.status?.type === "idle" && (await this.readGoal(handle, current)).goal?.status !== "active") {
+        const recheck = () => {
+          const latest = this.requireSession(current.id);
+          if (latest.runtimeRef !== threadId || latest.profileId !== current.profileId || latest.archivedAt || latest.goal?.status === "active"
+              || this.threadPolicyKey(latest.taskId, latest.workspaceId) !== policyKey) {
+            throw Object.assign(new Error("Codex 会话或授权已变化，请重试。"), { code: "conflict" });
+          }
+          this.assertExecutionReady(current.id, purpose ?? "inquiry");
+        };
+        r = await this.reloadRestrictedThread(handle, threadId, r, config.config, expected, recheck);
+        this.rememberThreadPolicy(handle, threadId, policyKey);
+      } else if (promoted) {
+        if (r.thread.id !== threadId || r.sandbox?.type !== "readOnly" || r.sandbox.networkAccess || r.approvalPolicy !== "never" || r.approvalsReviewer !== "user") {
           throw Object.assign(new Error("Codex 重连时未能确认原地升级线程的只读权限。"), { code: "conflict" });
         }
-        await this.verifyLeadTools(handle, current.runtimeRef);
+        await this.verifyLeadTools(handle, threadId);
+      } else if (purpose && r.thread.status?.type === "idle") {
+        throw Object.assign(new Error("请暂停 Goal，再重新加载此会话的最新权限。"), { code: "conflict" });
+      } else if (verifyLoadedPolicy) {
+        throw Object.assign(new Error("当前回合仍在使用旧权限，请等回合结束后再接入终端。"), { code: "conflict" });
       }
     }
     this.blockedRestores.delete(current.id);
-    if (!r) return;
+    if (!r) return false;
     await this.readGoal(handle, current);
     const active = (r.thread as { status?: { type?: string } }).status?.type === "active";
+    if (retryingTurnStart) return !active;
     if (!active) {
       this.sessionState(current.id).activeTurnId = null;
       this.settleTurn(current.id, true);
@@ -1235,6 +1289,7 @@ export class CodexRuntime extends RuntimeBase {
     const status = this.requireSession(current.id).status;
     if (active && !inTurn(status)) this.setStatus(current.id, "running");
     if (!active && inTurn(status)) this.setStatus(current.id, "interrupted");
+    return true;
   }
 
   // ---- helpers ----------------------------------------------------------------------------------------------------
@@ -1264,15 +1319,16 @@ export class CodexRuntime extends RuntimeBase {
    * effort (they stick for later turns too), and reasoning summaries — models that keep their thinking private (GPT)
    * still show what they thought about.
    */
-  private turnOptions(options: SessionOptions, taskId: Id | null, purpose: SendOptions["purpose"] = "work") {
+  private turnOptions({ options, taskId, workspaceId }: Pick<Session, "options" | "taskId" | "workspaceId">, purpose: SendOptions["purpose"] = "work") {
     const { approvalPolicy, sandbox, reviewer } = purpose === "inquiry" ? { approvalPolicy: "never" as const, sandbox: "read-only" as const, reviewer: "user" as const } : this.permissionOf(options, taskId);
-    const onlyWorktree = sandbox === "workspace-write" && (!!taskExecutionPermission(this.store, taskId) || planeManagedWorktreeWorker(this.store, taskId));
+    const selfTest = !!planeSelfTestOwner(this.store, taskId);
+    const onlyWorktree = sandbox === "workspace-write" && (selfTest || !!taskExecutionPermission(this.store, taskId) || planeManagedWorktreeWorker(this.store, taskId));
     const sandboxPolicy: codex.v2.SandboxPolicy =
       sandbox === "danger-full-access"
         ? { type: "dangerFullAccess" }
         : sandbox === "read-only"
           ? { type: "readOnly", networkAccess: false }
-          : { type: "workspaceWrite", writableRoots: [], networkAccess: false, excludeTmpdirEnvVar: onlyWorktree, excludeSlashTmp: onlyWorktree };
+          : { type: "workspaceWrite", writableRoots: [], networkAccess: onlyWorktree && !selfTest && taskExecutionNetworkAccess(this.store, taskId, workspaceId), excludeTmpdirEnvVar: onlyWorktree, excludeSlashTmp: onlyWorktree };
     return {
       approvalPolicy,
       approvalsReviewer: reviewer,
@@ -1315,6 +1371,25 @@ export class CodexRuntime extends RuntimeBase {
     return !!taskId && this.store.getTask(taskId)?.lead === true;
   }
 
+  private threadPolicyKey(taskId: Id | null, workspaceId: Id, promoting = false): string | undefined {
+    if (planeSelfTestOwner(this.store, taskId)) return "plane-self-test";
+    if (promoting || this.leadTask(taskId)) return "read-only-lead";
+    const grant = taskExecutionPermission(this.store, taskId);
+    if (grant || planeManagedWorktreeWorker(this.store, taskId)) return `${grant ?? "workspace-write"}:${taskExecutionNetworkAccess(this.store, taskId, workspaceId)}`;
+  }
+
+  private staleThreadPolicy(handle: CodexServerHandle, session: Session): boolean {
+    const key = this.threadPolicyKey(session.taskId, session.workspaceId);
+    return !!key && !!session.runtimeRef && this.appliedThreadPolicies.get(handle.client)?.get(session.runtimeRef) !== key;
+  }
+
+  private rememberThreadPolicy(handle: CodexServerHandle, threadId: Id, key: string | undefined): void {
+    if (!key) return;
+    let policies = this.appliedThreadPolicies.get(handle.client);
+    if (!policies) this.appliedThreadPolicies.set(handle.client, policies = new Map());
+    policies.set(threadId, key);
+  }
+
   private restrictedTask(taskId: Id | null, options: SessionOptions): boolean {
     return isReadOnlyTask(this.store, taskId, "codex", options);
   }
@@ -1332,12 +1407,14 @@ export class CodexRuntime extends RuntimeBase {
   }
 
   /** MCP servers run outside the command sandbox: a read-only lead must not inherit their write tools. */
-  private async leadConfig(handle: CodexServerHandle, taskId: Id | null, cwd?: string, promoting = false): Promise<{ config?: CodexConfig }> {
+  private async leadConfig(handle: CodexServerHandle, taskId: Id | null, cwd: string | undefined, workspaceId: Id, promoting = false): Promise<{ config?: CodexConfig; policyKey?: string }> {
     const bot = isBotTask(this.store, taskId);
     const selfTest = planeSelfTestOwner(this.store, taskId);
     const worktreeWorker = !!taskExecutionPermission(this.store, taskId) || planeManagedWorktreeWorker(this.store, taskId);
     const lead = promoting || this.leadTask(taskId);
     if (!selfTest && !bot && !lead && !worktreeWorker && !taskExecutor(this.store, taskId)) return {};
+    const policyKey = this.threadPolicyKey(taskId, workspaceId, promoting);
+    const networkAccess = !selfTest && !lead && taskExecutionNetworkAccess(this.store, taskId, workspaceId);
     const read = await handle.client.request("config/read", { includeLayers: false, ...(cwd ? { cwd } : {}) }) as codex.v2.ConfigReadResponse;
     if (!read.config || typeof read.config !== "object") throw new Error("无法读取 Codex 配置，不能安全启动受限会话。");
     const config: CodexConfig = {};
@@ -1346,8 +1423,17 @@ export class CodexRuntime extends RuntimeBase {
     if ((selfTest || worktreeWorker) && process.platform === "win32" && (!windows || typeof windows !== "object" || !("sandbox" in windows))) {
       config["windows.sandbox"] = "unelevated";
     }
+    if (selfTest || worktreeWorker) {
+      // Thread-level entry points such as native review need the work turn's write boundary, even before the first turn.
+      config["sandbox_workspace_write.network_access"] = networkAccess;
+      config["sandbox_workspace_write.writable_roots"] = [];
+      config["sandbox_workspace_write.exclude_tmpdir_env_var"] = true;
+      config["sandbox_workspace_write.exclude_slash_tmp"] = true;
+    }
     // These native tools and hooks can act outside the filesystem sandbox; keys verified with `codex features list`.
-    for (const feature of ["plugins", "apps", "multi_agent", "multi_agent_v2", "computer_use", "browser_use", "browser_use_external", "in_app_local_automation", "hooks", "image_generation", "artifact"]) config[`features.${feature}`] = false;
+    for (const feature of ["plugins", "apps", "multi_agent", "multi_agent_v2", "computer_use", "browser_use", "browser_use_external", "in_app_browser", "in_app_local_automation", "hooks", "artifact"]) config[`features.${feature}`] = false;
+    config["agents.enabled"] = false;
+    if (selfTest || (!lead && !worktreeWorker)) config["features.image_generation"] = false;
     const servers = read.config.mcp_servers;
     if (servers && typeof servers === "object" && !Array.isArray(servers)) {
       // Only amend an existing server: tool settings alone would create an AMO entry with no transport.
@@ -1361,14 +1447,14 @@ export class CodexRuntime extends RuntimeBase {
         if (selfTest || name !== "amo" || (bot && !this.options.identities)) config[`mcp_servers.${name}.enabled`] = false;
       }
     }
-    return { config };
+    return { config, policyKey };
   }
 
-  private async resumeConfig(handle: CodexServerHandle, session: Session): Promise<{ config: CodexConfig; cwd?: string; developerInstructions?: string }> {
+  private async resumeConfig(handle: CodexServerHandle, session: Session): Promise<{ config: CodexConfig; policyKey?: string; cwd?: string; developerInstructions?: string }> {
     this.requireLeadThread(session);
-    const lead = await this.leadConfig(handle, session.taskId, session.cwd ?? this.store.getWorkspace(session.workspaceId)?.path);
+    const lead = await this.leadConfig(handle, session.taskId, session.cwd ?? this.store.getWorkspace(session.workspaceId)?.path, session.workspaceId);
     const prompt = botSessionPrompt(this.store, session.id);
-    return { config: { ...this.identityConfig(session.id).config, ...lead.config }, ...(session.cwd ? { cwd: session.cwd } : {}), ...(prompt ? { developerInstructions: prompt } : {}) };
+    return { config: { ...this.identityConfig(session.id).config, ...lead.config }, policyKey: lead.policyKey, ...(session.cwd ? { cwd: session.cwd } : {}), ...(prompt ? { developerInstructions: prompt } : {}) };
   }
 
   /** For thread/resume: the session's identity header (takes effect when the server loads the thread again). */

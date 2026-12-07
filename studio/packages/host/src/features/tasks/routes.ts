@@ -7,6 +7,12 @@ import { route, type Route, obj } from "../../http/route.js";
 export function tasksRoutes(service: HostService): Route[] {
   return [
     route("GET /api/tasks/:id/management", ({ params }) => service.tasks.management(params.id!)),
+    route("GET /api/tasks/:id/network-access", ({ params }) => service.tasks.networkAccess(params.id!)),
+    route("PATCH /api/tasks/:id/network-access", ({ params, body }) => {
+      const { enabled } = obj(body);
+      if (typeof enabled !== "boolean") throw new HostError("bad_request", "请选择是否允许联网。");
+      return service.tasks.setNetworkAccess(params.id!, enabled);
+    }),
     route("POST /api/tasks", ({ body }) => service.tasks.createTask(obj(body) as never)),
     route("POST /api/tasks/execute-with-bot", ({ body }) => {
       const input = obj(body);

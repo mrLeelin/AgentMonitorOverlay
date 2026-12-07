@@ -28,7 +28,7 @@ export const LEAD_MANAGEMENT_TOOLS = [
   "task_plan_propose", "task_describe", "task_message", "mailbox_send", "mailbox_read", "decision_request",
   "task_submit_result", "task_review_result", "task_decision_answer",
   "plane_unity_verification",
-  "task_update", "task_set_lead", "task_manager_set", "task_note_add", "handoff_submit", "checklist_check", "topic_doc_write",
+  "task_update", "task_set_lead", "task_manager_set", "task_network_access", "task_note_add", "handoff_submit", "checklist_check", "topic_doc_write",
   "canvas_group_create", "canvas_depend", "canvas_color", "canvas_place", "canvas_arrange", "canvas_move",
   "canvas_items_post", "canvas_item_update", "canvas_callout", "canvas_callout_close",
 ] as const;

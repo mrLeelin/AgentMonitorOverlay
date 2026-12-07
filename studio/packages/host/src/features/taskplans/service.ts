@@ -11,7 +11,7 @@ import { normalizeSparsePaths, TaskPlanWorktrees } from "./worktrees.js";
 import { assertPlaneManagedBase, planeManagedScope, usesPlaneLeadTree, usesPlaneSharedCheckout, usesPlaneSharedTree, usesPlaneSharedUnity, type PlaneManagedScope } from "../../store/plane-bot.js";
 import { keptInPlace, leadHomeInPlace, leadPolicyRoot, usesLeadTree } from "../../store/lead-tree.js";
 import { formatRouteOptions, resolveLeadRoutingGroup, resolveRouteAssignment } from "../config/routing-resolve.js";
-import { setTaskExecutionPermission, taskExecutionPermission } from "../../store/task-execution-permission.js";
+import { setTaskExecutionNetworkAccess, setTaskExecutionPermission, taskExecutionPermission } from "../../store/task-execution-permission.js";
 import { setTaskOwnership, taskOwnership } from "../../store/task-ownership.js";
 import { normalizeOwnedPaths, plannedPhase, validateTaskOwnership, type ActiveWriteTask } from "./ownership.js";
 
@@ -168,6 +168,8 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "sessions"
         permissionRequests.add(key);
       }
       const executionPermission = managedWorker ? proposedExecutionPermission(t.permission) : undefined;
+      if (t.networkAccess !== undefined && typeof t.networkAccess !== "boolean") throw new HostError("bad_request", `task ${key}: networkAccess 必须是布尔值。`);
+      if (t.networkAccess === true && executionPermission !== "workspace-write") throw new HostError("bad_request", `task ${key}: 只有主控派出的工作区可写执行卡可以授权联网。`);
       const execution = plannedExecution(t.execution);
       const phase = plannedPhase(t.phase, `task ${key}: phase`);
       const ownedPaths = normalizeOwnedPaths(t.ownedPaths, `task ${key}: ownedPaths`);
@@ -189,6 +191,7 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "sessions"
           ? { profileId: callerSession.profileId, model: callerSession.options.model }
           : await this.f.sessions.modelByRef(explicitModel, { pinDefault: true, defaultProfileId: callerSession.profileId });
       if (!t.lead && !leadBotId) this.requireDispatchProfile(picked.profileId);
+      if (t.networkAccess === true && this.requireProfile(picked.profileId).runtime !== "codex") throw new HostError("bad_request", `task ${key}: 派工联网授权仅支持 Codex 渠道。`);
       if (picked.model && !routed && (inherit || "isDefault" in picked && picked.isDefault)) pinnedDefaults.add(key);
       const explicitEffort = typeof t.effort === "string" ? t.effort.trim() : "";
       const rawEffort = routed ? routed.effort : explicitEffort;
@@ -201,7 +204,7 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "sessions"
       const dependsOn = Array.isArray(t.dependsOn) ? t.dependsOn.map(String) : [];
       const contextBasis = plannedBasis(t.contextBasis);
       if (contextBasis) this.f.sharedContext.validatePlanBasis(sessionId, contextBasis);
-      tasks.push({ key, title, workspaceId, ...(t.lead || leadBotId ? { lead: true } : {}), ...(leadBotId ? { leadBotId } : {}), ...(description ? { description } : {}), ...(completionCriteria ? { completionCriteria } : {}), ...(execution ? { execution } : {}), ...(phase ? { phase } : {}), ...(ownedPaths?.length ? { ownedPaths } : {}), ...(firstMessage ? { firstMessage } : {}), profileId: picked.profileId, ...(options ? { options } : {}), ...(contextBasis ? { contextBasis } : {}), dependsOn, ...(executionPermission ? { executionPermission } : {}) });
+      tasks.push({ key, title, workspaceId, ...(t.lead || leadBotId ? { lead: true } : {}), ...(leadBotId ? { leadBotId } : {}), ...(description ? { description } : {}), ...(completionCriteria ? { completionCriteria } : {}), ...(execution ? { execution } : {}), ...(phase ? { phase } : {}), ...(ownedPaths?.length ? { ownedPaths } : {}), ...(firstMessage ? { firstMessage } : {}), profileId: picked.profileId, ...(options ? { options } : {}), ...(contextBasis ? { contextBasis } : {}), dependsOn, ...(executionPermission ? { executionPermission } : {}), ...(t.networkAccess === true ? { networkAccess: true } : {}) });
     }
     checkKeys(tasks, this.liveTopicTasks(facts.topic?.id ?? null));
     // Model lookup may await: re-read the task's role/scope before making anything durable.
@@ -283,7 +286,7 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "sessions"
         throw new HostError("bad_request", "更换执行渠道时需重新派工并核对权限。");
       }
       if (contextBasis) this.f.sharedContext.validatePlanBasis(plan.fromSessionId, contextBasis);
-      kept.push({ key: original.key, title, workspaceId, ...(lead || leadBotId ? { lead: true } : {}), ...(leadBotId ? { leadBotId } : {}), ...(description ? { description } : {}), ...(completionCriteria ? { completionCriteria } : {}), ...(execution ? { execution } : {}), ...(phase ? { phase } : {}), ...(ownedPaths?.length ? { ownedPaths } : {}), ...(firstMessage ? { firstMessage } : {}), ...(profileId ? { profileId } : {}), ...(options ? { options } : {}), ...(contextBasis ? { contextBasis } : {}), dependsOn: original.dependsOn, ...(executionPermission ? { executionPermission } : {}) });
+      kept.push({ key: original.key, title, workspaceId, ...(lead || leadBotId ? { lead: true } : {}), ...(leadBotId ? { leadBotId } : {}), ...(description ? { description } : {}), ...(completionCriteria ? { completionCriteria } : {}), ...(execution ? { execution } : {}), ...(phase ? { phase } : {}), ...(ownedPaths?.length ? { ownedPaths } : {}), ...(firstMessage ? { firstMessage } : {}), ...(profileId ? { profileId } : {}), ...(options ? { options } : {}), ...(contextBasis ? { contextBasis } : {}), dependsOn: original.dependsOn, ...(executionPermission ? { executionPermission } : {}), ...(executionPermission && original.networkAccess ? { networkAccess: true } : {}) });
     }
     if (!kept.length) throw new HostError("bad_request", "keep at least one task, or dismiss the proposal");
     checkKeys(kept, this.liveTopicTasks(plan.topicId));
@@ -359,6 +362,7 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "sessions"
           ...(t.firstMessage ? { firstMessage: t.firstMessage } : {}),
         }, t.leadBotId ? (created) => this.appointPlannedLead!(created, t.leadBotId!, plan.id, t.key, run) : undefined, plane?.plan_hash);
         if (t.executionPermission) setTaskExecutionPermission(this.store, task.id, t.executionPermission);
+        if (t.networkAccess && manager) setTaskExecutionNetworkAccess(this.store, task.id, manager.id);
         if (t.phase || t.ownedPaths?.length) setTaskOwnership(this.store, task.id, { ...(t.phase ? { phase: t.phase } : {}), ...(t.ownedPaths?.length ? { ownedPaths: t.ownedPaths } : {}) });
         if (t.contextBasis) this.f.sharedContext.apply(plan.fromSessionId, { ...t.contextBasis, taskIds: [task.id] });
         if (topicId) this.f.canvases.canvasPlaceTask(task.id, groups.get(t.workspaceId) ?? null);
@@ -447,6 +451,8 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "sessions"
   }
 
   legacyLeadStartText(taskId: Id): string | undefined { return this.pending()[taskId]?.text; }
+
+  pendingProfileId(taskId: Id): Id | undefined { return this.pending()[taskId]?.profileId; }
 
   startInstruction(task: Task): string {
     if (task.firstMessage) return task.firstMessage;

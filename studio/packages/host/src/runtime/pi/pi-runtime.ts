@@ -86,7 +86,7 @@ export class PiRuntime extends RuntimeBase implements SessionRuntimeApi {
     this.checkAccess(input.taskId, options);
     if (input.resumeFrom) throw unsupported("Pi 暂不支持接续 Studio 外的会话。");
     input.beforeStart?.();
-    const session = this.createSession({ id: input.leadSessionId, taskId: input.taskId, topicId: input.topicId, parentId: null, kind: "main", profileId: profile.id, workspaceId: input.workspace.id, ...(input.cwd ? { cwd: input.cwd } : {}), title: input.title ?? "", runtimeRef: randomUUID(), options }, [input.developerInstructions, input.botSkillPrompt].filter(Boolean).join("\n\n") || undefined);
+    const session = this.createSession({ id: input.leadSessionId, taskId: input.taskId, topicId: input.topicId, parentId: null, kind: "main", profileId: profile.id, workspaceId: input.workspace.id, ...(input.cwd ? { cwd: input.cwd } : {}), title: input.title ?? "", runtimeRef: randomUUID(), options }, [input.developerInstructions, input.supplementalInstructions].filter(Boolean).join("\n\n") || undefined);
     const stopVersion = this.stopVersions.get(session.id) ?? 0;
     try {
       await this.ensureLive(session);

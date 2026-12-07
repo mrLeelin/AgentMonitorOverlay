@@ -7,6 +7,7 @@ import { DocumentStore } from "./documents.js";
 import { ATTACHMENT_ID, str, strOrNull, toItem, toSession, toTask, toTopic, toWorkspace, type Row } from "./rows.js";
 import { MIGRATIONS } from "./migrations.js";
 import { kvPrefixes, MCP_SESSION_PREFIX, MCP_TOKEN_PREFIX, MESSAGE_PURPOSE_PREFIX, TASK_EXECUTOR_PREFIX } from "./kv-keys.js";
+import { setTaskExecutionNetworkAccess } from "./task-execution-permission.js";
 
 const TASK_SELECT = `SELECT t.*, b.id AS bot_id, CASE WHEN json_valid(executor.value) THEN json_extract(executor.value, '$.bot') END AS executor_bot
   FROM tasks t LEFT JOIN studio_bots b ON b.task_id = t.id
@@ -237,6 +238,7 @@ export class Store extends DocumentStore {
     this.db
       .prepare("UPDATE tasks SET title = ?, column_name = ?, workspace_id = ?, topic_id = ?, manager_task_id = ?, archived_at = ?, description = ?, first_message = ?, first_message_attachments = ?, lead = ?, lead_mode = ?, relay_auto = ?, remote = ?, updated_at = ?, review_entered_at = ? WHERE id = ?")
       .run(next.title, next.column, next.workspaceId || null, next.topicId, next.managerTaskId ?? null, next.archivedAt, description || null, firstMessage || null, firstMessageAttachments.length ? JSON.stringify(firstMessageAttachments) : null, lead ? 1 : 0, next.leadMode ?? null, relayAuto ? 1 : 0, remote ? JSON.stringify(remote) : null, next.updatedAt, next.reviewEnteredAt, id);
+    if ((next.managerTaskId ?? null) !== (task.managerTaskId ?? null) || next.workspaceId !== task.workspaceId || (next.lead && !task.lead)) setTaskExecutionNetworkAccess(this, id, null);
     if (patch.routingGroupId !== undefined) {
       if (routingGroupId) this.setKv(`task.routing-group:${id}`, routingGroupId);
       else this.deleteKv(`task.routing-group:${id}`);

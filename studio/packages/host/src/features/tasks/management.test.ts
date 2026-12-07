@@ -2,7 +2,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { TASK_DESCRIPTION_MAX, type ModelProfile, type Task, type Topic, type Workspace } from "@amo-studio/protocol";
+import { TASK_DESCRIPTION_MAX, type ModelProfile, type Session, type Task, type Topic, type Workspace } from "@amo-studio/protocol";
 import { removeTempDir } from "@amo-studio/testkit";
 import { managesTask } from "../../core/role.js";
 import { roleCardFor } from "../guide/role.js";
@@ -11,6 +11,7 @@ import { CodexRuntime } from "../../runtime/codex/codex-runtime.js";
 import { FakeServers } from "../../runtime/codex/fake-servers.test-support.js";
 import { HostService } from "../../service.js";
 import { Store } from "../../store/store.js";
+import { setTaskExecutionPermission } from "../../store/task-execution-permission.js";
 import { bindLeadFixture, startLeadFixture } from "../botleads/lead.test-support.js";
 
 const PROFILES: ModelProfile[] = [{ id: "test", label: "测试", runtime: "codex", provider: null, model: "test-model" }];
@@ -41,6 +42,33 @@ const task = (title: string, lead = false, managerTaskId: string | null = null) 
 const session = (owner: Task | null) => bindLeadFixture(service, store.createSession({ taskId: owner?.id ?? null, topicId: owner ? null : topic.id, parentId: null, kind: "main", runtime: "codex", profileId: "test", workspaceId: workspace.id, title: "", status: "idle", writer: "workbench", runtimeRef: null }));
 
 describe("stored management ownership", () => {
+  it("allows an idle card's direct lead to grant and revoke networking, and clears it on transfer", async () => {
+    const top = task("总主控", true), direct = task("直属主控", true, top.id);
+    const worker = task("已有执行卡", false, direct.id);
+    setTaskExecutionPermission(store, worker.id, "workspace-write");
+    const tool = (s: Session) => amoToolsFor(service, { sessionId: s.id }).find((t) => t.name === "task_network_access")!;
+    const directSession = session(direct), workerSession = session(worker), rootSession = session(top);
+    const get = amoToolsFor(service, { sessionId: workerSession.id }).find((t) => t.name === "task_get")!;
+    expect(service.tasks.networkAccess(worker.id)).toEqual({ enabled: false, eligible: true });
+    expect(await tool(rootSession).run({ taskId: worker.id, enabled: true })).toHaveProperty("isError", true);
+    expect(await tool(workerSession).run({ taskId: worker.id, enabled: true })).toHaveProperty("isError", true);
+    expect(await tool(directSession).run({ taskId: worker.id, enabled: true })).not.toHaveProperty("isError", true);
+    expect(JSON.parse((await get.run({})).content[0]!.text).networkAccess).toEqual({ enabled: true, eligible: true });
+    store.updateSession(workerSession.id, { status: "running" });
+    expect(() => service.tasks.setNetworkAccess(worker.id, false)).toThrow(/结束.*回合/);
+    expect(() => service.tasks.setManager(worker.id, top.id)).toThrow(/结束.*回合/);
+    store.updateSession(workerSession.id, { status: "idle", writer: "terminal-shared" });
+    expect(() => service.tasks.setNetworkAccess(worker.id, false)).toThrow(/关闭终端并收回/);
+    store.updateSession(workerSession.id, { writer: "workbench" });
+    expect(await tool(directSession).run({ taskId: worker.id, enabled: false })).not.toHaveProperty("isError", true);
+    expect(service.tasks.setNetworkAccess(worker.id, true)).toEqual({ enabled: true, eligible: true });
+    service.tasks.setManager(worker.id, top.id);
+    service.tasks.setManager(worker.id, direct.id);
+    expect(service.tasks.networkAccess(worker.id)).toEqual({ enabled: false, eligible: true });
+    const other = store.addWorkspace({ name: "其他项目", path: join(root, "other") });
+    await expect(service.tasks.startSession({ taskId: worker.id, topicId: null }, other, { profileId: "test", text: "start" })).rejects.toThrow(/派工指定的项目/);
+  });
+
   it("requires a selected live topic when creating a local lead, while ordinary project tasks stay in their project", async () => {
     const input = { title: "协调验证", workspaceId: workspace.id, lead: true, leadMode: "local" as const };
     const topicIds = store.listTopics().map((item) => item.id);

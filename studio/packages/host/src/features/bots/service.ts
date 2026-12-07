@@ -736,7 +736,7 @@ export class BotsFeature extends Feature<"tasks" | "sessions" | "duty"> {
         this.store.db.prepare("INSERT INTO studio_bot_workers (request_id, task_id) VALUES (?, ?)").run(id, task.id);
         target?.link(task);
       };
-      const result = await this.f.tasks.createTask({ title, workspaceId: workspace.id, topicId: target?.topicId, worktree: { commit: target?.commit }, description: description.slice(0, TASK_DESCRIPTION_MAX), firstSession }, register);
+      const result = await this.f.tasks.createTask({ title, workspaceId: workspace.id, topicId: target?.topicId, worktree: { commit: target?.commit, sparse: false }, description: description.slice(0, TASK_DESCRIPTION_MAX), firstSession }, register);
       const receipt = !target ? leads.operation(operationId)?.receipt : null;
       if (receipt?.action === "worker") this.publish({ type: "bots.changed" });
       return { ...result, ...(receipt?.action === "worker" ? { receipt } : {}) };

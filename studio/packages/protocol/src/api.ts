@@ -1,5 +1,5 @@
 // Host API: REST requests/responses and the WS event stream. Host listens on 127.0.0.1 only.
-import type { AccountUsage, Annotation, FolderAccessStatus, CanvasDoc, ChecklistItem, ScheduleProposal, DecisionRequest, Id, MailMessage, MailRecipient, ModelProfile, TaskNote, TodoItem, Session, SessionItem, SessionOptions, Task, TaskColumn, TaskPlan, PlannedTask, Relay, Timestamp, Topic, TopicDoc, Workspace } from "./entities.js";
+import type { AccountUsage, Annotation, FolderAccessStatus, CanvasDoc, ChecklistItem, ScheduleProposal, DecisionRequest, Id, MailMessage, MailRecipient, ModelProfile, TaskNetworkAccess, TaskNote, TodoItem, Session, SessionItem, SessionOptions, Task, TaskColumn, TaskPlan, PlannedTask, Relay, Timestamp, Topic, TopicDoc, Workspace } from "./entities.js";
 import type { CanvasRoutes } from "./canvas.js";
 import type { TaskManagement } from "./task-management.js";
 import type { TaskResult, TaskWorkflow, TaskWorkflowRoutes } from "./task-workflow.js";
@@ -86,7 +86,8 @@ export type NewTaskInput = {
   executorBotId?: Id;
   /** A plain sentence for old callers, or a filed first message with uploaded images. Older Hosts reject the object. */
   firstMessage?: string | { text: string; attachments: Id[] };
-  worktree?: { branch?: string; commit?: string };
+  /** An ordinary task's independent checkout is sparse by default. Set sparse to false for all tracked files. */
+  worktree?: { branch?: string; commit?: string; sparse?: boolean };
   /** A top local lead (leadMode "local") gets one shared tree for itself and its cards unless this is false (2026-12-02). */
   leadWorktree?: boolean;
   /** The selected local branch of the top lead's project. Omit to use the current checkout. */
@@ -790,6 +791,8 @@ export interface HostRoutes
    */
   "PATCH /api/tasks/:id": { req: { title?: string; description?: string; firstMessage?: string; lead?: boolean; routingGroupId?: Id | null; managerTaskId?: Id | null; relayAuto?: boolean; column?: TaskColumn; workspaceId?: Id | null; topicId?: Id | null }; res: Task };
   "GET /api/tasks/:id/management": { req: void; res: TaskManagement };
+  "GET /api/tasks/:id/network-access": { req: void; res: TaskNetworkAccess };
+  "PATCH /api/tasks/:id/network-access": { req: { enabled: boolean }; res: TaskNetworkAccess };
   "GET /api/tasks/:id/workflow": { req: void; res: TaskWorkflow };
   /** The task's prerequisites not finished yet (2026-11-17, plans/done/task-dependencies.md). */
   "GET /api/tasks/:id/prerequisites": { req: void; res: Task[] };

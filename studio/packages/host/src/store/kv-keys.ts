@@ -34,6 +34,7 @@ export const KV_KEYS: readonly KvKey[] = [
   { key: "taskplans.pending-starts", scope: "global", owner: "features/taskplans/service.ts", what: "主控分配任务的待启动项和前置依赖" },
   { key: "task.routing-group:", scope: "task", owner: "store/store.ts", what: "任务指定的主控派工组" },
   { key: "task.execution-permission:", scope: "task", owner: "store/task-execution-permission.ts", what: "主控授予执行卡的文件权限" },
+  { key: "task.execution-network:", scope: "task", owner: "store/task-execution-permission.ts", what: "Codex 执行卡的联网授权，记录授予它的主控" },
   { key: "task.ownership:", scope: "task", owner: "store/task-ownership.ts", what: "主控分配的执行阶段（phase）和允许写入路径（ownedPaths）" },
   { key: "taskplans.worktree:", scope: "task", owner: "features/taskplans/worktrees.ts", what: "执行任务批准的 Git 基准、工作树分配与逐版接入证据" },
   { key: "worktrees.created:", scope: "global", owner: "features/worktrees/registry.ts", what: "Studio 创建的独立工作树，独立于所属会话的归档保留" },

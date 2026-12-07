@@ -414,7 +414,7 @@ export class DshRuntime extends RuntimeBase implements SessionRuntimeApi {
         title: input.title ?? "",
         runtimeRef: created.sessionId,
         options,
-      }, [input.developerInstructions, input.botSkillPrompt].filter(Boolean).join("\n\n") || undefined);
+      }, [input.developerInstructions, input.supplementalInstructions].filter(Boolean).join("\n\n") || undefined);
     } catch (err) {
       conn.kill();
       throw this.explain(err);

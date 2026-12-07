@@ -398,6 +398,7 @@ describe("task plans (拆任务提案)", () => {
     expect(JSON.parse(listed.content[0]!.text)).toMatchObject({
       profile: "p-plain",
       executionPermissions: ["read-only", "workspace-write"],
+      supportsNetworkAccess: true,
       models: expect.arrayContaining([
         expect.objectContaining({ model: "p-plain/fake-slow", efforts: [] }),
         expect.objectContaining({ model: "p-plain/fake-model", efforts: ["low", "high"] }),
@@ -406,14 +407,14 @@ describe("task plans (拆任务提案)", () => {
     const propose = tools.find((tool) => tool.name === "task_plan_propose")!;
     const result = await propose.run({ summary: "按任务难度分配模型", tasks: [
       { key: "lookup", title: "取证", firstMessage: "读取资料", model: "p-plain/fake-slow", permission: "read-only" },
-      { key: "fix", title: "修复", firstMessage: "修复问题", model: "p-plain/fake-model", effort: "high", permission: "workspace-write", dependsOn: ["lookup"] },
+      { key: "fix", title: "修复", firstMessage: "修复问题", model: "p-plain/fake-model", effort: "high", permission: "workspace-write", networkAccess: true, dependsOn: ["lookup"] },
       { key: "fallback", title: "沿用主控型号", firstMessage: "整理结果" },
     ] });
     expect(result.isError).toBeUndefined();
     const { created, assignments } = JSON.parse(result.content[0]!.text);
     expect(assignments).toEqual([
       { key: "lookup", profileId: "p-plain", model: "fake-slow", permission: "read-only" },
-      { key: "fix", profileId: "p-plain", model: "fake-model", effort: "high", permission: "workspace-write" },
+      { key: "fix", profileId: "p-plain", model: "fake-model", effort: "high", permission: "workspace-write", networkAccess: true },
       { key: "fallback", profileId: "p-ds", model: "fake-slow", permission: "read-only" },
     ]);
     const [lookup, fix, fallback] = created.map((row: { taskId: string }) => row.taskId);
@@ -434,10 +435,17 @@ describe("task plans (拆任务提案)", () => {
     const nativeTurns = servers.fakes.get("p-plain")!.calls.filter((call) => call.method === "turn/start").map((call) => call.params);
     expect(nativeTurns).toEqual(expect.arrayContaining([
       expect.objectContaining({ approvalPolicy: "never", sandboxPolicy: { type: "readOnly", networkAccess: false } }),
-      expect.objectContaining({ approvalPolicy: "never", sandboxPolicy: expect.objectContaining({ type: "workspaceWrite", writableRoots: [] }) }),
+      expect.objectContaining({ approvalPolicy: "never", sandboxPolicy: { type: "workspaceWrite", writableRoots: [], networkAccess: true, excludeTmpdirEnvVar: true, excludeSlashTmp: true } }),
     ]));
     const extra = await service.tasks.addSession(lookup, { profileId: "p-plain" });
     expect(extra.options.permission).toBe("read-only");
+  });
+
+  it.each([{}, { lead: true }])("rejects networking on a card without a Codex write grant (%j)", async (task) => {
+    const before = store.listTasks();
+    await expect(service.taskPlans.propose(leadSession.id, { summary: "联网", tasks: [{ ...task, title: "联网", networkAccess: true }] })).rejects.toThrow(/工作区可写执行卡可以授权联网/);
+    expect(store.listTasks()).toEqual(before);
+    expect(store.listTaskPlans()).toHaveLength(0);
   });
 
   it("rejects a whole dispatch before creating cards when the assigned channel cannot match its grant", async () => {

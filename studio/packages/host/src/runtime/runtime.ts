@@ -2,6 +2,7 @@ import { EventEmitter } from "node:events";
 import type { ApprovalDecision, Attachment, ChatSettings, HostEvent, Id, ModelProfile, ProfileChoices, QuestionReply, Session, SessionItem, SessionOptions, SessionRuntime, SessionStatus, SlashCommandList, SlashCommandResult, Workspace, AccountUsage, McpApply, OutsideSessionList, OutsideSessionPreview } from "@amo-studio/protocol";
 import { inTurn, parseRemoteProfileId, type MessagePurpose } from "@amo-studio/protocol";
 import { newId, type HostEventInput, type SessionItemInput, type Store } from "../store/store.js";
+import { taskExecutionNetworkAccess, taskExecutionPermission } from "../store/task-execution-permission.js";
 import { unreadDelivery, withDelivery } from "./items.js";
 import { profileGone } from "./profiles.js";
 import { consumeMessagePurpose, currentMessagePurpose, isBotConversationInput, joinsPurpose, keepsAcceptance, queueMessagePurpose, startTurnPurpose } from "./message-purpose.js";
@@ -79,7 +80,7 @@ export interface SessionRuntimeApi {
   /** Reconfigure an existing native thread and commit its new role only after the restrictions are verified. */
   promoteLeadThread?(sessionId: Id, recheck: () => void, commit: () => void): Promise<void>;
   /** `resumeFrom` (Claude only, 接续已有会话 2026-11-05): an outside Claude session the new one goes on from (a copy of it). */
-  startSession(input: { taskId: Id | null; topicId: Id | null; profileId: Id; workspace: Workspace; cwd?: string; title?: string; text?: string; skillText?: string; options?: SessionOptions; resumeFrom?: string; firstMessagePurpose?: MessagePurpose; beforeStart?: () => void; beforeDispatch?: () => void; confirmedEarly?: readonly Id[]; developerInstructions?: string; botSkillPrompt?: string; leadSessionId?: Id; reopenSessionId?: Id }, checkReplacement?: () => void): Promise<Session>;
+  startSession(input: { taskId: Id | null; topicId: Id | null; profileId: Id; workspace: Workspace; cwd?: string; title?: string; text?: string; skillText?: string; options?: SessionOptions; resumeFrom?: string; firstMessagePurpose?: MessagePurpose; beforeStart?: () => void; beforeDispatch?: () => void; confirmedEarly?: readonly Id[]; developerInstructions?: string; supplementalInstructions?: string; leadSessionId?: Id; reopenSessionId?: Id }, checkReplacement?: () => void): Promise<Session>;
   /** Claude only (接续已有会话, 2026-11-05): sessions started outside Studio that a new task can go on from. */
   outsideSessions?(): Promise<OutsideSessionList>;
   /** Claude only: the end of one of those, to recognise it; null when it has no conversation. */
@@ -207,10 +208,10 @@ export class RuntimeRouter extends EventEmitter<RuntimeEvents> implements Sessio
     runtime.setExecutionValidation?.((sessionId, purpose, confirmedEarly) => this.checkSessionStart(sessionId, purpose, confirmedEarly));
   }
 
-  private botSkills?: (input: Parameters<SessionRuntimeApi["startSession"]>[0]) => Promise<{ prompt?: string; unavailable: string[] } | undefined>;
+  private sessionPrompt?: (input: Parameters<SessionRuntimeApi["startSession"]>[0]) => Promise<{ prompt?: string; unavailable: string[] } | undefined>;
 
-  setBotSkillContext(resolve: NonNullable<RuntimeRouter["botSkills"]>): void {
-    this.botSkills = resolve;
+  setSessionPromptContext(resolve: NonNullable<RuntimeRouter["sessionPrompt"]>): void {
+    this.sessionPrompt = resolve;
   }
 
   private withContext(text: string, context: string): string {
@@ -354,12 +355,12 @@ export class RuntimeRouter extends EventEmitter<RuntimeEvents> implements Sessio
     const beforeStart = () => { beforeDispatch(); input.beforeStart?.(); };
     const runtime = this.requireProfileRuntime(input.profileId);
     const launch = { ...input, ...(text !== undefined ? { text, skillText: input.skillText ?? input.text ?? "" } : {}), beforeStart, beforeDispatch };
-    if (!input.taskId || !this.botSkills) return runtime.startSession(launch);
-    return this.botSkills(input).then(async (skills) => {
+    if (!input.taskId || !this.sessionPrompt) return runtime.startSession(launch);
+    return this.sessionPrompt(input).then(async (context) => {
       this.checkLeadStart(input);
-      const session = await runtime.startSession({ ...launch, ...(skills?.prompt ? { botSkillPrompt: skills.prompt } : {}) });
-      if (skills?.unavailable.length) {
-        const message = `这个聊天未加载以下 Bot 技能，请检查当前工作目录、渠道或插件状态：${skills.unavailable.join("、")}`;
+      const session = await runtime.startSession({ ...launch, ...(context?.prompt ? { supplementalInstructions: context.prompt } : {}) });
+      if (context?.unavailable.length) {
+        const message = `这个聊天未加载以下 Bot 技能，请检查当前工作目录、渠道或插件状态：${context.unavailable.join("、")}`;
         const item = this.store.appendItem({ id: newId("i-bot-skills"), sessionId: session.id, type: "notice", level: "warning", message, createdAt: new Date().toISOString() });
         this.emit("event", this.store.appendEvent({ type: "item.appended", item }));
       }
@@ -390,6 +391,13 @@ export class RuntimeRouter extends EventEmitter<RuntimeEvents> implements Sessio
     this.checkLeadTurn(sessionId);
     const session = this.store.getSession(sessionId);
     if (!session?.taskId) return;
+    const task = this.store.getTask(session.taskId);
+    if (task?.managerTaskId && taskExecutionPermission(this.store, task.id) && session.workspaceId !== task.workspaceId) {
+      throw Object.assign(new Error("受管执行卡的会话须使用派工指定的项目。"), { code: "conflict" });
+    }
+    if (session.runtime !== "codex" && taskExecutionNetworkAccess(this.store, session.taskId)) {
+      throw Object.assign(new Error("此执行卡的联网授权仅支持 Codex，请选择 Codex 渠道或先关闭该卡的联网授权。"), { code: "conflict" });
+    }
     if (!session.botLeadTerm && taskExecutor(this.store, session.taskId)) assertBotTaskEnabled(this.store, session.taskId);
     if (!session.botLeadTerm) this.checkTaskWorktree(session.taskId, session.cwd ?? undefined, !keepsAcceptance(purpose));
     this.checkTaskDependencies(session.taskId, purpose, sessionId, confirmedEarly);

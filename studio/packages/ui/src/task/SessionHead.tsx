@@ -281,6 +281,9 @@ export function SessionHead({
 export function SessionBanners({ session, taskArchived, busy, onRestore, onReclaim }: { session: Session; taskArchived: boolean; busy: boolean; onRestore(): void; onReclaim(): void }) {
   return (
     <>
+      {!taskArchived && !session.archivedAt && session.writer === "terminal-shared" && session.runtime === "codex" && (
+        <div className="handoff-banner"><span>关闭终端后可恢复为仅工作台。</span><button type="button" className="btn-outline-attention" disabled={busy} onClick={onReclaim}>恢复为仅工作台</button></div>
+      )}
       {session.archivedAt && !taskArchived && (
         <div className="archived-banner" role="status" data-testid="session-archived-banner">
           <ArchiveIcon />

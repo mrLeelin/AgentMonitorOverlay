@@ -185,6 +185,7 @@ export class ReadModel {
       description: t.description ?? "",
       managerTaskId: t.managerTaskId ?? null,
       manager: t.managerTaskId ? { id: t.managerTaskId, title: title(t.managerTaskId) } : null,
+      ...(t.managerTaskId && !t.lead ? { networkAccess: this.service.tasks.networkAccess(t.id) } : {}),
       management: this.management(t.id),
       leadPromotion: this.service.tasks.leadPromotion.status(t.id),
       handoff: handoff ? { text: handoff.text, by: author(handoff.sessionId), at: handoff.createdAt } : null,

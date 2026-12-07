@@ -382,10 +382,11 @@
     {
       "id": "studio.worktrees",
       "label": "工作树设置、管理列表、自动清理与工单回收",
-      "aliases": ["工作树管理", "工作树设置", "工作树删除", "worktree", "工单工作树回收", "释放时间", "自动清理", "分支前缀"],
+      "aliases": ["工作树管理", "工作树设置", "工作树删除", "打开工作树文件夹", "worktree", "工单工作树回收", "释放时间", "自动清理", "分支前缀"],
       "category": "host",
       "purpose": "设置 → 数据与维护 → 工作树管理提供「工作树列表」和「工作树设置」两个视图。设置支持全局及按项目覆盖：自定义工作树根目录、从远程分支最新提交开始、Git 子模块初始化（不初始化/仅顶层/递归）、按首句生成带前缀或无前缀分支（或分离 HEAD）、以及自动清理策略（删除会话时/已合并/不活跃天数/已搞定天数/无改动）与三档本地改动保护（任何本地文件/未提交的改动/已编辑的跟踪文件）。列表查看 AMO 创建的本地 Git 工作树、占用、释放时间与预计回收时间，支持普通删除与后台强制删除。",
       "anchors": [
+        { "label": "会话工作树工具栏（打开文件夹、刷新、查看 Diff、清理）", "path": "studio/packages/ui/src/task/WorktreeBar.tsx", "anchor": "export function WorktreeBar" },
         { "label": "工作树管理页", "path": "studio/packages/ui/src/settings/WorktreesPage.tsx", "anchor": "export function WorktreesPage" },
         { "label": "工作树设置面板", "path": "studio/packages/ui/src/settings/WorktreesSettingsPanel.tsx", "anchor": "export function WorktreesSettingsPanel" },
         { "label": "工作树设置读写与校验", "path": "studio/packages/host/src/features/worktrees/settings.ts", "anchor": "export function readWorktreeSettings" },
@@ -654,7 +655,7 @@
     {
       "id": "ui.newTask",
       "label": "新建任务页",
-      "aliases": ["新建任务", "新任务", "创建个人任务", "放进待办", "NewTaskPage", "接续已有会话", "ResumePicker", "远程新建", "分支与工作树", "worktree", "执行机器人", "@Bot"],
+      "aliases": ["新建任务", "新任务", "创建个人任务", "放进待办", "NewTaskPage", "接续已有会话", "ResumePicker", "远程新建", "分支与工作树", "worktree", "稀疏树", "稀疏检出", "sparse checkout", "执行机器人", "@Bot"],
       "category": "ui",
         "purpose": "新建任务：选项目、模型、强度，第一句话；本机新开会话时，附件按钮旁可为 Codex、Claude、DSH 或 Pi 设置启动分支和独立工作树；新建主控可选择本地起始分支，用来创建共享工作树，或在启动时切换项目原目录；「更多选项」中可开启 Goal，以第一句话作为原生目标启动 Codex、Claude、DSH，按模型显示预算，失败或刷新后使用已建会话重试，暂不支持同时带图片、接续或存为待办；底部操作行可直接打开提示词模板，右下角放进待办可保留第一句话里的图片和文件引用，之后新建会话时恢复到输入框；接续终端或 Claude 桌面版里已有的会话；给远程电脑新建任务。",
       "steps": ["专题任务首次开始时自动放上画布；从新建页、快速新建或画布入口选择「放进待办」只保存任务，开工后再放卡。", "核对新建任务和快速新建只在已选专题时显示「主控任务」，取消选择专题后按普通任务提交。", "调整新建任务的 @Bot 时，核对输入框能选择执行机器人，任务首会话采用保存的机器人配置，并使用任务选定的项目或工作树。"],
@@ -663,6 +664,7 @@
         { "label": "新建任务与对话共用的发送和换行按键", "path": "studio/packages/ui/src/chat/inputPrefs.ts", "anchor": "export function useTaskEnter" },
         { "label": "分支和工作树设置", "path": "studio/packages/ui/src/newtask/WorktreeDialog.tsx", "anchor": "export function WorktreeDialog" },
         { "label": "Git 工作树创建", "path": "studio/packages/host/src/features/sessions/fork-worktree.ts", "anchor": "export async function createForkWorktree" },
+        { "label": "普通任务启动前创建独立工作树，默认稀疏检出", "path": "studio/packages/host/src/features/tasks/service.ts", "anchor": "worktree = await createForkWorktree" },
           { "label": "新建 Goal 校验与恢复", "path": "studio/packages/ui/src/newtask/goalStart.ts", "anchor": "export function draftGoalInput" },
         { "label": "接续已有会话", "path": "studio/packages/ui/src/newtask/ResumePicker.tsx" },
         { "label": "远程新建", "path": "studio/packages/ui/src/newtask/RemoteDraft.tsx" }

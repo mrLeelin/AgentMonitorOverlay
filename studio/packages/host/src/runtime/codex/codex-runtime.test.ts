@@ -2,9 +2,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Attachment, HostEvent, ModelProfile, Session, SessionItem, Workspace } from "@amo-studio/protocol";
 import { startFakeAppServer } from "@amo-studio/testkit";
 import { Store } from "../../store/store.js";
+import { setTaskExecutionNetworkAccess, setTaskExecutionPermission } from "../../store/task-execution-permission.js";
+import { registerPlaneSelfTest } from "../../store/plane-bot.js";
 import { describeReview, CodexRuntime } from "./codex-runtime.js";
 import { FakeServers } from "./fake-servers.test-support.js";
-import { CodexRpcClient, type ParamsOf } from "./rpc-client.js";
+import { CodexRpcClient, RpcError, type ParamsOf } from "./rpc-client.js";
 import { LEAD_MANAGEMENT_TOOLS } from "../../mcp/names.js";
 
 const PROFILES: ModelProfile[] = [
@@ -90,6 +92,7 @@ describe("CodexRuntime", () => {
     expect(fake.calls.find((x) => x.method === "thread/start")!.params).toMatchObject({ approvalPolicy: "never", sandbox: "read-only", config: { "mcp_servers.unsafe.enabled": false, "features.plugins": false, "features.apps": false, "features.multi_agent": false } });
     const managementApprovals = Object.fromEntries(LEAD_MANAGEMENT_TOOLS.map((name) => [`mcp_servers.amo.tools.${name}.approval_mode`, "approve"]));
     expect(fake.calls.find((x) => x.method === "thread/start")!.params).toMatchObject({ config: managementApprovals });
+    expect(fake.calls.find((x) => x.method === "thread/start")!.params).not.toHaveProperty(["config", "features.image_generation"]);
     expect(session(s.id).options.permission).toBe("read-only");
     await runtime.setOptions(s.id, { permission: "full-auto" });
     expect(session(s.id).options.permission).toBe("read-only");
@@ -100,13 +103,109 @@ describe("CodexRuntime", () => {
     const fork = await runtime.fork(s.id);
     expect(fake.calls.find((x) => x.method === "thread/fork")!.params).toMatchObject({ approvalPolicy: "never", sandbox: "read-only", config: { "mcp_servers.unsafe.enabled": false } });
     expect(fake.calls.find((x) => x.method === "thread/fork")!.params).toMatchObject({ config: managementApprovals });
+    expect(fake.calls.find((x) => x.method === "thread/fork")!.params).not.toHaveProperty(["config", "features.image_generation"]);
     await runtime.sendMessage(fork.id, "read again");
     await until(idle(fork.id), "lead fork idle");
     await runtime.archive(s.id);
     await runtime.unarchive(s.id);
     expect(fake.calls.filter((x) => x.method === "thread/resume").at(-1)!.params).toMatchObject({ approvalPolicy: "never", sandbox: "read-only", config: { "mcp_servers.unsafe.enabled": false } });
     expect(fake.calls.filter((x) => x.method === "thread/resume").at(-1)!.params).toMatchObject({ config: managementApprovals });
+    expect(fake.calls.filter((x) => x.method === "thread/resume").at(-1)!.params).not.toHaveProperty(["config", "features.image_generation"]);
     await expect(runtime.attachInfo(s.id)).rejects.toThrow("主控的本地文件只读，不能接管到终端。");
+  });
+
+  it.each([false, true])("keeps the managed workspace sandbox and applies its network grant (%s)", async (networkAccess) => {
+    const manager = store.createTask({ title: "lead", workspaceId: workspace.id, lead: true });
+    store.updateTask(taskId, { managerTaskId: manager.id });
+    setTaskExecutionPermission(store, taskId, "workspace-write");
+    if (networkAccess) setTaskExecutionNetworkAccess(store, taskId, manager.id);
+    const s = await runtime.startSession({ taskId, topicId: null, profileId: "p-ds", workspace, text: "work" });
+    await until(idle(s.id), "worker idle");
+    const fake = servers.fakes.get("p-ds")!;
+    const start = fake.calls.find((x) => x.method === "thread/start")!.params;
+    const workspaceConfig = {
+      "sandbox_workspace_write.network_access": networkAccess,
+      "sandbox_workspace_write.writable_roots": [],
+      "sandbox_workspace_write.exclude_tmpdir_env_var": true,
+      "sandbox_workspace_write.exclude_slash_tmp": true,
+    };
+    expect(start).toMatchObject({ approvalPolicy: "never", sandbox: "workspace-write", config: { ...workspaceConfig, "features.plugins": false } });
+    expect(start).not.toHaveProperty(["config", "features.image_generation"]);
+    expect(fake.calls.filter((x) => x.method === "turn/start").at(-1)!.params).toMatchObject({ sandboxPolicy: { type: "workspaceWrite", writableRoots: [], networkAccess, excludeTmpdirEnvVar: true, excludeSlashTmp: true } });
+    await runtime.archive(s.id);
+    await runtime.unarchive(s.id);
+    const resume = fake.calls.filter((x) => x.method === "thread/resume").at(-1)!.params;
+    expect(resume).toMatchObject({ sandbox: "workspace-write", config: workspaceConfig });
+    expect(resume).not.toHaveProperty(["config", "features.image_generation"]);
+    await runtime.sendMessage(s.id, "status", [], { purpose: "inquiry" });
+    await until(idle(s.id), "worker inquiry idle");
+    expect(fake.calls.filter((x) => x.method === "turn/start").at(-1)!.params).toMatchObject({ sandboxPolicy: { type: "readOnly", networkAccess: false } });
+    store.updateTask(taskId, { managerTaskId: null });
+    await runtime.sendMessage(s.id, "continue");
+    await until(idle(s.id), "detached worker idle");
+    expect(fake.calls.filter((x) => x.method === "turn/start").at(-1)!.params).toMatchObject({ sandboxPolicy: { type: "workspaceWrite", networkAccess: false } });
+  });
+
+  it("records the new verified read-only thread when a managed session switches Codex profiles", async () => {
+    setTaskExecutionPermission(store, taskId, "read-only");
+    const old = await runtime.startSession({ taskId, topicId: null, profileId: "p-ds", workspace, text: "work" });
+    await until(() => !!lastAgent(old.id) && idle(old.id)());
+    store.updateSession(old.id, { profileId: "p-default", runtimeRef: null });
+    await runtime.sendMessage(old.id, "continue read-only");
+    const fake = servers.fakes.get("p-default")!;
+    const current = session(old.id);
+    expect(current.runtimeRef).not.toBe(old.runtimeRef);
+    expect(store.getKv(`codex-lead-readonly:${old.id}`)?.value).toBe(current.runtimeRef);
+    expect(fake.calls.find((x) => x.method === "thread/start")?.params).toMatchObject({ sandbox: "read-only", approvalPolicy: "never", config: { "agents.enabled": false, "features.in_app_browser": false } });
+    expect(fake.calls.find((x) => x.method === "turn/start")?.params).toMatchObject({ threadId: current.runtimeRef, sandboxPolicy: { type: "readOnly", networkAccess: false } });
+  });
+
+  it("reloads the same managed native thread with its new grant before terminal attach", async () => {
+    const manager = store.createTask({ title: "lead", workspaceId: workspace.id, lead: true });
+    store.updateTask(taskId, { managerTaskId: manager.id });
+    setTaskExecutionPermission(store, taskId, "workspace-write");
+    const s = await runtime.startSession({ taskId, topicId: null, profileId: "p-ds", workspace, text: "work" });
+    await until(() => !!lastAgent(s.id) && idle(s.id)());
+    setTaskExecutionNetworkAccess(store, taskId, manager.id);
+    const fake = servers.fakes.get("p-ds")!;
+    await expect(runtime.attachInfo(s.id)).resolves.toMatchObject({ threadId: s.runtimeRef });
+    expect(fake.calls.some((x) => x.method === "thread/unsubscribe")).toBe(true);
+    expect(fake.calls.filter((x) => x.method === "thread/resume").at(-1)?.params).toMatchObject({ threadId: s.runtimeRef, config: {
+      "sandbox_workspace_write.network_access": true, "sandbox_workspace_write.writable_roots": [], "agents.enabled": false,
+    } });
+    setTaskExecutionNetworkAccess(store, taskId, null);
+    await runtime.sendMessage(s.id, "continue offline");
+    expect(fake.calls.filter((x) => x.method === "thread/resume").at(-1)?.params).toMatchObject({ threadId: s.runtimeRef, config: { "sandbox_workspace_write.network_access": false } });
+    expect(fake.calls.filter((x) => x.method === "turn/start").at(-1)?.params).toMatchObject({ threadId: s.runtimeRef, sandboxPolicy: { type: "workspaceWrite", networkAccess: false } });
+  });
+
+  it("excludes system temporary directories from every Plane self-test work turn", async () => {
+    registerPlaneSelfTest(store, taskId, "plane-root", workspace.path);
+    await runtime.startSession({ taskId, topicId: null, profileId: "p-ds", workspace, text: "self test" });
+    const fake = servers.fakes.get("p-ds")!;
+    expect(fake.calls.find((x) => x.method === "turn/start")?.params).toMatchObject({ sandboxPolicy: {
+      type: "workspaceWrite", networkAccess: false, writableRoots: [], excludeTmpdirEnvVar: true, excludeSlashTmp: true,
+    } });
+  });
+
+  it("reattaches the same native history after an explicit thread-not-found turn rejection", async () => {
+    const s = await runtime.startSession({ taskId, topicId: null, profileId: "p-ds", workspace, text: "before archive" });
+    await until(() => !!lastAgent(s.id) && idle(s.id)());
+    const handle = await servers.ensure("p-ds");
+    const request = handle.client.request.bind(handle.client);
+    let rejectOnce = true;
+    vi.spyOn(handle.client, "request").mockImplementation(((method: string, params: never) => {
+      if (method === "turn/start" && rejectOnce) {
+        rejectOnce = false;
+        return Promise.reject(new RpcError("turn/start", -32600, `thread not found: ${s.runtimeRef}`));
+      }
+      return request(method as never, params);
+    }) as typeof handle.client.request);
+    await runtime.sendMessage(s.id, "after unarchive", [], { fromPerson: true });
+    await until(() => items(s.id).filter((i) => i.type === "agent" && !i.streaming).length === 2);
+    expect(session(s.id).runtimeRef).toBe(s.runtimeRef);
+    expect(items(s.id).filter((i) => i.type === "user" && i.text === "after unarchive")).toHaveLength(1);
+    expect(servers.fakes.get("p-ds")!.calls.filter((x) => x.method === "thread/resume").at(-1)?.params).toMatchObject({ threadId: s.runtimeRef });
   });
 
   it.each([{}, { mcp_servers: {} }, { mcp_servers: { unsafe: {} } }])("does not create an AMO transport when none is configured (%j)", async (config) => {

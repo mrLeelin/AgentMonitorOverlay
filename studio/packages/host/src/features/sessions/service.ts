@@ -19,7 +19,7 @@ import { keptInPlace, leadPolicyRoot, usesLeadTree } from "../../store/lead-tree
 import { assertBotTaskEnabled, isBotHome, isBotTask, taskExecutor } from "../bots/data.js";
 import { hasLeadAppointment } from "../../core/bot-lead-access.js";
 import { dispatchPermissionId, supportsDispatchPermission } from "../../runtime/choices.js";
-import { taskExecutionPermission } from "../../store/task-execution-permission.js";
+import { taskExecutionNetworkAccess, taskExecutionPermission } from "../../store/task-execution-permission.js";
 import type { TaskPlanExecutionPermission } from "@amo-studio/protocol";
 
 /** Most images one message can carry. */
@@ -462,12 +462,16 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
     assertBotTaskEnabled(this.store, s.taskId);
     if (s.archivedAt) throw new HostError("read_only", "已归档的会话不能切换模型渠道。");
     if (s.runtime === "remote" || isRemoteCopy(s)) throw new HostError("read_only", "远程会话请到原设备切换模型渠道。");
-    if (busy(s)) throw new HostError("conflict", "会话正在运行，请等待本轮结束或先停止后再切换渠道。");
+    if (busy(s) || this.runtime.hasPendingDispatch?.(sessionId)) throw new HostError("conflict", "会话正在运行，请等待本轮结束或先停止后再切换渠道。");
     if (this.isLeadSession(s)) throw new HostError("read_only", "主控会话暂不支持跨渠道接力切换。");
+    if (s.writer !== "workbench" && taskExecutionPermission(this.store, s.taskId)) throw new HostError("conflict", "请先关闭终端并收回会话，再切换受管执行卡的渠道。");
     if (taskExecutor(this.store, s.taskId)) throw new HostError("bad_request", "机器人任务的会话须沿用所选机器人的模型渠道。");
 
     const target = this.requireProfile(input.profileId);
     if (target.unavailable) throw new HostError("bad_request", `模型渠道「${target.label}」当前不可用。`);
+    if (target.runtime !== "codex" && taskExecutionNetworkAccess(this.store, s.taskId)) {
+      throw new HostError("bad_request", "此执行卡的联网授权仅支持 Codex，请选择 Codex 渠道或先关闭该卡的联网授权。");
+    }
 
     const workspace = this.store.getWorkspace(s.workspaceId);
     if (!workspace) throw new HostError("not_found", "找不到会话所属的项目目录。");
@@ -521,8 +525,14 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
     // Pin the effective permission on the session so the target runtime receives the exact mode the UI displays
     // (2026-12-07: leaving permission undefined made the UI show defaultPermission like 完全访问 while the runtime fell back to ask/default).
     const resolvedPermission = granted
-      ? dispatchPermissionId(target.runtime, granted)
+      ? await this.resolveDispatchPermission(target.id, granted)
       : filled.permission ?? (targetChoices?.defaultPermission || undefined);
+    const current = this.requireSession(sessionId);
+    if (current.archivedAt || busy(current) || current.profileId !== s.profileId || current.runtimeRef !== s.runtimeRef || current.pendingHandoff?.fromRuntimeRef !== s.pendingHandoff?.fromRuntimeRef
+        || this.runtime.hasPendingDispatch?.(sessionId) || taskExecutionPermission(this.store, s.taskId) !== granted || this.isLeadSession(current)
+        || (target.runtime !== "codex" && taskExecutionNetworkAccess(this.store, s.taskId))) {
+      throw new HostError("conflict", "会话或派工权限已变化，请刷新后再切换渠道。");
+    }
     const nextOptions: SessionOptions = {
       ...filled,
       ...(resolvedPermission ? { permission: resolvedPermission } : {}),

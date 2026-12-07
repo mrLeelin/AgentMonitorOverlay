@@ -599,6 +599,11 @@ export interface TaskPlan {
 export const TASK_PLAN_EXECUTION_PERMISSIONS = ["read-only", "workspace-write"] as const;
 export type TaskPlanExecutionPermission = (typeof TASK_PLAN_EXECUTION_PERMISSIONS)[number];
 
+export interface TaskNetworkAccess {
+  enabled: boolean;
+  eligible: boolean;
+}
+
 export const TASK_PLAN_PHASES = ["scaffold", "test-only", "impl", "prod-fix", "review"] as const;
 export type TaskPlanPhase = (typeof TASK_PLAN_PHASES)[number];
 
@@ -626,6 +631,8 @@ export interface PlannedTask {
   profileId?: Id;
   /** Permission granted by the proposing lead. Older cards can lack a stored assignment. */
   executionPermission?: TaskPlanExecutionPermission;
+  /** Explicit outbound network grant for a workspace-write Codex execution card. */
+  networkAccess?: true;
   /** Concrete startup options for this profile. */
   options?: Pick<SessionOptions, "model" | "effort" | "fast" | "permission">;
   /** Keys of the planned tasks that must finish first. */

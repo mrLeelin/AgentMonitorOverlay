@@ -6,6 +6,7 @@ import { DISPATCH_MODEL_GUIDANCE, LEAD_DISPATCH_GUIDANCE, WORKFLOW_READING_GUIDE
 import { isPlaneBotWorker, planeManagedScope, planeSharedUnityWorker, usesPlaneLeadTree, usesPlaneSharedCheckout, usesPlaneSharedUnity } from "../../store/plane-bot.js";
 import { leadPolicyRoot, usesLeadTree } from "../../store/lead-tree.js";
 import { taskOwnership } from "../../store/task-ownership.js";
+import { taskExecutionNetworkAccess, taskExecutionPermission } from "../../store/task-execution-permission.js";
 import { formatLeadRoutingGuide, resolveLeadRoutingGroup } from "../config/routing-resolve.js";
 import { formatOwnershipRoleLine } from "../taskplans/ownership.js";
 
@@ -96,6 +97,10 @@ function cardOf(service: CardHost, f: RoleFacts): string {
     }
     if (!f.task.lead) {
       if (planeSharedUnityWorker(service.store, f.task.id)) lines.push(`- 共享 Unity 执行约束：${SHARED_UNITY_WORKER_INSTRUCTION}`);
+      if (f.task.managerTaskId && taskExecutionPermission(service.store, f.task.id) === "workspace-write") {
+        const enabled = taskExecutionNetworkAccess(service.store, f.task.id);
+        lines.push(`- Codex 执行会话联网：${enabled ? "已授权本项目的工作回合。" : "关闭。需要访问外部服务时由直属主控或用户授权。"} 当前状态见 task_get。`);
+      }
       const ownership = taskOwnership(service.store, f.task.id);
       const line = ownership ? formatOwnershipRoleLine(ownership) : null;
       if (line) lines.push(line);

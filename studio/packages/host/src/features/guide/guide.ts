@@ -3,7 +3,7 @@
 export const GUIDE_SECTIONS = ["overview", "tasks", "topics", "canvas", "collab", "lead", "files"] as const;
 export type GuideSection = (typeof GUIDE_SECTIONS)[number];
 
-export const LEAD_DISPATCH_GUIDANCE = "目标和分工边界已清楚时，直接用 task_plan_propose 派工，把源码定位、实现和验证交给执行任务。为每张执行卡指定 permission，调研、取证和审查用 read-only，改文件或运行会写文件的测试用 workspace-write（Host 会自动映射到各渠道对应的直接可写执行权限，无需单独向用户请示）。同目录拆多张可写卡时填写 phase（scaffold / test-only / impl / prod-fix / review）和 ownedPaths（字面项目相对路径）：互不重叠的 test-only 测试目录可并行，改动共用文件用 dependsOn 排先后，Host 自动校核并行写入冲突。用 task_plan_models 核对渠道支持哪一档，回执会显示实际权限。跨模块边界不清楚时，先只查必要的目录或索引，也可以派一张只读调研卡。";
+export const LEAD_DISPATCH_GUIDANCE = "目标和分工边界已清楚时，直接用 task_plan_propose 派工，把源码定位、实现和验证交给执行任务。为每张执行卡指定 permission，调研、取证和审查用 read-only，改文件或运行会写文件的测试用 workspace-write（Host 会自动映射到各渠道对应的直接可写执行权限，无需单独向用户请示）。用户已授权该任务访问外部服务时，可为 Codex 工作区可写执行卡指定 networkAccess: true，默认关闭。闲置的直属执行卡可用 task_network_access 授予或撤销联网，task_get 可查看状态。同目录拆多张可写卡时填写 phase（scaffold / test-only / impl / prod-fix / review）和 ownedPaths（字面项目相对路径）：互不重叠的 test-only 测试目录可并行，改动共用文件用 dependsOn 排先后，Host 自动校核并行写入冲突。用 task_plan_models 核对渠道支持哪一档，回执会显示实际权限。跨模块边界不清楚时，先只查必要的目录或索引，也可以派一张只读调研卡。";
 export const DISPATCH_MODEL_GUIDANCE = "派工时按每张执行卡的难度明确选择 model 和支持的 effort。用户明确指定某个环节用哪个渠道或型号时，严格按环节分配；其余任务在你当前使用的模型渠道内选型。简单取证、机械检查选能胜任的轻量型号和较低强度，复杂实现、疑难排查按需提高。用 task_plan_models 核对真实可用的渠道、型号和强度，已有有效清单可复用；没有强度选项就省略 effort。用户指定的选择不可用或与当前任务的执行限制冲突时，通过 decision_request 说明受限项和可选方案，等待确认后再换。用派工回执核对每张卡的配置。";
 
 /** Shared by the actual role injection and amo_guide, so the working convention is present before dispatch. */

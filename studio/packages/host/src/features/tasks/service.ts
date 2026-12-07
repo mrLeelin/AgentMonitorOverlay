@@ -1,8 +1,8 @@
 import { mkdirSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import type { CanvasDoc, Id, NewSessionInput, NewTaskInput, OutsideSessionList, OutsideSessionPreview, Session, SessionOptions, Task, TaskColumn, TaskResult, Workspace } from "@amo-studio/protocol";
-import { inTurn, isCommon, MAIN_CANVAS_ID, removeTask, taskManagement, TASK_COLUMNS, TASK_DESCRIPTION_MAX, TASK_FIRST_MESSAGE_MAX } from "@amo-studio/protocol";
+import type { CanvasDoc, Id, NewSessionInput, NewTaskInput, OutsideSessionList, OutsideSessionPreview, Session, SessionOptions, Task, TaskColumn, TaskNetworkAccess, TaskResult, Workspace } from "@amo-studio/protocol";
+import { inTurn, isCommon, MAIN_CANVAS_ID, removeTask, splitFileRefItems, taskManagement, TASK_COLUMNS, TASK_DESCRIPTION_MAX, TASK_FIRST_MESSAGE_MAX } from "@amo-studio/protocol";
 import { HostError, sessionOptions, sessionMoving, LEGACY_COMMON_WORKSPACE_KEY, COMMON_NAME, SCHEDULER_TASK_KEY } from "../../core/shared.js";
 import { Feature } from "../../core/feature.js";
 import { managesTask } from "../../core/role.js";
@@ -13,11 +13,11 @@ import { readBotFiles } from "../bots/files.js";
 import { configuredBotSkills } from "../bots/skills.js";
 import { assertPlaneManagedBase, isPlaneBotWorker, planeBotWorkerSession, planeBotWorkspaceId, planeManagedMemberVersion, planeManagedScope, planeSelfTestTask } from "../../store/plane-bot.js";
 import { CODEX_PROMOTED_THREAD_PREFIX } from "../../store/kv-keys.js";
-import { taskExecutionPermission } from "../../store/task-execution-permission.js";
+import { setTaskExecutionNetworkAccess, taskExecutionNetworkAccess, taskExecutionPermission } from "../../store/task-execution-permission.js";
 import { keepStartedInPlace, leadPolicyRoot, leadTreeRoot, underIncludingArchived, usesLeadTree } from "../../store/lead-tree.js";
 import { readOnlyBotPermission, supportsBotRuntime, supportsLeadRuntime } from "@amo-studio/protocol";
 import { createForkWorktree, resolveProjectBranch, switchProjectBranch } from "../sessions/fork-worktree.js";
-import { rememberDirectWorktree } from "../worktrees/registry.js";
+import { DIRECT_WORKTREE_PREFIX, rememberDirectWorktree, worktreeId } from "../worktrees/registry.js";
 import { resolveProjectWorktreeSettings } from "../worktrees/settings.js";
 import { TaskLeadPromotion } from "./lead-promotion.js";
 import { currentMessagePurpose, keepsAcceptance } from "../../runtime/message-purpose.js";
@@ -26,7 +26,7 @@ import { BotLeadStore, leadSessionShape } from "../../store/bot-leads.js";
 import { appointmentRequired, assertDistinctLeadChain, isLocalLeadSession } from "../../core/bot-lead-access.js";
 
 /** Tasks: creating, renaming, moving, archiving, their sessions; bringing older data into structure v2. */
-export class TasksFeature extends Feature<"canvases" | "config" | "mcp" | "remote" | "sessions"> {
+export class TasksFeature extends Feature<"canvases" | "config" | "mcp" | "remote" | "sessions" | "taskPlans"> {
   latestDelivery: (taskId: Id) => TaskResult | undefined = () => undefined;
   readonly leadPromotion = new TaskLeadPromotion(this.host);
   leadHandoffsUnblocked?: () => void;
@@ -275,7 +275,7 @@ export class TasksFeature extends Feature<"canvases" | "config" | "mcp" | "remot
     const leadBase = leadBranch === undefined ? undefined : await resolveProjectBranch(workspace.path, leadBranch);
     let worktree: Awaited<ReturnType<typeof createForkWorktree>> | undefined;
     if (input.worktree !== undefined) {
-      if (!input.worktree || typeof input.worktree !== "object" || Array.isArray(input.worktree) || (input.worktree.branch !== undefined && typeof input.worktree.branch !== "string") || (input.worktree.commit !== undefined && typeof input.worktree.commit !== "string")) {
+      if (!input.worktree || typeof input.worktree !== "object" || Array.isArray(input.worktree) || (input.worktree.branch !== undefined && typeof input.worktree.branch !== "string") || (input.worktree.commit !== undefined && typeof input.worktree.commit !== "string") || (input.worktree.sparse !== undefined && typeof input.worktree.sparse !== "boolean")) {
         throw new HostError("bad_request", "工作树设置无效。");
       }
       if (isCommon(workspace) || !input.firstSession || input.firstSession.resumeFrom) {
@@ -283,6 +283,9 @@ export class TasksFeature extends Feature<"canvases" | "config" | "mcp" | "remot
       }
       worktree = await createForkWorktree(workspace.path, workspace.path, input.worktree.branch, input.worktree.commit, {
         settings: resolveProjectWorktreeSettings(this.store, workspace.id),
+        checkout: input.worktree.sparse === false ? { kind: "full" } : {
+          kind: "sparse", referencedPaths: splitFileRefItems(input.firstSession.text?.trim() || input.description || "").refs.map((ref) => ref.path),
+        },
         promptHint: input.firstSession.text?.trim() || input.title?.trim(),
       });
     }
@@ -301,13 +304,16 @@ export class TasksFeature extends Feature<"canvases" | "config" | "mcp" | "remot
       if (leadBranch !== undefined && input.leadWorktree === false) await switchProjectBranch(workspace.path, leadBranch);
       task = this.createTaskRecord({ ...input, title: input.title?.trim() || input.firstSession?.text?.trim().slice(0, 60), firstMessage: input.firstSession ? "" : input.firstMessage, column: input.firstSession ? "doing" : input.column }, record);
       const { subsessions: _setups, ...first } = input.firstSession ?? { profileId: "" };
+      if (worktree) rememberDirectWorktree(this.store, worktree, workspace, task.id, "task");
       const session = input.firstSession ? await this.startSession({ taskId: task.id, topicId: null }, workspace, first, worktree?.cwd) : null;
-      if (worktree && session) rememberDirectWorktree(this.store, worktree, workspace, task.id, "task");
       if (session && setups.length) this.f.sessions.rememberSetups(session.id, setups);
       return { task: this.store.getTask(task.id)!, session };
     } catch (err) {
       if (worktree && (!task || !this.store.listSessions({ taskId: task.id }).some((s) => s.cwd === worktree?.cwd))) {
-        await worktree.remove().catch((cleanupError: unknown) => this.host.log(`could not remove failed task worktree ${worktree?.cwd}: ${String(cleanupError)}`));
+        try {
+          await worktree.remove();
+          this.store.deleteKv(DIRECT_WORKTREE_PREFIX + worktreeId(worktree.checkout));
+        } catch (cleanupError) { this.host.log(`could not remove failed task worktree ${worktree.cwd}: ${String(cleanupError)}`); }
       }
       throw err;
     }
@@ -486,6 +492,7 @@ export class TasksFeature extends Feature<"canvases" | "config" | "mcp" | "remot
     if (reassigning) this.checkManagementPlacement({ ...current, ...clean });
     const treeBefore = reassigning ? leadTreeRoot(this.store, id)?.id ?? null : null;
     const movingProject = clean.workspaceId !== undefined && clean.workspaceId !== current.workspaceId;
+    if ((reassigning || movingProject) && taskExecutionNetworkAccess(this.store, id)) this.assertNetworkChangeIdle(id);
     const update = () => {
       const movingLocalLead = current.leadMode === "local" && clean.topicId !== undefined;
       if (!movingLocalLead && clean.topicId !== undefined && current.topicId) this.f.canvases.leaveCanvas(current.topicId, id);
@@ -537,6 +544,49 @@ export class TasksFeature extends Feature<"canvases" | "config" | "mcp" | "remot
   management(id: Id) {
     this.requireTask(id);
     return taskManagement(this.store.listTasks(), id);
+  }
+
+  networkAccess(id: Id): TaskNetworkAccess {
+    const task = this.requireTask(id);
+    const manager = task.managerTaskId ? this.store.getTask(task.managerTaskId) : undefined;
+    const sessions = this.store.listSessions({ taskId: id }).filter((session) => !session.archivedAt && session.kind !== "sub");
+    const pendingProfile = this.f.taskPlans.pendingProfileId(id);
+    const eligible = !!manager?.lead && !manager.archivedAt && !task.archivedAt && !task.lead && !task.remote && !planeSelfTestTask(this.store, id)
+      && taskExecutionPermission(this.store, id) === "workspace-write"
+      && (!pendingProfile || this.profiles.some((profile) => profile.id === pendingProfile && profile.runtime === "codex"))
+      && sessions.every((session) => session.runtime === "codex" && session.workspaceId === task.workspaceId);
+    return { enabled: taskExecutionNetworkAccess(this.store, id), eligible };
+  }
+
+  setNetworkAccess(id: Id, enabled: boolean, actorSessionId?: Id): TaskNetworkAccess {
+    const task = this.requireTask(id);
+    if (actorSessionId) {
+      const actor = this.requireSession(actorSessionId);
+      const manager = actor.taskId ? this.store.getTask(actor.taskId) : undefined;
+      if (!manager?.lead || manager.archivedAt || actor.kind !== "main" || actor.archivedAt || actor.writer !== "workbench" || task.managerTaskId !== manager.id) {
+        throw new HostError("read_only", "此执行卡的联网授权须由用户或当前直属主控修改。");
+      }
+    }
+    const state = this.networkAccess(id);
+    if (task.remote || task.archivedAt || (enabled && !state.eligible)) throw new HostError("read_only", "只有工作区可写、在本项目使用 Codex 的受管执行卡可以联网。");
+    if (state.enabled === enabled) return state;
+    this.assertNetworkChangeIdle(id);
+    return this.host.transaction(() => {
+      setTaskExecutionNetworkAccess(this.store, id, enabled ? task.managerTaskId ?? null : null);
+      this.publish({ type: "task.upserted", task: this.store.updateTask(id, {}) });
+      return this.networkAccess(id);
+    });
+  }
+
+  private assertNetworkChangeIdle(id: Id): void {
+    const live = this.store.listSessions({ taskId: id }).filter((session) => !session.archivedAt);
+    // An attached TUI can start its own turn with the thread's currently loaded permissions.
+    if (live.some((session) => session.writer === "terminal-shared" || session.writer === "terminal-handoff")) {
+      throw new HostError("conflict", "请先关闭终端并收回会话，再修改联网授权或转交任务。");
+    }
+    if (this.hasStartingSession(id) || live.some((session) => sessionMoving(session) || this.runtime.hasPendingDispatch?.(session.id))) {
+      throw new HostError("conflict", "请先结束此任务正在运行的回合并暂停 Goal，再修改联网授权或转交任务。");
+    }
   }
 
   setManager(id: Id, managerTaskId: unknown, actorSessionId?: Id): Task {
@@ -831,6 +881,12 @@ export class TasksFeature extends Feature<"canvases" | "config" | "mcp" | "remot
         if (plane && !current.lead && purpose !== "inquiry") assertPlaneManagedBase(this.store, plane);
         if (current.archivedAt || current.remote || current.workspaceId !== original.workspaceId || current.topicId !== original.topicId || current.managerTaskId !== original.managerTaskId) {
           throw new HostError("conflict", "会话启动前任务归属已变化，请刷新后重试。");
+        }
+        if (current.managerTaskId && taskExecutionPermission(this.store, current.id) && workspace.id !== current.workspaceId) {
+          throw new HostError("bad_request", "受管执行卡的会话须使用派工指定的项目。");
+        }
+        if (taskExecutionNetworkAccess(this.store, current.id) && this.requireProfile(input.profileId).runtime !== "codex") {
+          throw new HostError("bad_request", "此执行卡的联网授权仅支持 Codex，请选择 Codex 渠道或先关闭该卡的联网授权。");
         }
         this.requireLiveWorkspace(workspace.id);
         if (current.topicId) this.requireLiveTopic(current.topicId);

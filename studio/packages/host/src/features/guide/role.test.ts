@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -70,6 +71,20 @@ const reference = (topicId: string, taskId: string) =>
   store.putCanvas({ ...emptyCanvas(topicId), nodes: [{ id: `r-${taskId}`, kind: "ref", taskId, groupId: null, pos: { x: 0, y: 0 } }] });
 
 describe("role card (2026-10-17)", () => {
+  it("sends sparse checkout instructions with the native thread even when Goal supplies the first input", async () => {
+    const git = (...args: string[]) => execFileSync("git", args, { cwd: alpha.path, windowsHide: true, stdio: "ignore" });
+    git("init");
+    git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--allow-empty", "-m", "baseline");
+    for (const sparse of [true, false]) {
+      const { session } = await service.tasks.createTask({ workspaceId: alpha.id, title: "检查执行目录", worktree: { sparse }, firstSession: { profileId: "p-ds" } });
+      expect(session?.cwd).toBeTruthy();
+      const call = servers.fakes.get("p-ds")!.calls.filter((c) => c.method === "thread/start").at(-1)!;
+      const instructions = (call.params as { developerInstructions: string }).developerInstructions;
+      expect(instructions).toContain("你在 AMO Studio 里的角色");
+      expect(instructions.includes("git sparse-checkout add")).toBe(sparse);
+    }
+  });
+
   it("starts a Codex thread with the session's role card as developer instructions", async () => {
     await start(task.id);
     const call = servers.fakes.get("p-ds")!.calls.find((c) => c.method === "thread/start")!;

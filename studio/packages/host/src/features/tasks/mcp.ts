@@ -34,7 +34,7 @@ export function tasksTools({ service, caller, model, ownTask, inOwnTopic }: Tool
     {
       name: "task_get",
       title: "任务详情",
-      description: "One task: its complete untruncated description (including multiline execution requirements), latest handoff summary, column, status, project, topic, dependencies, canvas group, recent progress notes and sessions (no transcripts). Read description here when the role-card preview is incomplete; do not ask the manager to resend an already stored contract.",
+      description: "One task: its complete untruncated description (including multiline execution requirements), latest handoff summary, column, status, project, topic, dependencies, canvas group, recent progress notes and sessions (no transcripts). For a managed execution card, networkAccess shows its Codex network authorization. Read description here when the role-card preview is incomplete; do not ask the manager to resend an already stored contract.",
       inputSchema: { taskId: z.string().optional().describe("Defaults to your task."), section: z.enum(["description", "prerequisites", "handoff"]).optional().describe("Read the task contract, recorded prerequisite references or the handoff named in your assignment."), handoffId: z.string().optional(), offset: z.number().int().nonnegative().optional() },
       readOnly: true,
       autoApprove: true,
@@ -45,6 +45,19 @@ export function tasksTools({ service, caller, model, ownTask, inOwnTopic }: Tool
         if (args.section !== "description") return model.taskGet(taskId);
         const task = service.requireTask(taskId);
         return { id: task.id, title: task.title, description: task.description ?? "" };
+      }),
+    },
+    {
+      name: "task_network_access",
+      title: "修改执行卡联网授权",
+      description: "The current direct lead can enable or revoke outbound network access on an idle managed Codex workspace-write task in its assigned project. Set enabled=true when the user authorized external calls. Read the current value with task_get.",
+      inputSchema: { taskId: z.string(), enabled: z.boolean() },
+      readOnly: false, autoApprove: false,
+      run: (args) => write(caller, (c) => {
+        const taskId = String(args.taskId);
+        inOwnTopic(c, taskId);
+        if (typeof args.enabled !== "boolean") throw new HostError("bad_request", "enabled 必须是布尔值。");
+        return service.tasks.setNetworkAccess(taskId, args.enabled, c.sessionId);
       }),
     },
     {
