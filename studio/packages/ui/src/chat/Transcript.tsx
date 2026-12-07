@@ -479,11 +479,14 @@ function DeliveryLine({ item }: { item: Extract<SessionItem, { type: "user" }> }
   );
 }
 
+/** The 「生成中」 caret: made once, so Markdown's memo sees the same node and skips drawing again. */
+const STREAM_CARET = <span className="stream-caret" aria-label="生成中" />;
+
 function AgentReply({ item, highlights }: { item: AgentItem; highlights: readonly Annotation[] }) {
   return (
     <div className="msg-agent" data-testid="msg-agent" data-item-id={item.id} data-item-type="agent" data-streaming={item.streaming || undefined}>
-      {item.markdown ? <Markdown source={item.markdown} highlights={highlights} /> : null}
-      {item.streaming && <span className="stream-caret" aria-label="生成中" />}
+      {item.markdown ? <Markdown source={item.markdown} highlights={highlights} {...(item.streaming ? { trailing: STREAM_CARET } : {})} /> : null}
+      {item.streaming && !item.markdown ? STREAM_CARET : null}
     </div>
   );
 }

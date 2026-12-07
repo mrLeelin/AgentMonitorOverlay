@@ -274,21 +274,28 @@ export function renderInline(text: string): ReactNode[] {
   return out;
 }
 
-function ListView({ list }: { list: ListNode }) {
+function ListView({ list, trailing }: { list: ListNode; trailing?: ReactNode }) {
   const Tag = list.ordered ? "ol" : "ul";
+  const lastItem = list.items.length - 1;
   return (
     <Tag className="md-list" {...(list.start !== undefined ? { start: list.start } : {})}>
-      {list.items.map((it, j) => (
-        <li key={j}>
-          <span className="md-li-text">{renderInline(it.text)}</span>
-          {it.children && <ListView list={it.children} />}
-          {it.after?.map((p, k) => (
-            <span key={k} className="md-li-text md-li-after">
-              {renderInline(p)}
-            </span>
-          ))}
-        </li>
-      ))}
+      {list.items.map((it, j) => {
+        // The caret follows the last inline text of the last item: its own line, or the paragraph hanging under it.
+        const tail = j === lastItem ? trailing : undefined;
+        const after = it.after ?? [];
+        const childTail = after.length ? undefined : tail;
+        return (
+          <li key={j}>
+            <span className="md-li-text">{renderInline(it.text)}{!it.children && !after.length ? tail : null}</span>
+            {it.children && <ListView list={it.children} trailing={childTail} />}
+            {after.map((p, k) => (
+              <span key={k} className="md-li-text md-li-after">
+                {renderInline(p)}{k === after.length - 1 ? tail : null}
+              </span>
+            ))}
+          </li>
+        );
+      })}
     </Tag>
   );
 }
@@ -340,17 +347,25 @@ const sameHighlights = (a: readonly Highlight[], b: readonly Highlight[]) => a.l
  * (2026-10-20: every reply was parsed again on every key typed in the composer and every streamed token).
  */
 export const Markdown = memo(
-  function Markdown({ source, highlights = NO_HIGHLIGHTS }: { source: string; highlights?: readonly Highlight[] }) {
+  function Markdown({ source, highlights = NO_HIGHLIGHTS, trailing }: { source: string; highlights?: readonly Highlight[]; trailing?: ReactNode }) {
     const blocks = useMemo(() => parseBlocks(source), [source]);
-    return <MarkdownBlocks blocks={blocks} highlights={highlights} />;
+    return <MarkdownBlocks blocks={blocks} highlights={highlights} trailing={trailing} />;
   },
-  (a, b) => a.source === b.source && sameHighlights(a.highlights ?? NO_HIGHLIGHTS, b.highlights ?? NO_HIGHLIGHTS),
+  (a, b) => a.source === b.source && a.trailing === b.trailing && sameHighlights(a.highlights ?? NO_HIGHLIGHTS, b.highlights ?? NO_HIGHLIGHTS),
 );
 
-function MarkdownBlocks({ blocks, highlights }: { blocks: readonly Block[]; highlights: readonly Highlight[] }) {
+/**
+ * `trailing` goes at the end of the last text (2026-11-28, the user: a reply still arriving showed its 「生成中」 dot on
+ * a line of its own under the text, reading like a bullet with nothing after it). It is drawn inside the last block's
+ * own inline flow, so it looks like a caret after the last character; a reply ending in a code block or a table has
+ * nowhere inline to put it and leaves it out — the 「正在工作」 line under the conversation says it is still writing.
+ */
+function MarkdownBlocks({ blocks, highlights, trailing }: { blocks: readonly Block[]; highlights: readonly Highlight[]; trailing?: ReactNode }) {
+  const lastBlock = blocks.length - 1;
   return (
     <div className="md">
-      {blocks.map((b) => {
+      {blocks.map((b, index) => {
+        const tail = index === lastBlock ? trailing : undefined;
         const marked = highlights.some((h) => h.start < b.end && h.end > b.start);
         const range = { "data-src-start": b.start, "data-src-end": b.end, ...(marked ? { "data-annotated": "" } : {}) };
         const key = `${b.start}-${b.kind}`;
@@ -364,13 +379,13 @@ function MarkdownBlocks({ blocks, highlights }: { blocks: readonly Block[]; high
           case "heading":
             return (
               <div key={key} {...range} className={`md-block md-h md-h${Math.min(b.level, 3)}`}>
-                {renderInline(b.text)}
+                {renderInline(b.text)}{tail}
               </div>
             );
           case "list":
             return (
               <div key={key} {...range} className="md-block">
-                <ListView list={b.list} />
+                <ListView list={b.list} trailing={tail} />
               </div>
             );
           case "table":
@@ -399,13 +414,13 @@ function MarkdownBlocks({ blocks, highlights }: { blocks: readonly Block[]; high
           case "quote":
             return (
               <blockquote key={key} {...range} className="md-block md-quote">
-                {renderInline(b.text)}
+                {renderInline(b.text)}{tail}
               </blockquote>
             );
           default:
             return (
               <p key={key} {...range} className="md-block md-p">
-                {renderInline(b.text)}
+                {renderInline(b.text)}{tail}
               </p>
             );
         }
