@@ -5,7 +5,7 @@ import type { SessionItem } from "@amo-studio/protocol";
 // no reply text, tool call, question or subagent.
 
 /** What still counts as nothing having come back. */
-const QUIET = new Set<SessionItem["type"]>(["turn", "notice", "reasoning", "compaction", "suggestion"]);
+const QUIET = new Set<SessionItem["type"]>(["turn", "notice", "reasoning", "compaction", "handoff", "suggestion"]);
 
 /** The last message's text when nothing has answered it yet, else null. */
 export function unansweredPrompt(items: readonly SessionItem[]): string | null {

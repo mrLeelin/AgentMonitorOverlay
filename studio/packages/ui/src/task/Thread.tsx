@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type ReactNode, type SetStateAction } from "react";
 import { readSessionDraft, writeSessionDraft } from "./sessionDraft.js";
-import { splitAnnotationRefs, splitRoleUpdate, type Annotation, type ApprovalDecision, type BotDestination, type DecisionRequest, type ModelProfile, type Session, type SessionItem, type SessionPreset, type SlashCommand, type SubsessionNote, type SubsessionSetup, type Task, type Workspace } from "@amo-studio/protocol";
+import { splitAnnotationRefs, splitHandoffContext, splitRoleUpdate, type Annotation, type ApprovalDecision, type BotDestination, type DecisionRequest, type ModelProfile, type Session, type SessionItem, type SessionPreset, type SlashCommand, type SubsessionNote, type SubsessionSetup, type Task, type Workspace } from "@amo-studio/protocol";
 import { call, copyText, HostApiError, type HostLink } from "../host/client.js";
 import { SessionOptionsBar } from "../chat/SessionOptionsBar.js";
 import { readSelection, type SelectionAnchor } from "../lib/selection.js";
@@ -871,7 +871,7 @@ ${d}` : restored));
             <MentionList mentions={mentions} />
             <SlashMenu slash={slash} />
             <div className="chat-bar">
-              <SessionOptionsBar link={link} session={session} attach={attach} composerDisabled={readOnly} profile={profile} presets={presets} disabled={readOnly || isRemote} tasks={tasks} sessions={sessions} projects={projects ?? []} botChat={botChat} lockPermission={lockPermission} />
+              <SessionOptionsBar link={link} session={session} attach={attach} composerDisabled={readOnly} profile={profile} profiles={profiles} presets={presets} disabled={readOnly || isRemote} tasks={tasks} sessions={sessions} projects={projects ?? []} botChat={botChat} lockPermission={lockPermission} onSwitchSession={onJump} />
               <div className="chat-send-actions">
                 <span
                   className="composer-hint"
@@ -969,7 +969,7 @@ ${d}` : restored));
 }
 
 function QueuedMessage({ item, sessionId, link, remote, onSend, onError }: { item: Extract<SessionItem, { type: "user" }>; sessionId: string; link: HostLink; remote: boolean; onSend(): void; onError?: (text: string) => void }) {
-  const own = splitRoleUpdate(item.text).text;
+  const own = splitRoleUpdate(splitHandoffContext(item.text).text).text;
   const annotations = splitAnnotationRefs(own);
   const files = splitFileRefItems(annotations.text);
   const mention = splitMentionRefs(files.text);

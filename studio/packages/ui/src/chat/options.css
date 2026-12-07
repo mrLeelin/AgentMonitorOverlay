@@ -23,3 +23,13 @@
 }
 .new-session .options-picker { font-size: 12px; }
 .new-session .options-picker select { max-width: 130px; }
+
+/* Cross-runtime handoff inside model picker tray */
+.tray-handoff { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; padding-top: 10px; border-top: 1px solid var(--border); }
+.tray-handoff-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.tray-handoff-title { font-size: var(--fs-cap); font-weight: 600; color: var(--text); }
+.tray-handoff-detail { display: flex; flex-direction: column; gap: 8px; padding: 8px 10px; border-radius: var(--r-m); background: var(--panel-raised); border: 1px solid var(--border); }
+.tray-handoff-subhead { display: flex; align-items: center; gap: 8px; font-size: 11.5px; font-weight: 600; color: var(--text-dim); }
+.tray-origin-tag { font-size: 10.5px; color: var(--primary); margin-left: 2px; }
+.seg-btn-handoff { border-color: var(--primary); }
+.seg-handoff-pill { font-size: 10.5px; line-height: 15px; padding: 0 5px; border-radius: 999px; background: var(--tint); color: var(--primary); }

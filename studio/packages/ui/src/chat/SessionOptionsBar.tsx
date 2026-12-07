@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import type { ModelProfile, Session, SessionOptions, SessionPreset, Task, Workspace } from "@amo-studio/protocol";
 import { call, HostApiError, type HostLink } from "../host/client.js";
-import { optionsSummary, sameOptions, sessionModel, useSessionChoices } from "../lib/choices.js";
+import { optionsSummary, sameOptions, sessionModel, useProfileChoices, useSessionChoices } from "../lib/choices.js";
 import { isHiddenPick, rememberPick } from "../lib/recents.js";
 import { ComposerMore, FastToggle, Mark, nextEffort, PermissionTiles, pickLabel, RISKY_PERMISSIONS } from "./pickers.js";
 import { EffortPicker, withEffort } from "./EffortPicker.js";
@@ -11,6 +11,7 @@ import { SessionMcpTray, useSessionMcp } from "../mcp/SessionMcp.js";
 import { SessionGoalButton, SessionGoalTray, useSessionGoal } from "./SessionGoal.js";
 import { ComposerAddMenu } from "../attach/ComposerAddMenu.js";
 import type { AttachmentsState } from "../attach/useAttachments.js";
+import { showToast } from "../lib/toast.js";
 
 // Under the composer: what the session runs with — model, effort, permissions — each one click away
 // (design/ui-directions/new-task.html, "会话中切换"). Clicking the model or the permissions opens that group above the
@@ -25,6 +26,7 @@ export function SessionOptionsBar({
   link,
   session,
   profile,
+  profiles = [],
   presets,
   disabled,
   tasks,
@@ -32,12 +34,14 @@ export function SessionOptionsBar({
   projects,
   botChat = false,
   lockPermission = false,
+  onSwitchSession,
 }: {
   attach: AttachmentsState;
   composerDisabled: boolean;
   link: HostLink;
   session: Session;
   profile: ModelProfile | undefined;
+  profiles?: readonly ModelProfile[];
   presets: readonly SessionPreset[];
   disabled: boolean;
   tasks: readonly Task[];
@@ -45,9 +49,12 @@ export function SessionOptionsBar({
   projects: readonly Workspace[];
   botChat?: boolean;
   lockPermission?: boolean;
+  onSwitchSession?(sessionId: string): void;
 }) {
   const { choices } = useSessionChoices(link, session, profile);
   const [tray, setTray] = useState<Tray>(null);
+  const [handoffTarget, setHandoffTarget] = useState<ModelProfile | null>(null);
+  const { choices: handoffChoices, error: handoffChoicesError } = useProfileChoices(link, tray === "model" ? handoffTarget?.id : null);
   const [more, setMore] = useState(false);
   const optionsId = useId();
   const [busy, setBusy] = useState(false);
@@ -108,6 +115,41 @@ export function SessionOptionsBar({
     rememberPick({ profileId: session.profileId, model: m?.isDefault ? null : id });
     void apply(next, `型号换成「${label}」`);
   };
+
+  const otherProfiles = session.runtime === "remote" || botChat || lockPermission
+    ? []
+    : profiles.filter((p) => p.id !== session.profileId && !p.unavailable && !p.hidden);
+
+  async function switchRuntimeProfile(target: ModelProfile, chosenModel?: string, chosenModelLabel?: string) {
+    if (session.status === "running") {
+      setNote({ text: "当前轮次正在运行，请先停止或等本轮结束后再切换渠道。", error: true });
+      return;
+    }
+    const returningOrigin = session.pendingHandoff?.fromProfileId === target.id;
+    setBusy(true);
+    try {
+      const next = await call(link, "POST /api/sessions/:id/switch-profile", { id: session.id }, {
+        profileId: target.id,
+        ...(chosenModel ? { model: chosenModel } : {}),
+      });
+      setHandoffTarget(null);
+      setTray(null);
+      const targetText = `${target.label}${chosenModelLabel ? ` · ${chosenModelLabel}` : ""}`;
+      setNote({
+        text: returningOrigin
+          ? `已恢复原渠道「${targetText}」`
+          : `已切到「${targetText}」，发送下一条消息时自动交接上下文`,
+      });
+      if (next.id !== session.id) {
+        showToast({ text: `已携带上下文切换到「${targetText}」` });
+        onSwitchSession?.(next.id);
+      }
+    } catch (err) {
+      setNote({ text: err instanceof HostApiError ? err.message : String(err), error: true });
+    } finally {
+      setBusy(false);
+    }
+  }
   const setEffort = (effort: string | null) => apply(withEffort(session.options, effort), effort === null ? "已恢复默认强度" : "思考强度已改");
   const setFast = (on: boolean) => void apply(session.options, on ? "Fast 已开" : "Fast 已关", on);
   const fastProps = { fast: session.runtime === "codex" || session.runtime === "claude" ? model?.fast : undefined, value: session.options.fast, onChange: setFast, disabled: disabled || busy, when };
@@ -166,7 +208,82 @@ export function SessionOptionsBar({
                   </button>
                 ))}
               </div>
-              <span className="tray-note">要换到别家的模型，新开一个会话。</span>
+              {otherProfiles.length > 0 ? (
+                <div className="tray-handoff" data-testid="cross-runtime-handoff">
+                  <div className="tray-handoff-head">
+                    <span className="tray-handoff-title">跨渠道无缝切换</span>
+                    <span className="tray-note">留在当前会话，发下一句时自动交接上下文</span>
+                  </div>
+                  <div className="tray-row" role="group" aria-label="跨渠道切换">
+                    {otherProfiles.map((p) => {
+                      const isOrigin = session.pendingHandoff?.fromProfileId === p.id;
+                      return (
+                        <button
+                          key={p.id}
+                          type="button"
+                          className="mtile"
+                          aria-pressed={handoffTarget?.id === p.id}
+                          disabled={busy || session.status === "running"}
+                          title={session.status === "running" ? "当前轮次正在运行，停止或结束后可切换" : isOrigin ? `恢复原渠道 ${p.label}（取消待交接）` : `选择 ${p.label} 的型号`}
+                          onClick={() => {
+                            if (isOrigin) {
+                              void switchRuntimeProfile(p);
+                              return;
+                            }
+                            setHandoffTarget((cur) => (cur?.id === p.id ? null : p));
+                          }}
+                          data-testid={`switch-profile-${p.id}`}
+                        >
+                          <Mark profile={p} small />
+                          <span className="mtile-main">{p.label}</span>
+                          {isOrigin && <span className="tray-origin-tag">恢复原渠道</span>}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {handoffTarget && (
+                    <div className="tray-handoff-detail" data-testid="cross-runtime-models">
+                      <div className="tray-handoff-subhead">
+                        <span>点击 {handoffTarget.label} 型号即切换</span>
+                        {!handoffChoices && !handoffChoicesError && <span className="tray-note">正在读取型号…</span>}
+                        {handoffChoicesError && <span className="form-error">{handoffChoicesError}</span>}
+                      </div>
+                      {handoffChoices && handoffChoices.models.length > 0 ? (
+                        <div className="tray-row" role="group" aria-label={`${handoffTarget.label} 型号`}>
+                          {handoffChoices.models.map((m) => (
+                            <button
+                              key={m.id}
+                              type="button"
+                              className="mtile"
+                              disabled={busy || session.status === "running"}
+                              title={m.description}
+                              onClick={() => void switchRuntimeProfile(handoffTarget, m.id, m.label)}
+                              data-testid={`switch-model-${m.id}`}
+                            >
+                              <Mark profile={handoffTarget} small />
+                              <span className="mtile-main">{m.label}</span>
+                            </button>
+                          ))}
+                        </div>
+                      ) : handoffChoices || handoffChoicesError ? (
+                        <div className="tray-row">
+                          <button
+                            type="button"
+                            className="btn-primary small"
+                            disabled={busy || session.status === "running"}
+                            onClick={() => void switchRuntimeProfile(handoffTarget)}
+                            data-testid="switch-profile-confirm"
+                          >
+                            {busy ? "切换中…" : `切到 ${handoffTarget.label}`}
+                          </button>
+                        </div>
+                      ) : null}
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <span className="tray-note">要换到别家的模型，新开一个会话。</span>
+              )}
             </>
           ) : (
             <>
@@ -194,9 +311,10 @@ export function SessionOptionsBar({
         {!botChat && <>
         <button
           type="button"
-          className="seg-btn"
+          className={session.pendingHandoff ? "seg-btn seg-btn-handoff" : "seg-btn"}
           aria-expanded={tray === "model"}
           disabled={disabled || !choices}
+          title={session.pendingHandoff ? `下次发送消息时将从 ${session.pendingHandoff.fromLabel} 自动交接上下文` : undefined}
           onClick={() => setTray((t) => (t === "model" ? null : "model"))}
           onContextMenu={(e) => {
             // Right click: the same models, as on the tiles elsewhere.
@@ -207,6 +325,7 @@ export function SessionOptionsBar({
         >
           <Mark profile={profile} small />
           <span>{label.main}</span>
+          {session.pendingHandoff && <span className="seg-handoff-pill" data-testid="pending-handoff-badge">待交接</span>}
           <IconChevronDown />
         </button>
         {model && model.efforts.length > 0 && (

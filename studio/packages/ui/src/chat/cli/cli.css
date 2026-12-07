@@ -23,6 +23,68 @@
 .msg-compaction-text { flex: none; max-width: 80%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .msg-compaction.failed { color: var(--chat-warn); }
 
+/* ---- in-place cross-runtime context handoff divider (2026-12-07) ----------------------------------------------- */
+
+.msg-handoff { display: flex; flex-direction: column; align-items: center; gap: 8px; margin: 8px 0; }
+.msg-handoff-row { width: 100%; display: flex; align-items: center; gap: 12px; font-size: 12px; color: var(--chat-dim); }
+.msg-handoff-pill {
+  flex: none; max-width: 92%; display: inline-flex; align-items: center; flex-wrap: wrap; justify-content: center; gap: 7px;
+  padding: 3px 11px; border-radius: 999px; background: var(--chat-hover); border: 1px solid var(--chat-hairline);
+}
+.msg-handoff-tag { display: inline-flex; align-items: center; gap: 5px; color: var(--chat-dim); }
+.msg-handoff-ep { display: inline-flex; align-items: center; gap: 5px; font-weight: 500; color: var(--chat-label); }
+.msg-handoff-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--chat-caption); flex: none; }
+.msg-handoff-ep.rt-codex { color: #7fb2ff; }
+.msg-handoff-ep.rt-codex .msg-handoff-dot { background: #7fb2ff; }
+.msg-handoff-ep.rt-claude { color: #e5996f; }
+.msg-handoff-ep.rt-claude .msg-handoff-dot { background: #e5996f; }
+.msg-handoff-ep.rt-dsh, .msg-handoff-ep.rt-deepseek { color: #86c5b9; }
+.msg-handoff-ep.rt-dsh .msg-handoff-dot, .msg-handoff-ep.rt-deepseek .msg-handoff-dot { background: #86c5b9; }
+.msg-handoff-ep.rt-antigravity { color: #b794f4; }
+.msg-handoff-ep.rt-antigravity .msg-handoff-dot { background: #b794f4; }
+.msg-handoff-ep.rt-pi { color: #f2b544; }
+.msg-handoff-ep.rt-pi .msg-handoff-dot { background: #f2b544; }
+:root[data-theme="light"] .msg-handoff-ep.rt-codex { color: #23436f; }
+:root[data-theme="light"] .msg-handoff-ep.rt-codex .msg-handoff-dot { background: #23436f; }
+:root[data-theme="light"] .msg-handoff-ep.rt-claude { color: #9a4a24; }
+:root[data-theme="light"] .msg-handoff-ep.rt-claude .msg-handoff-dot { background: #9a4a24; }
+:root[data-theme="light"] .msg-handoff-ep.rt-dsh, :root[data-theme="light"] .msg-handoff-ep.rt-deepseek { color: #2c6d63; }
+:root[data-theme="light"] .msg-handoff-ep.rt-dsh .msg-handoff-dot, :root[data-theme="light"] .msg-handoff-ep.rt-deepseek .msg-handoff-dot { background: #2c6d63; }
+:root[data-theme="light"] .msg-handoff-ep.rt-antigravity { color: #5b3b9c; }
+:root[data-theme="light"] .msg-handoff-ep.rt-antigravity .msg-handoff-dot { background: #5b3b9c; }
+:root[data-theme="light"] .msg-handoff-ep.rt-pi { color: #93570a; }
+:root[data-theme="light"] .msg-handoff-ep.rt-pi .msg-handoff-dot { background: #93570a; }
+.msg-handoff-arrow { color: var(--chat-caption); }
+.msg-handoff-sep { color: var(--chat-hairline); }
+.msg-handoff-toggle {
+  display: inline-flex; align-items: center; gap: 3px; border: 0; background: transparent; padding: 0 3px; border-radius: 4px;
+  font: inherit; font-size: 11.5px; color: var(--chat-caption); cursor: pointer; font-variant-numeric: tabular-nums;
+}
+.msg-handoff-toggle:hover { color: var(--chat-label); background: var(--chat-hover); }
+.msg-handoff-card {
+  width: 100%; max-width: 640px; padding: 10px 14px; border-radius: var(--r-l);
+  background: var(--chat-code-bg); border: 1px solid var(--chat-hairline);
+  display: flex; flex-direction: column; gap: 8px; font-size: 12px; color: var(--chat-dim);
+}
+.msg-handoff-card-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 11.5px; color: var(--chat-caption); }
+.msg-handoff-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.msg-handoff-chip {
+  padding: 2px 8px; border-radius: var(--r-m); background: var(--chat-hover); border: 1px solid var(--chat-hairline);
+  font-size: 11.5px; color: var(--chat-dim);
+}
+.msg-handoff-chip strong { color: var(--chat-label); font-weight: 500; }
+.msg-handoff-raw-wrap { display: flex; flex-direction: column; gap: 6px; }
+.msg-handoff-raw-btn {
+  align-self: flex-start; border: 0; background: transparent; padding: 0; font: inherit; font-size: 11.5px;
+  color: var(--chat-brand); cursor: pointer;
+}
+.msg-handoff-raw-btn:hover { text-decoration: underline; }
+.msg-handoff-raw {
+  margin: 0; padding: 8px 10px; max-height: 240px; overflow: auto; border-radius: var(--r-m);
+  background: var(--bg); border: 1px solid var(--chat-hairline); font-family: var(--font-code);
+  font-size: 11.5px; line-height: 18px; color: var(--chat-dim); white-space: pre-wrap; word-break: break-word;
+}
+
 /* ---- a command's output --------------------------------------------------------------------------------------- */
 
 .msg-command { display: flex; flex-direction: column; border: 1px solid var(--chat-hairline); border-radius: var(--r-l); background: var(--chat-code-bg); overflow: hidden; }

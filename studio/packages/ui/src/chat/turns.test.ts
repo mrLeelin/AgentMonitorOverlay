@@ -26,6 +26,45 @@ const tool = (kind: "read" | "command" | "edit" | "search", summary: string, t?:
 });
 
 describe("buildTranscript", () => {
+  it("surfaces the latest step list at its place in the conversation and keeps prior tool calls", () => {
+    const codex: SessionItem = { ...base("t1"), type: "tool", kind: "plan", name: "update_plan", status: "completed", summary: "1/2 已完成", detail: "先检查输出\n✓ 读计划\n→ 运行验证\n  记录结果" };
+    const previous: SessionItem = { ...base("t2"), type: "tool", kind: "plan", name: "update_plan", status: "completed", summary: "0/2 已完成", input: "→ 读计划\n○ 运行验证" };
+    const latest: SessionItem = { ...previous, ...base("t2"), summary: "1/2 已完成", input: "✓ 读计划\n→ 运行验证" };
+    const unstructured: SessionItem = { ...base("t2"), type: "tool", kind: "plan", name: "todo_write", status: "completed", summary: "更新待办", input: "{}" };
+    const [first, second] = buildTranscript([turn("t1"), user("执行", "t1"), codex, turn("t2", "running"), user("再执行一次", "t2"), previous, latest, unstructured], true);
+    expect(first!.rows).toMatchObject([{ kind: "item", item: codex, plan: { completed: 1, explanation: "先检查输出", steps: [{ title: "读计划", status: "completed" }, { title: "运行验证\n  记录结果", status: "in-progress" }] } }]);
+    expect(second!.rows).toMatchObject([{ kind: "group", members: [previous] }, { kind: "item", item: latest, plan: { completed: 1 } }, { kind: "group", members: [unstructured], closed: false }]);
+  });
+
+  it("keeps truncated and cleared step lists in ordinary tool history", () => {
+    const plan: SessionItem = { ...base("t1"), type: "tool", kind: "plan", name: "update_plan", status: "completed", summary: "0/2 已完成", detail: "→ 运行验证\n…" };
+    const valid: SessionItem = { ...plan, ...base("t2"), detail: "→ 运行验证\n○ 整理结果" };
+    const cleared: SessionItem = { ...plan, ...base("t2"), detail: "", summary: "0/0 已完成" };
+    const [first, second] = buildTranscript([turn("t1"), plan, turn("t2"), valid, cleared], false);
+    expect(first!.rows).toMatchObject([{ kind: "group", members: [plan] }]);
+    expect(second!.rows).toMatchObject([{ kind: "group", members: [valid, cleared] }]);
+  });
+
+  it("shows just the latest standalone plan message and preserves the regular reply", () => {
+    const first = agent("```amo-plan\n→ 检查记录\n○ 查看清单\n```", "t1");
+    const latest = agent("```amo-plan\r\n✓ 检查记录\r\n→ 查看清单\r\n```", "t1");
+    const reply = agent("使用说明\n\n```amo-plan\n✓ 检查记录\n```", "t1");
+    const runningItems = [turn("t1", "running"), user("试一下", "t1"), first, tool("read", "session items", "t1"), latest];
+    const [running] = buildTranscript(runningItems, true);
+    expect(running!.answer).toBeNull();
+    expect(running!.rows).toMatchObject([{ kind: "group" }, { kind: "item", item: latest, plan: { completed: 1 } }]);
+    const [finished] = buildTranscript([turn("t1"), ...runningItems.slice(1), reply], false);
+    expect(finished!.answer).toBe(reply);
+    expect(finished!.rows).toHaveLength(2);
+  });
+
+  it("leaves an invalid plan block as ordinary conversation", () => {
+    const invalid = agent("```amo-plan\n- 这不是有效的步骤状态\n```", "t1");
+    const [segment] = buildTranscript([turn("t1"), invalid], false);
+    expect(segment!.answer).toBe(invalid);
+    expect(segment!.rows).toHaveLength(0);
+  });
+
   it("keeps CLI records in sight: compaction and command output at the end, no rows for background commands or suggestions", () => {
     const compaction: SessionItem = { ...base("t2"), type: "compaction", state: "completed", beforeTokens: 12000 };
     const output: SessionItem = { ...base("t3"), type: "command", name: "cost", output: "Total cost: $0" };
@@ -39,6 +78,31 @@ describe("buildTranscript", () => {
     expect(segs[1]!.tail).toEqual([compaction]);
     expect(segs[1]!.rows).toEqual([]);
     expect(segs[2]!.tail).toEqual([output]);
+  });
+
+  it("keeps in-place handoff dividers visible in the turn tail", () => {
+    const handoff: SessionItem = {
+      ...base(),
+      type: "handoff",
+      fromRuntime: "codex",
+      fromProfileId: "codex",
+      fromLabel: "Codex",
+      fromModel: "gpt-5.4",
+      toRuntime: "claude",
+      toProfileId: "claude",
+      toLabel: "Claude",
+      toModel: "claude-opus-4-6",
+      digestChars: 4200,
+      initialRequest: true,
+      recentTurns: 3,
+      editedFiles: 2,
+      omittedTurns: 0,
+    };
+    const items = [turn("t1"), user("先查问题", "t1"), agent("查完了", "t1"), handoff, turn("t2"), user("继续修", "t2"), agent("修好了", "t2")];
+    const segs = buildTranscript(items, false);
+    expect(segs).toHaveLength(2);
+    expect(segs[0]!.tail).toEqual([handoff]);
+    expect(segs[1]!.inputs[0]).toMatchObject({ type: "user", text: "继续修" });
   });
 
   it("splits a turn into the message, the work, the answer", () => {

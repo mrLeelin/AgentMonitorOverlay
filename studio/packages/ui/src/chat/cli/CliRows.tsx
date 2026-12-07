@@ -13,6 +13,7 @@ import { formatDuration, formatTokens } from "../turns.js";
 // command that ran without the model, a notice (with how often it came), and images a tool showed.
 
 type CompactionItem = Extract<SessionItem, { type: "compaction" }>;
+type HandoffItem = Extract<SessionItem, { type: "handoff" }>;
 type CommandItem = Extract<SessionItem, { type: "command" }>;
 type NoticeItem = Extract<SessionItem, { type: "notice" }>;
 
@@ -30,6 +31,89 @@ export function CompactionRow({ item }: { item: CompactionItem }) {
       <span className="msg-compaction-rule" aria-hidden="true" />
       <span className={`msg-compaction-text${item.state === "running" ? " shimmer" : ""}`}>{compactionLabel(item)}</span>
       <span className="msg-compaction-rule" aria-hidden="true" />
+    </div>
+  );
+}
+
+function handoffEndpointLabel(label: string, model?: string): string {
+  if (!model) return label;
+  const trimmed = model.trim();
+  if (!trimmed || trimmed.toLowerCase() === label.toLowerCase()) return label;
+  return trimmed;
+}
+
+function formatDigestSize(chars: number): string {
+  if (chars >= 1000) return `${(chars / 1000).toFixed(1)}k`;
+  return `${chars}`;
+}
+
+/** Quiet in-place cross-runtime handoff divider; clicking the digest pill reveals what context was carried over. */
+export function HandoffRow({ item }: { item: HandoffItem }) {
+  const [open, setOpen] = useState(false);
+  const [showRaw, setShowRaw] = useState(false);
+  const fromName = handoffEndpointLabel(item.fromLabel, item.fromModel);
+  const toName = handoffEndpointLabel(item.toLabel, item.toModel);
+  const hasDigest = item.digestChars > 0 && (item.recentTurns > 0 || item.editedFiles > 0 || !!item.initialRequest);
+  return (
+    <div className="msg-handoff" data-testid="handoff-divider">
+      <div className="msg-handoff-row">
+        <span className="msg-compaction-rule" aria-hidden="true" />
+        <div className="msg-handoff-pill">
+          <span className="msg-handoff-tag">
+            <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path d="M3 5.5h10M10.5 3 13 5.5 10.5 8M13 10.5H3M5.5 8 3 10.5 5.5 13" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+            上下文交接
+          </span>
+          <span className={`msg-handoff-ep rt-${item.fromRuntime}`} title={`${item.fromLabel}${item.fromModel ? ` · ${item.fromModel}` : ""}`}>
+            <span className="msg-handoff-dot" aria-hidden="true" />
+            {fromName}
+          </span>
+          <span className="msg-handoff-arrow" aria-hidden="true">→</span>
+          <span className={`msg-handoff-ep rt-${item.toRuntime}`} title={`${item.toLabel}${item.toModel ? ` · ${item.toModel}` : ""}`}>
+            <span className="msg-handoff-dot" aria-hidden="true" />
+            {toName}
+          </span>
+          {hasDigest && (
+            <>
+              <span className="msg-handoff-sep" aria-hidden="true">·</span>
+              <button
+                type="button"
+                className="msg-handoff-toggle"
+                aria-expanded={open}
+                onClick={() => setOpen((v) => !v)}
+                data-testid="handoff-digest-toggle"
+              >
+                已携带 {formatDigestSize(item.digestChars)} 前情
+                {open ? <IconChevronUp /> : <IconChevronDown />}
+              </button>
+            </>
+          )}
+        </div>
+        <span className="msg-compaction-rule" aria-hidden="true" />
+      </div>
+      {open && hasDigest && (
+        <div className="msg-handoff-card" data-testid="handoff-digest-card">
+          <div className="msg-handoff-card-head">
+            <span>已自动隐藏注入给 {item.toLabel}{item.toModel ? ` · ${item.toModel}` : ""}</span>
+            {item.omittedTurns > 0 && <span>已省略更早 {item.omittedTurns} 轮</span>}
+          </div>
+          <div className="msg-handoff-chips">
+            {item.initialRequest && <span className="msg-handoff-chip"><strong>初始需求</strong> ×1</span>}
+            {item.recentTurns > 0 && <span className="msg-handoff-chip"><strong>近期对话</strong> 最近 {item.recentTurns} 轮</span>}
+            {item.editedFiles > 0 && <span className="msg-handoff-chip"><strong>改动文件</strong> {item.editedFiles} 个</span>}
+            <span className="msg-handoff-chip"><strong>已剔除</strong> 思考过程 / 原始工具态</span>
+          </div>
+          {item.digestText && (
+            <div className="msg-handoff-raw-wrap">
+              <button type="button" className="msg-handoff-raw-btn" onClick={() => setShowRaw((v) => !v)}>
+                {showRaw ? "收起完整前情文本" : "查看完整前情文本"}
+              </button>
+              {showRaw && <pre className="msg-handoff-raw">{item.digestText}</pre>}
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }

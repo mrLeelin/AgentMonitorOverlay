@@ -1,4 +1,5 @@
 import type { SessionItem, ToolKind, TurnUsage } from "@amo-studio/protocol";
+import { readExecutionPlan, type ExecutionPlan } from "./execution-plan.js";
 
 // How a session's items read as a conversation, after DSH's chat (ui-chat conversation-nodes):
 // each turn is the person's message, the work (thinking and tool calls, foldable), the final answer and a footer.
@@ -12,7 +13,7 @@ export type ApprovalItem = Extract<SessionItem, { type: "approval" }>;
 /** Rows that live inside a work group. A pending approval is not one: it stands on its own until answered. */
 export type ProcessMember = ReasoningItem | ToolItem | Extract<SessionItem, { type: "subagent" }> | ApprovalItem;
 
-export type Row = { kind: "group"; key: string; members: ProcessMember[]; closed: boolean } | { kind: "item"; key: string; item: SessionItem };
+export type Row = { kind: "group"; key: string; members: ProcessMember[]; closed: boolean } | { kind: "item"; key: string; item: SessionItem; plan?: ExecutionPlan };
 
 export interface Segment {
   key: string;
@@ -41,8 +42,8 @@ const isEmpty = (item: SessionItem) => (item.type === "reasoning" && !item.strea
 /** Items that are not rows: a turn's metadata, background commands (listed above the composer), suggestions. */
 const isRowless = (item: SessionItem) => item.type === "turn" || item.type === "background" || item.type === "suggestion";
 
-/** What always shows at the end of a turn, folded or not: errors, notices, a compaction, a command's output. */
-const isTail = (item: SessionItem) => item.type === "error" || item.type === "notice" || item.type === "compaction" || item.type === "command";
+/** What always shows at the end of a turn, folded or not: errors, notices, a compaction, a handoff, a command's output. */
+const isTail = (item: SessionItem) => item.type === "error" || item.type === "notice" || item.type === "compaction" || item.type === "handoff" || item.type === "command";
 
 /** Work and replies: what an orphan stretch (below) is made of. Errors and notices without a turn stay with the turn before. */
 const isWork = (item: SessionItem) => item.type === "reasoning" || item.type === "tool" || item.type === "subagent" || item.type === "agent";
@@ -91,15 +92,33 @@ export function buildTranscript(items: readonly SessionItem[], sessionRunning: b
     while (end > 0 && isTail(body[end - 1]!)) end--;
     const tail = body.slice(end);
     const work = body.slice(0, end);
+    const plans = new Map<SessionItem, ExecutionPlan>();
+    let lastPlan: SessionItem | undefined;
+    for (const item of work) {
+      const plan = readExecutionPlan(item);
+      if (!plan) continue;
+      plans.set(item, plan);
+      lastPlan = item;
+    }
     const handback = handbackReply(work.at(-1));
     if (handback) work.pop();
-    const answer = handback ?? (work.at(-1)?.type === "agent" ? (work.pop() as AgentItem) : null);
+    const lastWork = work.at(-1);
+    const answer = handback ?? (lastWork?.type === "agent" && !plans.has(lastWork) ? (work.pop() as AgentItem) : null);
 
     const rows: Row[] = [];
     let group: Extract<Row, { kind: "group" }> | null = null;
     let began = false;
     let interleaved = false;
     for (const item of work) {
+      const plan = plans.get(item);
+      if (item === lastPlan && plan?.steps.length) {
+        group = null;
+        began = true;
+        rows.push({ kind: "item", key: item.id, item, plan });
+        continue;
+      }
+      // Older tool calls stay in work history. Older standalone updates are superseded by the same card.
+      if (plan && item.type === "agent") continue;
       if (isMember(item)) {
         if (!group) {
           group = { kind: "group", key: `g-${item.id}`, members: [], closed: true };

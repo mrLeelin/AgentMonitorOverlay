@@ -1,11 +1,12 @@
 import { createContext, memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Annotation, ApprovalDecision, Session, SessionItem, TurnCharge, TurnUsage } from "@amo-studio/protocol";
-import { splitAnnotationRefs, splitRoleUpdate } from "@amo-studio/protocol";
+import { splitAnnotationRefs, splitHandoffContext, splitRoleUpdate } from "@amo-studio/protocol";
 import { Markdown } from "../lib/markdown.js";
 import { TaskRunner } from "../board/TaskRunner.js";
 import { copyText } from "../host/client.js";
 import { IconCheck, IconChevronDown, IconChevronRight, IconCopy, IconEdit, IconTerminal, IconSparkle } from "./icons.js";
 import { ProcessGroup, Shimmer, MemberRow } from "./ProcessRows.js";
+import { ExecutionPlanCard } from "./ExecutionPlanCard.js";
 import { buildTranscript, foldable, formatDuration, formatTokens, outputSpeed, segmentMembers, turnLabel, windowStart, type AgentItem, type ApprovalItem, type Row, type Segment, type TurnItem } from "./turns.js";
 import type { TranscriptView } from "./prefs.js";
 import { AttachLink, MessageFiles, MessageImages } from "../attach/MessageAttachments.js";
@@ -26,7 +27,7 @@ function mentionBrief(blocks: string): string {
 }
 import { TurnChanges } from "../files/ChangedFiles.js";
 import { QuestionRecord } from "./questions/QuestionRecord.js";
-import { CommandRecord, CompactionRow, NoticeRow } from "./cli/CliRows.js";
+import { CommandRecord, CompactionRow, HandoffRow, NoticeRow } from "./cli/CliRows.js";
 import { RowBoundary } from "../lib/ErrorBoundary.js";
 import { pinScroll } from "../lib/scrollPin.js";
 
@@ -222,6 +223,7 @@ function TurnView({
   const folded = canFold && !unfolded;
   const finished = !seg.running;
   const flat = view === "verbose" || (view === "detailed" && seg.running);
+  const visibleRows = folded ? seg.rows.filter((row) => latest && row.kind === "item" && row.plan) : seg.rows;
   return (
     <section className="turn" data-testid="turn" data-key={seg.key} data-recent={recent || undefined} data-running={seg.running || undefined} data-folded={folded || undefined}>
       {seg.inputs.map((item) => (item.type === "user" ? <UserBubble key={item.id} item={item} /> : null))}
@@ -238,11 +240,11 @@ function TurnView({
           {canFold && <span className="turn-fold-chev" aria-hidden="true">{folded ? <IconChevronRight /> : <IconChevronDown />}</span>}
         </button>
       )}
-      {!folded && seg.rows.length > 0 && (
+      {visibleRows.length > 0 && (
         <div className="turn-work">
-          {seg.rows.map((row) => (
-            <RowBoundary key={row.key}>
-              <RowView row={row} view={view} flat={flat} busy={busy} highlights={highlights} onApprove={onApprove} onJump={onJump} />
+          {visibleRows.map((row) => (
+            <RowBoundary key={row.kind === "item" && row.plan ? "execution-plan" : row.key}>
+              <RowView row={row} view={view} flat={flat} running={seg.running} busy={busy} highlights={highlights} onApprove={onApprove} onJump={onJump} />
             </RowBoundary>
           ))}
         </div>
@@ -256,11 +258,13 @@ function TurnView({
             <QuestionRecord key={row.key} item={row.item} />
           ) : row.kind === "item" && row.item.type === "compaction" ? (
             <CompactionRow key={row.key} item={row.item} />
+          ) : row.kind === "item" && row.item.type === "handoff" ? (
+            <HandoffRow key={row.key} item={row.item} />
           ) : null,
         )}
       {seg.answer && <AgentReply item={seg.answer} highlights={highlights(seg.answer.id)} />}
       {finished && <TurnChanges items={segmentMembers(seg)} />}
-      {seg.tail.map((item) => (
+      {seg.tail.filter((item) => item.type !== "handoff").map((item) => (
         <RowBoundary key={item.id}>
           <StandaloneItem item={item} busy={busy} highlights={highlights} onApprove={onApprove} />
         </RowBoundary>
@@ -278,6 +282,11 @@ function TurnView({
           always={latest}
         />
       )}
+      {seg.tail.filter((item) => item.type === "handoff").map((item) => (
+        <RowBoundary key={item.id}>
+          <HandoffRow item={item} />
+        </RowBoundary>
+      ))}
     </section>
   );
 }
@@ -286,6 +295,7 @@ function RowView({
   row,
   view,
   flat,
+  running,
   busy,
   highlights,
   onApprove,
@@ -294,6 +304,7 @@ function RowView({
   row: Row;
   view: TranscriptView;
   flat: boolean;
+  running: boolean;
   busy: boolean;
   highlights(id: string): Annotation[];
   onApprove: TranscriptProps["onApprove"];
@@ -304,6 +315,7 @@ function RowView({
     if (row.members.length === 1 && row.members[0]!.type === "reasoning") return <MemberRow item={row.members[0]!} view={view} onJump={onJump} />;
     return <ProcessGroup members={row.members} closed={row.closed} view={view} flat={flat || (view === "detailed" && !row.closed)} onJump={onJump} />;
   }
+  if (row.plan) return <ExecutionPlanCard plan={row.plan} running={running} />;
   return <StandaloneItem item={row.item} busy={busy} highlights={highlights} onApprove={onApprove} />;
 }
 
@@ -329,6 +341,8 @@ function StandaloneItem({ item, busy, highlights, onApprove }: { item: SessionIt
       return item.id.startsWith("bot-reply:") ? <BotReply item={item} /> : <NoticeRow item={item} />;
     case "compaction":
       return <CompactionRow item={item} />;
+    case "handoff":
+      return <HandoffRow item={item} />;
     case "command":
       return <CommandRecord item={item} />;
     default:
@@ -344,7 +358,8 @@ function StandaloneItem({ item, busy, highlights, onApprove }: { item: SessionIt
 function UserBubble({ item }: { item: Extract<SessionItem, { type: "user" }> }) {
   const link = useContext(AttachLink);
   const fileLinks = useFileLinks();
-  const { text: sent, update } = splitRoleUpdate(item.text);
+  const { text: withoutHandoff } = splitHandoffContext(item.text);
+  const { text: sent, update } = splitRoleUpdate(withoutHandoff);
   const { text: own, refs: annotations } = splitAnnotationRefs(sent);
   const { text: withRefs, refs } = splitFileRefItems(own);
   // Its @ names (快速提交 among them) coloured as in the composer; what the message told the model of them on hover.
