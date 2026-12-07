@@ -585,7 +585,7 @@ function UiPage({ link, onOpenRemote }: { link: HostLink; onOpenRemote?: () => v
         <SettingField label="发送后跳到最新" htmlFor={scrollOnSendId} hint="在输入框发出消息后，对话直接跳到最末尾并跟着回复往下走，不管之前看到哪里。关闭后停在原来看的位置。">
           <SettingSwitch id={scrollOnSendId} checked={jumpOnSend} onChange={setScrollOnSend} ariaLabel="发送后跳到最新" testId="scroll-on-send" />
         </SettingField>
-        <SettingField label="建议的下一句" htmlFor={suggestionsId} badge={<span className="settings-pill">仅 Claude</span>} hint="Claude 会话每轮回答后，在输入框上方给出建议的下一句，点一下填进输入框。默认关闭：每轮会多一次很小的模型请求。">
+        <SettingField label="建议的下一句" htmlFor={suggestionsId} hint="Claude 或 Codex 完成一轮回复后，在空输入框中预测下一条消息，按 Tab 或右方向键填入（不自动发送），Esc 忽略。默认关闭：每次预测会产生一次额外的缓存请求。需要 Codex 0.165+。">
           <SettingSwitch
             id={suggestionsId}
             checked={chat.settings.promptSuggestions}

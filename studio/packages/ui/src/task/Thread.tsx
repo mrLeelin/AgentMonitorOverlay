@@ -41,7 +41,7 @@ import { unansweredPrompt } from "./takeBack.js";
 import type { AnnotationRefs } from "../review/annotationRefs.js";
 import { pendingQuestion } from "../chat/questions/flow.js";
 import { SlashMenu, useSlashCommands } from "../chat/cli/SlashMenu.js";
-import { BackgroundTasks, latestSuggestion, SuggestionChips } from "../chat/cli/ComposerExtras.js";
+import { BackgroundTasks, latestSuggestionItem } from "../chat/cli/ComposerExtras.js";
 import { useChatSettings } from "../chat/cli/chatSettings.js";
 import { openReview } from "../gitreview/open.js";
 import { awaitsPerson, useMarkSessionSeen, useSessionSeen } from "../lib/sessionSeen.js";
@@ -217,7 +217,9 @@ export function Thread({ link, bots, botsEnabled, botBlock, emptyBot, botChat = 
   // `/` opens commands and skills; `$` completes skill mentions at the caret.
   const slash = useSlashCommands({ link, session, text: draft, setText: setDraft, actions: mentions.actions, onComplete: (caret) => requestAnimationFrame(() => input.current?.setSelectionRange(caret, caret)), onRun: (command, args) => void runCommand(command, args) });
   const chat = useChatSettings(link);
-  const suggestion = useMemo(() => latestSuggestion(items), [items]);
+  const suggestionItem = useMemo(() => latestSuggestionItem(items), [items]);
+  const [dismissedSuggestionId, setDismissedSuggestionId] = useState<string | null>(null);
+  useEffect(() => setDismissedSuggestionId(null), [session?.id]);
   const compacting = useMemo(() => items.some((i) => i.type === "compaction" && i.state === "running"), [items]);
   const resetAttach = attach.reset;
   useEffect(() => resetAttach(), [session?.id, resetAttach]);
@@ -432,6 +434,28 @@ export function Thread({ link, bots, botsEnabled, botBlock, emptyBot, botChat = 
   const attachHold = attach.uploading ? "图片上传中…" : attach.failed ? "有图片上传失败，移除后再发送" : "";
   const referring = !isRevising && (annotationRefs?.list.length ?? 0) > 0;
   const canSend = !readOnly && !blocked && !attachHold && (!!draft.trim() || (!attach.empty && !isRevising) || referring);
+  const activeSuggestion =
+    suggestionItem &&
+    dismissedSuggestionId !== suggestionItem.id &&
+    chat.settings.promptSuggestions &&
+    !generating &&
+    !readOnly &&
+    !blocked &&
+    !planReview &&
+    !asked &&
+    !decision &&
+    !draft &&
+    attach.empty &&
+    !referring
+      ? suggestionItem
+      : null;
+  function acceptSuggestion(text: string) {
+    setDraft(text);
+    requestAnimationFrame(() => {
+      input.current?.focus();
+      input.current?.setSelectionRange(text.length, text.length);
+    });
+  }
 
   /** "要修改": text already typed goes at once; otherwise the composer collects it. */
   async function revise(feedback: string): Promise<boolean> {
@@ -808,15 +832,6 @@ ${d}` : restored));
           <BackgroundTasks link={link} sessionId={session.id} items={items} readOnly={readOnly || isRemote} onError={(text) => onError?.(text)} />
           {!readOnly && !isRemote && <WakeBar link={link} session={session} />}
           {!readOnly && !isRemote && <ContextHint link={link} session={session} context={stats.context} items={items} busy={generating || compacting} onCompact={() => void runCommand(COMPACT, "")} />}
-          {suggestion && chat.settings.promptSuggestions && !generating && !readOnly && !planReview && !draft.trim() && (
-            <SuggestionChips
-              text={suggestion}
-              onPick={(text) => {
-                setDraft(text);
-                requestAnimationFrame(() => input.current?.focus());
-              }}
-            />
-          )}
           {!archived && onDelivery && !readOnly && !blocked && items.filter((item): item is Extract<SessionItem, { type: "user" }> => item.type === "user" && !!item.fromPerson && !!item.afterTurn && item.delivery === "held").map((item) => (
             <QueuedMessage key={item.id} item={item} sessionId={session.id} link={link} remote={isRemote} onSend={() => deliver(item.id, "now")} onError={onError} />
           ))}
@@ -851,7 +866,7 @@ ${d}` : restored));
                 onOpenSkill={slash.openSkill}
                 disabled={readOnly}
                 rows={2}
-                placeholder={placeholder}
+                placeholder={activeSuggestion ? "" : placeholder}
                 onKeyDown={(e) => {
                   if (slash.onKeyDown(e)) return;
                   if (mentions.onKeyDown(e)) return;
@@ -860,6 +875,18 @@ ${d}` : restored));
                     setRevising(null);
                     return;
                   }
+                  if (activeSuggestion && !e.nativeEvent.isComposing && !e.ctrlKey && !e.metaKey && !e.altKey) {
+                    if ((e.key === "Tab" && !e.shiftKey) || (e.key === "ArrowRight" && !e.shiftKey)) {
+                      e.preventDefault();
+                      acceptSuggestion(activeSuggestion.text);
+                      return;
+                    }
+                    if (e.key === "Escape") {
+                      e.preventDefault();
+                      setDismissedSuggestionId(activeSuggestion.id);
+                      return;
+                    }
+                  }
                   const action = chatEnterAction(e, enterMode, newline, multiline);
                   if (action && (action !== "opposite" || (sendsNow && canInsert))) {
                     e.preventDefault();
@@ -867,6 +894,21 @@ ${d}` : restored));
                   }
                 }}
               />
+              {activeSuggestion && (
+                <div className="composer-suggestion-ghost" data-testid="prompt-suggestion-ghost">
+                  <span className="composer-suggestion-text">{activeSuggestion.text}</span>
+                  <button
+                    type="button"
+                    className="composer-suggestion-tab"
+                    data-testid="prompt-suggestion-accept"
+                    title="按 Tab 或右方向键填入输入框（不自动发送），Esc 忽略"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => acceptSuggestion(activeSuggestion.text)}
+                  >
+                    Tab
+                  </button>
+                </div>
+              )}
             </div>
             <MentionList mentions={mentions} />
             <SlashMenu slash={slash} />

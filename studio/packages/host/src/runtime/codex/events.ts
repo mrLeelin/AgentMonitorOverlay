@@ -36,7 +36,7 @@ export class CodexEvents {
     /** account/rateLimits/updated: the profile's quota as the server last told it. */
     private readonly onRateLimits: (profileId: Id, limits: { primary: CodexRateWindow; secondary: CodexRateWindow }) => void,
     /** A turn ended (completed, interrupted or failed): steered messages it never read go on as the next turn. */
-    private readonly afterTurn: (sessionId: Id) => void = () => undefined,
+    private readonly afterTurn: (sessionId: Id, completed?: { threadId: string; nativeTurnId: string; turnId: string }) => void = () => undefined,
     private readonly turnCharges?: CodexTurnCharges,
   ) {}
 
@@ -148,17 +148,21 @@ export class CodexEvents {
             if (charge) this.core.updateItem(id, (it) => it.type === "turn" && it.state === "completed" ? { ...it, charge } : it);
           }).catch((err: unknown) => this.core.log(`could not record Codex turn charge: ${String(err)}`));
         }
+        const awaitingAnswer = s.kind !== "sub" && this.asks.openAsync(s.id).length > 0;
         if (turn.status === "failed") {
           this.core.appendItem(s.id, { type: "error", message: turn.error?.message ?? "turn failed" }, { method: n.method, turnId });
           this.core.setStatus(s.id, "error");
-        } else if (s.kind !== "sub" && this.asks.openAsync(s.id).length) {
+        } else if (awaitingAnswer) {
           // Told even when 等待回答 was the status already (asked mid-turn), for what waits for the turn to end: 立即发送
           // across purposes, the inbox (2026-11-17: no event came, so one waited 15 s and the person's message for good).
           this.core.updateSession(s.id, { status: "awaiting-answer" });
         } else {
           this.core.setStatus(s.id, s.kind !== "sub" ? "idle" : turn.status === "interrupted" ? "interrupted" : "completed");
         }
-        if (s.kind !== "sub") this.afterTurn(s.id);
+        if (s.kind !== "sub") {
+          const completed = turn.status === "completed" && !awaitingAnswer ? { threadId: n.params.threadId, nativeTurnId: n.params.turn.id, turnId } : undefined;
+          this.afterTurn(s.id, completed);
+        }
         return;
       }
       case "item/started":

@@ -143,5 +143,19 @@
 }
 .suggestion-chip:hover { color: var(--chat-label); border-color: color-mix(in srgb, var(--chat-brand) 45%, var(--chat-input-border)); }
 
+.composer-suggestion-ghost {
+  position: absolute; inset: 0; padding: 4px 16px; overflow: hidden; pointer-events: none;
+  font: inherit; font-size: 14px; line-height: 22px; color: var(--chat-caption, var(--text-faint));
+  white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.studio-workbench .composer-card > .chat-input .composer-suggestion-ghost { padding: 12px 16px 8px; }
+.composer-suggestion-tab {
+  display: inline-flex; align-items: center; justify-content: center; vertical-align: baseline;
+  margin-left: 6px; padding: 0 5px; height: 18px; border: 1px solid var(--border); border-radius: 4px;
+  background: var(--chip); color: var(--text-dim); font: inherit; font-size: 11px; line-height: 16px;
+  pointer-events: auto; cursor: pointer; user-select: none;
+}
+.composer-suggestion-tab:hover { color: var(--text); border-color: var(--border-strong); background: var(--panel-raised); }
+
 .composer-stats .compact-btn { height: auto; padding: 0 4px; color: var(--chat-brand); font-size: 11.5px; }
 .composer-stats .compact-btn:disabled { color: var(--chat-caption); cursor: default; }

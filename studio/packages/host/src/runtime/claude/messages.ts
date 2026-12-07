@@ -1,6 +1,7 @@
 import type { SDKMessage, SlashCommand as SdkSlashCommand } from "@anthropic-ai/claude-agent-sdk";
 import type { BackgroundState, Id } from "@amo-studio/protocol";
 import { readChatSettings } from "../chat-settings.js";
+import { cleanPromptSuggestion, shouldSuggestForSession } from "../prompt-suggestion.js";
 import { localCommandText } from "./commands.js";
 import type { ClaudeCore } from "./core.js";
 import { QUESTION_TOOLS, type Live } from "./live.js";
@@ -174,8 +175,10 @@ export class ClaudeMessages {
       case "system":
         return this.onSystem(sessionId, live, m);
       case "prompt_suggestion": {
-        const text = (m as { suggestion?: string }).suggestion?.trim();
-        if (text && readChatSettings(this.core.store).promptSuggestions) this.core.appendItem(sessionId, { type: "suggestion", text: text.slice(0, 500) }, { method: "prompt_suggestion" });
+        if (live.running || !readChatSettings(this.core.store).promptSuggestions) return;
+        if (!shouldSuggestForSession(this.core.store.getSession(sessionId))) return;
+        const text = cleanPromptSuggestion(this.core.store, sessionId, (m as { suggestion?: string }).suggestion);
+        if (text) this.core.appendItem(sessionId, { type: "suggestion", text }, { method: "prompt_suggestion" });
         return;
       }
       case "tool_use_summary": {

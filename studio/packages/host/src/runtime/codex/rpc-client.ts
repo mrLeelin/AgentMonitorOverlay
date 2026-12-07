@@ -6,11 +6,28 @@ import type { codex } from "@amo-studio/protocol";
 // JSON-RPC client for `codex app-server` over WebSocket with a capability token. One instance = one connection;
 // reconnecting is the caller's job (the server manager re-creates clients after a restart).
 
-// The stable generated schema omits this experimental request (Codex 0.167.2).
+// The stable generated schema omits these experimental requests (Codex 0.165+ / 0.167.2).
 // Goals start turns themselves, so their settings must be applied without a turn/start.
 export type ThreadSettingsUpdate = Pick<codex.v2.TurnStartParams, "threadId" | "model" | "effort" | "summary" | "approvalPolicy" | "approvalsReviewer" | "sandboxPolicy" | "serviceTier">;
-export type ClientMethod = codex.ClientRequest["method"] | "thread/settings/update";
-export type ParamsOf<M extends ClientMethod> = M extends "thread/settings/update" ? ThreadSettingsUpdate : Extract<codex.ClientRequest, { method: M }>["params"];
+export interface ThreadSampleParams {
+  threadId: string;
+  expectedTurnId: string;
+  prompt: string;
+  effort?: codex.ReasoningEffort | null;
+}
+export interface ThreadSampleResponse {
+  sourceTurnId: string;
+  responseId: string;
+  text: string | null;
+  inputTokens?: number | null;
+  cachedInputTokens?: number | null;
+  outputTokens?: number | null;
+}
+export type ClientMethod = codex.ClientRequest["method"] | "thread/settings/update" | "thread/sample";
+export type ParamsOf<M extends ClientMethod> =
+  M extends "thread/settings/update" ? ThreadSettingsUpdate
+  : M extends "thread/sample" ? ThreadSampleParams
+  : Extract<codex.ClientRequest, { method: M }>["params"];
 export type ServerNotification = codex.ServerNotification;
 export type ServerRequest = codex.ServerRequest;
 
@@ -20,6 +37,7 @@ export interface ResponseMap {
   "thread/goal/set": codex.v2.ThreadGoalSetResponse;
   "thread/goal/clear": codex.v2.ThreadGoalClearResponse;
   "thread/settings/update": Record<string, never>;
+  "thread/sample": ThreadSampleResponse;
   initialize: codex.InitializeResponse;
   "thread/start": codex.v2.ThreadStartResponse;
   "thread/resume": codex.v2.ThreadResumeResponse;

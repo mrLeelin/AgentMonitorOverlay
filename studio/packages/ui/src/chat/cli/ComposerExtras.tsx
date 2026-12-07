@@ -172,14 +172,19 @@ function BackgroundOutputView({ link, sessionId, taskId, running }: { link: Host
   );
 }
 
-/** The suggestion after the latest reply, while nothing has come after it. */
-export function latestSuggestion(items: readonly SessionItem[]): string | null {
+/** The suggestion item after the latest reply, while nothing has come after it. */
+export function latestSuggestionItem(items: readonly SessionItem[]): { id: string; text: string } | null {
   for (let i = items.length - 1; i >= 0; i--) {
     const it = items[i]!;
     if (it.type === "turn" || it.type === "background") continue;
-    return it.type === "suggestion" ? it.text : null;
+    return it.type === "suggestion" ? { id: it.id, text: it.text } : null;
   }
   return null;
+}
+
+/** The suggestion text after the latest reply, while nothing has come after it. */
+export function latestSuggestion(items: readonly SessionItem[]): string | null {
+  return latestSuggestionItem(items)?.text ?? null;
 }
 
 export function SuggestionChips({ text, onPick }: { text: string; onPick(text: string): void }) {

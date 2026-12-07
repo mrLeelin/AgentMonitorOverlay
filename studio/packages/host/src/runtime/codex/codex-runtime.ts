@@ -26,6 +26,8 @@ import type { SessionGoal, SessionGoalState, SessionGoalUpdate } from "@amo-stud
 import { RpcError } from "./rpc-client.js";
 import { codexReplyOnly } from "./reply-only.js";
 import type { BalanceAsk } from "../balance.js";
+import { readChatSettings } from "../chat-settings.js";
+import { cleanPromptSuggestion, CODEX_PROMPT_SUGGESTION_PROMPT, shouldSuggestForSession } from "../prompt-suggestion.js";
 import { CodexTurnCharges } from "./turn-charges.js";
 
 export { codexRetry, codexUsage, fastTier, reviewTarget } from "./account.js";
@@ -116,7 +118,7 @@ export class CodexRuntime extends RuntimeBase {
         const profile = this.options.profiles.find((p) => p.id === profileId);
         if (profile && profile.provider === null) this.usageCache.set(profile.id, codexUsage(profile, limits));
       },
-      (sessionId) => void this.afterTurn(sessionId),
+      (sessionId, completed) => void this.afterTurn(sessionId, completed),
       this.turnCharges,
     );
     this.asks.cancelStale();
@@ -546,27 +548,58 @@ export class CodexRuntime extends RuntimeBase {
    * The person's messages only (2026-11-17): one the inbox brought (a 传话, an answer…) goes back to it, held, and is
    * sent by its rules — after 停止, with the person's next message; before, it started the stopped session again.
    */
-  private async afterTurn(sessionId: Id): Promise<void> {
-    return this.withGoalMutation(sessionId, () => this.afterGoalTurn(sessionId));
+  private async afterTurn(sessionId: Id, completed?: { threadId: string; nativeTurnId: string; turnId: string }): Promise<void> {
+    const startedNext = await this.withGoalMutation(sessionId, () => this.afterGoalTurn(sessionId));
+    if (!startedNext && completed) void this.samplePromptSuggestion(sessionId, completed);
   }
 
-  private async afterGoalTurn(sessionId: Id): Promise<void> {
+  /** Best-effort next-prompt prediction via Codex experimental `thread/sample` (Codex 0.165+); older versions ignore quietly. */
+  private async samplePromptSuggestion(sessionId: Id, completed: { threadId: string; nativeTurnId: string; turnId: string }): Promise<void> {
+    if (!readChatSettings(this.store).promptSuggestions) return;
+    const session = this.store.getSession(sessionId);
+    if (!shouldSuggestForSession(session) || session!.status !== "idle" || session!.runtimeRef !== completed.threadId) return;
+    const st = this.state.get(sessionId);
+    if (st?.activeTurnId) return;
+    const beforeSeq = this.store.listItems(sessionId).at(-1)?.seq ?? 0;
+    try {
+      const handle = await this.handleFor(session!.profileId);
+      const res = await handle.client.request("thread/sample", {
+        threadId: completed.threadId,
+        expectedTurnId: completed.nativeTurnId,
+        prompt: CODEX_PROMPT_SUGGESTION_PROMPT,
+        effort: "low",
+      }, { timeoutMs: 15_000 });
+      if (!readChatSettings(this.store).promptSuggestions) return;
+      const fresh = this.store.getSession(sessionId);
+      if (!shouldSuggestForSession(fresh) || fresh!.status !== "idle" || fresh!.runtimeRef !== completed.threadId) return;
+      if (this.state.get(sessionId)?.activeTurnId) return;
+      const newer = this.store.listItems(sessionId).filter((it) => it.seq > beforeSeq);
+      if (newer.some((it) => it.type === "user" || it.type === "agent" || it.type === "suggestion")) return;
+      const text = cleanPromptSuggestion(this.store, sessionId, res?.text);
+      if (!text) return;
+      this.appendItem(sessionId, { type: "suggestion", text }, { method: "thread/sample", turnId: completed.turnId });
+    } catch (err) {
+      this.emit("log", `prompt suggestion skipped for ${sessionId}: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
+  private async afterGoalTurn(sessionId: Id): Promise<boolean> {
     const st = this.sessionState(sessionId);
     const steered = [...st.sent].filter(([, m]) => m.kind === "steer");
-    if (!steered.length) return;
+    if (!steered.length) return false;
     for (const [clientId] of steered) st.sent.delete(clientId);
     const left = steered.filter(([, m]) => {
       if (personsMessage(this.store.getItem(m.itemId))) return true;
       this.updateItem(m.itemId, (it) => (it.type === "user" ? withDelivery(it, "held") : it));
       return false;
     });
-    if (!left.length) return;
+    if (!left.length) return false;
     const lost = (from: number) => {
       for (const [, m] of left.slice(from)) this.updateItem(m.itemId, (it) => (it.type === "user" ? withDelivery(it, "unsent") : it));
     };
     const session = this.store.getSession(sessionId);
-    if (!session?.runtimeRef || session.archivedAt || session.writer !== "workbench") return lost(0);
-    try { this.requireLeadThread(session); } catch { return lost(0); }
+    if (!session?.runtimeRef || session.archivedAt || session.writer !== "workbench") { lost(0); return false; }
+    try { this.requireLeadThread(session); } catch { lost(0); return false; }
     const [firstId, first] = left[0]!;
     // The rest stay waiting (fresh entries, so a later afterTurn taking them on is seen): steered into the new turn
     // below, or on to the one after it when that turn ends first (its afterTurn).
@@ -587,20 +620,22 @@ export class CodexRuntime extends RuntimeBase {
     } catch (err) {
       this.emit("log", `could not send the unread messages of ${sessionId}: ${String(err)}`);
       for (const [clientId] of left) st.sent.delete(clientId);
-      return lost(0);
+      lost(0);
+      return false;
     }
     for (const [clientId, m] of rest) {
       if (st.sent.get(clientId) !== m) continue;
       // The new turn is over already (a short one): what is left starts the next.
-      if (!st.activeTurnId) return void this.afterTurn(sessionId);
+      if (!st.activeTurnId) { void this.afterTurn(sessionId); return true; }
       try {
         this.assertCurrentMessage(sessionId, m.itemId);
         await handle.client.request("turn/steer", { threadId: session.runtimeRef, expectedTurnId: st.activeTurnId, input: m.input, clientUserMessageId: clientId });
       } catch {
         if (!st.activeTurnId && st.sent.get(clientId) === m) void this.afterTurn(sessionId);
-        return;
+        return true;
       }
     }
+    return true;
   }
 
   /** Switches model, effort or permissions; Codex applies them from the next turn (a running turn keeps its own). */
