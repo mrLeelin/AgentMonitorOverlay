@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { PLANE_WORKTREE_RETENTION_DAYS, type PlaneWorktreeRetentionDays, type StudioWorktreeEntry, type StudioWorktreeState, type WorktreeSettings, type Workspace } from "@amo-studio/protocol";
 import { call, type HostLink } from "../host/client.js";
+import { openReview } from "../gitreview/open.js";
 import { ConfirmDialog } from "../lib/ConfirmDialog.js";
 import { Modal } from "../lib/Modal.js";
+import { copyWorktreePath, isSharedWorktree, openWorktreeCode, openWorktreeDir, SHARED_KIND_LABELS, sortSharedWorktrees, useHasVsCode } from "../worktrees/ProjectSharedTrees.js";
 import { SettingsPageActions } from "./PageActions.js";
 import { SettingField } from "./SettingField.js";
 import { WorktreesSettingsPanel } from "./WorktreesSettingsPanel.js";
@@ -50,23 +52,30 @@ function WorktreeDetails({ entry, error }: { entry: StudioWorktreeEntry; error?:
   </>;
 }
 
-export function WorktreesPage({ link, retentionDays, worktreeSettings, workspaces = [] }: {
+export function WorktreesPage({ link, retentionDays, worktreeSettings, workspaces = [], initialProject = "", onOpenTask }: {
   link: HostLink;
   retentionDays?: PlaneWorktreeRetentionDays | null;
   worktreeSettings?: WorktreeSettings;
   workspaces?: Workspace[];
+  initialProject?: string;
+  onOpenTask?: (taskId: string, sessionId?: string) => void;
 }) {
   const [tab, setTab] = useState<"list" | "settings">("list");
   const [entries, setEntries] = useState<StudioWorktreeEntry[] | null>(null);
   const [filter, setFilter] = useState<WorktreeFilter>("all");
-  const [project, setProject] = useState("");
+  const [project, setProject] = useState(initialProject);
   const [search, setSearch] = useState("");
   const [loading, setLoading] = useState(false);
   const [working, setWorking] = useState(false);
   const [message, setMessage] = useState<{ text: string; error?: boolean }>();
   const [dialog, setDialog] = useState<WorktreeDialog>();
   const [policy, setPolicy] = useState<{ days: PlaneWorktreeRetentionDays | null }>();
+  const vscode = useHasVsCode(link);
   const request = useRef(0);
+
+  useEffect(() => {
+    if (initialProject) setProject(initialProject);
+  }, [initialProject]);
 
   const refresh = useCallback(async () => {
     const id = ++request.current;
@@ -165,6 +174,16 @@ export function WorktreesPage({ link, retentionDays, worktreeSettings, workspace
   const query = search.trim().toLocaleLowerCase();
   const shown = scoped.filter((entry) => (filter === "all" || worktreeState(entry) === filter) &&
     [entry.name, entry.owner, entry.path, entry.branch, entry.workspace].some((text) => text?.toLocaleLowerCase().includes(query)));
+  const workspacePaths = new Map(workspaces.map((workspace) => [workspace.id, workspace.path]));
+  const sharedGroups = [...shown.filter(isSharedWorktree).reduce((map, entry) => {
+    const group = map.get(entry.workspaceId) ?? { workspaceId: entry.workspaceId, workspace: entry.workspace, entries: [] as StudioWorktreeEntry[] };
+    group.entries.push(entry);
+    map.set(entry.workspaceId, group);
+    return map;
+  }, new Map<string, { workspaceId: string; workspace: string; entries: StudioWorktreeEntry[] }>()).values()].map((group) => ({
+    ...group,
+    entries: sortSharedWorktrees(group.entries),
+  }));
   const selected = dialog && (all.find((entry) => entry.id === dialog.entry.id) ?? dialog.entry);
 
   return <section className="settings-section worktrees-page" aria-label="工作树管理">
@@ -194,6 +213,102 @@ export function WorktreesPage({ link, retentionDays, worktreeSettings, workspace
       </div>
     </div>
     {message && <p className={message.error ? "form-error" : "settings-hint"} role={message.error ? "alert" : "status"}>{message.text}</p>}
+    {sharedGroups.length > 0 && (
+      <section className="worktree-shared-section" aria-label="项目级共享树" data-testid="worktree-shared-section">
+        <div className="worktree-list-heading">
+          <strong>项目级共享树</strong>
+          <span className="worktree-muted">{sharedGroups.reduce((sum, group) => sum + group.entries.length, 0)} 棵 · 点击路径或按钮直接跳转</span>
+        </div>
+        <div className="worktree-shared-groups">
+          {sharedGroups.map((group) => {
+            const repoPath = workspacePaths.get(group.workspaceId);
+            return (
+              <div key={group.workspaceId} className="worktree-shared-project" data-testid={`worktree-shared-project-${group.workspaceId}`}>
+                <div className="worktree-shared-project-head">
+                  <div className="worktree-shared-project-title">
+                    <strong>{group.workspace}</strong>
+                    <span className="worktree-shared-badge">共享树 {group.entries.length}</span>
+                    {repoPath && <code className="worktree-path" title={repoPath}>{repoPath}</code>}
+                  </div>
+                  {repoPath && (
+                    <button type="button" className="btn-ghost small" onClick={() => openWorktreeDir(link, repoPath)}>
+                      打开原项目目录
+                    </button>
+                  )}
+                </div>
+                <div className="worktree-shared-cards">
+                  {group.entries.map((entry) => {
+                    const state = worktreeState(entry);
+                    const failure = entry.removal?.error;
+                    const action = failure ? "重试删除" : "删除";
+                    return (
+                      <div key={entry.id} className="worktree-shared-card" data-kind={entry.kind}>
+                        <div className="shared-tree-card-top">
+                          <div className="shared-tree-card-name">
+                            <button type="button" className="worktree-name" onClick={() => setDialog({ entry, mode: "details" })}>{entry.name}</button>
+                            <span className="shared-tree-kind" data-kind={entry.kind}>{SHARED_KIND_LABELS[entry.kind]}</span>
+                          </div>
+                          <span className="worktree-status" data-state={state} title={failure}>{STATES[state]}</span>
+                        </div>
+                        <div className="shared-tree-path-row">
+                          <button
+                            type="button"
+                            className="shared-tree-path-btn"
+                            title={`点击在资源管理器中打开：${entry.path}`}
+                            onClick={() => openWorktreeDir(link, entry.path)}
+                          >
+                            {entry.path}
+                          </button>
+                          <button type="button" className="btn-ghost small" onClick={() => copyWorktreePath(entry.path)}>复制</button>
+                        </div>
+                        <div className="worktree-shared-card-foot">
+                          <span className="worktree-muted">
+                            {entry.branch ?? "分离 HEAD"} · <code>{entry.head.slice(0, 7)}</code>
+                            {entry.occupants.length > 0 ? ` · 占用：${entry.occupants.map((o) => o.name).join("、")}` : ""}
+                          </span>
+                          <div className="shared-tree-actions">
+                            <button type="button" className="btn-ghost small shared-tree-primary" onClick={() => openWorktreeDir(link, entry.path)}>
+                              打开目录
+                            </button>
+                            {vscode && (
+                              <button type="button" className="btn-ghost small" onClick={() => openWorktreeCode(link, entry.path)}>
+                                VS Code
+                              </button>
+                            )}
+                            {entry.sessionId && (
+                              <button
+                                type="button"
+                                className="btn-ghost small"
+                                onClick={() => openReview({ workspaceId: entry.workspaceId, sessionId: entry.sessionId, worktreeSessionId: entry.sessionId })}
+                              >
+                                查看 Diff
+                              </button>
+                            )}
+                            {entry.taskId && onOpenTask && (
+                              <button type="button" className="btn-ghost small" onClick={() => onOpenTask(entry.taskId!, entry.sessionId)}>
+                                跳到任务 →
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              className="btn-ghost small danger"
+                              disabled={working || state === "removing"}
+                              onClick={() => { setMessage(undefined); setDialog({ entry, mode: state === "ready" ? "remove" : "force" }); }}
+                            >
+                              {action}
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </section>
+    )}
     <div className="worktree-list-heading"><strong>已创建的工作树</strong><span className="worktree-muted" aria-live="polite">显示 {shown.length} / {scoped.length} 棵</span></div>
     {loading && entries === null ? <p className="settings-hint">读取工作树…</p> : shown.length ? (
       <div className="worktree-scroll" tabIndex={0} aria-label="工作树列表"><table className="worktree-table">
@@ -204,13 +319,18 @@ export function WorktreesPage({ link, retentionDays, worktreeSettings, workspace
           const action = failure ? "重试删除" : "删除";
           return <tr key={entry.id}>
           <td><button type="button" className="worktree-name" onClick={() => setDialog({ entry, mode: "details" })}>{entry.name}</button>
-            <code className="worktree-path" title={entry.path}>{entry.path}</code></td>
+            <button type="button" className="worktree-path worktree-path-btn" title={`点击在资源管理器中打开：${entry.path}`} onClick={() => openWorktreeDir(link, entry.path)}>{entry.path}</button></td>
           <td>{entry.workspace}</td>
           <td>{entry.owner}<div className="worktree-muted">{KINDS[entry.kind]}</div></td>
           <td><span className="worktree-status" data-state={state} title={failure}>{STATES[state]}</span></td>
           <td><Release entry={entry} /></td>
-          <td><button type="button" className="btn-ghost small danger" aria-label={`${action} ${entry.name}`}
-            disabled={working || state === "removing"} onClick={() => { setMessage(undefined); setDialog({ entry, mode: state === "ready" ? "remove" : "force" }); }}>{action}</button></td>
+          <td>
+            <div className="worktree-row-actions">
+              <button type="button" className="btn-ghost small" title={`在资源管理器中打开：${entry.path}`} onClick={() => openWorktreeDir(link, entry.path)}>打开目录</button>
+              <button type="button" className="btn-ghost small danger" aria-label={`${action} ${entry.name}`}
+                disabled={working || state === "removing"} onClick={() => { setMessage(undefined); setDialog({ entry, mode: state === "ready" ? "remove" : "force" }); }}>{action}</button>
+            </div>
+          </td>
         </tr>;
         })}</tbody>
       </table></div>
@@ -232,7 +352,16 @@ export function WorktreesPage({ link, retentionDays, worktreeSettings, workspace
       label="工作树详情" onClose={() => setDialog(undefined)}>
       <span className="modal-title">{selected.name}</span>
       <WorktreeDetails entry={selected} />
-      <div className="settings-row end"><button type="button" className="btn-ghost small" onClick={() => setDialog(undefined)}>关闭</button></div>
+      <div className="settings-row end">
+        <button type="button" className="btn-ghost small" onClick={() => openWorktreeDir(link, selected.path)}>打开目录</button>
+        <button type="button" className="btn-ghost small" onClick={() => copyWorktreePath(selected.path)}>复制路径</button>
+        {selected.taskId && onOpenTask && (
+          <button type="button" className="btn-ghost small" onClick={() => { setDialog(undefined); onOpenTask(selected.taskId!, selected.sessionId); }}>
+            跳到任务 →
+          </button>
+        )}
+        <button type="button" className="btn-ghost small" onClick={() => setDialog(undefined)}>关闭</button>
+      </div>
     </Modal>}
     {policy && <Modal portal backdropClassName="confirm-backdrop" className="confirm-modal" label="工单工作树自动回收" busy={working} onClose={() => setPolicy(undefined)}>
       <span className="modal-title">工单工作树自动回收</span>

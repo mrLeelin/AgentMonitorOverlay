@@ -4,6 +4,7 @@ import { call, type HostLink } from "../host/client.js";
 import { openReview } from "./open.js";
 import { ContextMenu } from "../lib/ContextMenu.js";
 import { showError } from "../lib/toast.js";
+import { openWorktreeDir, useProjectSharedTrees } from "../worktrees/ProjectSharedTrees.js";
 
 export interface ProjectMenuAt {
   workspaceId: string;
@@ -64,8 +65,9 @@ export function GroupItems({ groups, what, onClose }: { groups: MenuGroups; what
  * Right-click menu of a project in the left column: Git Review and the configured Git editor, and
  * 编辑项目, 加入分组 / 移出分组 and 归档项目 when the caller offers them.
  */
-export function ProjectReviewMenu({ link, at, onClose, onArchive, onEdit, groups }: { link: HostLink; at: ProjectMenuAt; onClose(): void; onArchive?: () => void; onEdit?: () => void; groups?: MenuGroups }) {
+export function ProjectReviewMenu({ link, at, onClose, onArchive, onEdit, onWorktrees, groups }: { link: HostLink; at: ProjectMenuAt; onClose(): void; onArchive?: () => void; onEdit?: () => void; onWorktrees?: () => void; groups?: MenuGroups }) {
   const [status, setStatus] = useState<GitStatus | null>(null);
+  const { entries: sharedTrees } = useProjectSharedTrees(link, at.workspaceId);
   useEffect(() => {
     let live = true;
     setStatus(null);
@@ -78,6 +80,7 @@ export function ProjectReviewMenu({ link, at, onClose, onArchive, onEdit, groups
   }, [link, at.workspaceId]);
 
   const notGit = status !== null && !status.repo;
+  const primaryShared = sharedTrees[0];
   return (
     <ContextMenu at={at} label="项目" onClose={onClose}>
       <button
@@ -104,6 +107,34 @@ export function ProjectReviewMenu({ link, at, onClose, onArchive, onEdit, groups
           data-testid="project-git-open"
         >
           用 Git 编辑器打开
+        </button>
+      )}
+      {primaryShared && (
+        <button
+          type="button"
+          role="menuitem"
+          title={`在资源管理器中打开：${primaryShared.path}`}
+          onClick={() => {
+            openWorktreeDir(link, primaryShared.path);
+            onClose();
+          }}
+          data-testid="project-open-shared-tree"
+        >
+          {primaryShared.kind === "unity" ? "打开共享验收树目录" : "打开共享树目录"}
+        </button>
+      )}
+      {sharedTrees.length > 0 && onWorktrees && (
+        <button
+          type="button"
+          role="menuitem"
+          title="打开 设置 → 工作树管理，定位到这个项目的共享树"
+          onClick={() => {
+            onWorktrees();
+            onClose();
+          }}
+          data-testid="project-manage-shared-trees"
+        >
+          查看项目共享树（{sharedTrees.length}）…
         </button>
       )}
       {onEdit && (

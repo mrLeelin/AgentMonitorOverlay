@@ -124,3 +124,39 @@ it("drains a second queued force removal even when enqueued right as the first f
     removeTempDir(root);
   }
 });
+
+it("filters worktrees by workspaceId and exposes linked taskId and sessionId", async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "amo-worktrees-scope-")));
+  const repoA = join(root, "repo-a"), repoB = join(root, "repo-b");
+  const dirA = join(root, "checkout-a"), pathA = join(dirA, "worktree");
+  const dirB = join(root, "checkout-b"), pathB = join(dirB, "worktree");
+  const servers = new FakeServers([]);
+  const store = new Store(join(root, "studio.db"));
+  const host = new HostService(store, new CodexRuntime({ store, servers, profiles: [] }), [], { deferWorkflows: true });
+  try {
+    for (const [repo, dir, path] of [[repoA, dirA, pathA], [repoB, dirB, pathB]] as const) {
+      mkdirSync(repo);
+      mkdirSync(dir);
+      await git(repo, ["init", "-qb", "main"]);
+      await git(repo, ["-c", "user.name=AMO test", "-c", "user.email=amo@example.test", "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-qm", "initial"]);
+      const head = (await git(repo, ["rev-parse", "HEAD"])).trim();
+      await git(repo, ["worktree", "add", "--detach", "--", path, head]);
+    }
+    const wsA = store.addWorkspace({ path: repoA, name: "Alpha" });
+    const wsB = store.addWorkspace({ path: repoB, name: "Beta" });
+    const taskA = store.createTask({ workspaceId: wsA.id, title: "Alpha 共享任务" });
+    const sessionA = store.createSession({ workspaceId: wsA.id, taskId: taskA.id, topicId: null, parentId: null, kind: "main", title: "Alpha 会话", runtime: "codex", profileId: "p", status: "idle", writer: "workbench", runtimeRef: null, cwd: pathA });
+    rememberDirectWorktree(store, { checkout: pathA, cwd: pathA, directory: dirA }, wsA, taskA.id, "task");
+    rememberDirectWorktree(store, { checkout: pathB, cwd: pathB, directory: dirB }, wsB, undefined, "task");
+
+    const scoped = await host.worktrees.list(wsA.id);
+    expect(scoped).toHaveLength(1);
+    expect(scoped[0]).toMatchObject({ workspaceId: wsA.id, taskId: taskA.id, sessionId: sessionA.id, path: pathA });
+    expect(await host.worktrees.list(wsB.id)).toHaveLength(1);
+    expect(await host.worktrees.list()).toHaveLength(2);
+  } finally {
+    await servers.close();
+    store.close();
+    removeTempDir(root);
+  }
+});

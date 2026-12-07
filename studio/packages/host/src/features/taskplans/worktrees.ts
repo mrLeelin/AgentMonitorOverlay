@@ -1,4 +1,4 @@
-import { execFile, execFileSync } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import { createHash, type Hash } from "node:crypto";
 import { mkdir, realpath, rmdir } from "node:fs/promises";
 import { closeSync, copyFileSync, existsSync, lstatSync, mkdtempSync, openSync, readFileSync, readdirSync, readlinkSync, readSync, realpathSync, rmSync } from "node:fs";
@@ -13,6 +13,7 @@ import { git } from "../gitreview/git.js";
 import { prepareWorktreeDirectory, refsWorktreeStorage, type RefsWorktree } from "../sessions/refs-worktree.js";
 import { finishUnityClone, tryUnityClone, unityCacheRoot, unityProjects } from "../sessions/unity-worktree.js";
 import { rememberDirectWorktree, sessionUsesWorktree } from "../worktrees/registry.js";
+import { setSparsePaths } from "../worktrees/sparse.js";
 
 const KEY = "taskplans.worktree:";
 const now = () => new Date().toISOString();
@@ -32,25 +33,6 @@ export function normalizeSparsePaths(value: unknown): string[] {
   }))].sort();
 }
 
-async function setSparsePaths(checkout: string, within: string, paths: string[]): Promise<void> {
-  const prefix = within.split(sep).filter(Boolean);
-  const patterns = new Set<string>();
-  // Guidance also applies when the task receives only a single source file. Unity sidecars travel with assets and their folders.
-  for (let i = 0; i <= prefix.length; i++) for (const file of ["AGENTS.md", "CLAUDE.md", ".gitattributes", ".gitignore"]) patterns.add([...prefix.slice(0, i), file].join("/"));
-  for (const path of paths) {
-    const parts = path.split("/");
-    patterns.add([...prefix, ...parts].join("/"));
-    for (let i = 1; i <= parts.length; i++) if (!parts[i - 1]!.endsWith(".meta")) patterns.add([...prefix, ...parts.slice(0, i)].join("/") + ".meta");
-    for (let i = 1; i < parts.length; i++) patterns.add([...prefix, ...parts.slice(0, i), "AGENTS.md"].join("/"));
-  }
-  const input = [...patterns].map((pattern) => "/" + pattern.replace(/[\\[\]*?]/g, "\\$&")).join("\n") + "\n";
-  await new Promise<void>((resolve, reject) => {
-    const git = execFile("git", ["sparse-checkout", "set", "--no-cone", "--stdin"], { cwd: checkout, windowsHide: true, timeout: 180_000 },
-      (error, _stdout, stderr) => error ? reject(new HostError("conflict", `无法检出指定路径。 ${stderr.trim().slice(0, 500)}`)) : resolve());
-    git.stdin?.on("error", () => {});
-    git.stdin?.end(input);
-  });
-}
 
 function localGit(cwd: string, ...args: string[]): string | null {
   try {

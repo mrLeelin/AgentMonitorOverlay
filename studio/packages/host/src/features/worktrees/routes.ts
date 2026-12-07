@@ -3,7 +3,7 @@ import { route, type Route } from "../../http/route.js";
 
 export function worktreeRoutes(service: HostService): Route[] {
   return [
-    route("GET /api/worktrees", () => service.worktrees.list()),
+    route("GET /api/worktrees", ({ query }) => service.worktrees.list(query.get("workspaceId") || undefined)),
     route("GET /api/worktrees/removals", () => service.worktrees.removals()),
     route("POST /api/worktrees/cleanup", () => service.worktrees.runAutoCleanup("manual")),
     route("DELETE /api/worktrees/:id", ({ params, query }) => {

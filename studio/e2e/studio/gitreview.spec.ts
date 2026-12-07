@@ -50,7 +50,7 @@ test("Review follows the active session's worktree", async () => {
   writeFileSync(join(dir, "main-only.txt"), "main checkout\n");
   const ws = await studio.api<Workspace>("POST", "/api/workspaces", { path: dir });
   const { session } = await studio.api<{ session: Session }>("POST", "/api/tasks", {
-    title: "工作树 Review", workspaceId: ws.id, worktree: {},
+    title: "工作树 Review", workspaceId: ws.id, worktree: { sparse: false },
     firstSession: { profileId: "codex-mock", text: "开始" },
   });
   expect(session.cwd).toBeTruthy();

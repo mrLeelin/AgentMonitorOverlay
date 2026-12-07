@@ -29,6 +29,7 @@ export function TopBar({
   nav,
   needs,
   scopeName,
+  scopeExtra,
   focus,
   mark = "./icon.svg",
   remote,
@@ -48,6 +49,8 @@ export function TopBar({
   onMarks?: () => void;
   needs: number;
   scopeName: string;
+  /** 项目级共享树等挂在项目名旁的轻量入口。 */
+  scopeExtra?: ReactNode;
 }) {
   const scratchpad = scratchpadBridge();
   return (
@@ -61,6 +64,7 @@ export function TopBar({
             <span className="brand-scope" title={scopeName}>{scopeName}</span>
           </>
         )}
+        {scopeExtra}
       </div>
       {nav && (
         <div className="tb-nav" role="group" aria-label="后退和前进">

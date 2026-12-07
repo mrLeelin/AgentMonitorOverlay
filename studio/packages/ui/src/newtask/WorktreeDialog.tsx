@@ -2,7 +2,7 @@ import { useEffect, useId, useState } from "react";
 import type { SessionForkOptions } from "@amo-studio/protocol";
 import { call, type HostLink } from "../host/client.js";
 import { Modal } from "../lib/Modal.js";
-import { IconBranch, IconCheck, IconWorktree } from "../chat/icons.js";
+import { IconBranch, IconCheck, IconFolder, IconWorktree } from "../chat/icons.js";
 import type { WorktreeChoice } from "./draft.js";
 import "./worktree.css";
 
@@ -15,6 +15,7 @@ export function WorktreeDialog({ link, workspaceId, choice, onClose, onApply }: 
 }) {
   const [options, setOptions] = useState<SessionForkOptions>();
   const [newWorktree, setNewWorktree] = useState(!!choice);
+  const [sparse, setSparse] = useState(choice?.sparse ?? true);
   const [branch, setBranch] = useState("");
   const [error, setError] = useState("");
   const [attempt, setAttempt] = useState(0);
@@ -38,7 +39,7 @@ export function WorktreeDialog({ link, workspaceId, choice, onClose, onApply }: 
   return (
     <Modal label="分支与工作树" className="worktree-dialog" backdropClassName="worktree-backdrop" testId="draft-worktree-dialog" onClose={onClose} portal onSubmit={(e) => {
       e.preventDefault();
-      if (options) onApply(newWorktree && git?.head ? (branch ? { branch } : {}) : undefined);
+      if (options) onApply(newWorktree && git?.head ? { ...(branch ? { branch } : {}), sparse } : undefined);
     }}>
       <div className="modal-title">分支与工作树</div>
       {git && (
@@ -66,11 +67,21 @@ export function WorktreeDialog({ link, workspaceId, choice, onClose, onApply }: 
               <span className="worktree-value" title={git.branch ?? head}>{git.branch ?? head}</span>
             )}
           </label>
+          {newWorktree && git.head && (
+            <label className="worktree-row">
+              <IconFolder />
+              <span>检出方式</span>
+              <select aria-label="检出方式" value={sparse ? "sparse" : "full"} onChange={(e) => setSparse(e.target.value === "sparse")}>
+                <option value="sparse">稀疏检出</option>
+                <option value="full">完整检出</option>
+              </select>
+            </label>
+          )}
         </div>
       )}
       {options && (
         <div className="worktree-hint">
-          {!git?.head ? "这个项目没有可用于新建工作树的 Git 提交。" : newWorktree ? "开始任务时，从所选提交创建独立工作树（分离 HEAD）。原目录的未提交改动留在原处。" : "任务将在项目当前目录中开始。"}
+          {!git?.head ? "这个项目没有可用于新建工作树的 Git 提交。" : !newWorktree ? "任务将在项目当前目录中开始。" : sparse ? "先检出项目说明和首句引用的项目文件，其他文件可按需追加。" : "从所选提交检出全部跟踪文件。"}
         </div>
       )}
       {!options && !error && <div className="worktree-hint" role="status">正在读取分支设置…</div>}

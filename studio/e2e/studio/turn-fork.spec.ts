@@ -34,6 +34,7 @@ function repository(studio: Studio) {
 
 test("历史回复分支接口从指定轮次在当前目录或新工作树继续", async () => {
   studio = await launchStudio({ taskSidebar: false });
+  await studio.api("PUT", "/api/settings", { worktrees: { ...DEFAULT_WORKTREE_SETTINGS, branchNaming: "detached" } });
   const { page } = studio;
   const { repo, dir } = repository(studio);
   const workspace = await studio.api<Workspace>("POST", "/api/workspaces", { path: dir });
@@ -58,7 +59,8 @@ test("历史回复分支接口从指定轮次在当前目录或新工作树继�
 
   const fork = await studio.api<Session>("POST", forkUrl, { turnItemId, newWorktree: true, branch: "feature/alternate" });
   const cwd = fork.cwd!;
-  await page.getByTestId("session-row").last().click();
+  await page.getByTestId("session-switcher").click();
+  await page.getByTestId("session-switcher-menu").getByRole("menuitemradio").last().click();
   await expect(page.getByTestId("session-worktree")).toHaveAttribute("title", cwd);
   expect(fork.workspaceId).toBe(workspace.id);
   expect(git(cwd, "rev-parse", "HEAD")).toBe(git(repo, "rev-parse", "feature/alternate"));
@@ -133,6 +135,7 @@ test("新建任务从附件旁设置分支，并在所选分支的工作树启�
   await trigger.click();
   await expect(branch).toHaveValue("main");
   await branch.selectOption("feature/alternate");
+  await dialog.getByRole("combobox", { name: "检出方式" }).selectOption("full");
   await screenshot(app, "studio", "newtask-worktree-options", page);
   await app.evaluate(({ BrowserWindow }, url) => {
     BrowserWindow.getAllWindows().find((window) => window.webContents.getURL() === url)!.setSize(960, 600);
@@ -144,7 +147,7 @@ test("新建任务从附件旁设置分支，并在所选分支的工作树启�
   await expect.poll(async () => (await trigger.boundingBox())!.y).toBeLessThan(icon.y - 40);
   await expectAnchored();
   await dialog.getByRole("button", { name: "应用" }).click();
-  await expect(trigger).toHaveAttribute("title", "新建工作树 · feature/alternate");
+  await expect(trigger).toHaveAttribute("title", "完整工作树 · feature/alternate");
   await expect(page.getByTestId("draft-file")).toBeDisabled();
   expect(git(repo, "worktree", "list", "--porcelain").split("worktree ")).toHaveLength(2);
 
@@ -165,6 +168,41 @@ test("新建任务从附件旁设置分支，并在所选分支的工作树启�
   expect(git(repo, "branch", "--show-current")).toBe("main");
   expect(readFileSync(join(dir, "marker.txt"), "utf8")).toBe("main with edits");
   expect(readFileSync(join(dir, "untracked.txt"), "utf8")).toBe("keep me");
+});
+
+test("普通任务的独立工作树默认稀疏检出，也可以完整检出", async () => {
+  studio = await launchStudio({ taskSidebar: false });
+  const { page, app } = studio;
+  const { dir } = repository(studio);
+  const workspace = await studio.api<Workspace>("POST", "/api/workspaces", { path: dir });
+  for (const mode of ["sparse", "full"]) {
+    await page.evaluate(() => localStorage.setItem("amo.taskDraft", JSON.stringify({ pick: { profileId: "codex-mock", model: null } })));
+    await page.getByRole("button", { name: "+ 新任务" }).click();
+    await pickDraftProject(page, workspace.name);
+    const open = page.getByTestId("draft-worktree-open");
+    await open.click();
+    const dialog = page.getByTestId("draft-worktree-dialog");
+    const select = dialog.getByRole("combobox", { name: "检出方式" });
+    await expect(select).toHaveCount(0);
+    await dialog.getByRole("switch", { name: "新建工作树" }).check();
+    await expect(select).toHaveValue("sparse");
+    if (mode === "full") await select.selectOption("full");
+    await dialog.getByRole("button", { name: "应用" }).click();
+    await open.click();
+    await expect(select).toHaveValue(mode);
+    await expect(open).toContainText(mode === "sparse" ? "稀疏工作树" : "完整工作树");
+    if (mode === "sparse") await screenshot(app, "studio", "ordinary-worktree-sparse", page);
+    await dialog.getByRole("button", { name: "应用" }).click();
+    const prompt = `核对检出方式 ${mode}`;
+    await page.getByRole("textbox", { name: "第一句话" }).fill(prompt);
+    await page.getByTestId("draft-start").click();
+    await expect(page.getByTestId("msg-agent").last()).toHaveText(`MOCK: ${prompt}`);
+    const state = await studio.api<StateSnapshot>("GET", "/api/state");
+    const task = state.tasks.find((t) => t.title === prompt)!;
+    const cwd = state.sessions.find((s) => s.taskId === task.id)!.cwd!;
+    expect(existsSync(join(cwd, "marker.txt"))).toBe(mode === "full");
+    if (mode === "sparse") expect(git(cwd, "config", "--bool", "core.sparseCheckout")).toBe("true");
+  }
 });
 
 test("Claude、DSH 和 Pi 从所选 Git 工作树启动，重开后仍在同一目录", async () => {
@@ -197,6 +235,7 @@ test("Claude、DSH 和 Pi 从所选 Git 工作树启动，重开后仍在同一�
     await page.getByTestId("draft-worktree-open").click();
     const dialog = page.getByTestId("draft-worktree-dialog");
     await dialog.getByRole("combobox", { name: "分支" }).selectOption("feature/alternate");
+    await dialog.getByRole("combobox", { name: "检出方式" }).selectOption("full");
     if (entry.runtime === "claude") await screenshot(app, "studio", "newtask-worktree-claude", page);
     await dialog.getByRole("button", { name: "应用" }).click();
     await page.getByRole("textbox", { name: "第一句话" }).fill(entry.start);
@@ -221,7 +260,7 @@ test("Claude、DSH 和 Pi 从所选 Git 工作树启动，重开后仍在同一�
   expect(hostPid()).not.toBe(firstPid);
   for (const [index, entry] of cases.entries()) {
     const { id, cwd } = sessions[index]!;
-    await studio.page.getByRole("navigation", { name: "视图" }).getByRole("button", { name: "看板", exact: true }).click();
+    await studio.page.getByRole("button", { name: "全部任务", exact: true }).click();
     await studio.page.getByTestId("task-card").filter({ hasText: `工作树 ${entry.runtime}` }).click();
     await expect(studio.page.getByTestId("session-worktree")).toHaveAttribute("title", cwd!);
     await studio.api("POST", `/api/sessions/${id}/messages`, { text: entry.next });

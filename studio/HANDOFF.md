@@ -28,7 +28,7 @@
 
 ## 还开着的事
 
-- 「设置 → 数据与维护 → 工作树管理」显示 AMO 工作树、占用与释放时间。强制删除由 Host 后台处理，列表显示状态和重试入口。Plane 工单回收设置也在此页。已接入工单保留历史，恢复专题可重建已回收的执行树。源码版需在会话空闲时由人重启加载。方案见 `plans/plane-original-project-review.md`。
+- 普通任务开启独立工作树时默认稀疏检出，可在「分支与工作树」选择完整检出。「设置 → 数据与维护 → 工作树管理」显示 AMO 工作树、占用与释放时间。强制删除由 Host 后台处理，列表显示状态和重试入口。Plane 工单回收设置也在此页。已接入工单保留历史，恢复专题可重建已回收的执行树。源码版需在会话空闲时由人重启加载。方案见 `plans/done/worktree-settings.md`、`plans/plane-original-project-review.md`。
 
 - Antigravity（反重力）已接入，本机已安装 `agy.exe` v1.5.22，终端接管和分支暂不支持。包括 Antigravity、Pi 和 DeepSeek API 直连在内的本机模型，已统一开放主控和 Plane 接单入口。方案见 `plans/bot-topic-leads.md`，源码版待会话空闲后手动重启 Host，真实 Plane 工单待验收。
 

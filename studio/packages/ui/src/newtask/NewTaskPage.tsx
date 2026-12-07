@@ -237,7 +237,8 @@ export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], pr
   const slash = useSlashCommands({ link, session: null, draft: { profileId, workspaceId: draft.projectId }, text: draft.text, setText: (text) => update({ text }), actions: mentions.actions, onComplete: (caret) => requestAnimationFrame(() => input.current?.setSelectionRange(caret, caret)) });
 
   const selectedProject = projects.find((w) => w.id === draft.projectId);
-  const worktreeWhere = worktree ? `（独立工作树 · ${worktree.branch ?? "当前提交"}）`
+  const worktreeLabel = worktree ? `${worktree.sparse === false ? "完整" : "稀疏"}工作树 · ${worktree.branch ?? "当前提交"}` : "";
+  const worktreeWhere = worktree ? `（${worktreeLabel}）`
     : leadWorktreeOn && selectedProject ? `（共用工作树${leadBranch ? ` · ${leadBranch}` : ""}）`
     : leadBranch ? `（${leadBranch} 分支）` : "";
   const where = `${draft.projectId ? `在 ${selectedProject?.name ?? "?"}${worktreeWhere} 里运行` : "不指定项目：在公共目录里运行"}${topic ? ` · 放进「${topic.title}」` : ""}`;
@@ -681,7 +682,7 @@ export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], pr
                   aria-haspopup="dialog"
                   aria-expanded={(!!worktreeWorkspace && worktreeDialog === worktreeWorkspace) || (leadWorktreeAvailable && leadWorktreeDialog)}
                   aria-pressed={worktreeActive}
-                  title={worktree ? `新建工作树 · ${worktree.branch ?? "当前提交"}` : leadBranch ? `${leadBranch} · ${leadWorktreeOn ? "独立工作树" : "项目原目录"}` : leadWorktreeOn ? "独立工作树：Git 项目里主控和执行任务共用一棵工作树，主控只读" : leadWorktreeAvailable ? "独立工作树已关闭：主控和执行任务都在项目原目录" : worktreeWorkspace ? "分支与工作树" : resume ? "接续已有会话时无法设置分支与工作树" : localLead ? "主控任务使用当前项目，执行任务可以设置工作树" : "选择项目后可设置分支与工作树"}
+                  title={worktree ? worktreeLabel : leadBranch ? `${leadBranch} · ${leadWorktreeOn ? "独立工作树" : "项目原目录"}` : leadWorktreeOn ? "独立工作树：Git 项目里主控和执行任务共用一棵工作树，主控只读" : leadWorktreeAvailable ? "独立工作树已关闭：主控和执行任务都在项目原目录" : worktreeWorkspace ? "分支与工作树" : resume ? "接续已有会话时无法设置分支与工作树" : localLead ? "主控任务使用当前项目，执行任务可以设置工作树" : "选择项目后可设置分支与工作树"}
                   disabled={busy || (!worktreeWorkspace && !leadWorktreeAvailable)}
                   onClick={() => {
                     if (leadWorktreeAvailable) setLeadWorktreeDialog(true);
@@ -692,7 +693,7 @@ export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], pr
                   {worktreeActive || leadBranch ? (
                     <>
                       {worktreeActive ? <IconWorktree /> : <IconBranch />}
-                      <span className="draft-worktree-label">{leadBranch ? (leadWorktreeOn ? `${leadBranch} · 独立工作树` : leadBranch) : leadWorktreeOn ? "独立工作树" : `工作树 · ${worktree?.branch ?? "当前提交"}`}</span>
+                      <span className="draft-worktree-label">{leadBranch ? (leadWorktreeOn ? `${leadBranch} · 独立工作树` : leadBranch) : leadWorktreeOn ? "独立工作树" : worktreeLabel}</span>
                     </>
                   ) : (
                     <IconBranch />

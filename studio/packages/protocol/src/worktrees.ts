@@ -118,6 +118,8 @@ export interface StudioWorktreeEntry {
   workspaceId: Id;
   workspace: string;
   owner: string;
+  taskId?: Id;
+  sessionId?: Id;
   path: string;
   branch: string | null;
   head: string;

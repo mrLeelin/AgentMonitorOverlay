@@ -3,12 +3,13 @@ import type { Workspace } from "@amo-studio/protocol";
 import { call, HostApiError, type HostLink } from "../host/client.js";
 import { ProjectMcp } from "../mcp/ProjectMcp.js";
 import { Modal } from "../lib/Modal.js";
+import { ProjectEditSharedTrees } from "../worktrees/ProjectSharedTrees.js";
 
 /**
  * 编辑项目 (2026-10-14): the name a project has in Studio (two folders with the same name can be told apart; the folder
  * itself is not renamed) and a note on it, which agents read through project_context.
  */
-export function EditProjectDialog({ link, workspace, onClose }: { link: HostLink; workspace: Workspace; onClose(): void }) {
+export function EditProjectDialog({ link, workspace, onClose, onManageWorktrees }: { link: HostLink; workspace: Workspace; onClose(): void; onManageWorktrees?: () => void }) {
   const [name, setName] = useState(workspace.name);
   const [description, setDescription] = useState(workspace.description ?? "");
   const [busy, setBusy] = useState(false);
@@ -75,6 +76,11 @@ export function EditProjectDialog({ link, workspace, onClose }: { link: HostLink
         <code>{workspace.path}</code>
         <span className="settings-hint">只改 AMO 里的名字，文件夹本身不会改名。</span>
       </div>
+      <ProjectEditSharedTrees
+        link={link}
+        workspaceId={workspace.id}
+        onManage={onManageWorktrees ? () => { onClose(); onManageWorktrees(); } : undefined}
+      />
       {error && (
         <span className="form-error" role="alert">
           {error}

@@ -239,10 +239,11 @@ export class WorktreesFeature extends Feature<"taskPlans" | "teamTasks" | "tasks
     return null;
   }
 
-  async list(): Promise<StudioWorktreeEntry[]> {
-    const entries = new Map((await this.inspect()).map(({ entry }) => [entry.id, entry]));
+  async list(workspaceId?: Id): Promise<StudioWorktreeEntry[]> {
+    const entries = new Map((await this.inspect({ workspaceId })).map(({ entry }) => [entry.id, entry]));
     for (const { target, error } of this.jobs()) {
       const original = target.inspection.entry;
+      if (workspaceId && original.workspaceId !== workspaceId) continue;
       const entry = entries.get(original.id) ?? original;
       entries.set(entry.id, { ...entry, removal: { id: entry.id, error } });
     }
@@ -463,17 +464,18 @@ export class WorktreesFeature extends Feature<"taskPlans" | "teamTasks" | "tasks
     return canonical;
   }
 
-  private async inspect({ id: onlyId, ignoreOwnRemoval = false, force = false }: { id?: Id; ignoreOwnRemoval?: boolean; force?: boolean } = {}): Promise<Inspection[]> {
-    const workspaces = this.store.listWorkspaces().filter((workspace) => !isCommon(workspace));
+  private async inspect({ id: onlyId, workspaceId: onlyWorkspaceId, ignoreOwnRemoval = false, force = false }: { id?: Id; workspaceId?: Id; ignoreOwnRemoval?: boolean; force?: boolean } = {}): Promise<Inspection[]> {
+    const allWorkspaces = this.store.listWorkspaces().filter((workspace) => !isCommon(workspace));
+    const workspaces = onlyWorkspaceId ? allWorkspaces.filter((workspace) => workspace.id === onlyWorkspaceId) : allWorkspaces;
     const byId = new Map<Id, Project>(workspaces.map((workspace) => [workspace.id, workspace]));
-    const managed = this.f.taskPlans.worktrees.managedCheckouts();
-    const direct = recordedWorktrees(this.store).map(({ record }) => record);
+    const managed = this.f.taskPlans.worktrees.managedCheckouts().filter((entry) => !onlyWorkspaceId || entry.workspaceId === onlyWorkspaceId);
+    const direct = recordedWorktrees(this.store).map(({ record }) => record).filter((entry) => !onlyWorkspaceId || entry.workspaceId === onlyWorkspaceId);
     const releaseDates = new Map(direct.map((entry) => [worktreePathKey(entry.checkout), entry.releasedAt]));
     for (const entry of direct) {
       if (!byId.has(entry.workspaceId) && entry.projectPath) byId.set(entry.workspaceId, { id: entry.workspaceId, path: entry.projectPath, name: entry.projectName });
     }
     const unity = this.f.teamTasks.planeBots.unityReviews.worktreeCheckouts();
-    const sessions = this.store.listSessions().filter((session) => session.cwd && session.runtime !== "remote");
+    const sessions = this.store.listSessions().filter((session) => session.cwd && session.runtime !== "remote" && (!onlyWorkspaceId || session.workspaceId === onlyWorkspaceId));
     const known: Registration[] = [];
     for (const entry of managed) {
       const workspace = byId.get(entry.workspaceId);
@@ -486,7 +488,7 @@ export class WorktreesFeature extends Feature<"taskPlans" | "teamTasks" | "tasks
     for (const entry of unity) {
       const task = this.store.getTask(entry.taskId);
       const workspace = (task && byId.get(task.workspaceId)) ?? workspaces.find((project) => worktreePathKey(project.path) === worktreePathKey(entry.source));
-      if (workspace) known.push({ path: entry.checkout, cwd: entry.cwd, workspace, taskId: entry.taskId, kind: "unity", unity: entry });
+      if (workspace && (!onlyWorkspaceId || workspace.id === onlyWorkspaceId)) known.push({ path: entry.checkout, cwd: entry.cwd, workspace, taskId: entry.taskId, kind: "unity", unity: entry });
     }
 
     const resolved = new Map<string, Promise<string | null>>();
@@ -498,7 +500,7 @@ export class WorktreesFeature extends Feature<"taskPlans" | "teamTasks" | "tasks
     const [registrations, sessionPaths, projectPaths] = await Promise.all([
       Promise.all(known.map(async (entry) => ({ entry, path: await physical(entry.path) }))),
       Promise.all(sessions.map(async (session) => ({ session, path: await physical(session.cwd!) }))),
-      Promise.all(workspaces.map(async (workspace) => await physical(workspace.path) ?? workspace.path)),
+      Promise.all(allWorkspaces.map(async (workspace) => await physical(workspace.path) ?? workspace.path)),
     ]);
     const repos = new Map<string, { primary: string; entries: Checkout[]; workspaceIds: Set<Id> }>();
     const sourceProjects = new Map([...byId.values(), ...known.map((row) => row.workspace)].map((workspace) => [`${workspace.id}:${worktreePathKey(workspace.path)}`, workspace]));
@@ -546,10 +548,13 @@ export class WorktreesFeature extends Feature<"taskPlans" | "teamTasks" | "tasks
       const canReclaim = !!(plane && registration.managed && this.f.taskPlans.worktrees.canReclaimPlaneCheckout(plane.scope, plane.result, registration.managed.key, checkout.head));
       const guard = await this.gitState(registration, actual, repo.primary, projectPaths, occupancy.occupants.length > 0, canReclaim, force);
       const task = registration.taskId ? this.store.getTask(registration.taskId) : undefined;
+      const reviewSession = [...users].sort((a, b) => Number(!!a.archivedAt) - Number(!!b.archivedAt) || b.updatedAt.localeCompare(a.updatedAt))[0];
       const branch = checkout.branch?.replace(/^refs\/heads\//, "") ?? null;
       const name = registration.unity?.name ?? task?.title ?? legacy?.title ?? basename(dirname(path));
       result.push({ registration, checkout, repo: repo.primary, sessions: users, entry: { id, kind: registration.kind, name, workspaceId: registration.workspace.id,
-        workspace: registration.workspace.name, owner: task?.title ?? legacy?.title ?? registration.workspace.name, path, branch, head: checkout.head,
+        workspace: registration.workspace.name, owner: task?.title ?? legacy?.title ?? registration.workspace.name,
+        ...(task ? { taskId: task.id } : {}), ...(reviewSession ? { sessionId: reviewSession.id } : {}),
+        path, branch, head: checkout.head,
         ...guard, occupants: occupancy.occupants, releasedAt: guard.state === "using" ? null :
           [occupancy.releasedAt, releaseDates.get(worktreePathKey(path))].filter(Boolean).sort().at(-1) ?? null,
         reclaimAt: guard.state === "ready" ? plane?.reclaimAt ?? null : null } });
@@ -561,6 +566,7 @@ export class WorktreesFeature extends Feature<"taskPlans" | "teamTasks" | "tasks
       const { inspection } = intent;
       const { entry, checkout, repo } = inspection;
       if (onlyId && onlyId !== entry.id) return;
+      if (onlyWorkspaceId && onlyWorkspaceId !== entry.workspaceId) return;
       if (listed.has(entry.id) || registered.has(worktreePathKey(checkout.path)) || !repos.has(worktreePathKey(repo)) || !await isRemovalRemainder(intent)) return;
       const occupancy = await this.occupancy(inspection.registration, entry.path);
       result.push({ ...inspection, remainder: intent, entry: { ...entry, state: "blocked", reclaimAt: null, occupants: occupancy.occupants,

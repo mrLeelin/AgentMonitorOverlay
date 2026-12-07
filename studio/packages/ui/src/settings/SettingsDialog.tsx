@@ -106,7 +106,7 @@ function matchedKeyword(page: (typeof PAGES)[number], terms: readonly string[]):
 }
 
 /** Settings defaults to all groups open for fast scanning while allowing independent collapse; search temporarily previews matches. */
-export function SettingsDialog({ link, state, settings, page: startPage, startBotId, onClose, onOpenRemote, onOpenBotChat }: { link: HostLink; /** The window's live snapshot (值守's forms offer its tasks, projects and models). */ state: StateSnapshot; settings: StudioSettings | null; /** Opens on this page. */ page?: SettingsPage; startBotId?: string; onClose(): void; /** 远程 left 设置 for a page of its own (2026-10-29): the line on 界面 opens it. */ onOpenRemote?: () => void; onOpenBotChat?: (session: Session) => void }) {
+export function SettingsDialog({ link, state, settings, page: startPage, startBotId, startWorktreeProject, onClose, onOpenRemote, onOpenBotChat, onOpenTask }: { link: HostLink; /** The window's live snapshot (值守's forms offer its tasks, projects and models). */ state: StateSnapshot; settings: StudioSettings | null; /** Opens on this page. */ page?: SettingsPage; startBotId?: string; startWorktreeProject?: string; onClose(): void; /** 远程 left 设置 for a page of its own (2026-10-29): the line on 界面 opens it. */ onOpenRemote?: () => void; onOpenBotChat?: (session: Session) => void; onOpenTask?: (taskId: string, sessionId?: string) => void }) {
   const [selectedPage, setPage] = useState<SettingsPage>(startPage ?? lastPage);
   const [expanded, setExpanded] = useState<Set<SettingsGroup>>(() => {
     const next = new Set(lastExpanded);
@@ -375,7 +375,16 @@ export function SettingsDialog({ link, state, settings, page: startPage, startBo
                   )}
                   {page === "scratchpad" && <ScratchpadSettings link={link} settings={settings} />}
                   {page === "data" && <DataPage link={link} />}
-                  {page === "worktrees" && <WorktreesPage link={link} retentionDays={settings?.planeWorktreeRetentionDays} worktreeSettings={settings?.worktrees} workspaces={state.workspaces} />}
+                  {page === "worktrees" && (
+                    <WorktreesPage
+                      link={link}
+                      retentionDays={settings?.planeWorktreeRetentionDays}
+                      worktreeSettings={settings?.worktrees}
+                      workspaces={state.workspaces}
+                      initialProject={startWorktreeProject}
+                      onOpenTask={onOpenTask}
+                    />
+                  )}
                   {page === "duty" && <DutyPage link={link} state={state} />}
                   {page === "mcp" && <McpPage link={link} />}
                   {page === "skills" && <SkillsPage link={link} projects={state.workspaces.filter((w) => !isCommon(w) && !w.archivedAt)} />}

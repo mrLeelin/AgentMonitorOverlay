@@ -115,7 +115,7 @@ test("工作树管理列出真实目录，释放后可手动删除，Git 状态�
   expect((await readSession())?.archivedAt).toBe(archivedAt);
 
   const second = await studio.api<{ task: Task; session: Session }>("POST", "/api/tasks", {
-    title: "保留释放时间", workspaceId: workspace.id, worktree: {}, firstSession: { profileId: "codex-mock", text: "第二个工作树" },
+    title: "保留释放时间", workspaceId: workspace.id, worktree: { sparse: false }, firstSession: { profileId: "codex-mock", text: "第二个工作树" },
   });
   const secondSession = async () => (await studio!.api<StateSnapshot>("GET", "/api/state")).sessions.find((item) => item.id === second.session.id);
   await expect.poll(async () => (await secondSession())?.status).toMatch(/idle|completed/);
@@ -269,4 +269,63 @@ test("工作树设置支持全局配置、高级选项、项目级覆盖与自�
   const entries = await studio.api<StudioWorktreeEntry[]>("GET", "/api/worktrees");
   expect(entries).toHaveLength(1);
   expect(entries[0]?.branch).toBe("t3/add-search-bar");
+});
+
+test("项目级共享树在顶栏、项目右键、编辑项目与设置页可见且支持一键跳转", async () => {
+  studio = await launchStudio();
+  const { page, app } = studio;
+  const repo = studio.workspace("shared-tree-demo");
+  git(repo, "init", "-b", "main");
+  writeFileSync(join(repo, "readme.md"), "shared\n", "utf8");
+  git(repo, "add", "readme.md");
+  git(repo, "-c", "user.name=Worktree Test", "-c", "user.email=worktree@example.invalid", "commit", "-m", "init");
+  const workspace = await studio.api<Workspace>("POST", "/api/workspaces", { path: repo, name: "JellybeanDemo" });
+  const topic = await studio.api<{ id: string }>("POST", "/api/topics", { title: "MergeGame" });
+  const title = "合成小棋盘｜总主控";
+  const { task } = await studio.api<{ task: Task; session: Session }>("POST", "/api/tasks", {
+    title, workspaceId: workspace.id, topicId: topic.id, lead: true, leadMode: "local",
+    firstSession: { profileId: "codex-mock", text: "核对项目共享树" },
+  });
+
+  await expect.poll(async () => (await studio!.api<StudioWorktreeEntry[]>("GET", `/api/worktrees?workspaceId=${workspace.id}`)).length).toBe(1);
+  const [shared] = await studio.api<StudioWorktreeEntry[]>("GET", `/api/worktrees?workspaceId=${workspace.id}`);
+  expect(shared).toMatchObject({ kind: "lead", workspaceId: workspace.id, taskId: task.id });
+
+  // 切换到该项目后，顶栏项目名旁出现「共享树 · 1」胶囊，点击展开浮层。
+  const projectBtn = page.locator("button.nav-scope-row").filter({ hasText: "JellybeanDemo" });
+  await projectBtn.click();
+  const pill = page.getByTestId("topbar-shared-trees");
+  await expect(pill).toBeVisible();
+  await expect(pill).toContainText("共享树 · 1");
+  await pill.click();
+  const popover = page.getByTestId("topbar-shared-trees-popover");
+  await expect(popover).toBeVisible();
+  await expect(popover).toContainText(title);
+  await expect(popover).toContainText(shared!.path);
+  await screenshot(app, "studio", "shared-tree-topbar-popover", page);
+
+  // 点击浮层「工作树管理 ↗」直接打开设置页并预选该项目，顶部高亮展示「项目级共享树」。
+  await popover.getByTestId("shared-trees-open-settings").click();
+  const settings = page.getByRole("dialog", { name: "设置", exact: true });
+  const sharedSection = settings.getByTestId("worktree-shared-section");
+  await expect(sharedSection).toBeVisible();
+  await expect(sharedSection).toContainText("JellybeanDemo");
+  await expect(sharedSection).toContainText(title);
+  await expect(settings.getByLabel("按项目筛选")).toHaveValue(workspace.id);
+  await screenshot(app, "studio", "shared-tree-settings-grouped", page);
+
+  // 点击「跳到任务 →」关闭设置并导航到主控任务页。
+  await sharedSection.getByRole("button", { name: "跳到任务 →", exact: true }).click();
+  await expect(settings).toHaveCount(0);
+  await expect(page.getByTestId("task-title")).toContainText(title);
+
+  // 左栏右键项目菜单出现共享树快捷项，编辑项目弹窗展示本项目共享树摘要。
+  await projectBtn.click({ button: "right" });
+  await expect(page.getByTestId("project-open-shared-tree")).toBeVisible();
+  await expect(page.getByTestId("project-manage-shared-trees")).toContainText("查看项目共享树（1）");
+  await page.getByTestId("edit-project-item").click();
+  const editDialog = page.getByTestId("edit-project");
+  await expect(editDialog.getByTestId("edit-project-shared-trees")).toBeVisible();
+  await expect(editDialog.getByTestId("edit-project-shared-trees")).toContainText(shared!.path);
+  await screenshot(app, "studio", "shared-tree-edit-project", page);
 });

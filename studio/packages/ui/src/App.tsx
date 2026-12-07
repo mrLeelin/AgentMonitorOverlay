@@ -51,6 +51,7 @@ import { useTaskbarBadge } from "./focus/useTaskbarBadge.js";
 import { useLeadWorkStatus } from "./focus/leadAttention.js";
 import { discardNativePlaneView } from "./teamtasks/NativePlaneWorkItems.js";
 import { showToast } from "./lib/toast.js";
+import { TopBarSharedTrees } from "./worktrees/ProjectSharedTrees.js";
 
 // The shell: the Host connection, the scope and the view in front, the top bar and the left column. Pages come from
 // the features (features.ts); the data several of them share is loaded here once.
@@ -150,7 +151,7 @@ export function App() {
     return () => setDutyOpener(null);
   }, []);
   // Open, and on which page when something asked for one; `at` remounts it there.
-  const [settingsOpen, setSettingsOpen] = useState<false | { page?: SettingsPage; botId?: string; at: number }>(false);
+  const [settingsOpen, setSettingsOpen] = useState<false | { page?: SettingsPage; botId?: string; worktreeProject?: string; at: number }>(false);
   // 设置 on a page asked for from deep inside (the composer's MCP tray: 管理 MCP…).
   useEffect(() => {
     const open = (e: Event) => setSettingsOpen({ page: (e as CustomEvent<SettingsPage>).detail, at: Date.now() });
@@ -397,6 +398,13 @@ export function App() {
   })() : undefined;
 
   const team = shown.kind === "team" ? shown : null;
+  const activeProjectWs =
+    scope.kind === "workspace"
+      ? state.workspaces.find((w) => w.id === scope.id && !isCommon(w))
+      : activeTaskWs && !isCommon(activeTaskWs)
+        ? activeTaskWs
+        : undefined;
+  const openWorktreesForProject = (workspaceId: string) => setSettingsOpen({ page: "worktrees", worktreeProject: workspaceId, at: Date.now() });
 
   return (
     <FeaturesProvider disabled={disabled}>
@@ -406,6 +414,15 @@ export function App() {
         onView={setView}
         needs={waiting.length}
         scopeName={scopeName}
+        scopeExtra={
+          <TopBarSharedTrees
+            link={link}
+            workspaceId={activeProjectWs?.id}
+            workspaceName={activeProjectWs?.name ?? ""}
+            onOpenTask={(taskId, sessionId) => setView({ kind: "task", taskId, ...(sessionId ? { sessionId } : {}), nav: Date.now() })}
+            onManage={openWorktreesForProject}
+          />
+        }
         focus={focus}
         onMarks={() => openMarks(marksTarget())}
         nav={{ ...nav, go }}
@@ -459,6 +476,7 @@ export function App() {
             },
           }}
           onSettings={() => setSettingsOpen({ at: Date.now() })}
+          onOpenWorktrees={openWorktreesForProject}
           // 全景 (11-04): from the left column, not a tab; a task opened from it counts as in it.
           panorama={views.some((d) => d.kind === "panorama") ? { current: shown.kind === "panorama" || ("back" in shown && shown.back?.kind === "panorama"), open: () => setView({ kind: "panorama" }) } : undefined}
         />
@@ -500,7 +518,12 @@ export function App() {
           settings={settings}
           {...(settingsOpen.page ? { page: settingsOpen.page } : {})}
           startBotId={settingsOpen.botId}
+          startWorktreeProject={settingsOpen.worktreeProject}
           onClose={() => setSettingsOpen(false)}
+          onOpenTask={(taskId, sessionId) => {
+            setSettingsOpen(false);
+            setView({ kind: "task", taskId, ...(sessionId ? { sessionId } : {}), nav: Date.now() });
+          }}
           onOpenBotChat={(session) => {
             if (!session.taskId) return;
             setSettingsOpen(false);
