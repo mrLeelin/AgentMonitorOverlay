@@ -140,22 +140,36 @@
 .usage-bar span.hot { background: var(--error); }
 .usage-note { font-size: 11px; color: var(--text-faint); }
 
-/* Settings, under the Host status (stage 12). */
-.nav-bottom { display: flex; align-items: center; gap: 4px; padding-right: 8px; border-top: 1px solid var(--border); background: var(--bg-nav); }
-.nav-settings {
-  flex: 1; display: flex; align-items: center; gap: 8px; min-width: 0; padding: 9px 14px; border: none;
-  background: var(--bg-nav); color: var(--text-dim); font-size: var(--fs-sm); text-align: left; cursor: pointer;
+/* Settings and fold toggle share a fixed-height bottom footer so expanded (<) and collapsed (>) stay on the same bottom row (2026-12-07). */
+.nav-bottom, .nav-rail-bottom {
+  flex: none; height: 40px; border-top: 1px solid var(--border); background: var(--bg-nav);
+  display: flex; align-items: center;
 }
-.nav-settings svg { fill: none; stroke: currentColor; stroke-width: 1.2; stroke-linejoin: round; }
+.nav-bottom { gap: 4px; padding: 0 8px 0 10px; }
+.nav-settings {
+  flex: 1; height: 30px; display: flex; align-items: center; gap: 8px; min-width: 0; padding: 0 8px; border: none; border-radius: var(--r-m);
+  background: transparent; color: var(--text-dim); font-size: var(--fs-sm); text-align: left; cursor: pointer;
+  transition: background-color 140ms ease-out, color 140ms ease-out;
+}
+.nav-settings svg { flex: none; fill: none; stroke: currentColor; stroke-width: 1.35; stroke-linejoin: round; }
 .nav-settings:hover { background: var(--chip); color: var(--text); }
+.nav-settings:focus-visible, .fold-btn:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
 
-/* Folding (2026-10-14): the left column and the task page's session list fold to a narrow strip. */
+/* Folding (2026-10-14; bottom-aligned in both expanded and collapsed states 2026-12-07). */
 .nav-top .nav-item { min-width: 0; }
-.fold-btn { flex: none; width: 26px; height: 26px; padding: 0; border: 1px solid transparent; border-radius: var(--r-btn); background: transparent; color: var(--text-dim); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; }
-.fold-btn:hover { border-color: var(--border); background: var(--panel); color: var(--text); }
-.fold-btn svg { fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
-.scope-nav.collapsed { flex-basis: 48px; align-items: center; gap: 5px; padding: 8px 0 10px; }
+.fold-btn {
+  flex: none; margin-left: auto; width: 30px; height: 30px; padding: 0; border: 1px solid transparent; border-radius: var(--r-m);
+  background: transparent; color: var(--text-dim); display: inline-flex; align-items: center; justify-content: center; cursor: pointer;
+  transition: background-color 140ms ease-out, color 140ms ease-out, border-color 140ms ease-out;
+}
+.fold-btn:hover { background: var(--chip); color: var(--text); }
+.fold-btn svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.55; stroke-linecap: round; stroke-linejoin: round; }
+.scope-nav.collapsed { flex-basis: 48px; align-items: center; gap: 5px; padding: 12px 0 0; }
 .scope-nav.collapsed .spacer { flex: 1; }
+.nav-rail-foot { flex: none; display: flex; flex-direction: column; align-items: center; gap: 4px; padding-bottom: 6px; }
+.nav-rail-bottom { width: 100%; justify-content: center; }
+.nav-rail-fold { width: 34px; height: 30px; }
+.nav-rail-fold svg { width: 15px; height: 15px; }
 .nav-rail-sep { width: 22px; height: 1px; background: var(--border); margin: 3px 0; flex: none; }
 .nav-rail-btn {
   position: relative; flex: none; width: 34px; height: 34px; padding: 0; border: 1px solid transparent; border-radius: 8px;

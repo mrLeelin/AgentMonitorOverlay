@@ -55,7 +55,8 @@ test("1B right command hub, 48px left icon rail, and board/canvas viewbar breadc
   await page.waitForTimeout(150);
   await screenshot(app, "studio", "task-1b-board-dark", page);
 
-  // Collapse left ScopeNav into 48px icon rail
+  // Collapse left ScopeNav into 48px icon rail; fold button stays at the bottom row in both states
+  const collapseBox = (await page.getByTestId("nav-collapse").boundingBox())!;
   await page.getByTestId("nav-collapse").click();
   await expect(page.getByTestId("nav-expand")).toBeVisible();
   await expect(page.getByTestId("nav-rail-all")).toBeVisible();
@@ -64,6 +65,9 @@ test("1B right command hub, 48px left icon rail, and board/canvas viewbar breadc
   const railBox = (await page.locator(".scope-nav.collapsed").boundingBox())!;
   expect(railBox.width).toBeGreaterThanOrEqual(46);
   expect(railBox.width).toBeLessThanOrEqual(52);
+  const expandBox = (await page.getByTestId("nav-expand").boundingBox())!;
+  expect(expandBox.y).toBeGreaterThan(railBox.y + railBox.height - 60);
+  expect(Math.abs((expandBox.y + expandBox.height / 2) - (collapseBox.y + collapseBox.height / 2))).toBeLessThanOrEqual(2);
   await screenshot(app, "studio", "task-1b-rail-dark", page);
 
   // Clicking the collapsed rail host dot opens a popover instead of expanding the sidebar

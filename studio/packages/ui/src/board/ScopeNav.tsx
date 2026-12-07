@@ -56,6 +56,8 @@ interface ScopeNavProps {
   live: boolean;
   /** Opens the settings (the button under the Host status). */
   onSettings?: () => void;
+  /** Opens 设置 → 工作树管理 pre-filtered to a project. */
+  onOpenWorktrees?: (workspaceId: string) => void;
   teamBoard?: { open: boolean; toggle(): void };
   bots?: BotsNavActions;
   shortcuts?: ReactNode;
@@ -84,7 +86,7 @@ function readFolded(): Record<PinKind, boolean> {
  * pinned (they come first, here and wherever they are picked) and each section folds down to its pinned entries. The
  * lists scroll between the fixed top and the Host / usage footer.
  */
-export function ScopeNav({ link, workspaces, topics, tasks, sessions = [], profiles, scope, live, onScope, activeSession, onSettings, teamBoard, bots, shortcuts, railShortcuts, panorama }: ScopeNavProps) {
+export function ScopeNav({ link, workspaces, topics, tasks, sessions = [], profiles, scope, live, onScope, activeSession, onSettings, onOpenWorktrees, teamBoard, bots, shortcuts, railShortcuts, panorama }: ScopeNavProps) {
   const [adding, setAdding] = useState(false);
   const [newTopic, setNewTopic] = useState<string | null>(null);
   const [path, setPath] = useState("");
@@ -446,10 +448,6 @@ export function ScopeNav({ link, workspaces, topics, tasks, sessions = [], profi
     return (
       <>
       <nav className="scope-nav collapsed" aria-label="范围">
-        <button type="button" className="nav-rail-btn" aria-label="展开左栏" title="展开左栏" onClick={() => setCollapsed(false)} data-testid="nav-expand">
-          <FoldIcon dir="right" />
-        </button>
-        <div className="nav-rail-sep" aria-hidden="true" />
         {teamButton}
         <button
           type="button"
@@ -495,15 +493,22 @@ export function ScopeNav({ link, workspaces, topics, tasks, sessions = [], profi
           {waiting.topic.size > 0 && <span className="nav-rail-dot attention" aria-hidden="true" />}
         </button>
         <span className="spacer" />
-        <UsageFooter link={link} live={live} sessions={sessions} rail />
-        {onSettings && (
-          <button type="button" className="nav-rail-btn nav-settings-folded" onClick={onSettings} aria-label="设置" title={settingsTitle}>
-            <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
-              <path d="M6.9 1.5h2.2l.4 1.8 1.2.5 1.6-1 1.5 1.5-1 1.6.5 1.2 1.8.4v2.2l-1.8.4-.5 1.2 1 1.6-1.5 1.5-1.6-1-1.2.5-.4 1.8H6.9l-.4-1.8-1.2-.5-1.6 1-1.5-1.5 1-1.6-.5-1.2-1.8-.4V6.9l1.8-.4.5-1.2-1-1.6 1.5-1.5 1.6 1 1.2-.5Z" />
-              <circle cx="8" cy="8" r="2.2" />
-            </svg>
+        <div className="nav-rail-foot">
+          <UsageFooter link={link} live={live} sessions={sessions} rail />
+          {onSettings && (
+            <button type="button" className="nav-rail-btn nav-settings-folded" onClick={onSettings} aria-label="设置" title={settingsTitle}>
+              <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+                <path d="M6.9 1.5h2.2l.4 1.8 1.2.5 1.6-1 1.5 1.5-1 1.6.5 1.2 1.8.4v2.2l-1.8.4-.5 1.2 1 1.6-1.5 1.5-1.6-1-1.2.5-.4 1.8H6.9l-.4-1.8-1.2-.5-1.6 1-1.5-1.5 1-1.6-.5-1.2-1.8-.4V6.9l1.8-.4.5-1.2-1-1.6 1.5-1.5 1.6 1 1.2-.5Z" />
+                <circle cx="8" cy="8" r="2.2" />
+              </svg>
+            </button>
+          )}
+        </div>
+        <div className="nav-rail-bottom">
+          <button type="button" className="nav-rail-btn nav-rail-fold" aria-label="展开左栏" title="展开左栏" onClick={() => setCollapsed(false)} data-testid="nav-expand">
+            <FoldIcon dir="right" />
           </button>
-        )}
+        </div>
       </nav>
       {railPicker && (
         <ContextMenu at={{ x: railPicker.x, y: railPicker.y }} label={railPicker.kind === "project" ? "切换项目" : "切换专题"} onClose={() => setRailPicker(null)} testId="nav-rail-menu">
@@ -707,7 +712,7 @@ export function ScopeNav({ link, workspaces, topics, tasks, sessions = [], profi
 
       <UsageFooter link={link} live={live} sessions={sessions} />
       {/* Settings and, at its right, folding the column (2026-10-15: beside 全部任务 it pushed that row short of the
-          lists' right edge); folded, the same corner unfolds it. */}
+          lists' right edge); folded, the same bottom footer row unfolds it (2026-12-07). */}
       <div className="nav-bottom">
       {onSettings && (
         <button type="button" className="nav-settings" onClick={onSettings} aria-label="设置" title={settingsTitle}>
@@ -728,6 +733,7 @@ export function ScopeNav({ link, workspaces, topics, tasks, sessions = [], profi
           at={menu}
           onClose={() => setMenu(null)}
           onEdit={() => setEditing(menu.workspaceId)}
+          onWorktrees={onOpenWorktrees ? () => onOpenWorktrees(menu.workspaceId) : undefined}
           groups={menuGroups("project", menu.workspaceId)}
           onArchive={() => {
             const w = workspaces.find((x) => x.id === menu.workspaceId);
@@ -735,7 +741,14 @@ export function ScopeNav({ link, workspaces, topics, tasks, sessions = [], profi
           }}
         />
       )}
-      {editingWs && <EditProjectDialog link={link} workspace={editingWs} onClose={() => setEditing(null)} />}
+      {editingWs && (
+        <EditProjectDialog
+          link={link}
+          workspace={editingWs}
+          onClose={() => setEditing(null)}
+          onManageWorktrees={onOpenWorktrees ? () => onOpenWorktrees(editingWs.id) : undefined}
+        />
+      )}
       {droppedFolders[0] && (
         <ConfirmDialog
           key={droppedFolders[0].path}
