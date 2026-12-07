@@ -9,6 +9,7 @@ import { UsageFooter } from "./UsageFooter.js";
 import { KindIcon } from "./KindIcon.js";
 import { BoardGlyph } from "../shell/WorkbenchShortcuts.js";
 import { IconAgent, IconChevronDown, IconChevronRight, IconPlus } from "../chat/icons.js";
+import { AgentInboxNav } from "./AgentInboxNav.js";
 import { BotsNav, type BotsNavActions } from "../bots/BotsNav.js";
 import { GroupItems, ProjectReviewMenu, type MenuGroups, type ProjectMenuAt } from "../gitreview/ProjectReviewMenu.js";
 import { ConfirmDialog } from "../lib/ConfirmDialog.js";
@@ -61,6 +62,8 @@ interface ScopeNavProps {
   /** Icon-only shortcuts for the 48px collapsed rail (2026-12-04). */
   railShortcuts?: ReactNode;
   onScope(scope: Scope): void;
+  /** Opens a session from the sidebar inbox / running group. */
+  activeSession?: { taskId?: string; sessionId?: string; onOpen(session: Session): void };
   /**
    * 全景 (测试功能, 11-04, the user's call): its own entry under 全部任务 — later the list of panoramas, one for now. Left
    * out while it is turned off. While it is in front no scope row is current.
@@ -81,7 +84,7 @@ function readFolded(): Record<PinKind, boolean> {
  * pinned (they come first, here and wherever they are picked) and each section folds down to its pinned entries. The
  * lists scroll between the fixed top and the Host / usage footer.
  */
-export function ScopeNav({ link, workspaces, topics, tasks, sessions = [], profiles, scope, live, onScope, onSettings, teamBoard, bots, shortcuts, railShortcuts, panorama }: ScopeNavProps) {
+export function ScopeNav({ link, workspaces, topics, tasks, sessions = [], profiles, scope, live, onScope, activeSession, onSettings, teamBoard, bots, shortcuts, railShortcuts, panorama }: ScopeNavProps) {
   const [adding, setAdding] = useState(false);
   const [newTopic, setNewTopic] = useState<string | null>(null);
   const [path, setPath] = useState("");
@@ -555,6 +558,17 @@ export function ScopeNav({ link, workspaces, topics, tasks, sessions = [], profi
         }}
         onDropCapture={dropFolders}
       >
+        {activeSession && (
+          <AgentInboxNav
+            sessions={sessions}
+            tasks={tasks}
+            workspaces={workspaces}
+            topics={topics}
+            currentTaskId={activeSession.taskId}
+            currentSessionId={activeSession.sessionId}
+            onOpen={activeSession.onOpen}
+          />
+        )}
         {bots && <BotsNav link={link} live={live} profiles={profiles} workspaces={workspaces} tasks={tasks} sessions={sessions} nav={bots} />}
         {sectionRows.map((kind) => kind === "topic" ? (
         <section key="topic" className="nav-section-box" aria-label="专题" {...sectionDrop("topic")}>

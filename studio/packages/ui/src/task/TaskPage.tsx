@@ -36,8 +36,9 @@ import { recordedEdits } from "../files/changes.js";
 import { IconFile } from "../attach/icons.js";
 import { FilePreview } from "../files/FilePreview.js";
 import { ArchiveIcon, formatDay, TaskArchivedDialog } from "./Archived.js";
-import { PopMenu, STATUS_DOT, StatusMenu, TaskMeta, TopicPicker, below, useGitBranch, type Anchor } from "./TaskHead.js";
+import { LeadRoutingMenu, PopMenu, STATUS_DOT, StatusMenu, TaskMeta, TopicPicker, below, useGitBranch, type Anchor } from "./TaskHead.js";
 import { SessionBanners, SessionHead } from "./SessionHead.js";
+import { WorktreeBar } from "./WorktreeBar.js";
 import { CopyId } from "../lib/CopyId.js";
 import { COLUMN_NAMES } from "../lib/status.js";
 import { useDragWidth } from "../lib/dragWidth.js";
@@ -148,9 +149,20 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
   }, [task.id, session?.id]);
   const settings = useSettings(link);
   const leadBotId = task.botLead?.kind === "appointed" ? task.botLead.term.botId : undefined;
+  const leadBotRoutingGroupId = bots.find((bot) => bot.id === leadBotId)?.routingGroupId ?? null;
   const routingConfig = settings?.routingConfig;
+  const routingGroups = routingConfig?.groups ?? [];
+  const explicitRoutingGroup = routingConfig && task.routingGroupId
+    ? selectLeadRoutingGroup({ ...routingConfig, defaultGroupId: null }, task.routingGroupId, () => null)
+    : null;
+  const botRoutingGroup = routingConfig && leadBotRoutingGroupId
+    ? selectLeadRoutingGroup({ ...routingConfig, defaultGroupId: null }, leadBotRoutingGroupId, () => null)
+    : null;
+  const inheritedRoutingGroup = routingConfig
+    ? selectLeadRoutingGroup(routingConfig, null, () => leadBotRoutingGroupId)
+    : null;
   const leadRoutingLabel = task.lead && !task.remote && !task.archivedAt && routingConfig
-    ? selectLeadRoutingGroup(routingConfig, task.routingGroupId, () => bots.find((bot) => bot.id === leadBotId)?.routingGroupId)?.name ?? "未配置"
+    ? (explicitRoutingGroup ?? inheritedRoutingGroup)?.name ?? "未配置"
     : null;
   const teamTasksEnabled = settings?.teamTasksEnabled === true;
   const botsEnabled = settings?.botsEnabled !== false;
@@ -202,6 +214,8 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
   const reviewWorkspaceId = reviewSession?.workspaceId ?? task.workspaceId;
   const gitRepo = useIsGitRepo(link, copy ? null : reviewWorkspaceId);
   const [statusAt, setStatusAt] = useState<Anchor | null>(null);
+  const [routingMenu, setRoutingMenu] = useState<{ at: Anchor; trigger: HTMLElement } | null>(null);
+  const canChangeRouting = !!leadRoutingLabel && !copy && !busy && routingGroups.length > 0;
   const [picking, setPicking] = useState<"topic" | "workspace" | null>(null);
   const [taskMenu, setTaskMenu] = useState<Anchor | null>(null);
   const [describing, setDescribing] = useState(false);
@@ -297,6 +311,17 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
       const topic = await call(link, "POST /api/topics", {}, { title });
       return call(link, "PATCH /api/tasks/:id", { id: task.id }, { topicId: topic.id });
     });
+  const setRoutingGroup = (nextId: string | null) => {
+    const currentExplicitId = explicitRoutingGroup?.id ?? null;
+    if (nextId === currentExplicitId) return Promise.resolve();
+    const pickedName = nextId
+      ? routingGroups.find((group) => group.id === nextId)?.name ?? nextId
+      : inheritedRoutingGroup?.name ?? "未配置";
+    return run(
+      () => call(link, "PATCH /api/tasks/:id", { id: task.id }, { routingGroupId: nextId }),
+      () => setToast({ text: nextId ? `已切换主控派工组为「${pickedName}」，后续派工生效` : `已恢复沿用默认派工组（${pickedName}）` }),
+    );
+  };
   // Archiving the whole task says so in a box of its own (stage 14), with the way back to where the task was opened
   // from; restoring it is a plain notice.
   const [archivedBox, setArchivedBox] = useState<{ sessions: number } | null>(null);
@@ -538,6 +563,18 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
         setSidebarView("activity");
       }} />}
       {statusAt && <StatusMenu at={statusAt} value={task.column} onPick={(c) => void setColumn(c)} onClose={() => setStatusAt(null)} />}
+      {routingMenu && canChangeRouting && (
+        <LeadRoutingMenu
+          at={routingMenu.at}
+          trigger={routingMenu.trigger}
+          groups={routingGroups}
+          explicitId={explicitRoutingGroup?.id ?? null}
+          inherited={inheritedRoutingGroup}
+          hasBotDefault={!!botRoutingGroup}
+          onPick={(id) => void setRoutingGroup(id)}
+          onClose={() => setRoutingMenu(null)}
+        />
+      )}
       {picking === "workspace" && <TaskWorkspaceDialog link={link} task={task} workspaces={workspaces} hasSessions={own.length > 0} onClose={() => setPicking(null)} />}
       {picking === "topic" && (
         <TopicPicker topics={topics} tasks={tasks} current={task.topicId} onPick={(id) => void setTopic(id)} onCreate={(title) => void newTopic(title)} onClose={() => setPicking(null)} />
@@ -711,6 +748,7 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
             />
           )}
           {session && <SessionBanners session={session} taskArchived={!!task.archivedAt} busy={busy} onRestore={() => void restore(session.id)} onReclaim={() => void reclaim(session.id)} />}
+          {session && session.cwd && !copy && <WorktreeBar link={link} session={session} onArchiveSession={() => void archive(session.id)} />}
           <FileLinks link={link} workspaceId={session?.workspaceId ?? task.workspaceId} sessionId={session?.id ?? null} cwd={session?.cwd} onPreview={setPreview} onError={showError} {...(copy ? { remoteTask: task.id } : {})}>
             <Thread
               leadReadOnly={leadReadOnly}
@@ -849,10 +887,29 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
                 </h1>
 
                 {leadRoutingLabel && (
-                  <div className="task-hub-routing" title={`主控派工组：${leadRoutingLabel}`} data-testid="task-routing-group">
+                  <button
+                    type="button"
+                    className="task-hub-routing"
+                    title={`主控派工组：${leadRoutingLabel}`}
+                    aria-label={`主控派工组：${leadRoutingLabel}${canChangeRouting ? "，点击切换" : ""}`}
+                    aria-haspopup={canChangeRouting ? "menu" : undefined}
+                    aria-expanded={canChangeRouting ? !!routingMenu : undefined}
+                    disabled={!canChangeRouting}
+                    onClick={(e) => {
+                      if (!canChangeRouting) return;
+                      const trigger = e.currentTarget;
+                      setRoutingMenu((current) => (current ? null : { at: below(trigger), trigger }));
+                    }}
+                    data-testid="task-routing-group"
+                  >
                     <span>主控派工组</span>
                     <strong>{leadRoutingLabel}</strong>
-                  </div>
+                    {canChangeRouting && (
+                      <svg className="task-hub-routing-caret" width="12" height="12" viewBox="0 0 16 16" aria-hidden="true">
+                        <path d="m4.5 6.5 3.5 3.5 3.5-3.5" />
+                      </svg>
+                    )}
+                  </button>
                 )}
 
                 {!hubCompact && (

@@ -48,9 +48,20 @@
 .task-hub-title .task-title-btn { min-width: 0; font-size: 14.5px; font-weight: 700; line-height: 1.4; padding: 2px 4px; margin: -2px -4px; text-align: left; overflow-wrap: anywhere; }
 .task-hub-title .lead-badge { flex: none; margin: 0 0 0 4px; white-space: nowrap; }
 .task-hub-card.compact .task-hub-title .task-title-btn { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 13px; }
-.task-hub-routing { display: flex; align-items: baseline; gap: 8px; min-width: 0; font-size: 11.5px; line-height: 1.4; color: var(--text-dim); }
+.task-hub-routing {
+  display: flex; align-items: center; gap: 6px; min-width: 0; width: calc(100% + 12px); box-sizing: border-box;
+  padding: 3px 6px; margin: -3px -6px; border: 1px solid transparent; border-radius: var(--r-s);
+  background: transparent; font-size: 11.5px; line-height: 1.4; color: var(--text-dim); text-align: left; cursor: pointer;
+  transition: background-color 140ms, border-color 140ms, color 140ms;
+}
+.task-hub-routing:hover:not(:disabled) { background: var(--chip); border-color: var(--divider); color: var(--text); }
+.task-hub-routing[aria-expanded="true"] { background: var(--selected); border-color: var(--border-strong); color: var(--text); }
+.task-hub-routing:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
+.task-hub-routing:disabled { cursor: default; }
 .task-hub-routing > span { flex: none; }
-.task-hub-routing > strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); font-weight: 600; }
+.task-hub-routing > strong { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); font-weight: 600; }
+.task-hub-routing-caret { flex: none; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; opacity: 0.7; }
+.task-hub-routing:hover:not(:disabled) .task-hub-routing-caret, .task-hub-routing[aria-expanded="true"] .task-hub-routing-caret { opacity: 1; }
 .task-hub-card .task-meta { padding-left: 0; gap: 5px; font-size: 11.5px; }
 .task-hub-card .meta-sep { display: none; }
 .task-hub-card .meta-item {
@@ -202,6 +213,8 @@
 .toast code { font-family: var(--font-code); font-size: 12px; color: var(--primary-hover); word-break: break-all; }
 .toast-error { background: var(--error-bg); border-color: var(--error-border); color: var(--error-text); }
 .toast-close { position: absolute; top: 6px; right: 8px; border: none; background: transparent; color: var(--text-dim); font-size: 16px; cursor: pointer; }
+.toast-action { margin-left: 10px; padding: 2px 9px; border-radius: 6px; border: 1px solid var(--primary); background: var(--tint); color: var(--primary); font-size: 12px; font-weight: 600; cursor: pointer; vertical-align: middle; }
+.toast-action:hover { background: var(--action-fill); border-color: var(--action-fill); color: var(--on-primary); }
 
 /* Chat panel (S1-11b) */
 .thread-col .thread { flex: 1; }
@@ -244,6 +257,14 @@
 /* Claude handed to a terminal (S4-05) */
 .handoff-banner { display: flex; align-items: center; gap: 12px; margin: 0 16px; padding: 10px 14px; border-radius: 10px; border: 1px solid var(--attention-border); background: var(--attention-bg); color: var(--attention); font-size: 13px; }
 .handoff-banner span { flex: 1; }
+
+/* Inline worktree status & quick-close bar under SessionHead */
+.worktree-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 6px 16px; border-bottom: 1px solid var(--border); background: var(--panel); font-size: var(--fs-cap); color: var(--text-dim); }
+.worktree-bar-branch { display: inline-flex; align-items: center; gap: 6px; min-width: 0; color: var(--text); }
+.worktree-bar-branch code { font-family: var(--font-code); font-size: 12px; padding: 1px 6px; border-radius: var(--r-s); background: var(--chip); color: var(--text); max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.worktree-bar-stat { padding: 1px 7px; border-radius: 999px; background: var(--chip); color: var(--text-dim); font-size: 11px; }
+.worktree-bar-stat.dirty { background: var(--attention-bg); color: var(--attention); border: 1px solid var(--attention-border); font-weight: 550; }
+.worktree-clean-path { margin: 0; font-family: var(--font-code); font-size: 12px; color: var(--text-dim); overflow-wrap: anywhere; }
 
 /* A session title can be its whole first message: one short line, full text on hover. */
 .check-by { flex: none; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; color: var(--text-dim); }
@@ -333,6 +354,11 @@
 .status-menu button { display: flex; align-items: center; gap: 8px; min-width: 150px; }
 .status-menu button[aria-checked="true"] { background: var(--selected); font-weight: 600; }
 .status-menu kbd { margin-left: auto; font-family: var(--font-code); font-size: 11px; color: var(--text-faint); }
+.routing-menu { min-width: 210px; max-width: min(360px, calc(100vw - 12px)); max-height: 50vh; overflow-y: auto; }
+.routing-menu button { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.routing-menu button[aria-checked="true"] { background: var(--selected); font-weight: 600; }
+.routing-menu .routing-menu-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.routing-menu .routing-menu-tag { flex: none; max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; color: var(--text-dim); font-weight: 400; }
 .menu-note { padding: 7px 10px; color: var(--text-dim); font-size: 12px; }
 .topic-picker .topic-mark { width: 16px; flex: none; text-align: center; color: var(--primary); }
 .topic-picker .topic-mark.dim { color: var(--text-dim); }

@@ -33,6 +33,22 @@ test("任务名片实时显示主控当前生效的派工组", async () => {
     await expect(badge).toBeVisible();
     await expect(group).toHaveText("机器人开发组");
 
+    // Manual switching from the task hub card: open menu, switch to another group, and restore default.
+    await badge.click();
+    const menu = page.getByTestId("routing-menu");
+    await expect(menu).toBeVisible();
+    await expect(page.getByTestId("routing-option-default")).toHaveAttribute("aria-checked", "true");
+    await page.evaluate(() => { document.documentElement.dataset.theme = "dark"; });
+    await screenshot(app, "studio", "lead-routing-card-menu-dark", page);
+    await page.getByTestId("routing-option-task-group").click();
+    await expect(menu).toHaveCount(0);
+    await expect(group).toHaveText("Unity 验收派工组");
+
+    await badge.click();
+    await expect(page.getByTestId("routing-option-task-group")).toHaveAttribute("aria-checked", "true");
+    await page.getByTestId("routing-option-default").click();
+    await expect(group).toHaveText("机器人开发组");
+
     await setTaskGroup("Unity 验收派工组");
     await expect(group).toHaveText("Unity 验收派工组");
     await page.evaluate(() => { document.documentElement.dataset.theme = "dark"; });
@@ -40,6 +56,9 @@ test("任务名片实时显示主控当前生效的派工组", async () => {
     await page.getByTestId("task-hub-compact").click();
     await expect(badge).toBeVisible();
     await expect(group).toHaveText("Unity 验收派工组");
+    await badge.click();
+    await page.getByTestId("routing-option-default-group").click();
+    await expect(group).toHaveText("团队默认组");
 
     const longName = "Unity 工单全链路恢复、结算一致性与共享工作树回归的主控派工组";
     await setTaskGroup("task-group");
@@ -56,6 +75,7 @@ test("任务名片实时显示主控当前生效的派工组", async () => {
     await expect(group).toHaveText("团队默认组");
     await configure([], null);
     await expect(group).toHaveText("未配置");
+    await expect(badge).toBeDisabled();
 
     await configure(groups, "default-group");
     const worker = await studio.api<{ task: Task }>("POST", "/api/tasks", { title: "普通执行任务", workspaceId: workspace.id });

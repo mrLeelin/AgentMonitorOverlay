@@ -204,3 +204,23 @@
 .usage-rail-status .dot.live { background: var(--running); }
 /* 画布审阅: questions waiting on the topic's canvas. */
 .nav-asking { flex: none; padding: 0 5px; border-radius: 999px; background: var(--attention-bg); border: 1px solid var(--attention); color: var(--attention); font-size: 11px; font-weight: 600; line-height: 16px; }
+
+/* Multi-agent attention triage: inbox (needs person / error) + collapsible running group. */
+.nav-agent-triage { display: flex; flex-direction: column; gap: 6px; padding-bottom: 4px; border-bottom: 1px solid var(--border); }
+.nav-agent-block { display: flex; flex-direction: column; gap: 2px; }
+.nav-agent-label { cursor: default; }
+.nav-agent-label:hover { background: transparent; color: var(--text-dim); }
+.nav-agent-badge { display: inline-flex; align-items: center; justify-content: center; min-width: 17px; height: 17px; padding: 0 5px; border-radius: 999px; font-size: 11px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.nav-agent-badge.attention { background: var(--attention-bg); color: var(--attention); border: 1px solid var(--attention-border); }
+.nav-agent-list { display: flex; flex-direction: column; gap: 2px; }
+.nav-agent-row { height: auto; min-height: 32px; padding: 5px 8px; gap: 8px; align-items: center; }
+.nav-agent-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--muted-dot); }
+.nav-agent-dot.running { background: var(--running); }
+@media (prefers-reduced-motion: no-preference) {
+  .nav-agent-dot.running { animation: nav-agent-pulse 1.8s ease-in-out infinite; }
+  @keyframes nav-agent-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
+}
+.nav-agent-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.nav-agent-text .name { font-size: var(--fs-sm); line-height: 1.3; }
+.nav-agent-sub { font-size: 11px; line-height: 1.25; color: var(--text-faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nav-agent-tag { flex: none; font-size: 11px; font-weight: 550; white-space: nowrap; }

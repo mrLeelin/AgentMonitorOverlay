@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { isCommon, TASK_COLUMNS, type Task, type TaskColumn, type Topic, type Workspace } from "@amo-studio/protocol";
+import { isCommon, TASK_COLUMNS, type RoutingGroup, type Task, type TaskColumn, type Topic, type Workspace } from "@amo-studio/protocol";
 import { call, type HostLink } from "../host/client.js";
 import { COLUMN_NAMES } from "../lib/status.js";
 import { CopyId } from "../lib/CopyId.js";
@@ -83,6 +83,72 @@ export function StatusMenu({ at, value, onPick, onClose }: { at: Anchor; value: 
           <kbd>{i + 1}</kbd>
         </button>
       ))}
+    </ContextMenu>
+  );
+}
+
+/** 换主控派工组: pick a group for this lead task, or clear the override to follow the Bot / global default. */
+export function LeadRoutingMenu({
+  at,
+  trigger,
+  groups,
+  explicitId,
+  inherited,
+  hasBotDefault,
+  onPick,
+  onClose,
+}: {
+  at: Anchor;
+  trigger?: HTMLElement;
+  groups: readonly RoutingGroup[];
+  explicitId: string | null;
+  inherited: RoutingGroup | null;
+  hasBotDefault: boolean;
+  onPick(id: string | null): void;
+  onClose(): void;
+}) {
+  const defaultTitle = hasBotDefault ? "沿用机器人默认" : "沿用全局默认";
+  return (
+    <ContextMenu at={at} trigger={trigger} label="主控派工组" onClose={onClose} className="routing-menu" testId="routing-menu">
+      <button
+        type="button"
+        role="menuitemradio"
+        aria-checked={explicitId === null}
+        autoFocus={explicitId === null}
+        title={inherited ? `${defaultTitle}（${inherited.name}）` : `${defaultTitle}（未配置）`}
+        onClick={() => {
+          onPick(null);
+          onClose();
+        }}
+        data-testid="routing-option-default"
+      >
+        <span className="menu-check" aria-hidden="true">{explicitId === null ? "✓" : ""}</span>
+        <span className="routing-menu-name">{defaultTitle}</span>
+        <span className="routing-menu-tag">{inherited?.name ?? "未配置"}</span>
+      </button>
+      <hr className="menu-rule" />
+      {groups.map((group) => {
+        const checked = explicitId === group.id;
+        return (
+          <button
+            key={group.id}
+            type="button"
+            role="menuitemradio"
+            aria-checked={checked}
+            autoFocus={checked}
+            title={group.name}
+            onClick={() => {
+              onPick(group.id);
+              onClose();
+            }}
+            data-testid={`routing-option-${group.id}`}
+          >
+            <span className="menu-check" aria-hidden="true">{checked ? "✓" : ""}</span>
+            <span className="routing-menu-name">{group.name}</span>
+            {inherited?.id === group.id && <span className="routing-menu-tag">默认</span>}
+          </button>
+        );
+      })}
     </ContextMenu>
   );
 }

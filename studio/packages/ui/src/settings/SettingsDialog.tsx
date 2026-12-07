@@ -21,6 +21,9 @@ import { McpPage } from "./McpPage.js";
 import { FolderAccessSection } from "./FolderAccessSection.js";
 import { setScrollOnSend, setTranscriptView, TRANSCRIPT_VIEW_HINTS, TRANSCRIPT_VIEW_LABELS, useScrollOnSend, useTranscriptView, type TranscriptView } from "../chat/prefs.js";
 import { setRunnerMotion, useRunnerMotion } from "../board/runnerMotion.js";
+import { setRunningGroupEnabled, useRunningGroupPref } from "../board/AgentInboxNav.js";
+import { setNotifyPref, useNotifyPrefs } from "../lib/sessionNotify.js";
+import { setWorkflowPref, useWorkflowPrefs } from "../lib/workflowPrefs.js";
 import { useChatSettings } from "../chat/cli/chatSettings.js";
 import { CHAT_SHORTCUTS, FOLLOWUP_MODES, TODO_SHORTCUTS, setChatShortcuts, todoCtrlConflict, useEnterMode, useFollowupMode, useNewlineShortcut, useTodoShortcut } from "../chat/inputPrefs.js";
 import { defaultFolder, setDefaultFolder } from "../lib/profiles.js";
@@ -66,7 +69,7 @@ const PAGES = [
   { id: "features", group: "advanced", layout: "form", label: "功能开关", keywords: "开关 命令行 Windows 适配 中转 确认 自动发送 团队任务 Plane 原单" },
   { id: "experimental", group: "advanced", layout: "form", label: "测试功能", keywords: "实验 开关 开发 界面 dev UI" },
   { id: "data", group: "maintenance", layout: "wide", label: "数据管理", keywords: "归档 恢复 删除 清理 自动删除 保留天数" },
-  { id: "worktrees", group: "maintenance", layout: "wide", label: "工作树管理", keywords: "Git worktree 释放时间 目录 占用 删除 工单 回收" },
+  { id: "worktrees", group: "maintenance", layout: "wide", label: "工作树管理", keywords: "Git worktree 工作树设置 位置 远程分支 子模块 分支命名 前缀 自动清理 释放时间 目录 占用 删除 工单 回收" },
   { id: "maintenance", group: "maintenance", layout: "form", label: "维护", keywords: "版本 运行方式 终端 CLI 更新 安装 Claude Codex Pi" },
 ] as const;
 export type SettingsPage = (typeof PAGES)[number]["id"];
@@ -84,7 +87,7 @@ const INTROS: Partial<Record<SettingsPage, string>> = {
   duty: "到点了就做一件事：开一个会话、跑一条命令，或者 Studio 自带的任务。等待和计时不用模型，只有动作是开会话时才用额度；同一项上一次还没结束，这次就跳过。Studio 退出时值守也停。",
   experimental: "还在试的新功能，默认都关着。打开后入口才出现；用着别扭、出错可以随时关掉，关掉不影响任务和会话的数据。",
   data: "可恢复或彻底删除已归档的项目、专题、任务和会话。手动删除只清理 Studio 数据，原工程和模型 CLI 保存的对话会保留。",
-  worktrees: "查看 AMO 创建的工作树、占用和释放时间。",
+  worktrees: "管理 AMO 创建的工作树，配置创建位置、远程分支起点、子模块、分支命名与自动清理策略。",
 };
 
 // The page and expanded groups last open, for the next time 设置 opens in this window.
@@ -372,7 +375,7 @@ export function SettingsDialog({ link, state, settings, page: startPage, startBo
                   )}
                   {page === "scratchpad" && <ScratchpadSettings link={link} settings={settings} />}
                   {page === "data" && <DataPage link={link} />}
-                  {page === "worktrees" && <WorktreesPage link={link} retentionDays={settings?.planeWorktreeRetentionDays} />}
+                  {page === "worktrees" && <WorktreesPage link={link} retentionDays={settings?.planeWorktreeRetentionDays} worktreeSettings={settings?.worktrees} workspaces={state.workspaces} />}
                   {page === "duty" && <DutyPage link={link} state={state} />}
                   {page === "mcp" && <McpPage link={link} />}
                   {page === "skills" && <SkillsPage link={link} projects={state.workspaces.filter((w) => !isCommon(w) && !w.archivedAt)} />}
@@ -433,7 +436,16 @@ function UiPage({ link, onOpenRemote }: { link: HostLink; onOpenRemote?: () => v
   const theme = useThemePref();
   const view = useTranscriptView();
   const runnerMotion = useRunnerMotion();
+  const runningGroup = useRunningGroupPref();
+  const notifyPrefs = useNotifyPrefs();
+  const workflowPrefs = useWorkflowPrefs();
   const runnerMotionId = useId();
+  const runningGroupId = useId();
+  const notifyInAppId = useId();
+  const notifySoundId = useId();
+  const wtAutoPermId = useId();
+  const confirmArchiveId = useId();
+  const confirmDeleteId = useId();
   const scrollOnSendId = useId();
   const suggestionsId = useId();
   const jumpOnSend = useScrollOnSend();
@@ -471,6 +483,93 @@ function UiPage({ link, onOpenRemote }: { link: HostLink; onOpenRemote?: () => v
           </select>
         </SettingField>
         <PetSkinRow />
+      </SettingCard>
+
+      <SettingCard title="通知" ariaLabel="通知">
+        <SettingField
+          label="应用内通知"
+          htmlFor={notifyInAppId}
+          hint="当其他后台会话完成、出错、需要批准或等你回答时，弹出带「前往处理」按钮的轻提醒。"
+        >
+          <input
+            id={notifyInAppId}
+            type="checkbox"
+            className="settings-switch"
+            checked={notifyPrefs.inApp}
+            onChange={(e) => setNotifyPref("inApp", e.target.checked)}
+          />
+        </SettingField>
+        <SettingField
+          label="提示音"
+          htmlFor={notifySoundId}
+          hint="后台会话完成或等待人工处理时播放柔和的提示音。"
+        >
+          <input
+            id={notifySoundId}
+            type="checkbox"
+            className="settings-switch"
+            checked={notifyPrefs.sound}
+            onChange={(e) => setNotifyPref("sound", e.target.checked)}
+          />
+        </SettingField>
+      </SettingCard>
+
+      <SettingCard title="侧边栏" ariaLabel="侧边栏">
+        <SettingField
+          label="收件箱与运行中分组"
+          htmlFor={runningGroupId}
+          hint="在左栏顶部汇总待你处理（待批准、等你回答、待审阅、出错）的会话，并将正在自主执行的会话收起到「运行中」折叠分组。"
+        >
+          <input
+            id={runningGroupId}
+            type="checkbox"
+            className="settings-switch"
+            checked={runningGroup}
+            onChange={(e) => setRunningGroupEnabled(e.target.checked)}
+          />
+        </SettingField>
+      </SettingCard>
+
+      <SettingCard title="工作树与确认操作" ariaLabel="工作树与确认操作">
+        <SettingField
+          label="独立工作树自动放宽权限"
+          htmlFor={wtAutoPermId}
+          hint="新建任务勾选独立 Git 工作树时，自动切换到该渠道的推荐隔离权限（如自动接受编辑 / 完全访问）；取消工作树时自动恢复。"
+        >
+          <input
+            id={wtAutoPermId}
+            type="checkbox"
+            className="settings-switch"
+            checked={workflowPrefs.worktreeAutoPermission}
+            onChange={(e) => setWorkflowPref("worktreeAutoPermission", e.target.checked)}
+          />
+        </SettingField>
+        <SettingField
+          label="归档确认"
+          htmlFor={confirmArchiveId}
+          hint="归档任务或会话前弹出确认框，关闭后点击归档将直接执行。"
+        >
+          <input
+            id={confirmArchiveId}
+            type="checkbox"
+            className="settings-switch"
+            checked={workflowPrefs.confirmArchive}
+            onChange={(e) => setWorkflowPref("confirmArchive", e.target.checked)}
+          />
+        </SettingField>
+        <SettingField
+          label="清理与删除确认"
+          htmlFor={confirmDeleteId}
+          hint="清理干净的工作树或删除会话记录前弹出确认框（含未提交改动的工作树始终强制二次确认）。"
+        >
+          <input
+            id={confirmDeleteId}
+            type="checkbox"
+            className="settings-switch"
+            checked={workflowPrefs.confirmDelete}
+            onChange={(e) => setWorkflowPref("confirmDelete", e.target.checked)}
+          />
+        </SettingField>
       </SettingCard>
 
       <SettingCard title="对话" ariaLabel="对话">

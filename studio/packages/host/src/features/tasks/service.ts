@@ -18,6 +18,7 @@ import { keepStartedInPlace, leadPolicyRoot, leadTreeRoot, underIncludingArchive
 import { readOnlyBotPermission, supportsBotRuntime, supportsLeadRuntime } from "@amo-studio/protocol";
 import { createForkWorktree } from "../sessions/fork-worktree.js";
 import { rememberDirectWorktree } from "../worktrees/registry.js";
+import { resolveProjectWorktreeSettings } from "../worktrees/settings.js";
 import { TaskLeadPromotion } from "./lead-promotion.js";
 import { currentMessagePurpose, keepsAcceptance } from "../../runtime/message-purpose.js";
 import { publicMessagePurpose } from "../../core/public-message-purpose.js";
@@ -271,7 +272,10 @@ export class TasksFeature extends Feature<"canvases" | "config" | "mcp" | "remot
       if (isCommon(workspace) || !input.firstSession || input.firstSession.resumeFrom) {
         throw new HostError("bad_request", "新建工作树需要选择 Git 项目，并直接开始新的会话。");
       }
-      worktree = await createForkWorktree(workspace.path, workspace.path, input.worktree.branch, input.worktree.commit);
+      worktree = await createForkWorktree(workspace.path, workspace.path, input.worktree.branch, input.worktree.commit, {
+        settings: resolveProjectWorktreeSettings(this.store, workspace.id),
+        promptHint: input.firstSession.text?.trim() || input.title?.trim(),
+      });
     }
     let task: Task | undefined;
     try {

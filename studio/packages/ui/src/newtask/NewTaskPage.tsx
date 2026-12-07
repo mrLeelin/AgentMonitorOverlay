@@ -1,4 +1,6 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { readWorkflowPrefs, recommendedWorktreePermission } from "../lib/workflowPrefs.js";
+import { showToast } from "../lib/toast.js";
 import { BackButton } from "../shell/BackButton.js";
 import { defaultBotPermission, supportsReadOnlyBotRuntime, type ModelProfile, type Session, type Task, type Topic, type Workspace } from "@amo-studio/protocol";
 import { BotAvatar } from "../bots/BotAvatar.js";
@@ -154,6 +156,28 @@ export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], pr
   const leadWorktreeAvailable = !dialog && !remoteMode && !resume && localLead && !!settings?.leadTrees;
   const leadWorktreeOn = leadWorktreeAvailable && draft.leadWorktree !== false;
   const worktreeActive = !!worktree || leadWorktreeOn;
+  const autoRelaxedPerm = useRef<string | null>(null);
+  useEffect(() => {
+    if (executor || localLead || !choices) return;
+    const enabled = readWorkflowPrefs().worktreeAutoPermission;
+    if (worktree && enabled) {
+      if (!draft.options.permission) {
+        const rec = recommendedWorktreePermission(choices);
+        if (rec) {
+          autoRelaxedPerm.current = rec.id;
+          update({ options: { ...draft.options, permission: rec.id } });
+          showToast({ key: "wt-auto-perm", text: `独立工作树已自动切换权限为「${rec.label}」` });
+        }
+      }
+    } else if (!worktree && autoRelaxedPerm.current && draft.options.permission === autoRelaxedPerm.current) {
+      autoRelaxedPerm.current = null;
+      const next = { ...draft.options };
+      delete next.permission;
+      update({ options: next });
+    }
+    // Only react when worktree isolation toggles or choices load.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [!!worktree, choices?.defaultPermission, executor, localLead]);
   const localLeadUnavailable = executor ? "移除执行机器人后可新建主控任务。" : resume ? "取消接续后可新建主控任务。" : worktree ? "取消新建工作树后可新建主控任务。" : !supportsLocalLead(runtime) ? LOCAL_LEAD_MODEL_REQUIRED : "";
 
   useEffect(() => {

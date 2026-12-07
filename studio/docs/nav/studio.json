@@ -380,18 +380,20 @@
     },
     {
       "id": "studio.worktrees",
-      "label": "工作树管理、释放时间和工单回收",
-      "aliases": ["工作树管理", "工作树删除", "worktree", "工单工作树回收", "释放时间"],
+      "label": "工作树设置、管理列表、自动清理与工单回收",
+      "aliases": ["工作树管理", "工作树设置", "工作树删除", "worktree", "工单工作树回收", "释放时间", "自动清理", "分支前缀"],
       "category": "host",
-      "purpose": "设置 → 数据与维护 → 工作树管理查看 AMO 创建的本地 Git 工作树、占用、释放时间与预计回收时间。普通删除核对归属、占用与 Git 状态。普通删除受阻时列出原因，用户可确认强制删除。强制删除在 Host 后台排队，失败可查看原因并重试。Plane 工单的普通删除与定时回收共用交付证明和恢复路径。",
+      "purpose": "设置 → 数据与维护 → 工作树管理提供「工作树列表」和「工作树设置」两个视图。设置支持全局及按项目覆盖：自定义工作树根目录、从远程分支最新提交开始、Git 子模块初始化（不初始化/仅顶层/递归）、按首句生成带前缀或无前缀分支（或分离 HEAD）、以及自动清理策略（删除会话时/已合并/不活跃天数/已搞定天数/无改动）与三档本地改动保护（任何本地文件/未提交的改动/已编辑的跟踪文件）。列表查看 AMO 创建的本地 Git 工作树、占用、释放时间与预计回收时间，支持普通删除与后台强制删除。",
       "anchors": [
         { "label": "工作树管理页", "path": "studio/packages/ui/src/settings/WorktreesPage.tsx", "anchor": "export function WorktreesPage" },
-        { "label": "清单及手动删除", "path": "studio/packages/host/src/features/worktrees/service.ts", "anchor": "export class WorktreesFeature" },
+        { "label": "工作树设置面板", "path": "studio/packages/ui/src/settings/WorktreesSettingsPanel.tsx", "anchor": "export function WorktreesSettingsPanel" },
+        { "label": "工作树设置读写与校验", "path": "studio/packages/host/src/features/worktrees/settings.ts", "anchor": "export function readWorktreeSettings" },
+        { "label": "清单、手动删除与自动清理", "path": "studio/packages/host/src/features/worktrees/service.ts", "anchor": "export class WorktreesFeature" },
         { "label": "后台强制删除入队", "path": "studio/packages/host/src/features/worktrees/service.ts", "anchor": "async queueRemoval(" },
         { "label": "Plane 执行树回收及恢复", "path": "studio/packages/host/src/features/taskplans/worktrees.ts", "anchor": "async reclaimPlaneExecution(" }
       ],
       "related": ["studio.settingsMisc", "ui.newTask"],
-      "next": ["studio/plans/plane-original-project-review.md", "studio/e2e/studio/worktrees.spec.ts"]
+      "next": ["studio/plans/done/worktree-settings.md", "studio/plans/plane-original-project-review.md", "studio/e2e/studio/worktrees.spec.ts"]
     },
     {
       "id": "studio.files",
@@ -593,11 +595,12 @@
     {
       "id": "ui.chat",
       "label": "对话区",
-      "aliases": ["对话", "Transcript", "chat", "详细", "完全展开", "思考", "审批", "提问", "questions", "会话工具栏", "有序列表", "自动续号", "用量", "花费", "费用"],
+      "aliases": ["对话", "Transcript", "chat", "详细", "完全展开", "思考", "审批", "提问", "questions", "会话工具栏", "有序列表", "自动续号", "用量", "花费", "费用", "执行计划", "任务清单", "update_plan", "TodoWrite"],
       "category": "ui",
-      "purpose": "会话的对话区：轮次和折叠（详细 / 完全展开）、思考、工具行、审批和提问。输入框底部从附件、模型、思考强度到权限依次排列，「更多选项」中可设置 Fast、Goal、MCP 和常用预设。",
+      "purpose": "会话的对话区：轮次和折叠（详细 / 完全展开）、思考、执行计划、工具行、审批和提问。最新执行计划直接显示为可折叠的步骤清单。模型没有计划工具时，可发一条只包含 amo-plan 代码块的消息，每行以 ✓、→ 或 ○ 加空格开头。同一轮再次发送时更新清单。输入框底部从附件、模型、思考强度到权限依次排列，「更多选项」中可设置 Fast、Goal、MCP 和常用预设。",
       "anchors": [
         { "label": "对话区", "path": "studio/packages/ui/src/chat/Transcript.tsx", "anchor": "export const Transcript" },
+        { "label": "会话内执行计划", "path": "studio/packages/ui/src/chat/ExecutionPlanCard.tsx", "anchor": "export function ExecutionPlanCard" },
         { "label": "本轮用量、速度和花费", "path": "studio/packages/ui/src/chat/Transcript.tsx", "anchor": "function TurnFooter" },
         { "label": "Codex 余额渠道费用对账", "path": "studio/packages/host/src/runtime/codex/turn-charges.ts", "anchor": "export class CodexTurnCharges" },
         { "label": "轮次折叠", "path": "studio/packages/ui/src/chat/turns.ts" },

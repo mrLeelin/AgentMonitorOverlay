@@ -95,16 +95,28 @@ test("the same task shows its channel icon on the board, canvas and session comp
     ctx.fillText("DX", 4, 21);
     return canvas.toDataURL();
   });
-  await studio.api("PUT", `/api/profiles/${channel.id}/icon`, { icon });
   await page.getByTestId("scope-topic-渠道图标").click();
   await page.evaluate(() => { document.documentElement.dataset.theme = "dark"; });
   await page.getByRole("button", { name: "+ 新任务" }).click();
   const title = "核对同一个任务的模型图标";
   const draftPicker = page.getByTestId("all-models");
+  const drawer = page.getByTestId("model-drawer");
+  const channelRow = drawer.getByRole("group", { name: channel.label, exact: true });
   await draftPicker.click();
-  await page.getByTestId("model-drawer").getByRole("group", { name: channel.label, exact: true })
-    .getByRole("button", { name: "Mock Model", exact: true }).click();
+  await channelRow.getByRole("button", { name: "Mock Model", exact: true }).click();
   await expect(draftPicker).toContainText("Mock Model");
+  await draftPicker.click();
+  const draftMark = draftPicker.locator(".mark");
+  await expect(draftMark).toHaveText("G");
+  for (const theme of ["dark", "light"]) {
+    await page.evaluate((value) => { document.documentElement.dataset.theme = value; }, theme);
+    const drawerMarkColor = await channelRow.locator(".mark").evaluate((el) => getComputedStyle(el).color);
+    await expect(draftMark).toHaveCSS("color", drawerMarkColor);
+    await screenshot(app, "studio", `model-mark-${theme}`, page);
+  }
+  await draftPicker.click();
+  await page.evaluate(() => { document.documentElement.dataset.theme = "dark"; });
+  await studio.api("PUT", `/api/profiles/${channel.id}/icon`, { icon });
   await expect(draftPicker.locator("img")).toHaveAttribute("src", icon);
   await page.getByLabel("第一句话").fill(title);
   await screenshot(app, "studio", "task-channel-icon-draft", page);

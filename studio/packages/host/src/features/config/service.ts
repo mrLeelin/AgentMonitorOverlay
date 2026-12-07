@@ -16,6 +16,7 @@ import { Feature } from "../../core/feature.js";
 import { checkNetwork, readNetwork, NETWORK_KEY } from "../../runtime/network.js";
 import { inTurn } from "@amo-studio/protocol";
 import { PLANE_WORKTREE_RETENTION_KEY, planeWorktreeRetentionDays } from "../../store/plane-bot.js";
+import { readWorktreeSettings, writeWorktreeSettings } from "../worktrees/settings.js";
 import { BOTS_ENABLED_KEY, CONFIRM_BOT_HOME_RESET_KEY, botsEnabled } from "../bots/data.js";
 
 /** Studio settings, 常用预设, model credentials, model choices and subscription usage. */
@@ -45,6 +46,7 @@ export class ConfigFeature extends Feature<"claudeAccounts" | "scratchpad"> {
       disabledFeatures: this.disabledFeatures(),
       teamTasksEnabled: this.host.teamTasksEnabled(),
       planeWorktreeRetentionDays: planeWorktreeRetentionDays(this.store),
+      worktrees: readWorktreeSettings(this.store),
       botsEnabled: botsEnabled(this.store),
       confirmBotHomeReset: this.store.getKv(CONFIRM_BOT_HOME_RESET_KEY)?.value !== "0",
       experimentalFeatures: this.experimentalFeatures(),
@@ -277,7 +279,7 @@ export class ConfigFeature extends Feature<"claudeAccounts" | "scratchpad"> {
    * Moves the common space to another folder, replaces the 常用预设 list, turns optional features on or off, sets the
    * scratchpad shortcut (便签) and/or how the Claude subscription signs in (sessions started from then on).
    */
-  updateSettings(input: { network?: unknown; commonDir?: unknown; devUiDir?: unknown; presets?: unknown; disabledFeatures?: unknown; experimentalFeatures?: unknown; teamTasksEnabled?: unknown; planeWorktreeRetentionDays?: unknown; botsEnabled?: unknown; confirmBotHomeReset?: unknown; teamAutoSend?: unknown; shellHelp?: unknown; scratchpadShortcut?: unknown; modelPrefs?: unknown; scratchpadSafeNewlines?: unknown; quotaDisplay?: unknown; quickModels?: unknown; autoCompactTokens?: unknown; autoCompactProfiles?: unknown; projectGroups?: unknown; topicGroups?: unknown; subsessionNotes?: unknown; routingConfig?: unknown }): StudioSettings {
+  updateSettings(input: { network?: unknown; commonDir?: unknown; devUiDir?: unknown; presets?: unknown; disabledFeatures?: unknown; experimentalFeatures?: unknown; teamTasksEnabled?: unknown; planeWorktreeRetentionDays?: unknown; worktrees?: unknown; botsEnabled?: unknown; confirmBotHomeReset?: unknown; teamAutoSend?: unknown; shellHelp?: unknown; scratchpadShortcut?: unknown; modelPrefs?: unknown; scratchpadSafeNewlines?: unknown; quotaDisplay?: unknown; quickModels?: unknown; autoCompactTokens?: unknown; autoCompactProfiles?: unknown; projectGroups?: unknown; topicGroups?: unknown; subsessionNotes?: unknown; routingConfig?: unknown }): StudioSettings {
     for (const [field, key] of [["botsEnabled", BOTS_ENABLED_KEY], ["confirmBotHomeReset", CONFIRM_BOT_HOME_RESET_KEY]] as const) {
       const value = input[field];
       if (value === undefined) continue;
@@ -338,6 +340,9 @@ export class ConfigFeature extends Feature<"claudeAccounts" | "scratchpad"> {
       const days = input.planeWorktreeRetentionDays;
       if (days !== null && !PLANE_WORKTREE_RETENTION_DAYS.some((value) => days === value)) throw new HostError("bad_request", "请选择列表中的工单工作树回收时间。");
       this.store.setKv(PLANE_WORKTREE_RETENTION_KEY, days === null ? "" : String(days));
+    }
+    if (input.worktrees !== undefined) {
+      writeWorktreeSettings(this.store, input.worktrees);
     }
     if (input.teamTasksEnabled !== undefined) {
       if (typeof input.teamTasksEnabled !== "boolean") throw new HostError("bad_request", "teamTasksEnabled must be true or false");

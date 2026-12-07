@@ -1,40 +1,41 @@
 /* Shared by the main workbench and its dialogs. The saved theme or system preference sets color-scheme on html. */
+/* Carbon & Indigo design tokens: neutral zinc surfaces with restrained indigo accents (both dark & light). */
 .studio-workbench {
-  --bg: light-dark(#fafbf6, #131313);
-  --panel: light-dark(#fff, #1a1a1a);
-  --bg-header: light-dark(#fafbf6, #131313);
-  --bg-nav: light-dark(#f2f4ec, #181817);
-  --panel-raised: light-dark(#f1f4ea, #20201f);
-  --chip: light-dark(#e7ebde, #262623);
-  --selected: light-dark(#e2edcf, #30342b);
-  --border: light-dark(#d4dacb, #383834);
-  --border-strong: light-dark(#a4b297, #58594f);
-  --text: light-dark(#252d23, #f1efe9);
-  --text-dim: light-dark(#59664f, #a7a69f);
-  --text-faint: light-dark(#66725d, #97978d);
-  --primary: light-dark(#466827, #c9ee97);
-  --primary-hover: light-dark(#364e23, #ddf8bc);
-  --on-primary: light-dark(#fff, #1a2414);
-  --action-fill: light-dark(#caec9b, #c9ee97);
-  --action-fill-hover: light-dark(#b5df7a, #ddf8bc);
-  --completed-text: light-dark(#755b98, #c7b6ed);
-  --tint: light-dark(#edf5df, #252a20);
-  --tint-strong: light-dark(#e2edcf, #30342b);
+  --bg: light-dark(#f8f9fb, #040405);
+  --panel: light-dark(#ffffff, #0b0b0d);
+  --bg-header: light-dark(#f8f9fb, #040405);
+  --bg-nav: light-dark(#f2f3f7, #0a0a0c);
+  --panel-raised: light-dark(#f4f5f8, #111114);
+  --chip: light-dark(#eceef3, #151519);
+  --selected: light-dark(#e7ecfb, #181a24);
+  --border: light-dark(#e2e4ea, #1c1c21);
+  --border-strong: light-dark(#c8cdd8, #2a2a32);
+  --text: light-dark(#18181b, #f4f4f5);
+  --text-dim: light-dark(#52525b, #9b9ba4);
+  --text-faint: light-dark(#71717a, #6c6c75);
+  --primary: light-dark(#4361ee, #5b7cfa);
+  --primary-hover: light-dark(#3651d4, #7491ff);
+  --on-primary: #ffffff;
+  --action-fill: light-dark(#4361ee, #4f6ef7);
+  --action-fill-hover: light-dark(#3651d4, #637ff9);
+  --completed-text: light-dark(#6d28d9, #a78bfa);
+  --tint: light-dark(#eef2ff, #111424);
+  --tint-strong: light-dark(#e0e7ff, #191f38);
   --selection: var(--selected);
   --divider: var(--border);
-  --attention: light-dark(#855127, #edb78b);
-  --attention-bg: light-dark(#f8ebd9, #393027);
-  --attention-border: light-dark(#cda984, #7c634e);
-  --running: var(--primary);
-  --running-text: var(--primary);
-  --canvas-bg: light-dark(#f3f5ed, #141513);
-  --canvas-dot: light-dark(#cbd3c0, #30342a);
-  --group-bg: light-dark(#eef2e8ba, #21231dc7);
-  --group-bar: light-dark(#e4e9dd, #2e312a);
+  --attention: light-dark(#b45309, #f59e0b);
+  --attention-bg: light-dark(#fef3c7, #22190a);
+  --attention-border: light-dark(#fcd34d, #523b14);
+  --running: light-dark(#10b981, #34d399);
+  --running-text: light-dark(#059669, #6ee7b7);
+  --canvas-bg: light-dark(#f4f5f8, #000000);
+  --canvas-dot: light-dark(#d1d5db, #1c1c22);
+  --group-bg: light-dark(rgba(244, 245, 248, 0.78), rgba(14, 14, 17, 0.82));
+  --group-bar: light-dark(#eceef3, #141418);
   --group-border: var(--border-strong);
   --panel-float: var(--panel);
   --edge: var(--text-dim);
-  --menu-bg: var(--panel);
+  --menu-bg: light-dark(#ffffff, #101013);
   --menu-hover: var(--chip);
   --chat-brand: var(--primary);
   --chat-brand-dim: var(--primary-hover);
@@ -48,12 +49,12 @@
   --r-s: 4px;
   --r-m: 7px;
   --r-l: 10px;
-  --r-btn: 6px;
+  --r-btn: 7px;
 }
 /* The message bubble uses --selected already, so text selection needs its own colour. */
-.studio-workbench .thread ::selection { background: light-dark(#a2be74, #92b466); color: #182311; }
-.studio-workbench .btn-primary { background: var(--action-fill); color: #1a2414; border-color: var(--action-fill); }
-.studio-workbench .btn-primary:hover:not(:disabled) { background: var(--action-fill-hover); }
+.studio-workbench .thread ::selection { background: light-dark(#c7d2fe, #374999); color: light-dark(#18181b, #ffffff); }
+.studio-workbench .btn-primary { background: var(--action-fill); color: var(--on-primary); border-color: var(--action-fill); }
+.studio-workbench .btn-primary:hover:not(:disabled) { background: var(--action-fill-hover); border-color: var(--action-fill-hover); }
 .studio-workbench :is(.topbar, .column-head) { border-bottom-color: var(--border); }
 .studio-workbench :is(.view-tab[aria-current="page"], .settings-tab[aria-selected="true"]) { color: var(--primary); }
 .studio-workbench .column-count { color: var(--text-dim); }
@@ -67,12 +68,12 @@
 
 .studio-workbench .brand:has(.wb-brand-mark) { padding-inline: 6px; gap: 11px; }
 .studio-workbench :is(.brand:has(.wb-brand-mark) .brand-name, .wb-nav-link, .wb-search-tools button, .wb-search-tools input, .board-toggle, .wb-shortcuts) { font-family: "Segoe UI", "Microsoft YaHei UI", sans-serif; }
-.wb-brand-mark { width: 31px; height: 31px; padding: 6px; border-radius: 9px; background: var(--action-fill); }
+.wb-brand-mark { width: 31px; height: 31px; padding: 6px; border-radius: 9px; background: var(--action-fill); color: var(--on-primary); }
 .wb-nav-link { width: 100%; height: 38px; display: flex; align-items: center; gap: 11px; padding: 0 11px; border: 0; border-radius: 9px; background: transparent; color: var(--text-dim); font-size: 13px; text-align: left; cursor: pointer; }
 .wb-nav-link:hover, .wb-bell:hover, .wb-theme:hover { background: var(--selected); }
 .wb-nav-link svg, .wb-bell svg, .studio-workbench .board-toggle svg { flex: none; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round; }
 .wb-search-tools { display: flex; min-width: 0; align-items: center; gap: 8px; }
-.wb-search-tools .search-box { width: 220px; min-width: 115px; background: light-dark(#fff, #20201f); border-color: var(--border); border-radius: 8px; }
+.wb-search-tools .search-box { width: 220px; min-width: 115px; background: light-dark(#ffffff, #141418); border-color: var(--border); border-radius: 8px; }
 .wb-search-tools .search-box:focus-within { border-color: var(--primary); }
 .wb-search-tools .search-input { font-size: 12px; }
 .wb-search-tools .search-kbd { border: 0; background: var(--selected); }
@@ -125,7 +126,7 @@
 .studio-workbench .chat-bar .status-line { flex-wrap: wrap; }
 .chat-send-actions { display: flex; align-items: center; justify-content: flex-end; min-width: 0; max-width: 100%; gap: 6px; margin-left: auto; }
 .studio-workbench .chat-send-actions .round-btn { flex: none; }
-.studio-workbench .chat-send-actions .send:not(:disabled) { background: var(--action-fill); color: #1a2414; }
+.studio-workbench .chat-send-actions .send:not(:disabled) { background: var(--action-fill); color: var(--on-primary); }
 .studio-workbench .draft-tools { border-top: 0; gap: 4px; padding: 0; }
 .studio-workbench .draft-tools .draft-worktree-btn { margin-left: 0; }
 .composer-more, .composer-permission { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; height: 28px; border: 0; border-radius: 6px; padding: 0 6px; background: transparent; color: var(--text-dim); font: inherit; font-size: 12px; }

@@ -1,4 +1,5 @@
 import { useEffect, useState, useRef } from "react";
+import { useSessionNotifications } from "./lib/sessionNotify.js";
 import { OPEN_SETTINGS_EVENT } from "./mcp/shared.js";
 import type { Scope } from "./board/Board.js";
 import { ScopeNav } from "./board/ScopeNav.js";
@@ -279,6 +280,19 @@ export function App() {
 
   const readyTask = ready && view.kind === "task" ? ready.tasks.find((t) => t.id === view.taskId) : undefined;
   const activeTaskBranch = useGitBranch(host.kind === "ready" ? host.link : NO_LINK, readyTask && !readyTask.remote ? readyTask.workspaceId : null);
+  useSessionNotifications(
+    ready?.sessions,
+    ready?.tasks,
+    view.kind === "task" ? view.sessionId : undefined,
+    view.kind === "task" ? view.taskId : undefined,
+    (session) => {
+      if (session.taskId) setView({ kind: "task", taskId: session.taskId, sessionId: session.id, nav: Date.now() });
+      else if (session.topicId) {
+        setScope({ kind: "topic", id: session.topicId });
+        setView({ kind: "canvas" });
+      }
+    },
+  );
 
   if (host.kind !== "ready") {
     return (
@@ -432,6 +446,17 @@ export function App() {
             setScope(s);
             // 切专题只换画布内容；全部任务和项目仍打开看板。
             setView({ kind: s.kind === "topic" && shown.kind === "canvas" ? "canvas" : "board" });
+          }}
+          activeSession={{
+            taskId: shown.kind === "task" ? shown.taskId : undefined,
+            sessionId: shown.kind === "task" ? shown.sessionId : undefined,
+            onOpen: (session) => {
+              if (session.taskId) setView({ kind: "task", taskId: session.taskId, sessionId: session.id, nav: Date.now() });
+              else if (session.topicId) {
+                setScope({ kind: "topic", id: session.topicId });
+                setView({ kind: "canvas" });
+              }
+            },
           }}
           onSettings={() => setSettingsOpen({ at: Date.now() })}
           // 全景 (11-04): from the left column, not a tab; a task opened from it counts as in it.

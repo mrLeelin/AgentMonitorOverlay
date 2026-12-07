@@ -5,6 +5,7 @@ import { boundedText, HostError, isRemoteCopy } from "../../core/shared.js";
 import type { DutyFeature } from "../duty/service.js";
 import { createForkWorktree } from "../sessions/fork-worktree.js";
 import { rememberDirectWorktree } from "../worktrees/registry.js";
+import { resolveProjectWorktreeSettings } from "../worktrees/settings.js";
 import { planeBotWorkerSession } from "../../store/plane-bot.js";
 import { BotLeadStore, botRequestSourceKey, botWorkerOperationId, leadFingerprint } from "../../store/bot-leads.js";
 import { BotWebhookBridge } from "./webhooks.js";
@@ -711,7 +712,10 @@ export class BotsFeature extends Feature<"tasks" | "sessions" | "duty"> {
       };
       if (previousTask) {
         if (previousTask.archivedAt || previousTask.workspaceId !== workspace.id) throw new HostError("conflict", "已创建的执行任务不可用，请检查任务和项目。");
-        const worktree = await createForkWorktree(workspace.path, workspace.path, undefined, target?.commit);
+        const worktree = await createForkWorktree(workspace.path, workspace.path, undefined, target?.commit, {
+          settings: resolveProjectWorktreeSettings(this.store, workspace.id),
+          promptHint: title,
+        });
         try {
           const session = await this.f.tasks.startSession({ taskId: previousTask.id, topicId: null }, workspace, firstSession, worktree.cwd);
           rememberDirectWorktree(this.store, worktree, workspace, previousTask.id, "task");

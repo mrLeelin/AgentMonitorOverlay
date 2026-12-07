@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { MCP_SECRET_MASK, mcpSummary, type McpChoices, type McpState, type StudioMcpServer } from "@amo-studio/protocol";
 import { call, HostApiError, type HostLink } from "../host/client.js";
 import { ChoiceChips, EntryLine, parsePasted, useMcpChanges } from "../mcp/shared.js";
+import { showToast } from "../lib/toast.js";
 
 // 设置 → MCP (2026-11-04, plans/done/mcp.md): the MCP servers sessions get besides Studio's own amo. Studio's list (pasted
 // JSON, secrets kept in the Windows credential store), the person's own Claude Code servers, and whether each is on by
@@ -43,9 +44,48 @@ export function McpPage({ link }: { link: HostLink }) {
   const setGlobal = (body: { loadLocal?: boolean; choices?: McpChoices }) => run(() => call(link, "PUT /api/mcp", {}, body));
   if (!state) return <section className="settings-section">{error ? <span className="form-error">{error}</span> : <span className="settings-hint">正在读取…</span>}</section>;
   const own = state.entries.filter((e) => e.source !== "studio");
+  const mcpUrl = `${link.url.replace(/\/+$/, "")}/mcp`;
+  const copyExternal = async (kind: "claude" | "json") => {
+    const auth = link.token ? `Bearer ${link.token}` : "";
+    const text = kind === "claude"
+      ? (auth ? `claude mcp add --transport http amo "${mcpUrl}" --header "Authorization: ${auth}"` : `claude mcp add --transport http amo "${mcpUrl}"`)
+      : JSON.stringify({
+        mcpServers: {
+          amo: {
+            type: "http",
+            url: mcpUrl,
+            ...(auth ? { headers: { Authorization: auth } } : {}),
+          },
+        },
+      }, null, 2);
+    try {
+      await navigator.clipboard.writeText(text);
+      showToast({ text: kind === "claude" ? "已复制 Claude Code 接入命令（含当前 Host 鉴权）" : "已复制通用 MCP JSON 配置（含当前 Host 鉴权）" });
+    } catch {
+      showToast({ text: "无法写入剪贴板，请检查系统权限。", error: true });
+    }
+  };
 
   return (
     <>
+      <section className="settings-section" aria-label="外部终端接入 AMO Studio MCP" data-testid="mcp-external-entry">
+        <div className="settings-row">
+          <span className="settings-heading">外部终端接入 AMO Studio MCP</span>
+          <span className="settings-pill brand">Streamable HTTP</span>
+        </div>
+        <span className="settings-hint">
+          让外部终端里的 Claude Code、Codex、Cursor 或其他 Agent 直接调用 AMO Studio 的任务、会话与画布工具。当前地址：<code>{mcpUrl}</code>（复制内容会自动带上本机鉴权 Token，不会在界面明文显示）。
+        </span>
+        <div className="settings-row">
+          <button type="button" className="btn-ghost small primary" onClick={() => void copyExternal("claude")} data-testid="mcp-copy-claude">
+            复制 Claude Code 命令
+          </button>
+          <button type="button" className="btn-ghost small" onClick={() => void copyExternal("json")} data-testid="mcp-copy-json">
+            复制通用 MCP JSON
+          </button>
+        </div>
+      </section>
+
       <section className="settings-section" aria-label="MCP">
         <label className="settings-row feature-row">
           <input type="checkbox" checked={state.loadLocal} disabled={busy} onChange={(e) => void setGlobal({ loadLocal: e.target.checked })} data-testid="mcp-load-local" />

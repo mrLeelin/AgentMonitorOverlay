@@ -7,7 +7,7 @@
 .tt-button:hover:enabled { background: var(--tint); border-color: var(--border-strong); }
 .tt-button:disabled, .tt-ticket:disabled, .tt-tabs button:disabled { opacity: .6; cursor: default; }
 .tt-button:focus-visible, .tt-ticket:focus-visible, .tt-tabs button:focus-visible, .tt-form :is(input, select, textarea):focus-visible, .tt-panel select:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
-.tt-solid { background: var(--action-fill, var(--tint)); color: light-dark(#253a1c, #1a2414); border-color: transparent; font-weight: 650; }
+.tt-solid { background: var(--action-fill, var(--tint)); color: var(--on-primary, #ffffff); border-color: transparent; font-weight: 650; }
 .tt-solid:hover:enabled { background: var(--action-fill-hover, var(--selected)); border-color: transparent; }
 .tt-top, .tt-between, .tt-actions, .tt-form-footer, .tt-event-head { display: flex; align-items: center; gap: 9px; }
 .tt-top, .tt-between, .tt-form-footer { justify-content: space-between; }

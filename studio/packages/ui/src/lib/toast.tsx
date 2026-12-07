@@ -12,6 +12,8 @@ export interface ToastInput {
   key?: string;
   /** Stays until closed (or dismissed by key). */
   sticky?: boolean;
+  /** Optional quick action button shown beside the message. */
+  action?: { label: string; onClick(): void };
   /** data-testid of this notice; the newest one is always also reachable as "toast". */
   testId?: string;
 }
@@ -83,6 +85,18 @@ function ToastView({ toast, newest }: { toast: ToastItem; newest: boolean }) {
     >
       <span>{toast.text}</span>
       {toast.command && <code>{toast.command}</code>}
+      {toast.action && (
+        <button
+          type="button"
+          className="toast-action"
+          onClick={() => {
+            toast.action!.onClick();
+            dismissToast(toast.id);
+          }}
+        >
+          {toast.action.label}
+        </button>
+      )}
       <button type="button" className="toast-close" aria-label="关闭提示" onClick={() => dismissToast(toast.id)}>
         ×
       </button>
