@@ -1,4 +1,9 @@
-/* Canvas (S3-02) */
+/* Canvas (S3-02) + Kinetic Biolume / 星云脉冲 (2026-12-07) */
+@property --canvas-beam-angle {
+  syntax: "<angle>";
+  initial-value: 0deg;
+  inherits: false;
+}
 .canvas-relation-issues { flex: 0 0 auto; max-height: 240px; overflow: auto; margin: 0 12px; padding: 8px 12px; border: 1px solid var(--border-strong); border-radius: 8px; background: var(--panel); font-size: 12px; }
 .canvas-relation-issues summary { cursor: pointer; color: var(--text); }
 .canvas-relation-issues p { color: var(--text-dim); margin: 8px 0; }
@@ -352,3 +357,229 @@
 .canvas-detail .stack-field select { min-width: 0; }
 .item-return { margin-left: 5px; color: var(--text-dim); font-size: 10px; font-weight: normal; }
 .item-return[data-state="blocked"] { color: var(--warning, #e8b45b); }
+
+/* ==========================================================================
+   星云脉冲 (Kinetic Biolume) Canvas Visual & Motion System (2026-12-07)
+   ========================================================================== */
+.canvas-page {
+  --nebula-bg: light-dark(#f4f3fa, #07060e);
+  --nebula-dot: light-dark(rgba(109, 40, 217, 0.16), rgba(167, 139, 250, 0.18));
+  --nebula-card-bg: light-dark(rgba(255, 255, 255, 0.94), rgba(15, 13, 28, 0.9));
+  --nebula-card-hover: light-dark(#ffffff, rgba(21, 18, 40, 0.96));
+  --nebula-card-border: light-dark(rgba(109, 40, 217, 0.18), rgba(139, 92, 246, 0.28));
+  --nebula-card-border-hover: light-dark(rgba(109, 40, 217, 0.48), rgba(167, 139, 250, 0.62));
+  --nebula-master-ring: light-dark(#7c3aed, #8b5cf6);
+  --nebula-running: light-dark(#0d9488, #2dd4bf);
+  --nebula-accepted: light-dark(#059669, #34d399);
+  --nebula-returned: light-dark(#e11d48, #ff4d79);
+  --nebula-waiting: light-dark(#d97706, #fbbf24);
+  --nebula-submitted: light-dark(#7c3aed, #a78bfa);
+  --nebula-error: light-dark(#e11d48, #fb7185);
+  --nebula-badge-bg: light-dark(rgba(255, 255, 255, 0.96), rgba(14, 11, 28, 0.94));
+}
+
+.canvas-viewport {
+  background-color: var(--nebula-bg);
+  background-image: radial-gradient(var(--nebula-dot) 1.2px, transparent 1.4px);
+}
+.canvas-viewport::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(480px circle at var(--mx, 50%) var(--my, 50%), light-dark(rgba(124, 58, 237, 0.06), rgba(139, 92, 246, 0.13)), light-dark(rgba(13, 148, 136, 0.03), rgba(45, 212, 191, 0.05)) 42%, transparent 72%);
+  z-index: 0;
+}
+.canvas-world { z-index: 1; }
+.canvas-nebula-fx { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 2; }
+.canvas-tools, .canvas-zoom, .canvas-hint, .canvas-linking { z-index: 5; }
+.group-panel, .ref-picker { z-index: 6; }
+
+/* Sculpted biolume task cards (:where keeps specificity low so data-color / data-callout / .selected always win) */
+:where(.canvas-card:not(.is-archived):not(.canvas-ref):not(.canvas-item)) {
+  border-radius: 14px;
+  border-color: var(--nebula-card-border);
+  background: var(--nebula-card-bg);
+  box-shadow: 0 14px 32px -14px light-dark(rgba(30, 20, 60, 0.14), rgba(0, 0, 0, 0.82)), 0 0 0 1px light-dark(rgba(109, 40, 217, 0.04), rgba(139, 92, 246, 0.08));
+  transition: border-color 220ms cubic-bezier(0.16, 1, 0.3, 1), background-color 220ms cubic-bezier(0.16, 1, 0.3, 1), box-shadow 260ms cubic-bezier(0.16, 1, 0.3, 1), opacity 240ms cubic-bezier(0.16, 1, 0.3, 1), filter 240ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+:where(.canvas-card:not(.is-archived):not(.canvas-ref):not(.canvas-item):hover) {
+  border-color: var(--nebula-card-border-hover);
+  background: var(--nebula-card-hover);
+}
+:where(.canvas-card[data-role="master"]:not([data-color]):not([data-callout])) {
+  border-color: color-mix(in srgb, var(--nebula-master-ring) 58%, transparent);
+  box-shadow: 0 18px 40px -14px light-dark(rgba(109, 40, 217, 0.2), rgba(0, 0, 0, 0.88)), 0 0 34px -10px color-mix(in srgb, var(--nebula-master-ring) 50%, transparent);
+}
+:where(.canvas-card[data-status="running"]:not([data-color]):not([data-callout])) {
+  border-color: color-mix(in srgb, var(--nebula-running) 52%, transparent);
+  box-shadow: 0 18px 40px -14px light-dark(rgba(13, 148, 136, 0.18), rgba(0, 0, 0, 0.86)), 0 0 32px -10px color-mix(in srgb, var(--nebula-running) 52%, transparent);
+}
+:where(.canvas-card[data-returned="true"]:not([data-color]):not([data-callout])) {
+  border-color: color-mix(in srgb, var(--nebula-returned) 54%, transparent);
+  box-shadow: 0 16px 36px -14px light-dark(rgba(225, 29, 72, 0.16), rgba(0, 0, 0, 0.86)), 0 0 28px -10px color-mix(in srgb, var(--nebula-returned) 48%, transparent);
+}
+:where(.canvas-card[data-status="submitted"]:not([data-color]):not([data-callout])) {
+  border-color: color-mix(in srgb, var(--nebula-submitted) 56%, transparent);
+  box-shadow: 0 16px 36px -14px light-dark(rgba(124, 58, 237, 0.18), rgba(0, 0, 0, 0.86)), 0 0 30px -10px color-mix(in srgb, var(--nebula-submitted) 50%, transparent);
+}
+:where(.canvas-card[data-status="waiting"]:not([data-color]):not([data-callout]):not([data-returned="true"])) {
+  border-color: color-mix(in srgb, var(--nebula-waiting) 46%, transparent);
+}
+
+/* Semantic top plasma accent bar */
+.canvas-card-accent {
+  position: absolute;
+  top: 0;
+  left: 16px;
+  right: 16px;
+  height: 2.5px;
+  border-radius: 0 0 3px 3px;
+  pointer-events: none;
+  opacity: 0.72;
+  transition: background-color 260ms ease, opacity 260ms ease;
+}
+.canvas-card[data-role="master"] .canvas-card-accent { background: var(--nebula-master-ring); box-shadow: 0 0 8px var(--nebula-master-ring); opacity: 0.95; }
+.canvas-card[data-status="running"] .canvas-card-accent { background: var(--nebula-running); box-shadow: 0 0 8px var(--nebula-running); opacity: 0.95; }
+.canvas-card[data-status="accepted"] .canvas-card-accent { background: var(--nebula-accepted); opacity: 0.52; }
+.canvas-card[data-status="submitted"] .canvas-card-accent { background: var(--nebula-submitted); box-shadow: 0 0 8px var(--nebula-submitted); opacity: 0.92; }
+.canvas-card[data-status="waiting"] .canvas-card-accent { background: var(--nebula-waiting); opacity: 0.85; }
+.canvas-card[data-status="error"] .canvas-card-accent { background: var(--nebula-error); opacity: 0.95; }
+.canvas-card[data-returned="true"] .canvas-card-accent { background: var(--nebula-returned); box-shadow: 0 0 8px var(--nebula-returned); opacity: 1; }
+.canvas-card[data-status="idle"]:not([data-role="master"]) .canvas-card-accent { opacity: 0; }
+
+/* Rotating conic biolume perimeter beam on running/submitted cards */
+.canvas-card-beam {
+  position: absolute;
+  inset: -1.5px;
+  border-radius: inherit;
+  padding: 1.5px;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 280ms ease;
+  -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+}
+.canvas-viewport[data-animate-flow="true"] .canvas-card[data-status="running"]:not([data-color]) .canvas-card-beam {
+  opacity: 1;
+  background: conic-gradient(from var(--canvas-beam-angle), transparent 0deg, transparent 225deg, var(--nebula-running) 320deg, #ffffff 352deg, transparent 360deg);
+  animation: canvas-nebula-beam 3.2s linear infinite;
+}
+.canvas-viewport[data-animate-flow="true"] .canvas-card[data-role="master"][data-status="running"]:not([data-color]) .canvas-card-beam {
+  background: conic-gradient(from var(--canvas-beam-angle), transparent 0deg, transparent 200deg, var(--nebula-master-ring) 275deg, var(--nebula-running) 338deg, #ffffff 355deg, transparent 360deg);
+}
+.canvas-viewport[data-animate-flow="true"] .canvas-card[data-returned="true"][data-status="running"]:not([data-color]) .canvas-card-beam {
+  background: conic-gradient(from var(--canvas-beam-angle), transparent 0deg, transparent 190deg, var(--nebula-returned) 265deg, var(--nebula-running) 336deg, #ffffff 355deg, transparent 360deg);
+  animation: canvas-nebula-beam 2.5s linear infinite;
+}
+.canvas-viewport[data-animate-flow="true"] .canvas-card[data-status="submitted"]:not([data-color]) .canvas-card-beam {
+  opacity: 1;
+  background: conic-gradient(from var(--canvas-beam-angle), transparent 0deg, transparent 220deg, var(--nebula-submitted) 326deg, #ffffff 354deg, transparent 360deg);
+  animation: canvas-nebula-beam 2.8s linear infinite reverse;
+}
+@keyframes canvas-nebula-beam {
+  from { --canvas-beam-angle: 0deg; }
+  to { --canvas-beam-angle: 360deg; }
+}
+
+/* Subtle bottom progress scan strip on running cards */
+.canvas-card-wave {
+  position: absolute;
+  bottom: 0;
+  left: 16px;
+  right: 16px;
+  height: 2px;
+  border-radius: 2px;
+  overflow: hidden;
+  pointer-events: none;
+  opacity: 0.78;
+}
+.canvas-card-wave::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 46%;
+  background: linear-gradient(90deg, transparent, var(--nebula-running), transparent);
+  animation: canvas-nebula-wave 2.2s ease-in-out infinite;
+}
+.canvas-card[data-role="master"] .canvas-card-wave::after {
+  background: linear-gradient(90deg, transparent, var(--nebula-master-ring), var(--nebula-running), transparent);
+}
+.canvas-viewport[data-animate-flow="false"] .canvas-card-wave::after { animation: none; opacity: 0; }
+@keyframes canvas-nebula-wave {
+  0% { transform: translateX(-110%); }
+  100% { transform: translateX(250%); }
+}
+
+/* Pulsing status dot ripple on running cards */
+.canvas-card[data-status="running"] .canvas-card-meta .dot {
+  position: relative;
+  box-shadow: 0 0 8px var(--nebula-running);
+}
+.canvas-viewport[data-animate-flow="true"] .canvas-card[data-status="running"] .canvas-card-meta .dot::after {
+  content: "";
+  position: absolute;
+  inset: -3.5px;
+  border-radius: 50%;
+  border: 1.5px solid var(--nebula-running);
+  animation: canvas-dot-ripple 1.8s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+}
+@keyframes canvas-dot-ripple {
+  0% { transform: scale(0.7); opacity: 0.9; }
+  100% { transform: scale(2.1); opacity: 0; }
+}
+
+/* Hover lineage focus dimming */
+.nebula-dimmed { opacity: 0.22 !important; filter: saturate(0.55); }
+.canvas-card.nebula-focused { z-index: 4; }
+
+/* Upgraded 星云脉冲 flow edges & badges */
+.canvas-edges g { transition: opacity 220ms cubic-bezier(0.16, 1, 0.3, 1); }
+.canvas-edge { stroke: light-dark(rgba(109, 40, 217, 0.3), rgba(139, 92, 246, 0.28)); stroke-width: 1.4; stroke-linecap: round; }
+.canvas-management-line { stroke: light-dark(rgba(124, 58, 237, 0.38), rgba(167, 139, 250, 0.34)); stroke-width: 1.4; stroke-dasharray: 4 5; opacity: 0.44; }
+.canvas-management-line.active { stroke-width: 1.8; opacity: 0.78; }
+.canvas-management-line.active.direct { stroke-width: 2.3; opacity: 1; }
+/* When a live FlowOverlay renders on an edge, mute the underlying static base line so pure biolume axons shine without double-stroke clutter. */
+.canvas-edges g.has-flow > .canvas-management-line:not(.active),
+.canvas-edges g.has-flow > .canvas-edge:not(.selected) { opacity: 0; }
+
+.canvas-task-flow, .canvas-flow-legend [data-state] { --flow-color: var(--nebula-running); }
+.canvas-task-flow[data-state="accepted"], .canvas-task-flow[data-state="ready"] { --flow-color: var(--nebula-accepted); }
+.canvas-task-flow[data-state="submitted"], .canvas-flow-legend [data-state="submitted"] { --flow-color: var(--nebula-submitted); }
+.canvas-task-flow[data-state="returned"] { --flow-color: var(--nebula-returned); }
+.canvas-task-flow[data-state="waiting"], .canvas-flow-legend [data-state="waiting"] { --flow-color: var(--nebula-waiting); }
+.canvas-task-flow[data-state="error"] { --flow-color: var(--nebula-error); }
+
+.canvas-flow-glow { stroke: var(--flow-color); stroke-width: 9; stroke-linecap: round; opacity: 0; filter: url(#amo-nebula-glow); transition: opacity 260ms ease; }
+.canvas-task-flow[data-direction] .canvas-flow-glow,
+.canvas-task-flow[data-state="returned"] .canvas-flow-glow { opacity: light-dark(0.18, 0.3); }
+.canvas-task-flow[data-state="waiting"] .canvas-flow-glow { opacity: light-dark(0.12, 0.22); }
+
+.canvas-flow-track { stroke: var(--flow-color); stroke-width: 2; stroke-linecap: round; opacity: light-dark(0.46, 0.4); }
+.canvas-task-flow[data-state="accepted"] .canvas-flow-track { stroke-width: 1.4; stroke-dasharray: 4 5; opacity: light-dark(0.42, 0.44); }
+.canvas-task-flow[data-state="waiting"] .canvas-flow-track { stroke-width: 1.8; stroke-dasharray: 4 7; opacity: light-dark(0.55, 0.5); }
+.canvas-flow-pulse { stroke: var(--flow-color); stroke-width: 2.5; stroke-linecap: round; stroke-dasharray: 22 74; animation: canvas-flow-forward 1.35s linear infinite; }
+.canvas-task-flow[data-direction="reverse"] .canvas-flow-pulse { animation-name: canvas-flow-reverse; }
+
+@keyframes canvas-flow-forward { from { stroke-dashoffset: 0; } to { stroke-dashoffset: -96; } }
+@keyframes canvas-flow-reverse { from { stroke-dashoffset: 0; } to { stroke-dashoffset: 96; } }
+
+.canvas-flow-label rect {
+  fill: var(--nebula-badge-bg);
+  stroke: color-mix(in srgb, var(--flow-color) 56%, transparent);
+  stroke-width: 1;
+  filter: drop-shadow(0 4px 10px light-dark(rgba(17, 19, 24, 0.1), rgba(0, 0, 0, 0.55)));
+}
+.canvas-flow-label .canvas-flow-label-dot { fill: var(--flow-color); }
+.canvas-flow-label text { fill: var(--flow-color); font-size: 11px; font-weight: 600; }
+
+@media (prefers-reduced-motion: reduce) {
+  .canvas-task-flow .canvas-flow-pulse,
+  .canvas-task-flow[data-direction="reverse"] .canvas-flow-pulse,
+  .canvas-card-beam,
+  .canvas-card-wave::after,
+  .canvas-card .canvas-card-meta .dot::after {
+    animation: none !important;
+  }
+}

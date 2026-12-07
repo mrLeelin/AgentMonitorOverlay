@@ -1,0 +1,2800 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>AMO Studio 画布视觉与动效 · 5 套设计方案对比</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&family=Newsreader:opsz,wght@6..72,500;6..72,600&family=Outfit:wght@400;500;600;700&display=swap" rel="stylesheet" />
+<style>
+  @property --beam-angle {
+    syntax: "<angle>";
+    initial-value: 0deg;
+    inherits: false;
+  }
+
+  :root {
+    --font-sans: "IBM Plex Sans", "PingFang SC", "Microsoft YaHei UI", "Noto Sans SC", -apple-system, sans-serif;
+    --font-display: "Outfit", "PingFang SC", "Microsoft YaHei UI", sans-serif;
+    --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    --font-serif: "Newsreader", "Songti SC", Georgia, serif;
+    --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+    --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+  }
+
+  * {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+    user-select: none;
+  }
+
+  html, body {
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  /* =========================================================
+     THEME TOKENS (5 RADICALLY DISTINCT DIRECTIONS)
+     ========================================================= */
+
+  /* V1: Obsidian Optical Flow (黑曜光流 · 精密光学神经网) */
+  body[data-theme="v1"] {
+    --bg-canvas: #090b10;
+    --bg-canvas-2: #0e121b;
+    --grid-dot: rgba(148, 163, 184, 0.16);
+    --card-bg: rgba(16, 20, 29, 0.88);
+    --card-bg-hover: rgba(22, 28, 41, 0.94);
+    --card-border: rgba(148, 163, 184, 0.16);
+    --card-border-hover: rgba(148, 163, 184, 0.36);
+    --card-shadow: 0 18px 40px -16px rgba(0, 0, 0, 0.72), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+    --card-radius: 14px;
+    --text-primary: #f1f5f9;
+    --text-secondary: #94a3b8;
+    --text-muted: #64748b;
+    --chip-bg: rgba(30, 41, 59, 0.78);
+    --chip-border: rgba(148, 163, 184, 0.2);
+    --c-running: #34d399;
+    --c-running-glow: rgba(52, 211, 153, 0.45);
+    --c-accepted: #10b981;
+    --c-accepted-soft: rgba(16, 185, 129, 0.14);
+    --c-returned: #fb7185;
+    --c-returned-glow: rgba(251, 113, 133, 0.45);
+    --c-waiting: #fbbf24;
+    --c-waiting-glow: rgba(251, 191, 36, 0.38);
+    --c-submitted: #38bdf8;
+    --c-submitted-glow: rgba(56, 189, 248, 0.48);
+    --c-passive: rgba(148, 163, 184, 0.26);
+    --chrome-bg: rgba(14, 18, 27, 0.82);
+    --chrome-border: rgba(148, 163, 184, 0.18);
+    --chrome-text: #e2e8f0;
+    --chrome-muted: #94a3b8;
+    --chrome-active-bg: rgba(52, 211, 153, 0.16);
+    --chrome-active-border: rgba(52, 211, 153, 0.48);
+    --chrome-active-text: #6ee7b7;
+    --spec-accent: #6ee7b7;
+    --badge-bg: rgba(12, 16, 24, 0.94);
+  }
+
+  /* V2: Aero PCB Telemetry (航空电路 · 战术遥测总线) */
+  body[data-theme="v2"] {
+    --bg-canvas: #06090d;
+    --bg-canvas-2: #0a1017;
+    --grid-dot: rgba(56, 189, 248, 0.12);
+    --card-bg: rgba(10, 16, 24, 0.94);
+    --card-bg-hover: rgba(14, 22, 33, 0.98);
+    --card-border: rgba(56, 189, 248, 0.22);
+    --card-border-hover: rgba(56, 189, 248, 0.56);
+    --card-shadow: 0 12px 28px -10px rgba(0, 0, 0, 0.85), inset 0 1px 0 rgba(56, 189, 248, 0.14);
+    --card-radius: 6px;
+    --text-primary: #e6f4ff;
+    --text-secondary: #89a7c2;
+    --text-muted: #526e88;
+    --chip-bg: rgba(14, 28, 42, 0.9);
+    --chip-border: rgba(56, 189, 248, 0.28);
+    --c-running: #00f0a0;
+    --c-running-glow: rgba(0, 240, 160, 0.5);
+    --c-accepted: #14b8a6;
+    --c-accepted-soft: rgba(20, 184, 166, 0.14);
+    --c-returned: #ff5a36;
+    --c-returned-glow: rgba(255, 90, 54, 0.55);
+    --c-waiting: #f59e0b;
+    --c-waiting-glow: rgba(245, 158, 11, 0.48);
+    --c-submitted: #38bdf8;
+    --c-submitted-glow: rgba(56, 189, 248, 0.55);
+    --c-passive: rgba(82, 110, 136, 0.34);
+    --chrome-bg: rgba(8, 13, 20, 0.9);
+    --chrome-border: rgba(56, 189, 248, 0.24);
+    --chrome-text: #d7eefc;
+    --chrome-muted: #7b98b2;
+    --chrome-active-bg: rgba(0, 240, 160, 0.14);
+    --chrome-active-border: rgba(0, 240, 160, 0.55);
+    --chrome-active-text: #00f0a0;
+    --spec-accent: #00f0a0;
+    --badge-bg: rgba(7, 12, 18, 0.96);
+  }
+
+  /* V3: Liquid Glass Spatial (流体玻璃 · 空间景深浮层) */
+  body[data-theme="v3"] {
+    --bg-canvas: #0b1020;
+    --bg-canvas-2: #121a33;
+    --grid-dot: rgba(255, 255, 255, 0.1);
+    --card-bg: rgba(255, 255, 255, 0.085);
+    --card-bg-hover: rgba(255, 255, 255, 0.13);
+    --card-border: rgba(255, 255, 255, 0.2);
+    --card-border-hover: rgba(255, 255, 255, 0.42);
+    --card-shadow: 0 24px 48px -18px rgba(3, 6, 20, 0.72), inset 0 1px 0 rgba(255, 255, 255, 0.32), inset 0 -1px 0 rgba(255, 255, 255, 0.06);
+    --card-radius: 22px;
+    --text-primary: #ffffff;
+    --text-secondary: rgba(226, 232, 240, 0.78);
+    --text-muted: rgba(203, 213, 225, 0.56);
+    --chip-bg: rgba(255, 255, 255, 0.11);
+    --chip-border: rgba(255, 255, 255, 0.22);
+    --c-running: #4ade80;
+    --c-running-glow: rgba(74, 222, 128, 0.55);
+    --c-accepted: #34d399;
+    --c-accepted-soft: rgba(52, 211, 153, 0.18);
+    --c-returned: #fb7185;
+    --c-returned-glow: rgba(251, 113, 133, 0.58);
+    --c-waiting: #fcd34d;
+    --c-waiting-glow: rgba(252, 211, 77, 0.5);
+    --c-submitted: #60a5fa;
+    --c-submitted-glow: rgba(96, 165, 250, 0.55);
+    --c-passive: rgba(255, 255, 255, 0.24);
+    --chrome-bg: rgba(255, 255, 255, 0.09);
+    --chrome-border: rgba(255, 255, 255, 0.22);
+    --chrome-text: #ffffff;
+    --chrome-muted: rgba(226, 232, 240, 0.72);
+    --chrome-active-bg: rgba(255, 255, 255, 0.2);
+    --chrome-active-border: rgba(255, 255, 255, 0.45);
+    --chrome-active-text: #ffffff;
+    --spec-accent: #7dd3fc;
+    --badge-bg: rgba(15, 22, 42, 0.76);
+  }
+
+  /* V4: Swiss Daylight Editorial (瑞士精密白昼 · 建筑制图稿) */
+  body[data-theme="v4"] {
+    --bg-canvas: #f4f2ec;
+    --bg-canvas-2: #ece9e0;
+    --grid-dot: rgba(17, 19, 24, 0.14);
+    --card-bg: #ffffff;
+    --card-bg-hover: #ffffff;
+    --card-border: #d5d1c6;
+    --card-border-hover: #111318;
+    --card-shadow: 0 2px 4px rgba(17, 19, 24, 0.04), 0 12px 24px -12px rgba(17, 19, 24, 0.12);
+    --card-radius: 6px;
+    --text-primary: #111318;
+    --text-secondary: #474d59;
+    --text-muted: #6e7582;
+    --chip-bg: #f4f2ec;
+    --chip-border: #d8d4ca;
+    --c-running: #059669;
+    --c-running-glow: rgba(5, 150, 105, 0.24);
+    --c-accepted: #047857;
+    --c-accepted-soft: rgba(5, 150, 105, 0.1);
+    --c-returned: #dc2626;
+    --c-returned-glow: rgba(220, 38, 38, 0.22);
+    --c-waiting: #d97706;
+    --c-waiting-glow: rgba(217, 119, 6, 0.22);
+    --c-submitted: #2563eb;
+    --c-submitted-glow: rgba(37, 99, 235, 0.24);
+    --c-passive: rgba(17, 19, 24, 0.2);
+    --chrome-bg: rgba(255, 255, 255, 0.9);
+    --chrome-border: #d5d1c6;
+    --chrome-text: #111318;
+    --chrome-muted: #5a606d;
+    --chrome-active-bg: #111318;
+    --chrome-active-border: #111318;
+    --chrome-active-text: #ffffff;
+    --spec-accent: #047857;
+    --badge-bg: #ffffff;
+  }
+
+  /* V5: Kinetic Biolume / Neural Pulse (星云脉冲 · 有机神经流场) */
+  body[data-theme="v5"] {
+    --bg-canvas: #07060e;
+    --bg-canvas-2: #100c20;
+    --grid-dot: rgba(167, 139, 250, 0.16);
+    --card-bg: rgba(15, 13, 28, 0.88);
+    --card-bg-hover: rgba(21, 18, 40, 0.94);
+    --card-border: rgba(139, 92, 246, 0.26);
+    --card-border-hover: rgba(167, 139, 250, 0.62);
+    --card-shadow: 0 22px 48px -16px rgba(0, 0, 0, 0.85), 0 0 0 1px rgba(139, 92, 246, 0.08);
+    --card-radius: 18px;
+    --text-primary: #f5f3ff;
+    --text-secondary: #a5a1c4;
+    --text-muted: #706b91;
+    --chip-bg: rgba(34, 28, 62, 0.82);
+    --chip-border: rgba(139, 92, 246, 0.3);
+    --c-running: #2dd4bf;
+    --c-running-glow: rgba(45, 212, 191, 0.6);
+    --c-accepted: #34d399;
+    --c-accepted-soft: rgba(52, 211, 153, 0.14);
+    --c-returned: #ff4d79;
+    --c-returned-glow: rgba(255, 77, 121, 0.62);
+    --c-waiting: #fbbf24;
+    --c-waiting-glow: rgba(251, 191, 36, 0.56);
+    --c-submitted: #a78bfa;
+    --c-submitted-glow: rgba(167, 139, 250, 0.64);
+    --c-passive: rgba(139, 92, 246, 0.26);
+    --chrome-bg: rgba(16, 13, 31, 0.85);
+    --chrome-border: rgba(139, 92, 246, 0.3);
+    --chrome-text: #f5f3ff;
+    --chrome-muted: #a5a1c4;
+    --chrome-active-bg: linear-gradient(135deg, rgba(139, 92, 246, 0.32), rgba(45, 212, 191, 0.24));
+    --chrome-active-border: rgba(167, 139, 250, 0.65);
+    --chrome-active-text: #ffffff;
+    --spec-accent: #c4b5fd;
+    --badge-bg: rgba(14, 11, 28, 0.94);
+  }
+
+  /* =========================================================
+     STAGE & AMBIENT BACKGROUNDS
+     ========================================================= */
+  .stage {
+    position: relative;
+    width: 100vw;
+    height: 100vh;
+    background: var(--bg-canvas);
+    overflow: hidden;
+    transition: background 420ms var(--ease-out);
+  }
+
+  .ambient-layer {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    overflow: hidden;
+  }
+
+  /* Theme-specific canvas backdrops */
+  .backdrop-grid {
+    position: absolute;
+    inset: 0;
+    background-image: radial-gradient(var(--grid-dot) 1.25px, transparent 1.25px);
+    background-size: 26px 26px;
+    transition: opacity 360ms ease;
+  }
+
+  body[data-theme="v2"] .backdrop-grid {
+    background-image:
+      linear-gradient(to right, rgba(56, 189, 248, 0.045) 1px, transparent 1px),
+      linear-gradient(to bottom, rgba(56, 189, 248, 0.045) 1px, transparent 1px),
+      radial-gradient(rgba(56, 189, 248, 0.16) 1px, transparent 1px);
+    background-size: 80px 80px, 80px 80px, 20px 20px;
+  }
+
+  body[data-theme="v4"] .backdrop-grid {
+    background-image:
+      linear-gradient(to right, rgba(17, 19, 24, 0.055) 1px, transparent 1px),
+      linear-gradient(to bottom, rgba(17, 19, 24, 0.055) 1px, transparent 1px);
+    background-size: 40px 40px;
+  }
+
+  /* V1 Spotlight cursor glow */
+  .cursor-spotlight {
+    position: absolute;
+    inset: 0;
+    opacity: 0;
+    transition: opacity 300ms ease;
+    background: radial-gradient(460px circle at var(--mx, 50%) var(--my, 50%), rgba(52, 211, 153, 0.085), rgba(56, 189, 248, 0.03) 40%, transparent 72%);
+  }
+  body[data-theme="v1"] .cursor-spotlight { opacity: 1; }
+  body[data-theme="v5"] .cursor-spotlight {
+    opacity: 1;
+    background: radial-gradient(520px circle at var(--mx, 50%) var(--my, 50%), rgba(139, 92, 246, 0.13), rgba(45, 212, 191, 0.05) 42%, transparent 70%);
+  }
+
+  /* V3 Spatial Aurora Orbs */
+  .aurora-orbs {
+    position: absolute;
+    inset: 0;
+    opacity: 0;
+    transition: opacity 600ms ease;
+  }
+  body[data-theme="v3"] .aurora-orbs { opacity: 1; }
+  .aurora-orb {
+    position: absolute;
+    border-radius: 50%;
+    filter: blur(110px);
+    mix-blend-mode: screen;
+    will-change: transform;
+  }
+  .aurora-orb.o1 {
+    width: 620px; height: 620px;
+    top: -180px; left: 16%;
+    background: radial-gradient(circle, rgba(56, 189, 248, 0.34), transparent 70%);
+    animation: orbDrift1 18s ease-in-out infinite alternate;
+  }
+  .aurora-orb.o2 {
+    width: 560px; height: 560px;
+    bottom: -160px; left: 4%;
+    background: radial-gradient(circle, rgba(52, 211, 153, 0.28), transparent 70%);
+    animation: orbDrift2 22s ease-in-out infinite alternate;
+  }
+  .aurora-orb.o3 {
+    width: 540px; height: 540px;
+    top: 24%; right: -120px;
+    background: radial-gradient(circle, rgba(244, 114, 182, 0.24), transparent 70%);
+    animation: orbDrift3 20s ease-in-out infinite alternate;
+  }
+  @keyframes orbDrift1 { from { transform: translate(0, 0) scale(1); } to { transform: translate(70px, 50px) scale(1.12); } }
+  @keyframes orbDrift2 { from { transform: translate(0, 0) scale(1); } to { transform: translate(90px, -60px) scale(1.08); } }
+  @keyframes orbDrift3 { from { transform: translate(0, 0) scale(1); } to { transform: translate(-80px, 55px) scale(1.14); } }
+
+  /* V2 HUD Corner Reticles */
+  .pcb-hud {
+    position: absolute;
+    inset: 16px;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 350ms ease;
+  }
+  body[data-theme="v2"] .pcb-hud { opacity: 1; }
+  .pcb-hud::before, .pcb-hud::after {
+    content: "";
+    position: absolute;
+    width: 18px; height: 18px;
+    border-color: rgba(56, 189, 248, 0.36);
+    border-style: solid;
+  }
+  .pcb-hud::before { top: 0; left: 0; border-width: 1.5px 0 0 1.5px; }
+  .pcb-hud::after { bottom: 0; right: 0; border-width: 0 1.5px 1.5px 0; }
+  .pcb-telemetry-tag {
+    position: absolute;
+    bottom: 6px;
+    left: 8px;
+    font-family: var(--font-mono);
+    font-size: 10px;
+    letter-spacing: 0.1em;
+    color: rgba(56, 189, 248, 0.45);
+  }
+
+  /* V4 Swiss Editorial Registration Marks */
+  .swiss-frame {
+    position: absolute;
+    inset: 14px;
+    border: 1px solid rgba(17, 19, 24, 0.08);
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 350ms ease;
+  }
+  body[data-theme="v4"] .swiss-frame { opacity: 1; }
+  .swiss-stamp {
+    position: absolute;
+    bottom: 10px;
+    left: 14px;
+    font-family: var(--font-mono);
+    font-size: 10px;
+    letter-spacing: 0.14em;
+    color: rgba(17, 19, 24, 0.42);
+    text-transform: uppercase;
+  }
+
+  /* =========================================================
+     INTERACTIVE VIEWPORT (PAN / ZOOM WORLD)
+     ========================================================= */
+  .viewport {
+    position: absolute;
+    inset: 0;
+    cursor: grab;
+    overflow: hidden;
+  }
+  .viewport.panning { cursor: grabbing; }
+
+  .world {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 1440px;
+    height: 900px;
+    transform-origin: 0 0;
+    will-change: transform;
+  }
+
+  .edge-svg {
+    position: absolute;
+    inset: 0;
+    width: 1440px;
+    height: 900px;
+    overflow: visible;
+    pointer-events: none;
+  }
+
+  .fx-canvas {
+    position: absolute;
+    inset: 0;
+    width: 1440px;
+    height: 900px;
+    pointer-events: none;
+  }
+
+  .nodes-layer {
+    position: absolute;
+    inset: 0;
+    width: 1440px;
+    height: 900px;
+  }
+
+  .badges-layer {
+    position: absolute;
+    inset: 0;
+    width: 1440px;
+    height: 900px;
+    pointer-events: none;
+  }
+
+  /* =========================================================
+     NODE CARD BASE & PER-THEME ARCHITECTURE
+     ========================================================= */
+  .node-card {
+    position: absolute;
+    border-radius: var(--card-radius);
+    background: var(--card-bg);
+    border: 1px solid var(--card-border);
+    box-shadow: var(--card-shadow);
+    color: var(--text-primary);
+    cursor: pointer;
+    transition:
+      border-color 220ms var(--ease-out),
+      background 220ms var(--ease-out),
+      box-shadow 260ms var(--ease-out),
+      opacity 260ms var(--ease-out),
+      filter 260ms var(--ease-out);
+    display: flex;
+    flex-direction: column;
+    overflow: visible;
+  }
+
+  body[data-theme="v3"] .node-card {
+    backdrop-filter: blur(22px) saturate(145%);
+    -webkit-backdrop-filter: blur(22px) saturate(145%);
+  }
+
+  .node-card.dragging {
+    cursor: grabbing;
+    z-index: 40;
+    transition: border-color 150ms ease, box-shadow 150ms ease;
+  }
+
+  .node-card.dimmed {
+    opacity: 0.22;
+    filter: saturate(0.5);
+  }
+
+  .node-card.highlighted {
+    z-index: 25;
+  }
+
+  .node-card:hover {
+    border-color: var(--card-border-hover);
+    background: var(--card-bg-hover);
+    z-index: 26;
+  }
+
+  /* Running animated conic perimeter beam (V1 & V5) */
+  .node-card .beam-ring {
+    position: absolute;
+    inset: -1.5px;
+    border-radius: inherit;
+    padding: 1.5px;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 320ms ease;
+    -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+    -webkit-mask-composite: xor;
+    mask-composite: exclude;
+  }
+
+  body[data-theme="v1"] .node-card[data-status="running"] .beam-ring,
+  body[data-theme="v5"] .node-card[data-status="running"] .beam-ring {
+    opacity: 1;
+    background: conic-gradient(
+      from var(--beam-angle),
+      transparent 0deg,
+      transparent 230deg,
+      var(--c-running) 320deg,
+      #ffffff 352deg,
+      transparent 360deg
+    );
+    animation: beamSpin 3.4s linear infinite;
+  }
+
+  body[data-theme="v1"] .node-card[data-returned="true"][data-status="running"] .beam-ring,
+  body[data-theme="v5"] .node-card[data-returned="true"][data-status="running"] .beam-ring {
+    background: conic-gradient(
+      from var(--beam-angle),
+      transparent 0deg,
+      transparent 190deg,
+      var(--c-returned) 265deg,
+      var(--c-running) 335deg,
+      #ffffff 355deg,
+      transparent 360deg
+    );
+    animation: beamSpin 2.6s linear infinite;
+  }
+
+  body[data-theme="v1"] .node-card[data-status="submitted"] .beam-ring,
+  body[data-theme="v5"] .node-card[data-status="submitted"] .beam-ring {
+    opacity: 1;
+    background: conic-gradient(
+      from var(--beam-angle),
+      transparent 0deg,
+      transparent 220deg,
+      var(--c-submitted) 325deg,
+      #ffffff 354deg,
+      transparent 360deg
+    );
+    animation: beamSpin 2.8s linear infinite reverse;
+  }
+
+  @keyframes beamSpin {
+    from { --beam-angle: 0deg; }
+    to { --beam-angle: 360deg; }
+  }
+
+  /* V3 Glass specular sheen overlay */
+  .glass-sheen {
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    overflow: hidden;
+    pointer-events: none;
+    opacity: 0;
+  }
+  body[data-theme="v3"] .glass-sheen { opacity: 1; }
+  .glass-sheen::after {
+    content: "";
+    position: absolute;
+    top: -60%;
+    left: -90%;
+    width: 65%;
+    height: 220%;
+    transform: rotate(22deg);
+    background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.16), transparent);
+    transition: left 620ms var(--ease-out);
+  }
+  body[data-theme="v3"] .node-card:hover .glass-sheen::after {
+    left: 145%;
+  }
+
+  /* Ambient outer halo for active/running cards */
+  body[data-theme="v1"] .node-card[data-status="running"] {
+    box-shadow: 0 20px 44px -16px rgba(0, 0, 0, 0.78), 0 0 28px -8px var(--c-running-glow), inset 0 1px 0 rgba(255, 255, 255, 0.1);
+  }
+  body[data-theme="v2"] .node-card[data-status="running"] {
+    border-color: rgba(0, 240, 160, 0.55);
+    box-shadow: 0 12px 28px -10px rgba(0, 0, 0, 0.85), 0 0 22px -6px rgba(0, 240, 160, 0.25);
+  }
+  body[data-theme="v2"] .node-card[data-returned="true"] {
+    border-color: rgba(255, 90, 54, 0.62);
+    box-shadow: 0 12px 28px -10px rgba(0, 0, 0, 0.85), 0 0 24px -6px rgba(255, 90, 54, 0.28);
+  }
+  body[data-theme="v3"] .node-card[data-status="running"] {
+    border-color: rgba(74, 222, 128, 0.45);
+    box-shadow: 0 26px 52px -16px rgba(3, 6, 20, 0.75), 0 0 36px -10px rgba(74, 222, 128, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.4);
+  }
+  body[data-theme="v4"] .node-card[data-status="running"] {
+    border-color: #059669;
+    box-shadow: 0 4px 10px rgba(5, 150, 105, 0.08), 0 16px 32px -14px rgba(5, 150, 105, 0.22);
+  }
+  body[data-theme="v4"] .node-card[data-returned="true"] {
+    border-color: #dc2626;
+    box-shadow: 0 4px 10px rgba(220, 38, 38, 0.08), 0 16px 32px -14px rgba(220, 38, 38, 0.18);
+  }
+  body[data-theme="v5"] .node-card[data-status="running"] {
+    box-shadow: 0 24px 52px -14px rgba(0, 0, 0, 0.88), 0 0 38px -8px var(--c-running-glow);
+  }
+  body[data-theme="v5"] .node-card[data-role="master"] {
+    border-color: rgba(167, 139, 250, 0.5);
+    box-shadow: 0 24px 54px -14px rgba(0, 0, 0, 0.9), 0 0 42px -8px rgba(139, 92, 246, 0.45);
+  }
+
+  /* State transition pulse flash */
+  @keyframes cardStatePop {
+    0% { transform: scale(1); }
+    35% { transform: scale(1.028); }
+    100% { transform: scale(1); }
+  }
+  .node-card.state-pop {
+    animation: cardStatePop 460ms var(--ease-spring);
+  }
+
+  /* Semantic top accent bar */
+  .card-accent {
+    position: absolute;
+    top: 0;
+    left: 14px;
+    right: 14px;
+    height: 2px;
+    border-radius: 0 0 2px 2px;
+    opacity: 0.85;
+    transition: background 300ms ease, opacity 300ms ease;
+  }
+  body[data-theme="v2"] .card-accent { left: 0; right: 0; height: 3px; border-radius: 5px 5px 0 0; }
+  body[data-theme="v3"] .card-accent { left: 24px; right: 24px; height: 2px; filter: blur(0.4px); }
+  body[data-theme="v4"] .card-accent { left: 0; right: 0; height: 4px; border-radius: 5px 5px 0 0; }
+  body[data-theme="v5"] .card-accent { left: 20px; right: 20px; height: 2.5px; filter: drop-shadow(0 0 6px currentColor); }
+
+  .node-card[data-status="running"] .card-accent { background: var(--c-running); color: var(--c-running); }
+  .node-card[data-status="accepted"] .card-accent { background: var(--c-accepted); color: var(--c-accepted); opacity: 0.55; }
+  .node-card[data-status="waiting"] .card-accent { background: var(--c-waiting); color: var(--c-waiting); }
+  .node-card[data-status="submitted"] .card-accent { background: var(--c-submitted); color: var(--c-submitted); }
+  .node-card[data-returned="true"] .card-accent { background: var(--c-returned); color: var(--c-returned); opacity: 1; }
+
+  /* V2 Hardware solder-pad ports */
+  .port-dot {
+    position: absolute;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    left: 50%;
+    transform: translateX(-50%);
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 260ms ease, background 260ms ease, box-shadow 260ms ease;
+  }
+  .port-dot.top { top: -4.5px; }
+  .port-dot.bottom { bottom: -4.5px; }
+  body[data-theme="v2"] .port-dot {
+    opacity: 1;
+    background: #0a1017;
+    border: 1.5px solid rgba(56, 189, 248, 0.72);
+    box-shadow: 0 0 8px rgba(56, 189, 248, 0.45);
+  }
+  body[data-theme="v4"] .port-dot {
+    opacity: 1;
+    width: 7px; height: 7px;
+    background: #ffffff;
+    border: 1.5px solid #111318;
+  }
+  body[data-theme="v1"] .port-dot,
+  body[data-theme="v5"] .port-dot {
+    opacity: 0.75;
+    width: 6px; height: 6px;
+    background: var(--bg-canvas);
+    border: 1.5px solid var(--card-border-hover);
+  }
+
+  /* Card inner structure */
+  .card-inner {
+    position: relative;
+    padding: 11px 14px 11px;
+    display: flex;
+    flex-direction: column;
+    gap: 6.5px;
+    height: 100%;
+    z-index: 2;
+  }
+
+  /* V2 & V4 technical eyebrow strip */
+  .card-eyebrow {
+    display: none;
+    align-items: center;
+    justify-content: space-between;
+    font-family: var(--font-mono);
+    font-size: 9.5px;
+    line-height: 1.1;
+    letter-spacing: 0.08em;
+    color: var(--text-muted);
+    flex-shrink: 0;
+  }
+  body[data-theme="v2"] .card-eyebrow,
+  body[data-theme="v4"] .card-eyebrow {
+    display: flex;
+  }
+  body[data-theme="v4"] .card-eyebrow {
+    padding-bottom: 4px;
+    border-bottom: 1px dashed rgba(17, 19, 24, 0.14);
+  }
+
+  .card-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 8px;
+    flex-shrink: 0;
+  }
+
+  .card-title {
+    font-family: var(--font-display);
+    font-size: 13.5px;
+    font-weight: 600;
+    line-height: 1.32;
+    color: var(--text-primary);
+    letter-spacing: -0.01em;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  body[data-theme="v4"] .card-title {
+    font-family: var(--font-sans);
+    font-weight: 700;
+    font-size: 13.5px;
+  }
+
+  /* Live agent activity emblem on top-right of card */
+  .agent-emblem {
+    flex-shrink: 0;
+    width: 24px;
+    height: 24px;
+    border-radius: 7px;
+    display: grid;
+    place-items: center;
+    background: var(--chip-bg);
+    border: 1px solid var(--chip-border);
+    color: var(--text-secondary);
+    position: relative;
+  }
+  body[data-theme="v3"] .agent-emblem { border-radius: 50%; }
+  .node-card[data-status="running"] .agent-emblem {
+    color: var(--c-running);
+    border-color: color-mix(in srgb, var(--c-running) 45%, transparent);
+    background: color-mix(in srgb, var(--c-running) 12%, transparent);
+  }
+  .node-card[data-status="accepted"] .agent-emblem {
+    color: var(--c-accepted);
+    border-color: color-mix(in srgb, var(--c-accepted) 35%, transparent);
+    background: var(--c-accepted-soft);
+  }
+  .node-card[data-status="waiting"] .agent-emblem {
+    color: var(--c-waiting);
+    border-color: color-mix(in srgb, var(--c-waiting) 42%, transparent);
+    background: color-mix(in srgb, var(--c-waiting) 12%, transparent);
+  }
+  .node-card[data-status="submitted"] .agent-emblem {
+    color: var(--c-submitted);
+    border-color: color-mix(in srgb, var(--c-submitted) 46%, transparent);
+    background: color-mix(in srgb, var(--c-submitted) 14%, transparent);
+  }
+
+  /* Animated radar / equalizer inside emblem when running */
+  .eq-bars {
+    display: flex;
+    align-items: flex-end;
+    gap: 2px;
+    height: 11px;
+  }
+  .eq-bars i {
+    display: block;
+    width: 2px;
+    border-radius: 1px;
+    background: currentColor;
+    animation: eqBounce 900ms ease-in-out infinite;
+  }
+  .eq-bars i:nth-child(1) { height: 5px; animation-delay: 0ms; }
+  .eq-bars i:nth-child(2) { height: 10px; animation-delay: 180ms; }
+  .eq-bars i:nth-child(3) { height: 7px; animation-delay: 360ms; }
+  @keyframes eqBounce {
+    0%, 100% { transform: scaleY(0.45); opacity: 0.65; }
+    50% { transform: scaleY(1.15); opacity: 1; }
+  }
+
+  .card-status-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 11.5px;
+    line-height: 1.3;
+    color: var(--text-secondary);
+    flex-wrap: nowrap;
+    flex-shrink: 0;
+    overflow: hidden;
+  }
+
+  .status-dot {
+    position: relative;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    flex-shrink: 0;
+  }
+  .node-card[data-status="running"] .status-dot {
+    background: var(--c-running);
+    box-shadow: 0 0 8px var(--c-running-glow);
+  }
+  .node-card[data-status="running"] .status-dot::after {
+    content: "";
+    position: absolute;
+    inset: -3.5px;
+    border-radius: 50%;
+    border: 1.5px solid var(--c-running);
+    animation: dotRipple 1.8s var(--ease-out) infinite;
+  }
+  @keyframes dotRipple {
+    0% { transform: scale(0.7); opacity: 0.9; }
+    100% { transform: scale(2.1); opacity: 0; }
+  }
+  .node-card[data-status="accepted"] .status-dot { background: var(--c-accepted); }
+  .node-card[data-status="waiting"] .status-dot {
+    background: var(--c-waiting);
+    animation: waitBlink 1.8s ease-in-out infinite;
+  }
+  @keyframes waitBlink {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.35; }
+  }
+  .node-card[data-status="submitted"] .status-dot {
+    background: var(--c-submitted);
+    box-shadow: 0 0 8px var(--c-submitted-glow);
+  }
+
+  .status-label {
+    font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .node-card[data-status="running"] .status-label { color: var(--c-running); }
+  .node-card[data-status="accepted"] .status-label { color: var(--text-secondary); }
+  .node-card[data-status="waiting"] .status-label { color: var(--c-waiting); }
+  .node-card[data-status="submitted"] .status-label { color: var(--c-submitted); }
+
+  .meta-sep { opacity: 0.4; }
+  .repo-name {
+    color: var(--text-muted);
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .card-chips {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: nowrap;
+    flex-shrink: 0;
+  }
+
+  .model-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 2.5px 7px;
+    border-radius: 6px;
+    background: var(--chip-bg);
+    border: 1px solid var(--chip-border);
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    font-weight: 500;
+    color: var(--text-secondary);
+  }
+  body[data-theme="v3"] .model-chip { border-radius: 999px; }
+
+  .role-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2.5px 7px;
+    border-radius: 6px;
+    font-size: 10.5px;
+    font-weight: 500;
+    background: color-mix(in srgb, var(--c-running) 12%, transparent);
+    border: 1px solid color-mix(in srgb, var(--c-running) 30%, transparent);
+    color: var(--c-running);
+  }
+  body[data-theme="v5"] .node-card[data-role="master"] .role-chip {
+    background: rgba(139, 92, 246, 0.2);
+    border-color: rgba(167, 139, 250, 0.45);
+    color: #ddd6fe;
+  }
+  .return-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2.5px 7px;
+    border-radius: 6px;
+    font-size: 10.5px;
+    font-weight: 600;
+    background: color-mix(in srgb, var(--c-returned) 14%, transparent);
+    border: 1px solid color-mix(in srgb, var(--c-returned) 42%, transparent);
+    color: var(--c-returned);
+  }
+
+  .card-body {
+    margin-top: auto;
+    padding-top: 7px;
+    border-top: 1px solid color-mix(in srgb, var(--card-border) 72%, transparent);
+    font-size: 11px;
+    line-height: 1.45;
+    color: var(--text-muted);
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+  .card-body strong {
+    color: var(--text-secondary);
+    font-weight: 600;
+    margin-right: 4px;
+  }
+
+  /* Master node live progress wave strip */
+  .master-wave {
+    position: absolute;
+    bottom: 0;
+    left: 14px;
+    right: 14px;
+    height: 2px;
+    overflow: hidden;
+    border-radius: 2px;
+    opacity: 0.75;
+  }
+  .master-wave::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    width: 45%;
+    background: linear-gradient(90deg, transparent, var(--c-running), transparent);
+    animation: waveScan 2.2s ease-in-out infinite;
+  }
+  body[data-theme="v5"] .master-wave::after {
+    background: linear-gradient(90deg, transparent, #a78bfa, #2dd4bf, transparent);
+  }
+  @keyframes waveScan {
+    0% { transform: translateX(-110%); }
+    100% { transform: translateX(260%); }
+  }
+
+  /* =========================================================
+     SVG EDGE STYLES & FLOW MOTION
+     ========================================================= */
+  .edge-group {
+    transition: opacity 240ms var(--ease-out);
+  }
+  .edge-group.dimmed { opacity: 0.12; }
+  .edge-group.highlighted .edge-base { stroke-width: 2.2px; }
+
+  .edge-base {
+    fill: none;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    transition: stroke 260ms ease, stroke-width 220ms ease, opacity 260ms ease;
+  }
+  .edge-glow {
+    fill: none;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    opacity: 0;
+    transition: opacity 280ms ease;
+  }
+  .edge-dash {
+    fill: none;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+
+  /* Passive edges */
+  .edge-group[data-state="passive"] .edge-base {
+    stroke: var(--c-passive);
+    stroke-width: 1.25px;
+  }
+
+  /* Accepted management lines */
+  .edge-group[data-state="accepted"] .edge-base {
+    stroke: color-mix(in srgb, var(--c-accepted) 44%, transparent);
+    stroke-width: 1.4px;
+    stroke-dasharray: 4 5;
+  }
+  body[data-theme="v4"] .edge-group[data-state="accepted"] .edge-base {
+    stroke: rgba(4, 120, 87, 0.34);
+    stroke-dasharray: 3 4;
+  }
+
+  /* Running / Forward Active */
+  .edge-group[data-state="running"] .edge-base {
+    stroke: color-mix(in srgb, var(--c-running) 34%, transparent);
+    stroke-width: 2px;
+  }
+  .edge-group[data-state="running"] .edge-glow {
+    stroke: var(--c-running);
+    stroke-width: 6px;
+    opacity: 0.16;
+  }
+  body[data-theme="v3"] .edge-group[data-state="running"] .edge-glow { stroke-width: 9px; opacity: 0.24; }
+  body[data-theme="v4"] .edge-group[data-state="running"] .edge-glow { opacity: 0.08; stroke-width: 7px; }
+  body[data-theme="v5"] .edge-group[data-state="running"] .edge-glow { stroke-width: 8px; opacity: 0.26; }
+
+  .edge-group[data-state="running"] .edge-dash {
+    stroke: var(--c-running);
+    stroke-width: 2px;
+    stroke-dasharray: 8 14;
+    animation: dashFlowForward 1.15s linear infinite;
+  }
+  body[data-theme="v1"] .edge-group[data-state="running"] .edge-dash { stroke-dasharray: 28 110; stroke-width: 2.4px; animation-duration: 1.8s; }
+  body[data-theme="v2"] .edge-group[data-state="running"] .edge-dash { stroke-dasharray: 10 8; stroke-width: 1.8px; animation-duration: 0.9s; }
+  body[data-theme="v3"] .edge-group[data-state="running"] .edge-dash { stroke-dasharray: 40 90; stroke-width: 2.6px; animation-duration: 2.1s; }
+  body[data-theme="v4"] .edge-group[data-state="running"] .edge-dash { stroke-dasharray: 6 6; stroke-width: 2px; animation-duration: 0.95s; }
+  body[data-theme="v5"] .edge-group[data-state="running"] .edge-dash { stroke-dasharray: 18 74; stroke-width: 2.3px; animation-duration: 1.35s; }
+
+  /* Returned */
+  .edge-group[data-state="returned"] .edge-base {
+    stroke: color-mix(in srgb, var(--c-returned) 42%, transparent);
+    stroke-width: 2px;
+  }
+  .edge-group[data-state="returned"] .edge-glow {
+    stroke: var(--c-returned);
+    stroke-width: 7px;
+    opacity: 0.2;
+  }
+  .edge-group[data-state="returned"] .edge-dash {
+    stroke: var(--c-returned);
+    stroke-width: 2.2px;
+    stroke-dasharray: 12 10;
+    animation: dashFlowForward 0.95s linear infinite;
+  }
+  .edge-group[data-state="returned"][data-static="true"] .edge-dash {
+    animation: none;
+    stroke-dasharray: 5 5;
+    opacity: 0.72;
+  }
+
+  /* Submitted (Reverse upward flow!) */
+  .edge-group[data-state="submitted"] .edge-base {
+    stroke: color-mix(in srgb, var(--c-submitted) 40%, transparent);
+    stroke-width: 2px;
+  }
+  .edge-group[data-state="submitted"] .edge-glow {
+    stroke: var(--c-submitted);
+    stroke-width: 8px;
+    opacity: 0.24;
+  }
+  .edge-group[data-state="submitted"] .edge-dash {
+    stroke: var(--c-submitted);
+    stroke-width: 2.4px;
+    stroke-dasharray: 16 14;
+    animation: dashFlowReverse 1.05s linear infinite;
+  }
+
+  /* Waiting */
+  .edge-group[data-state="waiting"] .edge-base {
+    stroke: color-mix(in srgb, var(--c-waiting) 42%, transparent);
+    stroke-width: 1.8px;
+  }
+  .edge-group[data-state="waiting"] .edge-dash {
+    stroke: var(--c-waiting);
+    stroke-width: 1.8px;
+    stroke-dasharray: 4 7;
+    animation: waitingPulse 2s ease-in-out infinite;
+  }
+
+  @keyframes dashFlowForward {
+    from { stroke-dashoffset: 0; }
+    to { stroke-dashoffset: -138; }
+  }
+  @keyframes dashFlowReverse {
+    from { stroke-dashoffset: 0; }
+    to { stroke-dashoffset: 138; }
+  }
+  @keyframes waitingPulse {
+    0%, 100% { opacity: 0.95; }
+    50% { opacity: 0.35; }
+  }
+
+  /* Motion pause / slow-mo modifiers */
+  body[data-speed="0"] *,
+  body[data-speed="0"] *::before,
+  body[data-speed="0"] *::after {
+    animation-play-state: paused !important;
+  }
+  body[data-speed="0.4"] .edge-dash { animation-duration: 3.4s !important; }
+  body[data-speed="0.4"] .beam-ring { animation-duration: 8.5s !important; }
+
+  /* =========================================================
+     FLOATING EDGE FLOW BADGES (HTML FOR ULTRA-CRISP TYPE)
+     ========================================================= */
+  .edge-badge {
+    position: absolute;
+    transform: translate(-50%, -50%);
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 3px 9px 3px 7px;
+    border-radius: 999px;
+    background: var(--badge-bg);
+    border: 1px solid var(--card-border);
+    font-size: 10.5px;
+    font-weight: 600;
+    line-height: 1;
+    white-space: nowrap;
+    box-shadow: 0 6px 16px -6px rgba(0, 0, 0, 0.55);
+    transition: opacity 240ms ease, transform 240ms var(--ease-spring), border-color 220ms ease;
+    pointer-events: none;
+  }
+  body[data-theme="v2"] .edge-badge {
+    border-radius: 3px;
+    font-family: var(--font-mono);
+    font-size: 10px;
+    padding: 3px 7px;
+    letter-spacing: 0.03em;
+  }
+  body[data-theme="v3"] .edge-badge {
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    border-color: rgba(255, 255, 255, 0.25);
+  }
+  body[data-theme="v4"] .edge-badge {
+    border-radius: 4px;
+    box-shadow: 0 2px 6px rgba(17, 19, 24, 0.08);
+    font-family: var(--font-mono);
+    font-size: 10px;
+  }
+
+  .edge-badge.dimmed { opacity: 0.14; }
+  .edge-badge .b-dot {
+    width: 5.5px;
+    height: 5.5px;
+    border-radius: 50%;
+    flex-shrink: 0;
+  }
+  .edge-badge[data-state="accepted"] {
+    color: var(--c-accepted);
+    border-color: color-mix(in srgb, var(--c-accepted) 40%, transparent);
+  }
+  .edge-badge[data-state="accepted"] .b-dot { background: var(--c-accepted); }
+
+  .edge-badge[data-state="running"] {
+    color: var(--c-running);
+    border-color: color-mix(in srgb, var(--c-running) 50%, transparent);
+  }
+  .edge-badge[data-state="running"] .b-dot {
+    background: var(--c-running);
+    box-shadow: 0 0 6px var(--c-running-glow);
+  }
+
+  .edge-badge[data-state="returned"] {
+    color: var(--c-returned);
+    border-color: color-mix(in srgb, var(--c-returned) 55%, transparent);
+  }
+  .edge-badge[data-state="returned"] .b-dot {
+    background: var(--c-returned);
+    box-shadow: 0 0 6px var(--c-returned-glow);
+  }
+
+  .edge-badge[data-state="waiting"] {
+    color: var(--c-waiting);
+    border-color: color-mix(in srgb, var(--c-waiting) 52%, transparent);
+  }
+  .edge-badge[data-state="waiting"] .b-dot { background: var(--c-waiting); }
+
+  .edge-badge[data-state="submitted"] {
+    color: var(--c-submitted);
+    border-color: color-mix(in srgb, var(--c-submitted) 55%, transparent);
+  }
+  .edge-badge[data-state="submitted"] .b-dot {
+    background: var(--c-submitted);
+    box-shadow: 0 0 6px var(--c-submitted-glow);
+  }
+
+  /* =========================================================
+     FLOATING TOP SWITCHER & BOTTOM SCENARIO DOCK
+     ========================================================= */
+  .top-bar {
+    position: fixed;
+    top: 14px;
+    left: 16px;
+    right: 16px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    z-index: 80;
+    pointer-events: none;
+  }
+
+  .brand-pill,
+  .theme-switcher,
+  .top-actions,
+  .bottom-dock {
+    pointer-events: auto;
+    background: var(--chrome-bg);
+    border: 1px solid var(--chrome-border);
+    backdrop-filter: blur(18px) saturate(140%);
+    -webkit-backdrop-filter: blur(18px) saturate(140%);
+    color: var(--chrome-text);
+    box-shadow: 0 12px 32px -12px rgba(0, 0, 0, 0.42);
+    transition: background 300ms ease, border-color 300ms ease, color 300ms ease;
+  }
+
+  .brand-pill {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 7px 13px;
+    border-radius: 12px;
+    font-size: 12.5px;
+    font-weight: 600;
+  }
+  .brand-mark {
+    width: 22px;
+    height: 22px;
+    border-radius: 6px;
+    display: grid;
+    place-items: center;
+    background: var(--chrome-active-bg);
+    border: 1px solid var(--chrome-active-border);
+    color: var(--chrome-active-text);
+  }
+  .brand-sub {
+    font-size: 11px;
+    font-weight: 400;
+    color: var(--chrome-muted);
+    margin-left: 2px;
+  }
+
+  .theme-switcher {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 4px;
+    border-radius: 13px;
+  }
+
+  .theme-tab {
+    appearance: none;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--chrome-muted);
+    padding: 6px 11px;
+    border-radius: 9px;
+    font-family: var(--font-sans);
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    transition: background 180ms ease, color 180ms ease, border-color 180ms ease;
+    white-space: nowrap;
+  }
+  .theme-tab:hover {
+    color: var(--chrome-text);
+    background: color-mix(in srgb, var(--chrome-border) 35%, transparent);
+  }
+  .theme-tab.active {
+    background: var(--chrome-active-bg);
+    border-color: var(--chrome-active-border);
+    color: var(--chrome-active-text);
+    font-weight: 600;
+  }
+  .tab-num {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    opacity: 0.72;
+  }
+
+  .top-actions {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 4px;
+    border-radius: 12px;
+  }
+
+  .icon-btn {
+    appearance: none;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--chrome-muted);
+    padding: 6px 10px;
+    border-radius: 8px;
+    font-family: var(--font-sans);
+    font-size: 11.5px;
+    font-weight: 500;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    transition: background 180ms ease, color 180ms ease, border-color 180ms ease;
+    white-space: nowrap;
+  }
+  .icon-btn:hover {
+    color: var(--chrome-text);
+    background: color-mix(in srgb, var(--chrome-border) 35%, transparent);
+  }
+  .icon-btn.active {
+    background: var(--chrome-active-bg);
+    border-color: var(--chrome-active-border);
+    color: var(--chrome-active-text);
+  }
+
+  /* Bottom Scenario & Motion Dock */
+  .bottom-dock {
+    position: fixed;
+    bottom: 16px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 80;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 8px;
+    border-radius: 14px;
+    max-width: calc(100vw - 32px);
+    overflow-x: auto;
+  }
+
+  .dock-group {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .dock-sep {
+    width: 1px;
+    height: 18px;
+    background: var(--chrome-border);
+    margin: 0 4px;
+  }
+  .dock-label {
+    font-size: 10.5px;
+    font-family: var(--font-mono);
+    color: var(--chrome-muted);
+    padding: 0 4px;
+    white-space: nowrap;
+  }
+
+  .scenario-btn {
+    appearance: none;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--chrome-muted);
+    padding: 6px 10px;
+    border-radius: 9px;
+    font-family: var(--font-sans);
+    font-size: 11.5px;
+    font-weight: 500;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    transition: background 180ms ease, color 180ms ease, border-color 180ms ease;
+    white-space: nowrap;
+  }
+  .scenario-btn:hover {
+    color: var(--chrome-text);
+    background: color-mix(in srgb, var(--chrome-border) 35%, transparent);
+  }
+  .scenario-btn.active {
+    background: var(--chrome-active-bg);
+    border-color: var(--chrome-active-border);
+    color: var(--chrome-active-text);
+    font-weight: 600;
+  }
+  .scenario-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+  }
+
+  /* =========================================================
+     DESIGN SPEC DRAWER (TOGGLEABLE ON RIGHT)
+     ========================================================= */
+  .spec-drawer {
+    position: fixed;
+    top: 66px;
+    right: 16px;
+    width: 316px;
+    max-height: calc(100vh - 150px);
+    overflow-y: auto;
+    z-index: 75;
+    padding: 16px;
+    border-radius: 16px;
+    background: var(--chrome-bg);
+    border: 1px solid var(--chrome-border);
+    backdrop-filter: blur(22px) saturate(145%);
+    -webkit-backdrop-filter: blur(22px) saturate(145%);
+    color: var(--chrome-text);
+    box-shadow: 0 20px 44px -16px rgba(0, 0, 0, 0.5);
+    transform: translateX(0);
+    opacity: 1;
+    transition: transform 280ms var(--ease-out), opacity 240ms ease;
+  }
+  .spec-drawer.closed {
+    transform: translateX(24px);
+    opacity: 0;
+    pointer-events: none;
+  }
+  .spec-kicker {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    letter-spacing: 0.1em;
+    color: var(--spec-accent);
+    text-transform: uppercase;
+    margin-bottom: 4px;
+  }
+  .spec-title {
+    font-family: var(--font-display);
+    font-size: 16px;
+    font-weight: 700;
+    margin-bottom: 6px;
+  }
+  .spec-desc {
+    font-size: 12px;
+    line-height: 1.55;
+    color: var(--chrome-muted);
+    margin-bottom: 12px;
+  }
+  .spec-list {
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-bottom: 12px;
+  }
+  .spec-list li {
+    font-size: 11.5px;
+    line-height: 1.48;
+    color: var(--chrome-text);
+    padding: 8px 10px;
+    border-radius: 10px;
+    background: color-mix(in srgb, var(--chrome-border) 24%, transparent);
+    border: 1px solid color-mix(in srgb, var(--chrome-border) 55%, transparent);
+  }
+  .spec-list li b {
+    display: block;
+    font-size: 11px;
+    color: var(--spec-accent);
+    margin-bottom: 2px;
+  }
+  .spec-swatches {
+    display: flex;
+    gap: 6px;
+    margin-top: 8px;
+  }
+  .swatch {
+    flex: 1;
+    height: 22px;
+    border-radius: 6px;
+    border: 1px solid rgba(255, 255, 255, 0.16);
+  }
+  .spec-hint {
+    margin-top: 10px;
+    font-size: 10.5px;
+    color: var(--chrome-muted);
+    line-height: 1.45;
+  }
+
+  /* Toast hint */
+  .toast {
+    position: fixed;
+    top: 68px;
+    left: 50%;
+    transform: translate(-50%, -8px);
+    padding: 6px 14px;
+    border-radius: 999px;
+    background: var(--chrome-bg);
+    border: 1px solid var(--chrome-active-border);
+    color: var(--spec-accent);
+    font-size: 11.5px;
+    font-weight: 600;
+    backdrop-filter: blur(14px);
+    opacity: 0;
+    pointer-events: none;
+    z-index: 90;
+    transition: opacity 220ms ease, transform 240ms var(--ease-out);
+  }
+  .toast.show {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+
+  /* Accessibility: respect reduced motion */
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+      animation-duration: 0.001ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.001ms !important;
+    }
+  }
+
+  @media (max-width: 1080px) {
+    .brand-pill .brand-sub { display: none; }
+    .spec-drawer { width: 270px; }
+  }
+</style>
+</head>
+<body data-theme="v1" data-speed="1">
+
+<div class="stage" id="stage">
+  <!-- Theme-reactive Ambient Backgrounds -->
+  <div class="ambient-layer">
+    <div class="backdrop-grid"></div>
+    <div class="cursor-spotlight"></div>
+    <div class="aurora-orbs">
+      <div class="aurora-orb o1"></div>
+      <div class="aurora-orb o2"></div>
+      <div class="aurora-orb o3"></div>
+    </div>
+    <div class="pcb-hud">
+      <div class="pcb-telemetry-tag">AMO-BUS // REV 2.4 // SYNC: 60HZ // TOPIC: TALUO-50</div>
+    </div>
+    <div class="swiss-frame">
+      <div class="swiss-stamp">FIG. 04 — ORCHESTRATION TOPOLOGY / TALUO-50 · JELLYBEAN UNITY</div>
+    </div>
+  </div>
+
+  <!-- Interactive Pan/Zoom Canvas World -->
+  <div class="viewport" id="viewport">
+    <div class="world" id="world">
+      <svg class="edge-svg" id="edgeSvg" viewBox="0 0 1440 900">
+        <defs>
+          <filter id="softGlow" x="-30%" y="-30%" width="160%" height="160%">
+            <feGaussianBlur stdDeviation="3.5" result="blur" />
+            <feMerge>
+              <feMergeNode in="blur" />
+              <feMergeNode in="SourceGraphic" />
+            </feMerge>
+          </filter>
+          <marker id="arrowPassive" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 1 2 L 8 5 L 1 8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+          </marker>
+        </defs>
+        <g id="edgesLayer"></g>
+        <g id="viasLayer"></g>
+      </svg>
+      <canvas class="fx-canvas" id="fxCanvas"></canvas>
+      <div class="nodes-layer" id="nodesLayer"></div>
+      <div class="badges-layer" id="badgesLayer"></div>
+    </div>
+  </div>
+</div>
+
+<!-- Top Floating Switcher -->
+<header class="top-bar">
+  <div class="brand-pill">
+    <div class="brand-mark" aria-hidden="true">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="5" r="2.5"></circle>
+        <circle cx="5" cy="19" r="2.5"></circle>
+        <circle cx="19" cy="19" r="2.5"></circle>
+        <path d="M12 7.5V12M12 12L6.8 17.2M12 12L17.2 17.2"></path>
+      </svg>
+    </div>
+    <span>AMO 画布重塑</span>
+    <span class="brand-sub">5 套视觉与动效方案</span>
+  </div>
+
+  <nav class="theme-switcher" role="tablist" aria-label="设计版本切换">
+    <button class="theme-tab active" data-theme="v1" role="tab" aria-selected="true"><span class="tab-num">01</span>黑曜光流</button>
+    <button class="theme-tab" data-theme="v2" role="tab" aria-selected="false"><span class="tab-num">02</span>航空电路</button>
+    <button class="theme-tab" data-theme="v3" role="tab" aria-selected="false"><span class="tab-num">03</span>流体玻璃</button>
+    <button class="theme-tab" data-theme="v4" role="tab" aria-selected="false"><span class="tab-num">04</span>瑞士白昼</button>
+    <button class="theme-tab" data-theme="v5" role="tab" aria-selected="false"><span class="tab-num">05</span>星云脉冲</button>
+  </nav>
+
+  <div class="top-actions">
+    <button class="icon-btn" id="btnFit" title="居中适配画布">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"></path>
+      </svg>
+      <span>适配</span>
+    </button>
+    <button class="icon-btn" id="btnReset" title="重置卡片位置">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M3 12a9 9 0 1 0 3-6.7L3 8"></path>
+        <path d="M3 3v5h5"></path>
+      </svg>
+      <span>重置</span>
+    </button>
+    <button class="icon-btn active" id="btnSpec" title="切换设计说明">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="12" r="9"></circle>
+        <path d="M12 16v-4M12 8h.01"></path>
+      </svg>
+      <span>设计说明</span>
+    </button>
+  </div>
+</header>
+
+<!-- Design Spec Drawer -->
+<aside class="spec-drawer" id="specDrawer" aria-label="当前版本设计说明"></aside>
+
+<!-- Bottom Scenario & Motion Dock -->
+<div class="bottom-dock" role="toolbar" aria-label="动效与状态演进演示">
+  <div class="dock-group">
+    <span class="dock-label">状态演进</span>
+    <button class="scenario-btn active" data-scenario="snapshot">
+      <span class="scenario-dot" style="background: var(--c-returned)"></span>
+      <span>截图原态</span>
+    </button>
+    <button class="scenario-btn" data-scenario="submit">
+      <span class="scenario-dot" style="background: var(--c-submitted)"></span>
+      <span>B 提交验收 ↑</span>
+    </button>
+    <button class="scenario-btn" data-scenario="unlock">
+      <span class="scenario-dot" style="background: var(--c-running)"></span>
+      <span>B 通过 → E 解锁</span>
+    </button>
+    <button class="scenario-btn" data-scenario="alert">
+      <span class="scenario-dot" style="background: var(--c-returned)"></span>
+      <span>多点退回警示</span>
+    </button>
+  </div>
+  <div class="dock-sep"></div>
+  <div class="dock-group">
+    <span class="dock-label">动效</span>
+    <button class="scenario-btn active" data-speed="1">1× 正常</button>
+    <button class="scenario-btn" data-speed="0.4">0.4× 慢放</button>
+    <button class="scenario-btn" data-speed="0">暂停</button>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+(() => {
+  // =========================================================
+  // 1. DESIGN SPECS FOR THE 5 VERSIONS
+  // =========================================================
+  const THEME_SPECS = {
+    v1: {
+      kicker: "VERSION 01 · OBSIDIAN OPTICAL",
+      title: "黑曜光流 · 精密光学神经网",
+      desc: "延续 AMO 深色工程质感，彻底清理直线交叉杂乱感：管理树用圆角地铁总线，依赖关系用柔和 Bézier 曲线，运行中节点带旋转光学描边与拖尾光彗星。",
+      points: [
+        ["样子 · 光学层次", "深黑曜底 + 随光标微亮的微点阵；卡片 1px 顶部高光与语义色条，视觉重量克制高级。"],
+        ["动效 · 旋转流光边框", "运行中卡片（总主控 & B）边缘流转高速光学弧光；活跃连线发射平滑拖尾光彗星。"],
+        ["交互 · 悬停链路聚焦", "悬停或点击任意节点，立刻隔离照亮它的上下游依赖链，其余退隐至 22%。"]
+      ],
+      swatches: ["#090B10", "#10141D", "#34D399", "#FB7185", "#FBBF24"],
+      hint: "提示：可拖拽任意卡片看线缆实时重算；点击下方「B 通过 → E 解锁」看流向瞬间切换。"
+    },
+    v2: {
+      kicker: "VERSION 02 · AERO PCB TELEMETRY",
+      title: "航空电路 · 战术遥测总线",
+      desc: "灵感来自精密主板与航空遥测台。所有连线走 45° 斜切电路走线与金属焊盘过孔（Via），数据包沿总线高频脉冲并在到达目标端口时激起声呐涟漪。",
+      points: [
+        ["样子 · 硬件模块卡", "硬朗 6px 倒角模块、等宽编号眉栏（NODE-00 / SUB-B）、顶部焊盘接口与实时频谱柱。"],
+        ["动效 · 总线脉冲与焊盘声呐", "矩形数据包沿 45° 走线高速奔跑，抵达焊盘瞬间触发扩散圆环；退回态使用高危珊瑚橙警报波。"],
+        ["辨识 · 一眼锁定瓶颈", "管理总线与依赖信号在走线、粗细与端口亮灯上严格分层，状态变化像仪表盘般直觉。"]
+      ],
+      swatches: ["#06090D", "#0A1017", "#00F0A0", "#FF5A36", "#38BDF8"],
+      hint: "提示：切换到「0.4× 慢放」可以细看脉冲抵达目标端口时的焊盘声呐涟漪。"
+    },
+    v3: {
+      kicker: "VERSION 03 · LIQUID SPATIAL GLASS",
+      title: "流体玻璃 · 空间景深浮层",
+      desc: "VisionOS 空间计算质感。深靛夜空中缓慢漂浮三团极光色晕，卡片采用 22px 磨砂玻璃与内倒角高光，丝带状流光连线承载缓动光珠滑过曲线。",
+      points: [
+        ["样子 · 空间磨砂层次", "多层半透明玻璃材质 + 顶部高光倒角，悬停卡片触发斜向镜面扫光（Specular Sheen）。"],
+        ["动效 · 丝带光珠缓动", "双层柔光丝带沿大曲率优雅弧线连接；光珠带物理加减速韵律，呼吸感强而不刺眼。"],
+        ["氛围 · 低干扰生命力", "背景极光以 20 秒级超慢速漂移，让长时间盯着多 Agent 协作画布也不易视觉疲劳。"]
+      ],
+      swatches: ["#0B1020", "rgba(255,255,255,0.16)", "#4ADE80", "#FB7185", "#60A5FA"],
+      hint: "提示：鼠标滑过任意卡片，观察玻璃表面的斜向镜面高光扫过效果。"
+    },
+    v4: {
+      kicker: "VERSION 04 · SWISS DAYLIGHT EDITORIAL",
+      title: "瑞士白昼 · 建筑制图稿",
+      desc: "专为白天强光办公与大屏评审打造的高对比浅色方案。暖白档案纸配建筑网格、地铁式圆角正交连线与游标滑块动效，极度清晰、零视觉泥泞。",
+      points: [
+        ["样子 · 极高可读性", "14:1 以上对比度墨黑排版、顶部色带索引条与虚线分栏，复杂依赖图如建筑蓝图般清晰。"],
+        ["动效 · 精密游标滑块", "抛弃发光霓虹，改用高对比几何游标（菱形/箭头梭子）沿墨线精准滑行，退回以朱红高亮标定。"],
+        ["仪式 · 弹簧阻尼反馈", "状态切换时卡片带克制的弹簧微弹反馈，既灵动又保留工具软件的专业稳重。"]
+      ],
+      swatches: ["#F4F2EC", "#FFFFFF", "#059669", "#DC2626", "#2563EB"],
+      hint: "提示：点下方「B 提交验收 ↑」看钴蓝逆向验收游标沿主控线回传的清晰度。"
+    },
+    v5: {
+      kicker: "VERSION 05 · KINETIC BIOLUME",
+      title: "星云脉冲 · 有机神经流场",
+      desc: "把动效表现力拉满的未来感多 Agent 指挥视图。采用独立 Retina 粒子流引擎，主控定期发出突触心跳波，活跃依赖喷射星火花束，等待节点自带琥珀能量闸门。",
+      points: [
+        ["样子 · 神经核与子体", "总主控采用星云紫高能核心配色，子任务按状态发光，整体呈现“主脑驱动子群”的生命感。"],
+        ["动效 · 粒子碰撞 + 阻塞闸门", "能量粒子击中运行节点会迸发微火花；「等待前置」的连线上有真实琥珀光闸，粒子会被阻挡弹回。"],
+        ["高潮 · 解锁冲破动效", "点击「B 通过 → E 解锁」可看到琥珀闸门消散、翡翠能量洪流瞬间灌入 E 节点！"]
+      ],
+      swatches: ["#07060E", "#151228", "#8B5CF6", "#2DD4BF", "#FF4D79"],
+      hint: "提示：强烈建议在本版本里依次点击底部 4 个「状态演进」按钮，体验完整粒子叙事。"
+    }
+  };
+
+  // =========================================================
+  // 2. WORKFLOW GRAPH DATA (EXACTLY MATCHING USER SCREENSHOT)
+  // =========================================================
+  const INITIAL_POSITIONS = {
+    root:  { x: 525, y: 18,  w: 318, h: 164 },
+    a_ext: { x: 52,  y: 252, w: 270, h: 158 },
+    a:     { x: 940, y: 214, w: 270, h: 158 },
+    b:     { x: 188, y: 492, w: 270, h: 160 },
+    c:     { x: 636, y: 492, w: 270, h: 160 },
+    d:     { x: 1058,y: 492, w: 270, h: 160 },
+    e:     { x: 486, y: 716, w: 312, h: 158 }
+  };
+
+  const BASE_NODES = [
+    {
+      id: "root",
+      code: "MASTER-00",
+      role: "master",
+      title: "TALUO-50 · 【JellybeanUnity】Steal",
+      repo: "JellybeanUnity",
+      model: "GPT-5.2-Sol",
+      roleBadge: "总主控 · 按单小助手",
+      bodyLabel: "目标",
+      body: "以 JellybeanUnity 的真实 Steal 玩法为主线，统筹 6 个子任务拆解与 PlayMode 验收。"
+    },
+    {
+      id: "a_ext",
+      code: "NODE-A2",
+      role: "worker",
+      title: "A 补充 · 隔离启动与最小开局",
+      repo: "JellybeanUnity",
+      model: "GPT-5.2-Sol",
+      bodyLabel: "完成标准",
+      body: "1. 真 Home 公开入口别开窗，输出独立冷启动基线与可复现入口。"
+    },
+    {
+      id: "a",
+      code: "NODE-A1",
+      role: "worker",
+      title: "A · Steal 基线与最小真实开局",
+      repo: "JellybeanUnity",
+      model: "GPT-5.2-Sol",
+      bodyLabel: "完成标准",
+      body: "1. 核对实际 HEAD、Unity 版本、入口场景与最小可玩闭环。"
+    },
+    {
+      id: "b",
+      code: "NODE-B1",
+      role: "worker",
+      title: "B · 过场与资源生命周期",
+      repo: "JellybeanUnity",
+      model: "DeepSeek Flash",
+      bodyLabel: "完成标准",
+      body: "1. 验证 Loop 等待、就绪后尾段衔接与资源句柄释放闭环。"
+    },
+    {
+      id: "c",
+      code: "NODE-C1",
+      role: "worker",
+      title: "C · 交互与动画",
+      repo: "JellybeanUnity",
+      model: "DeepSeek Flash",
+      bodyLabel: "完成标准",
+      body: "4. 锤子真实移动、Hit 前无金币变动、受击与弹窗节奏对齐。"
+    },
+    {
+      id: "d",
+      code: "NODE-D1",
+      role: "worker",
+      title: "D · 业务对账与结算恢复",
+      repo: "JellybeanUnity",
+      model: "DeepSeek Flash",
+      bodyLabel: "完成标准",
+      body: "4. 九宫格输入、普通格倍率表适配与异常断线后的结算恢复。"
+    },
+    {
+      id: "e",
+      code: "NODE-E1",
+      role: "worker",
+      title: "E · Steal 整合与共享 PlayMode",
+      repo: "JellybeanUnity",
+      model: "GPT-5.2-Sol",
+      bodyLabel: "完成标准",
+      body: "1. 首页正常进入、核对真实过场并跑通整条共享 PlayMode 验收。"
+    }
+  ];
+
+  // Scenario presets demonstrating real AMO flow states
+  const SCENARIOS = {
+    snapshot: {
+      toast: "已还原截图当前态：B 退回修改并重新运行中，E 等待前置 B",
+      nodeStates: {
+        root:  { status: "running",  statusText: "运行中", returned: false },
+        a_ext: { status: "accepted", statusText: "已验收", returned: false },
+        a:     { status: "accepted", statusText: "已验收", returned: false },
+        b:     { status: "running",  statusText: "运行中", returned: true  },
+        c:     { status: "accepted", statusText: "已验收", returned: false },
+        d:     { status: "accepted", statusText: "已验收", returned: false },
+        e:     { status: "waiting",  statusText: "等待「B · 过场与资源生命周期」", returned: true }
+      },
+      edges: [
+        // Management tree edges from root
+        { id: "m-a_ext", kind: "mgmt", from: "root", to: "a_ext", state: "accepted", label: "已验收", laneOffset: -34, badgeT: 0.86 },
+        { id: "m-a",     kind: "mgmt", from: "root", to: "a",     state: "accepted", label: "已验收", laneOffset: 24,  badgeT: 0.86 },
+        { id: "m-b",     kind: "mgmt", from: "root", to: "b",     state: "returned", label: "退回修改", dir: "forward", laneOffset: -18, badgeT: 0.88 },
+        { id: "m-c",     kind: "mgmt", from: "root", to: "c",     state: "accepted", label: "已验收", laneOffset: 10,  badgeT: 0.88 },
+        { id: "m-d",     kind: "mgmt", from: "root", to: "d",     state: "accepted", label: "已验收", laneOffset: 36,  badgeT: 0.88 },
+        { id: "m-e",     kind: "mgmt", from: "root", to: "e",     state: "returned", label: "退回修改", staticEdge: true, laneOffset: -4, badgeT: 0.90 },
+        // Dependency DAG edges
+        { id: "d-a-aext", kind: "dep", from: "a",     to: "a_ext", state: "passive" },
+        { id: "d-a-b",    kind: "dep", from: "a",     to: "b",     state: "running", label: "后续执行中", dir: "forward", badgeT: 0.50 },
+        { id: "d-a-d",    kind: "dep", from: "a",     to: "d",     state: "passive" },
+        { id: "d-ae-b",   kind: "dep", from: "a_ext", to: "b",     state: "running", label: "后续执行中", dir: "forward", badgeT: 0.52 },
+        { id: "d-ae-c",   kind: "dep", from: "a_ext", to: "c",     state: "passive" },
+        { id: "d-b-e",    kind: "dep", from: "b",     to: "e",     state: "waiting", label: "等待前置", badgeT: 0.48 },
+        { id: "d-c-e",    kind: "dep", from: "c",     to: "e",     state: "running", label: "后续执行中", dir: "forward", badgeT: 0.50 },
+        { id: "d-d-e",    kind: "dep", from: "d",     to: "e",     state: "running", label: "后续执行中", dir: "forward", badgeT: 0.52 }
+      ]
+    },
+    submit: {
+      toast: "演进态：B 完成修复并向上回传「提交 · 待验收」给总主控",
+      nodeStates: {
+        root:  { status: "running",   statusText: "验收审阅中", returned: false },
+        a_ext: { status: "accepted",  statusText: "已验收", returned: false },
+        a:     { status: "accepted",  statusText: "已验收", returned: false },
+        b:     { status: "submitted", statusText: "已提交 · 待验收", returned: false },
+        c:     { status: "accepted",  statusText: "已验收", returned: false },
+        d:     { status: "accepted",  statusText: "已验收", returned: false },
+        e:     { status: "waiting",   statusText: "等待 B 通过验收", returned: false }
+      },
+      edges: [
+        { id: "m-a_ext", kind: "mgmt", from: "root", to: "a_ext", state: "accepted",  label: "已验收", laneOffset: -34, badgeT: 0.86 },
+        { id: "m-a",     kind: "mgmt", from: "root", to: "a",     state: "accepted",  label: "已验收", laneOffset: 24,  badgeT: 0.86 },
+        { id: "m-b",     kind: "mgmt", from: "root", to: "b",     state: "submitted", label: "提交 · 待验收", dir: "reverse", laneOffset: -18, badgeT: 0.82 },
+        { id: "m-c",     kind: "mgmt", from: "root", to: "c",     state: "accepted",  label: "已验收", laneOffset: 10,  badgeT: 0.88 },
+        { id: "m-d",     kind: "mgmt", from: "root", to: "d",     state: "accepted",  label: "已验收", laneOffset: 36,  badgeT: 0.88 },
+        { id: "m-e",     kind: "mgmt", from: "root", to: "e",     state: "waiting",   label: "待主控放行", laneOffset: -4, badgeT: 0.90 },
+        { id: "d-a-aext", kind: "dep", from: "a",     to: "a_ext", state: "passive" },
+        { id: "d-a-b",    kind: "dep", from: "a",     to: "b",     state: "passive" },
+        { id: "d-a-d",    kind: "dep", from: "a",     to: "d",     state: "passive" },
+        { id: "d-ae-b",   kind: "dep", from: "a_ext", to: "b",     state: "passive" },
+        { id: "d-ae-c",   kind: "dep", from: "a_ext", to: "c",     state: "passive" },
+        { id: "d-b-e",    kind: "dep", from: "b",     to: "e",     state: "waiting",   label: "等待前置", badgeT: 0.48 },
+        { id: "d-c-e",    kind: "dep", from: "c",     to: "e",     state: "passive" },
+        { id: "d-d-e",    kind: "dep", from: "d",     to: "e",     state: "passive" }
+      ]
+    },
+    unlock: {
+      toast: "演进态：B 已验收！B → E 闸门解除，三条依赖汇聚驱动 E 运行",
+      nodeStates: {
+        root:  { status: "running",  statusText: "运行中", returned: false },
+        a_ext: { status: "accepted", statusText: "已验收", returned: false },
+        a:     { status: "accepted", statusText: "已验收", returned: false },
+        b:     { status: "accepted", statusText: "已验收", returned: false },
+        c:     { status: "accepted", statusText: "已验收", returned: false },
+        d:     { status: "accepted", statusText: "已验收", returned: false },
+        e:     { status: "running",  statusText: "运行中 · PlayMode 整合", returned: false }
+      },
+      edges: [
+        { id: "m-a_ext", kind: "mgmt", from: "root", to: "a_ext", state: "accepted", label: "已验收", laneOffset: -34, badgeT: 0.86 },
+        { id: "m-a",     kind: "mgmt", from: "root", to: "a",     state: "accepted", label: "已验收", laneOffset: 24,  badgeT: 0.86 },
+        { id: "m-b",     kind: "mgmt", from: "root", to: "b",     state: "accepted", label: "已验收", laneOffset: -18, badgeT: 0.88 },
+        { id: "m-c",     kind: "mgmt", from: "root", to: "c",     state: "accepted", label: "已验收", laneOffset: 10,  badgeT: 0.88 },
+        { id: "m-d",     kind: "mgmt", from: "root", to: "d",     state: "accepted", label: "已验收", laneOffset: 36,  badgeT: 0.88 },
+        { id: "m-e",     kind: "mgmt", from: "root", to: "e",     state: "running",  label: "执行中", dir: "forward", laneOffset: -4, badgeT: 0.88 },
+        { id: "d-a-aext", kind: "dep", from: "a",     to: "a_ext", state: "passive" },
+        { id: "d-a-b",    kind: "dep", from: "a",     to: "b",     state: "passive" },
+        { id: "d-a-d",    kind: "dep", from: "a",     to: "d",     state: "passive" },
+        { id: "d-ae-b",   kind: "dep", from: "a_ext", to: "b",     state: "passive" },
+        { id: "d-ae-c",   kind: "dep", from: "a_ext", to: "c",     state: "passive" },
+        { id: "d-b-e",    kind: "dep", from: "b",     to: "e",     state: "running",  label: "后续执行中", dir: "forward", badgeT: 0.48 },
+        { id: "d-c-e",    kind: "dep", from: "c",     to: "e",     state: "running",  label: "后续执行中", dir: "forward", badgeT: 0.50 },
+        { id: "d-d-e",    kind: "dep", from: "d",     to: "e",     state: "running",  label: "后续执行中", dir: "forward", badgeT: 0.52 }
+      ]
+    },
+    alert: {
+      toast: "演进态：B 与 C 同时退回重做，E 双向阻塞等待",
+      nodeStates: {
+        root:  { status: "running",  statusText: "介入排障中", returned: false },
+        a_ext: { status: "accepted", statusText: "已验收", returned: false },
+        a:     { status: "accepted", statusText: "已验收", returned: false },
+        b:     { status: "running",  statusText: "运行中 · 退回返修", returned: true },
+        c:     { status: "running",  statusText: "运行中 · 动画对齐返修", returned: true },
+        d:     { status: "accepted", statusText: "已验收", returned: false },
+        e:     { status: "waiting",  statusText: "等待 B、C 返修完成", returned: true }
+      },
+      edges: [
+        { id: "m-a_ext", kind: "mgmt", from: "root", to: "a_ext", state: "accepted", label: "已验收", laneOffset: -34, badgeT: 0.86 },
+        { id: "m-a",     kind: "mgmt", from: "root", to: "a",     state: "accepted", label: "已验收", laneOffset: 24,  badgeT: 0.86 },
+        { id: "m-b",     kind: "mgmt", from: "root", to: "b",     state: "returned", label: "退回修改", dir: "forward", laneOffset: -18, badgeT: 0.88 },
+        { id: "m-c",     kind: "mgmt", from: "root", to: "c",     state: "returned", label: "退回修改", dir: "forward", laneOffset: 10,  badgeT: 0.88 },
+        { id: "m-d",     kind: "mgmt", from: "root", to: "d",     state: "accepted", label: "已验收", laneOffset: 36,  badgeT: 0.88 },
+        { id: "m-e",     kind: "mgmt", from: "root", to: "e",     state: "returned", label: "退回修改", staticEdge: true, laneOffset: -4, badgeT: 0.90 },
+        { id: "d-a-aext", kind: "dep", from: "a",     to: "a_ext", state: "passive" },
+        { id: "d-a-b",    kind: "dep", from: "a",     to: "b",     state: "running", label: "后续执行中", dir: "forward", badgeT: 0.50 },
+        { id: "d-a-d",    kind: "dep", from: "a",     to: "d",     state: "passive" },
+        { id: "d-ae-b",   kind: "dep", from: "a_ext", to: "b",     state: "running", label: "后续执行中", dir: "forward", badgeT: 0.52 },
+        { id: "d-ae-c",   kind: "dep", from: "a_ext", to: "c",     state: "running", label: "后续执行中", dir: "forward", badgeT: 0.48 },
+        { id: "d-b-e",    kind: "dep", from: "b",     to: "e",     state: "waiting", label: "等待前置", badgeT: 0.48 },
+        { id: "d-c-e",    kind: "dep", from: "c",     to: "e",     state: "waiting", label: "等待前置", badgeT: 0.50 },
+        { id: "d-d-e",    kind: "dep", from: "d",     to: "e",     state: "passive" }
+      ]
+    }
+  };
+
+  // =========================================================
+  // 3. STATE & DOM REFS
+  // =========================================================
+  const state = {
+    theme: "v1",
+    scenario: "snapshot",
+    speed: 1,
+    positions: structuredClone(INITIAL_POSITIONS),
+    hoveredId: null,
+    lockedId: null,
+    pan: { x: 0, y: 0, scale: 1 },
+    edgeGeometries: new Map(), // edgeId -> { svgPathEl, length, edge, points, endPt }
+    shockwaves: [], // { x, y, r, maxR, color, alpha }
+    particles: [],  // active particle bursts
+    lastBeat: 0
+  };
+
+  const stage = document.getElementById("stage");
+  const viewport = document.getElementById("viewport");
+  const world = document.getElementById("world");
+  const edgesLayer = document.getElementById("edgesLayer");
+  const viasLayer = document.getElementById("viasLayer");
+  const nodesLayer = document.getElementById("nodesLayer");
+  const badgesLayer = document.getElementById("badgesLayer");
+  const specDrawer = document.getElementById("specDrawer");
+  const fxCanvas = document.getElementById("fxCanvas");
+  const fxCtx = fxCanvas.getContext("2d");
+  const toastEl = document.getElementById("toast");
+
+  // Setup crisp Retina FX Canvas
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  fxCanvas.width = 1440 * dpr;
+  fxCanvas.height = 900 * dpr;
+  fxCtx.scale(dpr, dpr);
+
+  let toastTimer = null;
+  function showToast(msg) {
+    toastEl.textContent = msg;
+    toastEl.classList.add("show");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => toastEl.classList.remove("show"), 2600);
+  }
+
+  // =========================================================
+  // 4. SVG ICONS (ZERO EMOJIS!)
+  // =========================================================
+  function emblemSvg(status, role) {
+    if (status === "running") {
+      return `<span class="eq-bars" aria-hidden="true"><i></i><i></i><i></i></span>`;
+    }
+    if (status === "accepted") {
+      return `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>`;
+    }
+    if (status === "submitted") {
+      return `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5"></path><polyline points="5 12 12 5 19 12"></polyline></svg>`;
+    }
+    if (status === "waiting") {
+      return `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"></circle><polyline points="12 7 12 12 15 14"></polyline></svg>`;
+    }
+    return `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="12" r="5"></circle></svg>`;
+  }
+
+  function chipSvg(model) {
+    if (model.includes("GPT")) {
+      return `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2l3 5.5 6 .9-4.3 4.3 1 6L12 16l-5.7 2.7 1-6L3 8.4l6-.9L12 2z"></path></svg>`;
+    }
+    return `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg>`;
+  }
+
+  // =========================================================
+  // 5. GEOMETRY & THEME-AWARE PATH ROUTERS
+  // =========================================================
+  function getNodeRect(id) {
+    return state.positions[id];
+  }
+
+  // Rounded orthogonal path builder from list of points
+  function roundedPolyline(pts, r = 16) {
+    if (pts.length < 2) return "";
+    let d = `M ${pts[0].x} ${pts[0].y}`;
+    for (let i = 1; i < pts.length - 1; i++) {
+      const prev = pts[i - 1];
+      const curr = pts[i];
+      const next = pts[i + 1];
+      const dx1 = curr.x - prev.x, dy1 = curr.y - prev.y;
+      const dx2 = next.x - curr.x, dy2 = next.y - curr.y;
+      const len1 = Math.hypot(dx1, dy1);
+      const len2 = Math.hypot(dx2, dy2);
+      const rad = Math.min(r, len1 / 2, len2 / 2);
+      const p1x = curr.x - (dx1 / (len1 || 1)) * rad;
+      const p1y = curr.y - (dy1 / (len1 || 1)) * rad;
+      const p2x = curr.x + (dx2 / (len2 || 1)) * rad;
+      const p2y = curr.y + (dy2 / (len2 || 1)) * rad;
+      d += ` L ${p1x.toFixed(1)} ${p1y.toFixed(1)} Q ${curr.x.toFixed(1)} ${curr.y.toFixed(1)} ${p2x.toFixed(1)} ${p2y.toFixed(1)}`;
+    }
+    const last = pts[pts.length - 1];
+    d += ` L ${last.x.toFixed(1)} ${last.y.toFixed(1)}`;
+    return d;
+  }
+
+  // 45-degree chamfered PCB path builder (for V2!)
+  function chamferedPolyline(pts, c = 14) {
+    if (pts.length < 2) return "";
+    let d = `M ${pts[0].x} ${pts[0].y}`;
+    for (let i = 1; i < pts.length - 1; i++) {
+      const prev = pts[i - 1];
+      const curr = pts[i];
+      const next = pts[i + 1];
+      const dx1 = curr.x - prev.x, dy1 = curr.y - prev.y;
+      const dx2 = next.x - curr.x, dy2 = next.y - curr.y;
+      const len1 = Math.hypot(dx1, dy1);
+      const len2 = Math.hypot(dx2, dy2);
+      const ch = Math.min(c, len1 / 2.2, len2 / 2.2);
+      const p1x = curr.x - (dx1 / (len1 || 1)) * ch;
+      const p1y = curr.y - (dy1 / (len1 || 1)) * ch;
+      const p2x = curr.x + (dx2 / (len2 || 1)) * ch;
+      const p2y = curr.y + (dy2 / (len2 || 1)) * ch;
+      d += ` L ${p1x.toFixed(1)} ${p1y.toFixed(1)} L ${p2x.toFixed(1)} ${p2y.toFixed(1)}`;
+    }
+    const last = pts[pts.length - 1];
+    d += ` L ${last.x.toFixed(1)} ${last.y.toFixed(1)}`;
+    return d;
+  }
+
+  function buildEdgePath(edge) {
+    const a = getNodeRect(edge.from);
+    const b = getNodeRect(edge.to);
+    const theme = state.theme;
+
+    if (edge.kind === "mgmt") {
+      // Management tree: leaves root bottom, enters child top
+      const startX = a.x + a.w / 2 + (edge.laneOffset || 0);
+      const startY = a.y + a.h;
+      let endX = b.x + b.w / 2;
+      // Avoid crossing a_ext when routing root -> b, and avoid crossing c when routing root -> e
+      if (edge.to === "b") {
+        endX = b.x + b.w * 0.72;
+      } else if (edge.to === "e") {
+        endX = b.x + 56;
+      }
+      const endY = b.y;
+      const busY = a.y + a.h + 26;
+
+      // V3 Liquid Glass & V5 Kinetic Biolume use organic flowing S-curves for management too!
+      if (theme === "v3" || theme === "v5") {
+        const midY = startY + (endY - startY) * 0.42;
+        const d = `M ${startX} ${startY} C ${startX} ${midY}, ${endX} ${startY + (endY - startY) * 0.25}, ${endX} ${endY}`;
+        return { d, vias: [{ x: startX, y: startY }, { x: endX, y: endY }], endPt: { x: endX, y: endY } };
+      }
+
+      // V2 PCB: 45-degree chamfered motherboard bus with solder vias
+      const pts = [
+        { x: startX, y: startY },
+        { x: startX, y: busY },
+        { x: endX, y: busY },
+        { x: endX, y: endY }
+      ];
+      if (theme === "v2") {
+        return {
+          d: chamferedPolyline(pts, 14),
+          vias: [{ x: startX, y: busY }, { x: endX, y: busY }, { x: endX, y: endY }],
+          endPt: { x: endX, y: endY }
+        };
+      }
+      // V1 & V4: Crisp rounded metro-rail bus
+      return {
+        d: roundedPolyline(pts, theme === "v4" ? 10 : 18),
+        vias: [{ x: endX, y: endY }],
+        endPt: { x: endX, y: endY }
+      };
+    }
+
+    // Dependency DAG edges: smart anchor selection based on relative geometry
+    const acx = a.x + a.w / 2, acy = a.y + a.h / 2;
+    const bcx = b.x + b.w / 2, bcy = b.y + b.h / 2;
+    const dx = bcx - acx, dy = bcy - acy;
+
+    let sx, sy, ex, ey;
+    if (Math.abs(dy) < 90) {
+      // Mostly horizontal (e.g., a -> a_ext)
+      sx = dx < 0 ? a.x : a.x + a.w;
+      sy = acy;
+      ex = dx < 0 ? b.x + b.w : b.x;
+      ey = bcy;
+    } else {
+      // Top-down diagonal or vertical
+      sx = acx + Math.max(-a.w * 0.32, Math.min(a.w * 0.32, dx * 0.22));
+      sy = a.y + a.h;
+      ex = bcx - Math.max(-b.w * 0.32, Math.min(b.w * 0.32, dx * 0.22));
+      ey = b.y;
+    }
+
+    // V2 PCB uses 45-degree chamfered routing for dependencies too
+    if (theme === "v2") {
+      if (Math.abs(dy) < 90) {
+        const midX = (sx + ex) / 2;
+        const pts = [{ x: sx, y: sy }, { x: midX, y: sy }, { x: midX, y: ey }, { x: ex, y: ey }];
+        return { d: chamferedPolyline(pts, 12), vias: [{ x: sx, y: sy }, { x: ex, y: ey }], endPt: { x: ex, y: ey } };
+      }
+      const midY = sy + (ey - sy) * 0.5;
+      const pts = [{ x: sx, y: sy }, { x: sx, y: midY }, { x: ex, y: midY }, { x: ex, y: ey }];
+      return { d: chamferedPolyline(pts, 18), vias: [{ x: sx, y: sy }, { x: ex, y: ey }], endPt: { x: ex, y: ey } };
+    }
+
+    // V4 Swiss uses crisp metro-rounded orthogonal lines with gentle curvature
+    if (theme === "v4") {
+      if (Math.abs(dy) < 90) {
+        const d = `M ${sx} ${sy} C ${(sx + ex) / 2} ${sy}, ${(sx + ex) / 2} ${ey}, ${ex} ${ey}`;
+        return { d, vias: [], endPt: { x: ex, y: ey } };
+      }
+      const c1y = sy + Math.max(46, Math.abs(ey - sy) * 0.48);
+      const c2y = ey - Math.max(46, Math.abs(ey - sy) * 0.48);
+      const d = `M ${sx} ${sy} C ${sx} ${c1y}, ${ex} ${c2y}, ${ex} ${ey}`;
+      return { d, vias: [], endPt: { x: ex, y: ey } };
+    }
+
+    // V1, V3, V5: Silky organic cubic Bézier curves
+    if (Math.abs(dy) < 90) {
+      const arch = Math.min(sx, ex) === sx ? -26 : 26;
+      const d = `M ${sx} ${sy} Q ${(sx + ex) / 2} ${(sy + ey) / 2 + arch} ${ex} ${ey}`;
+      return { d, vias: [], endPt: { x: ex, y: ey } };
+    }
+    const tension = theme === "v3" ? 0.58 : 0.48;
+    const c1y = sy + Math.max(52, (ey - sy) * tension);
+    const c2y = ey - Math.max(52, (ey - sy) * tension);
+    const d = `M ${sx} ${sy} C ${sx} ${c1y}, ${ex} ${c2y}, ${ex} ${ey}`;
+    return { d, vias: [], endPt: { x: ex, y: ey } };
+  }
+
+  // =========================================================
+  // 6. FOCUS ISOLATION (UPSTREAM + DOWNSTREAM LINEAGE)
+  // =========================================================
+  function getConnectedSet(focusId) {
+    if (!focusId) return null;
+    const edges = SCENARIOS[state.scenario].edges;
+    const nodeSet = new Set([focusId]);
+    const edgeSet = new Set();
+    for (const e of edges) {
+      if (e.from === focusId || e.to === focusId) {
+        nodeSet.add(e.from);
+        nodeSet.add(e.to);
+        edgeSet.add(e.id);
+      }
+    }
+    return { nodes: nodeSet, edges: edgeSet };
+  }
+
+  function applyFocusStyles() {
+    const focusId = state.lockedId || state.hoveredId;
+    const conn = getConnectedSet(focusId);
+
+    document.querySelectorAll(".node-card").forEach(el => {
+      const id = el.dataset.id;
+      el.classList.toggle("dimmed", !!conn && !conn.nodes.has(id));
+      el.classList.toggle("highlighted", !!conn && id === focusId);
+    });
+    document.querySelectorAll(".edge-group").forEach(el => {
+      const id = el.dataset.id;
+      el.classList.toggle("dimmed", !!conn && !conn.edges.has(id));
+      el.classList.toggle("highlighted", !!conn && conn.edges.has(id));
+    });
+    document.querySelectorAll(".edge-badge").forEach(el => {
+      const id = el.dataset.id;
+      el.classList.toggle("dimmed", !!conn && !conn.edges.has(id));
+    });
+  }
+
+  // =========================================================
+  // 7. RENDER NODES, EDGES & SPEC DRAWER
+  // =========================================================
+  function renderSpecDrawer() {
+    const spec = THEME_SPECS[state.theme];
+    specDrawer.innerHTML = `
+      <div class="spec-kicker">${spec.kicker}</div>
+      <div class="spec-title">${spec.title}</div>
+      <p class="spec-desc">${spec.desc}</p>
+      <ul class="spec-list">
+        ${spec.points.map(([head, text]) => `<li><b>${head}</b>${text}</li>`).join("")}
+      </ul>
+      <div class="spec-swatches">
+        ${spec.swatches.map(c => `<div class="swatch" style="background:${c}" title="${c}"></div>`).join("")}
+      </div>
+      <div class="spec-hint">${spec.hint}</div>
+    `;
+  }
+
+  function renderNodes(animatePop = false) {
+    const sc = SCENARIOS[state.scenario];
+    nodesLayer.innerHTML = "";
+
+    for (const node of BASE_NODES) {
+      const pos = state.positions[node.id];
+      const st = sc.nodeStates[node.id];
+      const el = document.createElement("div");
+      el.className = "node-card" + (animatePop ? " state-pop" : "");
+      el.dataset.id = node.id;
+      el.dataset.status = st.status;
+      el.dataset.role = node.role;
+      el.dataset.returned = st.returned ? "true" : "false";
+      el.style.left = `${pos.x}px`;
+      el.style.top = `${pos.y}px`;
+      el.style.width = `${pos.w}px`;
+      el.style.height = `${pos.h}px`;
+
+      const statusBadgeExtra = node.role === "master"
+        ? `<span class="role-chip">${node.roleBadge}</span>`
+        : (st.returned ? `<span class="return-chip">退回返修</span>` : "");
+
+      el.innerHTML = `
+        <div class="beam-ring"></div>
+        <div class="glass-sheen"></div>
+        <div class="card-accent"></div>
+        ${node.role !== "master" ? `<div class="port-dot top"></div>` : ""}
+        <div class="port-dot bottom"></div>
+        <div class="card-inner">
+          <div class="card-eyebrow">
+            <span>${node.code}</span>
+            <span>${st.status.toUpperCase()}</span>
+          </div>
+          <div class="card-head">
+            <div class="card-title" title="${node.title}">${node.title}</div>
+            <div class="agent-emblem">${emblemSvg(st.status, node.role)}</div>
+          </div>
+          <div class="card-status-row">
+            <span class="status-dot"></span>
+            <span class="status-label">${st.statusText}</span>
+            <span class="meta-sep">·</span>
+            <span class="repo-name">${node.repo}</span>
+          </div>
+          <div class="card-chips">
+            <span class="model-chip">${chipSvg(node.model)}<span>${node.model}</span></span>
+            ${statusBadgeExtra}
+          </div>
+          <div class="card-body"><strong>${node.bodyLabel}</strong>${node.body}</div>
+        </div>
+        ${st.status === "running" ? `<div class="master-wave"></div>` : ""}
+      `;
+
+      // Hover focus isolation
+      el.addEventListener("mouseenter", () => {
+        state.hoveredId = node.id;
+        applyFocusStyles();
+      });
+      el.addEventListener("mouseleave", () => {
+        if (state.hoveredId === node.id) state.hoveredId = null;
+        applyFocusStyles();
+      });
+
+      // Drag card (or click to lock focus)
+      el.addEventListener("pointerdown", (ev) => {
+        ev.stopPropagation();
+        el.setPointerCapture(ev.pointerId);
+        const startX = ev.clientX;
+        const startY = ev.clientY;
+        const origX = pos.x;
+        const origY = pos.y;
+        let moved = false;
+
+        const onMove = (mEv) => {
+          const dx = (mEv.clientX - startX) / state.pan.scale;
+          const dy = (mEv.clientY - startY) / state.pan.scale;
+          if (Math.hypot(dx, dy) > 4) {
+            moved = true;
+            el.classList.add("dragging");
+            pos.x = Math.round(origX + dx);
+            pos.y = Math.round(origY + dy);
+            el.style.left = `${pos.x}px`;
+            el.style.top = `${pos.y}px`;
+            renderEdges();
+          }
+        };
+
+        const onUp = (uEv) => {
+          el.releasePointerCapture(uEv.pointerId);
+          el.classList.remove("dragging");
+          el.removeEventListener("pointermove", onMove);
+          el.removeEventListener("pointerup", onUp);
+          if (!moved) {
+            state.lockedId = state.lockedId === node.id ? null : node.id;
+            applyFocusStyles();
+            if (state.lockedId) showToast(`已锁定聚焦：${node.title}（再点空白处解除）`);
+          }
+        };
+
+        el.addEventListener("pointermove", onMove);
+        el.addEventListener("pointerup", onUp);
+      });
+
+      nodesLayer.appendChild(el);
+    }
+    applyFocusStyles();
+  }
+
+  function renderEdges() {
+    const sc = SCENARIOS[state.scenario];
+    edgesLayer.innerHTML = "";
+    viasLayer.innerHTML = "";
+    badgesLayer.innerHTML = "";
+    state.edgeGeometries.clear();
+
+    const ns = "http://www.w3.org/2000/svg";
+
+    for (const edge of sc.edges) {
+      const built = buildEdgePath(edge);
+      const g = document.createElementNS(ns, "g");
+      g.setAttribute("class", "edge-group");
+      g.dataset.id = edge.id;
+      g.dataset.state = edge.state;
+      g.dataset.kind = edge.kind;
+      if (edge.staticEdge) g.dataset.static = "true";
+
+      const pGlow = document.createElementNS(ns, "path");
+      pGlow.setAttribute("class", "edge-glow");
+      pGlow.setAttribute("d", built.d);
+      if (state.theme !== "v4") pGlow.setAttribute("filter", "url(#softGlow)");
+
+      const pBase = document.createElementNS(ns, "path");
+      pBase.setAttribute("class", "edge-base");
+      pBase.setAttribute("d", built.d);
+
+      g.appendChild(pGlow);
+      g.appendChild(pBase);
+
+      if (edge.state !== "passive" && edge.state !== "accepted") {
+        const pDash = document.createElementNS(ns, "path");
+        pDash.setAttribute("class", "edge-dash");
+        pDash.setAttribute("d", built.d);
+        g.appendChild(pDash);
+      }
+
+      edgesLayer.appendChild(g);
+
+      // Measure path length for precision badge placement & Canvas FX
+      const len = pBase.getTotalLength();
+      state.edgeGeometries.set(edge.id, {
+        pathEl: pBase,
+        length: len,
+        edge,
+        endPt: built.endPt
+      });
+
+      // V2 PCB solder vias at bends
+      if (state.theme === "v2" && built.vias.length) {
+        for (const v of built.vias) {
+          const outer = document.createElementNS(ns, "circle");
+          outer.setAttribute("cx", v.x);
+          outer.setAttribute("cy", v.y);
+          outer.setAttribute("r", edge.state === "passive" ? "2.4" : "3.4");
+          outer.setAttribute("fill", "#06090D");
+          outer.setAttribute("stroke", edgeColorHex(edge.state));
+          outer.setAttribute("stroke-width", "1.4");
+          viasLayer.appendChild(outer);
+        }
+      }
+
+      // Badge label along curve
+      if (edge.label) {
+        const t = edge.badgeT ?? 0.5;
+        const pt = pBase.getPointAtLength(len * t);
+        const badge = document.createElement("div");
+        badge.className = "edge-badge";
+        badge.dataset.id = edge.id;
+        badge.dataset.state = edge.state;
+        badge.style.left = `${pt.x}px`;
+        badge.style.top = `${pt.y}px`;
+        badge.innerHTML = `<span class="b-dot"></span><span>${edge.label}</span>`;
+        badgesLayer.appendChild(badge);
+      }
+    }
+
+    applyFocusStyles();
+  }
+
+  function edgeColorHex(edgeState) {
+    const cs = getComputedStyle(document.body);
+    if (edgeState === "running") return cs.getPropertyValue("--c-running").trim();
+    if (edgeState === "returned") return cs.getPropertyValue("--c-returned").trim();
+    if (edgeState === "waiting") return cs.getPropertyValue("--c-waiting").trim();
+    if (edgeState === "submitted") return cs.getPropertyValue("--c-submitted").trim();
+    if (edgeState === "accepted") return cs.getPropertyValue("--c-accepted").trim();
+    return cs.getPropertyValue("--c-passive").trim();
+  }
+
+  // =========================================================
+  // 8. 60FPS THEME-SPECIFIC MOTION & PARTICLE FX ENGINE
+  // =========================================================
+  let simTime = 0;
+  let lastFrame = performance.now();
+
+  function spawnShockwave(x, y, color, maxR = 46) {
+    state.shockwaves.push({ x, y, r: 4, maxR, color, alpha: 0.85 });
+  }
+
+  function spawnArrivalBurst(x, y, color) {
+    for (let i = 0; i < 6; i++) {
+      const ang = (Math.PI * 2 * i) / 6 + Math.random() * 0.5;
+      const spd = 0.6 + Math.random() * 1.4;
+      state.particles.push({
+        x, y,
+        vx: Math.cos(ang) * spd,
+        vy: Math.sin(ang) * spd,
+        life: 1,
+        color,
+        size: 1.6 + Math.random() * 1.4
+      });
+    }
+  }
+
+  function animateFx(now) {
+    const rawDt = Math.min(0.05, (now - lastFrame) / 1000);
+    lastFrame = now;
+    const dt = rawDt * state.speed;
+    simTime += dt;
+
+    fxCtx.clearRect(0, 0, 1440, 900);
+
+    const theme = state.theme;
+    const focusId = state.lockedId || state.hoveredId;
+    const conn = getConnectedSet(focusId);
+
+    // Master periodic synaptic heartbeat in V5
+    if (theme === "v5" && state.speed > 0 && simTime - state.lastBeat > 2.6) {
+      state.lastBeat = simTime;
+      const rootPos = state.positions.root;
+      spawnShockwave(rootPos.x + rootPos.w / 2, rootPos.y + rootPos.h / 2, "#8b5cf6", 190);
+    }
+
+    // Draw theme-specific traveling light packets along active paths
+    let idx = 0;
+    for (const [edgeId, geom] of state.edgeGeometries.entries()) {
+      idx++;
+      const { pathEl, length, edge } = geom;
+      if (length < 10) continue;
+
+      const isDimmed = !!conn && !conn.edges.has(edgeId);
+      const alphaScale = isDimmed ? 0.14 : 1;
+      const color = edgeColorHex(edge.state);
+
+      // Waiting barrier visualization (especially vivid in V2, V4, V5)
+      if (edge.state === "waiting") {
+        const gateLen = length * 0.66;
+        const gPt = pathEl.getPointAtLength(gateLen);
+        const gPt2 = pathEl.getPointAtLength(Math.min(length, gateLen + 2));
+        const ang = Math.atan2(gPt2.y - gPt.y, gPt2.x - gPt.x);
+
+        // Pulsing bounce packet that approaches the waiting gate & bounces back
+        const phase = (simTime * 0.55 + idx * 0.21) % 1;
+        const bounceT = phase < 0.7 ? (phase / 0.7) * 0.63 : 0.63 - ((phase - 0.7) / 0.3) * 0.14;
+        const bPt = pathEl.getPointAtLength(length * bounceT);
+
+        fxCtx.save();
+        fxCtx.globalAlpha = 0.85 * alphaScale;
+        // Waiting gate bar perpendicular to path
+        fxCtx.translate(gPt.x, gPt.y);
+        fxCtx.rotate(ang);
+        fxCtx.strokeStyle = color;
+        fxCtx.lineWidth = theme === "v5" ? 2.8 : 2;
+        if (theme === "v5" || theme === "v1") {
+          fxCtx.shadowColor = color;
+          fxCtx.shadowBlur = 10;
+        }
+        fxCtx.beginPath();
+        fxCtx.moveTo(0, -10);
+        fxCtx.lineTo(0, 10);
+        fxCtx.stroke();
+        fxCtx.restore();
+
+        // Approaching dot
+        fxCtx.save();
+        fxCtx.globalAlpha = 0.9 * alphaScale;
+        fxCtx.fillStyle = color;
+        fxCtx.shadowColor = color;
+        fxCtx.shadowBlur = theme === "v4" ? 0 : 8;
+        fxCtx.beginPath();
+        fxCtx.arc(bPt.x, bPt.y, theme === "v4" ? 3.2 : 3.6, 0, Math.PI * 2);
+        fxCtx.fill();
+        fxCtx.restore();
+        continue;
+      }
+
+      // Only active directional edges emit traveling packets
+      if (!edge.dir || edge.staticEdge) continue;
+
+      const isRev = edge.dir === "reverse";
+      const packetCount = theme === "v5" ? 3 : (theme === "v2" ? 2 : 2);
+      const speedMult = theme === "v2" ? 0.52 : (theme === "v5" ? 0.46 : (theme === "v3" ? 0.32 : 0.4));
+
+      for (let p = 0; p < packetCount; p++) {
+        let u = (simTime * speedMult + p / packetCount + idx * 0.17) % 1;
+        const prevU = ((simTime - dt) * speedMult + p / packetCount + idx * 0.17) % 1;
+
+        // V3 Liquid Glass uses silky sine ease-in-out
+        let easedU = theme === "v3" ? (0.5 - Math.cos(u * Math.PI) / 2) : u;
+        const posDist = isRev ? length * (1 - easedU) : length * easedU;
+        const pt = pathEl.getPointAtLength(posDist);
+        const lookDist = isRev ? Math.max(0, posDist - 3) : Math.min(length, posDist + 3);
+        const pt2 = pathEl.getPointAtLength(lookDist);
+        const ang = Math.atan2(pt2.y - pt.y, pt2.x - pt.x);
+
+        // Trigger arrival sonar / sparks when packet completes travel!
+        if (dt > 0 && u < prevU && !isDimmed) {
+          const targetPt = isRev ? pathEl.getPointAtLength(0) : pathEl.getPointAtLength(length);
+          if (theme === "v2") {
+            spawnShockwave(targetPt.x, targetPt.y, color, 26);
+          } else if (theme === "v5") {
+            spawnArrivalBurst(targetPt.x, targetPt.y, color);
+          }
+        }
+
+        fxCtx.save();
+        fxCtx.globalAlpha = alphaScale;
+
+        if (theme === "v1") {
+          // V1 Obsidian: Glowing tapered comet head + soft aura
+          const trailSteps = 8;
+          for (let s = trailSteps; s >= 1; s--) {
+            const td = isRev ? Math.min(length, posDist + s * 6) : Math.max(0, posDist - s * 6);
+            const tp = pathEl.getPointAtLength(td);
+            fxCtx.fillStyle = color;
+            fxCtx.globalAlpha = (1 - s / (trailSteps + 1)) * 0.45 * alphaScale;
+            fxCtx.beginPath();
+            fxCtx.arc(tp.x, tp.y, 2.4 * (1 - s / 12), 0, Math.PI * 2);
+            fxCtx.fill();
+          }
+          fxCtx.globalAlpha = alphaScale;
+          fxCtx.shadowColor = color;
+          fxCtx.shadowBlur = 14;
+          fxCtx.fillStyle = "#ffffff";
+          fxCtx.beginPath();
+          fxCtx.arc(pt.x, pt.y, 3.2, 0, Math.PI * 2);
+          fxCtx.fill();
+        } else if (theme === "v2") {
+          // V2 Aero PCB: Crisp directional telemetry bit-capsule
+          fxCtx.translate(pt.x, pt.y);
+          fxCtx.rotate(ang);
+          fxCtx.shadowColor = color;
+          fxCtx.shadowBlur = 10;
+          fxCtx.fillStyle = color;
+          fxCtx.fillRect(-8, -2.2, 16, 4.4);
+          fxCtx.fillStyle = "#ffffff";
+          fxCtx.fillRect(3, -1.4, 4, 2.8);
+        } else if (theme === "v3") {
+          // V3 Liquid Glass: Soft luminous floating pearl with wide halo
+          const grad = fxCtx.createRadialGradient(pt.x, pt.y, 1, pt.x, pt.y, 15);
+          grad.addColorStop(0, "#ffffff");
+          grad.addColorStop(0.28, color);
+          grad.addColorStop(1, "rgba(0,0,0,0)");
+          fxCtx.fillStyle = grad;
+          fxCtx.beginPath();
+          fxCtx.arc(pt.x, pt.y, 15, 0, Math.PI * 2);
+          fxCtx.fill();
+        } else if (theme === "v4") {
+          // V4 Swiss Daylight: Precision drafting caliper chevron shuttle
+          fxCtx.translate(pt.x, pt.y);
+          fxCtx.rotate(ang);
+          fxCtx.fillStyle = color;
+          fxCtx.beginPath();
+          fxCtx.moveTo(6.5, 0);
+          fxCtx.lineTo(-4.5, -4.5);
+          fxCtx.lineTo(-2, 0);
+          fxCtx.lineTo(-4.5, 4.5);
+          fxCtx.closePath();
+          fxCtx.fill();
+        } else if (theme === "v5") {
+          // V5 Kinetic Biolume: Bright plasma spark + long comet flare
+          const trailSteps = 11;
+          for (let s = trailSteps; s >= 1; s--) {
+            const td = isRev ? Math.min(length, posDist + s * 5.2) : Math.max(0, posDist - s * 5.2);
+            const tp = pathEl.getPointAtLength(td);
+            fxCtx.fillStyle = color;
+            fxCtx.globalAlpha = (1 - s / (trailSteps + 1)) * 0.65 * alphaScale;
+            fxCtx.beginPath();
+            fxCtx.arc(tp.x, tp.y, 3.4 * (1 - s / 13), 0, Math.PI * 2);
+            fxCtx.fill();
+          }
+          fxCtx.globalAlpha = alphaScale;
+          fxCtx.shadowColor = color;
+          fxCtx.shadowBlur = 18;
+          fxCtx.fillStyle = "#ffffff";
+          fxCtx.beginPath();
+          fxCtx.arc(pt.x, pt.y, 3.8, 0, Math.PI * 2);
+          fxCtx.fill();
+        }
+
+        fxCtx.restore();
+      }
+    }
+
+    // Update & render sonar shockwaves (V2 port pings & V5 synaptic waves)
+    for (let i = state.shockwaves.length - 1; i >= 0; i--) {
+      const sw = state.shockwaves[i];
+      sw.r += dt * (sw.maxR * 1.45);
+      sw.alpha -= dt * 1.15;
+      if (sw.alpha <= 0 || sw.r >= sw.maxR) {
+        state.shockwaves.splice(i, 1);
+        continue;
+      }
+      fxCtx.save();
+      fxCtx.globalAlpha = Math.max(0, sw.alpha);
+      fxCtx.strokeStyle = sw.color;
+      fxCtx.lineWidth = theme === "v5" ? 1.8 : 1.4;
+      fxCtx.beginPath();
+      fxCtx.arc(sw.x, sw.y, sw.r, 0, Math.PI * 2);
+      fxCtx.stroke();
+      fxCtx.restore();
+    }
+
+    // Update & render impact sparks (V5)
+    for (let i = state.particles.length - 1; i >= 0; i--) {
+      const pt = state.particles[i];
+      pt.x += pt.vx * (dt * 60);
+      pt.y += pt.vy * (dt * 60);
+      pt.life -= dt * 2.1;
+      if (pt.life <= 0) {
+        state.particles.splice(i, 1);
+        continue;
+      }
+      fxCtx.save();
+      fxCtx.globalAlpha = Math.max(0, pt.life);
+      fxCtx.fillStyle = pt.color;
+      fxCtx.shadowColor = pt.color;
+      fxCtx.shadowBlur = 8;
+      fxCtx.beginPath();
+      fxCtx.arc(pt.x, pt.y, pt.size * pt.life, 0, Math.PI * 2);
+      fxCtx.fill();
+      fxCtx.restore();
+    }
+
+    requestAnimationFrame(animateFx);
+  }
+
+  // =========================================================
+  // 9. PAN, ZOOM & AUTO-FIT VIEWPORT
+  // =========================================================
+  function applyTransform() {
+    world.style.transform = `translate(${state.pan.x}px, ${state.pan.y}px) scale(${state.pan.scale})`;
+  }
+
+  function fitCanvas() {
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const padTop = 70;
+    const padBottom = 78;
+    const padRight = specDrawer.classList.contains("closed") ? 28 : 344;
+    const padLeft = 28;
+    const availW = Math.max(320, vw - padLeft - padRight);
+    const availH = Math.max(300, vh - padTop - padBottom);
+    const scale = Math.min(availW / 1380, availH / 880, 1.08);
+    state.pan.scale = scale;
+    state.pan.x = padLeft + (availW - 1380 * scale) / 2;
+    state.pan.y = padTop + (availH - 880 * scale) / 2;
+    applyTransform();
+  }
+
+  // Stage pointer spotlight tracking
+  stage.addEventListener("pointermove", (e) => {
+    stage.style.setProperty("--mx", `${e.clientX}px`);
+    stage.style.setProperty("--my", `${e.clientY}px`);
+  });
+
+  // Canvas panning
+  viewport.addEventListener("pointerdown", (e) => {
+    if (e.target.closest(".node-card")) return;
+    // Clear focus lock when clicking empty space
+    if (state.lockedId) {
+      state.lockedId = null;
+      applyFocusStyles();
+    }
+    viewport.setPointerCapture(e.pointerId);
+    viewport.classList.add("panning");
+    const sx = e.clientX - state.pan.x;
+    const sy = e.clientY - state.pan.y;
+
+    const onMove = (m) => {
+      state.pan.x = m.clientX - sx;
+      state.pan.y = m.clientY - sy;
+      applyTransform();
+    };
+    const onUp = (u) => {
+      viewport.releasePointerCapture(u.pointerId);
+      viewport.classList.remove("panning");
+      viewport.removeEventListener("pointermove", onMove);
+      viewport.removeEventListener("pointerup", onUp);
+    };
+    viewport.addEventListener("pointermove", onMove);
+    viewport.addEventListener("pointerup", onUp);
+  });
+
+  // Smooth cursor-anchored zoom
+  viewport.addEventListener("wheel", (e) => {
+    e.preventDefault();
+    const factor = e.deltaY < 0 ? 1.08 : 0.92;
+    const nextScale = Math.min(1.85, Math.max(0.42, state.pan.scale * factor));
+    const ratio = nextScale / state.pan.scale;
+    state.pan.x = e.clientX - (e.clientX - state.pan.x) * ratio;
+    state.pan.y = e.clientY - (e.clientY - state.pan.y) * ratio;
+    state.pan.scale = nextScale;
+    applyTransform();
+  }, { passive: false });
+
+  // =========================================================
+  // 10. UI CONTROLS WIRING
+  // =========================================================
+  function switchTheme(nextTheme) {
+    state.theme = nextTheme;
+    document.body.dataset.theme = nextTheme;
+    state.shockwaves = [];
+    state.particles = [];
+    document.querySelectorAll(".theme-tab").forEach(btn => {
+      const isAct = btn.dataset.theme === nextTheme;
+      btn.classList.toggle("active", isAct);
+      btn.setAttribute("aria-selected", isAct ? "true" : "false");
+    });
+    renderSpecDrawer();
+    renderEdges();
+    // Subtle burst on master when entering V5
+    if (nextTheme === "v5") {
+      const r = state.positions.root;
+      spawnShockwave(r.x + r.w / 2, r.y + r.h / 2, "#8b5cf6", 200);
+    }
+  }
+
+  function switchScenario(nextScenario) {
+    state.scenario = nextScenario;
+    document.querySelectorAll(".scenario-btn[data-scenario]").forEach(btn => {
+      btn.classList.toggle("active", btn.dataset.scenario === nextScenario);
+    });
+    renderNodes(true);
+    renderEdges();
+    showToast(SCENARIOS[nextScenario].toast);
+
+    // Trigger dramatic transition shockwave on E when unlocking!
+    if (nextScenario === "unlock") {
+      const ePos = state.positions.e;
+      const bPos = state.positions.b;
+      spawnShockwave(bPos.x + bPos.w / 2, bPos.y + bPos.h / 2, edgeColorHex("accepted"), 90);
+      spawnShockwave(ePos.x + ePos.w / 2, ePos.y + ePos.h / 2, edgeColorHex("running"), 140);
+    }
+  }
+
+  document.querySelectorAll(".theme-tab").forEach(btn => {
+    btn.addEventListener("click", () => switchTheme(btn.dataset.theme));
+  });
+
+  document.querySelectorAll(".scenario-btn[data-scenario]").forEach(btn => {
+    btn.addEventListener("click", () => switchScenario(btn.dataset.scenario));
+  });
+
+  document.querySelectorAll(".scenario-btn[data-speed]").forEach(btn => {
+    btn.addEventListener("click", () => {
+      const spd = Number(btn.dataset.speed);
+      state.speed = spd;
+      document.body.dataset.speed = String(spd);
+      document.querySelectorAll(".scenario-btn[data-speed]").forEach(b => {
+        b.classList.toggle("active", b === btn);
+      });
+    });
+  });
+
+  document.getElementById("btnFit").addEventListener("click", fitCanvas);
+  document.getElementById("btnReset").addEventListener("click", () => {
+    state.positions = structuredClone(INITIAL_POSITIONS);
+    state.lockedId = null;
+    renderNodes();
+    renderEdges();
+    fitCanvas();
+    showToast("已重置全部卡片位置与视角");
+  });
+
+  const btnSpec = document.getElementById("btnSpec");
+  btnSpec.addEventListener("click", () => {
+    specDrawer.classList.toggle("closed");
+    btnSpec.classList.toggle("active", !specDrawer.classList.contains("closed"));
+    fitCanvas();
+  });
+
+  // Keyboard shortcuts 1-5 to rapidly flip through the 5 designs!
+  window.addEventListener("keydown", (e) => {
+    if (e.key >= "1" && e.key <= "5") {
+      switchTheme(`v${e.key}`);
+    }
+  });
+
+  window.addEventListener("resize", fitCanvas);
+
+  // =========================================================
+  // 11. INIT
+  // =========================================================
+  renderSpecDrawer();
+  renderNodes();
+  renderEdges();
+  fitCanvas();
+  requestAnimationFrame(animateFx);
+})();
+</script>
+</body>
+</html>

@@ -49,7 +49,7 @@ interface CardModels {
   choices: ReadonlyMap<string, ProfileChoices | null>;
 }
 
-export function TaskCard({ node, task, sessions, profiles, choices, workspaces, selected, flag, linking, handles, onOpen, onDetails, onMouseDown, onContextMenu, manager, management, dimmed, onLocateManager, contextHint, runLabel, deliveryLabel, waitingOn }: CardEvents & CardModels & { node: CanvasNode; task: Task; sessions: readonly Session[]; workspaces: readonly Workspace[]; linking: boolean; onOpen(): void; onDetails?(): void; manager?: Task; management?: { directLeadCount: number; workerCount: number; pending: number }; dimmed?: boolean; onLocateManager?(): void; contextHint?: ContextHint; runLabel?: string; deliveryLabel?: string; waitingOn?: string }) {
+export function TaskCard({ node, task, sessions, profiles, choices, workspaces, selected, flag, linking, handles, onOpen, onDetails, onMouseDown, onContextMenu, onMouseEnter, onMouseLeave, manager, management, dimmed, hoverDimmed, hoverFocused, onLocateManager, contextHint, runLabel, deliveryLabel, waitingOn, flowState }: CardEvents & CardModels & { node: CanvasNode; task: Task; sessions: readonly Session[]; workspaces: readonly Workspace[]; linking: boolean; onOpen(): void; onDetails?(): void; onMouseEnter?(): void; onMouseLeave?(): void; manager?: Task; management?: { directLeadCount: number; workerCount: number; pending: number }; dimmed?: boolean; hoverDimmed?: boolean; hoverFocused?: boolean; onLocateManager?(): void; contextHint?: ContextHint; runLabel?: string; deliveryLabel?: string; waitingOn?: string; flowState?: string }) {
   const own = taskSessions(task, sessions);
   const status = taskStatus(own);
   const look = status ? SESSION_LOOK[status] : null;
@@ -60,9 +60,19 @@ export function TaskCard({ node, task, sessions, profiles, choices, workspaces, 
   const term = task.botLead?.kind === "appointed" ? task.botLead.term : undefined;
   const size = { w: node.size?.w ?? CARD_W, h: Math.max(node.size?.h ?? cardHeight(task), CARD_H + managementHeight(task)) };
   const lines = node.size ? descLines(size.h - managementHeight(task)) : 2;
+  const role = archived ? undefined : task.lead ? (task.managerTaskId ? "lead" : "master") : "worker";
+  const returned = !archived && flowState === "returned";
+  const cardStatus = archived ? "archived"
+    : status === "running" ? "running"
+    : status === "error" || status === "interrupted" ? "error"
+    : flowState === "submitted" || deliveryLabel?.includes("待验收") ? "submitted"
+    : waitingOn || status === "awaiting-approval" || status === "awaiting-answer" || status === "awaiting-review" ? "waiting"
+    : returned ? "returned"
+    : flowState === "accepted" || deliveryLabel === "已验收" || task.column === "done" ? "accepted"
+    : "idle";
   return (
     <div
-      className={`canvas-card${archived ? " is-archived" : ""}${selected ? " selected" : ""}${linking ? " link-target" : ""}${dimmed ? " management-dimmed" : ""}`}
+      className={`canvas-card${archived ? " is-archived" : ""}${selected ? " selected" : ""}${linking ? " link-target" : ""}${dimmed ? " management-dimmed" : ""}${hoverDimmed ? " nebula-dimmed" : ""}${hoverFocused ? " nebula-focused" : ""}`}
       style={{ left: node.pos.x, top: node.pos.y, width: size.w, height: size.h }}
       role="button"
       tabIndex={0}
@@ -72,8 +82,13 @@ export function TaskCard({ node, task, sessions, profiles, choices, workspaces, 
       data-group-id={node.groupId ?? ""}
       data-color={node.color}
       data-callout={flag}
+      data-role={role}
+      data-status={cardStatus}
+      data-returned={returned ? "true" : undefined}
       onMouseDown={onMouseDown}
       onContextMenu={onContextMenu}
+      onMouseEnter={onMouseEnter}
+      onMouseLeave={onMouseLeave}
       onDoubleClick={onOpen}
       onKeyDown={(e) => {
         if (e.target !== e.currentTarget) return;
@@ -81,6 +96,8 @@ export function TaskCard({ node, task, sessions, profiles, choices, workspaces, 
         if (e.key === " " && onDetails) { e.preventDefault(); onDetails(); }
       }}
     >
+      {!archived && <span className="canvas-card-beam" aria-hidden="true" />}
+      {!archived && <span className="canvas-card-accent" aria-hidden="true" />}
       <span className="canvas-card-title">
         {archived && (
           <span className="archived-mark" title="任务已归档：打开只能查看，在任务页「恢复任务」可放回看板" data-testid="canvas-card-archived">
@@ -118,6 +135,7 @@ export function TaskCard({ node, task, sessions, profiles, choices, workspaces, 
           {task.description}
         </span>
       )}
+      {status === "running" && !archived && <span className="canvas-card-wave" aria-hidden="true" />}
       {handles}
     </div>
   );

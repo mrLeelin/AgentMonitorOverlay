@@ -40,6 +40,8 @@ import { usePrerequisites } from "../task/prerequisites.js";
 import { useTaskFlow, workflowRoots } from "./useTaskFlow.js";
 import { canvasContextHints } from "./useContextHints.js";
 import { FlowOverlay } from "./FlowOverlay.js";
+import { NebulaFxLayer } from "./NebulaFxLayer.js";
+import { managementLaneOffset, nebulaDependencyCurve, nebulaManagementCurve } from "./nebula-curves.js";
 import { LeadAppointment, openLeadReceipt, type LeadSeed } from "../bots/LeadAppointment.js";
 import { LeadRun, LeadWorkflowPanel, leadRunLabel } from "../bots/LeadWorkflow.js";
 import { LegacyLeadIssues } from "../bots/LeadLifecycle.js";
@@ -181,6 +183,7 @@ export function CanvasPage({ link, topic, tasks, allTasks = tasks, topics = [top
   // Whether each prerequisite is finished, as the Host counts it (2026-11-17, plans/done/task-dependencies.md).
   const prerequisites = usePrerequisites(link);
   const [animateFlow, setAnimateFlow] = useState(() => readKey("amo.canvasFlowAnimation") !== "0");
+  const [hoveredTaskId, setHoveredTaskId] = useState<Id | null>(null);
   const sessionsByTask = useMemo(() => {
     const grouped = new Map<Id, Session[]>();
     for (const session of sessions) {
@@ -980,6 +983,25 @@ export function CanvasPage({ link, topic, tasks, allTasks = tasks, topics = [top
   const cardOf = new Map(
     (shown?.nodes ?? []).filter((n) => n.kind === "task" && visibleNode(n)).map((n) => [(n as { taskId: Id }).taskId, rectOf(n)]),
   );
+  // 星云脉冲 hover lineage focus: isolates direct upstream/downstream tasks & edges without overriding explicit tree focus.
+  const hoverFocusId = !selectedScope && !drag && !linkFrom && !drawing ? hoveredTaskId : null;
+  const hoverConnected = useMemo(() => {
+    if (!hoverFocusId) return null;
+    const connected = new Set<Id>([hoverFocusId]);
+    const focusTask = tasks.find((t) => t.id === hoverFocusId);
+    if (focusTask?.managerTaskId) connected.add(focusTask.managerTaskId);
+    for (const t of tasks) if (t.managerTaskId === hoverFocusId) connected.add(t.id);
+    for (const e of shown?.edges ?? []) {
+      if (e.from === hoverFocusId) connected.add(e.to);
+      if (e.to === hoverFocusId) connected.add(e.from);
+    }
+    return connected;
+  }, [hoverFocusId, tasks, shown?.edges]);
+  const fxRevision = useMemo(() => {
+    const posSig = [...cardOf.entries()].map(([id, r]) => `${id}:${Math.round(r.x)},${Math.round(r.y)},${Math.round(r.w)},${Math.round(r.h)}`).join("|");
+    const statusSig = tasks.map((t) => `${t.id}:${flowStatus.get(t.id) ?? ""}:${taskFlow.results.get(t.id)?.state ?? ""}:${(prerequisites?.[t.id] ?? []).length}`).join("|");
+    return `${relations.management ? 1 : 0}:${relations.dependency ? 1 : 0}:${shown?.edges.length ?? 0}:${posSig}:${statusSig}`;
+  }, [cardOf, tasks, flowStatus, taskFlow.results, prerequisites, relations.management, relations.dependency, shown?.edges.length]);
   const describedTask = describing ? anyTaskById.get(describing) : undefined;
   // The 详情框's card (or group) in the viewport's pixels: the box sits beside it wherever the view has put it.
   const selectedRect = (() => {
@@ -1060,10 +1082,17 @@ export function CanvasPage({ link, topic, tasks, allTasks = tasks, topics = [top
         ref={viewport}
         style={gridStyle(view)}
         onMouseDown={startMarquee}
+        onMouseMove={(e) => {
+          const rect = e.currentTarget.getBoundingClientRect();
+          e.currentTarget.style.setProperty("--mx", `${e.clientX - rect.left}px`);
+          e.currentTarget.style.setProperty("--my", `${e.clientY - rect.top}px`);
+        }}
+        onMouseLeave={() => setHoveredTaskId(null)}
         onContextMenu={canvasMenu}
         data-testid="canvas-viewport"
         data-linking={linkFrom ? "true" : undefined}
         data-connecting={drawing ? "true" : undefined}
+        data-animate-flow={animateFlow ? "true" : "false"}
       >
         <div className="canvas-world" ref={world} data-testid="canvas-world" data-management={selectedScope ? "selected" : undefined} style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.k})` }} onMouseDownCapture={(e) => {
           // 中键优先平移，避免卡片、连线或编辑框截走拖动事件；工具栏和详情框不在 world 内。
@@ -1128,6 +1157,13 @@ export function CanvasPage({ link, topic, tasks, allTasks = tasks, topics = [top
           ))}
           <svg className="canvas-edges" aria-hidden="true">
             <defs>
+              <filter id="amo-nebula-glow" x="-30%" y="-30%" width="160%" height="160%">
+                <feGaussianBlur stdDeviation="3.5" result="blur" />
+                <feMerge>
+                  <feMergeNode in="blur" />
+                  <feMergeNode in="SourceGraphic" />
+                </feMerge>
+              </filter>
               <marker id="amo-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
                 <path d="M0 0 L10 5 L0 10 Z" style={{ fill: "var(--edge)" }} />
               </marker>
@@ -1136,20 +1172,30 @@ export function CanvasPage({ link, topic, tasks, allTasks = tasks, topics = [top
               </marker>
               <marker id="amo-management-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L10 5 L0 10" fill="none" stroke="var(--primary)" /></marker>
             </defs>
-            {relations.management && tasks.filter((t) => t.managerTaskId).map((t) => {
-              const from = cardOf.get(t.managerTaskId!);
-              const to = cardOf.get(t.id);
-              if (!from || !to) return null;
-              const siblings = tasks.filter((s) => s.managerTaskId === t.managerTaskId).map((s) => cardOf.get(s.id)).filter((r): r is NonNullable<typeof r> => !!r);
-              const childTop = Math.min(...siblings.map((r) => r.y));
-              const branchY = childTop > from.y + from.h ? (from.y + from.h + childTop) / 2 : undefined;
-              const { d } = managementPath(from, to, (shown?.nodes ?? []).filter(visibleNode).map(rectOf), branchY);
-              const flow = managementFlow(t, flowStatus.get(t.id) ?? null, taskFlow.results.get(t.id), decisions.some((q) => q.taskId === t.id && q.routedToTaskId === t.managerTaskId));
-              return <g key={`management-${t.id}`} className={selectedScope && !selectedScope.has(t.id) ? "management-dimmed" : undefined} data-flow-task-id={t.id}>
-                <path d={d} fill="none" className={`canvas-management-line${selectedScope?.has(t.id) ? " active" : ""}${selectedTask?.id === t.managerTaskId ? " direct" : ""}`} markerEnd="url(#amo-management-arrow)" data-testid="canvas-management-line" />
-                <FlowOverlay d={d} at={{ x: to.x + to.w / 2, y: to.y - 23 }} flow={flow} animate={animateFlow} />
-              </g>;
-            })}
+            {relations.management && (() => {
+              const visibleCardRects = (shown?.nodes ?? []).filter(visibleNode).map(rectOf);
+              return tasks.filter((t) => t.managerTaskId).map((t) => {
+                const from = cardOf.get(t.managerTaskId!);
+                const to = cardOf.get(t.id);
+                if (!from || !to) return null;
+                const siblingTasks = tasks
+                  .filter((s) => s.managerTaskId === t.managerTaskId && cardOf.has(s.id))
+                  .sort((a, b) => (cardOf.get(a.id)!.x + cardOf.get(a.id)!.w / 2) - (cardOf.get(b.id)!.x + cardOf.get(b.id)!.w / 2));
+                const siblings = siblingTasks.map((s) => cardOf.get(s.id)!);
+                const siblingIndex = Math.max(0, siblingTasks.findIndex((s) => s.id === t.id));
+                const childTop = Math.min(...siblings.map((r) => r.y));
+                const branchY = childTop > from.y + from.h ? (from.y + from.h + childTop) / 2 : undefined;
+                const { points } = managementPath(from, to, visibleCardRects, branchY);
+                const laneOffset = managementLaneOffset(siblingIndex, siblingTasks.length, from.w);
+                const d = nebulaManagementCurve(points, from, to, visibleCardRects, laneOffset);
+                const flow = managementFlow(t, flowStatus.get(t.id) ?? null, taskFlow.results.get(t.id), decisions.some((q) => q.taskId === t.id && q.routedToTaskId === t.managerTaskId));
+                const hoverDim = !!hoverFocusId && t.id !== hoverFocusId && t.managerTaskId !== hoverFocusId;
+                return <g key={`management-${t.id}`} className={`${selectedScope && !selectedScope.has(t.id) ? "management-dimmed" : ""}${hoverDim ? " nebula-dimmed" : ""}${flow ? " has-flow" : ""}`.trim() || undefined} data-flow-task-id={t.id}>
+                  <path d={d} fill="none" className={`canvas-management-line${selectedScope?.has(t.id) ? " active" : ""}${selectedTask?.id === t.managerTaskId ? " direct" : ""}`} markerEnd={flow ? undefined : "url(#amo-management-arrow)"} data-testid="canvas-management-line" />
+                  <FlowOverlay d={d} at={{ x: to.x + to.w / 2, y: to.y - 23 }} flow={flow} animate={animateFlow} />
+                </g>;
+              });
+            })()}
             {visibleLinks.map((l) => {
               const from = nodeById.get(l.from);
               const to = nodeById.get(l.to);
@@ -1180,15 +1226,16 @@ export function CanvasPage({ link, topic, tasks, allTasks = tasks, topics = [top
               const from = cardOf.get(e.from);
               const to = cardOf.get(e.to);
               if (!from || !to) return null;
-              const { a, b } = arrowBetween(from, to);
+              const { d, mid } = nebulaDependencyCurve(from, to);
               const source = anyTaskById.get(e.from), target = anyTaskById.get(e.to);
               const flow = source && target ? dependencyFlow(source, target, flowStatus.get(e.to) ?? null, prerequisites ? (prerequisites[e.to] ?? []).includes(e.from) : undefined) : null;
+              const hoverDim = !!hoverFocusId && e.from !== hoverFocusId && e.to !== hoverFocusId;
               return (
-                <g key={e.id} className={!selectedLines.has(`edge:${e.id}`) && selectedScope && !(selectedScope.has(e.from) && selectedScope.has(e.to)) ? "management-dimmed" : undefined}>
-                  <line x1={a.x} y1={a.y} x2={b.x} y2={b.y} className={`canvas-edge${selectedLines.has(`edge:${e.id}`) ? " selected" : ""}`} markerEnd="url(#amo-arrow)" data-testid="canvas-edge" data-edge-id={e.id} />
-                  <FlowOverlay d={`M ${a.x} ${a.y} L ${b.x} ${b.y}`} at={{ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }} flow={flow} animate={animateFlow} />
-                  {/* A wider, invisible line takes the right-click. */}
-                  <line x1={a.x} y1={a.y} x2={b.x} y2={b.y} className="canvas-edge-hit" data-testid="canvas-edge-hit" data-line-selection={`edge:${e.id}`} onMouseDown={(ev) => selectLine(ev, `edge:${e.id}`)} onContextMenu={(ev) => edgeMenu(ev, e.id, e.from, e.to)} />
+                <g key={e.id} className={`${!selectedLines.has(`edge:${e.id}`) && selectedScope && !(selectedScope.has(e.from) && selectedScope.has(e.to)) ? "management-dimmed" : ""}${hoverDim ? " nebula-dimmed" : ""}${flow ? " has-flow" : ""}`.trim() || undefined}>
+                  <path d={d} fill="none" className={`canvas-edge${selectedLines.has(`edge:${e.id}`) ? " selected" : ""}`} markerEnd={flow ? undefined : "url(#amo-arrow)"} data-testid="canvas-edge" data-edge-id={e.id} />
+                  <FlowOverlay d={d} at={mid} flow={flow} animate={animateFlow} />
+                  {/* A wider, invisible path takes the right-click and marquee hit test. */}
+                  <path d={d} fill="none" className="canvas-edge-hit" data-testid="canvas-edge-hit" data-line-selection={`edge:${e.id}`} onMouseDown={(ev) => selectLine(ev, `edge:${e.id}`)} onContextMenu={(ev) => edgeMenu(ev, e.id, e.from, e.to)} />
                 </g>
               );
             })}
@@ -1272,6 +1319,7 @@ export function CanvasPage({ link, topic, tasks, allTasks = tasks, topics = [top
               }).map((c) => c.id),
               ...(rootPage?.pendingUserReviewResultId ? [rootPage.pendingUserReviewResultId] : []),
             ]).size : 0;
+            const cardFlow = task.managerTaskId ? managementFlow(task, flowStatus.get(task.id) ?? null, taskFlow.results.get(task.id), decisions.some((q) => q.taskId === task.id && q.routedToTaskId === task.managerTaskId)) : null;
             return (
               <TaskCard
                 key={node.id}
@@ -1283,6 +1331,11 @@ export function CanvasPage({ link, topic, tasks, allTasks = tasks, topics = [top
                 management={tree ? { directLeadCount: tree.directLeadCount, workerCount: tree.workerCount, pending } : undefined}
                 contextHint={contextHints.hints.get(task.id)}
                 dimmed={!!selectedScope && !selectedScope.has(task.id)}
+                hoverDimmed={!!hoverConnected && !hoverConnected.has(task.id)}
+                hoverFocused={hoverFocusId === task.id}
+                flowState={cardFlow?.state}
+                onMouseEnter={() => setHoveredTaskId(task.id)}
+                onMouseLeave={() => setHoveredTaskId((cur) => (cur === task.id ? null : cur))}
                 onLocateManager={() => task.managerTaskId && locateTask(task.managerTaskId)}
                 onDetails={() => locateTask(task.id)}
                 sessions={sessionsByTask.get(task.id) ?? []}
@@ -1357,6 +1410,7 @@ export function CanvasPage({ link, topic, tasks, allTasks = tasks, topics = [top
           <CalloutLayer callouts={callouts} sessions={sessions} anchor={anchorOf} onOpen={focusCallout} onClose={closeCallout} onMore={() => showTab("talk")} />
           {selectionBox && <div className="canvas-selection-box" data-testid="canvas-selection-box" style={{ left: selectionBox.x, top: selectionBox.y, width: selectionBox.w, height: selectionBox.h }} />}
         </div>
+        <NebulaFxLayer viewportRef={viewport} worldRef={world} view={view} animate={animateFlow} revision={fxRevision} />
 
         <div className="canvas-tools" onMouseDown={(e) => e.stopPropagation()} onContextMenu={(e) => e.stopPropagation()}>
           {!compact && (
