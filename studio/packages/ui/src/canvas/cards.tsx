@@ -18,7 +18,15 @@ export const NOTE_H = 90;
 
 /** How tall a task's card is (edges and placement go by it). */
 export const managementHeight = (task: Task | undefined) => (task?.managerTaskId ? 24 : 0) + (task?.lead ? 40 : 0);
-export const cardHeight = (task: Task | undefined) => (task?.description ? CARD_H_DESC : CARD_H) + managementHeight(task);
+export function taskCardSize(node: CanvasNode, task: Task | undefined) {
+  const management = managementHeight(task);
+  const height = (task?.description ? CARD_H_DESC : CARD_H) + management;
+  return { w: node.size?.w ?? CARD_W, h: Math.max(node.size?.h ?? height, CARD_H + management) };
+}
+
+export function refCardSize(node: CanvasNode, task: Task | undefined) {
+  return { w: node.size?.w ?? CARD_W, h: Math.max(node.size?.h ?? (task?.description && !task.archivedAt ? CARD_H_DESC : CARD_H), CARD_H) };
+}
 
 /**
  * The smallest a card may be dragged to: a task or reference card keeps its title, status and model (the
@@ -58,7 +66,7 @@ export function TaskCard({ node, task, sessions, profiles, choices, workspaces, 
   // An archived task keeps its card (2026-10-22): greyed, marked 已归档, so its links and dependencies still make sense.
   const archived = !!task.archivedAt;
   const term = task.botLead?.kind === "appointed" ? task.botLead.term : undefined;
-  const size = { w: node.size?.w ?? CARD_W, h: Math.max(node.size?.h ?? cardHeight(task), CARD_H + managementHeight(task)) };
+  const size = taskCardSize(node, task);
   const lines = node.size ? descLines(size.h - managementHeight(task)) : 2;
   const role = archived ? undefined : task.lead ? (task.managerTaskId ? "lead" : "master") : "worker";
   const returned = !archived && flowState === "returned";
@@ -148,7 +156,7 @@ export function RefCard({ node, target, topics, sessions, profiles, choices, wor
   const refLook = refStatus ? SESSION_LOOK[refStatus] : null;
   const home = target ? `${topics.find((t) => t.id === target.topicId)?.title ?? "不在专题里"} / ${taskWhere(target, workspaces)}` : "";
   const described = !gone && target?.description;
-  const size = { w: node.size?.w ?? CARD_W, h: Math.max(node.size?.h ?? (described ? CARD_H_DESC : CARD_H), CARD_H) };
+  const size = refCardSize(node, target);
   const lines = node.size ? descLines(size.h) : 2;
   return (
     <div

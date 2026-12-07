@@ -13,6 +13,48 @@ test.afterEach(async () => {
   studio = undefined;
 });
 
+test("canvas links follow a note's text height and a reference card's archived height", async () => {
+  studio = await launchStudio();
+  const { page } = studio;
+  const ws = await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("link-size") });
+  const topic = await studio.api<Topic>("POST", "/api/topics", { title: "连线尺寸" });
+  const other = await studio.api<Topic>("POST", "/api/topics", { title: "引用来源" });
+  const { task } = await studio.api<{ task: Task }>("POST", "/api/tasks", { title: "引用任务", description: "有任务说明", workspaceId: ws.id, topicId: other.id });
+  const path = `/api/topics/${topic.id}/canvas`;
+  const doc = await studio.api<CanvasDoc>("GET", path);
+  const saved = await studio.api<CanvasDoc>("PUT", path, { ...doc,
+    nodes: [
+      { id: "note", kind: "note", groupId: null, pos: { x: 80, y: 100 }, text: "便签" },
+      { id: "ref", kind: "ref", groupId: null, pos: { x: 480, y: 140 }, taskId: task.id },
+    ],
+    links: [{ id: "size-link", from: "note", fromSide: "bottom", to: "ref", toSide: "bottom" }],
+  });
+  await page.getByTestId(`scope-topic-${topic.title}`).click();
+  await page.getByRole("button", { name: "画布", exact: true }).click();
+  const link = page.getByTestId("canvas-link");
+  const expectAttached = () => expect.poll(() => link.evaluate((el) => {
+    const line = el as SVGPathElement;
+    const bottom = (id: string) => {
+      const card = document.querySelector<HTMLElement>(`[data-node-id="${id}"]`)!;
+      return card.offsetTop + card.offsetHeight;
+    };
+    return [line.getPointAtLength(0).y - bottom("note"), line.getPointAtLength(line.getTotalLength()).y - bottom("ref")];
+  })).toEqual([0, 0]);
+  await expectAttached();
+
+  const note = page.getByTestId("canvas-note");
+  const ref = page.locator('[data-node-id="ref"]');
+  const height = (card: Locator) => card.evaluate((el) => (el as HTMLElement).offsetHeight);
+  const oldNoteHeight = await height(note);
+  const oldRefHeight = await height(ref);
+  await studio.api("PUT", path, { ...saved, nodes: saved.nodes.map((node) => node.kind === "note" ? { ...node, text: Array.from({ length: 12 }, (_, i) => `第 ${i + 1} 行`).join("\n") } : node) });
+  await expect.poll(() => height(note)).toBeGreaterThan(oldNoteHeight);
+  await expectAttached();
+  await studio.api("POST", `/api/tasks/${task.id}/archive`);
+  await expect.poll(() => height(ref)).toBeLessThan(oldRefHeight);
+  await expectAttached();
+});
+
 test("canvas lines: click and marquee highlight ordinary links and dependencies; deletion confirms and cancels safely", async () => {
   studio = await launchStudio();
   const { page } = studio;

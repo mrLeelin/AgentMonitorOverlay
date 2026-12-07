@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
-import { CANVAS_LINK_LABEL_MAX, CANVAS_SIDES, ITEM_CARD, REVIEW_STATUSES, isManagedBy, taskManagement, workspacesActivity, type CanvasCallout, type CanvasColor, type CanvasDoc, type CanvasGroup, type CanvasItem, type CanvasLink, type CanvasNode, type CanvasSide, type Id, type Point, type ModelProfile, type ReviewStatus, type Session, type Task, type Topic, type Workspace } from "@amo-studio/protocol";
+import { CANVAS_LINK_LABEL_MAX, CANVAS_SIDES, ITEM_CARD, REVIEW_STATUSES, isManagedBy, taskManagement, workspacesActivity, type CanvasCallout, type CanvasColor, type CanvasDoc, type CanvasGroup, type CanvasItem, type CanvasLink, type CanvasNode, type CanvasSide, type Id, type Point, type ModelProfile, type Rect, type ReviewStatus, type Session, type Task, type Topic, type Workspace } from "@amo-studio/protocol";
 import { call, HostApiError } from "../host/client.js";
 import { useCallouts } from "./useCallouts.js";
 import { CalloutDialog, CalloutLayer, calloutFlags, ItemCard, ItemDetail, itemActivity, ITEM_MIN, TalkTab } from "./review.js";
@@ -13,7 +13,7 @@ import type { HostLink } from "../host/client.js";
 import { addGroup, addLink, arrowBetween, contentBounds, deleteGroup, deleteGroupAndCards, duplicateNote, gridStyle, GROUP_HEADER, groupContents, linkCurve, moveGroup, moveNode, nearestSide, outOfGroup, removeEdge, removeLink, resizeGroup, resizeNode, reverseEdge, reverseLink, setColor, setLinkLabel, sidePoint, updateGroup } from "./geometry.js";
 import { useCanvas } from "./useCanvas.js";
 import { RefPicker, type RefChoice } from "./RefPicker.js";
-import { CARD_H, CARD_H_DESC, CARD_MIN, CARD_W, cardHeight, managementHeight, NOTE_H, NOTE_MIN, NOTE_W, NoteCard, RefCard, TaskCard } from "./cards.js";
+import { CARD_H, CARD_MIN, CARD_W, managementHeight, NOTE_H, NOTE_MIN, NOTE_W, NoteCard, RefCard, refCardSize, TaskCard, taskCardSize } from "./cards.js";
 import { useChoicesFor } from "../lib/choices.js";
 import { taskModelSessions } from "../lib/task-models.js";
 import { DeleteGroupDialog } from "./DeleteGroupDialog.js";
@@ -134,6 +134,7 @@ export function CanvasPage({ link, topic, tasks, allTasks = tasks, topics = [top
   const [view, setView] = useState<View>(() => loadView(viewKey));
   const [drag, setDrag] = useState<Drag | null>(null);
   const [preview, setPreviewState] = useState<CanvasDoc | null>(null);
+  const shown = preview ?? doc;
   const previewRef = useRef<CanvasDoc | null>(null);
   const setPreview = (next: CanvasDoc | null) => {
     previewRef.current = next;
@@ -194,7 +195,7 @@ export function CanvasPage({ link, topic, tasks, allTasks = tasks, topics = [top
     }
     return grouped;
   }, [sessions]);
-  const flowStatus = new Map(tasks.map((t) => [t.id, taskStatus(sessionsByTask.get(t.id) ?? [])]));
+  const flowStatus = useMemo(() => new Map(tasks.map((t) => [t.id, taskStatus(sessionsByTask.get(t.id) ?? [])])), [tasks, sessionsByTask]);
   // Selecting opens the 详情框 beside the card; the sidebar keeps its tab (2026-10-29: 详情 left the sidebar).
   const setSelection = (next: CanvasSelection) => {
     setSelectedIds(new Set());
@@ -239,19 +240,16 @@ export function CanvasPage({ link, topic, tasks, allTasks = tasks, topics = [top
   const [drawing, setDrawing] = useState<{ from: Id; side: CanvasSide; at: Point } | null>(null);
   const [editingLink, setEditingLink] = useState<Id | null>(null);
   const cancelLabel = useRef(false);
-  // Cards as drawn (a note grows with its text): lines meet their real sides.
-  const [sizes, setSizes] = useState<ReadonlyMap<Id, { w: number; h: number }>>(new Map());
+  // Only unresized notes grow with their text. Reading every card's size forces layout during the first paint.
+  const [noteHeights, setNoteHeights] = useState<ReadonlyMap<Id, number>>(new Map());
   useLayoutEffect(() => {
-    const el = world.current;
-    if (!el) return;
-    let next: Map<Id, { w: number; h: number }> | null = null;
-    for (const card of el.querySelectorAll<HTMLElement>("[data-node-id]")) {
-      const id = card.dataset.nodeId!;
-      const size = { w: card.offsetWidth, h: card.offsetHeight };
-      const old = (next ?? sizes).get(id);
-      if (!old || old.w !== size.w || old.h !== size.h) (next ??= new Map(sizes)).set(id, size);
+    const next = new Map<Id, number>();
+    if (shown?.nodes.some((node) => node.kind === "note" && !node.size)) {
+      for (const note of world.current?.querySelectorAll<HTMLElement>(".canvas-note:not(.is-sized)[data-node-id]") ?? []) {
+        next.set(note.dataset.nodeId!, note.offsetHeight);
+      }
     }
-    if (next) setSizes(next);
+    if (next.size !== noteHeights.size || [...next].some(([id, h]) => noteHeights.get(id) !== h)) setNoteHeights(next);
   });
 
   useEffect(() => saveView(viewKey, view), [view, viewKey]);
@@ -308,14 +306,14 @@ export function CanvasPage({ link, topic, tasks, allTasks = tasks, topics = [top
   const taskById = new Map(tasks.map((t) => [t.id, t]));
   // The topic's archived tasks keep their cards, greyed (2026-10-22); a task that left the topic does not.
   const cardTaskById = new Map([...allTasks.filter((t) => t.archivedAt && t.topicId === topic.id), ...tasks].map((t) => [t.id, t]));
-  const anyTaskById = new Map(allTasks.map((t) => [t.id, t]));
+  const anyTaskById = useMemo(() => new Map(allTasks.map((t) => [t.id, t])), [allTasks]);
   const modelTaskIds = new Set((doc?.nodes ?? []).flatMap((n) => (n.kind === "task" || n.kind === "ref") && anyTaskById.has(n.taskId) && !anyTaskById.get(n.taskId)?.remote ? [n.taskId] : []));
   const modelChoices = useChoicesFor(link, [...modelTaskIds].flatMap((id) => taskModelSessions(sessionsByTask.get(id) ?? []).map((s) => s.profileId)));
-  const nodeSize = (n: CanvasNode) => n.kind === "task" ? { w: n.size?.w ?? CARD_W, h: Math.max(n.size?.h ?? cardHeight(anyTaskById.get(n.taskId)), CARD_H + managementHeight(anyTaskById.get(n.taskId))) } : n.kind === "ref" ? { w: n.size?.w ?? CARD_W, h: Math.max(n.size?.h ?? (anyTaskById.get(n.taskId)?.description ? CARD_H_DESC : CARD_H), CARD_H) } : n.size ?? (n.kind === "note" ? { w: NOTE_W, h: NOTE_H } : ITEM_CARD);
+  const nodeSize = useCallback((n: CanvasNode) => n.kind === "task" ? taskCardSize(n, anyTaskById.get(n.taskId)) : n.kind === "ref" ? refCardSize(n, anyTaskById.get(n.taskId)) : n.size ?? (n.kind === "note" ? { w: NOTE_W, h: NOTE_H } : ITEM_CARD), [anyTaskById]);
+  const rectOf = useCallback((n: CanvasNode) => ({ ...n.pos, ...(n.kind === "note" && !n.size ? { w: NOTE_W, h: noteHeights.get(n.id) ?? NOTE_H } : nodeSize(n)) }), [nodeSize, noteHeights]);
   const minSize = (n: CanvasNode) => (n.kind === "note" ? NOTE_MIN : n.kind === "item" ? ITEM_MIN : n.kind === "task" ? { ...CARD_MIN, h: CARD_MIN.h + managementHeight(anyTaskById.get(n.taskId)) } : CARD_MIN);
-  const relationDoc = preview ?? doc;
   const expandedItem = expandedDiscussion?.topicId === topic.id ? expandedDiscussion.itemId : null;
-  const reviewModel = useMemo(() => relationDoc && !compact && showReviewRelations ? reviewRelations(relationDoc, sessions, allTasks, expandedItem, (n) => ({ ...n.pos, ...(sizes.get(n.id) ?? nodeSize(n)) })) : null, [relationDoc, sessions, allTasks, expandedItem, sizes, compact, showReviewRelations]);
+  const reviewModel = useMemo(() => shown && !compact && showReviewRelations ? reviewRelations(shown, sessions, allTasks, expandedItem, rectOf) : null, [shown, sessions, allTasks, expandedItem, rectOf, compact, showReviewRelations]);
 
   // 删除分组 (2026-10-29): a group with cards asks first whether they go too; an empty one goes at once.
   const [deletingGroup, setDeletingGroup] = useState<Id | null>(null);
@@ -548,7 +546,6 @@ export function CanvasPage({ link, topic, tasks, allTasks = tasks, topics = [top
     // eslint-disable-next-line react-hooks/exhaustive-deps -- nodeSize follows the tasks, which do not change mid-drag
   }, [drag, persist, view.k]);
 
-  const shown = preview ?? doc;
   const nodeById = new Map((shown?.nodes ?? []).map((n) => [n.id, n]));
   const selectedNode = selection?.kind === "node" ? nodeById.get(selection.id) : undefined;
   const selectedTask = selectedNode && (selectedNode.kind === "task" || selectedNode.kind === "ref") ? anyTaskById.get(selectedNode.taskId) : undefined;
@@ -561,14 +558,17 @@ export function CanvasPage({ link, topic, tasks, allTasks = tasks, topics = [top
   } : null;
   const taskFlow = useTaskFlow(link, tasks, branch);
   const attentionFromNavigation = focusTask?.id === selectedTask?.id ? focusTask?.attention : undefined;
-  const selectedTree = selectedTask?.lead ? taskManagement(allTasks, selectedTask.id) : null;
+  const selectedTree = useMemo(() => selectedTask?.lead ? taskManagement(allTasks, selectedTask.id) : null, [allTasks, selectedTask]);
   const selectedScope = selectedTree && new Set([selectedTask!.id, ...selectedTree.descendants.map((t) => t.id)]);
-  const hiddenTasks = new Set(selectedTree && !allLevels ? selectedTree.descendants.filter((t) => t.managerTaskId !== selectedTask!.id).map((t) => t.id) : []);
-  for (const id of foldedBranches) for (const child of taskManagement(tasks, id).descendants) hiddenTasks.add(child.id);
-  const visibleNode = (n: CanvasNode) => !(n.kind === "task" && hiddenTasks.has(n.taskId));
+  const collapsedTree = allLevels ? null : selectedTree;
+  const collapsedManagerId = allLevels ? undefined : selectedTask?.id;
+  const hiddenTasks = useMemo(() => {
+    const hidden = new Set(collapsedTree?.descendants.filter((t) => t.managerTaskId !== collapsedManagerId).map((t) => t.id));
+    for (const id of foldedBranches) for (const child of taskManagement(tasks, id).descendants) hidden.add(child.id);
+    return hidden;
+  }, [collapsedTree, collapsedManagerId, foldedBranches, tasks]);
+  const visibleNode = useCallback((n: CanvasNode) => !(n.kind === "task" && hiddenTasks.has(n.taskId)), [hiddenTasks]);
   const visibleLinks = shown?.links ?? [];
-  /** A card's box as drawn. */
-  const rectOf = (n: CanvasNode) => ({ ...n.pos, ...(sizes.get(n.id) ?? nodeSize(n)) });
   const locateTask = (id: Id, takeFocus = true) => {
     const node = shown?.nodes.find((n) => n.kind === "task" && n.taskId === id);
     if (node) {
@@ -980,9 +980,39 @@ export function CanvasPage({ link, topic, tasks, allTasks = tasks, topics = [top
   const wsName = (id: Id | null) => (id ? (workspaces.find((w) => w.id === id)?.name ?? "") : "");
   // Whether each bound project is free (design/scheduler.md): the scheduler only proposes work for free ones.
   const activity = workspacesActivity(workspaces, sessions);
-  const cardOf = new Map(
-    (shown?.nodes ?? []).filter((n) => n.kind === "task" && visibleNode(n)).map((n) => [(n as { taskId: Id }).taskId, rectOf(n)]),
-  );
+  const cardOf = useMemo(() => {
+    const cards = new Map<Id, Rect>();
+    for (const n of shown?.nodes ?? []) if (n.kind === "task" && visibleNode(n)) cards.set(n.taskId, rectOf(n));
+    return cards;
+  }, [shown?.nodes, visibleNode, rectOf]);
+  // Geometry follows the layout and collapsed branches. Flow updates, panning and hover can reuse these paths.
+  const managementCurves = useMemo(() => {
+    const curves = new Map<Id, string>();
+    if (!relations.management || !shown?.nodes.length) return curves;
+    const children = new Map<Id, { id: Id; rect: Rect }[]>();
+    for (const task of tasks) {
+      const rect = cardOf.get(task.id);
+      const managerId = task.managerTaskId;
+      if (!rect || !managerId || !cardOf.has(managerId)) continue;
+      const siblings = children.get(managerId) ?? [];
+      siblings.push({ id: task.id, rect });
+      children.set(managerId, siblings);
+    }
+    const obstacles = shown.nodes.filter(visibleNode).map(rectOf);
+    for (const [managerId, siblings] of children) {
+      const from = cardOf.get(managerId)!;
+      const bottom = from.y + from.h;
+      const childTop = Math.min(...siblings.map(({ rect }) => rect.y));
+      const branchY = childTop > bottom ? (bottom + childTop) / 2 : undefined;
+      siblings.sort((a, b) => (a.rect.x + a.rect.w / 2) - (b.rect.x + b.rect.w / 2));
+      for (const [i, { id, rect }] of siblings.entries()) {
+        const laneOffset = managementLaneOffset(i, siblings.length, from.w);
+        const { points } = managementPath(from, rect, obstacles, branchY);
+        curves.set(id, nebulaManagementCurve(points, from, rect, obstacles, laneOffset));
+      }
+    }
+    return curves;
+  }, [relations.management, shown?.nodes, tasks, cardOf, visibleNode, rectOf]);
   // 星云脉冲 hover lineage focus: isolates direct upstream/downstream tasks & edges without overriding explicit tree focus.
   const hoverFocusId = !selectedScope && !drag && !linkFrom && !drawing ? hoveredTaskId : null;
   const hoverConnected = useMemo(() => {
@@ -1172,30 +1202,17 @@ export function CanvasPage({ link, topic, tasks, allTasks = tasks, topics = [top
               </marker>
               <marker id="amo-management-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L10 5 L0 10" fill="none" stroke="var(--primary)" /></marker>
             </defs>
-            {relations.management && (() => {
-              const visibleCardRects = (shown?.nodes ?? []).filter(visibleNode).map(rectOf);
-              return tasks.filter((t) => t.managerTaskId).map((t) => {
-                const from = cardOf.get(t.managerTaskId!);
-                const to = cardOf.get(t.id);
-                if (!from || !to) return null;
-                const siblingTasks = tasks
-                  .filter((s) => s.managerTaskId === t.managerTaskId && cardOf.has(s.id))
-                  .sort((a, b) => (cardOf.get(a.id)!.x + cardOf.get(a.id)!.w / 2) - (cardOf.get(b.id)!.x + cardOf.get(b.id)!.w / 2));
-                const siblings = siblingTasks.map((s) => cardOf.get(s.id)!);
-                const siblingIndex = Math.max(0, siblingTasks.findIndex((s) => s.id === t.id));
-                const childTop = Math.min(...siblings.map((r) => r.y));
-                const branchY = childTop > from.y + from.h ? (from.y + from.h + childTop) / 2 : undefined;
-                const { points } = managementPath(from, to, visibleCardRects, branchY);
-                const laneOffset = managementLaneOffset(siblingIndex, siblingTasks.length, from.w);
-                const d = nebulaManagementCurve(points, from, to, visibleCardRects, laneOffset);
-                const flow = managementFlow(t, flowStatus.get(t.id) ?? null, taskFlow.results.get(t.id), decisions.some((q) => q.taskId === t.id && q.routedToTaskId === t.managerTaskId));
-                const hoverDim = !!hoverFocusId && t.id !== hoverFocusId && t.managerTaskId !== hoverFocusId;
-                return <g key={`management-${t.id}`} className={`${selectedScope && !selectedScope.has(t.id) ? "management-dimmed" : ""}${hoverDim ? " nebula-dimmed" : ""}${flow ? " has-flow" : ""}`.trim() || undefined} data-flow-task-id={t.id}>
-                  <path d={d} fill="none" className={`canvas-management-line${selectedScope?.has(t.id) ? " active" : ""}${selectedTask?.id === t.managerTaskId ? " direct" : ""}`} markerEnd={flow ? undefined : "url(#amo-management-arrow)"} data-testid="canvas-management-line" />
-                  <FlowOverlay d={d} at={{ x: to.x + to.w / 2, y: to.y - 23 }} flow={flow} animate={animateFlow} />
-                </g>;
-              });
-            })()}
+            {relations.management && tasks.map((t) => {
+              const d = managementCurves.get(t.id);
+              const to = cardOf.get(t.id);
+              if (d === undefined || !to) return null;
+              const flow = managementFlow(t, flowStatus.get(t.id) ?? null, taskFlow.results.get(t.id), decisions.some((q) => q.taskId === t.id && q.routedToTaskId === t.managerTaskId));
+              const hoverDim = !!hoverFocusId && t.id !== hoverFocusId && t.managerTaskId !== hoverFocusId;
+              return <g key={`management-${t.id}`} className={`${selectedScope && !selectedScope.has(t.id) ? "management-dimmed" : ""}${hoverDim ? " nebula-dimmed" : ""}${flow ? " has-flow" : ""}`.trim() || undefined} data-flow-task-id={t.id}>
+                <path d={d} fill="none" className={`canvas-management-line${selectedScope?.has(t.id) ? " active" : ""}${selectedTask?.id === t.managerTaskId ? " direct" : ""}`} markerEnd={flow ? undefined : "url(#amo-management-arrow)"} data-testid="canvas-management-line" />
+                <FlowOverlay d={d} at={{ x: to.x + to.w / 2, y: to.y - 23 }} flow={flow} animate={animateFlow} />
+              </g>;
+            })}
             {visibleLinks.map((l) => {
               const from = nodeById.get(l.from);
               const to = nodeById.get(l.to);
@@ -1264,8 +1281,8 @@ export function CanvasPage({ link, topic, tasks, allTasks = tasks, topics = [top
                     writeKey("amo.canvasReviewRelations", "1");
                     const next = expandedItem === node.id && showReviewRelations ? null : node.id;
                     setExpandedDiscussion(next ? { topicId: topic.id, itemId: next } : null);
-                    if (next && relationDoc) {
-                      const model = reviewRelations(relationDoc, sessions, allTasks, next, rectOf);
+                    if (next && shown) {
+                      const model = reviewRelations(shown, sessions, allTasks, next, rectOf);
                       const card = model.discussions[0];
                       if (card) centreOf({ x: node.pos.x, y: Math.min(node.pos.y, card.rect.y), w: card.rect.x + card.rect.w - node.pos.x, h: Math.max(rectOf(node).h, card.rect.y + card.rect.h - node.pos.y) });
                     }

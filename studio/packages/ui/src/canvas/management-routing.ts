@@ -16,7 +16,13 @@ export function managementPath(from: Rect, to: Rect, cards: readonly Rect[], bra
   if (!clear(points, obstacles)) {
     // Most manual arrangements only need a side corridor; avoid constructing a grid for those cases.
     const lanes = [...new Set(obstacles.flatMap((r) => [r.x, r.x + r.w]))].sort((x, y) => Math.abs(x - a.x) + Math.abs(x - b.x) - Math.abs(y - a.x) - Math.abs(y - b.x));
-    const detour = lanes.map((x) => [a, { x: a.x, y: a.y + CLEARANCE }, { x, y: a.y + CLEARANCE }, { x, y: b.y - CLEARANCE }, { x: b.x, y: b.y - CLEARANCE }, b]).find((path) => clear(path, obstacles));
+    let detour: Point[] | undefined;
+    for (const x of lanes) {
+      const path = [a, { x: a.x, y: a.y + CLEARANCE }, { x, y: a.y + CLEARANCE }, { x, y: b.y - CLEARANCE }, { x: b.x, y: b.y - CLEARANCE }, b];
+      if (!clear(path, obstacles)) continue;
+      detour = path;
+      break;
+    }
     points = detour ?? route(a, b, obstacles) ?? points;
   }
   points = points.filter((p, i) => !i || p.x !== points[i - 1]!.x || p.y !== points[i - 1]!.y);
