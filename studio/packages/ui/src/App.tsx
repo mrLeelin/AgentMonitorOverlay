@@ -49,7 +49,6 @@ import { remoteButton, useRemote } from "./remote/remote.js";
 import { RemoteDialog } from "./remote/RemoteDialog.js";
 import { useTaskbarBadge } from "./focus/useTaskbarBadge.js";
 import { useLeadWorkStatus } from "./focus/leadAttention.js";
-import { discardNativePlaneView } from "./teamtasks/NativePlaneWorkItems.js";
 import { showToast } from "./lib/toast.js";
 import { TopBarSharedTrees } from "./worktrees/ProjectSharedTrees.js";
 
@@ -83,7 +82,6 @@ export function App() {
   }, [view]);
   useEffect(() => {
     if (settings?.teamTasksEnabled !== false) return;
-    discardNativePlaneView();
     if (view.kind === "team") setShownView(lastLocalView.current);
   }, [settings?.teamTasksEnabled, view.kind]);
   useEffect(() => {

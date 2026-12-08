@@ -3,6 +3,7 @@ import { RelayClient, RelayClientError } from "@amo-studio/relay/light";
 import { Feature } from "../../core/feature.js";
 import { HostError } from "../../core/shared.js";
 import { TeamBoardHost } from "./board.js";
+import { GorillaTeamBoard } from "./gorilla-board.js";
 import { PlaneBotJobs } from "./plane-bot-jobs.js";
 import { PlaneBotFeedback } from "./plane-bot-feedback.js";
 import { PlaneBotQuestions } from "./plane-bot-questions.js";
@@ -10,7 +11,8 @@ import { PlaneBotQuestions } from "./plane-bot-questions.js";
 type Link = { task_id: string; server: string; ticket_id: string; started: number; awaiting_review: number };
 
 export class TeamTasksFeature extends Feature<"tasks" | "bots" | "orchestration" | "sessions" | "botLeads" | "topics" | "topicDocs"> {
-  readonly board = new TeamBoardHost(this.host);
+  readonly gorilla = new GorillaTeamBoard(this.host);
+  readonly board = new TeamBoardHost(this.host, this.gorilla);
   readonly planeFeedback = new PlaneBotFeedback(this.host, this.board);
   readonly planeBots = new PlaneBotJobs(this.host, this.board, this.planeFeedback);
   readonly planeQuestions = new PlaneBotQuestions(this.host, this.board);

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { isManagedBy, projectWorkspaces, remoteHeldTasks, selectLeadRoutingGroup, supportsLeadRuntime, type Annotation, type ApprovalDecision, type ChecklistItem, type ModelProfile, type Session, type SessionOptions, type SubsessionSetup, type Task, type TaskColumn, type TodoView, type Topic, type Workspace } from "@amo-studio/protocol";
+import { isManagedBy, projectWorkspaces, remoteHeldTasks, selectLeadRoutingGroup, supportsLeadRuntime, type Annotation, type ApprovalDecision, type ChecklistItem, type GorillaBoardReference, type ModelProfile, type Session, type SessionOptions, type SubsessionSetup, type Task, type TaskColumn, type TodoView, type Topic, type Workspace } from "@amo-studio/protocol";
 import { call, HostApiError, type HostLink, type Passage } from "../host/client.js";
 import { useSessionItems } from "../host/useSessionItems.js";
 import { useAnnotations } from "../review/useAnnotations.js";
@@ -65,10 +65,10 @@ import { decisionNeedsPerson } from "../focus/managedAttention.js";
 import { useMarkReviewSeen } from "../board/reviewSeen.js";
 import { LocalTeamTask } from "../teamtasks/StudioTeamTasks.js";
 import { LocalTeamBoardTask } from "../teamtasks/StudioTeamBoard.js";
+import { LocalGorillaTask } from "../teamtasks/LocalGorillaTask.js";
 import { PlaneBotTaskAction, usePlaneBotJob } from "../teamtasks/PlaneBot.js";
 import { planeBotNeedsAttention } from "../teamtasks/planeBotAttention.js";
 import { PlaneBotConversation } from "../teamtasks/PlaneBotConversation.js";
-import { LinkPlaneTaskDialog } from "../teamtasks/PlaneTaskDialogs.js";
 import { TaskWorkspaceDialog } from "./TaskWorkspaceDialog.js";
 import { LeadAppointment, openLeadReceipt, type LeadSeed } from "../bots/LeadAppointment.js";
 import { MessageLeadAction } from "../bots/LeadConversation.js";
@@ -109,13 +109,13 @@ interface TaskPageProps {
   onBack(): void;
   onOpenTask?(taskId: string, sessionId?: string): void;
   onOpenCanvas?(topicId: string, taskId: string, attention?: LeadAttentionTarget, originatingSession?: string): void;
-  onOpenPlaneOriginal?(url: string): void;
+  onOpenGorillaOriginal?(reference: GorillaBoardReference): void;
 }
 
 type Toast = { text: string; command?: string; error?: boolean } | null;
 
 /** Task page: session tree | conversation with composer. Annotations and the scratchpad join in stage 2. */
-export function TaskPage({ link, task, sessions, tasks = [task], workspaces, topics = [], profiles, checklist = [], initialSessionId, passage, restoreScroll, justCreated = false, inBotWorkspace = false, backLabel = "看板", onBack, onOpenTask, onOpenCanvas, onOpenPlaneOriginal }: TaskPageProps) {
+export function TaskPage({ link, task, sessions, tasks = [task], workspaces, topics = [], profiles, checklist = [], initialSessionId, passage, restoreScroll, justCreated = false, inBotWorkspace = false, backLabel = "看板", onBack, onOpenTask, onOpenCanvas, onOpenGorillaOriginal }: TaskPageProps) {
   const bots = useBots(link, !task.remote);
   const ownerBot = bots.find((bot) => bot.taskId === task.id);
   const executor = task.remote ? undefined : task.executorBot;
@@ -340,11 +340,6 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
   // Archiving the whole task says so in a box of its own (stage 14), with the way back to where the task was opened
   // from; restoring it is a plain notice.
   const [archivedBox, setArchivedBox] = useState<{ sessions: number } | null>(null);
-  const [linkingPlane, setLinkingPlane] = useState(false);
-  const [linkedRevision, setLinkedRevision] = useState(0);
-  useEffect(() => {
-    if (!teamTasksEnabled) setLinkingPlane(false);
-  }, [teamTasksEnabled]);
   const archiveTask = () => {
     // A copy of a remote task is deleted here, not kept as archived: back to where it was opened from.
     if (copy)
@@ -576,12 +571,6 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
         if (receipt.action === "upgrade" && receipt.state.kind === "pending-upgrade") showToast("已登记任命，等待原会话安全交接。");
         else openLeadReceipt(directory, receipt);
       }} />}
-      {teamTasksEnabled && linkingPlane && <LinkPlaneTaskDialog link={link} taskId={task.id} onClose={() => setLinkingPlane(false)} onDone={() => {
-        setLinkingPlane(false);
-        setLinkedRevision((value) => value + 1);
-        setSidebar(true);
-        setSidebarView("activity");
-      }} />}
       {statusAt && (
         <StatusMenu
           at={statusAt}
@@ -676,11 +665,6 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
               data-testid="task-bind-todo"
             >
               绑定到待办…
-            </button>
-          )}
-          {teamTasksEnabled && !task.archivedAt && !copy && (
-            <button type="button" role="menuitem" onClick={() => { setTaskMenu(null); setLinkingPlane(true); }}>
-              添加 Plane 原单链接…
             </button>
           )}
           {!task.archivedAt && !copy && (
@@ -1147,8 +1131,9 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
             </div>
             <div id="task-sidebar-activity" className="task-sidebar-body" hidden={activeSidebarView !== "activity"}>
               {teamTasksEnabled && !copy && <>
+                {!planeBotJob && <LocalGorillaTask link={link} taskId={task.id} onOpen={onOpenGorillaOriginal} />}
                 <LocalTeamTask link={link} taskId={task.id} archived={!!task.archivedAt} />
-                <LocalTeamBoardTask key={`${task.id}:${linkedRevision}`} link={link} taskId={task.id} archived={!!task.archivedAt} onOpenPlaneOriginal={onOpenPlaneOriginal}
+                <LocalTeamBoardTask key={task.id} link={link} taskId={task.id} archived={!!task.archivedAt} onOpenGorillaOriginal={onOpenGorillaOriginal}
                   onDescribe={planeBotJob && task.description && !task.archivedAt ? () => setDescribing(true) : undefined}
                   actions={planeBotJob ? (openOriginal) => <PlaneBotTaskAction key={task.id} link={link} task={task} tasks={tasks} job={planeBotJob} setJob={setPlaneBotJob}
                     openOriginal={openOriginal} onOpen={openTask} /> : undefined} />

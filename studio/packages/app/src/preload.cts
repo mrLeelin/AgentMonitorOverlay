@@ -1,37 +1,36 @@
 // Sandboxed preload (CommonJS). Exposes only what the UI needs to reach the Host; the token never appears in
 // command-line arguments or URLs.
 import electron = require("electron");
+import type { GorillaCardSelection } from "@amo-studio/protocol";
 
 /** A bookmarked passage of a reply (书签, 2026-10-19): the workbench scrolls to it and flashes it. */
 type Passage = { itemId: string; start: number; end: number; quote: string };
-type PlaneTarget = { server: string; workspace: string; project: string; identity: string; name?: string; originalUrl?: string };
-type PlaneRegion = { x: number; y: number; width: number; height: number };
-type PlaneTheme = "light" | "dark";
-type PlaneItemRef = ({ id: string } | { url: string }) & { bot?: true };
+type TeamBoardRegion = { x: number; y: number; width: number; height: number };
+type TeamBoardTheme = "light" | "dark";
+type GorillaTarget = { projectId?: string; itemId?: string };
+
+function onGorilla<T extends unknown[]>(channel: string, cb: (...args: T) => void): () => void {
+  const listener = (_event: unknown, ...args: T) => cb(...args);
+  electron.ipcRenderer.on(channel, listener);
+  return () => electron.ipcRenderer.removeListener(channel, listener);
+}
 
 electron.contextBridge.exposeInMainWorld("amo", {
   host: (): Promise<{ url: string; token: string } | null> => electron.ipcRenderer.invoke("amo:host"),
-  teamPlane: {
-    checkSession: (target: PlaneTarget): Promise<boolean> => electron.ipcRenderer.invoke("amo:plane-check-session", target),
-    show: (id: string, target: PlaneTarget, region: PlaneRegion, theme: PlaneTheme, visible: boolean): Promise<boolean> => electron.ipcRenderer.invoke("amo:plane-show", id, target, region, theme, visible),
-    position: (id: string, region: PlaneRegion, visible: boolean, theme: PlaneTheme): void => electron.ipcRenderer.send("amo:plane-position", id, region, visible, theme),
-    hide: (id: string): void => electron.ipcRenderer.send("amo:plane-hide", id),
-    discard: (id: string): void => electron.ipcRenderer.send("amo:plane-discard", id),
-    onSettings: (cb: (id: string) => void): (() => void) => {
-      const listener = (_event: unknown, id: string) => cb(id);
-      electron.ipcRenderer.on("amo:plane-settings", listener);
-      return () => electron.ipcRenderer.removeListener("amo:plane-settings", listener);
-    },
-    onError: (cb: (id: string) => void): (() => void) => {
-      const listener = (_event: unknown, id: string) => cb(id);
-      electron.ipcRenderer.on("amo:plane-error", listener);
-      return () => electron.ipcRenderer.removeListener("amo:plane-error", listener);
-    },
-    onCopy: (cb: (id: string, item: PlaneItemRef) => void): (() => void) => {
-      const listener = (_event: unknown, id: string, item: PlaneItemRef) => cb(id, item);
-      electron.ipcRenderer.on("amo:plane-copy", listener);
-      return () => electron.ipcRenderer.removeListener("amo:plane-copy", listener);
-    },
+  teamGorilla: {
+    checkSession: (): Promise<"ready" | "login" | "unavailable"> => electron.ipcRenderer.invoke("amo:gorilla-check-session"),
+    signIn: (): Promise<void> => electron.ipcRenderer.invoke("amo:gorilla-sign-in"),
+    show: (id: string, target: GorillaTarget, region: TeamBoardRegion, theme: TeamBoardTheme): Promise<boolean> => electron.ipcRenderer.invoke("amo:gorilla-show", id, target, region, theme),
+    position: (id: string, region: TeamBoardRegion, visible: boolean, theme: TeamBoardTheme): void => electron.ipcRenderer.send("amo:gorilla-position", id, region, visible, theme),
+    reload: (id: string): void => electron.ipcRenderer.send("amo:gorilla-reload", id),
+    hide: (id: string): void => electron.ipcRenderer.send("amo:gorilla-hide", id),
+    clearCard: (id: string): void => electron.ipcRenderer.send("amo:gorilla-clear-card", id),
+    onSignInClosed: (cb: () => void): (() => void) => onGorilla("amo:gorilla-sign-in-closed", cb),
+    onViewError: (cb: (id: string) => void): (() => void) => onGorilla("amo:gorilla-view-error", cb),
+    onHelp: (cb: () => void): (() => void) => onGorilla("amo:gorilla-help", cb),
+    onCardDispatch: (cb: (id: string, card: GorillaCardSelection) => void): (() => void) => onGorilla("amo:gorilla-card-dispatch", cb),
+    onCardError: (cb: (id: string, error: string) => void): (() => void) => onGorilla("amo:gorilla-card-error", cb),
+    assignCard: (itemId: string, robotId: string): Promise<void> => electron.ipcRenderer.invoke("amo:gorilla-assign-card", itemId, robotId),
   },
   saveTeamTaskAttachment: (ticketId: string, fileId: string, name: string, board?: boolean, taskId?: string): Promise<boolean> => electron.ipcRenderer.invoke("amo:save-team-task-attachment", ticketId, fileId, name, board, taskId),
   setTaskbarBadge: (count: number, image: string | null): void => electron.ipcRenderer.send("amo:taskbar-badge", count, image),
@@ -95,7 +94,7 @@ electron.contextBridge.exposeInMainWorld("amo", {
     setIgnoreMouse: (ignore: boolean): void => electron.ipcRenderer.send("amo:focus-mouse", ignore),
     drag: (phase: "start" | "move" | "end", point?: { x: number; y: number }): void => electron.ipcRenderer.send("amo:focus-drag", phase, point),
     /** Focus window only: the visible regions, and the drag handle and any buttons inside it. */
-    setShape: (rects: PlaneRegion[], dragRects: PlaneRegion[]): void => electron.ipcRenderer.send("amo:focus-shape", rects, dragRects),
+    setShape: (rects: TeamBoardRegion[], dragRects: TeamBoardRegion[]): void => electron.ipcRenderer.send("amo:focus-shape", rects, dragRects),
     /** Focus window only: the page saw a press (a click Chromium dropped is given back otherwise; focus-clicks.ts). */
     pressed: (): void => electron.ipcRenderer.send("amo:focus-pointer"),
     /** Focus window only: the robot leaves Focus and flies about the screen saying `message` (or says it, flying). */

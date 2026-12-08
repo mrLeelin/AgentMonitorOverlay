@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { statSync } from "node:fs";
 import { isAbsolute, relative, resolve, sep } from "node:path";
-import { DEFAULT_PLANE_BOT_CONCURRENCY, inTurn, isCommon, planeBotTopicTaskCount, recordedFileEdits, supportsLeadRuntime, taskManagement, topicWorkspaceIds, type BotRequest, type BotLeadTopicTarget, type FileDiff, type PlaneBotApproval, type PlaneBotAttention, type PlaneBotCheck, type PlaneBotDecision, type PlaneBotDelivery, type PlaneBotExecutionChoice, type PlaneBotIntake, type PlaneBotJob, type PlaneBotOriginalArchiveReason, type PlaneBotPlanChoice, type PlaneBotReplan, type PlaneBotWriteback, type PlaneWorkItemDetail, type Session, type SessionItem, type TaskResult } from "@amo-studio/protocol";
+import { DEFAULT_PLANE_BOT_CONCURRENCY, GORILLA_ITEM_ID_PATTERN, GORILLA_PROJECT_ID_PATTERN, gorillaBoardSource, inTurn, isCommon, planeBotTopicTaskCount, recordedFileEdits, supportsLeadRuntime, taskManagement, topicWorkspaceIds, type BotRequest, type BotLeadTopicTarget, type FileDiff, type GorillaCardIntakeCheck, type PlaneBotApproval, type PlaneBotAttention, type PlaneBotCheck, type PlaneBotDecision, type PlaneBotDelivery, type PlaneBotExecutionChoice, type PlaneBotIntake, type PlaneBotJob, type PlaneBotOriginalArchiveReason, type PlaneBotPlanChoice, type PlaneBotReplan, type PlaneBotWriteback, type PlaneWorkItemDetail, type Session, type SessionItem, type TaskResult } from "@amo-studio/protocol";
 import { activeManagementTerm, leadBotUnavailable } from "../../core/bot-lead-access.js";
 import type { FeatureHost } from "../../core/feature.js";
 import { HostError, textPreview } from "../../core/shared.js";
@@ -872,11 +872,40 @@ export class PlaneBotJobs {
     }
   }
 
-  async forItem(itemId: string): Promise<PlaneBotJob | null> {
+  async forItem(itemId: string, source?: string): Promise<PlaneBotJob | null> {
     this.refreshArchiveStates();
-    const target = this.board.planeBotTarget();
+    const target = await this.board.resolveBotTarget(source);
     const job = target && this.itemJob(target.source, target.viewerId, itemId);
     return job ? this.view(job) : null;
+  }
+
+  async validateGorillaIntake(itemId: string, input: GorillaCardIntakeCheck): Promise<{ ok: true; needsAssign: boolean; existing: boolean }> {
+    if (!GORILLA_ITEM_ID_PATTERN.test(itemId) || typeof input?.projectId !== "string" || !GORILLA_PROJECT_ID_PATTERN.test(input.projectId)) {
+      throw new HostError("bad_request", "请选择有效的猩球原单。");
+    }
+    if (typeof input.robotId !== "string" || !input.robotId) throw new HostError("bad_request", "请先在「团队任务设置」连接猩球机器人钥匙。");
+    const source = gorillaBoardSource(input.projectId);
+    await this.board.resolveBotTarget(source);
+    this.requireTarget({ source, viewerId: input.robotId });
+    const existing = this.itemJob(source, input.robotId, itemId);
+    if (existing && !existing.declined_at) return { ok: true, needsAssign: false, existing: true };
+    if (typeof input.botId !== "string" || typeof input.workspaceId !== "string") throw new HostError("bad_request", "请选择接单机器人和本地 Git 项目。");
+    if (input.useWorktree !== undefined && typeof input.useWorktree !== "boolean") throw new HostError("bad_request", "请明确是否使用独立工作树。");
+    if (input.startBranch !== undefined && (typeof input.startBranch !== "string" || !input.startBranch || input.startBranch.startsWith("amo/review/"))) {
+      throw new HostError("bad_request", "请选择一个本地开发分支。");
+    }
+    const workspace = this.store.getWorkspace(input.workspaceId);
+    if (!workspace || workspace.archivedAt || isCommon(workspace)) throw new HostError("bad_request", "请选择一个可用的本地 Git 项目。");
+    this.assertNewIntakeAllowed(input.botId);
+    const resolveBranch = input.useWorktree === false ? resolveProjectBranch : resolveLocalBranch;
+    const base = input.startBranch ? await resolveBranch(workspace.path, input.startBranch) : (await forkGitOptions(workspace.path))?.head;
+    if (!base) throw new HostError("bad_request", "请选择已有提交的 Git 项目。");
+    const blocked = input.useWorktree !== false ? planeProjectPathBlocked(workspace.path, base) : null;
+    if (blocked) throw new HostError("conflict", projectPathBlockedMessage(blocked));
+    const item = await this.board.planeBotItem(source, itemId, input.robotId);
+    const assigned = item.assigneeIds.includes(input.robotId);
+    if (!assigned && item.stateId !== "todo") throw new HostError("conflict", "请先在猩球原页把这张工单移到待办。");
+    return { ok: true, needsAssign: !assigned, existing: false };
   }
 
   async forTask(taskId: string): Promise<PlaneBotJob | null> {
@@ -950,6 +979,7 @@ export class PlaneBotJobs {
   }
 
   async intake(itemId: string, input: PlaneBotIntake): Promise<PlaneBotJob> {
+    await this.board.resolveBotTarget(input?.source);
     this.requireTarget(input);
     if (input.useWorktree !== undefined && typeof input.useWorktree !== "boolean") throw new HostError("bad_request", "请明确是否使用独立工作树。");
     if (typeof input.botId !== "string" || typeof input.workspaceId !== "string" || (input.topicId !== undefined && typeof input.topicId !== "string")) {
@@ -1032,9 +1062,9 @@ export class PlaneBotJobs {
   }
 
   private requireTarget(input: Pick<PlaneBotIntake, "source" | "viewerId">): void {
-    const target = this.board.planeBotTarget();
+    const target = this.board.planeBotTarget(input?.source);
     if (!input || typeof input.source !== "string" || typeof input.viewerId !== "string" || target?.source !== input.source || target?.viewerId !== input.viewerId) {
-      throw new HostError("conflict", "Plane 项目或账号已变更，请刷新团队看板。");
+      throw new HostError("conflict", "团队项目或机器人账号已变更，请刷新团队看板。");
     }
   }
 
@@ -1072,7 +1102,7 @@ export class PlaneBotJobs {
   }
 
   private sameAccount(job: JobRow): boolean {
-    const target = this.board.planeBotTarget();
+    const target = this.board.planeBotTarget(job.source);
     return target?.viewerId === job.viewer_id && new URL(target.source).origin === new URL(job.source).origin;
   }
 

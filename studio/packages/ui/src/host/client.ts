@@ -1,13 +1,11 @@
-import type { HostErrorBody, HostRoute, RouteRequest, RouteResponse, StateSnapshot } from "@amo-studio/protocol";
+import type { GorillaCardSelection, HostErrorBody, HostRoute, RouteRequest, RouteResponse, StateSnapshot } from "@amo-studio/protocol";
 
 // Typed client for the Host API. The Electron preload provides the Host URL and token (window.amo.host()).
 
 /** A bookmarked passage of a reply (书签, 2026-10-19): the workbench scrolls to it and flashes it. */
 export type Passage = { itemId: string; start: number; end: number; quote: string };
-export type PlaneTarget = { server: string; workspace: string; project: string; identity: string; name?: string; originalUrl?: string };
-export type PlaneRegion = { x: number; y: number; width: number; height: number };
-export type PlaneTheme = "light" | "dark";
-export type PlaneItemRef = ({ id: string } | { url: string }) & { bot?: true };
+export type TeamBoardRegion = { x: number; y: number; width: number; height: number };
+export type TeamBoardTheme = "light" | "dark";
 
 /** What a folder picker call answers (packages/app/src/folders.ts). */
 export type FolderResult<T> = { ok: true; value: T } | { ok: false; error: string };
@@ -31,15 +29,20 @@ declare global {
       };
       /** Opens an http(s) link in the system browser (Electron); absent in a plain browser. */
       openExternal?(url: string): Promise<void>;
-      teamPlane?: {
-        checkSession?(target: PlaneTarget): Promise<boolean>;
-        show(id: string, target: PlaneTarget, region: PlaneRegion, theme: PlaneTheme, visible: boolean): Promise<boolean>;
-        position(id: string, region: PlaneRegion, visible: boolean, theme: PlaneTheme): void;
+      teamGorilla?: {
+        checkSession(): Promise<"ready" | "login" | "unavailable">;
+        signIn(): Promise<void>;
+        show(id: string, target: { projectId?: string; itemId?: string }, region: TeamBoardRegion, theme: TeamBoardTheme): Promise<boolean>;
+        position(id: string, region: TeamBoardRegion, visible: boolean, theme: TeamBoardTheme): void;
+        reload(id: string): void;
         hide(id: string): void;
-        discard?(id: string): void;
-        onSettings(cb: (id: string) => void): () => void;
-        onError(cb: (id: string) => void): () => void;
-        onCopy(cb: (id: string, item: PlaneItemRef) => void): () => void;
+        clearCard?(id: string): void;
+        onSignInClosed(cb: () => void): () => void;
+        onViewError(cb: (id: string) => void): () => void;
+        onHelp(cb: () => void): () => void;
+        onCardDispatch(cb: (id: string, card: GorillaCardSelection) => void): () => void;
+        onCardError(cb: (id: string, error: string) => void): () => void;
+        assignCard(itemId: string, robotId: string): Promise<void>;
       };
       saveTeamTaskAttachment?(ticketId: string, fileId: string, name: string, board?: boolean, taskId?: string): Promise<boolean>;
       /** The workbench window's icon (taskbar): one of 「AMO 娘」's faces by file name (focus/mascot.ts), or null for the app's. */

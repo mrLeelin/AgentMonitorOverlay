@@ -255,9 +255,11 @@ export function PlaneBotDeliveryCard({ link, job, onJobChange, onReload, onOpen,
   </section>;
 }
 
-export function PlaneBotIntakeDialog({ link, item, source, viewerId, projects, profiles, projectId, onOpen, onClose }: {
+export function PlaneBotIntakeDialog({ link, item, source, viewerId, projects, profiles, projectId, beforeStart, onOpen, onClose }: {
   link: HostLink; item: { id: string; number: string; title: string }; source: string; viewerId: string;
-  projects: readonly Workspace[]; profiles?: readonly ModelProfile[]; projectId?: string | null; topicId?: string; onOpen(id: string, sessionId?: string): void; onClose(): void;
+  projects: readonly Workspace[]; profiles?: readonly ModelProfile[]; projectId?: string | null; topicId?: string;
+  beforeStart?(choice: { botId: string; workspaceId: string; useWorktree: boolean; startBranch?: string }): Promise<void>;
+  onOpen(id: string, sessionId?: string): void; onClose(): void;
 }) {
   const [selectedBotId, setSelectedBotId] = useState<string>();
   const [selectedWorkspaceId, setSelectedWorkspaceId] = useState<string>();
@@ -271,7 +273,7 @@ export function PlaneBotIntakeDialog({ link, item, source, viewerId, projects, p
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [job, setJob, reloadJob] = useLiveResource<PlaneBotJob | null>({
-    load: () => call(link, "GET /api/team-board/plane/work-items/:id/bot", { id: item.id }),
+    load: () => call(link, "GET /api/team-board/plane/work-items/:id/bot", { id: item.id }, undefined, { source }),
     initial: null, reset: true, reloadDelay: 80,
     reloadOn: (event): boolean => event.type === "plane.bot.changed" && event.itemId === item.id
       || (event.type === "data.purged" && !!(job?.taskId ?? job?.rootTaskId) && event.taskIds.includes((job?.taskId ?? job?.rootTaskId)!)) || planeBotCheckChanged(job, event),
@@ -330,9 +332,12 @@ export function PlaneBotIntakeDialog({ link, item, source, viewerId, projects, p
     catch (cause) { setError(teamBoardMessage(cause)); }
     finally { setBusy(false); reloadJob(); }
   };
-  const start = () => update(() => call(link, "POST /api/team-board/plane/work-items/:id/bot", { id: item.id }, {
-    source, viewerId, botId, workspaceId, ...(!job ? { useWorktree, ...(startBranch ? { startBranch } : {}) } : {}),
-  }), true);
+  const start = () => update(async () => {
+    if (!job && beforeStart) await beforeStart({ botId, workspaceId, useWorktree, ...(startBranch ? { startBranch } : {}) });
+    return call(link, "POST /api/team-board/plane/work-items/:id/bot", { id: item.id }, {
+      source, viewerId, botId, workspaceId, ...(!job ? { useWorktree, ...(startBranch ? { startBranch } : {}) } : {}),
+    });
+  }, true);
   const approve = (planHash: string, execution?: PlaneBotExecutionChoice) => update(() => call(link, "POST /api/team-board/plane/work-items/:id/bot/approve", { id: item.id }, { source, viewerId, planHash, ...(execution ? { execution } : {}) }));
   const decline = (planHash: string) => update(() => call(link, "POST /api/team-board/plane/work-items/:id/bot/decline", { id: item.id }, { source, viewerId, planHash }));
   const selectedBot = available.find((bot) => bot.id === botId);

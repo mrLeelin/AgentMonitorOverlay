@@ -1,9 +1,10 @@
 import { createHash, randomUUID } from "node:crypto";
-import { PLANE_BOARD_API, TASK_DESCRIPTION_MAX, TASK_FIRST_MESSAGE_MAX, TEAM_BOARD_PORT, TeamBoardClient, TeamBoardError, type LinkedTeamBoardTicket, type PlaneBotOriginalArchiveReason, type PlaneContextQuery, type PlanePersonalDraft, type PlanePersonalTask, type PlaneState, type PlaneTaskDraft, type PlaneTaskReference, type PlaneWorkItemChange, type PlaneWorkItem, type PlaneWorkItemDetail, type Task, type TeamBoardChange, type TeamBoardSnapshot, type TeamBoardTicket } from "@amo-studio/protocol";
+import { GORILLA_SOURCE_PREFIX, gorillaProjectFromSource, PLANE_BOARD_API, TASK_DESCRIPTION_MAX, TASK_FIRST_MESSAGE_MAX, TEAM_BOARD_PORT, TeamBoardClient, TeamBoardError, type LinkedTeamBoardTicket, type PlaneBotOriginalArchiveReason, type PlaneContextQuery, type PlanePersonalDraft, type PlanePersonalTask, type PlaneState, type PlaneTaskDraft, type PlaneTaskReference, type PlaneWorkItemChange, type PlaneWorkItem, type PlaneWorkItemDetail, type Task, type TeamBoardChange, type TeamBoardSnapshot, type TeamBoardTicket } from "@amo-studio/protocol";
 import type { FeatureHost } from "../../core/feature.js";
 import { HostError, textPage } from "../../core/shared.js";
 import { appointmentRequired } from "../../core/bot-lead-access.js";
 import { isPlaneBotWorker, planeManagedMemberVersion, planeManagedScope } from "../../store/plane-bot.js";
+import { gorillaCardUrl, toWorkItemDetail, type GorillaTeamBoard } from "./gorilla-board.js";
 import { PlaneBoardSettings } from "./plane-settings.js";
 
 type Link = { task_id: string; server: string; account: string; ticket_id: string; plane_context: string | null };
@@ -33,10 +34,10 @@ export class TeamBoardHost {
   private readonly draftsPublishing = new Set<string>();
   private readonly plane: PlaneBoardSettings;
 
-  constructor(private readonly host: FeatureHost<"tasks">) { this.plane = new PlaneBoardSettings(host); }
+  constructor(private readonly host: FeatureHost<"tasks">, private readonly gorilla?: GorillaTeamBoard) { this.plane = new PlaneBoardSettings(host); }
 
   configured(): boolean {
-    return !!this.plane.current || !!process.env.AMO_TEAM_BOARD_URL;
+    return !!this.gorilla?.cachedIdentity() || !!this.plane.current || !!process.env.AMO_TEAM_BOARD_URL;
   }
   async connection() {
     const connection = await this.request(() => this.plane.connection());
@@ -215,6 +216,15 @@ export class TeamBoardHost {
   workItem(id: string) { return this.request(async () => (await this.selectedPlane()).workItem(id)); }
 
   async planeBotItem(source: string, id: string, viewerId: string, resumingQueue = false): Promise<PlaneWorkItemDetail> {
+    const gorillaProject = gorillaProjectFromSource(source);
+    if (gorillaProject) {
+      if (!this.gorilla) throw new HostError("runtime_error", "猩球办公接入不可用。");
+      const { detail } = await this.gorilla.readCardForRobot(id, gorillaProject, viewerId);
+      if (resumingQueue && (detail.card.role === "done" || detail.card.role === "cancelled" || detail.card.role === "canceled")) {
+        throw new HostError("conflict", "排队期间猩球原单已完成或取消。可以归档这张工单，或恢复原单后重试。");
+      }
+      return toWorkItemDetail(detail);
+    }
     return this.request(async () => {
       const client = await this.plane.client(source);
       if (!client || this.plane.current?.identityId !== viewerId) throw new HostError("conflict", "请使用发起接单时的 Plane 账号。");
@@ -231,11 +241,29 @@ export class TeamBoardHost {
     });
   }
 
-  planeBotTarget(): { source: string; viewerId: string } | null {
+  planeBotTarget(source?: string): { source: string; viewerId: string } | null {
+    if (source && gorillaProjectFromSource(source)) {
+      const robot = this.gorilla?.cachedIdentity();
+      return robot ? { source, viewerId: robot.id } : null;
+    }
     const row = this.plane.current;
-    if (!row?.selected || !row.identityId) return null;
-    const { workspace, project } = row.selected;
-    return { source: `${row.server}${PLANE_BOARD_API}/workspaces/${workspace}/projects/${project}`, viewerId: row.identityId };
+    if (row?.selected && row.identityId) {
+      const { workspace, project } = row.selected;
+      return { source: `${row.server}${PLANE_BOARD_API}/workspaces/${workspace}/projects/${project}`, viewerId: row.identityId };
+    }
+    if (!source) {
+      const robot = this.gorilla?.cachedIdentity();
+      if (robot) return { source: GORILLA_SOURCE_PREFIX, viewerId: robot.id };
+    }
+    return null;
+  }
+
+  async resolveBotTarget(source?: string): Promise<{ source: string; viewerId: string } | null> {
+    if (source && gorillaProjectFromSource(source)) {
+      const robot = await this.gorilla?.currentRobot();
+      return robot ? { source, viewerId: robot.id } : null;
+    }
+    return this.planeBotTarget(source);
   }
 
   linkPlaneBotTask(taskId: string, source: string, viewerId: string, item: PlaneContext & { id: string }, requestId: string): void {
@@ -263,6 +291,11 @@ export class TeamBoardHost {
   }
 
   startPlaneBotItem(source: string, itemId: string, viewerId: string, resultId?: string): Promise<PlaneWorkItemDetail> {
+    const gorillaProject = gorillaProjectFromSource(source);
+    if (gorillaProject) {
+      if (!this.gorilla) throw new HostError("runtime_error", "猩球办公接入不可用。");
+      return this.gorilla.startCardForRobot(itemId, gorillaProject, viewerId);
+    }
     return this.withPlaneBotClient(source, viewerId, async (client) => {
       await client.startBotItem(itemId, viewerId, resultId);
       const item = await client.workItem(itemId);
@@ -272,10 +305,30 @@ export class TeamBoardHost {
   }
 
   readPlaneBotFeedback(source: string, itemId: string, viewerId: string, resultId: string) {
+    const gorillaProject = gorillaProjectFromSource(source);
+    if (gorillaProject) {
+      if (!this.gorilla) throw new HostError("runtime_error", "猩球办公接入不可用。");
+      return this.gorilla.readCardForRobot(itemId, gorillaProject, viewerId).then(({ detail }) =>
+        detail.card.role === "done"
+          ? { status: "confirmed" as const, commentId: `gorilla-done:${resultId}` }
+          : { status: "waiting" as const },
+      );
+    }
     return this.withPlaneBotClient(source, viewerId, (client) => client.botFeedback(itemId, viewerId, resultId));
   }
 
   syncPlaneBotQuestion(source: string, itemId: string, viewerId: string, questionId: string, text: string, current: () => boolean) {
+    const gorillaProject = gorillaProjectFromSource(source);
+    if (gorillaProject) {
+      if (!this.gorilla) throw new HostError("runtime_error", "猩球办公接入不可用。");
+      return (async () => {
+        const { detail } = await this.gorilla!.readCardForRobot(itemId, gorillaProject, viewerId);
+        if (!current()) throw new HostError("conflict", "提问已回答或主控已更换。");
+        const alreadyPosted = (detail.comments ?? []).some((comment) => (comment.text ?? comment.content ?? "").trim() === text.trim());
+        if (!alreadyPosted) await this.gorilla!.commentCardForRobot(itemId, gorillaProject, viewerId, text);
+        return null;
+      })();
+    }
     return this.withPlaneBotClient(source, viewerId, (client) => {
       if (!current()) throw new HostError("conflict", "提问已回答或主控已更换。");
       return client.botQuestion(itemId, viewerId, questionId, text);
@@ -283,6 +336,11 @@ export class TeamBoardHost {
   }
 
   readPlaneBotArchiveStates(source: string, viewerId: string, itemIds: readonly string[]): Promise<Map<string, PlaneBotOriginalArchiveReason>> {
+    const gorillaProject = gorillaProjectFromSource(source);
+    if (gorillaProject) {
+      if (!this.gorilla) return Promise.resolve(new Map());
+      return this.gorilla.readArchiveStates(gorillaProject, viewerId, itemIds);
+    }
     return this.withPlaneBotClient(source, viewerId, async (client) => {
       const board = await client.projectBoard();
       if (board.viewerId !== viewerId) throw new HostError("conflict", "Plane 账号已变更，请刷新团队看板。");
@@ -310,7 +368,17 @@ export class TeamBoardHost {
     if (!current()) throw new HostError("conflict", "这份交付已变更，请重新验收。");
   }
 
-  finishPlaneBotItem(taskId: string, source: string, viewerId: string, itemId: string, resultId: string, text: string, current: () => boolean, _reconcile = false): Promise<string> {
+  finishPlaneBotItem(taskId: string, source: string, viewerId: string, itemId: string, resultId: string, text: string, current: () => boolean, reconcile = false): Promise<string> {
+    const gorillaProject = gorillaProjectFromSource(source);
+    if (gorillaProject) {
+      if (!this.gorilla) throw new HostError("runtime_error", "猩球办公接入不可用。");
+      return (async () => {
+        this.validatePlaneBotResult(taskId, source, viewerId, itemId, current);
+        const receipt = await this.gorilla!.submitCardForRobot(itemId, gorillaProject, viewerId, resultId, text, reconcile);
+        this.validatePlaneBotResult(taskId, source, viewerId, itemId, current);
+        return receipt;
+      })();
+    }
     return this.withPlaneBotClient(source, viewerId, async (client) => {
       this.validatePlaneBotResult(taskId, source, viewerId, itemId, current);
       // Plane atomically commits the status, comment and notification, and replays the receipt for this result on retry.
@@ -464,6 +532,15 @@ export class TeamBoardHost {
   reference(taskId: string): PlaneTaskReference | null {
     const link = this.link(taskId);
     if (!link) return null;
+    const gorillaProject = gorillaProjectFromSource(link.server);
+    if (gorillaProject) {
+      const url = gorillaCardUrl(gorillaProject, link.ticket_id);
+      if (link.plane_context) {
+        const context = JSON.parse(link.plane_context) as PlaneContext;
+        return { ...context, url };
+      }
+      return { url };
+    }
     const source = new URL(link.server);
     const match = /^\/api\/v1\/amo-team-board\/workspaces\/([a-z0-9_-]+)\/projects\/([a-f0-9-]+)$/i.exec(source.pathname);
     if (!match) return null;
@@ -508,6 +585,11 @@ export class TeamBoardHost {
   pendingBotContext(botId: string, jobId: string, query: PlaneContextQuery) {
     const job = this.host.store.db.prepare("SELECT source, viewer_id, item_id FROM plane_bot_jobs WHERE id = ? AND bot_id = ? AND manual_intake = 1 AND archived_at IS NULL AND declined_at IS NULL").get(jobId, botId) as { source: string; viewer_id: string; item_id: string } | undefined;
     if (!job) throw new HostError("not_found", "当前机器人没有这张工单。");
+    const gorillaProject = gorillaProjectFromSource(job.source);
+    if (gorillaProject) {
+      if (!this.gorilla) throw new HostError("runtime_error", "猩球办公接入不可用。");
+      return this.gorilla.cardContext(job.item_id, gorillaProject, job.viewer_id, query);
+    }
     return this.withPlaneBotClient(job.source, job.viewer_id, async (client) => {
       const { viewerId, ...context } = await client.workItemContext(job.item_id, query);
       if (viewerId !== job.viewer_id) throw new HostError("conflict", "请切换回接单时使用的 Plane 账号。");
@@ -516,6 +598,13 @@ export class TeamBoardHost {
   }
 
   context(taskId: string, query: PlaneContextQuery, url?: string) {
+    const linkedTaskId = planeManagedScope(this.host.store, taskId)?.root_task_id ?? taskId;
+    const link = this.link(linkedTaskId);
+    const gorillaProject = !url && link ? gorillaProjectFromSource(link.server) : null;
+    if (gorillaProject && link) {
+      if (!this.gorilla) throw new HostError("runtime_error", "猩球办公接入不可用。");
+      return this.gorilla.cardContext(link.ticket_id, gorillaProject, link.account, query);
+    }
     return this.readContext(taskId, url, async ({ client, ticketId }) => {
       const { viewerId, ...context } = await client.workItemContext(ticketId, query);
       return { viewerId, value: context };

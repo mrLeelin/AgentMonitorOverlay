@@ -31,6 +31,8 @@ function makeStore(path = ":memory:"): Store {
 
 function removePlaneManagedSchema(store: Store): void {
   store.db.exec(`
+    DROP TABLE gorilla_board_dispatches;
+    DROP TABLE local_gorilla_board_links;
     ALTER TABLE sessions DROP COLUMN pending_handoff;
     ALTER TABLE tasks DROP COLUMN lead_mode;
     DROP TABLE plane_bot_run_queue;
@@ -115,7 +117,7 @@ describe("Store", () => {
     const old = makeStore(path);
     const { ws, task } = seed(old);
     old.updateTask(task.id, { column: "done" });
-    old.db.exec("ALTER TABLE plane_bot_jobs DROP COLUMN start_branch; ALTER TABLE sessions DROP COLUMN pending_handoff; ALTER TABLE tasks DROP COLUMN lead_mode; DROP TABLE plane_bot_run_queue; DELETE FROM schema_migrations WHERE version >= 49;");
+    old.db.exec("DROP TABLE gorilla_board_dispatches; DROP TABLE local_gorilla_board_links; ALTER TABLE plane_bot_jobs DROP COLUMN start_branch; ALTER TABLE sessions DROP COLUMN pending_handoff; ALTER TABLE tasks DROP COLUMN lead_mode; DROP TABLE plane_bot_run_queue; DELETE FROM schema_migrations WHERE version >= 49;");
     const add = old.db.prepare(`INSERT INTO plane_bot_jobs
       (id, request_id, source, viewer_id, item_id, bot_id, workspace_id, prompt, item_data, manual_intake, root_task_id, sent_result_id, archived_at)
       VALUES (?, ?, 'source', 'viewer', ?, 'bot', ?, '', '{}', 1, ?, ?, ?)`);
@@ -137,7 +139,7 @@ describe("Store", () => {
     const old = makeStore(path);
     const workspace = old.addWorkspace({ path: "C:/sandbox/local", name: "local" });
     const legacy = old.createTask({ title: "旧主控", workspaceId: workspace.id, lead: true });
-    old.db.exec("ALTER TABLE plane_bot_jobs DROP COLUMN start_branch; ALTER TABLE sessions DROP COLUMN pending_handoff; ALTER TABLE tasks DROP COLUMN lead_mode; DELETE FROM schema_migrations WHERE version >= 50;");
+    old.db.exec("DROP TABLE gorilla_board_dispatches; DROP TABLE local_gorilla_board_links; ALTER TABLE plane_bot_jobs DROP COLUMN start_branch; ALTER TABLE sessions DROP COLUMN pending_handoff; ALTER TABLE tasks DROP COLUMN lead_mode; DELETE FROM schema_migrations WHERE version >= 50;");
     open.pop()!.close();
 
     const store = makeStore(path);

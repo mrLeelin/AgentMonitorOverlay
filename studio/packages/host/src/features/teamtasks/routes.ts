@@ -1,4 +1,4 @@
-import { TEAM_TASK_BODY_LIMIT, type PlaneBotApproval, type PlaneBotDecision, type PlaneBotIntake, type PlaneBotPlanChoice, type PlaneBotReplan, type PlaneOriginalReviewAction, type PlanePersonalDraft, type PlaneTaskDraft, type PlaneUnityReviewInput, type PlaneWorkItemChange, type TeamBoardChange, type TeamTaskChange } from "@amo-studio/protocol";
+import { TEAM_TASK_BODY_LIMIT, type GorillaCardIntakeCheck, type PlaneBotApproval, type PlaneBotDecision, type PlaneBotIntake, type PlaneBotPlanChoice, type PlaneBotReplan, type PlaneOriginalReviewAction, type PlanePersonalDraft, type PlaneTaskDraft, type PlaneUnityReviewInput, type PlaneWorkItemChange, type TeamBoardChange, type TeamTaskChange } from "@amo-studio/protocol";
 import { HostError } from "../../core/shared.js";
 import { bytes, FileReply, obj, route, type Route } from "../../http/route.js";
 import type { HostService } from "../../service.js";
@@ -6,7 +6,13 @@ import type { HostService } from "../../service.js";
 export function teamTasksRoutes(service: HostService): Route[] {
   const board = service.teamTasks.board;
   const bots = service.teamTasks.planeBots;
+  const gorilla = service.teamTasks.gorilla;
   return [
+    route("POST /api/team-board/gorilla/connect", ({ body }) => gorilla.connect(obj(body).key)),
+    route("GET /api/team-board/gorilla/status", () => gorilla.status()),
+    route("POST /api/team-board/gorilla/cards/:itemId/validate", ({ params, body }) => bots.validateGorillaIntake(params.itemId, obj(body) as unknown as GorillaCardIntakeCheck)),
+    route("GET /api/team-board/gorilla/projects", () => gorilla.projects()),
+    route("GET /api/team-board/gorilla/local/:id/reference", ({ params }) => gorilla.reference(params.id)),
     route("GET /api/team-board", () => board.snapshot()),
     route("GET /api/team-board/plane", () => board.connection()),
     route("POST /api/team-board/plane/connect", ({ body }) => {
@@ -27,7 +33,7 @@ export function teamTasksRoutes(service: HostService): Route[] {
     route("POST /api/team-board/plane/resolve-item", ({ body }) => board.resolveWorkItem((body as { url?: unknown } | undefined)?.url)),
     route("GET /api/team-board/plane/work-items/:id", ({ params }) => board.workItem(params.id)),
     route("POST /api/team-board/plane/work-items/:id", ({ params, body }) => board.changeWorkItem(params.id, body as PlaneWorkItemChange)),
-    route("GET /api/team-board/plane/work-items/:id/bot", ({ params }) => bots.forItem(params.id)),
+    route("GET /api/team-board/plane/work-items/:id/bot", ({ params, query }) => bots.forItem(params.id, query.get("source") ?? undefined)),
     route("POST /api/team-board/plane/work-items/:id/bot", ({ params, body }) => bots.intake(params.id, body as PlaneBotIntake)),
     route("POST /api/team-board/plane/work-items/:id/bot/approve", ({ params, body }) => bots.approve(params.id, body as PlaneBotApproval)),
     route("POST /api/team-board/plane/work-items/:id/bot/decline", ({ params, body }) => bots.decline(params.id, body as PlaneBotDecision)),

@@ -119,6 +119,7 @@ export const KV_KEYS: readonly KvKey[] = [
   { key: "plane-bot.shared-unity:", scope: "task", owner: "store/plane-bot.ts", what: "新 Unity 工单启用单执行树、受限执行与共享验收" },
   { key: "plane-bot.shared-tree:", scope: "task", owner: "store/plane-bot.ts", what: "工单批准时给总主控建一棵执行树，主控和下级执行卡都在其中" },
   { key: "plane-bot.self-test:", scope: "task", owner: "store/plane-bot.ts", what: "隔离自测任务所属的 Plane 工单任务，用于隔离工具权限和回传证据" },
+  { key: "team-board:gorilla-robot", scope: "global", owner: "features/teamtasks/gorilla-board.ts", what: "猩球办公已连接机器人的缓存身份，与本机凭据钥匙摘要绑定" },
   // 远程
   { key: "remote.enabled", scope: "global", owner: "features/remote/service.ts", what: "远程为哪个账号打开（默认关闭）" },
   { key: "remote.pairs", scope: "global", owner: "features/remote/service.ts", what: "配对的设备" },

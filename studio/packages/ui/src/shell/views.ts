@@ -13,7 +13,7 @@ import type { LeadAttentionTarget } from "../bots/lead-navigation.js";
 export type View =
   | { kind: "board" }
   | { kind: "bots"; botId?: string; groupId?: string; chat?: "empty-home" | "new"; initialText?: string; nav?: number }
-  | { kind: "team"; configure?: boolean; originalUrl?: string }
+  | { kind: "team"; gorillaProject?: string; gorillaItem?: string }
   /** `callout`: a question on the canvas to open (from Focus, 画布审阅 2026-10-27); `nav` changes with each ask. */
   | { kind: "canvas"; topicId?: string; taskId?: string; attention?: LeadAttentionTarget; callout?: string; nav?: number; back?: View }
   /** 全景 (设置 → 测试功能, 2026-11-01): the topic in scope as a tilted map, one lane per task. */

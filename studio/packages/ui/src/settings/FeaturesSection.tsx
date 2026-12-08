@@ -54,8 +54,8 @@ export function FeaturesSection({ link, disabled, teamTasksEnabled, teamAutoSend
           <label className="settings-row feature-row">
             <input type="checkbox" role="switch" checked={teamTasksEnabled} disabled={busy} onChange={(e) => void save({ teamTasksEnabled: e.target.checked })} data-testid="feature-teamtasks" />
             <span className="feature-text">
-              <span className="settings-label">团队任务 <span className="settings-pill">Plane</span></span>
-              <span className="settings-hint">在左栏显示团队看板，并允许 AI 读取 Plane 原单。关闭后，已保存的连接和原单关联会保留。</span>
+              <span className="settings-label">团队任务 <span className="settings-pill">猩球办公</span></span>
+              <span className="settings-hint">在左栏显示猩球办公项目看板。关闭后，已保存的连接和原单关联会保留。</span>
             </span>
           </label>
         )}

@@ -89,24 +89,12 @@ test("takes three Plane tickets with one bot and opens each from its sidebar", a
     await own.api("PUT", "/api/settings", { teamTasksEnabled: true });
     await own.api("POST", "/api/team-board/plane/connect", { server: `http://127.0.0.1:${fixture.remotePort}`, token: fixture.token });
     await own.api("POST", "/api/team-board/plane/select", { workspace: "demo", project: fixture.projectId });
-    const scope = page.getByRole("navigation", { name: "范围" });
     const botNav = page.getByTestId("bots-nav").locator(`[data-bot-id="${bot.id}"]`);
-    const intake = page.getByRole("dialog", { name: "交给 Bot" });
+    const source = `http://127.0.0.1:${fixture.remotePort}${fixture.api}`;
     for (const item of fixture.workItems) {
-      await scope.getByTestId(`scope-ws-${scopedWorkspace.name}`).click();
-      await scope.getByRole("button", { name: "团队任务", exact: true }).click();
-      await page.getByRole("button", { name: new RegExp(item.title) }).click();
-      await page.getByRole("button", { name: "交给 Bot", exact: true }).click();
-      await intake.getByRole("group", { name: "接单机器人" }).getByRole("button", { name: bot.name }).click();
-      await intake.getByRole("button", { name: "下一步" }).click();
-      const projects = intake.getByRole("group", { name: "本地 Git 项目" });
-      await expect(projects.getByRole("button", { name: /PlaneIntakeSource/ })).toBeVisible();
-      const executionProject = projects.getByRole("button", { name: /MultiPlaneProject/ });
-      await expect(executionProject).toBeVisible();
-      if (item === fixture.item) await capture(own, info, "plane-intake-all-projects-from-project-scope");
-      await executionProject.click();
-      await intake.getByRole("button", { name: "开始接单" }).click();
-      await expect(intake).toHaveCount(0, { timeout: 25_000 });
+      await own.api("POST", `/api/team-board/plane/work-items/${item.id}/bot`, {
+        source, viewerId: fixture.viewerId, botId: bot.id, workspaceId: workspace.id, useWorktree: true,
+      });
     }
     const getJobs = () => Promise.all(fixture.workItems.map((item) => own.api<PlaneBotJob>("GET", `/api/team-board/plane/work-items/${item.id}/bot`)));
     await expect.poll(async () => (await getJobs()).map((job) => job.state)).toEqual(["executing", "executing", "queued"]);
@@ -170,28 +158,10 @@ for (const useWorktree of [true, false]) test(`starts on the selected intake bra
     await own.api("POST", "/api/team-board/plane/connect", { server: `http://127.0.0.1:${fixture.remotePort}`, token: fixture.token });
     await own.api("POST", "/api/team-board/plane/select", { workspace: "demo", project: fixture.projectId });
     const getJob = () => own.api<PlaneBotJob>("GET", `/api/team-board/plane/work-items/${fixture.itemId}/bot`);
-    await page.getByRole("navigation", { name: "范围" }).getByRole("button", { name: "团队任务", exact: true }).click();
-    await page.getByRole("button", { name: new RegExp(fixture.title) }).click();
-    await page.getByRole("button", { name: "交给 Bot", exact: true }).click();
-    const intake = page.getByRole("dialog", { name: "交给 Bot" });
-    await intake.getByRole("group", { name: "接单机器人" }).getByRole("button", { name: bot.name }).click();
-    await intake.getByRole("button", { name: "下一步" }).click();
-    await intake.getByRole("group", { name: "本地 Git 项目" }).getByRole("button", { name: /PlaneBranchProject/ }).click();
-    const branches = intake.getByRole("combobox", { name: "起始分支" });
-    await expect(branches).toHaveValue(originalBranch);
-    await branches.selectOption(startBranch);
-    const worktree = intake.getByRole("checkbox", { name: "创建独立工作树（worktree）" });
-    await expect(worktree).toBeChecked();
-    if (!useWorktree) {
-      await intake.evaluate((element) => { element.style.width = "500px"; document.documentElement.dataset.theme = "dark"; });
-      await worktree.uncheck();
-      await worktree.scrollIntoViewIfNeeded();
-      await expect(branches).toBeInViewport();
-      await expect(intake.getByText(`开工时把项目原目录切换到「${startBranch}」。接单后无法更改。`)).toBeVisible();
-    }
-    await capture(own, info, useWorktree ? "plane-intake-start-branch-worktree" : "plane-intake-start-branch-original");
     expect(git(workspace.path, "branch", "--show-current")).toBe(originalBranch);
-    await intake.getByRole("button", { name: "开始接单" }).click();
+    await own.api("POST", `/api/team-board/plane/work-items/${fixture.itemId}/bot`, {
+      source: `http://127.0.0.1:${fixture.remotePort}${fixture.api}`, viewerId: fixture.viewerId, botId: bot.id, workspaceId: workspace.id, useWorktree, startBranch,
+    });
     await expect.poll(getJob).toMatchObject({ mode: "managed", useWorktree, startBranch, baseCommit: selectedCommit, rootTaskId: expect.any(String) });
     const rootId = (await getJob()).rootTaskId!;
     const lead = await firstSession(own, rootId);
@@ -226,46 +196,10 @@ for (const useWorktree of [true, false]) test(`keeps a manual Plane job in its $
     await studio.api("POST", "/api/team-board/plane/connect", { server: `http://127.0.0.1:${remotePort}`, token });
     await studio.api("POST", "/api/team-board/plane/select", { workspace: "demo", project: projectId });
     const getJob = () => own.api<PlaneBotJob>("GET", `/api/team-board/plane/work-items/${itemId}/bot`);
-    await page.getByRole("navigation", { name: "范围" }).getByRole("button", { name: "团队任务", exact: true }).click();
-    await page.getByRole("button", { name: new RegExp(title) }).click();
-    await page.getByRole("button", { name: "交给 Bot", exact: true }).click();
-    const intake = page.getByRole("dialog", { name: "交给 Bot" });
-    const beforeResize = await intake.boundingBox();
-    if (!beforeResize) throw new Error("接单弹窗不可见");
-    await page.mouse.move(beforeResize.x + beforeResize.width - 3, beforeResize.y + beforeResize.height - 3);
-    await page.mouse.down();
-    await page.mouse.move(beforeResize.x + beforeResize.width + 100, beforeResize.y + beforeResize.height + 60, { steps: 5 });
-    await page.mouse.up();
-    await expect.poll(async () => (await intake.boundingBox())?.width ?? 0).toBeGreaterThan(beforeResize.width);
-    await intake.getByLabel("搜索机器人").fill("发机人");
-    await intake.getByRole("group", { name: "接单机器人" }).getByRole("button", { name: "发布机器人" }).click();
-    await intake.getByRole("button", { name: "下一步" }).click();
-    await intake.getByPlaceholder("搜索项目名称").fill("PlaneProject");
-    await intake.getByRole("group", { name: "本地 Git 项目" }).getByRole("button", { name: /PlaneManualProject/ }).click();
-    await expect(intake.getByRole("button", { name: "开始接单" })).toBeEnabled();
-    const worktree = intake.getByRole("checkbox", { name: "创建独立工作树（worktree）" });
-    await expect(worktree).toBeChecked();
-    if (!useWorktree) {
-      await worktree.uncheck();
-      await expect(intake.getByText("执行任务直接使用项目原目录，改动会留在该目录。接单后无法更改。")).toBeVisible();
-    }
-    await capture(own, info, useWorktree ? "plane-manual-intake" : "plane-manual-intake-project");
-    if (!useWorktree) {
-      const priorWidth = await intake.evaluate((element) => {
-        const original = element.style.width;
-        element.style.width = "500px";
-        document.documentElement.dataset.theme = "dark";
-        return original;
-      });
-      await expect(worktree).toBeVisible();
-      await expect(intake.getByRole("button", { name: "开始接单" })).toBeInViewport({ ratio: 1 });
-      await capture(own, info, "plane-manual-intake-project-dark-narrow");
-      await intake.evaluate((element, width) => {
-        element.style.width = width;
-        document.documentElement.dataset.theme = "light";
-      }, priorWidth);
-    }
-    await intake.getByRole("button", { name: "开始接单" }).click();
+    await own.api("POST", `/api/team-board/plane/work-items/${itemId}/bot`, {
+      source: `http://127.0.0.1:${remotePort}${fixture.api}`, viewerId: fixture.viewerId, botId: bot.id, workspaceId: workspace.id, useWorktree,
+    });
+    await botRow.getByRole("button", { name: bot.name, exact: true }).getByText(bot.name, { exact: true }).click();
     await expect.poll(async () => {
       const record = await getJob();
       return record?.error || record;

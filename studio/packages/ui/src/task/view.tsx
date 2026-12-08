@@ -32,7 +32,7 @@ export const taskView: ViewDef<"task"> = {
         onBack={() => setView(back.view)}
         onOpenTask={(taskId, sessionId) => setView({ kind: "task", taskId, ...(sessionId ? { sessionId } : {}), back: view.back })}
         onOpenCanvas={(topicId, taskId, review, sessionId) => setView(leadCanvasView(topicId, taskId, review, { ...view, ...(sessionId ? { sessionId } : {}) }))}
-        onOpenPlaneOriginal={(originalUrl) => setView({ kind: "team", originalUrl })}
+        onOpenGorillaOriginal={(reference) => setView({ kind: "team", gorillaProject: reference.projectId, gorillaItem: reference.itemId })}
       />
     );
   },

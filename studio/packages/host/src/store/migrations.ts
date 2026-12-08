@@ -628,4 +628,32 @@ export const MIGRATIONS: readonly Migration[] = [
   `
   ALTER TABLE plane_bot_jobs ADD COLUMN start_branch TEXT;
   `,
+  // 54: One local task per original Gorilla board item, with its source available after disconnecting.
+  `
+  CREATE TABLE IF NOT EXISTS local_gorilla_board_links (
+    task_id TEXT PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE,
+    project_id TEXT NOT NULL,
+    item_id TEXT NOT NULL,
+    project_name TEXT NOT NULL,
+    item_key TEXT NOT NULL,
+    title TEXT NOT NULL,
+    UNIQUE(project_id, item_id)
+  );
+  `,
+  // 55: Keep the local appointment and confirmation of the remote claim across restarts.
+  `
+  CREATE TABLE IF NOT EXISTS gorilla_board_dispatches (
+    project_id TEXT NOT NULL,
+    item_id TEXT NOT NULL,
+    task_id TEXT NOT NULL UNIQUE REFERENCES tasks(id) ON DELETE CASCADE,
+    robot_id TEXT NOT NULL,
+    term_id TEXT NOT NULL,
+    generation INTEGER NOT NULL,
+    project_name TEXT NOT NULL,
+    item_key TEXT NOT NULL,
+    title TEXT NOT NULL,
+    started INTEGER NOT NULL DEFAULT 0 CHECK (started IN (0, 1)),
+    PRIMARY KEY(project_id, item_id)
+  );
+  `,
 ];

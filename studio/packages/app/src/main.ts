@@ -1,5 +1,5 @@
 import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, Menu, nativeImage, nativeTheme, powerMonitor, powerSaveBlocker, screen, shell, Tray } from "electron";
-import { installTeamPlaneView } from "./team-plane-view.js";
+import { installTeamGorillaView } from "./team-gorilla-view.js";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { connectHost, HostStartError, keepHostAlive, putHostJson, readHostJson, requestShutdown, stopHost, waitForExit, type HostConnection, type HostLinkOptions } from "./host-link.js";
@@ -354,7 +354,7 @@ if (!app.requestSingleInstanceLock() || quitAsked(process.argv)) {
   });
 
   ipcMain.handle("amo:host", () => (host ? { url: host.url, token: host.token } : null));
-  installTeamPlaneView(() => mainWindow);
+  installTeamGorillaView(() => mainWindow);
   ipcMain.handle("amo:save-team-task-attachment", async (event, ticketId: unknown, fileId: unknown, name: unknown, board?: unknown, taskId?: unknown) => {
     const win = BrowserWindow.fromWebContents(event.sender);
     const connection = host;

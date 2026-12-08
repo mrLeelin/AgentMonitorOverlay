@@ -320,7 +320,64 @@ export class TeamBoardClient {
   }
 }
 
+export const GORILLA_BOARD_ORIGIN = "https://workbench.dxx.cn";
+export const GORILLA_SOURCE_PREFIX = `${GORILLA_BOARD_ORIGIN}/ai/board/projects/`;
+export const GORILLA_PROJECT_ID_PATTERN = /^pj_[a-z0-9]{6,24}$/;
+export const GORILLA_ITEM_ID_PATTERN = /^cd_[a-z0-9]{6,24}$/;
+
+export function gorillaBoardSource(projectId: string): string {
+  return `${GORILLA_SOURCE_PREFIX}${projectId}`;
+}
+
+export function gorillaProjectFromSource(source: string): string | null {
+  if (!source.startsWith(GORILLA_SOURCE_PREFIX)) return null;
+  const projectId = source.slice(GORILLA_SOURCE_PREFIX.length);
+  return GORILLA_PROJECT_ID_PATTERN.test(projectId) ? projectId : null;
+}
+
+export interface GorillaBoardProject {
+  id: string;
+  name: string;
+}
+
+export interface GorillaBoardReference {
+  projectId: string;
+  projectName: string;
+  itemId: string;
+  key: string;
+  title: string;
+}
+
+export interface GorillaRobotStatus {
+  robot: { id: string; name: string } | null;
+  projects: GorillaBoardProject[];
+  error: string;
+}
+
+export interface GorillaCardSelection {
+  projectId: string;
+  itemId: string;
+  key: string;
+  title: string;
+  role: string;
+  assignee: { id: string; kind: string; name: string } | null;
+}
+
+export interface GorillaCardIntakeCheck {
+  projectId: string;
+  robotId: string;
+  botId: string;
+  workspaceId: string;
+  useWorktree?: boolean;
+  startBranch?: string;
+}
+
 export interface TeamBoardHostRoutes {
+  "POST /api/team-board/gorilla/connect": { req: { key: string }; res: GorillaRobotStatus };
+  "GET /api/team-board/gorilla/status": { req: void; res: GorillaRobotStatus };
+  "POST /api/team-board/gorilla/cards/:itemId/validate": { req: GorillaCardIntakeCheck; res: { ok: true; needsAssign: boolean; existing: boolean } };
+  "GET /api/team-board/gorilla/projects": { req: void; res: { projects: GorillaBoardProject[] } };
+  "GET /api/team-board/gorilla/local/:id/reference": { req: void; res: GorillaBoardReference | null };
   "GET /api/team-board": { req: void; res: TeamBoardSnapshot };
   "GET /api/team-board/plane": { req: void; res: PlaneBoardConnection };
   "POST /api/team-board/plane/connect": { req: { server: string; token: string }; res: PlaneBoardConnection };

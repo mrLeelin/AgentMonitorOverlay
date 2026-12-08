@@ -28,6 +28,8 @@
 
 ## 还开着的事
 
+- 左栏「团队任务」内嵌猩球原页并移除历史 Plane 看板代码；「团队任务设置」只保留单把猩球机器人钥匙（自动保存），右键卡片接入标准 Bot 工单向导（按单选机器人、本地项目与独立工作树）。源码版待人在会话空闲后加载并登录猩球实测。见 `plans/gorilla-board-team-tasks.md`。
+
 - 普通任务开启独立工作树时默认稀疏检出，可在「分支与工作树」选择完整检出。「设置 → 数据与维护 → 工作树管理」显示 AMO 工作树、占用与释放时间。强制删除由 Host 后台处理，列表显示状态和重试入口。Plane 工单回收设置也在此页。已接入工单保留历史，恢复专题可重建已回收的执行树。源码版需在会话空闲时由人重启加载。方案见 `plans/done/worktree-settings.md`、`plans/plane-original-project-review.md`。
 
 - Antigravity（反重力）已接入，本机已安装 `agy.exe` v1.5.22，终端接管和分支暂不支持。包括 Antigravity、Pi 和 DeepSeek API 直连在内的本机模型，已统一开放主控和 Plane 接单入口。方案见 `plans/bot-topic-leads.md`，源码版待会话空闲后手动重启 Host，真实 Plane 工单待验收。
