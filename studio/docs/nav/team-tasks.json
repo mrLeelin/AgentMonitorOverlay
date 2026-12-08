@@ -33,6 +33,7 @@
       { "label": "共享 Unity 验收排队与录像证据", "path": "studio/packages/host/src/features/teamtasks/plane-unity-review.ts", "anchor": "export class PlaneUnityReviews" },
       { "label": "Unity 人工最终验收前核对本版机器人报告", "path": "studio/packages/host/src/features/teamtasks/plane-bot-jobs.ts", "anchor": "assertSharedUnityAcceptance(" },
       { "label": "总主控排队运行、读取实测并生成验收文档", "path": "studio/packages/host/src/features/teamtasks/plane-bot-jobs.ts", "anchor": "async verifyUnityByBot(" },
+      { "label": "普通任务核对候选提交、复用验收树并读取本任务证据", "path": "studio/packages/host/src/features/teamtasks/plane-bot-jobs.ts", "anchor": "async verifyUnityForTask(" },
       { "label": "PlayMode 候选自动排队", "path": "studio/packages/host/src/features/teamtasks/plane-bot-jobs.ts", "anchor": "private async notifyUnityBot(" },
       { "label": "回查 Unity 断言、帧和耗时", "path": "studio/scripts/review-unity-evidence.mjs", "anchor": "async function main()" },
       { "label": "Unity 失败日志诊断与主控只读分页读取", "path": "studio/packages/host/src/features/teamtasks/plane-unity-diagnostics.ts", "anchor": "export async function readUnityFailureDiagnostics(" },

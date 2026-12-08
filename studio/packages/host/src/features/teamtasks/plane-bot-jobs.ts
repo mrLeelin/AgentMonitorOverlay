@@ -17,6 +17,9 @@ import { reviewRoot } from "./plane-original-review-git.js";
 import { PlaneOriginalSelfTest } from "./plane-original-self-test.js";
 import { PlaneUnityReviews, type UnityCandidate } from "./plane-unity-review.js";
 import { resolveUnityLayout } from "./plane-unity-layout.js";
+import { canVerifyTaskUnity, taskUnityCandidate } from "./task-unity-review.js";
+import { sequenceTestName } from "./plane-unity-sequence.js";
+import { currentMessagePurpose } from "../../runtime/message-purpose.js";
 
 type JobRow = {
   manual_intake: number;
@@ -410,6 +413,38 @@ export class PlaneBotJobs {
     return !!scope && taskId === scope.root_task_id && usesPlaneSharedCheckout(this.store, scope);
   }
 
+  canVerifyTaskUnity(sessionId: string): boolean {
+    return process.platform === "win32" && canVerifyTaskUnity(this.store, sessionId);
+  }
+
+  async verifyUnityForTask(sessionId: string, input: Extract<BotUnityVerification, { action: "status" | "log" | "start" }> & { commit?: string }) {
+    const { candidate, changes, mayStart } = taskUnityCandidate(this.store, sessionId);
+    if (input.action === "log") return this.unityReviews.readRunLog(candidate, input);
+    if (input.action === "start") {
+      if (!mayStart || currentMessagePurpose(this.store, sessionId) === "inquiry") throw new HostError("read_only", "只读会话或只读询问不能启动 Unity 验收。");
+      if (input.commit !== candidate.commit) throw new HostError("conflict", "候选提交与本会话的当前 Git 提交不一致。请先用 status 核对完整提交号。");
+      try {
+        if (!sequenceTestName(input.method)) throw new Error();
+      } catch {
+        throw new HostError("bad_request", "普通任务请填写 UnityTests.PlayMode.命名空间.类.方法，用真实 PlayMode 测试输出验收证据。");
+      }
+      if (changes.length) throw new HostError("conflict", "任务执行目录有未提交改动，请保留现场并请用户确认候选版本。");
+      const editor = this.unityReviews.botEditor(candidate);
+      const runId = this.unityReviews.enqueue(candidate, { ...candidate, editor, method: input.method, buildTarget: input.buildTarget, seconds: input.seconds }, true);
+      return { runId, resultId: candidate.resultId, commit: candidate.commit };
+    }
+    const review = this.unityReviews.view(candidate), outcome = await this.unityReviews.botOutcome(candidate);
+    let blocked: string | undefined, videoPath: string | undefined;
+    try { this.unityReviews.assertTaskWorktree(candidate); }
+    catch (error) { blocked = error instanceof Error ? error.message : "共享验收树不可用。"; }
+    if (outcome?.video) {
+      try { videoPath = this.unityReviews.media(candidate.taskId, outcome.id, "video").path; } catch { /* The run may have no saved recording to open. */ }
+    }
+    return { resultId: candidate.resultId, commit: candidate.commit, outcome, videoPath, blocked, position: review?.position,
+      history: review?.history.slice(0, 20), dirtyPaths: changes.slice(0, 12).map((row) => row.slice(3)),
+      ...(changes.length ? { message: "任务执行目录有未提交改动，当前提交不包含这些改动。请保留现场并请用户确认候选版本。" } : {}) };
+  }
+
   private unityReportKey(jobId: string, resultId: string, commit: string): string { return `plane-unity.bot-report:${jobId}:${resultId}:${commit}`; }
 
   private botUnityReport(jobId: string, resultId: string, commit: string): BotReportReceipt | undefined {
@@ -713,6 +748,13 @@ export class PlaneBotJobs {
       if (job) this.changed(job.item_id, job.task_id, job.root_task_id);
     };
     this.unityReviews = new PlaneUnityReviews(() => host.store, (run) => {
+      if (run.executionSessionId) {
+        try {
+          const { candidate, changes, mayStart } = taskUnityCandidate(host.store, run.executionSessionId);
+          return mayStart && !changes.length && candidate.jobId === run.jobId && candidate.taskId === run.taskId && candidate.path === run.path &&
+            candidate.workspaceId === run.workspaceId && candidate.resultId === run.resultId && candidate.commit === run.commit;
+        } catch { return false; }
+      }
       const job = this.findJob(run.jobId), scope = job && this.originalScope(job);
       if (!scope || scope.taskId !== run.taskId || scope.path !== run.path || run.base !== undefined && scope.base !== run.base) return false;
       // The current lead's own turn (read-only; it may be the one that just started this run) does not make the run stale.
@@ -726,7 +768,7 @@ export class PlaneBotJobs {
           if (!(error instanceof HostError)) console.warn("Could not notify Plane Unity verification:", error);
         });
       });
-    }, () => host.teamTasksEnabled());
+    }, (run) => !!run.executionSessionId || host.teamTasksEnabled());
     this.originalReviews = new PlaneOriginalReviews(host, changed, new PlaneOriginalSelfTest(host),
       (scope, resultId, commit) => this.unityReviews.proof({ jobId: scope.id, taskId: scope.taskId, resultId, commit }));
     feedback.canResumeRework = (botId, jobId) => this.hasSlot(botId, jobId);

@@ -11,7 +11,7 @@ import { readUnityFailureDiagnostics } from "./plane-unity-diagnostics.js";
 import { encodeSequence, runSequenceEditor, sequenceEditorEnv, sequenceTestName, verifySequenceResults } from "./plane-unity-sequence.js";
 import { archiveSequenceEditorOutput, restoreTrackedEditorModifications } from "./plane-unity-generated.js";
 
-export type UnityLaunch = { runId?: string; cwd: string; editor: string; buildTarget?: PlaneUnityBuildTarget; method?: string; seconds: number; commit: string; automated?: true; expectedChecks?: number };
+export type UnityLaunch = { runId?: string; cwd: string; editor: string; buildTarget?: PlaneUnityBuildTarget; method?: string; seconds: number; commit: string; automated?: true; expectedChecks?: number; preserveTrackedEdits?: true };
 export type UnityProcessState = { state: "opening" | "recording" | "playing" | "ready" | "failed"; editorPid?: number; video?: true; awaitingRecord?: true; message?: string; failureStage?: PlaneUnityRun["failureStage"]; timings?: PlaneUnityTimings };
 const exec = promisify(execFile);
 const shell = (code: string) => exec("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", code], { windowsHide: true, timeout: 8000 });
@@ -251,7 +251,7 @@ export async function runUnityReviewProcess(dir: string): Promise<void> {
   if (sequenceStarted || editor?.pid) {
     try {
       await archiveSequenceEditorOutput(spec.cwd, spec.commit, dir);
-      await restoreTrackedEditorModifications(spec.cwd, spec.commit, join(dir, "editor-modified"));
+      if (!spec.preserveTrackedEdits) await restoreTrackedEditorModifications(spec.cwd, spec.commit, join(dir, "editor-modified"));
     }
     catch (error) {
       const detail = error instanceof Error ? error.message.slice(0, 600) : String(error).slice(0, 600);

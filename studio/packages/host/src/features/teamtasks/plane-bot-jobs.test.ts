@@ -10,7 +10,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import * as gitReview from "../gitreview/git.js";
 import { CodexRuntime } from "../../runtime/codex/codex-runtime.js";
 import { queueMessagePurpose, startTurnPurpose } from "../../runtime/message-purpose.js";
-import { HostError } from "../../core/shared.js";
+import { HostError, TEAM_TASKS_ENABLED_KEY } from "../../core/shared.js";
 import { FakeServers } from "../../runtime/codex/fake-servers.test-support.js";
 import { RpcError } from "../../runtime/codex/rpc-client.js";
 import { HostService } from "../../service.js";
@@ -142,6 +142,92 @@ function prepare(transport?: "overlay" | "native", projectSubdir?: string, legac
 
 const approvalTarget = { source, viewerId };
 const waitOptions = { timeout: 10_000 };
+
+it.skipIf(process.platform !== "win32")("starts and reads only the calling task's Unity commit without Plane, and never creates or cleans its shared tree", async () => {
+  const { host, jobs, repo, root, git, store, workspace, fetchPlane } = prepare(undefined, undefined, false);
+  store.setKv(TEAM_TASKS_ENABLED_KEY, "0");
+  for (const dir of ["Assets", "Packages", "ProjectSettings"]) mkdirSync(join(repo, "Game", dir), { recursive: true });
+  writeFileSync(join(repo, "Game", "Assets", "Zh.asset"), "baseline");
+  writeFileSync(join(repo, "Game", "Packages", "manifest.json"), "{}");
+  writeFileSync(join(repo, "Game", "ProjectSettings", "ProjectVersion.txt"), "m_EditorVersion: 6000.3.6f1\n");
+  const commitHere = (path: string) => {
+    gitAt(path, "add", "--", ".");
+    gitAt(path, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "-qm", "Unity fixture");
+    return gitAt(path, "rev-parse", "HEAD");
+  };
+  const base = commitHere(repo), worker = join(root, "worker");
+  git("worktree", "add", "--detach", worker, base);
+  writeFileSync(join(worker, "Game", "Assets", "Zh.asset"), "candidate");
+  const commit = commitHere(worker);
+  const task = store.createTask({ title: "普通任务", workspaceId: workspace.id });
+  const other = store.createTask({ title: "另一张任务", workspaceId: workspace.id });
+  const session = (taskId: string, cwd?: string) => store.createSession({ taskId, cwd, topicId: null, workspaceId: workspace.id, runtime: "codex",
+    profileId: "test", kind: "main", parentId: null, title: "执行", status: "idle", runtimeRef: null, writer: "workbench" });
+  const ownSession = session(task.id, worker);
+  const verification = (id: string) => amoToolsFor(host, { sessionId: id }).find((tool) => tool.name === "plane_unity_verification")!;
+  const tool = verification(ownSession.id), otherTool = verification(session(other.id).id);
+  const call = (args: Record<string, unknown>) => Promise.resolve(tool.run(args));
+  const value = (result: Awaited<ReturnType<typeof call>>) => JSON.parse((result.content[0] as { text: string }).text);
+  const method = "UnityTests.PlayMode.Fixture.Cases.Verify";
+  const editor = join(root, "Unity.exe");
+  writeFileSync(editor, "test fixture");
+  const editorVar = process.env.AMO_STUDIO_UNITY_EDITOR;
+  process.env.AMO_STUDIO_UNITY_EDITOR = editor;
+  cleanup.push(() => { if (editorVar === undefined) delete process.env.AMO_STUDIO_UNITY_EDITOR; else process.env.AMO_STUDIO_UNITY_EDITOR = editorVar; });
+
+  expect(value(await call({ action: "status" }))).toMatchObject({ commit, blocked: expect.stringContaining("缺失或不可用") });
+  expect(await call({ action: "start", method, commit: base })).toMatchObject({ isError: true, content: [{ text: expect.stringContaining("不一致") }] });
+  expect(await call({ action: "start", method, commit })).toMatchObject({ isError: true, content: [{ text: expect.stringContaining("缺失或不可用") }] });
+  expect(existsSync(join(root, "plane-unity"))).toBe(false);
+  expect(await call({ action: "start", method, commit, taskId: other.id })).toMatchObject({ isError: true });
+  expect(await call({ action: "report" })).toMatchObject({ isError: true });
+
+  const projectPathOnDisk = git("rev-parse", "--show-toplevel").replaceAll("/", "\\") + "\\Game";
+  const key = createHash("sha256").update(projectPathOnDisk.toLowerCase()).digest("hex").slice(0, 24);
+  const parent = join(root, "plane-unity", key), shared = join(parent, "worktree");
+  mkdirSync(parent, { recursive: true });
+  git("worktree", "add", "--detach", shared, base);
+  const zh = join(shared, "Game", "Assets", "Zh.asset");
+  writeFileSync(zh, "user change");
+  expect(await call({ action: "start", method, commit })).toMatchObject({ isError: true, content: [{ text: expect.stringContaining("Zh.asset") }] });
+  expect(readFileSync(zh, "utf8")).toBe("user change");
+  expect(gitAt(shared, "rev-parse", "HEAD")).toBe(base);
+  gitAt(shared, "restore", "Game/Assets/Zh.asset");
+  writeFileSync(join(worker, "Game", "Assets", "Zh.asset"), "uncommitted worker change");
+  expect(await call({ action: "start", method, commit })).toMatchObject({ isError: true, content: [{ text: expect.stringContaining("未提交") }] });
+  gitAt(worker, "restore", "Game/Assets/Zh.asset");
+
+  let runDirectory = "";
+  const launched = vi.fn((dir: string) => {
+    expect(JSON.parse(readFileSync(join(dir, "launch.json"), "utf8"))).toMatchObject({ commit, cwd: join(shared, "Game"), preserveTrackedEdits: true });
+    expect(readFileSync(zh, "utf8")).toBe("candidate");
+    writeFileSync(join(dir, "editor.log"), 'Fixture log for the ordinary task\nAMO_UNITY_RUN_READY\nAMO_UNITY_CHECK {"index":1,"passed":true,"observed":"Matched fixture"}\nAMO_UNITY_RUN_COMPLETE\n');
+    writeFileSync(join(dir, "status.json"), JSON.stringify({ state: "recording", editorPid: process.pid }));
+    runDirectory = dir;
+  });
+  Object.assign(jobs.unityReviews, { startProcess: launched });
+  const started = value(await call({ action: "start", method, commit }));
+  expect(started).toMatchObject({ commit, runId: expect.any(String) });
+  await vi.waitFor(async () => expect(value(await call({ action: "status" })).outcome).toMatchObject({ id: started.runId, commit, state: "recording" }), waitOptions);
+  expect(value(await call({ action: "start", method, commit })).runId).toBe(started.runId);
+  expect(await otherTool.run({ action: "log", runId: started.runId })).toMatchObject({ isError: true, content: [{ text: expect.stringContaining("找不到") }] });
+  expect(await otherTool.run({ action: "start", method, commit })).toMatchObject({ isError: true, content: [{ text: expect.stringContaining("不一致") }] });
+  const queued = value(await otherTool.run({ action: "start", method, commit: base }));
+  expect(value(await otherTool.run({ action: "status" }))).toMatchObject({ position: 1, outcome: { id: queued.runId, state: "queued" } });
+  writeFileSync(join(repo, "Game", "Assets", "advanced.txt"), "new version");
+  const advanced = commitHere(repo);
+  writeFileSync(join(runDirectory, "runtime.mp4"), "fixture recording bytes");
+  writeFileSync(join(runDirectory, "status.json"), JSON.stringify({ state: "ready", video: true }));
+  await vi.waitFor(async () => expect(value(await call({ action: "status" }))).toMatchObject({ videoPath: join(runDirectory, "runtime.mp4"),
+    outcome: { id: started.runId, commit, state: "ready", complete: true, checks: [{ index: 1, passed: true, observed: "Matched fixture" }] } }), waitOptions);
+  await vi.waitFor(async () => expect(value(await otherTool.run({ action: "status" }))).toMatchObject({ commit: advanced,
+    history: [expect.objectContaining({ id: queued.runId, commit: base, state: "failed" })] }), waitOptions);
+  expect(launched).toHaveBeenCalledTimes(1);
+  expect(value(await call({ action: "log", runId: started.runId }))).toMatchObject({ commit, runId: started.runId, content: expect.stringContaining("Fixture log") });
+  const mismatched = session(task.id, root);
+  expect(await verification(mismatched.id).run({ action: "start", method, commit })).toMatchObject({ isError: true });
+  expect(fetchPlane).not.toHaveBeenCalled();
+}, 45_000);
 
 async function proposeAsLead(
   host: HostService,

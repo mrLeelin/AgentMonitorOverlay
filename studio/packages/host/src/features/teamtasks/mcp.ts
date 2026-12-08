@@ -4,7 +4,7 @@ import { HostError } from "../../core/shared.js";
 import { fail, json, type AmoTool, type ToolContext } from "../../mcp/tool-kit.js";
 
 export function teamTasksTools({ caller, service }: ToolContext): AmoTool[] {
-  if (!service.teamTasksEnabled()) return [];
+  const planeEnabled = service.teamTasksEnabled();
   const url = z.string().max(512).optional().describe("Leave out for the current Studio task's linked original. To follow a parent, child or relation, pass its Plane URL.");
   const run = async (read: (taskId: string) => Promise<unknown>) => {
     const session = caller ? service.store.getSession(caller.sessionId) : null;
@@ -41,7 +41,34 @@ export function teamTasksTools({ caller, service }: ToolContext): AmoTool[] {
     tail: z.boolean().optional().describe("For action=log: when true (default if offset and query are omitted), read from the end of the file."),
     query: z.string().trim().min(1).max(200).optional().describe("For action=log: case-insensitive substring filter returning matching lines with line numbers."),
   });
+  const local = verification.pick({ method: true, seconds: true, buildTarget: true, runId: true, file: true, offset: true, limit: true, tail: true, query: true })
+    .extend({ action: z.enum(["status", "start", "log"]), commit: z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/).optional()
+      .describe("For start, the exact candidate commit returned by status. The scope is always the calling task.") }).strict();
+  const ordinary: AmoTool[] = caller && service.teamTasks.planeBots.canVerifyTaskUnity(caller.sessionId) ? [{
+    name: "plane_unity_verification",
+    title: "运行和查看本任务的共享 Unity 验收",
+    description: "Use status to read this local task's candidate commit and existing shared Unity tree status. Start with that exact commit and a UnityTests.PlayMode.<namespace.class.method> test. The task execution tree must be clean. Status shows the run, checks, and saved evidence; log reads only your task's runs. If the shared tree is unavailable or dirty, stop and ask the user. Do not create a checkout, worktree or validation project.",
+    inputSchema: local.shape,
+    readOnly: false,
+    autoApprove: false,
+    run: async (args) => {
+      const parsed = local.safeParse(args);
+      if (!parsed.success) return fail("请使用本任务的 status、start 或 log。启动需填写完整候选提交和 PlayMode 测试名称。");
+      const input = parsed.data;
+      try {
+        if (input.action === "status") return json(await service.teamTasks.planeBots.verifyUnityForTask(caller.sessionId, { action: "status" }));
+        if (input.action === "log") return json(await service.teamTasks.planeBots.verifyUnityForTask(caller.sessionId, { ...input, action: "log" }));
+        if (!input.method || !input.commit) return fail("启动需填写 status 返回的完整候选提交和 PlayMode 测试名称。");
+        return json(await service.teamTasks.planeBots.verifyUnityForTask(caller.sessionId, { ...input, action: "start", method: input.method }));
+      } catch (error) {
+        if (error instanceof HostError) return fail(error.message);
+        throw error;
+      }
+    },
+  }] : [];
+  if (!planeEnabled) return ordinary;
   return [
+    ...ordinary,
     ...(caller && service.teamTasks.planeBots.canVerifyUnity(caller.sessionId) ? [{
       name: "plane_unity_verification",
       title: "安排共享 Unity 验收与生成报告",
