@@ -249,6 +249,6 @@ export function UserReview({ link, result, mismatch, planeBot = false, waitingFo
     </div>
     {mismatch && !waitingForBot && <label>依据差异处理说明<textarea value={explanation} maxLength={20_000} disabled={pending} onChange={(e) => setExplanation(e.target.value)} placeholder="如接受版本差异，说明为什么不影响此次交付；无效前置结果仍需重新交付" /></label>}
     {error && <p className="error" role="alert">审核未完成：{error}</p>}
-    <div className="workflow-review-actions">{!waitingForBot && <button type="button" className={planeBot ? "btn-primary small workflow-accept-btn" : "workflow-accept-btn"} disabled={cannotSubmit} onClick={() => void submitUserReview(true)}><svg className="workflow-accept-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5 6.5 11.5 12.5 4.5" /></svg>{pending ? "正在处理…" : "验收通过"}</button>}<button type="button" className={planeBot ? "btn-ghost small workflow-return-btn" : "workflow-return-btn"} disabled={cannotSubmit || !review.trim()} onClick={() => void submitUserReview(false)}>退回修改</button></div>
+    <div className="workflow-review-actions">{!waitingForBot && <button type="button" className="btn-primary small workflow-accept-btn" disabled={cannotSubmit} onClick={() => void submitUserReview(true)}><svg className="workflow-accept-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5 6.5 11.5 12.5 4.5" /></svg>{pending ? "正在处理…" : "验收通过"}</button>}<button type="button" className="btn-ghost small workflow-return-btn" disabled={cannotSubmit || !review.trim()} onClick={() => void submitUserReview(false)}>退回修改</button></div>
   </div>;
 }

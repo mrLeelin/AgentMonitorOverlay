@@ -1,0 +1,1480 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="icon" href="data:,">
+  <title>总主控最终交付与退回修改 · 交互原型 · AMO Studio</title>
+  <style>
+    /* Align directly with studio/packages/ui/src/styles/base.css */
+    :root {
+      --font-ui: "Noto Sans SC", "Microsoft YaHei UI", "PingFang SC", "Segoe UI", sans-serif;
+      --font-display: "Noto Serif SC", "Songti SC", "SimSun", serif;
+      --font-code: "JetBrains Mono", "Cascadia Mono", Consolas, monospace;
+      --fs-cap: 12px;
+      --fs-sm: 13px;
+      --fs-body: 14px;
+      --fs-title: 16px;
+      --r-s: 4px;
+      --r-m: 6px;
+      --r-l: 10px;
+      --r-btn: 6px;
+      --bg: #111316;
+      --bg-header: #15181b;
+      --bg-nav: #14171a;
+      --panel: #181b1f;
+      --panel-raised: #1f2328;
+      --chip: #1d2125;
+      --selected: #22272d;
+      --border: #2b3036;
+      --border-strong: #3a414a;
+      --divider: #22262b;
+      --text: #e6e8eb;
+      --text-dim: #a0a8b2;
+      --text-faint: #7c8590;
+      --primary: #7fb2ff;
+      --primary-hover: #a9cbff;
+      --on-primary: #0b1626;
+      --tint: #1b2633;
+      --attention: #f2b544;
+      --attention-bg: #2a2416;
+      --attention-border: #5a4a22;
+      --on-attention: #1e1606;
+      --running: #5cc98a;
+      --running-text: #8fddb0;
+      --error: #e5484d;
+      --error-text: #ff8a8a;
+      --error-bg: #2a1617;
+      --error-border: #5a2a2c;
+      --danger: #b0292d;
+      --danger-hover: #c93338;
+      --on-danger: #ffffff;
+      --danger-soft-bg: #3a1c1f;
+      --danger-soft-border: #66303a;
+      --danger-soft-text: #ffb4ad;
+      --menu-bg: #20252b;
+      --menu-hover: #2a3038;
+      --shadow: rgba(0, 0, 0, 0.5);
+      --backdrop: rgba(8, 10, 13, 0.72);
+      color-scheme: dark;
+    }
+
+    :root[data-theme="light"] {
+      --bg: #efede8;
+      --bg-header: #f8f7f3;
+      --bg-nav: #efede8;
+      --panel: #fbfaf7;
+      --panel-raised: #f4f2ed;
+      --chip: #e7e3db;
+      --selected: #e7dfcd;
+      --border: #d9d3c7;
+      --border-strong: #8d877c;
+      --divider: #e4dfd5;
+      --text: #22201c;
+      --text-dim: #5d5850;
+      --text-faint: #7a746a;
+      --primary: #23436f;
+      --primary-hover: #182f50;
+      --on-primary: #fbfaf7;
+      --tint: #e3ebf6;
+      --attention: #93570a;
+      --attention-bg: #f4e7cd;
+      --attention-border: #d8b574;
+      --on-attention: #fbfaf7;
+      --running: #2f7346;
+      --running-text: #27633b;
+      --error: #a3302b;
+      --error-text: #9d2924;
+      --error-bg: #f6e2df;
+      --error-border: #dfa9a0;
+      --danger: #9b2226;
+      --danger-hover: #821b1e;
+      --on-danger: #ffffff;
+      --danger-soft-bg: #f4dfdc;
+      --danger-soft-border: #d8a29b;
+      --danger-soft-text: #8b1a1a;
+      --menu-bg: #fbfaf7;
+      --menu-hover: #ede9e0;
+      --shadow: rgba(34, 32, 28, 0.18);
+      --backdrop: rgba(34, 32, 28, 0.42);
+      color-scheme: light;
+    }
+
+    * { box-sizing: border-box; }
+    html, body { height: 100%; margin: 0; font-family: var(--font-ui); font-size: var(--fs-sm); color: var(--text); background: var(--bg); overflow: hidden; }
+    button, input, textarea, select { font: inherit; color: inherit; }
+    button { cursor: pointer; }
+    button:disabled { cursor: not-allowed; opacity: 0.48; }
+    button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible, summary:focus-visible {
+      outline: 2px solid var(--primary);
+      outline-offset: 2px;
+    }
+
+    .svg-icon { width: 14px; height: 14px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
+    .svg-icon.sm { width: 12px; height: 12px; }
+    .svg-icon.lg { width: 16px; height: 16px; }
+    .dim { color: var(--text-dim); }
+    .faint { color: var(--text-faint); }
+    .mono { font-family: var(--font-code); font-variant-numeric: tabular-nums; }
+    .spacer { flex: 1; }
+
+    /* Shared Buttons */
+    .btn-primary {
+      display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+      height: 30px; padding: 0 12px; border: 1px solid transparent; border-radius: var(--r-btn);
+      background: var(--primary); color: var(--on-primary); font-size: 12.5px; font-weight: 600;
+      transition: background-color 150ms ease, opacity 150ms ease;
+    }
+    .btn-primary:hover:not(:disabled) { background: var(--primary-hover); }
+    .btn-ghost {
+      display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+      height: 30px; padding: 0 11px; border: 1px solid var(--border-strong); border-radius: var(--r-btn);
+      background: transparent; color: var(--text); font-size: 12.5px; font-weight: 500;
+      transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease;
+    }
+    .btn-ghost:hover:not(:disabled) { background: var(--chip); border-color: var(--text-dim); }
+    .btn-danger {
+      display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+      height: 30px; padding: 0 12px; border: 1px solid transparent; border-radius: var(--r-btn);
+      background: var(--danger); color: var(--on-danger); font-size: 12.5px; font-weight: 600;
+      transition: background-color 150ms ease;
+    }
+    .btn-danger:hover:not(:disabled) { background: var(--danger-hover); }
+    .btn-danger-soft {
+      display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+      height: 30px; padding: 0 11px; border: 1px solid var(--danger-soft-border); border-radius: var(--r-btn);
+      background: var(--danger-soft-bg); color: var(--danger-soft-text); font-size: 12.5px; font-weight: 600;
+      transition: background-color 150ms ease, border-color 150ms ease;
+    }
+    .btn-danger-soft:hover:not(:disabled) { border-color: var(--error); }
+    .btn-sm { height: 26px; padding: 0 9px; font-size: 12px; }
+    .link-btn {
+      padding: 0; border: 0; background: transparent; color: var(--primary); font-size: 12px; text-align: left;
+      text-decoration: none; transition: color 150ms ease;
+    }
+    .link-btn:hover { color: var(--primary-hover); text-decoration: underline; }
+    .field {
+      width: 100%; border: 1px solid var(--border-strong); border-radius: var(--r-m);
+      background: var(--bg); color: var(--text); padding: 7px 10px; font-size: 13px; line-height: 1.5;
+      transition: border-color 150ms ease, box-shadow 150ms ease;
+    }
+    .field:focus { border-color: var(--primary); outline: none; box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary) 26%, transparent); }
+    .field.shake { border-color: var(--error); box-shadow: 0 0 0 2px color-mix(in srgb, var(--error) 30%, transparent); }
+
+    /* Prototype Control Bar */
+    .proto-shell { display: flex; flex-direction: column; height: 100vh; }
+    .proto-bar {
+      flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px;
+      padding: 8px 14px; background: var(--panel); border-bottom: 1px solid var(--border-strong);
+      z-index: 30;
+    }
+    .proto-brand { display: inline-flex; align-items: center; gap: 7px; font-weight: 700; font-size: 12.5px; letter-spacing: 0.02em; color: var(--text); }
+    .proto-brand-dot { width: 8px; height: 8px; border-radius: 2px; background: var(--attention); }
+    .seg {
+      display: inline-flex; align-items: center; gap: 2px; padding: 2px;
+      border-radius: var(--r-m); border: 1px solid var(--border); background: var(--bg);
+    }
+    .seg button {
+      border: 0; border-radius: 4px; padding: 4px 9px; background: transparent;
+      color: var(--text-dim); font-size: 12px; font-weight: 500; white-space: nowrap;
+      transition: background-color 140ms ease, color 140ms ease;
+    }
+    .seg button:hover { color: var(--text); }
+    .seg button[aria-pressed="true"] { background: var(--panel-raised); color: var(--text); font-weight: 650; box-shadow: inset 0 0 0 1px var(--border-strong); }
+    .seg button.rec[aria-pressed="true"] { background: var(--tint); color: var(--primary); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--primary) 55%, transparent); }
+
+    .proto-toggles { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-left: auto; }
+    .pill-toggle {
+      display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 9px;
+      border-radius: 999px; border: 1px solid var(--border); background: var(--bg);
+      color: var(--text-dim); font-size: 11.5px; font-weight: 500;
+      transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+    }
+    .pill-toggle:hover { border-color: var(--border-strong); color: var(--text); }
+    .pill-toggle[aria-pressed="true"] { background: var(--tint); border-color: var(--primary); color: var(--primary); font-weight: 600; }
+    .pill-toggle.warn[aria-pressed="true"] { background: var(--attention-bg); border-color: var(--attention-border); color: var(--attention); }
+
+    /* Guide strip explaining current mode */
+    .proto-note {
+      flex: none; display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      padding: 6px 14px; background: var(--bg-header); border-bottom: 1px solid var(--border);
+      font-size: 12px; color: var(--text-dim);
+    }
+    .proto-note strong { color: var(--text); }
+    .proto-note-tag {
+      display: inline-flex; align-items: center; gap: 5px; padding: 1px 7px; border-radius: 999px;
+      font-size: 11px; font-weight: 650; background: var(--chip); border: 1px solid var(--border); color: var(--text-dim);
+      margin-right: 6px;
+    }
+    .proto-note-tag.rec { background: var(--tint); border-color: color-mix(in srgb, var(--primary) 45%, transparent); color: var(--primary); }
+    .proto-note-tag.legacy { background: var(--error-bg); border-color: var(--error-border); color: var(--error-text); }
+
+    /* AMO Studio Simulated App Shell */
+    .app-frame { flex: 1; min-height: 0; display: flex; background: var(--bg); }
+
+    /* Left App Nav */
+    .app-nav {
+      flex: 0 0 210px; border-right: 1px solid var(--border); background: var(--bg-nav);
+      display: flex; flex-direction: column; padding: 12px 10px; gap: 10px; overflow-y: auto;
+    }
+    .nav-logo { display: flex; align-items: center; gap: 8px; padding: 2px 6px 8px; font-weight: 700; font-size: 14px; }
+    .nav-logo-mark {
+      width: 22px; height: 22px; border-radius: 6px; background: var(--primary); color: var(--on-primary);
+      display: grid; place-items: center; font-weight: 800; font-size: 11px;
+    }
+    .nav-group { display: flex; flex-direction: column; gap: 2px; }
+    .nav-label { padding: 4px 8px; font-size: 11px; color: var(--text-faint); font-weight: 600; letter-spacing: 0.04em; }
+    .nav-item {
+      display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: var(--r-m);
+      border: 0; background: transparent; color: var(--text-dim); font-size: 12.5px; text-align: left;
+      transition: background-color 140ms ease, color 140ms ease;
+    }
+    .nav-item:hover { background: var(--chip); color: var(--text); }
+    .nav-item.active { background: var(--selected); color: var(--text); font-weight: 600; }
+    .nav-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; }
+    .nav-badge {
+      margin-left: auto; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px;
+      background: var(--attention-bg); border: 1px solid var(--attention-border); color: var(--attention);
+      font-size: 11px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center;
+    }
+
+    /* Center TaskPage */
+    .task-page { flex: 1; min-width: 0; display: flex; flex-direction: column; min-height: 0; }
+    .task-topbar {
+      flex: none; height: 42px; padding: 0 14px; border-bottom: 1px solid var(--border); background: var(--bg-header);
+      display: flex; align-items: center; gap: 10px; font-size: 12.5px;
+    }
+    .crumb-pill {
+      display: inline-flex; align-items: center; gap: 5px; padding: 3px 8px; border-radius: var(--r-s);
+      border: 1px solid var(--border); background: var(--panel); color: var(--text-dim); font-size: 12px;
+    }
+
+    /* Legacy / Plan C Top Management Panel */
+    .legacy-mgmt-panel {
+      flex: none; max-height: 35vh; overflow-y: auto; padding: 12px 22px;
+      border-bottom: 1px solid var(--border-strong); background: var(--panel);
+    }
+    .legacy-result-box {
+      padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--r-m);
+      background: var(--panel-raised); margin: 8px 0;
+    }
+    .legacy-result-box summary { display: flex; justify-content: space-between; cursor: pointer; font-weight: 600; }
+    .raw-btn {
+      padding: 3px 10px; border: 1px solid #666; border-radius: 3px; background: #36393f; color: #ddd; font-size: 12.5px;
+    }
+    :root[data-theme="light"] .raw-btn { background: #e8e6e0; color: #222; border-color: #999; }
+
+    /* Plan C Top Banner */
+    .plan-c-banner {
+      flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px;
+      padding: 9px 18px; border-bottom: 1px solid var(--attention-border); background: var(--attention-bg);
+    }
+    .plan-c-banner-text { flex: 1; min-width: 240px; font-size: 12.5px; line-height: 1.5; }
+    .plan-c-banner-text strong { color: var(--attention); margin-right: 6px; }
+
+    /* Task Body (Thread + Right Hub) */
+    .task-body { flex: 1; min-height: 0; display: flex; }
+    .thread-col { flex: 1; min-width: 0; display: flex; flex-direction: column; min-height: 0; background: var(--bg); }
+    .session-head {
+      flex: none; height: 42px; padding: 0 16px; border-bottom: 1px solid var(--border); background: var(--panel);
+      display: flex; align-items: center; gap: 10px; font-size: 12.5px;
+    }
+    .model-chip {
+      padding: 2px 8px; border-radius: var(--r-s); background: var(--chip); border: 1px solid var(--border);
+      color: var(--text-dim); font-size: 11.5px;
+    }
+
+    /* Messages Stream */
+    .messages {
+      flex: 1; min-height: 0; overflow-y: auto; padding: 18px 22px; display: flex; flex-direction: column; gap: 14px;
+    }
+    .msg-wrap { max-width: 780px; width: 100%; margin: 0 auto; display: flex; flex-direction: column; gap: 12px; }
+    .msg-user {
+      align-self: flex-end; max-width: 82%; padding: 10px 14px; border-radius: 10px;
+      background: var(--tint); border: 1px solid color-mix(in srgb, var(--primary) 30%, var(--border));
+      line-height: 1.6;
+    }
+    .msg-agent {
+      padding: 12px 15px; border-radius: 10px; background: var(--panel); border: 1px solid var(--border);
+      line-height: 1.65;
+    }
+    .msg-meta { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; font-size: 11.5px; color: var(--text-dim); }
+    .msg-system {
+      display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-radius: var(--r-m);
+      border: 1px dashed var(--border-strong); background: color-mix(in srgb, var(--panel) 70%, transparent);
+      font-size: 12px; color: var(--text-dim);
+    }
+    .tool-pill {
+      display: inline-flex; align-items: center; gap: 5px; padding: 2px 7px; border-radius: 4px;
+      background: var(--chip); border: 1px solid var(--border); font-family: var(--font-code); font-size: 11px; color: var(--text-dim);
+    }
+
+    /* Composer Dock (with composerNotice right above composer) */
+    .composer-dock {
+      flex: none; padding: 0 22px 14px; background: var(--bg);
+    }
+    .composer-inner { max-width: 780px; width: 100%; margin: 0 auto; display: flex; flex-direction: column; gap: 8px; }
+
+    /* Delivery Review Notice Bar (Plan A & B) */
+    .review-notice {
+      border: 1px solid var(--attention-border);
+      border-left: 3px solid var(--attention);
+      border-radius: var(--r-l);
+      background: var(--attention-bg);
+      padding: 10px 13px;
+      display: flex; flex-direction: column; gap: 9px;
+      transition: box-shadow 220ms ease, border-color 180ms ease;
+    }
+    .review-notice.pulse {
+      box-shadow: 0 0 0 3px color-mix(in srgb, var(--attention) 36%, transparent);
+    }
+    .review-notice-top {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 14px;
+    }
+    .review-notice-copy { flex: 1 1 300px; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+    .review-notice-title { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; font-size: 13px; }
+    .status-tag {
+      display: inline-flex; align-items: center; gap: 5px; padding: 1px 8px; border-radius: 999px;
+      font-size: 11.5px; font-weight: 650; white-space: nowrap;
+    }
+    .status-tag.pending { background: color-mix(in srgb, var(--attention) 18%, var(--panel)); border: 1px solid var(--attention-border); color: var(--attention); }
+    .status-tag.mismatch { background: var(--error-bg); border: 1px solid var(--error-border); color: var(--error-text); }
+    .status-tag.ok { background: color-mix(in srgb, var(--running) 16%, var(--panel)); border: 1px solid color-mix(in srgb, var(--running) 40%, transparent); color: var(--running-text); }
+    .review-notice-sub { font-size: 12px; color: var(--text-dim); line-height: 1.45; }
+    .review-notice-sub strong { color: var(--text); font-weight: 600; }
+    .review-notice-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
+
+    /* Inline Quick Reject Drawer inside Notice Bar */
+    .quick-reject {
+      display: flex; flex-direction: column; gap: 7px;
+      padding: 10px 11px; border-radius: var(--r-m);
+      background: var(--panel); border: 1px solid var(--error-border);
+      animation: fadeSlide 160ms ease-out;
+    }
+    .quick-reject-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; }
+    .quick-reject-head strong { color: var(--error-text); }
+    .quick-reject-row { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
+    .quick-reject-row input { flex: 1 1 260px; height: 32px; }
+    .inline-err { font-size: 11.5px; color: var(--error-text); margin: 0; }
+
+    /* Worker Card Cross-Notice */
+    .worker-notice {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px;
+      padding: 8px 12px; border-radius: var(--r-m);
+      border: 1px solid var(--attention-border); background: var(--attention-bg); font-size: 12px;
+    }
+    .worker-notice-copy { display: flex; align-items: center; gap: 7px; flex: 1 1 280px; line-height: 1.45; }
+
+    /* Chat Composer Box */
+    .composer-box {
+      border: 1px solid var(--border-strong); border-radius: var(--r-l); background: var(--panel);
+      padding: 10px 12px 8px; display: flex; flex-direction: column; gap: 8px;
+    }
+    .composer-box textarea {
+      width: 100%; min-height: 44px; max-height: 110px; border: 0; background: transparent;
+      resize: none; outline: none; font-size: 13.5px; line-height: 1.5;
+    }
+    .composer-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--text-dim); }
+    .composer-meta { display: flex; align-items: center; gap: 8px; }
+    .send-btn {
+      width: 30px; height: 30px; border-radius: 8px; border: 0; background: var(--primary); color: var(--on-primary);
+      display: inline-flex; align-items: center; justify-content: center;
+    }
+    .send-btn:hover { background: var(--primary-hover); }
+
+    /* Right Task Hub Sidebar */
+    .task-hub {
+      flex: 0 0 328px; min-width: 0; border-left: 1px solid var(--border); background: var(--panel-raised);
+      display: flex; flex-direction: column; min-height: 0;
+    }
+    .task-hub-card {
+      flex: none; padding: 11px 13px 10px; background: var(--bg-nav); border-bottom: 1px solid var(--border);
+      display: flex; flex-direction: column; gap: 8px; position: relative;
+    }
+    .task-hub-card.compact { padding: 8px 12px; gap: 6px; }
+    .task-hub-top { display: flex; align-items: center; gap: 6px; }
+    .status-pill {
+      display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 9px; border-radius: 999px;
+      border: 1px solid var(--border-strong); background: var(--chip); color: var(--text);
+      font-size: 11.5px; font-weight: 600; position: relative;
+    }
+    .status-pill[data-col="review"] { background: var(--attention-bg); border-color: var(--attention-border); color: var(--attention); }
+    .status-pill[data-col="doing"] { background: var(--tint); border-color: color-mix(in srgb, var(--primary) 45%, var(--border)); color: var(--primary); }
+    .status-pill[data-col="done"] { background: color-mix(in srgb, var(--running) 14%, var(--chip)); border-color: color-mix(in srgb, var(--running) 35%, var(--border)); color: var(--running-text); }
+    .dot { width: 7px; height: 7px; border-radius: 50%; flex: none; }
+    .icon-btn {
+      width: 24px; height: 24px; padding: 0; border: 1px solid transparent; border-radius: var(--r-s);
+      background: transparent; color: var(--text-dim); display: inline-flex; align-items: center; justify-content: center;
+    }
+    .icon-btn:hover { background: var(--chip); border-color: var(--border); color: var(--text); }
+    .hub-title-row { display: flex; align-items: flex-start; gap: 6px; font-size: 14px; font-weight: 700; line-height: 1.4; }
+    .task-hub-card.compact .hub-title-text { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 13px; }
+    .lead-badge {
+      flex: none; padding: 1px 6px; border-radius: 4px; font-size: 11px; font-weight: 650;
+      background: var(--tint); color: var(--primary); border: 1px solid color-mix(in srgb, var(--primary) 40%, transparent);
+    }
+
+    /* Compact-mode always-visible review chip */
+    .compact-review-chip {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      width: 100%; padding: 6px 9px; border-radius: var(--r-m);
+      border: 1px solid var(--attention-border); background: var(--attention-bg); color: var(--attention);
+      font-size: 12px; font-weight: 600; text-align: left;
+      transition: background-color 140ms ease, border-color 140ms ease;
+    }
+    .compact-review-chip:hover { border-color: var(--attention); }
+
+    .hub-meta { display: flex; flex-wrap: wrap; gap: 5px; }
+    .hub-meta span {
+      padding: 2px 7px; border-radius: var(--r-s); border: 1px solid var(--divider);
+      background: var(--chip); color: var(--text-dim); font-size: 11.5px;
+    }
+    .hub-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px; }
+    .hub-tile {
+      height: 29px; padding: 0 9px; border: 1px solid var(--border); border-radius: var(--r-btn);
+      background: var(--panel); color: var(--text); font-size: 12px;
+      display: inline-flex; align-items: center; gap: 6px;
+    }
+    .hub-tile:hover { background: var(--selected); border-color: var(--border-strong); }
+
+    .hub-gov { display: flex; flex-direction: column; gap: 5px; padding-top: 7px; border-top: 1px solid var(--divider); }
+    .hub-gov-card {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      padding: 6px 9px; border-radius: var(--r-m); border: 1px solid var(--border); background: var(--panel);
+      font-size: 12px; text-align: left; width: 100%;
+    }
+    .hub-gov-card:hover { border-color: var(--border-strong); background: var(--selected); }
+    .hub-gov-card.pending { border-color: var(--attention-border); background: var(--attention-bg); }
+    .hub-gov-card.pending strong { color: var(--attention); }
+
+    /* Status Popover Menu */
+    .pop-menu {
+      position: absolute; top: 38px; left: 12px; width: 230px; z-index: 40;
+      padding: 5px; border-radius: var(--r-m); border: 1px solid var(--border-strong);
+      background: var(--menu-bg); box-shadow: 0 10px 28px var(--shadow);
+      display: flex; flex-direction: column; gap: 2px;
+    }
+    .pop-menu button {
+      display: flex; align-items: center; gap: 7px; width: 100%; padding: 6px 8px; border: 0; border-radius: 4px;
+      background: transparent; color: var(--text); font-size: 12.5px; text-align: left;
+    }
+    .pop-menu button:hover { background: var(--menu-hover); }
+    .pop-menu .pop-guide {
+      margin-top: 3px; padding-top: 5px; border-top: 1px solid var(--border);
+      color: var(--attention); font-weight: 600;
+    }
+
+    /* Sidebar Sessions + Tabs */
+    .hub-sessions {
+      flex: none; padding: 8px 12px; border-bottom: 1px solid var(--border); background: var(--panel);
+      display: flex; align-items: center; justify-content: space-between; font-size: 12px; color: var(--text-dim);
+    }
+    .sidebar-tabs {
+      flex: none; display: flex; flex-wrap: wrap; gap: 4px; padding: 8px 11px; border-bottom: 1px solid var(--divider);
+    }
+    .sidebar-tab {
+      display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 8px;
+      border-radius: var(--r-btn); border: 1px solid var(--border); background: transparent;
+      color: var(--text-dim); font-size: 12px; font-weight: 500;
+    }
+    .sidebar-tab:hover { background: var(--chip); color: var(--text); }
+    .sidebar-tab[aria-pressed="true"] { background: var(--tint); border-color: var(--primary); color: var(--primary); font-weight: 650; }
+    .sidebar-tab.alert { border-color: var(--attention-border); color: var(--attention); }
+    .tab-count {
+      min-width: 16px; height: 16px; padding: 0 4px; border-radius: 999px; font-size: 10.5px; font-weight: 700;
+      background: var(--attention); color: var(--on-attention); display: inline-flex; align-items: center; justify-content: center;
+    }
+    .sidebar-body { flex: 1; min-height: 0; overflow-y: auto; padding: 13px 14px; display: flex; flex-direction: column; gap: 12px; }
+    .kv-block { display: flex; flex-direction: column; gap: 6px; padding-bottom: 10px; border-bottom: 1px solid var(--divider); }
+    .kv-row { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; }
+
+    /* Collapsed Sidebar Rail */
+    .sidebar-rail {
+      flex: 0 0 40px; border-left: 1px solid var(--border); background: var(--panel-raised);
+      display: flex; flex-direction: column; align-items: center; gap: 8px; padding-top: 10px;
+    }
+    .rail-btn {
+      position: relative; width: 28px; height: 28px; padding: 0; border: 1px solid transparent; border-radius: var(--r-btn);
+      background: transparent; color: var(--text-dim); display: inline-flex; align-items: center; justify-content: center;
+    }
+    .rail-btn:hover { background: var(--chip); border-color: var(--border); color: var(--text); }
+    .rail-btn.attention { background: var(--attention-bg); border-color: var(--attention-border); color: var(--attention); }
+    .rail-dot {
+      position: absolute; top: 3px; right: 3px; width: 7px; height: 7px; border-radius: 50%; background: var(--attention);
+    }
+
+    /* Tree list inside Management / Delivery */
+    .tree-card {
+      padding: 8px 10px; border-radius: var(--r-m); border: 1px solid var(--border); background: var(--panel);
+      display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px;
+    }
+    .tree-card button { font-weight: 600; }
+
+    /* Wide Two-Column Review Modal (Plan A) */
+    .modal-backdrop {
+      position: fixed; inset: 0; z-index: 60; background: var(--backdrop);
+      display: grid; place-items: center; padding: 24px;
+      animation: fadeIn 140ms ease-out;
+    }
+    .review-modal {
+      width: min(1040px, 100%); height: min(760px, calc(100vh - 48px));
+      border-radius: 12px; border: 1px solid var(--border-strong); background: var(--panel);
+      box-shadow: 0 24px 64px var(--shadow); display: flex; flex-direction: column; overflow: hidden;
+    }
+    .modal-head {
+      flex: none; padding: 14px 20px; border-bottom: 1px solid var(--border); background: var(--bg-header);
+      display: flex; align-items: flex-start; justify-content: space-between; gap: 14px;
+    }
+    .modal-title-row { display: flex; flex-wrap: wrap; align-items: center; gap: 9px; }
+    .modal-title-row h2 { margin: 0; font-size: 16px; font-weight: 700; }
+    .modal-sub { margin: 4px 0 0; font-size: 12px; color: var(--text-dim); }
+    .modal-grid { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 336px; }
+    .modal-evidence {
+      min-width: 0; overflow-y: auto; padding: 16px 20px; display: flex; flex-direction: column; gap: 14px;
+      border-right: 1px solid var(--border);
+    }
+    .modal-decision {
+      min-width: 0; overflow-y: auto; padding: 16px 18px; background: var(--panel-raised);
+      display: flex; flex-direction: column; gap: 12px;
+    }
+    .evidence-card {
+      padding: 13px 15px; border-radius: var(--r-l); border: 1px solid var(--border); background: var(--panel-raised);
+      display: flex; flex-direction: column; gap: 8px;
+    }
+    .evidence-card h3 { margin: 0; font-size: 13px; font-weight: 700; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .check-row {
+      border-top: 1px solid var(--divider); padding: 8px 0;
+    }
+    .check-row:first-of-type { border-top: 0; padding-top: 2px; }
+    .check-row summary { display: flex; align-items: center; gap: 8px; cursor: pointer; font-weight: 550; list-style: none; }
+    .check-row summary::-webkit-details-marker { display: none; }
+    .check-badge {
+      padding: 1px 7px; border-radius: 4px; font-size: 11px; font-weight: 650; flex: none;
+    }
+    .check-badge.ok { background: color-mix(in srgb, var(--running) 16%, transparent); color: var(--running-text); }
+    .check-badge.human { background: var(--attention-bg); color: var(--attention); border: 1px solid var(--attention-border); }
+    .check-evidence { margin: 6px 0 0 24px; font-size: 12px; color: var(--text-dim); line-height: 1.55; }
+    .mismatch-box {
+      padding: 10px 12px; border-radius: var(--r-m); border: 1px solid var(--attention-border);
+      background: var(--attention-bg); font-size: 12px; line-height: 1.55;
+    }
+    .decision-actions { display: flex; flex-direction: column; gap: 8px; margin-top: 4px; }
+    .decision-actions-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+
+    /* Toast */
+    .toast-host {
+      position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); z-index: 80;
+      display: flex; flex-direction: column; gap: 6px; pointer-events: none;
+    }
+    .toast {
+      pointer-events: auto; padding: 9px 14px; border-radius: 8px; border: 1px solid var(--border-strong);
+      background: var(--menu-bg); color: var(--text); font-size: 12.5px; box-shadow: 0 10px 28px var(--shadow);
+      display: flex; align-items: center; gap: 8px; animation: fadeSlide 160ms ease-out;
+    }
+    .toast.err { border-color: var(--error-border); background: var(--error-bg); color: var(--error-text); }
+    .toast.ok { border-color: color-mix(in srgb, var(--running) 45%, var(--border)); }
+
+    @keyframes fadeSlide { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
+    @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+
+    @media (max-width: 980px) {
+      .app-nav { display: none; }
+      .modal-grid { grid-template-columns: 1fr; }
+      .modal-evidence { border-right: 0; border-bottom: 1px solid var(--border); }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { animation: none !important; transition: none !important; }
+    }
+  </style>
+</head>
+<body>
+  <div class="proto-shell">
+    <!-- Prototype Switcher Bar -->
+    <header class="proto-bar" aria-label="原型对比控制栏">
+      <span class="proto-brand"><span class="proto-brand-dot" aria-hidden="true"></span>总主控交付与退回 · 交互原型</span>
+
+      <div class="seg" role="group" aria-label="切换设计方案">
+        <button type="button" data-plan="legacy" aria-pressed="false">现状（痛点对照）</button>
+        <button type="button" data-plan="A" class="rec" aria-pressed="true">方案 A（推荐）：直达条 + 双栏弹窗</button>
+        <button type="button" data-plan="B" aria-pressed="false">方案 B：直达条 + 侧栏交付 Tab</button>
+        <button type="button" data-plan="C" aria-pressed="false">方案 C：顶栏横幅 + 改良抽屉</button>
+      </div>
+
+      <div class="seg" role="group" aria-label="切换任务视角">
+        <button type="button" data-page="root" aria-pressed="true">总主控「先来10关…」</button>
+        <button type="button" data-page="worker" aria-pressed="false">执行卡「第7-10关波次数值」</button>
+      </div>
+
+      <div class="proto-toggles">
+        <button type="button" class="pill-toggle" id="toggle-compact" aria-pressed="false">名片收起</button>
+        <button type="button" class="pill-toggle" id="toggle-rail" aria-pressed="false">侧栏折叠</button>
+        <button type="button" class="pill-toggle warn" id="toggle-mismatch" aria-pressed="false">模拟需求差异</button>
+        <button type="button" class="pill-toggle" id="toggle-bar-accept" aria-pressed="false">条上允许直接通过</button>
+        <button type="button" class="pill-toggle" id="toggle-theme" aria-pressed="false">浅色模式</button>
+        <button type="button" class="btn-ghost btn-sm" id="btn-reset">重置待审状态</button>
+      </div>
+    </header>
+
+    <div class="proto-note" id="proto-note"></div>
+
+    <!-- Simulated AMO Studio Window -->
+    <div class="app-frame">
+      <nav class="app-nav" aria-label="工作台导航">
+        <div class="nav-logo"><span class="nav-logo-mark">A</span>AMO Studio</div>
+        <div class="nav-group">
+          <button type="button" class="nav-item" id="nav-board">全部任务 <span class="spacer"></span><span class="faint mono">4</span></button>
+          <button type="button" class="nav-item" id="nav-attention">待你处理 <span class="spacer"></span><span class="nav-badge" id="nav-attention-count">1</span></button>
+        </div>
+        <div class="nav-group">
+          <div class="nav-label">专题 · 先来10关策划与数值</div>
+          <button type="button" class="nav-item" id="nav-root">
+            <span class="nav-dot" id="nav-root-dot" style="background: var(--attention)"></span>
+            <span>先来10关…（总主控）</span>
+          </button>
+          <button type="button" class="nav-item" id="nav-worker">
+            <span class="nav-dot" style="background: var(--running)"></span>
+            <span>第7-10关波次数值</span>
+          </button>
+        </div>
+        <div class="nav-group">
+          <div class="nav-label">试玩提示</div>
+          <div style="padding: 4px 8px; font-size: 11.5px; color: var(--text-dim); line-height: 1.55;">
+            1. 试试打开「名片收起」或「侧栏折叠」，对比现状和方案 A/B。<br>
+            2. 在底部输入框发一句话，看系统如何提示「不改验收状态」。<br>
+            3. 切到「执行卡」视角看反向引导。
+          </div>
+        </div>
+      </nav>
+
+      <main class="task-page" id="task-page"></main>
+    </div>
+  </div>
+
+  <!-- Modal & Toast Roots -->
+  <div id="modal-root"></div>
+  <div class="toast-host" id="toast-host" aria-live="polite"></div>
+
+  <script>
+    const ICONS = {
+      check: '<svg class="svg-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.2 8.4 6.4 11.6 12.8 4.4"/></svg>',
+      undo: '<svg class="svg-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M5.5 4.5 2.5 7.5l3 3"/><path d="M3 7.5h6.5a3.5 3.5 0 0 1 0 7H7"/></svg>',
+      doc: '<svg class="svg-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2.5h5.5L12.5 5.5v8h-8.5z"/><path d="M6 8h4M6 10.8h4"/></svg>',
+      chevDown: '<svg class="svg-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>',
+      chevUp: '<svg class="svg-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 10 4-4 4 4"/></svg>',
+      arrowRight: '<svg class="svg-icon sm" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8h9M9 4.5 12.5 8 9 11.5"/></svg>',
+      send: '<svg class="svg-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 12.5v-9M4.5 7 8 3.5 11.5 7"/></svg>',
+      close: '<svg class="svg-icon lg" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg>',
+      info: '<svg class="svg-icon" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="M8 7.2v3.6M8 4.8h.01"/></svg>',
+      inbox: '<svg class="svg-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 9.5 4 3.5h8l1.5 6v3h-11z"/><path d="M2.5 9.5h3.2l1 1.5h2.6l1-1.5h3.2"/></svg>',
+      branch: '<svg class="svg-icon sm" viewBox="0 0 16 16" aria-hidden="true"><circle cx="4.5" cy="4" r="1.5"/><circle cx="4.5" cy="12" r="1.5"/><circle cx="11.5" cy="6" r="1.5"/><path d="M4.5 5.5v5M6 4.5c3 0 4 .5 4 1.5"/></svg>',
+      bookmark: '<svg class="svg-icon sm" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 2.5h7v11L8 10.8 4.5 13.5z"/></svg>',
+      archive: '<svg class="svg-icon sm" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 3.5h11v2.5h-11zM3.5 6v6.5h9V6M6.5 9h3"/></svg>',
+      plus: '<svg class="svg-icon sm" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3.5v9M3.5 8h9"/></svg>',
+    };
+
+    const PLAN_NOTES = {
+      legacy: {
+        tag: "现状对照", cls: "legacy",
+        text: "请先点右上「名片收起」试试：入口彻底消失。要退回修改必须 1.展开名片 → 2.点灰字「总主控 · 查看管理与交付」→ 3.顶栏 35vh 抽屉里再展开闭合的折叠项 → 4.对着无样式按钮填原因。"
+      },
+      A: {
+        tag: "推荐方案 A", cls: "rec",
+        text: "输入区正上方常驻「最终交付待审核」条，明确提醒「聊天/传话不改验收状态」；点「退回修改」原地填原因 1 步送回，点「查看交付与证据」打开宽双栏验收弹窗；名片收起/侧栏折叠均保底可见。"
+      },
+      B: {
+        tag: "方案 B", cls: "",
+        text: "保留输入区上方「待审核条」支持原地快速退回；完整审阅不弹遮罩窗，改为右侧栏新增「交付」Tab（带琥珀角标），方便一边对照左侧对话流一边核对。"
+      },
+      C: {
+        tag: "方案 C", cls: "",
+        text: "改动量最小：在任务页顶部挂一条待审横幅，点击展开改良版抽屉（默认展开最新交付、补齐按钮样式与聚焦引导）。缺点是审阅长证据时仍受限于顶部区域，且距输入区较远。"
+      }
+    };
+
+    const state = {
+      plan: "A",
+      page: "root", // root | worker
+      theme: "dark",
+      hubCompact: false,
+      sidebarFolded: false,
+      mismatch: false,
+      allowBarAccept: false,
+      deliveryState: "submitted", // submitted | returned | accepted
+      deliveryVersion: 1,
+      reviewReason: "",
+      returnedNote: "",
+      acceptedNote: "",
+      contextExplanation: "",
+      legacyMgmtOpen: false,
+      legacyDetailsOpen: false,
+      planCDrawerOpen: false,
+      quickRejectOpen: false,
+      quickRejectText: "",
+      quickRejectErr: "",
+      modalOpen: false,
+      modalErr: "",
+      modalFilter: "all", // all | human | verified
+      statusMenuOpen: false,
+      sidebarTab: "environment", // environment | activity | delivery | lead
+      noticePulse: false,
+      messagesRoot: [
+        { role: "agent", time: "18:42", tool: "task_submit_result", text: "10 关基础配置、第 1–6 关节奏曲线和第 7–10 关波次数值都已收齐并自检通过，我已提交第 1 版最终交付，请你核对后验收或退回修改。" },
+        { role: "system", text: "18:56 · 你在执行卡「第7-10关波次数值」发了一条传话：「第 7 关小怪刷新有点太密了，再降 20%」—— 注：该传话未改变总主控第 1 版交付的「待审阅」状态。" }
+      ],
+      messagesWorker: [
+        { role: "agent", time: "18:35", tool: "task_submit_result", text: "已完成第 7–10 关波次表调整，验证单关时长 58–66 秒，已交付给总主控并获验收。" },
+        { role: "user", time: "18:56", text: "第 7 关小怪刷新有点太密了，再降 20%" },
+        { role: "agent", time: "18:57", text: "收到，记录了你的意见。当前我的上一版执行交付已被总主控验收，如果需要正式返工并重提整版交付，需要总主控退回后再派工。" }
+      ]
+    };
+
+    const CHECKS = [
+      { id: "c1", status: "verified", title: "1–10 关关卡表 Schema 与资源引用零报错", evidence: "已运行 LevelTableValidator，10/10 关卡通过，未发现缺失怪物 ID 或空刷怪点。" },
+      { id: "c2", status: "verified", title: "第 1–6 关新手平滑曲线与首通时长（45–60s）", evidence: "自动模拟 50 局，平均通关 52.4s，无卡死波次。" },
+      { id: "c3", status: "human", title: "第 7–10 关高密度波次手感与弹幕可读性（需人工复核）", evidence: "机器人实测通过率 74%，但第 7 关中段同屏弹幕峰值偏高，建议人工试玩确认节奏。" }
+    ];
+
+    const WORKERS = [
+      { id: "w1", title: "第1-3关教学与首通节奏", state: "已验收", page: null },
+      { id: "w2", title: "第4-6关机制引入与数值", state: "已验收", page: null },
+      { id: "w3", title: "第7-10关波次数值", state: "已验收", page: "worker" }
+    ];
+
+    function esc(s) {
+      return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+    }
+
+    function showToast(text, kind = "") {
+      const host = document.getElementById("toast-host");
+      const el = document.createElement("div");
+      el.className = "toast" + (kind ? " " + kind : "");
+      el.innerHTML = `${kind === "ok" ? ICONS.check : kind === "err" ? ICONS.info : ICONS.inbox}<span>${esc(text)}</span>`;
+      host.appendChild(el);
+      setTimeout(() => { el.style.opacity = "0"; setTimeout(() => el.remove(), 180); }, 3200);
+    }
+
+    function columnOfRoot() {
+      return state.deliveryState === "submitted" ? "review" : state.deliveryState === "accepted" ? "done" : "doing";
+    }
+    function columnLabel(col) {
+      return col === "review" ? "待审阅" : col === "done" ? "已完成" : "进行中";
+    }
+    function columnColor(col) {
+      return col === "review" ? "var(--attention)" : col === "done" ? "var(--running)" : "var(--primary)";
+    }
+
+    function doReturn(reason, source) {
+      const text = reason.trim();
+      if (!text) {
+        if (source === "quick") {
+          state.quickRejectErr = "请先填写修改原因，总主控会按这条原因重新安排返工。";
+          render();
+          const input = document.getElementById("quick-reject-input");
+          if (input) { input.classList.add("shake"); input.focus(); }
+        } else {
+          state.modalErr = "退回修改前请填写具体修改原因，方便总主控准确返工。";
+          render();
+          const ta = document.getElementById("review-textarea");
+          if (ta) { ta.classList.add("shake"); ta.focus(); }
+        }
+        return;
+      }
+      state.deliveryState = "returned";
+      state.returnedNote = text;
+      state.quickRejectOpen = false;
+      state.quickRejectText = "";
+      state.quickRejectErr = "";
+      state.modalOpen = false;
+      state.modalErr = "";
+      state.reviewReason = "";
+      state.messagesRoot.push({
+        role: "system",
+        text: `刚刚 · 你已将第 ${state.deliveryVersion} 版最终交付退回修改：「${text}」。原因已送入总主控收件箱，任务回到「进行中」。`
+      });
+      render();
+      showToast("已退回修改，原因已送入总主控收件箱", "ok");
+    }
+
+    function doAccept(note) {
+      if (state.mismatch && !state.contextExplanation.trim() && state.modalOpen) {
+        state.modalErr = "当前存在共同需求依据差异，验收通过前请填写「依据差异处理说明」，或选择退回修改。";
+        render();
+        const ex = document.getElementById("mismatch-explanation");
+        if (ex) { ex.classList.add("shake"); ex.focus(); }
+        return;
+      }
+      state.deliveryState = "accepted";
+      state.acceptedNote = (note || "").trim() || "用户验收通过";
+      state.quickRejectOpen = false;
+      state.modalOpen = false;
+      state.modalErr = "";
+      state.reviewReason = "";
+      state.messagesRoot.push({
+        role: "system",
+        text: `刚刚 · 你已验收通过第 ${state.deliveryVersion} 版最终交付（${state.acceptedNote}），任务已标记为「已完成」。`
+      });
+      render();
+      showToast("验收通过，任务已完成", "ok");
+    }
+
+    function renderReviewForm(compact = false) {
+      const canReview = state.deliveryState === "submitted";
+      if (!canReview) {
+        return `<div class="evidence-card">
+          <h3>当前交付状态 <span class="status-tag ${state.deliveryState === "accepted" ? "ok" : "mismatch"}">${state.deliveryState === "accepted" ? "用户已验收" : "已退回修改"}</span></h3>
+          <p class="dim" style="margin:0;line-height:1.55;">${state.deliveryState === "accepted"
+            ? `验收意见：${esc(state.acceptedNote)}`
+            : `退回原因：${esc(state.returnedNote)}（已送回总主控重新处理）`}</p>
+          <button type="button" class="btn-ghost btn-sm" data-action="reset">重置回「待审阅」继续试玩</button>
+        </div>`;
+      }
+      return `
+        <div style="display:flex;flex-direction:column;gap:10px;">
+          <div>
+            <strong style="font-size:13.5px;">等待你审核最终交付</strong>
+            <p class="dim" style="margin:4px 0 0;font-size:12px;line-height:1.5;">核对交付摘要与验证证据后决定通过或退回；AI 不能自行通过这项审核。</p>
+          </div>
+          ${state.mismatch ? `
+            <div class="mismatch-box">
+              <strong style="color:var(--attention);">共同需求版本存在差异</strong>
+              <p style="margin:4px 0 6px;">交付基于第 1 版共同需求，当前任务要求已更新至第 2 版。可退回更新，或说明为何差异不影响接受。</p>
+              <label style="display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--text);">
+                <span>依据差异处理说明（通过时必填）</span>
+                <textarea id="mismatch-explanation" class="field" rows="2" placeholder="说明为什么仍可接受当前版本差异">${esc(state.contextExplanation)}</textarea>
+              </label>
+            </div>` : ""}
+          <label style="display:flex;flex-direction:column;gap:5px;font-size:12px;color:var(--text-dim);">
+            <span>验收意见或退回原因</span>
+            <textarea id="review-textarea" class="field" rows="${compact ? 3 : 4}" placeholder="验收时可补充意见；退回修改时必须填写具体修改要求">${esc(state.reviewReason)}</textarea>
+          </label>
+          ${state.modalErr ? `<p class="inline-err" role="alert">${esc(state.modalErr)}</p>` : ""}
+          <div class="decision-actions">
+            <div class="decision-actions-row">
+              <button type="button" class="btn-primary" data-action="submit-accept">${ICONS.check}验收通过</button>
+              <button type="button" class="btn-danger-soft" data-action="submit-return">${ICONS.undo}退回修改</button>
+            </div>
+            <span class="faint" style="font-size:11.5px;line-height:1.45;">退回后会把原因直接送入总主控收件箱，任务自动切回「进行中」。</span>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderChecksBlock(compact = false) {
+      const list = CHECKS.filter((c) => state.modalFilter === "all" || (state.modalFilter === "human" ? c.status === "human" : c.status === "verified"));
+      const verifiedCount = CHECKS.filter((c) => c.status === "verified").length;
+      return `<div class="evidence-card">
+        <h3>
+          <span>逐项验收检查 <span class="dim mono" style="font-weight:500;">${verifiedCount}/${CHECKS.length} 已验证</span></span>
+          ${!compact ? `<div class="seg" role="group" aria-label="筛选检查项">
+            <button type="button" data-filter="all" aria-pressed="${state.modalFilter === "all"}">全部</button>
+            <button type="button" data-filter="human" aria-pressed="${state.modalFilter === "human"}">需人工复核 1</button>
+            <button type="button" data-filter="verified" aria-pressed="${state.modalFilter === "verified"}">已验证 2</button>
+          </div>` : ""}
+        </h3>
+        <div>
+          ${list.map((c) => `<details class="check-row" ${c.status === "human" ? "open" : ""}>
+            <summary>
+              <span class="check-badge ${c.status === "verified" ? "ok" : "human"}">${c.status === "verified" ? "已验证" : "需人工复核"}</span>
+              <span>${esc(c.title)}</span>
+            </summary>
+            <p class="check-evidence">${esc(c.evidence)}</p>
+          </details>`).join("")}
+        </div>
+      </div>`;
+    }
+
+    function renderLegacyMgmtPanel() {
+      const canReview = state.deliveryState === "submitted";
+      return `<section class="legacy-mgmt-panel" aria-label="旧版管理与交付抽屉">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+          <div><strong>交付与验收</strong> <span class="dim">${canReview ? "1 项待验收" : "0 项待验收"} · 0 个问题待主控处理</span></div>
+          <button type="button" class="link-btn" data-action="toggle-legacy-mgmt">收起</button>
+        </div>
+        <span class="dim" style="font-size:12px;">下级（含二级主控）的交付由直属主控验收或退回；总主控的最终交付等待你在这里明确验收或退回，通过后才完成。</span>
+        <details class="legacy-result-box" id="legacy-details" ${state.legacyDetailsOpen ? "open" : ""}>
+          <summary>
+            <span>先来10关…（点击才能展开详情）</span>
+            <span style="color:${canReview ? "var(--attention)" : "var(--text-dim)"};font-size:12px;">${canReview ? "待用户审核" : state.deliveryState === "accepted" ? "用户已验收" : "已退回"}</span>
+          </summary>
+          <p style="margin:8px 0;">已完成 10 关关卡表、节奏曲线与第 7–10 关波次配置。</p>
+          <strong>验证记录</strong>
+          <p style="margin:6px 0;" class="dim">LevelTableValidator 10/10 通过；第 7 关高密度波次待人工复核。</p>
+          ${canReview ? `<div style="border:1px solid var(--border);border-radius:6px;padding:10px;margin-top:8px;">
+            <strong>等待你审核最终交付</strong>
+            <textarea id="review-textarea" class="field" style="margin:8px 0;" rows="2" placeholder="验收时可补充意见；退回时必须填写修改要求">${esc(state.reviewReason)}</textarea>
+            <div style="display:flex;gap:8px;">
+              <button type="button" class="raw-btn" data-action="submit-accept">✓ 验收通过</button>
+              <button type="button" class="raw-btn" ${!state.reviewReason.trim() ? "disabled" : ""} data-action="submit-return">退回修改</button>
+            </div>
+          </div>` : `<p class="dim">当前状态：${state.deliveryState === "accepted" ? "已验收" : "已退回：" + esc(state.returnedNote)}</p>`}
+        </details>
+        <div style="font-size:12px;color:var(--text-dim);margin-top:8px;">直属主控：这是总主控 · 管理范围：3 个下辖执行任务（混在同一 35vh 顶栏抽屉里）</div>
+      </section>`;
+    }
+
+    function renderPlanCTop() {
+      const canReview = state.deliveryState === "submitted";
+      let html = "";
+      if (canReview) {
+        html += `<div class="plan-c-banner" role="region" aria-label="最终交付待审核提醒">
+          <div class="plan-c-banner-text">
+            <strong>● 最终交付待审核（第 ${state.deliveryVersion} 版）</strong>
+            <span>普通对话或给执行卡传话不会改变验收状态。</span>
+          </div>
+          <button type="button" class="btn-ghost btn-sm" data-action="toggle-plan-c">${state.planCDrawerOpen ? "收起交付面板" : "展开交付与验收"}</button>
+          <button type="button" class="btn-danger-soft btn-sm" data-action="plan-c-return">${ICONS.undo}去退回修改</button>
+        </div>`;
+      }
+      if (state.planCDrawerOpen) {
+        html += `<section class="legacy-mgmt-panel" aria-label="改良交付与验收抽屉">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+            <strong>交付与验收（已默认展开最新交付）</strong>
+            <button type="button" class="btn-ghost btn-sm" data-action="toggle-plan-c">收起</button>
+          </div>
+          <div style="display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:14px;">
+            <div style="display:flex;flex-direction:column;gap:10px;">
+              <div class="evidence-card"><h3>交付摘要</h3><p style="margin:0;line-height:1.55;">已完成 1–10 关关卡表、1–6 关新手曲线及 7–10 关波次数值配置。</p></div>
+              ${renderChecksBlock(true)}
+            </div>
+            <div class="evidence-card">${renderReviewForm(true)}</div>
+          </div>
+        </section>`;
+      }
+      return html;
+    }
+
+    function renderComposerNotice() {
+      const pending = state.deliveryState === "submitted";
+      if (!pending) return "";
+      if (state.page === "worker") {
+        if (state.plan === "legacy") return "";
+        return `<div class="worker-notice" role="status">
+          <div class="worker-notice-copy">
+            <span style="color:var(--attention);display:inline-flex;">${ICONS.info}</span>
+            <span>总主控<strong>「先来10关…」</strong>的第 ${state.deliveryVersion} 版最终交付仍在<strong>待审阅</strong>；给本执行卡发消息或传话不会自动退回总交付。</span>
+          </div>
+          <button type="button" class="btn-ghost btn-sm" data-action="jump-root-review">去总主控退回 / 验收 ${ICONS.arrowRight}</button>
+        </div>`;
+      }
+      if (state.plan !== "A" && state.plan !== "B") return "";
+      return `<section class="review-notice ${state.noticePulse ? "pulse" : ""}" aria-label="最终交付待审核提示">
+        <div class="review-notice-top">
+          <div class="review-notice-copy">
+            <div class="review-notice-title">
+              <span class="status-tag pending"><span class="dot" style="background:var(--attention)"></span>最终交付待审核 · 第 ${state.deliveryVersion} 版</span>
+              ${state.mismatch ? `<span class="status-tag mismatch">需求依据有变化</span>` : ""}
+              <strong style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">已完成 10 关配置与波次校验（1 项需人工复核）</strong>
+            </div>
+            <div class="review-notice-sub">
+              <strong>普通对话或给执行卡传话不会改变验收状态</strong> · 需要返工请直接点「退回修改」
+            </div>
+          </div>
+          <div class="review-notice-actions">
+            ${state.allowBarAccept && !state.mismatch
+              ? `<button type="button" class="btn-ghost btn-sm" data-action="${state.plan === "A" ? "open-modal" : "open-delivery-tab"}">${ICONS.doc}${state.plan === "A" ? "查看证据" : "侧栏查看"}</button>
+                 <button type="button" class="btn-danger-soft btn-sm" aria-expanded="${state.quickRejectOpen}" data-action="toggle-quick-reject">${ICONS.undo}退回修改</button>
+                 <button type="button" class="btn-primary btn-sm" data-action="bar-accept">${ICONS.check}验收通过</button>`
+              : `<button type="button" class="btn-danger-soft btn-sm" aria-expanded="${state.quickRejectOpen}" data-action="toggle-quick-reject">${ICONS.undo}退回修改</button>
+                 <button type="button" class="btn-primary btn-sm" data-action="${state.plan === "A" ? "open-modal" : "open-delivery-tab"}">${ICONS.check}${state.plan === "A" ? "查看并验收" : "侧栏核对并验收"}</button>`}
+          </div>
+        </div>
+        ${state.quickRejectOpen ? `<div class="quick-reject">
+          <div class="quick-reject-head">
+            <strong>退回第 ${state.deliveryVersion} 版交付给总主控</strong>
+            <span class="faint">Ctrl+Enter 提交 · Esc 取消</span>
+          </div>
+          <div class="quick-reject-row">
+            <input id="quick-reject-input" class="field" type="text" value="${esc(state.quickRejectText)}" placeholder="写明需要修改的问题（例如：第 7 关怪物波次降速 20%，重新验证）" />
+            <button type="button" class="btn-danger btn-sm" data-action="confirm-quick-reject">确认退回</button>
+            <button type="button" class="btn-ghost btn-sm" data-action="toggle-quick-reject">取消</button>
+          </div>
+          ${state.quickRejectErr ? `<p class="inline-err" role="alert">${esc(state.quickRejectErr)}</p>` : ""}
+        </div>` : ""}
+      </section>`;
+    }
+
+    function renderSidebarContent() {
+      const isRoot = state.page === "root";
+      const pending = state.deliveryState === "submitted";
+      if (state.sidebarTab === "delivery" && state.plan === "B" && isRoot) {
+        return `
+          <div class="evidence-card">
+            <h3>第 ${state.deliveryVersion} 版交付摘要 <span class="status-tag ${pending ? "pending" : state.deliveryState === "accepted" ? "ok" : "mismatch"}">${pending ? "待你审核" : state.deliveryState === "accepted" ? "已验收" : "已退回"}</span></h3>
+            <p style="margin:0;line-height:1.55;font-size:12.5px;">10 关基础配置、第 1–6 关节奏曲线与第 7–10 关波次数值已收齐，3/3 下辖任务均由总主控验收。</p>
+          </div>
+          ${renderChecksBlock(true)}
+          <div class="evidence-card">${renderReviewForm(true)}</div>
+        `;
+      }
+      if (state.sidebarTab === "lead") {
+        return `
+          <div class="kv-block">
+            <strong style="font-size:12.5px;">管理范围 · 3 个下辖执行任务</strong>
+            <span class="dim" style="font-size:12px;">下辖任务交给总主控验收；总主控汇总后交给你最终审核。</span>
+            ${WORKERS.map((w) => `<div class="tree-card">
+              <button type="button" class="link-btn" ${w.page ? `data-action="goto-worker"` : ""}>${esc(w.title)}</button>
+              <span class="status-tag ok">${esc(w.state)}</span>
+            </div>`).join("")}
+          </div>
+          <div class="kv-block" style="border-bottom:0;">
+            <strong style="font-size:12.5px;">直属主控</strong>
+            <span class="dim" style="font-size:12px;">这是总主控，你在这里提需求并接收汇总交付。</span>
+          </div>
+        `;
+      }
+      if (state.sidebarTab === "activity") {
+        return `
+          <div class="kv-block">
+            <strong style="font-size:12.5px;">待办与动态</strong>
+            <span class="dim" style="font-size:12px;">${pending ? "1 项最终交付待你审核（普通聊天和传话不会自动改变状态）。" : "当前没有待处理项。"}</span>
+            ${pending && state.plan !== "legacy" ? `<button type="button" class="btn-primary btn-sm" style="align-self:flex-start;" data-action="${state.plan === "A" ? "open-modal" : state.plan === "B" ? "open-delivery-tab" : "toggle-plan-c"}">去交付与验收</button>` : ""}
+          </div>
+          <div class="kv-block" style="border-bottom:0;">
+            <strong style="font-size:12.5px;">批注</strong>
+            <span class="faint" style="font-size:12px;">还没有对话批注。</span>
+          </div>
+        `;
+      }
+      return `
+        <div class="kv-block">
+          <strong style="font-size:12.5px;">环境与上下文</strong>
+          <div class="kv-row"><span class="dim">运行位置</span><span>本机共享工作树</span></div>
+          <div class="kv-row"><span class="dim">分支</span><span class="mono">feat/levels-1-10</span></div>
+          <div class="kv-row"><span class="dim">权限</span><span>${isRoot ? "主控只读" : "可执行写入"}</span></div>
+        </div>
+        <div class="kv-block" style="border-bottom:0;">
+          <strong style="font-size:12.5px;">共同需求</strong>
+          <div class="kv-row"><span class="dim">交付依据</span><span>第 1 版</span></div>
+          <div class="kv-row"><span class="dim">当前要求</span><span style="color:${state.mismatch ? "var(--attention)" : "inherit"}">${state.mismatch ? "第 2 版（有差异）" : "第 1 版（一致）"}</span></div>
+        </div>
+      `;
+    }
+
+    function renderRightSidebar() {
+      const isRoot = state.page === "root";
+      const col = isRoot ? columnOfRoot() : "done";
+      const pending = isRoot && state.deliveryState === "submitted";
+
+      if (state.sidebarFolded) {
+        return `<aside class="sidebar-rail" aria-label="已折叠侧栏快捷栏">
+          <button type="button" class="rail-btn" title="展开侧栏" data-action="toggle-rail">‹</button>
+          ${pending && state.plan !== "legacy" ? `<button type="button" class="rail-btn attention" title="最终交付待你审核 · 点击处理" data-action="${state.plan === "A" ? "open-modal" : state.plan === "B" ? "open-delivery-tab" : "toggle-plan-c"}">${ICONS.inbox}<span class="rail-dot"></span></button>` : ""}
+          <button type="button" class="rail-btn" title="新会话">${ICONS.plus}</button>
+          <button type="button" class="rail-btn" title="书签">${ICONS.bookmark}</button>
+        </aside>`;
+      }
+
+      const showDeliveryTab = state.plan === "B" && isRoot;
+      if (state.sidebarTab === "delivery" && !showDeliveryTab) state.sidebarTab = "environment";
+
+      return `<aside class="task-hub" aria-label="任务侧栏">
+        <section class="task-hub-card ${state.hubCompact ? "compact" : ""}">
+          <div class="task-hub-top">
+            <button type="button" class="status-pill" data-col="${col}" data-action="toggle-status-menu" title="点击切换状态（试试点「已完成」）">
+              <span class="dot" style="background:${columnColor(col)}"></span>${columnLabel(col)}
+            </button>
+            <span class="faint mono" style="font-size:11px;">${isRoot ? "#7a29f1" : "#3c80d2"}</span>
+            <span class="spacer"></span>
+            <button type="button" class="icon-btn" title="${state.hubCompact ? "展开任务名片" : "收起任务名片"}" data-action="toggle-compact">${state.hubCompact ? ICONS.chevDown : ICONS.chevUp}</button>
+            <button type="button" class="icon-btn" title="折叠侧栏" data-action="toggle-rail">›</button>
+          </div>
+
+          ${state.statusMenuOpen ? `<div class="pop-menu" role="menu">
+            <button type="button" role="menuitem" data-action="try-status" data-col="doing"><span class="dot" style="background:var(--primary)"></span>进行中</button>
+            <button type="button" role="menuitem" data-action="try-status" data-col="review"><span class="dot" style="background:var(--attention)"></span>待审阅</button>
+            <button type="button" role="menuitem" data-action="try-status" data-col="done"><span class="dot" style="background:var(--running)"></span>已完成</button>
+            ${pending && state.plan !== "legacy" ? `<button type="button" class="pop-guide" role="menuitem" data-action="${state.plan === "A" ? "open-modal" : state.plan === "B" ? "open-delivery-tab" : "toggle-plan-c"}">${ICONS.inbox}去「交付与验收」审核…</button>` : ""}
+          </div>` : ""}
+
+          <div class="hub-title-row">
+            <span class="hub-title-text">${isRoot ? "先来10关策划与波次数值" : "第7-10关波次数值"}</span>
+            ${isRoot ? `<span class="lead-badge">总主控</span>` : ""}
+          </div>
+
+          ${state.hubCompact && pending && state.plan !== "legacy" ? `
+            <button type="button" class="compact-review-chip" data-action="${state.plan === "A" ? "open-modal" : state.plan === "B" ? "open-delivery-tab" : "toggle-plan-c"}">
+              <span>● 待你审核 · 第 ${state.deliveryVersion} 版交付</span>
+              <span>去处理 ${ICONS.arrowRight}</span>
+            </button>` : ""}
+
+          ${!state.hubCompact ? `
+            <div class="hub-meta">
+              <span>GunBean</span>
+              <span>${ICONS.branch} feat/levels-1-10</span>
+              <span>先来10关策划与数值</span>
+            </div>
+            <div class="hub-actions">
+              <button type="button" class="hub-tile">${ICONS.doc}Review</button>
+              <button type="button" class="hub-tile">${ICONS.doc}会话改动</button>
+              <button type="button" class="hub-tile">${ICONS.bookmark}书签</button>
+              <button type="button" class="hub-tile">${ICONS.archive}归档</button>
+            </div>
+            <div class="hub-gov">
+              ${isRoot ? (state.plan === "legacy"
+                ? `<button type="button" class="link-btn" data-action="toggle-legacy-mgmt">总主控 · 查看管理与交付</button>`
+                : `<button type="button" class="hub-gov-card ${pending ? "pending" : ""}" data-action="${state.plan === "A" ? "open-modal" : state.plan === "B" ? "open-delivery-tab" : "toggle-plan-c"}">
+                    <span><strong>交付与验收</strong> · 第 ${state.deliveryVersion} 版</span>
+                    <span class="status-tag ${pending ? "pending" : state.deliveryState === "accepted" ? "ok" : "mismatch"}">${pending ? "待你审核" : state.deliveryState === "accepted" ? "已验收" : "已退回"}</span>
+                  </button>
+                  <button type="button" class="hub-gov-card" data-action="open-lead-tab">
+                    <span>管理范围 · 3 个执行任务</span>
+                    <span class="dim">查看</span>
+                  </button>`
+              ) : `<button type="button" class="link-btn" data-action="goto-root">直属主控：先来10关策划与波次数值 ${pending ? "（待你审核）" : ""}</button>`}
+            </div>
+          ` : ""}
+        </section>
+
+        <div class="hub-sessions">
+          <span>▾ 会话 1</span>
+          <button type="button" class="btn-primary btn-sm">${ICONS.plus}新会话</button>
+        </div>
+
+        <div class="sidebar-tabs" role="group" aria-label="侧栏内容">
+          <button type="button" class="sidebar-tab" data-tab="environment" aria-pressed="${state.sidebarTab === "environment"}">环境</button>
+          <button type="button" class="sidebar-tab" data-tab="activity" aria-pressed="${state.sidebarTab === "activity"}">进度和批注</button>
+          ${showDeliveryTab ? `<button type="button" class="sidebar-tab ${pending ? "alert" : ""}" data-tab="delivery" aria-pressed="${state.sidebarTab === "delivery"}">交付${pending ? `<span class="tab-count">1</span>` : ""}</button>` : ""}
+          ${isRoot ? `<button type="button" class="sidebar-tab" data-tab="lead" aria-pressed="${state.sidebarTab === "lead"}">主控</button>` : ""}
+        </div>
+
+        <div class="sidebar-body">${renderSidebarContent()}</div>
+      </aside>`;
+    }
+
+    function renderModal() {
+      const root = document.getElementById("modal-root");
+      if (!state.modalOpen) { root.innerHTML = ""; return; }
+      const pending = state.deliveryState === "submitted";
+      root.innerHTML = `<div class="modal-backdrop" id="modal-backdrop" role="dialog" aria-modal="true" aria-label="交付与验收">
+        <div class="review-modal">
+          <header class="modal-head">
+            <div>
+              <div class="modal-title-row">
+                <h2>先来10关策划与波次数值 · 交付与验收</h2>
+                <span class="status-tag ${pending ? "pending" : state.deliveryState === "accepted" ? "ok" : "mismatch"}">
+                  <span class="dot" style="background:${pending ? "var(--attention)" : state.deliveryState === "accepted" ? "var(--running)" : "var(--error)"}"></span>
+                  ${pending ? "待用户审核" : state.deliveryState === "accepted" ? "用户已验收" : "已退回修改"}
+                </span>
+              </div>
+              <p class="modal-sub">总主控第 ${state.deliveryVersion} 版最终交付 · 直属 3 项执行任务已全部由总主控验收 · 提交于 18:42</p>
+            </div>
+            <button type="button" class="icon-btn" style="width:30px;height:30px;" aria-label="关闭" data-action="close-modal">${ICONS.close}</button>
+          </header>
+
+          <div class="modal-grid">
+            <div class="modal-evidence">
+              <div class="evidence-card">
+                <h3>交付摘要 <span class="faint mono" style="font-weight:500;">v${state.deliveryVersion}</span></h3>
+                <p style="margin:0;line-height:1.65;">已完成前 10 关的关卡配置、资源绑定与怪物波次数值平衡。第 1–6 关新手教学与机制引入曲线已通过自动模拟校验；第 7–10 关已完成强度阶梯配置，其中第 7 关中段波次密度较高，已标出待你实机复核。</p>
+              </div>
+              ${renderChecksBlock(false)}
+              <div class="evidence-card">
+                <h3>下辖执行任务交付（3/3 已验收）</h3>
+                ${WORKERS.map((w) => `<div class="tree-card">
+                  <span>${esc(w.title)}</span>
+                  <span style="display:inline-flex;align-items:center;gap:8px;">
+                    <span class="status-tag ok">${esc(w.state)}</span>
+                    ${w.page ? `<button type="button" class="link-btn" data-action="goto-worker">进入任务</button>` : ""}
+                  </span>
+                </div>`).join("")}
+              </div>
+              <details class="evidence-card">
+                <summary style="cursor:pointer;font-weight:650;font-size:13px;">验证原始记录与交付依据</summary>
+                <p class="dim" style="margin:8px 0 0;line-height:1.6;font-size:12.5px;">• LevelTableValidator：10/10 关卡无报错<br>• 波次模拟（50 局）：1–6 关平均 52.4s，7–10 关通过率 74%<br>• 共同需求实际依据：第 1 版${state.mismatch ? "（当前任务已更新至第 2 版）" : "（与当前任务一致）"}</p>
+              </details>
+            </div>
+
+            <aside class="modal-decision">
+              ${renderReviewForm(false)}
+              <div style="margin-top:auto;padding-top:12px;border-top:1px solid var(--border);display:flex;justify-content:flex-end;">
+                <button type="button" class="btn-ghost btn-sm" data-action="close-modal">暂不处理，关闭</button>
+              </div>
+            </aside>
+          </div>
+        </div>
+      </div>`;
+    }
+
+    function render() {
+      // Sync top controls
+      document.documentElement.dataset.theme = state.theme;
+      document.querySelectorAll("[data-plan]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.plan === state.plan)));
+      document.querySelectorAll("[data-page]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.page === state.page)));
+      document.getElementById("toggle-compact").setAttribute("aria-pressed", String(state.hubCompact));
+      document.getElementById("toggle-rail").setAttribute("aria-pressed", String(state.sidebarFolded));
+      document.getElementById("toggle-mismatch").setAttribute("aria-pressed", String(state.mismatch));
+      document.getElementById("toggle-bar-accept").setAttribute("aria-pressed", String(state.allowBarAccept));
+      document.getElementById("toggle-theme").setAttribute("aria-pressed", String(state.theme === "light"));
+      document.getElementById("toggle-theme").textContent = state.theme === "light" ? "深色模式" : "浅色模式";
+
+      const note = PLAN_NOTES[state.plan];
+      document.getElementById("proto-note").innerHTML = `
+        <div><span class="proto-note-tag ${note.cls}">${esc(note.tag)}</span><span>${esc(note.text)}</span></div>
+        <span class="mono faint" style="white-space:nowrap;">交付状态：${state.deliveryState === "submitted" ? "待审阅 (submitted)" : state.deliveryState === "accepted" ? "已验收 (accepted)" : "已退回 (returned)"}</span>
+      `;
+
+      // Sync left nav
+      document.getElementById("nav-root").classList.toggle("active", state.page === "root");
+      document.getElementById("nav-worker").classList.toggle("active", state.page === "worker");
+      document.getElementById("nav-root-dot").style.background = columnColor(columnOfRoot());
+      document.getElementById("nav-attention-count").textContent = state.deliveryState === "submitted" ? "1" : "0";
+
+      const isRoot = state.page === "root";
+      const msgs = isRoot ? state.messagesRoot : state.messagesWorker;
+
+      document.getElementById("task-page").innerHTML = `
+        <div class="task-topbar">
+          <span class="crumb-pill">‹ 看板</span>
+          <span class="dim">画布 / GunBean /</span>
+          <strong>${isRoot ? "先来10关策划与波次数值" : "第7-10关波次数值"}</strong>
+          <span class="spacer"></span>
+          <span class="faint mono" style="font-size:11.5px;">${isRoot ? "总主控" : "受管执行卡"}</span>
+        </div>
+
+        ${isRoot && state.plan === "legacy" && state.legacyMgmtOpen ? renderLegacyMgmtPanel() : ""}
+        ${isRoot && state.plan === "C" ? renderPlanCTop() : ""}
+
+        <div class="task-body">
+          <div class="thread-col">
+            <div class="session-head">
+              <strong>${isRoot ? "总主控协调会话" : "第7-10关波次数值 · 执行会话"}</strong>
+              <span class="model-chip">${isRoot ? "Claude Opus · 只读主控" : "Codex · 写入执行"}</span>
+              <span class="spacer"></span>
+              <span class="faint mono" style="font-size:11px;">${isRoot ? "#s-lead-901" : "#s-exec-412"}</span>
+            </div>
+
+            <div class="messages" id="messages">
+              <div class="msg-wrap">
+                ${msgs.map((m) => {
+                  if (m.role === "system") return `<div class="msg-system">${ICONS.info}<span>${esc(m.text)}</span></div>`;
+                  if (m.role === "user") return `<div class="msg-user">${esc(m.text)}</div>`;
+                  return `<article class="msg-agent">
+                    <div class="msg-meta">
+                      <strong>${isRoot ? "总主控" : "执行会话"}</strong>
+                      <span>${esc(m.time)}</span>
+                      ${m.tool ? `<span class="tool-pill">${esc(m.tool)}</span>` : ""}
+                    </div>
+                    <div>${esc(m.text)}</div>
+                  </article>`;
+                }).join("")}
+              </div>
+            </div>
+
+            <div class="composer-dock">
+              <div class="composer-inner">
+                ${renderComposerNotice()}
+                <div class="composer-box">
+                  <textarea id="chat-input" placeholder="${isRoot ? "继续和总主控沟通（普通对话不会改变待审阅交付状态），Enter 发送…" : "向本执行卡发消息或传话，Enter 发送…"}"></textarea>
+                  <div class="composer-foot">
+                    <div class="composer-meta">
+                      <span>${isRoot ? "只读协调" : "允许写文件"}</span>
+                      <span>·</span>
+                      <span>按 Enter 试试看发消息后验收状态是否变化</span>
+                    </div>
+                    <button type="button" class="send-btn" id="btn-send-chat" title="发送">${ICONS.send}</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          ${renderRightSidebar()}
+        </div>
+      `;
+
+      renderModal();
+      bindDynamicEvents();
+    }
+
+    function sendChat() {
+      const box = document.getElementById("chat-input");
+      if (!box) return;
+      const text = box.value.trim();
+      if (!text) return;
+      if (state.page === "root") {
+        state.messagesRoot.push({ role: "user", text });
+        if (state.deliveryState === "submitted") {
+          state.noticePulse = true;
+          showToast("普通对话已发送：第 1 版最终交付仍为「待审阅」，如需重做请点「退回修改」");
+          setTimeout(() => { state.noticePulse = false; render(); }, 900);
+        }
+      } else {
+        state.messagesWorker.push({ role: "user", text });
+        if (state.deliveryState === "submitted") {
+          showToast("已给执行卡发消息：总主控的第 1 版最终交付仍为「待审阅」");
+        }
+      }
+      render();
+      const scroller = document.getElementById("messages");
+      if (scroller) scroller.scrollTop = scroller.scrollHeight;
+    }
+
+    function bindDynamicEvents() {
+      document.querySelectorAll("[data-action]").forEach((el) => {
+        el.addEventListener("click", (e) => {
+          const act = el.dataset.action;
+          if (act === "toggle-legacy-mgmt") { state.legacyMgmtOpen = !state.legacyMgmtOpen; render(); }
+          else if (act === "toggle-plan-c") { state.planCDrawerOpen = !state.planCDrawerOpen; render(); }
+          else if (act === "plan-c-return") {
+            state.planCDrawerOpen = true;
+            render();
+            const ta = document.getElementById("review-textarea");
+            if (ta) ta.focus();
+          }
+          else if (act === "open-modal") { state.statusMenuOpen = false; state.modalOpen = true; state.modalErr = ""; render(); }
+          else if (act === "close-modal") { state.modalOpen = false; state.modalErr = ""; render(); }
+          else if (act === "open-delivery-tab") {
+            state.statusMenuOpen = false;
+            state.sidebarFolded = false;
+            state.sidebarTab = "delivery";
+            render();
+          }
+          else if (act === "open-lead-tab") { state.sidebarFolded = false; state.sidebarTab = "lead"; render(); }
+          else if (act === "toggle-quick-reject") {
+            state.quickRejectOpen = !state.quickRejectOpen;
+            state.quickRejectErr = "";
+            render();
+            if (state.quickRejectOpen) {
+              const input = document.getElementById("quick-reject-input");
+              if (input) input.focus();
+            }
+          }
+          else if (act === "confirm-quick-reject") { doReturn(state.quickRejectText, "quick"); }
+          else if (act === "bar-accept") { doAccept("用户验收通过"); }
+          else if (act === "submit-accept") { doAccept(state.reviewReason); }
+          else if (act === "submit-return") { doReturn(state.reviewReason, "modal"); }
+          else if (act === "toggle-compact") { state.hubCompact = !state.hubCompact; render(); }
+          else if (act === "toggle-rail") { state.sidebarFolded = !state.sidebarFolded; render(); }
+          else if (act === "toggle-status-menu") { state.statusMenuOpen = !state.statusMenuOpen; render(); }
+          else if (act === "try-status") {
+            state.statusMenuOpen = false;
+            const target = el.dataset.col;
+            if (target === "done" && state.page === "root" && state.deliveryState === "submitted") {
+              showToast("最终交付尚未通过用户验收，请先在「交付与验收」中明确验收或退回。", "err");
+            } else {
+              showToast(`演示模式：状态切换为「${columnLabel(target)}」`);
+            }
+            render();
+          }
+          else if (act === "goto-worker") { state.page = "worker"; state.modalOpen = false; state.statusMenuOpen = false; render(); }
+          else if (act === "goto-root") { state.page = "root"; state.statusMenuOpen = false; render(); }
+          else if (act === "jump-root-review") {
+            state.page = "root";
+            state.statusMenuOpen = false;
+            if (state.plan === "A") { state.quickRejectOpen = true; }
+            else if (state.plan === "B") { state.sidebarFolded = false; state.sidebarTab = "delivery"; }
+            else if (state.plan === "C") { state.planCDrawerOpen = true; }
+            render();
+            const q = document.getElementById("quick-reject-input");
+            if (q) q.focus();
+            showToast("已回到总主控「先来10关…」，可直接退回修改或查看交付");
+          }
+          else if (act === "reset") { resetDemo(); }
+        });
+      });
+
+      document.querySelectorAll("[data-tab]").forEach((btn) => {
+        btn.addEventListener("click", () => { state.sidebarTab = btn.dataset.tab; render(); });
+      });
+
+      document.querySelectorAll("[data-filter]").forEach((btn) => {
+        btn.addEventListener("click", () => { state.modalFilter = btn.dataset.filter; render(); });
+      });
+
+      const legacyDetails = document.getElementById("legacy-details");
+      if (legacyDetails) {
+        legacyDetails.addEventListener("toggle", () => { state.legacyDetailsOpen = legacyDetails.open; });
+      }
+
+      const quickInput = document.getElementById("quick-reject-input");
+      if (quickInput) {
+        quickInput.addEventListener("input", () => {
+          state.quickRejectText = quickInput.value;
+          if (state.quickRejectErr && quickInput.value.trim()) { state.quickRejectErr = ""; render(); document.getElementById("quick-reject-input")?.focus(); }
+        });
+        quickInput.addEventListener("keydown", (e) => {
+          if (e.key === "Escape") { state.quickRejectOpen = false; state.quickRejectErr = ""; render(); }
+          if ((e.ctrlKey || e.metaKey) && e.key === "Enter") { e.preventDefault(); doReturn(state.quickRejectText, "quick"); }
+        });
+      }
+
+      const reviewTa = document.getElementById("review-textarea");
+      if (reviewTa) {
+        reviewTa.addEventListener("input", () => {
+          state.reviewReason = reviewTa.value;
+          if (state.plan === "legacy") {
+            const btn = document.querySelector('[data-action="submit-return"]');
+            if (btn) btn.disabled = !reviewTa.value.trim();
+          }
+        });
+      }
+
+      const mismatchTa = document.getElementById("mismatch-explanation");
+      if (mismatchTa) {
+        mismatchTa.addEventListener("input", () => { state.contextExplanation = mismatchTa.value; });
+      }
+
+      const backdrop = document.getElementById("modal-backdrop");
+      if (backdrop) {
+        backdrop.addEventListener("click", (e) => { if (e.target === backdrop) { state.modalOpen = false; render(); } });
+      }
+
+      const chatInput = document.getElementById("chat-input");
+      if (chatInput) {
+        chatInput.addEventListener("keydown", (e) => {
+          if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendChat(); }
+        });
+      }
+      document.getElementById("btn-send-chat")?.addEventListener("click", sendChat);
+    }
+
+    function resetDemo() {
+      state.deliveryState = "submitted";
+      state.returnedNote = "";
+      state.acceptedNote = "";
+      state.reviewReason = "";
+      state.contextExplanation = "";
+      state.quickRejectOpen = false;
+      state.quickRejectText = "";
+      state.quickRejectErr = "";
+      state.modalErr = "";
+      state.messagesRoot = state.messagesRoot.slice(0, 2);
+      render();
+      showToast("已重置回「第 1 版待审阅」状态");
+    }
+
+    // Bind persistent header controls
+    document.querySelectorAll("[data-plan]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.plan = btn.dataset.plan;
+        state.modalOpen = false;
+        state.quickRejectOpen = false;
+        state.statusMenuOpen = false;
+        if (state.plan === "legacy") { state.legacyMgmtOpen = false; state.legacyDetailsOpen = false; }
+        if (state.plan === "C") { state.planCDrawerOpen = false; }
+        render();
+      });
+    });
+
+    document.querySelectorAll("[data-page]").forEach((btn) => {
+      btn.addEventListener("click", () => { state.page = btn.dataset.page; state.statusMenuOpen = false; render(); });
+    });
+
+    document.getElementById("toggle-compact").addEventListener("click", () => { state.hubCompact = !state.hubCompact; render(); });
+    document.getElementById("toggle-rail").addEventListener("click", () => { state.sidebarFolded = !state.sidebarFolded; render(); });
+    document.getElementById("toggle-mismatch").addEventListener("click", () => { state.mismatch = !state.mismatch; render(); });
+    document.getElementById("toggle-bar-accept").addEventListener("click", () => { state.allowBarAccept = !state.allowBarAccept; render(); });
+    document.getElementById("toggle-theme").addEventListener("click", () => { state.theme = state.theme === "dark" ? "light" : "dark"; render(); });
+    document.getElementById("btn-reset").addEventListener("click", resetDemo);
+    document.getElementById("nav-root").addEventListener("click", () => { state.page = "root"; render(); });
+    document.getElementById("nav-worker").addEventListener("click", () => { state.page = "worker"; render(); });
+
+    window.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && state.modalOpen) { state.modalOpen = false; render(); }
+      else if (e.key === "Escape" && state.statusMenuOpen) { state.statusMenuOpen = false; render(); }
+    });
+
+    render();
+  </script>
+</body>
+</html>

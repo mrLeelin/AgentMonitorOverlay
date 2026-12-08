@@ -50,7 +50,19 @@ export function PopMenu({ at, label, onClose, children, testId }: { at: Anchor; 
 }
 
 /** 改状态: the four columns, also by 1–4 while open. */
-export function StatusMenu({ at, value, onPick, onClose }: { at: Anchor; value: TaskColumn; onPick(c: TaskColumn): void; onClose(): void }) {
+export function StatusMenu({
+  at,
+  value,
+  extraAction,
+  onPick,
+  onClose,
+}: {
+  at: Anchor;
+  value: TaskColumn;
+  extraAction?: { label: string; onClick(): void; testId?: string };
+  onPick(c: TaskColumn): void;
+  onClose(): void;
+}) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const i = Number(e.key) - 1;
@@ -83,6 +95,23 @@ export function StatusMenu({ at, value, onPick, onClose }: { at: Anchor; value: 
           <kbd>{i + 1}</kbd>
         </button>
       ))}
+      {extraAction && (
+        <>
+          <hr className="menu-rule" />
+          <button
+            type="button"
+            role="menuitem"
+            className="status-menu-review"
+            onClick={() => {
+              onClose();
+              extraAction.onClick();
+            }}
+            data-testid={extraAction.testId}
+          >
+            {extraAction.label}
+          </button>
+        </>
+      )}
     </ContextMenu>
   );
 }

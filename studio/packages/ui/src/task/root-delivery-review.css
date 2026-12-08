@@ -1,0 +1,538 @@
+/* Root lead final delivery notice bar & two-column review dialog (2026-12-08, 方案 A). */
+.root-delivery-notice,
+.worker-root-delivery-notice {
+  /* Match the composer card in the same dock, including with the sidebar collapsed. */
+  width: 100%;
+  max-width: var(--chat-width);
+  min-width: 0;
+  padding: 4px 8px 4px 12px;
+  border: 1px solid var(--chat-input-border);
+  border-radius: var(--r-l);
+  background: var(--chat-input-bg);
+  color: var(--text);
+  font-size: var(--fs-cap);
+}
+.root-delivery-notice {
+  transition: border-color 180ms ease;
+}
+.root-delivery-notice[data-pulse="true"] {
+  border-color: var(--attention);
+}
+.root-delivery-notice-top,
+.worker-root-delivery-notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.root-delivery-notice-copy {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.root-delivery-notice-copy > .root-delivery-dot {
+  color: var(--attention);
+}
+.root-delivery-notice-copy > strong,
+.root-delivery-notice-detail {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.root-delivery-notice-copy > strong {
+  font-weight: 600;
+}
+.root-delivery-notice-detail {
+  flex: 1;
+  color: var(--text-dim);
+}
+.root-delivery-notice-actions {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  flex: none;
+}
+.root-delivery-notice-actions > .link-btn,
+.worker-root-delivery-notice > .link-btn {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 6px;
+  white-space: nowrap;
+  transition: background-color 150ms ease;
+}
+:is(.root-delivery-notice, .worker-root-delivery-notice) .link-btn:hover:not(:disabled),
+.root-delivery-notice .link-btn[aria-expanded="true"] {
+  background: var(--selection);
+}
+.root-delivery-notice .link-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+:is(.root-delivery-notice, .worker-root-delivery-notice) .link-btn:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 1px;
+}
+.root-delivery-notice .link-btn.primary,
+.worker-root-delivery-notice > .link-btn {
+  font-weight: 600;
+}
+:is(.root-delivery-notice, .worker-root-delivery-notice) .link-btn.primary:hover:not(:disabled) {
+  color: var(--primary-hover);
+}
+.root-review-decision-actions > button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+}
+.root-delivery-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 650;
+  white-space: nowrap;
+  border: 1px solid var(--border);
+  background: var(--chip);
+  color: var(--text-dim);
+}
+.root-delivery-pill[data-tone="pending"] {
+  background: color-mix(in srgb, var(--attention) 18%, var(--panel));
+  border-color: var(--attention-border);
+  color: var(--attention);
+}
+.root-delivery-pill[data-tone="mismatch"],
+.root-delivery-pill[data-tone="returned"] {
+  background: var(--error-bg);
+  border-color: var(--error-border);
+  color: var(--error-text);
+}
+.root-delivery-pill[data-tone="accepted"] {
+  background: color-mix(in srgb, var(--running) 16%, var(--panel));
+  border-color: color-mix(in srgb, var(--running) 38%, transparent);
+  color: var(--running-text);
+}
+.root-delivery-dot {
+  width: 6.5px;
+  height: 6.5px;
+  border-radius: 50%;
+  flex: none;
+  background: currentColor;
+}
+.root-delivery-icon {
+  width: 13px;
+  height: 13px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.85;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.root-delivery-return-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  border: 1px solid var(--danger-soft-border);
+  border-radius: var(--r-btn);
+  background: var(--danger-soft-bg);
+  color: var(--danger-soft-text);
+  font-size: 12px;
+  font-weight: 600;
+  height: var(--ctl-s);
+  padding: 0 10px;
+  cursor: pointer;
+  transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease;
+}
+.root-delivery-return-btn:hover:not(:disabled) {
+  background: var(--danger-soft-hover);
+  border-color: var(--error);
+}
+.root-delivery-return-btn:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+.root-delivery-return-btn:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+/* Inline quick-reject drawer inside the notice bar */
+.root-delivery-quick-reject {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 4px;
+  padding: 7px 0 3px;
+  border-top: 1px solid var(--border);
+}
+.root-delivery-quick-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+}
+.root-delivery-quick-input {
+  flex: 1 1 130px;
+  min-width: 0;
+  height: 28px;
+}
+.root-delivery-field-error {
+  margin: 0;
+  font-size: 12px;
+  color: var(--error-text);
+  overflow-wrap: anywhere;
+}
+.root-delivery-quick-input[aria-invalid="true"],
+.root-delivery-textarea[aria-invalid="true"] {
+  border-color: var(--error);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--error) 28%, transparent);
+}
+
+/* Right task hub compact chip & expanded governance entry */
+.task-hub-review-chip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 9px;
+  border-radius: var(--r-btn);
+  border: 1px solid var(--attention-border);
+  background: var(--attention-bg);
+  color: var(--attention);
+  font-size: 12px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 150ms ease, background-color 150ms ease;
+}
+.task-hub-review-chip:hover {
+  border-color: var(--attention);
+}
+.task-hub-review-chip:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+.task-hub-review-chip-cta {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex: none;
+  white-space: nowrap;
+}
+.task-hub-gov-delivery {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 9px;
+  margin-bottom: 3px;
+  border-radius: var(--r-btn);
+  border: 1px solid var(--border);
+  background: var(--panel);
+  color: var(--text);
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 150ms ease, background-color 150ms ease;
+}
+.task-hub-gov-delivery:hover {
+  border-color: var(--border-strong);
+  background: var(--selected);
+}
+.task-hub-gov-delivery[data-pending="true"] {
+  border-color: var(--attention-border);
+  background: var(--attention-bg);
+}
+.task-hub-gov-delivery[data-pending="true"] > span:first-child > strong {
+  color: var(--attention);
+}
+.task-hub-gov-delivery:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+/* Collapsed sidebar rail review quick button */
+.rail-quick-btn.attention {
+  position: relative;
+  background: var(--attention-bg);
+  border-color: var(--attention-border);
+  color: var(--attention);
+}
+.rail-quick-btn.attention:hover {
+  border-color: var(--attention);
+  background: var(--attention-bg);
+  color: var(--attention);
+}
+.rail-attention-dot {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--attention);
+}
+
+/* Status menu direct link item */
+.status-menu .status-menu-review {
+  color: var(--attention);
+  font-weight: 600;
+}
+
+/* Wide Two-Column Review Modal (Scheme A) */
+.root-review-modal-backdrop {
+  padding: 20px;
+}
+.root-review-modal {
+  width: min(1020px, calc(100vw - 40px));
+  max-width: none;
+  height: min(740px, calc(100vh - 48px));
+  max-height: calc(100vh - 40px);
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: 10px;
+}
+.root-review-modal-head {
+  flex: none;
+  padding: 14px 20px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-header);
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+}
+.root-review-modal-title-block {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.root-review-modal-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.root-review-modal-title-row h2 {
+  margin: 0;
+  font-size: var(--fs-title);
+  font-weight: 700;
+  line-height: 1.35;
+}
+.root-review-modal-sub {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-dim);
+}
+.root-review-modal-close {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--r-btn);
+  background: transparent;
+  color: var(--text-dim);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+.root-review-modal-close:hover {
+  background: var(--chip);
+  border-color: var(--border);
+  color: var(--text);
+}
+.root-review-modal-close svg {
+  width: 15px;
+  height: 15px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+}
+.root-review-modal-grid {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 336px;
+}
+.root-review-modal-evidence {
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 16px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  border-right: 1px solid var(--border);
+  background: var(--panel);
+}
+.root-review-modal-decision {
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 16px 18px;
+  background: var(--panel-raised);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.root-review-card {
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel-raised);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.root-review-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.root-review-card-head > strong {
+  font-size: 13px;
+  font-weight: 650;
+}
+.root-review-text {
+  margin: 0;
+  font-size: var(--fs-sm);
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.root-review-child-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 9px;
+  border-radius: 6px;
+  border: 1px solid var(--divider);
+  background: var(--panel);
+  font-size: 12px;
+}
+.root-review-child-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+.root-review-history > summary {
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 600;
+}
+.root-review-history-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 8px;
+}
+.root-review-history-item {
+  padding-top: 9px;
+  border-top: 1px solid var(--divider);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.root-review-history-item:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+.root-review-mismatch {
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--attention-border);
+  background: var(--attention-bg);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.root-review-mismatch > strong {
+  color: var(--attention);
+}
+.root-review-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--text-dim);
+  font-weight: 500;
+}
+.root-review-textarea {
+  width: 100%;
+  min-height: 92px;
+  resize: vertical;
+  box-sizing: border-box;
+  font-size: var(--fs-sm);
+  color: var(--text);
+}
+.root-review-decision-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.root-review-decision-actions > button {
+  height: 34px;
+}
+.root-review-modal-footer {
+  margin-top: auto;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+@media (max-width: 860px) {
+  .root-review-modal {
+    width: calc(100vw - 24px);
+    height: calc(100vh - 24px);
+  }
+  .root-review-modal-grid {
+    grid-template-columns: 1fr;
+    overflow-y: auto;
+  }
+  .root-review-modal-evidence {
+    overflow: visible;
+    border-right: 0;
+    border-bottom: 1px solid var(--border);
+  }
+  .root-review-modal-decision {
+    overflow: visible;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .root-delivery-notice,
+  :is(.root-delivery-notice, .worker-root-delivery-notice) .link-btn,
+  .root-delivery-return-btn,
+  .task-hub-review-chip,
+  .task-hub-gov-delivery {
+    transition: none;
+  }
+}

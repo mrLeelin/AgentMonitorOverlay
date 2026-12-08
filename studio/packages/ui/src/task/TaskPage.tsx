@@ -58,6 +58,7 @@ import { readSessionDraft, writeSessionDraft } from "./sessionDraft.js";
 import { restoreMessageDraft } from "../attach/useAttachments.js";
 import { TaskManagement } from "./TaskManagement.js";
 import { TaskContext } from "./TaskContext.js";
+import { RootDeliveryNotice, RootDeliveryReviewDialog, consumeJumpToRootDelivery, rootResultStatusBadge, useRootDelivery } from "./RootDeliveryReview.js";
 import { usePrerequisites, waitingTitles, WAITING_HINT } from "./prerequisites.js";
 import { ConfirmDialog } from "../lib/ConfirmDialog.js";
 import { decisionNeedsPerson } from "../focus/managedAttention.js";
@@ -220,6 +221,20 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
   const [taskMenu, setTaskMenu] = useState<Anchor | null>(null);
   const [describing, setDescribing] = useState(false);
   const [managementOpen, setManagementOpen] = useState(false);
+  const [deliveryReviewOpen, setDeliveryReviewOpen] = useState(false);
+  const [sentPulseKey, setSentPulseKey] = useState(0);
+  const [jumpQuickReject, setJumpQuickReject] = useState(() => consumeJumpToRootDelivery(task.id));
+  const lastDeliveryTaskId = useRef(task.id);
+  const rootDelivery = useRootDelivery(link, task, tasks, !copy && !inBotWorkspace && !planeBotJob, deliveryReviewOpen);
+  const rootDeliveryPending = rootDelivery.isRoot && !!rootDelivery.pendingReview && !planeBotJob;
+  const rootDeliveryBadge = rootResultStatusBadge(rootDelivery.latestRootResult);
+  useEffect(() => {
+    if (lastDeliveryTaskId.current === task.id) return;
+    lastDeliveryTaskId.current = task.id;
+    setDeliveryReviewOpen(false);
+    setSentPulseKey(0);
+    setJumpQuickReject(consumeJumpToRootDelivery(task.id));
+  }, [task.id]);
   const [leadSeed, setLeadSeed] = useState<LeadSeed>();
   const [preparingHandoff, setPreparingHandoff] = useState(false);
   const [managedDescription, setManagedDescription] = useState<Task | null>(null);
@@ -414,7 +429,8 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
   // Show what's waiting even when the activity view or the whole sidebar is hidden.
   const sideCount =
     decisions.filter((d) => d.taskId === task.id).length + mail.filter((m) => m.state === "unread").length + annotations.filter((a) => !a.sentAt).length +
-    (planeBotJob && !task.archivedAt && planeBotNeedsAttention(planeBotJob) ? 1 : 0);
+    (planeBotJob && !task.archivedAt && planeBotNeedsAttention(planeBotJob) ? 1 : 0) +
+    (rootDeliveryPending ? 1 : 0);
   const showActivityBadge = activeSidebarView !== "activity" && sideCount > 0;
   // Shown on 会话 while the list is hidden, when there is more than the one in front to choose from.
   const liveCount = own.filter((s) => !s.archivedAt).length;
@@ -487,6 +503,10 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
       const referred = annotationRefs.list.map((a) => a.id);
       await call(link, "POST /api/sessions/:id/messages", { id: session.id }, { text, ...(session.botLeadTerm ? { purpose: "inquiry" } : {}), ...(attachments.length ? { attachments } : {}), ...(referred.length ? { annotations: referred } : {}), ...(now ? { now: true } : {}), ...(afterTurn ? { afterTurn: true } : {}), ...(subsessions.length ? { subsessions } : {}) });
       annotationRefs.sent();
+      if (rootDeliveryPending) {
+        setSentPulseKey((n) => n + 1);
+        setToast({ text: `普通对话已发送：第 ${rootDelivery.version} 版最终交付仍为「待审阅」，如需返工请点「退回修改」。` });
+      }
       return true;
     } catch (err) {
       setToast({ text: err instanceof HostApiError ? err.message : String(err), error: true });
@@ -562,7 +582,26 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
         setSidebar(true);
         setSidebarView("activity");
       }} />}
-      {statusAt && <StatusMenu at={statusAt} value={task.column} onPick={(c) => void setColumn(c)} onClose={() => setStatusAt(null)} />}
+      {statusAt && (
+        <StatusMenu
+          at={statusAt}
+          value={task.column}
+          {...(rootDeliveryPending ? { extraAction: { label: "去「交付与验收」审核…", onClick: () => setDeliveryReviewOpen(true), testId: "status-open-delivery-review" } } : {})}
+          onPick={(c) => void setColumn(c)}
+          onClose={() => setStatusAt(null)}
+        />
+      )}
+      {deliveryReviewOpen && rootDelivery.isRoot && !copy && !planeBotJob && (
+        <RootDeliveryReviewDialog
+          link={link}
+          task={task}
+          tasks={tasks}
+          delivery={rootDelivery}
+          onOpenTask={(id) => openTask(id)}
+          onOpenManagement={() => setManagementOpen(true)}
+          onClose={() => setDeliveryReviewOpen(false)}
+        />
+      )}
       {routingMenu && canChangeRouting && (
         <LeadRoutingMenu
           at={routingMenu.at}
@@ -791,7 +830,11 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
               annotations={annotations}
               annotationRefs={annotationRefs}
               decisions={session ? decisions.filter((d) => d.sessionId === session.id) : []}
-              composerNotice={teamTasksEnabled && botsEnabled && ownerBot && !copy && <PlaneBotConversation key={ownerBot.id} link={link} bot={ownerBot} session={session} sessions={own} tasks={tasks} onOpen={(id, sessionId) => onOpenTask?.(id, sessionId)} />}
+              composerNotice={
+                teamTasksEnabled && botsEnabled && ownerBot && !copy
+                  ? <PlaneBotConversation key={ownerBot.id} link={link} bot={ownerBot} session={session} sessions={own} tasks={tasks} onOpen={(id, sessionId) => onOpenTask?.(id, sessionId)} />
+                  : <RootDeliveryNotice link={link} delivery={rootDelivery} hidden={deliveryReviewOpen || managementOpen} pulseKey={sentPulseKey} defaultQuickReject={jumpQuickReject} onOpenModal={() => setDeliveryReviewOpen(true)} onJumpRoot={(id) => openTask(id)} />
+              }
             />
           </FileLinks>
           {starting && <StartingCover label={starting} />}
@@ -912,6 +955,23 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
                   </button>
                 )}
 
+                {hubCompact && rootDeliveryPending && (
+                  <button
+                    type="button"
+                    className="task-hub-review-chip"
+                    onClick={() => setDeliveryReviewOpen(true)}
+                    data-testid="task-hub-compact-review"
+                  >
+                    <span>● 待你审核 · 第 {rootDelivery.version} 版交付</span>
+                    <span className="task-hub-review-chip-cta">
+                      去处理
+                      <svg className="root-delivery-icon" viewBox="0 0 16 16" aria-hidden="true">
+                        <path d="M3.5 8h9M9 4.5 12.5 8 9 11.5" />
+                      </svg>
+                    </span>
+                  </button>
+                )}
+
                 {!hubCompact && (
                   <>
                     <TaskMeta
@@ -985,6 +1045,21 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
                       )}
                     </div>
                     <div className="task-hub-gov">
+                      {rootDelivery.isRoot && !copy && !planeBotJob && (
+                        <button
+                          type="button"
+                          className="task-hub-gov-delivery"
+                          data-pending={rootDeliveryPending ? "true" : undefined}
+                          onClick={() => setDeliveryReviewOpen(true)}
+                          data-testid="task-delivery-review-open"
+                        >
+                          <span>
+                            <strong>交付与验收</strong>
+                            {rootDelivery.version > 0 ? ` · 第 ${rootDelivery.version} 版` : ""}
+                          </span>
+                          <span className="root-delivery-pill" data-tone={rootDeliveryBadge.tone}>{rootDeliveryBadge.text}</span>
+                        </button>
+                      )}
                       <button type="button" className="link-btn" aria-expanded={managementOpen} onClick={() => setManagementOpen(!managementOpen)} data-testid="task-management-toggle">
                         {task.lead && !task.managerTaskId ? "总主控 · 查看管理与交付" : <>直属主控：{tasks.find((t) => t.id === task.managerTaskId)?.title || "未分配"}{task.lead ? " · 查看管理与交付" : " · 设置归属"}</>}
                       </button>
@@ -1122,6 +1197,21 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
         {!sidebar && (!inBotWorkspace || showLeadTab || planeBotJob) && (
           <div className="session-list-rail sidebar-rail">
             <button type="button" className="session-list-fold" aria-label="展开侧栏" aria-expanded={false} title={sideCount ? `展开任务侧栏 · ${sideCount} 项待处理` : "展开任务侧栏"} onClick={() => setSidebar(true)} data-testid="sidebar-expand">‹</button>
+            {!inBotWorkspace && !copy && rootDeliveryPending && (
+              <button
+                type="button"
+                className="rail-quick-btn attention"
+                aria-label="交付与验收（待你审核）"
+                title={`最终交付待你审核（第 ${rootDelivery.version} 版）· 点击查看或退回`}
+                onClick={() => setDeliveryReviewOpen(true)}
+                data-testid="rail-delivery-review"
+              >
+                <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
+                  <path d="M2.5 9.5 4 3.5h8l1.5 6v3h-11zM2.5 9.5h3.2l1 1.5h2.6l1-1.5h3.2" />
+                </svg>
+                <span className="rail-attention-dot" aria-hidden="true" />
+              </button>
+            )}
             {!inBotWorkspace && !task.archivedAt && !changingLead && !(copy && copy.state === "revoked") && (
               <button type="button" className="rail-quick-btn primary" aria-label="新会话" title="新会话" onClick={triggerNewSession} data-testid="new-session-toggle">
                 <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10" /></svg>

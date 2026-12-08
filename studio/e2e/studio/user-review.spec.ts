@@ -139,3 +139,142 @@ test("managed domain leads still return to their direct manager and expose no hu
   await expect(result).toHaveAttribute("data-state", "accepted");
   expect((await studio.api<StateSnapshot>("GET", "/api/state")).tasks.find((t) => t.id === child.task.id)?.column).toBe("done");
 });
+
+test("root delivery notice, compact/rail fallbacks, worker cross-notice, quick return and two-column modal", async () => {
+  studio = await launchStudio();
+  const { page, app } = studio;
+  const ws = await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("root-delivery-scheme-a") });
+  const topic = await studio.api<Topic>("POST", "/api/topics", { title: "先来10关方案A" });
+  const root = await studio.api<{ task: Task; session: Session }>("POST", "/api/tasks", {
+    title: "先来10关策划与波次数值",
+    workspaceId: ws.id,
+    topicId: topic.id,
+    lead: true,
+    leadMode: "local",
+    firstSession: { profileId: "codex-mock", text: "准备汇总 10 关交付。" },
+  });
+  await expect.poll(async () => (await items(studio!, root.session.id)).some((item) => item.type === "turn" && item.state === "completed")).toBe(true);
+  await settled(root.task.id);
+  const worker = await studio.api<{ task: Task; session: Session }>("POST", "/api/tasks", {
+    title: "第7-10关波次数值",
+    workspaceId: ws.id,
+    topicId: topic.id,
+    managerTaskId: root.task.id,
+    firstSession: { profileId: "codex-mock", text: "调整第 7-10 关波次。" },
+  });
+  await expect.poll(async () => (await items(studio!, worker.session.id)).some((item) => item.type === "turn" && item.state === "completed")).toBe(true);
+  await settled(worker.task.id);
+  const workerResult = await studio.api<TaskResult>("POST", `/api/tasks/${worker.task.id}/workflow/submit`, {
+    sessionId: worker.session.id,
+    summary: "第 7-10 关波次已调优",
+    verification: "50 局模拟通过。",
+    acceptanceChecks: [
+      { criterion: "第 7-10 关波次时长达标", status: "verified", detail: "50 局模拟通过。" },
+    ],
+  });
+  await studio.api("POST", `/api/tasks/${root.task.id}/workflow/review`, {
+    sessionId: root.session.id,
+    resultId: workerResult.id,
+    accept: true,
+    review: "下辖波次验收通过。",
+  });
+  const v1 = await studio.api<TaskResult>("POST", `/api/tasks/${root.task.id}/workflow/submit`, {
+    sessionId: root.session.id,
+    summary: "已完成前 10 关配置与波次校验",
+    verification: "LevelTableValidator 10/10 通过；第 7 关高密度波次待人工复核。",
+    acceptanceChecks: [
+      { criterion: "1–10 关关卡表零报错", status: "verified", detail: "10/10 关卡通过校验。" },
+      { criterion: "第 7 关弹幕节奏人工复核", status: "needs-human", detail: "请确认中段波次密度是否偏快。" },
+    ],
+  });
+  const workflow = () => studio!.api<TaskWorkflow>("GET", `/api/tasks/${root.task.id}/workflow`);
+  const column = async () => (await studio!.api<StateSnapshot>("GET", "/api/state")).tasks.find((t) => t.id === root.task.id)?.column;
+  expect(await column()).toBe("review");
+
+  const expectAlignedNotice = async (testId: string, singleLine = true) => {
+    const notice = page.getByTestId(testId);
+    await expect(notice).toBeVisible();
+    const composer = page.locator(".composer-dock .composer-card");
+    await expect.poll(async () => {
+      const bar = await notice.boundingBox();
+      const input = await composer.boundingBox();
+      return !!bar && !!input && Math.abs(bar.x - input.x) < 1 && Math.abs(bar.width - input.width) < 1
+        && (!singleLine || bar.height <= 36);
+    }).toBe(true);
+    expect(await notice.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
+  };
+
+  // 1. Open worker card first: verify cross-notice warns that messages/relays do not change root review state.
+  await page.getByTestId("task-card").filter({ hasText: worker.task.title }).click();
+  await page.evaluate(() => document.documentElement.setAttribute("data-theme", "dark"));
+  await expect(page.getByTestId("worker-root-delivery-notice")).toContainText("聊天和传话不影响验收");
+  await expectAlignedNotice("worker-root-delivery-notice");
+  await screenshot(app, "studio", "root-delivery-worker-notice-dark", page);
+
+  // 2. Jump from worker to root: quick-reject input opens automatically and stays visible even with compact hub or collapsed rail.
+  await page.getByTestId("worker-jump-root-review").click();
+  await expect(page.getByTestId("root-delivery-notice")).toBeVisible();
+  await expect(page.getByTestId("root-delivery-quick-reject")).toBeVisible();
+  await page.getByTestId("task-hub-compact").click();
+  await expect(page.getByTestId("task-hub-compact-review")).toBeVisible();
+  await expectAlignedNotice("root-delivery-notice", false);
+  await screenshot(app, "studio", "root-delivery-bar-compact-dark", page);
+  await page.getByTestId("sidebar-collapse").click();
+  await expect(page.getByTestId("rail-delivery-review")).toBeVisible();
+  await expectAlignedNotice("root-delivery-notice", false);
+  await page.getByTestId("sidebar-expand").click();
+  await page.getByTestId("task-hub-compact").click();
+
+  // 3. Empty confirm guides the user instead of failing silently; valid reason returns the delivery inline.
+  const quickReturn = page.getByTestId("root-delivery-quick-return");
+  await page.getByTestId("root-delivery-quick-reason").press("Escape");
+  await expect(quickReturn).toBeFocused();
+  await expectAlignedNotice("root-delivery-notice");
+  await quickReturn.click();
+  await page.getByTestId("root-delivery-quick-confirm").click();
+  await expect(page.getByTestId("root-delivery-quick-reject")).toContainText("请先填写修改原因");
+  const returnReason = "第 7 关小怪波次降速 20%，重新验证。";
+  await page.getByTestId("root-delivery-quick-reason").fill(returnReason);
+  await page.getByTestId("root-delivery-quick-confirm").click();
+  await expect(page.getByTestId("root-delivery-notice")).toHaveCount(0);
+  await expect.poll(async () => (await workflow()).results.find((r) => r.id === v1.id)?.state).toBe("returned");
+  expect(await column()).toBe("doing");
+  await expect.poll(async () => (await items(studio!, root.session.id)).some((item) => item.type === "user" && item.text.includes(returnReason))).toBe(true);
+  await settled(root.task.id);
+
+  // 4. Root submits v2 -> open wide two-column review dialog from composer notice -> verify dark & light -> accept.
+  const v2 = await studio.api<TaskResult>("POST", `/api/tasks/${root.task.id}/workflow/submit`, {
+    sessionId: root.session.id,
+    summary: "第 7 关波次已降速 20%，全 10 关复核通过",
+    verification: "重新运行 50 局模拟，第 7 关通过率提升至 86%。",
+    acceptanceChecks: [
+      { criterion: "1–10 关关卡表零报错", status: "verified", detail: "10/10 关卡通过校验。" },
+      { criterion: "第 7 关弹幕节奏复核", status: "verified", detail: "降速 20% 后可读性正常。" },
+    ],
+  });
+  for (const theme of ["dark", "light"]) {
+    await page.evaluate((value) => document.documentElement.setAttribute("data-theme", value), theme);
+    await expectAlignedNotice("root-delivery-notice");
+    await screenshot(app, "studio", `root-delivery-notice-${theme}`, page);
+  }
+  const viewport = await page.evaluate(() => ({ width: window.innerWidth, height: window.innerHeight }));
+  await page.setViewportSize({ width: 960, height: viewport.height });
+  await expectAlignedNotice("root-delivery-notice");
+  await expect(page.getByTestId("root-delivery-quick-return")).toBeInViewport();
+  await expect(page.getByTestId("root-delivery-open-modal")).toBeInViewport();
+  await page.setViewportSize(viewport);
+  await page.getByTestId("root-delivery-open-modal").click();
+  const dialog = page.getByTestId("root-delivery-review-dialog");
+  await expect(dialog).toBeVisible();
+  for (const theme of ["dark", "light"]) {
+    await page.evaluate((value) => document.documentElement.setAttribute("data-theme", value), theme);
+    await screenshot(app, "studio", `root-delivery-modal-${theme}`, page);
+  }
+  await page.evaluate(() => document.documentElement.setAttribute("data-theme", "dark"));
+  await dialog.getByTestId("root-delivery-modal-reason").fill("第 7 关节奏合适，验收通过。");
+  await dialog.getByTestId("root-delivery-modal-accept").click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByTestId("root-delivery-notice")).toHaveCount(0);
+  await expect.poll(async () => (await workflow()).results.find((r) => r.id === v2.id)?.state).toBe("accepted");
+  expect(await column()).toBe("done");
+});
