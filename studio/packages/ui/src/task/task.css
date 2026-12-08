@@ -258,12 +258,44 @@
 .handoff-banner { display: flex; align-items: center; gap: 12px; margin: 0 16px; padding: 10px 14px; border-radius: 10px; border: 1px solid var(--attention-border); background: var(--attention-bg); color: var(--attention); font-size: 13px; }
 .handoff-banner span { flex: 1; }
 
-/* Inline worktree status & quick-close bar under SessionHead */
-.worktree-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 6px 16px; border-bottom: 1px solid var(--border); background: var(--panel); font-size: var(--fs-cap); color: var(--text-dim); }
-.worktree-bar-branch { display: inline-flex; align-items: center; gap: 6px; min-width: 0; color: var(--text); }
-.worktree-bar-branch code { font-family: var(--font-code); font-size: 12px; padding: 1px 6px; border-radius: var(--r-s); background: var(--chip); color: var(--text); max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.worktree-bar-stat { padding: 1px 7px; border-radius: 999px; background: var(--chip); color: var(--text-dim); font-size: 11px; }
-.worktree-bar-stat.dirty { background: var(--attention-bg); color: var(--attention); border: 1px solid var(--attention-border); font-weight: 550; }
+/* Floating glass dock under SessionHead for isolated Git worktrees (2026-12-08 V2). */
+.worktree-bar { display: flex; justify-content: center; padding: 8px 16px 4px; background: transparent; font-size: var(--fs-cap); color: var(--text-dim); flex: none; }
+.worktree-dock {
+  display: inline-flex; align-items: center; gap: 6px; padding: 4px 6px 4px 12px; max-width: 100%; border-radius: 999px;
+  background: color-mix(in srgb, var(--panel-raised) 86%, transparent); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+  border: 1px solid var(--border); box-shadow: 0 6px 20px var(--shadow-soft);
+}
+.worktree-dock-branch { display: inline-flex; align-items: center; gap: 6px; min-width: 0; color: var(--text); }
+.worktree-dock-branch svg { flex: none; color: var(--text-dim); }
+.worktree-dock-branch code { font-family: var(--font-code); font-size: 11.5px; color: var(--text); max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.worktree-dock-sep { flex: none; width: 1px; height: 14px; background: var(--border); margin: 0 2px; }
+.worktree-dock-diff {
+  display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 10px; border-radius: 999px; border: 1px solid var(--border);
+  background: var(--chip); color: var(--text); font: inherit; font-size: 11.5px; font-weight: 600; white-space: nowrap; cursor: pointer;
+  transition: background-color 160ms ease, color 160ms ease, border-color 160ms ease;
+}
+.worktree-dock-diff:hover { background: var(--selected); border-color: var(--border-strong); }
+.worktree-dock-diff.dirty { background: var(--attention-bg); color: var(--attention); border-color: var(--attention-border); }
+.worktree-dock-diff.dirty:hover { background: var(--primary); color: var(--on-primary); border-color: var(--primary); }
+.worktree-dock-diff.clean { background: color-mix(in srgb, var(--running) 12%, transparent); color: var(--running-text); border-color: color-mix(in srgb, var(--running) 30%, transparent); }
+.worktree-dock-diff.clean:hover { background: var(--selected); color: var(--text); border-color: var(--border-strong); }
+.worktree-dock-dot { flex: none; width: 6px; height: 6px; border-radius: 999px; }
+.worktree-dock-dot.dirty { background: var(--attention); box-shadow: 0 0 0 3px var(--attention-bg); }
+.worktree-dock-diff.dirty:hover .worktree-dock-dot.dirty { background: var(--on-primary); box-shadow: none; }
+.worktree-dock-dot.clean { background: var(--running); box-shadow: 0 0 0 3px color-mix(in srgb, var(--running) 16%, transparent); }
+.worktree-dock-tools { display: inline-flex; align-items: center; gap: 2px; flex: none; }
+.worktree-dock-tool {
+  display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; padding: 0; border: 1px solid transparent;
+  border-radius: 999px; background: transparent; color: var(--text-dim); cursor: pointer;
+  transition: background-color 160ms ease, color 160ms ease, border-color 160ms ease, opacity 160ms ease;
+}
+.worktree-dock-tool:hover:not(:disabled) { background: var(--selected); color: var(--text); }
+.worktree-dock-tool.danger:hover:not(:disabled) { background: var(--danger-soft-bg); color: var(--danger-soft-text); border-color: var(--danger-soft-border); }
+.worktree-dock-tool:disabled { opacity: 0.42; cursor: not-allowed; }
+.worktree-dock-tool:focus-visible, .worktree-dock-diff:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
+.worktree-dock-spin { animation: worktree-spin 0.85s linear infinite; }
+@keyframes worktree-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .worktree-dock-spin { animation: none; } }
 .worktree-clean-path { margin: 0; font-family: var(--font-code); font-size: 12px; color: var(--text-dim); overflow-wrap: anywhere; }
 
 /* A session title can be its whole first message: one short line, full text on hover. */

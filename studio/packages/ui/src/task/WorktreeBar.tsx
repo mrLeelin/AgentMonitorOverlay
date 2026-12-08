@@ -59,6 +59,9 @@ export function WorktreeBar({
 
   const branchLabel = entry?.branch || (entry?.head ? entry.head.slice(0, 7) : "独立工作树");
   const isBusy = session.status === "running";
+  const isDirty = changedCount !== null && changedCount > 0;
+  const isClean = changedCount === 0;
+  const diffLabel = isDirty ? `${changedCount} 处改动 · 查看 Diff` : isClean ? "工作区干净 · Diff" : "查看 Diff";
 
   const removeWorktree = async (force: boolean) => {
     if (!entry) return;
@@ -79,68 +82,87 @@ export function WorktreeBar({
   return (
     <>
       <div className="worktree-bar" data-testid="worktree-bar">
-        <span className="worktree-bar-branch" title={cwd}>
-          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <circle cx="4.5" cy="3.5" r="1.7" />
-            <circle cx="4.5" cy="12.5" r="1.7" />
-            <circle cx="11.5" cy="5" r="1.7" />
-            <path d="M4.5 5.2v5.6M11.5 6.7c0 2.8-3.4 2.9-6.2 4.3" />
-          </svg>
-          <code>{branchLabel}</code>
-        </span>
-        {changedCount !== null && (
-          <span className={changedCount > 0 ? "worktree-bar-stat dirty" : "worktree-bar-stat"}>
-            {changedCount > 0 ? `${changedCount} 个改动文件` : "工作区干净"}
+        <div className="worktree-dock">
+          <span className="worktree-dock-branch" title={cwd}>
+            <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <circle cx="4.5" cy="3.5" r="1.6" />
+              <circle cx="4.5" cy="12.5" r="1.6" />
+              <circle cx="11.5" cy="5" r="1.6" />
+              <path d="M4.5 5.1v5.8M11.5 6.6c0 2.8-3.4 2.9-6.2 4.3" />
+            </svg>
+            <code>{branchLabel}</code>
           </span>
-        )}
-        <span className="spacer" />
-        <button
-          type="button"
-          className="btn-ghost small"
-          onClick={() => void revealInExplorer(link, { path: cwd }).catch((err: unknown) => {
-            showToast({ text: `无法打开工作树文件夹：${err instanceof Error ? err.message : String(err)}`, error: true });
-          })}
-          title={`在资源管理器中打开工作树：${cwd}`}
-        >
-          打开文件夹
-        </button>
-        <button
-          type="button"
-          className="btn-ghost small"
-          disabled={loading}
-          onClick={() => void refresh()}
-          title="刷新工作树状态"
-        >
-          刷新
-        </button>
-        <button
-          type="button"
-          className="btn-ghost small primary"
-          onClick={() => openReview({ workspaceId: session.workspaceId, sessionId: session.id, worktreeSessionId: session.id })}
-          data-testid="worktree-bar-diff"
-        >
-          查看 Diff
-        </button>
-        {entry && (
+          <span className="worktree-dock-sep" aria-hidden="true" />
           <button
             type="button"
-            className="btn-ghost small soft-danger"
-            disabled={isBusy}
-            title={isBusy ? "会话正在运行，结束后才能清理工作树" : "清理此独立工作树"}
-            onClick={() => {
-              setCleanError("");
-              const dirty = !!(changedCount && changedCount > 0);
-              if (!dirty && !readWorkflowPrefs().confirmDelete) {
-                void removeWorktree(false);
-              } else {
-                setConfirmClean(true);
-              }
-            }}
-            data-testid="worktree-bar-clean"
+            className={`worktree-dock-diff${isDirty ? " dirty" : isClean ? " clean" : ""}`}
+            onClick={() => openReview({ workspaceId: session.workspaceId, sessionId: session.id, worktreeSessionId: session.id })}
+            title="打开 AMO Reviewer 查看改动 Diff"
+            data-testid="worktree-bar-diff"
           >
-            清理工作树
+            {(isDirty || isClean) && <span className={`worktree-dock-dot${isDirty ? " dirty" : " clean"}`} aria-hidden="true" />}
+            <span>{diffLabel}</span>
           </button>
-        )}
+          <span className="worktree-dock-sep" aria-hidden="true" />
+          <div className="worktree-dock-tools">
+            <button
+              type="button"
+              className="worktree-dock-tool"
+              aria-label="打开文件夹"
+              onClick={() => void revealInExplorer(link, { path: cwd }).catch((err: unknown) => {
+                showToast({ text: `无法打开工作树文件夹：${err instanceof Error ? err.message : String(err)}`, error: true });
+              })}
+              title={`在资源管理器中打开工作树：${cwd}`}
+            >
+              <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h2.6a1.5 1.5 0 0 1 1.1.5l.7.8a1 1 0 0 0 .8.4h3.8A1.5 1.5 0 0 1 14 6.2v5.3a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11.5v-7z" />
+              </svg>
+            </button>
+            <button
+              type="button"
+              className="worktree-dock-tool"
+              aria-label="刷新"
+              disabled={loading}
+              onClick={() => void refresh()}
+              title="刷新工作树状态"
+            >
+              <svg className={loading ? "worktree-dock-spin" : undefined} width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M13.2 8a5.2 5.2 0 1 1-1.4-3.5" />
+                <path d="M13.2 2.8v2.7h-2.7" />
+              </svg>
+            </button>
+            {entry && (
+              <button
+                type="button"
+                className="worktree-dock-tool danger"
+                aria-label="清理工作树"
+                disabled={isBusy}
+                title={isBusy ? "会话正在运行，结束后才能清理工作树" : "清理此独立工作树"}
+                onClick={() => {
+                  setCleanError("");
+                  const dirty = !!(changedCount && changedCount > 0);
+                  if (!dirty && !readWorkflowPrefs().confirmDelete) {
+                    void removeWorktree(false);
+                  } else {
+                    setConfirmClean(true);
+                  }
+                }}
+                data-testid="worktree-bar-clean"
+              >
+                {isBusy ? (
+                  <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <rect x="3.5" y="7" width="9" height="6.5" rx="1.5" />
+                    <path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2" />
+                  </svg>
+                ) : (
+                  <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <path d="M2.8 4.2h10.4M6 4.2V3a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v1.2M4.3 4.2l.6 8.3a1.2 1.2 0 0 0 1.2 1.1h3.8a1.2 1.2 0 0 0 1.2-1.1l.6-8.3" />
+                  </svg>
+                )}
+              </button>
+            )}
+          </div>
+        </div>
       </div>
       {confirmClean && entry && (
         <ConfirmDialog

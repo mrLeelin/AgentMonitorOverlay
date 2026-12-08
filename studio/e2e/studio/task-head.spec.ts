@@ -197,7 +197,10 @@ test("switches a task's workspace and starts new sessions there while keeping th
   await expect(page.getByTestId("env-facts")).toContainText("frame-main");
   await expect(page.getByTestId("task-topic")).toHaveText(topic.title);
   const worktreeBar = page.getByTestId("worktree-bar");
-  await expect(worktreeBar.getByRole("button")).toHaveText(["打开文件夹", "刷新", "查看 Diff", "清理工作树"]);
+  await expect(worktreeBar.getByTestId("worktree-bar-diff")).toContainText(/Diff/);
+  await expect(worktreeBar.getByRole("button", { name: "打开文件夹", exact: true })).toBeVisible();
+  await expect(worktreeBar.getByRole("button", { name: "刷新", exact: true })).toBeVisible();
+  await expect(worktreeBar.getByRole("button", { name: "清理工作树", exact: true })).toBeVisible();
   await page.evaluate(() => document.documentElement.setAttribute("data-theme", "dark"));
   await screenshot(app, "studio", "worktree-open-folder", page);
   const openedFolder = page.waitForResponse((res) => res.url().endsWith("/api/open-in") && res.request().method() === "POST");
