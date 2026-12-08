@@ -7,8 +7,8 @@ export const LEAD_DISPATCH_GUIDANCE = "目标和分工边界已清楚时，直�
 export const DISPATCH_MODEL_GUIDANCE = "派工时按每张执行卡的难度明确选择 model 和支持的 effort。用户明确指定某个环节用哪个渠道或型号时，严格按环节分配；其余任务在你当前使用的模型渠道内选型。简单取证、机械检查选能胜任的轻量型号和较低强度，复杂实现、疑难排查按需提高。用 task_plan_models 核对真实可用的渠道、型号和强度，已有有效清单可复用；没有强度选项就省略 effort。用户指定的选择不可用或与当前任务的执行限制冲突时，通过 decision_request 说明受限项和可选方案，等待确认后再换。用派工回执核对每张卡的配置。";
 
 /** Shared by the actual role injection and amo_guide, so the working convention is present before dispatch. */
-export const WORKFLOW_READING_GUIDE = `- 派工首条消息写本轮目标、文件范围、已定规则和验证方式。Studio 附已验收前置的简述与 taskId、resultId。详细要求写在任务说明，已有证据按需取用。
-- 接单时从原单和用户已确认的要求列出可观察的完成条件，派工时写入相应任务的 completionCriteria。验收下级时逐条核对，能修或能补测的交回执行者。汇总时在 task_submit_result 的 acceptanceChecks 写出每项的实测证据、失败表现、未测原因或需要人操作的步骤和预期结果。
+export const WORKFLOW_READING_GUIDE = `- 派工首条消息写本轮目标、文件范围、已定规则和验证方式。Studio 附已验收前置的简述与 taskId、resultId。详细要求写在任务说明，已有证据按需取用。同一条核心实现链路及修改共用文件/Prefab/状态机的工作由一张主实现卡连续收口负责，只把低耦合素材、独立调研或独立复验拆开，二级主控仅用于有独立交付物和明确文件边界的分支；避免把一个完整交付拆成过多无整合负责人的零散小卡。要求复用既有工程模式或公用组件时，先只读核实具体路径与接口再写入派工或共同需求，执行者另写前须先给出源码行号和实测证据证明确实接不上，由主控当时决定。涉及界面布局或完整玩法链路时，先验收正式入口首屏或最小闭环，再展开完整实现与动效。管理根已发布共同需求时，派工按需显式传 contextBasis。
+- 接单时从原单和用户已确认的要求列出可观察的完成条件（含关键工程规范与复用检查），派工时写入相应任务的 completionCriteria。task_submit_result 必须提供非空的 acceptanceChecks，逐项写明实测证据、失败表现、未测原因或需要人操作的步骤和预期结果；直属主控不能放行 0 条验收检查或仍含 failed 项的交付。验证失败、交付退回或工具异常时，优先通过 task_review_result 退回、task_message 续派或在工具恢复后于原会话继续，不随手新建修复卡或补丁卡顶替；确需换卡时须明确移交并同步处理旧卡依赖与收口。
 - task_workflow 默认列出待办。按 resultId 用 task_read_result 查看证据或退回意见，按 decisionId 用 task_workflow 读取问题背景，按 itemId 用 task_read_reply 读取回复。较长的接任资料用启动消息里的 handoffId 调用 task_get。长交付支持按字段和 nextOffset 分页。
 - 最终用 view:"summary" 核对全树的 column、acceptedCurrent、实际前置和待决问题。需要完整历史时显式用 view:"full"。
 - 短报告区分直接观察、上游 resultId 引用、源码结论和未测项；逐层汇总保留引用与新增验证，不复制上游全文。summary 的 sessions.createdAt 是会话记录创建时间，waitingForTaskIds 是查询时等待状态，均不证明独立调度来源或历史启动时刻。`;
