@@ -4,6 +4,7 @@ import { dirname, join } from "node:path";
 import { inTurn, type AccountUsage, type ApprovalDecision, type Attachment, type Id, type McpApply, type ModelOption, type ModelProfile, type ProfileChoices, type QuestionReply, type Session, type SessionOptions, type SlashCommand, type SlashCommandList, type SlashCommandResult, type UserDelivery, type Workspace } from "@amo-studio/protocol";
 import type { Store } from "../../store/store.js";
 import { MCP_SESSION_HEADER, type McpIdentities } from "../../mcp/identity.js";
+import { DeliveryToolsError, requiredDeliveryTools, sameHttpMcpLaunch, verifyHttpDeliveryTools, type HttpMcpLaunch } from "../delivery-tools.js";
 import { shellHelpEnv, withoutHostEnv } from "../agent-env.js";
 import { agentNetworkEnv } from "../network.js";
 import { AcpConnection, AcpError } from "../acp/connection.js";
@@ -114,6 +115,7 @@ interface Live {
   images: boolean;
   applied: { model?: string; effort?: string };
   mcpKey: string;
+  amoMcp: HttpMcpLaunch | null;
   inflight: boolean;
   stopping: "user" | "send-now" | null;
   queue: Queued[];
@@ -277,16 +279,20 @@ export class AntigravityRuntime extends RuntimeBase implements SessionRuntimeApi
     return agentNetworkEnv(this.store, { ...base, ...shellHelpEnv(this.store) });
   }
 
-  private mcpServersFor(token: string | undefined, extra: Record<string, unknown>[]) {
+  private mcpServersFor(token: string | undefined, extra: Record<string, unknown>[]): { list: Record<string, unknown>[]; amoMcp: HttpMcpLaunch | null } {
     const amo = this.options.mcp?.();
     const list: Record<string, unknown>[] = [];
+    let amoMcp: HttpMcpLaunch | null = null;
     if (amo) {
       const headers = [{ name: "Authorization", value: `Bearer ${amo.token}` }];
-      if (token) headers.push({ name: MCP_SESSION_HEADER, value: token });
+      if (token) {
+        headers.push({ name: MCP_SESSION_HEADER, value: token });
+        amoMcp = { url: amo.url, token: amo.token, sessionToken: token };
+      }
       list.push({ type: "http", name: "amo", url: amo.url, headers });
     }
     list.push(...extra);
-    return list;
+    return { list, amoMcp };
   }
 
   private extraMcp(target: string | { workspaceId: string; mcp?: Record<string, boolean> }, cwd: string): { list: Record<string, unknown>[]; key: string } {
@@ -497,7 +503,7 @@ export class AntigravityRuntime extends RuntimeBase implements SessionRuntimeApi
     input.beforeStart?.();
     const token = this.options.identities?.issue(bot);
     const conn = this.spawn(cwd, permission, `new-${Date.now()}`);
-    const mcpServers = this.mcpServersFor(token, extra.list);
+    const { list: mcpServers, amoMcp } = this.mcpServersFor(token, extra.list);
     let session: Session;
     let image = true;
     try {
@@ -537,7 +543,7 @@ export class AntigravityRuntime extends RuntimeBase implements SessionRuntimeApi
     }
     if (token) this.options.identities!.bind(token, session.id);
     // Rebind onRequest's sessionId by adopting live state mapped to this connection.
-    const live = this.adopt(session, conn, createdSessionApplied(session.options), permission, image, extra.key, !!token && mcpServers.length > 0);
+    const live = this.adopt(session, conn, createdSessionApplied(session.options), permission, image, extra.key, !!amoMcp, amoMcp);
     await this.applyOptions(session.id, live);
     if (input.text) {
       await this.sendMessage(session.id, input.text, [], {
@@ -549,7 +555,7 @@ export class AntigravityRuntime extends RuntimeBase implements SessionRuntimeApi
     return this.requireSession(session.id);
   }
 
-  private adopt(session: Session, conn: AcpConnection, applied: Live["applied"], permission: Live["permission"], images: boolean, mcpKey: string, hasMcpIdentity: boolean): Live {
+  private adopt(session: Session, conn: AcpConnection, applied: Live["applied"], permission: Live["permission"], images: boolean, mcpKey: string, hasMcpIdentity: boolean, amoMcp: HttpMcpLaunch | null): Live {
     const cwd = session.cwd ?? this.store.getWorkspace(session.workspaceId)?.path;
     const transcript = new AntigravityTranscript(
       this.makeCore(),
@@ -566,6 +572,7 @@ export class AntigravityRuntime extends RuntimeBase implements SessionRuntimeApi
       images,
       applied,
       mcpKey,
+      amoMcp,
       inflight: false,
       stopping: null,
       queue: [],
@@ -634,7 +641,7 @@ export class AntigravityRuntime extends RuntimeBase implements SessionRuntimeApi
       const conn = this.spawn(cwd, permission, fresh.id, fresh.id);
       try {
         const { image } = await this.initialize(conn);
-        const mcpServers = this.mcpServersFor(token, extra.list);
+        const { list: mcpServers, amoMcp } = this.mcpServersFor(token, extra.list);
         let acpId = fresh.runtimeRef;
         const replaceLeadThread = !!acpId && permission === "read-only" && this.store.getKv(leadAgentKey(fresh.id))?.value !== acpId;
         const startFreshThread = !acpId || replaceLeadThread;
@@ -672,7 +679,7 @@ export class AntigravityRuntime extends RuntimeBase implements SessionRuntimeApi
           active = this.updateSession(fresh.id, { runtimeRef: acpId! });
         }
         if (token) this.options.identities!.bind(token, fresh.id);
-        const live = this.adopt(active, conn, {}, permission, image, extra.key, !!token && mcpServers.length > 0);
+        const live = this.adopt(active, conn, {}, permission, image, extra.key, !!amoMcp, amoMcp);
         await this.applyOptions(fresh.id, live);
         return live;
       } catch (err) {
@@ -785,6 +792,22 @@ export class AntigravityRuntime extends RuntimeBase implements SessionRuntimeApi
     if (live.idleTimer) { clearTimeout(live.idleTimer); live.idleTimer = null; }
     for (const id of itemIds) this.assertCurrentMessage(sessionId, id, confirmedEarly);
     await this.applyOptions(sessionId, live);
+    for (const id of itemIds) {
+      const row = this.store.getItem(id);
+      const current = this.writable(sessionId);
+      const purpose = row?.type === "user" ? row.messagePurpose : undefined;
+      const tools = requiredDeliveryTools(this.store, current, purpose);
+      if (tools.length) {
+        const endpoint = this.options.mcp?.();
+        const sessionToken = this.options.identities?.boundToken(sessionId);
+        if (!sameHttpMcpLaunch(live.amoMcp, endpoint, sessionToken)) {
+          if (this.live.get(sessionId) === live && !live.inflight) await this.release(sessionId);
+          throw new DeliveryToolsError(tools, [], endpoint && sessionToken ? "Antigravity 会话进程未加载最新 AMO MCP，请重试" : "AMO MCP 未绑定会话");
+        }
+        await verifyHttpDeliveryTools(tools, endpoint, sessionToken, current, () => requiredDeliveryTools(this.store, this.writable(sessionId), purpose));
+        break;
+      }
+    }
     beforeDispatch?.();
     for (const id of itemIds) this.assertCurrentMessage(sessionId, id, confirmedEarly);
 

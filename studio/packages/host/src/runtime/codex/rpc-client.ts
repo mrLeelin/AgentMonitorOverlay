@@ -49,6 +49,7 @@ export interface ResponseMap {
   "thread/loaded/list": codex.v2.ThreadLoadedListResponse;
   "thread/unsubscribe": codex.v2.ThreadUnsubscribeResponse;
   "mcpServerStatus/list": codex.v2.ListMcpServerStatusResponse;
+  "mcpServer/tool/call": codex.v2.McpServerToolCallResponse;
   "thread/name/set": codex.v2.ThreadSetNameResponse;
   "turn/start": codex.v2.TurnStartResponse;
   "turn/steer": codex.v2.TurnSteerResponse;

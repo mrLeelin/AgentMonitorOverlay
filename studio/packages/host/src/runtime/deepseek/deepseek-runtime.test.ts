@@ -16,6 +16,7 @@ const profiles: ModelProfile[] = [{ id: "dsh-deepseek", label: "DeepSeek", runti
 let root: string, store: Store, runtime: DeepSeekRuntime, mock: ClaudeMockServer;
 let workspace: ReturnType<Store["addWorkspace"]>, task: ReturnType<Store["createTask"]>;
 let script: ClaudeMockScript;
+let deliveryHost: HostService | undefined;
 const start = (text = "hello", options = {}) => runtime.startSession({ taskId: task.id, topicId: null, workspace, profileId: profiles[0]!.id, text, options });
 const replies = (s: Session) => store.listItems(s.id).filter((i) => i.type === "agent").map((i) => i.type === "agent" ? i.markdown : "");
 async function until(check: () => boolean): Promise<void> { const end = Date.now() + 6000; while (!check()) { if (Date.now() > end) throw new Error("API mock did not settle"); await new Promise((r) => setTimeout(r, 10)); } }
@@ -46,7 +47,8 @@ beforeEach(async () => {
   task = store.createTask({ title: "API direct", workspaceId: workspace.id });
   script = (req) => ({ kind: "text", text: `reply ${req.lastUserText}`, thinking: "thinking" });
   mock = await startMockAnthropic({ script: (req) => script(req) });
-  runtime = new DeepSeekRuntime(store, profiles, { credentials: { read: () => "test-key" }, client: (key) => deepSeekClient(key, mock.baseUrl), skills: { home: join(root, "home"), env: {} } });
+  deliveryHost = undefined;
+  runtime = new DeepSeekRuntime(store, profiles, { credentials: { read: () => "test-key" }, client: (key) => deepSeekClient(key, mock.baseUrl), tools: (sessionId) => deliveryHost ? amoToolsFor(deliveryHost, { sessionId }) : [], skills: { home: join(root, "home"), env: {} } });
 });
 afterEach(async () => { vi.restoreAllMocks(); await runtime.closeAll(); await mock.close(); store.close(); removeTempDir(root); });
 
@@ -197,8 +199,24 @@ it("rejects unsupported sandbox permissions before creating a session", async ()
   expect(store.listSessions()).toHaveLength(0);
 });
 
+it("rejects resend synchronously when a managed worker is missing delivery tools, then succeeds once restored", async () => {
+  const host = new HostService(store, runtime, profiles, { commonDir: join(root, "common") });
+  const lead = store.createTask({ title: "主控", lead: true, workspaceId: workspace.id });
+  const workerTask = store.createTask({ title: "执行卡", managerTaskId: lead.id, workspaceId: workspace.id });
+  const worker = await runtime.startSession({ taskId: workerTask.id, topicId: null, workspace, profileId: profiles[0]!.id, text: "" });
+  const item = store.appendItem({ id: "i-unsent-ds", sessionId: worker.id, type: "user", text: "重试派工", messagePurpose: "work", delivery: "unsent", createdAt: new Date().toISOString() });
+  await expect(runtime.resend(worker.id, item.id, [])).rejects.toThrow(/task_submit_result/);
+  expect(mock.requests).toHaveLength(0);
+
+  deliveryHost = host;
+  await expect(runtime.resend(worker.id, item.id, [])).resolves.toEqual({ mode: "start" });
+  await ended(worker);
+  expect(replies(worker)).toEqual(["reply 重试派工"]);
+});
+
 it("maps a lead's workspace-write dispatch to DeepSeek direct writable execution without asking", async () => {
   const host = new HostService(store, runtime, profiles, { commonDir: join(root, "common") });
+  deliveryHost = host;
   store.updateTask(task.id, { lead: true, leadMode: "local" });
   const lead = await start("");
   const tools = amoToolsFor(host, { sessionId: lead.id });

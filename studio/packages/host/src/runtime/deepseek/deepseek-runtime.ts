@@ -15,6 +15,7 @@ import { DEEPSEEK_PERMISSIONS } from "../choices.js";
 import { botPromptText, newChatOptions, updatedChatOptions } from "../../features/bots/data.js";
 import { deepSeekClient } from "./api.js";
 import { amoDirectTool, fileTools } from "./tools.js";
+import { assertDeliveryTools, requiredDeliveryTools } from "../delivery-tools.js";
 import { readDeepSeekMaxOutput } from "./settings.js";
 
 type Pending = { itemId: Id; content: MessageParam["content"]; text: string; options: SendOptions };
@@ -91,6 +92,7 @@ export class DeepSeekRuntime extends RuntimeBase implements SessionRuntimeApi {
     this.key();
     this.assertExecutionReady(id, options.purpose, options.confirmedEarly);
     options.beforeDispatch?.();
+    this.verifiedAmoTools(session, options.purpose);
     const content: MessageParam["content"] = images.length ? [
       ...(text ? [{ type: "text" as const, text }] : []),
       ...images.map((image) => {
@@ -106,12 +108,13 @@ export class DeepSeekRuntime extends RuntimeBase implements SessionRuntimeApi {
   }
 
   async resend(id: Id, itemId: Id, images: readonly Attachment[], options: SendOptions = {}): Promise<{ mode: SendMode }> {
-    this.writable(id);
+    const session = this.writable(id);
     this.key();
     const item = this.store.getItem(itemId);
     if (item?.type !== "user" || item.sessionId !== id || !["held", "unsent"].includes(item.delivery ?? "")) throw fail("这条消息不能重新发送。");
     if (images.length) throw fail("图片消息请从输入框重新发送。");
     this.assertCurrentMessage(id, itemId, options.confirmedEarly);
+    this.verifiedAmoTools(session, options.purpose ?? item.messagePurpose);
     const busy = this.running.has(id);
     this.enqueue(id, { itemId, content: item.text, text: item.text, options: { ...options, purpose: options.purpose ?? item.messagePurpose } });
     return { mode: busy ? "queue" : "start" };
@@ -145,6 +148,20 @@ export class DeepSeekRuntime extends RuntimeBase implements SessionRuntimeApi {
     return history;
   }
 
+  private verifiedAmoTools(session: Session, purpose?: SendOptions["purpose"]): AmoTool[] {
+    const task = session.taskId ? this.store.getTask(session.taskId) : undefined;
+    const inquiry = purpose === "inquiry", lead = !!task?.lead;
+    const readOnly = session.options.permission !== "full-access" || inquiry || lead;
+    const required = requiredDeliveryTools(this.store, session, purpose);
+    const amo = (this.options.tools?.(session.id) ?? []).filter((tool) => {
+      if (!readOnly) return tool.autoApprove;
+      if (tool.readOnly) return true;
+      return !inquiry && tool.autoApprove && (lead || required.includes(tool.name));
+    });
+    assertDeliveryTools(required, amo.map((tool) => tool.name));
+    return amo;
+  }
+
   private async run(id: Id, pending: Pending, live: Running): Promise<void> {
     let turnId: Id | undefined, failure: string | undefined, delivered = false, secret = "";
     const signal = live.controller.signal;
@@ -159,15 +176,8 @@ export class DeepSeekRuntime extends RuntimeBase implements SessionRuntimeApi {
       const lead = !!task?.lead;
       const inquiry = pending.options.purpose === "inquiry";
       const readOnly = session.options.permission !== "full-access" || inquiry || lead;
-      // Delivering one's own work writes Studio workflow state. The tool still checks the caller's live scope.
-      const ownDelivery = !!task?.managerTaskId && !task.lead && !task.archivedAt && !task.remote && session.kind !== "sub";
       const cwd = session.cwd ?? this.store.getWorkspace(session.workspaceId)!.path;
-      const tools = [...fileTools(cwd, readOnly), ...(this.options.tools?.(id) ?? [])
-        .filter((tool) => {
-          if (!readOnly) return tool.autoApprove;
-          if (tool.readOnly) return true;
-          return !inquiry && tool.autoApprove && (lead || (ownDelivery && tool.name === "task_submit_result"));
-        }).map(amoDirectTool)];
+      const tools = [...fileTools(cwd, readOnly), ...this.verifiedAmoTools(session, pending.options.purpose).map(amoDirectTool)];
       const toolMap = new Map(tools.map((t) => [t.name, t]));
       let projectInstructions = "";
       try { projectInstructions = readFileSync(join(cwd, "AGENTS.md"), "utf8"); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
@@ -251,7 +261,7 @@ export class DeepSeekRuntime extends RuntimeBase implements SessionRuntimeApi {
     } catch (error) {
       if (!signal.aborted) failure = error instanceof Error ? error.message.replaceAll(secret || "\0", "[Key]") : "DeepSeek 请求失败";
       if (!delivered) {
-        this.updateItem(pending.itemId, (row) => row.type === "user" && row.delivery !== "expired" ? { ...row, delivery: "unsent" } : row);
+        this.updateItem(pending.itemId, (row) => row.type === "user" && row.delivery !== "expired" ? { ...row, delivery: "unsent", ...(failure ? { deliveryReason: failure } : {}) } : row);
         // No transport receipt: do not duplicate the unsent user input when it is explicitly retried later.
         if (turnId) { const history = this.loadHistory(id); history.pop(); this.store.setKv(historyKey(id), JSON.stringify(history)); }
       }

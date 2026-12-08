@@ -140,7 +140,8 @@ export function codexServerSpec(
 
   // The AMO MCP (read-only) for every thread on this server. The token travels in the env, never on the command line.
   if (options.mcp) {
-    configArgs.push(...configArg("mcp_servers.amo.url", options.mcp.url), ...configArg("mcp_servers.amo.bearer_token_env_var", AMO_MCP_TOKEN_ENV));
+    // Explicitly enable amo so a user or project config.toml cannot silently disable Studio's own MCP server.
+    configArgs.push("-c", "mcp_servers.amo.enabled=true", ...configArg("mcp_servers.amo.url", options.mcp.url), ...configArg("mcp_servers.amo.bearer_token_env_var", AMO_MCP_TOKEN_ENV));
     // Writes to the caller's own task run without asking; any other non-read-only tool asks (mcpServer/elicitation).
     for (const name of AUTO_APPROVED_WRITE_TOOLS) configArgs.push(...configArg(`mcp_servers.amo.tools.${name}.approval_mode`, "approve"));
     for (const name of PROMPTED_WRITE_TOOLS) configArgs.push(...configArg(`mcp_servers.amo.tools.${name}.approval_mode`, "prompt"));

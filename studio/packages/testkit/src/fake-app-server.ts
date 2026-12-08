@@ -245,6 +245,8 @@ export interface FakeAppServerOptions {
   script?: TurnScript;
   /** Whether model/list offers a fast speed tier (stage 13). Default: only on the ChatGPT login ("openai"), as Codex does. */
   speedTiers?: boolean;
+  /** Optional Host `/mcp` endpoint so `mcpServer/tool/call` forwards with the thread's configured headers. */
+  mcp?: () => { url: string; token: string } | null;
 }
 
 export interface FakeAppServer {
@@ -546,7 +548,36 @@ export async function startFakeAppServer(options: FakeAppServerOptions = {}): Pr
       return threadResponse(t);
     },
     "thread/unsubscribe": (client, params) => ({ status: client.subscriptions.delete(requireThread(params).id) ? "unsubscribed" : "notSubscribed" }),
-    "mcpServerStatus/list": () => ({ data: [], nextCursor: null }),
+    "mcpServerStatus/list": () => ({
+      data: [{ name: "amo", runtimeStatus: "connected", toolsError: null,
+        tools: Object.fromEntries(["task_get", "task_submit_result", "context_get", "context_adopt", "task_read_result"].map((name) => [name, { name }])) }],
+      nextCursor: null,
+    }),
+    "mcpServer/tool/call": async (_client, params) => {
+      const t = requireThread(params);
+      const server = String(params.server ?? "");
+      const tool = String(params.tool ?? "");
+      const args = (params.arguments && typeof params.arguments === "object" ? params.arguments : {}) as Record<string, unknown>;
+      const endpoint = server === "amo" ? options.mcp?.() : null;
+      if (!endpoint) throw rpcError(-32601, `fake mcpServer/tool/call has no endpoint for ${server}/${tool}`);
+      const headers = t.config["mcp_servers.amo.http_headers"] && typeof t.config["mcp_servers.amo.http_headers"] === "object"
+        ? t.config["mcp_servers.amo.http_headers"] as Record<string, string> : {};
+      const response = await fetch(endpoint.url, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${endpoint.token}`,
+          "Content-Type": "application/json",
+          Accept: "application/json, text/event-stream",
+          connection: "close",
+          ...headers,
+        },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: tool, arguments: args } }),
+      });
+      if (!response.ok) throw rpcError(-32603, `mcp HTTP ${response.status}`);
+      const body = await response.json() as { result?: { content?: unknown[]; isError?: boolean }; error?: { message?: string } };
+      if (body.error) throw rpcError(-32603, body.error.message ?? "mcp tool call failed");
+      return body.result ?? { content: [], isError: true };
+    },
     "thread/fork": (client, params) => {
       const parent = requireThread(params);
       const last = params.lastTurnId === undefined ? parent.turns.length - 1 : parent.turns.findIndex((turn) => turn.id === params.lastTurnId && turn.status !== "inProgress");
@@ -758,7 +789,18 @@ export async function startFakeAppServer(options: FakeAppServerOptions = {}): Pr
         if (!handler) return send(client, { id: msg.id, error: { code: -32601, message: `method not found: ${msg.method}` } });
         if (!client.initialized && msg.method !== "initialize") return send(client, { id: msg.id, error: { code: -32002, message: "not initialized" } });
         try {
-          send(client, { id: msg.id, result: handler(client, msg.params ?? {}) });
+          const out = handler(client, msg.params ?? {});
+          if (out instanceof Promise) {
+            void out.then(
+              (result) => send(client, { id: msg.id, result }),
+              (err: unknown) => {
+                const e = err as { code?: number; message?: string };
+                send(client, { id: msg.id, error: { code: e.code ?? -32603, message: e.message ?? String(err) } });
+              },
+            );
+          } else {
+            send(client, { id: msg.id, result: out });
+          }
         } catch (err) {
           const e = err as { code?: number; message: string };
           send(client, { id: msg.id, error: { code: e.code ?? -32603, message: e.message } });

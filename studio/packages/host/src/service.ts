@@ -276,6 +276,7 @@ export class HostService extends EventEmitter<HostServiceEvents> {
     this.topics.restorePlaneWorktrees = (topicId) => this.teamTasks.planeBots.restoreTopicWorktrees(topicId);
     this.data.retainedWorktreeTasks = (topicId) => this.teamTasks.planeBots.retainedWorktreeTasks(topicId);
     this.taskPlans.appointPlannedLead = (task, bot, plan, key, run) => this.botLeads.appointPlannedLead(task, bot, plan, key, run);
+    this.taskPlans.startupContext = (id) => this.teamTasks.board.contextInstruction(id);
     this.botLeads.openingRoleCard = (task, term) => botLeadRoleCardFor(this, task, term);
     this.on("event", (event) => {
       this.dispatchTiming.observe(event);

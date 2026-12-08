@@ -4,11 +4,10 @@ import { isLocalLeadSession } from "../../core/bot-lead-access.js";
 import { managesTask } from "../../core/role.js";
 import { HostError } from "../../core/shared.js";
 import { newId } from "../../store/store.js";
+import { CONTEXT_BINDING_PREFIX as BINDING_KEY, CONTEXT_PREREQUISITES_PREFIX as PREREQUISITES_KEY } from "../../store/kv-keys.js";
 
 const CONTEXT_KEY = "shared-context:";
-const BINDING_KEY = "context-binding:";
 const RECEIPTS_KEY = "context-receipts:";
-const PREREQUISITES_KEY = "context-prerequisites:";
 const REPLACED_PREREQUISITES_KEY = "context-replaced-prerequisites:";
 const at = () => new Date().toISOString();
 const same = (a: ContextBasis | undefined | null, b: ContextBasis | undefined | null) => (!a && !b) || (!!a && !!b && a.contextId === b.contextId && a.version === b.version);

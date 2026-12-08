@@ -61,7 +61,12 @@ export class ClaudeGoals {
   private readonly reads = new Map<Id, Promise<SessionGoalState>>();
   private readonly acknowledgedAt = new Map<Id, number>();
   private disposed = false;
-  constructor(private readonly core: ClaudeCore, private readonly writable: (id: Id) => Session, private readonly onSettled: (id: Id, live: Live) => void = () => undefined) {}
+  constructor(
+    private readonly core: ClaudeCore,
+    private readonly writable: (id: Id) => Session,
+    private readonly onSettled: (id: Id, live: Live) => void = () => undefined,
+    private readonly verifyBeforeGoal?: (id: Id) => Promise<void>,
+  ) {}
 
   state(id: Id): SessionGoalState {
     const goal = this.core.store.getSession(id)?.goal ?? null;
@@ -103,6 +108,10 @@ export class ClaudeGoals {
       if (!objective || [...objective].length > 4000 || /^(?:clear|off)$/i.test(objective)) throw unsupported("请填写有效目标；clear 和 off 是 Claude 的清除命令，不能作为目标。");
       this.refresh(id);
       if (this.core.requireSession(id).goal?.status === "active" && this.core.requireSession(id).goal?.objective === objective) return this.state(id);
+      if (this.verifyBeforeGoal) {
+        await this.verifyBeforeGoal(id);
+        check();
+      }
       await this.command(id, objective, false, check);
       this.refresh(id);
       return this.state(id);

@@ -85,7 +85,18 @@ export function taskPlansTools({ service, caller }: ToolContext): AmoTool[] {
             sessionId: c.sessionId, requestedAt, decidedAt: plan.decidedAt, elapsedMs: Math.round(performance.now() - started) });
           const assignments = plan.tasks.filter((task) => !task.lead).map(({ key, profileId, options, phase, ownedPaths, networkAccess }) =>
             ({ key, profileId, model: options?.model, effort: options?.effort, permission: options?.permission, ...(networkAccess ? { networkAccess } : {}), ...(phase ? { phase } : {}), ...(ownedPaths?.length ? { ownedPaths } : {}) }));
-          return { proposalId: plan.id, tasks: plan.tasks.length, state: plan.state, created: plan.created, assignments, note: plan.state === "accepted" ? "受管任务已创建，满足启动条件后自动启动。前置和会话状态以画布为准。" : "专题提案已交给人确认。" };
+          const warnings = plan.state === "accepted" ? service.taskPlans.dispatchWarnings(plan) : [];
+          return {
+            proposalId: plan.id,
+            tasks: plan.tasks.length,
+            state: plan.state,
+            created: plan.created,
+            assignments,
+            ...(warnings.length ? { warnings } : {}),
+            note: plan.state === "accepted"
+              ? `受管任务已创建，满足启动条件后自动启动。前置和会话状态以画布为准。${warnings.length ? ` 派工提醒：${warnings.join(" ")}` : ""}`
+              : "专题提案已交给人确认。",
+          };
         }),
     },
     ...(taskId && service.taskPlans.worktrees.hasSparse(taskId) ? [{

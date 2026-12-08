@@ -40,6 +40,7 @@ it("keeps lead allocation and canvas management available through real Codex MCP
     const session = store.getSession(service.botLeads.currentTerm(task.id)!.sessionId!)!;
     const childId = store.listTaskPlans()[0]!.created![0]!.taskId;
     expect(store.getTask(childId)).toMatchObject({ title: "实现功能", managerTaskId: task.id, topicId });
+    await expect.poll(() => store.listSessions({ taskId: childId }).some((worker) => store.hasWorkInput(worker.id)), { timeout: 25_000 }).toBe(true);
     await expect.poll(() => store.getSession(session.id)?.status, { timeout: 10_000 }).toBe("idle");
     await service.sessions.sendMessage(session.id, '[[mcp: canvas_group_create {"title":"实施任务"}]]');
     await expect.poll(() => service.canvases.canvas(topicId).groups, { timeout: 15_000 }).toMatchObject([{ title: "实施任务" }]);
@@ -47,6 +48,10 @@ it("keeps lead allocation and canvas management available through real Codex MCP
     const handle = await manager.ensure("mock");
     const status = await handle.client.request("mcpServerStatus/list", { threadId: session.runtimeRef }) as { data: Array<{ name: string; runtimeStatus?: string; tools: Record<string, unknown> }> };
     expect(status.data.find((server) => server.name === "unsafe")?.runtimeStatus).toBe("disabled");
+    const [worker] = store.listSessions({ taskId: childId });
+    await expect.poll(() => store.getSession(worker!.id)?.status, { timeout: 10_000 }).toBe("idle");
+    await service.sessions.sendMessage(worker!.id, '[[mcp: task_submit_result {"summary":"实现已交付","verification":"工具在执行线程可用","acceptanceChecks":[{"criterion":"实现功能","status":"verified","detail":"工具在执行线程可用"}]}]]');
+    await expect.poll(() => service.orchestration.results(childId), { timeout: 15_000 }).toMatchObject([{ sessionId: worker!.id, state: "submitted" }]);
   } finally {
     await manager.stopAll();
     await http?.close();

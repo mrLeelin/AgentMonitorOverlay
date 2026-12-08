@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import type { ModelProfile, Task } from "@amo-studio/protocol";
+import type { ModelProfile, Session, Task } from "@amo-studio/protocol";
 import { removeTempDir } from "@amo-studio/testkit";
 import { bindLeadFixture } from "../features/botleads/lead.test-support.js";
 import { startHostServer, type HostServer } from "../http/server.js";
@@ -13,6 +13,8 @@ import { FakeServers } from "../runtime/codex/fake-servers.test-support.js";
 import { HostService } from "../service.js";
 import { Store } from "../store/store.js";
 import { McpIdentities, MCP_SESSION_HEADER } from "./identity.js";
+import { requiredDeliveryTools, verifyHttpDeliveryTools } from "../runtime/delivery-tools.js";
+import { CONTEXT_BINDING_PREFIX } from "../store/kv-keys.js";
 
 // The AMO MCP over HTTP with the official MCP client: tools, read-only annotations, auth, and what each tool returns.
 
@@ -88,6 +90,30 @@ afterAll(async () => {
 });
 
 describe("AMO MCP", () => {
+  it("verifies the configured HTTP catalog and rejects an anonymous or different session's catalog", async () => {
+    const session = store.getSession(mainSessionId)!;
+    const endpoint = { url: `${http.url}/mcp`, token: MCP_TOKEN };
+    const required = ["task_get", "task_submit_result", "context_get", "context_adopt"];
+    await expect(verifyHttpDeliveryTools(required, endpoint, identities.tokenFor(session.id), session)).resolves.toBeUndefined();
+    await expect(verifyHttpDeliveryTools(required, endpoint, identities.tokenFor(session.id), session, () => [...required, "missing_tool"])).rejects.toThrow(/missing_tool/);
+    await expect(verifyHttpDeliveryTools(required, endpoint, identities.issue(), session)).rejects.toThrow(/会话身份未确认/);
+    await expect(verifyHttpDeliveryTools(required, endpoint, identities.tokenFor(configSessionId), session)).rejects.toThrow(/会话身份未确认/);
+
+    const isolated = new Store(":memory:");
+    try {
+      const ws = isolated.addWorkspace({ name: "isolated", path: root });
+      const lead = isolated.createTask({ title: "主控", lead: true, workspaceId: ws.id });
+      const worker = isolated.createTask({ title: "失效绑定执行", managerTaskId: lead.id, workspaceId: ws.id });
+      const workerSession: Session = { ...session, id: "s-isolated", taskId: worker.id, workspaceId: ws.id };
+      isolated.setKv(CONTEXT_BINDING_PREFIX + worker.id, JSON.stringify({ contextId: "ctx-1", version: 1, invalidatedAt: new Date().toISOString() }));
+      expect(requiredDeliveryTools(isolated, workerSession)).toEqual(["task_get", "task_submit_result"]);
+      isolated.setKv(CONTEXT_BINDING_PREFIX + worker.id, JSON.stringify({ contextId: "ctx-1", version: 1 }));
+      expect(requiredDeliveryTools(isolated, workerSession)).toEqual(["task_get", "task_submit_result", "context_get", "context_adopt"]);
+    } finally {
+      isolated.close();
+    }
+  });
+
   it("lists read-only tools and management tools for the caller", async () => {
     const client = await connect();
     const { tools } = await client.listTools();
@@ -273,7 +299,7 @@ describe("AMO MCP", () => {
     const manager = store.createTask({ title: "分页验证主控", workspaceId: importTask.workspaceId!, topicId, lead: true });
     const child = store.createTask({ title: "分页验证执行", workspaceId: importTask.workspaceId!, topicId, managerTaskId: manager.id });
     const worker = store.createSession({ ...store.getSession(mainSessionId)!, id: undefined, taskId: child.id, status: "idle", runtimeRef: null });
-    const result = service.orchestration.submit(worker.id, "完整交付".repeat(1800), "完整证据尾部");
+    const result = service.orchestration.submit(worker.id, "完整交付".repeat(1800), "完整证据尾部", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "完整证据尾部" }] });
     const client = await connect(MCP_TOKEN);
     try {
       const summary = await call(client, "task_workflow", { taskId: manager.id, view: "summary" });

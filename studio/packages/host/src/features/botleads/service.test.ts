@@ -26,7 +26,7 @@ let root: string, store: Store, servers: FakeServers, runtime: CodexRuntime, hos
 
 async function boot(manager?: CodexServerManager, activeProfiles = profiles) {
   store = new Store(join(root, "studio.db"));
-  servers = new FakeServers(profiles);
+  servers = new FakeServers(profiles, { mcp: () => http ? { url: `${http.url}/mcp`, token: "model" } : null });
   identities = new McpIdentities(store);
   runtime = new CodexRuntime({ store, servers: manager ?? servers, profiles: activeProfiles, identities });
   host = new HostService(store, runtime, activeProfiles, { commonDir: join(root, "common") });
@@ -191,7 +191,7 @@ it("serializes two replacement windows, preserves the old term and brings across
   expect(host.botLeads.taskView(accepted.taskId).state).toMatchObject({ term: { state: "handing-off" }, handoff: { operationId: winner.operationId } });
   expect(await leadControl(accepted.taskId, winner)).toEqual(replies.find((reply) => reply.status === 200));
   expect(() => host.botLeads.assertManagementSession(previous.sessionId!)).toThrow(/管理权限/);
-  const result = host.orchestration.submit(worker.id, "在交接期间提交", "已核对文件");
+  const result = host.orchestration.submit(worker.id, "在交接期间提交", "已核对文件", { acceptanceChecks: [{ criterion: "交接期间提交", status: "verified", detail: "已核对文件" }] });
   host.publish({ type: "session.upserted", session: store.updateSession(held.id, { status: "idle" }) });
   await settled(winner.operationId);
   const supervisor = host.botLeads.currentTerm(accepted.taskId)!;
@@ -238,7 +238,7 @@ it("holds a running worker's submission across global and individual Bot shutdow
   const child = host.tasks.createTaskRecord({ title: "关闭前开始的执行", workspaceId: workspace.id, topicId: accepted.topicId, managerTaskId: accepted.taskId });
   const worker = await host.tasks.addSession(child.id, { profileId: "local" });
   host.config.updateSettings({ botsEnabled: false });
-  const result = host.orchestration.submit(worker.id, "安全收尾", "原会话可查看");
+  const result = host.orchestration.submit(worker.id, "安全收尾", "原会话可查看", { acceptanceChecks: [{ criterion: "安全收尾", status: "verified", detail: "原会话可查看" }] });
   const notices = () => store.findItems(term.sessionId!, "user").filter((item) => item.type === "user" && item.text.includes(result.id));
   await host.botLeads.flush();
   expect(notices()).toEqual([]);
@@ -373,7 +373,7 @@ it("starts a middle lead with the accepted prerequisite delivery after it stops 
   expect(host.botLeads.currentTerm(middle!)?.sessionId).toBeNull();
   await vi.waitFor(() => expect(store.listSessions({ taskId: research! })).toHaveLength(1));
   const worker = store.listSessions({ taskId: research! })[0]!;
-  const result = host.orchestration.submit(worker.id, "前置确认", "查阅了源文件");
+  const result = host.orchestration.submit(worker.id, "前置确认", "查阅了源文件", { acceptanceChecks: [{ criterion: "前置确认", status: "verified", detail: "查阅了源文件" }] });
   host.orchestration.review(root.sessionId!, result.id, true, "已核对");
   await vi.waitFor(() => {
     const id = host.botLeads.currentTerm(middle!)?.sessionId;

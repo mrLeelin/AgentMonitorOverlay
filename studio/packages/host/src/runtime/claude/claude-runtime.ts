@@ -18,6 +18,8 @@ import { shellHelpEnv } from "../agent-env.js";
 import { agentNetworkEnv } from "../network.js";
 import { agentsMdInstructions, botProjectInstructions } from "./project-instructions.js";
 import { AMO_MCP_INSTRUCTIONS, AMO_MCP_NAME, BOT_MCP_INSTRUCTIONS, type AmoTool } from "../../mcp/tools.js";
+import { assertDeliveryTools, DeliveryToolsError, requiredDeliveryTools } from "../delivery-tools.js";
+import { setTimeout as delay } from "node:timers/promises";
 import { BOT_GROUP_ASK_TOOL, PLANE_BOT_FEEDBACK_TOOL } from "../../mcp/names.js";
 import { sameProcessPart, sdkServer, type McpLaunch, type McpSource } from "../mcp-launch.js";
 import { ClaudeAsks } from "./asks.js";
@@ -158,6 +160,8 @@ export class ClaudeRuntime extends RuntimeBase implements SessionRuntimeApi {
   private readonly askingModels = new Map<string, Promise<ModelOption[]>>();
   /** Queries being closed: a new one for the same session must wait, or the CLI says the session id is in use. */
   private readonly closing = new Map<Id, Promise<void>>();
+  /** Serializes deliver() per session while verifyDeliveryTools awaits so concurrent sends cannot both start a turn. */
+  private readonly delivering = new Map<Id, Promise<unknown>>();
   /** Skill names per profile, from the CLI's init message (its command list does not tell skills apart). */
   private readonly skillNames = new Map<Id, Set<string>>();
   /** Command lists asked without a session (profile and folder -> list). */
@@ -194,7 +198,12 @@ export class ClaudeRuntime extends RuntimeBase implements SessionRuntimeApi {
       close: (id) => this.close(id),
       clearIdle: (live) => this.clearIdle(live),
     };
-    this.goals = new ClaudeGoals(this.core, (id) => this.writable(id), (id, live) => this.scheduleIdle(id, live));
+    this.goals = new ClaudeGoals(this.core, (id) => this.writable(id), (id, live) => this.scheduleIdle(id, live), async (id) => {
+      const session = this.writable(id);
+      if (!requiredDeliveryTools(this.store, session).length) return;
+      await this.closing.get(id);
+      await this.verifyDeliveryTools(id, this.ensureLive(this.writable(id)), "work");
+    });
     this.accounts = options.accounts ?? new ClaudeAccounts(this.store, { defaultDir: this.local.dir, defaultExplicit: this.local.explicit, ...(options.baseEnv ? { baseEnv: options.baseEnv } : {}) });
     this.accounts.setGuard({ blocked: () => this.switchBlocked(), beforeSwitch: () => this.beforeAccountSwitch() });
     this.usageTracker = new ClaudeUsageTracker(this.store, { accounts: this.accounts, baseUrl: (p) => (p.provider ? this.options.providers[p.provider]?.baseUrl : undefined) });
@@ -354,14 +363,33 @@ export class ClaudeRuntime extends RuntimeBase implements SessionRuntimeApi {
    * until command_lifecycle says the model got it — only when the CLI reports msg_lifecycle_v1, else it would never
    * clear). `item` makes the message's row (or brings one back, for 重新发送) and returns its id.
    */
-  private async deliver(session: Session, content: SDKUserMessage["message"]["content"], options: SendOptions, item: (mode: SendMode, delivery: UserDelivery | undefined) => Id, again?: Id): Promise<{ mode: SendMode }> {
+  private deliver(session: Session, content: SDKUserMessage["message"]["content"], options: SendOptions, item: (mode: SendMode, delivery: UserDelivery | undefined) => Id, again?: Id): Promise<{ mode: SendMode }> {
     const sessionId = session.id;
+    const prev = this.delivering.get(sessionId) ?? Promise.resolve();
+    const run = prev.catch(() => undefined).then(() => this.deliverSerialized(sessionId, content, options, item, again));
+    this.delivering.set(sessionId, run);
+    void run.finally(() => { if (this.delivering.get(sessionId) === run) this.delivering.delete(sessionId); }).catch(() => undefined);
+    return run;
+  }
+
+  private async deliverSerialized(sessionId: Id, content: SDKUserMessage["message"]["content"], options: SendOptions, item: (mode: SendMode, delivery: UserDelivery | undefined) => Id, again?: Id): Promise<{ mode: SendMode }> {
+    const session = this.writable(sessionId);
     if (session.goal?.status === "active" && (options.purpose === "inquiry" || options.purpose === "notification")) throw Object.assign(new Error("Goal 正在持续执行，请先暂停续跑，再发起只读询问或通知。"), { code: "bad_request" });
     await this.closing.get(sessionId);
     this.assertExecutionReady(sessionId, options.purpose, options.confirmedEarly);
     options.beforeDispatch?.();
     if (again) this.assertCurrentMessage(sessionId, again, options.confirmedEarly);
     const live = this.ensureLive(this.writable(sessionId));
+    await this.verifyDeliveryTools(sessionId, live, options.purpose);
+    this.writable(sessionId);
+    if (this.live.get(sessionId) !== live || live.finished) {
+      const required = requiredDeliveryTools(this.store, this.requireSession(sessionId), options.purpose);
+      if (required.length) throw new DeliveryToolsError(required, [], "Claude 会话进程在工具检查期间已关闭");
+      throw Object.assign(new Error("Claude 会话进程已关闭，请重试。"), { code: "conflict" });
+    }
+    this.assertExecutionReady(sessionId, options.purpose, options.confirmedEarly);
+    if (again) this.assertCurrentMessage(sessionId, again, options.confirmedEarly);
+    options.beforeDispatch?.();
     const mode: SendMode = live.running ? "queue" : "start";
     if (!live.running) {
       queueMessagePurpose(this.store, sessionId, options.purpose ?? "work", false, !!again && isBotConversationInput(this.store.getItem(again)));
@@ -1086,6 +1114,30 @@ export class ClaudeRuntime extends RuntimeBase implements SessionRuntimeApi {
     });
     live.mcp = { plan, amo: server, dynamic: {} };
     return { mcpServers: { ...(others as Record<string, never>), [AMO_MCP_NAME]: server }, allowedTools: tools.filter((t) => t.autoApprove).map((t) => `mcp__${AMO_MCP_NAME}__${t.name}`) };
+  }
+
+  private async verifyDeliveryTools(sessionId: Id, live: Live, purpose?: SendOptions["purpose"]): Promise<void> {
+    const required = requiredDeliveryTools(this.store, this.requireSession(sessionId), purpose);
+    if (!required.length) return;
+    try {
+      await live.ready;
+      const deadline = Date.now() + 5_000;
+      const status = async () => (await withTimeout(live.q.mcpServerStatus(), Math.max(1, deadline - Date.now())))
+        .find((entry) => entry.name === AMO_MCP_NAME && (!entry.source || entry.source === "sdk"));
+      let server = live.mcp?.amo ? await status() : undefined;
+      // Before CLI startup settles, MCP status may return an empty list rather than a pending row.
+      while (live.mcp?.amo && !live.finished && (!server || server.status === "pending") && Date.now() < deadline) {
+        await delay(100);
+        server = await status();
+      }
+      const tools = server?.status === "connected" ? (server.tools ?? []).map((tool) => tool.name.replace(/^mcp__amo__/, "")) : [];
+      assertDeliveryTools(required, tools);
+      assertDeliveryTools(requiredDeliveryTools(this.store, this.requireSession(sessionId), purpose), tools);
+    } catch (error) {
+      // The next send can rebuild the SDK catalog using the same transcript.
+      if (this.live.get(sessionId) === live && !live.running && !live.undelivered.size) await this.close(sessionId);
+      throw error instanceof DeliveryToolsError ? error : new DeliveryToolsError(required, [], "Claude 无法读取本会话的 AMO MCP 工具列表");
+    }
   }
 
   /** The session's MCP servers now. `native`: it runs in the person's own config dir (the default account's). */

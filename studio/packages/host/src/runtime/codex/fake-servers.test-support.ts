@@ -13,7 +13,10 @@ export class FakeServers extends EventEmitter<{ ready: [CodexServerHandle] }> im
   handles = new Map<string, CodexServerHandle>();
   private starting = new Map<string, Promise<CodexServerHandle>>();
 
-  constructor(private readonly profiles: readonly ModelProfile[]) {
+  constructor(
+    private readonly profiles: readonly ModelProfile[],
+    private readonly options: { mcp?: () => { url: string; token: string } | null } = {},
+  ) {
     super();
   }
 
@@ -32,7 +35,7 @@ export class FakeServers extends EventEmitter<{ ready: [CodexServerHandle] }> im
     let fake = this.fakes.get(profileId);
     if (!fake) {
       const profile = this.profiles.find((p) => p.id === profileId)!;
-      fake = await startFakeAppServer({ defaultProvider: profile.provider ?? "openai" });
+      fake = await startFakeAppServer({ defaultProvider: profile.provider ?? "openai", ...(this.options.mcp ? { mcp: this.options.mcp } : {}) });
       this.fakes.set(profileId, fake);
     }
     const client = await CodexRpcClient.connect({ url: fake.url, token: fake.token });

@@ -7,18 +7,21 @@ import { Feature } from "../../core/feature.js";
 import { roleFacts } from "../../core/role.js";
 import { appointmentRequired, assertDistinctLeadChain, isLocalLeadSession, leadBotUnavailable } from "../../core/bot-lead-access.js";
 import { keepsAcceptance } from "../../runtime/message-purpose.js";
+import { DeliveryToolsError } from "../../runtime/delivery-tools.js";
 import { normalizeSparsePaths, TaskPlanWorktrees } from "./worktrees.js";
 import { assertPlaneManagedBase, planeManagedScope, usesPlaneLeadTree, usesPlaneSharedCheckout, usesPlaneSharedTree, usesPlaneSharedUnity, type PlaneManagedScope } from "../../store/plane-bot.js";
 import { keptInPlace, leadHomeInPlace, leadPolicyRoot, usesLeadTree } from "../../store/lead-tree.js";
 import { formatRouteOptions, resolveLeadRoutingGroup, resolveRouteAssignment } from "../config/routing-resolve.js";
 import { setTaskExecutionNetworkAccess, setTaskExecutionPermission, taskExecutionPermission } from "../../store/task-execution-permission.js";
 import { setTaskOwnership, taskOwnership } from "../../store/task-ownership.js";
-import { normalizeOwnedPaths, plannedPhase, validateTaskOwnership, type ActiveWriteTask } from "./ownership.js";
+import { findOverlappingPaths, normalizeOwnedPaths, plannedPhase, validateTaskOwnership, type ActiveWriteTask } from "./ownership.js";
 import type { AcceptedPrerequisiteCheck } from "../sharedcontext/service.js";
 
 const SUMMARY_MAX = 2000;
 const FIRST_MESSAGE_MAX = 20_000;
 const PREREQUISITES_PER_PAGE = 8;
+const DIRECT_WORKER_SPRAWL_THRESHOLD = 8;
+const OVERLAP_WARNING_LIMIT = 4;
 /** How long a decided proposal stays listed. */
 const DECIDED_SHOWN_MS = 24 * 3600_000;
 const STARTS_KEY = "taskplans.pending-starts";
@@ -37,6 +40,7 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "sessions"
   currentTerm?: (taskId: Id) => BotLeadTerm | null;
   assertManagementSession?: (sessionId: Id, expectedTerm?: BotLeadTermRef) => BotLeadTerm;
   appointPlannedLead?: (task: Task, botId: Id, planId: Id, taskKey: string, run: boolean) => void;
+  startupContext?: (taskId: Id) => string;
   readonly worktrees = new TaskPlanWorktrees(() => this.store, (dependent, prerequisite) => this.acceptedPrerequisite(dependent, prerequisite), (id) => {
     const task = this.store.getTask(id);
     return task ? this.prerequisiteIds(task, this.pending()[id]) : [];
@@ -412,9 +416,11 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "sessions"
       if (this.stopped) return;
       const lines = made.map((m) => `- ${m.task.title}（${m.task.id}）`);
       const dropped = plan.tasks.length - made.length;
+      const warnings = this.dispatchWarnings(accepted);
+      const warningBlock = warnings.length ? `\n${warnings.map((warning) => `注意：${warning}`).join("\n")}` : "";
       this.tellLead(
         plan,
-        `${manager ? "已按你的分工" : "人确认了你的拆任务提案"}「${firstLine(plan.summary)}」，建了 ${made.length} 个任务${dropped ? `（${dropped} 个没有采用）` : ""}，${run ? "满足派工和接入条件的任务自动启动，等待项以画布为准" : "放在待办里，等人开始"}：\n${lines.join("\n")}${topicId ? "\n它们已经在专题画布上，依赖也连好了。" : ""}`,
+        `${manager ? "已按你的分工" : "人确认了你的拆任务提案"}「${firstLine(plan.summary)}」，建了 ${made.length} 个任务${dropped ? `（${dropped} 个没有采用）` : ""}，${run ? "满足派工和接入条件的任务自动启动，等待项以画布为准" : "放在待办里，等人开始"}：\n${lines.join("\n")}${topicId ? "\n它们已经在专题画布上，依赖也连好了。" : ""}${warningBlock}`,
         !returnedToCaller,
       );
     };
@@ -423,6 +429,53 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "sessions"
     }).unref();
     else await finish();
     return accepted;
+  }
+
+  /** Non-blocking reminders for a committed plan: missing shared context, direct-card sprawl, or patch-card overlap. */
+  dispatchWarnings(plan: TaskPlan): string[] {
+    if (plan.state !== "accepted" || !plan.fromTaskId || !plan.created?.length) return [];
+    const manager = this.store.getTask(plan.fromTaskId);
+    if (!manager || !manager.lead || manager.archivedAt) return [];
+    const allTasks = this.store.listTasks();
+    const byId = new Map(allTasks.map((task) => [task.id, task]));
+    const byKey = new Map(plan.tasks.map((task) => [task.key, task]));
+    const created = plan.created.map(({ key, taskId }) => ({ key, taskId, planned: byKey.get(key), task: byId.get(taskId) }))
+      .filter((entry): entry is { key: string; taskId: Id; planned: PlannedTask; task: Task } => !!entry.planned && !!entry.task);
+    if (!created.length) return [];
+
+    const warnings: string[] = [];
+    const root = managementRoot(allTasks, manager.id);
+    const rootContext = root ? this.f.sharedContext.get(root.id).context : null;
+    if (rootContext?.currentVersion) {
+      const unbound = created.filter(({ planned }) => !planned.contextBasis);
+      if (unbound.length) {
+        warnings.push(`管理根已发布共同需求 v${rootContext.currentVersion}（${rootContext.id}），但以下任务未绑定 contextBasis：${unbound.map((m) => `${m.task.title}（${m.task.id}）`).join("、")}。如它们须遵守统一知识库或策划版本，请用 context_apply 显式绑定。`);
+      }
+    }
+
+    const activeDirectWorkers = allTasks.filter((t) => !t.archivedAt && !t.lead && !t.remote && t.managerTaskId === manager.id && t.column !== "done");
+    if (created.some(({ planned }) => !planned.lead) && activeDirectWorkers.length > DIRECT_WORKER_SPRAWL_THRESHOLD) {
+      warnings.push(`当前直属活跃执行卡已有 ${activeDirectWorkers.length} 张，请确认存在单一主实现负责人对完整版本和整合收口，避免把同一交付横切拆成过多零散小卡。`);
+    }
+
+    const createdIds = new Set(created.map(({ taskId }) => taskId));
+    const existingDirectWorkers = activeDirectWorkers.filter((t) => !createdIds.has(t.id));
+    let overlapCount = 0;
+    for (const { planned, task } of created) {
+      if (overlapCount >= OVERLAP_WARNING_LIMIT) break;
+      if (planned.lead || planned.phase === "review" || planned.executionPermission === "read-only" || !planned.ownedPaths?.length) continue;
+      for (const other of existingDirectWorkers) {
+        if (other.workspaceId !== task.workspaceId) continue;
+        const otherPaths = taskOwnership(this.store, other.id)?.ownedPaths;
+        if (!otherPaths?.length) continue;
+        const hits = findOverlappingPaths(planned.ownedPaths, otherPaths);
+        if (!hits.length) continue;
+        warnings.push(`新建任务「${task.title}」（${task.id}）的写入路径（${hits.join("、")}）与已有未完成直属卡「${other.title}」（${other.id}，${other.column}）重叠；若是修复、补测或同模块续做，优先用 task_review_result 退回或在原卡 task_message 续派，避免另开补丁卡。`);
+        overlapCount += 1;
+        break;
+      }
+    }
+    return warnings;
   }
 
   dismiss(id: Id, input: { note?: unknown }): TaskPlan {
@@ -561,13 +614,23 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "sessions"
     const existing = this.store.listSessions({ taskId });
     // Historic anonymous leads can still use their saved instructions when someone appoints a Bot.
     if (task?.lead && !entry.localLead) return;
-    if (!this.validStart(entry, task) || existing.some((s) => this.store.hasWorkInput(s.id))) { this.dropPending(taskId); return; }
+    if (!this.validStart(entry, task)) { this.dropPending(taskId); return; }
+    if (existing.some((s) => this.store.hasWorkInput(s.id))) {
+      this.host.transaction(() => {
+        if (task?.firstMessage) this.f.tasks.updateTask(taskId, { firstMessage: "" });
+        this.dropPending(taskId);
+      });
+      return;
+    }
     if (entry.starting && !entry.error) {
       this.startFailed(entry, "上次启动尚无已确认的工作回执，需核对实际会话后恢复。");
       return;
     }
     if (entry.error || task.column !== "todo" || this.pausedStart(entry)) return;
     let stopTiming: (() => void) | undefined;
+    let dispatchText: string | undefined;
+    let dispatchSessionId: Id | undefined;
+    let dispatchBaseline = existing;
     try {
       const treeStart = performance.now();
       const checkout = await this.worktrees.prepare(taskId);
@@ -577,7 +640,14 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "sessions"
       if (!this.validStart(entry, task)) { this.dropPending(taskId); return; }
       if (this.pausedStart(entry) || task.column !== "todo" || this.f.tasks.hasStartingSession(taskId)) return;
       const sessions = this.store.listSessions({ taskId });
-      if (sessions.some((s) => this.store.hasWorkInput(s.id))) { this.dropPending(taskId); return; }
+      dispatchBaseline = sessions;
+      if (sessions.some((s) => this.store.hasWorkInput(s.id))) {
+        this.host.transaction(() => {
+          if (task!.firstMessage) this.f.tasks.updateTask(taskId, { firstMessage: "" });
+          this.dropPending(taskId);
+        });
+        return;
+      }
       const prior = sessions.find((s) => s.kind === "main" && !s.archivedAt && s.writer !== "archived" &&
         (!entry.localLead || isLocalLeadSession(this.store, s, { allowPaused: true })) &&
         (!checkout || s.cwd === checkout.cwd) && s.profileId === entry.profileId &&
@@ -596,6 +666,8 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "sessions"
         this.f.tasks.updateTask(taskId, { column: "doing" });
       });
       const text = this.withPrerequisiteDeliveries(taskId, entry.text, results);
+      dispatchText = text;
+      dispatchSessionId = prior?.id;
       const beforeDispatch = () => {
         this.verifyDispatch(entry, results);
         this.requireDispatchProfile(entry.profileId, entry.localLead);
@@ -621,6 +693,10 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "sessions"
           this.setPending(entry);
           this.f.tasks.updateTask(taskId, { column: "todo" });
         });
+      } else if (error instanceof DeliveryToolsError && dispatchText) {
+        const original = this.store.listSessions({ taskId }).find((s) => s.kind === "main" && !s.archivedAt && s.profileId === entry.profileId &&
+          (dispatchSessionId ? s.id === dispatchSessionId : !dispatchBaseline.some((before) => before.id === s.id)));
+        this.startFailed(entry, error.message, original && { sessionId: original.id, text: dispatchText });
       } else this.startFailed(entry, String(error));
     }
   }
@@ -637,15 +713,30 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "sessions"
     this.store.setKv(STARTS_KEY, JSON.stringify({ ...pending, [entry.taskId]: entry }));
   }
 
-  private startFailed(entry: PendingStart, reason: string): void {
+  private startFailed(entry: PendingStart, reason: string, retry?: { sessionId: Id; text: string }): void {
     if (this.pending()[entry.taskId]?.planId !== entry.planId) return;
     const plan = this.store.getTaskPlan(entry.planId);
     const task = this.store.getTask(entry.taskId);
     this.host.transaction(() => {
       this.setPending({ ...entry, error: reason });
-      if (task) this.f.collab.addTaskNote(task.id, { text: `自动启动待核对。${reason.slice(0, 1500)} 请确认是否已创建执行会话，再从任务继续。` });
+      if (retry) {
+        const failed = this.store.findItems(retry.sessionId, "user", { delivery: "unsent", messagePurpose: "work" }, { limit: 1, newest: true })[0];
+        const source = plan && entry.managerTaskId && plan.fromTaskId === entry.managerTaskId ? { relayFromSessionId: plan.fromSessionId } : {};
+        if (failed?.type !== "user" || !failed.text.startsWith(retry.text)) {
+          const startup = this.startupContext?.(entry.taskId) ?? "";
+          const withStartup = startup && !retry.text.includes(startup) ? `${retry.text}\n\n${startup}` : retry.text;
+          const item = this.store.appendItem({ id: newId("i-dispatch"), sessionId: retry.sessionId, type: "user",
+            text: this.f.sessions.withContext(retry.sessionId, withStartup), messagePurpose: "work", ...source,
+            delivery: "unsent", deliveryReason: reason, createdAt: new Date().toISOString() });
+          this.publish({ type: "item.appended", item });
+        } else {
+          const item = this.store.replaceItem({ ...failed, ...source, deliveryReason: reason });
+          this.publish({ type: "item.updated", item });
+        }
+      }
+      if (task) this.f.collab.addTaskNote(task.id, { text: `自动启动待核对。${reason.slice(0, 1500)} ${retry ? "恢复工具后，在原会话点「重新发送」。" : "请确认是否已创建执行会话，再从任务继续。"}` });
     });
-    if (plan && task) this.tellLead(plan, `任务「${task.title}」未能确认自动启动：${reason}。请检查实际执行会话后安排继续。`);
+    if (plan && task) this.tellLead(plan, `任务「${task.title}」未能确认自动启动。${reason} ${retry ? "原派工消息保留在原会话，恢复工具后可重新发送。" : "请检查实际执行会话后安排继续。"}`);
   }
 
   /** The task's prerequisites not finished yet (2026-11-17, plans/done/task-dependencies.md). */

@@ -29,11 +29,16 @@ export class McpIdentities {
 
   /** The session's token, created on first use (sessions from before stage 5 have none yet). */
   tokenFor(sessionId: Id, bot = false): string {
-    const known = this.store.getKv(bySession(sessionId))?.value;
+    const known = this.boundToken(sessionId);
     if (known && (!bot || McpIdentities.isBotToken(known))) return known;
     const token = this.issue(bot);
     this.bind(token, sessionId);
     return token;
+  }
+
+  /** Read the token actually installed for a session without allocating a different identity. */
+  boundToken(sessionId: Id): string | undefined {
+    return this.store.getKv(bySession(sessionId))?.value;
   }
 
   /** Tool discovery may happen before the new runtime session is bound to the token. */

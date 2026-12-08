@@ -9,6 +9,7 @@ import { Store } from "../../store/store.js";
 import { StaticCredentialReader } from "../credentials.js";
 import type { McpLaunch } from "../mcp-launch.js";
 import { ClaudeRuntime } from "./claude-runtime.js";
+import { CONTEXT_BINDING_PREFIX } from "../../store/kv-keys.js";
 
 // MCP 设置 (2026-11-04) against the real Claude Agent SDK and CLI (mock Anthropic API): Studio's servers reach the
 // process at start and while it runs (setMcpServers, amo kept), names denied through managedSettings stay out without
@@ -25,6 +26,7 @@ let workspace: Workspace;
 let task: Task;
 let plan: McpLaunch;
 let serverScript: string;
+let deliveryToolNames: string[] = [];
 
 const until = async (pred: () => boolean | Promise<boolean>, label: string, timeoutMs = 60_000) => {
   const start = Date.now();
@@ -79,7 +81,11 @@ beforeAll(async () => {
     credentials: new StaticCredentialReader({ mock: "mock-key" }),
     claudeHome,
     mcp: { launch: () => plan },
-    mcpTools: () => [{ name: "hello", title: "hello", description: "says hello", inputSchema: { who: z.string().optional() }, readOnly: true, autoApprove: true, run: () => ({ content: [{ type: "text", text: "amo-still-here" }] }) }],
+    mcpTools: () => [
+      { name: "hello", title: "hello", description: "says hello", inputSchema: { who: z.string().optional() }, readOnly: true, autoApprove: true, run: () => ({ content: [{ type: "text", text: "amo-still-here" }] }) },
+      ...deliveryToolNames.map((name) => ({ name, title: name, description: name, inputSchema: {}, readOnly: true, autoApprove: true,
+        run: () => ({ content: [{ type: "text" as const, text: name }] }) })),
+    ],
   });
   workspace = store.addWorkspace({ path: wsDir, name: "ws" });
   task = store.createTask({ title: "mcp", workspaceId: workspace.id });
@@ -143,4 +149,25 @@ describe("Claude sessions and MCP 设置", () => {
     // The same conversation went on.
     expect(JSON.stringify(mock.requests.at(-1)!.body.messages)).toContain("MOCK: two");
   }, 180_000);
+
+  it("checks the live SDK catalog before a managed turn and resumes the original session once tools return", async () => {
+    plan = { explicit: {}, deny: [], enableJson: [], strict: true };
+    const manager = store.createTask({ title: "主控", lead: true, workspaceId: workspace.id });
+    const worker = store.createTask({ title: "执行", managerTaskId: manager.id, workspaceId: workspace.id });
+    store.setKv(CONTEXT_BINDING_PREFIX + worker.id, JSON.stringify({ version: 1 }));
+    const s = await runtime.startSession({ taskId: worker.id, topicId: null, profileId: "claude-mock", workspace });
+    const before = mock.requests.length;
+    try {
+      deliveryToolNames = ["task_get", "task_submit_result", "context_adopt"];
+      await expect(runtime.sendMessage(s.id, "缺少共同需求工具")).rejects.toThrow(/缺少必需工具：context_get/);
+      expect(mock.requests).toHaveLength(before);
+
+      deliveryToolNames.push("context_get");
+      await runtime.sendMessage(s.id, "[[mcp: context_get]]");
+      await until(() => agentTexts(s.id).some((reply) => reply.includes("MOCK-MCP: context_get")) && status(s.id) === "idle", "recovered tool call");
+      expect(store.listSessions({ taskId: worker.id }).map((entry) => entry.id)).toEqual([s.id]);
+    } finally {
+      deliveryToolNames = [];
+    }
+  }, 60_000);
 });

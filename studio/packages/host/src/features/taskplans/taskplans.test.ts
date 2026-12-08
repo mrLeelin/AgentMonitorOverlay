@@ -8,6 +8,7 @@ import { removeTempDir } from "@amo-studio/testkit";
 import { amoToolsFor } from "../../mcp/tools.js";
 import { CodexRuntime } from "../../runtime/codex/codex-runtime.js";
 import { FakeServers } from "../../runtime/codex/fake-servers.test-support.js";
+import { type CodexRpcClient } from "../../runtime/codex/rpc-client.js";
 import { HostService } from "../../service.js";
 import { registerPlaneSharedUnity } from "../../store/plane-bot.js";
 import { Store } from "../../store/store.js";
@@ -86,11 +87,44 @@ async function legacyProposal(input: Parameters<typeof service.taskPlans.propose
 
 function acceptPrerequisite(taskId: string, summary = "前置完成", verification = "隔离验证通过"): void {
   const owner = store.listSessions({ taskId })[0]!;
-  const result = service.orchestration.submit(owner.id, summary, verification);
+  const result = service.orchestration.submit(owner.id, summary, verification, { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }] });
   service.orchestration.review(leadSession.id, result.id, true, "验收通过");
 }
 
 describe("task plans (拆任务提案)", () => {
+  it("holds a worker without its delivery tools, then resends the original assignment in the same session", async () => {
+    vi.spyOn(service.sessions.inbox, "put").mockResolvedValue({ delivered: false, waiting: 1 });
+    service.taskPlans.startupContext = () => "批准计划指引";
+    const { client } = await servers.ensure("p-ds");
+    const request = client.request.bind(client);
+    let available = false;
+    const rpc = vi.spyOn(client, "request").mockImplementation(((...args: Parameters<CodexRpcClient["request"]>) => {
+      if (args[0] === "mcpServerStatus/list" && !available) return Promise.resolve({ data: [], nextCursor: null });
+      return request(...args);
+    }) as CodexRpcClient["request"]);
+    const plan = await service.taskPlans.propose(leadSession.id, { summary: "核对交付工具", tasks: [{ title: "执行卡", firstMessage: "原始派工内容" }] });
+    const taskId = plan.created![0]!.taskId;
+    const [session] = store.listSessions({ taskId });
+    expect(session).toBeDefined();
+    const [blocked] = store.listItems(session!.id);
+    expect(blocked).toMatchObject({ type: "user", text: "原始派工内容\n\n批准计划指引", delivery: "unsent", deliveryReason: expect.stringContaining("task_submit_result") });
+    expect(rpc.mock.calls.map(([method]) => method)).not.toContain("turn/start");
+    expect(service.sessions.inbox.put).toHaveBeenCalledWith(leadSession.id, expect.stringContaining("task_submit_result"), undefined, expect.any(String), expect.any(Object));
+
+    available = true;
+    await service.sessions.resend(session!.id, blocked!.id);
+    await vi.waitFor(() => expect(store.hasWorkInput(session!.id)).toBe(true));
+    await service.taskPlans.startReady();
+    expect(store.getTask(taskId)?.firstMessage).toBeUndefined();
+    expect(store.listSessions({ taskId }).map((entry) => entry.id)).toEqual([session!.id]);
+    expect(store.listItems(session!.id).filter((item) => item.type === "user").map((item) => item.id)).toEqual([blocked!.id]);
+    await vi.waitFor(() => expect(store.getSession(session!.id)?.status).toBe("idle"));
+    const submit = amoToolsFor(service, { sessionId: session!.id }).find((tool) => tool.name === "task_submit_result")!;
+    const result = await submit.run({ summary: "沿用原会话交付", verification: "原派工消息仅送达一次", acceptanceChecks: [{ criterion: "原会话交付", status: "verified", detail: "原派工消息仅送达一次" }] });
+    expect(result.isError).toBeUndefined();
+    expect(service.orchestration.results(taskId)).toMatchObject([{ sessionId: session!.id, state: "submitted" }]);
+  });
+
   it("keeps new standalone lead creation out of a topic session's proposal", async () => {
     const session = store.createSession({ ...leadSession, id: undefined, taskId: null, topicId: topic.id, runtimeRef: null });
     await expect(service.taskPlans.propose(session.id, { summary: "专题提案", tasks: [{ title: "新主控", lead: true }] })).rejects.toThrow(/新建任务页/);
@@ -126,7 +160,7 @@ describe("task plans (拆任务提案)", () => {
     git(source.cwd!, "commit", "-m", "implementation");
     const commit = git(source.cwd!, "rev-parse", "HEAD");
     await vi.waitFor(() => expect(store.getSession(source.id)?.status).toBe("idle"));
-    const result = service.orchestration.submit(source.id, "已实现", "Git 夹具提交及测试记录");
+    const result = service.orchestration.submit(source.id, "已实现", "Git 夹具提交及测试记录", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }] });
     expect(result.worktrees).toEqual([{ taskId: sourceId, sessionId: source.id, cwd: source.cwd, baseCommit, headCommit: commit }]);
     service.orchestration.review(leadSession.id, result.id, true, "已审核前置");
     await service.taskPlans.startReady();
@@ -906,11 +940,11 @@ describe("task plans (拆任务提案)", () => {
     expect(store.getTask(executionId)?.managerTaskId).toBe(animation);
     expect(execution.cwd).toBe(main.cwd);
     await vi.waitFor(() => expect(store.getSession(execution.id)?.status).toBe("idle"));
-    const workResult = service.orchestration.submit(execution.id, "动画已核对", "验证通过");
+    const workResult = service.orchestration.submit(execution.id, "动画已核对", "验证通过", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }] });
     service.orchestration.review(coordinator.id, workResult.id, true, "直属主控验收");
     await vi.waitFor(() => expect(store.getSession(coordinator.id)?.status).toBe("idle"));
 
-    const delivery = service.orchestration.submit(coordinator.id, "动画分工完成", "已验收执行交付");
+    const delivery = service.orchestration.submit(coordinator.id, "动画分工完成", "已验收执行交付", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }] });
     expect(delivery.managerTaskId).toBe(parent.id);
     expect(store.listSessions({ taskId: acceptance })).toHaveLength(0);
     service.orchestration.review(main.id, delivery.id, true, "总主控验收");
@@ -1118,7 +1152,7 @@ describe("dependencies (依赖统一)", () => {
     const peer = store.createTask({ title: "另一个主控", workspaceId: alpha.id, topicId: topic.id, lead: true });
     const peerSession = bindLeadFixture(service, store.createSession({ ...leadSession, id: undefined, taskId: peer.id, runtimeRef: `thr-${peer.id}` }));
     service.tasks.setManager(a, peer.id);
-    const result = service.orchestration.submit(store.listSessions({ taskId: a })[0]!.id, "前置完成", "隔离验证通过");
+    const result = service.orchestration.submit(store.listSessions({ taskId: a })[0]!.id, "前置完成", "隔离验证通过", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }] });
     service.orchestration.review(peerSession.id, result.id, true, "验收通过");
     await service.taskPlans.startReady();
     // Before: only a prerequisite of the dependent's own manager counted, so `b` waited for good.
@@ -1126,7 +1160,7 @@ describe("dependencies (依赖统一)", () => {
     // Removing the visual dependency after startup does not erase the real evidence used to start this task.
     removeLine(a, b);
     const c = plan.created![2]!.taskId;
-    const delivery = service.orchestration.submit(store.listSessions({ taskId: b })[0]!.id, "后做完成", "集成验证通过");
+    const delivery = service.orchestration.submit(store.listSessions({ taskId: b })[0]!.id, "后做完成", "集成验证通过", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }] });
     expect(delivery.contextMismatch).toBeUndefined();
     const accepted = service.orchestration.review(leadSession.id, delivery.id, true, "验收通过");
     expect(service.sharedContext.isResultCurrent(b, accepted)).toBe(true);
@@ -1142,13 +1176,13 @@ describe("dependencies (依赖统一)", () => {
     const a = store.createTask({ title: "已有前置", workspaceId: alpha.id, topicId: topic.id, managerTaskId: peer.id });
     const source = store.createSession({ ...leadSession, id: undefined, taskId: a.id, runtimeRef: null });
     const finish = (summary: string) => {
-      const result = service.orchestration.submit(source.id, summary, "验证通过");
+      const result = service.orchestration.submit(source.id, summary, "验证通过", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }] });
       return service.orchestration.review(peerSession.id, result.id, true, "验收通过");
     };
     finish("初次完成");
     const plan = await service.taskPlans.propose(leadSession.id, { summary: "跨树复验", tasks: [{ key: "b", title: "集成", dependsOn: [a.id] }] });
     const b = plan.created![0]!.taskId, executor = store.listSessions({ taskId: b })[0]!;
-    const initial = service.orchestration.submit(executor.id, "初次集成", "验证通过");
+    const initial = service.orchestration.submit(executor.id, "初次集成", "验证通过", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }] });
     const accepted = service.orchestration.review(leadSession.id, initial.id, true, "验收通过");
     service.tasks.updateTask(a.id, { column: "doing" });
     expect(service.sharedContext.isResultCurrent(b, accepted)).toBe(false);
@@ -1164,7 +1198,7 @@ describe("dependencies (依赖统一)", () => {
     await service.taskPlans.startReady();
     expect(started(c)).toBe(false);
     service.tasks.updateTask(b, { column: "doing" });
-    const redone = service.orchestration.submit(executor.id, "按新版重新集成", "验证通过");
+    const redone = service.orchestration.submit(executor.id, "按新版重新集成", "验证通过", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }] });
     expect(redone.prerequisiteResultIds).toEqual([revised.id]);
     await service.taskPlans.startReady();
     expect(started(c)).toBe(false); // New evidence is still submitted, not accepted.
@@ -1173,7 +1207,7 @@ describe("dependencies (依赖统一)", () => {
     expect(service.sharedContext.isResultCurrent(b, current)).toBe(true);
     await service.taskPlans.startReady();
     expect(started(c)).toBe(true);
-    const downstream = service.orchestration.submit(store.listSessions({ taskId: c })[0]!.id, "恢复后验证", "采用最新集成结果");
+    const downstream = service.orchestration.submit(store.listSessions({ taskId: c })[0]!.id, "恢复后验证", "采用最新集成结果", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }] });
     expect(downstream.prerequisiteResultIds).toEqual([redone.id]);
     expect(service.orchestration.review(leadSession.id, downstream.id, true, "恢复链路通过").state).toBe("accepted");
   });
@@ -1211,7 +1245,7 @@ describe("dependencies (依赖统一)", () => {
     const redone = service.orchestration.results(a).at(-1)!;
     expect(redone.state).toBe("accepted");
     // Before: `b` stayed on `a`'s first delivery, and its own could never be accepted, explanation or not.
-    const delivered = service.orchestration.submit(store.listSessions({ taskId: b })[0]!.id, "后做完成", "隔离验证通过");
+    const delivered = service.orchestration.submit(store.listSessions({ taskId: b })[0]!.id, "后做完成", "隔离验证通过", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }] });
     expect(service.orchestration.review(leadSession.id, delivered.id, true, "验收通过")).toMatchObject({ state: "accepted" });
     expect(delivered.prerequisiteResultIds).toEqual([redone.id]);
     expect(service.sharedContext.prerequisites(b)).toEqual([redone.id]);
@@ -1226,5 +1260,77 @@ describe("dependencies (依赖统一)", () => {
     // Before: the line stayed, naming a task the topic no longer has, and every later save of the canvas was refused.
     expect(lines()).toEqual([]);
     expect(() => service.canvases.mutateCanvas(topic.id, (doc) => doc)).not.toThrow();
+  });
+
+  it("warns the lead when newly proposed tasks omit contextBasis despite a published root sharedContext", async () => {
+    const put = vi.spyOn(service.sessions.inbox, "put").mockResolvedValue({ delivered: false, waiting: 1 });
+    const draft = service.sharedContext.save(leadSession.id, { rootTaskId: leadTask.id, title: "知识库与策划", baseRevision: 0, body: "复用公用组件", changeNote: "v1", sources: [{ kind: "user_requirement", source: "文档" }] });
+    const published = service.sharedContext.publishVersion(leadSession.id, draft.id, draft.revision);
+    const plan = await service.taskPlans.propose(leadSession.id, {
+      summary: "派发界面卡",
+      tasks: [{ title: "首版界面", firstMessage: "实现界面" }],
+    });
+    const childId = plan.created![0]!.taskId;
+    // Per shared-task-context.md: never auto-guess/bind latest, but explicitly warn the lead.
+    expect(service.sharedContext.binding(childId)).toBeNull();
+    const notices = store.listMail({ sessionId: leadSession.id }).map((m) => m.text).join("\n");
+    expect(notices).toContain(`共同需求 v${published.currentVersion}（${published.id}）`);
+    expect(notices).toContain("context_apply");
+    expect(notices).toContain(childId);
+    expect(put).not.toHaveBeenCalled();
+  });
+
+  it("returns soft dispatch warnings on direct worker sprawl and overlapping ownedPaths patch cards", async () => {
+    const propose = amoToolsFor(service, { sessionId: leadSession.id }).find((tool) => tool.name === "task_plan_propose")!;
+    const parse = (res: { content: Array<{ type: string; text?: string }> }) => JSON.parse(res.content[0]!.text!) as {
+      created: Array<{ key: string; taskId: string }>;
+      warnings?: string[];
+      note: string;
+    };
+
+    // Normal single writable card emits no warnings.
+    turn(leadSession.id, "lead-turn-1");
+    const first = parse(await propose.run({
+      summary: "主实现卡",
+      tasks: [{
+        key: "main",
+        title: "周活动主实现",
+        permission: "workspace-write",
+        phase: "impl",
+        ownedPaths: ["Assets/MergeGame/UI"],
+        firstMessage: "从正式入口完成首屏与整局",
+      }],
+    }));
+    expect(first.warnings).toBeUndefined();
+    const mainTaskId = first.created[0]!.taskId;
+
+    // Chaining a second writable card onto the same unfinished ownedPaths triggers the patch-card reminder.
+    turn(leadSession.id, "lead-turn-2");
+    const patch = parse(await propose.run({
+      summary: "补修棋盘布局",
+      tasks: [{
+        key: "patch",
+        title: "棋盘布局补丁",
+        permission: "workspace-write",
+        phase: "prod-fix",
+        ownedPaths: ["Assets/MergeGame/UI/Board.prefab"],
+        dependsOn: [mainTaskId],
+        firstMessage: "补修棋盘布局",
+      }],
+    }));
+    expect(patch.warnings?.some((w) => w.includes(mainTaskId) && w.includes("task_review_result") && w.includes("Assets/MergeGame/UI"))).toBe(true);
+    expect(patch.note).toContain("派工提醒：");
+
+    // Crossing the active direct worker threshold (>8) triggers the sprawl reminder.
+    for (let i = 0; i < 7; i += 1) {
+      store.createTask({ title: `已有直属卡 ${i + 1}`, workspaceId: alpha.id, topicId: topic.id, managerTaskId: leadTask.id, column: "doing" });
+    }
+    turn(leadSession.id, "lead-turn-3");
+    const sprawl = parse(await propose.run({
+      summary: "再拆一张卡",
+      tasks: [{ key: "extra", title: "零散小卡", firstMessage: "补充一项小改动" }],
+    }));
+    expect(sprawl.warnings?.some((w) => w.includes("当前直属活跃执行卡已有 10 张") && w.includes("单一主实现负责人"))).toBe(true);
+    expect(sprawl.note).toContain("当前直属活跃执行卡已有 10 张");
   });
 });

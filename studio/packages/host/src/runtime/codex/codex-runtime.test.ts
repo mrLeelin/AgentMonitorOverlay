@@ -8,6 +8,7 @@ import { describeReview, CodexRuntime } from "./codex-runtime.js";
 import { FakeServers } from "./fake-servers.test-support.js";
 import { CodexRpcClient, RpcError, type ParamsOf } from "./rpc-client.js";
 import { LEAD_MANAGEMENT_TOOLS } from "../../mcp/names.js";
+import { McpIdentities } from "../../mcp/identity.js";
 
 const PROFILES: ModelProfile[] = [
   { id: "p-ds", label: "DS", runtime: "codex", provider: "amo-ds", model: "ds-model" },
@@ -697,6 +698,66 @@ describe("CodexRuntime", () => {
     await runtime.respondApproval(s.id, replay.approvalId, "accept");
     await until(idle(s.id), "idle after replayed approval");
     expect(respond).toHaveBeenCalledTimes(1);
+  });
+
+  it("forces mcp_servers.amo.enabled for leads and managed workers without restricting non-worktree workers", async () => {
+    const identities = new McpIdentities(store);
+    const idRuntime = new CodexRuntime({ store, servers, profiles: PROFILES, identities });
+    const handle = await servers.ensure("p-ds");
+    const request = handle.client.request.bind(handle.client);
+    vi.spyOn(handle.client, "request").mockImplementation(((method: string, params: never) => {
+      if (method === "config/read") return Promise.resolve({ config: { mcp_servers: { amo: { enabled: false }, extra: {} } }, origins: {}, layers: null });
+      if (method === "mcpServer/tool/call") {
+        const s = store.listSessions().at(-1)!;
+        return Promise.resolve({ content: [{ type: "text", text: `（${s.id}，codex）` }] });
+      }
+      return request(method as never, params);
+    }) as typeof handle.client.request);
+    const lead = store.createTask({ title: "主控", workspaceId: workspace.id, lead: true });
+    const worker = store.createTask({ title: "普通受管执行卡", workspaceId: workspace.id, managerTaskId: lead.id });
+    const leadSession = await idRuntime.startSession({ taskId: lead.id, topicId: null, profileId: "p-ds", workspace });
+    expect(leadSession.runtimeRef).toBeTruthy();
+    const workerSession = await idRuntime.startSession({ taskId: worker.id, topicId: null, profileId: "p-ds", workspace });
+    expect(workerSession.runtimeRef).toBeTruthy();
+    const starts = servers.fakes.get("p-ds")!.calls.filter((c) => c.method === "thread/start").map((c) => c.params as { config: Record<string, unknown> });
+    expect(starts[0]!.config).toMatchObject({ "mcp_servers.amo.enabled": true, "mcp_servers.extra.enabled": false });
+    expect(starts[1]!.config).toMatchObject({ "mcp_servers.amo.enabled": true });
+    expect(starts[1]!.config).not.toHaveProperty("mcp_servers.extra.enabled");
+  });
+
+  it("resumes an unloaded managed worker thread when mcpServerStatus/list reports thread not found", async () => {
+    const manager = store.createTask({ title: "主控", workspaceId: workspace.id, lead: true });
+    store.updateTask(taskId, { managerTaskId: manager.id });
+    const s = await runtime.startSession({ taskId, topicId: null, profileId: "p-ds", workspace, text: "first turn" });
+    await until(() => !!lastAgent(s.id) && idle(s.id)(), "first worker turn");
+    const handle = await servers.ensure("p-ds");
+    const request = handle.client.request.bind(handle.client);
+    let rejectOnce = true;
+    vi.spyOn(handle.client, "request").mockImplementation(((method: string, params: never) => {
+      if (method === "mcpServerStatus/list" && rejectOnce) {
+        rejectOnce = false;
+        return Promise.reject(new RpcError("mcpServerStatus/list", -32600, `thread not found: ${s.runtimeRef}`));
+      }
+      return request(method as never, params);
+    }) as typeof handle.client.request);
+    await runtime.sendMessage(s.id, "after cold restart", [], { fromPerson: true });
+    await until(() => items(s.id).filter((i) => i.type === "agent" && !i.streaming).length === 2, "resumed worker turn");
+    expect(servers.fakes.get("p-ds")!.calls.filter((x) => x.method === "thread/resume").at(-1)?.params).toMatchObject({ threadId: s.runtimeRef });
+  });
+
+  it("blocks steering a work turn when AMO MCP is disabled and surfaces its status", async () => {
+    const manager = store.createTask({ title: "主控", workspaceId: workspace.id, lead: true });
+    store.updateTask(taskId, { managerTaskId: manager.id });
+    const s = await runtime.startSession({ taskId, topicId: null, profileId: "p-ds", workspace, text: "[[busy: 400]]", firstMessagePurpose: "inquiry" });
+    await until(() => session(s.id).status === "running", "inquiry busy");
+    const handle = await servers.ensure("p-ds");
+    const request = handle.client.request.bind(handle.client);
+    vi.spyOn(handle.client, "request").mockImplementation(((method: string, params: never) => {
+      if (method === "mcpServerStatus/list") return Promise.resolve({ data: [{ name: "amo", runtimeStatus: "disabled", toolsError: null, tools: {} }], nextCursor: null });
+      return request(method as never, params);
+    }) as typeof handle.client.request);
+    await expect(runtime.sendMessage(s.id, "开始写代码", [], { purpose: "work" })).rejects.toThrow(/AMO MCP 状态异常（disabled）.*task_submit_result/);
+    await until(idle(s.id), "inquiry done");
   });
 });
 

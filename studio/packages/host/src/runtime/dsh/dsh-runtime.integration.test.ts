@@ -176,7 +176,7 @@ describe("DSH runtime", () => {
     const top = store.createTask({ title: "主控", workspaceId: s.workspaceId, lead: true });
     const lead = await startLeadFixture(host.service, top, "p-ds");
     host.service.tasks.updateTask(s.taskId!, { managerTaskId: top.id, topicId: store.getTask(top.id)!.topicId });
-    const result = host.service.orchestration.submit(s.id, "完成", "验证通过");
+    const result = host.service.orchestration.submit(s.id, "完成", "验证通过", { acceptanceChecks: [{ criterion: "完成", status: "verified", detail: "验证通过" }] });
     host.service.orchestration.review(lead.id, result.id, true, "通过");
     await host.service.sessions.inbox.put(s.id, "只读询问", lead.id, "i-dsh-inquiry", { purpose: "inquiry" });
     const row = store.getItem("i-dsh-inquiry");

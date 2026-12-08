@@ -5,6 +5,7 @@ import type { Store } from "../../store/store.js";
 import { newId } from "../../store/store.js";
 import { taskExecutionPermission } from "../../store/task-execution-permission.js";
 import { MCP_SESSION_HEADER, type McpIdentities } from "../../mcp/identity.js";
+import { DeliveryToolsError, requiredDeliveryTools, sameHttpMcpLaunch, verifyHttpDeliveryTools, type HttpMcpLaunch } from "../delivery-tools.js";
 import { DSH_DEFAULT_PERMISSION, DSH_PERMISSIONS, dshPermissionMode } from "../choices.js";
 import { botSessionPrompt, botTaskInstructions, isBotTask, isReadOnlyTask, newChatOptions, taskExecutor, updatedChatOptions } from "../../features/bots/data.js";
 import type { CredentialReader } from "../credentials.js";
@@ -172,6 +173,8 @@ interface Live {
   auto: { timer: NodeJS.Timeout | null; stopping?: boolean } | null;
   /** MCP 设置 (2026-11-04): the other MCP servers the process was given (session/new or resume), to tell a change. */
   mcpKey: string;
+  /** The exact AMO MCP endpoint and session token registered into this DSH process at session/new or session/resume. */
+  amoMcp: HttpMcpLaunch | null;
   goalTimer?: NodeJS.Timeout;
   goalReading?: Promise<SessionGoalState>;
   goalVersion?: number;
@@ -296,6 +299,7 @@ export class DshRuntime extends RuntimeBase implements SessionRuntimeApi {
       const selectedPermission = dshPermissionMode(this.requireSession(sessionId).options.permission);
       if (input.status !== "paused" && live.permission !== selectedPermission && selectedPermission !== "danger-full-access" && live.permission !== "read-only") throw Object.assign(new Error("DSH 保存的是会话创建时的权限，不能用更严格的新权限开启 Goal；请新建对应权限的会话。"), { code: "read_only" });
       await this.applyOptions(sessionId, live);
+      if (input.status !== "paused") await this.verifyDeliveryTools(this.requireSession(sessionId), live, "work", false);
       this.writable(sessionId);
       beforeDispatch?.();
       if (input.status !== "paused" && stop !== (this.goalStops.get(sessionId) ?? 0)) throw Object.assign(new Error("会话已停止，这次待开启的 Goal 已取消。"), { code: "bad_request" });
@@ -397,10 +401,12 @@ export class DshRuntime extends RuntimeBase implements SessionRuntimeApi {
     const conn = this.spawn(cwd, profile, permission, `new-${Date.now()}`, options.model);
     let session: Session;
     let image = false;
+    let amoMcp: HttpMcpLaunch | null = null;
     try {
       image = (await this.initialize(conn)).image;
       input.beforeDispatch?.();
-      const created = await conn.request<{ sessionId: string; configOptions?: ConfigOption[] }>("session/new", { cwd, mcpServers: [...this.mcpServers(token), ...extra.list] });
+      amoMcp = this.amoMcpLaunch(token);
+      const created = await conn.request<{ sessionId: string; configOptions?: ConfigOption[] }>("session/new", { cwd, mcpServers: [...this.mcpServers(amoMcp), ...extra.list] });
       this.remember(created.configOptions, profile);
       session = this.createSession({
         id: input.leadSessionId,
@@ -423,7 +429,7 @@ export class DshRuntime extends RuntimeBase implements SessionRuntimeApi {
     // DSH persists its original sandbox in its own session. Options alone cannot prove an old session is read-only.
     if (readOnly) this.store.setKv(`dsh-lead-readonly:${session.id}`, session.runtimeRef!);
     if (permission === "read-only") this.store.setKv(`dsh-session-readonly:${session.id}`, session.runtimeRef!);
-    const live = this.adopt(session, conn, {}, permission, image, options.model);
+    const live = this.adopt(session, conn, {}, permission, image, options.model, amoMcp);
     live.mcpKey = extra.key;
     await this.applyOptions(session.id, live);
     if (input.text) await this.sendMessage(session.id, input.text, [], { purpose: input.firstMessagePurpose, beforeDispatch: input.beforeDispatch, confirmedEarly: input.confirmedEarly });
@@ -801,23 +807,25 @@ export class DshRuntime extends RuntimeBase implements SessionRuntimeApi {
       const conn = this.spawn(cwd, this.profile(session.profileId), permission, session.id, session.options.model);
       let image = false;
       let active = session;
+      let amoMcp: HttpMcpLaunch | null = null;
       try {
         image = (await this.initialize(conn)).image;
         if (purpose || session.goal?.status === "active") this.assertExecutionReady(session.id, session.goal?.status === "active" ? "work" : purpose, confirmedEarly);
         const token = this.options.identities?.tokenFor(session.id, isBotTask(this.store, session.taskId));
+        amoMcp = this.amoMcpLaunch(token);
         if (!session.runtimeRef) {
-          const created = await conn.request<{ sessionId: string; configOptions?: ConfigOption[] }>("session/new", { cwd, mcpServers: [...this.mcpServers(token), ...extra.list] });
+          const created = await conn.request<{ sessionId: string; configOptions?: ConfigOption[] }>("session/new", { cwd, mcpServers: [...this.mcpServers(amoMcp), ...extra.list] });
           this.remember(created.configOptions, this.profile(session.profileId));
           active = this.updateSession(session.id, { runtimeRef: created.sessionId });
         } else {
-          const resumed = await conn.request<{ configOptions?: ConfigOption[] }>("session/resume", { sessionId: session.runtimeRef, cwd, mcpServers: [...this.mcpServers(token), ...extra.list] });
+          const resumed = await conn.request<{ configOptions?: ConfigOption[] }>("session/resume", { sessionId: session.runtimeRef, cwd, mcpServers: [...this.mcpServers(amoMcp), ...extra.list] });
           this.remember(resumed.configOptions, this.profile(session.profileId));
         }
       } catch (err) {
         conn.kill();
         throw this.explain(err);
       }
-      const live = this.adopt(active, conn, {}, permission, image, active.options.model);
+      const live = this.adopt(active, conn, {}, permission, image, active.options.model, amoMcp);
       live.mcpKey = extra.key;
       await this.applyOptions(active.id, live);
       return live;
@@ -826,8 +834,8 @@ export class DshRuntime extends RuntimeBase implements SessionRuntimeApi {
     return p;
   }
 
-  private adopt(session: Session, conn: AcpConnection, applied: Live["applied"], permission: DshPermissionMode, images: boolean, model: string | undefined): Live {
-    const live: Live = { conn, acpId: session.runtimeRef!, permission, applied, inflight: false, queue: [], images, model, transcript: new DshTranscript(this.makeCore(), session.id, this.folderOf(session.id), this.subagents), waiting: new Map(), idleTimer: null, measuredAt: 0, auto: null, mcpKey: "" };
+  private adopt(session: Session, conn: AcpConnection, applied: Live["applied"], permission: DshPermissionMode, images: boolean, model: string | undefined, amoMcp: HttpMcpLaunch | null): Live {
+    const live: Live = { conn, acpId: session.runtimeRef!, permission, applied, inflight: false, queue: [], images, model, transcript: new DshTranscript(this.makeCore(), session.id, this.folderOf(session.id), this.subagents), waiting: new Map(), idleTimer: null, measuredAt: 0, auto: null, mcpKey: "", amoMcp };
     this.live.set(session.id, live);
     this.goalBridges.get(conn)?.bind(live.acpId, conn.pid);
     this.pollGoal(session.id, live);
@@ -1071,13 +1079,17 @@ export class DshRuntime extends RuntimeBase implements SessionRuntimeApi {
     await this.applyOptions(sessionId, live).catch((err: unknown) => this.emit("log", `dsh set options failed for ${sessionId}: ${String(err)}`));
     // Role or archive may have changed while the CLI was applying options. Check again with no await before prompt.
     try {
+      const purpose = mergeMessagePurposes(sent.map((id) => {
+        const row = this.store.getItem(id);
+        return row?.type === "user" ? row.messagePurpose ?? "work" : "work";
+      }));
+      await this.verifyDeliveryTools(this.writable(sessionId), live, purpose, true);
       const current = this.writable(sessionId);
       for (const id of sent) this.assertCurrentMessage(sessionId, id, confirmedEarly);
       beforeDispatch?.();
       for (const id of sent) { const row = this.store.getItem(id); this.checkGoalPurpose(current, row?.type === "user" ? row.messagePurpose : undefined); }
       if (sent.length) {
         const rows = sent.map((id) => this.store.getItem(id));
-        const purpose = mergeMessagePurposes(rows.map((row) => row?.type === "user" ? row.messagePurpose ?? "work" : "work"));
         queueMessagePurpose(this.store, sessionId, purpose, false, rows.every(isBotConversationInput));
       }
       this.assertInquiryReadOnly(current);
@@ -1383,10 +1395,26 @@ export class DshRuntime extends RuntimeBase implements SessionRuntimeApi {
     return "next-message";
   }
 
-  private mcpServers(token: string | undefined): unknown[] {
+  private amoMcpLaunch(token: string | undefined): HttpMcpLaunch | null {
     const mcp = this.options.mcp?.();
-    if (!mcp || !token) return [];
-    return [{ type: "http", name: "amo", url: mcp.url, headers: [{ name: "Authorization", value: `Bearer ${mcp.token}` }, { name: MCP_SESSION_HEADER, value: token }] }];
+    return mcp && token ? { url: mcp.url, token: mcp.token, sessionToken: token } : null;
+  }
+
+  private mcpServers(amoMcp: HttpMcpLaunch | null): unknown[] {
+    if (!amoMcp) return [];
+    return [{ type: "http", name: "amo", url: amoMcp.url, headers: [{ name: "Authorization", value: `Bearer ${amoMcp.token}` }, { name: MCP_SESSION_HEADER, value: amoMcp.sessionToken }] }];
+  }
+
+  private async verifyDeliveryTools(session: Session, live: Live, purpose: SendOptions["purpose"] | undefined, preTurn: boolean): Promise<void> {
+    const tools = requiredDeliveryTools(this.store, session, purpose);
+    if (!tools.length) return;
+    const endpoint = this.options.mcp?.();
+    const sessionToken = this.options.identities?.boundToken(session.id);
+    if (!sameHttpMcpLaunch(live.amoMcp, endpoint, sessionToken)) {
+      if (this.live.get(session.id) === live && !live.auto && (preTurn || !live.inflight)) await this.release(session.id);
+      throw new DeliveryToolsError(tools, [], endpoint && sessionToken ? "DSH 会话进程未加载最新 AMO MCP，请重试" : "AMO MCP 未绑定会话");
+    }
+    await verifyHttpDeliveryTools(tools, endpoint, sessionToken, session, () => requiredDeliveryTools(this.store, this.writable(session.id), purpose));
   }
 
   /** Keeps what DSH offers, for the pickers; not from a channel with its own catalog (that is not DSH's own list). */

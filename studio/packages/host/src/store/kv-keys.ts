@@ -162,3 +162,5 @@ export const MCP_SESSION_PREFIX = "mcp-identity:session:";
 export const MCP_TOKEN_PREFIX = "mcp-identity:token:";
 export const MESSAGE_PURPOSE_PREFIX = "message-purpose:";
 export const TASK_EXECUTOR_PREFIX = "bots.taskExecutor:";
+export const CONTEXT_BINDING_PREFIX = "context-binding:";
+export const CONTEXT_PREREQUISITES_PREFIX = "context-prerequisites:";

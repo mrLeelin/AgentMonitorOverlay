@@ -60,7 +60,7 @@ describe("codexServerSpec", () => {
 
   it("points every server at the AMO MCP with the token only in the env", () => {
     const spec = codexServerSpec(byId("codex-default"), BUILTIN_PROFILES, creds, { mcp: { url: "http://127.0.0.1:47900/mcp", token: "mcp-secret" } });
-    expect(config(spec.configArgs)).toMatchObject({ "mcp_servers.amo.url": "http://127.0.0.1:47900/mcp", "mcp_servers.amo.bearer_token_env_var": "AMO_STUDIO_MCP_TOKEN" });
+    expect(config(spec.configArgs)).toMatchObject({ "mcp_servers.amo.enabled": true, "mcp_servers.amo.url": "http://127.0.0.1:47900/mcp", "mcp_servers.amo.bearer_token_env_var": "AMO_STUDIO_MCP_TOKEN" });
     expect(spec.configArgs.join(" ")).not.toContain("mcp-secret");
     expect(spec.env.AMO_STUDIO_MCP_TOKEN).toBe("mcp-secret");
     // Writes to the caller's own task run without asking; other writes ask through an MCP elicitation.

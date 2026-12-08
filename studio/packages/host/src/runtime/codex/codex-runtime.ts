@@ -3,7 +3,7 @@ import { readFile, realpath, stat } from "node:fs/promises";
 import { relative } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { AMO_MCP_SERVER_NAME, inTurn, type ApprovalDecision, type Attachment, type Id, type ModelOption, type ModelProfile, type ProfileChoices, type QuestionReply, type Session, type SessionOptions, type SlashCommand, type SlashCommandList, type SlashCommandResult, type UserDelivery, type Workspace, type AccountUsage, type codex } from "@amo-studio/protocol";
-import { planeManagedWorktreeWorker, planeSelfTestOwner, planeSharedUnityWorker } from "../../store/plane-bot.js";
+import { isPlaneBotWorker, planeManagedWorktreeWorker, planeSelfTestOwner, planeSharedUnityWorker } from "../../store/plane-bot.js";
 import { SHARED_UNITY_WORKER_INSTRUCTION } from "../../features/guide/role.js";
 import { taskExecutionNetworkAccess, taskExecutionPermission } from "../../store/task-execution-permission.js";
 import { CODEX_PROMOTED_THREAD_PREFIX } from "../../store/kv-keys.js";
@@ -30,6 +30,7 @@ import type { BalanceAsk } from "../balance.js";
 import { readChatSettings } from "../chat-settings.js";
 import { cleanPromptSuggestion, CODEX_PROMPT_SUGGESTION_PROMPT, shouldSuggestForSession } from "../prompt-suggestion.js";
 import { CodexTurnCharges } from "./turn-charges.js";
+import { assertDeliveryTools, confirmsDeliverySession, DeliveryToolsError, requiredDeliveryTools } from "../delivery-tools.js";
 
 export { codexRetry, codexUsage, fastTier, reviewTarget } from "./account.js";
 export { describePlan, describeReview, describeTool, inputQuestions } from "./describe.js";
@@ -274,6 +275,35 @@ export class CodexRuntime extends RuntimeBase {
     }
   }
 
+  private async verifyDeliveryTools(handle: CodexServerHandle, session: Session, threadId: Id, purpose?: SendOptions["purpose"]): Promise<void> {
+    const required = requiredDeliveryTools(this.store, session, purpose);
+    if (!required.length) return;
+    let catalog: codex.v2.ListMcpServerStatusResponse;
+    try {
+      catalog = await handle.client.request("mcpServerStatus/list", { threadId, serverName: AMO_MCP_SERVER_NAME, detail: "toolsAndAuthOnly" }, { timeoutMs: 10000 });
+    } catch (err) {
+      // Let sendUnlocked's thread-not-found recovery resume unloaded threads instead of misreporting missing MCP tools.
+      if (err instanceof RpcError && err.message === `mcpServerStatus/list: thread not found: ${threadId}`) throw err;
+      throw new DeliveryToolsError(required, [], "Codex 无法读取本会话的 AMO MCP 工具列表");
+    }
+    const amo = catalog.data.find((server) => server.name === AMO_MCP_SERVER_NAME);
+    if (!amo) throw new DeliveryToolsError(required, [], "Codex 本会话未注册 AMO MCP 服务");
+    if (amo.toolsError) throw new DeliveryToolsError(required, [], `AMO MCP 工具加载失败（${amo.toolsError}）`);
+    if (["disabled", "failed", "authenticationRequired", "cancelled"].includes(amo.runtimeStatus ?? "")) {
+      throw new DeliveryToolsError(required, [], `AMO MCP 状态异常（${amo.runtimeStatus}）`);
+    }
+    const tools = Object.values(amo.tools).flatMap((tool) => tool ? [tool.name] : []);
+    assertDeliveryTools(required, tools);
+    if (this.options.identities) {
+      // An anonymous catalog can advertise a write tool that will refuse to run. Confirm the thread's own identity.
+      const identity = await handle.client.request("mcpServer/tool/call", { threadId, server: AMO_MCP_SERVER_NAME, tool: "amo_whoami", arguments: {} }, { timeoutMs: 10000 }).catch(() => null);
+      if (!confirmsDeliverySession(identity, session)) {
+        throw new DeliveryToolsError(required, [], "Codex 的 AMO MCP 会话身份未确认");
+      }
+    }
+    assertDeliveryTools(requiredDeliveryTools(this.store, this.requireSession(session.id), purpose), tools);
+  }
+
   /**
    * Starts a turn, or steers the running one; images go as `localImage` input (app-server reads the file). A steered
    * message shows at once as `waiting` (2026-11-02: before, it showed only once read, and a 停止 before that lost it
@@ -376,6 +406,8 @@ export class CodexRuntime extends RuntimeBase {
       st.sent.set(clientId, entry);
       try {
         this.assertCurrentMessage(sessionId, row, options.confirmedEarly);
+        await this.verifyDeliveryTools(handle, this.requireSession(sessionId), session.runtimeRef!, options.purpose ?? "work");
+        this.assertCurrentMessage(sessionId, row, options.confirmedEarly);
         options.beforeDispatch?.();
         await handle.client.request("turn/steer", { threadId: session.runtimeRef!, expectedTurnId: st.activeTurnId, input, clientUserMessageId: clientId });
         // An async question answered while its turn still runs: the session runs again (unless something else waits).
@@ -412,7 +444,9 @@ export class CodexRuntime extends RuntimeBase {
     try {
       const tier = await this.serviceTier(session);
       const purpose = options.purpose ?? "work";
-      const startTurn = (threadId: Id) => {
+      const startTurn = async (threadId: Id) => {
+        checkDispatch();
+        await this.verifyDeliveryTools(handle, this.requireSession(sessionId), threadId, purpose);
         checkDispatch();
         if (row) setDelivery(row, undefined);
         queueMessagePurpose(this.store, sessionId, purpose, false, !!row && isBotConversationInput(this.store.getItem(row)));
@@ -421,8 +455,8 @@ export class CodexRuntime extends RuntimeBase {
       try {
         await startTurn(session.runtimeRef!);
       } catch (err) {
-        if (!(err instanceof RpcError) || err.method !== "turn/start") throw err;
-        if (err.message === `turn/start: thread not found: ${session.runtimeRef}`) {
+        if (!(err instanceof RpcError) || (err.method !== "turn/start" && err.method !== "mcpServerStatus/list")) throw err;
+        if (err.message === `${err.method}: thread not found: ${session.runtimeRef}`) {
           const current = this.requireSession(sessionId);
           if (!current.runtimeRef || current.runtimeRef !== session.runtimeRef || current.profileId !== session.profileId) throw err;
           if (this.isEmptyRecoverableThread(current, row)) {
@@ -621,8 +655,10 @@ export class CodexRuntime extends RuntimeBase {
       return false;
     });
     if (!left.length) return false;
-    const lost = (from: number) => {
-      for (const [, m] of left.slice(from)) this.updateItem(m.itemId, (it) => (it.type === "user" ? withDelivery(it, "unsent") : it));
+    const lost = (from: number, reason?: string) => {
+      for (const [, m] of left.slice(from)) {
+        this.updateItem(m.itemId, (it) => (it.type === "user" ? { ...withDelivery(it, "unsent"), ...(reason ? { deliveryReason: reason } : {}) } : it));
+      }
     };
     const session = this.store.getSession(sessionId);
     if (!session?.runtimeRef || session.archivedAt || session.writer !== "workbench") { lost(0); return false; }
@@ -640,14 +676,19 @@ export class CodexRuntime extends RuntimeBase {
       this.requireLeadThread(this.writable(sessionId));
       this.assertCurrentMessage(sessionId, first.itemId);
       const firstRow = this.store.getItem(first.itemId);
+      const firstPurpose = firstRow?.type === "user" ? firstRow.messagePurpose ?? "work" : "work";
       this.checkGoalPurpose(this.requireSession(sessionId), firstRow?.type === "user" ? firstRow.messagePurpose : undefined);
-      queueMessagePurpose(this.store, sessionId, firstRow?.type === "user" ? firstRow.messagePurpose ?? "work" : "work", false, isBotConversationInput(firstRow));
+      await this.verifyDeliveryTools(handle, this.requireSession(sessionId), session.runtimeRef, firstPurpose);
+      this.requireLeadThread(this.writable(sessionId));
+      this.assertCurrentMessage(sessionId, first.itemId);
+      this.checkGoalPurpose(this.requireSession(sessionId), firstRow?.type === "user" ? firstRow.messagePurpose : undefined);
+      queueMessagePurpose(this.store, sessionId, firstPurpose, false, isBotConversationInput(firstRow));
       this.updateItem(first.itemId, (it) => (it.type === "user" ? withDelivery(it, undefined) : it));
-      await handle.client.request("turn/start", { threadId: session.runtimeRef, input: first.input, clientUserMessageId: firstId, ...this.turnOptions(this.requireSession(sessionId), firstRow?.type === "user" ? firstRow.messagePurpose ?? "work" : "work"), ...tier });
+      await handle.client.request("turn/start", { threadId: session.runtimeRef, input: first.input, clientUserMessageId: firstId, ...this.turnOptions(this.requireSession(sessionId), firstPurpose), ...tier });
     } catch (err) {
       this.emit("log", `could not send the unread messages of ${sessionId}: ${String(err)}`);
       for (const [clientId] of left) st.sent.delete(clientId);
-      lost(0);
+      lost(0, err instanceof Error ? err.message : String(err));
       return false;
     }
     for (const [clientId, m] of rest) {
@@ -722,6 +763,9 @@ export class CodexRuntime extends RuntimeBase {
           check();
           await this.syncGoalSettings(handle, s);
         }
+        this.goalWritable(sessionId);
+        check();
+        await this.verifyDeliveryTools(handle, this.requireSession(sessionId), s.runtimeRef!, "work");
         this.goalWritable(sessionId);
         check();
         queueMessagePurpose(this.store, sessionId, "work", inTurn(this.requireSession(sessionId).status) && !this.betweenTurns(sessionId));
@@ -1412,7 +1456,20 @@ export class CodexRuntime extends RuntimeBase {
     const selfTest = planeSelfTestOwner(this.store, taskId);
     const worktreeWorker = !!taskExecutionPermission(this.store, taskId) || planeManagedWorktreeWorker(this.store, taskId);
     const lead = promoting || this.leadTask(taskId);
-    if (!selfTest && !bot && !lead && !worktreeWorker && !taskExecutor(this.store, taskId)) return {};
+    const executor = !!taskExecutor(this.store, taskId);
+    const restricted = selfTest || bot || lead || worktreeWorker || executor;
+    const managedWorker = !restricted && !!taskId && (() => {
+      const task = this.store.getTask(taskId);
+      return !!task && (!!task.managerTaskId || isPlaneBotWorker(this.store, task.id));
+    })();
+    if (!restricted && !managedWorker) return {};
+    if (managedWorker) {
+      if (!this.options.identities) return {};
+      const read = await handle.client.request("config/read", { includeLayers: false, ...(cwd ? { cwd } : {}) }).catch(() => null) as codex.v2.ConfigReadResponse | null;
+      const servers = read?.config && typeof read.config === "object" ? read.config.mcp_servers : undefined;
+      const amo = servers && typeof servers === "object" && !Array.isArray(servers) ? servers.amo : undefined;
+      return amo && typeof amo === "object" && !Array.isArray(amo) ? { config: { "mcp_servers.amo.enabled": true } } : {};
+    }
     const policyKey = this.threadPolicyKey(taskId, workspaceId, promoting);
     const networkAccess = !selfTest && !lead && taskExecutionNetworkAccess(this.store, taskId, workspaceId);
     const read = await handle.client.request("config/read", { includeLayers: false, ...(cwd ? { cwd } : {}) }) as codex.v2.ConfigReadResponse;
@@ -1439,7 +1496,7 @@ export class CodexRuntime extends RuntimeBase {
       // Only amend an existing server: tool settings alone would create an AMO entry with no transport.
       const amo = servers.amo;
       if (!selfTest && amo && typeof amo === "object" && !Array.isArray(amo)) {
-        if (bot && this.options.identities) config["mcp_servers.amo.enabled"] = true;
+        if (this.options.identities) config["mcp_servers.amo.enabled"] = true;
         if (lead) for (const name of LEAD_MANAGEMENT_TOOLS) config[`mcp_servers.amo.tools.${name}.approval_mode`] = "approve";
       }
       for (const name of Object.keys(servers)) {

@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync 
 import { connect as tcpConnect, createServer } from "node:net";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import type { ModelProfile } from "@amo-studio/protocol";
+import type { codex, ModelProfile } from "@amo-studio/protocol";
 import type { CredentialReader } from "../credentials.js";
 import { withoutHostEnv } from "../agent-env.js";
 import { lowerAgentPriority } from "../priority.js";
@@ -210,10 +210,16 @@ export class CodexServerManager extends EventEmitter<CodexServerManagerEvents> {
   private async start(entry: Entry, signal: AbortSignal): Promise<CodexServerHandle> {
     // A server left running by a previous Host keeps its sessions alive; reuse it when it answers on our token.
     if (entry.port && !entry.child) {
-      const adopted = await this.connect(entry, 1500, signal).catch(() => null);
+      const adopted = await this.connect(entry, 1500, signal, false).catch(() => null);
       if (adopted) {
-        this.emit("log", `adopted running app-server for ${entry.profileId} on port ${entry.port}`);
-        return adopted;
+        if (await this.adoptedMcpHealthy(adopted, entry.profileId)) {
+          this.emit("log", `adopted running app-server for ${entry.profileId} on port ${entry.port}`);
+          this.emit("ready", adopted);
+          return adopted;
+        }
+        entry.handle = null;
+        this.clearTimers(entry);
+        adopted.client.close();
       }
       signal.throwIfAborted();
       // Only kill a leftover pid when its command line proves it is our server (pids get reused).
@@ -245,6 +251,25 @@ export class CodexServerManager extends EventEmitter<CodexServerManagerEvents> {
         await delay(1000 * attempt, undefined, { signal });
       }
     }
+  }
+
+  /** Verifies an adopted app-server still points at this Host's AMO MCP; idle stale servers are replaced cleanly. */
+  private async adoptedMcpHealthy(adopted: CodexServerHandle, profileId: string): Promise<boolean> {
+    const expected = this.options.mcp?.();
+    if (!expected) return true;
+    const read = await adopted.client.request("config/read", { includeLayers: false }, { timeoutMs: 3000 }).catch(() => null) as codex.v2.ConfigReadResponse | null;
+    const servers = read?.config && typeof read.config === "object" ? (read.config as { mcp_servers?: unknown }).mcp_servers : undefined;
+    const amo = servers && typeof servers === "object" && !Array.isArray(servers) ? (servers as Record<string, unknown>).amo : undefined;
+    const url = amo && typeof amo === "object" && !Array.isArray(amo) ? (amo as { url?: unknown }).url : undefined;
+    const enabled = amo && typeof amo === "object" && !Array.isArray(amo) ? (amo as { enabled?: unknown }).enabled : undefined;
+    if (url === expected.url && enabled !== false) return true;
+    const loaded = await adopted.client.request("thread/loaded/list", { limit: 1 }, { timeoutMs: 3000 }).catch(() => null);
+    if (loaded && Array.isArray(loaded.data) && loaded.data.length === 0) {
+      this.emit("log", `adopted app-server for ${profileId} has mismatched/missing AMO MCP (${String(url ?? "none")} != ${expected.url}); restarting idle server`);
+      return false;
+    }
+    this.emit("log", `adopted app-server for ${profileId} has mismatched/missing AMO MCP (${String(url ?? "none")} != ${expected.url}) with active threads; keeping alive`);
+    return true;
   }
 
   private async spawnServer(entry: Entry): Promise<void> {
@@ -333,7 +358,7 @@ export class CodexServerManager extends EventEmitter<CodexServerManagerEvents> {
     throw new Error(`app-server for ${entry.profileId} did not become ready: ${String(lastError)}`);
   }
 
-  private async connect(entry: Entry, timeoutMs: number, signal: AbortSignal): Promise<CodexServerHandle> {
+  private async connect(entry: Entry, timeoutMs: number, signal: AbortSignal, emitReady = true): Promise<CodexServerHandle> {
     const url = `ws://127.0.0.1:${entry.port}`;
     const client = await CodexRpcClient.connect({ url, token: entry.token, connectTimeoutMs: timeoutMs, signal });
     if (signal.aborted) {
@@ -357,7 +382,7 @@ export class CodexServerManager extends EventEmitter<CodexServerManagerEvents> {
       entry.failures = 0;
     }, 60_000);
     entry.healthyTimer.unref();
-    this.emit("ready", handle);
+    if (emitReady) this.emit("ready", handle);
     return handle;
   }
 

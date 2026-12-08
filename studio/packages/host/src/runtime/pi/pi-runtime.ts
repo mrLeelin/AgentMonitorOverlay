@@ -4,6 +4,7 @@ import { isAbsolute, join } from "node:path";
 import { inTurn, storedAnswers, type ApprovalDecision, type Attachment, type Id, type McpApply, type McpServerSpec, type ModelOption, type ModelProfile, type ProfileChoices, type QuestionAnswer, type QuestionReply, type Session, type SessionOptions, type SlashCommand, type SlashCommandList, type SlashCommandResult, type Workspace } from "@amo-studio/protocol";
 import type { Store } from "../../store/store.js";
 import { MCP_SESSION_HEADER, type McpIdentities } from "../../mcp/identity.js";
+import { DeliveryToolsError, requiredDeliveryTools, sameHttpMcpLaunch, verifyHttpDeliveryTools, type HttpMcpLaunch } from "../delivery-tools.js";
 import { RuntimeBase, STOP_GRACE_MS, type SendMode, type SendOptions, type SessionRuntimeApi } from "../runtime.js";
 import { shellHelpEnv, withoutHostEnv } from "../agent-env.js";
 import { agentNetworkEnv } from "../network.js";
@@ -41,6 +42,7 @@ type Live = {
   seenStart: boolean;
   stopping: "user" | "send-now" | null;
   restart: boolean;
+  amoMcp: HttpMcpLaunch | null;
   model?: string;
   effort?: string;
   startupError?: string;
@@ -358,7 +360,7 @@ export class PiRuntime extends RuntimeBase implements SessionRuntimeApi {
       if (!session.runtimeRef || !/^[A-Za-z0-9][A-Za-z0-9._-]*[A-Za-z0-9]$/.test(session.runtimeRef)) throw unsupported("Pi 会话的恢复标识无效。");
       const dir = join(this.options.dir, "sessions", session.runtimeRef);
       mkdirSync(dir, { recursive: true });
-      const extra = this.mcp(session);
+      const { servers: extra, amoMcp } = this.mcp(session);
       const args = ["--mode", "rpc", "--session-id", session.runtimeRef, "--session-dir", dir];
       const lead = session.options.permission === "read-only";
       if (lead) {
@@ -367,7 +369,7 @@ export class PiRuntime extends RuntimeBase implements SessionRuntimeApi {
           "--tools", PI_LEAD_TOOLS.join(","), "--extension", piLeadExtension(join(this.options.dir, "extensions")));
       } else if (Object.keys(extra).length) args.push("--extension", piMcpExtension(join(this.options.dir, "extensions")));
       const conn = this.spawn(cwd, args, Object.keys(extra).length ? { [PI_MCP_SERVERS_ENV]: JSON.stringify(extra) } : {});
-      const live: Live = { conn, transcript: new PiTranscript(this.makeCore(), session.id, cwd), queue: [], dialogs: new Map(), inflight: false, seenStart: false, stopping: null, restart: false };
+      const live: Live = { conn, transcript: new PiTranscript(this.makeCore(), session.id, cwd), queue: [], dialogs: new Map(), inflight: false, seenStart: false, stopping: null, restart: false, amoMcp };
       this.live.set(session.id, live);
       conn.on("event", (event) => this.event(session.id, live, event));
       conn.on("log", (line) => this.emit("log", `${session.id}: ${line}`));
@@ -404,7 +406,7 @@ export class PiRuntime extends RuntimeBase implements SessionRuntimeApi {
     return create;
   }
 
-  private mcp(session: Session): Record<string, Value> {
+  private mcp(session: Session): { servers: Record<string, Value>; amoMcp: HttpMcpLaunch | null } {
     const servers: Record<string, Value> = {};
     const bot = isBotTask(this.store, session.taskId);
     if (session.options.permission !== "read-only" && !bot && !taskExecutor(this.store, session.taskId)) {
@@ -414,13 +416,16 @@ export class PiRuntime extends RuntimeBase implements SessionRuntimeApi {
       }
     }
     const amo = this.options.mcp?.();
+    let amoMcp: HttpMcpLaunch | null = null;
     if (amo) {
       if (!this.options.identities) throw unsupported("Pi 的 Studio MCP 缺少会话身份，不能启动；请重新打开 Studio 后重试。");
       const name = `amo_studio_${session.id.replace(/[^A-Za-z0-9_]/g, "_")}`;
       if (servers[name]) throw unsupported("Pi 的 Studio MCP 名称与已有服务器冲突，请修改服务器名称。");
-      servers[name] = { type: "http", url: amo.url, headers: { Authorization: `Bearer ${amo.token}`, [MCP_SESSION_HEADER]: this.options.identities.tokenFor(session.id, bot) } };
+      const sessionToken = this.options.identities.tokenFor(session.id, bot);
+      amoMcp = { url: amo.url, token: amo.token, sessionToken };
+      servers[name] = { type: "http", url: amo.url, headers: { Authorization: `Bearer ${amo.token}`, [MCP_SESSION_HEADER]: sessionToken } };
     }
-    return servers;
+    return { servers, amoMcp };
   }
 
   private mcpSpec(spec: McpServerSpec): Value {
@@ -460,6 +465,18 @@ export class PiRuntime extends RuntimeBase implements SessionRuntimeApi {
     const session = this.writable(sessionId), item = this.store.getItem(queued.itemId);
     this.checkAccess(session.taskId, session.options, item?.type === "user" ? item.messagePurpose : undefined);
     await this.applyOptions(session, live);
+    const purpose = item?.type === "user" ? item.messagePurpose : undefined;
+    const current = this.writable(sessionId);
+    const tools = requiredDeliveryTools(this.store, current, purpose);
+    if (tools.length) {
+      const endpoint = this.options.mcp?.();
+      const sessionToken = this.options.identities?.boundToken(sessionId);
+      if (!sameHttpMcpLaunch(live.amoMcp, endpoint, sessionToken)) {
+        if (this.live.get(sessionId) === live && !live.inflight) await this.release(sessionId);
+        throw new DeliveryToolsError(tools, [], endpoint && sessionToken ? "Pi 会话进程未加载最新 AMO MCP，请重试" : "AMO MCP 未绑定会话");
+      }
+      await verifyHttpDeliveryTools(tools, endpoint, sessionToken, current, () => requiredDeliveryTools(this.store, this.writable(sessionId), purpose));
+    }
     this.checkStopVersion(sessionId, queued.stopVersion);
     queued.beforeDispatch?.();
     this.assertCurrentMessage(sessionId, queued.itemId, queued.confirmedEarly);
