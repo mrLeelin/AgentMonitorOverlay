@@ -916,6 +916,11 @@ export class ClaudeRuntime extends RuntimeBase implements SessionRuntimeApi {
           if (bot && (toolName === `mcp__${AMO_MCP_NAME}__${BOT_GROUP_ASK_TOOL}` || toolName === `mcp__${AMO_MCP_NAME}__${PLANE_BOT_FEEDBACK_TOOL}`)) {
             return Promise.resolve(inquiry ? { behavior: "deny" as const, message: LEAD_READ_ONLY_REASON } : { behavior: "allow" as const, updatedInput: toolInput });
           }
+          // Plan mode can prompt for this SDK tool even with allowedTools. AMO validates the submitting session and task.
+          if (toolName === `mcp__${AMO_MCP_NAME}__task_submit_result` && live.mcp?.amo &&
+            this.options.mcpTools?.(session.id).some((tool) => tool.name === "task_submit_result" && tool.autoApprove)) {
+            return Promise.resolve(inquiry ? { behavior: "deny" as const, message: LEAD_READ_ONLY_REASON } : { behavior: "allow" as const, updatedInput: toolInput });
+          }
           return (this.readOnlyTask(session.id) || inquiry) && !leadToolAllowed(toolName)
             ? Promise.resolve({ behavior: "deny" as const, message: LEAD_READ_ONLY_REASON })
             : this.asks.askPerson(session.id, live, toolName, toolInput, ctx);

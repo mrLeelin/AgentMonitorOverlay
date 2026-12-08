@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -15,6 +16,7 @@ import { Store } from "../store/store.js";
 import { McpIdentities, MCP_SESSION_HEADER } from "./identity.js";
 import { requiredDeliveryTools, verifyHttpDeliveryTools } from "../runtime/delivery-tools.js";
 import { CONTEXT_BINDING_PREFIX } from "../store/kv-keys.js";
+import { setTaskExecutionPermission } from "../store/task-execution-permission.js";
 
 // The AMO MCP over HTTP with the official MCP client: tools, read-only annotations, auth, and what each tool returns.
 
@@ -118,13 +120,53 @@ describe("AMO MCP", () => {
     const client = await connect();
     const { tools } = await client.listTools();
     expect(tools.map((t) => t.name).sort()).toEqual([
-      "amo_guide", "amo_whoami", "board_list", "bot_ask", "canvas_arrange", "canvas_callout", "canvas_callout_close", "canvas_color", "canvas_depend", "canvas_group_create", "canvas_item_update", "canvas_items_post", "canvas_move", "canvas_place", "canvas_read", "checklist_check", "context_adopt", "context_apply", "context_get", "context_publish", "context_save", "decision_request", "duty_list", "duty_save", "duty_stop", "handoff_submit", "issue_get", "issue_list", "issue_released", "issue_reply", "issue_update", "list_file_marks",
+      "amo_guide", "amo_whoami", "board_list", "bot_ask", "canvas_arrange", "canvas_callout", "canvas_callout_close", "canvas_color", "canvas_depend", "canvas_group_create", "canvas_item_update", "canvas_items_post", "canvas_move", "canvas_place", "canvas_read", "checklist_check", "context_adopt", "context_apply", "context_get", "context_publish", "context_save", "decision_request", "duty_list", "duty_save", "duty_stop", "git_history", "handoff_submit", "issue_get", "issue_list", "issue_released", "issue_reply", "issue_update", "list_file_marks",
       "mailbox_read", "mailbox_send", "mcp_server_list", "mcp_server_save", "project_context", "prompt_template_delete", "prompt_template_list", "prompt_template_save", "review_open", "session_archive", "session_send", "session_start", "session_tree", "task_decision_answer", "task_describe", "task_get", "task_lead_bots", "task_management", "task_manager_set", "task_message", "task_network_access", "task_note_add", "task_plan_models", "task_plan_propose", "task_read_reply", "task_read_result", "task_review_result", "task_set_lead", "task_submit_result", "task_update", "task_workflow", "team_ask", "team_done", "team_followup", "team_members", "team_session", "team_sessions", "topic_doc_write", "topic_docs", "topic_get", "topic_list", "view_open",
     ]);
     expect(tools.filter((t) => t.annotations?.readOnlyHint === true).map((t) => t.name).sort()).toEqual([
-      "amo_guide", "amo_whoami", "board_list", "canvas_read", "context_get", "duty_list", "issue_get", "issue_list", "list_file_marks", "mcp_server_list", "project_context", "prompt_template_list", "session_tree", "task_get", "task_lead_bots", "task_management", "task_plan_models", "task_read_reply", "task_read_result", "task_workflow", "team_members", "team_session", "team_sessions", "topic_docs", "topic_get", "topic_list",
+      "amo_guide", "amo_whoami", "board_list", "canvas_read", "context_get", "duty_list", "git_history", "issue_get", "issue_list", "list_file_marks", "mcp_server_list", "project_context", "prompt_template_list", "session_tree", "task_get", "task_lead_bots", "task_management", "task_plan_models", "task_read_reply", "task_read_result", "task_workflow", "team_members", "team_session", "team_sessions", "topic_docs", "topic_get", "topic_list",
     ]);
     await client.close();
+  });
+
+  it("reads committed history for a read-only session in its own checkout", async () => {
+    const repo = join(root, "history-repo");
+    const cwd = join(repo, "project");
+    mkdirSync(cwd, { recursive: true });
+    const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=AMO", "-c", "user.email=amo@test.invalid", "-c", "commit.gpgsign=false", ...args], { cwd: repo, encoding: "utf8", windowsHide: true });
+    git("init", "-q", "-b", "main");
+    git("config", "core.autocrlf", "false");
+    git("config", "diff.external", "this-diff-program-must-not-run");
+    writeFileSync(join(cwd, "source.txt"), "committed source\n");
+    writeFileSync(join(repo, "outside.txt"), "outside project\n");
+    git("add", ".");
+    git("commit", "-qm", "base source");
+    git("branch", "dev");
+    writeFileSync(join(repo, "outside.txt"), "outside change\n");
+    git("commit", "-qam", "outside only");
+    writeFileSync(join(cwd, "source.txt"), "working copy only\n");
+
+    const task = store.createTask({ title: "只读历史验证", workspaceId: importTask.workspaceId, managerTaskId: importTask.id });
+    setTaskExecutionPermission(store, task.id, "read-only");
+    const session = store.createSession({ taskId: task.id, topicId: null, parentId: null, kind: "main", runtime: "claude", profileId: "p-claude", workspaceId: task.workspaceId, cwd, title: "", status: "idle", writer: "workbench", runtimeRef: null, options: { permission: "plan" } });
+    const client = await connect(MCP_TOKEN, identities.tokenFor(session.id));
+    const anonymous = await connect(MCP_TOKEN);
+    try {
+      const ref = "dev";
+      expect((await call(client, "git_history", { operation: "log", limit: 1 })).data).toMatchObject({ commits: [{ subject: "base source" }], truncated: false });
+      const file = await call(client, "git_history", { operation: "show", ref, path: "source.txt" });
+      expect(file.data).toMatchObject({ commit: git("rev-parse", ref).trim(), path: "source.txt", content: "committed source\n" });
+      const patch = (await call(client, "git_history", { operation: "show", ref })).data.output;
+      expect(patch).toContain("+committed source");
+      expect(patch).not.toContain("outside project");
+      expect((await call(client, "git_history", { operation: "show", ref, path: "../outside.txt" })).isError).toBe(true);
+      expect((await call(client, "git_history", { operation: "show", ref: "--output=escape" })).isError).toBe(true);
+      expect((await call(anonymous, "git_history", { operation: "log" })).isError).toBe(true);
+    } finally {
+      await client.close();
+      await anonymous.close();
+      await service.tasks.archiveTask(task.id);
+    }
   });
 
   it("limits Bot identities to the group question tool before and after binding", async () => {

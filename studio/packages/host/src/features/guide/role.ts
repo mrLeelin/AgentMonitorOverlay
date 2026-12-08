@@ -97,6 +97,9 @@ function cardOf(service: CardHost, f: RoleFacts): string {
     }
     if (!f.task.lead) {
       if (planeSharedUnityWorker(service.store, f.task.id)) lines.push(`- 共享 Unity 执行约束：${SHARED_UNITY_WORKER_INSTRUCTION}`);
+      if (f.task.managerTaskId && taskExecutionPermission(service.store, f.task.id) === "read-only") {
+        lines.push("- 本任务的项目文件只读。评审或调查完成后直接用 task_submit_result 把结果和证据交给直属主控。保持现有权限，交付内容直接填入工具参数。");
+      }
       if (f.task.managerTaskId && taskExecutionPermission(service.store, f.task.id) === "workspace-write") {
         const enabled = taskExecutionNetworkAccess(service.store, f.task.id);
         lines.push(`- Codex 执行会话联网：${enabled ? "已授权本项目的工作回合。" : "关闭。需要访问外部服务时由直属主控或用户授权。"} 当前状态见 task_get。`);

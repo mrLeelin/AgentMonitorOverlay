@@ -10,6 +10,9 @@ import { StaticCredentialReader } from "../credentials.js";
 import type { McpLaunch } from "../mcp-launch.js";
 import { ClaudeRuntime } from "./claude-runtime.js";
 import { CONTEXT_BINDING_PREFIX } from "../../store/kv-keys.js";
+import { HostService } from "../../service.js";
+import { amoToolsFor } from "../../mcp/tools.js";
+import { setTaskExecutionPermission } from "../../store/task-execution-permission.js";
 
 // MCP 设置 (2026-11-04) against the real Claude Agent SDK and CLI (mock Anthropic API): Studio's servers reach the
 // process at start and while it runs (setMcpServers, amo kept), names denied through managedSettings stay out without
@@ -22,11 +25,13 @@ let claudeHome: string;
 let mock: ClaudeMockServer;
 let store: Store;
 let runtime: ClaudeRuntime;
+let service: HostService;
 let workspace: Workspace;
 let task: Task;
 let plan: McpLaunch;
 let serverScript: string;
 let deliveryToolNames: string[] = [];
+let actualDeliveryTask: string | undefined;
 
 const until = async (pred: () => boolean | Promise<boolean>, label: string, timeoutMs = 60_000) => {
   const start = Date.now();
@@ -81,7 +86,7 @@ beforeAll(async () => {
     credentials: new StaticCredentialReader({ mock: "mock-key" }),
     claudeHome,
     mcp: { launch: () => plan },
-    mcpTools: () => [
+    mcpTools: (sessionId) => actualDeliveryTask && store.getSession(sessionId)?.taskId === actualDeliveryTask ? amoToolsFor(service, { sessionId }) : [
       { name: "hello", title: "hello", description: "says hello", inputSchema: { who: z.string().optional() }, readOnly: true, autoApprove: true, run: () => ({ content: [{ type: "text", text: "amo-still-here" }] }) },
       ...deliveryToolNames.map((name) => ({ name, title: name, description: name, inputSchema: {}, readOnly: true, autoApprove: true,
         run: () => ({ content: [{ type: "text" as const, text: name }] }) })),
@@ -168,6 +173,25 @@ describe("Claude sessions and MCP 设置", () => {
       expect(store.listSessions({ taskId: worker.id }).map((entry) => entry.id)).toEqual([s.id]);
     } finally {
       deliveryToolNames = [];
+      store.deleteKv(CONTEXT_BINDING_PREFIX + worker.id);
+    }
+  }, 60_000);
+
+  it("submits a read-only managed review to its lead through the Claude SDK without an approval prompt", async () => {
+    service = new HostService(store, runtime, PROFILES);
+    const lead = store.createTask({ title: "只读评审主控", lead: true, workspaceId: workspace.id });
+    const worker = store.createTask({ title: "只读评审", managerTaskId: lead.id, workspaceId: workspace.id });
+    setTaskExecutionPermission(store, worker.id, "read-only");
+    actualDeliveryTask = worker.id;
+    try {
+      const session = await runtime.startSession({ taskId: worker.id, topicId: null, profileId: "claude-mock", workspace, options: { permission: "plan" } });
+      await runtime.sendMessage(session.id, '[[mcp: task_submit_result {"summary":"完成源码评审","verification":"核对源码入口","acceptanceChecks":[{"criterion":"评审入口","status":"verified","detail":"已核对源码"}]}]]');
+      await until(() => ["idle", "awaiting-approval"].includes(status(session.id)), "submission turn or approval");
+      expect(store.listItems(session.id).filter((item) => item.type === "approval")).toEqual([]);
+      expect(service.orchestration.results(worker.id)).toMatchObject([{ sessionId: session.id, managerTaskId: lead.id, state: "submitted" }]);
+      expect(store.getSession(session.id)?.options.permission).toBe("plan");
+    } finally {
+      actualDeliveryTask = undefined;
     }
   }, 60_000);
 });

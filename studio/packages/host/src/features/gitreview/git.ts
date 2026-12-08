@@ -55,13 +55,13 @@ export class GitError extends Error {
 }
 
 /** Runs git in `cwd` and returns its stdout. Pathspecs are literal; paths are printed unquoted. */
-export function git(cwd: string, args: readonly string[], maxBytes = LIST_MAX_BYTES, timeoutMs = TIMEOUT_MS): Promise<string> {
+export function git(cwd: string, args: readonly string[], maxBytes = LIST_MAX_BYTES, timeoutMs = TIMEOUT_MS, env = process.env): Promise<string> {
   return new Promise((done, fail) => {
     execFile(
       "git",
       ["--literal-pathspecs", "-c", "core.quotepath=off", "-c", "color.ui=never", ...args],
       // Optional locks off: reading must never block (or be blocked by) the agent's own git commands.
-      { cwd, maxBuffer: maxBytes, timeout: timeoutMs, windowsHide: true, encoding: "utf8", env: { ...process.env, GIT_OPTIONAL_LOCKS: "0", GIT_TERMINAL_PROMPT: "0" } },
+      { cwd, maxBuffer: maxBytes, timeout: timeoutMs, windowsHide: true, encoding: "utf8", env: { ...env, GIT_OPTIONAL_LOCKS: "0", GIT_TERMINAL_PROMPT: "0" } },
       (err, stdout, stderr) => {
         if (!err) return done(stdout);
         const e = err as NodeJS.ErrnoException & { killed?: boolean };
@@ -423,6 +423,34 @@ export async function readLog(dir: string, limit = GIT_LOG_MAX): Promise<GitLog>
   }
   const commits = parseLog(await log);
   return { branch, head, commits: commits.slice(0, n), truncated: commits.length > n };
+}
+
+export async function readSessionHistory(dir: string, input: { operation: "log" | "show"; ref?: string; path?: string; limit?: number }) {
+  const { operation, ref = "HEAD", limit = 20 } = input;
+  const path = input.path?.replaceAll("\\", "/");
+  if (path !== undefined && (/[\x00-\x1f:]/.test(path) || path.split("/").some((part) => !part || part === "." || part === ".."))) {
+    throw new GitError("请填写项目内的相对路径。", "failed");
+  }
+  // Ignore inherited repository/config overrides and prevent lazy fetching in partial clones.
+  const env = { ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^GIT_/i.test(name))), GIT_NO_LAZY_FETCH: "1", GIT_ALLOW_PROTOCOL: "" };
+  const run = (args: string[]) => git(dir, ["--no-pager", "--no-replace-objects", "-c", "core.fsmonitor=false", ...args], 256 * 1024, 5_000, env);
+  const commit = (await run(["rev-parse", "--verify", "--end-of-options", `${ref}^{commit}`])).trim();
+  if (!isObjectId(commit)) throw new GitError("无法解析指定的提交。", "failed");
+  if (operation === "log") {
+    const prefix = path === undefined ? (await run(["rev-parse", "--show-prefix"])).trimEnd() : "";
+    const scope = path === undefined ? (prefix ? ["."] : []) : [path];
+    const output = await run(["log", `-n${limit + 1}`, "--no-show-signature", "--no-notes", "--no-use-mailmap", "--no-decorate", LOG_FORMAT, commit, "--", ...scope]);
+    const commits = parseLog(output);
+    return { commit, commits: commits.slice(0, limit), truncated: commits.length > limit };
+  }
+  if (path !== undefined) {
+    // Read the committed blob directly, without working-tree filters or symlink dereferencing.
+    const content = await run(["cat-file", "blob", `${commit}:./${path}`]);
+    if (content.includes("\0")) throw new GitError("该文件包含二进制内容，无法作为文本返回。", "failed");
+    return { commit, path, content };
+  }
+  const output = await run(["show", "--format=medium", "--patch", "--relative", "--diff-merges=first-parent", "--no-ext-diff", "--no-textconv", "--no-show-signature", "--no-notes", "--submodule=short", commit, "--"]);
+  return { commit, output };
 }
 
 /** One commit and its changed files against its first parent (the empty tree for a root commit). */
