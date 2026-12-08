@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import type { ModelProfile, Session, Task } from "@amo-studio/protocol";
+import type { ModelProfile, Session, Task, TaskResult } from "@amo-studio/protocol";
 import { removeTempDir } from "@amo-studio/testkit";
 import { startHostServer, type HostServer } from "../../http/server.js";
 import { CodexRuntime } from "../../runtime/codex/codex-runtime.js";
@@ -102,4 +102,36 @@ it("nothing to confirm once the prerequisite is finished", async () => {
   expect((await api<Task[]>("GET", `/api/tasks/${dependent.id}/prerequisites`)).data).toEqual([]);
   expect((await api<Record<string, string[]>>("GET", "/api/prerequisites")).data).toEqual({});
   expect((await api<Session>("POST", `/api/tasks/${dependent.id}/sessions`, { profileId: "p" })).status).toBe(200);
+});
+
+it("reuses prerequisite evidence in a diamond and checks it afresh after a change", async () => {
+  const sibling = store.createTask({ title: "独立复核", workspaceId: lead.workspaceId, topicId: lead.topicId, managerTaskId: lead.id });
+  const next = store.createTask({ title: "汇总", workspaceId: lead.workspaceId, topicId: lead.topicId, managerTaskId: lead.id });
+  service.canvases.canvasAddDependency(prerequisite.id, sibling.id);
+  service.canvases.canvasAddDependency(dependent.id, next.id);
+  service.canvases.canvasAddDependency(sibling.id, next.id);
+  accepted();
+  const base = service.orchestration.results(prerequisite.id).at(-1)!;
+  const branches = [dependent, sibling].map((task): TaskResult => {
+    const source = store.createSession({ ...leadSession, id: undefined, taskId: task.id, runtimeRef: null });
+    service.sharedContext.setPrerequisites(task.id, [base.id]);
+    const result = service.orchestration.submit(source.id, "复核完成", "已验证");
+    service.orchestration.review(leadSession.id, result.id, true, "验收通过");
+    return service.orchestration.results(task.id).at(-1)!;
+  });
+
+  const reads = vi.spyOn(store, "listTasks");
+  expect(service.taskPlans.waitingMap()).toEqual({});
+  expect(reads).toHaveBeenCalledTimes(1);
+  reads.mockRestore();
+  expect((await api<Record<string, string[]>>("GET", "/api/prerequisites")).data).toEqual({});
+
+  store.updateTask(prerequisite.id, { column: "doing" });
+  const blocked = { [dependent.id]: [prerequisite.id], [sibling.id]: [prerequisite.id], [next.id]: [dependent.id, sibling.id] };
+  expect((await api<Record<string, string[]>>("GET", "/api/prerequisites")).data).toEqual(blocked);
+
+  // A legacy result can contain a cycle even when the current canvas is acyclic.
+  store.updateTask(prerequisite.id, { column: "done" });
+  store.setKv(`task-results:${prerequisite.id}`, JSON.stringify([{ ...base, prerequisiteResultIds: [branches[0]!.id] }]));
+  expect((await api<Record<string, string[]>>("GET", "/api/prerequisites")).data).toEqual(blocked);
 });

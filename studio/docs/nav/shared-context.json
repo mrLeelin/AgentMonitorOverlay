@@ -25,7 +25,7 @@
         { "label": "通知永久终态", "path": "studio/packages/host/src/features/sessions/inbox.ts", "anchor": "expire(itemId" },
         { "label": "结构化询问回合", "path": "studio/packages/host/src/runtime/message-purpose.ts", "anchor": "currentMessagePurpose" },
         { "label": "交付验收", "path": "studio/packages/host/src/features/orchestration/service.ts", "anchor": "assertAcceptable" },
-        { "label": "依赖启动", "path": "studio/packages/host/src/features/taskplans/service.ts", "anchor": "isPrerequisiteCurrent" },
+        { "label": "依赖启动", "path": "studio/packages/host/src/features/sharedcontext/service.ts", "anchor": "acceptedPrerequisiteCheck():" },
         { "label": "任务页共同需求", "path": "studio/packages/ui/src/task/TaskContext.tsx", "anchor": "export function TaskContext" },
         { "label": "交付依据与差异", "path": "studio/packages/ui/src/task/TaskWorkflow.tsx", "anchor": "workflow-context-basis" },
         { "label": "画布轻量提示", "path": "studio/packages/ui/src/canvas/useContextHints.ts", "anchor": "export function canvasContextHints" },

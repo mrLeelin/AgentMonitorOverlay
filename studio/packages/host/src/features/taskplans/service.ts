@@ -14,6 +14,7 @@ import { formatRouteOptions, resolveLeadRoutingGroup, resolveRouteAssignment } f
 import { setTaskExecutionNetworkAccess, setTaskExecutionPermission, taskExecutionPermission } from "../../store/task-execution-permission.js";
 import { setTaskOwnership, taskOwnership } from "../../store/task-ownership.js";
 import { normalizeOwnedPaths, plannedPhase, validateTaskOwnership, type ActiveWriteTask } from "./ownership.js";
+import type { AcceptedPrerequisiteCheck } from "../sharedcontext/service.js";
 
 const SUMMARY_MAX = 2000;
 const FIRST_MESSAGE_MAX = 20_000;
@@ -650,21 +651,26 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "sessions"
   /** The task's prerequisites not finished yet (2026-11-17, plans/done/task-dependencies.md). */
   waitingFor(taskId: Id): Task[] {
     const task = this.store.getTask(taskId);
-    if (!task) return [];
-    return this.prerequisiteIds(task, this.pending()[taskId]).flatMap((id) => {
+    return task ? this.waitingForTask(task, this.pending()[taskId], this.f.sharedContext.acceptedPrerequisiteCheck()) : [];
+  }
+
+  private waitingForTask(task: Task, entry: PendingStart | undefined, check: AcceptedPrerequisiteCheck): Task[] {
+    return this.prerequisiteIds(task, entry).flatMap((id) => {
       const dep = this.store.getTask(id);
-      return dep && !this.finished(dep, task) ? [dep] : [];
+      return dep && !this.finished(dep, task, check) ? [dep] : [];
     });
   }
 
   /** Every live task still waiting for prerequisites, by id → theirs: for the board, the task page and the canvas. */
   waitingMap(): Record<Id, Id[]> {
-    const dependents = new Set(Object.keys(this.pending()));
+    const pending = this.pending(), check = this.f.sharedContext.acceptedPrerequisiteCheck();
+    const dependents = new Set(Object.keys(pending));
     for (const topic of this.store.listTopics()) for (const e of this.store.getCanvas(topic.id)?.edges ?? []) if (e.kind === "depends") dependents.add(e.to);
     const map: Record<Id, Id[]> = {};
     for (const id of dependents) {
-      if (this.store.getTask(id)?.archivedAt) continue;
-      const waiting = this.waitingFor(id);
+      const task = this.store.getTask(id);
+      if (!task || task.archivedAt) continue;
+      const waiting = this.waitingForTask(task, pending[id], check);
       if (waiting.length) map[id] = waiting.map((t) => t.id);
     }
     return map;
@@ -730,17 +736,15 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "sessions"
    * One standard (2026-11-17): a managed prerequisite is finished once its own direct manager accepted its latest delivery
    * and that still holds — whoever manages the dependent; one without a manager, once it is done.
    */
-  private finished(dep: Task, dependent: Task): boolean {
+  private finished(dep: Task, dependent: Task, check?: AcceptedPrerequisiteCheck): boolean {
     if (dep.archivedAt || dep.column !== "done") return false;
     if (!dep.managerTaskId && !dep.lead) return true;
-    return !!this.acceptedPrerequisite(dependent.id, dep.id);
+    const accepted = check ?? this.f.sharedContext.acceptedPrerequisiteCheck();
+    return !!accepted(dependent.id, dep.id);
   }
 
   private acceptedPrerequisite(dependentId: Id, prerequisiteId: Id): TaskResult | undefined {
-    const dep = this.store.getTask(prerequisiteId);
-    if (!dep || dep.archivedAt || dep.remote || dep.column !== "done") return undefined;
-    const result = this.f.orchestration.results(dep.id).at(-1);
-    return result?.state === "accepted" && result.managerTaskId === (dep.managerTaskId ?? null) && this.f.sharedContext.isPrerequisiteInScope(dependentId, dep.id) && this.f.sharedContext.isResultCurrent(dep.id, result) && this.f.sharedContext.isPrerequisiteCurrent(dependentId, result) ? result : undefined;
+    return this.f.sharedContext.acceptedPrerequisiteCheck()(dependentId, prerequisiteId);
   }
 
   private checkPlanePlan(managerId: Id, planHash: string | undefined, tasks: PlannedTask[]): PlaneManagedScope | undefined {

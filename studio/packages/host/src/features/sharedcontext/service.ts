@@ -13,6 +13,17 @@ const REPLACED_PREREQUISITES_KEY = "context-replaced-prerequisites:";
 const at = () => new Date().toISOString();
 const same = (a: ContextBasis | undefined | null, b: ContextBasis | undefined | null) => (!a && !b) || (!!a && !!b && a.contextId === b.contextId && a.version === b.version);
 
+export type AcceptedPrerequisiteCheck = (dependentId: Id, prerequisiteId: Id) => TaskResult | undefined;
+
+interface PrerequisiteEvaluation {
+  taskAt(id: Id): Task | undefined;
+  rootAt(id: Id): Id | null;
+  contextAt(id: Id): SharedContext;
+  resultsAt(id: Id): TaskResult[];
+  ownerOf(resultId: Id): Task | undefined;
+  current: Map<TaskResult, Id>;
+}
+
 /** Requirements are independent of ordinary topic documents and never inferred from canvas proximity. */
 export class SharedContextFeature extends Feature {
   currentTerm?: (taskId: Id) => BotLeadTerm | null;
@@ -49,8 +60,8 @@ export class SharedContextFeature extends Feature {
     const taskId = this.actor(sessionId);
     if (taskId !== rootTaskId || this.root(rootTaskId) !== rootTaskId || !this.requireTask(taskId).lead) throw new HostError("read_only", "只有这张管理树的根主控可以维护和发布共同需求。");
   }
-  private context(id: Id): SharedContext {
-    for (const task of this.store.listTasks()) {
+  private context(id: Id, tasks = this.store.listTasks()): SharedContext {
+    for (const task of tasks) {
       const value = this.read<SharedContext | null>(CONTEXT_KEY + task.id, null);
       if (value?.id === id) return value;
     }
@@ -306,16 +317,20 @@ export class SharedContextFeature extends Feature {
    * citing another task's result in a submission cannot create that relationship (2026-11-17).
    */
   isPrerequisiteInScope(taskId: Id, prerequisiteTaskId: Id): boolean {
-    const task = this.store.getTask(taskId), prerequisite = this.store.getTask(prerequisiteTaskId);
+    return this.prerequisiteInScope(taskId, prerequisiteTaskId, this.prerequisiteEvaluation());
+  }
+
+  private prerequisiteInScope(taskId: Id, prerequisiteTaskId: Id, evaluation: PrerequisiteEvaluation): boolean {
+    const task = evaluation.taskAt(taskId), prerequisite = evaluation.taskAt(prerequisiteTaskId);
     if (!task || !prerequisite || taskId === prerequisiteTaskId || task.archivedAt || prerequisite.archivedAt || task.remote || prerequisite.remote) return false;
-    const root = this.root(taskId), prerequisiteRoot = this.root(prerequisiteTaskId);
+    const root = evaluation.rootAt(taskId), prerequisiteRoot = evaluation.rootAt(prerequisiteTaskId);
     if (root && root === prerequisiteRoot) return true;
     if (this.binding(taskId) || !root || !prerequisiteRoot || !task.topicId || task.topicId !== prerequisite.topicId) return false;
     const topic = this.store.getTopic(task.topicId);
     if (!topic || topic.archivedAt) return false;
     if (this.store.getCanvas(task.topicId)?.edges.some((e) => e.kind === "depends" && e.from === prerequisiteTaskId && e.to === taskId)) return true;
     const expected = new Set(this.prerequisites(taskId));
-    return this.results(prerequisiteTaskId).some((r) => expected.has(r.id));
+    return evaluation.resultsAt(prerequisiteTaskId).some((r) => expected.has(r.id));
   }
   isPrerequisiteCurrent(taskId: Id, result: TaskResult): boolean {
     const binding = this.binding(taskId);
@@ -355,6 +370,66 @@ export class SharedContextFeature extends Feature {
     else if (this.prerequisites(taskId).some((id) => !resultIds.includes(id))) throw new HostError("conflict", "启动时的前置交付依据已失效，请由主控安排重新开始并核对前置结果。");
   }
   private results(taskId: Id): TaskResult[] { return this.read<TaskResult[]>("task-results:" + taskId, []); }
+
+  private prerequisiteEvaluation(): PrerequisiteEvaluation {
+    let taskRows: Task[] | undefined;
+    const tasks = () => taskRows ??= this.store.listTasks();
+    let byId: Map<Id, Task> | undefined;
+    let owners: Map<Id, Task> | undefined;
+    const roots = new Map<Id, Id | null>(), results = new Map<Id, TaskResult[]>(), contexts = new Map<Id, SharedContext>();
+    const resultsAt = (id: Id) => {
+      let records = results.get(id);
+      if (!records) {
+        records = this.results(id);
+        results.set(id, records);
+      }
+      return records;
+    };
+    return {
+      taskAt(id) {
+        byId ??= new Map(tasks().map((task) => [task.id, task]));
+        return byId.get(id);
+      },
+      rootAt(id) {
+        if (!roots.has(id)) roots.set(id, managementRoot(tasks(), id)?.id ?? null);
+        return roots.get(id) ?? null;
+      },
+      contextAt: (id) => {
+        let context = contexts.get(id);
+        if (!context) {
+          context = this.context(id, tasks());
+          contexts.set(id, context);
+        }
+        return context;
+      },
+      resultsAt,
+      ownerOf(id) {
+        if (!owners) {
+          owners = new Map();
+          for (const task of tasks()) for (const result of resultsAt(task.id)) {
+            if (!owners.has(result.id)) owners.set(result.id, task);
+          }
+        }
+        return owners.get(id);
+      },
+      current: new Map(),
+    };
+  }
+
+  /** Reuse evidence within one synchronous check. The next request must see any review or ownership changes. */
+  acceptedPrerequisiteCheck(): AcceptedPrerequisiteCheck {
+    const evaluation = this.prerequisiteEvaluation();
+    return (dependentId, prerequisiteId) => {
+      const dep = evaluation.taskAt(prerequisiteId);
+      if (!dep || dep.archivedAt || dep.remote || dep.column !== "done") return undefined;
+      const result = evaluation.resultsAt(dep.id).at(-1);
+      if (result?.state !== "accepted" || result.managerTaskId !== (dep.managerTaskId ?? null)) return undefined;
+      return this.prerequisiteInScope(dependentId, dep.id, evaluation)
+        && this.validateResult(dep.id, result, evaluation, new Set())
+        && this.isPrerequisiteCurrent(dependentId, result) ? result : undefined;
+    };
+  }
+
   captureBasis(sessionId: Id, input: ContextSubmissionInput = {}): Pick<TaskResult, "contextBasis" | "prerequisiteResultIds" | "contextMismatch"> {
     this.assertCurrentSession(sessionId);
     const taskId = this.reader(sessionId), binding = this.binding(taskId);
@@ -385,30 +460,37 @@ export class SharedContextFeature extends Feature {
     return issues;
   }
   /** Existence and actual provision are authorization facts, never a reviewer's waivable version difference. */
-  private basisProblem(taskId: Id, sessionId: Id | undefined, basis: ContextBasis | undefined): string | null {
+  private basisProblem(taskId: Id, sessionId: Id | undefined, basis: ContextBasis | undefined, evaluation?: PrerequisiteEvaluation): string | null {
     if (!basis) return this.binding(taskId) ? "缺少可核验的实际需求版本依据" : null;
     let context: SharedContext;
-    try { context = this.context(basis.contextId); } catch { return "实际需求版本不存在"; }
+    try { context = evaluation ? evaluation.contextAt(basis.contextId) : this.context(basis.contextId); } catch { return "实际需求版本不存在"; }
     if (!context.versions.some((v) => v.version === basis.version)) return "实际需求版本不存在";
-    if (context.rootTaskId !== this.root(taskId)) return "实际需求版本来源不属于当前管理树";
+    if (context.rootTaskId !== (evaluation ? evaluation.rootAt(taskId) : this.root(taskId))) return "实际需求版本来源不属于当前管理树";
     if (!sessionId || this.store.getSession(sessionId)?.taskId !== taskId || !this.receipts(sessionId).some((r) => r.sessionId === sessionId && r.taskId === taskId && r.rootTaskId === context.rootTaskId && r.deliveredAt && same(r, basis))) return "实际需求版本从未向该任务的交付会话提供";
     return null;
   }
-  isResultCurrent(taskId: Id, result: TaskResult, seen = new Set<Id>()): boolean {
+  isResultCurrent(taskId: Id, result: TaskResult): boolean {
+    return this.validateResult(taskId, result, this.prerequisiteEvaluation(), new Set());
+  }
+
+  private validateResult(taskId: Id, result: TaskResult, evaluation: PrerequisiteEvaluation, seen: ReadonlySet<Id>): boolean {
     if (seen.has(taskId)) return false;
-    seen.add(taskId);
+    if (evaluation.current.get(result) === taskId) return true;
     const binding = this.binding(taskId);
     if (binding && !this.valid(binding)) return false;
-    if (this.basisProblem(taskId, result.sessionId, result.contextBasis)) return false;
+    if (this.basisProblem(taskId, result.sessionId, result.contextBasis, evaluation)) return false;
     const resolved = !!result.contextResolution?.explanation.trim() && same(binding, result.contextResolution.requiredBasis);
     if (!same(binding, result.contextBasis) && !resolved) return false;
     const ids = result.prerequisiteResultIds ?? [];
     if (this.prerequisites(taskId).some((id) => !ids.includes(id))) return false;
+    const path = new Set(seen).add(taskId);
     for (const id of ids) {
-      const owner = this.store.listTasks().find((t) => this.results(t.id).some((r) => r.id === id));
-      const latest = owner ? this.results(owner.id).at(-1) : undefined;
-      if (!owner || owner.archivedAt || owner.column !== "done" || latest?.id !== id || latest.state !== "accepted" || latest.managerTaskId !== (owner.managerTaskId ?? null) || !this.isPrerequisiteInScope(taskId, owner.id) || !this.isResultCurrent(owner.id, latest, new Set(seen)) || (!this.isPrerequisiteCurrent(taskId, latest) && !resolved)) return false;
+      const owner = evaluation.ownerOf(id);
+      const latest = owner ? evaluation.resultsAt(owner.id).at(-1) : undefined;
+      if (!owner || owner.archivedAt || owner.column !== "done" || latest?.id !== id || latest.state !== "accepted" || latest.managerTaskId !== (owner.managerTaskId ?? null) || !this.prerequisiteInScope(taskId, owner.id, evaluation) || !this.validateResult(owner.id, latest, evaluation, path) || (!this.isPrerequisiteCurrent(taskId, latest) && !resolved)) return false;
     }
+    // In a legacy cycle, rejection can depend on the current path. Reuse only fully validated results.
+    evaluation.current.set(result, taskId);
     return true;
   }
   assertAcceptable(taskId: Id, result: TaskResult, explanation?: string): ContextResolution | undefined {
