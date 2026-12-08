@@ -2,19 +2,25 @@ import { useId, useState } from "react";
 import { IconCheck, IconChevronDown, IconChevronRight, IconPlan } from "./icons.js";
 import type { ExecutionPlan } from "./execution-plan.js";
 
-export function ExecutionPlanCard({ plan, running }: { plan: ExecutionPlan; running: boolean }) {
+const planClock = new Intl.DateTimeFormat("zh-CN", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+
+export function ExecutionPlanCard({ plan, running, showSteps, recordedAt }: { plan: ExecutionPlan; running: boolean; showSteps: boolean; recordedAt: string }) {
   const listId = useId();
   const [expanded, setExpanded] = useState<boolean>();
-  const open = expanded ?? running;
+  const open = expanded ?? showSteps;
   const current = running ? plan.steps.find((step) => step.status === "in-progress") : undefined;
+  const recorded = Date.parse(recordedAt);
   return (
     <section className="execution-plan" aria-label="执行计划" data-testid="execution-plan">
-      <button className="execution-plan-head" type="button" aria-expanded={open} aria-controls={listId} onClick={() => setExpanded(!open)}>
-        <IconPlan />
-        <span className="execution-plan-count" aria-live="polite">任务 {plan.completed}/{plan.steps.length}</span>
-        {current && <span className="execution-plan-current" title={current.title}>{current.title}</span>}
-        <span className="execution-plan-chevron">{open ? <IconChevronDown /> : <IconChevronRight />}</span>
-      </button>
+      <div className="execution-plan-heading">
+        <button className="execution-plan-head" type="button" aria-expanded={open} aria-controls={listId} onClick={() => setExpanded(!open)}>
+          <IconPlan />
+          <span className="execution-plan-count" aria-live="polite">任务 {plan.completed}/{plan.steps.length}</span>
+          {current && <span className="execution-plan-current" title={current.title}>{current.title}</span>}
+          <span className="execution-plan-chevron">{open ? <IconChevronDown /> : <IconChevronRight />}</span>
+        </button>
+        {showSteps && Number.isFinite(recorded) && <time className="execution-plan-time" dateTime={recordedAt} title="首次收到执行计划的时间">{planClock.format(recorded)}</time>}
+      </div>
       <div id={listId} hidden={!open} className="execution-plan-body">
         {plan.explanation && <p className="execution-plan-explanation">{plan.explanation}</p>}
         <ul aria-label="执行步骤" className="execution-plan-steps">

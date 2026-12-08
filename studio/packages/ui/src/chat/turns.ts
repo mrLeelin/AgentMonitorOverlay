@@ -93,13 +93,16 @@ export function buildTranscript(items: readonly SessionItem[], sessionRunning: b
     const tail = body.slice(end);
     const work = body.slice(0, end);
     const plans = new Map<SessionItem, ExecutionPlan>();
+    let firstPlan: SessionItem | undefined;
     let lastPlan: SessionItem | undefined;
     for (const item of work) {
       const plan = readExecutionPlan(item);
       if (!plan) continue;
       plans.set(item, plan);
+      if (plan.steps.length) firstPlan ??= item;
       lastPlan = item;
     }
+    const currentPlan = lastPlan && plans.get(lastPlan);
     const handback = handbackReply(work.at(-1));
     if (handback) work.pop();
     const lastWork = work.at(-1);
@@ -110,15 +113,16 @@ export function buildTranscript(items: readonly SessionItem[], sessionRunning: b
     let began = false;
     let interleaved = false;
     for (const item of work) {
-      const plan = plans.get(item);
-      if (item === lastPlan && plan?.steps.length) {
+      // Codex updates one record in place; other channels can append a new one.
+      // Keep the checklist where it first appeared so events around it do not jump.
+      if (item === firstPlan && currentPlan?.steps.length) {
         group = null;
         began = true;
-        rows.push({ kind: "item", key: item.id, item, plan });
+        rows.push({ kind: "item", key: item.id, item, plan: currentPlan });
         continue;
       }
-      // Older tool calls stay in work history. Older standalone updates are superseded by the same card.
-      if (plan && item.type === "agent") continue;
+      // Tool calls outside the checklist stay in the work history. Standalone updates only refresh the checklist.
+      if (plans.has(item) && item.type === "agent") continue;
       if (isMember(item)) {
         if (!group) {
           group = { kind: "group", key: `g-${item.id}`, members: [], closed: true };

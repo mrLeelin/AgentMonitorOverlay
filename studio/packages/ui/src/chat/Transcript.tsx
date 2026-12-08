@@ -223,7 +223,8 @@ function TurnView({
   const folded = canFold && !unfolded;
   const finished = !seg.running;
   const flat = view === "verbose" || (view === "detailed" && seg.running);
-  const visibleRows = folded ? seg.rows.filter((row) => latest && row.kind === "item" && row.plan) : seg.rows;
+  const plannedWork = !folded && seg.rows.some((row) => row.kind === "item" && row.plan);
+  const visibleRows = folded ? seg.rows.filter((row) => row.kind === "item" && latest && row.plan) : seg.rows;
   return (
     <section className="turn" data-testid="turn" data-key={seg.key} data-recent={recent || undefined} data-running={seg.running || undefined} data-folded={folded || undefined}>
       {seg.inputs.map((item) => (item.type === "user" ? <UserBubble key={item.id} item={item} /> : null))}
@@ -241,10 +242,10 @@ function TurnView({
         </button>
       )}
       {visibleRows.length > 0 && (
-        <div className="turn-work">
+        <div className="turn-work" data-planned-work={plannedWork || undefined}>
           {visibleRows.map((row) => (
-            <RowBoundary key={row.kind === "item" && row.plan ? "execution-plan" : row.key}>
-              <RowView row={row} view={view} flat={flat} running={seg.running} busy={busy} highlights={highlights} onApprove={onApprove} onJump={onJump} />
+            <RowBoundary key={row.key}>
+              <RowView row={row} view={view} flat={flat} plannedWork={plannedWork} running={seg.running} busy={busy} highlights={highlights} onApprove={onApprove} onJump={onJump} />
             </RowBoundary>
           ))}
         </div>
@@ -295,6 +296,7 @@ function RowView({
   row,
   view,
   flat,
+  plannedWork,
   running,
   busy,
   highlights,
@@ -304,6 +306,7 @@ function RowView({
   row: Row;
   view: TranscriptView;
   flat: boolean;
+  plannedWork: boolean;
   running: boolean;
   busy: boolean;
   highlights(id: string): Annotation[];
@@ -311,11 +314,12 @@ function RowView({
   onJump(id: string): void;
 }) {
   if (row.kind === "group") {
+    if (plannedWork) return row.members.map((item) => <MemberRow key={item.id} item={item} view={view} onJump={onJump} inlineFiles />);
     // A single thought needs no header of its own.
     if (row.members.length === 1 && row.members[0]!.type === "reasoning") return <MemberRow item={row.members[0]!} view={view} onJump={onJump} />;
     return <ProcessGroup members={row.members} closed={row.closed} view={view} flat={flat || (view === "detailed" && !row.closed)} onJump={onJump} />;
   }
-  if (row.plan) return <ExecutionPlanCard plan={row.plan} running={running} />;
+  if (row.plan) return <ExecutionPlanCard plan={row.plan} running={running} showSteps={plannedWork} recordedAt={row.item.createdAt} />;
   return <StandaloneItem item={row.item} busy={busy} highlights={highlights} onApprove={onApprove} />;
 }
 

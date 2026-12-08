@@ -8,8 +8,8 @@ export type TranscriptView = "compact" | "standard" | "detailed" | "verbose";
 export const TRANSCRIPT_VIEW_LABELS: Record<TranscriptView, string> = { compact: "简洁", standard: "标准", detailed: "详细", verbose: "完全展开" };
 export const TRANSCRIPT_VIEW_HINTS: Record<TranscriptView, string> = {
   compact: "只看每段工作的类别，不显示思考预览",
-  standard: "工作过程收成一行标题，运行中显示正在做什么",
-  detailed: "每一轮的过程都摊开：中间的回复、思考、各段工作的标题；运行中的工作逐条展开",
+  standard: "完成后收起工作过程。展开有执行计划的一轮时，逐条显示思考和改动",
+  detailed: "每一轮的过程都摊开，显示中间回复、思考和工作。运行中或有执行计划时逐条显示",
   verbose: "所有工作逐条展开，完成后也不收起",
 };
 

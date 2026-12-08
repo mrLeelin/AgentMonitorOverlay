@@ -26,14 +26,15 @@ const tool = (kind: "read" | "command" | "edit" | "search", summary: string, t?:
 });
 
 describe("buildTranscript", () => {
-  it("surfaces the latest step list at its place in the conversation and keeps prior tool calls", () => {
+  it("updates the checklist at its first position and keeps the native tool records", () => {
     const codex: SessionItem = { ...base("t1"), type: "tool", kind: "plan", name: "update_plan", status: "completed", summary: "1/2 已完成", detail: "先检查输出\n✓ 读计划\n→ 运行验证\n  记录结果" };
     const previous: SessionItem = { ...base("t2"), type: "tool", kind: "plan", name: "update_plan", status: "completed", summary: "0/2 已完成", input: "→ 读计划\n○ 运行验证" };
+    const afterPlan = think("先根据清单核对文件", "t2");
     const latest: SessionItem = { ...previous, ...base("t2"), summary: "1/2 已完成", input: "✓ 读计划\n→ 运行验证" };
     const unstructured: SessionItem = { ...base("t2"), type: "tool", kind: "plan", name: "todo_write", status: "completed", summary: "更新待办", input: "{}" };
-    const [first, second] = buildTranscript([turn("t1"), user("执行", "t1"), codex, turn("t2", "running"), user("再执行一次", "t2"), previous, latest, unstructured], true);
+    const [first, second] = buildTranscript([turn("t1"), user("执行", "t1"), codex, turn("t2", "running"), user("再执行一次", "t2"), previous, afterPlan, latest, unstructured], true);
     expect(first!.rows).toMatchObject([{ kind: "item", item: codex, plan: { completed: 1, explanation: "先检查输出", steps: [{ title: "读计划", status: "completed" }, { title: "运行验证\n  记录结果", status: "in-progress" }] } }]);
-    expect(second!.rows).toMatchObject([{ kind: "group", members: [previous] }, { kind: "item", item: latest, plan: { completed: 1 } }, { kind: "group", members: [unstructured], closed: false }]);
+    expect(second!.rows).toMatchObject([{ kind: "item", key: previous.id, item: previous, plan: { completed: 1 } }, { kind: "group", members: [afterPlan, latest, unstructured], closed: false }]);
   });
 
   it("keeps truncated and cleared step lists in ordinary tool history", () => {
@@ -52,7 +53,7 @@ describe("buildTranscript", () => {
     const runningItems = [turn("t1", "running"), user("试一下", "t1"), first, tool("read", "session items", "t1"), latest];
     const [running] = buildTranscript(runningItems, true);
     expect(running!.answer).toBeNull();
-    expect(running!.rows).toMatchObject([{ kind: "group" }, { kind: "item", item: latest, plan: { completed: 1 } }]);
+    expect(running!.rows).toMatchObject([{ kind: "item", key: first.id, item: first, plan: { completed: 1 } }, { kind: "group" }]);
     const [finished] = buildTranscript([turn("t1"), ...runningItems.slice(1), reply], false);
     expect(finished!.answer).toBe(reply);
     expect(finished!.rows).toHaveLength(2);

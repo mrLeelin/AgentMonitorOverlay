@@ -41,8 +41,22 @@ async function openTask(s: Studio, text: string) {
 const composer = (page: Page) => page.getByLabel("输入消息");
 const lastAgent = (page: Page) => page.getByTestId("msg-agent").last();
 
-test("shows Codex plan updates outside the folded work", async () => {
+async function launchWithAppServer(server: FakeAppServer) {
+  planRoot = mkdtempSync(join(tmpdir(), "amo-studio-e2e-"));
+  const codexData = join(planRoot, "data", "codex");
+  mkdirSync(join(codexData, "codex-tokens"), { recursive: true });
+  writeFileSync(join(codexData, "codex-servers.json"), JSON.stringify({ "codex-mock": { port: server.port, pid: null } }));
+  writeFileSync(join(codexData, "codex-tokens", "codex-mock.token"), server.token);
+  return launchStudio({ root: planRoot, transcriptView: "standard" });
+}
+
+test("keeps the checklist, thoughts and file changes in order in the same Codex turn", async () => {
+  test.setTimeout(120_000);
   const steps = ["确认会话步骤来源", "在对话里展示进度清单", "检查深浅主题和历史回看", "整理验证结果"];
+  const firstThought = "先梳理当前会话收到的事件";
+  const secondThought = "清单已更新，接下来接入文件改动";
+  const changedFile = "work-log.css";
+  const removedFile = "unused.css";
   planServer = await startFakeAppServer({
     defaultProvider: "amo-mock",
     defaultModel: "mock-model",
@@ -51,27 +65,35 @@ test("shows Codex plan updates outside the folded work", async () => {
         explanation: null,
         plan: steps.map((step, i) => ({ step, status: i < current ? "completed" : i === current ? "inProgress" : "pending" })),
       });
+      ctx.item({ type: "reasoning", id: `${ctx.turn.id}:first-thought`, summary: [firstThought] });
+      await ctx.command("echo reading-plan", { approval: false });
       publishPlan(1);
       await ctx.command("echo plan-checkpoint", { approval: true });
       publishPlan(2);
+      ctx.item({ type: "reasoning", id: `${ctx.turn.id}:second-thought`, summary: [secondThought] });
+      writeFileSync(join(ctx.thread.cwd, changedFile), ".turn { color: inherit; }\n");
+      ctx.item({ type: "fileChange", id: `${ctx.turn.id}:edit`, status: "inProgress", changes: [
+        { path: changedFile, kind: { type: "update" }, diff: "@@ -1 +1 @@\n-.turn { color: black; }\n+.turn { color: inherit; }" },
+        { path: removedFile, kind: { type: "delete" }, diff: "@@ -1 +0,0 @@\n-.old { color: black; }" },
+      ] }, { status: "completed" });
       await ctx.command("echo review-checkpoint", { approval: true });
       await ctx.agentMessage("这轮验证结束。");
     },
   });
-  planRoot = mkdtempSync(join(tmpdir(), "amo-studio-e2e-"));
-  const codexData = join(planRoot, "data", "codex");
-  mkdirSync(join(codexData, "codex-tokens"), { recursive: true });
   // The isolated Host adopts the fixture through the same connection it uses after a normal Host restart.
-  writeFileSync(join(codexData, "codex-servers.json"), JSON.stringify({ "codex-mock": { port: planServer.port, pid: null } }));
-  writeFileSync(join(codexData, "codex-tokens", "codex-mock.token"), planServer.token);
-  studio = await launchStudio({ root: planRoot, transcriptView: "standard" });
+  studio = await launchWithAppServer(planServer);
   const { page } = studio;
   const { session } = await openTask(studio, "演示会话执行计划");
   await expect.poll(() => planServer?.calls.some(({ method }) => method === "turn/start")).toBe(true);
-  const card = page.getByTestId("execution-plan");
+  const turn = page.getByTestId("turn").first();
+  const work = turn.locator(".turn-work[data-planned-work]");
+  const card = turn.getByTestId("execution-plan");
   const toggle = card.getByRole("button");
+  const orderedRows = work.locator(':scope > [data-testid="reasoning"], :scope > [data-testid="execution-plan"], :scope > [data-kind="edit"]');
   await expect(toggle).toHaveText(`任务 1/4${steps[1]}`, { timeout: 30_000 });
+  await expect(orderedRows).toHaveText([new RegExp(firstThought), /任务 1\/4/]);
   await expect(card.locator('[aria-current="step"]')).toHaveText(steps[1]!);
+  await expect(card.getByRole("img", { name: "已完成" })).toHaveCount(1);
   await expect(card.getByRole("img", { name: "待开始" })).toHaveCount(2);
   await toggle.click();
   await expect(card.getByRole("list")).toBeHidden();
@@ -82,18 +104,54 @@ test("shows Codex plan updates outside the folded work", async () => {
   await expect(toggle).toHaveText(`任务 2/4${steps[2]}`);
   await expect(card).toHaveCount(1);
   await expect(card.getByRole("img", { name: "已完成" })).toHaveCount(2);
-  for (const theme of ["dark", "light"]) {
-    await page.evaluate((value) => { document.documentElement.dataset.theme = value; }, theme);
-    await card.scrollIntoViewIfNeeded();
-    await screenshot(studio.app, "studio", `chat-execution-plan-${theme}`, page);
-  }
+  await expect(orderedRows).toHaveText([new RegExp(firstThought), /任务 2\/4/, new RegExp(secondThought), /work-log\.css.*unused\.css/]);
   const items = await studio.api<SessionItem[]>("GET", `/api/sessions/${session.id}/items`);
-  expect(items.filter((item) => item.type === "tool" && item.kind === "plan")).toMatchObject([{ name: "update_plan", summary: "2/4 已完成" }]);
+  const plans = items.filter((item) => item.type === "tool" && item.kind === "plan");
+  expect(plans).toMatchObject([{ name: "update_plan", summary: "2/4 已完成" }]);
+  await expect(card.locator("time")).toHaveAttribute("datetime", plans[0]!.createdAt);
+
+  const file = work.getByTestId("work-file").filter({ hasText: changedFile });
+  const diff = file.getByRole("button", { name: "查看 Diff" });
+  await diff.click();
+  await expect(file.locator(".pr-diff-line.add")).toContainText("color: inherit");
+  await file.getByRole("button", { name: "收起 Diff" }).click();
+  const deleted = work.getByTestId("work-file").filter({ hasText: removedFile });
+  await expect(deleted.getByRole("link")).toHaveCount(0);
+  await deleted.getByRole("button", { name: "查看 Diff" }).click();
+  await expect(deleted.locator(".pr-diff-line.del")).toContainText(".old");
+  await deleted.getByRole("button", { name: "收起 Diff" }).click();
+
+  const opened = studio.app.waitForEvent("window");
+  await file.getByRole("link", { name: changedFile }).click();
+  const viewer = await opened;
+  await expect(viewer.getByTestId("viewer-name")).toHaveText(changedFile);
+  await viewer.close();
+
   await page.getByTestId("approval").filter({ hasText: "review-checkpoint" }).getByRole("button", { name: "批准" }).click();
   await expect(lastAgent(page)).toHaveText("这轮验证结束。", { timeout: 20_000 });
-  await expect(page.getByTestId("turn-fold")).toHaveAttribute("aria-expanded", "false");
+  await page.reload();
+  const fold = turn.getByTestId("turn-fold");
+  await expect(fold).toHaveAttribute("aria-expanded", "false");
+  await expect(fold).toHaveText(/^已完成，用时 /);
   await expect(toggle).toHaveText("任务 2/4");
+  await expect(card.getByRole("list")).toBeHidden();
+  await fold.click();
+  await expect(orderedRows).toHaveText([new RegExp(firstThought), /任务 2\/4/, new RegExp(secondThought), /work-log\.css.*unused\.css/]);
   await expect(card.getByRole("img", { name: "未完成" })).toBeVisible();
+  for (const theme of ["dark", "light"]) {
+    await page.evaluate((value) => { document.documentElement.dataset.theme = value; }, theme);
+    await fold.evaluate((el) => el.scrollIntoView({ block: "start" }));
+    await page.mouse.move(1, 1);
+    await screenshot(studio.app, "studio", `chat-work-timeline-${theme}`, page);
+  }
+
+  await composer(page).fill("继续这份清单");
+  await composer(page).press("Enter");
+  const stopped = page.getByTestId("turn").last();
+  await expect(stopped.getByRole("button", { name: /任务 1\/4/ })).toBeVisible();
+  await page.getByRole("button", { name: "打断" }).click();
+  await expect(stopped.getByTestId("turn-fold")).toHaveText("已停止");
+  await expect(stopped.getByTestId("execution-plan").getByRole("img", { name: "未完成" })).toBeVisible();
 });
 
 test("shows a plan sent as an ordinary assistant message", async () => {

@@ -599,7 +599,7 @@
       "label": "对话区",
       "aliases": ["对话", "Transcript", "chat", "详细", "完全展开", "思考", "审批", "提问", "questions", "会话工具栏", "有序列表", "自动续号", "用量", "花费", "费用", "执行计划", "任务清单", "update_plan", "TodoWrite"],
       "category": "ui",
-      "purpose": "会话的对话区：轮次和折叠（详细 / 完全展开）、思考、执行计划、工具行、审批和提问。最新执行计划直接显示为可折叠的步骤清单。模型没有计划工具时，可发一条只包含 amo-plan 代码块的消息，每行以 ✓、→ 或 ○ 加空格开头。同一轮再次发送时更新清单。输入框底部从附件、模型、思考强度到权限依次排列，「更多选项」中可设置 Fast、Goal、MCP 和常用预设。",
+      "purpose": "会话的对话区：轮次、思考、执行计划、工具行、审批和提问。带执行计划的轮次展开后，按事件顺序显示思考、清单与改动文件。清单在首次出现的位置更新；文件可打开原文，有已记录的差异时可展开查看。模型没有计划工具时，可发一条只包含 amo-plan 代码块的消息，每行以 ✓、→ 或 ○ 加空格开头。输入框底部从附件、模型、思考强度到权限依次排列，「更多选项」中可设置 Fast、Goal、MCP 和常用预设。",
       "anchors": [
         { "label": "对话区", "path": "studio/packages/ui/src/chat/Transcript.tsx", "anchor": "export const Transcript" },
         { "label": "会话内执行计划", "path": "studio/packages/ui/src/chat/ExecutionPlanCard.tsx", "anchor": "export function ExecutionPlanCard" },

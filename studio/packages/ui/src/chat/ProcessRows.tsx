@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { packIdOf, reviewTargetOf } from "../viewpacks/logic.js";
 import { openReview } from "../gitreview/open.js";
 import { openViewer } from "../viewer/open.js";
@@ -158,7 +158,7 @@ function DiffStat({ files }: { files: readonly FileDiff[] }) {
   );
 }
 
-export function ToolRow({ item }: { item: ToolItem }) {
+export function ToolRow({ item, inlineFiles }: { item: ToolItem; inlineFiles?: boolean }) {
   const [open, setOpen] = useState(false);
   const activity = activityOf(item) ?? "tools";
   const Icon = ACTIVITY_ICON[activity];
@@ -167,6 +167,21 @@ export function ToolRow({ item }: { item: ToolItem }) {
   const expandable = !!(item.detail || item.input || item.files?.some((f) => f.diff) || kind === "command");
   const summary = toolSummary(item);
   const note = noteFor(item);
+  if (inlineFiles && kind === "edit" && item.files?.length) {
+    return (
+      <div className="pr pr-tool pr-file-changes" data-testid="tool" data-status={item.status} data-kind={kind}>
+        {item.files.map((file) => <WorkFileRow key={file.path} file={file} cwd={item.cwd} />)}
+        {(item.progress || running || note) && (
+          <div className="pr-file-meta">
+            {item.progress && <span className="pr-progress" data-testid="tool-progress" title={item.progress}>{item.progress}</span>}
+            {running && <Elapsed since={item.createdAt} />}
+            {note && <span className={`pr-note ${item.status}`}>{note}</span>}
+          </div>
+        )}
+        {item.images?.length ? <ToolImages images={item.images} /> : null}
+      </div>
+    );
+  }
   // A read or an edit of one file: its name opens the quick look (stage 12).
   const mention = kind === "read" || kind === "edit" ? parseInlinePath(summary) : null;
   return (
@@ -201,6 +216,29 @@ export function ToolRow({ item }: { item: ToolItem }) {
       {item.images?.length ? <ToolImages images={item.images} /> : null}
       <ReopenButton item={item} />
       {open && <div className="pr-body">{toolBody(item)}</div>}
+    </div>
+  );
+}
+
+/** A file recorded by this edit. Its path opens the file and its patch is the one saved with the tool call. */
+function WorkFileRow({ file, cwd }: { file: FileDiff; cwd?: string | undefined }) {
+  const [open, setOpen] = useState(false);
+  const diffId = useId();
+  const Icon = ACTIVITY_ICON.edit;
+  return (
+    <div className="pr" data-testid="work-file">
+      <div className="pr-file-row">
+        <span className="pr-lead" aria-hidden="true"><Icon /></span>
+        <span className="pr-file-path" title={file.path}><FileLink path={file.path} cwd={cwd}>{file.path}</FileLink></span>
+        {file.change !== "update" && <span className="pr-diff-change">{file.change === "add" ? "新文件" : "已删除"}</span>}
+        <DiffStat files={[file]} />
+        {file.diff && (
+          <button type="button" className="pr-link" aria-label={`${open ? "收起 Diff" : "查看 Diff"} · ${file.path}`} aria-expanded={open} aria-controls={diffId} onClick={() => setOpen(!open)}>
+            {open ? "收起 Diff" : "查看 Diff"}
+          </button>
+        )}
+      </div>
+      {file.diff && <div id={diffId} hidden={!open}>{open && <div className="pr-body"><DiffCard file={file} cwd={cwd} showHeading={false} /></div>}</div>}
     </div>
   );
 }
@@ -307,14 +345,14 @@ function TerminalCard({ item }: { item: ToolItem }) {
 }
 
 /** One file's change, coloured by line (DSH DiffBlock). */
-function DiffCard({ file, cwd }: { file: FileDiff; cwd?: string | undefined }) {
+function DiffCard({ file, cwd, showHeading = true }: { file: FileDiff; cwd?: string | undefined; showHeading?: boolean }) {
   const all = (file.diff ?? "").replace(/\r\n/g, "\n").replace(/\n$/, "").split("\n");
   // A long patch (a new 5000-line file) shows its start; the rest on request (2026-10-20: every line was drawn).
   const [full, setFull] = useState(false);
   const lines = full ? all : all.slice(0, DIFF_LINES_SHOWN);
   return (
     <div className="pr-diff">
-      <div className="pr-diff-head">
+      {showHeading && <div className="pr-diff-head">
         <span className="pr-diff-path">
           <FileLink path={file.path} cwd={cwd}>
             {file.path}
@@ -322,7 +360,7 @@ function DiffCard({ file, cwd }: { file: FileDiff; cwd?: string | undefined }) {
         </span>
         <span className="pr-diff-change">{file.change === "add" ? "新文件" : file.change === "delete" ? "已删除" : ""}</span>
         <DiffStat files={[file]} />
-      </div>
+      </div>}
       {file.diff && (
         <div className="pr-diff-body">
           {lines.map((line, i) => {
@@ -445,12 +483,12 @@ function SubagentRow({ item, onJump }: { item: Extract<ProcessMember, { type: "s
   );
 }
 
-export function MemberRow({ item, view, onJump }: { item: ProcessMember; view: TranscriptView; onJump(id: string): void }) {
+export function MemberRow({ item, view, onJump, inlineFiles = false }: { item: ProcessMember; view: TranscriptView; onJump(id: string): void; inlineFiles?: boolean }) {
   switch (item.type) {
     case "reasoning":
       return <ReasoningRow item={item} view={view} />;
     case "tool":
-      return <ToolRow item={item} />;
+      return <ToolRow item={item} inlineFiles={inlineFiles} />;
     case "approval":
       return <ApprovalRow item={item} />;
     case "subagent":

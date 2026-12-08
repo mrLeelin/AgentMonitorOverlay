@@ -95,14 +95,14 @@ test("a working turn folds into one line and opens into thinking, commands and d
 
   // The light theme, folded again.
   await fold.click();
-  await page.getByRole("button", { name: "设置" }).click();
+  await page.getByRole("button", { name: "设置", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "设置" });
   await dialog.getByRole("radio", { name: "浅色" }).click();
   await page.keyboard.press("Escape");
   await screenshot(app, "stage-9", "chat-folded-light", page);
 
   // 完全展开: every row shown, the fold line only states the duration.
-  await page.getByRole("button", { name: "设置" }).click();
+  await page.getByRole("button", { name: "设置", exact: true }).click();
   await dialog.getByRole("radio", { name: "完全展开" }).click();
   await dialog.getByRole("radio", { name: "深色" }).click();
   await page.keyboard.press("Escape");

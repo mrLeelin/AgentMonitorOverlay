@@ -114,6 +114,7 @@
 .turn { contain-intrinsic-size: auto 300px; }
 .turn:not([data-recent]):not([data-drawn]) { content-visibility: auto; }
 .turn-work { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.turn-work[data-planned-work] { border-inline-start: 2px solid var(--chat-hairline); padding-inline-start: 12px; }
 .turn-work > .msg-agent, .turn-work > .msg-user-row, .turn-work > .approval { margin: 6px 0; }
 
 /* ---- the person's message -------------------------------------------------------------------------------------- */
@@ -214,6 +215,15 @@
 .pr-diffstat { flex: none; margin-left: 6px; font-family: var(--font-code); font-size: 11.5px; }
 .pr-row:is(:hover, [aria-expanded="true"]) .pr-diffstat .add, .pr-diff-head .add { color: var(--chat-success); }
 .pr-row:is(:hover, [aria-expanded="true"]) .pr-diffstat .del, .pr-diff-head .del { color: var(--chat-error); }
+.pr-file-changes { gap: 4px; }
+.pr-file-row, .pr-file-meta { display: flex; align-items: center; gap: 8px; min-width: 0; color: var(--chat-dim-hover); font-size: 12px; }
+.pr-file-row { min-height: 28px; }
+.pr-file-row .pr-lead { color: var(--chat-dim); }
+.pr-file-path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-code); }
+.pr-file-row .pr-diff-change { flex: none; }
+.pr-file-row .pr-diffstat .add { color: var(--chat-success); }
+.pr-file-row .pr-diffstat .del { color: var(--chat-error); }
+.pr-file-meta { padding-inline-start: 24px; }
 .pr-approval .pr-row.declined .pr-icon { color: var(--chat-warn); }
 .pr-sub { flex-direction: row; align-items: center; gap: 8px; }
 .pr-link { flex: none; height: 22px; padding: 0 8px; border: none; border-radius: 6px; background: var(--chat-hover); color: var(--chat-brand); font-size: 12px; cursor: pointer; }
@@ -226,8 +236,9 @@
 
 /* The current plan stays visible alongside, and independent of, grouped tool calls. */
 .execution-plan { min-width: 0; border: 1px solid var(--chat-hairline); border-radius: var(--r-l); background: color-mix(in srgb, var(--chat-label) 2%, transparent); }
+.execution-plan-heading { display: flex; align-items: center; min-width: 0; }
 .execution-plan-head {
-  width: 100%; display: flex; align-items: center; gap: 10px; min-height: 36px; padding: 5px 13px;
+  flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; min-height: 36px; padding: 5px 13px;
   border: 0; border-radius: inherit; background: none; color: var(--chat-dim-hover); font: inherit; font-size: 13px;
   text-align: start; cursor: pointer;
 }
@@ -236,7 +247,12 @@
 .execution-plan-count { flex: none; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--chat-label); }
 .execution-plan-current { min-width: 0; padding-inline-start: 9px; border-inline-start: 1px solid var(--chat-hairline); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .execution-plan-chevron { display: inline-flex; margin-inline-start: auto; }
+.execution-plan-time { flex: none; padding-inline-end: 10px; color: var(--chat-dim-hover); font: 11px var(--font-code); }
 .execution-plan-body { max-height: 320px; overflow: auto; padding: 5px 13px 9px; border-top: 1px solid var(--chat-hairline); font-size: 14px; line-height: 23px; }
+.turn-work[data-planned-work] .execution-plan { background: var(--chat-code-bg); }
+.turn-work[data-planned-work] .execution-plan-head > svg { color: var(--chat-brand); }
+.turn-work[data-planned-work] .execution-plan-body { padding-block: 5px 7px; font-size: 13px; line-height: 20px; }
+.turn-work[data-planned-work] .execution-plan-steps li { padding-block: 2px; }
 .execution-plan-explanation { margin: 3px 0 6px; color: var(--chat-dim-hover); white-space: pre-wrap; overflow-wrap: anywhere; }
 .execution-plan-steps { margin: 0; padding: 0; list-style: none; }
 .execution-plan-steps li { display: flex; align-items: flex-start; gap: 11px; padding: 4px 0; color: var(--chat-label); }
