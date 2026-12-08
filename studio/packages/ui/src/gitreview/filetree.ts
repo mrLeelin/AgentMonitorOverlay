@@ -1,5 +1,6 @@
 import type { GitChangedFile } from "@amo-studio/protocol";
 import { listOrder } from "./logic.js";
+import { DIFF_LAYOUTS, type DiffLayout } from "./layouts.js";
 import { readStored, writeStoredJson } from "../lib/stored.js";
 
 // The file list of the review window (S12-A): a tree of folders (single-child chains compacted into one row, as in
@@ -143,19 +144,19 @@ const PREFS_VERSION = 2;
 export interface ReviewPrefs {
   listWidth: number;
   layout: ListLayout;
-  split: boolean;
+  diffLayout: DiffLayout;
   mode: "changes" | "full";
 }
 
-export const DEFAULT_PREFS: ReviewPrefs = { listWidth: LIST_WIDTH.initial, layout: "flat", split: false, mode: "changes" };
+export const DEFAULT_PREFS: ReviewPrefs = { listWidth: LIST_WIDTH.initial, layout: "flat", diffLayout: "unified", mode: "changes" };
 
 export function parsePrefs(raw: string | null): ReviewPrefs {
   try {
-    const v = raw ? (JSON.parse(raw) as Partial<ReviewPrefs> & { v?: number }) : {};
+    const v = raw ? (JSON.parse(raw) as Partial<ReviewPrefs> & { v?: number; split?: boolean }) : {};
     return {
       listWidth: clampWidth(typeof v.listWidth === "number" ? v.listWidth : LIST_WIDTH.initial),
       layout: v.layout === "tree" && v.v === PREFS_VERSION ? "tree" : "flat",
-      split: v.split === true,
+      diffLayout: DIFF_LAYOUTS.find(({ id }) => id === v.diffLayout)?.id ?? (v.split === true ? "split" : "unified"),
       mode: v.mode === "full" ? "full" : "changes",
     };
   } catch {

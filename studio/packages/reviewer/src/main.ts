@@ -123,9 +123,18 @@ async function start(): Promise<void> {
   ipcMain.handle("amo:open-external", (_event, url: string) => (/^https?:\/\//.test(String(url)) ? shell.openExternal(String(url)) : undefined));
   // The pages draw their own title bars and window buttons (2026-10-29).
   installWindowControls();
-  ipcMain.on("amo:min-width", (event, px: number) => {
-    const w = BrowserWindow.fromWebContents(event.sender);
-    if (w && !w.isDestroyed() && Number.isFinite(px) && px > 0) w.setMinimumSize(Math.min(Math.round(px), 1600), w.getMinimumSize()[1] ?? 0);
+  const madeMin = new WeakMap<BrowserWindow, number[]>();
+  ipcMain.on("amo:min-width", (event, px: unknown) => {
+    const win = BrowserWindow.fromWebContents(event.sender);
+    if (!win || win.isDestroyed() || typeof px !== "number" || !Number.isFinite(px) || px < 0) return;
+    if (!madeMin.has(win)) madeMin.set(win, win.getMinimumSize());
+    const [floorW, floorH] = madeMin.get(win)!;
+    const [width, height] = win.getSize();
+    const frame = width! - win.getContentSize()[0]!;
+    const want = Math.max(floorW!, Math.min(1600, Math.ceil(px * event.sender.getZoomFactor()) + frame));
+    win.setMinimumSize(want, floorH!);
+    // Changing the resize limit alone does not expand an already open window on Windows.
+    if (width! < want && !win.isMaximized() && !win.isFullScreen()) win.setSize(want, height!);
   });
   if (testMode) Object.assign(globalThis, { __reviewerHost: { url: host.info.url, token: host.token, dataDir } });
 

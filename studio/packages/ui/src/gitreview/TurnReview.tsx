@@ -10,18 +10,13 @@ import { openViewer } from "../viewer/open.js";
 import { DiffView } from "./DiffView.js";
 import { FileList, Splitter } from "./FileList.js";
 import { dropDraft, newDraftKey } from "./drafts.js";
+import { DIFF_LAYOUTS, nextDiffLayout, type DiffLayout } from "./layouts.js";
 import { listOrder, step, type ReviewTarget } from "./logic.js";
 import { diffText, typingIn, useSelectAll } from "./selectAll.js";
 import { useRecordedTokens } from "./tokens.js";
 import { recordedDiffRows, turnDiff } from "./turnDiff.js";
 
 type TurnComment = GitReviewComment & { rowKey: string };
-
-const layouts = [
-  { id: "unified", label: "单栏" },
-  { id: "split", label: "左右对照" },
-  { id: "rider", label: "Rider 对比" },
-] as const;
 
 /** Edits recorded by the runtime for a turn, session or Plane delivery. */
 export function TurnReview({ link, workspace, sessionId, turnItemId, planeDelivery, file, nonce }: { link: HostLink; workspace: Workspace; file: string | null; nonce: string } & (
@@ -30,7 +25,7 @@ export function TurnReview({ link, workspace, sessionId, turnItemId, planeDelive
   const [files, setFiles] = useState<ReturnType<typeof recordedChanges> | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState<string | null>(file);
-  const [layout, setLayout] = useState<(typeof layouts)[number]["id"]>("unified");
+  const [layout, setLayout] = useState<DiffLayout>("unified");
   const [width, setWidth] = useState(300);
   const [comments, setComments] = useState<TurnComment[]>([]);
   const [draftAt, setDraftAt] = useState<string | null>(null);
@@ -102,7 +97,7 @@ export function TurnReview({ link, workspace, sessionId, turnItemId, planeDelive
       const key = e.key.toLowerCase();
       if (key === "e") {
         e.preventDefault();
-        setLayout((current) => layouts[(layouts.findIndex((entry) => entry.id === current) + 1) % layouts.length]!.id);
+        setLayout(nextDiffLayout);
       }
       if (key === "j" || key === "k" || key === "arrowdown" || key === "arrowup") {
         e.preventDefault();
@@ -137,7 +132,7 @@ export function TurnReview({ link, workspace, sessionId, turnItemId, planeDelive
         <span data-testid="review-scope">{label}</span>
         <span className="spacer" />
         <div className="gr-seg" role="group" aria-label="显示方式">
-          {layouts.map(({ id, label }) => (
+          {DIFF_LAYOUTS.map(({ id, label }) => (
             <button key={id} type="button" aria-pressed={layout === id} onClick={() => setLayout(id)}>{label}</button>
           ))}
         </div>

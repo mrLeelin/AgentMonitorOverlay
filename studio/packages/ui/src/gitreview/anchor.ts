@@ -1,7 +1,7 @@
 import { anchorRow, parseRowKey, type DiffRow, type RowAnchor } from "./logic.js";
 import { revealRow } from "./reveal.js";
 
-// Keeping the place across 只看改动 / 完整文件 and 单栏 / 左右对照 (S14-A): the rows change (and their count, so the
+// Keeping the place across modes and layouts (S14-A): the rows change (and their count, so the
 // scroll offset means another line), so the view remembers a line and puts it back where it was on screen.
 
 /** A line, and how far below the top of the view it was. */
@@ -28,12 +28,18 @@ export function captureAnchor(scroller: HTMLElement, rows: readonly DiffRow[]): 
   // The chunk at the top of the view, then its first line there (chunks off screen are not looked into).
   for (const chunk of scroller.querySelectorAll<HTMLElement>(".gr-chunk")) {
     if (chunk.getBoundingClientRect().bottom <= view.top) continue;
+    let first: ViewAnchor | null = null;
+    const rider = chunk.closest(".gr-rider");
     for (const el of chunk.querySelectorAll<HTMLElement>("[data-row]")) {
       const box = el.getBoundingClientRect();
       if (box.bottom <= view.top) continue;
       const row = rows[Number(el.dataset.row)];
-      if (row?.kind === "line") return { side: row.side, number: row.number, offset: box.top - view.top };
+      if (row?.kind !== "line") continue;
+      const anchor = { side: row.side, number: row.number, offset: box.top - view.top };
+      if (!rider) return anchor;
+      if (!first || anchor.offset < first.offset) first = anchor;
     }
+    if (first) return first;
   }
   return null;
 }

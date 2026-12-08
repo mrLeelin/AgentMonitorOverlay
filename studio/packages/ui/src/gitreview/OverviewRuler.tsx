@@ -44,7 +44,7 @@ export function OverviewRuler({ scroller, kinds, marks = [] }: { scroller: RefOb
       if (!r) return;
       const height = r.clientHeight;
       const base = el.getBoundingClientRect().top - el.scrollTop;
-      const chunks: ChunkBox[] = [...el.querySelectorAll<HTMLElement>(".gr-chunk")].map((c) => {
+      const chunks: ChunkBox[] = [...el.querySelectorAll<HTMLElement>(".gr-lines > .gr-chunks > .gr-chunk")].map((c) => {
         const box = c.getBoundingClientRect();
         return { start: Number(c.dataset.chunkStart), count: Number(c.dataset.chunkCount), top: box.top - base, height: box.height };
       });

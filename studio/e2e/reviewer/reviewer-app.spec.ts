@@ -90,6 +90,12 @@ test("started with a folder it reviews its changes; comments are copied; amo-rev
   // Bookmarks are Studio's: none here.
   await expect(review.getByRole("button", { name: /书签/ })).toHaveCount(0);
 
+  await review.getByRole("button", { name: "Rider 对比", exact: true }).click();
+  const rider = review.getByTestId("diff-rider");
+  await expect(rider.getByTestId("rider-line-old").filter({ hasText: "local rate" }).locator("mark")).toHaveText("1");
+  await expect(rider.getByTestId("rider-line-new").filter({ hasText: "local rate" }).locator("mark")).toHaveText("25");
+  await review.getByRole("button", { name: "单栏", exact: true }).click();
+
   // A comment, then 复制注释: the text on the clipboard (recorded in tests), the draft gone.
   await review.locator('[data-line="new:1"]').getByTestId("add-comment").click();
   await review.getByTestId("comment-draft").locator("textarea").fill("0.25 太高");

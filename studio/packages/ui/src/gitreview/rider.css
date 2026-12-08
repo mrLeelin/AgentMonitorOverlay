@@ -4,7 +4,7 @@
   --rider-gutter: max(5ch, var(--rider-number, 0ch));
   --rider-columns: minmax(0, 1fr) var(--rider-bridge) minmax(0, 1fr);
   min-width: 0;
-  padding: 0 0 40px;
+  padding-block: 0 40px;
 }
 .gr-rider-labels, .gr-rider-body { display: grid; grid-template-columns: var(--rider-columns); }
 .gr-rider-labels {
@@ -47,6 +47,9 @@
   background: var(--panel-raised); opacity: 1;
 }
 .gr-rider-line.active .gr-rider-code { box-shadow: inset 2px 0 var(--attention); }
+.gr-rider-line.hl { box-shadow: inset 2px 0 var(--gr-hl); background-image: linear-gradient(var(--gr-hl-bg), var(--gr-hl-bg)); }
+.gr-rider-line.hl .gr-no { color: var(--gr-hl); }
+.gr-rider .gr-hl-note { margin-left: calc(var(--rider-gutter) + 6px); }
 .gr-rider-line mark { background: var(--rider-inline); color: inherit; border-radius: 2px; }
 .gr-rider-column.old { --rider-inline: color-mix(in srgb, var(--gr-st-deleted) 45%, transparent); }
 .gr-rider-column.new { --rider-inline: color-mix(in srgb, var(--gr-st-added) 45%, transparent); }

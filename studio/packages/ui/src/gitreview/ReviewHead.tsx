@@ -11,6 +11,7 @@ import { THEME_LABELS, type ThemePref } from "../lib/theme.js";
 import { inAmo } from "../lib/where.js";
 import { TitleMark, WindowControls } from "../shell/WindowControls.js";
 import { countLabel, STATUS_NAME, type DiffMode } from "./logic.js";
+import { DIFF_LAYOUTS, type DiffLayout } from "./layouts.js";
 
 // The Review window's bars (stage 16 split out of ReviewApp.tsx): the head (what is compared, and how it shows) and
 // the head of the file in front.
@@ -18,11 +19,6 @@ import { countLabel, STATUS_NAME, type DiffMode } from "./logic.js";
 const MODES: { id: DiffMode; label: string; key: string }[] = [
   { id: "changes", label: "只看改动", key: "A" },
   { id: "full", label: "完整文件", key: "D" },
-];
-
-const LAYOUTS: { split: boolean; label: string; hint: string }[] = [
-  { split: false, label: "单栏", hint: "新旧行上下排在一栏里" },
-  { split: true, label: "左右对照", hint: "左边旧版，右边新版，两边一起滚动" },
 ];
 
 const short = (sha: string | null) => (sha ? sha.slice(0, 7) : "");
@@ -47,7 +43,7 @@ function ThemeButton() {
   );
 }
 
-/** The window's head: the commit or the branch, 历史, the range, 只看改动 / 完整文件, 单栏 / 左右对照, 刷新. */
+/** The window's head: the commit or the branch, 历史, the range, display mode and layout, 刷新. */
 export function ReviewHead({
   workspaceName,
   worktreePath,
@@ -56,12 +52,12 @@ export function ReviewHead({
   status,
   range,
   mode,
-  split,
+  layout,
   onHistory,
   onPickBase,
   onRange,
   onMode,
-  onSplit,
+  onLayout,
   onRefresh,
   titleBar = false,
 }: {
@@ -76,13 +72,13 @@ export function ReviewHead({
   status: GitStatus | undefined;
   range: GitRange;
   mode: DiffMode;
-  split: boolean;
+  layout: DiffLayout;
   onHistory(): void;
   /** Click the comparison base in "本分支全部" to choose another branch (B). */
   onPickBase?: () => void;
   onRange(range: GitRange): void;
   onMode(mode: DiffMode): void;
-  onSplit(split: boolean): void;
+  onLayout(layout: DiffLayout): void;
   onRefresh(): void;
 }) {
   // 历史 … 刷新 always on one line: the window is not made narrower than they need (2026-10-23).
@@ -163,9 +159,9 @@ export function ReviewHead({
           </button>
         ))}
       </div>
-      <div className="gr-seg" role="group" aria-label="版式" title="E：单栏和左右对照来回切换">
-        {LAYOUTS.map((l) => (
-          <button key={l.label} type="button" aria-pressed={split === l.split} title={`${l.hint}（E 切换）`} onClick={() => onSplit(l.split)}>
+      <div className="gr-seg" role="group" aria-label="版式" title="按 E 在三种版式间切换">
+        {DIFF_LAYOUTS.map((l) => (
+          <button key={l.id} type="button" aria-pressed={layout === l.id} title={`${l.hint}（E 切换）`} onClick={() => onLayout(l.id)}>
             {l.label}
           </button>
         ))}

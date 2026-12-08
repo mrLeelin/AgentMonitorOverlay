@@ -3,11 +3,11 @@
 // at a line, Ctrl+G, Ctrl+F, n / p, a located comment, the place kept across views) asks for it here first: the
 // chunk holding it is drawn, then the element is there.
 
-type Revealer = (rows: readonly number[]) => Promise<void>;
+type Revealer = (row: number) => Promise<void> | undefined;
 
 const revealers = new WeakMap<Element, Revealer>();
 
-/** The view's chunks (`.gr-chunks`) draw the chunks holding `rows` when asked; returns what unregisters it. */
+/** The view's chunks (`.gr-chunks`) draw the chunk holding `row` when asked. */
 export function registerRevealer(host: Element, reveal: Revealer): () => void {
   revealers.set(host, reveal);
   return () => {
@@ -20,11 +20,23 @@ export async function revealRow(scroller: ParentNode, row: number): Promise<HTML
   const selector = `[data-row="${row}"]`;
   const drawn = scroller.querySelector<HTMLElement>(selector);
   if (drawn) return drawn;
-  const host = scroller.querySelector(".gr-chunks");
-  const reveal = host ? revealers.get(host) : undefined;
-  if (!reveal) return null;
-  await reveal([row]);
-  return scroller.querySelector<HTMLElement>(selector);
+  // Rider virtualizes hunks and, within each hunk, long runs of lines.
+  const asked = new Set<Element>();
+  while (true) {
+    let pending: Promise<void> | undefined;
+    for (const host of scroller.querySelectorAll(".gr-chunks")) {
+      if (asked.has(host)) continue;
+      pending = revealers.get(host)?.(row);
+      if (pending) {
+        asked.add(host);
+        break;
+      }
+    }
+    if (!pending) return null;
+    await pending;
+    const line = scroller.querySelector<HTMLElement>(selector);
+    if (line) return line;
+  }
 }
 
 /** The nearest ancestor that scrolls vertically (the chunks' IntersectionObserver root), or null for the page. */

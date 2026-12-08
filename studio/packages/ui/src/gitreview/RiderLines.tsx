@@ -1,7 +1,7 @@
 import { Fragment, useLayoutEffect, useMemo, useRef, type CSSProperties, type ReactNode } from "react";
 import { CodeTokens } from "../lib/CodeTokens.js";
 import type { CodeToken } from "../lib/highlight.js";
-import { AddButton, Hunk, Notes, type LinesProps } from "./DiffView.js";
+import { AddButton, HighlightNotes, Hunk, Notes, hlClass, useNotesAt, type LinesProps, type ViewMark } from "./DiffView.js";
 import { LazyChunks } from "./LazyChunks.js";
 import { CHUNK_ROWS } from "./overview.js";
 import { riderHunks, type RiderHunk, type RiderLine, type RiderMark } from "./riderDiff.js";
@@ -10,6 +10,7 @@ import { tokensOf } from "./splitview.js";
 import "./rider.css";
 
 type Side = "old" | "new";
+type RiderProps = LinesProps & { highlightNotes: ReadonlyMap<number, ViewMark[]> };
 interface Group {
   kind: RiderLine["kind"];
   old: RiderLine[];
@@ -63,13 +64,14 @@ function MarkedCode({ text, tokens, marks }: { text: string; tokens: readonly Co
   return <>{content}{take(text.length)}</>;
 }
 
-function SourceLine({ cell, side, props }: { cell: RiderLine; side: Side; props: LinesProps }) {
+function SourceLine({ cell, side, props }: { cell: RiderLine; side: Side; props: RiderProps }) {
   const { row, index, kind, marks } = cell;
   const owns = side === "new" || row.line.kind === "del";
   const number = side === "old" ? row.line.oldLine : row.line.newLine;
+  const highlight = side === "new" ? hlClass(props.highlights, number) : "";
   return (
     <>
-      <div className={`gr-rider-line${props.active === index ? " active" : ""}`} data-row={index} data-line={owns ? row.key : undefined}
+      <div className={`gr-rider-line${props.active === index ? " active" : ""}${highlight}`} data-row={index} data-line={owns ? row.key : undefined}
         data-kind={kind} data-testid={`rider-line-${side}`} onClick={(e) => { if (!(e.target as Element).closest("button")) props.onActivate(index); }}>
         <div className="gr-rider-code"><MarkedCode text={row.line.text} tokens={tokensOf(props.tokens, row.line, side)} marks={marks} /></div>
         <div className="gr-rider-number">
@@ -77,20 +79,25 @@ function SourceLine({ cell, side, props }: { cell: RiderLine; side: Side; props:
           {owns && !props.readOnly && <AddButton row={row} open={props.draftAt === row.key} onDraft={props.onDraft} />}
         </div>
       </div>
+      {side === "new" && number !== null && <HighlightNotes notes={props.highlightNotes.get(number)} />}
       {owns && (row.key === props.draftAt || props.placed.has(row.key)) && <Notes row={row} props={props} />}
     </>
   );
 }
 
-function ColumnGroup({ cells, side, props }: { cells: RiderLine[]; side: Side; props: LinesProps }) {
+function ColumnGroup({ cells, side, props }: { cells: RiderLine[]; side: Side; props: RiderProps }) {
   const draw = (cell: RiderLine) => <SourceLine key={cell.row.key} cell={cell} side={side} props={props} />;
   if (cells.length <= CHUNK_ROWS * 2) return <div className="gr-rider-group">{cells.map(draw)}</div>;
   const keep = cells.flatMap(({ index, row }, i) => index === props.active || row.key === props.draftAt || props.placed.has(row.key) ? [i] : []);
   return <div className="gr-rider-group"><LazyChunks items={cells} file={`${props.diff.path}|${side}|${cells[0]!.row.key}`}
-    size={CHUNK_ROWS} guess={() => 20} chunkClass="gr-chunk" keep={keep} render={draw} /></div>;
+    size={CHUNK_ROWS} guess={() => 20} chunkClass="gr-chunk" keep={keep} render={draw}
+    itemOfRow={(row) => {
+      const item = cells.findIndex(({ index }) => index === row);
+      return item < 0 ? null : item;
+    }} /></div>;
 }
 
-function RibbonHunk({ hunk, index, props }: { hunk: RiderHunk; index: number; props: LinesProps }) {
+function RibbonHunk({ hunk, index, props }: { hunk: RiderHunk; index: number; props: RiderProps }) {
   const groups = useMemo(() => groupsOf(hunk), [hunk]);
   const old = useRef<HTMLDivElement>(null);
   const next = useRef<HTMLDivElement>(null);
@@ -184,6 +191,7 @@ function RibbonHunk({ hunk, index, props }: { hunk: RiderHunk; index: number; pr
 
 export function RiderLines(props: LinesProps) {
   const hunks = useMemo(() => riderHunks(props.rows), [props.rows]);
+  const highlightNotes = useNotesAt(props.highlights);
   const gutter = useMemo(() => {
     let largest = 0;
     for (const row of props.rows) if (row.kind === "line") largest = Math.max(largest, row.line.oldLine ?? 0, row.line.newLine ?? 0);
@@ -197,6 +205,11 @@ export function RiderLines(props: LinesProps) {
     <div className="gr-rider-labels"><span>修改前</span><span>修改后</span></div>
     <LazyChunks items={hunks} size={1} file={`${props.diff.path}|rider`} keep={keep} chunkClass="gr-chunk"
       guess={(hunk) => 28 + 20 * Math.max(hunk.left.length, hunk.right.length)}
-      render={(hunk, i) => <RibbonHunk key={hunk.key} hunk={hunk} index={i} props={props} />} />
+      rulerRange={(first, last) => ({ start: first.start, count: last.end - first.start })}
+      itemOfRow={(row) => {
+        const item = hunks.findIndex(({ start, end }) => start <= row && row < end);
+        return item < 0 ? null : item;
+      }}
+      render={(hunk, i) => <RibbonHunk key={hunk.key} hunk={hunk} index={i} props={{ ...props, highlightNotes }} />} />
   </div>;
 }

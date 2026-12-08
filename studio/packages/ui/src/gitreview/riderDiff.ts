@@ -13,6 +13,8 @@ export interface RiderLine extends SideCell {
 }
 export interface RiderHunk {
   key: string;
+  start: number;
+  end: number;
   header: Extract<DiffRow, { kind: "hunk" }> | null;
   left: RiderLine[];
   right: RiderLine[];
@@ -175,12 +177,13 @@ export function riderHunks(rows: readonly DiffRow[]): RiderHunk[] {
   for (const [index, row] of rows.entries()) {
     if (row.kind === "hunk" || !hunk) {
       flush();
-      hunk = { key: row.key, header: row.kind === "hunk" ? row : null, left: [], right: [], bands: [] };
+      hunk = { key: row.key, start: index, end: index + 1, header: row.kind === "hunk" ? row : null, left: [], right: [], bands: [] };
       hunks.push(hunk);
       oldFrom = 0;
       newFrom = 0;
       if (row.kind === "hunk") continue;
     }
+    hunk.end = index + 1;
     const line: RiderLine = { row, index, kind: row.line.kind, marks: [] };
     if (line.kind === "context") {
       flush();

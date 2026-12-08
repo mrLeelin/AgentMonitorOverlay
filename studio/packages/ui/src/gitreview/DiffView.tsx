@@ -8,6 +8,7 @@ import type { DiffRow } from "./logic.js";
 import { LazyChunks } from "./LazyChunks.js";
 import { CHUNK_ROWS, maxColumns } from "./overview.js";
 import { RiderLines } from "./RiderLines.js";
+import type { DiffLayout } from "./layouts.js";
 import { splitRows, tokensOf, type DiffTokens, type LineRow, type SideCell } from "./splitview.js";
 
 // The right side of the review window: one file's rows ("只看改动" or "完整文件"), in one column or side by side
@@ -18,7 +19,7 @@ import { splitRows, tokensOf, type DiffTokens, type LineRow, type SideCell } fro
 interface DiffViewProps {
   diff: GitFileDiff;
   rows: readonly DiffRow[];
-  layout: "unified" | "split" | "rider";
+  layout: DiffLayout;
   /** Syntax colours by line number (null: plain text). */
   tokens: DiffTokens | null;
   placed: ReadonlyMap<string, GitReviewComment[]>;
@@ -63,14 +64,14 @@ export interface ViewMark {
 const MARK = { add: "+", del: "−", context: " " } as const;
 
 /** " hl" on a line inside a 重点, " hl hl-start" on its first line (the icon); "" otherwise. */
-function hlClass(highlights: readonly ViewMark[] | undefined, n: number | null): string {
+export function hlClass(highlights: readonly ViewMark[] | undefined, n: number | null): string {
   if (n === null || !highlights?.length) return "";
   if (!highlights.some((h) => n >= h.from && n <= h.to)) return "";
   return highlights.some((h) => h.from === n) ? " hl hl-start" : " hl";
 }
 
 /** The notes of the 重点 that end on each (new) line. */
-function useNotesAt(highlights: readonly ViewMark[] | undefined): Map<number, ViewMark[]> {
+export function useNotesAt(highlights: readonly ViewMark[] | undefined): Map<number, ViewMark[]> {
   return useMemo(() => {
     const by = new Map<number, ViewMark[]>();
     for (const h of highlights ?? []) if (h.note) by.set(h.to, [...(by.get(h.to) ?? []), h]);
@@ -78,7 +79,7 @@ function useNotesAt(highlights: readonly ViewMark[] | undefined): Map<number, Vi
   }, [highlights]);
 }
 
-function HighlightNotes({ notes }: { notes: readonly ViewMark[] | undefined }) {
+export function HighlightNotes({ notes }: { notes: readonly ViewMark[] | undefined }) {
   return (
     <>
       {notes?.map((h) => (

@@ -197,10 +197,13 @@ test("review a project's changes, comment a line and send it to the session", as
   await expect(activeLine).toHaveAttribute("data-line", first!);
   await review.locator("body").press("Shift+Tab");
   await expect(activeLine).toHaveAttribute("data-line", second);
-  // e: 单栏 ⇄ 左右对照.
+  // E cycles the three layouts and keeps comments on their lines.
   const layout = (name: string) => review.getByRole("group", { name: "版式" }).getByRole("button", { name });
   await review.locator("body").press("e");
   await expect(layout("左右对照")).toHaveAttribute("aria-pressed", "true");
+  await review.locator("body").press("e");
+  await expect(layout("Rider 对比")).toHaveAttribute("aria-pressed", "true");
+  await expect(review.getByTestId("diff-rider").getByTestId("review-comment")).toHaveCount(2);
   await review.locator("body").press("e");
   await expect(layout("单栏")).toHaveAttribute("aria-pressed", "true");
 
@@ -437,6 +440,23 @@ test("S12-A: file tree, syntax colours, side by side and opening files", async (
   await expect(review.getByRole("button", { name: "左右对照" })).toHaveAttribute("aria-pressed", "true");
   await expect(review.getByTestId("diff-split")).toBeVisible();
   await expect.poll(async () => Math.round((await nav.boundingBox())!.width)).toBe(Math.round(before + 120));
+
+  await files.filter({ hasText: "PlayerInventory" }).click();
+  const rider = review.getByTestId("diff-rider");
+  const riderButton = review.getByRole("button", { name: "Rider 对比", exact: true });
+  await riderButton.click();
+  await expect(rider.locator(".gr-rider-bridge path").first()).toBeVisible();
+  await expect(rider.locator("mark").first()).toBeVisible();
+  await expect(rider.locator(".gr-rider-column.old").getByTestId("review-comment")).toContainText("Gold 字段");
+  await expect(rider.locator(".gr-rider-column.new").getByTestId("review-comment")).toContainText("注释写清楚");
+  await screenshot(app, "studio", "git-review-rider", review, "review");
+  await review.evaluate(() => localStorage.setItem("amo.theme", "dark"));
+  await review.reload();
+  await expect(riderButton).toHaveAttribute("aria-pressed", "true");
+  await expect(rider).toBeVisible();
+  await expect(review.locator("html")).toHaveAttribute("data-theme", "dark");
+  await expect(rider.locator(".gr-rider-bridge path").first()).toBeVisible();
+  await screenshot(app, "studio", "git-review-rider-dark", review, "review");
 });
 
 test("switches comparison base branch from the Review header", async () => {

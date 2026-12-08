@@ -22,6 +22,7 @@ import { DiffView, type ViewMark } from "./DiffView.js";
 import { FileList, FileMenu, Splitter, type FileMenuAction, type FileMenuAt } from "./FileList.js";
 import { openViewer } from "../viewer/open.js";
 import { ancestors, fileOrder, readPrefs, writePrefs, type ListLayout, type ReviewPrefs } from "./filetree.js";
+import { nextDiffLayout, type DiffLayout } from "./layouts.js";
 import { changeStarts, cycle, diffRows, draftCounts, nextOf, parseReviewHash, placeComments, step, type DiffMode, type DiffRow, type ReviewTarget } from "./logic.js";
 import { captureAnchor, restoreAnchor, type ViewAnchor } from "./anchor.js";
 import { revealRow } from "./reveal.js";
@@ -191,13 +192,14 @@ export function ReviewPage({
   const [clearedGiven, setClearedGiven] = useState(false);
   const [pickingBase, setPickingBase] = useState(false);
   const activeGiven = clearedGiven ? null : given;
-  // The view choices (list width and layout, 单栏 / 左右对照, 只看改动 / 完整文件) stay on this machine.
+  // The view choices stay on this machine.
   const [prefs, setPrefs] = useState<ReviewPrefs>(readPrefs);
   const prefsRef = useRef(prefs);
   prefsRef.current = prefs;
   useEffect(() => writePrefs(prefs), [prefs]);
   const pref = useCallback(<K extends keyof ReviewPrefs>(key: K, value: ReviewPrefs[K]) => setPrefs((p) => ({ ...p, [key]: value })), []);
   const mode = prefs.mode;
+  const layout = prefs.diffLayout;
   // A switch of view keeps the line being commented (or the one at the top) where it was on screen (S14-A).
   const scroller = useRef<HTMLDivElement>(null);
   const pendingAnchor = useRef<ViewAnchor | null>(null);
@@ -213,14 +215,13 @@ export function ReviewPage({
   };
   const setModeRef = useRef(setMode);
   setModeRef.current = setMode;
-  const setSplit = (split: boolean) => {
-    if (split === prefs.split) return;
+  const setLayout = (next: DiffLayout) => {
+    if (next === layout) return;
     keepPlace();
-    pref("split", split);
+    pref("diffLayout", next);
   };
-  // e: 单栏 ⇄ 左右对照 (2026-10-23), from the key handler that does not follow every render.
-  const toggleSplitRef = useRef(() => setSplit(!prefs.split));
-  toggleSplitRef.current = () => setSplit(!prefs.split);
+  const nextLayoutRef = useRef(() => setLayout(nextDiffLayout(layout)));
+  nextLayoutRef.current = () => setLayout(nextDiffLayout(layout));
   const [closed, setClosed] = useState<ReadonlySet<string>>(() => new Set());
   const [menu, setMenu] = useState<FileMenuAt | null>(null);
   const [vscode, setVscode] = useState(false);
@@ -479,13 +480,14 @@ export function ReviewPage({
   const rows = useMemo(() => (shown ? diffRows(shown, mode) : []), [shown, mode]);
   const changeRows = useMemo(() => changeStarts(rows), [rows]);
   // The overview ruler's items: rows, or side-by-side pairs.
-  const rulerKinds = useMemo(() => (prefs.split ? pairKinds(splitRows(rows)) : rowKinds(rows)), [rows, prefs.split]);
+  const pairs = useMemo(() => layout === "split" ? splitRows(rows) : null, [rows, layout]);
+  const rulerKinds = useMemo(() => pairs ? pairKinds(pairs) : rowKinds(rows), [rows, pairs]);
   rowsRef.current = rows;
   useLayoutEffect(() => {
     const anchor = pendingAnchor.current;
     pendingAnchor.current = null;
     if (anchor && scroller.current) void restoreAnchor(scroller.current, rows, anchor);
-  }, [rows, prefs.split]);
+  }, [rows, layout]);
   const { placed, elsewhere } = useMemo(() => placeComments(comments, selected ?? "", range, rows), [comments, selected, range, rows]);
   const order = useMemo(() => orderOf(listed?.files ?? [], prefs.layout), [listed, prefs.layout, orderOf]);
   // Syntax colours of both versions, from the highlight worker; plain text until they arrive.
@@ -542,7 +544,7 @@ export function ReviewPage({
   };
 
   // j / k (or ↓ / ↑) between files, n / p (or l / ;) between changes, h opens 历史, b picks base branch, w / s page the file up / down,
-  // a / d 只看改动 / 完整文件 (2026-10-22); q through the ranges, e 单栏 ⇄ 左右对照, r 刷新, Tab / Shift+Tab between
+  // a / d 只看改动 / 完整文件 (2026-10-22); q through the ranges, e through layouts, r 刷新, Tab / Shift+Tab between
   // the commented lines (2026-10-23); not while typing or picking.
   useEffect(() => {
     if (inactive || picking || pickingBase) return;
@@ -592,7 +594,7 @@ export function ReviewPage({
         setRange((cur) => nextOf(GIT_RANGES.map((r) => r.id), cur));
       } else if (k === "e") {
         e.preventDefault();
-        toggleSplitRef.current();
+        nextLayoutRef.current();
       } else if (k === "r" && !commit) {
         e.preventDefault();
         rereadRef.current();
@@ -631,8 +633,7 @@ export function ReviewPage({
     const hl = new Set<string>();
     for (const h of fileMarks ?? []) for (let n = h.from; n <= h.to; n++) hl.add(`new:${n}`);
     const notes = new Set(placed.keys());
-    if (prefs.split) {
-      const pairs = splitRows(rows);
+    if (pairs) {
       const keysOf = (i: number) => {
         const p = pairs[i]!;
         return p.kind === "hunk" ? [] : [p.left?.row.key, p.right?.row.key].filter((k): k is string => !!k);
@@ -641,13 +642,14 @@ export function ReviewPage({
     }
     const keysOf = (i: number) => [rows[i]!.key];
     return [...markRuns(rows.length, keysOf, hl, "hl"), ...markRuns(rows.length, keysOf, notes, "note")];
-  }, [rows, prefs.split, fileMarks, placed]);
+  }, [rows, pairs, fileMarks, placed]);
   // VS Code opens at the line n / p moved to (or that was clicked), else at the line being commented, else at the top.
   const draftRow = draftAt ? rows.findIndex((r) => r.key === draftAt) : -1;
   const openLine = editorLine(rows, active ?? (draftRow >= 0 ? draftRow : null));
   const closeMenu = useCallback(() => setMenu(null), []);
   // Ctrl+F: the rows' text (hunk headers are not searched).
   const findTexts = useMemo(() => rows.map((r) => (r.kind === "line" ? r.line.text : "")), [rows]);
+  const findCell = layout === "rider" ? ".gr-rider-code" : ".gr-text";
 
   return (
     <div className="gr-app">
@@ -659,12 +661,12 @@ export function ReviewPage({
         status={status}
         range={range}
         mode={mode}
-        split={prefs.split}
+        layout={layout}
         onHistory={() => setPicking("search")}
         {...(!commit && status?.repo ? { onPickBase: () => setPickingBase(true) } : {})}
         onRange={setRange}
         onMode={setMode}
-        onSplit={setSplit}
+        onLayout={setLayout}
         onRefresh={reread}
         titleBar={!embedded}
       />
@@ -689,7 +691,7 @@ export function ReviewPage({
                 ))}
               </div>
             </div>
-            <div className="gr-files-hint gr-dim" data-testid="review-keys">{fileKeys === "ctrl" ? "Ctrl+J / K" : "J / K"} 切换文件，L / ;（或 N / P）跳到改动，Tab 跳到批注，W / S 上下翻页，A 只看改动，D 完整文件，E 单栏 / 左右对照，Q 切换范围，B 切换对比分支，R 刷新，H 历史，Ctrl+A 全选这个文件的改动</div>
+            <div className="gr-files-hint gr-dim" data-testid="review-keys">{fileKeys === "ctrl" ? "Ctrl+J / K" : "J / K"} 切换文件，L / ;（或 N / P）跳到改动，Tab 跳到批注，W / S 上下翻页，A 只看改动，D 完整文件，E 切换版式，Q 切换范围，B 切换对比分支，R 刷新，H 历史，Ctrl+A 全选这个文件的改动</div>
             {loadError && (
               <div className="gr-empty" data-testid="review-commit-error">
                 {commit ? "读不到这个提交：" : "无法读取改动："}{loadError}
@@ -736,7 +738,7 @@ export function ReviewPage({
                   active={!inactive}
                   container={scroller}
                   texts={findTexts}
-                  rowSelector={(row) => `[data-row="${row}"] .gr-text`} cellSelector=".gr-text"
+                  rowSelector={(row) => `[data-row="${row}"] ${findCell}`} cellSelector={findCell}
                   fromRow={() => {
                     const el = scroller.current;
                     const a = el && captureAnchor(el, rows);
@@ -753,7 +755,7 @@ export function ReviewPage({
                   <DiffView
                     diff={shown}
                     rows={rows}
-                    layout={prefs.split ? "split" : "unified"}
+                    layout={layout}
                     tokens={tokens}
                     placed={placed}
                     elsewhere={elsewhere}

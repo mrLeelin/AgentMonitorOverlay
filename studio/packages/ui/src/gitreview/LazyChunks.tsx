@@ -19,6 +19,7 @@ export function LazyChunks<T>({
   render,
   keep,
   itemOfRow,
+  rulerRange,
   chunkClass,
 }: {
   items: readonly T[];
@@ -33,6 +34,8 @@ export function LazyChunks<T>({
   keep: readonly number[];
   /** For reveal.ts: the item showing a row (`data-row`). Without it the list cannot be revealed into. */
   itemOfRow?(row: number): number | null;
+  /** The ruler uses source rows when a chunk item represents multiple rows. */
+  rulerRange?(first: T, last: T): { start: number; count: number };
   /** The chunks' class; `far` is added to the ones not drawn. */
   chunkClass: string;
 }) {
@@ -90,12 +93,14 @@ export function LazyChunks<T>({
     if (!el || !itemOfRow) return;
     return registerRevealer(
       el,
-      (rows) =>
-        new Promise<void>((done) => {
+      (row) => {
+        const item = itemOfRow(row);
+        if (item === null) return;
+        return new Promise<void>((done) => {
           waiting.current.push(done);
-          const chunks = rows.map(itemOfRow).flatMap((i) => (i === null ? [] : [chunkOf(i)]));
-          setAsked((prev) => new Set([...prev, ...chunks]));
-        }),
+          setAsked((prev) => new Set([...prev, chunkOf(item)]));
+        });
+      },
     );
   });
   useLayoutEffect(() => {
@@ -110,14 +115,15 @@ export function LazyChunks<T>({
         for (let i = start; i < start + count; i++) guessed += guess(items[i]!);
         const height = heights.current.get(c) ?? guessed;
         const drawn = near.has(c) || asked.has(c) || kept.has(c);
+        const range = rulerRange?.(items[start]!, items[start + count - 1]!) ?? { start, count };
         return (
           // Keyed by file: a chunk must not keep another file's remembered height.
           <div
             key={`${file}#${c}`}
             className={drawn ? chunkClass : `${chunkClass} far`}
             data-chunk={c}
-            data-chunk-start={start}
-            data-chunk-count={count}
+            data-chunk-start={range.start}
+            data-chunk-count={range.count}
             style={drawn ? { containIntrinsicHeight: `auto ${height}px` } : { height }}
           >
             {drawn && items.slice(start, start + count).map((item, k) => render(item, start + k))}

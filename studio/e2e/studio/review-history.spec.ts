@@ -297,7 +297,7 @@ test("keys of the review: l / ; step through the file's changes, h opens 历史 
   expect(await row()).toBe(first);
 
   // w / s: the file a page up / down; a / d: 只看改动 / 完整文件, the keys shown on the buttons and under the files (2026-10-22).
-  await expect(review.getByTestId("review-keys")).toContainText("W / S 上下翻页，A 只看改动，D 完整文件，E 单栏 / 左右对照，Q 切换范围，R 刷新，H 历史");
+  await expect(review.getByTestId("review-keys")).toContainText("W / S 上下翻页，A 只看改动，D 完整文件，E 切换版式，Q 切换范围，B 切换对比分支，R 刷新，H 历史");
   await expect(review.getByRole("button", { name: "只看改动" }).locator("kbd")).toHaveText("A");
   await expect(review.getByRole("button", { name: "完整文件" }).locator("kbd")).toHaveText("D");
   await expect(review.getByTestId("review-history").locator("kbd")).toHaveText("H");
@@ -359,4 +359,20 @@ test("keys of the review: l / ; step through the file's changes, h opens 历史 
   const shown = await opened;
   await shown.waitForLoadState("domcontentloaded");
   await expect(shown.getByTestId("review-commit")).toContainText("base");
+
+  // Finding an off-screen line in Rider materializes it and keeps it in view when the layout changes.
+  await review.getByRole("button", { name: "Rider 对比", exact: true }).click();
+  await review.locator("body").press("d");
+  await scroll.evaluate((el) => { el.scrollTop = 0; });
+  await expect(review.getByTestId("ruler-mark")).toHaveCount(3);
+  const distantLine = review.getByTestId("rider-line-old").filter({ hasText: "Field500 = 500" });
+  await expect(distantLine).not.toBeInViewport();
+  await review.locator("body").press("Control+f");
+  const query = review.getByTestId("find-input");
+  await query.fill("Field500 = 500");
+  await expect(distantLine).toBeInViewport();
+  await expect.poll(() => review.evaluate(() => CSS.highlights.get("amo-find-current")?.size)).toBe(1);
+  await query.press("Escape");
+  await review.getByRole("button", { name: "左右对照", exact: true }).click();
+  await expect(review.getByTestId("diff-cell-old").filter({ hasText: "Field500 = 500" })).toBeInViewport();
 });
