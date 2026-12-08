@@ -111,7 +111,11 @@ test("新建任务从附件旁设置分支，并在所选分支的工作树启�
 
   await trigger.click();
   const dialog = page.getByTestId("draft-worktree-dialog");
-  const branch = dialog.getByRole("combobox", { name: "分支" });
+  const branch = dialog.getByRole("button", { name: /^分支：/ });
+  const selectAlternate = async () => {
+    await branch.click();
+    await dialog.getByRole("option", { name: "feature/alternate", exact: true }).click();
+  };
   const worktree = dialog.getByRole("switch", { name: "新建工作树" });
   const expectAnchored = async () => {
     await expect.poll(async () => {
@@ -120,12 +124,12 @@ test("新建任务从附件旁设置分支，并在所选分支的工作树启�
       return { left: Math.round(panel.x - button.x), gap: Math.round(button.y - panel.y - panel.height) };
     }).toEqual({ left: 0, gap: 6 });
   };
-  await expect(branch).toHaveValue("main");
+  await expect(branch).toHaveText("main");
   await expect(trigger).toHaveAttribute("aria-expanded", "true");
   await expectAnchored();
   await screenshot(app, "studio", "newtask-worktree-anchored", page);
   await expect(worktree).not.toBeChecked();
-  await branch.selectOption("feature/alternate");
+  await selectAlternate();
   await expect(worktree).toBeChecked();
   await page.keyboard.press("Escape");
   await expect(dialog).toBeHidden();
@@ -133,8 +137,8 @@ test("新建任务从附件旁设置分支，并在所选分支的工作树启�
   await expect(trigger).toHaveAttribute("aria-expanded", "false");
   await expect(trigger).toHaveAttribute("aria-pressed", "false");
   await trigger.click();
-  await expect(branch).toHaveValue("main");
-  await branch.selectOption("feature/alternate");
+  await expect(branch).toHaveText("main");
+  await selectAlternate();
   await dialog.getByRole("combobox", { name: "检出方式" }).selectOption("full");
   await screenshot(app, "studio", "newtask-worktree-options", page);
   await app.evaluate(({ BrowserWindow }, url) => {
@@ -234,7 +238,8 @@ test("Claude、DSH 和 Pi 从所选 Git 工作树启动，重开后仍在同一�
     await pickDraftProject(page, workspace.name);
     await page.getByTestId("draft-worktree-open").click();
     const dialog = page.getByTestId("draft-worktree-dialog");
-    await dialog.getByRole("combobox", { name: "分支" }).selectOption("feature/alternate");
+    await dialog.getByRole("button", { name: /^分支：/ }).click();
+    await dialog.getByRole("option", { name: "feature/alternate", exact: true }).click();
     await dialog.getByRole("combobox", { name: "检出方式" }).selectOption("full");
     if (entry.runtime === "claude") await screenshot(app, "studio", "newtask-worktree-claude", page);
     await dialog.getByRole("button", { name: "应用" }).click();

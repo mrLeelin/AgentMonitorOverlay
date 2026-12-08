@@ -2,7 +2,7 @@ import { selectSettingsPage } from "../support/settings.js";
 import { existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
-import type { StateSnapshot, StudioSettings, Task, Topic, Workspace } from "@amo-studio/protocol";
+import type { SessionForkOptions, StateSnapshot, StudioSettings, Task, Topic, Workspace } from "@amo-studio/protocol";
 import { expectDraftProject, expectDraftTopic, pickDraftProject, pickDraftTopic } from "../support/newtask.js";
 import { launchStudio, screenshot, type Studio } from "../support/studio.js";
 
@@ -18,6 +18,83 @@ async function registerWorkspaces(s: Studio, names: string[]): Promise<Workspace
   for (const name of names) out.push(await s.api<Workspace>("POST", "/api/workspaces", { path: s.workspace(name) }));
   return out;
 }
+
+test("新建任务可搜索分支，回车选择后再应用", async () => {
+  studio = await launchStudio({ taskSidebar: false });
+  const { app, page } = studio;
+  const [workspace] = await registerWorkspaces(studio, ["Branch search"]);
+  const git: NonNullable<SessionForkOptions["git"]> = {
+    branch: "main", head: "0123456789abcdef", branches: [
+      "main", ...Array.from({ length: 25 }, (_, i) => `Bugfix/Lin/${i}_修复加载`), "Feature/Lin/Ball_弹球", "Feature/Lin/BallLevel_关卡",
+    ],
+  };
+  await page.route(`**/api/workspaces/${workspace!.id}/git-options`, (route) => route.fulfill({ json: { git } }));
+  await page.evaluate(() => {
+    localStorage.setItem("amo.taskDraft", JSON.stringify({ pick: { profileId: "codex-mock", model: null } }));
+    document.documentElement.dataset.theme = "dark";
+  });
+  await page.getByRole("button", { name: "+ 新任务" }).click();
+  await pickDraftProject(page, workspace!.name);
+  const trigger = page.getByTestId("draft-worktree-open");
+  await trigger.click();
+  const dialog = page.getByRole("dialog", { name: "分支与工作树" });
+  const branch = dialog.getByRole("button", { name: /^分支：/ });
+  const search = page.getByRole("combobox", { name: "搜索分支" });
+  const options = page.getByRole("listbox", { name: "分支" }).getByRole("option");
+  const worktree = dialog.getByRole("switch", { name: "新建工作树" });
+  await expect(branch).toHaveText("main");
+  await branch.click();
+  await expect(search).toBeFocused();
+  await expect(options).toHaveCount(git.branches.length);
+  await expect(options.first()).toHaveAttribute("aria-selected", "true");
+  await screenshot(app, "studio", "newtask-branch-search", page);
+  await search.fill("找不到的分支");
+  await expect(page.getByText("没有匹配的分支", { exact: true })).toBeVisible();
+  await search.press("Enter");
+  await expect(search).toBeFocused();
+  await search.press("Escape");
+  await expect(search).toBeHidden();
+  await expect(branch).toBeFocused();
+  await expect(branch).toHaveText("main");
+  await expect(worktree).not.toBeChecked();
+
+  await app.evaluate(({ BrowserWindow }, url) => {
+    BrowserWindow.getAllWindows().find((window) => window.webContents.getURL() === url)!.setSize(960, 600);
+  }, page.url());
+  await page.evaluate(() => { document.documentElement.dataset.theme = "light"; });
+  await branch.click();
+  await expect(search).toHaveValue("");
+  await search.fill("  LIN/bALL  ");
+  await expect(options).toHaveText(["Feature/Lin/Ball_弹球", "Feature/Lin/BallLevel_关卡"]);
+  await screenshot(app, "studio", "newtask-branch-search-filtered", page);
+  await search.press("ArrowDown");
+  await search.press("Enter");
+  await expect(search).toBeHidden();
+  await expect(branch).toHaveText("Feature/Lin/BallLevel_关卡");
+  await expect(worktree).toBeChecked();
+  await dialog.getByRole("button", { name: "应用" }).click();
+  await expect(trigger).toHaveAttribute("title", "稀疏工作树 · Feature/Lin/BallLevel_关卡");
+  await trigger.click();
+  await expect(branch).toHaveText("Feature/Lin/BallLevel_关卡");
+  await worktree.uncheck();
+  await expect(branch).toHaveText("main");
+  await dialog.getByRole("button", { name: "应用" }).click();
+  await expect(trigger).toHaveAttribute("aria-pressed", "false");
+
+  git.branch = null;
+  await trigger.click();
+  await expect(branch).toHaveText("0123456（分离）");
+  await branch.click();
+  await search.fill("分离");
+  await expect(options).toHaveText(["0123456（分离）"]);
+  await search.fill("弹球");
+  await options.getByText("Feature/Lin/Ball_弹球", { exact: true }).click();
+  await expect(search).toBeHidden();
+  await expect(branch).toHaveText("Feature/Lin/Ball_弹球");
+  await expect(worktree).toBeChecked();
+  await worktree.uncheck();
+  await expect(branch).toHaveText("0123456（分离）");
+});
 
 test("local lead creation is available only inside a selected topic", async () => {
   studio = await launchStudio();

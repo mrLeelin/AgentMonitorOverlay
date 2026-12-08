@@ -1,8 +1,8 @@
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { SessionForkOptions } from "@amo-studio/protocol";
 import { call, type HostLink } from "../host/client.js";
 import { Modal } from "../lib/Modal.js";
-import { IconBranch, IconCheck, IconFolder, IconWorktree } from "../chat/icons.js";
+import { IconBranch, IconCheck, IconChevronDown, IconFolder, IconSearch, IconWorktree } from "../chat/icons.js";
 import type { WorktreeChoice } from "./draft.js";
 import "./worktree.css";
 
@@ -52,21 +52,18 @@ export function WorktreeDialog({ link, workspaceId, choice, onClose, onApply }: 
               if (!e.target.checked) setBranch(currentBranch);
             }} />
           </label>
-          <label className="worktree-row">
+          <div className="worktree-row">
             <IconBranch />
             <span>分支</span>
             {git.head ? (
-              <select aria-label="分支" title="选择其他分支会开启新建工作树" value={branch} onChange={(e) => {
-                setBranch(e.target.value);
-                if (e.target.value !== currentBranch) setNewWorktree(true);
-              }}>
-                {!git.branch && <option value="">{head}</option>}
-                {git.branches.map((name) => <option value={name} key={name}>{name}</option>)}
-              </select>
+              <BranchPicker branches={git.branch ? git.branches : ["", ...git.branches]} value={branch} headLabel={head} onPick={(name) => {
+                setBranch(name);
+                if (name !== currentBranch) setNewWorktree(true);
+              }} />
             ) : (
               <span className="worktree-value" title={git.branch ?? head}>{git.branch ?? head}</span>
             )}
-          </label>
+          </div>
           {newWorktree && git.head && (
             <label className="worktree-row">
               <IconFolder />
@@ -181,4 +178,88 @@ export function LeadWorktreeDialog({ link, workspaceId, enabled, selectedBranch,
       </div>
     </Modal>
   );
+}
+
+function BranchPicker({ branches, value, headLabel, onPick }: {
+  branches: readonly string[];
+  value: string;
+  headLabel: string;
+  onPick(name: string): void;
+}) {
+  const id = useId();
+  const trigger = useRef<HTMLButtonElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
+  const search = useRef<HTMLInputElement>(null);
+  const list = useRef<HTMLDivElement>(null);
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const [active, setActive] = useState(0);
+  const keyword = query.trim().toLowerCase();
+  const matches = open ? branches.filter((name) => (name || headLabel).toLowerCase().includes(keyword)) : [];
+  const activeId = matches[active] === undefined ? undefined : `${id}-option-${active}`;
+
+  useEffect(() => {
+    if (activeId) list.current?.children[active]?.scrollIntoView({ block: "nearest" });
+  }, [active, activeId, query]);
+
+  function close() {
+    panel.current?.hidePopover();
+    trigger.current?.focus({ preventScroll: true });
+  }
+
+  function pick(name: string) {
+    onPick(name);
+    close();
+  }
+
+  return <>
+    <button ref={trigger} type="button" className="worktree-branch-trigger" popoverTarget={id} aria-expanded={open} aria-controls={id}
+      aria-haspopup="dialog" aria-label={`分支：${value || headLabel}`} title={value || headLabel}
+      onClick={() => {
+        if (!panel.current?.matches(":popover-open")) {
+          setQuery("");
+          setActive(Math.max(0, branches.indexOf(value)));
+        }
+      }}>
+      <span>{value || headLabel}</span><IconChevronDown />
+    </button>
+    <div ref={panel} id={id} popover="auto" className="worktree-branch-picker" role="dialog" aria-label="选择分支"
+      onToggle={(e) => {
+        const shown = e.newState === "open";
+        setOpen(shown);
+        if (shown) search.current?.focus({ preventScroll: true });
+      }}
+      onBlur={(e) => {
+        if (e.relatedTarget && e.relatedTarget !== trigger.current && !e.currentTarget.contains(e.relatedTarget)) e.currentTarget.hidePopover();
+      }}>
+      <div className="worktree-branch-search">
+        <IconSearch />
+        <input ref={search} type="text" role="combobox" autoComplete="off" spellCheck={false}
+          aria-label="搜索分支" aria-expanded={open} aria-controls={`${id}-list`} aria-activedescendant={activeId} aria-autocomplete="list"
+          placeholder="搜索分支…" value={query} onChange={(e) => { setQuery(e.target.value); setActive(0); }}
+          onKeyDown={(e) => {
+            if (e.nativeEvent.isComposing) { e.stopPropagation(); return; }
+            if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+              e.preventDefault();
+              if (matches.length) setActive((active + (e.key === "ArrowDown" ? 1 : -1) + matches.length) % matches.length);
+            } else if (e.key === "Enter" || e.key === "Escape") {
+              e.preventDefault();
+              e.stopPropagation();
+              if (e.key === "Escape") close();
+              else if (matches[active] !== undefined) pick(matches[active]);
+            }
+          }} />
+      </div>
+      <div ref={list} id={`${id}-list`} className="worktree-branch-list" role="listbox" aria-label="分支">
+        {matches.map((name, index) => (
+          <button key={name} id={`${id}-option-${index}`} type="button" role="option" tabIndex={-1}
+            className="worktree-branch-option" aria-selected={name === value} data-active={index === active}
+            title={name || headLabel} onMouseDown={(e) => e.preventDefault()} onClick={() => pick(name)}>
+            <IconBranch /><span>{name || headLabel}</span>{name === value && <IconCheck />}
+          </button>
+        ))}
+      </div>
+      {open && !matches.length && <div className="worktree-branch-empty" role="status">没有匹配的分支</div>}
+    </div>
+  </>;
 }
