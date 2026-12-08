@@ -325,13 +325,13 @@ for (const useWorktree of [true, false]) test(`keeps a manual Plane job in its $
     async function deliver(round: number) {
       await settled(worker.id);
       await writeFile(join(worker.cwd!, "sample.txt"), `Release notes, revision ${round}\n`);
-      await runTool(worker.id, "task_submit_result", { summary: `已改文案第 ${round} 版`, verification: "已逐行检查 sample.txt" });
+      await runTool(worker.id, "task_submit_result", { summary: `已改文案第 ${round} 版`, verification: "已逐行检查 sample.txt", acceptanceChecks: [{ criterion: `改文案第 ${round} 版`, status: "verified", detail: "已逐行检查 sample.txt" }] });
       const leaf = await resultIn(own, worker.taskId!, "submitted", 25_000, previousLeaf);
       await settled(worker.id);
       await runTool(lead.id, "task_review_result", { resultId: leaf.id, accept: true, review: "已核对执行目录" });
       await resultIn(own, worker.taskId!, "accepted", 25_000, previousLeaf);
       previousLeaf = leaf.id;
-      await runTool(lead.id, "task_submit_result", { summary: `交付第 ${round} 版发布说明`, verification: "请打开执行工程，检查 sample.txt。" });
+      await runTool(lead.id, "task_submit_result", { summary: `交付第 ${round} 版发布说明`, verification: "请打开执行工程，检查 sample.txt。", acceptanceChecks: [{ criterion: `交付第 ${round} 版发布说明`, status: "verified", detail: "请打开执行工程，检查 sample.txt。" }] });
       const result = await resultIn(own, rootId, "submitted", 25_000, previousRoot);
       previousRoot = result.id;
       await settled(lead.id);

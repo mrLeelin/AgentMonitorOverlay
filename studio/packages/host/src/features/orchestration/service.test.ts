@@ -66,7 +66,7 @@ describe("managed delivery workflow", () => {
     store.db.prepare("UPDATE tasks SET created_at = ? WHERE id = ?").run("2026-01-01T00:00:00.000Z", branch.id);
     const workSession = session(worker), evidence = { taskId: worker.id, sessionId: workSession.id, cwd: folder, baseCommit: "mock-base" };
     service.orchestration.verifyWorktrees = (_task, _session, input) => input ? [evidence] : undefined;
-    const result = service.orchestration.submit(workSession.id, "摘要正文", "有完整记录", { worktrees: [evidence] });
+    const result = service.orchestration.submit(workSession.id, "摘要正文", "有完整记录", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }], worktrees: [evidence] });
     service.orchestration.review(manager.id, result.id, true, "已核对");
     const page = service.orchestration.workflowSummaryPage(top.id, { limit: 1 }, summaryInputs);
     expect(page).toMatchObject({ rootTaskId: top.id, parentTaskId: null, counts: { directTasks: 2, executionTasks: 2, acceptedExecutionTasks: 1 }, pendingUserReviewResultId: null });
@@ -97,17 +97,17 @@ describe("managed delivery workflow", () => {
     const oldManager = session(top), currentManager = session(top), worker = session(branch);
     const terms = new Map([[top.id, termFor(top, currentManager.id, "接任的机器人", 2)], [branch.id, termFor(branch, worker.id, "提交的机器人")]]);
     setTerms(terms);
-    const result = service.orchestration.submit(worker.id, "中控汇总", "隔离验证");
+    const result = service.orchestration.submit(worker.id, "中控汇总", "隔离验证", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }] });
     expect(result.submittedByLead).toEqual({ termId: terms.get(branch.id)!.termId, generation: 1, botId: "提交的机器人", name: "提交的机器人" });
     expect(() => service.orchestration.review(oldManager.id, result.id, true, "旧会话")).toThrow(/任期/);
     terms.set(branch.id, termFor(branch, session(branch).id, "另一位机器人", 2));
     terms.set(top.id, termFor(top, currentManager.id, "提交的机器人", 3));
     expect(() => service.orchestration.review(currentManager.id, result.id, true, "同一机器人")).toThrow(/需要另一位主控验收/);
-    expect(() => service.orchestration.submit(worker.id, "中控汇总", "隔离验证")).toThrow(/任期/);
+    expect(() => service.orchestration.submit(worker.id, "中控汇总", "隔离验证", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }] })).toThrow(/任期/);
     terms.set(top.id, termFor(top, currentManager.id, "接任的机器人", 4));
     const accepted = service.orchestration.review(currentManager.id, result.id, true, "现任通过");
     expect(accepted).toMatchObject({ id: result.id, state: "accepted", submittedByLead: result.submittedByLead });
-    const final = service.orchestration.submit(currentManager.id, "根交付", "全部下辖已核对");
+    const final = service.orchestration.submit(currentManager.id, "根交付", "全部下辖已核对", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }] });
     expect(service.orchestration.workflowSummaryPage(top.id, {}, summaryInputs).pendingUserReviewResultId).toBe(final.id);
   });
 
@@ -115,11 +115,11 @@ describe("managed delivery workflow", () => {
     delivery();
     const top = task("总主控", true), worker = task("执行", false, top.id), executing = session(worker);
     const fault = vi.spyOn(service.tasks, "updateTask").mockImplementationOnce(() => { throw new Error("模拟状态写入失败"); });
-    expect(() => service.orchestration.submit(executing.id, "摘要", "证据")).toThrow(/状态写入失败/);
+    expect(() => service.orchestration.submit(executing.id, "摘要", "证据", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }] })).toThrow(/状态写入失败/);
     expect(service.orchestration.results(worker.id)).toEqual([]);
     expect(service.orchestration.workflow(top.id).deliveryNotices).toEqual([]);
     fault.mockRestore();
-    const result = service.orchestration.submit(executing.id, "摘要", "证据");
+    const result = service.orchestration.submit(executing.id, "摘要", "证据", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }] });
     expect(service.orchestration.results(worker.id)).toEqual([result]);
   });
 
@@ -127,11 +127,11 @@ describe("managed delivery workflow", () => {
     delivery();
     const top = task("总主控", true), branch = task("中控", true, top.id), child = task("下辖执行", false, branch.id);
     const manager = session(top), coordinator = session(branch), worker = session(child);
-    const result = service.orchestration.submit(worker.id, "执行交付", "证据");
+    const result = service.orchestration.submit(worker.id, "执行交付", "证据", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }] });
     service.orchestration.review(coordinator.id, result.id, true, "逐层通过");
-    const middle = service.orchestration.submit(coordinator.id, "中控汇总", "证据");
+    const middle = service.orchestration.submit(coordinator.id, "中控汇总", "证据", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }] });
     service.orchestration.review(manager.id, middle.id, true, "直属通过");
-    const final = service.orchestration.submit(manager.id, "最终交付", "证据");
+    const final = service.orchestration.submit(manager.id, "最终交付", "证据", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }] });
     expect(service.orchestration.workflowSummaryPage(top.id, {}, summaryInputs).pendingUserReviewResultId).toBe(final.id);
     service.sharedContext.setPrerequisites(child.id, ["新的前置交付"]);
     const stale = service.orchestration.workflowSummaryPage(top.id, {}, summaryInputs);
@@ -144,10 +144,10 @@ describe("managed delivery workflow", () => {
     delivery();
     const top = task("总主控", true), other = task("另一棵树", true), child = task("下辖执行", false, top.id);
     const manager = session(top), receiving = session(other), worker = session(child);
-    const deliveryResult = service.orchestration.submit(worker.id, "执行交付", "隔离证据");
+    const deliveryResult = service.orchestration.submit(worker.id, "执行交付", "隔离证据", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }] });
     service.orchestration.review(manager.id, deliveryResult.id, true, "直属通过");
-    const first = service.orchestration.submit(manager.id, "原根汇总", "包含执行证据");
-    const second = service.orchestration.submit(receiving.id, "接收根汇总", "原有目标完成");
+    const first = service.orchestration.submit(manager.id, "原根汇总", "包含执行证据", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }] });
+    const second = service.orchestration.submit(receiving.id, "接收根汇总", "原有目标完成", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }] });
     for (const rootResult of [first, second]) service.orchestration.reviewByUser(rootResult.taskId, rootResult.id, true, "人工通过");
     service.tasks.setManager(child.id, other.id);
     for (const rootResult of [first, second]) {
@@ -163,7 +163,7 @@ describe("managed delivery workflow", () => {
     service.sessions.inbox.pause(replacement.id);
     const terms = new Map([[top.id, termFor(top, original.id, "第一位机器人")]]);
     setTerms(terms);
-    const results = [task("任务一", false, top.id), task("任务二", false, top.id)].map((child) => service.orchestration.submit(session(child).id, "摘要", "证据"));
+    const results = [task("任务一", false, top.id), task("任务二", false, top.id)].map((child) => service.orchestration.submit(session(child).id, "摘要", "证据", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }] }));
     await vi.waitFor(() => expect(service.sessions.inbox.held(original.id)).toHaveLength(1));
     const old = service.sessions.inbox.held(original.id)[0]!;
     expect(old).toMatchObject({ text: expect.stringContaining("2 个任务") });
@@ -256,7 +256,7 @@ describe("managed delivery workflow", () => {
     }
     expect(send).not.toHaveBeenCalled();
     expect(store.findItems(coordinator.id, "agent", {})).toHaveLength(3);
-    const result = service.orchestration.submit(coordinator.id, "开发汇总", "验证通过");
+    const result = service.orchestration.submit(coordinator.id, "开发汇总", "验证通过", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }] });
     await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(1));
     expect(send).toHaveBeenCalledWith(expect.any(String), expect.stringContaining(result.id), undefined, expect.any(String), expect.objectContaining({ purpose: "notification" }));
   });
@@ -281,7 +281,7 @@ describe("managed delivery workflow", () => {
     await Promise.resolve();
     expect(restarted.sessions.inbox.held(manager.id)).toHaveLength(0);
     expect(() => restarted.sessions.inbox.checkSource(store.getItem("old-notice")!)).toThrow(/管理通知/);
-    const result = restarted.orchestration.submit(coordinator.id, "汇总", "验证通过");
+    const result = restarted.orchestration.submit(coordinator.id, "汇总", "验证通过", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }] });
     await vi.waitFor(() => expect(restarted.sessions.inbox.held(manager.id)).toHaveLength(1));
     expect(restarted.sessions.inbox.held(manager.id)[0]).toMatchObject({ text: expect.stringContaining(result.id) });
   });
@@ -289,10 +289,10 @@ describe("managed delivery workflow", () => {
   it("reads only the latest pending deliveries while preserving full history and stale accepted evidence", () => {
     delivery();
     const top = task("总主控", true), manager = session(top), child = task("执行", false, top.id), worker = session(child);
-    const first = service.orchestration.submit(worker.id, "初稿", "待修订");
+    const first = service.orchestration.submit(worker.id, "初稿", "待修订", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }] });
     service.orchestration.review(manager.id, first.id, false, "补充验证");
     expect(service.orchestration.workflow(top.id, "pending").results.map((r) => r.id)).toEqual([first.id]);
-    const second = service.orchestration.submit(worker.id, "修订", "验证通过");
+    const second = service.orchestration.submit(worker.id, "修订", "验证通过", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }] });
     expect(service.orchestration.workflow(top.id, "pending").results.map((r) => r.id)).toEqual([second.id]);
     service.orchestration.review(manager.id, second.id, true, "通过");
     expect(service.orchestration.workflow(top.id, "pending").results).toEqual([]);
@@ -308,9 +308,9 @@ describe("managed delivery workflow", () => {
     const top = task("总主控", true), manager = session(top), child = task("执行", false, top.id), worker = session(child);
     const waiting = task("下游未开工", false, top.id), unrelated = task("同专题非下辖");
     service.canvases.canvasAddDependency(child.id, waiting.id);
-    const first = service.orchestration.submit(worker.id, "初稿", "补测");
+    const first = service.orchestration.submit(worker.id, "初稿", "补测", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }] });
     service.orchestration.review(manager.id, first.id, false, "退回");
-    const submitted = service.orchestration.submit(worker.id, "摘要正文".repeat(2000), "验证正文".repeat(2000));
+    const submitted = service.orchestration.submit(worker.id, "摘要正文".repeat(2000), "验证正文".repeat(2000), { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }] });
     const accepted = service.orchestration.review(manager.id, submitted.id, true, "通过");
     const tools = amoToolsFor(service, { sessionId: manager.id });
     const workflow = tools.find((t) => t.name === "task_workflow")!;
@@ -337,9 +337,9 @@ describe("managed delivery workflow", () => {
   it("pages complete result JSON, preserves tails and history, and follows the current readable subtree", async () => {
     delivery();
     const top = task("总主控", true), manager = session(top), child = task("执行", false, top.id), worker = session(child);
-    const first = service.orchestration.submit(worker.id, "摘要😀".repeat(1800) + "摘要尾部", "验证".repeat(4500) + "证据尾部");
+    const first = service.orchestration.submit(worker.id, "摘要😀".repeat(1800) + "摘要尾部", "验证".repeat(4500) + "证据尾部", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }] });
     const returned = service.orchestration.review(manager.id, first.id, false, "退回尾部");
-    const latest = service.orchestration.submit(worker.id, "新版", "新版证据");
+    const latest = service.orchestration.submit(worker.id, "新版", "新版证据", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }] });
     const read = amoToolsFor(service, { sessionId: manager.id }).find((t) => t.name === "task_read_result")!;
     let offset: number | null = 0, text = "";
     while (offset !== null) {
@@ -366,10 +366,10 @@ describe("managed delivery workflow", () => {
   it("adds later deliveries to a held batch and retains it across a Host reconstruction", async () => {
     const top = task("总主控", true), manager = session(top);
     store.updateSession(manager.id, { status: "running" });
-    const first = service.orchestration.submit(session(task("第一项", false, top.id)).id, "完成一", "证据一");
+    const first = service.orchestration.submit(session(task("第一项", false, top.id)).id, "完成一", "证据一", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }] });
     await vi.waitFor(() => expect(service.sessions.inbox.held(manager.id)).toHaveLength(1));
     const original = service.sessions.inbox.held(manager.id)[0]!;
-    const second = service.orchestration.submit(session(task("第二项", false, top.id)).id, "完成二", "证据二");
+    const second = service.orchestration.submit(session(task("第二项", false, top.id)).id, "完成二", "证据二", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }] });
     await vi.waitFor(() => expect(service.sessions.inbox.held(manager.id)[0]).toMatchObject({ text: expect.stringContaining(second.id) }));
     expect(service.sessions.inbox.held(manager.id)).toHaveLength(1);
     expect(service.sessions.inbox.held(manager.id)[0]).toMatchObject({ text: expect.stringContaining(first.id) });
@@ -384,7 +384,7 @@ describe("managed delivery workflow", () => {
     const top = task("总主控", true), manager = session(top);
     store.updateSession(manager.id, { status: "running" });
     const workers = Array.from({ length: 10 }, (_, index) => session(task(`执行${index}`, false, top.id)));
-    const results = workers.map((worker) => service.orchestration.submit(worker.id, "完成", "验证通过"));
+    const results = workers.map((worker) => service.orchestration.submit(worker.id, "完成", "验证通过", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }] }));
     await vi.waitFor(() => expect(service.sessions.inbox.held(manager.id)).toHaveLength(1));
     const [message] = service.sessions.inbox.held(manager.id);
     expect(message).toMatchObject({ text: expect.stringContaining("10 个任务") });
@@ -392,7 +392,7 @@ describe("managed delivery workflow", () => {
     expect(() => service.sessions.inbox.checkSource(store.getItem(message!.id)!)).not.toThrow();
     service.orchestration.review(manager.id, results[9]!.id, true, "通过");
     expect(() => service.sessions.inbox.checkSource(store.getItem(message!.id)!)).toThrow(/管理通知/);
-    service.orchestration.submit(manager.id, "最终汇总", "全部检查通过");
+    service.orchestration.submit(manager.id, "最终汇总", "全部检查通过", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }] });
     service.publish({ type: "session.upserted", session: store.updateSession(manager.id, { status: "idle" }) });
     await service.sessions.inbox.flush(manager.id);
     expect(service.orchestration.results(top.id).at(-1)?.state).toBe("submitted");
@@ -416,7 +416,7 @@ describe("managed delivery workflow", () => {
     const send = delivery(), top = task("主控", true), manager = session(top), child = task("执行", false, top.id), worker = session(child);
     const tools = amoToolsFor(service, { sessionId: manager.id });
     const markdown = "验证过程".repeat(2000) + "验证尾部";
-    const result = service.orchestration.submit(worker.id, "摘要".repeat(4200), markdown);
+    const result = service.orchestration.submit(worker.id, "摘要".repeat(4200), markdown, { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }] });
     await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(1));
     expect(send.mock.calls[0]![1].length).toBeLessThan(650);
     const pending = tools.find((t) => t.name === "task_workflow")!;
@@ -446,7 +446,7 @@ describe("managed delivery workflow", () => {
     const top = task("主控", true), manager = session(top), merge = task("接入", false, top.id);
     const results = Array.from({ length: 10 }, (_, index) => {
       const source = task(`前置 ${index}`, false, top.id);
-      const submitted = service.orchestration.submit(session(source).id, "结论".repeat(450), "详细验证");
+      const submitted = service.orchestration.submit(session(source).id, "结论".repeat(450), "详细验证", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }] });
       service.orchestration.review(manager.id, submitted.id, true, "验收通过");
       service.canvases.canvasAddDependency(source.id, merge.id);
       return submitted;
@@ -476,19 +476,19 @@ describe("managed delivery workflow", () => {
     const send = delivery();
     const top = task("游戏总主控", true), audio = task("音效负责人", true, top.id), coin = task("投币音效", false, audio.id);
     const topSession = session(top), audioSession = session(audio), coinSession = session(coin);
-    expect(() => service.orchestration.submit(topSession.id, "全部完成", "检查过")).toThrow(/先验收/);
-    const first = service.orchestration.submit(coinSession.id, "生成投币音效", "试听：爆音");
+    expect(() => service.orchestration.submit(topSession.id, "全部完成", "检查过", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }] })).toThrow(/先验收/);
+    const first = service.orchestration.submit(coinSession.id, "生成投币音效", "试听：爆音", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }] });
     expect(store.getTask(coin.id)?.column).toBe("review");
     await vi.waitFor(() => expect(send).toHaveBeenCalledWith(audioSession.id, expect.stringContaining(first.id), undefined, `i-${first.id}-submit`, { purpose: "notification" }));
     const returned = service.orchestration.review(audioSession.id, first.id, false, "去掉爆音");
     expect(returned.state).toBe("returned");
     await vi.waitFor(() => expect(send).toHaveBeenCalledWith(coinSession.id, expect.stringContaining("去掉爆音"), undefined, `i-${first.id}-return`, { purpose: "work" }));
-    const second = service.orchestration.submit(coinSession.id, "修复投币音效", "试听无爆音，时长0.3秒");
+    const second = service.orchestration.submit(coinSession.id, "修复投币音效", "试听无爆音，时长0.3秒", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }] });
     expect(() => service.orchestration.review(audioSession.id, first.id, true, "通过")).toThrow(/最新/);
     service.orchestration.review(audioSession.id, second.id, true, "试听通过");
-    const audioResult = service.orchestration.submit(audioSession.id, "音效工作完成", "资源存在并试听通过");
+    const audioResult = service.orchestration.submit(audioSession.id, "音效工作完成", "资源存在并试听通过", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }] });
     service.orchestration.review(topSession.id, audioResult.id, true, "集成后试听通过");
-    const final = service.orchestration.submit(topSession.id, "游戏交付完成", "运行验证通过，附截图");
+    const final = service.orchestration.submit(topSession.id, "游戏交付完成", "运行验证通过，附截图", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }] });
     expect(final.state).toBe("submitted");
     expect(store.getTask(top.id)?.column).toBe("review");
     expect(service.orchestration.reviewByUser(top.id, final.id, true, "用户集成验收通过").state).toBe("accepted");
@@ -499,8 +499,8 @@ describe("managed delivery workflow", () => {
   it("deduplicates submissions and notifications and prevents bypassing acceptance with task_update", async () => {
     const send = delivery(), top = task("总主控", true), child = task("逻辑", false, top.id);
     session(top); const worker = session(child);
-    const first = service.orchestration.submit(worker.id, "完成", "验证通过");
-    expect(service.orchestration.submit(worker.id, "完成", "验证通过").id).toBe(first.id);
+    const first = service.orchestration.submit(worker.id, "完成", "验证通过", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }] });
+    expect(service.orchestration.submit(worker.id, "完成", "验证通过", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }] }).id).toBe(first.id);
     await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(1));
     const update = amoToolsFor(service, { sessionId: worker.id }).find((t) => t.name === "task_update")!;
     expect(await update.run({ column: "done" })).toHaveProperty("isError", true);
@@ -547,7 +547,7 @@ describe("managed delivery workflow", () => {
     const send = delivery(), top = task("总主控", true), child = task("逻辑", false, top.id);
     const manager = session(top), worker = session(child);
     store.updateSession(worker.id, { status: "running" });
-    const result = service.orchestration.submit(worker.id, "完成", "验证通过");
+    const result = service.orchestration.submit(worker.id, "完成", "验证通过", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }] });
     expect(() => service.orchestration.review(manager.id, result.id, true, "通过")).toThrow(/仍在工作/);
     await Promise.resolve();
     expect(send).not.toHaveBeenCalled();
@@ -555,22 +555,22 @@ describe("managed delivery workflow", () => {
     service.publish({ type: "session.upserted", session: store.getSession(worker.id)! });
     await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(1));
     service.orchestration.review(manager.id, result.id, true, "通过");
-    service.orchestration.submit(manager.id, "总交付", "集成通过");
+    service.orchestration.submit(manager.id, "总交付", "集成通过", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }] });
     service.tasks.updateTask(child.id, { column: "doing" });
     expect(store.getTask(top.id)?.column).toBe("doing");
     expect(service.orchestration.results(top.id).at(-1)?.state).toBe("returned");
-    expect(() => service.orchestration.submit(manager.id, "总交付", "集成通过")).toThrow(/先验收/);
+    expect(() => service.orchestration.submit(manager.id, "总交付", "集成通过", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }] })).toThrow(/先验收/);
   });
 
   it("rejects sibling and stale managers, requiring a fresh submission after a transfer", () => {
     delivery();
     const top = task("总主控", true), a = task("资源", true, top.id), b = task("音效", true, top.id), child = task("执行", false, a.id);
     const sa = session(a), sb = session(b), sc = session(child); session(top);
-    const result = service.orchestration.submit(sc.id, "完成", "验证通过");
+    const result = service.orchestration.submit(sc.id, "完成", "验证通过", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }] });
     expect(() => service.orchestration.review(sb.id, result.id, true, "通过")).toThrow(/不属于/);
     service.tasks.updateTask(child.id, { managerTaskId: b.id });
     expect(() => service.orchestration.review(sa.id, result.id, true, "通过")).toThrow(/不属于/);
-    const resubmitted = service.orchestration.submit(sc.id, "完成", "验证通过");
+    const resubmitted = service.orchestration.submit(sc.id, "完成", "验证通过", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }] });
     expect(resubmitted.managerTaskId).toBe(b.id);
     expect(resubmitted.id).not.toBe(result.id);
     expect(service.orchestration.review(sb.id, resubmitted.id, true, "确认通过").state).toBe("accepted");
@@ -591,7 +591,7 @@ describe("managed delivery workflow", () => {
     expect(escalate.routedToTaskId).toBe(top.id);
     const humanQuestion = service.collab.requestDecisionFromSession(st.id, "游戏美术风格", ["卡通", "写实"]);
     expect(humanQuestion.routedToTaskId).toBeUndefined();
-    expect(() => service.orchestration.submit(sc.id, "完成", "验证通过")).toThrow(/业务问题/);
+    expect(() => service.orchestration.submit(sc.id, "完成", "验证通过", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }] })).toThrow(/业务问题/);
     service.collab.answerDecision(humanQuestion.id, "卡通");
     service.orchestration.answerDecision(st.id, escalate.id, "卡通");
     expect(service.orchestration.answerDecision(sm.id, question.id, "卡通").answer).toBe("卡通");
@@ -602,7 +602,7 @@ describe("managed delivery workflow", () => {
     const top = task("总主控", true), child = task("执行", false, top.id);
     const manager = session(top), worker = session(child);
     store.updateSession(manager.id, { status: "running" });
-    const result = service.orchestration.submit(worker.id, "完成", "验证通过");
+    const result = service.orchestration.submit(worker.id, "完成", "验证通过", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }] });
     await vi.waitFor(() => expect(service.sessions.inbox.held(manager.id)).toHaveLength(1));
     const runtime = new CodexRuntime({ store, servers, profiles });
     const restarted = new HostService(store, runtime, profiles, { commonDir: join(folder, "common") });
@@ -615,7 +615,7 @@ describe("managed delivery workflow", () => {
     const top = task("总主控", true), other = task("另一个主控", true), child = task("执行", false, top.id);
     const manager = session(top), worker = session(child);
     store.updateSession(manager.id, { status: "running" });
-    const result = service.orchestration.submit(worker.id, "完成", "验证通过");
+    const result = service.orchestration.submit(worker.id, "完成", "验证通过", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }] });
     await vi.waitFor(() => expect(service.sessions.inbox.held(manager.id)).toHaveLength(1));
     service.tasks.updateTask(child.id, { managerTaskId: other.id });
     expect(store.getItem(`i-${result.id}-submit`)).toHaveProperty("delivery", "expired");
@@ -630,7 +630,7 @@ describe("managed delivery workflow", () => {
     const top = task("总主控", true), child = task("执行", false, top.id);
     const old = session(top), worker = session(child);
     store.updateSession(old.id, { status: "running" });
-    const result = service.orchestration.submit(worker.id, "完成", "验证通过");
+    const result = service.orchestration.submit(worker.id, "完成", "验证通过", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }] });
     await vi.waitFor(() => expect(service.sessions.inbox.held(old.id)).toHaveLength(1));
     store.updateSession(old.id, { writer: "archived" });
     const next = session(top);
@@ -645,7 +645,7 @@ describe("managed delivery workflow", () => {
     const top = task("总主控", true), child = task("执行", false, top.id);
     session(top); const worker = session(child);
     const put = vi.spyOn(service.sessions.inbox, "put").mockRejectedValue(new Error("runtime unavailable"));
-    service.orchestration.submit(worker.id, "完成", "验证通过");
+    service.orchestration.submit(worker.id, "完成", "验证通过", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }] });
     await vi.waitFor(() => expect(service.orchestration.workflow(top.id).deliveryIssues).toEqual([expect.objectContaining({ detail: "Error: runtime unavailable" })]));
     service.tasks.updateTask(child.id, { title: "执行改名" });
     await Promise.resolve();
@@ -664,7 +664,7 @@ describe("managed delivery workflow", () => {
     const changed = service.sharedContext.save(manager.id, { rootTaskId: top.id, title: "共同需求", baseRevision: first.revision, body: "五枚投币", changeNote: "调整数量", sources: [{ kind: "user_requirement", source: "用户明确调整" }] });
     service.sharedContext.publishVersion(manager.id, changed.id, changed.revision);
     service.sharedContext.apply(manager.id, { contextId: first.id, version: 2, taskIds: [child.id] });
-    const result = service.orchestration.submit(worker.id, "资源完成", "素材检查通过");
+    const result = service.orchestration.submit(worker.id, "资源完成", "素材检查通过", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }] });
     expect(result).toMatchObject({ state: "submitted", contextBasis: { contextId: first.id, version: 1 }, contextMismatch: expect.any(String) });
     expect(() => service.orchestration.review(manager.id, result.id, true, "通过")).toThrow(/contextExplanation/);
     expect(service.orchestration.results(child.id).at(-1)?.state).toBe("submitted");
@@ -679,7 +679,7 @@ describe("managed delivery workflow", () => {
     const top = task("总主控", true), manager = session(top);
     requireNextRootVersion(manager.id, top.id);
     service.publish({ type: "session.upserted", session: store.updateSession(manager.id, { status: "running" }) });
-    const result = service.orchestration.submit(manager.id, "最终汇总", "隔离检查通过");
+    const result = service.orchestration.submit(manager.id, "最终汇总", "隔离检查通过", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }] });
     expect(result.state).toBe("submitted");
     expect(store.getTask(top.id)?.column).toBe("review");
     expect(() => service.orchestration.review(manager.id, result.id, true, "通过")).toThrow(/不能自行验收/);
@@ -710,7 +710,7 @@ describe("managed delivery workflow", () => {
     requireNextRootVersion(manager.id, top.id);
     service.publish({ type: "session.upserted", session: store.updateSession(manager.id, { status: "running" }) });
     service.publish({ type: "session.upserted", session: store.updateSession(other.id, { status: "running" }) });
-    const result = service.orchestration.submit(manager.id, "最终汇总", "隔离检查通过");
+    const result = service.orchestration.submit(manager.id, "最终汇总", "隔离检查通过", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }] });
     expect(() => service.orchestration.reviewByUser(top.id, result.id, true, "通过", "逐条核对通过")).toThrow(/仍在工作/);
     expect(service.orchestration.results(top.id).at(-1)?.state).toBe("submitted");
   });
@@ -721,7 +721,7 @@ describe("managed delivery workflow", () => {
     const owner = mode === "root" ? top : task("执行", false, top.id), worker = mode === "root" ? manager : session(owner);
     if (mode === "root") requireNextRootVersion(manager.id, top.id);
     const blocking = mode === "root" ? session(top) : worker;
-    const result = service.orchestration.submit(worker.id, "交付", "隔离验证");
+    const result = service.orchestration.submit(worker.id, "交付", "隔离验证", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }] });
     const transaction = store.transaction.bind(store);
     vi.spyOn(store, "transaction").mockImplementationOnce((fn) => {
       // A worker or another root session begins after the initial activity check.
@@ -741,7 +741,7 @@ describe("managed delivery workflow", () => {
     service.sharedContext.apply(manager.id, { contextId: first.id, version: 1, taskIds: [child.id] });
     service.sharedContext.getForSession(worker.id);
     service.sharedContext.adopt(worker.id, { contextId: first.id, version: 1 });
-    const result = service.orchestration.submit(worker.id, "完成", "按一版验证通过");
+    const result = service.orchestration.submit(worker.id, "完成", "按一版验证通过", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }] });
     const changed = service.sharedContext.save(manager.id, { rootTaskId: top.id, title: "共同需求", baseRevision: first.revision, body: "五枚投币", changeNote: "调整数量", sources: [{ kind: "user_requirement", source: "用户调整" }] });
     service.sharedContext.publishVersion(manager.id, changed.id, changed.revision);
     const transaction = store.transaction.bind(store);
@@ -753,5 +753,38 @@ describe("managed delivery workflow", () => {
     expect(() => service.orchestration.review(manager.id, result.id, true, "通过")).toThrow(/contextExplanation/);
     expect(service.orchestration.results(child.id).at(-1)?.state).toBe("submitted");
     expect(store.getTask(child.id)?.column).toBe("review");
+  });
+
+  it("requires non-empty acceptanceChecks on submit and blocks manager acceptance of 0-check or failed deliveries", async () => {
+    const send = delivery(), top = task("总主控", true), child = task("HUD", false, top.id);
+    const manager = session(top), worker = session(child);
+    const draft = service.sharedContext.save(manager.id, { rootTaskId: top.id, title: "统一规范", baseRevision: 0, body: "复用公用组件", changeNote: "初版", sources: [{ kind: "user_requirement", source: "知识库" }] });
+    service.sharedContext.publishVersion(manager.id, draft.id, draft.revision);
+
+    expect(() => service.orchestration.submit(worker.id, "完成 HUD", "已测试")).toThrow(/acceptanceChecks/);
+    expect(() => service.orchestration.submit(worker.id, "完成 HUD", "已测试", { acceptanceChecks: [] })).toThrow(/至少提供一条/);
+
+    const failed = service.orchestration.submit(worker.id, "完成 HUD", "已测试", {
+      acceptanceChecks: [
+        { criterion: "复用 WholeProgressRoot", status: "failed", detail: "未接通公用组件" },
+        { criterion: "界面显示", status: "unverified", detail: "待实机核对" },
+      ],
+    });
+    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+    expect(send.mock.calls[0]?.[1]).toContain('"checks":2');
+    expect(send.mock.calls[0]?.[1]).toContain('"failed":1');
+    expect(send.mock.calls[0]?.[1]).toContain('"unverified":1');
+    expect(send.mock.calls[0]?.[1]).toContain('"context":"unbound"');
+
+    // Direct manager cannot accept a delivery that still contains failed checks, but can return it.
+    expect(() => service.orchestration.review(manager.id, failed.id, true, "放行")).toThrow(/failed/);
+    expect(service.orchestration.review(manager.id, failed.id, false, "请先修复公用组件接入").state).toBe("returned");
+
+    // Simulate a legacy stored 0-check submission waiting in review: direct manager cannot accept it.
+    const legacy = { id: "result-legacy-0", taskId: child.id, sessionId: worker.id, managerTaskId: top.id, summary: "旧交付", verification: "旧证据", state: "submitted", createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() };
+    store.setKv(`task-results:${child.id}`, JSON.stringify([...service.orchestration.results(child.id), legacy]));
+    store.updateTask(child.id, { column: "review" });
+    expect(() => service.orchestration.review(manager.id, legacy.id, true, "放行")).toThrow(/缺少逐项验收检查/);
+    expect(service.orchestration.review(manager.id, legacy.id, false, "请补齐 acceptanceChecks").state).toBe("returned");
   });
 });

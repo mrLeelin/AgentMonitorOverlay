@@ -235,7 +235,7 @@ describe("explicit shared requirements", () => {
     expect(service.sharedContext.getForSession(old.id)).toMatchObject({ binding: null, context: null, validBinding: false });
     const { worker, executor } = setup();
     const fork = store.createSession({ ...executor, id: undefined, taskId: worker.id, parentId: executor.id, kind: "fork" });
-    expect(service.orchestration.submit(fork.id, "分支成果", "分支验证")).toMatchObject({ state: "submitted" });
+    expect(service.orchestration.submit(fork.id, "分支成果", "分支验证", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }] })).toMatchObject({ state: "submitted" });
   });
 
   it("refuses stale ordinary inbox text as well as notices after explicit upgrade", () => {
@@ -261,13 +261,13 @@ describe("explicit shared requirements", () => {
     expect(() => service.runtime.startSession(input)).toThrow(/前置任务/);
     service.sharedContext.getForSession(source.id);
     service.sharedContext.adopt(source.id, basis);
-    const result = service.orchestration.submit(source.id, "前置完成", "验证通过");
+    const result = service.orchestration.submit(source.id, "前置完成", "验证通过", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }] });
     service.orchestration.review(lead.id, result.id, true, "通过");
     expect(() => service.sharedContext.assertStartable(worker.id, true)).not.toThrow();
     expect(service.sharedContext.prerequisites(worker.id)).toEqual([result.id]);
     service.sharedContext.getForSession(executor.id);
     service.sharedContext.adopt(executor.id, basis);
-    const downstream = service.orchestration.submit(executor.id, "接入完成", "集成通过");
+    const downstream = service.orchestration.submit(executor.id, "接入完成", "集成通过", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }] });
     const accepted = service.orchestration.review(lead.id, downstream.id, true, "通过");
     expect(service.sharedContext.isResultCurrent(worker.id, accepted)).toBe(true);
     service.tasks.updateTask(prerequisite.id, { column: "doing" });
@@ -283,7 +283,7 @@ describe("explicit shared requirements", () => {
     const next = service.sharedContext.save(lead.id, { ...draft, baseRevision: context.revision, body: "五枚", changeNote: "调整数量" });
     service.sharedContext.publishVersion(lead.id, next.id, next.revision);
     service.sharedContext.apply(lead.id, { ...basis, version: 2, taskIds: [worker.id] });
-    const result = service.orchestration.submit(executor.id, "通用投币图标", "素材验证");
+    const result = service.orchestration.submit(executor.id, "通用投币图标", "素材验证", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }] });
     expect(result.contextMismatch).toBeTruthy();
     service.sharedContext.apply(lead.id, { ...basis, taskIds: [worker.id] });
     expect(service.orchestration.review(lead.id, result.id, true, "明确恢复本任务采用一版").state).toBe("accepted");
@@ -302,7 +302,7 @@ describe("explicit shared requirements", () => {
       const published = service.sharedContext.publishVersion(otherSession.id, saved.id, saved.revision);
       actual = { contextId: published.id, version: 1 };
     }
-    const result = service.orchestration.submit(submitter.id, "成果保留", "实际验证", { contextBasis: actual });
+    const result = service.orchestration.submit(submitter.id, "成果保留", "实际验证", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }], contextBasis: actual });
     expect(result.state).toBe("submitted");
     expect(result.contextMismatch).toBeTruthy();
     expect(() => service.orchestration.review(lead.id, result.id, true, "尝试接受", "差异不影响")).toThrow(/不能通过 contextExplanation 豁免/);
@@ -375,15 +375,15 @@ describe("explicit shared requirements", () => {
     let resultId = "missing-result";
     if (mode === "cross_tree") {
       const other = task("另一管理根", true), otherSession = session(other);
-      resultId = service.orchestration.submit(otherSession.id, "另一树成果", "验证").id;
+      resultId = service.orchestration.submit(otherSession.id, "另一树成果", "验证", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }] }).id;
     }
     if (mode === "returned") {
       const prerequisite = task("被退回前置", false, root.id), source = session(prerequisite);
-      resultId = service.orchestration.submit(source.id, "前置", "验证").id;
+      resultId = service.orchestration.submit(source.id, "前置", "验证", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }] }).id;
       service.orchestration.review(lead.id, resultId, false, "需修改");
     }
     service.sharedContext.setPrerequisites(worker.id, [resultId]);
-    const result = service.orchestration.submit(executor.id, "交付保留", "验证");
+    const result = service.orchestration.submit(executor.id, "交付保留", "验证", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }] });
     expect(result.state).toBe("submitted");
     expect(() => service.orchestration.review(lead.id, result.id, true, "尝试接受", "版本差异不影响")).toThrow(/有效依赖范围内的有效已验收结果/);
     expect(service.orchestration.results(worker.id).at(-1)?.state).toBe("submitted");
@@ -393,7 +393,7 @@ describe("explicit shared requirements", () => {
     const { worker, executor, lead } = setup();
     const peer = task("另一根主控", true), peerSession = session(peer);
     const prerequisite = task("另一树前置", false, peer.id), source = session(prerequisite);
-    const submitted = service.orchestration.submit(source.id, "前置完成", "验证通过");
+    const submitted = service.orchestration.submit(source.id, "前置完成", "验证通过", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }] });
     service.orchestration.review(peerSession.id, submitted.id, true, "通过");
     if (mode !== "unrelated") service.canvases.canvasAddDependency(prerequisite.id, worker.id);
     let resultId = submitted.id;
@@ -406,11 +406,11 @@ describe("explicit shared requirements", () => {
     if (mode === "missing") resultId = "nonexistent-prerequisite-result";
     if (mode === "old" || mode === "returned") {
       service.tasks.updateTask(prerequisite.id, { column: "doing" });
-      const newer = service.orchestration.submit(source.id, "前置重做", "验证通过");
+      const newer = service.orchestration.submit(source.id, "前置重做", "验证通过", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }] });
       service.orchestration.review(peerSession.id, newer.id, mode === "old", mode === "old" ? "通过" : "退回");
     }
     if (mode === "transferred") service.tasks.setManager(prerequisite.id, task("新主控", true).id);
-    const result = service.orchestration.submit(executor.id, "后项完成", "验证通过", { prerequisiteResultIds: [resultId] });
+    const result = service.orchestration.submit(executor.id, "后项完成", "验证通过", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }], prerequisiteResultIds: [resultId] });
     expect(result.contextMismatch).toBeTruthy();
     expect(() => service.orchestration.review(lead.id, result.id, true, "尝试验收", "内容差异已核对")).toThrow(/有效已验收结果/);
     expect(service.sharedContext.isResultCurrent(worker.id, { ...result, state: "accepted" })).toBe(false);
@@ -422,11 +422,11 @@ describe("explicit shared requirements", () => {
     service.sharedContext.getForSession(executor.id); service.sharedContext.adopt(executor.id, basis);
     const peer = task("独立主控", true), peerSession = session(peer);
     const prerequisite = task("独立前置", false, peer.id), source = session(prerequisite);
-    const submitted = service.orchestration.submit(source.id, "前置完成", "验证通过");
+    const submitted = service.orchestration.submit(source.id, "前置完成", "验证通过", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }] });
     service.orchestration.review(peerSession.id, submitted.id, true, "通过");
     service.canvases.canvasAddDependency(prerequisite.id, worker.id);
     expect(() => service.sharedContext.assertStartable(worker.id, true)).toThrow(/前置任务/);
-    const result = service.orchestration.submit(executor.id, "后项完成", "验证通过", { contextBasis: basis, prerequisiteResultIds: [submitted.id] });
+    const result = service.orchestration.submit(executor.id, "后项完成", "验证通过", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }], contextBasis: basis, prerequisiteResultIds: [submitted.id] });
     expect(() => service.orchestration.review(lead.id, result.id, true, "尝试验收", "不同来源已核对")).toThrow(/有效已验收结果/);
     expect(() => service.sharedContext.apply(peerSession.id, { ...basis, taskIds: [worker.id] })).toThrow();
   });
@@ -435,7 +435,7 @@ describe("explicit shared requirements", () => {
     const { worker, executor, lead, basis, draft, context } = setup();
     service.sharedContext.apply(lead.id, { ...basis, taskIds: [worker.id] });
     service.sharedContext.getForSession(executor.id); service.sharedContext.adopt(executor.id, basis);
-    const submitted = service.orchestration.submit(executor.id, "一版成果", "验证");
+    const submitted = service.orchestration.submit(executor.id, "一版成果", "验证", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }] });
     const accepted = service.orchestration.review(lead.id, submitted.id, true, "通过");
     const changed = service.sharedContext.save(lead.id, { ...draft, baseRevision: context.revision, body: "五枚", changeNote: "新要求" });
     service.sharedContext.publishVersion(lead.id, context.id, changed.revision);

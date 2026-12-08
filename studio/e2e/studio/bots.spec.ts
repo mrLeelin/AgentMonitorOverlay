@@ -43,7 +43,7 @@ test("Bot sidebar distinguishes active orders, human requests and submitted resu
   await row(crab).click();
   const working = await appoint(penguin, "work", "先等我补充清单，本轮暂不交付。");
   const waiting = await appoint(turtle, "help", '[[mcp: decision_request {"question":"只改侧栏吗？"}]]');
-  const reviewed = await appoint(octopus, "review", '[[mcp: task_submit_result {"summary":"状态设计完成","verification":"已检查四种状态文案。"}]]');
+  const reviewed = await appoint(octopus, "review", '[[mcp: task_submit_result {"summary":"状态设计完成","verification":"已检查四种状态文案。","acceptanceChecks":[{"criterion":"状态设计","status":"verified","detail":"已检查四种状态文案。"}]}]]');
   const result = await resultIn(own, reviewed.taskId, "submitted", 25_000);
   await expectStatus(turtle, "需要你");
   await expectStatus(octopus, "待验收");

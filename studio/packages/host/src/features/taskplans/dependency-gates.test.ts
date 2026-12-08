@@ -53,7 +53,7 @@ const sessions = (task: Task) => store.listSessions({ taskId: task.id });
 const relay = (purpose: "work" | "reopen" | "inquiry") => service.relays.send(leadSession.id, { taskId: dependent.id, text: "开始核对", purpose });
 const accepted = () => {
   const owner = store.createSession({ ...leadSession, id: undefined, taskId: prerequisite.id, runtimeRef: null });
-  const result = service.orchestration.submit(owner.id, "移植完成", "隔离验证通过");
+  const result = service.orchestration.submit(owner.id, "移植完成", "隔离验证通过", { acceptanceChecks: [{ criterion: "移植完成", status: "verified", detail: "隔离验证通过" }] });
   service.orchestration.review(leadSession.id, result.id, true, "验收通过");
 };
 
@@ -115,7 +115,7 @@ it("reuses prerequisite evidence in a diamond and checks it afresh after a chang
   const branches = [dependent, sibling].map((task): TaskResult => {
     const source = store.createSession({ ...leadSession, id: undefined, taskId: task.id, runtimeRef: null });
     service.sharedContext.setPrerequisites(task.id, [base.id]);
-    const result = service.orchestration.submit(source.id, "复核完成", "已验证");
+    const result = service.orchestration.submit(source.id, "复核完成", "已验证", { acceptanceChecks: [{ criterion: "复核完成", status: "verified", detail: "已验证" }] });
     service.orchestration.review(leadSession.id, result.id, true, "验收通过");
     return service.orchestration.results(task.id).at(-1)!;
   });

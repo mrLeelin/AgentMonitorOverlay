@@ -22,7 +22,7 @@ beforeEach(async () => {
   const child = store.createTask({ title: "已验收", workspaceId: workspace.id, managerTaskId: root.id });
   const manager = await startLeadFixture(service, root, "test");
   worker = await service.tasks.addSession(child.id, { profileId: "test" });
-  const result = service.orchestration.submit(worker.id, "交付", "证据");
+  const result = service.orchestration.submit(worker.id, "交付", "证据", { acceptanceChecks: [{ criterion: "交付", status: "verified", detail: "证据" }] });
   service.orchestration.review(manager.id, result.id, true, "通过");
 });
 afterEach(async () => { vi.restoreAllMocks(); await servers.close(); store.close(); removeTempDir(folder); });

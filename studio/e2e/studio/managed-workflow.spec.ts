@@ -112,7 +112,7 @@ test("a local lead created from the new-task form dispatches work and delivers i
   const soundSession = await firstSession(own, sound.id);
   expect(soundSession.cwd).toBe(rootSession.cwd);
   await settled(soundSession.id);
-  const resultInput = { summary: "已准备投币提示音", verification: "教学验证：确认音效名称、触发时机及播放次数。" };
+  const resultInput = { summary: "已准备投币提示音", verification: "教学验证：确认音效名称、触发时机及播放次数。", acceptanceChecks: [{ criterion: "投币提示音约定", status: "verified", detail: "教学验证：确认音效名称、触发时机及播放次数。" }] };
   await submitMessage(own, soundSession.id, command("task_submit_result", resultInput));
   const result = await resultIn(own, sound.id, "submitted", 30_000);
   await expect.poll(async () => (await items(own, rootSession.id)).some((item) => item.type === "user" && item.text.includes(result.id))).toBe(true);
@@ -134,7 +134,7 @@ test("a local lead created from the new-task form dispatches work and delivers i
   await screenshot(app, "studio", "managed-workflow-accepted", page);
 
   await settled(rootSession.id);
-  await submitMessage(own, rootSession.id, command("task_submit_result", { summary: "投币音效最终交付", verification: "直属执行任务已验收。" }));
+  await submitMessage(own, rootSession.id, command("task_submit_result", { summary: "投币音效最终交付", verification: "直属执行任务已验收。", acceptanceChecks: [{ criterion: "投币音效汇总", status: "verified", detail: "直属执行任务已验收。" }] }));
   const final = await resultIn(own, root.id, "submitted", 30_000);
   await settled(rootSession.id);
   const rootDelivery = page.getByTestId("workflow-result").filter({ hasText: "投币音效最终交付" });

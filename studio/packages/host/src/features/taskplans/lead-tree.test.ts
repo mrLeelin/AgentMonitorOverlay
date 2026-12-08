@@ -69,7 +69,7 @@ it("runs the top lead and every card it dispatches in one checkout, with no inte
   expect(await service.sessions.forkOptions(source.id)).toEqual({ git: null });
   const [done] = store.findItems(source.id, "turn", {}, { newest: true, limit: 1 });
   await expect(service.sessions.fork(source.id, undefined, { newWorktree: true, turnItemId: done!.id })).rejects.toThrow(/在总主控的执行树里工作，分支会话也留在这棵树里/);
-  const result = service.orchestration.submit(source.id, "已实现", "单测通过");
+  const result = service.orchestration.submit(source.id, "已实现", "单测通过", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }] });
   expect(result.worktrees).toEqual([expect.objectContaining({ taskId: first, cwd: tree.cwd, baseCommit: base })]);
   service.orchestration.review(leadSession.id, result.id, true, "验收通过");
   await service.taskPlans.startReady();
@@ -298,7 +298,7 @@ it("records what a card changed in the shared tree, and the person accepts the t
     writeFileSync(join(source.cwd!, "feature.txt"), "done");
     // Listing the row itself records the same changes as leaving it to the Host.
     const listed = source === sources[0] ? { worktrees: [{ taskId: source.taskId!, sessionId: source.id, cwd: source.cwd!, baseCommit: base }] } : undefined;
-    const result = service.orchestration.submit(source.id, "已实现", "单测通过", listed);
+    const result = service.orchestration.submit(source.id, "已实现", "单测通过", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }], ...(listed) });
     expect(result.worktrees).toEqual([expect.objectContaining({ cwd: source.cwd, changedPaths: ["feature.txt"], workingTreeDirty: true, changeDigest: expect.any(String) })]);
     service.orchestration.review(leadSession.id, result.id, true, "验收通过");
   }
@@ -312,7 +312,7 @@ it("records what a card changed in the shared tree, and the person accepts the t
   // A project archived since the work keeps its tree in the delivery while the checkout is on disk.
   await service.projects.archiveWorkspace(beta.id);
 
-  const final = service.orchestration.submit(leadSession.id, "全部完成", "核对过执行树");
+  const final = service.orchestration.submit(leadSession.id, "全部完成", "核对过执行树", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }] });
   // The lead's own project first, then the others.
   expect(final.worktrees).toEqual([
     expect.objectContaining({ taskId: leadTask.id, sessionId: alphaCard.id, workspaceId: alpha.id, cwd: tree.cwd, baseCommit: base, headCommit: base, title: "总主控执行树", changedPaths: ["feature.txt", "staged.txt", "tracked.txt"] }),
@@ -359,7 +359,7 @@ it("pins a frozen tree's submodules, nested repositories and hidden files, and k
   await vi.waitFor(() => expect(store.getSession(source.id)?.status).toBe("idle"));
   writeFileSync(join(tree.cwd, "mod", "lib.txt"), "v2");
   writeFileSync(join(tree.cwd, "top.txt"), "top");
-  const card = service.orchestration.submit(source.id, "已实现", "单测通过");
+  const card = service.orchestration.submit(source.id, "已实现", "单测通过", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }] });
   // A card's row keeps the digest earlier Hosts recorded (Plane compares against them): the binary diff, then each untracked file.
   const expected = createHash("sha256").update(execFileSync("git", ["diff", "--binary", "--no-ext-diff", "--no-textconv", base, "--"], { cwd: tree.cwd, windowsHide: true }))
     .update(JSON.stringify(["top.txt", lstatSync(join(tree.cwd, "top.txt")).mode, 3])).update("top").digest("hex");
@@ -383,7 +383,7 @@ it("pins a frozen tree's submodules, nested repositories and hidden files, and k
   git(tree.cwd, "config", "diff.ignoreSubmodules", "all");
   const stageExt = (commit: string) => git(tree.cwd, "update-index", "--cacheinfo", `160000,${commit},ext`);
   stageExt(lib.first);
-  const final = service.orchestration.submit(leadSession.id, "全部完成", "核对过执行树");
+  const final = service.orchestration.submit(leadSession.id, "全部完成", "核对过执行树", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }] });
   // The frozen row lists them all.
   expect(final.worktrees).toEqual([expect.objectContaining({ title: "总主控执行树", changedPaths: ["conf.txt", "dep/", "ext", "gone.txt", "mod", "skip.txt", "top.txt", "vendor"], workingTreeDirty: true })]);
   // Edited again after the delivery: each edit stops the acceptance, put back it passes.
@@ -421,7 +421,7 @@ it.skipIf(!hasLfs)("pins whether a frozen tree's Git LFS files are the assets or
   const tree = (await service.taskPlans.worktrees.prepare(leadTask.id))!;
   expect(readFileSync(join(tree.cwd, "a.png"), "utf8")).toBe("REAL TEXTURE DATA");
   writeFileSync(join(tree.cwd, "b.txt"), "b");
-  const final = service.orchestration.submit(leadSession.id, "全部完成", "核对过执行树");
+  const final = service.orchestration.submit(leadSession.id, "全部完成", "核对过执行树", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }] });
   expect(final.worktrees).toEqual([expect.objectContaining({ changedPaths: ["b.txt"] })]);
   // Put back from the commit without the download: Git sees no change, the acceptance does.
   writeFileSync(join(tree.cwd, "a.png"), execFileSync("git", ["cat-file", "blob", `${base}:a.png`], { cwd: alpha.path, windowsHide: true }));
@@ -448,7 +448,7 @@ it("lists a deleted skip-worktree file a sparse tree's rules keep, and not the f
   git(tree.cwd, "update-index", "--assume-unchanged", "out/b.txt");
   git(tree.cwd, "update-index", "--skip-worktree", "in/a.txt");
   rmSync(join(tree.cwd, "in", "a.txt"));
-  const final = service.orchestration.submit(leadSession.id, "全部完成", "核对过执行树");
+  const final = service.orchestration.submit(leadSession.id, "全部完成", "核对过执行树", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }] });
   expect(final.worktrees).toEqual([expect.objectContaining({ changedPaths: ["in/a.txt"], workingTreeDirty: true })]);
 }, 30_000);
 
@@ -469,7 +469,7 @@ it("lists a submodule checked out at another commit than its index records, even
   git(tree.cwd, "update-index", "--skip-worktree", "mod");
   git(join(tree.cwd, "mod"), "checkout", "-q", first);
   expect(git(tree.cwd, "status", "--porcelain", "--ignore-submodules=none")).toBe("");
-  const final = service.orchestration.submit(leadSession.id, "全部完成", "核对过执行树");
+  const final = service.orchestration.submit(leadSession.id, "全部完成", "核对过执行树", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }] });
   expect(final.worktrees).toEqual([expect.objectContaining({ changedPaths: ["mod"], workingTreeDirty: true })]);
 }, 30_000);
 
@@ -515,7 +515,7 @@ it("pins the versions of a conflict left unresolved in a frozen tree", async () 
     input: `0 ${"0".repeat(40)}\tsettings.json\n100644 ${blob("base")} 1\tsettings.json\n100644 ${blob("ours")} 2\tsettings.json\n100644 ${blob(theirs)} 3\tsettings.json\n` });
   conflict("theirs A");
   writeFileSync(join(tree.cwd, "settings.json"), "merged by hand");
-  const final = service.orchestration.submit(leadSession.id, "全部完成", "核对过执行树");
+  const final = service.orchestration.submit(leadSession.id, "全部完成", "核对过执行树", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }] });
   expect(final.worktrees).toEqual([expect.objectContaining({ changedPaths: ["settings.json"], workingTreeDirty: true })]);
   // Another merge leaves the same file on disk and other versions in the conflict.
   conflict("theirs B");
@@ -567,10 +567,10 @@ it("records the repository's root files for a project that is a subfolder of it"
   // The card works in the project's folder inside the tree; the lock file sits at the repository's root.
   writeFileSync(join(git(source.cwd!, "rev-parse", "--show-toplevel"), "package-lock.json"), '{"v":2}');
   writeFileSync(join(source.cwd!, "main.txt"), "game v2");
-  const card = service.orchestration.submit(source.id, "已升级", "检查过");
+  const card = service.orchestration.submit(source.id, "已升级", "检查过", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }] });
   expect(card.worktrees).toEqual([expect.objectContaining({ changedPaths: ["apps/game/main.txt", "package-lock.json"] })]);
   service.orchestration.review(session.id, card.id, true, "验收通过");
-  const final = service.orchestration.submit(session.id, "全部完成", "核对过执行树");
+  const final = service.orchestration.submit(session.id, "全部完成", "核对过执行树", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }] });
   expect(final.worktrees).toEqual([expect.objectContaining({ title: "总主控执行树", changedPaths: ["apps/game/main.txt", "package-lock.json"] })]);
 }, 30_000);
 
@@ -610,7 +610,7 @@ it("leaves cards that already ran in their project there when a tree comes to th
     expect(await service.taskPlans.worktrees.prepare(task.id)).toBeNull();
     expect(() => service.taskPlans.worktrees.assertStartable(task.id, session.cwd ?? undefined)).not.toThrow();
     await vi.waitFor(() => expect(store.getSession(session.id)?.status).toBe("idle"));
-    expect(service.orchestration.submit(session.id, "原目录完成", "检查过").worktrees).toBeUndefined();
+    expect(service.orchestration.submit(session.id, "原目录完成", "检查过", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }] }).worktrees).toBeUndefined();
   }
 
   // An execution card with its own checkout, then made a lead: the lead session does not move into that checkout.
@@ -636,7 +636,7 @@ it("reads a card's commit itself, and leaves the lead's session on a frozen tree
   git(tree.cwd, "commit", "-q", "-m", "c2");
   const head = git(tree.cwd, "rev-parse", "HEAD");
   // The card names the base as its commit; the row records the tree's actual commit beside its files.
-  const result = service.orchestration.submit(source.id, "已实现", "单测通过", { worktrees: [{ taskId: source.taskId!, sessionId: source.id, cwd: tree.cwd, baseCommit: base, headCommit: base }] });
+  const result = service.orchestration.submit(source.id, "已实现", "单测通过", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }], worktrees: [{ taskId: source.taskId!, sessionId: source.id, cwd: tree.cwd, baseCommit: base, headCommit: base }] });
   expect(result.worktrees).toEqual([expect.objectContaining({ headCommit: head, changedPaths: ["a.txt"], workingTreeDirty: false })]);
   service.orchestration.review(leadSession.id, result.id, true, "验收通过");
 
@@ -645,7 +645,7 @@ it("reads a card's commit itself, and leaves the lead's session on a frozen tree
   const unused = store.createTask({ title: "beta 未开工", workspaceId: beta.id, topicId: topic.id, managerTaskId: leadTask.id });
   const betaTree = (await service.taskPlans.worktrees.prepare(unused.id))!;
   await service.tasks.archiveTask(unused.id);
-  const final = service.orchestration.submit(leadSession.id, "全部完成", "核对过执行树");
+  const final = service.orchestration.submit(leadSession.id, "全部完成", "核对过执行树", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }] });
   expect(final.worktrees).toEqual([
     expect.objectContaining({ workspaceId: alpha.id, sessionId: source.id, headCommit: head }),
     expect.objectContaining({ workspaceId: beta.id, sessionId: leadSession.id, cwd: betaTree.cwd }),

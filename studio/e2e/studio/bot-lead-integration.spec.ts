@@ -108,7 +108,7 @@ test("keeps one Bot's dispatches, decisions and reviews separate after resetting
       const answer = `同意${root.name}专题的证据。`;
       await submitMessage(studio, root.session.id, command("task_decision_answer", { decisionId: decision.id, answer }));
       await expect.poll(async () => (await items(studio, worker.id)).filter((item) => item.type === "user" && item.text.includes(answer)).length, { timeout: 25_000 }).toBe(1);
-      await submitMessage(studio, worker.id, command("task_submit_result", { summary: title, verification: `${root.name}专题的隔离证据。` }));
+      await submitMessage(studio, worker.id, command("task_submit_result", { summary: title, verification: `${root.name}专题的隔离证据。`, acceptanceChecks: [{ criterion: title, status: "verified", detail: `${root.name}专题的隔离证据。` }] }));
       const result = await resultIn(studio, child.id, "submitted", 25_000);
       await submitMessage(studio, root.session.id, command("task_review_result", { resultId: result.id, accept: true, review: `已核对${root.name}专题的证据。` }));
       const accepted = await resultIn(studio, child.id, "accepted", 25_000);

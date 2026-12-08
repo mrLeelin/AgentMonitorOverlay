@@ -10,7 +10,7 @@ test("human-accepted root survives ordinary follow-up and real board dragging, b
   const { page, app } = studio;
   const ws = await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("root-completion") });
   const topic = await studio.api<Topic>("POST", "/api/topics", { title: "最终验收依赖" });
-  const { task, session } = await studio.api<{ task: Task; session: Session }>("POST", "/api/tasks", { title: "总主控：人工验收后保持完成", workspaceId: ws.id, topicId: topic.id, lead: true, leadMode: "local", firstSession: { profileId: "codex-mock", text: '[[mcp: task_submit_result {"summary":"已完成隔离交付","verification":"等待人工验收；普通追问不代表重新工作。"}]]' } });
+  const { task, session } = await studio.api<{ task: Task; session: Session }>("POST", "/api/tasks", { title: "总主控：人工验收后保持完成", workspaceId: ws.id, topicId: topic.id, lead: true, leadMode: "local", firstSession: { profileId: "codex-mock", text: '[[mcp: task_submit_result {"summary":"已完成隔离交付","verification":"等待人工验收；普通追问不代表重新工作。","acceptanceChecks":[{"criterion":"隔离交付完成","status":"verified","detail":"等待人工验收；普通追问不代表重新工作。"}]}]]' } });
   const workflow = () => studio!.api<TaskWorkflow>("GET", `/api/tasks/${task.id}/workflow`);
   const column = async () => (await studio!.api<StateSnapshot>("GET", "/api/state")).tasks.find((t) => t.id === task.id)?.column;
   const items = () => studio!.api<SessionItem[]>("GET", `/api/sessions/${session.id}/items`);

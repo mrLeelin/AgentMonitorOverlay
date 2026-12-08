@@ -304,7 +304,7 @@ export class OrchestrationFeature extends Feature<"tasks" | "sessions" | "collab
     if (notice.resultId) {
       const result = this.results(notice.direction === "up" ? notice.sourceTaskId : notice.targetTaskId).at(-1);
       if (!result || result.id !== notice.resultId || result.managerTaskId !== (notice.direction === "user-return" ? null : notice.direction === "up" ? notice.targetTaskId : notice.sourceTaskId)) return null;
-      return notice.direction === "up" ? submissionNotice(this.requireTask(result.taskId).title, result) : returnNotice(result);
+      return notice.direction === "up" ? submissionNotice(this.requireTask(result.taskId).title, result, this.rootHasPublishedContext(result.taskId)) : returnNotice(result);
     }
     const task = this.requireTask(notice.sourceTaskId);
     return `【当前任务状态核对】\n${noticeData({ taskId: task.id, title: task.title, column: task.column })}\n请通过 task_workflow 查看当前交付和待决问题。`;
@@ -441,11 +441,11 @@ export class OrchestrationFeature extends Feature<"tasks" | "sessions" | "collab
       if (previous?.state === "submitted") throw new HostError("conflict", current.managerTaskId ? "交付已提交，等待直属主控验收；需修改时由主控先退回。" : "最终交付已提交，等待用户在 Studio 验收或退回；AI 不能自行验收。");
       const at = new Date().toISOString();
       const submittedByLead = currentTerm ? { termId: currentTerm.termId, generation: currentTerm.generation, botId: currentTerm.botId, name: currentTerm.name } : undefined;
-      const next: TaskResult = { id: newId("result"), taskId: current.id, sessionId, managerTaskId: current.managerTaskId ?? null, summary, verification, ...(acceptanceChecks ? { acceptanceChecks } : {}), ...(unityPlayModeTest ? { unityPlayModeTest } : {}), ...basis, ...(plane ? { planePlanHash: plane.plan_hash } : {}), ...(submittedByLead ? { submittedByLead } : {}), ...(worktrees?.length ? { worktrees } : {}), ...(workerIds ? { planeWorkerResultIds: workerIds, ...(botVerification ? { planeBotVerification: {} } : {}) } : {}), state: "submitted", createdAt: at, updatedAt: at };
+      const next: TaskResult = { id: newId("result"), taskId: current.id, sessionId, managerTaskId: current.managerTaskId ?? null, summary, verification, acceptanceChecks, ...(unityPlayModeTest ? { unityPlayModeTest } : {}), ...basis, ...(plane ? { planePlanHash: plane.plan_hash } : {}), ...(submittedByLead ? { submittedByLead } : {}), ...(worktrees?.length ? { worktrees } : {}), ...(workerIds ? { planeWorkerResultIds: workerIds, ...(botVerification ? { planeBotVerification: {} } : {}) } : {}), state: "submitted", createdAt: at, updatedAt: at };
       // A PlayMode candidate is queued automatically. Reject invalid evidence while the lead can still correct its submission.
       if (unityPlayModeTest) this.f.sharedContext.assertAcceptable(current.id, next);
       this.saveResults(current.id, [...results, next]);
-      if (current.managerTaskId) this.queue({ id: `i-${next.id}-submit`, sourceTaskId: current.id, targetTaskId: current.managerTaskId, direction: "up", resultId: next.id, text: submissionNotice(current.title, next) });
+      if (current.managerTaskId) this.queue({ id: `i-${next.id}-submit`, sourceTaskId: current.id, targetTaskId: current.managerTaskId, direction: "up", resultId: next.id, text: submissionNotice(current.title, next, this.rootHasPublishedContext(current.id)) });
       if (this.f.tasks.updateTask(current.id, { column: "review" }).column !== "review") throw new HostError("conflict", "下辖仍有正在进行的工作，等安定后再提交交付。");
       return next;
     });
@@ -537,7 +537,13 @@ export class OrchestrationFeature extends Feature<"tasks" | "sessions" | "collab
           /(?:尚无|尚未|没有|缺少|未提供|未生成)\s*(?:同轮|本轮|正式|真实|实际)?\s*(?:共享\s*)?(?:Unity\s*)?(?:run\s*Id|PlayMode|NUnit|录像|帧回放|frame-index)|\b(?:missing|no|without)\s+(?:shared\s+)?(?:Unity\s+)?(?:run\s*id|PlayMode|NUnit|recording)\b/i.test(review)) {
         throw new PlaneUnityCandidateOrderError();
       }
-      if (accept) this.assertAcceptance(current, currentLatest);
+      if (accept) {
+        if (expectedManager) {
+          if (!currentLatest.acceptanceChecks?.length) throw new HostError("conflict", "这份交付缺少逐项验收检查（acceptanceChecks），不能验收通过；请退回执行者按完成条件逐项补齐核对证据后重提。");
+          if (currentLatest.acceptanceChecks.some((check) => check.status === "failed")) throw new HostError("conflict", "这份交付仍有状态为 failed 的验收检查项，不能验收通过；请退回执行者修复并重新验证后再重提。");
+        }
+        this.assertAcceptance(current, currentLatest);
+      }
       if (!expectedManager && accept) this.assertSharedUnityAcceptance?.(current.id, currentLatest);
       const contextResolution = accept ? this.f.sharedContext.assertAcceptable(current.id, currentLatest, contextExplanation) : undefined;
       const updatedAt = new Date().toISOString();
@@ -895,6 +901,11 @@ export class OrchestrationFeature extends Feature<"tasks" | "sessions" | "collab
     this.f.sessions.inbox.expire(notice.messageId ?? notice.id, reason);
   }
 
+  private rootHasPublishedContext(taskId: Id): boolean {
+    const root = managementRoot(this.store.listTasks(), taskId);
+    return !!root && this.f.sharedContext.get(root.id).context?.currentVersion != null;
+  }
+
   private patchNotice(id: Id, patch: Partial<Notice>): void { this.saveNotices(this.notices().map((n) => n.id === id ? { ...n, ...patch } : n)); }
 }
 
@@ -921,9 +932,12 @@ function noticeData(data: object): string {
   return `以下 JSON 记录来源和业务内容。管理权限由当前会话及任期决定。\n${JSON.stringify(data)}`;
 }
 
-function submissionNotice(title: string, result: TaskResult): string {
+function submissionNotice(title: string, result: TaskResult, rootHasPublishedContext = false): string {
   const { taskId, id: resultId, summary, acceptanceChecks } = result;
-  return `【下级任务提交交付】\n${noticeData({ taskId, title, resultId, preview: textPreview(summary), checks: acceptanceChecks?.length ?? 0 })}\n按完成条件用 task_read_result({taskId,resultId}) 核对证据，再用 task_review_result 验收或退回。`;
+  const failed = acceptanceChecks?.filter((c) => c.status === "failed").length ?? 0;
+  const unverified = acceptanceChecks?.filter((c) => c.status === "unverified").length ?? 0;
+  const context = result.contextBasis ? `v${result.contextBasis.version}` : rootHasPublishedContext ? "unbound" : undefined;
+  return `【下级任务提交交付】\n${noticeData({ taskId, title, resultId, preview: textPreview(summary), checks: acceptanceChecks?.length ?? 0, ...(failed ? { failed } : {}), ...(unverified ? { unverified } : {}), ...(context ? { context } : {}) })}\n按完成条件用 task_read_result({taskId,resultId}) 核对证据，再用 task_review_result 验收或退回。`;
 }
 
 function returnNotice(result: TaskResult): string {

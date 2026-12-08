@@ -69,7 +69,7 @@ test("root final delivery waits for explicit user return and acceptance with mat
   const { page, app } = studio;
   const ws = await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("user-final-review") });
   const topic = await studio.api<Topic>("POST", "/api/topics", { title: "投币验收" });
-  const created = await studio.api<{ task: Task; session: Session }>("POST", "/api/tasks", { title: "投币小游戏最终交付", workspaceId: ws.id, topicId: topic.id, lead: true, leadMode: "local", firstSession: { profileId: "codex-mock", text: '[[mcp: task_submit_result {"summary":"投币小游戏已集成","verification":"隔离验证：投币触发一次，音效与画面同步。"}]]' } });
+  const created = await studio.api<{ task: Task; session: Session }>("POST", "/api/tasks", { title: "投币小游戏最终交付", workspaceId: ws.id, topicId: topic.id, lead: true, leadMode: "local", firstSession: { profileId: "codex-mock", text: '[[mcp: task_submit_result {"summary":"投币小游戏已集成","verification":"隔离验证：投币触发一次，音效与画面同步。","acceptanceChecks":[{"criterion":"投币触发与音画同步","status":"verified","detail":"隔离验证：投币触发一次，音效与画面同步。"}]}]]' } });
   const workflow = () => studio!.api<TaskWorkflow>("GET", `/api/tasks/${created.task.id}/workflow`);
   const column = async () => (await studio!.api<StateSnapshot>("GET", "/api/state")).tasks.find((t) => t.id === created.task.id)?.column;
   await expect.poll(async () => (await workflow()).results.at(-1)?.state).toBe("submitted");

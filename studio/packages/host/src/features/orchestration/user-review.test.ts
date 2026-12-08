@@ -25,7 +25,7 @@ beforeEach(async () => {
   vi.spyOn(service.sessions.inbox, "canAutoDispatch").mockReturnValue(false);
 });
 afterEach(async () => { await http?.close(); http = undefined; vi.restoreAllMocks(); await servers.close(); store.close(); removeTempDir(folder); });
-const submit = () => service.orchestration.submit(session.id, "最终交付", "实际验证记录");
+const submit = () => service.orchestration.submit(session.id, "最终交付", "实际验证记录", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }] });
 const tool = (name: string) => amoToolsFor(service, { sessionId: session.id }).find((t) => t.name === name)!;
 const resumeLead = async () => {
   await service.botLeads.flush();
@@ -39,7 +39,7 @@ it("keeps root submission pending, deduplicates retries and rejects changed pend
   expect(store.getTask(root.id)?.column).toBe("review");
   expect(submit().id).toBe(result.id);
   expect(service.orchestration.results(root.id)).toHaveLength(1);
-  expect(() => service.orchestration.submit(session.id, "改摘要", "改证据")).toThrow(/等待用户/);
+  expect(() => service.orchestration.submit(session.id, "改摘要", "改证据", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }] })).toThrow(/等待用户/);
 });
 
 it.each([true, false])("rejects root MCP self review (accept=%s) and ordinary AI completion", async (accept) => {
@@ -60,14 +60,14 @@ it("records user return, delivers real correction work once, then accepts only t
   expect(store.getItem(`i-${first.id}-return`)).toMatchObject({ messagePurpose: "work", delivery: "held", text: expect.stringContaining("补充截图") });
   expect(service.orchestration.reviewByUser(root.id, first.id, false, "补充截图")).toEqual(returned);
   expect(service.sessions.inbox.held(session.id)).toHaveLength(1);
-  const next = service.orchestration.submit(session.id, "最终交付已修改", "附实际截图");
+  const next = service.orchestration.submit(session.id, "最终交付已修改", "附实际截图", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }] });
   expect(next.id).not.toBe(first.id);
   expect(() => service.orchestration.reviewByUser(root.id, first.id, true, "旧交付")).toThrow(/最新/);
   const accepted = service.orchestration.reviewByUser(root.id, next.id, true, "用户验收通过");
   expect(accepted).toMatchObject({ state: "accepted", reviewedBy: "user" });
   expect(store.getTask(root.id)?.column).toBe("done");
   expect(service.orchestration.reviewByUser(root.id, next.id, true, "用户验收通过")).toEqual(accepted);
-  expect(service.orchestration.submit(session.id, "最终交付已修改", "附实际截图").id).toBe(next.id);
+  expect(service.orchestration.submit(session.id, "最终交付已修改", "附实际截图", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }] }).id).toBe(next.id);
   expect(store.getTask(root.id)?.column).toBe("done");
 });
 
@@ -78,7 +78,7 @@ it("recovers a paused user-return notice without duplicate delivery or rewriting
   const rebuilt = new HostService(store, new CodexRuntime({ store, servers, profiles }), profiles, { commonDir: join(folder, "common") });
   expect(rebuilt.sessions.inbox.held(session.id)).toHaveLength(1);
   expect(store.getItem(`i-${result.id}-return`)).toMatchObject({ delivery: "held", messagePurpose: "work" });
-  const next = rebuilt.orchestration.submit(session.id, "补充后交付", "真实验证证据");
+  const next = rebuilt.orchestration.submit(session.id, "补充后交付", "真实验证证据", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }] });
   expect(store.getItem(`i-${result.id}-return`)).toMatchObject({ delivery: "expired" });
   expect(rebuilt.orchestration.results(root.id).at(-1)).toMatchObject({ id: next.id, state: "submitted" });
 });
@@ -135,7 +135,7 @@ it("invalidates human acceptance for explicit reopen and newly assigned unfinish
   await service.sessions.interrupt(session.id);
   await vi.waitFor(() => expect(store.getSession(session.id)?.status).toMatch(/idle|interrupted|completed/));
   await resumeLead();
-  const second = service.orchestration.submit(session.id, "重新交付", "补充证据");
+  const second = service.orchestration.submit(session.id, "重新交付", "补充证据", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }] });
   service.orchestration.reviewByUser(root.id, second.id, true, "再次人工验收");
   await service.tasks.createTask({ title: "新增待办", workspaceId: root.workspaceId, topicId: root.topicId, managerTaskId: root.id });
   expect(store.getTask(root.id)?.column).toBe("doing");
@@ -165,7 +165,7 @@ it("still invalidates an accepted root when its accepted worker actually starts 
   const { task: child } = await service.tasks.createTask({ title: "已验收执行任务", workspaceId: root.workspaceId, topicId: root.topicId, managerTaskId: root.id });
   const worker = await service.tasks.addSession(child.id, { profileId: "test" });
   service.sessions.inbox.pause(worker.id);
-  const input = service.orchestration.submit(worker.id, "实现完成", "验证通过");
+  const input = service.orchestration.submit(worker.id, "实现完成", "验证通过", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }] });
   service.orchestration.review(session.id, input.id, true, "直属主控通过");
   const final = submit();
   service.orchestration.reviewByUser(root.id, final.id, true, "人工验收通过");
@@ -196,7 +196,7 @@ it("invalidates pending final delivery on transfer and keeps a managed lead unde
   expect(next.managerTaskId).toBe(parent.id);
   expect(() => service.orchestration.reviewByUser(root.id, next.id, true, "人工不能替代直属验收")).toThrow(/直属主控/);
   expect(service.orchestration.review(manager.id, next.id, true, "直属主控通过")).toMatchObject({ state: "accepted", reviewedBy: "manager" });
-  const final = service.orchestration.submit(manager.id, "新根汇总", "下辖已验收");
+  const final = service.orchestration.submit(manager.id, "新根汇总", "下辖已验收", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }] });
   expect(final.state).toBe("submitted");
   expect(store.getTask(parent.id)?.column).toBe("review");
 });
@@ -238,7 +238,7 @@ it("guards the real human API with the REST credential and validates requests wi
 });
 
 it("serves a root page and chunked result through REST, and serializes two review clicks for that result", async () => {
-  const first = service.orchestration.submit(session.id, "最终摘要".repeat(2400), "最终验证".repeat(2400));
+  const first = service.orchestration.submit(session.id, "最终摘要".repeat(2400), "最终验证".repeat(2400), { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }] });
   http = await startHostServer({ service, token: "test-person-token", port: 0 });
   const endpoint = `${http.url}/api/tasks/${root.id}/workflow`;
   const headers = { authorization: "Bearer test-person-token", "content-type": "application/json" };

@@ -84,7 +84,7 @@ describe("主控等待下辖任务返回", () => {
     await service.sessions.interrupt(main.id);
     await pause(250);
     expect(column(top)).toBe("doing");
-    service.orchestration.submit(execution.id, "完成实现", "测试通过");
+    service.orchestration.submit(execution.id, "完成实现", "测试通过", { acceptanceChecks: [{ criterion: "完成实现", status: "verified", detail: "测试通过" }] });
     await until(() => column(top) === "review");
   });
 
@@ -103,17 +103,17 @@ describe("主控等待下辖任务返回", () => {
     await pause(250);
     expect(column(top)).toBe("doing");
     expect(column(domain)).toBe("doing");
-    const result = service.orchestration.submit(execution.id, "完成实现", "测试通过");
+    const result = service.orchestration.submit(execution.id, "完成实现", "测试通过", { acceptanceChecks: [{ criterion: "完成实现", status: "verified", detail: "测试通过" }] });
     await until(() => column(domain) === "review");
     expect(column(top)).toBe("doing");
     service.orchestration.review(coordinator.id, result.id, true, "验收通过");
-    const summary = service.orchestration.submit(coordinator.id, "汇总完成", "下级已验收");
+    const summary = service.orchestration.submit(coordinator.id, "汇总完成", "下级已验收", { acceptanceChecks: [{ criterion: "汇总完成", status: "verified", detail: "下级已验收" }] });
     await until(() => column(top) === "review");
     service.orchestration.review(main.id, summary.id, false, "补充验证");
     expect(column(top)).toBe("doing");
     await pause(250);
     expect(column(top)).toBe("doing");
-    service.orchestration.submit(coordinator.id, "补充后汇总", "补充验证通过");
+    service.orchestration.submit(coordinator.id, "补充后汇总", "补充验证通过", { acceptanceChecks: [{ criterion: "补充后汇总", status: "verified", detail: "补充验证通过" }] });
     await until(() => column(top) === "review");
   });
 
@@ -164,9 +164,9 @@ describe("主控等待下辖任务返回", () => {
     holdNotices();
     const main = await startLeadFixture(service, top, "p-ds");
     const execution = await service.tasks.addSession(worker.id, { profileId: "p-ds" });
-    const delivery = service.orchestration.submit(execution.id, "实现完成", "测试通过");
+    const delivery = service.orchestration.submit(execution.id, "实现完成", "测试通过", { acceptanceChecks: [{ criterion: "实现完成", status: "verified", detail: "测试通过" }] });
     service.orchestration.review(main.id, delivery.id, true, "验收通过");
-    const final = service.orchestration.submit(main.id, "最终汇总", "所有下级已验收");
+    const final = service.orchestration.submit(main.id, "最终汇总", "所有下级已验收", { acceptanceChecks: [{ criterion: "最终汇总", status: "verified", detail: "所有下级已验收" }] });
     const inquiry = await service.tasks.addSession(worker.id, { profileId: "p-ds", text: "[[slow]] 只读查询", purpose: "inquiry" });
     const now = new Date().toISOString();
     const background = store.appendItem({ id: "readonly-background", sessionId: inquiry.id, type: "background", taskId: "readonly-query", command: "git status", state: "running", startedAt: now, createdAt: now });
@@ -180,7 +180,7 @@ describe("主控等待下辖任务返回", () => {
     const top = lead();
     holdNotices();
     const main = await startLeadFixture(service, top, "p-ds");
-    const final = service.orchestration.submit(main.id, "旧汇总", "旧证据");
+    const final = service.orchestration.submit(main.id, "旧汇总", "旧证据", { acceptanceChecks: [{ criterion: "旧汇总", status: "verified", detail: "旧证据" }] });
     child(top, { column: "todo" });
     service.removeAllListeners("event");
     const rebuilt = new HostService(store, new CodexRuntime({ store, servers, profiles: PROFILES }), PROFILES, { commonDir: join(root, "common") });

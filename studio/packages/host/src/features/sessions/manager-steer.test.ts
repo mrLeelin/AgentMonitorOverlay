@@ -188,7 +188,7 @@ it("a child the person stopped does not take it in", async () => {
 it("a notice going up still waits for the manager's running turn to end", async () => {
   await service.sessions.sendMessage(manager.id, "[[busy:1500]] 看一下进度");
   await running(manager);
-  service.orchestration.submit(worker.id, "完成", "检查通过");
+  service.orchestration.submit(worker.id, "完成", "检查通过", { acceptanceChecks: [{ criterion: "完成", status: "verified", detail: "检查通过" }] });
   await vi.waitFor(() => expect(held(manager)).toHaveLength(1));
   expect(calls(manager, "turn/steer")).toHaveLength(0);
   await vi.waitFor(() => expect(calls(manager, "turn/start")).toHaveLength(2), { timeout: 5000 });

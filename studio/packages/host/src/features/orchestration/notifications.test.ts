@@ -39,7 +39,7 @@ describe("durable management notification lifecycle", () => {
     const contextId = publish(manager.id, root.id);
     service.sharedContext.apply(manager.id, { contextId, version: 1, taskIds: [root.id] });
     store.updateSession(worker.id, { status: "idle" });
-    const result = service.orchestration.submit(worker.id, "提交业务", "隔离证据");
+    const result = service.orchestration.submit(worker.id, "提交业务", "隔离证据", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }] });
     const id = `i-${result.id}-submit`;
     await vi.waitFor(() => expect(store.getItem(id)).toHaveProperty("delivery", "held"));
     const frozen = store.getItem(id);
@@ -58,7 +58,7 @@ describe("durable management notification lifecycle", () => {
     service.publish({ type: "session.upserted", session: store.updateSession(worker.id, { status: "idle" })! });
     const id = `i-${turn.id}-manager`;
     await vi.waitFor(() => expect(store.getItem(id)).toHaveProperty("delivery", "held"));
-    const result = service.orchestration.submit(worker.id, "业务完成", "实际证据");
+    const result = service.orchestration.submit(worker.id, "业务完成", "实际证据", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }] });
     await vi.waitFor(() => expect(store.getItem(id)).toHaveProperty("delivery", "expired"));
     service.orchestration.review(manager.id, result.id, true, "通过");
     service.tasks.updateTask(child.id, { column: "doing" });
@@ -76,7 +76,7 @@ describe("durable management notification lifecycle", () => {
     service.sharedContext.apply(manager.id, { contextId, version: 1, taskIds: [root.id] });
     const gate = vi.spyOn(service.sessions.inbox, "canAutoDispatch").mockReturnValue(false);
     store.updateSession(worker.id, { status: "idle" });
-    const result = service.orchestration.submit(worker.id, "业务完成", "实际证据");
+    const result = service.orchestration.submit(worker.id, "业务完成", "实际证据", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }] });
     await vi.waitFor(() => expect(store.getItem(`i-${result.id}-submit`)).toHaveProperty("delivery", "held"));
     const send = vi.spyOn(service.runtime, "resend").mockRejectedValue(new Error("isolated runtime offline"));
     service.sharedContext.apply(manager.id, { contextId, version: 2, taskIds: [root.id] });
@@ -134,7 +134,7 @@ describe("durable management notification lifecycle", () => {
   it("migrates the old invalidated-unsent representation through the service without deleting history", async () => {
     const root = task("主控", true), child = task("执行", false, root.id), manager = session(root), worker = session(child);
     store.updateSession(worker.id, { status: "idle" });
-    const result = service.orchestration.submit(worker.id, "历史业务", "历史证据"), id = `i-${result.id}-submit`;
+    const result = service.orchestration.submit(worker.id, "历史业务", "历史证据", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }] }), id = `i-${result.id}-submit`;
     await vi.waitFor(() => expect(store.getItem(id)).toHaveProperty("delivery", "held"));
     // Fixture representing the previous Host's persisted invalidation format, in an isolated database only.
     const row = store.getItem(id)!;
@@ -150,7 +150,7 @@ describe("durable management notification lifecycle", () => {
   it("keeps an archived-session replacement live and retryable after a real dispatch failure", async () => {
     const root = task("主控", true), child = task("执行", false, root.id), manager = session(root), worker = session(child);
     store.updateSession(worker.id, { status: "idle" });
-    const result = service.orchestration.submit(worker.id, "交付", "验证");
+    const result = service.orchestration.submit(worker.id, "交付", "验证", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }] });
     const oldId = `i-${result.id}-submit`;
     await vi.waitFor(() => expect(store.getItem(oldId)).toHaveProperty("delivery", "held"));
     store.updateSession(manager.id, { writer: "archived" });
@@ -183,7 +183,7 @@ describe("durable management notification lifecycle", () => {
     const entered = new Promise<void>((r) => { enter = r; }), barrier = new Promise<void>((r) => { release = r; });
     vi.spyOn(service.runtime, "resend").mockImplementation(async () => { enter(); await barrier; throw new Error("old dispatch cancelled"); });
     store.updateSession(manager.id, { status: "idle" }); store.updateSession(worker.id, { status: "idle" });
-    const result = service.orchestration.submit(worker.id, "等待恢复的有效业务", "隔离证据"), oldId = `i-${result.id}-submit`;
+    const result = service.orchestration.submit(worker.id, "等待恢复的有效业务", "隔离证据", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }] }), oldId = `i-${result.id}-submit`;
     await entered;
     vi.spyOn(service.sessions.inbox, "canAutoDispatch").mockReturnValue(false);
     service.sharedContext.apply(manager.id, { contextId, version: 2, taskIds: [root.id] });
@@ -196,7 +196,7 @@ describe("durable management notification lifecycle", () => {
   it.each([false, true])("terminates unverifiable legacy root text and regenerates current business only once (transferred=%s)", async (transferred) => {
     const root = task("主控", true), other = task("新管理根", true), child = task("执行", false, root.id), manager = session(root), worker = session(child);
     store.updateSession(worker.id, { status: "idle" });
-    const result = service.orchestration.submit(worker.id, "当前有效交付", "当前验证证据"), id = `i-${result.id}-submit`;
+    const result = service.orchestration.submit(worker.id, "当前有效交付", "当前验证证据", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }] }), id = `i-${result.id}-submit`;
     await vi.waitFor(() => expect(store.getItem(id)).toHaveProperty("delivery", "held"));
     // An old Host had neither a root snapshot nor a shared-context token. Never invent its historical root.
     const notices = JSON.parse(store.getKv("orchestration.outbox")!.value) as Array<Record<string, unknown>>;
@@ -217,7 +217,7 @@ describe("durable management notification lifecycle", () => {
   it("preserves consumed delivery history when the business is accepted, reopened and recovered", async () => {
     const root = task("主控", true), child = task("执行", false, root.id), manager = session(root), worker = session(child);
     store.updateSession(worker.id, { status: "idle" });
-    const result = service.orchestration.submit(worker.id, "已送入的交付", "已送入的证据"), id = `i-${result.id}-submit`;
+    const result = service.orchestration.submit(worker.id, "已送入的交付", "已送入的证据", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }] }), id = `i-${result.id}-submit`;
     await vi.waitFor(() => expect(store.getItem(id)).toHaveProperty("delivery", "held"));
     vi.spyOn(service.runtime, "resend").mockImplementation(async (_sessionId, itemId) => {
       const row = store.getItem(itemId)!;
@@ -238,7 +238,7 @@ describe("durable management notification lifecycle", () => {
   it("does not regenerate a permanently revoked legacy return when the same result is returned again without a root snapshot", async () => {
     const root = task("主控", true), child = task("执行", false, root.id), manager = session(root), worker = session(child);
     store.updateSession(worker.id, { status: "idle" });
-    const result = service.orchestration.submit(worker.id, "历史交付", "历史证据");
+    const result = service.orchestration.submit(worker.id, "历史交付", "历史证据", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }] });
     store.updateSession(worker.id, { status: "running" });
     service.orchestration.review(manager.id, result.id, false, "当前是同一结果的退回状态");
     const id = `i-${result.id}-return`;

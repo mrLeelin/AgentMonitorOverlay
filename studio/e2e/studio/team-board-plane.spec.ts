@@ -394,7 +394,7 @@ for (const { name, approve, botOnly, managed, verdicts, unityLayout } of planeBo
       await writeFile(join(repo, "local.txt"), "Keep untracked\n");
       await writeFile(join(worker.cwd!, "release.md"), deliveredRelease);
       await writeFile(join(worker.cwd!, "new-proof.txt"), verdicts ? "5\n" : "Untracked delivery file\n");
-      await send(worker.id, "task_submit_result", { summary: "发布说明链接核对完毕", verification: "核对了独立工作树中 release.md 的实际差异" });
+      await send(worker.id, "task_submit_result", { summary: "发布说明链接核对完毕", verification: "核对了独立工作树中 release.md 的实际差异", acceptanceChecks: [{ criterion: "发布说明链接核对", status: "verified", detail: "核对了独立工作树中 release.md 的实际差异" }] });
       const leaf = await resultIn(own, worker.taskId!, "submitted", 25_000);
       await settled(worker.id);
       await send(lead.id, "task_review_result", { accept: true, resultId: leaf.id, review: "核对执行工作树证据后通过" });
@@ -403,7 +403,7 @@ for (const { name, approve, botOnly, managed, verdicts, unityLayout } of planeBo
       const check = { command: "node verify.cjs", cwd: ".", expected, outputIncludes: verdicts ? "FIXTURE_RATE_5_VERIFIED" : "PLANE_FIXTURE_PASSED" };
       const unityCheck: TaskAcceptanceCheck = { criterion: "初始金额清晰显示 999.9K", status: "unverified", detail: "待本次共享 Unity PlayMode 复验。" };
       await send(lead.id, "task_submit_result", { summary: "发布说明最终交付", verification: `功能检查：${JSON.stringify(check)}`,
-        ...(unityLayout ? { acceptanceChecks: [unityCheck] } : {}) });
+        acceptanceChecks: [unityLayout ? unityCheck : { criterion: "发布说明最终交付", status: "verified", detail: expected }] });
       const rootResult = await resultIn(own, rootId, "submitted", 25_000);
       await settled(lead.id);
       await page.getByTestId("canvas-detail").getByRole("button", { name: "打开任务", exact: true }).click();

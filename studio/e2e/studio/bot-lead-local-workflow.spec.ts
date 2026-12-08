@@ -81,7 +81,7 @@ for (const real of [false, true]) {
       return submitMessage(own, sessionId, command(tool, args, instruction));
     };
     const result = (taskId: string, state: "submitted" | "accepted" | "returned", except?: string) => resultIn(own, taskId, state, timeout, except);
-    const submit = (sessionId: string, summary: string, verification: string, instruction: string) => send(sessionId, "task_submit_result", { summary, verification }, instruction);
+    const submit = (sessionId: string, summary: string, verification: string, instruction: string) => send(sessionId, "task_submit_result", { summary, verification, acceptanceChecks: [{ criterion: summary, status: "verified", detail: verification }] }, instruction);
     const review = (resultId: string, accept: boolean, text: string) => send(rootSession.id, "task_review_result", { resultId, accept, review: text }, "核对所指定的直属交付和本条明确的验收结论。");
     const detail = page.getByTestId("canvas-detail");
     const pendingRoot = async () => (await own.api<TaskWorkflowSummaryPage>("GET", `/api/tasks/${rootId}/workflow/summary`)).pendingUserReviewResultId;

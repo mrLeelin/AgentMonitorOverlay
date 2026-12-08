@@ -59,7 +59,7 @@ it("permits actual MCP context adoption in a notification turn without bypassing
 });
 
 it("permits the direct manager's actual MCP review in a notification turn and keeps ownership checks", async () => {
-  const submitted = service.orchestration.submit(worker.id, "可验收交付", "正式隔离验证证据");
+  const submitted = service.orchestration.submit(worker.id, "可验收交付", "正式隔离验证证据", { acceptanceChecks: [{ criterion: "可验收交付", status: "verified", detail: "正式隔离验证证据" }] });
   await notification(manager.id);
   const strangerTask = store.createTask({ title: "其他管理根", lead: true, workspaceId: manager.workspaceId });
   const stranger = await startLeadFixture(service, strangerTask, "test");
@@ -72,9 +72,9 @@ it("permits the direct manager's actual MCP review in a notification turn and ke
 });
 
 it("permits an actual MCP decision answer from a notification while preserving the manager's accepted result", async () => {
-  const completed = service.orchestration.submit(worker.id, "下级完成", "下级验证通过");
+  const completed = service.orchestration.submit(worker.id, "下级完成", "下级验证通过", { acceptanceChecks: [{ criterion: "下级完成", status: "verified", detail: "下级验证通过" }] });
   service.orchestration.review(manager.id, completed.id, true, "下级通过");
-  const final = service.orchestration.submit(manager.id, "主控完成", "直属任务已验收");
+  const final = service.orchestration.submit(manager.id, "主控完成", "直属任务已验收", { acceptanceChecks: [{ criterion: "主控完成", status: "verified", detail: "直属任务已验收" }] });
   expect(final.state).toBe("submitted");
   service.orchestration.reviewByUser(manager.taskId!, final.id, true, "用户验收通过");
   expect((await tool(worker.id, "decision_request").run({ question: "保留哪种现有记录？", options: ["完整记录", "摘要记录"] })).isError).not.toBe(true);

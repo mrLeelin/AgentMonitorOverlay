@@ -35,7 +35,7 @@ const idle = (s: Session) => vi.waitFor(() => expect(store.getSession(s.id)?.sta
 
 /** The child delivered and its manager accepted. */
 function accepted(): void {
-  const result = service.orchestration.submit(worker.id, "完成", "检查通过");
+  const result = service.orchestration.submit(worker.id, "完成", "检查通过", { acceptanceChecks: [{ criterion: "完成", status: "verified", detail: "检查通过" }] });
   service.orchestration.review(manager.id, result.id, true, "验收通过");
 }
 
@@ -83,7 +83,7 @@ it("a child's turn is not reported while its question to the manager is open; on
 }, 15_000);
 
 it("the pending view keeps only notices still on their way or failed", async () => {
-  service.orchestration.submit(worker.id, "完成", "检查通过");
+  service.orchestration.submit(worker.id, "完成", "检查通过", { acceptanceChecks: [{ criterion: "完成", status: "verified", detail: "检查通过" }] });
   await vi.waitFor(() => expect(notices("-submit")).toEqual([expect.objectContaining({ state: "delivered" })]), { timeout: 4000 });
   service.sessions.inbox.pause(manager.id);
   service.collab.requestDecisionFromSession(worker.id, "按哪种方案做？", ["A", "B"]);

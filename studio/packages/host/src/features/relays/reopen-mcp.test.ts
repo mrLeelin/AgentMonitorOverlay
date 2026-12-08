@@ -22,7 +22,7 @@ import { Store } from "../../store/store.js";
 const profiles: ModelProfile[] = [{ id: "test", label: "测试", runtime: "codex", provider: null, model: "test-model" }];
 const crashConfig = process.env.AMO_TEST_REOPEN_CRASH_FIXTURE;
 type CrashPhase = "before-inbox" | "after-turn-rpc";
-type CrashFixture = { phase: CrashPhase; dbPath: string; checkpointPath: string; managerId: string; taskId: string; url: string; port: number; token: string };
+type CrashFixture = { phase: CrashPhase; dbPath: string; checkpointPath: string; managerId: string; taskId: string; url: string; port: number; token: string; hostPort: number };
 const crashMessage = "从已经冻结的 B 恢复首轮";
 let folder: string, store: Store, servers: FakeServers, service: HostService, http: HostServer, identities: McpIdentities;
 let ancestor: Session, manager: Session, source: Session, downstream: Task, contextId: string;
@@ -53,7 +53,7 @@ async function openHost(dbPath: string, port = 0) {
 const message = (session: Session, taskId: string, text: string, purpose: "work" | "reopen" | "inquiry") =>
   ok<{ relayId: string }>(session, "task_message", { taskId, text, purpose });
 const basis = () => ({ contextId, version: 1 });
-const submit = (session: Session, summary: string) => ok<TaskResult>(session, "task_submit_result", { summary, verification: "隔离 Host 验证证据" });
+const submit = (session: Session, summary: string) => ok<TaskResult>(session, "task_submit_result", { summary, verification: "隔离 Host 验证证据", acceptanceChecks: [{ criterion: summary, status: "verified", detail: "隔离 Host 验证证据" }] });
 const review = (result: TaskResult, accept = true) => ok<TaskResult>(manager, "task_review_result", { resultId: result.id, accept, review: accept ? "通过" : "补齐验证" });
 async function settled(session: Session, text: string) {
   await vi.waitFor(() => {
@@ -65,7 +65,7 @@ async function settled(session: Session, text: string) {
 beforeEach(async () => {
   if (crashConfig) return;
   folder = mkdtempSync(join(tmpdir(), "amo-studio-test-reopen-mcp-"));
-  servers = new FakeServers(profiles);
+  servers = new FakeServers(profiles, { mcp: () => http ? { url: `${http.url}/mcp`, token: "fixture-mcp" } : null });
   await openHost(join(folder, "studio.db"));
   const workspace = store.addWorkspace({ name: "隔离前置换版", path: folder });
   const topic = service.topics.createTopic({ title: "前置换版" });
@@ -151,7 +151,7 @@ it("explicitly reopens the same downstream task on B after its A-based session h
   expect(service.sharedContext.prerequisites(downstream.id)).toEqual([b.id]);
   expect(store.listItems(old.id).some((item) => item.type === "user" && item.text.includes(a.id))).toBe(true);
   expect(service.orchestration.results(downstream.id).find((r) => r.id === previous.id)).toMatchObject({ state: "returned", sessionId: old.id, prerequisiteResultIds: [a.id] });
-  expect((await call(old, "task_submit_result", { summary: "旧会话冒用 B", verification: "无", prerequisiteResultIds: [b.id] })).error).toMatch(/归档|历史/);
+  expect((await call(old, "task_submit_result", { summary: "旧会话冒用 B", verification: "无", acceptanceChecks: [{ criterion: "冒用", status: "verified", detail: "无" }], prerequisiteResultIds: [b.id] })).error).toMatch(/归档|历史/);
   const staleItemId = `i-relay-${continued.relayId}`;
   const staleItem = store.getItem(staleItemId);
   expect(staleItem).toMatchObject({ sessionId: old.id, delivery: "unsent", text: expect.stringContaining(a.id) });
@@ -234,10 +234,10 @@ it("rechecks the exact accepted input after creating the empty replacement and b
 it.skipIf(!crashConfig)("publishes the persisted reopen checkpoint for a forced Host exit", async () => {
   const fixture = JSON.parse(readFileSync(crashConfig!, "utf8")) as CrashFixture;
   folder = dirname(fixture.dbPath);
-  servers = new FakeServers(profiles);
+  servers = new FakeServers(profiles, { mcp: () => http ? { url: `${http.url}/mcp`, token: "fixture-mcp" } : null });
   const client = await CodexRpcClient.connect({ url: fixture.url, token: fixture.token });
   servers.handles.set("test", { profileId: "test", url: fixture.url, token: fixture.token, port: fixture.port, client });
-  await openHost(fixture.dbPath);
+  await openHost(fixture.dbPath, fixture.hostPort);
   if (fixture.phase === "before-inbox") {
     const put = service.sessions.inbox.put.bind(service.sessions.inbox);
     vi.spyOn(service.sessions.inbox, "put").mockImplementation((sessionId, text, ...rest) => {
@@ -291,6 +291,8 @@ it.skipIf(!!crashConfig).each<CrashPhase>(["before-inbox", "after-turn-rpc"])("h
   mkdirSync(codexHome);
   const executable = resolveCodexCommand();
   const mcpUrl = `${http.url}/mcp`;
+  const hostPort = Number(new URL(mcpUrl).port);
+  await http.close();
   const native = new CodexServerManager({
     dataDir: join(folder, "codex"), cwd: folder, env: { CODEX_HOME: codexHome }, portRange: [47940, 47949],
     profiles: [{ ...profiles[0]!, provider: "amo-mock", model: "mock-model", credentialId: "mock" }],
@@ -300,7 +302,7 @@ it.skipIf(!!crashConfig).each<CrashPhase>(["before-inbox", "after-turn-rpc"])("h
   });
   try {
     const handle = await native.ensure("test");
-    writeFileSync(configPath, JSON.stringify({ phase, dbPath, checkpointPath, managerId: manager.id, taskId: downstream.id, url: handle.url, port: handle.port, token: handle.token } satisfies CrashFixture));
+    writeFileSync(configPath, JSON.stringify({ phase, dbPath, checkpointPath, managerId: manager.id, taskId: downstream.id, url: handle.url, port: handle.port, token: handle.token, hostPort } satisfies CrashFixture));
     const studio = fileURLToPath(new URL("../../../../../", import.meta.url));
     // Threads keep the runner and its fixture in the same child process, so a forced exit leaves no worker behind.
     const child = spawn(process.execPath, ["node_modules/vitest/vitest.mjs", "run", "packages/host/src/features/relays/reopen-mcp.test.ts", "--pool=threads", "--maxWorkers=1", "-t", "publishes the persisted reopen checkpoint"], {
@@ -324,10 +326,9 @@ it.skipIf(!!crashConfig).each<CrashPhase>(["before-inbox", "after-turn-rpc"])("h
     }
     expect(child.signalCode).toBe("SIGKILL");
 
-    await http.close();
     await servers.close();
     store.close();
-    servers = new FakeServers(profiles);
+    servers = new FakeServers(profiles, { mcp: () => http ? { url: `${http.url}/mcp`, token: "fixture-mcp" } : null });
     const relayId = checkpoint.itemId.slice("i-relay-".length);
     const persisted = new Store(dbPath);
     let runtimeRef: string | null;

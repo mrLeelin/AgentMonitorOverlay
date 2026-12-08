@@ -24,7 +24,7 @@ beforeEach(async () => {
   const child = store.createTask({ title: "已完成执行", workspaceId: workspace.id, managerTaskId: top.id });
   manager = await startLeadFixture(service, top, "test");
   worker = await service.tasks.addSession(child.id, { profileId: "test", options: { permission: "workspace-write" } });
-  const result = service.orchestration.submit(worker.id, "完成", "检查通过");
+  const result = service.orchestration.submit(worker.id, "完成", "检查通过", { acceptanceChecks: [{ criterion: "完成", status: "verified", detail: "检查通过" }] });
   service.orchestration.review(manager.id, result.id, true, "验收通过");
 });
 afterEach(async () => { vi.restoreAllMocks(); await servers.close(); store.close(); removeTempDir(folder); });
@@ -83,7 +83,7 @@ it.each([undefined, "work", "reopen"])("keeps legacy and explicit %s work reopen
 });
 
 it("blocks work/reopen relays while the root lead has a pending submitted delivery, while still allowing read-only inquiry", async () => {
-  const rootResult = service.orchestration.submit(manager.id, "最终汇总交付", "静态检查通过");
+  const rootResult = service.orchestration.submit(manager.id, "最终汇总交付", "静态检查通过", { acceptanceChecks: [{ criterion: "最终汇总", status: "verified", detail: "静态检查通过" }] });
   expect(store.getTask(manager.taskId!)?.column).toBe("review");
   expect(rootResult.state).toBe("submitted");
   const tool = amoToolsFor(service, { sessionId: manager.id }).find((t) => t.name === "task_message")!;
@@ -183,7 +183,7 @@ it("retains the inquiry's permission boundary after a failed immediate change an
 });
 
 it("migrates an actionable legacy failure receipt's purpose before sending without revoking acceptance", async () => {
-  const final = service.orchestration.submit(manager.id, "全部交付", "下级已验收");
+  const final = service.orchestration.submit(manager.id, "全部交付", "下级已验收", { acceptanceChecks: [{ criterion: "全部交付", status: "verified", detail: "下级已验收" }] });
   service.orchestration.reviewByUser(manager.taskId!, final.id, true, "用户验收通过");
   holdManagerInbox();
   const tool = amoToolsFor(service, { sessionId: manager.id }).find((t) => t.name === "task_message")!;

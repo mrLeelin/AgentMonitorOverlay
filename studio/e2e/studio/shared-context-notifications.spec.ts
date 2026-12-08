@@ -54,7 +54,7 @@ async function notificationFixture() {
     const draft = service.sharedContext.save(manager.id, { ...input, baseRevision: 0 });
     const v1 = service.sharedContext.publishVersion(manager.id, draft.id, draft.revision);
     service.sharedContext.apply(manager.id, { contextId: v1.id, version: 1, taskIds: [waiting.id] });
-    const result = service.orchestration.submit(worker.id, "下级交付待主控核对", "隔离正式服务调用链");
+    const result = service.orchestration.submit(worker.id, "下级交付待主控核对", "隔离正式服务调用链", { acceptanceChecks: [{ criterion: "下级交付", status: "verified", detail: "隔离正式服务调用链" }] });
     await expect.poll(() => store.getItem(`i-${result.id}-submit`)).toMatchObject({ delivery: "held" });
     const next = service.sharedContext.save(manager.id, { ...input, body: "第二版业务约定", baseRevision: v1.revision });
     const v2 = service.sharedContext.publishVersion(manager.id, next.id, next.revision);
@@ -63,7 +63,7 @@ async function notificationFixture() {
     expect(service.orchestration.workflow(waiting.id).deliveryIssues).toEqual([]);
 
     const failed = task("真实发送失败与重试", true), failedChild = task("发送失败的下级交付", false, failed.id), failedManager = session(failed), failedWorker = session(failedChild);
-    service.orchestration.submit(failedWorker.id, "保留真实发送错误", "模拟传输在实际 resend 边界抛出连接错误");
+    service.orchestration.submit(failedWorker.id, "保留真实发送错误", "模拟传输在实际 resend 边界抛出连接错误", { acceptanceChecks: [{ criterion: "保留发送错误", status: "verified", detail: "模拟传输在实际 resend 边界抛出连接错误" }] });
     await expect.poll(() => service.orchestration.workflow(failed.id).deliveryIssues).toEqual([expect.objectContaining({ detail: "隔离运行时连接已断开" })]);
     service.sessions.inbox.pause(failedManager.id);
     return { root, waiting, failed };
