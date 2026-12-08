@@ -113,6 +113,23 @@ describe("Host API", () => {
     await until(async () => (await lastAgentText(session.id)) === "FAKE: hello there", "reply");
   });
 
+  it("returns stored history unchanged through full, cursor and tail reads", async () => {
+    const { task } = await ok<{ task: Task }>("POST", "/api/tasks", { title: "历史记录" });
+    const session = await ok<Session>("POST", `/api/tasks/${task.id}/sessions`, { profileId: "p-ds" });
+    const path = `/api/sessions/${session.id}/items`;
+    expect(await items(session.id)).toEqual([]);
+
+    const first = store.appendItem({ id: "input", sessionId: session.id, createdAt: session.createdAt, type: "user", text: '第一行\n{"quoted":"😀"}', fromPerson: true });
+    const draft = store.appendItem({ id: "reply", sessionId: session.id, createdAt: session.createdAt, type: "agent", markdown: "", streaming: true });
+    const final = store.replaceItem({ ...draft, type: "agent", markdown: "最后一行\r\n带反斜杠 \\", streaming: false });
+
+    expect(await items(session.id)).toEqual([first, final]);
+    expect(await ok("GET", `${path}?after=${first.seq}`)).toEqual([final]);
+    expect(await ok("GET", `${path}?tail=1`)).toEqual([final]);
+    expect(await ok("GET", `${path}?after=${final.seq}`)).toEqual([]);
+    expect((await api("GET", "/api/sessions/missing/items")).status).toBe(404);
+  });
+
   it("files a task without a project in the common space and keeps its sessions in the task's project", async () => {
     const a = await ok<Workspace>("POST", "/api/workspaces", { path: join(root, "alpha") });
     const b = await ok<Workspace>("POST", "/api/workspaces", { path: join(root, "beta") });

@@ -12,7 +12,7 @@ import { handleMcpRequest } from "../mcp/amo-mcp.js";
 import { listenInStudioRange } from "../net.js";
 import { FEATURES } from "../features/index.js";
 import { isRemoteCopy, sessionMoving } from "../core/shared.js";
-import { FileReply, JsonReply, route, str, obj, type Route, type RouteContext } from "./route.js";
+import { EncodedJsonReply, FileReply, JsonReply, route, str, obj, type Route, type RouteContext } from "./route.js";
 
 export type { RouteContext } from "./route.js";
 import type { McpIdentities } from "../mcp/identity.js";
@@ -138,7 +138,7 @@ export async function startHostServer(options: HostServerOptions): Promise<HostS
 
   const send = (res: ServerResponse, status: number, payload: unknown) => {
     res.writeHead(status, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
-    res.end(JSON.stringify(payload));
+    res.end(payload instanceof EncodedJsonReply ? payload.body : JSON.stringify(payload));
   };
   const fail = (res: ServerResponse, status: number, code: HostErrorBody["error"]["code"], message: string, details?: HostErrorBody["error"]["details"]) =>
     send(res, status, { error: { code, message, ...(details ? { details } : {}) } } satisfies HostErrorBody);

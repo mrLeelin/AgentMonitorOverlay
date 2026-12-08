@@ -572,6 +572,27 @@ export class Store extends DocumentStore {
     return (this.db.prepare("SELECT * FROM items WHERE session_id = ? AND seq > ? ORDER BY seq").all(sessionId, afterSeq) as Row[]).map(toItem);
   }
 
+  /** History can be large. Reuse the stored UTF-8 JSON for HTTP reads and add the sequence from its column. */
+  listItemsJson(sessionId: Id, afterSeq: number): Buffer {
+    const rows = this.db.prepare("SELECT seq, CAST(body AS BLOB) AS body FROM items WHERE session_id = ? AND seq > ? ORDER BY seq")
+      .all(sessionId, afterSeq) as Array<{ seq: number; body: Uint8Array }>;
+    if (!rows.length) return Buffer.from("[]");
+
+    const chunks: Uint8Array[] = [Buffer.from("[")];
+    const comma = Buffer.from(",");
+    for (const [index, { seq, body }] of rows.entries()) {
+      if (index) chunks.push(comma);
+      // Item writers store a JSON object without seq. Keep decoding available for differently formatted older rows.
+      if (body[0] === 0x7b && body[1] === 0x22 && body[body.length - 1] === 0x7d) {
+        chunks.push(body.subarray(0, -1), Buffer.from(`,"seq":${seq}}`));
+      } else {
+        chunks.push(Buffer.from(JSON.stringify(toItem({ seq, body: Buffer.from(body).toString("utf8") }))));
+      }
+    }
+    chunks.push(Buffer.from("]"));
+    return Buffer.concat(chunks);
+  }
+
   hasWorkInput(sessionId: Id): boolean {
     return !!this.db.prepare("SELECT 1 FROM items WHERE session_id = ? AND type = 'user' AND COALESCE(json_extract(body, '$.messagePurpose'), 'work') IN ('work', 'reopen') AND json_extract(body, '$.delivery') IS NULL LIMIT 1").get(sessionId);
   }

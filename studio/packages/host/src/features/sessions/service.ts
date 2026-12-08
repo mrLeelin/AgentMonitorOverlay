@@ -158,6 +158,11 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
     return [...waiting, ...last].sort((a, b) => a.seq - b.seq);
   }
 
+  itemsJson(sessionId: Id, afterSeq: number): Buffer {
+    this.requireSession(sessionId);
+    return this.store.listItemsJson(sessionId, afterSeq);
+  }
+
   /**
    * `attachments`: ids of uploaded images to send along. `annotations`: annotations of this session the message refers
    * to (批注1…), written after the text (composeAnnotationRefs) and marked sent. With either, the text may be empty.

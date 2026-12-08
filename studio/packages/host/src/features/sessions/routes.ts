@@ -1,5 +1,5 @@
 import type { HostService } from "../../service.js";
-import { route, type Route, str, obj } from "../../http/route.js";
+import { EncodedJsonReply, route, type Route, str, obj } from "../../http/route.js";
 import { HostError } from "../../core/shared.js";
 import { checkSetups } from "./setups.js";
 import { publicMessagePurpose } from "../../core/public-message-purpose.js";
@@ -14,7 +14,11 @@ export function sessionsRoutes(service: HostService): Route[] {
     route("PATCH /api/sessions/:id/options", ({ params, body }) => service.sessions.updateSessionOptions(params.id!, body)),
     // 远程副本 (remoteCopy, http/route.ts): renamed on A (RemoteCopies.renameSession, 2026-10-30); its options are A's.
     route("PATCH /api/sessions/:id", ({ params, body }) => service.sessions.renameSession(params.id!, obj(body).title), { remoteCopy: "forward" }),
-    route("GET /api/sessions/:id/items", ({ params, query }) => service.sessions.items(params.id!, Number(query.get("after") ?? 0) || 0, Number(query.get("tail") ?? 0) || 0)),
+    route("GET /api/sessions/:id/items", ({ params, query }) => {
+      const after = Number(query.get("after") ?? 0) || 0;
+      const tail = Number(query.get("tail") ?? 0) || 0;
+      return tail > 0 ? service.sessions.items(params.id!, after, tail) : new EncodedJsonReply(service.sessions.itemsJson(params.id!, after));
+    }),
     route("POST /api/sessions/:id/messages", ({ params, body }) => {
       const b = obj(body);
       const attachments = b.attachments ?? [];

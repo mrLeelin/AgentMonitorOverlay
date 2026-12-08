@@ -51,7 +51,7 @@ export interface Ctx<K extends HostRoute> {
  * What a typed route's handler may answer: the response HostRoutes declares (a file on disk where it declares a Blob),
  * or a JsonReply with a status of its own.
  */
-export type Res<K extends HostRoute> = (RouteResponse<K> extends Blob ? FileReply : RouteResponse<K>) | JsonReply;
+export type Res<K extends HostRoute> = (RouteResponse<K> extends Blob ? FileReply : RouteResponse<K> | EncodedJsonReply) | JsonReply;
 
 /**
  * One route by its HostRoutes key ("GET /api/tasks/:id"): the compiler checks the key is declared in protocol's
@@ -89,6 +89,11 @@ export class JsonReply {
     readonly status: number,
     readonly body: unknown,
   ) {}
+}
+
+/** UTF-8 JSON already encoded by a trusted handler. */
+export class EncodedJsonReply {
+  constructor(readonly body: Uint8Array) {}
 }
 
 /** The raw body of a `rawBody` route. */
