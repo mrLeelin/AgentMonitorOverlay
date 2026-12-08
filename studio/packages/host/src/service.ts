@@ -45,7 +45,7 @@ import { ChatFilesFeature } from "./features/chatfiles/service.js";
 import { CliFeature } from "./features/cli/service.js";
 import { DataFeature } from "./features/datamgmt/service.js";
 import { WorktreesFeature } from "./features/worktrees/service.js";
-import { sparseTaskInstructions } from "./features/worktrees/registry.js";
+import { sessionWorktreeInstructions } from "./features/worktrees/registry.js";
 import { StatsFeature } from "./features/stats/service.js";
 import { ChannelsFeature } from "./features/channels/service.js";
 import { MaintenanceFeature } from "./features/maintenance/service.js";
@@ -184,8 +184,8 @@ export class HostService extends EventEmitter<HostServiceEvents> {
     router.checkLeadOptions = (sessionId, options) => this.botLeads.assertSessionOptions(sessionId, options);
     router.setSessionPromptContext(async (input) => {
       const skills = await this.bots.chatSkillContext(input);
-      const worktree = sparseTaskInstructions(store, input.taskId, input.cwd);
-      return worktree ? { prompt: [skills?.prompt, worktree].filter(Boolean).join("\n\n"), unavailable: skills?.unavailable ?? [] } : skills;
+      const worktree = sessionWorktreeInstructions(store, input.taskId, input.cwd);
+      return { prompt: [worktree, skills?.prompt].filter(Boolean).join("\n\n"), unavailable: skills?.unavailable ?? [] };
     });
     router.setMessageContext({
       task: (id) => this.sharedContext.taskContext(id),

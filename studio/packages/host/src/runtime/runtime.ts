@@ -355,7 +355,7 @@ export class RuntimeRouter extends EventEmitter<RuntimeEvents> implements Sessio
     const beforeStart = () => { beforeDispatch(); input.beforeStart?.(); };
     const runtime = this.requireProfileRuntime(input.profileId);
     const launch = { ...input, ...(text !== undefined ? { text, skillText: input.skillText ?? input.text ?? "" } : {}), beforeStart, beforeDispatch };
-    if (!input.taskId || !this.sessionPrompt) return runtime.startSession(launch);
+    if (!this.sessionPrompt) return runtime.startSession(launch);
     return this.sessionPrompt(input).then(async (context) => {
       this.checkLeadStart(input);
       const session = await runtime.startSession({ ...launch, ...(context?.prompt ? { supplementalInstructions: context.prompt } : {}) });
