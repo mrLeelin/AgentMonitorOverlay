@@ -35,6 +35,9 @@ test("新建任务可搜索分支，回车选择后再应用", async () => {
   });
   await page.getByRole("button", { name: "+ 新任务" }).click();
   await pickDraftProject(page, workspace!.name);
+  const scopeHint = page.getByTestId("scope-hint");
+  await expect(scopeHint).toHaveText(`在 ${workspace!.name}（当前分支 · main） 里运行`);
+  await screenshot(app, "studio", "newtask-current-branch", page);
   const trigger = page.getByTestId("draft-worktree-open");
   await trigger.click();
   const dialog = page.getByRole("dialog", { name: "分支与工作树" });
@@ -74,14 +77,18 @@ test("新建任务可搜索分支，回车选择后再应用", async () => {
   await expect(worktree).toBeChecked();
   await dialog.getByRole("button", { name: "应用" }).click();
   await expect(trigger).toHaveAttribute("title", "稀疏工作树 · Feature/Lin/BallLevel_关卡");
+  await expect(scopeHint).toHaveText(`在 ${workspace!.name}（稀疏工作树 · Feature/Lin/BallLevel_关卡） 里运行`);
   await trigger.click();
   await expect(branch).toHaveText("Feature/Lin/BallLevel_关卡");
   await worktree.uncheck();
   await expect(branch).toHaveText("main");
   await dialog.getByRole("button", { name: "应用" }).click();
   await expect(trigger).toHaveAttribute("aria-pressed", "false");
+  await expect(scopeHint).toHaveText(`在 ${workspace!.name}（当前分支 · main） 里运行`);
 
   git.branch = null;
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(scopeHint).toHaveText(`在 ${workspace!.name}（分离 HEAD · 0123456） 里运行`);
   await trigger.click();
   await expect(branch).toHaveText("0123456（分离）");
   await branch.click();

@@ -237,10 +237,35 @@ export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], pr
   const slash = useSlashCommands({ link, session: null, draft: { profileId, workspaceId: draft.projectId }, text: draft.text, setText: (text) => update({ text }), actions: mentions.actions, onComplete: (caret) => requestAnimationFrame(() => input.current?.setSelectionRange(caret, caret)) });
 
   const selectedProject = projects.find((w) => w.id === draft.projectId);
+  const localProjectId = remoteMode ? undefined : selectedProject?.id;
+  const [projectCheckout, setProjectCheckout] = useState<{ projectId: string; label: string }>();
+  useEffect(() => {
+    if (!localProjectId) return;
+    let request = 0;
+    const refresh = () => {
+      const latest = ++request;
+      void call(link, "GET /api/workspaces/:id/git-options", { id: localProjectId }).then(
+        ({ git }) => {
+          if (latest !== request) return;
+          const label = git?.branch ? `当前分支 · ${git.branch}` : git?.head ? `分离 HEAD · ${git.head.slice(0, 7)}` : "";
+          setProjectCheckout({ projectId: localProjectId, label });
+        },
+        () => { if (latest === request) setProjectCheckout(undefined); },
+      );
+    };
+    refresh();
+    window.addEventListener("focus", refresh);
+    return () => {
+      request++;
+      window.removeEventListener("focus", refresh);
+    };
+  }, [link, localProjectId]);
+  const projectCheckoutLabel = projectCheckout?.projectId === localProjectId ? projectCheckout?.label : undefined;
   const worktreeLabel = worktree ? `${worktree.sparse === false ? "完整" : "稀疏"}工作树 · ${worktree.branch ?? "当前提交"}` : "";
   const worktreeWhere = worktree ? `（${worktreeLabel}）`
     : leadWorktreeOn && selectedProject ? `（共用工作树${leadBranch ? ` · ${leadBranch}` : ""}）`
-    : leadBranch ? `（${leadBranch} 分支）` : "";
+    : leadBranch ? `（${leadBranch} 分支）`
+    : projectCheckoutLabel ? `（${projectCheckoutLabel}）` : "";
   const where = `${draft.projectId ? `在 ${selectedProject?.name ?? "?"}${worktreeWhere} 里运行` : "不指定项目：在公共目录里运行"}${topic ? ` · 放进「${topic.title}」` : ""}`;
   const openPickerOnType = (kind: DraftPicker) => (e: React.KeyboardEvent<HTMLButtonElement>) => {
     if (e.key.length === 1 && /\S/.test(e.key) && !e.ctrlKey && !e.altKey && !e.metaKey) {
