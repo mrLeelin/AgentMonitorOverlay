@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { projectWorkspaces, taskWhere, type CanvasDoc, type CanvasEdge, type CanvasItem, type Id, type Rect, type Session, type Task, type Topic, type Workspace } from "@amo-studio/protocol";
-import { COLUMN_NAMES, SESSION_LOOK, taskSessions, taskStatus } from "../lib/status.js";
+import { COLUMN_NAMES, taskSessionLook, taskSessions } from "../lib/status.js";
 import { placeBeside, updateGroup } from "./geometry.js";
 import { DeleteButton } from "./DeleteButton.js";
 import { TaskManagement } from "../task/TaskManagement.js";
@@ -165,14 +165,15 @@ function DetailContent({ link, doc, selection, tasks, allTasks = tasks, topics =
 
   if (node.kind === "ref") {
     const target = allTasks.find((t) => t.id === node.taskId);
-    const refStatus = target && !target.archivedAt ? taskStatus(taskSessions(target, sessions)) : null;
-    const refLook = refStatus ? SESSION_LOOK[refStatus] : null;
+    const refLook = target && !target.archivedAt ? taskSessionLook(taskSessions(target, sessions)) : null;
     return (
       <div className="side-section" role="group" aria-label="引用卡片">
         <span className="side-heading">{target ? target.title || "未命名任务" : "任务不存在"}</span>
         {target ? (
           <span className="side-note">
-            引用 · {target.archivedAt ? "任务已归档" : <span style={{ color: refLook?.text }}>{refLook?.label ?? "未开始"}</span>} · 专题{" "}
+            引用 · {target.archivedAt ? "任务已归档" : (
+              <>{refLook?.label !== COLUMN_NAMES[target.column] && `${COLUMN_NAMES[target.column]} · `}<span style={{ color: refLook?.text }}>{refLook?.label ?? "未开始"}</span></>
+            )} · 专题{" "}
             {topics.find((t) => t.id === target.topicId)?.title ?? "（无）"} · {taskWhere(target, workspaces)}
           </span>
         ) : (
@@ -224,8 +225,7 @@ function DetailContent({ link, doc, selection, tasks, allTasks = tasks, topics =
     );
   }
   if (!task) return null;
-  const status = taskStatus(taskSessions(task, sessions));
-  const look = status ? SESSION_LOOK[status] : null;
+  const look = taskSessionLook(taskSessions(task, sessions));
   const title = (id: Id) => allTasks.find((t) => t.id === id)?.title || "未命名任务";
   const before = doc.edges.filter((e) => e.to === task.id);
   // Keep the entry visible; the same save guard explains duplicates and the exact cycle path.

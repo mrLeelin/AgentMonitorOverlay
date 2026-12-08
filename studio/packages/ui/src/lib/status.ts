@@ -32,6 +32,14 @@ export function taskStatus(sessions: readonly Session[]): SessionStatus | null {
   return PRIORITY.find((p) => live.some((s) => s.status === p)) ?? "idle";
 }
 
+const ARCHIVED_SESSIONS_LOOK: StatusLook = { label: "会话已归档", dot: "var(--muted-dot)", text: "var(--text-dim)" };
+
+/** A task with only archived sessions still has session history. */
+export function taskSessionLook(sessions: readonly Session[], status = taskStatus(sessions)): StatusLook | null {
+  if (status) return SESSION_LOOK[status];
+  return sessions.length ? ARCHIVED_SESSIONS_LOOK : null;
+}
+
 export const needsPerson = (status: SessionStatus | null) => status === "awaiting-approval" || status === "awaiting-answer" || status === "awaiting-review";
 
 export function taskSessions(task: Task, sessions: readonly Session[]): Session[] {

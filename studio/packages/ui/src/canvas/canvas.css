@@ -121,7 +121,7 @@
 .canvas-ref { border-style: dashed; border-color: var(--border-strong); box-shadow: none; }
 /* An archived task's card: greyed and dashed, marked 已归档 (2026-10-22). */
 .canvas-card.is-archived { background: var(--chip); border-style: dashed; border-color: var(--border-strong); box-shadow: none; }
-.canvas-card.is-archived .canvas-card-title { color: var(--text-dim); }
+.canvas-card.is-archived .canvas-card-title, .canvas-card[data-sessions-archived] .canvas-card-title { color: var(--text-dim); }
 .canvas-card.is-archived .canvas-card-desc { opacity: 0.8; }
 .archived-mark { display: inline-block; margin-right: 6px; padding: 0 5px; border-radius: var(--r-btn); background: var(--text-faint); color: var(--panel); font-family: var(--font-ui); font-weight: 600; font-size: 11px; line-height: 17px; vertical-align: 2px; }
 .canvas-ref.gone { opacity: 0.6; }
@@ -371,6 +371,7 @@
   --nebula-master-ring: light-dark(#7c3aed, #8b5cf6);
   --nebula-running: light-dark(#0d9488, #2dd4bf);
   --nebula-accepted: light-dark(#059669, #34d399);
+  --canvas-done-text: light-dark(#047857, #34d399);
   --nebula-returned: light-dark(#e11d48, #ff4d79);
   --nebula-waiting: light-dark(#d97706, #fbbf24);
   --nebula-submitted: light-dark(#7c3aed, #a78bfa);

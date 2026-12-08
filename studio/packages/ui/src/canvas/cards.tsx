@@ -1,6 +1,6 @@
 import type { MouseEvent as ReactMouseEvent, ReactNode } from "react";
-import { LAYOUT, taskWhere, type CanvasNode, type ModelProfile, type ProfileChoices, type Session, type Task, type Topic, type Workspace } from "@amo-studio/protocol";
-import { relativeTime, SESSION_LOOK, taskSessions, taskStatus } from "../lib/status.js";
+import { LAYOUT, taskWhere, type CanvasNode, type ModelProfile, type ProfileChoices, type Session, type SessionStatus, type Task, type TaskColumn, type Topic, type Workspace } from "@amo-studio/protocol";
+import { COLUMN_NAMES, needsPerson, relativeTime, SESSION_LOOK, taskSessionLook, taskSessions, taskStatus, type StatusLook } from "../lib/status.js";
 import type { ContextHint } from "./useContextHints.js";
 import { TaskRunner } from "../board/TaskRunner.js";
 import { TaskModels } from "../lib/TaskModels.js";
@@ -57,10 +57,23 @@ interface CardModels {
   choices: ReadonlyMap<string, ProfileChoices | null>;
 }
 
+const COLUMN_LOOK: Partial<Record<TaskColumn, StatusLook>> = {
+  todo: { ...SESSION_LOOK.idle, label: COLUMN_NAMES.todo },
+  review: SESSION_LOOK["awaiting-review"],
+  done: { label: COLUMN_NAMES.done, dot: "var(--nebula-accepted)", text: "var(--canvas-done-text)" },
+};
+
+function cardColumnLook(column: TaskColumn | undefined, status: SessionStatus | null) {
+  if (column && (!status || status === "idle" || status === "completed")) return COLUMN_LOOK[column];
+}
+
 export function TaskCard({ node, task, sessions, profiles, choices, workspaces, selected, flag, linking, handles, onOpen, onDetails, onMouseDown, onContextMenu, onMouseEnter, onMouseLeave, manager, management, dimmed, hoverDimmed, hoverFocused, onLocateManager, contextHint, runLabel, deliveryLabel, waitingOn, flowState }: CardEvents & CardModels & { node: CanvasNode; task: Task; sessions: readonly Session[]; workspaces: readonly Workspace[]; linking: boolean; onOpen(): void; onDetails?(): void; onMouseEnter?(): void; onMouseLeave?(): void; manager?: Task; management?: { directLeadCount: number; workerCount: number; pending: number }; dimmed?: boolean; hoverDimmed?: boolean; hoverFocused?: boolean; onLocateManager?(): void; contextHint?: ContextHint; runLabel?: string; deliveryLabel?: string; waitingOn?: string; flowState?: string }) {
   const own = taskSessions(task, sessions);
   const status = taskStatus(own);
-  const look = status ? SESSION_LOOK[status] : null;
+  const sessionLook = taskSessionLook(own, status);
+  const workflowLabel = waitingOn || deliveryLabel;
+  const columnLook = workflowLabel ? undefined : cardColumnLook(task.column, status);
+  const look = columnLook ?? sessionLook;
   const live = own.filter((s) => !s.archivedAt).length;
   const where = taskWhere(task, workspaces);
   // An archived task keeps its card (2026-10-22): greyed, marked 已归档, so its links and dependencies still make sense.
@@ -74,10 +87,10 @@ export function TaskCard({ node, task, sessions, profiles, choices, workspaces, 
     : status === "running" ? "running"
     : status === "error" || status === "interrupted" ? "error"
     : flowState === "submitted" || deliveryLabel?.includes("待验收") ? "submitted"
-    : waitingOn || status === "awaiting-approval" || status === "awaiting-answer" || status === "awaiting-review" ? "waiting"
+    : waitingOn || needsPerson(status) ? "waiting"
     : returned ? "returned"
     : flowState === "accepted" || deliveryLabel === "已验收" || task.column === "done" ? "accepted"
-    : "idle";
+    : columnLook && task.column === "review" ? "waiting" : "idle";
   return (
     <div
       className={`canvas-card${archived ? " is-archived" : ""}${selected ? " selected" : ""}${linking ? " link-target" : ""}${dimmed ? " management-dimmed" : ""}${hoverDimmed ? " nebula-dimmed" : ""}${hoverFocused ? " nebula-focused" : ""}`}
@@ -92,6 +105,7 @@ export function TaskCard({ node, task, sessions, profiles, choices, workspaces, 
       data-callout={flag}
       data-role={role}
       data-status={cardStatus}
+      data-sessions-archived={!live && own.length > 0 ? "true" : undefined}
       data-returned={returned ? "true" : undefined}
       onMouseDown={onMouseDown}
       onContextMenu={onContextMenu}
@@ -125,7 +139,7 @@ export function TaskCard({ node, task, sessions, profiles, choices, workspaces, 
         ) : (
           <>
             <span className="dot" style={{ background: look?.dot ?? "var(--muted-dot)" }} />
-            <span style={{ color: look?.text ?? "var(--text-dim)" }} title={waitingOn || deliveryLabel}>{waitingOn || deliveryLabel || look?.label || "未开始"}</span>
+            <span style={{ color: look?.text ?? "var(--text-dim)" }} title={workflowLabel || (columnLook ? sessionLook?.label : undefined)}>{workflowLabel || look?.label || "未开始"}</span>
             {status === "running" && <TaskRunner sessions={own} />}
             <span title={where}>· {[where, !term && live ? `${live} 个会话` : ""].filter(Boolean).join(" · ")}</span>
             {contextHint && <span className="canvas-context-hint" data-testid="canvas-context-hint" title={contextHint.detail}>{contextHint.label}</span>}
@@ -152,8 +166,10 @@ export function TaskCard({ node, task, sessions, profiles, choices, workspaces, 
 export function RefCard({ node, target, topics, sessions, profiles, choices, workspaces, selected, flag, handles, onOpen, onMouseDown, onContextMenu }: CardEvents & CardModels & { node: CanvasNode; target: Task | undefined; topics: readonly Topic[]; sessions: readonly Session[]; workspaces: readonly Workspace[]; onOpen(): void }) {
   const gone = !target ? "任务不存在" : target.archivedAt ? "任务已归档" : "";
   const own = target && !gone ? taskSessions(target, sessions) : [];
-  const refStatus = target && !gone ? taskStatus(own) : null;
-  const refLook = refStatus ? SESSION_LOOK[refStatus] : null;
+  const refStatus = taskStatus(own);
+  const sessionLook = taskSessionLook(own, refStatus);
+  const columnLook = cardColumnLook(target?.column, refStatus);
+  const refLook = columnLook ?? sessionLook;
   const home = target ? `${topics.find((t) => t.id === target.topicId)?.title ?? "不在专题里"} / ${taskWhere(target, workspaces)}` : "";
   const described = !gone && target?.description;
   const size = refCardSize(node, target);
@@ -182,7 +198,7 @@ export function RefCard({ node, target, topics, sessions, profiles, choices, wor
       </span>
       <span className="canvas-card-meta">
         {!gone && <span className="dot" style={{ background: refLook?.dot ?? "var(--muted-dot)" }} />}
-        {!gone && <span style={{ color: refLook?.text ?? "var(--text-dim)" }}>{refLook?.label ?? "未开始"}</span>}
+        {!gone && <span style={{ color: refLook?.text ?? "var(--text-dim)" }} title={columnLook ? sessionLook?.label : undefined}>{refLook?.label ?? "未开始"}</span>}
         {refStatus === "running" && <TaskRunner sessions={own} />}
         <span className="ref-home">{gone ? "可以删掉这张卡片" : `· ${home}`}</span>
       </span>

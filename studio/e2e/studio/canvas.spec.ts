@@ -275,6 +275,75 @@ test("canvas: tasks appear, cards move and persist, pan and zoom", async () => {
   await expect(page.getByTestId("task-title")).toHaveText("新来的任务");
 });
 
+test("canvas shows task columns even when the task's sessions are archived", async () => {
+  studio = await launchStudio();
+  const { page, app } = studio;
+  const ws = await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("alpha") });
+  const topic = await studio.api<Topic>("POST", "/api/topics", { title: "画布" });
+  const { task, session } = await studio.api<{ task: Task; session: Session }>("POST", "/api/tasks", {
+    title: "核对图鉴效果图", workspaceId: ws.id, topicId: topic.id, firstSession: { profileId: "codex-mock" },
+  });
+  const { task: todo } = await studio.api<{ task: Task }>("POST", "/api/tasks", { title: "补充说明", workspaceId: ws.id, topicId: topic.id });
+  const { task: done } = await studio.api<{ task: Task }>("POST", "/api/tasks", { title: "校验掉落表", workspaceId: ws.id, topicId: topic.id, column: "done" });
+  const external = await studio.api<{ task: Task; session: Session }>("POST", "/api/tasks", {
+    title: "查询历史素材", workspaceId: ws.id, firstSession: { profileId: "codex-mock" },
+  });
+  await studio.api("PATCH", `/api/tasks/${task.id}`, { column: "review" });
+  for (const id of [task.id, todo.id, done.id]) await studio.api("PUT", `/api/tasks/${id}/canvas`, { onCanvas: true });
+  const doc = await studio.api<CanvasDoc>("GET", `/api/topics/${topic.id}/canvas`);
+  await studio.api("PUT", `/api/topics/${topic.id}/canvas`, {
+    ...doc,
+    nodes: [...doc.nodes.map((node, i) => ({ ...node, pos: { x: 50 + i * 280, y: 50 } })),
+      { id: "archive-ref", kind: "ref", taskId: external.task.id, pos: { x: 50, y: 220 }, groupId: null }],
+  });
+
+  await page.getByRole("button", { name: "画布", exact: true }).click();
+  const cards = page.getByTestId("canvas-card");
+  const card = cards.filter({ hasText: task.title });
+  const title = card.locator(".canvas-card-title");
+  const ref = page.getByTestId("canvas-ref");
+  const detail = page.getByTestId("canvas-detail");
+  await page.evaluate(() => { document.documentElement.dataset.theme = "dark"; });
+  await expect(card.getByText("待审阅", { exact: true })).toHaveAttribute("title", "空闲");
+  const todoCard = cards.filter({ hasText: todo.title });
+  await expect(todoCard.getByText("待办", { exact: true })).toBeVisible();
+  await expect(cards.filter({ hasText: done.title }).getByText("完成", { exact: true })).toBeVisible();
+  await card.click();
+  const activeTitleColor = await title.evaluate((el) => getComputedStyle(el).color);
+
+  await studio.api("POST", `/api/sessions/${session.id}/archive`);
+  await expect(card.getByText("待审阅", { exact: true })).toHaveAttribute("title", "会话已归档");
+  await expect(title).not.toHaveCSS("color", activeTitleColor);
+  await expect(card.getByTestId("canvas-card-archived")).toHaveCount(0);
+  await expect(detail).toContainText("待审阅 · 会话已归档");
+  await studio.api("POST", `/api/sessions/${external.session.id}/archive`);
+  await expect(ref).toContainText("会话已归档");
+  await studio.api("PATCH", `/api/tasks/${external.task.id}`, { column: "todo" });
+  await expect(ref.getByText("待办", { exact: true })).toHaveAttribute("title", "会话已归档");
+  await studio.api("PATCH", `/api/tasks/${external.task.id}`, { column: "review" });
+  await expect(ref.getByText("待审阅", { exact: true })).toHaveAttribute("title", "会话已归档");
+  await ref.click();
+  await expect(detail).toContainText("引用 · 待审阅 · 会话已归档");
+  await studio.api("PATCH", `/api/tasks/${external.task.id}`, { column: "done" });
+  await expect(ref.getByText("完成", { exact: true })).toHaveAttribute("title", "会话已归档");
+  await expect(detail).toContainText("引用 · 完成 · 会话已归档");
+  await screenshot(app, "studio", "canvas-task-columns-dark", page);
+  await page.evaluate(() => { document.documentElement.dataset.theme = "light"; });
+  await screenshot(app, "studio", "canvas-task-columns-light", page);
+  await page.evaluate(() => { document.documentElement.dataset.theme = "dark"; });
+  await studio.api("POST", `/api/tasks/${todo.id}/archive`);
+  await expect(todoCard.getByTestId("canvas-card-archived")).toHaveText("已归档");
+
+  await studio.api("POST", `/api/sessions/${session.id}/unarchive`);
+  await expect(card.getByText("待审阅", { exact: true })).toHaveAttribute("title", "空闲");
+  await studio.api("PATCH", `/api/tasks/${task.id}`, { column: "doing" });
+  await expect(card).toContainText("空闲");
+  await expect(title).toHaveCSS("color", activeTitleColor);
+  await studio.api("POST", `/api/tasks/${task.id}/archive`);
+  await expect(card.getByTestId("canvas-card-archived")).toHaveText("已归档");
+  await expect(card).not.toContainText("会话已归档");
+});
+
 test("an archived task keeps its card on the canvas, greyed and marked 已归档, with its dependency (2026-10-22)", async () => {
   studio = await launchStudio();
   const { page, app } = studio;
@@ -294,7 +363,7 @@ test("an archived task keeps its card on the canvas, greyed and marked 已归档
   const cards = page.getByTestId("canvas-card");
   await expect(cards).toHaveCount(2);
   await expect(page.getByTestId("canvas-edge")).toHaveCount(1);
-  const gone = cards.filter({ hasText: "拆掉旧的掉落表" });
+  const gone = cards.and(page.getByRole("button", { name: "拆掉旧的掉落表", exact: true }));
   await expect(gone).toHaveClass(/is-archived/);
   await expect(gone.getByTestId("canvas-card-archived")).toHaveText("已归档");
   await expect(cards.filter({ hasText: "改导入流程" })).not.toHaveClass(/is-archived/);
