@@ -2,11 +2,14 @@ import {
   composeGitReviewMessage,
   GIT_LOG_MAX,
   isCommitRef,
+  isGitBaseMode,
   isGitRange,
   isObjectId,
   PASSAGE_CONTEXT,
   rangeBase,
   sortComments,
+  type GitBaseMode,
+  type GitBranches,
   type GitChanges,
   type GitCommentPassage,
   type GitCommentPoint,
@@ -30,7 +33,7 @@ import { newId } from "../../store/store.js";
 import type { SendMode } from "../../runtime/runtime.js";
 import { HostError } from "../../core/shared.js";
 import { Feature } from "../../core/feature.js";
-import { GitError, mergeBase, readChanges, readCommit, readCommitFileDiff, readFileDiff, readLog, readStatus, resolveCommit } from "./git.js";
+import { GitError, mergeBase, readBranches, readChanges, readCommit, readCommitFileDiff, readFileDiff, readLog, readStatus, resolveCommit } from "./git.js";
 
 const NOTE_MAX = 10_000;
 const LINE_TEXT_MAX = 2_000;
@@ -57,19 +60,50 @@ export class GitReviewFeature extends Feature<"projects" | "remote" | "sessions"
   }
 
   /**
-   * The changed files of a range. `base` (a full id, with the branch range; 外部打开 Review) replaces the merge base, and
-   * `label` names it where the default branch's name would show.
+   * The changed files of a range. With `branch`, either `base` (a full commit id, 外部打开 Review) or `baseRef` (a branch
+   * or ref chosen in Git Review) replaces the auto-detected default base; `baseMode` picks between its fork point
+   * (`merge-base`, default) and comparing directly against the ref's tip commit (`direct`).
    */
-  async changes(workspaceId: Id, range: unknown, base?: unknown, label?: unknown, worktree?: string | null): Promise<GitChanges> {
+  async changes(workspaceId: Id, range: unknown, base?: unknown, label?: unknown, worktree?: string | null, baseRef?: unknown, baseMode?: unknown): Promise<GitChanges> {
     const r = this.range(range);
     const own = base === undefined || base === null || base === "" ? null : base;
+    const ref = baseRef === undefined || baseRef === null || baseRef === "" ? null : typeof baseRef === "string" ? baseRef.trim() : null;
+    if (baseRef !== undefined && baseRef !== null && baseRef !== "" && !ref) throw new HostError("bad_request", "baseRef must be a non-empty string");
+    if (own !== null && ref !== null) throw new HostError("bad_request", "use base or baseRef, not both");
     if (own !== null && !isObjectId(own)) throw new HostError("bad_request", "base must be a full commit id");
-    if (own !== null && r !== "branch") throw new HostError("bad_request", "base goes with the branch range");
+    if ((own !== null || ref !== null) && r !== "branch") throw new HostError("bad_request", "base goes with the branch range");
+    const mode: GitBaseMode = baseMode === undefined || baseMode === null || baseMode === "" ? "merge-base" : isGitBaseMode(baseMode) ? baseMode : (() => {
+      throw new HostError("bad_request", `unknown baseMode ${String(baseMode)}`);
+    })();
     const dir = this.directory(workspaceId, worktree);
     const name = typeof label === "string" && label.trim() ? label.trim().slice(0, 80) : own?.slice(0, 7);
-    const status = own ? readStatus(dir).then((s): GitStatus => (s.repo ? { ...s, mergeBase: own, base: name ?? own } : s)) : readStatus(dir);
+    const status = own
+      ? readStatus(dir).then((s): GitStatus => (s.repo ? { ...s, mergeBase: own, base: name ?? own } : s))
+      : ref
+        ? Promise.all([readStatus(dir), resolveCommit(dir, ref)]).then(async ([s, sha]): Promise<GitStatus> => {
+            if (!s.repo) return s;
+            const target = mode === "direct" || !s.head ? sha : await mergeBase(dir, sha, s.head);
+            return { ...s, mergeBase: target, base: ref, baseMode: mode };
+          })
+        : readStatus(dir);
+    // Avoid an unhandled rejection if `readChanges` finishes/rejects before awaiting `status`.
+    status.catch(() => undefined);
     // The status and the listing's untracked scan run side by side (readChanges starts the scan before waiting).
     return this.git(async () => readChanges(dir, r, status));
+  }
+
+  /** Local and remote branches of the repository, for switching the base branch in Git Review. */
+  async branches(workspaceId: Id, worktree?: string | null): Promise<GitBranches> {
+    const dir = this.directory(workspaceId, worktree);
+    return this.git(async () => {
+      try {
+        return await readBranches(dir);
+      } catch (err) {
+        const status = await readStatus(dir);
+        if (!status.repo) throw new HostError("bad_request", status.reason ?? "不是 git 仓库");
+        throw err;
+      }
+    });
   }
 
   /**

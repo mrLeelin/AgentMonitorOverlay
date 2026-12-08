@@ -5,7 +5,10 @@ import { route, type Route, obj } from "../../http/route.js";
 export function gitReviewRoutes(service: HostService): Route[] {
   return [
     route("GET /api/workspaces/:id/git/status", ({ params, query }) => service.gitReview.status(params.id!, query.get("worktree"))),
-    route("GET /api/workspaces/:id/git/changes", ({ params, query }) => service.gitReview.changes(params.id!, query.get("range"), query.get("base"), query.get("label"), query.get("worktree"))),
+    route("GET /api/workspaces/:id/git/branches", ({ params, query }) => service.gitReview.branches(params.id!, query.get("worktree"))),
+    route("GET /api/workspaces/:id/git/changes", ({ params, query }) =>
+      service.gitReview.changes(params.id!, query.get("range"), query.get("base"), query.get("label"), query.get("worktree"), query.get("baseRef"), query.get("baseMode")),
+    ),
     route("GET /api/workspaces/:id/git/diff", ({ params, query }) =>
       service.gitReview.diff(params.id!, query.get("range"), query.get("path"), query.get("oldPath"), { base: query.get("base"), untracked: query.get("untracked") }, query.get("worktree")),
     ),

@@ -2,7 +2,9 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { showToast } from "../lib/toast.js";
 import {
   GIT_RANGES,
+  isGitBaseMode,
   rangeBase,
+  type GitBaseMode,
   type GitChangedFile,
   type GitChanges,
   type GitCommitChanges,
@@ -14,6 +16,8 @@ import {
 import { call, copyText, HostApiError, type HostLink } from "../host/client.js";
 import { useHostState } from "../host/useHostState.js";
 import { openInApps, openInDefault, openInEditor, revealInExplorer } from "../lib/openin.js";
+import { readStoredJson, writeStored, writeStoredJson } from "../lib/stored.js";
+import { BaseBranchPicker, readBranches } from "./BaseBranchPicker.js";
 import { DiffView, type ViewMark } from "./DiffView.js";
 import { FileList, FileMenu, Splitter, type FileMenuAction, type FileMenuAt } from "./FileList.js";
 import { openViewer } from "../viewer/open.js";
@@ -103,6 +107,20 @@ const LIST_LAYOUTS: { id: ListLayout; label: string }[] = [
 
 const short = (sha: string | null) => (sha ? sha.slice(0, 7) : "");
 
+type ChosenBase = { ref: string; mode: GitBaseMode };
+const basePrefKey = (scope: string) => `amo:review:base:${scope}`;
+function readChosenBase(scope: string): ChosenBase | null {
+  const raw = readStoredJson(basePrefKey(scope));
+  if (!raw || typeof raw !== "object") return null;
+  const r = raw as { ref?: unknown; mode?: unknown };
+  if (typeof r.ref !== "string" || !r.ref.trim()) return null;
+  return { ref: r.ref.trim(), mode: isGitBaseMode(r.mode) ? r.mode : "merge-base" };
+}
+function writeChosenBase(scope: string, next: ChosenBase | null): void {
+  if (next) writeStoredJson(basePrefKey(scope), next);
+  else writeStored(basePrefKey(scope), null);
+}
+
 export function ReviewPage({
   link,
   state,
@@ -168,6 +186,11 @@ export function ReviewPage({
     [onlyKeys, isFocus],
   );
   const [range, setRange] = useState<GitRange>(given && !commit ? "branch" : "working");
+  // User-chosen comparison base branch for "本分支全部" (remembered per workspace/worktree; ignored initially when opened with an explicit `given` base).
+  const [chosenBase, setChosenBase] = useState<ChosenBase | null>(() => (given || commit ? null : readChosenBase(draftScope)));
+  const [clearedGiven, setClearedGiven] = useState(false);
+  const [pickingBase, setPickingBase] = useState(false);
+  const activeGiven = clearedGiven ? null : given;
   // The view choices (list width and layout, 单栏 / 左右对照, 只看改动 / 完整文件) stay on this machine.
   const [prefs, setPrefs] = useState<ReviewPrefs>(readPrefs);
   const prefsRef = useRef(prefs);
@@ -290,7 +313,15 @@ export function ReviewPage({
     if (commit) return;
     let live = true;
     setLoadError(null);
-    call(link, "GET /api/workspaces/:id/git/changes", { id: workspace.id }, undefined, { ...gitScope, range, ...(range === "branch" && given ? { base: given.sha, ...(given.label ? { label: given.label } : {}) } : {}) })
+    const branchBase: Record<string, string> =
+      range !== "branch"
+        ? {}
+        : chosenBase
+          ? { baseRef: chosenBase.ref, baseMode: chosenBase.mode }
+          : activeGiven
+            ? { base: activeGiven.sha, ...(activeGiven.label ? { label: activeGiven.label } : {}) }
+            : {};
+    call(link, "GET /api/workspaces/:id/git/changes", { id: workspace.id }, undefined, { ...gitScope, range, ...branchBase })
       .then((c) => {
         if (!live) return;
         setChanges(c);
@@ -298,20 +329,31 @@ export function ReviewPage({
       })
       .catch((err: unknown) => {
         if (!live) return;
+        // If a remembered base branch was deleted or became invalid, fall back to the auto-detected default base.
+        if (range === "branch" && chosenBase && err instanceof HostApiError && (err.status === 404 || err.status === 400)) {
+          const gone = chosenBase.ref;
+          writeChosenBase(draftScope, null);
+          setChosenBase(null);
+          showToast({ text: `对比分支「${gone}」不可用，已切回默认基准`, error: true });
+          return;
+        }
         setChanges(null);
         setLoadError(err instanceof HostApiError ? err.message : String(err));
       });
     return () => {
       live = false;
     };
-  }, [link, workspace.id, gitScope, range, reload, commit, given?.sha, given?.label]); // eslint-disable-line react-hooks/exhaustive-deps -- the base by value
-  // 历史 read ahead, once the window's own files are in (and again on 刷新): h opens it at once.
+  }, [link, workspace.id, gitScope, range, reload, commit, activeGiven?.sha, activeGiven?.label, chosenBase?.ref, chosenBase?.mode, draftScope]); // eslint-disable-line react-hooks/exhaustive-deps -- the base by value
+  // 历史 & 分支 read ahead, once the window's own files are in (and again on 刷新): h / b open them at once.
   const hasHistory = !!commit || !!changes?.status.repo;
   useEffect(() => {
     if (!hasHistory) return;
-    const t = setTimeout(() => readHistory(link, workspace.id, worktreeSessionId).catch(() => undefined), 300);
+    const t = setTimeout(() => {
+      readHistory(link, workspace.id, worktreeSessionId).catch(() => undefined);
+      if (!commit) readBranches(link, workspace.id, worktreeSessionId).catch(() => undefined);
+    }, 300);
     return () => clearTimeout(t);
-  }, [link, workspace.id, worktreeSessionId, hasHistory, reload]);
+  }, [link, workspace.id, worktreeSessionId, hasHistory, commit, reload]);
   // A commit's files, once: a commit does not change.
   useEffect(() => {
     if (!commit) return;
@@ -484,12 +526,26 @@ export function ReviewPage({
   };
   const rereadRef = useRef(reread);
   rereadRef.current = reread;
+  const pickBase = (ref: string, mode: GitBaseMode) => {
+    const next: ChosenBase = { ref, mode };
+    writeChosenBase(draftScope, next);
+    setChosenBase(next);
+    setClearedGiven(false);
+    setRange("branch");
+    cache.clear();
+  };
+  const resetBase = () => {
+    writeChosenBase(draftScope, null);
+    setChosenBase(null);
+    setClearedGiven(true);
+    cache.clear();
+  };
 
-  // j / k (or ↓ / ↑) between files, n / p (or l / ;) between changes, h opens 历史, w / s page the file up / down,
+  // j / k (or ↓ / ↑) between files, n / p (or l / ;) between changes, h opens 历史, b picks base branch, w / s page the file up / down,
   // a / d 只看改动 / 完整文件 (2026-10-22); q through the ranges, e 单栏 ⇄ 左右对照, r 刷新, Tab / Shift+Tab between
   // the commented lines (2026-10-23); not while typing or picking.
   useEffect(() => {
-    if (inactive || picking) return;
+    if (inactive || picking || pickingBase) return;
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement | null;
       if (e.metaKey || e.altKey || el?.closest?.("input, textarea, select, [contenteditable]")) return;
@@ -519,6 +575,9 @@ export function ReviewPage({
       } else if (k === "h" && (commit || changes?.status.repo)) {
         e.preventDefault();
         setPicking("keys");
+      } else if (k === "b" && !commit && changes?.status.repo) {
+        e.preventDefault();
+        setPickingBase(true);
       } else if (k === "w" || k === "s") {
         const el = scroller.current;
         if (!el) return;
@@ -548,11 +607,11 @@ export function ReviewPage({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [order, changeRows, markRows, active, rows.length, inactive, picking, commit, changes, fileKeys]);
+  }, [order, changeRows, markRows, active, rows.length, inactive, picking, pickingBase, commit, changes, fileKeys]);
 
   // Ctrl+A selects the file's diff, not the file list and its key hints; Ctrl+C then copies all of its rows, drawn or
   // not, marked + / - as a diff (2026-11-05).
-  useSelectAll(!inactive && !picking, () => scroller.current?.querySelector<HTMLElement>(".gr-lines") ?? null, () => diffText(rows));
+  useSelectAll(!inactive && !picking && !pickingBase, () => scroller.current?.querySelector<HTMLElement>(".gr-lines") ?? null, () => diffText(rows));
 
   const status = changes?.status;
   const listProps = {
@@ -602,6 +661,7 @@ export function ReviewPage({
         mode={mode}
         split={prefs.split}
         onHistory={() => setPicking("search")}
+        {...(!commit && status?.repo ? { onPickBase: () => setPickingBase(true) } : {})}
         onRange={setRange}
         onMode={setMode}
         onSplit={setSplit}
@@ -629,7 +689,7 @@ export function ReviewPage({
                 ))}
               </div>
             </div>
-            <div className="gr-files-hint gr-dim" data-testid="review-keys">{fileKeys === "ctrl" ? "Ctrl+J / K" : "J / K"} 切换文件，L / ;（或 N / P）跳到改动，Tab 跳到批注，W / S 上下翻页，A 只看改动，D 完整文件，E 单栏 / 左右对照，Q 切换范围，R 刷新，H 历史，Ctrl+A 全选这个文件的改动</div>
+            <div className="gr-files-hint gr-dim" data-testid="review-keys">{fileKeys === "ctrl" ? "Ctrl+J / K" : "J / K"} 切换文件，L / ;（或 N / P）跳到改动，Tab 跳到批注，W / S 上下翻页，A 只看改动，D 完整文件，E 单栏 / 左右对照，Q 切换范围，B 切换对比分支，R 刷新，H 历史，Ctrl+A 全选这个文件的改动</div>
             {loadError && (
               <div className="gr-empty" data-testid="review-commit-error">
                 {commit ? "读不到这个提交：" : "无法读取改动："}{loadError}
@@ -770,6 +830,20 @@ export function ReviewPage({
           {...(commit ? { onPickNew: (c: string) => openReview({ workspaceId: workspace.id, commit: c, ...own }) } : {})}
           keys={picking === "keys"}
           onClose={() => setPicking(null)}
+        />
+      )}
+
+      {pickingBase && !commit && (
+        <BaseBranchPicker
+          link={link}
+          workspaceId={workspace.id}
+          worktree={worktreeSessionId}
+          activeBase={status?.base ?? chosenBase?.ref ?? null}
+          initialMode={chosenBase?.mode ?? status?.baseMode ?? "merge-base"}
+          isCustom={!!(chosenBase || activeGiven)}
+          onPick={pickBase}
+          onReset={resetBase}
+          onClose={() => setPickingBase(false)}
         />
       )}
     </div>

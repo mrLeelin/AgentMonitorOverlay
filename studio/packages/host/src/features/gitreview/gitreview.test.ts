@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   composeGitReviewMessage,
   rangeBase,
+  type GitBranches,
   type GitChanges,
   type GitCommitChanges,
   type GitFileDiff,
@@ -215,5 +216,72 @@ describe("commit history API (S13-B)", { timeout: 30_000 }, () => {
     const plain = await ok<Workspace>("POST", "/api/workspaces", { path: join(root, "plain") });
     const none = await ok<GitStatus>("GET", `/api/workspaces/${plain.id}/git/status`);
     if (!none.repo) expect((await api("GET", `/api/workspaces/${plain.id}/git/log`)).status).toBe(400);
+  });
+
+  it("lists branches and switches the comparison base ref in merge-base and direct modes", async () => {
+    const dir = join(root, "multi-branch");
+    mkdirSync(dir);
+    run(dir, "init", "-q", "-b", "main");
+    run(dir, "config", "core.autocrlf", "false");
+    writeFileSync(join(dir, "common.txt"), "v1\n");
+    run(dir, "add", ".");
+    run(dir, "commit", "-q", "-m", "main base");
+    const mainSha = run(dir, "rev-parse", "HEAD").trim();
+
+    run(dir, "checkout", "-q", "-b", "dev");
+    writeFileSync(join(dir, "dev-shared.txt"), "from dev\n");
+    run(dir, "add", ".");
+    run(dir, "commit", "-q", "-m", "dev fork point");
+    const devForkSha = run(dir, "rev-parse", "HEAD").trim();
+
+    run(dir, "checkout", "-q", "-b", "feature/ui");
+    writeFileSync(join(dir, "feature.txt"), "my work\n");
+    run(dir, "add", ".");
+    run(dir, "commit", "-q", "-m", "feature commit");
+
+    // Advance dev after feature forked, and simulate a remote ref + origin/HEAD symref.
+    run(dir, "checkout", "-q", "dev");
+    writeFileSync(join(dir, "dev-later.txt"), "newer on dev\n");
+    run(dir, "add", ".");
+    run(dir, "commit", "-q", "-m", "dev newer");
+    const devTipSha = run(dir, "rev-parse", "HEAD").trim();
+    run(dir, "update-ref", "refs/remotes/origin/dev", devTipSha);
+    run(dir, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/dev");
+    run(dir, "checkout", "-q", "feature/ui");
+
+    const ws = await ok<Workspace>("POST", "/api/workspaces", { path: dir });
+    const listed = await ok<GitBranches>("GET", `/api/workspaces/${ws.id}/git/branches`);
+    expect(listed.current).toBe("feature/ui");
+    expect(listed.defaultBase).toBe("origin/dev");
+    expect(listed.truncated).toBe(false);
+    expect(listed.branches.map((b) => `${b.kind}:${b.name}`).sort()).toEqual(["local:dev", "local:feature/ui", "local:main", "remote:origin/dev"]);
+    expect(listed.branches.find((b) => b.name === "feature/ui")?.current).toBe(true);
+
+    // Against dev (merge-base): only feature.txt changed since forking from dev.
+    const vsDevFork = await ok<GitChanges>("GET", `/api/workspaces/${ws.id}/git/changes?range=branch&baseRef=dev&baseMode=merge-base`);
+    expect(vsDevFork.status).toMatchObject({ base: "dev", mergeBase: devForkSha, baseMode: "merge-base" });
+    expect(vsDevFork.files.map((f) => f.path)).toEqual(["feature.txt"]);
+
+    // Against dev (direct): also shows dev-later.txt as missing in current working tree.
+    const vsDevDirect = await ok<GitChanges>("GET", `/api/workspaces/${ws.id}/git/changes?range=branch&baseRef=dev&baseMode=direct`);
+    expect(vsDevDirect.status).toMatchObject({ base: "dev", mergeBase: devTipSha, baseMode: "direct" });
+    expect(vsDevDirect.files.map((f) => f.path)).toEqual(["dev-later.txt", "feature.txt"]);
+
+    // Against main (merge-base): includes both dev-shared.txt and feature.txt.
+    const vsMain = await ok<GitChanges>("GET", `/api/workspaces/${ws.id}/git/changes?range=branch&baseRef=main`);
+    expect(vsMain.status).toMatchObject({ base: "main", mergeBase: mainSha, baseMode: "merge-base" });
+    expect(vsMain.files.map((f) => f.path)).toEqual(["dev-shared.txt", "feature.txt"]);
+
+    // Validation errors.
+    expect((await api("GET", `/api/workspaces/${ws.id}/git/changes?range=working&baseRef=main`)).status).toBe(400);
+    expect((await api("GET", `/api/workspaces/${ws.id}/git/changes?range=branch&base=${mainSha}&baseRef=main`)).status).toBe(400);
+    expect((await api("GET", `/api/workspaces/${ws.id}/git/changes?range=branch&baseRef=main&baseMode=sideways`)).status).toBe(400);
+    expect((await api("GET", `/api/workspaces/${ws.id}/git/changes?range=branch&baseRef=no-such-branch`)).status).toBe(404);
+    expect((await api("GET", `/api/workspaces/${ws.id}/git/changes?range=branch&baseRef=--all`)).status).toBe(400);
+
+    mkdirSync(join(root, "plain-branches"));
+    const plain = await ok<Workspace>("POST", "/api/workspaces", { path: join(root, "plain-branches") });
+    const none = await ok<GitStatus>("GET", `/api/workspaces/${plain.id}/git/status`);
+    if (!none.repo) expect((await api("GET", `/api/workspaces/${plain.id}/git/branches`)).status).toBe(400);
   });
 });

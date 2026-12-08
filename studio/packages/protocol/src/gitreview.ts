@@ -25,6 +25,11 @@ export const isGitRange = (v: unknown): v is GitRange => GIT_RANGES.some((r) => 
 export type GitCommentRange = GitRange | "file";
 
 
+/** How a branch-range review compares against the chosen base ref: its fork point (`merge-base`) or its tip commit (`direct`). */
+export type GitBaseMode = "merge-base" | "direct";
+
+export const isGitBaseMode = (v: unknown): v is GitBaseMode => v === "merge-base" || v === "direct";
+
 /** A project folder as git sees it. Paths in a review are relative to the project folder, which may sit inside the repository. */
 export interface GitStatus {
   repo: boolean;
@@ -38,10 +43,12 @@ export interface GitStatus {
   head: string | null;
   /** The branch's upstream (e.g. `origin/feature`), if it has one. */
   upstream: string | null;
-  /** The default branch `branch` compares with: origin/HEAD, else main or master. */
+  /** The default branch `branch` compares with: origin/HEAD, else main or master (or the chosen base branch). */
   base: string | null;
-  /** Where this branch left `base`; null without a base or commits. */
+  /** Where this branch left `base` (or the chosen base's tip in `direct` mode); null without a base or commits. */
   mergeBase: string | null;
+  /** Whether `mergeBase` is the merge-base with `base` or `base`'s tip commit directly (when a custom base was chosen). */
+  baseMode?: GitBaseMode;
 }
 
 export type GitFileStatus = "added" | "modified" | "deleted" | "renamed";
@@ -288,6 +295,35 @@ export interface GitCommit {
 /** Commits listed at most (newest first). */
 export const GIT_LOG_MAX = 500;
 
+/** One local or remote branch of the repository, for choosing a base branch in Git Review. */
+export interface GitBranchRef {
+  /** Short branch name (`main`, `origin/main`, `Feature/Lin/MergeGame`). */
+  name: string;
+  kind: "local" | "remote";
+  /** Full commit id the branch currently points to. */
+  sha: string;
+  /** Tip commit date, ISO 8601. */
+  date: string;
+  /** First line of the tip commit message. */
+  subject: string;
+  /** True for the currently checked-out local branch. */
+  current: boolean;
+}
+
+/** Branches listed at most for the base-branch picker (newest committer date first). */
+export const GIT_BRANCHES_MAX = 500;
+
+/** Local and remote branches of a repository, for switching the comparison base in Git Review. */
+export interface GitBranches {
+  /** Current branch name, or null when HEAD is detached. */
+  current: string | null;
+  /** The default base branch auto-detected for `本分支全部`, if any. */
+  defaultBase: string | null;
+  branches: GitBranchRef[];
+  /** More branches exist than listed. */
+  truncated: boolean;
+}
+
 /** HEAD's history, newest first; only the commits that touch the project folder when it sits inside a larger repository. */
 export interface GitLog {
   branch: string | null;
@@ -390,6 +426,8 @@ export interface GitReviewRoutes {
     res: { mode: "start" | "steer" | "queue"; sent: GitReviewComment[] };
   };
   // Commit history (stage 13, S13-B): the branch's commits and one commit's changes, read-only.
+  /** Local and remote branches, for picking a comparison base in Git Review. */
+  "GET /api/workspaces/:id/git/branches": { req: void; res: GitBranches };
   /** HEAD's history, newest first; `?limit=` (default and most GIT_LOG_MAX). */
   "GET /api/workspaces/:id/git/log": { req: void; res: GitLog };
   /** One commit's changed files against its first parent: `?sha=` (7 to 64 hex digits). */

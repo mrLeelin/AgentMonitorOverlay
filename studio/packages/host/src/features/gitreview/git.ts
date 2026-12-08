@@ -3,11 +3,14 @@ import { open, readFile, stat } from "node:fs/promises";
 import { isAbsolute, relative, resolve } from "node:path";
 import {
   diffHunks,
+  GIT_BRANCHES_MAX,
   GIT_EMPTY_TREE,
   GIT_LOG_MAX,
   isCommitRef,
   isObjectId,
   rangeBase,
+  type GitBranches,
+  type GitBranchRef,
   type GitChangedFile,
   type GitChanges,
   type GitCommit,
@@ -85,6 +88,11 @@ async function maybe(cwd: string, args: readonly string[]): Promise<string | nul
 /** Branches a review compares with, in order of preference. */
 const DEFAULT_BRANCHES = ["main", "master", "origin/main", "origin/master"];
 
+function pickDefaultBase(branch: string | null, originHead: string | null, existing: readonly string[]): string | null {
+  const candidates = [originHead, ...DEFAULT_BRANCHES.filter((b) => existing.includes(b))].filter((b): b is string => !!b && b !== branch);
+  return candidates[0] ?? null;
+}
+
 export async function readStatus(dir: string): Promise<GitStatus> {
   const none = { branch: null, head: null, upstream: null, base: null, mergeBase: null };
   // Every question at once (each git start costs tens of milliseconds on Windows); outside a repository the others
@@ -105,10 +113,52 @@ export async function readStatus(dir: string): Promise<GitStatus> {
   const { root } = found;
   // origin/HEAD, else main or master; never the branch itself (on main, compare with origin/main if there is one).
   const existing = refs?.split(/\r?\n/) ?? [];
-  const candidates = [originHead, ...DEFAULT_BRANCHES.filter((b) => existing.includes(b))].filter((b): b is string => !!b && b !== branch);
-  const base = candidates[0] ?? null;
+  const base = pickDefaultBase(branch, originHead, existing);
   const mergeBase = head && base ? await maybe(dir, ["merge-base", base, "HEAD"]) : null;
   return { repo: true, root, branch, head, upstream, base, mergeBase };
+}
+
+/** Fields of one branch in `git for-each-ref`: refname, short name, sha, date, subject, HEAD marker, symref. */
+const BRANCH_FORMAT = "--format=%(refname)%1f%(refname:short)%1f%(objectname)%1f%(committerdate:iso-strict)%1f%(contents:subject)%1f%(HEAD)%1f%(symref)%1e";
+
+/** `git for-each-ref` with BRANCH_FORMAT, as local and remote branches (skipping symbolic refs such as origin/HEAD). */
+export function parseBranches(out: string): GitBranchRef[] {
+  const branches: GitBranchRef[] = [];
+  for (const record of out.split("\x1e")) {
+    const f = record.replace(/^\r?\n/, "").split("\x1f");
+    if (f.length < 7) continue;
+    const [refname, name, sha, date, subject, headMark, symref] = [f[0]!, f[1]!, f[2]!, f[3]!, f[4]!, f[5]!, f.slice(6).join("\x1f").trim()];
+    if (!name || symref || !/^[0-9a-f]{40,64}$/.test(sha)) continue;
+    const kind = refname.startsWith("refs/heads/") ? "local" : refname.startsWith("refs/remotes/") ? "remote" : null;
+    if (!kind) continue;
+    branches.push({ name, kind, sha, date, subject: subject.trim(), current: headMark === "*" });
+  }
+  return branches;
+}
+
+/** Local and remote branches of a repository, newest committer date first, for switching the base branch in Git Review. */
+export async function readBranches(dir: string, limit = GIT_BRANCHES_MAX): Promise<GitBranches> {
+  const n = Math.max(1, Math.min(GIT_BRANCHES_MAX, Math.floor(limit) || GIT_BRANCHES_MAX));
+  const [out, originHead] = await Promise.all([
+    git(dir, ["for-each-ref", "--sort=-committerdate", BRANCH_FORMAT, "refs/heads", "refs/remotes"]),
+    maybe(dir, ["symbolic-ref", "--short", "-q", "refs/remotes/origin/HEAD"]),
+  ]);
+  const all = parseBranches(out);
+  const current = all.find((b) => b.current)?.name ?? null;
+  const defaultBase = pickDefaultBase(current, originHead, all.map((b) => b.name));
+  // Keep the default base and current branch even if a huge repository is truncated at `n`.
+  let branches = all.slice(0, n);
+  const truncated = all.length > n;
+  if (truncated) {
+    const kept = new Set(branches.map((b) => `${b.kind}:${b.name}`));
+    for (const pinned of [defaultBase ? all.find((b) => b.name === defaultBase) : undefined, all.find((b) => b.current)]) {
+      if (pinned && !kept.has(`${pinned.kind}:${pinned.name}`)) {
+        branches = [pinned, ...branches.slice(0, n - 1)];
+        kept.add(`${pinned.kind}:${pinned.name}`);
+      }
+    }
+  }
+  return { current, defaultBase, branches, truncated };
 }
 
 /** The `git diff` arguments that select a range (before the options): against the range's base (see rangeBase). */
@@ -378,7 +428,7 @@ export async function readLog(dir: string, limit = GIT_LOG_MAX): Promise<GitLog>
 /** One commit and its changed files against its first parent (the empty tree for a root commit). */
 /** A ref another tool names (a branch, a tag, `HEAD~2`, an id) as a full commit id; never one that reads as an option. */
 export async function resolveCommit(dir: string, ref: string): Promise<string> {
-  if (!/^[\w./@{}^~-]{1,200}$/.test(ref) || ref.startsWith("-")) throw new GitError(`bad commit ${ref}`, "failed");
+  if (!/^[^\s\0-\x1f\x7f:*?[\]\\]{1,200}$/.test(ref) || ref.startsWith("-")) throw new GitError(`bad commit ${ref}`, "failed");
   const sha = await maybe(dir, ["rev-parse", "--verify", "-q", `${ref}^{commit}`]);
   if (!sha) throw new GitError(`commit ${ref} not found`, "failed");
   return sha;

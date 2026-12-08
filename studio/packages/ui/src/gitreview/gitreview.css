@@ -35,12 +35,18 @@
 .gr-app { height: 100%; display: flex; flex-direction: column; background: var(--bg); }
 /* One line (2026-10-23): the buttons never shrink or wrap (lib/fitWidth.ts keeps the window wide enough); the
    project, branch and commit give way, cut short. */
-.gr-head { display: flex; align-items: center; gap: 12px; padding: 10px 18px; border-bottom: 1px solid var(--border); background: var(--bg-header); flex-wrap: nowrap; --titlebar-h: 48px; }
+.gr-head { display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-bottom: 1px solid var(--border); background: var(--bg-header); flex-wrap: nowrap; --titlebar-h: 48px; }
 .gr-head > button, .gr-head > .gr-seg, .gr-head > .gr-title { flex: none; }
 .gr-head > .spacer { min-width: 0; }
 .gr-title { font-family: var(--font-display); font-weight: 600; font-size: var(--fs-title); white-space: nowrap; }
-.gr-project { font-weight: 600; min-width: 40px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.gr-branch { font-family: var(--font-code); font-size: var(--fs-cap); color: var(--text-dim); min-width: 40px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gr-project { flex: 0 2 auto; font-weight: 600; min-width: 48px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gr-branch { flex: 0 1 auto; display: inline-flex; align-items: center; gap: 5px; font-family: var(--font-code); font-size: var(--fs-cap); color: var(--text-dim); min-width: 80px; overflow: hidden; white-space: nowrap; }
+.gr-branch-name { flex: 0 2 auto; min-width: 28px; overflow: hidden; text-overflow: ellipsis; }
+.gr-branch-sep { flex: none; color: var(--text-faint); }
+.gr-base-btn { flex: 0 1 auto; min-width: 68px; display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 0 7px; border: 1px solid var(--border); border-radius: var(--r-btn); background: var(--panel); color: var(--text-dim); font-family: var(--font-code); font-size: var(--fs-cap); cursor: pointer; }
+.gr-base-btn:hover, .gr-base-btn:focus-visible { border-color: var(--border-strong); background: var(--panel-raised); color: var(--text); }
+.gr-base-btn-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gr-base-caret { flex: none; font-size: 10px; color: var(--text-faint); }
 .gr-seg-key { align-self: center; margin: 0 6px; }
 .gr-seg { display: inline-flex; border: 1px solid var(--border-strong); border-radius: var(--r-btn); overflow: hidden; }
 .gr-seg button { height: var(--ctl-s); padding: 0 10px; border: none; background: var(--panel); color: var(--text-dim); font-size: var(--fs-cap); cursor: pointer; }
@@ -246,3 +252,21 @@ button[aria-pressed="true"] .gr-key { color: var(--text-dim); border-color: var(
 .commit-picker .current .commit-sha, .commit-picker .current .commit-subject { color: var(--attention); font-weight: 600; }
 .commit-current { flex: none; font-family: var(--font-code); font-size: 11px; font-weight: 700; color: var(--attention); letter-spacing: 0.02em; }
 .commit-picker mark { background: transparent; color: var(--attention); font-weight: 600; }
+
+/* Base branch picker (switching comparison base in "本分支全部"). */
+.branch-picker { width: min(680px, calc(100vw - 32px)); }
+.branch-picker-bar { display: flex; align-items: center; gap: 10px; padding: 0 10px 8px; }
+.branch-picker-bar .spacer { flex: 1; }
+.branch-scope-count { margin-left: 4px; color: var(--text-faint); font-family: var(--font-code); font-size: 10.5px; }
+.branch-picker .file-picker-list button { gap: 8px; }
+.branch-picker .file-picker-list button.current { background: color-mix(in srgb, var(--attention) 12%, transparent); box-shadow: inset 3px 0 0 var(--attention); }
+.branch-picker .file-picker-list button.current.hl { background: color-mix(in srgb, var(--attention) 20%, transparent); }
+.branch-picker .current .branch-name { color: var(--attention); font-weight: 600; }
+.branch-picker mark { background: transparent; color: var(--attention); font-weight: 600; }
+.branch-kind { flex: none; padding: 1px 5px; border-radius: 3px; font-size: 10.5px; line-height: 15px; border: 1px solid var(--border); color: var(--text-dim); background: var(--panel); }
+.branch-kind.remote { color: var(--text-faint); background: transparent; }
+.branch-name { flex: 0 1 auto; min-width: 0; max-width: 55%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-code); font-size: 12.5px; color: var(--text); }
+.branch-tag { flex: none; padding: 0 5px; border-radius: 3px; font-size: 10.5px; line-height: 16px; background: var(--chip); color: var(--text-dim); }
+.branch-tag.active { background: color-mix(in srgb, var(--attention) 18%, transparent); color: var(--attention); font-weight: 600; }
+.branch-sha { flex: none; font-family: var(--font-code); font-size: 11.5px; color: var(--text-faint); }
+.branch-subject { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-cap); color: var(--text-dim); }

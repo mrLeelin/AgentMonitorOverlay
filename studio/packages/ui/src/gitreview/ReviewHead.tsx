@@ -58,6 +58,7 @@ export function ReviewHead({
   mode,
   split,
   onHistory,
+  onPickBase,
   onRange,
   onMode,
   onSplit,
@@ -77,6 +78,8 @@ export function ReviewHead({
   mode: DiffMode;
   split: boolean;
   onHistory(): void;
+  /** Click the comparison base in "本分支全部" to choose another branch (B). */
+  onPickBase?: () => void;
   onRange(range: GitRange): void;
   onMode(mode: DiffMode): void;
   onSplit(split: boolean): void;
@@ -106,8 +109,33 @@ export function ReviewHead({
       )}
       {status?.repo && (
         <span className="gr-branch" data-testid="review-branch" title={status.root}>
-          {status.branch ?? `分离的 HEAD ${short(status.head)}`}
-          {range === "branch" && (status.base ? ` · 对比 ${status.base}（基点 ${short(status.mergeBase)}）` : " · 没有找到默认分支，同工作区改动")}
+          <span className="gr-branch-name">{status.branch ?? `分离的 HEAD ${short(status.head)}`}</span>
+          {range === "branch" &&
+            (onPickBase ? (
+              <>
+                <span className="gr-branch-sep" aria-hidden="true">·</span>
+                <button
+                  type="button"
+                  className="gr-base-btn"
+                  onClick={onPickBase}
+                  title={status.base ? `点击切换对比基准分支（B）· 当前：${status.base}（${status.baseMode === "direct" ? "直接对比" : "分叉点"} ${short(status.mergeBase)}）` : "没有找到默认分支，点击选择要对比的基准分支（B）"}
+                  data-testid="review-base-picker"
+                >
+                  <span className="gr-base-btn-text">
+                    {status.base
+                      ? status.baseMode === "direct"
+                        ? `直接对比 ${status.base}（${short(status.mergeBase)}）`
+                        : `对比 ${status.base}（基点 ${short(status.mergeBase)}）`
+                      : "选择对比分支"}
+                  </span>
+                  <span className="gr-base-caret" aria-hidden="true">▾</span>
+                </button>
+              </>
+            ) : status.base ? (
+              ` · ${status.baseMode === "direct" ? `直接对比 ${status.base}（${short(status.mergeBase)}）` : `对比 ${status.base}（基点 ${short(status.mergeBase)}）`}`
+            ) : (
+              " · 没有找到默认分支，同工作区改动"
+            ))}
         </span>
       )}
       <span className="spacer" />

@@ -51,7 +51,7 @@ const ID = "([\\w-]{1,80})";
 const ROUTES: Array<{ method: string; re: RegExp; name: "pack" | "pack-diff" | "git" | "text" | "exists" }> = [
   { method: "GET", re: new RegExp(`^/api/viewpacks/${ID}$`), name: "pack" },
   { method: "GET", re: new RegExp(`^/api/viewpacks/${ID}/items/${ID}/diff$`), name: "pack-diff" },
-  { method: "GET", re: new RegExp(`^/api/workspaces/${ID}/git/(status|changes|diff|commit|commit-diff|log)$`), name: "git" },
+  { method: "GET", re: new RegExp(`^/api/workspaces/${ID}/git/(status|branches|changes|diff|commit|commit-diff|log)$`), name: "git" },
   { method: "GET", re: /^\/api\/fs\/text$/, name: "text" },
   { method: "POST", re: /^\/api\/fs\/exists$/, name: "exists" },
 ];
@@ -173,8 +173,10 @@ export async function answerView(scope: ViewScope, ask: RemoteViewAsk): Promise<
       switch (m[2]) {
         case "status":
           return scrubStatus(await host.gitReview.status(ws), root);
+        case "branches":
+          return host.gitReview.branches(ws);
         case "changes": {
-          const c: GitChanges = await host.gitReview.changes(ws, q(ask, "range"), q(ask, "base"), q(ask, "label"));
+          const c: GitChanges = await host.gitReview.changes(ws, q(ask, "range"), q(ask, "base"), q(ask, "label"), undefined, q(ask, "baseRef"), q(ask, "baseMode"));
           return { ...c, status: scrubStatus(c.status, root) };
         }
         case "diff": {

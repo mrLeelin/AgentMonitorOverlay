@@ -438,3 +438,75 @@ test("S12-A: file tree, syntax colours, side by side and opening files", async (
   await expect(review.getByTestId("diff-split")).toBeVisible();
   await expect.poll(async () => Math.round((await nav.boundingBox())!.width)).toBe(Math.round(before + 120));
 });
+
+test("switches comparison base branch from the Review header", async () => {
+  studio = await launchStudio();
+  const { app, page } = studio;
+  const dir = studio.workspace("branch-switch");
+  git(dir, "init", "-q", "-b", "main");
+  git(dir, "config", "core.autocrlf", "false");
+  writeFileSync(join(dir, "base.txt"), "v1\n");
+  git(dir, "add", ".");
+  git(dir, "commit", "-qm", "main base");
+
+  git(dir, "checkout", "-q", "-b", "release/v1");
+  writeFileSync(join(dir, "release-shared.txt"), "release work\n");
+  git(dir, "add", ".");
+  git(dir, "commit", "-qm", "release fork");
+
+  git(dir, "checkout", "-q", "-b", "feature/merge-game");
+  writeFileSync(join(dir, "merge.txt"), "feature work\n");
+  git(dir, "add", ".");
+  git(dir, "commit", "-qm", "merge game work");
+
+  // Add another commit on release/v1 after feature forked so merge-base vs direct differ.
+  git(dir, "checkout", "-q", "release/v1");
+  writeFileSync(join(dir, "release-hotfix.txt"), "hotfix on release\n");
+  git(dir, "add", ".");
+  git(dir, "commit", "-qm", "release hotfix");
+  git(dir, "checkout", "-q", "feature/merge-game");
+
+  const ws = await studio.api<Workspace>("POST", "/api/workspaces", { path: dir });
+  await studio.api("POST", "/api/tasks", {
+    title: "切换对比分支",
+    workspaceId: ws.id,
+    firstSession: { profileId: "codex-mock", text: "开始" },
+  });
+  await page.getByTestId("task-card").filter({ hasText: "切换对比分支" }).click();
+  const opened = app.waitForEvent("window");
+  await page.getByTestId("task-review").click();
+  const review = await opened;
+  await review.waitForLoadState("domcontentloaded");
+
+  // Switch to 本分支全部: defaults to comparing against main (shows both release-shared.txt and merge.txt).
+  await review.getByRole("group", { name: "对比范围" }).getByRole("button", { name: "本分支全部" }).click();
+  await expect(review.getByTestId("review-base-picker")).toContainText("对比 main");
+  await expect(review.getByTestId("review-file")).toHaveText([/merge\.txt/, /release-shared\.txt/]);
+
+  // Open the base branch picker from the header button and switch to release/v1 (merge-base).
+  await review.getByTestId("review-base-picker").click();
+  const picker = review.getByTestId("base-branch-picker");
+  await expect(picker).toBeVisible();
+  await expect(picker.getByTestId("branch-row").first()).toBeVisible();
+  await screenshot(app, "studio", "review-base-branch-picker", review, "review");
+  await picker.getByLabel("搜索分支").fill("release");
+  await picker.getByTestId("branch-row").filter({ hasText: "release/v1" }).click();
+  await expect(picker).toHaveCount(0);
+  await expect(review.getByTestId("review-base-picker")).toContainText("对比 release/v1（基点");
+  await expect(review.getByTestId("review-file")).toHaveText([/merge\.txt/]);
+  await screenshot(app, "studio", "review-base-branch-switched", review, "review");
+
+  // Switch to direct mode against release/v1: release-hotfix.txt also shows up.
+  await review.locator("body").press("b");
+  await expect(picker).toBeVisible();
+  await picker.getByTestId("branch-mode-direct").click();
+  await picker.getByTestId("branch-row").filter({ hasText: "release/v1" }).click();
+  await expect(review.getByTestId("review-base-picker")).toContainText("直接对比 release/v1");
+  await expect(review.getByTestId("review-file")).toHaveText([/merge\.txt/, /release-hotfix\.txt/]);
+
+  // Reset back to default (main).
+  await review.getByTestId("review-base-picker").click();
+  await picker.getByTestId("branch-reset-default").click();
+  await expect(review.getByTestId("review-base-picker")).toContainText("对比 main");
+  await expect(review.getByTestId("review-file")).toHaveText([/merge\.txt/, /release-shared\.txt/]);
+});
