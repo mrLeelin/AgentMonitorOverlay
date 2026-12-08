@@ -6,7 +6,7 @@ import { AMO_MCP_SERVER_NAME, inTurn, type ApprovalDecision, type Attachment, ty
 import { isPlaneBotWorker, planeManagedWorktreeWorker, planeSelfTestOwner, planeSharedUnityWorker } from "../../store/plane-bot.js";
 import { SHARED_UNITY_WORKER_INSTRUCTION } from "../../features/guide/role.js";
 import { taskExecutionNetworkAccess, taskExecutionPermission } from "../../store/task-execution-permission.js";
-import { CODEX_PROMOTED_THREAD_PREFIX } from "../../store/kv-keys.js";
+import { CODEX_PROMOTED_THREAD_PREFIX, SESSION_WORKTREE_SWITCH_PREFIX } from "../../store/kv-keys.js";
 import type { Store } from "../../store/store.js";
 import { codexThreadParams, profileGone, type CodexConfig } from "../profiles.js";
 import { McpIdentities } from "../../mcp/identity.js";
@@ -31,6 +31,7 @@ import { readChatSettings } from "../chat-settings.js";
 import { cleanPromptSuggestion, CODEX_PROMPT_SUGGESTION_PROMPT, shouldSuggestForSession } from "../prompt-suggestion.js";
 import { CodexTurnCharges } from "./turn-charges.js";
 import { assertDeliveryTools, confirmsDeliverySession, DeliveryToolsError, requiredDeliveryTools } from "../delivery-tools.js";
+import { replaceWorktreeInstructions, sessionWorktreeInstructions } from "../../features/worktrees/registry.js";
 
 export { codexRetry, codexUsage, fastTier, reviewTarget } from "./account.js";
 export { describePlan, describeReview, describeTool, inputQuestions } from "./describe.js";
@@ -77,6 +78,13 @@ export interface CodexRuntimeOptions {
 
 /** Every change, already persisted (except `item.delta`, which carries the last persisted seq), and log lines. */
 export type CodexRuntimeEvents = RuntimeEvents;
+
+/** Codex may report the physical ReFS path of a checkout reached through its AMO junction (or another letter case). */
+async function sameDirectory(requested: string, reported: string | null | undefined): Promise<boolean> {
+  if (!reported) return false;
+  if (!relative(requested, reported)) return true;
+  return Promise.all([realpath(requested), realpath(reported)]).then(([a, b]) => !relative(a, b), () => false);
+}
 
 export class CodexRuntime extends RuntimeBase {
   async replyOnly(input: ReplyOnlyInput): Promise<string> {
@@ -239,6 +247,78 @@ export class CodexRuntime extends RuntimeBase {
         throw error;
       }
     });
+  }
+
+  moveWorktreeThread(sessionId: Id, cwd: string, recheck: () => void, commit: () => void): Promise<void> {
+    return this.withGoalMutation(sessionId, async () => {
+      const source = this.writable(sessionId);
+      const threadId = source.runtimeRef;
+      const conflict = (message: string) => Object.assign(new Error(message), { code: "conflict" });
+      if (!threadId || (inTurn(source.status) && !this.betweenTurns(sessionId))) throw conflict("Codex 的当前回合还未结束，无法切换工作目录。");
+      const handle = await this.handleFor(source.profileId);
+      recheck();
+      const before = await handle.client.request("thread/resume", { threadId, excludeTurns: true }, { timeoutMs: 10000 });
+      if (before.thread.id !== threadId || before.thread.status?.type !== "idle") throw conflict("Codex 原线程尚未空闲，无法切换工作目录。");
+      const previous = await this.resumeConfig(handle, source);
+      const target = await this.resumeConfig(handle, { ...source, cwd });
+      // resume replaces the thread's developer instructions. Sessions started before 2026-12-08 (or by their first
+      // message) kept no copy, so rebuild their role card the way thread/start gave it instead of leaving only the rule.
+      const developerInstructions = replaceWorktreeInstructions(target.developerInstructions ?? this.startInstructions(source), sessionWorktreeInstructions(this.store, source.taskId, cwd));
+      const permissions = this.permissions(source.options, source.taskId);
+      const expected = this.turnOptions(source).sandboxPolicy;
+      const config = { ...target.config, ...(expected.type === "workspaceWrite" ? {
+        "sandbox_workspace_write.writable_roots": expected.writableRoots,
+        "sandbox_workspace_write.network_access": expected.networkAccess,
+        "sandbox_workspace_write.exclude_tmpdir_env_var": expected.excludeTmpdirEnvVar,
+        "sandbox_workspace_write.exclude_slash_tmp": expected.excludeSlashTmp,
+      } : {}) };
+      const validate = () => {
+        recheck();
+        const current = this.writable(sessionId);
+        if (!isDeepStrictEqual(current.options, source.options) || !isDeepStrictEqual(this.turnOptions(current).sandboxPolicy, expected)) {
+          throw conflict("会话权限在切换工作树时已变化，请重试。");
+        }
+      };
+      validate();
+      try {
+        await handle.client.request("thread/unsubscribe", { threadId }, { timeoutMs: 10000 });
+        validate();
+        const result = await handle.client.request("thread/resume", { threadId, cwd, config, developerInstructions, ...permissions, excludeTurns: true }, { timeoutMs: 10000 });
+        // Some app-servers reopen an idle thread read-only in a new directory. turn/start sets the actual session
+        // sandbox explicitly together with cwd. Only accept an exact policy or that stricter idle policy.
+        const safeSandbox = isDeepStrictEqual(result.sandbox, expected) || isDeepStrictEqual(result.sandbox, { type: "readOnly", networkAccess: false });
+        if (result.thread.id !== threadId || result.thread.status?.type !== "idle" || !await sameDirectory(cwd, result.cwd) ||
+          !safeSandbox || result.approvalPolicy !== permissions.approvalPolicy || result.approvalsReviewer !== permissions.approvalsReviewer) {
+          throw conflict("Codex 未确认原线程已切换目录和权限。若其它窗口占用此线程，请关闭后重试。");
+        }
+        validate();
+        this.store.transaction(() => {
+          this.store.setKv(botSessionPromptKey(sessionId), developerInstructions);
+          commit();
+        });
+        this.rememberThreadPolicy(handle, threadId, target.policyKey);
+        this.blockedRestores.delete(sessionId);
+      } catch (err) {
+        this.blockedRestores.add(sessionId);
+        try {
+          await handle.client.request("thread/unsubscribe", { threadId }, { timeoutMs: 5000 });
+          const restored = await handle.client.request("thread/resume", { threadId, cwd: before.cwd, config: previous.config, developerInstructions: previous.developerInstructions, ...permissions, excludeTurns: true }, { timeoutMs: 10000 });
+          if (restored.thread.id === threadId && await sameDirectory(before.cwd, restored.cwd)) this.blockedRestores.delete(sessionId);
+        } catch (rollback) { this.emit("log", `could not restore the previous directory of ${sessionId}: ${String(rollback)}`); }
+        throw err;
+      }
+    });
+  }
+
+  /** The developer instructions thread/start gave a session that kept no copy: its role card, or its Bot task's. */
+  private startInstructions(session: Session): string | undefined {
+    const bot = isBotTask(this.store, session.taskId);
+    const role = this.options.identities && !bot && !planeSelfTestOwner(this.store, session.taskId)
+      ? this.options.roleInstructions?.({ taskId: session.taskId, topicId: session.topicId, workspaceId: session.workspaceId }) : undefined;
+    const executor = taskExecutor(this.store, session.taskId);
+    const persona = executor ? [role, executor.prompt].filter(Boolean).join("\n\n") : role ?? botTaskInstructions(this.store, session.taskId);
+    const unity = planeSharedUnityWorker(this.store, session.taskId) && !persona?.includes(SHARED_UNITY_WORKER_INSTRUCTION) ? SHARED_UNITY_WORKER_INSTRUCTION : "";
+    return [persona, unity].filter(Boolean).join("\n\n") || undefined;
   }
 
   private async reloadRestrictedThread(handle: CodexServerHandle, threadId: Id, before: codex.v2.ThreadResumeResponse, config: CodexConfig, expected: codex.v2.SandboxPolicy, recheck: () => void): Promise<codex.v2.ThreadResumeResponse> {
@@ -610,8 +690,9 @@ export class CodexRuntime extends RuntimeBase {
    * sent by its rules — after 停止, with the person's next message; before, it started the stopped session again.
    */
   private async afterTurn(sessionId: Id, completed?: { threadId: string; nativeTurnId: string; turnId: string }): Promise<void> {
+    const switching = !!this.store.getKv(SESSION_WORKTREE_SWITCH_PREFIX + sessionId);
     const startedNext = await this.withGoalMutation(sessionId, () => this.afterGoalTurn(sessionId));
-    if (!startedNext && completed) void this.samplePromptSuggestion(sessionId, completed);
+    if (!startedNext && completed && !switching) void this.samplePromptSuggestion(sessionId, completed);
   }
 
   /** Best-effort next-prompt prediction via Codex experimental `thread/sample` (Codex 0.165+); older versions ignore quietly. */
@@ -649,8 +730,9 @@ export class CodexRuntime extends RuntimeBase {
     const steered = [...st.sent].filter(([, m]) => m.kind === "steer");
     if (!steered.length) return false;
     for (const [clientId] of steered) st.sent.delete(clientId);
+    const switching = !!this.store.getKv(SESSION_WORKTREE_SWITCH_PREFIX + sessionId);
     const left = steered.filter(([, m]) => {
-      if (personsMessage(this.store.getItem(m.itemId))) return true;
+      if (!switching && personsMessage(this.store.getItem(m.itemId))) return true;
       this.updateItem(m.itemId, (it) => (it.type === "user" ? withDelivery(it, "held") : it));
       return false;
     });
@@ -838,7 +920,8 @@ export class CodexRuntime extends RuntimeBase {
     const choices = await this.choices(session.profileId);
     const model = session.options.model ? choices.models.find((m) => m.id === session.options.model) : choices.models.find((m) => m.isDefault);
     const options = { ...session.options, ...(model ? { model: model.id, effort: session.options.effort ?? model.defaultEffort } : {}) };
-    const { summary: _summary, ...settings } = this.turnOptions({ ...session, options });
+    // thread/settings/update takes no cwd (ThreadSettingsUpdate); passing it would make the acknowledgement compare paths.
+    const { summary: _summary, cwd: _cwd, ...settings } = this.turnOptions({ ...session, options });
     await handle.client.updateThreadSettings({ threadId: session.runtimeRef!, ...settings, ...(await this.serviceTier(session)) });
   }
 
@@ -1003,11 +1086,7 @@ export class CodexRuntime extends RuntimeBase {
         ...(lead.config ? { config: { ...params.config, ...lead.config } } : {}),
       });
       created = r.thread.id;
-      if (cwd && (!r.cwd || relative(cwd, r.cwd))) {
-        // Codex may return the physical ReFS path for a session started through its AMO junction.
-        const sameDirectory = r.cwd && await Promise.all([realpath(cwd), realpath(r.cwd)]).then(([requested, reported]) => !relative(requested, reported), () => false);
-        if (!sameDirectory) throw new Error("Codex 没有在所选工作目录创建分支。");
-      }
+      if (cwd && !await sameDirectory(cwd, r.cwd)) throw new Error("Codex 没有在所选工作目录创建分支。");
       if (target) {
         const last = r.thread.turns.at(-1) ?? (await handle.client.request("thread/turns/list", { threadId: created, limit: 1, sortDirection: "desc" })).data[0];
         if (last?.id !== target.lastTurnId) throw new Error("Codex 未能从这轮回复创建分支，请更新 Codex 后重试。");
@@ -1363,7 +1442,7 @@ export class CodexRuntime extends RuntimeBase {
    * effort (they stick for later turns too), and reasoning summaries — models that keep their thinking private (GPT)
    * still show what they thought about.
    */
-  private turnOptions({ options, taskId, workspaceId }: Pick<Session, "options" | "taskId" | "workspaceId">, purpose: SendOptions["purpose"] = "work") {
+  private turnOptions({ options, taskId, workspaceId, cwd }: Pick<Session, "options" | "taskId" | "workspaceId" | "cwd">, purpose: SendOptions["purpose"] = "work") {
     const { approvalPolicy, sandbox, reviewer } = purpose === "inquiry" ? { approvalPolicy: "never" as const, sandbox: "read-only" as const, reviewer: "user" as const } : this.permissionOf(options, taskId);
     const selfTest = !!planeSelfTestOwner(this.store, taskId);
     const onlyWorktree = sandbox === "workspace-write" && (selfTest || !!taskExecutionPermission(this.store, taskId) || planeManagedWorktreeWorker(this.store, taskId));
@@ -1373,7 +1452,9 @@ export class CodexRuntime extends RuntimeBase {
         : sandbox === "read-only"
           ? { type: "readOnly", networkAccess: false }
           : { type: "workspaceWrite", writableRoots: [], networkAccess: onlyWorktree && !selfTest && taskExecutionNetworkAccess(this.store, taskId, workspaceId), excludeTmpdirEnvVar: onlyWorktree, excludeSlashTmp: onlyWorktree };
+    const workdir = cwd ?? this.store.getWorkspace(workspaceId)?.path;
     return {
+      ...(workdir ? { cwd: workdir } : {}),
       approvalPolicy,
       approvalsReviewer: reviewer,
       sandboxPolicy,
@@ -1509,9 +1590,10 @@ export class CodexRuntime extends RuntimeBase {
 
   private async resumeConfig(handle: CodexServerHandle, session: Session): Promise<{ config: CodexConfig; policyKey?: string; cwd?: string; developerInstructions?: string }> {
     this.requireLeadThread(session);
-    const lead = await this.leadConfig(handle, session.taskId, session.cwd ?? this.store.getWorkspace(session.workspaceId)?.path, session.workspaceId);
+    const cwd = session.cwd ?? this.store.getWorkspace(session.workspaceId)?.path;
+    const lead = await this.leadConfig(handle, session.taskId, cwd, session.workspaceId);
     const prompt = botSessionPrompt(this.store, session.id);
-    return { config: { ...this.identityConfig(session.id).config, ...lead.config }, policyKey: lead.policyKey, ...(session.cwd ? { cwd: session.cwd } : {}), ...(prompt ? { developerInstructions: prompt } : {}) };
+    return { config: { ...this.identityConfig(session.id).config, ...lead.config }, policyKey: lead.policyKey, ...(cwd ? { cwd } : {}), ...(prompt ? { developerInstructions: prompt } : {}) };
   }
 
   /** For thread/resume: the session's identity header (takes effect when the server loads the thread again). */

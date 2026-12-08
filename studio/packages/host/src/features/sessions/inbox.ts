@@ -88,9 +88,13 @@ export class SessionInbox extends Feature<"sharedContext"> {
   }
 
   /** 停止 by the person: hold what comes until they write again. */
-  pause(sessionId: Id): void {
+  pause(sessionId: Id, showNotice = true): void {
     this.pauses().add(sessionId);
     this.store.setKv(PAUSED_KEY, JSON.stringify([...this.pauses()]));
+    if (!showNotice) {
+      this.told.add(sessionId);
+      return;
+    }
     this.told.delete(sessionId);
     if (this.held(sessionId).length) this.tellPaused(sessionId);
   }

@@ -334,7 +334,7 @@ export class Store extends DocumentStore {
   }
 
   /** `wake: null` (or one with neither part) clears it; `pendingHandoff: null` clears a queued handoff. */
-  updateSession(id: Id, patch: Partial<Pick<Session, "title" | "status" | "writer" | "runtime" | "runtimeRef" | "profileId" | "options" | "wake" | "goal" | "pendingHandoff">>): Session {
+  updateSession(id: Id, patch: Partial<Pick<Session, "title" | "status" | "writer" | "runtime" | "runtimeRef" | "profileId" | "options" | "cwd" | "wake" | "goal" | "pendingHandoff">>): Session {
     const s = this.getSession(id);
     if (!s) throw new Error(`session ${id} not found`);
     const at = this.timestamp();
@@ -346,8 +346,8 @@ export class Store extends DocumentStore {
     const pendingHandoff = patch.pendingHandoff === undefined ? s.pendingHandoff : patch.pendingHandoff;
     const next: Session = { ...rest, ...(wake && (wake.loop || wake.limit) ? { wake } : {}), ...(goal === undefined ? {} : { goal }), ...(pendingHandoff ? { pendingHandoff } : {}) };
     this.db
-      .prepare("UPDATE sessions SET title = ?, status = ?, writer = ?, runtime = ?, runtime_ref = ?, profile_id = ?, options = ?, wake = ?, goal = ?, pending_handoff = ?, updated_at = ?, ended_at = ? WHERE id = ?")
-      .run(next.title, next.status, next.writer, next.runtime, next.runtimeRef, next.profileId, JSON.stringify(next.options), next.wake ? JSON.stringify(next.wake) : null, next.goal === undefined ? null : JSON.stringify(next.goal), next.pendingHandoff ? JSON.stringify(next.pendingHandoff) : null, next.updatedAt, next.endedAt ?? null, id);
+      .prepare("UPDATE sessions SET title = ?, status = ?, writer = ?, runtime = ?, runtime_ref = ?, profile_id = ?, options = ?, cwd = ?, wake = ?, goal = ?, pending_handoff = ?, updated_at = ?, ended_at = ? WHERE id = ?")
+      .run(next.title, next.status, next.writer, next.runtime, next.runtimeRef, next.profileId, JSON.stringify(next.options), next.cwd ?? null, next.wake ? JSON.stringify(next.wake) : null, next.goal === undefined ? null : JSON.stringify(next.goal), next.pendingHandoff ? JSON.stringify(next.pendingHandoff) : null, next.updatedAt, next.endedAt ?? null, id);
     return next;
   }
 

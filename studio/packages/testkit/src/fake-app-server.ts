@@ -537,6 +537,7 @@ export async function startFakeAppServer(options: FakeAppServerOptions = {}): Pr
       const t = requireThread(params);
       if (!t.turns.length) throw rpcError(-32600, `no rollout found for thread id ${t.id}`);
       if (!t.activeTurn && !subscribers(t.id).length) {
+        if (typeof params.cwd === "string") t.cwd = params.cwd;
         if (typeof params.sandbox === "string") t.sandbox = params.sandbox;
         if (params.config) t.config = params.config as Record<string, unknown>;
         if (typeof params.approvalPolicy === "string") t.approvalPolicy = params.approvalPolicy;

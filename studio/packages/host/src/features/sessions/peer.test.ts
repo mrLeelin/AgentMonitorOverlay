@@ -1,14 +1,22 @@
-import { mkdirSync, mkdtempSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { ModelProfile, Session, Task, Workspace } from "@amo-studio/protocol";
 import { removeTempDir } from "@amo-studio/testkit";
+import { amoToolsFor } from "../../mcp/tools.js";
 import { CLAUDE_PERMISSIONS } from "../../runtime/choices.js";
 import { CodexRuntime } from "../../runtime/codex/codex-runtime.js";
+import { CodexRpcClient } from "../../runtime/codex/rpc-client.js";
 import { FakeServers } from "../../runtime/codex/fake-servers.test-support.js";
+import { McpIdentities } from "../../mcp/identity.js";
+import { roleCardFor } from "../guide/role.js";
 import { HostService } from "../../service.js";
+import { enableLeadTree } from "../../store/lead-tree.js";
 import { Store } from "../../store/store.js";
+import { SESSION_WORKTREE_SWITCH_PREFIX } from "../../store/kv-keys.js";
+import { recordedWorktrees, sessionWorktreeInstructions } from "../worktrees/registry.js";
 import { peerPermission } from "./service.js";
 
 // 开会话 (session_start, 2026-10-22): a session starts another main session in its own task, at once; with report, the
@@ -32,7 +40,10 @@ beforeEach(async () => {
   root = mkdtempSync(join(tmpdir(), "amo-studio-test-peer-"));
   store = new Store(join(root, "studio.db"));
   servers = new FakeServers(PROFILES);
-  service = new HostService(store, new CodexRuntime({ store, servers, profiles: PROFILES }), PROFILES, { commonDir: join(root, "common") });
+  // Role cards wired as host-process does: a worktree switch must keep the card in the thread's instructions.
+  const runtime = new CodexRuntime({ store, servers, profiles: PROFILES, identities: new McpIdentities(store),
+    roleInstructions: (draft) => roleCardFor(service, { ...draft, kind: "main", runtime: "codex" }) });
+  service = new HostService(store, runtime, PROFILES, { commonDir: join(root, "common") });
   mkdirSync(join(root, "alpha"));
   alpha = store.addWorkspace({ path: join(root, "alpha"), name: "alpha" });
   task = store.createTask({ title: "掉落表", workspaceId: alpha.id });
@@ -143,6 +154,106 @@ describe("session_start (开会话)", () => {
     // Its own project: no note.
     expect(userTexts((await service.sessions.startPeer(caller.id, { text: "本项目", workspace: "alpha" })).id)[0]).not.toContain("里工作，和任务本身的项目不同");
     await expect(service.sessions.startPeer(caller.id, { text: "x", workspace: "nope" })).rejects.toThrow(/project nope not found/);
+  });
+
+  describe("switching the current session to a new worktree", () => {
+    function git(cwd: string, ...args: string[]) {
+      return execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false", ...args],
+        { cwd, encoding: "utf8", windowsHide: true, stdio: ["ignore", "pipe", "pipe"] }).trim();
+    }
+
+    beforeEach(() => {
+      git(alpha.path, "init", "-b", "main");
+      writeFileSync(join(alpha.path, "AGENTS.md"), "# Fixture instructions\n");
+      writeFileSync(join(alpha.path, "README.md"), "# Fixture\n");
+      git(alpha.path, "add", ".");
+      git(alpha.path, "commit", "-m", "initial");
+      git(alpha.path, "switch", "-c", "release/feature");
+      mkdirSync(join(alpha.path, "content"));
+      writeFileSync(join(alpha.path, "content", "branch-only.txt"), "content from release/feature\n");
+      writeFileSync(join(alpha.path, "content", "unreferenced.txt"), "other content from release/feature\n");
+      git(alpha.path, "add", ".");
+      git(alpha.path, "commit", "-m", "feature");
+      git(alpha.path, "switch", "main");
+      writeFileSync(join(alpha.path, "README.md"), "# Uncommitted original changes\n");
+      store.updateTask(task.id, { column: "doing" });
+    });
+
+    it.each(["sparse", "full"] as const)("continues the same thread in a %s checkout and sends queued input there", async (checkout) => {
+      await service.sessions.sendMessage(caller.id, "[[busy: 1200]]");
+      await until(() => store.getSession(caller.id)?.status === "running");
+      const start = amoToolsFor(service, { sessionId: caller.id }).find((tool) => tool.name === "session_switch_worktree")!;
+      const result = await start.run({ branch: "release/feature", checkout, paths: ["content/branch-only.txt"] });
+      expect(result.isError, result.content[0]?.text).toBeUndefined();
+      const receipt = JSON.parse(result.content[0]!.text);
+      expect(receipt).toMatchObject({ sessionId: caller.id, branch: "release/feature", checkout, status: "pending" });
+      expect(store.getSession(caller.id)?.cwd).toBe(caller.cwd);
+      expect(recordedWorktrees(store)).toEqual([]);
+      expect(await service.sessions.sendMessage(caller.id, "继续任务", [], [], { fromPerson: true })).toEqual({ mode: "queue" });
+      const fake = servers.fakes.get(caller.profileId)!;
+      await until(() => fake.calls.filter((call) => call.method === "turn/start").length === 2);
+      const session = store.getSession(caller.id)!;
+      expect(store.listSessions({ taskId: task.id })).toHaveLength(1);
+      expect(session).toMatchObject({ id: caller.id, runtimeRef: caller.runtimeRef, taskId: task.id, workspaceId: alpha.id, kind: "main", options: caller.options });
+      const cwd = session.cwd!;
+      expect(cwd).not.toBe(alpha.path);
+      expect(fake.calls.filter((call) => call.method === "turn/start").at(-1)?.params).toMatchObject({ threadId: caller.runtimeRef, cwd });
+      expect(fake.calls.filter((call) => call.method === "thread/start")).toHaveLength(1);
+      expect(fake.calls.filter((call) => call.method === "thread/resume").map((call) => call.params)).toContainEqual(expect.objectContaining({ cwd }));
+      expect(userTexts(caller.id)).toContain("[[busy: 1200]]");
+      expect(git(cwd, "rev-parse", "HEAD")).toBe(git(alpha.path, "rev-parse", "refs/heads/release/feature"));
+      expect(git(alpha.path, "branch", "--show-current")).toBe("main");
+      expect(git(alpha.path, "status", "--porcelain")).toBe("M README.md");
+      expect(existsSync(join(cwd, "AGENTS.md"))).toBe(true);
+      expect(existsSync(join(cwd, "content", "branch-only.txt"))).toBe(true);
+      expect(existsSync(join(cwd, "content", "unreferenced.txt"))).toBe(checkout === "full");
+      expect(recordedWorktrees(store).map(({ record }) => record)).toMatchObject([{ cwd, taskId: task.id, workspaceId: alpha.id, kind: "fork" }]);
+      const prompt = sessionWorktreeInstructions(store, task.id, cwd);
+      if (checkout === "sparse") expect(prompt).toContain("git sparse-checkout add");
+      else expect(prompt).not.toContain("git sparse-checkout add");
+      // The session started without a stored prompt: the switched thread keeps its role card and holds the rule once.
+      const resumed = fake.calls.filter((call) => call.method === "thread/resume" && (call.params as { cwd?: string }).cwd === cwd).at(-1)!.params as { developerInstructions: string };
+      expect(resumed.developerInstructions).toContain("你在 AMO Studio 里的角色");
+      expect(resumed.developerInstructions.split("工作树约束：")).toHaveLength(2);
+      expect(resumed.developerInstructions).toContain(prompt);
+    }, 15000);
+
+    it("requires an explicit checkout type and branch before creating anything", async () => {
+      await expect(service.sessions.queueWorktreeSwitch(caller.id, { branch: "release/feature" })).rejects.toThrow(/问用户要稀疏树还是全量树/);
+      await expect(service.sessions.queueWorktreeSwitch(caller.id, { checkout: "full" })).rejects.toThrow(/哪个本地分支/);
+      await expect(service.sessions.queueWorktreeSwitch(caller.id, { branch: "unknown", checkout: "full" })).rejects.toThrow(/本地分支已不存在/);
+      expect(git(alpha.path, "worktree", "list", "--porcelain")).not.toContain("-amo-");
+      expect(recordedWorktrees(store)).toEqual([]);
+      expect(store.listSessions({ taskId: task.id })).toHaveLength(1);
+    });
+
+    it("keeps the old directory and pauses queued input when an attached client prevents native reload", async () => {
+      await service.sessions.sendMessage(caller.id, "初始上下文");
+      await until(() => store.getSession(caller.id)?.status === "idle" && store.findItems(caller.id, "agent").length > 0);
+      const fake = servers.fakes.get(caller.profileId)!;
+      const secondClient = await CodexRpcClient.connect({ url: fake.url, token: fake.token });
+      try {
+        await secondClient.request("thread/resume", { threadId: caller.runtimeRef! });
+        await service.sessions.queueWorktreeSwitch(caller.id, { branch: "release/feature", checkout: "sparse" });
+        expect(await service.sessions.sendMessage(caller.id, "继续任务", [], [], { fromPerson: true })).toEqual({ mode: "queue" });
+        await until(() => store.findItems(caller.id, "notice").some((item) => item.type === "notice" && item.message.includes("工作树切换失败")));
+      } finally {
+        secondClient.close();
+      }
+      expect(store.getSession(caller.id)?.cwd).toBe(caller.cwd);
+      expect(store.getKv(SESSION_WORKTREE_SWITCH_PREFIX + caller.id)).toBeUndefined();
+      expect(fake.calls.filter((call) => call.method === "turn/start")).toHaveLength(1);
+      expect(git(alpha.path, "worktree", "list", "--porcelain")).not.toContain("-amo-");
+      expect(recordedWorktrees(store)).toEqual([]);
+    }, 15000);
+
+    it("keeps a worker in its lead's assigned checkout", async () => {
+      const lead = store.createTask({ title: "总主控", workspaceId: alpha.id, lead: true });
+      store.updateTask(task.id, { managerTaskId: lead.id });
+      enableLeadTree(store, lead.id);
+      await expect(service.sessions.queueWorktreeSwitch(caller.id, { branch: "release/feature", checkout: "full" })).rejects.toThrow(/总主控的执行树/);
+      expect(recordedWorktrees(store)).toEqual([]);
+    });
   });
 
   it("with report, the new session's first finished turn comes back into the caller's conversation", async () => {

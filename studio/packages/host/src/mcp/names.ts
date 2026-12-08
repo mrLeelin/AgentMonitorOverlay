@@ -18,7 +18,7 @@ export const AUTO_APPROVED_WRITE_TOOLS = ["bot_ask", BOT_GROUP_ASK_TOOL, PLANE_B
 // (S5-05: canvas_group_create ran without a prompt), so these are set to "prompt" explicitly.
 // mcp_server_save (MCP 设置, 2026-11-04): a server is a command run on this computer — never without the person's yes
 // (and so never for DSH, which leaves these out).
-export const PROMPTED_WRITE_TOOLS = ["canvas_group_create", "canvas_depend", "canvas_place", "canvas_arrange", "canvas_move", "task_update", "task_manager_set", "mcp_server_save"] as const;
+export const PROMPTED_WRITE_TOOLS = ["canvas_group_create", "canvas_depend", "canvas_place", "canvas_arrange", "canvas_move", "task_update", "task_manager_set", "mcp_server_save", "session_switch_worktree"] as const;
 
 // 2026-11-07: 主控 manages Studio's tasks and canvas directly; local files remain read-only in each runtime.
 // Keep this explicit: session/terminal, settings and third-party command tools must not inherit management rights.

@@ -11,10 +11,11 @@ import { SessionInbox } from "./inbox.js";
 import { readSetups, rememberSetups } from "./setups.js";
 import { newId } from "../../store/store.js";
 import type { ContextBreakdown, SessionContextUsage, SessionForkOptions, SessionForkRequest, SessionGoalState, SessionGoalUpdate } from "@amo-studio/protocol";
-import { createForkWorktree, forkGitOptions } from "./fork-worktree.js";
-import { rememberDirectWorktree } from "../worktrees/registry.js";
+import { createForkWorktree, forkGitOptions, resolveLocalBranch } from "./fork-worktree.js";
+import { DIRECT_WORKTREE_PREFIX, recordedWorktrees, releaseDirectWorktree, rememberDirectWorktree, worktreeId } from "../worktrees/registry.js";
+import { SESSION_WORKTREE_SWITCH_PREFIX } from "../../store/kv-keys.js";
 import { resolveProjectWorktreeSettings } from "../worktrees/settings.js";
-import { planeManagedScope, planeSharedUnityWorker, usesPlaneLeadTree } from "../../store/plane-bot.js";
+import { planeManagedScope, planeSelfTestTask, planeSharedUnityWorker, usesPlaneLeadTree } from "../../store/plane-bot.js";
 import { keptInPlace, leadPolicyRoot, usesLeadTree } from "../../store/lead-tree.js";
 import { assertBotTaskEnabled, isBotHome, isBotTask, taskExecutor } from "../bots/data.js";
 import { hasLeadAppointment } from "../../core/bot-lead-access.js";
@@ -29,6 +30,10 @@ export const SLOW_SEND_MS = 5000;
 /** A session in the middle of a turn: archiving it (closing its process) would cut the turn off (session_archive). */
 const busy = (s: Session) => inTurn(s.status);
 
+type WorktreeSwitch = Pick<Session, "workspaceId" | "profileId" | "runtimeRef" | "cwd"> & {
+  taskId: Id; branch: string; checkout: "sparse" | "full"; paths: string[]; allocatedWorktreeId?: Id;
+};
+
 /** Sessions: conversation, approvals, branches, archive, names and options, terminals. */
 export class SessionsFeature extends Feature<"attachments" | "collab" | "config" | "remote" | "review" | "tasks" | "sharedContext"> {
   /** Messages from agents and from Studio: held until the session is free (inbox.ts). */
@@ -39,6 +44,7 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
 
   /** One reclaim at a time per session, or the terminal's additions would be imported twice. */
   private readonly reclaiming = new Map<Id, Promise<Session>>();
+  private readonly switchingWorktrees = new Set<Id>();
 
   /** 任务页侧栏 (2026-11-18): the last context breakdown read per session, shown again once its process has exited. Memory only. */
   private readonly contextSeen = new Map<Id, ContextBreakdown>();
@@ -65,6 +71,7 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
 
   setGoal(sessionId: Id, body: unknown): Promise<SessionGoalState> {
     const session = this.requireSession(sessionId);
+    if (this.store.getKv(SESSION_WORKTREE_SWITCH_PREFIX + sessionId)) throw new HostError("conflict", "请等工作树切换完成后再设置 Goal。");
     if (!body || typeof body !== "object" || Array.isArray(body)) throw new HostError("bad_request", "请填写 Goal 目标或状态。");
     const b = body as Record<string, unknown>, input: SessionGoalUpdate = {};
     if (Object.keys(b).some((key) => !["objective", "tokenBudget", "roundBudget", "status"].includes(key))) throw new HostError("bad_request", "Goal 参数包含不支持的字段。");
@@ -464,6 +471,7 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
    */
   async switchProfile(sessionId: Id, input: { profileId: Id; model?: string; note?: string }): Promise<Session> {
     const s = this.requireSession(sessionId);
+    if (this.store.getKv(SESSION_WORKTREE_SWITCH_PREFIX + sessionId)) throw new HostError("conflict", "请等工作树切换完成后再切换模型渠道。");
     assertBotTaskEnabled(this.store, s.taskId);
     if (s.archivedAt) throw new HostError("read_only", "已归档的会话不能切换模型渠道。");
     if (s.runtime === "remote" || isRemoteCopy(s)) throw new HostError("read_only", "远程会话请到原设备切换模型渠道。");
@@ -796,6 +804,131 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
     return named;
   }
 
+  async queueWorktreeSwitch(sessionId: Id, input: { branch?: unknown; checkout?: unknown; paths?: unknown }) {
+    if (input.checkout !== "sparse" && input.checkout !== "full") {
+      throw new HostError("bad_request", "请先在聊天中问用户要稀疏树还是全量树，等用户明确选择后再新建工作树。");
+    }
+    if (typeof input.branch !== "string" || !input.branch.trim()) throw new HostError("bad_request", "请先确认用哪个本地分支新建工作树。");
+    const source = this.requireSession(sessionId);
+    if (!source.taskId) throw new HostError("bad_request", "请在本地项目任务的 Codex 会话里新建并切换工作树。");
+    const branch = input.branch.trim();
+    const paths = input.paths;
+    if (paths !== undefined && (!Array.isArray(paths) || paths.length > 100 || paths.some((path) => typeof path !== "string" || path.length > 4096))) {
+      throw new HostError("bad_request", "请提供最多 100 条需要稀疏检出的项目路径。");
+    }
+    const request: WorktreeSwitch = { taskId: source.taskId, workspaceId: source.workspaceId, profileId: source.profileId, runtimeRef: source.runtimeRef, cwd: source.cwd,
+      branch, checkout: input.checkout, paths: paths ?? [] };
+    const workspace = this.assertWorktreeSwitch(sessionId, request);
+    const key = SESSION_WORKTREE_SWITCH_PREFIX + sessionId;
+    if (!this.store.getKv(key)) await this.wrap(() => resolveLocalBranch(workspace.path, branch));
+    this.assertWorktreeSwitch(sessionId, request);
+    const saved = this.store.getKv(key)?.value;
+    if (saved) {
+      const previous = JSON.parse(saved) as WorktreeSwitch;
+      if (previous.branch !== branch || previous.checkout !== request.checkout || JSON.stringify(previous.paths) !== JSON.stringify(request.paths)) {
+        throw new HostError("conflict", "此会话已有待切换的工作树，请先等它切换完成。");
+      }
+    }
+    if (!saved) this.store.setKv(key, JSON.stringify(request));
+    this.maybeSwitchWorktree(this.requireSession(sessionId));
+    return { sessionId, branch, checkout: request.checkout, status: "pending" as const,
+      note: "本轮结束后 AMO 会在原会话切换工作树。请结束本轮，等会话里显示切换结果。" };
+  }
+
+  private assertWorktreeSwitch(sessionId: Id, request: WorktreeSwitch): Workspace {
+    const from = this.requireSession(sessionId);
+    const { taskId } = request;
+    if (from.taskId !== taskId || from.runtimeRef !== request.runtimeRef || from.profileId !== request.profileId || from.workspaceId !== request.workspaceId || from.cwd !== request.cwd) {
+      throw new HostError("conflict", "会话渠道或工作目录已变化，请重新选择起始分支。");
+    }
+    const task = this.requireTask(taskId);
+    if (from.archivedAt || task.archivedAt || task.lead || hasLeadAppointment(this.store, taskId)) throw new HostError("read_only", "当前会话不能新建执行工作树。");
+    const refusal = this.ownCheckoutRefusal(taskId);
+    if (refusal) throw new HostError("conflict", refusal);
+    if (planeManagedScope(this.store, taskId) || planeSelfTestTask(this.store, taskId)) throw new HostError("conflict", "此工单的会话须使用工单已分配的执行目录。");
+    if (from.runtime === "remote" || task.remote || this.f.remote.grants.list().some((grant) => grant.taskId === taskId)) {
+      throw new HostError("conflict", "远程任务或已授权远程使用的任务须使用原先分配的执行目录。");
+    }
+    if (from.runtime !== "codex" || from.kind === "sub" || from.writer !== "workbench" || !from.runtimeRef || from.pendingHandoff) {
+      throw new HostError("bad_request", "请在 Studio 本机 Codex 会话中建树并原地切换。");
+    }
+    if (from.goal?.status === "active" || this.store.findItems(sessionId, "background", { state: "running" }, { limit: 1 }).length) {
+      throw new HostError("conflict", "请先暂停 Goal 或等后台工作结束，再切换工作树。");
+    }
+    const workspace = this.requireLiveWorkspace(from.workspaceId);
+    if (isCommon(workspace)) throw new HostError("bad_request", "从聊天新建工作树需要选择本地 Git 项目。");
+    assertBotTaskEnabled(this.store, taskId);
+    return workspace;
+  }
+
+  private maybeSwitchWorktree(session: Session): void {
+    const { id } = session;
+    if ((busy(session) && !this.runtime.betweenTurns?.(id)) || this.runtime.hasPendingDispatch?.(id) || this.switchingWorktrees.has(id)) return;
+    const key = SESSION_WORKTREE_SWITCH_PREFIX + id;
+    const saved = this.store.getKv(key)?.value;
+    if (!saved) return;
+    this.switchingWorktrees.add(id);
+    void this.applyWorktreeSwitch(id, saved, key).finally(() => this.switchingWorktrees.delete(id)).catch((err) => this.log(String(err)));
+  }
+
+  private async applyWorktreeSwitch(sessionId: Id, saved: string, key: string): Promise<void> {
+    let checkout: Awaited<ReturnType<typeof createForkWorktree>> | undefined;
+    let cwd: string | undefined;
+    let message: string;
+    let level: "info" | "warning";
+    try {
+      const request = JSON.parse(saved) as WorktreeSwitch;
+      if (!this.runtime.moveWorktreeThread) throw new HostError("conflict", "当前 Host 无法原地切换 Codex 工作目录。");
+      await this.f.tasks.trackSessionStart(request.taskId, async () => {
+        const workspace = this.assertWorktreeSwitch(sessionId, request);
+        const tree = request.allocatedWorktreeId ? recordedWorktrees(this.store).find(({ key }) => key === DIRECT_WORKTREE_PREFIX + request.allocatedWorktreeId)?.record : undefined;
+        if (request.allocatedWorktreeId && (!tree || tree.taskId !== request.taskId || tree.workspaceId !== workspace.id)) {
+          throw new HostError("conflict", "待切换的工作树已不可用，请重新选择起始分支。");
+        }
+        if (tree) cwd = tree.cwd;
+        else {
+          const created = checkout = await createForkWorktree(workspace.path, workspace.path, request.branch, undefined, {
+            // The person named a local branch: start from it even when the project's settings start from the remote.
+            settings: { ...resolveProjectWorktreeSettings(this.store, workspace.id), startFromRemote: false },
+            checkout: request.checkout === "sparse" ? { kind: "sparse", referencedPaths: request.paths } : { kind: "full" },
+            promptHint: this.requireSession(sessionId).title,
+          });
+          this.assertWorktreeSwitch(sessionId, request);
+          this.store.transaction(() => {
+            rememberDirectWorktree(this.store, created, workspace, request.taskId, "fork");
+            this.store.setKv(key, JSON.stringify({ ...request, allocatedWorktreeId: worktreeId(created.checkout) }));
+          });
+          cwd = created.cwd;
+        }
+        const newCwd = cwd;
+        const oldCwd = this.requireSession(sessionId).cwd;
+        await this.runtime.moveWorktreeThread!(sessionId, newCwd, () => { this.assertWorktreeSwitch(sessionId, request); }, () => {
+          this.store.updateSession(sessionId, { cwd: newCwd });
+          this.store.deleteKv(key);
+          // The tree it leaves gets a release time, so 设置 → 工作树 and the inactive-cleanup rule count from now.
+          if (oldCwd) releaseDirectWorktree(this.store, oldCwd, sessionId);
+        });
+      });
+      level = "info";
+      message = `当前会话已切换到从「${request.branch}」创建的${request.checkout === "sparse" ? "稀疏树" : "全量树"}。工作目录为 ${cwd}。`;
+    } catch (err) {
+      if (checkout && this.store.getSession(sessionId)?.cwd !== checkout.cwd) {
+        try {
+          await checkout.remove();
+          this.store.deleteKv(DIRECT_WORKTREE_PREFIX + worktreeId(checkout.checkout));
+        } catch (cleanupError) { this.log(`could not remove failed session worktree ${checkout.cwd}: ${String(cleanupError)}`); }
+      }
+      this.inbox.pause(sessionId, false);
+      this.store.deleteKv(key);
+      level = "warning";
+      message = `工作树切换失败，排队消息已暂停。${err instanceof Error ? err.message : String(err)}`;
+    }
+    const session = this.store.getSession(sessionId);
+    if (!session) return;
+    this.publish({ type: "item.appended", item: this.store.appendItem({ id: newId("i"), sessionId, type: "notice", level, message, createdAt: new Date().toISOString() }) });
+    this.publish({ type: "session.upserted", session });
+  }
+
   /**
    * 收会话 (session_archive, 2026-11-01, 问题 #6 — the person took the suggestions): a session archives one it started
    * with session_start (startedBy is the caller; one opened forPerson has none, so it stays the person's), unasked, as
@@ -984,10 +1117,16 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
   watchReports(): void {
     this.host.on("event", (e) => {
       if (e.type !== "session.upserted") return;
+      this.maybeSwitchWorktree(e.session);
       if (e.session.reportTo) this.checkReport(e.session);
     });
     // The inbox (session_send's messages among them) after the reports: the caller hears of the turn first.
     this.inbox.watch();
+    for (const { key } of this.store.listKv(SESSION_WORKTREE_SWITCH_PREFIX)) {
+      const session = this.store.getSession(key.slice(SESSION_WORKTREE_SWITCH_PREFIX.length));
+      if (session) this.maybeSwitchWorktree(session);
+      else this.store.deleteKv(key);
+    }
   }
 
   private checkReport(s: Session): void {

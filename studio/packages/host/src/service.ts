@@ -46,6 +46,7 @@ import { CliFeature } from "./features/cli/service.js";
 import { DataFeature } from "./features/datamgmt/service.js";
 import { WorktreesFeature } from "./features/worktrees/service.js";
 import { sessionWorktreeInstructions } from "./features/worktrees/registry.js";
+import { SESSION_WORKTREE_SWITCH_PREFIX } from "./store/kv-keys.js";
 import { StatsFeature } from "./features/stats/service.js";
 import { ChannelsFeature } from "./features/channels/service.js";
 import { MaintenanceFeature } from "./features/maintenance/service.js";
@@ -227,6 +228,7 @@ export class HostService extends EventEmitter<HostServiceEvents> {
     this.orchestration.prepareInbox();
     this.collab.canAskPlaneRequester = (decision) => this.teamTasks.planeQuestions.canAskRequester(decision);
     this.sessions.inbox.canAutoDispatch = (id) => {
+      if (this.store.getKv(SESSION_WORKTREE_SWITCH_PREFIX + id)) return false;
       if (!this.relays.canAutoDispatch(id)) return false;
       try { this.botLeads.assertTurn(id); return this.teamTasks.planeQuestions.canAutoDispatch(id); }
       catch { return false; }

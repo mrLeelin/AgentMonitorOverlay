@@ -32,8 +32,19 @@ export function sessionsTools({ service, caller, model }: ToolContext): AmoTool[
             folder && folder.state !== "ready"
               ? "这个项目还没为 DSH 的「工作区可写」沙箱设置过权限：它的命令可能一条条要人批准，项目里的 exe 也会降级运行。要跑很多命令就用 permission: full 重开；要沙箱就请人在 设置 → 项目与目录 → DSH 沙箱权限 里设置。"
               : null;
-          return { sessionId: s.id, title: s.title, model: s.options.model ? `${service.requireProfile(s.profileId).label}/${s.options.model}` : service.requireProfile(s.profileId).label, project: service.store.getWorkspace(s.workspaceId)?.name, permission: s.options.permission ?? "default", effort: s.options.effort ?? "default", ...(s.options.fast !== undefined ? { fast: s.options.fast } : {}), ...(typeof args.setup === "string" && args.setup ? { setup: args.setup } : {}), report: args.report === true, note: args.forPerson === true ? "已开会话，给人自己推进：它和你平级列在任务的会话列表里，结果不回到你这里。" : args.report === true ? "已开会话；它每一轮做完后，回复会作为消息回到你这里（被人停下或出错也会告诉你）。" : "已开会话；它在任务的会话列表里。", ...(sandbox ? { sandbox } : {}) };
+          return { sessionId: s.id, title: s.title, model: s.options.model ? `${service.requireProfile(s.profileId).label}/${s.options.model}` : service.requireProfile(s.profileId).label, project: service.store.getWorkspace(s.workspaceId)?.name, permission: s.options.permission ?? "default", effort: s.options.effort ?? "default", ...(s.options.fast !== undefined ? { fast: s.options.fast } : {}), ...(typeof args.setup === "string" && args.setup ? { setup: args.setup } : {}),
+            report: args.report === true, note: args.forPerson === true ? "已开会话，给人自己推进：它和你平级列在任务的会话列表里，结果不回到你这里。" : args.report === true ? "已开会话；它每一轮做完后，回复会作为消息回到你这里（被人停下或出错也会告诉你）。" : "已开会话；它在任务的会话列表里。", ...(sandbox ? { sandbox } : {}) };
         }),
+    },
+    {
+      name: "session_switch_worktree",
+      title: "当前会话新建并切换工作树",
+      description: "Use only when the user explicitly asks to create a worktree for this local Codex conversation. Use the local branch and checkout type explicitly chosen by the user. If the type is missing, ask in chat ‘要稀疏树还是全量树？’ and wait for an answer. Ask for the branch if missing. The person approves the call first. AMO creates the worktree from that local branch and rebinds the same conversation after the current turn. Once queued, finish the turn and wait for the result in that conversation before continuing work.",
+      inputSchema: { branch: z.string().trim().min(1), checkout: z.enum(["sparse", "full"]), paths: z.array(z.string().max(4096)).max(100).optional().describe("稀疏树需要检出的项目相对路径，可省略。") },
+      readOnly: false,
+      // 2026-12-08 (用户): creating a tree waits for the person's approval (PROMPTED_WRITE_TOOLS), not only the prompt's rule.
+      autoApprove: false,
+      run: (args) => writeAsync(caller, (c) => service.sessions.queueWorktreeSwitch(c.sessionId, args)),
     },
     {
       // 2026-11-01 (a session running a staged test: 「让我能往自己开的子会话里继续发消息」).

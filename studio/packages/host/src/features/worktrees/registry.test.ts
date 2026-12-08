@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ModelProfile } from "@amo-studio/protocol";
 import { RuntimeRouter, type RuntimeEvents, type SessionRuntimeApi } from "../../runtime/runtime.js";
 import { Store } from "../../store/store.js";
-import { DIRECT_WORKTREE_PREFIX, sessionWorktreeInstructions, worktreeId, type DirectWorktree } from "./registry.js";
+import { DIRECT_WORKTREE_PREFIX, releaseDirectWorktree, replaceWorktreeInstructions, sessionWorktreeInstructions, worktreeId, type DirectWorktree } from "./registry.js";
 
 describe("session shared-worktree instructions", () => {
   let store: Store | undefined;
@@ -34,6 +34,7 @@ describe("session shared-worktree instructions", () => {
     expect(ordinary).toContain("只使用 AMO 为本会话分配的共享工作树");
     expect(ordinary).toContain("向用户说明卡点并等待确认");
     expect(ordinary).toContain("不得自行新建或换用 Git worktree、clone、临时 checkout 或 Unity 验证工程");
+    expect(ordinary).toContain("用户未明确选择稀疏树或全量树时，先在聊天询问并等待回答");
     expect(ordinary).not.toContain("git sparse-checkout add");
   });
 
@@ -45,6 +46,35 @@ describe("session shared-worktree instructions", () => {
     expect(prompt).toContain("git sparse-checkout add");
     expect(prompt).not.toContain("将本次改动带入已有 Library 缓存");
     expect(sessionWorktreeInstructions(store!, "other-task", record.cwd)).not.toContain(record.projectPath);
+  });
+
+  it("replaces the current or pre-switch rule and its checkout details instead of adding a second copy", () => {
+    const record = recordSparseTask();
+    const current = sessionWorktreeInstructions(store!, "task", record.projectPath);
+    const legacy = current.split("\n").slice(0, 3).join("\n");
+    const sparse = sessionWorktreeInstructions(store!, "task", record.cwd);
+    const next = `${current}\n\n当前会话的独立工作树目录为 E:/next，后续项目操作使用这个目录。`;
+    for (const prompt of [`角色卡\n\n${legacy}\n\n技能`, `角色卡\n\n${current}\n\n技能`, `角色卡\n\n${sparse}\n\n技能`]) {
+      const replaced = replaceWorktreeInstructions(prompt, next);
+      expect(replaced).toBe(`角色卡\n\n${next}\n\n技能`);
+      expect(replaced.split("工作树约束：")).toHaveLength(2);
+    }
+    expect(replaceWorktreeInstructions("角色卡", next)).toBe(`角色卡\n\n${next}`);
+    expect(replaceWorktreeInstructions(undefined, next)).toBe(next);
+  });
+
+  it("notes when a switched-out tree was released, unless another live session still works in it", () => {
+    const record = recordSparseTask();
+    const workspace = store!.addWorkspace({ name: "Fixture", path: record.projectPath });
+    const owner = store!.createTask({ title: "Fixture task", workspaceId: workspace.id });
+    const base = { taskId: owner.id, topicId: null, parentId: null, kind: "main" as const, runtime: "codex" as const, profileId: "mock", workspaceId: workspace.id, cwd: record.cwd, title: "", runtimeRef: null, status: "idle" as const, writer: "workbench" as const };
+    const leaving = store!.createSession(base);
+    const staying = store!.createSession(base);
+    releaseDirectWorktree(store!, record.cwd, leaving.id);
+    expect(JSON.parse(store!.getKv(DIRECT_WORKTREE_PREFIX + worktreeId(record.checkout))!.value).releasedAt).toBeUndefined();
+    store!.archiveSubtree(staying.id);
+    releaseDirectWorktree(store!, join(record.cwd, "sub"), leaving.id);
+    expect(JSON.parse(store!.getKv(DIRECT_WORKTREE_PREFIX + worktreeId(record.checkout))!.value).releasedAt).toEqual(expect.any(String));
   });
 
   it("passes the rule to the runtime when a chat starts without a task", async () => {

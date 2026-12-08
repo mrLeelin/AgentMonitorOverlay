@@ -7,6 +7,7 @@ import { unreadDelivery, withDelivery } from "./items.js";
 import { profileGone } from "./profiles.js";
 import { consumeMessagePurpose, currentMessagePurpose, isBotConversationInput, joinsPurpose, keepsAcceptance, queueMessagePurpose, startTurnPurpose } from "./message-purpose.js";
 import { assertBotTaskEnabled, botSessionPromptKey, taskExecutor } from "../features/bots/data.js";
+import { SESSION_WORKTREE_SWITCH_PREFIX } from "../store/kv-keys.js";
 import type { SessionGoalState, SessionGoalUpdate, ContextBreakdown } from "@amo-studio/protocol";
 
 // What HostService needs from a runtime, and a router that sends each call to the runtime a session (or profile)
@@ -79,6 +80,7 @@ export interface SessionRuntimeApi {
   hasPendingDispatch?(sessionId: Id): boolean;
   /** Reconfigure an existing native thread and commit its new role only after the restrictions are verified. */
   promoteLeadThread?(sessionId: Id, recheck: () => void, commit: () => void): Promise<void>;
+  moveWorktreeThread?(sessionId: Id, cwd: string, recheck: () => void, commit: () => void): Promise<void>;
   /** `resumeFrom` (Claude only, 接续已有会话 2026-11-05): an outside Claude session the new one goes on from (a copy of it). */
   startSession(input: { taskId: Id | null; topicId: Id | null; profileId: Id; workspace: Workspace; cwd?: string; title?: string; text?: string; skillText?: string; options?: SessionOptions; resumeFrom?: string; firstMessagePurpose?: MessagePurpose; beforeStart?: () => void; beforeDispatch?: () => void; confirmedEarly?: readonly Id[]; developerInstructions?: string; supplementalInstructions?: string; leadSessionId?: Id; reopenSessionId?: Id }, checkReplacement?: () => void): Promise<Session>;
   /** Claude only (接续已有会话, 2026-11-05): sessions started outside Studio that a new task can go on from. */
@@ -380,6 +382,10 @@ export class RuntimeRouter extends EventEmitter<RuntimeEvents> implements Sessio
     options = { ...options, skillText: options.skillText ?? text };
     const beforeDispatch = this.frozenInputGuard(input, context, () => this.context?.session(sessionId) ?? "", () => this.checkSessionStart(sessionId, purpose, options.confirmedEarly), options.beforeDispatch);
     const session = this.store.getSession(sessionId);
+    if (session?.runtime !== "remote" && this.store.getKv(SESSION_WORKTREE_SWITCH_PREFIX + sessionId)) {
+      if (!this.context?.defer) throw Object.assign(new Error("请等当前会话切换工作树后再发送。"), { code: "conflict" });
+      return this.context.defer(sessionId, input, images, { ...options, purpose, afterTurn: true, now: false });
+    }
     const waitsForTurn = session && this.inNativeTurn(session) && (options.afterTurn || !joinsPurpose(purpose, currentMessagePurpose(this.store, sessionId)));
     if (session?.runtime !== "remote" && (waitsForTurn || this.dispatching.has(sessionId) || this.purposeBoundaries.has(sessionId) || options.queuedFromDevice)) {
       if (!this.context?.defer) throw Object.assign(new Error("当前回合用途不同，请等这一轮结束后再发送。"), { code: "conflict" });
@@ -467,6 +473,7 @@ export class RuntimeRouter extends EventEmitter<RuntimeEvents> implements Sessio
     return r.checkResume(profileId, ref);
   }
   sendNow(sessionId: Id, itemId: Id): Promise<void> {
+    if (this.store.getKv(SESSION_WORKTREE_SWITCH_PREFIX + sessionId)) throw Object.assign(new Error("请等当前会话切换工作树后再立即发送。"), { code: "conflict" });
     const item = this.store.getItem(itemId);
     if (item?.type === "user" && item.delivery === "expired") throw Object.assign(new Error(item.deliveryReason || "这条消息已过期，不能重新发送。"), { code: "conflict" });
     const r = this.forSession(sessionId);
@@ -484,6 +491,10 @@ export class RuntimeRouter extends EventEmitter<RuntimeEvents> implements Sessio
     this.checkSessionStart(sessionId, purpose, options.confirmedEarly);
     if (item?.type === "user" && item.delivery === "expired") throw Object.assign(new Error(item.deliveryReason || "这条消息已过期，不能重新发送。"), { code: "conflict" });
     const session = this.store.getSession(sessionId);
+    if (session?.runtime !== "remote" && this.store.getKv(SESSION_WORKTREE_SWITCH_PREFIX + sessionId)) {
+      if (item?.type === "user" && item.delivery === "unsent" && this.context?.defer) return this.context.defer(sessionId, item.text, images, { ...options, purpose, afterTurn: true, now: false, deferredItemId: itemId });
+      return Promise.resolve({ mode: "queue" });
+    }
     const pendingDispatch = session?.runtime !== "remote" ? this.dispatching.get(sessionId) : undefined;
     if (pendingDispatch) {
       if (options.now) return pendingDispatch.done.then(() => this.resend(sessionId, itemId, images, options));
@@ -571,6 +582,16 @@ export class RuntimeRouter extends EventEmitter<RuntimeEvents> implements Sessio
     if (!native.promoteLeadThread) throw Object.assign(new Error("此模型渠道无法验证原线程的只读切换。"), { code: "conflict" });
     return native.promoteLeadThread(sessionId, recheck, commit);
   }
+
+  moveWorktreeThread(sessionId: Id, cwd: string, recheck: () => void, commit: () => void): Promise<void> {
+    const native = this.forSession(sessionId);
+    if (!native.moveWorktreeThread) throw Object.assign(new Error("此模型渠道无法在原会话切换工作目录。"), { code: "conflict" });
+    return native.moveWorktreeThread(sessionId, cwd, () => {
+      recheck();
+      const session = this.store.getSession(sessionId);
+      if (session?.taskId) this.checkTaskWorktree(session.taskId, cwd, true);
+    }, commit);
+  }
   archive(sessionId: Id) {
     const descendants = new Set([sessionId]);
     for (let previous = -1; previous !== descendants.size;) {
@@ -629,6 +650,7 @@ export class RuntimeRouter extends EventEmitter<RuntimeEvents> implements Sessio
     return r.listProfileCommands ? r.listProfileCommands(profileId, workspace, botSkills) : { commands: [], note: "这个模型的技能列表需在会话启动后读取" };
   }
   runCommand(sessionId: Id, name: string, args: string): Promise<SlashCommandResult> {
+    if (this.store.getKv(SESSION_WORKTREE_SWITCH_PREFIX + sessionId)) throw Object.assign(new Error("请等当前会话切换工作树后再运行命令。"), { code: "conflict" });
     this.checkLeadBoundary(sessionId);
     this.checkSessionStart(sessionId, name === "compact" ? "inquiry" : "work");
     const r = this.forSession(sessionId);
