@@ -6,12 +6,14 @@ import { collectSubtreeIds, ENDED_STATUSES, pruneLinks, type CanvasDoc, type Hos
 import { DocumentStore } from "./documents.js";
 import { ATTACHMENT_ID, str, strOrNull, toItem, toSession, toTask, toTopic, toWorkspace, type Row } from "./rows.js";
 import { MIGRATIONS } from "./migrations.js";
-import { kvPrefixes, MCP_SESSION_PREFIX, MCP_TOKEN_PREFIX, MESSAGE_PURPOSE_PREFIX, TASK_EXECUTOR_PREFIX } from "./kv-keys.js";
+import { kvPrefixes, MCP_SESSION_PREFIX, MCP_TOKEN_PREFIX, MESSAGE_PURPOSE_PREFIX, TASK_COMPLETION_ARCHIVE_PREFIX, TASK_EXECUTOR_PREFIX } from "./kv-keys.js";
 import { setTaskExecutionNetworkAccess } from "./task-execution-permission.js";
 
-const TASK_SELECT = `SELECT t.*, b.id AS bot_id, CASE WHEN json_valid(executor.value) THEN json_extract(executor.value, '$.bot') END AS executor_bot
+const TASK_SELECT = `SELECT t.*, b.id AS bot_id, CASE WHEN json_valid(executor.value) THEN json_extract(executor.value, '$.bot') END AS executor_bot,
+  completion_archive.value = t.archived_at AS completion_archived
   FROM tasks t LEFT JOIN studio_bots b ON b.task_id = t.id
-  LEFT JOIN kv executor ON executor.key = '${TASK_EXECUTOR_PREFIX}' || t.id`;
+  LEFT JOIN kv executor ON executor.key = '${TASK_EXECUTOR_PREFIX}' || t.id
+  LEFT JOIN kv completion_archive ON completion_archive.key = '${TASK_COMPLETION_ARCHIVE_PREFIX}' || t.id`;
 
 const SESSION_SELECT = `SELECT sessions.*, CASE WHEN json_valid(kv.value) THEN json_extract(kv.value, '$.botConversation') END AS bot_conversation,
     lead.id AS lead_term_id, lead.generation AS lead_generation, lead.bot_id AS lead_bot_id, json_extract(lead.snapshot, '$.name') AS lead_name
@@ -218,7 +220,7 @@ export class Store extends DocumentStore {
   }
 
   /** `description`, `firstMessage`, `firstMessageAttachments`: empty removes it. */
-  updateTask(id: Id, patch: Partial<Pick<Task, "title" | "column" | "workspaceId" | "topicId" | "managerTaskId" | "archivedAt" | "description" | "firstMessage" | "firstMessageAttachments" | "lead" | "leadMode" | "routingGroupId" | "relayAuto" | "remote">>): Task {
+  updateTask(id: Id, patch: Partial<Pick<Task, "title" | "column" | "workspaceId" | "topicId" | "managerTaskId" | "archivedAt" | "completionArchived" | "description" | "firstMessage" | "firstMessageAttachments" | "lead" | "leadMode" | "routingGroupId" | "relayAuto" | "remote">>): Task {
     const task = this.getTask(id);
     if (!task) throw new Error(`task ${id} not found`);
     const { description: _old, firstMessage: _oldFirst, firstMessageAttachments: _oldImages, lead: _wasLead, leadMode: oldLeadMode, routingGroupId: oldRoutingGroupId, relayAuto: _wasAuto, remote: _wasRemote, ...rest } = task;
@@ -231,6 +233,7 @@ export class Store extends DocumentStore {
     const routingGroupId = patch.routingGroupId !== undefined ? (typeof patch.routingGroupId === "string" && patch.routingGroupId.trim() ? patch.routingGroupId.trim() : undefined) : oldRoutingGroupId;
     const { description: _d, firstMessage: _f, firstMessageAttachments: _fa, lead: _l, leadMode = oldLeadMode, routingGroupId: _rg, relayAuto: _r, remote: _m, ...plain } = patch;
     const next: Task = { ...rest, ...plain, ...(description ? { description } : {}), ...(firstMessage ? { firstMessage } : {}), ...(firstMessageAttachments.length ? { firstMessageAttachments } : {}), ...(lead ? { lead: true } : {}), ...(lead && leadMode ? { leadMode } : {}), ...(routingGroupId ? { routingGroupId } : {}), ...(relayAuto ? { relayAuto: true } : {}), ...(remote ? { remote } : {}), updatedAt: this.timestamp() };
+    if (!next.archivedAt) delete next.completionArchived;
     // Even two transitions within a millisecond must identify different review rounds.
     next.reviewEnteredAt = next.column === "review" && task.column !== "review"
       ? new Date(Math.max(Date.parse(next.updatedAt), task.reviewEnteredAt ? Date.parse(task.reviewEnteredAt) + 1 : 0)).toISOString()
@@ -238,6 +241,8 @@ export class Store extends DocumentStore {
     this.db
       .prepare("UPDATE tasks SET title = ?, column_name = ?, workspace_id = ?, topic_id = ?, manager_task_id = ?, archived_at = ?, description = ?, first_message = ?, first_message_attachments = ?, lead = ?, lead_mode = ?, relay_auto = ?, remote = ?, updated_at = ?, review_entered_at = ? WHERE id = ?")
       .run(next.title, next.column, next.workspaceId || null, next.topicId, next.managerTaskId ?? null, next.archivedAt, description || null, firstMessage || null, firstMessageAttachments.length ? JSON.stringify(firstMessageAttachments) : null, lead ? 1 : 0, next.leadMode ?? null, relayAuto ? 1 : 0, remote ? JSON.stringify(remote) : null, next.updatedAt, next.reviewEnteredAt, id);
+    if (patch.completionArchived && next.archivedAt) this.setKv(TASK_COMPLETION_ARCHIVE_PREFIX + id, next.archivedAt);
+    if (patch.archivedAt === null && task.completionArchived) this.deleteKv(TASK_COMPLETION_ARCHIVE_PREFIX + id);
     if ((next.managerTaskId ?? null) !== (task.managerTaskId ?? null) || next.workspaceId !== task.workspaceId || (next.lead && !task.lead)) setTaskExecutionNetworkAccess(this, id, null);
     if (patch.routingGroupId !== undefined) {
       if (routingGroupId) this.setKv(`task.routing-group:${id}`, routingGroupId);

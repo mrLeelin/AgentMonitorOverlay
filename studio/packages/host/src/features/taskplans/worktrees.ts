@@ -4,7 +4,7 @@ import { mkdir, realpath, rmdir } from "node:fs/promises";
 import { closeSync, copyFileSync, existsSync, lstatSync, mkdtempSync, openSync, readFileSync, readdirSync, readlinkSync, readSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
-import { isCommon, isManagedBy, isObjectId, type Id, type Session, type StudioWorktreeKind, type Task, type TaskResult, type TaskWorktreeEvidence, type TaskWorktreeIntegrations, type TaskWorktreeTarget, type WorktreeIntegrationInput, type WorktreeIntegrationReceipt, type WorktreeIntegrationReviewInput } from "@amo-studio/protocol";
+import { isCommon, isManagedBy, isObjectId, retainsDelivery, type Id, type Session, type StudioWorktreeKind, type Task, type TaskResult, type TaskWorktreeEvidence, type TaskWorktreeIntegrations, type TaskWorktreeTarget, type WorktreeIntegrationInput, type WorktreeIntegrationReceipt, type WorktreeIntegrationReviewInput } from "@amo-studio/protocol";
 import { HostError } from "../../core/shared.js";
 import { newId, type Store } from "../../store/store.js";
 import { assertPlaneManagedBase, planeManagedMemberVersion, planeManagedScope, usesPlaneLeadTree, usesPlaneSharedTree, usesPlaneSharedUnity, type PlaneManagedScope } from "../../store/plane-bot.js";
@@ -853,10 +853,10 @@ export class TaskPlanWorktrees {
     return before.workspaceId === after.workspaceId && before.topicId === after.topicId && before.managerTaskId === after.managerTaskId;
   }
 
-  private liveTask(taskId: Id): Task {
+  private liveTask(taskId: Id, { includeCompletedArchives = false } = {}): Task {
     const task = this.store.getTask(taskId);
     if (!task) throw new HostError("not_found", "找不到工作树所属任务。");
-    if (task.archivedAt || task.remote || (task.topicId && this.store.getTopic(task.topicId)?.archivedAt !== null)) throw new HostError("conflict", "任务或专题已归档或不可用。");
+    if (!(includeCompletedArchives ? retainsDelivery(task) : !task.archivedAt && !task.remote) || (task.topicId && this.store.getTopic(task.topicId)?.archivedAt !== null)) throw new HostError("conflict", "任务或专题已归档或不可用。");
     return task;
   }
 
@@ -914,6 +914,10 @@ export class TaskPlanWorktrees {
   }
 
   assertStartable(taskId: Id, cwd?: string, work = true): void {
+    this.assertWorktree(taskId, cwd, work);
+  }
+
+  private assertWorktree(taskId: Id, cwd: string | undefined, work: boolean, options?: { includeCompletedArchives: boolean }): void {
     if (this.reclaiming.has(this.owner(taskId))) throw new HostError("conflict", "工作树正在回收，请稍后重试。");
     const spec = this.spec(taskId);
     const plane = planeManagedScope(this.store, taskId);
@@ -932,7 +936,7 @@ export class TaskPlanWorktrees {
       if (!spec || spec.baseCommit !== plane.base_commit) throw new HostError("conflict", "此执行任务没有当前 Plane 批准版本的独立工作树。");
     }
     if (!spec) return;
-    const task = this.liveTask(taskId), target = this.assertCheckout(task, spec);
+    const task = this.liveTask(taskId, options), target = this.assertCheckout(task, spec);
     if (!spec.ready || (cwd !== undefined && !samePath(cwd, target.cwd))) throw new HostError("conflict", "请使用任务已分配的独立工作树执行。");
     if (!work) return;
     const waiting = this.waiting(taskId, spec, true);
@@ -1009,7 +1013,7 @@ export class TaskPlanWorktrees {
       if (!submittedBy.cwd || !samePath(row.cwd, target.cwd) || !samePath(submittedBy.cwd, target.cwd)) throw new HostError("conflict", "工作树证据与实际执行目录不匹配。");
       if (task.id !== source.id) {
         const accepted = this.accepted(task.id, source.id);
-        if (!task.lead || !isManagedBy(this.store.listTasks(), source.id, task.id) || !accepted?.worktrees?.some((r) => r.sessionId === row.sessionId && r.headCommit === row.headCommit)) throw new HostError("conflict", "汇总只能引用本范围内当前已验收的工作树证据。");
+        if (!task.lead || !isManagedBy(this.store.listTasks(), source.id, task.id, { includeCompletedArchives: true }) || !accepted?.worktrees?.some((r) => r.sessionId === row.sessionId && r.headCommit === row.headCommit)) throw new HostError("conflict", "汇总只能引用本范围内当前已验收的工作树证据。");
       } else if (submittedBy.id !== session.id) throw new HostError("conflict", "只能登记实际交付会话的工作树证据。");
       const commit = row.headCommit;
       if (commit !== undefined && (!isObjectId(commit) || !ancestor(target.cwd, commit) || !ancestor(target.cwd, spec.baseCommit, commit))) throw new HostError("conflict", "证据提交不在批准基准及实际工作树的提交范围内。");
@@ -1087,8 +1091,9 @@ export class TaskPlanWorktrees {
     for (const row of rows) {
       const spec = this.spec(row.taskId);
       if (!spec?.ready || spec.baseCommit !== row.baseCommit) throw new HostError("conflict", "Plane 执行工作树或批准基准已变化。");
-      const target = this.assertCheckout(this.liveTask(row.taskId), spec);
-      this.assertStartable(row.taskId, row.cwd);
+      const evidence = { includeCompletedArchives: true };
+      const target = this.assertCheckout(this.liveTask(row.taskId, evidence), spec);
+      this.assertWorktree(row.taskId, row.cwd, true, evidence);
       // Accepted children describe their own review point. Only the root freezes the final shared tree.
       if (!exact && this.owner(row.taskId) !== row.taskId) continue;
       const actual = treeChanges(target);

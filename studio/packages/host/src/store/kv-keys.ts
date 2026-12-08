@@ -33,6 +33,7 @@ export const KV_KEYS: readonly KvKey[] = [
   { key: "orchestration.outbox", scope: "global", owner: "features/orchestration/service.ts", what: "管理树通知的持久投递记录与去重" },
   { key: "taskplans.pending-starts", scope: "global", owner: "features/taskplans/service.ts", what: "主控分配任务的待启动项和前置依赖" },
   { key: "task.routing-group:", scope: "task", owner: "store/store.ts", what: "任务指定的主控派工组" },
+  { key: "task.completion-archive:", scope: "task", owner: "store/store.ts", what: "直属主控归档已验收执行卡的时间，归档后保留交付依据" },
   { key: "task.execution-permission:", scope: "task", owner: "store/task-execution-permission.ts", what: "主控授予执行卡的文件权限" },
   { key: "task.execution-network:", scope: "task", owner: "store/task-execution-permission.ts", what: "Codex 执行卡的联网授权，记录授予它的主控" },
   { key: "task.ownership:", scope: "task", owner: "store/task-ownership.ts", what: "主控分配的执行阶段（phase）和允许写入路径（ownedPaths）" },
@@ -162,5 +163,6 @@ export const MCP_SESSION_PREFIX = "mcp-identity:session:";
 export const MCP_TOKEN_PREFIX = "mcp-identity:token:";
 export const MESSAGE_PURPOSE_PREFIX = "message-purpose:";
 export const TASK_EXECUTOR_PREFIX = "bots.taskExecutor:";
+export const TASK_COMPLETION_ARCHIVE_PREFIX = "task.completion-archive:";
 export const CONTEXT_BINDING_PREFIX = "context-binding:";
 export const CONTEXT_PREREQUISITES_PREFIX = "context-prerequisites:";

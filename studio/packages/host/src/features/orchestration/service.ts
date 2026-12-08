@@ -1,10 +1,10 @@
 import { createHash, randomUUID } from "node:crypto";
-import { managementRoot, taskManagement, UNITY_PLAYMODE_TEST_NAME, type BotLeadTaskState, type BotLeadTerm, type BotLeadTermRef, type DecisionRequest, type Id, type Session, type SessionItem, type Task, type TaskResult, type TaskResultHeader, type TaskResultPage, type TaskWorkflow, type TaskWorkflowSummaryPage, type TaskWorkflowSummaryQuery, type TaskWorktreeEvidence, type WorktreeIntegrationRequirement } from "@amo-studio/protocol";
+import { managementRoot, retainsDelivery, taskManagement, UNITY_PLAYMODE_TEST_NAME, type BotLeadTaskState, type BotLeadTerm, type BotLeadTermRef, type DecisionRequest, type Id, type Session, type SessionItem, type Task, type TaskResult, type TaskResultHeader, type TaskResultPage, type TaskWorkflow, type TaskWorkflowSummaryPage, type TaskWorkflowSummaryQuery, type TaskWorktreeEvidence, type WorktreeIntegrationRequirement } from "@amo-studio/protocol";
 import { Feature } from "../../core/feature.js";
 import { isLocalLeadSession } from "../../core/bot-lead-access.js";
 import { HostError, sessionMoving, textPage, textPreview } from "../../core/shared.js";
 import { newId } from "../../store/store.js";
-import { assertPlaneManagedBase, inPlaneBotWorktree, isPlaneBotWorker, planeBotWorkspaceId, planeManagedScope, usesPlaneSharedCheckout, usesPlaneSharedTree } from "../../store/plane-bot.js";
+import { assertPlaneManagedBase, inPlaneBotWorktree, isPlaneBotWorker, planeBotWorkspaceId, planeManagedMemberVersion, planeManagedScope, usesPlaneSharedCheckout, usesPlaneSharedTree } from "../../store/plane-bot.js";
 import { currentMessagePurpose, keepsAcceptance } from "../../runtime/message-purpose.js";
 import { parseAcceptanceChecks } from "./acceptance-checks.js";
 
@@ -17,6 +17,7 @@ type SummaryInputs = { waitingFor: (taskId: Id) => readonly Id[]; waitingForWork
 export const RESULT_SECTIONS = ["summary", "verification", "review", "acceptanceChecks"] as const;
 const SUMMARY_PAGE_SIZE = 30;
 const SUMMARY_PAGE_MAX = 100;
+const DELIVERY_TREE = { includeCompletedArchives: true };
 
 class PlaneUnityCandidateOrderError extends HostError {
   constructor() {
@@ -40,15 +41,23 @@ export class OrchestrationFeature extends Feature<"tasks" | "sessions" | "collab
   assertSharedUnityAcceptance?: (taskId: Id, result: TaskResult) => void;
   queuePlaneReturn?: (taskId: Id, resultId: Id) => boolean;
 
+  private deliveryTree(taskId: Id, tasks: readonly Task[] = this.store.listTasks()) {
+    const tree = taskManagement(tasks, taskId, DELIVERY_TREE);
+    const scope = planeManagedScope(this.store, taskId);
+    if (!scope) return tree;
+    const current = (task: Task) => !task.completionArchived || planeManagedMemberVersion(this.store, task.id) === scope.plan_hash;
+    return { ...tree, descendants: tree.descendants.filter(current), direct: tree.direct.filter(current) };
+  }
+
   workflow(taskId: Id, view: "full" | "pending" = "full"): TaskWorkflow {
     this.requireTask(taskId);
     const tasks = this.store.listTasks();
-    const ids = new Set([taskId, ...taskManagement(tasks, taskId).descendants.map((t) => t.id)]);
+    const ids = new Set([taskId, ...this.deliveryTree(taskId, tasks).descendants.map((t) => t.id)]);
     return {
-      rootTaskId: managementRoot(tasks, taskId)?.id ?? null,
+      rootTaskId: managementRoot(tasks, taskId, DELIVERY_TREE)?.id ?? null,
       results: [...ids].flatMap((id) => {
         const owner = this.store.getTask(id);
-        if (!owner || owner.archivedAt) return [];
+        if (!owner || !retainsDelivery(owner)) return [];
         const results = this.results(id);
         if (view === "full") return results;
         const latest = results.at(-1);
@@ -92,10 +101,10 @@ export class OrchestrationFeature extends Feature<"tasks" | "sessions" | "collab
     const pending = this.workflow(taskId, "pending");
     return {
       rootTaskId: pending.rootTaskId,
-      tasks: [task, ...taskManagement(tasks, taskId).descendants].filter((t) => !t.archivedAt).map((t) => {
+      tasks: [task, ...this.deliveryTree(taskId, tasks).descendants].filter(retainsDelivery).map((t) => {
         const latest = this.results(t.id).at(-1);
         return {
-          taskId: t.id, title: t.title, managerTaskId: t.managerTaskId ?? null, lead: !!t.lead, column: t.column,
+          taskId: t.id, title: t.title, managerTaskId: t.managerTaskId ?? null, lead: !!t.lead, column: t.column, archived: !!t.archivedAt,
           latestResult: latest ? resultHeader(latest) : null,
           acceptedCurrent: !!latest && this.acceptedInTree(t, latest, latest.id, tasks),
           prerequisiteResultIds: this.f.sharedContext.prerequisites(t.id),
@@ -114,7 +123,7 @@ export class OrchestrationFeature extends Feature<"tasks" | "sessions" | "collab
   workflowSummaryPage(rootTaskId: Id, query: TaskWorkflowSummaryQuery, inputs: SummaryInputs): TaskWorkflowSummaryPage {
     const root = this.requireTask(rootTaskId), allTasks = this.store.listTasks();
     if (managementRoot(allTasks, root.id)?.id !== root.id || root.topicId && this.store.getTopic(root.topicId)?.archivedAt) throw new HostError("conflict", "管理根已变化，请刷新画布后选择当前管理树。");
-    const { descendants, direct } = taskManagement(allTasks, root.id);
+    const { descendants, direct } = this.deliveryTree(root.id, allTasks);
     const parentTaskId = query.parentTaskId ?? null;
     const parent = parentTaskId === null || parentTaskId === root.id ? root : descendants.find((task) => task.id === parentTaskId);
     if (!parent) throw new HostError("conflict", "所选分支已移出这棵管理树，请刷新画布。", { reason: "stale-workflow-page", rootTaskId });
@@ -122,7 +131,7 @@ export class OrchestrationFeature extends Feature<"tasks" | "sessions" | "collab
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > SUMMARY_PAGE_MAX) throw new HostError("bad_request", `每页须为 1 到 ${SUMMARY_PAGE_MAX} 项。`);
 
     const tree = [root, ...descendants], treeIds = new Set(tree.map((task) => task.id));
-    const children = parent.id === root.id ? direct : descendants.filter((task) => task.managerTaskId === parent.id);
+    const children = (parent.id === root.id ? direct : descendants.filter((task) => task.managerTaskId === parent.id)).filter((task) => !task.archivedAt);
     const childrenByManager = new Map<Id, Task[]>();
     for (const child of descendants) {
       const siblings = childrenByManager.get(child.managerTaskId!) ?? [];
@@ -143,7 +152,7 @@ export class OrchestrationFeature extends Feature<"tasks" | "sessions" | "collab
       return accepted.get(task.id)!;
     };
     const execution = descendants.filter((task) => !task.lead);
-    const counts = { directTasks: direct.length, executionTasks: execution.length, acceptedExecutionTasks: execution.filter((task) => task.column === "done" && acceptedFor(task)).length };
+    const counts = { directTasks: direct.filter((task) => !task.archivedAt).length, executionTasks: execution.length, acceptedExecutionTasks: execution.filter((task) => task.column === "done" && acceptedFor(task)).length };
     const open = this.store.listDecisions({ state: "open" }).filter((decision) => !!decision.taskId && treeIds.has(decision.taskId));
     const decisions = open.map(({ id, taskId, sessionId, createdAt }) => ({ id, taskId, sessionId, createdAt }));
     const latest = latestFor(root.id);
@@ -161,7 +170,7 @@ export class OrchestrationFeature extends Feature<"tasks" | "sessions" | "collab
       const result = latestFor(task.id), session = this.targetSession(task.id, { allowPaused: true });
       const botLead = this.projectBotLead?.(task.id) ?? task.botLead;
       const waitingForWorktree = inputs.waitingForWorktree(task.id);
-      return { taskId: task.id, title: task.title, managerTaskId: task.managerTaskId ?? null, lead: !!task.lead, column: task.column, ...(botLead ? { botLead } : {}), directTaskCount: childrenByManager.get(task.id)?.length ?? 0, latestResult: result ? resultHeader(result) : null, acceptedCurrent: acceptedFor(task), prerequisiteResultIds: this.f.sharedContext.prerequisites(task.id), waitingForTaskIds: inputs.waitingFor(task.id), ...(waitingForWorktree.length ? { waitingForWorktree } : {}), session: session ? { id: session.id, status: session.status, createdAt: session.createdAt } : null };
+      return { taskId: task.id, title: task.title, managerTaskId: task.managerTaskId ?? null, lead: !!task.lead, column: task.column, ...(botLead ? { botLead } : {}), directTaskCount: childrenByManager.get(task.id)?.filter((child) => !child.archivedAt).length ?? 0, latestResult: result ? resultHeader(result) : null, acceptedCurrent: acceptedFor(task), prerequisiteResultIds: this.f.sharedContext.prerequisites(task.id), waitingForTaskIds: inputs.waitingFor(task.id), ...(waitingForWorktree.length ? { waitingForWorktree } : {}), session: session ? { id: session.id, status: session.status, createdAt: session.createdAt } : null };
     }) };
   }
 
@@ -169,7 +178,8 @@ export class OrchestrationFeature extends Feature<"tasks" | "sessions" | "collab
   readResult(taskId: Id, resultId: Id, offset = 0, section?: typeof RESULT_SECTIONS[number]): TaskResultPage {
     const task = this.requireTask(taskId);
     const tasks = this.store.listTasks();
-    const owners = [task, ...taskManagement(tasks, taskId).descendants].filter((t) => !t.archivedAt);
+    // Allow reading archived execution deliveries by explicit resultId even across older Plane plan hashes.
+    const owners = [task, ...taskManagement(tasks, taskId, DELIVERY_TREE).descendants].filter(retainsDelivery);
     for (const owner of owners) {
       const results = this.results(owner.id), result = results.find((r) => r.id === resultId);
       if (!result) continue;
@@ -191,8 +201,8 @@ export class OrchestrationFeature extends Feature<"tasks" | "sessions" | "collab
   }
 
   private acceptedInTree(task: Task, result: TaskResult, latestId: Id | undefined, tasks: Task[]): boolean {
-    if (!this.acceptedCurrent(task, result, latestId) || !managementRoot(tasks, task.id) && !this.humanReviewable(task)) return false;
-    return !task.lead || taskManagement(tasks, task.id).descendants.every((descendant) => {
+    if (!this.acceptedCurrent(task, result, latestId) || !managementRoot(tasks, task.id, DELIVERY_TREE) && !this.humanReviewable(task)) return false;
+    return !task.lead || this.deliveryTree(task.id, tasks).descendants.every((descendant) => {
       const latest = this.results(descendant.id).at(-1);
       return !!latest && this.acceptedCurrent(descendant, latest, latest.id);
     });
@@ -211,7 +221,7 @@ export class OrchestrationFeature extends Feature<"tasks" | "sessions" | "collab
   }
 
   private planeWorkerEvidence(task: Task, version: string, useWorktree: boolean): TaskWorktreeEvidence[] {
-    const workers = taskManagement(this.store.listTasks(), task.id).descendants.filter((child) => !child.lead);
+    const workers = this.deliveryTree(task.id).descendants.filter((child) => !child.lead);
     if (!workers.length && !task.managerTaskId) throw new HostError("conflict", "请先完成并验收至少一个执行任务，再汇总 Plane 交付。");
     return workers.flatMap((child) => {
       const result = this.results(child.id).at(-1);
@@ -369,7 +379,7 @@ export class OrchestrationFeature extends Feature<"tasks" | "sessions" | "collab
   planeSummaryBasis(taskId: Id): { resultIds: Id[]; acceptedAt: string } | undefined {
     const task = this.store.getTask(taskId);
     if (!task?.lead || task.archivedAt || task.managerTaskId || task.column !== "doing") return;
-    const { descendants } = taskManagement(this.store.listTasks(), taskId);
+    const { descendants } = this.deliveryTree(taskId);
     if (!descendants.length) return;
     try {
       this.ready(task);
@@ -382,7 +392,7 @@ export class OrchestrationFeature extends Feature<"tasks" | "sessions" | "collab
   }
 
   private ready(task: Task): void {
-    const { descendants, direct } = taskManagement(this.store.listTasks(), task.id);
+    const { descendants, direct } = this.deliveryTree(task.id);
     const unfinished = descendants.filter((t) => {
       const result = this.results(t.id).at(-1);
       return !result || !this.acceptedCurrent(t, result, result.id) || this.hasOpenWork(t.id);
@@ -472,6 +482,28 @@ export class OrchestrationFeature extends Feature<"tasks" | "sessions" | "collab
       }
       throw error;
     }
+  }
+
+  async archiveExecution(sessionId: Id, taskId: Id, resultId: Id): Promise<{ taskId: Id; resultId: Id; archivedAt: string }> {
+    const { task: manager, session } = this.own(sessionId);
+    if (!manager.lead) throw new HostError("read_only", "只有当前直属主控可以归档执行卡。");
+    this.managementSession(session, manager);
+    const child = this.requireTask(taskId), tasks = this.store.listTasks();
+    if (child.managerTaskId !== manager.id || child.lead || !retainsDelivery(child) || !managementRoot(tasks, child.id, DELIVERY_TREE)) {
+      throw new HostError("read_only", "只能归档自己当前直属的执行卡。");
+    }
+    if (!child.completionArchived && !this.store.listTaskPlans().some((plan) => plan.fromTaskId && plan.state === "accepted" && plan.created?.some((made) => made.taskId === taskId))) {
+      throw new HostError("conflict", "只支持归档由主控派工创建的执行卡。");
+    }
+    const latest = this.results(taskId).at(-1);
+    if (!latest || latest.id !== resultId || latest.reviewedBy !== "manager" || !this.acceptedInTree(child, latest, resultId, tasks)) {
+      throw new HostError("conflict", "请先由直属主控验收通过最新交付，再归档执行卡。");
+    }
+    if (this.store.listDecisions({ state: "open" }).some((d) => d.taskId === taskId)) {
+      throw new HostError("conflict", "执行卡还有未处理的业务问题，请先解决再归档。");
+    }
+    const archived = await this.f.tasks.archiveTask(taskId, { completedByLead: true });
+    return { taskId, resultId, archivedAt: archived.archivedAt! };
   }
 
   /** Human-only REST entry; the MCP credential cannot reach REST and no AI tool exposes this operation. */

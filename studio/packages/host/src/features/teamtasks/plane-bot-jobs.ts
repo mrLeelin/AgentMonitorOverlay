@@ -901,7 +901,7 @@ export class PlaneBotJobs {
     // A shared checkout can contain unrelated edits. Attribute changes using executions in this delivery tree.
     const edits: { at: string; files: FileDiff[] }[] = [];
     const project = scope.project_path;
-    for (const task of this.activeDescendants(taskId)) {
+    for (const task of taskManagement(this.store.listTasks(), taskId, { includeCompletedArchives: true }).descendants) {
       if (task.lead || task.workspaceId !== workspaceId) continue;
       const result = this.host.orchestration.results(task.id).at(-1);
       if (result?.state !== "accepted" || result.planePlanHash !== scope.plan_hash || result.createdAt > latest.createdAt) continue;

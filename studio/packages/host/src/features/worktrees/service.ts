@@ -1,6 +1,6 @@
 import { lstat, readFile, realpath, rm } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
-import { inTurn, isCommon, isObjectId, resolveWorktreeSettings, type Id, type Session, type StudioWorktreeEntry, type StudioWorktreeKind, type StudioWorktreeRemoval, type WorktreeCleanupResult, type WorktreeDirtyPolicy, type Workspace } from "@amo-studio/protocol";
+import { inTurn, isCommon, isObjectId, managementRoot, resolveWorktreeSettings, type Id, type Session, type StudioWorktreeEntry, type StudioWorktreeKind, type StudioWorktreeRemoval, type WorktreeCleanupResult, type WorktreeDirtyPolicy, type Workspace } from "@amo-studio/protocol";
 import { forEachDispatch } from "../../core/dispatch-queue.js";
 import { Feature } from "../../core/feature.js";
 import { HostError } from "../../core/shared.js";
@@ -589,6 +589,10 @@ export class WorktreesFeature extends Feature<"taskPlans" | "teamTasks" | "tasks
     for (const task of members) {
       if (this.f.tasks.hasStartingSession(task.id)) occupants.push({ name: task.title, status: "会话正在启动" });
       else if (managed && !task.archivedAt && !occupants.some(({ name }) => name === task.title)) occupants.push({ name: task.title, status: "任务仍使用这棵工作树" });
+    }
+    // A legacy worker may own its checkout. Its archived sessions no longer occupy it, but its lead may still need to verify the delivery.
+    if (managed && owner?.completionArchived && managementRoot(this.store.listTasks(), owner.id, { includeCompletedArchives: true })) {
+      occupants.push({ name: owner.title, status: "管理树仍需核验交付" });
     }
     if (unityEditorPresent(registration.cwd)) occupants.push({ name: "Unity Editor", status: "编辑器占用" });
     const releasedAt = [...sessions.flatMap((session) => session.archivedAt ? [session.archivedAt, session.endedAt] : []),

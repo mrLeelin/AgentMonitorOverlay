@@ -34,6 +34,7 @@ export class TasksFeature extends Feature<"canvases" | "config" | "mcp" | "remot
   private readonly workSessionStarts = new Map<Id, number>();
   private readonly sessionStartWaiters = new Map<Id, Set<() => void>>();
   private readonly mainSessionStarts = new Map<Id, Promise<Session>>();
+  private readonly completionArchives = new Map<Id, Promise<void>>();
   /** How long a task's sessions must all have stood still before it moves to 待审阅 (a turn often follows another at once). */
   reviewSettleMs = 4000;
   private readonly movingBefore = new Map<Id, boolean>();
@@ -116,7 +117,7 @@ export class TasksFeature extends Feature<"canvases" | "config" | "mcp" | "remot
       clearTimeout(this.settling.get(taskId));
       this.settling.delete(taskId);
       if (this.followsSessions(taskId, "review") || this.followsSessions(taskId, "done")) this.updateTask(taskId, { column: "doing" });
-    } else if (this.followsSessions(taskId, "doing") && (allowEmpty || taskManagement(this.store.listTasks(), taskId).descendants.length)) {
+    } else if (this.followsSessions(taskId, "doing") && (allowEmpty || taskManagement(this.store.listTasks(), taskId, { includeCompletedArchives: true }).descendants.length)) {
       this.sessionStopped(taskId);
     }
   }
@@ -521,24 +522,40 @@ export class TasksFeature extends Feature<"canvases" | "config" | "mcp" | "remot
   }
 
   /** Archives the task with all its sessions (forks and subagents included). */
-  async archiveTask(id: Id): Promise<Task> {
+  async archiveTask(id: Id, { completedByLead = false } = {}): Promise<Task> {
     const task = this.requireTask(id);
-    if (task.archivedAt) return task;
+    const pending = this.completionArchives.get(id);
+    if (pending) {
+      await pending;
+      return this.requireTask(id);
+    }
+    if (task.archivedAt && !completedByLead) return task;
+    if (completedByLead) {
+      if (this.hasStartingSession(id) || this.store.listSessions({ taskId: id }).some((s) => !s.archivedAt && (sessionMoving(s) || this.runtime.hasPendingDispatch?.(s.id) || this.store.findItems(s.id, "background", { state: "running" }).length))) {
+        throw new HostError("conflict", "执行卡还有运行中的会话或后台工作，结束后再归档。");
+      }
+    }
     this.checkArchive(id);
     // A copy of a remote task (远程 step 2): it goes from this computer, the task stays where it runs.
     if (task.remote) {
       this.f.remote.dropCopy(task);
       return { ...task, archivedAt: new Date().toISOString() };
     }
-    this.host.transaction(() => {
+    if (!task.archivedAt) this.host.transaction(() => {
       const terms = new BotLeadStore(this.store);
       const term = terms.currentTerm(id);
       if (term) terms.setRunState(term.termId, "paused", "任务归档前已暂停主控，恢复后可手动继续。");
-      const archived = this.store.updateTask(id, { archivedAt: new Date().toISOString() });
+      const archived = this.store.updateTask(id, { archivedAt: new Date().toISOString(), ...(completedByLead ? { completionArchived: true } : {}) });
       this.publish({ type: "task.upserted", task: archived });
     });
-    await this.archiveSessions(this.store.listSessions({ taskId: id }));
-    return this.store.getTask(id)!;
+    const archive = this.archiveSessions(this.store.listSessions({ taskId: id }));
+    if (completedByLead) this.completionArchives.set(id, archive);
+    try {
+      await archive;
+      return this.requireTask(id);
+    } finally {
+      if (completedByLead) this.completionArchives.delete(id);
+    }
   }
 
   management(id: Id) {
@@ -652,6 +669,8 @@ export class TasksFeature extends Feature<"canvases" | "config" | "mcp" | "remot
 
   /** Restores the task and the sessions that were archived with it (not the ones archived earlier on their own). */
   async unarchiveTask(id: Id): Promise<Task> {
+    const pending = this.completionArchives.get(id);
+    if (pending) await pending;
     const task = this.requireTask(id);
     if (!task.archivedAt) return task;
     const plane = planeManagedScope(this.store, id);

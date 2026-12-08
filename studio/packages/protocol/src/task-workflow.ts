@@ -2,14 +2,15 @@ import type { DecisionRequest, Id, Session, Task, Timestamp } from "./entities.j
 import type { BotLeadAttribution, BotLeadTaskState } from "./bot-leads.js";
 import type { ContextBasis, ContextResolution } from "./shared-context.js";
 import type { TaskWorktreeEvidence, WorktreeIntegrationRequirement } from "./worktree-integrations.js";
+import { retainsDelivery } from "./task-management.js";
 
 /** The valid top-level lead of a management tree; layout and links never grant ownership. */
-export function managementRoot(tasks: readonly Task[], taskId: Id): Task | null {
+export function managementRoot(tasks: readonly Task[], taskId: Id, { includeCompletedArchives = false } = {}): Task | null {
   const byId = new Map(tasks.map((task) => [task.id, task]));
   let current = byId.get(taskId);
   const seen = new Set<Id>();
   while (current) {
-    if (seen.has(current.id) || current.archivedAt || current.remote) return null;
+    if (seen.has(current.id) || !(includeCompletedArchives ? retainsDelivery(current) : !current.archivedAt && !current.remote)) return null;
     seen.add(current.id);
     if (!current.managerTaskId) return current.lead ? current : null;
     const manager = byId.get(current.managerTaskId);

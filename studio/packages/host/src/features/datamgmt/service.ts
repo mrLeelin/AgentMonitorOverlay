@@ -1,6 +1,6 @@
 import { existsSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { collectSubtreeIds, isCommon, type ArchiveRetention, type ArchivedEntry, type DataKind, type Id, type PurgeSummary, type Session, type Task } from "@amo-studio/protocol";
+import { collectSubtreeIds, isCommon, managementRoot, type ArchiveRetention, type ArchivedEntry, type DataKind, type Id, type PurgeSummary, type Session, type Task } from "@amo-studio/protocol";
 import { HostError } from "../../core/shared.js";
 import { Feature } from "../../core/feature.js";
 
@@ -200,6 +200,9 @@ export class DataFeature extends Feature<"attachments" | "projects"> {
     const retained = tasks.find((task) => !deletedTasks.has(task.id) && task.managerTaskId && deletedTasks.has(task.managerTaskId));
     if (retained) throw new HostError("conflict", `任务「${retained.title || retained.id}」仍归要删除的主控管理，请先转交或解除归属（含已归档任务）`);
     const ids = new Set(set.sessionIds);
+    const affectedTasks = new Set([...deletedTasks, ...sessions.filter((s) => ids.has(s.id)).map((s) => s.taskId)]);
+    const evidence = tasks.find((task) => task.completionArchived && affectedTasks.has(task.id) && managementRoot(tasks, task.id, { includeCompletedArchives: true }));
+    if (evidence) throw new HostError("conflict", `任务「${evidence.title}」的交付仍属于未归档的管理树，请先归档主控，再彻底删除。`);
     const live = sessions.find((s) => ids.has(s.id) && !s.archivedAt);
     if (live) throw new HostError("conflict", `会话「${live.title || "会话"}」还没归档，先归档它`);
     const liveTask = tasks.find((t) => set.taskIds.includes(t.id) && !t.archivedAt);

@@ -1,4 +1,4 @@
-import { managementRoot, projectTaskContextHint, type BotLeadTerm, type BotLeadTermRef, type ContextApplyInput, type ContextBasis, type ContextReceipt, type ContextResolution, type ContextSaveInput, type ContextSubmissionInput, type Id, type Session, type SharedContext, type SharedContextView, type Task, type TaskContextBinding, type TaskResult } from "@amo-studio/protocol";
+import { managementRoot, projectTaskContextHint, retainsDelivery, type BotLeadTerm, type BotLeadTermRef, type ContextApplyInput, type ContextBasis, type ContextReceipt, type ContextResolution, type ContextSaveInput, type ContextSubmissionInput, type Id, type Session, type SharedContext, type SharedContextView, type Task, type TaskContextBinding, type TaskResult } from "@amo-studio/protocol";
 import { Feature } from "../../core/feature.js";
 import { isLocalLeadSession } from "../../core/bot-lead-access.js";
 import { managesTask } from "../../core/role.js";
@@ -77,7 +77,7 @@ export class SharedContextFeature extends Feature {
     const seen = new Set<Id>();
     let sourceValid = false;
     for (const id of binding.managementPath) {
-      if (!task || task.id !== id || task.archivedAt || task.remote || seen.has(id)) return false;
+      if (!task || task.id !== id || !retainsDelivery(task) || seen.has(id)) return false;
       seen.add(id);
       if (task.id === binding.appliedByTaskId) sourceValid = !!task.lead;
       if (!task.managerTaskId) break;
@@ -321,7 +321,7 @@ export class SharedContextFeature extends Feature {
 
   private prerequisiteInScope(taskId: Id, prerequisiteTaskId: Id, evaluation: PrerequisiteEvaluation): boolean {
     const task = evaluation.taskAt(taskId), prerequisite = evaluation.taskAt(prerequisiteTaskId);
-    if (!task || !prerequisite || taskId === prerequisiteTaskId || task.archivedAt || prerequisite.archivedAt || task.remote || prerequisite.remote) return false;
+    if (!task || !prerequisite || taskId === prerequisiteTaskId || !retainsDelivery(task) || !retainsDelivery(prerequisite)) return false;
     const root = evaluation.rootAt(taskId), prerequisiteRoot = evaluation.rootAt(prerequisiteTaskId);
     if (root && root === prerequisiteRoot) return true;
     if (this.binding(taskId) || !root || !prerequisiteRoot || !task.topicId || task.topicId !== prerequisite.topicId) return false;
@@ -354,7 +354,7 @@ export class SharedContextFeature extends Feature {
     const resultIds: Id[] = [];
     for (const id of new Set(dependencyIds)) {
       const dependency = this.store.getTask(id), result = dependency ? this.results(id).at(-1) : undefined;
-      if (!dependency || dependency.archivedAt || dependency.column !== "done" || !result || result.state !== "accepted" || result.managerTaskId !== (dependency.managerTaskId ?? null) || !this.isPrerequisiteInScope(taskId, id) || !this.isResultCurrent(id, result) || !this.isPrerequisiteCurrent(taskId, result)) throw new HostError("conflict", "前置任务尚无归属及需求版本有效的已验收交付，不能启动依赖任务。");
+      if (!dependency || !retainsDelivery(dependency) || dependency.column !== "done" || !result || result.state !== "accepted" || result.managerTaskId !== (dependency.managerTaskId ?? null) || !this.isPrerequisiteInScope(taskId, id) || !this.isResultCurrent(id, result) || !this.isPrerequisiteCurrent(taskId, result)) throw new HostError("conflict", "前置任务尚无归属及需求版本有效的已验收交付，不能启动依赖任务。");
       resultIds.push(result.id);
     }
     return resultIds;
@@ -390,7 +390,7 @@ export class SharedContextFeature extends Feature {
         return byId.get(id);
       },
       rootAt(id) {
-        if (!roots.has(id)) roots.set(id, managementRoot(tasks(), id)?.id ?? null);
+        if (!roots.has(id)) roots.set(id, managementRoot(tasks(), id, { includeCompletedArchives: true })?.id ?? null);
         return roots.get(id) ?? null;
       },
       contextAt: (id) => {
@@ -420,7 +420,7 @@ export class SharedContextFeature extends Feature {
     const evaluation = this.prerequisiteEvaluation();
     return (dependentId, prerequisiteId) => {
       const dep = evaluation.taskAt(prerequisiteId);
-      if (!dep || dep.archivedAt || dep.remote || dep.column !== "done") return undefined;
+      if (!dep || !retainsDelivery(dep) || dep.column !== "done") return undefined;
       const result = evaluation.resultsAt(dep.id).at(-1);
       if (result?.state !== "accepted" || result.managerTaskId !== (dep.managerTaskId ?? null)) return undefined;
       return this.prerequisiteInScope(dependentId, dep.id, evaluation)
@@ -454,7 +454,7 @@ export class SharedContextFeature extends Feature {
     for (const id of actual) {
       const owner = this.store.listTasks().find((t) => this.results(t.id).some((r) => r.id === id));
       const latest = owner ? this.results(owner.id).at(-1) : undefined;
-      if (!owner || owner.archivedAt || owner.column !== "done" || latest?.id !== id || latest.managerTaskId !== (owner.managerTaskId ?? null) || latest.state !== "accepted" || !this.isResultCurrent(owner.id, latest) || !this.isPrerequisiteCurrent(taskId, latest) || !this.isPrerequisiteInScope(taskId, owner.id)) issues.push(`前置交付 ${id} 已失效或不属于有效依赖范围`);
+      if (!owner || !retainsDelivery(owner) || owner.column !== "done" || latest?.id !== id || latest.managerTaskId !== (owner.managerTaskId ?? null) || latest.state !== "accepted" || !this.isResultCurrent(owner.id, latest) || !this.isPrerequisiteCurrent(taskId, latest) || !this.isPrerequisiteInScope(taskId, owner.id)) issues.push(`前置交付 ${id} 已失效或不属于有效依赖范围`);
     }
     return issues;
   }
@@ -486,7 +486,7 @@ export class SharedContextFeature extends Feature {
     for (const id of ids) {
       const owner = evaluation.ownerOf(id);
       const latest = owner ? evaluation.resultsAt(owner.id).at(-1) : undefined;
-      if (!owner || owner.archivedAt || owner.column !== "done" || latest?.id !== id || latest.state !== "accepted" || latest.managerTaskId !== (owner.managerTaskId ?? null) || !this.prerequisiteInScope(taskId, owner.id, evaluation) || !this.validateResult(owner.id, latest, evaluation, path) || (!this.isPrerequisiteCurrent(taskId, latest) && !resolved)) return false;
+      if (!owner || !retainsDelivery(owner) || owner.column !== "done" || latest?.id !== id || latest.state !== "accepted" || latest.managerTaskId !== (owner.managerTaskId ?? null) || !this.prerequisiteInScope(taskId, owner.id, evaluation) || !this.validateResult(owner.id, latest, evaluation, path) || (!this.isPrerequisiteCurrent(taskId, latest) && !resolved)) return false;
     }
     // In a legacy cycle, rejection can depend on the current path. Reuse only fully validated results.
     evaluation.current.set(result, taskId);
@@ -502,7 +502,7 @@ export class SharedContextFeature extends Feature {
     for (const id of actual) {
       const owner = this.store.listTasks().find((t) => this.results(t.id).some((r) => r.id === id));
       const latest = owner ? this.results(owner.id).at(-1) : undefined;
-      if (!owner || owner.archivedAt || owner.column !== "done" || latest?.id !== id || latest.state !== "accepted" || latest.managerTaskId !== (owner.managerTaskId ?? null) || !this.isPrerequisiteInScope(taskId, owner.id) || !this.isResultCurrent(owner.id, latest)) throw new HostError("conflict", `前置交付 ${id} 不是有效依赖范围内的有效已验收结果，不能通过差异说明接受。`);
+      if (!owner || !retainsDelivery(owner) || owner.column !== "done" || latest?.id !== id || latest.state !== "accepted" || latest.managerTaskId !== (owner.managerTaskId ?? null) || !this.isPrerequisiteInScope(taskId, owner.id) || !this.isResultCurrent(owner.id, latest)) throw new HostError("conflict", `前置交付 ${id} 不是有效依赖范围内的有效已验收结果，不能通过差异说明接受。`);
     }
     if (typeof explanation !== "string" || !explanation.trim() || explanation.length > 10_000) throw new HostError("conflict", `${issues.join("；")}。请退回更新、明确调整任务要求版本，或提供 contextExplanation 说明差异不影响接受。`);
     const binding = this.binding(taskId);

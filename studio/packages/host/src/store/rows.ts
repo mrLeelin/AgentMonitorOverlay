@@ -43,6 +43,7 @@ export function toTask(r: Row): Task {
     createdAt: str(r.created_at),
     updatedAt: str(r.updated_at),
     archivedAt: strOrNull(r.archived_at),
+    ...(Number(r.completion_archived) === 1 ? { completionArchived: true } : {}),
   };
 }
 

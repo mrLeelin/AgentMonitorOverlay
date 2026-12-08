@@ -26,7 +26,7 @@ export const LEAD_MANAGEMENT_TOOLS = [
   "bot_ask",
   "context_save", "context_publish", "context_apply", "context_adopt",
   "task_plan_propose", "task_describe", "task_message", "mailbox_send", "mailbox_read", "decision_request",
-  "task_submit_result", "task_review_result", "task_decision_answer",
+  "task_submit_result", "task_review_result", "task_archive", "task_decision_answer",
   "plane_unity_verification",
   "task_update", "task_set_lead", "task_manager_set", "task_network_access", "task_note_add", "handoff_submit", "checklist_check", "topic_doc_write",
   "canvas_group_create", "canvas_depend", "canvas_color", "canvas_place", "canvas_arrange", "canvas_move",

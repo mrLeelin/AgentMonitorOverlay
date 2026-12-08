@@ -81,6 +81,8 @@ export interface Task {
   updatedAt: Timestamp;
   /** Archived with its topic (or on its own); read-only while set. */
   archivedAt: Timestamp | null;
+  /** A lead archived this execution card after accepting its final delivery. */
+  completionArchived?: true;
 }
 
 /**

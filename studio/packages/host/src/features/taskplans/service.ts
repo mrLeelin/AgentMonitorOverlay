@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { isCommon, isObjectId, managementRoot, supportsLeadRuntime, TASK_DESCRIPTION_MAX, TASK_PLAN_EXECUTION_PERMISSIONS, TASK_PLAN_MAX_TASKS, wouldCycle, type BotLeadTerm, type BotLeadTermRef, type Id, type MessagePurpose, type PlannedTask, type Session, type Task, type TaskPlan, type TaskPlanExecutionPermission, type TaskResult } from "@amo-studio/protocol";
+import { isCommon, isObjectId, managementRoot, retainsDelivery, supportsLeadRuntime, TASK_DESCRIPTION_MAX, TASK_PLAN_EXECUTION_PERMISSIONS, TASK_PLAN_MAX_TASKS, wouldCycle, type BotLeadTerm, type BotLeadTermRef, type Id, type MessagePurpose, type PlannedTask, type Session, type Task, type TaskPlan, type TaskPlanExecutionPermission, type TaskResult } from "@amo-studio/protocol";
 import { newId } from "../../store/store.js";
 import { forEachDispatch } from "../../core/dispatch-queue.js";
 import { HostError, sessionMoving, textPreview } from "../../core/shared.js";
@@ -211,7 +211,7 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "sessions"
       if (contextBasis) this.f.sharedContext.validatePlanBasis(sessionId, contextBasis);
       tasks.push({ key, title, workspaceId, ...(t.lead || leadBotId ? { lead: true } : {}), ...(leadBotId ? { leadBotId } : {}), ...(description ? { description } : {}), ...(completionCriteria ? { completionCriteria } : {}), ...(execution ? { execution } : {}), ...(phase ? { phase } : {}), ...(ownedPaths?.length ? { ownedPaths } : {}), ...(firstMessage ? { firstMessage } : {}), profileId: picked.profileId, ...(options ? { options } : {}), ...(contextBasis ? { contextBasis } : {}), dependsOn, ...(executionPermission ? { executionPermission } : {}), ...(t.networkAccess === true ? { networkAccess: true } : {}) });
     }
-    checkKeys(tasks, this.liveTopicTasks(facts.topic?.id ?? null));
+    checkKeys(tasks, this.topicPrerequisites(facts.topic?.id ?? null));
     // Model lookup may await: re-read the task's role/scope before making anything durable.
     const current = roleFacts(this.host, sessionId);
     if (current.role !== facts.role || current.task?.managerTaskId !== facts.task?.managerTaskId || current.task?.archivedAt || current.task?.remote || this.requireSession(sessionId).archivedAt) throw new HostError("conflict", "提案期间角色或管理范围已变化，请重新核对后提案。");
@@ -294,7 +294,7 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "sessions"
       kept.push({ key: original.key, title, workspaceId, ...(lead || leadBotId ? { lead: true } : {}), ...(leadBotId ? { leadBotId } : {}), ...(description ? { description } : {}), ...(completionCriteria ? { completionCriteria } : {}), ...(execution ? { execution } : {}), ...(phase ? { phase } : {}), ...(ownedPaths?.length ? { ownedPaths } : {}), ...(firstMessage ? { firstMessage } : {}), ...(profileId ? { profileId } : {}), ...(options ? { options } : {}), ...(contextBasis ? { contextBasis } : {}), dependsOn: original.dependsOn, ...(executionPermission ? { executionPermission } : {}), ...(executionPermission && original.networkAccess ? { networkAccess: true } : {}) });
     }
     if (!kept.length) throw new HostError("bad_request", "keep at least one task, or dismiss the proposal");
-    checkKeys(kept, this.liveTopicTasks(plan.topicId));
+    checkKeys(kept, this.topicPrerequisites(plan.topicId));
     for (const t of kept) { this.requireLiveWorkspace(t.workspaceId); if (!t.lead && t.profileId) this.requireProfile(t.profileId); }
     const topic = plan.topicId ? this.store.getTopic(plan.topicId) : undefined;
     if (plan.topicId && (!topic || topic.archivedAt)) throw new HostError("conflict", "提案专题已归档或不存在，请重新提案。");
@@ -525,7 +525,7 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "sessions"
     const page = ids.slice(offset, offset + PREREQUISITES_PER_PAGE);
     const wanted = new Set(page), found = new Map<Id, ReturnType<TaskPlansFeature["reference"]>>();
     // A frozen start can still cite a dependency whose canvas edge was removed later.
-    const owners = new Set([...this.prerequisiteIds(task), ...this.store.listTasks().filter((t) => !t.remote && !t.archivedAt).map((t) => t.id)]);
+    const owners = new Set([...this.prerequisiteIds(task), ...this.store.listTasks().filter(retainsDelivery).map((t) => t.id)]);
     for (const owner of owners) {
       if (found.size === wanted.size) break;
       for (const result of this.f.orchestration.results(owner)) {
@@ -828,7 +828,7 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "sessions"
    * and that still holds — whoever manages the dependent; one without a manager, once it is done.
    */
   private finished(dep: Task, dependent: Task, check?: AcceptedPrerequisiteCheck): boolean {
-    if (dep.archivedAt || dep.column !== "done") return false;
+    if (!retainsDelivery(dep) || dep.column !== "done") return false;
     if (!dep.managerTaskId && !dep.lead) return true;
     const accepted = check ?? this.f.sharedContext.acceptedPrerequisiteCheck();
     return !!accepted(dependent.id, dep.id);
@@ -933,9 +933,9 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "sessions"
     if (localLead && !supportsLeadRuntime(profile.runtime)) throw new HostError("bad_request", `渠道「${profile.label}」不支持启动本地只读主控，请选择其他渠道。`);
   }
 
-  /** What a plan's dependsOn may name besides its own keys (2026-11-17): the live tasks of its topic. */
-  private liveTopicTasks(topicId: Id | null): Set<Id> {
-    return new Set(topicId ? this.store.listTasks().filter((t) => t.topicId === topicId && !t.archivedAt).map((t) => t.id) : []);
+  /** A new plan can depend on an already archived, accepted delivery in its topic. */
+  private topicPrerequisites(topicId: Id | null): Set<Id> {
+    return new Set(topicId ? this.store.listTasks().filter((t) => t.topicId === topicId && retainsDelivery(t)).map((t) => t.id) : []);
   }
 
   private workspaceByRef(ref: string): Id {
@@ -1004,7 +1004,7 @@ function checkKeys(tasks: readonly PlannedTask[], existing: ReadonlySet<Id> = ne
     if (t.execution?.kind === "worktree" && t.execution.integrateFrom?.some((item) => !t.dependsOn.includes(item))) throw new HostError("bad_request", `任务 ${t.key} 的工作树接入项必须是它的前置依赖。`);
     for (const d of t.dependsOn) {
       if (!keys.has(d)) {
-        if (!existing.has(d)) throw new HostError("bad_request", `task ${t.key} depends on ${d}, which is neither in the proposal nor a live task of this topic`);
+        if (!existing.has(d)) throw new HostError("bad_request", `task ${t.key} depends on ${d}, which is neither in the proposal nor an available prerequisite in this topic`);
         continue;
       }
       if (wouldCycle(edges, d, t.key)) throw new HostError("bad_request", `the dependencies of ${t.key} make a cycle`);
