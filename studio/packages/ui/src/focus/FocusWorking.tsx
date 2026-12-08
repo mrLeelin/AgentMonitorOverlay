@@ -1,9 +1,9 @@
-import { useEffect, useState, type ReactNode } from "react";
-import type { Session } from "@amo-studio/protocol";
+import { useEffect, useId, useState, type ReactNode } from "react";
+import type { Session, Task } from "@amo-studio/protocol";
 import type { HostLink } from "../host/client.js";
 import { relativeTime, SESSION_LOOK, type StatusLook } from "../lib/status.js";
 import { FocusDetail, TO_REVIEW } from "./FocusEntry.js";
-import { sessionWord, StatusWord } from "./StatusWord.js";
+import { sessionWord, StatusWord, type Tone } from "./StatusWord.js";
 import { ranFor } from "./pins.js";
 
 // 进行中 with subagents (方案 D, 2026-10-21) and 置顶 (the same day). A session counts as working while it runs or
@@ -37,6 +37,67 @@ export function PinButton({ pinned, onToggle }: { pinned: boolean; onToggle(): v
         <path d="M8 9.8V14.5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
       </svg>
     </button>
+  );
+}
+
+const LEAD_BADGE: Partial<Record<Tone, string>> = { att: "!", done: "✓", bad: "!" };
+
+export function LeadHeading({ title, role, status, tone = "run" }: { title: string; role: string; status?: ReactNode; tone?: Tone }) {
+  const badge = LEAD_BADGE[tone];
+  return (
+    <>
+      <span className="focus-lead-icon" aria-hidden="true">
+        <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round">
+          <rect x="6" y="2" width="4" height="3.2" rx="0.7" />
+          <path d="M8 5.2v2.6m-4 2.2v-2.2h8V10" />
+          <rect className="focus-lead-node" x="2" y="10" width="4" height="3.2" rx="0.7" />
+          <rect className="focus-lead-node" x="10" y="10" width="4" height="3.2" rx="0.7" />
+        </svg>
+        {badge && <span className="focus-lead-badge">{badge}</span>}
+      </span>
+      <span className="focus-row-text">
+        <span className="focus-title">{title}</span>
+        <span className="focus-lead-meta"><span>{role}</span>{status}</span>
+      </span>
+    </>
+  );
+}
+
+export function LeadCard({ task, header, managedCount, tone = "run", children }: {
+  task: Task;
+  header?: ((toggle: ReactNode) => ReactNode) | undefined;
+  managedCount: number;
+  tone?: Tone;
+  children?: ReactNode;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const managedId = useId();
+  const summary = `${managedCount} 项直属任务进行中`;
+  const toggle = managedCount > 0 && (
+    <button type="button" className="focus-managed-toggle" title={summary} aria-expanded={expanded} aria-controls={managedId} onClick={() => setExpanded(!expanded)}>
+      <span className="focus-lead-dot" aria-hidden="true" />
+      {managedCount} 项进行中
+      <svg viewBox="0 0 12 12" width="11" height="11" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <path d="m4.5 3 3 3-3 3" />
+      </svg>
+    </button>
+  );
+  return (
+    <div className="focus-lead" data-tone={tone} data-testid="focus-working-lead">
+      {header ? header(toggle) : (
+        <div className="focus-row-line">
+          <button type="button" className="focus-row focus-lead-row" onClick={() => void window.amo?.openInWorkbench?.({ taskId: task.id })} title={task.title || "在工作台打开主控"}>
+            <LeadHeading title={task.title || "未命名任务"} role={task.managerTaskId ? "主控" : "总主控"} tone={tone} />
+          </button>
+          {toggle}
+        </div>
+      )}
+      {managedCount > 0 && (
+        <div id={managedId} className="focus-managed" hidden={!expanded}>
+          {expanded && children}
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -93,6 +154,9 @@ function SubRows({ subs, goTo }: { subs: readonly Session[]; goTo: GoTo }) {
 function Row({
   session,
   title,
+  leadRole,
+  managed,
+  managedToggle,
   avatar,
   line,
   look,
@@ -106,6 +170,9 @@ function Row({
 }: {
   session: Session;
   title: string;
+  leadRole?: string | undefined;
+  managed?: boolean | undefined;
+  managedToggle?: ReactNode;
   avatar?: ReactNode;
   line: ReactNode;
   look: StatusLook;
@@ -118,18 +185,25 @@ function Row({
   goTo: GoTo;
 }) {
   const { tone, word } = rowWord(session, look, ring);
+  const status = <StatusWord tone={tone} word={word} />;
+  const rowClass = leadRole ? "focus-row focus-lead-row" : managed ? "focus-row focus-managed-row" : "focus-row";
+  const updated = relativeTime(session.updatedAt);
+  const tooltip = leadRole || managed ? [title, typeof line === "string" ? line : null, updated].filter(Boolean).join("\n") : "在工作台打开";
   return (
     <>
       <div className="focus-row-line">
-        <button type="button" className="focus-row" onClick={() => goTo(session.id, session.taskId)} title="在工作台打开">
-          <StatusWord tone={tone} word={word} />
-          {avatar}
-          <span className="focus-row-text">
-            <span className="focus-title">{title}</span>
-            {line && <span className="focus-sub" style={{ color: look.text }}>{line}</span>}
-          </span>
-          <span className="focus-time">{relativeTime(session.updatedAt)}</span>
+        <button type="button" className={rowClass} onClick={() => goTo(session.id, session.taskId)} title={tooltip}>
+          {leadRole ? <LeadHeading title={title} role={leadRole} status={status} tone={tone} /> : <>
+            {status}
+            {avatar}
+            <span className="focus-row-text">
+              <span className="focus-title">{title}</span>
+              {!managed && line && <span className="focus-sub" style={{ color: look.text }}>{line}</span>}
+            </span>
+            <span className="focus-time">{updated}</span>
+          </>}
         </button>
+        {managedToggle}
         {subs.length > 0 && <SubsToggle count={subs.length} open={subsOpen} onToggle={onToggleSubs} />}
         {onPin && <PinButton pinned={pinned} onToggle={onPin} />}
       </div>
@@ -142,6 +216,9 @@ function Row({
 export function WorkingEntry({
   session,
   title,
+  leadRole,
+  managed,
+  managedToggle,
   avatar,
   brief,
   subs,
@@ -152,6 +229,9 @@ export function WorkingEntry({
 }: {
   session: Session;
   title: string;
+  leadRole?: string | undefined;
+  managed?: boolean | undefined;
+  managedToggle?: ReactNode;
   avatar?: ReactNode;
   brief?: string;
   subs: readonly Session[];
@@ -165,7 +245,7 @@ export function WorkingEntry({
   const line = subs.length ? [look.label, brief].filter(Boolean).join(" · ") : brief;
   return (
     <div className="focus-entry" data-tone="run" data-testid="focus-working-entry" data-waiting-subs={!own || undefined}>
-      <Row session={session} title={title} avatar={avatar} line={line} look={{ ...look, text: "var(--text-dim)" }} ring={!own} subs={subs} subsOpen={subsOpen} onToggleSubs={onToggleSubs} pinned={false} onPin={onPin} goTo={goTo} />
+      <Row session={session} title={title} leadRole={leadRole} managed={managed} managedToggle={managedToggle} avatar={avatar} line={line} look={{ ...look, text: "var(--text-dim)" }} ring={!own} subs={subs} subsOpen={subsOpen} onToggleSubs={onToggleSubs} pinned={false} onPin={onPin} goTo={goTo} />
     </div>
   );
 }
@@ -175,6 +255,8 @@ export function PinnedEntry({
   link,
   session,
   title,
+  leadRole,
+  managedToggle,
   avatar,
   brief,
   look,
@@ -189,6 +271,8 @@ export function PinnedEntry({
   link: HostLink;
   session: Session;
   title: string;
+  leadRole?: string | undefined;
+  managedToggle?: ReactNode;
   avatar?: ReactNode;
   brief?: string;
   look: StatusLook;
@@ -203,7 +287,7 @@ export function PinnedEntry({
 }) {
   return (
     <div className={detail ? "focus-entry open pinned" : "focus-entry pinned"} data-tone={rowWord(session, look, ring).tone} data-testid="focus-pinned">
-      <Row session={session} title={title} avatar={avatar} line={brief ? `${look.label} · ${brief}` : look.label} look={look} ring={ring} subs={subs} subsOpen={subsOpen} onToggleSubs={onToggleSubs} pinned onPin={onUnpin} goTo={goTo} />
+      <Row session={session} title={title} leadRole={leadRole} managedToggle={managedToggle} avatar={avatar} line={brief ? `${look.label} · ${brief}` : look.label} look={look} ring={ring} subs={subs} subsOpen={subsOpen} onToggleSubs={onToggleSubs} pinned onPin={onUnpin} goTo={goTo} />
       {detail && <FocusDetail link={link} session={session} />}
     </div>
   );

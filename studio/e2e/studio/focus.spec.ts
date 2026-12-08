@@ -94,7 +94,7 @@ test("Focus follows a drag without entering Windows' native window move", async 
   await dragHead("", false);
 });
 
-test("Focus shows the Bot chat during a mention and keeps the relayed reply in the originating chat", async () => {
+test("Focus shows the Bot chat during a mention and the originating task while it processes the reply", async () => {
   studio = await launchStudio({ mockScript: (req) => {
     if (req.afterToolOutput && req.lastTool?.name.includes("bot_ask")) return { kind: "text", text: "已发给小鲸鱼。" };
     const mention = /mentionId 为 ([\w-]+)/.exec(req.lastUserText);
@@ -112,7 +112,9 @@ test("Focus shows the Bot chat during a mention and keeps the relayed reply in t
   const badge = () => app.evaluate(() => (globalThis as { __amoTaskbarBadge?: { count: number } }).__amoTaskbarBadge?.count);
   await expect(needs).toHaveText("没有待处理");
   const bot = await api<StudioBot>("POST", "/api/bots", { name: "小鲸鱼", purpose: "回答问题", memory: "", profileId: "codex-mock", workspaceId: null, enabled: true });
-  const { session } = await api<{ session: Session }>("POST", "/api/tasks", { title: "和小鲸鱼聊天", firstSession: { profileId: "codex-mock" } });
+  const { task, session } = await api<{ task: Task; session: Session }>("POST", "/api/tasks", { title: "和小鲸鱼聊天", firstSession: { profileId: "codex-mock" } });
+  await api("PATCH", `/api/tasks/${task.id}`, { column: "doing" });
+  const taskCard = page.locator('[data-column="doing"]').getByTestId("task-card").filter({ hasText: task.title });
   const source = async () => (await api<StateSnapshot>("GET", "/api/state")).sessions.find((s) => s.id === session.id);
   await api("POST", `/api/bots/${bot.id}/mentions`, { id: "focus-bot-mention", text: "你在干嘛？", sourceSessionId: session.id, destination: "home" });
   await expect.poll(async () => (await api<BotRequest[]>("GET", "/api/bot-requests"))[0]?.status, { timeout: 15_000 }).toBe("running");
@@ -122,9 +124,13 @@ test("Focus shows the Bot chat during a mention and keeps the relayed reply in t
   await expect(focus.getByTestId("focus-working-entry")).toContainText("小鲸鱼 · 主聊天");
   await expect(needs).toHaveText("没有待处理");
   await expect.poll(source).toMatchObject({ status: "running", botConversation: true });
+  await expect(taskCard).toContainText("运行中");
+  await expect(focus.getByTestId("focus-working")).toContainText(task.title, { timeout: 2500 });
+  await expect(panel).toContainText("运行中 1");
+  await screenshot(app, "studio", "focus-bot-reply-running", focus, "focus");
+  await expect.poll(source).toMatchObject({ status: "idle", botConversation: true });
   await expect(panel).toContainText("运行中 0");
   await expect(focus.getByTestId("focus-working")).toHaveCount(0);
-  await expect.poll(source).toMatchObject({ status: "idle", botConversation: true });
   await expect.poll(async () => (await api<SessionItem[]>("GET", `/api/sessions/${session.id}/items`)).some((item) => item.type === "agent" && item.markdown === "小鲸鱼说它现在空闲。")).toBe(true);
   await focus.reload();
   await expect(needs).toHaveText("没有待处理");

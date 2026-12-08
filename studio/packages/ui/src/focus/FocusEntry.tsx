@@ -4,6 +4,7 @@ import { call, type HostLink } from "../host/client.js";
 import { useSessionItems } from "../host/useSessionItems.js";
 import { relativeTime, SESSION_LOOK, type StatusLook } from "../lib/status.js";
 import { sessionWord, StatusWord } from "./StatusWord.js";
+import { LeadHeading } from "./FocusWorking.js";
 import { planTitle } from "../chat/questions/flow.js";
 import { noteFocusJump } from "../lib/focusJump.js";
 
@@ -53,6 +54,7 @@ export function FocusEntry({
   link,
   session,
   title,
+  leadRole,
   open,
   finished,
   toReview,
@@ -64,6 +66,7 @@ export function FocusEntry({
   link: HostLink;
   session: Session;
   title: string;
+  leadRole?: string | undefined;
   open: boolean;
   finished: boolean;
   toReview: boolean;
@@ -77,25 +80,42 @@ export function FocusEntry({
 }) {
   const look = toReview ? TO_REVIEW : SESSION_LOOK[session.status];
   const word = sessionWord(session.status, { toReview });
+  const leadMeta = leadRole ? (
+    <>
+      <StatusWord tone={word.tone} word={look.label} />
+      {cut > 0 && <b className="focus-cut" data-testid="focus-cut">· {cut} 个子会话被中断</b>}
+    </>
+  ) : undefined;
   return (
-    <div className={open ? "focus-entry open" : "focus-entry"} data-tone={word.tone} data-testid="focus-entry" data-finished={finished || undefined} data-review={toReview || undefined} data-interrupted={session.status === "interrupted" || cut > 0 || undefined}>
+    <div className={[open ? "focus-entry open" : "focus-entry", leadRole ? "focus-lead" : ""].filter(Boolean).join(" ")} data-tone={word.tone} data-testid="focus-entry" data-finished={finished || undefined} data-review={toReview || undefined} data-interrupted={session.status === "interrupted" || cut > 0 || undefined}>
       <div className="focus-row-line">
-        <button type="button" className="focus-row" onClick={onToggle} aria-expanded={open}>
-          <StatusWord tone={word.tone} word={word.word} />
-          <span className="focus-row-text">
-            <span className="focus-title">{title}</span>
-            <span className="focus-sub" style={{ color: look.text }}>
-              {look.label}
-              {cut > 0 && (
-                <b className="focus-cut" data-testid="focus-cut">
-                  {" · "}
-                  {cut} 个子会话被中断
-                </b>
-              )}
-              {session.title ? ` · ${session.title}` : ""}
-            </span>
-          </span>
-          <span className="focus-time">{relativeTime(session.updatedAt)}</span>
+        <button type="button" className={leadRole ? "focus-row focus-lead-row" : "focus-row"} onClick={onToggle} aria-expanded={open}>
+          {leadRole ? (
+            <>
+              <LeadHeading title={title} role={leadRole} status={leadMeta} tone={word.tone} />
+              <span className="focus-lead-pill">
+                <StatusWord tone={word.tone} word={word.word} />
+              </span>
+            </>
+          ) : (
+            <>
+              <StatusWord tone={word.tone} word={word.word} />
+              <span className="focus-row-text">
+                <span className="focus-title">{title}</span>
+                <span className="focus-sub" style={{ color: look.text }}>
+                  {look.label}
+                  {cut > 0 && (
+                    <b className="focus-cut" data-testid="focus-cut">
+                      {" · "}
+                      {cut} 个子会话被中断
+                    </b>
+                  )}
+                  {session.title ? ` · ${session.title}` : ""}
+                </span>
+              </span>
+              <span className="focus-time">{relativeTime(session.updatedAt)}</span>
+            </>
+          )}
         </button>
         {pin}
       </div>

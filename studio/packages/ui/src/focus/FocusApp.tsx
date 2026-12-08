@@ -21,8 +21,9 @@ import { ANGRY_AFTER_MS, attentionKeys, longestWait, PASSTHROUGH_INTERACTIVE, pr
 import { PixelBot, type BotMood } from "./PixelBot.js";
 import { usePetSkin } from "./petSkin.js";
 import { FocusEntry, isToReview, summary, TO_REVIEW } from "./FocusEntry.js";
-import { PinButton, PinnedEntry, WAITING_SUBS, WorkingEntry } from "./FocusWorking.js";
-import { StatusWord } from "./StatusWord.js";
+import { LeadCard, PinButton, PinnedEntry, WAITING_SUBS, WorkingEntry } from "./FocusWorking.js";
+import { groupWorkingTasks, type WorkingItem, type WorkingLead } from "./workingTasks.js";
+import { sessionWord, StatusWord, type Tone } from "./StatusWord.js";
 import { ALSO_MINE_KEY, PINNED_KEY, pinnedSession, SUBS_OPEN_KEY } from "./pins.js";
 import { useStoredIds } from "../lib/storedIds.js";
 import { historyRows, readHistory, updateHistory, writeHistory, type Attention, type FocusRecord } from "./history.js";
@@ -318,8 +319,8 @@ export function FocusApp() {
   const localSessions = state.sessions.filter((s) => {
     if (s.archivedAt || !mine(s)) return false;
     const task = taskOf(s);
-    // Show the Bot's own chat. A Bot reply being relayed in the originating task is part of the same exchange.
-    return task?.botId ? botsEnabled && !task.archivedAt : !s.botConversation;
+    // The originating task can be running while it handles a Bot reply. replyNeedsPerson still skips the completed relay.
+    return !task?.botId || (botsEnabled && !task.archivedAt);
   });
   const workingRoots = new Map<string, Task>();
   for (const session of localSessions) {
@@ -404,13 +405,15 @@ export function FocusApp() {
       </button>
     </div>);
   }
-  const regularWorking: ReactNode[] = [];
-  for (const s of working) {
+  const workingRow = (s: Session, managed = false, leadRole?: string, managedToggle?: ReactNode) => {
     const chat = botChat(s);
-    const row = <WorkingEntry
+    return <WorkingEntry
       key={s.id}
       session={s}
       title={chat?.title ?? title(s)}
+      leadRole={leadRole}
+      managed={managed}
+      managedToggle={managedToggle}
       avatar={chat?.avatar}
       brief={chat ? undefined : brief(s)}
       subs={runningSubs(s.id, workingSubs)}
@@ -419,10 +422,35 @@ export function FocusApp() {
       onPin={pinOf(s)}
       goTo={goTo}
     />;
+  };
+  const localWorking: Session[] = [];
+  for (const s of working) {
     const botId = botIdForTask(s.taskId);
-    if (botId) addBotRow(botId, row);
-    else regularWorking.push(row);
+    if (botId) addBotRow(botId, workingRow(s));
+    else localWorking.push(s);
   }
+  const pinnedTaskIds = new Set(pinned.flatMap((s) => s.taskId ? [s.taskId] : []));
+  const workingTasks = groupWorkingTasks(localWorking, tasks, pinnedTaskIds, (task) => {
+    // Explicit management only, and no lead card for a task another device or the Bot section is watching.
+    const manager = task.managerTaskId && roots.get(task.id) ? tasks.get(task.managerTaskId) : undefined;
+    if (manager && mine({ taskId: manager.id }) && !botIdForTask(manager.id)) return manager;
+  });
+  const leadRole = (task: Task) => task.managerTaskId ? "主控" : "总主控";
+  const renderLead = (task: Task, branch?: WorkingLead, header?: (toggle: ReactNode) => ReactNode, tone: Tone = "run") => {
+    const managed = branch?.managed ?? [];
+    const managedCount = new Set(managed.map((item) => "task" in item ? item.task.id : item.taskId)).size;
+    const [main, ...otherSessions] = branch?.sessions ?? [];
+    return (
+      <LeadCard key={task.id} task={task} managedCount={managedCount} tone={tone} header={header ?? (main && ((toggle) => <>
+        {workingRow(main, false, leadRole(task), toggle)}
+        {otherSessions.map((s) => workingRow(s, true))}
+      </>))}>
+        {managed.map((item) => renderWorking(item, true))}
+      </LeadCard>
+    );
+  };
+  const renderWorking = (item: WorkingItem, managed = false) => "task" in item ? renderLead(item.task, item) : workingRow(item, managed);
+  const regularWorking = workingTasks.items.map((item) => renderWorking(item));
   for (const item of leadReviews) {
     const term = leadTerm(item.task);
     const bot = term && botsById.get(term.botId);
@@ -462,11 +490,13 @@ export function FocusApp() {
   }
   const regularAttention: ReactNode[] = [];
   for (const s of shown) {
+    const task = taskOf(s);
     const row = <FocusEntry
       key={s.id}
       link={link}
       session={s}
       title={title(s)}
+      leadRole={task?.lead ? leadRole(task) : undefined}
       open={s.id === openId}
       finished={!waiting.includes(s)}
       toReview={isToReview(s, waiting)}
@@ -590,12 +620,15 @@ export function FocusApp() {
                   const review = !waiting.includes(s) && finished.includes(s);
                   const waitsSubs = s.status !== "running" && running.length > 0 && !needsPerson(s.status);
                   const look = review && isToReview(s, waiting) ? TO_REVIEW : waitsSubs ? WAITING_SUBS : SESSION_LOOK[s.status];
-                  return (
+                  const task = taskOf(s);
+                  const row = (managedToggle?: ReactNode) => (
                     <PinnedEntry
                       key={s.id}
                       link={link}
                       session={s}
                       title={chat?.title ?? title(s)}
+                      leadRole={task?.lead ? leadRole(task) : undefined}
+                      managedToggle={managedToggle}
                       avatar={chat?.avatar}
                       brief={chat ? undefined : brief(s)}
                       look={look}
@@ -608,6 +641,10 @@ export function FocusApp() {
                       goTo={review || waiting.includes(s) ? goToDeal : goTo}
                     />
                   );
+                  const leadBranch = task?.lead ? workingTasks.leads.get(task.id) : undefined;
+                  const ownTone = sessionWord(s.status, { toReview: look === TO_REVIEW, waitsSubs }).tone;
+                  const pinTone: Tone = ownTone === "wait" && (leadBranch?.managed.length ?? 0) > 0 ? "run" : ownTone;
+                  return task?.lead ? renderLead(task, leadBranch, row, pinTone) : row();
                 })}
               </div>
             )}

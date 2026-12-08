@@ -57,6 +57,90 @@ html.focus-mode, html.focus-mode body, html.bot-mode, html.bot-mode body { backg
 .focus-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 500; }
 .focus-sub { font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .focus-time { font-size: 11px; color: var(--text-dim); flex: none; }
+/* 主控卡片 (2026-12-08, 精修 3 运行微光版): semantic left bar + active-node icon + tinted status pill. */
+.focus-lead {
+  --lead-bar: var(--running);
+  --lead-text: var(--running-text, var(--running));
+  --lead-soft: color-mix(in srgb, var(--running) 12%, transparent);
+  --lead-border: color-mix(in srgb, var(--running) 34%, transparent);
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--lead-bar);
+  border-radius: 5px;
+  overflow: hidden;
+}
+.focus-lead[data-tone="att"] {
+  --lead-bar: var(--attention);
+  --lead-text: var(--attention);
+  --lead-soft: var(--attention-bg);
+  --lead-border: var(--attention-border);
+}
+.focus-lead[data-tone="done"] {
+  --lead-bar: var(--running);
+  --lead-text: var(--running-text, var(--running));
+  --lead-soft: color-mix(in srgb, var(--running) 10%, transparent);
+  --lead-border: color-mix(in srgb, var(--running) 30%, transparent);
+}
+.focus-lead[data-tone="bad"], .focus-lead[data-interrupted] {
+  --lead-bar: var(--error);
+  --lead-text: var(--error-text);
+  --lead-soft: var(--error-bg);
+  --lead-border: var(--error-border);
+}
+.focus-lead[data-tone="wait"] {
+  --lead-bar: var(--muted-dot);
+  --lead-text: var(--text-dim);
+  --lead-soft: var(--chip);
+  --lead-border: var(--border);
+}
+.focus-lead > .focus-entry, .focus-managed > :is(.focus-entry, .focus-lead) { background: transparent; border: 0; border-radius: 0; overflow: visible; }
+.focus-lead-row { min-height: 52px; gap: 10px; padding: 7px 6px 7px 9px; border-radius: 0; }
+.focus-lead-row .focus-title { font-family: var(--font-ui); font-size: 13.5px; font-weight: 600; line-height: 1.35; }
+.focus-lead-icon { position: relative; display: grid; place-items: center; flex: none; width: 28px; height: 28px; border: 1px solid var(--border); border-radius: 5px; background: var(--panel-raised); color: var(--text-dim); }
+.focus-lead-node { stroke: var(--lead-bar); fill: var(--lead-soft); }
+.focus-lead-badge {
+  position: absolute; right: -3px; bottom: -3px; width: 11px; height: 11px; border-radius: 50%;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: var(--lead-bar); border: 2px solid var(--panel); color: var(--bg);
+  font-size: 7.5px; font-weight: 800; line-height: 1;
+}
+.focus-lead-meta { display: flex; align-items: baseline; gap: 6px; color: var(--text-dim); font-family: var(--font-ui); font-size: 11.5px; white-space: nowrap; }
+.focus-lead-meta .focus-st { min-width: 0; font-size: inherit; font-weight: 500; }
+.focus-lead :is(.focus-lead-row, .focus-managed-row):hover { background: var(--panel-raised); }
+.focus-managed .focus-managed-row:hover, .focus-managed .focus-lead-row:hover { background: var(--selected); }
+.focus-lead :is(.focus-row, .focus-managed-toggle):focus-visible { outline-offset: -2px; }
+.focus-managed-toggle {
+  display: inline-flex; align-items: center; gap: 5px; flex: none; height: 24px; margin-right: 7px; padding: 0 8px;
+  border: 1px solid var(--lead-border); border-radius: 99px; background: var(--lead-soft); color: var(--lead-text);
+  font: 600 11.5px var(--font-ui); white-space: nowrap; cursor: pointer;
+}
+.focus-managed-toggle:hover { filter: brightness(1.1); }
+.focus-managed-toggle svg { transition: transform 150ms ease; }
+.focus-managed-toggle[aria-expanded="true"] svg { transform: rotate(90deg); }
+.focus-lead-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--lead-bar); flex: none; }
+.focus-lead[data-tone="run"] .focus-lead-dot { animation: lead-pulse 2s ease-in-out infinite; }
+.focus-lead-pill {
+  flex: none; display: inline-flex; align-items: center; height: 22px; padding: 0 7px;
+  border: 1px solid var(--lead-border); border-radius: 99px; background: var(--lead-soft);
+}
+.focus-lead-pill .focus-st { min-width: 0; font-size: 11px; color: var(--lead-text); }
+.focus-managed { --focus-branch-line: color-mix(in srgb, var(--lead-bar) 38%, var(--border)); margin: 0 8px 7px 23px; padding-left: 14px; }
+.focus-managed > :is(.focus-entry, .focus-lead) { --focus-branch-y: 15px; position: relative; }
+.focus-managed > .focus-lead { --focus-branch-y: 26px; }
+.focus-managed > :is(.focus-entry, .focus-lead)::before, .focus-managed > :is(.focus-entry, .focus-lead)::after { content: ""; position: absolute; left: -14px; pointer-events: none; }
+.focus-managed > :is(.focus-entry, .focus-lead)::before { top: 0; bottom: 0; border-left: 1.5px solid var(--focus-branch-line); }
+.focus-managed > :is(.focus-entry, .focus-lead):last-child::before { bottom: auto; height: var(--focus-branch-y); }
+.focus-managed > :is(.focus-entry, .focus-lead)::after { top: var(--focus-branch-y); width: 10px; border-top: 1.5px solid var(--focus-branch-line); }
+.focus-managed-row { min-height: 29px; gap: 7px; padding: 3px 6px; border-radius: 4px; font: 400 12px var(--font-ui); }
+.focus-managed-row .focus-st { min-width: 0; font-size: 11px; font-weight: 600; }
+.focus-lead :is(.focus-lead-row, .focus-managed-row):hover .focus-st.run { color: color-mix(in srgb, var(--running-text) 85%, var(--text)); }
+@keyframes lead-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }
+@media (prefers-reduced-motion: no-preference) {
+  .focus-lead :is(.focus-lead-row, .focus-managed-row, .focus-managed-toggle) { transition: background-color 150ms ease-out, filter 150ms ease-out; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .focus-lead[data-tone="run"] .focus-lead-dot { animation: none; }
+}
 /* 进行中 and 历史 (2026-10-20): what works now, and what needed the person lately. */
 .focus-group { display: flex; flex-direction: column; gap: 6px; }
 /* A group's name as the main window's section labels: serif, spaced, a rule to the right. */

@@ -136,13 +136,13 @@ test("opened to deal with it — from Focus or from the board — a long reply o
   await expect(hint).toHaveCount(0);
 
   // From the board: the other one, still unseen.
-  await page.getByRole("button", { name: "看板", exact: true }).click();
+  await page.getByTestId("scope-all").click();
   await page.getByTestId("task-card").filter({ hasText: "长回复二" }).click();
   await expect(page.getByTestId("task-title")).toHaveText("长回复二");
   await expect(hint).toBeVisible({ timeout: 15_000 });
 
   // Back to one already looked at: nothing to deal with, no hint.
-  await page.getByRole("button", { name: "看板", exact: true }).click();
+  await page.getByTestId("scope-all").click();
   await page.getByTestId("task-card").filter({ hasText: "长回复一" }).click();
   await expect(page.getByTestId("task-title")).toHaveText("长回复一");
   await expect(page.getByTestId("msg-agent").first()).toBeVisible();
