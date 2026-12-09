@@ -13,6 +13,53 @@ test.afterEach(async () => {
   studio = undefined;
 });
 
+test("新建专题 takes a name, a note and 常用项目, and can register a project on the way (2026-12-09)", async () => {
+  studio = await launchStudio({ mockModel: false });
+  const { page } = studio;
+  await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("alpha") });
+  await page.evaluate(() => { document.documentElement.dataset.theme = "dark"; });
+
+  await page.getByTestId("new-topic").click();
+  const dialog = page.getByRole("dialog", { name: "新建专题" });
+  const name = dialog.getByRole("textbox", { name: "专题名称" });
+  const create = dialog.getByRole("button", { name: "创建" });
+  await expect(name).toBeFocused();
+  await expect(create).toBeDisabled();
+  await name.fill("掉落表重构");
+  await dialog.getByRole("textbox", { name: "专题说明" }).fill("让中期掉落更平滑，改动先在测试服验证。");
+  await dialog.getByRole("button", { name: "alpha" }).click();
+  await expect(dialog.getByRole("button", { name: "alpha" })).toHaveAttribute("aria-pressed", "true");
+  await screenshot(studio.app, "studio", "create-topic-dark", page);
+  await page.evaluate(() => { document.documentElement.dataset.theme = "light"; });
+  await screenshot(studio.app, "studio", "create-topic-light", page);
+
+  // + 添加项目 opens 新建项目 over it; the project it registers comes back picked.
+  await dialog.getByRole("button", { name: "+ 添加项目" }).click();
+  const createProject = page.getByRole("dialog", { name: "新建项目" });
+  await createProject.getByRole("button", { name: "关联电脑上的文件夹" }).click();
+  const picker = page.getByRole("dialog", { name: "选择文件夹" });
+  const path = picker.getByRole("textbox", { name: "路径" });
+  // Wait for the picker's first listing, or it overwrites the typed path.
+  await expect(picker.getByRole("button", { name: "选择这个文件夹" })).toBeEnabled();
+  await path.fill(studio.workspace("beta"));
+  await path.press("Enter");
+  await expect(picker.getByRole("button", { name: "选择这个文件夹" })).toHaveAttribute("title", studio.workspace("beta"));
+  await picker.getByRole("button", { name: "选择这个文件夹" }).click();
+  await createProject.getByRole("button", { name: "保存" }).click();
+  await expect(createProject).toHaveCount(0);
+  await expect(dialog.getByRole("button", { name: "beta" })).toHaveAttribute("aria-pressed", "true");
+  await expect(name).toHaveValue("掉落表重构");
+
+  await create.click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.locator(".brand")).toContainText("掉落表重构");
+  const state = await studio.api<{ topics: Topic[]; workspaces: Workspace[] }>("GET", "/api/state");
+  const topic = state.topics.find((t) => t.title === "掉落表重构")!;
+  expect(topic.description).toBe("让中期掉落更平滑，改动先在测试服验证。");
+  const named = (id: string) => state.workspaces.find((w) => w.id === id)?.name;
+  expect(topic.workspaceIds.map(named).sort()).toEqual(["alpha", "beta"]);
+});
+
 test("a topic gathers tasks from two projects on its own canvas, and a task can leave it", async () => {
   studio = await launchStudio();
   const { page } = studio;
@@ -21,7 +68,7 @@ test("a topic gathers tasks from two projects on its own canvas, and a task can 
   // Make the topic in the left column; it becomes the scope.
   await page.getByTestId("new-topic").click();
   await page.getByLabel("专题名称").fill("掉落表重构");
-  await page.getByRole("button", { name: "建立" }).click();
+  await page.getByRole("button", { name: "创建" }).click();
   await expect(page.locator(".brand")).toContainText("掉落表重构");
 
   // Two tasks from the new-task page: one started in alpha, one filed in beta. The topic is preselected.
@@ -35,7 +82,7 @@ test("a topic gathers tasks from two projects on its own canvas, and a task can 
   await page.getByLabel("第一句话").fill("掉落表概率校验");
   await page.getByLabel("第一句话").press("Enter");
   await expect(page.getByTestId("msg-agent")).toContainText("MOCK: 掉落表概率校验", { timeout: 30_000 });
-  await expect(page.locator(".page-head")).toContainText("alpha");
+  await expect(page.getByTestId("task-project")).toContainText("alpha");
   await page.getByRole("button", { name: "+ 新任务" }).click();
   await pickDraftProject(page, "beta");
   await page.getByLabel("第一句话").fill("Elite 表补测试");

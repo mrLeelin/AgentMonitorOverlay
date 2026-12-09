@@ -1,4 +1,4 @@
-import { useEffect, useRef, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from "react";
+import { useEffect, useRef, type CSSProperties, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 
 // One dialog shell (2026-11-04, plans/done/cleanup-2026-11.md 第 7 步): some twenty dialogs wrote the backdrop and Escape out by
@@ -17,6 +17,7 @@ export function Modal({
   labelledBy,
   role = "dialog",
   className = "",
+  style,
   backdropClassName = "",
   testId,
   busy = false,
@@ -35,6 +36,8 @@ export function Modal({
   role?: "dialog" | "alertdialog";
   /** Classes beside `modal` (its size and layout). */
   className?: string;
+  /** Dimensions supplied by a resize handle. CSS still limits the box to the viewport. */
+  style?: CSSProperties;
   /** Classes beside `modal-backdrop` (confirm-backdrop: over another dialog). */
   backdropClassName?: string;
   testId?: string;
@@ -79,7 +82,7 @@ export function Modal({
       if (before?.isConnected && (!now || now === document.body || box.current?.contains(now))) before.focus({ preventScroll: true });
     };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
-  const boxProps = { className: `modal${className ? ` ${className}` : ""}`, role, "aria-modal": true, "aria-label": label, "aria-labelledby": labelledBy, tabIndex: -1, "data-testid": testId } as const;
+  const boxProps = { className: `modal${className ? ` ${className}` : ""}`, style, role, "aria-modal": true, "aria-label": label, "aria-labelledby": labelledBy, tabIndex: -1, "data-testid": testId } as const;
   const shell = (
     <div
       className={`modal-backdrop${backdropClassName ? ` ${backdropClassName}` : ""}`}

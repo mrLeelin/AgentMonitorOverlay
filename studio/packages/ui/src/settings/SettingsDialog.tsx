@@ -14,7 +14,7 @@ import { DataPage } from "./DataPage.js";
 import { WorktreesPage } from "./WorktreesPage.js";
 import { QuotaPage } from "./QuotaPage.js";
 import { StatsPage } from "./StatsPage.js";
-import { useDialogSize } from "./dialogSize.js";
+import { useDialogSize } from "../lib/dialogSize.js";
 import { MaintenancePage } from "./MaintenancePage.js";
 import { DutyPage } from "./DutyPage.js";
 import { McpPage } from "./McpPage.js";
@@ -128,7 +128,7 @@ export function SettingsDialog({ link, state, settings, page: startPage, startBo
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ text: string; error?: boolean } | null>(null);
   const [actionsSlot, setActionsSlot] = useState<HTMLElement | null>(null);
-  const size = useDialogSize();
+  const size = useDialogSize("amo.settings.size", 640, 420);
 
   useEffect(() => { lastPage = selectedPage; lastExpanded = new Set(expanded); }, [selectedPage, expanded]);
   useEffect(() => setDir(settings?.commonWorkspace?.path ?? ""), [settings?.commonWorkspace?.path]);

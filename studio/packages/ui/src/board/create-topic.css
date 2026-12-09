@@ -1,0 +1,7 @@
+/* What only 新建专题 has; the shell is lib/create-dialog.css. */
+.create-topic-label { display: block; margin: 14px 0 6px; color: var(--text-dim); font-size: var(--fs-cap); line-height: 18px; }
+.create-topic-label:first-child { margin-top: 0; }
+.create-topic-label span { color: var(--text-faint); }
+.field.create-topic-note { width: 100%; min-height: 76px; padding: 8px 10px; font-size: var(--fs-sm); line-height: 20px; resize: none; }
+.create-topic-note::placeholder { color: var(--text-dim); }
+.create-topic-projects .chip.add { border-style: dashed; color: var(--text-dim); }

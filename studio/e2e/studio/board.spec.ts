@@ -14,11 +14,20 @@ test("registers a sandbox workspace and shows tasks on the board", async () => {
   const { page } = studio;
   await expect(page.getByTestId("host-status")).toHaveText("Host 运行中");
 
-  // Register through the UI (path input; the native folder picker is not driven in tests).
+  // Register from the empty project's entry, using the folder picker's path field.
   const alpha = studio.workspace("alpha");
   await page.getByRole("button", { name: "+ 添加项目" }).click();
-  await page.getByLabel("项目路径").fill(alpha);
-  await page.getByRole("button", { name: "登记", exact: true }).click();
+  const createProject = page.getByRole("dialog", { name: "新建项目" });
+  await createProject.getByRole("button", { name: "关联电脑上的文件夹" }).click();
+  const picker = page.getByRole("dialog", { name: "选择文件夹" });
+  const path = picker.getByRole("textbox", { name: "路径" });
+  await expect(picker.getByRole("button", { name: "选择这个文件夹" })).toBeEnabled();
+  await path.fill(alpha);
+  await path.press("Enter");
+  await expect(picker.getByRole("button", { name: "选择这个文件夹" })).toHaveAttribute("title", alpha);
+  await picker.getByRole("button", { name: "选择这个文件夹" }).click();
+  await expect(createProject.getByRole("textbox", { name: "项目名称" })).toHaveValue("alpha");
+  await createProject.getByRole("button", { name: "保存" }).click();
   await expect(page.getByTestId("scope-ws-alpha")).toBeVisible();
   // The common space is a project nobody picks: never listed.
   await expect(page.locator('[data-testid^="scope-ws-"]')).toHaveCount(1);
@@ -91,13 +100,106 @@ test("registers a sandbox workspace and shows tasks on the board", async () => {
   await screenshot(studio.app, "stage-1", "S1-09-board", page);
 });
 
+test("the new project dialog can be resized from its corner, reopened, and reset", async () => {
+  studio = await launchStudio({ mockModel: false });
+  const { page } = studio;
+  const add = page.getByRole("button", { name: "添加项目", exact: true });
+  const createProject = page.getByRole("dialog", { name: "新建项目" });
+  const grip = createProject.getByRole("button", { name: "调整新建项目弹窗大小" });
+  const dimensions = async () => {
+    const { width, height } = (await createProject.boundingBox())!;
+    return [width, height];
+  };
+  const drag = async (x: number, y: number) => {
+    const box = (await grip.boundingBox())!;
+    const start = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    await page.mouse.move(start.x, start.y);
+    await page.mouse.down();
+    await page.mouse.move(start.x + x, start.y + y, { steps: 5 });
+    await page.mouse.up();
+  };
+
+  await page.evaluate(() => { document.documentElement.dataset.theme = "dark"; });
+  await add.click();
+  const initial = await dimensions();
+  const expanded = [initial[0]! + 240, initial[1]! + 120];
+  await createProject.getByRole("textbox", { name: "项目名称" }).fill("我的项目");
+  await drag(120, 60);
+  await expect.poll(dimensions).toEqual(expanded);
+  await expect(createProject.getByRole("textbox", { name: "项目名称" })).toHaveValue("我的项目");
+  await screenshot(studio.app, "studio", "create-project-resized", page);
+
+  await page.keyboard.press("Escape");
+  await page.reload();
+  await add.click();
+  await expect.poll(dimensions).toEqual(expanded);
+  await grip.dblclick();
+  await expect.poll(dimensions).toEqual(initial);
+
+  await drag(-300, -180);
+  await expect.poll(dimensions).toEqual([360, 250]);
+  await expect(createProject.getByRole("button", { name: "关联电脑上的文件夹" })).toBeInViewport({ ratio: 1 });
+  await expect(createProject.getByRole("button", { name: "保存" })).toBeInViewport({ ratio: 1 });
+  await expect(createProject.getByRole("button", { name: "取消" })).toBeInViewport({ ratio: 1 });
+  await grip.press("ArrowRight");
+  await expect.poll(dimensions).toEqual([372, 250]);
+  await screenshot(studio.app, "studio", "create-project-compact", page);
+  await grip.press("Enter");
+  await expect.poll(dimensions).toEqual(initial);
+});
+
 test("rejects a path that is not a directory", async () => {
   studio = await launchStudio({ mockModel: false });
   const { page } = studio;
-  await page.getByRole("button", { name: "+ 添加项目" }).click();
-  await page.getByLabel("项目路径").fill(`${studio.root}\\does-not-exist`);
-  await page.getByRole("button", { name: "登记", exact: true }).click();
-  await expect(page.getByRole("alert")).toContainText("not a directory");
+  const add = page.getByRole("button", { name: "添加项目", exact: true });
+  await page.evaluate(() => { document.documentElement.dataset.theme = "dark"; });
+  await add.click();
+  const createProject = page.getByRole("dialog", { name: "新建项目" });
+  const name = createProject.getByRole("textbox", { name: "项目名称" });
+  const save = createProject.getByRole("button", { name: "保存" });
+  await expect(name).toBeFocused();
+  await expect(save).toBeDisabled();
+  await screenshot(studio.app, "studio", "create-project-dark", page);
+  await page.evaluate(() => { document.documentElement.dataset.theme = "light"; });
+  await screenshot(studio.app, "studio", "create-project-light", page);
+  await name.fill("自定义项目名称");
+  await expect(save).toBeDisabled();
+  const link = createProject.getByRole("button", { name: "关联电脑上的文件夹" });
+  await link.click();
+  const picker = page.getByRole("dialog", { name: "选择文件夹" });
+  await picker.getByRole("textbox", { name: "路径" }).press("Escape");
+  await expect(picker).toHaveCount(0);
+  await expect(link).toBeFocused();
+  await expect(name).toHaveValue("自定义项目名称");
+  await link.click();
+  await expect(picker.getByRole("button", { name: "选择这个文件夹" })).toBeEnabled();
+  await picker.getByRole("textbox", { name: "路径" }).fill(`${studio.root}\\does-not-exist`);
+  await picker.getByRole("button", { name: "使用输入的路径" }).click();
+  await save.click();
+  await expect(createProject.getByRole("alert")).toContainText("文件夹不存在或已无法访问");
+  await expect(name).toHaveValue("自定义项目名称");
+  await page.keyboard.press("Escape");
+  await expect(createProject).toHaveCount(0);
+  await expect(add).toBeFocused();
+  await expect(page.locator('[data-testid^="scope-ws-"]')).toHaveCount(0);
+  await add.click();
+  await expect(name).toHaveValue("");
+  await createProject.getByRole("button", { name: "关闭" }).click();
+  await expect(createProject).toHaveCount(0);
+
+  const existing = studio.workspace("已有项目");
+  await studio.api("POST", "/api/workspaces", { path: existing });
+  await expect(page.getByTestId("scope-ws-已有项目")).toBeVisible();
+  await add.click();
+  await link.click();
+  await expect(picker.getByRole("button", { name: "选择这个文件夹" })).toBeEnabled();
+  await picker.getByRole("textbox", { name: "路径" }).fill(existing);
+  await picker.getByRole("button", { name: "使用输入的路径" }).click();
+  await save.click();
+  await expect(createProject.getByRole("alert")).toContainText("这个文件夹已经在项目列表中");
+  await createProject.getByRole("button", { name: "取消" }).click();
+  await expect(createProject).toHaveCount(0);
+  await expect(page.locator('[data-testid^="scope-ws-"]')).toHaveCount(1);
 });
 
 test("topic groups fold per column, remember their state and exclude folded cards from a drag", async () => {

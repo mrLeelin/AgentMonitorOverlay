@@ -13,6 +13,8 @@ import { AgentInboxNav } from "./AgentInboxNav.js";
 import { BotsNav, type BotsNavActions } from "../bots/BotsNav.js";
 import { GroupItems, ProjectReviewMenu, type MenuGroups, type ProjectMenuAt } from "../gitreview/ProjectReviewMenu.js";
 import { ConfirmDialog } from "../lib/ConfirmDialog.js";
+import { CreateProjectDialog, registerProject } from "./CreateProjectDialog.js";
+import { CreateTopicDialog } from "./CreateTopicDialog.js";
 import { EditProjectDialog } from "./EditProjectDialog.js";
 import { EditTopicDialog } from "./EditTopicDialog.js";
 import { useDragWidth, useNavWidthVar } from "../lib/dragWidth.js";
@@ -29,7 +31,6 @@ const NAV_FOLD_KEY = "amo.navCollapsed";
 const readNavFolded = (): boolean => readStored(NAV_FOLD_KEY) === "1";
 import { showToast } from "../lib/toast.js";
 import { useWaitingQuestions } from "../canvas/useCallouts.js";
-import { pickFolder } from "../lib/profiles.js";
 import { dragHasFiles, pathOfFile } from "../attach/useAttachments.js";
 
 /** A project or topic about to be archived from its right-click menu. */
@@ -88,8 +89,7 @@ function readFolded(): Record<PinKind, boolean> {
  */
 export function ScopeNav({ link, workspaces, topics, tasks, sessions = [], profiles, scope, live, onScope, activeSession, onSettings, onOpenWorktrees, teamBoard, bots, shortcuts, railShortcuts, panorama }: ScopeNavProps) {
   const [adding, setAdding] = useState(false);
-  const [newTopic, setNewTopic] = useState<string | null>(null);
-  const [path, setPath] = useState("");
+  const [newTopic, setNewTopic] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [folderOver, setFolderOver] = useState(false);
@@ -392,23 +392,15 @@ export function ScopeNav({ link, workspaces, topics, tasks, sessions = [], profi
     setBusy(true);
     setError("");
     try {
-      const ws = await call(link, "POST /api/workspaces", {}, { path: dir.trim() });
-      setPath("");
-      setAdding(false);
+      const ws = await registerProject(link, dir.trim());
       onScope({ kind: "workspace", id: ws.id });
       return true;
     } catch (err) {
-      const message = err instanceof HostApiError ? err.message : String(err);
-      setError(message.startsWith("workspace already registered:") ? "这个文件夹已经在项目列表中，无需重复添加。" : message.startsWith("not a directory:") ? "文件夹不存在或已无法访问，请检查路径后重试。" : message);
+      setError(err instanceof Error ? err.message : String(err));
       return false;
     } finally {
       setBusy(false);
     }
-  }
-
-  async function pick() {
-    const dir = await pickFolder();
-    if (dir) await register(dir);
   }
 
   function dropFolders(e: DragEvent) {
@@ -577,7 +569,7 @@ export function ScopeNav({ link, workspaces, topics, tasks, sessions = [], profi
         {bots && <BotsNav link={link} live={live} profiles={profiles} workspaces={workspaces} tasks={tasks} sessions={sessions} nav={bots} />}
         {sectionRows.map((kind) => kind === "topic" ? (
         <section key="topic" className="nav-section-box" aria-label="专题" {...sectionDrop("topic")}>
-          {head("topic", "专题", liveTopics.length, () => setNewTopic(""), "新专题")}
+          {head("topic", "专题", liveTopics.length, () => setNewTopic(true), "新专题")}
           {folded.topic || groupsOf.topic.length === 0 ? (
             topicRows.map(topicRow)
           ) : (
@@ -600,36 +592,10 @@ export function ScopeNav({ link, workspaces, topics, tasks, sessions = [], profi
               还有 {liveTopics.length - topicRows.length} 个专题
             </button>
           )}
-          {newTopic === null ? (
-            !folded.topic &&
-            liveTopics.length === 0 && (
-              <button type="button" className="add-ws-toggle" onClick={() => setNewTopic("")} data-testid="new-topic">
-                + 新专题
-              </button>
-            )
-          ) : (
-            <form
-              className="add-ws"
-              onSubmit={(e) => {
-                e.preventDefault();
-                const title = newTopic.trim();
-                if (!title) return;
-                void call(link, "POST /api/topics", {}, { title }).then((topic) => {
-                  setNewTopic(null);
-                  onScope({ kind: "topic", id: topic.id });
-                });
-              }}
-            >
-              <input className="field" autoFocus value={newTopic} onChange={(e) => setNewTopic(e.target.value)} placeholder="专题名称" aria-label="专题名称" />
-              <div className="add-ws-actions">
-                <button type="submit" className="btn-primary" disabled={!newTopic.trim()}>
-                  建立
-                </button>
-                <button type="button" className="btn-ghost" onClick={() => setNewTopic(null)}>
-                  取消
-                </button>
-              </div>
-            </form>
+          {!folded.topic && liveTopics.length === 0 && (
+            <button type="button" className="add-ws-toggle" onClick={() => setNewTopic(true)} data-testid="new-topic">
+              + 新专题
+            </button>
           )}
         </section>
         ) : (
@@ -658,54 +624,13 @@ export function ScopeNav({ link, workspaces, topics, tasks, sessions = [], profi
               还有 {projects.length - projectRows.length} 个项目
             </button>
           )}
-          <div className="add-ws">
-            {!adding ? (
-              !folded.project &&
-              projects.length === 0 && (
-                <button type="button" className="add-ws-toggle" onClick={() => setAdding(true)}>
-                  + 添加项目
-                </button>
-              )
-            ) : (
-              <form
-                className="add-ws"
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  void register(path);
-                }}
-              >
-                {window.amo?.pickDirectory && (
-                  <button type="button" className="btn-ghost" onClick={() => void pick()} disabled={busy}>
-                    选择文件夹…
-                  </button>
-                )}
-                <label className="stack-field">
-                  或输入路径
-                  <input className="field" value={path} onChange={(e) => setPath(e.target.value)} placeholder="D:\\Projects\\MyGame" aria-label="项目路径" />
-                </label>
-                {error && (
-                  <span className="form-error" role="alert">
-                    {error}
-                  </span>
-                )}
-                <div className="add-ws-actions">
-                  <button type="submit" className="btn-primary" disabled={busy || !path.trim()}>
-                    登记
-                  </button>
-                  <button
-                    type="button"
-                    className="btn-ghost"
-                    onClick={() => {
-                      setAdding(false);
-                      setError("");
-                    }}
-                  >
-                    取消
-                  </button>
-                </div>
-              </form>
-            )}
-          </div>
+          {!folded.project && projects.length === 0 && (
+            <div className="add-ws">
+              <button type="button" className="add-ws-toggle" onClick={() => setAdding(true)}>
+                + 添加项目
+              </button>
+            </div>
+          )}
         </section>
         ))}
       </div>
@@ -727,6 +652,14 @@ export function ScopeNav({ link, workspaces, topics, tasks, sessions = [], profi
           <FoldIcon dir="left" />
         </button>
       </div>
+      {adding && <CreateProjectDialog link={link} onClose={() => setAdding(false)} onCreate={(project) => {
+        setAdding(false);
+        onScope({ kind: "workspace", id: project.id });
+      }} />}
+      {newTopic && <CreateTopicDialog link={link} workspaces={workspaces} onClose={() => setNewTopic(false)} onCreate={(topic) => {
+        setNewTopic(false);
+        onScope({ kind: "topic", id: topic.id });
+      }} />}
       {menu && (
         <ProjectReviewMenu
           link={link}

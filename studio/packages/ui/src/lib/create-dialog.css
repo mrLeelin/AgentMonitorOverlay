@@ -1,0 +1,64 @@
+/* The shell shared by 新建项目 and 新建专题 (2026-12-09), so the two look the same. Sized with the workbench's own type and control tokens: the first cut used 20–24px text and 48px controls and stood out against the 13px UI. */
+.create-dialog-backdrop { align-items: center; padding: 20px; }
+.modal.create-dialog {
+  position: relative;
+  width: 480px;
+  max-width: 100%;
+  max-height: calc(100vh - 40px);
+  padding: 18px 22px 20px;
+  overflow: hidden;
+  gap: 0;
+  border-radius: 12px;
+  background: var(--panel-raised);
+}
+.create-dialog-head { display: flex; flex: none; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
+.create-dialog-head h2 { margin: 0; font-size: var(--fs-title); font-weight: 700; line-height: 28px; }
+.create-dialog-close {
+  width: 28px;
+  height: 28px;
+  margin-right: -6px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: var(--r-btn);
+  background: transparent;
+  color: var(--text-dim);
+  cursor: pointer;
+}
+.create-dialog-close:hover:not(:disabled) { background: var(--chip); color: var(--text); }
+.create-dialog-close:disabled { cursor: default; }
+.create-dialog-close svg { width: 16px; height: 16px; }
+.create-dialog-body { flex: 1 1 auto; min-height: 0; overflow: auto; margin: -4px; padding: 4px; scrollbar-width: thin; scrollbar-color: var(--text-faint) transparent; }
+.field.create-dialog-input { width: 100%; height: var(--ctl-l); flex: none; padding: 0 10px; font-size: var(--fs-body); }
+.create-dialog-input::placeholder { color: var(--text-dim); }
+.create-dialog-error { flex: none; margin: 8px 0 0; font-size: var(--fs-cap); line-height: 1.5; overflow-wrap: anywhere; }
+.create-dialog-actions { display: flex; flex: none; justify-content: flex-end; gap: 8px; margin-top: 20px; }
+.create-dialog-actions button { min-width: 68px; height: 32px; }
+.create-dialog-actions .btn-primary:disabled { background: var(--chip); border-color: var(--border-strong); color: var(--text-dim); opacity: 1; }
+.create-dialog-grip {
+  position: absolute;
+  right: 3px;
+  bottom: 3px;
+  width: 16px;
+  height: 16px;
+  border: 0;
+  border-radius: var(--r-s);
+  background: transparent;
+  color: var(--text-faint);
+  cursor: nwse-resize;
+  touch-action: none;
+}
+.create-dialog-grip::after {
+  content: "";
+  position: absolute;
+  inset: 3px;
+  background: linear-gradient(135deg, transparent 0 56%, currentColor 56% 64%, transparent 64% 76%, currentColor 76% 84%, transparent 84%);
+}
+.create-dialog-grip:hover:not(:disabled), .create-dialog-grip:active:not(:disabled) { background: var(--chip); color: var(--text); }
+.create-dialog-grip:disabled { opacity: 0.5; cursor: default; }
+
+@media (max-height: 360px) {
+  .modal.create-dialog { padding-block: 12px 14px; }
+  .create-dialog-head { margin-bottom: 8px; }
+  .create-dialog-actions { margin-top: 12px; }
+}

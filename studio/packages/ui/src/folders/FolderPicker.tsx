@@ -22,20 +22,20 @@ const parentOf = (path: string) => {
  * A folder chosen by the person, or null. Starts at `start` (设置 → 默认路径) when given, else beside the folder
  * chosen last. Outside Electron's main window (no `folders` calls) it is the system dialog as before.
  */
-export function pickDirectory(start?: string | null): Promise<string | null> {
+export function pickDirectory(start?: string | null, { allowTypedPath = false } = {}): Promise<string | null> {
   const amo = window.amo;
   if (!amo?.folders) return amo?.pickDirectory?.(start ?? null) ?? Promise.resolve(null);
   return new Promise((resolve) => {
     const host = document.createElement("div");
     document.body.appendChild(host);
     const root = createRoot(host);
-    const done = (path: string | null) => {
+    const done = (path: string | null, remember = true) => {
       root.unmount();
       host.remove();
-      if (path) writeLast(parentOf(path));
+      if (path && remember) writeLast(parentOf(path));
       resolve(path);
     };
-    root.render(<FolderPicker start={start?.trim() || readLast()} onDone={done} />);
+    root.render(<FolderPicker start={start?.trim() || readLast()} onDone={done} allowTypedPath={allowTypedPath} />);
   });
 }
 
@@ -46,7 +46,7 @@ function unwrap<T>(r: FolderResult<T>): T {
   return r.value;
 }
 
-export function FolderPicker({ start, onDone }: { start: string | null; onDone(path: string | null): void }) {
+export function FolderPicker({ start, onDone, allowTypedPath }: { start: string | null; onDone(path: string | null, remember?: boolean): void; allowTypedPath?: boolean }) {
   const api = window.amo!.folders!;
   const [drives, setDrives] = useState<string[]>([]);
   const [listing, setListing] = useState<FolderListing | null>(null);
@@ -296,6 +296,11 @@ export function FolderPicker({ start, onDone }: { start: string | null; onDone(p
           </button>
           <span className="folder-hint">双击打开 · F2 改名 · Backspace 上一级</span>
           <span className="spacer" />
+          {allowTypedPath && pathText.trim() && pathText.trim() !== listing?.path && (
+            <button type="button" className="btn-ghost small" disabled={busy || !!edit} onClick={() => onDone(pathText.trim(), false)}>
+              使用输入的路径
+            </button>
+          )}
           <button type="button" className="btn-ghost small" onClick={() => onDone(null)}>
             取消
           </button>

@@ -1,0 +1,22 @@
+/* What only 新建项目 has; the shell is lib/create-dialog.css. */
+.create-project-folder { margin-top: 12px; color: var(--text-dim); font-size: var(--fs-sm); line-height: 22px; }
+.create-project-folder p { margin: 0; }
+.create-project-folder-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  vertical-align: bottom;
+  margin-inline-start: 2px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-s);
+  background: transparent;
+  color: var(--primary);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.create-project-folder-link svg { width: 14px; height: 14px; }
+.create-project-folder-link:hover:not([aria-disabled="true"]) { color: var(--primary-hover); text-decoration: underline; }
+.create-project-folder-link[aria-disabled="true"] { cursor: default; }
+.create-project-folder .create-project-path { margin-top: 6px; font-size: var(--fs-cap); line-height: 1.5; overflow-wrap: anywhere; }

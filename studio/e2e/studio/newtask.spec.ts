@@ -580,7 +580,12 @@ test("设置 → 默认路径: 选择文件夹 starts there when adding a projec
   // there; the folder picked becomes the project.
   mkdirSync(join(root, "old"));
   await page.getByRole("button", { name: "+ 添加项目" }).click();
-  await page.getByRole("button", { name: "选择文件夹…" }).click();
+  const createProject = page.getByRole("dialog", { name: "新建项目" });
+  const associate = createProject.getByRole("button", { name: "关联电脑上的文件夹" });
+  const projectName = createProject.getByRole("textbox", { name: "项目名称" });
+  const save = createProject.getByRole("button", { name: "保存" });
+  await projectName.fill("游戏客户端");
+  await associate.click();
   const picker = page.getByRole("dialog", { name: "选择文件夹" });
   await expect(picker.getByRole("textbox", { name: "路径" })).toHaveValue(root);
   await expect(picker.getByRole("group", { name: "磁盘" }).getByRole("button", { name: root.slice(0, 2).toUpperCase() })).toHaveAttribute("aria-pressed", "true");
@@ -603,16 +608,24 @@ test("设置 → 默认路径: 选择文件夹 starts there when adding a projec
   await screenshot(studio.app, "stage-16", "S16-A-folder-picker", page);
   await picker.getByRole("button", { name: "选择「游戏」" }).click();
   await expect(picker).toHaveCount(0);
-  await expect.poll(async () => (await studio!.api<StateSnapshot>("GET", "/api/state")).workspaces.some((w) => w.path === join(root, "游戏"))).toBe(true);
+  await expect(createProject).toContainText(join(root, "游戏"));
+  await expect(projectName).toHaveValue("游戏客户端");
+  expect((await studio.api<StateSnapshot>("GET", "/api/state")).workspaces.some((w) => w.path === join(root, "游戏"))).toBe(false);
+  await screenshot(studio.app, "studio", "create-project-folder-linked", page);
+  await save.click();
+  await expect(page.getByTestId("scope-ws-游戏客户端")).toHaveAttribute("aria-current", "true");
+  expect((await studio.api<StateSnapshot>("GET", "/api/state")).workspaces.find((w) => w.name === "游戏客户端")?.path).toBe(join(root, "游戏"));
 
   // A path typed in; no way to the system dialog (it hung again, 2026-10-25).
   await page.getByRole("button", { name: "添加项目", exact: true }).click();
-  await page.getByRole("button", { name: "选择文件夹…" }).click();
+  await associate.click();
   await expect(picker.getByRole("button", { name: "用系统对话框…" })).toHaveCount(0);
   await picker.getByRole("textbox", { name: "路径" }).fill(game);
   await picker.getByRole("textbox", { name: "路径" }).press("Enter");
   await expect(picker.getByRole("textbox", { name: "路径" })).toHaveValue(game);
   await picker.getByRole("button", { name: "选择这个文件夹" }).click();
+  await expect(projectName).toHaveValue("game");
+  await save.click();
   await expect.poll(async () => (await studio!.api<StateSnapshot>("GET", "/api/state")).workspaces.some((w) => w.path === game)).toBe(true);
 
   // Cleared: from beside the folder picked last.
