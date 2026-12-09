@@ -62,6 +62,7 @@ export class ClaudeMessages {
           if (call.firstAt !== null && call.tokens > 0 && live.turn) turns.addDecode(live.turn.itemId, this.core.now().getTime() - call.firstAt, call.tokens);
         }
         if (e.type === "message_start") {
+          if (!live.interrupted && !live.closedByHost) live.roleInput?.modelStarted(m);
           if (!live.running) turns.started(sessionId, live);
           turns.clearRetry(live);
           live.blocks.clear();
@@ -111,15 +112,17 @@ export class ClaudeMessages {
               this.core.appendItem(sessionId, { type: "reasoning", text, streaming: false }, { method: "assistant" });
             }
           } else if (block.type === "text") {
+            const text = m.error ? live.redactError(block.text) : block.text;
+            if (m.error) live.serviceError = [live.serviceError, text].filter(Boolean).join("\n");
             // The CLI's own message when a usage limit stops the turn (a synthetic assistant message, no stream).
-            if ((m as { error?: string }).error === "rate_limit" || isUsageLimitText(block.text)) live.limitText = block.text.trim();
+            if (m.error === "rate_limit" || isUsageLimitText(text)) live.limitText = text.trim();
             // One assistant message per completed block; it settles the oldest text item still streaming.
             const itemId = live.streaming.shift();
             if (itemId) {
               live.text.delete(itemId);
-              this.core.updateItem(itemId, (it) => (it.type === "agent" ? { ...it, markdown: block.text, streaming: false } : it));
+              this.core.updateItem(itemId, (it) => (it.type === "agent" ? { ...it, markdown: text, streaming: false } : it));
             } else {
-              this.core.appendItem(sessionId, { type: "agent", markdown: block.text, streaming: false }, { method: "assistant" });
+              this.core.appendItem(sessionId, { type: "agent", markdown: text, streaming: false }, { method: "assistant" });
             }
           } else if (block.type === "tool_use") {
             const input = block.input as Record<string, unknown>;
@@ -204,6 +207,7 @@ export class ClaudeMessages {
    */
   private onLifecycle(live: Live, m: { command_uuid?: unknown; state?: unknown }): void {
     const uuid = typeof m.command_uuid === "string" ? m.command_uuid : "";
+    live.roleInput?.lifecycle(uuid, m.state);
     const itemId = live.undelivered.get(uuid);
     if (!itemId) return;
     if (m.state === "queued") {
@@ -226,6 +230,7 @@ export class ClaudeMessages {
   /** The turn's end: settle what still streams, its usage, the session's status, the wake, then the idle close. */
   private onResult(sessionId: Id, live: Live, m: Extract<SDKMessage, { type: "result" }>): void {
     const { turns } = this.deps;
+    live.roleInput?.turnEnded();
     live.running = false;
     turns.clearRetry(live);
     // A stream the CLI never completed (a refused response is withheld) ends with the turn.
@@ -246,7 +251,11 @@ export class ClaudeMessages {
     // A turn that gave way to 立即发送 ends like a stopped one (the CLI says error_during_execution); the message runs next.
     const gaveWay = live.givingWay && m.is_error;
     live.givingWay = false;
-    turns.end(live, live.interrupted || gaveWay ? "interrupted" : m.is_error ? "failed" : "completed", usage, contextWindow || undefined);
+    const errors = (m as { errors?: string[] }).errors;
+    // Some SDK error results use the success subtype and put the service's message in result.
+    const said = m.subtype === "success" ? m.result?.trim() : "";
+    const failure = m.is_error ? live.redactError(errors?.join("\n") || said || live.serviceError || live.limitText || `回合出错（${m.subtype}）`) : undefined;
+    turns.end(live, live.interrupted || gaveWay ? "interrupted" : m.is_error ? "failed" : "completed", usage, contextWindow || undefined, failure);
     const limited = live.limitText !== null;
     if (live.interrupted || gaveWay) {
       live.interrupted = false;
@@ -254,14 +263,10 @@ export class ClaudeMessages {
     } else if (limited) {
       // A usage limit: the CLI has said so in the conversation; the wake bar shows when it resets.
       this.core.setStatus(sessionId, "idle");
-    } else if (m.is_error) {
-      const errors = (m as { errors?: string[] }).errors;
+    } else if (failure) {
       // A refusal has said so already (its notices and the CLI's own message).
       const refused = (m as { stop_reason?: string | null }).stop_reason === "refusal";
-      // An error the CLI reports as subtype "success" (e.g. "Not logged in · Please run /login") carries its words in
-      // `result`: say those, not 回合出错（success） (2026-11-26).
-      const said = m.subtype === "success" ? (m as { result?: string }).result?.trim() : "";
-      if (!refused || errors?.length) this.core.appendItem(sessionId, { type: "error", message: errors?.join("\n") || said || `回合出错（${m.subtype}）` }, { method: "result" });
+      if (!refused || errors?.length) this.core.appendItem(sessionId, { type: "error", message: failure }, { method: "result" });
       this.core.setStatus(sessionId, "error");
     } else {
       this.core.setStatus(sessionId, "idle");

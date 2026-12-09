@@ -74,6 +74,9 @@ export interface Live {
   closedByHost: boolean;
   /** Its end handled (finish): once, also when Studio gave up waiting for a stuck process. */
   finished?: boolean;
+  redactError: (message: string) => string;
+  serviceError?: string;
+  roleInput?: import("./role-input.js").ClaudeRoleInput;
   /** Message types Studio failed to handle in this query (each told once in the conversation). */
   handlerErrors: Set<string>;
   background: Set<string>;
@@ -158,6 +161,7 @@ export function newLive(push: Live["push"], end: Live["end"]): Live {
     ready: Promise.resolve(),
     interrupted: false,
     givingWay: false,
+    redactError: (message) => message,
     capabilities: new Set(),
     mcp: null,
     mcpStale: false,

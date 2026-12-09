@@ -1,7 +1,7 @@
 import { isCommon, managementRoot, taskManagement, type BotLeadTerm, type Id, type Task } from "@amo-studio/protocol";
 import { textPreview } from "../../core/shared.js";
 import type { FeatureHost } from "../../core/feature.js";
-import { ROLE_DUTY, ROLE_NAME, roleFacts, subjectFacts, type RoleFacts, type RoleSubject } from "../../core/role.js";
+import { ROLE_DUTY, ROLE_NAME, roleFacts, roleReceipt, subjectFacts, type RoleFacts, type RoleSubject } from "../../core/role.js";
 import { DISPATCH_MODEL_GUIDANCE, LEAD_DISPATCH_GUIDANCE, WORKFLOW_READING_GUIDE } from "./guide.js";
 import { isPlaneBotWorker, planeManagedScope, planeSharedUnityWorker, usesPlaneLeadTree, usesPlaneSharedCheckout, usesPlaneSharedUnity } from "../../store/plane-bot.js";
 import { leadPolicyRoot, usesLeadTree } from "../../store/lead-tree.js";
@@ -10,11 +10,9 @@ import { taskExecutionNetworkAccess, taskExecutionPermission } from "../../store
 import { formatLeadRoutingGuide, resolveLeadRoutingGroup } from "../config/routing-resolve.js";
 import { formatOwnershipRoleLine } from "../taskplans/ownership.js";
 
-// Who a session is in AMO (stage 16, from the stage 15 design): its role card. Claude sessions get it in their MCP
-// server's instructions (each Claude session has its own in-process server); Codex threads get it as developer
-// instructions when they start (2026-10-17: their shared server's instructions cannot name the session). Both can ask
-// again at any time with amo_whoami, and when the card changes later (the task joins a topic, is referenced on another
-// canvas, becomes a 主控, gets a new 说明) the next message the session gets says so (roleUpdate).
+// Claude attaches the current card to model inputs. Codex threads get it as developer instructions when they start
+// (2026-10-17: their shared MCP server's instructions cannot name the session), then receive roleUpdate deltas.
+// Both can ask for the current card at any time with amo_whoami.
 
 // Who the session is and what it was last told live in core/role.ts (2026-11-06); they are passed on from here for
 // the MCP server and the tests.
@@ -36,6 +34,11 @@ function leadsOf(service: CardHost, topicId: Id): string {
 /** The role card as text (Markdown), for the instructions and amo_whoami. */
 export function roleCard(service: CardHost, sessionId: Id): string {
   return cardOf(service, roleFacts(service, sessionId));
+}
+
+export function roleCardDelivery(service: CardHost, sessionId: Id): { text: string; received: () => void } {
+  const facts = roleFacts(service, sessionId);
+  return { text: cardOf(service, facts), received: roleReceipt(service, facts) };
 }
 
 /** The card for a session about to start (Codex's developer instructions). */
@@ -163,4 +166,4 @@ function cardOf(service: CardHost, f: RoleFacts): string {
   lines.push("", "完整用法：amo_guide。身份随看板变化，需要时再调 amo_whoami。");
   return lines.join("\n");
 }
-
+

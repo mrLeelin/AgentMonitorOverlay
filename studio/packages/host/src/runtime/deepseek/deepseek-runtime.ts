@@ -13,7 +13,7 @@ import { RuntimeBase, type SessionRuntimeApi, type SendOptions, type SendMode } 
 import { queueMessagePurpose } from "../message-purpose.js";
 import { DEEPSEEK_PERMISSIONS } from "../choices.js";
 import { botPromptText, newChatOptions, updatedChatOptions } from "../../features/bots/data.js";
-import { deepSeekClient } from "./api.js";
+import { deepSeekClient, deepSeekFailure } from "./api.js";
 import { amoDirectTool, fileTools } from "./tools.js";
 import { assertDeliveryTools, requiredDeliveryTools } from "../delivery-tools.js";
 import { readDeepSeekMaxOutput } from "./settings.js";
@@ -259,7 +259,7 @@ export class DeepSeekRuntime extends RuntimeBase implements SessionRuntimeApi {
       }
       throw fail("本轮已执行 100 次模型请求，请检查进度后发消息继续。");
     } catch (error) {
-      if (!signal.aborted) failure = error instanceof Error ? error.message.replaceAll(secret || "\0", "[Key]") : "DeepSeek 请求失败";
+      if (!signal.aborted) failure = deepSeekFailure(error, secret);
       if (!delivered) {
         this.updateItem(pending.itemId, (row) => row.type === "user" && row.delivery !== "expired" ? { ...row, delivery: "unsent", ...(failure ? { deliveryReason: failure } : {}) } : row);
         // No transport receipt: do not duplicate the unsent user input when it is explicitly retried later.
@@ -267,7 +267,7 @@ export class DeepSeekRuntime extends RuntimeBase implements SessionRuntimeApi {
       }
       if (failure) this.appendItem(id, { type: "notice", level: "warning", message: failure });
     } finally {
-      if (turnId) this.updateItem(turnId, (row) => row.type === "turn" ? { ...row, state: signal.aborted ? "interrupted" : failure ? "failed" : "completed", endedAt: this.now().toISOString() } : row);
+      if (turnId) this.updateItem(turnId, (row) => row.type === "turn" ? { ...row, state: signal.aborted ? "interrupted" : failure ? "failed" : "completed", ...(failure && !signal.aborted ? { error: failure } : {}), endedAt: this.now().toISOString() } : row);
       this.running.delete(id);
       this.setStatus(id, signal.aborted ? "idle" : failure ? "error" : "completed");
       if (!failure && !this.closing) this.next(id);

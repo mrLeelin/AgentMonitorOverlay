@@ -79,7 +79,7 @@ it("surfaces an unnamed DeepSeek timeout split across transport chunks without e
 it("treats a stream closed before message_stop as a failed turn", async () => {
   streamOnce(opened);
   const s = await start(); await ended(s);
-  expect(store.listItems(s.id)).toContainEqual(expect.objectContaining({ type: "turn", state: "failed" }));
+  expect(store.listItems(s.id)).toContainEqual(expect.objectContaining({ type: "turn", state: "failed", error: expect.stringContaining("DeepSeek 响应流意外中断") }));
 });
 
 it("skips a tool block when the output limit stops generation and leaves no dangling call in history", async () => {
@@ -168,6 +168,9 @@ it("stops a streaming reply and leaves queued input unsent", async () => {
   await until(() => replies(s).length > 0);
   await runtime.sendMessage(s.id, "queued"); await runtime.interrupt(s.id); await ended(s);
   expect(store.listItems(s.id).filter((i) => i.type === "turn")).toHaveLength(1);
+  const stopped = store.listItems(s.id).find((i) => i.type === "turn");
+  expect(stopped).toMatchObject({ state: "interrupted" });
+  expect(stopped).not.toHaveProperty("error");
   expect(store.listItems(s.id).find((i) => i.type === "user" && i.text === "queued")).toMatchObject({ delivery: "unsent" });
 });
 

@@ -364,7 +364,8 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
     const none = { lines: [], told: () => undefined };
     const s = this.store.getSession(sessionId);
     // A copy of a remote session (远程 step 2): its own computer tells it what changed there.
-    if (!s || s.kind === "sub" || s.archivedAt || isRemoteCopy(s)) return none;
+    // Claude's runtime attaches and acknowledges the exact card when the message goes to the CLI.
+    if (!s || s.kind === "sub" || s.archivedAt || isRemoteCopy(s) || (s.runtime === "claude" && !isBotTask(this.store, s.taskId))) return none;
     try {
       return roleUpdate(this.host, sessionId);
     } catch {

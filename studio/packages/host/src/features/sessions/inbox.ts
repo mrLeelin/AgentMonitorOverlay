@@ -131,7 +131,7 @@ export class SessionInbox extends Feature<"sharedContext"> {
     // Durable producers may retry after a Host restart: the same inbox row must not start another turn.
     const existing = messageId ? this.store.getItem(messageId) : undefined;
     if (existing && (existing.sessionId !== sessionId || existing.type !== "user")) throw new HostError("conflict", "inbox message id belongs to another message");
-    // The person's message, and any message SessionsFeature.sendMessage queued, already has the current role appended.
+    // SessionsFeature has already prepared the person's message. Claude attaches its card when dispatching the row.
     const role = options.fromPerson || options.roleIncluded ? undefined : this.sessions.roleUpdate(sessionId);
     // A durable id freezes its text, purpose and requirement. A replacement always has a new id and source link.
     const item = existing ?? this.append(s, this.sessions.withContext(sessionId, role ? this.sessions.withRole(text, role.lines) : text), relayFromSessionId, messageId, options);

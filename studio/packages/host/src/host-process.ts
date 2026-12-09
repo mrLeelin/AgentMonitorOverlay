@@ -22,7 +22,7 @@ import type { McpServerSpec } from "@amo-studio/protocol";
 import { amoInstructions, amoToolsFor } from "./mcp/tools.js";
 import { shellHelpEnv } from "./runtime/agent-env.js";
 import { readNetwork } from "./runtime/network.js";
-import { recordRole, roleCard, roleCardFor } from "./features/guide/role.js";
+import { recordRole, roleCard, roleCardDelivery, roleCardFor } from "./features/guide/role.js";
 import { McpIdentities } from "./mcp/identity.js";
 import { CodexServerManager } from "./runtime/codex/server-manager.js";
 import { WindowsCredentialReader, type CredentialReader } from "./runtime/credentials.js";
@@ -299,15 +299,8 @@ export async function startHost(options: StartHostOptions): Promise<RunningHost>
       accounts: claudeAccounts,
       mcp: { launch: (target, native): McpLaunch => service.mcp.launch(target, native), noteStatus: (sessionId, list): void => service.mcp.noteStatus(sessionId, list) },
       mcpTools: (sessionId) => amoToolsFor(service, { sessionId }),
-      mcpInstructions: (sessionId): string => {
-        try {
-          const card = roleCard(service, sessionId);
-          recordRole(service, sessionId);
-          return `${amoInstructions(service)}\n\n${card}`;
-        } catch {
-          return amoInstructions(service);
-        }
-      },
+      roleInstructions: (sessionId): ReturnType<typeof roleCardDelivery> => roleCardDelivery(service, sessionId),
+      amoInstructions: (): string => amoInstructions(service),
     });
     dsh = new DshRuntime({
       store,

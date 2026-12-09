@@ -482,11 +482,12 @@
     {
       "id": "runtime.claude",
       "label": "Claude runtime（Claude Agent SDK）",
-      "aliases": ["Claude", "ClaudeRuntime", "claude-agent-sdk", "Claude Code", "subagent", "子 agent", "接续已有会话", "outside", "Fast"],
+      "aliases": ["Claude", "ClaudeRuntime", "claude-agent-sdk", "Claude Code", "subagent", "子 agent", "接续已有会话", "outside", "Fast", "Claude 完整角色卡"],
       "category": "runtime",
       "purpose": "Claude 会话：用本机 Claude Code 的登录（token 模式 10-27 去掉了），经 Claude Agent SDK 跑；审批和提问、子 agent 的日志、转录、额度、多账号环境、接续终端或桌面版里已有的 Claude 会话。",
       "anchors": [
         { "label": "ClaudeRuntime", "path": "studio/packages/host/src/runtime/claude/claude-runtime.ts", "anchor": "export class ClaudeRuntime" },
+        { "label": "Claude 完整角色卡", "path": "studio/packages/host/src/runtime/claude/role-input.ts", "anchor": "attach(content:" },
         { "label": "环境变量", "path": "studio/packages/host/src/runtime/claude/claude-env.ts" },
         { "label": "子 agent", "path": "studio/packages/host/src/runtime/claude/subagents.ts" },
         { "label": "接续已有会话", "path": "studio/packages/host/src/runtime/claude/outside.ts" },

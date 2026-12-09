@@ -2,6 +2,17 @@ import Anthropic from "@anthropic-ai/sdk";
 
 export const DEEPSEEK_API = "https://api.deepseek.com/anthropic";
 
+export function deepSeekFailure(error: unknown, key: string): string {
+  const message = error instanceof Error ? error.message : "DeepSeek 请求失败";
+  const safe = key ? message.replaceAll(key, "[Key]") : message;
+  const status = error instanceof Anthropic.APIError ? error.status : undefined;
+  if (status === 429) return `DeepSeek 请求限流（HTTP 429）：${safe}`;
+  if (status === 529) return `DeepSeek 服务过载（HTTP 529）：${safe}`;
+  if (status && status >= 500) return `DeepSeek 服务异常（HTTP ${status}）：${safe}`;
+  if (/stream ended without producing a Message|request ended without sending any chunks|terminated|ECONNRESET/i.test(safe)) return `DeepSeek 响应流意外中断：${safe}`;
+  return safe || "DeepSeek 请求失败";
+}
+
 /** SDK only: no CLI, desktop app, environment credential or on-disk key. No automatic retries of billed requests. */
 export function deepSeekClient(key: string, baseURL = DEEPSEEK_API): Anthropic {
   return new Anthropic({ apiKey: key, authToken: null, baseURL, maxRetries: 0, timeout: 120_000, fetch: async (url, init) => {

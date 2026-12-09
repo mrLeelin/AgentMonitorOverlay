@@ -111,8 +111,14 @@ function stampOf(host: RoleHost, f: RoleFacts): RoleStamp {
 }
 
 /** Notes that the session now knows its card (it was just given it: instructions, or an update). */
-export function recordRole(host: RoleHost, sessionId: Id): void {
-  host.store.setKv(stampKey(sessionId), JSON.stringify(stampOf(host, roleFacts(host, sessionId))));
+export function recordRole(host: RoleHost, sessionId: Id, stamp = stampOf(host, roleFacts(host, sessionId))): void {
+  host.store.setKv(stampKey(sessionId), JSON.stringify(stamp));
+}
+
+/** Capture the facts sent with a card before the task or the session can change. */
+export function roleReceipt(host: RoleHost, facts: RoleFacts): () => void {
+  const stamp = stampOf(host, facts);
+  return () => { if (facts.sessionId && host.store.getSession(facts.sessionId)) recordRole(host, facts.sessionId, stamp); };
 }
 
 /**

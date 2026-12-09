@@ -26,6 +26,7 @@ import { ClaudeAsks } from "./asks.js";
 import { BLOCKED_COMMANDS, claudeCommands } from "./commands.js";
 import type { ClaudeCore } from "./core.js";
 import { newLive, type Live, type LiveInput } from "./live.js";
+import { ClaudeRoleInput, ROLE_CARD_GUIDANCE } from "./role-input.js";
 import { ClaudeMessages } from "./messages.js";
 import { askCommandList, askModels, CLI_SETTING_SOURCES, withTimeout } from "./probe.js";
 import { ClaudeSubagents } from "./subagents.js";
@@ -86,8 +87,9 @@ export interface ClaudeRuntimeOptions {
   baseEnv?: NodeJS.ProcessEnv;
   /** The AMO MCP tools, given to every Claude session in-process (no token reaches the CLI). */
   mcpTools?: (sessionId: Id) => AmoTool[];
-  /** The MCP server's instructions for this session (its role card after the general ones); the general ones when absent. */
-  mcpInstructions?: (sessionId: Id) => string;
+  /** Current card for a CLI input, together with a receipt bound to the same facts. */
+  roleInstructions?: (sessionId: Id) => { text: string; received: () => void };
+  amoInstructions?: () => string;
   /** MCP 设置 (2026-11-04): the session's other MCP servers. Without it, only amo (strict with the local login, as before). */
   mcp?: McpSource;
 }
@@ -434,13 +436,26 @@ export class ClaudeRuntime extends RuntimeBase implements SessionRuntimeApi {
     void live.ready.then(() => {
       this.assertCurrentMessage(sessionId, itemId, options.confirmedEarly);
       options.beforeDispatch?.();
+      const loadRole = this.options.roleInstructions;
+      const outbound = live.roleInput && loadRole
+        ? live.roleInput.attach(content, uuid, mode === "start" && !live.capabilities.has("msg_lifecycle_v1"), () => {
+            const card = loadRole(sessionId);
+            return {
+              ...card,
+              valid: () => {
+                const row = this.store.getItem(itemId);
+                return row?.type === "user" && (row.delivery === undefined || row.delivery === "waiting");
+              },
+            };
+          })
+        : content;
       this.updateItem(itemId, (row) => {
         if (row.type !== "user") return row;
         const sent = withDelivery(row, delivery);
         return mode === "start" && live.turn && (itemId.startsWith("bot-request:") || itemId.startsWith("lead-input-"))
           ? { ...sent, raw: { runtime: "claude", method: row.raw?.method ?? "user/inbox", itemId: uuid, turnId: live.turn.id } } : sent;
       });
-      live.push({ content, uuid });
+      live.push({ content: outbound, uuid });
       // Older CLIs have no consumed-message acknowledgement: report transport delivery only after the process is ready.
       if (!live.capabilities.has("msg_lifecycle_v1")) {
         const row = this.store.getItem(itemId);
@@ -896,7 +911,10 @@ export class ClaudeRuntime extends RuntimeBase implements SessionRuntimeApi {
     const executor = !session.botLeadTerm && taskExecutor(this.store, session.taskId);
     const isolated = bot || !!executor || !!taskExecutionPermission(this.store, session.taskId);
     const project = bot ? null : executor ? botProjectInstructions(cwd) : agentsMdInstructions(cwd);
-    const agentsMd = [project, botTaskInstructions(this.store, session.taskId), botSessionPrompt(this.store, session.id)].filter(Boolean).join("\n\n");
+    const withRole = !bot && !!this.options.roleInstructions;
+    // Some CLIs resume with the transcript's original system append, so only stable guidance belongs here.
+    const systemAppend = [project, botTaskInstructions(this.store, session.taskId), botSessionPrompt(this.store, session.id),
+      withRole ? this.options.amoInstructions?.() : undefined, withRole ? ROLE_CARD_GUIDANCE : undefined].filter(Boolean).join("\n\n");
     // Before anything is set up: without a Claude Code the person is told so, not a spawn error.
     const exe = requireClaudeCode();
 
@@ -916,6 +934,9 @@ export class ClaudeRuntime extends RuntimeBase implements SessionRuntimeApi {
     }
 
     const plan = this.mcpPlan(session.id, home);
+    const env = agentNetworkEnv(this.store, { ...shellHelpEnv(this.store), ...claudeEnv(profile, this.options.providers, this.options.credentials, home, this.options.baseEnv), ...(isolated && home.login === "local" && this.isSubscription(profile) ? claudeSettingsEnv(home.dir) : {}), ...claudeAutoCompactEnv(this.store, profile.id) });
+    const settingsEnv = !isolated && home.login === "local" ? claudeSettingsEnv(home.dir) : {};
+    const secrets = [env, settingsEnv].flatMap((source) => [source.ANTHROPIC_API_KEY, source.ANTHROPIC_AUTH_TOKEN, source.CLAUDE_CODE_OAUTH_TOKEN]).filter((key): key is string => !!key);
     const live = newLive(
       (next) => {
         queue.push(next);
@@ -926,19 +947,20 @@ export class ClaudeRuntime extends RuntimeBase implements SessionRuntimeApi {
         wake?.();
       },
     );
+    if (withRole) live.roleInput = new ClaudeRoleInput();
     live.q = query({
       prompt: input(),
       options: {
         cwd,
         // 自动压缩点 (设置 → 模型) over the provider's own window; 命令行适配 (agent-env.ts) under everything. A Bot on the
         // local login also gets the person's settings.json env (claudeSettingsEnv), after Studio's as the CLI applies it.
-        env: agentNetworkEnv(this.store, { ...shellHelpEnv(this.store), ...claudeEnv(profile, this.options.providers, this.options.credentials, home, this.options.baseEnv), ...(isolated && home.login === "local" && this.isSubscription(profile) ? claudeSettingsEnv(home.dir) : {}), ...claudeAutoCompactEnv(this.store, profile.id) }),
+        env,
         // As in a terminal: CLAUDE.md, settings, hooks, commands and skills of the project and of the config dir (Studio's
         // own with the token, the person's with the local login).
         settingSources: isolated ? [] : CLI_SETTING_SOURCES,
         // Claude Code's own system prompt, as in a terminal (without it the SDK sends a one-line prompt), plus a project's
         // AGENTS.md when it has no CLAUDE.md.
-        systemPrompt: { type: "preset", preset: "claude_code", ...(agentsMd ? { append: agentsMd } : {}) },
+        systemPrompt: { type: "preset", preset: "claude_code", ...(systemAppend ? { append: systemAppend } : {}), ...(withRole ? { snapshot: false } : {}) },
         permissionMode: this.readOnlyTask(session.id) ? "plan" : claudePermissionMode(session.options.permission),
         // Lets the person switch to 全部允许 mid-session; the mode itself stays what the session chose.
         allowDangerouslySkipPermissions: !this.readOnlyTask(session.id),
@@ -992,6 +1014,8 @@ export class ClaudeRuntime extends RuntimeBase implements SessionRuntimeApi {
       });
     }
     this.live.set(session.id, live);
+    live.redactError = (message) => secrets.reduce((safe, secret) => safe.replaceAll(secret, "[Key]"), message)
+      .replace(/\b(?:sk-ant-[\w-]+|Bearer\s+[\w.+/=-]+)/gi, "[Key]");
     live.done = this.consume(session.id, live);
     return live;
   }
@@ -1035,7 +1059,11 @@ export class ClaudeRuntime extends RuntimeBase implements SessionRuntimeApi {
     this.clearIdle(live);
     for (const id of live.streaming) this.updateItem(id, (it) => (it.type === "agent" ? { ...it, markdown: live.text.get(id) ?? it.markdown, streaming: false } : it));
     for (const t of live.thinking) this.updateItem(t.itemId, (it) => (it.type === "reasoning" ? { ...it, text: live.text.get(t.itemId) ?? it.text, streaming: false } : it));
-    this.turns.end(live, err && !live.interrupted ? "failed" : "interrupted");
+    const stopped = live.interrupted || live.closedByHost || live.givingWay;
+    const failure = !stopped && (err != null || live.turn)
+      ? live.redactError(`Claude 会话异常结束：${err == null ? "模型响应结束时未收到轮次结果。" : err instanceof Error ? err.message : String(err)}`)
+      : undefined;
+    this.turns.end(live, failure ? "failed" : "interrupted", undefined, undefined, failure);
     this.asks.dropAll(live);
     for (const id of live.tools.values()) this.updateItem(id, (it) => (it.type === "tool" && it.status === "running" ? { ...it, status: "failed" } : it));
     // Background commands end with their Claude Code process.
@@ -1047,12 +1075,12 @@ export class ClaudeRuntime extends RuntimeBase implements SessionRuntimeApi {
     live.undelivered.clear();
     live.atCli.clear();
     for (const settle of live.onAtCli.values()) settle();
-    this.subagents.endAll(live, !!err && !live.interrupted);
+    this.subagents.endAll(live, !!failure);
     if (!this.store.getSession(sessionId)) return;
     // Its CLI's timers went with the process: Studio's own takes over (see studioWakeDue).
     if (this.store.getSession(sessionId)?.wake) this.wake.arm(sessionId);
-    if (err && !live.interrupted) {
-      this.appendItem(sessionId, { type: "error", message: `Claude 会话异常结束：${firstLine(err)}` }, { method: "query/error" });
+    if (failure) {
+      this.appendItem(sessionId, { type: "error", message: failure }, { method: "query/error" });
       this.setStatus(sessionId, "error");
     } else if (live.running || live.interrupted) {
       const cut = live.closedByHost && !live.interrupted;
@@ -1150,7 +1178,9 @@ export class ClaudeRuntime extends RuntimeBase implements SessionRuntimeApi {
     const server = createSdkMcpServer({
       name: AMO_MCP_NAME,
       version: "0.5.0",
-      instructions: bot ? BOT_MCP_INSTRUCTIONS : this.options.mcpInstructions?.(sessionId) ?? AMO_MCP_INSTRUCTIONS,
+      instructions: bot ? BOT_MCP_INSTRUCTIONS : this.options.roleInstructions
+        ? "AMO Studio 工具。使用 amo_whoami 查看当前完整角色卡，使用 amo_guide 查询操作说明。"
+        : AMO_MCP_INSTRUCTIONS,
       tools: tools.map((t) => tool(t.name, t.description, t.inputSchema, async (args) => t.run(args as Record<string, unknown>), { annotations: { readOnlyHint: t.readOnly } })),
       // Claude Code 2.1.304 (SDK 0.3.304) defers MCP tools behind ToolSearch by default: the agent would have to look
       // AMO's few, always-used tools up before every first use. They stay in the prompt (2026-10-20).
