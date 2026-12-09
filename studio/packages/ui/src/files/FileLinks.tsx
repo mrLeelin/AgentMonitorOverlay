@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState, t
 import { remoteFileKind, type FileDiff } from "@amo-studio/protocol";
 import { copyText, HostApiError, type HostLink } from "../host/client.js";
 import { ActionMenu } from "../lib/ActionMenu.js";
-import { MarkdownFileLinks } from "../lib/markdown.js";
+import { MarkdownFileLinks, type MarkdownFileLinkProps } from "../lib/markdown.js";
 import { isWebPage, openInApps, openInDefault, openInEditor, revealInExplorer, type FileRef } from "../lib/openin.js";
 import { openReview } from "../gitreview/open.js";
 import { markOrShow } from "../marks/open.js";
@@ -330,9 +330,9 @@ export function FileLink({
   );
 }
 
-/** Inline code may name a file. Explicit Markdown links may also name a directory. */
-function MentionLink({ kind, target, children, fallback }: { kind: "code" | "link"; target: string; children: ReactNode; fallback: ReactNode }) {
-  const mention = kind === "code" ? parseInlinePath(target) : parseLinkTarget(target);
+/** A written path may name a file. Explicit Markdown links may also name a directory. */
+function MentionLink({ kind, target, children, fallback }: MarkdownFileLinkProps) {
+  const mention = kind === "link" ? parseLinkTarget(target) : parseInlinePath(target);
   if (!mention) return <>{fallback}</>;
   return (
     <FileLink path={mention.path} line={mention.line} endLine={mention.endLine} column={mention.column} allowDirectory={kind === "link"} showIcon fallback={fallback} className={kind === "code" ? "file-link-code" : "md-link"}>

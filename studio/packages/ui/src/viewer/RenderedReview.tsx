@@ -1,9 +1,9 @@
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent } from "react";
 import { REMOTE_TASK_FOLDER, remoteFileKind, sortComments, type GitCommentPoint, type GitReviewComment, type TextFile, type Workspace } from "@amo-studio/protocol";
 import { ActionMenu } from "../lib/ActionMenu.js";
 import { call, copyText, HostApiError, type HostLink } from "../host/client.js";
 import { showToast } from "../lib/toast.js";
-import { Markdown, MarkdownFileLinks, MarkdownImages } from "../lib/markdown.js";
+import { Markdown, MarkdownFileLinks, MarkdownImages, type MarkdownFileLinkProps } from "../lib/markdown.js";
 import { rawFileUrl, revealInExplorer } from "../lib/openin.js";
 import { ImageZoom, type ZoomedImage } from "./ImageZoom.js";
 import { goBack, readScrollWith, takeScroll } from "./history.js";
@@ -36,7 +36,7 @@ const mdKit = passageKit("script, style, noscript, template, button");
 const Follow = createContext<(href: string) => void>(() => undefined);
 
 /** Rendered Markdown's links that are not web addresses: headings and files. */
-function ViewerLink({ kind, target, children, fallback }: { kind: "code" | "link"; target: string; children: ReactNode; fallback: ReactNode }) {
+function ViewerLink({ kind, target, children, fallback }: MarkdownFileLinkProps) {
   const follow = useContext(Follow);
   if (kind !== "link") return <>{fallback}</>;
   return (

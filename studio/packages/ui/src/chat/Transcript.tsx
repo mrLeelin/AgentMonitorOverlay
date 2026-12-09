@@ -1,7 +1,7 @@
-import { createContext, memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createContext, Fragment, memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Annotation, ApprovalDecision, Session, SessionItem, TurnCharge, TurnUsage } from "@amo-studio/protocol";
 import { splitAnnotationRefs, splitHandoffContext, splitRoleUpdate } from "@amo-studio/protocol";
-import { Markdown } from "../lib/markdown.js";
+import { Markdown, renderPlainFilePaths } from "../lib/markdown.js";
 import { TaskRunner } from "../board/TaskRunner.js";
 import { copyText } from "../host/client.js";
 import { IconCheck, IconChevronDown, IconChevronRight, IconCopy, IconEdit, IconTerminal, IconSparkle } from "./icons.js";
@@ -381,13 +381,13 @@ function UserBubble({ item }: { item: Extract<SessionItem, { type: "user" }> }) 
   const mentionNames = [...names.keys(), ...botNames.keys()];
   const inline = inlineMessage(text, item.images ?? [], refs, (part) => mentionNames.length
     ? mentionSpans(part, mentionNames).map((p, i) => {
-      if (!p.mention) return p.text;
+      if (!p.mention) return <Fragment key={i}>{renderPlainFilePaths(p.text)}</Fragment>;
       const name = p.text.slice(1);
       const bot = botNames.get(name);
       return bot ? <span key={i} className="bot-mention-chip"><BotAvatar name={name} avatar={bot.avatar} size={18} />{name}</span>
         : <span key={i} className="mention-token" title={names.get(name)} data-testid="msg-mention">{p.text}</span>;
     })
-    : part);
+    : renderPlainFilePaths(part));
   const copyable = !!(text.trim() || item.images?.length || refs.length || annotations.length);
   return (
     <div className="msg-user-row" data-bot-letter={heading ? true : undefined}>

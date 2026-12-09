@@ -40,6 +40,88 @@ async function nextWindow(app: ElectronApplication, act: () => Promise<void>): P
 
 const viewers = (app: ElectronApplication) => app.windows().filter((w) => w.url().includes("#viewer"));
 
+test("Windows drive links in a reply open the named file at its line", async () => {
+  test.skip(process.platform !== "win32", "Windows drive paths");
+  studio = await launchStudio({ transcriptView: "compact", mockScript: ({ lastUserText }) => ({ kind: "text", text: lastUserText }) });
+  const { page, app } = studio;
+  const dir = studio.workspace("alpha");
+  const plain = join(dir, "source.txt");
+  const spaced = join(dir, "source (local).txt");
+  writeFileSync(plain, "first line\nplain file\n");
+  writeFileSync(spaced, "first line\nfile with spaces and parentheses\n");
+  const drivePath = encodeURI(plain.replaceAll("\\", "/"));
+  const spacedPath = spaced.replaceAll("\\", "/");
+  const { id: workspaceId } = await studio.api<Workspace>("POST", "/api/workspaces", { path: dir });
+  await studio.api("POST", "/api/tasks", {
+    title: "Windows drive links",
+    workspaceId,
+    firstSession: {
+      profileId: "codex-mock",
+      text: `[Drive path](${drivePath}:1) · [Slash drive path](/${drivePath}:2) · [Path with spaces](<${spacedPath}:2>)`,
+    },
+  });
+  await page.getByTestId("task-card").first().click();
+  const reply = page.getByTestId("msg-agent").filter({ hasText: "Drive path" });
+  await expect(reply).toBeVisible({ timeout: 30_000 });
+
+  const driveLink = reply.getByRole("link", { name: "Drive path", exact: true });
+  const slashDriveLink = reply.getByRole("link", { name: "Slash drive path", exact: true });
+  const spacedLink = reply.getByRole("link", { name: "Path with spaces", exact: true });
+  await expect(driveLink).toHaveAttribute("data-path", plain);
+  await expect(slashDriveLink).toHaveAttribute("data-path", plain);
+  await expect(spacedLink).toHaveAttribute("data-path", spaced);
+  await screenshot(app, "studio", "chat-windows-drive-links", page);
+
+  const viewer = await nextWindow(app, () => driveLink.click());
+  await expect(viewer.getByTestId("viewer-name")).toHaveText("source.txt");
+  await expect(viewer.getByTestId("viewer-lines")).toHaveText("第 1 行");
+  await slashDriveLink.click();
+  await expect(viewer.getByTestId("viewer-lines")).toHaveText("第 2 行");
+
+  await spacedLink.click();
+  await expect(viewer.getByTestId("viewer-name")).toHaveText("source (local).txt");
+  await expect(viewer.getByTestId("viewer-lines")).toHaveText("第 2 行");
+  await expect(viewer.getByTestId("viewer-code")).toContainText("file with spaces and parentheses");
+});
+
+test("parenthesized Windows paths in messages open existing files", async () => {
+  test.skip(process.platform !== "win32", "Windows drive paths");
+  studio = await launchStudio({ transcriptView: "compact", mockScript: ({ lastUserText }) => ({ kind: "text", text: lastUserText }) });
+  const { page, app } = studio;
+  const dir = studio.workspace("alpha");
+  const common = join(dir, ".data", "common");
+  mkdirSync(common, { recursive: true });
+  const report = join(common, "upstream-master-review.md");
+  const notes = join(common, "review notes.txt");
+  writeFileSync(report, "# Review report\n");
+  writeFileSync(notes, "first line\nreview notes\n");
+  const reportPath = report.replaceAll("\\", "/");
+  const notesPath = `/${notes.replaceAll("\\", "/")}:2`;
+  const missingPath = join(common, "missing.md").replaceAll("\\", "/");
+  const { id: workspaceId } = await studio.api<Workspace>("POST", "/api/workspaces", { path: dir });
+  await studio.api("POST", "/api/tasks", {
+    title: "Parenthesized files",
+    workspaceId,
+    firstSession: { profileId: "codex-mock", text: `(${reportPath})\n\n(${notesPath})\n\n(${missingPath})` },
+  });
+  await page.getByTestId("task-card").first().click();
+  const user = page.getByTestId("msg-user");
+  const reply = page.getByTestId("msg-agent");
+  await expect(reply).toBeVisible({ timeout: 30_000 });
+  for (const message of [user, reply]) {
+    await expect(message.getByRole("link", { name: reportPath, exact: true })).toHaveAttribute("data-path", report);
+    await expect(message.getByRole("link", { name: notesPath, exact: true })).toHaveAttribute("data-path", notes);
+    await expect(message.getByTestId("file-link")).toHaveCount(2);
+    await expect(message).toContainText(`(${missingPath})`);
+  }
+  const viewer = await nextWindow(app, () => user.getByRole("link", { name: reportPath, exact: true }).click());
+  await expect(viewer.getByTestId("viewer-rendered")).toContainText("Review report");
+  await reply.getByRole("link", { name: notesPath, exact: true }).click();
+  await expect(viewer.getByTestId("viewer-name")).toHaveText("review notes.txt");
+  await expect(viewer.getByTestId("viewer-lines")).toHaveText("第 2 行");
+  await screenshot(app, "studio", "chat-parenthesized-drive-paths", page);
+});
+
 test("explicit directory links in a reply open their folders in Explorer", async () => {
   studio = await launchStudio({ transcriptView: "compact", mockScript: ({ lastUserText }) => ({ kind: "text", text: lastUserText }) });
   const { app, page } = studio;

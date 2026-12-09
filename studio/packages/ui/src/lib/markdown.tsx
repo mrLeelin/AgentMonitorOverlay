@@ -175,7 +175,8 @@ export function parseBlocks(source: string): Block[] {
   return blocks;
 }
 
-const INLINE = /(`[^`]+`)|(\*\*[^*]+\*\*)|(\*[^*\s][^*]*\*)|(!\[[^\]]*\]\([^)\s]+\))|(\[[^\]]+\]\([^)\s]+\))|(https?:\/\/[^\s<>()]+[^\s<>().,;:!?'"])/g;
+// Angle brackets delimit destinations that contain spaces or parentheses, including Windows paths.
+const INLINE = /(`[^`]+`)|(\*\*[^*]+\*\*)|(\*[^*\s][^*]*\*)|(!\[[^\]]*\]\([^)\s]+\))|\[(?<linkLabel>[^\]]+)\]\((?:<(?<angleTarget>[^<>\r\n]+)>|(?<linkTarget>[^)<>\s]+))\)|(https?:\/\/[^\s<>()]+[^\s<>().,;:!?'"])/g;
 
 /**
  * Where an image of the Markdown loads from (2026-10-29: the viewer gives one, for pictures beside the file — a remote
@@ -199,10 +200,34 @@ function InlineImage({ alt, src }: { alt: string; src: string }) {
 }
 
 /**
- * Turns inline code and links to local paths into file links where the page provides one (the conversation, stage
- * 12): `target` is the code or the link's destination, `fallback` what shows when it names no file.
+ * Turns paths in the conversation into file links. `fallback` is what shows when the target names no file.
  */
-export const MarkdownFileLinks = createContext<ComponentType<{ kind: "code" | "link"; target: string; children: ReactNode; fallback: ReactNode }> | null>(null);
+export interface MarkdownFileLinkProps {
+  kind: "code" | "link" | "path";
+  target: string;
+  children: ReactNode;
+  fallback: ReactNode;
+}
+
+export const MarkdownFileLinks = createContext<ComponentType<MarkdownFileLinkProps> | null>(null);
+
+const PARENTHESIZED_DRIVE_PATH = /\((\/?[a-z]:[\\/][^()\r\n]+)\)/gi;
+
+function PlainFilePath({ target }: { target: string }) {
+  const FileLink = useContext(MarkdownFileLinks);
+  return FileLink ? <FileLink kind="path" target={target} fallback={target}>{target}</FileLink> : <>{target}</>;
+}
+
+/** A drive path pasted in parentheses is a file mention, including in a user's plain-text message. */
+export function renderPlainFilePaths(text: string): ReactNode {
+  const parts: ReactNode[] = [];
+  let last = 0;
+  for (const match of text.matchAll(PARENTHESIZED_DRIVE_PATH)) {
+    parts.push(text.slice(last, match.index), <Fragment key={match.index}>(<PlainFilePath target={match[1]!} />)</Fragment>);
+    last = match.index + match[0].length;
+  }
+  return last ? [...parts, text.slice(last)] : text;
+}
 
 function InlineCode({ text }: { text: string }) {
   const FileLink = useContext(MarkdownFileLinks);
@@ -246,7 +271,7 @@ export function renderInline(text: string): ReactNode[] {
   let last = 0;
   let key = 0;
   for (const m of text.matchAll(INLINE)) {
-    if (m.index > last) out.push(text.slice(last, m.index));
+    if (m.index > last) out.push(renderPlainFilePaths(text.slice(last, m.index)));
     const token = m[0];
     if (m[1]) out.push(<InlineCode key={key++} text={token.slice(1, -1)} />);
     else if (m[2]) out.push(<strong key={key++}>{token.slice(2, -2)}</strong>);
@@ -254,11 +279,10 @@ export function renderInline(text: string): ReactNode[] {
     else if (m[4]) {
       const image = /^!\[([^\]]*)\]\(([^)]+)\)$/.exec(token)!;
       out.push(<InlineImage key={key++} alt={image[1]!} src={image[2]!} />);
-    } else if (m[5]) {
-      const link = /^\[([^\]]+)\]\(([^)]+)\)$/.exec(token)!;
+    } else if (m.groups?.linkLabel !== undefined) {
       out.push(
-        <ExternalLink key={key++} href={link[2]!}>
-          {link[1]}
+        <ExternalLink key={key++} href={m.groups.angleTarget ?? m.groups.linkTarget!}>
+          {m.groups.linkLabel}
         </ExternalLink>,
       );
     } else {
@@ -270,7 +294,7 @@ export function renderInline(text: string): ReactNode[] {
     }
     last = m.index + token.length;
   }
-  if (last < text.length) out.push(text.slice(last));
+  if (last < text.length) out.push(renderPlainFilePaths(text.slice(last)));
   return out;
 }
 
