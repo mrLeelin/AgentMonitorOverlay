@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { existsSync, mkdirSync, openSync, readFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { HOST_START_FAILED, type HostStartFailedMessage } from "@amo-studio/protocol";
 
@@ -85,19 +85,24 @@ export async function connectHost(options: HostLinkOptions): Promise<HostConnect
   if (existing && (await ping(existing.url, existing.token))) return { url: existing.url, token: existing.token, child: null, pid: existing.pid };
 
   const log = openSync(join(options.dataDir, "host.log"), "a");
-  const child = spawn(process.execPath, [options.hostBin], {
-    env: {
-      ...process.env,
-      ELECTRON_RUN_AS_NODE: "1",
-      AMO_STUDIO_DATA_DIR: options.dataDir,
-      ...(options.uiDir ? { AMO_STUDIO_UI_DIR: options.uiDir } : {}),
-      ...(options.port !== undefined ? { AMO_STUDIO_PORT: String(options.port) } : {}),
-      ...(options.version ? { AMO_STUDIO_VERSION: options.version } : {}),
-    },
-    detached: !options.attached,
-    stdio: ["ignore", log, log, "ipc"],
-    windowsHide: true,
-  });
+  let child: ChildProcess;
+  try {
+    child = spawn(process.execPath, [options.hostBin], {
+      env: {
+        ...process.env,
+        ELECTRON_RUN_AS_NODE: "1",
+        AMO_STUDIO_DATA_DIR: options.dataDir,
+        ...(options.uiDir ? { AMO_STUDIO_UI_DIR: options.uiDir } : {}),
+        ...(options.port !== undefined ? { AMO_STUDIO_PORT: String(options.port) } : {}),
+        ...(options.version ? { AMO_STUDIO_VERSION: options.version } : {}),
+      },
+      detached: !options.attached,
+      stdio: ["ignore", log, log, "ipc"],
+      windowsHide: true,
+    });
+  } finally {
+    closeSync(log);
+  }
   if (!options.attached) {
     child.unref();
     child.channel?.unref();

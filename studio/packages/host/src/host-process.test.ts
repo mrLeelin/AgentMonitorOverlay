@@ -1,11 +1,14 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ModelProfile, Session, Task, TerminalAttach, Workspace } from "@amo-studio/protocol";
-import { removeTempDir } from "@amo-studio/testkit";
+import { listenInStudioRange, removeTempDir } from "@amo-studio/testkit";
 import { HostAlreadyRunningError, hostPaths, readHostInfo, startHost, type RunningHost, type StartHostOptions } from "./host-process.js";
+import { HostPortInUseError } from "./http/server.js";
 import { FakeServers } from "./runtime/codex/fake-servers.test-support.js";
+import { StaticCredentialReader } from "./runtime/credentials.js";
 import { TERMINAL_TOKEN_ENV } from "./service.js";
 import { MIGRATIONS } from "./store/migrations.js";
 import { StoreTooNewError } from "./store/store.js";
@@ -54,6 +57,28 @@ async function call<T>(host: RunningHost, method: string, path: string, body?: u
 }
 
 describe("Host process", () => {
+  it("clears the event pruning timer on a bind failure and can retry in the same process", async () => {
+    const occupied = createServer();
+    const port = await listenInStudioRange(occupied);
+    const options = { port, credentials: new StaticCredentialReader({}) };
+    try {
+      vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+      await expect(boot(options)).rejects.toBeInstanceOf(HostPortInUseError);
+      expect(vi.getTimerCount()).toBe(0);
+      vi.advanceTimersByTime(60 * 60_000);
+      expect(existsSync(hostPaths(dataDir).lock)).toBe(false);
+      expect(readHostInfo(dataDir)).toBeNull();
+    } finally {
+      vi.useRealTimers();
+      await new Promise<void>((resolve) => occupied.close(() => resolve()));
+    }
+
+    const host = await boot(options);
+    expect(host.info.port).toBe(port);
+    const health = await fetch(`${host.info.url}/api/health`);
+    expect(await health.json()).toMatchObject({ ok: true, pid: process.pid });
+  });
+
   it("writes host.json and a token, and refuses a second instance on the same data dir", async () => {
     const host = await boot();
     expect(readHostInfo(dataDir)).toMatchObject({ url: host.info.url, pid: process.pid });

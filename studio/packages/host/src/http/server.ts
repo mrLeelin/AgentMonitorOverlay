@@ -9,7 +9,7 @@ import { WebSocketServer, type WebSocket } from "ws";
 import type { HostErrorBody, HostEvent } from "@amo-studio/protocol";
 import { HostError, type HostService } from "../service.js";
 import { handleMcpRequest } from "../mcp/amo-mcp.js";
-import { listenInStudioRange } from "../net.js";
+import { listenInStudioRange, listenOnPort } from "../net.js";
 import { FEATURES } from "../features/index.js";
 import { isRemoteCopy, sessionMoving } from "../core/shared.js";
 import { EncodedJsonReply, FileReply, JsonReply, route, str, obj, type Route, type RouteContext } from "./route.js";
@@ -53,6 +53,14 @@ export interface HostServer {
   close(): Promise<void>;
 }
 
+export class HostPortInUseError extends Error {
+  constructor(port: number, cause: unknown) {
+    super(`Studio 后台指定的端口 ${port} 已被占用。请释放该端口或指定其他端口后，再打开 Studio。`, { cause });
+    this.name = "HostPortInUseError";
+  }
+}
+
+const SLOW_REQUEST_MS = 500;
 
 const MIME: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
@@ -136,9 +144,13 @@ export async function startHostServer(options: HostServerOptions): Promise<HostS
     }
   };
 
+  const diagnostics = new WeakMap<ServerResponse, { body?: string | Uint8Array | undefined }>();
   const send = (res: ServerResponse, status: number, payload: unknown) => {
+    const body = payload instanceof EncodedJsonReply ? payload.body : JSON.stringify(payload);
+    const diagnostic = diagnostics.get(res);
+    if (diagnostic) diagnostic.body = body;
     res.writeHead(status, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
-    res.end(payload instanceof EncodedJsonReply ? payload.body : JSON.stringify(payload));
+    res.end(body);
   };
   const fail = (res: ServerResponse, status: number, code: HostErrorBody["error"]["code"], message: string, details?: HostErrorBody["error"]["details"]) =>
     send(res, status, { error: { code, message, ...(details ? { details } : {}) } } satisfies HostErrorBody);
@@ -209,7 +221,11 @@ export async function startHostServer(options: HostServerOptions): Promise<HostS
     // stay open, holding the file, so archiving the copy could not delete its folder (2026-10-29).
     if (file.options.whole) {
       readFile(file.path).then(
-        (data) => res.end(data),
+        (data) => {
+          const diagnostic = diagnostics.get(res);
+          if (diagnostic) diagnostic.body = data;
+          res.end(data);
+        },
         () => res.destroy(),
       );
       return;
@@ -243,6 +259,7 @@ export async function startHostServer(options: HostServerOptions): Promise<HostS
   };
 
   const server: Server = createServer(async (req, res) => {
+    const startedAt = performance.now();
     const url = new URL(req.url ?? "/", "http://127.0.0.1");
     cors(req, res);
     if (req.method === "OPTIONS") return res.writeHead(204).end();
@@ -253,6 +270,22 @@ export async function startHostServer(options: HostServerOptions): Promise<HostS
     }
     const auth = req.headers.authorization;
     const matched = isMcp ? undefined : match(req.method ?? "GET", url.pathname);
+    if (matched) {
+      const { method, path } = matched.route;
+      const diagnostic: { body?: string | Uint8Array | undefined } = {};
+      diagnostics.set(res, diagnostic);
+      res.once("finish", () => {
+        diagnostics.delete(res);
+        const elapsed = performance.now() - startedAt;
+        if (elapsed < SLOW_REQUEST_MS) return;
+        const { body } = diagnostic;
+        const length = res.getHeader("Content-Length");
+        // Use the bytes already available to the sender. Leave streamed bodies without a length unmeasured.
+        const responseBytes = method === "HEAD" || res.statusCode === 204 || res.statusCode === 304 ? 0
+          : typeof body === "string" ? Buffer.byteLength(body) : body?.byteLength ?? length;
+        service.log(`Slow HTTP request: ${method} ${path} status=${res.statusCode} elapsedMs=${Math.round(elapsed)} responseBytes=${responseBytes ?? "unknown"}`);
+      });
+    }
     // A media element cannot send an auth header: routes that allow it take the token from the query (GET only).
     const given = auth?.startsWith("Bearer ") ? auth.slice(7) : matched?.route.queryToken && req.method === "GET" ? url.searchParams.get("token") : null;
     const open = !!matched?.route.open && req.method === "GET";
@@ -285,6 +318,17 @@ export async function startHostServer(options: HostServerOptions): Promise<HostS
       return fail(res, 500, "internal", (err as Error).message ?? String(err));
     }
   });
+
+  // Bind before registering the event stream so a bind failure leaves no subscription behind.
+  // Port 0 (tests, e2e): a free port in Studio's range, never an arbitrary one (red line 6).
+  if (options.port) {
+    try {
+      await listenOnPort(server, options.port);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === "EADDRINUSE") throw new HostPortInUseError(options.port, err);
+      throw err;
+    }
+  } else await listenInStudioRange(server);
 
   // Event stream: backlog after ?since=, then live events.
   const wss = new WebSocketServer({ noServer: true });
@@ -321,9 +365,6 @@ export async function startHostServer(options: HostServerOptions): Promise<HostS
   };
   service.on("event", broadcast);
 
-  // Port 0 (tests, e2e): a free port in Studio's range, never an arbitrary one (red line 6).
-  if (options.port) await new Promise<void>((r) => server.listen(options.port, "127.0.0.1", r));
-  else await listenInStudioRange(server);
   const port = (server.address() as AddressInfo).port;
   return {
     port,

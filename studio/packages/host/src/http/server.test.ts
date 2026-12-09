@@ -1,7 +1,9 @@
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import WebSocket from "ws";
 import { composeAnnotationRefs, type Annotation, type ProjectFiles, type CanvasDoc, type HostEvent, type ModelProfile, type Session, type SessionItem, type StateSnapshot, type StudioSettings, type Task, type Topic, type Workspace } from "@amo-studio/protocol";
@@ -10,7 +12,7 @@ import { CodexRuntime } from "../runtime/codex/codex-runtime.js";
 import { FakeServers } from "../runtime/codex/fake-servers.test-support.js";
 import { HostService } from "../service.js";
 import { Store } from "../store/store.js";
-import { startHostServer, type HostServer } from "./server.js";
+import { HostPortInUseError, startHostServer, type HostServer } from "./server.js";
 
 // Each test boots a fresh server, and the OS may hand out a port that a closed server just used. A pooled keep-alive
 // socket to that old server would then fail ("fetch failed"), so test requests never reuse connections.
@@ -88,6 +90,51 @@ const items = (sessionId: string) => ok<SessionItem[]>("GET", `/api/sessions/${s
 const lastAgentText = async (sessionId: string) => (await items(sessionId)).filter((i) => i.type === "agent").map((i) => (i as { markdown: string }).markdown).at(-1);
 
 describe("Host API", () => {
+  it("rejects an occupied explicit port without subscribing to events, then binds after release", async () => {
+    const port = http.port;
+    const listeners = service.listenerCount("event");
+    const options = { service, token: TOKEN, port };
+    await expect(startHostServer(options)).rejects.toBeInstanceOf(HostPortInUseError);
+    expect(service.listenerCount("event")).toBe(listeners);
+    expect((await fetch(`${http.url}/api/health`)).status).toBe(200);
+
+    await http.close();
+    http = await startHostServer(options);
+    expect(http.port).toBe(port);
+    expect(service.listenerCount("event")).toBe(listeners);
+  });
+
+  it("logs slow matched requests using the route template and UTF-8 response size", async () => {
+    const { task } = await ok<{ task: Task }>("POST", "/api/tasks", { title: "initial" });
+    const lines: string[] = [];
+    service.on("log", (line: string) => { if (line.startsWith("Slow HTTP request:")) lines.push(line); });
+    const path = `/api/tasks/${task.id}?token=private-query`;
+    const title = "私密任务标题 😀";
+    await ok<Task>("PATCH", path, { title });
+    expect(lines).toEqual([]);
+
+    const body = JSON.stringify({ title });
+    const reply = await new Promise<{ status: number | undefined; body: string }>((resolve, reject) => {
+      const req = request(`${http.url}${path}`, {
+        method: "PATCH",
+        headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json", "content-length": Buffer.byteLength(body) },
+      }, (res) => {
+        let replyBody = "";
+        res.setEncoding("utf8");
+        res.on("data", (chunk: string) => { replyBody += chunk; });
+        res.on("error", reject);
+        res.on("end", () => resolve({ status: res.statusCode, body: replyBody }));
+      });
+      req.on("error", reject);
+      req.flushHeaders();
+      void delay(700).then(() => req.end(body));
+    });
+    expect(reply.status).toBe(200);
+    expect(JSON.parse(reply.body)).toMatchObject({ title });
+    expect(lines).toEqual([expect.stringMatching(new RegExp(`^Slow HTTP request: PATCH /api/tasks/:id status=200 elapsedMs=\\d+ responseBytes=${Buffer.byteLength(reply.body)}$`))]);
+    expect(Number(/elapsedMs=(\d+)/.exec(lines[0]!)?.[1])).toBeGreaterThanOrEqual(500);
+  });
+
   it("rejects requests without the host token", async () => {
     expect((await api("GET", "/api/state", undefined, "wrong")).status).toBe(401);
     const res = await fetch(`${http.url}/api/state`);

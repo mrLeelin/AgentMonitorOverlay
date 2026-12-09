@@ -8,6 +8,7 @@ import { RecordingTerminalLauncher } from "./terminal/launcher.js";
 import { StoreTooNewError } from "./store/store.js";
 import { CLAUDE_FAST_NOTE, CLAUDE_FAST_TIER } from "./runtime/claude/probe.js";
 import { HOST_START_FAILED, type HostStartFailedMessage } from "@amo-studio/protocol";
+import { HostPortInUseError } from "./http/server.js";
 
 // Command-line entry: `node packages/host/dist/bin.js`. The Electron shell starts it the same way (S1-08).
 // Env: AMO_STUDIO_DATA_DIR (default studio/.data), AMO_STUDIO_PORT (default 47900), AMO_STUDIO_UI_DIR,
@@ -154,7 +155,7 @@ try {
     console.error(err.message);
     process.exit(3);
   }
-  if (err instanceof StoreTooNewError) {
+  if (err instanceof StoreTooNewError || err instanceof HostPortInUseError) {
     console.error(err.message);
     // The shell shows this message as it is (host-link.ts), not only host.log; exit once it went out (2026-10-28).
     if (process.send) process.send({ type: HOST_START_FAILED, message: err.message } satisfies HostStartFailedMessage, () => process.exit(4));

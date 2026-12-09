@@ -187,6 +187,7 @@ export async function startHost(options: StartHostOptions): Promise<RunningHost>
   const paths = hostPaths(options.dataDir);
   const release = acquireLock(options.dataDir);
   let store: Store | undefined;
+  let pruning: NodeJS.Timeout | undefined;
   let http: HostServer | undefined;
   let manager: CodexServerManager | undefined;
   let claude: ClaudeRuntime | undefined;
@@ -208,7 +209,7 @@ export async function startHost(options: StartHostOptions): Promise<RunningHost>
     // The event log only serves windows catching up: its newest part is kept, now and every hour (2026-10-20).
     store.pruneEvents(EVENTS_KEPT);
     const pruneStore = store;
-    const pruning = setInterval(() => pruneStore.pruneEvents(EVENTS_KEPT), 60 * 60_000);
+    pruning = setInterval(() => pruneStore.pruneEvents(EVENTS_KEPT), 60 * 60_000);
     pruning.unref();
     // One reader for everything, so a token saved in 设置 is what the next Claude session reads.
     const credentials = options.credentials ?? new WindowsCredentialReader();
@@ -471,6 +472,7 @@ export async function startHost(options: StartHostOptions): Promise<RunningHost>
     service.teamTasks.planeBots.startWorktreeReclamation();
     return self;
   } catch (err) {
+    clearInterval(pruning);
     await http?.close();
     await dsh?.closeAll();
     await pi?.closeAll();
