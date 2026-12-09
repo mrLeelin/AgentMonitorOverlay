@@ -39,7 +39,7 @@
 - 新建任务先选专题，才可开启「主控任务」，使用所选模型启动只读协调会话。已有本地执行任务由根主会话调用 `task_set_lead` 升级。Codex 等原线程安定后复验只读权限和工具，保留同一对话。其他支持的渠道启动只读主控接手。机器人带队从团队工单接单发起，旧树从原主控卡选「绑定机器人」。等待当前工作区会话空闲后，由人双击本工作区根目录 `restart-amo.bat` 构建并加载 Host 和界面。方案见 `plans/done/task-self-lead.md`、`plans/bot-topic-leads.md`。
 - 同一个机器人可接多张猩球工单，在各自专题带队。接单时选择本地起始分支，以及独立工作树（默认）或项目原目录。数据库保存新单和返工队列及接单选择。侧栏工单摘要可展开查看执行、排队和验收状态。源码版同上手动加载，团队环境中的多单接单、两轮验收与通知仍待业务验收。入口和两轮验收见 `plans/gorilla-board-team-tasks.md`。
 - 新的总主控（Plane 工单和专题）与下级共用执行树，每个项目一棵，主控在树里只读，旧主控不迁移。源码已改，等重启 Host 后生效，真实工单和跨项目派工待业务验收。公司Codex 审核的第 4 条（第一次完整检出中断后的恢复）用户定不修，记在方案的已知限制里。见 `plans/lead-shared-worktree.md`。
-- 新 Unity 工单使用共享稀疏执行树与全量验收树。TALUO-35 已完成真实单场景 PlayMode、序列帧回放和运行后工作树核对，待人工最终验收。新增固定入口的候选自动排队，待新版 Host 加载后用新工单复测。见 `plans/plane-original-project-review.md` 和仓库 `amo-unity-acceptance` Skill。
+- 新 Unity 工单使用共享稀疏执行树与全量验收树。TALUO-35 已完成真实单场景 PlayMode、序列帧回放和运行后工作树核对，待人工最终验收。全量验收树启动前直接恢复冻结提交并清理残留，只复用 `Library` 导入缓存。自动清理待新版 Host 加载。见 `plans/plane-original-project-review.md` 和仓库 `amo-unity-acceptance` Skill。
 - Studio 接入 Unity 方案待确认：首版在会话点击 `@Prefab`，打开对应工程并选中资源。方案见 `plans/studio-unity-connection.md`。
 
 - 输入框快捷项方案待确认：在 `/` 菜单按项目和公用分组，可配置提示词与子会话快捷项。方案见 `plans/composer-shortcuts.md`。

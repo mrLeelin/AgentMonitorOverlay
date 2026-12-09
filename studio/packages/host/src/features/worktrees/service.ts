@@ -402,7 +402,7 @@ export class WorktreesFeature extends Feature<"taskPlans" | "teamTasks" | "tasks
         const planeResultId = plane?.eligible() && this.f.taskPlans.worktrees.canReclaimPlaneCheckout(plane.scope, plane.result, managed.key, checkout.head)
           ? plane.result.id : undefined;
         await this.f.taskPlans.worktrees.removeManagedCheckout(managed, checkout.head, remove, force ? { planeResultId } : undefined);
-      } else if (registration.unity) await this.f.teamTasks.planeBots.unityReviews.removeWorktree(registration.unity.key, remove, !!force);
+      } else if (registration.unity) await this.f.teamTasks.planeBots.unityReviews.removeWorktree(registration.unity.key, remove);
       else await remove();
     }
     this.store.deleteKv(REMOVAL_PREFIX + id);

@@ -12,6 +12,24 @@ const META_GUID = /^guid: [0-9a-f]{32}$/m;
 const normalizeMetaGuid = (content: string) => content.replace(/\r\n/g, "\n").replace(META_GUID, "guid: <guid>");
 const normalizeCheckoutLineEndings = (content: Buffer) => content.toString("latin1").replace(/\r\n/g, "\n");
 
+/** Clear flags that can make the acceptance checkout omit files or hide edits. The caller owns this worktree. */
+export async function clearUnityCheckoutIndexFlags(checkout: string): Promise<void> {
+  const options = { cwd: checkout, windowsHide: true, timeout: 60_000, maxBuffer: 32 * 1024 * 1024 };
+  const args = ["--no-optional-locks", "-c", "core.fsmonitor=false"];
+  const { stdout } = await exec("git", [...args, "ls-files", "-v", "-z"], options);
+  const rows = stdout.split("\0");
+  for (const [marker, flag] of [[/^[a-z] /, "--no-assume-unchanged"], [/^[Ss] /, "--no-skip-worktree"]] as const) {
+    const paths = rows.filter((row) => marker.test(row)).map((row) => row.slice(2));
+    if (!paths.length) continue;
+    await new Promise<void>((resolve, reject) => {
+      const child = execFile("git", [...args, "update-index", flag, "-z", "--stdin"], options,
+        (error) => error ? reject(error) : resolve());
+      child.stdin?.on("error", reject);
+      child.stdin?.end(paths.join("\0") + "\0");
+    });
+  }
+}
+
 function checkoutAttributes(root: string, commit: string, paths: string[]): Promise<Map<string, string>> {
   return new Promise((accept, reject) => {
     const child = execFile("git", ["--no-optional-locks", "-C", root, "check-attr", "--source=" + commit, "-z", "--stdin", "text", "eol"],
