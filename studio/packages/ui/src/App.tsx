@@ -23,6 +23,7 @@ import { useSettings } from "./settings/useSettings.js";
 import { DevUiBar } from "./settings/DevUi.js";
 import { setModelPickerSettings } from "./lib/recents.js";
 import { TopBar, useFocusToggle, ViewBar, type TaskBarMeta } from "./shell/TopBar.js";
+import { TopicProjects } from "./shell/TopicProjects.js";
 import { backTo, withOrigin, type View, type ViewContext, type ViewDef } from "./shell/views.js";
 import { isCommon } from "@amo-studio/protocol";
 import { useGitBranch } from "./task/TaskHead.js";
@@ -315,8 +316,8 @@ export function App() {
   const planning = featureOn(disabled, "planning");
   const decisionsByTask = new Map<string, number>();
   for (const d of openDecisions) if (d.taskId) decisionsByTask.set(d.taskId, (decisionsByTask.get(d.taskId) ?? 0) + 1);
-  const scopeName =
-    scope.kind === "topic" ? (state.topics.find((t) => t.id === scope.id)?.title ?? "") : scope.kind === "workspace" ? (state.workspaces.find((w) => w.id === scope.id)?.name ?? "") : "";
+  const scopeTopic = scope.kind === "topic" ? state.topics.find((t) => t.id === scope.id && !t.archivedAt) : undefined;
+  const scopeName = scopeTopic?.title ?? (scope.kind === "workspace" ? (state.workspaces.find((w) => w.id === scope.id)?.name ?? "") : "");
   const ctx: ViewContext = {
     link,
     state,
@@ -412,7 +413,8 @@ export function App() {
         onView={setView}
         needs={waiting.length}
         scopeName={scopeName}
-        scopeExtra={
+        scopeExtra={<>
+          {scopeTopic && <TopicProjects key={scopeTopic.id} topic={scopeTopic} tasks={state.tasks} workspaces={state.workspaces} />}
           <TopBarSharedTrees
             link={link}
             workspaceId={activeProjectWs?.id}
@@ -420,7 +422,7 @@ export function App() {
             onOpenTask={(taskId, sessionId) => setView({ kind: "task", taskId, ...(sessionId ? { sessionId } : {}), nav: Date.now() })}
             onManage={openWorktreesForProject}
           />
-        }
+        </>}
         focus={focus}
         onMarks={() => openMarks(marksTarget())}
         nav={{ ...nav, go }}

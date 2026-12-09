@@ -13,11 +13,65 @@
 .brand-mark.mascot { width: 48px; height: 48px; margin: -7px -3px -7px -7px; }
 .brand-name { font-family: var(--font-display); font-weight: 700; font-size: var(--fs-title); }
 .brand-sep { color: var(--text-dim); }
-.brand-scope { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.brand-scope { --topbar-name-anchor: --scope-name; max-width: min(360px, 36vw); font-weight: 500; }
+/* Names sit in a draggable title bar, but Electron must send pointer events to the hover target. */
+.topbar-name { min-width: 0; anchor-name: var(--topbar-name-anchor); -webkit-app-region: no-drag; }
+.topbar-name-text { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.topbar-name-tip {
+  --topbar-tip-width: min(420px, calc(100vw - 16px));
+  position: fixed; z-index: 60; position-anchor: var(--topbar-name-anchor);
+  left: clamp(8px, anchor(left), calc(100% - var(--topbar-tip-width) - 8px)); top: calc(anchor(bottom) + 10px);
+  width: max-content; max-width: var(--topbar-tip-width); padding: 7px 9px; pointer-events: none;
+  border: 1px solid var(--border-strong); border-radius: var(--r-m); background: var(--menu-bg, var(--panel));
+  color: var(--text); font-size: var(--fs-sm); font-weight: 400; text-align: start; white-space: normal; overflow-wrap: anywhere;
+  box-shadow: 0 8px 24px var(--shadow-soft);
+}
 @media (max-width: 1100px) {
   .topbar .brand { min-width: 0; }
   .topbar :is(.brand-name, .brand-sep, .win-controls) { flex: none; white-space: nowrap; }
 }
+
+.topic-projects-chip {
+  display: inline-flex; align-items: center; gap: 5px; height: 27px; min-width: 0; max-width: 248px;
+  padding: 0 7px; border: 1px solid color-mix(in srgb, var(--primary) 25%, var(--border-strong)); border-radius: var(--r-s);
+  background: var(--tint); color: var(--text); font: inherit; font-size: var(--fs-sm); white-space: nowrap;
+}
+button.topic-projects-chip { cursor: pointer; anchor-name: --topic-projects; }
+button.topic-projects-chip:is(:hover, :has(+ :popover-open)) { background: var(--tint-strong); border-color: var(--primary); }
+.topic-projects-label, .topic-projects-empty { color: var(--text-dim); }
+.topic-projects-name { --topbar-name-anchor: --topic-project-name; }
+.topic-projects-empty .topic-projects-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.topic-projects-chip:has(+ :popover-open) .topbar-name-tip { display: none; }
+.topic-projects-more { color: var(--primary-hover); font-variant-numeric: tabular-nums; }
+.topic-projects-chip svg, .topic-projects-popover svg { flex: none; }
+.topic-projects-chip svg:first-child, .topic-projects-popover svg { color: var(--primary); }
+.topic-projects-chip svg:last-child:not(:first-child) { color: var(--text-dim); }
+.topic-projects-popover {
+  --topic-projects-width: min(270px, calc(100vw - 16px));
+  position: fixed; inset: auto; left: clamp(8px, anchor(left), calc(100% - var(--topic-projects-width) - 8px));
+  position-anchor: --topic-projects;
+  top: calc(anchor(bottom) + 6px); width: var(--topic-projects-width); max-height: min(320px, 60vh);
+  overflow: auto; overscroll-behavior: contain; margin: 0; padding: 7px;
+  border: 1px solid var(--border-strong); border-radius: var(--r-m); background: var(--menu-bg, var(--panel)); color: var(--text);
+  box-shadow: 0 8px 24px var(--shadow-soft); -webkit-app-region: no-drag;
+}
+.topic-projects-popover h2 { margin: 0; padding: 4px 6px; font-size: var(--fs-cap); font-weight: 500; color: var(--text-dim); }
+.topic-projects-popover ul { margin: 0; padding: 0; list-style: none; }
+.topic-projects-popover li { display: flex; align-items: flex-start; gap: 7px; padding: 5px 6px; overflow-wrap: anywhere; font-size: var(--fs-sm); }
+.topic-projects-popover li svg { margin-top: 2px; }
+@media (max-width: 1100px) {
+  .topbar:has(.topic-projects-chip) { gap: 8px; }
+  .topbar:has(.topic-projects-chip) .tb-nav { margin-left: 0; }
+  .topic-projects-chip { max-width: 195px; }
+}
+@media (max-width: 1000px) {
+  .studio-workbench .topbar:has(.topic-projects-chip) .brand { gap: 7px; }
+  .topbar:has(.topic-projects-chip) > .tb-btn { padding-inline: 5px; }
+  .topbar:has(.topic-projects-chip) .win-btn { width: 40px; }
+  .topic-projects-chip { max-width: 170px; }
+  .topic-projects-label { display: none; }
+}
+
 .view-tabs { display: flex; gap: 2px; padding: 2px; border-radius: calc(var(--r-btn) + 2px); background: var(--chip); }
 .view-tab { height: calc(var(--ctl) - 4px); padding: 0 var(--ctl-px); border-radius: var(--r-btn); border: none; cursor: pointer; font-size: var(--fs-sm); color: var(--text-dim); background: transparent; }
 .view-tab:hover { color: var(--text); }

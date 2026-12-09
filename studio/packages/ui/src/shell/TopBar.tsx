@@ -5,6 +5,7 @@ import { showToast } from "../lib/toast.js";
 import type { AnyViewDef, View } from "./views.js";
 import { BackButton, RemoteIcon } from "./BackButton.js";
 import { WindowControls } from "./WindowControls.js";
+import { TopBarName } from "./TopBarName.js";
 import { CopyId } from "../lib/CopyId.js";
 
 /** Focus window on/off, mirrored from the Electron shell (absent in a plain browser). */
@@ -49,7 +50,7 @@ export function TopBar({
   onMarks?: () => void;
   needs: number;
   scopeName: string;
-  /** 项目级共享树等挂在项目名旁的轻量入口。 */
+  /** 关联项目、项目共享树等挂在当前范围名称旁的入口。 */
   scopeExtra?: ReactNode;
 }) {
   const scratchpad = scratchpadBridge();
@@ -61,7 +62,7 @@ export function TopBar({
         {scopeName && (
           <>
             <span className="brand-sep">/</span>
-            <span className="brand-scope" title={scopeName}>{scopeName}</span>
+            <TopBarName key={scopeName} className="brand-scope" name={scopeName} />
           </>
         )}
         {scopeExtra}

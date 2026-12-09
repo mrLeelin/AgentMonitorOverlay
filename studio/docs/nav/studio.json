@@ -115,12 +115,14 @@
       "purpose": "专题把相关任务放在一张画布上，可容纳多个独立的管理根。本地主控使用新建任务时选择的模型在只读会话里拆分、派工和验收，团队工单接单可以任命负责机器人。总主控的最终交付由人确认。专题会话的执行提案由人确认后办理。逐层回报见 studio.managedWorkflow。",
       "steps": [
         "在新建任务或快速新建中选择专题后开启「主控任务」，或在团队工单接单时发起机器人带队。Bot 对话可以把请求交给已有主控。",
+        "专题顶栏的「关联项目」按编辑专题设置的常用项目、专题中未归档任务所属项目的顺序汇总，排除公共空间与已归档项目。",
         "现任主控可用 task_plan_propose 的 lead: true 创建本地只读二级主控。需要指定机器人带队时再填 leadBotId。",
         "执行任务的根主会话调用 task_set_lead，原工作安定后自动升级原任务。Codex 验证原线程切为只读后接续同一对话。旧主控树可从原任务或画布批量绑定机器人。",
         "测试画布时核对管理虚线、依赖实线、待前置文字、同一验收编号和布局。首屏按根取摘要，展开一个分支时再取该分支的数据。"
       ],
       "anchors": [
         { "label": "TopicsFeature", "path": "studio/packages/host/src/features/topics/service.ts", "anchor": "export class TopicsFeature" },
+        { "label": "顶栏关联项目", "path": "studio/packages/ui/src/shell/TopicProjects.tsx", "anchor": "export function TopicProjects" },
         { "label": "专题文档", "path": "studio/packages/host/src/features/topicdocs/service.ts", "anchor": "export class TopicDocsFeature" },
         { "label": "机器人任命及任期", "path": "studio/packages/host/src/features/botleads/service.ts", "anchor": "export class BotLeadsFeature" },
         { "label": "旧主控树绑定及异常", "path": "studio/packages/host/src/features/botleads/legacy.ts", "anchor": "export class LegacyLeadTrees" },
