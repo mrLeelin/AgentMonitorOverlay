@@ -1,4 +1,4 @@
-import { createContext, Fragment, memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createContext, Fragment, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Annotation, ApprovalDecision, Session, SessionItem, TurnCharge, TurnUsage } from "@amo-studio/protocol";
 import { splitAnnotationRefs, splitHandoffContext, splitRoleUpdate } from "@amo-studio/protocol";
 import { Markdown, renderPlainFilePaths } from "../lib/markdown.js";
@@ -7,7 +7,7 @@ import { copyText } from "../host/client.js";
 import { IconCheck, IconChevronDown, IconChevronRight, IconCopy, IconEdit, IconTerminal, IconSparkle } from "./icons.js";
 import { ProcessGroup, Shimmer, MemberRow } from "./ProcessRows.js";
 import { ExecutionPlanCard } from "./ExecutionPlanCard.js";
-import { buildTranscript, foldable, formatDuration, formatTokens, outputSpeed, segmentMembers, turnLabel, windowStart, type AgentItem, type ApprovalItem, type Row, type Segment, type TurnItem } from "./turns.js";
+import { createTranscriptBuilder, foldable, formatDuration, formatTokens, outputSpeed, segmentMembers, turnLabel, windowStart, type AgentItem, type ApprovalItem, type Row, type Segment, type TurnItem } from "./turns.js";
 import type { TranscriptView } from "./prefs.js";
 import { AttachLink, MessageFiles, MessageImages } from "../attach/MessageAttachments.js";
 import { splitFileRefItems } from "../attach/refs.js";
@@ -71,13 +71,31 @@ const DeliveryContext = createContext<{ onDelivery: TranscriptProps["onDelivery"
 export const Transcript = memo(TranscriptBody);
 
 function TranscriptBody({ session, items, annotations, model, busy, view, onApprove, onJump, keepTurn, onDelivery, givingWay = false, waitsForSubagents = false }: TranscriptProps) {
-  const delivery = useMemo(() => ({ onDelivery, givingWay, waitsForSubagents }), [onDelivery, givingWay, waitsForSubagents]);
+  // The task page can supply new callbacks when a delta arrives. Actions use the latest committed handlers.
+  const actions = useRef({ onApprove, onJump, onDelivery });
+  useLayoutEffect(() => {
+    actions.current = { onApprove, onJump, onDelivery };
+  }, [onApprove, onJump, onDelivery]);
+  const approve = useCallback<TranscriptProps["onApprove"]>((item, decision) => actions.current.onApprove(item, decision), []);
+  const jump = useCallback<TranscriptProps["onJump"]>((id) => actions.current.onJump(id), []);
+  const deliver = useCallback((id: string, action: DeliveryAction) => actions.current.onDelivery?.(id, action), []);
+  const deliveryAction = onDelivery ? deliver : undefined;
+  const delivery = useMemo(() => ({ onDelivery: deliveryAction, givingWay, waitsForSubagents }), [deliveryAction, givingWay, waitsForSubagents]);
   const sessionRunning = session?.status === "running" || session?.status === "awaiting-approval" || session?.status === "awaiting-answer";
-  const segments = useMemo(() => buildTranscript(items, sessionRunning), [items, sessionRunning]);
+  const buildTranscript = useMemo(createTranscriptBuilder, []);
+  const segments = useMemo(() => buildTranscript(items, sessionRunning), [buildTranscript, items, sessionRunning]);
   // Turns the person unfolded or folded, against how finished turns start: folded, except in 详细 (2026-11-04, the
   // user: the replies in between and the work's headings are what is read there) — 完全展开 does not fold at all.
   const [toggled, setToggled] = useState<ReadonlySet<string>>(new Set());
   useEffect(() => setToggled(new Set()), [session?.id, view]);
+  const toggle = useCallback((key: string) => {
+    setToggled((cur) => {
+      const next = new Set(cur);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  }, []);
   const startsOpen = view === "detailed";
   const startsOpenRef = useRef(startsOpen);
   startsOpenRef.current = startsOpen;
@@ -132,7 +150,7 @@ function TranscriptBody({ session, items, annotations, model, busy, view, onAppr
     return () => window.removeEventListener(REVEAL_ITEM_EVENT, reveal);
   }, []);
 
-  const highlights = (id: string) => annotations.filter((a) => a.itemId === id && !a.sentAt);
+  const highlights = useCallback((id: string) => annotations.filter((a) => a.itemId === id && !a.sentAt), [annotations]);
   const last = segments.at(-1);
   const runningTurn = last?.running ? last.turn : null;
 
@@ -154,17 +172,10 @@ function TranscriptBody({ session, items, annotations, model, busy, view, onAppr
           model={model}
           busy={busy}
           unfolded={toggled.has(seg.key) !== startsOpen}
-          onToggle={() =>
-            setToggled((cur) => {
-              const next = new Set(cur);
-              if (next.has(seg.key)) next.delete(seg.key);
-              else next.add(seg.key);
-              return next;
-            })
-          }
+          onToggle={toggle}
           highlights={highlights}
-          onApprove={onApprove}
-          onJump={onJump}
+          onApprove={approve}
+          onJump={jump}
         />
         </RowBoundary>
       ))}
@@ -194,7 +205,7 @@ function scrollerOf(el: HTMLElement): HTMLElement | null {
   return null;
 }
 
-function TurnView({
+const TurnView = memo(function TurnView({
   seg,
   latest,
   recent,
@@ -214,7 +225,7 @@ function TurnView({
   model: string;
   busy: boolean;
   unfolded: boolean;
-  onToggle(): void;
+  onToggle(key: string): void;
   highlights(id: string): Annotation[];
   onApprove: TranscriptProps["onApprove"];
   onJump(id: string): void;
@@ -234,7 +245,7 @@ function TurnView({
           className={`turn-fold${canFold ? "" : " static"}${seg.turn?.state === "failed" ? " failed" : seg.turn?.state === "interrupted" ? " stopped" : ""}`}
           data-testid="turn-fold"
           aria-expanded={canFold ? !folded : undefined}
-          onClick={() => canFold && onToggle()}
+          onClick={() => canFold && onToggle(seg.key)}
           tabIndex={canFold ? 0 : -1}
         >
           <span className="turn-fold-label">{turnLabel(seg.turn)}</span>
@@ -290,7 +301,7 @@ function TurnView({
       ))}
     </section>
   );
-}
+});
 
 function RowView({
   row,

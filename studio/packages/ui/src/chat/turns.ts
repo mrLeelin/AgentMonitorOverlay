@@ -48,7 +48,15 @@ const isTail = (item: SessionItem) => item.type === "error" || item.type === "no
 /** Work and replies: what an orphan stretch (below) is made of. Errors and notices without a turn stay with the turn before. */
 const isWork = (item: SessionItem) => item.type === "reasoning" || item.type === "tool" || item.type === "subagent" || item.type === "agent";
 
-export function buildTranscript(items: readonly SessionItem[], sessionRunning: boolean): Segment[] {
+type SegmentCache = WeakMap<SessionItem, { items: readonly SessionItem[]; segment: Segment }>;
+
+/** Cache each segment's derived rows for as long as its original items are used. */
+export function createTranscriptBuilder() {
+  const cache: SegmentCache = new WeakMap();
+  return (items: readonly SessionItem[], sessionRunning: boolean) => buildTranscript(items, sessionRunning, cache);
+}
+
+export function buildTranscript(items: readonly SessionItem[], sessionRunning: boolean, cache?: SegmentCache): Segment[] {
   const turns = new Map<string, TurnItem>();
   for (const i of items) if (i.type === "turn") turns.set(i.turnId, i);
 
@@ -84,6 +92,12 @@ export function buildTranscript(items: readonly SessionItem[], sessionRunning: b
   return parts.map((part, index) => {
     const turn = (part.turnId && turns.get(part.turnId)) || null;
     const running = index === parts.length - 1 && sessionRunning && (!turn || turn.state === "running");
+    const first = part.items[0]!;
+    const cached = cache?.get(first);
+    if (cached && cached.segment.turn === turn && cached.segment.running === running &&
+        cached.items.length === part.items.length && part.items.every((item, i) => item === cached.items[i])) {
+      return cached.segment;
+    }
     let start = 0;
     while (start < part.items.length && part.items[start]!.type === "user") start++;
     const inputs = part.items.slice(0, start);
@@ -142,7 +156,9 @@ export function buildTranscript(items: readonly SessionItem[], sessionRunning: b
     const lastGroup = rows.findLastIndex((r) => r.kind === "group");
     const waiting = rows.slice(lastGroup + 1).every((r) => r.kind === "item" && (r.item.type === "approval" || r.item.type === "question") && r.item.state === "pending");
     if (running && !answer && lastGroup >= 0 && waiting) (rows[lastGroup] as Extract<Row, { kind: "group" }>).closed = false;
-    return { key: part.items[0]!.id, turn, inputs, rows, answer, tail, running, interleaved };
+    const segment = { key: first.id, turn, inputs, rows, answer, tail, running, interleaved };
+    cache?.set(first, { items: part.items, segment });
+    return segment;
   });
 }
 
