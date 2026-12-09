@@ -1,10 +1,10 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import type { GitFileDiff, StateSnapshot, TextFile, Workspace } from "@amo-studio/protocol";
 import { call, HostApiError, type HostLink } from "../host/client.js";
 import { showToast } from "../lib/toast.js";
 import { DiffView, type ViewMark } from "../gitreview/DiffView.js";
 import { commentsChanged, SendBar, useReviewComments } from "../gitreview/comments.js";
-import { dropDraft, editDraftKey, newDraftKey } from "../gitreview/drafts.js";
+import { dropDraft, editDraftKey, newDraftKey, useDraftAnchor } from "../gitreview/drafts.js";
 import { FindBar } from "../gitreview/FindBar.js";
 import { cycle, diffRows, placeComments } from "../gitreview/logic.js";
 import { revealRow } from "../gitreview/reveal.js";
@@ -12,7 +12,7 @@ import { fileText, useSelectAll } from "../gitreview/selectAll.js";
 import { OverviewRuler } from "../gitreview/OverviewRuler.js";
 import { markRuns, type RulerKind } from "../gitreview/overview.js";
 import { useDiffTokens } from "../gitreview/tokens.js";
-import { relativeIn } from "./logic.js";
+import { fileReviewLocation, relativeIn } from "./logic.js";
 
 // The viewer's 文件 mode for code (stage 14, S14-A): the file as it is now, drawn as Git Review draws a file (every
 // line unchanged, one line number), so its lines take comments the same way: a "+" on each line, the comment under
@@ -41,6 +41,7 @@ export function FileReview({
   line,
   endLine,
   openKey,
+  positionedOpens,
   defaultSession,
   active,
   highlights,
@@ -55,6 +56,8 @@ export function FileReview({
   endLine?: number | undefined;
   /** Changes with every open (another file, or the same one again): scroll back to `line`. */
   openKey: string;
+  /** Kept by the viewer through re-reads, which remount this component. */
+  positionedOpens?: RefObject<Set<string>>;
   /** The session comments go to unless another is picked: the conversation that opened the file, or the latest. */
   defaultSession: string | null;
   /** In front (the viewer's 文件 mode): keys are its own. */
@@ -71,11 +74,15 @@ export function FileReview({
   const tokens = useDiffTokens(diff);
   const comments = useReviewComments(link, workspace?.id ?? "", !!workspace && rel !== null);
   const { placed, elsewhere } = useMemo(() => placeComments(rel ? comments : [], rel ?? "", "file", rows), [comments, rel, rows]);
-  const [draftAt, setDraftAt] = useState<string | null>(null);
+  const [draftAnchor, setDraftAnchor] = useDraftAnchor<{ key: string; text: string }>(newDraftKey(workspace?.id ?? "", rel ?? "", "source"));
+  const draftNumber = draftAnchor ? Number(draftAnchor.key.slice("new:".length)) : 0;
+  const draftRow = rows[draftNumber - 1];
+  const draftAt = draftRow?.kind === "line" && draftRow.key === draftAnchor?.key && draftRow.line.text === draftAnchor.text ? draftRow.key : null;
   const [active_, setActive] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [goto, setGoto] = useState(false);
   const scroller = useRef<HTMLDivElement>(null);
+  const placement = useRef<{ openKey: string; fresh: boolean } | null>(null);
   const last = line ? Math.max(line, endLine ?? line) : 0;
 
   // To the asked line or range on every open: a range that fits shows whole a third of the way down; a longer one
@@ -84,12 +91,23 @@ export function FileReview({
     const el = scroller.current;
     if (!el) return;
     // Opened at a line: that line is the current one, so Tab goes on from it (as after clicking a 重点 on top).
-    setActive(line ? line - 1 : null);
-    if (!line) {
+    // A StrictMode effect replay still belongs to the same mounted opening.
+    if (placement.current?.openKey !== openKey) {
+      const seen = positionedOpens?.current;
+      placement.current = { openKey, fresh: seen ? !seen.has(openKey) : placement.current !== null };
+      if (seen && !seen.has(openKey)) {
+        seen.add(openKey);
+        // Keep enough entries to recognize the viewer's 50-item back history.
+        if (seen.size > 64) seen.delete(seen.values().next().value!);
+      }
+    }
+    const location = fileReviewLocation(line, endLine, draftAt ? draftNumber : undefined, placement.current.fresh);
+    setActive(location ? location.line - 1 : null);
+    if (!location) {
       el.scrollTop = 0;
       return;
     }
-    scrollToLine(el, line, (last - line + 1) * 20 < el.clientHeight * 0.6 ? el.clientHeight / 3 : 40);
+    scrollToLine(el, location.line, (location.endLine - location.line + 1) * 20 < el.clientHeight * 0.6 ? el.clientHeight / 3 : 40);
   }, [openKey, file]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => onActiveRow?.(active_), [active_]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -194,11 +212,16 @@ export function FileReview({
             elsewhere={elsewhere}
             showSent={false}
             draftAt={draftAt}
+            focusDraft={() => !placement.current?.fresh || !line || draftNumber === line}
             active={active_}
             busy={busy}
             readOnly={!ws}
             draftKey={(rowKey) => newDraftKey(ws?.id ?? "", rel ?? "", rowKey)}
-            onDraft={setDraftAt}
+            onDraft={(key) => {
+              if (placement.current) placement.current.fresh = false;
+              const row = key ? rows[Number(key.slice("new:".length)) - 1] : undefined;
+              setDraftAnchor(row?.kind === "line" ? { key: row.key, text: row.line.text } : null);
+            }}
             onActivate={setActive}
             onAdd={(row, note) =>
               ws &&
@@ -206,7 +229,7 @@ export function FileReview({
               run(async () => {
                 await call(link, "POST /api/workspaces/:id/review-comments", { id: ws.id }, { range: "file", path: rel, side: "new", line: row.number, lineText: row.line.text, note });
                 dropDraft(newDraftKey(ws.id, rel, row.key));
-                setDraftAt(null);
+                setDraftAnchor(null);
                 commentsChanged(ws.id);
               })
             }

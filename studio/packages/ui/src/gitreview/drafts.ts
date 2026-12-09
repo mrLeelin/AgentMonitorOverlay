@@ -5,6 +5,7 @@ import { useCallback, useSyncExternalStore } from "react";
 // viewer's 文件 / 改动 (the rows move to other chunks, and React makes new boxes). Kept for the window's life.
 
 const texts = new Map<string, string>();
+const anchors = new Map<string, unknown>();
 const listeners = new Set<() => void>();
 
 function changed() {
@@ -31,6 +32,17 @@ export function setDraftText(key: string, text: string): void {
 
 export function dropDraft(key: string): void {
   if (texts.delete(key)) changed();
+}
+
+// The viewer remounts the editor when switching files, pack items or re-reading a file.
+export function useDraftAnchor<T>(key: string): readonly [T | null, (anchor: T | null) => void] {
+  const read = useCallback(() => (anchors.get(key) as T | undefined) ?? null, [key]);
+  const write = useCallback((anchor: T | null) => {
+    if (anchor === null) anchors.delete(key);
+    else anchors.set(key, anchor);
+    changed();
+  }, [key]);
+  return [useSyncExternalStore(subscribe, read, read), write];
 }
 
 /** Whether a saved comment is being edited (its box stays open wherever it is drawn again). */

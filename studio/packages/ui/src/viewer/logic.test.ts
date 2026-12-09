@@ -1,12 +1,18 @@
 import { describe, expect, it } from "vitest";
 import type { GitChangedFile, Workspace } from "@amo-studio/protocol";
-import { findChangedFile, linesLabel, parseViewerHash, projectOf, relativeIn, remoteLinkPath, viewerHash } from "./logic.js";
+import { fileReviewLocation, findChangedFile, linesLabel, parseViewerHash, projectOf, relativeIn, remoteLinkPath, viewerHash } from "./logic.js";
 import { resolveLink } from "./passages.js";
 
 const ws = (id: string, path: string, extra: Partial<Workspace> = {}): Workspace => ({ id, name: id, path, createdAt: "", ...extra });
 const changed = (path: string, extra: Partial<GitChangedFile> = {}): GitChangedFile => ({ path, status: "modified", additions: 1, deletions: 0, binary: false, ...extra });
 
 describe("the viewer's address", () => {
+  it("honors a new explicit range before restoring an unfinished draft on re-read", () => {
+    expect(fileReviewLocation(40, 42, 335, true)).toEqual({ line: 40, endLine: 42 });
+    expect(fileReviewLocation(40, 42, 335, false)).toEqual({ line: 335, endLine: 335 });
+    expect(fileReviewLocation(undefined, undefined, 335, true)).toEqual({ line: 335, endLine: 335 });
+    expect(fileReviewLocation(40, undefined, undefined, false)).toEqual({ line: 40, endLine: 40 });
+  });
   it("round-trips a file, its project, a range, the mode and the nonce", () => {
     const t = { path: "G:\\game\\a b\\Drop.cs", workspaceId: "w1", line: 12, endLine: 20, mode: "changes" as const, sessionId: "s-9", nonce: "4" };
     expect(parseViewerHash(viewerHash(t))).toEqual(t);

@@ -1045,6 +1045,9 @@ export type HostEvent = { seq: number } & (
   | {
       type: "viewpack.open";
       packId: Id;
+      sessionId?: Id;
+      /** Open without activating the window when requested by an agent. */
+      background?: boolean;
       at: Timestamp;
       /** The item this open added (or joined): shown first. */
       itemId?: Id;

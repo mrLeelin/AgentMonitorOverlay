@@ -47,6 +47,29 @@ async function api<T>(method: string, path: string, body?: unknown): Promise<{ s
   return { status: res.status, data: (await res.json()) as T };
 }
 const open = (body: unknown) => api<ReviewOpenResult & { error?: { message: string } }>("POST", "/api/review/open", body);
+
+it("carries the session from the formal file and view pack endpoints and identifies agent opens", async () => {
+  service.liveWindows = 1;
+  writeFileSync(join(root, "notes.txt"), "notes\n");
+  const ws = store.addWorkspace({ path: root, name: "routing" });
+  const task = store.createTask({ title: "routing", workspaceId: ws.id });
+  const a = await service.tasks.addSession(task.id, { profileId: "p-ds" });
+  const b = await service.tasks.addSession(task.id, { profileId: "p-ds" });
+  const file = { workspaceId: ws.id, mode: "file" as const, file: "notes.txt", sessionId: a.id };
+  expect((await open(file)).status).toBe(200);
+  await service.gitReview.openReview(file, { background: true });
+
+  const pack = { workspaceId: ws.id, items: [{ kind: "file", path: "notes.txt" }] };
+  expect((await api("POST", "/api/viewpacks", { ...pack, sessionId: b.id })).status).toBeLessThan(300);
+  await service.viewPacks.open(pack, { sessionId: b.id });
+
+  const reviews = events.filter((e) => e.type === "review.open");
+  expect(reviews.map(({ target }) => [target.sessionId, target.background])).toEqual([[a.id, undefined], [a.id, true]]);
+  const packs = events.filter((e) => e.type === "viewpack.open");
+  expect(packs.map((e) => [e.sessionId, e.background])).toEqual([[b.id, undefined], [b.id, true]]);
+  expect(packs[0]?.packId).toBe(packs[1]?.packId);
+});
+
 const run = (cwd: string, ...args: string[]) =>
   execFileSync("git", ["-c", "user.name=AMO Test", "-c", "user.email=amo@test.invalid", "-c", "commit.gpgsign=false", ...args], { cwd, encoding: "utf8", windowsHide: true }).trim();
 

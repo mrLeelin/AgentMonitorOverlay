@@ -414,7 +414,7 @@ export type RemotePush =
    * 远程 Reviewer (2026-11-02): an agent of the task opened a 查看包 (`packId`, at `itemId`) or a Review of the task's
    * project (`review`) for the person, in a turn this device's message started: it shows here. An older B ignores it.
    */
-  | { type: "open"; taskId: Id; sessionId: Id; packId?: Id; itemId?: Id; review?: import("./gitreview.js").ReviewOpenTarget }
+  | { type: "open"; taskId: Id; sessionId?: Id; background?: boolean; packId?: Id; itemId?: Id; review?: import("./gitreview.js").ReviewOpenTarget }
   /**
    * 远程额度 (2026-11-06): A's cached quota of the models the tasks granted to this device run on, all of it each time
    * (it replaces what B had). Sent when it changes, and again after B asks for its list or a task. Only to a device of

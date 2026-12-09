@@ -361,6 +361,8 @@ export interface ReviewOpenRequest {
 /** What the review window opens on, refs resolved to full ids. */
 export interface ReviewOpenTarget {
   workspaceId: string;
+  /** Open without activating the window when requested by an agent. */
+  background?: boolean;
   sessionId?: string;
   commit?: string;
   base?: string;

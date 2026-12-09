@@ -28,6 +28,8 @@ interface DiffViewProps {
   showSent: boolean;
   /** The row key a new comment is being written for. */
   draftAt: string | null;
+  /** Restore a draft without focusing it when navigation explicitly targets another line. */
+  focusDraft?(): boolean;
   /** Row index n / p moved to, or the line clicked. */
   active: number | null;
   busy: boolean;
@@ -154,6 +156,7 @@ export function Notes({ row, props }: { row: LineRow; props: LinesProps }) {
             busy={busy}
             store={key}
             anchor={row.key}
+            canFocus={props.focusDraft}
             onSave={(note) => onAdd(row, note)}
             onCancel={() => {
               dropDraft(key);
@@ -352,6 +355,7 @@ export function CommentDraft({
   anchor,
   initial = "",
   label = "批注内容",
+  canFocus,
   placeholder = "对这一行的意见或问题（Ctrl+Enter 保存）",
 }: {
   busy: boolean;
@@ -362,6 +366,7 @@ export function CommentDraft({
   /** The row it belongs to (`side:line`): a switch of view keeps this line in place. */
   anchor: string;
   initial?: string;
+  canFocus?: (() => boolean) | undefined;
   label?: string;
   placeholder?: string;
 }) {
@@ -371,7 +376,9 @@ export function CommentDraft({
     setDraftText(store, text);
   };
   const input = useRef<HTMLTextAreaElement>(null);
-  useEffect(() => input.current?.focus(), []);
+  useEffect(() => {
+    if (canFocus?.() !== false) input.current?.focus();
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps -- only focus on mount
   const save = () => note.trim() && onSave(note.trim());
   return (
     <form

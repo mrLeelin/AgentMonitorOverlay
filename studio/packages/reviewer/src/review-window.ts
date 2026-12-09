@@ -1,4 +1,5 @@
 import { BrowserWindow, ipcMain } from "electron";
+import { opensInBackground, presentPreview } from "./viewer-rules.js";
 import { sendMaximized } from "./window-controls.js";
 
 // The Git Review windows (S11-D): one ordinary window per project or session worktree. Opening the same review again
@@ -99,13 +100,10 @@ export function setupReviewWindows(options: ReviewWindowOptions): { closeAll(): 
     if (existing && !existing.isDestroyed()) {
       // Same project: the page follows the new hash (another session), and the window comes forward.
       void existing.webContents.executeJavaScript(`location.hash = ${JSON.stringify(t.hash)}`);
-      if (options.testMode) return;
-      if (existing.isMinimized()) existing.restore();
-      existing.show();
-      existing.focus();
+      presentPreview(existing, false, opensInBackground(target), options.testMode);
       return;
     }
-    const win = createReviewWindow(`${url}${t.hash}`, options);
+    const win = createReviewWindow(`${url}${t.hash}`, options, opensInBackground(target));
     windows.set(win, t.key);
     win.on("closed", () => windows.delete(win));
   };
@@ -130,7 +128,7 @@ export function setupReviewWindows(options: ReviewWindowOptions): { closeAll(): 
   };
 }
 
-function createReviewWindow(url: string, { preload, icon, testMode }: ReviewWindowOptions): BrowserWindow {
+function createReviewWindow(url: string, { preload, icon, testMode }: ReviewWindowOptions, background: boolean): BrowserWindow {
   const win = new BrowserWindow({
     width: 1280,
     height: 860,
@@ -154,7 +152,7 @@ function createReviewWindow(url: string, { preload, icon, testMode }: ReviewWind
   win.webContents.on("will-navigate", (event, target) => {
     if (new URL(target).origin !== origin) event.preventDefault();
   });
-  win.once("ready-to-show", () => (testMode ? win.showInactive() : win.show()));
+  win.once("ready-to-show", () => presentPreview(win, true, background, testMode));
   void win.loadURL(url);
   return win;
 }

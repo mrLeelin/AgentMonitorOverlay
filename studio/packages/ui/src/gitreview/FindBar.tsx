@@ -32,6 +32,16 @@ export interface FindBarProps {
   fromRow?(): number;
   /** A match was made current (the view may mark its line). */
   onCurrent?(row: number): void;
+  /** A sandboxed document owns its ranges and reports only the result count and position. */
+  frame?: {
+    openRequest: { selected: string } | null;
+    version: number;
+    count: number;
+    current: number;
+    search(query: string, caseSensitive: boolean): void;
+    step(dir: 1 | -1): void;
+    clear(): void;
+  };
 }
 
 const supported = () => typeof CSS !== "undefined" && "highlights" in CSS && typeof Highlight !== "undefined";
@@ -65,7 +75,7 @@ function rangeIn(nodes: readonly { node: Text; at: number }[], start: number, en
   return r;
 }
 
-export function FindBar({ active, container, texts, within, rowSelector, cellSelector, fromRow, onCurrent }: FindBarProps) {
+export function FindBar({ active, container, texts, within, rowSelector, cellSelector, fromRow, onCurrent, frame }: FindBarProps) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [caseSensitive, setCaseSensitive] = useState(false);
@@ -74,10 +84,36 @@ export function FindBar({ active, container, texts, within, rowSelector, cellSel
   const [pageNodes, setPageNodes] = useState<Text[]>([]);
   const [redraws, setRedraws] = useState(0);
   const input = useRef<HTMLInputElement>(null);
+  const external = !!frame;
+  const request = frame?.openRequest;
+  const version = frame?.version;
+  const searchFrame = frame?.search;
+  const clearFrame = frame?.clear;
 
   useEffect(() => {
     if (!active) setOpen(false);
   }, [active]);
+
+  const openSearch = (picked: string) => {
+    if (picked && !picked.includes("\n") && picked.length <= 200) setQuery(picked);
+    setOpen(true);
+    requestAnimationFrame(() => {
+      input.current?.focus();
+      input.current?.select();
+    });
+  };
+
+  useEffect(() => {
+    if (active && request) openSearch(request.selected);
+  }, [request]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (open && active) searchFrame?.(query, caseSensitive);
+  }, [open, active, query, caseSensitive, version, searchFrame]);
+
+  useEffect(() => {
+    if (open && active) return clearFrame;
+  }, [open, active, clearFrame]);
 
   // Ctrl+F opens the bar (with the selected text, when it is one line) and selects what it holds.
   useEffect(() => {
@@ -85,23 +121,17 @@ export function FindBar({ active, container, texts, within, rowSelector, cellSel
     const onKey = (e: KeyboardEvent) => {
       if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || e.key.toLowerCase() !== "f") return;
       e.preventDefault();
-      const picked = window.getSelection()?.toString() ?? "";
-      if (picked && !picked.includes("\n") && picked.length <= 200) setQuery(picked);
-      setOpen(true);
-      requestAnimationFrame(() => {
-        input.current?.focus();
-        input.current?.select();
-      });
+      openSearch(window.getSelection()?.toString() ?? "");
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [active]);
 
   useEffect(() => {
-    if (!open || texts) return;
+    if (!open || texts || external) return;
     const el = within ? container.current?.querySelector(within) : container.current;
     setPageNodes(el ? textNodes(el).map((n) => n.node) : []);
-  }, [open, texts, within, query, container, redraws]);
+  }, [open, texts, within, query, container, redraws, external]);
 
   const searched = useMemo(() => texts ?? pageNodes.map((n) => n.data), [texts, pageNodes]);
   const matches = useMemo(() => (open ? findMatches(searched, query, caseSensitive) : []), [open, searched, query, caseSensitive]);
@@ -121,7 +151,7 @@ export function FindBar({ active, container, texts, within, rowSelector, cellSel
   // streamed token and is read again whole each time — at most every PAGE_REDRAW_MS (2026-10-20).
   useEffect(() => {
     const el = container.current;
-    if (!open || !el) return;
+    if (!open || !el || external) return;
     let frame = 0;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const redraw = () => setRedraws((n) => n + 1);
@@ -135,7 +165,7 @@ export function FindBar({ active, container, texts, within, rowSelector, cellSel
       if (frame) cancelAnimationFrame(frame);
       clearTimeout(timer);
     };
-  }, [open, container, !texts]); // eslint-disable-line react-hooks/exhaustive-deps -- page text or rows
+  }, [open, container, !texts, external]); // eslint-disable-line react-hooks/exhaustive-deps -- page text or rows
 
   // Page text: the first text node not above the top of the view.
   const firstInView = () => {
@@ -178,7 +208,7 @@ export function FindBar({ active, container, texts, within, rowSelector, cellSel
 
   // Paint every match, and the current one on top.
   useLayoutEffect(() => {
-    if (!open || !supported()) return;
+    if (!open || external || !supported()) return;
     const cells = matches.length ? readCells() : null;
     const all = matches.flatMap((m) => rangesOf(m, cells));
     CSS.highlights.set(ALL, new Highlight(...all));
@@ -219,10 +249,11 @@ export function FindBar({ active, container, texts, within, rowSelector, cellSel
   }, [current, query, caseSensitive, open]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!open) return null;
-  const go = (dir: 1 | -1) => setCurrent((c) => stepMatch(matches.length, c, dir));
+  const count = frame?.count ?? matches.length;
+  const go = (dir: 1 | -1) => frame ? frame.step(dir) : setCurrent((c) => stepMatch(matches.length, c, dir));
   const close = () => {
     setOpen(false);
-    clearHighlights();
+    if (!external) clearHighlights();
   };
   return (
     <div className="find-bar" role="search" data-testid="find-bar">
@@ -246,15 +277,15 @@ export function FindBar({ active, container, texts, within, rowSelector, cellSel
         data-testid="find-input"
       />
       <span className="find-count" data-testid="find-count">
-        {query ? matchLabel(matches.length, current) : ""}
+        {query ? matchLabel(count, frame?.current ?? current) : ""}
       </span>
       <button type="button" className="icon-btn" aria-pressed={caseSensitive} title="区分大小写" onClick={() => setCaseSensitive((v) => !v)} data-testid="find-case">
         Aa
       </button>
-      <button type="button" className="icon-btn" title="上一个（Shift+Enter）" aria-label="上一个" disabled={!matches.length} onClick={() => go(-1)}>
+      <button type="button" className="icon-btn" title="上一个（Shift+Enter）" aria-label="上一个" disabled={!count} onClick={() => go(-1)}>
         ↑
       </button>
-      <button type="button" className="icon-btn" title="下一个（Enter）" aria-label="下一个" disabled={!matches.length} onClick={() => go(1)} data-testid="find-next">
+      <button type="button" className="icon-btn" title="下一个（Enter）" aria-label="下一个" disabled={!count} onClick={() => go(1)} data-testid="find-next">
         ↓
       </button>
       <button type="button" className="icon-btn" title="关闭（Esc）" aria-label="关闭查找" onClick={close}>

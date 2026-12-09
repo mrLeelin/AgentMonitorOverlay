@@ -68,7 +68,7 @@ export function gitReviewTools({ service, caller }: ToolContext): AmoTool[] {
         const { pack, merged } = await service.viewPacks.open({ workspaceId, items: [item] }, { sessionId: c.sessionId });
         return { packId: pack.id, title: pack.title, merged, note: "已在 Studio 里打开给人看；这不代表人已经看过或认可。" };
       }
-      return service.gitReview.openReview({ ...args, workspaceId, sessionId: c.sessionId });
+      return service.gitReview.openReview({ ...args, workspaceId, sessionId: c.sessionId }, { background: true });
     }),
   }];
 }

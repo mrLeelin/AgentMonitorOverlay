@@ -74,8 +74,18 @@ test("the wheel zooms a directly opened image in and out", async () => {
   await image.hover();
   const fitted = await width();
   await expect(fitButton).toBeDisabled();
+  await preview.getByTestId("image-zoom-copy").click();
+  const copied = () => app.evaluate(() => (globalThis as { __amoCopiedMessage?: { png?: string } }).__amoCopiedMessage?.png);
+  await expect.poll(copied).toMatch(/^iVBORw0KGgo/);
+  const original = Buffer.from((await copied())!, "base64");
+  expect(original.subarray(1, 4).toString()).toBe("PNG");
+  expect([original.readUInt32BE(16), original.readUInt32BE(20)]).toEqual([1600, 1200]);
   await screenshot(app, "studio", "viewer-file-image-fit", viewer, "viewer");
 
+  // After 复制 the pointer rests on the button bar; the wheel zooms only over the image stage.
+  const stage = preview.locator(".iz-stage");
+  await image.hover();
+  await expect.poll(() => stage.evaluate((el) => el.matches(":hover"))).toBe(true);
   await viewer.mouse.wheel(0, -120);
   await expect.poll(width).toBeGreaterThan(fitted);
   const enlarged = await width();
@@ -84,9 +94,9 @@ test("the wheel zooms a directly opened image in and out", async () => {
 
   await preview.getByRole("button", { name: "原始大小" }).click();
   await expect.poll(width).toBe(1600);
-  const stage = (await preview.locator(".iz-stage").boundingBox())!;
-  const x = stage.x + stage.width / 2;
-  const y = stage.y + stage.height / 2;
+  const box = (await stage.boundingBox())!;
+  const x = box.x + box.width / 2;
+  const y = box.y + box.height / 2;
   const imageLeft = () => image.evaluate((el) => el.getBoundingClientRect().left);
   const beforeDrag = await imageLeft();
   await viewer.mouse.move(x, y);
@@ -142,6 +152,11 @@ test("a picture of a rendered page shows enlarged over it, and ← brings the pa
 
   // A picture that is no link: what the page loaded (inlined), without the file's buttons; a click beside it closes it.
   await inFrame.locator("#inline").click();
+  await zoom.getByTestId("image-zoom-copy").click();
+  await expect.poll(async () => {
+    const png = Buffer.from((await app.evaluate(() => (globalThis as { __amoCopiedMessage?: { png?: string } }).__amoCopiedMessage?.png)) ?? "", "base64");
+    return png.length >= 24 ? [png.readUInt32BE(16), png.readUInt32BE(20)] : [];
+  }).toEqual([2, 2]);
   await expect(zoom).toContainText("内嵌的图");
   await expect(viewer.getByTestId("image-zoom-open")).toHaveCount(0);
   await zoom.click({ position: { x: 10, y: 200 } });

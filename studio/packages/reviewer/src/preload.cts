@@ -6,6 +6,7 @@ electron.contextBridge.exposeInMainWorld("amo", {
   app: "reviewer",
   host: (): Promise<{ url: string; token: string } | null> => electron.ipcRenderer.invoke("amo:host"),
   copyText: (text: string): Promise<void> => electron.ipcRenderer.invoke("amo:copy", text),
+  copyMessage: (input: { text: string; html: string; png?: Uint8Array }): Promise<void> => electron.ipcRenderer.invoke("amo:copy-message", input),
   openExternal: (url: string): Promise<void> => electron.ipcRenderer.invoke("amo:open-external", url),
   setMinWidth: (px: number): void => electron.ipcRenderer.send("amo:min-width", px),
   /** The window's own title bar buttons (2026-10-29: no system title bar, as in Studio). */

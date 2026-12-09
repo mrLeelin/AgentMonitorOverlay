@@ -1,9 +1,9 @@
 import { BrowserWindow, ipcMain } from "electron";
-import { viewerHash, ViewerSet } from "./viewer-rules.js";
+import { opensInBackground, presentPreview, viewerHash, viewerPreviewKey, ViewerSet } from "./viewer-rules.js";
 import { sendMaximized } from "./window-controls.js";
 
-// The viewer windows (查看器, stage 13): a file opened from a conversation (or a mark) shows in one preview window,
-// loaded with #viewer?path=…; opening another file reuses it. 固定 keeps that window, and the next file opens a new one.
+// Files and view packs from the same conversation share a preview window. 固定 keeps that window and frees
+// the preview slot for the next open.
 
 export interface ViewerWindowOptions {
   /** The UI's address (Host or dev server), once the Host is connected. */
@@ -16,6 +16,7 @@ export interface ViewerWindowOptions {
 /** Handles `amo:open-viewer`, `amo:viewer-pin` and `amo:viewer-state`; returns what closes the viewers with the workbench. */
 export function setupViewerWindows(options: ViewerWindowOptions): { closeAll(): void; open(target: unknown): void } {
   const set = new ViewerSet<BrowserWindow>();
+  const loading = new Map<BrowserWindow, { hash: string; background: boolean }>();
   let opened = 0;
 
   // Opened from a page (amo:open-viewer) or, in the AMO Reviewer program, by the main process itself (2026-10-23).
@@ -23,18 +24,39 @@ export function setupViewerWindows(options: ViewerWindowOptions): { closeAll(): 
     const hash = viewerHash(target, ++opened);
     const url = options.url();
     if (!hash || !url) return;
-    const reuse = set.target();
+    const key = viewerPreviewKey(hash);
+    const background = opensInBackground(target);
+    const reuse = set.target(key);
     if (reuse && !reuse.isDestroyed()) {
-      void reuse.webContents.executeJavaScript(`location.hash = ${JSON.stringify(hash)}`);
-      if (options.testMode) return;
-      if (reuse.isMinimized()) reuse.restore();
-      reuse.show();
-      reuse.focus();
+      const pending = loading.get(reuse);
+      if (pending) {
+        // A later agent update may change the content while the user's click is waiting to be shown.
+        loading.set(reuse, { hash, background: pending.background && background });
+        return;
+      }
+      updateHash(reuse, hash);
+      presentPreview(reuse, false, background, options.testMode);
       return;
     }
-    const win = createViewerWindow(`${url}${hash}`, options);
-    set.created(win);
-    win.on("closed", () => set.closed(win));
+    const win = createViewerWindow(options, new URL(url).origin);
+    set.created(win, key);
+    loading.set(win, { hash, background });
+    win.once("ready-to-show", () => {
+      const latest = loading.get(win);
+      if (!latest) return;
+      loading.delete(win);
+      if (latest.hash !== hash) updateHash(win, latest.hash);
+      presentPreview(win, true, latest.background, options.testMode);
+    });
+    win.on("closed", () => {
+      loading.delete(win);
+      set.closed(win);
+    });
+    void win.loadURL(`${url}${hash}`).catch(() => {
+      loading.delete(win);
+      set.closed(win);
+      if (!win.isDestroyed()) win.destroy();
+    });
   };
   ipcMain.handle("amo:open-viewer", (_event, target: unknown) => open(target));
 
@@ -56,7 +78,12 @@ export function setupViewerWindows(options: ViewerWindowOptions): { closeAll(): 
   };
 }
 
-function createViewerWindow(url: string, { preload, icon, testMode }: ViewerWindowOptions): BrowserWindow {
+function updateHash(win: BrowserWindow, hash: string): void {
+  // A window can close before Electron executes the hash update.
+  void win.webContents.executeJavaScript(`location.hash = ${JSON.stringify(hash)}`).catch(() => undefined);
+}
+
+function createViewerWindow({ preload, icon, testMode }: ViewerWindowOptions, origin: string): BrowserWindow {
   const win = new BrowserWindow({
     // 1060 (was 1000): room in the head for 置顶 left of 最小化 (2026-10-31, 问题 #3), so 文件 mode's buttons still fit.
     width: 1060,
@@ -76,12 +103,9 @@ function createViewerWindow(url: string, { preload, icon, testMode }: ViewerWind
     webPreferences: { preload, contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: !testMode },
   });
   sendMaximized(win);
-  const origin = new URL(url).origin;
   win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   win.webContents.on("will-navigate", (event, target) => {
     if (new URL(target).origin !== origin) event.preventDefault();
   });
-  win.once("ready-to-show", () => (testMode ? win.showInactive() : win.show()));
-  void win.loadURL(url);
   return win;
 }

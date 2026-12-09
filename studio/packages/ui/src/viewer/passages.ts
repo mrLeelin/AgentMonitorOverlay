@@ -1,4 +1,6 @@
 import type { GitCommentPoint } from "@amo-studio/protocol";
+import { FIND_MAX, findMatches, stepMatch } from "../gitreview/find.js";
+import { frameFind, type FrameFindCommand } from "./frameFind.js";
 import { passageKit, type PassageAnchor } from "./passageKit.js";
 
 // 渲染批注 (2026-10-28): what the viewer needs around a rendered file's passages — where a passage sits in the source,
@@ -122,6 +124,8 @@ export const headingSlug = (text: string) =>
 /** A message between the viewer and an HTML file's frame. */
 export type FrameMessage =
   | { type: "ready" }
+  | { type: "find-open"; selected: string }
+  | { type: "find-result"; count: number; current: number }
   | { type: "placed"; found: string[] }
   | { type: "select"; anchor: PassageAnchor | null; rect?: { left: number; top: number; right: number; bottom: number } }
   | { type: "hit"; id: string }
@@ -143,7 +147,7 @@ export type FrameMessage =
 /** A place to pin on the page: `n` is the label on its pin, `draft` the one being written. */
 export type PointMark = PassageAnchor & { id: string; n: string; point: GitCommentPoint; draft?: boolean };
 
-export type ToFrame = { type: "marks"; marks: Array<PassageAnchor & { id: string }>; points: PointMark[]; hot: string | null } | { type: "go"; id: string } | { type: "clear" } | { type: "selectAll" } | { type: "scrollTo"; y: number };
+export type ToFrame = FrameFindCommand | { type: "marks"; marks: Array<PassageAnchor & { id: string }>; points: PointMark[]; hot: string | null } | { type: "go"; id: string } | { type: "clear" } | { type: "selectAll" } | { type: "scrollTo"; y: number };
 
 /** Elements whose content is not markup: what is inside is left alone. */
 const RAW_TEXT = new Set(["script", "style", "textarea", "title", "xmp", "noscript", "iframe", "noembed", "noframes", "plaintext"]);
@@ -205,9 +209,16 @@ export function lineTags(html: string): string {
  * for what a sandboxed page lacks — storage (kept in memory) and the clipboard (through the viewer). Links leave the
  * frame through the viewer. Self-contained, as passageKit.
  */
-function frameMain(makeKit: typeof passageKit) {
+function frameMain(makeKit: typeof passageKit, makeFind: typeof frameFind, match: typeof findMatches, step: typeof stepMatch, maxFind: number) {
   const kit = makeKit();
   const post = (m: unknown) => parent.postMessage({ amoPassage: m }, "*");
+  const findText = makeFind(document, match, step, maxFind, (range) => {
+    const box = range.getBoundingClientRect();
+    if (box.top >= 0 && box.bottom <= innerHeight && box.left >= 0 && box.right <= innerWidth) return;
+    range.startContainer.parentElement?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    const moved = range.getBoundingClientRect();
+    window.scrollBy({ top: moved.top - innerHeight / 3, left: moved.left < 0 || moved.right > innerWidth ? moved.left - innerWidth / 3 : 0 });
+  });
   const w = window as unknown as Record<string, unknown>;
   for (const name of ["localStorage", "sessionStorage"]) {
     try {
@@ -253,7 +264,7 @@ function frameMain(makeKit: typeof passageKit) {
   let hot: string | null = null;
   const ranges = new Map<string, Range>();
   const style = document.createElement("style");
-  style.textContent = "::highlight(amo-passage){background:rgba(217,119,87,.30)}::highlight(amo-passage-hot){background:rgba(217,119,87,.62)}";
+  style.textContent = "::highlight(amo-passage){background:rgba(217,119,87,.30)}::highlight(amo-passage-hot){background:rgba(217,119,87,.62)}::highlight(amo-find){background:#ffe07d;color:#242018}::highlight(amo-find-current){background:#ff9e45;color:#242018}";
   const reg = () => (window as unknown as { CSS?: { highlights?: Map<string, unknown> } }).CSS?.highlights;
   const H = (window as unknown as { Highlight?: new (...r: Range[]) => unknown }).Highlight;
   function paint() {
@@ -455,9 +466,11 @@ function frameMain(makeKit: typeof passageKit) {
 
   window.addEventListener("message", (e) => {
     if (e.source !== parent) return;
-    const d = (e.data as { amoPassage?: { type: string; marks?: typeof marks; points?: PointMark[]; hot?: string | null; id?: string; y?: number } } | null)?.amoPassage;
+    const d = (e.data as { amoPassage?: ToFrame } | null)?.amoPassage;
     if (!d) return;
-    if (d.type === "marks") {
+    if (d.type === "find" || d.type === "find-step" || d.type === "find-clear") {
+      post({ type: "find-result", ...findText(d) });
+    } else if (d.type === "marks") {
       marks = d.marks ?? [];
       points = d.points ?? [];
       hot = d.hot ?? null;
@@ -509,6 +522,11 @@ function frameMain(makeKit: typeof passageKit) {
   );
   document.addEventListener("keyup", (e) => e.shiftKey && report());
   document.addEventListener("keydown", (e) => {
+    if (!e.defaultPrevented && (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "f") {
+      e.preventDefault();
+      post({ type: "find-open", selected: getSelection()?.toString().slice(0, 201) ?? "" });
+      return;
+    }
     if (!e.altKey || e.ctrlKey || e.shiftKey || e.metaKey || e.key !== "ArrowLeft" || e.defaultPrevented) return;
     e.preventDefault();
     post({ type: "back" });
@@ -566,7 +584,7 @@ function frameMain(makeKit: typeof passageKit) {
   document.addEventListener("DOMContentLoaded", () => post({ type: "ready" }));
 }
 
-const FRAME_SCRIPT = `<script>(${frameMain.toString()})(${passageKit.toString()})</script>`;
+const FRAME_SCRIPT = `<script>(${frameMain.toString()})(${passageKit.toString()},${frameFind.toString()},${findMatches.toString()},${stepMatch.toString()},${FIND_MAX})</script>`;
 
 /**
  * The HTML file as its frame gets it: our script first in <head>, before the page's own; its tags marked with their

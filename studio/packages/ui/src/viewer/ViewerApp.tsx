@@ -89,6 +89,7 @@ function ViewerPage({ link, state, target, remote }: { link: HostLink; state: St
   const [changesShown, setChangesShown] = useState(target.mode === "changes");
   const [rendered, setRendered] = useState(!target.line);
   const [reload, setReload] = useState(0);
+  const positionedOpens = useRef(new Set<string>());
   const [copied, setCopied] = useState(false);
   const head = useRef<HTMLElement>(null);
   useFitWidth(head);
@@ -295,6 +296,7 @@ function ViewerPage({ link, state, target, remote }: { link: HostLink; state: St
               line={target.line}
               endLine={target.endLine}
               openKey={openKey}
+              positionedOpens={positionedOpens}
               defaultSession={defaultSession}
               active={mode === "file"}
             />

@@ -162,7 +162,7 @@ export class GitReviewFeature extends Feature<"projects" | "remote" | "sessions"
    * Refs are branch names, tags, `HEAD~2` or ids; they are resolved here, so the window gets full ids. `sessionId` is
    * where 发回 sends the comments. The main window opens the review window when it receives the event.
    */
-  async openReview(input: Partial<ReviewOpenRequest>): Promise<ReviewOpenResult> {
+  async openReview(input: Partial<ReviewOpenRequest>, { background = false } = {}): Promise<ReviewOpenResult> {
     // 远程 Reviewer (2026-11-02): a turn a paired device started shows there — no window here is needed then.
     const asked = typeof input.sessionId === "string" && input.sessionId ? input.sessionId : null;
     if (!this.host.liveWindows && !this.f.remote.grants.showsElsewhere(asked)) throw new HostError("conflict", "AMO Studio 的窗口没有打开：先启动 AMO Studio，再打开 Review");
@@ -243,9 +243,9 @@ export class GitReviewFeature extends Feature<"projects" | "remote" | "sessions"
     if (!this.host.liveWindows && !route.to) throw new HostError("conflict", "AMO Studio 的窗口没有打开：先启动 AMO Studio，再打开 Review");
     const workspaceAdded = !workspace;
     workspace ??= this.f.projects.addWorkspace({ path: dir });
-    const target: ReviewOpenTarget = { workspaceId: workspace.id, ...resolved };
+    const target: ReviewOpenTarget = { workspaceId: workspace.id, ...resolved, ...(background ? { background } : {}) };
     this.publish({ type: "review.open", target, at: new Date().toISOString(), ...(route.here === "alsoMine" && route.taskId ? { onlyIfAlsoMine: route.taskId } : {}) });
-    if (sessionId) this.f.remote.grants.pushOpen(route, sessionId, { review: target });
+    if (sessionId) this.f.remote.grants.pushOpen(route, sessionId, { review: target }, background);
     return { target, workspaceAdded };
   }
 

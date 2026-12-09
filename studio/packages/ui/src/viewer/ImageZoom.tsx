@@ -1,4 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { showToast } from "../lib/toast.js";
+import { copyImage } from "./copyImage.js";
 
 export type ZoomedImage = {
   /** What the <img> loads. */
@@ -29,6 +31,7 @@ export function ImageZoom({ image, onClose }: { image: ZoomedImage; onClose?: ()
   const overlay = !!onClose;
   const box = useRef<HTMLDivElement>(null);
   const stage = useRef<HTMLDivElement>(null);
+  const bitmap = useRef<HTMLImageElement>(null);
   const [size, setSize] = useState<Size | null>(null);
   const [view, setView] = useState<View>(FIT);
   const [natural, setNatural] = useState<Size | null>(null);
@@ -132,6 +135,7 @@ export function ImageZoom({ image, onClose }: { image: ZoomedImage; onClose?: ()
           <div className="iz-broken" role="alert">这张图打不开：{image.name}</div>
         ) : (
           <img
+            ref={bitmap}
             className="iz-img"
             src={image.url}
             alt={image.name}
@@ -159,6 +163,17 @@ export function ImageZoom({ image, onClose }: { image: ZoomedImage; onClose?: ()
           {natural && (!overlay || view.scale !== 1) && (
             <button type="button" className="btn-ghost small" disabled={shown === 1} onClick={() => setView({ ...FIT, scale: 1 })}>
               原始大小
+            </button>
+          )}
+          {natural && !broken && (
+            <button type="button" className="btn-ghost small" data-testid="image-zoom-copy" onClick={() => {
+              if (!bitmap.current) return;
+              void copyImage(bitmap.current).then(
+                () => showToast({ text: "已复制图片" }),
+                (err: unknown) => showToast({ text: err instanceof DOMException && err.name === "SecurityError" ? "这张图片的来源限制了复制。" : err instanceof Error ? err.message : "无法复制图片。", error: true }),
+              );
+            }}>
+              复制图片
             </button>
           )}
           {image.open && (

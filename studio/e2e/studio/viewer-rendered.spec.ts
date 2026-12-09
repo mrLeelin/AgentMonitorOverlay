@@ -71,6 +71,30 @@ async function select(where: Page | Frame, root: string, words: string) {
 
 const painted = (where: Page | Frame) => where.evaluate(() => (CSS.highlights.get("amo-passage") as Set<Range> | undefined)?.size ?? 0);
 
+test("Ctrl+F in a sandboxed HTML frame finds visible text, steps, and clears", async () => {
+  studio = await launchStudio();
+  const { app, page } = studio;
+  const path = join(studio.workspace("find"), "index.html");
+  writeFileSync(path, '<!doctype html><button id="start">Focus</button><p>first Needle</p><p hidden>Needle</p><details><summary>Folded</summary><p>Needle</p></details><script>/* Needle */</script><div style="height:1800px"></div><p>last needle</p>');
+  const viewer = await openViewer(app, page, { path });
+  const iframe = viewer.getByTestId("viewer-html");
+  await expect(iframe).toHaveAttribute("sandbox", "allow-scripts");
+  const body = iframe.contentFrame().locator("body");
+  await body.locator("#start").press("Control+f");
+  const input = viewer.getByTestId("find-input");
+  await expect(input).toBeFocused();
+  await input.fill("needle");
+  await expect(viewer.getByTestId("find-count")).toContainText(/1\s*\/\s*共\s*2/);
+  await input.press("Enter");
+  await expect(viewer.getByTestId("find-count")).toContainText(/2\s*\/\s*共\s*2/);
+  await expect.poll(() => body.evaluate(() => scrollY)).toBeGreaterThan(1000);
+  await input.press("Shift+Enter");
+  await expect(viewer.getByTestId("find-count")).toContainText(/1\s*\/\s*共\s*2/);
+  await input.press("Escape");
+  await expect(input).toHaveCount(0);
+  await expect.poll(() => body.evaluate(() => CSS.highlights.has("amo-find") || CSS.highlights.has("amo-find-current"))).toBe(false);
+});
+
 test("local HTML over 2 MiB opens rendered and keeps the source preview limit", async () => {
   studio = await launchStudio();
   const { app, page } = studio;
@@ -255,6 +279,10 @@ test("a right click on an HTML page comments on that place: pinned, found again,
   await expect(draft).toContainText("「报告」 › 「3 风险」 › 表格第 2 行第 1 列「延期」");
   await expect(pins).toHaveText(["+"]);
   await draft.locator("textarea").fill("补上延期的原因");
+  await viewer.getByTestId("viewer-reload").click();
+  await expect(draft.locator("textarea")).toHaveValue("补上延期的原因");
+  await expect(draft).toContainText("表格第 2 行第 1 列「延期」");
+  await expect(pins).toHaveText(["+"]);
   await draft.locator("textarea").press("Control+Enter");
   await expect(notes).toHaveCount(1);
   await expect(pins).toHaveText(["1"]);

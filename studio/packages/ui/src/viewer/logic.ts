@@ -5,6 +5,11 @@ import { isCommon, REMOTE_TASK_FOLDER, type GitChangedFile, type Workspace } fro
 
 export type ViewerMode = "file" | "changes";
 
+export function fileReviewLocation(line: number | undefined, endLine: number | undefined, draftLine: number | undefined, freshOpen: boolean) {
+  if (draftLine && !(freshOpen && line)) return { line: draftLine, endLine: draftLine };
+  return line ? { line, endLine: Math.max(line, endLine ?? line) } : null;
+}
+
 /**
  * What a viewer window shows: a file (absolute, or relative to `workspaceId`), at a line or a range; or a 查看包
  * (`pack`, 2026-10-23: `path` is then "").
@@ -20,6 +25,8 @@ export interface ViewerTarget {
   mode?: ViewerMode;
   /** The session whose conversation opened it (S14-A): where comments written here go by default. */
   sessionId?: string;
+  /** The shell should show the request without activating the window. */
+  background?: boolean;
   /** Changes on every open (the shell sets it), so the same file opened again scrolls back to its line. */
   nonce?: string;
   /**
@@ -38,7 +45,7 @@ const int = (s: string | null): number | undefined => {
 
 /** The window's address: `#viewer?path=…&workspace=…&line=…&end=…&mode=…&session=…&n=…` (as the shell builds it). */
 export function viewerHash(t: ViewerTarget): string {
-  if (t.pack) return `#viewer?${new URLSearchParams({ pack: t.pack, ...(t.item ? { item: t.item } : {}), ...(t.remote ? { remote: t.remote } : {}), ...(t.nonce ? { n: t.nonce } : {}) }).toString()}`;
+  if (t.pack) return `#viewer?${new URLSearchParams({ pack: t.pack, ...(t.item ? { item: t.item } : {}), ...(t.sessionId ? { session: t.sessionId } : {}), ...(t.remote ? { remote: t.remote } : {}), ...(t.nonce ? { n: t.nonce } : {}) }).toString()}`;
   const q = new URLSearchParams({ path: t.path });
   if (t.workspaceId) q.set("workspace", t.workspaceId);
   if (t.line) {
@@ -60,7 +67,7 @@ export function parseViewerHash(hash: string): ViewerTarget | null {
   const q = new URLSearchParams(hash.slice("#viewer".length).replace(/^\?/, ""));
   const pack = q.get("pack");
   // 远程 Reviewer (2026-11-02): a remote task's pack (`remote` its task), read from the computer the task runs on.
-  if (pack) return { path: "", pack, ...(q.get("item") ? { item: q.get("item")! } : {}), ...(q.get("remote") ? { remote: q.get("remote")! } : {}), ...(q.get("n") ? { nonce: q.get("n")! } : {}) };
+  if (pack) return { path: "", pack, ...(q.get("item") ? { item: q.get("item")! } : {}), ...(q.get("session") ? { sessionId: q.get("session")! } : {}), ...(q.get("remote") ? { remote: q.get("remote")! } : {}), ...(q.get("n") ? { nonce: q.get("n")! } : {}) };
   const path = q.get("path");
   if (!path) return null;
   const workspaceId = q.get("workspace");

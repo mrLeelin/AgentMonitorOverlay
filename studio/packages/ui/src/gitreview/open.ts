@@ -6,10 +6,11 @@ import { reviewHash, type ReviewTarget } from "./logic.js";
 // Opening the Git Review window, and whether a project can be reviewed at all.
 
 type CommitTarget = Pick<ReviewTarget, "workspaceId" | "remote" | "worktreeSessionId"> & { commit: string };
-type ReviewBridge = { openReview?(target: ReviewTarget): Promise<void>; switchReview?(target: CommitTarget): Promise<void> };
+type ReviewOpenTarget = ReviewTarget & { background?: boolean };
+type ReviewBridge = { openReview?(target: ReviewOpenTarget): Promise<void>; switchReview?(target: CommitTarget): Promise<void> };
 
 /** Opens (or brings forward) the project's review window; outside Electron, the same page in a new tab. */
-export function openReview(target: ReviewTarget): void {
+export function openReview(target: ReviewOpenTarget): void {
   const bridge = window.amo as ReviewBridge | undefined;
   if (bridge?.openReview) void bridge.openReview(target);
   else window.open(`${location.pathname}${location.search}${reviewHash(target)}`, "_blank");

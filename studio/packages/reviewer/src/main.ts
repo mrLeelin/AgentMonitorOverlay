@@ -1,4 +1,4 @@
-import { app, BrowserWindow, clipboard, ipcMain, Menu, nativeTheme, shell } from "electron";
+import { app, BrowserWindow, clipboard, ClipboardItem, ipcMain, Menu, nativeTheme, shell } from "electron";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -72,10 +72,10 @@ function onHostEvent(e: HostEvent): void {
   if (Date.now() - Date.parse((e as { at?: string }).at ?? "") > 60_000) return;
   if (e.type === "review.open") {
     const t = e.target;
-    if (t.mode === "file" && t.file) viewers.open({ path: t.file, workspaceId: t.workspaceId, ...(t.line !== undefined ? { line: t.line } : {}), ...(t.endLine !== undefined ? { endLine: t.endLine } : {}) });
+    if (t.mode === "file" && t.file) viewers.open({ path: t.file, workspaceId: t.workspaceId, sessionId: t.sessionId, background: t.background, line: t.line, endLine: t.endLine });
     else reviews.open({ ...t, nonce: `ext-${e.seq}` });
   } else if (e.type === "viewpack.open") {
-    viewers.open({ path: "", pack: e.packId, ...(e.itemId ? { item: e.itemId } : {}) });
+    viewers.open({ path: "", pack: e.packId, item: e.itemId, sessionId: e.sessionId, background: e.background });
   }
 }
 
@@ -119,6 +119,19 @@ async function start(): Promise<void> {
     // Tests run side by side: they record what would be copied instead of taking the person's clipboard.
     if (testMode) ((globalThis as { __reviewerCopied?: string[] }).__reviewerCopied ??= []).push(String(text));
     else clipboard.writeText(String(text));
+  });
+  ipcMain.handle("amo:copy-message", async (_event, input: unknown) => {
+    const value = input as { text?: unknown; html?: unknown; png?: unknown } | null;
+    if (value?.text !== "" || value.html !== "" || !(value.png instanceof Uint8Array) || value.png.byteLength > 32 * 1024 * 1024) {
+      throw new Error("Invalid image clipboard payload");
+    }
+    const png = new Uint8Array(value.png);
+    const item = new ClipboardItem({ "image/png": new Blob([png], { type: "image/png" }) });
+    if (testMode) {
+      Object.assign(globalThis, { __reviewerCopiedImage: Buffer.from(await (await item.getType("image/png")).arrayBuffer()).toString("base64") });
+      return;
+    }
+    await clipboard.write([item]);
   });
   ipcMain.handle("amo:open-external", (_event, url: string) => (/^https?:\/\//.test(String(url)) ? shell.openExternal(String(url)) : undefined));
   // The pages draw their own title bars and window buttons (2026-10-29).

@@ -256,10 +256,20 @@ function reopenTarget(item: ToolItem): { pack: string } | { review: NonNullable<
  * The Review a review_open call opened, again. A remote task's (远程 Reviewer, 2026-11-02): its project there, read
  * through this Host — a file (mode=file) in the remote viewer.
  */
-function reopenReview(review: NonNullable<ReturnType<typeof reviewTargetOf>>, remoteTask: string | undefined): void {
-  if (remoteTask && review.mode === "file" && review.file)
-    return openViewer({ path: remoteProjectPath(review.file), remote: remoteTask, ...(review.line ? { line: review.line, ...(review.endLine ? { endLine: review.endLine } : {}) } : {}) });
-  openReview({ ...review, nonce: `again-${Date.now()}`, ...(remoteTask ? { remote: remoteTask } : {}) });
+function reopenReview(review: NonNullable<ReturnType<typeof reviewTargetOf>>, sessionId: string, remoteTask: string | undefined): void {
+  if (review.mode === "file" && review.file) {
+    openViewer({
+      path: remoteTask ? remoteProjectPath(review.file) : review.file,
+      workspaceId: review.workspaceId,
+      remote: remoteTask,
+      sessionId,
+      line: review.line,
+      endLine: review.endLine,
+      background: false,
+    });
+    return;
+  }
+  openReview({ ...review, sessionId, remote: remoteTask, background: false, nonce: `again-${Date.now()}` });
 }
 
 /** Opens again what the agent opened for the person; shown on the call's row, and beside its folded group. */
@@ -269,12 +279,12 @@ function ReopenButton({ item }: { item: ToolItem }) {
   const remoteTask = useFileLinks()?.remoteTask;
   if (!target) return null;
   return "pack" in target ? (
-    <button type="button" className="pr-link pr-pack" onClick={() => openViewer({ path: "", pack: target.pack, ...(remoteTask ? { remote: remoteTask } : {}) })} title="再打开这个查看包" data-testid="tool-open-pack">
+    <button type="button" className="pr-link pr-pack" onClick={() => openViewer({ path: "", pack: target.pack, sessionId: item.sessionId, remote: remoteTask, background: false })} title="再打开这个查看包" data-testid="tool-open-pack">
       <IconOpenWindow />
       打开查看包
     </button>
   ) : (
-    <button type="button" className="pr-link pr-pack" onClick={() => reopenReview(target.review, remoteTask)} title="再打开 agent 打开过的这个 Review" data-testid="tool-open-review">
+    <button type="button" className="pr-link pr-pack" onClick={() => reopenReview(target.review, item.sessionId, remoteTask)} title="再打开 agent 打开过的这个 Review" data-testid="tool-open-review">
       <IconOpenWindow />
       打开 Review
     </button>

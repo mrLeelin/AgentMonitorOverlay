@@ -76,7 +76,7 @@ export class ViewPacksFeature extends Feature<"remote"> {
       }
       if (list.length > MAX_VIEW_ITEMS) throw new HostError("bad_request", `a pack holds at most ${MAX_VIEW_ITEMS} items`);
       const pack: ViewPack = { ...latest, ...(title ? { title } : {}), items: list, updatedAt: at };
-      return { pack: this.save(pack, first, route), merged: true };
+      return { pack: this.save(pack, first, route, !!from.sessionId), merged: true };
     }
     const withIds = items.map((item) => ({ ...item, id: newId("vi") }) as ViewItem);
     const pack: ViewPack = {
@@ -88,7 +88,7 @@ export class ViewPacksFeature extends Feature<"remote"> {
       createdAt: at,
       updatedAt: at,
     };
-    return { pack: this.save(pack, withIds[0]!.id, route), merged: false };
+    return { pack: this.save(pack, withIds[0]!.id, route, !!from.sessionId), merged: false };
   }
 
   /** An item shown as a diff the Host works out (a proposal). */
@@ -102,12 +102,12 @@ export class ViewPacksFeature extends Feature<"remote"> {
   }
 
   /** Stores the pack and asks the workbench to show it at `itemId` (what this open added or joined). */
-  private save(pack: ViewPack, itemId: Id | null, route: ReturnType<RemoteGrants["openRoute"]>): ViewPack {
+  private save(pack: ViewPack, itemId: Id | null, route: ReturnType<RemoteGrants["openRoute"]>, background: boolean): ViewPack {
     this.store.putViewPack(pack);
     this.publish({ type: "viewpack.upserted", pack });
     // A turn a paired device started: here only where 「我也关心」 is ticked (the window decides).
-    this.publish({ type: "viewpack.open", packId: pack.id, at: pack.updatedAt, ...(itemId ? { itemId } : {}), ...(route.here === "alsoMine" && route.taskId ? { onlyIfAlsoMine: route.taskId } : {}) });
-    if (pack.sessionId) this.f.remote.grants.pushOpen(route, pack.sessionId, { packId: pack.id, ...(itemId ? { itemId } : {}) });
+    this.publish({ type: "viewpack.open", packId: pack.id, at: pack.updatedAt, ...(pack.sessionId ? { sessionId: pack.sessionId } : {}), ...(background ? { background } : {}), ...(itemId ? { itemId } : {}), ...(route.here === "alsoMine" && route.taskId ? { onlyIfAlsoMine: route.taskId } : {}) });
+    if (pack.sessionId) this.f.remote.grants.pushOpen(route, pack.sessionId, { packId: pack.id, ...(itemId ? { itemId } : {}) }, background);
     return pack;
   }
 }

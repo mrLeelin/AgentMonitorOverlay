@@ -357,9 +357,19 @@ export class RemoteCopies {
         // computer started — shown here (A tells only the device whose turn it was).
         const t = this.store.getTask(p.taskId);
         if (!t?.remote || !same(t.remote, peer) || t.remote.state !== "active" || t.archivedAt) return;
+        const sessionId = typeof p.sessionId === "string" && /^[\w-]{1,80}$/.test(p.sessionId) ? p.sessionId : undefined;
+        const session = sessionId ? this.store.getSession(sessionId) : undefined;
+        // A new session's open can arrive before its mirror. A known ID must belong to this grant.
+        if (session && (session.taskId !== t.id || session.runtime !== "remote" || session.archivedAt)) return;
+        const identity = sessionId ? { sessionId } : {};
+        const background = typeof p.background === "boolean" ? { background: p.background } : {};
         const at = new Date().toISOString();
-        if (typeof p.packId === "string") this.publish({ type: "viewpack.open", packId: p.packId, at, ...(typeof p.itemId === "string" ? { itemId: p.itemId } : {}), remote: t.id });
-        else if (p.review && typeof p.review.workspaceId === "string") this.publish({ type: "review.open", target: { ...p.review, remote: t.id }, at });
+        if (typeof p.packId === "string") this.publish({ type: "viewpack.open", packId: p.packId, at, ...(typeof p.itemId === "string" ? { itemId: p.itemId } : {}), remote: t.id, ...identity, ...background });
+        else if (p.review && typeof p.review.workspaceId === "string") {
+          const { sessionId: _sessionId, background: reviewBackground, ...review } = p.review;
+          const intent = typeof p.background === "boolean" ? background : reviewBackground === true ? { background: true } : {};
+          this.publish({ type: "review.open", target: { ...review, remote: t.id, ...identity, ...intent }, at });
+        }
         return;
       }
       case "delta":

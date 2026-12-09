@@ -195,11 +195,11 @@ export function App() {
         if (e.onlyIfAlsoMine && !readIds(ALSO_MINE_KEY).includes(e.onlyIfAlsoMine)) return;
         const remote = e.target.remote;
         if (remote && e.target.mode === "file" && e.target.file) {
-          openViewer({ path: remoteProjectPath(e.target.file), remote, ...(e.target.line ? { line: e.target.line, ...(e.target.endLine ? { endLine: e.target.endLine } : {}) } : {}) });
+          openViewer({ path: remoteProjectPath(e.target.file), remote, sessionId: e.target.sessionId, background: e.target.background, line: e.target.line, endLine: e.target.endLine });
           return;
         }
         if (e.target.mode === "file" && e.target.file) {
-          openViewer({ path: e.target.file, workspaceId: e.target.workspaceId, sessionId: e.target.sessionId, line: e.target.line, endLine: e.target.endLine });
+          openViewer({ path: e.target.file, workspaceId: e.target.workspaceId, sessionId: e.target.sessionId, background: e.target.background, line: e.target.line, endLine: e.target.endLine });
           return;
         }
         openReview({ ...e.target, nonce: `ext-${e.seq}` });
@@ -222,7 +222,7 @@ export function App() {
       onHostEvent((e) => {
         if (e.type !== "viewpack.open" || Date.now() - Date.parse(e.at) > 60_000) return;
         if (e.onlyIfAlsoMine && !readIds(ALSO_MINE_KEY).includes(e.onlyIfAlsoMine)) return;
-        openViewer({ path: "", pack: e.packId, ...(e.itemId ? { item: e.itemId } : {}), ...(e.remote ? { remote: e.remote } : {}) });
+        openViewer({ path: "", pack: e.packId, item: e.itemId, remote: e.remote, sessionId: e.sessionId, background: e.background });
       }),
     [],
   );

@@ -1,7 +1,7 @@
 import { execFile, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
-import { readFile, stat } from "node:fs/promises";
+import { open, stat } from "node:fs/promises";
 import { dirname, extname, isAbsolute, join, normalize, relative, sep } from "node:path";
 import { MAX_HTML_PREVIEW_BYTES, MAX_TEXT_FILE_BYTES, PAGE_ASSET_TYPES, PREVIEW_IMAGE_TYPES, PREVIEW_VIDEO_TYPES, type GitEditorOpenResult, type GitEditorState, type Id, type OpenInApp, type OpenInApps, type OpenInRequest, type OpenInResult, type PageBase, type TextFile } from "@amo-studio/protocol";
 import { HostError } from "../../core/shared.js";
@@ -100,14 +100,29 @@ export class OpenInFeature extends Feature {
     const info = await stat(path).catch(() => null);
     if (!info) throw new HostError("not_found", `${path} does not exist`);
     if (info.isDirectory()) throw new HostError("bad_request", `${path} is a folder`);
+    if (!info.isFile()) throw new HostError("bad_request", `${path} is not a regular file`);
     const base = { path, size: info.size, modifiedAt: info.mtime.toISOString() };
     const max = htmlPreview && /^\.html?$/i.test(extname(path)) ? MAX_HTML_PREVIEW_BYTES : MAX_TEXT_FILE_BYTES;
     if (info.size > max) return { ...base, tooLarge: true };
-    const data = await readFile(path);
-    base.size = data.byteLength;
-    if (base.size > max) return { ...base, tooLarge: true };
-    const text = decode(data);
-    return text === null ? { ...base, binary: true } : { ...base, text };
+    const file = await open(path, "r").catch((err: NodeJS.ErrnoException) => {
+      if (err.code === "ENOENT") throw new HostError("not_found", `${path} does not exist`);
+      if (err.code === "EISDIR") throw new HostError("bad_request", `${path} is a folder`);
+      throw err;
+    });
+    try {
+      const chunks: Buffer[] = [];
+      let size = 0;
+      // Read one byte beyond the limit to catch a file that grows after stat.
+      for await (const chunk of file.createReadStream({ start: 0, end: max, autoClose: false })) {
+        chunks.push(chunk);
+        size += chunk.length;
+      }
+      if (size > max) return { ...base, size: Math.max(size, (await file.stat()).size), tooLarge: true };
+      const text = decode(Buffer.concat(chunks, size));
+      return text === null ? { ...base, size, binary: true } : { ...base, size, text };
+    } finally {
+      await file.close();
+    }
   }
 
   /** An image or video for a local preview. */

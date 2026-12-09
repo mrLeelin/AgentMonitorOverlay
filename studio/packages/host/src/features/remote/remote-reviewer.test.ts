@@ -105,6 +105,78 @@ async function grantedWithPack() {
 }
 
 describe("远程 Reviewer through two Hosts", () => {
+  it("routes remote file and pack opens by session, preserves intent and sends comments to their own conversations", async () => {
+    const { a, b, toB } = await paired();
+    const dir = tempDir("routing");
+    writeFileSync(join(dir, "notes.txt"), "notes\n");
+    const ws = a.store.addWorkspace({ path: dir, name: "routing" });
+    const { task } = await a.service.tasks.createTask({ title: "routing", workspaceId: ws.id });
+    const first = await a.service.tasks.addSession(task.id, { profileId: "p" });
+    const second = await a.service.tasks.addSession(task.id, { profileId: "p" });
+    a.remote.grant(task.id, toB);
+    await until(() => b.store.getSession(second.id), Boolean, "B has the session copies");
+
+    const opens: HostEvent[] = [];
+    const local: HostEvent[] = [];
+    b.service.on("event", (e: HostEvent) => {
+      if (e.type === "viewpack.open" || e.type === "review.open") opens.push(e);
+    });
+    a.service.on("event", (e: HostEvent) => {
+      if (e.type === "viewpack.open" || e.type === "review.open") local.push(e);
+    });
+    for (const session of [first, second]) {
+      await b.service.sessions.sendMessage(session.id, "show notes");
+      await until(() => a.store.listItems(session.id).some((i) => i.type === "agent" && !i.streaming), Boolean, "A replies to B");
+    }
+
+    const file = { workspaceId: ws.id, mode: "file" as const, file: "notes.txt", sessionId: first.id };
+    await a.service.gitReview.openReview(file, { background: true });
+    const input = { workspaceId: ws.id, items: [{ kind: "file", path: "notes.txt" }] };
+    const { pack } = await a.service.viewPacks.open(input, { sessionId: second.id });
+    await a.service.gitReview.openReview(file);
+    await a.service.viewPacks.open({ ...input, sessionId: second.id });
+    await until(() => opens.length, (count) => count === 4, "B receives both paths and intents");
+    const reviews = opens.filter((e) => e.type === "review.open");
+    const packs = opens.filter((e) => e.type === "viewpack.open");
+    expect(reviews.map((e) => e.target)).toMatchObject([true, false].map((background) => ({ ...file, remote: task.id, background })));
+    expect(packs).toMatchObject([true, false].map((background) => ({ packId: pack.id, sessionId: second.id, remote: task.id, background })));
+    expect(opens.every((e) => !("onlyIfAlsoMine" in e))).toBe(true);
+    expect(local).toHaveLength(4);
+    expect(local.every((e) => "onlyIfAlsoMine" in e && e.onlyIfAlsoMine === task.id)).toBe(true);
+
+    const base = `/api/workspaces/${ws.id}/review-comments`;
+    const view = (path: string, body: unknown) => b.remote.view(task.id, "POST", path, new URLSearchParams(), body);
+    for (const [i, sessionId] of [reviews[0]!.target.sessionId, packs[0]!.sessionId].entries()) {
+      const note = `routing comment ${i}`;
+      await view(base, { range: "file", path: "notes.txt", side: "new", line: 1, lineText: "notes", note });
+      const sent = await view(`${base}/send`, { sessionId });
+      expect(sent).toMatchObject({ sent: [{ note, sessionId, state: "sent" }] });
+      await until(() => a.store.listItems(sessionId!).some((item) => item.type === "user" && item.text.includes(note)), Boolean, "A gets the comment in its conversation");
+    }
+
+    const peer = b.state().peers[0]!;
+    const apply = (body: Record<string, unknown>) => b.remote.copies.apply(peer, { type: "open", taskId: task.id, ...body });
+    apply({ packId: pack.id });
+    apply({ review: file });
+    expect(opens.slice(4)).toMatchObject([{ type: "viewpack.open", remote: task.id }, { type: "review.open", target: { remote: task.id } }]);
+    expect(opens[4]).not.toHaveProperty("sessionId");
+    expect(opens[4]).not.toHaveProperty("background");
+    expect(opens[5]).not.toHaveProperty("target.sessionId");
+    apply({ packId: pack.id, sessionId: "s-awaiting-mirror", background: true });
+    expect(opens[6]).toMatchObject({ type: "viewpack.open", remote: task.id, sessionId: "s-awaiting-mirror", background: true });
+    await expect(view(`${base}/send`, { sessionId: "s-awaiting-mirror" })).rejects.toThrow("只能发到这个远程任务自己的对话里");
+
+    const wrongTask = await b.service.tasks.createTask({ title: "wrong task" });
+    const wrongSession = await b.service.tasks.addSession(wrongTask.task.id, { profileId: "p" });
+    apply({ packId: pack.id, sessionId: wrongSession.id });
+    apply({ review: file, sessionId: wrongSession.id });
+    b.remote.copies.apply({ ...peer, device: "other-peer" }, { type: "open", taskId: task.id, packId: pack.id, sessionId: second.id });
+    expect(opens).toHaveLength(7);
+    b.remote.copies.revokeCopy(task.id, "test revoke");
+    apply({ packId: pack.id, sessionId: second.id });
+    expect(opens).toHaveLength(7);
+  });
+
   it("B reads A's pack, git and named files through rt.view; a picture by rt.file", async () => {
     const { b, task, pack, ws } = await grantedWithPack();
     const none = new URLSearchParams();

@@ -79,7 +79,9 @@ test("comments in the viewer's 文件 mode survive switching views, keep their p
   const line336 = (await code.locator('[data-line="new:336"]').boundingBox())!;
   expect(Math.round(line336.y)).toBe(Math.round(line335.y + line335.height));
   const box = (await float.boundingBox())!;
-  expect(box.y).toBeGreaterThanOrEqual(line335.y + line335.height);
+  // Right under the line, at most 1 CSS px of subpixel layout off (measured 313.55 against a line bottom of 314).
+  expect(Math.abs(box.y - (line335.y + line335.height))).toBeLessThanOrEqual(1);
+  expect(Math.round((await code.locator('[data-line="new:336"]').boundingBox())!.y)).toBe(Math.round(line336.y));
   const corner = (await float.getByTestId("comment-float-resize").boundingBox())!;
   await viewer.mouse.move(corner.x + 7, corner.y + 7);
   await viewer.mouse.down();
@@ -94,6 +96,27 @@ test("comments in the viewer's 文件 mode survive switching views, keep their p
   await viewer.getByTestId("viewer-mode-file").click();
   await expect(code.getByTestId("comment-draft").locator("textarea")).toHaveValue("这个值从哪来");
   expect(await inView(viewer, '.vw-review [data-testid="comment-draft"]')).toBe(true);
+  await viewer.getByTestId("viewer-reload").click();
+  await expect(code.locator('[data-anchor="new:335"] textarea')).toHaveValue("这个值从哪来");
+  expect(await inView(viewer, '[data-line="new:335"]')).toBe(true);
+  await page.evaluate((target) => (window as unknown as { amo: { openViewer(t: unknown): Promise<void> } }).amo.openViewer(target),
+    { path: join(dir, "big.lua"), workspaceId: ws.id, line: 40, endLine: 42, sessionId: session.id });
+  await expect(code.locator('.gr-line.marked[data-line="new:40"]')).toBeVisible();
+  expect(await inView(viewer, '[data-line="new:40"]')).toBe(true);
+  await expect(code.locator('.gr-line.marked[data-line="new:42"]')).toBeVisible();
+  await expect(code.locator('[data-anchor="new:335"] textarea')).not.toBeFocused();
+  const other = join(dir, "other.lua");
+  writeFileSync(other, "return 1\n");
+  await page.evaluate((target) => (window as unknown as { amo: { openViewer(t: unknown): Promise<void> } }).amo.openViewer(target),
+    { path: other, workspaceId: ws.id, sessionId: session.id });
+  await expect(viewer.getByTestId("viewer-name")).toHaveText("other.lua");
+  await expect(code).toContainText("return 1");
+  await expect(code.getByTestId("comment-draft")).toHaveCount(0);
+  await viewer.getByTestId("viewer-back").click();
+  await expect(viewer.getByTestId("viewer-name")).toHaveText("big.lua");
+  await expect(code.locator('[data-anchor="new:335"] textarea')).toHaveValue("这个值从哪来");
+  await viewer.getByTestId("viewer-reload").click();
+  await expect(code.locator('[data-anchor="new:335"] textarea')).toHaveValue("这个值从哪来");
   await code.getByTestId("comment-draft").locator("textarea").press("Control+Enter");
   await expect(code.getByTestId("review-comment")).toContainText("这个值从哪来");
   // The send bar shows with the drafts, at the conversation that opened the file.
@@ -169,4 +192,34 @@ test("comments in the viewer's 文件 mode survive switching views, keep their p
   await viewer.locator(".vw-review").getByTestId("review-copy").click();
   await expect.poll(() => studio!.app.evaluate(() => (globalThis as { __amoCopied?: string[] }).__amoCopied?.at(-1) ?? "")).toMatch(/^文件批注：[\s\S]*big\.lua:335/);
   await expect(viewer.locator(".vw-review").getByTestId("review-copy")).toHaveCount(0);
+});
+
+test("a pack file draft is restored on its original line after switching items", async () => {
+  studio = await launchStudio();
+  const dir = studio.workspace("pack");
+  writeFileSync(join(dir, "first.lua"), "local item = 1\nreturn item\n");
+  writeFileSync(join(dir, "second.lua"), "return 2\n");
+  const ws = await studio.api<Workspace>("POST", "/api/workspaces", { path: dir });
+  const { session } = await studio.api<{ task: Task; session: Session }>("POST", "/api/tasks", {
+    title: "查看包草稿",
+    workspaceId: ws.id,
+    firstSession: { profileId: "codex-mock", text: "查看两个文件" },
+  });
+  const opened = studio.app.waitForEvent("window");
+  await studio.api("POST", "/api/viewpacks", {
+    sessionId: session.id,
+    title: "两个文件",
+    items: [{ kind: "file", path: "first.lua" }, { kind: "file", path: "second.lua" }],
+  });
+  const viewer = await opened;
+  const entries = viewer.getByTestId("viewpack-entry");
+  await entries.filter({ hasText: "first.lua" }).click();
+  const code = viewer.getByTestId("viewer-code");
+  await code.locator('[data-line="new:2"]').getByTestId("add-comment").click();
+  await code.getByTestId("comment-draft").locator("textarea").fill("保留第二行的草稿");
+  await entries.filter({ hasText: "second.lua" }).click();
+  await expect(code).toContainText("return 2");
+  await expect(code.getByTestId("comment-draft")).toHaveCount(0);
+  await entries.filter({ hasText: "first.lua" }).click();
+  await expect(code.locator('[data-anchor="new:2"] textarea')).toHaveValue("保留第二行的草稿");
 });

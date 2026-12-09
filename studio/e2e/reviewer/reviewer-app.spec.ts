@@ -70,6 +70,20 @@ test("a local video opens and plays directly in standalone Reviewer", async () =
   await expect.poll(() => video.evaluate((el: HTMLVideoElement) => el.currentTime)).toBeGreaterThan(0.1);
 });
 
+test("standalone Reviewer copies an image at its original size", async () => {
+  root = mkdtempSync(join(tmpdir(), "amo-reviewer-e2e-"));
+  const name = "image.png";
+  writeFileSync(join(root, name), "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFklEQVR4nGP4z8DAwMDAxMDAwMDAAAANHQEDasKb6QAAAABJRU5ErkJggg==", "base64");
+  const launched = programLaunch("reviewer", MAIN);
+  app = await _electron.launch({ executablePath: launched.executablePath, args: [...launched.args, root, "--mode", "file", "--file", name], env: cleanEnv(join(root, "home")) });
+  const viewer = await windowAt(app, "reviewer.html#viewer");
+  await viewer.getByTestId("image-zoom-copy").click();
+  const copied = () => app!.evaluate(() => (globalThis as { __reviewerCopiedImage?: string }).__reviewerCopiedImage);
+  await expect.poll(copied).toMatch(/^iVBORw0KGgo/);
+  const png = Buffer.from((await copied())!, "base64");
+  expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([2, 2]);
+});
+
 test("started with a folder it reviews its changes; comments are copied; amo-review --reviewer opens a file; no bookmarks", async () => {
   root = mkdtempSync(join(tmpdir(), "amo-reviewer-e2e-"));
   const home = join(root, "home");

@@ -622,8 +622,8 @@ ${taskId}`, ask, () => answerView({ host: this.ctx.host, task, root }, ask)));
   }
 
   /** Tells the device `openRoute` named what was opened (a pack, or a Review of the task's project). */
-  pushOpen(route: ReturnType<RemoteGrants["openRoute"]>, sessionId: Id, what: { packId: Id; itemId?: Id } | { review: ReviewOpenTarget }): void {
-    if (route.taskId && route.to) this.push(route.to, { type: "open", taskId: route.taskId, sessionId, ...what });
+  pushOpen(route: ReturnType<RemoteGrants["openRoute"]>, sessionId: Id, what: { packId: Id; itemId?: Id } | { review: ReviewOpenTarget }, background?: boolean): void {
+    if (route.taskId && route.to) this.push(route.to, { type: "open", taskId: route.taskId, sessionId, ...(background === undefined ? {} : { background }), ...what });
   }
 
   /**

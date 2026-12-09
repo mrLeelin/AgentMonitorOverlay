@@ -61,23 +61,23 @@ export type Loaded = { state: "loading" } | { state: "ok"; file: TextFile } | { 
 
 /** The file's text from the Host; `enabled` false asks nothing (media, or a change shown instead). */
 export function useTextFile(link: HostLink, file: FileRef, enabled: boolean, reload: number | string, htmlPreview = false): Loaded {
-  const [loaded, setLoaded] = useState<Loaded>({ state: "loading" });
+  const request = useMemo(() => ({ link, file: { path: file.path, ...(file.workspaceId ? { workspaceId: file.workspaceId } : {}) }, htmlPreview }), [link, file.path, file.workspaceId, enabled, reload, htmlPreview]);
+  const [result, setResult] = useState<{ request: typeof request; loaded: Loaded } | null>(null);
   useEffect(() => {
     if (!enabled) return;
     let live = true;
-    setLoaded({ state: "loading" });
-    readTextFile(link, file, htmlPreview)
-      .then((f) => live && setLoaded({ state: "ok", file: f }))
+    readTextFile(request.link, request.file, request.htmlPreview)
+      .then((f) => live && setResult({ request, loaded: { state: "ok", file: f } }))
       .catch((err: unknown) => {
         if (!live) return;
         const message = err instanceof HostApiError && err.status === 404 ? "找不到这个文件，可能已被删除或移动。" : err instanceof HostApiError ? err.message : String(err);
-        setLoaded({ state: "error", message });
+        setResult({ request, loaded: { state: "error", message } });
       });
     return () => {
       live = false;
     };
-  }, [link, file.path, file.workspaceId, enabled, reload, htmlPreview]); // eslint-disable-line react-hooks/exhaustive-deps
-  return loaded;
+  }, [request, enabled]);
+  return enabled && result?.request === request ? result.loaded : { state: "loading" };
 }
 
 /** Whether the loaded file is Markdown text, which can show rendered or as source. */

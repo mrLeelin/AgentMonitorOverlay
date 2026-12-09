@@ -25,7 +25,8 @@ export function openViewer(target: Omit<ViewerTarget, "nonce">): void {
     void b.openViewer(target);
     return;
   }
-  window.open(`${location.pathname}${location.search}${viewerHash({ ...target, nonce: String(Date.now()) })}`, PREVIEW_TAB);
+  const name = target.sessionId ? `${PREVIEW_TAB}-${target.remote ?? "local"}:${target.sessionId}` : PREVIEW_TAB;
+  window.open(`${location.pathname}${location.search}${viewerHash({ ...target, nonce: String(Date.now()) })}`, name);
 }
 
 /** 固定 this viewer window: the next file opens in a new one. Resolves whether it is pinned now. */

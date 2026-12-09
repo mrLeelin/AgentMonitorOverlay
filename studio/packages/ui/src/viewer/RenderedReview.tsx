@@ -12,7 +12,7 @@ import { highlightsSupported } from "../review/highlights.js";
 import { FloatBox } from "../review/FloatBox.js";
 import { CommentDraft } from "../gitreview/DiffView.js";
 import { commentsChanged, SendBar, useReviewComments } from "../gitreview/comments.js";
-import { dropDraft, editDraftKey, newDraftKey, setDraftText, useEditing } from "../gitreview/drafts.js";
+import { dropDraft, editDraftKey, newDraftKey, setDraftText, useDraftAnchor, useEditing } from "../gitreview/drafts.js";
 import { FindBar } from "../gitreview/FindBar.js";
 import { isSelectAllKey, typingIn, useSelectAll } from "../gitreview/selectAll.js";
 import { relativeIn, remoteLinkPath } from "./logic.js";
@@ -110,12 +110,16 @@ export function RenderedReview({ link, workspace, file, kind, active, remote, se
   /** 位置批注 (2026-10-28): the menu of a right click on an HTML page. */
   const [menu, setMenu] = useState<{ x: number; y: number; line: number; point: GitCommentPoint; near: PassageAnchor; selection: PassageAnchor | null } | null>(null);
   /** Words, or a place (with its element's line) and the words nearest it; `at`: where its box opens in the pane. */
-  const [draft, setDraft] = useState<(PassageAnchor & { point?: GitCommentPoint; line?: number; at: PanePoint }) | null>(null);
+  const draftKey = newDraftKey(ws?.id ?? "", rel ?? "", "passage");
+  const [draft, setDraft] = useDraftAnchor<PassageAnchor & { point?: GitCommentPoint; line?: number; at: PanePoint; scrollY: number }>(draftKey);
   const [busy, setBusy] = useState(false);
   const pane = useRef<HTMLDivElement>(null);
   /** Rendered Markdown, which scrolls itself. */
   const doc = useRef<HTMLDivElement>(null);
   const frame = useRef<HTMLIFrameElement>(null);
+  const [findOpen, setFindOpen] = useState<{ selected: string } | null>(null);
+  const [findVersion, setFindVersion] = useState(0);
+  const [findResult, setFindResult] = useState({ count: 0, current: -1 });
   const list = useRef<HTMLDivElement>(null);
   const mdRanges = useRef(new Map<string, Range>());
   const marksKey = mine.map((c) => c.id).join("|");
@@ -124,7 +128,7 @@ export function RenderedReview({ link, workspace, file, kind, active, remote, se
   /** How far the HTML page is scrolled (its frame reports it), for 返回 to bring it back there. */
   const frameY = useRef(0);
   /** Where 返回 left this file, put back once it is drawn. */
-  const restoreY = useRef(takeScroll(file.path));
+  const restoreY = useRef(takeScroll(file.path) ?? draft?.scrollY ?? null);
   useEffect(() => readScrollWith(() => ({ path: file.path, y: kind === "html" ? frameY.current : (doc.current?.scrollTop ?? 0) })), [file.path, kind]);
   useLayoutEffect(() => {
     if (kind !== "markdown" || restoreY.current === null || !doc.current) return;
@@ -224,7 +228,9 @@ export function RenderedReview({ link, workspace, file, kind, active, remote, se
   }, [link, file.path, kind, !!remote]); // eslint-disable-line react-hooks/exhaustive-deps
   const base = remote ? remoteFileUrl(remote.host ?? link, remote.key, `${remote.rel.includes("/") ? remote.rel.slice(0, remote.rel.lastIndexOf("/") + 1) : ""}`) : (localBase ?? null);
   const srcDoc = useMemo(() => (kind === "html" ? frameDoc(text, base) : ""), [kind, text, base]);
-  const toFrame = (m: ToFrame) => frame.current?.contentWindow?.postMessage({ amoPassage: m }, "*");
+  const toFrame = useCallback((m: ToFrame) => frame.current?.contentWindow?.postMessage({ amoPassage: m }, "*"), []);
+  const searchFrame = useCallback((query: string, caseSensitive: boolean) => toFrame({ type: "find", query, caseSensitive }), [toFrame]);
+  const clearFrame = useCallback(() => toFrame({ type: "find-clear" }), [toFrame]);
   const anchorOf = (p: PassageAnchor) => ({ quote: p.quote, prefix: p.prefix, suffix: p.suffix });
   const sendMarks = () =>
     toFrame({
@@ -329,6 +335,8 @@ export function RenderedReview({ link, workspace, file, kind, active, remote, se
       const m = (e.data as { amoPassage?: FrameMessage } | null)?.amoPassage;
       if (!m) return;
       if (m.type === "ready") latest.current.sendMarks();
+      else if (m.type === "find-open" && typeof m.selected === "string") setFindOpen({ selected: m.selected.slice(0, 201) });
+      else if (m.type === "find-result" && Number.isInteger(m.count) && Number.isInteger(m.current)) setFindResult({ count: m.count, current: m.current });
       else if (m.type === "placed") setFound(new Set(m.found));
       else if (m.type === "scroll") {
         if (typeof m.y === "number") frameY.current = m.y;
@@ -386,7 +394,6 @@ export function RenderedReview({ link, workspace, file, kind, active, remote, se
     el.scrollTop += top - el.clientHeight / 3;
   }
 
-  const draftKey = newDraftKey(ws?.id ?? "", rel ?? "", "passage");
   const save = (note: string) =>
     ws &&
     rel !== null &&
@@ -434,6 +441,13 @@ export function RenderedReview({ link, workspace, file, kind, active, remote, se
     <div className="vw-rendered" data-testid="viewer-rendered" data-kind={kind}>
       <div className="vw-rendered-main">
         <div className="vw-rendered-doc" ref={pane}>
+          {kind === "html" && localBase !== undefined && (
+            <FindBar
+              active={active && !zoom}
+              container={pane}
+              frame={{ openRequest: findOpen, version: findVersion, ...findResult, search: searchFrame, clear: clearFrame, step: (dir) => toFrame({ type: "find-step", dir }) }}
+            />
+          )}
           {kind === "markdown" ? (
             <>
               <FindBar active={active} container={doc} />
@@ -471,6 +485,7 @@ export function RenderedReview({ link, workspace, file, kind, active, remote, se
               srcDoc={srcDoc}
               onLoad={() => {
                 sendMarks();
+                setFindVersion((n) => n + 1);
                 // 返回 (2026-11-06): where the page was left, once its pictures are in (the frame's load waits for them).
                 if (restoreY.current !== null) {
                   toFrame({ type: "scrollTo", y: restoreY.current });
@@ -490,7 +505,7 @@ export function RenderedReview({ link, workspace, file, kind, active, remote, se
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => {
                 dropDraft(draftKey);
-                setDraft({ ...pick.anchor, at: { x: pick.x, y: pick.y } });
+                setDraft({ ...pick.anchor, at: { x: pick.x, y: pick.y }, scrollY: kind === "html" ? frameY.current : (doc.current?.scrollTop ?? 0) });
                 setPick(null);
               }}
               data-testid="passage-add"
@@ -512,7 +527,7 @@ export function RenderedReview({ link, workspace, file, kind, active, remote, se
                     title: "在这个位置钉一个点写意见；复制出去时写明它在源码里的行和附近的文字",
                     run: () => {
                       dropDraft(draftKey);
-                      setDraft({ ...menu.near, point: menu.point, line: menu.line, at: inPane(menu) });
+                      setDraft({ ...menu.near, point: menu.point, line: menu.line, at: inPane(menu), scrollY: frameY.current });
                     },
                   },
                   menu.selection && {
@@ -520,7 +535,7 @@ export function RenderedReview({ link, workspace, file, kind, active, remote, se
                     key: "S",
                     run: () => {
                       dropDraft(draftKey);
-                      setDraft({ ...menu.selection!, at: inPane(menu) });
+                      setDraft({ ...menu.selection!, at: inPane(menu), scrollY: frameY.current });
                     },
                   },
                 ],

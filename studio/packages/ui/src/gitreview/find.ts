@@ -12,17 +12,14 @@ export interface FindMatch {
 export const FIND_MAX = 5000;
 
 /** Every match of `query` in `texts`, row by row, left to right; none for an empty query. */
-export function findMatches(texts: readonly string[], query: string, caseSensitive = false): FindMatch[] {
+export function findMatches(texts: readonly string[], query: string, caseSensitive = false, limit = FIND_MAX): FindMatch[] {
   if (!query) return [];
-  const q = caseSensitive ? query : query.toLowerCase();
+  const pattern = new RegExp(query.replace(/[.*+?^$(){}|[\]\\]/g, "\\$&"), caseSensitive ? "gu" : "giu");
   const out: FindMatch[] = [];
   for (let row = 0; row < texts.length; row++) {
-    const t = caseSensitive ? texts[row]! : texts[row]!.toLowerCase();
-    let at = t.indexOf(q);
-    while (at >= 0) {
-      out.push({ row, start: at, end: at + q.length });
-      if (out.length >= FIND_MAX) return out;
-      at = t.indexOf(q, at + q.length);
+    for (const hit of texts[row]!.matchAll(pattern)) {
+      out.push({ row, start: hit.index, end: hit.index + hit[0].length });
+      if (out.length >= limit) return out;
     }
   }
   return out;
