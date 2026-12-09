@@ -946,7 +946,13 @@ export interface DecisionRequest {
   routedToTaskId?: Id | null;
   /** Absent on older requests, which are kept in Studio. External posting requires explicit opt-in. */
   audience?: "local" | "plane-requester";
-  planeDelivery?: { state: "pending" | "posted" } | { state: "failed"; error: string };
+  /**
+   * reviewerId/reviewerName: the Gorilla member the question @-es, recorded before posting; only their reply answers it, and a
+   * repost @-es them again even if the card's requester changed. confirmed means a receipt or a read proved the comment was
+   * sent, so it is never posted again. sentAt is recorded before each POST, including the one permitted repost, and reposted
+   * records that the retry was spent. Every attempted POST counts and gets five minutes of read-only reconciliation (2026-12-09).
+   */
+  planeDelivery?: ({ state: "pending" | "posted" } | { state: "failed"; error: string }) & { reviewerId?: string; reviewerName?: string; confirmed?: true; sentAt?: Timestamp; reposted?: true };
 }
 
 /** One quota window of a subscription (e.g. GPT's 5-hour and weekly limits). */

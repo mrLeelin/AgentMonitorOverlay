@@ -7,8 +7,8 @@
 // session_archive (2026-11-01, 问题 #6): only sessions the caller itself started, so putting them away is as free as starting them.
 // session_send (2026-11-01): the same sessions; telling them more is as free as starting them.
 export const BOT_GROUP_ASK_TOOL = "bot_group_ask";
-export const PLANE_BOT_ORDERS_TOOL = "plane_bot_orders";
-export const PLANE_BOT_FEEDBACK_TOOL = "plane_bot_feedback";
+export const PLANE_BOT_ORDERS_TOOL = "team_bot_orders";
+export const PLANE_BOT_FEEDBACK_TOOL = "team_bot_feedback";
 export function botConversationTool(name: string): boolean {
   return name === BOT_GROUP_ASK_TOOL || name === PLANE_BOT_ORDERS_TOOL || name === PLANE_BOT_FEEDBACK_TOOL;
 }
@@ -27,7 +27,7 @@ export const LEAD_MANAGEMENT_TOOLS = [
   "context_save", "context_publish", "context_apply", "context_adopt",
   "task_plan_propose", "task_describe", "task_message", "mailbox_send", "mailbox_read", "decision_request",
   "task_submit_result", "task_review_result", "task_decision_answer",
-  "plane_unity_verification",
+  "team_unity_verification",
   "task_update", "task_set_lead", "task_manager_set", "task_network_access", "task_note_add", "handoff_submit", "checklist_check", "topic_doc_write",
   "canvas_group_create", "canvas_depend", "canvas_color", "canvas_place", "canvas_arrange", "canvas_move",
   "canvas_items_post", "canvas_item_update", "canvas_callout", "canvas_callout_close",

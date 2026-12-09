@@ -343,7 +343,7 @@ test("Bot reception settings show and save message and Plane intake independentl
   const tabs = settings.getByRole("navigation", { name: "Bot 设置分区" });
   const reception = tabs.getByRole("button", { name: "接收与接单", exact: true });
   const messages = settings.getByRole("switch", { name: "接收消息", exact: true });
-  const intake = settings.getByRole("switch", { name: "接收 Plane 工单", exact: true });
+  const intake = settings.getByRole("switch", { name: "接收 猩球工单", exact: true });
 
   await expect(status).toContainText("消息开启");
   await expect(status).toContainText("接单开启");
@@ -403,7 +403,7 @@ test("Bot reception settings show and save message and Plane intake independentl
   await panel.getByRole("button", { name: "Bot 设置", exact: true }).click();
   await panel.getByRole("button", { name: "接收与接单", exact: true }).click();
   await expect(panel.getByRole("switch", { name: "接收消息", exact: true })).toBeChecked();
-  await expect(panel.getByRole("switch", { name: "接收 Plane 工单", exact: true })).not.toBeChecked();
+  await expect(panel.getByRole("switch", { name: "接收 猩球工单", exact: true })).not.toBeChecked();
 });
 
 test("autosave preserves a Bot document updated outside Settings", async () => {

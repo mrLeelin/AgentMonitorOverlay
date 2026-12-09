@@ -97,7 +97,7 @@ export function TeamBoardDetail({ ticket, name = null, viewerId, writable, allow
     <div className="tb-between"><h3>{ticket.title}</h3><div className="tb-row"><BoardStatus status={ticket.status} />{onClose && <button type="button" className="tb-button" onClick={onClose}>关闭</button>}</div></div>
     <p className="tb-meta">提出人 {ticket.creator} · 执行者 {ticket.assignee ?? "未指派"}</p>
     <p className="tb-text">{ticket.description}</p>
-    <div className="tb-row">{extra}{onOpenOriginal && <button className="tb-button" type="button" onClick={onOpenOriginal}>在 Plane 打开原单</button>}{(["deliver", "accept", "return", "withdraw", "note"] as const).filter(usable).map((next) => <button className={`tb-button${next === "deliver" || next === "accept" ? " tb-primary" : ""}`} type="button" key={next} disabled={busy} onClick={() => { setError(""); setAction?.(next); }}>{ACTION[next]}</button>)}</div>
+    <div className="tb-row">{extra}{onOpenOriginal && <button className="tb-button" type="button" onClick={onOpenOriginal}>打开原单</button>}{(["deliver", "accept", "return", "withdraw", "note"] as const).filter(usable).map((next) => <button className={`tb-button${next === "deliver" || next === "accept" ? " tb-primary" : ""}`} type="button" key={next} disabled={busy} onClick={() => { setError(""); setAction?.(next); }}>{ACTION[next]}</button>)}</div>
     {error && <p className="tb-error" role="alert">{error}</p>}
     {action && usable(action) && <form className="tb-form tb-divider" key={action} onSubmit={(event) => void submit(event)}>
       <label>{action === "deliver" ? "处理说明（选填）" : action === "note" ? "评论" : action === "withdraw" ? "撤回说明（选填）" : "验收评论（选填）"}<textarea name="text" maxLength={6000} /></label>

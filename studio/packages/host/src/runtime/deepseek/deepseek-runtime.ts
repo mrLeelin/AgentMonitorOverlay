@@ -68,7 +68,7 @@ export class DeepSeekRuntime extends RuntimeBase implements SessionRuntimeApi {
     if (input.resumeFrom) throw fail("API 直连不能接续外部客户端会话。");
     const options = await this.validOptions(input.profileId, newChatOptions(this.store, input.taskId, input.profileId, "deepseek", input.options));
     input.beforeStart?.();
-    const session = this.createSession({ id: input.leadSessionId, taskId: input.taskId, topicId: input.topicId, parentId: null, kind: "main", profileId: input.profileId, workspaceId: input.workspace.id, ...(input.cwd ? { cwd: input.cwd } : {}), title: input.title ?? "", runtimeRef: randomUUID(), options }, input.supplementalInstructions);
+    const session = this.createSession({ id: input.leadSessionId ?? input.chatSessionId, taskId: input.taskId, topicId: input.topicId, parentId: null, kind: "main", profileId: input.profileId, workspaceId: input.workspace.id, ...(input.cwd ? { cwd: input.cwd } : {}), title: input.title ?? "", runtimeRef: randomUUID(), options }, input.supplementalInstructions);
     if (session.taskId && this.store.getTask(session.taskId)?.lead) this.store.setKv(`deepseek-lead-readonly:${session.id}`, session.runtimeRef!);
     if (input.developerInstructions || input.supplementalInstructions) this.store.setKv(instructionsKey(session.id), [input.developerInstructions, input.supplementalInstructions].filter(Boolean).join("\n\n"));
     if (input.text) await this.sendMessage(session.id, input.text, [], { purpose: input.firstMessagePurpose, beforeDispatch: input.beforeDispatch, confirmedEarly: input.confirmedEarly });

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { planeTicketChatJobId } from "@amo-studio/protocol";
 import { isManagedBy, projectWorkspaces, remoteHeldTasks, selectLeadRoutingGroup, supportsLeadRuntime, type Annotation, type ApprovalDecision, type ChecklistItem, type GorillaBoardReference, type ModelProfile, type Session, type SessionOptions, type SubsessionSetup, type Task, type TaskColumn, type TodoView, type Topic, type Workspace } from "@amo-studio/protocol";
 import { call, HostApiError, type HostLink, type Passage } from "../host/client.js";
 import { useSessionItems } from "../host/useSessionItems.js";
@@ -142,6 +143,7 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
 
   const session = own.find((s) => s.id === selected) ?? null;
   const chatBot = inBotWorkspace && session?.kind === "main" && !session.parentId ? ownerBot : undefined;
+  const ticketChatTitle = session && planeTicketChatJobId(session.id) ? session.title : undefined;
   // The session looked at here, for coming back to this task after a restart (shell/lastPlace).
   useEffect(() => {
     if (session) rememberSession(task.id, session.id);
@@ -741,9 +743,9 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
         <div className="thread-col">
           {chatBot ? (
             <div className="thread-head bot-chat-head" data-testid="thread-head">
-              <span className="bot-identity bot-chat-identity" title={chatBot.name}>
+              <span className="bot-identity bot-chat-identity" title={ticketChatTitle ? `${chatBot.name} · ${ticketChatTitle}` : chatBot.name}>
                 <BotAvatar name={chatBot.name} avatar={chatBot.avatar} size={20} />
-                <span className="bot-chat-name">{chatBot.name}</span>
+                <span className="bot-chat-name">{chatBot.name}{ticketChatTitle && ` · ${ticketChatTitle}`}</span>
               </span>
             </div>
           ) : session && (

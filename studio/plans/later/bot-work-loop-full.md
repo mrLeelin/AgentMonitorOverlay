@@ -152,7 +152,7 @@ Bot 会话新增一组 AMO 工具，为此要放宽 `mcp/tools.ts:55–98` 的�
 - **会话：** 送进发起会话的收件箱，沿用 `report()`（`bots/service.ts:836`）。
 - **群组：** 发在原群。
 - **Plane：** 写原单评论，按答复编号防重。
-  - 现有覆盖层只认 `result-UUID` 格式的外部编号（`integrations/plane/amo_team_board.py:669–682`）。答复编号用 UUID 套这个格式，不改覆盖层。
+  - 现有覆盖层只认 `result-UUID` 格式的外部编号（已移除的 Plane 接口）。答复编号用 UUID 套这个格式，不改覆盖层。
   - 覆盖层不支持时，用 Plane 标准评论接口。响应不明时，先查原单上有没有这条评论，再决定要不要重发。
 - **Webhook：** 中转保存结果，供调用方查询；进入终态后不能再改（`relay/src/bot-webhooks.ts:80–86`）。所以只交一次最终结论。
 

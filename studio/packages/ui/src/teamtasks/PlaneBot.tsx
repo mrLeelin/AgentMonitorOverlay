@@ -21,7 +21,7 @@ import "./plane-bot.css";
 const status: Record<PlaneBotJob["state"], string> = {
   queued: "已接单，排队中", planning: "Bot 正在分析", "awaiting-approval": "计划待确认", starting: "正在启动执行任务", declined: "已放弃",
   executing: "Bot 已进入独立工作树", "awaiting-user": "需要你答复或授权", paused: "执行已暂停", review: "等待人工验收",
-  sending: "已验收，正在回写 Plane", sent: "已回写 Plane 评论", failed: "Bot 执行失败", archived: "工单已归档",
+  sending: "已验收，正在回写猩球", sent: "已提交猩球验收", failed: "Bot 执行失败", archived: "工单已归档",
 };
 
 function writebackFailed(job: Pick<PlaneBotJob, "state" | "error" | "failureStage">, taskDone = false): boolean {
@@ -30,20 +30,20 @@ function writebackFailed(job: Pick<PlaneBotJob, "state" | "error" | "failureStag
 
 export function planeBotStatus(job: Pick<PlaneBotJob, "state" | "error" | "failureStage" | "mode" | "baseDrift" | "requesterReview" | "awaitingRequester" | "unityFailure" | "archiveReason" | "manualIntake" | "rootTaskId">, taskDone = false): string {
   const archiveReason = planeBotArchiveReason(job);
-  if (archiveReason === "requester-confirmed") return "发起人已评论验收通过，可以归档";
-  if (archiveReason === "done") return "Plane 原单已进入 Done，可以归档";
-  if (archiveReason === "cancelled") return "Plane 原单已进入 Cancelled，可以归档";
-  if (archiveReason === "original-archived") return "Plane 原单已归档，可以归档本地专题";
-  if (archiveReason === "original-missing") return "在 Plane 原项目中已找不到原单，可以归档本地专题";
+  if (archiveReason === "requester-confirmed") return "发起人已验收通过，可以归档";
+  if (archiveReason === "done") return "猩球原单已完成，可以归档";
+  if (archiveReason === "cancelled") return "猩球原单已取消，可以归档";
+  if (archiveReason === "original-archived") return "猩球原单已归档，可以归档本地专题";
+  if (archiveReason === "original-missing") return "在 猩球原项目中已找不到原单，可以归档本地专题";
   if (job.state === "sent" && job.requesterReview === "waiting") return "已通知发起人，等待验收";
-  if (job.state === "awaiting-user" && job.awaitingRequester) return "已发 Plane，等发起人回复";
+  if (job.state === "awaiting-user" && job.awaitingRequester) return "已发猩球，等发起人回复";
   if (planeBotNeedsReplan(job)) return "项目基准已变化，需要重新分析";
   if (job.unityFailure && job.state === "awaiting-user") return "验收未通过，等待答复";
   if (job.unityFailure && job.state === "executing") return "验收未通过，机器人正在返工";
   if (job.unityFailure && job.state === "failed") return "Unity 验收未通过";
   if (job.manualIntake && job.state === "review") return "请到工程中验收";
   if (job.manualIntake && job.state === "executing") return "机器人正在处理";
-  if (writebackFailed(job, taskDone)) return job.mode === "managed" ? "已验收，回写待处理" : "交付已验收，Plane 回写失败";
+  if (writebackFailed(job, taskDone)) return job.mode === "managed" ? "已验收，回写待处理" : "交付已验收，猩球回写失败";
   if (job.mode === "managed" && job.state === "executing") return job.baseDrift ? "基准已变化，等待重新批准" : "机器人带队";
   return status[job.state];
 }
@@ -62,7 +62,7 @@ export function PlaneBotExecutionLocation({ job }: { job: PlaneBotJob }) {
 
 export function PlaneBotWritebackHistory({ job }: { job: PlaneBotJob }) {
   return !!job.writebackHistory?.length && <details className="plane-bot-writeback">
-    <summary>Plane 回写记录 · {job.writebackHistory.length} 项</summary>
+    <summary>猩球回写记录 · {job.writebackHistory.length} 项</summary>
     <ul>{job.writebackHistory.map((receipt) => <li key={receipt.resultId}>
       <code>{receipt.resultId}</code> · {receipt.state === "sent" ? <>评论 <code>{receipt.commentId}</code></> : "回执待核对"}
       {receipt.state === "sent" && receipt.sentAt && <> · <time dateTime={receipt.sentAt}>{new Date(receipt.sentAt).toLocaleString()}</time></>}
@@ -273,7 +273,7 @@ export function PlaneBotIntakeDialog({ link, item, source, viewerId, projects, p
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [job, setJob, reloadJob] = useLiveResource<PlaneBotJob | null>({
-    load: () => call(link, "GET /api/team-board/plane/work-items/:id/bot", { id: item.id }, undefined, { source }),
+    load: () => call(link, "GET /api/team-board/gorilla/cards/:id/bot", { id: item.id }, undefined, { source }),
     initial: null, reset: true, reloadDelay: 80,
     reloadOn: (event): boolean => event.type === "plane.bot.changed" && event.itemId === item.id
       || (event.type === "data.purged" && !!(job?.taskId ?? job?.rootTaskId) && event.taskIds.includes((job?.taskId ?? job?.rootTaskId)!)) || planeBotCheckChanged(job, event),
@@ -325,8 +325,8 @@ export function PlaneBotIntakeDialog({ link, item, source, viewerId, projects, p
     try {
       const updated = await action();
       setJob(updated);
-      if (openConversation && updated.manualIntake && !updated.error && updated.botTaskId) {
-        onOpen(updated.botTaskId, updated.botSessionId ?? undefined);
+      if (openConversation && updated.manualIntake && !updated.error && updated.botTaskId && updated.botSessionId) {
+        onOpen(updated.botTaskId, updated.botSessionId);
       }
     }
     catch (cause) { setError(teamBoardMessage(cause)); }
@@ -334,12 +334,12 @@ export function PlaneBotIntakeDialog({ link, item, source, viewerId, projects, p
   };
   const start = () => update(async () => {
     if (!job && beforeStart) await beforeStart({ botId, workspaceId, useWorktree, ...(startBranch ? { startBranch } : {}) });
-    return call(link, "POST /api/team-board/plane/work-items/:id/bot", { id: item.id }, {
+    return call(link, "POST /api/team-board/gorilla/cards/:id/bot", { id: item.id }, {
       source, viewerId, botId, workspaceId, ...(!job ? { useWorktree, ...(startBranch ? { startBranch } : {}) } : {}),
     });
   }, true);
-  const approve = (planHash: string, execution?: PlaneBotExecutionChoice) => update(() => call(link, "POST /api/team-board/plane/work-items/:id/bot/approve", { id: item.id }, { source, viewerId, planHash, ...(execution ? { execution } : {}) }));
-  const decline = (planHash: string) => update(() => call(link, "POST /api/team-board/plane/work-items/:id/bot/decline", { id: item.id }, { source, viewerId, planHash }));
+  const approve = (planHash: string, execution?: PlaneBotExecutionChoice) => update(() => call(link, "POST /api/team-board/gorilla/cards/:id/bot/approve", { id: item.id }, { source, viewerId, planHash, ...(execution ? { execution } : {}) }));
+  const decline = (planHash: string) => update(() => call(link, "POST /api/team-board/gorilla/cards/:id/bot/decline", { id: item.id }, { source, viewerId, planHash }));
   const selectedBot = available.find((bot) => bot.id === botId);
   const selectedProject = projects.find((project) => project.id === workspaceId);
   const botMeta = (bot: StudioBot) => {
@@ -418,8 +418,8 @@ export function PlaneBotIntakeDialog({ link, item, source, viewerId, projects, p
           {botId && !matchingBots.some((bot) => bot.id === botId) && <span className="side-note">已选择：{selectedBot?.name}</span>}
         </div>
         {bots && !available.length && <p className="side-note">{declined
-          ? "请为一个已启用的只读机器人开启「接收与接单 → 接收 Plane 工单」。"
-          : "请为一个已启用的机器人开启「接收与接单 → 接收 Plane 工单」。"}</p>}
+          ? "请为一个已启用的只读机器人开启「接收与接单 → 接收 猩球工单」。"
+          : "请为一个已启用的机器人开启「接收与接单 → 接收 猩球工单」。"}</p>}
       </>}
       {step === "project" && <>
         <div className="plane-intake-head">
@@ -491,7 +491,7 @@ export function PlaneBotIntakeDialog({ link, item, source, viewerId, projects, p
     {pending && <PlaneBotPlan key={planHash} link={link} job={pending} busy={busy}
       approve={(execution) => { if (planHash) void approve(planHash, execution); }}
       decline={() => { if (planHash) void decline(planHash); }} />}
-    {job && <PlaneBotReplanControl link={link} job={job} busy={busy} replan={(workspaceId) => void update(() => call(link, "POST /api/team-board/plane/bots/:id/jobs/:jobId/replan", { id: job.botId, jobId: job.jobId! }, { planHash: job.planHash!, workspaceId }))} />}
+    {job && <PlaneBotReplanControl link={link} job={job} busy={busy} replan={(workspaceId) => void update(() => call(link, "POST /api/team-board/bots/:id/jobs/:jobId/replan", { id: job.botId, jobId: job.jobId! }, { planHash: job.planHash!, workspaceId }))} />}
     {job?.delivery && <PlaneBotDeliveryCard key={job.delivery.resultId} link={link} job={job} onJobChange={setJob} onReload={reloadJob} onOpen={onOpen} />}
     {job?.originalReview?.canReturn && !job.delivery && <PlaneOriginalReview link={link} job={job} onJobChange={setJob} onReload={reloadJob} />}
     {job && <PlaneBotWritebackHistory job={job} />}
@@ -511,12 +511,12 @@ export function PlaneBotIntakeDialog({ link, item, source, viewerId, projects, p
       <button type="button" className="btn-ghost small" onClick={onClose}>{job ? "关闭" : "取消"}</button>
       {job?.taskId && <button type="button" className="btn-primary small" onClick={() => onOpen(job.taskId!)}>打开执行任务</button>}
       {job && <PlaneBotCanvasLink job={job} />}
-      {job?.botTaskId && <button type="button" className="btn-ghost small" onClick={() => onOpen(job.botTaskId!, job.botSessionId ?? undefined)}>{job.jobId ? "打开 Bot 对话" : "查看 Bot 分析"}</button>}
+      {job?.botTaskId && job.botSessionId && <button type="button" className="btn-ghost small" onClick={() => onOpen(job.botTaskId!, job.botSessionId!)}>{job.manualIntake ? "打开工单聊天" : "查看 Bot 分析"}</button>}
       {choosing && step === "project" && <button type="button" className="btn-ghost small" disabled={busy} onClick={() => setStep("bot")}>上一步</button>}
       {choosing && step === "bot" && <button type="button" className="btn-primary small" disabled={busy || !botId} onClick={() => setStep("project")}>下一步</button>}
       {choosing && step === "project" && <button type="button" className="btn-primary small" disabled={busy || !botId || !workspaceId || !branchReady} onClick={() => void start()}>{busy ? "正在接单…" : job?.state === "declined" ? "重新交给 Bot" : "开始接单"}</button>}
-      {job?.canRetry && !job.taskId && !job.rootTaskId && <button type="button" className="btn-primary small" disabled={busy} onClick={() => void (job.manualIntake && job.jobId ? update(() => call(link, "POST /api/team-board/plane/bots/:id/jobs/:jobId/retry", { id: job.botId, jobId: job.jobId! }), true) : start())}>重试接单</button>}
-      {job?.canRetry && job.rootTaskId && <button type="button" className="btn-ghost small" disabled={busy} onClick={() => void update(() => call(link, "POST /api/team-board/plane/bots/:id/jobs/:jobId/retry", { id: job.botId, jobId: job.jobId! }))}>{job.failureStage === "writeback" ? "核对并重试回写" : "重试分析"}</button>}
+      {job?.canRetry && !job.taskId && !job.rootTaskId && <button type="button" className="btn-primary small" disabled={busy} onClick={() => void (job.manualIntake && job.jobId ? update(() => call(link, "POST /api/team-board/bots/:id/jobs/:jobId/retry", { id: job.botId, jobId: job.jobId! }), true) : start())}>重试接单</button>}
+      {job?.canRetry && job.rootTaskId && <button type="button" className="btn-ghost small" disabled={busy} onClick={() => void update(() => call(link, "POST /api/team-board/bots/:id/jobs/:jobId/retry", { id: job.botId, jobId: job.jobId! }))}>{job.failureStage === "writeback" ? "核对并重试回写" : "重试分析"}</button>}
       {job?.canRetry && job.taskId && job.failureStage === "execution" && <button type="button" className="btn-ghost small" disabled={busy} onClick={() => void update(() => call(link, "POST /api/team-board/local/:id/bot/retry", { id: job.taskId! }))}>重试执行</button>}
     </div>
   </Modal>;
@@ -538,7 +538,7 @@ export function PlaneBotTaskAction({ link, task, tasks, job, setJob, openOrigina
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const failedWriteback = writebackFailed(job, task.column === "done");
-  const issue = error || (failedWriteback && job.error === "不支持的工作项操作" ? "当前 Plane 版本拒绝了 Bot 回写。" : job.error);
+  const issue = error || (failedWriteback && job.error === "不支持的工作项操作" ? "猩球拒绝了本次提交。" : job.error);
   const action = job.state === "review" ? "验收交付" : "查看交付";
   const message = planeBotStatus(job, task.column === "done");
   const retry = async () => {
@@ -547,14 +547,14 @@ export function PlaneBotTaskAction({ link, task, tasks, job, setJob, openOrigina
     catch (cause) { setError(teamBoardMessage(cause)); }
     finally { setBusy(false); }
   };
-  if (job.manualIntake && job.botTaskId) return <div className="plane-bot-delivery" aria-label="Plane Bot 交付">
+  if (job.manualIntake && job.botTaskId && job.botSessionId) return <div className="plane-bot-delivery" aria-label="猩球工单交付">
     <strong className="plane-bot-delivery-status" role="status">{message}</strong>
     <div className="plane-bot-delivery-actions">{openOriginal}
-      <button type="button" className="btn-primary small" onClick={() => onOpen(job.botTaskId!, job.botSessionId ?? undefined)}>打开 Bot 对话</button>
+      <button type="button" className="btn-primary small" onClick={() => onOpen(job.botTaskId!, job.botSessionId!)}>打开工单聊天</button>
     </div>
   </div>;
   const splitDelivery = !!job.delivery && job.mode === "managed";
-  return <div className="plane-bot-delivery" aria-label="Plane Bot 交付">
+  return <div className="plane-bot-delivery" aria-label="猩球工单交付">
     <div className="plane-bot-delivery-copy">
       <strong className="plane-bot-delivery-status" data-state={job.state} role="status">{message}</strong>
       {issue && <span className="plane-bot-delivery-detail">{issue}</span>}

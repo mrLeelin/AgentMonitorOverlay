@@ -1,14 +1,13 @@
 import { z } from "zod";
-import { PLANE_CONTEXT_SECTIONS, PLANE_UNITY_BUILD_TARGETS, type PlaneUnityBuildTarget } from "@amo-studio/protocol";
+import { TEAM_CONTEXT_SECTIONS, PLANE_UNITY_BUILD_TARGETS, type PlaneUnityBuildTarget } from "@amo-studio/protocol";
 import { HostError } from "../../core/shared.js";
 import { fail, json, type AmoTool, type ToolContext } from "../../mcp/tool-kit.js";
 
 export function teamTasksTools({ caller, service }: ToolContext): AmoTool[] {
-  const planeEnabled = service.teamTasksEnabled();
-  const url = z.string().max(512).optional().describe("Leave out for the current Studio task's linked original. To follow a parent, child or relation, pass its Plane URL.");
+  const boardEnabled = service.teamTasksEnabled();
   const run = async (read: (taskId: string) => Promise<unknown>) => {
     const session = caller ? service.store.getSession(caller.sessionId) : null;
-    if (!session?.taskId || session.runtime === "remote" || service.store.getTask(session.taskId)?.remote) return fail("请在已关联 Plane 原单的本地任务会话中调用。");
+    if (!session?.taskId || session.runtime === "remote" || service.store.getTask(session.taskId)?.remote) return fail("请在已关联猩球原单的本地任务会话中调用。");
     try {
       service.requireTeamTasks();
       const value = await read(session.taskId);
@@ -20,8 +19,7 @@ export function teamTasksTools({ caller, service }: ToolContext): AmoTool[] {
       throw error;
     }
   };
-  const get = z.object({ url, section: z.enum([...PLANE_CONTEXT_SECTIONS, "approved-plan"]).optional(), planHash: z.string().optional(), offset: z.number().int().min(0).max(9_999_999).optional(), commentId: z.uuid().optional() });
-  const file = z.object({ url, fileId: z.uuid().describe("File ID from plane_task_get's files section.") });
+  const get = z.object({ section: z.enum([...TEAM_CONTEXT_SECTIONS, "approved-plan"]).optional(), planHash: z.string().optional(), offset: z.number().int().min(0).max(9_999_999).optional(), commentId: z.string().min(1).max(250).optional() }).strict();
   const verification = z.object({
     action: z.enum(["status", "start", "report", "log", "correct-repair-paths"]),
     method: z.string().trim().max(250).optional().describe("Unity Editor entry point, or UnityTests.PlayMode.<fully qualified test method> for a PlayMode test that exports a 15 fps frame sequence."),
@@ -45,9 +43,9 @@ export function teamTasksTools({ caller, service }: ToolContext): AmoTool[] {
     .extend({ action: z.enum(["status", "start", "log"]), commit: z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/).optional()
       .describe("For start, the exact candidate commit returned by status. The scope is always the calling task.") }).strict();
   const ordinary: AmoTool[] = caller && service.teamTasks.planeBots.canVerifyTaskUnity(caller.sessionId) ? [{
-    name: "plane_unity_verification",
+    name: "team_unity_verification",
     title: "运行和查看本任务的共享 Unity 验收",
-    description: "Use status to read this local task's candidate commit and existing shared Unity tree status. Start with that exact commit and a UnityTests.PlayMode.<namespace.class.method> test. The task execution tree must be clean. Status shows the run, checks, and saved evidence; log reads only your task's runs. If the shared tree is unavailable or dirty, stop and ask the user. Do not create a checkout, worktree or validation project.",
+    description: "Use status to read this local task's candidate commit and shared Unity tree status. Start with that exact commit and a UnityTests.PlayMode.<namespace.class.method> test. The task execution tree must be clean. Host queues behind other runs for the project, including a bot run creating the shared tree, and cleans the shared tree before testing. Status shows the run, checks, and saved evidence; log reads only your task's runs. If the shared tree is unavailable, report the Host error. Do not create a checkout, worktree or validation project.",
     inputSchema: local.shape,
     readOnly: false,
     autoApprove: false,
@@ -66,13 +64,13 @@ export function teamTasksTools({ caller, service }: ToolContext): AmoTool[] {
       }
     },
   }] : [];
-  if (!planeEnabled) return ordinary;
+  if (!boardEnabled) return ordinary;
   return [
     ...ordinary,
     ...(caller && service.teamTasks.planeBots.canVerifyUnity(caller.sessionId) ? [{
-      name: "plane_unity_verification",
+      name: "team_unity_verification",
       title: "安排共享 Unity 验收与生成报告",
-      description: "Current Plane root lead only. Supply ordered acceptanceChecks and UnityPlayModeTest in task_submit_result to queue a frozen candidate. Use start for a legacy Editor entry or explicit retry. End the turn while waiting. On notification use status, then log as needed to inspect editor.log or tests.xml. Use report with runId, passed and verdict. On failure use exact existing repairPaths or explicitly declare newRepairPaths. If a saved failure report lists wrong paths, use correct-repair-paths with its runId and the complete corrected path lists. The Host preserves the report and automatically resumes an eligible candidate returned for those paths. A passing report requires actual game assertions and a recording; the user performs final acceptance.",
+      description: "Current team ticket root lead only. Supply ordered acceptanceChecks and UnityPlayModeTest in task_submit_result to queue a frozen candidate. Use start for a legacy Editor entry or explicit retry. End the turn while waiting. On notification use status, then log as needed to inspect editor.log or tests.xml. Use report with runId, passed and verdict. On failure use exact existing repairPaths or explicitly declare newRepairPaths. If a saved failure report lists wrong paths, use correct-repair-paths with its runId and the complete corrected path lists. The Host preserves the report and automatically resumes an eligible candidate returned for those paths. A passing report requires actual game assertions and a recording; the user performs final acceptance.",
       inputSchema: verification.shape,
       readOnly: false,
       autoApprove: true,
@@ -97,34 +95,18 @@ export function teamTasksTools({ caller, service }: ToolContext): AmoTool[] {
       }),
     } satisfies AmoTool] : []),
     {
-      name: "plane_task_get",
-      title: "读取 Plane 原单",
-      description: "Read the local task's frozen approved plan with section=approved-plan. Continue with its planHash and nextOffset. For live Plane content, read the linked item or specify a related URL. Lists and long descriptions/comments support paging.",
+      name: "team_task_get",
+      title: "读取猩球原单",
+      description: "Read the local task's frozen approved plan with section=approved-plan. Continue with its planHash and nextOffset. Read the linked Gorilla card for current status, description, and comments. Long descriptions and comments support paging.",
       inputSchema: get.shape,
       readOnly: true,
       autoApprove: true,
       run: (args) => run(async (taskId) => {
-        const { url: original, planHash, section, ...query } = get.parse(args);
+        const { planHash, section, ...query } = get.parse(args);
         if (section === "approved-plan") {
-          if (original) throw new HostError("bad_request", "批准计划只属于当前 Studio 任务。");
           return service.teamTasks.board.approvedPlan(taskId, planHash, query.offset);
         }
-        return service.teamTasks.board.context(taskId, { section, ...query }, original);
-      }),
-    },
-    {
-      name: "plane_task_file",
-      title: "读取 Plane 原单附件",
-      description: "Fetch one referenced Plane attachment or uploaded inline image to Studio's local attachment directory and return its path for reading. For a parent, child or related item, pass the same URL used to get its file ID.",
-      inputSchema: file.shape,
-      readOnly: true,
-      autoApprove: true,
-      run: (args) => run(async (taskId) => {
-        const { url: original, fileId } = file.parse(args);
-        const { bytes, name } = await service.teamTasks.board.contextFile(taskId, fileId, original);
-        service.requireTeamTasks();
-        const saved = service.attachments.saveFile(Buffer.from(bytes), name);
-        return { name: saved.name, size: saved.size, path: saved.path };
+        return service.teamTasks.board.context(taskId, { section, ...query });
       }),
     },
   ];

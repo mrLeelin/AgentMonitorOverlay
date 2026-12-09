@@ -223,7 +223,7 @@ export function DataPage({ link }: { link: HostLink }) {
 
   return (
     <section className="settings-section" aria-label="数据管理">
-      <SettingField label="归档任务自动删除" htmlFor="data-retention" hint="从任务归档时开始计时。到期后彻底删除任务及所属的已归档会话；提前恢复任务可取消自动删除。已接入的 Plane 工单专题保留验收记录。">
+      <SettingField label="归档任务自动删除" htmlFor="data-retention" hint="从任务归档时开始计时。到期后彻底删除任务及所属的已归档会话；提前恢复任务可取消自动删除。已接入的 猩球工单专题保留验收记录。">
         <div className="settings-row">
           <select id="data-retention" className="field" aria-label="归档任务自动删除" value={retentionDays ?? "never"} disabled={!retentionLoaded || retentionSaving} onChange={(e) => void saveRetention(e.target.value)}>
             {[1, 3, 5, 7].map((days) => <option key={days} value={days}>{days} 天后自动删除</option>)}

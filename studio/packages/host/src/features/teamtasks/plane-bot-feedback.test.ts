@@ -5,6 +5,7 @@ import type { TeamBoardHost } from "./board.js";
 import { PlaneBotFeedback } from "./plane-bot-feedback.js";
 
 const stores: Store[] = [];
+const source = "https://workbench.dxx.cn/ai/board/projects/pj_fixture";
 afterEach(() => { while (stores.length) stores.pop()!.close(); });
 
 function fixture() {
@@ -14,7 +15,7 @@ function fixture() {
   const task = store.createTask({ workspaceId: ws.id, title: "D-1", column: "done" });
   store.db.prepare(`INSERT INTO plane_bot_jobs
     (id,request_id,source,viewer_id,item_id,bot_id,workspace_id,prompt,item_data,root_task_id,sent_result_id,manual_intake)
-    VALUES ('job','req','server','person','item','bot',?,'','{}',?,'r1',1)`).run(ws.id, task.id);
+    VALUES ('job','req',?,'person','item','bot',?,'','{}',?,'r1',1)`).run(source, ws.id, task.id);
   store.db.prepare("INSERT INTO plane_bot_writebacks (job_id,result_id,started_at,comment_id) VALUES ('job','r1','start','receipt')").run();
   let stage: "accepted" | "returned" | "submitted" = "accepted";
   const host = {
@@ -28,7 +29,7 @@ function fixture() {
   const start = vi.fn(async () => ({ number: "D-1", comments: [{ id: "old", author: "李四", text: "旧反馈" },
     { id: "receipt", author: "本人", text: "本轮交付" }, { id: "new", author: "李四", text: "点击按钮没反应" },
     { id: "system", author: "本人", text: "接单回执", isBotWorkflow: true }] }));
-  const board = { planeBotTarget: () => ({ source: "server", viewerId: "person" }), readPlaneBotFeedback: read, startPlaneBotItem: start };
+  const board = { planeBotTarget: () => ({ source, viewerId: "person" }), readPlaneBotFeedback: read, startPlaneBotItem: start };
   const service = new PlaneBotFeedback(host as unknown as FeatureHost<"orchestration" | "botLeads" | "tasks">, board as unknown as TeamBoardHost);
   return { store, task, host, read, start, service, setStage: (s: typeof stage) => { stage = s; } };
 }
@@ -47,7 +48,7 @@ it("reopens once on demand, with current comments and a stable operation on the 
   await Promise.all([service.submit("bot", "job", "r1", "看李四的评论"), service.submit("bot", "job", "r1", "看李四的评论")]);
   await service.submit("bot", "job", "r1", "看李四的评论");
   expect(start).toHaveBeenCalledTimes(1);
-  expect(start).toHaveBeenCalledWith("server", "item", "person", "r1");
+  expect(start).toHaveBeenCalledWith(source, "item", "person");
   expect(host.botLeads.appoint).toHaveBeenCalledOnce();
   expect(host.botLeads.appoint).toHaveBeenCalledWith(expect.objectContaining({
     taskId: task.id, purpose: "reopen", expectedTerm: { termId: "term", generation: 1 }, text: expect.stringContaining("李四：点击按钮没反应"),

@@ -42,7 +42,7 @@ test("Focus groups each Bot's running topic, chat and Plane notices above ordina
       { id: "whale-notice", state: "review", taskId: null, item: { number: "TALUO-24", title: "验收卡片样式" }, botTaskId: home.taskId!, botSessionId: home.id, botName: bot.name, botAvatar: bot.avatar ?? null },
     ];
     await app.context().route("**/api/state", (route) => route.fulfill({ json: state }));
-    await app.context().route("**/api/team-board/plane/bot-attention", (route) => route.fulfill({ json: notices }));
+    await app.context().route("**/api/team-board/bot-attention", (route) => route.fulfill({ json: notices }));
     const opened = app.waitForEvent("window");
     await page.getByRole("button", { name: /^Focus/ }).click();
     const focus = await opened;

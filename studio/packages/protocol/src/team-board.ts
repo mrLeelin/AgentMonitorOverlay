@@ -1,5 +1,4 @@
 import type { DecisionRequest, FileDiff, Session, SessionItem, Task } from "./entities.js";
-import type { NewTaskInput } from "./api.js";
 import type { BotRequest } from "./bots.js";
 import type { BotLeadTopicTarget } from "./bot-leads.js";
 import type { TaskWorktreeEvidence } from "./worktree-integrations.js";
@@ -8,6 +7,11 @@ import { taskManagement } from "./task-management.js";
 import type { TeamTaskFile, TeamTaskFileInput, TeamTaskIdentity, TeamTaskStatus } from "./team-tasks.js";
 
 export const TEAM_BOARD_PORT = 47121;
+
+const PLANE_TICKET_CHAT_PREFIX = "s-plane-ticket-";
+// A retry can find the chat even if Host stopped immediately after the runtime saved it.
+export const planeTicketChatId = (jobId: string) => PLANE_TICKET_CHAT_PREFIX + jobId;
+export const planeTicketChatJobId = (sessionId: string) => sessionId.startsWith(PLANE_TICKET_CHAT_PREFIX) ? sessionId.slice(PLANE_TICKET_CHAT_PREFIX.length) : undefined;
 
 /** The whole topic can be archived from a Bot work item only while all its live tasks still belong to that item. */
 export function planeBotTopicTaskCount(tasks: readonly Task[], rootTaskId: string, topicId: string): number {
@@ -27,10 +31,7 @@ export type NewTeamBoardTicket = { requestId: string; title: string; description
 export type TeamBoardChange = { action: TeamBoardAction; revision: number; source?: string; text?: string; files?: TeamTaskFileInput[] };
 export type TeamBoardClaim = { ticket: TeamBoardTicket; claimId: string | null };
 
-export type PlaneBoardIdentity = { id: string; name: string };
 export type PlaneTaskReference = { url: string; number?: string; title?: string; creator?: string; creatorAvatarUrl?: string | null };
-export type PlanePersonalDraft = Pick<NewTaskInput, "title" | "lead" | "firstMessage" | "firstSession" | "worktree">;
-export type PlanePersonalTask = { task: Task; session: Session | null; existing: boolean; assignee: string };
 export type PlaneBotIntake = { source: string; viewerId: string; botId: string; workspaceId: string; topicId?: string; useWorktree?: boolean; startBranch?: string };
 /** Missing selection preserves the independent workflow for existing clients and approved work. */
 export type PlaneBotExecutionChoice =
@@ -124,23 +125,8 @@ export type PlaneBotWriteback = { resultId: string; startedAt?: string } & (
 );
 export type PlaneBotReplan = { planHash: string; workspaceId?: string };
 export type PlaneBotAttention = Pick<PlaneBotJob, "state" | "taskId" | "item" | "failureStage" | "mode" | "rootTaskId" | "requesterReview" | "awaitingRequester" | "unityFailure" | "archiveReason" | "manualIntake" | "requestTaskIds" | "baseDrift"> & { id: string; botName: string; botAvatar?: string | null; botTaskId: string; botSessionId: string | null };
-export type PlaneBoardProject = { id: string; name: string; writable: boolean; missing: string[] };
-export type PlaneBoardWorkspace = { slug: string; name: string; projects: PlaneBoardProject[] };
-export type PlaneBoardCatalog = { identity: PlaneBoardIdentity; workspaces: PlaneBoardWorkspace[] };
-export type PlaneBoardSelection = { workspace: string; project: string };
-export type PlaneBoardConnection = {
-  available: boolean;
-  legacy: boolean;
-  server: string | null;
-  selected: PlaneBoardSelection | null;
-  catalog: PlaneBoardCatalog | null;
-  error?: string;
-};
 export type TeamBoardUnclaim = { revision: number; reason: string };
-export type PlaneTaskDraft = { title: string; description: string; stateId?: string; publishing?: { requestId: string; source: string; viewerId: string } };
 export type PlanePriority = "urgent" | "high" | "medium" | "low" | "none";
-export type PlaneState = { id: string; name: string; color: string; group: string; default: boolean };
-export type PlaneLabel = { id: string; name: string; color: string };
 export type PlaneWorkItem = {
   id: string; number: string; title: string; stateId: string | null; priority: PlanePriority;
   assigneeIds: string[]; labelIds: string[]; startDate: string | null; dueDate: string | null; revision: number; archived: boolean;
@@ -150,8 +136,8 @@ export type PlaneWorkItemDetail = PlaneWorkItem & {
   canDelete: boolean; files: TeamTaskFile[];
   comments: Array<{ id: string; author: string; at: number; text: string; isBotWorkflow?: boolean; canEdit: boolean; canDelete: boolean; files: TeamTaskFile[] }>;
 };
-export const PLANE_CONTEXT_SECTIONS = ["children", "relations", "comments", "activity", "files", "links", "description", "comment"] as const;
-export type PlaneContextSection = typeof PLANE_CONTEXT_SECTIONS[number];
+export const TEAM_CONTEXT_SECTIONS = ["comments", "description", "comment"] as const;
+export type PlaneContextSection = typeof TEAM_CONTEXT_SECTIONS[number];
 export type PlaneContextQuery = { section?: PlaneContextSection; offset?: number; commentId?: string };
 export type PlaneContextItem = { id: string; url: string; number: string; title: string; state: string | null; assignees: string[] };
 export type PlaneItemContext = {
@@ -160,152 +146,37 @@ export type PlaneItemContext = {
   item: PlaneContextItem;
   [section: string]: unknown;
 };
-export type PlaneProjectBoard = {
-  name: string; viewerId: string; source: string; writable: boolean;
-  states: PlaneState[]; members: PlaneBoardIdentity[]; labels: PlaneLabel[]; items: PlaneWorkItem[];
-};
-export type PlaneWorkItemEdit = { title?: string; description?: string; stateId?: string; priority?: PlanePriority; assigneeIds?: string[]; labelIds?: string[]; startDate?: string | null; dueDate?: string | null; beforeId?: string | null };
-export type PlaneWorkItemChange = { source: string; revision: number } & (
-  { action: "edit"; fields: PlaneWorkItemEdit } |
-  { action: "archive" | "restore" | "delete" } |
-  { action: "comment"; text: string; commentId?: string } |
-  { action: "delete-comment"; commentId: string }
-);
 export type LinkedTeamBoardTicket = { ticket: TeamBoardTicket; name: string; viewerId?: string; writable?: boolean };
-export const PLANE_BOARD_API = "/api/v1/amo-team-board";
-export const PLANE_WORK_ITEM_DRAG = "application/x-amo-plane-work-item";
-const PLANE_BOT_COMMENT_SOURCE = "AMO Studio";
-type PlaneCommentReceipt = { id: string; actor: string; external_id: string | null; external_source: string | null };
-
 export class TeamBoardError extends Error {
   constructor(readonly status: number, message: string) { super(message); }
 }
 
 /** The standalone service uses the same operations from the browser and the Studio Host. */
 export class TeamBoardClient {
-  constructor(readonly base = "", readonly key?: string, private readonly prefix = "/api/board", private readonly plane = false) {}
+  constructor(readonly base = "", readonly key?: string, private readonly prefix = "/api/board") {}
 
-  get source(): string { return this.plane ? this.base + this.prefix : this.base; }
+  get source(): string { return this.base; }
 
   private headers(): Record<string, string> {
     if (!this.key) return {};
-    return this.plane ? { "x-api-key": this.key } : { authorization: `Bearer ${this.key}` };
+    return { authorization: `Bearer ${this.key}` };
   }
 
-  private async call<T>(method: string, path: string, body?: unknown, prefix = this.prefix): Promise<T> {
-    const response = await fetch(`${this.base}${prefix}${path}`, {
+  private async call<T>(method: string, path: string, body?: unknown): Promise<T> {
+    const response = await fetch(`${this.base}${this.prefix}${path}`, {
       method, redirect: "error", headers: { ...this.headers(), ...(body === undefined ? {} : { "content-type": "application/json" }) },
       body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(15_000),
     });
     const value = await response.json().catch(() => null) as (T & { message?: string; error?: string }) | null;
-    if (!response.ok || value === null) throw new TeamBoardError(response.status, (typeof value?.message === "string" ? value.message : this.plane && [401, 403].includes(response.status) ? "Plane 授权无效或没有访问权限" : typeof value?.error === "string" ? value.error : "团队看板服务返回了无效响应"));
+    if (!response.ok || value === null) throw new TeamBoardError(response.status, (typeof value?.message === "string" ? value.message : typeof value?.error === "string" ? value.error : "团队看板服务返回了无效响应"));
     return value;
   }
 
   login(name: string, password: string): Promise<{ name: string }> { return this.call("POST", "/login", { name, password }); }
   logout(): Promise<{ ok: true }> { return this.call("POST", "/logout", {}); }
   identity(): Promise<TeamTaskIdentity> { return this.call("GET", "/identity"); }
-  catalog(): Promise<PlaneBoardCatalog> { return this.call("GET", "/catalog/"); }
-  resolve(workspace: string, identifier: string, number: number): Promise<{ project: string; ticketId: string }> {
-    return this.call("GET", `/workspaces/${encodeURIComponent(workspace)}/resolve/${encodeURIComponent(identifier)}/${number}`);
-  }
   snapshot(): Promise<TeamBoardSnapshot> { return this.call("GET", ""); }
-  statuses(ids: string[]): Promise<{ viewerId: string; tickets: Array<{ id: string; status: TeamTaskStatus; intakeTodo: boolean; assigneeId: string | null }> }> {
-    return this.call("POST", "/statuses", { ids });
-  }
   detail(id: string): Promise<TeamBoardTicket> { return this.call("GET", `/tickets/${encodeURIComponent(id)}`); }
-  projectBoard(): Promise<Omit<PlaneProjectBoard, "source">> { return this.call("GET", "/work-items"); }
-  workItem(id: string): Promise<PlaneWorkItemDetail> { return this.call("GET", `/work-items/${encodeURIComponent(id)}`); }
-  workItemContext(id: string, query: PlaneContextQuery): Promise<PlaneItemContext> {
-    const params = new URLSearchParams();
-    if (query.section) params.set("section", query.section);
-    if (query.offset !== undefined) params.set("offset", String(query.offset));
-    if (query.commentId) params.set("commentId", query.commentId);
-    return this.call("GET", `/work-items/${encodeURIComponent(id)}/context?${params}`);
-  }
-  async contextFile(id: string, fileId: string): Promise<{ viewerId: string | null; name: string; bytes: ArrayBuffer }> {
-    const response = await fetch(`${this.base}${this.prefix}/work-items/${encodeURIComponent(id)}/context/files/${encodeURIComponent(fileId)}`, {
-      headers: this.headers(), redirect: "error", signal: AbortSignal.timeout(30_000),
-    });
-    if (!response.ok) {
-      const body = await response.json().catch(() => null) as { message?: string } | null;
-      throw new TeamBoardError(response.status, body?.message ?? "无法读取 Plane 附件");
-    }
-    return { viewerId: response.headers.get("x-plane-viewer"), name: decodeURIComponent(response.headers.get("x-plane-filename") ?? "file"), bytes: await response.arrayBuffer() };
-  }
-  createWorkItem(input: NewTeamBoardTicket & { stateId?: string }): Promise<PlaneWorkItem> { return this.call("POST", "/work-items", input); }
-  changeWorkItem(id: string, input: PlaneWorkItemChange): Promise<{ item: PlaneWorkItemDetail | null }> {
-    return this.call("POST", `/work-items/${encodeURIComponent(id)}`, input);
-  }
-  private async botWorkItem<T>(id: string, input: { action: "bot-start" | "bot-finish" | "bot-feedback" | "bot-question"; viewerId: string; resultId?: string; questionId?: string; text?: string }): Promise<T> {
-    try { return await this.call<T>("POST", `/work-items/${encodeURIComponent(id)}`, input); }
-    catch (error) {
-      if (error instanceof TeamBoardError && error.status === 400 && error.message === "不支持的工作项操作") {
-        throw new TeamBoardError(400, "当前 Plane 服务未安装机器人工单流程更新，请更新团队任务接口后重试。");
-      }
-      throw error;
-    }
-  }
-  async startBotItem(id: string, viewerId: string, resultId?: string): Promise<void> {
-    const reply = await this.botWorkItem<{ id: string }>(id, { action: "bot-start", viewerId, resultId });
-    if (reply.id !== id) throw new TeamBoardError(502, "Plane 未确认工单已进入进行中。");
-  }
-  async finishBotItem(id: string, viewerId: string, resultId: string, text: string): Promise<string> {
-    const reply = await this.botWorkItem<{ id: string }>(id, { action: "bot-finish", viewerId, resultId, text });
-    if (typeof reply.id !== "string" || !reply.id) throw new TeamBoardError(502, "Plane 未返回工单交付回执。");
-    return reply.id;
-  }
-  async botFeedback(id: string, viewerId: string, resultId: string): Promise<{ status: "waiting" | "confirmed"; commentId?: string }> {
-    const reply = await this.botWorkItem<{ status: string; commentId?: string }>(id, { action: "bot-feedback", viewerId, resultId });
-    if (reply.status === "waiting") return { status: "waiting" };
-    if (reply.status === "confirmed" && typeof reply.commentId === "string" && reply.commentId) return { status: "confirmed", commentId: reply.commentId };
-    throw new TeamBoardError(502, "Plane 未返回有效的发起人验收回执。");
-  }
-  async botQuestion(id: string, viewerId: string, questionId: string, text: string): Promise<{ commentId: string; answer: string } | null> {
-    const reply = await this.botWorkItem<{ status: string; commentId?: string; answer?: string }>(id, { action: "bot-question", viewerId, questionId, text });
-    if (reply.status === "waiting") return null;
-    if (reply.status === "answered" && typeof reply.commentId === "string" && reply.commentId && typeof reply.answer === "string" && reply.answer.trim()) {
-      return { commentId: reply.commentId, answer: reply.answer };
-    }
-    throw new TeamBoardError(502, "Plane 未返回有效的发起人答复。");
-  }
-  async postAcceptedResult(id: string, viewerId: string, resultId: string, text: string): Promise<string> {
-    const reply = await this.call<{ id: string }>("POST", `/work-items/${encodeURIComponent(id)}`, { action: "bot-comment", viewerId, resultId, text });
-    if (typeof reply.id !== "string" || !reply.id) throw new TeamBoardError(500, "Plane 未返回回写评论编号");
-    return reply.id;
-  }
-  private nativeComments(id: string): string {
-    if (!this.plane || !this.prefix.startsWith(PLANE_BOARD_API + "/workspaces/")) throw new TeamBoardError(400, "请先连接 Plane 并选择项目");
-    return `${this.prefix.slice(PLANE_BOARD_API.length)}/work-items/${encodeURIComponent(id)}/comments/`;
-  }
-  async acceptedResultReceipt(id: string, viewerId: string, resultId: string): Promise<string | null> {
-    const path = this.nativeComments(id);
-    const query = new URLSearchParams({ per_page: "100", fields: "id,actor,external_id,external_source" });
-    for (let page = 0; page < 50; page++) {
-      const reply = await this.call<{ results: PlaneCommentReceipt[]; next_page_results: boolean; next_cursor: string | null }>("GET", `${path}?${query}`, undefined, "/api/v1");
-      if (!Array.isArray(reply.results) || typeof reply.next_page_results !== "boolean") break;
-      const receipt = reply.results.find((comment) => comment?.external_source === PLANE_BOT_COMMENT_SOURCE && comment.external_id === resultId);
-      if (receipt) {
-        if (receipt.actor === viewerId && typeof receipt.id === "string" && receipt.id) return receipt.id;
-        throw new TeamBoardError(409, "Plane 已有同一交付编号的评论，无法确认评论归属。");
-      }
-      if (!reply.next_page_results) return null;
-      if (typeof reply.next_cursor !== "string" || !reply.next_cursor || reply.next_cursor === query.get("cursor")) break;
-      query.set("cursor", reply.next_cursor);
-    }
-    throw new TeamBoardError(502, "未能完整核对 Plane 原单评论。");
-  }
-  async postNativeAcceptedResult(id: string, resultId: string, text: string): Promise<string> {
-    const escaped = text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
-    const reply = await this.call<PlaneCommentReceipt>("POST", this.nativeComments(id), {
-      access: "INTERNAL", external_id: resultId, external_source: PLANE_BOT_COMMENT_SOURCE,
-      comment_html: escaped.split(/\r?\n\r?\n/).map((section) => `<p>${section.replace(/\r?\n/g, "<br>")}</p>`).join(""),
-    }, "/api/v1");
-    if (typeof reply.id !== "string" || !reply.id || reply.external_id !== resultId || reply.external_source !== PLANE_BOT_COMMENT_SOURCE) {
-      throw new TeamBoardError(502, "Plane 返回的评论缺少交付回执。");
-    }
-    return reply.id;
-  }
   create(input: NewTeamBoardTicket): Promise<TeamBoardTicket> { return this.call("POST", "/tickets", input); }
   change(id: string, input: TeamBoardChange): Promise<TeamBoardTicket> { return this.call("POST", `/tickets/${encodeURIComponent(id)}/change`, input); }
   unclaim(id: string, input: TeamBoardUnclaim): Promise<TeamBoardTicket> { return this.call("POST", `/tickets/${encodeURIComponent(id)}/change`, { action: "unclaim", revision: input.revision, text: input.reason }); }
@@ -379,30 +250,18 @@ export interface TeamBoardHostRoutes {
   "GET /api/team-board/gorilla/projects": { req: void; res: { projects: GorillaBoardProject[] } };
   "GET /api/team-board/gorilla/local/:id/reference": { req: void; res: GorillaBoardReference | null };
   "GET /api/team-board": { req: void; res: TeamBoardSnapshot };
-  "GET /api/team-board/plane": { req: void; res: PlaneBoardConnection };
-  "POST /api/team-board/plane/connect": { req: { server: string; token: string }; res: PlaneBoardConnection };
-  "POST /api/team-board/plane/select": { req: PlaneBoardSelection; res: PlaneBoardConnection };
-  "POST /api/team-board/plane/disconnect": { req: void; res: PlaneBoardConnection };
-  "GET /api/team-board/plane/draft": { req: void; res: PlaneTaskDraft | null };
-  "PUT /api/team-board/plane/draft": { req: Omit<PlaneTaskDraft, "publishing">; res: PlaneTaskDraft };
-  "POST /api/team-board/plane/publish": { req: Omit<PlaneTaskDraft, "publishing">; res: Pick<PlaneWorkItem, "id" | "title"> };
-  "GET /api/team-board/plane/work-items": { req: void; res: PlaneProjectBoard };
-  "POST /api/team-board/plane/resolve-item": { req: { url: string }; res: { id: string; source: string; number: string; title: string } };
-  "GET /api/team-board/plane/work-items/:id": { req: void; res: PlaneWorkItemDetail };
-  "POST /api/team-board/plane/work-items/:id": { req: PlaneWorkItemChange; res: { item: PlaneWorkItemDetail | null } };
-  "POST /api/team-board/plane/work-items/:id/copy": { req: { source: string; workspaceId: string | null; viewerId: string; topicId?: string; draft?: PlanePersonalDraft; requestId?: string }; res: PlanePersonalTask };
-  "GET /api/team-board/plane/work-items/:id/bot": { req: void; res: PlaneBotJob | null };
-  "POST /api/team-board/plane/work-items/:id/bot": { req: PlaneBotIntake; res: PlaneBotJob };
-  "POST /api/team-board/plane/work-items/:id/bot/approve": { req: PlaneBotApproval; res: PlaneBotJob };
-  "POST /api/team-board/plane/work-items/:id/bot/decline": { req: PlaneBotDecision; res: PlaneBotJob };
-  "GET /api/team-board/plane/bots/:id/jobs": { req: void; res: PlaneBotJob[] };
-  "GET /api/team-board/plane/bots/:id/jobs/:jobId": { req: void; res: PlaneBotJob | null };
-  "POST /api/team-board/plane/bots/:id/jobs/:jobId/decision": { req: PlaneBotPlanChoice; res: PlaneBotJob };
-  "POST /api/team-board/plane/bots/:id/jobs/:jobId/retry": { req: void; res: PlaneBotJob };
-  "POST /api/team-board/plane/bots/:id/jobs/:jobId/replan": { req: PlaneBotReplan; res: PlaneBotJob };
-  "POST /api/team-board/plane/bots/:id/jobs/:jobId/feedback": { req: { resultId: string; text: string }; res: PlaneBotJob };
-  "POST /api/team-board/plane/bots/:id/jobs/:jobId/archive": { req: { resultId?: string; scope?: "topic" } | { scope: "failed"; resultId?: never }; res: { ok: true } };
-  "GET /api/team-board/plane/bot-attention": { req: void; res: PlaneBotAttention[] };
+  "GET /api/team-board/gorilla/cards/:id/bot": { req: void; res: PlaneBotJob | null };
+  "POST /api/team-board/gorilla/cards/:id/bot": { req: PlaneBotIntake; res: PlaneBotJob };
+  "POST /api/team-board/gorilla/cards/:id/bot/approve": { req: PlaneBotApproval; res: PlaneBotJob };
+  "POST /api/team-board/gorilla/cards/:id/bot/decline": { req: PlaneBotDecision; res: PlaneBotJob };
+  "GET /api/team-board/bots/:id/jobs": { req: void; res: PlaneBotJob[] };
+  "GET /api/team-board/bots/:id/jobs/:jobId": { req: void; res: PlaneBotJob | null };
+  "POST /api/team-board/bots/:id/jobs/:jobId/decision": { req: PlaneBotPlanChoice; res: PlaneBotJob };
+  "POST /api/team-board/bots/:id/jobs/:jobId/retry": { req: void; res: PlaneBotJob };
+  "POST /api/team-board/bots/:id/jobs/:jobId/replan": { req: PlaneBotReplan; res: PlaneBotJob };
+  "POST /api/team-board/bots/:id/jobs/:jobId/feedback": { req: { resultId: string; text: string }; res: PlaneBotJob };
+  "POST /api/team-board/bots/:id/jobs/:jobId/archive": { req: { resultId?: string; scope?: "topic" } | { scope: "failed"; resultId?: never }; res: { ok: true } };
+  "GET /api/team-board/bot-attention": { req: void; res: PlaneBotAttention[] };
   "GET /api/team-board/local/:id/bot": { req: void; res: PlaneBotJob | null };
   "POST /api/team-board/local/:id/bot/retry": { req: void; res: PlaneBotJob };
   "POST /api/team-board/local/:id/bot/check": { req: { resultId: string }; res: PlaneBotJob };
@@ -419,7 +278,6 @@ export interface TeamBoardHostRoutes {
   "GET /api/team-board/local/:id": { req: void; res: LinkedTeamBoardTicket | null };
   "GET /api/team-board/local/:id/file/:fileId": { req: void; res: { base64: string } };
   "POST /api/team-board/local/:id/change": { req: TeamBoardChange; res: TeamBoardTicket };
-  "POST /api/team-board/local/:id/link": { req: { url: string }; res: { url: string } };
   "GET /api/team-board/local/:id/reference": { req: void; res: PlaneTaskReference | null };
   "DELETE /api/team-board/local/:id/reference": { req: void; res: { ok: true } };
 }

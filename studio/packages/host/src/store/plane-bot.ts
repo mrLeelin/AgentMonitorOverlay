@@ -91,16 +91,16 @@ function checkedOutBranch(path: string): string | null {
 }
 
 export function assertPlaneManagedBase(store: Store, scope: PlaneManagedScope): void {
-  if (!scope.approved_at) throw new HostError("conflict", "Plane 计划正在重新确认，请在工单上批准新版后继续。");
+  if (!scope.approved_at) throw new HostError("conflict", "工单计划正在重新确认，请在工单上批准新版后继续。");
   const workspace = store.getWorkspace(scope.workspace_id);
   const ref = scope.use_worktree ? scope.base_commit : "HEAD";
   const branch = workspace && !scope.use_worktree ? checkedOutBranch(workspace.path) : null;
-  if (branch?.startsWith("refs/heads/amo/review/")) throw new HostError("conflict", "原工程正在试跑 Plane 验收版本，请先切回开发再继续原目录执行。");
+  if (branch?.startsWith("refs/heads/amo/review/")) throw new HostError("conflict", "原工程正在试跑 工单验收版本，请先切回开发再继续原目录执行。");
   if (!scope.use_worktree && scope.start_branch && branch !== `refs/heads/${scope.start_branch}`) {
     throw new HostError("conflict", `请先将项目原目录切回工单的起始分支「${scope.start_branch}」。`);
   }
   if (!workspace || workspace.archivedAt || workspace.path !== scope.project_path || planeGitHead(workspace.path, ref) !== scope.base_commit) {
-    throw new HostError("conflict", "Plane 批准的项目或 Git 基准已变化，请重新分析并批准计划。");
+    throw new HostError("conflict", "工单批准的项目或 Git 基准已变化，请重新分析并批准计划。");
   }
 }
 

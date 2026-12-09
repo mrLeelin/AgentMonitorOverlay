@@ -443,7 +443,7 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
       throw new HostError("conflict", "找不到这轮已完成的回复，请刷新后重试。");
     }
     if (target.newWorktree && this.isLeadSession(s)) throw new HostError("read_only", "主控会话只能在当前目录创建会话分支。");
-    if (target.newWorktree && s.taskId && planeManagedScope(this.store, s.taskId)?.use_worktree === 0) throw new HostError("conflict", "此 Plane 工单的执行目录已锁定为项目原目录。");
+    if (target.newWorktree && s.taskId && planeManagedScope(this.store, s.taskId)?.use_worktree === 0) throw new HostError("conflict", "此 猩球工单的执行目录已锁定为项目原目录。");
     const refusal = target.newWorktree ? this.ownCheckoutRefusal(s.taskId) : null;
     if (refusal) throw new HostError("conflict", refusal);
     return this.f.tasks.trackSessionStart(s.taskId, () => this.wrap(async () => {

@@ -923,7 +923,7 @@ export class TaskPlanWorktrees {
     const plane = planeManagedScope(this.store, taskId);
     if (plane) {
       if (work) assertPlaneManagedBase(this.store, plane);
-      if (planeManagedMemberVersion(this.store, taskId) !== plane.plan_hash) throw new HostError("conflict", "此执行任务不属于当前批准的 Plane 计划。");
+      if (planeManagedMemberVersion(this.store, taskId) !== plane.plan_hash) throw new HostError("conflict", "此执行任务不属于当前批准的 工单计划。");
       if (!plane.use_worktree) {
         if (spec || (cwd !== undefined && !samePath(cwd, plane.project_path))) throw new HostError("conflict", "此 Plane 执行任务须使用接单时选定的项目目录。");
         return;
@@ -933,7 +933,7 @@ export class TaskPlanWorktrees {
         if (cwd !== undefined && !samePath(cwd, plane.project_path)) throw new HostError("conflict", "此 Plane 主控须在接单时选定的项目目录中只读运行。");
         return;
       }
-      if (!spec || spec.baseCommit !== plane.base_commit) throw new HostError("conflict", "此执行任务没有当前 Plane 批准版本的独立工作树。");
+      if (!spec || spec.baseCommit !== plane.base_commit) throw new HostError("conflict", "此执行任务没有当前 工单批准版本的独立工作树。");
     }
     if (!spec) return;
     const task = this.liveTask(taskId, options), target = this.assertCheckout(task, spec);

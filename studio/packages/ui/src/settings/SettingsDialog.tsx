@@ -66,7 +66,7 @@ const PAGES = [
   { id: "git-editor", group: "tools", layout: "form", label: "Git 编辑器", keywords: "程序 路径 自动 检测 打开方式 Fork Sourcetree" },
   { id: "duty", group: "tools", layout: "wide", label: "值守", keywords: "调度 定时 任务 自动" },
   { id: "network", group: "advanced", layout: "form", label: "网络", keywords: "连接 代理 proxy HTTP SOCKS 连通性" },
-  { id: "features", group: "advanced", layout: "form", label: "功能开关", keywords: "开关 命令行 Windows 适配 中转 确认 自动发送 团队任务 Plane 原单" },
+  { id: "features", group: "advanced", layout: "form", label: "功能开关", keywords: "开关 命令行 Windows 适配 中转 确认 自动发送 团队任务 猩球原单" },
   { id: "experimental", group: "advanced", layout: "form", label: "测试功能", keywords: "实验 开关 开发 界面 dev UI" },
   { id: "data", group: "maintenance", layout: "wide", label: "数据管理", keywords: "归档 恢复 删除 清理 自动删除 保留天数" },
   { id: "worktrees", group: "maintenance", layout: "wide", label: "工作树管理", keywords: "Git worktree 工作树设置 位置 远程分支 子模块 分支命名 前缀 自动清理 释放时间 目录 占用 删除 工单 回收" },

@@ -3,8 +3,7 @@ import { createHash } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { dpapi } from "@amo-studio/account";
-import { DEFAULT_BOT_PREFERENCES, PLANE_BOARD_API, type ModelProfile, type PlaneBotExecutionChoice } from "@amo-studio/protocol";
+import { DEFAULT_BOT_PREFERENCES, gorillaBoardSource, type ModelProfile, type PlaneBotExecutionChoice } from "@amo-studio/protocol";
 import { removeTempDir, startFakeAppServer } from "@amo-studio/testkit";
 import { afterEach, expect, it, vi } from "vitest";
 import * as gitReview from "../gitreview/git.js";
@@ -15,18 +14,16 @@ import { FakeServers } from "../../runtime/codex/fake-servers.test-support.js";
 import { RpcError } from "../../runtime/codex/rpc-client.js";
 import { HostService } from "../../service.js";
 import { Store } from "../../store/store.js";
-import { PlaneBoardSettings } from "./plane-settings.js";
+import { GorillaTeamBoard, gorillaCardUrl, toWorkItemDetail } from "./gorilla-board.js";
 import { amoToolsFor } from "../../mcp/tools.js";
 
-const origin = "https://plane.test";
-const project = "71eac826-1d93-4182-9832-b640d4ca1369";
-const itemId = "21eac826-1d93-4182-9832-b640d4ca1369";
-const otherItemId = "31eac826-1d93-4182-9832-b640d4ca1369";
-const thirdItemId = "41eac826-1d93-4182-9832-b640d4ca1369";
-const fourthItemId = "51eac826-1d93-4182-9832-b640d4ca1369";
-const projectPath = `/workspaces/demo/projects/${project}`;
-const source = origin + PLANE_BOARD_API + projectPath;
-const viewerId = "plane-account";
+const project = "pj_fixture";
+const itemId = "cd_fixtureone";
+const otherItemId = "cd_fixturetwo";
+const thirdItemId = "cd_fixturethree";
+const fourthItemId = "cd_fixturefour";
+const source = gorillaBoardSource(project);
+const viewerId = "rb_fixture";
 const profiles: ModelProfile[] = [{ id: "test", label: "测试", runtime: "codex", provider: null, model: "test" }];
 const cleanup: Array<() => void | Promise<void>> = [];
 
@@ -59,7 +56,7 @@ function gitAt(cwd: string, ...args: string[]): string {
   return execFileSync("git", ["-C", cwd, ...args], { windowsHide: true, encoding: "utf8" }).trim();
 }
 
-function prepare(transport?: "overlay" | "native", projectSubdir?: string, legacy = true) {
+function prepare(writeback?: "lost-receipt", projectSubdir?: string, legacy = true) {
   const root = mkdtempSync(join(tmpdir(), "amo-studio-test-plane-bot-"));
   cleanup.push(() => { removeTempDir(root); });
   const repo = join(root, "project");
@@ -73,58 +70,52 @@ function prepare(transport?: "overlay" | "native", projectSubdir?: string, legac
   git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "-qm", "fixture");
 
   let account = viewerId;
-  vi.spyOn(PlaneBoardSettings.prototype, "current", "get").mockImplementation(() => ({
-    server: origin, sealed: "fixture-encrypted-key", selected: { workspace: "demo", project }, identityId: account,
-  }));
-  vi.spyOn(dpapi, "unprotect").mockResolvedValue("fixture-plane-key");
-  const item = { id: itemId, number: "DEMO-3", title: "修正处理流程", description: "工单详情。".repeat(800), url: origin + "/demo/browse/DEMO-3/", creator: "测试成员", archived: false };
+  const robot = () => ({ id: account, name: "工单机器人" });
+  vi.spyOn(GorillaTeamBoard.prototype, "cachedIdentity").mockImplementation(robot);
+  vi.spyOn(GorillaTeamBoard.prototype, "currentRobot").mockImplementation(async () => robot());
+  const item = { id: itemId, number: "DEMO-3", title: "修正处理流程", description: "工单详情。".repeat(800), url: gorillaCardUrl(project, itemId), creator: "测试成员", archived: false };
+  const ids = [itemId, otherItemId, thirdItemId, fourthItemId];
+  const roles = new Map<string, string>();
+  const card = (id: string, robotId: string) => {
+    if (robotId !== account) throw new HostError("conflict", "机器人账号已变更。");
+    if (!ids.includes(id)) throw new HostError("not_found", "工单不存在。");
+    return {
+      project: { id: project, name: "Git 夹具" },
+      card: { id, projectId: project, key: `DEMO-${3 + ids.indexOf(id)}`, title: id === itemId ? item.title : "另一张猩球工单",
+        description: item.description, role: roles.get(id) ?? "todo", creator: item.creator,
+        assignee: { ...robot(), kind: "robot" } },
+    };
+  };
+  const boardCall = vi.fn<(action: "read" | "claim" | "submit", itemId: string) => void>();
+  vi.spyOn(GorillaTeamBoard.prototype, "readCardForRobot").mockImplementation(async (id, _, robotId) => {
+    boardCall("read", id);
+    return { robot: robot(), detail: card(id, robotId) };
+  });
+  vi.spyOn(GorillaTeamBoard.prototype, "startCardForRobot").mockImplementation(async (id, _, robotId) => {
+    boardCall("claim", id);
+    card(id, robotId);
+    roles.set(id, "doing");
+    return toWorkItemDetail(card(id, robotId));
+  });
+  vi.spyOn(GorillaTeamBoard.prototype, "readArchiveStates").mockImplementation(async () => new Map());
   const comments = new Map<string, string>();
   const commentIds = new Map<string, string>();
   const writes: string[] = [];
   const writeTargets = new Map<string, string>();
-  const lookups: string[] = [];
-  const nativeComments = origin + "/api/v1" + projectPath;
   let receiptVisible = false;
-  const fetchPlane = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
-    expect(new Headers(init?.headers).get("x-api-key")).toBe("fixture-plane-key");
-    const url = String(input);
-    const ids = [itemId, otherItemId, thirdItemId, fourthItemId];
-    const target = ids.find((id) => url.includes(`/work-items/${id}`));
-    if (url === source + "/work-items") return Response.json({ viewerId: account, writable: true });
-    if (target && url === source + `/work-items/${target}` && init?.method === "GET") return Response.json(target === itemId ? item : { ...item, id: target, number: `DEMO-${3 + ids.indexOf(target)}`, title: "另一张 Plane 工单" });
-    if (target && url === source + `/work-items/${target}` && init?.method === "POST" && JSON.parse(String(init.body)).action === "bot-start") {
-      return Response.json({ id: target });
-    }
-    if (transport && target && url === source + `/work-items/${target}` && init?.method === "POST") {
-      const body = JSON.parse(String(init?.body));
-      expect(body).toMatchObject({ action: "bot-comment", viewerId });
-      if (transport === "native") return Response.json({ message: "不支持的工作项操作" }, { status: 400 });
-      writes.push(body.resultId);
-      writeTargets.set(body.resultId, target);
-      if (comments.has(body.resultId)) return Response.json({ id: commentIds.get(body.resultId) });
-      const otherComments = [...comments.keys()].filter((key) => writeTargets.get(key) === target).length;
-      commentIds.set(body.resultId, otherComments ? `plane-comment-${otherComments + 1}` : "plane-comment");
-      comments.set(body.resultId, body.text);
-      throw new Error("connection lost after Plane created the comment");
-    }
-    if (transport && target && url.startsWith(nativeComments)) {
-      if (init?.method === "POST") {
-        const body = JSON.parse(String(init.body));
-        expect(body).toMatchObject({ access: "INTERNAL", external_source: "AMO Studio" });
-        writes.push(body.external_id);
-        writeTargets.set(body.external_id, target);
-        comments.set(body.external_id, body.comment_html);
-        commentIds.set(body.external_id, "plane-comment");
-        throw new Error("connection lost after Plane created the comment");
-      }
-      lookups.push(target);
-      const cursor = new URL(url).searchParams.get("cursor");
-      if (!cursor) return Response.json({ results: [], next_page_results: true, next_cursor: "next" });
-      expect(cursor).toBe("next");
-      const results = receiptVisible ? [...comments.keys()].filter((id) => writeTargets.get(id) === target).map((id) => ({ id: commentIds.get(id), actor: viewerId, external_id: id, external_source: "AMO Studio" })) : [];
-      return Response.json({ results, next_page_results: false, next_cursor: null });
-    }
-    throw new Error(`Unexpected Plane request ${url}`);
+  vi.spyOn(GorillaTeamBoard.prototype, "submitCardForRobot").mockImplementation(async (id, _, robotId, resultId, text, reconcile) => {
+    card(id, robotId);
+    const receipt = commentIds.get(resultId);
+    if (reconcile && receipt && receiptVisible) return receipt;
+    if (!writeback || receipt) throw new HostError("runtime_error", "提交后的回执暂时不可用。");
+    boardCall("submit", id);
+    writes.push(resultId);
+    const count = [...writeTargets.values()].filter((target) => target === id).length + 1;
+    writeTargets.set(resultId, id);
+    commentIds.set(resultId, count > 1 ? `board-comment-${count}` : "board-comment");
+    comments.set(resultId, text);
+    if (!receiptVisible) throw new HostError("runtime_error", "连接在原单提交后断开。");
+    return commentIds.get(resultId)!;
   });
 
   const instance = start(root);
@@ -137,14 +128,14 @@ function prepare(transport?: "overlay" | "native", projectSubdir?: string, legac
     (id, request_id, source, viewer_id, item_id, bot_id, workspace_id, prompt, item_data) VALUES (?, ?, ?, ?, ?, ?, ?, '', ?)`)
     .run(`old-${id}`, `old-request-${id}`, source, viewerId, id, botId, workspace.id, JSON.stringify({ ...item, id }));
   if (legacy) seedLegacy(itemId);
-  return { ...instance, root, repo, git, workspace, bot, item, request, comments, writes, writeTargets, lookups, fetchPlane, seedLegacy, switchAccount: (id: string) => { account = id; }, revealReceipt: () => { receiptVisible = true; } };
+  return { ...instance, root, repo, git, workspace, bot, item, request, comments, writes, writeTargets, roles, boardCall, seedLegacy, switchAccount: (id: string) => { account = id; }, revealReceipt: () => { receiptVisible = true; } };
 }
 
 const approvalTarget = { source, viewerId };
 const waitOptions = { timeout: 10_000 };
 
-it.skipIf(process.platform !== "win32")("starts and reads only the calling task's Unity commit without Plane, and never creates or cleans its shared tree", async () => {
-  const { host, jobs, repo, root, git, store, workspace, fetchPlane } = prepare(undefined, undefined, false);
+it.skipIf(process.platform !== "win32")("cleans only the registered shared Unity tree and tests the calling task's commit without Plane", async () => {
+  const { host, jobs, repo, root, git, store, workspace, boardCall } = prepare(undefined, undefined, false);
   store.setKv(TEAM_TASKS_ENABLED_KEY, "0");
   for (const dir of ["Assets", "Packages", "ProjectSettings"]) mkdirSync(join(repo, "Game", dir), { recursive: true });
   writeFileSync(join(repo, "Game", "Assets", "Zh.asset"), "baseline");
@@ -164,7 +155,7 @@ it.skipIf(process.platform !== "win32")("starts and reads only the calling task'
   const session = (taskId: string, cwd?: string) => store.createSession({ taskId, cwd, topicId: null, workspaceId: workspace.id, runtime: "codex",
     profileId: "test", kind: "main", parentId: null, title: "执行", status: "idle", runtimeRef: null, writer: "workbench" });
   const ownSession = session(task.id, worker);
-  const verification = (id: string) => amoToolsFor(host, { sessionId: id }).find((tool) => tool.name === "plane_unity_verification")!;
+  const verification = (id: string) => amoToolsFor(host, { sessionId: id }).find((tool) => tool.name === "team_unity_verification")!;
   const tool = verification(ownSession.id), otherTool = verification(session(other.id).id);
   const call = (args: Record<string, unknown>) => Promise.resolve(tool.run(args));
   const value = (result: Awaited<ReturnType<typeof call>>) => JSON.parse((result.content[0] as { text: string }).text);
@@ -175,9 +166,9 @@ it.skipIf(process.platform !== "win32")("starts and reads only the calling task'
   process.env.AMO_STUDIO_UNITY_EDITOR = editor;
   cleanup.push(() => { if (editorVar === undefined) delete process.env.AMO_STUDIO_UNITY_EDITOR; else process.env.AMO_STUDIO_UNITY_EDITOR = editorVar; });
 
-  expect(value(await call({ action: "status" }))).toMatchObject({ commit, blocked: expect.stringContaining("缺失或不可用") });
+  expect(value(await call({ action: "status" }))).toMatchObject({ commit, blocked: expect.stringContaining("验收树缺失") });
   expect(await call({ action: "start", method, commit: base })).toMatchObject({ isError: true, content: [{ text: expect.stringContaining("不一致") }] });
-  expect(await call({ action: "start", method, commit })).toMatchObject({ isError: true, content: [{ text: expect.stringContaining("缺失或不可用") }] });
+  expect(await call({ action: "start", method, commit })).toMatchObject({ isError: true, content: [{ text: expect.stringContaining("验收树缺失") }] });
   expect(existsSync(join(root, "plane-unity"))).toBe(false);
   expect(await call({ action: "start", method, commit, taskId: other.id })).toMatchObject({ isError: true });
   expect(await call({ action: "report" })).toMatchObject({ isError: true });
@@ -188,19 +179,20 @@ it.skipIf(process.platform !== "win32")("starts and reads only the calling task'
   mkdirSync(parent, { recursive: true });
   git("worktree", "add", "--detach", shared, base);
   const zh = join(shared, "Game", "Assets", "Zh.asset");
-  writeFileSync(zh, "user change");
-  expect(await call({ action: "start", method, commit })).toMatchObject({ isError: true, content: [{ text: expect.stringContaining("Zh.asset") }] });
-  expect(readFileSync(zh, "utf8")).toBe("user change");
-  expect(gitAt(shared, "rev-parse", "HEAD")).toBe(base);
-  gitAt(shared, "restore", "Game/Assets/Zh.asset");
+  const leftover = join(shared, "Game", "Assets", "leftover.txt");
+  writeFileSync(zh, "shared checkout residue");
+  writeFileSync(leftover, "old editor output");
+  expect(value(await call({ action: "status" })).blocked).toBeUndefined();
   writeFileSync(join(worker, "Game", "Assets", "Zh.asset"), "uncommitted worker change");
   expect(await call({ action: "start", method, commit })).toMatchObject({ isError: true, content: [{ text: expect.stringContaining("未提交") }] });
   gitAt(worker, "restore", "Game/Assets/Zh.asset");
 
   let runDirectory = "";
   const launched = vi.fn((dir: string) => {
-    expect(JSON.parse(readFileSync(join(dir, "launch.json"), "utf8"))).toMatchObject({ commit, cwd: join(shared, "Game"), preserveTrackedEdits: true });
+    expect(JSON.parse(readFileSync(join(dir, "launch.json"), "utf8"))).toMatchObject({ commit, cwd: join(shared, "Game") });
     expect(readFileSync(zh, "utf8")).toBe("candidate");
+    expect(existsSync(leftover)).toBe(false);
+    expect(readFileSync(join(worker, "Game", "Assets", "Zh.asset"), "utf8")).toBe("candidate");
     writeFileSync(join(dir, "editor.log"), 'Fixture log for the ordinary task\nAMO_UNITY_RUN_READY\nAMO_UNITY_CHECK {"index":1,"passed":true,"observed":"Matched fixture"}\nAMO_UNITY_RUN_COMPLETE\n');
     writeFileSync(join(dir, "status.json"), JSON.stringify({ state: "recording", editorPid: process.pid }));
     runDirectory = dir;
@@ -226,7 +218,7 @@ it.skipIf(process.platform !== "win32")("starts and reads only the calling task'
   expect(value(await call({ action: "log", runId: started.runId }))).toMatchObject({ commit, runId: started.runId, content: expect.stringContaining("Fixture log") });
   const mismatched = session(task.id, root);
   expect(await verification(mismatched.id).run({ action: "start", method, commit })).toMatchObject({ isError: true });
-  expect(fetchPlane).not.toHaveBeenCalled();
+  expect(boardCall).not.toHaveBeenCalled();
 }, 45_000);
 
 async function proposeAsLead(
@@ -524,7 +516,7 @@ it.skipIf(process.platform !== "win32")("shares each Plane execution tree, queue
   jobs["resumeJobs"](true);
   expect(store.findItems(a.leadId, "user", {}).filter((item) => item.id === repairNoticeId)).toHaveLength(1);
   await expect(jobs.verifyUnityByBot(b.leadId, { action: "correct-repair-paths", runId: aRun.runId, repairPaths: [fixedPath] })).rejects.toThrow("当前工单批准范围");
-  const correction = amoToolsFor(host, { sessionId: a.leadId }).find((tool) => tool.name === "plane_unity_verification")!;
+  const correction = amoToolsFor(host, { sessionId: a.leadId }).find((tool) => tool.name === "team_unity_verification")!;
   const args = { action: "correct-repair-paths", runId: aRun.runId, repairPaths: [fixedPath] };
   expect((await correction.run(args)).isError).not.toBe(true);
   expect((await correction.run(args)).isError).not.toBe(true);
@@ -586,7 +578,7 @@ it.skipIf(process.platform !== "win32")("shares each Plane execution tree, queue
 }, 180_000); // 多份候选和修复提交在 Windows 上串行准备，每一阶段仍有单独的等待上限。
 
 it("claims a new Plane item once and gives the accepting Bot its own topic and lead immediately", async () => {
-  const { host, store, request, jobs, workspace, fetchPlane } = prepare(undefined, undefined, false);
+  const { host, store, request, jobs, workspace, boardCall } = prepare(undefined, undefined, false);
   host.bots.save({ changes: { permission: "full-auto" } }, request.botId);
   const unrelated = host.topics.createTopic({ title: "其他专题", workspaceIds: [workspace.id] });
   const [first, duplicate] = await Promise.all([jobs.intake(itemId, { ...request, topicId: unrelated.id }), jobs.intake(itemId, request)]);
@@ -596,16 +588,58 @@ it("claims a new Plane item once and gives the accepting Bot its own topic and l
   expect(store.getTopic(first.topicId!)?.title).toMatch(/DEMO-3/);
   expect(host.botLeads.currentTerm(first.rootTaskId!)).toMatchObject({ botId: request.botId });
   expect(host.bots.requests(null)).toEqual([]);
-  expect(first.botSessionId).toBe(host.bots.bot(request.botId).homeSessionId);
-  expect(store.getSession(first.botSessionId!)?.options.permission).toBe("full-auto");
-  expect(fetchPlane.mock.calls.filter(([, init]) => init?.method === "POST" && JSON.parse(String(init.body)).action === "bot-start")).toHaveLength(1);
+  expect(first.botSessionId).toBeTruthy();
+  expect(duplicate.botSessionId).toBe(first.botSessionId);
+  expect(host.bots.bot(request.botId).homeSessionId).toBeNull();
+  expect(store.getSession(first.botSessionId!)).toMatchObject({ taskId: first.botTaskId, topicId: null, title: "DEMO-3 · 修正处理流程", options: { permission: "full-auto" } });
+  expect(first.botTaskId).not.toBe(first.rootTaskId);
+  expect(boardCall.mock.calls.filter(([action]) => action === "claim")).toHaveLength(1);
   await host.botLeads.flush();
   const lead = host.botLeads.currentTerm(first.rootTaskId!);
   expect(store.getSession(lead!.sessionId!)?.options.permission).toBe("read-only");
+  expect(lead!.sessionId).not.toBe(first.botSessionId);
+});
+
+it("restores an existing ticket's missing chat and scopes Bot tools to that ticket", async () => {
+  const setup = prepare(undefined, undefined, false);
+  const { host, jobs, request, store } = setup;
+  const first = await jobs.intake(itemId, { ...request, useWorktree: false });
+  const second = await jobs.intake(otherItemId, { ...request, useWorktree: false });
+  const queued = await jobs.intake(thirdItemId, { ...request, useWorktree: false });
+  expect(first.botSessionId).not.toBe(second.botSessionId);
+  expect(first.topicId).not.toBe(second.topicId);
+  expect(queued).toMatchObject({ state: "queued", botSessionId: expect.any(String) });
+  await host.botLeads.flush();
+  const firstLead = host.botLeads.currentTerm(first.rootTaskId!)!.sessionId;
+  const secondLead = host.botLeads.currentTerm(second.rootTaskId!)!.sessionId;
+  const requestText = "请把工单的尺寸单位统一成像素。";
+  store.appendItem({ id: "first-ticket-instruction", sessionId: first.botSessionId!, type: "user", text: requestText, createdAt: new Date().toISOString() });
+  const relay = amoToolsFor(host, { sessionId: first.botSessionId! }).find((tool) => tool.name === "team_bot_feedback")!;
+  expect((await relay.run({ request: requestText })).isError).toBeUndefined();
+  expect((await relay.run({ request: requestText })).isError).toBeUndefined();
+  expect(store.findItems(firstLead!, "user", {}, { limit: 20 }).filter((entry) => entry.type === "user" && entry.text.includes(requestText))).toHaveLength(1);
+  expect(store.findItems(secondLead!, "user", {}, { limit: 20 }).some((entry) => entry.type === "user" && entry.text.includes(requestText))).toBe(false);
+  // An older installation kept the execution topic and only had the Bot's home chat.
+  store.db.prepare("DELETE FROM items WHERE session_id = ?").run(first.botSessionId);
+  store.db.prepare("DELETE FROM sessions WHERE id = ?").run(first.botSessionId);
+  store.db.prepare("DELETE FROM sessions WHERE id = ?").run(queued.botSessionId);
+  await setup.close();
+  const reopened = start(setup.root);
+  await vi.waitFor(() => expect(reopened.store.getSession(first.botSessionId!)).toMatchObject({ taskId: first.botTaskId }), waitOptions);
+  await vi.waitFor(() => expect(reopened.store.getSession(queued.botSessionId!)).toMatchObject({ taskId: first.botTaskId }), waitOptions);
+  const restored = await reopened.jobs.forItem(itemId);
+  expect(restored).toMatchObject({ botSessionId: first.botSessionId, rootTaskId: first.rootTaskId, topicId: first.topicId });
+  const tools = amoToolsFor(reopened.host, { sessionId: first.botSessionId! });
+  const orders = tools.find((tool) => tool.name === "team_bot_orders")!;
+  const list = await orders.run({});
+  expect(JSON.parse(list.content[0]!.text)).toMatchObject([{ jobId: first.jobId }]);
+  expect((await orders.run({ jobId: second.jobId })).isError).toBe(true);
+  const feedback = tools.find((tool) => tool.name === "team_bot_feedback")!;
+  expect((await feedback.run({ jobId: second.jobId, request: "请改另一张工单" })).isError).toBe(true);
 });
 
 it("checks Plane intake preferences again before reserving a new job", async () => {
-  const { host, request, jobs, fetchPlane } = prepare(undefined, undefined, false);
+  const { host, request, jobs, boardCall } = prepare(undefined, undefined, false);
   const board = host.teamTasks.board;
   const findItem = board.planeBotItem.bind(board);
   const saveIntakePreference = (allowPlaneIntake: boolean) => host.bots.save({ changes: { preferences: { ...DEFAULT_BOT_PREFERENCES, allowPlaneIntake } } }, request.botId);
@@ -615,13 +649,13 @@ it("checks Plane intake preferences again before reserving a new job", async () 
     return item;
   });
 
-  await expect(jobs.intake(itemId, request)).rejects.toThrow(/关闭「接收 Plane 工单」/);
+  await expect(jobs.intake(itemId, request)).rejects.toThrow(/关闭「接收 猩球工单」/);
   expect(await jobs.forItem(itemId)).toBeNull();
-  expect(fetchPlane.mock.calls.filter(([, init]) => init?.method === "POST")).toEqual([]);
+  expect(boardCall.mock.calls.filter(([action]) => action !== "read")).toEqual([]);
 
   const { allowGroupAsk, inactiveDays, notifications } = DEFAULT_BOT_PREFERENCES;
   expect(host.bots.save({ changes: { preferences: { allowGroupAsk, inactiveDays, notifications } } }, request.botId).preferences?.allowPlaneIntake).toBe(false);
-  await expect(jobs.intake(itemId, request)).rejects.toThrow(/关闭「接收 Plane 工单」/);
+  await expect(jobs.intake(itemId, request)).rejects.toThrow(/关闭「接收 猩球工单」/);
   expect(lookup).toHaveBeenCalledTimes(1);
 
   saveIntakePreference(true);
@@ -630,14 +664,15 @@ it("checks Plane intake preferences again before reserving a new job", async () 
 });
 
 it("holds a Plane lead while its question is open and resumes it with the original requester's reply", async () => {
-  const { host, store, servers, request, jobs, fetchPlane } = prepare(undefined, undefined, false);
+  const { host, store, servers, request, jobs } = prepare(undefined, undefined, false);
   servers.fakes.set("test", await startFakeAppServer({ script: (ctx) => ctx.agentMessage("已查看。") }));
   const job = await jobs.intake(itemId, request);
   await host.botLeads.flush();
   const sessionId = host.botLeads.currentTerm(job.rootTaskId!)!.sessionId!;
   await vi.waitFor(() => expect(store.getSession(sessionId)?.status).toBe("idle"), waitOptions);
   const plane = host.teamTasks.planeQuestions;
-  const sync = vi.spyOn(host.teamTasks.board, "syncPlaneBotQuestion");
+  const reviewer = { id: "us_requester", name: "策划同学" };
+  const sync = vi.spyOn(host.teamTasks.board, "syncPlaneBotQuestion").mockResolvedValue({ reply: null, reviewer });
   const local = host.collab.requestDecisionFromSession(sessionId, "请重新批准 Git 基准", ["继续"]);
   await plane.refresh();
   expect(local).toMatchObject({ audience: "local" });
@@ -647,38 +682,37 @@ it("holds a Plane lead while its question is open and resumes it with the origin
   expect((await jobs.forItem(itemId))?.awaitingRequester).toBeUndefined();
   expect((await jobs.attention()).find((entry) => entry.id === job.jobId)?.awaitingRequester).toBeUndefined();
   host.orchestration.answerDecisionByUser(local.id, "继续");
-  fetchPlane.mockResolvedValueOnce(Response.json({ status: "waiting" }));
   const decision = host.collab.requestDecisionFromSession(sessionId, "请确认目标尺寸", ["横版", "竖版"], "内部排查细节", "plane-requester");
   await plane.refresh();
-  expect(store.getDecision(decision.id)?.planeDelivery).toEqual({ state: "posted" });
-  expect(sync).toHaveBeenCalledExactlyOnceWith(source, itemId, viewerId, decision.id, "机器人需要确认：请确认目标尺寸\n\n1. 横版\n2. 竖版", expect.any(Function));
+  expect(store.getDecision(decision.id)?.planeDelivery).toEqual({ state: "posted", reviewerId: reviewer.id, reviewerName: reviewer.name, confirmed: true });
+  expect(sync).toHaveBeenCalledExactlyOnceWith(source, itemId, viewerId, decision.id, "机器人需要确认：请确认目标尺寸\n\n1. 横版\n2. 竖版", expect.any(Function), undefined, expect.any(Function));
   expect(await jobs.forItem(itemId)).toMatchObject({ state: "awaiting-user", awaitingRequester: true });
   expect(await jobs.attention()).toMatchObject([{ id: job.jobId, state: "awaiting-user", awaitingRequester: true }]);
   await expect(host.sessions.inbox.put(sessionId, "已有的工作更新", undefined, "queued-while-waiting")).resolves.toMatchObject({ delivered: false });
   expect(store.getItem("queued-while-waiting")).toMatchObject({ delivery: "held" });
 
-  fetchPlane.mockRejectedValueOnce(new Error("网络断开"));
+  sync.mockRejectedValueOnce(new Error("网络断开"));
   await plane.refresh();
   expect(store.getDecision(decision.id)?.state).toBe("open");
   expect(store.getDecision(decision.id)?.planeDelivery?.state).toBe("failed");
   expect((await jobs.forItem(itemId))?.awaitingRequester).toBeUndefined();
   expect((await jobs.attention()).find((entry) => entry.id === job.jobId)?.awaitingRequester).toBeUndefined();
   // A second question queued while a refresh is in flight is picked up immediately in a follow-up pass.
-  let releaseInFlight!: (value: Response) => void;
-  fetchPlane
-    .mockImplementationOnce(() => new Promise<Response>((resolve) => { releaseInFlight = resolve; }))
-    .mockResolvedValueOnce(Response.json({ status: "waiting" }));
+  let releaseInFlight!: () => void;
+  sync.mockImplementationOnce(() => new Promise((resolve) => {
+    releaseInFlight = () => resolve({ reply: { commentId: "requester-comment", answer: "使用竖版" }, reviewer });
+  }));
   const inFlight = plane.refresh();
   await vi.waitFor(() => expect(releaseInFlight).toBeTypeOf("function"));
   const followUp = host.collab.requestDecisionFromSession(sessionId, "是否保留旧样式", ["保留", "替换"], undefined, "plane-requester");
-  releaseInFlight(Response.json({ status: "answered", commentId: "requester-comment", answer: "使用竖版" }));
+  releaseInFlight();
   await inFlight;
   expect(store.getDecision(decision.id)).toMatchObject({ state: "answered", answer: "使用竖版" });
-  expect(store.getDecision(followUp.id)?.planeDelivery).toEqual({ state: "posted" });
+  expect(store.getDecision(followUp.id)?.planeDelivery).toEqual({ state: "posted", reviewerId: reviewer.id, reviewerName: reviewer.name, confirmed: true });
   host.orchestration.answerDecisionByUser(followUp.id, "保留");
   await vi.waitFor(() => {
     const answer = store.findItems(sessionId, "user", { answersDecisionId: decision.id })[0];
-    expect(answer).toMatchObject({ type: "user", text: expect.stringContaining("Plane 原单发起人") });
+    expect(answer).toMatchObject({ type: "user", text: expect.stringContaining("猩球原单发起人") });
     if (answer?.type === "user") expect(answer.delivery).toBeUndefined();
   }, waitOptions);
   await plane.refresh();
@@ -686,7 +720,7 @@ it("holds a Plane lead while its question is open and resumes it with the origin
 }, 20_000);
 
 it("moves a Plane job's questions and rework to the new lead and reopens the current Bot", async () => {
-  const { host, store, servers, request, jobs, fetchPlane, bot, root, close, item } = prepare(undefined, undefined, false);
+  const { host, store, servers, request, jobs, bot, root, close, item } = prepare(undefined, undefined, false);
   item.description += "冻结计划正文".repeat(700) + "最后一个验收条件";
   servers.fakes.set("test", await startFakeAppServer({ script: (ctx) => ctx.agentMessage("已查看。") }));
   const job = await jobs.intake(itemId, { ...request, useWorktree: false });
@@ -705,7 +739,7 @@ it("moves a Plane job's questions and rework to the new lead and reopens the cur
   const lastPage = host.teamTasks.board.approvedPlan(rootId, firstPage.planHash, firstPage.nextOffset!);
   expect(firstPage.text + lastPage.text).toBe(`${item.title}\n\n${item.description}`);
   expect(lastPage.nextOffset).toBeNull();
-  const next = host.bots.save({ name: "接任审核员", purpose: "处理 Plane 工单", memory: "", profileId: "test", workspaceId: null, enabled: true });
+  const next = host.bots.save({ name: "接任审核员", purpose: "处理 猩球工单", memory: "", profileId: "test", workspaceId: null, enabled: true });
   host.botLeads.control(rootId, { action: "replace", operationId: "plane-handoff", expectedTerm: original, botId: next.id });
   await host.botLeads.flush();
   const current = await idleLead(next.id, original.termId);
@@ -713,7 +747,7 @@ it("moves a Plane job's questions and rework to the new lead and reopens the cur
   expect(await jobs.forBotJob(next.id, job.jobId!)).toMatchObject({ rootTaskId: rootId, botId: next.id });
   expect(await jobs.forBotJob(bot.id, job.jobId!)).toBeNull();
   expect(() => host.collab.requestDecisionFromSession(original.sessionId!, "过期问题", [], undefined, "plane-requester")).toThrow();
-  fetchPlane.mockResolvedValueOnce(Response.json({ status: "answered", commentId: "question-answer", answer: "保持原尺寸" }));
+  vi.spyOn(host.teamTasks.board, "syncPlaneBotQuestion").mockResolvedValueOnce({ reply: { commentId: "question-answer", answer: "保持原尺寸" }, reviewer: { id: "us_requester", name: "策划同学" } });
   const decision = host.collab.requestDecisionFromSession(current.sessionId!, "发起人需要的尺寸？", [], undefined, "plane-requester");
   await host.teamTasks.planeQuestions.refresh();
   expect(store.getDecision(decision.id)).toMatchObject({ state: "answered", answer: "保持原尺寸" });
@@ -765,7 +799,7 @@ it("allows removing a Bot once its Plane work order topic is archived", async ()
     expect(store.getSession(sessionId!)?.status).toBe("idle");
     expect(store.listItems(sessionId!).filter((item) => item.type === "agent")).toHaveLength(2);
   }, waitOptions);
-  await expect(host.bots.remove(bot.id)).rejects.toThrow(/负责|未归档的 Plane 工单/);
+  await expect(host.bots.remove(bot.id)).rejects.toThrow(/负责|未归档的猩球工单/);
   vi.spyOn(host.teamTasks.board, "readPlaneBotArchiveStates").mockResolvedValue(new Map([[itemId, "done"]]));
   await jobs.archiveTopic(bot.id, job.jobId!, null);
   expect(store.db.prepare("SELECT archived_at FROM plane_bot_jobs WHERE id = ?").get(job.jobId!)).toEqual({ archived_at: null });
@@ -776,7 +810,7 @@ it("allows removing a Bot once its Plane work order topic is archived", async ()
   store.db.prepare(`INSERT INTO plane_bot_jobs (id, request_id, source, viewer_id, item_id, bot_id, workspace_id, prompt, item_data, manual_intake, use_worktree)
     VALUES ('pre-task-job', 'req-pre', ?, ?, 'item-pre', ?, ?, '', '{"id":"item-pre","number":"AMO-99","title":"排队单"}', 1, 1)`)
     .run(source, viewerId, waitingBot.id, request.workspaceId);
-  await expect(host.bots.remove(waitingBot.id)).rejects.toThrow(/未归档的 Plane 工单/);
+  await expect(host.bots.remove(waitingBot.id)).rejects.toThrow(/未归档的猩球工单/);
 }, 25_000);
 
 it("keeps the original project directory choice on a duplicate intake and rejects worktree dispatch", async () => {
@@ -888,7 +922,7 @@ it("accepts independent Plane jobs for one Bot, keeps overflow in order, and fil
   const second = await jobs.forItem(otherItemId);
   expect(rootId).not.toBe(second!.rootTaskId);
   expect(first.topicId).not.toBe(second!.topicId);
-  expect((await jobs.forBot(request.botId, true)).map((job) => job.itemId).sort()).toEqual([itemId, otherItemId, thirdItemId, fourthItemId]);
+  expect((await jobs.forBot(request.botId, true)).map((job) => job.itemId).sort()).toEqual([itemId, otherItemId, thirdItemId, fourthItemId].sort());
   const chat = await host.bots.newChat(request.botId, { id: "while-on-order-chat", text: "聊一下其他事情。" });
   expect(chat.id).toBeTruthy();
   const { session: sourceSession } = await host.tasks.createTask({ title: "来源任务", firstSession: { profileId: "test" } });
@@ -1000,7 +1034,7 @@ it.each(["engineering review", "requester feedback"] as const)("queues rework fr
   }, waitOptions);
   expect(await restored.jobs.forItem(otherItemId)).toMatchObject({ state: "review", rootTaskId: second.rootTaskId });
   const reopens = [...beforeRestart.mock.calls, ...claim.mock.calls].filter(([, id]) => id === itemId);
-  expect(reopens).toEqual(entry === "requester feedback" ? [[source, itemId, viewerId, result.id]] : []);
+  expect(reopens).toEqual(entry === "requester feedback" ? [[source, itemId, viewerId]] : []);
   await restored.host.botLeads.flush();
 }, 25_000);
 
@@ -1152,16 +1186,16 @@ it("reattaches an active Plane worker after Host restart and settles its stale a
 }, 25_000);
 
 it("archives a failed intake without a topic, retains its history, and frees the Bot after Host restart", async () => {
-  const { host, request, jobs, root, close, fetchPlane } = prepare(undefined, undefined, false);
+  const { host, request, jobs, root, close, boardCall } = prepare(undefined, undefined, false);
   vi.spyOn(host.teamTasks.board, "startPlaneBotItem").mockRejectedValueOnce(new Error("连接中断"));
   const failed = await jobs.intake(itemId, request);
   const jobId = failed.jobId!;
   expect(failed).toMatchObject({ state: "failed", canArchiveFailed: true, topicId: null });
   await expect(jobs.archiveFailed("another-bot", jobId)).rejects.toThrow("此工单不属于当前 Bot");
-  const planeCalls = fetchPlane.mock.calls.length;
+  const boardCalls = boardCall.mock.calls.length;
   await jobs.archiveFailed(request.botId, jobId);
   await jobs.archiveFailed(request.botId, jobId);
-  expect(fetchPlane).toHaveBeenCalledTimes(planeCalls);
+  expect(boardCall).toHaveBeenCalledTimes(boardCalls);
   expect(await jobs.attention()).toEqual([]);
   await close();
 
@@ -1171,7 +1205,7 @@ it("archives a failed intake without a topic, retains its history, and frees the
   expect(history).toMatchObject([{ jobId, state: "archived" }]);
   expect(history[0]?.canArchiveFailed).toBeUndefined();
   await expect(reopened.jobs.retryForBot(request.botId, jobId)).rejects.toThrow("已归档");
-  expect(fetchPlane).toHaveBeenCalledTimes(planeCalls);
+  expect(boardCall).toHaveBeenCalledTimes(boardCalls);
   const next = await reopened.jobs.intake(otherItemId, request);
   expect(next).toMatchObject({ state: "executing", rootTaskId: expect.any(String) });
   await reopened.host.botLeads.flush();
@@ -1254,7 +1288,7 @@ it("preserves a Bot's queued job across restart without occupying another Bot's 
 }, 20_000);
 
 it("keeps a disabled Bot's queue on hold and skips a Plane job cancelled before its slot opens", async () => {
-  const { host, jobs, request, item, fetchPlane } = prepare(undefined, undefined, false);
+  const { host, jobs, request, roles } = prepare(undefined, undefined, false);
   host.bots.save({ changes: { preferences: { ...DEFAULT_BOT_PREFERENCES, planeConcurrency: 1 } } }, request.botId);
   expect(await jobs.intake(itemId, request)).toMatchObject({ state: "executing" });
   expect(await jobs.intake(otherItemId, request)).toMatchObject({ state: "queued" });
@@ -1262,12 +1296,7 @@ it("keeps a disabled Bot's queue on hold and skips a Plane job cancelled before 
   expect(third.state).toBe("queued");
   await host.botLeads.flush();
   host.bots.save({ changes: { enabled: false, preferences: { ...DEFAULT_BOT_PREFERENCES, planeConcurrency: 2 } } }, request.botId);
-  const changes = fetchPlane.getMockImplementation()!;
-  fetchPlane.mockImplementation(async (input, init) => {
-    if (String(input) === source + "/work-items") return Response.json({ viewerId, writable: true, states: [{ id: "cancelled", name: "已取消", group: "cancelled" }] });
-    if (String(input) === source + `/work-items/${otherItemId}` && init?.method === "GET") return Response.json({ ...item, id: otherItemId, stateId: "cancelled" });
-    return changes(input, init);
-  });
+  roles.set(otherItemId, "cancelled");
   expect(await jobs.intake(otherItemId, request)).toMatchObject({ state: "queued" });
   const claim = vi.spyOn(host.teamTasks.board, "startPlaneBotItem");
   host.bots.save({ changes: { enabled: true } }, request.botId);
@@ -1359,7 +1388,7 @@ it.each(["completed", "failed"] as const)("continues an approved worker after a 
   expect(turns[0]!.text).not.toContain("工单详情。");
   expect(turns[0]!.text).toContain(`planHash:"${plan.planHash}"`);
   const session = store.listSessions().find((s) => s.runtimeRef === turns[0]!.thread)!;
-  const get = amoToolsFor(host, { sessionId: session.id }).find((t) => t.name === "plane_task_get")!;
+  const get = amoToolsFor(host, { sessionId: session.id }).find((t) => t.name === "team_task_get")!;
   const read = await get.run({ section: "approved-plan", planHash: plan.planHash });
   expect(JSON.parse(read.content[0]!.text)).toMatchObject({ planHash: plan.planHash, text: plan.text, nextOffset: null });
   expect((await get.run({ section: "approved-plan", planHash: "obsolete" })).isError).toBe(true);
@@ -1446,7 +1475,7 @@ it("persists the analysis, waits for approval, and keeps the worker uncreated", 
 }, 15_000);
 
 it("declines without dispatching or writing to Plane and accepts a new analysis", async () => {
-  const { jobs, host, git, repo, request, fetchPlane } = prepare();
+  const { jobs, host, git, repo, request, boardCall } = prepare();
   await jobs.intake(itemId, request);
   const { planHash } = await waitForPlan(jobs);
   const [previous] = host.bots.requests(null);
@@ -1459,12 +1488,12 @@ it("declines without dispatching or writing to Plane and accepts a new analysis"
   expect(await decline()).toMatchObject({ state: "declined", taskId: null });
   expect(await jobs.forItem(itemId)).toMatchObject({ state: "declined", botId: request.botId, workspaceId: request.workspaceId });
   expect(host.bots.sidebar().workers).toEqual([]);
-  expect(fetchPlane.mock.calls.filter(([, init]) => init?.method === "POST")).toEqual([]);
+  expect(boardCall.mock.calls.filter(([action]) => action !== "read")).toEqual([]);
 
   writeFileSync(join(repo, "fixture.txt"), "second revision");
   git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "-qam", "second revision");
   host.bots.save({ changes: { preferences: { ...DEFAULT_BOT_PREFERENCES, allowPlaneIntake: false } } }, request.botId);
-  await expect(jobs.intake(itemId, request)).rejects.toThrow(/关闭「接收 Plane 工单」/);
+  await expect(jobs.intake(itemId, request)).rejects.toThrow(/关闭「接收 猩球工单」/);
   expect(await jobs.forItem(itemId)).toMatchObject({ state: "declined" });
   host.bots.save({ changes: { preferences: DEFAULT_BOT_PREFERENCES } }, request.botId);
   expect(await jobs.intake(itemId, request)).toMatchObject({ state: "planning" });
@@ -1474,7 +1503,7 @@ it("declines without dispatching or writing to Plane and accepts a new analysis"
   expect(requests.find(({ id }) => id !== previous!.id)).toMatchObject({ status: "completed" });
   expect(await jobs.forItem(itemId)).toMatchObject({ taskId: null, baseCommit: git("rev-parse", "HEAD"), behind: 0 });
   expect(host.bots.sidebar().workers).toEqual([]);
-  expect(fetchPlane.mock.calls.filter(([, init]) => init?.method === "POST")).toEqual([]);
+  expect(boardCall.mock.calls.filter(([action]) => action !== "read")).toEqual([]);
 }, 15_000);
 
 it("rejects decisions from an earlier intake even when the new plan text and base are identical", async () => {
@@ -1617,8 +1646,8 @@ it("keeps the approved commit when retrying a worker that failed to start", asyn
   expect(host.bots.requests(null)).toHaveLength(1);
 }, 15_000);
 
-it.each(["overlay", "native"] as const)("isolates execution, requires user acceptance, and recovers a lost %s comment response once", async (transport) => {
-  const { root, repo, item, host, store, close, jobs, bot, workspace, request, writes, comments, fetchPlane, revealReceipt } = prepare(transport);
+it("isolates execution, requires user acceptance, and recovers a lost submission receipt once", async () => {
+  const { root, repo, item, host, store, close, jobs, bot, workspace, request, writes, comments, boardCall, revealReceipt } = prepare("lost-receipt");
   jobs.writebackRetryDelaysMs = [];
   writeFileSync(join(repo, "fixture.txt"), "source checkout is dirty");
   await expect(jobs.intake(itemId, { ...request, viewerId: "other" })).rejects.toThrow(/刷新/);
@@ -1651,15 +1680,10 @@ it.each(["overlay", "native"] as const)("isolates execution, requires user accep
   const accepted = host.orchestration.results(id).at(-1)!;
   host.orchestration.reviewByUser(id, accepted.id, true, "通过");
   await vi.waitFor(async () => expect(await jobs.forTask(id)).toMatchObject({ state: "failed", failureStage: "writeback", canRetry: true }));
-  expect(comments.get(accepted.id)).toContain(transport === "native" ? "修复 &lt;行为&gt;" : "修复 <行为>");
-  expect(comments.get(accepted.id)).toContain(transport === "native" ? "回归 A<br>回归 B" : "回归 A\n回归 B");
+  expect(comments.get(accepted.id)).toContain("修复 <行为>");
+  expect(comments.get(accepted.id)).toContain("回归 A\n回归 B");
   expect(writes).toEqual([accepted.id]);
 
-  if (transport === "native") {
-    await jobs.retry(id);
-    expect(await jobs.forTask(id)).toMatchObject({ state: "failed", error: expect.stringContaining("避免重复发送") });
-    expect(writes).toEqual([accepted.id]);
-  }
   revealReceipt();
   await close();
   const recovered = start(root).host.teamTasks.planeBots;
@@ -1667,15 +1691,15 @@ it.each(["overlay", "native"] as const)("isolates execution, requires user accep
   expect(writes).toEqual([accepted.id]);
   expect(comments.size).toBe(1);
   await recovered.retry(id);
-  expect(fetchPlane.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(transport === "native" ? 2 : 1);
+  expect(boardCall.mock.calls.filter(([action]) => action !== "read")).toHaveLength(1);
 }, 30_000);
 
 function managedChoice(plan: { baseCommit: string }, operationId: string, topicId?: string): PlaneBotExecutionChoice {
   return { mode: "managed", operationId, baseCommit: plan.baseCommit, ...(topicId ? { topic: { topicId } } : {}) };
 }
 
-it.each(["overlay", "native"] as const)("reconciles a lost %s writeback receipt without a manual retry or duplicate comment", async (transport) => {
-  const fixture = prepare(transport);
+it("reconciles a lost submission receipt without duplicate writes or manual retry", async () => {
+  const fixture = prepare("lost-receipt");
   const { jobs, host, writes, comments, revealReceipt } = fixture;
   const { worker, taskId } = await dispatchForReview(fixture);
   host.sessions.inbox.pause(worker.id);
@@ -1688,8 +1712,8 @@ it.each(["overlay", "native"] as const)("reconciles a lost %s writeback receipt 
   expect(comments.size).toBe(1);
 }, 25_000);
 
-it("reconciles a lost native writeback receipt after Host restarts before its scheduled retry", async () => {
-  const fixture = prepare("native");
+it("reconciles a lost submission receipt after Host restarts before its scheduled retry", async () => {
+  const fixture = prepare("lost-receipt");
   const { root, store, close, jobs, host, writes, comments, revealReceipt } = fixture;
   jobs.writebackRetryDelaysMs = [30_000];
   const { worker, taskId } = await dispatchForReview(fixture);
@@ -1708,25 +1732,25 @@ it("reconciles a lost native writeback receipt after Host restarts before its sc
   restarted.host.startWorkflows();
   restarted.host.startWorkflows();
   await vi.waitFor(async () => expect(await restarted.jobs.forTask(taskId)).toMatchObject({
-    state: "sent", writeback: { resultId: result.id, state: "sent", commentId: "plane-comment" },
+    state: "sent", writeback: { resultId: result.id, state: "sent", commentId: "board-comment" },
   }), waitOptions);
   expect(writes).toEqual([result.id]);
   expect(comments.size).toBe(1);
   expect(restarted.store.getKv(`plane-bot.writeback-retry:${taskId}`)).toBeUndefined();
 }, 25_000);
 
-it("limits unattended receipt checks after a lasting native writeback failure", async () => {
-  const fixture = prepare("native");
+it("limits unattended receipt checks after a lasting submission failure", async () => {
+  const fixture = prepare("lost-receipt");
   const { jobs, host, writes, comments } = fixture;
   jobs.writebackRetryDelaysMs = [25, 50];
-  const board = vi.spyOn(host.teamTasks.board, "postPlaneBotResult");
+  const board = vi.spyOn(host.teamTasks.board, "finishPlaneBotItem");
   const { worker, taskId } = await dispatchForReview(fixture);
   host.sessions.inbox.pause(worker.id);
   const result = host.orchestration.submit(worker.id, "长期失败回写", "已验证", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }] });
   host.orchestration.reviewByUser(taskId, result.id, true, "通过");
   await vi.waitFor(async () => {
     expect(board).toHaveBeenCalledTimes(3);
-    expect(await jobs.forTask(taskId)).toMatchObject({ state: "failed", failureStage: "writeback", error: expect.stringContaining("避免重复发送") });
+    expect(await jobs.forTask(taskId)).toMatchObject({ state: "failed", failureStage: "writeback", error: expect.stringContaining("回执暂时不可用") });
   }, waitOptions);
   expect((await jobs.attention()).some((row) => row.taskId === taskId && row.state === "failed")).toBe(true);
   expect(writes).toEqual([result.id]);
@@ -1739,7 +1763,7 @@ it.each(["completed", "failed", "interrupted"] as const)("continues an approved 
   const noDispatch = "本轮没有创建执行任务。";
   const continuation = "Studio 自动继续派工";
   servers.fakes.set("test", await startFakeAppServer({ script: async (ctx) => {
-    if (!ctx.userText.includes("【用户批准的 Plane 计划") && !ctx.userText.includes(continuation)) {
+    if (!ctx.userText.includes("【用户批准的 工单计划") && !ctx.userText.includes(continuation)) {
       return ctx.agentMessage("在指定基准读取 fixture.txt，验证内容，保持项目只读。");
     }
     leadTurns.push({ thread: ctx.thread.id, text: ctx.userText });
@@ -1785,7 +1809,7 @@ it("keeps a Plane lead waiting for its open decision after a dispatch-free turn"
   const { jobs, host, store, servers, request } = prepare();
   const question = "请确认要查看哪段调用链？";
   servers.fakes.set("test", await startFakeAppServer({ script: async (ctx) => {
-    if (!ctx.userText.includes("【用户批准的 Plane 计划")) return ctx.agentMessage("按获批范围只读检查。");
+    if (!ctx.userText.includes("【用户批准的 工单计划")) return ctx.agentMessage("按获批范围只读检查。");
     const lead = await vi.waitFor(() => {
       const session = store.listSessions().find((s) => s.runtimeRef === ctx.thread.id);
       expect(session?.status).toBe("running");
@@ -1811,7 +1835,7 @@ it("keeps a Plane lead waiting for its open decision after a dispatch-free turn"
 it("keeps a Plane root in progress when its first reply has no delivery and shows how to inspect uncommitted inputs", async () => {
   const { jobs, host, store, servers, workspace, request } = prepare();
   const stopped = "模型报告无法派工，未提交交付。";
-  servers.fakes.set("test", await startFakeAppServer({ script: (ctx) => ctx.agentMessage(ctx.userText.includes("【用户批准的 Plane 计划") ? stopped : "检查原项目的未提交改动。") }));
+  servers.fakes.set("test", await startFakeAppServer({ script: (ctx) => ctx.agentMessage(ctx.userText.includes("【用户批准的 工单计划") ? stopped : "检查原项目的未提交改动。") }));
   host.tasks.reviewSettleMs = 30;
   const movedToReview = vi.fn();
   host.on("event", (event) => {
@@ -1858,7 +1882,7 @@ it("keeps a Plane root in progress when its first reply has no delivery and show
 }, 20_000);
 
 it("keeps two Plane roots in one topic independent and binds each comment to its human-approved result", async () => {
-  const { jobs, host, store, servers, workspace, request, writes, writeTargets, lookups, switchAccount, revealReceipt, seedLegacy } = prepare("overlay");
+  const { jobs, host, store, servers, workspace, request, writes, writeTargets, switchAccount, revealReceipt, seedLegacy } = prepare("lost-receipt");
   const otherBot = host.bots.save({ name: "第二位审核员", purpose: "审查并计划", memory: "", profileId: "test", workspaceId: null, enabled: true });
   seedLegacy(otherItemId, otherBot.id);
   servers.fakes.set("test", await startFakeAppServer({ script: (ctx) => ctx.agentMessage("核对已批准的改动并验证。") }));
@@ -1909,7 +1933,7 @@ it("keeps two Plane roots in one topic independent and binds each comment to its
   host.orchestration.reviewByUser(first.rootTaskId!, a.result.id, false, "补充整体验证");
   expect((await jobs.forTask(other.rootTaskId!))?.state).toBe("review");
   expect(writes).toEqual([]);
-  switchAccount("other-plane-account");
+  switchAccount("rb_other");
   host.orchestration.reviewByUser(other.rootTaskId!, b.result.id, true, "用户通过另一张原单");
   await vi.waitFor(async () => expect(await jobs.forTask(other.rootTaskId!)).toMatchObject({ state: "failed", failureStage: "writeback", writeback: { resultId: b.result.id, state: "pending" } }));
   expect(writes).toEqual([]);
@@ -1919,9 +1943,8 @@ it("keeps two Plane roots in one topic independent and binds each comment to its
   expect(writeTargets.get(b.result.id)).toBe(otherItemId);
   revealReceipt();
   await jobs.retry(other.rootTaskId!);
-  expect(await jobs.forTask(other.rootTaskId!)).toMatchObject({ state: "sent", writebackHistory: [{ resultId: b.result.id, state: "sent", commentId: "plane-comment" }] });
+  expect(await jobs.forTask(other.rootTaskId!)).toMatchObject({ state: "sent", writebackHistory: [{ resultId: b.result.id, state: "sent", commentId: "board-comment" }] });
   expect(writes).toEqual([b.result.id]);
-  expect(lookups.every((target) => target === otherItemId)).toBe(true);
 
   const revised = await vi.waitFor(() => host.orchestration.submit(a.lead.id, "补齐后的根交付", "整体验证已补齐", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }] }), waitOptions);
   expect(revised.id).not.toBe(a.result.id);
@@ -1935,8 +1958,8 @@ it("keeps two Plane roots in one topic independent and binds each comment to its
   await vi.waitFor(async () => expect(await jobs.forTask(other.rootTaskId!)).toMatchObject({
     state: "sent",
     writebackHistory: [
-      { resultId: later.id, state: "sent", commentId: "plane-comment-2" },
-      { resultId: b.result.id, state: "sent", commentId: "plane-comment" },
+      { resultId: later.id, state: "sent", commentId: "board-comment-2" },
+      { resultId: b.result.id, state: "sent", commentId: "board-comment" },
     ],
   }), waitOptions);
   expect(host.orchestration.results(other.rootTaskId!).find((result) => result.id === b.result.id)?.userReview?.state).toBe("accepted");
@@ -2047,7 +2070,7 @@ it("holds dependent work until its accepted commit is actually integrated and ho
     expect(session).toMatchObject({ workspaceId: wrongWorkspace.id });
   }, waitOptions);
   expect(host.orchestration.results(up).at(-1)?.id).toBe(submission.id);
-  await expect(host.tasks.unarchiveTask(up)).rejects.toThrow("旧版 Plane 计划");
+  await expect(host.tasks.unarchiveTask(up)).rejects.toThrow("旧版 工单计划");
   expect(store.db.prepare("SELECT count(*) AS n FROM plane_bot_approvals").get()).toEqual({ n: 2 });
 }, 60_000);
 
@@ -2085,7 +2108,7 @@ it("recovers a candidate already fast-forwarded when interrupted before the form
   await fixture.close();
 
   const resumed = start(fixture.root, true);
-  const post = vi.spyOn(resumed.host.teamTasks.board, "postPlaneBotResult").mockResolvedValue("resume-comment");
+  const post = vi.spyOn(resumed.host.teamTasks.board, "finishPlaneBotItem").mockResolvedValue("resume-comment");
   resumed.host.startWorkflows();
   await vi.waitFor(async () => expect(await resumed.jobs.forItem(itemId)).toMatchObject({ originalReview: { state: "integrated", commit }, state: "sent" }), waitOptions);
   await resumed.jobs.originalReview(rootId, action);
@@ -2272,7 +2295,7 @@ it("preserves rewound targets, active sessions, Unity locks and uncommitted work
 
 it("shows the latest delivery without requesting a check, then checks in the original read-only Bot chat on demand", async () => {
   const fixture = prepare(undefined, "registered-project");
-  const { host, store, jobs, bot, fetchPlane, item, repo, git } = fixture;
+  const { host, store, jobs, bot, boardCall, item, repo, git } = fixture;
   writeFileSync(join(repo, "outside-project.txt"), "before analysis");
   git("add", "outside-project.txt");
   git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "-qm", "outside project fixture");
@@ -2282,7 +2305,7 @@ it("shows the latest delivery without requesting a check, then checks in the ori
   gitAt(cwd, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "-qam", "fixture delivery commit");
   writeFileSync(join(cwd, "..", "outside-project.txt"), "outside the registered project");
   writeFileSync(join(cwd, "new evidence.txt"), "untracked evidence");
-  fetchPlane.mockClear();
+  boardCall.mockClear();
 
   const summary = "交付摘要样本";
   const verification = "验证记录样本";
@@ -2307,7 +2330,7 @@ it("shows the latest delivery without requesting a check, then checks in the ori
   expect(requests).toHaveLength(2);
   const check = requests.find(({ id }) => id !== analysis.id)!;
   expect(check).toMatchObject({ botId: bot.id, status: "completed", destination: { sessionId: analysis.sessionId }, sessionId: analysis.sessionId });
-  expect(check.text.split("\n")[0]).toBe("对照检查 Plane 工作项 DEMO-3 的交付。");
+  expect(check.text.split("\n")[0]).toBe("对照检查 团队工作项 DEMO-3 的交付。");
   for (const expected of [plan.text, summary, verification, 'modified "fixture.txt"', 'untracked "new evidence.txt"', plan.baseCommit]) expect(check.text).toContain(expected);
   expect(check.text).toContain("【需人工验证】点击后切换视图\n在设备上点一次按钮，应显示详情页。");
   expect(check.text).not.toContain("registered-project/fixture.txt");
@@ -2322,14 +2345,14 @@ it("shows the latest delivery without requesting a check, then checks in the ori
   await expect(host.bots.worker(check.id)).rejects.toMatchObject({ code: "conflict" });
   expect(store.getTask(taskId)?.column).toBe("review");
   expect(host.orchestration.results(taskId)).toEqual([delivery]);
-  expect(fetchPlane).not.toHaveBeenCalled();
+  expect(boardCall).not.toHaveBeenCalled();
   store.db.prepare("UPDATE sessions SET cwd = NULL WHERE id = ?").run(worker.id);
   expect(await jobs.forTask(taskId)).toMatchObject({ delivery: { ...pending, sessionId: null } });
 }, 15_000);
 
 it("shares concurrent clicks before the Bot request exists, retries a failed check, and reuses a completed opinion", async () => {
   const fixture = prepare();
-  const { host, jobs, servers, fetchPlane } = fixture;
+  const { host, jobs, servers, boardCall } = fixture;
   let reviewTurns = 0;
   servers.fakes.set("test", await startFakeAppServer({ script: async (ctx) => {
     if (!ctx.userText.includes("验收材料-并发")) return ctx.agentMessage("完成标准：工单可验收。");
@@ -2338,7 +2361,7 @@ it("shares concurrent clicks before the Bot request exists, retries a failed che
   } }));
   const { worker, taskId } = await dispatchForReview(fixture);
   const result = host.orchestration.submit(worker.id, "验收材料-并发", "已验证", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }] });
-  fetchPlane.mockClear();
+  boardCall.mockClear();
   const request = host.bots.request.bind(host.bots);
   let release!: () => void;
   const gate = new Promise<void>((resolve) => { release = resolve; });
@@ -2370,16 +2393,16 @@ it("shares concurrent clicks before the Bot request exists, retries a failed che
   const requests = host.bots.requests(null);
   expect(requests).toHaveLength(3);
   expect(requests.find(({ result: opinion }) => opinion === "建议验收，依据充分。")?.id).not.toBe(failed);
-  expect(fetchPlane).not.toHaveBeenCalled();
+  expect(boardCall).not.toHaveBeenCalled();
 }, 15_000);
 
 it("hides the old opinion on a replacement delivery and rejects checks against the returned version", async () => {
   const fixture = prepare();
-  const { host, jobs, fetchPlane } = fixture;
+  const { host, jobs, boardCall } = fixture;
   const { worker, taskId } = await dispatchForReview(fixture);
   host.sessions.inbox.pause(worker.id);
   const first = host.orchestration.submit(worker.id, "交付初稿", "仍缺验证", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }] });
-  fetchPlane.mockClear();
+  boardCall.mockClear();
   await jobs.check(taskId, first.id);
   await vi.waitFor(async () => expect((await jobs.forTask(taskId))?.check).toMatchObject({ resultId: first.id, status: "completed", opinion: expect.any(String) }), waitOptions);
   host.orchestration.reviewByUser(taskId, first.id, false, "补充验证");
@@ -2396,7 +2419,7 @@ it("hides the old opinion on a replacement delivery and rejects checks against t
   await jobs.check(taskId, second.id);
   await vi.waitFor(async () => expect((await jobs.forTask(taskId))?.check).toMatchObject({ resultId: second.id, status: "completed" }), waitOptions);
   expect(host.bots.requests(null)).toHaveLength(3);
-  expect(fetchPlane).not.toHaveBeenCalled();
+  expect(boardCall).not.toHaveBeenCalled();
 }, 15_000);
 
 it("opens a new read-only chat when the original analysis chat is archived", async () => {
@@ -2418,15 +2441,15 @@ it("opens a new read-only chat when the original analysis chat is archived", asy
 
 it.each([{ enabled: false }, { permission: "workspace-write" }])("refuses a check when the planning Bot is no longer eligible (%j)", async (changes) => {
   const fixture = prepare();
-  const { host, jobs, bot, fetchPlane } = fixture;
+  const { host, jobs, bot, boardCall } = fixture;
   const { worker, taskId } = await dispatchForReview(fixture);
   const delivery = host.orchestration.submit(worker.id, "交付：Bot 权限变更", "验证完成", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }] });
   host.bots.save({ ...bot, ...changes }, bot.id);
-  fetchPlane.mockClear();
+  boardCall.mockClear();
   await expect(jobs.check(taskId, delivery.id)).rejects.toMatchObject({ code: "bad_request" });
   expect(host.bots.requests(null)).toHaveLength(1);
   expect(await jobs.forTask(taskId)).not.toHaveProperty("check");
-  expect(fetchPlane).not.toHaveBeenCalled();
+  expect(boardCall).not.toHaveBeenCalled();
 }, 15_000);
 
 it("revalidates the submitted delivery after Git reads before recording the check", async () => {
@@ -2484,12 +2507,12 @@ it("checks a legacy delivery with its original analysis and replaces an orphaned
 }, 15_000);
 
 it("lists the newest twenty jobs for a Bot across Plane projects and accounts", async () => {
-  const { jobs, store, request, fetchPlane } = prepare(undefined, undefined, false);
+  const { jobs, store, request, boardCall } = prepare(undefined, undefined, false);
   const add = store.db.prepare(`INSERT INTO plane_bot_jobs
     (id, request_id, source, viewer_id, item_id, bot_id, workspace_id, prompt, item_data) VALUES (?, ?, ?, ?, ?, ?, ?, '', ?)`);
   for (let index = 0; index < 22; index++) {
     const item = { id: `item-${index}`, number: `OTHER-${index}`, title: `工单 ${index}`, creator: "夹具" };
-    add.run(`job-${index}`, `request-${index}`, `https://other-plane.test/project-${index}`, `account-${index}`, item.id, request.botId, request.workspaceId, JSON.stringify(item));
+    add.run(`job-${index}`, `request-${index}`, gorillaBoardSource(`pj_project${index}`), `account-${index}`, item.id, request.botId, request.workspaceId, JSON.stringify(item));
   }
   add.run("different-job", "different-request", source, viewerId, itemId, "another-bot", request.workspaceId, JSON.stringify({ id: itemId, number: "OTHER", title: "另一个 Bot", creator: "夹具" }));
   const recent = await jobs.forBot(request.botId);
@@ -2499,7 +2522,7 @@ it("lists the newest twenty jobs for a Bot across Plane projects and accounts", 
   store.db.prepare("UPDATE plane_bot_jobs SET manual_intake = 1 WHERE id = 'job-0'").run();
   const includingOldOrder = await jobs.forBot(request.botId);
   expect(includingOldOrder.map(({ item }) => item.number)).toEqual([...recent.map(({ item }) => item.number), "OTHER-0"]);
-  expect(fetchPlane).not.toHaveBeenCalled();
+  expect(boardCall).not.toHaveBeenCalled();
 });
 
 it("wakes the same Plane lead after a failed turn with a durable dispatch, without recreating the worker", async () => {
@@ -2514,7 +2537,7 @@ it("wakes the same Plane lead after a failed turn with a durable dispatch, witho
       pickedUp.push(ctx.thread.id);
       throw new Error("isolated retry also fails");
     }
-    if (!ctx.userText.includes("【Plane 机器人接单】")) return;
+    if (!ctx.userText.includes("【猩球机器人接单】")) return;
     const session = await vi.waitFor(() => {
       const current = store.listSessions().find((entry) => entry.runtimeRef === ctx.thread.id);
       expect(current?.status).toBe("running");
@@ -2724,7 +2747,7 @@ it("keeps a re-approved job's old lead session from dispatching in the old versi
   if (handoff?.kind !== "appointed" || !handoff.handoff) throw new Error("expected a pending handoff");
   host.botLeads.control(rootId, { action: "cancel-handoff", operationId: "cancel-reapproval", expectedTerm: term, handoffOperationId: handoff.handoff.operationId });
   expect(host.botLeads.currentTerm(rootId)).toMatchObject({ termId: term.termId, state: "active" });
-  await expect(host.taskPlans.propose(lead.id, { summary: "旧会话派工", tasks: [{ title: "实现" }] })).rejects.toThrow("Plane 计划已换版");
+  await expect(host.taskPlans.propose(lead.id, { summary: "旧会话派工", tasks: [{ title: "实现" }] })).rejects.toThrow("工单计划已换版");
   expect(store.listTasks().filter((task) => task.managerTaskId === rootId)).toEqual([]);
   await host.botLeads.flush();
 }, 60_000);

@@ -86,7 +86,7 @@ export class PlaneOriginalSelfTest {
       link(row.id);
     });
     const text = [
-      "【Plane 验收提交自动自测】",
+      "【工单验收提交自动自测】",
       `本会话在验收提交 ${input.commit} 的隔离副本，当前目录相对 Git 根目录为 ${fromRoot(reviewRoot(cwd), cwd)}。`,
       "只在当前隔离目录运行。不要修改已跟踪文件、启动用户的 Unity 编辑器、联网安装依赖、请求越权或访问原工程。需要本机没有的 Unity、依赖或设备时，记录实际报错和下一步。测试进程等待退出，不要留后台进程。限制测试进程并发。",
       spec?.checks.length ? `Studio 已固定本单的全部功能检查。逐条按原命令单独执行，cwd 相对 Git 根目录。通过条件是退出码 0，有 outputIncludes 时输出也须包含该文本。失败后可在同一目录原样重跑。\n${JSON.stringify(spec.checks)}`

@@ -23,9 +23,10 @@ export function DecisionDetail({ detail }: { detail?: string }) {
 
 export function decisionAudienceLabel(decision: DecisionRequest): string {
   if (decision.audience !== "plane-requester") return "需要你在 Studio 决定";
-  if (decision.planeDelivery?.state === "posted") return "等待 Plane 发起人评论回复";
-  if (decision.planeDelivery?.state === "failed") return `Plane 提问同步失败：${decision.planeDelivery.error}`;
-  return "等待发送到 Plane 原单";
+  if (decision.planeDelivery?.state === "posted") return !decision.planeDelivery.confirmed && decision.planeDelivery.sentAt
+    ? "正在核对猩球原单上的提问评论" : "等待 猩球验收人评论回复";
+  if (decision.planeDelivery?.state === "failed") return `猩球提问同步失败：${decision.planeDelivery.error}`;
+  return "等待发送到 猩球原单";
 }
 
 /** Open decision requests across all tasks, kept live. */
@@ -140,7 +141,7 @@ export function DecisionPrompt({ link, decision, onClose }: { link: HostLink; de
       return err instanceof Error ? err.message : String(err);
     }
   };
-  return <PromptCard key={decision.id} link={link} sessionId={decision.sessionId} item={item} eyebrow={decision.audience === "plane-requester" ? "Plane 原单提问" : "等你决定"} origin="跨工具请求 · AMO MCP" interaction="mail" onClose={onClose} onReply={answer} allowSkip={false} detail={<>{decision.audience === "plane-requester" && <p className="side-note">{decisionAudienceLabel(decision)}</p>}<DecisionDetail detail={decision.detail} /></>} />;
+  return <PromptCard key={decision.id} link={link} sessionId={decision.sessionId} item={item} eyebrow={decision.audience === "plane-requester" ? "猩球原单提问" : "等你决定"} origin="跨工具请求 · AMO MCP" interaction="mail" onClose={onClose} onReply={answer} allowSkip={false} detail={<>{decision.audience === "plane-requester" && <p className="side-note">{decisionAudienceLabel(decision)}</p>}<DecisionDetail detail={decision.detail} /></>} />;
 }
 
 /** Compact rows reopen a decision's popup; options no longer take space from the conversation. */

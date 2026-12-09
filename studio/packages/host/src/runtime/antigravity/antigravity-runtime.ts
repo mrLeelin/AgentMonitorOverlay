@@ -521,7 +521,7 @@ export class AntigravityRuntime extends RuntimeBase implements SessionRuntimeApi
         ...(created.models ? { models: created.models } : {}),
       });
       session = this.createSession({
-        id: input.leadSessionId,
+        id: input.leadSessionId ?? input.chatSessionId,
         taskId: input.taskId,
         topicId: input.topicId,
         parentId: null,

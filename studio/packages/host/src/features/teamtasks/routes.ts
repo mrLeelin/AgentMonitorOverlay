@@ -1,4 +1,4 @@
-import { TEAM_TASK_BODY_LIMIT, type GorillaCardIntakeCheck, type PlaneBotApproval, type PlaneBotDecision, type PlaneBotIntake, type PlaneBotPlanChoice, type PlaneBotReplan, type PlaneOriginalReviewAction, type PlanePersonalDraft, type PlaneTaskDraft, type PlaneUnityReviewInput, type PlaneWorkItemChange, type TeamBoardChange, type TeamTaskChange } from "@amo-studio/protocol";
+import { TEAM_TASK_BODY_LIMIT, type GorillaCardIntakeCheck, type PlaneBotApproval, type PlaneBotDecision, type PlaneBotIntake, type PlaneBotPlanChoice, type PlaneBotReplan, type PlaneOriginalReviewAction, type PlaneUnityReviewInput, type TeamBoardChange, type TeamTaskChange } from "@amo-studio/protocol";
 import { HostError } from "../../core/shared.js";
 import { bytes, FileReply, obj, route, type Route } from "../../http/route.js";
 import type { HostService } from "../../service.js";
@@ -14,49 +14,30 @@ export function teamTasksRoutes(service: HostService): Route[] {
     route("GET /api/team-board/gorilla/projects", () => gorilla.projects()),
     route("GET /api/team-board/gorilla/local/:id/reference", ({ params }) => gorilla.reference(params.id)),
     route("GET /api/team-board", () => board.snapshot()),
-    route("GET /api/team-board/plane", () => board.connection()),
-    route("POST /api/team-board/plane/connect", ({ body }) => {
-      const input = body as { server?: unknown; token?: unknown } | undefined;
-      return board.connect(input?.server, input?.token);
-    }),
-    route("POST /api/team-board/plane/select", ({ body }) => {
-      const input = body as { workspace?: unknown; project?: unknown } | undefined;
-      return board.select(input?.workspace, input?.project);
-    }),
-    route("POST /api/team-board/plane/disconnect", () => {
-      const connection = board.disconnect();
-      if (!service.teamTasksEnabled()) service.publish({ type: "settings.updated", settings: service.config.settings() });
-      return connection;
-    }),
-    route("GET /api/team-board/plane/draft", () => board.draft()),
-    route("GET /api/team-board/plane/work-items", () => board.projectBoard()),
-    route("POST /api/team-board/plane/resolve-item", ({ body }) => board.resolveWorkItem((body as { url?: unknown } | undefined)?.url)),
-    route("GET /api/team-board/plane/work-items/:id", ({ params }) => board.workItem(params.id)),
-    route("POST /api/team-board/plane/work-items/:id", ({ params, body }) => board.changeWorkItem(params.id, body as PlaneWorkItemChange)),
-    route("GET /api/team-board/plane/work-items/:id/bot", ({ params, query }) => bots.forItem(params.id, query.get("source") ?? undefined)),
-    route("POST /api/team-board/plane/work-items/:id/bot", ({ params, body }) => bots.intake(params.id, body as PlaneBotIntake)),
-    route("POST /api/team-board/plane/work-items/:id/bot/approve", ({ params, body }) => bots.approve(params.id, body as PlaneBotApproval)),
-    route("POST /api/team-board/plane/work-items/:id/bot/decline", ({ params, body }) => bots.decline(params.id, body as PlaneBotDecision)),
-    route("GET /api/team-board/plane/bots/:id/jobs", ({ params, query }) => bots.forBot(params.id, query.get("unfinished") === "1")),
-    route("GET /api/team-board/plane/bots/:id/jobs/:jobId", ({ params }) => bots.forBotJob(params.id, params.jobId)),
-    route("POST /api/team-board/plane/bots/:id/jobs/:jobId/decision", ({ params, body }) => bots.decideForBot(params.id, params.jobId, body as PlaneBotPlanChoice)),
-    route("POST /api/team-board/plane/bots/:id/jobs/:jobId/retry", ({ params }) => bots.retryForBot(params.id, params.jobId)),
-    route("POST /api/team-board/plane/bots/:id/jobs/:jobId/replan", ({ params, body }) => bots.replan(params.id, params.jobId, body as PlaneBotReplan)),
-    route("POST /api/team-board/plane/bots/:id/jobs/:jobId/feedback", async ({ params, body }) => {
+    route("GET /api/team-board/gorilla/cards/:id/bot", ({ params, query }) => bots.forItem(params.id, query.get("source") ?? undefined)),
+    route("POST /api/team-board/gorilla/cards/:id/bot", ({ params, body }) => bots.intake(params.id, body as PlaneBotIntake)),
+    route("POST /api/team-board/gorilla/cards/:id/bot/approve", ({ params, body }) => bots.approve(params.id, body as PlaneBotApproval)),
+    route("POST /api/team-board/gorilla/cards/:id/bot/decline", ({ params, body }) => bots.decline(params.id, body as PlaneBotDecision)),
+    route("GET /api/team-board/bots/:id/jobs", ({ params, query }) => bots.forBot(params.id, query.get("unfinished") === "1")),
+    route("GET /api/team-board/bots/:id/jobs/:jobId", ({ params }) => bots.forBotJob(params.id, params.jobId)),
+    route("POST /api/team-board/bots/:id/jobs/:jobId/decision", ({ params, body }) => bots.decideForBot(params.id, params.jobId, body as PlaneBotPlanChoice)),
+    route("POST /api/team-board/bots/:id/jobs/:jobId/retry", ({ params }) => bots.retryForBot(params.id, params.jobId)),
+    route("POST /api/team-board/bots/:id/jobs/:jobId/replan", ({ params, body }) => bots.replan(params.id, params.jobId, body as PlaneBotReplan)),
+    route("POST /api/team-board/bots/:id/jobs/:jobId/feedback", async ({ params, body }) => {
       const input = obj(body);
       const root = await service.teamTasks.planeFeedback.submit(params.id, params.jobId, input.resultId, input.text);
       const job = await bots.forTask(root);
       if (!job) throw new HostError("not_found", "工单已归档，请刷新。");
       return job;
     }),
-    route("POST /api/team-board/plane/bots/:id/jobs/:jobId/archive", async ({ params, body }) => {
+    route("POST /api/team-board/bots/:id/jobs/:jobId/archive", async ({ params, body }) => {
       const { resultId, scope } = obj(body);
       if (scope === "failed" && resultId === undefined) await bots.archiveFailed(params.id, params.jobId);
       else if (scope === "topic" || scope === undefined) await bots.archiveTopic(params.id, params.jobId, resultId);
       else throw new HostError("bad_request", "无法识别工单归档范围。");
       return { ok: true };
     }),
-    route("GET /api/team-board/plane/bot-attention", () => { service.teamTasks.planeFeedback.refresh(); return bots.attention(); }),
+    route("GET /api/team-board/bot-attention", () => { service.teamTasks.planeFeedback.refresh(); return bots.attention(); }),
     route("GET /api/team-board/local/:id/bot", ({ params }) => bots.forTask(params.id)),
     route("POST /api/team-board/local/:id/bot/retry", ({ params }) => bots.retry(params.id)),
     route("POST /api/team-board/local/:id/bot/check", ({ params, body }) => bots.check(params.id, obj(body).resultId)),
@@ -75,18 +56,6 @@ export function teamTasksRoutes(service: HostService): Route[] {
       return new FileReply(media.path, params.kind === "video" ? "video/mp4" : "text/plain; charset=utf-8", { rangeSize: media.size, fresh: true });
     }, { queryToken: true }),
     route("GET /api/team-board/local/:id/bot/review-files/:resultId", ({ params, query }) => bots.reviewFiles(params.id, params.resultId, query.get("workspace"))),
-    route("POST /api/team-board/plane/work-items/:id/copy", ({ params, body }) => {
-      const input = body as { source?: unknown; workspaceId?: unknown; viewerId?: unknown; topicId?: unknown; requestId?: unknown; draft?: PlanePersonalDraft } | undefined;
-      if (typeof input?.source !== "string" || (input.workspaceId !== null && (typeof input.workspaceId !== "string" || !input.workspaceId)) ||
-          typeof input.viewerId !== "string" || (input.topicId !== undefined && typeof input.topicId !== "string") ||
-          (input.requestId !== undefined && (typeof input.requestId !== "string" || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(input.requestId))) ||
-          (input.draft !== undefined && (!input.draft || typeof input.draft !== "object" || Array.isArray(input.draft)))) {
-        throw new HostError("bad_request", "请选择本地项目，再刷新团队工作项");
-      }
-      return board.copyWorkItem(params.id, input.source, input.workspaceId, input.viewerId, input.topicId, input.draft, input.requestId?.toLowerCase());
-    }),
-    route("PUT /api/team-board/plane/draft", ({ body }) => board.saveDraft((body ?? {}) as Partial<PlaneTaskDraft>)),
-    route("POST /api/team-board/plane/publish", ({ body }) => board.publishDraft((body ?? {}) as Partial<PlaneTaskDraft>)),
     route("GET /api/team-board/:id", ({ params }) => board.detail(params.id)),
     route("GET /api/team-board/:id/file/:fileId", ({ params }) => board.file(params.id, params.fileId)),
     route("POST /api/team-board/:id/read", ({ params }) => board.read(params.id)),
@@ -96,7 +65,6 @@ export function teamTasksRoutes(service: HostService): Route[] {
     route("POST /api/team-board/local/:id/change", ({ params, body }) => board.changeLocal(params.id, readAction<TeamBoardChange>(body)), { rawBody: TEAM_TASK_BODY_LIMIT }),
     route("GET /api/team-board/local/:id/reference", ({ params }) => board.reference(params.id)),
     route("DELETE /api/team-board/local/:id/reference", ({ params }) => board.detach(params.id)),
-    route("POST /api/team-board/local/:id/link", ({ params, body }) => board.attach(params.id, (body as { url?: unknown } | undefined)?.url)),
     route("POST /api/team-board/:id/import", ({ params, body }) => {
       const input = body as { workspaceId?: unknown; topicId?: unknown; revision?: unknown; source?: unknown } | undefined;
       if (typeof input?.workspaceId !== "string" || (input.topicId !== undefined && typeof input.topicId !== "string") || typeof input.revision !== "number" || !Number.isInteger(input.revision)) throw new HostError("bad_request", "请选择本地项目，再刷新原单接入");

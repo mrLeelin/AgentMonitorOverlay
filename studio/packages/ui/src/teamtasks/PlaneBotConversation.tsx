@@ -1,5 +1,5 @@
 import { useId, useState } from "react";
-import { planeBotTopicTaskCount, type PlaneBotAttention, type PlaneBotExecutionChoice, type PlaneBotJob, type Session, type StudioBot, type Task } from "@amo-studio/protocol";
+import { planeBotTopicTaskCount, planeTicketChatJobId, type PlaneBotAttention, type PlaneBotExecutionChoice, type PlaneBotJob, type Session, type StudioBot, type Task } from "@amo-studio/protocol";
 import { IconChevronDown, IconChevronRight, IconPlan } from "../chat/icons.js";
 import { ApprovalCard } from "../chat/Transcript.js";
 import { QuestionCard } from "../chat/questions/QuestionCard.js";
@@ -23,12 +23,15 @@ export function SidebarPlaneJob({ link, ticket, botId, tasks, onOpen, onClose }:
   const [job, setJob, reload] = useLiveResource<PlaneBotJob | null | undefined>({
     initial: undefined,
     load: async () => {
-      const result = await call(link, "GET /api/team-board/plane/bots/:id/jobs/:jobId", { id: botId, jobId: ticket.id }).catch(async (cause: unknown) => {
+      let result = await call(link, "GET /api/team-board/bots/:id/jobs/:jobId", { id: botId, jobId: ticket.id }).catch((cause: unknown) => {
         // A resident Host can still be running the previous build after the UI reloads.
         if (!(cause instanceof HostApiError && cause.status === 404 && cause.code === "not_found" && cause.message.startsWith("no route for GET "))) throw cause;
-        const jobs = await call(link, "GET /api/team-board/plane/bots/:id/jobs", { id: botId }, undefined, { unfinished: "1" });
-        return jobs.find((entry) => entry.jobId === ticket.id);
+        return null;
       });
+      if (!result) {
+        const jobs = await call(link, "GET /api/team-board/bots/:id/jobs", { id: botId }, undefined, { unfinished: "1" });
+        result = jobs.find((entry) => entry.jobId === ticket.id) ?? null;
+      }
       setError("");
       return result?.jobId === ticket.id && result.state !== "archived" ? result : null;
     },
@@ -48,7 +51,7 @@ export function PlaneBotConversation({ link, bot, session, sessions, tasks, onOp
   const listId = useId();
   const [expanded, setExpanded] = useState<boolean>();
   const [jobs, setJobs, reload] = useLiveResource<PlaneBotJob[]>({
-    load: () => call(link, "GET /api/team-board/plane/bots/:id/jobs", { id: bot.id }, undefined, { unfinished: "1" }),
+    load: () => call(link, "GET /api/team-board/bots/:id/jobs", { id: bot.id }, undefined, { unfinished: "1" }),
     initial: [], reset: true, reloadDelay: 80,
     reloadOn: (event): boolean => event.type === "plane.bot.changed" || event.type === "data.purged" || jobs.some((job) => planeBotCheckChanged(job, event)),
     onError: () => setJobs([]),
@@ -56,9 +59,10 @@ export function PlaneBotConversation({ link, bot, session, sessions, tasks, onOp
   const activeChats = sessions.filter((s) => s.taskId === bot.taskId && !s.archivedAt);
   const fallback = activeChats[0]?.id ?? session?.id;
   const home = !!session && session.id === bot.homeSessionId;
+  const ticket = session && planeTicketChatJobId(session.id);
   const archived = new Set(tasks.filter((task) => task.archivedAt).map((task) => task.id));
   const visible = jobs.filter((job) => job.jobId && !(job.manualIntake && job.rootTaskId && archived.has(job.rootTaskId)) && (home || job.botSessionId === session?.id
-    || (session?.id === fallback && !activeChats.some((s) => s.id === job.botSessionId))));
+    || (!ticket && session?.id === fallback && !(job.botSessionId && planeTicketChatJobId(job.botSessionId)) && !activeChats.some((s) => s.id === job.botSessionId))));
   if (!visible.length) return null;
   const ordered = visible.toSorted((a, b) => Number(planeBotNeedsAttention(b)) - Number(planeBotNeedsAttention(a)));
   const single = ordered.length === 1;
@@ -66,20 +70,20 @@ export function PlaneBotConversation({ link, bot, session, sessions, tasks, onOp
   const showList = single || (expanded ?? pending > 0);
   const update = (updated: PlaneBotJob) => setJobs((current) => current.map((job) => job.jobId === updated.jobId ? updated : job));
   const remove = (jobId: string) => setJobs((current) => current.filter((job) => job.jobId !== jobId));
-  return <section className="plane-bot-conversation" aria-label="Plane 工单" data-single={single} data-testid="plane-bot-conversation">
+  return <section className="plane-bot-conversation" aria-label="猩球工单" data-single={single} data-testid="plane-bot-conversation">
     {!single && <button type="button" className="plane-bot-conversation-toggle" aria-expanded={showList} aria-controls={listId} onClick={() => setExpanded(!showList)}>
-      <IconPlan /><strong>Plane 工单</strong><span className="plane-bot-conversation-count">{visible.length} 张</span>
+      <IconPlan /><strong>猩球工单</strong><span className="plane-bot-conversation-count">{visible.length} 张</span>
       {pending > 0 && <span className="plane-bot-conversation-pending">{pending} 项待处理</span>}
       {showList ? <IconChevronDown /> : <IconChevronRight />}
     </button>}
     <ul className="plane-bot-conversation-list" id={listId} hidden={!showList}>
-      {ordered.map((job) => <ConversationJob key={job.jobId} link={link} job={job} botName={bot.name} tasks={tasks} onUpdate={update} onArchived={remove} onReload={reload} onOpen={onOpen} />)}
+      {ordered.map((job) => <ConversationJob key={job.jobId} link={link} job={job} botName={bot.name} tasks={tasks} onUpdate={update} onArchived={remove} onReload={reload} onOpen={onOpen} inTicketChat={job.botSessionId === session?.id} />)}
     </ul>
   </section>;
 }
 
-function ConversationJob({ link, job, botName, tasks, onUpdate, onArchived, onReload, onOpen, onClose, loadError }: {
-  link: HostLink; job: PlaneBotJob; botName: string; tasks: readonly Task[]; onUpdate(job: PlaneBotJob): void; onArchived(jobId: string): void; onReload(): void; onOpen(id: string, sessionId?: string): void; onClose?(): void; loadError?: string;
+function ConversationJob({ link, job, botName, tasks, onUpdate, onArchived, onReload, onOpen, onClose, loadError, inTicketChat }: {
+  link: HostLink; job: PlaneBotJob; botName: string; tasks: readonly Task[]; onUpdate(job: PlaneBotJob): void; onArchived(jobId: string): void; onReload(): void; onOpen(id: string, sessionId?: string): void; onClose?(): void; loadError?: string; inTicketChat?: boolean;
 }) {
   const [open, setOpen] = useState(!!onClose);
   const close = () => { setOpen(false); onClose?.(); };
@@ -114,19 +118,19 @@ function ConversationJob({ link, job, botName, tasks, onUpdate, onArchived, onRe
       setBusy(false); onReload();
     }
   };
-  const decide = (approve: boolean, execution?: PlaneBotExecutionChoice) => void act(() => call(link, "POST /api/team-board/plane/bots/:id/jobs/:jobId/decision", { id: job.botId, jobId: job.jobId! },
+  const decide = (approve: boolean, execution?: PlaneBotExecutionChoice) => void act(() => call(link, "POST /api/team-board/bots/:id/jobs/:jobId/decision", { id: job.botId, jobId: job.jobId! },
     approve ? { approve, planHash: job.planHash!, ...(execution ? { execution } : {}) } : { approve, planHash: job.planHash! }));
-  const retry = () => void act(() => call(link, "POST /api/team-board/plane/bots/:id/jobs/:jobId/retry", { id: job.botId, jobId: job.jobId! }));
+  const retry = () => void act(() => call(link, "POST /api/team-board/bots/:id/jobs/:jobId/retry", { id: job.botId, jobId: job.jobId! }));
   const sendFeedback = async () => {
     if (!job.delivery || !job.jobId || !feedback.trim()) return;
     const { resultId } = job.delivery;
-    if (await act(() => call(link, "POST /api/team-board/plane/bots/:id/jobs/:jobId/feedback", { id: job.botId, jobId: job.jobId! }, { resultId, text: feedback.trim() }))) setFeedback("");
+    if (await act(() => call(link, "POST /api/team-board/bots/:id/jobs/:jobId/feedback", { id: job.botId, jobId: job.jobId! }, { resultId, text: feedback.trim() }))) setFeedback("");
   };
   const archive = async () => {
     const { jobId } = job;
     if (!jobId) return;
     const resultId = job.delivery?.resultId;
-    const archived = await act(() => call(link, "POST /api/team-board/plane/bots/:id/jobs/:jobId/archive",
+    const archived = await act(() => call(link, "POST /api/team-board/bots/:id/jobs/:jobId/archive",
       { id: job.botId, jobId }, { scope: "topic", resultId }));
     setArchiving(null);
     if (archived) onClose?.();
@@ -134,7 +138,7 @@ function ConversationJob({ link, job, botName, tasks, onUpdate, onArchived, onRe
   const archiveFailed = async () => {
     const { jobId } = job;
     if (!jobId) return;
-    if (await act(() => call(link, "POST /api/team-board/plane/bots/:id/jobs/:jobId/archive", { id: job.botId, jobId }, { scope: "failed" }))) {
+    if (await act(() => call(link, "POST /api/team-board/bots/:id/jobs/:jobId/archive", { id: job.botId, jobId }, { scope: "failed" }))) {
       onArchived(jobId);
     }
   };
@@ -146,7 +150,7 @@ function ConversationJob({ link, job, botName, tasks, onUpdate, onArchived, onRe
     <div className="plane-bot-delivery-copy">
       <strong className="plane-bot-conversation-title" title={job.item.title}>{job.item.title}</strong>
       <div className="plane-bot-conversation-meta">
-        <span>Plane · {job.item.number}</span>
+        <span>猩球 · {job.item.number}</span>
         <span className="plane-bot-delivery-status" role="status" data-state={job.state}>{status}</span>
       </div>
       {decisionPreview && <span className="plane-bot-conversation-question" title={decisionPreview}>{decisionPreview}</span>}
@@ -159,6 +163,8 @@ function ConversationJob({ link, job, botName, tasks, onUpdate, onArchived, onRe
       hasDelivery={!!job.delivery} splitDelivery={splitDelivery} awaitingReview={!canArchiveTopic && !task?.archivedAt && job.state === "review"} tabMeta={splitDelivery ? planeReviewTabMeta(job) : undefined} onClose={close}
       footer={<>
         <PlaneBotCanvasLink job={job} />
+        {!inTicketChat && job.botTaskId && job.botSessionId && planeTicketChatJobId(job.botSessionId) && <button type="button" className="btn-ghost small"
+          onClick={() => { close(); onOpen(job.botTaskId!, job.botSessionId!); }}>打开工单聊天</button>}
         {canArchiveTopic && <button type="button" className="btn-primary small" disabled={busy} onClick={() => setArchiving({ kind: "topic", taskCount: topicTaskCount, status })}>归档工单专题</button>}
         {failedArchiveButton}
         {job.canRetry && <button type="button" className="btn-primary small" disabled={busy} onClick={retry}>{job.failureStage === "writeback" ? job.rootTaskId ? "核对并重试回写" : "重试回写" : job.taskId ? "重试执行" : "重试接单"}</button>}
@@ -169,10 +175,10 @@ function ConversationJob({ link, job, botName, tasks, onUpdate, onArchived, onRe
           separatePlaneReview={!!job.originalReview} waitingForBot={!!job.originalReview?.unity?.botVerification && job.state === "executing"} reviewTarget={reviewTarget} unityRun={job.originalReview?.unity?.current} splitDelivery={splitDelivery}
           originalReview={job.originalReview} onJobChange={onUpdate} onOpenDiagnostics={() => openTab("diagnostics")} />}
         {!splitDelivery && <PlaneBotExecutionLocation job={job} />}
-        {hasTopic && !archiveReason && !needsReplan && !job.reapproval && <p className="side-note" data-review-pane={splitDelivery ? "diagnostics" : undefined}>发起人在 Plane 评论「验收通过」或「验收成功」，或原单进入 Done、Cancelled、已归档，或在原项目中已找不到原单，都可以归档本地工单专题。</p>}
+        {hasTopic && !archiveReason && !needsReplan && !job.reapproval && <p className="side-note" data-review-pane={splitDelivery ? "diagnostics" : undefined}>发起人在猩球验收通过，或原单已完成、已取消时，可以归档本地工单专题。</p>}
         {hasTopic && archiveReason && !canArchiveTopic && <p className="side-note" data-review-pane={splitDelivery ? "diagnostics" : undefined}>专题任务范围已变化，无法从这张工单归档。</p>}
         {plan && <PlaneBotPlan key={job.planHash} link={link} job={job} busy={busy} approve={(execution) => decide(true, execution)} decline={() => decide(false)} />}
-        {!archiveReason && <PlaneBotReplanControl link={link} job={job} busy={busy} replan={(workspaceId) => void act(() => call(link, "POST /api/team-board/plane/bots/:id/jobs/:jobId/replan",
+        {!archiveReason && <PlaneBotReplanControl link={link} job={job} busy={busy} replan={(workspaceId) => void act(() => call(link, "POST /api/team-board/bots/:id/jobs/:jobId/replan",
           { id: job.botId, jobId: job.jobId! }, { planHash: job.planHash!, workspaceId }))} />}
         {job.decisions?.map((decision) => <DecisionCard key={decision.id} link={link} decision={decision} sessionTitle={botName} />)}
         {job.requests?.map((item) => item.type === "approval"
@@ -197,7 +203,7 @@ function ConversationJob({ link, job, botName, tasks, onUpdate, onArchived, onRe
     </ConfirmDialog>}
     {archiving?.kind === "failed" && <ConfirmDialog title={`归档 ${job.item.number}？`} action="归档工单" busy={busy}
       onCancel={() => setArchiving(null)} onConfirm={() => void archiveFailed()}>
-      <p>归档后，这张工单将从 Bot 对话移除。Plane 原单会保留。</p>
+      <p>归档后，这张工单将从 Bot 对话移除。猩球原单会保留。</p>
       {job.manualIntake && job.rootTaskId && job.topicId && <p>如果执行专题只包含这张工单的任务，专题、画布、任务和会话也会一起归档。</p>}
       {error && <p className="form-error" role="alert">{error}</p>}
     </ConfirmDialog>}

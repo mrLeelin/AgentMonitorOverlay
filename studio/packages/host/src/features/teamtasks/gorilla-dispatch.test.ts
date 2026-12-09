@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
 import { gorillaBoardSource, type ModelProfile } from "@amo-studio/protocol";
-import { removeTempDir } from "@amo-studio/testkit";
+import { removeTempDir, startFakeAppServer } from "@amo-studio/testkit";
 import { startHostServer, type HostServer } from "../../http/server.js";
 import { McpIdentities } from "../../mcp/identity.js";
 import { CodexRuntime } from "../../runtime/codex/codex-runtime.js";
@@ -21,7 +21,7 @@ function initGitRepo(dir: string) {
   run("commit", "-qm", "initial");
 }
 
-it("connects a single Gorilla robot key, validates intake, claims into a Bot ticket, reads context, and submits review", async () => {
+it("claims and submits a Gorilla ticket, and recovers, bounds, and confirms its question sends", async () => {
   const root = mkdtempSync(join(tmpdir(), "amo-studio-test-gorilla-bot-"));
   const repoDir = join(root, "repo");
   const store = new Store(join(root, "studio.db"));
@@ -42,6 +42,20 @@ it("connects a single Gorilla robot key, validates intake, claims into a Bot tic
   let role = "todo";
   let assignee = { id: "rb_other", name: "其他机器人", kind: "robot" };
   let submittedSummary = "";
+  type FixtureComment = { id: string; author: { id: string; kind: string; name: string }; text: string; mentions: string[]; createdAt: string };
+  const comments: FixtureComment[] = [];
+  const firstRequester = { id: "us_requester", kind: "person", name: "策划同学" };
+  let requester = firstRequester;
+  let loseCommentReceipt = false;
+  // Reads of the card that do not show its newest comment yet (Gorilla answering before the comment is visible).
+  let hiddenReads = 0;
+  let failCardRead = false;
+  let postFailure: "network" | 403 | undefined;
+  const attempts: Array<{ text: string; delivery: unknown }> = [];
+  const commentTime = Date.now() - 60 * 60_000;
+  const comment = (author: FixtureComment["author"], text: string, mentions: string[] = []) => {
+    comments.push({ id: `cm_${comments.length + 1}`, author, text, mentions, createdAt: new Date(commentTime + comments.length * 1000).toISOString() });
+  };
   const network = globalThis.fetch;
   const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
     const url = new URL(String(input));
@@ -57,6 +71,21 @@ it("connects a single Gorilla robot key, validates intake, claims into a Bot tic
       // Simulate lost HTTP response after Gorilla accepted the claim.
       throw new Error("fixture lost claim response");
     }
+    if (path === `tasks/${itemId}/comments`) {
+      expect(init?.method).toBe("POST");
+      const body = JSON.parse(String(init?.body ?? "{}")) as { text: string; mentions?: string[] };
+      const decision = store.listDecisions({ state: "open" }).find((entry) => body.text.endsWith(`（提问编号：${entry.id}）`));
+      attempts.push({ text: body.text, delivery: decision?.planeDelivery });
+      const failure = postFailure;
+      postFailure = undefined;
+      if (failure === "network") throw new Error("fixture lost comment request");
+      if (failure === 403) return new Response(null, { status: 403 });
+      comment({ id: "rb_fixture", kind: "robot", name: "AMO 机器人" }, body.text, body.mentions ?? []);
+      // Gorilla posted the comment but its answer was lost on the way back.
+      // Meanwhile the card gets a new requester, and the next two reads do not show the comment yet.
+      if (loseCommentReceipt) { loseCommentReceipt = false; requester = { id: "us_next", kind: "person", name: "接手的策划" }; hiddenReads = 2; throw new Error("fixture lost comment response"); }
+      return Response.json({ id: comments.at(-1)!.id });
+    }
     if (path === `tasks/${itemId}/submit`) {
       expect(init?.method).toBe("POST");
       submittedSummary = JSON.parse(String(init?.body ?? "{}")).summary ?? "";
@@ -64,6 +93,7 @@ it("connects a single Gorilla robot key, validates intake, claims into a Bot tic
       return Response.json({ id: "gorilla-review-1" });
     }
     if (path === `tasks/${itemId}`) {
+      if (failCardRead) { failCardRead = false; return new Response(null, { status: 500 }); }
       return Response.json({
         project: { id: projectId, name: "猩球演练看板" },
         card: {
@@ -75,8 +105,9 @@ it("connects a single Gorilla robot key, validates intake, claims into a Bot tic
           role,
           assignee,
           creator: { name: "策划同学" },
+          requester: { id: requester.id, name: requester.name },
         },
-        comments: [],
+        comments: hiddenReads > 0 && hiddenReads-- ? comments.slice(0, -1) : comments,
       });
     }
     return new Response(null, { status: 404 });
@@ -84,6 +115,7 @@ it("connects a single Gorilla robot key, validates intake, claims into a Bot tic
   try {
     execFileSync("cmd", ["/c", "mkdir", repoDir], { windowsHide: true });
     initGitRepo(repoDir);
+    servers.fakes.set("local", await startFakeAppServer({ script: (ctx) => ctx.agentMessage("已查看。") }));
     http = await startHostServer({ service: host, token: "ui-test", mcpToken: "model-test", mcpIdentities: identities, port: 0 });
     host.config.updateSettings({ teamTasksEnabled: true });
     const workspace = store.addWorkspace({ name: "GorillaRepo", path: repoDir });
@@ -98,6 +130,18 @@ it("connects a single Gorilla robot key, validates intake, claims into a Bot tic
     });
     expect(storedKey).toBe(fixtureKey);
     expect(host.teamTasks.gorilla.cachedIdentity()).toEqual({ id: "rb_fixture", name: "AMO 机器人" });
+
+    // Historical tickets from the retired provider must not surface in the current Bot's queue.
+    store.db.prepare(`INSERT INTO plane_bot_jobs
+      (id, request_id, source, viewer_id, item_id, bot_id, workspace_id, prompt, item_data, manual_intake)
+      VALUES ('retired-job', 'retired-request', 'https://retired.test/api/v1/amo-team-board/workspaces/demo/projects/demo',
+        'retired-member', 'retired-item', ?, ?, '', '{"id":"retired-item","number":"OLD-1","title":"历史工单"}', 1)`).run(bot.id, workspace.id);
+    expect(await host.teamTasks.planeBots.forBot(bot.id, true)).toEqual([]);
+    expect(await host.teamTasks.planeBots.forBotJob(bot.id, "retired-job")).toBeNull();
+    const oldRoute = await fetch(`${http.url}/api/team-board/plane/connect`, {
+      method: "POST", headers: { authorization: "Bearer ui-test", "content-type": "application/json" }, body: "{}",
+    });
+    expect(oldRoute.status).toBe(404);
 
     // 2. Validate intake before assigning card
     await expect(host.teamTasks.planeBots.validateGorillaIntake(itemId, {
@@ -121,7 +165,7 @@ it("connects a single Gorilla robot key, validates intake, claims into a Bot tic
     expect(job.item).toMatchObject({ number: "#12", title: "接入 Bot 工单" });
     expect(role).toBe("doing");
 
-    // 4. Verify Bot job lookup, reference link, and plane_task_get context
+    // 4. Verify Bot job lookup, reference link, and team_task_get context
     const lookedUp = await host.teamTasks.planeBots.forItem(itemId, source);
     expect(lookedUp?.jobId).toBe(job.jobId);
     const botJobs = await host.teamTasks.planeBots.forBot(bot.id, true);
@@ -131,15 +175,162 @@ it("connects a single Gorilla robot key, validates intake, claims into a Bot tic
     const ctx = await host.teamTasks.board.context(job.rootTaskId!, {});
     expect(ctx.item).toMatchObject({ id: itemId, number: "#12", title: "接入 Bot 工单" });
 
+    // 4b. A question about the card itself @-mentions its reviewer; only the reviewer's reply answers it and resumes the lead.
+    await host.botLeads.flush();
+    const sessionId = host.botLeads.currentTerm(job.rootTaskId!)!.sessionId!;
+    await vi.waitFor(() => expect(store.getSession(sessionId)?.status).toBe("idle"), { timeout: 10_000 });
+    const decision = host.collab.requestDecisionFromSession(sessionId, "按钮用哪套配色？", ["蓝色", "金色"], undefined, "plane-requester");
+    await host.teamTasks.planeQuestions.refresh();
+    expect(store.getDecision(decision.id)?.planeDelivery).toMatchObject({ state: "posted", reviewerId: requester.id, reviewerName: requester.name, confirmed: true, sentAt: expect.any(String) });
+    expect(comments).toMatchObject([{ author: { id: "rb_fixture" }, mentions: [requester.id], text: expect.stringMatching(/^机器人需要确认：按钮用哪套配色？\n\n1\. 蓝色\n2\. 金色\n\n@策划同学 /) }]);
+    // A legacy confirmed post survives a failed read, and deletion never spends the resend budget.
+    const oldPosted = store.getDecision(decision.id)!;
+    store.putDecision({ ...oldPosted, planeDelivery: { state: "posted", reviewerId: requester.id, reviewerName: requester.name } });
+    failCardRead = true;
+    await host.teamTasks.planeQuestions.refresh();
+    expect(store.getDecision(decision.id)?.planeDelivery).toMatchObject({ state: "failed", confirmed: true, error: expect.stringContaining("HTTP 500") });
+    const removed = comments.pop()!;
+    await host.teamTasks.planeQuestions.refresh();
+    expect(store.getDecision(decision.id)?.planeDelivery).toMatchObject({ state: "failed", confirmed: true, error: "原单上找不到这条提问评论（可能被删了），请在 Studio 里直接回答。" });
+    expect(attempts).toHaveLength(1);
+    comments.push(removed);
+    await host.teamTasks.planeQuestions.refresh();
+    expect(store.getDecision(decision.id)?.planeDelivery).toMatchObject({ state: "posted", confirmed: true });
+    comment({ id: "us_other", kind: "person", name: "路过的同事" }, "我觉得蓝色");
+    await host.teamTasks.planeQuestions.refresh();
+    expect(store.getDecision(decision.id)?.state).toBe("open");
+    comment(requester, "金色");
+    await host.teamTasks.planeQuestions.refresh();
+    expect(store.getDecision(decision.id)).toMatchObject({ state: "answered", answer: "金色" });
+    await vi.waitFor(() => expect(store.findItems(sessionId, "user", { answersDecisionId: decision.id })).toHaveLength(1), { timeout: 10_000 });
+    expect(comments).toHaveLength(3);
+    await vi.waitFor(() => expect(store.getSession(sessionId)?.status).toBe("idle"), { timeout: 10_000 });
+
+    // 4c. The reviewer is recorded before posting. The receipt is lost, the card gets a new requester meanwhile and the next two
+    // reads do not show the comment: within five minutes the robot only looks for it, then finds it, never posting it twice.
+    loseCommentReceipt = true;
+    const second = host.collab.requestDecisionFromSession(sessionId, "边框要不要描边？", [], undefined, "plane-requester");
+    await host.teamTasks.planeQuestions.refresh();
+    expect(store.getDecision(second.id)?.planeDelivery).toMatchObject({ state: "posted", reviewerId: firstRequester.id, reviewerName: firstRequester.name, sentAt: expect.any(String) });
+    expect(store.getDecision(second.id)?.planeDelivery?.confirmed).toBeUndefined();
+    expect(await host.teamTasks.planeBots.forItem(itemId, source)).toMatchObject({ state: "awaiting-user", awaitingRequester: true });
+    expect(host.teamTasks.planeQuestions.canAutoDispatch(sessionId)).toBe(false);
+    expect(comments).toHaveLength(4);
+    const sentAt = store.getDecision(second.id)?.planeDelivery?.sentAt;
+    failCardRead = true;
+    await host.teamTasks.planeQuestions.refresh();
+    expect(store.getDecision(second.id)?.planeDelivery).toMatchObject({ state: "posted", sentAt });
+    for (const left of [1, 0]) {
+      await host.teamTasks.planeQuestions.refresh();
+      expect(hiddenReads).toBe(left);
+      expect(store.getDecision(second.id)?.planeDelivery).toMatchObject({ state: "posted", sentAt });
+    }
+    // Even when the reply is rejected, seeing the question itself confirms that it was posted.
+    comment(firstRequester, "相同时间戳的回复");
+    comments.at(-1)!.createdAt = comments[3]!.createdAt;
+    await host.teamTasks.planeQuestions.refresh();
+    expect(store.getDecision(second.id)?.planeDelivery).toMatchObject({ state: "failed", confirmed: true, error: expect.stringContaining("评论顺序和时间不一致") });
+    comments.pop();
+    hiddenReads = 1;
+    await host.teamTasks.planeQuestions.refresh();
+    expect(store.getDecision(second.id)?.planeDelivery).toMatchObject({ state: "failed", confirmed: true, error: expect.stringContaining("原单上找不到") });
+    await host.teamTasks.planeQuestions.refresh();
+    expect(store.getDecision(second.id)?.planeDelivery).toMatchObject({ state: "posted", reviewerId: firstRequester.id, reviewerName: firstRequester.name, confirmed: true, sentAt });
+    expect(comments).toHaveLength(4);
+    expect(comments[3]).toMatchObject({ mentions: [firstRequester.id], text: expect.stringContaining(`@${firstRequester.name} `) });
+    expect(requester.id).toBe("us_next");
+    comment(requester, "不用描边");
+    await host.teamTasks.planeQuestions.refresh();
+    expect(store.getDecision(second.id)).toMatchObject({ state: "open", planeDelivery: { state: "posted", reviewerId: firstRequester.id } });
+    expect(comments).toHaveLength(5);
+    comment(firstRequester, "要描边");
+    await host.teamTasks.planeQuestions.refresh();
+    expect(store.getDecision(second.id)).toMatchObject({ state: "answered", answer: "要描边" });
+    await vi.waitFor(() => expect(store.getSession(sessionId)?.status).toBe("idle"), { timeout: 10_000 });
+
+    // 4d. Replay only the persisted pre-POST state, as after a restart with no receipt and no visible comment.
+    const third = host.collab.requestDecisionFromSession(sessionId, "角标放左还是右？", [], undefined, "plane-requester");
+    const interruptedSentAt = new Date().toISOString();
+    store.putDecision({ ...third, planeDelivery: { state: "posted", reviewerId: requester.id, reviewerName: requester.name, sentAt: interruptedSentAt } });
+    await host.teamTasks.planeQuestions.refresh();
+    expect(store.getDecision(third.id)?.planeDelivery).toMatchObject({ state: "posted", sentAt: interruptedSentAt });
+    expect(attempts).toHaveLength(2);
+    expect(comments).toHaveLength(6);
+    const expireAttempt = (id: string) => {
+      const stored = store.getDecision(id)!;
+      store.putDecision({ ...stored, planeDelivery: { ...stored.planeDelivery!, sentAt: new Date(Date.now() - 6 * 60_000).toISOString() } });
+    };
+    expireAttempt(third.id);
+    await host.teamTasks.planeQuestions.refresh();
+    expect(comments).toHaveLength(7);
+    expect(comments[6]).toMatchObject({ mentions: [requester.id], text: expect.stringContaining("角标放左还是右？") });
+    expect(store.getDecision(third.id)?.planeDelivery).toMatchObject({ state: "posted", confirmed: true, reposted: true });
+    host.orchestration.answerDecisionByUser(third.id, "右");
+    await vi.waitFor(() => expect(store.getSession(sessionId)?.status).toBe("idle"), { timeout: 10_000 });
+
+    // 4e. Both a dropped request and a definite HTTP rejection spend the same two-attempt budget.
+    for (const [failure, question] of [["network", "头像用哪套资源？"], [403, "按钮文案要改吗？"]] as const) {
+      const count = attempts.length;
+      postFailure = failure;
+      const stuck = host.collab.requestDecisionFromSession(sessionId, question, [], undefined, "plane-requester");
+      await host.teamTasks.planeQuestions.refresh();
+      expect(attempts).toHaveLength(count + 1);
+      expect(store.getDecision(stuck.id)?.planeDelivery).toMatchObject({ state: "posted", sentAt: expect.any(String) });
+      await host.teamTasks.planeQuestions.refresh();
+      expect(attempts).toHaveLength(count + 1);
+      postFailure = failure;
+      expireAttempt(stuck.id);
+      await host.teamTasks.planeQuestions.refresh();
+      expect(attempts).toHaveLength(count + 2);
+      expect(store.getDecision(stuck.id)?.planeDelivery).toMatchObject({ state: "posted", sentAt: expect.any(String), reposted: true });
+      expireAttempt(stuck.id);
+      await host.teamTasks.planeQuestions.refresh();
+      await host.teamTasks.planeQuestions.refresh();
+      expect(attempts).toHaveLength(count + 2);
+      expect(store.getDecision(stuck.id)?.planeDelivery).toMatchObject({ state: "failed", reposted: true, error: "提问评论两次都没出现在原单上，请到原单核对后在 Studio 里直接回答。" });
+      expect(attempts.slice(count).map(({ delivery }) => delivery)).toMatchObject([
+        { state: "posted", sentAt: expect.any(String) },
+        { state: "posted", sentAt: expect.any(String), reposted: true },
+      ]);
+      host.orchestration.answerDecisionByUser(stuck.id, "Studio 人工答复");
+      await vi.waitFor(() => expect(store.getSession(sessionId)?.status).toBe("idle"), { timeout: 10_000 });
+    }
+
     // 5. Verify delivery writeback & done feedback
     const receipt = await host.teamTasks.board.finishPlaneBotItem(job.rootTaskId!, source, "rb_fixture", itemId, "res-1", "交付摘要内容", () => true, false);
     expect(receipt).toBe("gorilla-review-1");
     expect(submittedSummary).toBe("交付摘要内容");
     expect(role).toBe("review");
     expect(await host.teamTasks.board.readPlaneBotFeedback(source, itemId, "rb_fixture", "res-1")).toEqual({ status: "waiting" });
+    const rootTaskId = job.rootTaskId!;
+    const now = new Date().toISOString();
+    const { approved_plan_hash } = store.db.prepare("SELECT approved_plan_hash FROM plane_bot_jobs WHERE id = ?").get(job.jobId!)!;
+    store.updateTask(rootTaskId, { column: "done" });
+    store.setKv(`task-results:${rootTaskId}`, JSON.stringify([{
+      id: "res-1", taskId: rootTaskId, sessionId, managerTaskId: null, state: "accepted", reviewedBy: "user", planePlanHash: approved_plan_hash,
+      summary: "交付摘要内容", verification: "测试通过", createdAt: now, updatedAt: now,
+    }]));
+    store.db.prepare("UPDATE plane_bot_jobs SET sent_result_id = 'res-1', comment_id = ? WHERE id = ?").run(receipt, job.jobId!);
+    store.db.prepare("INSERT INTO plane_bot_writebacks (job_id, result_id, started_at, comment_id) VALUES (?, 'res-1', ?, ?)")
+      .run(job.jobId!, now, receipt);
+    vi.spyOn(host.orchestration, "currentUserAcceptance").mockImplementation((taskId, resultId) => taskId === rootTaskId && resultId === "res-1");
     role = "done";
-    expect(await host.teamTasks.board.readPlaneBotFeedback(source, itemId, "rb_fixture", "res-1")).toEqual({ status: "confirmed", commentId: "gorilla-done:res-1" });
-    expect(remoteCalls.filter((call) => call.startsWith("POST"))).toEqual([`POST tasks/${itemId}/claim`, `POST tasks/${itemId}/submit`]);
+    const attention = `${http.url}/api/team-board/bot-attention`;
+    const refresh = async () => {
+      const response = await fetch(attention, { headers: { authorization: "Bearer ui-test" } });
+      const body = await response.json();
+      expect(response.status, JSON.stringify(body)).toBe(200);
+      return body;
+    };
+    await refresh();
+    await vi.waitFor(async () => {
+      const jobs = await refresh();
+      expect(jobs).toContainEqual(expect.objectContaining({ id: job.jobId, state: "sent", requesterReview: "confirmed", archiveReason: "requester-confirmed" }));
+    });
+    expect(store.db.prepare("SELECT requester_comment_id FROM plane_bot_writebacks WHERE job_id = ?").get(job.jobId!))
+      .toEqual({ requester_comment_id: "gorilla-done:res-1" });
+    expect(attempts).toHaveLength(7);
+    expect(remoteCalls.filter((call) => call.startsWith("POST"))).toEqual([`POST tasks/${itemId}/claim`, ...Array(7).fill(`POST tasks/${itemId}/comments`), `POST tasks/${itemId}/submit`]);
   } finally {
     host.teamTasks.planeBots.stopRecoveryRetries();
     await host.teamTasks.planeBots.stopWorktreeReclamation();
@@ -152,4 +343,4 @@ it("connects a single Gorilla robot key, validates intake, claims into a Bot tic
     store.close();
     removeTempDir(root);
   }
-});
+}, 30_000); // 接单、提问、验收人回复后继续，整套并发跑时会超过默认的 5 秒。

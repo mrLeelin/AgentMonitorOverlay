@@ -5,14 +5,14 @@ import { useLiveResource } from "../host/live.js";
 
 export function usePlaneBotAttention(link: HostLink | null) {
   const [jobs, , reload] = useLiveResource<PlaneBotAttention[]>({
-    load: () => link ? call(link, "GET /api/team-board/plane/bot-attention") : Promise.resolve([]),
+    load: () => link ? call(link, "GET /api/team-board/bot-attention") : Promise.resolve([]),
     initial: [], reset: true, reloadDelay: 80,
     reloadOn: (event) => event.type === "plane.bot.changed" || event.type === "data.purged" || event.type === "bots.changed",
   }, [link]);
   const trackPlane = jobs.some((job) => job.requesterReview === "waiting" || (job.manualIntake && job.rootTaskId));
   useEffect(() => {
     if (!link || !trackPlane) return;
-    // Plane comments and state changes originate outside Studio.
+    // Gorilla comments and state changes originate outside Studio.
     const timer = setInterval(reload, 30_000);
     return () => clearInterval(timer);
   }, [link, trackPlane, reload]);

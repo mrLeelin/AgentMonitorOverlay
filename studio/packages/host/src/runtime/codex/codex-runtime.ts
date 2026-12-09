@@ -201,7 +201,7 @@ export class CodexRuntime extends RuntimeBase {
       recovered = this.updateSession(empty.id, { runtimeRef: started.thread.id, options });
     }
     const session = recovered ?? this.findByThread(started.thread.id) ?? this.createSession({
-      id: input.leadSessionId,
+      id: input.leadSessionId ?? input.chatSessionId,
       taskId: input.taskId,
       topicId: input.topicId,
       parentId: null,

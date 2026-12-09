@@ -411,7 +411,7 @@ export class DshRuntime extends RuntimeBase implements SessionRuntimeApi {
       const created = await conn.request<{ sessionId: string; configOptions?: ConfigOption[] }>("session/new", { cwd, mcpServers: [...this.mcpServers(amoMcp), ...extra.list] });
       this.remember(created.configOptions, profile);
       session = this.createSession({
-        id: input.leadSessionId,
+        id: input.leadSessionId ?? input.chatSessionId,
         taskId: input.taskId,
         topicId: input.topicId,
         parentId: null,

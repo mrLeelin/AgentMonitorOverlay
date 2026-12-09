@@ -50,9 +50,9 @@ export function BotReceptionSettings({ draft, enabled, disabled, supportsPlane =
       <BotPreference label="接收消息" hint="关闭会暂停新消息、值守和主控操作，并从 @ 列表隐藏此 Bot。" checked={draft.enabled} disabled={disabled}
         onChange={(value) => change("enabled", value)} />
     </section>
-    <section className="bot-settings-card" aria-label="Plane 工单">
-      <h4>Plane 工单</h4>
-      <BotPreference label="接收 Plane 工单" hint={!supportsPlane ? "当前模型渠道不能接收 Plane 工单，请选择可用的本机模型。" : draft.enabled ? "开启后，可在团队看板把新工单交给此 Bot。已接工单可继续处理。" : "恢复接收消息后，这项设置才会生效。"}
+    <section className="bot-settings-card" aria-label="猩球工单">
+      <h4>猩球工单</h4>
+      <BotPreference label="接收 猩球工单" hint={!supportsPlane ? "当前模型渠道不能接收 猩球工单，请选择可用的本机模型。" : draft.enabled ? "开启后，可在团队看板把新工单交给此 Bot。已接工单可继续处理。" : "恢复接收消息后，这项设置才会生效。"}
         checked={supportsPlane && acceptsPlane} disabled={disabled || !supportsPlane} onChange={(allowPlaneIntake) => change("preferences", { ...preferences, allowPlaneIntake })} />
       <label className="bot-preference">
         <span><strong>同时执行工单数</strong><small className={valid ? "settings-hint" : "form-error"} id={limitHint}>

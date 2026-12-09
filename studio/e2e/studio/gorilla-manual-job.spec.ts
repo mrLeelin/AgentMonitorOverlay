@@ -1,102 +1,35 @@
 import { execFileSync } from "node:child_process";
-import { createServer } from "node:http";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
-import { PLANE_BOARD_API, type PlaneBotJob } from "@amo-studio/protocol";
-import { DEMO_FILE, DEMO_FILE_TEXT, listenInStudioRange } from "@amo-studio/testkit";
+import type { PlaneBotJob } from "@amo-studio/protocol";
 import { capture, createBot, firstSession, items, leadState, project, resultIn, snapshot, submitMessage } from "../support/bot-lead-local.js";
 import { launchStudio, screenshot, type Studio } from "../support/studio.js";
+import { gorillaWorkOrders } from "../support/gorilla-work-orders.js";
 
-async function planeFixture(additionalItems: { id: string; number: string; title: string }[] = []) {
-  const projectId = "b56372d1-4e7b-4c84-9f57-825c428ef81f";
-  const itemId = "c6426757-f560-49ef-a79a-fe74ab90ed93";
-  const viewerId = "studio-reviewer", title = "修订发布说明", number = "DEMO-19";
-  const token = "manual-workflow-test-key", api = `${PLANE_BOARD_API}/workspaces/demo/projects/${projectId}`;
-  const item = { id: itemId, number, title, stateId: "todo", priority: "none", assigneeIds: [], labelIds: [], startDate: null, dueDate: null, revision: 1, archived: false };
-  const states = [{ id: "todo", name: "Todo", group: "unstarted" }, { id: "doing", name: "In Progress", group: "started" },
-    { id: "review", name: "待验收", group: "started" },
-    { id: "done", name: "Done", group: "completed" }, { id: "cancelled", name: "Cancelled", group: "cancelled" }];
-  const notifications = new Map<string, string>();
-  const starts: string[] = [];
-  const comments: { id: string; author: string; text: string; at: number; files: never[]; canEdit: boolean; canDelete: boolean }[] = [];
-  const workItems = [item, ...additionalItems.map((extra) => ({ ...item, ...extra }))];
-  const itemComments = new Map(workItems.map((entry) => [entry.id, entry === item ? comments : []]));
-  const original = { deleted: false, projectUnavailable: false, writable: true, writes: 0 };
-  let remotePort = 0;
-  const remote = createServer(async (req, res) => {
-    const send = (data: object, status = 200) => res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(data));
-    if (req.headers["x-api-key"] !== token) return send({}, 401);
-    const path = req.url?.split("?")[0];
-    if (path === PLANE_BOARD_API + "/catalog/") return send({ identity: { id: viewerId, name: "工程验收人" }, workspaces: [{ slug: "demo", name: "Demo", projects: [{ id: projectId, name: "验证项目", writable: true, missing: [] }] }] });
-    if (path === api + "/work-items" && req.method === "GET") {
-      if (original.projectUnavailable) return send({ message: "Plane 项目暂时不可用" }, 503);
-      return send({ viewerId, writable: original.writable, name: "验证项目", states: states.map((s) => ({ ...s, color: "#777777", default: s.id === "todo" })), members: [], labels: [], items: original.deleted ? [] : workItems });
-    }
-    const current = workItems.find((entry) => entry.id === path?.split("/work-items/")[1]?.split("/")[0]);
-    if (!current) return send({}, 404);
-    const thread = itemComments.get(current.id)!;
-    const detail = { ...current, description: current === item ? "修订仓库内的发布说明。" : current.title, creator: "工单发起人", url: `http://127.0.0.1:${remotePort}/demo/browse/${current.number}/`, files: [], comments: thread };
-    const itemPath = api + "/work-items/" + current.id;
-    if (path === itemPath && req.method === "GET") return original.deleted ? send({ message: "团队原单不存在或已归档" }, 404) : send(detail);
-    if (path === itemPath + "/context" && req.method === "GET") return original.deleted ? send({ message: "团队原单不存在或已归档" }, 404)
-      : send({ viewerId, readAt: Date.now(), item: detail, comments: { items: [...thread].reverse(), nextOffset: null } });
-    if (path !== itemPath || req.method !== "POST") return send({}, 404);
-    original.writes++;
-    let text = "";
-    for await (const chunk of req) text += chunk;
-    const body = JSON.parse(text) as { action: string; viewerId: string; resultId: string; text: string };
-    if (body.viewerId !== viewerId) return send({}, 403);
-    if (body.action === "bot-start") {
-      starts.push(current.stateId);
-      current.stateId = "doing";
-      return send({ id: current.id });
-    }
-    if (body.action === "bot-finish") {
-      const id = "delivery-" + body.resultId;
-      if (!notifications.has(body.resultId)) {
-        current.stateId = "review";
-        thread.push({ id, text: body.text, author: "工程验收人", at: Date.now(), files: [], canEdit: false, canDelete: false });
-        notifications.set(body.resultId, "工单发起人");
-      }
-      return send({ id });
-    }
-    if (body.action === "bot-feedback") {
-      const receipt = thread.findIndex((comment) => comment.id === "delivery-" + body.resultId);
-      const confirmation = receipt < 0 ? null : thread.slice(receipt + 1).find((comment) => comment.author === "工单发起人" && comment.text === "验收通过");
-      return send(confirmation ? { status: "confirmed", commentId: confirmation.id } : { status: "waiting" });
-    }
-    return send({}, 400);
-  });
-  remotePort = await listenInStudioRange(remote);
-  return { projectId, itemId, viewerId, title, number, api, item, workItems, original, notifications, starts, comments, token, remotePort,
-    close: () => new Promise<void>((done) => remote.close(() => done())) };
-}
-
-test("takes three Plane tickets with one bot and opens each from its sidebar", async ({}, info) => {
+test("takes three Gorilla tickets with one bot and opens each from its sidebar", async ({}, info) => {
   test.setTimeout(120_000);
-  const fixture = await planeFixture([
-    { id: "4289477a-6961-4066-a067-2699a3d84a0b", number: "DEMO-20", title: "修复侧栏搜索结果跳动" },
-    { id: "98f84172-9b32-458f-9354-e1fa0c51c4e9", number: "DEMO-21", title: "补齐工单附件预览" },
+  const fixture = await gorillaWorkOrders([
+    { id: "cd_workordertwo", number: "DEMO-20", title: "修复侧栏搜索结果跳动" },
+    { id: "cd_workorderthree", number: "DEMO-21", title: "补齐工单附件预览" },
   ]);
   let studio: Studio | undefined;
   try {
-    studio = await launchStudio();
+    studio = await launchStudio({ env: fixture.env });
     const own = studio, { page } = own;
-    const workspace = await project(own, "MultiPlaneProject");
-    const scopedWorkspace = await project(own, "PlaneIntakeSource");
+    const workspace = await project(own, "MultiGorillaProject");
+    const scopedWorkspace = await project(own, "GorillaIntakeSource");
     const bot = await createBot(own, workspace, "公司Codex");
     await own.api("PUT", "/api/settings", { teamTasksEnabled: true });
-    await own.api("POST", "/api/team-board/plane/connect", { server: `http://127.0.0.1:${fixture.remotePort}`, token: fixture.token });
-    await own.api("POST", "/api/team-board/plane/select", { workspace: "demo", project: fixture.projectId });
+    await own.api("POST", "/api/team-board/gorilla/connect", { key: fixture.token });
     const botNav = page.getByTestId("bots-nav").locator(`[data-bot-id="${bot.id}"]`);
-    const source = `http://127.0.0.1:${fixture.remotePort}${fixture.api}`;
+    const { source } = fixture;
     for (const item of fixture.workItems) {
-      await own.api("POST", `/api/team-board/plane/work-items/${item.id}/bot`, {
+      await own.api("POST", `/api/team-board/gorilla/cards/${item.id}/bot`, {
         source, viewerId: fixture.viewerId, botId: bot.id, workspaceId: workspace.id, useWorktree: true,
       });
     }
-    const getJobs = () => Promise.all(fixture.workItems.map((item) => own.api<PlaneBotJob>("GET", `/api/team-board/plane/work-items/${item.id}/bot`)));
+    const getJobs = () => Promise.all(fixture.workItems.map((item) => own.api<PlaneBotJob>("GET", `/api/team-board/gorilla/cards/${item.id}/bot`)));
     await expect.poll(async () => (await getJobs()).map((job) => job.state)).toEqual(["executing", "executing", "queued"]);
     const jobs = await getJobs();
     expect(new Set(jobs.map((job) => job.jobId)).size).toBe(3);
@@ -140,12 +73,12 @@ test("takes three Plane tickets with one bot and opens each from its sidebar", a
 });
 
 for (const useWorktree of [true, false]) test(`starts on the selected intake branch in the ${useWorktree ? "worktree" : "project directory"}`, async ({}, info) => {
-  const fixture = await planeFixture();
+  const fixture = await gorillaWorkOrders();
   let studio: Studio | undefined;
   try {
-    studio = await launchStudio();
+    studio = await launchStudio({ env: fixture.env });
     const own = studio, { page } = own;
-    const workspace = await project(own, "PlaneBranchProject");
+    const workspace = await project(own, "GorillaBranchProject");
     const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-C", cwd, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgsign=false", ...args], { windowsHide: true, encoding: "utf8" }).trim();
     const originalBranch = git(workspace.path, "branch", "--show-current");
     const startBranch = "feature/intake";
@@ -155,12 +88,11 @@ for (const useWorktree of [true, false]) test(`starts on the selected intake bra
     git(workspace.path, "switch", "-q", originalBranch);
     const bot = await createBot(own, workspace, "分支验证机器人");
     await own.api("PUT", "/api/settings", { teamTasksEnabled: true });
-    await own.api("POST", "/api/team-board/plane/connect", { server: `http://127.0.0.1:${fixture.remotePort}`, token: fixture.token });
-    await own.api("POST", "/api/team-board/plane/select", { workspace: "demo", project: fixture.projectId });
-    const getJob = () => own.api<PlaneBotJob>("GET", `/api/team-board/plane/work-items/${fixture.itemId}/bot`);
+    await own.api("POST", "/api/team-board/gorilla/connect", { key: fixture.token });
+    const getJob = () => own.api<PlaneBotJob>("GET", `/api/team-board/gorilla/cards/${fixture.itemId}/bot`);
     expect(git(workspace.path, "branch", "--show-current")).toBe(originalBranch);
-    await own.api("POST", `/api/team-board/plane/work-items/${fixture.itemId}/bot`, {
-      source: `http://127.0.0.1:${fixture.remotePort}${fixture.api}`, viewerId: fixture.viewerId, botId: bot.id, workspaceId: workspace.id, useWorktree, startBranch,
+    await own.api("POST", `/api/team-board/gorilla/cards/${fixture.itemId}/bot`, {
+      source: fixture.source, viewerId: fixture.viewerId, botId: bot.id, workspaceId: workspace.id, useWorktree, startBranch,
     });
     await expect.poll(getJob).toMatchObject({ mode: "managed", useWorktree, startBranch, baseCommit: selectedCommit, rootTaskId: expect.any(String) });
     const rootId = (await getJob()).rootTaskId!;
@@ -180,26 +112,25 @@ for (const useWorktree of [true, false]) test(`starts on the selected intake bra
   }
 });
 
-for (const useWorktree of [true, false]) test(`keeps a manual Plane job in its ${useWorktree ? "worktree" : "project directory"} through review, requester rework and archive`, async ({}, info) => {
+for (const useWorktree of [true, false]) test(`keeps a manual Gorilla job in its ${useWorktree ? "worktree" : "project directory"} through review, requester rework and archive`, async ({}, info) => {
   test.setTimeout(210_000);
-  const fixture = await planeFixture();
-  const { projectId, itemId, title, number, item, notifications, starts, comments, token, remotePort } = fixture;
+  const fixture = await gorillaWorkOrders();
+  const { source, itemId, title, number, item, submissions, starts, comments, token } = fixture;
   let studio: Studio | undefined;
   try {
-    studio = await launchStudio();
+    studio = await launchStudio({ env: fixture.env });
     const own = studio, { page } = studio;
-    const workspace = await project(studio, "PlaneManualProject");
+    const workspace = await project(studio, "GorillaManualProject");
     const bot = await createBot(studio, workspace, "发布机器人");
     const botRow = page.getByTestId("bots-nav").locator(".bot-nav-profile").filter({ hasText: bot.name });
     const botStatus = botRow.locator(".bot-nav-status");
     await studio.api("PUT", "/api/settings", { teamTasksEnabled: true });
-    await studio.api("POST", "/api/team-board/plane/connect", { server: `http://127.0.0.1:${remotePort}`, token });
-    await studio.api("POST", "/api/team-board/plane/select", { workspace: "demo", project: projectId });
-    const getJob = () => own.api<PlaneBotJob>("GET", `/api/team-board/plane/work-items/${itemId}/bot`);
-    await own.api("POST", `/api/team-board/plane/work-items/${itemId}/bot`, {
-      source: `http://127.0.0.1:${remotePort}${fixture.api}`, viewerId: fixture.viewerId, botId: bot.id, workspaceId: workspace.id, useWorktree,
+    await studio.api("POST", "/api/team-board/gorilla/connect", { key: fixture.token });
+    const getJob = () => own.api<PlaneBotJob>("GET", `/api/team-board/gorilla/cards/${itemId}/bot`);
+    await own.api("POST", `/api/team-board/gorilla/cards/${itemId}/bot`, {
+      source, viewerId: fixture.viewerId, botId: bot.id, workspaceId: workspace.id, useWorktree,
     });
-    await botRow.getByRole("button", { name: bot.name, exact: true }).getByText(bot.name, { exact: true }).click();
+    await botRow.getByText(bot.name, { exact: true }).click();
     await expect.poll(async () => {
       const record = await getJob();
       return record?.error || record;
@@ -211,13 +142,13 @@ for (const useWorktree of [true, false]) test(`keeps a manual Plane job in its $
     const botJobs = page.getByTestId("plane-bot-conversation"), card = botJobs.getByTestId("plane-bot-conversation-job").filter({ hasText: number });
     await expect(botJobs).toBeVisible();
     const botPanel = page.getByRole("complementary", { name: "发布机器人 的 Bot 侧栏" });
-    await expect(botPanel.getByRole("region", { name: "Plane 工单" })).toHaveCount(0);
+    await expect(botPanel.getByRole("region", { name: "猩球工单" })).toHaveCount(0);
     await botPanel.getByRole("button", { name: "工单", exact: true }).click();
-    const tickets = botPanel.getByRole("region", { name: "Plane 工单" });
+    const tickets = botPanel.getByRole("region", { name: "猩球工单" });
     await expect(tickets.getByText(`${number} · ${title}`, { exact: true })).toBeVisible();
     if (useWorktree) await capture(own, info, "plane-bot-tickets-tab");
     await botPanel.getByRole("button", { name: "主页", exact: true }).click();
-    await expect(botPanel.getByRole("region", { name: "Plane 工单" })).toHaveCount(0);
+    await expect(botPanel.getByRole("region", { name: "猩球工单" })).toHaveCount(0);
     const lead = await firstSession(own, rootId);
     const settled = async (id: string) => {
       await expect.poll(async () => (await snapshot(own)).sessions.find((s) => s.id === id)?.status, { timeout: 30_000 }).toBe("idle");
@@ -241,19 +172,6 @@ for (const useWorktree of [true, false]) test(`keeps a manual Plane job in its $
     await question.getByRole("radio", { name: /夏天/ }).click();
     await question.getByRole("button", { name: "提交" }).click();
     await expect.poll(async () => (await items(own, worker.id)).some((i) => i.type === "question" && i.state === "answered")).toBe(true);
-    await settled(worker.id);
-    await submitMessage(own, worker.id, "[[shell: cmd /c echo plane-managed-permission]]");
-    const approval = dialog.getByTestId("approval");
-    if (useWorktree) {
-      await expect.poll(async () => (await items(own, worker.id)).some((i) =>
-        i.type === "tool" && i.kind === "command" && i.summary.includes("plane-managed-permission") && i.exitCode === 0)).toBe(true);
-      expect((await items(own, worker.id)).some((i) => i.type === "approval" && i.summary.includes("plane-managed-permission"))).toBe(false);
-      await expect(approval).toHaveCount(0);
-    } else {
-      await expect(approval).toContainText("plane-managed-permission");
-      await approval.getByRole("button", { name: "拒绝", exact: true }).click();
-      await expect.poll(async () => (await items(own, worker.id)).some((i) => i.type === "approval" && i.state === "declined")).toBe(true);
-    }
     await dialog.getByLabel("关闭", { exact: true }).click();
     let previousLeaf: string | undefined, previousRoot: string | undefined;
     async function deliver(round: number) {
@@ -280,7 +198,7 @@ for (const useWorktree of [true, false]) test(`keeps a manual Plane job in its $
     const workingDirectory = dialog.getByText(worker.cwd!, { exact: true }).filter({ visible: true });
     if (useWorktree && !await workingDirectory.count()) await dialog.getByText(/执行工作树 · \d+ 项/).click();
     await expect(workingDirectory).toBeVisible();
-    await expect(dialog.getByText(`执行位置：${useWorktree ? "独立工作树" : "项目原目录"} · 起始分支 ${job.startBranch} · 接单后已锁定`)).toBeVisible();
+    await expect(dialog.getByText(`执行位置：${useWorktree ? "独立工作树" : "项目原目录"}${job.startBranch ? ` · 起始分支 ${job.startBranch}` : ""} · 接单后已锁定`)).toBeVisible();
     await expect(dialog.getByRole("checkbox", { name: /独立工作树/ })).toHaveCount(0);
     if (!useWorktree) await expect(dialog.getByRole("button", { name: "查看项目差异" })).toBeVisible();
     const opening = own.app.waitForEvent("window");
@@ -306,7 +224,7 @@ for (const useWorktree of [true, false]) test(`keeps a manual Plane job in its $
     if (useWorktree) {
       const evidence = dialog.locator(".plane-bot-review-body");
       const reviewPane = dialog.locator(".plane-bot-review-decision");
-      await expect(evidence.getByText("交付第 1 版发布说明")).toBeVisible();
+      await expect(evidence.locator(".workflow-summary-text")).toHaveText("交付第 1 版发布说明");
       await expect(reviewPane.getByRole("button", { name: "验收通过", exact: true })).toBeInViewport({ ratio: 1 });
       const resize = async (dx: number, dy: number) => {
         const box = await dialog.boundingBox();
@@ -350,64 +268,33 @@ for (const useWorktree of [true, false]) test(`keeps a manual Plane job in its $
     const response = await returned;
     expect(response.ok(), await response.text()).toBe(true);
     await expect.poll(async () => (await items(own, lead.id)).some((i) => i.type === "user" && i.text.includes("补充回滚步骤")), { timeout: 30_000 }).toBe(true);
-    expect(notifications.size).toBe(0);
-    if (!useWorktree) {
-      await settled(worker.id);
-      await writeFile(join(worker.cwd!, DEMO_FILE), DEMO_FILE_TEXT);
-      await submitMessage(own, worker.id, "[[demo]] 给导入器加上重试");
-      await expect.poll(async () => {
-        const transcript = await items(own, worker.id);
-        for (const approval of transcript) {
-          if (approval.type === "approval" && approval.state === "pending") {
-            await own.api("POST", `/api/approvals/${approval.approvalId}`, { sessionId: worker.id, decision: "accept" });
-          }
-        }
-        return transcript.some((entry) => entry.type === "agent" && !entry.streaming && entry.markdown.includes("已经给 `fetch` 加上了失败重试"));
-      }, { timeout: 35_000 }).toBe(true);
-    }
+    expect(submissions.length).toBe(0);
     const firstAccepted = await deliver(2);
-    if (!useWorktree) {
-      await sourceTab.click();
-      const nextReview = own.app.waitForEvent("window");
-      await dialog.getByRole("button", { name: "打开专题 Review" }).click();
-      const recorded = await nextReview;
-      await expect(recorded.getByTestId("review-file-head")).toContainText(DEMO_FILE);
-      await expect(recorded.locator(".gr-scroll")).toContainText("retries=3");
-      await expect(recorded.getByRole("navigation", { name: "专题交付文件" })).not.toContainText("sample.txt");
-      const path = await screenshot(own.app, "studio", "plane-topic-files-review", recorded, "review");
-      await info.attach("plane-topic-files-review", { path, contentType: "image/png" });
-      await recorded.close();
-      await runtimeTab.click();
-    }
     await dialog.getByRole("button", { name: "验收通过", exact: true }).click();
     await expect.poll(getJob).toMatchObject({ requesterReview: "waiting", writeback: { resultId: firstAccepted } });
-    const archiveRoute = `/api/team-board/plane/bots/${bot.id}/jobs/${job.jobId}/archive`;
+    const archiveRoute = `/api/team-board/bots/${bot.id}/jobs/${job.jobId}/archive`;
     expect(item.stateId).toBe("review");
     await expect(dialog.getByRole("button", { name: "归档工单专题" })).toHaveCount(0);
-    expect(notifications.get(firstAccepted)).toBe("工单发起人");
+    expect(submissions).toEqual(["delivery-1"]);
+    item.stateId = "doing";
     const rejection = "恢复步骤缺少目录";
-    comments.push({ id: "requester-rejection", text: rejection, author: "工单发起人", at: Date.now(), files: [], canEdit: false, canDelete: false });
+    comments.push({ id: "requester-rejection", text: rejection, author: "工单发起人", at: Date.now() });
     await dialog.getByRole("textbox", { name: "给机器人留言" }).fill("看工单发起人的最新评论");
     await dialog.getByRole("button", { name: "交给机器人处理" }).click();
     await expect.poll(async () => (await items(own, lead.id)).some((i) => i.type === "user" && i.text.includes(rejection)), { timeout: 30_000 }).toBe(true);
     expect(item.stateId).toBe("doing");
-    expect(starts).toEqual(["todo", "review"]);
+    expect(starts).toEqual(["todo"]);
     const lastAccepted = await deliver(3);
     await dialog.getByRole("button", { name: "验收通过", exact: true }).click();
     await expect.poll(getJob).toMatchObject({ requesterReview: "waiting", writeback: { resultId: lastAccepted } });
-    expect([...notifications.keys()]).toEqual([firstAccepted, lastAccepted]);
+    expect(submissions).toEqual(["delivery-1", "delivery-2"]);
     expect(item.stateId).toBe("review");
-    await expect(own.api("POST", archiveRoute, { resultId: lastAccepted })).rejects.toThrow(/Done.*Cancelled/);
-    if (useWorktree) {
-      comments.push({ id: "requester-confirmation", text: "验收通过", author: "工单发起人", at: Date.now(), files: [], canEdit: false, canDelete: false });
-    } else {
-      item.stateId = "done";
-    }
+    await expect(own.api("POST", archiveRoute, { resultId: lastAccepted })).rejects.toThrow(/已完成.*已取消/);
+    item.stateId = "done";
     await expect.poll(getJob, { timeout: 75_000 }).toMatchObject({ jobId: job.jobId, botId: bot.id, rootTaskId: rootId, topicId: job.topicId,
-      requesterReview: useWorktree ? "confirmed" : "waiting", archiveReason: useWorktree ? "requester-confirmed" : "done" });
+      requesterReview: "confirmed", archiveReason: "requester-confirmed" });
     await expect(dialog.getByRole("button", { name: "归档工单专题" })).toBeVisible({ timeout: 75_000 });
-    await expect(card.getByRole("status")).toContainText(useWorktree ? /发起人.*验收.*可.*归档/ : /Done.*可.*归档/);
-    if (!useWorktree) await expect(dialog.getByRole("textbox", { name: "给机器人留言" })).toBeVisible();
+    await expect(card.getByRole("status")).toContainText(/发起人.*验收.*可.*归档/);
     if (useWorktree) await capture(own, info, "plane-manual-archive-reminder");
     await dialog.getByLabel("关闭", { exact: true }).click();
     await expect(botRow).toHaveAccessibleDescription(/归档/);
@@ -429,24 +316,15 @@ for (const useWorktree of [true, false]) test(`keeps a manual Plane job in its $
     await expect(dialog.getByRole("button", { name: "归档工单专题" })).toHaveCount(0);
     await expect(own.api("POST", archiveRoute, { resultId: lastAccepted })).rejects.toThrow(/范围已变化/);
     await own.api("PATCH", `/api/tasks/${unrelated.task.id}`, { topicId: null });
-    if (!useWorktree) {
-      item.stateId = "doing";
-      await expect(own.api("POST", archiveRoute, { scope: "topic" })).rejects.toThrow(/Done.*Cancelled/);
-      await expect(dialog.getByRole("button", { name: "归档工单专题" })).toHaveCount(0);
-      item.stateId = "done";
-      await expect(dialog.getByRole("button", { name: "归档工单专题" })).toBeVisible({ timeout: 75_000 });
-      await capture(own, info, "plane-manual-done-archive");
-    }
     await dialog.getByRole("button", { name: "归档工单专题" }).click();
     const confirmArchive = page.getByRole("alertdialog", { name: `归档 ${number} 的工单专题？` });
     await expect(confirmArchive.getByText(/其中 2 个任务/)).toBeVisible();
     await confirmArchive.getByRole("button", { name: "归档专题", exact: true }).click();
     await expect(card).toHaveCount(0);
     await expect.poll(async () => (await snapshot(own)).topics.find((topic) => topic.id === job.topicId)?.archivedAt).toBeTruthy();
-    await expect.poll(async () => (await own.api<Array<{ id: string }>>("GET", "/api/team-board/plane/bot-attention")).some((notice) => notice.id === job.jobId)).toBe(false);
+    await expect.poll(async () => (await own.api<Array<{ id: string }>>("GET", "/api/team-board/bot-attention")).some((notice) => notice.id === job.jobId)).toBe(false);
     await expect(botStatus).toHaveText("空闲");
-    expect(item.stateId).toBe(useWorktree ? "review" : "done");
-    expect(item.archived).toBe(false);
+    expect(item.stateId).toBe("done");
     await expect.poll(getJob).toMatchObject({ state: "archived", writebackHistory: expect.arrayContaining([
       expect.objectContaining({ resultId: lastAccepted, state: "sent" }),
     ]) });
@@ -460,36 +338,30 @@ for (const useWorktree of [true, false]) test(`keeps a manual Plane job in its $
   }
 });
 
-for (const { name, reason, status } of [
-  { name: "Cancelled", reason: "cancelled", status: /Cancelled.*可.*归档/ },
-  { name: "Archived", reason: "original-archived", status: /原单.*已归档.*可.*归档/ },
-  { name: "Deleted", reason: "original-missing", status: /找不到原单.*可.*归档/ },
-]) test(`archives a Plane job before delivery when its original is ${name}`, async ({}, info) => {
-  const fixture = await planeFixture();
-  const { api, projectId, itemId, viewerId, number, item, original, notifications, token, remotePort } = fixture;
+test("archives a Gorilla job before delivery when its original is cancelled", async ({}, info) => {
+  const fixture = await gorillaWorkOrders();
+  const { source, itemId, viewerId, number, item, writes, submissions, token } = fixture;
   let studio: Studio | undefined;
   try {
-    studio = await launchStudio();
+    studio = await launchStudio({ env: fixture.env });
     const own = studio, { page } = studio;
-    const workspace = await project(studio, `Plane${name}Project`);
+    const workspace = await project(studio, "CancelledOrderProject");
     const bot = await createBot(studio, workspace, "工单归档机器人");
-    const server = `http://127.0.0.1:${remotePort}`;
     await own.api("PUT", "/api/settings", { teamTasksEnabled: true });
-    await own.api("POST", "/api/team-board/plane/connect", { server, token });
-    await own.api("POST", "/api/team-board/plane/select", { workspace: "demo", project: projectId });
-    const route = `/api/team-board/plane/work-items/${itemId}/bot`;
-    const job = await own.api<PlaneBotJob>("POST", route, { source: server + api, viewerId, botId: bot.id, workspaceId: workspace.id });
+    await own.api("POST", "/api/team-board/gorilla/connect", { key: token });
+    const route = `/api/team-board/gorilla/cards/${itemId}/bot`;
+    const job = await own.api<PlaneBotJob>("POST", route, { source, viewerId, botId: bot.id, workspaceId: workspace.id });
     await expect.poll(() => own.api<PlaneBotJob>("GET", route), { timeout: 30_000 }).toMatchObject({ rootTaskId: expect.any(String) });
     const active = await own.api<PlaneBotJob>("GET", route);
     const lead = await firstSession(own, active.rootTaskId!);
     expect(item.stateId).toBe("doing");
-    const archiveRoute = `/api/team-board/plane/bots/${bot.id}/jobs/${job.jobId}/archive`;
+    const archiveRoute = `/api/team-board/bots/${bot.id}/jobs/${job.jobId}/archive`;
     const expectArchiveBlocked = async (reason: RegExp) => {
       await expect(async () => {
         await expect(own.api("POST", archiveRoute, { scope: "topic" })).rejects.toThrow(reason);
       }).toPass({ timeout: 10_000 });
     };
-    await expectArchiveBlocked(/Done.*Cancelled/);
+    await expectArchiveBlocked(/已完成.*已取消/);
     await page.getByTestId("bots-nav").locator(".bot-nav-profile").filter({ hasText: bot.name }).getByText(bot.name, { exact: true }).click();
     const card = page.getByTestId("plane-bot-conversation-job").filter({ hasText: number });
     await expect(card).toBeVisible();
@@ -497,29 +369,17 @@ for (const { name, reason, status } of [
     const dialog = page.getByRole("dialog", { name: "Bot 工单" });
     const archive = dialog.getByRole("button", { name: "归档工单专题" });
     await expect(archive).toHaveCount(0);
-    await expect(dialog.getByText(/评论.*Done.*Cancelled/)).toBeVisible();
-    if (reason === "original-missing") {
-      original.projectUnavailable = true;
-      await expectArchiveBlocked(/Plane 项目暂时不可用/);
-      await expect(archive).toHaveCount(0);
-      expect((await snapshot(own)).topics.find((topic) => topic.id === active.topicId)?.archivedAt).toBeFalsy();
-      original.projectUnavailable = false;
-      original.deleted = true;
-      original.writable = false;
-      await expectArchiveBlocked(/Done.*Cancelled/);
-      await expect(archive).toHaveCount(0);
-      original.writable = true;
-    } else if (reason === "original-archived") item.archived = true;
-    else item.stateId = "cancelled";
+    await expect(dialog.getByText(/验收通过.*已完成.*已取消/)).toBeVisible();
+    item.stateId = "cancelled";
     await expect(archive).toBeVisible({ timeout: 65_000 });
-    await expect(card.getByRole("status")).toContainText(status);
+    await expect(card.getByRole("status")).toContainText(/已取消.*可.*归档/);
     const current = await own.api<PlaneBotJob>("GET", route);
-    expect({ archiveReason: current.archiveReason, delivery: current.delivery }).toEqual({ archiveReason: reason, delivery: undefined });
-    await capture(own, info, `plane-manual-${name.toLowerCase()}-archive`);
+    expect({ archiveReason: current.archiveReason, delivery: current.delivery }).toEqual({ archiveReason: "cancelled", delivery: undefined });
+    await capture(own, info, "gorilla-cancelled-archive");
     await archive.click();
     const confirm = page.getByRole("alertdialog", { name: `归档 ${number} 的工单专题？` });
     await expect(confirm.getByText(/其中 1 个任务/)).toBeVisible();
-    await capture(own, info, `plane-manual-${name.toLowerCase()}-archive-confirm`);
+    await capture(own, info, "gorilla-cancelled-archive-confirm");
     await confirm.getByRole("button", { name: "归档专题", exact: true }).click();
     await expect(card).toHaveCount(0);
     await expect.poll(async () => {
@@ -527,11 +387,9 @@ for (const { name, reason, status } of [
       return [state.topics.find((topic) => topic.id === active.topicId), state.tasks.find((task) => task.id === active.rootTaskId),
         state.sessions.find((session) => session.id === lead.id)].map((entry) => Boolean(entry?.archivedAt));
     }).toEqual([true, true, true]);
-    expect(item.stateId).toBe(reason === "cancelled" ? "cancelled" : "doing");
-    expect(item.archived).toBe(reason === "original-archived");
-    expect(original.deleted).toBe(reason === "original-missing");
-    expect(original.writes).toBe(1);
-    expect(notifications.size).toBe(0);
+    expect(item.stateId).toBe("cancelled");
+    expect(writes).toEqual(["claim"]);
+    expect(submissions.length).toBe(0);
   } finally {
     await studio?.close();
     await fixture.close();

@@ -65,14 +65,14 @@ export function collabTools({ service, caller, ownTask }: ToolContext): AmoTool[
       title: "请求决策",
       description:
         // 2026-11-17: a question that carried its whole evidence went over the 2000 limit and was refused; the evidence goes in detail.
-        "Ask for a business decision (offer short options). question: the decision itself in a few sentences. detail (Markdown, optional): evidence and background in Studio. The default audience is local: managed tasks ask their direct manager; root leads ask the Studio user. Keep project, Git baseline and authorization decisions local. Only the current root lead of a manually accepted Plane issue may explicitly use audience=plane-requester for questions that belong on the original issue. Plane publishes question and options to the issue and notifies its requester; detail stays in Studio. End the turn when waiting for the answer instead of sleeping or polling mailbox_read. CLI security approvals and native tool questions remain separate.",
+        "Ask for a business decision (offer short options). question: the decision itself in a few sentences. detail (Markdown, optional): evidence and background in Studio. The default audience is local: managed tasks ask their direct manager; root leads ask the Studio user. Keep project, Git baseline and authorization decisions local. Only the current root lead of a manually accepted Gorilla ticket may explicitly use audience=plane-requester, and only for what the issue itself leaves unclear (requirements, specs, missing material). The question and options are published on the issue and its requester (the reviewer) is notified; their reply on the issue comes back as the answer; detail stays in Studio. Missing material (a Figma link, a spec) belongs on the issue; acting on this computer with what the issue already gives (opening a known Figma file or plugin, connecting Relay, starting Unity, local login or permissions) only the local user can do: ask them with the default local audience, never on the issue. Ask one question on an issue at a time. End the turn when waiting for the answer instead of sleeping or polling mailbox_read. CLI security approvals and native tool questions remain separate.",
       inputSchema: { question: z.string().max(MAX_QUESTION_CHARS), options: z.array(z.string().max(MAX_OPTION_CHARS)).max(MAX_DECISION_OPTIONS).optional(), detail: z.string().max(MAX_NOTE_CHARS).optional(), audience: z.enum(["local", "plane-requester"]).optional() },
       readOnly: false,
       autoApprove: true,
       run: (args) =>
         write(caller, (c) => {
           const d = service.collab.requestDecisionFromSession(c.sessionId, args.question, args.options, args.detail, args.audience);
-          return { id: d.id, state: d.state, audience: d.audience, routedToTaskId: d.routedToTaskId ?? null, note: d.routedToTaskId ? "问题已交直属主控，答案将自动回到本会话。" : d.audience === "plane-requester" ? "正准备在 Plane 原单发表问题并通知发起人，答案将自动回到本会话。" : "问题已在 Studio 等待本地用户决定，答案将自动回到本会话。" };
+          return { id: d.id, state: d.state, audience: d.audience, routedToTaskId: d.routedToTaskId ?? null, note: d.routedToTaskId ? "问题已交直属主控，答案将自动回到本会话。" : d.audience === "plane-requester" ? "正准备在 猩球原单发表问题并通知发起人，答案将自动回到本会话。" : "问题已在 Studio 等待本地用户决定，答案将自动回到本会话。" };
         }),
     },
     {

@@ -365,7 +365,7 @@ export class WorktreesFeature extends Feature<"taskPlans" | "teamTasks" | "tasks
     const managed = registration.managed;
     const plane = managed?.kind === "plane" ? this.f.teamTasks.planeBots.worktreeReclamation(managed.taskId) : undefined;
     if (!force && managed?.kind === "plane") {
-      if (!plane) throw new HostError("conflict", "Plane 工单的归档或接入状态已变化。");
+      if (!plane) throw new HostError("conflict", "猩球工单的归档或接入状态已变化。");
       const canonical = await this.validateCheckout(repo, checkout.path, false);
       await this.noteRemoval(current, canonical);
       await this.f.taskPlans.worktrees.reclaimPlaneExecution(plane.scope, plane.result, plane.eligible, managed.key);

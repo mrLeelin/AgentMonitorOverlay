@@ -17,7 +17,7 @@ test("hides failed automatic Plane dispatches from the workbench and Focus on an
   studio = await launchStudio();
   const { app, page } = studio;
   const workspace = await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("plane") });
-  const topic = await studio.api<Topic>("POST", "/api/topics", { title: "Plane 工单专题" });
+  const topic = await studio.api<Topic>("POST", "/api/topics", { title: "猩球工单专题" });
   const proposal: TaskPlan = {
     id: "manual-proposal", topicId: topic.id, fromSessionId: "topic-session", fromTaskId: null, summary: "需要人工确认的专题分工",
     tasks: [{ key: "manual", title: "专题分工", workspaceId: workspace.id, dependsOn: [] }], state: "open", createdAt: new Date().toISOString(), decidedAt: null,

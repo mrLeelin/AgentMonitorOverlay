@@ -195,15 +195,15 @@ describe("AMO MCP", () => {
     const submit = vi.spyOn(service.teamTasks.planeFeedback, "submit").mockResolvedValue("root");
     const args = { jobId: "job", resultId: "result", request: "再看王工的反馈" };
     try {
-      expect((await client.listTools()).tools.map((tool) => tool.name).sort()).toEqual(["bot_group_ask", "plane_bot_feedback", "plane_bot_orders"]);
-      expect((await call(client, "plane_bot_orders")).data).toEqual([]);
+      expect((await client.listTools()).tools.map((tool) => tool.name).sort()).toEqual(["bot_group_ask", "team_bot_feedback", "team_bot_orders"]);
+      expect((await call(client, "team_bot_orders")).data).toEqual([]);
       const item = { sessionId: chat.id, type: "user" as const, createdAt: new Date().toISOString(), text: args.request };
       store.appendItem({ ...item, id: "relay-feedback", raw: { runtime: "codex", method: "user/inbox" } });
-      expect((await call(client, "plane_bot_feedback", args)).isError).toBe(true);
+      expect((await call(client, "team_bot_feedback", args)).isError).toBe(true);
       store.appendItem({ ...item, id: "direct-feedback" });
-      expect((await call(client, "plane_bot_feedback", { ...args, request: "王工的反馈" })).isError).toBe(true);
+      expect((await call(client, "team_bot_feedback", { ...args, request: "王工的反馈" })).isError).toBe(true);
       expect(submit).not.toHaveBeenCalled();
-      expect((await call(client, "plane_bot_feedback", args)).data.jobId).toBe("job");
+      expect((await call(client, "team_bot_feedback", args)).data.jobId).toBe("job");
       expect(submit).toHaveBeenCalledWith(bot.id, args.jobId, args.resultId, args.request);
     } finally {
       submit.mockRestore();
@@ -227,10 +227,10 @@ describe("AMO MCP", () => {
       item: { id: "DEMO-2", url: "", number: "DEMO-2", title: "工单二", state: null, assignees: [] }, readAt: 0, comments: { items: [], nextOffset: null },
     });
     try {
-      expect((await call(client, "plane_bot_orders")).data.map((job: { jobId: string }) => job.jobId)).toEqual(["DEMO-1", "DEMO-2"]);
-      expect((await call(client, "plane_bot_orders", { jobId: "DEMO-2", offset: 5 })).data).toMatchObject({ jobId: "DEMO-2", comments: { items: [] } });
+      expect((await call(client, "team_bot_orders")).data.map((job: { jobId: string }) => job.jobId)).toEqual(["DEMO-1", "DEMO-2"]);
+      expect((await call(client, "team_bot_orders", { jobId: "DEMO-2", offset: 5 })).data).toMatchObject({ jobId: "DEMO-2", comments: { items: [] } });
       expect(comments).toHaveBeenCalledWith(bot.id, "DEMO-2", { section: "comments", offset: 5, commentId: undefined });
-      expect((await call(client, "plane_bot_orders", { jobId: "unassigned" })).isError).toBe(true);
+      expect((await call(client, "team_bot_orders", { jobId: "unassigned" })).isError).toBe(true);
       expect(comments).toHaveBeenCalledTimes(1);
     } finally {
       comments.mockRestore();

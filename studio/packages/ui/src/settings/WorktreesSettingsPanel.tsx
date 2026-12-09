@@ -190,7 +190,7 @@ export function WorktreesSettingsPanel({ link, value, workspaces, retentionDays,
     setStatus(undefined);
     try {
       await call(link, "PUT /api/settings", {}, { planeWorktreeRetentionDays: days });
-      setStatus({ text: days === null ? "已关闭 Plane 工单自动回收" : `Plane 工单归档后 ${days} 天自动回收` });
+      setStatus({ text: days === null ? "已关闭 猩球工单自动回收" : `猩球工单归档后 ${days} 天自动回收` });
     } catch (error) {
       setStatus({ text: errorText(error), error: true });
     } finally {
@@ -391,8 +391,8 @@ export function WorktreesSettingsPanel({ link, value, workspaces, retentionDays,
                 </SettingField>
 
                 {retentionDays !== undefined && (
-                  <SettingField label="Plane 工单执行树回收" htmlFor="worktree-plane-retention"
-                    hint="仅适用于已接入本地分支、专题已归档的 Plane 工单执行树。工作树被占用或有本地改动时保留目录。">
+                  <SettingField label="猩球工单执行树回收" htmlFor="worktree-plane-retention"
+                    hint="仅适用于已接入本地分支、专题已归档的 猩球工单执行树。工作树被占用或有本地改动时保留目录。">
                     <select id="worktree-plane-retention" className="field" value={retentionDays ?? ""} disabled={saving}
                       onChange={(e) => void savePlaneRetention(PLANE_WORKTREE_RETENTION_DAYS.find((d) => String(d) === e.target.value) ?? null)}>
                       <option value="">关闭自动回收</option>

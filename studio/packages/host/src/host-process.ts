@@ -441,8 +441,9 @@ export async function startHost(options: StartHostOptions): Promise<RunningHost>
         service.bots.webhooks.stop();
         service.taskPlans.stop();
         service.teamTasks.planeBots.stopRecoveryRetries();
+        // Before the first await: a round still polling while the Host shuts down could post a comment (2026-12-09 review).
+        service.teamTasks.poller.stop();
         await service.teamTasks.planeBots.stopWorktreeReclamation();
-        service.teamTasks.planeQuestions.stop();
         service.teamRelay.stop();
         service.remote.stop();
         service.teamLink.stop();
@@ -461,7 +462,7 @@ export async function startHost(options: StartHostOptions): Promise<RunningHost>
       },
     };
     service.data.start();
-    service.teamTasks.planeQuestions.startPolling();
+    service.teamTasks.poller.start();
     service.teamTasks.planeBots.startWorktreeReclamation();
     return self;
   } catch (err) {

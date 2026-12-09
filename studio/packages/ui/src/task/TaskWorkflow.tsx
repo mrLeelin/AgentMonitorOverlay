@@ -41,7 +41,7 @@ export function TaskWorkflow({ link, task, tasks, onOpenTask, planeBot = false, 
   const reviewInSidebar = !!(planeBot && reviewTarget && visibleResults[0] && canUserReview(visibleResults[0]));
   const reviewHint = visibleResults[0] && pendingBot(visibleResults[0]) ? "" : separatePlaneReview ? "单独验收只更新工单状态。接入本地开发分支请使用「通过并接入」。" : planeBot === "manual"
     ? visibleResults[0]?.state === "submitted" ? "请在工程中验收。通过后原单将移到 Done，并通知发起人。" : ""
-    : planeBot ? "验收通过后，Studio 会将交付摘要和验证记录写回 Plane 原单。" : "下级（含二级主控）的交付由直属主控验收或退回；总主控的最终交付等待你在这里明确验收或退回，通过后才完成。";
+    : planeBot ? "验收通过后，Studio 会将交付摘要和验证记录写回 猩球原单。" : "下级（含二级主控）的交付由直属主控验收或退回；总主控的最终交付等待你在这里明确验收或退回，通过后才完成。";
   const noticeHistory = !!workflow.deliveryNotices?.length && <details className="workflow-notice-history" data-testid="workflow-delivery-history"><summary>管理通知 · {workflow.deliveryNotices.filter((n) => n.state === "waiting").length} 条等待发送 · 查看历史</summary>{workflow.deliveryNotices.map((notice) => <div key={notice.id} className="workflow-text" data-testid="workflow-notice" data-state={notice.state}><strong>{{ waiting: "等待发送", delivered: "已送入会话", expired: "已过期", failed: "发送失败" }[notice.state]}</strong><p>{notice.detail}</p>{notice.replacesNoticeId && <span className="dim">已按当前要求重新生成，原通知保留在历史中。</span>}</div>)}</details>;
   const current = visibleResults[0];
   const historicalResults = splitDelivery ? visibleResults.slice(1) : [];

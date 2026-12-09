@@ -21,7 +21,7 @@ const commentSchema = z.object({
   id: z.string().optional(),
   text: z.string().optional(),
   content: z.string().optional(),
-  author: z.union([z.string(), z.object({ name: z.string().optional() })]).optional(),
+  author: z.union([z.string(), z.object({ id: z.string().optional(), kind: z.string().optional(), name: z.string().optional() })]).optional(),
   createdAt: z.union([z.number(), z.string()]).optional(),
   at: z.number().optional(),
 });
@@ -35,6 +35,8 @@ const cardResponseSchema = z.object({
     role: z.string(),
     assignee: z.object({ id: z.string(), name: z.string(), kind: z.string() }).nullish(),
     creator: z.union([z.string(), z.object({ id: z.string().optional(), name: z.string() })]).nullish(),
+    requester: z.object({ id: z.string(), name: z.string() }).nullish(),
+    createdBy: z.object({ id: z.string(), kind: z.string().optional(), name: z.string() }).nullish(),
     review: z.object({ note: z.string().nullish(), status: z.string().nullish() }).nullish(),
   }),
   project: z.object({ id: z.string().regex(GORILLA_PROJECT_ID_PATTERN), name: z.string() }),
@@ -87,6 +89,82 @@ function mapComments(comments: GorillaCardDetail["comments"] = []) {
     canEdit: false,
     canDelete: false,
   }));
+}
+
+/**
+ * The card's reviewer: the person who raised it. Gorilla sends `submit` to them for review, so the Bot's questions go to
+ * them too (2026-12-09, the user: 只 @ 验收人; the assignee is the Bot itself). createdBy counts only when it is a person.
+ */
+export function gorillaReviewer(detail: GorillaCardDetail): { id: string; name: string } | null {
+  const { requester, createdBy } = detail.card;
+  if (requester?.id) return { id: requester.id, name: requester.name };
+  if (createdBy?.id && createdBy.kind === "person") return { id: createdBy.id, name: createdBy.name };
+  return null;
+}
+
+/** After the reviewer's first reply, how long to wait for the rest of it (2026-12-09, the user chose this: 分几条回复也要收全). */
+export const GORILLA_REPLY_MERGE_MS = 60_000;
+/** How long to look for a comment after each send attempt before trying again or asking for a manual answer (2026-12-09). */
+export const GORILLA_UNSURE_REPOST_MS = 5 * 60_000;
+
+export function gorillaQuestionConfirming(sentAt: string | undefined, now = Date.now()): boolean {
+  return sentAt !== undefined && now - Date.parse(sentAt) < GORILLA_UNSURE_REPOST_MS;
+}
+const MAX_ANSWER_CHARS = 2000;
+const TRUNCATED_NOTE = "\n\n（回复较长，后面的内容见原单评论。）";
+
+const questionMarker = (questionId: string) => `（提问编号：${questionId}）`;
+
+/** The robot's comment for a question: @ the reviewer and carry the decision id, which is how its reply is found again. */
+export function gorillaQuestionComment(text: string, reviewerName: string, questionId: string): string {
+  return `${text}\n\n@${reviewerName} 请直接在本单评论回复，机器人看到你的回复后会自动继续。\n${questionMarker(questionId)}`;
+}
+
+const commentAuthorId = (entry: z.infer<typeof commentSchema>) => typeof entry.author === "object" ? entry.author.id : undefined;
+const commentBody = (entry: z.infer<typeof commentSchema>) => (entry.text ?? entry.content ?? "").trim();
+/** The comment's time, or undefined when it has none or Gorilla sent one that does not parse. */
+function postedAt(entry: z.infer<typeof commentSchema>): number | undefined {
+  const at = entry.at ?? (typeof entry.createdAt === "string" ? Date.parse(entry.createdAt) : entry.createdAt);
+  return at !== undefined && Number.isFinite(at) ? at : undefined;
+}
+// Only the robot's own last line counts: a later comment quoting an older question's id must not take its answer (2026-12-09 review).
+const asksQuestion = (entry: z.infer<typeof commentSchema>, marker: string) => commentBody(entry).split("\n").at(-1)?.trim() === marker;
+
+/**
+ * Finds the robot's comment for a question by its decision id (2026-12-09 review: matching the question's text let a new
+ * question take an older one's answer) and the reply of the reviewer it @-ed (the user: 只认被 @ 的人). Everything they
+ * wrote after the question and before the robot's next comment is the answer, taken once GORILLA_REPLY_MERGE_MS has passed
+ * since their first reply, so a reply split over a few comments arrives whole. "After" is the card's own comment order, not
+ * the times: an old comment without a time would otherwise sort as now and pass for a reply (2026-12-09 review). Gorilla's
+ * docs do not promise that order (oldest first, as read on 12-09), so the times must agree with it: a reply is taken only
+ * when it and the question have times and it is later. Anything else is outOfOrder and the person answers in Studio
+ * (2026-12-09, the user chose this; Gorilla gives every comment a time, so it should not come up).
+ */
+export function gorillaQuestionReply(detail: GorillaCardDetail, robotId: string, questionId: string, reviewerId: string | undefined, now = Date.now()): { posted: boolean; reply: { commentId: string; answer: string } | null; outOfOrder?: true } {
+  const comments = detail.comments ?? [];
+  const marker = questionMarker(questionId);
+  const asked = comments.findLastIndex((entry) => commentAuthorId(entry) === robotId && asksQuestion(entry, marker));
+  if (asked < 0) return { posted: false, reply: null };
+  let last = -Infinity;
+  for (const entry of comments) {
+    const at = postedAt(entry);
+    if (at === undefined) continue;
+    if (at < last) return { posted: true, reply: null, outOfOrder: true };
+    last = at;
+  }
+  const replies: z.infer<typeof commentSchema>[] = [];
+  for (const entry of comments.slice(asked + 1)) {
+    if (commentAuthorId(entry) === robotId) break;
+    if (reviewerId && commentAuthorId(entry) === reviewerId && commentBody(entry)) replies.push(entry);
+  }
+  const first = replies[0];
+  if (!first) return { posted: true, reply: null };
+  const askedAt = postedAt(comments[asked]!);
+  if (askedAt === undefined || replies.some((entry) => !((postedAt(entry) ?? -Infinity) > askedAt))) return { posted: true, reply: null, outOfOrder: true };
+  if (now - postedAt(first)! < GORILLA_REPLY_MERGE_MS) return { posted: true, reply: null };
+  const whole = replies.map(commentBody).join("\n\n");
+  const answer = whole.length > MAX_ANSWER_CHARS ? whole.slice(0, MAX_ANSWER_CHARS - TRUNCATED_NOTE.length) + TRUNCATED_NOTE : whole;
+  return { posted: true, reply: { commentId: first.id || `gorilla-reply:${questionId}`, answer } };
 }
 
 export function gorillaCardUrl(projectId: string, itemId: string): string {
@@ -275,11 +353,22 @@ export class GorillaTeamBoard extends Feature {
     return `gorilla-submit:${resultId}`;
   }
 
-  async commentCardForRobot(itemId: string, projectId: string, robotId: string, text: string): Promise<void> {
+  /**
+   * mentions: Gorilla member ids to notify (from the card's requester or get_task's members). stillWanted is checked after the
+   * last read, right before posting, so a question answered or a Host stopping meanwhile posts nothing; onCard is checked on
+   * that same read, so a comment a lost receipt hid but that has reached the card since is not posted twice (2026-12-09 review).
+   * beforePost persists the attempt only after those checks, so a rejection or a Host restart cannot bypass its retry window.
+   * Returns whether it posted.
+   */
+  async commentCardForRobot(itemId: string, projectId: string, robotId: string, text: string, mentions: readonly string[], stillWanted: () => boolean, onCard: (detail: GorillaCardDetail) => boolean, beforePost: () => void): Promise<boolean> {
     const key = this.key();
     if (!key) throw new HostError("bad_request", "请先在「团队任务设置」连接猩球机器人钥匙。");
-    await this.readCardForRobot(itemId, projectId, robotId);
-    await this.agentRequest(key, `tasks/${encodeURIComponent(itemId)}/comments`, z.unknown(), "POST", { text });
+    const { detail } = await this.readCardForRobot(itemId, projectId, robotId);
+    if (!stillWanted()) throw new HostError("conflict", "提问已回答或主控已更换。");
+    if (onCard(detail)) return false;
+    beforePost();
+    await this.agentRequest(key, `tasks/${encodeURIComponent(itemId)}/comments`, z.unknown(), "POST", { text, ...(mentions.length ? { mentions } : {}) });
+    return true;
   }
 
   async readArchiveStates(projectId: string, robotId: string, itemIds: readonly string[]): Promise<Map<string, PlaneBotOriginalArchiveReason>> {
@@ -340,7 +429,11 @@ export class GorillaTeamBoard extends Feature {
       const items = [...item.comments].reverse().slice(offset, offset + 20);
       return { readAt, item: summaryItem, comments: { items, nextOffset: offset + items.length < item.comments.length ? offset + items.length : null } };
     }
-    if (query.section === "files") return { readAt, item: summaryItem, files: { items: [], nextOffset: null } };
+    if (query.section === "comment") {
+      const comment = item.comments.find((entry) => entry.id === query.commentId);
+      if (!comment) throw new HostError("not_found", "猩球原单中找不到这条评论。");
+      return { readAt, item: summaryItem, comment: { ...comment, ...textPage(comment.text, offset) } };
+    }
     return {
       readAt,
       item: summaryItem,

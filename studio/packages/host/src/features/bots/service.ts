@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { DEFAULT_BOT_PREFERENCES, TASK_DESCRIPTION_MAX, defaultBotPermission, inTurn, isCommon, type BotDestination, type BotGroup, type BotGroupPost, type BotInput, type BotPreferences, type BotRequest, type BotSidebarData, type Id, type NewSessionInput, type Session, type SessionItem, type StudioBot, type Task } from "@amo-studio/protocol";
+import { DEFAULT_BOT_PREFERENCES, GORILLA_SOURCE_PREFIX, TASK_DESCRIPTION_MAX, defaultBotPermission, inTurn, isCommon, type BotDestination, type BotGroup, type BotGroupPost, type BotInput, type BotPreferences, type BotRequest, type BotSidebarData, type Id, type NewSessionInput, type Session, type SessionItem, type StudioBot, type Task } from "@amo-studio/protocol";
 import { Feature } from "../../core/feature.js";
 import { boundedText, handoffReference, HostError, isRemoteCopy, textPreview } from "../../core/shared.js";
 import type { DutyFeature } from "../duty/service.js";
@@ -335,10 +335,10 @@ export class BotsFeature extends Feature<"tasks" | "sessions" | "duty"> {
       if (this.store.db.prepare(`SELECT 1 FROM plane_bot_jobs j
         LEFT JOIN tasks t ON t.id = COALESCE(j.root_task_id, j.task_id)
         LEFT JOIN topics tp ON tp.id = COALESCE(t.topic_id, j.topic_id)
-        WHERE j.bot_id = ? AND j.archived_at IS NULL AND j.declined_at IS NULL
+        WHERE j.bot_id = ? AND j.source GLOB ? AND j.archived_at IS NULL AND j.declined_at IS NULL
           AND ((j.root_task_id IS NULL AND j.task_id IS NULL) OR (t.id IS NOT NULL AND t.archived_at IS NULL AND (tp.id IS NULL OR tp.archived_at IS NULL)))
-        LIMIT 1`).get(id)) {
-        throw new HostError("conflict", `「${bot.name}」还有未归档的 Plane 工单。请先换任或归档工单。`);
+        LIMIT 1`).get(id, GORILLA_SOURCE_PREFIX + "*")) {
+        throw new HostError("conflict", `「${bot.name}」还有未归档的猩球工单。请先换任或归档工单。`);
       }
       const sessions = bot.taskId ? this.store.listSessions({ taskId: bot.taskId }) : [];
       if (sessions.some((session) => this.chatHasWork(session))) throw new HostError("conflict", "这个 Bot 还有运行或排队的消息，请处理完再删除。");
@@ -568,6 +568,18 @@ export class BotsFeature extends Feature<"tasks" | "sessions" | "duty"> {
     return this.serial(id, () => this.openHome(this.bot(id), reset));
   }
 
+  ticketChat(id: Id, title: string, ticket: { sessionId: Id; workspaceId: Id; instructions: string }, validate: () => void): Promise<Session> {
+    return this.serial(id, async () => {
+      validate();
+      const existing = this.store.getSession(ticket.sessionId);
+      if (existing) return existing;
+      const bot = this.bot(id);
+      assertBotsEnabled(this.store);
+      if (!bot.enabled) throw new HostError("conflict", "这个 Bot 已停用。");
+      return this.startChat(bot, title, undefined, undefined, { ...ticket, validate });
+    });
+  }
+
   mention(botId: Id, raw: Record<string, unknown>) {
     return this.mentionMany({ ...raw, recipients: [{ botId, destination: raw.destination }] });
   }
@@ -777,7 +789,7 @@ export class BotsFeature extends Feature<"tasks" | "sessions" | "duty"> {
   appointmentRequest(id: Id): BotRequest {
     const request = this.getRequest(id);
     if (!request || request.direct) throw new HostError("not_found", "找不到 Bot 请求。");
-    if (request.planningWorkspace) throw new HostError("conflict", "请从 Plane 原单确认带队方式。");
+    if (request.planningWorkspace) throw new HostError("conflict", "请从 猩球原单确认带队方式。");
     const current = this.status(request);
     return { ...current, result: this.replyText(current) };
   }
@@ -871,8 +883,9 @@ export class BotsFeature extends Feature<"tasks" | "sessions" | "duty"> {
     return session;
   }
 
-  private async startChat(bot: StudioBot, title: string, source?: Session, planningWorkspace?: Id): Promise<Session> {
-    const workspaceId = planningWorkspace ?? bot.workspaceId;
+  private async startChat(bot: StudioBot, title: string, source?: Session, planningWorkspace?: Id,
+    ticket?: { sessionId: Id; workspaceId: Id; instructions: string; validate(): void }): Promise<Session> {
+    const workspaceId = planningWorkspace ?? ticket?.workspaceId ?? bot.workspaceId;
     const workspace = workspaceId ? this.requireLiveWorkspace(workspaceId) : this.commonWorkspace();
     const task = bot.taskId ? this.requireTask(bot.taskId) : this.f.tasks.createTaskRecord({ title: bot.name, workspaceId: bot.workspaceId, column: "doing" }, (created) => {
       this.store.db.prepare("UPDATE studio_bots SET task_id = ? WHERE id = ?").run(created.id, bot.id);
@@ -885,7 +898,9 @@ export class BotsFeature extends Feature<"tasks" | "sessions" | "duty"> {
     if (planningWorkspace && !supportsReadOnlyBotRuntime(runtime)) throw new HostError("bad_request", "请选择支持只读权限的模型渠道。");
     const permission = planningWorkspace ? defaultBotPermission(runtime) : bot.permission ?? undefined;
     const options = await this.f.tasks.withDefaults(bot.profileId, { model: bot.model ?? undefined, effort: bot.effort ?? undefined, fast: bot.fast ?? undefined, permission });
-    return this.f.tasks.trackSessionStart(task.id, () => this.wrap(() => this.runtime.startSession({ taskId: task.id, topicId: null, profileId: bot.profileId, workspace: selected, ...(source?.cwd ? { cwd: source.cwd } : {}), title, developerInstructions: botInstructions(bot), options })));
+    return this.f.tasks.trackSessionStart(task.id, () => this.wrap(() => this.runtime.startSession({ taskId: task.id, topicId: null, profileId: bot.profileId, workspace: selected, ...(source?.cwd ? { cwd: source.cwd } : {}), title, developerInstructions: botInstructions(bot), options,
+      ...(ticket ? { chatSessionId: ticket.sessionId, supplementalInstructions: ticket.instructions, beforeStart: ticket.validate } : {}),
+    })));
   }
 
   private async deliver(request: SavedRequest): Promise<BotRequest> {

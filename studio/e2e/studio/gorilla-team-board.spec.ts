@@ -3,7 +3,7 @@ import { expect, test } from "@playwright/test";
 import { createServer } from "node:http";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { gorillaBoardSource, type PlaneBotJob, type Task, type Workspace } from "@amo-studio/protocol";
+import { gorillaBoardSource, planeTicketChatId, type PlaneBotJob, type Session, type Task, type Workspace } from "@amo-studio/protocol";
 import { listenInStudioRange } from "@amo-studio/testkit";
 import { launchStudio, screenshot, studioRoot } from "../support/studio.js";
 
@@ -43,7 +43,7 @@ test("团队任务设置仅保留单把猩球机器人钥匙并自动保存，�
     const dialog = page.getByRole("dialog", { name: "团队任务设置" });
 
     // 确认已删除 4 处批注对应元素
-    await expect(dialog.getByRole("button", { name: "历史 Plane 工单" })).toHaveCount(0);
+    await expect(dialog.getByRole("button", { name: "历史 猩球工单" })).toHaveCount(0);
     await expect(dialog.getByText("接单设置")).toHaveCount(0);
     await expect(dialog.getByText("独立工作树", { exact: true })).toHaveCount(0);
     await expect(dialog.getByRole("button", { name: "保存设置" })).toHaveCount(0);
@@ -248,14 +248,38 @@ test("内嵌猩球原页跟随主题，右键卡片接入标准 Bot 工单向导
     await screenshot(app, "studio", "gorilla-card-dispatch", page);
     await intake.getByRole("button", { name: "开始接单" }).click();
     await expect(intake).toHaveCount(0, { timeout: 25_000 });
+    await expect(page.getByTestId("thread-head")).toHaveText("派工演练 Bot · #1 · 核对承接说明");
+    const botPanel = page.getByRole("complementary", { name: "派工演练 Bot 的 Bot 侧栏" });
+    const chats = botPanel.getByRole("region", { name: "Bot 聊天列表" });
+    const ticketChat = chats.getByRole("button", { name: /^#1 · 核对承接说明/ });
+    await expect(ticketChat).toHaveAttribute("aria-current", "true");
 
     // 验证已指派猩球机器人、已领单进入 doing、且已创建标准 Bot 工单并出现在 Bots 工单列表
     expect(assignments).toEqual([{ header: "1", origin: `http://127.0.0.1:${port}`, body: { assignee: { id: robot.id, kind: "robot" } } }]);
     expect(claims).toEqual([itemId]);
-    const job = await studio.api<PlaneBotJob>("GET", `/api/team-board/plane/work-items/${itemId}/bot?source=${encodeURIComponent(gorillaBoardSource(projectId))}`);
+    const job = await studio.api<PlaneBotJob>("GET", `/api/team-board/gorilla/cards/${itemId}/bot?source=${encodeURIComponent(gorillaBoardSource(projectId))}`);
     expect(job).toMatchObject({ botId: bot.id, workspaceId: workspace.id, useWorktree: false, manualIntake: true, rootTaskId: expect.any(String) });
-    const botJobs = await studio.api<PlaneBotJob[]>("GET", `/api/team-board/plane/bots/${bot.id}/jobs?unfinished=1`);
+    expect(job.botSessionId).toBe(planeTicketChatId(job.jobId!));
+    expect(job.botTaskId).not.toBe(job.rootTaskId);
+    expect(await studio.api<Session[]>("GET", `/api/bots/${bot.id}/chats`)).toMatchObject([{ id: job.botSessionId, title: "#1 · 核对承接说明", taskId: job.botTaskId, topicId: null }]);
+    const botJobs = await studio.api<PlaneBotJob[]>("GET", `/api/team-board/bots/${bot.id}/jobs?unfinished=1`);
     expect(botJobs.some((entry) => entry.jobId === job.jobId)).toBe(true);
+
+    await page.getByTestId("bots-nav").getByRole("button", { name: "派工演练 Bot", exact: true }).press("Enter");
+    await botPanel.getByRole("button", { name: "聊天", exact: true }).click();
+    await expect(chats.getByRole("button", { name: /^主聊天/ })).toHaveAttribute("aria-current", "true");
+    const search = chats.getByRole("searchbox", { name: "搜索聊天和工作者" });
+    await search.fill("#1");
+    await expect(ticketChat).toBeVisible();
+    await ticketChat.click();
+    await expect(ticketChat).toHaveAttribute("aria-current", "true");
+    await expect(page.getByTestId("thread-head")).toHaveText("派工演练 Bot · #1 · 核对承接说明");
+    await search.clear();
+    const composer = page.getByRole("textbox", { name: "输入消息" });
+    await composer.fill("核对 #1 工单现在的进度");
+    await composer.press("Control+Enter");
+    await expect(page.getByText("MOCK: 核对 #1 工单现在的进度", { exact: true })).toBeVisible();
+    await screenshot(app, "studio", "gorilla-ticket-chat", page);
   } finally {
     await studio.close();
     fixture.close();

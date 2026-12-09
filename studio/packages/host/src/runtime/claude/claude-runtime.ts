@@ -255,7 +255,7 @@ export class ClaudeRuntime extends RuntimeBase implements SessionRuntimeApi {
     input.beforeStart?.();
     // Studio picks the Claude session id up front (SDK option `sessionId`), so the session is addressable at once.
     const session = this.createSession({
-      id: input.leadSessionId,
+      id: input.leadSessionId ?? input.chatSessionId,
       taskId: input.taskId,
       topicId: input.topicId,
       parentId: null,

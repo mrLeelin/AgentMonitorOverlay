@@ -14,7 +14,7 @@ const KIND_ORDER: Record<StudioWorktreeKind, number> = { unity: 0, lead: 1, plan
 export const SHARED_KIND_LABELS: Record<StudioWorktreeKind, string> = {
   unity: "项目级共享验收树",
   lead: "主控共享执行树",
-  plane: "Plane 共享执行树",
+  plane: "工单共享执行树",
   task: "任务独立工作树",
   fork: "会话分支工作树",
 };
@@ -113,7 +113,7 @@ function TreeIcon() {
 
 /**
  * 顶栏项目名旁的「共享树」胶囊与浮层（方案 C）：
- * 仅在当前项目存在共享树（Unity 共享验收树 / 主控或 Plane 共享执行树）时出现，点击展开可直接跳转目录、Diff、任务或工作树管理。
+ * 仅在当前项目存在共享树（Unity 共享验收树 / 主控或 工单共享执行树）时出现，点击展开可直接跳转目录、Diff、任务或工作树管理。
  */
 export function TopBarSharedTrees({
   link,

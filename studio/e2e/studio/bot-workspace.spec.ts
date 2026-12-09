@@ -160,11 +160,11 @@ test("opens a Plane ticket row in a dedicated page and restores the ticket list"
       jobId: `other-${index}`, botId: bot.id, workspaceId: home.workspaceId, itemId: `other-${index}`, botTaskId: home.taskId, botSessionId: home.id,
       item: { number: `DEMO-${index}`, title: `执行工单 ${index}` }, state: "executing", taskId: null,
     });
-    await page.route(`**/api/team-board/plane/bots/${bot.id}/jobs*`, (route) => route.fulfill({ json: route.request().url().includes("unfinished=1") ? [] : jobs }));
+    await page.route(`**/api/team-board/bots/${bot.id}/jobs*`, (route) => route.fulfill({ json: route.request().url().includes("unfinished=1") ? [] : jobs }));
     await page.getByTestId("bots-nav").getByRole("button", { name: "交付机器人", exact: true }).click();
     const panel = page.getByRole("complementary", { name: "交付机器人 的 Bot 侧栏" });
     await panel.getByRole("button", { name: "工单", exact: true }).click();
-    const tickets = panel.getByRole("region", { name: "Plane 工单" });
+    const tickets = panel.getByRole("region", { name: "猩球工单" });
     const row = tickets.getByRole("button", { name: /^NONE-11/ });
     const scroller = panel.locator(".bot-workspace-page");
     await row.scrollIntoViewIfNeeded();
@@ -359,10 +359,10 @@ test("opens a sidebar Plane job when the running Host lacks the job detail route
       jobId: "job-25", botId: bot.id, workspaceId: home.workspaceId, itemId: "item-25", botTaskId: home.taskId,
       botSessionId: home.id, taskId: null, item: { number: "TALUO-25", title: "第三张初始移动过来的位置还是不对" }, state: "executing", manualIntake: true,
     };
-    await page.route("**/api/team-board/plane/bot-attention", (route) => route.fulfill({
+    await page.route("**/api/team-board/bot-attention", (route) => route.fulfill({
       json: [{ id: job.jobId, botName: bot.name, botTaskId: home.taskId, botSessionId: home.id, item: job.item, state: job.state, taskId: null }],
     }));
-    const jobsPath = `/api/team-board/plane/bots/${bot.id}/jobs`;
+    const jobsPath = `/api/team-board/bots/${bot.id}/jobs`;
     const detailPath = `${jobsPath}/${job.jobId}`;
     await page.route(`**${detailPath}`, (route) => route.fulfill({
       status: 404, json: { error: { code: "not_found", message: `no route for GET ${detailPath}` } },
@@ -398,11 +398,11 @@ test("shows one Plane job above the Bot composer and prioritizes actionable jobs
     const plan = job("TALUO-12", "对照 AMO Studio 与 Orca 的机器人协作流程并汇总需要继续验证的事项", "awaiting-approval");
     const review = job("TALUO-11", "验证 Bot 请求重试不会重复派发", "review");
     let jobs: PlaneBotJob[] = [{ ...executing, manualIntake: true }];
-    await page.route(`**/api/team-board/plane/bots/${bot.id}/jobs*`, (route) => route.fulfill({ json: route.request().url().includes("unfinished=1") ? jobs : [] }));
+    await page.route(`**/api/team-board/bots/${bot.id}/jobs*`, (route) => route.fulfill({ json: route.request().url().includes("unfinished=1") ? jobs : [] }));
     await page.getByRole("button", { name: "深色模式", exact: true }).click();
     await page.getByTestId("bots-nav").getByRole("button", { name: "处理大师", exact: true }).click();
     const bar = page.getByTestId("plane-bot-conversation");
-    const toggle = bar.getByRole("button", { name: /^Plane 工单/ });
+    const toggle = bar.getByRole("button", { name: /^猩球工单/ });
     const rows = bar.getByTestId("plane-bot-conversation-job");
     const composerDock = page.locator(".composer-dock");
     const composer = composerDock.locator(".composer-card");
@@ -499,9 +499,9 @@ test("offers a next step when a manually accepted Plane job has a changed baseli
       state: "executing", manualIntake: true, useWorktree: false, baseCommit, planHash: "original-plan", baseDrift: { head, reason: "项目 Git 基准已变化。" },
     };
     let job = running;
-    const jobsPath = `/api/team-board/plane/bots/${bot.id}/jobs`;
+    const jobsPath = `/api/team-board/bots/${bot.id}/jobs`;
     const detailPath = `${jobsPath}/${running.jobId}`;
-    await page.route("**/api/team-board/plane/bot-attention", (route) => route.fulfill({ json: [{ ...job, id: job.jobId, botName: bot.name }] }));
+    await page.route("**/api/team-board/bot-attention", (route) => route.fulfill({ json: [{ ...job, id: job.jobId, botName: bot.name }] }));
     await page.route(`**${detailPath}`, (route) => route.fulfill({ status: 404, json: { error: { code: "not_found", message: `no route for GET ${detailPath}` } } }));
     await page.route(`**${jobsPath}?unfinished=1`, (route) => route.fulfill({ json: [job] }));
     await page.route(`**${detailPath}/replan`, async (route) => {
@@ -564,10 +564,10 @@ test("folds long Markdown purpose and archived Plane jobs in the Bots workbench"
         state: "archived", manualIntake: true, taskId: null,
       })),
     ];
-    await page.route("**/api/team-board/plane/bot-attention", (route) => route.fulfill({
+    await page.route("**/api/team-board/bot-attention", (route) => route.fulfill({
       json: [{ ...jobs[0]!, id: jobs[0]!.jobId, botName: intake.name }],
     }));
-    await page.route(`**/api/team-board/plane/bots/${intake.id}/jobs*`, (route) => route.fulfill({ json: jobs }));
+    await page.route(`**/api/team-board/bots/${intake.id}/jobs*`, (route) => route.fulfill({ json: jobs }));
     await page.reload();
     await page.getByRole("button", { name: "深色模式", exact: true }).click();
     await openBotsWorkbench(page);
@@ -577,7 +577,7 @@ test("folds long Markdown purpose and archived Plane jobs in the Bots workbench"
     await expect(workbench.locator(".bots-wb-hero").getByText("待验收", { exact: true })).toBeVisible();
     await expect(workbench.locator(".bots-roster-status-tag[data-state='review']")).toHaveText("待验收");
 
-    const planeJobs = workbench.getByRole("region", { name: "Plane 工单" });
+    const planeJobs = workbench.getByRole("region", { name: "猩球工单" });
     await expect(planeJobs.getByText(/TALUO-44/)).toBeVisible();
     await expect(planeJobs.getByText(/TALUO-43/)).toHaveCount(0);
     await expect(planeJobs.getByRole("button", { name: /已归档工单（5 张）/ })).toBeVisible();

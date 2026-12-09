@@ -32,7 +32,7 @@ it("treats a posted Plane requester question as waiting externally without raisi
   const local = job("2", "awaiting-user", { rootTaskId: "t-local", manualIntake: true });
   expect(planeBotNeedsAttention(posted)).toBe(false);
   expect(planeBotNeedsAttention(local)).toBe(true);
-  expect(planeBotStatus(posted)).toBe("已发 Plane，等发起人回复");
+  expect(planeBotStatus(posted)).toBe("已发猩球，等发起人回复");
   const tickets = botNavTickets([posted]);
   expect(tickets.get("home")![0]).toMatchObject({ status: "waiting", label: "等发起人回复" });
 

@@ -234,7 +234,7 @@ export class OrchestrationFeature extends Feature<"tasks" | "sessions" | "collab
 
   private assertCurrentPlaneWorkers(task: Task, result: TaskResult): void {
     const scope = planeManagedScope(this.store, task.id);
-    if (!scope?.approved_at) throw new HostError("conflict", "Plane 工单没有当前批准的执行计划。");
+    if (!scope?.approved_at) throw new HostError("conflict", "猩球工单没有当前批准的执行计划。");
     const current = this.planeWorkerEvidence(task, scope.plan_hash, !!scope.use_worktree);
     const worktrees = result.worktrees ?? [];
     if (task.id === scope.root_task_id && usesPlaneSharedTree(this.store, scope)) {
@@ -527,7 +527,7 @@ export class OrchestrationFeature extends Feature<"tasks" | "sessions" | "collab
     const plane = planeManagedScope(this.store, task.id);
     if (plane) {
       assertPlaneManagedBase(this.store, plane);
-      if (result.planePlanHash !== plane.plan_hash) throw new HostError("conflict", "这份交付属于旧版 Plane 计划，请退回后重新提交。");
+      if (result.planePlanHash !== plane.plan_hash) throw new HostError("conflict", "这份交付属于旧版 工单计划，请退回后重新提交。");
       if (task.lead) this.assertCurrentPlaneWorkers(task, result);
       this.assertPlaneEvidence?.(result.worktrees ?? [], task.id === plane.root_task_id || !usesPlaneSharedTree(this.store, plane));
     } else if (task.lead && !task.managerTaskId) this.assertLeadTreeEvidence?.(task, result.worktrees ?? []);

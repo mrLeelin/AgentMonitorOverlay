@@ -375,7 +375,7 @@ export class TasksFeature extends Feature<"canvases" | "config" | "mcp" | "remot
     const column = input.column ?? "todo";
     const managerTaskId = this.checkManager({ id: "", workspaceId: workspace.id, topicId: topic?.id ?? null }, input.managerTaskId ?? null);
     const plane = managerTaskId ? planeManagedScope(this.store, managerTaskId) : undefined;
-    if (plane && (plane.plan_hash !== planePlanHash || plane.workspace_id !== workspace.id)) throw new HostError("conflict", "Plane 工单下级须从已批准的本地项目和派工计划创建。");
+    if (plane && (plane.plan_hash !== planePlanHash || plane.workspace_id !== workspace.id)) throw new HostError("conflict", "猩球工单下级须从已批准的本地项目和派工计划创建。");
     const description = input.description?.trim() ?? "";
     if (description.length > TASK_DESCRIPTION_MAX) throw new HostError("bad_request", "任务说明过长。");
     const routingGroupId = typeof input.routingGroupId === "string" && input.routingGroupId.trim() ? input.routingGroupId.trim() : undefined;
@@ -438,7 +438,7 @@ export class TasksFeature extends Feature<"canvases" | "config" | "mcp" | "remot
     if (plane && (nextWorkspace !== current.workspaceId || nextTopic !== current.topicId || (patch.managerTaskId !== undefined && (patch.managerTaskId || null) !== (current.managerTaskId ?? null)))) {
       throw new HostError("conflict", "Plane 专属主控和下级的项目、专题及归属由已批准计划绑定。");
     }
-    if (!plane && typeof patch.managerTaskId === "string" && planeManagedScope(this.store, patch.managerTaskId)) throw new HostError("conflict", "Plane 工单的执行任务须由主控按批准计划派工。");
+    if (!plane && typeof patch.managerTaskId === "string" && planeManagedScope(this.store, patch.managerTaskId)) throw new HostError("conflict", "猩球工单的执行任务须由主控按批准计划派工。");
     const assignments = new BotLeadStore(this.store);
     if (patch.column === "done" && current.lead && !current.managerTaskId && (current.leadMode === "local" || assignments.currentTerm(id))) {
       const result = this.latestDelivery(id);
@@ -683,7 +683,7 @@ export class TasksFeature extends Feature<"canvases" | "config" | "mcp" | "remot
     const task = this.requireTask(id);
     if (!task.archivedAt) return task;
     const plane = planeManagedScope(this.store, id);
-    if (plane && plane.root_task_id !== id && planeManagedMemberVersion(this.store, id) !== plane.plan_hash) throw new HostError("conflict", "此任务属于旧版 Plane 计划，历史结果及工作树仍可查看。");
+    if (plane && plane.root_task_id !== id && planeManagedMemberVersion(this.store, id) !== plane.plan_hash) throw new HostError("conflict", "此任务属于旧版 工单计划，历史结果及工作树仍可查看。");
     if (task.managerTaskId) this.checkManager(task, task.managerTaskId);
     if (task.topicId && this.store.getTopic(task.topicId)?.archivedAt) throw new HostError("conflict", "its topic is archived; restore the topic or move the task out of it first");
     const since = task.archivedAt;
@@ -946,7 +946,7 @@ export class TasksFeature extends Feature<"canvases" | "config" | "mcp" | "remot
     check();
     const plane = owner.taskId ? planeManagedScope(this.store, owner.taskId) : undefined;
     if (plane && !plane.use_worktree) {
-      if (resumeFrom) throw new HostError("conflict", "请在 Plane 工单选定的项目目录中开启 Studio 会话。");
+      if (resumeFrom) throw new HostError("conflict", "请在 猩球工单选定的项目目录中开启 Studio 会话。");
       cwd ??= plane.project_path;
     }
     const openingLead = original?.leadMode === "local" && !this.store.listSessions({ taskId: original.id }).length ? original : undefined;

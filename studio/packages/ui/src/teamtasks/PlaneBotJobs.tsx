@@ -23,7 +23,7 @@ export function PlaneBotJobs({ link, botId, onOpen, showEmpty = false }: { link:
   const detailHeading = useRef<HTMLHeadingElement>(null);
   const entry = useRef<{ row: HTMLButtonElement; scroller: Element | null; scrollTop: number } | null>(null);
   const [jobs, setJobs, reload] = useLiveResource<PlaneBotJob[] | null>({
-    load: () => call(link, "GET /api/team-board/plane/bots/:id/jobs", { id: botId }).then((rows) => { setError(false); return rows; }),
+    load: () => call(link, "GET /api/team-board/bots/:id/jobs", { id: botId }).then((rows) => { setError(false); return rows; }),
     initial: null, reset: true, reloadDelay: 80,
     reloadOn: (event): boolean => event.type === "plane.bot.changed" || (event.type === "data.purged" && event.taskIds.length > 0)
       || (jobs ?? []).some((job) => planeBotCheckChanged(job, event)),
@@ -73,15 +73,15 @@ export function PlaneBotJobs({ link, botId, onOpen, showEmpty = false }: { link:
       {job.taskId && <button type="button" className="btn-ghost small" onClick={() => open(job.taskId!)}>打开执行任务</button>}
     </div>
   </section> : null;
-  return <section aria-label="Plane 工单" className="settings-section plane-bot-jobs">
+  return <section aria-label="猩球工单" className="settings-section plane-bot-jobs">
     <div className="plane-bot-job-list" hidden={inDetail}>
       <header>
         <div className="plane-bot-job-title-row">
-          <h2 ref={listHeading} tabIndex={-1}>Plane 工单</h2>
+          <h2 ref={listHeading} tabIndex={-1}>猩球工单</h2>
           {!!visible.length && <span className="plane-bot-job-count">{visible.length} 张工单</span>}
           {activeJobs.length > 0 && hasMixedStates && <span className="plane-bot-job-active-pill">{activeJobs.length} 进行中</span>}
         </div>
-        {hasMixedStates && <div className="plane-bot-job-filters" role="group" aria-label="筛选 Plane 工单">
+        {hasMixedStates && <div className="plane-bot-job-filters" role="group" aria-label="筛选 猩球工单">
           <button type="button" aria-pressed={filter === "active"} onClick={() => { setFilter("active"); setArchivedExpanded(false); }}>进行中 ({activeJobs.length})</button>
           <button type="button" aria-pressed={filter === "all"} onClick={() => setFilter("all")}>全部 ({visible.length})</button>
           <button type="button" aria-pressed={filter === "archived"} onClick={() => setFilter("archived")}>已归档 ({archivedJobs.length})</button>
@@ -103,7 +103,7 @@ export function PlaneBotJobs({ link, botId, onOpen, showEmpty = false }: { link:
       <button type="button" className="btn-ghost small plane-bot-job-back" onClick={() => setSelected(null)}><IconChevronRight />返回工单列表</button>
       <header className="plane-bot-job-heading" data-state={job.state}>
         <h2 ref={detailHeading} tabIndex={-1}>{job.item.title}</h2>
-        <div><span className="plane-bot-job-status">Plane · {job.item.number}</span><span className="plane-bot-job-status" role="status">{planeBotStatus(job)}</span></div>
+        <div><span className="plane-bot-job-status">猩球 · {job.item.number}</span><span className="plane-bot-job-status" role="status">{planeBotStatus(job)}</span></div>
       </header>
       <div className="plane-bot-job-content">
         {error && <p className="form-error">工单更新失败。<button type="button" className="btn-ghost small" onClick={reload}>重试</button></p>}

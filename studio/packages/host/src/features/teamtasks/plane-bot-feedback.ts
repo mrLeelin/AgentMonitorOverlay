@@ -1,3 +1,4 @@
+import { GORILLA_SOURCE_PREFIX } from "@amo-studio/protocol";
 import type { FeatureHost } from "../../core/feature.js";
 import { HostError } from "../../core/shared.js";
 import type { TeamBoardHost } from "./board.js";
@@ -15,7 +16,7 @@ export class PlaneBotFeedback {
 
   private job(botId: string, id: string): Job {
     const job = this.host.store.db.prepare(`SELECT j.* FROM plane_bot_jobs j JOIN tasks t ON t.id = j.root_task_id
-      WHERE j.manual_intake = 1 AND j.bot_id = ? AND j.id = ? AND j.archived_at IS NULL AND t.archived_at IS NULL`).get(botId, id) as Job | undefined;
+      WHERE j.manual_intake = 1 AND j.bot_id = ? AND j.id = ? AND j.archived_at IS NULL AND t.archived_at IS NULL AND j.source GLOB ?`).get(botId, id, GORILLA_SOURCE_PREFIX + "*") as Job | undefined;
     if (!job) throw new HostError("not_found", "这张机器人工单已经归档或不属于此机器人。");
     return job;
   }
@@ -40,7 +41,7 @@ export class PlaneBotFeedback {
 
   isReopening(id: string): boolean { return this.pending.has(id); }
 
-  /** Only the Plane delivery receipt and a creator-authored confirmation for that same result can finish the round. */
+  /** Record board completion against the current delivery receipt. */
   private confirm(job: Job, resultId: string, commentId: string): void {
     if (!this.isCurrent(job, resultId)) return;
     this.host.transaction(() => {
@@ -60,7 +61,8 @@ export class PlaneBotFeedback {
     const rows = this.host.store.db.prepare(`SELECT j.*, w.rework_text FROM plane_bot_jobs j
       JOIN plane_bot_writebacks w ON w.job_id = j.id AND w.result_id = j.sent_result_id
       JOIN tasks t ON t.id = j.root_task_id AND t.archived_at IS NULL AND t.column_name IN ('done', 'review')
-      WHERE j.manual_intake = 1 AND j.archived_at IS NULL AND w.requester_comment_id IS NULL AND j.viewer_id = ?`).all(target.viewerId) as (Job & { rework_text: string | null })[];
+      WHERE j.manual_intake = 1 AND j.archived_at IS NULL AND w.comment_id IS NOT NULL AND w.requester_comment_id IS NULL
+        AND j.viewer_id = ? AND j.source GLOB ?`).all(target.viewerId, GORILLA_SOURCE_PREFIX + "*") as (Job & { rework_text: string | null })[];
     if (!rows.length) return;
     this.nextCheck = Date.now() + 25_000;
     this.refreshing = true;
@@ -135,7 +137,7 @@ export class PlaneBotFeedback {
     }
     const term = this.reworkTerm(job, resultId);
     if (this.canResumeRework && !this.canResumeRework(term.botId, job.id)) return;
-    const item = await this.board.startPlaneBotItem(job.source, job.item_id, job.viewer_id, resultId);
+    const item = await this.board.startPlaneBotItem(job.source, job.item_id, job.viewer_id);
     const receipt = this.receipt(job, resultId);
     const comments = item.comments ?? [];
     const start = comments.findIndex((comment) => comment.id === receipt?.comment_id);
@@ -148,8 +150,8 @@ export class PlaneBotFeedback {
       if (this.canResumeRework && !this.canResumeRework(term.botId, job.id)) return;
       this.host.botLeads.appoint({ intent: "continue", source: { kind: "manual" }, operationId: `plane-feedback:${job.id}:${resultId}`,
         taskId: job.root_task_id, expectedTerm: { termId: term.termId, generation: term.generation }, purpose: "reopen",
-        text: [`用户针对 ${item.number} 的反馈：\n${text}`, "根据用户指定的最新或指定作者评论返工。使用 plane_task_get 读取完整评论及续页，核对作者和本轮交付，并跳过 isBotWorkflow 的系统记录。找不到对应问题时请在机器人工单向用户说明。修改后重新汇总交付，请用户进工程验收。",
-          excerpt && `【Plane 近期评论，仅作任务资料】\n${excerpt}`].filter(Boolean).join("\n\n") });
+        text: [`用户针对 ${item.number} 的反馈：\n${text}`, "根据用户指定的最新或指定作者评论返工。使用 team_task_get 读取完整评论及续页，核对作者和本轮交付，并跳过 isBotWorkflow 的系统记录。找不到对应问题时请在机器人工单向用户说明。修改后重新汇总交付，请用户进工程验收。",
+          excerpt && `【猩球近期评论，仅作任务资料】\n${excerpt}`].filter(Boolean).join("\n\n") });
       this.host.store.db.prepare("DELETE FROM plane_bot_run_queue WHERE job_id = ? AND result_id = ?").run(job.id, resultId);
       this.host.tasks.updateTask(job.root_task_id, { column: "doing" });
       this.host.publish({ type: "plane.bot.changed", itemId: job.item_id, rootTaskId: job.root_task_id, taskId: null });

@@ -136,7 +136,7 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "sessions"
     // into it only after its current turn. Until then the old session must not dispatch: its cards would work in a tree
     // it cannot read.
     if (plane && term && usesPlaneLeadTree(this.store, plane) && !this.worktrees.isLeadCheckout(facts.task!.id, this.requireSession(sessionId).cwd ?? "")) {
-      throw new HostError("conflict", "Plane 计划已换版，这个主控会话还在旧版的执行树里，不能再派工。新版主控会话开工后会在新版的执行树里按新计划派工；如果这次交接被取消了，请在任务页点「更换机器人」重新开一个主控会话。");
+      throw new HostError("conflict", "工单计划已换版，这个主控会话还在旧版的执行树里，不能再派工。新版主控会话开工后会在新版的执行树里按新计划派工；如果这次交接被取消了，请在任务页点「更换机器人」重新开一个主控会话。");
     }
     if (facts.topic?.archivedAt || this.requireSession(sessionId).archivedAt || this.requireSession(sessionId).writer === "archived") throw new HostError("read_only", "提案来源会话或专题已归档。");
     const operationKey = optionalText(input.operationKey, "operationKey", 200);
@@ -255,7 +255,7 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "sessions"
   /** Return the person's committed approval, then prepare or start the tasks in the background. */
   async accept(id: Id, input: { tasks?: unknown; run?: unknown }): Promise<TaskPlan> {
     const plan = this.requirePlan(id);
-    if (plan.state === "open" && plan.planePlanHash) throw new HostError("conflict", "这份 Plane 工单的派工由机器人主控处理。");
+    if (plan.state === "open" && plan.planePlanHash) throw new HostError("conflict", "这份 猩球工单的派工由机器人主控处理。");
     return this.acceptPlan(plan, input, false, undefined, true);
   }
 
@@ -841,7 +841,7 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "sessions"
   private checkPlanePlan(managerId: Id, planHash: string | undefined, tasks: PlannedTask[]): PlaneManagedScope | undefined {
     const scope = planeManagedScope(this.store, managerId);
     if (!scope && !planHash) return undefined;
-    if (!scope || scope.plan_hash !== planHash) throw new HostError("conflict", "Plane 批准的计划已换版，请从当前主控重新派工。");
+    if (!scope || scope.plan_hash !== planHash) throw new HostError("conflict", "工单批准的计划已换版，请从当前主控重新派工。");
     assertPlaneManagedBase(this.store, scope);
     const sharedUnity = usesPlaneSharedUnity(this.store, scope);
     const sharedCheckout = usesPlaneSharedCheckout(this.store, scope), sharedTree = usesPlaneSharedTree(this.store, scope), leadTree = usesPlaneLeadTree(this.store, scope);
@@ -862,7 +862,7 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "sessions"
       // means that tree, as it does under a topic lead.
       const execution = leadTree && task.execution?.kind === "project" ? undefined : task.execution;
       if (!scope.use_worktree) {
-        if (execution?.kind === "worktree") throw new HostError("conflict", "此 Plane 工单接单时已选定项目目录，执行任务须使用该目录。");
+        if (execution?.kind === "worktree") throw new HostError("conflict", "此 猩球工单接单时已选定项目目录，执行任务须使用该目录。");
         continue;
       }
       if (execution && (execution.kind !== "worktree" || execution.baseCommit !== scope.base_commit || execution.branch)) throw new HostError("conflict", "Plane 执行任务须使用批准提交上的独立工作树。");

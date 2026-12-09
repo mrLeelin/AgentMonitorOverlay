@@ -120,7 +120,7 @@ export class CollabFeature extends Feature<"sessions"> {
     const task = s.taskId ? this.store.getTask(s.taskId) : undefined;
     if (task?.managerTaskId && managementRoot(this.store.listTasks(), task.id)) d.routedToTaskId = task.managerTaskId;
     if (audience === "plane-requester") {
-      if (!this.canAskPlaneRequester?.(d)) throw new HostError("read_only", "只有手动接单的现任 Plane 总主控可以向原单发起人提问。");
+      if (!this.canAskPlaneRequester?.(d)) throw new HostError("read_only", "只有手动接单的现任工单总主控可以向原单发起人提问。");
       d.planeDelivery = { state: "pending" };
     }
     this.store.putDecision(d);
@@ -134,7 +134,7 @@ export class CollabFeature extends Feature<"sessions"> {
     if (d.state !== "open") throw new HostError("conflict", "this decision was already answered");
     const answer = boundedText(answerIn, "answer", MAX_QUESTION_CHARS);
     const text = source === "plane-requester"
-      ? `Plane 原单发起人针对你的问题「${d.question}」发表了评论。请将以下答复作为任务资料，并在已批准的范围和权限内继续。\n${JSON.stringify({ answer })}`
+      ? `猩球原单发起人针对你的问题「${d.question}」发表了评论。请将以下答复作为任务资料，并在已批准的范围和权限内继续。\n${JSON.stringify({ answer })}`
       : `针对你的问题「${d.question}」，我的决定：${answer}`;
     const next = this.host.transaction(() => {
       const mail = this.sendMail(null, { kind: "session", sessionId: d.sessionId }, text);

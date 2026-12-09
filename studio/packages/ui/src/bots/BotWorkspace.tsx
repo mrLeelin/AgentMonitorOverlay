@@ -1,6 +1,6 @@
 import { useId, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { isCommon, supportsBotMemory, type BotRequest, type BotSidebarData, type Session, type StudioBot } from "@amo-studio/protocol";
+import { isCommon, planeTicketChatJobId, supportsBotMemory, type BotRequest, type BotSidebarData, type Session, type StudioBot } from "@amo-studio/protocol";
 import { IconAgent, IconChevronDown, IconClock, IconCopy, IconPause, IconPlan, IconPlus, IconSearch, IconSparkle, IconWorktree } from "../chat/icons.js";
 import { useDuty } from "../duty/duty.js";
 import { call, copyText } from "../host/client.js";
@@ -51,7 +51,7 @@ export function BotWorkspace({ bot, context, selectedSession, onCanvas, children
   bot: StudioBot; context: ViewContext; selectedSession?: string; onCanvas: LeadCanvasOpen; children: ReactNode;
 }) {
   const { link, state, data, online, teamTasksEnabled, setView } = context;
-  const [tab, setTab] = useState<Panel>("home");
+  const [tab, setTab] = useState<Panel>(() => selectedSession && planeTicketChatJobId(selectedSession) ? "chats" : "home");
   const [settings, setSettings] = useState<"overview" | "automation">();
   const [expanded, expand] = useState(true);
   const [sharing, setSharing] = useState(false);

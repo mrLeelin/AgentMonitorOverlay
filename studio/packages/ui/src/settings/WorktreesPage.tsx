@@ -12,7 +12,7 @@ import "./worktrees.css";
 
 const STATES = { all: "全部", using: "正在使用", ready: "可删除", dirty: "有本地改动", unmerged: "待接入", blocked: "暂不可删",
   removing: "后台删除中", "remove-failed": "删除失败" } as const;
-const KINDS = { task: "任务独立工作树", fork: "会话分支工作树", lead: "主控共享执行树", plane: "Plane 工单执行树", unity: "Unity 全量验收树" } as const;
+const KINDS = { task: "任务独立工作树", fork: "会话分支工作树", lead: "主控共享执行树", plane: "猩球工单执行树", unity: "Unity 全量验收树" } as const;
 const DATE = new Intl.DateTimeFormat("sv-SE", { year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" });
 const errorText = (error: unknown) => error instanceof Error ? error.message : String(error);
 
@@ -365,7 +365,7 @@ export function WorktreesPage({ link, retentionDays, worktreeSettings, workspace
     </Modal>}
     {policy && <Modal portal backdropClassName="confirm-backdrop" className="confirm-modal" label="工单工作树自动回收" busy={working} onClose={() => setPolicy(undefined)}>
       <span className="modal-title">工单工作树自动回收</span>
-      <SettingField label="归档后多久回收" htmlFor="worktree-retention" hint="仅适用于已接入本地分支、专题已归档的 Plane 工单执行树。工作树被占用或有本地改动时保留目录。">
+      <SettingField label="归档后多久回收" htmlFor="worktree-retention" hint="仅适用于已接入本地分支、专题已归档的 猩球工单执行树。工作树被占用或有本地改动时保留目录。">
         <select className="field" id="worktree-retention" value={policy.days ?? ""} disabled={working}
           onChange={(event) => setPolicy({ days: PLANE_WORKTREE_RETENTION_DAYS.find((value) => String(value) === event.target.value) ?? null })}>
           <option value="">关闭自动回收</option>

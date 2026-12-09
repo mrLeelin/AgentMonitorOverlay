@@ -70,7 +70,7 @@ function cardOf(service: CardHost, f: RoleFacts): string {
     const manager = f.task.managerTaskId ? service.store.getTask(f.task.managerTaskId) : null;
     lines.push(`- 直属主控：${manager ? `${taskName(manager)}（${manager.id}）` : "未分配；同专题和画布位置不代表归属"}`);
     const root = managementRoot(service.store.listTasks(), f.task.id);
-    if (!root && isPlaneBotWorker(service.store, f.task.id)) lines.push("- Plane Bot 执行任务：完成后调用 task_submit_result 提交摘要和验证证据，等待用户在 Studio 验收。验收通过后由 Studio 回写原单评论。");
+    if (!root && isPlaneBotWorker(service.store, f.task.id)) lines.push("- 工单执行任务：完成后调用 task_submit_result 提交摘要和验证证据，等待用户在 Studio 验收。验收通过后由 Studio 提交原单验收。");
     if (root) {
       lines.push(`- 统一沟通入口：${taskName(root)}（${root.id}）。业务问题用 decision_request 交直属主控，只有总主控向人提问；命令授权和工具原生问答照常。`);
       const plane = planeManagedScope(service.store, root.id);
