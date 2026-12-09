@@ -1,36 +1,38 @@
 import { createRequire } from "node:module";
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync, readdirSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { getSessionMessages } from "@anthropic-ai/claude-agent-sdk";
 import type { Id } from "@amo-studio/protocol";
 import type { RuntimeCore } from "../runtime.js";
 import { tail } from "../items.js";
 import type { ClaudeHome } from "./claude-env.js";
+import { withConfigDir } from "./config-dir.js";
 import { describeToolUse, toolResultText } from "./tool-use.js";
 
 // Claude Code's own transcripts of Studio's sessions (stage 16 split out of claude-runtime.ts): whether one exists,
 // reading it, and importing what a terminal added while the session was handed off.
 
-/** In-process SDK helpers (forkSession, getSessionMessages) read CLAUDE_CONFIG_DIR from this process. */
-export async function withConfigDir<T>(home: ClaudeHome, fn: () => Promise<T>): Promise<T> {
-  const previous = process.env.CLAUDE_CONFIG_DIR;
-  process.env.CLAUDE_CONFIG_DIR = home.dir;
-  try {
-    return await fn();
-  } finally {
-    if (previous === undefined) delete process.env.CLAUDE_CONFIG_DIR;
-    else process.env.CLAUDE_CONFIG_DIR = previous;
-  }
-}
-
-export function readTranscript(ref: string, dir: string, home: ClaudeHome) {
-  return withConfigDir(home, () => getSessionMessages(ref, { dir }));
+/** The SDK returns [] for both an empty transcript and one it cannot locate. */
+export function readTranscript(ref: string, dir: string | undefined, home: ClaudeHome) {
+  return withConfigDir(home, async () => {
+    const messages = await getSessionMessages(ref, { dir });
+    if (messages.length) return messages;
+    // A continued session can live beside its original project rather than at the current cwd.
+    if (dir) {
+      const acrossProjects = await getSessionMessages(ref);
+      if (acrossProjects.length) return acrossProjects;
+    }
+    return hasTranscript(ref, home) ? [] : null;
+  });
 }
 
 export function hasTranscript(ref: string, home: ClaudeHome): boolean {
   const projects = join(home.dir, "projects");
   if (!existsSync(projects)) return false;
-  return readdirSync(projects).some((dir) => existsSync(join(projects, dir, `${ref}.jsonl`)));
+  return readdirSync(projects).some((dir) => {
+    const file = join(projects, dir, `${ref}.jsonl`);
+    return existsSync(file) && statSync(file, { throwIfNoEntry: false })?.isFile();
+  });
 }
 
 /** Turns transcript messages (written by a terminal) into items; returns how many were added. */

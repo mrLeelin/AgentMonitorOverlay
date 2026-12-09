@@ -1,9 +1,10 @@
+import { getSessionMessages } from "@anthropic-ai/claude-agent-sdk";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import type { ModelProfile, OutsideSessionList, OutsideSessionPreview, Session, SessionItem, Workspace } from "@amo-studio/protocol";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import type { HostEvent, ModelProfile, OutsideSessionList, OutsideSessionPreview, Session, SessionItem, Workspace } from "@amo-studio/protocol";
 import { MOCK_CLAUDE_MODEL, removeTempDir, startMockAnthropic, type ClaudeMockServer, mockClaudeProvider } from "@amo-studio/testkit";
 import { HostService } from "../../service.js";
 import { Store } from "../../store/store.js";
@@ -11,7 +12,20 @@ import { StaticCredentialReader } from "../credentials.js";
 import { RuntimeRouter } from "../runtime.js";
 import { ClaudeAccounts } from "./accounts.js";
 import { ClaudeRuntime } from "./claude-runtime.js";
+import { claudeEnv } from "./claude-env.js";
 import { adoptedKey } from "./outside.js";
+import { configuredClaudeDir, withConfigDir } from "./config-dir.js";
+
+const forkFixture = vi.hoisted(() => ({ afterFork: undefined as ((id: string) => void) | undefined }));
+
+vi.mock(import("@anthropic-ai/claude-agent-sdk"), async (importOriginal) => {
+  const sdk = await importOriginal();
+  return { ...sdk, forkSession: async (...args: Parameters<typeof sdk.forkSession>) => {
+    const forked = await sdk.forkSession(...args);
+    forkFixture.afterFork?.(forked.sessionId);
+    return forked;
+  } };
+});
 
 // 接续已有会话 (2026-11-05, plans/done/resume-cli-sessions.md), through HostService: a session the Claude desktop app left in
 // the person's config dir (written here as Claude Code writes one) is listed, previewed and taken on by a new task —
@@ -161,4 +175,155 @@ describe("接续已有会话 (Claude)", () => {
     await expect(service.tasks.createTask({ workspaceId: workspace.id, firstSession: { profileId: "claude-sub", resumeFrom: randomUUID() } })).rejects.toThrow(/找不到/);
     expect(existsSync(mine)).toBe(true);
   }, 60_000);
+});
+
+it.each([undefined, "explicit-original"])("serializes SDK account reads and restores %s after rejection", async (original) => {
+  const previous = process.env.CLAUDE_CONFIG_DIR;
+  if (original === undefined) delete process.env.CLAUDE_CONFIG_DIR;
+  else process.env.CLAUDE_CONFIG_DIR = original;
+  const cwd = workspace.path;
+  const id = writeTranscript(cwd, "sdk-ts", [["only account A", "answer A"]]);
+  const second = join(root, "other-claude");
+  const secondProject = join(second, "projects", cwd.replace(/[^a-zA-Z0-9]/g, "-"));
+  mkdirSync(secondProject, { recursive: true });
+  writeFileSync(join(second, ".credentials.json"), readFileSync(join(mine, ".credentials.json")));
+  writeFileSync(join(secondProject, `${id}.jsonl`), readFileSync(join(projectDir(cwd), `${id}.jsonl`), "utf8").replace("only account A", "only account B"));
+  let signalEntered!: () => void;
+  let release!: () => void;
+  const entered = new Promise<void>((resolve) => { signalEntered = resolve; });
+  const released = new Promise<void>((resolve) => { release = resolve; });
+  let secondStarted = false;
+  try {
+    const a = withConfigDir({ dir: mine, login: "local" }, async () => {
+      signalEntered();
+      await released;
+      expect((await getSessionMessages(id))[0]?.message).toMatchObject({ content: "only account A" });
+      throw new Error("account A rejected");
+    });
+    const rejected = expect(a).rejects.toThrow("account A rejected");
+    await entered;
+    const b = withConfigDir({ dir: second, login: "local", explicit: true }, async () => {
+      secondStarted = true;
+      return getSessionMessages(id);
+    });
+    await Promise.resolve();
+    expect(secondStarted).toBe(false);
+    expect(configuredClaudeDir()).toBe(original);
+    const providers = { "mock-oauth": mockClaudeProvider(mock.baseUrl, { auth: "oauth" }) };
+    const credentials = new StaticCredentialReader({});
+    expect(claudeEnv(SUB, providers, credentials, { dir: mine, login: "local" }).CLAUDE_CONFIG_DIR).toBeUndefined();
+    expect(claudeEnv(SUB, providers, credentials, { dir: second, login: "local", explicit: true }).CLAUDE_CONFIG_DIR).toBe(second);
+    release();
+    await rejected;
+    expect((await b)[0]?.message).toMatchObject({ content: "only account B" });
+    expect(process.env.CLAUDE_CONFIG_DIR).toBe(original);
+  } finally {
+    release();
+    if (previous === undefined) delete process.env.CLAUDE_CONFIG_DIR;
+    else process.env.CLAUDE_CONFIG_DIR = previous;
+  }
+});
+
+it("rolls back a new task import, then commits exactly one concurrent retry", async () => {
+  const id = writeTranscript(workspace.path, "cli", [["before", "old"], ["keep", "complete"]], { compactAfter: 0 });
+  const file = join(projectDir(workspace.path), `${id}.jsonl`);
+  const original = readFileSync(file);
+  const files = readdirSync(projectDir(workspace.path));
+  const topic = store.createTopic({ title: "import rollback", workspaceIds: [workspace.id] });
+  const snapshot = () => ({
+    tasks: store.listTasks(), sessions: store.listSessions(), canvas: store.getCanvas(topic.id),
+    items: store.db.prepare("SELECT COUNT(*) AS n FROM items").get(),
+    seq: store.lastEventSeq(), adopted: store.getKv(adoptedKey(id)),
+  });
+  const before = snapshot();
+  const events: Array<{ event: HostEvent; transaction: boolean }> = [];
+  const observe = (event: HostEvent) => events.push({ event, transaction: store.db.isTransaction });
+  service.on("event", observe);
+  const create = () => service.tasks.createTask({ workspaceId: workspace.id, topicId: topic.id, firstSession: { profileId: SUB.id, resumeFrom: id } });
+  try {
+    store.db.exec("CREATE TEMP TRIGGER fail_import BEFORE INSERT ON items WHEN NEW.type = 'agent' BEGIN SELECT RAISE(ABORT, 'injected import failure'); END");
+    try { await expect(create()).rejects.toThrow("injected import failure"); }
+    finally { store.db.exec("DROP TRIGGER fail_import"); }
+    expect(snapshot()).toEqual(before);
+    expect(events).toEqual([]);
+    expect(readFileSync(file)).toEqual(original);
+    expect(readdirSync(projectDir(workspace.path))).toEqual(files);
+    expect((await service.tasks.outsideSessions()).sessions.some((entry) => entry.id === id)).toBe(true);
+
+    const results = await Promise.allSettled([create(), create()]);
+    const success = results.filter((result) => result.status === "fulfilled");
+    expect(success).toHaveLength(1);
+    expect(results.find((result) => result.status === "rejected")).toMatchObject({ reason: { message: expect.stringMatching(/已经.*Studio/) } });
+    const { task, session } = success[0]!.value;
+    expect(store.getKv(adoptedKey(id))?.value).toBe(session!.id);
+    expect(store.listTasks()).toHaveLength(before.tasks.length + 1);
+    expect(store.listSessions()).toHaveLength(before.sessions.length + 1);
+    expect(store.getCanvas(topic.id)?.nodes).toContainEqual(expect.objectContaining({ taskId: task.id }));
+    expect(items(session!.id).map((item) => item.type)).toEqual(["notice", "user", "agent"]);
+    expect(userTexts(session!.id)).toEqual(["keep"]);
+    expect(agentTexts(session!.id)).toEqual(["complete"]);
+    expect(events.map(({ event }) => event.seq)).toEqual(events.map(({ event }) => event.seq).sort((a, b) => a - b));
+    expect(events.every(({ transaction }) => !transaction)).toBe(true);
+    expect(readFileSync(file)).toEqual(original);
+    expect(readdirSync(projectDir(workspace.path)).filter((name) => !files.includes(name))).toEqual([`${session!.runtimeRef}.jsonl`]);
+  } finally { service.off("event", observe); }
+});
+
+it("keeps imported history when sending the first message fails", async () => {
+  const id = writeTranscript(workspace.path, "cli", [["history", "answer"]]);
+  await expect(service.tasks.createTask({
+    workspaceId: workspace.id,
+    firstSession: { profileId: SUB.id, resumeFrom: id, text: "/resume" },
+  })).rejects.toMatchObject({ code: "bad_request" });
+  const adopted = store.getKv(adoptedKey(id))!.value;
+  expect(userTexts(adopted)).toEqual(["history"]);
+  expect(agentTexts(adopted)).toEqual(["answer"]);
+  expect(store.getTask(store.getSession(adopted)!.taskId!)).toBeDefined();
+});
+
+it("dispatches the optional first message after the imported history commits", async () => {
+  const id = writeTranscript(workspace.path, "cli", [["prior message", "prior answer"]]);
+  const send = vi.spyOn(claude, "sendMessage").mockImplementation(async (sessionId, text) => {
+    expect(store.db.isTransaction).toBe(false);
+    expect(store.getKv(adoptedKey(id))?.value).toBe(sessionId);
+    expect(userTexts(sessionId)).toEqual(["prior message"]);
+    expect(agentTexts(sessionId)).toEqual(["prior answer"]);
+    expect(text).toBe("first input");
+    return { mode: "start" };
+  });
+  try {
+    const { session } = await service.tasks.createTask({ workspaceId: workspace.id, firstSession: { profileId: SUB.id, resumeFrom: id, text: "first input" } });
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send.mock.calls[0]?.[0]).toBe(session!.id);
+  } finally { send.mockRestore(); }
+});
+
+it("rejects a missing SDK fork before committing a new task and allows retry", async () => {
+  const id = writeTranscript(workspace.path, "cli", [["keep source", "source answer"]]);
+  const folder = projectDir(workspace.path);
+  const source = join(folder, `${id}.jsonl`);
+  const original = readFileSync(source);
+  const topic = store.createTopic({ title: "missing fork", workspaceIds: [workspace.id] });
+  const snapshot = () => ({
+    tasks: store.listTasks(), sessions: store.listSessions(), canvas: store.getCanvas(topic.id),
+    items: store.db.prepare("SELECT COUNT(*) AS n FROM items").get(),
+    adopted: store.getKv(adoptedKey(id)), seq: store.lastEventSeq(),
+  });
+  const before = snapshot();
+  const events: HostEvent[] = [];
+  const observe = (event: HostEvent) => events.push(event);
+  const create = () => service.tasks.createTask({ workspaceId: workspace.id, topicId: topic.id, firstSession: { profileId: SUB.id, resumeFrom: id } });
+  service.on("event", observe);
+  try {
+    forkFixture.afterFork = (copy) => unlinkSync(join(folder, `${copy}.jsonl`));
+    try { await expect(create()).rejects.toThrow("找不到接续副本的对话记录"); }
+    finally { forkFixture.afterFork = undefined; }
+    expect(snapshot()).toEqual(before);
+    expect(events).toEqual([]);
+    expect(readFileSync(source)).toEqual(original);
+    const { session } = await create();
+    expect(userTexts(session!.id)).toEqual(["keep source"]);
+    expect(agentTexts(session!.id)).toEqual(["source answer"]);
+    expect(store.getKv(adoptedKey(id))?.value).toBe(session!.id);
+  } finally { service.off("event", observe); }
 });

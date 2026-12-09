@@ -1,10 +1,11 @@
+import { randomUUID } from "node:crypto";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { mkdirSync, mkdtempSync } from "node:fs";
+import { mkdirSync, mkdtempSync, renameSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import type { ModelProfile, SessionItem, Task, Workspace } from "@amo-studio/protocol";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import type { HostEvent, ModelProfile, SessionItem, Task, Workspace } from "@amo-studio/protocol";
 import { MOCK_CLAUDE_MODEL, removeTempDir, startMockAnthropic, type ClaudeMockServer, mockClaudeProvider } from "@amo-studio/testkit";
 import { HostService } from "../../service.js";
 import { Store } from "../../store/store.js";
@@ -12,6 +13,7 @@ import { RecordingTerminalLauncher } from "../../terminal/launcher.js";
 import { StaticCredentialReader } from "../credentials.js";
 import { RuntimeRouter } from "../runtime.js";
 import { ClaudeRuntime } from "./claude-runtime.js";
+import { handoffKey } from "./transcripts.js";
 
 // Handing a Claude session to a terminal and taking it back, through HostService. The terminal itself is simulated:
 // the launch is recorded, a turn "typed in the terminal" is run with the same command line in print mode (no window),
@@ -125,4 +127,86 @@ describe("Claude terminal handoff", () => {
     await claude.interrupt(s.id);
     await until(() => session(s.id).status === "idle", "interrupted turn settled");
   }, 120_000);
+});
+
+it("rolls back terminal history, cursor and writer, then imports once on retry", async () => {
+  const s = await claude.startSession({ taskId: task.id, topicId: null, profileId: "claude-mock", workspace });
+  store.appendItem({ id: randomUUID(), sessionId: s.id, type: "user", text: "already saved", createdAt: new Date().toISOString() });
+  const project = join(root, "claude-home", "projects", workspace.path.replace(/[^a-zA-Z0-9]/g, "-"));
+  mkdirSync(project, { recursive: true });
+  const entry = (type: "user" | "assistant", content: unknown, parentUuid: string | null = null) => ({
+    type, message: { role: type, content }, parentUuid, uuid: randomUUID(), cwd: workspace.path,
+    sessionId: s.runtimeRef, timestamp: new Date().toISOString(), entrypoint: "cli",
+  });
+  const first = entry("user", "already saved");
+  const transcript = join(project, `${s.runtimeRef}.jsonl`);
+  writeFileSync(transcript, JSON.stringify(first) + "\n");
+  await service.sessions.terminal(s.id, true);
+  expect(store.getKv(handoffKey(s.id))?.value).toBe("1");
+  const user = entry("user", "terminal question", first.uuid);
+  const tool = entry("assistant", [{ type: "tool_use", id: "tool-1", name: "Bash", input: { command: "echo test" } }], user.uuid);
+  const result = entry("user", [{ type: "tool_result", tool_use_id: "tool-1", content: "fixture failure", is_error: true }], tool.uuid);
+  const agent = entry("assistant", [{ type: "text", text: "terminal reply" }], result.uuid);
+  writeFileSync(transcript, [first, user, tool, result, agent].map((row) => JSON.stringify(row)).join("\n") + "\n");
+    const snapshot = () => ({ session: session(s.id), items: items(s.id), cursor: store.getKv(handoffKey(s.id)), seq: store.lastEventSeq() });
+    const before = snapshot();
+    const events: Array<{ event: HostEvent; transaction: boolean }> = [];
+    const observe = (event: HostEvent) => events.push({ event, transaction: store.db.isTransaction });
+    service.on("event", observe);
+    try {
+      store.db.exec("CREATE TEMP TRIGGER fail_reclaim BEFORE INSERT ON items WHEN NEW.type = 'agent' BEGIN SELECT RAISE(ABORT, 'injected reclaim failure'); END");
+      try { await expect(service.sessions.reclaim(s.id)).rejects.toThrow("injected reclaim failure"); }
+      finally { store.db.exec("DROP TRIGGER fail_reclaim"); }
+      expect(snapshot()).toEqual(before);
+      expect(events).toEqual([]);
+      const back = await Promise.all([service.sessions.reclaim(s.id), service.sessions.reclaim(s.id)]);
+      expect(back[0]).toEqual(back[1]);
+      expect(back[0].writer).toBe("workbench");
+      expect(store.getKv(handoffKey(s.id))?.value).toBe("");
+      expect(items(s.id)).toHaveLength(before.items.length + 4);
+      expect(events.map(({ event }) => event.type)).toEqual(["item.appended", "item.appended", "item.updated", "item.appended", "item.appended", "session.upserted"]);
+      expect(events.every(({ transaction }) => !transaction)).toBe(true);
+    } finally { service.off("event", observe); }
+
+  expect(items(s.id).map((item) => item.type)).toEqual(["user", "user", "tool", "agent", "notice"]);
+  expect(items(s.id)[2]).toMatchObject({ type: "tool", status: "failed", detail: "fixture failure" });
+  expect(launcher.handles.at(-1)!.killed).toBe(true);
+});
+
+it.each([false, true])("rejects a vanished handoff transcript and allows retry (empty file: %s)", async (empty) => {
+  const s = await claude.startSession({ taskId: task.id, topicId: null, profileId: "claude-mock", workspace });
+  const project = join(root, "claude-home", "projects", workspace.path.replace(/[^a-zA-Z0-9]/g, "-"));
+  mkdirSync(project, { recursive: true });
+  const file = join(project, `${s.runtimeRef}.jsonl`);
+  const entry = { type: "user", message: { role: "user", content: "already in transcript" }, parentUuid: null, uuid: randomUUID(), cwd: workspace.path, sessionId: s.runtimeRef, timestamp: new Date().toISOString(), entrypoint: "cli" };
+  writeFileSync(file, empty ? "" : JSON.stringify(entry) + "\n");
+  await service.sessions.terminal(s.id, true);
+  const cursor = store.getKv(handoffKey(s.id));
+  expect(cursor?.value).toBe(empty ? "0:present" : "1");
+  const priorItems = items(s.id);
+  const seq = store.lastEventSeq();
+  const observe = vi.fn();
+  service.on("event", observe);
+  try {
+    renameSync(file, file + ".saved");
+    try { await expect(service.sessions.reclaim(s.id)).rejects.toThrow("找不到完整的 Claude 对话记录"); }
+    finally { renameSync(file + ".saved", file); }
+    expect(session(s.id).writer).toBe("terminal-handoff");
+    expect(store.getKv(handoffKey(s.id))).toEqual(cursor);
+    expect(items(s.id)).toEqual(priorItems);
+    expect(store.lastEventSeq()).toBe(seq);
+    expect(observe).not.toHaveBeenCalled();
+
+    expect(await service.sessions.reclaim(s.id)).toMatchObject({ writer: "workbench" });
+    expect(items(s.id).slice(priorItems.length)).toEqual([expect.objectContaining({ type: "notice", message: "已从终端收回。" })]);
+    expect(store.getKv(handoffKey(s.id))?.value).toBe("");
+  } finally { service.off("event", observe); }
+});
+
+it("reclaims a new session that never had a Claude transcript", async () => {
+  const s = await claude.startSession({ taskId: task.id, topicId: null, profileId: "claude-mock", workspace });
+  await service.sessions.terminal(s.id, true);
+  expect(store.getKv(handoffKey(s.id))?.value).toBe("0");
+  expect(await service.sessions.reclaim(s.id)).toMatchObject({ writer: "workbench" });
+  expect(items(s.id)).toEqual([expect.objectContaining({ type: "notice", message: "已从终端收回。" })]);
 });

@@ -1,3 +1,4 @@
+import { configuredClaudeDir } from "./config-dir.js";
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -17,7 +18,7 @@ export function readClaudeLogin(store: Store, env: NodeJS.ProcessEnv = process.e
   if (env.AMO_STUDIO_TEST !== "1") return "local";
   const saved = store.getKv(KEY)?.value;
   if (saved === "local" || saved === "token") return saved;
-  return env.CLAUDE_CONFIG_DIR?.trim() ? "local" : "token";
+  return configuredClaudeDir(env)?.trim() ? "local" : "token";
 }
 
 /** Tests only: how the subscription signs in (outside tests it is always the local login). */
@@ -36,7 +37,7 @@ export function rememberSessionLogin(store: Store, sessionId: string, login: Cla
 
 /** The person's Claude Code config dir: their CLAUDE_CONFIG_DIR if they set one, else ~/.claude. */
 export function localClaudeHome(env: NodeJS.ProcessEnv = process.env): string {
-  return env.CLAUDE_CONFIG_DIR?.trim() || join(homedir(), ".claude");
+  return configuredClaudeDir(env)?.trim() || join(homedir(), ".claude");
 }
 
 /**

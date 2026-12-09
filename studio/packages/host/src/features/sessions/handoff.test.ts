@@ -6,6 +6,9 @@ import { setTaskExecutionPermission } from "../../store/task-execution-permissio
 import { writeModelPrefs } from "../../core/model-prefs.js";
 import { HostService } from "../../service.js";
 import { RuntimeRouter, type RuntimeEvents, type SendMode, type SendOptions, type SessionRuntimeApi } from "../../runtime/runtime.js";
+import { RecordingTerminalLauncher } from "../../terminal/launcher.js";
+import { configuredClaudeDir, withConfigDir } from "../../runtime/claude/config-dir.js";
+import { CodexRuntime } from "../../runtime/codex/codex-runtime.js";
 import { buildHandoffDigest } from "./handoff.js";
 
 const PROFILES: ModelProfile[] = [
@@ -228,4 +231,28 @@ describe("in-place cross-runtime switchProfile + lazy sendMessage", () => {
     });
     vi.restoreAllMocks();
   });
+});
+
+it("reclaims a Codex terminal session through setWriter without reading terminal history", async () => {
+  const store = new Store(":memory:");
+  try {
+    const servers = { on: vi.fn(), ensure: vi.fn(async () => { throw new Error("unexpected app-server access"); }) };
+    const codex = new CodexRuntime({ store, servers, profiles: PROFILES });
+    const launcher = new RecordingTerminalLauncher();
+    const host = new HostService(store, new RuntimeRouter(store, PROFILES, { codex }), PROFILES, { launcher });
+    const workspace = store.addWorkspace({ name: "codex", path: "/codex" });
+    const task = store.createTask({ title: "Codex", workspaceId: workspace.id });
+    const session = store.createSession({ runtime: "codex", profileId: "codex-main", workspaceId: workspace.id, kind: "main", parentId: null, taskId: task.id, topicId: null, title: "Codex", status: "idle", writer: "workbench", runtimeRef: "codex-thread", options: {} });
+    const item = store.appendItem({ id: "old-history", sessionId: session.id, type: "user", text: "already stored", createdAt: new Date().toISOString() });
+    const original = configuredClaudeDir();
+    vi.spyOn(codex, "attachInfo").mockResolvedValue({ url: "ws://fixture", token: "fixture", threadId: "codex-thread" });
+    await withConfigDir({ dir: "other-claude-account", login: "local" }, () => host.sessions.terminal(session.id, true));
+    expect(launcher.launches[0]?.envMode).toBe("replace");
+    expect(launcher.launches[0]?.env.CLAUDE_CONFIG_DIR).toBe(original);
+    const before = store.lastEventSeq();
+    expect(await host.sessions.reclaim(session.id)).toMatchObject({ writer: "workbench", runtimeRef: "codex-thread" });
+    expect(store.listItems(session.id)).toEqual([item]);
+    expect(store.lastEventSeq()).toBe(before + 1);
+    expect(servers.ensure).not.toHaveBeenCalled();
+  } finally { store.close(); }
 });

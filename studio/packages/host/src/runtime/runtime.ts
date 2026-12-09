@@ -82,7 +82,7 @@ export interface SessionRuntimeApi {
   promoteLeadThread?(sessionId: Id, recheck: () => void, commit: () => void): Promise<void>;
   moveWorktreeThread?(sessionId: Id, cwd: string, recheck: () => void, commit: () => void): Promise<void>;
   /** `resumeFrom` (Claude only, 接续已有会话 2026-11-05): an outside Claude session the new one goes on from (a copy of it). */
-  startSession(input: { taskId: Id | null; topicId: Id | null; profileId: Id; workspace: Workspace; cwd?: string; title?: string; text?: string; skillText?: string; options?: SessionOptions; resumeFrom?: string; firstMessagePurpose?: MessagePurpose; beforeStart?: () => void; beforeDispatch?: () => void; confirmedEarly?: readonly Id[]; developerInstructions?: string; supplementalInstructions?: string; leadSessionId?: Id; reopenSessionId?: Id }, checkReplacement?: () => void): Promise<Session>;
+  startSession(input: { taskId: Id | null; topicId: Id | null; profileId: Id; workspace: Workspace; cwd?: string; title?: string; text?: string; skillText?: string; options?: SessionOptions; resumeFrom?: string; commitResume?: (write: (taskId: Id) => Session) => Session; firstMessagePurpose?: MessagePurpose; beforeStart?: () => void; beforeDispatch?: () => void; confirmedEarly?: readonly Id[]; developerInstructions?: string; supplementalInstructions?: string; leadSessionId?: Id; reopenSessionId?: Id }, checkReplacement?: () => void): Promise<Session>;
   /** Claude only (接续已有会话, 2026-11-05): sessions started outside Studio that a new task can go on from. */
   outsideSessions?(): Promise<OutsideSessionList>;
   /** Claude only: the end of one of those, to recognise it; null when it has no conversation. */
@@ -339,15 +339,15 @@ export class RuntimeRouter extends EventEmitter<RuntimeEvents> implements Sessio
     if ((checkReplacement && (input.text || purpose !== "reopen" || !input.taskId)) || (input.reopenSessionId && (!checkReplacement || input.leadSessionId))) {
       throw new Error("A replacement must be provisioned before sending its first message");
     }
-    const checkStart = (freeze: boolean) => {
-      this.checkLeadStart(input);
-      if (!input.taskId) return;
-      if (!input.leadSessionId && taskExecutor(this.store, input.taskId)) assertBotTaskEnabled(this.store, input.taskId);
+    const checkStart = (freeze: boolean, owner = input) => {
+      this.checkLeadStart(owner);
+      if (!owner.taskId) return;
+      if (!input.leadSessionId && taskExecutor(this.store, owner.taskId)) assertBotTaskEnabled(this.store, owner.taskId);
       // A reserved read-only lead uses the project directory. A prior execution checkout stays with the handoff.
-      if (!input.leadSessionId) this.checkTaskWorktree(input.taskId, input.cwd, !!purpose && !keepsAcceptance(purpose));
-      if (purpose) this.checkTaskDependencies(input.taskId, purpose, undefined, input.confirmedEarly);
+      if (!input.leadSessionId) this.checkTaskWorktree(owner.taskId, input.cwd, !!purpose && !keepsAcceptance(purpose));
+      if (purpose) this.checkTaskDependencies(owner.taskId, purpose, undefined, input.confirmedEarly);
       if (checkReplacement) checkReplacement();
-      else this.context?.checkStart?.(input.taskId, freeze);
+      else this.context?.checkStart?.(owner.taskId, freeze);
     };
     checkStart(true);
     const context = input.taskId ? this.context?.task(input.taskId) ?? "" : "";
@@ -356,7 +356,11 @@ export class RuntimeRouter extends EventEmitter<RuntimeEvents> implements Sessio
     const beforeDispatch = this.frozenInputGuard(text ?? "", context, () => input.taskId ? this.context?.task(input.taskId) ?? "" : "", () => checkStart(false), input.beforeDispatch);
     const beforeStart = () => { beforeDispatch(); input.beforeStart?.(); };
     const runtime = this.requireProfileRuntime(input.profileId);
-    const launch = { ...input, ...(text !== undefined ? { text, skillText: input.skillText ?? input.text ?? "" } : {}), beforeStart, beforeDispatch };
+    const commitResume = input.commitResume;
+    const launch = { ...input, ...(commitResume ? { commitResume: (write: (taskId: Id) => Session) => commitResume((taskId) => {
+      checkStart(true, { ...input, taskId });
+      return write(taskId);
+    }) } : {}), ...(text !== undefined ? { text, skillText: input.skillText ?? input.text ?? "" } : {}), beforeStart, beforeDispatch };
     if (!this.sessionPrompt) return runtime.startSession(launch);
     return this.sessionPrompt(input).then(async (context) => {
       this.checkLeadStart(input);
@@ -1027,9 +1031,23 @@ export abstract class RuntimeBase extends EventEmitter<RuntimeEvents> {
     if (session && inTurn(session.status)) this.publish({ type: "session.upserted", session });
   }
 
+  private importEvents: HostEvent[] | undefined;
+
+  /** Buffer runtime notifications until the synchronous import commit returns. */
+  protected commitImport<T>(commit: () => T): T {
+    const events: HostEvent[] = [];
+    this.importEvents = events;
+    let result: T;
+    try { result = commit(); }
+    finally { this.importEvents = undefined; }
+    for (const event of events) this.emit("event", event);
+    return result;
+  }
+
   protected publish(event: HostEventInput): HostEvent {
     const persisted = this.store.appendEvent(event);
-    this.emit("event", persisted);
+    if (this.importEvents) this.importEvents.push(persisted);
+    else this.emit("event", persisted);
     return persisted;
   }
 

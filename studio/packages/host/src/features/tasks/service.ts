@@ -303,12 +303,25 @@ export class TasksFeature extends Feature<"canvases" | "config" | "mcp" | "remot
       // Making the checkout awaited: a lead above may have recorded its policy meanwhile (the catch removes the checkout).
       if (worktree && input.managerTaskId) this.refuseOwnWorktree(input.managerTaskId);
       if (leadBranch !== undefined && input.leadWorktree === false) await switchProjectBranch(workspace.path, leadBranch);
-      task = this.createTaskRecord({ ...input, title: input.title?.trim() || input.firstSession?.text?.trim().slice(0, 60), firstMessage: input.firstSession ? "" : input.firstMessage, column: input.firstSession ? "doing" : input.column }, record);
+      const create = () => this.createTaskRecord({ ...input, title: input.title?.trim() || input.firstSession?.text?.trim().slice(0, 60), firstMessage: input.firstSession ? "" : input.firstMessage, column: input.firstSession ? "doing" : input.column }, record);
       const { subsessions: _setups, ...first } = input.firstSession ?? { profileId: "" };
-      if (worktree) rememberDirectWorktree(this.store, worktree, workspace, task.id, "task");
-      const session = input.firstSession ? await this.startSession({ taskId: task.id, topicId: null }, workspace, first, worktree?.cwd) : null;
+      let session: Session | null;
+      if (this.resumeFrom(first)) {
+        session = await this.startPreparedSession({
+          taskId: null,
+          topicId: null,
+          commitResume: (write) => this.host.transaction(() => {
+            task = create();
+            return write(task.id);
+          }),
+        }, workspace, first);
+      } else {
+        task = create();
+        if (worktree) rememberDirectWorktree(this.store, worktree, workspace, task.id, "task");
+        session = input.firstSession ? await this.startSession({ taskId: task.id, topicId: null }, workspace, first, worktree?.cwd) : null;
+      }
       if (session && setups.length) this.f.sessions.rememberSetups(session.id, setups);
-      return { task: this.store.getTask(task.id)!, session };
+      return { task: this.store.getTask(task!.id)!, session };
     } catch (err) {
       if (worktree && (!task || !this.store.listSessions({ taskId: task.id }).some((s) => s.cwd === worktree?.cwd))) {
         try {
@@ -884,7 +897,7 @@ export class TasksFeature extends Feature<"canvases" | "config" | "mcp" | "remot
   /** A top lead that has not run yet moved to another project: decides its own project's place there again (2026-12-02). */
   moveLeadHome?: (rootId: Id) => void;
 
-  private async startPreparedSession(owner: { taskId: Id | null; topicId: Id | null }, workspace: Workspace, input: NewSessionInput, cwd?: string, beforeDispatch?: () => void, confirmedEarly?: readonly Id[]): Promise<Session> {
+  private async startPreparedSession({ commitResume, ...owner }: { taskId: Id | null; topicId: Id | null; commitResume?: (write: (taskId: Id) => Session) => Session }, workspace: Workspace, input: NewSessionInput, cwd?: string, beforeDispatch?: () => void, confirmedEarly?: readonly Id[]): Promise<Session> {
     const purpose = publicMessagePurpose(input.purpose);
     const original = owner.taskId ? this.requireTask(owner.taskId) : undefined;
     const executor = taskExecutor(this.store, owner.taskId);
@@ -948,18 +961,18 @@ export class TasksFeature extends Feature<"canvases" | "config" | "mcp" | "remot
       }
     }
     check();
-    const deferredFirst = purpose === "inquiry" || purpose === "reopen" || images.length > 0;
+    const deferredFirst = !!commitResume || purpose === "inquiry" || purpose === "reopen" || images.length > 0;
     const firstMessagePurpose = input.text?.trim() || images.length ? purpose ?? "work" : undefined;
     const stopTiming = openingLead && firstMessagePurpose === "work" ? this.host.dispatchTiming.expectFirstWork({ kind: "lead", taskId: openingLead.id }) : undefined;
-    const session = await this.wrap(() => this.runtime.startSession({ ...owner, profileId: input.profileId, workspace, cwd, ...(input.text && !deferredFirst ? { text: input.text } : {}), options, resumeFrom, firstMessagePurpose, beforeDispatch: check, confirmedEarly })).catch((error: unknown) => {
+    const session = await this.wrap(() => this.runtime.startSession({ ...owner, profileId: input.profileId, workspace, cwd, ...(input.text && !deferredFirst ? { text: input.text } : {}), options, resumeFrom, commitResume, firstMessagePurpose, beforeDispatch: check, confirmedEarly })).catch((error: unknown) => {
       stopTiming?.();
       throw error;
     });
     if (deferredFirst && firstMessagePurpose) await this.f.sessions.sendMessage(session.id, input.text ?? "", images, [], { purpose: firstMessagePurpose, beforeDispatch: check, confirmedEarly });
     // The owner's updatedAt moves with its sessions so the board can sort by activity.
-    if (owner.taskId) this.publish({ type: "task.upserted", task: this.store.updateTask(owner.taskId, {}) });
+    if (session.taskId) this.publish({ type: "task.upserted", task: this.store.updateTask(session.taskId, {}) });
     else if (owner.topicId) this.publish({ type: "topic.upserted", topic: this.store.updateTopic(owner.topicId, {}) });
-    if (owner.taskId && purpose !== "inquiry" && (input.text?.trim() || images.length)) this.host.reportTaskExecutionStarted(owner.taskId);
+    if (session.taskId && purpose !== "inquiry" && (input.text?.trim() || images.length)) this.host.reportTaskExecutionStarted(session.taskId);
     return session;
   }
 

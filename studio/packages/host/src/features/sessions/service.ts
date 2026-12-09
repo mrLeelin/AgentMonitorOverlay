@@ -1,3 +1,4 @@
+import { inheritedClaudeEnv } from "../../runtime/claude/config-dir.js";
 import { resolve } from "node:path";
 import { inTurn, isCommon, type ModelOption, type PendingHandoff, type SubsessionNote, type SubsessionSetup, type Workspace, asyncAnswerText, composeAnnotationRefs, composeHandoffContext, composeRoleUpdate, formContent, type Attachment, type SessionOptions, type ProfileChoices, type ApprovalDecision, type Id, type QuestionAnswer, type QuestionReply, type Session, type SessionItem, type TerminalAttach } from "@amo-studio/protocol";
 import type { SendMode, SendOptions } from "../../runtime/runtime.js";
@@ -642,7 +643,8 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
       this.options.launcher.launch({
         command,
         cwd: s.cwd ?? ws?.path ?? process.cwd(),
-        env: { [TERMINAL_TOKEN_ENV]: info.token },
+        env: { ...inheritedClaudeEnv(process.env) as Record<string, string>, [TERMINAL_TOKEN_ENV]: info.token },
+        envMode: "replace",
         title: `AMO Studio · ${s.title || "会话"}`,
       });
       this.runtime.setWriter(sessionId, "terminal-shared");

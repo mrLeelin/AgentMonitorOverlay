@@ -1,3 +1,5 @@
+import { inheritedClaudeEnv } from "./claude/config-dir.js";
+
 // What the Host's own environment carries for itself and must not reach the models' processes, nor the commands they
 // run (2026-10-30, the user iterating AMO from the installed AMO): the installed Studio starts its Host with
 // ELECTRON_RUN_AS_NODE=1 — an agent's e2e run, `electron` or dev Studio then starts as plain Node ("bad option:
@@ -11,7 +13,7 @@ const HOST_ONLY = /^(ELECTRON_RUN_AS_NODE|AMO_STUDIO_.*|CODEX_WINDOWS_REGISTERED
 export const hostOnlyEnv = (key: string): boolean => HOST_ONLY.test(key);
 
 export function withoutHostEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-  return Object.fromEntries(Object.entries(env).filter(([k]) => !HOST_ONLY.test(k)));
+  return Object.fromEntries(Object.entries(inheritedClaudeEnv(env)).filter(([k]) => !HOST_ONLY.test(k)));
 }
 
 /**

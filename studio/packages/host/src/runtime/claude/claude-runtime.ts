@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { resolve as resolvePath } from "node:path";
-import { createSdkMcpServer, forkSession, getSessionInfo, getSessionMessages, query, renameSession, tool, type HookCallbackMatcher, type HookEvent, type SDKMessage, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
+import { createSdkMcpServer, deleteSession, forkSession, getSessionInfo, query, renameSession, tool, type HookCallbackMatcher, type HookEvent, type SDKMessage, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { inTurn, parseSlashCommand, type ApprovalDecision, type Attachment, type ChatSettings, type Id, type ModelOption, type ModelProfile, type ProfileChoices, type QuestionReply, type Session, type SessionItem, type SessionOptions, type UserDelivery, type SlashCommandList, type SlashCommandResult, type Workspace, type AccountUsage, type McpApply, type OutsideSessionList, type OutsideSessionPreview, type ContextBreakdown } from "@amo-studio/protocol";
 import { readChatSettings } from "../chat-settings.js";
 import { CLAUDE_BUILTIN_MODELS, CLAUDE_DEFAULT_PERMISSION, claudePermissionMode, claudePermissions } from "../choices.js";
@@ -31,7 +31,8 @@ import { askCommandList, askModels, CLI_SETTING_SOURCES, withTimeout } from "./p
 import { ClaudeSubagents } from "./subagents.js";
 import { firstLine } from "./tool-use.js";
 import { requireClaudeCode } from "./executable.js";
-import { handoffKey, hasTranscript, importTranscript, readTranscript, withConfigDir } from "./transcripts.js";
+import { handoffKey, hasTranscript, importTranscript, readTranscript } from "./transcripts.js";
+import { configuredClaudeDir, withConfigDir } from "./config-dir.js";
 import { ClaudeTurns } from "./turns.js";
 import { ClaudeUsageTracker } from "./usage-tracker.js";
 import { ClaudeAccounts } from "./accounts.js";
@@ -186,7 +187,7 @@ export class ClaudeRuntime extends RuntimeBase implements SessionRuntimeApi {
   constructor(private readonly options: ClaudeRuntimeOptions) {
     super(options.store, "claude", options.now, options.profiles);
     const env = options.baseEnv ?? process.env;
-    this.local = { dir: options.localClaudeHome ?? localClaudeHome(env), explicit: !!options.localClaudeHome || !!env.CLAUDE_CONFIG_DIR?.trim() };
+    this.local = { dir: options.localClaudeHome ?? localClaudeHome(env), explicit: !!options.localClaudeHome || !!configuredClaudeDir(env)?.trim() };
     this.core = {
       ...this.makeCore(),
       live: this.live,
@@ -298,10 +299,15 @@ export class ClaudeRuntime extends RuntimeBase implements SessionRuntimeApi {
   private async outsideSource(profileId: Id, ref: string) {
     const home = this.isSubscription(this.profile(profileId)) ? this.outsideHome() : null;
     if (!home) throw Object.assign(new Error("接续已有会话只能用 Claude 订阅（本机 Claude Code 的登录）"), { code: "bad_request" });
-    if (this.store.getKv(adoptedKey(ref)) || this.store.findSessionByRuntimeRef("claude", ref)) throw Object.assign(new Error("这个会话已经在 Studio 里了"), { code: "conflict" });
+    this.assertOutsideAvailable(ref);
     const info = await withConfigDir(home, () => getSessionInfo(ref));
     if (!info) throw Object.assign(new Error("找不到这个会话的对话记录（可能已被删除）"), { code: "not_found" });
+    this.assertOutsideAvailable(info.sessionId);
     return { home, info };
+  }
+
+  private assertOutsideAvailable(ref: string): void {
+    if (this.store.getKv(adoptedKey(ref)) || this.store.findSessionByRuntimeRef("claude", ref)) throw Object.assign(new Error("这个会话已经在 Studio 里了"), { code: "conflict" });
   }
 
   /**
@@ -314,30 +320,53 @@ export class ClaudeRuntime extends RuntimeBase implements SessionRuntimeApi {
     const { home, info } = await this.outsideSource(profile.id, ref);
     const original = (info.customTitle || info.summary || info.firstPrompt || "").trim().slice(0, 100);
     const title = (input.title?.trim() || original || "接续的会话").slice(0, 100);
-    const forked = await withConfigDir(home, () => { input.beforeStart?.(); return forkSession(ref, { title }); });
-    const session = this.createSession({
-      taskId: input.taskId,
-      topicId: input.topicId,
-      parentId: null,
-      kind: "main",
-      profileId: profile.id,
-      workspaceId: input.workspace.id,
-      title,
-      runtimeRef: forked.sessionId,
-      options: newChatOptions(this.store, input.taskId, profile.id, "claude", input.options),
+    input.beforeStart?.();
+    const forked = await withConfigDir(home, () => {
+      this.assertOutsideAvailable(info.sessionId);
+      return forkSession(info.sessionId, { title });
     });
-    rememberSessionLogin(this.store, session.id, home.login);
-    this.store.setKv(adoptedKey(ref), session.id);
-    const messages = await withConfigDir(home, () => getSessionMessages(forked.sessionId));
-    const compacted = messages.some(isCompactSummary);
-    const where = info.cwd && !sameFolder(info.cwd, input.workspace.path) ? `原来在 ${info.cwd} 里工作，接过来后在项目目录 ${input.workspace.path} 里继续。` : "";
-    const parts = [
-      `接续自 Studio 之外的会话「${original || ref}」（${ref.slice(0, 8)}）。原会话没有改动，这里是它的一份副本。`,
-      where,
-      compacted ? "原会话压缩过上下文：下面只有最后一次压缩之后的对话，模型那边也只记得压缩摘要和之后的内容。" : "",
-    ];
-    this.appendItem(session.id, { type: "notice", level: "info", message: parts.filter(Boolean).join("") });
-    importTranscript(this.core, session.id, input.workspace.path, messages.filter((m) => !isCompactSummary(m)));
+    let session: Session;
+    try {
+      const messages = await readTranscript(forked.sessionId, undefined, home);
+      if (!messages) throw new Error("找不到接续副本的对话记录，请重试。");
+      const compacted = messages.some(isCompactSummary);
+      const where = info.cwd && !sameFolder(info.cwd, input.workspace.path) ? `原来在 ${info.cwd} 里工作，接过来后在项目目录 ${input.workspace.path} 里继续。` : "";
+      const parts = [
+        `接续自 Studio 之外的会话「${original || ref}」（${ref.slice(0, 8)}）。原会话没有改动，这里是它的一份副本。`,
+        where,
+        compacted ? "原会话压缩过上下文：下面只有最后一次压缩之后的对话，模型那边也只记得压缩摘要和之后的内容。" : "",
+      ];
+      input.beforeStart?.();
+      const write = (taskId: Id | null) => {
+        this.assertOutsideAvailable(info.sessionId);
+        const imported = this.createSession({
+          taskId,
+          topicId: input.topicId,
+          parentId: null,
+          kind: "main",
+          profileId: profile.id,
+          workspaceId: input.workspace.id,
+          title,
+          runtimeRef: forked.sessionId,
+          options: newChatOptions(this.store, taskId, profile.id, "claude", input.options),
+        });
+        rememberSessionLogin(this.store, imported.id, home.login);
+        this.store.setKv(adoptedKey(info.sessionId), imported.id);
+        this.appendItem(imported.id, { type: "notice", level: "info", message: parts.filter(Boolean).join("") });
+        importTranscript(this.core, imported.id, input.workspace.path, messages.filter((m) => !isCompactSummary(m)));
+        return imported;
+      };
+      session = this.commitImport(() => input.commitResume
+        ? input.commitResume(write)
+        : this.store.transaction(() => write(input.taskId)));
+    } catch (error) {
+      // Only delete the new UUID returned by this fork, if no Studio session committed it.
+      if (forked.sessionId !== info.sessionId && !this.store.findSessionByRuntimeRef("claude", forked.sessionId)) {
+        try { await withConfigDir(home, () => deleteSession(forked.sessionId)); }
+        catch (cleanupError) { this.emit("log", `could not remove failed Claude import copy ${forked.sessionId}: ${String(cleanupError)}`); }
+      }
+      throw error;
+    }
     if (input.text) await this.sendMessage(session.id, input.text, [], { purpose: input.firstMessagePurpose, beforeDispatch: input.beforeDispatch, confirmedEarly: input.confirmedEarly });
     return this.store.getSession(session.id)!;
   }
@@ -716,11 +745,14 @@ export class ClaudeRuntime extends RuntimeBase implements SessionRuntimeApi {
     const env = agentNetworkEnv(this.store, { ...shellHelpEnv(this.store), ...claudeEnv(this.profile(session.profileId), this.options.providers, this.options.credentials, home, this.options.baseEnv), ...claudeAutoCompactEnv(this.store, session.profileId) });
     await this.close(sessionId);
     const ref = session.runtimeRef!;
-    const seen = hasTranscript(ref, home) ? (await readTranscript(ref, cwd, home)).length : 0;
-    this.store.setKv(handoffKey(sessionId), String(seen));
+    const present = hasTranscript(ref, home);
+    const messages = present ? await readTranscript(ref, cwd, home) : [];
+    if (!messages) throw new Error("转交时找不到 Claude 对话记录，请重试。");
+    // Legacy cursors used "0" for both an empty file and a session without a transcript.
+    this.store.setKv(handoffKey(sessionId), present && !messages.length ? "0:present" : String(messages.length));
     this.updateSession(sessionId, { writer: "terminal-handoff" });
     // The Claude Code the sessions run on, so the transcript format matches; never the "auto" permission mode.
-    const resume = hasTranscript(ref, home) ? `--resume ${ref}` : `--session-id ${ref}`;
+    const resume = present ? `--resume ${ref}` : `--session-id ${ref}`;
     return { command: `& '${exe.replace(/'/g, "''")}' ${resume} --permission-mode default`, cwd, env };
   }
 
@@ -729,16 +761,21 @@ export class ClaudeRuntime extends RuntimeBase implements SessionRuntimeApi {
     const session = this.requireSession(sessionId);
     if (session.writer !== "terminal-handoff") return session;
     const cwd = this.cwdOf(sessionId);
-    const seen = Number(this.store.getKv(handoffKey(sessionId))?.value ?? "0") || 0;
-    let added = 0;
+    const cursor = this.store.getKv(handoffKey(sessionId))?.value;
+    const seen = Number(cursor) || 0;
     const home = this.homeOf(sessionId);
-    if (cwd && session.runtimeRef && hasTranscript(session.runtimeRef, home)) {
-      const messages = await readTranscript(session.runtimeRef, cwd, home);
-      added = importTranscript(this.core, sessionId, cwd, messages.slice(seen));
+    const messages = session.runtimeRef ? await readTranscript(session.runtimeRef, cwd, home) : null;
+    if (!messages?.length && (seen > 0 || (!messages && cursor === "0:present"))) {
+      throw new Error("找不到完整的 Claude 对话记录，请恢复记录后重试收回。");
     }
-    this.store.setKv(handoffKey(sessionId), "");
-    this.appendItem(sessionId, { type: "notice", level: "info", message: added ? `已从终端收回，导入了终端里新增的 ${added} 条内容。` : "已从终端收回。" });
-    return this.updateSession(sessionId, { writer: "workbench" });
+    return this.commitImport(() => this.store.transaction(() => {
+      const current = this.requireSession(sessionId);
+      if (current.writer !== "terminal-handoff") return current;
+      const added = importTranscript(this.core, sessionId, cwd, messages?.slice(seen) ?? []);
+      this.store.setKv(handoffKey(sessionId), "");
+      this.appendItem(sessionId, { type: "notice", level: "info", message: added ? `已从终端收回，导入了终端里新增的 ${added} 条内容。` : "已从终端收回。" });
+      return this.updateSession(sessionId, { writer: "workbench" });
+    }));
   }
 
   async attachInfo(): Promise<{ url: string; token: string; threadId: string }> {
