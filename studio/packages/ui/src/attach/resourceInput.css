@@ -20,6 +20,16 @@
 .resource-remove { flex: none; width: 18px; height: 20px; display: inline-flex; align-items: center; justify-content: center; padding: 0; border: none; border-radius: 3px; background: none; color: var(--text-faint); font-size: 16px; cursor: pointer; }
 .resource-remove:hover:not(:disabled) { color: var(--text); background: var(--panel-raised); }
 .resource-atom:hover { border-color: var(--border-strong); }
+/* A file reads like the sent bubble's file link (attach.css .msg-files): icon, link colour, soft underline; × only on hover. 2026-12-09 */
+.resource-atom.resource-file { height: 22px; gap: 1px; margin: 0 2px; padding: 0; border: none; border-radius: 3px; background: none; vertical-align: baseline; color: var(--chat-file-link, var(--chat-brand, var(--primary))); }
+.resource-file .resource-open { gap: 4px; font-size: inherit; }
+.resource-file .file-link-icon { flex: none; margin: 0; color: var(--chat-file-icon, var(--chat-dim, var(--text-dim))); }
+.resource-file .resource-label { text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 45%, transparent); text-underline-offset: 3px; text-decoration-thickness: 1px; }
+.resource-file:hover .resource-label { text-decoration-color: currentColor; }
+/* Opacity, not display: the × keeps its room so the line does not shift when it shows. */
+.resource-file .resource-remove { width: 16px; height: 18px; opacity: 0; }
+.resource-file:hover .resource-remove, .resource-file .resource-remove:focus-visible { opacity: 1; }
+.resource-atom.resource-file[data-state="failed"] { color: var(--error-text); }
 .resource-state { flex: none; color: var(--text-dim); font-size: 10px; }
 .resource-atom[data-state="uploading"] img { opacity: .5; }
 .resource-atom[data-state="failed"] { border-color: var(--error); }

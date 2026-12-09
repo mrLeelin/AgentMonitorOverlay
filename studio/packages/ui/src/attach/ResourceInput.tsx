@@ -50,6 +50,25 @@ export interface ResourceInputProps {
 }
 
 interface Snapshot { text: string; start: number; end: number }
+const SVG_NS = "http://www.w3.org/2000/svg";
+/** IconFileSolid (icons.tsx) built as DOM: the atoms live outside React. Keep the paths in step with it. */
+function fileIcon(): SVGSVGElement {
+  const svg = document.createElementNS(SVG_NS, "svg");
+  svg.setAttribute("class", "file-link-icon");
+  svg.setAttribute("width", "13");
+  svg.setAttribute("height", "13");
+  svg.setAttribute("viewBox", "0 0 16 16");
+  svg.setAttribute("fill", "currentColor");
+  svg.setAttribute("aria-hidden", "true");
+  for (const [d, opacity] of [["M4.3 1.5H9V4.5A1 1 0 0 0 10 5.5H13V13.2A1.3 1.3 0 0 1 11.7 14.5H4.3A1.3 1.3 0 0 1 3 13.2V2.8A1.3 1.3 0 0 1 4.3 1.5Z", null], ["M10 1.5L13 4.5H10.5A.5.5 0 0 1 10 4V1.5Z", "0.55"]] as const) {
+    const path = document.createElementNS(SVG_NS, "path");
+    path.setAttribute("d", d);
+    if (opacity) path.setAttribute("fill-opacity", opacity);
+    svg.append(path);
+  }
+  return svg;
+}
+
 const atomToken = (node: Node): string | undefined => node instanceof HTMLElement ? node.dataset.resourceToken : undefined;
 
 /** Only text and our resource tokens are stored; pasted markup never becomes part of the draft. */
@@ -248,6 +267,9 @@ export function ResourceInput(props: ResourceInputProps) {
         image.alt = "";
         image.draggable = false;
         open.append(image);
+      } else if (next.kind === "file") {
+        // Same icon as a sent message's file link (IconFileSolid), so the draft reads like the bubble (2026-12-09).
+        open.append(fileIcon());
       } else {
         const icon = document.createElement("span");
         icon.className = "resource-kind";
