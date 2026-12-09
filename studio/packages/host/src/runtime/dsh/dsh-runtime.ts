@@ -153,6 +153,8 @@ interface Live {
   /** Model and effort last set on the DSH session. */
   applied: { model?: string; effort?: string };
   inflight: boolean;
+  /** Counts the prompts of this process: 停止's timer belongs to the one that was stopped. */
+  turnSeq: number;
   /**
    * Messages sent while a turn runs (their rows `waiting`), sent together when it ends — also after 停止, as Claude's
    * and Codex's are (2026-11-02, plans/done/send-now.md). An error, the process going or archiving makes them 没送到.
@@ -628,7 +630,8 @@ export class DshRuntime extends RuntimeBase implements SessionRuntimeApi {
     // 停止's fallback (2026-11-04): a DSH stuck in a command or a model call that does not end the prompt has its
     // process closed; what waited for the turn becomes 没送到 (a process that had to be killed may be stuck again).
     const grace = this.options.stopGraceMs ?? STOP_GRACE_MS;
-    this.armStopGrace(sessionId, grace, () => this.live.get(sessionId) === live && live.inflight, () => {
+    const turn = live.turnSeq;
+    this.armStopGrace(sessionId, grace, () => this.live.get(sessionId) === live && live.inflight && live.turnSeq === turn, () => {
       live.killedOnStop = true;
       this.appendItem(sessionId, { type: "notice", level: "warning", message: `点了停止 ${Math.round(grace / 1000)} 秒后 DSH 还没停下（它可能卡在某个命令上），Studio 关掉了它的进程。发一条消息即可接着对话。` }, { method: "dsh/stop", ...live.transcript.turnRef() });
       live.conn.kill();
@@ -835,7 +838,7 @@ export class DshRuntime extends RuntimeBase implements SessionRuntimeApi {
   }
 
   private adopt(session: Session, conn: AcpConnection, applied: Live["applied"], permission: DshPermissionMode, images: boolean, model: string | undefined, amoMcp: HttpMcpLaunch | null): Live {
-    const live: Live = { conn, acpId: session.runtimeRef!, permission, applied, inflight: false, queue: [], images, model, transcript: new DshTranscript(this.makeCore(), session.id, this.folderOf(session.id), this.subagents), waiting: new Map(), idleTimer: null, measuredAt: 0, auto: null, mcpKey: "", amoMcp };
+    const live: Live = { conn, acpId: session.runtimeRef!, permission, applied, inflight: false, turnSeq: 0, queue: [], images, model, transcript: new DshTranscript(this.makeCore(), session.id, this.folderOf(session.id), this.subagents), waiting: new Map(), idleTimer: null, measuredAt: 0, auto: null, mcpKey: "", amoMcp };
     this.live.set(session.id, live);
     this.goalBridges.get(conn)?.bind(live.acpId, conn.pid);
     this.pollGoal(session.id, live);
@@ -1074,6 +1077,7 @@ export class DshRuntime extends RuntimeBase implements SessionRuntimeApi {
 
   private async prompt(sessionId: Id, live: Live, text: string, images: readonly ImageBlock[] = [], sent: readonly Id[] = [], beforeDispatch?: () => void, confirmedEarly?: readonly Id[]): Promise<void> {
     live.inflight = true;
+    live.turnSeq++;
     live.killedOnStop = false;
     if (live.idleTimer) clearTimeout(live.idleTimer);
     await this.applyOptions(sessionId, live).catch((err: unknown) => this.emit("log", `dsh set options failed for ${sessionId}: ${String(err)}`));

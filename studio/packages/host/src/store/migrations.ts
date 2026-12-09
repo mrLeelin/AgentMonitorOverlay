@@ -656,4 +656,10 @@ export const MIGRATIONS: readonly Migration[] = [
     PRIMARY KEY(project_id, item_id)
   );
   `,
+  // 56: Cold recovery only needs the few unfinished items, in session sequence order.
+  // Keep this predicate in sync with Store.listUnfinishedItems so SQLite can use the partial index.
+  `
+  CREATE INDEX IF NOT EXISTS items_unfinished ON items (session_id, seq)
+  WHERE json_extract(body, '$.state') IN ('pending', 'running') OR json_extract(body, '$.streaming') = 1 OR json_extract(body, '$.status') = 'running' OR json_extract(body, '$.delivery') = 'waiting';
+  `,
 ];

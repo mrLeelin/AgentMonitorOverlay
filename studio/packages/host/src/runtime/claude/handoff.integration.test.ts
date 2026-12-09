@@ -123,5 +123,6 @@ describe("Claude terminal handoff", () => {
     await expect(service.sessions.terminal(s.id, true)).rejects.toMatchObject({ code: "conflict" });
     expect(session(s.id).writer).toBe("workbench");
     await claude.interrupt(s.id);
+    await until(() => session(s.id).status === "idle", "interrupted turn settled");
   }, 120_000);
 });

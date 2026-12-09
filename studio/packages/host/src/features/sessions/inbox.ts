@@ -267,11 +267,17 @@ export class SessionInbox extends Feature<"sharedContext"> {
       this.again.add(sessionId);
       return running;
     }
-    const p = this.deliver(sessionId, withTurn).finally(() => {
+    // Reconcile and runtime dispatch can publish events synchronously that trigger another flush.
+    let start!: () => void;
+    const delivery = new Promise<void>((resolve, reject) => {
+      start = () => { void this.deliver(sessionId, withTurn).then(resolve, reject); };
+    });
+    const p = delivery.finally(() => {
       this.flushing.delete(sessionId);
       if (this.again.delete(sessionId)) void this.flush(sessionId).catch(() => undefined);
     });
     this.flushing.set(sessionId, p);
+    start();
     return p;
   }
 

@@ -201,6 +201,28 @@ describe("ClaudeRuntime", () => {
     await until(() => agentTexts(s.id).includes("MOCK: after stuck"), "reply after the forced stop");
   }, 120_000);
 
+  it("an old stop timer does not close the process of the next turn started right after the stop", async () => {
+    const s = await runtime.startSession({ taskId: task.id, topicId: null, profileId: "claude-mock", workspace, text: "[[slow]]" });
+    await until(() => status(s.id) === "running" && items(s.id).some((i) => i.type === "agent"), "slow reply started");
+    const internals = runtime as unknown as { options: { stopGraceMs?: number } };
+    internals.options.stopGraceMs = 1000;
+    try {
+      await runtime.interrupt(s.id);
+      await until(() => status(s.id) === "idle", "stopped by the CLI");
+      await runtime.sendMessage(s.id, "[[slow]]");
+      await until(() => status(s.id) === "running" && items(s.id).filter((i) => i.type === "turn").length === 2, "second turn running");
+      // The first stop's timer is due 1 s after the stop: it must leave the second turn (and its process) alone.
+      await new Promise((r) => setTimeout(r, 1800));
+      expect(status(s.id)).toBe("running");
+      expect(items(s.id).some((i) => i.type === "notice" && i.message.includes("Studio 关掉了它的进程"))).toBe(false);
+      await until(() => status(s.id) === "idle", "second turn completed", 20_000);
+      expect(items(s.id).filter((i) => i.type === "turn").map((i) => (i.type === "turn" ? i.state : ""))).toEqual(["interrupted", "completed"]);
+      expect(items(s.id).some((i) => i.type === "error" || (i.type === "notice" && i.message.includes("Studio 关掉了它的进程")))).toBe(false);
+    } finally {
+      delete internals.options.stopGraceMs;
+    }
+  }, 120_000);
+
   // 立即发送 (2026-11-02). The mock's [[slow]] reply is 40 words over 6 s: a cut one has fewer.
   const userItem = (sessionId: string, text: string) => items(sessionId).find((i): i is Extract<SessionItem, { type: "user" }> => i.type === "user" && i.text === text);
   const slowWords = (sessionId: string) => Math.max(0, ...items(sessionId).filter((i): i is Extract<SessionItem, { type: "agent" }> => i.type === "agent" && i.markdown.startsWith("slow")).map((i) => i.markdown.split(" ").length));
@@ -231,17 +253,23 @@ describe("ClaudeRuntime", () => {
 
   // 问题 #16 (2026-11-03): as a `priority: "now"` message it waited out a shell command that had run a second or two.
   it("立即发送 from the composer while a shell command has run a while: the turn gives way at once", async () => {
-    const s = await runtime.startSession({ taskId: task.id, topicId: null, profileId: "claude-mock", workspace, text: "[[shell: sleep 30]]" });
-    await until(() => status(s.id) === "awaiting-approval" || items(s.id).some((i) => i.type === "tool" && i.status === "running"), "the command asked for or running");
-    const approval = items(s.id).find((i) => i.type === "approval");
+    const ready = join(wsDir, "send-now-ready");
+    const finished = join(wsDir, "send-now-finished");
+    writeFileSync(join(wsDir, "send-now-wait.cjs"), "const fs = require('node:fs'); fs.writeFileSync('send-now-ready', 'ready'); setTimeout(() => fs.writeFileSync('send-now-finished', 'finished'), 30000);\n");
+    const s = await runtime.startSession({ taskId: task.id, topicId: null, profileId: "claude-mock", workspace, text: "[[shell: node send-now-wait.cjs]]" });
+    // A running tool row can show before its approval row: wait for this session's pending approval, or the fixture's ready file.
+    const pending = () => items(s.id).find((i) => i.type === "approval" && i.state === "pending");
+    await until(() => !!pending() || existsSync(ready), "the command asked for or started");
+    const approval = pending();
     if (approval?.type === "approval") await runtime.respondApproval(s.id, approval.approvalId, "accept");
-    await until(() => items(s.id).some((i) => i.type === "tool" && i.status === "running"), "the command running");
+    await until(() => existsSync(ready) && items(s.id).some((i) => i.type === "tool" && i.status === "running"), "the command running");
     await new Promise((r) => setTimeout(r, 4000));
     const sent = Date.now();
     expect((await runtime.sendMessage(s.id, "while it sleeps", [], { now: true })).mode).toBe("queue");
     await until(() => agentTexts(s.id).includes("MOCK: while it sleeps") && status(s.id) === "idle", "answered at once", 15_000);
     expect(Date.now() - sent).toBeLessThan(10_000);
     expect(items(s.id).find((i) => i.type === "tool")).toMatchObject({ status: "failed" });
+    expect(existsSync(finished)).toBe(false);
   }, 120_000);
 
   it("停止 with a message waiting: the turn stops and the waiting message runs next (as the CLI's esc does)", async () => {

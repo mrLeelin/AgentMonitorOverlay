@@ -117,6 +117,8 @@ interface Live {
   mcpKey: string;
   amoMcp: HttpMcpLaunch | null;
   inflight: boolean;
+  /** Counts the prompts of this process: 停止's timer belongs to the one that was stopped. */
+  turnSeq: number;
   stopping: "user" | "send-now" | null;
   queue: Queued[];
   waiting: Map<string, WaitingApproval>;
@@ -574,6 +576,7 @@ export class AntigravityRuntime extends RuntimeBase implements SessionRuntimeApi
       mcpKey,
       amoMcp,
       inflight: false,
+      turnSeq: 0,
       stopping: null,
       queue: [],
       waiting: new Map(),
@@ -812,6 +815,7 @@ export class AntigravityRuntime extends RuntimeBase implements SessionRuntimeApi
     for (const id of itemIds) this.assertCurrentMessage(sessionId, id, confirmedEarly);
 
     live.inflight = true;
+    live.turnSeq++;
     live.stopping = null;
     live.transcript.openTurn();
     for (const id of itemIds.filter((id) => id.startsWith("bot-request:") || id.startsWith("lead-input-"))) {
@@ -930,10 +934,11 @@ export class AntigravityRuntime extends RuntimeBase implements SessionRuntimeApi
     live.stopping = "user";
     for (const w of [...live.waiting.values()]) this.settleWaiting(sessionId, live, w, "cancelled");
     live.conn.notify("session/cancel", { sessionId: live.acpId });
+    const turn = live.turnSeq;
     this.armStopGrace(
       sessionId,
       this.options.stopGraceMs ?? STOP_GRACE_MS,
-      () => this.live.get(sessionId) === live && live.inflight,
+      () => this.live.get(sessionId) === live && live.inflight && live.turnSeq === turn,
       () => {
         live.conn.kill();
       },

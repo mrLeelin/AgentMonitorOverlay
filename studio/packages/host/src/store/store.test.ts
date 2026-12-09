@@ -112,6 +112,44 @@ describe("Store", () => {
     expect(makeStore(path).schemaVersion()).toBe(MIGRATIONS.length);
   });
 
+  it("indexes unfinished items when reopening a v55 database without changing its history", () => {
+    const path = tempDbPath();
+    const old = makeStore(path);
+    old.db.exec("DROP INDEX IF EXISTS items_unfinished; DELETE FROM schema_migrations WHERE version >= 56;");
+    expect(old.schemaVersion()).toBe(55);
+    const { main, other } = seed(old);
+    const base = { sessionId: main.id, createdAt: "2026-10-12T10:00:00.000Z" };
+    const turn = old.appendItem({ ...base, id: "turn", type: "turn", turnId: "t", state: "running", startedAt: base.createdAt });
+    const finished = old.appendItem({ ...base, id: "finished", type: "agent", markdown: "done", streaming: false });
+    const question = old.appendItem({ ...base, id: "question", type: "question", source: "codex-async", questions: [], state: "pending" });
+    const agent = old.appendItem({ ...base, id: "agent", type: "agent", markdown: "partial", streaming: true });
+    const tool = old.appendItem({ ...base, id: "tool", type: "tool", name: "read", summary: "reading", status: "running" });
+    const queued = old.appendItem({ ...base, id: "queued", type: "user", text: "next", delivery: "waiting" });
+    const unrelated = old.appendItem({ ...base, sessionId: other.id, id: "unrelated", type: "user", text: "other", delivery: "waiting" });
+    const unfinished = [turn, question, agent, tool, queued];
+    expect(old.listUnfinishedItems(main.id)).toEqual(unfinished);
+    open.pop()!.close();
+
+    const migrated = makeStore(path);
+    expect(migrated.schemaVersion()).toBe(MIGRATIONS.length);
+    expect(migrated.db.prepare("SELECT partial FROM pragma_index_list('items') WHERE name = 'items_unfinished'").get()).toEqual({ partial: 1 });
+    expect(migrated.listItems(main.id)).toEqual([turn, finished, question, agent, tool, queued]);
+    expect(migrated.listUnfinishedItems(main.id)).toEqual(unfinished);
+    expect(migrated.listUnfinishedItems(other.id)).toEqual([unrelated]);
+    const updated = migrated.replaceItem({ ...finished, type: "agent", streaming: true, markdown: "continuing" });
+    migrated.replaceItem({ ...queued, type: "user", delivery: "unsent", text: "next" });
+    const remaining = [turn, updated, question, agent, tool];
+    expect(migrated.listUnfinishedItems(main.id)).toEqual(remaining);
+    const history = migrated.listItems(main.id);
+    open.pop()!.close();
+
+    const reopened = makeStore(path);
+    expect(reopened.schemaVersion()).toBe(MIGRATIONS.length);
+    expect(reopened.db.prepare("SELECT total_changes() AS n").get()).toEqual({ n: 0 });
+    expect(reopened.listItems(main.id)).toEqual(history);
+    expect(reopened.listUnfinishedItems(main.id)).toEqual(remaining);
+  });
+
   it("recovers pending Plane intakes and only the current outstanding feedback from v48", () => {
     const path = tempDbPath();
     const old = makeStore(path);

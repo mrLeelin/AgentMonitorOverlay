@@ -278,6 +278,30 @@ describe("AntigravityRuntime lifecycle (mock ACP)", () => {
     expect(store.getSession(session.id)?.status).toBe("idle");
   });
 
+  it("an old stop timer does not kill the next turn started right after the stop; a turn that ignores stop is still killed", async () => {
+    const { store, ws, task, runtime } = setup();
+    (runtime as unknown as { options: { stopGraceMs?: number } }).options.stopGraceMs = 300;
+    const states = (id: string) => store.listItems(id).filter((i) => i.type === "turn").map((i) => (i.type === "turn" ? i.state : ""));
+    const session = await runtime.startSession({ taskId: task.id, topicId: null, profileId: "antigravity", workspace: ws, text: "先等待 [[hold]]" });
+    await waitFor(() => store.listItems(session.id).some((i) => i.type === "tool" && i.status === "running"));
+    await runtime.interrupt(session.id);
+    await waitFor(() => store.getSession(session.id)?.status === "idle");
+    await runtime.sendMessage(session.id, "再等待 [[hold]]");
+    await waitFor(() => store.listItems(session.id).filter((i) => i.type === "tool" && i.status === "running").length === 1);
+    await new Promise((r) => setTimeout(r, 700));
+    // The first stop's timer has fired by now: it must not have touched the second turn's process.
+    expect(store.getSession(session.id)?.status).toBe("running");
+    expect(states(session.id)).toEqual(["interrupted", "running"]);
+
+    // A turn that really ignores stop is still killed after the grace.
+    const live = (runtime as unknown as { live: Map<string, { conn: { notify: (...a: unknown[]) => void } }> }).live.get(session.id)!;
+    live.conn.notify = () => undefined;
+    await runtime.interrupt(session.id);
+    await waitFor(() => store.getSession(session.id)?.status === "idle");
+    expect(states(session.id)).toEqual(["interrupted", "interrupted"]);
+    expect(store.listItems(session.id).some((i) => i.type === "error")).toBe(false);
+  });
+
   it("connects to AMO HTTP MCP with per-session identity, including permission requests from lead sessions", async () => {
     const root = mkdtempSync(join(tmpdir(), "amo-studio-test-agy-mcp-"));
     const wsDir = join(root, "ws");

@@ -23,6 +23,13 @@ export interface SessionState {
   reviewTurns: Set<string>;
   /** thread/compact/start ran and its turn is not over: Codex takes no turn/steer in it (activeTurnNotSteerable, 2026-11-17). */
   compacting: boolean;
+  /**
+   * thread/resume reported the thread active but named no turn in progress (a Host that took over a running app-server):
+   * the turn is confirmed again (thread/read) before anything acts on activeTurnId. Cleared by turn/started and turn/completed.
+   */
+  unconfirmedActive: boolean;
+  /** Counts turn/started and turn/completed: a restore that finished after one saw an older state and leaves activeTurnId to the events. */
+  turnEvents: number;
   /** notice key -> its item, for the turn in progress (repeats update the row) */
   notices: Map<string, Id>;
   /** The turn whose item shows a retry (cleared when the model answers). */
@@ -42,7 +49,7 @@ export interface SessionState {
 }
 
 export function newSessionState(): SessionState {
-  return { activeTurnId: null, items: new Map(), text: new Map(), turns: new Map(), reasoning: new Map(), reviewTurns: new Set(), compacting: false, notices: new Map(), retrying: null, callFirstAt: null, sent: new Map() };
+  return { activeTurnId: null, items: new Map(), text: new Map(), turns: new Map(), reasoning: new Map(), reviewTurns: new Set(), compacting: false, unconfirmedActive: false, turnEvents: 0, notices: new Map(), retrying: null, callFirstAt: null, sent: new Map() };
 }
 
 export interface PendingApproval {

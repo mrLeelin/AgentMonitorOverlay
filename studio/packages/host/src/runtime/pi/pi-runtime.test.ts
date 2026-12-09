@@ -195,6 +195,48 @@ describe("Pi sessions against a subprocess RPC peer", () => {
     await expect(runtime.sendMessage(s.id, "read-only question", [], { purpose: "inquiry" })).rejects.toThrow(/Pi/);
   });
 
+  // 停止's grace timer belongs to the turn that was stopped. Both cases use stopGraceMs 300 on the real mock process.
+  const stopNotices = (s: Session) => rows(s).filter((i) => i.type === "notice" && i.message.includes("未在停止期限内"));
+  const setGrace = (ms: number) => { (runtime as unknown as { options: { stopGraceMs?: number } }).options.stopGraceMs = ms; };
+
+  it("an old stop timer does not close the next turn started right after the stop", async () => {
+    setGrace(300);
+    const s = await start("first [[hold]]");
+    await runtime.interrupt(s.id); await ended(s);
+    await runtime.sendMessage(s.id, "second [[hold]]");
+    await new Promise((r) => setTimeout(r, 700));
+    expect(stopNotices(s)).toHaveLength(0);
+    expect(store.getSession(s.id)?.status).toBe("running");
+    await runtime.interrupt(s.id); await ended(s);
+    expect(stopNotices(s)).toHaveLength(0);
+    expect(rows(s).filter((i) => i.type === "turn").map((i) => i.state)).toEqual(["interrupted", "interrupted"]);
+  });
+
+  it("a stop answered late does not abort the next turn, and a turn that ignores stop is still closed", async () => {
+    setGrace(300);
+    const s = await start("first [[hold]]");
+    const live = (runtime as unknown as { live: Map<string, { conn: { request: (type: string, ...rest: unknown[]) => Promise<unknown> } }> }).live.get(s.id)!;
+    const request = live.conn.request.bind(live.conn);
+    let releaseClear!: () => void;
+    live.conn.request = (type, ...rest) => type === "clear_queue" ? new Promise((r) => { releaseClear = () => r({}); }) : request(type, ...rest);
+    const stopping = runtime.interrupt(s.id);
+    await until(() => !!releaseClear);
+    // The turn ends by itself while Studio still waits on clear_queue, and the next one starts.
+    await request("abort"); await ended(s);
+    live.conn.request = request;
+    await runtime.sendMessage(s.id, "second [[hold]]");
+    releaseClear(); await stopping;
+    await new Promise((r) => setTimeout(r, 700));
+    expect(store.getSession(s.id)?.status).toBe("running");
+    expect(stopNotices(s)).toHaveLength(0);
+
+    // A turn that really ignores stop: the fallback still closes it.
+    live.conn.request = (type, ...rest) => type === "abort" || type === "clear_queue" ? Promise.resolve({}) : request(type, ...rest);
+    await runtime.interrupt(s.id);
+    await until(() => stopNotices(s).length === 1);
+    await ended(s);
+  });
+
   it("a stop during cold recovery prevents the waiting send from reaching Pi", async () => {
     const s = await start("one"); await ended(s);
     await runtime.closeAll();

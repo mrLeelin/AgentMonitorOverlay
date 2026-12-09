@@ -516,7 +516,9 @@ export class ClaudeRuntime extends RuntimeBase implements SessionRuntimeApi {
     live.interrupted = true;
     this.asks.declineAll(live);
     const grace = this.options.stopGraceMs ?? STOP_GRACE_MS;
-    const stillRunning = () => this.live.get(sessionId) === live && live.running && !live.finished;
+    // The timer belongs to the turn that was stopped: a message sent right after the stop starts another in this process.
+    const turnId = live.turn?.id;
+    const stillRunning = () => this.live.get(sessionId) === live && live.running && !live.finished && live.turn?.id === turnId;
     this.armStopGrace(sessionId, grace, stillRunning, () => {
       this.appendItem(sessionId, { type: "notice", level: "warning", message: `点了停止 ${Math.round(grace / 1000)} 秒后 Claude 还没停下（它可能卡在某个命令或文件操作上），Studio 关掉了它的进程。发一条消息即可接着对话。` });
       void this.close(sessionId);

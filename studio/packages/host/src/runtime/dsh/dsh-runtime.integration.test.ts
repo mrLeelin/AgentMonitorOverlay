@@ -9,6 +9,7 @@ import { startHost, type RunningHost } from "../../host-process.js";
 import { bindLeadFixture, startLeadFixture } from "../../features/botleads/lead.test-support.js";
 import { amoToolsFor } from "../../mcp/tools.js";
 import { registerPlaneSharedUnity } from "../../store/plane-bot.js";
+import { AcpConnection } from "../acp/connection.js";
 import { FakeServers } from "../codex/fake-servers.test-support.js";
 import { StaticCredentialReader } from "../credentials.js";
 import type { FolderAccess } from "./folder-access.js";
@@ -210,8 +211,15 @@ describe("DSH runtime", () => {
     const draft = host.service.sharedContext.save(lead.id, { rootTaskId: top.id, baseRevision: 0, title: "共同需求", body: "共同需求正文", changeNote: "初版", sources: [{ kind: "user_requirement", source: "用户" }] });
     host.service.sharedContext.publishVersion(lead.id, draft.id, draft.revision);
     const [binding] = host.service.sharedContext.apply(lead.id, { contextId: draft.id, version: 1, taskIds: [s.taskId!] });
-    await until(() => received.mock.calls, (calls) => calls.some(([id, body]) => id === s.id && body.includes(`[AMO_SHARED_CONTEXT:${binding!.id}]`) && body.includes("共同需求正文")));
+    const reference = `[AMO_SHARED_CONTEXT:${binding!.id}]`;
+    const delivered = () => received.mock.calls.filter(([id, body]) => id === s.id && body.includes(reference));
+    await until(delivered, (calls) => calls.length > 0);
     await idle(host, s.id);
+    expect(delivered()).toHaveLength(1);
+    const [, body] = delivered()[0]!;
+    expect(body).toContain(JSON.stringify({ contextId: draft.id, version: 1 }));
+    expect(body).toContain("context_get");
+    expect(replies(await items(host, s.id))).toContain(`MOCK-DSH: ${body}`);
   });
 
   it("rechecks queued DSH inquiry intent at the actual prompt after send-now interrupts writable work", async () => {
@@ -502,6 +510,50 @@ describe("DSH runtime", () => {
     await call(host, "PUT", "/api/mcp", { choices: { figmaMcpRelay: false } });
     const s = await newSession();
     await idle(host, s.id);
+  });
+
+  it.each(["amo", "unrecognized"] as const)("rejects ACP startup with %s without sending a prompt", async (failure) => {
+    const host = await boot();
+    const url = "https://fake-acp.invalid/mcp-failure";
+    const original = AcpConnection.prototype.request;
+    const request = vi.spyOn(AcpConnection.prototype, "request").mockImplementation(function (this: AcpConnection, method, params, timeout) {
+      if (method === "session/new") {
+        const open = params as { cwd: string; mcpServers: Array<{ name: string; url: string }> };
+        const server = failure === "amo" ? { ...open.mcpServers[0], url } : { name: "invalid-command", command: "relative" };
+        params = { ...open, mcpServers: [server] };
+      }
+      return original.call(this, method, params, timeout);
+    });
+    try {
+      const expected = { amo: "MCP「amo」", unrecognized: "Invalid params" };
+      await expect(start(host, "never sent")).rejects.toThrow(expected[failure]);
+      expect(request.mock.calls.filter(([m]) => m === "session/new")).toHaveLength(1);
+      expect(request.mock.calls.filter(([m]) => m === "session/prompt")).toHaveLength(0);
+    } finally {
+      request.mockRestore();
+    }
+  });
+
+  it("rejects managed work when the AMO catalog lacks task_submit_result", async () => {
+    const host = await boot();
+    const s = await start(host, "");
+    const { store } = host.service;
+    const top = store.createTask({ title: "主控", workspaceId: s.workspaceId, lead: true });
+    host.service.tasks.updateTask(s.taskId!, { managerTaskId: top.id, topicId: store.getTask(top.id)!.topicId });
+    const realFetch = globalThis.fetch;
+    const catalog = vi.spyOn(globalThis, "fetch").mockImplementation((url, init) =>
+      String(url).endsWith("/mcp") && JSON.parse(String(init?.body)).method === "tools/list"
+        ? Promise.resolve(Response.json({ result: { tools: [{ name: "task_get" }] } }))
+        : realFetch(url, init),
+    );
+    const request = vi.spyOn(AcpConnection.prototype, "request");
+    try {
+      await expect(call(host, "POST", `/api/sessions/${s.id}/messages`, { text: "work" })).rejects.toThrow(/交付工具检查未通过.*task_submit_result/);
+      expect(request.mock.calls.filter(([m]) => m === "session/prompt")).toHaveLength(0);
+    } finally {
+      catalog.mockRestore();
+      request.mockRestore();
+    }
   });
 
   it("reports an unavailable MCP by name on the next launch after settings change", async () => {
@@ -869,7 +921,7 @@ describe("DSH runtime", () => {
     const lost = userRow(await items(host, s.id), "第二件事")!;
     expect(lost.delivery).toBe("unsent");
     expect(await call<{ mode: string }>(host, "POST", `/api/sessions/${s.id}/items/${lost.id}/resend`)).toMatchObject({ mode: "start" });
-    await until(() => items(host, s.id), (l) => replies(l).includes("MOCK-DSH: 第二件事"));
+    await until(() => items(host, s.id), (l) => replies(l).some((r) => r.startsWith("MOCK-DSH:") && r.endsWith("第二件事")));  // the worktree rule is prepended to the prompt
     await idle(host, s.id);
     // The same row went again: no second copy.
     expect((await items(host, s.id)).filter((i) => i.type === "user" && i.text === "第二件事")).toHaveLength(1);
@@ -888,6 +940,37 @@ describe("DSH runtime", () => {
     expect(userRow(list, "第三件事")).toMatchObject({ delivery: "unsent" });
     // Failure, a resend and forced CLI shutdown share this case; BelowNormal runs can cross Vitest's 5 s default.
   }, 15_000);
+
+  it("an old stop timer does not close the process of a turn started right after the stop (停止 fallback is per turn)", async () => {
+    const host = await boot({ stopGraceMs: 300 });
+    const s = await start(host, "[[slow]]");
+    await until(() => items(host, s.id), (l) => l.some((i) => i.type === "tool"), 4000);
+    await call(host, "POST", `/api/sessions/${s.id}/interrupt`);
+    await until(() => status(host, s.id), (v) => v === "idle", 4000);
+    await call(host, "POST", `/api/sessions/${s.id}/messages`, { text: "[[slow]]" });
+    await until(() => items(host, s.id), (l) => l.filter((i) => i.type === "tool").length === 2, 4000);
+    // The first stop's timer fires at 300 ms: the second turn must still be running afterwards, with no notice.
+    await new Promise((r) => setTimeout(r, 800));
+    expect(await status(host, s.id)).toBe("running");
+    expect((await items(host, s.id)).some((i) => i.type === "notice" && i.message.includes("DSH 还没停下"))).toBe(false);
+    // It stops normally on its own stop, and the session carries on.
+    await call(host, "POST", `/api/sessions/${s.id}/interrupt`);
+    await idle(host, s.id);
+    const list = await items(host, s.id);
+    expect(list.filter((i) => i.type === "turn").map((i) => (i.type === "turn" ? i.state : ""))).toEqual(["interrupted", "interrupted"]);
+    expect(list.some((i) => i.type === "notice" && i.message.includes("DSH 还没停下"))).toBe(false);
+    expect(list.some((i) => i.type === "error")).toBe(false);
+    // A turn that really ignores stop is still closed by the fallback, and the session carries on after it.
+    await call(host, "POST", `/api/sessions/${s.id}/messages`, { text: "[[stuck]]" });
+    await until(() => items(host, s.id), (l) => l.filter((i) => i.type === "tool").length === 3, 4000);
+    await call(host, "POST", `/api/sessions/${s.id}/interrupt`);
+    await until(() => status(host, s.id), (v) => v === "idle", 6000);
+    const stuck = await items(host, s.id);
+    expect(stuck.filter((i) => i.type === "turn").at(-1)).toMatchObject({ state: "interrupted" });
+    expect(stuck.filter((i) => i.type === "notice" && i.message.includes("DSH 还没停下"))).toHaveLength(1);
+    await call(host, "POST", `/api/sessions/${s.id}/messages`, { text: "after" });
+    await until(() => items(host, s.id), (l) => replies(l).some((r) => r.endsWith("after")), 4000);
+  }, 20_000);
 
   it("a message waiting when the Host stops is 没送到 after the restart, and can be sent again (2026-11-04)", async () => {
     let host = await boot();

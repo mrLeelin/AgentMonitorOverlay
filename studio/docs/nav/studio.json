@@ -26,7 +26,7 @@
     {
       "id": "host.store",
       "label": "数据库、迁移和 kv 键",
-      "aliases": ["Store", "studio.db", "migrations", "MIGRATIONS", "kv", "kv-keys", "purge", "数据目录"],
+      "aliases": ["Store", "studio.db", "migrations", "MIGRATIONS", "kv", "kv-keys", "purge", "数据目录", "查找未完成条目"],
       "category": "host",
       "purpose": "Host 的 SQLite（数据目录里的 studio.db）：表结构靠只增不减的迁移，零散设置和状态放 kv；每个 kv 键前缀都要登记在 kv-keys.ts，彻底删除数据时按它连带清掉。数据目录在程序文件夹外（AGENTS.md 架构约束第 2 条）。",
       "steps": [
@@ -35,6 +35,7 @@
       ],
       "anchors": [
         { "label": "Store", "path": "studio/packages/host/src/store/store.ts", "anchor": "export class Store" },
+        { "label": "查找未完成条目", "path": "studio/packages/host/src/store/store.ts", "anchor": "listUnfinishedItems(sessionId" },
         { "label": "迁移", "path": "studio/packages/host/src/store/migrations.ts", "anchor": "export const MIGRATIONS" },
         { "label": "kv 键登记", "path": "studio/packages/host/src/store/kv-keys.ts", "anchor": "kvPrefixes" },
         { "label": "数据目录怎么定", "path": "studio/packages/app/src/paths.ts", "anchor": "export function resolveDataDir" }

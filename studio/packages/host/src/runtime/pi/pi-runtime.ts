@@ -39,6 +39,8 @@ type Live = {
   queue: Queued[];
   dialogs: Map<Id, Dialog>;
   inflight: boolean;
+  /** Counts the turns of this process: 停止's timer and its abort belong to the one that was stopped. */
+  turnSeq: number;
   seenStart: boolean;
   stopping: "user" | "send-now" | null;
   restart: boolean;
@@ -264,6 +266,7 @@ export class PiRuntime extends RuntimeBase implements SessionRuntimeApi {
       this.checkStopVersion(sessionId, stopVersion);
       if (live.inflight) throw unsupported("等 Pi 这一轮结束后再压缩上下文。");
       live.inflight = true;
+      live.turnSeq++;
       live.compactEvents = false;
       live.transcript.openTurn();
       this.setStatus(sessionId, "running");
@@ -369,7 +372,7 @@ export class PiRuntime extends RuntimeBase implements SessionRuntimeApi {
           "--tools", PI_LEAD_TOOLS.join(","), "--extension", piLeadExtension(join(this.options.dir, "extensions")));
       } else if (Object.keys(extra).length) args.push("--extension", piMcpExtension(join(this.options.dir, "extensions")));
       const conn = this.spawn(cwd, args, Object.keys(extra).length ? { [PI_MCP_SERVERS_ENV]: JSON.stringify(extra) } : {});
-      const live: Live = { conn, transcript: new PiTranscript(this.makeCore(), session.id, cwd), queue: [], dialogs: new Map(), inflight: false, seenStart: false, stopping: null, restart: false, amoMcp };
+      const live: Live = { conn, transcript: new PiTranscript(this.makeCore(), session.id, cwd), queue: [], dialogs: new Map(), inflight: false, turnSeq: 0, seenStart: false, stopping: null, restart: false, amoMcp };
       this.live.set(session.id, live);
       conn.on("event", (event) => this.event(session.id, live, event));
       conn.on("log", (line) => this.emit("log", `${session.id}: ${line}`));
@@ -487,6 +490,7 @@ export class PiRuntime extends RuntimeBase implements SessionRuntimeApi {
       this.updateItem(queued.itemId, (it) => ({ ...it, raw: { runtime: "pi", method: it.raw?.method ?? "user/inbox", itemId: queued.itemId, ...live.transcript.turnRef() } }));
     }
     live.inflight = true;
+    live.turnSeq++;
     live.seenStart = false;
     live.stopping = null;
     this.setStatus(sessionId, "running");
@@ -525,6 +529,7 @@ export class PiRuntime extends RuntimeBase implements SessionRuntimeApi {
       live.seenStart = true;
       if (!live.inflight) {
         live.inflight = true;
+        live.turnSeq++;
         live.transcript.openTurn();
         this.setStatus(sessionId, "running");
       }
@@ -574,12 +579,16 @@ export class PiRuntime extends RuntimeBase implements SessionRuntimeApi {
     live.stopping = reason;
     this.cancelDialogs(sessionId, live);
     const grace = this.options.stopGraceMs ?? STOP_GRACE_MS;
-    this.armStopGrace(sessionId, grace, () => this.live.get(sessionId) === live && live.inflight, () => {
+    const turn = live.turnSeq;
+    const same = () => this.live.get(sessionId) === live && live.inflight && live.turnSeq === turn;
+    this.armStopGrace(sessionId, grace, same, () => {
       this.unsentQueue(live);
       live.conn.kill();
       this.appendItem(sessionId, { type: "notice", level: "warning", message: "Pi 未在停止期限内结束，Studio 已终止它的进程。可以重新发送消息继续会话。" }, { method: "pi/stop", ...live.transcript.turnRef() });
     }, "closing its process");
     await live.conn.request("clear_queue").catch(() => undefined);
+    // The stopped turn may have ended while waiting for that answer: an abort now would hit the next turn.
+    if (!same()) return;
     await live.conn.request("abort").catch(() => undefined);
   }
 

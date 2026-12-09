@@ -759,6 +759,349 @@ describe("CodexRuntime", () => {
     await expect(runtime.sendMessage(s.id, "开始写代码", [], { purpose: "work" })).rejects.toThrow(/AMO MCP 状态异常（disabled）.*task_submit_result/);
     await until(idle(s.id), "inquiry done");
   });
+
+  describe("cold restore of a thread the app-server still runs", () => {
+    const fakeCalls = (method: string) => servers.fakes.get("p-ds")!.calls.filter((c) => c.method === method);
+    /** A new Host: its runtime knows nothing but the store, and the same app-server (the old connection is gone). */
+    const coldHost = (hide?: "resume" | "all") => {
+      servers.handles.get("p-ds")!.client.close();
+      const cold = new FakeServers(PROFILES);
+      cold.fakes = servers.fakes;
+      const next = new CodexRuntime({ store, servers: cold, profiles: PROFILES });
+      if (hide) {
+        // The server announces "ready" while connecting, so the client is changed before it is handed over.
+        const connect = CodexRpcClient.connect.bind(CodexRpcClient);
+        vi.spyOn(CodexRpcClient, "connect").mockImplementationOnce(async (options) => {
+          const client = await connect(options), request = client.request.bind(client);
+          vi.spyOn(client, "request").mockImplementation(((method: string, params: never, requestOptions: never) => {
+            const reply = request(method as never, params, requestOptions) as Promise<Record<string, unknown>>;
+            const noTurns = (r: Record<string, unknown>) => ({ ...r, thread: { ...(r.thread as object), turns: [] } });
+            if (method === "thread/resume") return reply.then(noTurns);
+            if (hide === "all" && method === "thread/read") return reply.then(noTurns);
+            if (hide === "all" && method === "thread/turns/list") return reply.then((r) => ({ ...r, data: [] }));
+            return reply;
+          }) as typeof client.request);
+          return client;
+        });
+      }
+      return { cold, next };
+    };
+    const startBusy = async (text = "[[busy: 1500]]") => {
+      const s = await runtime.startSession({ taskId, topicId: null, profileId: "p-ds", workspace, text });
+      await until(() => session(s.id).status === "running", "running");
+      return s;
+    };
+    const runningTurn = (s: Session) => servers.fakes.get("p-ds")!.threads.get(s.runtimeRef!)!.activeTurn!;
+
+    it("stops only the running turn after the restart", async () => {
+      const s = await startBusy();
+      const turnId = runningTurn(s).id;
+      const { next } = coldHost();
+      await next.interrupt(s.id, { person: true });
+      expect(fakeCalls("turn/interrupt").map((c) => c.params)).toEqual([{ threadId: s.runtimeRef, turnId }]);
+      await until(() => session(s.id).status === "idle", "stopped");
+    });
+
+    it("finds the running turn through thread/read when thread/resume names none", async () => {
+      const s = await startBusy();
+      const turnId = runningTurn(s).id;
+      const { next } = coldHost("resume");
+      await next.interrupt(s.id, { person: true });
+      expect(fakeCalls("turn/interrupt").map((c) => c.params)).toEqual([{ threadId: s.runtimeRef, turnId }]);
+      await until(() => session(s.id).status === "idle", "stopped");
+    });
+
+    it("keeps the message and stops nothing when no turn can be confirmed", async () => {
+      const s = await startBusy();
+      const { next } = coldHost("all");
+      await expect(next.interrupt(s.id, { person: true })).rejects.toMatchObject({ code: "conflict" });
+      expect(fakeCalls("turn/interrupt")).toHaveLength(0);
+      const turns = fakeCalls("turn/start").length;
+      await expect(next.sendMessage(s.id, "hold on", [], { fromPerson: true })).rejects.toMatchObject({ code: "conflict" });
+      expect(fakeCalls("turn/start")).toHaveLength(turns);
+      expect(fakeCalls("turn/steer")).toHaveLength(0);
+    });
+
+    it("settles a thread that is idle after all instead of keeping it running", async () => {
+      const s = await startBusy("[[busy: 100]]");
+      await until(idle(s.id), "finished before the restart");
+      store.updateSession(s.id, { status: "running" });
+      const { next } = coldHost("resume");
+      await next.sendMessage(s.id, "after the quiet restart", [], { fromPerson: true });
+      await until(() => lastAgent(s.id)?.markdown === "FAKE: after the quiet restart", "reply");
+      expect(fakeCalls("turn/steer")).toHaveLength(0);
+    });
+
+    it("steers into the running turn once, and 立即发送 gives way to it once", async () => {
+      const s = await startBusy();
+      const turnId = runningTurn(s).id;
+      const { next } = coldHost();
+      expect(await next.sendMessage(s.id, "do this instead", [], { fromPerson: true, now: true })).toEqual({ mode: "steer" });
+      expect(fakeCalls("turn/steer").map((c) => (c.params as { expectedTurnId: string }).expectedTurnId)).toEqual([turnId]);
+      await until(() => fakeCalls("turn/interrupt").length === 1, "interrupted");
+      await until(() => fakeCalls("turn/start").filter((c) => JSON.stringify(c.params).includes("do this instead")).length === 1, "sent as the next turn");
+      await until(() => lastAgent(s.id)?.markdown === "FAKE: do this instead", "reply");
+      expect(fakeCalls("turn/start").filter((c) => JSON.stringify(c.params).includes("do this instead"))).toHaveLength(1);
+      expect(items(s.id).filter((i) => i.type === "user" && i.text === "do this instead")).toHaveLength(1);
+    });
+
+    it("refuses /compact and /code-review while the turn runs, and runs them once it ended", async () => {
+      const s = await startBusy("[[busy: 600]]");
+      const { next } = coldHost();
+      await expect(next.runCommand(s.id, "compact", "")).rejects.toMatchObject({ code: "conflict" });
+      await expect(next.runCommand(s.id, "code-review", "")).rejects.toMatchObject({ code: "conflict" });
+      expect(fakeCalls("thread/compact/start")).toHaveLength(0);
+      expect(fakeCalls("review/start")).toHaveLength(0);
+      await until(idle(s.id), "turn ended");
+      await next.runCommand(s.id, "compact", "");
+      expect(fakeCalls("thread/compact/start")).toHaveLength(1);
+    });
+
+    /**
+     * A new Host whose first thread/resume answer is held after the app-server gave it (so it is already old when the
+     * Host reads it): `reply` may change that answer, `reached` says it was given, `release` lets the Host go on.
+     */
+    const gatedHost = (reply: (r: Record<string, unknown>) => Record<string, unknown> = (r) => r, armed = true) => {
+      servers.handles.get("p-ds")!.client.close();
+      const cold = new FakeServers(PROFILES);
+      cold.fakes = servers.fakes;
+      let release!: () => void, reached!: () => void, held = false, on = armed;
+      const barrier = new Promise<void>((resolve) => { release = resolve; });
+      const given = new Promise<void>((resolve) => { reached = resolve; });
+      const connect = CodexRpcClient.connect.bind(CodexRpcClient);
+      vi.spyOn(CodexRpcClient, "connect").mockImplementationOnce(async (options) => {
+        const client = await connect(options), request = client.request.bind(client);
+        vi.spyOn(client, "request").mockImplementation(((method: string, params: never, requestOptions: never) => {
+          const answer = request(method as never, params, requestOptions) as Promise<Record<string, unknown>>;
+          if (method !== "thread/resume" || held || !on) return answer;
+          held = true;
+          return answer.then(async (r) => { reached(); await barrier; return reply(r); });
+        }) as typeof client.request);
+        return client;
+      });
+      const next = new CodexRuntime({ store, servers: cold, profiles: PROFILES });
+      return { next, cold, release, given, arm: () => { on = true; }, restored: () => (next as unknown as { handleFor(id: string): Promise<unknown> }).handleFor("p-ds") };
+    };
+    const directClient = async () => { const fake = servers.fakes.get("p-ds")!; return CodexRpcClient.connect({ url: fake.url, token: fake.token }); };
+    const noTurns = (r: Record<string, unknown>) => ({ ...r, thread: { ...(r.thread as object), turns: [] } });
+
+    it("leaves the session idle when its turn ended while the old resume answer was on its way", async () => {
+      const s = await startBusy("[[busy: 300]]");
+      const { next, release, given } = gatedHost();
+      const stopping = next.interrupt(s.id, { person: true });
+      await given;
+      await until(idle(s.id), "turn ended during the restore");
+      release();
+      await stopping;
+      expect(session(s.id).status).toBe("idle");
+      expect(fakeCalls("turn/interrupt")).toHaveLength(0);
+    });
+
+    it("keeps the turn that started while the old resume answer was on its way", async () => {
+      const s = await runtime.startSession({ taskId, topicId: null, profileId: "p-ds", workspace, text: "quiet" });
+      await until(idle(s.id), "idle");
+      const { next, release, given } = gatedHost();
+      const stopping = next.interrupt(s.id, { person: true });
+      await given;
+      const client = await directClient();
+      try {
+        await client.request("turn/start", { threadId: s.runtimeRef!, input: [{ type: "text", text: "[[busy: 1500]]", text_elements: [] }] } as never);
+        const turnId = runningTurn(s).id;
+        await until(() => session(s.id).status === "running", "running from the event");
+        release();
+        await stopping;
+        expect(session(s.id).status).not.toBe("idle");
+        expect(fakeCalls("turn/interrupt").map((c) => c.params)).toEqual([{ threadId: s.runtimeRef, turnId }]);
+      } finally { client.close(); }
+    });
+
+    it("settles a thread the old resume answer called active but that reads idle", async () => {
+      const s = await startBusy("[[busy: 100]]");
+      await until(idle(s.id), "finished");
+      store.updateSession(s.id, { status: "running" });
+      const { next, release } = gatedHost((r) => ({ ...noTurns(r), thread: { ...(noTurns(r).thread as object), status: { type: "active", activeFlags: [] } } }));
+      release();
+      await next.interrupt(s.id, { person: true });
+      expect(session(s.id).status).toBe("interrupted");
+      expect(fakeCalls("turn/interrupt")).toHaveLength(0);
+      expect(fakeCalls("turn/steer")).toHaveLength(0);
+    });
+
+    it("refuses /compact when a turn started while the permissions were reattached", async () => {
+      const manager = store.createTask({ title: "lead", workspaceId: workspace.id, lead: true });
+      store.updateTask(taskId, { managerTaskId: manager.id });
+      setTaskExecutionPermission(store, taskId, "workspace-write");
+      const s = await runtime.startSession({ taskId, topicId: null, profileId: "p-ds", workspace, text: "work" });
+      await until(idle(s.id), "worker idle");
+      const rows = items(s.id).length;
+      const { next, release, given } = gatedHost();
+      const command = next.runCommand(s.id, "compact", "").then(() => null, (error: unknown) => error);
+      await given;
+      const client = await directClient();
+      try {
+        await client.request("turn/start", { threadId: s.runtimeRef!, input: [{ type: "text", text: "[[busy: 800]]", text_elements: [] }] } as never);
+        await until(() => session(s.id).status === "running", "running from the event");
+        release();
+        expect(await command).toMatchObject({ code: "conflict" });
+      } finally { client.close(); }
+      expect(fakeCalls("thread/compact/start")).toHaveLength(0);
+      expect(items(s.id).some((i) => i.type === "user" && i.text === "/compact")).toBe(false);
+      expect(items(s.id).length).toBeGreaterThanOrEqual(rows);
+    });
+
+    it("refuses /compact and /code-review when the managed grant changed while the thread was reattached", async () => {
+      const manager = store.createTask({ title: "lead", workspaceId: workspace.id, lead: true });
+      store.updateTask(taskId, { managerTaskId: manager.id });
+      setTaskExecutionPermission(store, taskId, "workspace-write");
+      const s = await runtime.startSession({ taskId, topicId: null, profileId: "p-ds", workspace, text: "work" });
+      await until(idle(s.id), "worker idle");
+      for (const name of ["compact", "code-review"]) {
+        const { next, release, given, arm, restored } = gatedHost(undefined, false);
+        await restored();
+        setTaskExecutionNetworkAccess(store, taskId, manager.id);
+        arm();
+        const command = next.runCommand(s.id, name, "").then(() => null, (error: unknown) => error);
+        await given;
+        setTaskExecutionNetworkAccess(store, taskId, null);
+        release();
+        expect(await command).toMatchObject({ code: "conflict" });
+        servers.handles.get("p-ds")!.client.close();
+      }
+      expect(fakeCalls("thread/compact/start")).toHaveLength(0);
+      expect(fakeCalls("review/start")).toHaveLength(0);
+      expect(items(s.id).some((i) => i.type === "user" && i.text.startsWith("/"))).toBe(false);
+    });
+
+    it("keeps 停止 and 立即发送 to the thread they were asked for when the session moves during the restore", async () => {
+      const s = await startBusy();
+      const { next, cold } = gatedHost(undefined, false);
+      await next.sendMessage(s.id, "never mind", [], { fromPerson: true });
+      const row = items(s.id).find((i) => i.type === "user" && i.text === "never mind")!;
+      const ensure = cold.ensure.bind(cold);
+      let release!: () => void;
+      const barrier = new Promise<void>((resolve) => { release = resolve; });
+      vi.spyOn(cold, "ensure").mockImplementation(async (profileId) => { const handle = await ensure(profileId); await barrier; return handle; });
+      const interrupting = next.interrupt(s.id, { person: true }).then(() => null, (error: unknown) => error);
+      const sending = next.sendNow(s.id, row.id).then(() => null, (error: unknown) => error);
+      store.updateSession(s.id, { runtimeRef: "another-thread" });
+      release();
+      expect(await interrupting).toMatchObject({ code: "conflict" });
+      expect(await sending).toMatchObject({ code: "conflict" });
+      expect(fakeCalls("turn/interrupt")).toHaveLength(0);
+    });
+
+    /** A new Host whose answer to `method` (the first one) is held; `resume` may change thread/resume's answer. */
+    const holdingHost = (method: string, resume?: (r: Record<string, unknown>) => Record<string, unknown>) => {
+      servers.handles.get("p-ds")!.client.close();
+      const cold = new FakeServers(PROFILES);
+      cold.fakes = servers.fakes;
+      let release!: () => void, reached!: () => void, held = false;
+      const barrier = new Promise<void>((resolve) => { release = resolve; });
+      const given = new Promise<void>((resolve) => { reached = resolve; });
+      const connect = CodexRpcClient.connect.bind(CodexRpcClient);
+      vi.spyOn(CodexRpcClient, "connect").mockImplementationOnce(async (options) => {
+        const client = await connect(options), request = client.request.bind(client);
+        vi.spyOn(client, "request").mockImplementation(((m: string, params: never, requestOptions: never) => {
+          const answer = request(m as never, params, requestOptions) as Promise<Record<string, unknown>>;
+          if (m === "thread/resume" && resume) return answer.then(resume);
+          if (m !== method || held) return answer;
+          held = true;
+          return answer.then(async (r) => { reached(); await barrier; return r; });
+        }) as typeof client.request);
+        return client;
+      });
+      const next = new CodexRuntime({ store, servers: cold, profiles: PROFILES });
+      return { next, release, given, restored: () => (next as unknown as { handleFor(id: string): Promise<unknown> }).handleFor("p-ds") };
+    };
+
+    it("writes nothing to a session switched to another channel while its goal was read after the resume", async () => {
+      const s = await startBusy();
+      store.updateSession(s.id, { status: "idle" });
+      const { next, release, given, restored } = holdingHost("thread/goal/get");
+      const restoring = restored();
+      await given;
+      store.updateSession(s.id, { profileId: "p-default", runtimeRef: null });
+      release();
+      await restoring;
+      expect(session(s.id).status).toBe("idle");
+      expect(next.steerable(s.id)).toBe(false);
+      expect(items(s.id).some((i) => i.type === "notice")).toBe(false);
+    });
+
+    it.each([
+      ["a goal-less reply", (r: Record<string, unknown>) => ({ ...r, goal: null }), undefined],
+      ["an old CLI without goals (-32601)", undefined, new RpcError("thread/goal/get", -32601, "method not found")],
+    ])("keeps the goal of the session switched to another thread when %s arrives late", async (_name, reply, failure) => {
+      const s = await startBusy();
+      store.updateSession(s.id, { status: "idle" });
+      const goal = { threadId: "another-thread", objective: "keep going", status: "paused" as const, tokenBudget: null, tokensUsed: 0, timeUsedSeconds: 0, createdAt: 1, updatedAt: 1 };
+      servers.handles.get("p-ds")!.client.close();
+      const cold = new FakeServers(PROFILES);
+      cold.fakes = servers.fakes;
+      let release!: () => void, reached!: () => void;
+      const barrier = new Promise<void>((resolve) => { release = resolve; });
+      const given = new Promise<void>((resolve) => { reached = resolve; });
+      const connect = CodexRpcClient.connect.bind(CodexRpcClient);
+      vi.spyOn(CodexRpcClient, "connect").mockImplementationOnce(async (options) => {
+        const client = await connect(options), request = client.request.bind(client);
+        vi.spyOn(client, "request").mockImplementation(((m: string, params: never, requestOptions: never) => {
+          if (m !== "thread/goal/get") return request(m as never, params, requestOptions);
+          reached();
+          return barrier.then(() => { if (failure) throw failure; return reply!({}); });
+        }) as typeof client.request);
+        return client;
+      });
+      const next = new CodexRuntime({ store, servers: cold, profiles: PROFILES });
+      const published: unknown[] = [];
+      next.on("event", (e) => { if (e.type === "session.goal") published.push(e); });
+      const restoring = (next as unknown as { handleFor(id: string): Promise<unknown> }).handleFor("p-ds");
+      await given;
+      store.updateSession(s.id, { runtimeRef: "another-thread", goal });
+      release();
+      await restoring;
+      expect(session(s.id).goal).toEqual(goal);
+      expect(published).toEqual([]);
+    });
+
+    it("writes nothing to a session archived while the running turn was confirmed again", async () => {
+      const s = await startBusy();
+      store.updateSession(s.id, { status: "idle" });
+      const { next, release, given, restored } = holdingHost("thread/read", noTurns);
+      const restoring = restored();
+      await given;
+      store.archiveSubtree(s.id);
+      release();
+      await restoring;
+      expect(session(s.id).status).toBe("idle");
+      expect(next.steerable(s.id)).toBe(false);
+      expect(fakeCalls("turn/interrupt")).toHaveLength(0);
+    });
+
+    it("writes nothing to a session whose thread was replaced while the running turn was confirmed again", async () => {
+      const s = await startBusy();
+      store.updateSession(s.id, { status: "idle" });
+      const { next, release, given, restored } = holdingHost("thread/read", noTurns);
+      const restoring = restored();
+      await given;
+      store.updateSession(s.id, { runtimeRef: "another-thread" });
+      release();
+      await restoring;
+      expect(session(s.id).status).toBe("idle");
+      expect(next.steerable(s.id)).toBe(false);
+    });
+
+    it("restores each thread on its own: the idle one starts a turn, the running one is stopped", async () => {
+      const busy = await startBusy();
+      const quiet = await runtime.startSession({ taskId, topicId: null, profileId: "p-ds", workspace, text: "quiet" });
+      await until(idle(quiet.id), "quiet idle");
+      const turnId = runningTurn(busy).id;
+      const { next } = coldHost();
+      await Promise.all([next.interrupt(busy.id, { person: true }), next.sendMessage(quiet.id, "still here", [], { fromPerson: true })]);
+      await until(() => lastAgent(quiet.id)?.markdown === "FAKE: still here", "quiet reply");
+      expect(fakeCalls("turn/interrupt").map((c) => c.params)).toEqual([{ threadId: busy.runtimeRef, turnId }]);
+      expect(fakeCalls("turn/steer")).toHaveLength(0);
+    });
+  });
 });
 
 describe("describeReview", () => {

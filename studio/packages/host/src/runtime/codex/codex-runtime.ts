@@ -454,6 +454,11 @@ export class CodexRuntime extends RuntimeBase {
     this.checkGoalPurpose(session, options.purpose);
     if (again) this.assertCurrentMessage(sessionId, again, options.confirmedEarly);
     const st = this.sessionState(sessionId);
+    // A thread a took-over app-server still runs, whose turn is not known yet: steering needs its id and turn/start would be refused.
+    if (!st.activeTurnId && st.unconfirmedActive) {
+      await this.confirmActiveTurn(handle, session);
+      if (!st.activeTurnId && st.unconfirmedActive) throw Object.assign(new Error("Codex 仍在运行这个会话，但暂时无法确认当前轮次，消息没有送出，请稍后重试。"), { code: "conflict" });
+    }
     // Mentions inserted by either composer must carry the same native skill input as /skill commands.
     // RuntimeRouter supplies the original composer text; examples in appended role/business data are not selections.
     const skillText = options.skillText ?? (again ? "" : text.split(/\r?\n\r?\n(?=\[AMO_SHARED_CONTEXT:)/, 1)[0]!);
@@ -665,10 +670,17 @@ export class CodexRuntime extends RuntimeBase {
    */
   async sendNow(sessionId: Id, itemId: Id): Promise<void> {
     const session = this.writable(sessionId);
-    const st = this.sessionState(sessionId);
-    const waiting = [...st.sent.values()].some((m) => m.itemId === itemId && m.kind === "steer");
-    if (!waiting || !st.activeTurnId || !session.runtimeRef) return;
+    if (!session.runtimeRef) return;
+    // Restored first: after a Host restart the running turn is known only once the thread is resumed.
     const handle = await this.handleFor(session.profileId);
+    const st = this.sessionState(sessionId);
+    const waitingFor = () => [...st.sent.values()].some((m) => m.itemId === itemId && m.kind === "steer");
+    if (!waitingFor()) return;
+    await this.confirmActiveTurn(handle, session);
+    // After the await: the thread may be another one now, or the turn over (its unread messages are settled already).
+    const current = this.writable(sessionId);
+    if (current.runtimeRef !== session.runtimeRef || current.profileId !== session.profileId) throw Object.assign(new Error("Codex 会话已变化，请重试。"), { code: "conflict" });
+    if (!st.activeTurnId || !waitingFor()) return;
     this.assertCurrentMessage(sessionId, itemId);
     await handle.client.request("turn/interrupt", { threadId: session.runtimeRef, turnId: st.activeTurnId });
   }
@@ -901,7 +913,8 @@ export class CodexRuntime extends RuntimeBase {
     const revision = this.goalRevisions.get(session.id) ?? 0;
     try {
       const result = await handle.client.request("thread/goal/get", { threadId: session.runtimeRef! }, { timeoutMs: 5000 });
-      if ((this.goalRevisions.get(session.id) ?? 0) === revision) this.recordGoal(session.id, result.goal);
+      // A reply about the old binding (the session was switched, or archived, meanwhile) is not recorded on the new one.
+      if (this.sameBinding(session) && (this.goalRevisions.get(session.id) ?? 0) === revision) this.recordGoal(session.id, result.goal);
       return { goal: this.requireSession(session.id).goal ?? null };
     } catch (err) {
       // Reading the panel shouldn't create a thread. An explicit first Goal can recover it.
@@ -909,7 +922,7 @@ export class CodexRuntime extends RuntimeBase {
         return { goal: null };
       }
       if ((err instanceof RpcError && err.code === -32601) || /goals feature is disabled|does not support goals/i.test(String(err))) {
-        this.recordGoal(session.id, null);
+        if (this.sameBinding(session)) this.recordGoal(session.id, null);
         return { goal: null, unavailable: "当前 Codex CLI 未提供 Goal，或尚未启用 Goals 功能。" };
       }
       throw err;
@@ -1029,8 +1042,20 @@ export class CodexRuntime extends RuntimeBase {
     if (!options.expectedTurnId) {
       try { await this.pauseGoal(sessionId); } catch (err) { pauseError = err; }
     }
+    // A turn this Host took over after a restart is known only once the thread is resumed (handleFor waits for it).
+    let handle: CodexServerHandle | undefined;
+    if (session.runtimeRef && inTurn(session.status)) {
+      try { handle = await this.handleFor(session.profileId); await this.confirmActiveTurn(handle, session); }
+      catch (err) { this.emit("log", `could not restore ${sessionId} before stopping it: ${String(err)}`); }
+    }
     const st = this.sessionState(sessionId);
+    // The turn read below belongs to the thread this stop was asked for.
+    const latest = this.requireSession(sessionId);
+    if (latest.runtimeRef !== session.runtimeRef || latest.profileId !== session.profileId) throw Object.assign(new Error("Codex 会话已变化，请重试。"), { code: "conflict" });
     if (options.expectedTurnId && st.activeTurnId !== options.expectedTurnId) return;
+    if (!st.activeTurnId && st.unconfirmedActive && session.runtimeRef) {
+      throw Object.assign(new Error("Codex 仍在运行这个会话，但暂时无法确认要停止的轮次，请稍后再点停止。"), { code: "conflict" });
+    }
     if (!st.activeTurnId || !session.runtimeRef) {
       // No turn to stop, but still 等待回答 for async questions (2026-11-17: the Free 主控's 停止 found nothing and it
       // waited on): the person stops waiting.
@@ -1055,7 +1080,7 @@ export class CodexRuntime extends RuntimeBase {
       this.appendItem(sessionId, { type: "notice", level: "warning", message: `点了停止 ${Math.round(grace / 1000)} 秒后 Codex 还没停下，Studio 不再等它，把这一轮记成已停止。发一条消息即可接着对话；还不行的话重启 Studio。` });
       this.setStatus(sessionId, "idle");
     }, "taking it as stopped");
-    const handle = await this.handleFor(session.profileId);
+    handle ??= await this.handleFor(session.profileId);
     try { await handle.client.request("turn/interrupt", { threadId: session.runtimeRef, turnId }); }
     catch (err) { if (!/no active turn|turn not found/i.test(String(err))) throw err; }
     if (pauseError) throw new Error(`当前回复已请求停止，但 Goal 续跑状态未能确认：${String(pauseError)}`);
@@ -1231,9 +1256,18 @@ export class CodexRuntime extends RuntimeBase {
     const st = this.sessionState(sessionId);
     if (name === "compact" || name === "code-review") {
       if (!session.runtimeRef) throw Object.assign(new Error("请先在当前模型渠道发一条消息，再运行此命令。"), { code: "conflict" });
-      if (st.activeTurnId) throw Object.assign(new Error("回复还在生成，这一轮结束后再运行这个命令"), { code: "conflict" });
+      // Restored first: a turn a took-over app-server still runs is known only once the thread is resumed.
       const handle = await this.handleFor(session.profileId);
+      await this.confirmActiveTurn(handle, session);
+      if (st.activeTurnId || st.unconfirmedActive) throw Object.assign(new Error("回复还在生成，这一轮结束后再运行这个命令"), { code: "conflict" });
       if (this.blockedRestores.has(sessionId) || this.staleThreadPolicy(handle, session)) await this.resumeThread(handle, session, name === "compact" ? "inquiry" : "work");
+      // Everything is checked again after the last await: the reattachment may have found a running turn, and the
+      // session, its thread or its permission evidence may have changed meanwhile.
+      const current = this.writable(sessionId);
+      this.requireLeadThread(current);
+      if (current.runtimeRef !== session.runtimeRef || current.profileId !== session.profileId) throw Object.assign(new Error("Codex 会话已变化，请重试。"), { code: "conflict" });
+      if (st.activeTurnId || st.unconfirmedActive) throw Object.assign(new Error("回复还在生成，这一轮结束后再运行这个命令"), { code: "conflict" });
+      if (this.blockedRestores.has(sessionId) || this.staleThreadPolicy(handle, current)) throw Object.assign(new Error("Codex 尚未确认此会话的最新权限，请稍后重试。"), { code: "conflict" });
       this.assertExecutionReady(sessionId, name === "compact" ? "inquiry" : "work");
       // The person's command opens the turn in the conversation (Codex writes no message of its own for it).
       this.appendItem(sessionId, { type: "user", text: `/${name}${args ? ` ${args}` : ""}` }, { method: "command" });
@@ -1355,6 +1389,7 @@ export class CodexRuntime extends RuntimeBase {
 
   private async resumeThread(handle: CodexServerHandle, session: Session, purpose?: SendOptions["purpose"], { verifyLoadedPolicy = false, retryingTurnStart = false } = {}): Promise<boolean> {
     const { policyKey, ...config } = await this.resumeConfig(handle, session);
+    const turnEventsBefore = this.sessionState(session.id).turnEvents;
     const current = this.store.getSession(session.id);
     if (!current || current.archivedAt || !current.runtimeRef || current.runtimeRef !== session.runtimeRef) return false;
     const threadId = current.runtimeRef;
@@ -1402,17 +1437,76 @@ export class CodexRuntime extends RuntimeBase {
     }
     this.blockedRestores.delete(current.id);
     if (!r) return false;
+    const st = this.sessionState(current.id);
     await this.readGoal(handle, current);
-    const active = (r.thread as { status?: { type?: string } }).status?.type === "active";
+    // The session may have been switched to another channel or thread, or archived, while the thread was read: what was
+    // learnt belongs to the old binding and is not written to the new one.
+    if (!this.stillBound(current, st)) return false;
+    let active = (r.thread as { status?: { type?: string } }).status?.type === "active";
+    // Turn events that came while the thread was resumed are newer than its answer: they decide activeTurnId.
+    if (active && st.turnEvents === turnEventsBefore && !st.activeTurnId) {
+      const running = r.thread.turns?.find((turn) => turn.status === "inProgress");
+      if (running) st.activeTurnId = running.id;
+      else {
+        st.unconfirmedActive = true;
+        await this.confirmActiveTurn(handle, current).catch((err: unknown) => this.emit("log", `could not confirm the running turn of ${current.id}: ${String(err)}`));
+        if (!this.stillBound(current, st)) return false;
+      }
+    }
+    // What is true now, after every await: a turn event says so itself (and has set the status), otherwise the answer
+    // stands unless the thread read again was idle (confirmActiveTurn cleared unconfirmedActive) or named its turn.
+    const settled = st.turnEvents === turnEventsBefore;
+    if (!settled) active = !!st.activeTurnId;
+    else if (active) active = !!st.activeTurnId || st.unconfirmedActive;
     if (retryingTurnStart) return !active;
-    if (!active) {
-      this.sessionState(current.id).activeTurnId = null;
+    if (!active && settled) {
+      st.activeTurnId = null;
+      st.unconfirmedActive = false;
       this.settleTurn(current.id, true);
     }
     const status = this.requireSession(current.id).status;
     if (active && !inTurn(status)) this.setStatus(current.id, "running");
-    if (!active && inTurn(status)) this.setStatus(current.id, "interrupted");
+    if (!active && settled && inTurn(status)) this.setStatus(current.id, "interrupted");
     return true;
+  }
+
+  /** The session still has the thread, channel and state this operation began with (it is not archived, switched or forgotten). */
+  private stillBound(session: Session, st: SessionState): boolean {
+    return this.sameBinding(session) && this.state.get(session.id) === st;
+  }
+
+  /** The session still has the thread and channel an RPC was asked about (and is not archived). */
+  private sameBinding(session: Session): boolean {
+    const latest = this.store.getSession(session.id);
+    return !!latest && !latest.archivedAt && latest.runtimeRef === session.runtimeRef && latest.profileId === session.profileId;
+  }
+
+  /**
+   * The thread is active but no turn is known (a Host took over a running app-server and thread/resume named none):
+   * ask the thread again, for the turn in progress, or for its being idle after all. A turn that started or ended
+   * meanwhile is the events' to say.
+   */
+  private async confirmActiveTurn(handle: CodexServerHandle, session: Session): Promise<void> {
+    const st = this.sessionState(session.id);
+    if (st.activeTurnId || !st.unconfirmedActive || !session.runtimeRef) return;
+    const seen = st.turnEvents;
+    const threadId = session.runtimeRef;
+    let active = true, turnId: string | undefined;
+    try {
+      const { thread } = await handle.client.request("thread/read", { threadId, includeTurns: true }, { timeoutMs: 5000 });
+      active = thread.status.type === "active";
+      turnId = thread.turns.find((turn) => turn.status === "inProgress")?.id;
+    } catch { /* the turns come from the list below */ }
+    if (active && !turnId) {
+      try { turnId = (await handle.client.request("thread/turns/list", { threadId, limit: 5, sortDirection: "desc" }, { timeoutMs: 5000 })).data.find((turn) => turn.status === "inProgress")?.id; }
+      catch { /* still unknown: the caller refuses or retries */ }
+    }
+    if (st.turnEvents !== seen || st.activeTurnId || !this.stillBound(session, st)) return;
+    if (turnId) { st.activeTurnId = turnId; st.unconfirmedActive = false; return; }
+    if (active) return;
+    st.unconfirmedActive = false;
+    this.settleTurn(session.id, true);
+    if (inTurn(this.requireSession(session.id).status)) this.setStatus(session.id, "interrupted");
   }
 
   // ---- helpers ----------------------------------------------------------------------------------------------------

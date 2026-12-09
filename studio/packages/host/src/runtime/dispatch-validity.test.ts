@@ -28,9 +28,18 @@ it("rechecks the frozen inbox row after cold resume and never dispatches an expi
   const draft = service.sharedContext.save(manager.id, { rootTaskId: top.id, baseRevision: 0, title: "版本", body: "旧版专用内容", changeNote: "v1", sources: [{ kind: "user_requirement", source: "用户" }] });
   const v1 = service.sharedContext.publishVersion(manager.id, draft.id, draft.revision);
   service.sharedContext.apply(manager.id, { contextId: draft.id, version: 1, taskIds: [child.id] });
-  await service.sessions.inbox.put(worker.id, "业务待发送", manager.id, "i-resume-race");
+  const business = "业务待发送";
+  const v1Binding = service.sharedContext.binding(child.id)!;
+  const v1Token = `[AMO_SHARED_CONTEXT:${v1Binding.id}]`;
+  const v1Basis = JSON.stringify({ contextId: draft.id, version: 1 });
+  const v1Text = `${business}\n\n${service.sharedContext.sessionContext(worker.id)}`;
+  await service.sessions.inbox.put(worker.id, business, manager.id, "i-resume-race");
   const frozen = store.getItem("i-resume-race");
-  expect(frozen).toMatchObject({ delivery: "held", text: expect.stringContaining("旧版专用内容") });
+  expect(frozen).toMatchObject({ delivery: "held", text: v1Text });
+  expect(v1Text.split("\n")).toEqual(expect.arrayContaining([v1Token, v1Basis]));
+  expect(v1Text).not.toContain("旧版专用内容");
+  const businessCalls = () => servers.fakes.get("test")!.calls.filter((c) =>
+    (c.method === "turn/start" || c.method === "turn/steer") && JSON.stringify(c.params).includes(business));
   let release!: () => void, entered!: () => void;
   const barrier = new Promise<void>((resolve) => { release = resolve; });
   const atBarrier = new Promise<void>((resolve) => { entered = resolve; });
@@ -44,16 +53,25 @@ it("rechecks the frozen inbox row after cold resume and never dispatches an expi
   await vi.waitFor(() => expect(store.getItem("i-resume-race")).toHaveProperty("delivery", "expired"));
   release();
   await expect(sending).rejects.toThrow(/失效|过期/);
-  expect(store.getItem("i-resume-race")).toMatchObject({ delivery: "expired", text: frozen?.type === "user" ? frozen.text : "" });
-  expect(servers.fakes.get("test")?.calls.filter((c) => c.method === "turn/start" && JSON.stringify(c.params).includes("旧版专用内容")) ?? []).toHaveLength(0);
+  expect(store.getItem("i-resume-race")).toMatchObject({ delivery: "expired", text: v1Text });
+  expect(businessCalls()).toHaveLength(0);
+  const v2Binding = service.sharedContext.binding(child.id)!;
+  const v2Token = `[AMO_SHARED_CONTEXT:${v2Binding.id}]`;
+  const v2Basis = JSON.stringify({ contextId: draft.id, version: 2 });
+  const v2Text = `${business}\n\n${service.sharedContext.sessionContext(worker.id)}`;
+  expect(v2Token).not.toBe(v1Token);
+  expect(v2Text.split("\n")).toEqual(expect.arrayContaining([v2Token, v2Basis]));
+  expect(v2Text).not.toContain(v1Token);
+  expect(v2Text).not.toContain(v1Basis);
+  expect(v2Text).not.toContain("新版专用内容");
   const replacements = store.listItems(worker.id).filter((i) => i.type === "user" && i.replacesItemId === "i-resume-race");
   expect(replacements).toHaveLength(1);
-  expect(replacements[0]).toMatchObject({ delivery: "held", text: expect.stringContaining("新版专用内容") });
+  expect(replacements[0]).toMatchObject({ delivery: "held", text: v2Text });
   await service.sessions.inbox.sendNow(worker.id, replacements[0]!.id);
-  const transported = servers.fakes.get("test")!.calls.filter((c) => c.method === "turn/start" && JSON.stringify(c.params).includes("业务待发送"));
-  expect(transported).toHaveLength(1);
-  expect(JSON.stringify(transported[0]!.params)).toContain("新版专用内容");
-  expect(JSON.stringify(transported[0]!.params)).not.toContain("旧版专用内容");
+  expect(businessCalls()).toEqual([{
+    method: "turn/start",
+    params: expect.objectContaining({ input: [expect.objectContaining({ type: "text", text: v2Text })] }),
+  }]);
   await service.sessions.interrupt(worker.id);
 });
 

@@ -117,6 +117,8 @@ export class CodexEvents {
         const st = this.core.sessionState(s.id);
         const turnId = turnKey(st, n.params.turn as { id: string; rootTurnId?: string | null });
         st.activeTurnId = turnId;
+        st.unconfirmedActive = false;
+        st.turnEvents++;
         st.notices.clear();
         st.callFirstAt = null;
         const id = this.openTurn(s.id, turnId, n.params.turn.startedAt);
@@ -135,6 +137,8 @@ export class CodexEvents {
         const st = this.core.sessionState(s.id);
         const turnId = turnKey(st, n.params.turn as { id: string; rootTurnId?: string | null });
         if (st.activeTurnId === turnId || st.activeTurnId === n.params.turn.id) st.activeTurnId = null;
+        st.unconfirmedActive = false;
+        st.turnEvents++;
         this.setRetry(s.id, turnId, null);
         st.reviewTurns.delete(turnId);
         st.compacting = false;
