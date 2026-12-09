@@ -136,11 +136,13 @@
     {
       "id": "infra.e2e",
       "label": "测试：e2e、假服务器和 mock 模型",
-      "aliases": ["e2e", "Playwright", "testkit", "mock", "假服务器", "launchStudio", "截图", "vitest"],
+      "aliases": ["e2e", "Playwright", "testkit", "mock", "假服务器", "launchStudio", "截图", "vitest", "e2e:related", "e2e:timings"],
       "category": "infra",
       "purpose": "单测用 vitest（packages/*/src/**/*.test.ts 和 scripts/**/*.test.mjs）；e2e 用 Playwright，按程序分 project（studio、notes、reviewer、relay、platform）；testkit 有假的 Codex app-server、Anthropic、ACP agent、团队服务器。都用 BelowNormal 和 --maxWorkers=6 跑，截图放 screenshots/<程序>/。",
       "anchors": [
         { "label": "e2e 配置", "path": "studio/e2e/playwright.config.ts", "anchor": "projects" },
+        { "label": "按改动选测与耗时统计", "path": "studio/scripts/e2e-related.mjs", "anchor": "function planFor" },
+        { "label": "Playwright 耗时汇总", "path": "studio/scripts/e2e-related.mjs", "anchor": "function timingRows" },
         { "label": "开一个测试用 Studio", "path": "studio/e2e/support/studio.ts", "anchor": "launchStudio" },
         { "label": "vitest 配置", "path": "studio/vitest.config.ts", "anchor": "include" },
         { "label": "mock 模型", "path": "studio/packages/testkit/src/mock-model.ts" },
