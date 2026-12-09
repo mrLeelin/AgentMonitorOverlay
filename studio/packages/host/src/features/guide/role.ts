@@ -90,7 +90,7 @@ function cardOf(service: CardHost, f: RoleFacts): string {
         for (const { id, name, purpose } of candidates.slice(0, 8)) lines.push(`  - ${id} · ${oneLine(name, 120)} · ${oneLine(purpose, 80)}`);
         if (candidates.length > 8) lines.push(`  共 ${candidates.length} 个，完整名单见 task_lead_bots。`);
       }
-      if (f.task.lead) lines.push("- 派工创建的直属执行卡验收通过且会话空闲后，用 task_archive 归档卡片和会话。交付证据仍供下游和汇总使用。", f.task.managerTaskId ? "- 汇总交付提交给直属主控，等待直属主控验收或退回；二级主控不能自行验收。" : "- 最终交付提交给用户：task_submit_result 后保持待审阅，等待用户在 Studio「交付与验收」中明确验收或退回。不能自行 task_review_result 验收，也不能用 task_update 标记完成。");
+      if (f.task.lead) lines.push("- 执行卡验收通过后留在「完成」。归档由用户在 Studio 操作，可以单独归档卡片或随专题一起归档。", f.task.managerTaskId ? "- 汇总交付提交给直属主控，等待直属主控验收或退回；二级主控不能自行验收。" : "- 最终交付提交给用户：task_submit_result 后保持待审阅，等待用户在 Studio「交付与验收」中明确验收或退回。不能自行 task_review_result 验收，也不能用 task_update 标记完成。");
       if (f.task.lead) lines.push("- 派工后如果没有其他独立工作，结束当前回合，不要 sleep 或轮询等待；下级交付和业务问题会经收件箱自动唤醒你。主控的普通进度回复不会自动唤醒上级，需要上级处理时用 decision_request 提出业务问题、task_submit_result 提交正式交付，或 task_message 主动传话。收到截断提示时用 task_read_reply 分页读取完整回复。");
       if (f.task.lead) lines.push(WORKFLOW_READING_GUIDE);
       else lines.push("- 交付摘要区分直接观察、上游 resultId 引用、源码结论和未测项；核对实际前置，不逐层复制上游全文。需要复核一份交付时用 task_read_result 分页读取完整证据。");

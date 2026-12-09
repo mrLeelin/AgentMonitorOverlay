@@ -522,19 +522,14 @@ export class TasksFeature extends Feature<"canvases" | "config" | "mcp" | "remot
   }
 
   /** Archives the task with all its sessions (forks and subagents included). */
-  async archiveTask(id: Id, { completedByLead = false } = {}): Promise<Task> {
+  async archiveTask(id: Id, { preserveDelivery = false } = {}): Promise<Task> {
     const task = this.requireTask(id);
     const pending = this.completionArchives.get(id);
     if (pending) {
       await pending;
       return this.requireTask(id);
     }
-    if (task.archivedAt && !completedByLead) return task;
-    if (completedByLead) {
-      if (this.hasStartingSession(id) || this.store.listSessions({ taskId: id }).some((s) => !s.archivedAt && (sessionMoving(s) || this.runtime.hasPendingDispatch?.(s.id) || this.store.findItems(s.id, "background", { state: "running" }).length))) {
-        throw new HostError("conflict", "执行卡还有运行中的会话或后台工作，结束后再归档。");
-      }
-    }
+    if (task.archivedAt && !task.completionArchived) return task;
     this.checkArchive(id);
     // A copy of a remote task (远程 step 2): it goes from this computer, the task stays where it runs.
     if (task.remote) {
@@ -545,16 +540,17 @@ export class TasksFeature extends Feature<"canvases" | "config" | "mcp" | "remot
       const terms = new BotLeadStore(this.store);
       const term = terms.currentTerm(id);
       if (term) terms.setRunState(term.termId, "paused", "任务归档前已暂停主控，恢复后可手动继续。");
-      const archived = this.store.updateTask(id, { archivedAt: new Date().toISOString(), ...(completedByLead ? { completionArchived: true } : {}) });
+      const archived = this.store.updateTask(id, { archivedAt: new Date().toISOString(), ...(preserveDelivery ? { completionArchived: true } : {}) });
       this.publish({ type: "task.upserted", task: archived });
     });
     const archive = this.archiveSessions(this.store.listSessions({ taskId: id }));
-    if (completedByLead) this.completionArchives.set(id, archive);
+    const retaining = preserveDelivery || task.completionArchived;
+    if (retaining) this.completionArchives.set(id, archive);
     try {
       await archive;
       return this.requireTask(id);
     } finally {
-      if (completedByLead) this.completionArchives.delete(id);
+      if (retaining) this.completionArchives.delete(id);
     }
   }
 

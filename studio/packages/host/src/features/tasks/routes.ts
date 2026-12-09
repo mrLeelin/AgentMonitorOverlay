@@ -34,7 +34,7 @@ export function tasksRoutes(service: HostService): Route[] {
       service.taskPlans.recordPersonEarlyStart(params.id!, session.id, waiting);
       return session;
     }, { remoteCopy: "forward" }),
-    route("POST /api/tasks/:id/archive", ({ params }) => service.tasks.archiveTask(params.id!), { remoteCopy: "forward" }),
+    route("POST /api/tasks/:id/archive", ({ params }) => service.orchestration.archiveTaskByUser(params.id!), { remoteCopy: "forward" }),
     route("POST /api/tasks/:id/unarchive", ({ params }) => service.tasks.unarchiveTask(params.id!)),
   ];
 }

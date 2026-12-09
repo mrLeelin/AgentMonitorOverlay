@@ -102,33 +102,25 @@ afterEach(async () => {
   if (folder && !crashConfig) removeTempDir(folder);
 });
 
-it("lets only the direct lead archive an accepted dispatch and keeps its evidence usable downstream", async () => {
+it("leaves accepted cards for the user to archive and keeps their evidence usable downstream", async () => {
   const task = store.getTask(source.taskId!)!;
   const result = await submit(source, "可归档的前置交付");
   const args = { taskId: task.id, resultId: result.id };
-  expect((await call(source, "task_archive", args)).error).toBeTruthy();
-  expect((await call(ancestor, "task_archive", args)).error).toBeTruthy();
   await review(result);
-  expect((await call(manager, "task_archive", args)).error).toContain("派工创建");
-  store.putTaskPlan({ id: "archive-fixture-plan", fromTaskId: manager.taskId!, fromSessionId: manager.id, topicId: task.topicId, summary: task.title,
-    requestKey: "archive-fixture", tasks: [], state: "accepted", createdAt: task.createdAt, decidedAt: task.createdAt, created: [{ key: "upstream", taskId: task.id }] });
-  expect((await call(manager, "task_archive", { ...args, resultId: "stale" })).error).toContain("最新交付");
-  store.updateSession(source.id, { status: "running" });
-  expect((await call(manager, "task_archive", args)).error).toContain("运行中的会话");
-  expect(store.getTask(task.id)?.archivedAt).toBeNull();
-  store.updateSession(source.id, { status: "idle" });
-  const openDecision = { id: "open-decision-before-archive", sessionId: source.id, taskId: task.id, topicId: task.topicId,
-    routedToTaskId: manager.taskId!, question: "归档前待决问题", options: ["方案 A"], state: "open" as const,
-    answer: null, createdAt: task.createdAt, answeredAt: null };
-  store.putDecision(openDecision);
-  expect((await call(manager, "task_archive", args)).error).toContain("未处理的业务问题");
-  store.putDecision({ ...openDecision, state: "answered", answer: "方案 A", answeredAt: task.createdAt });
-  const [archived, duplicate] = await Promise.all([ok(manager, "task_archive", args), ok(manager, "task_archive", args)]);
-  expect(archived).toMatchObject({ ...args, archivedAt: expect.any(String) });
-  expect(duplicate).toEqual(archived);
-  expect(await ok(manager, "task_archive", args)).toEqual(archived);
-  expect(store.getTask(task.id)).toMatchObject({ column: "done", completionArchived: true });
+  expect(store.getTask(task.id)).toMatchObject({ column: "done", archivedAt: null });
+  expect(store.getSession(source.id)?.archivedAt).toBeNull();
+  expect((await call(manager, "task_archive", args)).error).toContain("Tool task_archive not found");
+  const post = (path: string, token = "fixture-ui") => fetch(`${http.url}${path}`, { method: "POST", headers: { authorization: `Bearer ${token}`, connection: "close" } });
+  const archivePath = `/api/tasks/${task.id}/archive`;
+  expect((await post(archivePath, "fixture-mcp")).status).toBe(401);
+  const question = await ok<{ id: string }>(source, "decision_request", { question: "再次编辑时用哪个方案？" });
+  const [archive, duplicate] = await Promise.all([post(archivePath), post(archivePath)]);
+  expect([archive.status, duplicate.status]).toEqual([200, 200]);
+  const archived = await archive.json();
+  expect(archived).toMatchObject({ id: task.id, column: "done", completionArchived: true, archivedAt: expect.any(String) });
+  expect(await duplicate.json()).toEqual(archived);
   expect(store.getSession(source.id)?.archivedAt).toEqual(expect.any(String));
+  expect(store.getDecision(question.id)).toMatchObject({ state: "open", routedToTaskId: null });
   expect(() => service.data.purge("task", task.id)).toThrow("未归档的管理树");
   expect(await ok(manager, "task_read_result", args)).toMatchObject({ acceptedCurrent: true });
   expect(service.sharedContext.acceptedPrerequisiteCheck()(downstream.id, task.id)?.id).toBe(result.id);
@@ -142,10 +134,18 @@ it("lets only the direct lead archive an accepted dispatch and keeps its evidenc
   expect(downstreamResult.prerequisiteResultIds).toEqual([result.id]);
   await review(downstreamResult);
   expect((await submit(manager, "汇总已验收执行卡")).state).toBe("submitted");
-  await service.tasks.unarchiveTask(task.id);
+  expect((await post(`/api/tasks/${task.id}/unarchive`)).status).toBe(200);
   expect(store.getTask(task.id)).toMatchObject({ archivedAt: null });
   expect(store.getTask(task.id)?.completionArchived).toBeUndefined();
   expect(store.getSession(source.id)?.archivedAt).toBeNull();
+  expect(store.getDecision(question.id)?.routedToTaskId).toBe(manager.taskId);
+
+  expect((await post(`/api/topics/${task.topicId}/archive`)).status).toBe(200);
+  expect(store.getTopic(task.topicId!)?.archivedAt).toEqual(expect.any(String));
+  expect(store.getTask(task.id)?.archivedAt).toEqual(expect.any(String));
+  expect(store.getTask(downstream.id)?.archivedAt).toEqual(expect.any(String));
+  expect(store.getSession(source.id)?.archivedAt).toEqual(expect.any(String));
+  expect(store.getSession(worker.id)?.archivedAt).toEqual(expect.any(String));
 });
 
 async function startOnA() {

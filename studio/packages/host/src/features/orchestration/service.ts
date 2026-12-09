@@ -153,7 +153,7 @@ export class OrchestrationFeature extends Feature<"tasks" | "sessions" | "collab
     };
     const execution = descendants.filter((task) => !task.lead);
     const counts = { directTasks: direct.filter((task) => !task.archivedAt).length, executionTasks: execution.length, acceptedExecutionTasks: execution.filter((task) => task.column === "done" && acceptedFor(task)).length };
-    const open = this.store.listDecisions({ state: "open" }).filter((decision) => !!decision.taskId && treeIds.has(decision.taskId));
+    const open = this.openDecisionsForTasks(tree);
     const decisions = open.map(({ id, taskId, sessionId, createdAt }) => ({ id, taskId, sessionId, createdAt }));
     const latest = latestFor(root.id);
     const pendingUserReviewResultId = root.column === "review" && latest?.state === "submitted" && latest.managerTaskId === null && !open.length && descendants.every((task) => task.column === "done" && acceptedFor(task)) ? latest.id : null;
@@ -402,8 +402,13 @@ export class OrchestrationFeature extends Feature<"tasks" | "sessions" | "collab
       const remaining = unfinishedDirect.length ? unfinishedDirect : unfinished;
       throw new HostError("conflict", `请先验收直属任务并处理下辖未就绪工作：${remaining.map((t) => t.title || t.id).join("、")}`);
     }
-    const ids = new Set([task.id, ...descendants.map((t) => t.id)]);
-    if (this.store.listDecisions({ state: "open" }).some((d) => d.taskId && ids.has(d.taskId))) throw new HostError("conflict", "本任务或下辖还有未处理的业务问题，请先解决再交付。");
+    if (this.openDecisionsForTasks([task, ...descendants]).length) throw new HostError("conflict", "本任务或下辖还有未处理的业务问题，请先解决再交付。");
+  }
+
+  private openDecisionsForTasks(tasks: readonly Task[]): DecisionRequest[] {
+    // An archived card can still supply delivery evidence. Its questions resume only if the card is restored.
+    const ids = new Set(tasks.filter((task) => !task.archivedAt).map((task) => task.id));
+    return this.store.listDecisions({ state: "open" }).filter((decision) => !!decision.taskId && ids.has(decision.taskId));
   }
 
   /** `caller` is a session checking from inside its own turn (a root lead starting its bot verification); it does not count. */
@@ -484,26 +489,12 @@ export class OrchestrationFeature extends Feature<"tasks" | "sessions" | "collab
     }
   }
 
-  async archiveExecution(sessionId: Id, taskId: Id, resultId: Id): Promise<{ taskId: Id; resultId: Id; archivedAt: string }> {
-    const { task: manager, session } = this.own(sessionId);
-    if (!manager.lead) throw new HostError("read_only", "只有当前直属主控可以归档执行卡。");
-    this.managementSession(session, manager);
-    const child = this.requireTask(taskId), tasks = this.store.listTasks();
-    if (child.managerTaskId !== manager.id || child.lead || !retainsDelivery(child) || !managementRoot(tasks, child.id, DELIVERY_TREE)) {
-      throw new HostError("read_only", "只能归档自己当前直属的执行卡。");
-    }
-    if (!child.completionArchived && !this.store.listTaskPlans().some((plan) => plan.fromTaskId && plan.state === "accepted" && plan.created?.some((made) => made.taskId === taskId))) {
-      throw new HostError("conflict", "只支持归档由主控派工创建的执行卡。");
-    }
-    const latest = this.results(taskId).at(-1);
-    if (!latest || latest.id !== resultId || latest.reviewedBy !== "manager" || !this.acceptedInTree(child, latest, resultId, tasks)) {
-      throw new HostError("conflict", "请先由直属主控验收通过最新交付，再归档执行卡。");
-    }
-    if (this.store.listDecisions({ state: "open" }).some((d) => d.taskId === taskId)) {
-      throw new HostError("conflict", "执行卡还有未处理的业务问题，请先解决再归档。");
-    }
-    const archived = await this.f.tasks.archiveTask(taskId, { completedByLead: true });
-    return { taskId, resultId, archivedAt: archived.archivedAt! };
+  /** Human task archive: keep accepted execution evidence available to the rest of the live tree. */
+  archiveTaskByUser(taskId: Id): Promise<Task> {
+    const task = this.requireTask(taskId);
+    const latest = !task.archivedAt && !task.lead && task.managerTaskId ? this.results(taskId).at(-1) : undefined;
+    const preserveDelivery = latest?.reviewedBy === "manager" && this.acceptedInTree(task, latest, latest.id, this.store.listTasks());
+    return this.f.tasks.archiveTask(taskId, { preserveDelivery });
   }
 
   /** Human-only REST entry; the MCP credential cannot reach REST and no AI tool exposes this operation. */
