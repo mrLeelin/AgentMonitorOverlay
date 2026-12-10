@@ -1,4 +1,5 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { inTurn, type AccountUsage, type ApprovalDecision, type Attachment, type DshCheck, type FolderAccessStatus, type Id, type ModelOption, type ModelProfile, type ProfileChoices, type QuestionReply, type Session, type SessionOptions, type UserDelivery, type McpApply } from "@amo-studio/protocol";
 import type { Store } from "../../store/store.js";
@@ -9,7 +10,7 @@ import { DeliveryToolsError, requiredDeliveryTools, sameHttpMcpLaunch, verifyHtt
 import { DSH_DEFAULT_PERMISSION, DSH_PERMISSIONS, dshPermissionMode } from "../choices.js";
 import { botSessionPrompt, botTaskInstructions, isBotTask, isReadOnlyTask, newChatOptions, taskExecutor, updatedChatOptions } from "../../features/bots/data.js";
 import type { CredentialReader } from "../credentials.js";
-import { RuntimeBase, STOP_GRACE_MS, type SendMode, type SendOptions, type SessionRuntimeApi } from "../runtime.js";
+import { botContextBlock, RuntimeBase, STOP_GRACE_MS, type SendMode, type SendOptions, type SessionRuntimeApi } from "../runtime.js";
 import { withDelivery } from "../items.js";
 import { currentMessagePurpose, isBotConversationInput, mergeMessagePurposes, queueMessagePurpose } from "../message-purpose.js";
 import { AcpConnection, AcpError } from "./acp.js";
@@ -1075,6 +1076,29 @@ export class DshRuntime extends RuntimeBase implements SessionRuntimeApi {
 
   // ---- turns ------------------------------------------------------------------------------------------------------
 
+  /**
+   * DSH has no system prompt, so the launch instructions (shared worktree, lead rules, Bot identity and skills) ride on a
+   * prompt. They used to lead every prompt (~1 KB each turn); since 2026-12-10 they go again only when they changed, the
+   * DSH session changed, or the context shrank since the last turn (DSH compacted it and may have summarized them away).
+   * Returns undefined when this prompt need not carry them; revert() makes the next prompt send them again.
+   */
+  private launchDue(session: Session, parts: readonly (string | undefined)[]): { revert(): void } | undefined {
+    const content = parts.filter(Boolean).join("\n\n");
+    if (!content) return undefined;
+    const key = `dsh-launch-delivered:${session.id}`; // kv: fingerprint and context use of the last launch note sent
+    const turn = this.store.findItems(session.id, "turn", {}, { newest: true, limit: 5 })
+      .find((item) => item.type === "turn" && typeof item.usage?.context === "number");
+    const context = turn?.type === "turn" ? turn.usage?.context : undefined;
+    let last: { version?: string; context?: number } = {};
+    try { last = JSON.parse(this.store.getKv(key)?.value ?? "{}") as typeof last; } catch { /* resend below */ }
+    const version = createHash("sha256").update(JSON.stringify([session.runtimeRef, content])).digest("hex");
+    const compacted = context !== undefined && last.context !== undefined && context < last.context;
+    const value = JSON.stringify({ version, ...(context !== undefined ? { context } : {}) });
+    this.store.setKv(key, value);
+    if (last.version === version && !compacted) return undefined;
+    return { revert: () => { if (this.store.getKv(key)?.value === value) this.store.deleteKv(key); } };
+  }
+
   private async prompt(sessionId: Id, live: Live, text: string, images: readonly ImageBlock[] = [], sent: readonly Id[] = [], beforeDispatch?: () => void, confirmedEarly?: readonly Id[]): Promise<void> {
     live.inflight = true;
     live.turnSeq++;
@@ -1082,12 +1106,14 @@ export class DshRuntime extends RuntimeBase implements SessionRuntimeApi {
     if (live.idleTimer) clearTimeout(live.idleTimer);
     await this.applyOptions(sessionId, live).catch((err: unknown) => this.emit("log", `dsh set options failed for ${sessionId}: ${String(err)}`));
     // Role or archive may have changed while the CLI was applying options. Check again with no await before prompt.
+    let botParts: readonly string[] | undefined;
     try {
       const purpose = mergeMessagePurposes(sent.map((id) => {
         const row = this.store.getItem(id);
         return row?.type === "user" ? row.messagePurpose ?? "work" : "work";
       }));
       await this.verifyDeliveryTools(this.writable(sessionId), live, purpose, true);
+      botParts = await this.botContextParts(sessionId);
       const current = this.writable(sessionId);
       for (const id of sent) this.assertCurrentMessage(sessionId, id, confirmedEarly);
       beforeDispatch?.();
@@ -1118,16 +1144,21 @@ export class DshRuntime extends RuntimeBase implements SessionRuntimeApi {
     for (const id of sent.filter((id) => id.startsWith("bot-request:") || id.startsWith("lead-input-"))) {
       this.updateItem(id, (it) => ({ ...it, raw: { runtime: "dsh", method: it.raw?.method ?? "user/inbox", itemId: id, ...live.transcript.turnRef() } }));
     }
-    const persona = botTaskInstructions(this.store, this.requireSession(sessionId).taskId);
-    if (persona && !sent.some((id) => id.startsWith("bot-request:"))) text = `${persona}\n\n${text}`;
-    const botSkills = botSessionPrompt(this.store, sessionId);
-    if (botSkills) text = `${botSkills}\n\n${text}`;
+    const session = this.requireSession(sessionId);
+    const persona = botTaskInstructions(this.store, session.taskId);
+    const saved = botSessionPrompt(this.store, sessionId);
+    // Bot chats keep the persona in their saved launch prompt already; add it only when it is missing there.
+    const launch = [saved, persona && !sent.some((id) => id.startsWith("bot-request:")) && !saved?.includes(persona) ? persona : undefined].filter(Boolean).join("\n\n");
+    const botBlock = botContextBlock(botParts, launch);
+    const due = this.launchDue(session, [launch, botBlock]);
+    if (due && launch) text = `${launch}\n\n${text}`;
+    const bot = due ? botBlock : undefined;
     this.setStatus(sessionId, "running");
     live.conn
-      .request<{ stopReason?: string }>("session/prompt", { sessionId: live.acpId, prompt: [...(text ? [{ type: "text", text }] : []), ...images] }, 0)
+      .request<{ stopReason?: string }>("session/prompt", { sessionId: live.acpId, prompt: [...(text ? [{ type: "text", text }] : []), ...(bot ? [{ type: "text", text: bot }] : []), ...images] }, 0)
       .then(
         (r) => this.endTurn(sessionId, live, r.stopReason ?? "end_turn"),
-        (err: unknown) => this.endTurn(sessionId, live, "error", this.explain(err).message),
+        (err: unknown) => { due?.revert(); return this.endTurn(sessionId, live, "error", this.explain(err).message); },
       )
       .catch((err: unknown) => this.emit("log", `dsh turn end failed for ${sessionId}: ${String(err)}`));
     this.emit("message-delivered", sessionId, text);

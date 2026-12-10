@@ -7,6 +7,7 @@ import { defaultClaudeScript, MOCK_CLAUDE_MODEL, mockClaudeProvider, removeTempD
 import type { ModelProfile, Session } from "@amo-studio/protocol";
 import { expect, it, vi } from "vitest";
 import { bindLeadFixture } from "../../features/botleads/lead.test-support.js";
+import { botSessionPrompt } from "../../features/bots/data.js";
 import { roleCard } from "../../features/guide/role.js";
 import { hostPaths, startHost, type RunningHost } from "../../host-process.js";
 import { setTaskExecutionPermission } from "../../store/task-execution-permission.js";
@@ -177,3 +178,74 @@ it("sends current Claude role cards in real CLI HTTP input, including when legac
     removeTempDir(root);
   }
 }, 180_000);
+
+it("sends the Claude Bot's identity and skill in the current user message on launch, resume and after compaction", async () => {
+  const root = mkdtempSync(join(tmpdir(), "amo-native-bot-card-"));
+  const cwd = join(root, "project"), home = join(root, "empty-home"), dataDir = join(root, "data");
+  const skillDir = join(cwd, ".agents", "skills", "design-review");
+  const skillPath = join(skillDir, "SKILL.md").replaceAll("\\", "/");
+  mkdirSync(skillDir, { recursive: true });
+  mkdirSync(home);
+  writeFileSync(skillPath, "---\nname: design-review\ndescription: Review interface changes\n---\nRead the design brief.\n");
+  const env = {
+    ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(ANTHROPIC_|CLAUDE)/i.test(name))),
+    USERPROFILE: home, HOME: home, AMO_STUDIO_AGENT_PRIORITY: "low",
+  };
+  const mock = await startMockAnthropic();
+  vi.stubEnv("AMO_STUDIO_TEST", "1");
+  vi.stubEnv("AMO_STUDIO_TEST_PROVIDER_URL", mock.baseUrl);
+  const boot = () => startHost({
+    dataDir, port: 0, profiles, servers: new FakeServers([]),
+    claudeBaseEnv: env, localClaudeHome: join(home, ".claude"), claudeConfigFile: join(home, ".claude.json"), claudeAccountsDir: join(home, "accounts"),
+    credentials: new StaticCredentialReader({ mock: "loopback-bot-test" }), claudeProviders: { mock: mockClaudeProvider(mock.baseUrl) },
+  });
+  let host: RunningHost | undefined;
+  try {
+    host = await boot();
+    const workspace = host.service.store.addWorkspace({ name: "Bot fixture", path: cwd });
+    const { skills } = await host.service.bots.skillCatalog({ profileId: "claude-mock", workspaceId: workspace.id });
+    const skill = skills.find(({ name, source }) => name === "design-review" && source === "project");
+    expect(skill).toBeDefined();
+    const bot = host.service.bots.save({ name: "美化大师", purpose: "审核界面", memory: "遵循项目视觉规范", skills: [skill!], profileId: "claude-mock", workspaceId: workspace.id, enabled: true });
+    const session = await host.service.bots.home(bot.id);
+    const initial = botSessionPrompt(host.service.store, session.id);
+    expect(initial).toContain("你是 美化大师");
+    expect(initial).toContain(skillPath);
+
+    const send = async (prompt: string, purpose = bot.purpose) => {
+      await host!.service.sessions.sendMessage(session.id, prompt);
+      await vi.waitFor(() => {
+        expect(host!.service.store.getSession(session.id)?.status).toBe("idle");
+        expect(host!.service.store.findItems(session.id, "agent", { markdown: `MOCK: ${prompt}` })).toHaveLength(1);
+      }, { timeout: 25_000 });
+      const request = mock.requests.find((req) => req.stream && !req.subagent && req.tools.length && req.lastUserText.trim() === prompt);
+      expect(request).toBeDefined();
+      const users = (request!.body.messages as Array<{ role: string; content: unknown }>).filter(({ role }) => role === "user");
+      const current = textOf(users.at(-1)?.content);
+      expect(current).toContain(`${prompt}\n<system-reminder>`);
+      for (const expected of ["你是 美化大师", purpose, "遵循项目视觉规范", "design-review", skillPath, "</system-reminder>"]) {
+        expect(current).toContain(expected);
+      }
+      return request!;
+    };
+    const first = await send("Bot role on first native request");
+    expect(textOf(first.body.system)).toContain("你是 美化大师");
+    await send("Bot role on the next unchanged turn");
+
+    await host.shutdown();
+    host = await boot();
+    host.service.bots.save({ ...bot, purpose: "复核设计方案" }, bot.id);
+    await send("Bot role on revived native session", "复核设计方案");
+    await host.service.runtime.runCommand!(session.id, "compact", "");
+    await vi.waitFor(() => {
+      expect(host!.service.store.getSession(session.id)?.status).toBe("idle");
+      expect(host!.service.store.findItems(session.id, "compaction", { state: "completed", trigger: "manual" })).toHaveLength(1);
+    }, { timeout: 25_000 });
+    await send("Bot role after native compaction", "复核设计方案");
+  } finally {
+    await host?.shutdown();
+    vi.unstubAllEnvs();
+    await mock.close();
+    removeTempDir(root);
+  }
+}, 120_000);

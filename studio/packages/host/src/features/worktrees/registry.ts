@@ -6,7 +6,7 @@ import type { RefsWorktree } from "../sessions/refs-worktree.js";
 
 export const DIRECT_WORKTREE_PREFIX = "worktrees.created:";
 
-const SHARED_WORKTREE_INSTRUCTIONS = [
+export const SHARED_WORKTREE_INSTRUCTIONS = [
   "工作树约束：项目读写、构建和验证只使用 AMO 为本会话分配的共享工作树，或用户明确指定的现有共享工作树。",
   "Unity 编译和实测也在共享树进行。先核对工作树路径、检出版本和对应的 Editor 实例。",
   "共享树缺失、不可用、版本不符或无法完成验证时，暂停相关操作，向用户说明卡点并等待确认。不得自行新建或换用 Git worktree、clone、临时 checkout 或 Unity 验证工程，也不得通过复制 Library 另建工程。",

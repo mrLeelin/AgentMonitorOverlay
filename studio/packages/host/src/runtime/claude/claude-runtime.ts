@@ -26,7 +26,7 @@ import { ClaudeAsks } from "./asks.js";
 import { BLOCKED_COMMANDS, claudeCommands } from "./commands.js";
 import type { ClaudeCore } from "./core.js";
 import { newLive, type Live, type LiveInput } from "./live.js";
-import { ClaudeRoleInput, ROLE_CARD_GUIDANCE } from "./role-input.js";
+import { appendSystemReminder, ClaudeRoleInput, ROLE_CARD_GUIDANCE } from "./role-input.js";
 import { ClaudeMessages } from "./messages.js";
 import { askCommandList, askModels, CLI_SETTING_SOURCES, withTimeout } from "./probe.js";
 import { ClaudeSubagents } from "./subagents.js";
@@ -41,7 +41,7 @@ import { ClaudeWake } from "./wake-control.js";
 import { adoptedKey, isCompactSummary, listOutsideSessions, previewOutsideSession, sameFolder } from "./outside.js";
 import { leadReadOnlyHooks, leadToolAllowed, LEAD_READ_ONLY_REASON } from "./lead-policy.js";
 import { taskExecutionPermission } from "../../store/task-execution-permission.js";
-import { isBotTask, botSessionPrompt, botTaskInstructions, isReadOnlyTask, newChatOptions, taskExecutor, updatedChatOptions } from "../../features/bots/data.js";
+import { isBotTask, botSessionPrompt, botTaskInstructions, isReadOnlyTask, newChatOptions, taskExecutor, updatedChatOptions, withBotContextGuidance } from "../../features/bots/data.js";
 import { currentMessagePurpose, isBotConversationInput, queueMessagePurpose } from "../message-purpose.js";
 import { claudeSkillPaths } from "./skill-paths.js";
 import { ClaudeGoals } from "./goals.js";
@@ -412,6 +412,10 @@ export class ClaudeRuntime extends RuntimeBase implements SessionRuntimeApi {
     if (again) this.assertCurrentMessage(sessionId, again, options.confirmedEarly);
     const live = this.ensureLive(this.writable(sessionId));
     await this.verifyDeliveryTools(sessionId, live, options.purpose);
+    const text = typeof content === "string" ? content : content.find((block) => block.type === "text")?.text;
+    // Claude can resume an older system prompt, and proxies can replace it. Send current Bot data with each model input.
+    // Native CLI commands (including /compact) still need their original input.
+    const bot = text && parseSlashCommand(text) ? undefined : await this.botContextText(sessionId);
     this.writable(sessionId);
     if (this.live.get(sessionId) !== live || live.finished) {
       const required = requiredDeliveryTools(this.store, this.requireSession(sessionId), options.purpose);
@@ -455,7 +459,7 @@ export class ClaudeRuntime extends RuntimeBase implements SessionRuntimeApi {
         return mode === "start" && live.turn && (itemId.startsWith("bot-request:") || itemId.startsWith("lead-input-"))
           ? { ...sent, raw: { runtime: "claude", method: row.raw?.method ?? "user/inbox", itemId: uuid, turnId: live.turn.id } } : sent;
       });
-      live.push({ content: outbound, uuid });
+      live.push({ content: bot ? appendSystemReminder(outbound, bot) : outbound, uuid });
       // Older CLIs have no consumed-message acknowledgement: report transport delivery only after the process is ready.
       if (!live.capabilities.has("msg_lifecycle_v1")) {
         const row = this.store.getItem(itemId);
@@ -913,7 +917,9 @@ export class ClaudeRuntime extends RuntimeBase implements SessionRuntimeApi {
     const project = bot ? null : executor ? botProjectInstructions(cwd) : agentsMdInstructions(cwd);
     const withRole = !bot && !!this.options.roleInstructions;
     // Some CLIs resume with the transcript's original system append, so only stable guidance belongs here.
-    const systemAppend = [project, botTaskInstructions(this.store, session.taskId), botSessionPrompt(this.store, session.id),
+    const savedPrompt = botSessionPrompt(this.store, session.id);
+    const systemAppend = [project, botTaskInstructions(this.store, session.taskId),
+      bot || executor || session.botLeadTerm ? withBotContextGuidance(savedPrompt) : savedPrompt,
       withRole ? this.options.amoInstructions?.() : undefined, withRole ? ROLE_CARD_GUIDANCE : undefined].filter(Boolean).join("\n\n");
     // Before anything is set up: without a Claude Code the person is told so, not a spawn error.
     const exe = requireClaudeCode();

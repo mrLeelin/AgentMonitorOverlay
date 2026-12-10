@@ -2,6 +2,7 @@ import { relative } from "node:path";
 import { asyncPrompts, type Id, type Session, type TurnRetry, type TurnState } from "@amo-studio/protocol";
 import { messageImage, withDelivery } from "../items.js";
 import { currentMessagePurpose } from "../message-purpose.js";
+import { BOT_TURN_CONTEXT_END, BOT_TURN_CONTEXT_START } from "../runtime.js";
 import type { ServerNotification } from "./rpc-client.js";
 import type { CodexServerHandle } from "./server-manager.js";
 import type { CodexAsks } from "./asks.js";
@@ -418,7 +419,10 @@ export class CodexEvents {
           return;
         }
         const content = (item.content ?? []) as Array<{ type?: string; text?: unknown; path?: unknown }>;
-        const text = content.map((c) => (c && typeof c === "object" && typeof c.text === "string" ? c.text : "")).join("");
+        const text = content.flatMap((c) => {
+          if (typeof c?.text !== "string" || (c.text.startsWith(`${BOT_TURN_CONTEXT_START}\n\n`) && c.text.endsWith(`\n\n${BOT_TURN_CONTEXT_END}`))) return [];
+          return [c.text];
+        }).join("");
         const images = content.filter((c) => c?.type === "localImage" && typeof c.path === "string").map((c) => messageImage(c.path as string));
         this.core.appendItem(s.id, { type: "user", text, messagePurpose: currentMessagePurpose(this.core.store, s.id), ...(images.length ? { images } : {}) }, raw);
         this.core.messageDelivered(s.id, text);

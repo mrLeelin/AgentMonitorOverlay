@@ -9,7 +9,7 @@ import type { AmoTool } from "../../mcp/tool-kit.js";
 import type { Store } from "../../store/store.js";
 import type { CredentialReader } from "../credentials.js";
 import { DSH_KEY_CREDENTIAL } from "../dsh/install.js";
-import { RuntimeBase, type SessionRuntimeApi, type SendOptions, type SendMode } from "../runtime.js";
+import { botContextBlock, RuntimeBase, type SessionRuntimeApi, type SendOptions, type SendMode } from "../runtime.js";
 import { queueMessagePurpose } from "../message-purpose.js";
 import { DEEPSEEK_PERMISSIONS } from "../choices.js";
 import { botPromptText, newChatOptions, updatedChatOptions } from "../../features/bots/data.js";
@@ -181,7 +181,6 @@ export class DeepSeekRuntime extends RuntimeBase implements SessionRuntimeApi {
       const toolMap = new Map(tools.map((t) => [t.name, t]));
       let projectInstructions = "";
       try { projectInstructions = readFileSync(join(cwd, "AGENTS.md"), "utf8"); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
-      let system = ["你是 AMO Studio 中的编程助手，用中文交流。工具路径相对于工作目录。先读文件再修改，遵循工程 AGENTS.md，完成后报告验证结果。", `工作目录：${cwd}。当前权限：${readOnly ? "只读" : "完全访问（工具不逐项审批）"}。`, projectInstructions, this.store.getKv(instructionsKey(id))?.value, this.options.instructions?.(id)].filter(Boolean).join("\n\n");
       const history = this.loadHistory(id);
       const promptText = botPromptText(this.store, id, session.taskId, [pending.itemId], pending.text);
       const content = typeof pending.content === "string" ? promptText : [
@@ -193,9 +192,13 @@ export class DeepSeekRuntime extends RuntimeBase implements SessionRuntimeApi {
       const nativeTurn = randomUUID();
       turnId = this.appendItem(id, { type: "turn", turnId: nativeTurn, state: "running", startedAt: this.now().toISOString() }).id;
       this.setStatus(id, "running");
-      // `$名字` mentions need the SKILL.md paths from disk; read them now so walking the skill folders never keeps the
-      // session looking idle.
-      system = [system, await this.skillNote(pending.text, this.store.getWorkspace(session.workspaceId) ?? null)].filter(Boolean).join("\n\n");
+      // Resolve the Bot and mentioned skills after marking the turn running.
+      const botParts = await this.botContextParts(id);
+      const skillNote = await this.skillNote(pending.text, this.store.getWorkspace(session.workspaceId) ?? null);
+      this.assertCurrentMessage(id, pending.itemId, pending.options.confirmedEarly);
+      pending.options.beforeDispatch?.();
+      const base = ["你是 AMO Studio 中的编程助手，用中文交流。工具路径相对于工作目录。先读文件再修改，遵循工程 AGENTS.md，完成后报告验证结果。", `工作目录：${cwd}。当前权限：${readOnly ? "只读" : "完全访问（工具不逐项审批）"}。`, projectInstructions, this.store.getKv(instructionsKey(id))?.value, this.options.instructions?.(id)].filter(Boolean).join("\n\n");
+      const system = [base, botContextBlock(botParts, `${base}\n\n${promptText}`), skillNote].filter(Boolean).join("\n\n");
       if (!session.title) this.updateSession(id, { title: pending.text.slice(0, 60) || "图片" });
       let inputTokens = 0, outputTokens = 0, cachedInput = 0, reasoningTokens = 0;
       const effort = session.options.effort === "max" ? "max" : "high";

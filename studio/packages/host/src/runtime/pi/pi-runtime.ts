@@ -5,7 +5,7 @@ import { inTurn, storedAnswers, type ApprovalDecision, type Attachment, type Id,
 import type { Store } from "../../store/store.js";
 import { MCP_SESSION_HEADER, type McpIdentities } from "../../mcp/identity.js";
 import { DeliveryToolsError, requiredDeliveryTools, sameHttpMcpLaunch, verifyHttpDeliveryTools, type HttpMcpLaunch } from "../delivery-tools.js";
-import { RuntimeBase, STOP_GRACE_MS, type SendMode, type SendOptions, type SessionRuntimeApi } from "../runtime.js";
+import { botContextBlock, RuntimeBase, STOP_GRACE_MS, type SendMode, type SendOptions, type SessionRuntimeApi } from "../runtime.js";
 import { shellHelpEnv, withoutHostEnv } from "../agent-env.js";
 import { agentNetworkEnv } from "../network.js";
 import { withDelivery } from "../items.js";
@@ -496,11 +496,12 @@ export class PiRuntime extends RuntimeBase implements SessionRuntimeApi {
     this.setStatus(sessionId, "running");
     try {
       this.checkStopVersion(sessionId, queued.stopVersion);
+      const botParts = await this.botContextParts(sessionId);
       this.assertCurrentMessage(sessionId, queued.itemId, queued.confirmedEarly);
       const current = this.writable(sessionId);
       this.checkAccess(current.taskId, current.options, item?.type === "user" ? item.messagePurpose : undefined);
       const promptText = botPromptText(this.store, sessionId, current.taskId, [queued.itemId], queued.text);
-      const accepted = await live.conn.request<Value>("prompt", { message: promptText, ...(queued.images.length ? { images: queued.images } : {}) });
+      const accepted = await live.conn.request<Value>("prompt", { message: [promptText, botContextBlock(botParts, promptText)].filter(Boolean).join("\n\n"), ...(queued.images.length ? { images: queued.images } : {}) });
       this.updateItem(queued.itemId, (item) => item.type === "user" ? withDelivery(item, undefined) : item);
       this.messagePurposeConsumed(sessionId, queued.itemId);
       this.emit("message-delivered", sessionId, promptText);

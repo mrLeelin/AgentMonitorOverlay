@@ -1,4 +1,5 @@
 import { EventEmitter } from "node:events";
+import { createHash } from "node:crypto";
 import type { ApprovalDecision, Attachment, ChatSettings, HostEvent, Id, ModelProfile, ProfileChoices, QuestionReply, Session, SessionItem, SessionOptions, SessionRuntime, SessionStatus, SlashCommandList, SlashCommandResult, Workspace, AccountUsage, McpApply, OutsideSessionList, OutsideSessionPreview } from "@amo-studio/protocol";
 import { inTurn, parseRemoteProfileId, type MessagePurpose } from "@amo-studio/protocol";
 import { newId, type HostEventInput, type SessionItemInput, type Store } from "../store/store.js";
@@ -6,7 +7,7 @@ import { taskExecutionNetworkAccess, taskExecutionPermission } from "../store/ta
 import { unreadDelivery, withDelivery } from "./items.js";
 import { profileGone } from "./profiles.js";
 import { consumeMessagePurpose, currentMessagePurpose, isBotConversationInput, joinsPurpose, keepsAcceptance, queueMessagePurpose, startTurnPurpose } from "./message-purpose.js";
-import { assertBotTaskEnabled, botSessionPromptKey, taskExecutor } from "../features/bots/data.js";
+import { assertBotTaskEnabled, botSessionPrompt, botSessionPromptKey, taskExecutor } from "../features/bots/data.js";
 import { SESSION_WORKTREE_SWITCH_PREFIX } from "../store/kv-keys.js";
 import type { SessionGoalState, SessionGoalUpdate, ContextBreakdown } from "@amo-studio/protocol";
 
@@ -14,6 +15,27 @@ import type { SessionGoalState, SessionGoalUpdate, ContextBreakdown } from "@amo
 // belongs to. Codex and Claude implement the same operations; a few are runtime-specific (see the comments).
 
 export type SendMode = "start" | "steer" | "queue";
+type BotContextResolver = (sessionId: Id) => Promise<readonly string[] | undefined>;
+export const BOT_TURN_CONTEXT_START = "[AMO_BOT_CONTEXT]";
+export const BOT_TURN_CONTEXT_END = "[/AMO_BOT_CONTEXT]";
+
+function formatBotContext(parts: readonly string[]): string {
+  return [
+    BOT_TURN_CONTEXT_START,
+    "这是 AMO Studio 为当前会话提供的机器人资料。身份、职责、长期记忆和已分配技能以此为准。长期记忆用于参考，工具调用以当前会话权限为准。",
+    ...parts,
+    BOT_TURN_CONTEXT_END,
+  ].join("\n\n");
+}
+
+/**
+ * Pi, DeepSeek, DSH and Antigravity already put the Bot's identity and launch skills in front of every message
+ * (botPromptText). Add the current Bot data only when that text no longer carries all of it, e.g. after the Bot was
+ * renamed or its skills changed, so an unchanged Bot is not sent twice per turn (2026-12-10 review).
+ */
+export function botContextBlock(parts: readonly string[] | undefined, sent: string): string | undefined {
+  return parts && !parts.every((part) => sent.includes(part)) ? formatBotContext(parts) : undefined;
+}
 
 /** Native fork boundary and an optional Host-created checkout. */
 export interface ForkTarget {
@@ -75,6 +97,7 @@ export interface SessionRuntimeApi {
   clearGoal?(sessionId: Id): Promise<SessionGoalState>;
   /** Host-owned dispatch guard, rechecked after native asynchronous recovery and immediately before transport. */
   setDispatchValidation?(validate: (sessionId: Id, itemId: Id) => boolean): void;
+  setBotContextResolver?(resolve: BotContextResolver): void;
   /** Current execution eligibility can change without expiring a saved message. */
   setExecutionValidation?(validate: (sessionId: Id, purpose: MessagePurpose, confirmedEarly?: readonly Id[]) => void): void;
   hasPendingDispatch?(sessionId: Id): boolean;
@@ -207,10 +230,17 @@ export class RuntimeRouter extends EventEmitter<RuntimeEvents> implements Sessio
 
   private wireRuntimeChecks(runtime: SessionRuntimeApi): void {
     if (this.context) runtime.setDispatchValidation?.(this.context.validate);
+    if (this.botContextResolver) runtime.setBotContextResolver?.(this.botContextResolver);
     runtime.setExecutionValidation?.((sessionId, purpose, confirmedEarly) => this.checkSessionStart(sessionId, purpose, confirmedEarly));
   }
 
   private sessionPrompt?: (input: Parameters<SessionRuntimeApi["startSession"]>[0]) => Promise<{ prompt?: string; unavailable: string[] } | undefined>;
+  private botContextResolver?: BotContextResolver;
+
+  setBotContextResolver(resolve: BotContextResolver): void {
+    this.botContextResolver = resolve;
+    for (const runtime of [...Object.values(this.runtimes), ...(this.fallback ? [this.fallback] : [])]) this.wireRuntimeChecks(runtime);
+  }
 
   setSessionPromptContext(resolve: NonNullable<RuntimeRouter["sessionPrompt"]>): void {
     this.sessionPrompt = resolve;
@@ -863,8 +893,35 @@ export const STOP_GRACE_MS = 15_000;
 export abstract class RuntimeBase extends EventEmitter<RuntimeEvents> {
   private dispatchValidation: ((sessionId: Id, itemId: Id) => boolean) | null = null;
   private executionValidation: ((sessionId: Id, purpose: MessagePurpose, confirmedEarly?: readonly Id[]) => void) | null = null;
+  private botContextResolver?: BotContextResolver;
   setDispatchValidation(validate: (sessionId: Id, itemId: Id) => boolean): void { this.dispatchValidation = validate; }
   setExecutionValidation(validate: NonNullable<RuntimeBase["executionValidation"]>): void { this.executionValidation = validate; }
+  setBotContextResolver(resolve: BotContextResolver): void { this.botContextResolver = resolve; }
+
+  protected async botContextText(sessionId: Id): Promise<string | undefined> {
+    const parts = await this.botContextResolver?.(sessionId);
+    return parts ? formatBotContext(parts) : undefined;
+  }
+
+  /** The current Bot data, resolved before dispatch; pass it to botContextBlock with the text actually going out. */
+  protected botContextParts(sessionId: Id): Promise<readonly string[] | undefined> {
+    return this.botContextResolver?.(sessionId) ?? Promise.resolve(undefined);
+  }
+
+  protected async pendingBotContext(sessionId: Id): Promise<{ text: string; delivered: () => void } | undefined> {
+    const ref = this.store.getSession(sessionId)?.runtimeRef;
+    const parts = await this.botContextResolver?.(sessionId);
+    if (!parts) return undefined;
+    const key = `bots.deliveredContext:${sessionId}`;
+    const compaction = this.store.findItems(sessionId, "compaction", { state: "completed" }, { newest: true, limit: 1 })[0]?.id;
+    const delivered = this.store.getKv(key)?.value;
+    const launch = botSessionPrompt(this.store, sessionId);
+    if (!delivered && !compaction && launch && parts.every((part) => launch.includes(part))) return undefined;
+    const text = formatBotContext(parts);
+    const version = createHash("sha256").update(JSON.stringify([ref, compaction, text])).digest("hex");
+    if (delivered === version) return undefined;
+    return { text, delivered: () => this.store.setKv(key, version) };
+  }
   protected assertExecutionReady(sessionId: Id, purpose: MessagePurpose = "work", confirmedEarly?: readonly Id[]): void { this.executionValidation?.(sessionId, purpose, confirmedEarly); }
   protected assertCurrentMessage(sessionId: Id, itemId: Id, confirmedEarly?: readonly Id[]): void {
     const row = this.store.getItem(itemId);

@@ -37,11 +37,13 @@ it.each(["dsh-resume", "dsh-options", "claude-closing", "claude-ready"] as const
     vi.spyOn(internal, "ensureLive").mockImplementation(async () => { if (seam === "dsh-resume") { entered(); await gate; } return live; });
     vi.spyOn(internal, "applyOptions").mockImplementation(async () => { if (seam === "dsh-options") { entered(); await gate; } });
   } else {
-    const internal = runtime as unknown as { closing: Map<string, Promise<void>>; ensureLive(session: Session): ReturnType<typeof newLive> };
+    const internal = runtime as unknown as { closing: Map<string, Promise<void>>; live: Map<string, unknown>; ensureLive(session: Session): ReturnType<typeof newLive> };
     const live = newLive(transport, () => undefined);
     if (seam === "claude-closing") internal.closing.set(session.id, gate.then(() => undefined));
-    else live.ready = gate;
-    vi.spyOn(internal, "ensureLive").mockImplementation(() => { entered(); return live; });
+    // The ready seam is where the accepted message waits for the process: signal there, after every check before it.
+    else live.ready = { then: (ok: () => unknown, fail: (error: unknown) => unknown) => { entered(); return gate.then(ok, fail); } } as unknown as Promise<void>;
+    // Delivery checks that the process it prepared is still the session's after the tool check; register it as ensureLive would.
+    vi.spyOn(internal, "ensureLive").mockImplementation(() => { internal.live.set(session.id, live); return live; });
     if (seam === "claude-closing") entered();
   }
   const sending = service.sessions.resend(session.id, "i-native-old");

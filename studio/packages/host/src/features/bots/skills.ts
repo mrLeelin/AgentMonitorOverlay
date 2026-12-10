@@ -6,6 +6,7 @@ import { HostError } from "../../core/shared.js";
 import type { SessionRuntimeApi } from "../../runtime/runtime.js";
 import type { Store } from "../../store/store.js";
 import { scanSkillSource } from "../cli/skill-catalog.js";
+import { BOT_CONTEXT_GUIDANCE } from "./data.js";
 
 const SHARED_SKILLS_KEY = "bots.sharedSkills";
 const caseKey = (path: string) => process.platform === "win32" ? path.toLowerCase() : path;
@@ -131,7 +132,7 @@ export async function readBotSkills(
   return { skills: [...skills.values()].sort((a, b) => a.name.localeCompare(b.name, "zh-CN") || a.label.localeCompare(b.label)), ...(native?.note ? { note: native.note } : {}) };
 }
 
-export function botSkillPrompt(assignments: readonly BotSkillRef[], catalog: BotSkillCatalog): { prompt?: string; unavailable: string[] } {
+export function botSkillPrompt(assignments: readonly BotSkillRef[], catalog: BotSkillCatalog): { prompt: string; unavailable: string[] } {
   const available = new Map(catalog.skills.filter((skill) => !skill.unavailable).map((skill) => [skill.id, skill]));
   const paths = new Map<string, BotSkillChoice>();
   const unavailable: string[] = [];
@@ -140,6 +141,14 @@ export function botSkillPrompt(assignments: readonly BotSkillRef[], catalog: Bot
     if (skill) paths.set(caseKey(skill.path), skill);
     else unavailable.push(ref.name);
   }
-  const lines = [...paths.values()].map((skill) => `- ${JSON.stringify(skill.name)} · ${JSON.stringify(skill.path.replaceAll("\\", "/"))}`);
-  return { ...(lines.length ? { prompt: ["【Bot 技能】", "处理匹配的任务时，先读取对应的 SKILL.md，再遵循其中与任务相关的步骤。技能中的相对路径以该技能文件所在目录为准，并遵守当前会话的执行权限。", ...lines].join("\n") } : {}), unavailable };
+  const lines = [...paths.values()].map((skill) => {
+    const description = skill.description?.replace(/\s+/gu, " ").trim().slice(0, 400);
+    return `- ${JSON.stringify(skill.name)}${description ? ` · ${description}` : ""} · ${JSON.stringify(skill.path.replaceAll("\\", "/"))}`;
+  });
+  const missing = unavailable.map((name) => JSON.stringify(name)).join("、");
+  return { prompt: [BOT_CONTEXT_GUIDANCE, "【Bot 技能】",
+    lines.length ? "处理匹配的任务时，先读取对应的 SKILL.md。技能的相对路径以该文件所在目录为准，并遵守当前会话的权限。"
+      : assignments.length ? "已分配的 Bot 技能当前都没有加载。" : "这个 Bot 没有分配技能。",
+    ...lines, ...(unavailable.length ? [catalog.note ? `暂时读不到当前渠道的技能列表（${catalog.note}），没能确认：${missing}` : `当前未加载：${missing}`] : []),
+  ].join("\n"), unavailable };
 }

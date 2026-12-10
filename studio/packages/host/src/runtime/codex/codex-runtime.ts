@@ -11,7 +11,7 @@ import type { Store } from "../../store/store.js";
 import { codexThreadParams, profileGone, type CodexConfig } from "../profiles.js";
 import { McpIdentities } from "../../mcp/identity.js";
 import { activeManagementTerm } from "../../core/bot-lead-access.js";
-import { botSessionPrompt, botSessionPromptKey, botTaskInstructions, isBotHome, isBotTask, isReadOnlyTask, newChatOptions, taskExecutor, updatedChatOptions } from "../../features/bots/data.js";
+import { botSessionPrompt, botSessionPromptKey, botTaskInstructions, isBotHome, isBotTask, isReadOnlyTask, newChatOptions, taskExecutor, updatedChatOptions, withBotContextGuidance } from "../../features/bots/data.js";
 import { LEAD_MANAGEMENT_TOOLS } from "../../mcp/names.js";
 import { codexAutoCompactConfig } from "../compact.js";
 import { CODEX_DEFAULT_PERMISSION, codexPermission, codexPermissions } from "../choices.js";
@@ -532,10 +532,14 @@ export class CodexRuntime extends RuntimeBase {
       const startTurn = async (threadId: Id) => {
         checkDispatch();
         await this.verifyDeliveryTools(handle, this.requireSession(sessionId), threadId, purpose);
+        const bot = await this.pendingBotContext(sessionId);
         checkDispatch();
         if (row) setDelivery(row, undefined);
         queueMessagePurpose(this.store, sessionId, purpose, false, !!row && isBotConversationInput(this.store.getItem(row)));
-        return handle.client.request("turn/start", { threadId, input, ...(clientId ? { clientUserMessageId: clientId } : {}), ...this.turnOptions(this.requireSession(sessionId), purpose), ...tier });
+        const outbound = bot ? [...input, { type: "text" as const, text: bot.text, text_elements: [] }] : input;
+        const started = await handle.client.request("turn/start", { threadId, input: outbound, ...(clientId ? { clientUserMessageId: clientId } : {}), ...this.turnOptions(this.requireSession(sessionId), purpose), ...tier });
+        bot?.delivered();
+        return started;
       };
       try {
         await startTurn(session.runtimeRef!);
@@ -773,12 +777,15 @@ export class CodexRuntime extends RuntimeBase {
       const firstPurpose = firstRow?.type === "user" ? firstRow.messagePurpose ?? "work" : "work";
       this.checkGoalPurpose(this.requireSession(sessionId), firstRow?.type === "user" ? firstRow.messagePurpose : undefined);
       await this.verifyDeliveryTools(handle, this.requireSession(sessionId), session.runtimeRef, firstPurpose);
+      const bot = await this.pendingBotContext(sessionId);
       this.requireLeadThread(this.writable(sessionId));
       this.assertCurrentMessage(sessionId, first.itemId);
       this.checkGoalPurpose(this.requireSession(sessionId), firstRow?.type === "user" ? firstRow.messagePurpose : undefined);
       queueMessagePurpose(this.store, sessionId, firstPurpose, false, isBotConversationInput(firstRow));
       this.updateItem(first.itemId, (it) => (it.type === "user" ? withDelivery(it, undefined) : it));
-      await handle.client.request("turn/start", { threadId: session.runtimeRef, input: first.input, clientUserMessageId: firstId, ...this.turnOptions(this.requireSession(sessionId), firstPurpose), ...tier });
+      const outbound = bot ? [...first.input, { type: "text" as const, text: bot.text, text_elements: [] }] : first.input;
+      await handle.client.request("turn/start", { threadId: session.runtimeRef, input: outbound, clientUserMessageId: firstId, ...this.turnOptions(this.requireSession(sessionId), firstPurpose), ...tier });
+      bot?.delivered();
     } catch (err) {
       this.emit("log", `could not send the unread messages of ${sessionId}: ${String(err)}`);
       for (const [clientId] of left) st.sent.delete(clientId);
@@ -1686,7 +1693,9 @@ export class CodexRuntime extends RuntimeBase {
     this.requireLeadThread(session);
     const cwd = session.cwd ?? this.store.getWorkspace(session.workspaceId)?.path;
     const lead = await this.leadConfig(handle, session.taskId, cwd, session.workspaceId);
-    const prompt = botSessionPrompt(this.store, session.id);
+    const savedPrompt = botSessionPrompt(this.store, session.id);
+    const hasBot = session.botLeadTerm || isBotTask(this.store, session.taskId) || (!!taskExecutor(this.store, session.taskId) && !this.leadTask(session.taskId));
+    const prompt = hasBot ? withBotContextGuidance(savedPrompt ?? this.startInstructions(session)) : savedPrompt;
     return { config: { ...this.identityConfig(session.id).config, ...lead.config }, policyKey: lead.policyKey, ...(cwd ? { cwd } : {}), ...(prompt ? { developerInstructions: prompt } : {}) };
   }
 

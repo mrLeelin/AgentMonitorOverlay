@@ -8,6 +8,7 @@ import { saveAccount, type Protector } from "@amo-studio/account";
 import { RelayStore, startRelayServer } from "@amo-studio/relay";
 import { afterEach, expect, it, vi } from "vitest";
 import { CodexRuntime } from "../../runtime/codex/codex-runtime.js";
+import { botContextBlock } from "../../runtime/runtime.js";
 import { FakeServers } from "../../runtime/codex/fake-servers.test-support.js";
 import { HostService } from "../../service.js";
 import { Store } from "../../store/store.js";
@@ -171,7 +172,7 @@ it("keeps the original Bot home when its missing thread has a chat history", asy
   fake.threads.delete(home.runtimeRef!);
   await expect(host.sessions.getGoal(home.id)).rejects.toThrow("thread not found:");
   await expect(host.sessions.setGoal(home.id, { objective: "continue", status: "active" })).rejects.toThrow("thread not found:");
-  await expect(host.sessions.sendMessage(home.id, "continue", [], [], { fromPerson: true })).rejects.toThrow("turn/start: thread not found:");
+  await expect(host.sessions.sendMessage(home.id, "continue", [], [], { fromPerson: true })).rejects.toThrow(`thread not found: ${home.runtimeRef}`);
   expect(store.getSession(home.id)?.runtimeRef).toBe(home.runtimeRef);
   expect(store.findItems(home.id, "user").at(-1)).toMatchObject({ text: "continue", delivery: "unsent" });
   expect(fake.calls.filter(({ method }) => method === "thread/start")).toHaveLength(1);
@@ -297,7 +298,7 @@ it("emits completion alerts only for the Bot with the matching preference", asyn
   expect(notices).toMatchObject([{ type: "bot.notification", botId: bot.id, notice: "completed" }]);
 });
 
-it("resolves shared and private skills for new chats, tracks plugin updates and keeps existing snapshots", async () => {
+it("resolves shared and private skills at launch and refreshes Bot context in older chats and forks", async () => {
   const { host, store, root, servers, runtime } = start();
   const codexHome = join(root, "codex-home");
   vi.stubEnv("AMO_STUDIO_TEST", "1");
@@ -336,6 +337,7 @@ it("resolves shared and private skills for new chats, tracks plugin updates and 
     const sent = (method: string) => servers.fakes.get("mock")!.calls.filter((call) => call.method === method).at(-1)?.params;
     const firstPrompt = botSessionPrompt(store, home.id)!;
     expect(firstPrompt).toContain(pluginPath.replaceAll("\\", "/"));
+    expect(firstPrompt).toContain("插件审查");
     expect(firstPrompt.match(/shared-review/g)).toHaveLength(2); // Name and file path, once each.
     expect(botSessionPrompt(store, peer.id)).toContain(sharedPath.replaceAll("\\", "/"));
     expect(botSessionPrompt(store, peer.id)).not.toContain("plugin-review");
@@ -351,11 +353,75 @@ it("resolves shared and private skills for new chats, tracks plugin updates and 
 
     disabled = true;
     const last = await host.bots.home(bot.id, true);
-    expect(botSessionPrompt(store, last.id)).not.toContain("plugin-review");
+    expect(botSessionPrompt(store, last.id)).toContain('当前未加载："plugin-review"');
+    expect(botSessionPrompt(store, last.id)).not.toContain(pluginPath.replaceAll("\\", "/"));
     expect(store.findItems(last.id, "notice")).toEqual([expect.objectContaining({ message: expect.stringContaining("plugin-review") })]);
     expect((await host.bots.skillCatalog({ profileId: "mock" })).skills.find((skill) => skill.id === privateSkill.id)?.unavailable).toBe("插件未启用");
     expect(discovery).toHaveBeenCalledWith("mock", expect.anything(), true);
+
+    host.bots.save({ ...input, name: "新名字", purpose: "核对发布", memory: "先看发布记录", skills: [] }, bot.id);
+    const turnText = () => (sent("turn/start") as { input: { text?: string }[] }).input.flatMap((entry) => entry.text ?? []).join("\n");
+    for (const session of [home, branch]) {
+      await host.sessions.sendMessage(session.id, "你是谁，负责什么，有哪些记忆和技能？");
+      const outbound = turnText();
+      for (const text of ["你是 新名字。", "核对发布", "先看发布记录", "Fixture skill", sharedPath.replaceAll("\\", "/")]) expect(outbound).toContain(text);
+      expect(outbound).not.toContain("plugin-review");
+      await vi.waitFor(() => expect(store.getSession(session.id)?.status).toBe("idle"));
+      expect(store.findItems(session.id, "user")[0]).toMatchObject({ text: "你是谁，负责什么，有哪些记忆和技能？" });
+    }
+    await host.sessions.sendMessage(home.id, "继续");
+    expect(turnText()).toBe("继续");
+    await vi.waitFor(() => expect(store.getSession(home.id)?.status).toBe("idle"));
+    await host.bots.saveSharedSkills([]);
+    await host.sessions.sendMessage(home.id, "现在还有哪些技能？");
+    expect(turnText()).toContain("这个 Bot 没有分配技能。");
+    expect(turnText()).not.toContain(sharedPath.replaceAll("\\", "/"));
   } finally { vi.unstubAllEnvs(); }
+});
+
+it("reuses the resolved skills across turns and keeps them when a later skill listing fails", async () => {
+  const { host, store, root, servers, runtime } = start();
+  const codexHome = join(root, "codex-home");
+  vi.stubEnv("AMO_STUDIO_TEST", "1");
+  vi.stubEnv("AMO_STUDIO_TEST_CODEX_HOME", codexHome);
+  const pluginPath = join(codexHome, "plugins", "cache", "team", "reviewer", "1.0", "skills", "plugin-review", "SKILL.md");
+  mkdirSync(dirname(pluginPath), { recursive: true });
+  writeFileSync(pluginPath, "---\nname: plugin-review\ndescription: 插件审查\n---\nCheck.\n", "utf8");
+  let failing = false;
+  const discovery = vi.spyOn(runtime, "listProfileCommands").mockImplementation(async () => failing
+    ? { commands: [], note: "读不到 Claude Code 的命令和技能列表：timeout" }
+    : { commands: [{ name: "plugin-review", description: "插件审查", group: "skill", skillPath: pluginPath, skillPluginId: "reviewer@team" }] });
+  try {
+    const skill = (await host.bots.skillCatalog({ profileId: "mock", workspaceId: null })).skills.find((entry) => entry.name === "plugin-review")!;
+    const bot = host.bots.save({ ...input, skills: [skill] });
+    const home = await host.bots.home(bot.id);
+    const turnText = () => (servers.fakes.get("mock")!.calls.filter((call) => call.method === "turn/start").at(-1)!.params as { input: { text?: string }[] }).input.flatMap((entry) => entry.text ?? []).join("\n");
+    const send = async (text: string) => {
+      await host.sessions.sendMessage(home.id, text);
+      await vi.waitFor(() => expect(store.getSession(home.id)?.status).toBe("idle"));
+    };
+    const launched = discovery.mock.calls.length;
+    await send("第一条");
+    await send("第二条");
+    // Unchanged Bot: turns reuse the launch resolution instead of starting the model CLI again.
+    expect(discovery.mock.calls.length).toBe(launched);
+
+    failing = true;
+    host.bots.save({ ...input, purpose: "复核插件", skills: [skill] }, bot.id);
+    await send("现在负责什么？");
+    expect(discovery.mock.calls.length).toBe(launched + 1);
+    const outbound = turnText();
+    expect(outbound).toContain("复核插件");
+    expect(outbound).toContain(pluginPath.replaceAll("\\", "/"));
+    expect(outbound).not.toContain("没能确认");
+    expect(outbound).not.toContain("当前未加载");
+  } finally { vi.unstubAllEnvs(); }
+});
+
+it("adds the current Bot data only when the outgoing text does not already carry it", () => {
+  expect(botContextBlock(["你是 A。", "【Bot 技能】x"], "你是 A。\n\n【Bot 技能】x\n\n问题")).toBeUndefined();
+  expect(botContextBlock(["你是 B。", "【Bot 技能】x"], "你是 A。\n\n【Bot 技能】x\n\n问题")).toContain("你是 B。");
+  expect(botContextBlock(undefined, "问题")).toBeUndefined();
 });
 
 it("resolves a configured project skill in the actual worktree and skips it in another project", async () => {
@@ -384,7 +450,10 @@ it("resolves a configured project skill in the actual worktree and skips it in a
     expect(botSessionPrompt(store, review.sessionId!)).not.toContain(project.skillPath.replaceAll("\\", "/"));
     const { session } = await host.tasks.createTask({ title: "Other", workspaceId: another.id, firstSession: { profileId: "mock" } });
     const unrelated = await host.bots.request(bot.id, { id: "review-other", destination: "new", sourceSessionId: session!.id, text: "Review another project" });
-    expect(botSessionPrompt(store, unrelated.sessionId!)).toBeUndefined();
+    const unrelatedPrompt = botSessionPrompt(store, unrelated.sessionId!);
+    expect(unrelatedPrompt).toContain('当前未加载："project-review"');
+    expect(unrelatedPrompt).not.toContain(other.skillPath.replaceAll("\\", "/"));
+    expect(unrelatedPrompt).not.toContain(checkout.skillPath.replaceAll("\\", "/"));
     expect(store.findItems(unrelated.sessionId!, "notice")).toEqual([expect.objectContaining({ message: expect.stringContaining("project-review") })]);
     await vi.waitFor(() => expect(host.bots.requests(null).filter((request) => request.status === "completed")).toHaveLength(2));
   } finally { vi.unstubAllEnvs(); }
@@ -850,10 +919,12 @@ it("stops only the group reply requested, including a message held behind a diff
   await host.bots.stopGroupReply(group.id, first.id, alpha.id);
   await vi.waitFor(() => expect(status(first.id)).toBe("stopped"));
   await host.bots.stopGroupReply(group.id, first.id, alpha.id);
-  await vi.waitFor(() => expect(status(later.id)).toBe("completed"), { timeout: 5000 });
+  // The next reply quotes the recent group record, which still holds "[[slow]]", so the fake streams it slowly too (~3 s
+  // plus startup): wait well past that instead of riding the 5 s default.
+  await vi.waitFor(() => expect(status(later.id)).toBe("completed"), { timeout: 15_000 });
   const turns = store.findItems(first.replies[0]!.sessionId!, "turn");
   expect(turns).toHaveLength(2);
-});
+}, 20_000);
 
 it("preserves ordinary group messages, update fields independently and retain historical replies when deleting members", async () => {
   const { host, store } = start();

@@ -8,6 +8,11 @@ import { readBotFiles } from "./files.js";
 
 export const BOTS_ENABLED_KEY = "bots.enabled";
 export const CONFIRM_BOT_HOME_RESET_KEY = "bots.confirmHomeReset";
+export const BOT_CONTEXT_GUIDANCE = "收到 AMO Studio 的 [AMO_BOT_CONTEXT] 时，以其中的身份、职责、长期记忆和已分配技能替换旧资料。当前任务和授权仍以本会话的约定为准。";
+
+export function withBotContextGuidance(prompt?: string): string {
+  return prompt?.includes(BOT_CONTEXT_GUIDANCE) ? prompt : [prompt, BOT_CONTEXT_GUIDANCE].filter(Boolean).join("\n\n");
+}
 
 export const botsEnabled = (store: Store): boolean => store.getKv(BOTS_ENABLED_KEY)?.value !== "0";
 
@@ -106,7 +111,8 @@ export function isBotHome(store: Store, id: Id): boolean {
 }
 
 export function botInstructions(bot: { name: string; purpose: string; memory?: string }): string {
-  return [`你是 ${bot.name}。`, `【职责】\n${bot.purpose}`, ...(bot.memory ? [`【记忆】\n${bot.memory}`] : [])].join("\n\n");
+  return [`你是 ${bot.name}。`, `【职责】\n${bot.purpose.trim() || "尚未设置专门职责。"}`,
+    `【记忆】\n${bot.memory?.trim() || "目前没有保存的长期记忆。"}`].join("\n\n");
 }
 
 export function botTaskInstructions(store: Store, taskId: Id | null): string | undefined {

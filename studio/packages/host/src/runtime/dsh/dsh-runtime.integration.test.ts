@@ -9,6 +9,7 @@ import { startHost, type RunningHost } from "../../host-process.js";
 import { bindLeadFixture, startLeadFixture } from "../../features/botleads/lead.test-support.js";
 import { amoToolsFor } from "../../mcp/tools.js";
 import { registerPlaneSharedUnity } from "../../store/plane-bot.js";
+import { SHARED_WORKTREE_INSTRUCTIONS } from "../../features/worktrees/registry.js";
 import { AcpConnection } from "../acp/connection.js";
 import { FakeServers } from "../codex/fake-servers.test-support.js";
 import { StaticCredentialReader } from "../credentials.js";
@@ -65,7 +66,11 @@ async function until<T>(fn: () => Promise<T> | T, ok: (v: T) => boolean, ms = 15
 
 const items = (host: RunningHost, id: string) => call<SessionItem[]>(host, "GET", `/api/sessions/${id}/items`);
 const status = async (host: RunningHost, id: string) => (await call<StateSnapshot>(host, "GET", "/api/state")).sessions.find((s) => s.id === id)?.status;
-const replies = (list: SessionItem[]) => list.filter((i) => i.type === "agent").map((i) => (i.type === "agent" ? i.markdown : ""));
+// Every chat gets the shared-worktree note at launch (237e47b, 2026-12-08). DSH has no system prompt, so the note leads
+// each prompt and the fake agent echoes it; the tests below compare what the person wrote.
+const LAUNCH_NOTE = `${SHARED_WORKTREE_INSTRUCTIONS}\n\n`;
+const rawReplies = (list: SessionItem[]) => list.filter((i) => i.type === "agent").map((i) => (i.type === "agent" ? i.markdown : ""));
+const replies = (list: SessionItem[]) => rawReplies(list).map((reply) => reply.replace(`MOCK-DSH: ${LAUNCH_NOTE}`, "MOCK-DSH: "));
 const idle = (host: RunningHost, id: string) => until(() => status(host, id), (s) => s === "idle");
 const userRow = (list: SessionItem[], text: string) => list.find((i): i is Extract<SessionItem, { type: "user" }> => i.type === "user" && i.text === text);
 
@@ -219,7 +224,7 @@ describe("DSH runtime", () => {
     const [, body] = delivered()[0]!;
     expect(body).toContain(JSON.stringify({ contextId: draft.id, version: 1 }));
     expect(body).toContain("context_get");
-    expect(replies(await items(host, s.id))).toContain(`MOCK-DSH: ${body}`);
+    expect(rawReplies(await items(host, s.id))).toContain(`MOCK-DSH: ${body}`);
   });
 
   it("rechecks queued DSH inquiry intent at the actual prompt after send-now interrupts writable work", async () => {
@@ -362,6 +367,24 @@ describe("DSH runtime", () => {
     expect(await dsh.backfillStats(0)).toBe(0);
   });
 
+  it("sends the launch note on the first prompt, then again only after DSH's context shrank (2026-12-10)", async () => {
+    const host = await boot();
+    const s = await start(host, "第一条 [[context: 4321]]");
+    await idle(host, s.id);
+    const send = async (text: string) => {
+      await call(host, "POST", `/api/sessions/${s.id}/messages`, { text });
+      await until(() => items(host, s.id), (l) => rawReplies(l).some((reply) => reply.endsWith(text)));
+      await idle(host, s.id);
+    };
+    await send("第二条 [[context: 10]]");
+    await send("第三条");
+    expect(rawReplies(await items(host, s.id))).toEqual([
+      `MOCK-DSH: ${LAUNCH_NOTE}第一条 [[context: 4321]]`,
+      "MOCK-DSH: 第二条 [[context: 10]]", // Unchanged: DSH still holds the note from the first prompt.
+      `MOCK-DSH: ${LAUNCH_NOTE}第三条`, // 4321 → 10: DSH compacted, so the note goes again.
+    ]);
+  });
+
   it("runs a turn: thought, reply, context use; the process gets its own home, the key and the permission mode", async () => {
     const host = await boot();
     const s = await start(host, "你好 [[context: 4321]]");
@@ -369,7 +392,8 @@ describe("DSH runtime", () => {
     await idle(host, s.id);
     const list = await items(host, s.id);
     expect(list.map((i) => i.type)).toEqual(["user", "turn", "reasoning", "agent"]);
-    expect(replies(list)).toEqual(["MOCK-DSH: 你好 [[context: 4321]]"]);
+    expect(rawReplies(list)).toEqual([`MOCK-DSH: ${LAUNCH_NOTE}你好 [[context: 4321]]`]);
+    expect(userRow(list, "你好 [[context: 4321]]")).toBeDefined(); // The note goes to the model only, not into the chat.
     expect(list.find((i) => i.type === "turn")).toMatchObject({ state: "completed", usage: { context: 4321, contextWindow: 1_000_000 } });
     // Tokens and speed from DSH's own log (ACP has only the context size): 400 output tokens over 2 s.
     await until(() => items(host, s.id), (l) => l.some((i) => i.type === "turn" && !!i.decode));

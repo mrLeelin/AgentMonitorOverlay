@@ -17,6 +17,7 @@ import { BOT_MEMORY_SUMMARY, ensureBotFiles, listBotNotes, readBotFiles, readBot
 import { clearBotMemorySources, organizeBotMemory } from "./memory.js";
 import { BotFlows } from "./flows.js";
 import { BotSuggestions, patrolClues } from "./suggestions.js";
+import type { BotLeadTerm, BotSkillRef, Workspace } from "@amo-studio/protocol";
 
 interface BotRow {
   id: Id;
@@ -115,7 +116,18 @@ function autoIntakeRules(value: unknown): { autoIntake?: BotAutoIntake } {
   } };
 }
 
+/** Insertion-ordered cache with at most 64 entries: the oldest goes first. */
+function boundedSet<V>(map: Map<string, V>, key: string, value: V): void {
+  map.delete(key);
+  const oldest = map.keys().next().value;
+  if (map.size >= 64 && oldest !== undefined) map.delete(oldest);
+  map.set(key, value);
+}
+
 export class BotsFeature extends Feature<"tasks" | "sessions" | "duty"> {
+  private readonly turnSkills = new Map<string, { expires: number; result: Promise<ReturnType<typeof botSkillPrompt>> }>();
+  /** The last resolution per chat context whose skill listing did not fail; used when a later listing fails. */
+  private readonly settledSkills = new Map<string, ReturnType<typeof botSkillPrompt>>();
   private readonly memoryRuns = new Set<Id>();
   private readonly operations = new Map<Id, Promise<unknown>>();
   private readonly notified = new Set<Id>();
@@ -332,7 +344,9 @@ export class BotsFeature extends Feature<"tasks" | "sessions" | "duty"> {
     const purpose = partial && previous && !Object.hasOwn(fields, "purpose") ? previous.purpose : boundedText(raw.purpose, "职责", 8000);
     const memory = partial && previous && !Object.hasOwn(fields, "memory") ? previous.memory : raw.memory.trim();
     const data: BotInput = { name, avatar, profileId, model: model ?? null, effort: effort ?? null, fast: fast ?? null, permission, routingGroupId, workspaceId, enabled: raw.enabled, purpose, memory, ...(skills ? { skills } : {}), ...(preferences ? { preferences } : {}) };
-    return this.writeBot(data, previous);
+    const saved = this.writeBot(data, previous);
+    this.turnSkills.clear(); // The next turn of every chat reads the skills again.
+    return saved;
   }
 
   sharedSkills() {
@@ -347,6 +361,7 @@ export class BotsFeature extends Feature<"tasks" | "sessions" | "duty"> {
       if (skills.some((skill) => !previous.has(skill.id) && !known.has(skill.id))) throw new HostError("bad_request", "共有技能请选择本机公共 Agent 技能。");
     }
     saveSharedBotSkills(this.store, skills);
+    this.turnSkills.clear();
     this.publish({ type: "bots.changed" });
     return skills;
   }
@@ -362,14 +377,62 @@ export class BotsFeature extends Feature<"tasks" | "sessions" | "duty"> {
   async chatSkillContext(input: Parameters<BotsFeature["runtime"]["startSession"]>[0]) {
     if (!input.taskId || input.resumeFrom) return undefined;
     const term = input.leadSessionId ? new BotLeadStore(this.store).currentTerm(input.taskId) : null;
-    const executor = taskExecutor(this.store, input.taskId);
-    const row = term || executor ? null : this.store.db.prepare("SELECT data FROM studio_bots WHERE task_id = ?").get(input.taskId) as { data: string } | undefined;
-    const assigned = term ? term.snapshot.skills ?? [] : executor?.skills ?? (row ? this.configuredSkills((JSON.parse(row.data) as BotInput).skills) : []);
-    if (!assigned.length) return undefined;
-    const profile = this.requireProfile(input.profileId);
+    const subject = this.contextSubject(input.taskId, term);
+    if (!subject) return undefined;
     const workspace = input.cwd ? { ...input.workspace, path: input.cwd } : input.workspace;
-    const catalog = await readBotSkills(this.store.path, this.options, this.runtime, profile, workspace, { project: !isCommon(workspace) });
-    return botSkillPrompt(assigned, catalog);
+    const skills = await this.contextSkills(input.profileId, workspace, subject.skills, true);
+    return { ...skills, prompt: term ? [subject.instructions, skills.prompt].join("\n\n") : skills.prompt };
+  }
+
+  async botTurnContext(sessionId: Id): Promise<readonly string[] | undefined> {
+    const session = this.store.getSession(sessionId);
+    if (!session?.taskId || session.kind === "sub" || !supportsBotRuntime(session.runtime)) return undefined;
+    const term = session.botLeadTerm ? activeManagementTerm(this.store, session) : null;
+    if (session.botLeadTerm && !term) return undefined;
+    const subject = this.contextSubject(session.taskId, term);
+    const project = this.store.getWorkspace(session.workspaceId);
+    if (!subject || !project) return undefined;
+    const workspace = session.cwd ? { ...project, path: session.cwd } : project;
+    const skills = await this.contextSkills(session.profileId, workspace, subject.skills);
+    return [subject.instructions, skills.prompt];
+  }
+
+  private contextSubject(taskId: Id, term: BotLeadTerm | null): { instructions: string; skills: readonly BotSkillRef[] } | undefined {
+    if (term) {
+      // The mandate stays tied to its term. Read the appointed Bot's own memory, including for older terms.
+      const memory = this.findBot(term.botId)?.memory;
+      return { instructions: botInstructions({ name: term.name, purpose: term.snapshot.purpose, memory }), skills: term.snapshot.skills ?? [] };
+    }
+    if (this.store.getTask(taskId)?.lead) return undefined;
+    const executor = taskExecutor(this.store, taskId);
+    if (executor) return { instructions: executor.prompt, skills: executor.skills ?? [] };
+    const row = this.store.db.prepare(`SELECT * FROM studio_bots WHERE task_id = ? AND ${activeBot}`).get(taskId) as unknown as BotRow | undefined;
+    if (!row) return undefined;
+    const bot = this.readBot(row);
+    return { instructions: botInstructions(bot), skills: this.configuredSkills(bot.skills) };
+  }
+
+  private contextSkills(profileId: Id, workspace: Workspace, assigned: readonly BotSkillRef[], fresh = false): Promise<ReturnType<typeof botSkillPrompt>> {
+    if (!assigned.length) return Promise.resolve(botSkillPrompt([], { skills: [] }));
+    const profile = this.requireProfile(profileId);
+    const key = JSON.stringify([profileId, profile.runtime, workspace.id, workspace.path, assigned.map(({ id, name }) => [id, name])]);
+    const cached = this.turnSkills.get(key);
+    if (!fresh && cached && Date.now() < cached.expires) return cached.result;
+    // Native discovery starts a CLI (Claude Code: a whole process, up to 2 × 20 s) before the message can go out. Turns
+    // reuse one resolution until the Bot or the shared skills are saved, or for ten minutes (2026-12-10 review).
+    const result = readBotSkills(this.store.path, this.options, this.runtime, profile, workspace, { project: !isCommon(workspace) })
+      .then((catalog) => {
+        const resolved = botSkillPrompt(assigned, catalog);
+        // A failed listing (catalog.note) makes native skills look unloaded. Keep the last complete answer rather than
+        // telling the Bot every turn that it lost its skills because one probe timed out.
+        if (!catalog.note || !resolved.unavailable.length) boundedSet(this.settledSkills, key, resolved);
+        else if (this.settledSkills.has(key)) return this.settledSkills.get(key)!;
+        return resolved;
+      });
+    const entry = { expires: Date.now() + 10 * 60_000, result };
+    boundedSet(this.turnSkills, key, entry);
+    void result.catch(() => { if (this.turnSkills.get(key) === entry) this.turnSkills.delete(key); });
+    return result;
   }
 
   configuredSkills(skills: BotInput["skills"]) {

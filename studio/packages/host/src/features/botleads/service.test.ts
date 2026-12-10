@@ -448,6 +448,7 @@ function completedBotRequest(id: string, result = "补充步骤") {
 }
 
 it("commits one topic, one formal card and one pending term before a read-only runtime call", async () => {
+  host.bots.save({ ...bot, memory: "验收结论要带复验记录。" }, bot.id);
   const candidate = makeBot("中控候选");
   const disabled = host.bots.save({ name: "已停用机器人", purpose: "安排工作", memory: "", workspaceId: workspace.id, profileId: "local", enabled: false });
   const start = vi.spyOn(runtime, "startSession");
@@ -471,6 +472,8 @@ it("commits one topic, one formal card and one pending term before a read-only r
     developerInstructions: expect.stringContaining(`task_get({taskId:"${accepted.taskId}",section:"description"})`),
   });
   const instructions = (threadStart?.params as { developerInstructions: string }).developerInstructions;
+  expect(instructions).toContain("验收结论要带复验记录。");
+  expect(instructions).toContain("这个 Bot 没有分配技能。");
   expect(instructions).not.toContain("最后一条必须验收");
   const get = amoToolsFor(host, { sessionId: term.sessionId! }).find((t) => t.name === "task_get")!;
   expect(JSON.parse((await get.run({ taskId: accepted.taskId, section: "description" })).content[0]!.text).description).toBe(body.description);

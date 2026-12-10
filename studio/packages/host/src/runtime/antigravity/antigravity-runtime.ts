@@ -12,7 +12,7 @@ import { ANTIGRAVITY_DEFAULT_PERMISSION, ANTIGRAVITY_PERMISSIONS, antigravityPer
 import { withDelivery } from "../items.js";
 import { acpServer, type McpSource } from "../mcp-launch.js";
 import { currentMessagePurpose, mergeMessagePurposes, queueMessagePurpose } from "../message-purpose.js";
-import { RuntimeBase, STOP_GRACE_MS, type SendMode, type SendOptions, type SessionRuntimeApi } from "../runtime.js";
+import { botContextBlock, RuntimeBase, STOP_GRACE_MS, type SendMode, type SendOptions, type SessionRuntimeApi } from "../runtime.js";
 import { botPromptText, isBotTask, isReadOnlyTask, newChatOptions, taskExecutor, updatedChatOptions } from "../../features/bots/data.js";
 import { agyUnavailable, resolveAgyCommand, type AgyCommand } from "./launch.js";
 import { antigravitySkillCommands } from "./skills.js";
@@ -811,6 +811,7 @@ export class AntigravityRuntime extends RuntimeBase implements SessionRuntimeApi
         break;
       }
     }
+    const botParts = await this.botContextParts(sessionId);
     beforeDispatch?.();
     for (const id of itemIds) this.assertCurrentMessage(sessionId, id, confirmedEarly);
 
@@ -831,6 +832,8 @@ export class AntigravityRuntime extends RuntimeBase implements SessionRuntimeApi
 
     const content: unknown[] = [];
     if (promptText) content.push({ type: "text", text: live.permission === "read-only" && promptText.trimStart().startsWith("/") ? `用户消息：\n${promptText}` : promptText });
+    const bot = botContextBlock(botParts, promptText);
+    if (bot) content.push({ type: "text", text: bot });
     if (skillReferences.length) content.push({ type: "text", text: [
       "先读取消息所引用技能的 SKILL.md，再按其中与当前请求相关的步骤执行。技能内的相对路径以 SKILL.md 所在目录为准。",
       ...new Set(skillReferences),

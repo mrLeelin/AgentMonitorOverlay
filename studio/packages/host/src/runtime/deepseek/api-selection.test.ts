@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { fakeAcpAgent, removeTempDir, startMockAnthropic } from "@amo-studio/testkit";
-import type { DshStatus, ModelProfile, Session, StateSnapshot, Task, Workspace } from "@amo-studio/protocol";
+import type { DshStatus, ModelProfile, Session, SessionItem, StateSnapshot, Task, Workspace } from "@amo-studio/protocol";
 import { startHost, type RunningHost } from "../../host-process.js";
 import { FakeServers } from "../codex/fake-servers.test-support.js";
 import { StaticCredentialReader } from "../credentials.js";
@@ -61,7 +61,9 @@ it("keeps an existing DSH session on ACP when the next session selects API", asy
   expect(await call("POST", `/api/sessions/${s.id}/messages`, { text: "still ACP" })).toMatchObject({ mode: "start" });
   const end = Date.now() + 5000;
   while ((await call<StateSnapshot>("GET", "/api/state")).sessions.find((x) => x.id === s.id)?.status !== "idle") { if (Date.now() > end) throw new Error("ACP did not settle"); await new Promise((r) => setTimeout(r, 20)); }
-  expect(JSON.stringify(await call("GET", `/api/sessions/${s.id}/items`))).toContain("MOCK-DSH: still ACP");
+  // DSH has no system prompt: the launch note (shared worktree, 237e47b) leads the prompt and the fake agent echoes it.
+  const replies = (await call<SessionItem[]>("GET", `/api/sessions/${s.id}/items`)).flatMap((item) => item.type === "agent" ? [item.markdown] : []);
+  expect(replies).toEqual([expect.stringMatching(/^MOCK-DSH: [\s\S]*\n\nstill ACP$/)]);
 });
 
 it("checks the key using only the unbilled model-list endpoint", async () => {
@@ -96,6 +98,8 @@ it("lets read-only managed DeepSeek workers submit their own delivery without ot
   const workspacePath = join(root, "ws");
   mkdirSync(workspacePath);
   const args = { summary: "已核对本卡", verification: "核对了批准的工作目录" };
+  // task_submit_result needs at least one acceptance check (0a55923d); the delivery itself is compared on the fields above.
+  const acceptanceChecks = [{ criterion: "只读执行卡能提交自己的交付", status: "verified", detail: "task_submit_result 在只读会话中返回成功" }];
   const submit = "mcp__amo__task_submit_result";
   const exposed = new Map<string, string[]>();
   const mock = await startMockAnthropic({ script: (req) => {
@@ -104,7 +108,7 @@ it("lets read-only managed DeepSeek workers submit their own delivery without ot
     exposed.set(mode, req.tools);
     return mode === "写文件探针"
       ? { kind: "tool_use", name: "write", input: { path: "forbidden.txt", content: "不应写入" } }
-      : { kind: "tool_use", name: submit, input: args };
+      : { kind: "tool_use", name: submit, input: { ...args, acceptanceChecks } };
   } });
   try {
     host = await startHost({ dataDir: join(root, "data"), port: 0,
