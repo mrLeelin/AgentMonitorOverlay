@@ -1,6 +1,7 @@
 import { useEffect, useState, useRef } from "react";
 import { useSessionNotifications } from "./lib/sessionNotify.js";
 import { OPEN_SETTINGS_EVENT } from "./mcp/shared.js";
+import { OPEN_GORILLA_SETTINGS, type GorillaSettingsTarget } from "./platforms/gorilla/navigation.js";
 import type { Scope } from "./board/Board.js";
 import { ScopeNav } from "./board/ScopeNav.js";
 import { canvasTopicFor } from "./canvas/topic.js";
@@ -150,12 +151,14 @@ export function App() {
     return () => setDutyOpener(null);
   }, []);
   // Open, and on which page when something asked for one; `at` remounts it there.
-  const [settingsOpen, setSettingsOpen] = useState<false | { page?: SettingsPage; botId?: string; worktreeProject?: string; at: number }>(false);
+  const [settingsOpen, setSettingsOpen] = useState<false | { page?: SettingsPage; botId?: string; worktreeProject?: string; gorilla?: GorillaSettingsTarget; at: number }>(false);
   // 设置 on a page asked for from deep inside (the composer's MCP tray: 管理 MCP…).
   useEffect(() => {
     const open = (e: Event) => setSettingsOpen({ page: (e as CustomEvent<SettingsPage>).detail, at: Date.now() });
+    const openGorilla = (e: Event) => setSettingsOpen({ page: "gorilla", gorilla: (e as CustomEvent<GorillaSettingsTarget>).detail, at: Date.now() });
     window.addEventListener(OPEN_SETTINGS_EVENT, open);
-    return () => window.removeEventListener(OPEN_SETTINGS_EVENT, open);
+    window.addEventListener(OPEN_GORILLA_SETTINGS, openGorilla);
+    return () => { window.removeEventListener(OPEN_SETTINGS_EVENT, open); window.removeEventListener(OPEN_GORILLA_SETTINGS, openGorilla); };
   }, []);
   // 远程 (2026-10-29 evening, the user): a dialog over whatever is in front, opened from the top bar or by Focus.
   const [remoteOpen, setRemoteOpen] = useState(false);
@@ -519,7 +522,14 @@ export function App() {
           {...(settingsOpen.page ? { page: settingsOpen.page } : {})}
           startBotId={settingsOpen.botId}
           startWorktreeProject={settingsOpen.worktreeProject}
-          onClose={() => setSettingsOpen(false)}
+          gorillaTarget={settingsOpen.gorilla}
+          gorillaSessionId={shown.kind === "task" ? shown.sessionId : undefined}
+          onClose={() => { settingsOpen.gorilla?.onCancel?.(); setSettingsOpen(false); }}
+          onGorillaConnected={(status) => {
+            if (!status.robot || !settingsOpen.gorilla?.onConnected) return;
+            settingsOpen.gorilla.onConnected(status);
+            setSettingsOpen(false);
+          }}
           onOpenTask={(taskId, sessionId) => {
             setSettingsOpen(false);
             setView({ kind: "task", taskId, ...(sessionId ? { sessionId } : {}), nav: Date.now() });

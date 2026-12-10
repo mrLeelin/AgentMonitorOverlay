@@ -1,0 +1,573 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="prototype-composer-resources.css">
+<title>开工单窗口 · AMO Studio 交互原型</title>
+<!-- Dialog alternatives based on the Studio Bot intake dialog. Each uses the current Bot as the fixed owner. -->
+<style>
+  :root {
+    color-scheme: dark;
+    font: 13px/1.55 "Segoe UI", "Microsoft YaHei UI", sans-serif;
+    --backdrop: #080809; --panel: #0d0d0f; --aside: #121215; --field: #0d0d10;
+    --card: #131316; --hover: #1c1d22; --line: #25262d; --edge: #33343d;
+    --text: #efeff3; --muted: #a3a4af; --accent: #8d9fff; --action: #4f68ee;
+    --selected: #191e2e; --selected-edge: #435483; --shadow: #0009;
+  }
+  :root[data-theme="light"] {
+    color-scheme: light;
+    --backdrop: #e8eaf0; --panel: #fff; --aside: #f5f6fa; --field: #fff;
+    --card: #f6f7fa; --hover: #e9edf7; --line: #dfe2eb; --edge: #c6ccdc;
+    --text: #181b28; --muted: #565e71; --accent: #384dcc; --action: #3e54dc;
+    --selected: #edf0ff; --selected-edge: #a9b4ef; --shadow: #37425d29;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; background: var(--backdrop); color: var(--text); }
+  p, h1, h2, h3 { margin: 0; }
+  h1, h2, h3, strong { font-weight: 650; }
+  h1 { font-size: 17px; line-height: 1.3; }
+  h2 { font-size: 18px; letter-spacing: -.02em; }
+  h3 { font-size: 16px; letter-spacing: -.01em; }
+  small, .muted { color: var(--muted); font-size: 12px; }
+  button, input, textarea, select { color: inherit; font: inherit; }
+  button, select, summary { cursor: pointer; }
+  button:disabled { cursor: default; opacity: .55; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .preview { max-width: 1000px; margin: 0 auto; padding: 27px 22px 98px; }
+  .preview-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding-bottom: 13px; }
+  .preview-brand { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+  .preview-tools, .controls { display: flex; gap: 7px; align-items: center; flex-wrap: wrap; }
+  .stage { display: grid; min-height: min(570px, calc(100dvh - 176px)); place-items: center; }
+  .window { width: 100%; max-width: 820px; border: 1px solid var(--edge); border-radius: 14px; background: var(--panel); box-shadow: 0 22px 55px var(--shadow); overflow: hidden; }
+  .wizard-window { position: relative; z-index: 1; translate: var(--window-x, 0px) var(--window-y, 0px); box-shadow: 0 16px 40px var(--shadow); }
+  .wizard-titlebar { display: flex; align-items: center; gap: 7px; padding-right: 12px; min-height: 43px; border-bottom: 1px solid var(--line); background: var(--aside); }
+  .window-grip { display: flex; min-width: 0; flex: 1; align-items: center; gap: 9px; align-self: stretch; padding: 5px 18px; cursor: grab; touch-action: none; user-select: none; }
+  .window-grip:focus-visible { outline-offset: -3px; }
+  .window-grip:hover { background: var(--card); }
+  .window-grip[data-dragging] { cursor: grabbing; background: var(--hover); }
+  .grip-dots { width: 8px; height: 12px; background: radial-gradient(circle, var(--muted) 1px, transparent 1.2px) 0 0 / 4px 4px; }
+  .window-close { position: relative; width: 29px; min-height: 28px; flex: none; color: var(--muted); }
+  .window-close::before, .window-close::after { content: ""; position: absolute; top: 50%; left: 50%; width: 10px; height: 1.5px; border-radius: 1px; background: currentColor; }
+  .window-close::before { transform: translate(-50%, -50%) rotate(45deg); }
+  .window-close::after { transform: translate(-50%, -50%) rotate(-45deg); }
+  .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .layout { display: grid; grid-template-columns: 246px minmax(0, 1fr); min-height: 392px; }
+  .wizard-window .layout { grid-template-columns: 225px minmax(0, 1fr); min-height: 345px; }
+  .aside { display: flex; flex-direction: column; gap: 18px; min-width: 0; background: var(--aside); border-right: 1px solid var(--line); padding: 23px 22px; }
+  .aside h2 { margin-bottom: 4px; }
+  .identity { display: flex; align-items: center; gap: 9px; min-width: 0; }
+  .identity-copy { display: grid; gap: 1px; min-width: 0; }
+  .identity-copy strong { font-size: 13px; }
+  .avatar { display: inline-grid; place-items: center; width: 32px; height: 32px; flex: none; border-radius: 50%; background: #243f43; color: #c7efde; font-size: 13px; }
+  .owner { padding-bottom: 15px; border-bottom: 1px solid var(--line); }
+  .steps { display: grid; gap: 8px; }
+  .step { display: flex; align-items: center; gap: 10px; min-width: 0; min-height: 56px; border-radius: 7px; border: 1px solid transparent; padding: 8px 10px; text-align: left; background: transparent; }
+  .step:not(:disabled):hover { background: var(--hover); }
+  .step[aria-current="step"] { border-color: var(--selected-edge); background: var(--selected); }
+  .step-copy { display: grid; min-width: 0; gap: 2px; }
+  .step-copy small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .step-number { display: grid; place-items: center; flex: none; width: 23px; height: 23px; font: 11px Consolas, monospace; border-radius: 50%; border: 1px solid var(--edge); color: var(--muted); }
+  .step[aria-current="step"] .step-number { background: var(--accent); color: var(--panel); border-color: var(--accent); }
+  .step.done .step-number { color: var(--accent); background: var(--selected); border-color: var(--selected-edge); }
+  .step.done .step-number::after { content: ""; width: 8px; height: 5px; border-left: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: translateY(-1px) rotate(-45deg); }
+  .content { min-width: 0; padding: 24px 26px; }
+  .heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; margin-bottom: 15px; }
+  .heading .muted { margin-top: 4px; }
+  .tag { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; border: 1px solid var(--line); border-radius: 99px; background: var(--card); color: var(--muted); padding: 2px 8px; font-size: 11px; }
+  .tag.chosen { border-color: var(--selected-edge); background: var(--selected); color: var(--text); }
+  .indicator { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); flex: none; }
+  .fields { display: grid; gap: 12px; }
+  .field { min-width: 0; display: grid; gap: 5px; }
+  .field label, .label { color: var(--text); font-size: 12px; font-weight: 620; }
+  .field input, .field textarea, .field select { width: 100%; min-width: 0; min-height: 34px; border: 1px solid var(--edge); border-radius: 7px; background: var(--field); padding: 7px 9px; }
+  .field textarea { min-height: 110px; resize: vertical; }
+  .field input::placeholder, .field textarea::placeholder { color: var(--muted); }
+  .field input:focus, .field textarea:focus, .field select:focus { outline-offset: 0; border-color: var(--accent); }
+  .content-note { display: flex; align-items: center; gap: 6px; min-height: 30px; padding-top: 10px; }
+  .branch-note { margin-top: 4px; }
+  .project-count { font: 11px/1.55 "Cascadia Mono", Consolas, monospace; }
+  .project-search { position: relative; display: flex; align-items: center; margin-bottom: 10px; }
+  .project-search input { min-height: 30px; padding: 4px 9px 4px 32px; }
+  .search-icon { position: absolute; left: 12px; top: 9px; width: 10px; height: 10px; border: 1.5px solid var(--muted); border-radius: 50%; pointer-events: none; }
+  .search-icon::after { content: ""; position: absolute; top: 6px; left: 6px; width: 5px; height: 1.5px; background: var(--muted); transform: rotate(45deg); transform-origin: left center; border-radius: 1px; }
+  .project-list { display: grid; align-content: start; gap: 6px; max-height: min(210px, 32vh); min-width: 0; overflow-y: auto; overscroll-behavior-y: contain; scrollbar-gutter: stable; scrollbar-color: var(--muted) var(--aside); padding: 2px 3px 2px 2px; }
+  .project { position: relative; display: grid; grid-template-columns: 32px minmax(0, 1fr) 18px; align-items: center; gap: 11px; min-height: 60px; padding: 9px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); cursor: pointer; }
+  .project:hover { background: var(--hover); }
+  .project:has(input:checked) { background: var(--selected); border-color: var(--accent); }
+  .project:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .project-icon { display: grid; place-items: center; width: 32px; height: 32px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--muted); }
+  .folder { position: relative; width: 13px; height: 10px; border: 1.5px solid currentColor; border-radius: 2px; }
+  .folder::before { content: ""; position: absolute; top: -3px; left: -1px; width: 6px; height: 3px; border: 1.5px solid currentColor; border-bottom: 0; border-radius: 2px 2px 0 0; background: var(--panel); }
+  .project:has(input:checked) .project-icon { color: var(--accent); border-color: var(--selected-edge); }
+  .project strong, .project small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .project small { margin-top: 1px; font: 11.5px/1.55 "Cascadia Mono", Consolas, monospace; }
+  .project input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; cursor: pointer; opacity: 0; }
+  .project-check { display: grid; place-items: center; width: 18px; height: 18px; border: 1px solid var(--edge); border-radius: 50%; }
+  .project input:checked + .project-check { background: var(--accent); border-color: var(--accent); }
+  .project input:checked + .project-check::after { content: ""; width: 7px; height: 4px; border: solid var(--panel); border-width: 0 0 1.5px 1.5px; transform: translateY(-1px) rotate(-45deg); }
+  .project-empty { padding: 20px 10px; text-align: center; }
+  .retained-project { margin-top: 7px; }
+  .execution { margin-top: 13px; border: 1px solid var(--line); background: var(--aside); border-radius: 7px; padding: 11px 12px; }
+  .execution .field { grid-template-columns: 56px minmax(0, 1fr); gap: 12px; align-items: center; }
+  .execution .field select { min-height: 30px; padding: 4px 9px; }
+  .worktree-choice { display: flex; align-items: center; gap: 10px; width: fit-content; margin-top: 9px; font-weight: 650; cursor: pointer; }
+  .worktree-choice input { width: 16px; height: 16px; margin: 0; flex: none; accent-color: var(--action); }
+  .execution .muted { margin: 5px 0 0 26px; overflow-wrap: anywhere; }
+  .project-queue { margin-top: 13px; }
+  .branch-select { font-family: "Cascadia Mono", Consolas, "Microsoft YaHei UI", monospace; }
+  .footer { display: flex; justify-content: space-between; align-items: center; gap: 8px; min-height: 55px; padding: 11px 22px; border-top: 1px solid var(--line); }
+  .summary { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+  .branch-summary { display: block; max-width: 164px; overflow: hidden; text-overflow: ellipsis; font: 11px/1.55 "Cascadia Mono", Consolas, monospace; }
+  .btn { min-height: 29px; border: 1px solid var(--edge); border-radius: 7px; padding: 4px 9px; background: transparent; font-size: 12px; font-weight: 610; white-space: nowrap; }
+  .btn:hover:not(:disabled) { background: var(--hover); }
+  .btn.primary { border-color: transparent; color: #fff; background: var(--action); }
+  .btn.primary:hover:not(:disabled) { filter: brightness(1.15); background: var(--action); }
+  .btn.link { border: 0; color: var(--accent); }
+  .btn.quiet { border-color: transparent; color: var(--muted); }
+  .side-fields { display: grid; gap: 11px; }
+  .side-fields .field select { background: var(--panel); }
+  .together .aside { gap: 13px; }
+  .together .content { display: flex; flex-direction: column; }
+  .together .field textarea { min-height: 167px; }
+  .quick { max-width: 746px; }
+  .quick-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 19px 23px; border-bottom: 1px solid var(--line); background: var(--aside); }
+  .quick-header .identity { flex: none; }
+  .quick-header .avatar { width: 28px; height: 28px; }
+  .quick .content { padding: 20px 23px 16px; }
+  .quick .field textarea { min-height: 174px; line-height: 1.65; padding: 10px 12px; }
+  .quick-settings { margin-top: 13px; border: 1px solid var(--line); border-radius: 8px; background: var(--aside); }
+  .quick-settings summary { padding: 7px 10px; list-style: none; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .quick-settings summary::-webkit-details-marker { display: none; }
+  .quick-settings summary strong { font-size: 12px; }
+  .quick-settings .change { margin-left: auto; color: var(--accent); }
+  .quick-settings[open] summary { border-bottom: 1px solid var(--line); }
+  .quick-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; padding: 10px; }
+  .status-card { display: grid; gap: 12px; width: min(100%, 520px); border: 1px solid var(--edge); background: var(--panel); border-radius: 12px; padding: 22px; box-shadow: 0 22px 55px var(--shadow); }
+  .status-card h2 { overflow-wrap: anywhere; }
+  .status-card .controls { justify-content: flex-end; }
+  .switcher { position: fixed; z-index: 2; left: 50%; bottom: 15px; transform: translateX(-50%); max-width: calc(100% - 12px); background: var(--aside); border: 1px solid var(--edge); border-radius: 10px; box-shadow: 0 8px 35px var(--shadow); padding: 5px; }
+  .switcher .controls { justify-content: center; flex-wrap: nowrap; gap: 3px; }
+  .switcher .btn { border: 1px solid transparent; }
+  .switcher .btn[aria-pressed="true"] { border-color: var(--selected-edge); background: var(--selected); color: var(--accent); }
+  .switcher .arrow { font-size: 16px; min-width: 24px; padding: 1px 5px; }
+  .switcher p { text-align: center; padding: 3px 5px 0; }
+  @media (max-width: 720px) {
+    .preview { padding-inline: 12px; }
+    .layout { grid-template-columns: 185px minmax(0, 1fr); }
+    .wizard-window .layout { grid-template-columns: 172px minmax(0, 1fr); }
+    .aside, .content { padding: 17px 15px; }
+  }
+  @media (max-width: 510px) {
+    .preview { padding: 11px 8px 10px; }
+    .preview-bar { align-items: flex-start; }
+    .preview-tools { justify-content: flex-end; }
+    .layout, .wizard-window .layout { grid-template-columns: minmax(0, 1fr); min-height: 0; }
+    .aside { gap: 9px; border-right: 0; border-bottom: 1px solid var(--line); }
+    .wizard-window .aside { padding-block: 11px; }
+    .wizard-window .content { padding-block: 14px; }
+    .wizard-window .heading { margin-bottom: 11px; }
+    .project-list { max-height: min(168px, 26vh); }
+    .wizard-window .project { min-height: 54px; }
+    .wizard-window .execution { margin-top: 12px; padding: 9px 10px; }
+    .aside h2 { display: none; }
+    .owner { padding-bottom: 8px; }
+    .steps, .side-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .step { min-height: 45px; padding: 5px; }
+    .step-copy small { font-size: 10px; }
+    .together .field textarea, .quick .field textarea { min-height: 120px; }
+    .footer { padding-inline: 12px; justify-content: flex-end; flex-wrap: wrap; }
+    .footer .summary { width: 100%; }
+    .quick-header, .quick .content { padding-inline: 14px; }
+    .quick-header .identity-copy small { display: none; }
+    .quick-header .identity { gap: 5px; }
+    .switcher .btn { padding-inline: 6px; }
+  }
+  @media (max-width: 510px), (max-height: 655px) {
+    .preview { padding-bottom: 10px; }
+    .stage { min-height: 0; }
+    .switcher { position: static; transform: none; width: max-content; margin: 0 auto 10px; }
+  }
+</style>
+</head>
+<body>
+<main class="preview">
+  <header class="preview-bar">
+    <div class="preview-brand"><h1>Bot 本地工单</h1><small>交互原型</small></div>
+    <div class="preview-tools"><button id="seed" type="button" class="btn">试空白工单</button><button id="theme" type="button" class="btn">切换浅色</button></div>
+  </header>
+  <div class="stage" id="stage"></div>
+</main>
+<nav class="switcher" aria-label="选择窗口方案">
+  <div class="controls" id="switches"></div><p id="hint" class="muted"></p>
+</nav>
+<script src="prototype-composer-resources.js"></script>
+<script>
+  const resources = window.PrototypeComposerResources;
+  const layouts = {
+    A: { label: '分步向导', hint: '填写内容后确认项目、分支与执行位置。' },
+    B: { label: '同屏确认', hint: '左侧调整项目，右侧编辑需求，一次确认。' },
+    C: { label: '快速开单', hint: '第一行作标题，后面写需求，项目沿用当前聊天。' },
+  };
+  const keys = Object.keys(layouts);
+  const projects = {
+    unity: { name: 'JellybeanUnity', path: 'E:/Project/Work/JellybeanUnity', branches: ['master', 'develop', 'feat/ui-layout'] },
+    amo: { name: 'AmoStudio', path: 'E:/Project/Tools/AmoStudio', branches: ['Lin/BaseBranch', 'master', 'feat/studio-bots'] },
+    frame: { name: 'Frame', path: 'E:/Project/Demo/monsterhunter/Assets/Frame', branches: ['master', 'develop'] },
+    reviewer: { name: 'AMO Reviewer', path: 'E:/Project/Tools/AmoStudio/studio/packages/reviewer', branches: ['Lin/BaseBranch', 'master', 'codex/canvas-review-workflow'] },
+    figma: { name: 'FigmaMcpRelay', path: 'E:/Project/Tools/FigmaMcpRelay', branches: ['main', 'develop'] },
+    audio: { name: 'AudioStudio', path: 'E:/Project/Tools/AudioStudio', branches: ['main', 'develop'] },
+    team: { name: 'AmoTeamServer', path: 'E:/Project/Tools/AmoTeamServer', branches: ['master', 'develop'] },
+  };
+  const worktrees = { independent: '独立工作树', original: '项目原目录' };
+  const sample = { title: '修复工单列表的窄窗口布局', description: '窄窗口里，「打开工单」按钮会被挤出右侧栏。\n窄窗口仍能点击「打开工单」，浅色和深色主题各留一张截图。\n参考：https://example.com/amo/layout' };
+  const sampleFiles = [{ kind: 'image', name: '窄窗口截图.png' }, { kind: 'video', name: '复现录屏.mp4' }, { kind: 'document', name: '验收说明.pdf' }];
+  function blankTicket() { return { title: '', description: '', project: 'amo', worktree: 'independent', branches: {}, files: [] }; }
+  const byId = (id) => document.getElementById(id);
+  const escape = (value) => String(value).replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
+  const fromUrl = new URL(location.href).searchParams.get('variant');
+  let variant = keys.includes(fromUrl) ? fromUrl : 'A';
+  let step = 1;
+  let advanced = false;
+  let seeded = true;
+  let shown = true;
+  let receipt = null;
+  let draft = { ...blankTicket(), ...sample, files: sampleFiles };
+  let windowOffset = { x: 0, y: 0 };
+  let drag = null;
+  let projectSearch = '';
+
+  function owner(compact = false) {
+    return `<div class="identity${compact ? '' : ' owner'}" aria-label="当前机器人小鲸鱼"><span class="avatar" aria-hidden="true">鲸</span><span class="identity-copy"><strong>小鲸鱼</strong><small>当前聊天机器人</small></span></div>`;
+  }
+
+  function header(title, help, count = '') {
+    return `<header class="heading"><div><h3 id="form-heading" tabindex="-1">${title}</h3>${help ? `<p class="muted">${help}</p>` : ''}</div>${count ? `<span class="tag">${count}</span>` : ''}</header>`;
+  }
+
+  function fields() {
+    const description = `<div class="field"><label for="ticket-description">需求与验收条件</label><textarea id="ticket-description" name="description" rows="5" placeholder="说明要改什么、怎样算做完">${escape(draft.description)}</textarea></div>`;
+    return `<div class="fields">
+      <div class="field"><label for="ticket-title">工单标题</label><input id="ticket-title" name="title" required maxlength="100" placeholder="写一句要做的事" value="${escape(draft.title)}"></div>
+      ${variant === 'A' ? `<div class="resource-editor" id="ticket-resources">${description}${resources.controls()}</div>` : description}
+    </div>${seeded ? '<p class="content-note muted">已带入当前聊天的内容，可直接修改。</p>' : ''}`;
+  }
+
+  function projectName() { return projects[draft.project].name; }
+
+  function selectedBranch() { return draft.branches[draft.project] ?? projects[draft.project].branches[0]; }
+
+  function branchOptions() {
+    return projects[draft.project].branches.map((branch) => `<option value="${escape(branch)}"${branch === selectedBranch() ? ' selected' : ''}>${escape(branch)}</option>`).join('');
+  }
+
+  function projectField() {
+    const keys = ['amo', 'reviewer', 'unity'];
+    if (!keys.includes(draft.project)) keys.push(draft.project);
+    const options = keys.map((key) => `<option value="${key}"${key === draft.project ? ' selected' : ''}>${projects[key].name}</option>`).join('');
+    return `<div class="field"><label for="project-select">本地项目</label><select id="project-select" name="project">${options}</select></div>`;
+  }
+
+  function matchingProjects() {
+    const query = projectSearch.trim().toLowerCase();
+    return Object.entries(projects).filter(([, project]) => project.name.toLowerCase().includes(query));
+  }
+
+  function projectCards(matches) {
+    if (!matches.length) return '<p class="project-empty muted">没有找到匹配的项目</p>';
+    return matches.map(([key, project]) => {
+      const path = escape(project.path.replaceAll('/', '\\'));
+      return `<label class="project" title="${path}"><span class="project-icon" aria-hidden="true"><span class="folder"></span></span><span><strong>${project.name}</strong><small>${path}</small></span><input type="radio" name="project" value="${key}" aria-label="${project.name}"${key === draft.project ? ' checked' : ''}><span class="project-check" aria-hidden="true"></span></label>`;
+    }).join('');
+  }
+
+  function projectCount(matches) { return `${matches.length} / ${Object.keys(projects).length}`; }
+
+  function projectPage() {
+    const matches = matchingProjects();
+    return `<header class="heading"><div><h3 id="form-heading" tabindex="-1">在哪个项目工作？</h3><p class="muted">选择机器人要操作的本地 Git 项目。</p></div><span class="tag project-count" id="project-count" role="status">${projectCount(matches)}</span></header>
+      <div class="field project-search"><span class="search-icon" aria-hidden="true"></span><input type="search" id="project-search" name="project-search" aria-label="搜索项目" placeholder="搜索项目名称⋯" value="${escape(projectSearch)}"></div>
+      <div class="project-list" id="project-list" role="group" aria-label="本地 Git 项目">${projectCards(matches)}</div>
+      <p class="retained-project muted" id="retained-project"${matches.some(([key]) => key === draft.project) ? ' hidden' : ''}>保留已选项目：${projectName()}</p>
+      <div class="execution"><div class="field"><label for="start-branch">起始分支</label><select id="start-branch" name="branch" aria-describedby="location-help">${branchOptions()}</select></div>
+      <label class="worktree-choice"><input type="checkbox" name="create-worktree" aria-describedby="location-help"${draft.worktree === 'independent' ? ' checked' : ''}><span>创建独立工作树（worktree）</span></label>
+      <p id="location-help" class="muted" aria-live="polite">${escape(locationHelp())}</p></div>
+      <p class="project-queue muted">机器人可以接多张工单。执行名额已满时，新单会排队，有空位后自动开工。</p>`;
+  }
+
+  function locationField() {
+    const options = Object.entries(worktrees).map(([key, name]) => `<option value="${key}"${key === draft.worktree ? ' selected' : ''}>${name}</option>`).join('');
+    return `<div class="field"><label for="worktree">执行位置</label><select id="worktree" name="worktree"${variant !== 'C' ? ' aria-describedby="location-help"' : ''}>${options}</select></div>`;
+  }
+
+  function locationHelp() {
+    if (variant === 'A') {
+      const branch = selectedBranch();
+      if (draft.worktree === 'independent') return '从所选分支创建工单的共享工作树。接单后无法更改。';
+      if (branch !== projects[draft.project].branches[0]) return `开工时把项目原目录切换到「${branch}」。接单后无法更改。`;
+      return '执行任务直接使用项目原目录，改动会留在该目录。接单后无法更改。';
+    }
+    return draft.worktree === 'independent' ? '从项目当前提交创建工单工作树。' : '在项目原目录执行，改动会留在该目录。';
+  }
+
+  function overview() {
+    const project = `<span class="tag chosen"><span class="indicator" aria-hidden="true"></span><span id="summary-project">${projectName()}</span></span>`;
+    if (variant === 'A' && step === 2) return `${project}<span class="tag branch-summary" id="summary-branch" title="${escape(selectedBranch())}">${escape(selectedBranch())}</span>`;
+    return `<span class="tag">小鲸鱼</span>${project}`;
+  }
+
+  function footer() {
+    const actions = variant === 'A' && step === 1
+      ? '<button type="button" class="btn" data-cancel>取消</button><button type="submit" class="btn primary" value="next">下一步</button>'
+      : `${variant === 'A' ? '<button type="button" class="btn quiet" data-step="1">上一步</button>' : ''}<button type="button" class="btn quiet" data-cancel>取消</button><button type="submit" class="btn" value="todo">放进待办</button><button type="submit" class="btn primary" value="start">开单并开始</button>`;
+    return `<footer class="footer"><div class="summary">${overview()}</div><div class="controls">${actions}</div></footer>`;
+  }
+
+  function wizard() {
+    const stepRow = (number, label, detail) => `<button type="button" class="step${number < step ? ' done' : ''}" data-step="${number}"${number === step ? ' aria-current="step"' : ''}><span class="step-number" aria-hidden="true">${number < step ? '' : `0${number}`}</span><span class="step-copy"><strong>${label}</strong><small id="${number === 2 ? 'step-project' : 'step-title'}">${escape(detail)}</small></span></button>`;
+    const details = step === 1
+      ? `${header('填写工单内容', '写清要做的事，以及怎样算完成。', '1 / 2')}${fields()}`
+      : projectPage();
+    return `<header class="wizard-titlebar"><div class="window-grip" id="window-grip" tabindex="0" role="group" aria-label="移动工单窗口" aria-describedby="move-help" title="拖动窗口，双击居中"><span class="grip-dots" aria-hidden="true"></span><strong>创建本地工单</strong><span class="visually-hidden" id="move-help">可以用方向键移动窗口，按 Home 居中。</span></div><button type="button" class="btn quiet window-close" data-cancel aria-label="关闭窗口"></button></header><div class="layout"><aside class="aside">${owner()}<nav class="steps" aria-label="创建步骤">${stepRow(1, '工单内容', draft.title || '待填写')}${stepRow(2, '项目与执行', projectName())}</nav></aside><section class="content">${details}</section></div>`;
+  }
+
+  function singlePage() {
+    return `<div class="layout together"><aside class="aside">${owner()}<h2>工作设置</h2>
+      <div class="side-fields">${projectField()}${locationField()}</div><p id="location-help" class="muted branch-note">${locationHelp()}</p></aside>
+      <section class="content">${header('创建本地工单', '')}${fields()}</section></div>`;
+  }
+
+  function quick() {
+    const text = `${draft.title}${draft.description ? `\n${draft.description}` : ''}`;
+    return `<header class="quick-header"><h2 id="form-heading" tabindex="-1">创建本地工单</h2>${owner(true)}</header>
+      <section class="content"><div class="field"><label for="ticket-text">要让小鲸鱼做什么？</label><textarea id="ticket-text" name="ticket-text" required placeholder="第一行写标题，后面写需求和验收条件。">${escape(text)}</textarea><p class="muted">第一行作为工单标题。</p></div>
+      <details class="quick-settings" id="quick-settings"${advanced ? ' open' : ''}><summary><strong>工作设置</strong><span class="muted" id="quick-summary">${projectName()} · ${worktrees[draft.worktree]}</span><span class="change">更改</span></summary><div class="quick-fields">${projectField()}${locationField()}</div></details></section>`;
+  }
+
+  function statusCard() {
+    if (receipt) return `<section class="status-card" aria-live="polite"><span class="tag chosen">${receipt.status}</span><h2>${escape(receipt.title)}</h2><p class="muted">小鲸鱼 · ${receipt.project} · ${receipt.worktree}</p>${receipt.branch ? `<p class="muted">起始分支 <span class="branch-select">${escape(receipt.branch)}</span></p>` : ''}<div id="receipt-resources" class="resource-list" aria-label="工单材料" hidden></div><p class="muted">模拟回执</p><div class="controls"><button type="button" class="btn" data-reopen>返回原型</button></div></section>`;
+    return '<section class="status-card"><h2>已关闭开单窗口</h2><p class="muted">草稿还在。</p><div class="controls"><button type="button" class="btn primary" data-reopen>继续编辑</button></div></section>';
+  }
+
+  function render() {
+    drag = null;
+    const moved = windowOffset.x || windowOffset.y;
+    const previous = moved && byId('window-grip') ? byId('ticket-form').getBoundingClientRect() : null;
+    for (const button of byId('switches').querySelectorAll('[data-variant]')) button.setAttribute('aria-pressed', String(button.dataset.variant === variant));
+    byId('hint').textContent = layouts[variant].hint;
+    byId('seed').textContent = seeded ? '试空白工单' : '试从聊天带入';
+    byId('stage').innerHTML = !shown || receipt ? statusCard() : `<form class="window${variant === 'A' ? ' wizard-window' : variant === 'C' ? ' quick' : ''}" id="ticket-form" aria-labelledby="form-heading">${variant === 'A' ? wizard() : variant === 'B' ? singlePage() : quick()}${footer()}</form>`;
+    const editor = byId('ticket-resources');
+    if (editor) resources.connect(editor, byId('ticket-description'), () => draft.files, (files) => { draft.files = files; });
+    if (receipt) resources.render(byId('receipt-resources'), receipt.resources);
+    if (byId('window-grip')) {
+      paintWindowOffset();
+      if (moved) {
+        const current = byId('ticket-form').getBoundingClientRect();
+        moveWindow(previous ? windowOffset.x + previous.left - current.left : windowOffset.x,
+          previous ? windowOffset.y + previous.top - current.top : windowOffset.y);
+      }
+    }
+    const details = byId('quick-settings');
+    if (details) details.addEventListener('toggle', () => { advanced = details.open; });
+  }
+
+  function choose(key) {
+    if (key === variant && shown && !receipt) return;
+    variant = key;
+    step = 1;
+    shown = true;
+    receipt = null;
+    const url = new URL(location.href);
+    url.searchParams.set('variant', key);
+    history.replaceState(null, '', url);
+    render();
+  }
+
+  function setStep(number) {
+    if (number === step) return;
+    if (number === 2 && !validateTitle()) return;
+    step = number;
+    render();
+    byId('form-heading').focus({ preventScroll: true });
+  }
+
+  function validateTitle() {
+    const input = byId('ticket-title') || byId('ticket-text');
+    if (!input) return !!draft.title.trim();
+    const title = draft.title.trim();
+    input.setCustomValidity(!title ? '请先填写工单标题。' : title.length > 100 ? '工单标题请控制在 100 字以内。' : '');
+    return input.reportValidity();
+  }
+
+  function updateContext() {
+    byId('summary-project').textContent = projectName();
+    if (byId('step-project')) byId('step-project').textContent = projectName();
+    if (byId('location-help')) byId('location-help').textContent = locationHelp();
+    if (byId('quick-summary')) byId('quick-summary').textContent = `${projectName()} · ${worktrees[draft.worktree]}`;
+    const summaryBranch = byId('summary-branch');
+    if (summaryBranch) {
+      summaryBranch.textContent = selectedBranch();
+      summaryBranch.title = selectedBranch();
+    }
+    const retainedProject = byId('retained-project');
+    if (retainedProject) {
+      retainedProject.hidden = !!byId('project-list').querySelector('input:checked');
+      retainedProject.textContent = `保留已选项目：${projectName()}`;
+    }
+  }
+
+  function updateProjectSearch(value) {
+    projectSearch = value;
+    const matches = matchingProjects();
+    const list = byId('project-list');
+    list.innerHTML = projectCards(matches);
+    list.scrollTop = 0;
+    byId('project-count').textContent = projectCount(matches);
+    updateContext();
+    if (windowOffset.x || windowOffset.y) moveWindow(windowOffset.x, windowOffset.y);
+  }
+
+  function paintWindowOffset() {
+    const form = byId('ticket-form');
+    form.style.setProperty('--window-x', `${windowOffset.x}px`);
+    form.style.setProperty('--window-y', `${windowOffset.y}px`);
+  }
+
+  function moveWindow(x, y) {
+    if (!byId('window-grip')) return;
+    const rect = byId('ticket-form').getBoundingClientRect();
+    const switcher = byId('switches').parentElement;
+    const bottom = (getComputedStyle(switcher).position === 'fixed' ? switcher.getBoundingClientRect().top : innerHeight) - 8;
+    const right = document.documentElement.clientWidth - 8;
+    const top = innerWidth <= 720 ? Math.max(8, document.querySelector('.preview-bar').getBoundingClientRect().bottom + 8) : 8;
+    const clamp = (value, min, max) => min <= max ? Math.max(min, Math.min(max, value)) : 0;
+    windowOffset = {
+      x: clamp(x, windowOffset.x + 8 - rect.left, windowOffset.x + right - rect.right),
+      y: clamp(y, windowOffset.y + top - rect.top, windowOffset.y + bottom - rect.bottom),
+    };
+    paintWindowOffset();
+  }
+
+  function centerWindow() {
+    windowOffset = { x: 0, y: 0 };
+    paintWindowOffset();
+  }
+
+  byId('switches').innerHTML = '<button type="button" class="btn arrow" data-direction="-1" aria-label="上一方案">‹</button>' + keys.map((key) => `<button type="button" class="btn" data-variant="${key}">${key} ${layouts[key].label}</button>`).join('') + '<button type="button" class="btn arrow" data-direction="1" aria-label="下一方案">›</button>';
+  byId('switches').addEventListener('click', (event) => {
+    const button = event.target.closest('button');
+    if (button?.dataset.variant) choose(button.dataset.variant);
+    if (button?.dataset.direction) choose(keys[(keys.indexOf(variant) + Number(button.dataset.direction) + keys.length) % keys.length]);
+  });
+  byId('seed').addEventListener('click', () => {
+    seeded = !seeded;
+    draft = seeded ? { ...blankTicket(), ...sample, files: sampleFiles } : blankTicket();
+    projectSearch = '';
+    step = 1;
+    shown = true;
+    receipt = null;
+    render();
+  });
+  byId('theme').addEventListener('click', (event) => {
+    const light = document.documentElement.dataset.theme !== 'light';
+    document.documentElement.dataset.theme = light ? 'light' : 'dark';
+    event.currentTarget.textContent = light ? '切换深色' : '切换浅色';
+  });
+  byId('stage').addEventListener('click', (event) => {
+    const button = event.target.closest('button');
+    if (!button) return;
+    if (button.dataset.step) setStep(Number(button.dataset.step));
+    if (button.hasAttribute('data-cancel')) { shown = false; render(); }
+    if (button.hasAttribute('data-reopen')) { receipt = null; shown = true; render(); }
+  });
+  byId('stage').addEventListener('input', (event) => {
+    const { target } = event;
+    if (target.name === 'project-search') updateProjectSearch(target.value);
+    if (target.name === 'title' || target.name === 'description') {
+      draft[target.name] = target.value;
+      target.setCustomValidity('');
+      if (target.name === 'title' && byId('step-title')) byId('step-title').textContent = draft.title.trim() || '待填写';
+    }
+    if (target.name === 'ticket-text') {
+      const [title, ...body] = target.value.split('\n');
+      draft.title = title.trim();
+      draft.description = body.join('\n');
+      target.setCustomValidity('');
+    }
+  });
+  byId('stage').addEventListener('change', (event) => {
+    const { name, value } = event.target;
+    if (name === 'create-worktree') {
+      draft.worktree = event.target.checked ? 'independent' : 'original';
+      updateContext();
+    }
+    if (name === 'project' || name === 'worktree') {
+      draft[name] = value;
+      if (name === 'project' && byId('start-branch')) byId('start-branch').innerHTML = branchOptions();
+      updateContext();
+    }
+    if (name === 'branch') {
+      draft.branches[draft.project] = value;
+      updateContext();
+    }
+  });
+  byId('stage').addEventListener('submit', (event) => {
+    event.preventDefault();
+    if (variant === 'A' && step === 1) { setStep(2); return; }
+    if (!validateTitle()) return;
+    const status = event.submitter?.value === 'start' ? '工单已开工' : '已放进待办';
+    receipt = { title: draft.title.trim(), project: projectName(), worktree: worktrees[draft.worktree], branch: variant === 'A' ? selectedBranch() : '', status, resources: resources.collect(draft.description, variant === 'A' ? draft.files : []) };
+    render();
+  });
+  byId('stage').addEventListener('pointerdown', (event) => {
+    const handle = event.target.closest('#window-grip');
+    if (!handle || drag || !event.isPrimary || event.button !== 0) return;
+    drag = { id: event.pointerId, startX: event.clientX, startY: event.clientY, ...windowOffset };
+    handle.setPointerCapture(event.pointerId);
+    handle.dataset.dragging = '';
+  });
+  byId('stage').addEventListener('pointermove', (event) => {
+    if (drag?.id !== event.pointerId) return;
+    moveWindow(drag.x + event.clientX - drag.startX, drag.y + event.clientY - drag.startY);
+  });
+  function endDrag(event) {
+    if (drag?.id !== event.pointerId) return;
+    drag = null;
+    byId('window-grip')?.removeAttribute('data-dragging');
+  }
+  for (const event of ['pointerup', 'pointercancel', 'lostpointercapture']) byId('stage').addEventListener(event, endDrag);
+  byId('stage').addEventListener('dblclick', (event) => {
+    if (event.target.closest('#window-grip')) centerWindow();
+  });
+  window.addEventListener('resize', () => {
+    if (windowOffset.x || windowOffset.y) moveWindow(windowOffset.x, windowOffset.y);
+  });
+  document.addEventListener('keydown', (event) => {
+    if (event.isComposing || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    if (event.key === 'Enter' && event.target.id === 'project-search') { event.preventDefault(); return; }
+    if (event.target.id === 'window-grip') {
+      const keys = { ArrowLeft: [-16, 0], ArrowRight: [16, 0], ArrowUp: [0, -16], ArrowDown: [0, 16] };
+      if (event.key === 'Home') { event.preventDefault(); centerWindow(); }
+      else if (keys[event.key]) {
+        event.preventDefault();
+        const [x, y] = keys[event.key];
+        moveWindow(windowOffset.x + x, windowOffset.y + y);
+      }
+      return;
+    }
+    if (event.key === 'Enter' && variant === 'B' && event.target.id === 'ticket-title') {
+      event.preventDefault();
+      byId('ticket-description').focus();
+      return;
+    }
+    if (event.target.closest('input, textarea, select, summary')) return;
+    const direction = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0;
+    if (direction) choose(keys[(keys.indexOf(variant) + direction + keys.length) % keys.length]);
+  });
+  render();
+</script>
+</body>
+</html>

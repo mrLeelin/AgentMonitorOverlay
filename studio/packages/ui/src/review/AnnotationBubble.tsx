@@ -47,16 +47,18 @@ export function SelectionBar({
   onQuote,
   onCopy,
   onBookmark,
+  onOpenTicket,
 }: {
   scroller: RefObject<HTMLElement | null>;
   at: ContentRect;
   canQuote: boolean;
-  onAnnotate(): void;
-  onQuote(): void;
+  onAnnotate?(): void;
+  onQuote?(): void;
   /** 复制 (2026-10-19, in place of the right-click menu): the bar stays, saying 已复制 a moment. */
   onCopy?(): void;
   /** 书签 (2026-10-19): keeps the passage under the session's topic. */
   onBookmark?(): void;
+  onOpenTicket?(): void;
 }) {
   const [copied, setCopied] = useState(false);
   useEffect(() => {
@@ -64,15 +66,15 @@ export function SelectionBar({
     const t = setTimeout(() => setCopied(false), 1200);
     return () => clearTimeout(t);
   }, [copied]);
-  const { style, ref } = usePlacement(scroller, at, 132 + (onBookmark ? 54 : 0) + (onCopy ? 64 : 0));
+  const { style, ref } = usePlacement(scroller, at, (onAnnotate || onQuote ? 132 : 0) + (onBookmark ? 54 : 0) + (onCopy ? 64 : 0) + (onOpenTicket ? 72 : 0));
   return (
     <div ref={ref} className="sel-bar" style={style} role="toolbar" aria-label="选中的文字" data-testid="selection-bar" onMouseDown={(e) => e.preventDefault()}>
-      <button type="button" onClick={onAnnotate}>
+      {onAnnotate && <button type="button" onClick={onAnnotate}>
         批注
-      </button>
-      <button type="button" disabled={!canQuote} onClick={onQuote}>
+      </button>}
+      {onQuote && <button type="button" disabled={!canQuote} onClick={onQuote}>
         引用
-      </button>
+      </button>}
       {onCopy && (
         <button
           type="button"
@@ -91,6 +93,7 @@ export function SelectionBar({
           书签
         </button>
       )}
+      {onOpenTicket && <button type="button" onClick={onOpenTicket} title="用所选文字开工单">开工单</button>}
     </div>
   );
 }

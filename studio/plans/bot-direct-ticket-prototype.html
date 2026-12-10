@@ -1,0 +1,701 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="prototype-composer-resources.css">
+<title>Bot 对话开工单 · AMO Studio 交互原型</title>
+<!-- Five earlier alternatives and a combined Bot chat flow, selectable via ?variant=A–F. -->
+<style>
+  :root {
+    color-scheme: light;
+    font: 14px/1.55 "Segoe UI", "Microsoft YaHei UI", sans-serif;
+    --background: #e9ebf3;
+    --panel: #fff;
+    --chrome: #f6f7fb;
+    --inset: #eff1f7;
+    --border: #e1e4ee;
+    --edge: #c9cede;
+    --text: #1b2031;
+    --muted: #5f667b;
+    --accent: #3d54db;
+    --on-accent: #fff;
+    --tint: #eef0ff;
+    --tint-edge: #cdd4ff;
+    --success: #14664d;
+    --success-bg: #e9f6ef;
+    --shadow: 0 18px 50px #202a4a19, 0 2px 8px #202a4a0c;
+  }
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --background: #101119;
+    --panel: #181a24;
+    --chrome: #1e202c;
+    --inset: #262838;
+    --border: #303344;
+    --edge: #464a62;
+    --text: #eeeff9;
+    --muted: #b0b4c8;
+    --accent: #a6b2ff;
+    --on-accent: #1a1e44;
+    --tint: #262d50;
+    --tint-edge: #3b477d;
+    --success: #9adfbf;
+    --success-bg: #1d382f;
+    --shadow: 0 18px 50px #08091075, 0 2px 8px #08091055;
+  }
+  *, *::before, *::after { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; color: var(--text); background: var(--background); }
+  button, input, select, textarea { font: inherit; color: inherit; }
+  button { cursor: pointer; }
+  button:disabled { cursor: default; opacity: .55; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+  h1, h2, h3, p { margin: 0; }
+  h2 { font-size: 19px; line-height: 1.3; letter-spacing: -.025em; }
+  h3 { font-size: 14px; }
+  small, .muted { color: var(--muted); font-size: 12px; }
+  strong { font-weight: 650; }
+  .frame { max-width: 1460px; margin: auto; padding: 20px 24px 100px; }
+  .preview-head { display: flex; align-items: end; justify-content: space-between; gap: 15px; margin: 0 1px 14px; }
+  .preview-head h1 { font-size: 22px; font-weight: 700; letter-spacing: -.045em; line-height: 1.25; margin: 3px 0 0; }
+  .preview-head small { font-size: 11px; font-weight: 650; letter-spacing: .06em; }
+  .button { min-height: 34px; display: inline-flex; align-items: center; justify-content: center; gap: 7px; padding: 6px 11px; border: 1px solid var(--edge); border-radius: 7px; background: var(--panel); font-weight: 600; font-size: 13px; white-space: nowrap; }
+  .button:hover { background: var(--inset); }
+  .button.primary { color: var(--on-accent); background: var(--accent); border-color: transparent; }
+  .button.primary:hover { filter: brightness(.92); }
+  .button.quiet { background: transparent; border-color: transparent; color: var(--muted); }
+  .button.quiet:hover { background: var(--inset); color: var(--text); }
+  .button.compact { min-height: 29px; padding: 4px 8px; font-size: 12px; }
+  .button.icon-button { width: 31px; min-height: 31px; padding: 0; font-size: 18px; line-height: 1; }
+  .app { height: clamp(470px, calc(100dvh - 172px), 920px); display: flex; flex-direction: column; border: 1px solid var(--edge); border-radius: 14px; overflow: hidden; background: var(--panel); box-shadow: var(--shadow); }
+  .titlebar { display: flex; align-items: center; gap: 10px; min-height: 45px; padding: 0 16px; background: var(--chrome); border-bottom: 1px solid var(--border); font-size: 12px; }
+  .titlebar .brand { width: 19px; height: 19px; display: grid; place-items: center; background: var(--accent); color: var(--on-accent); border-radius: 5px; font-size: 12px; font-weight: 750; }
+  .titlebar .crumb { color: var(--muted); }
+  .titlebar .local { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; }
+  .app-grid { flex: 1; min-height: 0; display: grid; grid-template-columns: 184px minmax(0, 1fr); }
+  .app-grid.has-side { grid-template-columns: 184px minmax(0, 1fr) minmax(298px, 31%); }
+  .left { display: flex; flex-direction: column; padding: 17px 11px; border-right: 1px solid var(--border); background: var(--chrome); }
+  .project-row { padding: 8px 8px 14px; display: flex; align-items: center; gap: 9px; border-bottom: 1px solid var(--border); margin-bottom: 16px; }
+  .project-icon { width: 27px; height: 27px; display: grid; place-items: center; border: 1px solid var(--edge); border-radius: 6px; background: var(--panel); font: 12px Consolas, monospace; }
+  .nav-title { padding: 0 8px 6px; font-weight: 600; }
+  .left-current { display: flex; align-items: center; gap: 8px; padding: 8px; border-radius: 7px; background: var(--tint); color: var(--accent); font-size: 13px; }
+  .avatar { flex: none; width: 34px; height: 34px; display: grid; place-items: center; border-radius: 10px; color: var(--accent); background: var(--tint); border: 1px solid var(--tint-edge); font-size: 15px; font-weight: 700; }
+  .avatar.mini { width: 24px; height: 24px; border-radius: 6px; font-size: 12px; }
+  .avatar.person { background: var(--inset); color: var(--muted); border-color: var(--border); }
+  .chat { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+  .chat-head { display: flex; align-items: center; gap: 10px; padding: 12px 21px; border-bottom: 1px solid var(--border); }
+  .chat-head h2 { font-size: 16px; }
+  .chat-head .muted { margin-top: 1px; }
+  .timeline { flex: 1; overflow-y: auto; min-height: 0; padding: 16px 22px 12px; scrollbar-color: var(--edge) transparent; }
+  .thread { width: 100%; max-width: 680px; margin: 0 auto; display: grid; gap: 18px; }
+  .date { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 11px; }
+  .date::before, .date::after { content: ""; flex: 1; height: 1px; background: var(--border); }
+  .message { display: grid; grid-template-columns: 28px minmax(0, 1fr); column-gap: 9px; align-items: start; }
+  .message .avatar { width: 28px; height: 28px; border-radius: 7px; font-size: 12px; }
+  .message-label { font-size: 12px; font-weight: 650; margin: 0 0 5px; }
+  .message-label time { color: var(--muted); font-weight: 400; margin-left: 8px; font-size: 11px; }
+  .bubble { display: inline-block; max-width: 100%; background: var(--chrome); border: 1px solid var(--border); border-radius: 2px 9px 9px; padding: 8px 11px; overflow-wrap: anywhere; }
+  .message.agent .bubble { border-color: transparent; background: transparent; padding: 0 1px; }
+  .bot-next { margin: 6px 0 0; padding-left: 19px; color: var(--muted); }
+  .source-action { margin-top: 7px; }
+  .dock { position: relative; padding: 11px 22px 13px; border-top: 1px solid var(--border); background: var(--panel); }
+  .dock-inner { position: relative; width: 100%; max-width: 680px; margin: 0 auto; }
+  .composer { border: 1px solid var(--edge); border-radius: 10px; background: var(--panel); }
+  .composer:focus-within { border-color: var(--accent); }
+  .composer textarea { display: block; width: 100%; min-height: 48px; max-height: 110px; padding: 10px 12px 3px; resize: vertical; border: 0; background: none; outline: none; }
+  .app[data-variant="F"] .composer textarea { field-sizing: content; min-height: 55px; }
+  .composer textarea::placeholder { color: var(--muted); }
+  .composer .resource-list { padding: 6px 8px 0; }
+  .message .resource-list { margin-top: 5px; }
+  .composer-footer { display: flex; align-items: center; gap: 8px; min-height: 38px; padding: 4px 7px 6px; }
+  .composer-footer .send { margin-left: auto; }
+  .popover { position: absolute; z-index: 2; bottom: calc(100% + 8px); left: 0; width: min(350px, 100%); border: 1px solid var(--edge); border-radius: 10px; background: var(--panel); box-shadow: var(--shadow); padding: 6px; }
+  .popover-label { padding: 3px 7px 5px; }
+  .command { display: grid; width: 100%; grid-template-columns: 26px minmax(0, 1fr) auto; align-items: center; gap: 9px; text-align: left; border: 1px solid var(--tint-edge); border-radius: 7px; padding: 7px; color: var(--text); background: var(--tint); }
+  .command small { display: block; }
+  kbd { display: inline-block; min-width: 21px; padding: 1px 5px; border-radius: 4px; border: 1px solid var(--edge); background: var(--panel); color: var(--muted); font: 11px/1.5 Consolas, monospace; text-align: center; }
+  .button.add-trigger { width: 32px; min-height: 32px; padding: 0; border-radius: 50%; background: var(--inset); font-size: 21px; line-height: 1; font-weight: 400; }
+  .add-trigger[aria-expanded="true"] { color: var(--accent); border-color: var(--accent); }
+  .add-popover { bottom: 49px; left: 7px; width: min(274px, calc(100% - 14px)); }
+  .action-row { display: flex; align-items: center; gap: 8px; width: 100%; border: 0; border-radius: 6px; padding: 7px; background: transparent; text-align: left; white-space: nowrap; }
+  .action-row:not(:disabled):hover { background: var(--tint); }
+  .action-row small { white-space: nowrap; }
+  .add-ticket { border-top: 1px solid var(--border); margin-top: 3px; padding-top: 9px; }
+  .action-symbol { flex: none; width: 16px; text-align: center; color: var(--muted); font-size: 15px; }
+  .ticket-symbol { height: 11px; border-radius: 3px; border: 1.5px solid currentColor; }
+  .message-menu { position: fixed; z-index: 5; width: max-content; max-width: calc(100vw - 16px); padding: 4px; border: 1px solid var(--edge); border-radius: 8px; background: var(--panel); box-shadow: var(--shadow); }
+  .message-menu[data-mode="selection"] .action-row { padding: 5px 8px; }
+  .message-text:focus-visible { border-radius: 5px; }
+  .app[data-variant="F"] ::selection { color: var(--text); background: var(--tint-edge); }
+  .send[data-convert="true"] { background: var(--tint); color: var(--accent); border-color: var(--tint-edge); }
+  .side { min-width: 0; min-height: 0; overflow: auto; border-left: 1px solid var(--border); background: var(--chrome); }
+  .side .ticket-form { background: var(--chrome); }
+  .side-subhead { display: flex; gap: 10px; align-items: center; justify-content: space-between; padding: 12px 15px; border-bottom: 1px solid var(--border); }
+  .ticket-list { display: grid; gap: 8px; padding: 12px 15px; }
+  .ticket-entry { display: grid; gap: 4px; width: 100%; padding: 9px; text-align: left; background: var(--panel); border: 1px solid var(--border); border-radius: 7px; }
+  .ticket-entry:hover { border-color: var(--accent); }
+  .ticket-entry strong { overflow-wrap: anywhere; }
+  .ticket-entry-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .badge { display: inline-flex; gap: 5px; align-items: center; width: fit-content; border-radius: 20px; background: var(--inset); color: var(--muted); padding: 2px 7px; font-size: 11px; white-space: nowrap; }
+  .badge.active { background: var(--success-bg); color: var(--success); }
+  .ticket-no { color: var(--muted); font: 11px Consolas, monospace; }
+  .receipt { border: 1px solid var(--tint-edge); border-radius: 9px; background: var(--tint); padding: 10px 12px; display: grid; gap: 6px; overflow-wrap: anywhere; }
+  .receipt-top, .receipt-footer { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .receipt-footer .button { margin-left: auto; }
+  .inline-form { border: 1px solid var(--tint-edge); border-radius: 9px; background: var(--tint); margin-top: 8px; }
+  .inline-form .ticket-form { gap: 8px; padding: 12px; }
+  .inline-form .ticket-heading h2 { font-size: 16px; }
+  .inline-form.dock-form { background: var(--chrome); margin-top: 0; }
+  .ticket-form { padding: 16px; display: flex; flex-direction: column; gap: 12px; }
+  .ticket-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+  .ticket-heading p { margin-top: 4px; }
+  .field { display: grid; align-content: start; gap: 4px; min-width: 0; font-weight: 600; font-size: 12px; }
+  .field input, .field select, .field textarea { width: 100%; min-height: 34px; border: 1px solid var(--edge); border-radius: 6px; padding: 6px 8px; background: var(--panel); font-weight: 400; font-size: 13px; }
+  .field textarea { min-height: 70px; resize: vertical; }
+  .pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; }
+  .form-actions { display: flex; gap: 6px; align-items: center; justify-content: flex-end; flex-wrap: wrap; }
+  .ticket-form details > summary { width: fit-content; cursor: pointer; color: var(--muted); font-size: 12px; }
+  .ticket-form details[open] > summary { margin-bottom: 7px; }
+  .dock-form .ticket-form { gap: 8px; padding: 11px; }
+  .dock-form .ticket-heading h2 { font-size: 15px; }
+  .dock-form .field textarea { min-height: 56px; }
+  .dock-form .form-actions { justify-content: space-between; }
+  dialog { width: min(480px, calc(100% - 24px)); max-height: calc(100dvh - 42px); padding: 0; overflow: auto; background: var(--panel); color: var(--text); border: 1px solid var(--edge); border-radius: 12px; box-shadow: var(--shadow); }
+  dialog::backdrop { background: #151b35a3; }
+  dialog .ticket-form { padding: 20px; }
+  dialog .form-actions { padding-top: 9px; border-top: 1px solid var(--border); }
+  .detail-body { display: grid; gap: 11px; padding: 18px; }
+  .detail-body .description { white-space: pre-wrap; overflow-wrap: anywhere; }
+  .detail-body .form-actions { margin-top: 4px; }
+  .comparison { position: fixed; z-index: 4; left: 50%; bottom: 15px; transform: translateX(-50%); width: max-content; max-width: calc(100% - 20px); padding: 6px; border: 1px solid var(--edge); background: var(--panel); border-radius: 11px; box-shadow: var(--shadow); }
+  .options { display: flex; justify-content: center; align-items: center; gap: 3px; }
+  .option { gap: 5px; }
+  .option[aria-pressed="true"] { background: var(--tint); border-color: var(--tint-edge); color: var(--accent); }
+  .letter { font: 11px/1.5 Consolas, monospace; color: inherit; }
+  .variant-hint { text-align: center; padding: 3px 7px 1px; }
+  @media (max-width: 960px) {
+    .app-grid { grid-template-columns: 135px minmax(0, 1fr); }
+    .app-grid.has-side { grid-template-columns: 135px minmax(0, 1fr) 290px; }
+    .timeline, .dock { padding-inline: 15px; }
+  }
+  @media (max-width: 760px) {
+    .frame { padding: 12px 12px 100px; }
+    .app-grid { grid-template-columns: minmax(0, 1fr); }
+    .app-grid.has-side { grid-template-columns: minmax(0, 1fr) minmax(260px, 45%); }
+    .left { display: none; }
+  }
+  @media (max-width: 560px) {
+    .frame { padding-inline: 8px; }
+    .preview-head h1 { font-size: 18px; }
+    .app[data-variant="E"] { height: auto; min-height: 520px; }
+    .app-grid.has-side { grid-template-columns: minmax(0, 1fr); }
+    .app[data-variant="B"] .app-grid.has-side .chat { display: none; }
+    .app[data-variant="E"] .chat { min-height: 410px; }
+    .side { border-left: 0; border-top: 1px solid var(--border); }
+    .options .option { padding-inline: 7px; }
+    .options .option .option-name { display: none; }
+    .timeline, .dock { padding-inline: 10px; }
+    .comparison { bottom: 8px; }
+    .variant-hint { max-width: 290px; }
+  }
+</style>
+</head>
+<body>
+<div class="frame">
+  <header class="preview-head">
+    <div><small>AMO STUDIO · 交互原型</small><h1>在 Bot 对话里开工单</h1></div>
+    <button id="theme" type="button" class="button compact">切换深色</button>
+  </header>
+  <main class="app" id="app" data-variant="A">
+    <div class="titlebar"><span class="brand" aria-hidden="true">A</span><strong>AMO Studio</strong><span aria-hidden="true">/</span><span class="crumb">Bots</span><span class="local muted">示例工作区</span></div>
+    <div class="app-grid" id="app-grid">
+      <aside class="left" aria-label="项目与机器人">
+        <div class="project-row"><span class="project-icon" aria-hidden="true">&gt;_</span><span><strong>AmoStudio</strong></span></div>
+        <p class="nav-title muted">Bots</p>
+        <div class="left-current"><span class="avatar mini" aria-hidden="true">鲸</span><strong>小鲸鱼</strong></div>
+      </aside>
+      <section class="chat" aria-label="与小鲸鱼对话">
+        <header class="chat-head"><span class="avatar" aria-hidden="true">鲸</span><div><h2>小鲸鱼</h2><p class="muted">主聊天 · AmoStudio</p></div></header>
+        <div class="timeline" id="timeline">
+          <div class="thread" id="thread">
+            <p class="date">今天</p>
+            <article class="message">
+              <span class="avatar person" aria-hidden="true">我</span>
+              <div><p class="message-label">我<time>10:28</time></p><p class="bubble message-text" id="source-text" data-origin="我 · 10:28">窄窗口里，工单列表的「打开工单」会被挤出右边栏。修一下，再测浅色和深色主题。</p><div id="source-action" class="source-action" hidden></div><div id="inline-form" class="inline-form" hidden></div></div>
+            </article>
+            <article class="message agent">
+              <span class="avatar" aria-hidden="true">鲸</span>
+              <div><p class="message-label">小鲸鱼<time>10:29</time></p><div class="bubble message-text" data-origin="小鲸鱼 · 10:29"><p>可以把这项修复单独跟进。我建议把验收条件写成两条。</p><ul class="bot-next"><li>窄窗口下仍能点击「打开工单」。</li><li>浅色和深色主题各留一张截图。</li></ul></div></div>
+            </article>
+            <div id="activity" aria-live="polite" class="thread" hidden></div>
+          </div>
+        </div>
+        <footer class="dock">
+          <div class="dock-inner">
+            <div class="composer" id="composer">
+              <div id="chat-resources"></div>
+              <textarea id="draft" rows="2" aria-label="聊天输入框" aria-controls="slash-menu"></textarea>
+              <div class="composer-footer"><span id="composer-action"></span><small id="composer-note"></small><button class="button primary compact send" id="send" type="button">发送</button></div>
+            </div>
+            <div class="popover" id="slash-menu" hidden>
+              <p class="popover-label muted">快捷操作</p>
+              <button class="command" id="slash-command" type="button"><span class="avatar mini" aria-hidden="true">/</span><span><strong>/开工单</strong><small>打开本地工单表单</small></span><kbd>Enter</kbd></button>
+            </div>
+            <div class="popover add-popover" id="add-menu" role="menu" aria-label="添加" hidden>
+              <p class="popover-label muted" aria-hidden="true">添加</p>
+              <button type="button" class="action-row" role="menuitem" id="chat-attach"><span class="action-symbol" aria-hidden="true">›</span><strong>文件和文件夹</strong></button>
+              <button type="button" class="action-row" role="menuitem" disabled><span class="action-symbol" aria-hidden="true">∿</span><strong>绘图</strong><small>绘制草图</small></button>
+              <button type="button" class="action-row" role="menuitem" disabled><span class="action-symbol" aria-hidden="true">◎</span><strong>目标模式</strong><small>设定要跟进的目标</small></button>
+              <button type="button" id="add-ticket" class="action-row add-ticket" role="menuitem"><span class="action-symbol ticket-symbol" aria-hidden="true"></span><strong>开工单</strong><small>创建本地工单</small></button>
+            </div>
+            <div id="dock-form" class="inline-form dock-form" hidden></div>
+          </div>
+        </footer>
+      </section>
+      <aside id="side" class="side" aria-label="工单侧栏" hidden></aside>
+    </div>
+  </main>
+</div>
+<nav class="comparison" aria-label="切换原型方案">
+  <div class="options" id="options"></div><p class="variant-hint muted" id="variant-hint"></p>
+</nav>
+<div id="message-menu" class="message-menu" role="group" aria-label="消息操作" hidden></div>
+<dialog id="form-dialog" aria-labelledby="ticket-heading"></dialog>
+<dialog id="detail-dialog" aria-labelledby="detail-heading"></dialog>
+<script src="prototype-composer-resources.js"></script>
+<script>
+  const resources = window.PrototypeComposerResources;
+  const variants = {
+    A: { name: '斜杠菜单', hint: '在聊天输入框输入 /，选中「开工单」。' },
+    B: { name: '按钮与右侧表单', hint: '点输入框旁的「开工单」，边看聊天边填写。' },
+    C: { name: '从消息开单', hint: '点消息下的「用这条消息开单」，原话会带入。' },
+    D: { name: '草稿转工单', hint: '改一下聊天草稿，再点「转为工单」。' },
+    E: { name: '工单栏', hint: '在右侧「工单」里新建，开完就在列表里查看。' },
+    F: { name: '组合版', hint: '点「＋」开单 · 写完需求另起一行写「转为工单」 · 右键消息或选中文字' }
+  };
+  const keys = Object.keys(variants);
+  const sampleTitle = '修复窄窗口下的工单列表';
+  const sampleDraft = '修复窄窗口下的工单列表\n让「打开工单」在窄窗口可点击。浅色和深色主题各留一张截图。';
+  const projects = { amo: 'AmoStudio', reviewer: 'AMO Reviewer', unity: 'JellybeanUnity' };
+  const worktrees = { separate: '独立工作树', original: '项目原目录' };
+  const byId = (id) => document.getElementById(id);
+  const sourceText = byId('source-text').textContent;
+  const draft = byId('draft');
+  const formDialog = byId('form-dialog');
+  const detailDialog = byId('detail-dialog');
+  const sampleTicket = { id: '本地 #20', title: '补齐会话列表的窄屏截图', description: '检查会话列表在窄窗口的布局，保留浅色和深色截图各一张。', project: 'amo', worktree: 'separate', status: '待办' };
+  const states = Object.fromEntries(keys.map((key) => [key, { draft: key === 'D' ? sampleDraft : '', files: [], activity: [], tickets: key === 'E' ? [sampleTicket] : [] }]));
+  const escape = (value) => String(value).replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
+  const fromUrl = new URL(location.href).searchParams.get('variant');
+  let current = keys.includes(fromUrl) ? fromUrl : 'F';
+  let form = null;
+  let menuDismissed = false;
+  let messageTarget = null;
+  let nextId = 21;
+  byId('chat-resources').innerHTML = resources.controls(false);
+  const chatResources = resources.connect(byId('composer'), draft, () => states[current].files, (files) => {
+    states[current].files = files;
+    refreshComposer();
+  }, () => current === 'F');
+
+  function options(items, selected) {
+    return Object.entries(items).map(([value, label]) => `<option value="${value}"${value === selected ? ' selected' : ''}>${label}</option>`).join('');
+  }
+
+  function changeVariant(key) {
+    if (key === current) return;
+    if (detailDialog.open) detailDialog.close();
+    setAddMenu(false);
+    closeMessageMenu();
+    closeForm(false);
+    current = key;
+    const url = new URL(location.href);
+    url.searchParams.set('variant', key);
+    history.replaceState(null, '', url);
+    renderVariant();
+  }
+
+  function cycle(direction) {
+    changeVariant(keys[(keys.indexOf(current) + direction + keys.length) % keys.length]);
+  }
+
+  function renderVariant() {
+    byId('app').dataset.variant = current;
+    for (const button of byId('options').querySelectorAll('[data-variant]')) button.setAttribute('aria-pressed', String(button.dataset.variant === current));
+    byId('variant-hint').textContent = variants[current].hint;
+    const sourceAction = byId('source-action');
+    sourceAction.hidden = current !== 'C';
+    sourceAction.innerHTML = current === 'C' ? '<button class="button compact" id="open-from-message" type="button">用这条消息开单</button>' : '';
+    const actions = {
+      A: '<button class="button compact" type="button" id="show-slash" aria-label="打开斜杠菜单">/</button>',
+      B: '<button class="button compact" id="open-drawer" type="button">＋ 开工单</button>',
+      D: '<button class="button compact" id="convert-draft" type="button">转为工单</button>',
+      F: '<button class="button add-trigger" id="composer-add" type="button" aria-label="添加" aria-controls="add-menu" aria-expanded="false" aria-haspopup="menu">+</button>'
+    };
+    byId('composer-action').innerHTML = actions[current] ?? '';
+    draft.placeholder = current === 'A' ? '发消息给小鲸鱼，或输入 / 打开快捷操作' : '发消息给小鲸鱼';
+    draft.rows = current === 'F' ? 3 : 2;
+    draft.value = states[current].draft;
+    chatResources.refresh();
+    menuDismissed = false;
+    drawActivity();
+    for (const node of byId('thread').querySelectorAll('.message-text')) {
+      if (current === 'F') node.tabIndex = 0;
+      else node.removeAttribute('tabindex');
+    }
+    drawSide();
+    refreshComposer();
+    byId('timeline').scrollTop = 0;
+  }
+
+  function refreshComposer() {
+    const isCommand = current === 'A' && /^\/(?:开(?:工(?:单)?)?|ticket)?$/iu.test(draft.value.trim());
+    byId('slash-menu').hidden = !isCommand || menuDismissed || !!form;
+    byId('send').disabled = (!draft.value.trim() && !states[current].files.length) || isCommand;
+    const converts = current === 'F' && !!ticketDraft(draft.value);
+    byId('send').dataset.convert = String(converts);
+    byId('send').setAttribute('aria-label', converts ? '发送键 · 打开工单表单' : '发送');
+    byId('composer-note').textContent = current === 'A' ? '快捷操作' : current === 'F' ? converts ? '回车打开工单表单' : 'Enter 发送 · Shift+Enter 换行' : '';
+    const convert = byId('convert-draft');
+    if (convert) convert.disabled = !draft.value.trim();
+  }
+
+  function ticketDraft(text) {
+    const input = text.trimEnd();
+    const command = /\n[ \t]*转为工单[。！!]?$/u.exec(input) ?? /(?:[，,。；;]|[ \t]+)[ \t]*转为工单[。！!]?$/u.exec(input);
+    return command ? input.slice(0, command.index).trim() : '';
+  }
+
+  function openForm(trigger, prefill = {}) {
+    if (form) return;
+    const copiedDraft = current === 'D' ? draft.value.trim() : prefill.draft ?? '';
+    const usedCommand = (current === 'A' && !byId('slash-menu').hidden) || !!prefill.draft;
+    form = { variant: current, trigger, usedCommand, origin: prefill.origin, files: [...(prefill.files ?? [])] };
+    const fromMessage = current === 'C';
+    const [draftTitle, ...draftBody] = copiedDraft.split('\n');
+    const title = fromMessage ? sampleTitle : (prefill.text?.split('\n')[0] ?? draftTitle).trim().slice(0, current === 'F' ? 42 : 80);
+    const description = fromMessage ? sourceText : current === 'F' ? prefill.text ?? copiedDraft : draftBody.join('\n').trim() || copiedDraft;
+    const modal = current === 'A' || current === 'F';
+    const host = modal ? formDialog : current === 'B' || current === 'E' ? byId('side') : current === 'C' ? byId('inline-form') : byId('dock-form');
+    refreshComposer();
+    if (modal) {
+      host.innerHTML = formMarkup(title, description);
+      formDialog.showModal();
+    } else if (current === 'B' || current === 'E') {
+      drawSide(formMarkup(title, description));
+    } else {
+      host.innerHTML = formMarkup(title, description);
+      host.hidden = false;
+      if (current === 'D') byId('composer').hidden = true;
+      if (current === 'C') byId('source-action').hidden = true;
+    }
+    const ticketForm = host.querySelector('form');
+    const editor = ticketForm.querySelector('.resource-editor');
+    if (editor) resources.connect(editor, ticketForm.elements.namedItem('description'), () => form.files, (files) => { form.files = files; });
+    ticketForm.addEventListener('submit', (event) => {
+      event.preventDefault();
+      const data = new FormData(ticketForm);
+      const title = data.get('title').trim();
+      const titleInput = ticketForm.elements.namedItem('title');
+      if (!title) {
+        titleInput.setCustomValidity('请填写工单标题。');
+        titleInput.reportValidity();
+        return;
+      }
+      createTicket(data, title, event.submitter?.value === 'start');
+    });
+    ticketForm.elements.namedItem('title').addEventListener('input', (event) => event.target.setCustomValidity(''));
+    ticketForm.querySelector('[data-close-form]').addEventListener('click', () => closeForm());
+    ticketForm.querySelector('.form-cancel').addEventListener('click', () => closeForm());
+    const first = ticketForm.elements.namedItem(fromMessage ? 'description' : 'title');
+    first.focus();
+    if (current === 'F' && title) first.select();
+    if (current === 'C') host.scrollIntoView({ block: 'nearest' });
+    if (current === 'E' && innerWidth <= 560) host.scrollIntoView({ block: 'nearest' });
+  }
+
+  function formMarkup(title, description) {
+    const heading = current === 'D' ? '聊天草稿 → 本地工单' : '开本地工单';
+    const subtitle = current === 'C' ? '小鲸鱼负责 · 关联上方消息' : form.origin ? `小鲸鱼负责 · 来源 ${form.origin.label}${form.origin.kind === 'selection' ? '（所选文字）' : ''}` : '小鲸鱼负责 · 在 AMO 验收';
+    const project = `<div class="field"><label for="ticket-project">项目</label><select id="ticket-project" name="project">${options(projects, 'amo')}</select></div>`;
+    const worktree = `<div class="field"><label for="ticket-worktree">执行位置</label><select id="ticket-worktree" name="worktree">${options(worktrees, 'separate')}</select></div>`;
+    const titleField = `<label class="field">标题<input name="title" maxlength="80" value="${escape(title)}" placeholder="例如：修复窄窗口下的工单列表" required></label>`;
+    const field = `<label class="field">需求<textarea name="description" maxlength="1200" rows="${current === 'C' || current === 'D' ? '2' : '3'}" placeholder="写下要做什么、怎么验收">${escape(description)}</textarea></label>`;
+    const descriptionField = current === 'F' ? `<div class="resource-editor">${field}${resources.controls()}</div>` : field;
+    return `<form class="ticket-form">
+      <div class="ticket-heading"><div><h2 id="ticket-heading">${heading}</h2><p class="muted">${escape(subtitle)}</p></div><button type="button" data-close-form class="button quiet icon-button" aria-label="关闭开单表单">×</button></div>
+      ${current === 'D' ? `<div class="pair">${titleField}${project}</div>${descriptionField}<details><summary>执行设置</summary>${worktree}</details>` : `${titleField}${descriptionField}<div class="pair">${project}${worktree}</div>`}
+      <div class="form-actions"><button type="button" class="button quiet compact form-cancel">取消</button><div><button type="submit" value="todo" class="button compact">放进待办</button> <button type="submit" value="start" class="button primary compact">开单并开始</button></div></div>
+    </form>`;
+  }
+
+  function closeForm(restore = true) {
+    if (!form) return;
+    const { variant, trigger } = form;
+    form = null;
+    if (variant === 'A' || variant === 'F') {
+      if (formDialog.open) formDialog.close();
+      formDialog.replaceChildren();
+      if (variant === 'A') menuDismissed = true;
+    } else if (variant === 'C') {
+      byId('inline-form').hidden = true;
+      byId('inline-form').replaceChildren();
+      byId('source-action').hidden = false;
+    } else if (variant === 'D') {
+      byId('dock-form').hidden = true;
+      byId('dock-form').replaceChildren();
+      byId('composer').hidden = false;
+    } else drawSide();
+    refreshComposer();
+    if (!restore) return;
+    if (variant === 'A') draft.focus();
+    else if (variant === 'E') byId('new-side-ticket').focus();
+    else if (trigger.isConnected) trigger.focus();
+  }
+
+  function status(ticket) {
+    return `<span class="badge${ticket.status === '进行中' ? ' active' : ''}">${ticket.status}</span>`;
+  }
+
+  function drawSide(formContent = '') {
+    const side = byId('side');
+    const show = (current === 'B' && !!formContent) || current === 'E';
+    side.hidden = !show;
+    byId('app-grid').classList.toggle('has-side', show);
+    if (!show) {
+      side.replaceChildren();
+      return;
+    }
+    if (current === 'B') {
+      side.innerHTML = formContent;
+      return;
+    }
+    const tickets = states.E.tickets;
+    side.innerHTML = `<header class="side-subhead"><div><h3>工单</h3><p class="muted">小鲸鱼 · ${tickets.length} 张</p></div>${formContent ? '' : '<button type="button" class="button compact primary" id="new-side-ticket">＋ 新建</button>'}</header>${formContent}
+      <div class="ticket-list">${tickets.map((ticket) => `<button type="button" class="ticket-entry" data-ticket="${ticket.id}"><div class="ticket-entry-top"><span class="ticket-no">${ticket.id}</span>${status(ticket)}</div><strong>${escape(ticket.title)}</strong><small>${projects[ticket.project]} · 小鲸鱼</small></button>`).join('')}</div>`;
+  }
+
+  function drawActivity() {
+    const activity = byId('activity');
+    const entries = states[current].activity;
+    activity.hidden = entries.length === 0;
+    activity.innerHTML = entries.map((entry, index) => 'message' in entry ? `<article class="message"><span class="avatar person" aria-hidden="true">我</span><div><p class="message-label">我</p><div class="bubble message-text" data-origin="我 · 本轮聊天" data-message-index="${index}"${current === 'F' ? ' tabindex="0"' : ''}>${entry.message ? `<p>${escape(entry.message)}</p>` : ''}<div class="resource-list" data-sent-resources="${index}" aria-label="消息材料" hidden></div></div></div></article>` : `
+      <article class="message" aria-label="开单回执"><span class="avatar mini" aria-hidden="true">单</span><div class="receipt"><div class="receipt-top"><span class="ticket-no">${entry.id}</span>${status(entry)}</div><strong>${escape(entry.title)}</strong><div class="receipt-footer"><small>${projects[entry.project]} · 小鲸鱼${entry.linked ? ' · 已关联原消息' : ''}</small><button type="button" class="button compact" data-ticket="${entry.id}">查看工单</button></div></div></article>`).join('');
+    for (const tray of activity.querySelectorAll('[data-sent-resources]')) {
+      const entry = entries[Number(tray.dataset.sentResources)];
+      resources.render(tray, resources.collect(entry.message, entry.files));
+    }
+  }
+
+  function scrollToLatest() {
+    byId('timeline').scrollTop = byId('timeline').scrollHeight;
+  }
+
+  function createTicket(data, title, start) {
+    const description = data.get('description').trim();
+    const entry = { id: `本地 #${nextId++}`, title, description, project: data.get('project'), worktree: data.get('worktree'), status: start ? '进行中' : '待办', linked: current === 'C' || !!form.origin, origin: form.origin, resources: resources.collect(description, form.files) };
+    const state = states[current];
+    state.tickets.unshift(entry);
+    state.activity.push(entry);
+    const clearDraft = form.usedCommand || current === 'D';
+    closeForm(false);
+    if (clearDraft) { state.files = []; setDraft(''); }
+    drawActivity();
+    scrollToLatest();
+    if (current === 'E') byId('side').querySelector('[data-ticket]').focus({ preventScroll: true });
+    else byId('activity').querySelector('article:last-child button').focus({ preventScroll: true });
+  }
+
+  function showTicket(id) {
+    const ticket = states[current].tickets.find((entry) => entry.id === id);
+    if (!ticket) return;
+    detailDialog.innerHTML = `<article class="detail-body"><div class="ticket-heading"><div><p class="ticket-no">${ticket.id}</p><h2 id="detail-heading">${escape(ticket.title)}</h2></div><button class="button quiet icon-button" type="button" data-close-detail aria-label="关闭工单详情">×</button></div>
+      ${status(ticket)}<p class="muted">${projects[ticket.project]} · 小鲸鱼 · ${worktrees[ticket.worktree]}${ticket.origin ? ` · 来源 ${escape(ticket.origin.label)}` : ticket.linked ? ' · 来自 10:28 的消息' : ''}</p>
+      ${ticket.description ? `<div><h3>需求</h3><p class="description">${escape(ticket.description)}</p></div>` : ''}
+      <div class="resource-list" id="detail-resources" aria-label="工单材料" hidden></div>
+      <div class="form-actions"><button type="button" class="button compact" data-close-detail>返回</button></div></article>`;
+    resources.render(byId('detail-resources'), ticket.resources ?? []);
+    detailDialog.showModal();
+  }
+
+  function setDraft(value) {
+    draft.value = value;
+    states[current].draft = value;
+    menuDismissed = false;
+    chatResources.refresh();
+    refreshComposer();
+  }
+
+  function send() {
+    if (byId('send').disabled) return;
+    const ticket = current === 'F' ? ticketDraft(draft.value) : '';
+    if (ticket) {
+      openForm(draft, { draft: ticket, files: states[current].files });
+      return;
+    }
+    const state = states[current];
+    state.activity.push({ message: draft.value.trim(), files: state.files });
+    state.files = [];
+    setDraft('');
+    drawActivity();
+    draft.focus();
+    scrollToLatest();
+  }
+
+  function setAddMenu(open) {
+    const menu = byId('add-menu');
+    const toggle = byId('composer-add');
+    menu.hidden = !open;
+    if (toggle) toggle.setAttribute('aria-expanded', String(open));
+    if (open) byId('add-ticket').focus();
+  }
+
+  function messageAt(node) {
+    const element = node instanceof Element ? node : node?.parentElement;
+    return element?.closest('.message-text[data-origin]');
+  }
+
+  function selectedMessage() {
+    const selection = window.getSelection();
+    if (!selection || selection.isCollapsed || !selection.rangeCount) return null;
+    const owner = messageAt(selection.anchorNode);
+    const text = selection.toString().trim();
+    if (!text || !owner || owner !== messageAt(selection.focusNode)) return null;
+    return { owner, text, bounds: selection.getRangeAt(0).getBoundingClientRect() };
+  }
+
+  function closeMessageMenu() {
+    byId('message-menu').hidden = true;
+    messageTarget = null;
+  }
+
+  function showMessageMenu(owner, selected, point, mode) {
+    const menu = byId('message-menu');
+    messageTarget = { owner, selected };
+    menu.dataset.mode = mode;
+    menu.innerHTML = `${selected ? '<button type="button" class="action-row" data-message-kind="selection"><span class="action-symbol ticket-symbol" aria-hidden="true"></span>用所选文字开单</button>' : ''}${mode === 'context' ? '<button type="button" class="action-row" data-message-kind="whole"><span class="action-symbol ticket-symbol" aria-hidden="true"></span>用整条消息开单</button>' : ''}`;
+    menu.hidden = false;
+    const { width, height } = menu.getBoundingClientRect();
+    menu.style.left = `${Math.max(8, Math.min(point.x, innerWidth - width - 8))}px`;
+    const top = mode === 'selection' && point.y - height > 8 ? point.y - height : Math.min(point.y + 6, innerHeight - height - 8);
+    menu.style.top = `${Math.max(8, top)}px`;
+    if (mode === 'context') menu.querySelector('button').focus({ preventScroll: true });
+  }
+
+  function openMessageForm(kind) {
+    if (!messageTarget) return;
+    const { owner, selected } = messageTarget;
+    const message = states[current].activity[Number(owner.dataset.messageIndex)];
+    const text = kind === 'selection' ? selected : message?.message ?? owner.innerText.trim();
+    const files = kind === 'whole' ? message?.files : [];
+    closeMessageMenu();
+    window.getSelection()?.removeAllRanges();
+    openForm(owner, { text, files, origin: { label: owner.dataset.origin, kind } });
+  }
+
+  byId('options').innerHTML = '<button type="button" class="button quiet icon-button" data-cycle="-1" aria-label="上一方案">‹</button>' + keys.map((key) => `<button type="button" class="button quiet compact option" data-variant="${key}" aria-label="${key} ${variants[key].name}"><span class="letter">${key}</span><span class="option-name">${variants[key].name}</span></button>`).join('') + '<button type="button" class="button quiet icon-button" data-cycle="1" aria-label="下一方案">›</button>';
+
+  document.addEventListener('click', (event) => {
+    const button = event.target.closest('button');
+    if (!button) return;
+    if (button.dataset.variant) changeVariant(button.dataset.variant);
+    if (button.dataset.cycle) cycle(Number(button.dataset.cycle));
+    if (button.dataset.ticket) showTicket(button.dataset.ticket);
+    if (button.hasAttribute('data-close-detail')) detailDialog.close();
+    if (button.id === 'composer-add') {
+      const open = byId('add-menu').hidden;
+      setAddMenu(open);
+      if (!open) button.focus();
+    }
+    if (button.id === 'add-ticket') {
+      setAddMenu(false);
+      openForm(byId('composer-add'));
+    }
+    if (button.id === 'chat-attach') {
+      setAddMenu(false);
+      chatResources.pick();
+    }
+    if (button.dataset.messageKind) openMessageForm(button.dataset.messageKind);
+    if (['slash-command', 'open-drawer', 'open-from-message', 'convert-draft', 'new-side-ticket'].includes(button.id)) openForm(button);
+    if (button.id === 'show-slash') {
+      if (!draft.value.trim()) setDraft('/');
+      else if (/^\//.test(draft.value.trim())) { menuDismissed = false; refreshComposer(); }
+      else openForm(button);
+      if (!form) draft.focus();
+    }
+  });
+  function setTheme(dark) {
+    document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+    byId('theme').textContent = dark ? '切换浅色' : '切换深色';
+  }
+  byId('theme').addEventListener('click', () => setTheme(document.documentElement.dataset.theme !== 'dark'));
+  byId('send').addEventListener('click', send);
+  byId('thread').addEventListener('contextmenu', (event) => {
+    const owner = messageAt(event.target);
+    if (current !== 'F' || !owner || form || detailDialog.open) return;
+    event.preventDefault();
+    setAddMenu(false);
+    const selection = selectedMessage();
+    showMessageMenu(owner, selection?.owner === owner ? selection.text : '', { x: event.clientX, y: event.clientY }, 'context');
+  });
+  byId('thread').addEventListener('pointerup', (event) => {
+    if (current !== 'F' || event.button !== 0 || form || detailDialog.open) return;
+    const selection = selectedMessage();
+    if (!selection) return;
+    const { owner, text, bounds } = selection;
+    showMessageMenu(owner, text, { x: bounds.left, y: bounds.top - 5 }, 'selection');
+  });
+  document.addEventListener('pointerdown', (event) => {
+    if (event.target.closest('#message-menu')) event.preventDefault();
+    else if (event.button === 0) closeMessageMenu();
+    if (!event.target.closest('#add-menu, #composer-add')) setAddMenu(false);
+  });
+  byId('timeline').addEventListener('scroll', closeMessageMenu);
+  window.addEventListener('resize', closeMessageMenu);
+  draft.addEventListener('input', () => {
+    states[current].draft = draft.value;
+    menuDismissed = false;
+    refreshComposer();
+  });
+  draft.addEventListener('keydown', (event) => {
+    if (event.isComposing || event.keyCode === 229) return;
+    const menu = byId('slash-menu');
+    if (!menu.hidden && (event.key === 'Enter' || (event.key === 'Tab' && !event.shiftKey))) {
+      event.preventDefault();
+      openForm(draft);
+    } else if (!menu.hidden && (event.key === 'Escape' || event.key === 'ArrowDown')) {
+      event.preventDefault();
+      if (event.key === 'Escape') { menuDismissed = true; refreshComposer(); }
+      else byId('slash-command').focus();
+    } else if (event.key === 'Enter' && ((current === 'F' && !event.shiftKey) || event.ctrlKey || event.metaKey)) {
+      event.preventDefault();
+      send();
+    }
+  });
+  formDialog.addEventListener('cancel', (event) => { event.preventDefault(); closeForm(); });
+  document.addEventListener('keydown', (event) => {
+    if (event.isComposing || event.defaultPrevented || detailDialog.open || formDialog.open) return;
+    if (event.key === 'Escape' && form) { closeForm(); return; }
+    if (event.key === 'Escape' && messageTarget) {
+      const { owner } = messageTarget;
+      closeMessageMenu(); owner.focus({ preventScroll: true }); return;
+    }
+    if (event.key === 'Escape' && !byId('add-menu').hidden) { setAddMenu(false); byId('composer-add').focus(); return; }
+    if (event.key === 'Escape' && !byId('slash-menu').hidden) { menuDismissed = true; refreshComposer(); draft.focus(); return; }
+    const owner = messageAt(event.target);
+    if (current === 'F' && owner && (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10'))) {
+      event.preventDefault();
+      const { left, bottom } = owner.getBoundingClientRect();
+      showMessageMenu(owner, '', { x: left, y: bottom }, 'context');
+      return;
+    }
+    if (event.target.closest('input, textarea, select, [contenteditable], .message-text, #message-menu, #add-menu')) return;
+    if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') cycle(event.key === 'ArrowLeft' ? -1 : 1);
+  });
+  if (current === 'F') setTheme(true);
+  renderVariant();
+</script>
+</body>
+</html>

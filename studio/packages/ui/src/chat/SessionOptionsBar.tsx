@@ -35,6 +35,7 @@ export function SessionOptionsBar({
   botChat = false,
   lockPermission = false,
   onSwitchSession,
+  onOpenTicket,
 }: {
   attach: AttachmentsState;
   composerDisabled: boolean;
@@ -50,6 +51,7 @@ export function SessionOptionsBar({
   botChat?: boolean;
   lockPermission?: boolean;
   onSwitchSession?(sessionId: string): void;
+  onOpenTicket?(): void;
 }) {
   const { choices } = useSessionChoices(link, session, profile);
   const [tray, setTray] = useState<Tray>(null);
@@ -299,7 +301,7 @@ export function SessionOptionsBar({
         </div>
       )}
       <div className="status-line" title={botChat ? undefined : optionsSummary(choices, { ...session.options, model: model?.id ?? session.options.model })}>
-        <ComposerAddMenu key={session.id} attach={attach} fileInputId="attach-input" disabled={composerDisabled} remote={session.runtime === "remote"}
+        <ComposerAddMenu key={session.id} attach={attach} fileInputId="attach-input" disabled={composerDisabled} remote={session.runtime === "remote"} onOpenTicket={onOpenTicket}
           goal={session.runtime === "remote" ? undefined : {
             detail: goal.supported ? goal.goal ? "查看或管理当前目标" : "设定要持续追求的目标" : "当前模型暂不支持",
             action: goal.supported && !disabled ? () => {

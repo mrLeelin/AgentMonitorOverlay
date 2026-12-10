@@ -60,6 +60,7 @@ const svg = (d: ReactNode) => (
 
 /** 16px stroke icons, as in the rest of Studio. */
 export const ICON = {
+  reply: svg(<path d="M2.5 3.5h11v7H6l-3.5 2v-9Z M5.5 7h5" />),
   // The panel grows up from its bottom edge: up opens the list, down folds it to one line.
   expand: svg(<path d="M4 10l4-4 4 4" />),
   collapse: svg(<path d="M4 6l4 4 4-4" />),

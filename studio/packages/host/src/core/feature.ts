@@ -46,6 +46,7 @@ export type FeatureName =
   | "remote"
   | "teamRelay"
   | "teamTasks"
+  | "gorilla"
   | "issues"
   | "duty"
   | "bots"

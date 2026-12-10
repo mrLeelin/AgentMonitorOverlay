@@ -662,4 +662,14 @@ export const MIGRATIONS: readonly Migration[] = [
   CREATE INDEX IF NOT EXISTS items_unfinished ON items (session_id, seq)
   WHERE json_extract(body, '$.state') IN ('pending', 'running') OR json_extract(body, '$.streaming') = 1 OR json_extract(body, '$.status') = 'running' OR json_extract(body, '$.delivery') = 'waiting';
   `,
+  // 57: Bot collaboration flows and their runs (2026-12-10). A run keeps its own copy of the stages.
+  `
+  CREATE TABLE IF NOT EXISTS studio_bot_flows (
+    id TEXT PRIMARY KEY, name_key TEXT NOT NULL UNIQUE, data TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS studio_bot_flow_runs (
+    id TEXT PRIMARY KEY, flow_id TEXT NOT NULL, created_at TEXT NOT NULL, status TEXT NOT NULL, data TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS studio_bot_flow_runs_recent ON studio_bot_flow_runs (created_at DESC);
+  `,
 ];

@@ -1,0 +1,550 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AmoStudio · 平台接入原型</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --canvas: #edf1f7; --surface: #f8f9fc; --sidebar: #f2f4f8; --card: #fff; --well: #f5f7fb;
+      --text: #19243a; --muted: #4c5c72; --border: #dce3ed; --strong-border: #ccd6e4;
+      --accent: #2459cf; --accent-hover: #1749b8; --accent-bg: #eaf1ff; --accent-line: #c5d7ff;
+      --success: #17694b; --success-bg: #e7f5ed; --warn: #855015; --warn-bg: #f9f0df; --error: #a82d38;
+      --shadow: #1c315a26;
+      font-family: Inter, "Segoe UI", "Microsoft YaHei UI", "PingFang SC", sans-serif;
+      font-size: 14px;
+    }
+    :root[data-theme="dark"] {
+      color-scheme: dark;
+      --canvas: #0c101a; --surface: #151b28; --sidebar: #111725; --card: #1b2333; --well: #202b3e;
+      --text: #edf2fc; --muted: #adbad1; --border: #303c51; --strong-border: #45536d;
+      --accent: #a8c4ff; --accent-hover: #c3d6ff; --accent-bg: #253a60; --accent-line: #3a5585;
+      --success: #9be2bb; --success-bg: #203b32; --warn: #f6ce97; --warn-bg: #422f20; --error: #ffaeb8;
+      --shadow: #0008;
+    }
+    * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    body { margin: 0; color: var(--text); background: var(--canvas); line-height: 1.5; }
+    button, input, select, textarea { font: inherit; color: inherit; }
+    button, select, summary, input[type="radio"], input[type="checkbox"] { cursor: pointer; }
+    button, input, select, textarea { transition: background-color 160ms, border-color 160ms, color 160ms; }
+    :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+    button:disabled, input:disabled { cursor: default; opacity: .62; }
+    button { border: 1px solid var(--border); border-radius: 8px; background: var(--card); }
+    button:not(:disabled):hover { background: var(--well); border-color: var(--strong-border); }
+    button.primary { background: #2459cf; border-color: #2459cf; color: #fff; }
+    button.primary:not(:disabled):hover { background: #1749b8; border-color: #1749b8; }
+    .button { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 40px; padding: 8px 15px; font-weight: 650; white-space: nowrap; }
+    .icon { display: inline-block; width: 18px; height: 18px; flex: none; vertical-align: middle; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
+    .icon.big { width: 25px; height: 25px; }
+    h1, h2, h3, p { margin: 0; }
+    h1 { font-size: clamp(25px, 3vw, 33px); letter-spacing: -.045em; line-height: 1.25; }
+    h2 { font-size: 16px; letter-spacing: -.015em; }
+    h3 { font-size: 14px; }
+    .muted { color: var(--muted); font-size: 13px; }
+    .shell { width: min(1280px, calc(100% - 64px)); margin: 34px auto; border: 1px solid var(--strong-border); border-radius: 17px; overflow: hidden; background: var(--surface); box-shadow: 0 23px 64px -28px var(--shadow), 0 2px 10px var(--shadow); }
+    .titlebar { display: flex; justify-content: space-between; align-items: center; min-height: 56px; gap: 12px; padding: 8px 19px; background: var(--card); border-bottom: 1px solid var(--border); }
+    .identity, .title-actions, .inline, .connector, .connection-controls, .path { display: flex; align-items: center; gap: 10px; }
+    .app-mark { width: 27px; height: 27px; display: grid; place-items: center; border-radius: 7px; color: #fff; background: #2459cf; }
+    .app-mark .icon { width: 17px; height: 17px; }
+    .app-name { font-weight: 750; letter-spacing: -.02em; }
+    .title-divider { width: 1px; height: 16px; background: var(--border); }
+    .preview { font-size: 12px; color: var(--muted); }
+    .theme { display: grid; place-items: center; width: 33px; height: 33px; }
+    .workspace { display: grid; grid-template-columns: 215px minmax(0, 1fr); min-height: 730px; }
+    .sidebar { padding: 22px 13px; background: var(--sidebar); border-right: 1px solid var(--border); }
+    .sidebar h2 { padding-left: 12px; margin-bottom: 21px; font-size: 16px; }
+    .nav-group { margin-bottom: 20px; }
+    .nav-title { color: var(--muted); font-size: 11px; font-weight: 700; padding: 0 12px; margin-bottom: 6px; }
+    .nav-row { width: 100%; display: flex; gap: 10px; align-items: center; padding: 7px 11px; border: 1px solid transparent; border-radius: 7px; color: var(--muted); font-size: 13px; text-decoration: none; }
+    .nav-row .icon { width: 16px; height: 16px; }
+    .nav-row.active { color: var(--accent); border-color: var(--accent-line); background: var(--accent-bg); font-weight: 700; }
+    main { min-width: 0; padding: 26px 34px 38px; }
+    .path { color: var(--muted); font-size: 12px; margin-bottom: 16px; gap: 7px; }
+    .path .icon { width: 13px; height: 13px; }
+    .path strong { color: var(--text); font-weight: 600; }
+    .headline { margin-bottom: 23px; }
+    .headline p { margin-top: 7px; }
+    .headline .platform-mark { width: 48px; height: 48px; }
+    .platform-workspace { display: grid; grid-template-columns: 195px minmax(0, 1fr); min-height: 530px; border: 1px solid var(--border); border-radius: 12px; overflow: hidden; background: var(--card); }
+    .platform-sections { display: flex; flex-direction: column; gap: 5px; padding: 10px; border-right: 1px solid var(--border); background: var(--surface); }
+    .platform-section { display: grid; grid-template-columns: 31px minmax(0, 1fr); align-items: center; gap: 9px; width: 100%; text-align: left; min-height: 59px; padding: 7px 8px; border-color: transparent; border-radius: 7px; background: transparent; }
+    .platform-section[aria-pressed="true"], .platform-section[aria-pressed="true"]:hover { background: var(--accent-bg); border-color: var(--accent-line); }
+    .platform-section[aria-pressed="true"] .step-icon { color: var(--accent); background: var(--card); border-color: var(--accent-line); }
+    .platform-section strong { display: block; font-size: 13px; }
+    .platform-section .status { justify-content: flex-start; padding: 0; border: 0; background: transparent; max-width: 100%; font-size: 11px; white-space: normal; }
+    .platform-section .status[data-state="online"], .platform-section .status[data-state="permissions"], .platform-section .status[data-state="paused"] { background: transparent; }
+    .platform-section .status::before { flex: none; width: 5px; height: 5px; }
+    .platform-details { min-width: 0; }
+    .stack { display: grid; min-width: 0; }
+    .card { border: 1px solid var(--border); border-radius: 12px; background: var(--card); overflow: hidden; }
+    .platform-details .card { border: 0; border-radius: 0; }
+    .platform-details .card + .card { border-top: 1px solid var(--border); }
+    .connector { min-height: 83px; padding: 17px 20px; justify-content: space-between; border-bottom: 1px solid var(--border); }
+    .connector .inline { min-width: 0; gap: 13px; }
+    .platform-mark { display: grid; place-items: center; flex: none; width: 46px; height: 46px; border-radius: 12px; color: var(--accent); background: var(--accent-bg); border: 1px solid var(--accent-line); }
+    .caption { margin-top: 2px; }
+    .status { display: inline-flex; align-items: center; justify-content: center; gap: 6px; flex: none; border-radius: 20px; padding: 3px 9px; background: var(--well); color: var(--muted); border: 1px solid var(--border); font-size: 12px; font-weight: 650; white-space: nowrap; }
+    .status::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+    .status[data-state="online"] { color: var(--success); background: var(--success-bg); border-color: transparent; }
+    .status[data-state="permissions"], .status[data-state="paused"] { color: var(--warn); background: var(--warn-bg); border-color: transparent; }
+    .body { padding: 20px; }
+    .form { display: grid; gap: 15px; }
+    .form h3 + p { margin-top: 4px; }
+    .field { display: grid; gap: 6px; min-width: 0; }
+    .field label, legend { font-size: 13px; font-weight: 650; }
+    input:not([type="radio"]):not([type="checkbox"]), select, textarea { padding: 9px 11px; width: 100%; background: var(--card); border: 1px solid var(--strong-border); border-radius: 7px; min-height: 41px; }
+    input::placeholder, textarea::placeholder { color: var(--muted); opacity: .9; }
+    textarea { resize: vertical; }
+    #credential { font-family: "Cascadia Mono", Consolas, monospace; letter-spacing: .045em; }
+    .connection-controls { align-items: stretch; }
+    .connection-controls input { flex: 1; min-width: 0; }
+    .field-footer, .section-head, .settings-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+    .field-footer { flex-wrap: wrap; gap: 3px 12px; }
+    .link-button { background: transparent; border-color: transparent; color: var(--accent); font-size: 12px; padding: 3px 5px; margin-right: -4px; }
+    .error { color: var(--error); font-size: 13px; }
+    .section-head { padding: 14px 18px; border-bottom: 1px solid var(--border); }
+    .section-head h2 { display: flex; align-items: center; gap: 8px; }
+    .section-head .icon { color: var(--accent); width: 17px; height: 17px; }
+    .settings-row { padding: 13px 18px; }
+    .settings-row + .settings-row { border-top: 1px solid var(--border); }
+    .settings-row strong { display: block; font-size: 13.5px; }
+    .settings-row .muted { font-size: 12px; margin-top: 2px; }
+    .settings-row label { flex: 1; }
+    .switch { flex: none; appearance: none; width: 36px; height: 21px; position: relative; border: 1px solid var(--strong-border); border-radius: 13px; background: var(--well); margin: 0; }
+    .switch::after { content: ""; position: absolute; top: 3px; left: 3px; width: 13px; height: 13px; border-radius: 50%; background: var(--muted); transition: transform 160ms; }
+    .switch:checked { border-color: #2459cf; background: #2459cf; }
+    .switch:checked::after { transform: translateX(15px); background: #fff; }
+    .step-icon { display: grid; place-items: center; width: 31px; height: 31px; border-radius: 8px; background: var(--well); color: var(--muted); border: 1px solid var(--border); }
+    .step-icon .icon { width: 15px; height: 15px; }
+    .panel-note { border-top: 1px solid var(--border); padding: 13px 18px; color: var(--muted); font-size: 12px; }
+    .panel-note .icon { color: var(--accent); margin-right: 5px; width: 15px; height: 15px; }
+    .permission-form { gap: 18px; }
+    .permission-section { min-width: 0; }
+    .permission-section h3 { margin-bottom: 8px; }
+    .permission-section h3 small { font-size: 11px; color: var(--muted); font-weight: 500; margin-left: 6px; }
+    .permission-scope { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 2px; }
+    .permission-box { border: 1px solid var(--border); border-radius: 9px; overflow: hidden; }
+    .permission-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(122px, 146px); align-items: center; gap: 10px; padding: 8px 11px; }
+    .permission-row + .permission-row { border-top: 1px solid var(--border); }
+    .permission-row.read { grid-template-columns: minmax(0, 1fr) auto; }
+    .permission-row label { display: grid; gap: 1px; min-width: 0; }
+    .permission-row label strong { font-weight: 600; font-size: 13px; }
+    .permission-row small { color: var(--muted); font-size: 12px; }
+    .permission-row select { min-height: 33px; padding: 5px 7px; font-size: 13px; }
+    .permission-row select[data-mode="confirm"] { background: var(--warn-bg); color: var(--warn); }
+    .permission-row select[data-mode="allow"] { background: var(--success-bg); color: var(--success); }
+    .permission-row :disabled { cursor: default; opacity: .58; }
+    .permission-mode { font-weight: 600; }
+    .approval-preview { border: 1px solid var(--accent-line); border-radius: 9px; padding: 10px 12px; background: var(--accent-bg); }
+    .approval-preview summary { color: var(--accent); font-weight: 650; font-size: 13px; }
+    .approval-preview p { margin-top: 6px; }
+    .permission-rules, .permission-profile { border-top: 1px solid var(--border); padding-top: 10px; }
+    .permission-profile summary { font-size: 13px; font-weight: 650; }
+    .permission-profile .field { margin-top: 9px; }
+    .permission-summary { margin-right: auto; align-self: center; font-size: 12px; }
+    .form-actions { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
+    .identity-summary { display: grid; grid-template-columns: 1fr 1fr; margin: 14px 0 0; gap: 12px; }
+    dt { color: var(--muted); font-size: 12px; }
+    dd { font-size: 13px; margin: 3px 0 0; font-weight: 650; overflow-wrap: anywhere; }
+    .receipt { border-top: 1px solid var(--border); }
+    .receipt .muted { margin-top: 4px; }
+    .feedback:empty { display: none; }
+    .feedback { padding: 8px 18px; background: var(--well); color: var(--muted); font-size: 12px; }
+    @media (max-width: 1040px) {
+      .shell { width: calc(100% - 32px); margin: 16px auto; }
+      .workspace { grid-template-columns: 172px minmax(0, 1fr); }
+      main { padding: 23px 24px 32px; }
+      .platform-workspace { grid-template-columns: 150px minmax(0, 1fr); }
+    }
+    @media (max-width: 840px) {
+      .platform-workspace { grid-template-columns: 128px minmax(0, 1fr); }
+      .platform-sections { padding: 7px; }
+      .platform-section { grid-template-columns: 24px minmax(0, 1fr); gap: 5px; padding: 6px; }
+      .step-icon { width: 24px; height: 24px; }
+    }
+    @media (max-width: 640px) {
+      .shell { width: 100%; min-height: 100vh; border: 0; border-radius: 0; margin: 0; }
+      .workspace { grid-template-columns: 1fr; min-height: 0; }
+      .sidebar { display: none; }
+      main { padding: 18px 15px 24px; }
+      .titlebar { padding-inline: 15px; }
+      .body, .connector { padding: 14px; }
+      .settings-row, .section-head { padding-inline: 13px; }
+      .connection-controls .button { padding-inline: 10px; }
+      .platform-mark { width: 39px; height: 39px; }
+    }
+    @media (max-width: 500px) {
+      .platform-workspace { grid-template-columns: 102px minmax(0, 1fr); }
+      .platform-section { grid-template-columns: minmax(0, 1fr); min-height: 47px; }
+      .platform-section .step-icon, .connector .platform-mark { display: none; }
+      .connector { flex-wrap: wrap; gap: 6px; }
+      .connection-controls { display: grid; }
+      .settings-row { align-items: flex-start; }
+      .settings-row .button { white-space: normal; }
+      .permission-scope, .permission-row:not(.read) { grid-template-columns: minmax(0, 1fr); }
+      .permission-summary { width: 100%; }
+    }
+    @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; } }
+  </style>
+</head>
+<body>
+  <svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" style="position:absolute" aria-hidden="true">
+    <defs>
+      <symbol id="i-app" viewBox="0 0 24 24"><path d="m3 18 9-13 9 13M7.5 13.5h9M12 16v3"/></symbol>
+      <symbol id="i-plug" viewBox="0 0 24 24"><path d="M9 3v5m6-5v5M7 8h10v3a5 5 0 0 1-5 5v5m-5-13v3a5 5 0 0 0 5 5m-7-8h14"/></symbol>
+      <symbol id="i-motion" viewBox="0 0 24 24"><path d="M12 2 4 13h7l-1 9 10-12h-7l1-8z"/></symbol>
+      <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20.9 13a9 9 0 1 1-10-10 7 7 0 0 0 10 10Z"/></symbol>
+      <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></symbol>
+      <symbol id="i-screen" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8m-4-4v4"/></symbol>
+      <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9H3z"/></symbol>
+      <symbol id="i-terminal" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="m7 9 3 3-3 3m6 0h4"/></symbol>
+      <symbol id="i-bot" viewBox="0 0 24 24"><rect x="5" y="8" width="14" height="11" rx="3"/><path d="M12 8V4m-2 0h4M2 12v3m20-3v3m-13-2v1m6-1v1"/></symbol>
+      <symbol id="i-board" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 8h18m-12 0v12m6-12v12m-10-7h2m4 2h2m4-3h2"/></symbol>
+      <symbol id="i-link" viewBox="0 0 24 24"><path d="m10 13 4-4m-5 6-1 1a3 3 0 0 1-4-4l4-4a3 3 0 0 1 4 0m3 1 1-1a3 3 0 0 1 4 4l-4 4a3 3 0 0 1-4 0"/></symbol>
+      <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 22s7-3.5 7-10V5l-7-3-7 3v7c0 6.5 7 10 7 10zM9 12l2 2 4-4"/></symbol>
+      <symbol id="i-chev" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+      <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M4 12h15m-6-6 6 6-6 6"/></symbol>
+      <symbol id="i-chat" viewBox="0 0 24 24"><path d="M4 5h16v12H9l-5 4V5zm4 5h8m-8 3h5"/></symbol>
+    </defs>
+  </svg>
+  <div class="shell">
+    <header class="titlebar">
+      <div class="identity"><span class="app-mark"><svg class="icon" aria-hidden="true"><use href="#i-app"/></svg></span><span class="app-name">AmoStudio</span><span class="title-divider"></span><span class="muted">设置</span></div>
+      <div class="title-actions"><span class="preview">交互原型</span><button type="button" id="theme" class="theme" aria-label="切换到深色主题" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#i-moon"/></svg></button></div>
+    </header>
+    <div class="workspace">
+      <nav class="sidebar" aria-label="设置导航预览">
+        <h2>设置</h2>
+        <div class="nav-group"><div class="nav-title">通用</div>
+          <div class="nav-row"><svg class="icon" aria-hidden="true"><use href="#i-screen"/></svg>界面</div>
+          <div class="nav-row"><svg class="icon" aria-hidden="true"><use href="#i-folder"/></svg>项目与目录</div>
+        </div>
+        <div class="nav-group"><div class="nav-title">模型与会话</div>
+          <div class="nav-row"><svg class="icon" aria-hidden="true"><use href="#i-chat"/></svg>模型与渠道</div>
+        </div>
+        <div class="nav-group"><div class="nav-title">工具与自动化</div>
+          <div class="nav-row"><svg class="icon" aria-hidden="true"><use href="#i-terminal"/></svg>MCP</div>
+          <div class="nav-row"><svg class="icon" aria-hidden="true"><use href="#i-bot"/></svg>Bots</div>
+          <a href="#platform" class="nav-row active" aria-current="page"><svg class="icon" aria-hidden="true"><use href="#i-plug"/></svg>平台接入</a>
+          <div class="nav-row"><svg class="icon" aria-hidden="true"><use href="#i-motion"/></svg>值守</div>
+        </div>
+      </nav>
+      <main id="platform">
+        <div class="path">平台接入<svg class="icon" aria-hidden="true"><use href="#i-chev"/></svg><strong>猩球办公</strong></div>
+        <div class="headline inline"><span class="platform-mark"><svg class="icon big" aria-hidden="true"><use href="#i-link"/></svg></span><div><h1>猩球办公</h1><p class="muted">管理团队看板和聊天机器人。</p></div></div>
+        <div class="platform-workspace">
+          <nav class="platform-sections" aria-label="猩球办公平台功能">
+            <button type="button" class="platform-section" id="board-tab" aria-pressed="false" aria-controls="board-section"><span class="step-icon"><svg class="icon" aria-hidden="true"><use href="#i-board"/></svg></span><span><strong>团队任务</strong><span class="status" id="board-tab-status">未连接</span></span></button>
+            <button type="button" class="platform-section" id="chat-tab" aria-pressed="true" aria-controls="chat-section"><span class="step-icon"><svg class="icon" aria-hidden="true"><use href="#i-chat"/></svg></span><span><strong>机器人聊天</strong><span class="status" id="chat-tab-status">未连接</span></span></button>
+          </nav>
+          <div class="platform-details">
+          <div class="stack" id="chat-section">
+            <section class="card" aria-labelledby="platform-name">
+              <header class="connector"><div class="inline"><span class="platform-mark"><svg class="icon big" aria-hidden="true"><use href="#i-chat"/></svg></span><div><h2 id="platform-name">机器人聊天</h2><p class="caption muted" id="identity-text">连接后从猩球收发聊天消息</p></div></div><span class="status" id="status" data-state="pair" role="status">未连接</span></header>
+              <form id="pair-form" class="body form">
+                <div><h3>连接机器人</h3><p class="muted" id="credential-help">在猩球办公的机器人接入页生成配对码，有效期 30 分钟。</p></div>
+                <div class="field">
+                  <label for="credential">机器人配对码</label>
+                  <div class="connection-controls"><input id="credential" type="text" placeholder="XXXX-XXXX" aria-describedby="credential-help pair-feedback" autocomplete="off" spellcheck="false" required><button class="button primary" type="submit">验证连接<svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg></button></div>
+                  <div class="field-footer"><a class="link-button" href="gorilla-chat-permission-variants.html#project">查看多项目权限</a><button class="link-button" type="button" id="demo">填入演示码</button></div>
+                </div>
+                <p class="error" id="pair-feedback" aria-live="polite" hidden></p>
+              </form>
+              <form id="permissions-form" class="body form permission-form" hidden>
+                <div><h3 tabindex="-1" id="permissions-title">访问权限</h3><p class="muted">先限定调用者和项目，再逐项授权可执行的操作。<a class="link-button" href="gorilla-chat-permission-variants.html#project">查看多项目权限</a></p></div>
+                <div class="permission-scope">
+                  <div class="field"><label for="audience">谁能调用</label><select id="audience" required><option value="">请选择</option><option>仅我本人</option><option>所在私聊和群里的人</option></select></div>
+                  <div class="field"><label for="scope">可访问的项目</label><select id="scope" required><option value="">请选择</option><option value="none">仅公开答疑</option><option value="amo">AmoStudio</option></select></div>
+                </div>
+                <section class="permission-section" aria-labelledby="read-permissions">
+                  <h3 id="read-permissions">查询</h3>
+                  <div class="permission-box">
+                    <div class="permission-row read"><label for="read-tasks"><strong>查看任务状态</strong><small>查询任务进度和所在看板列。</small></label><input class="switch" id="read-tasks" name="read" type="checkbox" role="switch" disabled></div>
+                    <div class="permission-row read"><label for="read-topics"><strong>查看专题</strong><small>列出专题名称和简介。</small></label><input class="switch" id="read-topics" name="read" type="checkbox" role="switch" disabled></div>
+                  </div>
+                </section>
+                <section class="permission-section" aria-labelledby="write-permissions">
+                  <h3 id="write-permissions">修改 <small>逐项设置审批方式</small></h3>
+                  <div class="permission-box" id="write-operations"></div>
+                </section>
+                <details class="approval-preview" id="approval-preview" hidden>
+                  <summary>试看 Studio 审批卡</summary>
+                  <p class="muted" id="approval-context"></p><p id="approval-content"></p>
+                </details>
+                <div class="field permission-rules"><label for="forbidden">额外禁止事项</label><textarea id="forbidden" rows="2" placeholder="例如：不向群里公开任务备注里的客户姓名"></textarea></div>
+                <details class="permission-profile" id="permission-profile" open><summary>处理 Bot、介绍与能力标签</summary>
+                  <div class="field"><label for="bot">由哪个 Studio Bot 处理</label><select id="bot" required><option value="">请选择</option><option>AmoStudio</option><option>项目助手</option></select></div>
+                  <div class="field"><label for="description">一句介绍</label><input id="description" placeholder="例如：回答 AmoStudio 的常见使用问题" required></div>
+                  <div class="field"><label for="capabilities">能力标签</label><input id="capabilities" placeholder="例如：使用答疑、查任务状态" required></div>
+                </details>
+                <div class="form-actions"><p class="permission-summary muted" id="permission-summary" aria-live="polite">请选择可访问的项目。</p><button class="button" type="button" id="repair">返回配对</button><button class="button primary" type="submit">保存演示权限</button></div>
+              </form>
+              <div id="online-panel" hidden>
+                <div class="body form">
+                  <div><h3 tabindex="-1" id="online-title">接收状态</h3><p class="muted" id="online-caption">演示中的机器人正在接收消息。</p></div>
+                  <dl class="identity-summary"><div><dt>处理 Bot</dt><dd id="summary-bot"></dd></div><div><dt>接收权限</dt><dd id="summary-access"></dd></div></dl>
+                  <div class="field"><label for="route">你的猩球私聊交给哪个会话</label><select id="route"><option>对应 Bot 的聊天</option><option>绑定到当前 Studio 会话</option></select><p class="muted" id="route-help">群聊和同事的私聊各自保留对话。</p></div>
+                  <div class="form-actions"><button class="button" type="button" id="edit">编辑权限</button><button class="button" type="button" id="pause">暂停接收</button><button class="button primary" type="button" id="test-message">模拟收一条消息</button></div>
+                </div>
+                <section class="body receipt" id="receipt" aria-live="polite" hidden><h3>最近收到的消息</h3><p class="muted">猩球办公 · 主人私聊 · 已回复</p><p>你：你现在在线吗？</p><p>AmoStudio：在线，消息已送达 AmoStudio 并回到当前私聊。</p></section>
+              </div>
+            </section>
+            <section class="card" aria-labelledby="startup-title">
+              <header class="section-head"><h2 id="startup-title"><svg class="icon" aria-hidden="true"><use href="#i-motion"/></svg>启动与唤起</h2></header>
+              <div class="settings-row"><label for="auto-start"><strong>随 Studio 启动连接</strong><span class="muted">一旦上线，下次打开 Studio 就自动连接机器人。</span></label><input class="switch" id="auto-start" type="checkbox" role="switch" checked disabled></div>
+              <div class="settings-row"><label for="wake"><strong>收到消息时唤起 Studio</strong><span class="muted">Studio 完全退出后，Windows 已登录时也可以被消息唤起。</span></label><input class="switch" id="wake" type="checkbox" role="switch" disabled></div>
+            </section>
+            <p class="feedback" id="runtime-feedback" role="status"></p>
+            <p class="panel-note" id="wake-info" hidden><svg class="icon" aria-hidden="true"><use href="#i-motion"/></svg>消息唤起已开启。</p>
+            <p class="panel-note"><svg class="icon" aria-hidden="true"><use href="#i-chat"/></svg>回复回到猩球原对话，Studio 内可从对应 Bot 的聊天历史查看。</p>
+          </div>
+          <div class="stack" id="board-section" hidden>
+            <section class="card" aria-label="团队任务入口">
+              <div class="settings-row"><label for="board-visible"><strong>在左栏显示团队任务</strong><span class="muted">关闭后，已保存的连接和原单关联会保留。</span></label><input id="board-visible" class="switch" type="checkbox" role="switch" checked></div>
+            </section>
+            <section class="card" aria-labelledby="board-title">
+              <header class="connector"><div class="inline"><span class="platform-mark"><svg class="icon big" aria-hidden="true"><use href="#i-board"/></svg></span><div><h2 id="board-title">团队任务</h2><p class="caption muted">连接用于接单和回写验收的猩球机器人</p></div></div><span class="status" id="board-status" role="status">未连接</span></header>
+              <form class="body form" id="board-form">
+                <div class="field"><label for="board-key">看板机器人 Key</label>
+                  <div class="connection-controls"><input id="board-key" type="password" placeholder="gbk_…" aria-describedby="board-help board-feedback" autocomplete="off" required><button class="button primary" type="submit">验证看板 Key<svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg></button></div>
+                  <div class="field-footer"><span class="muted" id="board-help">在猩球办公「项目看板 → 连接机器人」获取。</span><button type="button" class="link-button" id="board-demo">填入演示 Key</button></div>
+                </div>
+                <p class="error" id="board-feedback" aria-live="polite" hidden></p>
+              </form>
+              <div class="body form" id="board-connected" hidden>
+                <dl class="identity-summary"><div><dt>接单机器人</dt><dd>AmoStudio 接单助手（演示）</dd></div><div><dt>可访问看板</dt><dd>AmoStudio · 研发协作（演示）</dd></div></dl>
+                <div class="form-actions"><button type="button" class="button" id="replace-board">更换看板 Key</button></div>
+              </div>
+            </section>
+            <section class="card" aria-labelledby="board-login-title">
+              <header class="section-head"><h2 id="board-login-title"><svg class="icon" aria-hidden="true"><use href="#i-shield"/></svg>看板网页登录</h2></header>
+              <div class="settings-row"><div><strong id="board-login-status">未登录</strong><p class="muted">打开原单、指派和编辑看板时使用你的猩球账号。</p></div><button type="button" class="button" id="board-login">演示登录</button></div>
+            </section>
+            <p class="panel-note"><svg class="icon" aria-hidden="true"><use href="#i-board"/></svg>从 Studio 左栏打开「团队任务」，在猩球卡片上点「交给 AMO Bot」开始接单。</p>
+          </div>
+          </div>
+        </div>
+      </main>
+    </div>
+  </div>
+  <script>
+    const byId = (id) => document.getElementById(id);
+    function openSection(section) {
+      for (const name of ['board', 'chat']) {
+        const selected = section === name;
+        byId(`${name}-tab`).setAttribute('aria-pressed', String(selected));
+        byId(`${name}-section`).hidden = !selected;
+      }
+    }
+    byId('board-tab').addEventListener('click', () => openSection('board'));
+    byId('chat-tab').addEventListener('click', () => openSection('chat'));
+    if (location.hash === '#team-tasks') openSection('board');
+
+    const boardKey = byId('board-key');
+    const boardDemo = 'gbk_demo_preview_only_2026';
+    function showBoardCredentialError(show) {
+      byId('board-feedback').hidden = !show;
+      if (show) boardKey.setAttribute('aria-invalid', 'true');
+      else boardKey.removeAttribute('aria-invalid');
+    }
+    boardKey.addEventListener('input', () => showBoardCredentialError(false));
+    byId('board-demo').addEventListener('click', () => {
+      boardKey.value = boardDemo;
+      showBoardCredentialError(false);
+      boardKey.focus();
+    });
+    byId('board-form').addEventListener('submit', (event) => {
+      event.preventDefault();
+      if (boardKey.value.trim() !== boardDemo) {
+        byId('board-feedback').textContent = '请填入团队任务的演示 Key。';
+        showBoardCredentialError(true);
+        boardKey.focus();
+        return;
+      }
+      boardKey.value = '';
+      byId('board-form').hidden = true;
+      byId('board-connected').hidden = false;
+      for (const id of ['board-status', 'board-tab-status']) {
+        const status = byId(id);
+        status.textContent = '已连接（演示）';
+        status.dataset.state = 'online';
+      }
+      byId('replace-board').focus();
+    });
+    byId('replace-board').addEventListener('click', () => {
+      byId('board-form').hidden = false;
+      boardKey.focus();
+    });
+    byId('board-login').addEventListener('click', (event) => {
+      const signedIn = event.currentTarget.dataset.signedIn !== 'true';
+      event.currentTarget.dataset.signedIn = String(signedIn);
+      event.currentTarget.textContent = signedIn ? '演示退出' : '演示登录';
+      byId('board-login-status').textContent = signedIn ? '已登录（演示）' : '未登录';
+    });
+
+    const theme = byId('theme');
+    theme.addEventListener('click', () => {
+      const dark = document.documentElement.dataset.theme !== 'dark';
+      document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+      theme.setAttribute('aria-pressed', String(dark));
+      theme.setAttribute('aria-label', dark ? '切换到浅色主题' : '切换到深色主题');
+      theme.querySelector('use').setAttribute('href', dark ? '#i-sun' : '#i-moon');
+    });
+
+    const credential = byId('credential');
+    const pairFeedback = byId('pair-feedback');
+    const demoPairCode = 'DEMO-2026';
+    let stage = 'pair';
+    let startedReception = false;
+    let resumeAfterEditing = false;
+    const labels = { pair: '未连接', permissions: '待设置权限', online: '在线（演示）' };
+
+    function clearCredentialError() {
+      credential.removeAttribute('aria-invalid');
+      pairFeedback.hidden = true;
+    }
+
+    function showStage(next) {
+      stage = next;
+      const current = next === 'paused' ? 'online' : next;
+      const active = next === 'online';
+      const status = byId('status');
+      status.dataset.state = next;
+      status.textContent = next === 'paused' ? (startedReception ? '已暂停' : '待上线') : labels[next];
+      byId('chat-tab-status').dataset.state = next;
+      byId('chat-tab-status').textContent = status.textContent;
+      byId('identity-text').textContent = next === 'pair' ? '连接后从猩球收发聊天消息' : '机器人 · AmoStudio';
+      byId('pair-form').hidden = current !== 'pair';
+      byId('permissions-form').hidden = current !== 'permissions';
+      byId('online-panel').hidden = current !== 'online';
+      byId('auto-start').disabled = current !== 'online';
+      byId('wake').disabled = !active;
+      byId('wake-info').hidden = !byId('wake').checked || !active;
+      byId('test-message').disabled = !active;
+      byId('pause').textContent = active ? '暂停接收' : (startedReception ? '恢复接收' : '演示上线');
+      byId('online-caption').textContent = active ? '演示中的机器人正在接收消息。' : (startedReception ? '已暂停接收，可随时恢复。' : '演示权限已保存。可单独上线接收消息。');
+    }
+
+    credential.addEventListener('input', clearCredentialError);
+    byId('demo').addEventListener('click', () => {
+      credential.value = demoPairCode;
+      clearCredentialError();
+      credential.focus();
+    });
+    byId('pair-form').addEventListener('submit', (event) => {
+      event.preventDefault();
+      if (credential.value.trim() !== demoPairCode) {
+        pairFeedback.textContent = '请点击下方按钮填入演示码。';
+        pairFeedback.hidden = false;
+        credential.setAttribute('aria-invalid', 'true');
+        credential.focus();
+        return;
+      }
+      credential.value = '';
+      clearCredentialError();
+      showStage('permissions');
+      byId('permissions-title').focus();
+    });
+
+    const permissionForm = byId('permissions-form');
+    const writeOperations = [
+      { id: 'create-topic', name: '创建专题', hint: '创建专题并关联到授权项目。', sample: '在 AmoStudio 创建「猩球接入验收」，说明为「验证配对、权限与消息收发」。' },
+      { id: 'create-task', name: '新建任务', hint: '在授权项目里创建任务。', sample: '在 AmoStudio 新建任务「联调机器人权限」。' },
+      { id: 'edit-task', name: '修改任务标题和说明', hint: '更新任务的标题或正文。', sample: '将「接入联调」改名为「猩球接入联调」。' },
+      { id: 'move-task', name: '改变任务状态', hint: '例如把任务移到「进行中」。', sample: '将「机器人联调」从「待办」移到「进行中」。' },
+      { id: 'add-note', name: '添加任务备注', hint: '给现有任务追加一条备注。', sample: '给「聊天联调」添加备注「权限流程已验证」。' },
+    ];
+    for (const operation of writeOperations) {
+      byId('write-operations').insertAdjacentHTML('beforeend', `<div class="permission-row"><label for="${operation.id}"><strong>${operation.name}</strong><small>${operation.hint}</small></label><select id="${operation.id}" name="write" class="permission-mode" disabled><option value="off">关闭</option><option value="confirm">每次确认</option><option value="allow">直接执行</option></select></div>`);
+    }
+
+    function describePermissions() {
+      const scope = byId('scope').value;
+      const projectAllowed = scope === 'amo';
+      const reads = [...permissionForm.querySelectorAll('[name="read"]')];
+      const writes = writeOperations.map((operation) => ({ ...operation, control: byId(operation.id) }));
+      for (const control of [...reads, ...writes.map(({ control }) => control)]) control.disabled = !projectAllowed;
+      for (const { control } of writes) control.dataset.mode = projectAllowed ? control.value : 'off';
+      const enabledReads = projectAllowed ? reads.filter((control) => control.checked).length : 0;
+      const enabledWrites = projectAllowed ? writes.filter(({ control }) => control.value !== 'off').length : 0;
+      const approval = projectAllowed ? writes.find(({ control }) => control.value === 'confirm') : undefined;
+      byId('approval-preview').hidden = !approval;
+      if (approval) {
+        byId('approval-context').textContent = `示例请求 · ${byId('audience').value === '仅我本人' ? '你在猩球私聊发起' : '猩球群成员发起'} · AmoStudio`;
+        byId('approval-content').textContent = approval.sample;
+      }
+      const summary = projectAllowed ? `${enabledReads} 项查询 · ${enabledWrites} 项修改` : '仅公开答疑';
+      byId('permission-summary').textContent = scope ? summary : '请选择可访问的项目。';
+      return summary;
+    }
+
+    function permissionDemo() {
+      byId('audience').value = '仅我本人';
+      byId('scope').value = 'amo';
+      byId('read-tasks').checked = true;
+      byId('read-topics').checked = false;
+      for (const { id } of writeOperations) byId(id).value = 'off';
+      byId('create-topic').value = 'confirm';
+      byId('add-note').value = 'allow';
+      byId('bot').value = 'AmoStudio';
+      byId('description').value = '回答 AmoStudio 使用问题并协助整理项目任务。';
+      byId('capabilities').value = '使用答疑、项目协作';
+      byId('permission-profile').open = false;
+      byId('approval-preview').open = true;
+      describePermissions();
+      showStage('permissions');
+      byId('permissions-title').focus();
+    }
+
+    permissionForm.addEventListener('change', describePermissions);
+    permissionForm.addEventListener('invalid', (event) => {
+      if (byId('permission-profile').contains(event.target)) byId('permission-profile').open = true;
+    }, true);
+    permissionForm.addEventListener('submit', (event) => {
+      event.preventDefault();
+      byId('summary-bot').textContent = byId('bot').value;
+      byId('summary-access').textContent = `${byId('audience').value} · ${describePermissions()}`;
+      showStage(resumeAfterEditing ? 'online' : 'paused');
+      byId('online-title').focus();
+    });
+    byId('edit').addEventListener('click', () => {
+      resumeAfterEditing = stage === 'online';
+      showStage('permissions');
+      byId('permissions-title').focus();
+    });
+    byId('repair').addEventListener('click', () => {
+      byId('receipt').hidden = true;
+      byId('runtime-feedback').textContent = '';
+      startedReception = false;
+      resumeAfterEditing = false;
+      permissionForm.reset();
+      byId('permission-profile').open = true;
+      byId('approval-preview').open = false;
+      describePermissions();
+      showStage('pair');
+      credential.focus();
+    });
+    byId('pause').addEventListener('click', () => {
+      if (stage === 'online') showStage('paused');
+      else { startedReception = true; showStage('online'); }
+    });
+    byId('test-message').addEventListener('click', () => {
+      byId('receipt').hidden = false;
+    });
+    byId('route').addEventListener('change', () => {
+      const bound = byId('route').selectedIndex === 1;
+      byId('route-help').textContent = bound ? '你的私聊会使用当前会话的上下文。群聊和同事私聊各自保留对话。' : '群聊和同事的私聊各自保留对话。';
+    });
+    byId('auto-start').addEventListener('change', () => {
+      byId('runtime-feedback').textContent = byId('auto-start').checked ? '已开启随 Studio 启动连接。' : '下次启动 Studio 后，请手动恢复连接。';
+    });
+    byId('wake').addEventListener('change', () => {
+      byId('wake-info').hidden = !byId('wake').checked;
+      byId('runtime-feedback').textContent = byId('wake').checked ? '' : '已关闭消息唤起。';
+    });
+    if (location.hash === '#permissions') permissionDemo();
+  </script>
+</body>
+</html>

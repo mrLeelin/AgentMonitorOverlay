@@ -402,7 +402,7 @@ function UserBubble({ item }: { item: Extract<SessionItem, { type: "user" }> }) 
   const copyable = !!(text.trim() || item.images?.length || refs.length || annotations.length);
   return (
     <div className="msg-user-row" data-bot-letter={heading ? true : undefined}>
-      <div className="msg-user" data-testid="msg-user" data-copyable={copyable ? "" : undefined}>
+      <div className="msg-user" data-testid="msg-user" data-item-id={item.id} data-copyable={copyable ? "" : undefined}>
         {heading && <strong className="bot-letter-heading">{heading}</strong>}
         {inline.images.length ? <MessageImages images={inline.images} /> : null}
         {annotations.length > 0 && (

@@ -305,12 +305,17 @@
     padding: 0;
     border-radius: 50%;
     border: 0.5px solid var(--hairline-strong);
-    background: conic-gradient(#ff3b30, #ff9500, #ffcc00, #34c759, #007aff, #af52de, #ff3b30);
+    background: transparent;
     cursor: pointer;
     overflow: hidden;
+    box-shadow: inset 0 0 0 0.5px rgba(0, 0, 0, .25);
   }
-  .color-well::-webkit-color-swatch-wrapper { padding: 2px; }
+  .color-well::-webkit-color-swatch-wrapper { padding: 0; }
   .color-well::-webkit-color-swatch { border-radius: 50%; border: 0; }
+  .color-well:disabled { cursor: not-allowed; opacity: .4; }
+  /* 「自选」色盘：彩虹外圈，中间是选中的颜色（同 macOS 强调色的「多色」） */
+  .color-well.rainbow { background: conic-gradient(#ff3b30, #ff9500, #ffcc00, #34c759, #007aff, #af52de, #ff3b30); }
+  .color-well.rainbow::-webkit-color-swatch-wrapper { padding: 3px; }
 
   /* Apple Range Slider */
   .apple-range {
@@ -345,6 +350,9 @@
     font-size: 12px;
   }
   .color-chip span { color: var(--ink-2); }
+  .color-chip code { margin-left: auto; margin-right: 8px; font: 11px var(--font-mono, ui-monospace, Consolas, monospace); color: var(--ink-2); text-transform: uppercase; }
+  .color-chip:has(:disabled) { opacity: .55; }
+  .apple-seg button:disabled { opacity: .45; cursor: not-allowed; }
 
   /* Right Stage: Presets + Live Preview */
   .right-pane {
@@ -360,7 +368,7 @@
   .presets-head h2 { font-family: var(--font-display); font-size: 15px; font-weight: 600; margin: 0; }
   .presets-strip {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(126px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(126px, 1fr));
     gap: 10px;
   }
   .preset-tile {
@@ -453,7 +461,7 @@
   .mock-st i { width: 6px; height: 6px; border-radius: 50%; display: inline-block; }
   .mock-canvas { margin-top: 4px; height: 38px; border-radius: var(--radius); border: 0.5px solid var(--mock-line); background-color: var(--mock-canvas-bg); background-image: radial-gradient(var(--mock-canvas-dot) 1px, transparent 1px); background-size: 9px 9px; padding: 5px 7px; display: flex; align-items: center; gap: 6px; }
   .mock-node { font-size: 10px; padding: 2px 6px; border-radius: min(var(--radius), 5px); background: var(--mock-panel); border: 0.5px solid var(--mock-line-strong); color: var(--mock-ink); }
-  .mock-chat { background: var(--mock-chat-bg); display: grid; align-content: start; gap: var(--gap); padding: var(--chat-pad); min-width: 0; }
+  .mock-chat { background: var(--mock-chat-bg); display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: var(--gap); padding: var(--chat-pad); min-width: 0; }
   .mock-user { justify-self: end; background: var(--mock-bubble); border: 0.5px solid var(--mock-bubble-border); padding: 6px 11px; border-radius: calc(var(--radius) + 3px); max-width: 85%; box-shadow: var(--mock-shadow); }
   .mock-reply { line-height: var(--mock-lh); overflow-wrap: anywhere; color: var(--mock-reply); }
   .mock-link { color: var(--mock-link); text-decoration: underline; text-underline-offset: 3px; font-weight: 500; }
@@ -491,7 +499,9 @@
   dialog p { margin: 0 0 10px; color: var(--ink-2); font-size: 12px; }
   .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
 
-  @media (max-width: 920px) { body { padding: 10px; } .body { grid-template-columns: 1fr; } .left-pane { border-right: 0; border-bottom: 0.5px solid var(--hairline); } .scroll-controls { max-height: none; } }
+  /* 窄屏：皮肤和预览排到编辑区前面，先看到效果再往下调 */
+  @media (max-width: 920px) { body { padding: 10px; } .body { grid-template-columns: 1fr; } .right-pane { order: -1; } .left-pane { border-right: 0; border-top: 0.5px solid var(--hairline); } .scroll-controls { max-height: none; } }
+  @media (max-width: 560px) { .titlebar { flex-wrap: wrap; row-gap: 8px; height: auto; } .tb-right { flex-wrap: wrap; } .right-pane { padding: 12px; } .mock-body { grid-template-columns: 112px minmax(0, 1fr); } }
 </style>
 <style id="preview-custom-css"></style>
 
@@ -506,8 +516,9 @@
     </div>
     <div class="tb-right">
       <div class="apple-seg" role="group" aria-label="设置窗口模式" id="ui-mode-seg">
+        <button type="button" data-value="auto" aria-pressed="true" title="跟随系统的深浅设置">自动</button>
         <button type="button" data-value="light" aria-pressed="false">浅色</button>
-        <button type="button" data-value="dark" aria-pressed="true">深色</button>
+        <button type="button" data-value="dark" aria-pressed="false">深色</button>
       </div>
       <button type="button" class="pill-btn" id="open-io">导入 / 导出</button>
       <button type="button" class="pill-btn" id="create">＋ 新建皮肤</button>
@@ -575,10 +586,10 @@
                   </div>
                 </div>
                 <div class="color-grid">
-                  <label class="color-chip"><span>侧栏</span><input type="color" class="color-well" id="ov-nav"></label>
-                  <label class="color-chip"><span>对话区</span><input type="color" class="color-well" id="ov-chat"></label>
-                  <label class="color-chip"><span>画布</span><input type="color" class="color-well" id="ov-canvas"></label>
-                  <label class="color-chip"><span>网格点</span><input type="color" class="color-well" id="ov-dot"></label>
+                  <label class="color-chip"><span>侧栏</span><code data-hex-for="ov-nav"></code><input type="color" class="color-well" id="ov-nav" aria-label="侧栏"></label>
+                  <label class="color-chip"><span>对话区</span><code data-hex-for="ov-chat"></code><input type="color" class="color-well" id="ov-chat" aria-label="对话区"></label>
+                  <label class="color-chip"><span>画布</span><code data-hex-for="ov-canvas"></code><input type="color" class="color-well" id="ov-canvas" aria-label="画布"></label>
+                  <label class="color-chip"><span>网格点</span><code data-hex-for="ov-dot"></code><input type="color" class="color-well" id="ov-dot" aria-label="网格点"></label>
                 </div>
               </div>
             </div>
@@ -589,10 +600,10 @@
             <div class="card">
               <div class="cell stack">
                 <div class="color-grid">
-                  <label class="color-chip"><span>运行中</span><input type="color" class="color-well" id="st-running"></label>
-                  <label class="color-chip"><span>待确认</span><input type="color" class="color-well" id="st-attention"></label>
-                  <label class="color-chip"><span>已完成</span><input type="color" class="color-well" id="st-completed"></label>
-                  <label class="color-chip"><span>文字选中</span><input type="color" class="color-well" id="st-selection"></label>
+                  <label class="color-chip"><span>运行中</span><code data-hex-for="st-running"></code><input type="color" class="color-well" id="st-running" aria-label="运行中"></label>
+                  <label class="color-chip"><span>待确认</span><code data-hex-for="st-attention"></code><input type="color" class="color-well" id="st-attention" aria-label="待确认"></label>
+                  <label class="color-chip"><span>已完成</span><code data-hex-for="st-completed"></code><input type="color" class="color-well" id="st-completed" aria-label="已完成"></label>
+                  <label class="color-chip"><span>文字选中</span><code data-hex-for="st-selection"></code><input type="color" class="color-well" id="st-selection" aria-label="文字选中"></label>
                 </div>
               </div>
             </div>
@@ -615,7 +626,7 @@
               <div class="cell stack" id="bg-image-controls" hidden>
                 <div style="display:flex;gap:8px;flex-wrap:wrap;">
                   <label class="pill-btn" style="cursor:pointer;">选择本地图片…<input type="file" id="bg-file" accept="image/*" hidden></label>
-                  <button type="button" class="pill-btn" id="bg-sample">试看抽象壁纸</button>
+                  <button type="button" class="pill-btn" id="bg-sample">试看示例壁纸</button>
                 </div>
                 <div>
                   <div class="cell-head"><span class="cell-sub">壁纸不透明度</span><span class="val-pill" id="bg-opacity-val"></span></div>
@@ -696,7 +707,12 @@
                   <option value="jetbrains">JetBrains Mono</option>
                   <option value="cascadia">Cascadia Mono</option>
                   <option value="consolas">Consolas</option>
+                  <option value="custom">自定义…</option>
                 </select>
+              </div>
+              <div class="cell" id="code-font-custom-row" hidden>
+                <span class="cell-title">字体名</span>
+                <input id="code-font-custom" class="apple-input" type="text" maxlength="48" spellcheck="false" placeholder="例如 Fira Code" aria-label="自定义代码字体名" style="max-width:180px;">
               </div>
               <div class="cell stack">
                 <div class="cell-head"><span class="cell-title">对话正文字号</span><span class="val-pill" id="chat-size-val"></span></div>
@@ -783,7 +799,7 @@
               <div class="cell">
                 <div>
                   <div class="cell-title">启用自定义 CSS</div>
-                  <div class="cell-sub">仅作用于工作台，支持一键恢复</div>
+                  <div class="cell-sub">只作用在右侧预览里，清空即可恢复</div>
                 </div>
                 <input type="checkbox" class="apple-switch" id="css-enable">
               </div>
@@ -905,21 +921,48 @@
 
 <script>
   const byId = (id) => document.getElementById(id);
+  // 示例壁纸：亮色的 macOS 风格山丘（以前那张几乎全黑，盖上遮罩后在预览里看不出来）。
   const sampleWallpaper = "data:image/svg+xml;utf8," + encodeURIComponent(
-    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 500"><defs><radialGradient id="a" cx="18%" cy="18%" r="60%"><stop offset="0%" stop-color="#0a84ff" stop-opacity=".75"/><stop offset="100%" stop-color="#11131a" stop-opacity="0"/></radialGradient><radialGradient id="b" cx="84%" cy="82%" r="55%"><stop offset="0%" stop-color="#bf5af2" stop-opacity=".62"/><stop offset="100%" stop-color="#11131a" stop-opacity="0"/></radialGradient></defs><rect width="800" height="500" fill="#12141c"/><rect width="800" height="500" fill="url(#a)"/><rect width="800" height="500" fill="url(#b)"/></svg>'
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 500" preserveAspectRatio="xMidYMid slice">'
+    + '<defs><linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5aa9ff"/><stop offset=".55" stop-color="#b59cff"/><stop offset="1" stop-color="#ffb38a"/></linearGradient>'
+    + '<linearGradient id="h1" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ff8a5c"/><stop offset="1" stop-color="#ff5e8a"/></linearGradient>'
+    + '<linearGradient id="h2" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#7a5cff"/><stop offset="1" stop-color="#3d7bff"/></linearGradient>'
+    + '<linearGradient id="h3" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2fc7c9"/><stop offset="1" stop-color="#1a7fd6"/></linearGradient></defs>'
+    + '<rect width="800" height="500" fill="url(#sky)"/>'
+    + '<circle cx="610" cy="120" r="70" fill="#fff4d6" opacity=".75"/>'
+    + '<path d="M0 300 C160 220 300 250 420 300 S680 360 800 270 V500 H0Z" fill="url(#h1)" opacity=".9"/>'
+    + '<path d="M0 360 C140 310 280 330 400 370 S640 420 800 350 V500 H0Z" fill="url(#h2)" opacity=".92"/>'
+    + '<path d="M0 430 C180 390 320 410 460 440 S700 470 800 430 V500 H0Z" fill="url(#h3)"/></svg>'
   );
+  /** 本地壁纸压到最长边 1920px、存成 WebP（和 Studio 里一样），不把原图整张塞进去。 */
+  const WALLPAPER_MAX_EDGE = 1920;
+  async function compressWallpaper(file) {
+    if (!file.type.startsWith("image/")) throw new Error("请选择图片文件（PNG、JPG、WebP 等）。");
+    if (file.size > 30 * 1024 * 1024) throw new Error("图片超过 30 MB，请换一张小一点的。");
+    let bitmap;
+    try { bitmap = await createImageBitmap(file); } catch { throw new Error("这张图片读不出来，请换一张。"); }
+    const scale = Math.min(1, WALLPAPER_MAX_EDGE / Math.max(bitmap.width, bitmap.height, 1));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+    canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+    canvas.getContext("2d").drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    bitmap.close();
+    return canvas.toDataURL("image/webp", 0.86);
+  }
 
   const defaultShape = {
     overrides: { dark: { enabled: false }, light: { enabled: false } },
     statusColors: { running: "#30d158", attention: "#ff9f0a", completed: "#bf5af2", selection: "#265599" },
-    surfaceBg: "solid", bgImage: "", bgOpacity: 45, bgBlur: 10, bgScrim: 45,
+    surfaceBg: "solid", bgImage: "", bgOpacity: 70, bgBlur: 8, bgScrim: 30,
     panelStyle: "glass", borderLevel: "standard",
     linkMode: "custom", linkColor: "#32ade6", linkBrightness: 40,
     uiFont: "system", codeFont: "jetbrains", chatFontSize: 13, chatLineHeight: 1.6,
     contrast: "standard", bubble: "tinted", codeStyle: "blended",
     radius: 7, density: "standard", motion: "smooth",
-    customCss: "", customCssEnabled: false,
+    customCss: "", customCssEnabled: false, customCodeFont: "",
   };
+  /** 自定义字体名只留字母、数字、中文、空格和 - _ .：去掉引号、分号、括号，免得拼进 CSS 时出错。 */
+  const cleanFontName = (v) => String(v || "").replace(/[^\p{L}\p{N} ._-]/gu, "").replace(/\s+/g, " ").trim().slice(0, 48);
   const makeSkin = (patch) => ({
     ...structuredClone(defaultShape),
     ...patch,
@@ -958,6 +1001,9 @@
     cascadia: '"Cascadia Mono", Consolas, monospace',
     consolas: 'Consolas, monospace',
   };
+  const codeFontCss = (skin) => (skin.codeFont === "custom"
+    ? (skin.customCodeFont ? `"${skin.customCodeFont}", ${codeFonts.jetbrains}` : codeFonts.jetbrains)
+    : codeFonts[skin.codeFont] ?? codeFonts.jetbrains);
 
   const storageKey = "amo.appearance.apple.v1";
   let custom = [];
@@ -1032,7 +1078,10 @@
     const hasBgTexture = skin.surfaceBg !== "solid";
     const panelFill = glass && hasBgTexture ? hexRgba(baseS.panel, dark ? 0.7 : 0.78) : baseS.panel;
     const navFill = glass && hasBgTexture ? hexRgba(navHex, dark ? 0.68 : 0.78) : navHex;
-    const chatFill = hasBgTexture ? hexRgba(chatHex, dark ? (glass ? 0.54 : 0.76) : (glass ? 0.66 : 0.84)) : chatHex;
+    // 有壁纸时对话区更透一些，不然壁纸只在边角露一点；光晕和网点仍用原来的透明度。
+    const hasImage = skin.surfaceBg === "image";
+    const chatAlpha = hasImage ? (dark ? (glass ? 0.36 : 0.5) : (glass ? 0.46 : 0.6)) : (dark ? (glass ? 0.54 : 0.76) : (glass ? 0.66 : 0.84));
+    const chatFill = hasBgTexture ? hexRgba(chatHex, chatAlpha) : chatHex;
     const headerFill = glass && hasBgTexture ? hexRgba(baseS.bg, dark ? 0.72 : 0.82) : baseS.bg;
 
     let codeBg = dark ? mix(chatHex, "#ffffff", 0.09) : mix(chatHex, "#000000", 0.05);
@@ -1098,6 +1147,7 @@
   }
 
   function loadSkin(skin) {
+    disarmDelete();
     selected = skin.id;
     draft = makeSkin(skin);
     setStatus(skin.id === applied ? `正在编辑「${skin.name}」` : `已预览「${skin.name}」，点击保存并应用生效`);
@@ -1119,7 +1169,8 @@
     const ov = draft.overrides[overrideMode];
     const baseS = bases[draft.base][overrideMode];
     byId("override-enable").checked = !!ov.enabled;
-    byId("override-box").style.opacity = ov.enabled ? "1" : ".48";
+    // 关掉覆写时取色圈真正禁用（以前只是变淡，仍然能点）。深浅切换保持可用：「启用覆写」按模式分开，要切过去才能开另一边。
+    byId("override-box").querySelectorAll("input").forEach((el) => { el.disabled = !ov.enabled; });
     byId("ov-nav").value = ov.nav || baseS.nav;
     byId("ov-chat").value = ov.chat || baseS.chat;
     byId("ov-canvas").value = ov.canvas || baseS.canvas;
@@ -1130,6 +1181,7 @@
     byId("st-attention").value = draft.statusColors.attention;
     byId("st-completed").value = draft.statusColors.completed;
     byId("st-selection").value = draft.statusColors.selection;
+    document.querySelectorAll("[data-hex-for]").forEach((c) => { c.textContent = byId(c.dataset.hexFor).value; });
 
     byId("bg-image-controls").hidden = draft.surfaceBg !== "image";
     byId("bg-opacity").value = draft.bgOpacity; byId("bg-opacity-val").textContent = draft.bgOpacity + "%";
@@ -1138,6 +1190,8 @@
 
     byId("ui-font").value = draft.uiFont;
     byId("code-font").value = draft.codeFont;
+    byId("code-font-custom-row").hidden = draft.codeFont !== "custom";
+    if (document.activeElement !== byId("code-font-custom")) byId("code-font-custom").value = draft.customCodeFont || "";
     byId("chat-size").value = draft.chatFontSize; byId("chat-size-val").textContent = draft.chatFontSize + "px";
 
     byId("css-enable").checked = !!draft.customCssEnabled;
@@ -1160,7 +1214,8 @@
 
   function renderPreviews() {
     applyToShell();
-    byId("preview-custom-css").textContent = draft.customCssEnabled ? (draft.customCss || "") : "";
+    // 附加 CSS 包进 @scope，只影响预览里的模拟窗口，写坏了也不会把设置界面本身弄乱。
+    byId("preview-custom-css").textContent = draft.customCssEnabled && draft.customCss ? `@scope (.mock) {\n${draft.customCss}\n}` : "";
     for (const [mode, view] of Object.entries(previewNodes)) {
       const dark = mode === "dark";
       view.hidden = previewMode !== "both" && previewMode !== mode;
@@ -1172,7 +1227,7 @@
       mock.style.setProperty("--chat-pad", draft.density === "compact" ? "9px" : draft.density === "comfortable" ? "14px" : "11px");
       mock.style.setProperty("--mock-ui-font", uiFonts[draft.uiFont]);
       mock.style.setProperty("--mock-display-font", draft.uiFont === "editorial" ? '"Songti SC", "SimSun", Georgia, serif' : uiFonts[draft.uiFont]);
-      mock.style.setProperty("--mock-code-font", codeFonts[draft.codeFont]);
+      mock.style.setProperty("--mock-code-font", codeFontCss(draft));
       mock.style.setProperty("--mock-chat-size", draft.chatFontSize + "px");
       mock.style.setProperty("--mock-lh", String(draft.chatLineHeight));
 
@@ -1209,11 +1264,23 @@
     byId("preview-mode").querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.value === previewMode)));
   }
 
+  // 设置窗口的外观：自动（跟随系统）/ 浅色 / 深色，选择记在本机。
+  const uiModeKey = "amo.appearance.apple.uiMode";
+  const systemDark = matchMedia("(prefers-color-scheme: dark)");
+  let uiModePref = "auto";
+  try { const v = localStorage.getItem(uiModeKey); if (v === "light" || v === "dark") uiModePref = v; } catch {}
+  function applyUiMode() {
+    const resolved = uiModePref === "auto" ? (systemDark.matches ? "dark" : "light") : uiModePref;
+    document.documentElement.dataset.uiMode = resolved;
+    byId("ui-mode-seg").querySelectorAll("button").forEach((x) => x.setAttribute("aria-pressed", String(x.dataset.value === uiModePref)));
+    renderLibrary();
+  }
+  systemDark.addEventListener("change", () => { if (uiModePref === "auto") applyUiMode(); });
   byId("ui-mode-seg").addEventListener("click", (e) => {
     const b = e.target.closest("button[data-value]"); if (!b) return;
-    document.documentElement.dataset.uiMode = b.dataset.value;
-    byId("ui-mode-seg").querySelectorAll("button").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
-    renderLibrary();
+    uiModePref = b.dataset.value;
+    try { if (uiModePref === "auto") localStorage.removeItem(uiModeKey); else localStorage.setItem(uiModeKey, uiModePref); } catch {}
+    applyUiMode();
   });
 
   byId("editor-tabs").addEventListener("click", (e) => {
@@ -1232,7 +1299,7 @@
       d.addEventListener("click", () => { onPick(hex); syncControls(); renderPreviews(); });
       box.append(d);
     }
-    box.insertAdjacentHTML("beforeend", `<input id="${pickerId}" type="color" class="color-well" title="自定义颜色" aria-label="自定义颜色">`);
+    box.insertAdjacentHTML("beforeend", `<input id="${pickerId}" type="color" class="color-well rainbow" title="自定义颜色" aria-label="自定义颜色">`);
     byId(pickerId).addEventListener("input", (e) => { onPick(e.target.value); syncControls(); renderPreviews(); });
   }
   mountSwatches("brand-colors", brandPresets, "custom-brand", (v) => { draft.brand = v; });
@@ -1251,20 +1318,25 @@
     byId(id).addEventListener("input", (e) => { draft.overrides[overrideMode].enabled = true; draft.overrides[overrideMode][key] = e.target.value; syncControls(); renderPreviews(); });
   }
   for (const [id, key] of [["st-running", "running"], ["st-attention", "attention"], ["st-completed", "completed"], ["st-selection", "selection"]]) {
-    byId(id).addEventListener("input", (e) => { draft.statusColors[key] = e.target.value; renderPreviews(); });
+    byId(id).addEventListener("input", (e) => { draft.statusColors[key] = e.target.value; syncControls(); renderPreviews(); });
   }
-  byId("bg-file").addEventListener("change", (e) => {
-    const file = e.target.files?.[0]; if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => { draft.bgImage = String(reader.result || ""); draft.surfaceBg = "image"; syncControls(); renderPreviews(); setStatus(`已载入壁纸：${file.name}`); };
-    reader.readAsDataURL(file);
+  byId("bg-file").addEventListener("change", async (e) => {
+    const file = e.target.files?.[0]; e.target.value = ""; if (!file) return;
+    setStatus("正在压缩图片…");
+    try {
+      draft.bgImage = await compressWallpaper(file);
+      draft.surfaceBg = "image"; syncControls(); renderPreviews();
+      setStatus(`已载入壁纸：${file.name}（压缩后约 ${Math.round(draft.bgImage.length * 0.75 / 1024)} KB）`);
+    } catch (err) { setStatus(err.message); }
   });
-  byId("bg-sample").addEventListener("click", () => { draft.bgImage = sampleWallpaper; draft.surfaceBg = "image"; syncControls(); renderPreviews(); setStatus("已载入抽象壁纸。"); });
+  byId("bg-sample").addEventListener("click", () => { draft.bgImage = sampleWallpaper; draft.surfaceBg = "image"; syncControls(); renderPreviews(); setStatus("已载入示例壁纸。"); });
   for (const [id, key, valId, suffix] of [["bg-opacity", "bgOpacity", "bg-opacity-val", "%"], ["bg-blur", "bgBlur", "bg-blur-val", "px"], ["bg-scrim", "bgScrim", "bg-scrim-val", "%"]]) {
     byId(id).addEventListener("input", (e) => { draft[key] = Number(e.target.value); byId(valId).textContent = draft[key] + suffix; renderPreviews(); });
   }
   byId("ui-font").addEventListener("change", (e) => { draft.uiFont = e.target.value; renderPreviews(); });
-  byId("code-font").addEventListener("change", (e) => { draft.codeFont = e.target.value; renderPreviews(); });
+  byId("code-font").addEventListener("change", (e) => { draft.codeFont = e.target.value; syncControls(); renderPreviews(); if (draft.codeFont === "custom") byId("code-font-custom").focus(); });
+  byId("code-font-custom").addEventListener("input", (e) => { draft.customCodeFont = cleanFontName(e.target.value); renderPreviews(); });
+  byId("code-font-custom").addEventListener("change", (e) => { e.target.value = draft.customCodeFont; });
   byId("chat-size").addEventListener("input", (e) => { draft.chatFontSize = Number(e.target.value); byId("chat-size-val").textContent = draft.chatFontSize + "px"; renderPreviews(); });
   byId("css-enable").addEventListener("change", (e) => { draft.customCssEnabled = e.target.checked; renderPreviews(); });
   byId("custom-css").addEventListener("input", (e) => { draft.customCss = e.target.value; draft.customCssEnabled = true; byId("css-enable").checked = true; renderPreviews(); });
@@ -1283,14 +1355,20 @@
 
   const persist = () => {
     try {
-      const slim = custom.map(({ bgImage, ...rest }) => rest);
+      // 压缩后的壁纸一般几百 KB，能存就存；超过 1.5 MB 才丢掉，免得撑爆 localStorage。
+      const slim = custom.map(({ bgImage, ...rest }) => (bgImage && bgImage.length < 1.5e6 ? { ...rest, bgImage } : rest));
       localStorage.setItem(storageKey, JSON.stringify({ applied, custom: slim }));
     } catch {}
   };
   byId("create").addEventListener("click", () => { loadSkin({ ...draft, id: null, name: "我的皮肤" }); byId("name").focus(); byId("name").select(); });
   byId("reset").addEventListener("click", () => { loadSkin([...builtins, ...custom].find((s) => s.id === (selected ?? applied)) ?? builtins[0]); setStatus("已还原修改。"); });
+  let deleteArmed = false;
+  function disarmDelete() { deleteArmed = false; byId("delete").textContent = "删除皮肤"; }
   byId("delete").addEventListener("click", () => {
     if (!selected || isBuiltin(selected)) return;
+    // 点两次才删：第一次只把按钮变成「确认删除」，换皮肤或还原就撤销。
+    if (!deleteArmed) { deleteArmed = true; byId("delete").textContent = "确认删除"; setStatus(`再点一次「确认删除」删掉「${draft.name}」。`); return; }
+    disarmDelete();
     custom = custom.filter((s) => s.id !== selected);
     if (applied === selected) applied = "default";
     persist();
@@ -1325,12 +1403,12 @@
     try {
       const parsed = JSON.parse(byId("io-text").value);
       if (!parsed || typeof parsed.brand !== "string" || !bases[parsed.base]) throw new Error("invalid");
-      const imported = makeSkin({ ...parsed, id: "skin-" + Date.now(), name: String(parsed.name || "导入的皮肤").slice(0, 24) });
+      const imported = makeSkin({ ...parsed, id: "skin-" + Date.now(), name: String(parsed.name || "导入的皮肤").slice(0, 24), customCodeFont: cleanFontName(parsed.customCodeFont) });
       custom = [...custom, imported]; applied = imported.id; persist(); ioDialog.close(); loadSkin(imported); setStatus(`已导入「${imported.name}」。`);
     } catch { setStatus("JSON 格式无效。"); }
   });
 
-  renderLibrary();
+  applyUiMode();
   syncControls();
   renderPreviews();
 </script>

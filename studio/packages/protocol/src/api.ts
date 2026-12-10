@@ -24,6 +24,7 @@ import type { QuestionRoutes } from "./questions.js";
 import type { RemoteRoutes } from "./remote.js";
 import type { TeamTaskRoutes } from "./team-tasks.js";
 import type { TeamBoardHostRoutes } from "./team-board.js";
+import type { GorillaRoutes } from "./gorilla.js";
 import type { ViewPackRoutes } from "./viewpacks.js";
 import type { SessionGoal, SessionGoalState, SessionGoalUpdate } from "./goals.js";
 import type { RoutingConfig, RoutingGenerateInput, RoutingGenerateResult } from "./routing.js";
@@ -667,6 +668,7 @@ export interface HostRoutes
     RemoteRoutes,
     TeamTaskRoutes,
     TeamBoardHostRoutes,
+    GorillaRoutes,
     TaskWorkflowRoutes,
     ViewPackRoutes,
     WorktreeIntegrationRoutes {

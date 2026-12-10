@@ -41,6 +41,8 @@ export interface LeadDelivery {
   messageId: Id;
   text: string;
   sourceText?: string;
+  attachments?: Id[];
+  projectBranch?: { workspaceId: Id; name: string };
   purpose: "work" | "reopen";
 }
 

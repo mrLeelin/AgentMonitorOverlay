@@ -1,9 +1,9 @@
 import { useEffect, useId, useRef, useState } from "react";
 import type { GorillaCardSelection, GorillaRobotStatus } from "@amo-studio/protocol";
-import { IconClose } from "../attach/icons.js";
-import { call, type HostLink } from "../host/client.js";
-import { Modal } from "../lib/Modal.js";
-import { teamBoardMessage } from "./SharedTeamBoard.js";
+import { call, type HostLink } from "../../host/client.js";
+import { SettingCard, SettingField, SettingSwitch } from "../../settings/SettingField.js";
+import { teamBoardMessage } from "../../teamtasks/SharedTeamBoard.js";
+import "./board.css";
 
 const GUIDE_URL = "https://workbench.dxx.cn/ai/api/board/files/BOARD.md";
 
@@ -17,15 +17,6 @@ function IconRobot() {
       <circle cx="12.4" cy="10.2" r="1" fill="currentColor" stroke="none" />
       <path d="M7.5 13h5" />
       <path d="M2 9.5v2M18 9.5v2" />
-    </svg>
-  );
-}
-
-function IconKey() {
-  return (
-    <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <circle cx="7" cy="10" r="3.4" />
-      <path d="M10.4 10H17.5M14.5 10v2.6M17 10v2" />
     </svg>
   );
 }
@@ -71,11 +62,12 @@ function IconTip() {
   );
 }
 
-export function GorillaSettingsDialog({ link, pendingCard, onClose, onConnected }: {
+export function BoardSettings({ link, enabled, pendingCard, onConnected, onStatus }: {
   link: HostLink;
+  enabled: boolean | undefined;
   pendingCard?: GorillaCardSelection;
-  onClose(): void;
   onConnected?(status: GorillaRobotStatus): void;
+  onStatus(status: GorillaRobotStatus): void;
 }) {
   const id = useId();
   const [status, setStatus] = useState<GorillaRobotStatus | null>(null);
@@ -85,17 +77,41 @@ export function GorillaSettingsDialog({ link, pendingCard, onClose, onConnected 
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
+  const [toggleBusy, setToggleBusy] = useState(false);
+  const [toggleError, setToggleError] = useState("");
+  const [shownEnabled, setShownEnabled] = useState(enabled);
+  const [session, setSession] = useState<"ready" | "login" | "unavailable">();
   const pending = useRef(false);
+  useEffect(() => setShownEnabled(enabled), [enabled]);
 
   useEffect(() => {
     let live = true;
     setStatus(null);
     void call(link, "GET /api/team-board/gorilla/status").then(
-      (result) => { if (live) setStatus(result); },
-      (cause) => { if (live) setError(teamBoardMessage(cause)); },
+      (result) => { if (live) { setStatus(result); onStatus(result); } },
+      (cause) => { if (live) { setStatus({ robot: null, projects: [], error: teamBoardMessage(cause) }); setError(teamBoardMessage(cause)); } },
     );
     return () => { live = false; };
-  }, [link]);
+  }, [link, onStatus]);
+
+  useEffect(() => {
+    const api = window.amo?.teamGorilla;
+    if (!api) return;
+    let live = true;
+    const refresh = () => void api.checkSession().then((value) => { if (live) setSession(value); }, () => { if (live) setSession("unavailable"); });
+    refresh();
+    const off = api.onSignInClosed(refresh);
+    return () => { live = false; off(); };
+  }, []);
+
+  async function toggle(next: boolean) {
+    setShownEnabled(next);
+    setToggleBusy(true);
+    setToggleError("");
+    try { await call(link, "PUT /api/settings", {}, { teamTasksEnabled: next }); }
+    catch (cause) { setShownEnabled(enabled); setToggleError(teamBoardMessage(cause)); }
+    finally { setToggleBusy(false); }
+  }
 
   async function submitKey() {
     const trimmed = key.trim();
@@ -107,6 +123,7 @@ export function GorillaSettingsDialog({ link, pendingCard, onClose, onConnected 
     try {
       const next = await call(link, "POST /api/team-board/gorilla/connect", {}, { key: trimmed });
       setStatus(next);
+      onStatus(next);
       setKey("");
       setShowKey(false);
       setChangingKey(false);
@@ -128,39 +145,13 @@ export function GorillaSettingsDialog({ link, pendingCard, onClose, onConnected 
     : undefined;
 
   return (
-    <Modal
-      portal
-      className="gorilla-settings"
-      labelledBy={`${id}-title`}
-      busy={busy}
-      onClose={onClose}
-      onKeyDown={(event) => {
-        if (event.key !== "Tab") return;
-        const controls = [...event.currentTarget.querySelectorAll<HTMLElement>("button:not(:disabled), input:not(:disabled)")].filter((item) => item.getClientRects().length);
-        const first = controls[0], last = controls.at(-1);
-        if (event.shiftKey && last && (document.activeElement === first || !controls.some((item) => item === document.activeElement))) {
-          event.preventDefault();
-          last.focus();
-        } else if (!event.shiftKey && first && document.activeElement === last) {
-          event.preventDefault();
-          first.focus();
-        }
-      }}
-    >
-      <header className="gorilla-settings-head">
-        <div className="gorilla-settings-title-group">
-          <span className="gorilla-settings-emblem" aria-hidden="true"><IconKey /></span>
-          <div>
-            <h2 id={`${id}-title`}>团队任务设置</h2>
-            <p className="gorilla-settings-subtitle">连接猩球办公机器人，修改后自动保存</p>
-          </div>
-        </div>
-        <button type="button" className="btn-ghost gorilla-settings-close" aria-label="关闭" disabled={busy} onClick={onClose}>
-          <IconClose />
-        </button>
-      </header>
-
-      <div className="gorilla-settings-body">
+    <div className="gorilla-settings gorilla-platform-fields" aria-label="团队任务设置">
+        <SettingCard title="团队任务">
+          <SettingField label="在左栏显示团队任务" htmlFor={`${id}-enabled`} hint="关闭后，已保存的连接和原单关联会保留。">
+            <SettingSwitch id={`${id}-enabled`} testId="feature-teamtasks" checked={shownEnabled === true} disabled={enabled === undefined || toggleBusy} onChange={(next) => void toggle(next)} />
+          </SettingField>
+          {toggleError && <p className="form-error" role="alert">{toggleError}</p>}
+        </SettingCard>
         {pendingCard && (
           <div className="gorilla-pending-banner" role="status">
             <strong>连接后继续派工</strong>
@@ -296,11 +287,16 @@ export function GorillaSettingsDialog({ link, pendingCard, onClose, onConnected 
           </div>
         )}
 
+        {window.amo?.teamGorilla && <SettingCard title="看板网页登录">
+          <SettingField label={session === "ready" ? "已登录" : session === "login" ? "未登录" : session === "unavailable" ? "暂时无法检查登录" : "检查登录中…"} hint="打开原单、指派和编辑看板时使用你的猩球账号。">
+            {session !== undefined && session !== "ready" && <button type="button" className="btn-ghost small" onClick={() => { void window.amo?.teamGorilla?.signIn().catch((cause) => setError(teamBoardMessage(cause))); }}>登录猩球办公</button>}
+          </SettingField>
+        </SettingCard>}
+
         <p className="gorilla-dispatch-tip">
           <IconTip />
           <span>在看板卡片右键选择「交给 AMO Bot」，即可按单选择接单机器人、本地项目与独立工作树。</span>
         </p>
-      </div>
-    </Modal>
+    </div>
   );
 }

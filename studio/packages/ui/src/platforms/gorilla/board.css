@@ -9,23 +9,11 @@
 .gorilla-reference { display: grid; justify-items: start; gap: 6px; min-width: 0; padding: 8px; border: 1px solid var(--tb-line); border-radius: var(--r-m, 7px); }
 .gorilla-reference span { overflow-wrap: anywhere; }
 
-/* 团队任务设置弹窗（单钥匙自动保存，适配深浅主题与窄屏） */
-.gorilla-settings.modal { width: 480px; max-width: calc(100vw - 24px); max-height: calc(100dvh - 28px); padding: 0; gap: 0; overflow: hidden; border-radius: 10px; }
+/* 猩球办公平台的团队任务设置。 */
 .gorilla-settings :is(h2, h3, p, ul) { margin: 0; }
 .gorilla-settings button { cursor: pointer; transition: background-color 160ms ease, border-color 160ms ease, color 160ms ease; }
 .gorilla-settings button:disabled { cursor: not-allowed; }
 .gorilla-settings :is(button, input):focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
-
-.gorilla-settings-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex: none; padding: 18px 20px 16px; border-bottom: 1px solid var(--border); background: var(--bg-header); }
-.gorilla-settings-title-group { display: flex; align-items: center; gap: 12px; min-width: 0; }
-.gorilla-settings-emblem { display: grid; place-items: center; flex: none; width: 34px; height: 34px; border-radius: 8px; border: 1px solid var(--border); background: var(--tint); color: var(--primary); }
-.gorilla-settings-head h2 { font-size: 16px; font-weight: 600; line-height: 1.35; color: var(--text); }
-.gorilla-settings-subtitle { margin-top: 2px; font-size: 12px; line-height: 1.4; color: var(--text-dim); }
-.gorilla-settings-close { display: grid; place-items: center; flex: none; width: 30px; height: 30px; padding: 0; border-radius: 6px; color: var(--text-dim); }
-.gorilla-settings-close:hover:not(:disabled) { color: var(--text); background: var(--menu-hover); }
-.gorilla-settings-close svg { width: 14px; height: 14px; }
-
-.gorilla-settings-body { display: grid; gap: 14px; overflow: auto; min-height: 0; padding: 18px 20px 20px; background: var(--panel); }
 
 .gorilla-pending-banner { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 10px; padding: 10px 12px; border-radius: 7px; border: 1px solid var(--border-strong); background: var(--tint); font-size: 12.5px; line-height: 1.45; }
 .gorilla-pending-banner strong { color: var(--primary); font-weight: 600; }
@@ -85,7 +73,6 @@
 .gorilla-dispatch-tip svg { flex: none; margin-top: 3px; color: var(--text-faint); }
 
 @media (max-width: 460px) {
-  .gorilla-settings-head, .gorilla-settings-body { padding-inline: 14px; }
   .gorilla-robot-identity { flex-wrap: wrap; }
 }
 @media (prefers-reduced-motion: reduce) {

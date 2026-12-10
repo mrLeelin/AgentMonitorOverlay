@@ -2,7 +2,7 @@ import { expect, it, vi } from "vitest";
 import { gorillaBoardSource } from "@amo-studio/protocol";
 import type { FeatureHost } from "../../core/feature.js";
 import { TeamBoardHost } from "./board.js";
-import { GORILLA_REPLY_MERGE_MS, GORILLA_UNSURE_REPOST_MS, GorillaTeamBoard, gorillaQuestionComment, gorillaQuestionConfirming, gorillaQuestionReply, gorillaReviewer, type GorillaCardDetail } from "./gorilla-board.js";
+import { GORILLA_REPLY_MERGE_MS, GORILLA_UNSURE_REPOST_MS, GorillaTeamBoard, gorillaQuestionComment, gorillaQuestionConfirming, gorillaQuestionReply, gorillaReviewer, type GorillaCardDetail } from "../gorilla/board.js";
 
 const robot = { id: "rb_bot", kind: "robot", name: "AMO 机器人" };
 const reviewer = { id: "us_reviewer", kind: "person", name: "策划同学" };

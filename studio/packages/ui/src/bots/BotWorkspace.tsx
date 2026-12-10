@@ -10,11 +10,14 @@ import { Modal } from "../lib/Modal.js";
 import { needsPerson, relativeTime } from "../lib/status.js";
 import { showToast } from "../lib/toast.js";
 import { scheduleText } from "../settings/DutyPage.js";
+import { openGorillaSettings } from "../platforms/gorilla/navigation.js";
 import type { View, ViewContext } from "../shell/views.js";
 import { ArchiveIcon } from "../task/Archived.js";
 import { PlaneBotJobs } from "../teamtasks/PlaneBotJobs.js";
 import { BotAvatar } from "./BotAvatar.js";
+import { BotFlowRuns } from "./BotFlows.js";
 import { BotRequestList } from "./BotRequests.js";
+import { BotSuggestionSection } from "./BotSuggestions.js";
 import { BotWebhooks } from "./BotWebhooks.js";
 import { BotWorkspaceFiles } from "./BotWorkspaceFiles.js";
 import { BotWorkspaceSettings } from "./BotsPage.js";
@@ -144,15 +147,22 @@ export function BotWorkspace({ bot, context, selectedSession, onCanvas, children
               </button>
               <button className="bot-workspace-line" type="button" onClick={() => showSettings("automation")}><IconPlan /><span>整理记忆</span><small>{!memorySupported ? "当前渠道不可用" : memory?.enabled ? scheduleText(memory.schedule) : "未启用"}</small></button>
             </details>
-            <details className="bot-workspace-section" open>
-              <summary><IconChevronDown />建议</summary>
+            <BotFlowRuns link={link} bot={bot} bots={bots} onOpenSession={(sessionId) => {
+              const session = sessions.find((item) => item.id === sessionId);
+              const owner = session && bots.find((item) => item.taskId && item.taskId === session.taskId);
+              if (session && owner) setView(botConversationView(owner, session));
+            }} />
+            <BotSuggestionSection link={link} bot={bot} onAdopt={newChat}>
               <button type="button" className="bot-workspace-line" disabled={!bot.enabled} onClick={() => newChat("介绍你能帮我做哪些事，以及开始前需要我提供什么。")}><IconSparkle /><span>了解 {bot.name} 能帮你做什么</span></button>
               {workspace && !isCommon(workspace) && <button type="button" className="bot-workspace-line" disabled={!bot.enabled}
                 onClick={() => newChat(`请检查「${workspace.name}」最近的改动，列出需要我关注的问题。`)}><IconSearch /><span>检查「{workspace.name}」最近的改动</span></button>}
-            </details>
+            </BotSuggestionSection>
           </div>)}
         {tab === "tickets" && teamTasksEnabled && <div className="bot-workspace-tickets"><PlaneBotJobs link={link} botId={bot.id} onOpen={openTask} showEmpty /></div>}
-        {tab === "connectors" && <div className="bot-workspace-connectors"><BotWebhooks link={link} id={bot.id} /></div>}
+        {tab === "connectors" && <div className="bot-workspace-connectors">
+          <button type="button" className="btn-ghost small" onClick={() => openGorillaSettings({ section: "chat", botId: bot.id })}>猩球办公设置</button>
+          <BotWebhooks link={link} id={bot.id} />
+        </div>}
         {tab === "chats" && <BotWorkspaceChats bot={bot} chats={chats} previews={sidebar.chatPreviews} requests={requests} workers={workers} selected={selectedSession}
           link={link} actionsDisabled={online === false || tasks.some((task) => task.id === bot.taskId && !!task.archivedAt)}
           newDisabled={!bot.enabled || online === false} onHome={openHome} onOpen={openSession}

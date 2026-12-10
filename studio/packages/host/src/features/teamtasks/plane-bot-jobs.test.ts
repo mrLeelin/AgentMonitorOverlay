@@ -14,7 +14,7 @@ import { FakeServers } from "../../runtime/codex/fake-servers.test-support.js";
 import { RpcError } from "../../runtime/codex/rpc-client.js";
 import { HostService } from "../../service.js";
 import { Store } from "../../store/store.js";
-import { GorillaTeamBoard, gorillaCardUrl, toWorkItemDetail } from "./gorilla-board.js";
+import { GorillaTeamBoard, gorillaCardUrl, toWorkItemDetail } from "../gorilla/board.js";
 import { amoToolsFor } from "../../mcp/tools.js";
 
 const project = "pj_fixture";

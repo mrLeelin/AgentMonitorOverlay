@@ -67,10 +67,12 @@ export function BotReply({ item }: { item: SessionItem }) {
   const name = row?.botName ?? letter?.heading.replace(/ · [^·]+$/, "") ?? "Bot";
   const bot = bots.find((b) => row ? b.id === row.botId : b.name === name);
   const result = row?.result ?? letter?.text;
-  const status = row ? BOT_REQUEST_STATUS[row.status] : "回信";
+  const status = letter?.peerStage === "accepted" ? "已接单" : letter?.peerStage === "progress" ? "进度回报"
+    : letter?.peerStage === "completed" ? "已回报结果" : row ? BOT_REQUEST_STATUS[row.status] : "回信";
   return <details className="bot-inline-reply" data-testid="bot-request">
     <summary><BotAvatar name={name} avatar={bot?.avatar} size={18} /><strong>{name}</strong>
-      <span className="bot-reply-subject">{row?.status === "completed" ? "回复" : status}{subject ? ` · ${subject}` : ""}</span>
+      <span className="bot-reply-subject">{row?.status === "completed" ? "回复" : status}
+        {row?.peer ? ` · ${row.peer.kind === "handoff" ? "交接" : "提问"}` : ""}{subject ? ` · ${subject}` : ""}</span>
       <span className="bot-reply-chevron" aria-hidden="true">›</span></summary>
     <div className="bot-reply-body">
       {row && <div className="settings-hint">{status} · {row.text}</div>}

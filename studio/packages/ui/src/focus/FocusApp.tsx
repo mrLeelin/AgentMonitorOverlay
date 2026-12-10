@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { remoteHeldTasks, type Session, type StateSnapshot, type Task } from "@amo-studio/protocol";
 import { BotAvatar } from "../bots/BotAvatar.js";
-import { botChatName, useBots } from "../bots/roster.js";
+import { botChatName, unreadBotHomes, useBots } from "../bots/roster.js";
 import { useHostState } from "../host/useHostState.js";
 import { needsPerson } from "../lib/status.js";
 import { noteFocusJump } from "../lib/focusJump.js";
@@ -60,6 +60,7 @@ export function needsMe(state: StateSnapshot): Session[] {
 }
 
 const NO_LINK = { url: "", token: "" };
+const BOT_REPLY = { label: "有新回复", dot: "var(--primary)", text: "var(--primary)" };
 
 export function FocusApp() {
   const host = useHostState();
@@ -190,7 +191,8 @@ export function FocusApp() {
   useEffect(() => void (liveSessionsId !== null && subsOpen.keepOnly(new Set(liveSessionsId.split("|")))), [liveSessionsId]);
   const subs = live ? subsByParent(live.sessions) : new Map<string, Session[]>();
   const waiting = live ? needsMe(live).filter((s) => mine(s) && !planeWorkers.has(s.taskId ?? "")) : [];
-  const finished = live ? unseenSessions(live.sessions, seenData).filter((s) => !waiting.includes(s) && mine(s) && !planeWorkers.has(s.taskId ?? "") && replyNeedsPerson(s, live.tasks, live.sessions)) : [];
+  const unseen = live ? unseenSessions(live.sessions, seenData).filter((s) => mine(s) && !planeWorkers.has(s.taskId ?? "")) : [];
+  const finished = live ? unseen.filter((s) => !waiting.includes(s) && replyNeedsPerson(s, live.tasks, live.sessions)) : [];
   // Seen means reviewed (我知道了, 在工作台打开, or looked at in the workbench) and it leaves at once, open or not
   // (2026-10-26: an entry kept while open looked unreviewed for half an hour after 在工作台打开, then vanished when its
   // title folded it). Opening it here no longer counts as seeing it.
@@ -343,6 +345,9 @@ export function FocusApp() {
   });
   const isPinned = (s: Session) => pinned.includes(s);
   const pinnedTask = (s: Session) => !!s.taskId && pinned.some((p) => p.taskId === s.taskId);
+  const botReplies = botsEnabled ? unreadBotHomes(bots, tasks, unseen) : [];
+  const unreadBotSessions = new Set(botReplies.map(({ session }) => session.id));
+  const latestBotReply = botReplies[0]?.session;
   // 进行中 (2026-10-20): what is working now, so the open panel tells what goes on, not only what waits. Also a session
   // waiting for subagents of its own (2026-10-21).
   const under = hangsUnderOf(state.sessions);
@@ -385,6 +390,16 @@ export function FocusApp() {
     if (rows) rows.push(row);
     else botRows.set(botId, [row]);
   };
+  for (const { bot, session } of botReplies) {
+    if (isPinned(session)) continue;
+    addBotRow(bot.id, <div key={session.id} className="focus-entry" data-tone="reply" data-testid="focus-bot-reply">
+      <button type="button" className="focus-row" title="在工作台打开机器人主聊天" onClick={() => goTo(session.id, session.taskId)}>
+        <BotAvatar name={bot.name} avatar={bot.avatar} size={32} />
+        <span className="focus-row-text"><span className="focus-title">{bot.name} · 主聊天</span></span>
+        <span className="focus-reply-label">{ICON.reply}{BOT_REPLY.label}</span>
+      </button>
+    </div>);
+  }
   for (const root of workingRoots.values()) {
     const term = leadTerm(root);
     const job = planeByRoot.get(root.id);
@@ -567,7 +582,7 @@ export function FocusApp() {
           setPop(true);
         }}
       >
-        <div className="focus-head" {...headDrag}>
+        <div className="focus-head" data-bot-replies={latestBotReply ? "" : undefined} {...headDrag}>
           {/* Always takes clicks (a button, even under 点击穿透): brings the main window forward, where it is. The icon
               and the name are one button (2026-10-19). */}
           <button type="button" className="focus-home" aria-label="打开 AMO 主窗口" title="打开 AMO 主窗口" onClick={() => void window.amo?.openInWorkbench?.({ show: true })} data-testid="focus-home">
@@ -580,6 +595,11 @@ export function FocusApp() {
             <span className="focus-dim" data-testid="focus-needs">没有待处理</span>
           )}
           <span className="focus-dim">· 运行中 {running}</span>
+          {latestBotReply && (
+            <button type="button" className="focus-reply-count focus-reply-label" title={`有新回复 ${botReplies.length}，打开最近收到回复的机器人主聊天`} aria-label={`有新回复 ${botReplies.length}`} data-testid="focus-bot-replies" onClick={() => goTo(latestBotReply.id, latestBotReply.taskId)}>
+              {ICON.reply}{botReplies.length > 99 ? "99+" : botReplies.length}
+            </button>
+          )}
           <span className="spacer" />
           {passthrough && (
             <span className="focus-lock" title="点击穿透：只有按钮能点（在 Focus 设置里关掉）" aria-label="点击穿透已开" data-testid="focus-passthrough">
@@ -619,7 +639,7 @@ export function FocusApp() {
                   const running = runningSubs(s.id, workingSubs);
                   const review = !waiting.includes(s) && finished.includes(s);
                   const waitsSubs = s.status !== "running" && running.length > 0 && !needsPerson(s.status);
-                  const look = review && isToReview(s, waiting) ? TO_REVIEW : waitsSubs ? WAITING_SUBS : SESSION_LOOK[s.status];
+                  const look = unreadBotSessions.has(s.id) ? BOT_REPLY : review && isToReview(s, waiting) ? TO_REVIEW : waitsSubs ? WAITING_SUBS : SESSION_LOOK[s.status];
                   const task = taskOf(s);
                   const row = (managedToggle?: ReactNode) => (
                     <PinnedEntry

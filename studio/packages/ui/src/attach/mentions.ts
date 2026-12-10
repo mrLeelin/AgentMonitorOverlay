@@ -172,7 +172,7 @@ export function withMentionRefs(message: string, picked: ReadonlyMap<string, Men
   const named = new Set(mentionSpans(message, [...picked.keys()]).flatMap((part) => (part.mention ? [part.text.slice(1)] : [])));
   const refs = [...picked.entries()].filter(([name]) => named.has(name));
   const projects = refs.flatMap(([name, p]) => (p.kind === "project" ? [`- @${name}：AMO 项目 ${p.id}，文件夹 ${p.path}（可以用 AMO 的 project_context 查看）`] : []));
-  const tasks = refs.flatMap(([name, p]) => (p.kind === "task" ? [`- @${name}：AMO 任务 ${p.id}（可以用 AMO 的 task_get 查看）`] : []));
+  const tasks = refs.flatMap(([name, p]) => (p.kind === "task" ? [`- @${name}：AMO 任务 ${p.id}（可用当前会话的 AMO 任务查询工具查看）`] : []));
   const sessions = refs.flatMap(([name, p]) =>
     p.kind === "session" ? [`- @${name}：AMO 会话 ${p.id}${p.taskId ? `，属于任务 ${p.taskId}（可以用 AMO 的 session_tree 查看）` : ""}`] : [],
   );

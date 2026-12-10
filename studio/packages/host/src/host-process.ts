@@ -397,6 +397,7 @@ export async function startHost(options: StartHostOptions): Promise<RunningHost>
     // 值守 (2026-10-31): its clock runs in every Host; without items it does nothing.
     service.duty.start();
     service.bots.webhooks.start();
+    service.gorilla.start();
     const info: HostInfo = { url: http.url, port: http.port, pid: process.pid, startedAt: new Date().toISOString() };
     writeFileSync(paths.info, JSON.stringify(info, null, 2));
 
@@ -439,6 +440,7 @@ export async function startHost(options: StartHostOptions): Promise<RunningHost>
         service.data.stop();
         service.duty.stop();
         service.bots.webhooks.stop();
+        service.gorilla.stop();
         service.taskPlans.stop();
         service.teamTasks.planeBots.stopRecoveryRetries();
         // Before the first await: a round still polling while the Host shuts down could post a comment (2026-12-09 review).

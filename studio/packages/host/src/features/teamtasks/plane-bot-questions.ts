@@ -3,7 +3,7 @@ import { activeManagementTerm } from "../../core/bot-lead-access.js";
 import type { FeatureHost } from "../../core/feature.js";
 import { HostError } from "../../core/shared.js";
 import type { GorillaQuestionProgress, TeamBoardHost } from "./board.js";
-import { gorillaQuestionConfirming } from "./gorilla-board.js";
+import { gorillaQuestionConfirming } from "../gorilla/board.js";
 import type { TeamBoardPoller } from "./team-board-poller.js";
 
 type QuestionJob = { bot_id: string; source: string; item_id: string; viewer_id: string };

@@ -34,6 +34,7 @@ import { TaskPlansFeature } from "./features/taskplans/service.js";
 import { RelaysFeature } from "./features/relays/service.js";
 import { TeamRelayFeature } from "./features/teamrelay/service.js";
 import { TeamTasksFeature } from "./features/teamtasks/service.js";
+import { GorillaFeature } from "./features/gorilla/service.js";
 import { IssuesFeature } from "./features/issues/service.js";
 import { DutyFeature } from "./features/duty/service.js";
 import { BotsFeature } from "./features/bots/service.js";
@@ -111,6 +112,7 @@ export class HostService extends EventEmitter<HostServiceEvents> {
   readonly remote: RemoteFeature = new RemoteFeature(this);
   /** 会话里用中转 (2026-10-30): sessions ask people on the team through AMO 中转; replies come back into them. */
   readonly teamRelay: TeamRelayFeature = new TeamRelayFeature(this);
+  readonly gorilla: GorillaFeature = new GorillaFeature(this);
   readonly teamTasks: TeamTasksFeature = new TeamTasksFeature(this);
   readonly issues: IssuesFeature = new IssuesFeature(this);
   /** 值守 (2026-10-31): items that start a session, run a command or one of Studio's jobs at set times. */
@@ -131,7 +133,7 @@ export class HostService extends EventEmitter<HostServiceEvents> {
   }
 
   requireTeamTasks(): void {
-    if (!this.teamTasksEnabled()) throw new HostError("read_only", "团队任务已关闭。可在「设置 → 高级设置 → 功能开关」重新开启。");
+    if (!this.teamTasksEnabled()) throw new HostError("read_only", "团队任务已关闭。可在「设置 → 平台接入 → 猩球办公 → 团队任务」重新开启。");
   }
 
   private workflowsStarted = false;
@@ -234,6 +236,7 @@ export class HostService extends EventEmitter<HostServiceEvents> {
       catch { return false; }
     };
     this.sessions.inbox.validateProducerMessage = (item) => {
+      this.bots.validatePeerMessage(item);
       this.orchestration.validateMessage(item);
       this.teamTasks.planeBots.validateContinuation(item);
       this.relays.validateMessage(item);
@@ -250,6 +253,7 @@ export class HostService extends EventEmitter<HostServiceEvents> {
     this.worktrees.startAutoCleanup();
     this.teamTasks.planeBots.watch();
     this.teamTasks.planeQuestions.watch();
+    this.teamTasks.planeAutoIntake.watch();
     this.taskPlans.watch();
     this.relays.watch();
     this.duty.registerCheck(this.issues.dutyCheck());

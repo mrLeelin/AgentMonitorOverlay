@@ -54,3 +54,15 @@
 
 .bot-workspace:has(.bot-workspace-tickets .plane-bot-job-page) > .bot-workspace-conversation { display: none; }
 .bot-workspace-panel:has(.plane-bot-job-page) { position: relative; flex: 1; width: auto; border-left: 0; box-shadow: none; }
+.bot-suggestion { display: grid; gap: 4px; margin-bottom: 6px; padding: 7px 8px; border: 1px solid var(--border); border-radius: var(--r-m); font-size: 12px; }
+.bot-suggestion header { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.bot-suggestion header svg { flex: none; width: 13px; height: 13px; color: var(--primary); }
+.bot-suggestion header strong { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.bot-suggestion header time { flex: none; color: var(--text-dim); font-size: 11px; }
+.bot-suggestion p { margin: 0; color: var(--text-dim); white-space: pre-wrap; overflow-wrap: anywhere; }
+.bot-suggestion-links { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; }
+.bot-suggestion-action > summary { width: fit-content; color: var(--text-dim); font-size: 11px; cursor: pointer; }
+.bot-suggestion-action > p { margin-top: 2px; padding-left: 8px; border-left: 2px solid var(--border); color: var(--text); }
+.bot-suggestion-links code, .bot-suggestion-links .link-btn { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; text-align: left; }
+.bot-suggestion-actions { display: flex; gap: 6px; margin-top: 2px; }
+.bot-workspace-section > summary > span { color: var(--text-dim); font-variant-numeric: tabular-nums; }

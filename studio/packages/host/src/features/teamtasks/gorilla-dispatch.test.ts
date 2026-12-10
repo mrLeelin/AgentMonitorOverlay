@@ -11,7 +11,7 @@ import { CodexRuntime } from "../../runtime/codex/codex-runtime.js";
 import { FakeServers } from "../../runtime/codex/fake-servers.test-support.js";
 import { HostService } from "../../service.js";
 import { Store } from "../../store/store.js";
-import { GORILLA_BOARD_CREDENTIAL } from "./gorilla-board.js";
+import { GORILLA_BOARD_CREDENTIAL } from "../gorilla/board.js";
 
 function initGitRepo(dir: string) {
   const run = (...args: string[]) => execFileSync("git", ["-C", dir, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgsign=false", ...args], { windowsHide: true, stdio: "ignore" });

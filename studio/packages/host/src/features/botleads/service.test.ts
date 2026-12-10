@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { BotLeadAppointmentInput, BotLeadOperationReceipt, BotLeadOperationView, BotLeadTaskView, HostErrorBody, ModelProfile, StudioBot, Workspace } from "@amo-studio/protocol";
+import { DEFAULT_BOT_PREFERENCES, type BotLeadAppointmentInput, type BotLeadOperationReceipt, type BotLeadOperationView, type BotLeadTaskView, type HostErrorBody, type ModelProfile, type StudioBot, type Workspace } from "@amo-studio/protocol";
 import { mockCodexProvider, removeTempDir, startFakeAppServer, startMockModel } from "@amo-studio/testkit";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { managesTask } from "../../core/role.js";
@@ -173,6 +173,31 @@ it.each([
   expect(store.findItems(session.id, "user")).toHaveLength(1);
   expect(store.findItems(session.id, "turn")).toHaveLength(failed ? 0 : 1);
 });
+
+it("lets an opted-in incumbent Bot transfer the same work item through its MCP tool", async () => {
+  const preferences = { ...DEFAULT_BOT_PREFERENCES, allowPeerCollaboration: true };
+  host.bots.save({ changes: { preferences } }, bot.id);
+  const next = makeBot("接任搭档");
+  const root = host.botLeads.appoint(newRoot("bot-transfer"));
+  await settled("bot-transfer");
+  const term = host.botLeads.currentTerm(root.taskId)!;
+  const sessionId = term.sessionId!;
+  await host.sessions.inbox.put(sessionId, "请移交当前工单 [[slow]]");
+  await vi.waitFor(() => expect(store.getSession(sessionId)?.status).toBe("running"));
+  const params = { name: "bot_work_item_reassign", arguments: { botId: next.id, operationId: "peer-reassign", summary: "子任务已完成分析，继续跟进实现和验证。" } };
+  expect((await mcp<{ isError?: boolean }>(sessionId, "tools/call", params)).result?.isError).toBe(true);
+  host.bots.save({ changes: { preferences } }, next.id);
+  const response = await mcp<{ isError?: boolean; content: { text: string }[] }>(sessionId, "tools/call", params);
+  expect(response.result?.isError).not.toBe(true);
+  expect(response.result?.content[0]?.text).toContain(root.taskId);
+  await vi.waitFor(() => expect(host.botLeads.currentTerm(root.taskId)?.botId).toBe(next.id), { timeout: 8_000 });
+  await settled("peer-reassign");
+  const successor = host.botLeads.currentTerm(root.taskId)!;
+  expect(successor).toMatchObject({ taskId: root.taskId, botId: next.id, generation: 2 });
+  expect(successor.handoff).toContain("继续跟进实现和验证");
+  expect(store.getTask(root.taskId)?.topicId).toBe(root.topicId);
+  expect(host.botLeads.term(root.taskId, term.termId)?.state).toBe("ended");
+}, 15_000);
 
 it("serializes two replacement windows, preserves the old term and brings across a concurrent child delivery exactly once", async () => {
   const next = makeBot("接任甲"), contender = makeBot("接任乙");

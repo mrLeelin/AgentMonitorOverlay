@@ -56,6 +56,7 @@ import { statsRoutes } from "./stats/routes.js";
 import { remoteRoutes } from "./remote/routes.js";
 import { teamRelayRoutes } from "./teamrelay/routes.js";
 import { teamTasksRoutes } from "./teamtasks/routes.js";
+import { gorillaRoutes } from "./gorilla/routes.js";
 import { teamTasksTools } from "./teamtasks/mcp.js";
 import { teamRelayTools } from "./teamrelay/mcp.js";
 import { issuesTools } from "./issues/mcp.js";
@@ -115,6 +116,7 @@ export const FEATURES: readonly HostFeature[] = [
   { name: "remote", routes: remoteRoutes },
   { name: "teamrelay", routes: teamRelayRoutes, tools: teamRelayTools },
   { name: "teamtasks", routes: teamTasksRoutes, tools: teamTasksTools },
+  { name: "gorilla", routes: gorillaRoutes },
   { name: "duty", routes: dutyRoutes, tools: dutyTools },
   { name: "bots", routes: botsRoutes, tools: botsTools },
   { name: "botleads", routes: botLeadsRoutes },

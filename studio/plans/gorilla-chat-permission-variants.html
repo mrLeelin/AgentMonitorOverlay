@@ -1,0 +1,385 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AmoStudio · 多项目权限设计</title>
+<style>
+  :root { font: 14px/1.5 "Segoe UI", "Microsoft YaHei UI", system-ui, sans-serif; color-scheme: light; }
+  * { box-sizing: border-box; }
+  body { margin: 0; }
+  body, button, select, input { font: inherit; }
+  h1, h2, h3, p { margin: 0; }
+  button, select, summary { cursor: pointer; }
+  button, select { min-height: 34px; color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; }
+  button { padding: 6px 11px; }
+  button:hover, select:hover { border-color: var(--strong-line); background: var(--quiet); }
+  button:disabled { opacity: .52; cursor: default; }
+  :focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
+  button, select, .project-choice { transition: background-color 150ms, border-color 150ms; }
+  [hidden] { display: none !important; }
+  .app { --bg: #e9edf4; --panel: #fff; --quiet: #f4f6fa; --line: #dbe1ec; --strong-line: #a6b3c8; --ink: #16233a; --muted: #53627a; --blue: #214ec5; --tint: #eaf0ff; --focus: #396beb; --green: #176446; --green-bg: #e7f4ed; --amber: #86521a; --amber-bg: #fff1dd; --red: #a33740; }
+  .app[data-theme="dark"] { color-scheme: dark; --bg: #111522; --panel: #1b2232; --quiet: #171e2b; --line: #344057; --strong-line: #596986; --ink: #eef3ff; --muted: #aab8ce; --blue: #b4c9ff; --tint: #263e66; --focus: #a3c1ff; --green: #9ae1bc; --green-bg: #203c33; --amber: #ffcf96; --amber-bg: #433324; --red: #ffabb3; }
+  .app[data-view="matrix"][data-theme="light"] { --bg: #eeefe9; --quiet: #f7f7f2; --line: #dddfd4; --strong-line: #aeb5a1; --ink: #252b25; --muted: #545f52; --blue: #274d60; --tint: #e7edf1; --focus: #275c80; }
+  .app[data-view="review"][data-theme="light"] { --bg: #eceef2; --quiet: #f5f5f8; --line: #dddee6; --ink: #211e34; --muted: #5e586f; --blue: #544083; --tint: #eee8fb; --focus: #704ebb; }
+  .app { min-height: 100vh; color: var(--ink); background: var(--bg); padding: 20px; }
+  ::selection { color: var(--ink); background: var(--tint); }
+  .window { max-width: 1240px; margin: auto; background: var(--panel); border: 1px solid var(--strong-line); border-radius: 13px; overflow: hidden; }
+  .bar, .workspace-head, .foot, .zone-head, .line, .identity, .scope-line { display: flex; align-items: center; gap: 12px; }
+  .bar { justify-content: space-between; min-height: 48px; padding: 7px 17px; border-bottom: 1px solid var(--line); }
+  .identity strong { font-size: 14px; letter-spacing: -.01em; }
+  .identity svg { color: var(--blue); }
+  .icon { width: 19px; height: 19px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+  .bar .icon { width: 17px; height: 17px; }
+  .icon-button { display: grid; place-items: center; width: 33px; min-height: 33px; padding: 0; }
+  .muted { color: var(--muted); }
+  .small { font-size: 12px; }
+  .variants { display: flex; flex-wrap: wrap; gap: 5px; padding: 9px 17px; border-bottom: 1px solid var(--line); background: var(--quiet); }
+  .variants button { display: flex; align-items: center; gap: 6px; min-height: 31px; font-size: 12px; background: transparent; border-color: transparent; }
+  .variants button:hover { background: var(--panel); border-color: var(--line); }
+  .variants button[aria-current="page"] { background: var(--panel); color: var(--blue); border-color: var(--line); font-weight: 650; }
+  .variant-letter { font-size: 11px; font-weight: 700; color: var(--muted); }
+  .workspace-head { align-items: flex-start; justify-content: space-between; padding: 23px 26px 17px; gap: 18px; }
+  h1 { font-size: 28px; letter-spacing: -.03em; line-height: 1.2; }
+  h2 { font-size: 17px; line-height: 1.3; letter-spacing: -.014em; }
+  h3 { font-size: 13px; line-height: 1.35; }
+  .workspace-head p { margin-top: 6px; }
+  .scope-line { gap: 8px; margin-left: auto; flex-wrap: wrap; }
+  .scope-line label { font-weight: 550; font-size: 12px; }
+  .scope-line select { padding: 4px 6px; min-width: 128px; }
+  .primary { color: #fff; background: #2455c7; border-color: #2455c7; font-weight: 650; }
+  .primary:not(:disabled):hover { background: #1847b0; border-color: #1847b0; }
+  .content { margin: 0 26px 18px; min-height: 498px; }
+  .zone-head { justify-content: space-between; margin-bottom: 12px; }
+  .zone-head .muted { margin-top: 2px; }
+  .foot { border-top: 1px solid var(--line); justify-content: space-between; padding: 11px 26px; min-height: 61px; background: var(--quiet); }
+  .foot p { min-width: 0; }
+  .foot button { white-space: nowrap; }
+  .project-split { display: grid; grid-template-columns: 240px minmax(0, 1fr); border: 1px solid var(--line); border-radius: 10px; min-height: 498px; }
+  .rail { padding: 14px 12px; border-right: 1px solid var(--line); background: var(--quiet); border-radius: 9px 0 0 9px; }
+  .rail-label { margin: 0 6px 9px; }
+  .rail-list { display: grid; gap: 5px; }
+  .project-choice, .action-choice { display: grid; width: 100%; grid-template-columns: 24px minmax(0, 1fr); text-align: left; align-items: center; gap: 9px; padding: 8px; min-width: 0; border-color: transparent; background: transparent; }
+  .project-choice:hover, .action-choice:hover { background: var(--panel); border-color: var(--line); }
+  .project-choice[aria-pressed="true"], .action-choice[aria-pressed="true"] { background: var(--tint); border-color: var(--line); color: var(--blue); }
+  .project-choice strong, .action-choice strong { display: block; font-size: 13px; overflow-wrap: anywhere; }
+  .project-choice .muted, .action-choice .muted { display: block; font-size: 11px; }
+  .detail { padding: 16px 20px; min-width: 0; }
+  .permission-list { margin: 0; }
+  .permission-row { display: grid; grid-template-columns: minmax(0, 1fr) 130px; align-items: center; gap: 10px; border-top: 1px solid var(--line); min-height: 44px; padding: 5px 0; }
+  .permission-row strong, .permission-row small { display: block; }
+  .permission-row small { color: var(--muted); font-size: 12px; }
+  .permission-row + .section-label { margin-top: 14px; }
+  .section-label { background: var(--quiet); padding: 6px 8px; border-radius: 4px; }
+  .section-label + .permission-row { border-top-color: transparent; }
+  .mode { width: 100%; min-height: 30px; padding: 3px 7px; font-size: 12px; font-weight: 600; }
+  .mode[data-mode="confirm"] { color: var(--amber); background: var(--amber-bg); }
+  .mode[data-mode="allow"] { color: var(--green); background: var(--green-bg); }
+  .mode[data-mode="off"] { color: var(--muted); }
+  .tag { display: inline-flex; align-items: center; gap: 5px; width: fit-content; color: var(--muted); background: var(--quiet); padding: 2px 7px; border-radius: 4px; font-size: 11px; font-weight: 600; }
+  .tag[data-mode="confirm"] { color: var(--amber); background: var(--amber-bg); }
+  .tag[data-mode="allow"] { color: var(--green); background: var(--green-bg); }
+  .matrix-scroll { overflow: auto; border: 1px solid var(--line); border-radius: 9px; }
+  .matrix { width: 100%; border-collapse: collapse; font-size: 13px; min-width: 520px; }
+  .matrix th, .matrix td { border-bottom: 1px solid var(--line); border-right: 1px solid var(--line); text-align: left; padding: 9px 12px; }
+  .matrix th:last-child, .matrix td:last-child { border-right: 0; }
+  .matrix tbody tr:last-child > * { border-bottom: 0; }
+  .matrix thead th { background: var(--quiet); min-width: 138px; }
+  .matrix th:first-child { position: sticky; left: 0; z-index: 1; background: var(--quiet); min-width: 152px; }
+  .matrix td { min-width: 138px; }
+  .matrix .group-row th { padding-block: 6px; color: var(--muted); font-size: 11px; font-weight: 700; letter-spacing: .025em; }
+  .header-project { display: block; width: 100%; text-align: left; border: 1px solid transparent; background: transparent; font-weight: 650; padding: 2px 5px; }
+  .header-project span { display: block; font-size: 11px; font-weight: 400; color: var(--muted); }
+  .header-project[aria-pressed="true"] { color: var(--blue); background: var(--tint); }
+  .matrix .mode { width: min(100%, 160px); }
+  .project-ledger { border-top: 1px solid var(--line); }
+  .project-record { border-bottom: 1px solid var(--line); }
+  .project-record[open] { background: var(--quiet); }
+  .project-record > summary { display: grid; grid-template-columns: 25px minmax(0, 1fr) auto 19px; align-items: center; gap: 10px; padding: 13px 12px; min-height: 63px; list-style: none; }
+  .project-record > summary::-webkit-details-marker { display: none; }
+  .project-record[open] > summary .angle { transform: rotate(90deg); }
+  .project-record > summary:hover { background: var(--tint); }
+  .project-record .record-body { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 22px; padding: 6px 14px 15px 47px; }
+  .record-body .permission-row { grid-template-columns: minmax(0, 1fr) 106px; }
+  .record-body h3 { margin-bottom: 6px; }
+  .operation-layout { display: grid; grid-template-columns: 251px minmax(0, 1fr); min-height: 493px; }
+  .operation-rail { border-right: 1px solid var(--line); padding-right: 16px; }
+  .operation-rail h3 { margin: 7px 8px 4px; color: var(--muted); }
+  .operation-rail .action-choice { grid-template-columns: minmax(0, 1fr) auto; }
+  .operation-main { padding: 8px 0 0 22px; min-width: 0; }
+  .operation-project { display: grid; grid-template-columns: minmax(0, 1fr) 144px; align-items: center; gap: 12px; padding: 10px 0; border-top: 1px solid var(--line); }
+  .approval-example { margin-top: 16px; background: var(--quiet); border: 1px solid var(--line); border-radius: 8px; padding: 11px 13px; }
+  .approval-example p { margin: 4px 0 0; }
+  .review-nav { display: flex; gap: 4px; border-bottom: 1px solid var(--line); margin-bottom: 15px; }
+  .review-nav button { color: var(--muted); border: 0; border-radius: 4px 4px 0 0; border-bottom: 2px solid transparent; background: transparent; }
+  .review-nav [aria-pressed="true"] { color: var(--blue); background: var(--tint); border-bottom-color: var(--blue); font-weight: 650; }
+  .review-layout { display: grid; grid-template-columns: minmax(0, 1fr) 245px; gap: 16px; }
+  .review-project { padding: 12px 0; border-top: 1px solid var(--line); }
+  .review-project .zone-head { margin-bottom: 7px; }
+  .diff-row { display: grid; grid-template-columns: minmax(0, 1fr) auto 17px auto; align-items: center; gap: 7px; margin-top: 6px; }
+  .diff-row .icon { width: 14px; color: var(--muted); }
+  .review-note { padding: 12px 14px; align-self: start; background: var(--quiet); border: 1px solid var(--line); border-radius: 8px; }
+  .review-note p { margin-top: 6px; }
+  .pick-panel { margin: 0 26px 12px; padding: 11px 13px; background: var(--quiet); border: 1px solid var(--line); border-radius: 7px; }
+  .pick-panel .line { flex-wrap: wrap; }
+  .pick-panel select { min-height: 32px; padding: 3px 8px; }
+  .quiet-button { color: var(--blue); background: transparent; }
+  .danger { color: var(--red); }
+  .empty { padding: 34px 16px; text-align: center; border: 1px solid var(--line); border-radius: 8px; }
+  .empty p { margin-top: 5px; }
+  @media (max-width: 880px) {
+    .app { padding: 9px; }
+    .workspace-head, .content, .foot, .pick-panel { margin-inline: 0; }
+    .workspace-head, .foot { padding-inline: 14px; }
+    .content, .pick-panel { margin-inline: 14px; }
+    .project-split { grid-template-columns: 172px minmax(0, 1fr); }
+    .operation-layout { grid-template-columns: 173px minmax(0, 1fr); }
+    .detail { padding-inline: 13px; }
+    .record-body { grid-template-columns: 1fr !important; }
+    .review-layout { grid-template-columns: minmax(0, 1fr); }
+  }
+  @media (max-width: 560px) {
+    .bar, .variants { padding-inline: 9px; }
+    .app { padding: 8px; }
+    .window { border-radius: 0; }
+    .workspace-head { flex-wrap: wrap; gap: 10px; }
+    .scope-line { margin-left: 0; }
+    .project-split { grid-template-columns: minmax(0, 1fr); }
+    .rail { border-right: 0; border-bottom: 1px solid var(--line); border-radius: 9px 9px 0 0; }
+    .rail-list { display: flex; flex-wrap: wrap; }
+    .rail-list button { width: auto; max-width: 100%; }
+    .record-body { padding-left: 12px !important; }
+    .project-record > summary { grid-template-columns: 22px minmax(0, 1fr) 16px; }
+    .project-record > summary > .tag { display: none; }
+    .operation-layout { grid-template-columns: minmax(0, 1fr); }
+    .operation-rail { border-right: 0; border-bottom: 1px solid var(--line); padding: 0 0 10px; }
+    .operation-main { padding: 12px 0 0; }
+    .permission-row, .operation-project { grid-template-columns: minmax(0, 1fr) 105px; }
+    .diff-row { grid-template-columns: minmax(0, 1fr) auto auto; }
+    .diff-row .icon { display: none; }
+    .foot { flex-wrap: wrap; }
+  }
+  @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; } }
+</style>
+<div class="app" id="app">
+  <div class="window">
+    <header class="bar">
+      <div class="identity"><svg class="icon" aria-hidden="true"><use href="#shield"></use></svg><strong>AmoStudio</strong><span class="muted small">猩球办公</span></div>
+      <div class="line"><span class="muted small">演示项目</span><button id="theme" class="icon-button" type="button" aria-label="切换主题" title="切换主题"></button></div>
+    </header>
+    <nav id="variants" class="variants" aria-label="设计方案"></nav>
+    <main>
+      <header class="workspace-head">
+        <div><h1 id="heading">项目权限</h1><p class="muted small" id="description"></p></div>
+        <div class="scope-line"><label for="audience">谁能调用</label><select id="audience"><option value="owner">仅我本人</option><option value="members">所在私聊和群里的人</option></select><button type="button" id="add-project" class="quiet-button" aria-controls="project-picker" aria-expanded="false">添加项目</button></div>
+      </header>
+      <div class="pick-panel" id="project-picker" hidden>
+        <form class="line" id="add-form"><label for="available-projects">本地项目</label><select id="available-projects" required></select><button class="primary">加入</button><button type="button" id="cancel-add">取消</button></form>
+      </div>
+      <div class="content" id="content"></div>
+    </main>
+    <footer class="foot"><p class="muted small" id="save-status" role="status"></p><div class="line"><button type="button" id="restore">还原示例</button><button id="save" type="button" class="primary">保存演示权限</button></div></footer>
+  </div>
+</div>
+<svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="shield" viewBox="0 0 24 24"><path d="M12 22s7-4 7-10V5l-7-3-7 3v7c0 6 7 10 7 10zM9 12l2 2 4-4"/></symbol>
+  <symbol id="folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9H3z"/></symbol>
+  <symbol id="chevron" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+  <symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h15m-6-6 6 6-6 6"/></symbol>
+  <symbol id="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5M17.5 6.5 19 5"/></symbol>
+  <symbol id="moon" viewBox="0 0 24 24"><path d="M20.9 13a9 9 0 1 1-10-10 7 7 0 0 0 10 10Z"/></symbol>
+</svg>
+<script>
+  const variants = [
+    { id: 'project', letter: 'A', name: '按项目设置', description: '选择左侧项目，在右侧设置它自己的权限。', theme: 'dark' },
+    { id: 'matrix', letter: 'B', name: '项目矩阵', description: '项目排成列，查询和修改的权限可以横向对照。', theme: 'light' },
+    { id: 'ledger', letter: 'C', name: '项目折叠清单', description: '先看每个项目的授权概况，再展开需要调整的项目。', theme: 'dark' },
+    { id: 'operation', letter: 'D', name: '按操作设置', description: '先选操作，再给不同项目分别授权。', theme: 'light' },
+    { id: 'review', letter: 'E', name: '变更复核', description: '按项目配置，保存前集中查看每项权限的变化。', theme: 'light' },
+  ];
+  const projects = [
+    { id: 'amo', name: 'AmoStudio' }, { id: 'unity', name: 'JellybeanUnity' }, { id: 'relay', name: 'AMO 中转' },
+    { id: 'ui', name: '界面工具' }, { id: 'ops', name: '发布工具' },
+  ];
+  const actions = [
+    { id: 'task-read', name: '查看任务状态', hint: '查询任务进度和看板列。', group: '查询' },
+    { id: 'topic-read', name: '查看专题', hint: '查看专题名称和简介。', group: '查询' },
+    { id: 'topic-create', name: '创建专题', hint: '创建专题并关联到当前授权项目。', group: '修改', sample: '创建「猩球接入验收」，说明为「验证配对、权限与收发」。' },
+    { id: 'task-create', name: '新建任务', hint: '在指定项目内创建任务。', group: '修改', sample: '新建任务「联调机器人权限」。' },
+    { id: 'task-edit', name: '修改任务标题和说明', hint: '更新标题或正文。', group: '修改', sample: '将「接入联调」改名为「猩球接入联调」。' },
+    { id: 'task-move', name: '改变任务状态', hint: '例如将任务从待办移到进行中。', group: '修改', sample: '将「机器人联调」从「待办」移到「进行中」。' },
+    { id: 'note-add', name: '添加任务备注', hint: '给现有任务追加备注。', group: '修改', sample: '给「聊天联调」加备注「权限流程已验证」。' },
+  ];
+  const projectById = Object.fromEntries(projects.map((project) => [project.id, project]));
+  const actionById = Object.fromEntries(actions.map((action) => [action.id, action]));
+  const baseline = {
+    amo: { 'task-read': 'allow', 'topic-read': 'allow', 'topic-create': 'confirm', 'task-move': 'confirm', 'note-add': 'confirm' },
+    unity: { 'task-read': 'allow', 'topic-read': 'allow' },
+    relay: { 'task-read': 'allow', 'task-create': 'confirm', 'note-add': 'allow' },
+  };
+  const sample = () => { const result = structuredClone(baseline); result.amo['note-add'] = 'allow'; result.unity['topic-create'] = 'confirm'; result.relay['task-create'] = 'off'; return result; };
+  const byId = (id) => document.getElementById(id);
+  const icon = (name, cls = '') => `<svg class="icon ${cls}" aria-hidden="true"><use href="#${name}"></use></svg>`;
+  const controlName = (project, action) => `${project.name} · ${action.name}`;
+  let draft = sample(), saved = structuredClone(baseline), savedAudience = 'owner';
+  let selected = 'amo', selectedAction = 'topic-create', reviewStep = 'changes';
+  const opened = new Set(['amo']);
+  let current = variants.find((option) => option.id === location.hash.slice(1)) ?? variants[0];
+  let fixedTheme;
+  let notice = '';
+
+  const projectIds = () => Object.keys(draft);
+  const mode = (id, action) => draft[id]?.[action] ?? 'off';
+  const label = (value, action) => value === 'off' ? '关闭' : value === 'confirm' ? '每次确认' : action?.group === '查询' ? '允许查看' : '直接执行';
+  const pill = (value, action) => `<span class="tag" data-mode="${value}">${label(value, action)}</span>`;
+
+  function counts(projectId) {
+    const queries = actions.filter((action) => action.group === '查询' && mode(projectId, action.id) !== 'off').length;
+    const writes = actions.filter((action) => action.group === '修改' && mode(projectId, action.id) !== 'off').length;
+    return queries || writes ? `${queries} 项查询 · ${writes} 项修改` : '尚未授权';
+  }
+
+  function selectMode(projectId, actionId) {
+    const project = projectById[projectId], action = actionById[actionId], state = mode(projectId, actionId);
+    const options = action.group === '查询' ? ['off', 'allow'] : ['off', 'confirm', 'allow'];
+    return `<select class="mode" data-project="${projectId}" data-action="${actionId}" data-mode="${state}" data-focus="${projectId}-${actionId}" aria-label="${controlName(project, action)}">${options.map((value) => `<option value="${value}"${state === value ? ' selected' : ''}>${label(value, action)}</option>`).join('')}</select>`;
+  }
+
+  function permissionRows(projectId, group, hints = false) {
+    return actions.filter((action) => action.group === group).map((action) => `<div class="permission-row"><div><strong>${action.name}</strong>${hints ? `<small>${action.hint}</small>` : ''}</div>${selectMode(projectId, action.id)}</div>`).join('');
+  }
+
+  function editProject(projectId, removable = true) {
+    return `<div class="zone-head"><div><h2>${projectById[projectId].name}</h2><p class="muted small">${counts(projectId)}</p></div>${removable ? `<button type="button" class="danger" data-remove="${projectId}" data-focus="remove-${projectId}">移除项目</button>` : ''}</div>`;
+  }
+
+  function projectEditor() {
+    return `<div class="project-split"><nav class="rail" aria-label="已授权项目"><h3 class="rail-label">可访问的项目</h3><div class="rail-list">${projectIds().map((id) => `<button type="button" class="project-choice" data-select="${id}" data-focus="project-${id}" aria-pressed="${selected === id}">${icon('folder')}<span><strong>${projectById[id].name}</strong><span class="muted">${counts(id)}</span></span></button>`).join('')}</div></nav><section class="detail" aria-label="项目权限">${editProject(selected)}<div class="permission-list"><h3 class="section-label">查询</h3>${permissionRows(selected, '查询', true)}<h3 class="section-label">修改</h3>${permissionRows(selected, '修改', true)}</div></section></div>`;
+  }
+
+  function projectMatrix() {
+    const head = projectIds().map((id) => `<th scope="col">${projectHeading(id)}</th>`).join('');
+    const grouped = ['查询', '修改'].map((group) => `<tr class="group-row"><th colspan="${projectIds().length + 1}">${group}</th></tr>${actions.filter((action) => action.group === group).map((action) => `<tr><th scope="row">${action.name}</th>${projectIds().map((id) => `<td>${selectMode(id, action.id)}</td>`).join('')}</tr>`).join('')}`).join('');
+    return `<div class="zone-head"><h2>权限矩阵</h2><button type="button" class="danger" data-remove="${selected}">移除 ${projectById[selected].name}</button></div><div class="matrix-scroll" tabindex="0" role="region" aria-label="项目权限矩阵"><table class="matrix"><thead><tr><th scope="col">操作</th>${head}</tr></thead><tbody>${grouped}</tbody></table></div>`;
+  }
+
+  function projectHeading(id) {
+    return `<button type="button" class="header-project" data-summary="${id}" data-focus="summary-${id}" aria-pressed="${id === selected}">${projectById[id].name}<span>${counts(id)}</span></button>`;
+  }
+
+  function projectLedger() {
+    return `<div class="zone-head"><h2>可访问的项目</h2><span class="muted small">${projectIds().length} 个项目</span></div><div class="project-ledger">${projectIds().map((id) => `<details class="project-record" data-record="${id}"${opened.has(id) ? ' open' : ''}><summary>${icon('folder')}<strong>${projectById[id].name}</strong><span class="tag">${counts(id)}</span>${icon('chevron', 'angle')}</summary><div class="record-body"><section><h3>查询</h3>${permissionRows(id, '查询')}</section><section><div class="zone-head"><h3>修改</h3><button type="button" class="danger" data-remove="${id}">移除</button></div>${permissionRows(id, '修改')}</section></div></details>`).join('')}</div>`;
+  }
+
+  function operationEditor() {
+    const entry = actionById[selectedAction];
+    const nav = ['查询', '修改'].map((group) => `<h3>${group}</h3>${actions.filter((action) => action.group === group).map((action) => `<button type="button" class="action-choice" data-pick-action="${action.id}" data-focus="action-${action.id}" aria-pressed="${entry.id === action.id}"><strong>${action.name}</strong><span class="muted">${projectIds().filter((id) => mode(id, action.id) !== 'off').length} 个项目</span></button>`).join('')}`).join('');
+    const approval = projectIds().find((id) => mode(id, entry.id) === 'confirm');
+    const example = approval && entry.sample ? `<section class="approval-example"><h3>审批预览</h3><p class="muted small">项目 ${projectById[approval].name} · 等待主人确认</p><p>${entry.sample}</p></section>` : '';
+    return `<div class="operation-layout"><nav class="operation-rail" aria-label="操作权限">${nav}</nav><section class="operation-main"><div class="zone-head"><div><h2>${entry.name}</h2><p class="muted small">${entry.hint}</p></div><button type="button" class="danger" data-remove="${selected}">移除 ${projectById[selected].name}</button></div>${projectIds().map((id) => `<div class="operation-project">${projectHeading(id)}${selectMode(id, entry.id)}</div>`).join('')}${example}</section></div>`;
+  }
+
+  function allChanges() {
+    return [...new Set([...Object.keys(saved), ...projectIds()])].map((id) => ({
+      id, added: !saved[id], removed: !draft[id],
+      operations: actions.map((action) => ({ action, before: saved[id]?.[action.id] ?? 'off', after: mode(id, action.id) })).filter((entry) => entry.before !== entry.after),
+    })).filter((entry) => entry.added || entry.removed || entry.operations.length);
+  }
+
+  function reviewEditor() {
+    const nav = `<nav class="review-nav" aria-label="配置和复核"><button type="button" data-review-step="edit" aria-pressed="${reviewStep === 'edit'}">配置权限</button><button type="button" data-review-step="changes" aria-pressed="${reviewStep === 'changes'}">复核变更</button></nav>`;
+    if (reviewStep === 'edit' && projectIds().length) return nav + projectEditor();
+    if (reviewStep === 'edit') return nav + empty();
+    const changes = allChanges();
+    return nav + `<div class="review-layout"><section><div class="zone-head"><h2>待保存的变更</h2><span class="muted small">${changes.length} 个项目</span></div>${byId('audience').value !== savedAudience ? `<p class="approval-example">调用范围变为「${byId('audience').selectedOptions[0].text}」。</p>` : ''}${changes.length ? changes.map(({id, added, removed, operations}) => `<div class="review-project"><div class="zone-head"><h3>${projectById[id].name}</h3>${added ? '<span class="tag">新增项目</span>' : removed ? '<span class="tag">移除项目</span>' : ''}</div>${operations.map(({action, before, after}) => `<div class="diff-row"><span>${action.name}</span>${pill(before, action)}${icon('arrow')}${pill(after, action)}</div>`).join('')}</div>`).join('') : '<p class="muted">项目权限没有待保存的变更。</p>'}</section><aside class="review-note"><h3>怎么生效</h3><p class="muted small">保存后，每个项目生效各自的权限。「每次确认」仍需要在 Studio 批准单次操作。</p></aside></div>`;
+  }
+
+  function empty() { return '<div class="empty"><h2>还没有可访问的项目</h2><p class="muted">添加项目后，再逐项打开查询或修改权限。</p></div>'; }
+
+  function render() {
+    const focus = document.activeElement?.dataset?.focus;
+    if (!draft[selected]) selected = projectIds()[0];
+    const app = byId('app');
+    app.dataset.view = current.id;
+    app.dataset.theme = fixedTheme ?? current.theme;
+    byId('theme').innerHTML = icon(app.dataset.theme === 'dark' ? 'sun' : 'moon');
+    byId('description').textContent = current.description;
+    for (const button of byId('variants').querySelectorAll('button')) {
+      if (button.dataset.variant === current.id) button.setAttribute('aria-current', 'page');
+      else button.removeAttribute('aria-current');
+    }
+    byId('content').innerHTML = current.id === 'review' ? reviewEditor() : !selected ? empty() :
+      current.id === 'matrix' ? projectMatrix() : current.id === 'ledger' ? projectLedger() : current.id === 'operation' ? operationEditor() : projectEditor();
+    byId('save').disabled = allChanges().length === 0 && byId('audience').value === savedAudience;
+    byId('save-status').textContent = notice || `${projectIds().length} 个可访问项目 · ${allChanges().length} 个项目有变更`;
+    byId('add-project').disabled = projects.every(({ id }) => id in draft);
+    if (focus) byId('content').querySelector(`[data-focus="${focus}"]`)?.focus({ preventScroll: true });
+  }
+
+  function openPicker(show) {
+    byId('project-picker').hidden = !show;
+    byId('add-project').setAttribute('aria-expanded', String(show));
+    if (show) {
+      byId('available-projects').innerHTML = projects.filter(({ id }) => !(id in draft)).map(({ id, name }) => `<option value="${id}">${name}</option>`).join('');
+      byId('available-projects').focus();
+    } else byId('add-project').focus();
+  }
+
+  byId('variants').innerHTML = variants.map(({id, letter, name}) => `<button type="button" data-variant="${id}"><span class="variant-letter">${letter}</span>${name}</button>`).join('');
+  byId('variants').addEventListener('click', (event) => {
+    const button = event.target.closest('[data-variant]');
+    if (!button) return;
+    current = variants.find(({ id }) => id === button.dataset.variant);
+    location.hash = current.id;
+    render();
+  });
+  window.addEventListener('hashchange', () => { const match = variants.find(({ id }) => id === location.hash.slice(1)); if (match && current !== match) { current = match; render(); } });
+  byId('content').addEventListener('click', (event) => {
+    const button = event.target.closest('button');
+    if (!button) return;
+    const { select, summary, pickAction, reviewStep: step, remove } = button.dataset;
+    if (select) selected = select;
+    else if (summary) { selected = summary; notice = `${projectById[summary].name} · ${counts(summary)}`; }
+    else if (pickAction) selectedAction = pickAction;
+    else if (step) reviewStep = step;
+    else if (remove && draft[remove]) { delete draft[remove]; notice = `已从草稿移除 ${projectById[remove].name}`; }
+    else return;
+    render();
+  });
+  byId('content').addEventListener('change', (event) => {
+    const { project, action } = event.target.dataset;
+    if (!project || !action || !draft[project]) return;
+    draft[project][action] = event.target.value;
+    notice = '';
+    render();
+  });
+  byId('content').addEventListener('toggle', (event) => {
+    if (!event.target.isConnected || !event.target.dataset.record) return;
+    const id = event.target.dataset.record;
+    if (event.target.open) opened.add(id);
+    else opened.delete(id);
+  }, true);
+  byId('audience').addEventListener('change', () => { notice = ''; render(); });
+  byId('add-project').addEventListener('click', () => openPicker(byId('project-picker').hidden));
+  byId('cancel-add').addEventListener('click', () => openPicker(false));
+  byId('add-form').addEventListener('submit', (event) => {
+    event.preventDefault();
+    const id = byId('available-projects').value;
+    if (!projectById[id] || draft[id]) return;
+    draft[id] = {};
+    selected = id;
+    opened.add(id);
+    notice = `${projectById[id].name} 已加入，权限待设置。`;
+    if (current.id === 'review') reviewStep = 'edit';
+    openPicker(false);
+    render();
+  });
+  byId('theme').addEventListener('click', () => { fixedTheme = byId('app').dataset.theme === 'dark' ? 'light' : 'dark'; render(); });
+  byId('save').addEventListener('click', () => { saved = structuredClone(draft); savedAudience = byId('audience').value; notice = '演示权限已保存。'; render(); });
+  byId('restore').addEventListener('click', () => {
+    draft = sample(); saved = structuredClone(baseline); selected = 'amo'; selectedAction = 'topic-create';
+    byId('audience').value = savedAudience = 'owner';
+    opened.clear(); opened.add('amo'); reviewStep = 'changes'; notice = ''; render();
+  });
+  render();
+</script>
+</html>

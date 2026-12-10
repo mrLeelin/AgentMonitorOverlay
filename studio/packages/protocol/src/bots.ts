@@ -24,18 +24,40 @@ export interface BotInput {
 
 export interface BotPreferences {
   allowGroupAsk: boolean;
+  /** Opt in to autonomous questions and handoffs with other opted-in local Bots. */
+  allowPeerCollaboration?: boolean;
   /** Older settings default to accepting new Plane work items handed to this Bot. */
   allowPlaneIntake?: boolean;
   /** Maximum concurrently executing Plane jobs. Older settings use DEFAULT_PLANE_BOT_CONCURRENCY. */
   planeConcurrency?: number;
+  /** Absent: automatic intake is off. */
+  autoIntake?: BotAutoIntake;
   inactiveDays: 5 | 7 | 14;
   notifications: { approval: boolean; completed: boolean; failed: boolean };
 }
 
 export const DEFAULT_PLANE_BOT_CONCURRENCY = 2;
 
+/**
+ * 自动接单 (2026-12-10, the user agreed): the Host takes Gorilla cards already assigned to the AMO robot and still in 待办 when they
+ * match every rule set here, into this Bot's default project. Gorilla's robot API lists only cards assigned to the robot, so
+ * "assigned to me" always holds; "created by me" cannot be told, and the requester's name stands in for it. Empty lists match any.
+ * A taken card starts at once like 「交给 AMO Bot…」 (the user chose no extra approval); only the final delivery waits for the person.
+ */
+export interface BotAutoIntake {
+  enabled: boolean;
+  /** Gorilla project ids. Empty: every project the robot can see. */
+  projectIds: string[];
+  /** A card matches when its title contains any of these. */
+  keywords: string[];
+  /** A card matches when its requester's (提单人, the reviewer of the delivery) display name is one of these, ignoring case. */
+  requesters: string[];
+}
+
+export const BOT_AUTO_INTAKE_LIMITS = { projects: 50, keywords: 20, requesters: 20, length: 40 } as const;
+
 export const DEFAULT_BOT_PREFERENCES: BotPreferences = {
-  allowGroupAsk: true, allowPlaneIntake: true, planeConcurrency: DEFAULT_PLANE_BOT_CONCURRENCY, inactiveDays: 5, notifications: { approval: false, completed: false, failed: false },
+  allowGroupAsk: true, allowPeerCollaboration: false, allowPlaneIntake: true, planeConcurrency: DEFAULT_PLANE_BOT_CONCURRENCY, inactiveDays: 5, notifications: { approval: false, completed: false, failed: false },
 };
 
 export interface BotFiles { folder: string; notes: string[] }
@@ -103,10 +125,20 @@ export interface BotSidebarData {
 export type BotDestination = "home" | "new" | { sessionId: Id };
 export interface BotRecipient { botId: Id; destination: BotDestination }
 
+export type BotPeerKind = "question" | "handoff";
+export type BotPeerReplyStage = "accepted" | "progress" | "completed";
+export interface BotPeerRequest {
+  kind: BotPeerKind;
+  senderBotId: Id;
+  senderName: string;
+  /** Correlates messages that were delivered as part of a single peer conversation. */
+  rootRequestId: Id;
+}
+
 /** Display and routing metadata stored with the inbox item, independent of model-visible prose. */
 export type BotLetter =
   | { kind: "mention"; botId: Id; destination: BotDestination; text: string; others?: BotRecipient[] }
-  | { kind: "request" | "reply"; heading: string; text: string };
+  | { kind: "request" | "reply"; heading: string; text: string; peerRequestId?: Id; peerStage?: BotPeerReplyStage };
 
 export interface BotRequest {
   id: Id;
@@ -115,6 +147,8 @@ export interface BotRequest {
   sourceSessionId: Id | null;
   destination: BotDestination;
   sessionId: Id | null;
+  peer?: BotPeerRequest;
+  peerStage?: BotPeerReplyStage;
   taskId?: Id;
   /** First acceptance of the request. taskId/sessionId above continue to identify the Bot conversation. */
   acceptance?: BotLeadOperationReceipt;
@@ -148,6 +182,10 @@ export interface BotGroupPost {
   createdAt: Timestamp;
   /** Absent for messages sent by the person, including older group history. */
   author?: { botId: Id; botName: string };
+  /** Original user post when this message was sent by a group member. */
+  rootPostId?: Id;
+  kind?: BotPeerKind | "mention";
+  mentionFromPostId?: Id;
   replies: BotRequest[];
   dispatchComplete?: boolean;
 }
@@ -168,7 +206,133 @@ export interface BotWebhookEvent {
   result?: string;
 }
 
+/**
+ * 协作流程 (2026-12-10, the user: "除了手机和外部接入，其他都可以实现"): a fixed sequence of Bot stages that the Host
+ * advances, so "测试发现缺陷 → 退回开发 → 修完复验" does not depend on each model deciding whom to contact.
+ */
+export const BOT_FLOW_STAGE_LIMIT = 8;
+export const BOT_FLOW_RETRY_LIMIT = 10;
+export const DEFAULT_BOT_FLOW_RETRIES = 3;
+
+export interface BotFlowStage {
+  id: Id;
+  name: string;
+  botId: Id;
+  /** What this stage must do and what counts as passing. */
+  instructions: string;
+  /** An earlier stage that reworks a failed check. Absent or null: the stage right before this one. */
+  onFail?: Id | null;
+}
+
+export interface BotFlowInput {
+  name: string;
+  /** Project the stage chats work in. Null: each Bot's own default project. */
+  workspaceId: Id | null;
+  stages: BotFlowStage[];
+  /** How many times one stage may be sent back before the run waits for the person (1..BOT_FLOW_RETRY_LIMIT). */
+  maxRetries: number;
+}
+
+export interface BotFlow extends BotFlowInput {
+  id: Id;
+  createdAt: Timestamp;
+  updatedAt: Timestamp;
+}
+
+export type BotFlowOutcome = "passed" | "failed";
+/** start: first stage; next: previous stage passed; rework: a later check failed; recheck: rerun after its rework; retry/nudge: asked again. */
+export type BotFlowStepReason = "start" | "next" | "rework" | "recheck" | "retry" | "nudge";
+
+export interface BotFlowStep {
+  stageId: Id;
+  stageName: string;
+  botId: Id;
+  botName: string;
+  requestId: Id;
+  sessionId: Id | null;
+  reason: BotFlowStepReason;
+  startedAt: Timestamp;
+  endedAt?: Timestamp;
+  outcome?: BotFlowOutcome;
+  report?: string;
+  /** Who settled the stage: the stage Bot through bot_flow_report, or the person from the run card. */
+  resolvedBy?: "bot" | "person";
+  /** Rework reason or the person's note sent with this step; a retry of the step sends it again. */
+  context?: string;
+}
+
+export type BotFlowRunStatus = "running" | "waiting" | "completed" | "stopped";
+
+export interface BotFlowRun {
+  id: Id;
+  flowId: Id;
+  flowName: string;
+  title: string;
+  text: string;
+  workspaceId: Id | null;
+  sourceSessionId: Id | null;
+  /** Stages as they were when the run started; editing the flow later does not change a running one. */
+  stages: BotFlowStage[];
+  maxRetries: number;
+  status: BotFlowRunStatus;
+  stageIndex: number;
+  /** Times each stage was sent back for rework, for display. */
+  returns: Record<Id, number>;
+  /** Consecutive returns per "failingStage>reworkStage" pair, checked against maxRetries; cleared when the failing stage passes. */
+  attempts?: Record<string, number>;
+  steps: BotFlowStep[];
+  /** Why the run waits for the person. */
+  waitingReason?: string;
+  createdAt: Timestamp;
+  updatedAt: Timestamp;
+  endedAt?: Timestamp;
+}
+
+export interface BotFlowStart {
+  /** Client-chosen id that makes retries idempotent. */
+  id: Id;
+  text: string;
+  title?: string;
+}
+
+/**
+ * 主动发现待办 (2026-12-10): what a Bot found worth the person's attention, usually on a 巡视, filed with bot_suggest and
+ * shown on its home page. Adopting prefills `action` into a new chat with the Bot; the person still sends it.
+ */
+export const BOT_SUGGESTION_OPEN_LIMIT = 20;
+export const BOT_SUGGESTION_LINK_LIMIT = 5;
+
+export interface BotSuggestionInput {
+  title: string;
+  /** Why it matters: what the Bot saw. */
+  reason: string;
+  /** What to do, written as the message the person would send the Bot. */
+  action: string;
+  /** URLs or project paths the suggestion is about. */
+  links?: string[];
+}
+
+export interface BotSuggestion extends BotSuggestionInput {
+  id: Id;
+  botId: Id;
+  /** The Bot chat that filed it. */
+  sessionId: Id | null;
+  status: "open" | "adopted" | "dismissed";
+  createdAt: Timestamp;
+  updatedAt: Timestamp;
+}
+
 export interface BotRoutes {
+  "GET /api/bot-flows": { req: void; res: BotFlow[] };
+  "POST /api/bot-flows": { req: BotFlowInput; res: BotFlow };
+  "PUT /api/bot-flows/:id": { req: BotFlowInput; res: BotFlow };
+  "DELETE /api/bot-flows/:id": { req: void; res: { ok: true } };
+  "POST /api/bot-flows/:id/runs": { req: BotFlowStart; res: BotFlowRun };
+  "GET /api/bot-flow-runs": { req: void; res: BotFlowRun[] };
+  "POST /api/bot-flow-runs/:id/stop": { req: void; res: BotFlowRun };
+  "POST /api/bot-flow-runs/:id/resolve": { req: { action: "retry" | "pass"; note?: string }; res: BotFlowRun };
+  "GET /api/bots/:id/suggestions": { req: void; res: BotSuggestion[] };
+  "POST /api/bots/:id/suggestions/:suggestionId/:action": { req: void; res: BotSuggestion };
   "GET /api/bot-skills/shared": { req: void; res: BotSkillRef[] };
   "PUT /api/bot-skills/shared": { req: { skills: BotSkillRef[] }; res: BotSkillRef[] };
   "POST /api/bot-skills/catalog": { req: { profileId?: Id; workspaceId?: Id | null }; res: BotSkillCatalog };

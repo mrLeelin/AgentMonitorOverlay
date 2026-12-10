@@ -1,0 +1,148 @@
+import { useEffect, useId, useState, type FormEvent } from "react";
+import { GORILLA_CHAT_WRITES, type GorillaChatPolicy, type GorillaChatStatus, type GorillaProjectPermissions, type ModelProfile, type Session, type StudioBot, type Workspace } from "@amo-studio/protocol";
+import { call, type HostLink } from "../../host/client.js";
+import { SettingCard, SettingField, SettingSwitch } from "../../settings/SettingField.js";
+import { teamBoardMessage } from "../../teamtasks/SharedTeamBoard.js";
+import { ProjectPermissions } from "./ProjectPermissions.js";
+
+export const chatStateLabel: Record<GorillaChatStatus["state"], string> = {
+  unpaired: "未配对", setup: "待设置权限", paused: "未接收", connecting: "连接中", online: "在线", reconnect: "重连中", expired: "凭据失效",
+};
+
+export function ChatSettings({ link, initialBotId, profiles, workspaces, currentSession, onStatus }: {
+  link: HostLink;
+  initialBotId?: string;
+  profiles: readonly ModelProfile[];
+  workspaces: readonly Workspace[];
+  currentSession?: Session;
+  onStatus(status: GorillaChatStatus): void;
+}) {
+  const id = useId();
+  const [status, setStatus] = useState<GorillaChatStatus>();
+  const [bots, setBots] = useState<StudioBot[]>([]);
+  const [code, setCode] = useState("");
+  const [editing, setEditing] = useState(false);
+  const [replacing, setReplacing] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [draftProjects, setDraftProjects] = useState<GorillaProjectPermissions[]>([]);
+  const [editingPolicy, setEditingPolicy] = useState<GorillaChatPolicy | null>(null);
+  const [botId, setBotId] = useState(initialBotId ?? "");
+  const candidates = bots.filter((bot) => bot.enabled && profiles.some((profile) => profile.id === bot.profileId && ["codex", "claude"].includes(profile.runtime)));
+
+  useEffect(() => {
+    let current = true;
+    let pending = false;
+    const refresh = () => {
+      if (pending) return;
+      pending = true;
+      void call(link, "GET /api/gorilla/chat").then((value) => {
+        if (current) { setStatus(value); onStatus(value); }
+      }, (cause) => { if (current) setError(teamBoardMessage(cause)); }).finally(() => { pending = false; });
+    };
+    refresh();
+    void call(link, "GET /api/bots").then((value) => { if (current) setBots(value); }, (cause) => { if (current) setError(teamBoardMessage(cause)); });
+    const timer = window.setInterval(refresh, 4000);
+    return () => { current = false; window.clearInterval(timer); };
+  }, [link, onStatus]);
+
+  async function update(operation: () => Promise<GorillaChatStatus>, after?: () => void) {
+    setBusy(true);
+    setError("");
+    try {
+      const value = await operation();
+      setStatus(value);
+      onStatus(value);
+      after?.();
+    } catch (cause) { setError(teamBoardMessage(cause)); }
+    finally { setBusy(false); }
+  }
+
+  function savePolicy(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const values = new FormData(event.currentTarget);
+    const audience = values.get("audience");
+    if (audience !== "owner" && audience !== "everyone") return;
+    const read = (name: string) => String(values.get(name) ?? "").trim();
+    const policy: GorillaChatPolicy = {
+      botId: read("botId"), description: read("description"), capabilities: read("capabilities").split(/[,，、]/).map((label) => label.trim()).filter(Boolean),
+      audience, projects: draftProjects, rules: read("rules"),
+    };
+    void update(() => call(link, "PUT /api/gorilla/chat/policy", {}, { ...policy, expectedPolicy: editingPolicy }), () => setEditing(false));
+  }
+
+  const receiving = !!status && ["connecting", "online", "reconnect"].includes(status.state);
+  const pairing = status && (!status.robot || status.state === "expired" || replacing);
+  const policy = status?.policy;
+  return <div className="gorilla-platform-fields" aria-label="机器人聊天设置">
+    <SettingCard title="机器人聊天" extra={status && <span className={`settings-pill${status.state === "online" ? " ok" : ""}`}>{chatStateLabel[status.state]}</span>}>
+      {status?.robot && <SettingField label="猩球机器人"><strong>{status.robot.name}</strong></SettingField>}
+      {pairing && <form className="gorilla-chat-form" onSubmit={(event) => {
+        event.preventDefault();
+        void update(() => call(link, "POST /api/gorilla/chat/pair", {}, { code }), () => { setCode(""); setReplacing(false); setEditing(false); setEditingPolicy(null); setDraftProjects([]); });
+      }}>
+        <label htmlFor={`${id}-pair`}>机器人配对码</label>
+        <div className="gorilla-chat-inline">
+          <input id={`${id}-pair`} className="field" autoComplete="off" spellCheck={false} placeholder="XXXX-XXXX" value={code} onChange={(event) => setCode(event.target.value)} required />
+          <button className="btn-primary small" type="submit" disabled={busy || !code.trim()}>验证连接</button>
+          {replacing && <button className="btn-ghost small" type="button" disabled={busy} onClick={() => { setReplacing(false); setCode(""); }}>取消</button>}
+        </div>
+        <span className="settings-hint">在猩球办公的机器人接入页生成配对码。配对后请设置权限，再上线接收。</span>
+      </form>}
+      {status?.robot && !pairing && (!policy || editing) && <form className="gorilla-chat-form" onSubmit={savePolicy} onInvalidCapture={(event) => {
+        const details = event.target instanceof HTMLElement ? event.target.closest("details") : null;
+        if (details) details.open = true;
+      }}>
+        <label htmlFor={`${id}-audience`}>谁可以叫它</label><select id={`${id}-audience`} name="audience" className="field" defaultValue={editingPolicy?.audience ?? ""} required><option value="">请选择</option><option value="owner">仅我本人</option><option value="everyone">所在的私聊和群里的人</option></select>
+        <ProjectPermissions projects={draftProjects} workspaces={workspaces} busy={busy} onChange={setDraftProjects} />
+        <details className="gorilla-chat-profile" open={!editingPolicy}>
+          <summary>处理 Bot、介绍和能力标签</summary>
+          <div className="gorilla-chat-profile-fields">
+            <label htmlFor={`${id}-bot`}>处理消息的 Studio Bot</label>
+            <select id={`${id}-bot`} name="botId" className="field" value={botId} onChange={(event) => setBotId(event.target.value)} required>
+              <option value="">请选择已启用的 Codex 或 Claude Bot</option>{candidates.map((bot) => <option key={bot.id} value={bot.id}>{bot.name}</option>)}
+            </select>
+            <label htmlFor={`${id}-description`}>一句介绍</label><input id={`${id}-description`} name="description" className="field" placeholder="例如：回答 AmoStudio 的使用问题" defaultValue={editingPolicy?.description} required maxLength={300} />
+            <label htmlFor={`${id}-capabilities`}>能力标签</label><input id={`${id}-capabilities`} name="capabilities" className="field" placeholder="例如：使用答疑、查任务状态" defaultValue={editingPolicy?.capabilities.join("、")} required />
+          </div>
+        </details>
+        <label htmlFor={`${id}-rules`}>额外禁止事项</label><textarea id={`${id}-rules`} name="rules" className="field" rows={2} defaultValue={editingPolicy?.rules} placeholder="例如：不向群里公开客户姓名" maxLength={4000} />
+        <div className="gorilla-chat-inline">
+          <button className="btn-primary small" type="submit" disabled={busy}>保存权限</button>
+          {editing && <button className="btn-ghost small" type="button" onClick={() => setEditing(false)}>取消</button>}
+          <button className="btn-ghost small" type="button" disabled={busy} onClick={() => setReplacing(true)}>重新配对</button>
+        </div>
+      </form>}
+      {!pairing && policy && !editing && <SettingField label={policy.audience === "owner" ? "仅我本人" : "所在的私聊和群里的人"} hint={policy.projects.length ? `已配置 ${policy.projects.length} 个项目的权限` : "仅公开答疑"}>
+        <div className="gorilla-chat-inline">
+          <button className="btn-ghost small" type="button" disabled={busy} onClick={() => { setBotId(policy.botId); setEditingPolicy(policy); setDraftProjects(policy.projects); setEditing(true); }}>编辑权限</button>
+          <button className="btn-ghost small" type="button" disabled={busy} onClick={() => setReplacing(true)}>重新配对</button>
+          <button className={receiving ? "btn-ghost small" : "btn-primary small"} type="button" disabled={busy} onClick={() => void update(() => call(link, "PUT /api/gorilla/chat/reception", {}, { enabled: !receiving }))}>{receiving ? "暂停接收" : "上线接收"}</button>
+        </div>
+      </SettingField>}
+      {(error || status?.error) && <p className="form-error" role="alert">{error || status?.error}</p>}
+    </SettingCard>
+    {status?.robot && <SettingCard title="启动与接收">
+      <SettingField label="随 Studio 启动连接" htmlFor={`${id}-startup`} hint="机器人已上线时，Host 下次启动后恢复接收。">
+        <SettingSwitch id={`${id}-startup`} checked={status.startup} disabled={busy} onChange={(startup) => void update(() => call(link, "PUT /api/gorilla/chat/startup", {}, { startup }))} />
+      </SettingField>
+      {policy && <SettingField label="主人私聊" hint={status.ownerSession ? `已绑定：${status.ownerSession.title}。配对账号的私聊可使用该会话近期文字，收发记录也会显示在这里。` : "绑定后，配对账号的私聊可以使用当前会话近期文字，并在该会话显示收发记录。"}>
+        <div className="gorilla-chat-inline">
+          {currentSession?.kind === "main" && currentSession.runtime !== "remote" && !currentSession.archivedAt && currentSession.id !== status.ownerSession?.id && <button className="btn-ghost small" type="button" disabled={busy} onClick={() => void update(() => call(link, "PUT /api/gorilla/chat/binding", {}, { sessionId: currentSession.id }))}>绑定当前会话</button>}
+          {status.ownerSession && <button className="btn-ghost small" type="button" disabled={busy} onClick={() => void update(() => call(link, "PUT /api/gorilla/chat/binding", {}, { sessionId: null }))}>解除绑定</button>}
+        </div>
+      </SettingField>}
+    </SettingCard>}
+    {!!status?.requests.length && <SettingCard title="待确认的操作">
+      {status.requests.map((request) => <SettingField key={request.id} label={`${GORILLA_CHAT_WRITES[request.operation].name} · ${request.target}`} hint={<span className="gorilla-approval-change">{`${request.workspace} · ${request.actor ?? request.conversation}\n${request.change}`}</span>}>
+        <div className="gorilla-chat-inline">
+          <button className="btn-ghost small" type="button" disabled={busy} onClick={() => void update(() => call(link, "POST /api/gorilla/chat/decisions", {}, { eventId: request.id, approve: false }))}>拒绝</button>
+          <button className="btn-primary small" type="button" disabled={busy} onClick={() => void update(() => call(link, "POST /api/gorilla/chat/decisions", {}, { eventId: request.id, approve: true }))}>确认执行</button>
+        </div>
+      </SettingField>)}
+    </SettingCard>}
+    {!!status?.recent.length && <SettingCard title="最近收到的消息"><div className="settings-card-row"><ul className="gorilla-chat-receipts">
+      {status.recent.map((receipt) => <li key={receipt.id}><details><summary>{receipt.conversation} · {receipt.question.slice(0, 80)}</summary><p>{receipt.question}</p><p>{receipt.reply}</p></details></li>)}
+    </ul></div></SettingCard>}
+  </div>;
+}

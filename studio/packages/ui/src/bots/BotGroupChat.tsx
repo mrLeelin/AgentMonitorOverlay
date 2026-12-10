@@ -94,13 +94,16 @@ function BotGroupChat({ link, group, bots, onOpen }: { link: HostLink; group: Bo
               const mentions = groupMentionNames(post.text, members);
               const byBot = new Map(post.replies.map((reply) => [reply.botId, reply]));
               const author = post.author;
-              const target = post.targetIds[0];
-              const targetName = target && (byBot.get(target)?.botName ?? bots.find((bot) => bot.id === target)?.name);
+              const targetName = post.targetIds.map((id) => byBot.get(id)?.botName ?? bots.find((bot) => bot.id === id)?.name)
+                .filter(Boolean).join("、");
+              const alreadyShown = post.kind === "mention" && posts.some((entry) => entry.id === post.mentionFromPostId);
               return <article key={post.id} className="bot-group-message" data-testid="bot-group-post">
                 <div className={author ? "bot-group-user bot-group-forward" : "bot-group-user"}>
                   {author && <span className="bot-group-forward-label"><BotAvatar name={author.botName} avatar={bots.find((bot) => bot.id === author.botId)?.avatar} size={18} />
-                    {targetName ? `${author.botName} 向 ${targetName} 提问` : `${author.botName} 发出提问`}</span>}
-                  <div className="bot-group-bubble">{mentionSpans(post.text, mentions).map((span, i) => span.mention ? <mark key={i}>{span.text}</mark> : span.text)}</div>
+                    {post.kind === "mention" ? `${author.botName} 提及 ${targetName || "群成员"}`
+                      : targetName ? `${author.botName} 向 ${targetName} ${post.kind === "handoff" ? "交接" : "提问"}`
+                      : `${author.botName} 发出${post.kind === "handoff" ? "交接" : "提问"}`}</span>}
+                  {!alreadyShown && <div className="bot-group-bubble">{mentionSpans(post.text, mentions).map((span, i) => span.mention ? <mark key={i}>{span.text}</mark> : span.text)}</div>}
                   <time dateTime={post.createdAt} title={new Date(post.createdAt).toLocaleString()}>{hours.format(new Date(post.createdAt))}</time>
                 </div>
                 {post.targetIds.map((id) => {

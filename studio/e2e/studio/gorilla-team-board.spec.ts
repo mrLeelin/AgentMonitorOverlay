@@ -3,7 +3,7 @@ import { expect, test } from "@playwright/test";
 import { createServer } from "node:http";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { gorillaBoardSource, planeTicketChatId, type PlaneBotJob, type Session, type Task, type Workspace } from "@amo-studio/protocol";
+import { gorillaBoardSource, planeTicketChatId, type GorillaChatPolicy, type GorillaChatStatus, type PlaneBotJob, type Session, type Task, type Workspace } from "@amo-studio/protocol";
 import { listenInStudioRange } from "@amo-studio/testkit";
 import { launchStudio, screenshot, studioRoot } from "../support/studio.js";
 
@@ -13,11 +13,14 @@ function initGitWorkspace(dir: string) {
   run("commit", "--allow-empty", "-qm", "initial");
 }
 
-test("团队任务设置仅保留单把猩球机器人钥匙并自动保存，彻底移除历史 Plane 入口", async () => {
+test("猩球平台页集中显示团队任务开关、看板钥匙与聊天配对", async () => {
   const studio = await launchStudio();
   try {
     const { page, app } = studio;
     await studio.api("PUT", "/api/settings", { teamTasksEnabled: true });
+    const local = await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("chat-permissions-amo"), name: "AmoStudio" });
+    const other = await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("chat-permissions-other"), name: "JellybeanUnity" });
+    const bot = await studio.api<{ id: string }>("POST", "/api/bots", { name: "聊天演练助手", profileId: "codex-mock", purpose: "测试项目权限", memory: "", enabled: true, workspaceId: null });
     const projects = [
       { id: "pj_fixture_1", name: "叶汉、侯鹏飞" },
       { id: "pj_fixture_2", name: "核心客户端" },
@@ -25,6 +28,7 @@ test("团队任务设置仅保留单把猩球机器人钥匙并自动保存，�
     const keys = ["gbk_fixture_single_01234567890", "gbk_fixture_replacement_09876543210"];
     const names = ["李林的 AMO Studio", "替换后的机器人"];
     let robot: { id: string; name: string } | null = null;
+    let chat: GorillaChatStatus = { robot: null, policy: null, state: "unpaired", startup: true, recent: [], requests: [] };
     const requests: string[] = [];
     const cors = { "access-control-allow-origin": "*" };
     page.on("request", (request) => { const path = new URL(request.url()).pathname; if (path.startsWith("/api/team-board/")) requests.push(path); });
@@ -38,9 +42,30 @@ test("团队任务设置仅保留单把猩球机器人钥匙并自动保存，�
     await page.route("**/api/team-board/gorilla/status", (route) =>
       route.fulfill({ headers: cors, json: { robot, projects: robot ? projects : [], error: "" } }),
     );
+    await page.route("**/api/gorilla/chat", (route) => route.fulfill({ headers: cors, json: chat }));
+    await page.route("**/api/gorilla/chat/pair", (route) => {
+      expect(route.request().postDataJSON()).toEqual({ code: "DEMO-2026" });
+      chat = { ...chat, robot: { name: "聊天演示机器人" }, state: "setup" };
+      return route.fulfill({ headers: cors, json: chat });
+    });
+    await page.route("**/api/gorilla/chat/policy", (route) => {
+      const { expectedPolicy, ...policy } = route.request().postDataJSON() as GorillaChatPolicy & { expectedPolicy: GorillaChatPolicy | null };
+      expect(expectedPolicy).toBeNull();
+      expect(policy.projects).toEqual([
+        { workspaceId: local.id, read: [], write: { "topic-create": "confirm" } },
+        { workspaceId: other.id, read: ["task-read"], write: {} },
+      ]);
+      chat = { ...chat, policy, state: "paused" };
+      return route.fulfill({ headers: cors, json: chat });
+    });
     await page.getByRole("navigation", { name: "范围" }).getByRole("button", { name: "团队任务", exact: true }).click();
     await page.getByRole("button", { name: "团队任务设置", exact: true }).click();
-    const dialog = page.getByRole("dialog", { name: "团队任务设置" });
+    const settings = page.getByRole("dialog", { name: "设置", exact: true });
+    const dialog = settings.locator("[aria-label='团队任务设置']");
+    const nav = settings.getByRole("navigation", { name: "猩球办公平台功能" });
+    const chatTab = nav.getByRole("button", { name: /机器人聊天/ });
+    await expect(chatTab).toBeVisible();
+    await expect.poll(async () => (await nav.boundingBox())!.x < (await dialog.boundingBox())!.x).toBe(true);
 
     // 确认已删除 4 处批注对应元素
     await expect(dialog.getByRole("button", { name: "历史 猩球工单" })).toHaveCount(0);
@@ -88,8 +113,44 @@ test("团队任务设置仅保留单把猩球机器人钥匙并自动保存，�
     await dialog.getByRole("button", { name: "更新钥匙" }).click();
     await expect(dialog.getByText(names[1]!, { exact: true })).toBeVisible();
     await expect(dialog.getByText(names[0]!, { exact: true })).toHaveCount(0);
-    await dialog.getByRole("button", { name: "关闭", exact: true }).click();
-    await expect(page.getByRole("button", { name: "团队任务设置", exact: true })).toBeFocused();
+    await chatTab.click();
+    await expect(settings.getByLabel("机器人配对码")).toBeVisible();
+    await expect(settings.getByLabel("机器人钥匙")).toBeHidden();
+    await screenshot(app, "studio", "gorilla-platform-chat-pairing", page);
+    await settings.getByLabel("机器人配对码").fill("DEMO-2026");
+    await settings.getByRole("button", { name: "验证连接", exact: true }).click();
+    await expect(settings.getByLabel("处理消息的 Studio Bot")).toBeVisible();
+    await settings.getByLabel("处理消息的 Studio Bot").selectOption(bot.id);
+    await settings.getByLabel("一句介绍").fill("测试多项目助手");
+    await settings.getByLabel("能力标签").fill("任务答疑、专题协作");
+    await settings.getByLabel("谁可以叫它").selectOption("owner");
+    const permissions = settings.getByRole("region", { name: "项目权限" });
+    async function addProject(workspace: Workspace) {
+      await permissions.getByRole("button", { name: "添加项目" }).click();
+      await permissions.getByLabel("本地项目").selectOption(workspace.id);
+      await permissions.getByRole("button", { name: "加入", exact: true }).click();
+    }
+    await addProject(local);
+    await expect(permissions.getByLabel("创建专题")).toHaveValue("off");
+    await permissions.getByLabel("创建专题").selectOption("confirm");
+    await addProject(other);
+    await expect(permissions.getByLabel("创建专题")).toHaveValue("off");
+    await permissions.getByLabel("查看任务状态").selectOption("allow");
+    await permissions.getByRole("navigation", { name: "授权项目" }).getByRole("button", { name: /AmoStudio/ }).click();
+    await expect(permissions.getByLabel("创建专题")).toHaveValue("confirm");
+    await expect(permissions.getByLabel("查看任务状态")).toHaveValue("off");
+    await permissions.evaluate((element) => { const panel = element.closest(".settings-page-content"); if (panel) panel.scrollTop = 0; });
+    await screenshot(app, "studio", "gorilla-project-permissions-a", page);
+    await settings.getByRole("button", { name: "保存权限", exact: true }).click();
+    await expect(settings.getByRole("button", { name: "上线接收", exact: true })).toBeVisible();
+    await nav.getByRole("button", { name: /团队任务/ }).click();
+    const feature = settings.getByTestId("feature-teamtasks");
+    await feature.uncheck();
+    await expect.poll(() => studio.api("GET", "/api/settings")).toMatchObject({ teamTasksEnabled: false });
+    await expect(dialog.getByText(names[1]!, { exact: true })).toBeVisible();
+    await feature.check();
+    await expect.poll(() => studio.api("GET", "/api/settings")).toMatchObject({ teamTasksEnabled: true });
+    await settings.getByRole("button", { name: "关闭设置", exact: true }).click();
     expect(requests.filter((path) => path.startsWith("/api/team-board/gorilla/")).every((path) => ["/api/team-board/gorilla/status", "/api/team-board/gorilla/connect"].includes(path))).toBe(true);
     expect(requests.some((path) => path.startsWith("/api/team-board/plane/work-items") || path === "/api/team-board/plane")).toBe(false);
     await expect(studio.api("GET", "/api/team-board/gorilla/dispatch")).rejects.toThrow(/404/);

@@ -2,7 +2,7 @@ import { GORILLA_SOURCE_PREFIX, gorillaProjectFromSource, TASK_DESCRIPTION_MAX, 
 import type { FeatureHost } from "../../core/feature.js";
 import { HostError, textPage } from "../../core/shared.js";
 import { planeManagedMemberVersion, planeManagedScope } from "../../store/plane-bot.js";
-import { gorillaCardUrl, gorillaQuestionComment, gorillaQuestionConfirming, gorillaQuestionReply, gorillaReviewer, toWorkItemDetail, type GorillaCardDetail, type GorillaTeamBoard } from "./gorilla-board.js";
+import { gorillaCardUrl, gorillaQuestionComment, gorillaQuestionConfirming, gorillaQuestionReply, gorillaReviewer, toWorkItemDetail, type GorillaCardDetail, type GorillaTeamBoard } from "../gorilla/board.js";
 
 type Link = { task_id: string; server: string; account: string; ticket_id: string; plane_context: string | null };
 type PlaneContext = Pick<PlaneWorkItemDetail, "number" | "title" | "creator" | "creatorAvatarUrl">;

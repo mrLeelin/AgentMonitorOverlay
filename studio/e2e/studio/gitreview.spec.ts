@@ -64,12 +64,16 @@ test("Review follows the active session's worktree", async () => {
   });
   await page.getByTestId("task-card").filter({ hasText: "工作树 Review" }).click();
   await expect(page.getByTestId("session-worktree")).toBeVisible();
+  const sessionChanges = page.getByTestId("task-session-changes");
+  await expect(sessionChanges).toHaveAttribute("title", /当前会话没有已记录的文件改动.*工作树/);
   const opened = app.waitForEvent("window");
-  await page.getByTestId("task-review").click();
+  await sessionChanges.click();
   const review = await opened;
   await expect(review.getByRole("button", { name: "工作树改动" })).toHaveAttribute("aria-pressed", "true");
   await expect(review.getByTestId("review-file")).toHaveText([/worktree-only\.txt/]);
   await expect(review.locator(".gr-line.add")).toContainText("worktree checkout");
+  await page.getByTestId("task-review").click();
+  await expect(review.getByTestId("review-file")).toHaveText([/worktree-only\.txt/]);
   await expect(review.getByTestId("review-draft-count")).toHaveText("草稿批注 0 条");
   await screenshot(app, "studio", "review-session-worktree", review, "review");
 

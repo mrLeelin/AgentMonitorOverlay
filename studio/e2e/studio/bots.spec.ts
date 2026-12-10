@@ -2,7 +2,7 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { defaultScript } from "@amo-studio/testkit";
-import type { BotGroup, BotGroupPost, BotLeadOperationReceipt, BotRequest, DecisionRequest, DutyState, Session, SessionItem, StudioBot, Task, Topic } from "@amo-studio/protocol";
+import { DEFAULT_BOT_PREFERENCES, type BotGroup, type BotGroupPost, type BotLeadOperationReceipt, type BotRequest, type DecisionRequest, type DutyState, type Session, type SessionItem, type StudioBot, type Task, type Topic } from "@amo-studio/protocol";
 import { launchStudio, screenshot, type Studio } from "../support/studio.js";
 import { firstSession, project, resultIn, submitMessage } from "../support/bot-lead-local.js";
 
@@ -17,6 +17,35 @@ async function openBotsWorkbench(page: Page) {
   await page.getByRole("button", { name: "Bot 选项", exact: true }).click();
   await page.getByRole("menuitem", { name: "打开 Bots 工作台" }).click();
 }
+
+test("Bot sidebar keeps a finished reply unread until its chat is opened", async () => {
+  const own = studio = await launchStudio({ mockScript: () => ({ kind: "text", text: "这条回复已完成。", waitMs: 1800 }) });
+  const bot = await own.api<StudioBot>("POST", "/api/bots", { name: "小企鹅", avatar: "mascot:A1", purpose: "验证聊天回复", memory: "", profileId: "codex-mock", workspaceId: null, enabled: true });
+  const nav = own.page.getByTestId("bots-nav");
+  const row = nav.getByRole("button", { name: bot.name, exact: true });
+  await expect(row).toHaveAccessibleDescription("空闲");
+  const home = await own.api<Session>("POST", `/api/bots/${bot.id}/home`, {});
+  await row.click();
+  await expect(own.page.getByTestId("bot-workspace")).toBeVisible();
+  await expect(row).toHaveAccessibleDescription("空闲");
+  await submitMessage(own, home.id, "请回复。");
+  await expect(row).toHaveAccessibleDescription("工作中");
+  await own.page.getByRole("button", { name: /全部任务/ }).click();
+  await expect(row).toHaveAccessibleDescription("有新回复");
+  await own.page.getByRole("button", { name: "深色模式", exact: true }).click();
+  await screenshot(own.app, "studio", "bots-unread-reply", own.page);
+  const fold = nav.getByRole("button", { name: "Bots", exact: true });
+  await fold.click();
+  await expect(fold.getByTitle("有未读 Bot 或群组")).toBeVisible();
+  await fold.click();
+  await own.page.reload();
+  await expect(row).toHaveAccessibleDescription("有新回复");
+  await row.click();
+  await expect(own.page.getByTestId("msg-agent").getByText("这条回复已完成。", { exact: true })).toBeVisible();
+  await expect(row).toHaveAccessibleDescription("空闲");
+  await fold.click();
+  await expect(fold.getByTitle("有未读 Bot 或群组")).toHaveCount(0);
+});
 
 test("Bot sidebar distinguishes active orders, human requests and submitted results", async () => {
   const own = studio = await launchStudio();
@@ -356,7 +385,7 @@ test("Bot reception settings show and save message and Plane intake independentl
   await capacity.fill("3");
   await capacity.press("Enter");
   await expect.poll(async () => (await studio!.api<StudioBot[]>("GET", "/api/bots")).find((row) => row.id === bot.id)?.preferences?.planeConcurrency).toBe(3);
-  await expect(settings.getByText("暂未开放", { exact: true })).toBeVisible();
+  await expect(settings.getByRole("switch", { name: "自动接单", exact: true })).toBeVisible();
   await page.evaluate(() => document.documentElement.setAttribute("data-theme", "light"));
   await screenshot(app, "studio", "bots-reception-light", page);
 
@@ -392,7 +421,7 @@ test("Bot reception settings show and save message and Plane intake independentl
   await expect(reception).toBeInViewport({ ratio: 1 });
   await expect(messages).toBeInViewport({ ratio: 1 });
   await expect(intake).toBeInViewport({ ratio: 1 });
-  await expect(settings.getByText("暂未开放", { exact: true })).toBeInViewport({ ratio: 1 });
+  await expect(settings.getByRole("switch", { name: "自动接单", exact: true })).toBeInViewport({ ratio: 1 });
   await screenshot(app, "studio", "bots-reception-narrow", page);
 
   await intake.uncheck();
@@ -852,6 +881,115 @@ test("group Bots see peer replies and ask another runtime to answer in the same 
   await expect(returned.getByText("收到了，谢谢。", { exact: true })).toBeVisible({ timeout: 25_000 });
 });
 
+test("opted-in Bots follow group mentions, contact a peer in private and receive the result", async () => {
+  let developerId = "";
+  const own = studio = await launchStudio({ mockScript: (req) => {
+    if (req.lastUserText.includes("请安排缺陷修复") && !req.afterToolOutput) {
+      return defaultScript({ ...req, lastUserText: `[[mcp: bot_contact ${JSON.stringify({ botId: developerId, kind: "handoff", text: "修复缺陷并给出证据" })}]]` });
+    }
+    if (req.lastUserText.includes("【Bot 协作交接】")) return { kind: "text", text: "已复核并修复，回归通过。" };
+    if (req.lastUserText.includes("【Bot 回信】")) return { kind: "text", text: "已收到开发搭档的回归结果。" };
+    if (req.lastUserText.includes("【来自 开发搭档 的群内提问】")) return { kind: "text", text: "收到 @开发搭档 的复核，已归档结果。" };
+    if (req.lastUserText.includes("【来自 测试搭档 的群内提问】")) return { kind: "text", text: "@测试搭档 我已看过缺陷。" };
+    if (req.lastUserText.includes("【本条用户消息】\n请在群里分派")) return { kind: "text", text: "请 @开发搭档 核对这个缺陷。\n\n`@其他搭档`" };
+    return { kind: "text", text: "正在联系开发搭档。" };
+  } });
+  const { page, app } = own;
+  const base = { memory: "", workspaceId: null, enabled: true, profileId: "codex-mock", purpose: "核对并处理缺陷",
+    preferences: { ...DEFAULT_BOT_PREFERENCES, allowPeerCollaboration: true } };
+  const tester = await own.api<StudioBot>("POST", "/api/bots", { ...base, name: "测试搭档", preferences: DEFAULT_BOT_PREFERENCES });
+  const developer = await own.api<StudioBot>("POST", "/api/bots", { ...base, name: "开发搭档" });
+  const other = await own.api<StudioBot>("POST", "/api/bots", { ...base, name: "其他搭档" });
+  developerId = developer.id;
+  await openBotsWorkbench(page);
+  await page.getByRole("button", { name: "管理 Bots", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "设置", exact: true });
+  const settings = dialog.getByTestId("studio-bots-settings");
+  await settings.getByRole("group", { name: "Bot 列表" }).getByRole("button", { name: tester.name, exact: true }).click();
+  await settings.getByRole("navigation", { name: "Bot 设置分区" }).getByRole("button", { name: "访问与技能", exact: true }).click();
+  const peerSetting = settings.getByRole("switch", { name: "允许 Bot 主动协作" });
+  await expect(peerSetting).not.toBeChecked();
+  await peerSetting.check();
+  await expect.poll(async () => (await own.api<StudioBot[]>("GET", "/api/bots")).find((bot) => bot.id === tester.id)?.preferences?.allowPeerCollaboration).toBe(true);
+  await screenshot(app, "studio", "bots-peer-collaboration-setting", page);
+  await dialog.getByRole("button", { name: "关闭设置" }).click();
+  const group = await own.api<BotGroup>("POST", "/api/bot-groups", { name: "缺陷协作", memberIds: [tester.id, developer.id, other.id] });
+  const home = await own.api<Session>("POST", `/api/bots/${tester.id}/home`, {});
+  await submitMessage(own, home.id, "请安排缺陷修复");
+  await expect.poll(async () => (await own.api<BotRequest[]>("GET", `/api/bot-requests?sourceSessionId=${home.id}`))[0]?.result)
+    .toBe("已复核并修复，回归通过。");
+  const nav = page.getByTestId("bots-nav");
+  await nav.getByRole("button", { name: tester.name, exact: true }).click();
+  await expect(page.getByText("已收到开发搭档的回归结果。", { exact: true })).toBeVisible();
+  await screenshot(app, "studio", "bots-private-handoff", page);
+
+  const posts = `/api/bot-groups/${group.id}/posts`;
+  await own.api("POST", posts, { id: "peer-mentions", text: "请在群里分派", targetIds: [tester.id] });
+  await nav.getByRole("button", { name: group.name, exact: true }).click();
+  const chat = page.getByRole("region", { name: "Bot 群组" });
+  await expect(chat.getByRole("region", { name: "开发搭档的回复" }).getByText("@测试搭档 我已看过缺陷。", { exact: true })).toBeVisible();
+  await expect(chat.getByRole("region", { name: "测试搭档的回复" }).getByText("收到 @开发搭档 的复核，已归档结果。", { exact: true })).toBeVisible();
+  const records = await own.api<BotGroupPost[]>("GET", posts);
+  expect(records).toHaveLength(3);
+  expect(records[0]).toMatchObject({ rootPostId: "peer-mentions", targetIds: [tester.id], author: { botId: developer.id } });
+  expect(records[1]).toMatchObject({ rootPostId: "peer-mentions", targetIds: [developer.id], author: { botId: tester.id } });
+  await screenshot(app, "studio", "bots-autonomous-group-mention", page);
+});
+
+test("a collaboration flow configured in settings sends a failed check back for rework and finishes after the recheck", async () => {
+  const report = (text: string, outcome: "passed" | "failed", summary: string) => {
+    const runId = /流程编号：(\S+)/u.exec(text)?.[1] ?? "";
+    const step = Number(/step 为 (\d+)/u.exec(text)?.[1] ?? -1);
+    return `[[mcp: bot_flow_report ${JSON.stringify({ runId, step, outcome, report: summary })}]]`;
+  };
+  const own = studio = await launchStudio({ mockScript: (req) => {
+    if (req.afterToolOutput) return { kind: "text", text: "已回报本阶段结论。" };
+    const text = req.lastUserText;
+    if (text.includes("阶段「开发」")) return defaultScript({ ...req, lastUserText: report(text, "passed", text.includes("【退回原因】") ? "补了登出时的状态清理，单测通过" : "修了空指针，单测通过") });
+    if (text.includes("阶段「测试」")) return defaultScript({ ...req, lastUserText: text.includes("【复验】") ? report(text, "passed", "按原步骤复验通过") : report(text, "failed", "退出登录再进入仍白屏") });
+    return { kind: "text", text: "好的。" };
+  } });
+  const { page, app } = own;
+  const base = { memory: "", workspaceId: null, enabled: true, profileId: "codex-mock" };
+  const developer = await own.api<StudioBot>("POST", "/api/bots", { ...base, name: "开发搭档", purpose: "修复缺陷并自测" });
+  const tester = await own.api<StudioBot>("POST", "/api/bots", { ...base, name: "测试搭档", purpose: "复现缺陷并回归" });
+  await openBotsWorkbench(page);
+  await page.getByRole("button", { name: "管理 Bots", exact: true }).click();
+  const settings = page.getByRole("dialog", { name: "设置", exact: true });
+  const flows = settings.getByRole("region", { name: "协作流程" });
+  await flows.getByRole("button", { name: "新建流程" }).click();
+  const editor = page.getByRole("dialog", { name: "新建协作流程" });
+  await editor.getByRole("textbox", { name: "流程名称" }).fill("修缺陷");
+  await editor.getByRole("combobox", { name: "第 1 阶段的 Bot" }).selectOption({ label: developer.name });
+  await editor.getByRole("textbox", { name: "第 1 阶段的要求" }).fill("修复并写清自测证据");
+  await editor.getByRole("combobox", { name: "第 2 阶段的 Bot" }).selectOption({ label: tester.name });
+  await editor.getByRole("textbox", { name: "第 2 阶段的要求" }).fill("按复现步骤回归");
+  await screenshot(app, "studio", "bots-flow-editor", page);
+  await editor.getByRole("button", { name: "保存流程" }).click();
+  await expect(flows.getByText("开发（开发搭档） → 测试（测试搭档）", { exact: true })).toBeVisible();
+  await screenshot(app, "studio", "bots-flow-settings", page);
+  await settings.getByRole("button", { name: "关闭设置" }).click();
+
+  await page.getByTestId("bots-nav").getByRole("button", { name: developer.name, exact: true }).click();
+  const workspace = page.getByTestId("bot-workspace");
+  await workspace.getByRole("button", { name: "启动流程" }).click();
+  const start = page.getByRole("dialog", { name: "启动协作流程" });
+  await start.getByRole("textbox", { name: "任务说明" }).fill("登录后白屏，修好并回归。");
+  await start.getByRole("button", { name: "启动", exact: true }).click();
+  const card = page.getByRole("dialog", { name: "流程：登录后白屏，修好并回归。" });
+  await expect(card.getByText("修缺陷 · 已完成", { exact: false })).toBeVisible({ timeout: 30_000 });
+  await expect(card.getByRole("list", { name: "阶段进度" }).getByText("退回 1 次")).toBeVisible();
+  const steps = card.getByRole("list", { name: "经过" }).getByRole("listitem");
+  await expect(steps).toHaveCount(4);
+  await expect(steps.nth(1)).toContainText("退出登录再进入仍白屏");
+  await expect(steps.nth(2)).toContainText("退回修改");
+  await expect(steps.nth(3)).toContainText("复验");
+  await screenshot(app, "studio", "bots-flow-run", page);
+  await card.getByRole("button", { name: "打开聊天" }).first().click();
+  await expect(card).toHaveCount(0);
+  await expect(page.getByText("协作流程「修缺陷」· 开发", { exact: false }).first()).toBeVisible();
+});
+
 test("the group and Bot context menus apply their actions in the sidebar and settings", async () => {
   studio = await launchStudio({ taskSidebar: false });
   const { page, app } = studio;
@@ -1076,4 +1214,72 @@ test("the sidebar creates a blank Bot and previews templates, links and imported
   await pickMockModel(blank);
   await blank.getByRole("button", { name: "创建", exact: true }).click();
   await expect(page.getByTestId("bots-nav").getByRole("button", { name: "发布复核", exact: true })).toBeVisible();
+});
+
+test("a patrol files suggestions with clues on the Bot home page, where they can be adopted into a new chat or dismissed", async () => {
+  const titles = ["补写发布说明", "清理过期的调试日志"];
+  const patrols: string[] = [];
+  const own = studio = await launchStudio({ mockScript: (req) => {
+    if (req.afterToolOutput) return { kind: "text", text: "已提交建议。" };
+    const text = req.lastUserText;
+    if (!text.includes("【巡视线索】")) return { kind: "text", text: "好的。" };
+    const title = titles[patrols.length] ?? "多余的建议";
+    patrols.push(text);
+    return defaultScript({ ...req, lastUserText: `[[mcp: bot_suggest ${JSON.stringify({ title, reason: `巡视时发现：${title}。`, action: `请${title}，改完告诉我改了哪些文件。`, links: ["studio/CHANGELOG.md", "https://example.com/release"] })}]]` });
+  } });
+  const { page, app } = own;
+  const workspace = await project(own, "巡视项目");
+  writeFileSync(join(own.workspace("巡视项目"), "draft.txt"), "draft\n", "utf8");
+  const bot = await own.api<StudioBot>("POST", "/api/bots", { name: "巡视助手", purpose: "定期检查项目", memory: "", profileId: "codex-mock", workspaceId: workspace.id, enabled: true });
+  const duty = await own.api<DutyState>("POST", "/api/duty/items", { title: "巡视助手 · 巡视", enabled: false, schedule: { every: 4 * 3600 }, action: { kind: "bot", botId: bot.id, prompt: "巡视一下项目。" } });
+  const patrol = duty.items.find((item) => item.action.kind === "bot" && item.action.botId === bot.id && item.action.job !== "memory")!;
+  const suggestions = () => own.api<{ id: string; title: string }[]>("GET", `/api/bots/${bot.id}/suggestions`);
+  const ended = async () => (await own.api<DutyState>("GET", "/api/duty")).runs.filter((entry) => entry.itemId === patrol.id && entry.endedAt).length;
+  // A run ends when the Bot's turn does; the next one may only start after that.
+  const runPatrol = async () => {
+    const before = await ended();
+    await own.api("POST", `/api/duty/items/${patrol.id}/run`);
+    await expect.poll(ended).toBe(before + 1);
+  };
+  for (const count of [1, 2]) {
+    await runPatrol();
+    await expect.poll(async () => (await suggestions()).length).toBe(count);
+  }
+  // The patrol message carries the clues the Host already had: here the project's uncommitted file, fenced as data.
+  expect(patrols[0]).toContain("巡视一下项目。");
+  expect(patrols[0]).toContain("draft.txt");
+  expect(patrols[0]).toContain("<<<线索开始>>>");
+  // The second patrol knows what is already waiting, so it does not file the same thing under another title.
+  expect(patrols[1]).toContain(`- ${titles[0]}`);
+
+  await page.getByTestId("bots-nav").getByRole("button", { name: bot.name, exact: true }).click();
+  const home = page.getByTestId("bot-workspace");
+  const section = home.locator("details").filter({ has: page.locator("summary", { hasText: "建议" }) });
+  const adopted = section.getByRole("article", { name: titles[0] });
+  const dismissed = section.getByRole("article", { name: titles[1] });
+  await expect(adopted).toContainText("巡视时发现：补写发布说明。");
+  await expect(adopted).toContainText("studio/CHANGELOG.md");
+  await expect(dismissed).toBeVisible();
+  // What 采纳 would prefill can be read on the card first.
+  await adopted.locator("summary", { hasText: "建议做法" }).click();
+  await expect(adopted).toContainText("请补写发布说明，改完告诉我改了哪些文件。");
+  await screenshot(app, "studio", "bots-suggestions", page);
+
+  await dismissed.getByRole("button", { name: "忽略", exact: true }).click();
+  await expect(dismissed).toHaveCount(0);
+  const adoptedId = (await suggestions()).find((entry) => entry.title === titles[0])!.id;
+  await adopted.getByRole("button", { name: "采纳", exact: true }).click();
+  const input = page.getByRole("textbox", { name: "聊天消息", exact: true });
+  await expect(input).toContainText("请补写发布说明，改完告诉我改了哪些文件。");
+  await expect(input).toContainText("studio/CHANGELOG.md");
+  await screenshot(app, "studio", "bots-suggestion-adopted", page);
+  expect(await suggestions()).toEqual([]);
+  // A second adopt (another window, a late click) is refused instead of prefilling it again.
+  await expect(own.api("POST", `/api/bots/${bot.id}/suggestions/${adoptedId}/adopt`)).rejects.toThrow(/已经采纳过了/);
+  // A suggestion the person handled is not filed again on the next patrol, and the patrol is told so.
+  patrols.length = 0;
+  await runPatrol();
+  expect(patrols).toHaveLength(1);
+  expect(patrols[0]).toContain("两周内采纳或忽略过");
+  expect(await suggestions()).toEqual([]);
 });

@@ -1,5 +1,5 @@
 import { useEffect, useId, useState, type ReactNode } from "react";
-import { DEFAULT_BOT_PREFERENCES, DEFAULT_PLANE_BOT_CONCURRENCY, defaultBotPermission, type BotFiles, type BotInput, type BotPreferences, type BotSkillRef, type DutyItem, type Session, type StateSnapshot, type StudioBot } from "@amo-studio/protocol";
+import { BOT_AUTO_INTAKE_LIMITS, DEFAULT_BOT_PREFERENCES, DEFAULT_PLANE_BOT_CONCURRENCY, defaultBotPermission, isCommon, type BotAutoIntake, type BotFiles, type BotInput, type BotPreferences, type BotSkillRef, type DutyItem, type GorillaRobotStatus, type Session, type StateSnapshot, type StudioBot } from "@amo-studio/protocol";
 import { IconAgent, IconCheck, IconChevronRight, IconClock, IconEdit, IconEnvironment, IconGlobe, IconPeople, IconPlan, IconPlus, IconRead, IconShield, IconThink, IconTrash } from "../chat/icons.js";
 import { setDuty, useDuty } from "../duty/duty.js";
 import { call, type HostLink } from "../host/client.js";
@@ -30,7 +30,7 @@ export function BotPreference({ label, hint, checked, disabled, onChange }: { la
   </label>;
 }
 
-export function BotReceptionSettings({ draft, enabled, disabled, supportsPlane = true, change }: { draft: BotInput; enabled: boolean; disabled: boolean; supportsPlane?: boolean; change: ChangeBotDraft }) {
+export function BotReceptionSettings({ link, state, draft, enabled, disabled, supportsPlane = true, change }: { link: HostLink; state: StateSnapshot; draft: BotInput; enabled: boolean; disabled: boolean; supportsPlane?: boolean; change: ChangeBotDraft }) {
   const preferences = draft.preferences ?? DEFAULT_BOT_PREFERENCES;
   const acceptsPlane = preferences.allowPlaneIntake !== false;
   const limit = preferences.planeConcurrency ?? DEFAULT_PLANE_BOT_CONCURRENCY;
@@ -62,11 +62,80 @@ export function BotReceptionSettings({ draft, enabled, disabled, supportsPlane =
           aria-invalid={!valid} disabled={disabled} value={editedLimit ?? limit} onChange={(event) => setEditedLimit(event.currentTarget.value)}
           onBlur={saveLimit} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); saveLimit(); } }} />
       </label>
-      <div className="bot-preference bot-reception-unavailable">
-        <span><strong>自动接单</strong><small className="settings-hint">由符合条件的工单触发接单。</small></span>
-        <small>暂未开放</small>
-      </div>
+      <BotAutoIntakeSettings link={link} draft={draft} state={state} disabled={disabled || !supportsPlane || !acceptsPlane || !draft.enabled}
+        blocked={!supportsPlane || !acceptsPlane || !draft.enabled} change={change} />
     </section>
+  </div>;
+}
+
+const splitWords = (text: string) => [...new Set(text.split(/[,，、;；\n]+/u).map((word) => word.trim()).filter(Boolean))];
+
+function BotAutoIntakeSettings({ link, draft, state, disabled, blocked, change }: { link: HostLink; draft: BotInput; state: StateSnapshot; disabled: boolean; blocked: boolean; change: ChangeBotDraft }) {
+  const preferences = draft.preferences ?? DEFAULT_BOT_PREFERENCES;
+  const rules: BotAutoIntake = preferences.autoIntake ?? { enabled: false, projectIds: [], keywords: [], requesters: [] };
+  const [status, setStatus] = useState<GorillaRobotStatus>();
+  const [keywords, setKeywords] = useState<string>();
+  const [requesters, setRequesters] = useState<string>();
+  const workspace = state.workspaces.find((entry) => entry.id === draft.workspaceId && !entry.archivedAt);
+  const hasProject = !!workspace && !isCommon(workspace);
+  const off = disabled || !hasProject;
+  // Only a usable switch needs the robot and its projects; a blocked one should not call Gorilla each time the tab opens.
+  useEffect(() => {
+    if (off) return;
+    let live = true;
+    void call(link, "GET /api/team-board/gorilla/status").then((value) => { if (live) setStatus(value); },
+      () => { if (live) setStatus({ robot: null, projects: [], error: "读不到猩球连接状态。" }); });
+    return () => { live = false; };
+  }, [link, off]);
+  const save = (next: Partial<BotAutoIntake>) => change("preferences", { ...preferences, autoIntake: { ...rules, ...next } });
+  const saveWords = (field: "keywords" | "requesters", text: string | undefined, reset: (value: undefined) => void) => {
+    if (text === undefined) return;
+    const words = splitWords(text).slice(0, BOT_AUTO_INTAKE_LIMITS[field]).map((word) => word.slice(0, BOT_AUTO_INTAKE_LIMITS.length));
+    if (words.join("\n") !== rules[field].join("\n")) save({ [field]: words });
+    reset(undefined);
+  };
+  const hint = blocked ? "开启「接收 猩球工单」并保持接收消息后才能使用。"
+    : !hasProject ? "请先在「运行配置」给此 Bot 选一个默认项目，自动接的单在那里开工。"
+    : status && !status.robot ? "请先在「团队任务设置」连接猩球机器人钥匙。"
+    : `猩球上派给 AMO 机器人、还在待办的工单，符合下面全部条件就自动交给此 Bot，在「${workspace!.name}」开工；最后的交付仍要你验收。`;
+  const projects = status?.projects ?? [];
+  // When the robot cannot be read, every saved project would look gone; unticking them then would lose the rules.
+  const listed = !!status?.robot && !status.error;
+  const missing = listed ? rules.projectIds.filter((id) => !projects.some((project) => project.id === id)) : [];
+  const unlimited = !rules.projectIds.length && !rules.keywords.length && !rules.requesters.length;
+  const wordField = (field: "keywords" | "requesters", label: string, placeholder: string, edited: string | undefined, setEdited: (value: string | undefined) => void) => {
+    const words = edited === undefined ? [] : splitWords(edited);
+    const over = words.length > BOT_AUTO_INTAKE_LIMITS[field] ? `最多 ${BOT_AUTO_INTAKE_LIMITS[field]} 项，多出的不会保存。`
+      : words.some((word) => word.length > BOT_AUTO_INTAKE_LIMITS.length) ? `每项最多 ${BOT_AUTO_INTAKE_LIMITS.length} 个字，超出的部分不会保存。` : "";
+    return <label className="bot-auto-intake-field">
+      <span>{label}</span>
+      <input className="field" aria-label={label} placeholder={placeholder} disabled={off} value={edited ?? rules[field].join("，")} aria-invalid={!!over}
+        onChange={(event) => setEdited(event.currentTarget.value)} onBlur={() => saveWords(field, edited, setEdited)}
+        onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); saveWords(field, edited, setEdited); } }} />
+      {over && <small className="form-error" role="alert">{over}</small>}
+    </label>;
+  };
+  return <div className="bot-auto-intake">
+    <BotPreference label="自动接单" hint={hint} checked={rules.enabled && !off} disabled={off} onChange={(enabled) => save({ enabled })} />
+    {rules.enabled && !off && <div className="bot-auto-intake-rules" aria-label="自动接单条件" role="group">
+      <fieldset className="bot-auto-intake-projects">
+        <legend>猩球项目<small className="settings-hint">都不选表示机器人能看到的全部项目。</small></legend>
+        {!status ? <small className="settings-hint">正在读取项目…</small> : !projects.length && !missing.length
+          ? <small className={status.error ? "form-error" : "settings-hint"}>{status.error || "机器人还看不到任何项目。"}</small>
+          : <>{projects.map((project) => <label key={project.id} className="bot-auto-intake-project">
+            <input type="checkbox" checked={rules.projectIds.includes(project.id)} disabled={off}
+              onChange={(event) => save({ projectIds: event.currentTarget.checked ? [...rules.projectIds, project.id] : rules.projectIds.filter((id) => id !== project.id) })} />
+            {project.name}
+          </label>)}
+          {missing.map((id) => <label key={id} className="bot-auto-intake-project" title="机器人现在看不到这个项目">
+            <input type="checkbox" checked disabled={off} onChange={() => save({ projectIds: rules.projectIds.filter((entry) => entry !== id) })} />
+            {id}（看不到了）
+          </label>)}</>}
+      </fieldset>
+      {wordField("keywords", "标题关键词", "标题包含任一关键词才接，用逗号分隔；留空不限", keywords, setKeywords)}
+      {wordField("requesters", "提单人", "提单人（验收人）的显示名是其中之一才接，用逗号分隔；留空不限", requesters, setRequesters)}
+      {unlimited && <p className="bot-auto-intake-warning" role="note">三项都没填：机器人能看到的所有项目里，派给它的待办单都会自动交给此 Bot 开工。</p>}
+    </div>}
   </div>;
 }
 
@@ -105,7 +174,7 @@ export function BotSettingsOverview({ bot, draft, state, shared, chats, open }: 
       <OverviewRow label="长期未活动" value={inactive ? `已超过 ${preferences.inactiveDays} 天` : `${preferences.inactiveDays} 天`} open={() => open("automation")} />
     </section>
     <section className="bot-settings-card"><h4>访问与技能</h4>
-      <OverviewRow label="谁可以提问" value={preferences.allowGroupAsk ? "你及同群 Bot" : "自己"} open={() => open("access")} />
+      <OverviewRow label="谁可以提问" value={preferences.allowPeerCollaboration ? "允许协作的本机 Bot" : preferences.allowGroupAsk ? "你及同群 Bot" : "自己"} open={() => open("access")} />
       <OverviewRow label="技能" value={`${shared?.length ?? 0} 项共有 · ${draft.skills?.length ?? 0} 项专用`} open={() => open("access")} />
       <OverviewRow label="连接器" value="Webhook" open={() => open("access")} />
     </section>
@@ -208,7 +277,7 @@ export function BotWorkspaceSettingsOverview({ botId, link, draft, state, shared
       <h4>访问权限</h4>
       <div className="bot-workspace-settings-group">
         <WorkspaceSettingsRow label="连接器" icon={<IconGlobe />} value="Webhook" onOpen={onConnectors ?? access} />
-        <WorkspaceSettingsRow label="谁可以提问" icon={<IconPeople />} value={preferences.allowGroupAsk ? "你及同群 Bot" : "自己"} onOpen={access} />
+        <WorkspaceSettingsRow label="谁可以提问" icon={<IconPeople />} value={preferences.allowPeerCollaboration ? "允许协作的本机 Bot" : preferences.allowGroupAsk ? "你及同群 Bot" : "自己"} onOpen={access} />
         <WorkspaceSettingsRow label="技能" icon={<IconRead />} value={`${shared?.length ?? 0} 项共有 · ${draft.skills?.length ?? 0} 项专用`} onOpen={access} />
       </div>
     </section>

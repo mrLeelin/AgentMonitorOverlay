@@ -6,7 +6,7 @@
 
 ## 结论
 
-左栏「团队任务」在 Electron 网页视图中加载猩球办公原页，跟随 Studio 的实际明暗主题。原页禁止跨站 iframe，独立网页视图使用猩球的官方登录及独立浏览会话。拖动、编辑、评论和分配负责人按猩球账号的原有权限执行。「查看原单」用项目和任务 ID 打开原页详情。「团队任务设置」仅管理唯一一把猩球机器人钥匙，验证后自动保存到 Windows 凭据管理器并展示已授权看板；历史 Plane 看板入口与界面代码已删除。 [猩球办公接入说明](https://workbench.dxx.cn/ai/api/board/files/BOARD.md) · [内嵌网页实现](../packages/app/src/team-gorilla-view.ts) · [猩球办公 Host 接入](../packages/host/src/features/teamtasks/gorilla-board.ts) · [团队任务设置](../packages/ui/src/teamtasks/GorillaSettingsDialog.tsx)
+左栏「团队任务」在 Electron 网页视图中加载猩球办公原页，跟随 Studio 的实际明暗主题。独立网页视图使用猩球的官方登录及独立浏览会话。拖动、编辑、评论和分配负责人按猩球账号的原有权限执行。「查看原单」用项目和任务 ID 打开原页详情。「团队任务设置」打开「设置 → 平台接入 → 猩球办公 → 团队任务」，可开关左栏入口及管理看板机器人钥匙。验证通过的钥匙自动保存到 Windows 凭据管理器，同时展示已授权看板。 [猩球办公接入说明](https://workbench.dxx.cn/ai/api/board/files/BOARD.md) · [内嵌网页实现](../packages/app/src/platforms/gorilla/board-view.ts) · [猩球办公 Host 接入](../packages/host/src/features/gorilla/board.ts) · [团队任务设置](../packages/ui/src/platforms/gorilla/BoardSettings.tsx)
 
 右键卡片选择「交给 AMO Bot…」后，若尚未连接猩球机器人钥匙则先引导连接并自动衔接；已连接时直接打开标准两步「交给 Bot」向导（`PlaneBotIntakeDialog`），按单选择接单机器人、本地 Git 项目、起始分支与是否开启独立工作树（不记忆全局接单绑定、取消后台自动查收）。点击「开始接单」前由 Host 校验卡片、机器人和 Git 基准，再以猩球网页登录身份更新原单负责人，最后接入 `PlaneBotJobs` 领单、建主控专题、在 Bots 侧栏与工单页展示并在人工验收后提交猩球待验收。 [猩球看板宿主页面](../packages/ui/src/teamtasks/NativeGorillaBoard.tsx) · [Bot 工单后端](../packages/host/src/features/teamtasks/plane-bot-jobs.ts)
 
@@ -23,7 +23,7 @@
 - 同一张卡一次只在原单上问一个问题，前一个答完才发下一个；否则第二个问题的评论会截断第一个问题的回复范围。
 - 发评论前，在最后一次读卡之后再确认一次提问还有效、Host 没停，避免提问已被回答时还发出评论。Host 关闭时第一步就停轮询。
 - 旧 Plane 原单的提问通道已随历史 Plane 接入一起删除（2026-12-09 用户确认不保留）。
-- 定时读卡片用共用的 `TeamBoardPoller`（`packages/host/src/features/teamtasks/team-board-poller.ts`）：防重入、Host 停止时退出、一轮失败不影响下一轮。一轮还在跑时，定时器这次直接跳过，只有新提问触发的刷新才补跑一轮，避免读卡慢时一轮接一轮停不下来。以后自动接单（`my_tasks`、`next_task`）也注册到它上面，这次不做。
+- 定时读卡片用共用的 `TeamBoardPoller`（`packages/host/src/features/teamtasks/team-board-poller.ts`）：防重入、Host 停止时退出、一轮失败不影响下一轮。一轮还在跑时，定时器这次直接跳过，只有新提问触发的刷新才补跑一轮，避免读卡慢时一轮接一轮停不下来。以后自动接单（`my_tasks`、`next_task`）也注册到它上面，这次不做。2026-12-10 自动接单作为它的 `bot-auto-intake` pass 实现，规则按 Bot 配置，见 [studio-bots.md](studio-bots.md) 的「自动接单」。
 - 2026-12-09 只读核对过真实接口：`get_task` 返回 `card.requester { id, name }`、`card.createdBy { id, kind, name }`，评论的 `author { id, kind, name }` 和 `createdAt`（ISO 字符串）；`POST tasks/{id}/comments` 接受 `{ text, mentions: [id] }`。 [猩球办公接入说明](https://workbench.dxx.cn/ai/api/board/files/BOARD.md)
 
 ## 猩球办公已开放的能力
@@ -41,7 +41,7 @@
 ## 建议的验证顺序
 
 1. **会话级接入。** 用一个测试项目和一把限定项目的机器人钥匙。将猩球 MCP 配到 AMO「设置 → MCP」，并验证 `list_projects`、`list_tasks`、`get_task` 的可见范围，再手动指派一张测试单，跑一遍领单、报进度、待验收、打回、重新提交、人通过。AMO 的 MCP 请求头凭据由 Windows 凭据管理器保存。当前 Codex 会话报告不支持会话级 MCP 开关，配置须全局启用，并在 Codex app-server 下次启动时加载。 [设置页实现](../packages/ui/src/settings/SettingsDialog.tsx#L63) · [凭据写入](../packages/host/src/features/mcp/service.ts#L424) · [猩球办公接入说明](https://workbench.dxx.cn/ai/api/board/files/BOARD.md)
-2. **原生团队任务入口。** 登录猩球办公后操作内嵌看板。从已关联的 AMO 任务打开原单时，根据项目和工单 ID 直接定位详情。 [猩球看板页面](../packages/ui/src/teamtasks/NativeGorillaBoard.tsx) · [原单关联](../packages/host/src/features/teamtasks/gorilla-board.ts)
+2. **原生团队任务入口。** 登录猩球办公后操作内嵌看板。从已关联的 AMO 任务打开原单时，根据项目和工单 ID 直接定位详情。 [猩球看板页面](../packages/ui/src/teamtasks/NativeGorillaBoard.tsx) · [原单关联](../packages/host/src/features/gorilla/board.ts)
 3. **Bot 接单。** 在猩球看板右键一张待办卡片，选择「交给 AMO Bot…」，在向导里选择接单机器人、本地项目、起始分支和是否使用独立工作树。检查原单负责人和状态、Bots 工单页及主控专题，再在 AMO 工程验收通过后确认猩球原单进入待验收。 [派工实现](../packages/host/src/features/teamtasks/plane-bot-jobs.ts) · [猩球办公接入说明](https://workbench.dxx.cn/ai/api/board/files/BOARD.md)
 
 

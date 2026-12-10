@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import type { GorillaBoardReference } from "@amo-studio/protocol";
 import { call, type HostLink } from "../host/client.js";
-import "./gorilla-board.css";
+import "../platforms/gorilla/board.css";
 
 export function LocalGorillaTask({ link, taskId, onOpen }: { link: HostLink; taskId: string; onOpen?(reference: GorillaBoardReference): void }) {
   const [reference, setReference] = useState<GorillaBoardReference | null>(null);

@@ -89,16 +89,17 @@ export const botsView: ViewDef<"bots"> = {
   render: (view, { link, state, data, online, setView }) => {
     const openChat = (taskId: string, sessionId?: string, botId?: string) => setView({ kind: "task", taskId, ...(sessionId ? { sessionId } : {}), back: { ...view, ...(botId ? { botId } : {}) }, ...(botId ? { botWorkspace: botId } : {}), nav: Date.now() });
     if (view.chat && view.botId) return <BotConversationStart key={`${view.botId}:${view.chat}:${view.nav ?? 0}`} link={link} botId={view.botId}
-      tasks={state.tasks} mode={view.chat} initialText={view.initialText} online={online} onOpen={(bot, session) => setView(botConversationView(bot, session))} />;
+      tasks={state.tasks} workspaces={state.workspaces} mode={view.chat} initialText={view.initialText} online={online} onOpen={(bot, session) => setView(botConversationView(bot, session))} onOpenTask={openChat} />;
     return view.groupId ? <BotGroupPage link={link} id={view.groupId} onOpen={openChat} onBack={() => setView({ kind: "bots" })} />
       : <BotsWorkbench link={link} state={state} decisions={data.openDecisions} botId={view.botId} online={online} onCanvas={(topicId, taskId, attention) => setView(leadCanvasView(topicId, taskId, attention, view))}
         onPick={(botId) => setView({ kind: "bots", botId })} onNewChat={(botId) => setView({ kind: "bots", botId, chat: "new", nav: Date.now() })} onGroup={(groupId) => setView({ kind: "bots", groupId })} onOpen={openChat} />;
   },
 };
 
-function BotConversationStart({ link, botId, tasks, mode, initialText, online, onOpen }: {
-  link: HostLink; botId: string; tasks: StateSnapshot["tasks"]; mode: "empty-home" | "new"; initialText?: string; online?: boolean;
+function BotConversationStart({ link, botId, tasks, workspaces, mode, initialText, online, onOpen, onOpenTask }: {
+  link: HostLink; botId: string; tasks: StateSnapshot["tasks"]; workspaces: StateSnapshot["workspaces"]; mode: "empty-home" | "new"; initialText?: string; online?: boolean;
   onOpen(bot: StudioBot, session: Session): void;
+  onOpenTask(taskId: string): void;
 }) {
   const bot = useBots(link).find((item) => item.id === botId);
   const archivedTaskId = tasks.find((task) => task.id === bot?.taskId && task.archivedAt)?.id;
@@ -144,7 +145,7 @@ function BotConversationStart({ link, botId, tasks, mode, initialText, online, o
       </div>
     </div>
   </div>;
-  return <BotWorkspaceChat link={link} bot={bot} online={online} initialText={initialText} onOpen={(session) => onOpen(bot, session)} />;
+  return <BotWorkspaceChat link={link} bot={bot} online={online} initialText={initialText} workspaces={workspaces} onOpenTask={onOpenTask} onOpen={(session) => onOpen(bot, session)} />;
 }
 
 function openSettings(page: "bots" | "duty") {

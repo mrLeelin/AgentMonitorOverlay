@@ -39,6 +39,8 @@ import type { Session } from "@amo-studio/protocol";
 import { IconAgent, IconCheck, IconChevronRight, IconEnvironment, IconPlan, IconSearch, IconShield, IconTerminal, IconX } from "../chat/icons.js";
 import { PageActionsSlot } from "./PageActions.js";
 import { SettingCard, SettingField, SettingSwitch } from "./SettingField.js";
+import { GorillaPlatformSettings } from "../platforms/gorilla/PlatformSettings.js";
+import type { GorillaSettingsTarget } from "../platforms/gorilla/navigation.js";
 
 const GROUPS = [
   { id: "general", label: "通用", icon: IconPlan },
@@ -65,10 +67,11 @@ const PAGES = [
   { id: "mcp", group: "tools", layout: "wide", label: "MCP", keywords: "服务 工具 stdio HTTP 本机配置" },
   { id: "skills", group: "tools", layout: "wide", label: "技能展览", keywords: "技能 Skills Agent 全局 项目 发现 来源 目录 Codex Claude ClawHub skills.sh" },
   { id: "bots", group: "tools", layout: "split", label: "Bots", keywords: "Bot 机器人 审核员 主聊天 记忆 技能 共有技能 专用技能 插件 启用 群组 模板 链接 Webhook" },
+  { id: "gorilla", group: "tools", layout: "split", label: "平台接入", keywords: "猩球办公 团队任务 看板 接单 聊天 机器人 配对码 钥匙" },
   { id: "git-editor", group: "tools", layout: "form", label: "Git 编辑器", keywords: "程序 路径 自动 检测 打开方式 Fork Sourcetree" },
   { id: "duty", group: "tools", layout: "wide", label: "值守", keywords: "调度 定时 任务 自动" },
   { id: "network", group: "advanced", layout: "form", label: "网络", keywords: "连接 代理 proxy HTTP SOCKS 连通性" },
-  { id: "features", group: "advanced", layout: "form", label: "功能开关", keywords: "开关 命令行 Windows 适配 中转 确认 自动发送 团队任务 猩球原单" },
+  { id: "features", group: "advanced", layout: "form", label: "功能开关", keywords: "开关 命令行 Windows 适配 中转 确认 自动发送" },
   { id: "experimental", group: "advanced", layout: "form", label: "测试功能", keywords: "实验 开关 开发 界面 dev UI" },
   { id: "data", group: "maintenance", layout: "wide", label: "数据管理", keywords: "归档 恢复 删除 清理 自动删除 保留天数" },
   { id: "worktrees", group: "maintenance", layout: "wide", label: "工作树管理", keywords: "Git worktree 工作树设置 位置 远程分支 子模块 分支命名 前缀 自动清理 释放时间 目录 占用 删除 工单 回收" },
@@ -109,7 +112,7 @@ function matchedKeyword(page: (typeof PAGES)[number], terms: readonly string[]):
 }
 
 /** Settings defaults to all groups open for fast scanning while allowing independent collapse; search temporarily previews matches. */
-export function SettingsDialog({ link, state, settings, page: startPage, startBotId, startWorktreeProject, onClose, onOpenRemote, onOpenBotChat, onOpenTask }: { link: HostLink; /** The window's live snapshot (值守's forms offer its tasks, projects and models). */ state: StateSnapshot; settings: StudioSettings | null; /** Opens on this page. */ page?: SettingsPage; startBotId?: string; startWorktreeProject?: string; onClose(): void; /** 远程 left 设置 for a page of its own (2026-10-29): the line on 界面 opens it. */ onOpenRemote?: () => void; onOpenBotChat?: (session: Session) => void; onOpenTask?: (taskId: string, sessionId?: string) => void }) {
+export function SettingsDialog({ link, state, settings, page: startPage, startBotId, startWorktreeProject, gorillaTarget, gorillaSessionId, onGorillaConnected, onClose, onOpenRemote, onOpenBotChat, onOpenTask }: { link: HostLink; /** The window's live snapshot (值守's forms offer its tasks, projects and models). */ state: StateSnapshot; settings: StudioSettings | null; /** Opens on this page. */ page?: SettingsPage; startBotId?: string; startWorktreeProject?: string; gorillaTarget?: GorillaSettingsTarget; gorillaSessionId?: string; onGorillaConnected?: GorillaSettingsTarget["onConnected"]; onClose(): void; /** 远程 left 设置 for a page of its own (2026-10-29): the line on 界面 opens it. */ onOpenRemote?: () => void; onOpenBotChat?: (session: Session) => void; onOpenTask?: (taskId: string, sessionId?: string) => void }) {
   const [selectedPage, setPage] = useState<SettingsPage>(startPage ?? lastPage);
   const [expanded, setExpanded] = useState<Set<SettingsGroup>>(() => {
     const next = new Set(lastExpanded);
@@ -370,7 +373,8 @@ export function SettingsDialog({ link, state, settings, page: startPage, startBo
                     </SettingCard>
                   )}
                   {page === "common" && <FolderAccessSection link={link} />}
-                  {page === "features" && <FeaturesSection link={link} disabled={settings?.disabledFeatures ?? []} teamTasksEnabled={settings?.teamTasksEnabled} teamAutoSend={settings?.teamAutoSend ?? false} shellHelp={settings?.shellHelp ?? true} />}
+                  {page === "features" && <FeaturesSection link={link} disabled={settings?.disabledFeatures ?? []} teamAutoSend={settings?.teamAutoSend ?? false} shellHelp={settings?.shellHelp ?? true} />}
+                  {page === "gorilla" && <GorillaPlatformSettings link={link} teamTasksEnabled={settings?.teamTasksEnabled} target={gorillaTarget} onConnected={onGorillaConnected} profiles={state.profiles} workspaces={state.workspaces} currentSession={state.sessions.find((session) => session.id === gorillaSessionId)} />}
                   {page === "experimental" && (
                     <>
                       <ExperimentalSection link={link} on={settings?.experimentalFeatures ?? []} />

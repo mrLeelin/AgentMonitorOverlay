@@ -13,7 +13,7 @@ import { useScrollOnSend, useTranscriptView } from "../chat/prefs.js";
 import { chatEnterAction, NEWLINE_SHORTCUTS, PRIMARY_ENTER_LABELS, primaryEnterKey, sendChord, useEnterMode, useFollowupMode, useNewlineShortcut } from "../chat/inputPrefs.js";
 import { IconArrowDown, IconArrowUp, IconStop } from "../chat/icons.js";
 import { sessionStats, type ApprovalItem } from "../chat/turns.js";
-import { useAttachments } from "../attach/useAttachments.js";
+import { restoreMessageDraft, useAttachments } from "../attach/useAttachments.js";
 import { AttachmentInput } from "../attach/AttachmentInput.js";
 import type { ResourceInputHandle } from "../attach/ResourceInput.js";
 import { resourceMessage } from "../attach/inlineResources.js";
@@ -53,6 +53,7 @@ import { BotConversation, useBotRequests, withBotReplies } from "../bots/BotRequ
 import type { LeadDirectory } from "../bots/LeadAppointment.js";
 import { TranscriptBots } from "../bots/BotAvatar.js";
 import { BotChatEmpty } from "../bots/BotWorkspaceChat.js";
+import { LocalBotTicket, ticketDraftText, type LocalBotTicketSeed } from "../bots/LocalBotTicket.js";
 import { ContextMenu } from "../lib/ContextMenu.js";
 import type { StudioBot } from "@amo-studio/protocol";
 
@@ -64,12 +65,22 @@ const DRAFT_SAVE_MS = 400;
 const SEND_SLOW_MS = 3000;
 const SEND_GIVE_UP_MS = 30_000;
 
+function readTicketPassage() {
+  const selection = window.getSelection();
+  if (!selection || selection.isCollapsed) return null;
+  const owner = (node: Node | null) => (node instanceof Element ? node : node?.parentElement)?.closest<HTMLElement>("[data-item-id]");
+  const item = owner(selection.anchorNode);
+  const text = selection.toString().trim();
+  return item && item === owner(selection.focusNode) && text ? { id: item.dataset.itemId, text } : null;
+}
+
 interface ThreadProps {
   link: HostLink;
   leadDirectory?: LeadDirectory;
   leadReadOnly?: boolean;
   lockPermission?: boolean;
   messageAction?: React.ContextType<typeof BotConversation>["messageAction"];
+  localTicketBot?: StudioBot;
   bots: readonly StudioBot[];
   botsEnabled: boolean;
   botBlock?: string;
@@ -130,12 +141,15 @@ interface ThreadProps {
 
 
 /** Conversation of one session plus its composer. */
-export function Thread({ link, bots, botsEnabled, botBlock, emptyBot, botChat = false, composerNotice, presets, session, firstMessage, profile, profiles = [], subsessionNotes = [], tasks = [], sessions = [], projects, items, annotations, annotationRefs, model, busy, onApprove, onJump, onSend, onInterrupt, onDelivery, onSaveAnnotation, onEditAnnotation, onDeleteAnnotation, onBookmark, initialScroll, atPassage = false, onError, decisions = [], remote, leadDirectory, leadReadOnly, lockPermission, messageAction }: ThreadProps) {
+export function Thread({ link, bots, botsEnabled, botBlock, emptyBot, botChat = false, composerNotice, presets, session, firstMessage, profile, profiles = [], subsessionNotes = [], tasks = [], sessions = [], projects, items, annotations, annotationRefs, model, busy, onApprove, onJump, onSend, onInterrupt, onDelivery, onSaveAnnotation, onEditAnnotation, onDeleteAnnotation, onBookmark, initialScroll, atPassage = false, onError, decisions = [], remote, leadDirectory, leadReadOnly, lockPermission, messageAction, localTicketBot }: ThreadProps) {
   const scroller = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
   const [atBottom, setAtBottom] = useState(true);
   // The composer's text, kept per session across switching and restarts (sessionDraft.ts).
   const sessionId = session?.id ?? null;
+  const [ticket, setTicket] = useState<(LocalBotTicketSeed & { sessionId: string | null; clearDraft?: string })>();
+  const [ticketMenu, setTicketMenu] = useState<{ x: number; y: number; sessionId: string | null; seed: LocalBotTicketSeed }>();
+  const [ticketPassage, setTicketPassage] = useState<{ at: ContentRect; text: string; sessionId: string | null }>();
   const [held, setHeld] = useState(() => ({ id: sessionId, text: readSessionDraft(sessionId) }));
   const draft = held.id === sessionId ? held.text : readSessionDraft(sessionId);
   // Kept a moment after typing stops, not on every key (2026-10-20: each key read, sorted and wrote every session's
@@ -215,7 +229,8 @@ export function Thread({ link, bots, botsEnabled, botBlock, emptyBot, botChat = 
     return () => { current = false; };
   }, [link, selectedBotId, sessionId]);
   // `/` opens commands and skills; `$` completes skill mentions at the caret.
-  const slash = useSlashCommands({ link, session, text: draft, setText: setDraft, actions: mentions.actions, onComplete: (caret) => requestAnimationFrame(() => input.current?.setSelectionRange(caret, caret)), onRun: (command, args) => void runCommand(command, args) });
+  const ticketActions = localTicketBot && !botBlock && session?.writer === "workbench" ? [{ name: "开工单", description: "创建本地工单", select: () => openTicket({}, /^\s*\/开?工?单?\s*$/u.test(draft) ? draft : undefined) }, ...mentions.actions] : mentions.actions;
+  const slash = useSlashCommands({ link, session, text: draft, setText: setDraft, actions: ticketActions, onComplete: (caret) => requestAnimationFrame(() => input.current?.setSelectionRange(caret, caret)), onRun: (command, args) => void runCommand(command, args) });
   const chat = useChatSettings(link);
   const suggestionItem = useMemo(() => latestSuggestionItem(items), [items]);
   const [dismissedSuggestionId, setDismissedSuggestionId] = useState<string | null>(null);
@@ -434,6 +449,10 @@ export function Thread({ link, bots, botsEnabled, botBlock, emptyBot, botChat = 
   const attachHold = attach.uploading ? "图片上传中…" : attach.failed ? "有图片上传失败，移除后再发送" : "";
   const referring = !isRevising && (annotationRefs?.list.length ?? 0) > 0;
   const canSend = !readOnly && !blocked && !attachHold && (!!draft.trim() || (!attach.empty && !isRevising) || referring);
+  const canOpenTicket = !!localTicketBot && !!leadDirectory && !readOnly && !blocked;
+  function openTicket(seed: LocalBotTicketSeed = {}, clearDraft?: string) {
+    if (canOpenTicket) setTicket({ ...seed, sessionId, clearDraft });
+  }
   const activeSuggestion =
     suggestionItem &&
     dismissedSuggestionId !== suggestionItem.id &&
@@ -496,6 +515,8 @@ export function Thread({ link, bots, botsEnabled, botBlock, emptyBot, botChat = 
   async function send(action: "send" | "opposite" | "now" = "send") {
     const text = draft.trim();
     if (!canSend) return;
+    const converted = canOpenTicket && !isRevising ? ticketDraftText(text) : null;
+    if (converted) { openTicket({ text: converted }, draft); return; }
     const bots = mentions.bots(text);
     if (bots.length && sessionId && !remote) {
       if (sendingBot) return;
@@ -657,15 +678,33 @@ ${d}` : restored));
             }
           }}
           onMouseDown={(e) => {
-            if (!inBubble(e.target)) setBar(null);
+            if (!inBubble(e.target)) { setBar(null); setTicketPassage(undefined); }
+          }}
+          onContextMenu={(event) => {
+            if (event.defaultPrevented || !canOpenTicket) return;
+            const target = event.target as HTMLElement;
+            if (target.closest("button, a, [role=link]")) return;
+            const id = target.closest<HTMLElement>("[data-item-id]")?.dataset.itemId;
+            const item = conversationItems.find((entry) => entry.id === id && entry.sessionId === sessionId);
+            if (item?.type !== "user" && item?.type !== "agent" || item.type === "agent" && item.streaming) return;
+            const selected = readTicketPassage();
+            const plain = item.type === "user" ? splitRoleUpdate(splitHandoffContext(item.text).text).text : item.markdown;
+            const text = selected?.id === item.id ? selected.text : item.type === "user" ? restoreMessageDraft(plain, item.images ?? []) : plain;
+            const source = selected?.id !== item.id && item.type === "user" && item.fromPerson && !item.botLetter && !item.queuedFromDevice && !item.relayFromSessionId && !item.queueCancelled && item.delivery !== "expired"
+              ? { kind: "user-message" as const, sessionId: item.sessionId, messageId: item.id } : undefined;
+            if (!text.trim()) return;
+            event.preventDefault();
+            setTicketMenu({ x: event.clientX, y: event.clientY, sessionId, seed: { text, source } });
           }}
           onMouseUp={(e) => {
             if (inBubble(e.target) || e.button !== 0) return;
             // After the browser has settled the selection.
             requestAnimationFrame(() => {
               const anchor = readSelection(sources);
-              const at = anchor && selectionRect();
+              const selected = !anchor && canOpenTicket ? readTicketPassage() : null;
+              const at = (anchor || selected) && selectionRect();
               setBar(anchor && at && !bubble ? { anchor, at } : null);
+              setTicketPassage(selected && at && !bubble ? { at, text: selected.text, sessionId } : undefined);
             });
           }}
           onMouseMove={(e) => {
@@ -753,6 +792,7 @@ ${d}` : restored));
                 setBar(null);
               }}
               onCopy={() => void copyText(bar.anchor.quote)}
+              onOpenTicket={canOpenTicket ? () => { openTicket({ text: bar.anchor.quote }); setBar(null); window.getSelection()?.removeAllRanges(); } : undefined}
               {...(onBookmark
                 ? {
                     onBookmark: () => {
@@ -764,6 +804,10 @@ ${d}` : restored));
                 : {})}
             />
           )}
+          {canOpenTicket && ticketPassage && ticketPassage.sessionId === sessionId && !bar && !bubble && <SelectionBar
+            scroller={scroller} at={ticketPassage.at} canQuote={false} onOpenTicket={() => {
+              openTicket({ text: ticketPassage.text }); setTicketPassage(undefined); window.getSelection()?.removeAllRanges();
+            }} />}
           {bubble && (
             <AnnotationBubble
               key={bubble.kind === "edit" ? bubble.annotation.id : `${bubble.anchor.itemId}:${bubble.anchor.start}`}
@@ -913,7 +957,7 @@ ${d}` : restored));
             <MentionList mentions={mentions} />
             <SlashMenu slash={slash} />
             <div className="chat-bar">
-              <SessionOptionsBar link={link} session={session} attach={attach} composerDisabled={readOnly} profile={profile} profiles={profiles} presets={presets} disabled={readOnly || isRemote} tasks={tasks} sessions={sessions} projects={projects ?? []} botChat={botChat} lockPermission={lockPermission} onSwitchSession={onJump} />
+              <SessionOptionsBar link={link} session={session} attach={attach} composerDisabled={readOnly} profile={profile} profiles={profiles} presets={presets} disabled={readOnly || isRemote} tasks={tasks} sessions={sessions} projects={projects ?? []} botChat={botChat} lockPermission={lockPermission} onSwitchSession={onJump} onOpenTicket={canOpenTicket ? () => openTicket() : undefined} />
               <div className="chat-send-actions">
                 <span
                   className="composer-hint"
@@ -1006,6 +1050,13 @@ ${d}` : restored));
           }}
         />
       )}
+      {canOpenTicket && ticketMenu && ticketMenu.sessionId === sessionId && <ContextMenu at={ticketMenu} label="工单操作" onClose={() => setTicketMenu(undefined)}>
+        <button type="button" role="menuitem" autoFocus onClick={() => { openTicket(ticketMenu.seed); setTicketMenu(undefined); setBar(null); setTicketPassage(undefined); window.getSelection()?.removeAllRanges(); }}>用这段内容开工单</button>
+      </ContextMenu>}
+      {localTicketBot && leadDirectory && ticket && ticket.sessionId === sessionId && <LocalBotTicket key={sessionId} directory={leadDirectory} bot={localTicketBot} workspaceId={session?.workspaceId ?? null} seed={ticket}
+        onClose={() => setTicket(undefined)} onCreated={() => {
+          if (ticket.clearDraft !== undefined) setDraft((current) => current === ticket.clearDraft ? "" : current);
+        }} />}
     </>
   );
 }

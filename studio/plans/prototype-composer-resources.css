@@ -1,0 +1,18 @@
+.resource-list { display: flex; flex-wrap: wrap; gap: 6px; max-height: 126px; overflow: auto; padding: 2px; }
+.resource-list[hidden] { display: none; }
+.resource-editor { display: grid; gap: 7px; padding: 1px; border-radius: 8px; }
+[data-resource-drop] { outline: 2px dashed var(--accent); outline-offset: 3px; }
+.resource-chip { display: flex; align-items: center; min-width: 0; max-width: 100%; border: 1px solid var(--edge); border-radius: 6px; background: var(--chrome, var(--card)); }
+.resource-item { display: flex; align-items: center; gap: 6px; min-width: 0; padding: 4px 7px; color: var(--text); font-size: 12px; text-decoration: none; }
+a.resource-item:hover { text-decoration: underline; text-underline-offset: 3px; }
+.resource-item img { width: 23px; height: 23px; flex: none; border-radius: 3px; object-fit: cover; }
+.resource-kind { flex: none; font-size: 11px; color: var(--muted); }
+.resource-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.resource-remove { position: relative; width: 25px; height: 25px; flex: none; padding: 0; border: 0; border-radius: 4px; background: transparent; color: var(--muted); }
+.resource-remove:hover { background: var(--selected, var(--inset)); }
+.resource-remove::before, .resource-remove::after { content: ''; width: 9px; height: 1px; position: absolute; top: 50%; left: 50%; background: currentColor; }
+.resource-remove::before { transform: translate(-50%, -50%) rotate(45deg); }
+.resource-remove::after { transform: translate(-50%, -50%) rotate(-45deg); }
+.resource-tools { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; color: var(--muted); font-size: 12px; }
+.resource-add { padding: 4px 8px; border: 1px solid var(--edge); border-radius: 6px; background: transparent; color: var(--text); }
+.resource-add:hover { background: var(--selected, var(--inset)); }

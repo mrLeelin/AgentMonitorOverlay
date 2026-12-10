@@ -14,9 +14,11 @@ interface Props {
   disabled?: boolean;
   remote?: boolean;
   goal?: { action?: () => void; detail: string };
+  onOpenTicket?(): void;
+  attachmentsOnly?: boolean;
 }
 
-export function ComposerAddMenu({ attach, fileInputId, disabled, remote, goal }: Props) {
+export function ComposerAddMenu({ attach, fileInputId, disabled, remote, goal, onOpenTicket, attachmentsOnly }: Props) {
   const trigger = useRef<HTMLButtonElement>(null);
   const picker = useRef<HTMLInputElement>(null);
   const box = useRef<HTMLDivElement>(null);
@@ -74,7 +76,7 @@ export function ComposerAddMenu({ attach, fileInputId, disabled, remote, goal }:
   const anchor = menu ? trigger.current?.getBoundingClientRect() : undefined;
   const above = !!anchor && anchor.top >= 190;
   return <>
-    <button ref={trigger} type="button" className="round-btn attach composer-add" aria-label="添加" title="添加文件、绘图或目标" aria-haspopup="menu" aria-expanded={!!menu} disabled={disabled || folderOpen}
+    <button ref={trigger} type="button" className="round-btn attach composer-add" aria-label="添加" title={attachmentsOnly ? "添加文件或绘图" : "添加文件、绘图或目标"} aria-haspopup="menu" aria-expanded={!!menu} disabled={disabled || folderOpen}
       onClick={() => { setFolderError(""); setMenu(menu ? null : "add"); }} onKeyDown={(event) => {
         if (event.key !== "ArrowDown" || menu) return;
         event.preventDefault();
@@ -95,9 +97,12 @@ export function ComposerAddMenu({ attach, fileInputId, disabled, remote, goal }:
           <div className="composer-add-heading">添加</div>
           <button type="button" role="menuitem" aria-haspopup="menu" onClick={() => setMenu("files")}><IconPaperclip /><span>文件和文件夹</span><ComposerToolIcon name="next" size={13} /></button>
           <button type="button" role="menuitem" onClick={() => { setMenu(null); setDrawing(true); }}><ComposerToolIcon name="pen" /><span>绘图</span><small>绘制草图</small></button>
-          <button type="button" role="menuitem" disabled={!goal?.action} title={goal?.detail ?? "远程会话暂不支持 Goal"} onClick={() => { setMenu(null); goal?.action?.(); }}>
+          {!attachmentsOnly && <button type="button" role="menuitem" disabled={!goal?.action} title={goal?.detail ?? "远程会话暂不支持 Goal"} onClick={() => { setMenu(null); goal?.action?.(); }}>
             <ComposerToolIcon name="goal" /><span>目标模式</span><small>{goal?.detail ?? "远程会话暂不支持"}</small>
-          </button>
+          </button>}
+          {onOpenTicket && <button type="button" role="menuitem" onClick={() => { setMenu(null); trigger.current?.focus({ preventScroll: true }); onOpenTicket(); }}>
+            <ComposerToolIcon name="text" /><span>开工单</span><small>创建本地工单</small>
+          </button>}
         </> : <>
           <button type="button" role="menuitem" className="composer-add-back" onClick={() => setMenu("add")}><ComposerToolIcon name="back" size={14} /><span>返回添加</span></button>
           <button type="button" role="menuitem" onClick={() => { setMenu(null); trigger.current?.focus({ preventScroll: true }); picker.current?.click(); }}><IconPaperclip /><span>选择文件…</span></button>

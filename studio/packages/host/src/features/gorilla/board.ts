@@ -371,6 +371,15 @@ export class GorillaTeamBoard extends Feature {
     return true;
   }
 
+  /** Unfinished cards assigned to the robot in one project; Gorilla's robot API lists no others. */
+  async robotCards(projectId: string): Promise<{ id: string; role?: string }[]> {
+    const key = this.key();
+    if (!key) return [];
+    const { tasks } = await this.agentRequest(key, `tasks?project=${encodeURIComponent(projectId)}`, taskListSchema);
+    if (this.key() !== key) throw new HostError("conflict", "机器人连接已更换，请刷新后重试。");
+    return tasks;
+  }
+
   async readArchiveStates(projectId: string, robotId: string, itemIds: readonly string[]): Promise<Map<string, PlaneBotOriginalArchiveReason>> {
     const key = this.key();
     const result = new Map<string, PlaneBotOriginalArchiveReason>();

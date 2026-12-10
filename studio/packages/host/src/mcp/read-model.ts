@@ -165,8 +165,22 @@ export class ReadModel {
     return { taskId, handoffId, ...textPage(text, offset) };
   }
 
+  taskSummary(task: Task) {
+    return {
+      id: task.id,
+      title: task.title || "未命名任务",
+      description: task.description ?? "",
+      column: task.column,
+      status: this.status(task.id),
+      workspace: this.where(task),
+      archived: !!task.archivedAt,
+      createdAt: task.createdAt,
+      updatedAt: task.updatedAt,
+    };
+  }
+
   /**
-   * One task: its latest handoff summary (first: it is what a session taking over needs), where it stands, what it
+   * One task: its latest handoff summary, where it stands, what it
    * depends on, its group on the canvas, recent progress notes and its sessions (no transcripts).
    */
   taskGet(taskId: Id) {
@@ -179,10 +193,8 @@ export class ReadModel {
     const node = canvas.nodes.find((n) => n.kind === "task" && n.taskId === t.id);
     const group = node?.groupId ? (canvas.groups.find((g) => g.id === node.groupId)?.title ?? null) : null;
     return {
-      id: t.id,
-      title: t.title || "未命名任务",
+      ...this.taskSummary(t),
       lead: !!t.lead,
-      description: t.description ?? "",
       managerTaskId: t.managerTaskId ?? null,
       manager: t.managerTaskId ? { id: t.managerTaskId, title: title(t.managerTaskId) } : null,
       ...(t.managerTaskId && !t.lead ? { networkAccess: this.service.tasks.networkAccess(t.id) } : {}),
@@ -191,13 +203,7 @@ export class ReadModel {
       handoff: handoff ? { text: handoff.text, by: author(handoff.sessionId), at: handoff.createdAt } : null,
       // The steps from the task's template (empty when it has none); tick them with checklist_check.
       checklist: this.store.listChecklist(t.id).map((i) => ({ id: i.id, text: i.text, done: i.done, ...(i.done ? { by: author(i.doneBySessionId) } : {}) })),
-      column: t.column,
-      status: this.status(t.id),
-      workspace: this.where(t),
       topic: t.topicId ? { id: t.topicId, title: this.topicTitle(t.topicId) } : null,
-      archived: !!t.archivedAt,
-      createdAt: t.createdAt,
-      updatedAt: t.updatedAt,
       canvasGroup: group,
       dependsOn: canvas.edges.filter((e) => e.to === t.id).map((e) => ({ id: e.from, title: title(e.from) })),
       dependents: canvas.edges.filter((e) => e.from === t.id).map((e) => ({ id: e.to, title: title(e.to) })),

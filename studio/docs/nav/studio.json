@@ -259,12 +259,13 @@
       "label": "Git Review 和批注发回会话（Host 侧）",
       "aliases": ["gitreview", "GitReview", "review_open", "diff", "批注", "annotation", "ReviewFeature", "最近改动", "会话改动", "本轮改动", "Rider 对比"],
       "category": "host",
-      "purpose": "Host 读 git（状态、diff、提交范围）给 Reviewer 窗口用；批注发回会话（review）。任务页「会话改动」读取当前会话记录的全部文件编辑，入口在右侧栏，折叠后也可在工具栏打开。「本轮改动」读取单轮记录。界面和独立程序见 tool.reviewer。",
+      "purpose": "Host 读 git（状态、diff、提交范围）给 Reviewer 窗口用。批注发回会话（review）。任务页「会话改动」读取当前会话记录的文件编辑。没有编辑记录时从同一入口打开当前会话所在工作树或项目的 Git 改动。右侧栏和折叠后的工具栏都提供入口。「本轮改动」读取单轮记录。界面和独立程序见 tool.reviewer。",
       "anchors": [
         { "label": "git 读取", "path": "studio/packages/host/src/features/gitreview/git.ts", "anchor": "export async function readStatus" },
         { "label": "GitReviewFeature", "path": "studio/packages/host/src/features/gitreview/service.ts" },
         { "label": "批注发回", "path": "studio/packages/host/src/features/review/service.ts", "anchor": "export class ReviewFeature" },
         { "label": "协议", "path": "studio/packages/protocol/src/gitreview.ts", "anchor": "GitReviewRoutes" },
+        { "label": "任务页会话改动入口", "path": "studio/packages/ui/src/task/TaskPage.tsx", "anchor": "const sessionChangesAction" },
         { "label": "会话和单轮的文件改动记录", "path": "studio/packages/ui/src/gitreview/TurnReview.tsx", "anchor": "export function TurnReview" },
         { "label": "Rider 对比的双栏和连接带", "path": "studio/packages/ui/src/gitreview/RiderLines.tsx", "anchor": "export function RiderLines" }
       ],
@@ -647,7 +648,7 @@
       "label": "Focus 窗口（浮窗）",
       "aliases": ["Focus", "FocusApp", "置顶", "pin", "机器人", "bot", "等你", "太阳按钮", "主题切换", "任务栏", "角标", "badge"],
       "category": "ui",
-      "purpose": "常驻的小浮窗：哪些会话在跑、哪些在等人（审批、提问、确认），置顶一个任务，机器人形象。同一个机器人的聊天、工单和待处理事项排在一起，显示在普通会话上方；手动置顶排在最前。点击顶栏「需要你」在工作台打开第一个待处理项；太阳按钮切换浅色／深色主题；右键打开 Focus 设置。",
+      "purpose": "常驻的小浮窗：哪些会话在跑、哪些在等人（审批、提问、确认），置顶一个任务，机器人形象。同一个机器人的聊天、工单和待处理事项排在一起，显示在普通会话上方；手动置顶排在最前。Bot 主聊天有未读回复时，顶栏显示未读数量，对应机器人标注「有新回复」，可点击打开聊天。点击顶栏「需要你」在工作台打开第一个待处理项；太阳按钮切换浅色／深色主题；右键打开 Focus 设置。",
       "anchors": [
         { "label": "Focus 界面", "path": "studio/packages/ui/src/focus/FocusApp.tsx", "anchor": "export function FocusApp" },
         { "label": "任务栏待处理统计与角标图片（主窗口持续更新）", "path": "studio/packages/ui/src/focus/useTaskbarBadge.ts", "anchor": "export function useTaskbarBadge" },

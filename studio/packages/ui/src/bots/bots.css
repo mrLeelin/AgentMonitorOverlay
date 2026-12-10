@@ -39,6 +39,7 @@
 .bot-nav-status { display: inline-flex; flex: none; align-items: center; gap: 3px; margin-inline-start: auto; color: var(--text-dim); font-size: 11px; font-weight: 600; line-height: 16px; white-space: nowrap; }
 .bot-nav-status svg { flex: none; width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 .bot-nav-status[data-state="working"] { color: var(--running-text); }
+.bot-nav-status[data-state="unread"] { color: var(--primary); }
 .bot-nav-status[data-state="help"] { color: var(--attention); background: var(--attention-bg); }
 .bot-nav-status[data-state="review"] { color: var(--completed-text); background: light-dark(#eee7f8, #363044); }
 .bot-nav-status[data-state="archivable"] { color: light-dark(#215d4a, #a0e0ca); background: light-dark(#dcefe6, #243a32); }
@@ -266,9 +267,16 @@ button.bot-settings-summary-row:hover { color: var(--primary); }
 .bot-settings-summary-row code, .bot-settings-file-title code { font-family: var(--font-code); font-size: var(--fs-cap); }
 .bot-settings-memory-card code { color: var(--primary); }
 .bot-settings-card .bot-preference { padding-block: 8px; gap: 10px; font-size: var(--fs-sm); }
-.bot-reception-unavailable { cursor: default; }
 .bot-preference .bot-plane-concurrency { flex: none; width: 6em; font-variant-numeric: tabular-nums; }
-.bot-reception-unavailable > small { flex: none; margin-top: 0; color: var(--text-dim); }
+.bot-auto-intake-rules { display: grid; gap: 10px; padding: 4px 0 10px; }
+.bot-auto-intake-projects { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 0; padding: 0; border: 0; min-width: 0; font-size: var(--fs-sm); }
+.bot-auto-intake-projects legend { width: 100%; padding: 0; margin-bottom: 4px; font-weight: 600; }
+.bot-auto-intake-projects legend small { display: block; font-weight: normal; }
+.bot-auto-intake-project { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+.bot-auto-intake-field { display: grid; gap: 4px; font-size: var(--fs-sm); font-weight: 600; }
+.bot-auto-intake-field .field { width: 100%; font-weight: normal; }
+.bot-auto-intake-field .form-error { font-weight: normal; }
+.bot-auto-intake-warning { margin: 0; padding: 8px 10px; border: 1px solid var(--attention-border); border-radius: 8px; background: var(--attention-bg); color: var(--attention); font-size: var(--fs-sm); }
 .bot-settings-delete { justify-self: start; color: var(--error); }
 .bot-settings-scheduled { display: flex; align-items: center; gap: 8px; padding: 7px 0; border-top: 1px solid var(--border); font-size: var(--fs-sm); }
 .bot-settings-scheduled > div { flex: 1; min-width: 0; overflow-wrap: anywhere; }

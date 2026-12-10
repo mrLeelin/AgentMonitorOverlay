@@ -16,6 +16,7 @@ import { botsEnabled, isBotTask, taskExecutor } from "../bots/data.js";
 import { appointmentInput, controlInput } from "./input.js";
 import { LegacyLeadTrees } from "./legacy.js";
 import type { LeadPromotionRecord, LocalPromotion } from "../tasks/lead-promotion.js";
+import { resolveProjectBranch, switchProjectBranch } from "../sessions/fork-worktree.js";
 
 const git = promisify(execFile);
 const deliveryId = () => newId("lead-input");
@@ -195,7 +196,14 @@ export class BotLeadsFeature extends Feature<"bots" | "canvases" | "sessions" | 
     return reply;
   }
 
-  appoint(raw: unknown, planeJobId?: Id): BotLeadOperationReceipt {
+  async appointFromUi(raw: unknown): Promise<BotLeadOperationReceipt> {
+    const input = appointmentInput(raw);
+    if (input.intent !== "create" || !input.startBranch || this.records.operation(input.operationId)?.receipt) return this.appoint(input);
+    const base = await resolveProjectBranch(this.project(input.workspaceId).path, input.startBranch);
+    return this.appoint(input, undefined, base);
+  }
+
+  appoint(raw: unknown, planeJobId?: Id, verifiedBranchBase?: string): BotLeadOperationReceipt {
     const input = appointmentInput(raw);
     const provenance: BotLeadSource = planeJobId ? { kind: "plane", jobId: planeJobId } : input.source;
     const { operationId } = input;
@@ -261,6 +269,8 @@ export class BotLeadsFeature extends Feature<"bots" | "canvases" | "sessions" | 
     }
 
     const workspace = this.project(input.workspaceId);
+    if (input.startBranch && !verifiedBranchBase) throw new HostError("bad_request", "起始分支尚未核对。");
+    const firstMessageAttachments = input.firstMessageAttachments && this.f.sessions.images(input.firstMessageAttachments).map((attachment) => attachment.id);
     const existing = input.topic.topicId ? this.requireLiveTopic(input.topic.topicId) : null;
     if (existing && !topicWorkspaceIds(existing, this.store.listTasks(), this.store.listWorkspaces()).includes(workspace.id)) {
       throw new HostError("conflict", "请选择该专题已授权的项目，或先把项目加入专题。");
@@ -270,16 +280,19 @@ export class BotLeadsFeature extends Feature<"bots" | "canvases" | "sessions" | 
       const replay = this.records.operation(operationId)?.receipt ?? (initial ? this.acceptance(input.source, source.key) : null);
       if (replay) return this.rememberReceipt(operationId, fingerprint, replay);
       const topic = existing ?? this.f.topics.createTopic({ title: input.topic.topicTitle, workspaceIds: [workspace.id] });
-      this.f.tasks.createTaskRecord({ title: input.title, description: input.description, workspaceId: workspace.id, topicId: topic.id, lead: true, column: input.start === false ? "todo" : "doing" }, (task) => {
+      const firstMessage = firstMessageAttachments?.length ? { text: input.firstMessage ?? input.description ?? input.title, attachments: firstMessageAttachments } : input.firstMessage;
+      this.f.tasks.createTaskRecord({ title: input.title, description: input.description, ...(planeJobId ? {} : { firstMessage }), workspaceId: workspace.id, topicId: topic.id, lead: true, column: input.start === false ? "todo" : "doing" }, (task) => {
         const instruction = input.firstMessage ?? this.f.taskPlans.startInstruction(task);
         const handoff = [instruction, source.material].filter(Boolean).join("\n\n");
         const term = this.install(task.id, botId, snapshot, provenance, handoff, operationId);
         // 总主控的共享执行树 (2026-12-02): the tree policy is recorded with the appointment; the lead's start builds it. Plane owns its own.
-        if (!planeJobId) this.f.taskPlans.worktrees.startLeadTree(task.id, input.useWorktree !== false);
+        if (!planeJobId) this.f.taskPlans.worktrees.startLeadTree(task.id, input.useWorktree !== false, verifiedBranchBase);
         if (input.start === false) this.records.setRunState(term.termId, "paused", "任务已放进待办，等待手动启动主控。");
         const result: BotLeadOperationReceipt = { operationId, action: "create", taskId: task.id, topicId: topic.id, state: this.state(task, this.currentTerm(task.id), null)! };
         const text = source.material ? `${instruction}\n\n${handoffReference(source.material, term.termId)}` : instruction;
-        this.records.finishOperation(operationId, result, undefined, { term, messageId: deliveryId(), text, purpose: "work" });
+        this.records.finishOperation(operationId, result, undefined, { term, messageId: deliveryId(), text, purpose: "work",
+          ...(firstMessageAttachments?.length ? { attachments: firstMessageAttachments } : {}),
+          ...(input.useWorktree === false && input.startBranch ? { projectBranch: { workspaceId: workspace.id, name: input.startBranch } } : {}) });
         if (source.key && initial) this.records.claimAcceptance(source.key, operationId);
         this.publish({ type: "bot-lead.changed", taskId: task.id, topicId: task.topicId, state: result.state });
       });
@@ -697,6 +710,16 @@ export class BotLeadsFeature extends Feature<"bots" | "canvases" | "sessions" | 
         // A lead in its top lead's shared tree reads in it; an earlier lead (no tree) stays in its project, as before.
         const treeStart = performance.now();
         const checkout = await this.f.taskPlans.worktrees.prepareLead(task.id);
+        const operationId = this.records.launch(term.termId).operationId;
+        const branch = operationId ? this.records.operation(operationId)?.delivery?.projectBranch : undefined;
+        if (!checkout && branch) {
+          if (branch.workspaceId !== task.workspaceId) throw new HostError("conflict", "工单的项目已改变，请重新确认起始分支。");
+          const workspace = this.project(task.workspaceId);
+          await resolveProjectBranch(workspace.path, branch.name);
+          const current = this.currentTerm(task.id);
+          if (!current || !matchesLeadTerm(current, term) || current.runState !== "pending" || this.unavailable(current)) return;
+          await switchProjectBranch(workspace.path, branch.name);
+        }
         const plane = term.source.kind === "plane" ? planeManagedScope(this.store, task.id) : undefined;
         const planId = term.source.kind === "task-plan" ? term.source.planId : undefined;
         this.host.dispatchTiming.log("lead-checkout-ready", { taskId: task.id, termId: term.termId, planId, appointedAt: term.startedAt, approvedAt: plane?.approved_at, hasWorktree: !!checkout, elapsedMs: Math.round(performance.now() - treeStart) });
@@ -767,7 +790,8 @@ export class BotLeadsFeature extends Feature<"bots" | "canvases" | "sessions" | 
       const stopTiming = launch ? this.host.dispatchTiming.expectFirstWork({ kind: "lead", taskId: term.taskId, termId: term.termId,
         sessionId: session.id, ...(term.source.kind === "task-plan" ? { planId: term.source.planId } : {}) }) : undefined;
       try {
-        await this.f.sessions.inbox.put(session.id, text, undefined, delivery.messageId, { purpose: delivery.purpose, afterTurn: true, queuedSkillText: "" });
+        const images = delivery.attachments?.length ? this.f.sessions.images(delivery.attachments) : undefined;
+        await this.f.sessions.inbox.put(session.id, text, undefined, delivery.messageId, { purpose: delivery.purpose, afterTurn: true, queuedSkillText: "", images });
       } catch (error) {
         stopTiming?.();
         throw error;

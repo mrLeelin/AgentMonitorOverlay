@@ -3,21 +3,22 @@ import { RelayClient, RelayClientError } from "@amo-studio/relay/light";
 import { Feature } from "../../core/feature.js";
 import { HostError } from "../../core/shared.js";
 import { TeamBoardHost } from "./board.js";
-import { GorillaTeamBoard } from "./gorilla-board.js";
 import { PlaneBotJobs } from "./plane-bot-jobs.js";
+import { PlaneBotAutoIntake } from "./plane-bot-auto-intake.js";
 import { PlaneBotFeedback } from "./plane-bot-feedback.js";
 import { PlaneBotQuestions } from "./plane-bot-questions.js";
 import { TeamBoardPoller } from "./team-board-poller.js";
 
 type Link = { task_id: string; server: string; ticket_id: string; started: number; awaiting_review: number };
 
-export class TeamTasksFeature extends Feature<"tasks" | "bots" | "orchestration" | "sessions" | "botLeads" | "topics" | "topicDocs"> {
-  readonly gorilla = new GorillaTeamBoard(this.host);
+export class TeamTasksFeature extends Feature<"tasks" | "bots" | "orchestration" | "sessions" | "botLeads" | "topics" | "topicDocs" | "gorilla"> {
+  get gorilla() { return this.f.gorilla.board; }
   readonly board = new TeamBoardHost(this.host, this.gorilla);
   readonly planeFeedback = new PlaneBotFeedback(this.host, this.board);
   readonly planeBots = new PlaneBotJobs(this.host, this.board, this.planeFeedback);
   readonly poller = new TeamBoardPoller(() => this.store.db.isOpen && this.host.teamTasksEnabled(), (message) => this.host.log(message));
   readonly planeQuestions = new PlaneBotQuestions(this.host, this.board, this.poller);
+  readonly planeAutoIntake = new PlaneBotAutoIntake(this.host, this.gorilla, this.planeBots, this.poller);
   private client(server?: string): RelayClient {
     const account = this.teamLink.account;
     if (!account) throw new HostError("bad_request", "请先在 AMO 平台里登录");

@@ -79,7 +79,7 @@ describe("the message as sent", () => {
       ["删掉了", { kind: "task" as const, id: "t9" }],
     ]);
     expect(withMentionRefs("看 @掉落表 和 @摸底", picked)).toBe(
-      "看 @掉落表 和 @摸底\n\n提到的任务：\n- @掉落表：AMO 任务 t1（可以用 AMO 的 task_get 查看）\n\n提到的会话：\n- @摸底：AMO 会话 s1，属于任务 t1（可以用 AMO 的 session_tree 查看）",
+      "看 @掉落表 和 @摸底\n\n提到的任务：\n- @掉落表：AMO 任务 t1（可用当前会话的 AMO 任务查询工具查看）\n\n提到的会话：\n- @摸底：AMO 会话 s1，属于任务 t1（可以用 AMO 的 session_tree 查看）",
     );
     expect(withMentionRefs("没有提到", picked)).toBe("没有提到");
   });

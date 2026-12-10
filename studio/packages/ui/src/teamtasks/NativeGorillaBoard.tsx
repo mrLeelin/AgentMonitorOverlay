@@ -2,10 +2,10 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { gorillaBoardSource, type GorillaCardSelection, type ModelProfile, type Workspace } from "@amo-studio/protocol";
 import type { Scope } from "../board/Board.js";
 import { call, type HostLink, type TeamBoardRegion } from "../host/client.js";
-import { GorillaSettingsDialog } from "./GorillaSettingsDialog.js";
+import { openGorillaSettings } from "../platforms/gorilla/navigation.js";
 import { PlaneBotIntakeDialog } from "./PlaneBot.js";
 import { teamBoardMessage } from "./SharedTeamBoard.js";
-import "./gorilla-board.css";
+import "../platforms/gorilla/board.css";
 
 type Target = { projectId?: string; itemId?: string };
 type SessionState = "loading" | "ready" | "login" | "unavailable";
@@ -21,8 +21,6 @@ export function NativeGorillaBoard({ link, scope, workspaces, profiles, target, 
   const [session, setSession] = useState<SessionState>(api ? "loading" : "unavailable");
   const [loaded, setLoaded] = useState(false);
   const [check, setCheck] = useState(0);
-  const [settingsOpen, setSettingsOpen] = useState(false);
-  const [pendingCard, setPendingCard] = useState<GorillaCardSelection | null>(null);
   const [cardIntake, setCardIntake] = useState<CardIntake | null>(null);
   const [cardError, setCardError] = useState("");
   const [openingLogin, setOpeningLogin] = useState(false);
@@ -49,13 +47,12 @@ export function NativeGorillaBoard({ link, scope, workspaces, profiles, target, 
     void call(link, "GET /api/team-board/gorilla/status").then((status) => {
       if (seq !== dispatchSeq.current) return;
       if (status.robot) {
-        setPendingCard(null);
-        setSettingsOpen(false);
         setCardIntake({ card, robot: status.robot });
       } else {
         setCardIntake(null);
-        setPendingCard(card);
-        setSettingsOpen(true);
+        openGorillaSettings({ section: "board", pendingCard: card, onConnected: ({ robot }) => {
+          if (seq === dispatchSeq.current && robot) setCardIntake({ card, robot });
+        }, onCancel: () => { if (seq === dispatchSeq.current) api.clearCard?.(id); } });
       }
     }, (cause) => {
       if (seq === dispatchSeq.current) setCardError(teamBoardMessage(cause));
@@ -129,7 +126,7 @@ export function NativeGorillaBoard({ link, scope, workspaces, profiles, target, 
       <header className="tb-between tb-head">
         <h2>猩球办公项目看板</h2>
         <div className="tb-row gorilla-actions">
-          <button type="button" className="tb-button" onClick={() => { setPendingCard(null); setSettingsOpen(true); }}>团队任务设置</button>
+          <button type="button" className="tb-button" onClick={() => openGorillaSettings({ section: "board" })}>团队任务设置</button>
           {api && <button type="button" className="tb-button" onClick={() => { if (loaded && session === "ready") api.reload(id); setCheck((n) => n + 1); }}>刷新</button>}
         </div>
       </header>
@@ -149,28 +146,6 @@ export function NativeGorillaBoard({ link, scope, workspaces, profiles, target, 
       )}
       {cardError && <p className="tb-error" role="alert">{cardError}</p>}
       {session === "ready" && <div ref={region} className="gorilla-native-region" aria-label="猩球办公原生页面" />}
-
-      {settingsOpen && (
-        <GorillaSettingsDialog
-          link={link}
-          pendingCard={pendingCard ?? undefined}
-          onClose={() => {
-            setSettingsOpen(false);
-            if (pendingCard) {
-              setPendingCard(null);
-              api?.clearCard?.(id);
-            }
-          }}
-          onConnected={(next) => {
-            if (pendingCard && next.robot) {
-              const card = pendingCard;
-              setPendingCard(null);
-              setSettingsOpen(false);
-              setCardIntake({ card, robot: next.robot });
-            }
-          }}
-        />
-      )}
 
       {cardIntake && (
         <PlaneBotIntakeDialog

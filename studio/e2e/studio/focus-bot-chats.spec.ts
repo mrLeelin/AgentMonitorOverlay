@@ -3,6 +3,62 @@ import type { PlaneBotAttention, Session, StateSnapshot, StudioBot, Task, Topic 
 import { defaultScript } from "@amo-studio/testkit";
 import { launchStudio, screenshot } from "../support/studio.js";
 
+test("Focus shows unread Bot home replies and clears them when their chats are opened", async () => {
+  const studio = await launchStudio({ mockScript: (request) => ({ kind: "text", text: `收到：${request.lastUserText}`, waitMs: 900 }) });
+  try {
+    const { page, app, api } = studio;
+    const opened = app.waitForEvent("window");
+    await page.getByRole("button", { name: /^Focus/ }).click();
+    const focus = await opened;
+    const count = focus.getByTestId("focus-bot-replies");
+    const replies = focus.getByTestId("focus-bot-reply");
+    const needs = focus.getByTestId("focus-needs");
+    const sidebar = page.getByTestId("bots-nav");
+    const create = (name: string, avatar: string) => api<StudioBot>("POST", "/api/bots", {
+      name, avatar: `mascot:${avatar}`, purpose: "检查项目进度", memory: "", profileId: "codex-mock", workspaceId: null, enabled: true,
+    });
+    const whale = await create("小鲸鱼", "B1");
+    const penguin = await create("小企鹅", "A1");
+    const whaleHome = await api<Session>("POST", `/api/bots/${whale.id}/home`, {});
+    const penguinHome = await api<Session>("POST", `/api/bots/${penguin.id}/home`, {});
+    const whaleNav = sidebar.getByRole("button", { name: whale.name, exact: true });
+    const penguinNav = sidebar.getByRole("button", { name: penguin.name, exact: true });
+    await expect(count).toHaveCount(0);
+    await expect(needs).toHaveText("没有待处理");
+
+    await api("POST", `/api/sessions/${whaleHome.id}/messages`, { text: "检查发布说明" });
+    await expect(count).toHaveAccessibleName("有新回复 1", { timeout: 15_000 });
+    await api("POST", `/api/sessions/${penguinHome.id}/messages`, { text: "核对回归用例" });
+    await expect(count).toHaveAccessibleName("有新回复 2", { timeout: 15_000 });
+    await expect(replies.locator(".focus-title")).toHaveText(["小企鹅 · 主聊天", "小鲸鱼 · 主聊天"]);
+    await expect(replies.getByText("有新回复", { exact: true })).toHaveCount(2);
+    await expect(whaleNav).toHaveAccessibleDescription("有新回复");
+    await expect(penguinNav).toHaveAccessibleDescription("有新回复");
+    await expect(needs).toHaveText("没有待处理");
+
+    if (await focus.locator("html").getAttribute("data-theme") !== "dark") await focus.getByTestId("focus-theme-toggle").click();
+    await expect(focus.locator("html")).toHaveAttribute("data-theme", "dark");
+    await screenshot(app, "studio", "focus-bot-unread-replies", focus, "focus");
+    await focus.getByTestId("focus-compact").click();
+    await expect(replies).toHaveCount(0);
+    await expect(count).toBeVisible();
+    await count.click();
+    await expect(page.getByTestId("msg-agent").getByText("收到：核对回归用例", { exact: true })).toBeVisible();
+    await expect(count).toHaveAccessibleName("有新回复 1");
+    await expect(penguinNav).toHaveAccessibleDescription("空闲");
+
+    await focus.getByTestId("focus-compact").click();
+    await expect(replies).toHaveCount(1);
+    await whaleNav.click();
+    await expect(page.getByTestId("msg-agent").getByText("收到：检查发布说明", { exact: true })).toBeVisible();
+    await expect(count).toHaveCount(0);
+    await expect(replies).toHaveCount(0);
+    await expect(whaleNav).toHaveAccessibleDescription("空闲");
+  } finally {
+    await studio.close();
+  }
+});
+
 test("Focus groups each Bot's running topic, chat and Plane notices above ordinary work", async () => {
   const studio = await launchStudio();
   try {

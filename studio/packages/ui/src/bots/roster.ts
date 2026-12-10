@@ -1,4 +1,4 @@
-import type { BotGroup, BotInput, ModelProfile, Session, StudioBot } from "@amo-studio/protocol";
+import type { BotGroup, BotInput, ModelProfile, Session, StudioBot, Task } from "@amo-studio/protocol";
 import { supportsBotRuntime, supportsLeadRuntime } from "@amo-studio/protocol";
 import { call, type HostLink } from "../host/client.js";
 import { sharedLive } from "../host/shared.js";
@@ -45,4 +45,13 @@ export function newBotDraft(profiles: readonly ModelProfile[]): BotInput {
 export function botChatName(chat: Session, homeSessionId: string | null): string {
   if (chat.id === homeSessionId) return "主聊天";
   return chat.title === "主聊天" ? "原主聊天" : chat.title || "未命名聊天";
+}
+
+/** The sidebar and Focus show the same completed, unread Bot home replies. */
+export function unreadBotHomes(bots: readonly StudioBot[], tasks: ReadonlyMap<string, Task>, unseen: readonly Session[]) {
+  const homes = new Map(bots.flatMap((bot) => bot.homeSessionId && bot.taskId && !tasks.get(bot.taskId)?.archivedAt ? [[bot.homeSessionId, bot] as const] : []));
+  return unseen.flatMap((session) => {
+    const bot = homes.get(session.id);
+    return bot && session.writer === "workbench" && (session.status === "idle" || session.status === "completed") ? [{ bot, session }] : [];
+  });
 }

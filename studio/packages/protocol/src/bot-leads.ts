@@ -61,7 +61,7 @@ export type BotLeadChoice = { botId: Id; newBot?: never } | { newBot: BotInput; 
 export type BotLeadTopicTarget = { topicId: Id; topicTitle?: never } | { topicTitle: string; topicId?: never };
 
 export type BotLeadAppointmentInput = { operationId: Id; source: BotLeadUserSource } & (
-  | { intent: "create"; workspaceId: Id; title: string; description?: string; firstMessage?: string;
+  | { intent: "create"; workspaceId: Id; title: string; description?: string; firstMessage?: string; firstMessageAttachments?: Id[]; startBranch?: string;
       /** Explicitly permits a second, independent goal from a source that already has a first acceptance. */
       sourceUse?: "initial" | "new-goal"; start?: boolean; topic: BotLeadTopicTarget;
       /** 总主控的共享执行树 (2026-12-02): false keeps the lead and its cards in the project folder. Default: one tree. */

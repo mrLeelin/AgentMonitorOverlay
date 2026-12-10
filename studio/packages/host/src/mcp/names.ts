@@ -7,12 +7,20 @@
 // session_archive (2026-11-01, 问题 #6): only sessions the caller itself started, so putting them away is as free as starting them.
 // session_send (2026-11-01): the same sessions; telling them more is as free as starting them.
 export const BOT_GROUP_ASK_TOOL = "bot_group_ask";
+export const BOT_PEER_TOOLS = ["bot_peers", "bot_contact", "bot_peer_reply"] as const;
+export const BOT_WORK_ITEM_REASSIGN_TOOL = "bot_work_item_reassign";
+export const isBotPeerTool = (name: string) => BOT_PEER_TOOLS.some((tool) => tool === name);
+export const BOT_TASK_GET_TOOL = "bot_task_get";
+/** 协作流程 (2026-12-10): list and start the person's flows, and settle the stage a flow sent to this chat. */
+export const BOT_FLOW_TOOLS = ["bot_flows", "bot_flow_start", "bot_flow_report"] as const;
+/** 主动发现待办 (2026-12-10): a Bot files a suggestion on its own home page; the person adopts or dismisses it. */
+export const BOT_SUGGEST_TOOL = "bot_suggest";
 export const PLANE_BOT_ORDERS_TOOL = "team_bot_orders";
 export const PLANE_BOT_FEEDBACK_TOOL = "team_bot_feedback";
 export function botConversationTool(name: string): boolean {
-  return name === BOT_GROUP_ASK_TOOL || name === PLANE_BOT_ORDERS_TOOL || name === PLANE_BOT_FEEDBACK_TOOL;
+  return name === BOT_GROUP_ASK_TOOL || isBotPeerTool(name) || name === BOT_TASK_GET_TOOL || BOT_FLOW_TOOLS.some((tool) => tool === name) || name === BOT_SUGGEST_TOOL || name === PLANE_BOT_ORDERS_TOOL || name === PLANE_BOT_FEEDBACK_TOOL;
 }
-export const AUTO_APPROVED_WRITE_TOOLS = ["bot_ask", BOT_GROUP_ASK_TOOL, PLANE_BOT_FEEDBACK_TOOL, "context_save", "context_publish", "context_apply", "context_adopt", "task_set_lead", "task_note_add", "handoff_submit", "mailbox_send", "mailbox_read", "decision_request", "task_submit_result", "task_review_result", "task_decision_answer", "task_worktree_add_paths", "checklist_check", "schedule_propose", "session_start", "session_send", "session_archive", "review_open", "view_open"] as const;
+export const AUTO_APPROVED_WRITE_TOOLS = ["bot_ask", BOT_GROUP_ASK_TOOL, "bot_contact", "bot_peer_reply", BOT_WORK_ITEM_REASSIGN_TOOL, "bot_flow_start", "bot_flow_report", BOT_SUGGEST_TOOL, PLANE_BOT_FEEDBACK_TOOL, "context_save", "context_publish", "context_apply", "context_adopt", "task_set_lead", "task_note_add", "handoff_submit", "mailbox_send", "mailbox_read", "decision_request", "task_submit_result", "task_review_result", "task_decision_answer", "task_worktree_add_paths", "checklist_check", "schedule_propose", "session_start", "session_send", "session_archive", "review_open", "view_open"] as const;
 
 // Writes the person approves first. Codex's default ("auto") lets tools annotated as non-destructive run unasked
 // (S5-05: canvas_group_create ran without a prompt), so these are set to "prompt" explicitly.
@@ -24,6 +32,7 @@ export const PROMPTED_WRITE_TOOLS = ["canvas_group_create", "canvas_depend", "ca
 // Keep this explicit: session/terminal, settings and third-party command tools must not inherit management rights.
 export const LEAD_MANAGEMENT_TOOLS = [
   "bot_ask",
+  ...BOT_PEER_TOOLS, BOT_WORK_ITEM_REASSIGN_TOOL,
   "context_save", "context_publish", "context_apply", "context_adopt",
   "task_plan_propose", "task_describe", "task_message", "mailbox_send", "mailbox_read", "decision_request",
   "task_submit_result", "task_review_result", "task_decision_answer",

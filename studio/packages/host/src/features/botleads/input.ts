@@ -43,8 +43,11 @@ export function appointmentInput(value: unknown): BotLeadAppointmentInput {
       if ((topic.topicId === undefined) === (topic.topicTitle === undefined)) throw new HostError("bad_request", "请选择已有专题或填写新专题标题。");
       if (body.sourceUse !== undefined && body.sourceUse !== "initial" && body.sourceUse !== "new-goal") throw new HostError("bad_request", "请选择首次承接或独立目标。");
       if (body.start !== undefined && typeof body.start !== "boolean") throw new HostError("bad_request", "请选择现在开始或放进待办。");
+      if (body.firstMessageAttachments !== undefined && !Array.isArray(body.firstMessageAttachments)) throw new HostError("bad_request", "请选择有效的工单图片。");
       return { ...base, ...botChoice(body), intent: "create", workspaceId: id(body.workspaceId, "workspaceId"), title: boundedText(body.title, "任务目标", 200),
         description: optionalText(body.description, "任务说明", TASK_DESCRIPTION_MAX), firstMessage: optionalText(body.firstMessage, "初始消息", TASK_FIRST_MESSAGE_MAX),
+        ...(body.firstMessageAttachments?.length ? { firstMessageAttachments: body.firstMessageAttachments.map((value) => id(value, "工单图片")) } : {}),
+        ...(body.startBranch !== undefined ? { startBranch: boundedText(body.startBranch, "起始分支", 1024) } : {}),
         sourceUse: body.sourceUse ?? "initial", ...(body.start === false ? { start: false } : {}), ...worktreeChoice(body), topic: topic.topicId === undefined ? { topicTitle: boundedText(topic.topicTitle, "专题标题", 100) } : { topicId: id(topic.topicId, "topicId") } };
     }
     case "continue": {

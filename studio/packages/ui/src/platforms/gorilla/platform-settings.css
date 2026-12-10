@@ -1,0 +1,58 @@
+.gorilla-platform { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.gorilla-platform-title { font-weight: 650; margin: 0; }
+.gorilla-platform-split { display: grid; grid-template-columns: clamp(108px, 24%, 190px) minmax(0, 1fr); min-height: 420px; border: 1px solid var(--settings-border); border-radius: 10px; background: var(--settings-card); }
+.gorilla-platform-nav { border-right: 1px solid var(--settings-border); padding: 8px; display: flex; flex-direction: column; gap: 4px; }
+.gorilla-platform-nav button { display: flex; align-items: center; min-width: 0; width: 100%; gap: 8px; padding: 8px; text-align: left; border: 1px solid transparent; border-radius: 7px; background: transparent; color: var(--text); cursor: pointer; }
+.gorilla-platform-nav button:hover { background: var(--settings-well); }
+.gorilla-platform-nav button[aria-pressed="true"] { border-color: var(--settings-border); background: var(--tint); }
+.gorilla-platform-nav svg { flex: none; width: 16px; height: 16px; }
+.gorilla-platform-nav span { display: grid; gap: 2px; min-width: 0; }
+.gorilla-platform-nav strong { font-size: 13px; }
+.gorilla-platform-nav small { color: var(--text-dim); font-size: 11px; overflow-wrap: anywhere; }
+.gorilla-platform-detail { min-width: 0; padding: 14px; }
+.gorilla-platform-fields, .gorilla-chat-form { display: grid; gap: 12px; min-width: 0; }
+.gorilla-chat-form { padding: 14px 18px; }
+.gorilla-chat-form .field { width: 100%; min-width: 0; }
+.gorilla-chat-inline { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.gorilla-chat-inline > .field { flex: 1 1 12rem; }
+.gorilla-chat-receipts { display: grid; gap: 6px; padding: 0 0 0 17px; margin: 0; }
+.gorilla-chat-receipts p { margin: 3px 0 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+.gorilla-chat-receipts summary { cursor: pointer; overflow-wrap: anywhere; }
+.gorilla-chat-profile { border-top: 1px solid var(--settings-divider); padding-top: 9px; }
+.gorilla-chat-profile summary { cursor: pointer; font-weight: 550; }
+.gorilla-chat-profile-fields { display: grid; gap: 7px; margin-top: 9px; }
+.gorilla-project-authorization { container-type: inline-size; display: grid; gap: 10px; min-width: 0; }
+.gorilla-project-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.gorilla-project-toolbar h3, .gorilla-project-toolbar p { margin: 0; overflow-wrap: anywhere; }
+.gorilla-project-toolbar button { display: inline-flex; align-items: center; gap: 5px; }
+.gorilla-project-toolbar svg, .gorilla-project-list svg { width: 15px; height: 15px; flex: none; }
+.gorilla-project-add { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; padding: 8px; border: 1px solid var(--settings-border); border-radius: 7px; }
+.gorilla-project-add .field { flex: 1 1 110px; }
+.gorilla-project-empty { margin: 0; padding: 12px; border: 1px dashed var(--settings-border); border-radius: 7px; }
+.gorilla-project-editor { display: grid; grid-template-columns: minmax(104px, 30%) minmax(0, 1fr); border: 1px solid var(--settings-border); border-radius: 9px; }
+.gorilla-project-list { display: flex; flex-direction: column; gap: 4px; padding: 6px; min-width: 0; border-right: 1px solid var(--settings-border); background: var(--settings-well); border-radius: 8px 0 0 8px; }
+.gorilla-project-list button { display: flex; text-align: left; align-items: center; gap: 6px; width: 100%; min-width: 0; padding: 6px; border: 1px solid transparent; background: transparent; color: var(--text); border-radius: 6px; cursor: pointer; }
+.gorilla-project-list button:hover { background: var(--menu-hover); }
+.gorilla-project-list button[aria-pressed="true"] { background: var(--tint); color: var(--primary); border-color: var(--settings-border); }
+.gorilla-project-list button span { min-width: 0; overflow-wrap: anywhere; }
+.gorilla-project-list strong, .gorilla-project-list small { display: block; }
+.gorilla-project-list strong { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.gorilla-project-list small { color: var(--text-dim); font-size: 11px; }
+.gorilla-project-detail { padding: 9px 10px; min-width: 0; }
+.gorilla-project-detail h4 { margin: 10px 0 0; padding: 4px 5px; border-radius: 4px; background: var(--settings-well); font-size: 12px; }
+.gorilla-permission-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(88px, 102px); gap: 6px; align-items: center; border-bottom: 1px solid var(--settings-divider); padding: 5px 0; }
+.gorilla-permission-row label { line-height: 1.35; }
+.gorilla-permission-row strong, .gorilla-permission-row label span { display: block; }
+.gorilla-permission-row label span { color: var(--text-dim); font-size: 11px; }
+.gorilla-permission-row .field { min-width: 0; min-height: 28px; padding: 3px 5px; font-size: 12px; }
+.gorilla-permission-row .field[data-mode="confirm"] { background: var(--attention-bg); color: var(--attention); }
+.gorilla-permission-row .field[data-mode="allow"] { background: color-mix(in srgb, var(--running) 13%, var(--settings-card)); color: var(--running-text); }
+.gorilla-approval-change { white-space: pre-wrap; overflow-wrap: anywhere; }
+@container (max-width: 350px) {
+  .gorilla-permission-row { grid-template-columns: minmax(0, 1fr); }
+  .gorilla-project-list svg { display: none; }
+}
+@media (max-width: 640px) {
+  .gorilla-platform-nav svg { display: none; }
+  .gorilla-platform-nav, .gorilla-platform-detail { padding: 6px; }
+}

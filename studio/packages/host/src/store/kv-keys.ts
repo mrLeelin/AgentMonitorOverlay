@@ -102,6 +102,7 @@ export const KV_KEYS: readonly KvKey[] = [
   { key: "bots.confirmHomeReset", scope: "global", owner: "features/bots/data.ts", what: "新建主聊天之前是否询问" },
   { key: "bots.sharedSkills", scope: "global", owner: "features/bots/skills.ts", what: "本机 Bot 共有技能" },
   { key: "bots.memorySource:", scope: "bot", owner: "features/bots/memory.ts", what: "Bot 已整理的聊天消息，随 Bot 删除" },
+  { key: "bots.suggestions:", scope: "bot", owner: "features/bots/suggestions.ts", what: "Bot 用 bot_suggest 提交的建议，以及两周内采纳或忽略过的标题（用来去重），随 Bot 删除" },
   { key: "bots.sessionPrompt:", scope: "session", owner: "features/bots/data.ts", what: "Bot 聊天启动时解析的技能引用" },
   { key: "bots.taskExecutor:", scope: "task", owner: "features/bots/data.ts", what: "由机器人执行的任务所保存的身份和运行设置" },
   { key: "issues.sessions", scope: "global", owner: "features/issues/service.ts", what: "问题页：每个问题最后写它的会话（留最近 300 个）" },
@@ -118,7 +119,9 @@ export const KV_KEYS: readonly KvKey[] = [
   { key: "plane-bot.shared-unity:", scope: "task", owner: "store/plane-bot.ts", what: "新 Unity 工单启用单执行树、受限执行与共享验收" },
   { key: "plane-bot.shared-tree:", scope: "task", owner: "store/plane-bot.ts", what: "工单批准时给总主控建一棵执行树，主控和下级执行卡都在其中" },
   { key: "plane-bot.self-test:", scope: "task", owner: "store/plane-bot.ts", what: "隔离自测任务所属的 猩球工单任务，用于隔离工具权限和回传证据" },
-  { key: "team-board:gorilla-robot", scope: "global", owner: "features/teamtasks/gorilla-board.ts", what: "猩球办公已连接机器人的缓存身份，与本机凭据钥匙摘要绑定" },
+  { key: "team-board:gorilla-robot", scope: "global", owner: "features/gorilla/board.ts", what: "猩球办公已连接机器人的缓存身份，与本机凭据钥匙摘要绑定" },
+  { key: "gorilla.chat.config", scope: "global", owner: "features/gorilla/service.ts", what: "猩球聊天机器人身份、权限与启动配置，连接凭据另存" },
+  { key: "gorilla.chat.receipt:", scope: "global", owner: "features/gorilla/service.ts", what: "猩球聊天消息与回复记录，用于去重和恢复发送" },
   // 远程
   { key: "remote.enabled", scope: "global", owner: "features/remote/service.ts", what: "远程为哪个账号打开（默认关闭）" },
   { key: "remote.pairs", scope: "global", owner: "features/remote/service.ts", what: "配对的设备" },

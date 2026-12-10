@@ -188,14 +188,6 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
     // The previous session's items can still be present on the first render after switching.
     return !!localSessionId && items[0]?.sessionId === localSessionId && items.some((item) => recordedEdits(item).length > 0);
   }, [items, localSessionId]);
-  const sessionChangesAction = {
-    title: hasSessionChanges ? "查看当前会话所有已记录的文件改动" : "当前会话没有已记录的文件改动",
-    disabled: !hasSessionChanges,
-    onClick: () => {
-      if (session && hasSessionChanges) openReview({ workspaceId: session.workspaceId, sessionId: session.id, sessionChanges: true });
-    },
-    "data-testid": "task-session-changes",
-  };
   const granted = grantsOf(remote, task.id);
   const remoteHeld = remoteHeldTasks(remote).has(task.id);
   const prerequisites = usePrerequisites(link);
@@ -216,6 +208,22 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
   const reviewSession = session && !session.archivedAt ? session : latestMainSession(sessions, task.id);
   const reviewWorkspaceId = reviewSession?.workspaceId ?? task.workspaceId;
   const gitRepo = useIsGitRepo(link, copy ? null : reviewWorkspaceId);
+  const otherSessionRepo = useIsGitRepo(link, localSessionId && sessionWorkspaceId !== reviewWorkspaceId ? sessionWorkspaceId : null);
+  const canReviewSessionGit = !!localSessionId && (!!session?.cwd || (sessionWorkspaceId === reviewWorkspaceId ? gitRepo : otherSessionRepo));
+  const sessionChangesAction = {
+    title: hasSessionChanges
+      ? "查看当前会话所有已记录的文件改动"
+      : canReviewSessionGit
+        ? `当前会话没有已记录的文件改动。打开 Git Review 查看${session?.cwd ? "工作树" : "工作区"}改动。`
+        : "当前会话没有已记录的文件改动",
+    disabled: !hasSessionChanges && !canReviewSessionGit,
+    onClick: () => {
+      if (!session) return;
+      if (hasSessionChanges) openReview({ workspaceId: session.workspaceId, sessionId: session.id, sessionChanges: true });
+      else if (canReviewSessionGit) openReview({ workspaceId: session.workspaceId, sessionId: session.id, ...(session.cwd ? { worktreeSessionId: session.id } : {}) });
+    },
+    "data-testid": "task-session-changes",
+  };
   const [statusAt, setStatusAt] = useState<Anchor | null>(null);
   const [routingMenu, setRoutingMenu] = useState<{ at: Anchor; trigger: HTMLElement } | null>(null);
   const canChangeRouting = !!leadRoutingLabel && !copy && !busy && routingGroups.length > 0;
@@ -782,6 +790,7 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
               {...(!copy && botsEnabled && !task.archivedAt && !session?.archivedAt ? { leadDirectory: directory,
                 ...(ownerBot ? { messageAction: (item) => item.fromPerson && !item.botLetter && !item.queueCancelled && item.sessionId === session?.id ? <MessageLeadAction key={item.id} directory={directory} bot={ownerBot} item={item} conversation={items} /> : null } : {}),
               } : {})}
+              {...(!copy && botsEnabled && !task.archivedAt && ownerBot?.enabled && session?.kind === "main" && !session.parentId && !session.archivedAt ? { localTicketBot: ownerBot } : {})}
               bots={bots}
               botsEnabled={botsEnabled}
               botChat={!!executor || !!ownerBot && session?.kind === "main" && !session.parentId}

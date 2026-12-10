@@ -6,13 +6,8 @@ import type { HostService } from "../../service.js";
 export function teamTasksRoutes(service: HostService): Route[] {
   const board = service.teamTasks.board;
   const bots = service.teamTasks.planeBots;
-  const gorilla = service.teamTasks.gorilla;
   return [
-    route("POST /api/team-board/gorilla/connect", ({ body }) => gorilla.connect(obj(body).key)),
-    route("GET /api/team-board/gorilla/status", () => gorilla.status()),
     route("POST /api/team-board/gorilla/cards/:itemId/validate", ({ params, body }) => bots.validateGorillaIntake(params.itemId, obj(body) as unknown as GorillaCardIntakeCheck)),
-    route("GET /api/team-board/gorilla/projects", () => gorilla.projects()),
-    route("GET /api/team-board/gorilla/local/:id/reference", ({ params }) => gorilla.reference(params.id)),
     route("GET /api/team-board", () => board.snapshot()),
     route("GET /api/team-board/gorilla/cards/:id/bot", ({ params, query }) => bots.forItem(params.id, query.get("source") ?? undefined)),
     route("POST /api/team-board/gorilla/cards/:id/bot", ({ params, body }) => bots.intake(params.id, body as PlaneBotIntake)),
