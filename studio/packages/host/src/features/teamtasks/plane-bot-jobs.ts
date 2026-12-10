@@ -49,6 +49,7 @@ const LEAD_DISPATCH = "plane-bot-lead-dispatch:";
 const LEAD_SUMMARY = "plane-bot-lead-summary:";
 const LEAD_RECOVERY = "plane-bot-lead-recovery:";
 const INTAKE_RETRIES_KEY = "plane-bot.intake-retries";
+const TICKET_CHAT_ARCHIVE_REPAIR_KEY = "plane-bot.ticket-chat-archive-repaired";
 const INTAKE_RETRY_DELAYS = [2_000, 8_000] as const;
 const GORILLA_JOB_SOURCES = GORILLA_SOURCE_PREFIX + "*";
 const DELIVERY_INSTRUCTION = "提问后结束本轮，等答复送回当前会话再继续。交付时向用户说明本轮改动、可直接验收的工程目录和验证步骤，退回后沿原单修改。";
@@ -958,6 +959,32 @@ export class PlaneBotJobs {
     this.changed(job.item_id, job.task_id, job.root_task_id);
   }
 
+  private async repairTicketChatArchives(): Promise<void> {
+    if (this.store.getKv(TICKET_CHAT_ARCHIVE_REPAIR_KEY)) return;
+    // Older Hosts archived the job or its root without archiving the dedicated chat.
+    const jobs = this.store.db.prepare(`SELECT j.id, j.root_task_id, j.archived_at FROM plane_bot_jobs j
+      JOIN sessions s ON s.id = ? || j.id LEFT JOIN tasks t ON t.id = j.root_task_id
+      WHERE j.manual_intake = 1 AND j.source GLOB ? AND s.archived_at IS NULL AND (j.archived_at IS NOT NULL OR t.archived_at IS NOT NULL)`)
+      .all(planeTicketChatId(""), GORILLA_JOB_SOURCES) as Pick<JobRow, "id" | "root_task_id" | "archived_at">[];
+    let complete = true;
+    for (const job of jobs) {
+      if (!this.store.db.isOpen) return;
+      try {
+        if (job.archived_at) await this.archiveTicketChat(job.id);
+        else if (job.root_task_id && this.store.getTask(job.root_task_id)?.archivedAt) await this.host.tasks.archiveTask(job.root_task_id);
+      } catch (error) {
+        complete = false;
+        this.host.log(`工单 ${job.id} 聊天补归档失败：${String(error)}`);
+      }
+    }
+    if (complete && this.store.db.isOpen) this.store.setKv(TICKET_CHAT_ARCHIVE_REPAIR_KEY, "1");
+  }
+
+  private async archiveTicketChat(jobId: string): Promise<void> {
+    const chat = this.store.getSession(planeTicketChatId(jobId));
+    if (chat) await this.host.tasks.archiveSessions([chat]);
+  }
+
   reviewFiles(taskId: string, resultId: string, workspaceId: string | null): FileDiff[] {
     const scope = planeManagedScope(this.store, taskId);
     const latest = this.host.orchestration.results(taskId).at(-1);
@@ -1494,6 +1521,7 @@ export class PlaneBotJobs {
       if (manual_intake && root_task_id && topic_id && planeBotTopicTaskCount(this.store.listTasks(), root_task_id, topic_id)) {
         await this.host.topics.archiveTopic(topic_id);
       }
+      if (manual_intake) await this.archiveTicketChat(jobId);
       this.store.db.prepare("UPDATE plane_bot_jobs SET archived_at = ? WHERE id = ?").run(new Date().toISOString(), jobId);
       const timer = this.intakeTimers.get(jobId);
       if (timer) { clearTimeout(timer); this.intakeTimers.delete(jobId); }
@@ -1669,6 +1697,7 @@ export class PlaneBotJobs {
       if (event.task.column === "done" && !job.error) this.schedule(job.id);
       if (event.task.column === "doing" && !job.error && this.leadSummary(job)?.automatic) this.schedule(job.id);
     });
+    void this.repairTicketChatArchives().catch((error: unknown) => this.host.log(`补归档工单聊天失败：${String(error)}`));
     this.resumeJobs(true);
   }
 

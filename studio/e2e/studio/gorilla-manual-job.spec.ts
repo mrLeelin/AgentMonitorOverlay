@@ -354,6 +354,9 @@ test("archives a Gorilla job before delivery when its original is cancelled", as
     await expect.poll(() => own.api<PlaneBotJob>("GET", route), { timeout: 30_000 }).toMatchObject({ rootTaskId: expect.any(String) });
     const active = await own.api<PlaneBotJob>("GET", route);
     const lead = await firstSession(own, active.rootTaskId!);
+    const discussion = "请在归档时保留这段工单对话。";
+    await submitMessage(own, active.botSessionId!, discussion);
+    await expect.poll(async () => (await snapshot(own)).sessions.find((session) => session.id === active.botSessionId)?.status).toBe("idle");
     expect(item.stateId).toBe("doing");
     const archiveRoute = `/api/team-board/bots/${bot.id}/jobs/${job.jobId}/archive`;
     const expectArchiveBlocked = async (reason: RegExp) => {
@@ -385,8 +388,16 @@ test("archives a Gorilla job before delivery when its original is cancelled", as
     await expect.poll(async () => {
       const state = await snapshot(own);
       return [state.topics.find((topic) => topic.id === active.topicId), state.tasks.find((task) => task.id === active.rootTaskId),
-        state.sessions.find((session) => session.id === lead.id)].map((entry) => Boolean(entry?.archivedAt));
-    }).toEqual([true, true, true]);
+        state.sessions.find((session) => session.id === lead.id), state.sessions.find((session) => session.id === active.botSessionId)].map((entry) => Boolean(entry?.archivedAt));
+    }).toEqual([true, true, true, true]);
+    await page.getByRole("navigation", { name: "Bot 页面" }).getByRole("button", { name: "聊天", exact: true }).click();
+    const history = page.getByRole("region", { name: "Bot 聊天列表" }).locator("details").filter({ hasText: "已归档" });
+    await history.locator("summary").click();
+    await history.getByRole("button", { name: new RegExp(number) }).click();
+    await expect(page.getByTestId("session-archived-banner")).toBeVisible();
+    await expect(page.getByText(discussion, { exact: true })).toBeVisible();
+    await expect(page.getByTestId("bots-nav").locator(`[data-bot-id="${bot.id}"] .bot-nav-status`).first()).toHaveText("空闲");
+    await capture(own, info, "gorilla-cancelled-chat-archived");
     expect(item.stateId).toBe("cancelled");
     expect(writes).toEqual(["claim"]);
     expect(submissions.length).toBe(0);

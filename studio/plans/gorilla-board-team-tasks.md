@@ -1,6 +1,6 @@
 # 猩球办公项目看板接入 AMO 团队任务
 
-> 状态：已实现猩球原页嵌入、单钥匙自动保存「团队任务设置」及右键接入标准 Bot 工单流程。2026-12-08 用户定：彻底删除历史 Plane 看板与内嵌视图代码；「团队任务设置」仅保留单把猩球机器人钥匙（自动保存）；保留 Bot 工单，将猩球卡片右键派工接入标准两步「交给 Bot」向导，按单选择机器人、本地项目与是否开启独立工作树。真实猩球项目联调待用户在源码版加载并试派一张单。
+> 状态：已实现猩球原页嵌入、单钥匙自动保存「团队任务设置」及右键接入标准 Bot 工单流程。2026-12-08 用户定：彻底删除历史 Plane 看板与内嵌视图代码；「团队任务设置」仅保留单把猩球机器人钥匙（自动保存）；保留 Bot 工单，将猩球卡片右键派工接入标准两步「交给 Bot」向导，按单选择机器人、本地项目与是否开启独立工作树。2026-12-10 真实看板两单自动接入、独立专题和主控、交付回写及猩球最终验收已实测。原卡打回后需要从 Studio 工单提交反馈才能继续。右键向导待真实单复验。
 
 2026-12-09 移除 Plane 接入。接单、提问、原单读取、交付和最终验收通过猩球办公完成。已有本地任务和聊天保留。
 
@@ -43,6 +43,22 @@
 1. **会话级接入。** 用一个测试项目和一把限定项目的机器人钥匙。将猩球 MCP 配到 AMO「设置 → MCP」，并验证 `list_projects`、`list_tasks`、`get_task` 的可见范围，再手动指派一张测试单，跑一遍领单、报进度、待验收、打回、重新提交、人通过。AMO 的 MCP 请求头凭据由 Windows 凭据管理器保存。当前 Codex 会话报告不支持会话级 MCP 开关，配置须全局启用，并在 Codex app-server 下次启动时加载。 [设置页实现](../packages/ui/src/settings/SettingsDialog.tsx#L63) · [凭据写入](../packages/host/src/features/mcp/service.ts#L424) · [猩球办公接入说明](https://workbench.dxx.cn/ai/api/board/files/BOARD.md)
 2. **原生团队任务入口。** 登录猩球办公后操作内嵌看板。从已关联的 AMO 任务打开原单时，根据项目和工单 ID 直接定位详情。 [猩球看板页面](../packages/ui/src/teamtasks/NativeGorillaBoard.tsx) · [原单关联](../packages/host/src/features/gorilla/board.ts)
 3. **Bot 接单。** 在猩球看板右键一张待办卡片，选择「交给 AMO Bot…」，在向导里选择接单机器人、本地项目、起始分支和是否使用独立工作树。检查原单负责人和状态、Bots 工单页及主控专题，再在 AMO 工程验收通过后确认猩球原单进入待验收。 [派工实现](../packages/host/src/features/teamtasks/plane-bot-jobs.ts) · [猩球办公接入说明](https://workbench.dxx.cn/ai/api/board/files/BOARD.md)
+
+## 2026-12-10 专用工单实测
+
+使用真实猩球看板、运行中的 AMO Host 和 AmoStudio 基准 `835d869471550d52d3edb3c4ea30b481427f2224`。同一专用 Bot「猩球专用验收 1210-R1」使用 `gpt-6-luna`、低思考，自动接单限定当前看板、标题 `[AMO-E2E-1210-R1]` 和验收人李林。确认两单接入后关闭专用 Bot 的自动接单。测试内容是只读算式核验。
+
+| 猩球原单 | 自动领单时间（UTC+8） | Studio 专题 | 工单聊天 | 总主控任务与会话 |
+| --- | --- | --- | --- | --- |
+| [#6 交付与退回](https://workbench.dxx.cn/ai/board/?project=pj_slfclnsphfcca07&card=cd_pkcqopbd5610de81) | 19:46:45 | `tp-b1729824-c5ed-4608-ad45-38540d73b1e4` | `s-plane-ticket-167bcc70-d8b4-4e99-977c-e54808a712d1` | `task-3e80e13e-375b-41ff-9c40-2f8107390023` / `s-lead-20aec04a-6a70-4ebd-ab3d-c52513deceaf` |
+| [#7 独立专题](https://workbench.dxx.cn/ai/board/?project=pj_slfclnsphfcca07&card=cd_gnuyr7mvtsg1861) | 19:47:05 | `tp-64b2fc35-4cd2-46b7-b533-42eb8942a843` | `s-plane-ticket-4e3605c3-29de-48ab-a385-523a8b3b3371` | `task-a103b235-95af-4ba8-a629-14d16118562d` / `s-lead-51a11692-58a6-437a-bf3b-d9a6f72e8d8a` |
+
+- #6 首轮 Studio 通过 `result-30d8017d-4472-4fd9-8376-9d940342c137`，19:48:24 写回待验收，猩球交付记录 `cm_tfjncnackmyy3833`。在猩球原卡点「打回」，原单返回进行中，退回记录 `cm_pbt3dekqvipc8d39`，要求重交 `AMO-E2E-A-V2` 并补逆算证据。
+- 原卡打回后 Studio 保持首轮已回写状态。当前回查只同步最终通过。将原卡退回意见原文从同一 Studio 工单的反馈入口转入后，首轮结果变为 `returned`，原专题和根任务继续工作，原主控会话收到消息 `lead-input-3bf870f1-74f9-46c4-8e15-873dee692f47`。
+- #6 原主控会话提交 `AMO-E2E-A-V2`（`result-ad4b18f2-74c3-4a1f-b793-9c047462a24d`），19:50:44 第二次回写，随后在猩球点「通过」。原卡位于「完成」，Studio 保存 `gorilla-done:result-ad4b18f2-74c3-4a1f-b793-9c047462a24d`。首轮和第二轮回写均可查询。
+- #7 首次根交付将直属交付 ID 抄错，Studio 验收返回 409。通过 Studio 退回，原主控更正后沿用原执行卡重新提交 `result-5f41bafc-00ed-4597-ba6f-45f65f053e32`，19:51:14 写回。猩球通过后原卡位于「完成」，Studio 保存 `gorilla-done:result-5f41bafc-00ed-4597-ba6f-45f65f053e32`。两卡的专题、根任务和会话 ID 在接单与最终验收的快照中一致。
+
+保留原卡、专题和会话。分阶段的 Host 状态、交付、回写凭据及原卡反馈观察记录见本机 `studio/.data/common/gorilla-e2e-1210-r1.jsonl`。
 
 
 ## 本次取证和待验证项

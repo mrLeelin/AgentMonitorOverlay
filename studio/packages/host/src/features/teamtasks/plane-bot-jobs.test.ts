@@ -800,8 +800,24 @@ it("allows removing a Bot once its Plane work order topic is archived", async ()
     expect(store.listItems(sessionId!).filter((item) => item.type === "agent")).toHaveLength(2);
   }, waitOptions);
   await expect(host.bots.remove(bot.id)).rejects.toThrow(/负责|未归档的猩球工单/);
+  const home = await host.bots.home(bot.id);
+  const chatId = job.botSessionId!;
+  const message = store.appendItem({ id: "archived-ticket-message", sessionId: chatId, type: "user", text: "请保留这段工单对话。", createdAt: new Date().toISOString() });
   vi.spyOn(host.teamTasks.board, "readPlaneBotArchiveStates").mockResolvedValue(new Map([[itemId, "done"]]));
   await jobs.archiveTopic(bot.id, job.jobId!, null);
+  expect(store.getSession(chatId)).toMatchObject({ archivedAt: expect.any(String), writer: "archived" });
+  expect(store.getSession(home.id)?.archivedAt).toBeNull();
+  expect(store.getItem(message.id)).toEqual(message);
+  await host.topics.unarchiveTopic(job.topicId!);
+  expect(store.getSession(chatId)).toMatchObject({ archivedAt: null, writer: "workbench" });
+  expect(await jobs.forItem(itemId)).toMatchObject({ botSessionId: chatId });
+  await host.sessions.archive(chatId);
+  const earlier = "2026-01-01T00:00:00.000Z";
+  store.db.prepare("UPDATE sessions SET archived_at = ? WHERE id = ?").run(earlier, chatId);
+  await host.topics.archiveTopic(job.topicId!);
+  await host.topics.unarchiveTopic(job.topicId!);
+  expect(store.getSession(chatId)?.archivedAt).toBe(earlier);
+  await host.topics.archiveTopic(job.topicId!);
   expect(store.db.prepare("SELECT archived_at FROM plane_bot_jobs WHERE id = ?").get(job.jobId!)).toEqual({ archived_at: null });
   await expect(host.bots.remove(bot.id)).resolves.toEqual({ ok: true });
 
@@ -811,6 +827,34 @@ it("allows removing a Bot once its Plane work order topic is archived", async ()
     VALUES ('pre-task-job', 'req-pre', ?, ?, 'item-pre', ?, ?, '', '{"id":"item-pre","number":"AMO-99","title":"排队单"}', 1, 1)`)
     .run(source, viewerId, waitingBot.id, request.workspaceId);
   await expect(host.bots.remove(waitingBot.id)).rejects.toThrow(/未归档的猩球工单/);
+}, 25_000);
+
+it("repairs dedicated chats left live by an older Host without archiving active tickets or the Bot home", async () => {
+  const { host, store, servers, request, jobs, root, close } = prepare(undefined, undefined, false);
+  const first = await jobs.intake(itemId, request);
+  const second = await jobs.intake(otherItemId, request);
+  const active = await jobs.intake(thirdItemId, request);
+  const home = await host.bots.home(request.botId);
+  await host.botLeads.flush();
+  // Old databases can contain both a topic archive and a failed-job archive with a live chat.
+  await host.topics.archiveTopic(first.topicId!);
+  await host.sessions.unarchive(first.botSessionId!);
+  store.db.prepare("UPDATE plane_bot_jobs SET archived_at = ? WHERE id = ?").run(new Date().toISOString(), second.jobId!);
+  store.deleteKv("plane-bot.ticket-chat-archive-repaired");
+  const threads = [...servers.fakes.get("test")!.threads];
+  await close();
+
+  const reopened = start(root, true);
+  const server = await startFakeAppServer();
+  for (const [id, thread] of threads) server.threads.set(id, thread);
+  reopened.servers.fakes.set("test", server);
+  reopened.host.startWorkflows();
+  await vi.waitFor(() => {
+    expect(reopened.store.getSession(first.botSessionId!)?.archivedAt).toBeTruthy();
+    expect(reopened.store.getSession(second.botSessionId!)?.archivedAt).toBeTruthy();
+  }, waitOptions);
+  expect(reopened.store.getSession(active.botSessionId!)?.archivedAt).toBeNull();
+  expect(reopened.store.getSession(home.id)?.archivedAt).toBeNull();
 }, 25_000);
 
 it("keeps the original project directory choice on a duplicate intake and rejects worktree dispatch", async () => {
@@ -1225,6 +1269,7 @@ it.each([false, true])("archives a failed managed job while respecting its topic
   await jobs.archiveFailed(request.botId, jobId);
   expect(!!store.getTopic(topicId)?.archivedAt).toBe(!shared);
   expect(!!store.getTask(job.rootTaskId!)?.archivedAt).toBe(!shared);
+  expect(store.getSession(job.botSessionId!)?.archivedAt).toBeTruthy();
   expect(await jobs.forBot(request.botId, true)).toEqual([]);
   expect(await jobs.forItem(itemId)).toMatchObject({ state: "archived" });
 });

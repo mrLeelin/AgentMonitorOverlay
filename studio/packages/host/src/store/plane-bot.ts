@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { PLANE_WORKTREE_RETENTION_DAYS, type Id, type PlaneWorktreeRetentionDays, type Session } from "@amo-studio/protocol";
+import { PLANE_WORKTREE_RETENTION_DAYS, planeTicketChatId, type Id, type PlaneWorktreeRetentionDays, type Session } from "@amo-studio/protocol";
 import { HostError } from "../core/shared.js";
 import type { Store } from "./store.js";
 
@@ -112,6 +112,13 @@ export function planeManagedMemberVersion(store: Store, taskId: Id): string | un
 export function planeBotWorkspaceId(store: Store, taskId: Id): Id | undefined {
   const job = store.db.prepare("SELECT workspace_id FROM plane_bot_jobs WHERE task_id = ?").get(taskId) as { workspace_id: Id } | undefined;
   return job?.workspace_id;
+}
+
+/** The ticket chat lives on the Bot's own task, outside the execution topic. */
+export function planeTicketChatForRoot(store: Store, taskId: Id): Session | undefined {
+  const job = store.db.prepare("SELECT id FROM plane_bot_jobs WHERE root_task_id = ? AND manual_intake = 1 AND archived_at IS NULL")
+    .get(taskId) as { id: Id } | undefined;
+  return job && store.getSession(planeTicketChatId(job.id));
 }
 
 export function isPlaneBotWorker(store: Store, taskId: Id): boolean {

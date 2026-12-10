@@ -11,7 +11,7 @@ import { checkSetups } from "../sessions/setups.js";
 import { assertBotTaskEnabled, botInstructions, botPermission, enabledExecutorBot, isBotTask, saveTaskExecutor, taskExecutor, type TaskExecutor } from "../bots/data.js";
 import { readBotFiles } from "../bots/files.js";
 import { configuredBotSkills } from "../bots/skills.js";
-import { assertPlaneManagedBase, isPlaneBotWorker, planeBotWorkerSession, planeBotWorkspaceId, planeManagedMemberVersion, planeManagedScope, planeSelfTestTask } from "../../store/plane-bot.js";
+import { assertPlaneManagedBase, isPlaneBotWorker, planeBotWorkerSession, planeBotWorkspaceId, planeManagedMemberVersion, planeManagedScope, planeSelfTestTask, planeTicketChatForRoot } from "../../store/plane-bot.js";
 import { CODEX_PROMOTED_THREAD_PREFIX } from "../../store/kv-keys.js";
 import { setTaskExecutionNetworkAccess, taskExecutionNetworkAccess, taskExecutionPermission } from "../../store/task-execution-permission.js";
 import { keepStartedInPlace, leadPolicyRoot, leadTreeRoot, underIncludingArchived, usesLeadTree } from "../../store/lead-tree.js";
@@ -34,7 +34,7 @@ export class TasksFeature extends Feature<"canvases" | "config" | "mcp" | "remot
   private readonly workSessionStarts = new Map<Id, number>();
   private readonly sessionStartWaiters = new Map<Id, Set<() => void>>();
   private readonly mainSessionStarts = new Map<Id, Promise<Session>>();
-  private readonly completionArchives = new Map<Id, Promise<void>>();
+  private readonly taskArchives = new Map<Id, Promise<void>>();
   /** How long a task's sessions must all have stood still before it moves to 待审阅 (a turn often follows another at once). */
   reviewSettleMs = 4000;
   private readonly movingBefore = new Map<Id, boolean>();
@@ -537,12 +537,13 @@ export class TasksFeature extends Feature<"canvases" | "config" | "mcp" | "remot
   /** Archives the task with all its sessions (forks and subagents included). */
   async archiveTask(id: Id, { preserveDelivery = false } = {}): Promise<Task> {
     const task = this.requireTask(id);
-    const pending = this.completionArchives.get(id);
+    const pending = this.taskArchives.get(id);
     if (pending) {
       await pending;
       return this.requireTask(id);
     }
-    if (task.archivedAt && !task.completionArchived) return task;
+    const ticketChat = planeTicketChatForRoot(this.store, id);
+    if (task.archivedAt && !task.completionArchived && (!ticketChat || ticketChat.archivedAt)) return task;
     this.checkArchive(id);
     // A copy of a remote task (远程 step 2): it goes from this computer, the task stays where it runs.
     if (task.remote) {
@@ -556,14 +557,15 @@ export class TasksFeature extends Feature<"canvases" | "config" | "mcp" | "remot
       const archived = this.store.updateTask(id, { archivedAt: new Date().toISOString(), ...(preserveDelivery ? { completionArchived: true } : {}) });
       this.publish({ type: "task.upserted", task: archived });
     });
-    const archive = this.archiveSessions(this.store.listSessions({ taskId: id }));
-    const retaining = preserveDelivery || task.completionArchived;
-    if (retaining) this.completionArchives.set(id, archive);
+    const sessions = this.store.listSessions({ taskId: id });
+    if (ticketChat) sessions.push(ticketChat);
+    const archive = this.archiveSessions(sessions);
+    this.taskArchives.set(id, archive);
     try {
       await archive;
       return this.requireTask(id);
     } finally {
-      if (retaining) this.completionArchives.delete(id);
+      this.taskArchives.delete(id);
     }
   }
 
@@ -678,7 +680,7 @@ export class TasksFeature extends Feature<"canvases" | "config" | "mcp" | "remot
 
   /** Restores the task and the sessions that were archived with it (not the ones archived earlier on their own). */
   async unarchiveTask(id: Id): Promise<Task> {
-    const pending = this.completionArchives.get(id);
+    const pending = this.taskArchives.get(id);
     if (pending) await pending;
     const task = this.requireTask(id);
     if (!task.archivedAt) return task;
@@ -695,6 +697,8 @@ export class TasksFeature extends Feature<"canvases" | "config" | "mcp" | "remot
       else if (restored.topicId) this.f.canvases.ensureAppointedCards(restored.topicId);
     });
     if (!task.lead || task.leadMode === "local") await this.unarchiveSessions(this.store.listSessions({ taskId: id }), since);
+    const ticketChat = planeTicketChatForRoot(this.store, id);
+    if (ticketChat) await this.unarchiveSessions([ticketChat], since);
     return this.store.getTask(id)!;
   }
 
