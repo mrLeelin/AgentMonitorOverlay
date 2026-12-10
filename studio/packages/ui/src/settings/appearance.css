@@ -1,0 +1,111 @@
+/* 设置 → 外观皮肤（2026-12-10，照 plans/done/studio-appearance-prototype.html）。设置窗口默认只有 1020px 宽：编辑区和预览
+   两栏放得下时并排，放不下就上下排。 */
+.settings-page-content[data-layout="editor"] > .settings-page-inner { max-width: 1180px; }
+.skin-page { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.skin-spacer { flex: 1; }
+.skin-live { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-dim); cursor: pointer; white-space: nowrap; }
+.skin-live input { margin: 0; accent-color: var(--primary); cursor: pointer; }
+
+/* 皮肤库 */
+.skin-library { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+.skin-card { display: grid; gap: 7px; padding: 8px; border: 1px solid var(--settings-border); border-radius: 9px; background: var(--settings-card); color: var(--text); font: inherit; text-align: left; cursor: pointer; min-width: 0; }
+.skin-card:hover { border-color: var(--settings-border-strong); background: var(--settings-card-hover); }
+.skin-card:is([aria-pressed="true"], [aria-checked="true"]) { border-color: var(--primary); box-shadow: inset 0 0 0 1px var(--primary); background: var(--tint); }
+.skin-card-name { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 12.5px; font-weight: 600; min-width: 0; }
+.skin-card-name > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.skin-tag { flex: none; padding: 1px 6px; border-radius: 99px; font-size: 11px; font-weight: 500; color: var(--text-dim); background: var(--settings-well); }
+.skin-tag[data-active] { color: var(--on-primary); background: var(--action-fill, var(--primary)); }
+.skin-swatch { height: 40px; display: grid; grid-template-columns: 28% 1fr; gap: 6px; padding: 6px; border-radius: 5px; background: var(--sw-bg); border: 1px solid rgba(255, 255, 255, 0.12); }
+.skin-swatch-side { display: grid; align-content: center; gap: 3px; padding: 4px; border-radius: 3px; background: var(--sw-side); }
+.skin-swatch-side i { display: block; height: 3px; border-radius: 2px; background: rgba(255, 255, 255, 0.22); }
+.skin-swatch-side i:first-child { width: 70%; background: var(--sw-accent); }
+.skin-swatch-main { display: grid; align-content: space-between; padding: 2px 3px; }
+.skin-swatch-bar { justify-self: end; width: 46%; height: 5px; border-radius: 2px; background: var(--sw-accent); }
+.skin-swatch-link { width: 64%; height: 4px; border-radius: 2px; background: var(--sw-link); }
+
+/* 界面 → 外观 的快捷卡 */
+.skin-quick { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 8px; width: 100%; align-items: stretch; }
+.skin-card.is-quick { padding: 6px; gap: 5px; }
+.skin-card.is-quick .skin-swatch { height: 32px; }
+.skin-quick-more { height: auto; min-height: var(--ctl-s); align-self: stretch; justify-content: center; }
+
+/* 导入导出 */
+.skin-io { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border: 1px solid var(--settings-border); border-radius: 10px; background: var(--settings-card); }
+
+/* 编辑区 + 预览 */
+.skin-work { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; align-items: start; }
+@container settings-page (min-width: 720px) { .skin-work { grid-template-columns: minmax(290px, 340px) minmax(0, 1fr); } .skin-panel:last-child { position: sticky; top: 0; } }
+.skin-panel { min-width: 0; border: 1px solid var(--settings-border); border-radius: 10px; background: var(--settings-card); overflow: hidden; }
+.skin-panel-head { min-height: 44px; padding: 7px 12px 7px 14px; display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; border-bottom: 1px solid var(--settings-divider); }
+.skin-panel-head h3 { margin: 0; font-size: 13.5px; font-weight: 650; }
+.skin-tabs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 3px; padding: 4px; border-bottom: 1px solid var(--settings-divider); background: var(--settings-well); }
+.skin-tab { height: 28px; border: 0; border-radius: 6px; background: transparent; color: var(--text-dim); font: inherit; font-size: 12px; font-weight: 500; cursor: pointer; }
+.skin-tab:hover { color: var(--text); }
+.skin-tab[aria-selected="true"] { color: var(--text); background: var(--settings-card); box-shadow: var(--settings-shadow-seg); font-weight: 650; }
+.skin-controls { padding: 4px 14px 12px; }
+.skin-row { display: flex; flex-direction: column; gap: 6px; padding: 10px 0; border-bottom: 1px solid var(--settings-divider); }
+.skin-row:last-child { border-bottom: 0; }
+.skin-row .settings-hint { margin: 0; }
+.skin-row-title { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12.5px; font-weight: 600; color: var(--text); }
+.skin-row-title output { font-size: 12px; font-weight: 500; color: var(--text-dim); font-variant-numeric: tabular-nums; }
+.skin-row .field { width: 100%; }
+.skin-two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; flex-direction: row; }
+.skin-two > div { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.skin-inline { display: flex; flex-wrap: wrap; gap: 8px; justify-content: space-between; }
+.skin-colors { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
+.skin-dot { width: 24px; height: 24px; padding: 0; border-radius: 50%; border: 1px solid rgba(127, 127, 127, 0.4); cursor: pointer; }
+.skin-dot[aria-pressed="true"] { outline: 2px solid var(--text); outline-offset: 2px; }
+.skin-picker { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--text-dim); cursor: pointer; }
+.skin-picker input, .skin-kv input { width: 24px; height: 24px; padding: 1px; border: 1px solid rgba(127, 127, 127, 0.4); border-radius: 50%; background: none; cursor: pointer; }
+.skin-picker input::-webkit-color-swatch-wrapper, .skin-kv input::-webkit-color-swatch-wrapper { padding: 0; }
+.skin-picker input::-webkit-color-swatch, .skin-kv input::-webkit-color-swatch { border: 0; border-radius: 50%; }
+.skin-kv-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; }
+.skin-kv-grid[data-off] { opacity: 0.5; }
+.skin-kv { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 5px 8px; border: 1px solid var(--settings-border); border-radius: 7px; background: var(--settings-well); font-size: 12px; color: var(--text-dim); cursor: pointer; }
+.skin-switch-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 12px; color: var(--text-dim); cursor: pointer; }
+.skin-range { width: 100%; margin: 0; accent-color: var(--primary); cursor: pointer; }
+.skin-css { min-height: 120px; height: auto; padding: 8px 10px; font-family: var(--font-code); font-size: 11.5px; line-height: 1.5; resize: vertical; }
+.skin-foot { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+/* 预览 */
+.skin-previews { display: grid; gap: 12px; padding: 12px; }
+.skin-preview-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 0 2px 6px; }
+.skin-preview-head h4 { margin: 0 auto 0 0; font-size: 12.5px; font-weight: 600; }
+.skin-metric { padding: 1px 7px; border-radius: 99px; font-size: 11px; font-variant-numeric: tabular-nums; color: light-dark(#047857, #34d399); background: light-dark(#d1fae5, #0f2920); }
+.skin-metric[data-warn] { color: light-dark(#92400e, #fbbf24); background: light-dark(#fef3c7, #2b210e); }
+.skin-mock { position: relative; overflow: hidden; color: var(--m-ink); background: var(--m-bg); border: 1px solid var(--m-line); border-radius: calc(var(--m-radius) + 2px); font-family: var(--m-font); font-size: var(--m-size); line-height: 1.45; }
+.skin-mock ::selection { background: var(--m-selection); }
+.skin-mock-layer { position: absolute; inset: 0; pointer-events: none; background-position: center; background-size: cover; }
+.skin-mock-inner { position: relative; }
+.skin-mock-top { min-height: 34px; padding: 5px 10px; display: flex; align-items: center; justify-content: space-between; gap: 8px; background: var(--m-header); border-bottom: 1px solid var(--m-line); backdrop-filter: var(--m-blur); }
+.skin-mock-brand { display: inline-flex; align-items: center; gap: 7px; font-family: var(--m-display); font-size: 12.5px; font-weight: 650; }
+.skin-mock-logo { width: 18px; height: 18px; display: grid; place-items: center; border-radius: min(var(--m-radius), 6px); background: var(--m-cta); color: var(--m-cta-ink); font-size: 10px; font-weight: 700; }
+.skin-mock-cta { padding: 3px 9px; border-radius: var(--m-radius); background: var(--m-cta); color: var(--m-cta-ink); font-size: 11px; font-weight: 600; }
+.skin-mock-body { display: grid; grid-template-columns: clamp(118px, 30%, 168px) minmax(0, 1fr); }
+.skin-mock-side { display: grid; align-content: start; gap: 5px; padding: 8px; background: var(--m-nav); border-right: 1px solid var(--m-line); backdrop-filter: var(--m-blur); }
+.skin-mock-nav { display: flex; justify-content: space-between; padding: 4px 7px; border-radius: var(--m-radius); color: var(--m-muted); font-size: 11.5px; }
+.skin-mock-nav.is-active { background: var(--m-selected); color: var(--m-ink); border-inline-start: 2px solid var(--m-accent); font-weight: 600; }
+.skin-mock-task { margin-top: 3px; padding: 7px 8px; background: var(--m-panel); border: 1px solid var(--m-line); border-radius: var(--m-radius); box-shadow: var(--m-shadow); backdrop-filter: var(--m-blur); }
+.skin-mock-task strong { display: block; font-family: var(--m-display); font-size: 11.5px; }
+.skin-mock-states { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 5px; color: var(--m-muted); font-size: 10px; }
+.skin-mock-states span { display: inline-flex; align-items: center; gap: 3px; }
+.skin-mock-states i { width: 6px; height: 6px; border-radius: 50%; }
+.skin-mock-canvas { height: 42px; margin-top: 4px; display: flex; align-items: center; justify-content: center; gap: 8px; border: 1px solid var(--m-line); border-radius: var(--m-radius); background-color: var(--m-canvas); background-image: radial-gradient(var(--m-dot) 1px, transparent 1px); background-size: 9px 9px; }
+.skin-mock-canvas span { padding: 2px 6px; border: 1px solid var(--m-line-strong); border-radius: min(var(--m-radius), 5px); background: var(--m-panel); font-size: 10px; }
+.skin-mock-chat { min-width: 0; display: grid; align-content: start; gap: var(--m-gap); padding: calc(var(--m-gap) + 2px); background: var(--m-chat); }
+.skin-mock-user { justify-self: end; max-width: 86%; padding: 6px 10px; background: var(--m-bubble); border: 1px solid var(--m-bubble-border); border-radius: var(--m-radius); box-shadow: var(--m-shadow); }
+.skin-mock-reply { color: var(--m-reply); line-height: var(--m-lh); overflow-wrap: anywhere; }
+.skin-mock-link { color: var(--m-link); text-decoration: underline; text-underline-offset: 3px; font-weight: 500; }
+.skin-mock-code { padding: 1px 5px; border-radius: 4px; border: 1px solid var(--m-code-border); background: var(--m-code-bg); color: var(--m-code-ink); font-family: var(--m-code); font-size: 0.88em; }
+.skin-mock-pre { margin: 6px 0 0; padding: 7px 9px; border: 1px solid var(--m-code-border); border-radius: var(--m-radius); background: var(--m-code-bg); color: var(--m-code-ink); font-family: var(--m-code); font-size: 10.5px; line-height: 1.45; white-space: pre-wrap; }
+.skin-mock-composer { display: flex; align-items: center; justify-content: space-between; padding: 7px 10px; border: 1px solid var(--m-line-strong); border-radius: calc(var(--m-radius) + 2px); background: var(--m-panel); color: var(--m-muted); box-shadow: var(--m-shadow); backdrop-filter: var(--m-blur); }
+.skin-mock-send { width: 20px; height: 20px; display: grid; place-items: center; border-radius: 50%; background: var(--m-cta); color: var(--m-cta-ink); font-size: 11px; }
+@container settings-page (max-width: 520px) { .skin-mock-body { grid-template-columns: 100px minmax(0, 1fr); } }
+
+/* 壁纸选择与附加 CSS 暂停提示 */
+.skin-wallpaper { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 4px; }
+.skin-wallpaper-thumb { width: 56px; height: 34px; flex: none; border-radius: 5px; border: 1px solid var(--settings-border-strong); background: var(--settings-well) center / cover no-repeat; }
+.skin-file { position: relative; display: inline-flex; align-items: center; cursor: pointer; }
+.skin-file input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+.skin-file[aria-disabled] { opacity: 0.6; pointer-events: none; }
+.skin-paused { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 7px 10px; border: 1px solid var(--attention-border); border-radius: 7px; background: var(--attention-bg); color: var(--attention); font-size: 12px; }

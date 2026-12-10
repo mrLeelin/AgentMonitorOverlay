@@ -1,0 +1,73 @@
+{
+  "schemaVersion": 1,
+  "topics": [
+    {
+      "id": "ui.skins",
+      "label": "自定义外观（皮肤）",
+      "aliases": [
+        "皮肤",
+        "外观",
+        "外观皮肤",
+        "配色",
+        "主色",
+        "底色",
+        "壁纸",
+        "背景图",
+        "光晕",
+        "毛玻璃",
+        "字体",
+        "字号",
+        "圆角",
+        "密度",
+        "附加 CSS",
+        "链接亮度",
+        "导入导出皮肤"
+      ],
+      "category": "ui",
+      "purpose": "一套皮肤推导出深浅两套颜色（主色、文件链接、正文保底 4.5:1），编成 :root[data-skin] 下的 CSS 变量覆盖写进 <style id=\"amo-skin-vars\">，用 light-dark() 跟现有主题（data-theme / 跟随系统）切换；「AMO 默认」不写任何覆盖。皮肤存在 localStorage（amo.skin.active / amo.skin.custom），Studio 各窗口（工作台、Focus、Studio 里的 Reviewer 页面）靠 storage 事件同步；壁纸压缩后存 IndexedDB（amo-skin-assets），皮肤里只记 id。附加 CSS 单独一个 <style>，Ctrl+Alt+Shift+K 暂停（amo.skin.cssPaused）。新加一个要跟皮肤走的界面颜色：先用现有的 --primary / --panel / --chat-* 等变量；必须写死颜色的地方（像 workbench.css 的 .thread-col）要在 compileSkinCss 里一起覆盖。设置窗口自己的 --settings-* 也在 compileSkinCss 里接上。",
+      "anchors": [
+        {
+          "label": "皮肤数据、预设、推导和编成 CSS",
+          "path": "studio/packages/ui/src/lib/skin.ts",
+          "anchor": "export function compileSkinCss"
+        },
+        {
+          "label": "套用到窗口和跨窗口同步",
+          "path": "studio/packages/ui/src/lib/skin.ts",
+          "anchor": "export function applySkin"
+        },
+        {
+          "label": "壁纸压缩与 IndexedDB",
+          "path": "studio/packages/ui/src/lib/skinWallpaper.ts",
+          "anchor": "export async function compressWallpaper"
+        },
+        {
+          "label": "设置 → 外观皮肤 编辑页",
+          "path": "studio/packages/ui/src/settings/AppearancePage.tsx",
+          "anchor": "export function AppearancePage"
+        },
+        {
+          "label": "设置 → 界面 的皮肤快捷卡",
+          "path": "studio/packages/ui/src/settings/AppearancePage.tsx",
+          "anchor": "export function SkinQuickRow"
+        },
+        {
+          "label": "编辑页的深浅预览",
+          "path": "studio/packages/ui/src/settings/SkinPreview.tsx",
+          "anchor": "export function SkinPreview"
+        }
+      ],
+      "related": [
+        "studio.config",
+        "ui.chat",
+        "ui.focus"
+      ],
+      "next": [
+        "studio/plans/done/studio-custom-skin.md",
+        "studio/packages/ui/src/lib/theme.ts",
+        "studio/packages/ui/src/styles/workbench.css",
+        "studio/e2e/studio/skins.spec.ts"
+      ]
+    }
+  ]
+}

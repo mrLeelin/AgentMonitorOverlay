@@ -47,8 +47,10 @@ import "./relays/relays.css";
 import "./teamrelay/teamrelay.css";
 import "./styles/workbench.css";
 import { applyTheme, followThemeChanges } from "./lib/theme.js";
+import { applySkin, followSkinChanges } from "./lib/skin.js";
+import { installWallpaperLoader } from "./lib/skinWallpaper.js";
 import { WindowBoundary } from "./lib/ErrorBoundary.js";
-import { Toaster } from "./lib/toast.js";
+import { showToast, Toaster } from "./lib/toast.js";
 import { BookmarkNotePrompt } from "./marks/NotePrompt.js";
 import { startResizeTrace, traceFocusInput } from "./lib/resizeTrace.js";
 
@@ -59,6 +61,9 @@ const review = location.hash.startsWith("#review");
 // The saved theme before the first paint; the other window's changes follow.
 applyTheme();
 followThemeChanges();
+installWallpaperLoader();
+applySkin();
+followSkinChanges((paused) => showToast(paused ? "已暂停皮肤的附加 CSS。再按 Ctrl+Alt+Shift+K 恢复。" : "已恢复皮肤的附加 CSS。"));
 if (focus) document.documentElement.classList.add("focus-mode");
 // The 便签's windows (#scratchpad, #notes-settings, #notes-tray-menu) are notes.html's since 2026-10-23.
 

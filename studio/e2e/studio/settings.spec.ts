@@ -29,10 +29,10 @@ test("light theme from the settings dialog, remembered and shared with Focus", a
   await page.getByRole("button", { name: "设置" }).click();
   const dialog = page.getByRole("dialog", { name: "设置" });
   await dialog.getByRole("radio", { name: "深色" }).click();
-  expect(await bg(page)).toBe("rgb(19, 19, 19)");
+  expect(await bg(page)).toBe("rgb(4, 4, 5)"); // workbench.css 的 --bg（2026-12-07 起）
   await dialog.getByRole("radio", { name: "浅色" }).click();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
-  expect(await bg(page)).toBe("rgb(250, 251, 246)");
+  expect(await bg(page)).toBe("rgb(248, 249, 251)");
   await screenshot(app, "settings", "settings-dialog-light", page);
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
@@ -61,9 +61,9 @@ test("light theme from the settings dialog, remembered and shared with Focus", a
   await dialog.getByRole("radio", { name: "跟随系统" }).click();
   await expect(page.locator("html")).not.toHaveAttribute("data-theme", /.+/);
   await page.emulateMedia({ colorScheme: "light" });
-  await expect.poll(() => bg(page)).toBe("rgb(250, 251, 246)");
+  await expect.poll(() => bg(page)).toBe("rgb(248, 249, 251)");
   await page.emulateMedia({ colorScheme: "dark" });
-  await expect.poll(() => bg(page)).toBe("rgb(19, 19, 19)");
+  await expect.poll(() => bg(page)).toBe("rgb(4, 4, 5)");
 });
 
 test("界面大小 zooms every window, Focus too (its window grows with it), and is remembered", async () => {

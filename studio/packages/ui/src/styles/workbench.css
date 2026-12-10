@@ -53,7 +53,7 @@
 }
 .studio-workbench .thread-col {
   background: light-dark(var(--panel), #000000);
-  --chat-file-link: light-dark(#0e7c8a, #0d9ab4);
+  --chat-file-link: light-dark(#0e7c8a, #68d8e5);
 }
 .studio-workbench .thread-col .msg-agent { color: light-dark(var(--chat-label), #dcdcdc); }
 .studio-workbench .thread-col .msg-agent .md-code:not(a *) {

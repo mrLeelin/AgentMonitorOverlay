@@ -95,9 +95,9 @@ test("settings reopens the last page and exposes every group's pages", async () 
   await page.getByRole("button", { name: "设置", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "设置", exact: true });
   const groups = [
-    ["通用", ["界面", "项目与目录", "便签"]],
+    ["通用", ["界面", "外观皮肤", "项目与目录", "便签"]],
     ["模型与会话", ["模型与渠道", "子会话", "主控派工组", "提示词模板", "额度", "用量统计"]],
-    ["工具与自动化", ["MCP", "技能展览", "Bots", "Git 编辑器", "值守"]],
+    ["工具与自动化", ["MCP", "技能展览", "Bots", "平台接入", "Git 编辑器", "值守"]],
     ["高级设置", ["网络", "功能开关", "测试功能"]],
     ["数据与维护", ["数据管理", "工作树管理", "维护"]],
   ] as const;

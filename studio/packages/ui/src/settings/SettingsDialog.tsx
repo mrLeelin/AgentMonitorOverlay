@@ -18,6 +18,7 @@ import { useDialogSize } from "../lib/dialogSize.js";
 import { MaintenancePage } from "./MaintenancePage.js";
 import { DutyPage } from "./DutyPage.js";
 import { McpPage } from "./McpPage.js";
+import { AppearancePage, SkinQuickRow } from "./AppearancePage.js";
 import { FolderAccessSection } from "./FolderAccessSection.js";
 import { setScrollOnSend, setTranscriptView, TRANSCRIPT_VIEW_HINTS, TRANSCRIPT_VIEW_LABELS, useScrollOnSend, useTranscriptView, type TranscriptView } from "../chat/prefs.js";
 import { setRunnerMotion, useRunnerMotion } from "../board/runnerMotion.js";
@@ -47,11 +48,12 @@ const GROUPS = [
   { id: "maintenance", label: "数据与维护", icon: IconEnvironment },
 ] as const;
 type SettingsGroup = (typeof GROUPS)[number]["id"];
-type SettingsLayout = "form" | "wide" | "split" | "stats";
+type SettingsLayout = "form" | "wide" | "split" | "stats" | "editor";
 
 /** Stable page ids keep links from the rest of Studio opening the right group. */
 const PAGES = [
   { id: "ui", group: "general", layout: "form", label: "界面", keywords: "主题 深色 浅色 外观 大小 缩放 Focus 皮肤 桌宠 对话 工作步骤 工作状态 小人 动画 发送 跳到最新 建议 远程 输入 Enter 回车 换行 快捷键 排队 插话 后续消息 放进待办" },
+  { id: "appearance", group: "general", layout: "editor", label: "外观皮肤", keywords: "皮肤 主题 外观 配色 颜色 主色 底色 侧栏 画布 状态色 壁纸 背景 光晕 点阵 毛玻璃 投影 边框 字体 字号 行距 对比度 链接 气泡 代码块 圆角 密度 动效 CSS 导入 导出" },
   { id: "common", group: "general", layout: "form", label: "项目与目录", keywords: "默认 公共 工作 文件夹 访问 权限 沙箱" },
   { id: "scratchpad", group: "general", layout: "form", label: "便签", keywords: "随手记 快捷键" },
   { id: "models", group: "models", layout: "split", label: "模型与渠道", keywords: "渠道 Claude GPT Codex DeepSeek Pi Antigravity 登录 账号 密钥 API Key 常用预设 型号 排序 隐藏 压缩 Fast" },
@@ -77,6 +79,7 @@ export type SettingsPage = (typeof PAGES)[number]["id"];
 /** 页头说明 (2026-11-23 设置整理): the paragraph each page opened with, moved word for word under the page's title. */
 const INTROS: Partial<Record<SettingsPage, string>> = {
   scratchpad: "便签是独立的小程序，跟 Studio 一起安装。Studio 重启不会关掉它，它的设置也在它自己那里（托盘图标右键 → 设置…）。",
+  appearance: "一套皮肤同时管深色和浅色：选一套预设或自己调，保存后 Studio 的各个窗口一起换。只存在这台电脑上。",
   subsession: "设置 AI 开子会话时的默认选项，以及如何使用每个模型。",
   routing: "配置主控派发子任务时，各类行为由哪个模型负责。Bots、新建主控和升级主控可直接引用派工组。",
   "prompt-templates": "管理全局和各项目的常用提示词。在输入框中输入 /，选择「提示词模板…」即可粘入。",
@@ -327,7 +330,8 @@ export function SettingsDialog({ link, state, settings, page: startPage, startBo
                   )}
                   {page === "network" && <NetworkPage link={link} value={settings?.network} />}
                   {page === "bots" && <BotsPage link={link} state={state} settings={settings} startBotId={startBotId} onOpenChat={onOpenBotChat} />}
-                  {page === "ui" && <UiPage link={link} onOpenRemote={onOpenRemote} />}
+                  {page === "ui" && <UiPage link={link} onOpenRemote={onOpenRemote} onOpenSkins={() => open("appearance")} />}
+                  {page === "appearance" && <AppearancePage />}
 
                   {page === "models" && <ModelsPage link={link} settings={settings} />}
                   {page === "subsession" && <SubsessionPage link={link} settings={settings} />}
@@ -441,7 +445,7 @@ function ThemePreview({ pref }: { pref: ThemePref }) {
  * 设置 → 界面: grouped into 外观 / 对话 / 输入 cards. Everything here is kept on this machine except 建议的下一句
  * (the Host's chat settings).
  */
-function UiPage({ link, onOpenRemote }: { link: HostLink; onOpenRemote?: () => void }) {
+function UiPage({ link, onOpenRemote, onOpenSkins }: { link: HostLink; onOpenRemote?: () => void; onOpenSkins: () => void }) {
   const theme = useThemePref();
   const view = useTranscriptView();
   const runnerMotion = useRunnerMotion();
@@ -483,6 +487,9 @@ function UiPage({ link, onOpenRemote }: { link: HostLink; onOpenRemote?: () => v
               </button>
             ))}
           </div>
+        </SettingField>
+        <SettingField label="皮肤" hint="配色、背景、字体和圆角的整套风格，深浅两种主题都跟着变。" stack>
+          <SkinQuickRow onCustomize={onOpenSkins} />
         </SettingField>
         {window.amo?.uiScale && <UiScaleRow />}
         <SettingField label="工作状态小人" htmlFor={runnerMotionId} hint="会话、看板和画布共用。选择「始终播放」后，即使系统关闭动画，小人也会跑动。">

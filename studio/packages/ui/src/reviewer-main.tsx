@@ -23,6 +23,8 @@ import "./files/files.css";
 import "./viewer/viewer.css";
 import "./viewpacks/viewpacks.css";
 import { applyTheme, followThemeChanges } from "./lib/theme.js";
+import { applySkin, followSkinChanges } from "./lib/skin.js";
+import { installWallpaperLoader } from "./lib/skinWallpaper.js";
 import { inAmo } from "./lib/where.js";
 import { WindowBoundary } from "./lib/ErrorBoundary.js";
 import { Toaster } from "./lib/toast.js";
@@ -31,10 +33,14 @@ import { Toaster } from "./lib/toast.js";
 // (#viewer), for the AMO Reviewer program — not Studio's whole workbench.
 
 // In Studio the windows follow Studio's 主题; the AMO Reviewer program alone has its own (2026-10-29), which its main
-// process sets as the system colours of its windows — base.css follows those when no theme is forced here.
+// process sets as the system colours of its windows — base.css follows those when no theme is forced here. Studio 的皮肤
+// 也一样（2026-12-10）：只在 Studio 里跟着走。
 if (inAmo()) {
   applyTheme();
   followThemeChanges();
+  installWallpaperLoader();
+  applySkin();
+  followSkinChanges();
 } else applyTheme("system");
 const viewer = location.hash.startsWith("#viewer");
 

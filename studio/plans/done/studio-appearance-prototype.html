@@ -1,0 +1,998 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>自定义外观与皮肤 · AMO Studio 全量交互原型</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --page: #0a0b0e;
+    --panel: #13151a;
+    --panel-raised: #1a1d24;
+    --field: #0f1116;
+    --line: #262934;
+    --line-strong: #3a3f50;
+    --ink: #f2f4f8;
+    --muted: #9aa2b2;
+    --accent: #6c86ff;
+    --accent-ink: #ffffff;
+    --accent-soft: #1a2138;
+    --ok: #34d399;
+    --ok-bg: #0f2920;
+    --warn: #fbbf24;
+    --warn-bg: #2b210e;
+    font-family: "Segoe UI", "Microsoft YaHei UI", system-ui, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--page); color: var(--ink); font-size: 13px; line-height: 1.5; transition: background-color 200ms ease, color 200ms ease; }
+  button, input, textarea, select { font: inherit; color: inherit; }
+  button { cursor: pointer; background: transparent; border: 1px solid var(--line); border-radius: 7px; padding: 6px 11px; display: inline-flex; align-items: center; gap: 6px; transition: background-color 160ms ease, border-color 160ms ease, color 160ms ease; }
+  button:hover:not(:disabled) { background: var(--panel-raised); border-color: var(--line-strong); }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+  [hidden] { display: none !important; }
+  button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  svg { flex: none; }
+  @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; } }
+
+  .shell { border-bottom: 1px solid var(--line); background: var(--panel); position: sticky; top: 0; z-index: 10; }
+  .shell-inner, main { max-width: 1320px; margin: auto; padding-inline: 28px; }
+  .shell-inner { height: 54px; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .crumb { display: flex; align-items: center; gap: 9px; color: var(--muted); }
+  .brand { font-weight: 650; color: var(--ink); display: inline-flex; align-items: center; gap: 8px; }
+  .mark { display: grid; place-items: center; width: 26px; height: 26px; background: var(--accent); border-radius: 7px; color: var(--accent-ink); }
+  .live-toggle { display: inline-flex; align-items: center; gap: 7px; font-size: 12px; color: var(--muted); cursor: pointer; padding: 5px 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--field); user-select: none; }
+  .live-toggle input { accent-color: var(--accent); margin: 0; cursor: pointer; }
+
+  main { padding-block: 20px 32px; }
+  h1, h2, h3, p { margin: 0; }
+  .page-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+  h1 { font-size: 22px; letter-spacing: -.02em; font-weight: 650; }
+  .intro { margin-top: 4px; color: var(--muted); font-size: 13px; }
+  .head-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+
+  .library { margin-top: 16px; }
+  .skins { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 10px; }
+  .skin { text-align: left; display: grid; gap: 8px; padding: 9px; background: var(--panel); border-radius: 9px; }
+  .skin[aria-pressed="true"] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); background: var(--accent-soft); }
+  .swatch-preview { height: 42px; border-radius: 5px; display: grid; grid-template-columns: 28% 1fr; gap: 6px; padding: 6px; background: var(--sample-bg); border: 1px solid rgba(255,255,255,.12); position: relative; overflow: hidden; }
+  .swatch-side { background: var(--sample-side); border-radius: 3px; display: grid; align-content: center; gap: 3px; padding: 4px; }
+  .swatch-side i { display: block; height: 3px; border-radius: 2px; background: rgba(255,255,255,.22); }
+  .swatch-side i:first-child { width: 70%; background: var(--sample-accent); }
+  .swatch-main { display: grid; align-content: space-between; padding: 2px 3px; }
+  .swatch-bar { height: 5px; width: 46%; border-radius: 2px; justify-self: end; background: var(--sample-accent); }
+  .swatch-link { height: 4px; width: 64%; border-radius: 2px; background: var(--sample-link); }
+  .skin-name { display: flex; justify-content: space-between; align-items: center; gap: 6px; font-weight: 600; font-size: 12.5px; }
+  .skin-name > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .skin-tag { font-size: 11px; font-weight: 500; padding: 1px 6px; border-radius: 99px; color: var(--muted); background: var(--panel-raised); white-space: nowrap; }
+  .skin-tag.active { color: var(--accent-ink); background: var(--accent); }
+
+  .work { display: grid; grid-template-columns: minmax(340px, 390px) minmax(0, 1fr); gap: 16px; margin-top: 16px; align-items: start; }
+  .panel { border: 1px solid var(--line); background: var(--panel); border-radius: 10px; min-width: 0; overflow: hidden; }
+  .panel-head { min-height: 46px; padding: 9px 14px; border-bottom: 1px solid var(--line); display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+  .panel-head h2 { font-size: 14px; font-weight: 650; }
+  .muted { color: var(--muted); }
+  .badge { font-size: 11px; padding: 2px 7px; border-radius: 99px; background: var(--panel-raised); color: var(--muted); }
+
+  .tabs { display: grid; grid-template-columns: repeat(4, 1fr); border-bottom: 1px solid var(--line); background: var(--field); padding: 4px; gap: 4px; }
+  .tab { justify-content: center; border: 0; border-radius: 6px; padding: 6px 4px; font-size: 12px; color: var(--muted); font-weight: 500; }
+  .tab:hover { color: var(--ink); background: var(--panel-raised); }
+  .tab[aria-selected="true"] { color: var(--ink); background: var(--panel); box-shadow: inset 0 0 0 1px var(--line-strong); font-weight: 650; }
+
+  .controls { padding: 10px 14px 14px; max-height: 670px; overflow-y: auto; }
+  fieldset { margin: 0; min-width: 0; border: 0; padding: 0; }
+  .row { padding-block: 8px; border-bottom: 1px solid rgba(255,255,255,.05); }
+  .row:last-child { border-bottom: 0; }
+  .row-title { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-weight: 600; font-size: 12.5px; margin-bottom: 6px; }
+  legend.row-title { padding: 0; width: 100%; }
+  .hint { font-size: 11.5px; color: var(--muted); margin-top: 4px; }
+  input[type=text], textarea, select { width: 100%; border: 1px solid var(--line); background: var(--field); border-radius: 6px; color: var(--ink); padding: 6px 9px; }
+  select { cursor: pointer; }
+  textarea.code-area { min-height: 112px; font-family: "Cascadia Mono", Consolas, monospace; font-size: 11.5px; resize: vertical; }
+  .seg { display: inline-flex; flex-wrap: wrap; gap: 4px; }
+  .seg button { padding: 4px 8.5px; font-size: 12px; color: var(--muted); border-radius: 6px; }
+  .seg button[aria-pressed="true"] { color: var(--ink); background: var(--accent-soft); border-color: var(--accent); }
+  .colors { display: flex; flex-wrap: wrap; gap: 7px; align-items: center; }
+  .dot, input[type=color] { width: 24px; height: 24px; padding: 0; border-radius: 50%; border: 1px solid rgba(255,255,255,.28); }
+  .dot { background: var(--swatch); }
+  .dot:hover { background: var(--swatch); border-color: #fff; }
+  .dot[aria-pressed="true"] { outline: 2px solid var(--ink); outline-offset: 2px; }
+  input[type=color] { cursor: pointer; background: none; padding: 1px; }
+  input[type=color]::-webkit-color-swatch-wrapper { padding: 0; }
+  input[type=color]::-webkit-color-swatch { border-radius: 50%; border: 0; }
+  .color-picker { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--muted); cursor: pointer; }
+  .range { display: flex; align-items: center; gap: 10px; }
+  .range input { min-width: 0; flex: 1; margin: 0; accent-color: var(--accent); cursor: pointer; }
+  .range output, .row-title output { font-variant-numeric: tabular-nums; color: var(--muted); font-size: 12px; font-weight: 500; }
+
+  .kv-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .kv-item { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 7px; background: var(--field); font-size: 12px; }
+  .kv-item span { color: var(--muted); }
+  .switch-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12.5px; cursor: pointer; }
+  .switch-row input { accent-color: var(--accent); cursor: pointer; }
+  .upload-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .file-label { cursor: pointer; border: 1px dashed var(--line-strong); border-radius: 7px; padding: 6px 10px; font-size: 12px; color: var(--ink); background: var(--field); display: inline-flex; align-items: center; gap: 6px; }
+  .file-label:hover { border-color: var(--accent); }
+  .file-label input { display: none; }
+
+  .preview-stack { padding: 14px; display: grid; gap: 14px; }
+  .preview-set { min-width: 0; }
+  .preview-head { padding: 0 2px 7px; display: flex; gap: 8px; justify-content: space-between; align-items: center; flex-wrap: wrap; }
+  .preview-head h3 { font-size: 12.5px; font-weight: 600; }
+  .metrics { display: flex; gap: 6px; flex-wrap: wrap; }
+  .metric { font-size: 11px; font-variant-numeric: tabular-nums; padding: 2px 7px; border-radius: 99px; background: var(--ok-bg); color: var(--ok); }
+  .metric.warn { background: var(--warn-bg); color: var(--warn); }
+
+  .mock { position: relative; color: var(--mock-ink); background: var(--mock-bg); border: 1px solid var(--mock-line); border-radius: calc(var(--radius) + 2px); font-family: var(--mock-ui-font); font-size: var(--mock-chat-size); overflow: hidden; isolation: isolate; }
+  .mock ::selection { background: var(--mock-selection); color: var(--mock-ink); }
+  .mock-bg-layer { position: absolute; inset: 0; z-index: 0; pointer-events: none; background-position: center; background-size: cover; }
+  .mock-scrim { position: absolute; inset: 0; z-index: 0; pointer-events: none; }
+  .mock-inner { position: relative; z-index: 1; }
+  .mock-top { min-height: 36px; padding: 5px 10px; display: flex; align-items: center; justify-content: space-between; gap: 8px; background: var(--mock-header); border-bottom: 1px solid var(--mock-line); backdrop-filter: var(--mock-blur); }
+  .mock-brand { display: inline-flex; align-items: center; gap: 7px; font-weight: 650; font-family: var(--mock-display-font); font-size: 13px; }
+  .mock-logo { width: 18px; height: 18px; border-radius: min(var(--radius), 6px); background: var(--mock-cta); color: var(--mock-cta-ink); display: grid; place-items: center; font-size: 10px; font-weight: 700; font-family: var(--mock-ui-font); }
+  .mock-button { font-size: 11px; font-weight: 600; padding: 3px 9px; border-radius: var(--radius); background: var(--mock-cta); color: var(--mock-cta-ink); }
+  .mock-body { display: grid; grid-template-columns: clamp(128px, 27%, 172px) minmax(0, 1fr); }
+  .mock-side { padding: 8px; background: var(--mock-nav); border-right: 1px solid var(--mock-line); display: grid; align-content: start; gap: 5px; backdrop-filter: var(--mock-blur); }
+  .mock-nav-item { padding: 4px 7px; color: var(--mock-muted); border-radius: var(--radius); font-size: 11.5px; display: flex; align-items: center; justify-content: space-between; }
+  .mock-nav-item.active { background: var(--mock-selected); color: var(--mock-ink); border-inline-start: 2px solid var(--mock-accent); font-weight: 600; }
+  .mock-task { padding: 7px 8px; margin-top: 3px; background: var(--mock-panel); border: 1px solid var(--mock-line); border-radius: var(--radius); box-shadow: var(--mock-shadow); backdrop-filter: var(--mock-blur); }
+  .mock-task strong { display: block; font-size: 11.5px; font-family: var(--mock-display-font); }
+  .mock-statuses { display: flex; gap: 7px; margin-top: 5px; font-size: 10px; }
+  .mock-st { display: inline-flex; align-items: center; gap: 3px; }
+  .mock-st i { width: 6px; height: 6px; border-radius: 50%; display: inline-block; }
+  .mock-canvas-mini { margin-top: 4px; height: 42px; border-radius: var(--radius); border: 1px solid var(--mock-line); background-color: var(--mock-canvas-bg); background-image: radial-gradient(var(--mock-canvas-dot) 1px, transparent 1px); background-size: 9px 9px; padding: 6px; display: flex; align-items: center; gap: 6px; }
+  .mock-canvas-node { font-size: 10px; padding: 2px 6px; border-radius: min(var(--radius), 5px); background: var(--mock-panel); border: 1px solid var(--mock-line-strong); color: var(--mock-ink); }
+
+  .mock-chat { background: var(--mock-chat-bg); display: grid; align-content: start; gap: var(--gap); padding: var(--chat-pad); min-width: 0; }
+  .mock-user { justify-self: end; background: var(--mock-bubble); border: 1px solid var(--mock-bubble-border); padding: 6px 10px; border-radius: var(--radius); max-width: 86%; box-shadow: var(--mock-shadow); }
+  .mock-reply { line-height: var(--mock-lh); overflow-wrap: anywhere; color: var(--mock-reply); }
+  .mock-link { color: var(--mock-link); text-decoration: underline; text-underline-offset: 3px; font-weight: 500; }
+  .mock-code { font-family: var(--mock-code-font); font-size: .88em; padding: 1px 5px; border-radius: 4px; background: var(--mock-code-bg); color: var(--mock-code-ink); border: 1px solid var(--mock-code-border); }
+  .mock-pre { margin: 6px 0 0; padding: 7px 9px; border-radius: var(--radius); font-family: var(--mock-code-font); font-size: 11px; line-height: 1.45; background: var(--mock-code-bg); color: var(--mock-code-ink); border: 1px solid var(--mock-code-border); overflow-x: auto; }
+  .mock-composer { padding: 7px 10px; background: var(--mock-panel); color: var(--mock-muted); border: 1px solid var(--mock-line-strong); border-radius: calc(var(--radius) + 2px); display: flex; justify-content: space-between; align-items: center; box-shadow: var(--mock-shadow); backdrop-filter: var(--mock-blur); }
+  .mock-send { width: 20px; height: 20px; border-radius: 50%; background: var(--mock-cta); color: var(--mock-cta-ink); display: grid; place-items: center; font-size: 11px; }
+
+  .footer { margin-top: 14px; display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+  .footer-left, .footer-right { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .primary { color: var(--accent-ink); background: var(--accent); border-color: transparent; font-weight: 600; }
+  .primary:hover:not(:disabled) { filter: brightness(1.08); background: var(--accent); border-color: transparent; }
+  .danger { color: #ff8f8f; border-color: rgba(255,100,100,.3); }
+  .danger:hover:not(:disabled) { background: rgba(220,50,50,.15); border-color: rgba(255,100,100,.55); }
+  #status { font-size: 12px; }
+
+  dialog { background: var(--panel); color: var(--ink); border: 1px solid var(--line-strong); border-radius: 10px; width: min(500px, calc(100vw - 28px)); padding: 16px; }
+  dialog::backdrop { background: rgba(0,0,0,.6); }
+  dialog h3 { font-size: 15px; margin-bottom: 6px; }
+  dialog textarea { min-height: 180px; font-family: "Cascadia Mono", Consolas, monospace; font-size: 11.5px; margin: 10px 0; resize: vertical; }
+  .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; }
+
+  @media (max-width: 900px) { .work { grid-template-columns: 1fr; } .controls { max-height: none; } }
+  @media (max-width: 540px) { .shell-inner, main { padding-inline: 14px; } .mock-body { grid-template-columns: 105px minmax(0, 1fr); } }
+</style>
+<style id="preview-custom-css"></style>
+
+<header class="shell">
+  <div class="shell-inner">
+    <div class="crumb">
+      <span class="brand">
+        <span class="mark" aria-hidden="true">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="11" height="11" rx="2"/><path d="M10 17v2a2 2 0 0 0 2 2h7a2 2 0 0 0 2-2v-7a2 2 0 0 0-2-2h-2"/></svg>
+        </span>
+        AMO Studio
+      </span>
+      <span aria-hidden="true">/</span><span>设置</span><span aria-hidden="true">/</span><span>外观皮肤</span>
+    </div>
+    <label class="live-toggle">
+      <input type="checkbox" id="live-shell" checked>
+      <span>同步预览到当前页面</span>
+    </label>
+  </div>
+</header>
+
+<main>
+  <div class="page-head">
+    <div>
+      <h1>自定义外观</h1>
+      <p class="intro">覆盖配色、背景材质与壁纸、字体与阅读体验、形态动效及附加 CSS，一套皮肤同时适配深浅模式。</p>
+    </div>
+    <div class="head-actions">
+      <button type="button" id="open-io">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v12m0 0-4-4m4 4 4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
+        导入 / 导出
+      </button>
+      <button type="button" id="create">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>
+        新建皮肤
+      </button>
+    </div>
+  </div>
+
+  <section class="library" aria-label="皮肤库">
+    <div class="skins" id="skins"></div>
+  </section>
+
+  <div class="work">
+    <section class="panel" aria-labelledby="editor-title">
+      <div class="panel-head">
+        <h2 id="editor-title">编辑皮肤</h2>
+        <span class="badge" id="editor-state"></span>
+      </div>
+      <div class="tabs" role="tablist" aria-label="编辑分组" id="editor-tabs">
+        <button type="button" role="tab" class="tab" data-tab="colors" aria-selected="true">配色</button>
+        <button type="button" role="tab" class="tab" data-tab="surface" aria-selected="false">背景层次</button>
+        <button type="button" role="tab" class="tab" data-tab="reading" aria-selected="false">阅读对话</button>
+        <button type="button" role="tab" class="tab" data-tab="advanced" aria-selected="false">形态进阶</button>
+      </div>
+
+      <form class="controls" id="controls" onsubmit="return false">
+        <!-- Tab 1: 配色 -->
+        <div data-pane="colors">
+          <div class="row">
+            <label class="row-title" for="name">皮肤名称</label>
+            <input id="name" type="text" maxlength="24">
+          </div>
+          <div class="row">
+            <fieldset>
+              <legend class="row-title">品牌主色</legend>
+              <div class="colors" id="brand-colors"></div>
+            </fieldset>
+          </div>
+          <div class="row">
+            <fieldset>
+              <legend class="row-title">底色基调</legend>
+              <div class="seg" data-key="base">
+                <button type="button" data-value="black">纯黑</button>
+                <button type="button" data-value="carbon">炭灰</button>
+                <button type="button" data-value="cool">冷灰</button>
+                <button type="button" data-value="warm">暖灰</button>
+                <button type="button" data-value="forest">护眼暗绿</button>
+              </div>
+            </fieldset>
+          </div>
+          <div class="row">
+            <div class="row-title">
+              <span>分区底色覆盖</span>
+              <div class="seg" id="override-mode">
+                <button type="button" data-value="dark" aria-pressed="true">深色</button>
+                <button type="button" data-value="light" aria-pressed="false">浅色</button>
+              </div>
+            </div>
+            <label class="switch-row" style="margin-bottom:8px;">
+              <span class="muted">启用独立分区色（不勾则自动派生）</span>
+              <input type="checkbox" id="override-enable">
+            </label>
+            <div class="kv-grid" id="override-grid">
+              <label class="kv-item"><span>侧栏底色</span><input type="color" id="ov-nav"></label>
+              <label class="kv-item"><span>对话底色</span><input type="color" id="ov-chat"></label>
+              <label class="kv-item"><span>画布底色</span><input type="color" id="ov-canvas"></label>
+              <label class="kv-item"><span>画布网格点</span><input type="color" id="ov-dot"></label>
+            </div>
+          </div>
+          <div class="row">
+            <span class="row-title">状态语义色 &amp; 选中高亮</span>
+            <div class="kv-grid">
+              <label class="kv-item"><span>运行中</span><input type="color" id="st-running"></label>
+              <label class="kv-item"><span>待处理</span><input type="color" id="st-attention"></label>
+              <label class="kv-item"><span>已完成</span><input type="color" id="st-completed"></label>
+              <label class="kv-item"><span>文字选中</span><input type="color" id="st-selection"></label>
+            </div>
+          </div>
+        </div>
+
+        <!-- Tab 2: 背景与层次 -->
+        <div data-pane="surface" hidden>
+          <div class="row">
+            <fieldset>
+              <legend class="row-title">背景材质</legend>
+              <div class="seg" data-key="surfaceBg">
+                <button type="button" data-value="solid">纯色</button>
+                <button type="button" data-value="glow">品牌光晕</button>
+                <button type="button" data-value="dots">点阵纹理</button>
+                <button type="button" data-value="image">自定义壁纸</button>
+              </div>
+            </fieldset>
+          </div>
+          <div class="row" id="bg-image-controls" hidden>
+            <span class="row-title">背景图片与可读性遮罩</span>
+            <div class="upload-row" style="margin-bottom:10px;">
+              <label class="file-label">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg>
+                选择本地图片…
+                <input type="file" id="bg-file" accept="image/*">
+              </label>
+              <button type="button" id="bg-sample">用内置抽象壁纸试看</button>
+            </div>
+            <label class="row-title" for="bg-opacity"><span>壁纸不透明度</span><output id="bg-opacity-val"></output></label>
+            <div class="range"><input type="range" id="bg-opacity" min="10" max="100"></div>
+            <label class="row-title" for="bg-blur" style="margin-top:8px;"><span>模糊度</span><output id="bg-blur-val"></output></label>
+            <div class="range"><input type="range" id="bg-blur" min="0" max="24"></div>
+            <label class="row-title" for="bg-scrim" style="margin-top:8px;"><span>文字保护遮罩</span><output id="bg-scrim-val"></output></label>
+            <div class="range"><input type="range" id="bg-scrim" min="0" max="85"></div>
+          </div>
+          <div class="row">
+            <fieldset>
+              <legend class="row-title">面板层次</legend>
+              <div class="seg" data-key="panelStyle">
+                <button type="button" data-value="flat">扁平</button>
+                <button type="button" data-value="elevated">轻投影</button>
+                <button type="button" data-value="glass">微妙毛玻璃</button>
+              </div>
+            </fieldset>
+          </div>
+          <div class="row">
+            <fieldset>
+              <legend class="row-title">边框清晰度</legend>
+              <div class="seg" data-key="borderLevel">
+                <button type="button" data-value="subtle">极隐</button>
+                <button type="button" data-value="standard">标准</button>
+                <button type="button" data-value="crisp">清晰</button>
+              </div>
+            </fieldset>
+          </div>
+        </div>
+
+        <!-- Tab 3: 阅读与对话 -->
+        <div data-pane="reading" hidden>
+          <div class="row">
+            <fieldset>
+              <legend class="row-title">文件链接配色</legend>
+              <div class="seg" data-key="linkMode">
+                <button type="button" data-value="custom">独立色相</button>
+                <button type="button" data-value="brand">跟随品牌色</button>
+              </div>
+            </fieldset>
+          </div>
+          <div class="row" id="link-color-row">
+            <fieldset>
+              <legend class="row-title">链接基础色</legend>
+              <div class="colors" id="link-colors"></div>
+            </fieldset>
+          </div>
+          <div class="row">
+            <label class="row-title" for="brightness"><span>文件链接亮度</span><output id="brightness-value"></output></label>
+            <div class="range"><input type="range" id="brightness" min="0" max="100"></div>
+          </div>
+          <div class="row">
+            <div class="kv-grid">
+              <div>
+                <label class="row-title" for="ui-font">界面字体</label>
+                <select id="ui-font">
+                  <option value="system">系统默认</option>
+                  <option value="sans">无衬线现代</option>
+                  <option value="editorial">纸感衬线标题</option>
+                </select>
+              </div>
+              <div>
+                <label class="row-title" for="code-font">代码字体</label>
+                <select id="code-font">
+                  <option value="jetbrains">JetBrains Mono</option>
+                  <option value="cascadia">Cascadia Mono</option>
+                  <option value="consolas">Consolas</option>
+                </select>
+              </div>
+            </div>
+          </div>
+          <div class="row">
+            <label class="row-title" for="chat-size"><span>对话正文字号</span><output id="chat-size-val"></output></label>
+            <div class="range"><input type="range" id="chat-size" min="12" max="16" step="1"></div>
+          </div>
+          <div class="row">
+            <fieldset>
+              <legend class="row-title">行距 &amp; 正文对比度</legend>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:space-between;">
+                <div class="seg" data-key="chatLineHeight">
+                  <button type="button" data-value="1.45">紧凑</button>
+                  <button type="button" data-value="1.6">标准</button>
+                  <button type="button" data-value="1.8">宽松</button>
+                </div>
+                <div class="seg" data-key="contrast">
+                  <button type="button" data-value="standard">标准</button>
+                  <button type="button" data-value="high">高对比</button>
+                </div>
+              </div>
+            </fieldset>
+          </div>
+          <div class="row">
+            <fieldset>
+              <legend class="row-title">用户聊天气泡</legend>
+              <div class="seg" data-key="bubble">
+                <button type="button" data-value="tinted">品牌淡色</button>
+                <button type="button" data-value="neutral">中性灰</button>
+                <button type="button" data-value="outline">极简边框</button>
+                <button type="button" data-value="gradient">渐变微光</button>
+              </div>
+            </fieldset>
+          </div>
+          <div class="row">
+            <fieldset>
+              <legend class="row-title">代码块风格</legend>
+              <div class="seg" data-key="codeStyle">
+                <button type="button" data-value="blended">柔和融底</button>
+                <button type="button" data-value="card">独立深底</button>
+                <button type="button" data-value="bordered">清晰边框</button>
+              </div>
+            </fieldset>
+          </div>
+        </div>
+
+        <!-- Tab 4: 形态与进阶 -->
+        <div data-pane="advanced" hidden>
+          <div class="row">
+            <fieldset>
+              <legend class="row-title">圆角风格</legend>
+              <div class="seg" data-key="radius">
+                <button type="button" data-value="0">直角</button>
+                <button type="button" data-value="4">利落</button>
+                <button type="button" data-value="7">标准</button>
+                <button type="button" data-value="12">圆润</button>
+                <button type="button" data-value="16">胶囊感</button>
+              </div>
+            </fieldset>
+          </div>
+          <div class="row">
+            <fieldset>
+              <legend class="row-title">界面密度</legend>
+              <div class="seg" data-key="density">
+                <button type="button" data-value="compact">紧凑</button>
+                <button type="button" data-value="standard">标准</button>
+                <button type="button" data-value="comfortable">舒展</button>
+              </div>
+            </fieldset>
+          </div>
+          <div class="row">
+            <fieldset>
+              <legend class="row-title">过渡动效</legend>
+              <div class="seg" data-key="motion">
+                <button type="button" data-value="smooth">柔和过渡</button>
+                <button type="button" data-value="snappy">利落无延迟</button>
+              </div>
+            </fieldset>
+          </div>
+          <div class="row">
+            <div class="row-title">
+              <span>附加 CSS 片段（极客兜底）</span>
+              <button type="button" id="clear-css" style="padding:2px 8px;font-size:11px;">清空</button>
+            </div>
+            <label class="switch-row" style="margin-bottom:6px;">
+              <span class="muted">启用附加 CSS（仅作用于预览工作台）</span>
+              <input type="checkbox" id="css-enable">
+            </label>
+            <textarea id="custom-css" class="code-area" spellcheck="false" placeholder="/* 示例：给文件链接加淡底色 */&#10;.mock-link { background: rgba(56,217,169,.14); padding: 0 4px; border-radius: 4px; }"></textarea>
+            <p class="hint">正式接入后提供安全恢复开关，写坏样式也能一键恢复。</p>
+          </div>
+        </div>
+      </form>
+    </section>
+
+    <section class="panel" aria-labelledby="preview-title">
+      <div class="panel-head">
+        <h2 id="preview-title">实时预览</h2>
+        <div class="seg" role="group" aria-label="预览模式" id="preview-mode">
+          <button type="button" data-value="both">深浅对比</button>
+          <button type="button" data-value="dark">仅深色</button>
+          <button type="button" data-value="light">仅浅色</button>
+        </div>
+      </div>
+      <div class="preview-stack" id="previews"></div>
+    </section>
+  </div>
+
+  <footer class="footer">
+    <div class="footer-left">
+      <span class="muted" id="status" role="status">切换上方四个分组 Tab，可微调配色、背景材质、字体字号与形态。</span>
+      <button type="button" class="danger" id="delete" hidden>删除此皮肤</button>
+    </div>
+    <div class="footer-right">
+      <button type="button" id="reset">撤销未保存修改</button>
+      <button type="button" class="primary" id="save">保存并应用</button>
+    </div>
+  </footer>
+</main>
+
+<dialog id="io-dialog">
+  <h3>导入 / 导出皮肤配置</h3>
+  <p class="muted">复制下方 JSON 发给同事，或粘贴他人分享的配置后点击导入（壁纸图片不随 JSON 导出）。</p>
+  <textarea id="io-text" spellcheck="false"></textarea>
+  <div class="dialog-actions">
+    <button type="button" id="io-copy">复制 JSON</button>
+    <button type="button" id="io-close">关闭</button>
+    <button type="button" class="primary" id="io-import">导入为新皮肤</button>
+  </div>
+</dialog>
+
+<template id="preview-template">
+  <div class="preview-set">
+    <div class="preview-head">
+      <h3></h3>
+      <div class="metrics">
+        <span class="metric link-metric"></span>
+        <span class="metric text-metric"></span>
+      </div>
+    </div>
+    <div class="mock">
+      <div class="mock-bg-layer"></div>
+      <div class="mock-scrim"></div>
+      <div class="mock-inner">
+        <div class="mock-top">
+          <span class="mock-brand"><span class="mock-logo">A</span>AMO Studio</span>
+          <span class="mock-button">＋ 新任务</span>
+        </div>
+        <div class="mock-body">
+          <div class="mock-side">
+            <div class="mock-nav-item active"><span>全部任务</span><span>6</span></div>
+            <div class="mock-nav-item"><span>最近会话</span><span>3</span></div>
+            <div class="mock-task">
+              <strong>窗口交互优化</strong>
+              <div class="mock-statuses">
+                <span class="mock-st"><i class="st-dot-run"></i>运行</span>
+                <span class="mock-st"><i class="st-dot-att"></i>待确认</span>
+                <span class="mock-st"><i class="st-dot-done"></i>完成</span>
+              </div>
+            </div>
+            <div class="mock-canvas-mini" title="画布底色与网格点预览">
+              <span class="mock-canvas-node">主控</span>
+              <span class="mock-canvas-node">执行</span>
+            </div>
+          </div>
+          <div class="mock-chat">
+            <div class="mock-user">窗口和显示组件是在哪绑定的？</div>
+            <div class="mock-reply">
+              参考文档 <span class="mock-link">Doc/ai/WindowPatterns.md</span>，里面说明了 <span class="mock-code">SettingsDialog</span> 与主题变量的绑定方式。
+              <pre class="mock-pre">applySkin(loadActiveSkin()); // 自动同步主窗口与 Focus</pre>
+            </div>
+            <div class="mock-composer">
+              <span>继续这段会话…</span>
+              <span class="mock-send" aria-hidden="true">↑</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</template>
+
+<script>
+  const byId = (id) => document.getElementById(id);
+  const sampleWallpaper = "data:image/svg+xml;utf8," + encodeURIComponent(
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 500"><defs><radialGradient id="a" cx="20%" cy="20%" r="60%"><stop offset="0%" stop-color="#4f6ef7" stop-opacity=".75"/><stop offset="100%" stop-color="#0a0d18" stop-opacity="0"/></radialGradient><radialGradient id="b" cx="85%" cy="80%" r="55%"><stop offset="0%" stop-color="#1aabbc" stop-opacity=".65"/><stop offset="100%" stop-color="#0a0d18" stop-opacity="0"/></radialGradient></defs><rect width="800" height="500" fill="#0d111a"/><rect width="800" height="500" fill="url(#a)"/><rect width="800" height="500" fill="url(#b)"/></svg>'
+  );
+
+  const defaultShape = {
+    overrides: { dark: { enabled: false }, light: { enabled: false } },
+    statusColors: { running: "#34d399", attention: "#f59e0b", completed: "#a78bfa", selection: "#374999" },
+    surfaceBg: "solid", bgImage: "", bgOpacity: 45, bgBlur: 8, bgScrim: 48,
+    panelStyle: "flat", borderLevel: "standard",
+    linkMode: "custom", linkColor: "#22b8cf", linkBrightness: 42,
+    uiFont: "system", codeFont: "jetbrains", chatFontSize: 13, chatLineHeight: 1.6,
+    contrast: "standard", bubble: "tinted", codeStyle: "blended",
+    radius: 7, density: "standard", motion: "smooth",
+    customCss: "", customCssEnabled: false,
+  };
+
+  const makeSkin = (patch) => ({
+    ...structuredClone(defaultShape),
+    ...patch,
+    statusColors: { ...defaultShape.statusColors, ...(patch.statusColors || {}) },
+    overrides: {
+      dark: { enabled: false, ...(patch.overrides?.dark || {}) },
+      light: { enabled: false, ...(patch.overrides?.light || {}) },
+    },
+  });
+
+  const builtins = [
+    makeSkin({ id: "default", name: "AMO 默认", brand: "#5b7cfa", base: "black" }),
+    makeSkin({ id: "paper", name: "纸感编辑部", brand: "#3d6cb9", base: "warm", uiFont: "editorial", linkMode: "brand", radius: 4, borderLevel: "crisp" }),
+    makeSkin({ id: "cyan", name: "深海青", brand: "#1aabbc", base: "cool", surfaceBg: "glow", panelStyle: "glass", linkMode: "brand", linkBrightness: 52, bubble: "gradient" }),
+    makeSkin({ id: "forest", name: "森林苔", brand: "#2ea873", base: "forest", surfaceBg: "dots", linkColor: "#38d9a9", linkBrightness: 40, codeStyle: "card" }),
+    makeSkin({ id: "amber", name: "暖琥珀", brand: "#d98a2b", base: "warm", linkColor: "#f0b44c", linkBrightness: 44, contrast: "high", bubble: "neutral", radius: 12, density: "comfortable", panelStyle: "elevated" }),
+  ];
+
+  const brandPresets = [["靛蓝", "#5b7cfa"], ["海蓝", "#2584ec"], ["亮青", "#1aabbc"], ["翠绿", "#2ea873"], ["琥珀", "#d98a2b"], ["玫红", "#d95b96"]];
+  const linkPresets = [["亮青", "#22b8cf"], ["天蓝", "#4dabf7"], ["薄荷", "#38d9a9"], ["暖金", "#f0b44c"], ["淡紫", "#b197fc"]];
+  const bases = {
+    black:  { dark: { bg: "#040405", nav: "#0a0a0c", panel: "#0e0f12", chat: "#000000", canvas: "#000000", dot: "#22242c" }, light: { bg: "#f8f9fb", nav: "#f2f3f7", panel: "#ffffff", chat: "#ffffff", canvas: "#f4f5f8", dot: "#cdd2dc" } },
+    carbon: { dark: { bg: "#141518", nav: "#191b1f", panel: "#1f2127", chat: "#121316", canvas: "#101114", dot: "#2d3038" }, light: { bg: "#f7f7f8", nav: "#efefef", panel: "#ffffff", chat: "#fafafa", canvas: "#f1f2f4", dot: "#c8cbd2" } },
+    cool:   { dark: { bg: "#0d141b", nav: "#121c26", panel: "#172330", chat: "#0a1016", canvas: "#090f15", dot: "#263749" }, light: { bg: "#f4f8fb", nav: "#e9f0f6", panel: "#ffffff", chat: "#f8fbfd", canvas: "#eef4f9", dot: "#bfd0e0" } },
+    warm:   { dark: { bg: "#181411", nav: "#201a16", panel: "#27201b", chat: "#14100d", canvas: "#120f0c", dot: "#3a3028" }, light: { bg: "#efede8", nav: "#e7e3db", panel: "#fbfaf7", chat: "#fbfaf7", canvas: "#eae6de", dot: "#c7bfb0" } },
+    forest: { dark: { bg: "#0d1512", nav: "#121d19", panel: "#172520", chat: "#09100d", canvas: "#080f0c", dot: "#253b32" }, light: { bg: "#f3f7f4", nav: "#e8efe9", panel: "#fbfdfb", chat: "#f8fbf9", canvas: "#ecf3ee", dot: "#bdd0c2" } },
+  };
+  const uiFonts = {
+    system: '"Segoe UI", "Microsoft YaHei UI", system-ui, sans-serif',
+    sans: '"Noto Sans SC", "PingFang SC", "Microsoft YaHei UI", sans-serif',
+    editorial: '"Segoe UI", "Microsoft YaHei UI", sans-serif',
+  };
+  const codeFonts = {
+    jetbrains: '"JetBrains Mono", "Cascadia Mono", Consolas, monospace',
+    cascadia: '"Cascadia Mono", Consolas, monospace',
+    consolas: 'Consolas, monospace',
+  };
+
+  const storageKey = "amo.appearance.prototype.v3";
+  let custom = [];
+  let applied = "default";
+  try {
+    const saved = JSON.parse(localStorage.getItem(storageKey) ?? "null");
+    if (Array.isArray(saved?.custom)) custom = saved.custom.map(makeSkin);
+    if ([...builtins, ...custom].some((s) => s.id === saved?.applied)) applied = saved.applied;
+  } catch {}
+
+  let selected = applied;
+  let draft = makeSkin([...builtins, ...custom].find((s) => s.id === applied));
+  let previewMode = "both";
+  let overrideMode = "dark";
+
+  const mix = (a, b, f) => {
+    const ch = (h) => h.slice(1).match(/../g).map((v) => parseInt(v, 16));
+    const tb = ch(b);
+    return "#" + ch(a).map((v, i) => Math.round(v + (tb[i] - v) * f).toString(16).padStart(2, "0")).join("");
+  };
+  const hexRgba = (hex, a) => {
+    const [r, g, b] = hex.slice(1).match(/../g).map((v) => parseInt(v, 16));
+    return `rgba(${r}, ${g}, ${b}, ${a})`;
+  };
+  const lum = (c) => {
+    const w = [0.2126, 0.7152, 0.0722];
+    return c.slice(1).match(/../g).reduce((s, h, i) => {
+      const v = parseInt(h, 16) / 255;
+      return s + w[i] * (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+    }, 0);
+  };
+  const ratio = (a, b) => {
+    const [l1, l2] = [lum(a), lum(b)].sort((x, y) => y - x);
+    return (l1 + 0.05) / (l2 + 0.05);
+  };
+  const ensureContrast = (color, bg, min) => {
+    if (ratio(color, bg) >= min) return color;
+    let lo = 0, hi = 1;
+    const toward = ratio("#ffffff", bg) > ratio("#000000", bg) ? "#ffffff" : "#000000";
+    for (let i = 0; i < 9; i++) {
+      const mid = (lo + hi) / 2;
+      if (ratio(mix(color, toward, mid), bg) >= min) hi = mid; else lo = mid;
+    }
+    return mix(color, toward, hi);
+  };
+
+  function derive(skin, mode) {
+    const dark = mode === "dark";
+    const baseS = bases[skin.base][mode];
+    const ov = skin.overrides[mode];
+    const navHex = ov.enabled && ov.nav ? ov.nav : baseS.nav;
+    const chatHex = ov.enabled && ov.chat ? ov.chat : baseS.chat;
+    const canvasHex = ov.enabled && ov.canvas ? ov.canvas : baseS.canvas;
+    const dotHex = ov.enabled && ov.dot ? ov.dot : baseS.dot;
+
+    const accent = ensureContrast(skin.brand, baseS.panel, 4.5);
+    const linkBase = skin.linkMode === "custom" ? skin.linkColor : skin.brand;
+    const linkFloor = ensureContrast(linkBase, chatHex, 4.5);
+    const link = mix(linkFloor, dark ? "#ffffff" : "#000000", skin.linkBrightness * 0.0065);
+    const ctaInk = ratio(skin.brand, "#ffffff") >= 4.5 ? "#ffffff" : "#111318";
+    const high = skin.contrast === "high";
+    const ink = dark ? (high ? "#ffffff" : "#f1f3f7") : (high ? "#0d0f14" : "#1b2028");
+    const reply = dark ? (high ? "#f5f7fa" : "#dcdde2") : (high ? "#111318" : "#22262e");
+    const muted = dark ? (high ? "#bac2d0" : "#969eab") : (high ? "#3d434f" : "#555c6a");
+
+    const borderAlpha = skin.borderLevel === "subtle" ? (dark ? 0.08 : 0.07) : skin.borderLevel === "crisp" ? (dark ? 0.24 : 0.22) : (dark ? 0.14 : 0.13);
+    const line = mix(baseS.panel, dark ? "#ffffff" : "#000000", borderAlpha);
+    const lineStrong = mix(baseS.panel, dark ? "#ffffff" : "#000000", Math.min(0.4, borderAlpha + 0.1));
+    const selectedBg = mix(navHex, skin.brand, dark ? 0.24 : 0.14);
+
+    let bubble = mix(chatHex, skin.brand, dark ? 0.24 : 0.14);
+    let bubbleBorder = "transparent";
+    if (skin.bubble === "neutral") bubble = mix(chatHex, dark ? "#ffffff" : "#000000", dark ? 0.12 : 0.07);
+    if (skin.bubble === "outline") { bubble = "transparent"; bubbleBorder = lineStrong; }
+    if (skin.bubble === "gradient") { bubble = `linear-gradient(135deg, ${mix(chatHex, skin.brand, dark ? 0.34 : 0.2)}, ${mix(chatHex, link, dark ? 0.2 : 0.12)})`; bubbleBorder = hexRgba(accent, 0.35); }
+
+    const glass = skin.panelStyle === "glass";
+    const hasBgTexture = skin.surfaceBg !== "solid";
+    const panelFill = glass && hasBgTexture ? hexRgba(baseS.panel, dark ? 0.72 : 0.78) : baseS.panel;
+    const navFill = glass && hasBgTexture ? hexRgba(navHex, dark ? 0.72 : 0.8) : navHex;
+    const chatFill = hasBgTexture ? hexRgba(chatHex, dark ? (glass ? 0.56 : 0.76) : (glass ? 0.66 : 0.82)) : chatHex;
+    const headerFill = glass && hasBgTexture ? hexRgba(baseS.bg, dark ? 0.72 : 0.8) : baseS.bg;
+
+    let codeBg = dark ? mix(chatHex, "#ffffff", 0.09) : mix(chatHex, "#000000", 0.05);
+    let codeBorder = "transparent";
+    if (skin.codeStyle === "card") codeBg = dark ? "#07080a" : "#eceef3";
+    if (skin.codeStyle === "bordered") codeBorder = lineStrong;
+
+    return {
+      bg: baseS.bg, header: headerFill, nav: navFill, panel: panelFill, "chat-bg": chatFill,
+      chatHex, navHex, canvasHex, dotHex,
+      "canvas-bg": canvasHex, "canvas-dot": dotHex,
+      accent, link, cta: skin.brand, "cta-ink": ctaInk,
+      ink, reply, muted, line, "line-strong": lineStrong, selected: selectedBg,
+      bubble, "bubble-border": bubbleBorder,
+      "code-bg": codeBg, "code-ink": dark ? "#f4f6fa" : "#171a21", "code-border": codeBorder,
+      shadow: skin.panelStyle === "elevated" ? (dark ? "0 6px 18px rgba(0,0,0,.45)" : "0 4px 14px rgba(15,23,42,.08)") : "none",
+      blur: glass ? "blur(10px)" : "none",
+      selection: skin.statusColors.selection || selectedBg,
+    };
+  }
+
+  const isBuiltin = (id) => builtins.some((b) => b.id === id);
+  const setStatus = (t) => { byId("status").textContent = t; };
+
+  function applyToShell() {
+    const root = document.documentElement;
+    if (!byId("live-shell").checked) {
+      ["--page", "--panel", "--panel-raised", "--field", "--line", "--line-strong", "--accent", "--accent-ink", "--accent-soft"].forEach((k) => root.style.removeProperty(k));
+      return;
+    }
+    const c = derive(draft, "dark");
+    root.style.setProperty("--page", c.bg);
+    root.style.setProperty("--panel", bases[draft.base].dark.panel);
+    root.style.setProperty("--panel-raised", mix(bases[draft.base].dark.panel, "#ffffff", 0.06));
+    root.style.setProperty("--field", c.chatHex);
+    root.style.setProperty("--line", c.line);
+    root.style.setProperty("--line-strong", c["line-strong"]);
+    root.style.setProperty("--accent", c.accent);
+    root.style.setProperty("--accent-ink", ratio(c.accent, "#ffffff") >= 4.5 ? "#ffffff" : "#10131a");
+    root.style.setProperty("--accent-soft", c.selected);
+  }
+
+  function renderLibrary() {
+    const list = byId("skins");
+    list.replaceChildren();
+    for (const skin of [...builtins, ...custom]) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "skin";
+      btn.setAttribute("aria-pressed", String(selected === skin.id));
+      const c = derive(skin, "dark");
+      btn.style.setProperty("--sample-bg", c.chatHex);
+      btn.style.setProperty("--sample-side", c.navHex);
+      btn.style.setProperty("--sample-accent", c.accent);
+      btn.style.setProperty("--sample-link", c.link);
+      const tag = skin.id === applied ? '<span class="skin-tag active">使用中</span>' : `<span class="skin-tag">${isBuiltin(skin.id) ? "预设" : "自定义"}</span>`;
+      btn.innerHTML = `<span class="swatch-preview" aria-hidden="true"><span class="swatch-side"><i></i><i></i></span><span class="swatch-main"><span class="swatch-bar"></span><span class="swatch-link"></span></span></span><span class="skin-name"><span></span>${tag}</span>`;
+      btn.querySelector(".skin-name span").textContent = skin.name;
+      btn.addEventListener("click", () => loadSkin(skin));
+      list.append(btn);
+    }
+  }
+
+  function loadSkin(skin) {
+    selected = skin.id;
+    draft = makeSkin(skin);
+    setStatus(skin.id === applied ? "正在编辑当前使用中的皮肤。" : "已载入预览，点击「保存并应用」生效。");
+    renderLibrary();
+    syncControls();
+    renderPreviews();
+  }
+
+  function syncControls() {
+    byId("editor-state").textContent = selected && isBuiltin(selected) ? "预设 · 修改将另存" : selected ? "自定义皮肤" : "新建皮肤";
+    byId("delete").hidden = !selected || isBuiltin(selected);
+    byId("name").value = draft.name;
+    byId("custom-brand").value = draft.brand;
+    byId("custom-link").value = draft.linkColor;
+    byId("link-color-row").hidden = draft.linkMode !== "custom";
+    byId("brightness").value = draft.linkBrightness;
+    byId("brightness-value").textContent = draft.linkBrightness + "%";
+
+    const ov = draft.overrides[overrideMode];
+    const baseS = bases[draft.base][overrideMode];
+    byId("override-enable").checked = !!ov.enabled;
+    byId("override-grid").style.opacity = ov.enabled ? "1" : ".48";
+    byId("ov-nav").value = ov.nav || baseS.nav;
+    byId("ov-chat").value = ov.chat || baseS.chat;
+    byId("ov-canvas").value = ov.canvas || baseS.canvas;
+    byId("ov-dot").value = ov.dot || baseS.dot;
+    byId("override-mode").querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.value === overrideMode)));
+
+    byId("st-running").value = draft.statusColors.running;
+    byId("st-attention").value = draft.statusColors.attention;
+    byId("st-completed").value = draft.statusColors.completed;
+    byId("st-selection").value = draft.statusColors.selection;
+
+    byId("bg-image-controls").hidden = draft.surfaceBg !== "image";
+    byId("bg-opacity").value = draft.bgOpacity; byId("bg-opacity-val").textContent = draft.bgOpacity + "%";
+    byId("bg-blur").value = draft.bgBlur; byId("bg-blur-val").textContent = draft.bgBlur + "px";
+    byId("bg-scrim").value = draft.bgScrim; byId("bg-scrim-val").textContent = draft.bgScrim + "%";
+
+    byId("ui-font").value = draft.uiFont;
+    byId("code-font").value = draft.codeFont;
+    byId("chat-size").value = draft.chatFontSize; byId("chat-size-val").textContent = draft.chatFontSize + "px";
+
+    byId("css-enable").checked = !!draft.customCssEnabled;
+    byId("custom-css").value = draft.customCss || "";
+
+    document.querySelectorAll("[data-key] button").forEach((b) => {
+      const k = b.closest("[data-key]").dataset.key;
+      b.setAttribute("aria-pressed", String(b.dataset.value === String(draft[k])));
+    });
+    byId("brand-colors").querySelectorAll(".dot").forEach((d) => d.setAttribute("aria-pressed", String(d.dataset.value.toLowerCase() === draft.brand.toLowerCase())));
+    byId("link-colors").querySelectorAll(".dot").forEach((d) => d.setAttribute("aria-pressed", String(d.dataset.value.toLowerCase() === draft.linkColor.toLowerCase())));
+  }
+
+  const previewNodes = Object.fromEntries(["dark", "light"].map((mode) => {
+    const node = byId("preview-template").content.firstElementChild.cloneNode(true);
+    node.querySelector("h3").textContent = mode === "dark" ? "深色模式" : "浅色模式";
+    byId("previews").append(node);
+    return [mode, node];
+  }));
+
+  function renderPreviews() {
+    applyToShell();
+    byId("preview-custom-css").textContent = draft.customCssEnabled ? (draft.customCss || "") : "";
+    for (const [mode, view] of Object.entries(previewNodes)) {
+      const dark = mode === "dark";
+      view.hidden = previewMode !== "both" && previewMode !== mode;
+      const mock = view.querySelector(".mock");
+      const c = derive(draft, mode);
+      Object.entries(c).forEach(([k, v]) => { if (typeof v === "string") mock.style.setProperty("--mock-" + k, v); });
+      mock.style.setProperty("--radius", draft.radius + "px");
+      mock.style.setProperty("--gap", draft.density === "compact" ? "6px" : draft.density === "comfortable" ? "13px" : "9px");
+      mock.style.setProperty("--chat-pad", draft.density === "compact" ? "8px" : draft.density === "comfortable" ? "14px" : "11px");
+      mock.style.setProperty("--mock-ui-font", uiFonts[draft.uiFont]);
+      mock.style.setProperty("--mock-display-font", draft.uiFont === "editorial" ? '"Songti SC", "SimSun", Georgia, serif' : uiFonts[draft.uiFont]);
+      mock.style.setProperty("--mock-code-font", codeFonts[draft.codeFont]);
+      mock.style.setProperty("--mock-chat-size", draft.chatFontSize + "px");
+      mock.style.setProperty("--mock-lh", String(draft.chatLineHeight));
+
+      view.querySelector(".st-dot-run").style.background = draft.statusColors.running;
+      view.querySelector(".st-dot-att").style.background = draft.statusColors.attention;
+      view.querySelector(".st-dot-done").style.background = draft.statusColors.completed;
+
+      const bgLayer = view.querySelector(".mock-bg-layer");
+      const scrim = view.querySelector(".mock-scrim");
+      bgLayer.style.cssText = ""; scrim.style.cssText = "";
+      if (draft.surfaceBg === "glow") {
+        bgLayer.style.background = `radial-gradient(circle at 18% 12%, ${hexRgba(draft.brand, dark ? 0.28 : 0.16)}, transparent 55%), radial-gradient(circle at 88% 85%, ${hexRgba(c.link, dark ? 0.22 : 0.12)}, transparent 50%)`;
+      } else if (draft.surfaceBg === "dots") {
+        bgLayer.style.backgroundImage = `radial-gradient(${hexRgba(c.accent, dark ? 0.24 : 0.22)} 1px, transparent 1px)`;
+        bgLayer.style.backgroundSize = "14px 14px";
+      } else if (draft.surfaceBg === "image") {
+        const imgUrl = draft.bgImage || sampleWallpaper;
+        bgLayer.style.backgroundImage = `url("${imgUrl}")`;
+        bgLayer.style.opacity = String(draft.bgOpacity / 100);
+        bgLayer.style.filter = `blur(${draft.bgBlur}px)`;
+        bgLayer.style.transform = "scale(1.06)";
+        scrim.style.background = dark ? `rgba(0,0,0,${draft.bgScrim / 100})` : `rgba(255,255,255,${draft.bgScrim / 100})`;
+      }
+
+      const lr = ratio(c.link, c.chatHex);
+      const tr = ratio(c.reply, c.chatHex);
+      const lm = view.querySelector(".link-metric");
+      lm.textContent = `链接 ${lr.toFixed(1)}:1 ${lr >= 7 ? "AAA" : lr >= 4.5 ? "AA" : "偏低"}`;
+      lm.classList.toggle("warn", lr < 4.5);
+      const tm = view.querySelector(".text-metric");
+      tm.textContent = `正文 ${tr.toFixed(1)}:1 ${tr >= 7 ? "AAA" : "AA"}`;
+      tm.classList.toggle("warn", tr < 4.5);
+    }
+    byId("preview-mode").querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.value === previewMode)));
+  }
+
+  // Tabs
+  byId("editor-tabs").addEventListener("click", (e) => {
+    const tab = e.target.closest("[data-tab]"); if (!tab) return;
+    const id = tab.dataset.tab;
+    byId("editor-tabs").querySelectorAll("[data-tab]").forEach((t) => t.setAttribute("aria-selected", String(t.dataset.tab === id)));
+    document.querySelectorAll("[data-pane]").forEach((p) => { p.hidden = p.dataset.pane !== id; });
+  });
+
+  function mountSwatches(containerId, list, pickerId, onPick) {
+    const box = byId(containerId);
+    for (const [name, hex] of list) {
+      const d = document.createElement("button");
+      d.type = "button"; d.className = "dot"; d.title = name; d.setAttribute("aria-label", name);
+      d.dataset.value = hex; d.style.setProperty("--swatch", hex);
+      d.addEventListener("click", () => { onPick(hex); syncControls(); renderPreviews(); });
+      box.append(d);
+    }
+    box.insertAdjacentHTML("beforeend", `<label class="color-picker"><input id="${pickerId}" type="color">自选</label>`);
+    byId(pickerId).addEventListener("input", (e) => { onPick(e.target.value); syncControls(); renderPreviews(); });
+  }
+  mountSwatches("brand-colors", brandPresets, "custom-brand", (v) => { draft.brand = v; });
+  mountSwatches("link-colors", linkPresets, "custom-link", (v) => { draft.linkColor = v; });
+
+  byId("name").addEventListener("input", (e) => { draft.name = e.target.value; });
+  byId("brightness").addEventListener("input", (e) => { draft.linkBrightness = Number(e.target.value); byId("brightness-value").textContent = draft.linkBrightness + "%"; renderPreviews(); });
+  byId("live-shell").addEventListener("change", applyToShell);
+
+  byId("override-mode").addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-value]"); if (!b) return;
+    overrideMode = b.dataset.value; syncControls();
+  });
+  byId("override-enable").addEventListener("change", (e) => { draft.overrides[overrideMode].enabled = e.target.checked; syncControls(); renderPreviews(); });
+  for (const [id, key] of [["ov-nav", "nav"], ["ov-chat", "chat"], ["ov-canvas", "canvas"], ["ov-dot", "dot"]]) {
+    byId(id).addEventListener("input", (e) => { draft.overrides[overrideMode].enabled = true; draft.overrides[overrideMode][key] = e.target.value; syncControls(); renderPreviews(); });
+  }
+  for (const [id, key] of [["st-running", "running"], ["st-attention", "attention"], ["st-completed", "completed"], ["st-selection", "selection"]]) {
+    byId(id).addEventListener("input", (e) => { draft.statusColors[key] = e.target.value; renderPreviews(); });
+  }
+
+  byId("bg-file").addEventListener("change", (e) => {
+    const file = e.target.files?.[0]; if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => { draft.bgImage = String(reader.result || ""); draft.surfaceBg = "image"; syncControls(); renderPreviews(); setStatus(`已载入壁纸：${file.name}`); };
+    reader.readAsDataURL(file);
+  });
+  byId("bg-sample").addEventListener("click", () => { draft.bgImage = sampleWallpaper; draft.surfaceBg = "image"; syncControls(); renderPreviews(); setStatus("已载入内置抽象壁纸。"); });
+  for (const [id, key, valId, suffix] of [["bg-opacity", "bgOpacity", "bg-opacity-val", "%"], ["bg-blur", "bgBlur", "bg-blur-val", "px"], ["bg-scrim", "bgScrim", "bg-scrim-val", "%"]]) {
+    byId(id).addEventListener("input", (e) => { draft[key] = Number(e.target.value); byId(valId).textContent = draft[key] + suffix; renderPreviews(); });
+  }
+
+  byId("ui-font").addEventListener("change", (e) => { draft.uiFont = e.target.value; renderPreviews(); });
+  byId("code-font").addEventListener("change", (e) => { draft.codeFont = e.target.value; renderPreviews(); });
+  byId("chat-size").addEventListener("input", (e) => { draft.chatFontSize = Number(e.target.value); byId("chat-size-val").textContent = draft.chatFontSize + "px"; renderPreviews(); });
+  byId("css-enable").addEventListener("change", (e) => { draft.customCssEnabled = e.target.checked; renderPreviews(); });
+  byId("custom-css").addEventListener("input", (e) => { draft.customCss = e.target.value; draft.customCssEnabled = true; byId("css-enable").checked = true; renderPreviews(); });
+  byId("clear-css").addEventListener("click", () => { draft.customCss = ""; draft.customCssEnabled = false; syncControls(); renderPreviews(); });
+
+  document.querySelectorAll("[data-key]").forEach((g) => g.addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-value]"); if (!b) return;
+    const k = g.dataset.key;
+    draft[k] = (k === "radius" || k === "chatLineHeight") ? Number(b.dataset.value) : b.dataset.value;
+    syncControls(); renderPreviews();
+  }));
+  byId("preview-mode").addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-value]"); if (!b) return;
+    previewMode = b.dataset.value; renderPreviews();
+  });
+
+  const persist = () => {
+    try {
+      const slim = custom.map(({ bgImage, ...rest }) => rest);
+      localStorage.setItem(storageKey, JSON.stringify({ applied, custom: slim }));
+    } catch {}
+  };
+
+  byId("create").addEventListener("click", () => { loadSkin({ ...draft, id: null, name: "我的皮肤" }); byId("name").focus(); byId("name").select(); });
+  byId("reset").addEventListener("click", () => {
+    const target = [...builtins, ...custom].find((s) => s.id === (selected ?? applied)) ?? builtins[0];
+    loadSkin(target); setStatus("已撤销未保存修改。");
+  });
+  byId("delete").addEventListener("click", () => {
+    if (!selected || isBuiltin(selected)) return;
+    custom = custom.filter((s) => s.id !== selected);
+    if (applied === selected) applied = "default";
+    persist();
+    loadSkin([...builtins, ...custom].find((s) => s.id === applied));
+    setStatus("已删除自定义皮肤。");
+  });
+  byId("save").addEventListener("click", () => {
+    const name = draft.name.trim();
+    if (!name) { setStatus("请填写皮肤名称。"); byId("name").focus(); return; }
+    const preset = builtins.find((s) => s.id === selected);
+    const id = selected && !isBuiltin(selected) ? selected : "skin-" + Date.now();
+    const saved = { ...draft, id, name: preset && name === preset.name ? name + " 副本" : name };
+    if (!preset || JSON.stringify({ ...draft, id: preset.id }) !== JSON.stringify(preset)) {
+      custom = [...custom.filter((s) => s.id !== id), saved];
+      draft = saved; selected = id;
+    }
+    applied = selected;
+    persist();
+    setStatus(`已保存并应用「${draft.name}」。`);
+    renderLibrary(); syncControls(); renderPreviews();
+  });
+
+  const ioDialog = byId("io-dialog");
+  byId("open-io").addEventListener("click", () => {
+    const { id, bgImage, ...exportable } = draft;
+    byId("io-text").value = JSON.stringify(exportable, null, 2);
+    ioDialog.showModal();
+  });
+  byId("io-close").addEventListener("click", () => ioDialog.close());
+  byId("io-copy").addEventListener("click", async () => {
+    try { await navigator.clipboard.writeText(byId("io-text").value); setStatus("已复制皮肤 JSON。"); } catch {}
+    ioDialog.close();
+  });
+  byId("io-import").addEventListener("click", () => {
+    try {
+      const parsed = JSON.parse(byId("io-text").value);
+      if (!parsed || typeof parsed.brand !== "string" || !bases[parsed.base]) throw new Error("invalid");
+      const imported = makeSkin({ ...parsed, id: "skin-" + Date.now(), name: String(parsed.name || "导入的皮肤").slice(0, 24) });
+      custom = [...custom, imported];
+      applied = imported.id;
+      persist();
+      ioDialog.close();
+      loadSkin(imported);
+      setStatus(`已导入并应用「${imported.name}」。`);
+    } catch { setStatus("JSON 格式无效，请检查后重试。"); }
+  });
+
+  renderLibrary();
+  syncControls();
+  renderPreviews();
+</script>
+</html>
