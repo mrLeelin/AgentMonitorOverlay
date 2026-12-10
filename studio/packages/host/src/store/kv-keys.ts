@@ -103,6 +103,7 @@ export const KV_KEYS: readonly KvKey[] = [
   { key: "bots.sharedSkills", scope: "global", owner: "features/bots/skills.ts", what: "本机 Bot 共有技能" },
   { key: "bots.memorySource:", scope: "bot", owner: "features/bots/memory.ts", what: "Bot 已整理的聊天消息，随 Bot 删除" },
   { key: "bots.suggestions:", scope: "bot", owner: "features/bots/suggestions.ts", what: "Bot 用 bot_suggest 提交的建议，以及两周内采纳或忽略过的标题（用来去重），随 Bot 删除" },
+  { key: "bots.items:", scope: "bot", owner: "features/bots/items.ts", what: "Bot 用 bot_item_add / bot_item_set 记的事项（交付或要用户决定的事），结束的留两周，随 Bot 删除" },
   { key: "bots.sessionPrompt:", scope: "session", owner: "features/bots/data.ts", what: "Bot 聊天启动时解析的技能引用" },
   { key: "bots.deliveredContext:", scope: "session", owner: "runtime/runtime.ts", what: "Bot 当前资料的送达指纹，供后续回合判断是否刷新" },
   { key: "bots.taskExecutor:", scope: "task", owner: "features/bots/data.ts", what: "由机器人执行的任务所保存的身份和运行设置" },

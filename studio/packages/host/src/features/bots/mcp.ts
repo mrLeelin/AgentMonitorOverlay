@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
-import { BOT_SUGGESTION_LINK_LIMIT, splitAnnotationRefs, splitRoleUpdate } from "@amo-studio/protocol";
+import { BOT_ITEM_LINK_LIMIT, BOT_ITEM_OPTION_LIMIT, BOT_SUGGESTION_LINK_LIMIT, splitAnnotationRefs, splitRoleUpdate, type BotItem } from "@amo-studio/protocol";
 import { HostError } from "../../core/shared.js";
 import { BOT_GROUP_ASK_TOOL, BOT_SUGGEST_TOOL, BOT_TASK_GET_TOOL, BOT_WORK_ITEM_REASSIGN_TOOL } from "../../mcp/names.js";
 import { planeBotChatTools } from "../teamtasks/plane-bot-chat.js";
@@ -86,6 +86,26 @@ export function botsTools({ service, caller, model }: ToolContext): AmoTool[] {
       const { suggestion, outcome } = service.bots.suggest(c.sessionId, args);
       return { suggestionId: suggestion.id, outcome, note: outcome === "suppressed" ? "用户最近处理过同样的建议，这次不再显示。" : "已显示在你的主页，由用户决定采纳或忽略。" };
     }),
+  }, {
+    name: "bot_item_add", title: "记下一个事项", readOnly: false, autoApprove: true,
+    description: "Add an item to your item list on your Bot home page: a deliverable or a decision you keep track of for the person across turns, not a single step of work. doneMeans says what has to be true for it to be done. Start as planned or working; move it later with bot_item_set. Returns its number.",
+    inputSchema: { title: z.string().min(1).max(80), description: z.string().max(4000).optional(), doneMeans: z.string().max(1000).optional(),
+      status: z.enum(["planned", "working"]).optional(), links: z.array(z.string().min(1).max(500)).max(BOT_ITEM_LINK_LIMIT).optional() },
+    run: (args) => write(caller, (c) => itemView(service.bots.addItem(c.sessionId, args))),
+  }, {
+    name: "bot_item_set", title: "更新事项", readOnly: false, autoApprove: true,
+    description: "Change one of your items by its number. status: planned, working, waiting (needs waitNote: one line on what you wait on and what will wake you, e.g. CI, a colleague's reply, a scheduled patrol), needs_you (the person must decide; give ask with a question and up to 6 options), done (doneMeans is met), canceled (needs reason). A done or canceled item changes only after you reopen it with planned or working; one the person canceled stays closed. comment adds a note the person reads later; links are added to the item's links. Pass expectedVersion from bot_item_list to avoid overwriting a change you have not seen.",
+    inputSchema: { item: z.number().int().min(1), expectedVersion: z.number().int().min(1).optional(),
+      status: z.enum(["planned", "working", "waiting", "needs_you", "done", "canceled"]).optional(), waitNote: z.string().min(1).max(200).optional(), reason: z.string().min(1).max(500).optional(),
+      ask: z.object({ question: z.string().min(1).max(500), options: z.array(z.string().min(1).max(100)).max(BOT_ITEM_OPTION_LIMIT).optional() }).optional(),
+      comment: z.string().min(1).max(2000).optional(), title: z.string().min(1).max(80).optional(), description: z.string().max(4000).optional(), doneMeans: z.string().max(1000).optional(),
+      links: z.array(z.string().min(1).max(500)).max(BOT_ITEM_LINK_LIMIT).optional() },
+    run: (args) => write(caller, (c) => itemView(service.bots.setItem(c.sessionId, args))),
+  }, {
+    name: "bot_item_list", title: "查看自己的事项", readOnly: true, autoApprove: true,
+    description: "List your items: the open ones (needs_you first) and those closed in the last two weeks, with status, waitNote, the person's answers and comments. Read it before moving an item.",
+    inputSchema: {},
+    run: () => write(caller, (c) => service.bots.listItems(c.sessionId).map((item) => itemView(item, true))),
   }, ...(session?.botLeadTerm ? [{
     name: BOT_WORK_ITEM_REASSIGN_TOOL, title: "将当前工单转交给 Bot", readOnly: false, autoApprove: true,
     description: "Transfer your currently appointed work item to another opted-in Bot. The task, topic, evidence and children stay attached to the same work item. Use bot_peers with forWorkItem=true. Give a concrete handoff summary and use the same operationId when retrying. The replacement starts after the current turn safely ends.",
@@ -119,6 +139,19 @@ export function botsTools({ service, caller, model }: ToolContext): AmoTool[] {
       return model.taskSummary(task);
     }),
   } satisfies AmoTool] : []), ...planeBotChatTools(service, caller)];
+}
+
+/**
+ * An item as a Bot reads it: what it needs to move it, without ids it never uses. The list keeps it short (the latest five
+ * comments, long texts cut), so fifty items with their histories do not fill the context; add and set return it whole.
+ */
+function itemView(item: BotItem, brief = false) {
+  const cut = (text: string, max: number) => brief && text.length > max ? `${text.slice(0, max)}…` : text;
+  const comments = brief ? item.comments.slice(-5).map((comment) => ({ ...comment, text: cut(comment.text, 500) })) : item.comments;
+  return { item: item.number, version: item.version, title: item.title, status: item.status, ...(item.doneMeans ? { doneMeans: cut(item.doneMeans, 500) } : {}),
+    ...(item.description ? { description: cut(item.description, 500) } : {}), ...(item.waitNote ? { waitNote: item.waitNote } : {}), ...(item.reason ? { reason: item.reason, canceledBy: item.canceledBy } : {}),
+    ...(item.ask ? { ask: item.ask } : {}), ...(item.links.length ? { links: item.links } : {}), ...(comments.length ? { comments } : {}),
+    ...(brief && item.comments.length > comments.length ? { olderComments: item.comments.length - comments.length } : {}), updatedAt: item.updatedAt };
 }
 
 /** The text of the chat's latest message when the person typed it here; empty for forwarded requests, letters and replies. */

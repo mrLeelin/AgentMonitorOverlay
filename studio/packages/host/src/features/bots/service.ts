@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { BOT_AUTO_INTAKE_LIMITS, DEFAULT_BOT_PREFERENCES, GORILLA_PROJECT_ID_PATTERN, GORILLA_SOURCE_PREFIX, TASK_DESCRIPTION_MAX, botMentionNames, defaultBotPermission, inTurn, isCommon, type BotAutoIntake, type BotDestination, type BotGroup, type BotGroupPost, type BotInput, type BotPeerKind, type BotPeerReplyStage, type BotPeerRequest, type BotPreferences, type BotRequest, type BotSidebarData, type Id, type NewSessionInput, type Session, type SessionItem, type StudioBot, type Task } from "@amo-studio/protocol";
+import { BOT_AUTO_INTAKE_LIMITS, DEFAULT_BOT_PREFERENCES, GORILLA_PROJECT_ID_PATTERN, GORILLA_SOURCE_PREFIX, TASK_DESCRIPTION_MAX, botMentionNames, defaultBotPermission, inTurn, isCommon, type BotAutoIntake, type BotDestination, type BotGroup, type BotGroupPost, type BotInput, type BotItem, type BotPeerKind, type BotPeerReplyStage, type BotPeerRequest, type BotPreferences, type BotRequest, type BotSidebarData, type Id, type NewSessionInput, type Session, type SessionItem, type StudioBot, type Task } from "@amo-studio/protocol";
 import { Feature } from "../../core/feature.js";
 import { boundedText, handoffReference, HostError, isRemoteCopy, textPreview } from "../../core/shared.js";
 import { activeManagementTerm } from "../../core/bot-lead-access.js";
@@ -17,6 +17,7 @@ import { BOT_MEMORY_SUMMARY, ensureBotFiles, listBotNotes, readBotFiles, readBot
 import { clearBotMemorySources, organizeBotMemory } from "./memory.js";
 import { BotFlows } from "./flows.js";
 import { BotSuggestions, patrolClues } from "./suggestions.js";
+import { BotItems } from "./items.js";
 import type { BotLeadTerm, BotSkillRef, Workspace } from "@amo-studio/protocol";
 
 interface BotRow {
@@ -134,6 +135,7 @@ export class BotsFeature extends Feature<"tasks" | "sessions" | "duty"> {
   private hookBridge?: BotWebhookBridge;
   private flowRunner?: BotFlows;
   private suggestionStore?: BotSuggestions;
+  private itemStore?: BotItems;
   onRequestSettled: (id: Id) => void = () => {};
   get webhooks(): BotWebhookBridge {
     return this.hookBridge ??= new BotWebhookBridge(this.teamLink, this.store, (botId, id, text) => this.request(botId, { id, text, destination: "new" }));
@@ -141,15 +143,54 @@ export class BotsFeature extends Feature<"tasks" | "sessions" | "duty"> {
   get suggestions(): BotSuggestions {
     return this.suggestionStore ??= new BotSuggestions(this.store, () => this.publish({ type: "bots.changed" }));
   }
+  get items(): BotItems {
+    return this.itemStore ??= new BotItems(this.store, () => this.publish({ type: "bots.changed" }));
+  }
+
+  /** The Bot whose own local chat this is: suggestions and items are filed only from there, and only into that Bot's page. */
+  private ownBot(sessionId: Id, what: string): Id {
+    assertBotsEnabled(this.store);
+    const session = this.requireSession(sessionId);
+    if (session.archivedAt || session.kind !== "main" || isRemoteCopy(session) || !session.taskId) throw new HostError("read_only", `请在本机的 Bot 聊天里${what}。`);
+    const row = this.store.db.prepare(`SELECT id FROM studio_bots WHERE task_id = ? AND ${activeBot}`).get(session.taskId) as { id: Id } | undefined;
+    if (!row) throw new HostError("read_only", `只有 Bot 自己的聊天可以${what}。`);
+    return row.id;
+  }
 
   /** bot_suggest: only the Bot's own local chats file suggestions, and only into that Bot's home page. */
   suggest(sessionId: Id, raw: Record<string, unknown>) {
+    return this.suggestions.add(this.ownBot(sessionId, "提交建议"), sessionId, raw);
+  }
+
+  /** bot_item_add / bot_item_set / bot_item_list: a Bot keeps only its own items. */
+  addItem(sessionId: Id, raw: Record<string, unknown>) {
+    return this.items.add(this.ownBot(sessionId, "记事项"), sessionId, raw);
+  }
+  setItem(sessionId: Id, raw: Record<string, unknown>) {
+    return this.items.set(this.ownBot(sessionId, "改事项"), raw);
+  }
+  listItems(sessionId: Id) {
+    return this.items.list(this.ownBot(sessionId, "看事项"));
+  }
+
+  /**
+   * The person answers an item that waits on them (2026-12-10). The answer goes to the chat that keeps the item (the home
+   * chat when that one is no longer a usable chat of this Bot) as the person's own message, and only once it is there is it
+   * recorded on the item: a failed send leaves the item waiting, and sending the same answer again reuses the same message.
+   */
+  async answerItem(botId: Id, itemId: Id, raw: Record<string, unknown>): Promise<BotItem> {
+    const bot = this.bot(botId);
     assertBotsEnabled(this.store);
-    const session = this.requireSession(sessionId);
-    if (session.archivedAt || session.kind !== "main" || isRemoteCopy(session) || !session.taskId) throw new HostError("read_only", "请在本机的 Bot 聊天里提交建议。");
-    const row = this.store.db.prepare(`SELECT id FROM studio_bots WHERE task_id = ? AND ${activeBot}`).get(session.taskId) as { id: Id } | undefined;
-    if (!row) throw new HostError("read_only", "只有 Bot 自己的聊天可以提交建议。");
-    return this.suggestions.add(row.id, session.id, raw);
+    if (!bot.enabled) throw new HostError("conflict", `「${bot.name}」已暂停，先继续它再回答。`);
+    const { item, text: answer } = this.items.answerable(bot.id, itemId, raw);
+    const chat = item.sessionId ? this.store.getSession(item.sessionId) : undefined;
+    const usable = chat && !chat.archivedAt && chat.kind === "main" && !isRemoteCopy(chat) && chat.taskId === bot.taskId && supportsBotRuntime(chat.runtime);
+    const text = [`【事项 #${item.number} 我的回答】${item.title}`, ...(item.ask ? [`问题：${item.ask.question}`] : []), `回答：${answer}`,
+      `按回答接着做，并用 bot_item_set 更新事项 #${item.number}。`].join("\n");
+    const id = `item-answer-${createHash("sha256").update(JSON.stringify([item.id, item.version, answer])).digest("hex").slice(0, 40)}`;
+    const request = await this.request(bot.id, { id, destination: usable ? { sessionId: chat.id } : "home", text }, false, undefined, undefined, true);
+    if (request.status === "failed") throw new HostError("conflict", `没能把回答送到「${bot.name}」：${request.result ?? "未知原因"}。事项仍在等你回答，可以再试一次。`);
+    return this.items.answer(bot.id, item.id, answer);
   }
 
   get flows(): BotFlows {
@@ -293,7 +334,10 @@ export class BotsFeature extends Feature<"tasks" | "sessions" | "duty"> {
         // 主动发现待办 (2026-12-10): the 巡视 starts from what the Host already knows is open, and files findings with bot_suggest.
         // The clues are a help, never a reason for the 巡视 not to run; they take only what is left of the message limit.
         let clues = "";
-        try { clues = await patrolClues(this.store, bot, this.suggestions.titles(bot.id), 20_000 - action.prompt.length - 2); }
+        // A damaged item record costs only the items' lines, not the other clues.
+        let items: BotItem[] = [];
+        try { items = this.items.list(bot.id); } catch (error) { this.log(`Bot patrol items for ${bot.id} skipped: ${String(error)}`); }
+        try { clues = await patrolClues(this.store, bot, { ...this.suggestions.titles(bot.id), items }, 20_000 - action.prompt.length - 2); }
         catch (error) { this.log(`Bot patrol clues for ${bot.id} skipped: ${String(error)}`); }
         const request = await this.request(bot.id, { id, destination: "new", text: clues ? `${action.prompt}\n\n${clues}` : action.prompt });
         if (request.status === "failed" || !request.sessionId) return { ok: false, summary: request.result ?? "未能启动 Bot。" };
@@ -492,6 +536,7 @@ export class BotsFeature extends Feature<"tasks" | "sessions" | "duty"> {
         this.store.db.prepare("DELETE FROM studio_bot_group_chats WHERE bot_id = ?").run(id);
         clearBotMemorySources(this.store, id);
         this.suggestions.clear(id);
+        this.items.clear(id);
         const update = this.store.db.prepare("UPDATE studio_bot_groups SET data = ? WHERE id = ?");
         for (const group of groups) update.run(JSON.stringify({ ...group, memberIds: group.memberIds.filter((member) => member !== id) }), group.id);
       }));

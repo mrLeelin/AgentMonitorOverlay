@@ -322,6 +322,63 @@ export interface BotSuggestion extends BotSuggestionInput {
   updatedAt: Timestamp;
 }
 
+/**
+ * Bot 事项 (2026-12-10, after Orca 1.4.274's items): what a Bot keeps track of for the person, a deliverable or a decision,
+ * with what done means, where it stands and what it waits on. Not a task: tasks are the work, items are what the person
+ * cares about. `working` shows as 进行中, `waiting` as 等外部 (always with waitNote), `needs_you` as 等你决定.
+ */
+export const BOT_ITEM_OPEN_LIMIT = 50;
+export const BOT_ITEM_LINK_LIMIT = 10;
+export const BOT_ITEM_COMMENT_LIMIT = 50;
+export const BOT_ITEM_OPTION_LIMIT = 6;
+export const BOT_ITEM_STATUSES = ["planned", "working", "waiting", "needs_you", "done", "canceled"] as const;
+export type BotItemStatus = typeof BOT_ITEM_STATUSES[number];
+export const BOT_ITEM_STATUS_LABEL: Record<BotItemStatus, string> = {
+  planned: "计划中", working: "进行中", waiting: "等外部", needs_you: "等你决定", done: "完成", canceled: "已取消",
+};
+export const botItemClosed = (status: BotItemStatus) => status === "done" || status === "canceled";
+
+export interface BotItemAsk {
+  question: string;
+  /** Answers to pick from; the person can still write their own. */
+  options: string[];
+}
+
+export interface BotItemComment {
+  by: "bot" | "person";
+  text: string;
+  at: Timestamp;
+}
+
+export interface BotItem {
+  id: Id;
+  botId: Id;
+  /** Counts up per Bot from 1; what the Bot names the item by. */
+  number: number;
+  title: string;
+  description?: string;
+  /** What has to be true for the item to be done. */
+  doneMeans?: string;
+  status: BotItemStatus;
+  /** What it waits on, one line; only while waiting. */
+  waitNote?: string;
+  /** Why it was canceled. */
+  reason?: string;
+  canceledBy?: "bot" | "person";
+  /** The question for the person; only while needs_you. */
+  ask?: BotItemAsk;
+  links: string[];
+  comments: BotItemComment[];
+  /** The Bot chat that keeps it; the person's answers go there (the home chat when it is gone). */
+  sessionId: Id | null;
+  /** Bumped on every change, so two writers do not overwrite each other unseen. */
+  version: number;
+  createdAt: Timestamp;
+  updatedAt: Timestamp;
+  /** When it was done or canceled; it stays listed two weeks from then. */
+  closedAt?: Timestamp;
+}
+
 export interface BotRoutes {
   "GET /api/bot-flows": { req: void; res: BotFlow[] };
   "POST /api/bot-flows": { req: BotFlowInput; res: BotFlow };
@@ -333,6 +390,12 @@ export interface BotRoutes {
   "POST /api/bot-flow-runs/:id/resolve": { req: { action: "retry" | "pass"; note?: string }; res: BotFlowRun };
   "GET /api/bots/:id/suggestions": { req: void; res: BotSuggestion[] };
   "POST /api/bots/:id/suggestions/:suggestionId/:action": { req: void; res: BotSuggestion };
+  "GET /api/bots/:id/items": { req: void; res: BotItem[] };
+  /** The person answers an item waiting on them: recorded on the item and sent to its chat, which resumes the work. */
+  "POST /api/bots/:id/items/:itemId/answer": { req: { text: string; expectedVersion?: number }; res: BotItem };
+  "POST /api/bots/:id/items/:itemId/comment": { req: { text: string; expectedVersion?: number }; res: BotItem };
+  /** The person closes (done / canceled, a reason optional) or reopens (planned / working) an item. */
+  "POST /api/bots/:id/items/:itemId/status": { req: { status: BotItemStatus; reason?: string; expectedVersion?: number }; res: BotItem };
   "GET /api/bot-skills/shared": { req: void; res: BotSkillRef[] };
   "PUT /api/bot-skills/shared": { req: { skills: BotSkillRef[] }; res: BotSkillRef[] };
   "POST /api/bot-skills/catalog": { req: { profileId?: Id; workspaceId?: Id | null }; res: BotSkillCatalog };

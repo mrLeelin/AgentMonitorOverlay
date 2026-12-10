@@ -216,13 +216,13 @@ describe("AMO MCP", () => {
     const client = await connect(MCP_TOKEN, token);
     const args = { requestId: "a".repeat(64), botId: "peer", text: "你在吗？" };
     try {
-      expect((await client.listTools()).tools.map((tool) => tool.name).sort()).toEqual(["bot_contact", "bot_flow_report", "bot_flow_start", "bot_flows", "bot_group_ask", "bot_peer_reply", "bot_peers", "bot_suggest", "bot_task_get"]);
+      expect((await client.listTools()).tools.map((tool) => tool.name).sort()).toEqual(["bot_contact", "bot_flow_report", "bot_flow_start", "bot_flows", "bot_group_ask", "bot_item_add", "bot_item_list", "bot_item_set", "bot_peer_reply", "bot_peers", "bot_suggest", "bot_task_get"]);
       expect(await call(client, "bot_group_ask", args)).toMatchObject({ isError: true });
       const bot = service.bots.save({ name: "群组工具测试", purpose: "检查工具作用域", profileId: "p-ds", memory: "", enabled: true, workspaceId: null });
       const chat = await service.bots.home(bot.id);
       try {
         identities.bind(token, chat.id);
-        expect((await client.listTools()).tools.map((tool) => tool.name).sort()).toEqual(["bot_contact", "bot_flow_report", "bot_flow_start", "bot_flows", "bot_group_ask", "bot_peer_reply", "bot_peers", "bot_suggest", "bot_task_get"]);
+        expect((await client.listTools()).tools.map((tool) => tool.name).sort()).toEqual(["bot_contact", "bot_flow_report", "bot_flow_start", "bot_flows", "bot_group_ask", "bot_item_add", "bot_item_list", "bot_item_set", "bot_peer_reply", "bot_peers", "bot_suggest", "bot_task_get"]);
         expect((await call(client, "bot_peers", {})).content[0]?.text).toContain("开启主动协作");
         expect((await call(client, "bot_group_ask", args)).content[0]?.text).toContain("找不到本会话的群组请求");
       } finally { await service.tasks.archiveTask(chat.taskId!); }
@@ -238,7 +238,7 @@ describe("AMO MCP", () => {
     const submit = vi.spyOn(service.teamTasks.planeFeedback, "submit").mockResolvedValue("root");
     const args = { jobId: "job", resultId: "result", request: "再看王工的反馈" };
     try {
-      expect((await client.listTools()).tools.map((tool) => tool.name).sort()).toEqual(["bot_contact", "bot_flow_report", "bot_flow_start", "bot_flows", "bot_group_ask", "bot_peer_reply", "bot_peers", "bot_suggest", "bot_task_get", "team_bot_feedback", "team_bot_orders"]);
+      expect((await client.listTools()).tools.map((tool) => tool.name).sort()).toEqual(["bot_contact", "bot_flow_report", "bot_flow_start", "bot_flows", "bot_group_ask", "bot_item_add", "bot_item_list", "bot_item_set", "bot_peer_reply", "bot_peers", "bot_suggest", "bot_task_get", "team_bot_feedback", "team_bot_orders"]);
       expect((await call(client, "team_bot_orders")).data).toEqual([]);
       const item = { sessionId: chat.id, type: "user" as const, createdAt: new Date().toISOString(), text: args.request };
       store.appendItem({ ...item, id: "relay-feedback", raw: { runtime: "codex", method: "user/inbox" } });

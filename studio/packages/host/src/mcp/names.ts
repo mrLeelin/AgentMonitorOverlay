@@ -15,12 +15,15 @@ export const BOT_TASK_GET_TOOL = "bot_task_get";
 export const BOT_FLOW_TOOLS = ["bot_flows", "bot_flow_start", "bot_flow_report"] as const;
 /** 主动发现待办 (2026-12-10): a Bot files a suggestion on its own home page; the person adopts or dismisses it. */
 export const BOT_SUGGEST_TOOL = "bot_suggest";
+/** Bot 事项 (2026-12-10): a Bot keeps its own list of deliverables and decisions for the person; only that list is written. */
+export const BOT_ITEM_TOOLS = ["bot_item_add", "bot_item_set", "bot_item_list"] as const;
+export const isBotItemTool = (name: string) => BOT_ITEM_TOOLS.some((tool) => tool === name);
 export const PLANE_BOT_ORDERS_TOOL = "team_bot_orders";
 export const PLANE_BOT_FEEDBACK_TOOL = "team_bot_feedback";
 export function botConversationTool(name: string): boolean {
-  return name === BOT_GROUP_ASK_TOOL || isBotPeerTool(name) || name === BOT_TASK_GET_TOOL || BOT_FLOW_TOOLS.some((tool) => tool === name) || name === BOT_SUGGEST_TOOL || name === PLANE_BOT_ORDERS_TOOL || name === PLANE_BOT_FEEDBACK_TOOL;
+  return name === BOT_GROUP_ASK_TOOL || isBotPeerTool(name) || name === BOT_TASK_GET_TOOL || BOT_FLOW_TOOLS.some((tool) => tool === name) || name === BOT_SUGGEST_TOOL || isBotItemTool(name) || name === PLANE_BOT_ORDERS_TOOL || name === PLANE_BOT_FEEDBACK_TOOL;
 }
-export const AUTO_APPROVED_WRITE_TOOLS = ["bot_ask", BOT_GROUP_ASK_TOOL, "bot_contact", "bot_peer_reply", BOT_WORK_ITEM_REASSIGN_TOOL, "bot_flow_start", "bot_flow_report", BOT_SUGGEST_TOOL, PLANE_BOT_FEEDBACK_TOOL, "context_save", "context_publish", "context_apply", "context_adopt", "task_set_lead", "task_note_add", "handoff_submit", "mailbox_send", "mailbox_read", "decision_request", "task_submit_result", "task_review_result", "task_decision_answer", "task_worktree_add_paths", "checklist_check", "schedule_propose", "session_start", "session_send", "session_archive", "review_open", "view_open"] as const;
+export const AUTO_APPROVED_WRITE_TOOLS = ["bot_ask", BOT_GROUP_ASK_TOOL, "bot_contact", "bot_peer_reply", BOT_WORK_ITEM_REASSIGN_TOOL, "bot_flow_start", "bot_flow_report", BOT_SUGGEST_TOOL, "bot_item_add", "bot_item_set", PLANE_BOT_FEEDBACK_TOOL, "context_save", "context_publish", "context_apply", "context_adopt", "task_set_lead", "task_note_add", "handoff_submit", "mailbox_send", "mailbox_read", "decision_request", "task_submit_result", "task_review_result", "task_decision_answer", "task_worktree_add_paths", "checklist_check", "schedule_propose", "session_start", "session_send", "session_archive", "review_open", "view_open"] as const;
 
 // Writes the person approves first. Codex's default ("auto") lets tools annotated as non-destructive run unasked
 // (S5-05: canvas_group_create ran without a prompt), so these are set to "prompt" explicitly.

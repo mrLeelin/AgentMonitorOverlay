@@ -1132,3 +1132,32 @@ it("asks a stage Bot once more when its turn ends without a report, then waits f
   expect(host.bots.flows.run(run.id)).toMatchObject({ status: "stopped" });
 }, 15_000);
 
+it("keeps a Bot's items to its own chats and sends the person's answer to the item's chat before recording it", async () => {
+  const { host, store } = start();
+  const bot = host.bots.save(input);
+  const other = host.bots.save({ ...input, name: "另一个 Bot" });
+  const home = await host.bots.home(bot.id);
+  const otherHome = await host.bots.home(other.id);
+  const item = host.bots.addItem(home.id, { title: "选发布通道", status: "working" });
+  expect(item).toMatchObject({ number: 1, sessionId: home.id });
+  // Another Bot neither sees nor moves it.
+  expect(host.bots.listItems(otherHome.id)).toEqual([]);
+  expect(() => host.bots.setItem(otherHome.id, { item: 1, status: "done" })).toThrow("不存在");
+  host.bots.setItem(home.id, { item: 1, status: "needs_you", ask: { question: "发哪个通道？", options: ["测试", "正式"] } });
+
+  // A send that fails records nothing, so the item still waits and the same answer can be sent again.
+  vi.spyOn(host.sessions.inbox, "put").mockRejectedValueOnce(new Error("fixture inbox unavailable"));
+  await expect(host.bots.answerItem(bot.id, item.id, { text: "先发测试通道" })).rejects.toThrow();
+  expect(host.bots.items.list(bot.id)[0]).toMatchObject({ status: "needs_you", comments: [] });
+  const answered = await host.bots.answerItem(bot.id, item.id, { text: "先发测试通道" });
+  expect(answered).toMatchObject({ status: "working", comments: [{ by: "person", text: "先发测试通道" }] });
+  expect(answered.ask).toBeUndefined();
+  // It reaches the item's chat as the person's own message, not as a request from elsewhere.
+  await vi.waitFor(() => expect(store.findItems(home.id, "user").filter((entry) => entry.type === "user" && entry.fromPerson && entry.text.includes("【事项 #1 我的回答】"))).toHaveLength(1));
+  expect(host.bots.requests(null)).toHaveLength(0);
+  await expect(host.bots.answerItem(bot.id, item.id, { text: "先发测试通道" })).rejects.toThrow("不在等你回答");
+
+  await vi.waitFor(() => expect(store.findItems(home.id, "turn").at(-1)).toMatchObject({ state: "completed" }));
+  await host.bots.remove(bot.id);
+  expect(store.getKv(`bots.items:${bot.id}`)).toBeFalsy();
+});

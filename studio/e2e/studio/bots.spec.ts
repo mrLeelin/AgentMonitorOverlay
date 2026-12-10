@@ -1283,3 +1283,96 @@ test("a patrol files suggestions with clues on the Bot home page, where they can
   expect(patrols[0]).toContain("两周内采纳或忽略过");
   expect(await suggestions()).toEqual([]);
 });
+
+test("a Bot's items show on its home page by what it needs from the person, who answers, comments, closes and reopens them", async () => {
+  // Each request carries one marker; the Bot turns it into one item tool call.
+  const calls: Record<string, string> = {
+    "【记事项一】": `bot_item_add ${JSON.stringify({ title: "选发布通道", doneMeans: "新版本发到用户选的通道", status: "working" })}`,
+    "【问用户】": `bot_item_set ${JSON.stringify({ item: 1, status: "needs_you", ask: { question: "这次发测试通道还是正式通道？", options: ["测试", "正式"] } })}`,
+    "【记事项二】": `bot_item_add ${JSON.stringify({ title: "等 CI 跑完", status: "working", links: ["https://example.com/ci/47"] })}`,
+    "【等外部】": `bot_item_set ${JSON.stringify({ item: 2, status: "waiting", waitNote: "等 CI #47 跑完，值守会叫醒我" })}`,
+    "【记事项三】": `bot_item_add ${JSON.stringify({ title: "清理旧分支", description: "合并过的本地分支都可以删。" })}`,
+    "【三等外部】": `bot_item_set ${JSON.stringify({ item: 3, status: "waiting", waitNote: "等同事确认哪些分支能删" })}`,
+  };
+  const answers: string[] = [];
+  const own = studio = await launchStudio({ mockScript: (req) => {
+    if (req.afterToolOutput) return { kind: "text", text: "记下了。" };
+    const text = req.lastUserText;
+    if (text.includes("我的回答")) { answers.push(text); return { kind: "text", text: "好的，按测试通道发。" }; }
+    const marker = Object.keys(calls).find((key) => text.includes(key));
+    return marker ? defaultScript({ ...req, lastUserText: `[[mcp: ${calls[marker]}]]` }) : { kind: "text", text: "好的。" };
+  } });
+  const { page, app } = own;
+  const workspace = await project(own, "事项项目");
+  const bot = await own.api<StudioBot>("POST", "/api/bots", { name: "发布助手", purpose: "帮我发版本", memory: "", profileId: "codex-mock", workspaceId: workspace.id, enabled: true });
+  const items = () => own.api<{ number: number; status: string; reason?: string; comments: { by: string; text: string }[] }[]>("GET", `/api/bots/${bot.id}/items`);
+  const item = async (number: number) => (await items()).find((entry) => entry.number === number);
+  const steps: [string, () => Promise<unknown>][] = [
+    ["【记事项一】", async () => (await item(1))?.status], ["【问用户】", async () => (await item(1))?.status],
+    ["【记事项二】", async () => (await item(2))?.status], ["【等外部】", async () => (await item(2))?.status],
+    ["【记事项三】", async () => (await item(3))?.status],
+  ];
+  const expected = ["working", "needs_you", "working", "waiting", "planned"];
+  for (const [index, [marker, read]] of steps.entries()) {
+    await own.api("POST", `/api/bots/${bot.id}/requests`, { id: `item-step-${index}`, text: `${marker} 照做。` });
+    await expect.poll(read).toBe(expected[index]);
+  }
+
+  await page.getByTestId("bots-nav").getByRole("button", { name: bot.name, exact: true }).click();
+  const home = page.getByTestId("bot-workspace");
+  const asking = home.getByRole("group", { name: "等你决定", exact: true });
+  const working = home.getByRole("group", { name: "进行中", exact: true });
+  const waiting = home.getByRole("group", { name: "等外部", exact: true });
+  const ask = asking.getByRole("article", { name: "#1 选发布通道" });
+  await expect(ask).toContainText("这次发测试通道还是正式通道？");
+  await expect(ask).toContainText("新版本发到用户选的通道");
+  await expect(waiting.getByRole("article", { name: "#2 等 CI 跑完" })).toContainText("等 CI #47 跑完，值守会叫醒我");
+  await expect(working.getByRole("article", { name: "#3 清理旧分支" })).toContainText("计划中");
+  await screenshot(app, "studio", "bots-items", page);
+
+  // Picking an option sends it to the item's chat as the person's message; the item then counts as in progress.
+  await ask.getByRole("button", { name: "回答 #1：测试", exact: true }).click();
+  await expect(asking).toHaveCount(0);
+  const answered = working.getByRole("article", { name: "#1 选发布通道" });
+  await expect(answered).toBeVisible();
+  await expect.poll(() => answers.length).toBe(1);
+  expect(answers[0]).toContain("回答：测试");
+  expect((await item(1))?.comments).toEqual([expect.objectContaining({ by: "person", text: "测试" })]);
+  await answered.locator("summary", { hasText: "详情" }).click();
+  await expect(answered).toContainText("1 条记录");
+  await screenshot(app, "studio", "bots-item-answered", page);
+
+  // A comment stays on the item for the Bot to read next time.
+  const ci = waiting.getByRole("article", { name: "#2 等 CI 跑完" });
+  await ci.locator("summary", { hasText: "详情" }).click();
+  await expect(ci).toContainText("https://example.com/ci/47");
+  await ci.getByRole("textbox", { name: "给 #2 留言", exact: true }).fill("CI 挂了就先别发");
+  await ci.getByRole("button", { name: "给 #2 留言", exact: true }).click();
+  await expect(ci).toContainText("CI 挂了就先别发");
+  expect((await item(2))?.comments.at(-1)).toMatchObject({ by: "person", text: "CI 挂了就先别发" });
+
+  // When the Bot moves an item to another group meanwhile, what the person was writing on it moves along.
+  const branches = working.getByRole("article", { name: "#3 清理旧分支" });
+  await branches.locator("summary", { hasText: "详情" }).click();
+  await branches.getByRole("textbox", { name: "给 #3 留言", exact: true }).fill("远端的也删掉");
+  await own.api("POST", `/api/bots/${bot.id}/requests`, { id: "item-step-move", text: "【三等外部】 照做。" });
+  await expect.poll(async () => (await item(3))?.status).toBe("waiting");
+  const moved = waiting.getByRole("article", { name: "#3 清理旧分支" });
+  await expect(moved).toContainText("等同事确认哪些分支能删");
+  await expect(moved.getByRole("textbox", { name: "给 #3 留言", exact: true })).toHaveValue("远端的也删掉");
+
+  // Canceling is confirmed first and may say why; done and canceled items fold into 最近结束, and reopening brings one back.
+  await moved.getByRole("button", { name: "标完成 #3", exact: true }).click();
+  await ci.getByRole("button", { name: "取消 #2", exact: true }).click();
+  await ci.getByRole("textbox", { name: "取消 #2 的原因", exact: true }).fill("这版不等 CI 了");
+  await ci.getByRole("button", { name: "确认取消 #2", exact: true }).click();
+  await expect(waiting).toHaveCount(0);
+  const closed = home.locator("details.bot-item-closed");
+  await closed.locator("> summary").click();
+  await expect(closed.getByRole("article", { name: "#2 等 CI 跑完" })).toContainText("你取消了这版不等 CI 了");
+  await screenshot(app, "studio", "bots-items-closed", page);
+  await closed.getByRole("article", { name: "#3 清理旧分支" }).getByRole("button", { name: "重开 #3", exact: true }).click();
+  await expect(working.getByRole("article", { name: "#3 清理旧分支" })).toBeVisible();
+  expect((await item(3))?.status).toBe("planned");
+  expect(await item(2)).toMatchObject({ status: "canceled", reason: "这版不等 CI 了" });
+});

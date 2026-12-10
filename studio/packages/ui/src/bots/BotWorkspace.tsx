@@ -16,6 +16,7 @@ import { ArchiveIcon } from "../task/Archived.js";
 import { PlaneBotJobs } from "../teamtasks/PlaneBotJobs.js";
 import { BotAvatar } from "./BotAvatar.js";
 import { BotFlowRuns } from "./BotFlows.js";
+import { BotItemList, useBotItems } from "./BotItems.js";
 import { BotRequestList } from "./BotRequests.js";
 import { BotSuggestionSection } from "./BotSuggestions.js";
 import { BotWebhooks } from "./BotWebhooks.js";
@@ -80,6 +81,7 @@ export function BotWorkspace({ bot, context, selectedSession, onCanvas, children
     reloadOn: (event) => event.type === "bot-lead.changed" || event.type === "bots.changed" || (event.type === "session.upserted" && !!bot.taskId && event.session.taskId === bot.taskId),
     reloadDelay: 150,
   }, [link.url, link.token, bot.id]);
+  const [items, reloadItems] = useBotItems(link, bot.id);
   const listOpen = tab === "chats" || tab === "home";
   const [sidebar] = useLiveResource<BotSidebarData>({
     initial: { previews: {}, workers: [] },
@@ -126,9 +128,14 @@ export function BotWorkspace({ bot, context, selectedSession, onCanvas, children
           : <div className="bot-workspace-home">
             <BotWorkspaceIdentity bot={bot} online={online} onSettings={() => showSettings()} onShare={() => setSharing(true)} link={link} />
             <section className="bot-workspace-activity" aria-label="Bot 事项">
-              {!(pending.length || requests.length || workers.length) && <div className="bot-workspace-empty">
+              {items && !(items.length || pending.length || requests.length || workers.length) && <div className="bot-workspace-empty">
                 <IconPlan /><strong>还没有事项</strong><p>当 {bot.name} 为你接手任务时，可以在这里查看进度和待处理项。</p>
               </div>}
+              <BotItemList link={link} bot={bot} items={items ?? []} reload={reloadItems} onOpenChat={(sessionId) => {
+                const chat = chats.find((session) => session.id === sessionId);
+                if (chat) openSession(chat);
+                else showToast({ text: "这个聊天已经不在了。", error: true });
+              }} />
               {pending.map((chat) => <button key={chat.id} type="button" className="bot-workspace-line" onClick={() => openSession(chat)}>
                 <IconPlan /><span>{botChatName(chat, bot.homeSessionId)}</span><small>待你处理</small>
               </button>)}

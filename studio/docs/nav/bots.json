@@ -4,7 +4,7 @@
     {
       "id": "studio.bots",
       "label": "Bots（主聊天、群组、值守与 Webhook）",
-      "aliases": ["Bot", "机器人", "机器人主控", "Bot 接单", "主控任命", "审核员", "主聊天", "Webhook", "Bot 模板", "Bot 分享链接", "Bot 技能", "共有技能", "专用技能", "Bot 设置", "Bot 资料目录", "Bot 记忆", "巡视", "主动协作", "Bot 工单转交", "协作流程", "Bot 流程", "退回复验", "巡视建议", "主动发现待办", "bot_suggest"],
+      "aliases": ["Bot", "机器人", "机器人主控", "Bot 接单", "主控任命", "审核员", "主聊天", "Webhook", "Bot 模板", "Bot 分享链接", "Bot 技能", "共有技能", "专用技能", "Bot 设置", "Bot 资料目录", "Bot 记忆", "巡视", "主动协作", "Bot 工单转交", "协作流程", "Bot 流程", "退回复验", "巡视建议", "主动发现待办", "bot_suggest", "Bot 事项", "事项", "bot_item_add", "bot_item_set", "等你决定"],
       "category": "host",
       "purpose": "本机 Bot 可选全部可用的本机模型渠道、型号和推理强度，职责、记忆和主聊天独立保存。所有本机渠道均可担任只读主控和从 Plane 接单带队。侧栏独立 Bots 区可折叠、搜索、排序、创建和管理 Bot 与群组。群聊可指定默认回复成员、提及成员或 @everyone，并逐条查看、停止每位成员的回复。工作台汇总历史、待办和自动运行。从任务 @ Bot 后可选主聊天、已有聊天或新会话，结论回到原会话。Webhook 经中转投递到账号绑定的设备。",
       "steps": [
@@ -19,7 +19,7 @@
         "调整 Bot 资料或技能时，核对共有技能和专用技能合并去重、插件可用性、会话实际工作目录和续聊时的资料刷新。",
         "修改 Webhook 时，核对 Relay 凭据隔离、账号与设备范围及结果默认仅对本机可见。",
         "修改资料目录时，核对旧记忆迁移、外部编辑冲突、两个 Bot 的文件隔离及工作目录选择。",
-        "调整自动化和通知时，核对值守记录、记忆整理输出、同群转问开关和 Bot 自己的提醒开关。调整巡视建议时，核对巡视消息里的线索、bot_suggest 的同标题去重和处理后两周不再出现，以及首页采纳预填新聊天、忽略后消失。"
+        "调整自动化和通知时，核对值守记录、记忆整理输出、同群转问开关和 Bot 自己的提醒开关。调整巡视建议时，核对巡视消息里的线索、bot_suggest 的同标题去重和处理后两周不再出现，以及首页采纳预填新聊天、忽略后消失。调整 Bot 事项时，核对状态规则（等外部要写在等什么、只有等你决定能带问题、结束要先重开、用户取消的 Bot 不能重开）、版本号冲突、首页回答先送进事项的聊天再记下，以及巡视线索里列出没结束的事项。"
       ],
       "anchors": [
         { "label": "Bot 主聊天与请求", "path": "studio/packages/host/src/features/bots/service.ts", "anchor": "export class BotsFeature" },
@@ -40,6 +40,9 @@
         { "label": "Bot 主动协作与工单转交工具", "path": "studio/packages/host/src/features/bots/mcp.ts", "anchor": "export function botsTools" },
         { "label": "Bot 建议的保存、去重与巡视线索", "path": "studio/packages/host/src/features/bots/suggestions.ts", "anchor": "export class BotSuggestions" },
         { "label": "Bot 首页的建议区", "path": "studio/packages/ui/src/bots/BotSuggestions.tsx", "anchor": "export function BotSuggestionSection" },
+        { "label": "Bot 事项的保存与状态规则", "path": "studio/packages/host/src/features/bots/items.ts", "anchor": "export class BotItems" },
+        { "label": "用户回答事项并送回聊天", "path": "studio/packages/host/src/features/bots/service.ts", "anchor": "async answerItem" },
+        { "label": "Bot 首页的事项区", "path": "studio/packages/ui/src/bots/BotItems.tsx", "anchor": "export function BotItemList" },
         { "label": "协作流程的阶段推进与退回", "path": "studio/packages/host/src/features/bots/flows.ts", "anchor": "export class BotFlows" },
         { "label": "协作流程设置与运行卡片", "path": "studio/packages/ui/src/bots/BotFlows.tsx", "anchor": "export function BotFlowSettings" },
         { "label": "Webhook 入口和事件", "path": "studio/packages/relay/src/bot-webhooks.ts", "anchor": "export class BotWebhooks" }
