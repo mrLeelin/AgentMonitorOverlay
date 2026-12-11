@@ -17,6 +17,8 @@ export function themePref(): ThemePref {
 export function applyTheme(pref: ThemePref = themePref()): void {
   if (pref === "system") delete document.documentElement.dataset.theme;
   else document.documentElement.dataset.theme = pref;
+  // 云母 (2026-12-11): Windows tints Mica by the app's theme, so the shell follows the page's choice.
+  window.amo?.mica?.theme(pref);
 }
 
 export function setThemePref(pref: ThemePref): void {

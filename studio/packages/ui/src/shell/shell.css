@@ -111,6 +111,11 @@ button.topic-projects-chip:is(:hover, :has(+ :popover-open)) { background: var(-
   flex: 0 0 var(--nav-w); min-height: 0; border-right: 1px solid var(--divider); padding: 0; background: var(--bg-nav);
   display: flex; flex-direction: column; overflow: hidden; position: relative;
 }
+/* 云母 (lib/mica.ts, Windows 11): the window's ground is Mica; the left column lets it show through, tinted with its own
+   colour, while the main column keeps its solid ground. A skin paints its own ground over it. */
+:root[data-mica]:not([data-skin]) body.studio-workbench { background: transparent; }
+:root[data-mica]:not([data-skin]) .scope-nav { background: color-mix(in srgb, var(--bg-nav) 45%, transparent); }
+
 .nav-label { font-family: var(--font-display); font-weight: 600; font-size: var(--fs-cap); color: var(--text-faint); letter-spacing: var(--ls-label); padding: 0 8px 6px; }
 .nav-label + .nav-label, .nav-section { padding-top: 16px; }
 .nav-row .count { color: var(--text-faint); font-size: var(--fs-cap); font-family: var(--font-ui); font-variant-numeric: tabular-nums; font-weight: 400; }

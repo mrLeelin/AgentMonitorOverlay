@@ -52,6 +52,18 @@ electron.contextBridge.exposeInMainWorld("amo", {
   copyMessage: (input: { text: string; html: string; png?: Uint8Array }): Promise<void> => electron.ipcRenderer.invoke("amo:copy-message", input),
   /** The width (CSS px) the page's top bar needs: the window is not made narrower (2026-10-23). */
   setMinWidth: (px: number): void => electron.ipcRenderer.send("amo:min-width", px),
+  /** 云母 (2026-12-11): the workbench over Windows 11's Mica, where Windows has it. */
+  mica: {
+    get: (): Promise<{ supported: boolean; on: boolean }> => electron.ipcRenderer.invoke("amo:mica-get"),
+    set: (on: boolean): Promise<void> => electron.ipcRenderer.invoke("amo:mica-set", on),
+    /** The page's theme, which Mica's tint follows. */
+    theme: (theme: "light" | "dark" | "system"): void => electron.ipcRenderer.send("amo:mica-theme", theme),
+    onChange: (cb: (on: boolean) => void): (() => void) => {
+      const listener = (_event: unknown, on: boolean) => cb(on);
+      electron.ipcRenderer.on("amo:mica-changed", listener);
+      return () => electron.ipcRenderer.removeListener("amo:mica-changed", listener);
+    },
+  },
   /** The workbench window's own title bar buttons. */
   windowControls: {
     minimize: (): void => electron.ipcRenderer.send("amo:window", "minimize"),

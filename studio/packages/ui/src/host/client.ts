@@ -55,6 +55,13 @@ declare global {
       /** The 便签 program (2026-10-30): text and pictures together. */
       copyRich?(input: { text: string; images: Uint8Array[] }): Promise<void>;
       setMinWidth?(px: number): void;
+      /** 云母 (2026-12-11): the workbench over Windows 11's Mica; absent in older shells. */
+      mica?: {
+        get(): Promise<{ supported: boolean; on: boolean }>;
+        set(on: boolean): Promise<void>;
+        theme(theme: "light" | "dark" | "system"): void;
+        onChange(cb: (on: boolean) => void): () => void;
+      };
       /** The AMO Reviewer program alone (2026-10-29): its 主题, which its main process sets for all its windows. */
       theme?(): Promise<"light" | "dark" | "system">;
       setTheme?(theme: "light" | "dark" | "system"): Promise<void>;

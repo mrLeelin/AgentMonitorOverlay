@@ -107,6 +107,8 @@ interface PrefsData {
   main?: { bounds: Rect; maximized: boolean };
   /** 界面大小 (2026-10-15): the zoom of every Studio page. */
   uiScale?: number;
+  /** 苹果方向 (2026-12-11): the workbench's side columns over Windows 11's Mica; on unless turned off. */
+  mica?: boolean;
 }
 
 /** Shell preferences that belong to this machine's windows rather than to the Host: Focus on/off and window places. */
@@ -153,6 +155,14 @@ export class ShellPrefs {
 
   setUiScale(scale: number): void {
     this.save({ uiScale: scale });
+  }
+
+  mica(): boolean {
+    return this.data.mica !== false;
+  }
+
+  setMica(on: boolean): void {
+    this.save({ mica: on });
   }
 
   private save(patch: PrefsData): void {

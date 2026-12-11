@@ -41,6 +41,7 @@ import { PageActionsSlot } from "./PageActions.js";
 import { SettingCard, SettingField, SettingSwitch } from "./SettingField.js";
 import { GorillaPlatformSettings } from "../platforms/gorilla/PlatformSettings.js";
 import type { GorillaSettingsTarget } from "../platforms/gorilla/navigation.js";
+import { useMica } from "../lib/mica.js";
 
 const GROUPS = [
   { id: "general", label: "通用", icon: IconPlan },
@@ -496,6 +497,7 @@ function UiPage({ link, onOpenRemote, onOpenSkins }: { link: HostLink; onOpenRem
           <SkinQuickRow onCustomize={onOpenSkins} />
         </SettingField>
         {window.amo?.uiScale && <UiScaleRow />}
+        <MicaRow />
         <SettingField label="工作状态小人" htmlFor={runnerMotionId} hint="会话、看板和画布共用。选择「始终播放」后，即使系统关闭动画，小人也会跑动。">
           <select id={runnerMotionId} className="field" value={runnerMotion} onChange={(event) => setRunnerMotion(event.target.value === "on" ? "on" : "system")}>
             <option value="system">跟随系统</option>
@@ -757,6 +759,18 @@ function UiScaleRow() {
           </button>
         ))}
       </div>
+    </SettingField>
+  );
+}
+
+/** 云母 (苹果方向, 2026-12-11): the left column over Windows 11's Mica; only where Windows has it. */
+function MicaRow() {
+  const mica = useMica();
+  const id = useId();
+  if (!mica.supported) return null;
+  return (
+    <SettingField label="云母背景" htmlFor={id} hint="Windows 11 的半透明材质：左栏透出桌面的颜色。用了自定义皮肤时，皮肤的背景优先。">
+      <input id={id} type="checkbox" className="settings-switch" checked={mica.on} onChange={(e) => mica.set(e.target.checked)} />
     </SettingField>
   );
 }

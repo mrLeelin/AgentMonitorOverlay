@@ -72,4 +72,4 @@
 
 窄窗口自动收栏（`lib/widthFold.ts`）：窗口窄于 1000px 时左栏、窄于 1240px 时任务中枢自动收成图标栏，不会整栏消失；窄时手动展开就一直开着，窗口变宽后恢复；记住的收起状态不受宽度影响。用例 `e2e/studio/narrow-fold.spec.ts`，截图 `narrow-fold-1200-light.png`、`narrow-fold-980-dark.png`。原来在窄窗口里直接点左栏或读任务中枢的 5 个用例，加了一步手动展开。
 
-还没做：Windows 11 Mica 侧栏材质。
+云母背景（`lib/mica.ts`）：Windows 11 22H2 及以上，主窗口用系统的 Mica 材质，左栏半透明透出它，主区保持实色；色调跟随界面的深浅色选择。设置 → 界面 → 外观里有「云母背景」开关（默认开，记在 shell-prefs.json），不支持的系统不显示这个开关。用了自定义皮肤时皮肤的背景优先。测试默认关闭（截图不受桌面影响），`AMO_STUDIO_MICA=1` 打开；用例 `e2e/studio/mica.spec.ts`。测试窗口在屏幕外，截图里看不到真正的 Mica，只能看到左栏变成半透明。

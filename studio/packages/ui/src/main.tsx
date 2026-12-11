@@ -48,6 +48,7 @@ import "./teamrelay/teamrelay.css";
 import "./styles/workbench.css";
 import "./styles/motion.css";
 import { applyTheme, followThemeChanges } from "./lib/theme.js";
+import { followMica } from "./lib/mica.js";
 import { applySkin, followSkinChanges } from "./lib/skin.js";
 import { installWallpaperLoader } from "./lib/skinWallpaper.js";
 import { WindowBoundary } from "./lib/ErrorBoundary.js";
@@ -77,7 +78,10 @@ const canvasMini = location.hash.startsWith("#canvas-mini");
 // The angry robot flying about the screen (2026-10-15 evening), loaded with #bot.
 const bot = location.hash === "#bot";
 if (bot) document.documentElement.classList.add("bot-mode");
-if (!focus && !bot && !review && !marks && !viewer && !canvasMini) document.body.classList.add("studio-workbench");
+if (!focus && !bot && !review && !marks && !viewer && !canvasMini) {
+  document.body.classList.add("studio-workbench");
+  followMica();
+}
 
 // Each window drag, summarised into logs/resize-trace.log (2026-10-15: the main window flickered when dragged).
 startResizeTrace();

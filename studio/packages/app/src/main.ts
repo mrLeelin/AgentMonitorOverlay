@@ -8,7 +8,7 @@ import { createFocusWindow, displays, mainBounds, pagePressed, recoverLostClicks
 import { centreIn, displayFor } from "./placement.js";
 import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { release, tmpdir } from "node:os";
 import { platformDataDir, removeStudioRunning, resolveDataDir, writeStudioRunning } from "./paths.js";
 import { runSetup, SETUP_TEMP_PROFILE } from "./setup.js";
 import { installNotesLink } from "./notes-link.js";
@@ -37,6 +37,9 @@ import { installFolderIpc } from "./folders.js";
 const here = dirname(fileURLToPath(import.meta.url));
 const studioRoot = resolve(here, "..", "..", "..");
 const testMode = process.env.AMO_STUDIO_TEST === "1";
+// Mica (Windows 11 22H2, build 22621, and later; Electron's setBackgroundMaterial needs it). Tests keep the plain ground
+// so screenshots do not depend on the desktop behind; AMO_STUDIO_MICA=1 lets one try it.
+const micaSupported = process.platform === "win32" && Number(release().split(".")[2] ?? 0) >= 22621 && (!testMode || process.env.AMO_STUDIO_MICA === "1");
 /** Window and taskbar icon (the exe's own icon is set when packaging). */
 const APP_ICON = join(here, "..", "assets", "icon.png");
 /** Studio's version, handed to the Host it starts (its /api/health says it, for the AMO platform); "dev" from the sources. */
@@ -457,6 +460,22 @@ if (!app.requestSingleInstanceLock() || quitAsked(process.argv)) {
     contents.on("did-finish-load", () => contents.setZoomFactor(prefs.uiScale()));
   });
   ipcMain.handle("amo:ui-scale-get", () => prefs.uiScale());
+  // 云母 (苹果方向, 2026-12-11): the workbench's side columns over Windows 11's Mica. The page asks whether it is on
+  // (false where Windows has none: before 11 22H2, or tests) and turns it on or off; see micaSupported below.
+  ipcMain.handle("amo:mica-get", () => ({ supported: micaSupported, on: micaSupported && prefs.mica() }));
+  ipcMain.handle("amo:mica-set", (_event, on: unknown) => {
+    if (typeof on !== "boolean") return;
+    prefs.setMica(on);
+    if (micaSupported && mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.setBackgroundColor(on ? "#00000000" : nativeTheme.shouldUseDarkColors ? "#161618" : "#f5f5f7");
+      mainWindow.setBackgroundMaterial(on ? "mica" : "none");
+    }
+    for (const w of BrowserWindow.getAllWindows()) if (!w.isDestroyed()) w.webContents.send("amo:mica-changed", micaSupported && on);
+  });
+  // Mica takes its tint from the system's theme; the page's own choice (浅色 / 深色 / 跟随系统) is told here so the two match.
+  ipcMain.on("amo:mica-theme", (_event, theme: unknown) => {
+    if (micaSupported && (theme === "light" || theme === "dark" || theme === "system")) nativeTheme.themeSource = theme;
+  });
   ipcMain.handle("amo:ui-scale-set", (_event, scale: unknown) => {
     if (uiScaleOk(scale)) setUiScale(scale);
   });
@@ -785,14 +804,17 @@ function createMainWindow(conn: HostConnection): BrowserWindow {
   // Remembered bounds, pulled back onto a display if that display is gone (tests always sit off-screen).
   const saved = testMode ? null : prefs.main();
   const bounds = testMode ? { width: 1440, height: 900 } : mainBounds(saved?.bounds ?? null, { width: 1440, height: 900 });
+  const mica = micaSupported && prefs.mica();
   const win = new BrowserWindow({
     ...bounds,
     // The smallest size: kept by the resize handler below, not by the window (2026-10-15 flicker; see there).
     ...(windowMinSize ? { minWidth: MAIN_MIN.width, minHeight: MAIN_MIN.height } : {}),
     title: "AMO Studio",
     icon: APP_ICON,
-    // Before the page paints: the page's ground (苹果方向, styles/base.css --bg) in the system's theme.
-    backgroundColor: nativeTheme.shouldUseDarkColors ? "#161618" : "#f5f5f7",
+    // Before the page paints: the page's ground (苹果方向, styles/base.css --bg) in the system's theme. With Mica the
+    // window itself is see-through (the page paints its own ground except where the side columns let Mica show).
+    backgroundColor: mica ? "#00000000" : nativeTheme.shouldUseDarkColors ? "#161618" : "#f5f5f7",
+    ...(mica ? { backgroundMaterial: "mica" as const } : {}),
     // No system title bar: the page's top bar is the title bar and draws the window buttons in its own style
     // (AMO_STUDIO_NATIVE_FRAME=1 keeps the system's, to compare the resize flicker).
     ...(nativeFrame ? {} : { titleBarStyle: "hidden" as const }),
