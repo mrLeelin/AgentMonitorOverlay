@@ -1,0 +1,32 @@
+.delegation-row { color: var(--chat-label); border: 1px solid transparent; border-radius: var(--r-m); }
+.delegation-row[open] { background: var(--chat-input-bg); border-color: var(--chat-input-border); }
+.delegation-entry { min-width: 0; min-height: 36px; display: flex; align-items: center; gap: 8px; padding: 4px 7px; border-radius: var(--r-m); font: inherit; font-size: var(--fs-body); color: var(--chat-label); background: transparent; cursor: pointer; }
+.delegation-entry::marker { content: ""; }
+.delegation-entry::-webkit-details-marker { display: none; }
+.delegation-entry:hover, .delegation-toggle:hover, .delegation-details button:hover, .delegation-review:hover { background: var(--chat-hover); }
+.delegation-model-mark { display: inline-flex; flex: none; }
+.delegation-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; text-align: left; }
+.delegation-name > span, .delegation-details { color: var(--chat-dim-hover); }
+.delegation-state { display: inline-flex; align-items: center; gap: 5px; flex: none; color: var(--chat-dim-hover); font-size: var(--fs-cap); }
+.delegation-state::before { content: ""; width: 7px; height: 7px; border: 1px solid currentColor; border-radius: 50%; }
+.delegation-state[data-tone="running"] { color: var(--chat-brand); }
+.delegation-state[data-tone="attention"], .delegation-toggle[data-tone="attention"] .delegation-grid { color: var(--attention); }
+.delegation-state[data-tone="error"], .delegation-toggle[data-tone="error"] .delegation-grid { color: var(--error-text); }
+.delegation-state[data-tone="success"] { color: var(--chat-success); }
+.delegation-state[data-tone="success"]::before { background: currentColor; }
+.delegation-chevron { display: inline-flex; flex: none; color: var(--chat-dim-hover); }
+.delegation-row[open] .delegation-chevron { transform: rotate(90deg); }
+.delegation-details { padding: 8px 10px 10px 34px; border-top: 1px solid var(--chat-hairline); font-size: var(--fs-body); overflow-wrap: anywhere; }
+.delegation-details p { margin: 0 0 6px; white-space: pre-wrap; }
+.delegation-details button, .delegation-review { background: transparent; border: 1px solid var(--chat-input-border); border-radius: var(--r-m); color: var(--chat-label); min-height: 30px; padding: 3px 8px; cursor: pointer; font-size: var(--fs-cap); }
+.delegation-dock { display: flex; position: relative; flex-direction: column; align-items: center; gap: 4px; width: 100%; max-width: var(--chat-width); flex: none; }
+.delegation-toggle { display: inline-flex; align-items: center; justify-content: center; gap: 7px; max-width: 100%; min-height: 34px; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--chat-input-border); background: var(--chat-input-bg); color: var(--chat-label); font-size: var(--fs-cap); cursor: pointer; }
+.delegation-toggle > span:last-child { display: flex; }
+.delegation-grid { width: 3px; height: 3px; margin: 0 4px 4px 0; background: currentColor; box-shadow: 4px 0 currentColor, 0 4px currentColor, 4px 4px currentColor; color: var(--chat-brand); flex: none; }
+.delegation-summary { order: -1; width: min(100%, 405px); max-height: min(170px, 25vh); overflow: auto; padding: 5px; border: 1px solid var(--chat-input-border); border-radius: var(--r-l); background: var(--chat-input-bg); }
+.delegation-summary[hidden] { display: none; }
+.delegation-summary-head { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 4px 10px; padding: 3px 7px; color: var(--chat-dim-hover); font-size: var(--fs-cap); }
+.delegation-summary-line { display: flex; align-items: center; gap: 3px; }
+.delegation-summary-line .delegation-entry { flex: 1; border: 0; }
+.delegation-review { color: var(--attention); flex: none; }
+.delegation-live { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }

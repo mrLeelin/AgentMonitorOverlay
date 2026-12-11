@@ -7,6 +7,7 @@ import { copyText } from "../host/client.js";
 import { IconCheck, IconChevronDown, IconChevronRight, IconCopy, IconEdit, IconTerminal, IconSparkle } from "./icons.js";
 import { ProcessGroup, Shimmer, MemberRow } from "./ProcessRows.js";
 import { ExecutionPlanCard } from "./ExecutionPlanCard.js";
+import { DelegationRow } from "./DelegatedSessions.js";
 import { createTranscriptBuilder, foldable, formatDuration, formatTokens, outputSpeed, segmentMembers, turnLabel, windowStart, type AgentItem, type ApprovalItem, type Row, type Segment, type TurnItem } from "./turns.js";
 import type { TranscriptView } from "./prefs.js";
 import { AttachLink, MessageFiles, MessageImages } from "../attach/MessageAttachments.js";
@@ -235,7 +236,7 @@ const TurnView = memo(function TurnView({
   const finished = !seg.running;
   const flat = view === "verbose" || (view === "detailed" && seg.running);
   const plannedWork = !folded && seg.rows.some((row) => row.kind === "item" && row.plan);
-  const visibleRows = folded ? seg.rows.filter((row) => row.kind === "item" && latest && row.plan) : seg.rows;
+  const visibleRows = folded ? seg.rows.filter((row) => row.kind === "item" && (row.item.type === "delegation" || latest && row.plan)) : seg.rows;
   return (
     <section className="turn" data-testid="turn" data-key={seg.key} data-recent={recent || undefined} data-running={seg.running || undefined} data-folded={folded || undefined}>
       {seg.inputs.map((item) => (item.type === "user" ? <UserBubble key={item.id} item={item} /> : null))}
@@ -331,6 +332,7 @@ function RowView({
     return <ProcessGroup members={row.members} closed={row.closed} view={view} flat={flat || (view === "detailed" && !row.closed)} onJump={onJump} />;
   }
   if (row.plan) return <ExecutionPlanCard plan={row.plan} running={running} showSteps={plannedWork} recordedAt={row.item.createdAt} />;
+  if (row.item.type === "delegation") return <DelegationRow itemId={row.item.id} onOpen={onJump} />;
   return <StandaloneItem item={row.item} busy={busy} highlights={highlights} onApprove={onApprove} />;
 }
 

@@ -7,8 +7,10 @@ import { readSelection, type SelectionAnchor } from "../lib/selection.js";
 import { ReplyNav } from "./ReplyNav.js";
 import { navHistory } from "../shell/navHistory.js";
 import { FindBar } from "../gitreview/FindBar.js";
-import { Transcript, type DeliveryAction } from "../chat/Transcript.js";
+import { REVEAL_ITEM_EVENT, Transcript, type DeliveryAction } from "../chat/Transcript.js";
 import { SubagentStatusContext } from "../chat/ProcessRows.js";
+import { DelegationDock, DelegationRows } from "../chat/DelegatedSessions.js";
+import { delegationProgress, withDelegationHistory } from "../chat/delegations.js";
 import { useScrollOnSend, useTranscriptView } from "../chat/prefs.js";
 import { chatEnterAction, NEWLINE_SHORTCUTS, PRIMARY_ENTER_LABELS, primaryEnterKey, sendChord, useEnterMode, useFollowupMode, useNewlineShortcut } from "../chat/inputPrefs.js";
 import { IconArrowDown, IconArrowUp, IconStop } from "../chat/icons.js";
@@ -34,7 +36,7 @@ import { ContextHint } from "../chat/ContextHint.js";
 import { QuestionSeatContext } from "../chat/questions/QuestionRecord.js";
 import { AnnotationBubble, contentRect, SelectionBar, type BubbleTarget, type ContentRect } from "../review/AnnotationBubble.js";
 import { annotationAt, annotationRect, flashAnnotation, highlightsSupported, useAnnotationHighlights } from "../review/highlights.js";
-import { READ_HERE_EVENT } from "../lib/scrollPin.js";
+import { pinScroll, READ_HERE_EVENT } from "../lib/scrollPin.js";
 import { checkDrawnAfterSend } from "../chat/drawnCheck.js";
 import { readPlaceOf, restoreReadPlace, type ReadPlace } from "./readPlace.js";
 import { unansweredPrompt } from "./takeBack.js";
@@ -189,7 +191,34 @@ export function Thread({ link, bots, botsEnabled, botBlock, emptyBot, botChat = 
   const availableBots = useMemo(() => canMentionBot ? bots.filter((bot) => bot.enabled && (bot.taskId === null || bot.taskId !== session?.taskId)) : [], [bots, canMentionBot, session?.taskId]);
   const lastBotReply = items.findLast((item) => item.id.startsWith("bot-reply:"))?.id;
   const botRequests = useBotRequests(link, remote ? null : sessionId, lastBotReply);
-  const conversationItems = useMemo(() => withBotReplies(items, botRequests.rows), [items, botRequests.rows]);
+  const startedHere = useMemo(() => sessionId ? sessions.filter((child) => child.startedBy === sessionId) : [], [sessionId, sessions]);
+  const conversationItems = useMemo(() => withDelegationHistory(withBotReplies(items, botRequests.rows), startedHere), [items, botRequests.rows, startedHere]);
+  const delegations = useMemo(() => delegationProgress(conversationItems, session, startedHere), [conversationItems, session, startedHere]);
+  const delegationRows = useMemo(() => ({ rows: delegations.rows, profiles }), [delegations.rows, profiles]);
+  const openFromTranscript = (id: string) => {
+    if (sessionId && scroller.current) navHistory.noteScroll(sessionId, readPlaceOf(scroller.current));
+    onJump(id);
+  };
+
+  const locateDelegation = (id: string) => {
+    const container = scroller.current;
+    if (!container) return;
+    const locate = (retry: boolean) => {
+      if (scroller.current !== container || !container.isConnected) return;
+      const row = container.querySelector<HTMLDetailsElement>(`details[data-item-id="${CSS.escape(id)}"]`);
+      if (!row) {
+        if (retry) {
+          window.dispatchEvent(new CustomEvent(REVEAL_ITEM_EVENT, { detail: id }));
+          requestAnimationFrame(() => requestAnimationFrame(() => locate(false)));
+        }
+        return;
+      }
+      row.open = true;
+      row.querySelector("summary")?.focus({ preventScroll: true });
+      pinScroll(container, () => row.getBoundingClientRect().top - container.getBoundingClientRect().top - 16);
+    };
+    requestAnimationFrame(() => locate(true));
+  };
   const botSend = useRef<{ key: string; id: string } | undefined>(undefined);
   const [sendingBot, setSendingBot] = useState(false);
   const [botDestinations, setBotDestinations] = useState<Record<string, string>>({});
@@ -771,7 +800,9 @@ ${d}` : restored));
                     }
                     botRequests.refresh();
                   } : undefined }}>
-                    <Transcript session={session} items={conversationItems.filter((item) => !(item.type === "user" && (item.queueCancelled || (onDelivery && !readOnly && !blocked && !archived && item.fromPerson && item.afterTurn && item.delivery === "held"))))} annotations={annotations} model={model} busy={busy || !!blocked} view={view} onApprove={onApprove} onJump={onJump} keepTurn={initialScroll?.key} {...(onDelivery && !readOnly && !blocked ? { onDelivery: deliver } : {})} givingWay={halting === "now"} waitsForSubagents={waitsForSubagents} />
+                    <DelegationRows.Provider value={delegationRows}>
+                      <Transcript session={session} items={conversationItems.filter((item) => !(item.type === "user" && (item.queueCancelled || (onDelivery && !readOnly && !blocked && !archived && item.fromPerson && item.afterTurn && item.delivery === "held"))))} annotations={annotations} model={model} busy={busy || !!blocked} view={view} onApprove={onApprove} onJump={openFromTranscript} keepTurn={initialScroll?.key} {...(onDelivery && !readOnly && !blocked ? { onDelivery: deliver } : {})} givingWay={halting === "now"} waitsForSubagents={waitsForSubagents} />
+                    </DelegationRows.Provider>
                   </BotConversation.Provider>
                 </SubagentStatusContext.Provider>
               </QuestionSeatContext.Provider>
@@ -855,6 +886,7 @@ ${d}` : restored));
       </div>
       {session && (
         <div className="composer-dock" {...dropTarget}>
+          {delegations.summary && <DelegationDock key={session.id} summary={delegations.summary} profiles={profiles} onLocate={locateDelegation} onOpen={openFromTranscript} />}
           {planReview && !readOnly && (
             <PlanReviewBar
               link={link}

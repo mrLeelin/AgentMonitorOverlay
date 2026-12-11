@@ -444,13 +444,19 @@ export interface FolderAccessStatus {
   archived?: boolean;
 }
 
+export interface DelegationReport {
+  childSessionId: Id;
+  turnId: Id;
+  outcome: "completed" | "interrupted" | "failed";
+}
+
 export type SessionItem =
   /**
    * `images`: pictures sent with the message (stage 11). `delivery` (立即发送, 2026-11-02): `waiting` — sent while a turn
    * ran and not read by the model yet (Claude reads it after the next tool call or at the turn's end, Codex at its next
    * step); `unsent` — its process went before it was read (it can be sent again). Absent: it reached the model.
    */
-  | (ItemBase & { type: "user"; text: string; botLetter?: import("./bots.js").BotLetter; images?: MessageImage[]; delivery?: UserDelivery; deliveryReason?: string; deliveryEndedAt?: Timestamp; queueCancelled?: boolean; replacesItemId?: Id; messagePurpose?: MessagePurpose; rebaseOnContextUpgrade?: boolean; relayFromSessionId?: Id; /** The direct manager's answer to this session's decision (2026-11-17: it may join a running turn). */ answersDecisionId?: Id; /** The person's own message the inbox holds (2026-11-17). */ fromPerson?: boolean; /** Starts a separate turn unless the person chooses 立即发送. */ afterTurn?: boolean; queuedSkillText?: string; queuedFromDevice?: { account: string; device: string } })
+  | (ItemBase & { type: "user"; text: string; delegationReport?: DelegationReport; botLetter?: import("./bots.js").BotLetter; images?: MessageImage[]; delivery?: UserDelivery; deliveryReason?: string; deliveryEndedAt?: Timestamp; queueCancelled?: boolean; replacesItemId?: Id; messagePurpose?: MessagePurpose; rebaseOnContextUpgrade?: boolean; relayFromSessionId?: Id; /** The direct manager's answer to this session's decision (2026-11-17: it may join a running turn). */ answersDecisionId?: Id; /** The person's own message the inbox holds (2026-11-17). */ fromPerson?: boolean; /** Starts a separate turn unless the person chooses 立即发送. */ afterTurn?: boolean; queuedSkillText?: string; queuedFromDevice?: { account: string; device: string } })
   | (ItemBase & { type: "agent"; markdown: string; streaming: boolean })
   /** The model's thinking before or between steps. */
   | (ItemBase & { type: "reasoning"; text: string; streaming: boolean; durationMs?: number })
@@ -462,6 +468,8 @@ export type SessionItem =
   | (ItemBase & { type: "question" } & QuestionFields)
   /** `usage`: what the agent spent over all its runs, when the runtime tells (Claude, 2026-10-17). */
   | (ItemBase & { type: "subagent"; childSessionId: Id; summary: string; usage?: TurnUsage })
+  /** A regular AMO session dispatched by this turn. Its latest status comes from the child and the report inbox row. */
+  | (ItemBase & { type: "delegation"; childSessionId: Id; title: string; profileId: Id; preview?: string })
   | (ItemBase & { type: "error"; message: string })
   /** `key`: notices with the same key (and runtime-repeated ones) update one row; `count` says how often it came. */
   | (ItemBase & { type: "notice"; level: "info" | "warning"; message: string; key?: string; count?: number; action?: NoticeAction })
