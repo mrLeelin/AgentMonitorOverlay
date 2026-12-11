@@ -123,7 +123,7 @@ it("looks for a persisted send until its five-minute window expires", () => {
 });
 
 it("confirms a question found on the final read even when its reply needs a manual answer", async () => {
-  const host = { options: { credentials: { read: () => "fixture" } } } as unknown as FeatureHost<"tasks">;
+  const host = { options: { credentials: { read: () => "fixture" } } } as unknown as FeatureHost<"tasks" | "attachments">;
   const gorilla = new GorillaTeamBoard(host);
   const board = new TeamBoardHost(host, gorilla);
   const reads = vi.spyOn(gorilla, "readCardForRobot")

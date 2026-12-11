@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport, StreamableHTTPError } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { z } from "zod";
-import { GORILLA_BOARD_ORIGIN, GORILLA_ITEM_ID_PATTERN, GORILLA_PROJECT_ID_PATTERN, type GorillaBoardProject, type GorillaBoardReference, type GorillaRobotStatus, type PlaneBotOriginalArchiveReason, type PlaneContextQuery, type PlaneItemContext, type PlaneWorkItemDetail } from "@amo-studio/protocol";
+import { GORILLA_BOARD_ORIGIN, GORILLA_ITEM_ID_PATTERN, GORILLA_PROJECT_ID_PATTERN, MAX_ATTACHMENT_BYTES, type GorillaBoardProject, type GorillaBoardReference, type GorillaRobotStatus, type PlaneBotOriginalArchiveReason, type PlaneContextQuery, type PlaneItemContext, type PlaneWorkItemDetail } from "@amo-studio/protocol";
 import { Feature } from "../../core/feature.js";
 import { HostError, textPage } from "../../core/shared.js";
 
@@ -25,6 +25,7 @@ const commentSchema = z.object({
   createdAt: z.union([z.number(), z.string()]).optional(),
   at: z.number().optional(),
 });
+const fileSchema = z.object({ id: z.string().regex(/^bf_[a-zA-Z0-9_-]+$/), name: z.string(), mime: z.string(), size: z.number().int().nonnegative() });
 const cardResponseSchema = z.object({
   card: z.object({
     id: z.string().regex(GORILLA_ITEM_ID_PATTERN),
@@ -41,6 +42,7 @@ const cardResponseSchema = z.object({
   }),
   project: z.object({ id: z.string().regex(GORILLA_PROJECT_ID_PATTERN), name: z.string() }),
   comments: z.array(commentSchema).optional(),
+  files: z.array(fileSchema).optional(),
 });
 const taskListSchema = z.object({
   tasks: z.array(z.object({ id: z.string().regex(GORILLA_ITEM_ID_PATTERN), role: z.string().optional() })),
@@ -192,7 +194,7 @@ export function toWorkItemDetail(data: GorillaCardDetail): PlaneWorkItemDetail {
     creator: creatorName(card.creator),
     url: gorillaCardUrl(project.id, card.id),
     canDelete: false,
-    files: [],
+    files: data.files ?? [],
     comments: mapComments(data.comments),
   };
 }
@@ -233,14 +235,14 @@ export class GorillaTeamBoard extends Feature {
     }
   }
 
-  private async agentRequest<T>(key: string, path: string, schema: z.ZodType<T>, method: "GET" | "POST" = "GET", body?: Record<string, unknown>): Promise<T> {
+  private async agentFetch(key: string, path: string, accept: string, method: "GET" | "POST" = "GET", body?: Record<string, unknown>): Promise<Response> {
     const url = new URL(path, `${gorillaOrigin()}/ai/api/board/agent/`);
     try {
       const response = await fetch(url, {
         method,
         headers: {
           authorization: `Bearer ${key}`,
-          accept: "application/json",
+          accept,
           ...(method === "POST" ? { "content-type": "application/json" } : {}),
         },
         ...(method === "POST" ? { body: JSON.stringify(body ?? {}) } : {}),
@@ -249,13 +251,22 @@ export class GorillaTeamBoard extends Feature {
       });
       if (response.status === 401) throw new HostError("bad_request", "猩球办公钥匙无效或已收回，请更新钥匙。");
       if (response.status === 403) throw new HostError("read_only", "猩球办公机器人没有这张工单的操作权限。");
-      if (response.status === 404) throw new HostError("not_found", "猩球办公中找不到这个项目或任务。");
+      if (response.status === 404) throw new HostError("not_found", path.startsWith("files/") ? "猩球原单中找不到这个附件，可能已被删除。" : "猩球办公中找不到这个项目或任务。");
       if (!response.ok) throw new HostError("runtime_error", `猩球办公返回 HTTP ${response.status}。`);
+      return response;
+    } catch (error) {
+      if (error instanceof HostError) throw error;
+      throw new HostError("runtime_error", "无法连接猩球办公接口，请检查网络后重试。");
+    }
+  }
+
+  private async agentRequest<T>(key: string, path: string, schema: z.ZodType<T>, method: "GET" | "POST" = "GET", body?: Record<string, unknown>): Promise<T> {
+    const response = await this.agentFetch(key, path, "application/json", method, body);
+    try {
       const text = await response.text();
       if (!text.trim()) return schema.parse(undefined);
       return schema.parse(JSON.parse(text));
     } catch (error) {
-      if (error instanceof HostError) throw error;
       if (error instanceof z.ZodError || error instanceof SyntaxError) throw new HostError("runtime_error", "猩球办公返回了无法识别的数据。");
       throw new HostError("runtime_error", "无法连接猩球办公接口，请检查网络后重试。");
     }
@@ -316,6 +327,41 @@ export class GorillaTeamBoard extends Feature {
       throw new HostError("not_found", "猩球项目里找不到这张工单。");
     }
     return { robot, detail };
+  }
+
+  async readCardAttachment(itemId: string, projectId: string, robotId: string, fileId: string) {
+    const key = this.key();
+    if (!key) throw new HostError("bad_request", "请先在「团队任务设置」连接猩球机器人钥匙。");
+    const { detail } = await this.readCardForRobot(itemId, projectId, robotId);
+    if (this.key() !== key) throw new HostError("conflict", "猩球办公钥匙已更换，请重试。");
+    // The download API also accepts files from other readable cards. Only use IDs on this linked card.
+    const file = detail.files?.find((entry) => entry.id === fileId);
+    if (!file) throw new HostError("not_found", "当前猩球原单中找不到这个附件。");
+    if (file.size > MAX_ATTACHMENT_BYTES) throw new HostError("bad_request", "猩球原单附件超过 20 MB，无法下载到会话。");
+    const response = await this.agentFetch(key, `files/${encodeURIComponent(file.id)}`, "application/octet-stream");
+    const reader = response.body?.getReader();
+    const chunks: Uint8Array[] = [];
+    let size = 0;
+    if (reader) {
+      try {
+        for (;;) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          size += value.length;
+          if (size > file.size) throw new HostError("runtime_error", "猩球原单附件大小与原单记录不一致，请重试。");
+          chunks.push(value);
+        }
+      } catch (error) {
+        await reader.cancel().catch(() => undefined);
+        if (error instanceof HostError) throw error;
+        throw new HostError("runtime_error", "下载猩球原单附件时连接中断，请重试。");
+      } finally {
+        reader.releaseLock();
+      }
+    }
+    if (size !== file.size) throw new HostError("runtime_error", "猩球原单附件大小与原单记录不一致，请重试。");
+    if (this.key() !== key) throw new HostError("conflict", "猩球办公钥匙已更换，请重试。");
+    return { file, data: Buffer.concat(chunks, size) };
   }
 
   async startCardForRobot(itemId: string, projectId: string, robotId: string): Promise<PlaneWorkItemDetail> {
@@ -428,8 +474,8 @@ export class GorillaTeamBoard extends Feature {
       dueDate: null,
       archived: false,
       description: textPage(item.description, 0),
-      files: [],
-      filesTotal: 0,
+      files: detail.files ?? [],
+      filesTotal: item.files.length,
       commentsTotal: item.comments.length,
       relationsTotal: 0,
     };

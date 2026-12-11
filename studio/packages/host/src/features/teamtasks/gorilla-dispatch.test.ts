@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
@@ -7,6 +7,7 @@ import { gorillaBoardSource, type ModelProfile } from "@amo-studio/protocol";
 import { removeTempDir, startFakeAppServer } from "@amo-studio/testkit";
 import { startHostServer, type HostServer } from "../../http/server.js";
 import { McpIdentities } from "../../mcp/identity.js";
+import { amoToolsFor } from "../../mcp/tools.js";
 import { CodexRuntime } from "../../runtime/codex/codex-runtime.js";
 import { FakeServers } from "../../runtime/codex/fake-servers.test-support.js";
 import { HostService } from "../../service.js";
@@ -38,6 +39,10 @@ it("claims and submits a Gorilla ticket, and recovers, bounds, and confirms its 
   const host = new HostService(store, runtime, profiles, { commonDir: join(root, "common"), credentials });
   const fixtureKey = "gbk_test_gorilla_bot_01234567890123456";
   const projectId = "pj_botfixture", itemId = "cd_botfixture";
+  const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xd9]);
+  const file = { id: "bf_fixture", name: "倍率按钮.jpg", mime: "image/jpeg", size: jpeg.length };
+  const foreignFileId = "bf_othercard";
+  let files: Array<typeof file> = [];
   const remoteCalls: string[] = [];
   let role = "todo";
   let assignee = { id: "rb_other", name: "其他机器人", kind: "robot" };
@@ -65,6 +70,7 @@ it("claims and submits a Gorilla ticket, and recovers, bounds, and confirms its 
     remoteCalls.push(`${init?.method ?? "GET"} ${path}`);
     if (path === "me") return Response.json({ robot: { id: "rb_fixture", name: "AMO 机器人" } });
     if (path === "projects") return Response.json({ projects: [{ id: projectId, name: "猩球演练看板" }] });
+    if (path === `files/${file.id}` || path === `files/${foreignFileId}`) return new Response(jpeg, { headers: { "content-type": "application/octet-stream" } });
     if (path === `tasks/${itemId}/claim`) {
       expect(init?.method).toBe("POST");
       role = "doing";
@@ -108,6 +114,7 @@ it("claims and submits a Gorilla ticket, and recovers, bounds, and confirms its 
           requester: { id: requester.id, name: requester.name },
         },
         comments: hiddenReads > 0 && hiddenReads-- ? comments.slice(0, -1) : comments,
+        files,
       });
     }
     return new Response(null, { status: 404 });
@@ -179,6 +186,26 @@ it("claims and submits a Gorilla ticket, and recovers, bounds, and confirms its 
     await host.botLeads.flush();
     const sessionId = host.botLeads.currentTerm(job.rootTaskId!)!.sessionId!;
     await vi.waitFor(() => expect(store.getSession(sessionId)?.status).toBe("idle"), { timeout: 10_000 });
+    const original = amoToolsFor(host, { sessionId }).find((tool) => tool.name === "team_task_get")!;
+    expect(JSON.parse((await original.run({})).content[0]!.text).item).toMatchObject({ files: [], filesTotal: 0 });
+    // Reviewers can attach reference images after the Bot claimed the card.
+    files = [file];
+    const originalCard = JSON.parse((await original.run({})).content[0]!.text);
+    expect(originalCard.item).toMatchObject({ files: [file], filesTotal: 1 });
+    expect((await original.run({ section: "attachment", fileId: foreignFileId })).isError).toBe(true);
+    expect(remoteCalls).not.toContain(`GET files/${foreignFileId}`);
+    const result = await original.run({ section: "attachment", fileId: file.id });
+    expect(result.isError).toBeUndefined();
+    const { path: imagePath, mime } = JSON.parse(result.content[0]!.text);
+    expect(mime).toBe("image/jpeg");
+    expect(readFileSync(imagePath)).toEqual(jpeg);
+    const ticketChat = await host.teamTasks.planeBots.forBotJob(bot.id, job.jobId!);
+    expect(ticketChat?.botSessionId).toBeTruthy();
+    const orders = amoToolsFor(host, { sessionId: ticketChat!.botSessionId! }).find((tool) => tool.name === "team_bot_orders")!;
+    expect(JSON.parse((await orders.run({ details: true })).content[0]!.text).original.item.files).toEqual([file]);
+    const chatResult = await orders.run({ fileId: file.id });
+    expect(chatResult.isError).toBeUndefined();
+    expect(readFileSync(JSON.parse(chatResult.content[0]!.text).path)).toEqual(jpeg);
     const decision = host.collab.requestDecisionFromSession(sessionId, "按钮用哪套配色？", ["蓝色", "金色"], undefined, "plane-requester");
     await host.teamTasks.planeQuestions.refresh();
     expect(store.getDecision(decision.id)?.planeDelivery).toMatchObject({ state: "posted", reviewerId: requester.id, reviewerName: requester.name, confirmed: true, sentAt: expect.any(String) });
