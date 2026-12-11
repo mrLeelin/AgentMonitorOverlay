@@ -13,31 +13,32 @@
 .lead-appointment .workflow-text { white-space: pre-wrap; overflow-wrap: anywhere; }
 .lead-mode, .lead-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .lead-actions { justify-content: flex-end; }
-.lead-mode [aria-pressed="true"] { outline: 1px solid var(--primary); }
-.lead-target { overflow-wrap: anywhere; font-size: 12px; color: var(--text-dim); }
+.lead-mode [aria-pressed="true"] { outline: 0; background: var(--selected); color: var(--text); box-shadow: 0 0 0 1.5px var(--primary); }
+.lead-target { overflow-wrap: anywhere; font-size: var(--fs-sm); color: var(--text-dim); }
 .modal.lead-topics-dialog { width: min(560px, calc(100vw - 24px)); }
 .lead-topics-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
 .lead-topics-heading .modal-title { margin: 0; overflow-wrap: anywhere; }
 .lead-topic-list { display: grid; gap: 8px; min-width: 0; min-height: 0; overflow-y: auto; }
 .lead-topic-list > p { margin: 0; }
 .lead-topic-card, .lead-run, .lead-workflow { display: grid; min-width: 0; gap: 6px; overflow-wrap: anywhere; }
-.lead-topic-card { padding: 9px 11px; border: 1px solid var(--border); border-inline-start: 3px solid var(--primary); border-radius: 6px; }
+.lead-topic-card { padding: 9px 11px; border: 1px solid transparent; border-inline-start: 3px solid var(--primary); border-radius: var(--r-m); background: var(--fill-2); }
 .lead-topic-card .lead-actions, .lead-run .lead-actions, .lead-workflow .lead-actions { justify-content: flex-start; }
 .lead-run { align-content: start; }
 .lead-run .bot-identity { flex-wrap: wrap; }
 .lead-run-sidebar {
   gap: 12px;
   padding: 13px;
-  border: 1px solid var(--border);
+  border: 1px solid transparent;
   border-radius: var(--r-l);
   background: var(--panel);
+  box-shadow: var(--shadow-card);
 }
 .lead-run-sidebar > p { margin: 0; }
 .lead-run-sidebar .lead-handoff-blockers button { height: auto; text-align: start; }
 .lead-run-identity { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .lead-run-identity > .bot-avatar { flex: none; border-radius: var(--r-l); }
 .lead-run-person { display: grid; flex: 1; gap: 4px; min-width: 0; }
-.lead-run-person > strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-title); font-weight: 650; }
+.lead-run-person > strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-display); font-size: var(--fs-title); font-weight: 650; letter-spacing: -.01em; }
 .lead-run-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 2px 8px; color: var(--text-dim); font-size: var(--fs-cap); }
 .lead-run-status { display: inline-flex; align-items: center; gap: 5px; }
 .lead-run-status::before { content: ""; width: 6px; height: 6px; flex: none; border-radius: 50%; background: currentColor; }
@@ -54,12 +55,12 @@
 .lead-message-action { margin-top: 4px; }
 .lead-handoff-blockers { margin: 0; padding-inline-start: 18px; }
 .lead-workflow summary { cursor: pointer; }
-.lead-workflow-row { display: grid; gap: 4px; padding: 5px 0; border-bottom: 1px solid var(--border); }
+.lead-workflow-row { display: grid; gap: 4px; padding: 5px 0; border-bottom: 1px solid var(--divider); }
 .lead-workflow-row > :where(button, span) { justify-self: start; text-align: start; }
 .lead-workflow-files > .side-note { display: block; margin: 4px 0; }
 .lead-workflow-files ul { margin: 0; padding-inline-start: 18px; max-height: 240px; overflow: auto; font-family: var(--font-code); font-size: var(--fs-cap); overflow-wrap: anywhere; }
 .lead-narrow-cards { display: none; }
-.canvas-page[data-task-list="true"] .lead-narrow-cards { display: grid; align-content: start; gap: 6px; position: absolute; inset: 48px 8px 12px; padding: 8px; z-index: 4; overflow: auto; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; }
+.canvas-page[data-task-list="true"] .lead-narrow-cards { display: grid; align-content: start; gap: 6px; position: absolute; inset: 48px 8px 12px; padding: 8px; z-index: 4; overflow: auto; background: var(--panel); border: 1px solid transparent; border-radius: var(--r-l); box-shadow: var(--shadow-card); }
 .canvas-page[data-task-list="true"] .canvas-detail { z-index: 5; }
 .lead-narrow-cards button { text-align: start; overflow-wrap: anywhere; }
 .canvas-page[data-task-list="true"] .canvas-world { visibility: hidden; }

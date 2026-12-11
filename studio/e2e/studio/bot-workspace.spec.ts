@@ -192,6 +192,8 @@ test("opens a Plane ticket row in a dedicated page and restores the ticket list"
     await expect(page.getByRole("textbox", { name: "输入消息" })).toBeVisible();
 
     await app.evaluate(({ BrowserWindow }, url) => { BrowserWindow.getAllWindows().find((win) => win.webContents.getURL() === url)!.setSize(960, 740); }, page.url());
+    // 苹果方向 (2026-12-11): under 1000px the left column folds to its icons; opened by hand it stays.
+    await page.getByTestId("nav-expand").click();
     await page.getByRole("button", { name: "深色模式", exact: true }).click();
     await row.click();
     await expect(tickets.getByRole("button", { name: "返回工单列表" })).toBeVisible();
@@ -445,6 +447,8 @@ test("shows one Plane job above the Bot composer and prioritizes actionable jobs
 
     jobs = [executing, plan, review];
     await page.reload();
+    // 苹果方向 (2026-12-11): under 1000px the left column folds to its icons; opened by hand it stays.
+    await page.getByTestId("nav-expand").click();
     await page.getByTestId("bots-nav").getByRole("button", { name: "处理大师", exact: true }).click();
     await expect(toggle).toHaveAttribute("aria-expanded", "true");
     await expect(toggle).toContainText("2 项待处理");
@@ -462,6 +466,7 @@ test("shows one Plane job above the Bot composer and prioritizes actionable jobs
       id: "decision-25", sessionId: home.id, taskId: home.taskId, question, options: [], state: "open", answer: null, createdAt: home.updatedAt, answeredAt: null,
     }] }];
     await page.reload();
+    await page.getByTestId("nav-expand").click();
     await page.getByTestId("bots-nav").getByRole("button", { name: "处理大师", exact: true }).click();
     const reply = rows.getByRole("button", { name: "答复 Bot" });
     const preview = rows.getByText(question, { exact: true });

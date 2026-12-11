@@ -51,20 +51,20 @@ export async function setupChecks(testMode: boolean): Promise<SetupChecks> {
 
 const PAGE = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>AMO Studio · 首次设置</title>
 <style>
-:root{--bg:#111316;--bg-header:#15181b;--panel:#181b1f;--raised:#1f2328;--chip:#1d2125;--border:#2b3036;--border-strong:#3a414a;--text:#e6e8eb;--dim:#a0a8b2;--primary:#7fb2ff;--on-primary:#0b1626;--ok:#8fddb0;--bad:#f2b544;--error:#e5484d;--error-text:#ff8a8a;color-scheme:dark}
-@media (prefers-color-scheme: light){:root{--bg:#efede8;--bg-header:#f8f7f3;--panel:#fbfaf7;--raised:#f4f2ed;--chip:#e7e3db;--border:#d9d3c7;--border-strong:#2a2723;--text:#22201c;--dim:#5d5850;--primary:#23436f;--on-primary:#fbfaf7;--ok:#3b7a4f;--bad:#93570a;--error:#a3302b;--error-text:#a3302b;color-scheme:light}}
+:root{--bg:#161618;--bg-header:#1c1c1e;--panel:#1c1c1e;--raised:#252528;--chip:#2c2c2f;--border:#303034;--border-strong:#424247;--text:#f5f5f7;--dim:#b4b4b9;--primary:#0a84ff;--on-primary:#fff;--ok:#30d158;--bad:#ff9f0a;--error:#ff453a;--error-text:#ff6961;color-scheme:dark}
+@media (prefers-color-scheme: light){:root{--bg:#f5f5f7;--bg-header:#fbfbfd;--panel:#fff;--raised:#f7f7f9;--chip:#ececf0;--border:#e2e2e7;--border-strong:#d2d2d7;--text:#1d1d1f;--dim:#5e5e63;--primary:#0071e3;--on-primary:#fff;--ok:#248a3d;--bad:#c45d00;--error:#d70015;--error-text:#c4001a;color-scheme:light}}
 html,body{height:100%}
-body{margin:0;display:flex;flex-direction:column;font:14px/1.6 "Noto Sans SC","Microsoft YaHei UI","Segoe UI",sans-serif;background:var(--bg);color:var(--text)}
+body{margin:0;display:flex;flex-direction:column;font:13.5px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI Variable Text","Segoe UI","PingFang SC","Microsoft YaHei UI",sans-serif;background:var(--bg);color:var(--text);-webkit-font-smoothing:antialiased}
 .tb{flex:none;height:40px;display:flex;align-items:center;gap:10px;padding-left:14px;border-bottom:1px solid var(--border);background:var(--bg-header);-webkit-app-region:drag;user-select:none}
 .tb svg.mark{width:22px;height:22px;flex:none}
-.tb-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:"Noto Serif SC","Songti SC","SimSun",serif;font-weight:600;font-size:16px}
+.tb-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI Variable Display","Segoe UI","PingFang SC","Microsoft YaHei UI",sans-serif;font-weight:600;font-size:16px}
 .wc{align-self:stretch;display:flex;border-left:1px solid var(--border)}
 .wc button{-webkit-app-region:no-drag;width:46px;height:100%;display:grid;place-items:center;padding:0;border:none;border-radius:0;background:transparent;color:var(--dim)}
 .wc button:hover{background:var(--chip);color:var(--text)} .wc button.close:hover{background:var(--error);color:#fff}
 .wc svg{fill:none;stroke:currentColor;stroke-width:1;shape-rendering:crispEdges}
 .scroll{flex:1;min-height:0;overflow:auto}
 main{max-width:620px;margin:32px auto 40px;padding:0 24px;display:flex;flex-direction:column;gap:18px}
-h1{font-family:"Noto Serif SC","Songti SC","SimSun",serif;font-size:22px;font-weight:700;margin:0} .dim{color:var(--dim);font-size:13px}
+h1{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI Variable Display","Segoe UI","PingFang SC","Microsoft YaHei UI",sans-serif;font-size:22px;font-weight:700;margin:0} .dim{color:var(--dim);font-size:13px}
 section b{font-family:"Noto Serif SC","Songti SC","SimSun",serif}
 .row{display:flex;gap:8px} input{flex:1;height:32px;padding:0 10px;border-radius:3px;border:1px solid var(--border-strong);background:var(--panel);color:var(--text);font:inherit}
 button{height:32px;padding:0 14px;border-radius:3px;border:1px solid var(--border-strong);background:var(--panel);color:var(--text);cursor:pointer;font:inherit;font-size:13px}
@@ -120,7 +120,7 @@ export function runSetup(options: { portableDir: string; configPath: string; def
       title: "AMO Studio · 首次设置",
       icon: options.icon,
       // The page follows the system's light or dark (no 主题 chosen yet), in AMO's colours.
-      backgroundColor: nativeTheme.shouldUseDarkColors ? "#111316" : "#efede8",
+      backgroundColor: nativeTheme.shouldUseDarkColors ? "#161618" : "#f5f5f7",
       // No system title bar (2026-10-29, AMO's style): the page draws its own, with 最小化 and 关闭 (a dialog-sized
       // window, not maximised).
       titleBarStyle: "hidden",

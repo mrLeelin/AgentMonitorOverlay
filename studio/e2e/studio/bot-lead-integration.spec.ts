@@ -27,7 +27,9 @@ test("keeps managed dependencies navigable by keyboard in both themes on a narro
     await dependency.press("Space");
     await expect(page.getByTestId("canvas-edge")).toHaveCount(6);
 
-    await app.evaluate(({ BrowserWindow }, url) => BrowserWindow.getAllWindows().find((window) => window.webContents.getURL() === url)!.setSize(960, 850), page.url());
+    await app.evaluate(({ BrowserWindow }, url) => BrowserWindow.getAllWindows().find((window) => window.webContents.getURL() === url)!.setSize(960, 800), page.url()); // one-row toolbar (2026-12-11): 800 high keeps the list scrolling
+    // 苹果方向 (2026-12-11): under 1000px the left column folds to its icons; opened by hand it stays, narrowing the canvas.
+    await page.getByTestId("nav-expand").click();
     const list = page.getByRole("region", { name: "专题任务列表" });
     await expect(list).toBeVisible();
     const downstream = list.getByRole("button", { name: "性能执行 0-0-1", exact: true });

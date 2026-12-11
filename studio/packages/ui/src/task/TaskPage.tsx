@@ -74,6 +74,7 @@ import { TaskWorkspaceDialog } from "./TaskWorkspaceDialog.js";
 import { LeadAppointment, openLeadReceipt, type LeadSeed } from "../bots/LeadAppointment.js";
 import { MessageLeadAction } from "../bots/LeadConversation.js";
 import { LeadRun, localLeadSession } from "../bots/LeadWorkflow.js";
+import { useWidthFold } from "../lib/widthFold.js";
 import type { LeadAttentionTarget } from "../bots/lead-navigation.js";
 
 /** The right column starts open on 环境 and remembers the person's choices. */
@@ -259,8 +260,12 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
   const teamSends = useTeamSends(link);
   const teamThreads = useTeamThreads(link);
   // 2026-11-18（用户定）：侧栏顶上有了「环境与上下文」，没手动开关过侧栏的人默认打开；开关过的照旧。
-  const [sidebar, setSidebarState] = useState(() => !inBotWorkspace && (readStored(SIDEBAR_KEY) === null || readFlag(SIDEBAR_KEY)));
+  const [chosenSidebar, setSidebarState] = useState(() => !inBotWorkspace && (readStored(SIDEBAR_KEY) === null || readFlag(SIDEBAR_KEY)));
+  // 苹果方向: under 1240px the task hub folds to its icon strip on its own (lib/widthFold.ts); a Bot's sidebar does not.
+  const [hubFolded, choseHubFolded] = useWidthFold(!chosenSidebar, inBotWorkspace ? 0 : 1240);
+  const sidebar = !hubFolded;
   const setSidebar = (on: boolean) => {
+    choseHubFolded(!on);
     setSidebarState(on);
     if (!inBotWorkspace) writeFlag(SIDEBAR_KEY, on);
   };

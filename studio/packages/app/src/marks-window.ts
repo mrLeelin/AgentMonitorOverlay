@@ -1,4 +1,4 @@
-import { BrowserWindow, ipcMain } from "electron";
+import { nativeTheme, BrowserWindow, ipcMain } from "electron";
 import { sendMaximized } from "@amo-studio/reviewer";
 
 // The file marks window (文件标记, S12-D; 书签 since 2026-10-19): one ordinary window, loaded with #marks?topic=….
@@ -68,7 +68,7 @@ function createMarksWindow(url: string, { preload, icon, testMode }: MarksWindow
     minHeight: 400,
     title: "书签",
     icon,
-    backgroundColor: "#efede8",
+    backgroundColor: nativeTheme.shouldUseDarkColors ? "#161618" : "#f5f5f7",
     // No system title bar (2026-10-29, the user: AMO's style): the page's head is the title bar, with its own buttons.
     titleBarStyle: "hidden",
     // Tests: off-screen, out of the taskbar, never focused (LOOP_RULES red line 7), as the workbench.

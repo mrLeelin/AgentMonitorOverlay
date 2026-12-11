@@ -1,0 +1,21 @@
+/* 苹果方向 (2026-12-11, design/apple-shell): shared motion pieces. Durations and the spring are tokens in base.css
+   (--t-fast / --t-base / --t-slow, --spring); 减少动态效果 turns them near instant there. */
+
+/* The sliding selection block (lib/selectionPill.ts): the list's ::before, placed under its current row. */
+[data-pill] { position: relative; isolation: isolate; }
+[data-pill]::before {
+  content: ""; position: absolute; left: 0; top: 0; z-index: -1; pointer-events: none;
+  width: var(--pill-w, 0); height: var(--pill-h, 0); transform: translate(var(--pill-x, 0), var(--pill-y, 0));
+  border-radius: var(--r-m); background: var(--selected);
+}
+[data-pill="on"]::before { transition: transform var(--t-slow) var(--spring), width var(--t-slow) var(--spring), height var(--t-slow) var(--spring); }
+.scope-nav [data-pill] .nav-row[aria-current="true"] { background: transparent; }
+
+/* Panes that come and go fade in. Only opacity: places and sizes stay exact from the first frame. */
+@media (prefers-reduced-motion: no-preference) {
+  .main > * { animation: wb-fade-in var(--t-base) var(--ease-out); }
+  .scope-nav > * { animation: wb-fade-in var(--t-base) var(--ease-out); }
+}
+
+/* Running: only the status dots breathe; nothing else loops. */
+@keyframes motion-breathe { 0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--running) 45%, transparent); } 50% { box-shadow: 0 0 0 4px transparent; } }

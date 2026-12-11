@@ -2,20 +2,20 @@
    look's fp-* code, Markdown and image styles) or the project's Git Review. */
 .vw-app { height: 100%; display: flex; flex-direction: column; background: var(--bg); }
 /* One row: the mode, then the title (its folder shrinks first), then the actions (they wrap among themselves). */
-.vw-head { display: flex; align-items: center; gap: 12px; padding: 8px 16px; border-bottom: 1px solid var(--border); background: var(--bg-header); }
+.vw-head { display: flex; align-items: center; gap: 12px; padding: 8px 16px; border-bottom: 1px solid var(--divider); background: var(--bg-header); }
 .vw-head > .gr-seg { flex: none; }
 .vw-title { display: flex; align-items: baseline; gap: 8px; min-width: 80px; flex: 1 1 auto; overflow: hidden; }
 /* One line (2026-10-23): the actions never wrap; the window is kept wide enough for them (lib/fitWidth.ts). */
 .vw-actions { flex: none; display: flex; flex-wrap: nowrap; justify-content: flex-end; align-items: center; gap: 6px; }
 .vw-actions > button { white-space: nowrap; }
-.vw-name { font-family: var(--font-display); font-weight: 600; font-size: var(--fs-title); white-space: nowrap; }
-.vw-lines { flex: none; padding: 0 6px; border-radius: var(--r-btn); background: var(--attention-bg); color: var(--attention); font-size: var(--fs-cap); font-variant-numeric: tabular-nums; }
+.vw-name { font-family: var(--font-display); font-weight: 650; font-size: var(--fs-title); letter-spacing: -.01em; white-space: nowrap; }
+.vw-lines { flex: none; padding: 0 6px; border-radius: 999px; background: var(--attention-bg); color: var(--attention); font-size: var(--fs-cap); font-variant-numeric: tabular-nums; }
 .vw-dir { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; font-family: var(--font-code); font-size: var(--fs-cap); color: var(--text-dim); }
-.vw-pin[aria-pressed="true"] { color: var(--primary); border-color: color-mix(in srgb, var(--primary) 45%, transparent); background: color-mix(in srgb, var(--primary) 10%, transparent); opacity: 1; }
+.vw-pin[aria-pressed="true"] { color: var(--primary); border-color: transparent; background: color-mix(in srgb, var(--primary) 14%, transparent); opacity: 1; }
 .vw-body { flex: 1; min-height: 0; display: flex; flex-direction: column; position: relative; }
 .vw-file { flex: 1; min-height: 0; display: flex; flex-direction: column; position: relative; background: var(--chat-code-bg, var(--code-bg)); }
 .vw-content { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-.vw-content > .fp-code { font-size: 13px; }
+.vw-content > .fp-code { font-size: var(--fs-body); }
 /* A document reads in a column, not the window's whole width. */
 .vw-content > .fp-md { padding: 22px max(28px, calc((100% - 860px) / 2)) 40px; font-size: var(--fs-body, 14px); }
 .vw-changes { flex: 1; min-height: 0; display: flex; flex-direction: column; }
@@ -24,9 +24,9 @@
 .vw-file[hidden], .vw-changes[hidden] { display: flex; position: absolute; inset: 0; visibility: hidden; pointer-events: none; }
 /* 文件 mode for code (FileReview): the file drawn as Review draws it, the send bar under it once there are drafts. */
 .vw-review { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-.vw-review .gr-lines { font-size: 13px; }
+.vw-review .gr-lines { font-size: var(--fs-body); }
 /* Its keys, in a quiet line under the file (2026-10-23). */
-.vw-keys { flex: none; display: flex; flex-wrap: wrap; gap: 4px 16px; padding: 4px 16px; border-top: 1px solid var(--divider); background: var(--panel); color: var(--text-faint); font-size: 11.5px; line-height: 18px; }
+.vw-keys { flex: none; display: flex; flex-wrap: wrap; gap: 4px 16px; padding: 4px 16px; border-top: 1px solid var(--divider); background: var(--panel); color: var(--text-faint); font-size: var(--fs-cap); line-height: 18px; }
 .vw-keys .gr-key { margin: 0 3px 0 0; }
 .vw-changes > .gr-app { flex: 1; min-height: 0; height: auto; }
 /* 渲染批注 (2026-10-28): Markdown or HTML shown rendered, its comments in a column on the right, the bar under both. */
@@ -34,8 +34,8 @@
 .vw-rendered-main { flex: 1; min-height: 0; display: flex; }
 .vw-rendered-doc { flex: 1; min-width: 0; position: relative; display: flex; flex-direction: column; }
 .vw-frame { flex: 1; min-height: 0; width: 100%; border: 0; background: #fff; }
-.vw-pick { position: absolute; z-index: 5; box-shadow: 0 2px 10px var(--shadow-soft); }
-.vw-back { flex: none; font-size: 15px; line-height: 1; padding-inline: 8px; }
+.vw-pick { position: absolute; z-index: 5; box-shadow: var(--shadow-float); }
+.vw-back { flex: none; font-size: var(--fs-title); line-height: 1; padding-inline: 8px; }
 /* The frame around the image stays usable even when the image exceeds the stage. */
 .iz { display: flex; flex-direction: column; min-height: 0; overflow: hidden; user-select: none; }
 .iz-stage { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; overflow: hidden; touch-action: none; }
@@ -47,10 +47,10 @@
 .iz-file-hint { flex: 1; min-width: max-content; color: var(--text-dim); font-size: var(--fs-sm); }
 .iz-overlay { position: absolute; inset: 0; z-index: 20; background: rgba(10, 12, 14, 0.82); outline: none; }
 .iz-overlay .iz-stage { margin-block: 48px 34px; }
-.iz-overlay .iz-bar { position: absolute; top: 8px; left: 12px; right: 12px; border-radius: 6px; background: var(--panel-raised); box-shadow: 0 2px 10px var(--shadow-soft); z-index: 1; }
+.iz-overlay .iz-bar { position: absolute; top: 8px; left: 12px; right: 12px; border-radius: var(--r-l); background: var(--panel-float); box-shadow: var(--shadow-float); z-index: 1; }
 .iz-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-sm); font-weight: 600; }
 .iz-size { flex: none; color: var(--text-dim); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
-.iz-x { font-size: 16px; line-height: 1; padding-inline: 8px; }
+.iz-x { font-size: var(--fs-title); line-height: 1; padding-inline: 8px; }
 .iz-img { flex: none; max-width: none; max-height: none; }
 .iz-file .iz-img { outline: 1px solid var(--border); background: var(--panel); }
 .iz-overlay .iz-img { box-shadow: 0 4px 24px rgba(0, 0, 0, 0.5); background: #fff; }
@@ -60,35 +60,35 @@
 .vw-rendered .md-img { cursor: zoom-in; }
 ::highlight(amo-passage) { background-color: var(--tint-strong); text-decoration: underline 2px var(--primary); }
 ::highlight(amo-passage-hot) { background-color: var(--selection); color: var(--text); }
-.vw-notes { flex: none; width: 300px; min-height: 0; display: flex; flex-direction: column; border-left: 1px solid var(--border); background: var(--panel); }
+.vw-notes { flex: none; width: 300px; min-height: 0; display: flex; flex-direction: column; border-left: 1px solid var(--divider); background: var(--panel); }
 .vw-notes-head { flex: none; display: flex; align-items: baseline; gap: 10px; padding: 8px 12px; border-bottom: 1px solid var(--divider); font-size: var(--fs-sm); font-weight: 600; }
 .vw-notes-source { min-width: 0; margin-left: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 400; font-size: var(--fs-cap); color: var(--text-dim); }
 .vw-notes-list { flex: 1; min-height: 0; overflow: auto; padding: 10px 0; }
 .vw-notes-list .vw-note { margin: 0 10px 8px; max-width: none; }
-.vw-note[data-hot] { border-color: var(--primary); }
+.vw-note[data-hot] { border-color: var(--primary); box-shadow: 0 0 0 3px var(--focus-ring); }
 .vw-note-quote { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; margin: 0; padding: 0 0 0 8px; border: 0; border-left: 3px solid color-mix(in srgb, var(--primary) 55%, transparent); background: none; color: var(--text-dim); font: inherit; text-align: left; }
 button.vw-note-quote { cursor: pointer; }
 button.vw-note-quote:hover { color: var(--text); }
 .vw-note[data-lost] .vw-note-quote { border-left-color: var(--border-strong); opacity: 0.75; }
 /* 位置批注 (2026-10-28): the pin's label as on the page, then where it is in words. */
 .vw-place { display: flex; align-items: flex-start; gap: 6px; }
-.vw-place-pin { flex: none; min-width: 18px; height: 18px; padding: 0 4px; box-sizing: border-box; border-radius: 9px; background: #d97757; color: #fff; font-size: 11px; font-weight: 600; line-height: 18px; text-align: center; }
+.vw-place-pin { flex: none; min-width: 18px; height: 18px; padding: 0 4px; box-sizing: border-box; border-radius: 9px; background: #d97757; color: #fff; font-size: var(--fs-cap); font-weight: 600; font-variant-numeric: tabular-nums; line-height: 18px; text-align: center; }
 .vw-place-where { min-width: 0; overflow-wrap: anywhere; }
 .vw-note-place { border-left: 0; padding-left: 0; }
-.vw-note-lost { align-self: flex-start; padding: 0 6px; border-radius: var(--r-btn); background: var(--attention-bg); color: var(--attention); font-size: var(--fs-cap); }
+.vw-note-lost { align-self: flex-start; padding: 0 6px; border-radius: 999px; background: var(--attention-bg); color: var(--attention); font-size: var(--fs-cap); }
 .vw-note-line { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-cap); color: var(--text-dim); }
 .vw-note-line code { font-family: var(--font-code); color: var(--text); }
 .vw-notes-empty { margin: 4px 14px; color: var(--text-faint); font-size: var(--fs-cap); line-height: 1.6; }
 /* 远程 step 3 (2026-10-29): a remote task's file — where it came from in the title; fetching it, as 正在启动 looks. */
 .vw-dir .remote-badge { display: inline-block; margin-right: 2px; font-family: var(--font-ui, inherit); }
 .vw-dir-remote { direction: ltr; }
-.vw-stale { flex: none; padding: 6px 16px; border-bottom: 1px solid var(--border); background: var(--attention-bg); color: var(--attention); font-size: var(--fs-sm); }
+.vw-stale { flex: none; padding: 6px 16px; border-bottom: 0; background: var(--attention-bg); color: var(--attention); font-size: var(--fs-sm); }
 .vw-remote { align-items: center; justify-content: center; }
-.vw-remote-box { display: flex; flex-direction: column; align-items: center; gap: 10px; width: min(380px, calc(100% - 32px)); padding: 20px 24px; border-radius: var(--r-l); background: var(--panel-raised); border: 1px solid var(--border-strong); box-shadow: 0 8px 24px var(--shadow); text-align: center; }
-.vw-remote-name { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-display); font-weight: 600; font-size: var(--fs-title); }
+.vw-remote-box { display: flex; flex-direction: column; align-items: center; gap: 10px; width: min(380px, calc(100% - 32px)); padding: 20px 24px; border-radius: var(--r-xl); background: var(--panel-float); border: 0; box-shadow: var(--shadow-float); text-align: center; }
+.vw-remote-name { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-display); font-weight: 650; font-size: var(--fs-title); letter-spacing: -.01em; }
 .vw-remote-bar { width: 100%; height: 6px; border-radius: 3px; background: color-mix(in srgb, var(--primary) 15%, transparent); overflow: hidden; }
 .vw-remote-bar > span { display: block; height: 100%; background: var(--primary); transition: width 0.2s ease-out; }
 .vw-remote-amount { font-size: var(--fs-cap); color: var(--text-dim); font-variant-numeric: tabular-nums; }
 .vw-remote-fail { font-size: var(--fs-body); font-weight: 600; color: var(--danger, var(--attention)); }
 .vw-remote-why { font-size: var(--fs-sm); color: var(--text); line-height: var(--lh, 1.6); overflow-wrap: anywhere; }
-.fp-md .md-img { display: block; max-width: 100%; height: auto; margin: 6px 0; border-radius: 4px; }
+.fp-md .md-img { display: block; max-width: 100%; height: auto; margin: 6px 0; border-radius: var(--r-s); }

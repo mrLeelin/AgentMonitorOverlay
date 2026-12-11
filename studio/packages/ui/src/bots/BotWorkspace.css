@@ -2,37 +2,38 @@
 .bot-workspace-conversation { display: flex; flex: 1; min-width: 0; min-height: 0; flex-direction: column; }
 .bot-workspace-panel { flex: 0 0 clamp(302px, 38cqw, 510px); min-width: 0; min-height: 0; display: flex; flex-direction: column; border-left: 1px solid var(--divider); background: var(--panel); }
 .bot-workspace-tabs { display: flex; flex: none; align-items: center; gap: 3px; min-height: 45px; padding: 5px 8px; border-bottom: 1px solid var(--divider); overflow-x: auto; scrollbar-width: thin; }
-.bot-workspace-tabs > button { display: inline-flex; flex: none; align-items: center; gap: 4px; padding: 4px 7px; height: 30px; border: 1px solid transparent; border-radius: var(--r-m); background: transparent; color: var(--text-dim); white-space: nowrap; font: inherit; font-size: 12px; cursor: pointer; }
-.bot-workspace-tabs > button[aria-current="page"] { border-color: var(--border); background: var(--chip); color: var(--text); font-weight: 600; }
+.bot-workspace-tabs > button { display: inline-flex; flex: none; align-items: center; gap: 4px; padding: 4px 7px; height: 30px; border: 1px solid transparent; border-radius: var(--r-m); background: transparent; color: var(--text-dim); white-space: nowrap; font: inherit; font-size: var(--fs-sm); cursor: pointer; transition: background var(--t-fast), color var(--t-fast); }
+.bot-workspace-tabs > button[aria-current="page"] { border-color: transparent; background: var(--selected); color: var(--text); font-weight: 600; }
 .bot-workspace-tabs > .bot-workspace-icon { margin-left: auto; padding-inline: 3px; }
-.bot-workspace-tabs > button:hover, .bot-workspace-icon:hover { background: var(--chip); color: var(--text); }
+.bot-workspace-tabs > button:hover, .bot-workspace-icon:hover { background: var(--hover); color: var(--text); }
+.bot-workspace-tabs > button[aria-current="page"]:hover { background: var(--selected); }
 .bot-workspace-page { min-width: 0; min-height: 0; flex: 1; display: flex; flex-direction: column; overflow: auto; scrollbar-width: thin; }
 .bot-workspace-rail { flex: 0 0 37px; display: flex; justify-content: center; padding-top: 8px; border-left: 1px solid var(--divider); background: var(--panel); }
-.bot-workspace-icon { flex: none; display: inline-grid; place-items: center; width: 29px; height: 30px; padding: 0; border: 1px solid transparent; border-radius: var(--r-m); background: transparent; color: var(--text-dim); cursor: pointer; }
+.bot-workspace-icon { flex: none; display: inline-grid; place-items: center; width: 29px; height: 30px; padding: 0; border: 1px solid transparent; border-radius: var(--r-m); background: transparent; color: var(--text-dim); cursor: pointer; transition: background var(--t-fast), color var(--t-fast); }
 .bot-workspace-more { padding-bottom: 3px; font-size: 19px; line-height: 1; }
 .bot-workspace-home { padding: 13px 12px 18px; }
 .bot-workspace-identity { display: flex; align-items: center; gap: 7px; min-width: 0; }
 .bot-workspace-identity > div { flex: 1; min-width: 0; }
-.bot-workspace-identity h2 { display: flex; align-items: baseline; gap: 7px; margin: 0; font-size: 14px; overflow-wrap: anywhere; }
-.bot-workspace-identity h2 small { flex: none; color: var(--text-dim); font-weight: 400; font-size: 11px; }
-.bot-workspace-identity p { margin: 2px 0 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-dim); font-size: 12px; line-height: 1.4; }
+.bot-workspace-identity h2 { display: flex; align-items: baseline; gap: 7px; margin: 0; font-family: var(--font-display); font-size: var(--fs-title); font-weight: 650; letter-spacing: -.01em; overflow-wrap: anywhere; }
+.bot-workspace-identity h2 small { flex: none; color: var(--text-dim); font-weight: 400; font-size: var(--fs-cap); }
+.bot-workspace-identity p { margin: 2px 0 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-dim); font-size: var(--fs-sm); line-height: 1.4; }
 .bot-workspace-activity { margin-block: 17px 14px; }
-.bot-workspace-empty { display: grid; justify-items: center; gap: 6px; padding: 45px 4px 25px; text-align: center; font-size: 13px; }
+.bot-workspace-empty { display: grid; justify-items: center; gap: 6px; padding: 45px 4px 25px; text-align: center; font-size: var(--fs-body); }
 .bot-workspace-empty > svg, .bot-workspace-empty > p { color: var(--text-dim); }
 .bot-workspace-empty > svg { width: 21px; height: 21px; }
-.bot-workspace-empty > p { margin: 0; line-height: 1.6; font-size: 12px; }
+.bot-workspace-empty > p { margin: 0; line-height: 1.6; font-size: var(--fs-sm); }
 .bot-workspace-section { margin-top: 16px; }
-.bot-workspace-section > summary { display: flex; align-items: center; gap: 5px; width: fit-content; min-height: 25px; margin-bottom: 3px; color: var(--text-dim); list-style: none; font-size: 12px; cursor: pointer; }
+.bot-workspace-section > summary { display: flex; align-items: center; gap: 5px; width: fit-content; min-height: 25px; margin-bottom: 3px; color: var(--text-faint); list-style: none; font-size: var(--fs-cap); font-weight: 600; letter-spacing: var(--ls-label); cursor: pointer; }
 .bot-workspace-section > summary::-webkit-details-marker { display: none; }
-.bot-workspace-section > summary svg { width: 13px; height: 13px; }
+.bot-workspace-section > summary svg { width: 13px; height: 13px; transition: transform var(--t-base) var(--spring); }
 .bot-workspace-section:not([open]) > summary svg { transform: rotate(-90deg); }
-.bot-workspace-section > summary > span { color: var(--text-dim); font-variant-numeric: tabular-nums; }
-.bot-workspace-line, .bot-workspace-chat-row { display: flex; align-items: center; width: 100%; min-width: 0; gap: 7px; border: 1px solid transparent; border-radius: var(--r-m); background: transparent; color: var(--text); text-align: left; font: inherit; cursor: pointer; }
-.bot-workspace-line { min-height: 30px; padding: 4px 5px; font-size: 12px; }
+.bot-workspace-section > summary > span { color: var(--text-faint); font-weight: 400; font-variant-numeric: tabular-nums; }
+.bot-workspace-line, .bot-workspace-chat-row { display: flex; align-items: center; width: 100%; min-width: 0; gap: 7px; border: 1px solid transparent; border-radius: var(--r-m); background: transparent; color: var(--text); text-align: left; font: inherit; cursor: pointer; transition: background var(--t-fast), color var(--t-fast); }
+.bot-workspace-line { min-height: 30px; padding: 4px 5px; font-size: var(--fs-sm); }
 .bot-workspace-line svg, .bot-workspace-chat-row svg { flex: none; color: var(--text-dim); }
 .bot-workspace-line span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.bot-workspace-line small { flex: none; color: var(--text-dim); font-size: 11px; }
-.bot-workspace-line:hover:not(:disabled), .bot-workspace-chat-row:hover:not(:disabled) { background: var(--chip); }
+.bot-workspace-line small { flex: none; color: var(--text-dim); font-size: var(--fs-cap); }
+.bot-workspace-line:hover:not(:disabled), .bot-workspace-chat-row:hover:not(:disabled) { background: var(--hover); }
 .bot-workspace-line:disabled, .bot-workspace-chat-row:disabled { color: var(--text-dim); cursor: default; }
 .bot-workspace-connectors, .bot-workspace-chats, .bot-workspace-tickets { padding: 9px 9px 16px; }
 .bot-workspace-chat-tools { display: flex; align-items: stretch; gap: 5px; margin-bottom: 7px; }
@@ -41,59 +42,59 @@
 .bot-workspace-chat-tools > button svg { width: 13px; height: 13px; }
 .bot-workspace-chat-rows { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; }
 .bot-workspace-chat-row { min-height: 32px; padding: 4px 7px; }
-.bot-workspace-chat-row[aria-current="true"] { background: var(--chip); border-color: var(--border); }
-.bot-workspace-chat-row strong { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 650; }
-.bot-workspace-chat-row time { flex: none; color: var(--text-dim); font-size: 11px; }
+.bot-workspace-chat-row[aria-current="true"] { background: var(--selected); border-color: transparent; }
+.bot-workspace-chat-row strong { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-sm); font-weight: 600; }
+.bot-workspace-chat-row time { flex: none; color: var(--text-dim); font-size: var(--fs-cap); font-variant-numeric: tabular-nums; }
 .bot-share-download { text-decoration: none; display: inline-flex; align-items: center; }
 .bot-workspace-home-status { display: flex; flex-direction: column; align-items: center; padding-inline: 12px; text-align: center; }
 .bot-workspace-conversation > .taskpage .thread-col { min-width: 0; }
 .bot-workspace-chat-welcome .bot-chat-empty { padding-top: clamp(32px, 10vh, 95px); }
 
 @container (max-width: 500px) {
-  .bot-workspace-panel { position: absolute; z-index: 12; inset: 0 0 0 auto; width: min(350px, 92cqw); box-shadow: -8px 0 26px rgb(0 0 0 / .18); }
+  .bot-workspace-panel { position: absolute; z-index: 12; inset: 0 0 0 auto; width: min(350px, 92cqw); box-shadow: var(--shadow-float); }
 }
 
 .bot-workspace:has(.bot-workspace-tickets .plane-bot-job-page) > .bot-workspace-conversation { display: none; }
 .bot-workspace-panel:has(.plane-bot-job-page) { position: relative; flex: 1; width: auto; border-left: 0; box-shadow: none; }
-.bot-suggestion { display: grid; gap: 4px; margin-bottom: 6px; padding: 7px 8px; border: 1px solid var(--border); border-radius: var(--r-m); font-size: 12px; }
+.bot-suggestion { display: grid; gap: 4px; margin-bottom: 6px; padding: 7px 8px; border: 1px solid transparent; border-radius: var(--r-m); background: var(--fill-2); font-size: var(--fs-sm); }
 .bot-suggestion header { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .bot-suggestion header svg { flex: none; width: 13px; height: 13px; color: var(--primary); }
 .bot-suggestion header strong { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.bot-suggestion header time { flex: none; color: var(--text-dim); font-size: 11px; }
+.bot-suggestion header time { flex: none; color: var(--text-dim); font-size: var(--fs-cap); font-variant-numeric: tabular-nums; }
 .bot-suggestion p { margin: 0; color: var(--text-dim); white-space: pre-wrap; overflow-wrap: anywhere; }
 .bot-suggestion-links, .bot-item-links { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; }
-.bot-suggestion-action > summary { width: fit-content; color: var(--text-dim); font-size: 11px; cursor: pointer; }
-.bot-suggestion-action > p { margin-top: 2px; padding-left: 8px; border-left: 2px solid var(--border); color: var(--text); }
-.bot-suggestion-links code, .bot-suggestion-links .link-btn, .bot-item-links code, .bot-item-links .link-btn { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; text-align: left; }
+.bot-suggestion-action > summary { width: fit-content; color: var(--text-dim); font-size: var(--fs-cap); cursor: pointer; }
+.bot-suggestion-action > p { margin-top: 2px; padding-left: 8px; border-left: 1px solid var(--divider); color: var(--text); }
+.bot-suggestion-links code, .bot-suggestion-links .link-btn, .bot-item-links code, .bot-item-links .link-btn { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-cap); text-align: left; }
 .bot-suggestion-actions { display: flex; gap: 6px; margin-top: 2px; }
-/* Bot 事项 (2026-12-10): grouped by what the Bot needs from the person; needs-you is outlined so it is seen first. */
+/* Bot 事项 (2026-12-10): grouped by what the Bot needs from the person; needs-you gets an accent ring so it is seen first. */
 .bot-item-group { display: grid; gap: 6px; margin-bottom: 8px; }
-.bot-item-group > h4, .bot-item-closed > summary { display: flex; align-items: center; gap: 6px; margin: 0; color: var(--text-dim); font-size: 11px; font-weight: 600; }
+.bot-item-group > h4, .bot-item-closed > summary { display: flex; align-items: center; gap: 6px; margin: 0; color: var(--text-faint); font-size: var(--fs-cap); font-weight: 600; letter-spacing: var(--ls-label); }
 .bot-item-group > h4 > span, .bot-item-closed > summary > span { font-variant-numeric: tabular-nums; font-weight: 400; }
 .bot-item-closed > summary { cursor: pointer; }
-.bot-item { display: grid; gap: 4px; padding: 7px 8px; border: 1px solid var(--border); border-radius: var(--r-m); font-size: 12px; }
-.bot-item[data-status="needs_you"] { border-color: var(--primary); }
+.bot-item { display: grid; gap: 4px; padding: 7px 8px; border: 1px solid transparent; border-radius: var(--r-m); background: var(--panel); box-shadow: var(--shadow-card); font-size: var(--fs-sm); }
+.bot-item[data-status="needs_you"] { border-color: transparent; box-shadow: 0 0 0 1.5px var(--primary), var(--shadow-card); }
 .bot-item[data-status="done"], .bot-item[data-status="canceled"] { opacity: .75; }
 .bot-item header { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .bot-item header strong { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.bot-item-number, .bot-item header time { flex: none; color: var(--text-dim); font-size: 11px; font-variant-numeric: tabular-nums; }
-.bot-item-status { flex: none; padding: 0 5px; border-radius: 8px; background: var(--chip); color: var(--text-dim); font-size: 11px; }
-.bot-item[data-status="needs_you"] .bot-item-status { color: var(--primary); }
+.bot-item-number, .bot-item header time { flex: none; color: var(--text-dim); font-size: var(--fs-cap); font-variant-numeric: tabular-nums; }
+.bot-item-status { flex: none; padding: 0 6px; border-radius: 999px; background: var(--fill-2); color: var(--text-dim); font-size: 10.5px; font-weight: 600; line-height: 17px; }
+.bot-item[data-status="needs_you"] .bot-item-status { background: color-mix(in srgb, var(--primary) 14%, transparent); color: var(--primary); }
 .bot-item-line { display: flex; gap: 6px; margin: 0; color: var(--text-dim); overflow-wrap: anywhere; }
 .bot-item-line > span { flex: none; color: var(--text); }
 .bot-item-ask { display: grid; gap: 5px; }
 .bot-item-ask > p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .bot-item-options, .bot-item-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .bot-item-ask > button, .bot-item-note > button { justify-self: start; }
-.bot-item-ask textarea, .bot-item-note textarea { width: 100%; min-height: 0; resize: vertical; font-size: 12px; }
-.bot-item-more > summary { width: fit-content; color: var(--text-dim); font-size: 11px; cursor: pointer; }
+.bot-item-ask textarea, .bot-item-note textarea { width: 100%; min-height: 0; resize: vertical; font-size: var(--fs-sm); }
+.bot-item-more > summary { width: fit-content; color: var(--text-dim); font-size: var(--fs-cap); cursor: pointer; }
 .bot-item-more > summary > span { margin-left: 6px; }
 .bot-item-more[open] { display: grid; gap: 5px; }
 .bot-item-description { margin: 2px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .bot-item-comments { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
-.bot-item-comments li { padding-left: 8px; border-left: 2px solid var(--border); }
+.bot-item-comments li { padding-left: 8px; border-left: 2px solid var(--divider); }
 .bot-item-comments li[data-by="person"] { border-left-color: var(--primary); }
-.bot-item-comments li > span { color: var(--text-dim); font-size: 11px; }
+.bot-item-comments li > span { color: var(--text-dim); font-size: var(--fs-cap); }
 .bot-item-comments li > p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .bot-item-note { display: grid; gap: 4px; }
 .bot-item-paused { color: var(--text-dim); }

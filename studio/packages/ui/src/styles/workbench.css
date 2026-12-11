@@ -1,137 +1,87 @@
-/* Shared by the main workbench and its dialogs. The saved theme or system preference sets color-scheme on html. */
-/* Carbon & Indigo design tokens: neutral zinc surfaces with restrained indigo accents (both dark & light). */
+/* Shared by the main workbench and its dialogs. Colours, type and radii come from base.css (苹果方向, 2026-12-11); this
+   block keeps what only the workbench has, at body level so a skin (lib/skin.ts) that changes a base colour also
+   changes what is built from it. The saved theme or system preference sets color-scheme on html. */
 .studio-workbench {
-  --bg: light-dark(#f8f9fb, #040405);
-  --panel: light-dark(#ffffff, #0b0b0d);
-  --bg-header: light-dark(#f8f9fb, #040405);
-  --bg-nav: light-dark(#f2f3f7, #0a0a0c);
-  --panel-raised: light-dark(#f4f5f8, #111114);
-  --chip: light-dark(#eceef3, #151519);
-  --selected: light-dark(#e7ecfb, #181a24);
-  --border: light-dark(#e2e4ea, #1c1c21);
-  --border-strong: light-dark(#c8cdd8, #2a2a32);
-  --text: light-dark(#18181b, #f4f4f5);
-  --text-dim: light-dark(#52525b, #9b9ba4);
-  --text-faint: light-dark(#71717a, #6c6c75);
-  --primary: light-dark(#4361ee, #5b7cfa);
-  --primary-hover: light-dark(#3651d4, #7491ff);
-  --on-primary: #ffffff;
-  --action-fill: light-dark(#4361ee, #4f6ef7);
-  --action-fill-hover: light-dark(#3651d4, #637ff9);
-  --completed-text: light-dark(#6d28d9, #a78bfa);
-  --tint: light-dark(#eef2ff, #111424);
-  --tint-strong: light-dark(#e0e7ff, #191f38);
-  --selection: var(--selected);
-  --divider: var(--border);
-  --attention: light-dark(#b45309, #f59e0b);
-  --attention-bg: light-dark(#fef3c7, #22190a);
-  --attention-border: light-dark(#fcd34d, #523b14);
-  --running: light-dark(#10b981, #34d399);
-  --running-text: light-dark(#059669, #6ee7b7);
-  --canvas-bg: light-dark(#f4f5f8, #000000);
-  --canvas-dot: light-dark(#d1d5db, #1c1c22);
-  --group-bg: light-dark(rgba(244, 245, 248, 0.78), rgba(14, 14, 17, 0.82));
-  --group-bar: light-dark(#eceef3, #141418);
-  --group-border: var(--border-strong);
-  --panel-float: var(--panel);
+  --action-fill: light-dark(#007aff, #0a84ff);
+  --action-fill-hover: light-dark(#0a6fe0, #2b91ff);
+  --completed-text: light-dark(#8944ab, #bf5af2);
   --edge: var(--text-dim);
-  --menu-bg: light-dark(#ffffff, #101013);
-  --menu-hover: var(--chip);
   --chat-brand: var(--primary);
   --chat-brand-dim: var(--primary-hover);
-  --chat-bubble: var(--selected);
+  --chat-bubble: light-dark(#f0f0f3, #2c2c2f);
   --chat-label: var(--text);
   --chat-dim: var(--text-dim);
   --chat-caption: var(--text-faint);
   --chat-input-bg: var(--panel);
   --chat-input-border: var(--border-strong);
-  --font-display: var(--font-ui);
-  --r-s: 4px;
-  --r-m: 7px;
-  --r-l: 10px;
-  --r-btn: 7px;
 }
 .studio-workbench .thread-col {
-  background: light-dark(var(--panel), #000000);
-  --chat-file-link: light-dark(#0e7c8a, #68d8e5);
+  background: var(--panel);
+  --chat-file-link: light-dark(#0b7285, #64d2ff);
 }
-.studio-workbench .thread-col .msg-agent { color: light-dark(var(--chat-label), #dcdcdc); }
-.studio-workbench .thread-col .msg-agent .md-code:not(a *) {
-  background: light-dark(var(--chat-code-bg), #181818);
-  border-color: light-dark(var(--chat-hairline), transparent);
-  color: light-dark(var(--chat-label), #f5f5f5);
-}
-.studio-workbench .thread-col .msg-agent .md-table :is(th, td) {
-  border-color: light-dark(var(--chat-hairline), #0c0c0c);
-}
-.studio-workbench .thread-col .msg-agent .md-table th {
-  background: light-dark(var(--chat-code-banner), transparent);
-}
-/* The message bubble uses --selected already, so text selection needs its own colour. */
-.studio-workbench .thread ::selection { background: light-dark(#c7d2fe, #374999); color: light-dark(#18181b, #ffffff); }
-.studio-workbench .btn-primary { background: var(--action-fill); color: var(--on-primary); border-color: var(--action-fill); }
-.studio-workbench .btn-primary:hover:not(:disabled) { background: var(--action-fill-hover); border-color: var(--action-fill-hover); }
+/* In the conversation the highlight is a step darker in light mode, so it stands out on the grey bubble too. */
+.studio-workbench .thread ::selection { background: light-dark(#9cc3f5, #3f638b); color: var(--text); }
+.studio-workbench .btn-primary { background: var(--action-fill); color: var(--on-primary); border-color: transparent; }
+.studio-workbench .btn-primary:hover:not(:disabled) { background: var(--action-fill-hover); border-color: transparent; }
 .studio-workbench :is(.topbar, .column-head) { border-bottom-color: var(--border); }
-.studio-workbench :is(.view-tab[aria-current="page"], .settings-tab[aria-selected="true"]) { color: var(--primary); }
-.studio-workbench .column-count { color: var(--text-dim); }
+.studio-workbench .column-count { color: var(--text-faint); }
 .studio-workbench [data-column="doing"] .column-name { color: var(--primary); }
 .studio-workbench [data-column="review"] .column-name { color: var(--attention); }
 .studio-workbench [data-column="done"] .column-name { color: var(--completed-text); }
-.studio-workbench .card:hover { border-color: var(--primary); background: var(--tint); }
 @media (prefers-reduced-motion: no-preference) {
-  .studio-workbench :is(.card, .nav-row, .canvas-card) { transition: background-color 150ms ease-out, border-color 150ms ease-out; }
+  .studio-workbench :is(.card, .nav-row, .canvas-card) { transition: background-color var(--t-fast) var(--ease-out), border-color var(--t-fast) var(--ease-out), box-shadow var(--t-base) var(--ease-out), transform var(--t-base) var(--spring); }
 }
 
-.studio-workbench .brand:has(.wb-brand-mark) { padding-inline: 6px; gap: 11px; }
-.studio-workbench :is(.brand:has(.wb-brand-mark) .brand-name, .wb-nav-link, .wb-search-tools button, .wb-search-tools input, .board-toggle, .wb-shortcuts) { font-family: "Segoe UI", "Microsoft YaHei UI", sans-serif; }
-.wb-brand-mark { width: 31px; height: 31px; padding: 6px; border-radius: 9px; background: var(--action-fill); color: var(--on-primary); }
-.wb-nav-link { width: 100%; height: 38px; display: flex; align-items: center; gap: 11px; padding: 0 11px; border: 0; border-radius: 9px; background: transparent; color: var(--text-dim); font-size: 13px; text-align: left; cursor: pointer; }
-.wb-nav-link:hover, .wb-bell:hover, .wb-theme:hover { background: var(--selected); }
-.wb-nav-link svg, .wb-bell svg, .studio-workbench .board-toggle svg { flex: none; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round; }
-.wb-search-tools { display: flex; min-width: 0; align-items: center; gap: 8px; }
-.wb-search-tools .search-box { width: 220px; min-width: 115px; background: light-dark(#ffffff, #141418); border-color: var(--border); border-radius: 8px; }
-.wb-search-tools .search-box:focus-within { border-color: var(--primary); }
-.wb-search-tools .search-input { font-size: 12px; }
-.wb-search-tools .search-kbd { border: 0; background: var(--selected); }
-.wb-bell, .wb-theme, .studio-workbench .board-toggle { height: var(--ctl); padding: 0 10px; display: inline-flex; align-items: center; justify-content: center; gap: 8px; white-space: nowrap; cursor: pointer; background: transparent; color: var(--text-dim); border: 1px solid var(--border); border-radius: 8px; font-size: 12px; }
-.wb-bell { width: 34px; flex: none; padding: 0; }
-.wb-bell[aria-expanded="true"] { border-color: var(--primary); color: var(--primary); }
-.wb-theme { color: var(--text); border-color: var(--text-dim); }
+/* The mark: a small rounded tile in the accent, as in the prototype. */
+.wb-brand-mark { width: 24px; height: 24px; padding: 4px; border-radius: 6px; background: linear-gradient(145deg, color-mix(in srgb, var(--action-fill) 78%, #fff), var(--action-fill)); color: var(--on-primary); box-shadow: inset 0 0 0 .5px rgba(255, 255, 255, .3), 0 1px 2px rgba(0, 0, 0, .2); }
+.wb-nav-link { width: 100%; height: 30px; display: flex; align-items: center; gap: 9px; padding: 0 8px; border: 0; border-radius: var(--r-m); background: transparent; color: var(--text-dim); font-size: var(--fs-body); text-align: left; cursor: pointer; }
+.wb-nav-link:hover { background: var(--hover); color: var(--text); }
+.wb-nav-link svg, .wb-bell svg, .wb-theme svg, .studio-workbench .board-toggle svg { flex: none; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+/* Search, notifications and the theme switch: a search pill and two icon buttons. */
+.wb-search-tools { display: flex; min-width: 0; align-items: center; gap: 2px; }
+.wb-search-tools .search-box { width: 200px; min-width: 110px; margin-right: 4px; border: 0; border-radius: var(--r-m); background: var(--fill-2); transition: background var(--t-fast), box-shadow var(--t-fast), width var(--t-base) var(--ease-out); }
+.wb-search-tools .search-box:hover { background: var(--fill); }
+.wb-search-tools .search-box:focus-within { background: var(--panel); box-shadow: 0 0 0 3px var(--focus-ring), 0 0 0 .5px var(--primary); }
+.wb-search-tools .search-input { font-size: var(--fs-sm); }
+.wb-search-tools .search-input:focus-visible { outline: none; }
+.wb-search-tools .search-kbd { border: 0; background: var(--panel); box-shadow: 0 0 0 .5px var(--border-strong); }
+.wb-bell, .wb-theme { position: relative; width: var(--ctl); height: var(--ctl); flex: none; padding: 0; display: inline-grid; place-items: center; border: 0; border-radius: var(--r-m); background: transparent; color: var(--text-dim); cursor: pointer; transition: background var(--t-fast), color var(--t-fast), transform var(--t-fast); }
+.wb-bell:hover, .wb-theme:hover { background: var(--hover); color: var(--text); }
+.wb-bell:active, .wb-theme:active { transform: scale(.94); }
+.wb-bell[aria-expanded="true"] { background: var(--fill); color: var(--primary); }
+.wb-theme .theme-sun { display: none; }
+.wb-theme[aria-pressed="true"] .theme-sun { display: block; }
+.wb-theme[aria-pressed="true"] .theme-moon { display: none; }
+.studio-workbench .board-toggle { height: var(--ctl-s); padding: 0 9px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; white-space: nowrap; cursor: pointer; background: var(--fill-2); color: var(--text-dim); border: 0; border-radius: var(--r-s); font-size: var(--fs-sm); font-weight: 500; }
+.studio-workbench .board-toggle:hover { background: var(--fill); color: var(--text); }
 .viewbar > .btn-primary { flex: none; white-space: nowrap; }
-@container workbench-main (max-width: 600px) {
-  .viewbar { gap: 8px; padding-inline: 12px; }
-  .viewbar .view-tabs { flex: none; white-space: nowrap; }
-  .viewbar .search-box { min-width: 64px; }
-  .viewbar .search-kbd { display: none; }
-}
-@container workbench-main (max-width: 425px) {
-  .viewbar { flex-wrap: wrap; }
-}
 .studio-workbench .board-tools { position: relative; height: calc(var(--fs-cap) * var(--lh)); }
 .studio-workbench .board-toggle { position: absolute; right: 0; top: 50%; transform: translateY(-50%); }
 /* Keep the original checkbox and its keyboard behaviour; the whole label is its hit area. */
 .studio-workbench .board-toggle input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
-.studio-workbench .board-toggle:has(:checked) { color: var(--primary); border-color: var(--primary); }
-.studio-workbench .board-toggle:has(:focus-visible), .studio-workbench .board .card:focus { outline: 2px solid var(--primary); outline-offset: -2px; }
-.wb-shortcuts { position: fixed; inset: auto; width: min(302px, calc(100vw - 24px)); max-height: 60vh; overflow: auto; margin: 0; padding: 7px; border: 1px solid var(--border); border-radius: 9px; background: var(--panel); color: var(--text); box-shadow: 0 8px 24px var(--shadow-soft); }
-.wb-shortcuts.beside { position-area: right span-bottom; align-self: start; justify-self: start; margin-left: 19px; }
-.wb-shortcuts.below { position-area: bottom span-left; align-self: start; justify-self: end; margin-top: 6px; }
-.wb-shortcuts h2, .wb-shortcuts p { margin: 0; padding: 7px 8px; font-size: 12px; color: var(--text-dim); }
-.wb-shortcuts button { display: block; width: 100%; text-align: left; border: 0; border-radius: 6px; padding: 8px; background: transparent; color: var(--text); font-size: 13px; cursor: pointer; }
+.studio-workbench .board-toggle:has(:checked) { color: var(--primary); background: color-mix(in srgb, var(--primary) 14%, transparent); }
+.studio-workbench .board-toggle:has(:focus-visible) { outline: 3px solid var(--focus-ring); outline-offset: 1px; }
+.studio-workbench .board .card:focus-visible { outline: 3px solid var(--focus-ring); outline-offset: 1px; }
+.wb-shortcuts { position: fixed; inset: auto; width: min(302px, calc(100vw - 24px)); max-height: 60vh; overflow: auto; margin: 0; padding: 6px; border: 0; border-radius: var(--r-xl); background: var(--menu-bg); color: var(--text); box-shadow: var(--shadow-float); }
+.wb-shortcuts.beside { position-area: right span-bottom; align-self: start; justify-self: start; margin-left: 12px; transform-origin: top left; }
+.wb-shortcuts.below { position-area: bottom span-left; align-self: start; justify-self: end; margin-top: 6px; transform-origin: top right; }
+.wb-shortcuts h2, .wb-shortcuts p { margin: 0; padding: 6px 8px; font-size: var(--fs-cap); font-weight: 600; color: var(--text-faint); }
+.wb-shortcuts p { font-weight: 400; font-size: var(--fs-sm); }
+.wb-shortcuts button { display: block; width: 100%; text-align: left; border: 0; border-radius: var(--r-m); padding: 7px 8px; background: transparent; color: var(--text); font-size: var(--fs-body); cursor: pointer; }
 .wb-shortcuts strong, .wb-shortcuts small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.wb-shortcuts small { margin-top: 3px; color: var(--text-dim); }
-.wb-shortcuts button:hover, .wb-shortcuts button:focus-visible { background: var(--selected); }
-@media (max-width: 1020px) { .wb-search-tools .search-box { width: 170px; } }
+.wb-shortcuts strong { font-weight: 500; }
+.wb-shortcuts small { margin-top: 2px; color: var(--text-faint); font-size: var(--fs-cap); }
+.wb-shortcuts button:hover, .wb-shortcuts button:focus-visible { background: var(--menu-hover); outline: none; }
+@media (max-width: 1020px) { .wb-search-tools .search-box { width: 160px; } }
 @media (prefers-reduced-motion: no-preference) {
-  .wb-shortcuts:popover-open { animation: wb-menu-open 130ms ease-out; }
-  .wb-nav-link, .studio-workbench .board-toggle { transition: background-color 120ms ease, color 120ms ease; }
-  @keyframes wb-menu-open { from { opacity: .6; } }
+  .wb-shortcuts:popover-open { animation: wb-pop-in var(--t-base) var(--spring); }
+  .wb-nav-link, .studio-workbench .board-toggle { transition: background-color var(--t-fast) ease, color var(--t-fast) ease; }
 }
 
 /* Bottom toolbars: keep the input's resources and options together and let the send controls wrap as one unit. */
-.studio-workbench .composer-card { border: 1px solid var(--border); border-radius: 12px; background: var(--panel); box-shadow: 0 3px 12px var(--shadow-soft); }
-.studio-workbench .draft-page .draft-composer { border: 1px solid var(--border-strong); border-radius: 16px; background: var(--panel); box-shadow: 0 10px 30px var(--shadow-soft); }
-.studio-workbench :is(.composer-card,.draft-page .draft-composer):focus-within { border-color: var(--primary); }
+.studio-workbench .composer-card { border: 1px solid transparent; border-radius: var(--r-xl); background: var(--panel); box-shadow: var(--shadow-card), 0 8px 24px -12px var(--shadow); }
+.studio-workbench .draft-page .draft-composer { border: 1px solid transparent; border-radius: 16px; background: var(--panel); box-shadow: var(--shadow-card), 0 14px 36px -14px var(--shadow); }
+.studio-workbench :is(.composer-card,.draft-page .draft-composer):focus-within { border-color: color-mix(in srgb, var(--primary) 55%, transparent); box-shadow: 0 0 0 3px var(--focus-ring), 0 8px 24px -12px var(--shadow); }
 .studio-workbench .composer-card { padding-top: 4px; }
 .studio-workbench .composer-card > .chat-input .resource-input { min-height: 76px; padding: 12px 16px 8px; }
 .studio-workbench .draft-page .draft-composer .resource-input { min-height: 126px; padding: 16px 18px 10px; }
@@ -145,10 +95,10 @@
 .studio-workbench .chat-send-actions .send:not(:disabled) { background: var(--action-fill); color: var(--on-primary); }
 .studio-workbench .draft-tools { border-top: 0; gap: 4px; padding: 0; }
 .studio-workbench .draft-tools .draft-worktree-btn { margin-left: 0; }
-.composer-more, .composer-permission { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; height: 28px; border: 0; border-radius: 6px; padding: 0 6px; background: transparent; color: var(--text-dim); font: inherit; font-size: 12px; }
+.composer-more, .composer-permission { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; height: 28px; border: 0; border-radius: var(--r-m); padding: 0 6px; background: transparent; color: var(--text-dim); font: inherit; font-size: 12px; }
 .composer-more.icon-only { width: 28px; justify-content: center; padding: 0; }
 .composer-more, .composer-permission select { cursor: pointer; }
-.composer-more:hover, .composer-more[aria-expanded="true"] { background: var(--chip); color: var(--text); }
+.composer-more:hover, .composer-more[aria-expanded="true"] { background: var(--hover); color: var(--text); }
 .draft-tools .composer-more:not(.icon-only) { margin-left: auto; }
 .composer-permission select { min-width: 0; max-width: 100%; background: transparent; color: inherit; border: 0; font: inherit; }
 .composer-permission option { background: var(--panel); color: var(--text); }
@@ -161,6 +111,6 @@
 .draft-model-picker { max-height: min(32vh, 280px); overflow: auto; }
 .studio-workbench .draft-actions { flex-wrap: nowrap; border-top: 0; padding: 0; }
 @media (prefers-reduced-motion: no-preference) {
-  .composer-extra:not([hidden]) { animation: wb-menu-open 150ms ease-out; }
-  .studio-workbench :is(.composer-card,.draft-composer) { transition: border-color 140ms ease-out; }
+  .composer-extra:not([hidden]) { animation: wb-fade-in var(--t-base) var(--ease-out); }
+  .studio-workbench :is(.composer-card,.draft-composer) { transition: border-color var(--t-fast) var(--ease-out), box-shadow var(--t-base) var(--ease-out); }
 }

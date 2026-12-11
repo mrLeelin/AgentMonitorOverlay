@@ -1,4 +1,5 @@
-import { useState, type DragEvent, type MouseEvent, type ReactNode } from "react";
+import { useRef, useState, type DragEvent, type MouseEvent, type ReactNode } from "react";
+import { useSelectionPill } from "../lib/selectionPill.js";
 import { projectWorkspaces, type ModelProfile, type Session, type Task, type Topic, type Workspace } from "@amo-studio/protocol";
 import { call, HostApiError, type HostLink } from "../host/client.js";
 import { togglePin, usePins, type PinKind } from "../lib/pins.js";
@@ -10,7 +11,7 @@ import { KindIcon } from "./KindIcon.js";
 import { BoardGlyph } from "../shell/WorkbenchShortcuts.js";
 import { IconAgent, IconChevronDown, IconChevronRight, IconPlus } from "../chat/icons.js";
 import { AgentInboxNav } from "./AgentInboxNav.js";
-import { BotsNav, type BotsNavActions } from "../bots/BotsNav.js";
+import { BotsNav, BotsRail, type BotsNavActions } from "../bots/BotsNav.js";
 import { GroupItems, ProjectReviewMenu, type MenuGroups, type ProjectMenuAt } from "../gitreview/ProjectReviewMenu.js";
 import { ConfirmDialog } from "../lib/ConfirmDialog.js";
 import { CreateProjectDialog, registerProject } from "./CreateProjectDialog.js";
@@ -30,6 +31,7 @@ import { readStored, writeStored, readStoredJson, writeStoredJson } from "../lib
 const NAV_FOLD_KEY = "amo.navCollapsed";
 const readNavFolded = (): boolean => readStored(NAV_FOLD_KEY) === "1";
 import { showToast } from "../lib/toast.js";
+import { useWidthFold } from "../lib/widthFold.js";
 import { useWaitingQuestions } from "../canvas/useCallouts.js";
 import { dragHasFiles, pathOfFile } from "../attach/useAttachments.js";
 
@@ -47,6 +49,8 @@ const GROUP_FOLD_KEY = "amo.navGroupsFolded";
 
 interface ScopeNavProps {
   link: HostLink;
+  /** The app's mark and name at the column's top (苹果方向: the column runs the window's full height; it drags the window). */
+  brand?: ReactNode;
   workspaces: readonly Workspace[];
   topics: readonly Topic[];
   tasks: readonly Task[];
@@ -87,7 +91,7 @@ function readFolded(): Record<PinKind, boolean> {
  * pinned (they come first, here and wherever they are picked) and each section folds down to its pinned entries. The
  * lists scroll between the fixed top and the Host / usage footer.
  */
-export function ScopeNav({ link, workspaces, topics, tasks, sessions = [], profiles, scope, live, onScope, activeSession, onSettings, onOpenWorktrees, teamBoard, bots, shortcuts, railShortcuts, panorama }: ScopeNavProps) {
+export function ScopeNav({ link, brand, workspaces, topics, tasks, sessions = [], profiles, scope, live, onScope, activeSession, onSettings, onOpenWorktrees, teamBoard, bots, shortcuts, railShortcuts, panorama }: ScopeNavProps) {
   const [adding, setAdding] = useState(false);
   const [newTopic, setNewTopic] = useState(false);
   const [error, setError] = useState("");
@@ -101,15 +105,21 @@ export function ScopeNav({ link, workspaces, topics, tasks, sessions = [], profi
   const [archiveBusy, setArchiveBusy] = useState(false);
   const [editing, setEditing] = useState<string | null>(null);
   const [editingTopicId, setEditingTopic] = useState<string | null>(null);
-  const [collapsed, setCollapsedState] = useState(readNavFolded);
+  const [chosenCollapsed, setCollapsedState] = useState(readNavFolded);
+  // Under 1000px the column folds to its icons on its own (lib/widthFold.ts).
+  const [collapsed, choseCollapsed] = useWidthFold(chosenCollapsed, 1000);
   const settingsTitle = "设置：界面主题、公共目录、模型、便签、功能、数据管理";
   // The column's width, dragged at its right edge (2026-10-15); it also lines up the brand in the title bar.
-  const navW = useDragWidth("amo.navWidth", 224, 180, 420);
+  const navW = useDragWidth("amo.navWidth", 236, 180, 420);
   useNavWidthVar(navW.width, !collapsed);
   const setCollapsed = (on: boolean) => {
+    choseCollapsed(on);
     setCollapsedState(on);
     writeStored(NAV_FOLD_KEY, on ? "1" : "0");
   };
+  // 苹果方向: one selection block slides between the rows of each list (lib/selectionPill.ts).
+  const navRef = useRef<HTMLElement>(null);
+  useSelectionPill(navRef, ".nav-top, .nav-scroll", '.nav-row[aria-current="true"]', [collapsed]);
   const editingWs = editing ? workspaces.find((w) => w.id === editing) : undefined;
   const editingTopic = editingTopicId ? topics.find((t) => t.id === editingTopicId) : undefined;
   const pins = usePins();
@@ -439,7 +449,8 @@ export function ScopeNav({ link, workspaces, topics, tasks, sessions = [], profi
   if (collapsed)
     return (
       <>
-      <nav className="scope-nav collapsed" aria-label="范围">
+      <nav className="scope-nav collapsed" aria-label="范围" ref={navRef}>
+        {brand && <div className="nav-brand">{brand}</div>}
         {teamButton}
         <button
           type="button"
@@ -484,6 +495,10 @@ export function ScopeNav({ link, workspaces, topics, tasks, sessions = [], profi
           <NavKindIcon kind="topic" />
           {waiting.topic.size > 0 && <span className="nav-rail-dot attention" aria-hidden="true" />}
         </button>
+        {bots && <>
+          <div className="nav-rail-sep" aria-hidden="true" />
+          <BotsRail link={link} tasks={tasks} sessions={sessions} nav={bots} />
+        </>}
         <span className="spacer" />
         <div className="nav-rail-foot">
           <UsageFooter link={link} live={live} sessions={sessions} rail />
@@ -526,7 +541,8 @@ export function ScopeNav({ link, workspaces, topics, tasks, sessions = [], profi
 
   return (
     <>
-    <nav className="scope-nav" aria-label="范围">
+    <nav className="scope-nav" aria-label="范围" ref={navRef}>
+      {brand && <div className="nav-brand">{brand}</div>}
       <div className="nav-top">
         {teamButton}
         <button type="button" className="nav-row nav-shortcut" data-testid="scope-all" aria-label="全部任务" aria-current={scope.kind === "all" && !teamBoard?.open && !panorama?.current && !bots?.current} onClick={() => onScope({ kind: "all" })}>

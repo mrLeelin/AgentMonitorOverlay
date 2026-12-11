@@ -15,6 +15,7 @@
   font: inherit;
   font-weight: 600;
   cursor: pointer;
+  transition: color var(--t-fast);
 }
 .create-project-folder-link svg { width: 14px; height: 14px; }
 .create-project-folder-link:hover:not([aria-disabled="true"]) { color: var(--primary-hover); text-decoration: underline; }

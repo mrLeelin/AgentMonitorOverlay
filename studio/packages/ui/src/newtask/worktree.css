@@ -15,41 +15,41 @@
   gap: 12px;
 }
 @position-try --worktree-fit-window { inset-block: 8px; align-self: center; }
-.worktree-settings { display: grid; gap: 3px; padding: 4px; border: 1px solid var(--border); border-radius: var(--r-l); background: var(--panel-raised); }
-.worktree-branches { min-width: 0; margin: 0 0 2px; padding: 3px 4px 6px; border: 0; border-bottom: 1px solid var(--border); }
+.worktree-settings { display: grid; gap: 3px; padding: 4px; border: 0; border-radius: var(--r-l); background: var(--fill-2); }
+.worktree-branches { min-width: 0; margin: 0 0 2px; padding: 3px 4px 6px; border: 0; border-bottom: 1px solid var(--divider); }
 .worktree-branches legend { margin: 0 4px; padding: 3px 0; font-size: var(--fs-cap); color: var(--text-dim); }
 .worktree-branch-list { max-height: min(210px, 35vh); overflow: auto; }
-.worktree-branch-option { position: relative; display: grid; grid-template-columns: 16px minmax(0, 1fr) 16px; align-items: center; min-height: 30px; gap: 8px; padding: 0 5px; border-radius: 5px; color: var(--text-dim); cursor: pointer; }
-.worktree-branch-option:hover, .worktree-branch-option:focus-within { background: var(--chip); color: var(--text); }
-.worktree-branch-option:has(:checked) { background: var(--chip); color: var(--text); }
-.worktree-branch-option:has(:focus-visible) { outline: 1px solid var(--primary); outline-offset: -1px; }
+.worktree-branch-option { position: relative; display: grid; grid-template-columns: 16px minmax(0, 1fr) 16px; align-items: center; min-height: 30px; gap: 8px; padding: 0 5px; border-radius: var(--r-s); color: var(--text-dim); cursor: pointer; transition: background var(--t-fast); }
+.worktree-branch-option:hover, .worktree-branch-option:focus-within { background: var(--hover); color: var(--text); }
+.worktree-branch-option:has(:checked) { background: var(--selected); color: var(--text); }
+.worktree-branch-option:has(:focus-visible) { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
 .worktree-branch-option input { position: absolute; width: 1px; height: 1px; opacity: 0; }
 .worktree-branch-option span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.worktree-row { display: grid; grid-template-columns: 16px auto minmax(0, 1fr); align-items: center; gap: 8px; min-height: 36px; padding: 0 8px; border-radius: 6px; }
+.worktree-row { display: grid; grid-template-columns: 16px auto minmax(0, 1fr); align-items: center; gap: 8px; min-height: 36px; padding: 0 8px; border-radius: var(--r-m); }
 .worktree-row > svg { color: var(--text-dim); }
-.worktree-row select { min-width: 0; max-width: 100%; justify-self: end; padding: 4px 6px; border: 1px solid var(--border-strong); border-radius: 5px; background: var(--panel); color: var(--text); font: inherit; text-overflow: ellipsis; }
-.worktree-branch-trigger { display: flex; align-items: center; justify-content: space-between; min-width: 0; gap: 8px; padding: 4px 6px; border: 1px solid var(--border-strong); border-radius: 5px; background: var(--panel); color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.worktree-row select { min-width: 0; max-width: 100%; justify-self: end; padding: 4px 6px; border: 1px solid var(--border-strong); border-radius: var(--r-m); background: var(--panel); color: var(--text); font: inherit; text-overflow: ellipsis; }
+.worktree-branch-trigger { display: flex; align-items: center; justify-content: space-between; min-width: 0; gap: 8px; padding: 4px 6px; border: 1px solid var(--border-strong); border-radius: var(--r-m); background: var(--panel); color: var(--text); font: inherit; text-align: left; cursor: pointer; transition: border-color var(--t-fast), box-shadow var(--t-fast); }
 .worktree-branch-trigger span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .worktree-branch-trigger svg { flex: none; color: var(--text-dim); }
-.worktree-branch-trigger[aria-expanded="true"] { border-color: var(--primary); }
+.worktree-branch-trigger[aria-expanded="true"] { border-color: color-mix(in srgb, var(--primary) 60%, transparent); box-shadow: 0 0 0 3px var(--focus-ring); }
 .worktree-branch-picker {
   position: fixed; inset: auto; position-area: top center; position-try-fallbacks: flip-block;
-  width: anchor-size(width); margin: 4px 0; padding: 5px; border: 1px solid var(--border-strong); border-radius: var(--r-l);
-  background: var(--panel-raised); color: var(--text); box-shadow: 0 8px 22px var(--shadow);
+  width: anchor-size(width); margin: 4px 0; padding: 5px; border: 0; border-radius: var(--r-xl);
+  background: var(--menu-bg); color: var(--text); box-shadow: var(--shadow-float);
 }
-.worktree-branch-search { display: flex; align-items: center; gap: 7px; margin-bottom: 4px; padding: 0 7px; border: 1px solid var(--border-strong); border-radius: 5px; background: var(--panel); color: var(--text-dim); }
-.worktree-branch-search:focus-within { border-color: var(--primary); }
+.worktree-branch-search { display: flex; align-items: center; gap: 7px; margin-bottom: 4px; padding: 0 7px; border: 0; border-radius: var(--r-m); background: var(--fill-2); color: var(--text-dim); transition: background var(--t-fast), box-shadow var(--t-fast); }
+.worktree-branch-search:focus-within { background: var(--panel); box-shadow: 0 0 0 3px var(--focus-ring); }
 .worktree-branch-search svg { flex: none; }
 .worktree-branch-search input { width: 100%; min-width: 0; padding: 6px 0; border: 0; outline: none; background: transparent; color: var(--text); font: inherit; }
 .worktree-branch-picker .worktree-branch-list { max-height: min(240px, 34vh); overscroll-behavior: contain; }
 .worktree-branch-picker .worktree-branch-option { width: 100%; border: 0; background: transparent; color: var(--text); font: inherit; text-align: left; }
-.worktree-branch-picker .worktree-branch-option[data-active="true"], .worktree-branch-picker .worktree-branch-option:hover { background: var(--chip); }
+.worktree-branch-picker .worktree-branch-option[data-active="true"], .worktree-branch-picker .worktree-branch-option:hover { background: var(--menu-hover); }
 .worktree-branch-option[aria-selected="true"] svg:last-child { color: var(--primary); }
 .worktree-branch-empty { padding: 8px 5px; color: var(--text-dim); }
 .worktree-value { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: right; color: var(--text-dim); }
-.worktree-switch { appearance: none; display: flex; align-items: center; justify-self: end; width: 32px; height: 18px; padding: 2px; border-radius: 10px; border: 1px solid var(--border-strong); background: var(--chip); cursor: pointer; }
+.worktree-switch { appearance: none; display: flex; align-items: center; justify-self: end; width: 32px; height: 18px; padding: 2px; border-radius: 10px; border: 1px solid transparent; background: var(--fill); cursor: pointer; transition: background var(--t-fast); }
 .worktree-switch::before { content: ""; width: 12px; height: 12px; border-radius: 50%; background: var(--text-dim); }
-.worktree-switch:checked { justify-content: end; background: var(--primary); border-color: var(--primary); }
+.worktree-switch:checked { justify-content: end; background: var(--running); border-color: transparent; }
 .worktree-switch:checked::before { background: var(--on-primary); }
 .worktree-switch:disabled { opacity: .5; cursor: default; }
 .worktree-hint, .worktree-error { font-size: var(--fs-cap); line-height: 1.5; overflow-wrap: anywhere; }

@@ -4,7 +4,7 @@
 /* ---- links ---- */
 .file-link { cursor: pointer; color: inherit; text-decoration: underline dotted; text-decoration-color: var(--chat-dim, var(--text-dim)); text-underline-offset: 3px; }
 .file-link:hover { text-decoration-style: solid; text-decoration-color: currentColor; }
-.file-link:focus-visible { outline: 2px solid var(--attention); outline-offset: 1px; border-radius: 3px; }
+.file-link:focus-visible { outline: 3px solid var(--focus-ring); outline-offset: 1px; border-radius: var(--r-s); }
 .file-link-icon { display: inline-block; flex: none; vertical-align: -2px; margin-right: 3px; color: var(--chat-file-icon, var(--chat-dim, var(--text-dim))); }
 /* 2026-12-07: conversation file resources follow t3Code style — inline icon, coloured name and underline without a code box. */
 a.file-link-code { text-decoration: none; color: var(--chat-file-link, var(--chat-brand, var(--primary))); }
@@ -13,7 +13,7 @@ a.file-link-code:hover .md-code { background: none; text-decoration-color: curre
 a.file-link.md-link { color: var(--chat-file-link, var(--chat-brand, var(--primary))); text-decoration: underline; text-decoration-style: solid; text-decoration-color: color-mix(in srgb, currentColor 45%, transparent); text-underline-offset: 3px; text-decoration-thickness: 1px; }
 a.file-link.md-link:hover { text-decoration-color: currentColor; }
 a.file-link.file-chip { text-decoration: none; }
-a.file-link.file-chip:hover { border-color: var(--border-strong); }
+a.file-link.file-chip:hover { background: var(--fill); }
 a.file-link.file-chip:hover .file-chip-name { text-decoration: underline; text-underline-offset: 3px; }
 .attach-tray .file-link { text-decoration: none; }
 .attach-tray .file-link:hover .file-chip-name { text-decoration: underline; text-underline-offset: 3px; }
@@ -23,29 +23,29 @@ a.file-link.file-chip:hover .file-chip-name { text-decoration: underline; text-u
 .pr-diff-path .file-link:hover { text-decoration: underline; text-underline-offset: 3px; }
 
 /* ---- the quick look ---- */
-.file-preview { position: relative; flex: 0 0 auto; min-width: 320px; max-width: calc(100vw - 420px); display: flex; flex-direction: column; min-height: 0; border-left: 1px solid var(--border); background: var(--panel-raised); }
+.file-preview { position: relative; flex: 0 0 auto; min-width: 320px; max-width: calc(100vw - 420px); display: flex; flex-direction: column; min-height: 0; border-left: 1px solid var(--divider); background: var(--panel-raised); }
 /* It takes the task page's right column while open. */
 .file-preview ~ .task-sidebar { display: none; }
 .fp-resize { position: absolute; left: -3px; top: 0; bottom: 0; width: 6px; cursor: col-resize; z-index: 2; }
 .fp-resize:hover, .fp-resize:active { background: var(--resize); }
 .fp-head { display: flex; align-items: flex-start; gap: 8px; padding: 12px 10px 2px 14px; }
 .fp-title { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
-.fp-name { font-family: var(--font-code); font-size: 13px; font-weight: 600; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fp-name { font-family: var(--font-code); font-size: var(--fs-body); font-weight: 600; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fp-line-no { font-weight: 400; color: var(--text-dim); }
-.fp-dir { font-size: 11.5px; color: var(--text-faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
+.fp-dir { font-size: var(--fs-cap); color: var(--text-faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
 .fp-close { flex: none; width: 26px; height: 26px; font-size: 18px; line-height: 1; }
-.fp-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; padding: 4px 8px 8px; border-bottom: 1px solid var(--border); }
-.fp-modes { display: flex; flex-wrap: wrap; gap: 10px; padding: 7px 14px; border-bottom: 1px solid var(--border); }
-.fp-seg { display: inline-flex; border: 1px solid var(--border-strong); border-radius: var(--r-btn); overflow: hidden; }
-.fp-seg button { border: none; background: transparent; padding: 3px 12px; font: inherit; font-size: 12px; color: var(--text-dim); cursor: pointer; }
-.fp-seg button + button { border-left: 1px solid var(--border-strong); }
-.fp-seg button[aria-pressed="true"] { background: var(--selected); color: var(--text); }
+.fp-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; padding: 4px 8px 8px; border-bottom: 1px solid var(--divider); }
+.fp-modes { display: flex; flex-wrap: wrap; gap: 10px; padding: 7px 14px; border-bottom: 1px solid var(--divider); }
+.fp-seg { display: inline-flex; gap: 2px; padding: 2px; border: 0; border-radius: var(--r-m); background: var(--fill-2); overflow: hidden; }
+.fp-seg button { border: none; border-radius: var(--r-s); background: transparent; padding: 3px 12px; font: inherit; font-size: var(--fs-sm); color: var(--text-dim); cursor: pointer; transition: background var(--t-fast), color var(--t-fast); }
+.fp-seg button + button { border-left: 0; }
+.fp-seg button[aria-pressed="true"] { background: var(--seg-thumb); box-shadow: var(--seg-thumb-shadow); color: var(--text); }
 .fp-seg button:disabled { color: var(--text-faint); cursor: default; }
-.fp-notice { margin: 8px 12px 0; padding: 6px 10px; border-radius: var(--r-l); background: var(--error-bg); border: 1px solid var(--error-border); color: var(--error-text); font-size: 12px; }
+.fp-notice { margin: 8px 12px 0; padding: 6px 10px; border-radius: var(--r-l); background: var(--error-bg); border: 0; color: var(--error-text); font-size: var(--fs-sm); }
 .fp-body { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--chat-code-bg, var(--code-bg)); }
-.fp-empty { padding: 24px 16px; color: var(--text-dim); font-size: 13px; line-height: var(--lh); }
+.fp-empty { padding: 24px 16px; color: var(--text-dim); font-size: var(--fs-body); line-height: var(--lh); }
 
-.fp-code { flex: 1; min-height: 0; overflow: auto; font-family: var(--font-code); font-size: 12.5px; }
+.fp-code { flex: 1; min-height: 0; overflow: auto; font-family: var(--font-code); font-size: var(--fs-sm); }
 .fp-code-inner { position: relative; min-width: max-content; }
 .fp-row { display: flex; line-height: 20px; white-space: pre; }
 .fp-gutter { flex: none; position: sticky; left: 0; box-sizing: content-box; padding: 0 12px 0 8px; text-align: right; color: var(--text-faint); background: var(--chat-code-bg, var(--code-bg)); user-select: none; }
@@ -54,7 +54,7 @@ a.file-link.file-chip:hover .file-chip-name { text-decoration: underline; text-u
 .fp-row.marked .fp-gutter { color: var(--attention); background: var(--attention-bg); box-shadow: inset 2px 0 var(--attention); }
 
 .fp-video { flex: 1; min-height: 0; display: flex; padding: 16px; }
-.fp-video > video { width: 100%; height: 100%; object-fit: contain; background: #111; border-radius: 6px; }
+.fp-video > video { width: 100%; height: 100%; object-fit: contain; background: #111; border-radius: var(--r-m); }
 .fp-md { flex: 1; min-height: 0; overflow: auto; padding: 14px 18px 24px; background: var(--panel); font-size: var(--fs-sm); line-height: var(--lh); }
 /* 2026-10-19: a rendered file keeps the source view's colours (code.css), so links, code and headings stand out. */
 .fp-md .md-h { color: var(--shiki-token-keyword); }
@@ -67,8 +67,8 @@ a.file-link.file-chip:hover .file-chip-name { text-decoration: underline; text-u
 .fp-md .md-quote { color: var(--shiki-token-comment); border-left-color: color-mix(in srgb, var(--shiki-token-comment) 55%, transparent); }
 .fp-md .md-table th { color: var(--shiki-token-function); }
 
-.fp-diff { flex: 1; min-height: 0; overflow: auto; padding-bottom: 8px; font-family: var(--font-code); font-size: 12.5px; }
-.fp-diff-stat { position: sticky; top: 0; left: 0; z-index: 1; padding: 6px 12px; font-family: var(--font-ui); font-size: 12px; color: var(--text-dim); background: var(--chat-code-banner, var(--panel-raised)); border-bottom: 0.5px solid var(--chat-hairline, var(--border)); }
+.fp-diff { flex: 1; min-height: 0; overflow: auto; padding-bottom: 8px; font-family: var(--font-code); font-size: var(--fs-sm); }
+.fp-diff-stat { position: sticky; top: 0; left: 0; z-index: 1; padding: 6px 12px; font-family: var(--font-ui); font-size: var(--fs-sm); color: var(--text-dim); background: var(--chat-code-banner, var(--panel-raised)); border-bottom: 0.5px solid var(--chat-hairline, var(--border)); }
 .fp-diff-stat .add { color: var(--chat-success, var(--running)); }
 .fp-diff-stat .del { color: var(--chat-error, var(--error)); }
 .fp-diff-row { display: flex; min-width: max-content; line-height: 20px; white-space: pre; }
@@ -84,18 +84,18 @@ a.file-link.file-chip:hover .file-chip-name { text-decoration: underline; text-u
 .fp-diff-row.del .fp-diff-mark { color: var(--chat-diff-del-mark); }
 
 /* ---- a turn's changed files ---- */
-.turn-changes { margin-top: 12px; border: 0.5px solid var(--chat-hairline); border-radius: 8px; background: var(--chat-code-bg); overflow: hidden; font-size: 12.5px; }
+.turn-changes { margin-top: 12px; border: 1px solid transparent; border-radius: var(--r-l); background: var(--chat-code-bg); box-shadow: var(--shadow-card); overflow: hidden; font-size: var(--fs-sm); }
 .tc-head { display: flex; align-items: center; gap: 8px; padding: 7px 12px; background: var(--chat-code-banner); color: var(--chat-label); }
 .tc-title { font-weight: 500; }
-.tc-stat, .tc-row-stat { font-family: var(--font-code); font-size: 11.5px; }
+.tc-stat, .tc-row-stat { font-size: var(--fs-cap); font-variant-numeric: tabular-nums; }
 .turn-changes .add { color: var(--chat-success); }
 .turn-changes .del { color: var(--chat-error); }
-.tc-review { border: none; background: transparent; padding: 0; color: var(--chat-dim); font: inherit; font-size: 12px; cursor: pointer; }
+.tc-review { border: none; background: transparent; padding: 0; color: var(--chat-dim); font: inherit; font-size: var(--fs-sm); cursor: pointer; }
 .tc-review:hover { color: var(--chat-label); text-decoration: underline; text-underline-offset: 3px; }
-.tc-row { display: flex; align-items: center; gap: 8px; width: 100%; padding: 6px 12px; border: none; border-top: 0.5px solid var(--chat-hairline); background: transparent; color: var(--chat-label); text-align: left; font: inherit; font-size: 12.5px; cursor: pointer; }
+.tc-row { display: flex; align-items: center; gap: 8px; width: 100%; padding: 6px 12px; border: none; border-top: 0.5px solid var(--chat-hairline); background: transparent; color: var(--chat-label); text-align: left; font: inherit; font-size: var(--fs-sm); cursor: pointer; transition: background var(--t-fast); }
 .tc-row:hover { background: var(--chat-hover); }
 .tc-row svg { flex: none; color: var(--chat-dim); }
 .tc-name { flex: none; font-family: var(--font-code); }
-.tc-dir { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; color: var(--chat-caption); font-size: 11.5px; }
-.tc-tag { flex: none; color: var(--chat-caption); font-size: 11px; }
+.tc-dir { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; color: var(--chat-caption); font-size: var(--fs-cap); }
+.tc-tag { flex: none; color: var(--chat-caption); font-size: var(--fs-cap); }
 .tc-row-stat { margin-left: auto; flex: none; }

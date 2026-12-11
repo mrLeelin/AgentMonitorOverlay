@@ -340,3 +340,39 @@ export function BotsNav({ link, live, profiles, workspaces, tasks, sessions, nav
       onGroup={(group) => { setQuery(""); nav.open({ groupId: group.id }); }} />}
   </section>;
 }
+
+/**
+ * The Bots on the folded left column (苹果方向, 2026-12-11): one avatar per Bot, in the list's order, with a dot for what it
+ * is doing; a click opens its home chat as in the full list, the name and state show on hover. Paused Bots stay out
+ * when the list hides them.
+ */
+export function BotsRail({ link, tasks, sessions, nav }: {
+  link: HostLink; tasks: readonly Task[]; sessions: readonly Session[]; nav: BotsNavActions;
+}) {
+  const bots = useBots(link);
+  const order = useNavOrder("bots");
+  const seen = useSessionSeen();
+  const filters = readStoredJson(FILTER_KEY) as Partial<BotFilters> | undefined;
+  const tasksById = useMemo(() => new Map(tasks.map((task) => [task.id, task])), [tasks]);
+  const unseen = useMemo(() => new Set(unreadBotHomes(bots, tasksById, unseenSessions(sessions, seen)).map(({ session }) => session.id)), [bots, tasksById, sessions, seen]);
+  const tickets = useMemo(() => botNavTickets(nav.planeJobs), [nav.planeJobs]);
+  const statuses = botNavStatuses(tasks, sessions, [], nav.decisions, nav.leadWork, nav.planeJobs, tickets);
+  const sort = readStored(SORT_KEY);
+  const list = bots.filter((bot) => filters?.hidePaused !== true || bot.enabled);
+  const ordered = !sort || sort === "manual" ? navOrder(list, order.ids, [], (bot) => bot.id) : [...list].sort((a, b) => byName.compare(a.name, b.name));
+  if (!ordered.length) return null;
+  return <div className="nav-rail-bots" role="group" aria-label="Bots">
+    {ordered.map((bot) => {
+      const unread = !!bot.homeSessionId && unseen.has(bot.homeSessionId);
+      const status: SidebarStatus = bot.enabled ? statuses.get(bot.id) ?? (unread ? "unread" : "idle") : "paused";
+      const selected = nav.botId === bot.id || (!!bot.taskId && nav.taskId === bot.taskId);
+      const home = bot.homeSessionId ? sessions.find((session) => session.id === bot.homeSessionId) : undefined;
+      return <button key={bot.id} type="button" className="nav-rail-btn nav-rail-bot" aria-label={bot.name} aria-current={selected || undefined}
+        title={`${bot.name} · ${statusLabels[status]}`} data-state={status} data-bot-id={bot.id}
+        onClick={() => home?.taskId ? nav.openChat(home.taskId, home.id, bot.id, true) : nav.open({ botId: bot.id, chat: "empty-home" })}>
+        <BotAvatar name={bot.name} avatar={bot.avatar} size={26} />
+        {status !== "idle" && <span className="nav-rail-bot-state" aria-hidden="true" />}
+      </button>;
+    })}
+  </div>;
+}

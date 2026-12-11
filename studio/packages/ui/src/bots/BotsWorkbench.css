@@ -1,4 +1,5 @@
-/* V1 Bento 模块化双栏 Bots 工作台 (2026-12-04, 按 ui-ux-pro-max 与 AMO Studio 视觉 token 实现) */
+/* V1 Bento 模块化双栏 Bots 工作台 (2026-12-04, 按 ui-ux-pro-max 与 AMO Studio 视觉 token 实现)
+   苹果方向 (2026-12-11): 卡片用发丝线加轻投影，状态是淡色胶囊，行悬停用 --hover，选中用 --selected。 */
 .bots-workbench {
   display: grid;
   grid-template-columns: minmax(216px, 248px) minmax(0, 1fr);
@@ -16,7 +17,7 @@
   flex-direction: column;
   gap: 12px;
   padding: 18px 14px 24px;
-  border-right: 1px solid var(--border);
+  border-right: 1px solid var(--divider);
   background: var(--bg-nav);
   min-width: 0;
 }
@@ -31,14 +32,16 @@
 
 .bots-wb-sidebar-head h2 {
   margin: 0;
-  font-size: 18px;
-  font-weight: 700;
+  font-family: var(--font-display);
+  font-size: var(--fs-h2);
+  font-weight: 650;
+  letter-spacing: -.01em;
   line-height: 1.25;
 }
 
 .bots-wb-sidebar-sub {
   margin-top: 2px;
-  font-size: 11.5px;
+  font-size: var(--fs-sm);
   color: var(--text-dim);
   font-variant-numeric: tabular-nums;
 }
@@ -49,15 +52,16 @@
   gap: 7px;
   min-height: 31px;
   padding: 0 9px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--panel-raised);
+  border: 1px solid transparent;
+  border-radius: var(--r-m);
+  background: var(--fill-2);
   color: var(--text-dim);
-  transition: border-color 160ms ease;
+  transition: background var(--t-fast), box-shadow var(--t-fast), color var(--t-fast);
 }
 
 .bots-wb-search:focus-within {
-  border-color: var(--primary);
+  background: var(--panel);
+  box-shadow: 0 0 0 3px var(--focus-ring);
   color: var(--text);
 }
 
@@ -70,7 +74,7 @@
   background: transparent;
   color: var(--text);
   font: inherit;
-  font-size: 12.5px;
+  font-size: var(--fs-sm);
 }
 
 .bots-wb-search input::placeholder {
@@ -83,9 +87,9 @@
   justify-content: space-between;
   gap: 8px;
   padding: 0 6px;
-  font-size: 11px;
-  font-weight: 650;
-  letter-spacing: 0.05em;
+  font-size: var(--fs-cap);
+  font-weight: 600;
+  letter-spacing: var(--ls-label);
   color: var(--text-faint);
 }
 
@@ -100,7 +104,7 @@
 .bots-roster {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 2px;
 }
 
 .bots-roster-item {
@@ -110,22 +114,22 @@
   width: 100%;
   padding: 8px 9px;
   border: 1px solid transparent;
-  border-radius: 9px;
+  border-radius: var(--r-m);
   background: transparent;
   color: var(--text);
   text-align: left;
   cursor: pointer;
-  transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease;
+  transition: background var(--t-fast), color var(--t-fast);
 }
 
 .bots-roster-item:hover {
-  background: var(--chip);
+  background: var(--hover);
 }
 
 .bots-roster-item[aria-pressed="true"] {
   background: var(--selected);
-  border-color: color-mix(in srgb, var(--primary) 34%, var(--border));
-  color: var(--primary);
+  border-color: transparent;
+  color: var(--text);
 }
 
 .bots-roster-avatar {
@@ -169,13 +173,14 @@
   background: var(--border-strong);
 }
 
+/* Status tags: tinted capsules, same colour text, no border (prototype .stat). */
 .bots-roster-status-tag {
   flex: none;
-  padding: 1px 6px;
-  border-radius: var(--r-s);
-  font-size: 11px;
+  padding: 0 6px;
+  border-radius: 999px;
+  font-size: 10.5px;
   font-weight: 600;
-  line-height: 16px;
+  line-height: 17px;
   white-space: nowrap;
 }
 
@@ -186,7 +191,7 @@
 
 .bots-roster-status-tag[data-state="review"] {
   color: var(--completed-text);
-  background: light-dark(#eee7f8, #363044);
+  background: color-mix(in srgb, var(--completed-text) 14%, transparent);
 }
 
 .bots-roster-status-tag[data-state="archivable"] {
@@ -203,7 +208,7 @@
 }
 
 .bots-roster-name {
-  font-size: 13px;
+  font-size: var(--fs-body);
   font-weight: 600;
   line-height: 1.3;
   white-space: nowrap;
@@ -212,7 +217,7 @@
 }
 
 .bots-roster-sub {
-  font-size: 11.5px;
+  font-size: var(--fs-sm);
   line-height: 1.3;
   color: var(--text-dim);
   white-space: nowrap;
@@ -228,7 +233,7 @@
   border-radius: 999px;
   background: var(--attention);
   color: var(--on-attention);
-  font-size: 11px;
+  font-size: var(--fs-cap);
   font-weight: 700;
   display: inline-grid;
   place-items: center;
@@ -256,16 +261,16 @@
   width: 100%;
   padding: 7px 9px;
   border: 1px solid transparent;
-  border-radius: 9px;
+  border-radius: var(--r-m);
   background: transparent;
   color: var(--text);
   text-align: left;
   cursor: pointer;
-  transition: background-color 150ms ease, border-color 150ms ease;
+  transition: background var(--t-fast), color var(--t-fast);
 }
 
 .bots-wb-group-item:hover {
-  background: var(--chip);
+  background: var(--hover);
 }
 
 /* ==================== 右侧 Bento 主工作区 ==================== */
@@ -296,9 +301,10 @@
   gap: 16px;
   flex-wrap: wrap;
   padding: 18px 20px;
-  border: 1px solid var(--border);
-  border-radius: 13px;
+  border: 1px solid transparent;
+  border-radius: var(--r-l);
   background: var(--panel);
+  box-shadow: var(--shadow-card);
 }
 
 .bots-wb-hero-id {
@@ -326,8 +332,10 @@
 
 .bots-wb-hero-title h3 {
   margin: 0;
-  font-size: 19px;
-  font-weight: 700;
+  font-family: var(--font-display);
+  font-size: var(--fs-h2);
+  font-weight: 650;
+  letter-spacing: -.01em;
   line-height: 1.25;
 }
 
@@ -360,25 +368,25 @@
   flex-wrap: wrap;
 }
 
+/* A plain text button in the accent colour. */
 .bots-purpose-trigger {
   display: inline-flex;
   align-items: center;
   gap: 5px;
   padding: 3px 9px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--panel-raised);
+  border: 1px solid transparent;
+  border-radius: var(--r-s);
+  background: transparent;
   color: var(--primary);
   font: inherit;
-  font-size: 11.5px;
-  font-weight: 550;
+  font-size: var(--fs-sm);
+  font-weight: 500;
   cursor: pointer;
-  transition: background-color 150ms ease, border-color 150ms ease;
+  transition: background var(--t-fast), color var(--t-fast);
 }
 
 .bots-purpose-trigger:hover {
-  background: var(--selected);
-  border-color: color-mix(in srgb, var(--primary) 40%, var(--border));
+  background: color-mix(in srgb, var(--primary) 12%, transparent);
 }
 
 .bots-wb-meta {
@@ -389,47 +397,48 @@
   margin-top: 2px;
 }
 
+/* Meta pills and Bot status chips: tinted capsules, text in the same colour, no border. The 1px transparent border keeps the old size. */
 .bots-wb-pill {
   display: inline-flex;
   align-items: center;
   gap: 5px;
   padding: 2px 8px;
   border-radius: 999px;
-  border: 1px solid var(--border);
-  background: var(--chip);
+  border: 1px solid transparent;
+  background: var(--fill-2);
   color: var(--text-dim);
-  font-size: 11.5px;
-  font-weight: 550;
+  font-size: var(--fs-sm);
+  font-weight: 500;
   white-space: nowrap;
 }
 
 .bots-wb-pill:is([data-tone="running"], [data-state="working"]) {
   background: color-mix(in srgb, var(--running) 14%, transparent);
-  border-color: color-mix(in srgb, var(--running) 34%, transparent);
+  border-color: transparent;
   color: var(--running-text);
 }
 
 .bots-wb-pill:is([data-tone="attention"], [data-state="help"]) {
   background: var(--attention-bg);
-  border-color: var(--attention-border);
+  border-color: transparent;
   color: var(--attention);
 }
 
 .bots-wb-pill[data-state="review"] {
-  background: light-dark(#eee7f8, #363044);
-  border-color: color-mix(in srgb, var(--completed-text) 34%, var(--border));
+  background: color-mix(in srgb, var(--completed-text) 14%, transparent);
+  border-color: transparent;
   color: var(--completed-text);
 }
 
 .bots-wb-pill[data-state="archivable"] {
   background: light-dark(#dcefe6, #243a32);
-  border-color: color-mix(in srgb, light-dark(#215d4a, #a0e0ca) 34%, var(--border));
+  border-color: transparent;
   color: light-dark(#215d4a, #a0e0ca);
 }
 
 .bots-wb-pill[data-tone="accent"] {
-  background: color-mix(in srgb, var(--primary) 13%, transparent);
-  border-color: color-mix(in srgb, var(--primary) 32%, transparent);
+  background: color-mix(in srgb, var(--primary) 14%, transparent);
+  border-color: transparent;
   color: var(--primary);
 }
 
@@ -443,9 +452,10 @@
 
 /* ==================== 超长 Markdown 职责说明面板 & 侧滑阅读抽屉 ==================== */
 .bots-purpose-doc {
-  border: 1px solid var(--border);
-  border-radius: 12px;
+  border: 1px solid transparent;
+  border-radius: var(--r-l);
   background: var(--panel);
+  box-shadow: var(--shadow-card);
   overflow: hidden;
 }
 
@@ -465,7 +475,7 @@
   align-items: center;
   gap: 7px;
   font-size: var(--fs-sm);
-  font-weight: 650;
+  font-weight: 600;
 }
 
 .bots-purpose-doc-body {
@@ -490,8 +500,9 @@
   z-index: 80;
   display: flex;
   justify-content: flex-end;
-  background: rgba(0, 0, 0, 0.52);
-  backdrop-filter: blur(3px);
+  background: var(--scrim);
+  -webkit-backdrop-filter: blur(2px);
+  backdrop-filter: blur(2px);
 }
 
 .bots-charter-sheet {
@@ -499,9 +510,9 @@
   height: 100%;
   display: flex;
   flex-direction: column;
-  background: var(--panel);
-  border-left: 1px solid var(--border-strong);
-  box-shadow: -12px 0 32px var(--shadow);
+  background: var(--panel-float);
+  border-left: 0;
+  box-shadow: var(--shadow-float);
 }
 
 .bots-charter-sheet-head {
@@ -510,8 +521,8 @@
   justify-content: space-between;
   gap: 12px;
   padding: 16px 20px;
-  border-bottom: 1px solid var(--border);
-  background: var(--panel-raised);
+  border-bottom: 1px solid var(--divider);
+  background: transparent;
 }
 
 .bots-charter-sheet-body {
@@ -523,14 +534,19 @@
   line-height: 1.68;
 }
 
+@media (prefers-reduced-motion: no-preference) {
+  /* Fade only: the sheet's size and place are read as soon as it opens. */
+  .bots-charter-backdrop { animation: ctl-fade-in var(--t-base) var(--ease-out); }
+}
+
 /* ==================== 待你处理高亮提醒条 ==================== */
 .bots-wb-attention {
   display: flex;
   flex-direction: column;
   gap: 8px;
   padding: 12px 15px;
-  border: 1px solid var(--attention-border);
-  border-radius: 12px;
+  border: 1px solid transparent;
+  border-radius: var(--r-l);
   background: var(--attention-bg);
 }
 
@@ -539,7 +555,7 @@
   align-items: center;
   gap: 7px;
   font-size: var(--fs-sm);
-  font-weight: 650;
+  font-weight: 600;
   color: var(--attention);
 }
 
@@ -552,9 +568,10 @@
 /* ==================== Plane 工单作为 Bento 卡片 ==================== */
 .bots-workbench-detail > .plane-bot-jobs:not(:has(> .plane-bot-job-page)) {
   padding: 15px 16px;
-  border: 1px solid var(--border);
-  border-radius: 13px;
+  border: 1px solid transparent;
+  border-radius: var(--r-l);
   background: var(--panel);
+  box-shadow: var(--shadow-card);
   margin: 0;
 }
 
@@ -572,9 +589,10 @@
   gap: 10px;
   min-width: 0;
   padding: 15px 16px;
-  border: 1px solid var(--border);
-  border-radius: 13px;
+  border: 1px solid transparent;
+  border-radius: var(--r-l);
   background: var(--panel);
+  box-shadow: var(--shadow-card);
 }
 
 .bots-bento-head {
@@ -590,7 +608,7 @@
   align-items: center;
   gap: 7px;
   font-size: var(--fs-body);
-  font-weight: 650;
+  font-weight: 600;
   color: var(--text);
 }
 
@@ -599,9 +617,9 @@
   align-items: center;
   padding: 1px 7px;
   border-radius: 999px;
-  background: var(--chip);
+  background: var(--fill-2);
   color: var(--text-dim);
-  font-size: 11px;
+  font-size: var(--fs-cap);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
@@ -609,7 +627,7 @@
 .bots-chat-list {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 2px;
 }
 
 .bots-chat-row {
@@ -619,19 +637,18 @@
   gap: 10px;
   width: 100%;
   padding: 9px 11px;
-  border: 1px solid var(--divider);
-  border-radius: 9px;
-  background: var(--panel-raised);
+  border: 1px solid transparent;
+  border-radius: var(--r-m);
+  background: transparent;
   color: var(--text);
   font: inherit;
   text-align: left;
   cursor: pointer;
-  transition: border-color 150ms ease, background-color 150ms ease;
+  transition: background var(--t-fast);
 }
 
 .bots-chat-row:hover {
-  border-color: var(--border-strong);
-  background: var(--chip);
+  background: var(--hover);
 }
 
 .bots-chat-row-left {
@@ -645,17 +662,17 @@
 .bots-chat-kind {
   flex: none;
   padding: 1px 6px;
-  border-radius: 5px;
-  background: var(--chip);
-  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--fill-2);
+  border: 0;
   color: var(--text-dim);
   font-size: 10.5px;
   font-weight: 600;
 }
 
 .bots-chat-kind[data-kind="home"] {
-  background: color-mix(in srgb, var(--primary) 13%, transparent);
-  border-color: color-mix(in srgb, var(--primary) 32%, transparent);
+  background: color-mix(in srgb, var(--primary) 14%, transparent);
+  border-color: transparent;
   color: var(--primary);
 }
 
@@ -674,14 +691,15 @@
   gap: 6px;
   flex: none;
   color: var(--text-dim);
-  font-size: 11.5px;
+  font-size: var(--fs-sm);
+  font-variant-numeric: tabular-nums;
 }
 
 /* 值守排班列表 */
 .bots-duty-list {
   display: flex;
   flex-direction: column;
-  gap: 7px;
+  gap: 2px;
 }
 
 .bots-duty-row {
@@ -690,9 +708,9 @@
   justify-content: space-between;
   gap: 12px;
   padding: 9px 11px;
-  border: 1px solid var(--divider);
-  border-radius: 9px;
-  background: var(--panel-raised);
+  border: 1px solid transparent;
+  border-radius: var(--r-m);
+  background: var(--fill-2);
 }
 
 .bots-duty-copy {
@@ -702,7 +720,7 @@
 
 .bots-duty-title {
   font-size: var(--fs-sm);
-  font-weight: 550;
+  font-weight: 500;
   color: var(--text);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -711,18 +729,19 @@
 
 .bots-duty-sub {
   margin-top: 2px;
-  font-size: 11.5px;
+  font-size: var(--fs-sm);
   color: var(--text-dim);
   font-variant-numeric: tabular-nums;
 }
 
 .bots-empty-box {
   padding: 16px 12px;
-  border: 1px dashed var(--border);
-  border-radius: 9px;
+  border: 1px solid transparent;
+  border-radius: var(--r-l);
+  background: var(--fill-2);
   text-align: center;
-  font-size: var(--fs-cap);
-  color: var(--text-dim);
+  font-size: var(--fs-sm);
+  color: var(--text-faint);
 }
 
 /* ==================== 请求记录筛选与美化 ==================== */
@@ -731,22 +750,22 @@
   align-items: center;
   gap: 2px;
   padding: 2px;
-  border-radius: 8px;
-  background: var(--panel-raised);
-  border: 1px solid var(--border);
+  border-radius: var(--r-m);
+  background: var(--fill-2);
+  border: 0;
 }
 
 .bots-req-filters button {
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--r-s);
   padding: 3px 9px;
   background: transparent;
   color: var(--text-dim);
   font: inherit;
-  font-size: 12px;
+  font-size: var(--fs-sm);
   font-weight: 500;
   cursor: pointer;
-  transition: background-color 150ms ease, color 150ms ease;
+  transition: background var(--t-fast), color var(--t-fast);
 }
 
 .bots-req-filters button:hover {
@@ -754,8 +773,9 @@
 }
 
 .bots-req-filters button[aria-pressed="true"] {
-  background: var(--selected);
-  color: var(--primary);
+  background: var(--seg-thumb);
+  box-shadow: var(--seg-thumb-shadow);
+  color: var(--text);
   font-weight: 600;
 }
 
@@ -773,7 +793,7 @@
 
   .bots-wb-sidebar {
     border-right: 0;
-    border-bottom: 1px solid var(--border);
+    border-bottom: 1px solid var(--divider);
   }
 
   .bots-workbench-detail {

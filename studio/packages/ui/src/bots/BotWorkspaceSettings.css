@@ -11,7 +11,7 @@
   flex: none;
   min-height: 40px;
   padding: 5px var(--bot-editor-gutter);
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid var(--divider);
   font-size: var(--fs-sm);
   color: var(--text-dim);
 }
@@ -33,13 +33,16 @@
   padding: 0 9px;
   font-size: var(--fs-cap);
   font-weight: 600;
-  color: var(--text-dim);
+  letter-spacing: var(--ls-label);
+  color: var(--text-faint);
 }
 
+/* Grouped rows: a card with a hairline, rows separated by 1px dividers (like a macOS settings list). */
 .bot-workspace-settings-group, .bot-workspace-settings-identity {
   min-width: 0;
-  border-radius: var(--r-m);
-  background: var(--panel-raised);
+  border-radius: var(--r-l);
+  background: var(--panel);
+  box-shadow: var(--shadow-card);
 }
 
 .bot-workspace-settings-identity, .bot-workspace-settings-identity > button:first-child, .bot-workspace-settings-row {
@@ -66,13 +69,13 @@
 .bot-workspace-settings-row > small { color: var(--text-dim); min-width: 0; overflow-wrap: anywhere; text-align: right; }
 .bot-workspace-settings-row select { flex: none; width: auto; min-height: 26px; height: 26px; padding-block: 0; }
 .bot-workspace-settings-row .bot-setting-switch, .bot-workspace-settings-schedule .bot-setting-switch { scale: .85; transform-origin: right center; }
-.bot-workspace-settings-group > * + * { border-top: 1px solid var(--border); }
-.bot-workspace-settings-group > :first-child { border-radius: var(--r-m) var(--r-m) 0 0; }
-.bot-workspace-settings-group > :last-child { border-radius: 0 0 var(--r-m) var(--r-m); }
-.bot-workspace-settings-group > :only-child { border-radius: var(--r-m); }
-.bot-workspace-settings-group button { cursor: pointer; }
-.bot-workspace-settings-group button:hover, .bot-workspace-settings-identity > button:hover { background: var(--tint); }
-.bot-workspace-settings-list button:focus-visible { outline-offset: -2px; }
+.bot-workspace-settings-group > * + * { border-top: 1px solid var(--divider); }
+.bot-workspace-settings-group > :first-child { border-radius: var(--r-l) var(--r-l) 0 0; }
+.bot-workspace-settings-group > :last-child { border-radius: 0 0 var(--r-l) var(--r-l); }
+.bot-workspace-settings-group > :only-child { border-radius: var(--r-l); }
+.bot-workspace-settings-group button { cursor: pointer; transition: background var(--t-fast), color var(--t-fast); }
+.bot-workspace-settings-group button:hover, .bot-workspace-settings-identity > button:hover { background: var(--hover); }
+.bot-workspace-settings-list button:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
 
 .bot-workspace-settings-schedule { display: flex; align-items: center; }
 .bot-workspace-settings-schedule > button { flex: 1; min-width: 0; border-radius: inherit; }

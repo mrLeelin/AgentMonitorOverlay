@@ -1,4 +1,4 @@
-import { BrowserWindow, ipcMain } from "electron";
+import { nativeTheme, BrowserWindow, ipcMain } from "electron";
 
 // 画布小窗 (2026-10-27, 画布审阅 stage 3): one small window that keeps a topic's canvas in sight beside other work,
 // loaded with #canvas-mini?topic=…; on top of other windows unless the person unpins it. Opening it again brings it
@@ -61,7 +61,7 @@ function createCanvasWindow(url: string, { preload, icon, testMode }: CanvasWind
     minHeight: 280,
     title: "画布小窗",
     icon,
-    backgroundColor: "#efede8",
+    backgroundColor: nativeTheme.shouldUseDarkColors ? "#161618" : "#f5f5f7",
     alwaysOnTop: true,
     // No system title bar (2026-10-29, AMO's style): the page's bar drags it and has 最小化 and 关闭; a small window
     // beside other work is not maximised (no button, nor by double-clicking the bar).

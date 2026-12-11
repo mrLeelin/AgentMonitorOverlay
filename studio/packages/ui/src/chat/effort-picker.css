@@ -1,6 +1,8 @@
 .effort-trigger, .effort-heading button, .effort-reset, .effort-fast {
   display: inline-flex; align-items: center; justify-content: center; gap: 4px;
-  border: 0; border-radius: 6px; background: transparent; color: var(--text-dim); font: inherit; cursor: pointer;
+  border: 0; border-radius: var(--r-s); background: transparent; color: var(--text-dim); font: inherit; cursor: pointer;
+  /* Background only: the bolt takes its colour at once (the Fast state is read from it). */
+  transition: background var(--t-fast);
 }
 .effort-trigger, .effort-picker {
   --level-color: color-mix(in srgb, light-dark(#58624c, #adb7a0), light-dark(#343046, #efeaf9) var(--effort-mix));
@@ -11,8 +13,8 @@
 .effort-trigger svg, .effort-picker svg { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
 .effort-trigger svg:last-child, .effort-heading svg { width: 12px; height: 12px; }
 .effort-trigger:has(+ .effort-picker .effort-fast[aria-pressed="true"]) > .effort-trigger-bolt { color: var(--primary); }
-.effort-trigger:hover:not(:disabled), .effort-trigger[aria-expanded="true"] { background: var(--chip); }
-.effort-trigger[data-highest="true"] { background: color-mix(in srgb, var(--level-color) 10%, var(--panel)); }
+.effort-trigger:hover:not(:disabled), .effort-trigger[aria-expanded="true"] { background: var(--hover); }
+.effort-trigger[data-highest="true"] { background: color-mix(in srgb, var(--level-color) 12%, transparent); }
 /* Reserve the top and bottom edges for the particles so the label and icons stay clear. */
 .effort-trigger[data-highest="true"]::before,
 .effort-trigger[data-highest="true"]::after {
@@ -22,20 +24,20 @@
 }
 .effort-trigger[data-highest="true"]::before { top: 0; opacity: .8; }
 .effort-trigger[data-highest="true"]::after { bottom: 0; background-position-x: 12px; opacity: .65; }
-.effort-heading button:hover:not(:disabled), .effort-reset:hover:not(:disabled), .effort-fast:hover:not(:disabled) { background: var(--chip); color: var(--text); }
+.effort-heading button:hover:not(:disabled), .effort-reset:hover:not(:disabled), .effort-fast:hover:not(:disabled) { background: var(--hover); color: var(--text); }
 .effort-trigger:disabled, .effort-picker button:disabled { opacity: .5; cursor: default; }
 .effort-picker {
   position: fixed; inset: auto; position-area: top center; position-try-fallbacks: flip-block, top span-right, top span-left, bottom span-right, bottom span-left;
   margin: 8px 0; width: min(308px, calc(100vw - 24px)); max-width: none; padding: 14px 16px;
-  border: 1px solid var(--border-strong); border-radius: 14px; background: var(--panel-raised); color: var(--text);
-  box-shadow: 0 8px 22px var(--shadow);
+  border: 0; border-radius: var(--r-xl); background: var(--panel-float); color: var(--text);
+  box-shadow: var(--shadow-float);
 }
 .effort-picker-head { display: grid; grid-template-columns: 28px minmax(0, 1fr) 28px; align-items: start; gap: 4px; }
 .effort-fast, .effort-reset { width: 28px; height: 28px; display: grid; place-items: center; color: var(--text-dim); }
-.effort-fast[aria-pressed="true"], .effort-fast[aria-pressed="true"]:hover:not(:disabled) { color: var(--primary); background: var(--tint); }
+.effort-fast[aria-pressed="true"], .effort-fast[aria-pressed="true"]:hover:not(:disabled) { color: var(--primary); background: color-mix(in srgb, var(--primary) 14%, transparent); }
 .effort-fast[aria-pressed="false"] svg path { fill: none; stroke-width: 1.2; }
 .effort-heading { min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 2px; }
-.effort-heading strong { font-size: 17px; line-height: 1.45; color: var(--level-color); }
+.effort-heading strong { font-family: var(--font-display); font-size: var(--fs-title); line-height: 1.45; color: var(--level-color); }
 .effort-heading button { max-width: 100%; padding: 2px 5px; overflow-wrap: anywhere; font-size: var(--fs-sm); }
 .effort-slider { --thumb: 30px; position: relative; height: 36px; margin-top: 12px; }
 .effort-track { position: absolute; inset: 5px 0; border-radius: 24px; overflow: hidden; background: light-dark(#daddd3, #454640); }
@@ -47,7 +49,7 @@
 .effort-slider input::-webkit-slider-thumb { appearance: none; width: var(--thumb); height: var(--thumb); border-radius: 50%; border: 1px solid #0002; background: #fff; box-shadow: 0 2px 5px #0003; }
 .effort-slider input:active { cursor: grabbing; }
 .effort-slider input:disabled { cursor: default; }
-.effort-slider input:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.effort-slider input:focus-visible { outline: 3px solid var(--focus-ring); outline-offset: 2px; }
 .effort-picker[data-highest="true"] .effort-fill { background: linear-gradient(100deg, #3850cf, #8b50db 60%, #7143d1); }
 .effort-particle { position: absolute; width: 2px; height: 2px; border-radius: 50%; background: #fff; opacity: .75; pointer-events: none; }
 .effort-particle:nth-child(3n) { width: 3px; height: 3px; }

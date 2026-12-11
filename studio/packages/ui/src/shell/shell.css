@@ -1,19 +1,41 @@
-/* Top bar */
-/* The top bar is also the window's title bar: it drags the window and ends with the page's own window buttons. */
+/* The toolbar (苹果方向, 2026-12-11; design/apple-shell): one row over the main column — 后退/前进, where you are, the
+   views' tabs or the task's breadcrumb, search, what needs you, the option icons, "+ 新任务" and the window buttons. It is
+   also the window's title bar: it drags the window, its controls stay clickable. The ViewBar (shell/TopBar.tsx) is a
+   child of it with display: contents, so its parts are laid out in this row by `order`. */
 .topbar {
-  height: var(--topbar-h); flex: none; display: flex; align-items: center; gap: 16px; padding: 0 0 0 16px;
-  border-bottom: 2px solid var(--border-strong); background: var(--bg-header); -webkit-app-region: drag; user-select: none;
+  height: var(--topbar-h); flex: none; display: flex; align-items: center; gap: 6px; padding: 0 0 0 10px; min-width: 0;
+  border-bottom: 1px solid var(--divider); background: var(--bg-header); -webkit-app-region: drag; user-select: none;
+  position: relative; z-index: 5;
 }
-.topbar > :last-child:not(.win-controls) { margin-right: 16px; }
-.topbar button, .topbar input, .topbar a, .topbar select { -webkit-app-region: no-drag; }
-.brand { display: flex; align-items: center; gap: 10px; min-width: calc(var(--nav-w) - 32px); }
+.topbar button, .topbar input, .topbar a, .topbar select, .topbar [title], .topbar [role="button"] { -webkit-app-region: no-drag; }
+.topbar > .tb-nav { order: 1; }
+.topbar > .brand { order: 2; }
+.topbar > .viewbar { display: contents; }
+.viewbar > :is(.viewbar-crumbs, .view-tabs) { order: 3; }
+.topbar > .spacer, .viewbar > .spacer { order: 4; flex: 1; min-width: 8px; align-self: stretch; }
+.viewbar > :is(.wb-search-tools, .search-box) { order: 5; }
+.topbar > .needs { order: 6; }
+.topbar > :is(.tb-opts, .tb-more) { order: 7; }
+.viewbar > .btn-primary { order: 8; margin-left: 4px; }
+.topbar > .win-controls { order: 9; }
+.topbar > :last-child:not(.win-controls) { margin-right: 12px; }
+
+/* Where you are: the scope's name and what hangs off it (关联项目, 共享树). */
+/* Where you are gives way first when the row is full: the chips shrink, then the name (never under its minimum). The
+   other parts keep their size (flex: none), so nothing slides under a neighbour. */
+.brand { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 0 1 auto; font-weight: 600; font-size: 14px; letter-spacing: -.005em; }
+.topbar > :not(.brand, .spacer), .viewbar > :not(.spacer, .viewbar-crumbs) { flex-shrink: 0; }
+.brand > :is(.topic-projects-chip, .topbar-shared-pill) { flex: 0 1 auto; min-width: 72px; }
+.brand:empty { display: none; }
+.topbar.standalone .brand { padding-left: 4px; }
 /* The viewfinder mark (design/icon/viewfinder.svg). */
-.brand-mark { width: 34px; height: 34px; display: block; flex: none; }
-/* 「AMO 娘」 (2026-10-29 evening, the user: bigger): she is wide, so drawn larger and let into the bar's padding. */
-.brand-mark.mascot { width: 48px; height: 48px; margin: -7px -3px -7px -7px; }
-.brand-name { font-family: var(--font-display); font-weight: 700; font-size: var(--fs-title); }
-.brand-sep { color: var(--text-dim); }
-.brand-scope { --topbar-name-anchor: --scope-name; max-width: min(360px, 36vw); font-weight: 500; }
+.brand-mark { width: 26px; height: 26px; display: block; flex: none; }
+/* 「AMO 娘」: she is wide, so drawn larger and let into the bar's padding. */
+.brand-mark.mascot { width: 40px; height: 40px; margin: -6px -4px -6px -6px; }
+.brand-name { font-family: var(--font-display); font-weight: 650; font-size: 14px; letter-spacing: -.01em; white-space: nowrap; }
+.brand-sep { color: var(--text-faint); font-weight: 400; }
+/* The scope's name keeps its width (up to the cap); the chips beside it give way first. */
+.brand-scope { --topbar-name-anchor: --scope-name; flex: 0 0 auto; max-width: min(300px, 30vw); font-weight: 600; }
 /* Names sit in a draggable title bar, but Electron must send pointer events to the hover target. */
 .topbar-name { min-width: 0; anchor-name: var(--topbar-name-anchor); -webkit-app-region: no-drag; }
 .topbar-name-text { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -21,188 +43,258 @@
   --topbar-tip-width: min(420px, calc(100vw - 16px));
   position: fixed; z-index: 60; position-anchor: var(--topbar-name-anchor);
   left: clamp(8px, anchor(left), calc(100% - var(--topbar-tip-width) - 8px)); top: calc(anchor(bottom) + 10px);
-  width: max-content; max-width: var(--topbar-tip-width); padding: 7px 9px; pointer-events: none;
-  border: 1px solid var(--border-strong); border-radius: var(--r-m); background: var(--menu-bg, var(--panel));
+  width: max-content; max-width: var(--topbar-tip-width); padding: 6px 9px; pointer-events: none;
+  border: 0; border-radius: var(--r-m); background: var(--menu-bg);
   color: var(--text); font-size: var(--fs-sm); font-weight: 400; text-align: start; white-space: normal; overflow-wrap: anywhere;
-  box-shadow: 0 8px 24px var(--shadow-soft);
-}
-@media (max-width: 1100px) {
-  .topbar .brand { min-width: 0; }
-  .topbar :is(.brand-name, .brand-sep, .win-controls) { flex: none; white-space: nowrap; }
+  box-shadow: var(--shadow-float); transform-origin: top left;
 }
 
 .topic-projects-chip {
-  display: inline-flex; align-items: center; gap: 5px; height: 27px; min-width: 0; max-width: 248px;
-  padding: 0 7px; border: 1px solid color-mix(in srgb, var(--primary) 25%, var(--border-strong)); border-radius: var(--r-s);
-  background: var(--tint); color: var(--text); font: inherit; font-size: var(--fs-sm); white-space: nowrap;
+  display: inline-flex; align-items: center; gap: 5px; height: 24px; min-width: 0; max-width: 248px;
+  padding: 0 8px; border: 0; border-radius: var(--r-s);
+  background: var(--fill-2); color: var(--text-dim); font: inherit; font-size: var(--fs-sm); font-weight: 500; white-space: nowrap;
 }
-button.topic-projects-chip { cursor: pointer; anchor-name: --topic-projects; }
-button.topic-projects-chip:is(:hover, :has(+ :popover-open)) { background: var(--tint-strong); border-color: var(--primary); }
-.topic-projects-label, .topic-projects-empty { color: var(--text-dim); }
-.topic-projects-name { --topbar-name-anchor: --topic-project-name; }
-.topic-projects-empty .topic-projects-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+button.topic-projects-chip { cursor: pointer; anchor-name: --topic-projects; transition: background var(--t-fast), color var(--t-fast); }
+button.topic-projects-chip:is(:hover, :has(+ :popover-open)) { background: var(--fill); color: var(--text); }
+.topic-projects-label, .topic-projects-empty { color: var(--text-faint); }
+.topic-projects-name { --topbar-name-anchor: --topic-project-name; color: var(--text); }
+.topic-projects-empty .topic-projects-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--text-faint); }
 .topic-projects-chip:has(+ :popover-open) .topbar-name-tip { display: none; }
-.topic-projects-more { color: var(--primary-hover); font-variant-numeric: tabular-nums; }
+.topic-projects-more { color: var(--primary); font-variant-numeric: tabular-nums; }
 .topic-projects-chip svg, .topic-projects-popover svg { flex: none; }
 .topic-projects-chip svg:first-child, .topic-projects-popover svg { color: var(--primary); }
-.topic-projects-chip svg:last-child:not(:first-child) { color: var(--text-dim); }
+.topic-projects-chip svg:last-child:not(:first-child) { color: var(--text-faint); }
 .topic-projects-popover {
   --topic-projects-width: min(270px, calc(100vw - 16px));
   position: fixed; inset: auto; left: clamp(8px, anchor(left), calc(100% - var(--topic-projects-width) - 8px));
   position-anchor: --topic-projects;
   top: calc(anchor(bottom) + 6px); width: var(--topic-projects-width); max-height: min(320px, 60vh);
-  overflow: auto; overscroll-behavior: contain; margin: 0; padding: 7px;
-  border: 1px solid var(--border-strong); border-radius: var(--r-m); background: var(--menu-bg, var(--panel)); color: var(--text);
-  box-shadow: 0 8px 24px var(--shadow-soft); -webkit-app-region: no-drag;
+  overflow: auto; overscroll-behavior: contain; margin: 0; padding: 6px;
+  border: 0; border-radius: var(--r-l); background: var(--menu-bg); color: var(--text);
+  box-shadow: var(--shadow-float); -webkit-app-region: no-drag; transform-origin: top left;
 }
-.topic-projects-popover h2 { margin: 0; padding: 4px 6px; font-size: var(--fs-cap); font-weight: 500; color: var(--text-dim); }
+.topic-projects-popover h2 { margin: 0; padding: 4px 6px; font-size: var(--fs-cap); font-weight: 600; color: var(--text-faint); }
 .topic-projects-popover ul { margin: 0; padding: 0; list-style: none; }
-.topic-projects-popover li { display: flex; align-items: flex-start; gap: 7px; padding: 5px 6px; overflow-wrap: anywhere; font-size: var(--fs-sm); }
-.topic-projects-popover li svg { margin-top: 2px; }
-@media (max-width: 1100px) {
-  .topbar:has(.topic-projects-chip) { gap: 8px; }
-  .topbar:has(.topic-projects-chip) .tb-nav { margin-left: 0; }
-  .topic-projects-chip { max-width: 195px; }
-}
-@media (max-width: 1000px) {
-  .studio-workbench .topbar:has(.topic-projects-chip) .brand { gap: 7px; }
-  .topbar:has(.topic-projects-chip) > .tb-btn { padding-inline: 5px; }
-  .topbar:has(.topic-projects-chip) .win-btn { width: 40px; }
+.topic-projects-popover li { display: flex; align-items: flex-start; gap: 7px; padding: 5px 6px; border-radius: var(--r-s); overflow-wrap: anywhere; font-size: var(--fs-body); }
+.topic-projects-popover li svg { margin-top: 3px; }
+@container workbench-main (max-width: 900px) {
   .topic-projects-chip { max-width: 170px; }
   .topic-projects-label { display: none; }
 }
 
-.view-tabs { display: flex; gap: 2px; padding: 2px; border-radius: calc(var(--r-btn) + 2px); background: var(--chip); }
-.view-tab { height: calc(var(--ctl) - 4px); padding: 0 var(--ctl-px); border-radius: var(--r-btn); border: none; cursor: pointer; font-size: var(--fs-sm); color: var(--text-dim); background: transparent; }
-.view-tab:hover { color: var(--text); }
-.view-tab[aria-current="page"] { color: var(--text); background: var(--panel); font-weight: 600; box-shadow: 0 1px 0 var(--shadow-soft); }
-.view-tab:disabled { cursor: default; opacity: 0.55; }
+/* The views' tabs: a segmented control; the white thumb slides under the current tab (lib/selectionPill.ts). */
+.view-tabs { position: relative; display: inline-flex; flex: none; height: var(--ctl); gap: 0; padding: 2px; border-radius: var(--r-m); background: var(--fill-2); isolation: isolate; }
+.view-tab {
+  position: relative; height: 100%; padding: 0 12px; border-radius: 5px; border: none; cursor: pointer;
+  font-size: var(--fs-sm); font-weight: 500; color: var(--text-dim); background: transparent; white-space: nowrap; transition: color var(--t-base);
+}
+.view-tab:hover:not(:disabled) { color: var(--text); }
+.view-tab[aria-current="page"] { color: var(--text); background: var(--seg-thumb); box-shadow: var(--seg-thumb-shadow); }
+.view-tabs[data-pill] .view-tab[aria-current="page"] { background: transparent; box-shadow: none; }
+.view-tabs[data-pill]::before { border-radius: 5px; background: var(--seg-thumb); box-shadow: var(--seg-thumb-shadow); }
+.view-tab:disabled { cursor: default; opacity: 0.5; }
 .spacer { flex: 1; }
-.needs { height: var(--ctl); padding: 0 var(--ctl-px); border-radius: var(--r-btn); border: 1px solid var(--attention-border); background: var(--attention-bg); color: var(--attention); font-size: var(--fs-sm); font-weight: 600; cursor: pointer; display: flex; align-items: center; gap: 8px; }
 
-/* Body */
+/* 需要你: an orange capsule. */
+.needs {
+  height: 24px; flex: none; padding: 0 10px 0 8px; border-radius: 12px; border: 0; background: var(--attention-bg); color: var(--attention);
+  font-size: var(--fs-sm); font-weight: 600; cursor: pointer; display: flex; align-items: center; gap: 6px; white-space: nowrap;
+  transition: filter var(--t-fast), transform var(--t-fast);
+}
+.needs:hover { filter: brightness(.97) saturate(1.1); }
+.needs:active { transform: scale(.96); }
+.needs .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--attention); flex: none; }
+
+/* Body: the left column runs the window's full height; the toolbar sits over the main column. */
 .body { flex: 1; display: flex; min-height: 0; }
-.scope-nav { flex: 0 0 var(--nav-w); min-height: 0; border-right: 1px solid var(--border); padding: 12px 0 0; background: var(--bg-nav); display: flex; flex-direction: column; overflow: hidden; }
-.nav-label { font-family: var(--font-display); font-weight: 600; font-size: var(--fs-cap); color: var(--text-dim); letter-spacing: var(--ls-label); padding: 0 8px 6px; }
+.scope-nav {
+  flex: 0 0 var(--nav-w); min-height: 0; border-right: 1px solid var(--divider); padding: 0; background: var(--bg-nav);
+  display: flex; flex-direction: column; overflow: hidden; position: relative;
+}
+.nav-label { font-family: var(--font-display); font-weight: 600; font-size: var(--fs-cap); color: var(--text-faint); letter-spacing: var(--ls-label); padding: 0 8px 6px; }
 .nav-label + .nav-label, .nav-section { padding-top: 16px; }
-.nav-row .count { color: var(--text-faint); font-size: var(--fs-cap); font-family: var(--font-code); font-weight: 400; }
+.nav-row .count { color: var(--text-faint); font-size: var(--fs-cap); font-family: var(--font-ui); font-variant-numeric: tabular-nums; font-weight: 400; }
 .add-ws { margin-top: 6px; display: flex; flex-direction: column; gap: 6px; padding: 0 4px; }
-.add-ws-toggle { height: var(--ctl); border-radius: var(--r-btn); border: 1px dashed var(--border); background: transparent; color: var(--text-faint); cursor: pointer; font-size: var(--fs-sm); }
-.add-ws-toggle:hover { color: var(--text); }
+.add-ws-toggle { height: var(--ctl); border-radius: var(--r-m); border: 0; background: transparent; color: var(--text-faint); cursor: pointer; font-size: var(--fs-sm); text-align: left; padding: 0 8px; }
+.add-ws-toggle:hover { color: var(--text); background: var(--hover); }
 .add-ws-actions { display: flex; gap: 6px; }
 
-.main-col { flex: 1; min-width: 0; display: flex; flex-direction: column; container: workbench-main / inline-size; }
+.main-col { flex: 1; min-width: 0; display: flex; flex-direction: column; container: workbench-main / inline-size; background: var(--bg); }
 .main { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: auto; }
 
-/* The row under the title bar (stage 12): the views' tabs, then "+ 新任务" at the right. It does not drag the window. */
-.viewbar { flex: none; display: flex; align-items: center; gap: 12px; padding: 7px 16px; border-bottom: 1px solid var(--border); background: var(--bg-header); }
-.viewbar-crumbs { display: flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; }
+/* The task's breadcrumb in the toolbar: ← back, the sibling views, the project, the branch and the id. */
+.viewbar-crumbs { display: flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; flex: 0 1 auto; }
 .viewbar-siblings { display: inline-flex; align-items: center; gap: 2px; flex: none; }
-.viewbar-sibling { height: 28px; padding: 0 9px; border-radius: var(--r-btn); }
-.viewbar-sibling:hover:not(:disabled) { background: var(--chip); color: var(--text); }
+.viewbar-sibling { height: 26px; padding: 0 9px; border-radius: var(--r-m); }
+.viewbar-sibling:hover:not(:disabled) { background: var(--hover); color: var(--text); }
 .viewbar-slash { color: var(--text-faint); flex: none; margin: 0 1px; user-select: none; }
 .viewbar-chip {
-  display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 7px; border-radius: var(--r-s);
-  background: var(--chip); border: 1px solid var(--divider); color: var(--text-dim); font-size: 12px;
+  display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 7px; border-radius: var(--r-s);
+  background: var(--fill-2); border: 0; color: var(--text-dim); font-size: var(--fs-cap); font-weight: 500;
   min-width: 0; max-width: 200px; white-space: nowrap;
 }
 .viewbar-chip span { overflow: hidden; text-overflow: ellipsis; }
-.viewbar-chip.mono { font-family: var(--font-code); font-size: 11.5px; }
+.viewbar-chip.mono { font-family: var(--font-code); font-size: 11px; }
 .viewbar-chip svg { width: 13px; height: 13px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; color: var(--text-faint); }
 .viewbar-id {
-  flex: none; height: 24px; padding: 0 5px; border: 0; border-radius: var(--r-s); background: transparent;
-  font-family: var(--font-code); font-size: 11.5px; color: var(--text-faint); cursor: pointer; white-space: nowrap;
+  flex: none; height: 22px; padding: 0 5px; border: 0; border-radius: var(--r-s); background: transparent;
+  font-family: var(--font-code); font-size: 11px; color: var(--text-faint); cursor: pointer; white-space: nowrap;
 }
-.viewbar-id:hover { background: var(--chip); color: var(--text); }
-@container workbench-main (max-width: 920px) {
-  .viewbar-id { display: none; }
-}
-@container workbench-main (max-width: 780px) {
-  .viewbar-chip.mono { display: none; }
-}
+.viewbar-id:hover { background: var(--hover); color: var(--text); }
 
-/* Title-bar buttons with an icon: 便签, Focus. */
+/* Toolbar icon buttons: 后退/前进, 书签, 值守, 远程, 便签, Focus, 「⋯」. Their names stay in the page (.tb-label) for
+   screen readers and tests, out of sight; the state shows as a pip. */
 .tb-btn {
-  height: var(--ctl); display: inline-flex; align-items: center; gap: 6px; padding: 0 10px; border-radius: var(--r-btn); border: 1px solid transparent;
-  background: transparent; color: var(--text-dim); font-size: var(--fs-sm); cursor: pointer; white-space: nowrap;
+  position: relative; flex: none; height: var(--ctl); min-width: var(--ctl); display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  padding: 0 6px; border-radius: var(--r-m); border: 0; background: transparent; color: var(--text-dim); font-size: var(--fs-sm); cursor: pointer; white-space: nowrap;
+  transition: background var(--t-fast), color var(--t-fast), transform var(--t-fast);
 }
-.tb-btn svg { flex: none; fill: none; stroke: currentColor; stroke-width: 1.3; stroke-linejoin: round; stroke-linecap: round; }
+.tb-btn svg { flex: none; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linejoin: round; stroke-linecap: round; }
 .tb-btn svg .fill { fill: currentColor; stroke: none; opacity: 0.35; }
-.tb-btn:hover { background: var(--chip); color: var(--text); }
-.focus-toggle .focus-state { width: 7px; height: 7px; border-radius: 50%; background: var(--muted-dot); }
-.focus-toggle[aria-pressed="true"] { border-color: var(--border-strong); background: var(--panel); color: var(--text); font-weight: 600; }
+.tb-btn svg .dot-fill { fill: currentColor; stroke: none; }
+.tb-btn:hover:not(:disabled) { background: var(--hover); color: var(--text); }
+.tb-btn:active:not(:disabled) { transform: scale(.94); }
+.tb-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.tb-opts { display: flex; align-items: center; gap: 2px; flex: none; }
+.tb-more { display: none; }
+.tb-pip { position: absolute; top: 4px; right: 4px; width: 6px; height: 6px; border-radius: 50%; background: var(--primary); box-shadow: 0 0 0 1.5px var(--bg-header); pointer-events: none; }
+.tb-btn .settings-dot { position: absolute; top: 3px; right: 3px; margin: 0; box-shadow: 0 0 0 1.5px var(--bg-header); }
+.tb-btn[aria-current="page"] { background: var(--fill); color: var(--primary); }
+.remote-toggle[data-state="online"]::after { content: ""; position: absolute; bottom: 4px; right: 4px; width: 6px; height: 6px; border-radius: 50%; background: var(--running); box-shadow: 0 0 0 1.5px var(--bg-header); }
+.remote-toggle[data-state="off"] svg { opacity: .5; }
+.duty-toggle-btn .tb-pip { background: var(--running); }
+.duty-toggle-btn[data-running] svg { color: var(--running); }
+.focus-toggle .focus-state { display: none; }
+.focus-toggle[aria-pressed="true"] { background: color-mix(in srgb, var(--primary) 14%, transparent); color: var(--primary); }
 .focus-toggle[aria-pressed="true"] svg .fill { opacity: 1; }
-.focus-toggle[aria-pressed="true"] .focus-state { background: var(--running); }
+.tb-more-menu button { display: flex; align-items: center; gap: 10px; }
+.tb-more-menu button svg { flex: none; width: 16px; height: 16px; fill: none; stroke: var(--text-dim); stroke-width: 1.4; stroke-linejoin: round; stroke-linecap: round; }
+.tb-more-menu button svg .fill { fill: currentColor; stroke: none; opacity: .35; }
+.tb-more-menu button[aria-current="true"] strong { color: var(--primary); }
+.tb-more-menu strong { font-weight: 400; }
 
-/* Window buttons: three square cells at the right end of the top bar, in the bar's own colours. */
-.win-controls { align-self: stretch; display: flex; margin-left: 4px; border-left: 1px solid var(--border); }
+/* Window buttons: three cells at the right end of the toolbar, in its own colours. */
+.win-controls { align-self: stretch; display: flex; margin-left: 4px; flex: none; }
 .win-btn {
   width: 46px; height: 100%; display: grid; place-items: center; border: none; background: transparent; color: var(--text-dim); cursor: pointer;
+  transition: background var(--t-fast), color var(--t-fast);
 }
 .win-btn svg { fill: none; stroke: currentColor; stroke-width: 1; shape-rendering: crispEdges; }
-.win-btn:hover { background: var(--chip); color: var(--text); }
-.win-btn.close:hover { background: var(--error); color: #fff; }
+.win-btn:hover { background: var(--hover); color: var(--text); }
+.win-btn.close:hover { background: #e81123; color: #fff; }
 /* 置顶 (问题 #3): the pin's head fills when on, in the accent colour. */
 .win-btn.pin svg { shape-rendering: auto; stroke-linejoin: round; }
 .win-btn.pin .fill { fill: none; stroke: none; }
 .win-btn.pin[aria-pressed="true"] { color: var(--primary); }
 .win-btn.pin[aria-pressed="true"] .fill { fill: currentColor; }
 
-/* The other windows' title bars (2026-10-29, the user: 书签, the 画布小窗, Git Review, the viewer in AMO's style): a head
-   row of the page (`.titlebar`) drags the window; what is in it stays clickable, and so do the parts with a tooltip
-   (a drag area takes the mouse from the page). With the window buttons, the row loses its vertical and right padding
-   and keeps its height, so the buttons fill it to the window's top right corner. */
+/* The other windows' title bars (书签, the 画布小窗, Git Review, the viewer): a head row of the page (`.titlebar`) drags
+   the window; what is in it stays clickable, and so do the parts with a tooltip. With the window buttons, the row loses
+   its vertical and right padding and keeps its height, so the buttons fill it to the window's top right corner. */
 .titlebar { -webkit-app-region: drag; user-select: none; }
 .titlebar :is(button, input, select, textarea, a, label, [title], [role="button"], [contenteditable]) { -webkit-app-region: no-drag; }
 .titlebar:has(> .win-controls) { padding-top: 0; padding-bottom: 0; padding-right: 0; min-height: var(--titlebar-h, 44px); }
 .titlebar > .win-controls { flex: none; }
-.titlebar-mark { width: 22px; height: 22px; display: block; flex: none; }
+.titlebar-mark { width: 20px; height: 20px; display: block; flex: none; }
 /* A window's own narrow bar while its page has no head (正在连接、读取中、出错). */
-.win-titlebar { flex: none; display: flex; align-items: center; gap: 10px; padding-left: 14px; border-bottom: 1px solid var(--border); background: var(--bg-header); --titlebar-h: 40px; }
+.win-titlebar { flex: none; display: flex; align-items: center; gap: 10px; padding-left: 14px; border-bottom: 1px solid var(--divider); background: var(--bg-header); --titlebar-h: 40px; }
 .titlebar-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-display); font-weight: 600; font-size: var(--fs-title); }
 .win-placeholder { height: 100%; display: flex; flex-direction: column; background: var(--bg); }
 .win-placeholder > :not(.win-titlebar) { flex: 1; min-height: 0; }
 
-/* 搜索 (stage 14): left of "+ 新任务"; the results drop under it. */
-.search-box { position: relative; display: flex; align-items: center; width: 260px; height: var(--ctl); border: 1px solid var(--border-strong); border-radius: var(--r-btn); background: var(--panel); }
-.search-box:focus-within { border-color: var(--primary); }
-.search-icon { flex: none; margin: 0 6px 0 9px; fill: none; stroke: var(--text-faint); stroke-width: 1.5; stroke-linecap: round; }
+/* 搜索: a pill in the toolbar; the results drop under it. */
+.search-box { position: relative; display: flex; align-items: center; width: 220px; height: var(--ctl); border: 0; border-radius: var(--r-m); background: var(--fill-2); }
+.search-box:focus-within { background: var(--panel); box-shadow: 0 0 0 3px var(--focus-ring), 0 0 0 .5px var(--primary); }
+.search-icon { flex: none; margin: 0 6px 0 9px; fill: none; stroke: var(--text-faint); stroke-width: 1.6; stroke-linecap: round; }
 .search-input { flex: 1; min-width: 0; height: 100%; border: none; outline: none; background: transparent; color: var(--text); font-size: var(--fs-sm); }
+.search-input::placeholder { color: var(--text-faint); }
 .search-input::-webkit-search-cancel-button { display: none; }
-.search-kbd { flex: none; margin-right: 6px; padding: 0 5px; border: 1px solid var(--border); border-radius: 4px; color: var(--text-faint); font-family: var(--font-code); font-size: 10.5px; line-height: 16px; }
+.search-kbd { flex: none; margin-right: 6px; padding: 0 5px; border: 0; border-radius: 4px; background: var(--panel); box-shadow: 0 0 0 .5px var(--border-strong); color: var(--text-faint); font-family: var(--font-ui); font-size: 10.5px; line-height: 16px; }
 .search-box:focus-within .search-kbd { display: none; }
 .search-pop {
-  position: absolute; top: calc(100% + 6px); right: 0; z-index: 40; width: 420px; max-height: min(460px, 70vh); overflow: auto; padding: 4px;
-  border: 1px solid var(--border-strong); border-radius: var(--r-l); background: var(--panel); box-shadow: 0 12px 30px var(--shadow);
+  position: absolute; top: calc(100% + 8px); right: 0; z-index: 40; width: 440px; max-height: min(460px, 70vh); overflow: auto; padding: 6px;
+  border: 0; border-radius: var(--r-xl); background: var(--menu-bg); box-shadow: var(--shadow-float);
+  -webkit-backdrop-filter: blur(30px) saturate(180%); backdrop-filter: blur(30px) saturate(180%); transform-origin: top right;
 }
-.search-heading { padding: 6px 10px 2px; font-size: var(--fs-cap); color: var(--text-faint); font-weight: 600; letter-spacing: var(--ls-label); }
+.search-heading { padding: 6px 10px 3px; font-size: var(--fs-cap); color: var(--text-faint); font-weight: 600; letter-spacing: var(--ls-label); }
 .search-row { width: 100%; display: flex; align-items: center; gap: 10px; padding: 7px 10px; border: none; border-radius: var(--r-m); background: transparent; color: var(--text); text-align: left; font: inherit; cursor: pointer; }
-.search-row[aria-selected="true"] { background: var(--selected); }
+.search-row:hover { background: var(--menu-hover); }
+.search-row[aria-selected="true"] { background: var(--primary); color: var(--on-primary); }
+.search-row[aria-selected="true"] :is(.search-where, .search-side) { color: color-mix(in srgb, var(--on-primary) 78%, transparent); }
+.search-row[aria-selected="true"] .search-kind { background: rgba(255, 255, 255, .2); color: var(--on-primary); }
+.search-row[aria-selected="true"] .search-title mark { background: rgba(255, 255, 255, .28); }
 .search-row.is-archived { opacity: 0.6; }
 .search-row.is-archived[aria-selected="true"] { opacity: 1; }
-.search-kind { flex: none; width: 34px; padding: 1px 0; border-radius: 4px; background: var(--chip); color: var(--text-dim); font-size: 11px; text-align: center; }
+.search-kind { flex: none; width: 34px; padding: 1px 0; border-radius: 4px; background: var(--fill-2); color: var(--text-dim); font-size: 10.5px; font-weight: 500; text-align: center; }
 .search-row[data-kind="task"] .search-kind { color: var(--primary); }
 .search-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
-.search-title { font-size: var(--fs-sm); font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.search-title { font-size: var(--fs-body); font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .search-title mark { background: var(--attention-bg); color: inherit; border-radius: 2px; }
 .search-where { font-size: var(--fs-cap); color: var(--text-faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.search-side { flex: none; font-size: 11px; color: var(--text-faint); }
+.search-side { flex: none; font-size: var(--fs-cap); color: var(--text-faint); }
 .search-empty { padding: 12px 10px; font-size: var(--fs-sm); color: var(--text-dim); }
 
-/* The way back from a task or new-task page (2026-10-15): chevron, where it returns, its name. */
-.back-btn { height: 30px; padding: 0 10px 0 6px; border: 1px solid var(--border); border-radius: var(--r-btn); background: var(--panel); color: var(--text); font: inherit; font-size: var(--fs-sm); display: inline-flex; align-items: center; gap: 5px; cursor: pointer; flex: none; }
-.back-btn:hover { border-color: var(--border-strong); background: var(--panel-raised); }
-.back-btn svg { fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; flex: none; }
-.back-btn .back-chevron { color: var(--text-dim); margin-right: -1px; }
-.back-btn:hover .back-chevron { color: var(--text); transform: translateX(-1px); }
+/* The way back from a task or new-task page: a grey capsule with a chevron, where it returns and its name. */
+.back-btn {
+  height: 26px; padding: 0 9px 0 5px; border: 0; border-radius: var(--r-m); background: var(--fill-2); color: var(--text-dim); font: inherit;
+  font-size: var(--fs-sm); font-weight: 500; display: inline-flex; align-items: center; gap: 4px; cursor: pointer; flex: none;
+  transition: background var(--t-fast), color var(--t-fast);
+}
+.back-btn:hover { background: var(--fill); color: var(--text); }
+.back-btn svg { fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+.back-btn .back-chevron { color: var(--text-faint); margin-right: -1px; transition: transform var(--t-base) var(--spring); }
+.back-btn:hover .back-chevron { color: var(--text); transform: translateX(-2px); }
 
-/* Column widths the person drags (lib/dragWidth.tsx): a zero-width gap holding a 6px handle over the border. */
+/* Column widths the person drags (lib/dragWidth.tsx): a zero-width gap holding a 6px handle over the border; a thin
+   accent line shows under the pointer. */
 .col-resize-gap { position: relative; flex: 0 0 0; width: 0; z-index: 3; }
 .col-resize { position: absolute; top: 0; bottom: 0; left: -3px; width: 6px; cursor: col-resize; }
-.col-resize:hover, .col-resize:active { background: var(--resize); }
+.col-resize::after { content: ""; position: absolute; top: 0; bottom: 0; left: 2.5px; width: 1px; background: var(--primary); opacity: 0; transition: opacity var(--t-fast); }
+.col-resize:hover::after, .col-resize:active::after { opacity: .6; }
 body.col-resizing, body.col-resizing * { cursor: col-resize !important; user-select: none !important; }
 
-/* 后退 / 前进 (2026-10-19): two arrows after the brand. */
-.tb-nav { display: flex; align-items: center; gap: 2px; margin-left: 10px; }
-.tb-nav .tb-btn.icon { width: 30px; padding: 0; justify-content: center; }
-.tb-nav .tb-btn:disabled { opacity: 0.35; cursor: default; background: none; }
+/* 后退 / 前进: two chevrons at the toolbar's start. */
+.tb-nav { display: flex; align-items: center; gap: 0; flex: none; }
+.tb-nav .tb-btn.icon { width: 28px; padding: 0; justify-content: center; }
+.tb-nav .tb-btn:disabled { opacity: 0.3; cursor: default; background: none; }
+
+/* A narrow toolbar keeps every entry: the option icons fold into 「⋯」, the task id and the branch chip go as before
+   (the id stays in the task hub), the search folds to its magnifier, and names shrink. */
+@container workbench-main (max-width: 1080px) {
+  .wb-search-tools .search-box { width: 160px; }
+  .viewbar-id { display: none; }
+}
+@container workbench-main (max-width: 940px) {
+  .topbar { gap: 4px; }
+  .wb-search-tools .search-box { width: 140px; }
+  .brand-scope { max-width: 150px; }
+  .view-tab { padding: 0 9px; }
+  .win-btn { width: 40px; }
+  .topbar > .tb-opts { display: none; }
+  .topbar > .tb-more { display: inline-flex; }
+}
+/* Narrower: the search pill folds to its magnifier and opens when it gets focus. */
+@container workbench-main (max-width: 800px) {
+  .wb-search-tools .search-box:not(:focus-within) { width: var(--ctl); min-width: var(--ctl); background: transparent; }
+  .wb-search-tools .search-box:not(:focus-within):hover { background: var(--hover); }
+  .wb-search-tools .search-box:not(:focus-within) .search-icon { margin: 0 7px; }
+  .wb-search-tools .search-box:not(:focus-within) .search-input { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: pointer; }
+  .wb-search-tools .search-box:not(:focus-within) .search-kbd { display: none; }
+  .wb-search-tools .search-box:focus-within { width: 200px; }
+}
+@container workbench-main (max-width: 780px) {
+  .viewbar-chip.mono { display: none; }
+}
+@container workbench-main (max-width: 720px) {
+  .search-kbd { display: none; }
+  .viewbar-chip { max-width: 120px; }
+  .brand-scope { max-width: 140px; }
+}
+@container workbench-main (max-width: 560px) {
+  .topbar > .needs { padding: 0 8px; }
+  .brand-scope { max-width: 90px; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .search-pop { animation: wb-pop-in var(--t-base) var(--spring); }
+  .topbar-name-tip, .topic-projects-popover:popover-open { animation: wb-pop-in var(--t-base) var(--spring); }
+}

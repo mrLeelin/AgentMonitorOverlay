@@ -791,8 +791,8 @@ function createMainWindow(conn: HostConnection): BrowserWindow {
     ...(windowMinSize ? { minWidth: MAIN_MIN.width, minHeight: MAIN_MIN.height } : {}),
     title: "AMO Studio",
     icon: APP_ICON,
-    // Before the page paints: the light (editorial) theme is the default.
-    backgroundColor: "#efede8",
+    // Before the page paints: the page's ground (苹果方向, styles/base.css --bg) in the system's theme.
+    backgroundColor: nativeTheme.shouldUseDarkColors ? "#161618" : "#f5f5f7",
     // No system title bar: the page's top bar is the title bar and draws the window buttons in its own style
     // (AMO_STUDIO_NATIVE_FRAME=1 keeps the system's, to compare the resize flicker).
     ...(nativeFrame ? {} : { titleBarStyle: "hidden" as const }),

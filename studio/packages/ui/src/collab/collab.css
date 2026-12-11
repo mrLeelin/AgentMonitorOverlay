@@ -1,49 +1,49 @@
 /* Mail (S5-03) */
 .mail-panel { display: flex; flex-direction: column; gap: 8px; margin-bottom: 14px; }
-.mail-card { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--border); background: var(--panel); }
-.mail-card.unread { border-color: var(--attention-border); }
-.mail-route { font-size: 12px; color: var(--text-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.mail-text { font-size: 13px; white-space: pre-wrap; word-break: break-word; }
+.mail-card { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border-radius: var(--r-l); border: 1px solid transparent; background: var(--panel); box-shadow: var(--shadow-card); }
+.mail-card.unread { background: var(--attention-bg); box-shadow: none; }
+.mail-route { font-size: var(--fs-sm); color: var(--text-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mail-text { font-size: var(--fs-body); white-space: pre-wrap; word-break: break-word; }
 .mail-actions { display: flex; align-items: center; gap: 10px; }
 
 /* Decision requests (S5-04) */
-.decision-card { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border-radius: var(--r-l); border: 1px solid var(--attention-border); background: var(--attention-bg); min-width: 0; }
+.decision-card { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border-radius: var(--r-l); border: 0; background: var(--attention-bg); min-width: 0; }
 .decision-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; min-width: 0; }
 .decision-from { min-width: 0; font-size: var(--fs-cap); font-weight: 600; color: var(--attention); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .decision-hint { flex: none; margin-left: auto; font-size: var(--fs-cap); color: var(--text-faint); }
-.decision-kind { flex: none; color: var(--text-dim); font-size: 11px; line-height: 18px; white-space: nowrap; }
+.decision-kind { flex: none; color: var(--text-dim); font-size: var(--fs-cap); line-height: 18px; white-space: nowrap; }
 .decision-question { font-size: var(--fs-body); line-height: var(--lh); font-weight: 600; color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere; }
 /* Evidence under the question (2026-11-17): folded; opened, it scrolls on its own so the options stay in reach. */
 .decision-detail { min-width: 0; font-size: var(--fs-sm); color: var(--text); }
 .qc-body > .decision-detail { margin: 8px 10px 0; }
 .decision-detail > summary { cursor: pointer; color: var(--text-dim); font-size: var(--fs-cap); user-select: none; }
 .decision-detail[open] > summary { margin-bottom: 6px; }
-.decision-detail-body { max-height: 40vh; overflow-y: auto; overscroll-behavior: contain; padding: 8px 12px; border-radius: var(--r-m); border: 1px solid var(--border); background: var(--bg); overflow-wrap: anywhere; }
+.decision-detail-body { max-height: 40vh; overflow-y: auto; overscroll-behavior: contain; padding: 8px 12px; border-radius: var(--r-m); border: 0; background: var(--fill-2); overflow-wrap: anywhere; }
 /* Options: whole rows with a number, long text wraps (agents write sentences, not words). */
 .decision-options { display: flex; flex-direction: column; gap: 4px; }
-.decision-option { display: flex; align-items: flex-start; gap: 8px; width: 100%; padding: 6px 8px; border: 1px solid var(--attention-border); border-radius: var(--r-m); background: var(--panel); color: var(--text); font: inherit; font-size: var(--fs-sm); line-height: 1.5; text-align: left; cursor: pointer; }
-.decision-option:hover:not(:disabled) { border-color: var(--attention); background: var(--panel-raised); }
+.decision-option { display: flex; align-items: flex-start; gap: 8px; width: 100%; padding: 6px 8px; border: 0; border-radius: var(--r-m); background: var(--panel); box-shadow: var(--shadow-card); color: var(--text); font: inherit; font-size: var(--fs-sm); line-height: 1.5; text-align: left; cursor: pointer; transition: background var(--t-fast), box-shadow var(--t-fast); }
+.decision-option:hover:not(:disabled) { background: var(--panel-raised); box-shadow: var(--shadow-hover); }
 .decision-option:disabled { opacity: 0.6; cursor: default; }
-.decision-num { flex: none; width: 18px; height: 18px; margin-top: 1px; border-radius: var(--r-s); background: var(--attention-bg); color: var(--attention); font-size: 11px; font-weight: 700; line-height: 18px; text-align: center; }
+.decision-num { flex: none; width: 18px; height: 18px; margin-top: 1px; border-radius: 999px; background: color-mix(in srgb, var(--attention) 14%, transparent); color: var(--attention); font-size: var(--fs-cap); font-weight: 600; font-variant-numeric: tabular-nums; line-height: 18px; text-align: center; }
 .decision-option-text { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .decision-answer { display: flex; gap: 6px; }
 .decision-answer .field { flex: 1; min-width: 0; }
 /* Compact pending rows; the question/options are in the shared popup over the conversation. */
-.thread-decisions { flex: none; display: flex; flex-direction: column; gap: 4px; max-height: 100px; overflow-y: auto; padding: 8px 24px; border-bottom: 1px solid var(--border); }
+.thread-decisions { flex: none; display: flex; flex-direction: column; gap: 4px; max-height: 100px; overflow-y: auto; padding: 8px 24px; border-bottom: 1px solid var(--divider); }
 .thread-decisions > .q-pending { width: 100%; max-width: var(--chat-width); margin: 0 auto; }
 /* Right column: decisions of the task's other sessions, one line each. */
-.decision-elsewhere { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding: 8px 10px; border-radius: var(--r-l); border: 1px solid var(--attention-border); background: var(--attention-bg); }
+.decision-elsewhere { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding: 8px 10px; border-radius: var(--r-l); border: 0; background: var(--attention-bg); }
 .decision-elsewhere-q { font-size: var(--fs-sm); white-space: pre-wrap; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .focus-decision { padding-top: 10px; }
 
 /* Task progress and board hints (S5-06) */
-.note-card { display: flex; flex-direction: column; gap: 4px; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--panel); }
-.note-card.handoff { border-color: var(--primary); }
-.note-card.handoff.old { border-color: var(--border); }
-.card-asks { font-size: 12px; color: var(--attention); }
+.note-card { display: flex; flex-direction: column; gap: 4px; padding: 8px 10px; border-radius: var(--r-l); border: 1px solid transparent; background: var(--panel); box-shadow: var(--shadow-card); }
+.note-card.handoff { box-shadow: 0 0 0 1px var(--primary); }
+.note-card.handoff.old { box-shadow: var(--shadow-card); }
+.card-asks { font-size: var(--fs-sm); color: var(--attention); }
 
 /* Task checklist (S6-03) */
-.check-row { display: flex; align-items: flex-start; gap: 8px; padding: 4px 2px; font-size: 13px; cursor: pointer; }
+.check-row { display: flex; align-items: flex-start; gap: 8px; padding: 4px 2px; font-size: var(--fs-body); cursor: pointer; }
 .check-row input { margin-top: 3px; }
 .check-row.done .check-text { color: var(--text-dim); text-decoration: line-through; }
 .check-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }

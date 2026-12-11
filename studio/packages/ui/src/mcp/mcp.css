@@ -1,12 +1,12 @@
 /* MCP 设置 (2026-11-04): 设置 → MCP, 编辑项目 and the composer's MCP tray. */
 .mcp-list { display: flex; flex-direction: column; gap: 2px; }
-.mcp-entry { display: flex; align-items: center; gap: 10px; padding: 6px 8px; border-radius: var(--r-m); }
-.mcp-entry:hover { background: var(--menu-hover); }
+.mcp-entry { display: flex; align-items: center; gap: 10px; padding: 6px 8px; border-radius: var(--r-m); transition: background var(--t-fast); }
+.mcp-entry:hover { background: var(--hover); }
 .mcp-entry-main { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; flex: 1; min-width: 0; }
-.mcp-name { font-weight: 600; font-family: var(--font-code); font-size: 13px; }
+.mcp-name { font-weight: 600; font-family: var(--font-code); font-size: var(--fs-body); }
 .mcp-source { font-size: var(--fs-cap); color: var(--text-faint); }
 .mcp-summary {
-  font-family: var(--font-code); font-size: 11.5px; color: var(--text-dim); max-width: 100%; overflow: hidden; text-overflow: ellipsis;
+  font-family: var(--font-code); font-size: var(--fs-cap); color: var(--text-dim); max-width: 100%; overflow: hidden; text-overflow: ellipsis;
   white-space: nowrap; flex-basis: 100%;
 }
 .mcp-note { flex-basis: 100%; }
@@ -14,14 +14,14 @@
 .mcp-status-connected { color: var(--running-text); }
 .mcp-status-failed, .mcp-status-needs-auth { color: var(--attention); }
 .mcp-choice { flex: none; justify-content: flex-end; gap: 4px; }
-.mcp-form { display: flex; flex-direction: column; gap: 8px; padding: 10px; border: 1px solid var(--border); border-radius: var(--r-l); background: var(--panel-raised); }
-.mcp-form textarea { font-family: var(--font-code); font-size: 12px; min-height: 120px; resize: vertical; }
+.mcp-form { display: flex; flex-direction: column; gap: 8px; padding: 10px; border: 1px solid transparent; border-radius: var(--r-l); background: var(--panel); box-shadow: var(--shadow-card); }
+.mcp-form textarea { font-family: var(--font-code); font-size: var(--fs-sm); min-height: 120px; resize: vertical; }
 .mcp-actions { display: flex; gap: 8px; flex: none; align-items: center; }
-.settings-page .mcp-list { gap: 0; border: 1px solid var(--settings-border, var(--border)); border-radius: 10px; background: var(--settings-well, var(--panel)); overflow: hidden; }
+.settings-page .mcp-list { gap: 0; border: 1px solid transparent; border-radius: var(--r-l); background: var(--settings-card, var(--panel)); box-shadow: var(--shadow-card); overflow: hidden; }
 .settings-page .mcp-list:empty { display: none; }
 .settings-page .mcp-entry { padding: 10px 12px; border-radius: 0; }
-.settings-page .mcp-entry + .mcp-entry { border-top: 1px solid var(--settings-divider, var(--border)); }
-.settings-page .mcp-entry:hover { background: var(--settings-card-hover, var(--menu-hover)); }
+.settings-page .mcp-entry + .mcp-entry { border-top: 1px solid var(--settings-divider, var(--divider)); }
+.settings-page .mcp-entry:hover { background: var(--settings-card-hover, var(--hover)); }
 .settings-page .mcp-actions label { display: inline-flex; align-items: center; gap: 7px; cursor: pointer; }
 .mcp-tray-list { display: flex; flex-direction: column; gap: 2px; max-height: 320px; overflow: auto; }
 .mcp-tray-list .mcp-entry { padding: 4px 6px; }

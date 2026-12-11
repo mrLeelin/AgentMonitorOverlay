@@ -7,7 +7,7 @@ import { readStored, readStoredJson, writeStored, writeStoredJson } from "./stor
 // localStorage 里，Studio 的各个窗口（工作台、Focus、Reviewer 页面……）共用，另一个窗口改了靠 storage 事件跟上。
 // 「AMO 默认」不写任何覆盖：界面和没有皮肤时完全一样。
 
-export type SkinBaseTone = "black" | "carbon" | "cool" | "warm" | "forest";
+export type SkinBaseTone = "graphite" | "black" | "carbon" | "cool" | "warm" | "forest";
 export type SkinSurfaceBg = "solid" | "glow" | "dots" | "image";
 export type SkinPanelStyle = "flat" | "elevated" | "glass";
 export type SkinBorderLevel = "subtle" | "standard" | "crisp";
@@ -67,8 +67,9 @@ export interface SkinConfig {
 
 type BasePalette = { bg: string; nav: string; panel: string; chat: string; canvas: string; dot: string };
 
-/** 五种底色基调；black 的深色值就是工作台现在的 Carbon & Indigo。 */
+/** 六种底色基调；graphite 就是工作台现在的苹果方向（base.css），black 是之前的 Carbon & Indigo。 */
 export const SKIN_BASES: Record<SkinBaseTone, { label: string; dark: BasePalette; light: BasePalette }> = {
+  graphite: { label: "石墨", dark: { bg: "#161618", nav: "#222225", panel: "#1c1c1e", chat: "#1c1c1e", canvas: "#141416", dot: "#2e2e32" }, light: { bg: "#f5f5f7", nav: "#eeeef2", panel: "#ffffff", chat: "#ffffff", canvas: "#f5f5f7", dot: "#d4d4da" } },
   black: { label: "纯黑", dark: { bg: "#040405", nav: "#0a0a0c", panel: "#0e0f12", chat: "#000000", canvas: "#000000", dot: "#22242c" }, light: { bg: "#f8f9fb", nav: "#f2f3f7", panel: "#ffffff", chat: "#ffffff", canvas: "#f4f5f8", dot: "#cdd2dc" } },
   carbon: { label: "炭灰", dark: { bg: "#141518", nav: "#191b1f", panel: "#1f2127", chat: "#121316", canvas: "#101114", dot: "#2d3038" }, light: { bg: "#f7f7f8", nav: "#efefef", panel: "#ffffff", chat: "#fafafa", canvas: "#f1f2f4", dot: "#c8cbd2" } },
   cool: { label: "冷灰", dark: { bg: "#0d141b", nav: "#121c26", panel: "#172330", chat: "#0a1016", canvas: "#090f15", dot: "#263749" }, light: { bg: "#f4f8fb", nav: "#e9f0f6", panel: "#ffffff", chat: "#f8fbfd", canvas: "#eef4f9", dot: "#bfd0e0" } },
@@ -89,7 +90,8 @@ export const SKIN_CODE_FONTS: Record<Exclude<SkinMonoPreset, "custom">, { label:
   consolas: { label: "Consolas", css: "Consolas, monospace" },
 };
 
-export const SKIN_BRAND_PRESETS: [string, string][] = [["靛蓝", "#5b7cfa"], ["海蓝", "#2584ec"], ["亮青", "#1aabbc"], ["翠绿", "#2ea873"], ["琥珀", "#d98a2b"], ["玫红", "#d95b96"]];
+// 苹果方向的五种强调色在前（原型 design/apple-shell 的「强调色」），原来的几种跟在后面。
+export const SKIN_BRAND_PRESETS: [string, string][] = [["系统蓝", "#0a84ff"], ["靛紫", "#5e5ce6"], ["系统绿", "#30d158"], ["系统橙", "#ff9f0a"], ["石墨", "#8e8e93"], ["靛蓝", "#5b7cfa"], ["海蓝", "#2584ec"], ["亮青", "#1aabbc"], ["翠绿", "#2ea873"], ["琥珀", "#d98a2b"], ["玫红", "#d95b96"]];
 export const SKIN_LINK_PRESETS: [string, string][] = [["亮青", "#22b8cf"], ["天蓝", "#4dabf7"], ["薄荷", "#38d9a9"], ["暖金", "#f0b44c"], ["淡紫", "#b197fc"]];
 
 export const DEFAULT_SKIN_ID = "default";
@@ -130,7 +132,7 @@ function preset(patch: Partial<SkinConfig> & Pick<SkinConfig, "id" | "name" | "b
 }
 
 export const BUILTIN_SKINS: readonly SkinConfig[] = [
-  preset({ id: DEFAULT_SKIN_ID, name: "AMO 默认", brand: "#5b7cfa", base: "black" }),
+  preset({ id: DEFAULT_SKIN_ID, name: "AMO 默认", brand: "#0a84ff", base: "graphite" }),
   preset({ id: "paper", name: "纸感编辑部", brand: "#3d6cb9", base: "warm", uiFont: "editorial", linkMode: "brand", radius: 4, borderLevel: "crisp" }),
   preset({ id: "cyan", name: "深海青", brand: "#1aabbc", base: "cool", surfaceBg: "glow", panelStyle: "glass", linkMode: "brand", linkBrightness: 52, bubble: "gradient" }),
   preset({ id: "forest", name: "森林苔", brand: "#2ea873", base: "forest", surfaceBg: "dots", linkColor: "#38d9a9", linkBrightness: 40, codeStyle: "card" }),

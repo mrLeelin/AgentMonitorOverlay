@@ -1,228 +1,140 @@
-/* Design tokens. Type, sizes, radii and control heights are shared by both themes and follow direction A (纸感编辑部,
-   design/ui-directions/index.html); copy any change there back into that preview so the two stay identical. */
+/* Design tokens (2026-12-11, 苹果方向, design/apple-shell): system fonts, six type sizes, soft radii, Apple system
+   colours with layered greys in dark mode and hairlines instead of heavy rules. Both themes are in one block through
+   light-dark(); the blocks under it only switch color-scheme (NativeGorillaBoard reads it). Skins
+   (lib/skin.ts) override the same names on body, so keep the names. design/apple-shell/index.html is the preview. */
 :root {
-  --font-display: "Noto Serif SC Variable", "Songti SC", "SimSun", serif;
-  --fs-cap: 12px;
-  --fs-sm: 13px;
-  --fs-body: 14px;
-  --fs-title: 16px;
-  --fs-h2: 19px;
-  --fs-h1: 24px;
-  --lh: 1.6;
-  --ls-label: 0.1em;
-  --r-s: 2px;
-  --r-m: 3px;
-  --r-l: 4px;
-  --r-btn: 3px;
-  --ctl-s: 26px;
-  --ctl: 30px;
-  --ctl-l: 36px;
+  --font-ui: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI", "PingFang SC", "Microsoft YaHei UI", "Noto Sans SC Variable", sans-serif;
+  --font-display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI Variable Display", "Segoe UI", "PingFang SC", "Microsoft YaHei UI", "Noto Sans SC Variable", sans-serif;
+  --font-code: "SF Mono", "JetBrains Mono Variable", "Cascadia Mono", Consolas, "PingFang SC", "Microsoft YaHei UI", monospace;
+  --fs-cap: 11px;
+  --fs-sm: 12px;
+  --fs-body: 13.5px;
+  --fs-title: 15px;
+  --fs-h2: 20px;
+  --fs-h1: 26px;
+  --lh: 1.55;
+  --ls-label: 0.02em;
+  --r-s: 5px;
+  --r-m: 7px;
+  --r-l: 12px;
+  --r-xl: 14px;
+  --r-btn: 7px;
+  --ctl-s: 24px;
+  --ctl: 28px;
+  --ctl-l: 34px;
   --ctl-px: 12px;
-  --topbar-h: 54px;
-  --nav-w: 224px;
-  --text-faint: #7c8590;
-  --bg: #111316;
-  --bg-header: #15181b;
-  --bg-nav: #14171a;
-  --panel: #181b1f;
-  --panel-raised: #1f2328;
-  --chip: #1d2125;
-  --selected: #22272d;
-  --border: #2b3036;
-  --border-strong: #3a414a;
-  --text: #e6e8eb;
-  --text-dim: #a0a8b2;
-  --primary: #7fb2ff;
-  --primary-hover: #a9cbff;
-  --on-primary: #0b1626;
-  --attention: #f2b544;
-  --attention-bg: #2a2416;
-  --attention-border: #5a4a22;
-  --running: #5cc98a;
-  --running-text: #8fddb0;
-  --muted-dot: #6b7480;
-  --error: #e5484d;
-  --error-text: #ff8a8a;
-  --selection: #2d4560;
-  --font-ui: "Noto Sans SC Variable", "Microsoft YaHei UI", "Segoe UI", sans-serif;
-  --font-code: "JetBrains Mono Variable", "Cascadia Mono", Consolas, monospace;
-  --error-bg: #2a1617;
-  --error-border: #5a2a2c;
-  /* Actions that are risky to take (归档, 删除): a deep red. --danger fills buttons, --danger-text marks menu items. */
-  --danger: #9b2226;
-  --danger-hover: #b0292d;
-  --on-danger: #fff;
-  --danger-text: #ff8f8f;
-  /* 归档 buttons (2026-10-28): a red-tinted face with a deep red that goes with it, not bare red text. */
-  --danger-soft-bg: #3a1c1f;
-  --danger-soft-border: #66303a;
-  --danger-soft-text: #ffb4ad;
-  --danger-soft-hover: #4a2227;
-  --tint: #1b2633;
-  --tint-strong: #22324a;
-  --code-bg: #0c0e10;
-  --code-text: #d7dce2;
-  --code-text-dim: #c9cfd6;
-  --divider: #22262b;
-  --on-attention: #1e1606;
-  --menu-bg: #20252b;
-  --menu-hover: #2a3038;
-  --shadow: rgba(0, 0, 0, 0.45);
-  --shadow-soft: rgba(0, 0, 0, 0.35);
-  --overlay: rgba(24, 27, 31, 0.92);
-  --overlay-strong: rgba(24, 27, 31, 0.94);
-  --canvas-bg: #0f1114;
-  --canvas-dot: #252a30;
-  --group-border: #2f3640;
-  --group-bg: rgba(32, 38, 46, 0.45);
-  --group-bar: rgba(40, 46, 54, 0.6);
-  --grip: #6e7884;
-  --resize: #4a525c;
-  --panel-float: #1b1f24;
-  --edge: #7c8794;
-  --note-text: #f2d9a0;
-  --focus-border: #2e343b;
+  --topbar-h: 52px;
+  --nav-w: 236px;
+  /* Motion: in with ease-out, out with ease-in, moves and pop-ups on a light spring (about 2% overshoot). */
+  --ease-out: cubic-bezier(.22, .61, .36, 1);
+  --ease-in: cubic-bezier(.4, 0, 1, 1);
+  --spring: linear(0, .006, .025 2.8%, .101 6.1%, .539 18.9%, .721 25.3%, .849 31.5%, .937 38.1%, .968 41.8%, .991 45.7%, 1.006 50.1%, 1.015 55%, 1.017 63.9%, 1.001 85.9%, 1);
+  --t-fast: 140ms;
+  --t-base: 220ms;
+  --t-slow: 380ms;
+
+  --bg: light-dark(#f5f5f7, #161618);
+  --bg-header: light-dark(#fbfbfd, #1c1c1e);
+  --bg-nav: light-dark(#eeeef2, #222225);
+  --panel: light-dark(#ffffff, #1c1c1e);
+  --panel-raised: light-dark(#f7f7f9, #252528);
+  --chip: light-dark(#ececf0, #2c2c2f);
+  --selected: light-dark(#e3e3e9, #343438);
+  --border: light-dark(#e2e2e7, #303034);
+  --border-strong: light-dark(#d2d2d7, #424247);
+  --divider: light-dark(#ebebf0, #2a2a2e);
+  --text: light-dark(#1d1d1f, #f5f5f7);
+  --text-dim: light-dark(#5e5e63, #b4b4b9);
+  --text-faint: light-dark(#6e6e73, #98989d);
+  --primary: light-dark(#0071e3, #0a84ff);
+  --primary-hover: light-dark(#0062c4, #409cff);
+  --on-primary: #ffffff;
+  --attention: light-dark(#c45d00, #ff9f0a);
+  --attention-bg: light-dark(#fff0dc, #3a2a12);
+  --attention-border: light-dark(#f3cf9c, #5e4318);
+  --on-attention: light-dark(#ffffff, #1d1d1f);
+  --running: light-dark(#248a3d, #30d158);
+  --running-text: light-dark(#1f7a36, #5ee37f);
+  --muted-dot: light-dark(#aeaeb2, #636366);
+  --error: light-dark(#d70015, #ff453a);
+  --error-text: light-dark(#c4001a, #ff6961);
+  --error-bg: light-dark(#ffe5e7, #3a1b1c);
+  --error-border: light-dark(#f4b7bd, #6b2d31);
+  /* Actions that are risky to take (归档, 删除): --danger fills buttons, --danger-text marks menu items. */
+  --danger: light-dark(#d70015, #e5352b);
+  --danger-hover: light-dark(#b80012, #ff453a);
+  --on-danger: #ffffff;
+  --danger-text: light-dark(#d70015, #ff6961);
+  /* 归档 buttons: a red-tinted face, not bare red text. */
+  --danger-soft-bg: light-dark(#ffe5e7, #3b1c1e);
+  --danger-soft-border: light-dark(#f4b7bd, #6b2d31);
+  --danger-soft-text: light-dark(#b3000f, #ff8a80);
+  --danger-soft-hover: light-dark(#ffd5d9, #4a2226);
+  --selection: light-dark(#b3d7ff, #3f638b);
+  --tint: light-dark(#edf4ff, #172435);
+  --tint-strong: light-dark(#dbeaff, #1d3250);
+  --code-bg: light-dark(#f5f5f7, #141416);
+  --code-text: light-dark(#1d1d1f, #e5e5ea);
+  --code-text-dim: light-dark(#48484d, #c7c7cc);
+  --menu-bg: light-dark(#fbfbfd, #2a2a2d);
+  --menu-hover: light-dark(#e8e8ed, #3a3a3e);
+  --shadow: light-dark(rgba(0, 0, 0, 0.18), rgba(0, 0, 0, 0.6));
+  --shadow-soft: light-dark(rgba(0, 0, 0, 0.07), rgba(0, 0, 0, 0.4));
+  /* Hairline ring plus soft drop: cards, floating panels, menus. */
+  --shadow-card: 0 0 0 .5px light-dark(rgba(0, 0, 0, .08), rgba(255, 255, 255, .07)), 0 1px 2px light-dark(rgba(0, 0, 0, .06), rgba(0, 0, 0, .4));
+  --shadow-hover: 0 0 0 .5px light-dark(rgba(0, 0, 0, .08), rgba(255, 255, 255, .1)), 0 6px 18px -6px light-dark(rgba(0, 0, 0, .16), rgba(0, 0, 0, .6)), 0 2px 4px light-dark(rgba(0, 0, 0, .05), rgba(0, 0, 0, .3));
+  --shadow-float: 0 0 0 .5px light-dark(rgba(0, 0, 0, .1), rgba(255, 255, 255, .12)), 0 20px 50px -12px light-dark(rgba(0, 0, 0, .28), rgba(0, 0, 0, .7)), 0 8px 16px -8px light-dark(rgba(0, 0, 0, .12), rgba(0, 0, 0, .4));
+  --scrim: light-dark(rgba(30, 30, 40, 0.18), rgba(0, 0, 0, 0.42));
+  --fill: light-dark(rgba(120, 120, 128, .12), rgba(120, 120, 128, .26));
+  --fill-2: light-dark(rgba(120, 120, 128, .08), rgba(120, 120, 128, .16));
+  --hover: light-dark(rgba(0, 0, 0, .045), rgba(255, 255, 255, .055));
+  --overlay: light-dark(rgba(255, 255, 255, 0.92), rgba(28, 28, 30, 0.92));
+  --overlay-strong: light-dark(rgba(255, 255, 255, 0.96), rgba(28, 28, 30, 0.95));
+  --canvas-bg: light-dark(#f5f5f7, #141416);
+  --canvas-dot: light-dark(#d4d4da, #2e2e32);
+  --group-border: light-dark(#d2d2d7, #424247);
+  --group-bg: light-dark(rgba(255, 255, 255, 0.6), rgba(44, 44, 47, 0.5));
+  --group-bar: light-dark(rgba(236, 236, 240, 0.92), rgba(42, 42, 45, 0.9));
+  --grip: #8e8e93;
+  --resize: light-dark(#a9c7f0, #2f5c94);
+  --panel-float: light-dark(#ffffff, #2a2a2d);
+  --edge: light-dark(#5e5e63, #98989d);
+  --note-text: light-dark(#7a4b00, #ffd88a);
+  --focus-border: light-dark(#e2e2e7, #3a3a3e);
+  --focus-ring: color-mix(in srgb, var(--primary) 45%, transparent);
   color-scheme: dark;
 }
 
 /* Light theme: chosen in the top bar (stored per install), or following the system when set to 跟随系统. */
-/* Light theme = direction A, 纸感编辑部 (design/ui-directions/index.html): newsprint ground, ink-blue accent. */
-:root[data-theme="light"] {
-  --bg: #efede8;
-  --bg-header: #f8f7f3;
-  --bg-nav: #efede8;
-  --panel: #fbfaf7;
-  --panel-raised: #f4f2ed;
-  --chip: #e7e3db;
-  --selected: #e7dfcd;
-  --border: #d9d3c7;
-  --border-strong: #2a2723;
-  --text: #22201c;
-  --text-dim: #5d5850;
-  --text-faint: #8d877c;
-  --primary: #23436f;
-  --primary-hover: #182f50;
-  --on-primary: #fbfaf7;
-  --attention: #93570a;
-  --attention-bg: #f4e7cd;
-  --attention-border: #dcc08a;
-  --running: #3b7a4f;
-  --running-text: #3b7a4f;
-  --muted-dot: #8d877c;
-  --error: #a3302b;
-  --error-text: #a3302b;
-  --selection: #ead9b5;
-  --error-bg: #f3dfdb;
-  --error-border: #e0b4ad;
-  --danger: #8b1a1a;
-  --danger-hover: #701414;
-  --on-danger: #fff;
-  --danger-text: #8b1a1a;
-  --danger-soft-bg: #f5e0db;
-  --danger-soft-border: #e2b6ae;
-  --danger-soft-text: #8b211b;
-  --danger-soft-hover: #efd0c9;
-  --tint: #efe7d6;
-  --tint-strong: #e4d6b8;
-  --code-bg: #f1eee7;
-  --code-text: #22201c;
-  --code-text-dim: #4a4640;
-  --divider: #e3ded4;
-  --on-attention: #fbfaf7;
-  --menu-bg: #fbfaf7;
-  --menu-hover: #ece8e0;
-  --shadow: rgba(34, 32, 28, 0.16);
-  --shadow-soft: rgba(34, 32, 28, 0.08);
-  --overlay: rgba(251, 250, 247, 0.94);
-  --overlay-strong: rgba(251, 250, 247, 0.97);
-  --canvas-bg: #ebe8e1;
-  --canvas-dot: #cbc4b6;
-  --group-border: #bdb5a6;
-  --group-bg: rgba(251, 250, 247, 0.55);
-  --group-bar: rgba(231, 227, 219, 0.9);
-  --grip: #8d877c;
-  --resize: #b5ad9f;
-  --panel-float: #fbfaf7;
-  --edge: #5d5850;
-  --note-text: #5c3a06;
-  --focus-border: #d9d3c7;
-  color-scheme: light;
-}
+:root[data-theme="light"] { color-scheme: light; }
 @media (prefers-color-scheme: light) {
-  :root:not([data-theme="dark"]):not([data-theme="light"]) {
-    --bg: #efede8;
-    --bg-header: #f8f7f3;
-    --bg-nav: #efede8;
-    --panel: #fbfaf7;
-    --panel-raised: #f4f2ed;
-    --chip: #e7e3db;
-    --selected: #e7dfcd;
-    --border: #d9d3c7;
-    --border-strong: #2a2723;
-    --text: #22201c;
-    --text-dim: #5d5850;
-    --text-faint: #8d877c;
-    --primary: #23436f;
-    --primary-hover: #182f50;
-    --on-primary: #fbfaf7;
-    --attention: #93570a;
-    --attention-bg: #f4e7cd;
-    --attention-border: #dcc08a;
-    --running: #3b7a4f;
-    --running-text: #3b7a4f;
-    --muted-dot: #8d877c;
-    --error: #a3302b;
-    --error-text: #a3302b;
-    --selection: #ead9b5;
-    --error-bg: #f3dfdb;
-    --error-border: #e0b4ad;
-    --danger: #8b1a1a;
-    --danger-hover: #701414;
-    --on-danger: #fff;
-    --danger-text: #8b1a1a;
-    --danger-soft-bg: #f5e0db;
-    --danger-soft-border: #e2b6ae;
-    --danger-soft-text: #8b211b;
-    --danger-soft-hover: #efd0c9;
-    --tint: #efe7d6;
-    --tint-strong: #e4d6b8;
-    --code-bg: #f1eee7;
-    --code-text: #22201c;
-    --code-text-dim: #4a4640;
-    --divider: #e3ded4;
-    --on-attention: #fbfaf7;
-    --menu-bg: #fbfaf7;
-    --menu-hover: #ece8e0;
-    --shadow: rgba(34, 32, 28, 0.16);
-    --shadow-soft: rgba(34, 32, 28, 0.08);
-    --overlay: rgba(251, 250, 247, 0.94);
-    --overlay-strong: rgba(251, 250, 247, 0.97);
-    --canvas-bg: #ebe8e1;
-    --canvas-dot: #cbc4b6;
-    --group-border: #bdb5a6;
-    --group-bg: rgba(251, 250, 247, 0.55);
-    --group-bar: rgba(231, 227, 219, 0.9);
-    --grip: #8d877c;
-    --resize: #b5ad9f;
-    --panel-float: #fbfaf7;
-    --edge: #5d5850;
-    --note-text: #5c3a06;
-    --focus-border: #d9d3c7;
-    color-scheme: light;
-  }
+  :root:not([data-theme="dark"]):not([data-theme="light"]) { color-scheme: light; }
+}
+/* 减少动态效果: the system setting turns springs into a plain ease-out and makes motion instant (0s starts no
+   transition at all; even 1ms leaves one running for a frame). */
+@media (prefers-reduced-motion: reduce) {
+  :root { --spring: var(--ease-out); --t-fast: 0s; --t-base: 0s; --t-slow: 0s; }
 }
 
 * { box-sizing: border-box; }
 html, body, #root { height: 100%; }
-body { margin: 0; background: var(--bg); color: var(--text); font-family: var(--font-ui); font-size: var(--fs-body); line-height: var(--lh); -webkit-font-smoothing: antialiased; }
-button, input, select, textarea { font-family: inherit; }
-a { color: var(--primary); }
+body { margin: 0; background: var(--bg); color: var(--text); font-family: var(--font-ui); font-size: var(--fs-body); line-height: var(--lh); letter-spacing: .01em; -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; }
+button, input, select, textarea { font-family: inherit; letter-spacing: inherit; }
+a { color: var(--primary); text-decoration-thickness: from-font; text-underline-offset: 2px; }
 a:hover { color: var(--primary-hover); }
 ::selection { background: var(--selection); }
+/* Focus: a soft accent ring outside the control, as on macOS. */
 button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible, a:focus-visible {
-  outline: 2px solid var(--primary);
-  outline-offset: 2px;
+  outline: 3px solid var(--focus-ring);
+  outline-offset: 1px;
 }
+/* Thin, rounded scrollbars that stay out of the way until hovered. */
+* { scrollbar-width: thin; scrollbar-color: light-dark(rgba(0, 0, 0, .22), rgba(255, 255, 255, .22)) transparent; }
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { border: 3px solid transparent; border-radius: 10px; background: light-dark(rgba(0, 0, 0, .2), rgba(255, 255, 255, .2)) padding-box; }
+::-webkit-scrollbar-thumb:hover { background-color: light-dark(rgba(0, 0, 0, .34), rgba(255, 255, 255, .34)); }
+::-webkit-scrollbar-corner { background: transparent; }
 
 .app { height: 100%; display: flex; flex-direction: column; }
 
@@ -234,18 +146,25 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .render-error-note { color: var(--text-dim); font-size: var(--fs-cap); }
 
 /* 主控 (stage 16): on the task's board card, canvas card and task page. */
-.lead-badge { display: inline-block; margin-right: 6px; padding: 0 5px; border-radius: var(--r-btn); background: var(--primary); color: var(--on-primary); font-family: var(--font-ui, inherit); font-weight: 600; font-size: 11px; line-height: 17px; vertical-align: 2px; letter-spacing: 0.05em; }
-.root-lead-badge { background: #32a5ff; color: #071a2b; }
+.lead-badge { display: inline-block; margin-right: 6px; padding: 0 5px; border-radius: var(--r-btn); background: var(--primary); color: var(--on-primary); font-family: var(--font-ui, inherit); font-weight: 600; font-size: 10.5px; line-height: 17px; vertical-align: 2px; letter-spacing: 0.02em; border-radius: 5px; }
+.root-lead-badge { background: light-dark(#5856d6, #5e5ce6); color: #fff; }
 h1 .lead-badge { margin: 0 0 0 10px; font-size: 12px; line-height: 20px; vertical-align: 4px; }
 
 /* 正在启动 (lib/StartingCover.tsx): over the part of the page a session starts in; clear at first, dimmed with a spinner
    after a moment. */
 .starting-cover { position: absolute; inset: 0; z-index: 30; display: flex; align-items: center; justify-content: center; outline: none; cursor: progress; }
 .starting-cover.shown { background: color-mix(in srgb, var(--panel) 72%, transparent); animation: starting-in 0.15s ease-out; }
-.starting-box { display: flex; flex-direction: column; align-items: center; gap: 10px; max-width: 320px; padding: 18px 24px; border-radius: var(--r-l); background: var(--panel-raised); border: 1px solid var(--border-strong); box-shadow: 0 8px 24px var(--shadow); text-align: center; }
+.starting-box { display: flex; flex-direction: column; align-items: center; gap: 10px; max-width: 320px; padding: 18px 24px; border-radius: var(--r-xl); background: var(--panel-float); box-shadow: var(--shadow-float); text-align: center; }
 .starting-spin { width: 22px; height: 22px; border-radius: 50%; border: 2.5px solid color-mix(in srgb, var(--primary) 25%, transparent); border-top-color: var(--primary); animation: starting-spin 0.8s linear infinite; }
 .starting-label { font-size: var(--fs-body); color: var(--text); }
 .starting-slow { font-size: var(--fs-cap); color: var(--text-dim); line-height: var(--lh); }
 @keyframes starting-in { from { opacity: 0; } }
 @keyframes starting-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .starting-spin { animation-duration: 2.4s; } }
+
+/* Segmented controls: the thumb under the current segment (every window that loads base.css). */
+:root { --seg-thumb: light-dark(#ffffff, #5a5a5f); --seg-thumb-shadow: 0 0 0 .5px light-dark(rgba(0, 0, 0, .06), transparent), 0 1px 3px light-dark(rgba(0, 0, 0, .12), rgba(0, 0, 0, .3)); }
+/* Pop-ups grow from 96% with a fade, on the spring; set transform-origin at the anchor corner. */
+@keyframes wb-pop-in { from { opacity: 0; transform: scale(.96); } }
+@keyframes wb-menu-open { from { opacity: 0; } }
+@keyframes wb-fade-in { from { opacity: 0; } }

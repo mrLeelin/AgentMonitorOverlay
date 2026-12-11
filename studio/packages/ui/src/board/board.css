@@ -1,37 +1,40 @@
 /* Board. It fills the page below the panels and each column runs to its bottom, so a card dropped anywhere in a
    column lands there (2026-10-17: only the cards' own height took a drop before). */
-.board { padding: 14px 24px 20px; display: grid; grid-template-columns: repeat(4, minmax(220px, 1fr)); gap: 16px; align-items: stretch; flex: 1 0 auto; }
-.column { display: flex; flex-direction: column; gap: 10px; }
-.column-head { display: flex; align-items: baseline; gap: 8px; padding: 0 2px 6px; border-bottom: 2px solid var(--border-strong); font-family: var(--font-display); font-size: var(--fs-title); }
-.column-name { font-weight: 700; }
-.column-count { color: var(--text-faint); font-family: var(--font-code); font-size: var(--fs-cap); }
-.column-head .column-new { margin-left: auto; align-self: center; height: var(--ctl-s); min-width: var(--ctl-s); padding: 0; }
+.board { padding: 14px 24px 24px; display: grid; grid-template-columns: repeat(4, minmax(220px, 1fr)); gap: 16px; align-items: stretch; flex: 1 0 auto; }
+.column { display: flex; flex-direction: column; gap: 8px; }
+.column-head { display: flex; align-items: center; gap: 8px; min-height: 30px; padding: 0 4px 2px; border-bottom: 0; font-family: var(--font-display); font-size: var(--fs-body); }
+.column-name { font-weight: 650; letter-spacing: -.005em; }
+.column-count { color: var(--text-faint); font-family: var(--font-ui); font-size: var(--fs-sm); font-weight: 500; font-variant-numeric: tabular-nums; }
+.column-head .column-new { margin-left: auto; align-self: center; height: var(--ctl-s); min-width: var(--ctl-s); padding: 0; background: transparent; color: var(--text-faint); opacity: 0; transition: opacity var(--t-fast), background var(--t-fast), color var(--t-fast); }
+.column:is(:hover, :focus-within) .column-head .column-new, .column-head .column-new:focus-visible { opacity: 1; }
+.column-head .column-new:hover:not(:disabled) { background: var(--fill); color: var(--text); }
 /* 全部归档 at the right of 完成 (2026-10-28); a topic group's own 归档 shows when the pointer is on the group. */
 .column-archive { margin-left: auto; align-self: center; height: var(--ctl-s); font-family: var(--font-ui); }
 .topic-group-head .group-archive { height: 22px; min-width: 22px; padding: 0 4px; visibility: hidden; }
 .topic-group-head .group-archive svg { width: 13px; height: 13px; }
 .topic-group:hover .group-archive, .topic-group-head:focus-within .group-archive { visibility: visible; }
-.card { text-align: left; padding: 12px 14px; border-radius: var(--r-l); border: 1px solid var(--border); background: var(--panel); color: var(--text); cursor: pointer; display: flex; flex-direction: column; gap: 8px; font: inherit; }
-.card:hover { border-color: var(--border-strong); }
+.card { text-align: left; padding: 11px 13px; border-radius: var(--r-l); border: 1px solid transparent; background: var(--panel); color: var(--text); cursor: pointer; display: flex; flex-direction: column; gap: 7px; font: inherit; box-shadow: var(--shadow-card); }
+.card:hover { box-shadow: var(--shadow-hover); transform: translateY(-1px); }
+.card:active { transform: scale(.99); }
 .board-topic-card { display: grid; min-width: 0; }
 .board-topic-card > .link-btn { justify-self: start; margin: 4px 10px 0; }
 .board { position: relative; user-select: none; }
-.board .card.selected { border-color: var(--primary); background: var(--selected); box-shadow: 0 0 0 1px var(--primary); }
-.board-selection-box { position: absolute; z-index: 40; pointer-events: none; border: 1px solid var(--primary); background: color-mix(in srgb, var(--primary) 12%, transparent); }
-.board-drag-badge { position: fixed; top: 0; left: 0; z-index: 10000; padding: 12px 18px; border: 1px solid var(--primary); border-radius: var(--r-l); background: var(--panel); color: var(--text); font: inherit; pointer-events: none; }
-.card-title { font-family: var(--font-display); font-weight: 600; font-size: var(--fs-title); line-height: 1.35; overflow-wrap: anywhere; }
+.board .card.selected { border-color: transparent; background: color-mix(in srgb, var(--primary) 8%, var(--panel)); box-shadow: 0 0 0 2px var(--primary), var(--shadow-card); }
+.board-selection-box { position: absolute; z-index: 40; pointer-events: none; border: 1px solid color-mix(in srgb, var(--primary) 70%, transparent); border-radius: 3px; background: color-mix(in srgb, var(--primary) 12%, transparent); }
+.board-drag-badge { position: fixed; top: 0; left: 0; z-index: 10000; padding: 10px 16px; border: 0; border-radius: var(--r-l); background: var(--panel-float); color: var(--text); font: inherit; font-weight: 500; pointer-events: none; box-shadow: var(--shadow-float), 0 0 0 2px var(--primary); }
+.card-title { font-family: var(--font-display); font-weight: 600; font-size: 14px; line-height: 1.35; letter-spacing: -.005em; overflow-wrap: anywhere; }
 .card-status { display: flex; align-items: center; gap: 8px; font-size: var(--fs-sm); color: var(--text-dim); }
 .card-status-parts { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 6px; min-width: 0; }
 .card-status-part { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .card-status-sep { color: var(--text-faint); }
 /* 多会话迷你胶囊 (2026-12-07, 版本 B): 一会话一格，状态色底 + 脉冲运行点 + 渠道标记，悬停看型号与标题。 */
 .card-sessions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; min-width: 0; }
-.card-session-capsule { display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 6px 0 5px; box-sizing: border-box; border-radius: var(--r-m); border: 1px solid var(--border); background: var(--bg-header); color: var(--text-dim); }
-.card-session-capsule[data-status="attention"] { background: var(--attention-bg); border-color: var(--attention-border); }
-.card-session-capsule[data-status="error"] { background: var(--error-bg); border-color: var(--error-border); }
-.card-session-capsule[data-status="running"] { background: color-mix(in srgb, var(--running) 14%, var(--panel)); border-color: color-mix(in srgb, var(--running) 42%, var(--border)); }
+.card-session-capsule { display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 6px 0 4px; box-sizing: border-box; border-radius: 10px; border: 0; background: var(--fill-2); color: var(--text-dim); }
+.card-session-capsule[data-status="attention"] { background: var(--attention-bg); color: var(--attention); }
+.card-session-capsule[data-status="error"] { background: var(--error-bg); color: var(--error-text); }
+.card-session-capsule[data-status="running"] { background: color-mix(in srgb, var(--running) 14%, transparent); color: var(--running-text); }
 .card-session-capsule .dot { width: 6px; height: 6px; }
-.card-session-capsule .dot.is-running { animation: card-dot-pulse 1.6s ease-in-out infinite; }
+.card-session-capsule .dot.is-running { animation: motion-breathe 2.4s ease-in-out infinite; }
 .card-session-capsule .mark.small { width: 14px; height: 14px; font-size: 9px; }
 .card-session-capsule .task-model-letter { width: 13px; height: 13px; font-size: 9px; }
 .card-session-capsule[data-runtime="claude"] .task-model-letter { background: #ce7953; }
@@ -48,9 +51,10 @@
 @keyframes card-runner-frames { to { background-position-x: -192px; } }
 @media (prefers-reduced-motion: reduce) { .card-runner:not([data-always-animate]) { animation: none; } }
 .card-meta { font-size: var(--fs-cap); color: var(--text-faint); }
-.card.review-unseen { border-left: 3px solid var(--attention); padding-left: 12px; }
+.card.review-unseen { box-shadow: inset 3px 0 0 var(--attention), var(--shadow-card); }
+.card.review-unseen:hover { box-shadow: inset 3px 0 0 var(--attention), var(--shadow-hover); }
 .card-footer { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.card-review-unseen { margin-left: auto; display: inline-flex; align-items: center; gap: 5px; padding: 2px 7px; border-radius: var(--r-btn); background: var(--attention-bg); color: var(--attention); font-size: var(--fs-cap); font-weight: 600; white-space: nowrap; }
+.card-review-unseen { margin-left: auto; display: inline-flex; align-items: center; gap: 5px; padding: 1px 8px; border-radius: 10px; background: var(--attention-bg); color: var(--attention); font-size: var(--fs-cap); font-weight: 600; white-space: nowrap; }
 .card-review-unseen .dot { width: 5px; height: 5px; background: currentColor; }
 /* 等待前置 (2026-11-17): a task not started whose prerequisites are not finished — information, not an alarm. */
 .card-waiting { font-size: 12px; color: var(--text-dim); overflow-wrap: anywhere; }
@@ -58,55 +62,55 @@
    project in code type with its folder. */
 .card-where { display: flex; align-items: center; gap: 5px; min-width: 0; margin-bottom: -2px; font-size: var(--fs-cap); line-height: 18px; }
 .card-where svg { flex: none; fill: none; stroke: currentColor; stroke-width: 1.3; stroke-linejoin: round; }
-.card-topic { display: inline-flex; align-items: center; gap: 4px; min-width: 0; flex: 0 1 auto; color: var(--primary); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.card-topic { display: inline-flex; align-items: center; gap: 4px; min-width: 0; flex: 0 1 auto; color: var(--primary); font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .card-topic.none { color: var(--text-faint); font-weight: 400; }
 .card-where-sep { flex: none; color: var(--text-faint); padding: 0 1px; }
 .card-project { display: inline-flex; align-items: center; gap: 4px; min-width: 0; flex: 0 1 auto; color: var(--text-dim); }
-.card-project-name { font-family: var(--font-code); font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.card-project-name { font-family: var(--font-ui); font-size: var(--fs-cap); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* 远程 (step 2, 2026-10-29): a copy of a task that runs on another computer — 「远程 · 在 <设备> 上」 where the topic and
    project would be; greyed while that computer cannot be reached or the grant is gone. A task of this computer granted
    to a device says so at the foot. */
-.remote-badge { flex: none; padding: 0 5px; border-radius: var(--r-btn); border: 1px solid var(--primary); color: var(--primary); font-weight: 600; font-size: 11px; line-height: 16px; letter-spacing: 0.05em; }
+.remote-badge { flex: none; padding: 0 6px; border-radius: 4px; border: 0; background: color-mix(in srgb, var(--primary) 14%, transparent); color: var(--primary); font-weight: 600; font-size: 10.5px; line-height: 17px; letter-spacing: 0.02em; }
 .card-remote-where { min-width: 0; color: var(--text-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.card.remote-off { opacity: 0.62; border-style: dashed; }
-.card.remote-off .remote-badge { border-color: var(--text-faint); color: var(--text-faint); }
+.card.remote-off { opacity: 0.6; box-shadow: 0 0 0 1px var(--border) inset; background: transparent; }
+.card.remote-off .remote-badge { background: var(--fill-2); color: var(--text-faint); }
 .card-granted { font-size: var(--fs-cap); color: var(--primary); }
 
 /* 按专题分组: the toggle above the columns, and each column's topic groups. */
 .board.with-tools { grid-template-rows: auto 1fr; row-gap: 8px; }
 .board-tools { grid-column: 1 / -1; display: flex; justify-content: flex-end; }
-.board-toggle { display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-cap); color: var(--text-dim); cursor: pointer; user-select: none; }
+.board-toggle { display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-sm); color: var(--text-dim); cursor: pointer; user-select: none; }
 .board-toggle input { margin: 0; accent-color: var(--primary); }
 .topic-group { display: flex; flex-direction: column; gap: 8px; }
 .topic-group + .topic-group { margin-top: 4px; }
 .topic-group-head { display: flex; align-items: center; gap: 6px; min-width: 0; color: var(--primary); }
-.topic-group-toggle { display: flex; flex: 1; align-items: center; gap: 6px; min-width: 0; min-height: 24px; padding: 2px 4px; background: transparent; border: 0; border-radius: var(--r-btn); color: inherit; text-align: left; font: inherit; font-size: 12.5px; line-height: 18px; cursor: pointer; }
-.topic-group-toggle:hover { background: var(--chip); }
-.topic-group-toggle:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
+.topic-group-toggle { display: flex; flex: 1; align-items: center; gap: 6px; min-width: 0; min-height: 24px; padding: 2px 4px; background: transparent; border: 0; border-radius: var(--r-s); color: inherit; text-align: left; font: inherit; font-size: var(--fs-sm); line-height: 18px; cursor: pointer; }
+.topic-group-toggle:hover { background: var(--hover); }
+.topic-group-toggle:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
 .topic-group-head svg { flex: none; fill: none; stroke: currentColor; stroke-width: 1.3; stroke-linejoin: round; }
-.topic-group-toggle > svg:first-child { width: 12px; height: 12px; }
+.topic-group-toggle > svg:first-child { width: 12px; height: 12px; transition: transform var(--t-base) var(--spring); }
 .topic-group-head.none { color: var(--text-faint); }
 .topic-group-name { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .topic-group-head.none .topic-group-name { font-weight: 400; }
-.topic-group-count { flex: none; color: var(--text-faint); font-family: var(--font-code); font-size: 11.5px; }
-.topic-group-rule { flex: 1 1 12px; height: 1px; background: var(--border); }
+.topic-group-count { flex: none; color: var(--text-faint); font-family: var(--font-ui); font-size: var(--fs-cap); font-variant-numeric: tabular-nums; }
+.topic-group-rule { flex: 1 1 12px; height: 1px; background: var(--divider); }
 .dot { width: 7px; height: 7px; border-radius: 50%; flex: none; }
-.empty-col { padding: 14px; border: 1px dashed var(--border); border-radius: var(--r-l); color: var(--text-faint); font-size: var(--fs-cap); text-align: center; }
+.empty-col { padding: 16px 14px; border: 0; border-radius: var(--r-l); background: var(--fill-2); color: var(--text-faint); font-size: var(--fs-sm); text-align: center; }
 
 .placeholder { padding: 32px 24px; color: var(--text-dim); display: flex; flex-direction: column; gap: 12px; align-items: flex-start; }
 .banner {
-  margin: 12px 20px 0; padding: 10px 14px; border-radius: 8px; font-size: 13px;
-  background: var(--error-bg); border: 1px solid var(--error-border); color: var(--error-text);
+  margin: 12px 20px 0; padding: 10px 14px; border-radius: var(--r-l); font-size: var(--fs-body);
+  background: var(--error-bg); border: 0; color: var(--error-text);
 }
 
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-.page-head { display: flex; align-items: center; gap: 12px; padding: 10px 24px; border-bottom: 1px solid var(--border); background: var(--bg-header); flex-wrap: wrap; }
+.page-head { display: flex; align-items: center; gap: 12px; padding: 10px 24px; border-bottom: 1px solid var(--divider); background: var(--bg-header); flex-wrap: wrap; }
 .page-crumb { font-size: var(--fs-sm); color: var(--text-faint); }
 
 /* Board drag and drop: the column a card is dragged over */
 .card[draggable="true"] { cursor: grab; }
 .card[draggable="true"]:active { cursor: grabbing; }
-.column.drop { border-radius: var(--r-l); background: var(--selected); box-shadow: 0 0 0 6px var(--selected); }
+.column.drop { border-radius: var(--r-l); background: color-mix(in srgb, var(--primary) 8%, transparent); box-shadow: 0 0 0 6px color-mix(in srgb, var(--primary) 8%, transparent); transition: background var(--t-fast), box-shadow var(--t-fast); }
 .group-remove {
   margin-left: auto; width: 22px; height: 22px; flex: none; border: none; border-radius: var(--r-s); background: transparent;
   color: var(--text-faint); font-size: 16px; line-height: 1; cursor: pointer; opacity: 0; transition: opacity 100ms ease;
@@ -116,11 +120,11 @@
 
 /* 已归档: the last column's foot opens a list of the scope's archived tasks. */
 .archived-tasks { position: relative; display: flex; justify-content: flex-end; }
-.archived-open { height: var(--ctl-s); padding: 0 8px; border: none; border-radius: var(--r-btn); background: transparent; color: var(--text-faint); font: inherit; font-size: var(--fs-cap); cursor: pointer; }
-.archived-open:hover, .archived-open[aria-expanded="true"] { background: var(--chip); color: var(--text-dim); }
-.archived-pop { position: absolute; top: calc(100% + 4px); right: 0; z-index: 30; width: 320px; max-height: 60vh; display: flex; flex-direction: column; gap: 8px; padding: 10px; border: 1px solid var(--border-strong); border-radius: var(--r-l); background: var(--panel); box-shadow: 0 12px 32px var(--shadow); }
+.archived-open { height: var(--ctl-s); padding: 0 8px; border: none; border-radius: var(--r-s); background: transparent; color: var(--text-faint); font: inherit; font-size: var(--fs-sm); cursor: pointer; }
+.archived-open:hover, .archived-open[aria-expanded="true"] { background: var(--hover); color: var(--text); }
+.archived-pop { position: absolute; top: calc(100% + 6px); right: 0; z-index: 30; width: 320px; max-height: 60vh; display: flex; flex-direction: column; gap: 8px; padding: 8px; border: 0; border-radius: var(--r-xl); background: var(--menu-bg); box-shadow: var(--shadow-float); transform-origin: top right; animation: wb-pop-in var(--t-base) var(--spring); }
 .archived-rows { min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; }
 .archived-row { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; width: 100%; padding: 6px 8px; border: none; border-radius: var(--r-m); background: transparent; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
-.archived-row:hover { background: var(--panel-raised); }
+.archived-row:hover { background: var(--menu-hover); }
 .archived-title { font-size: var(--fs-sm); overflow-wrap: anywhere; }
 .archived-meta, .archived-hint, .archived-empty { font-size: var(--fs-cap); color: var(--text-faint); }

@@ -67,6 +67,8 @@ test("sidebar and bell resolve live work, and quick controls keep the board in p
   await page.getByRole("button", { name: "+ 新任务" }).click();
   await recent.click();
   await popup.getByRole("button").click();
+  // 苹果方向 (2026-12-11): under 1240px the task hub (with the task's title) folds to its icons; opened by hand it stays.
+  await page.getByTestId("sidebar-expand").click();
   await expect(page.getByTestId("task-title")).toHaveText(task.title);
   await expect(page.getByTestId("session-row").filter({ hasText: session.title })).toHaveAttribute("aria-current", "true");
 });

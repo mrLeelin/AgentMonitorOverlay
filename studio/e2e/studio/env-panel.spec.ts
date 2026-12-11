@@ -89,6 +89,8 @@ test("a model without a breakdown shows the total and says so (2026-11-18)", asy
   await expect(panel.getByTestId("env-context-bar")).toBeVisible();
   await page.evaluate(() => { document.documentElement.dataset.theme = "light"; });
   await app.evaluate(({ BrowserWindow }, url) => { BrowserWindow.getAllWindows().find((win) => win.webContents.getURL() === url)!.setSize(1000, 760); }, page.url());
+  // 苹果方向 (2026-12-11): under 1240px the task hub folds to its icons; opened by hand it stays.
+  await page.getByTestId("sidebar-expand").click();
   await screenshot(app, "studio", "task-env-panel-light-narrow", page);
   expect(await panel.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
 });

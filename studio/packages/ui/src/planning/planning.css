@@ -1,25 +1,26 @@
 /* Todo to task (S7-01) */
 .todo-actions { display: flex; justify-content: flex-end; gap: 4px; }
-.todo-convert { flex-basis: 100%; display: flex; flex-direction: column; gap: 6px; padding: 8px; margin-top: 4px; border-radius: 8px; border: 1px solid var(--border); background: var(--panel); font-size: 12px; }
+.todo-convert { flex-basis: 100%; display: flex; flex-direction: column; gap: 6px; padding: 8px; margin-top: 4px; border-radius: var(--r-l); border: 1px solid transparent; background: var(--panel); box-shadow: var(--shadow-card); font-size: var(--fs-sm); }
 .todo-convert-bar { display: flex; justify-content: flex-end; gap: 6px; }
 
 /* Project activity (S7-02) */
-.group-activity { margin-left: 8px; font-size: 11.5px; padding: 1px 7px; border-radius: 9px; border: 1px solid var(--border); color: var(--text-dim); }
+.group-activity { margin-left: 8px; font-size: var(--fs-cap); padding: 1px 7px; border-radius: 999px; border: 0; background: var(--fill-2); color: var(--text-dim); font-variant-numeric: tabular-nums; }
 /* Free projects are what the scheduler looks for; busy stays neutral (yellow means "needs you"). */
-.group-activity.idle { color: var(--running-text); border-color: currentColor; }
+.group-activity.idle { color: var(--running-text); background: color-mix(in srgb, var(--running) 14%, transparent); }
 .group-activity.busy { color: var(--text-dim); }
 .todo-activity { color: var(--text-dim); }
 .todo-activity.idle { color: var(--running-text); }
 
 /* Scheduler proposals (S7-03) */
-.proposals { margin: 14px 24px 0; padding: 12px 14px; border-radius: var(--r-l); border: 1px solid var(--attention-border); background: var(--attention-bg); display: flex; flex-direction: column; gap: 10px; }
+.proposals { margin: 14px 24px 0; padding: 12px 14px; border-radius: var(--r-l); border: 0; background: var(--attention-bg); display: flex; flex-direction: column; gap: 10px; }
 .proposal-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(360px, 1fr)); gap: 10px; }
-.proposal-card { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--border); background: var(--panel); }
+.proposal-card { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border-radius: var(--r-l); border: 1px solid transparent; background: var(--panel); box-shadow: var(--shadow-card); }
 
 /* Scheduler round (S7-04) */
-.scheduler-run { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; padding-bottom: 6px; border-bottom: 1px solid var(--border); margin-bottom: 4px; }
+.scheduler-run { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; padding-bottom: 6px; border-bottom: 1px solid var(--divider); margin-bottom: 4px; }
 .scheduler-run select { flex: 1; min-width: 0; }
 /* Were shared with the 扩展包 page (removed 2026-10-31). */
-.proposal-title { font-size: 13px; font-weight: 500; }
-.proposal-sub { font-size: 12px; color: var(--text-dim); font-weight: 400; }
-.proposal-text { width: 100%; box-sizing: border-box; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--bg, var(--panel-raised)); color: var(--text); font: inherit; font-size: 13px; resize: vertical; }
+.proposal-title { font-size: var(--fs-body); font-weight: 600; }
+.proposal-sub { font-size: var(--fs-sm); color: var(--text-dim); font-weight: 400; }
+.proposal-text { width: 100%; box-sizing: border-box; padding: 8px 10px; border-radius: var(--r-m); border: 1px solid var(--border-strong); background: var(--panel); color: var(--text); font: inherit; font-size: var(--fs-body); resize: vertical; transition: border-color var(--t-fast), box-shadow var(--t-fast); }
+.proposal-text:focus { outline: none; border-color: color-mix(in srgb, var(--primary) 60%, transparent); box-shadow: 0 0 0 3px var(--focus-ring); }

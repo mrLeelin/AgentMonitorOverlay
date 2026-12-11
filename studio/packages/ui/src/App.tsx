@@ -23,7 +23,7 @@ import { SettingsDialog, type SettingsPage } from "./settings/SettingsDialog.js"
 import { useSettings } from "./settings/useSettings.js";
 import { DevUiBar } from "./settings/DevUi.js";
 import { setModelPickerSettings } from "./lib/recents.js";
-import { TopBar, useFocusToggle, ViewBar, type TaskBarMeta } from "./shell/TopBar.js";
+import { BrandMark, TopBar, useFocusToggle, ViewBar, type TaskBarMeta } from "./shell/TopBar.js";
 import { TopicProjects } from "./shell/TopicProjects.js";
 import { backTo, withOrigin, type View, type ViewContext, type ViewDef } from "./shell/views.js";
 import { isCommon } from "@amo-studio/protocol";
@@ -300,8 +300,9 @@ export function App() {
   if (host.kind !== "ready") {
     return (
       <div className="app">
-        <TopBar onView={() => undefined} needs={0} scopeName="" focus={focus} />
-        <ViewBar views={VIEWS.filter((d) => !d.experimental)} view={view} scope={scope} onView={() => undefined} onNew={() => undefined} search={<SearchBox state={null} onOpen={() => undefined} disabled />} disabled />
+        <TopBar onView={() => undefined} needs={0} scopeName="" focus={focus} standalone>
+          <ViewBar views={VIEWS.filter((d) => !d.experimental)} view={view} scope={scope} onView={() => undefined} onNew={() => undefined} search={<SearchBox state={null} onOpen={() => undefined} disabled />} disabled />
+        </TopBar>
         <div className="placeholder" data-testid="host-status">
           {host.kind === "connecting" ? "正在连接 Host…" : `未连接：${host.reason}`}
         </div>
@@ -411,31 +412,10 @@ export function App() {
   return (
     <FeaturesProvider disabled={disabled}>
     <div className="app">
-      <TopBar
-        mark={mascot?.src}
-        onView={setView}
-        needs={waiting.length}
-        scopeName={scopeName}
-        scopeExtra={<>
-          {scopeTopic && <TopicProjects key={scopeTopic.id} topic={scopeTopic} tasks={state.tasks} workspaces={state.workspaces} />}
-          <TopBarSharedTrees
-            link={link}
-            workspaceId={activeProjectWs?.id}
-            workspaceName={activeProjectWs?.name ?? ""}
-            onOpenTask={(taskId, sessionId) => setView({ kind: "task", taskId, ...(sessionId ? { sessionId } : {}), nav: Date.now() })}
-            onManage={openWorktreesForProject}
-          />
-        </>}
-        focus={focus}
-        onMarks={() => openMarks(marksTarget())}
-        nav={{ ...nav, go }}
-        remote={{ ...remoteButton(remoteState), current: remoteOpen, open: () => setRemoteOpen(true) }}
-        duty={{ on: duty?.items.filter((i) => i.enabled).length ?? 0, total: duty?.items.length ?? 0, running: (duty?.running.length ?? 0) > 0, open: () => setDutyOpen(true) }}
-      />
-      <DevUiBar link={link} dir={settings?.devUiDir ?? null} />
       <div className="body">
         <ScopeNav
           link={link}
+          brand={<BrandMark mark={mascot?.src} />}
           workspaces={state.workspaces}
           topics={state.topics}
           tasks={state.tasks}
@@ -484,19 +464,42 @@ export function App() {
           panorama={views.some((d) => d.kind === "panorama") ? { current: shown.kind === "panorama" || ("back" in shown && shown.back?.kind === "panorama"), open: () => setView({ kind: "panorama" }) } : undefined}
         />
         <div className="main-col">
-          {!team && <ViewBar
-            views={views}
-            view={shown}
-            scope={scope}
+          <TopBar
+            mark={mascot?.src}
             onView={setView}
-            onNew={() => setView(canvasTopic ? { kind: "new", topicId: canvasTopic.id, back: { kind: "canvas" } } : { kind: "new" })}
-            taskBar={taskBar}
-            search={<div className="wb-search-tools">
-              <SearchBox state={navState} onOpen={openHit} />
-              <ShortcutMenu label="待处理通知" icon={<BellGlyph />} items={() => waiting} empty="当前没有待处理事项" toolbar />
-              <ThemeShortcut />
-            </div>}
-          />}
+            needs={waiting.length}
+            scopeName={scopeName}
+            scopeExtra={<>
+              {scopeTopic && <TopicProjects key={scopeTopic.id} topic={scopeTopic} tasks={state.tasks} workspaces={state.workspaces} />}
+              <TopBarSharedTrees
+                link={link}
+                workspaceId={activeProjectWs?.id}
+                workspaceName={activeProjectWs?.name ?? ""}
+                onOpenTask={(taskId, sessionId) => setView({ kind: "task", taskId, ...(sessionId ? { sessionId } : {}), nav: Date.now() })}
+                onManage={openWorktreesForProject}
+              />
+            </>}
+            focus={focus}
+            onMarks={() => openMarks(marksTarget())}
+            nav={{ ...nav, go }}
+            remote={{ ...remoteButton(remoteState), current: remoteOpen, open: () => setRemoteOpen(true) }}
+            duty={{ on: duty?.items.filter((i) => i.enabled).length ?? 0, total: duty?.items.length ?? 0, running: (duty?.running.length ?? 0) > 0, open: () => setDutyOpen(true) }}
+          >
+            {!team && <ViewBar
+              views={views}
+              view={shown}
+              scope={scope}
+              onView={setView}
+              onNew={() => setView(canvasTopic ? { kind: "new", topicId: canvasTopic.id, back: { kind: "canvas" } } : { kind: "new" })}
+              taskBar={taskBar}
+              search={<div className="wb-search-tools">
+                <SearchBox state={navState} onOpen={openHit} />
+                <ShortcutMenu label="待处理通知" icon={<BellGlyph />} items={() => waiting} empty="当前没有待处理事项" toolbar />
+                <ThemeShortcut />
+              </div>}
+            />}
+          </TopBar>
+          <DevUiBar link={link} dir={settings?.devUiDir ?? null} />
           {/* A page that fails to render says so; the title bar, the left column and the sessions carry on. */}
           <main className="main">
             <PaneBoundary resetKey={team ? "team" : JSON.stringify(shown)}>

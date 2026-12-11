@@ -5,26 +5,26 @@ html.scratchpad-mode #root { height: 100%; }
 /* The header is the window's title bar: drag it to move the frameless window. One tone with the page (2026-10-23):
    no background of its own, a short rule under it (and over the foot) that stops 16px short of both sides. */
 .pad-head { display: flex; align-items: center; gap: 10px; height: 36px; padding: 0 8px 0 16px; -webkit-app-region: drag; user-select: none; }
-.pad-rule { flex: none; height: 1px; margin: 0 16px; background: var(--border); }
+.pad-rule { flex: none; height: 1px; margin: 0 16px; background: var(--divider); }
 .pad-head button { -webkit-app-region: no-drag; }
-.pad-name { display: inline-flex; align-items: center; gap: 6px; font-family: var(--font-display); font-weight: 700; font-size: var(--fs-sm); letter-spacing: var(--ls-label); }
+.pad-name { display: inline-flex; align-items: center; gap: 6px; font-family: var(--font-display); font-weight: 650; font-size: var(--fs-sm); letter-spacing: -.01em; }
 /* The window's mark, drawn like the title bar's 便签 button (S14-B). */
 .pad-mark { flex: none; fill: none; stroke: var(--primary); stroke-width: 1.3; stroke-linejoin: round; stroke-linecap: round; }
 .pad-pages { display: flex; gap: 2px; }
-.pad-page { position: relative; width: 22px; height: 22px; padding: 0; border: 1px solid transparent; border-radius: var(--r-m); background: transparent; color: var(--text-dim); font-family: var(--font-code); font-size: 12px; cursor: pointer; }
-.pad-page:hover { background: var(--chip); }
-.pad-page[aria-pressed="true"] { background: var(--selected); border-color: var(--border-strong); color: var(--text); font-weight: 600; }
+.pad-page { position: relative; width: 22px; height: 22px; padding: 0; border: 1px solid transparent; border-radius: var(--r-s); background: transparent; color: var(--text-dim); font-family: var(--font-ui); font-variant-numeric: tabular-nums; font-size: var(--fs-sm); cursor: pointer; transition: background var(--t-fast), color var(--t-fast); }
+.pad-page:hover { background: var(--hover); }
+.pad-page[aria-pressed="true"] { background: var(--selected); color: var(--text); font-weight: 600; }
 /* A page that holds something gets a small mark under its number. */
 .pad-page[data-filled]::after { content: ""; position: absolute; left: 50%; bottom: 2px; width: 3px; height: 3px; margin-left: -1.5px; border-radius: 50%; background: var(--attention); }
-.pad-icon { display: inline-flex; align-items: center; justify-content: center; gap: 4px; min-width: 26px; height: 26px; padding: 0 4px; border: none; border-radius: var(--r-m); background: transparent; color: var(--text-dim); font-size: 17px; line-height: 1; cursor: pointer; }
+.pad-icon { display: inline-flex; align-items: center; justify-content: center; gap: 4px; min-width: 26px; height: 26px; padding: 0 4px; border: none; border-radius: var(--r-m); background: transparent; color: var(--text-dim); font-size: var(--fs-h2); line-height: 1; cursor: pointer; transition: background var(--t-fast), color var(--t-fast); }
 /* The keys, written where they act (2026-10-23). */
-.pad-key { padding: 0 4px; border: 1px solid var(--border); border-radius: var(--r-m); font-family: var(--font-code); font-size: 10.5px; line-height: 14px; color: var(--text-faint); font-weight: 400; }
+.pad-key { padding: 0 4px; border: 1px solid transparent; border-radius: var(--r-s); background: var(--fill-2); font-family: var(--font-code); font-size: 10.5px; line-height: 14px; color: var(--text-faint); font-weight: 400; }
 .pad-hint { font-family: var(--font-code); font-size: 10.5px; color: var(--text-faint); }
-/* 复制 in AMO's selected beige with an ink border (2026-10-23: the navy one stood out against the one-tone page). */
-.pad-copy { display: inline-flex; align-items: center; gap: 6px; border-color: var(--border-strong); background: var(--selected); color: var(--text); font-weight: 600; }
-.pad-copy:hover:not(:disabled) { background: color-mix(in srgb, var(--selected) 80%, var(--text) 8%); }
-.pad-copy .pad-key { border-color: color-mix(in srgb, var(--text) 30%, transparent); color: var(--text-dim); }
-.pad-icon:hover { background: var(--chip); color: var(--text); }
+/* 复制: the plain grey button, no border. */
+.pad-copy { display: inline-flex; align-items: center; gap: 6px; border-color: transparent; background: var(--fill-2); color: var(--text); font-weight: 600; }
+.pad-copy:hover:not(:disabled) { background: var(--fill); }
+.pad-copy .pad-key { border-color: transparent; background: var(--fill); color: var(--text-dim); }
+.pad-icon:hover { background: var(--hover); color: var(--text); }
 /* The text is written on the page itself, not in a box. */
 .pad-body { position: relative; flex: 1; min-height: 0; display: flex; }
 .pad-text { flex: 1; min-height: 0; padding: 12px 16px 8px; border: none; outline: none; resize: none; background: transparent; color: var(--text); font-family: var(--font-ui); font-size: var(--fs-body); line-height: 1.7; }
@@ -43,27 +43,29 @@ html.scratchpad-mode #root { height: 100%; }
 .pad-notice .pad-icon { font-size: 14px; }
 .pad-status { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-cap); color: var(--text-dim); }
 .pad-count { display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-sm); color: var(--text); white-space: nowrap; }
-.pad-count-value { min-width: 1.5em; text-align: center; font-family: var(--font-code); }
-.pad-step { width: 20px; height: 20px; padding: 0; border: 1px solid var(--border); border-radius: var(--r-s); background: var(--panel); color: var(--text); font-size: 12px; line-height: 1; cursor: pointer; }
+.pad-count-value { min-width: 1.5em; text-align: center; font-variant-numeric: tabular-nums; }
+.pad-step { width: 20px; height: 20px; padding: 0; border: 1px solid transparent; border-radius: var(--r-s); background: var(--fill-2); color: var(--text); font-size: var(--fs-sm); line-height: 1; cursor: pointer; transition: background var(--t-fast); }
+.pad-step:hover:not(:disabled) { background: var(--fill); }
 .pad-step:disabled { opacity: 0.4; cursor: default; }
 .pad-empty { flex: 1; display: flex; align-items: center; justify-content: center; font-size: var(--fs-sm); color: var(--text-dim); }
 
 /* Images on a page: a strip of thumbnails under the text, and the large view */
 .pad-images { display: flex; gap: 6px; padding: 4px 16px 10px; overflow-x: auto; flex-wrap: nowrap; }
 .pad-thumb { position: relative; flex: 0 0 auto; }
-.pad-thumb-open { display: block; width: 64px; height: 48px; padding: 0; border: 1px solid var(--border); border-radius: var(--r-m); background: var(--chip); overflow: hidden; cursor: zoom-in; }
-.pad-thumb-open:hover { border-color: var(--border-strong); }
+.pad-thumb-open { display: block; width: 64px; height: 48px; padding: 0; border: 1px solid transparent; border-radius: var(--r-m); background: var(--chip); box-shadow: var(--shadow-card); overflow: hidden; cursor: zoom-in; transition: box-shadow var(--t-fast); }
+.pad-thumb-open:hover { box-shadow: var(--shadow-hover); }
 .pad-thumb-open img { width: 100%; height: 100%; object-fit: cover; display: block; }
-.pad-thumb-remove { position: absolute; top: -5px; right: -5px; width: 16px; height: 16px; padding: 0; border: 1px solid var(--border-strong); border-radius: 50%; background: var(--panel); color: var(--text); font-size: 11px; line-height: 1; cursor: pointer; opacity: 0; }
+.pad-thumb-remove { position: absolute; top: -5px; right: -5px; width: 16px; height: 16px; padding: 0; border: 0; border-radius: 50%; background: var(--panel-float); box-shadow: var(--shadow-card); color: var(--text); font-size: var(--fs-cap); line-height: 1; cursor: pointer; opacity: 0; transition: opacity var(--t-fast); }
 .pad-thumb:hover .pad-thumb-remove, .pad-thumb-remove:focus-visible { opacity: 1; }
-.pad-thumb-copy { position: absolute; left: 3px; bottom: 3px; height: 16px; padding: 0 4px; border: 1px solid var(--border-strong); border-radius: 4px; background: var(--panel); color: var(--text); font-size: 10px; line-height: 14px; cursor: pointer; opacity: 0; }
+.pad-thumb-copy { position: absolute; left: 3px; bottom: 3px; height: 16px; padding: 0 4px; border: 0; border-radius: var(--r-s); background: var(--panel-float); box-shadow: var(--shadow-card); color: var(--text); font-size: 10px; line-height: 16px; cursor: pointer; opacity: 0; transition: opacity var(--t-fast); }
 .pad-thumb:hover .pad-thumb-copy, .pad-thumb-copy:focus-visible { opacity: 1; }
 .pad-viewer { position: fixed; inset: 0; z-index: 60; display: flex; align-items: center; justify-content: center; padding: 16px; background: var(--overlay-strong); cursor: zoom-out; }
-.pad-viewer img { max-width: 100%; max-height: 100%; object-fit: contain; border: 1px solid var(--border-strong); box-shadow: 0 14px 36px var(--shadow); background: var(--panel); }
+.pad-viewer img { max-width: 100%; max-height: 100%; object-fit: contain; border: 0; border-radius: var(--r-m); box-shadow: var(--shadow-float); background: var(--panel); }
 
 /* 设置 → 便签 in a plain browser (no scratchpad window): the page edited right there */
 .scratchpad { display: flex; flex-direction: column; gap: 8px; }
-.scratchpad textarea { padding: 8px 10px; border-radius: var(--r-m); border: 1px solid var(--border); background: var(--bg); color: var(--text); font-size: 13px; resize: vertical; }
+.scratchpad textarea { padding: 8px 10px; border-radius: var(--r-m); border: 1px solid var(--border-strong); background: var(--panel); color: var(--text); font-size: var(--fs-body); resize: vertical; transition: border-color var(--t-fast), box-shadow var(--t-fast); }
+.scratchpad textarea:focus { outline: none; border-color: color-mix(in srgb, var(--primary) 60%, transparent); box-shadow: 0 0 0 3px var(--focus-ring); }
 .scratchpad .pad-images { padding: 0; flex-wrap: wrap; }
 .scratchpad .pad-thumb-open { width: 52px; height: 40px; }
 .pad-shortcut { font-family: var(--font-code); cursor: pointer; caret-color: transparent; }

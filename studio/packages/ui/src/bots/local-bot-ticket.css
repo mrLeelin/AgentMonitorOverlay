@@ -1,9 +1,9 @@
 .modal.plane-bot-intake-choosing.local-bot-ticket { max-height: calc(100dvh - 96px); overflow: auto; }
-.local-bot-ticket .local-bot-ticket-bar { display: flex; align-items: center; padding-right: 12px; background: var(--panel-raised); border-bottom: 1px solid var(--border); }
+.local-bot-ticket .local-bot-ticket-bar { display: flex; align-items: center; padding-right: 12px; background: transparent; border-bottom: 1px solid var(--divider); }
 .local-bot-ticket-grip { display: flex; flex: 1; align-items: center; gap: 10px; min-width: 0; padding: 10px 16px; cursor: grab; touch-action: none; user-select: none; }
 .local-bot-ticket-grip:active { cursor: grabbing; }
 .local-bot-ticket-grip:focus-visible { outline-offset: -2px; }
-.local-bot-ticket-grip h2 { margin: 0; font-size: var(--fs-body); }
+.local-bot-ticket-grip h2 { margin: 0; font-family: var(--font-display); font-size: var(--fs-body); font-weight: 650; letter-spacing: -.01em; }
 .local-bot-ticket-dots { width: 8px; height: 12px; background: radial-gradient(circle, var(--text-dim) 1px, transparent 1.2px) 0 0 / 4px 4px; }
 .local-bot-ticket .plane-intake-ticket { display: flex; gap: 9px; margin-bottom: 0; }
 .local-bot-ticket .plane-intake-steps { margin-top: 18px; }

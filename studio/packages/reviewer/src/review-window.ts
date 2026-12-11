@@ -137,7 +137,7 @@ function createReviewWindow(url: string, { preload, icon, testMode }: ReviewWind
     // The page renames it after its project (document.title).
     title: "Git Review",
     icon,
-    backgroundColor: "#efede8",
+    backgroundColor: "#f5f5f7",
     // No system title bar (2026-10-29): the page's head is the title bar, with its own window buttons.
     titleBarStyle: "hidden",
     // Tests: off-screen, out of the taskbar, never focused (LOOP_RULES red line 7), as the workbench.

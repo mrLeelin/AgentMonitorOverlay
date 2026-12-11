@@ -6,63 +6,64 @@ html.focus-mode, html.focus-mode body, html.bot-mode, html.bot-mode body { backg
 .focus-root { height: 100%; display: flex; flex-direction: column; justify-content: flex-end; padding: 10px; }
 .focus-root > .focus-panel { min-height: 0; flex: 0 1 auto; }
 .focus-panel {
-  border-radius: 12px; background: var(--overlay-strong); border: 1px solid var(--focus-border); box-shadow: 0 2px 7px var(--shadow);
-  overflow: hidden; display: flex; flex-direction: column; max-height: 100%; font-size: 13.5px; line-height: 1.5;
+  border-radius: var(--r-l); background: var(--overlay-strong); border: 1px solid var(--focus-border); box-shadow: 0 2px 7px var(--shadow);
+  overflow: hidden; display: flex; flex-direction: column; max-height: 100%; font-size: var(--fs-body); line-height: 1.5;
 }
-.focus-head { flex: none; display: flex; align-items: center; gap: 8px; min-height: 44px; box-sizing: border-box; padding: 6px 6px; background: var(--bg-header); border-bottom: 2px solid var(--border-strong); }
-.focus-name { font-family: var(--font-display); font-size: 16px; font-weight: 700; }
-.focus-needs { height: 24px; padding: 0 8px; display: inline-flex; align-items: center; border: 1px solid var(--attention-border); border-radius: 3px; background: var(--attention-bg); color: var(--attention); font-size: 12.5px; font-weight: 600; white-space: nowrap; cursor: pointer; }
-.focus-needs:hover { border-color: var(--attention); }
-.focus-dim { font-size: 12.5px; color: var(--text-dim); white-space: nowrap; }
+.focus-head { flex: none; display: flex; align-items: center; gap: 8px; min-height: 44px; box-sizing: border-box; padding: 6px 6px; background: var(--bg-header); border-bottom: 1px solid var(--divider); }
+.focus-name { font-family: var(--font-display); font-size: var(--fs-title); font-weight: 650; letter-spacing: -.01em; }
+.focus-needs { height: 24px; padding: 0 8px; display: inline-flex; align-items: center; border: 1px solid transparent; border-radius: 999px; background: var(--attention-bg); color: var(--attention); font-size: var(--fs-sm); font-weight: 600; white-space: nowrap; cursor: pointer; transition: filter var(--t-fast); }
+.focus-needs:hover { filter: brightness(.95); }
+.focus-dim { font-size: var(--fs-sm); color: var(--text-dim); white-space: nowrap; }
 .focus-head[data-bot-replies] { gap: 4px; }
 .focus-head[data-bot-replies] .focus-home { padding-right: 4px; }
-.focus-reply-label { flex: none; display: inline-flex; align-items: center; gap: 3px; color: var(--primary); font-size: 12px; font-weight: 600; white-space: nowrap; }
-.focus-reply-count { height: 24px; padding: 0 5px; border: 1px solid transparent; border-radius: 3px; background: transparent; cursor: pointer; }
-.focus-reply-count:hover { background: var(--chip); border-color: var(--border-strong); }
-.focus-icon { width: 28px; height: 28px; border-radius: 3px; border: 1px solid transparent; background: transparent; color: var(--text-dim); cursor: pointer; display: inline-flex; align-items: center; justify-content: center; padding: 0; }
-.focus-icon:hover { color: var(--text); background: var(--chip); }
-.focus-icon[aria-expanded="true"] { border-color: var(--border-strong); background: var(--panel); color: var(--text); }
+.focus-reply-label { flex: none; display: inline-flex; align-items: center; gap: 3px; color: var(--primary); font-size: var(--fs-sm); font-weight: 600; white-space: nowrap; }
+.focus-reply-count { height: 24px; padding: 0 5px; border: 1px solid transparent; border-radius: var(--r-s); background: transparent; cursor: pointer; transition: background var(--t-fast); }
+.focus-reply-count:hover { background: var(--hover); }
+.focus-icon { width: 28px; height: 28px; border-radius: var(--r-m); border: 1px solid transparent; background: transparent; color: var(--text-dim); cursor: pointer; display: inline-flex; align-items: center; justify-content: center; padding: 0; transition: background var(--t-fast), color var(--t-fast); }
+.focus-icon:hover { color: var(--text); background: var(--hover); }
+.focus-icon[aria-expanded="true"] { background: var(--fill); color: var(--text); }
 .focus-lock { display: inline-flex; color: var(--text-dim); }
 .focus-list { padding: 8px; display: flex; flex-direction: column; gap: 6px; overflow-y: auto; }
 /* An entry is a card (B): its left bar in the colour of its status word. */
-.focus-entry { --tone: var(--border-strong); background: var(--panel); border: 1px solid var(--border); border-left: 3px solid var(--tone); border-radius: 3px; }
+.focus-entry { --tone: var(--border-strong); background: var(--panel); border: 1px solid transparent; border-left: 3px solid var(--tone); border-radius: var(--r-m); box-shadow: var(--shadow-card); }
 .focus-entry[data-tone="att"] { --tone: var(--attention); }
 .focus-entry[data-tone="reply"] { --tone: var(--primary); }
 .focus-entry[data-tone="run"], .focus-entry[data-tone="done"] { --tone: var(--running); }
 .focus-entry[data-tone="wait"] { --tone: var(--muted-dot); }
 .focus-entry[data-tone="bad"] { --tone: var(--error); }
 .focus-row { width: 100%; display: flex; align-items: center; gap: 10px; padding: 7px 10px 7px 8px; border: none; border-radius: 0; background: transparent; color: var(--text); cursor: pointer; text-align: left; }
-.focus-row:hover { background: var(--panel-raised); }
+.focus-row { transition: background var(--t-fast); }
+.focus-row:hover { background: var(--hover); }
 .focus-row > .bot-avatar { display: inline-grid; flex: none; place-items: center; overflow: hidden; border-radius: 50%; background: hsl(var(--avatar-hue) 39% 87%); color: hsl(var(--avatar-hue) 51% 22%); }
 .focus-row > .bot-avatar img { width: 100%; height: 100%; object-fit: cover; }
 .focus-row > .bot-avatar .bot-avatar-face { width: 78%; height: 78%; background: currentColor; mask: url("../bots/bot-face.svg") center / contain no-repeat; }
 /* The status word (C): a mark and a word in a column of its own, so the titles line up. */
-.focus-st { flex: none; min-width: 3.4em; display: inline-flex; align-items: baseline; gap: 3px; font-size: 12px; font-weight: 600; white-space: nowrap; color: var(--text-dim); }
-.focus-st-mark { font-family: var(--font-code); font-size: 11.5px; }
+.focus-st { flex: none; min-width: 3.4em; display: inline-flex; align-items: baseline; gap: 3px; font-size: var(--fs-sm); font-weight: 600; white-space: nowrap; color: var(--text-dim); }
+.focus-st-mark { font-size: var(--fs-cap); }
 .focus-st.att { color: var(--attention); }
 .focus-st.run, .focus-st.done { color: var(--running-text, var(--running)); }
 .focus-st.bad { color: var(--error-text); }
 /* A row with its buttons beside it: the subagent toggle and the pin (shown on hover, or always when pinned). */
 .focus-row-line { display: flex; align-items: center; gap: 2px; }
 .focus-row-line > .focus-row { flex: 1; min-width: 0; }
-.focus-subs-toggle { flex: none; height: 22px; padding: 0 7px; border: 1px solid var(--border-strong); border-radius: 3px; background: transparent; color: var(--text); font-size: 11.5px; cursor: pointer; }
-.focus-subs-toggle:hover { background: var(--selected); }
-.focus-pin { flex: none; width: 24px; height: 24px; display: grid; place-items: center; padding: 0; border: none; border-radius: 3px; background: transparent; color: var(--text-dim); cursor: pointer; opacity: 0; }
+.focus-subs-toggle { flex: none; height: 22px; padding: 0 7px; border: 1px solid transparent; border-radius: var(--r-s); background: var(--fill-2); color: var(--text); font-size: var(--fs-cap); cursor: pointer; transition: background var(--t-fast); }
+.focus-subs-toggle:hover { background: var(--fill); }
+.focus-pin { flex: none; width: 24px; height: 24px; display: grid; place-items: center; padding: 0; border: none; border-radius: var(--r-s); background: transparent; color: var(--text-dim); cursor: pointer; opacity: 0; transition: opacity var(--t-fast), background var(--t-fast), color var(--t-fast); }
 .focus-entry:hover .focus-pin, .focus-pin:focus-visible, .focus-pin.on { opacity: 1; }
-.focus-pin:hover { background: var(--selected); color: var(--text); }
+.focus-pin:hover { background: var(--hover); color: var(--text); }
 .focus-pin.on { color: var(--running); }
 .focus-subs { display: flex; flex-direction: column; padding: 0 6px 6px 22px; }
 /* Subagents cut off since the person last looked (2026-10-28). */
 .focus-cut { color: var(--error-text); font-weight: 600; }
 .focus-entry[data-interrupted] { --tone: var(--error); }
-.focus-sub-row { display: flex; align-items: center; gap: 8px; padding: 4px 8px; border: none; border-left: 1px solid var(--border); border-radius: 0 3px 3px 0; background: transparent; color: var(--text); font-size: 12px; text-align: left; cursor: pointer; }
-.focus-sub-row:hover { background: var(--selected); }
+.focus-sub-row { display: flex; align-items: center; gap: 8px; padding: 4px 8px; border: none; border-left: 1px solid var(--divider); border-radius: 0 var(--r-s) var(--r-s) 0; background: transparent; color: var(--text); font-size: var(--fs-sm); text-align: left; cursor: pointer; transition: background var(--t-fast); }
+.focus-sub-row:hover { background: var(--hover); }
 .focus-sub-row .focus-st { min-width: 0; }
 .focus-sub-name { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .focus-row-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .focus-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 500; }
-.focus-sub { font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.focus-time { font-size: 11px; color: var(--text-dim); flex: none; }
+.focus-sub { font-size: var(--fs-sm); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.focus-time { font-size: var(--fs-cap); font-variant-numeric: tabular-nums; color: var(--text-dim); flex: none; }
 /* 主控卡片 (2026-12-08, 精修 3 运行微光版): semantic left bar + active-node icon + tinted status pill. */
 .focus-lead {
   --lead-bar: var(--running);
@@ -70,9 +71,10 @@ html.focus-mode, html.focus-mode body, html.bot-mode, html.bot-mode body { backg
   --lead-soft: color-mix(in srgb, var(--running) 12%, transparent);
   --lead-border: color-mix(in srgb, var(--running) 34%, transparent);
   background: var(--panel);
-  border: 1px solid var(--border);
+  border: 1px solid transparent;
   border-left: 3px solid var(--lead-bar);
-  border-radius: 5px;
+  border-radius: var(--r-m);
+  box-shadow: var(--shadow-card);
   overflow: hidden;
 }
 .focus-lead[data-tone="att"] {
@@ -96,13 +98,13 @@ html.focus-mode, html.focus-mode body, html.bot-mode, html.bot-mode body { backg
 .focus-lead[data-tone="wait"] {
   --lead-bar: var(--muted-dot);
   --lead-text: var(--text-dim);
-  --lead-soft: var(--chip);
+  --lead-soft: var(--fill);
   --lead-border: var(--border);
 }
-.focus-lead > .focus-entry, .focus-managed > :is(.focus-entry, .focus-lead) { background: transparent; border: 0; border-radius: 0; overflow: visible; }
+.focus-lead > .focus-entry, .focus-managed > :is(.focus-entry, .focus-lead) { background: transparent; border: 0; border-radius: 0; box-shadow: none; overflow: visible; }
 .focus-lead-row { min-height: 52px; gap: 10px; padding: 7px 6px 7px 9px; border-radius: 0; }
-.focus-lead-row .focus-title { font-family: var(--font-ui); font-size: 13.5px; font-weight: 600; line-height: 1.35; }
-.focus-lead-icon { position: relative; display: grid; place-items: center; flex: none; width: 28px; height: 28px; border: 1px solid var(--border); border-radius: 5px; background: var(--panel-raised); color: var(--text-dim); }
+.focus-lead-row .focus-title { font-family: var(--font-ui); font-size: var(--fs-body); font-weight: 600; line-height: 1.35; }
+.focus-lead-icon { position: relative; display: grid; place-items: center; flex: none; width: 28px; height: 28px; border: 1px solid transparent; border-radius: var(--r-m); background: var(--fill-2); color: var(--text-dim); }
 .focus-lead-node { stroke: var(--lead-bar); fill: var(--lead-soft); }
 .focus-lead-badge {
   position: absolute; right: -3px; bottom: -3px; width: 11px; height: 11px; border-radius: 50%;
@@ -110,15 +112,15 @@ html.focus-mode, html.focus-mode body, html.bot-mode, html.bot-mode body { backg
   background: var(--lead-bar); border: 2px solid var(--panel); color: var(--bg);
   font-size: 7.5px; font-weight: 800; line-height: 1;
 }
-.focus-lead-meta { display: flex; align-items: baseline; gap: 6px; color: var(--text-dim); font-family: var(--font-ui); font-size: 11.5px; white-space: nowrap; }
+.focus-lead-meta { display: flex; align-items: baseline; gap: 6px; color: var(--text-dim); font-family: var(--font-ui); font-size: var(--fs-cap); white-space: nowrap; }
 .focus-lead-meta .focus-st { min-width: 0; font-size: inherit; font-weight: 500; }
-.focus-lead :is(.focus-lead-row, .focus-managed-row):hover { background: var(--panel-raised); }
-.focus-managed .focus-managed-row:hover, .focus-managed .focus-lead-row:hover { background: var(--selected); }
+.focus-lead :is(.focus-lead-row, .focus-managed-row):hover { background: var(--hover); }
+.focus-managed .focus-managed-row:hover, .focus-managed .focus-lead-row:hover { background: var(--hover); }
 .focus-lead :is(.focus-row, .focus-managed-toggle):focus-visible { outline-offset: -2px; }
 .focus-managed-toggle {
   display: inline-flex; align-items: center; gap: 5px; flex: none; height: 24px; margin-right: 7px; padding: 0 8px;
-  border: 1px solid var(--lead-border); border-radius: 99px; background: var(--lead-soft); color: var(--lead-text);
-  font: 600 11.5px var(--font-ui); white-space: nowrap; cursor: pointer;
+  border: 1px solid transparent; border-radius: 99px; background: var(--lead-soft); color: var(--lead-text);
+  font: 600 var(--fs-cap) var(--font-ui); white-space: nowrap; cursor: pointer;
 }
 .focus-managed-toggle:hover { filter: brightness(1.1); }
 .focus-managed-toggle svg { transition: transform 150ms ease; }
@@ -127,9 +129,9 @@ html.focus-mode, html.focus-mode body, html.bot-mode, html.bot-mode body { backg
 .focus-lead[data-tone="run"] .focus-lead-dot { animation: lead-pulse 2s ease-in-out infinite; }
 .focus-lead-pill {
   flex: none; display: inline-flex; align-items: center; height: 22px; padding: 0 7px;
-  border: 1px solid var(--lead-border); border-radius: 99px; background: var(--lead-soft);
+  border: 1px solid transparent; border-radius: 99px; background: var(--lead-soft);
 }
-.focus-lead-pill .focus-st { min-width: 0; font-size: 11px; color: var(--lead-text); }
+.focus-lead-pill .focus-st { min-width: 0; font-size: var(--fs-cap); color: var(--lead-text); }
 .focus-managed { --focus-branch-line: color-mix(in srgb, var(--lead-bar) 38%, var(--border)); margin: 0 8px 7px 23px; padding-left: 14px; }
 .focus-managed > :is(.focus-entry, .focus-lead) { --focus-branch-y: 15px; position: relative; }
 .focus-managed > .focus-lead { --focus-branch-y: 26px; }
@@ -137,8 +139,8 @@ html.focus-mode, html.focus-mode body, html.bot-mode, html.bot-mode body { backg
 .focus-managed > :is(.focus-entry, .focus-lead)::before { top: 0; bottom: 0; border-left: 1.5px solid var(--focus-branch-line); }
 .focus-managed > :is(.focus-entry, .focus-lead):last-child::before { bottom: auto; height: var(--focus-branch-y); }
 .focus-managed > :is(.focus-entry, .focus-lead)::after { top: var(--focus-branch-y); width: 10px; border-top: 1.5px solid var(--focus-branch-line); }
-.focus-managed-row { min-height: 29px; gap: 7px; padding: 3px 6px; border-radius: 4px; font: 400 12px var(--font-ui); }
-.focus-managed-row .focus-st { min-width: 0; font-size: 11px; font-weight: 600; }
+.focus-managed-row { min-height: 29px; gap: 7px; padding: 3px 6px; border-radius: var(--r-s); font: 400 var(--fs-sm) var(--font-ui); }
+.focus-managed-row .focus-st { min-width: 0; font-size: var(--fs-cap); font-weight: 600; }
 .focus-lead :is(.focus-lead-row, .focus-managed-row):hover .focus-st.run { color: color-mix(in srgb, var(--running-text) 85%, var(--text)); }
 @keyframes lead-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }
 @media (prefers-reduced-motion: no-preference) {
@@ -150,26 +152,26 @@ html.focus-mode, html.focus-mode body, html.bot-mode, html.bot-mode body { backg
 /* 进行中 and 历史 (2026-10-20): what works now, and what needed the person lately. */
 .focus-group { display: flex; flex-direction: column; gap: 6px; }
 /* A group's name as the main window's section labels: serif, spaced, a rule to the right. */
-.focus-group-head { display: flex; align-items: center; gap: 8px; padding: 2px 2px 0; font-family: var(--font-display); font-size: 12px; font-weight: 600; letter-spacing: 0.1em; color: var(--text-dim); }
-.focus-group-head::after { content: ""; flex: 1; height: 1px; background: var(--border); }
+.focus-group-head { display: flex; align-items: center; gap: 8px; padding: 2px 2px 0; font-family: var(--font-display); font-size: var(--fs-sm); font-weight: 600; letter-spacing: var(--ls-label); color: var(--text-dim); }
+.focus-group-head::after { content: ""; flex: 1; height: 1px; background: var(--divider); }
 .focus-group .focus-sub, .focus-history .focus-sub { color: var(--text-dim); }
-.focus-history { flex: 0 1 auto; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; padding: 4px 8px 8px; border-top: 1px solid var(--border); }
-.focus-history-toggle { align-self: flex-start; padding: 2px 6px; border: none; border-radius: 3px; background: transparent; color: var(--text-dim); font-size: 12px; cursor: pointer; }
-.focus-history-toggle:hover { color: var(--text); background: var(--selected); }
+.focus-history { flex: 0 1 auto; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; padding: 4px 8px 8px; border-top: 1px solid var(--divider); }
+.focus-history-toggle { align-self: flex-start; padding: 2px 6px; border: none; border-radius: var(--r-s); background: transparent; color: var(--text-dim); font-size: var(--fs-sm); cursor: pointer; transition: background var(--t-fast), color var(--t-fast); }
+.focus-history-toggle:hover { color: var(--text); background: var(--hover); }
 .focus-history .focus-row:disabled { cursor: default; opacity: 0.6; }
 .focus-history .focus-row:disabled:hover { background: transparent; }
 .focus-detail { padding: 0 10px 10px 10px; display: flex; flex-direction: column; gap: 8px; }
-.focus-snippet { font-family: var(--font-code); font-size: 12px; line-height: 1.55; color: var(--code-text-dim); background: var(--code-bg); border: 1px solid var(--border); border-radius: 2px; padding: 6px 8px; white-space: pre-wrap; word-break: break-word; max-height: 180px; overflow-y: auto; }
-.focus-error { font-size: 12px; color: var(--error-text); }
+.focus-snippet { font-family: var(--font-code); font-size: var(--fs-sm); line-height: 1.55; color: var(--code-text-dim); background: var(--code-bg); border: 1px solid transparent; border-radius: var(--r-s); padding: 6px 8px; white-space: pre-wrap; word-break: break-word; max-height: 180px; overflow-y: auto; }
+.focus-error { font-size: var(--fs-sm); color: var(--error-text); }
 .focus-actions { display: flex; gap: 8px; flex-wrap: wrap; }
-.focus-approve { height: 28px; padding: 0 12px; border-radius: 3px; border: 1px solid var(--attention); background: var(--attention); color: var(--on-attention); font-weight: 600; cursor: pointer; }
+.focus-approve { height: 28px; padding: 0 12px; border-radius: var(--r-m); border: 1px solid var(--attention); background: var(--attention); color: var(--on-attention); font-weight: 600; cursor: pointer; }
 .focus-approve:disabled { opacity: 0.6; cursor: default; }
 /* A row that only says what it is (a pairing request, 2026-10-29): its buttons are below. */
 .focus-row.static { cursor: default; }
 .focus-row.static:hover { background: transparent; }
 .focus-sub.focus-wrap { white-space: normal; color: var(--text-dim); }
-.focus-btn { height: 28px; padding: 0 12px; border-radius: 3px; border: 1px solid var(--border-strong); background: var(--panel); color: var(--text); cursor: pointer; }
-.focus-btn:hover { background: var(--chip); }
+.focus-btn { height: 28px; padding: 0 12px; border-radius: var(--r-m); border: 1px solid transparent; background: var(--fill-2); color: var(--text); cursor: pointer; transition: background var(--t-fast); }
+.focus-btn:hover { background: var(--fill); }
 
 /* The shell moves Focus from pointer events so Windows never draws an outline of its transparent area. */
 .focus-head { user-select: none; }
@@ -189,8 +191,8 @@ html.focus-mode, html.focus-mode body, html.bot-mode, html.bot-mode body { backg
   border: 2px dashed var(--primary); background: color-mix(in srgb, var(--overlay-strong) 70%, transparent);
   display: flex; align-items: center; justify-content: center; gap: 10px; flex-wrap: wrap; padding: 8px;
 }
-.focus-move-badge { display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border-radius: 3px; background: var(--primary); color: var(--on-primary); font-size: 12.5px; font-weight: 600; }
-.focus-move-done { height: 28px; padding: 0 12px; border-radius: 3px; border: 1px solid var(--border-strong); background: var(--panel); color: var(--text); cursor: pointer; }
+.focus-move-badge { display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border-radius: var(--r-m); background: var(--primary); color: var(--on-primary); font-size: var(--fs-sm); font-weight: 600; }
+.focus-move-done { height: 28px; padding: 0 12px; border-radius: var(--r-m); border: 1px solid transparent; background: var(--panel-float); box-shadow: var(--shadow-card); color: var(--text); cursor: pointer; }
 
 /* 2026-10-15: the alert colour; green (calm) when all that is new is finished work to look at. */
 .focus-root { --focus-alert: var(--attention); }
@@ -202,7 +204,7 @@ html.focus-mode, html.focus-mode body, html.bot-mode, html.bot-mode body { backg
 .focus-bot-slot { flex: none; display: flex; justify-content: flex-end; padding: 0 6px 6px; }
 .pixel-bot { display: inline-flex; align-items: flex-end; gap: 6px; border: none; background: transparent; padding: 0; cursor: pointer; color: var(--text); animation: bot-pop 0.25s ease-out; }
 .pixel-bot-say {
-  position: relative; margin-bottom: 34px; padding: 4px 9px; border-radius: 3px; font-size: 12.5px; font-weight: 600; white-space: nowrap;
+  position: relative; margin-bottom: 34px; padding: 4px 9px; border-radius: var(--r-m); font-size: var(--fs-sm); font-weight: 600; white-space: nowrap;
   background: var(--overlay-strong); border: 1px solid var(--focus-alert); color: var(--focus-alert); box-shadow: 0 2px 6px var(--shadow);
 }
 .pixel-bot-say::after { content: ""; position: absolute; right: -6px; bottom: 8px; border: 6px solid transparent; border-left-color: var(--focus-alert); border-right: 0; }
@@ -253,22 +255,23 @@ html.focus-mode, html.focus-mode body, html.bot-mode, html.bot-mode body { backg
 /* 2026-10-15: the window is only as big as what Focus draws (its shape follows the panel, robot and this box), so the
    shadows stay within a few pixels. 「Focus 设置」 sits above the panel. */
 .focus-pop {
-  flex: none; align-self: flex-end; width: 260px; margin-bottom: 8px; padding: 6px; border-radius: 4px;
+  flex: none; align-self: flex-end; width: 260px; margin-bottom: 8px; padding: 6px; border-radius: var(--r-l);
   background: var(--overlay-strong); border: 1px solid var(--focus-border); box-shadow: 0 2px 7px var(--shadow);
   display: flex; flex-direction: column; gap: 2px; font-size: 13px;
+  transform-origin: bottom right;
 }
-.focus-pop-head { display: flex; align-items: center; padding: 2px 2px 6px 8px; border-bottom: 1px solid var(--border); margin-bottom: 4px; }
+.focus-pop-head { display: flex; align-items: center; padding: 2px 2px 6px 8px; border-bottom: 1px solid var(--divider); margin-bottom: 4px; }
 .focus-pop-title { flex: 1; font-weight: 600; }
-.focus-pop-x { width: 26px; height: 26px; border-radius: 3px; border: none; background: transparent; color: var(--text-dim); cursor: pointer; display: inline-flex; align-items: center; justify-content: center; padding: 0; }
-.focus-pop-x:hover { background: var(--selected); color: var(--text); }
-.focus-pop-row { display: flex; align-items: center; gap: 9px; width: 100%; padding: 7px 8px; border: none; border-radius: 3px; background: transparent; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
-.focus-pop-row:hover:not(:disabled) { background: var(--selected); }
+.focus-pop-x { width: 26px; height: 26px; border-radius: var(--r-s); border: none; background: transparent; color: var(--text-dim); cursor: pointer; display: inline-flex; align-items: center; justify-content: center; padding: 0; }
+.focus-pop-x:hover { background: var(--hover); color: var(--text); }
+.focus-pop-row { display: flex; align-items: center; gap: 9px; width: 100%; padding: 7px 8px; border: none; border-radius: var(--r-s); background: transparent; color: var(--text); font: inherit; text-align: left; cursor: pointer; transition: background var(--t-fast); }
+.focus-pop-row:hover:not(:disabled) { background: var(--hover); }
 .focus-pop-row:disabled { color: var(--text-faint); cursor: default; }
 .focus-pop-row .focus-menu-label { display: flex; flex-direction: column; }
-.focus-pop-hint { font-size: 11.5px; color: var(--text-dim); }
-.focus-switch { flex: none; width: 28px; height: 16px; border-radius: 8px; background: var(--border-strong); position: relative; transition: background 0.15s; }
-.focus-switch::after { content: ""; position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 50%; background: var(--panel); transition: transform 0.15s; }
-.focus-switch.on { background: var(--primary); }
+.focus-pop-hint { font-size: var(--fs-cap); color: var(--text-dim); }
+.focus-switch { flex: none; width: 28px; height: 16px; border-radius: 8px; background: var(--fill); position: relative; transition: background var(--t-base) var(--ease-out); }
+.focus-switch::after { content: ""; position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(0, 0, 0, .25); transition: transform var(--t-base) var(--spring); }
+.focus-switch.on { background: var(--running); }
 .focus-switch.on::after { transform: translateX(12px); }
 /* 点击穿透: the panel reads a little lighter. */
 .focus-panel.passthrough { background: color-mix(in srgb, var(--overlay-strong) 82%, transparent); }
@@ -278,17 +281,17 @@ html.focus-mode, html.focus-mode body, html.bot-mode, html.bot-mode body { backg
 .focus-head { padding-left: 6px; }
 .focus-home {
   flex: none; height: 28px; padding: 0 9px 0 4px; gap: 6px;
-  border: 1px solid transparent; border-radius: 3px; background: transparent; color: var(--text); font: inherit; cursor: pointer;
+  border: 1px solid transparent; border-radius: var(--r-m); background: transparent; color: var(--text); font: inherit; cursor: pointer;
   display: inline-flex; align-items: center;
-  transition: background 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease, transform 0.1s ease;
+  transition: background var(--t-fast), transform var(--t-fast);
 }
 .focus-home img { width: 20px; height: 20px; display: block; transition: transform 0.25s cubic-bezier(0.34, 1.56, 0.64, 1); }
 .focus-home .focus-name { transition: color 0.15s ease; }
-.focus-home:hover { background: var(--chip); }
+.focus-home:hover { background: var(--hover); }
 .focus-home:hover img { transform: scale(1.12) rotate(-8deg); }
 .focus-home:hover .focus-name { color: var(--primary); }
 .focus-home:active { transform: scale(0.96); }
-.focus-home:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
+.focus-home:focus-visible { outline: 3px solid var(--focus-ring); outline-offset: 1px; }
 @media (prefers-reduced-motion: reduce) {
   .focus-home, .focus-home img { transition: none; }
   .focus-home:hover img { transform: none; }

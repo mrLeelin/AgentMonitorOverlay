@@ -1,9 +1,9 @@
 .bot-chat-start { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 .bot-chat-start-content { flex: 1; min-height: 0; overflow: auto; }
 .bot-chat-empty { padding: clamp(42px, 13vh, 108px) 16px 22px; text-align: center; }
-.bot-chat-empty .bot-avatar { border-radius: 12px; }
-.bot-chat-empty h3 { margin: 8px 0 0; font-size: 14px; font-weight: 650; overflow-wrap: anywhere; }
-.bot-chat-empty p { margin: 7px auto 0; max-width: min(100%, 42ch); color: var(--text-dim); font-size: 12px; overflow-wrap: anywhere; white-space: pre-wrap; }
+.bot-chat-empty .bot-avatar { border-radius: var(--r-l); }
+.bot-chat-empty h3 { margin: 8px 0 0; font-family: var(--font-display); font-size: var(--fs-title); font-weight: 650; letter-spacing: -.01em; overflow-wrap: anywhere; }
+.bot-chat-empty p { margin: 7px auto 0; max-width: min(100%, 42ch); color: var(--text-dim); font-size: var(--fs-sm); overflow-wrap: anywhere; white-space: pre-wrap; }
 .bot-chat-start-form { flex: none; width: min(100%, calc(var(--chat-width) + 56px)); padding: 6px clamp(10px, 3vw, 28px) 15px; align-self: center; }
 .bot-chat-start-form > p { margin: 0 0 5px; }
 .bot-chat-start-composer { margin-inline: auto; }

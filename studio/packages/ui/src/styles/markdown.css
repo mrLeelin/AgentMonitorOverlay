@@ -2,13 +2,13 @@
 .md-list .md-list { margin-top: 2px; }
 .md-li-text { white-space: pre-wrap; }
 .md-li-after { display: block; margin-top: 6px; }
-.md-codeblock { border: 1px solid var(--border); border-radius: 8px; background: var(--code-bg); overflow: hidden; }
+.md-codeblock { border: 1px solid transparent; border-radius: var(--r-l); background: var(--code-bg); box-shadow: var(--shadow-card); overflow: hidden; }
 .md-codeblock .md-pre { border: none; border-radius: 0; }
-.md-code-head { display: flex; align-items: center; justify-content: space-between; padding: 4px 8px 4px 12px; border-bottom: 1px solid var(--border); font-size: 11.5px; color: var(--text-dim); font-family: var(--font-code); }
-.md-copy { height: 22px; padding: 0 8px; border: 1px solid var(--border); border-radius: 5px; background: transparent; color: var(--text-dim); font-size: 11.5px; cursor: pointer; }
-.md-copy:hover { color: var(--text); }
+.md-code-head { display: flex; align-items: center; justify-content: space-between; padding: 4px 8px 4px 12px; border-bottom: 1px solid var(--divider); font-size: var(--fs-cap); color: var(--text-dim); font-family: var(--font-code); }
+.md-copy { height: 22px; padding: 0 8px; border: 0; border-radius: var(--r-s); background: var(--fill-2); color: var(--text-dim); font-size: var(--fs-cap); cursor: pointer; transition: background var(--t-fast), color var(--t-fast); }
+.md-copy:hover { color: var(--text); background: var(--fill); }
 .md-table-wrap { overflow-x: auto; }
-.md-table { border-collapse: collapse; font-size: 13px; }
-.md-table th, .md-table td { border: 1px solid var(--border); padding: 5px 10px; text-align: left; vertical-align: top; }
+.md-table { border-collapse: collapse; font-size: var(--fs-body); }
+.md-table th, .md-table td { border: 1px solid var(--divider); padding: 5px 10px; text-align: left; vertical-align: top; }
 .md-table th { background: var(--panel-raised); font-weight: 600; }
 a.md-link { cursor: pointer; }
