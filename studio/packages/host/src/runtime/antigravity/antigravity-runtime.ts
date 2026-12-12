@@ -9,7 +9,7 @@ import { shellHelpEnv, withoutHostEnv } from "../agent-env.js";
 import { agentNetworkEnv } from "../network.js";
 import { AcpConnection, AcpError } from "../acp/connection.js";
 import { ANTIGRAVITY_DEFAULT_PERMISSION, ANTIGRAVITY_PERMISSIONS, antigravityPermissionMode, type AntigravityPermissionMode } from "../choices.js";
-import { withDelivery } from "../items.js";
+import { tracksInboxTurn, withDelivery } from "../items.js";
 import { acpServer, type McpSource } from "../mcp-launch.js";
 import { currentMessagePurpose, mergeMessagePurposes, queueMessagePurpose } from "../message-purpose.js";
 import { botContextBlock, RuntimeBase, STOP_GRACE_MS, type SendMode, type SendOptions, type SessionRuntimeApi } from "../runtime.js";
@@ -819,7 +819,7 @@ export class AntigravityRuntime extends RuntimeBase implements SessionRuntimeApi
     live.turnSeq++;
     live.stopping = null;
     live.transcript.openTurn();
-    for (const id of itemIds.filter((id) => id.startsWith("bot-request:") || id.startsWith("lead-input-"))) {
+    for (const id of itemIds.filter(tracksInboxTurn)) {
       this.updateItem(id, (it) => ({ ...it, raw: { runtime: "antigravity", method: it.raw?.method ?? "user/inbox", itemId: id, ...live.transcript.turnRef() } }));
     }
     this.setStatus(sessionId, "running");

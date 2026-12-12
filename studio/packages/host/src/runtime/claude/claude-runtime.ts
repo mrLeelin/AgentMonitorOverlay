@@ -8,7 +8,7 @@ import { CLAUDE_BUILTIN_MODELS, CLAUDE_DEFAULT_PERMISSION, claudePermissionMode,
 import type { Store } from "../../store/store.js";
 import type { CredentialReader } from "../credentials.js";
 import { RuntimeBase, STOP_GRACE_MS, type NewItemBody, type ReplyOnlyInput, type SendMode, type SendOptions, type SessionRuntimeApi } from "../runtime.js";
-import { withDelivery } from "../items.js";
+import { tracksInboxTurn, withDelivery } from "../items.js";
 import { claudeEnv, claudeSettingsEnv, type ClaudeHome, type ClaudeProviderDef } from "./claude-env.js";
 import { claudeAutoCompactEnv } from "../compact.js";
 import { spawnClaudeProcess } from "../priority.js";
@@ -456,7 +456,7 @@ export class ClaudeRuntime extends RuntimeBase implements SessionRuntimeApi {
       this.updateItem(itemId, (row) => {
         if (row.type !== "user") return row;
         const sent = withDelivery(row, delivery);
-        return mode === "start" && live.turn && (itemId.startsWith("bot-request:") || itemId.startsWith("lead-input-"))
+        return mode === "start" && live.turn && tracksInboxTurn(itemId)
           ? { ...sent, raw: { runtime: "claude", method: row.raw?.method ?? "user/inbox", itemId: uuid, turnId: live.turn.id } } : sent;
       });
       live.push({ content: bot ? appendSystemReminder(outbound, bot) : outbound, uuid });

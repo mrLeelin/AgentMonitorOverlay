@@ -215,7 +215,11 @@ export class DeepSeekRuntime extends RuntimeBase implements SessionRuntimeApi {
         stream.on("streamEvent", (event) => {
           if (delivered || event.type !== "message_start") return;
           delivered = true;
-          this.updateItem(pending.itemId, (row) => row.type === "user" ? { ...row, delivery: undefined } : row);
+          this.updateItem(pending.itemId, (row) => {
+            if (row.type !== "user") return row;
+            const sent = { ...row, delivery: undefined };
+            return row.delegationReport && row.raw ? { ...sent, raw: { ...row.raw, turnId: nativeTurn } } : sent;
+          });
           this.messagePurposeConsumed(id, pending.itemId);
           this.emit("message-delivered", id, pending.text);
         });

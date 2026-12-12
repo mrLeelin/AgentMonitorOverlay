@@ -11,7 +11,7 @@ import { DSH_DEFAULT_PERMISSION, DSH_PERMISSIONS, dshPermissionMode } from "../c
 import { botSessionPrompt, botTaskInstructions, isBotTask, isReadOnlyTask, newChatOptions, taskExecutor, updatedChatOptions } from "../../features/bots/data.js";
 import type { CredentialReader } from "../credentials.js";
 import { botContextBlock, RuntimeBase, STOP_GRACE_MS, type SendMode, type SendOptions, type SessionRuntimeApi } from "../runtime.js";
-import { withDelivery } from "../items.js";
+import { tracksInboxTurn, withDelivery } from "../items.js";
 import { currentMessagePurpose, isBotConversationInput, mergeMessagePurposes, queueMessagePurpose } from "../message-purpose.js";
 import { AcpConnection, AcpError } from "./acp.js";
 import { allTurnStats, dshLogText, dshTurnStats, type DshTurnStats } from "./session-log.js";
@@ -1141,7 +1141,7 @@ export class DshRuntime extends RuntimeBase implements SessionRuntimeApi {
     for (const id of sent) this.updateItem(id, (it) => (it.type === "user" ? withDelivery(it, undefined) : it));
     for (const id of sent) this.messagePurposeConsumed(sessionId, id);
     live.transcript.openTurn();
-    for (const id of sent.filter((id) => id.startsWith("bot-request:") || id.startsWith("lead-input-"))) {
+    for (const id of sent.filter(tracksInboxTurn)) {
       this.updateItem(id, (it) => ({ ...it, raw: { runtime: "dsh", method: it.raw?.method ?? "user/inbox", itemId: id, ...live.transcript.turnRef() } }));
     }
     const session = this.requireSession(sessionId);
