@@ -1,14 +1,13 @@
-import { useEffect, useId, useRef, useState } from "react";
-import type { ModelProfile, Session, SessionOptions, SessionPreset, Task, Workspace } from "@amo-studio/protocol";
+import { useEffect, useRef, useState, type ComponentProps } from "react";
+import type { ModelProfile, ProfileChoices, Session, SessionOptions, SessionPreset } from "@amo-studio/protocol";
 import { call, HostApiError, type HostLink } from "../host/client.js";
-import { optionsSummary, sameOptions, sessionModel, useProfileChoices, useSessionChoices } from "../lib/choices.js";
+import { optionsSummary, sameOptions, sessionModel, useProfileChoices } from "../lib/choices.js";
 import { isHiddenPick, rememberPick } from "../lib/recents.js";
-import { ComposerMore, FastToggle, Mark, nextEffort, PermissionTiles, pickLabel, RISKY_PERMISSIONS } from "./pickers.js";
-import { EffortPicker, withEffort } from "./EffortPicker.js";
+import { FastToggle, Mark, nextEffort, PermissionTiles, pickLabel, RISKY_PERMISSIONS } from "./pickers.js";
+import { EffortPicker, useUltraGuard, withEffort } from "./EffortPicker.js";
 import { IconShield, IconChevronDown } from "./icons.js";
 import { DSH_FULL_ACCESS, SandboxHint } from "../settings/SandboxHint.js";
 import { SessionMcpTray, useSessionMcp } from "../mcp/SessionMcp.js";
-import { SessionGoalButton, SessionGoalTray, useSessionGoal } from "./SessionGoal.js";
 import { ComposerAddMenu } from "../attach/ComposerAddMenu.js";
 import type { AttachmentsState } from "../attach/useAttachments.js";
 import { showToast } from "../lib/toast.js";
@@ -18,7 +17,7 @@ import { showToast } from "../lib/toast.js";
 // composer; the effort bars are clicked directly. Models switch only within the session's own account (the context
 // stays); another account needs a new session. Codex takes a change from the next turn, Claude at once.
 
-type Tray = "model" | "permission" | "mcp" | "goal" | null;
+type Tray = "model" | "permission" | "mcp" | null;
 
 export function SessionOptionsBar({
   attach,
@@ -29,13 +28,13 @@ export function SessionOptionsBar({
   profiles = [],
   presets,
   disabled,
-  tasks,
-  sessions,
-  projects,
   botChat = false,
   lockPermission = false,
   onSwitchSession,
   onOpenTicket,
+  goal,
+  choices,
+  continuous,
 }: {
   attach: AttachmentsState;
   composerDisabled: boolean;
@@ -45,26 +44,21 @@ export function SessionOptionsBar({
   profiles?: readonly ModelProfile[];
   presets: readonly SessionPreset[];
   disabled: boolean;
-  tasks: readonly Task[];
-  sessions: readonly Session[];
-  projects: readonly Workspace[];
   botChat?: boolean;
   lockPermission?: boolean;
   onSwitchSession?(sessionId: string): void;
+  goal: ComponentProps<typeof ComposerAddMenu>["goal"];
+  choices: ProfileChoices | null;
+  continuous?: { active: boolean; action(): void; disabled: boolean } | undefined;
   onOpenTicket?(): void;
 }) {
-  const { choices } = useSessionChoices(link, session, profile);
   const [tray, setTray] = useState<Tray>(null);
   const [handoffTarget, setHandoffTarget] = useState<ModelProfile | null>(null);
   const { choices: handoffChoices, error: handoffChoicesError } = useProfileChoices(link, tray === "model" ? handoffTarget?.id : null);
-  const [more, setMore] = useState(false);
-  const optionsId = useId();
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<{ text: string; error?: boolean } | null>(null);
   const box = useRef<HTMLDivElement>(null);
-  const goalTray = useRef<HTMLDivElement>(null);
   const mcp = useSessionMcp(link, session);
-  const goal = useSessionGoal(link, session);
   const mcpOn = mcp.state?.entries.filter((e) => e.on).length ?? 0;
   const mine = presets.filter((p) => p.profileId === session.profileId && !isHiddenPick(p.profileId, p.options.model));
   const model = choices ? sessionModel(choices, session.options) : undefined;
@@ -157,9 +151,12 @@ export function SessionOptionsBar({
   const fastProps = { fast: session.runtime === "codex" || session.runtime === "claude" ? model?.fast : undefined, value: session.options.fast, onChange: setFast, disabled: disabled || busy, when };
   const setPermission = (id: string) => void apply({ ...session.options, permission: id }, `权限换成「${choices?.permissions.find((p) => p.id === id)?.label ?? id}」`);
 
+  const ultra = useUltraGuard(session.runtime === "codex" && !lockPermission ? session.id + "/" + model?.id : null,
+    session.options.effort ?? model?.defaultEffort, session.options.permission ?? choices?.defaultPermission, model?.defaultEffort, setEffort, setPermission);
+
   // Alt M: models, Alt P: permissions, Alt E: one effort up.
   useEffect(() => {
-    if (disabled || busy || botChat) return;
+    if (disabled || busy || botChat || ultra.dialog) return;
     const onKey = (e: KeyboardEvent) => {
       if (!e.altKey || e.ctrlKey) return;
       const k = e.key.toLowerCase();
@@ -170,7 +167,7 @@ export function SessionOptionsBar({
       } else if (k === "e" && model) {
         e.preventDefault();
         const next = nextEffort(model.efforts, session.options.effort ?? model.defaultEffort);
-        if (next) setEffort(next);
+        if (next) void ultra.effort(next);
       }
     };
     window.addEventListener("keydown", onKey);
@@ -183,14 +180,10 @@ export function SessionOptionsBar({
 
   return (
     <div className="session-options" ref={box} data-testid="session-options">
+      {ultra.dialog}
       {tray === "mcp" && (
         <div className="tray" role="dialog" aria-label="MCP" data-testid="options-tray">
           <SessionMcpTray link={link} session={session} state={mcp.state} onState={mcp.setState} disabled={disabled} />
-        </div>
-      )}
-      {tray === "goal" && goal.supported && (
-        <div ref={goalTray} className="tray goal-tray" role="dialog" aria-label="Goal 目标" tabIndex={-1} data-testid="options-tray">
-          <SessionGoalTray control={goal} disabled={disabled || !!session.archivedAt} tasks={tasks} sessions={sessions} projects={projects} />
         </div>
       )}
       {(tray === "model" || (tray === "permission" && !lockPermission)) && choices && (
@@ -289,7 +282,7 @@ export function SessionOptionsBar({
             </>
           ) : (
             <>
-              <PermissionTiles choices={choices} value={session.options.permission ?? null} onChange={setPermission} disabled={busy} />
+              <PermissionTiles choices={choices} value={session.options.permission ?? null} onChange={ultra.permission} disabled={busy} />
               <SandboxHint
                 link={link}
                 workspaceId={session.workspaceId}
@@ -302,14 +295,7 @@ export function SessionOptionsBar({
       )}
       <div className="status-line" title={botChat ? undefined : optionsSummary(choices, { ...session.options, model: model?.id ?? session.options.model })}>
         <ComposerAddMenu key={session.id} attach={attach} fileInputId="attach-input" disabled={composerDisabled} remote={session.runtime === "remote"} onOpenTicket={onOpenTicket}
-          goal={session.runtime === "remote" ? undefined : {
-            detail: goal.supported ? goal.goal ? "查看或管理当前目标" : "设定要持续追求的目标" : "当前模型暂不支持",
-            action: goal.supported && !disabled ? () => {
-              goal.refresh();
-              setTray("goal");
-              requestAnimationFrame(() => goalTray.current?.focus({ preventScroll: true }));
-            } : undefined,
-          }} />
+          goal={goal} />
         {!botChat && <>
         <button
           type="button"
@@ -330,10 +316,12 @@ export function SessionOptionsBar({
           {session.pendingHandoff && <span className="seg-handoff-pill" data-testid="pending-handoff-badge">待交接</span>}
           <IconChevronDown />
         </button>
+        {model?.fast && !model.efforts.length && <FastToggle {...fastProps} iconOnly />}
         {model && model.efforts.length > 0 && (
           <EffortPicker key={session.id + "/" + model.id} efforts={model.efforts} value={session.options.effort ?? null} fallback={model.defaultEffort}
             fastControl={<FastToggle {...fastProps} iconOnly />}
-            modelLabel={label.main} onChange={setEffort} onOpen={() => setTray(null)} onModel={() => setTray("model")} disabled={disabled} saving={busy} />
+            continuous={continuous}
+            modelLabel={label.main} onChange={ultra.effort} onOpen={() => setTray(null)} onModel={() => setTray("model")} disabled={disabled} saving={busy} />
         )}
         <button
           type="button"
@@ -348,14 +336,6 @@ export function SessionOptionsBar({
           <IconShield />
           <span>{permission?.label ?? "默认权限"}</span>
         </button>
-        {(session.runtime !== "remote" || mine.length > 0 || goal.supported) && <ComposerMore expanded={more} controls={optionsId} onClick={() => {
-          setMore(!more);
-          setTray(null);
-        }} />}
-        </>}
-      </div>
-      {!botChat && <div id={optionsId} className="composer-extra" hidden={!more}>
-        <FastToggle {...fastProps} small />
         {session.runtime !== "remote" && (
           <button
             type="button"
@@ -371,10 +351,9 @@ export function SessionOptionsBar({
             <span>MCP{mcp.state ? ` ${mcpOn}` : ""}</span>
           </button>
         )}
-        {goal.supported && <SessionGoalButton control={goal} expanded={tray === "goal"} onClick={() => {
-          if (tray !== "goal") goal.refresh();
-          setTray((value) => value === "goal" ? null : "goal");
-        }} />}
+        </>}
+      </div>
+      {!botChat && mine.length > 0 && <div className="composer-extra">
         {mine.map((p) => (
           <button
             key={p.id}

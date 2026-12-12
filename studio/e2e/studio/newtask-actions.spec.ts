@@ -52,7 +52,7 @@ test("new-task footer opens templates at the caret and files from the bottom rig
     expect(branchBox.x + branchBox.width).toBeLessThanOrEqual(templateBox.x);
     expect(templateBox.x + templateBox.width).toBeLessThanOrEqual(modelBox.x);
     expect(Math.abs(attachBox.y + attachBox.height / 2 - modelBox.y - modelBox.height / 2)).toBeLessThan(2);
-    await expect(page.getByTestId("draft-goal-toggle")).toBeHidden();
+    await expect(page.getByTestId("goal-tag")).toBeHidden();
     expect(Math.abs(startBox.y - fileBox.y)).toBeLessThan(3);
     expect(startBox.x).toBeGreaterThan(fileBox.x + fileBox.width);
     expect(composerBox.x + composerBox.width - startBox.x - startBox.width).toBeLessThan(20);

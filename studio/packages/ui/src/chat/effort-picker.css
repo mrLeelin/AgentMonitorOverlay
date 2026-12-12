@@ -37,7 +37,16 @@
 .effort-heading { min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 2px; }
 .effort-heading strong { font-size: 17px; line-height: 1.45; color: var(--level-color); }
 .effort-heading button { max-width: 100%; padding: 2px 5px; overflow-wrap: anywhere; font-size: var(--fs-sm); }
-.effort-slider { --thumb: 30px; position: relative; height: 36px; margin-top: 12px; }
+.effort-row { display: flex; align-items: center; gap: 8px; margin-top: 12px; position: relative; }
+.effort-fixed { flex: 1; display: grid; justify-items: center; gap: 8px; color: var(--text-dim); font-size: var(--fs-sm); }
+.effort-slider { --thumb: 30px; position: relative; height: 36px; flex: 1; }
+.effort-continuous { position: relative; display: grid; place-items: center; flex: none; width: 30px; height: 30px; padding: 0; border: 0; border-radius: 50%; background: white; color: #666; cursor: pointer; box-shadow: 0 2px 5px #0003; }
+.effort-continuous[aria-pressed="true"] { background: var(--action-fill); color: var(--on-primary); }
+.effort-picker .effort-continuous svg { width: 19px; }
+.effort-picker:has(.effort-continuous):not([data-highest="true"]) .effort-fill { background: #0088f5; }
+.effort-picker:has(.effort-continuous):not([data-highest="true"]) .effort-heading strong { color: light-dark(#0068b8, #96cdff); }
+.effort-continuous-tip { display: none; position: absolute; bottom: calc(100% + 5px); right: -10px; z-index: 1; padding: 6px 12px; border-radius: 18px; border: 1px solid var(--border-strong); background: var(--panel-raised); color: var(--text); font-size: var(--fs-sm); white-space: nowrap; box-shadow: 0 2px 6px var(--shadow-soft); pointer-events: none; }
+.effort-continuous:is(:hover, :focus-visible) .effort-continuous-tip { display: block; }
 .effort-track { position: absolute; inset: 5px 0; border-radius: 24px; overflow: hidden; background: light-dark(#daddd3, #454640); }
 .effort-fill { position: relative; overflow: hidden; height: 100%; width: calc(var(--thumb) / 2 + (100% - var(--thumb)) * var(--ratio)); background: var(--level-color); }
 .effort-ticks { position: absolute; inset: 0 calc(var(--thumb) / 2); display: flex; align-items: center; justify-content: space-between; }

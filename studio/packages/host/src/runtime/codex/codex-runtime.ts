@@ -1001,13 +1001,45 @@ export class CodexRuntime extends RuntimeBase {
   /** Models (from the profile's app-server, `model/list`) and permission settings. */
   async choices(profileId: Id): Promise<ProfileChoices> {
     const profile = this.profile(profileId);
+    let models = await this.profileModels(profile);
+    // Third-party Codex servers can return only "none" for a GPT model known to the built-in catalog.
+    // Keep the raw caches independent so a failed lookup or later catalog refresh is reversible.
+    const builtin = this.options.profiles.find(p => p.id === "codex-default" && p.runtime === "codex");
+    if (builtin && builtin.id !== profileId && models.some(m => /^gpt-/i.test(m.id))) {
+      const reference = await this.gptReference(builtin);
+      models = models.map(model => {
+        if (!/^gpt-/i.test(model.id)) return model;
+        const source = reference.find(m => m.id === model.id);
+        if (!source?.efforts.length) return model;
+        const defaultEffort = model.defaultEffort && source.efforts.includes(model.defaultEffort) ? model.defaultEffort : source.defaultEffort;
+        return { ...model, efforts: source.efforts, defaultEffort };
+      });
+    }
+    return { profileId, models, permissions: codexPermissions(), defaultPermission: CODEX_DEFAULT_PERMISSION, source: "cli" };
+  }
+
+  private async gptReference(builtin: ModelProfile): Promise<ModelOption[]> {
+    // A slow optional catalog must not hold the relay open for the full RPC timeout.
+    // The shared request can still populate the cache for the next lookup.
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      return await Promise.race([
+        this.profileModels(builtin).catch(() => []),
+        new Promise<ModelOption[]>(resolve => { timer = setTimeout(() => resolve([]), 3000); }),
+      ]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  private async profileModels(profile: ModelProfile): Promise<ModelOption[]> {
+    const profileId = profile.id;
     // Keyed by the profile's own model too: a channel's model changed in 设置 → 模型 is the default at once.
     const cacheKey = `${profileId}|${profile.model ?? ""}`;
     const cached = this.modelCache.get(cacheKey);
     // An older list is answered at once and asked again behind it (2026-10-23: 开始 and 新会话 waited for it).
     if (cached && Date.now() - cached.at >= 10 * 60_000) this.listModels(profile, cacheKey).catch((err: unknown) => this.emit("log", `could not list the models of ${profileId}: ${String(err)}`));
-    const models = cached ? cached.models : await this.listModels(profile, cacheKey);
-    return { profileId, models, permissions: codexPermissions(), defaultPermission: CODEX_DEFAULT_PERMISSION, source: "cli" };
+    return cached ? cached.models : this.listModels(profile, cacheKey);
   }
 
   /** The profile's models from its app-server (`model/list`) into the cache; one ask at a time per key. */

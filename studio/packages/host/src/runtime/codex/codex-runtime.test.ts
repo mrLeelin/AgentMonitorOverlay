@@ -312,6 +312,42 @@ describe("CodexRuntime", () => {
     }));
   });
 
+  it("shares GPT efforts by model while sending the selected effort through the original channel", async () => {
+    const profiles: ModelProfile[] = [
+      { ...PROFILES[1]!, id: "codex-default" },
+      { ...PROFILES[0]!, id: "relay", custom: true, model: "gpt-astra" },
+    ];
+    servers = new FakeServers(profiles);
+    runtime = new CodexRuntime({ store, servers, profiles });
+    const model = (id: string, levels: string[], defaultReasoningEffort: string) => ({
+      model: id, displayName: id, supportedReasoningEfforts: levels.map(reasoningEffort => ({ reasoningEffort })), defaultReasoningEffort,
+    });
+    const relay = (await servers.ensure("relay")).client;
+    const builtin = (await servers.ensure("codex-default")).client;
+    const levels = ["low", "medium", "high", "ultra", "persistent"];
+    vi.spyOn(relay, "request").mockResolvedValueOnce({ data: [
+      model("gpt-astra", ["none"], "none"), model("gpt-luna", [], "none"), model("gpt-sol", ["low", "high"], "high"),
+      model("gpt-other", ["low"], "low"), model("other", ["low"], "low"),
+    ] } as never);
+    vi.spyOn(builtin, "request").mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce({ data: [
+      { ...model("gpt-astra", levels, "medium"), serviceTiers: [{ id: "priority", name: "Fast" }] },
+      model("gpt-luna", ["medium", "high"], "high"), model("gpt-sol", levels, "medium"), model("other", ["high"], "high"),
+    ] } as never);
+    expect((await runtime.choices("relay")).models[0]?.efforts).toEqual(["none"]);
+    const choices = await runtime.choices("relay");
+    expect(choices.models).toMatchObject([
+      { id: "gpt-astra", isDefault: true, efforts: levels, defaultEffort: "medium" },
+      { id: "gpt-luna", efforts: ["medium", "high"], defaultEffort: "high" },
+      { id: "gpt-sol", efforts: levels, defaultEffort: "high" },
+      { id: "gpt-other", efforts: ["low"] }, { id: "other", efforts: ["low"] },
+    ]);
+    expect(choices.models[0]?.fast).toBeUndefined();
+    const s = await runtime.startSession({ taskId, topicId: null, profileId: "relay", workspace, text: "test", options: { model: "gpt-astra", effort: "high" } });
+    await until(idle(s.id));
+    expect(servers.fakes.get("relay")!.calls.find(c => c.method === "turn/start")?.params).toMatchObject({ model: "gpt-astra", effort: "high" });
+    expect(servers.fakes.get("codex-default")!.calls.some(c => c.method === "turn/start")).toBe(false);
+  });
+
   it("lists a model's fast tier and sends it as serviceTier only when Fast is chosen (stage 13)", async () => {
     const c = await runtime.choices("p-default");
     expect(c.models.find((m) => m.id === "fake-model")).toMatchObject({ isDefault: true, fast: { tier: "priority", description: "2x speed, increased usage" } });

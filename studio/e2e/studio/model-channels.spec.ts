@@ -54,6 +54,10 @@ test("GPT channel Fast default is shown on new tasks and can be overridden or re
   };
   await page.getByRole("button", { name: "深色模式", exact: true }).click();
   const dialog = await openGpt();
+  const continuous = section.getByRole("switch", { name: "持续模式" });
+  await expect(continuous).not.toBeChecked();
+  await continuous.click();
+  await expect(continuous).toBeChecked();
   await expect(setting).not.toBeChecked();
   await setting.click();
   await expect(setting).toBeChecked();
@@ -63,8 +67,9 @@ test("GPT channel Fast default is shown on new tasks and can be overridden or re
   await dialog.getByRole("button", { name: "关闭设置", exact: true }).click();
 
   await page.getByRole("button", { name: "+ 新任务" }).click();
-  await page.getByRole("button", { name: "更多选项", exact: true }).click();
-  const fast = page.getByTestId("fast-toggle");
+  await page.getByTestId("effort").click();
+  await expect(page.getByRole("button", { name: "持续", exact: true })).toBeVisible();
+  const fast = page.getByTestId("effort-fast");
   await expect(fast).toHaveAttribute("aria-pressed", "true");
   await fast.click();
   await page.getByLabel("第一句话").fill("Fast override");
@@ -74,6 +79,7 @@ test("GPT channel Fast default is shown on new tasks and can be overridden or re
   expect(snapshot.sessions.find((s) => s.profileId === profileId)?.options.fast).toBe(false);
 
   await openGpt();
+  await expect(continuous).toBeChecked();
   await expect(setting).toBeChecked();
   await setting.click();
   await expect(setting).not.toBeChecked();
@@ -81,11 +87,13 @@ test("GPT channel Fast default is shown on new tasks and can be overridden or re
   await setting.click();
   await expect(setting).toBeChecked();
   await section.getByRole("button", { name: "恢复 CLI 的顺序和默认" }).click();
+  await expect(continuous).not.toBeChecked();
   await expect(setting).not.toBeChecked();
   await expect.poll(async () => (await studio!.api<StudioSettings>("GET", "/api/settings")).modelPrefs[profileId]?.fast).toBeUndefined();
   await dialog.locator('[data-testid="channel-nav"][data-id="claude-mock"]').click();
   await expect(section.getByRole("combobox", { name: "默认权限" })).toBeVisible();
   await expect(setting).toHaveCount(0);
+  await expect(continuous).toHaveCount(0);
 });
 
 test("a third-party Codex channel saves its own Fast default and sends the Fast tier", async () => {

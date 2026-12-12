@@ -46,7 +46,6 @@ test("model, effort and permissions: new task, presets, switching inside a sessi
   await page.getByTestId("effort").click();
   await page.getByRole("slider", { name: "推理强度" }).press("End");
   await page.keyboard.press("Escape");
-  await page.getByRole("button", { name: "更多选项", exact: true }).click();
   await expect(page.getByTestId("preset-chip")).toHaveText("快速全自动");
   await screenshot(app, "stage-9", "options-newtask", page);
   await page.getByLabel("第一句话").fill("first effort");
@@ -60,7 +59,6 @@ test("model, effort and permissions: new task, presets, switching inside a sessi
   await expect(summary).toContainText("逐条询问");
 
   // One click on the preset: low effort, full access — a command runs without an approval card.
-  await page.getByRole("button", { name: "更多选项", exact: true }).click();
   await page.getByTestId("preset-chip").filter({ hasText: "快速全自动" }).click();
   await expect(page.getByTestId("preset-chip").filter({ hasText: "快速全自动" })).toHaveAttribute("aria-pressed", "true");
   await expect(summary).toContainText("完全访问");
@@ -123,8 +121,7 @@ test("Fast (stage 13): a Codex model with a fast tier runs at it from the next t
   expect(lastBody("standard speed")?.service_tier).toBeUndefined();
 
   const summary = page.getByTestId("session-options");
-  await page.getByRole("button", { name: "更多选项", exact: true }).click();
-  const fast = summary.getByTestId("fast-toggle");
+  const fast = summary.getByTestId("effort-fast");
   await expect(fast).toHaveAttribute("aria-pressed", "false");
   await expect(fast).toHaveAttribute("title", /2x speed, increased usage/);
   const effort = summary.getByTestId("effort");
@@ -148,7 +145,9 @@ test("Fast (stage 13): a Codex model with a fast tier runs at it from the next t
   await expect(page.getByTestId("msg-agent").last()).toContainText("MOCK: fast please", { timeout: 60_000 });
   expect(lastBody("fast please")?.service_tier).toBe("priority");
 
+  await effort.click();
   await fast.click();
+  await page.keyboard.press("Escape");
   await expect(fast).toHaveAttribute("aria-pressed", "false");
   await expect(triggerBolt).toHaveCSS("stroke", effortColor);
   await composer.fill("standard again");
@@ -175,7 +174,7 @@ test("Claude sessions offer Claude Code's models, efforts and permission modes",
   await page.getByTestId("switch-model").click();
   const models = page.getByRole("dialog", { name: "换型号" });
   await expect(models.getByRole("group", { name: "型号" }).getByRole("button")).toHaveText(["Mmock-claude", "Mmock-claude-b"]);
-  await expect(models).toContainText("要换到别家的模型，新开一个会话。");
+  await expect(models.getByTestId("cross-runtime-handoff")).toContainText("跨渠道无缝切换");
   await models.getByRole("button", { name: /mock-claude-b/ }).click();
   await expect(summary).toContainText("mock-claude-b");
   await expect(page.getByTestId("options-note")).toContainText("立即生效");

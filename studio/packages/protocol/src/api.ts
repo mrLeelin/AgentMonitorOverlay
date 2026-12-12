@@ -182,6 +182,8 @@ export interface ModelPrefs {
   permission?: string;
   /** Enable Fast by default for supported models on a Codex channel. */
   fast?: boolean;
+  /** Offer the continuous Goal control alongside reasoning effort. Never starts a goal on its own. */
+  continuousMode?: boolean;
 }
 
 /** A saved combination for one-click switching: a profile plus its model, effort and permissions. */

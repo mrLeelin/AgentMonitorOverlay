@@ -7,7 +7,7 @@ import { readStoredJson, writeStoredJson } from "./stored.js";
 // Models, reasoning efforts and permissions a profile offers (asked from its CLI by the Host), shared by the new-task
 // page, the new-session form, the composer and the presets in 设置.
 
-export const EFFORT_LABELS: Record<string, string> = { none: "不思考", off: "不思考", minimal: "极低", low: "低", medium: "中", high: "高", xhigh: "超高", max: "最高", ultra: "极致" };
+export const EFFORT_LABELS: Record<string, string> = { none: "不思考", off: "不思考", minimal: "极低", low: "低", medium: "中", high: "高", xhigh: "超高", max: "最高", ultra: "极致", persistent: "持续" };
 export const effortLabel = (e: string) => EFFORT_LABELS[e] ?? e;
 
 // One request per profile for the page's life; a failed one is asked again next time. 设置 → 模型 (order, defaults)
@@ -86,9 +86,9 @@ export function useProfileChoices(link: HostLink, profileId: string | null | und
 }
 
 /** A saved conversation retains its engine when the channel's choice for new conversations changes. */
-export function useSessionChoices(link: HostLink, session: Session, profile: ModelProfile | undefined): { choices: ProfileChoices | null; error: string | null } {
-  const different = !!profile && profile.runtime !== session.runtime;
-  const common = useProfileChoices(link, different ? null : session.profileId);
+export function useSessionChoices(link: HostLink, session: Session | null, profile: ModelProfile | undefined): { choices: ProfileChoices | null; error: string | null } {
+  const different = !!session && !!profile && profile.runtime !== session.runtime;
+  const common = useProfileChoices(link, different ? null : session?.profileId);
   const version = useChoicesVersion();
   const [native, setNative] = useState<{ id: string; choices: ProfileChoices | null; error: string | null } | null>(null);
   useEffect(() => {
@@ -96,7 +96,7 @@ export function useSessionChoices(link: HostLink, session: Session, profile: Mod
     let cancelled = false;
     call(link, "GET /api/sessions/:id/choices", { id: session.id }).then((choices) => !cancelled && setNative({ id: session.id, choices, error: null })).catch((error: unknown) => !cancelled && setNative({ id: session.id, choices: null, error: error instanceof Error ? error.message : String(error) }));
     return () => { cancelled = true; };
-  }, [link, session.id, different, version]);
+  }, [link, session?.id, different, version]);
   return different ? native?.id === session.id ? native : { choices: null, error: null } : common;
 }
 

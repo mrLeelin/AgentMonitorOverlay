@@ -6,26 +6,29 @@ import { readStoredJson, writeStoredJson } from "../lib/stored.js";
 const KEY = "amo.sessionDrafts";
 const MAX = 50;
 
-type Drafts = Record<string, { text: string; at: number }>;
+type Drafts = Record<string, { text: string; at: number; goal?: boolean; goalBudget?: string }>;
 
 function readAll(): Drafts {
   const v = readStoredJson(KEY);
   return v && typeof v === "object" && !Array.isArray(v) ? (v as Drafts) : {};
 }
 
-/** The session's kept draft, "" when none. */
-export function readSessionDraft(sessionId: string | null | undefined): string {
-  if (!sessionId) return "";
-  const d = readAll()[sessionId];
-  return d && typeof d.text === "string" ? d.text : "";
+/** Keep the pending Goal marker separate from ordinary message text. */
+export function readComposerDraft(sessionId: string | null | undefined) {
+  const d = sessionId ? readAll()[sessionId] : undefined;
+  return { id: sessionId, text: typeof d?.text === "string" ? d.text : "", goal: d?.goal === true, goalBudget: d?.goal === true && typeof d.goalBudget === "string" ? d.goalBudget : "" };
 }
 
-/** Keeps the session's draft; an empty one is forgotten. */
-export function writeSessionDraft(sessionId: string | null | undefined, text: string, now = Date.now()): void {
+export function readSessionDraft(sessionId: string | null | undefined): string {
+  return readComposerDraft(sessionId).text;
+}
+
+/** A bare /goal is a draft even before the objective is typed. */
+export function writeSessionDraft(sessionId: string | null | undefined, text: string, now = Date.now(), goal = false, goalBudget = ""): void {
   if (!sessionId) return;
   try {
     const all = readAll();
-    if (text.trim()) all[sessionId] = { text, at: now };
+    if (text.trim() || goal) all[sessionId] = { text, at: now, ...(goal ? { goal, goalBudget } : {}) };
     else if (sessionId in all) delete all[sessionId];
     else return;
     const kept = Object.entries(all)

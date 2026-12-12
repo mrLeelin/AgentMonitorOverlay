@@ -39,6 +39,7 @@ export function writeModelPrefs(store: Store, profiles: readonly Pick<ModelProfi
     if (o.hidden !== undefined && (!Array.isArray(o.hidden) || o.hidden.length > 1000 || o.hidden.some((id) => typeof id !== "string" || !id))) throw new HostError("bad_request", "hidden must list model ids");
     if (o.fast !== undefined && typeof o.fast !== "boolean") throw new HostError("bad_request", "fast must be true or false");
     if (o.fast !== undefined && profile.runtime !== "codex") throw new HostError("bad_request", "默认开启 Fast 只适用于 Codex 渠道。");
+    if (o.continuousMode !== undefined && (typeof o.continuousMode !== "boolean" || profile.runtime !== "codex")) throw new HostError("bad_request", "持续模式只适用于 Codex 渠道，请使用布尔值。");
     const prefs: ModelPrefs = {
       ...(Array.isArray(o.order) && o.order.length ? { order: [...new Set(o.order as string[])] } : {}),
       ...(Array.isArray(o.hidden) && o.hidden.length ? { hidden: [...new Set(o.hidden as string[])] } : {}),
@@ -46,6 +47,7 @@ export function writeModelPrefs(store: Store, profiles: readonly Pick<ModelProfi
       ...(text(o.effort, "effort") ? { effort: text(o.effort, "effort")! } : {}),
       ...(text(o.permission, "permission") ? { permission: text(o.permission, "permission")! } : {}),
       ...(o.fast === true ? { fast: true } : {}),
+      ...(o.continuousMode === true ? { continuousMode: true } : {}),
     };
     if (Object.keys(prefs).length) next[profileId] = prefs;
     else delete next[profileId];

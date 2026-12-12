@@ -23,6 +23,7 @@ export function useSlashCommands(input: {
   onRun?(command: SlashCommand, args: string): void;
   /** AMO dialogs use the same menu and insert content at the selection. */
   actions?: readonly SlashAction[];
+  goal?: { continuous: boolean; select(): void } | undefined;
   /** Goal objectives insert commands without executing them while the person is still writing. */
   completionOnly?: boolean;
 }) {
@@ -77,11 +78,13 @@ export function useSlashCommands(input: {
   const skills = useMemo(() => commands.filter((command) => command.group === "skill"), [commands]);
   const completionOnly = input.completionOnly || !sessionId || trigger === "$";
   const groups: Array<{ group: SlashCommandGroup | "amo"; commands: SlashOption[] }> = query !== null && discover
-    ? slashGroups(trigger === "$" ? skills : commands, query)
+    // A native /goal may also be advertised. Only the composer action should consume this name.
+    ? slashGroups(trigger === "$" ? skills : input.goal ? commands.filter(c => c.name !== "goal") : commands, query)
     : [];
   if (query !== null && trigger === "/") {
-    const matches = input.actions?.filter((action) => action.name.includes(query));
-    if (matches?.length) groups.unshift({ group: "amo", commands: matches });
+    const matches = input.actions?.filter((action) => action.name.includes(query)) ?? [];
+    if (input.goal && "goal".includes(query)) matches.push({ name: "goal", description: input.goal.continuous ? "切换到持续模式" : "把下一条消息设为目标", select: input.goal.select });
+    if (matches.length) groups.unshift({ group: "amo", commands: matches });
   }
   const flat = groups.flatMap((g) => g.commands);
   const hl = Math.min(highlight, Math.max(flat.length - 1, 0));

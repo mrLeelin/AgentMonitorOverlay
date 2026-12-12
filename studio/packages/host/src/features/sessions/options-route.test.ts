@@ -53,6 +53,18 @@ async function api<T>(method: string, path: string, body?: unknown): Promise<{ s
 }
 
 describe("session options over HTTP", () => {
+  it("offers continuous mode only as an explicit Codex channel preference", async () => {
+    const save = (id: string, continuousMode: unknown) => api("PUT", "/api/settings", { modelPrefs: { [id]: { continuousMode, fast: true } } });
+    const read = async () => (await api<{ modelPrefs: Record<string, unknown> }>("GET", "/api/settings")).data.modelPrefs;
+    expect((await save(GPT, true)).status).toBe(200);
+    expect((await read())[GPT]).toEqual({ continuousMode: true, fast: true });
+    expect((await read())[RELAY.id]).toBeUndefined();
+    expect((await api("PUT", "/api/settings", { modelPrefs: { claude: { continuousMode: true } } })).status).toBe(400);
+    expect((await save(GPT, "true")).status).toBe(400);
+    expect((await save(GPT, false)).status).toBe(200);
+    expect((await read())[GPT]).toEqual({ fast: true });
+  });
+
   it("keeps Fast on and off with the session, clears it with null, and refuses other values", async () => {
     const ws = (await api<Workspace>("POST", "/api/workspaces", { path: join(root, "ws") })).data;
     const { session } = (await api<{ task: Task; session: Session }>("POST", "/api/tasks", { title: "t", workspaceId: ws.id, firstSession: { profileId: GPT, options: { fast: true } } })).data;

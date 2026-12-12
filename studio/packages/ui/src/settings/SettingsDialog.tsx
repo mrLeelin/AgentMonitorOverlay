@@ -58,7 +58,7 @@ const PAGES = [
   { id: "appearance", group: "general", layout: "editor", label: "外观皮肤", keywords: "皮肤 主题 外观 配色 颜色 主色 底色 侧栏 画布 状态色 壁纸 背景 光晕 点阵 毛玻璃 投影 边框 字体 字号 行距 对比度 链接 气泡 代码块 圆角 密度 动效 CSS 导入 导出" },
   { id: "common", group: "general", layout: "form", label: "项目与目录", keywords: "默认 公共 工作 文件夹 访问 权限 沙箱" },
   { id: "scratchpad", group: "general", layout: "form", label: "便签", keywords: "随手记 快捷键" },
-  { id: "models", group: "models", layout: "split", label: "模型与渠道", keywords: "渠道 Claude GPT Codex DeepSeek Pi Antigravity 登录 账号 密钥 API Key 常用预设 型号 排序 隐藏 压缩 Fast" },
+  { id: "models", group: "models", layout: "split", label: "模型与渠道", keywords: "渠道 Claude GPT Codex DeepSeek Pi Antigravity 登录 账号 密钥 API Key 常用预设 型号 排序 隐藏 压缩 Fast 持续模式 Goal 目标" },
   { id: "subsession", group: "models", layout: "split", label: "子会话", keywords: "型号 渠道 Fast 启动选项 权限 默认" },
   { id: "routing", group: "models", layout: "wide", label: "主控派工组", keywords: "主控 派工 分组 行为池 模型 路由 合作 精密思考 codex AI生成" },
   { id: "prompt-templates", group: "models", layout: "wide", label: "提示词模板", keywords: "提示词 模板 prompt template 常用 新建 编辑 全局 项目" },

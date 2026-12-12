@@ -13,8 +13,8 @@ import { pickable, pickFolder, shortModel } from "../lib/profiles.js";
 import { StartingCover } from "../lib/StartingCover.js";
 import { useSettings } from "../settings/useSettings.js";
 import { PRIMARY_ENTER_LABELS, TODO_SHORTCUTS, useTaskEnter } from "../chat/inputPrefs.js";
-import { ComposerMore, FastToggle, Mark, nextEffort, pickLabel, RISKY_PERMISSIONS } from "../chat/pickers.js";
-import { EffortPicker, withEffort } from "../chat/EffortPicker.js";
+import { FastToggle, Mark, nextEffort, pickLabel, RISKY_PERMISSIONS } from "../chat/pickers.js";
+import { EffortPicker, useUltraGuard, withEffort } from "../chat/EffortPicker.js";
 import { DSH_FULL_ACCESS, SandboxHint } from "../settings/SandboxHint.js";
 import { draftText, LOCAL_LEAD_MODEL_REQUIRED, submitDraft, supportsLocalLead, useTaskDraft, type CreateTaskFromDraft, type TaskDraft, type WorktreeChoice } from "./draft.js";
 import { Modal } from "../lib/Modal.js";
@@ -41,8 +41,9 @@ import { remoteModeShown } from "./remoteTargets.js";
 import { ResumePicker, SOURCE_LABEL } from "./ResumePicker.js";
 import { relativeTime } from "../lib/status.js";
 import type { OutsideSession } from "@amo-studio/protocol";
-import { activateDraftGoal, existingGoalStart, GoalStartError, readPendingGoalStart, savePendingGoalStart, supportsDraftGoal } from "./goalStart.js";
-import "../chat/goal.css";
+import { activateDraftGoal, existingGoalStart, GoalStartError, readPendingGoalStart, savePendingGoalStart } from "./goalStart.js";
+import { goalCommand, supportsGoal } from "../chat/goalMode.js";
+import { GoalTag } from "../chat/GoalTag.js";
 
 /** 接续已有会话 runs on this profile only: the outside sessions are the local Claude Code login's. */
 const CLAUDE_SUBSCRIPTION = "claude-subscription";
@@ -99,8 +100,6 @@ export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], pr
   const drawerChoices = useChoicesFor(link, drawerProfiles.map(p => p.id));
   const modelButton = useRef<HTMLButtonElement>(null);
   const modelPickerId = useId();
-  const [moreOptions, setMoreOptions] = useState(false);
-  const optionsId = useId();
   const [busy, setBusy] = useState(false);
   // 正在启动: the page is covered while the first session starts (filing in 待办 is quick).
   const [starting, setStarting] = useState<string | null>(null);
@@ -138,11 +137,15 @@ export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], pr
   const botPermissionLabel = choices?.permissions.find((p) => p.id === botPermission)?.label ?? (supportsReadOnlyBotRuntime(runtime ?? "") && botPermission === defaultPermission ? "只读" : botPermission);
   const botEffort = executorBot?.effort ?? model?.defaultEffort;
   const permission = draft.options.permission ?? choices?.defaultPermission;
+  const ultra = useUltraGuard(runtime === "codex" && !localLead && !executor && !remoteMode ? draft.pick.profileId + "/" + model?.id : null,
+    draft.options.effort ?? model?.defaultEffort, permission, model?.defaultEffort,
+    effort => update({ options: withEffort(draft.options, effort) }), id => update({ options: { ...draft.options, permission: id } }));
   const fastProps = { fast: model?.fast, value: draft.options.fast ?? choices?.defaultFast, onChange: (fast: boolean) => update({ options: { ...draft.options, fast } }), disabled: busy };
   // 接续已有会话 (2026-11-05): the outside session picked; not kept in the draft (it may be taken on elsewhere meanwhile).
   const [resume, setResume] = useState<OutsideSession | null>(null);
   const [pickingResume, setPickingResume] = useState(false);
-  const goalDisabled = busy || !!resume || !!executor || (!draft.goal && !supportsDraftGoal(runtime));
+  const goalDisabled = busy || !!resume || !!executor || remoteMode || !supportsGoal(runtime);
+  const continuous = runtime === "codex" && settings?.modelPrefs?.[profileId]?.continuousMode === true && !!model?.efforts.length && !resume && !executor && !remoteMode;
   const toggleGoal = () => {
     update({ goal: draft.goal ? undefined : { tokenBudget: "", roundBudget: "" } });
     setError("");
@@ -217,7 +220,6 @@ export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], pr
     onChooseBot: (bot, text, caret) => {
       update({ executor: { id: bot.id, name: bot.name }, localLead: undefined, text });
       setDrawer(false);
-      setMoreOptions(false);
       setError("");
       requestAnimationFrame(() => input.current?.setSelectionRange(caret, caret));
     },
@@ -234,7 +236,9 @@ export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], pr
     // 2026-11-05: the task's first session may start sub-sessions, so 开子会话… is offered here too.
     subsession: true,
   });
-  const slash = useSlashCommands({ link, session: null, draft: { profileId, workspaceId: draft.projectId }, text: draft.text, setText: (text) => update({ text }), actions: mentions.actions, onComplete: (caret) => requestAnimationFrame(() => input.current?.setSelectionRange(caret, caret)) });
+  const slash = useSlashCommands({ link, session: null, draft: { profileId, workspaceId: draft.projectId }, text: draft.text, setText: (text) => update({ text }), actions: mentions.actions,
+    goal: goalDisabled ? undefined : { continuous, select: () => { if (!draft.goal) toggleGoal(); } },
+    onComplete: (caret) => requestAnimationFrame(() => input.current?.setSelectionRange(caret, caret)) });
 
   const selectedProject = projects.find((w) => w.id === draft.projectId);
   const localProjectId = remoteMode ? undefined : selectedProject?.id;
@@ -287,6 +291,17 @@ export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], pr
 
   async function submit(file: boolean) {
     if (busy) return;
+    const command = goalDisabled ? null : goalCommand(draft.text);
+    if (command !== null) {
+      const patch = { text: command, goal: draft.goal ?? { tokenBudget: "", roundBudget: "" } };
+      update(patch);
+      if (!command) { setError(""); input.current?.focus(); return; }
+      return submitTask({ ...draft, ...patch }, file);
+    }
+    return submitTask(draft, file);
+  }
+
+  async function submitTask(draft: TaskDraft, file: boolean) {
     if (localLead && localLeadUnavailable) return setError(localLeadUnavailable);
     if (executor && (!executorBot || !canChooseExecutor)) return setError("当前选择的执行机器人不可用，请移除后重新选择。");
     if (executor && file) return setError("选择执行机器人后请直接开始，移除机器人后可放进待办。");
@@ -370,7 +385,7 @@ export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], pr
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       // Not in 「在别的设备上」: its models are the other computer's.
-      if (!e.altKey || e.ctrlKey || remoteMode || draft.executor) return;
+      if (!e.altKey || e.ctrlKey || remoteMode || draft.executor || ultra.dialog) return;
       if (/^[1-6]$/.test(e.key)) {
         const t = tilePicks(profiles, draft.pick)[Number(e.key) - 1];
         if (t) {
@@ -380,12 +395,12 @@ export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], pr
       } else if (e.key.toLowerCase() === "e" && model) {
         e.preventDefault();
         const next = nextEffort(model.efforts, draft.options.effort ?? model.defaultEffort);
-        if (next) update({ options: { ...draft.options, effort: next } });
+        if (next) void ultra.effort(next);
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [profiles, draft, model, update, remoteMode]);
+  }, [profiles, draft, model, update, remoteMode, ultra]);
 
   const wrap = (panel: ReactNode) => dialog
     ? <Modal portal label={dialog.label} className="draft-task-modal" busy={busy} closeOnBackdrop={false} onClose={onBack}>{panel}</Modal>
@@ -410,6 +425,7 @@ export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], pr
 
   return wrap(
     <section className="draft-page" aria-label="新任务">
+      {ultra.dialog}
       <div className="page-head">
         {dialog ? <>
           <strong>{dialog.label}</strong>
@@ -619,13 +635,23 @@ export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], pr
               attach.onDrop(e);
             }}
           >
+            {draft.goal && <div className="draft-goal" data-testid="draft-goal-options">
+              {!continuous && <GoalTag disabled={busy} onCancel={toggleGoal} />}
+              {(runtime === "codex" || runtime === "dsh") && <label>
+                {runtime === "codex" ? "Token 预算" : "续跑轮数上限"}
+                <input inputMode="numeric" placeholder="可选" value={runtime === "codex" ? draft.goal.tokenBudget : draft.goal.roundBudget}
+                  onChange={e => update({ goal: { ...draft.goal!, [runtime === "codex" ? "tokenBudget" : "roundBudget"]: e.target.value } })} data-testid="draft-goal-budget" />
+              </label>}
+              {!supportsGoal(runtime) && <span className="form-error" role="alert">这个模型尚未接入 Goal，请取消目标或换一个模型。</span>}
+              {attach.images.length > 0 && <span>目标暂不支持图片，可以引用文件。</span>}
+            </div>}
             <AttachmentInput
               ref={input}
               attach={attach}
               value={draft.text}
               rows={3}
               aria-label="第一句话"
-              placeholder={resume ? "接过来后先说的话，可以不写。打 @ 引用项目、任务或文件。" : `比如：导入器遇到网络错误直接崩，给 fetch 加上失败重试，最多 3 次。打 @ ${canMentionExecutor ? "选择执行机器人，或" : ""}引用项目、任务或文件。`}
+              placeholder={draft.goal ? "描述要完成的目标，含引用最多 4000 字。开始后会持续执行。" : resume ? "接过来后先说的话，可以不写。打 @ 引用项目、任务或文件。" : `比如：导入器遇到网络错误直接崩，给 fetch 加上失败重试，最多 3 次。打 @ ${canMentionExecutor ? "选择执行机器人，或" : ""}引用项目、任务或文件。`}
               onChange={(text) => {
                 update({ text });
               }}
@@ -654,17 +680,6 @@ export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], pr
                 modelButton.current?.focus();
               }} />
             </div>}
-            {!executor && <div className="composer-extra draft-extra" id={optionsId} hidden={!moreOptions}>
-              <FastToggle {...fastProps} small />
-              <button type="button" className="chip small" aria-pressed={!!draft.goal} disabled={goalDisabled} onClick={toggleGoal} title={resume ? "接续后在会话内开启 Goal" : "把第一句话作为目标，开始后自动继续执行"} data-testid="draft-goal-toggle">Goal {draft.goal ? "已开启" : "关闭"}</button>
-            </div>}
-            {moreOptions && draft.goal && <div className="draft-goal goal-content" data-testid="draft-goal-options">
-              <div className="tray-note">第一句话就是 Goal 目标，开始后 Agent 会围绕目标自动继续执行；最多 4000 个字符（含引用内容）。</div>
-              {runtime === "codex" && <label className="goal-field goal-budget">Token 预算（可选）<input inputMode="numeric" value={draft.goal.tokenBudget} placeholder="留空不设预算" onChange={(e) => update({ goal: { ...draft.goal!, tokenBudget: e.target.value } })} data-testid="draft-goal-budget" /></label>}
-              {runtime === "dsh" && <label className="goal-field goal-budget">续跑轮数上限（可选）<input inputMode="numeric" value={draft.goal.roundBudget} placeholder="使用 Agent 默认上限" onChange={(e) => update({ goal: { ...draft.goal!, roundBudget: e.target.value } })} data-testid="draft-goal-budget" /></label>}
-              {!supportsDraftGoal(runtime) && <div className="form-error" role="alert">这个模型尚未接入 Goal，请关闭 Goal 或换一个模型。</div>}
-              {!attach.empty && <div className="tray-note">Goal 直接启动暂不带图片；文件引用可用。发送图片请关闭 Goal，再在会话内开启。</div>}
-            </div>}
             {/* DeepSeek · DSH with 工作区可写 in a project not set up for its sandbox (2026-10-23). */}
             <SandboxHint
               link={link}
@@ -672,7 +687,7 @@ export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], pr
               active={!localLead && runtime === "dsh" && (executor ? botPermission : permission) === "workspace-write"}
               onUseFull={executor ? undefined : () => update({ options: { ...draft.options, permission: DSH_FULL_ACCESS } })}
             />
-            {!executor && moreOptions && presets.length > 0 && (
+            {!executor && presets.length > 0 && (
               <div className="cbar presets" role="group" aria-label="常用预设">
                 <span className="pick-lab">预设</span>
                 {presets
@@ -692,11 +707,10 @@ export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], pr
             <div className="cbar draft-foot">
               <div className="draft-foot-left draft-tools">
                 <ComposerAddMenu attach={attach} fileInputId="draft-attach-input" disabled={busy} goal={{
-                  detail: executor ? "移除执行机器人后可开启" : resume ? "接续后可在会话内开启" : draft.goal ? "已开启，点击关闭" : supportsDraftGoal(runtime) ? "把第一句话作为持续目标" : "当前模型暂不支持",
+                  detail: executor ? "移除执行机器人后可开启" : resume ? "接续后可在会话内开启" : draft.goal ? "已开启，点击关闭" : supportsGoal(runtime) ? "把第一句话作为持续目标" : "当前模型暂不支持",
                   action: goalDisabled ? undefined : () => {
                     toggleGoal();
                     setDrawer(false);
-                    setMoreOptions(true);
                     input.current?.focus();
                   },
                 }} />
@@ -754,22 +768,23 @@ export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], pr
                   <button ref={modelButton} type="button" className="seg-btn composer-model-pick" aria-expanded={drawer} aria-controls={drawer ? modelPickerId : undefined} title="选择模型" data-testid="all-models" onClick={() => setDrawer(!drawer)}>
                     <Mark profile={profile} small /><span>{pickLabel(profile, model?.id ?? draft.pick.model, choices?.models).main}</span><IconChevronDown />
                   </button>
+                  {model?.fast && !model.efforts.length && <FastToggle {...fastProps} iconOnly />}
                   {model && model.efforts.length > 0 && (
                     <EffortPicker key={draft.pick.profileId + "/" + model.id} efforts={model.efforts} value={draft.options.effort ?? null} fallback={model.defaultEffort}
                       fastControl={<FastToggle {...fastProps} iconOnly />}
-                      modelLabel={pickLabel(profile, model.id, choices?.models).main} onChange={effort => update({ options: withEffort(draft.options, effort) })}
+                      continuous={continuous ? { active: !!draft.goal, action: toggleGoal } : undefined}
+                      modelLabel={pickLabel(profile, model.id, choices?.models).main} onChange={ultra.effort}
                       onOpen={() => setDrawer(false)} onModel={() => setDrawer(true)} />
                   )}
                   {localLead ? <span className="drawer-note" data-testid="draft-lead-permission">主控只读项目，具体修改交给执行任务</span> : choices ? (
                     <label className="composer-permission" data-risky={permission && (RISKY_PERMISSIONS.has(permission) || permission === DSH_FULL_ACCESS) || undefined}>
-                      <IconShield /><select aria-label="权限" value={permission ?? ""} onChange={e => update({ options: { ...draft.options, permission: e.target.value } })}>
+                      <IconShield /><select aria-label="权限" value={permission ?? ""} onChange={e => ultra.permission(e.target.value)}>
                         {choices.permissions.map(p => <option key={p.id} value={p.id} disabled={!!p.unavailable} title={p.unavailable ?? p.description}>{p.label}</option>)}
                       </select>
                     </label>
                   ) : (
                     <span className="drawer-note">正在读取这个模型的选项…</span>
                   )}
-                  <ComposerMore iconOnly expanded={moreOptions} controls={optionsId} onClick={() => { setMoreOptions(!moreOptions); setDrawer(false); }} />
                 </>}
               </div>
               <div className="draft-foot-right draft-actions">

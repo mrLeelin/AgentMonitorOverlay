@@ -20,8 +20,11 @@ async function openDraft(profileId = "codex-mock") {
     localStorage.setItem("amo.taskDraft", JSON.stringify({ title: "新建 Goal 验证", text: "[[goal-slow]] 检查当前实现并交付验证证据。", projectId: null, topicId: null, pick: { profileId, model: null }, options: {} }));
   }, profileId);
   await studio.page.getByRole("button", { name: "+ 新任务" }).click();
-  await studio.page.getByRole("button", { name: "更多选项", exact: true }).click();
-  await studio.page.getByTestId("draft-goal-toggle").click();
+  const input = studio.page.getByLabel("第一句话");
+  await input.press("Control+Home");
+  await input.pressSequentially("/goal ");
+  await input.press("ArrowLeft");
+  await input.press("Enter");
 }
 
 for (const [profileId, budget] of [["codex-mock", "50000"], ["claude-mock", null], ["dsh-mock", "8"]] as const) {
@@ -36,13 +39,12 @@ for (const [profileId, budget] of [["codex-mock", "50000"], ["claude-mock", null
 
     if (profileId === "codex-mock") {
       await page.reload();
-      await page.getByRole("button", { name: "更多选项", exact: true }).click();
-      await expect(page.getByTestId("draft-goal-toggle")).toHaveAttribute("aria-pressed", "true");
+      await expect(page.getByTestId("goal-tag")).toBeVisible();
       await expect(page.getByTestId("draft-goal-budget")).toHaveValue(budget!);
       for (const [width, theme] of [[1280, "dark"], [1280, "light"], [1000, "dark"]] as const) {
         await app.evaluate(({ BrowserWindow }, [url, size]) => { BrowserWindow.getAllWindows().find((w) => w.webContents.getURL() === url)!.setSize(size, 900); }, [page.url(), width] as const);
         await page.evaluate((theme) => { document.documentElement.dataset.theme = theme; }, theme);
-        const button = (await page.getByTestId("draft-goal-toggle").boundingBox())!;
+        const button = (await page.getByTestId("goal-tag").boundingBox())!;
         expect(button.x).toBeGreaterThanOrEqual(0);
         expect(button.x + button.width).toBeLessThanOrEqual(await page.evaluate(() => innerWidth));
         await screenshot(app, "studio", `newtask-goal-${theme}-${width}`, page);

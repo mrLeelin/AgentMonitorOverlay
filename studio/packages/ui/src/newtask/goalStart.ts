@@ -1,6 +1,7 @@
 import type { Session, SessionGoalUpdate, SessionRuntime, Task } from "@amo-studio/protocol";
 import { call, HostApiError, type HostLink } from "../host/client.js";
 import { readStoredJson, writeStoredJson } from "../lib/stored.js";
+import { goalObjective } from "../chat/goalMode.js";
 
 export interface DraftGoal { tokenBudget: string; roundBudget: string }
 export interface PendingGoalStart {
@@ -10,14 +11,9 @@ export interface PendingGoalStart {
 }
 const KEY = "amo.pendingGoalStart";
 
-export const supportsDraftGoal = (runtime?: SessionRuntime) => runtime === "codex" || runtime === "claude" || runtime === "dsh";
-
 /** Validate before creating an empty session: Goal itself supplies its first work turn. */
 export function draftGoalInput(text: string, draft: DraftGoal, runtime?: SessionRuntime): SessionGoalUpdate {
-  if (!supportsDraftGoal(runtime)) throw new Error("这个模型尚未接入 Goal，请关闭 Goal 或换一个模型。");
-  const objective = text.trim();
-  if (!objective || [...objective].length > 4000) throw new Error("Goal 目标不能为空，且不能超过 4000 个字符（含引用内容）。");
-  if (runtime === "claude" && /^(clear|off)$/i.test(objective)) throw new Error("clear 和 off 是 Claude 的清除命令，请填写具体目标。");
+  const objective = goalObjective(text, runtime);
   const budget = (runtime === "codex" ? draft.tokenBudget : runtime === "dsh" ? draft.roundBudget : "").trim();
   if (budget && (!/^\d+$/.test(budget) || !Number.isSafeInteger(Number(budget)) || Number(budget) < 1)) throw new Error(`${runtime === "dsh" ? "续跑轮数上限" : "Token 预算"}请输入大于 0 的整数。`);
   return { objective, status: "active", ...(budget ? runtime === "dsh" ? { roundBudget: Number(budget) } : { tokenBudget: Number(budget) } : {}) };

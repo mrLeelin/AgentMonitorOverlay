@@ -1,8 +1,13 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type ReactNode, type SetStateAction } from "react";
-import { readSessionDraft, writeSessionDraft } from "./sessionDraft.js";
+import { readComposerDraft, writeSessionDraft } from "./sessionDraft.js";
 import { splitAnnotationRefs, splitHandoffContext, splitRoleUpdate, type Annotation, type ApprovalDecision, type BotDestination, type DecisionRequest, type ModelProfile, type Session, type SessionItem, type SessionPreset, type SlashCommand, type SubsessionNote, type SubsessionSetup, type Task, type Workspace } from "@amo-studio/protocol";
 import { call, copyText, HostApiError, type HostLink } from "../host/client.js";
 import { SessionOptionsBar } from "../chat/SessionOptionsBar.js";
+import { SessionGoalBar, useSessionGoal } from "../chat/SessionGoal.js";
+import { GoalTag } from "../chat/GoalTag.js";
+import { goalCommand } from "../chat/goalMode.js";
+import { sessionModel, useSessionChoices } from "../lib/choices.js";
+import { useSettings } from "../settings/useSettings.js";
 import { readSelection, type SelectionAnchor } from "../lib/selection.js";
 import { ReplyNav } from "./ReplyNav.js";
 import { navHistory } from "../shell/navHistory.js";
@@ -153,17 +158,18 @@ export function Thread({ link, bots, botsEnabled, botBlock, emptyBot, botChat = 
   const [ticket, setTicket] = useState<(LocalBotTicketSeed & { sessionId: string | null; clearDraft?: string })>();
   const [ticketMenu, setTicketMenu] = useState<{ x: number; y: number; sessionId: string | null; seed: LocalBotTicketSeed }>();
   const [ticketPassage, setTicketPassage] = useState<{ at: ContentRect; text: string; sessionId: string | null }>();
-  const [held, setHeld] = useState(() => ({ id: sessionId, text: readSessionDraft(sessionId) }));
-  const draft = held.id === sessionId ? held.text : readSessionDraft(sessionId);
+  const [held, setHeld] = useState(() => readComposerDraft(sessionId));
+  const composer = held.id === sessionId ? held : readComposerDraft(sessionId);
+  const draft = composer.text;
   // Kept a moment after typing stops, not on every key (2026-10-20: each key read, sorted and wrote every session's
   // draft); written at once when the session changes or the page goes.
-  const pendingDraft = useRef<{ id: string | null; text: string } | null>(null);
+  const pendingDraft = useRef<typeof composer | null>(null);
   const draftTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const flushDraft = useCallback(() => {
     clearTimeout(draftTimer.current);
     const p = pendingDraft.current;
     pendingDraft.current = null;
-    if (p) writeSessionDraft(p.id, p.text);
+    if (p) writeSessionDraft(p.id, p.text, Date.now(), p.goal, p.goalBudget);
   }, []);
   useEffect(() => {
     window.addEventListener("pagehide", flushDraft);
@@ -173,13 +179,15 @@ export function Thread({ link, bots, botsEnabled, botBlock, emptyBot, botChat = 
     };
   }, [sessionId, flushDraft]);
   const setDraft = useCallback(
-    (v: SetStateAction<string>) =>
+    (v: SetStateAction<string>, goalMode?: boolean, goalBudget?: string) =>
       setHeld((h) => {
-        const text = typeof v === "function" ? v(h.id === sessionId ? h.text : readSessionDraft(sessionId)) : v;
-        pendingDraft.current = { id: sessionId, text };
+        const previous = h.id === sessionId ? h : readComposerDraft(sessionId);
+        const text = typeof v === "function" ? v(previous.text) : v;
+        const next = { id: sessionId, text, goal: goalMode ?? previous.goal, goalBudget: goalMode === false ? "" : goalBudget ?? previous.goalBudget };
+        pendingDraft.current = next;
         clearTimeout(draftTimer.current);
         draftTimer.current = setTimeout(flushDraft, DRAFT_SAVE_MS);
-        return { id: sessionId, text };
+        return next;
       }),
     [sessionId, flushDraft],
   );
@@ -239,6 +247,8 @@ export function Thread({ link, bots, botsEnabled, botBlock, emptyBot, botChat = 
     onFind: (query) => setFinding({ query }),
     onMark: (ref) => attach.addRefs([ref]),
     inlineFiles: true,
+    subsession: !composer.goal,
+    commit: !composer.goal,
     ...(projects ? { projects } : {}),
   });
   const pickedBots = mentions.bots(draft);
@@ -260,7 +270,18 @@ export function Thread({ link, bots, botsEnabled, botBlock, emptyBot, botChat = 
   }, [link, selectedBotId, sessionId]);
   // `/` opens commands and skills; `$` completes skill mentions at the caret.
   const ticketActions = localTicketBot && !botBlock && session?.writer === "workbench" ? [{ name: "开工单", description: "创建本地工单", select: () => openTicket({}, /^\s*\/开?工?单?\s*$/u.test(draft) ? draft : undefined) }, ...mentions.actions] : mentions.actions;
-  const slash = useSlashCommands({ link, session, text: draft, setText: setDraft, actions: ticketActions, onComplete: (caret) => requestAnimationFrame(() => input.current?.setSelectionRange(caret, caret)), onRun: (command, args) => void runCommand(command, args) });
+  const goal = useSessionGoal(link, session);
+  const settings = useSettings(link);
+  const { choices } = useSessionChoices(link, session, profile);
+  const canGoal = !!goal?.supported && !botChat && !leadReadOnly && session?.writer === "workbench";
+  const continuous = canGoal && session.runtime === "codex" && settings?.modelPrefs?.[session.profileId]?.continuousMode === true && !!choices && !!sessionModel(choices, session.options)?.efforts.length;
+  const goalMode = canGoal && composer.goal;
+  const goalUnavailable = goal?.error || goal?.state?.unavailable;
+  const setGoalMode = (on: boolean) => {
+    setDraft(text => text, on);
+    goal?.updateDraft({ note: null });
+    if (on) goal?.refresh();
+  };
   const chat = useChatSettings(link);
   const suggestionItem = useMemo(() => latestSuggestionItem(items), [items]);
   const [dismissedSuggestionId, setDismissedSuggestionId] = useState<string | null>(null);
@@ -285,6 +306,9 @@ export function Thread({ link, bots, botsEnabled, botBlock, emptyBot, botChat = 
   }, [session?.id]);
   const planReview = asked?.source === "plan-review" ? asked : null;
   const isRevising = !!planReview && revising === planReview.id;
+  const slash = useSlashCommands({ link, session, text: draft, setText: setDraft, actions: goalMode ? mentions.actions : ticketActions, completionOnly: goalMode,
+    goal: canGoal && !isRevising ? { continuous, select: () => setGoalMode(true) } : undefined,
+    onComplete: (caret) => requestAnimationFrame(() => input.current?.setSelectionRange(caret, caret)), onRun: (command, args) => void runCommand(command, args) });
   const seat = useMemo(
     () => ({
       isOpen: (id: string) => asked?.id === id && asked.source !== "plan-review" && !hiddenCards.has(id),
@@ -450,9 +474,9 @@ export function Thread({ link, bots, botsEnabled, botBlock, emptyBot, botChat = 
       ? `${blocked}${readOnly ? "" : "（可以先写好）"}`
       : composerPlaceholder({ readOnly, claudeSub, isRevising, planReview: !!planReview, sendKeys, newlineKey: newlineKeys });
   const stats = useMemo(() => sessionStats(items), [items]);
-  const sendLabel = generating ? (queueAfterTurn || !canInsert ? "排队" : "插话") : "发送";
+  const sendLabel = goalMode ? (goal?.goal ? "更新目标" : "发送目标") : generating ? (queueAfterTurn || !canInsert ? "排队" : "插话") : "发送";
   // 立即发送 (2026-11-02): Claude and Codex (a remote copy's computer says what it can); DSH waits for the turn's end.
-  const sendsNow = generating && !readOnly && !planReview && !isRevising;
+  const sendsNow = generating && !readOnly && !planReview && !isRevising && !goalMode;
   const oppositeHint = sendsNow && canInsert ? ` · Ctrl+Shift+Enter ${queueAfterTurn ? "插话" : "排队"}` : "";
   const immediateHint = sendsNow && enterMode === "send" ? ` · ${alternate} 立即发送` : "";
   // 问题 #16 (2026-11-03): 停止 and 立即发送 ask the model to stop, and it can take a few seconds to (a command or a reply
@@ -478,7 +502,7 @@ export function Thread({ link, bots, botsEnabled, botBlock, emptyBot, botChat = 
   // Images must finish uploading (or be removed when they failed) before the message can go.
   const attachHold = attach.uploading ? "图片上传中…" : attach.failed ? "有图片上传失败，移除后再发送" : "";
   const referring = !isRevising && (annotationRefs?.list.length ?? 0) > 0;
-  const canSend = !readOnly && !blocked && !attachHold && (!!draft.trim() || (!attach.empty && !isRevising) || referring);
+  const canSend = !readOnly && !blocked && !attachHold && !(goalMode && (goal?.draft.busy || !!goalUnavailable || !goal?.state)) && (!!draft.trim() || (!attach.empty && !isRevising) || referring);
   const canOpenTicket = !!localTicketBot && !!leadDirectory && !readOnly && !blocked;
   function openTicket(seed: LocalBotTicketSeed = {}, clearDraft?: string) {
     if (canOpenTicket) setTicket({ ...seed, sessionId, clearDraft });
@@ -493,6 +517,7 @@ export function Thread({ link, bots, botsEnabled, botBlock, emptyBot, botChat = 
     !planReview &&
     !asked &&
     !decision &&
+    !goalMode &&
     !draft &&
     attach.empty &&
     !referring
@@ -542,9 +567,42 @@ export function Thread({ link, bots, botsEnabled, botBlock, emptyBot, botChat = 
     }
   }
 
+  const currentComposer = useRef<typeof composer | null>(composer);
+  currentComposer.current = composer;
+  useEffect(() => () => { currentComposer.current = null; }, []);
+
   async function send(action: "send" | "opposite" | "now" = "send") {
     const text = draft.trim();
     if (!canSend) return;
+    const commandGoal = canGoal && !isRevising ? goalCommand(text) : null;
+    if (goal && !isRevising && (goalMode || commandGoal !== null)) {
+      if (goal.draft.busy) return;
+      if (commandGoal !== null) {
+        setDraft(commandGoal, true);
+        if (!commandGoal) { input.current?.focus(); return; }
+      }
+      const objective = commandGoal ?? text;
+      if (attach.images.length || referring || mentions.bots(objective).length || mentions.setups(objective).length) {
+        goal.updateDraft({ note: "目标支持文字和文件引用。请移除图片、批注、机器人或子会话设置，或取消目标模式后发送。" });
+        return;
+      }
+      const message = resourceMessage(mentions.preview(objective), []).text;
+      if (await goal.change("create", message, composer.goalBudget)) {
+        // The request can finish after a session switch. Never clear a different draft or a newer edit.
+        const here = currentComposer.current?.id === sessionId;
+        const latest = here ? currentComposer.current : readComposerDraft(sessionId);
+        if (latest?.goal && latest.text.trim() === objective) {
+          if (here) {
+            setDraft("", false);
+            mentions.clearPicks();
+            attach.reset();
+          }
+          writeSessionDraft(sessionId, "");
+        }
+        if (here) jumpToEnd();
+      }
+      return;
+    }
     const converted = canOpenTicket && !isRevising ? ticketDraftText(text) : null;
     if (converted) { openTicket({ text: converted }, draft); return; }
     const bots = mentions.bots(text);
@@ -885,7 +943,7 @@ ${d}` : restored));
           </div>
         )}
       </div>
-      {session && (
+      {session && goal && (
         <div className="composer-dock" {...dropTarget}>
           {delegations.summary && <DelegationDock key={session.id} summary={delegations.summary} profiles={profiles} onLocate={locateDelegation} onOpen={openFromTranscript} />}
           {planReview && !readOnly && (
@@ -913,8 +971,20 @@ ${d}` : restored));
             <QueuedMessage key={item.id} item={item} sessionId={session.id} link={link} remote={isRemote} onSend={() => deliver(item.id, "now")} onError={onError} />
           ))}
           {composerNotice}
+          {!archived && !botChat && goal.goal && <SessionGoalBar key={session.id} control={goal} disabled={readOnly || !!blocked} />}
           {!archived && (
           <div className={`composer-card${readOnly ? " disabled" : ""}${dragging ? " dropping" : ""}`}>
+            {goalMode && !isRevising && <div className="goal-tag-row">
+              {!continuous && <GoalTag disabled={goal.draft.busy} onCancel={() => setGoalMode(false)} />}
+              {(goal.capabilities.tokenBudget || goal.capabilities.roundBudget) && <label>
+                {goal.capabilities.roundBudget ? "续跑轮数上限" : "Token 预算"}
+                <input inputMode="numeric" placeholder="可选" disabled={goal.draft.busy} value={composer.goalBudget} data-testid="goal-initial-budget"
+                  onChange={event => setDraft(text => text, true, event.target.value)} />
+              </label>}
+            </div>}
+            {(goalMode || goal.goal) && (goalUnavailable ? <div className="goal-inline-error form-error" role="alert" data-testid="goal-unavailable">
+              {goalUnavailable} <button type="button" className="link-btn" onClick={goal.refresh}>重试读取目标</button>
+            </div> : goal.draft.note && <div className="goal-inline-error form-error" role="alert" data-testid="goal-error">{goal.draft.note}</div>)}
             {annotationRefs && annotationRefs.list.length > 0 && !isRevising && <AnnotationRefChips refs={annotationRefs} annotations={annotations} />}
             <div className="chat-input">
               {botMenu && selectedBot && <ContextMenu at={botMenu} label="Bot 发送设置" className="bot-send-menu" onClose={() => setBotMenu(null)}>
@@ -941,12 +1011,17 @@ ${d}` : restored));
                 onBotSettings={setBotMenu}
                 skills={slash.skills}
                 onOpenSkill={slash.openSkill}
-                disabled={readOnly}
+                disabled={readOnly || (goalMode && goal.draft.busy)}
                 rows={2}
-                placeholder={activeSuggestion ? "" : placeholder}
+                placeholder={goalMode && !isRevising ? goal.goal ? "输入新目标，发送后将替换当前目标并继续执行。" : "描述要完成的目标，发送后会持续执行。" : activeSuggestion ? "" : placeholder}
                 onKeyDown={(e) => {
                   if (slash.onKeyDown(e)) return;
                   if (mentions.onKeyDown(e)) return;
+                  if (goalMode && !isRevising && !goal.draft.busy && e.key === "Escape" && !e.nativeEvent.isComposing) {
+                    e.preventDefault();
+                    setGoalMode(false);
+                    return;
+                  }
                   if (isRevising && e.key === "Escape") {
                     e.preventDefault();
                     setRevising(null);
@@ -990,7 +1065,19 @@ ${d}` : restored));
             <MentionList mentions={mentions} />
             <SlashMenu slash={slash} />
             <div className="chat-bar">
-              <SessionOptionsBar link={link} session={session} attach={attach} composerDisabled={readOnly} profile={profile} profiles={profiles} presets={presets} disabled={readOnly || isRemote} tasks={tasks} sessions={sessions} projects={projects ?? []} botChat={botChat} lockPermission={lockPermission} onSwitchSession={onJump} onOpenTicket={canOpenTicket ? () => openTicket() : undefined} />
+              <SessionOptionsBar choices={choices}
+                goal={isRemote ? undefined : {
+                  detail: !canGoal ? "当前会话暂不支持" : goalMode ? "取消目标模式，保留输入内容" : goal.goal ? "用下一条消息更新目标" : "把下一条消息设为目标",
+                  action: canGoal && !isRevising && !goal.draft.busy ? () => {
+                    setGoalMode(!goalMode);
+                    requestAnimationFrame(() => input.current?.focus());
+                  } : undefined,
+                }}
+                continuous={continuous ? { active: goalMode || goal.goal?.status === "active", disabled: goal.draft.busy || isRevising, action: () => {
+                  if (!goalMode && goal.goal?.status === "active") void goal.change("pause");
+                  else setGoalMode(!goalMode);
+                } } : undefined}
+                link={link} session={session} attach={attach} composerDisabled={readOnly} profile={profile} profiles={profiles} presets={presets} disabled={readOnly || isRemote} botChat={botChat} lockPermission={lockPermission} onSwitchSession={onJump} onOpenTicket={canOpenTicket ? () => openTicket() : undefined} />
               <div className="chat-send-actions">
                 <span
                   className="composer-hint"
@@ -1015,7 +1102,7 @@ ${d}` : restored));
                   onClick={() => void send()}
                   disabled={!canSend}
                   aria-label={isRevising ? "发送修改意见" : sendLabel}
-                  title={isRevising ? "把修改意见发给 Claude" : generating ? `${followupHint}${oppositeHint}${immediateHint}` : sendKeys}
+                  title={isRevising ? "把修改意见发给 Claude" : goalMode ? sendLabel : generating ? `${followupHint}${oppositeHint}${immediateHint}` : sendKeys}
                 >
                   <IconArrowUp />
                 </button>

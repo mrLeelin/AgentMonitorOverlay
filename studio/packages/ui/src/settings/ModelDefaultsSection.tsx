@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type DragEvent } from "react";
 import type { ModelPrefs, ModelProfile, StudioSettings } from "@amo-studio/protocol";
 import { call, HostApiError, type HostLink } from "../host/client.js";
 import { effortLabel, modelName, useProfileChoices } from "../lib/choices.js";
+import { SettingCard, SettingField, SettingSwitch } from "./SettingField.js";
 
 // 设置 → 模型 → a channel's page → 型号顺序和默认 (S18: the channel is the page's): drag the models into the order every picker shows, mark the one new sessions
 // start on, and the default reasoning effort, permissions and Codex Fast preference. Saved at once; the pickers follow.
@@ -62,7 +63,7 @@ export function ModelDefaultsSection({ link, settings, profile }: { link: HostLi
   const defaultId = choices?.models.find((m) => m.isDefault)?.id ?? null;
   const efforts = [...new Set(choices?.models.flatMap((m) => m.efforts) ?? [])];
   const showFast = profile.runtime === "codex" && (prefs.fast === true || choices?.models.some((m) => m.fast) || hiddenModels.some((m) => m.fast));
-  const canReset = !!(prefs.order || prefs.model || prefs.effort || prefs.permission || prefs.fast);
+  const canReset = !!(prefs.order || prefs.model || prefs.effort || prefs.permission || prefs.fast || prefs.continuousMode);
 
   const dropOn = (id: string) => ({
     onDragOver: (e: DragEvent) => {
@@ -185,6 +186,13 @@ export function ModelDefaultsSection({ link, settings, profile }: { link: HostLi
               ))}
             </select>
           </div>
+          {profile.runtime === "codex" && (
+            <SettingCard ariaLabel="持续模式设置">
+              <SettingField label="持续模式" htmlFor="model-continuous" hint="开启后，点思考强度旁的 ∞ 或输入 /goal 可让模型持续执行长任务。可能更快用完额度。">
+                <SettingSwitch id="model-continuous" checked={prefs.continuousMode === true} onChange={checked => void save({ continuousMode: checked || undefined })} />
+              </SettingField>
+            </SettingCard>
+          )}
           {(showFast || canReset) && (
             <div className={`settings-row ${showFast ? "model-default-actions" : "end"}`}>
               {showFast && (
@@ -193,7 +201,7 @@ export function ModelDefaultsSection({ link, settings, profile }: { link: HostLi
                   默认开启 Fast
                 </label>
               )}
-              {canReset && <button type="button" className="btn-ghost small" onClick={() => void save({ order: undefined, model: undefined, effort: undefined, permission: undefined, fast: undefined })}>
+              {canReset && <button type="button" className="btn-ghost small" onClick={() => void save({ order: undefined, model: undefined, effort: undefined, permission: undefined, fast: undefined, continuousMode: undefined })}>
                 {profile.runtime === "deepseek" ? "恢复型号顺序和默认" : "恢复 CLI 的顺序和默认"}
               </button>}
             </div>

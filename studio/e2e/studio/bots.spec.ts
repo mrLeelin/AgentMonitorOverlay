@@ -1,7 +1,7 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { defaultScript } from "@amo-studio/testkit";
+import { defaultScript, MOCK_MODEL_CATALOG } from "@amo-studio/testkit";
 import { DEFAULT_BOT_PREFERENCES, type BotGroup, type BotGroupPost, type BotLeadOperationReceipt, type BotLesson, type BotRequest, type DecisionRequest, type DutyState, type Session, type SessionItem, type StateSnapshot, type StudioBot, type Task, type Topic } from "@amo-studio/protocol";
 import { launchStudio, screenshot, type Studio } from "../support/studio.js";
 import { firstSession, project, resultIn, submitMessage } from "../support/bot-lead-local.js";
@@ -477,6 +477,69 @@ test("autosave preserves a Bot document updated outside Settings", async () => {
   expect(readFileSync(file, "utf8")).toBe(appended);
   await settings.getByRole("button", { name: "放弃未保存的改动" }).click();
   await expect(memory).toHaveValue(appended);
+});
+
+test("Bot uses GPT effort levels on a relay advertising only none", async () => {
+  const catalog = JSON.parse(readFileSync(MOCK_MODEL_CATALOG, "utf8"));
+  const model = "gpt-6.3-astra";
+  const writeCatalog = (name: string, levels: string[], fallback: string) => {
+    const path = test.info().outputPath(name).replaceAll("\\", "/");
+    writeFileSync(path, JSON.stringify({ models: [{ ...catalog.models[0], slug: model, display_name: model, default_reasoning_level: fallback,
+      supported_reasoning_levels: levels.map(effort => ({ effort, description: effort })) }] }));
+    return path;
+  };
+  const builtin = writeCatalog("builtin.json", ["low", "medium", "high", "xhigh", "max", "ultra", "persistent"], "medium");
+  const relay = writeCatalog("relay.json", ["none"], "none");
+  studio = await launchStudio({ env: { AMO_STUDIO_TEST_GPT_PROFILE: "1", AMO_STUDIO_TEST_CATALOG: builtin } });
+  const { page, mock } = studio;
+  const config = join(studio.root, "codex-home", "config.toml");
+  writeFileSync(config, `model_catalog_json = ${JSON.stringify(relay)}\n${readFileSync(config, "utf8")}`);
+  const channel = await studio.api<{ id: string }>("POST", "/api/channels", { kind: "codex", label: "测试中转", baseUrl: mock!.baseUrl, model, key: "mock-channel-key" });
+  const bot = await studio.api<StudioBot>("POST", "/api/bots", { name: "中转验证", purpose: "检查文本", memory: "", profileId: channel.id, model, workspaceId: null, enabled: true });
+  await page.getByRole("button", { name: "深色模式", exact: true }).click();
+  await openBotsWorkbench(page);
+  await page.getByRole("button", { name: "管理 Bots", exact: true }).click();
+  const settings = page.getByTestId("studio-bots-settings");
+  await settings.getByRole("button", { name: "中转验证", exact: true }).click();
+  await settings.getByRole("navigation", { name: "Bot 设置分区" }).getByRole("button", { name: "运行配置" }).click();
+  await settings.getByTestId("effort").click();
+  const picker = page.getByRole("dialog", { name: "选择推理强度" });
+  const slider = picker.getByRole("slider");
+  await expect(slider).toHaveAttribute("max", "6");
+  await expect(slider).toHaveAttribute("aria-valuetext", "中");
+  await slider.click();
+  await expect(slider).toHaveAttribute("aria-valuetext", "超高");
+  await picker.screenshot({ path: "screenshots/studio/bot-relay-gpt.png" });
+  await expect.poll(async () => (await studio!.api<StudioBot[]>("GET", "/api/bots"))[0]).toMatchObject({ profileId: channel.id, model, effort: "xhigh" });
+  await studio.api("POST", `/api/bots/${bot.id}/requests`, { id: "relay-effort", text: "请回复你好" });
+  await expect.poll(() => mock!.requests.at(-1)?.body, { timeout: 12000 }).toMatchObject({ model, reasoning: { effort: "xhigh" } });
+});
+
+test("Bot settings explain a fixed effort and let the user choose another model", async () => {
+  const catalog = JSON.parse(readFileSync(MOCK_MODEL_CATALOG, "utf8"));
+  catalog.models.push({ ...catalog.models[0], slug: "fixed-model", display_name: "Fixed Model", default_reasoning_level: "none",
+    supported_reasoning_levels: [{ effort: "none", description: "No reasoning" }] });
+  const path = test.info().outputPath("fixed.json");
+  writeFileSync(path, JSON.stringify(catalog));
+  studio = await launchStudio({ env: { AMO_STUDIO_TEST_CATALOG: path.replaceAll("\\", "/") } });
+  const { page } = studio;
+  await studio.api("POST", "/api/bots", { name: "固定档位", purpose: "检查文本", memory: "", profileId: "codex-mock", model: "fixed-model", workspaceId: null, enabled: true });
+  await openBotsWorkbench(page);
+  await page.getByRole("button", { name: "管理 Bots", exact: true }).click();
+  const settings = page.getByTestId("studio-bots-settings");
+  await settings.getByRole("button", { name: "固定档位", exact: true }).click();
+  await settings.getByRole("navigation", { name: "Bot 设置分区" }).getByRole("button", { name: "运行配置" }).click();
+  await settings.getByTestId("effort").click();
+  const picker = page.getByRole("dialog", { name: "选择推理强度" });
+  await expect(picker.getByText("不思考", { exact: true })).toBeVisible();
+  await expect(picker.getByText("此模型在当前渠道仅支持「不思考」")).toBeVisible();
+  await expect(picker.getByRole("slider")).toHaveCount(0);
+  await expect(settings.getByTestId("effort-label").evaluate(el => el.scrollWidth <= el.clientWidth)).resolves.toBe(true);
+  await picker.screenshot({ path: "screenshots/studio/bot-fixed-effort.png" });
+  await picker.getByRole("button", { name: "切换模型或渠道" }).click();
+  await settings.getByTestId("model-drawer").getByRole("button", { name: "Mock Model", exact: true }).click();
+  await settings.getByTestId("effort").click();
+  await expect(picker.getByRole("slider")).toBeEnabled();
 });
 
 test("creates a Bot from settings and routes a task mention to its own main chat", async () => {

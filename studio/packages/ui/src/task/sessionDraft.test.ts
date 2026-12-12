@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { readSessionDraft, writeSessionDraft } from "./sessionDraft.js";
+import { readComposerDraft, readSessionDraft, writeSessionDraft } from "./sessionDraft.js";
 
 const store = new Map<string, string>();
 const fake = {
@@ -30,6 +30,15 @@ describe("session drafts", () => {
     expect(readSessionDraft("s0")).toBe("");
     expect(readSessionDraft("s54")).toBe("d54");
     expect(Object.keys(JSON.parse(store.get("amo.sessionDrafts")!))).toHaveLength(50);
+  });
+
+  it("keeps an armed Goal with its own draft only, even before typing", () => {
+    (globalThis as { localStorage?: unknown }).localStorage = fake;
+    writeSessionDraft("s1", "", 1, true, "12000");
+    expect(readComposerDraft("s1")).toEqual({ id: "s1", text: "", goal: true, goalBudget: "12000" });
+    expect(readComposerDraft("s2").goal).toBe(false);
+    writeSessionDraft("s1", "普通消息");
+    expect(readComposerDraft("s1")).toEqual({ id: "s1", text: "普通消息", goal: false, goalBudget: "" });
   });
 
   it("works without storage", () => {

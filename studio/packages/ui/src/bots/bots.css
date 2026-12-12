@@ -121,7 +121,7 @@
 .bot-model-drawer > .link-btn, .bot-model-drawer > small { margin: 0 12px 10px; }
 .bot-effort-field { display: flex; align-items: center; gap: 12px; }
 .bot-effort-field > span { font-size: 12px; font-weight: 600; color: var(--text-dim); }
-.bot-effort-field .effort-trigger { border: 1px solid var(--border); background: var(--panel-raised); }
+.bot-effort-field .effort-trigger { width: 104px; flex-basis: 104px; border: 1px solid var(--border); background: var(--panel-raised); }
 .bot-permission-panel { display: grid; gap: 10px; min-width: 0; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--r-l); background: var(--panel-raised); }
 .bot-permission-panel .ptile { max-width: 100%; }
 .bot-form-field > textarea.field { height: auto; min-height: 62px; max-height: 40vh; resize: vertical; padding: 8px 10px; line-height: 1.55; }

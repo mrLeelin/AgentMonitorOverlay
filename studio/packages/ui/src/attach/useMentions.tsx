@@ -265,6 +265,9 @@ export function useComposerMentions(input: {
         return pick?.kind === "bot" ? [{ id: pick.id, name }] : [];
       });
     },
+    /** A Goal keeps its picks until the Agent accepts the objective, so a retry sends the same references. */
+    preview: (message: string) => withMentionRefs(message, picked),
+    clearPicks: () => setPicked(() => new Map()),
     /** The message as sent (see withMentionRefs). Forgets the picks. */
     expand(message: string): string {
       const out = withMentionRefs(message, picked);
