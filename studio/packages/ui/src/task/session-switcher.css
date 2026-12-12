@@ -1,0 +1,41 @@
+.ctx-menu.session-switcher-menu {
+  /* Session completion toasts can arrive while the user is choosing a result. */
+  z-index: 81;
+  width: min(420px, calc(100vw - 12px));
+  max-height: min(540px, calc(100vh - 12px));
+  padding: 6px;
+  border-radius: 11px;
+  overflow: hidden;
+}
+.session-switcher-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  padding: 0 10px;
+  margin: 2px 2px 6px;
+  color: var(--text-dim);
+  font-size: var(--fs-cap);
+  font-variant-numeric: tabular-nums;
+  background: var(--panel);
+  border: 1px solid var(--border-strong);
+  border-radius: 7px;
+}
+.session-switcher-search:focus-within { border-color: var(--primary); }
+.session-switcher-search input { flex: 1; min-width: 0; height: 32px; border: 0; outline: none; color: var(--text); background: transparent; font: inherit; font-size: var(--fs-sm); }
+.session-switcher-search input::placeholder { color: var(--text-dim); }
+.session-switcher-list { min-height: 0; overflow-y: auto; overscroll-behavior: contain; scroll-padding-block: 3px; }
+.session-switcher-menu .session-switcher-row { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 54px; padding: 7px 10px; }
+.session-switcher-row:focus-visible { outline-offset: -2px; }
+.session-switcher-menu .session-switcher-row[aria-checked="true"] { background: var(--selected); color: var(--primary); }
+.session-switcher-copy { min-width: 0; flex: 1; display: grid; gap: 3px; }
+.session-switcher-copy > * { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.session-switcher-copy strong { font-weight: 550; }
+.session-switcher-copy mark { color: var(--primary); background: var(--tint); font-weight: 600; }
+.session-switcher-copy > span, .session-switcher-status, .session-switcher-hint { color: var(--text-dim); font-size: var(--fs-cap); }
+.session-switcher-status { display: inline-flex; align-items: center; gap: 5px; flex: none; white-space: nowrap; }
+.session-switcher-row[aria-checked="true"] .session-switcher-status { color: var(--primary); }
+.session-switcher-status i { width: 6px; height: 6px; border-radius: 50%; }
+.session-switcher-hint { text-align: center; padding: 10px 5px; }
+.session-switcher-hint button { color: var(--primary); }
+.session-switcher-menu > .menu-sep, .session-switcher-menu > button { flex: none; }

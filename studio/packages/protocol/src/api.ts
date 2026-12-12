@@ -843,6 +843,8 @@ export interface HostRoutes
   /** A topic session (专题会话): coordinates the topic's tasks; runs in one of its projects or the common space. */
   "POST /api/topics/:id/sessions": { req: NewSessionInput; res: Session };
   "POST /api/tasks/:id/sessions": { req: NewSessionInput; res: Session };
+  /** Latest assistant text per switchable session, for the task header's local search. */
+  "GET /api/tasks/:id/session-replies": { req: void; res: Record<Id, string> };
   /** `?after=<seq>`: only later ones. `?tail=<n>`: only the last n, and pending questions and approvals from before them (Focus shows a session's latest; 2026-10-24). */
   "GET /api/sessions/:id/items": { req: void; res: SessionItem[] };
   /** Starts a turn when idle, steers the running turn otherwise. */

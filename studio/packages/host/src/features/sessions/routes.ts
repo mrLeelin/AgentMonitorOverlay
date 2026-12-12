@@ -7,6 +7,7 @@ import { publicMessagePurpose } from "../../core/public-message-purpose.js";
 /** The HTTP routes of this feature (see protocol/src/api.ts for each route's request and response). */
 export function sessionsRoutes(service: HostService): Route[] {
   return [
+    route("GET /api/tasks/:id/session-replies", ({ params }) => service.sessions.latestReplies(params.id!)),
     route("GET /api/sessions/:id/goal", ({ params }) => service.sessions.getGoal(params.id!)),
     route("PUT /api/sessions/:id/goal", ({ params, body }) => service.sessions.setGoal(params.id!, body)),
     route("DELETE /api/sessions/:id/goal", ({ params }) => service.sessions.clearGoal(params.id!)),

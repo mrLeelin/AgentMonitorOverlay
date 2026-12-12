@@ -170,6 +170,11 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
     return dispatchPermissionId(profile.runtime, scope);
   }
 
+  latestReplies(taskId: Id): Record<Id, string> {
+    this.requireTask(taskId);
+    return this.store.latestTaskReplies(taskId);
+  }
+
   /** `tail`: only the last that many (0: all), and the questions and approvals still waiting from before them. */
   items(sessionId: Id, afterSeq = 0, tail = 0): SessionItem[] {
     this.requireSession(sessionId);

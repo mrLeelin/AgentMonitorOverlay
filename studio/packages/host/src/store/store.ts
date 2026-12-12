@@ -648,6 +648,19 @@ export class Store extends DocumentStore {
     return (this.db.prepare(sql).all(sessionId, type, ...values) as Row[]).map(toItem);
   }
 
+  /** Seek from the end of each session so opening the switcher never reads whole transcripts into JS. */
+  latestTaskReplies(taskId: Id): Record<Id, string> {
+    const rows = this.db.prepare(`
+      SELECT s.id, (
+        SELECT json_extract(i.body, '$.markdown') FROM items i
+        WHERE i.session_id = s.id AND i.type = 'agent'
+        ORDER BY i.seq DESC LIMIT 1
+      ) AS reply
+      FROM sessions s WHERE s.task_id = ? AND s.archived_at IS NULL AND s.kind <> 'sub'
+    `).all(taskId);
+    return Object.fromEntries(rows.map(({ id, reply }) => [String(id), String(reply ?? "")]));
+  }
+
   /** Items still under way: a pending approval or question, a reply streaming, a tool, command, turn or compaction running. */
   /** Every turn that recorded usage, with only what 设置 → 统计 needs (SQLite reads the JSON; nothing else is parsed). */
   listTurnUsage(): Array<{ sessionId: Id; startedAt: string; input: number; cached: number; output: number }> {

@@ -9,6 +9,7 @@ import { Mark } from "../chat/pickers.js";
 import { ArchiveIcon, formatDay } from "./Archived.js";
 import { EditableName } from "./EditableName.js";
 import { PopMenu, below, type Anchor } from "./TaskHead.js";
+import { SessionSwitcher } from "./SessionSwitcher.js";
 
 // The bar over a session's conversation and the banners under it (stage 16 split out of TaskPage.tsx).
 
@@ -73,7 +74,7 @@ export function SessionHead({
   onBindTodo?(): void;
 }) {
   const [sessionMenu, setSessionMenu] = useState<Anchor | null>(null);
-  const [switcherMenu, setSwitcherMenu] = useState<Anchor | null>(null);
+  const [switcherMenu, setSwitcherMenu] = useState<{ at: Anchor; trigger: HTMLButtonElement } | null>(null);
   // Runtime subagents are opened from their parent’s work records or the session tree.
   const switchableSessions = (sessions ?? []).filter((s) => !s.archivedAt && s.kind !== "sub");
   const currentProfile = profiles?.find((p) => p.id === session.profileId);
@@ -100,7 +101,7 @@ export function SessionHead({
           aria-haspopup="menu"
           aria-expanded={!!switcherMenu}
           title={`切换会话（共 ${switchableSessions.length} 个）`}
-          onClick={(e) => setSwitcherMenu(below(e.currentTarget))}
+          onClick={(e) => setSwitcherMenu(switcherMenu ? null : { at: below(e.currentTarget), trigger: e.currentTarget })}
           data-testid="session-switcher"
         >
           {currentProfile && <Mark profile={currentProfile} small />}
@@ -199,38 +200,19 @@ export function SessionHead({
           {rightPanel.count > 0 && <span className="sidebar-count">{rightPanel.count}</span>}
         </button>
       )}
-      {switcherMenu && onSelectSession && (
-        <PopMenu at={switcherMenu} label="切换会话" onClose={() => setSwitcherMenu(null)} testId="session-switcher-menu">
-          {switchableSessions.map((s) => (
-            <button
-              key={s.id}
-              type="button"
-              role="menuitemradio"
-              aria-checked={s.id === session.id}
-              onClick={() => {
-                setSwitcherMenu(null);
-                onSelectSession(s.id);
-              }}
-            >
-              {s.title || "新会话"}
-            </button>
-          ))}
-          {onNewSession && (
-            <>
-              <div className="menu-sep" role="separator" />
-              <button
-                type="button"
-                role="menuitem"
-                onClick={() => {
-                  setSwitcherMenu(null);
-                  onNewSession();
-                }}
-              >
-                + 新会话
-              </button>
-            </>
-          )}
-        </PopMenu>
+      {switcherMenu && onSelectSession && session.taskId && (
+        <SessionSwitcher
+          key={session.taskId}
+          {...switcherMenu}
+          link={link}
+          taskId={session.taskId}
+          currentId={session.id}
+          sessions={switchableSessions}
+          profiles={profiles ?? []}
+          onClose={() => setSwitcherMenu(null)}
+          onSelect={onSelectSession}
+          {...(onNewSession ? { onNewSession } : {})}
+        />
       )}
       {sessionMenu && (
         <PopMenu at={sessionMenu} label="会话" onClose={() => setSessionMenu(null)} testId="session-menu">
