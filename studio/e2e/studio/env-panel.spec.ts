@@ -24,6 +24,8 @@ async function taskWith(s: Studio, folder: string, title: string, profileId: str
 test("the task sidebar shows the environment, the context by category and the session's MCP (2026-11-18)", async () => {
   studio = await launchStudio();
   const { page } = studio;
+  // Both tabs should keep the width the person dragged the panel to.
+  await page.evaluate(() => localStorage.setItem("amo.taskSidebarWidth", "300"));
   writeFileSync(join(studio.workspace("alpha"), "CLAUDE.md"), "# 项目说明\n回答用中文。\n");
   await taskWith(studio, "alpha", "环境面板", "claude-mock", "读一下项目");
   await page.getByTestId("task-card").filter({ hasText: "环境面板" }).click();

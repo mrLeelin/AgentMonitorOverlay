@@ -322,6 +322,7 @@
 /* 侧栏 and 详情框 (2026-10-29, the user: a switch and a width like the task page's; the details in a box beside the card).
    The sidebar: one row of tabs ruled off from the content, square, the one shown underlined; narrow, the long names
    shorten (整体待办 → 待办, agent 视角 → agent). Its width comes from the page (dragged at its left edge). */
+.canvas-side-slot { display: flex; flex: none; min-width: 0; overflow: clip; }
 .canvas-side { flex: none; padding: 0; gap: 0; overflow: hidden; container: canvas-side / inline-size; }
 .canvas-side-tabs { flex: none; display: flex; align-items: stretch; height: 40px; padding: 0 8px; border-bottom: 1px solid var(--border); background: var(--panel); }
 .canvas-side-tab {

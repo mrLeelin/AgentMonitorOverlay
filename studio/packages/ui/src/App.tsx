@@ -1,4 +1,5 @@
 import { useEffect, useState, useRef } from "react";
+import { transitionOut } from "./shell/motion.js";
 import { useSessionNotifications } from "./lib/sessionNotify.js";
 import { OPEN_SETTINGS_EVENT } from "./mcp/shared.js";
 import { OPEN_GORILLA_SETTINGS, type GorillaSettingsTarget } from "./platforms/gorilla/navigation.js";
@@ -103,10 +104,12 @@ export function App() {
     const tasks = host.kind === "ready" ? host.state.tasks : [];
     const place = navHistory.step(dir, (p) => (p.view.kind !== "team" || teamTasksEnabled) && (p.view.kind !== "bots" || botsEnabled) && (p.view.kind !== "task" || tasks.some((t) => t.id === (p.view as { taskId: string }).taskId)));
     if (!place) return;
-    restoring.current = true;
-    setScope(place.scope);
-    // A task page opens again (nav), on that session, read to where it was.
-    setShownView(place.view.kind === "task" ? { ...place.view, nav: Date.now(), ...(place.scroll !== undefined ? { scroll: place.scroll } : {}) } : { ...place.view });
+    transitionOut("wb-page", () => {
+      restoring.current = true;
+      setScope(place.scope);
+      // A task page opens again (nav), on that session, read to where it was.
+      setShownView(place.view.kind === "task" ? { ...place.view, nav: Date.now(), ...(place.scroll !== undefined ? { scroll: place.scroll } : {}) } : { ...place.view });
+    });
   };
   const goRef = useRef(go);
   goRef.current = go;
@@ -130,8 +133,13 @@ export function App() {
     };
   }, []);
   // A task or new-task page remembers where it was opened from (stage 14), whoever opens it: its "←" goes back there.
-  const setView = (next: View) => {
-    if ((next.kind !== "team" || teamTasksEnabled) && (next.kind !== "bots" || botsEnabled)) setShownView((current) => withOrigin(next, current));
+  const setView = (next: View, nextScope?: Scope) => {
+    if ((next.kind === "team" && !teamTasksEnabled) || (next.kind === "bots" && !botsEnabled)) return;
+    // Scope and page must land in one commit, including in navigation history.
+    transitionOut("wb-page", () => {
+      if (nextScope) setScope(nextScope);
+      setShownView((current) => withOrigin(next, current));
+    });
   };
   const focus = useFocusToggle();
   const unreadMail = useUnreadMail(host.kind === "ready" ? host.link : NO_LINK);
@@ -255,8 +263,7 @@ export function App() {
         });
         // 画布审阅 (2026-10-27): a topic's canvas, a question on it opened.
         if (!taskId && topicId) {
-          setScope({ kind: "topic", id: topicId });
-          setView(canvasBridgeView(topicId, calloutId));
+          setView(canvasBridgeView(topicId, calloutId), { kind: "topic", id: topicId });
           return;
         }
         setView(taskId ? { kind: "task", taskId, ...(sessionId ? { sessionId } : {}), ...(sessionId && passage ? { passage } : {}), nav: Date.now() } : { kind: "board" });
@@ -290,8 +297,7 @@ export function App() {
     (session) => {
       if (session.taskId) setView({ kind: "task", taskId: session.taskId, sessionId: session.id, nav: Date.now() });
       else if (session.topicId) {
-        setScope({ kind: "topic", id: session.topicId });
-        setView({ kind: "canvas" });
+        setView({ kind: "canvas" }, { kind: "topic", id: session.topicId });
       }
     },
   );
@@ -351,15 +357,14 @@ export function App() {
     } else setView({ kind: "task", taskId, ...(sessionId ? { sessionId } : {}), nav: Date.now() });
   };
   const navState = botsEnabled ? state : { ...state, tasks: state.tasks.filter((task) => !task.botId) };
-  const waiting = pendingItems(navState, openDecisions, planning ? proposals : [], locateTask, id => {
-    setView({ kind: "board" });
+  const waiting = pendingItems(navState, openDecisions, planning ? proposals : [], locateTask, id => transitionOut("wb-page", () => {
+    setShownView({ kind: "board" });
     requestAnimationFrame(() => document.getElementById(`proposal-${id}`)?.focus());
-  }, planeJobs);
+  }), planeJobs);
   const recent = () => recentSessions(navState, session => {
     if (session.taskId) locateTask(session.taskId, session.id);
     else if (session.topicId) {
-      setScope({ kind: "topic", id: session.topicId });
-      setView({ kind: "canvas" });
+      setView({ kind: "canvas" }, { kind: "topic", id: session.topicId });
     }
   });
   const def = views.find((d) => d.kind === shown.kind) as ViewDef<typeof shown.kind> | undefined;
@@ -374,8 +379,7 @@ export function App() {
     if (hit.kind === "task") setView({ kind: "task", taskId: hit.id, nav: Date.now() });
     else if (hit.taskId) setView({ kind: "task", taskId: hit.taskId, sessionId: hit.id, nav: Date.now() });
     else if (hit.topicId) {
-      setScope({ kind: "topic", id: hit.topicId });
-      setView({ kind: "canvas" });
+      setView({ kind: "canvas" }, { kind: "topic", id: hit.topicId });
     }
   };
 
@@ -456,19 +460,18 @@ export function App() {
             <ShortcutMenu label="最近会话" icon={<RecentGlyph />} items={recent} empty="还没有最近会话" rail />
             <ShortcutMenu label="待你处理" icon={<NeedsGlyph />} items={() => waiting} count={waiting.length} empty="当前没有待处理事项" rail />
           </>}
-          onScope={(s) => {
+          onScope={(s) => transitionOut("wb-page", () => {
             setScope(s);
-            // 切专题只换画布内容；全部任务和项目仍打开看板。
-            setView({ kind: s.kind === "topic" && shown.kind === "canvas" ? "canvas" : "board" });
-          }}
+            // Apply a fast second click to the view already queued by the first one.
+            setShownView(current => ({ kind: s.kind === "topic" && current.kind === "canvas" ? "canvas" : "board" }));
+          })}
           activeSession={{
             taskId: shown.kind === "task" ? shown.taskId : undefined,
             sessionId: shown.kind === "task" ? shown.sessionId : undefined,
             onOpen: (session) => {
               if (session.taskId) setView({ kind: "task", taskId: session.taskId, sessionId: session.id, nav: Date.now() });
               else if (session.topicId) {
-                setScope({ kind: "topic", id: session.topicId });
-                setView({ kind: "canvas" });
+                setView({ kind: "canvas" }, { kind: "topic", id: session.topicId });
               }
             },
           }}
@@ -505,7 +508,7 @@ export function App() {
           startWorktreeProject={settingsOpen.worktreeProject}
           gorillaTarget={settingsOpen.gorilla}
           gorillaSessionId={shown.kind === "task" ? shown.sessionId : undefined}
-          onClose={() => { settingsOpen.gorilla?.onCancel?.(); setSettingsOpen(false); }}
+          onClose={() => { settingsOpen.gorilla?.onCancel?.(); transitionOut("wb-settings", () => setSettingsOpen(false)); }}
           onGorillaConnected={(status) => {
             if (!status.robot || !settingsOpen.gorilla?.onConnected) return;
             settingsOpen.gorilla.onConnected(status);
@@ -570,7 +573,7 @@ export function App() {
           tasks={state.tasks}
           sessions={state.sessions}
           profiles={state.profiles}
-          onClose={() => setQuickOpen(false)}
+          onClose={() => transitionOut("wb-quick", () => setQuickOpen(false))}
           onExpand={() => {
             setQuickOpen(false);
             setView({ kind: "new" });

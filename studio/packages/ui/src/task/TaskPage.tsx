@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useContentFade } from "../shell/motion.js";
 import { planeTicketChatJobId } from "@amo-studio/protocol";
 import { isManagedBy, projectWorkspaces, remoteHeldTasks, selectLeadRoutingGroup, supportsLeadRuntime, type Annotation, type BotTopicProposal, type ApprovalDecision, type ChecklistItem, type GorillaBoardReference, type ModelProfile, type Session, type SessionOptions, type SubsessionSetup, type Task, type TaskColumn, type TodoView, type Topic, type Workspace } from "@amo-studio/protocol";
 import { call, HostApiError, type HostLink, type Passage } from "../host/client.js";
@@ -148,6 +149,7 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
   }, [selected, own]);
 
   const session = own.find((s) => s.id === selected) ?? null;
+  const conversation = useContentFade(session?.id ?? null);
   const chatBot = inBotWorkspace && session?.kind === "main" && !session.parentId ? ownerBot : undefined;
   const ticketChatTitle = session && planeTicketChatJobId(session.id) ? session.title : undefined;
   // Bot 开专题提案 (Bot 持卡 step 7, 2026-12-11): one load per Bot chat, drawn under the turn that filed each one.
@@ -762,7 +764,7 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
       )}
 
       <div className="task-body">
-        <div className="thread-col">
+        <div className="thread-col" ref={conversation}>
           {chatBot ? (
             <div className="thread-head bot-chat-head" data-testid="thread-head">
               <span className="bot-identity bot-chat-identity" title={ticketChatTitle ? `${chatBot.name} · ${ticketChatTitle}` : chatBot.name}>
@@ -863,10 +865,9 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
             extraActions={<MarkButton link={link} file={preview.file} line={preview.line} sessionId={session?.id ?? null} className="btn-ghost small" />}
           />
         )}
-        {sidebar && (
-          <>
-          {!preview && sidebarW.handle("调整右侧任务中枢宽度")}
-          <aside className={inBotWorkspace ? "task-sidebar" : "task-sidebar task-hub"} style={inBotWorkspace ? undefined : { flexBasis: sidebarW.width }} aria-label="任务侧栏">
+        {sidebar && !preview && sidebarW.handle("调整右侧任务中枢宽度")}
+        <div className="task-side-slot" style={inBotWorkspace ? undefined : { "--task-side-width": `${sidebarW.width}px` } as CSSProperties}>
+          {sidebar && <aside className={inBotWorkspace ? "task-sidebar" : "task-sidebar task-hub"} aria-label="任务侧栏">
             {!inBotWorkspace && (
               <section className={hubCompact ? "task-hub-card compact" : "task-hub-card"} aria-label="任务信息与操作">
                 <div className="task-hub-top">
@@ -1203,11 +1204,8 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
                 {task.description ? <p className="task-sidebar-description-text" data-testid="task-description">{task.description}</p> : <p className="side-note">还没有说明。</p>}
               </div>
             </section>}
-          </aside>
-          </>
-        )}
-        {!sidebar && (!inBotWorkspace || showLeadTab || planeBotJob) && (
-          <div className="session-list-rail sidebar-rail">
+          </aside>}
+          {!sidebar && (!inBotWorkspace || showLeadTab || planeBotJob) && <div className="session-list-rail sidebar-rail">
             <button type="button" className="session-list-fold" aria-label="展开侧栏" aria-expanded={false} title={sideCount ? `展开任务侧栏 · ${sideCount} 项待处理` : "展开任务侧栏"} onClick={() => setSidebar(true)} data-testid="sidebar-expand">‹</button>
             {!inBotWorkspace && !copy && rootDeliveryPending && (
               <button
@@ -1244,8 +1242,8 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
                 <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 2.5h7v11l-3.5-2.6-3.5 2.6z" /></svg>
               </button>
             )}
-          </div>
-        )}
+          </div>}
+        </div>
       </div>
       {early && (
         <ConfirmDialog

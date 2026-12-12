@@ -14,6 +14,8 @@ test.afterEach(async () => {
 test("task instructions stay in the sidebar while reading, editing, folding, and switching sessions", async () => {
   studio = await launchStudio();
   const { app, page } = studio;
+  // Exercise the narrow saved width across tab switches, preview and collapse.
+  await page.evaluate(() => localStorage.setItem("amo.taskSidebarWidth", "300"));
   const folder = studio.workspace("demo");
   const file = join(folder, "README.md");
   writeFileSync(file, "# 验收记录\n");

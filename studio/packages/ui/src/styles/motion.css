@@ -1,0 +1,50 @@
+/* This bundle also runs in the floating and review windows. Only animate the workbench. */
+@media (prefers-reduced-motion: no-preference) {
+  :root:has(> .studio-workbench) {
+    --wb-ease-out: cubic-bezier(.2, .75, .25, 1);
+    --wb-ease-move: cubic-bezier(.3, 0, .15, 1);
+    view-transition-name: none;
+  }
+
+  /* Fade the previous page over the live one. Never transform the ancestor of fixed menus. */
+  :root:active-view-transition-type(wb-page) .main { view-transition-name: studio-page; }
+  /* The board is transparent. Include its paper in the snapshot unless a skin supplies the backdrop. */
+  :root:active-view-transition-type(wb-page):not([data-skin]) .main { background-color: var(--bg); }
+  :root:active-view-transition-type(wb-settings) .settings-backdrop,
+  :root:active-view-transition-type(wb-quick) .quick-scrim { view-transition-name: studio-dialog; }
+  :root:has(> .studio-workbench)::view-transition { pointer-events: none; }
+  ::view-transition-old(studio-page) { animation: wb-page-out 180ms var(--wb-ease-move) both; }
+  ::view-transition-old(studio-dialog) { animation: wb-dialog-out 125ms ease-in both; }
+  @keyframes wb-page-out { to { opacity: 0; translate: 0 -4px; } }
+  @keyframes wb-dialog-out { to { opacity: 0; } }
+
+  /* Width follows the pointer immediately during a drag. */
+  .studio-workbench:not(.col-resizing) :is(.scope-nav, .task-side-slot, .canvas-side-slot) {
+    transition: flex-basis 190ms var(--wb-ease-move);
+  }
+  .studio-workbench :is(.task-side-slot, .canvas-side-slot) { background: var(--panel-raised); }
+  .studio-workbench :is(.task-sidebar, .sidebar-rail, .canvas-side, .file-preview, .session-list.embedded,
+    .nav-group-body, .task-sidebar > .task-sidebar-body, .task-sidebar-description):not([hidden]) {
+    animation: wb-reveal 155ms var(--wb-ease-out);
+  }
+  @keyframes wb-reveal { from { opacity: .4; } }
+
+  .studio-workbench :is(.modal-backdrop:not(.settings-backdrop), .quick-scrim) {
+    animation: wb-dim 165ms ease-out;
+  }
+  .studio-workbench :is(.modal-backdrop > .modal, .quick-scrim > .quick) {
+    animation: wb-dialog-in 190ms var(--wb-ease-out);
+  }
+  @keyframes wb-dim { from { background-color: transparent; } }
+  @keyframes wb-dialog-in { from { opacity: 0; translate: 0 9px; } }
+
+  /* Menus measure their bounds on mount, so keep their geometry unchanged. */
+  .studio-workbench :where(.ctx-menu, .search-pop, .file-picker, .suggest) {
+    animation: wb-menu-in 125ms var(--wb-ease-out);
+  }
+  @keyframes wb-menu-in { from { opacity: .2; } }
+  .studio-workbench :where(.view-tab, .canvas-side-tab, .srow, .tb-btn, .nav-settings, .nav-rail-btn,
+    .bar-btn, .btn-primary, .btn-ghost, .task-hub-icon-btn, .rail-quick-btn, .ctx-menu button, .search-row) {
+    transition: background-color 125ms ease-out, border-color 125ms ease-out, color 125ms ease-out, box-shadow 145ms ease-out;
+  }
+}

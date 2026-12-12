@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { useContentFade } from "../shell/motion.js";
 
 export type { CanvasSelection } from "./CanvasDetail.js";
 export type SidebarTab = "todo" | "talk" | "docs" | "marks" | "agent";
@@ -41,6 +42,7 @@ export function sidebarTabs(props: Pick<CanvasSidebarProps, "todoTab" | "talkTab
 export function CanvasSidebar(props: CanvasSidebarProps) {
   const { tab, onTab, width, talkCount = 0 } = props;
   const tabs = sidebarTabs(props);
+  const body = useContentFade(tab);
   return (
     <aside className="canvas-side" aria-label="画布侧栏" style={{ flexBasis: width, width }} data-testid="canvas-side">
       <div role="tablist" aria-label="侧栏" className="canvas-side-tabs">
@@ -56,7 +58,7 @@ export function CanvasSidebar(props: CanvasSidebarProps) {
           </button>
         ))}
       </div>
-      <div className="canvas-side-body" role="tabpanel" aria-label={tabs.find(([id]) => id === tab)?.[1]}>
+      <div ref={body} className="canvas-side-body" role="tabpanel" aria-label={tabs.find(([id]) => id === tab)?.[1]}>
         {tab === "todo" && props.todoTab}
         {tab === "talk" && props.talkTab}
         {tab === "docs" && props.docsTab}

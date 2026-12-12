@@ -1590,20 +1590,22 @@ export function CanvasPage({ link, topic, tasks, allTasks = tasks, topics = [top
           />
         )}
       </div>
-      {shown && !compact && sideOpen && !taskList && (
+      {shown && !compact && !taskList && (
         <>
-          {sideW.handle("调整画布侧栏宽度")}
-          <CanvasSidebar
-            width={sideW.width}
-            tab={tab}
-            onTab={setTab}
-            todoTab={planning ? <TodoTab link={link} workspaces={workspaces} profiles={profiles} onOpenTask={onOpenTask} activity={activity} topicId={topic.id} /> : undefined}
-            agentTab={<AgentTab link={link} topicId={topic.id} />}
-            docsTab={<DocsTab link={link} topicId={topic.id} readOnly={!!topic.archivedAt} />}
-            marksTab={<TopicBookmarks link={link} state={{ tasks: allTasks, sessions, topics, workspaces }} topicId={topic.id} />}
-            talkTab={<TalkTab items={items} callouts={callouts} nameOf={targetName} onFocus={focusCallout} />}
-            talkCount={openQuestions.length}
-          />
+          {sideOpen && sideW.handle("调整画布侧栏宽度")}
+          <div className="canvas-side-slot" style={{ flexBasis: sideOpen ? sideW.width : 0 }}>
+            {sideOpen && <CanvasSidebar
+              width={sideW.width}
+              tab={tab}
+              onTab={setTab}
+              todoTab={planning ? <TodoTab link={link} workspaces={workspaces} profiles={profiles} onOpenTask={onOpenTask} activity={activity} topicId={topic.id} /> : undefined}
+              agentTab={<AgentTab link={link} topicId={topic.id} />}
+              docsTab={<DocsTab link={link} topicId={topic.id} readOnly={!!topic.archivedAt} />}
+              marksTab={<TopicBookmarks link={link} state={{ tasks: allTasks, sessions, topics, workspaces }} topicId={topic.id} />}
+              talkTab={<TalkTab items={items} callouts={callouts} nameOf={targetName} onFocus={focusCallout} />}
+              talkCount={openQuestions.length}
+            />}
+          </div>
         </>
       )}
       </div>

@@ -104,8 +104,8 @@ test("pin, fold and scroll the left column; open the usage footer", async () => 
   await expect(page.getByTestId("usage-account")).toContainText("查不到用量百分比");
 });
 
-test("the left column and the task's session list are as wide as dragged, and stay so; double-click resets", async () => {
-  studio = await launchStudio({ taskSidebar: false });
+test("the left column and task sidebar are as wide as dragged, and stay so; double-click resets", async () => {
+  studio = await launchStudio();
   const { page } = studio;
   const ws = await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("alpha") });
   await studio.api("POST", "/api/tasks", { title: "拖宽度", workspaceId: ws.id, firstSession: { profileId: "codex-mock", text: "hi" } });
@@ -115,8 +115,11 @@ test("the left column and the task's session list are as wide as dragged, and st
     const b = (await handle.boundingBox())!;
     await page.mouse.move(b.x + b.width / 2, b.y + 200);
     await page.mouse.down();
+    await expect(page.locator("body")).toHaveClass(/col-resizing/);
     await page.mouse.move(b.x + b.width / 2 + dx, b.y + 200, { steps: 5 });
+    const moving = await page.evaluate(() => document.getAnimations().some(a => a instanceof CSSTransition && a.transitionProperty === "flex-basis"));
     await page.mouse.up();
+    expect(moving).toBe(false);
   };
 
   const before = await width(nav);
@@ -124,16 +127,16 @@ test("the left column and the task's session list are as wide as dragged, and st
   await expect.poll(() => width(nav)).toBe(before + 80);
 
   await page.getByTestId("task-card").filter({ hasText: "拖宽度" }).click();
-  const list = page.locator("aside.session-list");
-  const listBefore = await width(list);
-  await drag(page.getByRole("separator", { name: "调整会话列表宽度" }), 60);
-  await expect.poll(() => width(list)).toBe(listBefore + 60);
+  const sidebar = page.getByRole("complementary", { name: "任务侧栏" });
+  const sidebarBefore = await width(sidebar);
+  await drag(page.getByRole("separator", { name: "调整右侧任务中枢宽度" }), -60);
+  await expect.poll(() => width(sidebar)).toBe(sidebarBefore + 60);
 
   // A reload comes back to the same task (2026-10-15: the place is remembered).
   await page.reload();
-  await expect(page.locator(".page-head")).toContainText("拖宽度");
+  await expect(page.getByTestId("task-title")).toContainText("拖宽度");
   await expect.poll(() => width(nav)).toBe(before + 80);
-  await expect.poll(() => width(list)).toBe(listBefore + 60);
+  await expect.poll(() => width(sidebar)).toBe(sidebarBefore + 60);
   await page.getByRole("separator", { name: "调整左栏宽度" }).dblclick();
   await expect.poll(() => width(nav)).toBe(before);
 });
@@ -154,7 +157,7 @@ test("a reload comes back where the workbench was left: the task and its session
   await expect(page.locator('[data-testid="session-row"][aria-current="true"]')).toContainText("第二个");
 
   await page.reload();
-  await expect(page.locator(".page-head")).toContainText("记住位置");
+  await expect(page.getByTestId("task-title")).toContainText("记住位置");
   await expect(page.locator('[data-testid="session-row"][aria-current="true"]')).toContainText("第二个");
 
   // The topic's canvas, in that topic's scope.

@@ -111,6 +111,8 @@ test("the canvas sidebar: 侧栏 shows and hides it and is kept; its width is dr
 
   // The width: dragged at the left edge (wider to the left), at most 560, at least 260; kept after a reload.
   const handle = page.getByRole("separator", { name: "调整画布侧栏宽度" });
+  // The panel's contents are full-width while its edge is still moving into place.
+  await handle.hover({ trial: true });
   let h = (await handle.boundingBox())!;
   await drag(page, { x: h.x + 3, y: h.y + 200 }, { x: h.x - 97, y: h.y + 200 });
   await expect(side).toHaveCSS("width", "420px");
