@@ -27,7 +27,7 @@ const GRAPH: Record<string, string[]> = {
   bots: ["duty", "sessions", "tasks"],
   botleads: ["bots", "canvas", "sessions", "taskplans", "tasks", "topics"],
   gitreview: ["projects", "remote", "sessions"],
-  gorilla: ["bots", "tasks", "topics"],
+  gorilla: ["botleads", "bots", "datamgmt", "tasks", "topics"],
   guide: ["botleads", "config", "teamtasks"],
   marks: ["openin"],
   orchestration: ["collab", "sessions", "sharedcontext", "tasks"],

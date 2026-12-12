@@ -20,6 +20,7 @@ test("猩球平台页集中显示团队任务开关、看板钥匙与聊天配�
     await studio.api("PUT", "/api/settings", { teamTasksEnabled: true });
     const local = await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("chat-permissions-amo"), name: "AmoStudio" });
     const other = await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("chat-permissions-other"), name: "JellybeanUnity" });
+    const added = await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("chat-permissions-added"), name: "新增项目" });
     const bot = await studio.api<{ id: string }>("POST", "/api/bots", { name: "聊天演练助手", profileId: "codex-mock", purpose: "测试项目权限", memory: "", enabled: true, workspaceId: null });
     const projects = [
       { id: "pj_fixture_1", name: "叶汉、侯鹏飞" },
@@ -50,11 +51,13 @@ test("猩球平台页集中显示团队任务开关、看板钥匙与聊天配�
     });
     await page.route("**/api/gorilla/chat/policy", (route) => {
       const { expectedPolicy, ...policy } = route.request().postDataJSON() as GorillaChatPolicy & { expectedPolicy: GorillaChatPolicy | null };
-      expect(expectedPolicy).toBeNull();
+      expect(expectedPolicy).toEqual(chat.policy);
       expect(policy.projects).toEqual([
-        { workspaceId: local.id, read: [], write: { "topic-create": "confirm" } },
+        { workspaceId: local.id, read: ["file-search", "file-read"], write: { "topic-create": "confirm", "file-send": "confirm" }, fileRoots: ["Docs", "Assets/Protocols"], privateOnly: true },
         { workspaceId: other.id, read: ["task-read"], write: {} },
+        ...(expectedPolicy ? [{ workspaceId: added.id, read: ["task-read"], write: {} }] : []),
       ]);
+      expect(policy).toMatchObject({ groupAccess: "selected", groupIds: ["sample-group"], sendGroupMessage: "confirm" });
       chat = { ...chat, policy, state: "paused" };
       return route.fulfill({ headers: cors, json: chat });
     });
@@ -124,6 +127,9 @@ test("猩球平台页集中显示团队任务开关、看板钥匙与聊天配�
     await settings.getByLabel("一句介绍").fill("测试多项目助手");
     await settings.getByLabel("能力标签").fill("任务答疑、专题协作");
     await settings.getByLabel("谁可以叫它").selectOption("owner");
+    await settings.getByLabel("接收群消息").selectOption("selected");
+    await settings.getByLabel("已授权群 ID").fill("sample-group");
+    await settings.getByLabel("主动发送群消息").selectOption("confirm");
     const permissions = settings.getByRole("region", { name: "项目权限" });
     async function addProject(workspace: Workspace) {
       await permissions.getByRole("button", { name: "添加项目" }).click();
@@ -133,6 +139,17 @@ test("猩球平台页集中显示团队任务开关、看板钥匙与聊天配�
     await addProject(local);
     await expect(permissions.getByLabel("创建专题")).toHaveValue("off");
     await permissions.getByLabel("创建专题").selectOption("confirm");
+    await permissions.getByLabel("可用对话").selectOption("private");
+    await expect(permissions.getByLabel("查找仓库文件")).toHaveValue("off");
+    await permissions.getByLabel("查找仓库文件").selectOption("allow");
+    await permissions.getByLabel("读取仓库文件").selectOption("allow");
+    await permissions.getByLabel("可访问的仓库目录").fill("Docs\nAssets/Protocols");
+    await permissions.getByLabel("回复时发送文件").selectOption("confirm");
+    await expect(permissions.getByLabel(/^把任务交给 Bot/)).toHaveValue("off");
+    const runTask = permissions.getByLabel(/^启动本地执行任务/);
+    await expect(runTask).toHaveValue("off");
+    await expect(runTask.getByRole("option", { name: "直接执行" })).toHaveCount(0);
+    await expect(permissions.getByLabel("删除已归档任务").getByRole("option", { name: "直接执行" })).toHaveCount(0);
     await addProject(other);
     await expect(permissions.getByLabel("创建专题")).toHaveValue("off");
     await permissions.getByLabel("查看任务状态").selectOption("allow");
@@ -141,8 +158,17 @@ test("猩球平台页集中显示团队任务开关、看板钥匙与聊天配�
     await expect(permissions.getByLabel("查看任务状态")).toHaveValue("off");
     await permissions.evaluate((element) => { const panel = element.closest(".settings-page-content"); if (panel) panel.scrollTop = 0; });
     await screenshot(app, "studio", "gorilla-project-permissions-a", page);
+    await permissions.getByLabel("可访问的仓库目录").evaluate((element) => element.scrollIntoView({ block: "center" }));
+    await screenshot(app, "studio", "gorilla-project-file-permissions", page);
     await settings.getByRole("button", { name: "保存权限", exact: true }).click();
     await expect(settings.getByRole("button", { name: "上线接收", exact: true })).toBeVisible();
+    await settings.getByRole("button", { name: "编辑权限", exact: true }).click();
+    await expect(settings.getByLabel("主动发送群消息")).toHaveValue("confirm");
+    await expect(permissions.getByLabel("可访问的仓库目录")).toHaveValue("Docs\nAssets/Protocols");
+    await addProject(added);
+    await permissions.getByLabel("查看任务状态").selectOption("allow");
+    await settings.getByRole("button", { name: "保存权限", exact: true }).click();
+    await expect(settings.getByText("已配置 3 个项目的权限", { exact: true })).toBeVisible();
     await nav.getByRole("button", { name: /团队任务/ }).click();
     const feature = settings.getByTestId("feature-teamtasks");
     await feature.uncheck();

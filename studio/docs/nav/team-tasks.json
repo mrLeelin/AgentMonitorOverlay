@@ -12,6 +12,8 @@
       { "label": "猩球机器人钥匙与接口适配", "path": "studio/packages/host/src/features/gorilla/board.ts", "anchor": "export class GorillaTeamBoard" },
       { "label": "猩球办公平台设置", "path": "studio/packages/ui/src/platforms/gorilla/PlatformSettings.tsx", "anchor": "export function GorillaPlatformSettings" },
       { "label": "聊天机器人收发", "path": "studio/packages/host/src/features/gorilla/service.ts", "anchor": "export class GorillaFeature" },
+      { "label": "猩球聊天权限设置", "path": "studio/packages/ui/src/platforms/gorilla/ProjectPermissions.tsx", "anchor": "export function ProjectPermissions" },
+      { "label": "猩球聊天授权的仓库文件查找", "path": "studio/packages/host/src/features/gorilla/chat-files.ts", "anchor": "export async function findRepoFiles" },
       { "label": "猩球看板宿主页面与 Bot 工单入口", "path": "studio/packages/ui/src/teamtasks/NativeGorillaBoard.tsx", "anchor": "export function NativeGorillaBoard" },
       { "label": "猩球办公原生网页与登录", "path": "studio/packages/app/src/platforms/gorilla/board-view.ts", "anchor": "export function installTeamGorillaView" },
       { "label": "猩球原单会话工具", "path": "studio/packages/host/src/features/teamtasks/mcp.ts", "anchor": "export function teamTasksTools" },
@@ -52,6 +54,6 @@
       { "label": "浏览器入口和登录", "path": "studio/packages/team-board-server/web/main.tsx", "anchor": "function App()" }
     ],
     "related": ["studio.tasks", "tool.account", "tool.relayService"],
-    "next": ["studio/plans/gorilla-board-team-tasks.md", "studio/plans/plane-original-project-review.md", ".agents/skills/amo-unity-acceptance/SKILL.md", "studio/plans/lead-shared-worktree.md", "studio/plans/studio-bots.md", "studio/plans/done/bot-work-loop.md", "studio/plans/done/team-board-server.md", "studio/plans/done/unity-refs-worktrees.md"]
+    "next": ["studio/plans/gorilla-chat-connector.md", "studio/plans/gorilla-board-team-tasks.md", "studio/plans/plane-original-project-review.md", ".agents/skills/amo-unity-acceptance/SKILL.md", "studio/plans/lead-shared-worktree.md", "studio/plans/studio-bots.md", "studio/plans/done/bot-work-loop.md", "studio/plans/done/team-board-server.md", "studio/plans/done/unity-refs-worktrees.md"]
   }]
 }

@@ -288,6 +288,7 @@ export class HostService extends EventEmitter<HostServiceEvents> {
     this.taskPlans.appointPlannedLead = (task, bot, plan, key, run) => this.botLeads.appointPlannedLead(task, bot, plan, key, run);
     this.taskPlans.startupContext = (id) => this.teamTasks.board.contextInstruction(id);
     this.botLeads.openingRoleCard = (task, term) => botLeadRoleCardFor(this, task, term);
+    this.botLeads.holders.assignmentApproved = (key, taskId, botId) => this.gorilla.assignmentApproved(key, taskId, botId);
     this.on("event", (event) => {
       this.dispatchTiming.observe(event);
       if (event.type === "session.upserted") {
