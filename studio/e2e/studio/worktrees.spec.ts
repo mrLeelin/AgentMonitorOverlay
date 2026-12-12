@@ -271,7 +271,7 @@ test("工作树设置支持全局配置、高级选项、项目级覆盖与自�
   expect(entries[0]?.branch).toBe("t3/add-search-bar");
 });
 
-test("项目级共享树在顶栏、项目右键、编辑项目与设置页可见且支持一键跳转", async () => {
+test("项目级共享树不占顶栏，项目右键、编辑项目与设置页可见且支持一键跳转", async () => {
   studio = await launchStudio();
   const { page, app } = studio;
   const repo = studio.workspace("shared-tree-demo");
@@ -291,21 +291,11 @@ test("项目级共享树在顶栏、项目右键、编辑项目与设置页可�
   const [shared] = await studio.api<StudioWorktreeEntry[]>("GET", `/api/worktrees?workspaceId=${workspace.id}`);
   expect(shared).toMatchObject({ kind: "lead", workspaceId: workspace.id, taskId: task.id });
 
-  // 切换到该项目后，顶栏项目名旁出现「共享树 · 1」胶囊，点击展开浮层。
   const projectBtn = page.locator("button.nav-scope-row").filter({ hasText: "JellybeanDemo" });
   await projectBtn.click();
-  const pill = page.getByTestId("topbar-shared-trees");
-  await expect(pill).toBeVisible();
-  await expect(pill).toContainText("共享树 · 1");
-  await pill.click();
-  const popover = page.getByTestId("topbar-shared-trees-popover");
-  await expect(popover).toBeVisible();
-  await expect(popover).toContainText(title);
-  await expect(popover).toContainText(shared!.path);
-  await screenshot(app, "studio", "shared-tree-topbar-popover", page);
-
-  // 点击浮层「工作树管理 ↗」直接打开设置页并预选该项目，顶部高亮展示「项目级共享树」。
-  await popover.getByTestId("shared-trees-open-settings").click();
+  await expect(page.getByTestId("topbar-shared-trees")).toHaveCount(0);
+  await projectBtn.click({ button: "right" });
+  await page.getByTestId("project-manage-shared-trees").click();
   const settings = page.getByRole("dialog", { name: "设置", exact: true });
   const sharedSection = settings.getByTestId("worktree-shared-section");
   await expect(sharedSection).toBeVisible();

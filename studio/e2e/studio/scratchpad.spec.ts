@@ -47,6 +47,7 @@ test("the title bar's 便签 starts the 便签 program, which takes Studio's pag
   await page.keyboard.press("Escape");
 
   // The title bar's 便签: the program starts and shows, with Studio's pages.
+  await page.getByRole("button", { name: "更多工具" }).click();
   await page.getByTestId("open-scratchpad").click();
   await expect.poll(() => existsSync(join(notesHome(studio!), "running.json")), { timeout: 30_000 }).toBe(true);
   await expect.poll(async () => (await notesApi<{ pages: Array<{ text: string }> }>(studio!, "/api/scratchpad")).pages[0]?.text, { timeout: 15_000 }).toBe("Studio 里记的要点");
@@ -57,6 +58,7 @@ test("the title bar's 便签 starts the 便签 program, which takes Studio's pag
 
   // Again: the same program, not another one; the pages are not taken twice.
   await studio.api("PUT", "/api/scratchpad/pages/1", { text: "Studio 里后来改的" });
+  await page.getByRole("button", { name: "更多工具" }).click();
   await page.getByTestId("open-scratchpad").click();
   await page.waitForTimeout(500);
   expect(running(studio).pid).toBe(pid);

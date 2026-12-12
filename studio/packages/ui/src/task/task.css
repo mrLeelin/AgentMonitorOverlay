@@ -440,8 +440,15 @@
   .bar-btn.labeled { padding: 0 7px; }
   .thread-head { gap: 6px; padding-left: 16px; }
 }
-.thread-head.bot-chat-head { justify-content: center; padding-inline: 12px; }
-.bot-chat-head .bot-chat-identity { box-sizing: border-box; max-width: 100%; gap: 6px; padding: 3px 10px 3px 5px; border-radius: 999px; background: var(--chip); color: var(--text); font-size: var(--fs-sm); font-weight: 600; }
+/* A Bot chat has no bar: the avatar and name float over the top of the thread as a frosted capsule, and the messages
+   scroll under it. */
+.thread-head.bot-chat-head { position: absolute; top: 8px; left: 0; right: 0; z-index: 3; justify-content: center; min-height: 0;
+  padding: 0 12px; border: 0; background: none; pointer-events: none; }
+.bot-chat-head .bot-chat-identity { box-sizing: border-box; max-width: 100%; gap: 6px; padding: 3px 10px 3px 4px; border-radius: 999px;
+  background: color-mix(in srgb, var(--panel) 78%, transparent); backdrop-filter: blur(16px) saturate(1.6);
+  box-shadow: 0 0 0 .5px var(--divider), 0 2px 8px light-dark(rgba(0, 0, 0, .06), rgba(0, 0, 0, .3));
+  color: var(--text); font-size: var(--fs-sm); font-weight: 600; pointer-events: auto; }
+.thread-col:has(> .bot-chat-head) .thread { padding-top: 48px; scroll-padding-top: 48px; }
 .bot-chat-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .task-head .task-title, .task-head .task-title .task-title-btn { font-size: 18px; font-weight: 700; line-height: 1.3; }
 /* Quiet until hovered: the session bar's buttons have no box of their own. */

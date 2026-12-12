@@ -8,6 +8,41 @@ import { launchStudio, screenshot, type Studio } from "../support/studio.js";
 let studio: Studio | undefined;
 test.afterEach(async () => { await studio?.close(); studio = undefined; });
 
+test("任务顶栏按可用宽度折叠，保留搜索、复制和视图跳转", async () => {
+  studio = await launchStudio();
+  const { page, app, api, workspace } = studio;
+  const ws = await api<Workspace>("POST", "/api/workspaces", { path: workspace("AmoStudio") });
+  const topic = await api<Topic>("POST", "/api/topics", { title: "Merge服务器联调与跨项目数据同步异常问题复现及修复验证" });
+  const { task } = await api<{ task: Task }>("POST", "/api/tasks", { title: "联调任务", topicId: topic.id, workspaceId: ws.id });
+  await page.getByTestId("scope-topic-" + topic.title).click();
+  await page.getByTestId("task-card").click();
+  const bar = page.locator(".topbar");
+  await expect(bar.getByTestId("back")).toBeVisible();
+  for (const width of [1920, 1440, 1200, 960]) {
+    await app.evaluate(({ BrowserWindow }, { url, width }) => BrowserWindow.getAllWindows().find(win => win.webContents.getURL() === url)!.setSize(width, 800), { url: page.url(), width });
+    await expect.poll(() => bar.evaluate(el => el.clientWidth)).toBeGreaterThanOrEqual(width);
+    await expect.poll(() => bar.evaluate(el => el.clientWidth)).toBeLessThanOrEqual(width + 20);
+    await expect.poll(() => bar.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await expect(bar.locator(".win-controls")).toBeInViewport();
+    await expect(bar.locator(".btn-primary")).toBeInViewport();
+    if (width === 1440 || width === 960) await screenshot(app, "studio", "adaptive-task-" + width, page);
+  }
+  await bar.locator(".tb-info").click();
+  await expect(bar.locator(".tb-info-menu")).toContainText("AmoStudio");
+  await screenshot(app, "studio", "adaptive-task-info", page);
+  await bar.getByRole("button", { name: "复制任务 ID" }).click();
+  await expect.poll(() => app.evaluate(() => (globalThis as { __amoCopied?: string[] }).__amoCopied?.at(-1))).toBe(task.id);
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Control+k");
+  await expect(bar.getByTestId("search-input")).toBeFocused();
+  await expect(bar.getByTestId("search-results")).toBeVisible();
+  await screenshot(app, "studio", "adaptive-task-search", page);
+  await page.keyboard.press("Escape");
+  await bar.locator(".tb-views").click();
+  await bar.getByRole("button", { name: "画布", exact: true }).click();
+  await expect(bar.locator(".view-tab[aria-current=page]")).toHaveText("画布");
+});
+
 function git(cwd: string, ...args: string[]): void {
   execFileSync("git", ["-c", "user.name=AMO Test", "-c", "user.email=amo@test.invalid", "-c", "commit.gpgsign=false", ...args], { cwd, encoding: "utf8", windowsHide: true });
 }
@@ -62,6 +97,7 @@ test("1B right command hub, 48px left icon rail, and board/canvas viewbar breadc
   await expect(page.getByTestId("nav-rail-all")).toBeVisible();
   await expect(page.getByTestId("nav-rail-projects")).toBeVisible();
   await expect(page.getByTestId("nav-rail-topics")).toBeVisible();
+  await expect(page.locator(".scope-nav.collapsed")).toHaveCSS("width", "48px");
   const railBox = (await page.locator(".scope-nav.collapsed").boundingBox())!;
   expect(railBox.width).toBeGreaterThanOrEqual(46);
   expect(railBox.width).toBeLessThanOrEqual(52);
@@ -107,7 +143,7 @@ test("1B right command hub, 48px left icon rail, and board/canvas viewbar breadc
   await page.getByTestId("sidebar-collapse").click();
   await expect(page.getByTestId("sidebar-expand")).toBeVisible();
   await expect(page.getByTestId("sidebar-toggle")).toHaveAttribute("aria-pressed", "false");
-  expect((await thread.boundingBox())!.width).toBeGreaterThan(wBefore + 200);
+  await expect.poll(async () => (await thread.boundingBox())!.width).toBeGreaterThan(wBefore + 200);
   await page.getByTestId("sidebar-expand").click();
   await expect(page.getByRole("complementary", { name: "任务侧栏" })).toBeVisible();
 

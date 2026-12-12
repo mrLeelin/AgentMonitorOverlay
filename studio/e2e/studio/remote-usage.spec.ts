@@ -147,6 +147,7 @@ test("B's task page shows the quota A has read for the task's model, folded and 
   await until(() => c.api<{ tasks: Task[] }>("GET", "/api/state"), (s) => s.tasks.some((t) => t.id === task.id), "C's copy");
 
   // A's 远程 dialog: B's card ticked and fixed (same account), C's not ticked.
+  await a.page.getByRole("button", { name: "更多工具" }).click();
   await a.page.getByTestId("topbar-remote").click();
   const dialog = a.page.getByRole("dialog", { name: "远程", exact: true });
   const cardB = dialog.getByTestId("remote-peer").filter({ hasText: "B 笔记本" });

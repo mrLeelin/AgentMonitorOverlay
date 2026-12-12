@@ -484,6 +484,7 @@ export function ScopeNav({ link, workspaces, topics, tasks, sessions = [], profi
           <NavKindIcon kind="topic" />
           {waiting.topic.size > 0 && <span className="nav-rail-dot attention" aria-hidden="true" />}
         </button>
+        {bots && <BotsNav rail link={link} live={live} profiles={profiles} workspaces={workspaces} tasks={tasks} sessions={sessions} nav={bots} />}
         <span className="spacer" />
         <div className="nav-rail-foot">
           <UsageFooter link={link} live={live} sessions={sessions} rail />

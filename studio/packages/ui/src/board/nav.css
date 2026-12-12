@@ -166,6 +166,7 @@
 .fold-btn svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.55; stroke-linecap: round; stroke-linejoin: round; }
 .scope-nav.collapsed { flex-basis: 48px; align-items: center; gap: 5px; padding: 12px 0 0; }
 .scope-nav.collapsed .spacer { flex: 1; }
+.nav-rail-bots { display: flex; flex-direction: column; align-items: center; gap: 4px; width: 100%; min-height: 0; overflow-y: auto; scrollbar-width: none; }
 .nav-rail-foot { flex: none; display: flex; flex-direction: column; align-items: center; gap: 4px; padding-bottom: 6px; }
 .nav-rail-bottom { width: 100%; justify-content: center; }
 .nav-rail-fold { width: 34px; height: 30px; }
@@ -192,6 +193,9 @@
   position: absolute; top: 6px; right: 6px; width: 6px; height: 6px; border-radius: 50%; background: var(--primary); pointer-events: none;
 }
 .nav-rail-dot.attention { background: var(--attention); }
+/* A Bot's new reply sits on the avatar's corner: a larger red badge with a ring of the rail's colour, so it stands out
+   from avatar art that is often orange or yellow. */
+.nav-rail-bots .nav-rail-dot { top: 2px; right: 2px; width: 9px; height: 9px; background: #ff3b30; box-shadow: 0 0 0 2px var(--bg-nav); }
 .nav-rail-host {
   width: 34px; height: 28px; padding: 0; border: 1px solid transparent; border-radius: 8px; background: transparent;
   display: grid; place-items: center; cursor: pointer;

@@ -60,9 +60,9 @@ export interface BotsNavActions {
   openLeadTopics(botId: string): void;
 }
 
-export function BotsNav({ link, live, profiles, workspaces, tasks, sessions, nav }: {
+export function BotsNav({ link, live, profiles, workspaces, tasks, sessions, nav, rail }: {
   link: HostLink; live: boolean; profiles: readonly ModelProfile[]; workspaces: readonly Workspace[];
-  tasks: readonly Task[]; sessions: readonly Session[]; nav: BotsNavActions;
+  tasks: readonly Task[]; sessions: readonly Session[]; nav: BotsNavActions; rail?: boolean;
 }) {
   const bots = useBots(link);
   const groups = useBotGroups(link);
@@ -203,6 +203,20 @@ export function BotsNav({ link, live, profiles, workspaces, tasks, sessions, nav
   function move(from: string, to: string, after: boolean) {
     order.save(moveNav(sorted.map(({ bot }) => bot.id), from, to, after));
   }
+
+  if (rail) return avatars.length ? <>
+    <div className="nav-rail-sep" aria-hidden="true" />
+    <div className="nav-rail-bots" role="group" aria-label="机器人聊天">
+      {avatars.map(({ bot, home, status, hasNewReply }) => (
+        <button type="button" key={bot.id} className="nav-rail-btn" aria-label={bot.name}
+          title={`${bot.name} · ${statusLabels[bot.enabled ? status : "paused"]}`} aria-current={nav.botId === bot.id || (!!bot.taskId && nav.taskId === bot.taskId) || undefined}
+          onClick={() => { markRead(`bot:${bot.id}`); openHome(bot, home); }}>
+          <BotAvatar name={bot.name} avatar={bot.avatar} size={24} />
+          {hasNewReply && <span className="nav-rail-dot attention" aria-label="有新回复" />}
+        </button>
+      ))}
+    </div>
+  </> : null;
 
   return <section className="nav-section-box bot-nav" aria-label="Bots 区域" data-testid="bots-nav" data-folded={folded || undefined}>
     <header className="nav-head">

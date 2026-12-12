@@ -28,7 +28,7 @@ test("shows the current topic's linked projects beside its title on the board an
   const { task: artTask } = await api<{ task: Task }>("POST", "/api/tasks", { title: "美术工具任务", workspaceId: art.id, topicId: topic.id });
   await expect(chip).toHaveText("关联项目JellybeanUnity+2");
 
-  await app.evaluate(({ BrowserWindow }, url) => BrowserWindow.getAllWindows().find((win) => win.webContents.getURL() === url)!.setSize(1380, 820), page.url());
+  await app.evaluate(({ BrowserWindow }, url) => BrowserWindow.getAllWindows().find((win) => win.webContents.getURL() === url)!.setSize(1600, 820), page.url());
   await page.evaluate(() => { document.documentElement.dataset.theme = "dark"; });
   await screenshot(app, "studio", "topic-projects-dark", page);
   await chip.focus();
@@ -47,7 +47,8 @@ test("shows the current topic's linked projects beside its title on the board an
   await expect(chip).toBeVisible();
   await app.evaluate(({ BrowserWindow }, url) => BrowserWindow.getAllWindows().find((win) => win.webContents.getURL() === url)!.setSize(960, 600), page.url());
   await page.evaluate(() => { document.documentElement.dataset.theme = "light"; });
-  await chip.click();
+  await expect(chip).toBeHidden();
+  await brand.locator(".tb-topic").click();
   await expect(projectNames).toHaveCount(3);
   const narrowBox = (await popup.boundingBox())!;
   expect(narrowBox.x + narrowBox.width).toBeLessThanOrEqual(await page.evaluate(() => window.innerWidth));
@@ -56,6 +57,7 @@ test("shows the current topic's linked projects beside its title on the board an
   await expect(popup).toBeHidden();
   await page.getByRole("button", { name: "看板", exact: true }).click();
 
+  await app.evaluate(({ BrowserWindow }, url) => BrowserWindow.getAllWindows().find(win => win.webContents.getURL() === url)!.setSize(1800, 820), page.url());
   await api("POST", `/api/tasks/${artTask.id}/archive`);
   await api("POST", `/api/workspaces/${ui.id}/archive`);
   await expect(chip).toHaveAccessibleName("关联项目（1 个）：JellybeanUnity");
@@ -83,8 +85,10 @@ test("truncates long top bar names and shows the full names on hover", async () 
 
   const topicName = page.locator(".topbar .brand-scope .topbar-name-text");
   const projectName = page.locator(".topbar .topic-projects-name .topbar-name-text");
+  await expect.poll(() => page.locator(".topbar").evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
   const tooltip = page.locator(".topbar-name-tip");
   for (const [label, fullName] of [[topicName, longTopic], [projectName, longProject]] as const) {
+    if (fullName === longProject) await app.evaluate(({ BrowserWindow }, url) => BrowserWindow.getAllWindows().find(win => win.webContents.getURL() === url)!.setSize(1920, 820), page.url());
     await expect.poll(() => label.evaluate((node) => node.scrollWidth > node.clientWidth)).toBe(true);
     await expect(label).toHaveCSS("text-overflow", "ellipsis");
     await label.hover();
@@ -95,7 +99,7 @@ test("truncates long top bar names and shows the full names on hover", async () 
       return bounds.left >= 0 && bounds.right <= window.innerWidth && node.scrollWidth <= node.clientWidth;
     })).toBe(true);
     if (fullName === longTopic) await screenshot(app, "studio", "topic-name-hover-dark-narrow", page);
-    else await screenshot(app, "studio", "topic-project-name-hover-dark-narrow", page);
+    else await screenshot(app, "studio", "topic-project-name-hover-dark-wide", page);
   }
 
   await page.getByRole("button", { name: /^关联项目/ }).click();

@@ -1,6 +1,7 @@
 import { useId, useRef, useState, useSyncExternalStore, type FocusEvent, type ReactNode } from "react";
 import type { DecisionRequest, PlaneBotAttention, ScheduleProposal, Session, StateSnapshot } from "@amo-studio/protocol";
 import { needsPerson, SESSION_LOOK, taskSessions, taskStatus } from "../lib/status.js";
+import { ICON } from "../focus/FocusSettings.js";
 import { toggleTheme, useThemePref } from "../lib/theme.js";
 import { planeBotStatus } from "../teamtasks/PlaneBot.js";
 import { planeBotNeedsAttention, planeBotTaskIds } from "../teamtasks/planeBotAttention.js";
@@ -86,7 +87,7 @@ export function ThemeShortcut() {
   const pref = useThemePref();
   const darkSystem = useSyncExternalStore(subscribeSystem, () => systemDark().matches);
   return <button type="button" className="wb-theme" aria-pressed={pref === "dark" || (pref === "system" && darkSystem)}
-    onClick={toggleTheme} title="切换深浅色主题">深色模式</button>;
+    onClick={toggleTheme} title="切换深浅色主题" aria-label="深色模式">{ICON.sun}</button>;
 }
 
 export const BoardGlyph = () => <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2" y="3" width="16" height="14" rx="2"/><path d="M7 3v14m6-14v14"/></svg>;

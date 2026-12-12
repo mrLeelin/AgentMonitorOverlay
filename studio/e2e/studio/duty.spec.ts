@@ -97,6 +97,7 @@ test("值守: make a command item and a session item, run them now, edit and rem
   await expect(dialog).toBeHidden();
   await expect(page.getByTestId("topbar-duty")).toContainText("1 项开着");
   await expect(page.getByTestId("card-duty")).toHaveCount(1);
+  await page.getByRole("button", { name: "更多工具" }).click();
   await page.getByTestId("topbar-duty").click();
   const panel = page.getByTestId("duty-dialog");
   await expect(panel.getByTestId("duty-dialog-item")).toContainText("早上看一眼");
@@ -142,6 +143,7 @@ test("值守: an item hangs under another, shown under it; the parent off turns 
   await expect(child.getByRole("checkbox")).not.toBeChecked();
   await expect(child.getByRole("checkbox")).toBeDisabled();
   await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "更多工具" }).click();
   await page.getByTestId("topbar-duty").click();
   const panel = page.getByTestId("duty-dialog");
   await expect(panel.getByTestId("duty-dialog-item").filter({ hasText: "自动打包" })).toContainText("挂在「日常值守」下");

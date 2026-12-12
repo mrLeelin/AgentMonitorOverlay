@@ -48,6 +48,7 @@ async function turnOnFocus(page: Page, app: ElectronApplication): Promise<Page> 
 
 /** The top bar's 「远程」 → the 远程 dialog. */
 async function openRemote(page: Page) {
+  await page.getByRole("button", { name: "更多工具" }).click();
   await page.getByTestId("topbar-remote").click();
   const remote = page.getByRole("dialog", { name: "远程", exact: true });
   await expect(remote).toBeVisible();

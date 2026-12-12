@@ -1,19 +1,26 @@
 /* Top bar */
 /* The top bar is also the window's title bar: it drags the window and ends with the page's own window buttons. */
 .topbar {
-  height: var(--topbar-h); flex: none; display: flex; align-items: center; gap: 16px; padding: 0 0 0 16px;
-  border-bottom: 2px solid var(--border-strong); background: var(--bg-header); -webkit-app-region: drag; user-select: none;
+  height: 58px; flex: none; display: flex; align-items: center; gap: 14px; padding-left: 18px;
+  border-bottom: 1px solid var(--border-strong); background: var(--bg-header); -webkit-app-region: drag; user-select: none;
 }
 .topbar > :last-child:not(.win-controls) { margin-right: 16px; }
 .topbar button, .topbar input, .topbar a, .topbar select { -webkit-app-region: no-drag; }
-.brand { display: flex; align-items: center; gap: 10px; min-width: calc(var(--nav-w) - 32px); }
+.brand { display: contents; white-space: nowrap; }
+.tb-context { display: flex; gap: 8px; align-items: center; min-width: 0; }
+.tb-context:empty { display: none; }
+.tb-context, .topbar .viewbar { flex: none; }
+.tb-topic { display: inline-flex; align-items: center; gap: 8px; background: transparent; border: none; color: inherit; font: inherit; cursor: pointer; height: 34px; border-radius: var(--r-btn); }
+.tb-topic:hover { background: var(--chip); }
+.tb-topic-title { white-space: normal; overflow-wrap: anywhere; padding: 6px; border-bottom: 1px solid var(--border); }
+.tb-context:has(:popover-open) .topbar-name-tip { display: none; }
 /* The viewfinder mark (design/icon/viewfinder.svg). */
 .brand-mark { width: 34px; height: 34px; display: block; flex: none; }
 /* 「AMO 娘」 (2026-10-29 evening, the user: bigger): she is wide, so drawn larger and let into the bar's padding. */
 .brand-mark.mascot { width: 48px; height: 48px; margin: -7px -3px -7px -7px; }
 .brand-name { font-family: var(--font-display); font-weight: 700; font-size: var(--fs-title); }
-.brand-sep { color: var(--text-dim); }
-.brand-scope { --topbar-name-anchor: --scope-name; max-width: min(360px, 36vw); font-weight: 500; }
+.brand > .tb-nav { flex: none; margin-left: 0; }
+.brand-scope { --topbar-name-anchor: --scope-name; max-width: 290px; font-weight: 600; }
 /* Names sit in a draggable title bar, but Electron must send pointer events to the hover target. */
 .topbar-name { min-width: 0; anchor-name: var(--topbar-name-anchor); -webkit-app-region: no-drag; }
 .topbar-name-text { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -26,10 +33,15 @@
   color: var(--text); font-size: var(--fs-sm); font-weight: 400; text-align: start; white-space: normal; overflow-wrap: anywhere;
   box-shadow: 0 8px 24px var(--shadow-soft);
 }
-@media (max-width: 1100px) {
-  .topbar .brand { min-width: 0; }
-  .topbar :is(.brand-name, .brand-sep, .win-controls) { flex: none; white-space: nowrap; }
-}
+.topbar :is(.brand-name, .win-controls, .btn-primary, .needs, .view-tabs) { flex: none; white-space: nowrap; }
+.topbar :is(.viewbar, .wb-search-tools, .tb-tools, .search-box, [popover], [title]) { -webkit-app-region: no-drag; }
+.topbar .tb-more { position: relative; anchor-name: --tb-more; font: 12px "Segoe UI", sans-serif; }
+.tb-more[data-active]::after, .tb-more .settings-dot { content: ""; position: absolute; top: 3px; right: 3px; width: 6px; height: 6px; border-radius: 50%; background: var(--primary); }
+.tb-more:has(.settings-dot)::after { display: none; }
+.tb-more .settings-dot { background: var(--attention); }
+.tb-tools { position: fixed; position-anchor: --tb-more; inset: calc(anchor(bottom) + 5px) anchor(right) auto auto; margin: 0; width: 236px; padding: 5px; background: var(--panel); color: var(--text); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 8px 24px var(--shadow); }
+.tb-tools .tb-btn { width: 100%; display: flex; justify-content: flex-start; gap: 10px; height: 36px; }
+.tb-tools .focus-state { margin-left: auto; }
 
 .topic-projects-chip {
   display: inline-flex; align-items: center; gap: 5px; height: 27px; min-width: 0; max-width: 248px;
@@ -59,18 +71,6 @@ button.topic-projects-chip:is(:hover, :has(+ :popover-open)) { background: var(-
 .topic-projects-popover ul { margin: 0; padding: 0; list-style: none; }
 .topic-projects-popover li { display: flex; align-items: flex-start; gap: 7px; padding: 5px 6px; overflow-wrap: anywhere; font-size: var(--fs-sm); }
 .topic-projects-popover li svg { margin-top: 2px; }
-@media (max-width: 1100px) {
-  .topbar:has(.topic-projects-chip) { gap: 8px; }
-  .topbar:has(.topic-projects-chip) .tb-nav { margin-left: 0; }
-  .topic-projects-chip { max-width: 195px; }
-}
-@media (max-width: 1000px) {
-  .studio-workbench .topbar:has(.topic-projects-chip) .brand { gap: 7px; }
-  .topbar:has(.topic-projects-chip) > .tb-btn { padding-inline: 5px; }
-  .topbar:has(.topic-projects-chip) .win-btn { width: 40px; }
-  .topic-projects-chip { max-width: 170px; }
-  .topic-projects-label { display: none; }
-}
 
 .view-tabs { display: flex; gap: 2px; padding: 2px; border-radius: calc(var(--r-btn) + 2px); background: var(--chip); }
 .view-tab { height: calc(var(--ctl) - 4px); padding: 0 var(--ctl-px); border-radius: var(--r-btn); border: none; cursor: pointer; font-size: var(--fs-sm); color: var(--text-dim); background: transparent; }
@@ -94,13 +94,13 @@ button.topic-projects-chip:is(:hover, :has(+ :popover-open)) { background: var(-
 .main-col { flex: 1; min-width: 0; display: flex; flex-direction: column; container: workbench-main / inline-size; }
 .main { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: auto; }
 
-/* The row under the title bar (stage 12): the views' tabs, then "+ 新任务" at the right. It does not drag the window. */
-.viewbar { flex: none; display: flex; align-items: center; gap: 12px; padding: 7px 16px; border-bottom: 1px solid var(--border); background: var(--bg-header); }
-.viewbar-crumbs { display: flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; }
+.viewbar { display: flex; align-items: center; min-width: min-content; }
+.viewbar-task { min-width: 145px; }
+.viewbar-crumbs { display: flex; align-items: center; gap: 12px; min-width: 0; }
 .viewbar-siblings { display: inline-flex; align-items: center; gap: 2px; flex: none; }
 .viewbar-sibling { height: 28px; padding: 0 9px; border-radius: var(--r-btn); }
 .viewbar-sibling:hover:not(:disabled) { background: var(--chip); color: var(--text); }
-.viewbar-slash { color: var(--text-faint); flex: none; margin: 0 1px; user-select: none; }
+.viewbar-slash { order: 0; width: 1px; height: 20px; background: var(--border); font-size: 0; }
 .viewbar-chip {
   display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 7px; border-radius: var(--r-s);
   background: var(--chip); border: 1px solid var(--divider); color: var(--text-dim); font-size: 12px;
@@ -114,12 +114,35 @@ button.topic-projects-chip:is(:hover, :has(+ :popover-open)) { background: var(-
   font-family: var(--font-code); font-size: 11.5px; color: var(--text-faint); cursor: pointer; white-space: nowrap;
 }
 .viewbar-id:hover { background: var(--chip); color: var(--text); }
-@container workbench-main (max-width: 920px) {
-  .viewbar-id { display: none; }
-}
-@container workbench-main (max-width: 780px) {
-  .viewbar-chip.mono { display: none; }
-}
+.topbar .tb-info, .topbar .tb-views { display: none; height: 34px; }
+.tb-info { anchor-name: --tb-info; }
+.tb-views { anchor-name: --tb-views; }
+.tb-tools:is(.tb-info-menu, .tb-view-menu) { inset: calc(anchor(bottom) + 9px) auto auto anchor(left); }
+.tb-view-menu { position-anchor: --tb-views; width: 140px; }
+.tb-info-menu { position-anchor: --tb-info; width: 310px; left: min(anchor(left), calc(100vw - 322px)); padding: 10px; }
+.tb-info-menu h2 { margin: 4px 10px 8px; font-size: var(--fs-sm); }
+.tb-info-menu .tb-btn { height: auto; min-height: 40px; text-align: left; padding-block: 6px; }
+.tb-info-menu .tb-btn span { width: 50px; flex: none; }
+.tb-info-menu strong { flex: 1; white-space: normal; overflow-wrap: anywhere; color: var(--text); font-weight: 500; }
+.topbar[data-fold~="meta"] :is(.viewbar-chip, .viewbar-id) { display: none; }
+.topbar[data-fold~="meta"] .tb-info { display: inline-flex; }
+.topbar[data-fold~="projects"] .topic-projects-chip { display: none; }
+.topbar[data-fold~="projects"] .tb-topic { anchor-name: --topic-projects; }
+.topbar[data-fold~="short"] { gap: 10px; }
+.topbar[data-fold~="short"] .search-box { width: 158px; }
+.topbar[data-fold~="short"] .search-kbd { display: none; }
+.topbar[data-fold~="short"] .win-btn { width: 38px; }
+.topbar[data-fold~="search"] .search-box { width: 34px; min-width: 0; height: 34px; background: transparent; border-color: transparent; }
+.topbar[data-fold~="search"] .search-icon { margin: auto; stroke: var(--text-dim); }
+.topbar[data-fold~="search"] .search-input { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: pointer; }
+.topbar[data-fold~="search"] .search-input:focus { inset: calc(100% + 10px) 0 auto auto; width: 420px; opacity: 1; cursor: text; background: var(--panel); border: 1px solid var(--primary); border-radius: var(--r-btn); padding: 0 12px; z-index: 41; }
+.topbar[data-fold~="search"] .search-pop { top: calc(200% + 14px); }
+.topbar[data-fold~="compact"] .brand-name { display: none; }
+.topbar[data-fold~="compact"] .brand-scope { max-width: 154px; }
+.topbar[data-fold~="views"] :is(.viewbar-siblings, .tb-info span, .tb-info svg:last-child) { display: none; }
+.topbar[data-fold~="views"] .tb-views { display: inline-flex; }
+.topbar[data-fold~="minimal"] .tb-nav { display: none; }
+.topbar[data-fold~="minimal"] { gap: 6px; padding-left: 8px; }
 
 /* Title-bar buttons with an icon: 便签, Focus. */
 .tb-btn {

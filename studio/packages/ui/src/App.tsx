@@ -23,7 +23,7 @@ import { SettingsDialog, type SettingsPage } from "./settings/SettingsDialog.js"
 import { useSettings } from "./settings/useSettings.js";
 import { DevUiBar } from "./settings/DevUi.js";
 import { setModelPickerSettings } from "./lib/recents.js";
-import { TopBar, useFocusToggle, ViewBar, type TaskBarMeta } from "./shell/TopBar.js";
+import { TopBar, useFocusToggle, type TaskBarMeta } from "./shell/TopBar.js";
 import { TopicProjects } from "./shell/TopicProjects.js";
 import { backTo, withOrigin, type View, type ViewContext, type ViewDef } from "./shell/views.js";
 import { isCommon } from "@amo-studio/protocol";
@@ -52,7 +52,6 @@ import { RemoteDialog } from "./remote/RemoteDialog.js";
 import { useTaskbarBadge } from "./focus/useTaskbarBadge.js";
 import { useLeadWorkStatus } from "./focus/leadAttention.js";
 import { showToast } from "./lib/toast.js";
-import { TopBarSharedTrees } from "./worktrees/ProjectSharedTrees.js";
 
 // The shell: the Host connection, the scope and the view in front, the top bar and the left column. Pages come from
 // the features (features.ts); the data several of them share is loaded here once.
@@ -300,8 +299,9 @@ export function App() {
   if (host.kind !== "ready") {
     return (
       <div className="app">
-        <TopBar onView={() => undefined} needs={0} scopeName="" focus={focus} />
-        <ViewBar views={VIEWS.filter((d) => !d.experimental)} view={view} scope={scope} onView={() => undefined} onNew={() => undefined} search={<SearchBox state={null} onOpen={() => undefined} disabled />} disabled />
+        <TopBar onView={() => undefined} needs={0} scopeName="" focus={focus}
+          bar={{ views: VIEWS.filter((d) => !d.experimental), view, scope, onView: () => undefined, onNew: () => undefined,
+            search: <SearchBox state={null} onOpen={() => undefined} disabled />, disabled: true }} />
         <div className="placeholder" data-testid="host-status">
           {host.kind === "connecting" ? "正在连接 Host…" : `未连接：${host.reason}`}
         </div>
@@ -400,12 +400,6 @@ export function App() {
   })() : undefined;
 
   const team = shown.kind === "team" ? shown : null;
-  const activeProjectWs =
-    scope.kind === "workspace"
-      ? state.workspaces.find((w) => w.id === scope.id && !isCommon(w))
-      : activeTaskWs && !isCommon(activeTaskWs)
-        ? activeTaskWs
-        : undefined;
   const openWorktreesForProject = (workspaceId: string) => setSettingsOpen({ page: "worktrees", worktreeProject: workspaceId, at: Date.now() });
 
   return (
@@ -413,19 +407,19 @@ export function App() {
     <div className="app">
       <TopBar
         mark={mascot?.src}
+        bar={team ? undefined : {
+          views, view: shown, scope, onView: setView, taskBar,
+          onNew: () => setView(canvasTopic ? { kind: "new", topicId: canvasTopic.id, back: { kind: "canvas" } } : { kind: "new" }),
+          search: <div className="wb-search-tools">
+            <SearchBox state={navState} onOpen={openHit} />
+            <ShortcutMenu label="待处理通知" icon={<BellGlyph />} items={() => waiting} empty="当前没有待处理事项" toolbar />
+            <ThemeShortcut />
+          </div>,
+        }}
         onView={setView}
         needs={waiting.length}
         scopeName={scopeName}
-        scopeExtra={<>
-          {scopeTopic && <TopicProjects key={scopeTopic.id} topic={scopeTopic} tasks={state.tasks} workspaces={state.workspaces} />}
-          <TopBarSharedTrees
-            link={link}
-            workspaceId={activeProjectWs?.id}
-            workspaceName={activeProjectWs?.name ?? ""}
-            onOpenTask={(taskId, sessionId) => setView({ kind: "task", taskId, ...(sessionId ? { sessionId } : {}), nav: Date.now() })}
-            onManage={openWorktreesForProject}
-          />
-        </>}
+        scopeExtra={scopeTopic && <TopicProjects key={scopeTopic.id} topic={scopeTopic} tasks={state.tasks} workspaces={state.workspaces} />}
         focus={focus}
         onMarks={() => openMarks(marksTarget())}
         nav={{ ...nav, go }}
@@ -484,19 +478,6 @@ export function App() {
           panorama={views.some((d) => d.kind === "panorama") ? { current: shown.kind === "panorama" || ("back" in shown && shown.back?.kind === "panorama"), open: () => setView({ kind: "panorama" }) } : undefined}
         />
         <div className="main-col">
-          {!team && <ViewBar
-            views={views}
-            view={shown}
-            scope={scope}
-            onView={setView}
-            onNew={() => setView(canvasTopic ? { kind: "new", topicId: canvasTopic.id, back: { kind: "canvas" } } : { kind: "new" })}
-            taskBar={taskBar}
-            search={<div className="wb-search-tools">
-              <SearchBox state={navState} onOpen={openHit} />
-              <ShortcutMenu label="待处理通知" icon={<BellGlyph />} items={() => waiting} empty="当前没有待处理事项" toolbar />
-              <ThemeShortcut />
-            </div>}
-          />}
           {/* A page that fails to render says so; the title bar, the left column and the sessions carry on. */}
           <main className="main">
             <PaneBoundary resetKey={team ? "team" : JSON.stringify(shown)}>

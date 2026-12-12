@@ -249,6 +249,7 @@ test("hands marks to a session: @ 标记的文件, a mark dragged into the compo
   // Ctrl+Shift+M and the top bar bring the same window back (one for all projects), on the project in front.
   const windows = app.windows().length;
   await page.locator("body").press("Control+Shift+M");
+  await page.getByRole("button", { name: "更多工具" }).click();
   await page.getByTestId("topbar-marks").click();
   await page.getByTestId("session-more").click();
   await page.getByTestId("session-marks").click();

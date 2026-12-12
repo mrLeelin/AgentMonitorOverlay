@@ -99,6 +99,7 @@ test("A grants a task; B works in it, sees approvals A's Focus leaves to it, rid
   await expect(a.page.getByTestId("granted-banner")).toContainText("B 笔记本 可以远程使用这个任务");
   // 远程 (the top bar's, a dialog) lists it under 「授权给别的设备的」, opens it again, offers 远端允许的模型 under
   // 远程设置 (a second dialog), and 解除配对 says which grants go with it.
+  await a.page.getByRole("button", { name: "更多工具" }).click();
   await a.page.getByTestId("topbar-remote").click();
   const remote = a.page.getByRole("dialog", { name: "远程", exact: true });
   const grant = remote.getByTestId("remote-grants").getByTestId("remote-grant");
@@ -109,6 +110,7 @@ test("A grants a task; B works in it, sees approvals A's Focus leaves to it, rid
   await grant.getByTestId("remote-grant-open").click();
   await expect(remote).toHaveCount(0);
   await expect(a.page.getByTestId("task-title")).toHaveText("远程一起做的任务");
+  await a.page.getByRole("button", { name: "更多工具" }).click();
   await a.page.getByTestId("topbar-remote").click();
   await remote.getByTestId("remote-peer").getByTestId("remote-unpair").click();
   await expect(a.page.getByTestId("remote-unpair-grants")).toContainText("同时收回授权给它的 1 个任务：「远程一起做的任务」");

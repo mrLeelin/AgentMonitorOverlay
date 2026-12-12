@@ -18,6 +18,29 @@ async function openBotsWorkbench(page: Page) {
   await page.getByRole("menuitem", { name: "打开 Bots 工作台" }).click();
 }
 
+test("collapsed rail opens bot chats below the merged toolbar", async () => {
+  studio = await launchStudio();
+  const { page, app, api } = studio;
+  for (const [name, avatar] of [["小企鹅", "mascot:A1"], ["小助手", "mascot:B1"]]) {
+    await api("POST", "/api/bots", { name, avatar, purpose: "侧栏测试", memory: "", profileId: "codex-mock", workspaceId: null, enabled: true });
+  }
+  await page.getByTestId("nav-collapse").click();
+  const rail = page.getByRole("group", { name: "机器人聊天" });
+  await expect(rail.getByRole("button")).toHaveCount(2);
+  await expect(page.locator(".topbar .view-tabs")).toBeVisible();
+  await page.getByRole("button", { name: "深色模式" }).click();
+  await page.getByRole("button", { name: "更多工具" }).click();
+  await expect(page.getByTestId("topbar-marks")).toBeVisible();
+  await expect(page.locator(".scope-nav.collapsed")).toHaveCSS("width", "48px");
+  await screenshot(app, "studio", "merged-toolbar-rail", page);
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("topbar-marks")).toBeHidden();
+  const avatar = rail.getByRole("button", { name: "小助手" });
+  await avatar.click();
+  await expect(avatar).toHaveAttribute("aria-current", "true");
+  await expect(page.getByTestId("bot-workspace")).toBeVisible();
+});
+
 test("Bot sidebar keeps a finished reply unread until its chat is opened", async () => {
   const own = studio = await launchStudio({ mockScript: () => ({ kind: "text", text: "这条回复已完成。", waitMs: 1800 }) });
   const bot = await own.api<StudioBot>("POST", "/api/bots", { name: "小企鹅", avatar: "mascot:A1", purpose: "验证聊天回复", memory: "", profileId: "codex-mock", workspaceId: null, enabled: true });
@@ -634,7 +657,7 @@ test("creates a Bot from settings and routes a task mention to its own main chat
   expect(bot).toMatchObject({ model: "mock-model", effort: "high", fast: true, permission: "workspace-write" });
   await screenshot(app, "studio", "bots-settings", page);
   await page.getByRole("button", { name: "关闭设置" }).click();
-  await expect(page.getByLabel("Bot 列表").locator(".bot-avatar img")).toBeVisible();
+  await expect(page.getByRole("complementary", { name: "Bot 列表" }).locator(".bot-avatar img")).toBeVisible();
   await screenshot(app, "studio", "bots-workbench", page);
   await page.getByRole("button", { name: "全部任务", exact: true }).click();
 
