@@ -1,6 +1,8 @@
 import { createHash } from "node:crypto";
+import { statSync } from "node:fs";
 import { isAbsolute, normalize, sep } from "node:path";
 import { inTurn, type Id, type Session, type Workspace } from "@amo-studio/protocol";
+import { HostError } from "../../core/shared.js";
 import type { Store } from "../../store/store.js";
 import type { RefsWorktree } from "../sessions/refs-worktree.js";
 
@@ -32,6 +34,24 @@ export function recordedWorktrees(store: Store): { key: string; record: DirectWo
       return record && [record.checkout, record.directory, record.cwd].every((path) => typeof path === "string" && isAbsolute(path)) ? [{ key, record }] : [];
     } catch { return []; }
   });
+}
+
+/** A task checkout follows its main sessions across holder changes. An in-place session switch also uses a "fork"
+ * registration, so only follow one when a root session actually worked there. Never pick a child fork by task id. */
+export function directTaskCwd(store: Store, taskId: Id, workspace: Workspace, sessions: readonly Session[]): string | undefined {
+  const roots = sessions.filter((s) => s.taskId === taskId && s.workspaceId === workspace.id && s.kind === "main" && !s.parentId);
+  const paths = new Set(roots.flatMap((s) => s.cwd ? [worktreePathKey(s.cwd)] : []));
+  paths.delete(worktreePathKey(workspace.path));
+  if (roots.length && !paths.size) return;
+  const matches = recordedWorktrees(store).filter(({ record }) => record.taskId === taskId && record.workspaceId === workspace.id &&
+    (roots.length ? (record.kind === "task" || record.kind === "fork") && paths.has(worktreePathKey(record.cwd)) : record.kind === "task"));
+  if (!roots.length && !matches.length) return;
+  const owned = matches.filter(({ record }) => record.kind === "task");
+  const candidates = owned.length ? owned : matches;
+  if (candidates.length > 1) throw new HostError("conflict", "这张卡有多个独立工作树，无法确定要接续的目录，请先核对原会话。");
+  const cwd = candidates[0]?.record.cwd;
+  if (!cwd || !statSync(cwd, { throwIfNoEntry: false })?.isDirectory()) throw new HostError("conflict", "原执行会话的独立工作树不可用，请先恢复原目录。");
+  return cwd;
 }
 
 export function sessionUsesWorktree(store: Store, session: Session): boolean {

@@ -1,6 +1,7 @@
 import { readOnlyBotPermission, supportsLeadRuntime, taskManagement, type BotLeadTerm, type BotLeadTermRef, type Id, type Session, type Task } from "@amo-studio/protocol";
 import { BotLeadStore, leadSessionShape, matchesLeadTerm } from "../store/bot-leads.js";
 import type { Store } from "../store/store.js";
+import { TASK_EXECUTOR_PREFIX } from "../store/kv-keys.js";
 import { HostError } from "./shared.js";
 
 export function appointmentRequired(taskId?: Id): never {
@@ -26,6 +27,37 @@ export function assertDistinctLeadChain(store: Store, task: Pick<Task, "id" | "m
     return bot && (bot === own || ancestors.has(bot));
   });
   if (duplicate) throw new HostError("conflict", "同一管理链上的主控需要使用不同机器人。");
+  // Bot 持卡 step 3 (2026-12-11): a Bot holding an execution card in the branch cannot manage it from above either, the
+  // reverse of assertHolderOffChain. Covers appointing a lead over its own cards and moving a held card under it; the
+  // card itself may be held by its new lead Bot (an execution card upgraded to a lead by the same Bot).
+  const ownHolder = task.id ? executorBotId(store, task.id) : undefined;
+  const held = (ownHolder && ancestors.has(ownHolder)) || descendants.some((child) => {
+    const bot = executorBotId(store, child.id);
+    return bot && (bot === own || ancestors.has(bot));
+  });
+  if (held) throw new HostError("conflict", "这个 Bot 持有这条管理链下的执行卡，不能再当它们的主控：主控没法验收自己的交付。");
+}
+
+/** The Bot holding an execution card, read from its 持卡记录 (core reads the kv itself: it must not import features). */
+export function executorBotId(store: Store, taskId: Id): Id | undefined {
+  const saved = store.getKv(TASK_EXECUTOR_PREFIX + taskId);
+  if (!saved) return undefined;
+  try { return (JSON.parse(saved.value) as { bot?: { id?: Id } }).bot?.id; } catch { return undefined; }
+}
+
+/**
+ * Bot 持卡 step 3 (2026-12-11): a Bot that is a lead anywhere above a card cannot hold it, since it would review its own
+ * delivery somewhere up the chain. Lead dispatch, lead and person 换持卡人 all check this.
+ */
+export function assertHolderOffChain(store: Store, managerTaskId: Id | null | undefined, botId: Id): void {
+  const records = new BotLeadStore(store);
+  const visited = new Set<Id>();
+  for (let id = managerTaskId; id && !visited.has(id); id = store.getTask(id)?.managerTaskId) {
+    visited.add(id);
+    if (records.currentTerm(id)?.botId === botId) {
+      throw new HostError("bad_request", id === managerTaskId ? "这个 Bot 是这张卡的直属主控，不能再持有它：它没法验收自己的交付。" : "这个 Bot 是这张卡管理链上的主控，不能再持有它：主控没法验收自己的交付。");
+    }
+  }
 }
 
 export function leadBotUnavailable(store: Store, botId: Id): string | undefined {

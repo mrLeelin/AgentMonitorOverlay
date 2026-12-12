@@ -1,9 +1,10 @@
 import { createHash, randomUUID } from "node:crypto";
-import { managementRoot, retainsDelivery, taskManagement, UNITY_PLAYMODE_TEST_NAME, type BotLeadTaskState, type BotLeadTerm, type BotLeadTermRef, type DecisionRequest, type Id, type Session, type SessionItem, type Task, type TaskResult, type TaskResultHeader, type TaskResultPage, type TaskWorkflow, type TaskWorkflowSummaryPage, type TaskWorkflowSummaryQuery, type TaskWorktreeEvidence, type WorktreeIntegrationRequirement } from "@amo-studio/protocol";
+import { managementRoot, retainsDelivery, taskManagement, TASK_LESSON_MAX, UNITY_PLAYMODE_TEST_NAME, type BotLeadTaskState, type BotLeadTerm, type BotLeadTermRef, type DecisionRequest, type Id, type Session, type SessionItem, type Task, type TaskResult, type TaskResultHeader, type TaskResultPage, type TaskWorkflow, type TaskWorkflowSummaryPage, type TaskWorkflowSummaryQuery, type TaskWorktreeEvidence, type WorktreeIntegrationRequirement } from "@amo-studio/protocol";
 import { Feature } from "../../core/feature.js";
 import { isLocalLeadSession } from "../../core/bot-lead-access.js";
 import { HostError, sessionMoving, textPage, textPreview } from "../../core/shared.js";
 import { newId } from "../../store/store.js";
+import { taskDispatchRoute } from "../../store/task-dispatch-route.js";
 import { assertPlaneManagedBase, inPlaneBotWorktree, isPlaneBotWorker, planeBotWorkspaceId, planeManagedMemberVersion, planeManagedScope, usesPlaneSharedCheckout, usesPlaneSharedTree } from "../../store/plane-bot.js";
 import { currentMessagePurpose, keepsAcceptance } from "../../runtime/message-purpose.js";
 import { parseAcceptanceChecks } from "./acceptance-checks.js";
@@ -12,7 +13,7 @@ const RESULTS_KEY = "task-results:";
 const OUTBOX_KEY = "orchestration.outbox";
 const RETARGET_REASON = "原主控任期或会话已变化，旧通知终止。";
 type Notice = { id: Id; sourceTaskId: Id; targetTaskId: Id; text: string; rootTaskId?: Id; targetSessionId?: Id; targetTerm?: BotLeadTermRef; requiresTerm?: boolean; messageId?: Id; sent?: boolean; error?: string; expiredAt?: string; expiredReason?: string; retiredAt?: string; replacesNoticeId?: Id; replacesItemId?: Id; decisionId?: Id; resultId?: Id; turnId?: Id; direction: "up" | "down" | "user-return" };
-export type SubmissionInput = Pick<TaskResult, "acceptanceChecks" | "contextBasis" | "prerequisiteResultIds" | "worktrees" | "unityPlayModeTest">;
+export type SubmissionInput = Pick<TaskResult, "acceptanceChecks" | "contextBasis" | "prerequisiteResultIds" | "worktrees" | "unityPlayModeTest"> & { lessons?: unknown };
 type SummaryInputs = { waitingFor: (taskId: Id) => readonly Id[]; waitingForWorktree: (taskId: Id) => WorktreeIntegrationRequirement[] };
 export const RESULT_SECTIONS = ["summary", "verification", "review", "acceptanceChecks"] as const;
 const SUMMARY_PAGE_SIZE = 30;
@@ -26,7 +27,8 @@ class PlaneUnityCandidateOrderError extends HostError {
 }
 
 /** The management tree runs work; the inbox remains the sole automatic conversation delivery path. */
-export class OrchestrationFeature extends Feature<"tasks" | "sessions" | "collab" | "sharedContext" | "bots"> {
+export class OrchestrationFeature extends Feature<"tasks" | "sessions" | "collab" | "sharedContext"> {
+  receivedBotReply?: (sessionId: Id, requestId: Id) => string | undefined;
   private readonly sending = new Set<Id>();
   private readonly summaryEpoch = randomUUID();
   private readonly summaryChanges = new Map<Id, number>();
@@ -40,6 +42,10 @@ export class OrchestrationFeature extends Feature<"tasks" | "sessions" | "collab
   assertLeadTreeEvidence?: (task: Task, worktrees: readonly TaskWorktreeEvidence[]) => void;
   assertSharedUnityAcceptance?: (taskId: Id, result: TaskResult) => void;
   queuePlaneReturn?: (taskId: Id, resultId: Id) => boolean;
+  /** Bot 持卡 step 5b (2026-12-11): a Bot's delivery was just accepted; its lessons go to the Bot's notes (features/bots). */
+  lessonsAccepted?: (task: Task, result: TaskResult) => void;
+  /** Bot 持卡 step 6: a delivery was accepted or returned by its reviewer, inside that write (交付统计). */
+  deliveryReviewed?: (task: Task, result: TaskResult) => void;
 
   private deliveryTree(taskId: Id, tasks: readonly Task[] = this.store.listTasks()) {
     const tree = taskManagement(tasks, taskId, DELIVERY_TREE);
@@ -256,7 +262,7 @@ export class OrchestrationFeature extends Feature<"tasks" | "sessions" | "collab
     if (caller.archivedAt || caller.writer === "archived" || caller.runtime === "remote") throw new HostError("read_only", "当前会话不能读取回报。");
     if (item?.type === "user" && item.sessionId === sessionId && item.botLetter?.kind === "reply" && item.id.startsWith("bot-reply:")) {
       const stored = item.botLetter.text;
-      const original = stored.length === 4000 ? this.f.bots.receivedReply(sessionId, item.id.slice("bot-reply:".length)) : undefined;
+      const original = stored.length === 4000 ? this.receivedBotReply?.(sessionId, item.id.slice("bot-reply:".length)) : undefined;
       return textPage(original ?? stored, offset);
     }
     const source = item && this.store.getSession(item.sessionId);
@@ -426,6 +432,7 @@ export class OrchestrationFeature extends Feature<"tasks" | "sessions" | "collab
     const summary = requiredText(summaryIn, "交付摘要"), verification = requiredText(verificationIn, "验证证据");
     const acceptanceChecks = parseAcceptanceChecks(input?.acceptanceChecks);
     const unityPlayModeTest = input?.unityPlayModeTest;
+    const lessons = parseLessons(input?.lessons);
     if (unityPlayModeTest !== undefined && (typeof unityPlayModeTest !== "string" || unityPlayModeTest.length > 230 ||
         unityPlayModeTest.startsWith("UnityTests.PlayMode.") || !UNITY_PLAYMODE_TEST_NAME.test(unityPlayModeTest) || !acceptanceChecks?.length)) {
       throw new HostError("bad_request", "请提供完整的 PlayMode 测试方法名和对应的 acceptanceChecks。方法名从命名空间开始。");
@@ -452,11 +459,19 @@ export class OrchestrationFeature extends Feature<"tasks" | "sessions" | "collab
       const botVerification = !!workerIds && !!plane && usesPlaneSharedCheckout(this.store, plane);
       if (unityPlayModeTest && !botVerification) throw new HostError("bad_request", "只有共享 Unity 工单的总主控交付可以指定自动排队的 PlayMode 测试。");
       const results = this.results(current.id), previous = results.at(-1);
-      if (previous && previous.planePlanHash === plane?.plan_hash && (previous.state === "submitted" || this.acceptedCurrent(current, previous, previous.id)) && previous.summary === summary && previous.verification === verification && previous.unityPlayModeTest === unityPlayModeTest && JSON.stringify(previous.acceptanceChecks) === JSON.stringify(acceptanceChecks) && previous.managerTaskId === (current.managerTaskId ?? null) && JSON.stringify(previous.contextBasis) === JSON.stringify(basis.contextBasis) && JSON.stringify(previous.prerequisiteResultIds) === JSON.stringify(basis.prerequisiteResultIds) && JSON.stringify(previous.worktrees) === JSON.stringify(worktrees) && JSON.stringify(previous.planeWorkerResultIds) === JSON.stringify(workerIds)) return previous;
+      if (previous && previous.planePlanHash === plane?.plan_hash && (previous.state === "submitted" || this.acceptedCurrent(current, previous, previous.id)) && previous.summary === summary && previous.verification === verification && previous.unityPlayModeTest === unityPlayModeTest && JSON.stringify(previous.acceptanceChecks) === JSON.stringify(acceptanceChecks) && previous.managerTaskId === (current.managerTaskId ?? null) && JSON.stringify(previous.contextBasis) === JSON.stringify(basis.contextBasis) && JSON.stringify(previous.prerequisiteResultIds) === JSON.stringify(basis.prerequisiteResultIds) && JSON.stringify(previous.worktrees) === JSON.stringify(worktrees) && JSON.stringify(previous.planeWorkerResultIds) === JSON.stringify(workerIds) && JSON.stringify(previous.lessons) === JSON.stringify(lessons)) return previous;
       if (previous?.state === "submitted") throw new HostError("conflict", current.managerTaskId ? "交付已提交，等待直属主控验收；需修改时由主控先退回。" : "最终交付已提交，等待用户在 Studio 验收或退回；AI 不能自行验收。");
       const at = new Date().toISOString();
       const submittedByLead = currentTerm ? { termId: currentTerm.termId, generation: currentTerm.generation, botId: currentTerm.botId, name: currentTerm.name } : undefined;
-      const next: TaskResult = { id: newId("result"), taskId: current.id, sessionId, managerTaskId: current.managerTaskId ?? null, summary, verification, acceptanceChecks, ...(unityPlayModeTest ? { unityPlayModeTest } : {}), ...basis, ...(plane ? { planePlanHash: plane.plan_hash } : {}), ...(submittedByLead ? { submittedByLead } : {}), ...(worktrees?.length ? { worktrees } : {}), ...(workerIds ? { planeWorkerResultIds: workerIds, ...(botVerification ? { planeBotVerification: {} } : {}) } : {}), state: "submitted", createdAt: at, updatedAt: at };
+      // Bot 持卡 step 1 (2026-12-11): fixed at submission so a later handover or model change leaves this record alone.
+      // The channel and model are the submitting session's own, its channel's default when it picked none.
+      const holder = current.lead ? undefined : current.holderBot;
+      const submittedByBotId = currentTerm?.botId ?? holder?.id;
+      if (lessons && !submittedByBotId) throw new HostError("bad_request", "只有 Bot 持有的卡可以在交付里附经验（lessons），请去掉 lessons 后再提交。");
+      const model = source.options.model ?? this.profiles.find((profile) => profile.id === source.profileId)?.model ?? null;
+      const routeKey = taskDispatchRoute(this.store, current.id);
+      const attribution = { ...(submittedByBotId ? { submittedByBotId } : {}), ...(lessons ? { lessons } : {}), profileId: source.profileId, model, ...(routeKey ? { routeKey } : {}), ...(current.modelOverride ? { modelOverridden: true as const } : {}) };
+      const next: TaskResult = { id: newId("result"), taskId: current.id, sessionId, managerTaskId: current.managerTaskId ?? null, summary, verification, acceptanceChecks, ...(unityPlayModeTest ? { unityPlayModeTest } : {}), ...basis, ...(plane ? { planePlanHash: plane.plan_hash } : {}), ...(submittedByLead ? { submittedByLead } : {}), ...attribution, ...(worktrees?.length ? { worktrees } : {}), ...(workerIds ? { planeWorkerResultIds: workerIds, ...(botVerification ? { planeBotVerification: {} } : {}) } : {}), state: "submitted", createdAt: at, updatedAt: at };
       // A PlayMode candidate is queued automatically. Reject invalid evidence while the lead can still correct its submission.
       if (unityPlayModeTest) this.f.sharedContext.assertAcceptable(current.id, next);
       this.saveResults(current.id, [...results, next]);
@@ -538,6 +553,7 @@ export class OrchestrationFeature extends Feature<"tasks" | "sessions" | "collab
   private reviewResult(child: Task, expectedManager: Id | null, resultId: Id, accept: boolean, review: string, contextExplanation?: string, actor?: { sessionId: Id; term: BotLeadTerm | null }): TaskResult {
     const state = accept ? "accepted" : "returned";
     const reviewer = expectedManager ? "manager" : "user";
+    let acceptedNow = false;
     const next = this.host.transaction(() => {
       // Acceptance is based on the requirement and ownership read inside the write transaction.
       const current = this.requireTask(child.id), currentManager = expectedManager ? this.requireTask(expectedManager) : current, currentResults = this.results(child.id), currentLatest = currentResults.at(-1);
@@ -546,7 +562,9 @@ export class OrchestrationFeature extends Feature<"tasks" | "sessions" | "collab
       if (current.topicId) this.requireLiveTopic(current.topicId);
       if (actor) {
         const term = this.managementSession(this.requireSession(actor.sessionId), currentManager, actor.term ?? undefined);
-        if (term && currentLatest.submittedByLead?.botId === term.botId) throw new HostError("conflict", "这版交付由现任主控提交，需要另一位主控验收，请从主控卡换任。", { reason: "reviewer-is-submitter", taskId: current.id, resultId });
+        // Bot 持卡 step 1 (2026-12-11): any Bot that submitted (lead term or card holder) cannot accept its own delivery.
+        const submitter = currentLatest.submittedByBotId ?? currentLatest.submittedByLead?.botId;
+        if (term && submitter && submitter === term.botId) throw new HostError("conflict", currentLatest.submittedByLead ? "这版交付由现任主控提交，需要另一位主控验收，请从主控卡换任。" : "这版交付由同一个 Bot 提交，不能由它自己验收；请换主控或把卡交给其他 Bot。", { reason: "reviewer-is-submitter", taskId: current.id, resultId });
       }
       if (currentLatest.state === state && currentLatest.reviewedBy === reviewer && currentLatest.review === review && (!contextExplanation || !currentLatest.contextResolution || currentLatest.contextResolution.explanation === contextExplanation.trim())) {
         if (accept && !this.acceptedInTree(current, currentLatest, currentLatest.id, this.store.listTasks())) throw new HostError("conflict", "原验收的依据已经变化，请读取当前工作流。");
@@ -572,13 +590,19 @@ export class OrchestrationFeature extends Feature<"tasks" | "sessions" | "collab
       const updatedAt = new Date().toISOString();
       const next: TaskResult = { ...currentLatest, state, review, reviewedBy: reviewer, ...(!expectedManager ? { userReview: { state, review, reviewedAt: updatedAt } } : {}), ...(contextResolution ? { contextResolution } : {}), updatedAt };
       this.saveResults(child.id, [...currentResults.slice(0, -1), next]);
+      this.deliveryReviewed?.(current, next);
       // Done again: tasks that started on its earlier delivery go on from this one (2026-11-17, plans/done/task-dependencies.md).
       if (accept) this.f.sharedContext.refreshPrerequisites(child.id, next.id);
       const queuedReturn = !accept && !expectedManager && this.queuePlaneReturn?.(child.id, resultId);
       if (!accept && !queuedReturn) this.queue({ id: `i-${next.id}-return`, sourceTaskId: expectedManager ?? child.id, targetTaskId: child.id, direction: expectedManager ? "down" : "user-return", resultId, text: returnNotice(next) });
       this.f.tasks.updateTask(child.id, { column: accept ? "done" : "doing" });
+      acceptedNow = accept;
       return next;
     });
+    // After the commit: the acceptance stands even when writing the notes fails (they keep it in 待确认经验 themselves).
+    if (acceptedNow && next.lessons) {
+      try { this.lessonsAccepted?.(this.requireTask(child.id), next); } catch (error) { this.log(`delivery lessons ${next.id}: ${String(error)}`); }
+    }
     this.deliver();
     return next;
   }
@@ -930,6 +954,21 @@ export class OrchestrationFeature extends Feature<"tasks" | "sessions" | "collab
   }
 
   private patchNotice(id: Id, patch: Partial<Notice>): void { this.saveNotices(this.notices().map((n) => n.id === id ? { ...n, ...patch } : n)); }
+}
+
+/** A Bot's lessons on submit: two optional texts, trimmed; both empty is no lessons. */
+function parseLessons(value: unknown): TaskResult["lessons"] {
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== "object" || Array.isArray(value)) throw new HostError("bad_request", "lessons 应为 { project?, general? }。");
+  const raw = value as Record<string, unknown>;
+  const part = (key: "project" | "general", label: string): string | undefined => {
+    const text = raw[key];
+    if (text === undefined || text === null) return undefined;
+    if (typeof text !== "string" || text.trim().length > TASK_LESSON_MAX) throw new HostError("bad_request", `${label}应为不超过 ${TASK_LESSON_MAX} 字符的文本。`);
+    return text.trim() || undefined;
+  };
+  const project = part("project", "本工程经验（lessons.project）"), general = part("general", "通用经验（lessons.general）");
+  return project || general ? { ...(project ? { project } : {}), ...(general ? { general } : {}) } : undefined;
 }
 
 function requiredText(value: unknown, label: string): string {

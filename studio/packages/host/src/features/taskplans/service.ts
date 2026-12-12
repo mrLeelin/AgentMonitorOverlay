@@ -1,11 +1,12 @@
 import { createHash } from "node:crypto";
-import { isCommon, isObjectId, managementRoot, retainsDelivery, supportsLeadRuntime, TASK_DESCRIPTION_MAX, TASK_PLAN_EXECUTION_PERMISSIONS, TASK_PLAN_MAX_TASKS, wouldCycle, type BotLeadTerm, type BotLeadTermRef, type Id, type MessagePurpose, type PlannedTask, type Session, type Task, type TaskPlan, type TaskPlanExecutionPermission, type TaskResult } from "@amo-studio/protocol";
+import { isCommon, isObjectId, managementRoot, retainsDelivery, supportsLeadRuntime, TASK_DESCRIPTION_MAX, TASK_PLAN_EXECUTION_PERMISSIONS, TASK_PLAN_MAX_TASKS, wouldCycle, type BotLeadTerm, type BotLeadTermRef, type Id, type MessagePurpose, type PlannedTask, type Session, type Task, type TaskPlan, type TaskHolderSource, type TaskPlanExecutionPermission, type TaskResult } from "@amo-studio/protocol";
 import { newId } from "../../store/store.js";
 import { forEachDispatch } from "../../core/dispatch-queue.js";
 import { HostError, sessionMoving, textPreview } from "../../core/shared.js";
 import { Feature } from "../../core/feature.js";
 import { roleFacts } from "../../core/role.js";
-import { appointmentRequired, assertDistinctLeadChain, isLocalLeadSession, leadBotUnavailable } from "../../core/bot-lead-access.js";
+import { appointmentRequired, assertDistinctLeadChain, assertHolderOffChain, isLocalLeadSession, leadBotUnavailable } from "../../core/bot-lead-access.js";
+import { enabledExecutorBot, saveTaskExecutor, type TaskExecutor } from "../bots/data.js";
 import { keepsAcceptance } from "../../runtime/message-purpose.js";
 import { DeliveryToolsError } from "../../runtime/delivery-tools.js";
 import { normalizeSparsePaths, TaskPlanWorktrees } from "./worktrees.js";
@@ -13,12 +14,15 @@ import { assertPlaneManagedBase, planeManagedScope, usesPlaneLeadTree, usesPlane
 import { keptInPlace, leadHomeInPlace, leadPolicyRoot, usesLeadTree } from "../../store/lead-tree.js";
 import { formatRouteOptions, resolveLeadRoutingGroup, resolveRouteAssignment } from "../config/routing-resolve.js";
 import { setTaskExecutionNetworkAccess, setTaskExecutionPermission, taskExecutionPermission } from "../../store/task-execution-permission.js";
+import { setTaskDispatchRoute } from "../../store/task-dispatch-route.js";
 import { setTaskOwnership, taskOwnership } from "../../store/task-ownership.js";
+import { workspaceBotRefusal } from "../../store/workspace-bots.js";
 import { findOverlappingPaths, normalizeOwnedPaths, plannedPhase, validateTaskOwnership, type ActiveWriteTask } from "./ownership.js";
 import type { AcceptedPrerequisiteCheck } from "../sharedcontext/service.js";
 
 const SUMMARY_MAX = 2000;
 const FIRST_MESSAGE_MAX = 20_000;
+const HOLDER_REASON_MAX = 500;
 const PREREQUISITES_PER_PAGE = 8;
 const DIRECT_WORKER_SPRAWL_THRESHOLD = 8;
 const OVERLAP_WARNING_LIMIT = 4;
@@ -123,6 +127,29 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "sessions"
     return plan;
   }
 
+  /**
+   * 持卡人硬检查 (Bot 持卡 step 3, 2026-12-11): the record a Bot would hold an execution card with, or why it cannot. Lead
+   * dispatch and 换持卡人 (lead or person) share it: the Bot is enabled with Bots on and its channel usable (botExecutor),
+   * it is no lead above the card, and its channel keeps the card's grant: read-only needs a strict read-only mode,
+   * network access needs Codex. The returned options carry the grant's permission. Step 5: the card's project may limit
+   * which Bots hold its cards (可接卡的 Bot).
+   */
+  async holderExecutor(botId: Id, card: { workspaceId: Id; managerTaskId: Id | null; executionPermission?: TaskPlanExecutionPermission; networkAccess?: boolean }, source: TaskHolderSource, generation = 1): Promise<TaskExecutor> {
+    const executor = this.f.tasks.botExecutor(botId, source, generation);
+    assertHolderOffChain(this.store, card.managerTaskId, botId);
+    const name = executor.bot.name;
+    const refusal = workspaceBotRefusal(this.store, card.workspaceId, botId, name);
+    if (refusal) throw new HostError("bad_request", refusal);
+    if (card.networkAccess && this.requireProfile(executor.profileId).runtime !== "codex") throw new HostError("bad_request", `Bot「${name}」的模型渠道不是 Codex，接不了这张已授权联网的卡。`);
+    if (!card.executionPermission) return executor;
+    const label = card.executionPermission === "read-only" ? "只读" : "工作区可写";
+    const permission = await this.f.sessions.resolveDispatchPermission(executor.profileId, card.executionPermission).catch((error: unknown) => {
+      if (error instanceof HostError) throw new HostError("bad_request", `Bot「${name}」的模型渠道不支持这张卡的「${label}」授权，换一个 Bot，或先改这张卡的派工权限。`);
+      throw error;
+    });
+    return { ...executor, options: { ...executor.options, permission } };
+  }
+
   /** A 主控's proposal (MCP task_plan_propose). */
   async propose(sessionId: Id, input: { summary?: unknown; tasks?: unknown; topicTitle?: unknown; operationKey?: unknown }, options: { deferStart?: boolean } = {}): Promise<TaskPlan> {
     const facts = roleFacts(this.host, sessionId);
@@ -184,32 +211,58 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "sessions"
       const activeGroup = !t.lead && !leadBotId ? routingGroup : null;
       const explicitModel = typeof t.model === "string" ? t.model.trim() : t.model === undefined ? "" : String(t.model).trim();
       const inherit = !explicitModel;
+      // Bot 持卡 step 3 (2026-12-11, plans/bot-card-holder.md): a lead may name the Bot to hold an execution card, with a
+      // reason shown on the card. The card runs on the Bot's own model; with a 主控派工组 route still says what kind of work it is.
+      const declinesRouteBot = t.holderBotId === null;
+      const namedBotId = optionalText(t.holderBotId, `task ${key}: holderBotId`, 200);
+      const holderReason = optionalText(t.holderReason, `task ${key}: holderReason`, HOLDER_REASON_MAX);
+      if (holderReason && !namedBotId && !declinesRouteBot) throw new HostError("bad_request", `task ${key}: holderReason 只在指定 holderBotId 时填写。`);
+      if ((namedBotId || declinesRouteBot) && !managedWorker) throw new HostError("bad_request", `task ${key}: 只有主控派出的执行卡可以指定持卡 Bot（holderBotId）；二级主控请用 leadBotId。`);
+      if (namedBotId && !holderReason) throw new HostError("bad_request", `task ${key}: 指定持卡 Bot 时要写 holderReason：为什么选它，会显示在卡上。`);
+      if (namedBotId && (explicitModel || (typeof t.effort === "string" && t.effort.trim()))) throw new HostError("bad_request", `task ${key}: 持卡 Bot 用它自己的模型和强度，指定 holderBotId 时不要再填 model 或 effort。`);
       // 2026-12-07 (user): 自动派工须遵循生效的主控派工组，不接受主控手填 model 绕过；已创建的任务卡仍可由用户手动切换模型。
       if (activeGroup && explicitModel) {
         throw new HostError("bad_request", `task ${key}: 当前主控已启用派工组「${activeGroup.name}」，自动派工须按派工组分配，不要指定 model；请改填 route（可选：${formatRouteOptions(this.store, activeGroup)}）。已创建的任务卡仍可由用户手动切换模型。`);
       }
       const routed = activeGroup ? resolveRouteAssignment(this.host, activeGroup, routeRef, { sharedUnity, strict: true }) : null;
+      // Bot 持卡 step 4 (2026-12-11, plans/bot-card-holder.md): a route handed to a Bot puts that Bot on the card. The lead
+      // may name another Bot (with a reason, 主控派) or keep Bots off it with holderBotId: null (the group's fallback lane).
+      const routeBotId = routed?.botId;
+      if (declinesRouteBot && !routeBotId) throw new HostError("bad_request", `task ${key}: holderBotId: null 只用于派工组里交给 Bot 的路线，表示这张卡不用那个 Bot；其他执行卡不填 holderBotId。`);
+      if (declinesRouteBot && !holderReason) throw new HostError("bad_request", `task ${key}: 不用路线的 Bot 时要写 holderReason：为什么不用它。`);
+      const holderBotId = declinesRouteBot ? undefined : namedBotId ?? routeBotId;
+      const fromRoute = !!holderBotId && holderBotId === routeBotId;
+      const routeLabel = routed ? `派工组「${routed.group.name}」的路线「${routed.routeKey}（${routed.behavior?.name ?? "兜底"}）」` : "";
+      const holder = holderBotId ? await this.holderExecutor(holderBotId, { workspaceId, managerTaskId: facts.task!.id, executionPermission, networkAccess: t.networkAccess === true }, fromRoute ? "route" : "lead").catch((error: unknown) => {
+        if (!fromRoute || namedBotId || !(error instanceof HostError)) throw error;
+        throw new HostError("bad_request", `task ${key}: ${routeLabel}交给的 Bot 接不了这张卡：${error.message} 换一个 Bot：加填 holderBotId 和 holderReason；不用 Bot：填 holderBotId: null 并写 holderReason，按本组兜底模型执行。`);
+      }) : undefined;
+      const holderNote = fromRoute && !holderReason ? `派工组「${routed!.group.name}」· ${routed!.behavior?.name ?? routed!.routeKey}` : holderReason;
+      // Without the route's Bot the card runs on the fallback lane, checked like a fallback route (shared Unity included).
+      const laneRoute = declinesRouteBot && activeGroup ? resolveRouteAssignment(this.host, activeGroup, "fallback", { sharedUnity, strict: true }) : routed;
       // An exact model selection remains fixed while the task waits for prerequisites.
-      const picked = routed
-        ? await this.f.sessions.modelByRef(routed.model ? `${routed.profileId}/${routed.model}` : routed.profileId, { pinDefault: true, defaultProfileId: routed.profileId })
+      const picked = holder
+        ? { profileId: holder.profileId, model: holder.options.model }
+        : laneRoute
+        ? await this.f.sessions.modelByRef(laneRoute.model ? `${laneRoute.profileId}/${laneRoute.model}` : laneRoute.profileId, { pinDefault: true, defaultProfileId: laneRoute.profileId })
         : inherit
           ? { profileId: callerSession.profileId, model: callerSession.options.model }
           : await this.f.sessions.modelByRef(explicitModel, { pinDefault: true, defaultProfileId: callerSession.profileId });
       if (!t.lead && !leadBotId) this.requireDispatchProfile(picked.profileId);
       if (t.networkAccess === true && this.requireProfile(picked.profileId).runtime !== "codex") throw new HostError("bad_request", `task ${key}: 派工联网授权仅支持 Codex 渠道。`);
-      if (picked.model && !routed && (inherit || "isDefault" in picked && picked.isDefault)) pinnedDefaults.add(key);
+      if (picked.model && !routed && !holder && (inherit || "isDefault" in picked && picked.isDefault)) pinnedDefaults.add(key);
       const explicitEffort = typeof t.effort === "string" ? t.effort.trim() : "";
-      const rawEffort = routed ? routed.effort : explicitEffort;
-      const effort = rawEffort ? await this.f.sessions.effortFor(picked.profileId, picked.model, rawEffort) : undefined;
-      const fast = routed?.fast;
-      const permission = executionPermission ? await this.f.sessions.resolveDispatchPermission(picked.profileId, executionPermission) : undefined;
+      const rawEffort = laneRoute ? laneRoute.effort : explicitEffort;
+      const effort = holder ? holder.options.effort : rawEffort ? await this.f.sessions.effortFor(picked.profileId, picked.model, rawEffort) : undefined;
+      const fast = holder ? holder.options.fast : laneRoute?.fast;
+      const permission = !executionPermission ? undefined : holder ? holder.options.permission : await this.f.sessions.resolveDispatchPermission(picked.profileId, executionPermission);
       const options = picked.model || effort || typeof fast === "boolean" || permission
         ? { ...(picked.model ? { model: picked.model } : {}), ...(effort ? { effort } : {}), ...(typeof fast === "boolean" ? { fast } : {}), ...(permission ? { permission } : {}) }
         : undefined;
       const dependsOn = Array.isArray(t.dependsOn) ? t.dependsOn.map(String) : [];
       const contextBasis = plannedBasis(t.contextBasis);
       if (contextBasis) this.f.sharedContext.validatePlanBasis(sessionId, contextBasis);
-      tasks.push({ key, title, workspaceId, ...(t.lead || leadBotId ? { lead: true } : {}), ...(leadBotId ? { leadBotId } : {}), ...(description ? { description } : {}), ...(completionCriteria ? { completionCriteria } : {}), ...(execution ? { execution } : {}), ...(phase ? { phase } : {}), ...(ownedPaths?.length ? { ownedPaths } : {}), ...(firstMessage ? { firstMessage } : {}), profileId: picked.profileId, ...(options ? { options } : {}), ...(contextBasis ? { contextBasis } : {}), dependsOn, ...(executionPermission ? { executionPermission } : {}), ...(t.networkAccess === true ? { networkAccess: true } : {}) });
+      tasks.push({ key, title, workspaceId, ...(t.lead || leadBotId ? { lead: true } : {}), ...(leadBotId ? { leadBotId } : {}), ...(description ? { description } : {}), ...(completionCriteria ? { completionCriteria } : {}), ...(execution ? { execution } : {}), ...(phase ? { phase } : {}), ...(ownedPaths?.length ? { ownedPaths } : {}), ...(firstMessage ? { firstMessage } : {}), profileId: picked.profileId, ...(options ? { options } : {}), ...(contextBasis ? { contextBasis } : {}), dependsOn, ...(executionPermission ? { executionPermission } : {}), ...(t.networkAccess === true ? { networkAccess: true } : {}), ...(routed ? { routeKey: routed.behavior?.id ?? "fallback" } : {}), ...(holderBotId ? { holderBotId, holderReason: holderNote, ...(fromRoute ? { holderSource: "route" as const } : {}) } : {}), ...(declinesRouteBot ? { routeBotDeclined: routeBotId, holderReason } : {}) });
     }
     checkKeys(tasks, this.topicPrerequisites(facts.topic?.id ?? null));
     // Model lookup may await: re-read the task's role/scope before making anything durable.
@@ -220,7 +273,9 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "sessions"
     const topicTitle = input.topicTitle === undefined ? undefined : optionalText(input.topicTitle, "topicTitle", 100);
     // Existing receipts normalized omitted models and explicit channel defaults to no model selection.
     // Keep their replay fingerprint while storing the exact model on newly created cards.
-    const requestTasks = tasks.map(({ executionPermission, ...task }) => {
+    // routeKey (Bot 持卡 step 1, 2026-12-11) only records the route already reflected in profileId and options: kept out
+    // so receipts filed before it still replay.
+    const requestTasks = tasks.map(({ executionPermission, routeKey: _routeKey, ...task }) => {
       const { permission: _permission, ...options } = task.options ?? {};
       const normalized = pinnedDefaults.has(task.key) ? { ...task, options: options.effort ? { effort: options.effort } : undefined }
         : { ...task, options: Object.keys(options).length ? options : undefined };
@@ -230,10 +285,7 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "sessions"
     const requestKey = createHash("sha256").update(JSON.stringify({ summary, topicTitle, tasks: requestTasks, planePlanHash: plane?.plan_hash })).digest("hex");
     // Capture the real turn before model lookup awaits. New turns may repeat the same work intentionally.
     if (!operationKey && turn && this.store.findItems(sessionId, "turn", {}, { newest: true, limit: 1 })[0]?.id !== turn.id) throw new HostError("conflict", "提案期间会话回合已变化，请在当前回合重新提案。");
-    const sameOperation = operationId ? this.store.listTaskPlans().filter((p) => p.operationId === operationId && p.fromTaskId === (facts.task?.id ?? null) && p.topicId === (current.topic?.id ?? null)
-      && (p.fromSessionId === sessionId || (!!operationKey && !!facts.task)) && (p.state !== "dismissed" || !!operationKey)) : [];
-    if (operationKey && sameOperation.some((p) => p.requestKey !== requestKey)) throw new HostError("conflict", "operationKey 已用于另一份分工；重试保留原参数，新一批工作使用新的 operationKey 或省略它按当前回合派工。");
-    const previous = sameOperation.find((p) => p.requestKey === requestKey);
+    const previous = this.previousOperation(operationId, requestKey, sessionId, facts.task?.id ?? null, current.topic?.id ?? null);
     if (previous) return previous.state !== "open" ? previous : facts.role === "lead" ? this.acceptPlan(previous, { run: true }, true, term ?? undefined, options.deferStart) : previous;
     if (current.task?.topicId !== facts.task?.topicId) throw new HostError("conflict", "提案期间专题已变化，请重新核对后提案。");
     this.checkOwnership(current.task ?? null, current.topic?.id ?? null, plane, tasks);
@@ -250,6 +302,15 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "sessions"
     const plan: TaskPlan = { id: newId("plan"), requestKey, ...(operationId ? { operationId } : {}), ...(plane ? { planePlanHash: plane.plan_hash } : {}), topicId: current.topic?.id ?? null, ...(topicTitle ? { topicTitle } : {}), fromSessionId: sessionId, fromTaskId: facts.task?.id ?? null, summary, tasks, state: "open", createdAt: at, decidedAt: null };
     // Automatic dispatch is recorded by the same transaction that creates the managed tasks.
     return facts.role === "lead" ? this.acceptPlan(plan, { run: true }, true, term ?? undefined, options.deferStart) : this.save(plan);
+  }
+
+  private previousOperation(operationId: string | undefined, requestKey: string | undefined, sessionId: Id, taskId: Id | null, topicId: Id | null): TaskPlan | undefined {
+    if (!operationId) return;
+    const explicit = operationId.startsWith("key:");
+    const matches = this.store.listTaskPlans().filter((p) => p.operationId === operationId && p.fromTaskId === taskId && p.topicId === topicId
+      && (p.fromSessionId === sessionId || (explicit && !!taskId)) && (p.state !== "dismissed" || explicit));
+    if (explicit && matches.some((p) => p.requestKey !== requestKey)) throw new HostError("conflict", "operationKey 已用于另一份分工；重试保留原参数，新一批工作使用新的 operationKey 或省略它按当前回合派工。");
+    return matches.find((p) => p.requestKey === requestKey);
   }
 
   /** Return the person's committed approval, then prepare or start the tasks in the background. */
@@ -277,6 +338,8 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "sessions"
       const profileId = typeof t.profileId === "string" && t.profileId ? this.requireProfile(t.profileId).id : original.profileId;
       // Another account picked: the proposed model and effort were that account's; the new one's defaults apply.
       const options = profileId === original.profileId ? original.options : undefined;
+      // The route only describes the dispatch while its channel stands; the person picking another channel drops it.
+      const routeKey = profileId === original.profileId ? original.routeKey : undefined;
       const lead = t.lead === undefined ? original.lead : t.lead;
       if (lead !== undefined && typeof lead !== "boolean") throw new HostError("bad_request", "lead must be true or false");
       const leadBotId = t.leadBotId === undefined ? original.leadBotId : optionalText(t.leadBotId, "leadBotId", 200);
@@ -291,7 +354,7 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "sessions"
         throw new HostError("bad_request", "更换执行渠道时需重新派工并核对权限。");
       }
       if (contextBasis) this.f.sharedContext.validatePlanBasis(plan.fromSessionId, contextBasis);
-      kept.push({ key: original.key, title, workspaceId, ...(lead || leadBotId ? { lead: true } : {}), ...(leadBotId ? { leadBotId } : {}), ...(description ? { description } : {}), ...(completionCriteria ? { completionCriteria } : {}), ...(execution ? { execution } : {}), ...(phase ? { phase } : {}), ...(ownedPaths?.length ? { ownedPaths } : {}), ...(firstMessage ? { firstMessage } : {}), ...(profileId ? { profileId } : {}), ...(options ? { options } : {}), ...(contextBasis ? { contextBasis } : {}), dependsOn: original.dependsOn, ...(executionPermission ? { executionPermission } : {}), ...(executionPermission && original.networkAccess ? { networkAccess: true } : {}) });
+      kept.push({ key: original.key, title, workspaceId, ...(lead || leadBotId ? { lead: true } : {}), ...(leadBotId ? { leadBotId } : {}), ...(description ? { description } : {}), ...(completionCriteria ? { completionCriteria } : {}), ...(execution ? { execution } : {}), ...(phase ? { phase } : {}), ...(ownedPaths?.length ? { ownedPaths } : {}), ...(firstMessage ? { firstMessage } : {}), ...(profileId ? { profileId } : {}), ...(options ? { options } : {}), ...(contextBasis ? { contextBasis } : {}), dependsOn: original.dependsOn, ...(executionPermission ? { executionPermission } : {}), ...(executionPermission && original.networkAccess ? { networkAccess: true } : {}), ...(routeKey && !lead && !leadBotId ? { routeKey } : {}), ...(original.holderBotId && !lead && !leadBotId && profileId === original.profileId ? { holderBotId: original.holderBotId, holderReason: original.holderReason, ...(original.holderSource ? { holderSource: original.holderSource } : {}) } : {}), ...(original.routeBotDeclined && routeKey && !lead && !leadBotId ? { routeBotDeclined: original.routeBotDeclined, holderReason: original.holderReason } : {}) });
     }
     if (!kept.length) throw new HostError("bad_request", "keep at least one task, or dismiss the proposal");
     checkKeys(kept, this.topicPrerequisites(plan.topicId));
@@ -333,12 +396,26 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "sessions"
       if (t.execution?.kind === "worktree") this.worktrees.checkBase(t.workspaceId, t.execution.baseCommit);
       if (t.completionCriteria && taskDescription(t).length > TASK_DESCRIPTION_MAX) throw new HostError("bad_request", `任务说明和完成标准合计不得超过 ${TASK_DESCRIPTION_MAX} 字符。`);
     }
-    this.checkOwnership(manager ?? null, topicId, plane, kept);
+    // The named holders as the Bots are now: a Bot switched off or moved to another channel since the proposal is refused.
+    const holders = new Map<string, TaskExecutor>();
+    for (const t of kept) if (t.holderBotId) {
+      const executor = await this.holderExecutor(t.holderBotId, { workspaceId: t.workspaceId, managerTaskId: manager?.id ?? null, executionPermission: t.executionPermission, networkAccess: t.networkAccess }, t.holderSource ?? "lead");
+      if (executor.profileId !== t.profileId) throw new HostError("conflict", `Bot「${executor.bot.name}」的模型渠道已变更，请重新派工。`);
+      holders.set(t.key, { ...executor, ...(t.holderReason ? { reason: t.holderReason } : {}) });
+    }
     if (manager) this.f.topics.leadTopicTitle(manager.id, plan.topicTitle);
     const made: Array<{ key: string; task: Task }> = [];
     let sparseAdded: string[] = [];
     // No runtime await inside: topic binding, cards, tasks and start receipts commit or roll back together.
     const accepted = this.host.transaction(() => {
+      // Permission lookup yielded to other proposals. Replay the winner before writing cards or checking their paths.
+      if (holders.size) {
+        const liveTopicId = manager ? this.requireTask(manager.id).topicId : topicId;
+        const previous = this.previousOperation(plan.operationId, plan.requestKey, plan.fromSessionId, plan.fromTaskId, liveTopicId);
+        if (previous?.state === "accepted") return previous;
+        if (liveTopicId !== topicId) throw new HostError("conflict", "提案期间专题已变化，请重新核对后提案。");
+      }
+      this.checkOwnership(manager ?? null, topicId, plane, kept);
       if (manager) {
         if (returnedToCaller) this.assertLead(plan.fromSessionId, manager.id, term ?? undefined);
         topicId = this.f.topics.ensureLeadTopic(manager.id, plan.topicTitle).id;
@@ -365,8 +442,20 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "sessions"
           ...(description ? { description } : {}),
           column: "todo",
           ...(t.firstMessage ? { firstMessage: t.firstMessage } : {}),
-        }, t.leadBotId ? (created) => this.appointPlannedLead!(created, t.leadBotId!, plan.id, t.key, run) : undefined, plane?.plan_hash);
+        }, (created) => {
+          if (t.leadBotId) this.appointPlannedLead!(created, t.leadBotId, plan.id, t.key, run);
+          else if (t.routeKey) setTaskDispatchRoute(this.store, created.id, t.routeKey, t.routeBotDeclined ? t.holderReason : undefined);
+        }, plane?.plan_hash);
         if (t.executionPermission) setTaskExecutionPermission(this.store, task.id, t.executionPermission);
+        const holder = holders.get(t.key);
+        if (holder) {
+          const bot = enabledExecutorBot(this.store, holder.bot.id);
+          const refusal = workspaceBotRefusal(this.store, task.workspaceId, holder.bot.id, bot.name);
+          if (refusal) throw new HostError("bad_request", refusal);
+          if (bot.profileId !== holder.profileId) throw new HostError("conflict", "持卡 Bot 的渠道已变化，请重新派工。");
+          assertHolderOffChain(this.store, manager?.id, holder.bot.id);
+          saveTaskExecutor(this.store, task.id, holder);
+        }
         if (t.networkAccess && manager) setTaskExecutionNetworkAccess(this.store, task.id, manager.id);
         if (t.phase || t.ownedPaths?.length) setTaskOwnership(this.store, task.id, { ...(t.phase ? { phase: t.phase } : {}), ...(t.ownedPaths?.length ? { ownedPaths: t.ownedPaths } : {}) });
         if (t.contextBasis) this.f.sharedContext.apply(plan.fromSessionId, { ...t.contextBasis, taskIds: [task.id] });
@@ -403,6 +492,7 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "sessions"
       }
       return saved;
     });
+    if (!made.length) return accepted;
     if (manager) this.host.dispatchTiming.log("proposal-committed", { planId: plan.id, taskId: manager.id, termId: term?.termId, sessionId: plan.fromSessionId, taskCount: made.length });
     const finish = async () => {
       // Paths this dispatch added to the job's sparse tree: prepare applies them (and every card's start retries a failure).
@@ -605,12 +695,15 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "sessions"
     return running;
   }
 
-  private async startPending(entry: PendingStart): Promise<void> {
-    const { taskId, planId } = entry;
+  private async startPending(queued: PendingStart): Promise<void> {
+    const { taskId, planId } = queued;
     // A relay or explicit session creation can precede this scan without having saved a row yet.
     while (!this.stopped && this.f.tasks.hasStartingSession(taskId)) await this.f.tasks.waitForSessionStarts(taskId);
-    if (this.stopped || this.pending()[taskId]?.planId !== planId) return;
+    const initial = this.pending()[taskId];
+    if (this.stopped || !initial || initial.planId !== planId) return;
+    let entry = initial;
     let task = this.store.getTask(taskId);
+    if (task?.holderSwitch?.state === "waiting") return;
     const existing = this.store.listSessions({ taskId });
     // Historic anonymous leads can still use their saved instructions when someone appoints a Bot.
     if (task?.lead && !entry.localLead) return;
@@ -634,9 +727,13 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "sessions"
     try {
       const treeStart = performance.now();
       const checkout = await this.worktrees.prepare(taskId);
-      if (this.stopped || this.pending()[taskId]?.planId !== planId) return;
+      // Changing holder keeps the plan id. Use the channel and options committed while Git was preparing the checkout.
+      const current = this.pending()[taskId];
+      if (this.stopped || !current || current.planId !== planId || current.starting || current.error) return;
+      entry = current;
       const checkoutReadyAt = new Date().toISOString(), checkoutMs = Math.round(performance.now() - treeStart);
       task = this.store.getTask(taskId);
+      if (task?.holderSwitch?.state === "waiting") return;
       if (!this.validStart(entry, task)) { this.dropPending(taskId); return; }
       if (this.pausedStart(entry) || task.column !== "todo" || this.f.tasks.hasStartingSession(taskId)) return;
       const sessions = this.store.listSessions({ taskId });
@@ -685,6 +782,12 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "sessions"
       });
     } catch (error) {
       stopTiming?.();
+      // A failed checkout must not overwrite a concurrent retarget with its stale entry either.
+      if (!dispatchText) {
+        const current = this.pending()[taskId];
+        if (!current || current.planId !== planId || this.store.getTask(taskId)?.holderSwitch?.state === "waiting") return;
+        entry = current;
+      }
       // A runtime failure can happen after the session was saved. Never silently make another one.
       if (this.store.listSessions({ taskId }).some((s) => this.store.hasWorkInput(s.id))) this.dropPending(taskId);
       else if (error instanceof Error && error.message === START_HELD) {
@@ -700,6 +803,19 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "sessions"
       } else this.startFailed(entry, String(error));
     }
   }
+
+  /**
+   * 换持卡人 on a card still waiting in the start queue (Bot 持卡 step 2): it starts with the new holder's channel and
+   * options. The dispatch permission still applies at start. False when the card is not queued or already starting.
+   */
+  retargetPending(taskId: Id, profileId: Id, options: PendingStart["options"]): boolean {
+    const entry = this.pending()[taskId];
+    if (!entry || entry.starting) return false;
+    this.store.setKv(STARTS_KEY, JSON.stringify({ ...this.pending(), [taskId]: { ...entry, profileId, options } }));
+    return true;
+  }
+
+  isPending(taskId: Id): boolean { return !!this.pending()[taskId]; }
 
   private dropPending(taskId: Id): void {
     const pending = this.pending();

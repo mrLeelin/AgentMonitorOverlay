@@ -663,6 +663,45 @@ describe("task plans (拆任务提案)", () => {
     expect(switched).toMatchObject({ profileId: "p-ds", options: { model: "ds-model" } });
   });
 
+  it("records the dispatch route on routed execution cards and their deliveries, never on a Bot lead (Bot 持卡, 2026-12-11)", async () => {
+    service.config.updateSettings({ routingConfig: {
+      behaviors: [{ id: "beh-code", key: "code", name: "常规开发", description: "功能实现" }],
+      groups: [{ id: "grp", name: "路线记录", lanes: [
+        { id: "lane-code", profileId: "p-ds", model: null, behaviorIds: ["beh-code"] },
+        { id: "lane-fb", profileId: "p-gpt", model: null, isFallback: true, behaviorIds: [] },
+      ] }],
+      defaultGroupId: "grp",
+    } });
+    const bot = service.bots.save({ name: "资源机器人", purpose: "协调和验收资源", memory: "", workspaceId: alpha.id, profileId: "p-ds", enabled: true });
+    const plan = await service.taskPlans.propose(leadSession.id, { summary: "按路线派工", tasks: [
+      { key: "dev", title: "实现", route: "code", firstMessage: "开始开发" },
+      { key: "other", title: "兜底", route: "fallback", firstMessage: "兜底处理" },
+      { key: "art", title: "资源负责人", leadBotId: bot.id, route: "code", firstMessage: "组织资源制作" },
+    ] }, { deferStart: true });
+    expect(plan.tasks.map((t) => t.routeKey)).toEqual(["beh-code", "fallback", undefined]);
+    const [dev, other, art] = plan.created!.map(({ taskId }) => taskId) as [string, string, string];
+    expect(store.getKv(`task.dispatch-route:${dev}`)?.value).toBe("beh-code");
+    expect(store.getKv(`task.dispatch-route:${other}`)?.value).toBe("fallback");
+    expect(store.getKv(`task.dispatch-route:${art}`)).toBeUndefined();
+    const owner = store.createSession({ taskId: dev, topicId: null, parentId: null, kind: "main", runtime: "codex", profileId: "p-ds", workspaceId: alpha.id, title: "", status: "idle", writer: "workbench", runtimeRef: "thr-dev" });
+    const result = service.orchestration.submit(owner.id, "实现完成", "验证通过", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }] });
+    expect(result).toMatchObject({ routeKey: "beh-code", profileId: "p-ds", model: "ds-model" });
+  });
+
+  it("drops a proposal's route when the person picks another channel, and keeps it otherwise (Bot 持卡, 2026-12-11)", async () => {
+    const at = new Date().toISOString();
+    const plan = { id: "plan-routed", topicId: topic.id, fromSessionId: leadSession.id, fromTaskId: leadTask.id, summary: "按路线派工", state: "open" as const, createdAt: at, decidedAt: null, tasks: [
+      { key: "keep", title: "沿用渠道", workspaceId: alpha.id, profileId: "p-ds", routeKey: "beh-code", dependsOn: [] },
+      { key: "switch", title: "换渠道", workspaceId: alpha.id, profileId: "p-ds", routeKey: "beh-code", dependsOn: [] },
+    ] };
+    store.putTaskPlan(plan);
+    const accepted = await service.taskPlans.accept(plan.id, { run: false, tasks: plan.tasks.map((t) => (t.key === "switch" ? { ...t, profileId: "p-gpt" } : t)) });
+    expect(accepted.tasks.map((t) => [t.key, t.routeKey])).toEqual([["keep", "beh-code"], ["switch", undefined]]);
+    const id = (key: string) => accepted.created!.find((c) => c.key === key)!.taskId;
+    expect(store.getKv(`task.dispatch-route:${id("keep")}`)?.value).toBe("beh-code");
+    expect(store.getKv(`task.dispatch-route:${id("switch")}`)).toBeUndefined();
+  });
+
   it("keeps a dependent card waiting for its prerequisites and reports if its assigned channel is gone at start", async () => {
     const plan = await service.taskPlans.propose(leadSession.id, { summary: "先分析再执行", tasks: [
       { key: "analysis", title: "分析", firstMessage: "读取资料" },

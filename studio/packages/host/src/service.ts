@@ -278,6 +278,9 @@ export class HostService extends EventEmitter<HostServiceEvents> {
     this.orchestration.assertLeadTreeEvidence = (task, worktrees) => this.taskPlans.worktrees.assertLeadTreeEvidence(task, worktrees);
     this.orchestration.assertSharedUnityAcceptance = (taskId, result) => this.teamTasks.planeBots.assertSharedUnityAcceptance(taskId, result);
     this.orchestration.queuePlaneReturn = (taskId, resultId) => this.teamTasks.planeBots.queueEngineeringReturn(taskId, resultId);
+    this.orchestration.receivedBotReply = (sessionId, requestId) => this.bots.receivedReply(sessionId, requestId);
+    this.orchestration.lessonsAccepted = (task, result) => this.bots.acceptedLessons(task, result);
+    this.orchestration.deliveryReviewed = (task, result) => this.bots.stats.record(task, result);
     this.teamTasks.planeBots.reclaimExecution = (scope, result, eligible) => this.taskPlans.worktrees.reclaimPlaneExecution(scope, result, eligible);
     this.teamTasks.planeBots.restoreExecution = (scope, result) => this.taskPlans.worktrees.restorePlaneExecution(scope, result);
     this.topics.restorePlaneWorktrees = (topicId) => this.teamTasks.planeBots.restoreTopicWorktrees(topicId);
@@ -303,6 +306,7 @@ export class HostService extends EventEmitter<HostServiceEvents> {
       }
     });
     this.tasks.leadHandoffsUnblocked = () => { void this.botLeads.flush(); };
+    this.tasks.pendingProfileId = (taskId) => this.taskPlans.pendingProfileId(taskId);
     this.tasks.prepareWorktree = (taskId, beforeAllocate) => this.taskPlans.worktrees.prepare(taskId, beforeAllocate);
     this.tasks.startLeadTree = (rootId, useTree, baseCommit) => this.taskPlans.worktrees.startLeadTree(rootId, useTree, baseCommit);
     this.tasks.moveLeadHome = (rootId) => this.taskPlans.worktrees.moveLeadHome(rootId);

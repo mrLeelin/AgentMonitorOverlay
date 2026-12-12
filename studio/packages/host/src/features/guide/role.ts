@@ -69,6 +69,9 @@ function cardOf(service: CardHost, f: RoleFacts): string {
     if (plane) lines.push(`- ${plane}`);
     const manager = f.task.managerTaskId ? service.store.getTask(f.task.managerTaskId) : null;
     lines.push(`- 直属主控：${manager ? `${taskName(manager)}（${manager.id}）` : "未分配；同专题和画布位置不代表归属"}`);
+    // Bot 持卡 step 5b (2026-12-11): a held card's delivery may carry what the Bot learned; see plans/bot-card-holder.md.
+    const holder = service.botLeads.cardHolder(f.task.id);
+    if (holder) lines.push(`- 持卡人：${holder.name}（Bot）。提交交付时可在 task_submit_result 的 lessons 里附上这次学到的：project 写只适用于这个工程的（路径、命令、约定、坑），验收后记进你在这个工程的笔记；general 写跨工程都成立的，等人确认后才进记忆。没有就不填，交付里已写的不必重复。`);
     const root = managementRoot(service.store.listTasks(), f.task.id);
     if (!root && isPlaneBotWorker(service.store, f.task.id)) lines.push("- 工单执行任务：完成后调用 task_submit_result 提交摘要和验证证据，等待用户在 Studio 验收。验收通过后由 Studio 提交原单验收。");
     if (root) {
@@ -92,6 +95,13 @@ function cardOf(service: CardHost, f: RoleFacts): string {
         lines.push(`- 可选中控（派工时用对应的 leadBotId，需要刷新时用 task_lead_bots）${candidates.length ? "：" : "：当前没有可任命的机器人。"}`);
         for (const { id, name, purpose } of candidates.slice(0, 8)) lines.push(`  - ${id} · ${oneLine(name, 120)} · ${oneLine(purpose, 80)}`);
         if (candidates.length > 8) lines.push(`  共 ${candidates.length} 个，完整名单见 task_lead_bots。`);
+      }
+      if (f.role === "lead") {
+        // Bot 持卡 step 3 (2026-12-11): the lead names an execution card's holder with holderBotId + holderReason.
+        const holders = service.botLeads.holderCandidates(f.task.id);
+        lines.push(`- 执行卡可交给 Bot 持有：派工填 holderBotId 和 holderReason（为什么选它，会显示在卡上），不填 model，用 Bot 自己的模型；换持卡人用 task_holder_set。先用 task_bots 核对能不能接、它手上有哪些卡${holders.length ? "。可选 Bot：" : "。当前没有可用的 Bot，执行卡照常不填。"}`);
+        for (const { id, name, purpose } of holders.slice(0, 8)) lines.push(`  - ${id} · ${oneLine(name, 120)} · ${oneLine(purpose, 80)}`);
+        if (holders.length > 8) lines.push(`  共 ${holders.length} 个，完整名单见 task_bots。`);
       }
       if (f.task.lead) lines.push("- 执行卡验收通过后留在「完成」。归档由用户在 Studio 操作，可以单独归档卡片或随专题一起归档。", f.task.managerTaskId ? "- 汇总交付提交给直属主控，等待直属主控验收或退回；二级主控不能自行验收。" : "- 最终交付提交给用户：task_submit_result 后保持待审阅，等待用户在 Studio「交付与验收」中明确验收或退回。不能自行 task_review_result 验收，也不能用 task_update 标记完成。");
       if (f.task.lead) lines.push("- 派工后如果没有其他独立工作，结束当前回合，不要 sleep 或轮询等待；下级交付和业务问题会经收件箱自动唤醒你。主控的普通进度回复不会自动唤醒上级，需要上级处理时用 decision_request 提出业务问题、task_submit_result 提交正式交付，或 task_message 主动传话。收到截断提示时用 task_read_reply 分页读取完整回复。");
@@ -141,7 +151,7 @@ function cardOf(service: CardHost, f: RoleFacts): string {
     lines.push(`- ${LEAD_DISPATCH_GUIDANCE}`);
     if (routingGroup) {
       const scope = f.task ? planeManagedScope(service.store, f.task.id) : undefined;
-      lines.push(...formatLeadRoutingGuide(service, routingGroup, !!scope && usesPlaneSharedUnity(service.store, scope)));
+      lines.push(...formatLeadRoutingGuide(service, routingGroup, !!scope && usesPlaneSharedUnity(service.store, scope), f.task?.workspaceId));
     }
   }
   // 设置 → 子会话 (2026-10-26): what the person wrote about models as sub-sessions, where this session may start some

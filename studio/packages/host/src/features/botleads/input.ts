@@ -12,6 +12,7 @@ function userSource(value: unknown): BotLeadUserSource {
     case "manual": return { kind: "manual" };
     case "bot-request": return { kind: "bot-request", requestId: id(source.requestId, "requestId") };
     case "user-message": return { kind: "user-message", sessionId: id(source.sessionId, "sessionId"), messageId: id(source.messageId, "messageId") };
+    case "bot-proposal": return { kind: "bot-proposal", proposalId: id(source.proposalId, "proposalId") };
     default: throw new HostError("bad_request", "请选择本机用户操作的有效来源。");
   }
 }

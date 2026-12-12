@@ -45,6 +45,40 @@ export function taskPlansTools({ service, caller }: ToolContext): AmoTool[] {
       run: () => answer(() => service.botLeads.choices(caller?.sessionId ?? "")),
     },
     {
+      name: "task_bots",
+      title: "可持卡的 Bot",
+      description: "Bots that could hold an execution card (Bot 持卡): each with its purpose, skill names and model, canHold with the reason when not (disabled, a lead on the card's management chain, a channel that cannot keep the card's permission or network grant, a Bot not on the project's 可接卡 list), its unfinished cards in the same topic or project, and deliveries: how often its execution-card deliveries in that project were accepted or returned by their reviewer, per channel/model and route (absent before its first review there). alreadyWorking appears only when one of those cards' ownedPaths meets this card's. Give taskId for an existing card (before task_holder_set), or the planned card's project, permission, networkAccess and ownedPaths (before task_plan_propose with holderBotId). Choosing is yours; the Host only refuses Bots that cannot hold it.",
+      inputSchema: {
+        taskId: z.string().optional().describe("An existing execution card of your topic."),
+        project: z.string().optional().describe("A planned card's project (id or name), default yours."),
+        permission: z.enum(TASK_PLAN_EXECUTION_PERMISSIONS).optional().describe("A planned card's grant (default read-only)."),
+        networkAccess: z.boolean().optional(),
+        ownedPaths: z.array(z.string()).max(100).optional(),
+      },
+      readOnly: true, autoApprove: true,
+      run: async (args) => {
+        try { return json(await service.botLeads.holderChoices(caller?.sessionId ?? "", args)); } catch (error) {
+          if (error instanceof HostError) return fail(error.message);
+          throw error;
+        }
+      },
+    },
+    {
+      name: "task_holder_set",
+      title: "换执行卡的持卡 Bot",
+      description: "Direct manager only: change which Bot holds one of your execution cards (botId), or take the Bot off (botId null: later sessions use only a model). reason is required and shows on the card. Like the person's 换持卡人 in Studio: it waits for the card's turn and open questions to end, then archives the old sessions; a card in progress restarts with the new Bot and a handoff (summary goes into it), a waiting card only changes hands. Cards in review or done cannot change holder. Check candidates with task_bots first. Keep operationId for a retry; cancel: true withdraws a switch still waiting.",
+      inputSchema: {
+        taskId: z.string(),
+        botId: z.string().nullable().optional(),
+        reason: z.string().max(500).optional(),
+        summary: z.string().max(8000).optional(),
+        operationId: z.string().min(1).max(200).optional(),
+        cancel: z.boolean().optional(),
+      },
+      readOnly: false, autoApprove: true,
+      run: (args) => writeAsync(caller, (c) => service.botLeads.leadHolderSet(c.sessionId, args)),
+    },
+    {
       name: "task_plan_propose",
       title: "拆任务提案",
       description: `主控 splits work into managed tasks (at most ${TASK_PLAN_MAX_TASKS}) without repeated human confirmation. The accepted receipt returns created task ids once filed; sessions start in the background when their conditions are met. Give summary with the concrete goal; topicTitle names the object plus goal/deliverable for a new topic. Existing topics stay bound to their current tasks. The lead, children and same-topic management ancestors receive missing canvas cards, preserving existing layout; management lines derive from ownership, never invented dependencies. Identical parameters retried in the same actual turn return the existing proposal and created ids, including after restart. A new turn may dispatch identical work again. Optional operationKey explicitly identifies one operation across turns; keep it and the parameters for a retry, use a new key for new work. Reusing a key with changed parameters is refused. Without a recorded turn or operationKey, legacy calls remain separate requests. A topic session without a lead still proposes for the person to confirm. Per task: key, title, project (default yours), description, firstMessage (enough to work independently), leadBotId (from eligible middle leads in your role card, or task_lead_bots to refresh), route (required for execution cards when a 主控派工组 is active; omit model), model, effort (used only when no routing group is active), contextBasis ({contextId,version}, explicit frozen shared requirement; omitted stays unbound), dependsOn (keys of this proposal, or ids of live tasks of your topic, that must finish first: a managed one accepted by its own direct manager, one without a manager done; they become the topic's dependency lines, and removing a line releases the wait). Dependent tasks retain their specified version while queued.`,
@@ -61,6 +95,8 @@ export function taskPlansTools({ service, caller }: ToolContext): AmoTool[] {
             completionCriteria: z.string().describe("Observable completion conditions from the request that this task owns, one per line. Match the delivery's acceptanceChecks to these conditions.").optional(),
             lead: z.boolean().describe("Set true to create a read-only middle lead. With no leadBotId the new lead uses the specified model channel or inherits the caller's channel and model.").optional(),
             leadBotId: z.string().describe("Optional Bot appointment for this middle lead. Get eligible IDs from task_lead_bots.").optional(),
+            holderBotId: z.string().nullable().describe("Optional Bot to hold this execution card (see task_bots): the card runs on that Bot's own model and effort, so omit model and effort; with a 主控派工组 still give route. Requires holderReason. A route handed to a Bot (your role card shows → 交给 Bot) puts that Bot on the card without this field; name another Bot here to switch, or pass null to keep Bots off the card and run it on the group's fallback lane (both need holderReason).").optional(),
+            holderReason: z.string().max(500).describe("Why this Bot (or, with holderBotId null, why not the route's Bot), in one sentence; shown on the card. Required with holderBotId.").optional(),
             firstMessage: z.string().describe("Brief actionable assignment: goal, scope, decisions this task must inherit and how to verify. Studio attaches references to accepted dependencies. Put detailed requirements in description and completionCriteria once; the worker can read them with task_get(section=description).").optional(),
             route: z.string().describe("Required for execution cards when your role card lists a 主控派工组 (routing group): pass the matching behavior route key (or \"fallback\" when no behavior matches), and omit model. Host fills the configured channel, model, effort and Fast. When a shared Unity job refuses the configured channel, keep the task's classification and ask the user to confirm before adjusting.").optional(),
             model: z.string().describe("For a local middle lead or an execution card without a 主控派工组, use the channel-id/model-id reference from task_plan_models. A local middle lead inherits the caller's channel and model when omitted. For an execution card with a routing group, omit model; the selected route supplies it.").optional(),
@@ -83,8 +119,8 @@ export function taskPlansTools({ service, caller }: ToolContext): AmoTool[] {
           const plan = await service.taskPlans.propose(c.sessionId, args, { deferStart: true });
           if (plan.state === "accepted") service.dispatchTiming.log("proposal-reply-ready", { planId: plan.id, taskId: plan.fromTaskId,
             sessionId: c.sessionId, requestedAt, decidedAt: plan.decidedAt, elapsedMs: Math.round(performance.now() - started) });
-          const assignments = plan.tasks.filter((task) => !task.lead).map(({ key, profileId, options, phase, ownedPaths, networkAccess }) =>
-            ({ key, profileId, model: options?.model, effort: options?.effort, permission: options?.permission, ...(networkAccess ? { networkAccess } : {}), ...(phase ? { phase } : {}), ...(ownedPaths?.length ? { ownedPaths } : {}) }));
+          const assignments = plan.tasks.filter((task) => !task.lead).map(({ key, profileId, options, phase, ownedPaths, networkAccess, holderBotId, holderSource }) =>
+            ({ key, profileId, model: options?.model, effort: options?.effort, permission: options?.permission, ...(holderBotId ? { holderBotId, ...(holderSource ? { holderSource } : {}) } : {}), ...(networkAccess ? { networkAccess } : {}), ...(phase ? { phase } : {}), ...(ownedPaths?.length ? { ownedPaths } : {}) }));
           const warnings = plan.state === "accepted" ? service.taskPlans.dispatchWarnings(plan) : [];
           return {
             proposalId: plan.id,

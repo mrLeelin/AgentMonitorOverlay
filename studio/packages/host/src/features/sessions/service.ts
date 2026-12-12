@@ -14,11 +14,10 @@ import { newId } from "../../store/store.js";
 import type { ContextBreakdown, SessionContextUsage, SessionForkOptions, SessionForkRequest, SessionGoalState, SessionGoalUpdate } from "@amo-studio/protocol";
 import { createForkWorktree, forkGitOptions, resolveLocalBranch } from "./fork-worktree.js";
 import { DIRECT_WORKTREE_PREFIX, recordedWorktrees, releaseDirectWorktree, rememberDirectWorktree, worktreeId } from "../worktrees/registry.js";
-import { SESSION_WORKTREE_SWITCH_PREFIX } from "../../store/kv-keys.js";
-import { resolveProjectWorktreeSettings } from "../worktrees/settings.js";
+import { SESSION_WORKTREE_SWITCH_PREFIX } from "../../store/kv-keys.js";import { resolveProjectWorktreeSettings } from "../worktrees/settings.js";
 import { planeManagedScope, planeSelfTestTask, planeSharedUnityWorker, usesPlaneLeadTree } from "../../store/plane-bot.js";
 import { keptInPlace, leadPolicyRoot, usesLeadTree } from "../../store/lead-tree.js";
-import { assertBotTaskEnabled, isBotHome, isBotTask, taskExecutor } from "../bots/data.js";
+import { assertBotTaskEnabled, isBotHome, isBotTask, recordModelOverride, taskExecutor } from "../bots/data.js";
 import { hasLeadAppointment } from "../../core/bot-lead-access.js";
 import { dispatchPermissionId, supportsDispatchPermission } from "../../runtime/choices.js";
 import { taskExecutionNetworkAccess, taskExecutionPermission } from "../../store/task-execution-permission.js";
@@ -137,13 +136,28 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
       else if (p.fast === null) delete next.fast;
       else throw new HostError("bad_request", "fast must be true, false or null");
     }
+    // A Fast or permission edit may repeat the model fields, including defaults filled in when the session started.
+    const changedModel = next.model !== s.options.model || next.effort !== s.options.effort;
     // While awaiting a cross-runtime handoff, the target runtime has not started yet; save options directly.
     if (s.pendingHandoff && !s.runtimeRef) {
       const updated = this.store.updateSession(sessionId, { options: next });
       this.publish({ type: "session.upserted", session: updated });
+      if (changedModel) this.rememberHolderModel(updated, s.options);
       return Promise.resolve(updated);
     }
-    return this.wrap(() => this.runtime.setOptions(sessionId, next));
+    return this.wrap(async () => {
+      const updated = await this.runtime.setOptions(sessionId, next);
+      if (changedModel) this.rememberHolderModel(updated, s.options);
+      return updated;
+    });
+  }
+
+  /** A held card's main session got a new model or effort: the card keeps it, marked 人工改 (Bot 持卡 step 2). */
+  private rememberHolderModel(session: Session, previous: SessionOptions): void {
+    if (!session.taskId || session.parentId || this.store.getTask(session.taskId)?.lead) return;
+    if (!recordModelOverride(this.store, session.taskId, session.options, previous)) return;
+    const task = this.store.getTask(session.taskId);
+    if (task) this.publish({ type: "task.upserted", task });
   }
 
   async resolveDispatchPermission(profileId: Id, scope: TaskPlanExecutionPermission): Promise<string> {
