@@ -11,6 +11,10 @@ const text = z.string().trim().min(1).max(TASK_DESCRIPTION_MAX);
 const target = z.object({ taskId: z.string(), title: z.string(), before: z.string() });
 const base = { workspaceId: z.string(), state: z.enum(["pending", "approved", "rejected", "revoked"]) };
 export const operationSchema = z.discriminatedUnion("kind", [
+  z.object({ ...base, kind: z.literal("markdown-write"), title: z.string(), root: z.string(), version: z.string().nullable(), body: z.string().min(1).max(24000) }),
+  z.object({ ...base, kind: z.literal("bot-consult"), title: z.string(), root: z.string(), question: z.string(),
+    peers: z.array(z.object({ id: z.string(), name: z.string(), profileId: z.string() })).min(1).max(3),
+    document: z.object({ path: z.string(), version: z.string() }).optional(), attempted: z.boolean().optional() }),
   z.object({ ...base, kind: z.literal("topic-create"), title, description: text.optional() }),
   z.object({ ...base, kind: z.literal("task-create"), title, description: text.optional() }),
   target.extend({ ...base, kind: z.literal("task-edit"), field: z.enum(["title", "description"]), value: text }),
@@ -60,6 +64,8 @@ export function mentionedWorkspaces(workspaces: readonly Workspace[], text: stri
 
 export function operationPreview(operation: ChatOperation): string {
   switch (operation.kind) {
+    case "markdown-write": return (operation.version === null ? "新建文档" : "替换全文") + "：\n" + operation.body;
+    case "bot-consult": return "只读咨询：" + operation.question + (operation.document ? "\n附带本地文档全文：" + operation.document.path : "");
     case "topic-create": case "task-create": return operation.description ? `说明：${operation.description}` : "使用此标题创建。";
     case "task-edit": return `${operation.field === "title" ? "标题" : "说明"}：${operation.before || "（空）"} → ${operation.value}`;
     case "task-move": return `${columnLabel[operation.before as TaskColumn] ?? operation.before} → ${columnLabel[operation.column]}`;
@@ -157,6 +163,8 @@ export class GorillaChatActions {
   }
 
   apply(operation: ChatOperation, key: string, source: string): string {
+    if (operation.kind === "bot-consult") return "咨询中断，未能取得完整结果，请重新发起。";
+    if (operation.kind === "markdown-write") throw new HostError("conflict", "请通过主人私聊处理文档。");
     if (operation.kind === "group-send") return "群消息发送请求已确认。";
     if (operation.kind === "task-run") return "本地执行任务已批准。";
     const project = this.host.store.getWorkspace(operation.workspaceId);

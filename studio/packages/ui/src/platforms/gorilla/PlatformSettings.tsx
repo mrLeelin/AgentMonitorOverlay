@@ -22,7 +22,7 @@ export function GorillaPlatformSettings({ link, teamTasksEnabled, target, onConn
 
   return <div className="gorilla-platform" data-testid="gorilla-platform-settings">
     <h3 className="gorilla-platform-title">猩球办公</h3>
-    <div className="gorilla-platform-split">
+    <div className="gorilla-platform-split" data-section={section}>
       <nav className="gorilla-platform-nav" aria-label="猩球办公平台功能">
         <button type="button" aria-pressed={section === "board"} onClick={() => setSection("board")}>
           <IconPlan /><span><strong>团队任务</strong><small>{board?.robot?.name ?? (board?.error ? "连接异常" : board ? "未连接" : "检查中")}</small></span>

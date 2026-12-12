@@ -36,7 +36,7 @@ import { PromptTemplateManager } from "../attach/PromptTemplateDialog.js";
 import { SkillsPage } from "./SkillsPage.js";
 import { BotsPage } from "../bots/BotsPage.js";
 import type { Session } from "@amo-studio/protocol";
-import { IconAgent, IconCheck, IconChevronRight, IconEnvironment, IconPlan, IconSearch, IconShield, IconTerminal, IconX } from "../chat/icons.js";
+import { IconAgent, IconCheck, IconChevronRight, IconEnvironment, IconGlobe, IconPlan, IconSearch, IconShield, IconTerminal, IconX } from "../chat/icons.js";
 import { PageActionsSlot } from "./PageActions.js";
 import { SettingCard, SettingField, SettingSwitch } from "./SettingField.js";
 import { GorillaPlatformSettings } from "../platforms/gorilla/PlatformSettings.js";
@@ -67,7 +67,6 @@ const PAGES = [
   { id: "mcp", group: "tools", layout: "wide", label: "MCP", keywords: "服务 工具 stdio HTTP 本机配置" },
   { id: "skills", group: "tools", layout: "wide", label: "技能展览", keywords: "技能 Skills Agent 全局 项目 发现 来源 目录 Codex Claude ClawHub skills.sh" },
   { id: "bots", group: "tools", layout: "split", label: "Bots", keywords: "Bot 机器人 审核员 主聊天 记忆 技能 共有技能 专用技能 插件 启用 群组 模板 链接 Webhook" },
-  { id: "gorilla", group: "tools", layout: "split", label: "平台接入", keywords: "猩球办公 团队任务 看板 接单 聊天 机器人 配对码 钥匙" },
   { id: "git-editor", group: "tools", layout: "form", label: "Git 编辑器", keywords: "程序 路径 自动 检测 打开方式 Fork Sourcetree" },
   { id: "duty", group: "tools", layout: "wide", label: "值守", keywords: "调度 定时 任务 自动" },
   { id: "network", group: "advanced", layout: "form", label: "网络", keywords: "连接 代理 proxy HTTP SOCKS 连通性" },
@@ -75,6 +74,7 @@ const PAGES = [
   { id: "experimental", group: "advanced", layout: "form", label: "测试功能", keywords: "实验 开关 开发 界面 dev UI" },
   { id: "data", group: "maintenance", layout: "wide", label: "数据管理", keywords: "归档 恢复 删除 清理 自动删除 保留天数" },
   { id: "worktrees", group: "maintenance", layout: "wide", label: "工作树管理", keywords: "Git worktree 工作树设置 位置 远程分支 子模块 分支命名 前缀 自动清理 释放时间 目录 占用 删除 工单 回收" },
+  { id: "gorilla", group: null, layout: "split", label: "平台接入", keywords: "猩球办公 团队任务 看板 接单 聊天 机器人 配对码 钥匙" },
   { id: "maintenance", group: "maintenance", layout: "form", label: "维护", keywords: "版本 运行方式 终端 CLI 更新 安装 Claude Codex Pi" },
 ] as const;
 export type SettingsPage = (typeof PAGES)[number]["id"];
@@ -99,7 +99,6 @@ const INTROS: Partial<Record<SettingsPage, string>> = {
 // The page and expanded groups last open, for the next time 设置 opens in this window.
 let lastPage: SettingsPage = "ui";
 let lastExpanded: ReadonlySet<SettingsGroup> = new Set(GROUPS.map((g) => g.id));
-const groupFor = (page: SettingsPage): SettingsGroup => PAGES.find((p) => p.id === page)!.group;
 const pageMeta = (page: SettingsPage) => PAGES.find((p) => p.id === page)!;
 
 /** Find a matching keyword badge when a search hits a page's keywords rather than its title. */
@@ -116,7 +115,8 @@ export function SettingsDialog({ link, state, settings, page: startPage, startBo
   const [selectedPage, setPage] = useState<SettingsPage>(startPage ?? lastPage);
   const [expanded, setExpanded] = useState<Set<SettingsGroup>>(() => {
     const next = new Set(lastExpanded);
-    if (startPage) next.add(groupFor(startPage));
+    const group = startPage && pageMeta(startPage).group;
+    if (group) next.add(group);
     return next;
   });
   const [search, setSearch] = useState("");
@@ -124,11 +124,11 @@ export function SettingsDialog({ link, state, settings, page: startPage, startBo
   const [searchPage, setSearchPage] = useState<SettingsPage | null>(null);
   const terms = search.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const searching = terms.length > 0;
-  const pages = PAGES.filter((p) => terms.every((term) => `${GROUPS.find((g) => g.id === p.group)!.label} ${p.label} ${p.keywords}`.toLowerCase().includes(term)));
+  const pages = PAGES.filter((p) => terms.every((term) => `${GROUPS.find((g) => g.id === p.group)?.label ?? ""} ${p.label} ${p.keywords}`.toLowerCase().includes(term)));
   // Search previews never overwrite the page/groups to restore when it is cleared.
   const page = searching ? pages.find((p) => p.id === searchPage)?.id ?? pages.find((p) => p.id === selectedPage)?.id ?? pages[0]?.id : selectedPage;
   const activeMeta = page ? pageMeta(page) : null;
-  const activeGroup = activeMeta ? GROUPS.find((g) => g.id === activeMeta.group)! : null;
+  const activeGroup = GROUPS.find((g) => g.id === activeMeta?.group);
   const layout: SettingsLayout = activeMeta?.layout ?? "form";
   const [dir, setDir] = useState(settings?.commonWorkspace?.path ?? "");
   const [busy, setBusy] = useState(false);
@@ -172,12 +172,14 @@ export function SettingsDialog({ link, state, settings, page: startPage, startBo
     if (chosen) setDir(chosen);
   }
 
-  function open(next: SettingsPage) {
-    if (searching) setSearchPage(next);
+  function open(next: SettingsPage, clearSearch = false) {
+    if (clearSearch) { setSearch(""); setSearchPage(null); }
+    if (searching && !clearSearch) setSearchPage(next);
     else {
       setPage(next);
       setExpanded((prev) => {
-        const g = groupFor(next);
+        const g = pageMeta(next).group;
+        if (!g) return prev;
         if (prev.has(g)) return prev;
         const copy = new Set(prev);
         copy.add(g);
@@ -263,7 +265,7 @@ export function SettingsDialog({ link, state, settings, page: startPage, startBo
                     id={`settings-group-${group.id}`}
                     aria-expanded={isOpen}
                     aria-controls={`settings-group-pages-${group.id}`}
-                    data-current={page && groupFor(page) === group.id ? "true" : undefined}
+                    data-current={activeGroup?.id === group.id ? "true" : undefined}
                     onClick={() => toggleGroup(group.id)}
                   >
                     <group.icon />
@@ -301,10 +303,15 @@ export function SettingsDialog({ link, state, settings, page: startPage, startBo
               })}
             </nav>
             <div className="settings-sidebar-foot">
+              <button type="button" id="settings-tab-gorilla" className="settings-foot-btn" aria-controls="settings-page"
+                aria-current={page === "gorilla" ? "page" : undefined} onClick={() => open("gorilla", true)}>
+                <IconGlobe />
+                <span>{pageMeta("gorilla").label}</span>
+              </button>
               <button
                 type="button"
                 className="settings-foot-btn"
-                onClick={() => { setSearch(""); setSearchPage(null); open("maintenance"); }}
+                onClick={() => open("maintenance", true)}
                 title="查看运行方式与 CLI 更新"
               >
                 <span className="settings-foot-dot" aria-hidden="true" />
@@ -312,7 +319,7 @@ export function SettingsDialog({ link, state, settings, page: startPage, startBo
               </button>
             </div>
           </div>
-          <div className="settings-page" id="settings-page" role={page ? "tabpanel" : undefined} aria-labelledby={page ? `settings-tab-${page}` : undefined} key={page}>
+          <div className="settings-page" id="settings-page" role={page === "gorilla" ? "region" : page ? "tabpanel" : undefined} aria-labelledby={page ? `settings-tab-${page}` : undefined} key={page}>
             <header className="settings-page-head">
               <div className="settings-page-titles">
                 {activeGroup && <span className="settings-page-crumb" aria-hidden="true">{activeGroup.label}</span>}

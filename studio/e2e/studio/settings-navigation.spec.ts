@@ -39,8 +39,10 @@ test("settings groups default expanded, allow independent collapse, remember sta
   await search.fill("代理");
   await expect(nav.getByRole("tab")).toHaveCount(1);
   await expect(nav.getByRole("tab", { name: "网络", exact: true })).toHaveAttribute("aria-selected", "true");
+  await search.fill("猩球办公");
+  await expect(dialog.getByRole("heading", { name: "平台接入" })).toBeVisible();
   await search.fill("维护");
-  await expect(nav.getByRole("tab")).toHaveCount(3);
+  await expect(nav.getByRole("tab")).toHaveText(["数据管理", "工作树管理", "维护"]);
   await search.fill("没有这个设置xyz");
   await expect(dialog.getByRole("status")).toContainText("没有匹配的设置");
   await search.press("Escape");
@@ -97,7 +99,7 @@ test("settings reopens the last page and exposes every group's pages", async () 
   const groups = [
     ["通用", ["界面", "外观皮肤", "项目与目录", "便签"]],
     ["模型与会话", ["模型与渠道", "子会话", "主控派工组", "提示词模板", "额度", "用量统计"]],
-    ["工具与自动化", ["MCP", "技能展览", "Bots", "平台接入", "Git 编辑器", "值守"]],
+    ["工具与自动化", ["MCP", "技能展览", "Bots", "Git 编辑器", "值守"]],
     ["高级设置", ["网络", "功能开关", "测试功能"]],
     ["数据与维护", ["数据管理", "工作树管理", "维护"]],
   ] as const;
@@ -105,6 +107,18 @@ test("settings reopens the last page and exposes every group's pages", async () 
     const list = dialog.getByRole("tablist", { name, exact: true });
     await expect(list.getByRole("tab")).toHaveText([...children]);
   }
+  const foot = dialog.locator(".settings-sidebar-foot");
+  await expect(foot.getByRole("button")).toHaveText(["平台接入", "环境与维护"]);
+  const platform = foot.getByRole("button", { name: "平台接入" });
+  const top = await platform.evaluate(el => el.getBoundingClientRect().top);
+  await dialog.locator(".settings-nav").evaluate(el => el.scrollTop = el.scrollHeight);
+  expect(await platform.evaluate(el => el.getBoundingClientRect().top)).toBe(top);
+  await dialog.getByRole("button", { name: "数据与维护" }).click();
+  await platform.click();
+  await expect(platform).toHaveAttribute("aria-current", "page");
+  await expect(dialog.getByRole("button", { name: "数据与维护" })).toHaveAttribute("aria-expanded", "false");
+  await expect(dialog.locator(".settings-page-crumb")).toHaveCount(0);
+  await screenshot(studio.app, "studio", "settings-platform-navigation", page);
   await dialog.getByRole("tab", { name: "MCP", exact: true }).click();
   await dialog.getByRole("button", { name: "关闭设置" }).click();
   await page.getByRole("button", { name: "设置", exact: true }).click();

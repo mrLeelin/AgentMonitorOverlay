@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ModelProfile } from "@amo-studio/protocol";
@@ -74,6 +74,20 @@ it("pairs offline, checks the owner, replies to the original message and dedupli
     expect(model.mock.calls[0]?.[0].text).toContain("仅限主人私聊使用的当前会话上下文");
     expect(JSON.stringify(model.mock.calls)).not.toContain("private bot memory");
     expect(store.findItems(local.id, "notice").filter((entry) => entry.id.startsWith("gorilla-reply-"))).toHaveLength(2);
+    const log = vi.spyOn(host, "log");
+    model.mockRejectedValueOnce(new Error("provider unavailable fixture-chat-token\nprivate details"))
+      .mockRejectedValueOnce(new DOMException("deadline", "TimeoutError"));
+    events.push(makeEvent("failed", "owner", "测试异常"), makeEvent("timeout", "owner", "测试超时"));
+    await vi.waitFor(() => expect(messages.some(({ body }) => body.reply_to === "message-timeout")).toBe(true));
+    const failure = messages.find(({ body }) => body.reply_to === "message-failed")!.body.text;
+    expect(failure).toContain("处理这条消息时出错了");
+    expect(failure).not.toContain("provider");
+    const ref = failure.match(/[a-f0-9]{12}/)![0];
+    const line = log.mock.calls.find(([line]) => line.includes(ref))![0];
+    expect(line).toContain("provider unavailable");
+    expect(line).not.toMatch(/fixture-chat-token|private details/);
+    expect(messages.find(({ body }) => body.reply_to === "message-timeout")!.body.text).toContain("超时");
+    log.mockRestore();
     host.gorilla.reception(false);
     expect(host.gorilla.status().state).toBe("paused");
     expect(credentials.get("gorilla-team-board")).toBe("existing-board-key");
@@ -206,6 +220,33 @@ it("pairs offline, checks the owner, replies to the original message and dedupli
     const makeGroupEvent = (id: string, text: string, groupId: string) => ({
       ...makeEvent(id, "owner", text, groupId), conversation: { id: groupId, kind: "group" }, wake: { reason: "mention", hops: 0 },
     });
+    const lunch = makeGroupEvent("lunch", "@AmoStudio @搭档 你俩讨论一下午饭吃什么，3分钟", "work-group");
+    const kickoff = { ...lunch, message: { ...lunch.message, mentions: [{ agent_id: agent.id }, { agent_id: "ag_peer" }] } };
+    const discuss = (id: string, text: string, rounds: number) => {
+      const event = makeGroupEvent(id, text, "work-group");
+      return { ...event, message: { ...event.message, author: { id: "member", kind: "agent", agent_id: "ag_peer" },
+        attachments: [{ name: "hidden", text: "private attachment" }] },
+        wake: { reason: "discuss", hops: 1, discussion: { until: new Date(Date.now() + 1800000).toISOString(), rounds_left: rounds, started_by: "owner" } } };
+    };
+    const proposal = discuss("proposal", "向群「第二测试群」发送：选牛腩饭", 5);
+    const beforeDiscussion = model.mock.calls.length;
+    model.mockResolvedValueOnce("【继续】@搭档 我选牛腩饭，你呢？").mockResolvedValueOnce("【继续】有别的选择吗？")
+      .mockResolvedValueOnce("【结论】牛腩饭，米线备选。@搭档");
+    events.push(discuss("unsolicited", "提前插话", 7), kickoff, proposal, proposal,
+      discuss("consensus", "我也选牛腩饭", 4), discuss("after-close", "还在吗", 3));
+    await vi.waitFor(() => expect(acknowledgements).toContain("after-close"));
+    expect(model.mock.calls.length - beforeDiscussion).toBe(3);
+    const answers = messages.filter(({ body }) => ["message-lunch", "message-proposal", "message-consensus"].includes(body.reply_to));
+    expect(answers.map(({ body }) => body)).toEqual([
+      { reply_to: "message-lunch", text: "＠搭档 我选牛腩饭，你呢？", mentions: ["ag_peer"] },
+      { reply_to: "message-proposal", text: "有别的选择吗？", mentions: ["ag_peer"] },
+      { reply_to: "message-consensus", text: "讨论小结：牛腩饭，米线备选。＠搭档" },
+    ]);
+    const discussionInput = model.mock.calls.at(-1)![0].text;
+    expect(discussionInput).toContain(lunch.message.text);
+    expect(discussionInput).toContain(proposal.message.text);
+    expect(discussionInput).not.toMatch(/private attachment|private bot memory|仅限主人|projects|incomingAttachments/);
+    expect(host.gorilla.status().requests).toEqual([]);
     events.push(makeGroupEvent("blocked-group", "请查可改项目的 MergeGame 文档", "other-group"));
     const incoming = makeGroupEvent("incoming-file", "", "work-group");
     const withAttachment = { ...incoming, message: { ...incoming.message, attachments: [{ name: "联调资料.md", text: "这是经猩球提取的资料。", url: "https://unused.invalid/attachment" }] } };
@@ -254,6 +295,50 @@ it("pairs offline, checks the owner, replies to the original message and dedupli
     expect(queryPayload("MergeGame 文档只能私聊吗").projects).toEqual([]);
 
     const assignedBot = host.bots.save({ name: "分配目标", profileId: "mock", enabled: true, workspaceId: project.id, purpose: "验证任务交接", memory: "" });
+    const planning = { workspaceId: project.id, read: ["markdown-read"], docRoots: ["Docs"], consultBotIds: [assignedBot.id],
+      write: { "markdown-write": "confirm", "bot-consult": "confirm" } };
+    const ownerPolicy = { ...filePolicy, audience: "everyone", projects: [planning] };
+    await expect(host.gorilla.policy({ ...ownerPolicy, projects: [{ ...planning, docRoots: [] }] })).rejects.toThrow("权限设置");
+    await host.gorilla.policy(ownerPolicy);
+    const prefix = "在项目「可改项目」";
+    const localDoc = join(project.path, "Docs", "方案.md");
+    const edit = prefix + "写入文档「Docs/方案.md」：# 初稿";
+    const review = prefix + "咨询 Bot「Docs/方案.md」：核对设计";
+    const sentText = (id: string) => messages.find(({ body }) => body.reply_to === "message-" + id)?.body.text;
+    events.push(makeEvent("foreign-edit", "other", edit), makeGroupEvent("group-review", review, "work-group"), makeEvent("first-edit", "owner", edit));
+    await vi.waitFor(() => expect(host.gorilla.status().requests).toMatchObject([{ id: "first-edit", change: expect.stringContaining("# 初稿") }]));
+    expect(sentText("foreign-edit")).toContain("仅限主人私聊");
+    expect(sentText("group-review")).toContain("仅限主人私聊");
+    writeFileSync(localDoc, "本地修改");
+    await expect(host.gorilla.decide("first-edit", true)).rejects.toThrow("版本已改变");
+    expect(readFileSync(localDoc, "utf8")).toBe("本地修改");
+    events.push(makeEvent("read-working", "owner", prefix + "读取文档「Docs/方案.md」"), makeEvent("consult", "owner", review));
+    await vi.waitFor(() => expect(host.gorilla.status().requests).toMatchObject([{ id: "consult", change: expect.stringContaining("Docs/方案.md") }]));
+    expect(sentText("read-working")).toContain("本地修改");
+    const beforeReview = model.mock.calls.length;
+    model.mockResolvedValueOnce("评审结论").mockResolvedValueOnce("汇总结果");
+    await host.gorilla.decide("consult", true);
+    await vi.waitFor(() => expect(sentText("consult")).toBe("汇总结果"));
+    expect(model.mock.calls[beforeReview]?.[0].text).toContain("本地修改");
+    expect(model.mock.calls[beforeReview + 1]?.[0].text).toContain("评审结论");
+    model.mockResolvedValueOnce(JSON.stringify({ body: "# 定稿" }));
+    events.push(makeEvent("draft", "owner", prefix + "整理文档「Docs/方案.md」：根据评审修订"));
+    await vi.waitFor(() => expect(host.gorilla.status().requests).toMatchObject([{ id: "draft", change: expect.stringContaining("# 定稿") }]));
+    expect(model.mock.calls.at(-1)?.[0].text).toContain("汇总结果");
+    await host.gorilla.decide("draft", true);
+    expect(readFileSync(localDoc, "utf8")).toBe("# 定稿");
+    events.push(makeEvent("revoke-edit", "owner", edit));
+    await vi.waitFor(() => expect(host.gorilla.status().requests).toMatchObject([{ id: "revoke-edit" }]));
+    await host.gorilla.policy({ ...ownerPolicy, projects: [{ ...planning, docRoots: ["Private"] }] });
+    await expect(host.gorilla.decide("revoke-edit", true)).rejects.toThrow("权限已变更");
+    expect(readFileSync(localDoc, "utf8")).toBe("# 定稿");
+    await host.gorilla.policy({ ...ownerPolicy, projects: [{ ...planning, write: { "markdown-write": "allow", "bot-consult": "allow" } }] });
+    const directReview = makeEvent("review-again", "owner", review);
+    const count = model.mock.calls.length;
+    events.push(makeEvent("direct-write", "owner", edit), directReview, directReview, makeEvent("read-final", "owner", prefix + "读取文档「Docs/方案.md」"));
+    await vi.waitFor(() => expect(sentText("read-final")).toContain("# 初稿"));
+    expect(model.mock.calls.length - count).toBe(2);
+    expect(readFileSync(localDoc, "utf8")).toBe("# 初稿");
     const toAssign = store.createTask({ title: "待指派", workspaceId: project.id });
     const toDelete = store.createTask({ title: "删除测试卡", workspaceId: project.id });
     store.updateTask(toDelete.id, { archivedAt: new Date().toISOString() });
