@@ -29,6 +29,7 @@ export type Block = { start: number; end: number } & (
   | { kind: "heading"; level: number; text: string }
   | { kind: "list"; list: ListNode }
   | { kind: "table"; header: string[]; rows: string[][] }
+  | { kind: "htmlTable"; text: string }
   | { kind: "quote"; text: string }
   | { kind: "paragraph"; text: string }
 );
@@ -74,7 +75,7 @@ function buildList(lines: ListLine[]): ListNode {
   return root;
 }
 
-export function parseBlocks(source: string): Block[] {
+export function parseBlocks(source: string, documentMode = false): Block[] {
   const src = source.replace(/\r\n/g, "\n");
   const lines = src.split("\n");
   const offsets: number[] = [];
@@ -93,7 +94,7 @@ export function parseBlocks(source: string): Block[] {
     para = [];
   };
 
-  for (let i = 0; i < lines.length; i++) {
+  scan: for (let i = 0; i < lines.length; i++) {
     const line = lines[i]!;
     const fence = /^\s*```\s*([\w+#.-]*)\s*$/.exec(line);
     if (fence) {
@@ -105,6 +106,23 @@ export function parseBlocks(source: string): Block[] {
       const last = Math.min(i, lines.length - 1);
       blocks.push({ kind: "code", lang: fence[1] ?? "", text: body.join("\n"), start: offsets[first]!, end: lineEnd(last) });
       continue;
+    }
+    if (documentMode && /^\s*<!--.*-->\s*$/.test(line)) {
+      flush();
+      continue;
+    }
+    if (documentMode && /^\s*<table[\s>]/i.test(line)) {
+      let last = i;
+      while (last < lines.length) {
+        if (last !== i && /^\s*(?:```|<table[\s>])/i.test(lines[last]!)) break;
+        if (/<\/table>\s*$/i.test(lines[last]!)) {
+          flush();
+          blocks.push({ kind: "htmlTable", text: src.slice(offsets[i], lineEnd(last)), start: offsets[i]!, end: lineEnd(last) });
+          i = last;
+          continue scan;
+        }
+        last++;
+      }
     }
     const heading = /^(#{1,6})\s+(.*)$/.exec(line);
     if (heading) {
@@ -183,6 +201,34 @@ const INLINE = /(`[^`]+`)|(\*\*[^*]+\*\*)|(\*[^*\s][^*]*\*)|(!\[[^\]]*\]\([^)\s]
  * task's fetched from its computer); null shows it as a link. Without a provider (a conversation) `![a](b)` stays a link.
  */
 export const MarkdownImages = createContext<((src: string) => string | null) | null>(null);
+
+// Word exports embed HTML tables. Parse in an inert template; never mount its nodes or copy arbitrary attributes.
+function DocumentTable({ text }: { text: string }) {
+  const template = document.createElement("template");
+  template.innerHTML = text;
+  const table = template.content.querySelector("table");
+  if (!table?.rows.length) return <>{text}</>;
+  function content(node: Node): ReactNode {
+    if (node.nodeType === Node.TEXT_NODE) return node.textContent;
+    if (!(node instanceof Element)) return null;
+    switch (node.localName) {
+      case "br": return <br />;
+      case "img": return <InlineImage src={node.getAttribute("src") ?? ""} alt={node.getAttribute("alt") ?? ""} />;
+      case "script": case "style": case "iframe": return null;
+      default: return Array.from(node.childNodes, (child, i) => <Fragment key={i}>{content(child)}</Fragment>);
+    }
+  }
+  return (
+    <table className="md-table"><tbody>
+      {Array.from(table.rows, (row, r) => (
+        <tr key={r}>{Array.from(row.cells, (cell, c) => {
+          const Cell = cell.localName === "th" ? "th" : "td";
+          return <Cell key={c} colSpan={cell.colSpan} rowSpan={cell.rowSpan}>{content(cell)}</Cell>;
+        })}</tr>
+      ))}
+    </tbody></table>
+  );
+}
 
 function InlineImage({ alt, src }: { alt: string; src: string }) {
   const resolve = useContext(MarkdownImages);
@@ -371,11 +417,11 @@ const sameHighlights = (a: readonly Highlight[], b: readonly Highlight[]) => a.l
  * (2026-10-20: every reply was parsed again on every key typed in the composer and every streamed token).
  */
 export const Markdown = memo(
-  function Markdown({ source, highlights = NO_HIGHLIGHTS, trailing }: { source: string; highlights?: readonly Highlight[]; trailing?: ReactNode }) {
-    const blocks = useMemo(() => parseBlocks(source), [source]);
+  function Markdown({ source, highlights = NO_HIGHLIGHTS, trailing, documentMode }: { source: string; highlights?: readonly Highlight[]; trailing?: ReactNode; documentMode?: boolean }) {
+    const blocks = useMemo(() => parseBlocks(source, documentMode), [source, documentMode]);
     return <MarkdownBlocks blocks={blocks} highlights={highlights} trailing={trailing} />;
   },
-  (a, b) => a.source === b.source && a.trailing === b.trailing && sameHighlights(a.highlights ?? NO_HIGHLIGHTS, b.highlights ?? NO_HIGHLIGHTS),
+  (a, b) => a.source === b.source && a.documentMode === b.documentMode && a.trailing === b.trailing && sameHighlights(a.highlights ?? NO_HIGHLIGHTS, b.highlights ?? NO_HIGHLIGHTS),
 );
 
 /**
@@ -412,6 +458,8 @@ function MarkdownBlocks({ blocks, highlights, trailing }: { blocks: readonly Blo
                 <ListView list={b.list} trailing={tail} />
               </div>
             );
+          case "htmlTable":
+            return <div key={key} {...range} className="md-block md-table-wrap"><DocumentTable text={b.text} /></div>;
           case "table":
             return (
               <div key={key} {...range} className="md-block md-table-wrap">

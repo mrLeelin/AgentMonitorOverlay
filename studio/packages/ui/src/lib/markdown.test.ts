@@ -6,6 +6,16 @@ const kinds = (blocks: Block[]) => blocks.map((b) => b.kind);
 const slice = (src: string, b: Block) => src.slice(b.start, b.end);
 
 describe("parseBlocks", () => {
+  it("only treats exported tables as blocks in documents and outside fences", () => {
+    const table = "<table>\n<tr><td>A</td></tr>\n</table>";
+    const src = `<!-- Source: a.docx -->\n${table}\n\n\`\`\`html\n${table}\n\`\`\``;
+    expect(kinds(parseBlocks(src))).toEqual(["paragraph", "code"]);
+    const blocks = parseBlocks(src, true);
+    expect(kinds(blocks)).toEqual(["htmlTable", "code"]);
+    expect(src.slice(blocks[0]!.start, blocks[0]!.end)).toBe(table);
+    expect(kinds(parseBlocks("<table>\n# Next", true))).toEqual(["paragraph", "heading"]);
+  });
+
   it("splits fenced code, headings, lists, quotes and paragraphs with source ranges", () => {
     const src = ["# 标题", "", "第一段", "继续", "", "- a", "- b", "", "> 引用", "> 第二行", "", "```ts", "const x = 1;", "```", "尾段"].join("\n");
     const blocks = parseBlocks(src);

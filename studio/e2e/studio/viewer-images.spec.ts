@@ -58,6 +58,26 @@ async function openViewer(app: ElectronApplication, page: Page, target: Record<s
   return win;
 }
 
+test("Markdown line links render exported tables and local pictures", async () => {
+  studio = await launchStudio();
+  const { app, page } = studio;
+  const dir = studio.workspace("design");
+  const path = join(dir, "设计.md");
+  await writeBoardImage(page, join(dir, "board.png"));
+  const intro = "<!-- Source: design.docx -->\n\n# 设计说明\n\n" + "正文。\n\n".repeat(80);
+  writeFileSync(path, intro + `## 版本记录\n\n<table>\n<tr><td>版本</td><td>内容</td></tr>\n<tr><td>1.0</td><td onclick="alert(1)">初版<script>ignored</script></td></tr>\n</table>\n\n<table><tr><td><img src="board.png" alt="看板"></td></tr></table>`);
+  const viewer = await openViewer(app, page, { path, line: intro.split("\n").length });
+  const md = viewer.getByTestId("viewer-md");
+  await expect(md.locator(".md-h2")).toBeInViewport();
+  await expect(md.locator("td").nth(3)).toHaveText("初版");
+  await expect(md.locator("script, [onclick]")).toHaveCount(0);
+  await expect(md).not.toContainText("Source:");
+  await expect(md.getByTestId("md-image")).toHaveJSProperty("complete", true);
+  await expect(md.getByTestId("md-image")).not.toHaveJSProperty("naturalWidth", 0);
+  await md.locator(".md-h2").evaluate((el) => el.scrollIntoView());
+  await screenshot(app, "viewer", "markdown-export", viewer, "viewer");
+});
+
 test("the wheel zooms a directly opened image in and out", async () => {
   studio = await launchStudio();
   const { app, page } = studio;

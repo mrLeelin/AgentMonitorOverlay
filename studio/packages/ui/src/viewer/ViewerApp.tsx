@@ -87,7 +87,7 @@ function ViewerPage({ link, state, target, remote }: { link: HostLink; state: St
   const [mode, setMode] = useState<ViewerMode>(target.mode ?? "file");
   // 改动 stays mounted once shown (a comment being written survives a look at the file).
   const [changesShown, setChangesShown] = useState(target.mode === "changes");
-  const [rendered, setRendered] = useState(!target.line);
+  const [renderOverride, setRendered] = useState<boolean>();
   const [reload, setReload] = useState(0);
   const positionedOpens = useRef(new Set<string>());
   const [copied, setCopied] = useState(false);
@@ -127,13 +127,14 @@ function ViewerPage({ link, state, target, remote }: { link: HostLink; state: St
   const html = isHtmlText(file.path, loaded);
   const renderable = markdown || html;
 
-  // Another file (or the same one again): back to its mode, its line, rendered unless a line was asked for.
+  // Markdown can locate a source line in the rendered document; HTML still needs source for that.
+  const rendered = renderOverride ?? (markdown || !target.line);
   const openKey = `${target.path}\u0000${target.line ?? ""}\u0000${target.endLine ?? ""}\u0000${target.nonce ?? ""}`;
   useEffect(() => {
     const m = target.mode ?? "file";
     setMode(m);
     if (m === "changes") setChangesShown(true);
-    setRendered(!target.line);
+    setRendered(undefined);
   }, [openKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
@@ -307,6 +308,7 @@ function ViewerPage({ link, state, target, remote }: { link: HostLink; state: St
               workspace={notes?.workspace ?? workspace}
               file={notes ? { ...loaded.file, path: remotePath } : loaded.file}
               kind={html ? "html" : "markdown"}
+              line={target.line}
               active={mode === "file"}
               sessionId={defaultSession}
               {...(remote ? { remote: { taskId: remote.taskId, rel: remote.rel, key: remote.key, host: link } } : {})}

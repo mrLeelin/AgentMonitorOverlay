@@ -272,9 +272,11 @@ test("names of existing files in a reply open the viewer, the quick look, VS Cod
   await expect(viewer.getByTestId("toast")).toContainText("书签添加成功");
   await expect(viewer.getByTestId("mark-file")).toHaveText("已加书签");
 
-  // The README link (#L2) goes to the same window: the source with line 2 marked, then rendered.
+  // The README link (#L2) opens rendered; source still marks the exact line.
   await links.last().click();
   await expect(viewer.getByTestId("viewer-name")).toHaveText("README.md");
+  await expect(viewer.locator(".fp-md strong")).toHaveText("失败时重试");
+  await viewer.getByRole("button", { name: "源码" }).click();
   await expect(viewer.locator(".gr-line.marked")).toHaveAttribute("data-line", "new:2");
   await viewer.getByRole("button", { name: "渲染" }).click();
   await expect(viewer.locator(".fp-md strong")).toHaveText("失败时重试");

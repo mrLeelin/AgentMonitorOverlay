@@ -93,7 +93,7 @@ export interface RemoteFileContext {
 /** `/api/remote/files/<key>/<a/b>` for a place in a remote task's folder, each part escaped. */
 export const remoteFileUrl = (link: HostLink, key: string, rel: string) => `${link.url}/api/remote/files/${key}/${rel.split("/").map(encodeURIComponent).join("/")}`;
 
-export function RenderedReview({ link, workspace, file, kind, active, remote, sessionId }: { link: HostLink; workspace: Workspace | null; file: TextFile; kind: "markdown" | "html"; active: boolean; remote?: RemoteFileContext; /** A remote task's: where 发到对话 sends the comments. */ sessionId?: string | null }) {
+export function RenderedReview({ link, workspace, file, kind, line, active, remote, sessionId }: { link: HostLink; workspace: Workspace | null; file: TextFile; kind: "markdown" | "html"; line?: number | undefined; active: boolean; remote?: RemoteFileContext; /** A remote task's: where 发到对话 sends the comments. */ sessionId?: string | null }) {
   const text = file.text ?? "";
   const rel = workspace ? relativeIn(file.path, workspace.path) : null;
   const ws = rel !== null ? workspace : null;
@@ -131,10 +131,18 @@ export function RenderedReview({ link, workspace, file, kind, active, remote, se
   const restoreY = useRef(takeScroll(file.path) ?? draft?.scrollY ?? null);
   useEffect(() => readScrollWith(() => ({ path: file.path, y: kind === "html" ? frameY.current : (doc.current?.scrollTop ?? 0) })), [file.path, kind]);
   useLayoutEffect(() => {
-    if (kind !== "markdown" || restoreY.current === null || !doc.current) return;
-    doc.current.scrollTop = restoreY.current;
-    restoreY.current = null;
-  }, [kind]);
+    if (kind !== "markdown" || !doc.current) return;
+    if (restoreY.current !== null) {
+      doc.current.scrollTop = restoreY.current;
+      restoreY.current = null;
+    } else if (line) {
+      const lines = text.replace(/\r\n/g, "\n").split("\n");
+      const offset = lines.slice(0, line - 1).reduce((n, s) => n + s.length + 1, 0);
+      const blocks = [...doc.current.querySelectorAll<HTMLElement>("[data-src-end]")];
+      const block = blocks.find((el) => Number(el.dataset.srcEnd) > offset) ?? blocks.at(-1);
+      block?.scrollIntoView({ block: "center" });
+    }
+  }, [kind, line, text]);
 
   async function run(fn: () => Promise<unknown>) {
     setBusy(true);
@@ -468,7 +476,7 @@ export function RenderedReview({ link, workspace, file, kind, active, remote, se
                   <Follow.Provider value={followLink}>
                     <MarkdownFileLinks.Provider value={ViewerLink}>
                       <MarkdownImages.Provider value={imageUrl}>
-                        <Markdown source={text} />
+                        <Markdown source={text} documentMode />
                       </MarkdownImages.Provider>
                     </MarkdownFileLinks.Provider>
                   </Follow.Provider>

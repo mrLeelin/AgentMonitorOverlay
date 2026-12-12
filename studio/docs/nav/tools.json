@@ -4,7 +4,7 @@
     {
       "id": "tool.reviewer",
       "label": "AMO Reviewer（Git Review 和查看器）",
-      "aliases": ["Reviewer", "Git Review", "查看器", "viewer", "视频播放", "HTML 批注", "位置批注", "amo-review", "ReviewApp", "ViewerApp", "按会话隔离预览窗口"],
+      "aliases": ["Reviewer", "Git Review", "查看器", "viewer", "Markdown 渲染", "视频播放", "HTML 批注", "位置批注", "amo-review", "ReviewApp", "ViewerApp", "按会话隔离预览窗口"],
       "category": "tool",
       "purpose": "Git Review 和文件查看器，支持 HTML 位置批注和本地视频播放。可以单独用，Studio 里也带着同一份（AGENTS.md 架构约束第 4 条：只有一份）。独立程序是 reviewer 包的 Electron 入口，界面在 ui 包，后台用 Host。",
       "anchors": [
@@ -15,6 +15,8 @@
         { "label": "Review 界面", "path": "studio/packages/ui/src/gitreview/ReviewApp.tsx", "anchor": "export function ReviewApp" },
         { "label": "本轮改动 Review（读取会话记录）", "path": "studio/packages/ui/src/gitreview/TurnReview.tsx", "anchor": "export function TurnReview" },
         { "label": "查看器界面", "path": "studio/packages/ui/src/viewer/ViewerApp.tsx", "anchor": "export function ViewerApp" },
+        { "label": "Markdown 段落定位与批注", "path": "studio/packages/ui/src/viewer/RenderedReview.tsx", "anchor": "export function RenderedReview" },
+        { "label": "Markdown 文档内的 HTML 表格", "path": "studio/packages/ui/src/lib/markdown.tsx", "anchor": "function DocumentTable" },
         { "label": "视频播放器", "path": "studio/packages/ui/src/files/FilePreview.tsx", "anchor": "function VideoPreview" },
         { "label": "本地视频读取", "path": "studio/packages/host/src/features/openin/routes.ts", "anchor": "GET /api/fs/raw" },
         { "label": "批注组件", "path": "studio/packages/ui/src/review/AnnotationPanel.tsx" },
