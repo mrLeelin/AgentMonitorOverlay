@@ -24,6 +24,7 @@ import { EffortPicker } from "../chat/EffortPicker.js";
 import { ModelDrawer } from "../newtask/ModelRow.js";
 import { IconChevronDown, IconPlus, IconSparkle, IconX } from "../chat/icons.js";
 import "./routing-groups.css";
+import { RoutingCanvas } from "./RoutingCanvas.js";
 
 const AI_PRESETS = [
   { label: "多模型均衡协作", prompt: "架构设计和验收用 Claude 高思考，疑难 Bug 排查用高思考，常规写代码交给 Codex，查资料和补单测用便宜快速模型。" },
@@ -97,6 +98,7 @@ export function RoutingGroupsPage({ link, settings }: { link: HostLink; settings
   const [aiBusy, setAiBusy] = useState(false);
   const [undoSnapshot, setUndoSnapshot] = useState<{ before: RoutingConfig; after: RoutingConfig } | null>(null);
   const [dragOverTarget, setDragOverTarget] = useState<string | null>(null);
+  const [wide, setWide] = useState(false);
 
   useEffect(() => {
     if (outstanding.current || !settings?.routingConfig) return;
@@ -276,8 +278,7 @@ export function RoutingGroupsPage({ link, settings }: { link: HostLink; settings
     const raw = e.dataTransfer.getData("text/plain");
     if (!raw) return;
     try {
-      const data = JSON.parse(raw) as { kind: "lane" | "behavior"; id: string };
-      if (data.kind === "lane" && target !== "pool" && target !== BOT_TARGET) reorderLane(g, data.id, target);
+      const data = JSON.parse(raw) as { kind: "behavior"; id: string };
       if (data.kind === "behavior") assignBehavior(g, data.id, target);
     } catch { /* ignore external drags */ }
   }
@@ -343,7 +344,7 @@ export function RoutingGroupsPage({ link, settings }: { link: HostLink; settings
   const dialogLane = group?.lanes.find((l) => l.id === modelDialogLaneId) ?? null;
 
   return (
-    <div className="rg-page" onDragEnd={() => setDragOverTarget(null)}>
+    <div className="rg-page" data-expanded={wide && !!group} onDragEnd={() => setDragOverTarget(null)}>
       <div className="rg-bar">
         <div className="rg-pills" role="group" aria-label="派工组">
           {config.groups.map((g) => (
@@ -412,7 +413,7 @@ export function RoutingGroupsPage({ link, settings }: { link: HostLink; settings
               <h3 id="rg-pool-title" className="rg-section-title">公用行为池</h3>
               <span className="rg-count">{group ? `本组未分配 ${unassigned.length} / 共 ${config.behaviors.length} 项` : `共 ${config.behaviors.length} 项`}</span>
             </div>
-            <p className="rg-hint">所有分组共享。点击编辑，拖到下方模型列即可分配。</p>
+            <p className="rg-hint">所有分组共享。点击编辑，拖到模型或 Bot 卡片上分配。</p>
           </div>
           <button type="button" className="btn-ghost small" onClick={addBehaviorInPool}><IconPlus />新建公用行为</button>
         </div>
@@ -470,12 +471,7 @@ export function RoutingGroupsPage({ link, settings }: { link: HostLink; settings
             </div>
           </div>
 
-          <div className="rg-board-head">
-            <h3 id="rg-board-title" className="rg-section-title">模型列 <span className="rg-count">{group.lanes.length} 列</span></h3>
-            <button type="button" className="btn-primary small" title="同一型号可使用不同档位" onClick={() => addLane(group)}><IconPlus />添加模型列</button>
-          </div>
-
-          <div className="rg-lanes" data-columns={Math.min(group.lanes.length + 1, 3)}>
+          <RoutingCanvas key={group.id} groupId={group.id} ids={[...group.lanes.map(l => l.id), BOT_TARGET]} add={() => addLane(group)} wide={wide} toggle={() => setWide(!wide)}>
             {group.lanes.map((lane) => {
               const profile: ModelProfile | undefined = allProfiles.find((p) => p.id === lane.profileId);
               const catalog = choices.get(lane.profileId);
@@ -497,8 +493,7 @@ export function RoutingGroupsPage({ link, settings }: { link: HostLink; settings
                   onDrop={(e) => handleDrop(e, group, lane.id)}>
                   <div className="rg-lane-head">
                     <div className="rg-lane-top">
-                      <span className="rg-grip" draggable title="拖动调整模型列顺序"
-                        onDragStart={(e) => { e.stopPropagation(); e.dataTransfer.setData("text/plain", JSON.stringify({ kind: "lane", id: lane.id })); }}><Grip /></span>
+                      <span className="rg-grip" title="拖动卡片"><Grip /></span>
                       <button type="button" className="rg-model-btn" aria-haspopup="dialog" onClick={() => setModelDialogLaneId(lane.id)} title={`更换模型：${title}`}>
                         <Mark profile={profile} small />
                         <span className="rg-model-text">
@@ -511,6 +506,12 @@ export function RoutingGroupsPage({ link, settings }: { link: HostLink; settings
                     </div>
 
                     <div className="rg-lane-controls">
+                      {group.lanes.length > 1 && <label className="rg-order" title="主力兜底不可用时，按顺位寻找可用模型">
+                        顺位
+                        <select aria-label={`${title} 的备用顺位`} value={lane.id} onChange={e => reorderLane(group, lane.id, e.target.value)}>
+                          {group.lanes.map((item, i) => <option key={item.id} value={item.id}>{i + 1}</option>)}
+                        </select>
+                      </label>}
                       {model?.efforts.length ? (
                         <EffortPicker
                           key={`${lane.id}/${lane.profileId}/${model.id}`}
@@ -533,7 +534,7 @@ export function RoutingGroupsPage({ link, settings }: { link: HostLink; settings
                     <div className="rg-lane-meta">
                       <span>{laneBehaviors.length} 项负责行为</span>
                       {lane.isFallback
-                        ? <span className="rg-badge">主力兜底</span>
+                        ? <span className="rg-default">默认兜底</span>
                         : <button type="button" className="btn-ghost small" onClick={() => setFallback(group, lane.id)}>设为兜底</button>}
                     </div>
                     {laneBehaviors.length ? laneBehaviors.map((b) => {
@@ -601,7 +602,7 @@ export function RoutingGroupsPage({ link, settings }: { link: HostLink; settings
               onDragLeave={(e) => { if (!(e.relatedTarget instanceof Node && e.currentTarget.contains(e.relatedTarget))) setDragOverTarget((t) => (t === BOT_TARGET ? null : t)); }}
               onDrop={(e) => handleDrop(e, group, BOT_TARGET)}>
               <div className="rg-lane-head">
-                <h4 className="rg-bot-lane-title">交给 Bot <span className="rg-tag">{group.botRoutes?.length ?? 0} 条路线</span></h4>
+                <h4 className="rg-bot-lane-title"><span className="rg-grip"><Grip /></span>交给 Bot <span className="rg-tag">{group.botRoutes?.length ?? 0} 条路线</span></h4>
                 <p className="rg-hint">这类活由 Bot 持卡，用它自己的模型。主控要换人或不用 Bot，必须写理由。兜底只能放在模型列。</p>
               </div>
               <div className="rg-cards">
@@ -639,7 +640,7 @@ export function RoutingGroupsPage({ link, settings }: { link: HostLink; settings
                 {!group.botRoutes?.length && <div className="rg-empty-drop">{bots.length ? "把公用行为或模型列里的行为拖到这里" : "还没有 Bot，先在 Bot 页新建"}</div>}
               </div>
             </article>
-          </div>
+          </RoutingCanvas>
         </section>
       )}
 

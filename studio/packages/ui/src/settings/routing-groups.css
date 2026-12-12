@@ -1,5 +1,5 @@
 /* 设置 → 模型与会话 → 主控派工组 */
-.rg-page { display: flex; flex-direction: column; gap: 20px; }
+.rg-page { display: flex; flex-direction: column; gap: 12px; }
 .rg-page :is(button, input[type="radio"]):focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
 .rg-page :is(.btn-ghost, .btn-primary).small { display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-height: 30px; }
 .rg-page :is(.btn-ghost, .btn-primary).small svg { flex: none; width: 14px; height: 14px; }
@@ -42,16 +42,42 @@
 .rg-group-field { display: flex; align-items: center; gap: 10px; width: min(280px, 100%); color: var(--text-dim); font-size: 12px; }
 .rg-group-field > span { flex: none; }
 .rg-group-field .field { flex: 1; width: 0; font-weight: 600; }
-.rg-lanes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; align-items: start; }
-.rg-lanes[data-columns="2"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.rg-lanes[data-columns="1"] { grid-template-columns: minmax(0, 1fr); max-width: 520px; }
+.settings-page-content[data-layout="wide"] > .settings-page-inner:has(.rg-page) { max-width: none; }
+.settings-modal:has(.rg-page[data-expanded="true"]) {
+  width: 100% !important; height: 100% !important;
+  .settings-body { grid-template-columns: minmax(0, 1fr); }
+  .settings-sidebar, .settings-grip, .settings-page-intro { display: none; }
+  .settings-page-content { padding-block: 12px; }
+  .rg-canvas { height: max(490px, calc(100vh - 370px)); }
+}
+.rg-page .rg-pool { padding: 10px 14px; gap: 8px; }
+.rg-group-field { width: min(480px, 100%); }
+.rg-canvas {
+  position: relative; overflow: clip; height: clamp(490px, 65vh, 850px); cursor: crosshair; isolation: isolate;
+  border: 1px solid var(--settings-border-strong); border-radius: 12px;
+  background-color: light-dark(#f5f7fc, #080910);
+  background-image: radial-gradient(circle, color-mix(in srgb, var(--primary) 32%, transparent) 1px, transparent 1.3px);
+}
+.rg-node { position: absolute; inset: 0 auto auto 0; transform-origin: top left; cursor: auto; }
+.rg-node .rg-lane-head { cursor: grab; user-select: none; touch-action: none; }
+.rg-canvas:is([data-drag="move"], [data-drag="pan"]), .rg-node .rg-lane-head:active { cursor: grabbing; }
+.rg-canvas[data-drag] { user-select: none; }
+.rg-marquee { position: absolute; pointer-events: none; z-index: 3; border: 1px solid var(--primary); background: color-mix(in srgb, var(--primary) 16%, transparent); }
+.rg-node[data-selected="true"] { outline: 2px solid var(--primary); outline-offset: 3px; border-radius: 11px; }
+.rg-node .rg-lane { max-height: 450px; overflow-y: auto; scrollbar-width: thin; box-shadow: 0 5px 14px #0001; }
+.rg-node .rg-lane-head { position: sticky; top: -12px; z-index: 1; background: var(--settings-card); padding-top: 12px; margin-top: -12px; }
+.rg-node .rg-lane > * { flex-shrink: 0; }
+.rg-default { color: var(--text-dim); font-weight: 500; }
+.rg-default::before { content: "★"; margin-right: 4px; color: light-dark(#936b29, #c6a36a); }
+.rg-order { display: flex; align-items: center; gap: 4px; font-size: 12px; color: var(--text-dim); margin-right: auto; cursor: help; }
+.rg-order select { color: var(--text); background: var(--settings-well); border: 1px solid var(--settings-border); border-radius: 5px; padding: 2px; cursor: pointer; }
 .rg-lane { display: flex; flex-direction: column; gap: 10px; min-width: 0; padding: 12px; border: 1px solid var(--settings-border-strong); border-radius: 11px; background: var(--settings-card); }
 .rg-page .drag-over { border-color: var(--primary); background: var(--settings-active); }
 .rg-lane-head { display: grid; gap: 6px; padding-bottom: 8px; border-bottom: 1px solid var(--settings-border); }
 .rg-lane-top, .rg-lane-controls, .rg-lane-meta { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .rg-lane-meta { justify-content: space-between; flex-wrap: wrap; min-height: 28px; color: var(--text-dim); font-size: 12px; }
 .rg-grip { display: inline-flex; flex: none; align-items: center; color: var(--text-dim); cursor: grab; }
-.rg-grip[draggable="true"] { align-self: stretch; }
+.rg-lane-top .rg-grip { align-self: stretch; padding-inline: 3px; }
 .rg-grip:active { cursor: grabbing; }
 .rg-model-btn { flex: 1; min-width: 0; min-height: 42px; display: inline-flex; align-items: center; gap: 8px; padding: 5px 8px; border-radius: 7px; border: 1px solid var(--settings-border); background: var(--settings-well); color: var(--text); font: inherit; cursor: pointer; text-align: left; }
 .rg-model-btn:hover { border-color: var(--settings-border-strong); background: var(--settings-card-hover); }
@@ -108,11 +134,7 @@
 .rg-modal .drawer-models .chip.small { max-width: 100%; min-height: 32px; height: auto; padding: 5px 11px; font-size: 13px; line-height: 1.4; white-space: normal; overflow-wrap: anywhere; }
 .rg-page input[type="radio"] { accent-color: var(--primary); }
 
-@container settings-page (max-width: 800px) {
-  .rg-lanes[data-columns="3"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-}
 @container settings-page (max-width: 560px) {
-  .rg-lanes[data-columns] { grid-template-columns: minmax(0, 1fr); }
   .rg-pool-editor { grid-template-columns: minmax(0, 1fr); }
 }
 @container routing-models (max-width: 520px) {
