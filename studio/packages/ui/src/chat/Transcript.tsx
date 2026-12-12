@@ -231,6 +231,8 @@ const TurnView = memo(function TurnView({
   onApprove: TranscriptProps["onApprove"];
   onJump(id: string): void;
 }) {
+  // Bot 开专题提案 (2026-12-11): a Bot chat shows the cards filed in this turn under its reply.
+  const { turnAction } = useContext(BotConversation);
   const canFold = foldable(seg) && view !== "verbose";
   const folded = canFold && !unfolded;
   const finished = !seg.running;
@@ -295,6 +297,7 @@ const TurnView = memo(function TurnView({
           always={latest}
         />
       )}
+      {turnAction?.(seg.turn?.id, latest)}
       {seg.tail.filter((item) => item.type === "handoff").map((item) => (
         <RowBoundary key={item.id}>
           <HandoffRow item={item} />

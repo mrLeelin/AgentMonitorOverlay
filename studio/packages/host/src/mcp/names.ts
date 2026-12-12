@@ -11,19 +11,19 @@ export const BOT_PEER_TOOLS = ["bot_peers", "bot_contact", "bot_peer_reply"] as 
 export const BOT_WORK_ITEM_REASSIGN_TOOL = "bot_work_item_reassign";
 export const isBotPeerTool = (name: string) => BOT_PEER_TOOLS.some((tool) => tool === name);
 export const BOT_TASK_GET_TOOL = "bot_task_get";
-/** 协作流程 (2026-12-10): list and start the person's flows, and settle the stage a flow sent to this chat. */
-export const BOT_FLOW_TOOLS = ["bot_flows", "bot_flow_start", "bot_flow_report"] as const;
 /** 主动发现待办 (2026-12-10): a Bot files a suggestion on its own home page; the person adopts or dismisses it. */
 export const BOT_SUGGEST_TOOL = "bot_suggest";
+/** Bot 开专题提案 (Bot 持卡 step 7, 2026-12-11): a Bot proposes a topic it would lead; nothing is built until the person agrees. */
+export const BOT_TOPIC_PROPOSE_TOOL = "bot_topic_propose";
 /** Bot 事项 (2026-12-10): a Bot keeps its own list of deliverables and decisions for the person; only that list is written. */
 export const BOT_ITEM_TOOLS = ["bot_item_add", "bot_item_set", "bot_item_list"] as const;
 export const isBotItemTool = (name: string) => BOT_ITEM_TOOLS.some((tool) => tool === name);
 export const PLANE_BOT_ORDERS_TOOL = "team_bot_orders";
 export const PLANE_BOT_FEEDBACK_TOOL = "team_bot_feedback";
 export function botConversationTool(name: string): boolean {
-  return name === BOT_GROUP_ASK_TOOL || isBotPeerTool(name) || name === BOT_TASK_GET_TOOL || BOT_FLOW_TOOLS.some((tool) => tool === name) || name === BOT_SUGGEST_TOOL || isBotItemTool(name) || name === PLANE_BOT_ORDERS_TOOL || name === PLANE_BOT_FEEDBACK_TOOL;
+  return name === BOT_GROUP_ASK_TOOL || isBotPeerTool(name) || name === BOT_TASK_GET_TOOL || name === BOT_SUGGEST_TOOL || name === BOT_TOPIC_PROPOSE_TOOL || isBotItemTool(name) || name === PLANE_BOT_ORDERS_TOOL || name === PLANE_BOT_FEEDBACK_TOOL;
 }
-export const AUTO_APPROVED_WRITE_TOOLS = ["bot_ask", BOT_GROUP_ASK_TOOL, "bot_contact", "bot_peer_reply", BOT_WORK_ITEM_REASSIGN_TOOL, "bot_flow_start", "bot_flow_report", BOT_SUGGEST_TOOL, "bot_item_add", "bot_item_set", PLANE_BOT_FEEDBACK_TOOL, "context_save", "context_publish", "context_apply", "context_adopt", "task_set_lead", "task_note_add", "handoff_submit", "mailbox_send", "mailbox_read", "decision_request", "task_submit_result", "task_review_result", "task_decision_answer", "task_worktree_add_paths", "checklist_check", "schedule_propose", "session_start", "session_send", "session_archive", "review_open", "view_open"] as const;
+export const AUTO_APPROVED_WRITE_TOOLS = ["bot_ask", BOT_GROUP_ASK_TOOL, "bot_contact", "bot_peer_reply", BOT_WORK_ITEM_REASSIGN_TOOL, BOT_SUGGEST_TOOL, BOT_TOPIC_PROPOSE_TOOL, "bot_item_add", "bot_item_set", PLANE_BOT_FEEDBACK_TOOL, "context_save", "context_publish", "context_apply", "context_adopt", "task_set_lead", "task_note_add", "handoff_submit", "mailbox_send", "mailbox_read", "decision_request", "task_submit_result", "task_review_result", "task_decision_answer", "task_worktree_add_paths", "checklist_check", "schedule_propose", "session_start", "session_send", "session_archive", "review_open", "view_open"] as const;
 
 // Writes the person approves first. Codex's default ("auto") lets tools annotated as non-destructive run unasked
 // (S5-05: canvas_group_create ran without a prompt), so these are set to "prompt" explicitly.
@@ -40,7 +40,7 @@ export const LEAD_MANAGEMENT_TOOLS = [
   "task_plan_propose", "task_describe", "task_message", "mailbox_send", "mailbox_read", "decision_request",
   "task_submit_result", "task_review_result", "task_decision_answer",
   "team_unity_verification",
-  "task_update", "task_set_lead", "task_manager_set", "task_network_access", "task_note_add", "handoff_submit", "checklist_check", "topic_doc_write",
+  "task_update", "task_set_lead", "task_manager_set", "task_network_access", "task_holder_set", "task_note_add", "handoff_submit", "checklist_check", "topic_doc_write",
   "canvas_group_create", "canvas_depend", "canvas_color", "canvas_place", "canvas_arrange", "canvas_move",
   "canvas_items_post", "canvas_item_update", "canvas_callout", "canvas_callout_close",
 ] as const;

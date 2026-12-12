@@ -2,7 +2,7 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { defaultScript } from "@amo-studio/testkit";
-import { DEFAULT_BOT_PREFERENCES, type BotGroup, type BotGroupPost, type BotLeadOperationReceipt, type BotRequest, type DecisionRequest, type DutyState, type Session, type SessionItem, type StudioBot, type Task, type Topic } from "@amo-studio/protocol";
+import { DEFAULT_BOT_PREFERENCES, type BotGroup, type BotGroupPost, type BotLeadOperationReceipt, type BotLesson, type BotRequest, type DecisionRequest, type DutyState, type Session, type SessionItem, type StateSnapshot, type StudioBot, type Task, type Topic } from "@amo-studio/protocol";
 import { launchStudio, screenshot, type Studio } from "../support/studio.js";
 import { firstSession, project, resultIn, submitMessage } from "../support/bot-lead-local.js";
 
@@ -885,9 +885,9 @@ test("opted-in Bots follow group mentions, contact a peer in private and receive
   let developerId = "";
   const own = studio = await launchStudio({ mockScript: (req) => {
     if (req.lastUserText.includes("请安排缺陷修复") && !req.afterToolOutput) {
-      return defaultScript({ ...req, lastUserText: `[[mcp: bot_contact ${JSON.stringify({ botId: developerId, kind: "handoff", text: "修复缺陷并给出证据" })}]]` });
+      return defaultScript({ ...req, lastUserText: `[[mcp: bot_contact ${JSON.stringify({ botId: developerId, kind: "question", text: "这个缺陷能复现吗？请给出证据" })}]]` });
     }
-    if (req.lastUserText.includes("【Bot 协作交接】")) return { kind: "text", text: "已复核并修复，回归通过。" };
+    if (req.lastUserText.includes("【Bot 协作提问】")) return { kind: "text", text: "已复核并修复，回归通过。" };
     if (req.lastUserText.includes("【Bot 回信】")) return { kind: "text", text: "已收到开发搭档的回归结果。" };
     if (req.lastUserText.includes("【来自 开发搭档 的群内提问】")) return { kind: "text", text: "收到 @开发搭档 的复核，已归档结果。" };
     if (req.lastUserText.includes("【来自 测试搭档 的群内提问】")) return { kind: "text", text: "@测试搭档 我已看过缺陷。" };
@@ -921,7 +921,7 @@ test("opted-in Bots follow group mentions, contact a peer in private and receive
   const nav = page.getByTestId("bots-nav");
   await nav.getByRole("button", { name: tester.name, exact: true }).click();
   await expect(page.getByText("已收到开发搭档的回归结果。", { exact: true })).toBeVisible();
-  await screenshot(app, "studio", "bots-private-handoff", page);
+  await screenshot(app, "studio", "bots-private-question", page);
 
   const posts = `/api/bot-groups/${group.id}/posts`;
   await own.api("POST", posts, { id: "peer-mentions", text: "请在群里分派", targetIds: [tester.id] });
@@ -934,60 +934,6 @@ test("opted-in Bots follow group mentions, contact a peer in private and receive
   expect(records[0]).toMatchObject({ rootPostId: "peer-mentions", targetIds: [tester.id], author: { botId: developer.id } });
   expect(records[1]).toMatchObject({ rootPostId: "peer-mentions", targetIds: [developer.id], author: { botId: tester.id } });
   await screenshot(app, "studio", "bots-autonomous-group-mention", page);
-});
-
-test("a collaboration flow configured in settings sends a failed check back for rework and finishes after the recheck", async () => {
-  const report = (text: string, outcome: "passed" | "failed", summary: string) => {
-    const runId = /流程编号：(\S+)/u.exec(text)?.[1] ?? "";
-    const step = Number(/step 为 (\d+)/u.exec(text)?.[1] ?? -1);
-    return `[[mcp: bot_flow_report ${JSON.stringify({ runId, step, outcome, report: summary })}]]`;
-  };
-  const own = studio = await launchStudio({ mockScript: (req) => {
-    if (req.afterToolOutput) return { kind: "text", text: "已回报本阶段结论。" };
-    const text = req.lastUserText;
-    if (text.includes("阶段「开发」")) return defaultScript({ ...req, lastUserText: report(text, "passed", text.includes("【退回原因】") ? "补了登出时的状态清理，单测通过" : "修了空指针，单测通过") });
-    if (text.includes("阶段「测试」")) return defaultScript({ ...req, lastUserText: text.includes("【复验】") ? report(text, "passed", "按原步骤复验通过") : report(text, "failed", "退出登录再进入仍白屏") });
-    return { kind: "text", text: "好的。" };
-  } });
-  const { page, app } = own;
-  const base = { memory: "", workspaceId: null, enabled: true, profileId: "codex-mock" };
-  const developer = await own.api<StudioBot>("POST", "/api/bots", { ...base, name: "开发搭档", purpose: "修复缺陷并自测" });
-  const tester = await own.api<StudioBot>("POST", "/api/bots", { ...base, name: "测试搭档", purpose: "复现缺陷并回归" });
-  await openBotsWorkbench(page);
-  await page.getByRole("button", { name: "管理 Bots", exact: true }).click();
-  const settings = page.getByRole("dialog", { name: "设置", exact: true });
-  const flows = settings.getByRole("region", { name: "协作流程" });
-  await flows.getByRole("button", { name: "新建流程" }).click();
-  const editor = page.getByRole("dialog", { name: "新建协作流程" });
-  await editor.getByRole("textbox", { name: "流程名称" }).fill("修缺陷");
-  await editor.getByRole("combobox", { name: "第 1 阶段的 Bot" }).selectOption({ label: developer.name });
-  await editor.getByRole("textbox", { name: "第 1 阶段的要求" }).fill("修复并写清自测证据");
-  await editor.getByRole("combobox", { name: "第 2 阶段的 Bot" }).selectOption({ label: tester.name });
-  await editor.getByRole("textbox", { name: "第 2 阶段的要求" }).fill("按复现步骤回归");
-  await screenshot(app, "studio", "bots-flow-editor", page);
-  await editor.getByRole("button", { name: "保存流程" }).click();
-  await expect(flows.getByText("开发（开发搭档） → 测试（测试搭档）", { exact: true })).toBeVisible();
-  await screenshot(app, "studio", "bots-flow-settings", page);
-  await settings.getByRole("button", { name: "关闭设置" }).click();
-
-  await page.getByTestId("bots-nav").getByRole("button", { name: developer.name, exact: true }).click();
-  const workspace = page.getByTestId("bot-workspace");
-  await workspace.getByRole("button", { name: "启动流程" }).click();
-  const start = page.getByRole("dialog", { name: "启动协作流程" });
-  await start.getByRole("textbox", { name: "任务说明" }).fill("登录后白屏，修好并回归。");
-  await start.getByRole("button", { name: "启动", exact: true }).click();
-  const card = page.getByRole("dialog", { name: "流程：登录后白屏，修好并回归。" });
-  await expect(card.getByText("修缺陷 · 已完成", { exact: false })).toBeVisible({ timeout: 30_000 });
-  await expect(card.getByRole("list", { name: "阶段进度" }).getByText("退回 1 次")).toBeVisible();
-  const steps = card.getByRole("list", { name: "经过" }).getByRole("listitem");
-  await expect(steps).toHaveCount(4);
-  await expect(steps.nth(1)).toContainText("退出登录再进入仍白屏");
-  await expect(steps.nth(2)).toContainText("退回修改");
-  await expect(steps.nth(3)).toContainText("复验");
-  await screenshot(app, "studio", "bots-flow-run", page);
-  await card.getByRole("button", { name: "打开聊天" }).first().click();
-  await expect(card).toHaveCount(0);
-  await expect(page.getByText("协作流程「修缺陷」· 开发", { exact: false }).first()).toBeVisible();
 });
 
 test("the group and Bot context menus apply their actions in the sidebar and settings", async () => {
@@ -1375,4 +1321,132 @@ test("a Bot's items show on its home page by what it needs from the person, who 
   await expect(working.getByRole("article", { name: "#3 清理旧分支" })).toBeVisible();
   expect((await item(3))?.status).toBe("planned");
   expect(await item(2)).toMatchObject({ status: "canceled", reason: "这版不等 CI 了" });
+});
+
+// Bot 持卡 step 5a (2026-12-11): 编辑项目 picks which Bots may hold the project's cards; none ticked means every Bot may.
+test("编辑项目 saves which Bots may hold the project's cards and drops deleted ones", async () => {
+  const own = studio = await launchStudio();
+  const { page, app } = own;
+  const workspace = await project(own, "bot-allow");
+  const create = (name: string, enabled: boolean) => own.api<StudioBot>("POST", "/api/bots", { name, purpose: "接这个项目的卡", memory: "", profileId: "codex-mock", workspaceId: null, enabled });
+  const reviewer = await create("审核员", true);
+  const resting = await create("休息中", false);
+  const gone = await create("已离开", true);
+  await own.api("PATCH", `/api/workspaces/${workspace.id}`, { allowedBotIds: [reviewer.id, gone.id] });
+  await own.api("DELETE", `/api/bots/${gone.id}`);
+  const allowed = async () => (await own.api<StateSnapshot>("GET", "/api/state")).workspaces.find((w) => w.id === workspace.id)?.allowedBotIds;
+
+  const open = async () => {
+    await page.getByTestId("scope-ws-bot-allow").click({ button: "right" });
+    await page.getByTestId("edit-project-item").click();
+    return page.getByTestId("edit-project");
+  };
+  let edit = await open();
+  const bots = edit.getByTestId("edit-project-bots");
+  const box = (name: string) => bots.getByRole("checkbox", { name: new RegExp(name) });
+  await expect(box("审核员")).toBeChecked();
+  await expect(box("休息中")).not.toBeChecked();
+  await expect(bots.locator("label").filter({ hasText: "休息中" })).toContainText("已停用");
+  await expect(bots.getByRole("checkbox")).toHaveCount(2);
+  await expect(bots).toContainText("名单里有 1 个已删除的 Bot，保存时去掉。");
+  await box("休息中").check();
+  await screenshot(app, "studio", "edit-project-bots", page);
+  await edit.getByTestId("edit-project-save").click();
+  await expect(edit).toHaveCount(0);
+  expect([...(await allowed()) ?? []].sort()).toEqual([reviewer.id, resting.id].sort());
+
+  // Unticking every Bot clears the list: the project goes back to taking any Bot.
+  edit = await open();
+  await box("审核员").uncheck();
+  await box("休息中").uncheck();
+  await expect(bots).not.toContainText("已删除");
+  await edit.getByTestId("edit-project-save").click();
+  await expect(edit).toHaveCount(0);
+  expect(await allowed()).toBeUndefined();
+});
+
+test("a Bot's 工程笔记 are written in 角色与记忆, read in 文件, and its 待确认经验 wait on its home page", async () => {
+  const own = studio = await launchStudio();
+  const { page, app } = own;
+  const alpha = await project(own, "lesson-alpha");
+  const beta = await project(own, "lesson-beta");
+  const bot = await own.api<StudioBot>("POST", "/api/bots", { name: "持卡助手", purpose: "接项目里的卡", memory: "", profileId: "codex-mock", workspaceId: null, enabled: true });
+
+  // A new note: pick a project without one, write, save; the note then opens under its project's name.
+  await openBotsWorkbench(page);
+  await page.getByRole("button", { name: "管理 Bots", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "设置", exact: true });
+  const settings = dialog.getByTestId("studio-bots-settings");
+  await settings.getByRole("group", { name: "Bot 列表" }).getByRole("button", { name: bot.name, exact: true }).click();
+  await settings.getByRole("navigation", { name: "Bot 设置分区" }).getByRole("button", { name: "角色与记忆", exact: true }).click();
+  const nav = settings.getByRole("navigation", { name: "Bot 资料文件" });
+  await nav.getByRole("button", { name: "新建工程笔记", exact: true }).click();
+  const save = settings.getByRole("button", { name: "保存工程笔记", exact: true });
+  await expect(save).toBeDisabled();
+  await settings.getByRole("combobox", { name: "工程", exact: true }).selectOption({ label: alpha.name });
+  await settings.getByLabel("工程笔记内容").fill("- 发版前先跑 npm run verify");
+  await save.click();
+  await expect(nav.getByRole("button", { name: alpha.name, exact: true })).toHaveAttribute("aria-pressed", "true");
+  await expect(settings.getByText(`projects/${alpha.id}.md`)).toBeVisible();
+  expect(await own.api<{ text: string }>("GET", `/api/bots/${bot.id}/project-notes/${alpha.id}`)).toEqual({ text: "- 发版前先跑 npm run verify" });
+  // The project that has a note is no longer offered for a new one.
+  await nav.getByRole("button", { name: "新建工程笔记", exact: true }).click();
+  const options = settings.getByRole("combobox", { name: "工程", exact: true }).getByRole("option");
+  await expect(options.filter({ hasText: beta.name })).toHaveCount(1);
+  await expect(options.filter({ hasText: alpha.name })).toHaveCount(0);
+  await nav.getByRole("button", { name: alpha.name, exact: true }).click();
+  // A change made elsewhere (an accepted delivery's append) shows in an untouched editor.
+  await own.api("PUT", `/api/bots/${bot.id}/project-notes/${alpha.id}`, { text: "- 发版前先跑 npm run verify\n- 改界面要截图", expected: "- 发版前先跑 npm run verify" });
+  await expect(settings.getByLabel("工程笔记内容")).toHaveValue("- 发版前先跑 npm run verify\n- 改界面要截图");
+  await screenshot(app, "studio", "bots-project-notes", page);
+  await dialog.getByRole("button", { name: "关闭设置" }).click();
+
+  // The lessons themselves come from accepted deliveries (host tests cover that); here the list is served as it would be.
+  const at = new Date().toISOString();
+  let lessons: BotLesson[] = [
+    { id: "l1", botId: bot.id, kind: "general", text: "交付前先跑一遍完整测试。", taskId: "t1", taskTitle: "修复登录", resultId: "r1", status: "open", createdAt: at, updatedAt: at },
+    { id: "l2", botId: bot.id, kind: "project", text: "发布脚本只在值守目录跑。", workspaceIds: [alpha.id], taskTitle: "发布", resultId: "r2", reason: "工程笔记已满，请先整理再写入。", status: "open", createdAt: at, updatedAt: at },
+    { id: "l3", botId: bot.id, kind: "promote", text: "改界面要截图", workspaceIds: [alpha.id, beta.id], status: "open", createdAt: at, updatedAt: at },
+  ];
+  const settled: string[] = [];
+  await page.route(`**/api/bots/${bot.id}/lessons**`, async (route) => {
+    const request = route.request();
+    if (request.method() === "GET") return route.fulfill({ json: lessons });
+    const [, lessonId, action] = new URL(request.url()).pathname.match(/lessons\/([^/]+)\/(adopt|dismiss)$/) ?? [];
+    settled.push(`${lessonId}:${action}`);
+    lessons = lessons.filter((lesson) => lesson.id !== lessonId);
+    return route.fulfill({ json: {} });
+  });
+  await page.getByTestId("bots-nav").getByRole("button", { name: bot.name, exact: true }).click();
+  const home = page.getByTestId("bot-workspace");
+  const section = home.locator("details").filter({ has: page.locator("summary", { hasText: "待确认经验" }) });
+  await expect(section.locator("summary")).toContainText("3");
+  const general = section.getByRole("article", { name: "待确认经验：通用" });
+  const local = section.getByRole("article", { name: `待确认经验：本工程 · ${alpha.name}` });
+  const promote = section.getByRole("article", { name: "待确认经验：建议提为通用" });
+  await expect(general).toContainText("来自卡「修复登录」的交付 · 已验收");
+  await expect(local).toContainText("工程笔记已满，请先整理再写入。");
+  await expect(promote).toContainText(`${alpha.name}、${beta.name} 的工程笔记里都出现过`);
+  await screenshot(app, "studio", "bots-lessons", page);
+  await local.getByRole("button", { name: "写入工程笔记", exact: true }).click();
+  await expect(page.getByText("已写入工程笔记")).toBeVisible();
+  await general.getByRole("button", { name: "丢掉", exact: true }).click();
+  await expect(general).toHaveCount(0);
+  await promote.getByRole("button", { name: "写入通用经验", exact: true }).click();
+  await expect(section).toHaveCount(0);
+  expect(settled).toEqual(["l2:adopt", "l1:dismiss", "l3:adopt"]);
+  await page.unroute(`**/api/bots/${bot.id}/lessons**`);
+
+  // 文件 lists the notes under projects/, by project name, searchable by content.
+  await home.getByRole("navigation", { name: "Bot 页面" }).getByRole("button", { name: "文件", exact: true }).click();
+  const files = home.getByRole("region", { name: "Bot 文件" });
+  await files.getByRole("button", { name: "projects", exact: true }).click();
+  await files.getByRole("button", { name: alpha.name, exact: true }).click();
+  await expect(files.getByRole("region", { name: "文件预览" })).toContainText("改界面要截图");
+  await files.getByRole("button", { name: "内容", exact: true }).click();
+  await files.getByRole("searchbox", { name: "搜索文件内容" }).fill("值守目录");
+  await expect(files.getByText("没有匹配的文件。")).toBeVisible();
+  await files.getByRole("searchbox", { name: "搜索文件内容" }).fill("npm run verify");
+  await expect(files.getByRole("button", { name: alpha.name, exact: true })).toBeVisible();
+  await screenshot(app, "studio", "bots-files-projects", page);
 });

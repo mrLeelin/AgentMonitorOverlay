@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
-import { BOT_ITEM_LINK_LIMIT, BOT_ITEM_OPTION_LIMIT, BOT_SUGGESTION_LINK_LIMIT, splitAnnotationRefs, splitRoleUpdate, type BotItem } from "@amo-studio/protocol";
+import { BOT_ITEM_LINK_LIMIT, BOT_ITEM_OPTION_LIMIT, BOT_SUGGESTION_LINK_LIMIT, BOT_TOPIC_PROPOSAL_GOAL_MAX, BOT_TOPIC_PROPOSAL_SPLIT_MAX, splitAnnotationRefs, splitRoleUpdate, type BotItem } from "@amo-studio/protocol";
 import { HostError } from "../../core/shared.js";
-import { BOT_GROUP_ASK_TOOL, BOT_SUGGEST_TOOL, BOT_TASK_GET_TOOL, BOT_WORK_ITEM_REASSIGN_TOOL } from "../../mcp/names.js";
+import { BOT_GROUP_ASK_TOOL, BOT_SUGGEST_TOOL, BOT_TASK_GET_TOOL, BOT_TOPIC_PROPOSE_TOOL, BOT_WORK_ITEM_REASSIGN_TOOL } from "../../mcp/names.js";
 import { planeBotChatTools } from "../teamtasks/plane-bot-chat.js";
 import { answer, write, writeAsync, type AmoTool, type ToolContext } from "../../mcp/tool-kit.js";
 import { assertBotTaskEnabled, isBotHome, isBotTask } from "./data.js";
@@ -35,12 +35,12 @@ export function botsTools({ service, caller, model }: ToolContext): AmoTool[] {
     inputSchema: { forWorkItem: z.boolean().optional() },
     run: (args) => write(caller, (c) => service.bots.peerCandidates(c.sessionId, args.forWorkItem === true)),
   }, {
-    name: "bot_contact", title: "向 Bot 提问或交接", readOnly: false, autoApprove: true,
-    description: "Ask a peer a concrete question or hand off work within your collaboration scope. Choose the botId using bot_peers. Contact in a group stays in the group. In a direct chat the destination defaults to home. The peer starts its own turn and replies arrive asynchronously here. Do not call again just to check progress.",
-    inputSchema: { botId, kind: z.enum(["question", "handoff"]), text,
+    name: "bot_contact", title: "向 Bot 提问", readOnly: false, autoApprove: true,
+    description: "Ask a peer a concrete question within your collaboration scope. Questions only: when another Bot must deliver work, the lead dispatches a card to it. Choose the botId using bot_peers. Contact in a group stays in the group. In a direct chat the destination defaults to home. The peer starts its own turn and replies arrive asynchronously here. Do not call again just to check progress.",
+    inputSchema: { botId, kind: z.literal("question").optional(), text,
       destination: z.union([z.literal("home"), z.literal("new"), z.object({ sessionId: z.string().min(1).max(200) })]).optional() },
     run: (args) => writeAsync(caller, async (c) => {
-      const request = await service.bots.contactPeer(c.sessionId, { botId: String(args.botId), kind: args.kind as "question" | "handoff", text: String(args.text),
+      const request = await service.bots.contactPeer(c.sessionId, { botId: String(args.botId), kind: "question", text: String(args.text),
         destination: args.destination as "home" | "new" | { sessionId: string } | undefined });
       return { requestId: request?.id, status: request?.status ?? "skipped", error: request?.status === "failed" ? request.result : undefined };
     }),
@@ -51,33 +51,6 @@ export function botsTools({ service, caller, model }: ToolContext): AmoTool[] {
     run: (args) => writeAsync(caller, (c) => service.bots.replyToPeer(c.sessionId, String(args.requestId),
       args.stage as "accepted" | "progress" | "completed", String(args.text), String(args.operationId))),
   }, {
-    name: "bot_flows", title: "查看协作流程", readOnly: true, autoApprove: true,
-    description: "List the collaboration flows the person configured: each flow's stages in order, with the Bot of each stage. Use before bot_flow_start.",
-    inputSchema: {},
-    run: () => answer(() => service.bots.flows.list().map((flow) => ({ id: flow.id, name: flow.name, workspaceId: flow.workspaceId,
-      stages: flow.stages.map((stage) => ({ name: stage.name, bot: service.bots.list().find((bot) => bot.id === stage.botId)?.name ?? stage.botId })) }))),
-  }, {
-    name: "bot_flow_start", title: "启动协作流程", readOnly: false, autoApprove: true,
-    description: "Start one of the person's collaboration flows when the person's latest direct message in this chat asks for it by the flow's name. text is the task for every stage: goal, scope and acceptance conditions. AMO sends each stage to its Bot in order and tells this chat when the flow finishes or needs the person. Reuse operationId on retry.",
-    inputSchema: { flowId: z.string().min(1).max(80), text, title: z.string().max(80).optional(), operationId },
-    run: (args) => writeAsync(caller, async (c) => {
-      const flow = service.bots.flows.flow(String(args.flowId));
-      // Auto-approved, so the person's own words must name the flow: a Bot cannot set several Bots to work on its own.
-      const asked = personRequest(service.store, c.sessionId);
-      if (!asked.includes(flow.name) && !asked.includes(flow.id)) throw new HostError("read_only", `请让用户在这个聊天最新一条消息里写明要用「${flow.name}」流程。`);
-      const run = await service.bots.flows.start(flow.id, { id: createHash("sha256").update(JSON.stringify(["bot-flow-start", c.sessionId, String(args.operationId)])).digest("hex"),
-        text: String(args.text), ...(args.title ? { title: String(args.title) } : {}) }, c.sessionId);
-      return { runId: run.id, status: run.status, stage: run.stages[run.stageIndex]?.name, waitingReason: run.waitingReason };
-    }),
-  }, {
-    name: "bot_flow_report", title: "回报流程阶段结论", readOnly: false, autoApprove: true,
-    description: "Settle the collaboration-flow step that was sent to this chat, with the runId and step given in that message. outcome passed hands the flow to the next stage; failed sends it back for rework and later to you again for a recheck. report states the result and evidence; for failed, the problem, reproduction steps and expected result. Call once per stage message, then end your turn; AMO sends the next stage after this call.",
-    inputSchema: { runId: z.string().min(1).max(80), step: z.number().int().min(0).max(10_000), outcome: z.enum(["passed", "failed"]), report: text },
-    run: (args) => writeAsync(caller, async (c) => {
-      const run = await service.bots.flows.report(c.sessionId, { runId: String(args.runId), step: Number(args.step), outcome: args.outcome as "passed" | "failed", report: String(args.report) });
-      return { runId: run.id, step: Number(args.step), recorded: true, note: "AMO 会接着把流程交给下一步，请结束本回合。" };
-    }),
-  }, {
     name: BOT_SUGGEST_TOOL, title: "给用户提建议", readOnly: false, autoApprove: true,
     description: "File one suggestion on your Bot home page: something the person should look at or that is worth doing, found on a patrol (巡视) or while working. One matter per call. action is written as the message the person would send you to do it. links are URLs or project paths. The person adopts it (it prefills a new chat with you) or dismisses it; a suggestion with the same title updates the open one, and one the person handled recently is not shown again. Do not use it to report progress.",
     inputSchema: { title: z.string().min(1).max(80), reason: z.string().min(1).max(2000), action: z.string().min(1).max(4000),
@@ -85,6 +58,15 @@ export function botsTools({ service, caller, model }: ToolContext): AmoTool[] {
     run: (args) => write(caller, (c) => {
       const { suggestion, outcome } = service.bots.suggest(c.sessionId, args);
       return { suggestionId: suggestion.id, outcome, note: outcome === "suppressed" ? "用户最近处理过同样的建议，这次不再显示。" : "已显示在你的主页，由用户决定采纳或忽略。" };
+    }),
+  }, {
+    name: BOT_TOPIC_PROPOSE_TOOL, title: "提议开专题", readOnly: false, autoApprove: true,
+    description: "Propose a new topic (专题) that you would lead as its root lead (主控), when the person's request in this chat is big enough to split into several execution cards. Nothing is built yet: a card with 「同意，开专题」 and 「不用了」 appears under your reply. On agree, Studio creates the topic and a lead card from exactly what you filed here and starts you there read-only with your own model; you then split the work with task_plan_propose. workspaceId is a project id from project_context. goal says what the topic must deliver; split is how you plan to divide it into cards. useWorktree false works in the project folder itself instead of a new shared worktree. Reuse operationId only to retry the same proposal. Tell the person in your reply what you proposed and wait for their click.",
+    inputSchema: { operationId, workspaceId: z.string().min(1).max(200), topicTitle: z.string().min(1).max(100),
+      goal: z.string().min(1).max(BOT_TOPIC_PROPOSAL_GOAL_MAX), split: z.string().min(1).max(BOT_TOPIC_PROPOSAL_SPLIT_MAX), useWorktree: z.boolean().optional() },
+    run: (args) => write(caller, (c) => {
+      const { proposal, repeated } = service.bots.proposeTopic(c.sessionId, args);
+      return { proposalId: proposal.id, status: proposal.status, note: repeated ? "这份提案已经提过，状态如上。" : "提案卡片已显示在这条回复下面，等用户点「同意，开专题」或「不用了」。" };
     }),
   }, {
     name: "bot_item_add", title: "记下一个事项", readOnly: false, autoApprove: true,

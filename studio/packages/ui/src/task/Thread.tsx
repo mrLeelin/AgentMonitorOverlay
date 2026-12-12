@@ -82,6 +82,7 @@ interface ThreadProps {
   leadReadOnly?: boolean;
   lockPermission?: boolean;
   messageAction?: React.ContextType<typeof BotConversation>["messageAction"];
+  turnAction?: React.ContextType<typeof BotConversation>["turnAction"];
   localTicketBot?: StudioBot;
   bots: readonly StudioBot[];
   botsEnabled: boolean;
@@ -143,7 +144,7 @@ interface ThreadProps {
 
 
 /** Conversation of one session plus its composer. */
-export function Thread({ link, bots, botsEnabled, botBlock, emptyBot, botChat = false, composerNotice, presets, session, firstMessage, profile, profiles = [], subsessionNotes = [], tasks = [], sessions = [], projects, items, annotations, annotationRefs, model, busy, onApprove, onJump, onSend, onInterrupt, onDelivery, onSaveAnnotation, onEditAnnotation, onDeleteAnnotation, onBookmark, initialScroll, atPassage = false, onError, decisions = [], remote, leadDirectory, leadReadOnly, lockPermission, messageAction, localTicketBot }: ThreadProps) {
+export function Thread({ link, bots, botsEnabled, botBlock, emptyBot, botChat = false, composerNotice, presets, session, firstMessage, profile, profiles = [], subsessionNotes = [], tasks = [], sessions = [], projects, items, annotations, annotationRefs, model, busy, onApprove, onJump, onSend, onInterrupt, onDelivery, onSaveAnnotation, onEditAnnotation, onDeleteAnnotation, onBookmark, initialScroll, atPassage = false, onError, decisions = [], remote, leadDirectory, leadReadOnly, lockPermission, messageAction, turnAction, localTicketBot }: ThreadProps) {
   const scroller = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
   const [atBottom, setAtBottom] = useState(true);
@@ -791,7 +792,7 @@ ${d}` : restored));
               <QuestionSeatContext.Provider value={seat}>
                 {/* A remote session's approvals grey while its computer is away (or the grant is gone): they are checked again there. */}
                 <SubagentStatusContext.Provider value={subagentStatus}>
-                  <BotConversation.Provider value={{ rows: botRequests.rows, leadDirectory, messageAction, onChanged: botRequests.refresh, onFollowUp: canMentionBot && !readOnly && sessionId ? async (row, text, id) => {
+                  <BotConversation.Provider value={{ rows: botRequests.rows, leadDirectory, messageAction, turnAction, onChanged: botRequests.refresh, onFollowUp: canMentionBot && !readOnly && sessionId ? async (row, text, id) => {
                     if (!row.sessionId) throw new Error("找不到这次请求的 Bot 会话。");
                     if (row.reportToSource) {
                       await call(link, "POST /api/bots/:id/mentions", { id: row.botId }, { id, sourceSessionId: sessionId, destination: { sessionId: row.sessionId }, text: `请向 @${row.botName} 追问：${text}` });
