@@ -538,6 +538,9 @@
 /* 编辑项目 (left column right-click, task page project name). */
 .edit-project textarea.field { resize: vertical; min-height: 72px; font: inherit; line-height: var(--lh); }
 .edit-project-folder { display: flex; flex-direction: column; gap: 2px; }
+.edit-project-bots { display: flex; flex-direction: column; gap: 4px; max-height: 180px; overflow: auto; }
+.edit-project-bot { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.edit-project-bot-name { font-size: var(--fs-body); color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .edit-project-folder code { font-family: var(--font-code); font-size: 12px; overflow-wrap: anywhere; }
 
 /* 设置 → 模型 → 渠道 (2026-10-15): one card per channel; the extra part (Claude's sign-in) under a hairline. */

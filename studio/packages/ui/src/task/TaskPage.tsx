@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { planeTicketChatJobId } from "@amo-studio/protocol";
-import { isManagedBy, projectWorkspaces, remoteHeldTasks, selectLeadRoutingGroup, supportsLeadRuntime, type Annotation, type ApprovalDecision, type ChecklistItem, type GorillaBoardReference, type ModelProfile, type Session, type SessionOptions, type SubsessionSetup, type Task, type TaskColumn, type TodoView, type Topic, type Workspace } from "@amo-studio/protocol";
+import { isManagedBy, projectWorkspaces, remoteHeldTasks, selectLeadRoutingGroup, supportsLeadRuntime, type Annotation, type BotTopicProposal, type ApprovalDecision, type ChecklistItem, type GorillaBoardReference, type ModelProfile, type Session, type SessionOptions, type SubsessionSetup, type Task, type TaskColumn, type TodoView, type Topic, type Workspace } from "@amo-studio/protocol";
 import { call, HostApiError, type HostLink, type Passage } from "../host/client.js";
 import { useSessionItems } from "../host/useSessionItems.js";
+import { useLiveResource } from "../host/live.js";
 import { useAnnotations } from "../review/useAnnotations.js";
 import { useAnnotationRefs } from "../review/annotationRefs.js";
 import { rememberSession } from "../shell/lastPlace.js";
@@ -13,7 +14,10 @@ import { sessionModelName, useProfileChoices } from "../lib/choices.js";
 import { SessionTree } from "./SessionTree.js";
 import { Thread } from "./Thread.js";
 import { BotAvatar } from "../bots/BotAvatar.js";
+import { HolderTag, LeadHolderTag, RouteDeclineMark } from "./HolderTag.js";
+import { executionHolder } from "./holder.js";
 import { useBots } from "../bots/roster.js";
+import { BotTopicProposalCards } from "../bots/BotTopicProposalCards.js";
 import { flash } from "./ReplyNav.js";
 import { annotationRange, flashAnnotation, flashRange, highlightsSupported, scrollToBox } from "../review/highlights.js";
 import { REVEAL_ITEM_EVENT, type DeliveryAction } from "../chat/Transcript.js";
@@ -119,7 +123,9 @@ type Toast = { text: string; command?: string; error?: boolean } | null;
 export function TaskPage({ link, task, sessions, tasks = [task], workspaces, topics = [], profiles, checklist = [], initialSessionId, passage, restoreScroll, justCreated = false, inBotWorkspace = false, backLabel = "看板", onBack, onOpenTask, onOpenCanvas, onOpenGorillaOriginal }: TaskPageProps) {
   const bots = useBots(link, !task.remote);
   const ownerBot = bots.find((bot) => bot.taskId === task.id);
-  const executor = task.remote ? undefined : task.executorBot;
+  // The Bot holding this execution card (Bot 持卡 step 2b, 2026-12-11): holderBot, which on a lead card is its term,
+  // so lead cards stay out of the execution behaviours (Bot model for new sessions, no terminal).
+  const executor = executionHolder(task);
   const executorBot = executor && bots.find((bot) => bot.id === executor.id);
   useMarkReviewSeen(task);
   const own = sessions.filter((s) => s.taskId === task.id);
@@ -144,6 +150,14 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
   const session = own.find((s) => s.id === selected) ?? null;
   const chatBot = inBotWorkspace && session?.kind === "main" && !session.parentId ? ownerBot : undefined;
   const ticketChatTitle = session && planeTicketChatJobId(session.id) ? session.title : undefined;
+  // Bot 开专题提案 (Bot 持卡 step 7, 2026-12-11): one load per Bot chat, drawn under the turn that filed each one.
+  const proposalChatId = ownerBot && session?.kind === "main" && !session.parentId && !session.archivedAt ? session.id : null;
+  const [topicProposals, , reloadTopicProposals] = useLiveResource<BotTopicProposal[]>({
+    initial: [],
+    load: proposalChatId ? () => call(link, "GET /api/sessions/:id/bot-topic-proposals", { id: proposalChatId }) : null,
+    reloadOn: (event) => event.type === "bots.changed",
+    reloadDelay: 150,
+  }, [link.url, link.token, proposalChatId]);
   // The session looked at here, for coming back to this task after a restart (shell/lastPlace).
   useEffect(() => {
     if (session) rememberSession(task.id, session.id);
@@ -787,6 +801,8 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
               leadReadOnly={leadReadOnly}
               lockPermission={localLead}
               link={link}
+              {...(ownerBot && proposalChatId ? { turnAction: (turnId: string | undefined, latest: boolean) => <BotTopicProposalCards key={`${proposalChatId}:${turnId ?? "latest"}`}
+                link={link} bot={ownerBot} rows={topicProposals} turnId={turnId} latest={latest} onOpenTopic={(proposal) => openCanvas(proposal.topicId!, proposal.taskId!)} onChanged={reloadTopicProposals} /> } : {})}
               {...(!copy && botsEnabled && !task.archivedAt && !session?.archivedAt ? { leadDirectory: directory,
                 ...(ownerBot ? { messageAction: (item) => item.fromPerson && !item.botLetter && !item.queueCancelled && item.sessionId === session?.id ? <MessageLeadAction key={item.id} directory={directory} bot={ownerBot} item={item} conversation={items} /> : null } : {}),
               } : {})}
@@ -919,9 +935,9 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
                       {task.managerTaskId ? "主控" : "总主控"}
                     </span>
                   )}
-                  {executor && <span className="bot-identity drawer-note" data-testid="task-executor">
-                    <BotAvatar name={executor.name} avatar={executor.avatar} size={18} />{executor.name} 执行
-                  </span>}
+                  {!copy && botsEnabled && task.lead && <LeadHolderTag directory={directory} task={task} />}
+                  {!copy && <RouteDeclineMark task={task} />}
+                  {!copy && botsEnabled && <HolderTag link={link} task={task} tasks={tasks} bots={bots} profiles={profiles} running={own.some((s) => !s.archivedAt && s.status === "running")} onError={showError} />}
                 </h1>
 
                 {leadRoutingLabel && (

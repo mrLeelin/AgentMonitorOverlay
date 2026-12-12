@@ -1,10 +1,12 @@
 import type { MouseEvent as ReactMouseEvent, ReactNode } from "react";
-import { LAYOUT, taskWhere, type CanvasNode, type ModelProfile, type ProfileChoices, type Session, type SessionStatus, type Task, type TaskColumn, type Topic, type Workspace } from "@amo-studio/protocol";
+import { LAYOUT, taskWhere, type CanvasNode, type ModelProfile, type ProfileChoices, type Session, type SessionStatus, type StudioBot, type Task, type TaskColumn, type Topic, type Workspace } from "@amo-studio/protocol";
 import { COLUMN_NAMES, needsPerson, relativeTime, SESSION_LOOK, taskSessionLook, taskSessions, taskStatus, type StatusLook } from "../lib/status.js";
 import type { ContextHint } from "./useContextHints.js";
 import { TaskRunner } from "../board/TaskRunner.js";
 import { TaskModels } from "../lib/TaskModels.js";
 import { BotAvatar } from "../bots/BotAvatar.js";
+import { HolderBadge, RouteDeclineMark } from "../task/HolderTag.js";
+import { executionHolder } from "../task/holder.js";
 
 // The canvas's cards (stage 16 split out of CanvasPage.tsx): a task of the topic, a reference to another topic's task,
 // and a note. A task's description shows on its card (two lines); a colour mark is its outline (data-color).
@@ -67,7 +69,7 @@ function cardColumnLook(column: TaskColumn | undefined, status: SessionStatus | 
   if (column && (!status || status === "idle" || status === "completed")) return COLUMN_LOOK[column];
 }
 
-export function TaskCard({ node, task, sessions, profiles, choices, workspaces, selected, flag, linking, handles, onOpen, onDetails, onMouseDown, onContextMenu, onMouseEnter, onMouseLeave, manager, management, dimmed, hoverDimmed, hoverFocused, onLocateManager, contextHint, runLabel, deliveryLabel, waitingOn, flowState }: CardEvents & CardModels & { node: CanvasNode; task: Task; sessions: readonly Session[]; workspaces: readonly Workspace[]; linking: boolean; onOpen(): void; onDetails?(): void; onMouseEnter?(): void; onMouseLeave?(): void; manager?: Task; management?: { directLeadCount: number; workerCount: number; pending: number }; dimmed?: boolean; hoverDimmed?: boolean; hoverFocused?: boolean; onLocateManager?(): void; contextHint?: ContextHint; runLabel?: string; deliveryLabel?: string; waitingOn?: string; flowState?: string }) {
+export function TaskCard({ node, task, sessions, profiles, choices, workspaces, selected, flag, linking, handles, onOpen, onDetails, onMouseDown, onContextMenu, onMouseEnter, onMouseLeave, manager, management, dimmed, hoverDimmed, hoverFocused, onLocateManager, contextHint, runLabel, deliveryLabel, waitingOn, flowState, bots = [] }: CardEvents & CardModels & { node: CanvasNode; task: Task; bots?: readonly StudioBot[]; sessions: readonly Session[]; workspaces: readonly Workspace[]; linking: boolean; onOpen(): void; onDetails?(): void; onMouseEnter?(): void; onMouseLeave?(): void; manager?: Task; management?: { directLeadCount: number; workerCount: number; pending: number }; dimmed?: boolean; hoverDimmed?: boolean; hoverFocused?: boolean; onLocateManager?(): void; contextHint?: ContextHint; runLabel?: string; deliveryLabel?: string; waitingOn?: string; flowState?: string }) {
   const own = taskSessions(task, sessions);
   const status = taskStatus(own);
   const sessionLook = taskSessionLook(own, status);
@@ -141,12 +143,14 @@ export function TaskCard({ node, task, sessions, profiles, choices, workspaces, 
             <span className="dot" style={{ background: look?.dot ?? "var(--muted-dot)" }} />
             <span style={{ color: look?.text ?? "var(--text-dim)" }} title={workflowLabel || (columnLook ? sessionLook?.label : undefined)}>{workflowLabel || look?.label || "未开始"}</span>
             {status === "running" && <TaskRunner sessions={own} />}
+            <RouteDeclineMark task={task} />
             <span title={where}>· {[where, !term && live ? `${live} 个会话` : ""].filter(Boolean).join(" · ")}</span>
             {contextHint && <span className="canvas-context-hint" data-testid="canvas-context-hint" title={contextHint.detail}>{contextHint.label}</span>}
           </>
         )}
       </span>
-      <TaskModels sessions={own} profiles={profiles} choices={task.remote ? new Map() : choices} />
+      {/* A Bot-held execution card shows its holder (Bot · model) on the model line (Bot 持卡 step 2b, 2026-12-11). */}
+      {!archived && (executionHolder(task) || task.holderSwitch) ? <HolderBadge task={task} bots={bots} profiles={profiles} size={14} /> : <TaskModels sessions={own} profiles={profiles} choices={task.remote ? new Map() : choices} />}
       {task.managerTaskId && <button type="button" className="link-btn canvas-manager" title="定位直属主控" onMouseDown={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); onLocateManager?.(); }}>直属：{manager?.title || "主控不可用"}</button>}
       {task.lead && management && <span className="canvas-management-summary" data-testid="canvas-management-summary">
         {term && <span className="canvas-lead-identity"><BotAvatar name={term.name} avatar={term.avatar} size={14} /><span title={term.name}>{task.managerTaskId ? "中控" : "总主控"} · {term.name}</span></span>}
