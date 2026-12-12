@@ -29,7 +29,9 @@ export const BOT_REQUEST_STATUS: Record<BotRequest["status"], string> = { queued
 
 type FollowUp = (row: BotRequest, text: string, id: string) => Promise<void>;
 
-export const BotConversation = createContext<{ rows: readonly BotRequest[]; onFollowUp?: FollowUp; leadDirectory?: LeadDirectory; onChanged?(): void; messageAction?(item: Extract<SessionItem, { type: "user" }>): React.ReactNode }>({ rows: [] });
+export const BotConversation = createContext<{ rows: readonly BotRequest[]; onFollowUp?: FollowUp; leadDirectory?: LeadDirectory; onChanged?(): void; messageAction?(item: Extract<SessionItem, { type: "user" }>): React.ReactNode;
+  /** Under the reply of one turn: a Bot chat's 开专题提案 cards (announced when the turn exists). */
+  turnAction?(turnId: string | undefined, latest: boolean): React.ReactNode }>({ rows: [] });
 
 /** Agent-dispatched replies already have an inbox item. Direct sends only have a request record. */
 export function withBotReplies(items: readonly SessionItem[], rows: readonly BotRequest[]): readonly SessionItem[] {

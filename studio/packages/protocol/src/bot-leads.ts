@@ -1,5 +1,5 @@
 import type { BotInput, BotRuntime } from "./bots.js";
-import type { Id, SessionOptions, Timestamp } from "./entities.js";
+import type { Id, SessionOptions, TaskHolderBot, TaskHolderSwitch, Timestamp } from "./entities.js";
 
 export type BotLeadTermRef = { termId: Id; generation: number };
 
@@ -7,7 +7,9 @@ export type BotLeadTermRef = { termId: Id; generation: number };
 export type BotLeadUserSource =
   | { kind: "manual" }
   | { kind: "bot-request"; requestId: Id }
-  | { kind: "user-message"; sessionId: Id; messageId: Id };
+  | { kind: "user-message"; sessionId: Id; messageId: Id }
+  /** The person agreed to a Bot's 开专题提案 (2026-12-11): only the Host's accept route uses it, built from the stored proposal. */
+  | { kind: "bot-proposal"; proposalId: Id };
 
 export type BotLeadSource = BotLeadUserSource
   | { kind: "task-plan"; planId: Id; taskKey: string }
@@ -122,7 +124,14 @@ export interface BotLeadTaskView {
   terms?: BotLeadTermSummary[];
 }
 
+/** 换持卡人 on an execution card (Bot 持卡 step 2): botId null takes the Bot off. The same operationId repeats safely. */
+export interface TaskHolderSwitchInput { operationId: Id; botId: Id | null; reason?: string; summary?: string }
+export interface TaskHolderView { taskId: Id; holderBot?: TaskHolderBot; generation: number; switch?: TaskHolderSwitch; blockers: BotLeadHandoffBlocker[] }
+
 export interface BotLeadRoutes {
+  "GET /api/tasks/:id/holder": { req: void; res: TaskHolderView };
+  "POST /api/tasks/:id/holder": { req: TaskHolderSwitchInput; res: TaskHolderView };
+  "POST /api/tasks/:id/holder/cancel": { req: { operationId: Id }; res: TaskHolderView };
   "GET /api/bot-leads/legacy-issues": { req: void; res: BotLeadLegacyIssue[] };
   "POST /api/bot-leads/appointments": { req: BotLeadAppointmentInput; res: BotLeadOperationReceipt };
   "GET /api/bot-leads/operations/:id": { req: void; res: BotLeadOperationView };

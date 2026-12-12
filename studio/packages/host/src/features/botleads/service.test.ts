@@ -80,6 +80,41 @@ const settled = async (operationId: string) => {
   await vi.waitFor(() => expect(host.botLeads.operation(operationId).delivery?.stage).toBe("processed"));
 };
 
+it("refuses to transfer a Bot's own chat task without archiving its home", async () => {
+  const home = await host.bots.home(bot.id);
+  const target = makeBot("接手者");
+  await expect(host.botLeads.holders.request(home.taskId!, { operationId: "home", botId: target.id })).rejects.toThrow("Bot 的聊天");
+  expect(store.getSession(home.id)?.archivedAt).toBeFalsy();
+  expect(store.getTask(home.taskId!)?.holderBot).toBeUndefined();
+  expect(host.botLeads.holders.view(home.taskId!).switch).toBeUndefined();
+});
+
+it("rechecks a Gorilla assignment when an idle task becomes runnable before handoff", async () => {
+  const task = store.createTask({ title: "待指派", workspaceId: workspace.id });
+  const session = store.createSession({ taskId: task.id, topicId: null, parentId: null, kind: "main", runtime: "codex", profileId: "local", workspaceId: workspace.id, title: "", status: "running", writer: "workbench", runtimeRef: null });
+  const gorilla = { receiptKey: "test", workspaceId: workspace.id, execution: host.botLeads.holders.gorillaAssignment(task, bot.id) };
+  expect(gorilla.execution).toBeNull();
+  await host.botLeads.holders.request(task.id, { operationId: "wait", botId: bot.id }, { by: "person", gorilla });
+  store.updateTask(task.id, { column: "doing" });
+  store.updateSession(session.id, { status: "idle" });
+  await host.botLeads.flush();
+  expect(store.getTask(task.id)?.holderSwitch).toMatchObject({ state: "failed", error: expect.stringContaining("启动方式") });
+  expect(store.getSession(session.id)?.archivedAt).toBeFalsy();
+  expect(store.getTask(task.id)?.holderBot).toBeUndefined();
+});
+
+it("includes the previous return instructions and a link to the complete review in the replacement's first message", async () => {
+  const task = store.createTask({ title: "修正说明", workspaceId: workspace.id, column: "doing" });
+  store.createSession({ taskId: task.id, topicId: null, parentId: null, kind: "main", runtime: "codex", profileId: "local", workspaceId: workspace.id, title: "", status: "idle", writer: "workbench", runtimeRef: null });
+  store.setKv("task-results:" + task.id, JSON.stringify([{ id: "returned-doc", taskId: task.id, state: "returned", review: "补充安装验证。" + "细节".repeat(1100) }]));
+  await host.botLeads.holders.request(task.id, { operationId: "fix-docs", botId: bot.id });
+  await host.botLeads.flush();
+  const fresh = store.listSessions({ taskId: task.id }).find((session) => !session.archivedAt)!;
+  const text = store.findItems(fresh.id, "user").map((item) => item.type === "user" ? item.text : "").join("");
+  expect(text).toContain("【退回意见】\n补充安装验证。");
+  expect(text).toContain(`task_read_result({"taskId":"${task.id}","resultId":"returned-doc","section":"review"})`);
+});
+
 it("keeps an appointed lead usable after a failed model turn so another delivered work notice can recover it", async () => {
   const fake = await startFakeAppServer({ script: async (ctx) => {
     if (ctx.userText.includes("隔离运行故障")) throw new Error("injected lead turn failure");
@@ -382,6 +417,45 @@ it("requires a real appointment for old REST and creates a middle lead together 
   const middle = host.botLeads.currentTerm(taskId);
   expect(middle).toMatchObject({ botId: next.id, generation: 1, source: { kind: "task-plan", planId: plan.id } });
   expect(store.getCanvas(accepted.topicId!)?.nodes).toContainEqual(expect.objectContaining({ kind: "task", taskId }));
+});
+
+it("rejects a person assigning an execution card to its own direct or indirect lead before filing it", async () => {
+  const root = host.botLeads.appoint({ ...newRoot(), start: false });
+  const middle = store.createTask({ title: "中间层", workspaceId: workspace.id, topicId: root.topicId, lead: true, managerTaskId: root.taskId });
+  for (const managerTaskId of [root.taskId, middle.id]) {
+    const response = await api<HostErrorBody>("POST", "/api/tasks", {
+      title: "不能自验", workspaceId: workspace.id, topicId: root.topicId, managerTaskId, executorBotId: bot.id,
+      firstSession: { profileId: "local", text: "做完提交" },
+    });
+    expect(response.status).toBe(400);
+    expect(response.data.error.message).toContain("不能再持有");
+  }
+  expect(store.listTasks().some((task) => task.title === "不能自验")).toBe(false);
+});
+
+it("checks the project list on new lead appointments, planned leads and replacements, while allowing Gorilla intake", async () => {
+  const other = makeBot("名单外");
+  host.projects.updateWorkspace(workspace.id, { allowedBotIds: [bot.id] });
+  expect(() => host.botLeads.appoint({ ...newRoot("denied"), botId: other.id })).toThrow("可接卡 Bot");
+  const root = host.botLeads.appoint(newRoot());
+  await settled("appoint");
+  const term = host.botLeads.currentTerm(root.taskId)!;
+  await expect(host.taskPlans.propose(term.sessionId!, { summary: "分工", tasks: [{ title: "中控", leadBotId: other.id }] })).rejects.toThrow("可接卡 Bot");
+  expect(store.listTasks().filter((task) => task.managerTaskId === root.taskId)).toEqual([]);
+  expect(() => host.botLeads.control(root.taskId, { operationId: "replace", action: "replace", expectedTerm: term, botId: other.id })).toThrow("可接卡 Bot");
+  const intake = host.botLeads.appoint({ ...newRoot("intake"), botId: other.id, start: false }, "job");
+  expect(host.botLeads.currentTerm(intake.taskId)?.botId).toBe(other.id);
+});
+
+it("rechecks the project list after a lead handoff waits and keeps the old lead if the replacement is excluded", async () => {
+  const other = makeBot("即将调走");
+  const root = host.botLeads.appoint({ ...newRoot(), start: false });
+  const term = host.botLeads.currentTerm(root.taskId)!;
+  host.botLeads.control(root.taskId, { operationId: "switch", action: "replace", expectedTerm: term, botId: other.id });
+  host.projects.updateWorkspace(workspace.id, { allowedBotIds: [bot.id] });
+  await host.botLeads.flush();
+  expect(host.botLeads.currentTerm(root.taskId)?.termId).toBe(term.termId);
+  expect(host.botLeads.taskView(root.taskId).state).toMatchObject({ kind: "appointed", term: { reason: expect.stringContaining("可接卡 Bot") } });
 });
 
 it("starts a middle lead with the accepted prerequisite delivery after it stops waiting", async () => {
@@ -921,3 +995,38 @@ it("skips a blocked Codex thread during runtime recovery and reattaches it on an
   await coldRuntime.sendMessage(old.id, "接入后重试");
   expect(resumedOld()).toBe(true);
 });
+
+it("builds a topic once from a Bot's own topic proposal and appoints that Bot as its read-only root lead", async () => {
+  const chat = await host.bots.home(bot.id);
+  const filed = host.bots.proposeTopic(chat.id, { operationId: "docs-topic", workspaceId: workspace.id, topicTitle: "使用说明专题", goal: "写完使用说明。", split: "安装一张卡，配置一张卡。", useWorktree: false });
+  expect(filed).toMatchObject({ repeated: false, proposal: { status: "open", sessionId: chat.id } });
+  expect(host.bots.sessionTopicProposals(chat.id).map((entry) => entry.id)).toEqual([filed.proposal.id]);
+  // Only the agree route builds from a proposal; the generic appointment route refuses this source.
+  await expect(host.botLeads.appointFromUi({ ...newRoot("forged", { kind: "bot-proposal", proposalId: filed.proposal.id }) })).rejects.toThrow(/同意，开专题/);
+  // Another Bot's chat or an unknown project cannot file one.
+  const other = makeBot("旁观者");
+  expect(() => host.bots.proposeTopic(chat.id, { operationId: "x", workspaceId: "missing", topicTitle: "t", goal: "g", split: "s" })).toThrow(/找不到这个项目/);
+  expect(() => host.botLeads.settleTopicProposal(other.id, filed.proposal.id, "accept")).toThrow(/不存在/);
+
+  host.projects.updateWorkspace(workspace.id, { allowedBotIds: [other.id] });
+  expect(() => host.botLeads.settleTopicProposal(bot.id, filed.proposal.id, "accept")).toThrow("可接卡 Bot");
+  expect(host.bots.sessionTopicProposals(chat.id)[0]?.status).toBe("open");
+  host.projects.updateWorkspace(workspace.id, { allowedBotIds: [bot.id] });
+  const accepted = host.botLeads.settleTopicProposal(bot.id, filed.proposal.id, "accept");
+  expect(accepted).toMatchObject({ status: "accepted", taskId: expect.any(String), topicId: expect.any(String) });
+  await settled(`bot-proposal-${filed.proposal.id}`);
+  const term = host.botLeads.currentTerm(accepted.taskId!)!;
+  expect(term).toMatchObject({ botId: bot.id, source: { kind: "bot-proposal", proposalId: filed.proposal.id } });
+  expect(store.getTask(accepted.taskId!)).toMatchObject({ title: "使用说明专题", topicId: accepted.topicId, lead: true });
+  expect(store.getSession(term.sessionId!)?.options.permission).toBe("read-only");
+  expect(store.findItems(term.sessionId!, "user").map((item) => item.type === "user" ? item.text : "").join("\n")).toContain("安装一张卡，配置一张卡。");
+  // A second click returns the same topic; declining it afterwards is refused.
+  expect(host.botLeads.settleTopicProposal(bot.id, filed.proposal.id, "accept")).toMatchObject({ taskId: accepted.taskId, topicId: accepted.topicId });
+  expect(() => host.botLeads.settleTopicProposal(bot.id, filed.proposal.id, "decline")).toThrow(/已经开过专题/);
+  expect(store.listTasks().filter((task) => task.title === "使用说明专题")).toHaveLength(1);
+
+  const second = host.bots.proposeTopic(chat.id, { operationId: "skip-topic", workspaceId: workspace.id, topicTitle: "不做的专题", goal: "g", split: "s" }).proposal;
+  expect(host.botLeads.settleTopicProposal(bot.id, second.id, "decline").status).toBe("declined");
+  expect(() => host.botLeads.settleTopicProposal(bot.id, second.id, "accept")).toThrow(/已经拒绝/);
+  expect(() => host.botLeads.settleTopicProposal(bot.id, second.id, "delete")).toThrow(/没有这个操作/);
+}, 15_000);

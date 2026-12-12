@@ -76,6 +76,19 @@
 .rg-empty-drop, .rg-empty-group { display: grid; gap: 4px; padding: 14px 10px; border: 0; border-radius: var(--r-m); background: var(--fill-2); color: var(--text-dim); font-size: var(--fs-sm); text-align: center; }
 .rg-empty-group { justify-items: center; padding: 24px 12px; }
 
+/* Bot 持卡 step 4b (2026-12-11): the 「交给 Bot」 column, dashed so it reads apart from the model lanes. */
+.rg-bot-lane { border-style: dashed; }
+.rg-bot-lane-title { display: flex; align-items: baseline; gap: 8px; margin: 0; font-size: 13px; font-weight: 650; }
+.rg-bot-row { display: grid; gap: 6px; padding: 8px; cursor: grab; }
+.rg-bot-row[data-unavailable] { outline: 1px solid var(--danger, #e5484d); background: color-mix(in srgb, var(--danger, #e5484d) 10%, var(--settings-well)); }
+.rg-bot-top { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.rg-bot-arrow { flex: none; color: var(--text-dim); }
+.rg-bot-name { flex: none; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; font-weight: 600; }
+.rg-bot-model { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-dim); font-size: 12px; }
+.rg-bot-bottom { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.rg-bot-select { flex: 1; width: 0; min-width: 0; }
+.rg-bot-unavailable { color: var(--danger, #e5484d); font-size: 12px; font-weight: 600; }
+
 .rg-picker { display: flex; flex-direction: column; gap: 4px; padding: 6px; border: 0; border-radius: var(--r-m); background: var(--settings-canvas); box-shadow: var(--shadow-card); }
 .rg-picker-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 2px 4px 4px; border-bottom: 1px solid var(--settings-divider); color: var(--text-dim); font-size: var(--fs-sm); }
 .rg-picker-item { display: grid; gap: 2px; min-width: 0; padding: 6px 8px; border: 0; border-radius: var(--r-s); background: transparent; color: var(--text); font: inherit; text-align: left; cursor: pointer; transition: background var(--t-fast); }

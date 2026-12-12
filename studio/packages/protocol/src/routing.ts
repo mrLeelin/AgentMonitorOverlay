@@ -29,10 +29,22 @@ export interface RoutingLane {
   behaviorIds: Id[];
 }
 
+/**
+ * Bot 持卡 step 4 (2026-12-11, plans/bot-card-holder.md): a behavior handed to a Bot instead of a model lane. The lead
+ * choosing this route puts the Bot on the card, running its own model; switching to another holder needs a reason.
+ * A behavior sits in one place per group (a lane or here), and the fallback stays on a lane: a Bot may be disabled.
+ */
+export interface RoutingBotRoute {
+  behaviorId: Id;
+  botId: Id;
+}
+
 export interface RoutingGroup {
   id: Id;
   name: string;
   lanes: RoutingLane[];
+  /** Behaviors handed to Bots (the 「交给 Bot」 column), in display order. */
+  botRoutes?: RoutingBotRoute[];
 }
 
 export interface RoutingConfig {
@@ -66,6 +78,7 @@ export interface RoutingGenerateInput {
 export interface RoutingGenerateResult {
   name: string;
   lanes: RoutingLane[];
+  botRoutes?: RoutingBotRoute[];
   addedBehaviors: RoutingBehavior[];
   summary: string;
   generatedBy: { profileId: Id; model: string | null };

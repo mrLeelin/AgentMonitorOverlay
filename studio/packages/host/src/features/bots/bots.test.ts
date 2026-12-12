@@ -12,7 +12,7 @@ import { botContextBlock } from "../../runtime/runtime.js";
 import { FakeServers } from "../../runtime/codex/fake-servers.test-support.js";
 import { HostService } from "../../service.js";
 import { Store } from "../../store/store.js";
-import { botPermission, botPromptText, botSessionPrompt, botSessionPromptKey, isReadOnlyTask } from "./data.js";
+import { botPermission, botPromptText, botSessionPrompt, botSessionPromptKey, isReadOnlyTask, saveTaskExecutor, taskExecutor } from "./data.js";
 
 const profiles: ModelProfile[] = [
   { id: "mock", label: "Mock", runtime: "codex", provider: null, model: null },
@@ -601,6 +601,7 @@ it("starts one board-task session with the selected Bot's project, role, skill a
     firstSession: { profileId: "mock", text: "Review the fixture", options: { model: "other", permission: "full-auto" } },
   });
   expect(task).toMatchObject({ executorBot: { id: bot.id, name: bot.name }, workspaceId: workspace.id });
+  expect(task).toMatchObject({ holderBot: task.executorBot, holderSource: "person", holderGeneration: 1 });
   expect(task.botId).toBeUndefined();
   expect(store.listTasks()).toEqual([task]);
   expect(host.bots.bot(bot.id)).toMatchObject({ taskId: null, homeSessionId: null });
@@ -622,6 +623,51 @@ it("starts one board-task session with the selected Bot's project, role, skill a
   expect(last("thread/fork")).toMatchObject({ developerInstructions: prompt, sandbox: "read-only" });
   host.bots.patch(bot.id, { enabled: false });
   await expect(host.sessions.sendMessage(session!.id, "Follow up")).rejects.toThrow("已停用");
+});
+
+it("keeps a held card's manual override until both model and effort have been restored", async () => {
+  const { host, store } = start();
+  const bot = host.bots.save({ ...input, model: "mock-model", effort: "high" });
+  const { task, session } = await host.tasks.createTask({ executorBotId: bot.id, firstSession: { profileId: "mock", text: "审核" } });
+  const override = () => store.getTask(task.id)?.modelOverride;
+  await host.sessions.updateSessionOptions(session!.id, { effort: "low" });
+  expect(override()).toMatchObject({ from: { model: "mock-model", effort: "high" }, to: { model: "mock-model", effort: "low" } });
+  const next = await host.tasks.addSession(task.id, { profileId: "mock" });
+  expect(next.options.effort).toBe("low");
+  await host.sessions.updateSessionOptions(next.id, { model: "another" });
+  await host.sessions.updateSessionOptions(next.id, { model: "mock-model" });
+  expect(override()?.to.effort).toBe("low");
+  await host.sessions.updateSessionOptions(next.id, { effort: "high" });
+  expect(override()).toBeUndefined();
+  await host.sessions.updateSessionOptions(next.id, { effort: null });
+  expect(override()?.to.effort).toBeNull();
+  await host.sessions.updateSessionOptions(next.id, { effort: "high" });
+  expect(override()).toBeUndefined();
+});
+
+it("ignores unrelated option edits and preserves the original model on a legacy override", async () => {
+  const { host, store } = start();
+  const bot = host.bots.save(input);
+  const { task, session } = await host.tasks.createTask({ executorBotId: bot.id, firstSession: { profileId: "mock", text: "审核" } });
+  const id = session!.id;
+  const defaults = { model: "mock-model", effort: "high" };
+  store.updateSession(id, { options: { ...session!.options, ...defaults } });
+  await host.sessions.updateSessionOptions(id, { fast: true });
+  await host.sessions.updateSessionOptions(id, { ...defaults, permission: "read-only" });
+  expect(store.getTask(task.id)?.modelOverride).toBeUndefined();
+  await host.sessions.updateSessionOptions(id, { effort: "low" });
+  expect(store.getTask(task.id)?.modelOverride?.from).toMatchObject(defaults);
+  await host.sessions.updateSessionOptions(id, { effort: "high" });
+  expect(store.getTask(task.id)?.modelOverride).toBeUndefined();
+
+  const executor = taskExecutor(store, task.id)!;
+  saveTaskExecutor(store, task.id, { ...executor, modelOverride: {
+    from: { profileId: "mock", model: "original" }, to: { profileId: "mock", model: "mock-model" }, at: new Date().toISOString(),
+  } });
+  await host.sessions.updateSessionOptions(id, { effort: "medium" });
+  expect(store.getTask(task.id)?.modelOverride?.from).toMatchObject({ model: "original", effort: "high" });
+  await host.sessions.updateSessionOptions(id, { model: "original", effort: "high" });
+  expect(store.getTask(task.id)?.modelOverride).toBeUndefined();
 });
 
 it("rejects invalid executor selections before creating any task or session", async () => {
@@ -779,7 +825,7 @@ it("starts a real isolated Git worktree for an approved result once", async () =
   expect(host.bots.workerHandoff(first.task.id, "unrelated-request")).toBeUndefined();
 });
 
-it("delivers an opted-in Bot handoff once, acknowledges it and sends progress to the actual source", async () => {
+it("delivers an opted-in Bot question once, refuses a handoff, acknowledges it and sends progress to the actual source", async () => {
   const { host, store } = start();
   const preferences = { ...DEFAULT_BOT_PREFERENCES, allowPeerCollaboration: true };
   const alpha = host.bots.save({ ...input, preferences });
@@ -792,14 +838,16 @@ it("delivers an opted-in Bot handoff once, acknowledges it and sends progress to
   await expect(host.bots.contactPeer(home.id, { botId: outsider.id, kind: "question", text: "Private" })).rejects.toThrow("允许主动协作");
   await expect(host.bots.contactPeer(home.id, { botId: beta.id, kind: "question", text: "Private", destination: { sessionId: home.id } }))
     .rejects.toThrow("接收 Bot 的本机单聊");
-  const handoff = { botId: beta.id, kind: "handoff" as const, text: "Fix the reproducible issue [[slow]]", destination: "new" as const };
-  const [first, retry] = await Promise.all([host.bots.contactPeer(home.id, handoff), host.bots.contactPeer(home.id, handoff)]);
-  expect(first).toMatchObject({ peer: { kind: "handoff", senderBotId: alpha.id }, sourceSessionId: home.id });
+  // 2026-12-11: work another Bot must deliver goes on a card; only questions travel between Bot chats.
+  await expect(host.bots.contactPeer(home.id, { botId: beta.id, kind: "handoff", text: "Fix it", destination: "new" })).rejects.toThrow("由主控派卡");
+  const question = { botId: beta.id, kind: "question" as const, text: "Is the issue reproducible? [[slow]]", destination: "new" as const };
+  const [first, retry] = await Promise.all([host.bots.contactPeer(home.id, question), host.bots.contactPeer(home.id, question)]);
+  expect(first).toMatchObject({ peer: { kind: "question", senderBotId: alpha.id }, sourceSessionId: home.id });
   expect(retry?.id).toBe(first?.id);
   expect(host.bots.requests(home.id)).toHaveLength(1);
   const target = first!.sessionId!;
   await vi.waitFor(() => expect(store.getSession(target)?.status).toBe("running"));
-  expect(store.getItem(`bot-request:${first!.id}`)).toMatchObject({ botLetter: { kind: "request", heading: "审核员 · 交接", peerRequestId: first!.id } });
+  expect(store.getItem(`bot-request:${first!.id}`)).toMatchObject({ botLetter: { kind: "request", heading: "审核员 · 提问", peerRequestId: first!.id } });
   await expect(host.bots.replyToPeer(home.id, first!.id, "accepted", "不属于我", "wrong")).rejects.toThrow("当前会话");
   await host.bots.replyToPeer(target, first!.id, "accepted", "已接手修复", "accept");
   await host.bots.replyToPeer(target, first!.id, "accepted", "已接手修复", "retry");
@@ -821,7 +869,7 @@ it("keeps accepted peer work open and reports the final result from a later turn
   const source = await host.bots.home(sender.id);
   await host.sessions.sendMessage(source.id, "安排执行 [[slow]]", [], [], { fromPerson: true });
   await vi.waitFor(() => expect(store.getSession(source.id)?.status).toBe("running"));
-  const sent = (await host.bots.contactPeer(source.id, { botId: receiver.id, kind: "handoff", text: "分两轮处理 [[slow]]" }))!;
+  const sent = (await host.bots.contactPeer(source.id, { botId: receiver.id, kind: "question", text: "分两轮处理 [[slow]]" }))!;
   await vi.waitFor(() => expect(store.getSession(sent.sessionId!)?.status).toBe("running"));
   await host.bots.replyToPeer(sent.sessionId!, sent.id, "accepted", "接单，稍后验证", "ack");
   await vi.waitFor(() => expect(host.bots.requests(source.id)[0]).toMatchObject({ status: "waiting", peerStage: "accepted" }), { timeout: 8_000 });
@@ -990,147 +1038,6 @@ it("accepts a scoped webhook event over Relay, deduplicates delivery, and keeps 
   await host.bots.removeWebhook(bot.id, hook.id);
   expect((await post(hook.token, "reset")).status).toBe(401);
 });
-
-it("validates collaboration flow stages and keeps a run's stages when the flow changes", async () => {
-  const { host } = start();
-  const dev = host.bots.save({ ...input, name: "开发搭档" });
-  const tester = host.bots.save({ ...input, name: "测试搭档" });
-  expect(() => host.bots.flows.save({ name: "单阶段", workspaceId: null, stages: [{ name: "开发", botId: dev.id }] })).toThrow("2 到 8 个阶段");
-  expect(() => host.bots.flows.save({ name: "向后退回", workspaceId: null, stages: [{ id: "a", name: "开发", botId: dev.id, onFail: "b" }, { id: "b", name: "测试", botId: tester.id }] }))
-    .toThrow("前面的阶段");
-  expect(() => host.bots.flows.save({ name: "次数", workspaceId: null, maxRetries: 0, stages: [{ name: "开发", botId: dev.id }, { name: "测试", botId: tester.id }] })).toThrow("退回次数");
-  const flow = host.bots.flows.save({ name: "修缺陷", workspaceId: null, stages: [{ name: "开发", botId: dev.id, instructions: "修复并自测" }, { name: "测试", botId: tester.id, instructions: "按复现步骤回归" }] });
-  expect(flow).toMatchObject({ maxRetries: 3, stages: [{ id: "stage-1", name: "开发" }, { id: "stage-2", name: "测试" }] });
-  expect(() => host.bots.flows.save({ name: "修缺陷", workspaceId: null, stages: flow.stages })).toThrow("同名");
-  const run = await host.bots.flows.start(flow.id, { id: "run-1", text: "登录后白屏 [[slow]]" });
-  expect(await host.bots.flows.start(flow.id, { id: "run-1", text: "登录后白屏 [[slow]]" })).toMatchObject({ id: run.id });
-  await expect(host.bots.flows.start(flow.id, { id: "run-1", text: "另一件事" })).rejects.toThrow("另一次流程");
-  host.bots.flows.save({ ...flow, stages: [...flow.stages, { name: "验收", botId: dev.id }] }, flow.id);
-  expect(host.bots.flows.run(run.id).stages).toHaveLength(2);
-  host.bots.flows.remove(flow.id);
-  expect(host.bots.flows.runs(tester.id).map(({ id }) => id)).toEqual([run.id]);
-});
-
-/** Reports the run's current step from its chat and waits until the Host has followed it up. */
-async function settleStep(host: HostService, runId: string, outcome: "passed" | "failed", report: string) {
-  const current = host.bots.flows.run(runId);
-  const step = current.steps.length - 1;
-  await host.bots.flows.report(current.steps[step]!.sessionId!, { runId, step, outcome, report });
-  return host.bots.flows.idle(runId);
-}
-
-it("routes a flow to the next stage, back for rework and to a recheck, then waits after too many returns", async () => {
-  const { host, store } = start();
-  const lead = host.bots.save({ ...input, name: "协调员" });
-  const dev = host.bots.save({ ...input, name: "开发搭档" });
-  const tester = host.bots.save({ ...input, name: "测试搭档" });
-  const source = await host.bots.home(lead.id);
-  const flow = host.bots.flows.save({ name: "修缺陷", workspaceId: null, maxRetries: 1, stages: [{ name: "开发", botId: dev.id }, { name: "测试", botId: tester.id }] });
-  let run = await host.bots.flows.start(flow.id, { id: "run-loop", text: "登录后白屏 [[slow]]" }, source.id);
-  const devChat = run.steps[0]!.sessionId!;
-  expect(store.getSession(devChat)?.taskId).toBe(host.bots.bot(dev.id).taskId);
-  expect(store.getItem(`bot-request:${run.steps[0]!.requestId}`)).toMatchObject({ botLetter: { kind: "request", heading: "协作流程「修缺陷」· 开发", text: expect.stringContaining("step 为 0") } });
-  await expect(host.bots.flows.report(source.id, { runId: run.id, step: 0, outcome: "passed", report: "冒充" })).rejects.toThrow("这个流程阶段的聊天");
-  await expect(host.bots.flows.start(flow.id, { id: "nested", text: "在阶段里再开" }, devChat)).rejects.toThrow("不能再启动流程");
-  await host.bots.flows.report(devChat, { runId: run.id, step: 0, outcome: "passed", report: "改了空指针，单测通过" });
-  // A retried call for a step that is already followed up returns quietly instead of looking like a failure.
-  await host.bots.flows.report(devChat, { runId: run.id, step: 0, outcome: "passed", report: "改了空指针，单测通过" });
-  run = await host.bots.flows.idle(run.id);
-  expect(run).toMatchObject({ status: "running", stageIndex: 1 });
-  const testChat = run.steps[1]!.sessionId!;
-  expect(testChat).not.toBe(devChat);
-  expect(store.getItem(`bot-request:${run.steps[1]!.requestId}`)).toMatchObject({ botLetter: { text: expect.stringContaining("改了空指针，单测通过") } });
-  run = await settleStep(host, run.id, "failed", "退出登录再进入仍白屏");
-  expect(run).toMatchObject({ status: "running", stageIndex: 0, returns: { "stage-1": 1 } });
-  expect(run.steps[2]).toMatchObject({ reason: "rework", sessionId: devChat });
-  expect(store.getItem(`bot-request:${run.steps[2]!.requestId}`)).toMatchObject({ botLetter: { text: expect.stringContaining("退出登录再进入仍白屏") } });
-  run = await settleStep(host, run.id, "passed", "补了登出时的状态清理");
-  expect(run.steps[3]).toMatchObject({ reason: "recheck", sessionId: testChat });
-  run = await settleStep(host, run.id, "failed", "仍白屏");
-  expect(run).toMatchObject({ status: "waiting", waitingReason: expect.stringContaining("连续 1 次") });
-  expect(store.findItems(source.id, "user").some((item) => item.type === "user" && item.botLetter?.kind === "reply" && item.botLetter.heading.includes("等你决定"))).toBe(true);
-  await expect(host.bots.flows.report(testChat, { runId: run.id, step: 3, outcome: "passed", report: "再看一下" })).rejects.toThrow("已经回报");
-  run = await host.bots.flows.resolve(run.id, { action: "retry", note: "先查缓存" });
-  expect(run).toMatchObject({ status: "running", stageIndex: 0, returns: { "stage-1": 2 } });
-  expect(run.steps.at(-1)!.context).toContain("先查缓存");
-  run = await settleStep(host, run.id, "passed", "清了缓存");
-  run = await settleStep(host, run.id, "failed", "偶现");
-  expect(run).toMatchObject({ status: "waiting" });
-  run = await host.bots.flows.resolve(run.id, { action: "pass", note: "偶现问题另开单" });
-  expect(run).toMatchObject({ status: "completed", steps: expect.arrayContaining([expect.objectContaining({ resolvedBy: "person", report: "偶现问题另开单" })]) });
-  await vi.waitFor(() => expect(store.findItems(source.id, "user").some((item) => item.type === "user" && item.botLetter?.kind === "reply" && item.botLetter.heading.includes("已完成"))).toBe(true));
-}, 15_000);
-
-it("counts returns per failing check, rechecks only a failed check and keeps the rework reason across a retry", async () => {
-  const { host } = start();
-  const dev = host.bots.save({ ...input, name: "开发搭档" });
-  const tester = host.bots.save({ ...input, name: "测试搭档" });
-  const reviewer = host.bots.save({ ...input, name: "评审搭档" });
-  const flow = host.bots.flows.save({ name: "三段", workspaceId: null, maxRetries: 1, stages: [
-    { id: "dev", name: "开发", botId: dev.id }, { id: "test", name: "测试", botId: tester.id }, { id: "review", name: "评审", botId: reviewer.id, onFail: "dev" }] });
-  let run = await host.bots.flows.start(flow.id, { id: "run-three", text: "加导出按钮 [[slow]]" });
-  run = await settleStep(host, run.id, "passed", "做好了");
-  run = await settleStep(host, run.id, "failed", "导出为空");
-  run = await settleStep(host, run.id, "passed", "补了数据");
-  expect(run.steps.at(-1)).toMatchObject({ stageId: "test", reason: "recheck" });
-  run = await settleStep(host, run.id, "passed", "导出正常");
-  // The review's own first failure goes back to 开发 even though 测试 already used its one return.
-  run = await settleStep(host, run.id, "failed", "命名不规范");
-  expect(run).toMatchObject({ status: "running", stageIndex: 0, attempts: { "review>dev": 1 } });
-  run = await settleStep(host, run.id, "passed", "改了命名");
-  // 测试 passed last time, so this is a plain handover rather than a recheck of an old problem.
-  expect(run.steps.at(-1)).toMatchObject({ stageId: "test", reason: "next" });
-  run = await settleStep(host, run.id, "passed", "导出正常");
-  host.bots.patch(dev.id, { enabled: false });
-  run = await settleStep(host, run.id, "failed", "还有一处命名");
-  expect(run).toMatchObject({ status: "waiting", waitingReason: expect.stringContaining("连续 1 次") });
-  host.bots.patch(dev.id, { enabled: true });
-  run = await host.bots.flows.resolve(run.id, { action: "retry" });
-  expect(run.steps.at(-1)).toMatchObject({ stageId: "dev", reason: "rework", context: expect.stringContaining("还有一处命名") });
-  // A rework that cannot start is sent again with its reason when the person retries.
-  host.bots.patch(dev.id, { enabled: false });
-  run = await settleStep(host, run.id, "passed", "改完了");
-  run = await settleStep(host, run.id, "passed", "导出正常");
-  run = await settleStep(host, run.id, "failed", "又一处");
-  expect(run).toMatchObject({ status: "waiting" });
-  run = await host.bots.flows.resolve(run.id, { action: "retry" });
-  expect(run).toMatchObject({ status: "waiting", waitingReason: expect.stringContaining("未能开始") });
-  host.bots.patch(dev.id, { enabled: true });
-  run = await host.bots.flows.resolve(run.id, { action: "retry" });
-  expect(run).toMatchObject({ status: "running", stageIndex: 0 });
-  expect(run.steps.at(-1)).toMatchObject({ reason: "rework", context: expect.stringContaining("又一处") });
-}, 20_000);
-
-it("recovers a stage chat that was opened but not recorded before a restart", async () => {
-  const { host, store } = start();
-  const dev = host.bots.save({ ...input, name: "开发搭档" });
-  const tester = host.bots.save({ ...input, name: "测试搭档" });
-  const flow = host.bots.flows.save({ name: "修缺陷", workspaceId: null, stages: [{ name: "开发", botId: dev.id }, { name: "测试", botId: tester.id }] });
-  const run = await host.bots.flows.start(flow.id, { id: "run-restart", text: "修复 [[slow]]" });
-  const chat = run.steps[0]!.sessionId!;
-  const forget = () => store.db.prepare("UPDATE studio_bot_flow_runs SET data = json_set(data, '$.steps[0].sessionId', NULL) WHERE id = ?").run(run.id);
-  forget();
-  host.bots.flows.recover();
-  expect(host.bots.flows.run(run.id).steps[0]!.sessionId).toBe(chat);
-  // Without recovery the report still finds the chat through the stage request.
-  forget();
-  await host.bots.flows.report(chat, { runId: run.id, step: 0, outcome: "passed", report: "修好了" });
-  expect(await host.bots.flows.idle(run.id)).toMatchObject({ stageIndex: 1, steps: [{ sessionId: chat, outcome: "passed" }, { stageName: "测试" }] });
-}, 15_000);
-
-it("asks a stage Bot once more when its turn ends without a report, then waits for the person", async () => {
-  const { host } = start();
-  const dev = host.bots.save({ ...input, name: "开发搭档" });
-  const tester = host.bots.save({ ...input, name: "测试搭档" });
-  const flow = host.bots.flows.save({ name: "修缺陷", workspaceId: null, stages: [{ name: "开发", botId: dev.id }, { name: "测试", botId: tester.id }] });
-  const run = await host.bots.flows.start(flow.id, { id: "run-quiet", text: "整理日志" });
-  await vi.waitFor(() => expect(host.bots.flows.run(run.id)).toMatchObject({ status: "waiting", waitingReason: expect.stringContaining("没有回报结论") }), { timeout: 10_000 });
-  const settled = host.bots.flows.run(run.id);
-  expect(settled.steps.map(({ reason }) => reason)).toEqual(["start", "nudge"]);
-  expect(settled.steps[1]!.sessionId).toBe(settled.steps[0]!.sessionId);
-  await host.bots.flows.stop(run.id);
-  expect(host.bots.flows.run(run.id)).toMatchObject({ status: "stopped" });
-}, 15_000);
 
 it("keeps a Bot's items to its own chats and sends the person's answer to the item's chat before recording it", async () => {
   const { host, store } = start();

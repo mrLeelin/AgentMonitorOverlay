@@ -45,6 +45,8 @@
 .gorilla-permission-row strong, .gorilla-permission-row label span { display: block; }
 .gorilla-permission-row label span { color: var(--text-dim); font-size: var(--fs-cap); }
 .gorilla-permission-row .field { min-width: 0; min-height: 28px; padding: 3px 5px; font-size: var(--fs-sm); }
+.gorilla-permission-paths { grid-template-columns: minmax(0, 1fr); }
+.gorilla-permission-paths textarea.field { min-height: 62px; resize: vertical; }
 .gorilla-permission-row .field[data-mode="confirm"] { background: var(--attention-bg); color: var(--attention); }
 .gorilla-permission-row .field[data-mode="allow"] { background: color-mix(in srgb, var(--running) 13%, var(--settings-card)); color: var(--running-text); }
 .gorilla-approval-change { white-space: pre-wrap; overflow-wrap: anywhere; }

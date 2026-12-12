@@ -8,7 +8,7 @@ import { DeliveryToolsError, requiredDeliveryTools, sameHttpMcpLaunch, verifyHtt
 import { botContextBlock, RuntimeBase, STOP_GRACE_MS, type SendMode, type SendOptions, type SessionRuntimeApi } from "../runtime.js";
 import { shellHelpEnv, withoutHostEnv } from "../agent-env.js";
 import { agentNetworkEnv } from "../network.js";
-import { withDelivery } from "../items.js";
+import { tracksInboxTurn, withDelivery } from "../items.js";
 import { PI_PERMISSIONS } from "../choices.js";
 import { currentMessagePurpose, isBotConversationInput, queueMessagePurpose } from "../message-purpose.js";
 import { botPromptText, isBotTask, newChatOptions, taskExecutor, updatedChatOptions } from "../../features/bots/data.js";
@@ -486,7 +486,7 @@ export class PiRuntime extends RuntimeBase implements SessionRuntimeApi {
     this.checkAccess(session.taskId, this.writable(sessionId).options, item?.type === "user" ? item.messagePurpose : undefined);
     queueMessagePurpose(this.store, sessionId, item?.type === "user" ? item.messagePurpose ?? "work" : "work", false, isBotConversationInput(item));
     live.transcript.openTurn();
-    if (queued.itemId.startsWith("bot-request:") || queued.itemId.startsWith("lead-input-")) {
+    if (tracksInboxTurn(queued.itemId)) {
       this.updateItem(queued.itemId, (it) => ({ ...it, raw: { runtime: "pi", method: it.raw?.method ?? "user/inbox", itemId: queued.itemId, ...live.transcript.turnRef() } }));
     }
     live.inflight = true;

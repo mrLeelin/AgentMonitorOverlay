@@ -1,4 +1,5 @@
-import { mkdtempSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ModelProfile } from "@amo-studio/protocol";
@@ -10,7 +11,7 @@ import { HostService } from "../../service.js";
 import { Store } from "../../store/store.js";
 import { hash } from "./chat-policy.js";
 
-it("pairs offline, checks the owner, replies to the original message and deduplicates Hub redelivery", async () => {
+it("pairs offline, checks the owner, replies to the original message and deduplicates Hub redelivery", { timeout: 20_000 }, async () => {
   const root = mkdtempSync(join(tmpdir(), "amo-gorilla-chat-"));
   const store = new Store(join(root, "studio.db"));
   const profiles: ModelProfile[] = [{ id: "mock", label: "Mock", runtime: "codex", provider: null, model: null }];
@@ -32,7 +33,7 @@ it("pairs offline, checks the owner, replies to the original message and dedupli
   const valid = makeEvent("owner-1", "owner", "在线吗");
   const events = [makeEvent("other", "other", "不得进模型"), valid, valid, makeEvent("owner-2", "owner", "第二个私聊", "dm-2")];
   const acknowledgements: string[] = [];
-  const messages: Array<{ path: string; body: { text: string; reply_to: string } }> = [];
+  const messages: Array<{ path: string; body: { text: string; reply_to: string; files?: Array<{ name: string; mime: string; data: string }> } }> = [];
   const network = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
     const url = new URL(String(input));
     expect(url.origin).toBe("https://messages.dxx.cn");
@@ -44,7 +45,7 @@ it("pairs offline, checks the owner, replies to the original message and dedupli
       return Response.json({ agent, token: "fixture-chat-token" });
     }
     expect(new Headers(init?.headers).get("x-agent-token")).toBe("fixture-chat-token");
-    if (path === "/me") return Response.json({ agent });
+    if (path === "/me") return Response.json({ agent, conversations: [{ id: "work-group", kind: "group", name: "测试群" }, { id: "second-group", kind: "group", name: "第二测试群" }] });
     if (path === "/events") return Response.json({ events: events.splice(0, 1) });
     if (path === "/events/extend") return Response.json({ ok: true });
     if (path === "/events/ack") {
@@ -88,14 +89,14 @@ it("pairs offline, checks the owner, replies to the original message and dedupli
       reply: "", at: new Date().toISOString(), sent: false, action: { taskId: task.id, title: task.title, note: "旧备注", state: "pending" },
     }));
     expect(host.gorilla.status().requests).toMatchObject([{ id: "legacy-request", operation: "note-add", workspace: project.name }]);
-    host.gorilla.decide("legacy-request", false);
+    await host.gorilla.decide("legacy-request", false);
     const note = makeEvent("note-1", "owner", "给任务「发布准备」加备注：测试已通过");
     events.push(note, note);
     host.gorilla.reception(true);
     await vi.waitFor(() => expect(host.gorilla.status().requests).toEqual([{ id: "note-1", conversation: "私聊", workspace: "可改项目", actor: "owner", operation: "note-add", target: "发布准备", change: "测试已通过" }]));
     expect(store.listTaskNotes(task.id)).toHaveLength(0);
-    host.gorilla.decide("note-1", true);
-    expect(() => host.gorilla.decide("note-1", true)).toThrow("请求已经处理");
+    await host.gorilla.decide("note-1", true);
+    await expect(host.gorilla.decide("note-1", true)).rejects.toThrow("请求已经处理");
     expect(store.listTaskNotes(task.id).map((item) => item.text)).toEqual(["猩球办公 · 私聊\n测试已通过"]);
     expect(store.listTaskNotes(forbidden.id)).toHaveLength(0);
     await vi.waitFor(() => expect(messages.some((message) => message.body.reply_to === "message-note-1" && message.body.text.includes("已给任务"))).toBe(true));
@@ -141,17 +142,17 @@ it("pairs offline, checks the owner, replies to the original message and dedupli
     expect(readInput?.text).not.toContain(secondTask.title);
     expect(readInput?.text).not.toContain("跨项目专题不可读");
     expect(host.gorilla.status().requests.find((entry) => entry.id === "topic")).toMatchObject({ workspace: "可改项目", target: "交接专题", change: "说明：准备验收" });
-    host.gorilla.decide("topic", true);
+    await host.gorilla.decide("topic", true);
     expect(store.listTopics().find((topic) => topic.title === "交接专题")).toMatchObject({ workspaceIds: [project.id], description: "准备验收" });
-    expect(() => host.gorilla.decide("topic", true)).toThrow("请求已经处理");
+    await expect(host.gorilla.decide("topic", true)).rejects.toThrow("请求已经处理");
 
     const old = host.gorilla.status().policy!;
     const revoked = { ...grants, expectedPolicy: old, projects: [{ ...grants.projects[0], write: { "task-edit": "confirm" } }, grants.projects[1]] };
     await host.gorilla.policy(revoked);
     await expect(host.gorilla.policy({ ...grants, expectedPolicy: old })).rejects.toThrow("权限已在其他窗口修改");
     expect(host.gorilla.status().requests.map((request) => request.id)).toEqual(["edit"]);
-    expect(() => host.gorilla.decide("revoked-topic", true)).toThrow("请求已经处理或权限已变更");
-    host.gorilla.decide("edit", true);
+    await expect(host.gorilla.decide("revoked-topic", true)).rejects.toThrow("请求已经处理或权限已变更");
+    await host.gorilla.decide("edit", true);
     expect(store.getTask(task.id)?.description).toBe("最新说明");
     expect(store.listTopics().some((topic) => topic.title === "需撤销")).toBe(false);
 
@@ -160,6 +161,215 @@ it("pairs offline, checks the owner, replies to the original message and dedupli
     events.push({ ...mention, conversation: { ...mention.conversation, kind: "group" }, wake: { reason: "mention", hops: 0 } });
     await vi.waitFor(() => expect(store.listTasks().find((entry) => entry.title === "群内任务")?.workspaceId).toBe(project.id));
     expect(store.findItems(local.id, "notice").some((item) => item.type === "notice" && item.message.includes("群内任务"))).toBe(false);
+    const sameName = store.addWorkspace({ name: agent.name, path: join(root, "namesake") });
+    const unshared = store.addWorkspace({ name: "未加入权限的项目", path: join(root, "unshared") });
+    store.createTask({ title: "不应进入查询的任务", workspaceId: unshared.id });
+    const current = host.gorilla.status().policy!;
+    const updatedProjects = [...current.projects, { workspaceId: sameName.id, read: ["task-read" as const], write: {} }];
+    expect((await host.gorilla.policy({ ...current, projects: updatedProjects, expectedPolicy: current })).policy?.projects).toEqual(updatedProjects);
+
+    const listAll = "现在可以查看哪些项目？";
+    const listOne = `请查询项目「${project.name}」的任务`;
+    for (const [id, question] of [["list-projects", listAll], ["list-one-project", listOne]] as const) {
+      const event = makeEvent(id, "owner", `@${agent.name} ${question}`, "work-group");
+      events.push({ ...event, conversation: { ...event.conversation, kind: "group" }, wake: { reason: "mention", hops: 0 } });
+    }
+    await vi.waitFor(() => expect(messages.some(({ body }) => body.reply_to === "message-list-one-project")).toBe(true));
+    const queryPayload = (question: string) => JSON.parse(model.mock.calls.find(([{ text }]) => text.includes(question))![0].text);
+    const all = queryPayload(listAll);
+    expect(all.projects).toHaveLength(3);
+    expect(all.projects).toEqual(expect.arrayContaining([
+      expect.objectContaining({ name: project.name, taskCount: expect.any(Number) }),
+      expect.objectContaining({ name: other.name, topicCount: 1 }),
+      { name: sameName.name, taskCount: 0, tasks: [] },
+    ]));
+    expect(all.permissions).toHaveLength(3);
+    expect(JSON.stringify(all)).not.toContain(unshared.name);
+    expect(queryPayload(listOne).projects).toEqual([expect.objectContaining({ name: project.name })]);
+
+    const fileContent = 'syntax = "proto3";\nmessage MergeRequest {}\n';
+    mkdirSync(join(project.path, "Docs"), { recursive: true });
+    mkdirSync(join(project.path, "Private"), { recursive: true });
+    writeFileSync(join(project.path, "Docs", "MergeGame.proto"), fileContent);
+    writeFileSync(join(project.path, "Private", "MergeGame.proto"), "超出授权目录");
+    const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgsign=false", ...args], { cwd: project.path, windowsHide: true });
+    git("init", "-q");
+    git("add", ".");
+    git("commit", "-qm", "fixture protocol files");
+    const topicWithDoc = store.createTopic({ title: "联调记录", workspaceIds: [project.id] });
+    host.topicDocs.create(topicWithDoc.id, { title: "版本约定", body: "双方先核对新的字段。" });
+    const filePolicy = {
+      ...current, groupAccess: "selected", groupIds: ["work-group", "second-group"], sendGroupMessage: "confirm", readChatAttachments: true,
+      projects: [{ workspaceId: project.id, read: ["file-search", "file-read", "git-history", "task-detail", "topic-doc-read"], write: { "file-send": "confirm" }, fileRoots: ["Docs"] }],
+    };
+    await host.gorilla.policy(filePolicy);
+    const makeGroupEvent = (id: string, text: string, groupId: string) => ({
+      ...makeEvent(id, "owner", text, groupId), conversation: { id: groupId, kind: "group" }, wake: { reason: "mention", hops: 0 },
+    });
+    events.push(makeGroupEvent("blocked-group", "请查可改项目的 MergeGame 文档", "other-group"));
+    const incoming = makeGroupEvent("incoming-file", "", "work-group");
+    const withAttachment = { ...incoming, message: { ...incoming.message, attachments: [{ name: "联调资料.md", text: "这是经猩球提取的资料。", url: "https://unused.invalid/attachment" }] } };
+    events.push(withAttachment);
+    events.push(makeGroupEvent("read-file", "请查可改项目的 MergeGame 文档和 Git 历史", "work-group"));
+    events.push(makeGroupEvent("read-docs", "可改项目联调记录的专题文档和发布准备的任务说明是什么？", "work-group"));
+    events.push(makeGroupEvent("send-file", "把可改项目的 Docs/MergeGame.proto 发到群里", "work-group"));
+    await vi.waitFor(() => expect(host.gorilla.status().requests).toMatchObject([{ id: "send-file", operation: "file-send", target: "Docs/MergeGame.proto" }]), { timeout: 5000 });
+    expect(acknowledgements).toContain("blocked-group");
+    expect(messages.some(({ body }) => body.reply_to === "message-blocked-group" || body.reply_to === "message-send-file")).toBe(false);
+    const incomingPayload = queryPayload("请查看这条消息里的附件");
+    expect(incomingPayload.incomingAttachments).toEqual([{ name: "联调资料.md", text: "这是经猩球提取的资料。" }]);
+    const payload = queryPayload("MergeGame 文档和 Git 历史");
+    expect(payload.projects[0].files).toMatchObject({ paths: ["Docs/MergeGame.proto"], contents: [{ path: "Docs/MergeGame.proto", text: fileContent }] });
+    expect(JSON.stringify(payload)).toContain("fixture protocol files");
+    expect(JSON.stringify(payload)).not.toContain("Private/MergeGame.proto");
+    const docsPayload = queryPayload("联调记录的专题文档和发布准备的任务说明");
+    expect(docsPayload.projects[0].documents).toEqual([{ topic: "联调记录", title: "版本约定", body: "双方先核对新的字段。" }]);
+    expect(docsPayload.projects[0].taskDetails[0]).toMatchObject({ title: "发布准备", description: "最新说明" });
+    expect(docsPayload.projects[0]).not.toHaveProperty("topics");
+    await host.gorilla.decide("send-file", true);
+    await vi.waitFor(() => expect(messages.find(({ body }) => body.reply_to === "message-send-file")).toMatchObject({ path: "/conversations/work-group/messages", body: {
+      files: [{ name: "MergeGame.proto.txt", mime: "text/plain", data: Buffer.from(fileContent).toString("base64") }],
+    } }), { timeout: 5000 });
+
+    await host.gorilla.policy({ ...filePolicy, projects: [{ ...filePolicy.projects[0], write: { "file-send": "allow" } }] });
+    events.push(
+      makeGroupEvent("file-question", "请问如何把可改项目的 Docs/MergeGame.proto 发到群里？", "work-group"),
+      makeGroupEvent("file-outside", "把可改项目的 Private/MergeGame.proto 发到群里", "work-group"),
+      makeGroupEvent("file-suffix", "把可改项目的 Docs/MergeGame.proto.txt 发到群里", "work-group"),
+      makeGroupEvent("file-exact", "把可改项目的 Docs/MergeGame.proto 发到群里", "work-group"),
+    );
+    await vi.waitFor(() => expect(messages.find(({ body }) => body.reply_to === "message-file-exact")?.body.files).toHaveLength(1), { timeout: 5000 });
+    expect(messages.filter(({ body }) => body.reply_to?.startsWith("message-file-") && body.files?.length).map(({ body }) => body.reply_to)).toEqual(["message-file-exact"]);
+
+    events.push(makeGroupEvent("relay-message", "向群「第二测试群」发送：请核对协议字段", "work-group"));
+    await vi.waitFor(() => expect(host.gorilla.status().requests).toMatchObject([{ id: "relay-message", operation: "group-send", target: "第二测试群", change: "请核对协议字段" }]));
+    expect(messages.some(({ path }) => path === "/conversations/second-group/messages")).toBe(false);
+    await host.gorilla.decide("relay-message", true);
+    await vi.waitFor(() => expect(messages.find(({ body }) => body.reply_to === "message-relay-message")?.body.text).toBe("消息已发到「第二测试群」。"));
+    expect(messages.filter(({ path }) => path === "/conversations/second-group/messages")).toEqual([{ path: "/conversations/second-group/messages", body: { text: "请核对协议字段" } }]);
+
+    await host.gorilla.policy({ ...filePolicy, projects: [{ ...filePolicy.projects[0], privateOnly: true }] });
+    events.push(makeGroupEvent("private-project", "可改项目的 MergeGame 文档只能私聊吗？", "work-group"));
+    await vi.waitFor(() => expect(messages.some(({ body }) => body.reply_to === "message-private-project")).toBe(true));
+    expect(queryPayload("MergeGame 文档只能私聊吗").projects).toEqual([]);
+
+    const assignedBot = host.bots.save({ name: "分配目标", profileId: "mock", enabled: true, workspaceId: project.id, purpose: "验证任务交接", memory: "" });
+    const toAssign = store.createTask({ title: "待指派", workspaceId: project.id });
+    const toDelete = store.createTask({ title: "删除测试卡", workspaceId: project.id });
+    store.updateTask(toDelete.id, { archivedAt: new Date().toISOString() });
+    await expect(host.gorilla.policy({ ...filePolicy, projects: [{ workspaceId: project.id, read: [], write: { "task-delete": "allow" } }] })).rejects.toThrow("权限设置");
+    await host.gorilla.policy({ ...filePolicy, projects: [{ workspaceId: project.id, read: [], write: { "task-assign": "confirm", "task-delete": "confirm" } }] });
+    model.mockImplementation(async ({ text }) => text.includes("待指派")
+      ? JSON.stringify({ kind: "task-assign", title: "待指派", bot: "分配目标", project: project.name })
+      : JSON.stringify({ kind: "task-delete", title: "删除测试卡", project: project.name }));
+    events.push(makeEvent("assign-task", "owner", "把可改项目的任务「待指派」交给「分配目标」"));
+    events.push(makeEvent("delete-task", "owner", "删除可改项目中已归档的任务「删除测试卡」"));
+    await vi.waitFor(() => expect(host.gorilla.status().requests.map(({ operation }) => operation)).toEqual(["task-delete", "task-assign"]));
+    expect(host.botLeads.holders.view(toAssign.id).holderBot).toBeUndefined();
+    expect(store.getTask(toDelete.id)).toBeTruthy();
+    // A rejection in another window while the assignment checks its channel must win.
+    const approval = host.gorilla.decide("assign-task", true);
+    const rejected = expect(approval).rejects.toThrow("请求已经处理或权限已变更");
+    await host.gorilla.decide("assign-task", false);
+    await rejected;
+    expect(host.botLeads.holders.view(toAssign.id).switch).toBeUndefined();
+    await vi.waitFor(() => expect(messages.find(({ body }) => body.reply_to === "message-assign-task")?.body.text).toContain("没有批准"));
+    const assignment = makeEvent("assign-again", "owner", "把可改项目的任务「待指派」交给「分配目标」");
+    events.push(assignment);
+    await vi.waitFor(() => expect(host.gorilla.status().requests.some(({ id }) => id === assignment.id)).toBe(true));
+    await host.gorilla.decide(assignment.id, true);
+    await host.gorilla.decide("delete-task", true);
+    await vi.waitFor(() => expect(host.botLeads.holders.view(toAssign.id).holderBot?.id).toBe(assignedBot.id));
+    expect(store.getTask(toDelete.id)).toBeUndefined();
+    await vi.waitFor(() => expect(messages.find(({ body }) => body.reply_to === "message-assign-again")?.body.text).toContain("换持卡人请求"));
+    events.push(assignment, { ...assignment, id: "assign-same", message: { ...assignment.message, id: "message-assign-same" } });
+    await vi.waitFor(() => expect(host.gorilla.status().requests.map(({ id }) => id)).toEqual(["assign-same"]));
+    await expect(host.gorilla.decide("assign-same", true)).rejects.toThrow("已经持有");
+    await vi.waitFor(() => expect(messages.find(({ body }) => body.reply_to === "message-assign-same")?.body.text).toContain("已经持有"));
+    expect(messages.filter(({ body }) => body.reply_to === "message-assign-again")).toHaveLength(1);
+    expect(host.botLeads.holders.view(toAssign.id).generation).toBe(2);
+
+    await host.gorilla.policy({ ...filePolicy, projects: [{ workspaceId: project.id, read: [], write: { "task-assign": "allow" } }] });
+    store.updateTask(toAssign.id, { column: "done" });
+    events.push(makeEvent("assign-done", "owner", assignment.message.text));
+    await vi.waitFor(() => expect(messages.find(({ body }) => body.reply_to === "message-assign-done")?.body.text).toContain("已完成的卡不能换持卡人"));
+    store.updateTask(toAssign.id, { title: "已交接" });
+    const direct = store.createTask({ title: "待指派", workspaceId: project.id });
+    events.push(makeEvent("assign-direct", "owner", assignment.message.text));
+    await vi.waitFor(() => expect(messages.find(({ body }) => body.reply_to === "message-assign-direct")?.body.text).toContain("换持卡人请求"));
+    await vi.waitFor(() => expect(host.botLeads.holders.view(direct.id).holderBot?.id).toBe(assignedBot.id));
+
+    // The hidden task behind a Bot's chats shares its workspace and title with ordinary cards.
+    const chatOwner = host.bots.save({ name: "仅聊天", profileId: "mock", enabled: true, workspaceId: project.id, purpose: "聊天", memory: "" });
+    const home = await host.bots.home(chatOwner.id);
+    model.mockImplementation(async ({ text }) => JSON.stringify({ kind: "task-assign", title: text.includes("仅聊天") ? "仅聊天" : "继续工作", bot: assignedBot.name, project: project.name }));
+    events.push(makeEvent("assign-chat", "owner", "把可改项目的任务「仅聊天」交给「分配目标」"));
+    await vi.waitFor(() => expect(messages.find(({ body }) => body.reply_to === "message-assign-chat")?.body.text).toContain("找不到这个任务"));
+    expect(store.getSession(home.id)?.archivedAt).toBeNull();
+    expect(store.getTask(home.taskId!)?.holderBot).toBeUndefined();
+
+    const working = store.createTask({ title: "继续工作", workspaceId: project.id, column: "doing" });
+    const active = store.createSession({ taskId: working.id, topicId: null, parentId: null, kind: "main", runtime: "codex", profileId: "mock", workspaceId: project.id, title: "原会话", status: "idle", writer: "workbench", runtimeRef: null });
+    const assignWork = (id: string) => makeEvent(id, "owner", "把可改项目的任务「继续工作」交给「分配目标」");
+    events.push(assignWork("assign-blocked"));
+    await vi.waitFor(() => expect(messages.find(({ body }) => body.reply_to === "message-assign-blocked")?.body.text).toContain("启动本地执行任务"));
+    expect(host.botLeads.holders.view(working.id).switch).toBeUndefined();
+    expect(store.getSession(active.id)?.archivedAt).toBeNull();
+    // An old pending assignment never displayed the launch grant. It stays readable, but cannot start work.
+    await host.gorilla.policy({ ...filePolicy, projects: [{ workspaceId: project.id, read: [], write: { "task-assign": "confirm", "task-run": "confirm" } }] });
+    events.push(assignWork("legacy-assignment"));
+    await vi.waitFor(() => expect(host.gorilla.status().requests[0]?.id).toBe("legacy-assignment"));
+    const legacyKey = `gorilla.chat.receipt:${hash(agent.id)}:${hash("legacy-assignment")}`;
+    const oldReceipt = JSON.parse(store.getKv(legacyKey)!.value);
+    delete oldReceipt.action.execution;
+    store.setKv(legacyKey, JSON.stringify(oldReceipt));
+    host.bots.patch(assignedBot.id, { enabled: false });
+    expect(host.gorilla.status().requests).toMatchObject([{ id: "legacy-assignment", change: "把执行任务交给 分配目标。" }]);
+    host.bots.patch(assignedBot.id, { enabled: true });
+    await expect(host.gorilla.decide("legacy-assignment", true)).rejects.toThrow("启动方式或执行权限已变化");
+    expect(host.botLeads.holders.view(working.id).switch).toBeUndefined();
+    await host.gorilla.policy({ ...filePolicy, projects: [{ workspaceId: project.id, read: [], write: { "task-assign": "allow", "task-run": "confirm" } }] });
+    events.push(assignWork("assign-permission-change"));
+    await vi.waitFor(() => expect(host.gorilla.status().requests).toMatchObject([{ id: "assign-permission-change", operation: "task-assign", change: expect.stringMatching(/分配目标.*自动开工.*mock.*read-only/s) }]));
+    expect(store.getSession(active.id)?.archivedAt).toBeNull();
+    host.bots.save({ changes: { permission: "workspace-write" } }, assignedBot.id);
+    await expect(host.gorilla.decide("assign-permission-change", true)).rejects.toThrow("启动方式或执行权限已变化");
+    expect(host.botLeads.holders.view(working.id).switch).toBeUndefined();
+    store.updateSession(active.id, { status: "running" });
+    events.push(assignWork("assign-revoked"));
+    await vi.waitFor(() => expect(host.gorilla.status().requests[0]?.id).toBe("assign-revoked"));
+    await host.gorilla.decide("assign-revoked", true);
+    expect(host.botLeads.holders.view(working.id).switch?.state).toBe("waiting");
+    await host.gorilla.policy({ ...filePolicy, projects: [{ workspaceId: project.id, read: [], write: { "task-assign": "allow" } }] });
+    store.updateSession(active.id, { status: "idle" });
+    await host.botLeads.flush();
+    expect(host.botLeads.holders.view(working.id).switch).toMatchObject({ state: "failed", error: expect.stringContaining("猩球指派授权已变化") });
+    expect(store.getSession(active.id)?.archivedAt).toBeNull();
+    await host.gorilla.policy({ ...filePolicy, projects: [{ workspaceId: project.id, read: [], write: { "task-assign": "allow", "task-run": "confirm" } }] });
+    events.push(assignWork("assign-and-run"));
+    await vi.waitFor(() => expect(host.gorilla.status().requests).toMatchObject([{ id: "assign-and-run", change: expect.stringContaining("workspace-write") }]));
+    await host.gorilla.decide("assign-and-run", true);
+    await vi.waitFor(() => expect(store.listSessions({ taskId: working.id }).filter((session) => !session.archivedAt)).toMatchObject([{ options: { permission: "workspace-write" } }]), { timeout: 5000 });
+    expect(store.getSession(active.id)?.archivedAt).toBeTruthy();
+
+    await host.gorilla.policy({ ...filePolicy, projects: [{ workspaceId: project.id, read: [], write: { "task-run": "confirm" } }] });
+    const taskText = (length: number) => "核对消息定义".padEnd(length, "甲");
+    events.push(makeEvent("run-too-long", "owner", "在项目「可改项目」启动执行任务「检查协议」：" + taskText(4001)),
+      makeEvent("run-2001", "owner", "在项目「可改项目」启动执行任务「检查协议」：" + taskText(2001)));
+    await vi.waitFor(() => expect(host.gorilla.status().requests).toMatchObject([{ id: "run-2001", change: expect.stringContaining(taskText(2001)) }]));
+    expect(messages.find(({ body }) => body.reply_to === "message-run-too-long")?.body.text).toContain("4000");
+    await host.gorilla.decide("run-2001", false);
+    const execution = makeEvent("run-task", "owner", "在项目「可改项目」启动执行任务「检查协议」：" + taskText(4000));
+    events.push(execution, execution);
+    await vi.waitFor(() => expect(host.gorilla.status().requests).toMatchObject([{ id: "run-task", operation: "task-run", target: "检查协议" }]));
+    expect(store.listTasks().some(({ title }) => title === "检查协议")).toBe(false);
+    await host.gorilla.decide("run-task", true);
+    await vi.waitFor(() => expect(messages.find(({ body }) => body.reply_to === "message-run-task")?.body.text).toContain("Studio 已启动执行任务"), { timeout: 5000 });
+    const runTasks = store.listTasks().filter(({ title }) => title === "检查协议");
+    expect(runTasks).toHaveLength(1);
+    expect(runTasks[0]?.workspaceId).toBe(project.id);
+    const session = store.listSessions({ taskId: runTasks[0]!.id })[0]!;
+    expect(store.findItems(session.id, "user").some((item) => item.type === "user" && item.text.includes(taskText(4000)))).toBe(true);
   } finally {
     host.gorilla.stop();
     network.mockRestore();

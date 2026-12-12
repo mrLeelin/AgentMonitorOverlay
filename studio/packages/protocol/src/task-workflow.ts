@@ -27,6 +27,14 @@ export interface TaskAcceptanceCheck {
   detail: string;
 }
 
+/** Each part of a delivery's lessons is at most this many characters. */
+export const TASK_LESSON_MAX = 2000;
+
+export interface TaskResultLessons {
+  project?: string;
+  general?: string;
+}
+
 /** A submitted delivery is separate from a session ending and from a manager accepting it. */
 export interface TaskResult {
   /** The user-approved Plane scope in force when this delivery was filed. */
@@ -42,6 +50,21 @@ export interface TaskResult {
   unityPlayModeTest?: string;
   /** Captured by the Host from the actual submitting session. */
   submittedByLead?: BotLeadAttribution;
+  /** Bot holding the card when it was submitted (lead term or executor record); never changes after a handover. Absent before 2026-12. */
+  submittedByBotId?: Id;
+  /** Channel of the submitting session; kept when the card later changes model. Absent before 2026-12. */
+  profileId?: Id;
+  /** Model the submitting session ran (its channel's default when none was picked). Absent before 2026-12. */
+  model?: string | null;
+  /** 主控派工组 route that dispatched the card ("fallback" for the fallback lane). Absent when not routed or before 2026-12. */
+  routeKey?: string;
+  /** The person had changed the holding Bot's model on this card when it was submitted. */
+  modelOverridden?: true;
+  /**
+   * Bot 持卡 step 5b (2026-12-11): what the submitting Bot learned, for this project and in general. Only a Bot's delivery
+   * carries it; on acceptance the project part goes to the Bot's 工程笔记 and the general part to its 待确认经验.
+   */
+  lessons?: TaskResultLessons;
   worktrees?: TaskWorktreeEvidence[];
   planeWorkerResultIds?: Id[];
   planeBotVerification?: { documentId?: Id; acceptanceChecks?: TaskAcceptanceCheck[]; resumedAt?: Timestamp };

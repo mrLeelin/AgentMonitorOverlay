@@ -1,0 +1,364 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>切换会话 · AMO Studio</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --page:#101113; --pane:#151619; --menu:#1c1d21; --hover:#27292f; --line:#32343b;
+      --text:#eaeaf0; --muted:#b1b3bd; --accent:#a6baff; --selection:#28334e;
+      --running:#72d9bd; --warning:#ffcb84; --code:#9cb2f7; --claude:#efb196; --gemini:#79cecc;
+      --shadow:0 12px 32px #0003,0 2px 6px #0002;
+      font:14px/1.5 "Segoe UI","Microsoft YaHei UI","Microsoft YaHei",sans-serif;
+    }
+    :root[data-theme="light"] {
+      color-scheme:light;
+      --page:#f2f3f6; --pane:#fafbfc; --menu:white; --hover:#f1f3f8; --line:#d6dae2;
+      --text:#212633; --muted:#595f6d; --accent:#3455b7; --selection:#e8eeff;
+      --running:#116853; --warning:#8e5206; --code:#3655a6; --claude:#974625; --gemini:#11666a;
+      --shadow:0 10px 26px #1624480c,0 2px 5px #16244809;
+    }
+    * { box-sizing:border-box }
+    body,h1,h2,p { margin:0 }
+    body { background:var(--page); color:var(--text) }
+    button,input,select { color:inherit; font:inherit; background:transparent; border:0; min-width:0 }
+    button { cursor:pointer; text-align:left; border-radius:7px }
+    button:hover { background:var(--hover) }
+    button:focus-visible,input:focus-visible,select:focus-visible { outline:2px solid var(--accent); outline-offset:-2px }
+    [hidden] { display:none!important }
+    main { max-width:1620px; margin:auto; padding:32px clamp(16px,3vw,58px) }
+    .bar,.tools,.head,.selector,.row,.meta,.new,.find,.group,.detail-head,.dialog-actions { display:flex; align-items:center; gap:9px }
+    .bar { justify-content:space-between; gap:18px; flex-wrap:wrap; padding-bottom:24px; border-bottom:1px solid var(--line) }
+    h1 { font-size:24px; letter-spacing:-.5px; line-height:1.3 }
+    .caption,.note,.meta,.type,.time,.preview,.head,.group,.counter,footer { color:var(--muted); font-size:12px }
+    .caption { margin-bottom:4px; letter-spacing:.4px }
+    .tabs { padding:3px; display:flex; gap:3px; background:var(--pane); border:1px solid var(--line); border-radius:10px }
+    .tabs button,#theme,.dialog-actions button { min-height:34px; padding:5px 12px; font-size:13px }
+    .tabs [aria-pressed="true"] { background:var(--selection); color:var(--accent) }
+    #theme,.dialog-actions button { border:1px solid var(--line) }
+    .tools { flex-wrap:wrap }
+    .gallery { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:clamp(12px,1.6vw,28px); margin-top:25px }
+    .gallery.single { grid-template-columns:minmax(0,720px); justify-content:center }
+    .example { min-width:0; display:flex; flex-direction:column }
+    h2 { font-size:17px; font-weight:600 }
+    .note { margin:5px 0 16px; font-size:13px; line-height:1.65 }
+    .surface { flex:1; display:flex; flex-direction:column; background:var(--pane); border:1px solid var(--line); border-radius:12px; min-width:0 }
+    .head { padding:11px 13px; border-bottom:1px solid var(--line); min-height:56px }
+    .selector { flex:none; border:1px solid var(--line); padding:4px 8px; gap:7px; font-size:13px }
+    .selector[aria-expanded="true"] { background:var(--hover); color:var(--text) }
+    .arrow { display:inline-block; flex:none; width:6px; height:6px; border:solid currentColor; border-width:0 1.5px 1.5px 0; transform:rotate(45deg); margin:0 2px 3px }
+    .head-title,.title,.preview,.group-title { min-width:0; overflow:hidden; white-space:nowrap; text-overflow:ellipsis }
+    .head-title { font-size:13px; color:var(--text) }
+    .menu { margin:5px 12px 18px; padding:5px; background:var(--menu); box-shadow:var(--shadow); border:1px solid var(--line); border-radius:11px; overflow:hidden }
+    .rows { max-height:min(52vh,475px); min-height:115px; overflow:auto; scrollbar-width:thin; scrollbar-color:var(--line) transparent; scroll-padding-block:4px }
+    .row { width:100%; min-height:40px; padding:7px 9px; font-size:13px }
+    .row[aria-current="true"] { color:var(--accent); background:var(--selection) }
+    .row:hover .title { text-decoration:underline; text-underline-offset:3px }
+    .mark { flex:none; display:inline-grid; place-items:center; width:20px; height:20px; border-radius:6px; color:var(--code); background:color-mix(in srgb,currentColor 12%,transparent); font-size:11px; font-weight:650 }
+    .mark[data-model="Claude"] { color:var(--claude) }
+    .mark[data-model="Gemini"] { color:var(--gemini) }
+    .copy { min-width:0; flex:1; display:grid; gap:2px }
+    .time,.type,.state,.counter { white-space:nowrap; flex:none; font-size:12px }
+    .state { display:inline-flex; align-items:center; gap:5px; color:var(--running) }
+    .state::before { content:""; width:6px; height:6px; background:currentColor; border-radius:50% }
+    .state.attention { color:var(--warning) }
+    .current { font-size:12px; color:var(--accent); white-space:nowrap }
+    .new { width:100%; color:var(--text); min-height:39px; padding:6px 10px; font-size:13px }
+    .new::before { content:"+"; color:var(--muted); font:20px/1 "Segoe UI" }
+    .bottom { margin:5px 3px 0; padding-top:4px; border-top:1px solid var(--line) }
+    .group { padding:10px 8px 4px; font-weight:500; letter-spacing:.02em }
+    button.group { width:100%; min-height:32px; padding:6px 9px }
+    .group[aria-expanded="false"] .arrow { transform:rotate(-45deg); margin:0 2px }
+    .group .counter { margin-left:auto }
+    .tree-group + .tree-group { border-top:1px solid var(--line); margin-top:5px; padding-top:5px }
+    .branch { margin:0 0 3px 18px; border-left:1px solid var(--line); padding:0 0 0 10px }
+    .branch .row { position:relative; min-height:37px }
+    .branch .row::before { content:""; position:absolute; top:50%; left:-10px; width:8px; height:1px; background:var(--line) }
+    .meta { gap:6px }
+    .find { margin:3px 3px 6px; padding:0 8px; border:1px solid var(--line); border-radius:7px; background:var(--pane) }
+    .find:focus-within { border-color:var(--accent) }
+    .find input { flex:1; height:36px; font-size:13px; outline:none }
+    input::placeholder { color:var(--muted) }
+    .glass { position:relative; width:13px; height:13px; border:1.5px solid var(--muted); border-radius:50%; margin-right:3px }
+    .glass::after { content:""; position:absolute; background:var(--muted); width:6px; height:1.5px; transform:rotate(45deg); bottom:-2px; right:-4px }
+    .find .counter { font-variant-numeric:tabular-nums }
+    .search .row { padding-block:9px }
+    .search .title { font-weight:550 }
+    .preview { line-height:1.6 }
+    .empty { padding:18px 10px; text-align:center; color:var(--muted) }
+    .empty button { color:var(--accent); padding:8px }
+    .detail { padding:25px 20px }
+    .detail-head { margin-bottom:14px; color:var(--muted); font-size:13px }
+    .detail h3 { font-size:17px; line-height:1.65; margin:0 0 10px; overflow-wrap:anywhere }
+    .detail p { color:var(--muted); line-height:1.8 }
+    footer { margin-top:22px; line-height:1.9 }
+    dialog { border-radius:14px; background:var(--menu); border:1px solid var(--line); color:var(--text); width:min(380px,94vw); padding:22px }
+    dialog::backdrop { background:#0007 }
+    dialog label { display:grid; gap:6px; margin-top:14px; color:var(--muted) }
+    dialog input,dialog select { background:var(--pane); border:1px solid var(--line); border-radius:6px; padding:9px; color:var(--text) }
+    .dialog-actions { margin-top:20px; justify-content:flex-end }
+    .dialog-actions .primary { background:var(--selection); color:var(--accent) }
+    @media (max-width:1120px) {
+      .gallery:not(.single) { grid-template-columns:repeat(2,minmax(0,1fr)) }
+    }
+    @media (max-width:770px) {
+      main { padding:19px 12px }
+      .gallery:not(.single) { grid-template-columns:1fr; gap:24px }
+      .tabs button { padding-inline:8px }
+      .tools { gap:6px }
+      .menu { margin-inline:7px }
+      .row { min-height:44px }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <header class="bar">
+      <div><p class="caption">AMO Studio · 任务对话</p><h1>切换会话</h1></div>
+      <div class="tools"><nav aria-label="选择设计" class="tabs" id="tabs"></nav><button type="button" id="theme">浅色模式</button></div>
+    </header>
+    <div id="gallery" class="gallery"></div>
+    <footer>交互演示 · 切换会话和新建操作仅在本页生效。菜单内用 ↑ ↓ 选择，Enter 打开，Esc 收起。</footer>
+  </main>
+  <dialog id="create" aria-labelledby="create-title">
+    <form id="new-form">
+      <h2 id="create-title">新会话</h2>
+      <label>会话名称<input name="title" required maxlength="140" autofocus placeholder="例如，检查播放时机"></label>
+      <label>模型<select name="model"><option>Codex</option><option>Claude</option><option>Gemini</option></select></label>
+      <div class="dialog-actions"><button type="button" id="cancel">取消</button><button class="primary" type="submit">新建会话</button></div>
+    </form>
+  </dialog>
+  <script>
+    const choices = [
+      { key:'recent', title:'最近使用', note:'最近切换过的会话排在前面，常用的几条更容易找到。' },
+      { key:'tree', title:'按来源分组', note:'按主会话组织分支和委派，收起整组就能略过。' },
+      { key:'search', title:'搜索与预览', note:'搜标题、模型或最近回复，用摘要区分名字相近的会话。' }
+    ];
+    const samples = [
+      { id:'main', model:'Codex', title:'新手引导 · 入场动画和触发逻辑', time:'刚刚', reply:'已接入弹窗。还要检查快速关闭后再次打开时的表现。' },
+      { id:'animation', model:'Gemini', title:'制作入场动画', parent:'main', kind:'委派', state:'运行中', time:'1 分钟', reply:'正在调整最后一次回弹，缩短停顿。' },
+      { id:'input', model:'Claude', title:'检查跳过按钮的点击区域', parent:'main', kind:'委派', state:'待确认', time:'3 分钟', reply:'需要确认是否允许跳过首次引导。' },
+      { id:'review', model:'Codex', title:'复核动画资源与运行时绑定', time:'12 分钟', reply:'已找到两处重复绑定，检查结果已整理。' },
+      { id:'skip', model:'Claude', title:'新手引导 · 跳过后再次进入的播放策略', parent:'main', kind:'分支', time:'26 分钟', reply:'首次播放结束后记录已读状态，再次进入直接展示按钮。' },
+      { id:'layout', model:'Codex', title:'核对弹窗在不同屏幕比例下的布局', time:'昨天', reply:'横屏下标题和按钮间距足够，竖屏还需要调整。' },
+      { id:'small', model:'Gemini', title:'窄屏布局 · 两行标题', parent:'layout', kind:'分支', time:'昨天', reply:'两行标题占用空间增大，已验证字号和换行位置。' },
+      { id:'checks', model:'Codex', title:'checks', kind:'sub' },
+      { id:'history', model:'Claude', title:'旧稿', archived:true }
+    ];
+    const sessions = samples.filter(item => item.kind !== 'sub' && !item.archived);
+    let current = sessions[0];
+    const views = [];
+    const tabs = document.getElementById('tabs');
+    const gallery = document.getElementById('gallery');
+    const create = document.getElementById('create');
+    const form = document.getElementById('new-form');
+    let opener;
+    function node(tag, className, text) {
+      const el = document.createElement(tag);
+      if (className) el.className = className;
+      if (text !== undefined) el.textContent = text;
+      return el;
+    }
+    function button(className, text, action) {
+      const b = node('button',className,text);
+      b.type = 'button';
+      b.addEventListener('click',action);
+      return b;
+    }
+    function mark(model) {
+      const icon = node('span','mark',({Codex:'G',Claude:'C',Gemini:'AG'})[model]);
+      icon.title = model;
+      icon.dataset.model = model;
+      icon.setAttribute('aria-hidden','true');
+      return icon;
+    }
+    function select(view, item) {
+      current = item;
+      sessions.splice(sessions.indexOf(item),1);
+      sessions.unshift(item);
+      for (const other of views) {
+        other.folded.delete(item.parent || item.id);
+        other.search.value = '';
+        render(other);
+      }
+      setOpen(view,false);
+      view.trigger.focus({preventScroll:true});
+    }
+    function sessionRow(view, item) {
+      const row = button('row',undefined,() => select(view,item));
+      row.dataset.session = item.id;
+      row.title = item.model + ' · ' + item.title;
+      row.setAttribute('aria-current',String(current === item));
+      const copy = node('span','copy');
+      copy.append(node('span','title',item.title));
+      if (view.key === 'search') copy.append(node('span','preview',item.reply));
+      if (view.key === 'tree' && item.kind) copy.append(node('span','type',item.kind + ' · ' + item.model));
+      row.append(mark(item.model),copy);
+      if (item.state) row.append(node('span',item.state === '待确认' ? 'state attention' : 'state',item.state));
+      else if (current === item) row.append(node('span','current','当前'));
+      else row.append(node('span','time',item.time));
+      return row;
+    }
+    function renderRows(view) {
+      view.rows.replaceChildren();
+      if (view.key === 'tree') {
+        const roots = sessions.filter(s => !s.parent);
+        for (const root of roots) {
+          const children = sessions.filter(s => s.parent === root.id);
+          const group = node('div','tree-group');
+          group.append(sessionRow(view,root));
+          if (children.length) {
+            const expanded = !view.folded.has(root.id);
+            const fold = button('group',undefined,() => {
+              if (expanded) view.folded.add(root.id);
+              else view.folded.delete(root.id);
+              renderRows(view);
+              view.rows.querySelector('[data-group="' + root.id + '"]').focus();
+            });
+            fold.dataset.group = root.id;
+            fold.setAttribute('aria-expanded',String(expanded));
+            const waiting = children.filter(child => child.state === '待确认').length;
+            fold.append(node('span','arrow'),node('span','group-title','关联会话 · ' + children.length));
+            if (waiting) fold.append(node('span','counter',waiting + ' 个待确认'));
+            const branch = node('div','branch');
+            branch.hidden = !expanded;
+            children.forEach(item => branch.append(sessionRow(view,item)));
+            group.append(fold,branch);
+          }
+          view.rows.append(group);
+        }
+      } else {
+        const q = view.search.value.trim().toLowerCase();
+        const results = sessions.filter(s => [s.title,s.model,s.reply].some(value => value.toLowerCase().includes(q)));
+        view.count.textContent = results.length + ' / ' + sessions.length;
+        results.forEach(item => view.rows.append(sessionRow(view,item)));
+        if (!results.length) {
+          const empty = node('div','empty','没有匹配的会话');
+          empty.append(node('br'),button('', '清空搜索',() => {
+            view.search.value = '';
+            renderRows(view);
+            view.search.focus();
+          }));
+          view.rows.append(empty);
+        }
+      }
+    }
+    function render(view) {
+      view.trigger.replaceChildren(mark(current.model),node('span','',sessions.length),node('span','arrow'));
+      view.trigger.setAttribute('aria-label','切换会话（共 ' + sessions.length + ' 个）');
+      view.headTitle.textContent = current.title;
+      view.headTitle.title = current.title;
+      const info = node('div','detail-head');
+      info.append(mark(current.model),current.model,current.kind || '主会话');
+      view.detail.replaceChildren(info,node('h3','',current.title),node('p','',current.reply));
+      renderRows(view);
+    }
+    function setOpen(view, open) {
+      view.menu.hidden = !open;
+      view.detail.hidden = open;
+      view.trigger.setAttribute('aria-expanded',String(open));
+      if (open) {
+        const first = view.key === 'search' ? view.search : view.rows.querySelector('[aria-current="true"]:not(.branch[hidden] *)');
+        (first || view.rows.querySelector('button')).focus({preventScroll:true});
+        if (first) first.scrollIntoView({block:'nearest'});
+      }
+    }
+    function build(choice) {
+      const example = node('section','example ' + choice.key);
+      const surface = node('div','surface');
+      const head = node('div','head');
+      const trigger = button('selector',undefined,() => setOpen(view,view.menu.hidden));
+      const headTitle = node('span','head-title');
+      const menu = node('div','menu');
+      const rows = node('div','rows');
+      const detail = node('div','detail');
+      const search = node('input');
+      const count = node('span','counter');
+      const view = { ...choice, example,trigger,headTitle,menu,rows,detail,search,count,folded:new Set() };
+      detail.hidden = true;
+      menu.id = 'menu-' + choice.key;
+      trigger.setAttribute('aria-controls',menu.id);
+      trigger.setAttribute('aria-expanded','true');
+      example.setAttribute('aria-label',choice.title);
+      head.append(trigger,headTitle);
+      if (choice.key === 'search') {
+        const find = node('div','find');
+        search.type = 'search';
+        search.placeholder = '搜索会话、模型或最近回复';
+        search.setAttribute('aria-label',search.placeholder);
+        count.setAttribute('role','status');
+        search.addEventListener('input',() => renderRows(view));
+        find.append(node('span','glass'), search, count);
+        menu.append(find);
+      }
+      const bottom = node('div','bottom');
+      bottom.append(button('new','新会话',() => {
+        opener = view;
+        form.reset();
+        form.elements.model.value = current.model;
+        create.showModal();
+      }));
+      menu.append(rows,bottom);
+      menu.addEventListener('keydown',event => {
+        if (event.isComposing) return;
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          setOpen(view,false);
+          trigger.focus();
+          return;
+        }
+        const buttons = Array.from(menu.querySelectorAll('button')).filter(b => b.getClientRects().length);
+        if (event.key === 'Enter' && event.target === search) {
+          event.preventDefault();
+          rows.querySelector('.row')?.click();
+        }
+        if (!['ArrowDown','ArrowUp'].includes(event.key)) return;
+        event.preventDefault();
+        const index = buttons.indexOf(event.target);
+        if (index === 0 && event.key === 'ArrowUp' && choice.key === 'search') return search.focus();
+        const next = event.key === 'ArrowDown' ? index + 1 : index < 0 ? buttons.length - 1 : index - 1;
+        buttons[(next + buttons.length) % buttons.length].focus();
+      });
+      surface.append(head,menu,detail);
+      example.append(node('h2','',choice.title),node('p','note',choice.note),surface);
+      gallery.append(example);
+      views.push(view);
+      render(view);
+    }
+    function compare(key) {
+      gallery.classList.toggle('single',key !== 'all');
+      for (const view of views) {
+        view.example.hidden = key !== 'all' && key !== view.key;
+        view.menu.hidden = false;
+        view.detail.hidden = true;
+        view.trigger.setAttribute('aria-expanded','true');
+      }
+      for (const tab of tabs.children) tab.setAttribute('aria-pressed',String(tab.dataset.key === key));
+    }
+    choices.forEach(build);
+    for (const choice of [{key:'all',title:'三版对照'},...choices]) {
+      const tab = button('',choice.title,() => compare(choice.key));
+      tab.dataset.key = choice.key;
+      tabs.append(tab);
+    }
+    compare('all');
+    document.getElementById('theme').addEventListener('click',event => {
+      const light = document.documentElement.dataset.theme === 'dark';
+      document.documentElement.dataset.theme = light ? 'light' : 'dark';
+      event.currentTarget.textContent = light ? '深色模式' : '浅色模式';
+    });
+    document.getElementById('cancel').addEventListener('click',() => create.close());
+    form.addEventListener('submit',event => {
+      event.preventDefault();
+      const title = form.elements.title.value.trim();
+      if (!title) return form.elements.title.focus();
+      const item = {id:'new-' + sessions.length, model:form.elements.model.value, title, time:'刚刚', reply:'等待第一条消息'};
+      sessions.push(item);
+      create.close();
+      select(opener,item);
+    });
+  </script>
+</body>
+</html>

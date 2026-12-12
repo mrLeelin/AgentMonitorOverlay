@@ -316,7 +316,7 @@ export function FocusApp() {
     const task = tasks.get(taskId);
     const root = botRoot(taskId);
     const job = root && planeByRoot.get(root.id);
-    return task?.botId ?? task?.executorBot?.id ?? leadTerm(root)?.botId ?? (job && planeBotId(job));
+    return task?.botId ?? task?.holderBot?.id ?? leadTerm(root)?.botId ?? (job && planeBotId(job));
   };
   const localSessions = state.sessions.filter((s) => {
     if (s.archivedAt || !mine(s)) return false;

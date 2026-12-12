@@ -292,9 +292,12 @@ button.bot-settings-summary-row:hover { color: var(--primary); }
 .bot-settings-file-browser nav details button { padding-left: 14px; }
 .bot-settings-file-browser nav button[aria-pressed='true'] { background: var(--selected); color: var(--text); }
 .bot-settings-file-browser nav button:hover:not(:disabled) { background: var(--hover); color: var(--text); }
-.bot-settings-file-body { min-width: 0; display: grid; gap: 6px; padding: 9px; }
+.bot-settings-file-body { min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; padding: 9px; }
 .bot-settings-file-body textarea.field { width: 100%; height: auto; min-height: 160px; resize: vertical; }
 .bot-settings-file-title { display: flex; justify-content: space-between; align-items: center; gap: 7px; min-height: 26px; font-weight: 600; }
+/* A 工程笔记's path carries the project id: the project name stays on one line, the path is cut. */
+.bot-settings-file-title > span { flex: none; max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bot-settings-file-title > span + code { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-dim); font-weight: 400; }
 @container bot-settings (min-width: 505px) {
   .bot-settings-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .bot-settings-summary-wide { grid-column: 1 / -1; }

@@ -1,0 +1,21 @@
+/* 持卡人标签 and 换持卡人 (Bot 持卡 step 2b, 2026-12-11). */
+.holder-badge { display: inline-flex; align-items: center; gap: 5px; min-width: 0; max-width: 100%; font-size: var(--fs-cap); line-height: 18px; color: var(--text-dim); white-space: nowrap; overflow: hidden; }
+.holder-badge .holder-name { color: var(--text); font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.holder-badge .holder-model { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.holder-mark { flex: none; padding: 0 5px; border-radius: var(--r-s); border: 1px solid var(--border); color: var(--text-dim); font-size: 10.5px; line-height: 15px; }
+.holder-mark[data-state="failed"] { border-color: var(--danger); color: var(--danger-text); }
+.holder-badge[data-state="switching"] .holder-switching { flex: none; color: var(--attention); font-weight: 600; }
+.holder-tag { display: inline-flex; align-items: center; gap: 4px; min-width: 0; max-width: 360px; height: var(--ctl-s); padding: 0 6px; border: 1px solid var(--border); border-radius: var(--r-btn); background: transparent; color: inherit; cursor: pointer; }
+.holder-tag:hover { background: var(--tint); }
+.holder-caret { flex: none; font-size: 10px; color: var(--text-faint); }
+.canvas-card > .holder-badge { flex: none; }
+
+.holder-choices { display: grid; gap: 4px; max-height: 320px; overflow: auto; }
+.holder-choice { display: grid; grid-template-columns: auto auto minmax(0, 1fr); align-items: center; gap: 8px; padding: 6px 8px; border: 1px solid var(--border); border-radius: var(--r-m); cursor: pointer; }
+.holder-choice:has(input:checked) { border-color: var(--focus-border); background: var(--selected); }
+.holder-choice[data-disabled] { opacity: 0.55; cursor: default; }
+.holder-choice-none { width: 24px; }
+.holder-choice-text { display: grid; gap: 2px; min-width: 0; }
+.holder-choice-text strong, .holder-choice-text .drawer-note { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.holder-choice-text .holder-model { font-weight: 400; color: var(--text-dim); }
+.holder-warn { margin: 0; color: var(--attention); }

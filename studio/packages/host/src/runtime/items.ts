@@ -112,6 +112,11 @@ export function contentText(content: unknown): string {
 
 type UserItem = Extract<SessionItem, { type: "user" }>;
 
+/** These inbox receipts are tied to the turn that consumed them, which may start long after enqueueing. */
+export function tracksInboxTurn(itemId: string): boolean {
+  return itemId.startsWith("bot-request:") || itemId.startsWith("lead-input-") || itemId.startsWith("i-delegation-report-");
+}
+
 /**
  * The person's own message (2026-11-17): one Studio sent for them, or one of theirs the inbox holds (`fromPerson`) — not
  * one the inbox brought from an agent or from Studio (a 传话, an answer, a notice…), which goes by the inbox's rules.

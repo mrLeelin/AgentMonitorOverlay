@@ -11,7 +11,7 @@ import { TeamBoardPoller } from "./team-board-poller.js";
 
 type Link = { task_id: string; server: string; ticket_id: string; started: number; awaiting_review: number };
 
-export class TeamTasksFeature extends Feature<"tasks" | "bots" | "orchestration" | "sessions" | "botLeads" | "topics" | "topicDocs" | "gorilla"> {
+export class TeamTasksFeature extends Feature<"tasks" | "bots" | "orchestration" | "sessions" | "botLeads" | "topics" | "topicDocs" | "gorilla" | "attachments"> {
   get gorilla() { return this.f.gorilla.board; }
   readonly board = new TeamBoardHost(this.host, this.gorilla);
   readonly planeFeedback = new PlaneBotFeedback(this.host, this.board);

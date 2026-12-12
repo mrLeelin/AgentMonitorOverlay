@@ -1,0 +1,445 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>主对话里的子会话进度 · AMO Studio</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --page: #151517; --canvas: #1c1c1f; --surface: #232327; --raised: #2b2b30; --border: #414147;
+      --ink: #f0eff2; --muted: #b4b3bd; --brand: #a8beff; --good: #8ad5a7; --warn: #f2c685; --bad: #ffaaa9;
+      --claude: #f3b698; --gemini: #afbcff; --focus: #a8beff;
+      font-family: "Segoe UI", "Microsoft YaHei UI", sans-serif;
+    }
+    :root[data-theme="light"] {
+      color-scheme: light;
+      --page: #eeeae3; --canvas: #faf8f4; --surface: #f1ede6; --raised: #eae4d9; --border: #c7c0b4;
+      --ink: #26231f; --muted: #5f5951; --brand: #284782; --good: #21643e; --warn: #815016; --bad: #9b342e;
+      --claude: #8a452b; --gemini: #394a9b; --focus: #3256a6;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; min-width: 0; background: var(--page); color: var(--ink); font-size: 14px; }
+    button, textarea { font: inherit; color: inherit; }
+    button, summary { cursor: pointer; }
+    button { border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
+    button:hover, summary:hover { background: var(--raised); }
+    :focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
+    [hidden] { display: none !important; }
+    .page { max-width: 1220px; margin: auto; padding: 38px 30px 30px; }
+    .page-head { display: flex; align-items: end; justify-content: space-between; flex-wrap: wrap; gap: 12px; margin-bottom: 21px; }
+    .product { margin: 0 0 7px; color: var(--muted); font-size: 13px; }
+    h1 { margin: 0; font-size: clamp(23px, 4vw, 34px); line-height: 1.2; letter-spacing: -.035em; }
+    h2 { margin: 0; font-size: 15px; }
+    .theme { padding: 9px 12px; min-height: 40px; }
+    .versions { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 7px; }
+    .versions button { min-height: 42px; padding: 7px 10px; text-align: left; }
+    .versions button[aria-pressed="true"] { color: var(--brand); background: var(--raised); border-color: var(--brand); }
+    .version-note { color: var(--muted); margin: 8px 0 16px; min-height: 22px; line-height: 1.55; }
+    .layout { display: grid; grid-template-columns: minmax(0, 1fr) 214px; gap: 20px; align-items: start; }
+    .window { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; height: clamp(550px, 76vh, 730px); min-width: 0; border: 1px solid var(--border); border-radius: 17px; background: var(--canvas); overflow: hidden; }
+    .window-head { display: flex; justify-content: space-between; align-items: center; padding: 12px 22px; min-height: 52px; border-bottom: 1px solid var(--border); }
+    .chat-label { color: var(--muted); font-size: 12px; }
+    .conversation { min-width: 0; min-height: 0; overflow-y: auto; scrollbar-gutter: stable both-edges; padding: 28px clamp(16px, 4vw, 56px) 22px; scroll-padding-block: 16px; }
+    .message { max-width: 650px; margin: 0 auto; line-height: 1.65; }
+    .prompt { margin: 0 0 22px auto; width: fit-content; max-width: min(90%, 500px); background: var(--raised); border-radius: 12px; padding: 10px 13px; }
+    .assistant-label { margin: 0 0 4px; font-size: 13px; font-weight: 650; }
+    .reply { margin: 0 0 14px; }
+    .work-list { display: grid; gap: 2px; }
+    .work { min-width: 0; border: 1px solid transparent; border-radius: 9px; }
+    .work[open] { background: var(--surface); border-color: var(--border); }
+    .work summary { min-height: 38px; display: grid; grid-template-columns: 24px minmax(0, 1fr) auto 10px; align-items: center; gap: 9px; padding: 7px; border-radius: 8px; list-style: none; }
+    summary::-webkit-details-marker { display: none; }
+    .mark { display: grid; place-items: center; width: 24px; height: 24px; border: 1px solid currentColor; border-radius: 6px; font-size: 12px; line-height: 1; font-weight: 650; }
+    .claude { color: var(--claude); }.gemini { color: var(--gemini); }
+    .assignment { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+    .role { color: var(--muted); }
+    .status { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; white-space: nowrap; color: var(--muted); }
+    .status::before, .live-icon { width: 8px; height: 8px; content: ""; display: inline-block; border-radius: 50%; border: 1px solid currentColor; flex: none; }
+    .status[data-kind="running"], .live-icon { color: var(--brand); }
+    .status[data-kind="running"]::before { border-right-color: transparent; animation: spin 1.1s linear infinite; }
+    .status[data-kind="reported"] { color: var(--good); }
+    .status[data-kind="reported"]::before { background: currentColor; }
+    .status[data-kind="approval"], .status[data-kind="queued"], .progress[data-kind="attention"] .live-icon { color: var(--warn); }
+    .status[data-kind="error"], .progress[data-kind="error"] .live-icon { color: var(--bad); }
+    .caret { width: 6px; height: 6px; border-right: 1px solid var(--muted); border-bottom: 1px solid var(--muted); transform: rotate(-45deg); justify-self: center; }
+    details[open] .caret, button[aria-expanded="true"] .caret { transform: rotate(45deg); }
+    .work-body { padding: 10px 12px 12px 40px; border-top: 1px solid var(--border); }
+    .work-body p { margin: 0 0 8px; color: var(--muted); }
+    .work-body button { padding: 6px 10px; min-height: 36px; }
+    .result { margin: 18px 0 0; padding: 0 0 0 12px; border-inline-start: 2px solid var(--good); }
+    .dock { border-top: 1px solid var(--border); padding: 9px clamp(16px, 4vw, 56px) 17px; }
+    .progress { max-width: 650px; margin: 0 auto 8px; display: flex; flex-direction: column; align-items: center; gap: 5px; }
+    .progress-bar { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 5px; max-width: 100%; }
+    .progress-toggle { width: fit-content; max-width: 100%; min-height: 36px; display: flex; align-items: center; gap: 9px; text-align: left; border-radius: 999px; padding: 5px 12px; }
+    .progress-toggle .caret { margin-left: 2px; margin-right: 2px; transform: rotate(225deg); }
+    .progress-toggle[aria-expanded="true"] .caret { transform: rotate(45deg); }
+    .progress .live-icon { width: 4px; height: 4px; margin-inline: 1px 5px; margin-bottom: 5px; border: 0; border-radius: 1px; background: currentColor; box-shadow: 5px 0 currentColor, 0 5px currentColor, 5px 5px currentColor; }
+    .progress-list { order: -1; width: min(100%, 405px); margin: 0; padding: 6px; display: grid; gap: 4px; max-height: 164px; overflow: auto; border: 1px solid var(--border); border-radius: 11px; background: var(--surface); }
+    .progress-list button { min-height: 38px; padding: 7px 11px; text-align: left; }
+    .summary-head { padding: 3px 7px 4px; display: flex; justify-content: space-between; gap: 8px; color: var(--muted); font-size: 12px; }
+    .summary-item { display: flex; gap: 4px; }
+    .progress-list .summary-job { display: flex; align-items: center; gap: 7px; flex: 1; min-width: 0; border-color: transparent; }
+    .summary-job .assignment { flex: 1; }
+    .progress-list .summary-action { flex: none; padding-inline: 7px; color: var(--warn); }
+    .dock-action { min-height: 36px; padding: 5px 11px; color: var(--warn); border-radius: 999px; border-color: currentColor; }
+    .window[data-version="action"][data-status="attention"] .progress-toggle { color: var(--warn); }
+    .window[data-version="action"][data-status="attention"] .work[data-state="approval"] { border-color: var(--warn); }
+    .summary-label { display: inline-flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 3px 8px; min-width: 0; }
+    .window[data-version="counts"] .summary-label > span + span { border-left: 1px solid var(--border); padding-left: 8px; }
+    .window[data-version="counts"] .progress-toggle { border-radius: 9px; }
+    .window[data-version="counts"] .summary-label .status { font-size: 13px; }
+    .window[data-version="people"] .progress-toggle { border-radius: 9px; }
+    .window[data-version="people"] .work { border-bottom-color: var(--border); border-radius: 0; }
+    .window[data-version="people"] .work[open] { border-radius: 8px; }
+    .person { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; }
+    .person .mark { width: 20px; height: 20px; font-size: 10px; }
+    .person .status { margin-left: 1px; }
+    .phase { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; }
+    .phase + .phase::before { content: '→'; color: var(--muted); }
+    .phase[data-active="true"] { font-weight: 650; color: var(--brand); }
+    .phase[data-active="false"] { color: var(--muted); }
+    .window[data-status="attention"] .phase[data-active="true"] { color: var(--warn); }
+    .window[data-status="error"] .phase[data-active="true"] { color: var(--bad); }
+    .window[data-version="handoff"] .progress-toggle { border-radius: 9px; }
+    .window[data-version="handoff"] .summary-head { border-bottom: 1px solid var(--border); }
+    .composer { display: flex; align-items: end; gap: 8px; max-width: 650px; margin-inline: auto; padding: 7px; border: 1px solid var(--border); border-radius: 11px; background: var(--surface); }
+    .composer textarea { background: transparent; border: none; padding: 9px; min-width: 0; min-height: 42px; flex: 1; resize: vertical; }
+    textarea::placeholder { color: var(--muted); }
+    .composer button { min-height: 38px; min-width: 58px; padding: 4px 9px; }
+    .composer button:disabled { opacity: .65; cursor: default; }
+    .controls { padding: 13px; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; }
+    .controls h2 { padding: 5px 6px 9px; }
+    .scenes { display: grid; gap: 3px; }
+    .scenes button { padding: 8px 10px; min-height: 40px; text-align: left; border-color: transparent; }
+    .scenes button[aria-pressed="true"] { color: var(--brand); background: var(--raised); border-color: var(--border); }
+    .demo-note { margin: 9px 0 0; color: var(--muted); font-size: 12px; }
+    dialog { max-width: min(460px, calc(100% - 32px)); background: var(--surface); color: var(--ink); padding: 20px; border: 1px solid var(--border); border-radius: 12px; }
+    dialog::backdrop { background: #0008; }
+    dialog p { line-height: 1.6; }
+    dialog button { min-height: 40px; padding: 6px 12px; }
+    .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    @media (prefers-reduced-motion: reduce) { .status::before { animation: none !important; } }
+    @media (max-width: 760px) {
+      .page { padding: 20px 14px; }.layout { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+      .controls { grid-row: 1; }.scenes { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .conversation { padding-top: 19px; }.prompt { max-width: 100%; }
+    }
+    @media (max-width: 620px) {
+      .versions { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .summary-job .role { display: none; }
+    }
+  </style>
+</head>
+<body>
+  <main class="page">
+    <header class="page-head">
+      <div><p class="product">AMO Studio · 交互稿</p><h1>主对话里的子会话进度</h1></div>
+      <button class="theme" id="theme" type="button">切换浅色</button>
+    </header>
+    <nav class="versions" aria-label="切换设计版本" id="versions"></nav>
+    <p class="version-note" id="version-note"></p>
+    <div class="layout">
+      <section class="window" id="window" aria-label="主对话预览" data-version="capsule">
+        <header class="window-head"><h2>交互动画</h2><span class="chat-label">Codex 主对话</span></header>
+        <div class="conversation">
+          <article class="message">
+            <p class="prompt">让 Claude 写代码、Gemini 做动画，最后由你验收。</p>
+            <p class="assistant-label">Codex</p>
+            <p class="reply">Claude 负责接入和触发，Gemini 负责入场动画。两边回传后，我会实测播放和重复触发。</p>
+            <div class="work-list">
+              <details class="work" id="claude">
+                <summary><span class="mark claude" aria-hidden="true">C</span><span class="assignment"><strong>Claude</strong><span class="role"> · 写接入代码</span></span><span class="status"></span><span class="caret" aria-hidden="true"></span></summary>
+                <div class="work-body"><p>工作内容 · 接好动画触发入口，处理重复触发。</p><p class="latest"></p><button type="button" aria-label="打开 Claude 子会话">打开子会话</button></div>
+              </details>
+              <details class="work" id="gemini">
+                <summary><span class="mark gemini" aria-hidden="true">G</span><span class="assignment"><strong>Gemini</strong><span class="role"> · 制作入场动画</span></span><span class="status"></span><span class="caret" aria-hidden="true"></span></summary>
+                <div class="work-body"><p>工作内容 · 制作入场动画，交付可播放的资源和预览。</p><p class="latest"></p><button type="button" aria-label="打开 Gemini 子会话">打开子会话</button></div>
+              </details>
+            </div>
+            <p class="result" id="result" hidden><strong>验收通过。</strong> 实际播放了入场动画，检查了首次播放和重复触发。第二次触发时，动画从起点重新播放。</p>
+          </article>
+        </div>
+        <footer class="dock">
+          <div class="progress" id="progress">
+            <div class="progress-bar">
+              <button class="progress-toggle" id="progress-toggle" type="button" aria-expanded="false" aria-controls="progress-list"><span class="live-icon" id="summary-icon" aria-hidden="true"></span><span class="summary-label" id="progress-text"></span><span class="caret" aria-hidden="true"></span></button>
+              <button class="dock-action" id="dock-approval" type="button" hidden>查看确认</button>
+            </div>
+            <div class="progress-list" id="progress-list" hidden></div>
+          </div>
+          <div class="sr-only" id="announcement" role="status" aria-atomic="true"></div>
+          <form class="composer" id="composer"><textarea rows="1" aria-label="给 Codex 的消息" placeholder="继续给 Codex 发消息…"></textarea><button type="submit" disabled>发送</button></form>
+        </footer>
+      </section>
+      <aside class="controls" aria-label="交互稿演示控制">
+        <h2>演示状态</h2>
+        <div class="scenes" id="scenes"></div>
+        <p class="demo-note">示例状态与验收结论均为模拟。</p>
+      </aside>
+    </div>
+  </main>
+  <dialog id="child-dialog" aria-labelledby="child-title"><h2 id="child-title"></h2><p id="child-text"></p><form method="dialog"><button autofocus>返回主对话</button></form></dialog>
+  <script>
+    const scenes = [
+      { label: '刚启动', children: ['running', 'running'], text: '2 个子会话运行中', summary: '2 个运行中' },
+      { label: '主对话等待', children: ['running', 'running'], text: '等待 2 个子会话回传', summary: '2 个运行中 · 等待回传', waiting: true },
+      { label: '收到一个结果', children: ['reported', 'running'], text: '等待 1 个子会话回传', summary: '1 个运行中 · 等待回传', waiting: true },
+      { label: '需要你确认', children: ['reported', 'approval'], text: '1 个子会话需要你', summary: '1 个需要你', kind: 'attention' },
+      { label: '一个结果待回传', children: ['reported', 'queued'], text: '1 个结果待回传' },
+      { label: '子会话出错', children: ['reported', 'error'], text: '1 个子会话出错', kind: 'error' },
+      { label: 'Codex 验收中', children: ['reported', 'reported'], text: 'Codex 正在验收', review: true },
+      { label: '验收完成', children: ['reported', 'reported'], text: '', result: true },
+    ];
+    const labels = { running: '运行中', reported: '本轮已回传', approval: '待你确认', queued: '待回传', error: '出错' };
+    const versions = [
+      { id: 'capsule', label: '居中胶囊', note: '底部收成一个短入口，默认显示最需要关注的状态，点击向上展开。' },
+      { id: 'counts', label: '分段计数', note: '收起时同时显示运行中、已回传和需要处理的数量，适合同时跑多路。' },
+      { id: 'people', label: '模型名单', note: '在底部直接显示 Claude 和 Gemini 各自的状态，适合只有两三个执行者。' },
+      { id: 'action', label: '确认优先', note: '有待确认时，在汇总旁直接露出「查看确认」，从主对话一步打开。' },
+      { id: 'handoff', label: '验收接力', note: '底部并列显示回传进度和 Codex 验收状态，方便看清什么时候轮到 Codex。' },
+    ];
+    const workers = [
+      { id: 'claude', name: 'Claude', task: '写接入代码', progress: { running: '正在实现触发入口。', reported: '已回传触发接口、变更文件和验证步骤。' } },
+      { id: 'gemini', name: 'Gemini', task: '制作入场动画', progress: { running: '正在制作入场曲线和预览。', reported: '已回传可播放的动画资源和预览。', approval: '需要你到子会话里确认一次资源导入操作。', queued: '子会话已结束，结果在主对话的收件箱中等待投递。', error: '动画预览导出失败。打开子会话可以查看报错。' } },
+    ];
+    const byId = (id) => document.getElementById(id);
+    const progress = byId('progress');
+    const toggle = byId('progress-toggle');
+    const list = byId('progress-list');
+    const dialog = byId('child-dialog');
+    const preview = byId('window');
+    const dockApproval = byId('dock-approval');
+    const sceneButtons = [];
+    const versionButtons = [];
+    let activeScene = 1;
+    let activeVersion = '';
+
+    function setExpanded(expanded) {
+      toggle.setAttribute('aria-expanded', String(expanded));
+      list.hidden = !expanded;
+    }
+
+    function openChild(worker, kind) {
+      byId('child-title').textContent = `${worker.name} 子会话`;
+      byId('child-text').textContent = worker.progress[kind];
+      dialog.showModal();
+    }
+
+    function statusLabel(kind, message = labels[kind]) {
+      const state = document.createElement('span');
+      state.className = 'status';
+      state.dataset.kind = kind;
+      state.textContent = message;
+      return state;
+    }
+
+    function renderCounts(scene) {
+      const counts = { approval: '需要你', error: '出错', running: '运行中', queued: '待回传', reported: '已回传' };
+      const parts = Object.entries(counts).flatMap(([kind, label]) => {
+        const total = scene.children.filter((state) => state === kind).length;
+        return total ? [statusLabel(kind, `${total} 个${label}`)] : [];
+      });
+      if (scene.waiting) parts.push(statusLabel('waiting', '等待回传'));
+      if (scene.review) parts.push(statusLabel('running', 'Codex 正在验收'));
+      return parts;
+    }
+
+    function renderPeople(scene) {
+      const parts = workers.map((worker, i) => {
+        const person = document.createElement('span');
+        person.className = 'person';
+        const mark = document.createElement('span');
+        mark.className = `mark ${worker.id}`;
+        mark.setAttribute('aria-hidden', 'true');
+        mark.textContent = worker.name.charAt(0);
+        const kind = scene.children[i];
+        person.append(mark, worker.name, statusLabel(kind, kind === 'reported' ? '已回传' : labels[kind]));
+        return person;
+      });
+      if (scene.waiting || scene.review) parts.push(statusLabel('waiting', scene.review ? 'Codex 正在验收' : '等待回传'));
+      return parts;
+    }
+
+    function renderHandoff(scene, complete) {
+      const execution = document.createElement('span');
+      execution.className = 'phase';
+      execution.dataset.active = String(!scene.review);
+      let hint = `回传 ${complete} / ${workers.length}`;
+      if (scene.kind === 'attention') hint = '需要确认';
+      if (scene.kind === 'error') hint = '执行出错';
+      execution.textContent = `执行 · ${hint}`;
+      const review = document.createElement('span');
+      review.className = 'phase';
+      review.dataset.active = String(!!scene.review);
+      review.textContent = scene.review ? 'Codex 验收中' : '等待验收';
+      return [execution, review];
+    }
+
+    function renderProgress(scene, complete) {
+      const label = byId('progress-text');
+      const basic = activeVersion === 'capsule' || activeVersion === 'action';
+      byId('summary-icon').hidden = !basic;
+      let accessibleSummary = scene.text;
+      if (activeVersion === 'counts') {
+        const parts = renderCounts(scene);
+        label.replaceChildren(...parts);
+        accessibleSummary = parts.map((part) => part.textContent).join('，');
+      } else if (activeVersion === 'people') {
+        label.replaceChildren(...renderPeople(scene));
+        const states = workers.map((worker, i) => `${worker.name} ${labels[scene.children[i]]}`);
+        accessibleSummary = [...states, scene.text].join('，');
+      } else if (activeVersion === 'handoff') {
+        const parts = renderHandoff(scene, complete);
+        label.replaceChildren(...parts);
+        accessibleSummary = parts.map((part) => part.textContent).join('，');
+      } else {
+        label.textContent = scene.summary ?? scene.text;
+      }
+      const pendingApproval = scene.children.indexOf('approval');
+      dockApproval.hidden = activeVersion !== 'action' || pendingApproval < 0;
+      progress.hidden = !scene.text;
+      progress.dataset.kind = scene.kind ?? '';
+      preview.dataset.status = scene.kind ?? '';
+      toggle.setAttribute('aria-label', `子会话汇总，${accessibleSummary}`);
+    }
+
+    function addSummaryItem(worker, row, kind) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.setAttribute('aria-label', `${worker.name} · ${labels[kind]}`);
+      button.addEventListener('click', () => {
+        setExpanded(false);
+        row.open = true;
+        row.querySelector('summary').focus();
+        row.scrollIntoView({ block: 'nearest' });
+      });
+      const item = document.createElement('div');
+      item.className = 'summary-item';
+      button.className = 'summary-job';
+      const assignment = document.createElement('span');
+      assignment.className = 'assignment';
+      const name = document.createElement('strong');
+      name.textContent = worker.name;
+      const task = document.createElement('span');
+      task.className = 'role';
+      task.textContent = ` · ${worker.task}`;
+      assignment.append(name, task);
+      const caret = document.createElement('span');
+      caret.className = 'caret';
+      caret.setAttribute('aria-hidden', 'true');
+      button.append(assignment, statusLabel(kind), caret);
+      item.append(button);
+      if (kind === 'approval') {
+        const action = document.createElement('button');
+        action.type = 'button';
+        action.className = 'summary-action';
+        action.textContent = '查看确认';
+        action.setAttribute('aria-label', `查看 ${worker.name} 的确认请求`);
+        action.addEventListener('click', () => openChild(worker, kind));
+        item.append(action);
+      }
+      list.append(item);
+    }
+
+    function render(index, announce = true) {
+      activeScene = index;
+      const scene = scenes[index];
+      const complete = scene.children.filter((kind) => kind === 'reported').length;
+      sceneButtons.forEach((button, i) => button.setAttribute('aria-pressed', String(i === index)));
+      list.replaceChildren();
+      if (scene.text) {
+        const header = document.createElement('div');
+        header.className = 'summary-head';
+        const title = document.createElement('strong');
+        title.textContent = '子会话进度';
+        const count = document.createElement('span');
+        count.textContent = `已回传 ${complete} / ${workers.length}`;
+        header.append(title, count);
+        list.append(header);
+      }
+      workers.forEach((worker, i) => {
+        const row = byId(worker.id);
+        const kind = scene.children[i];
+        row.dataset.state = kind;
+        const status = row.querySelector('.status');
+        status.dataset.kind = kind;
+        status.textContent = labels[kind];
+        row.querySelector('.latest').textContent = worker.progress[kind];
+        if (scene.text) addSummaryItem(worker, row, kind);
+      });
+      byId('result').hidden = !scene.result;
+      if (!scene.text) setExpanded(false);
+      renderProgress(scene, complete);
+      if (announce) byId('announcement').textContent = scene.text || 'Codex 验收完成';
+    }
+
+    function selectVersion(version) {
+      if (version.id === activeVersion) return;
+      activeVersion = version.id;
+      preview.dataset.version = version.id;
+      versionButtons.forEach(({ id, button }) => button.setAttribute('aria-pressed', String(id === version.id)));
+      byId('version-note').textContent = version.note;
+      render(activeScene, false);
+    }
+
+    versions.forEach((version) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = version.label;
+      button.addEventListener('click', () => selectVersion(version));
+      byId('versions').append(button);
+      versionButtons.push({ id: version.id, button });
+    });
+    scenes.forEach((scene, index) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = scene.label;
+      button.addEventListener('click', () => render(index));
+      byId('scenes').append(button);
+      sceneButtons.push(button);
+    });
+    toggle.addEventListener('click', () => setExpanded(list.hidden));
+    dockApproval.addEventListener('click', () => {
+      const index = scenes[activeScene].children.indexOf('approval');
+      if (index >= 0) openChild(workers[index], 'approval');
+    });
+    progress.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape' && !list.hidden) {
+        setExpanded(false);
+        toggle.focus();
+      }
+    });
+    workers.forEach((worker, i) => {
+      byId(worker.id).querySelector('button').addEventListener('click', () => {
+        openChild(worker, scenes[activeScene].children[i]);
+      });
+    });
+    byId('theme').addEventListener('click', () => {
+      const light = document.documentElement.dataset.theme !== 'light';
+      document.documentElement.dataset.theme = light ? 'light' : 'dark';
+      byId('theme').textContent = light ? '切换深色' : '切换浅色';
+    });
+    const composer = byId('composer');
+    const input = composer.querySelector('textarea');
+    const send = composer.querySelector('button');
+    input.addEventListener('input', () => { send.disabled = !input.value.trim(); });
+    composer.addEventListener('submit', (event) => {
+      event.preventDefault();
+      if (send.disabled) return;
+      const message = document.createElement('p');
+      message.className = 'prompt';
+      message.style.marginTop = '14px';
+      message.textContent = input.value.trim();
+      document.querySelector('.message').append(message);
+      message.scrollIntoView({ block: 'nearest' });
+      input.value = '';
+      send.disabled = true;
+      input.focus();
+      byId('announcement').textContent = '演示消息已添加';
+    });
+    selectVersion(versions[0]);
+  </script>
+</body>
+</html>

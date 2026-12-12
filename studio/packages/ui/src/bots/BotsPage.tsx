@@ -11,7 +11,6 @@ import { BotSharedSkills, BotSkillsSection } from "./BotSkills.js";
 import { botChatName, useBots } from "./roster.js";
 import { OPEN_SETTINGS_EVENT } from "../mcp/shared.js";
 import { BotEntityDialog } from "./BotEntityDialog.js";
-import { BotFlowSettings } from "./BotFlows.js";
 import { botSettingsSave } from "./BotSettingsSave.js";
 import { BotAutomation, BotMemoryFiles, BotNotificationSettings, BotPreference, BotReceptionSettings, BotSettingsOverview, BotWorkspaceSettingsOverview, botSettingsTabs, type BotMemoryPage, type BotSettingsTab } from "./BotSettingsSections.js";
 import { useSettings } from "../settings/useSettings.js";
@@ -113,7 +112,6 @@ export function BotsPage({ link, state, settings, startBotId, onOpenChat }: { li
       <BotPreference label="开始新的主聊天前询问" hint="新建主聊天会切换默认对话，旧聊天仍可在历史中打开。" checked={confirmReset} disabled={!!saving || !settings} onChange={(value) => void savePreference({ confirmBotHomeReset: value })} />
       {settingError && <p className="form-error" role="alert">{settingError}</p>}
       <BotSharedSkills link={link} shared={shared} error={sharedError} retry={() => reloadShared((n) => n + 1)} onSave={setShared} heading={sharedHeading} />
-      <BotFlowSettings link={link} bots={bots} workspaces={state.workspaces} disabled={!enabled} />
     </section>}
     {creation && <BotCreation entry={creation} link={link} bots={bots} profiles={state.profiles} workspaces={state.workspaces}
       onClose={() => setCreation(undefined)} onBot={(bot) => { setCreation(undefined); setDeviceOpen(true); edit(bot.id); }} />}
@@ -308,13 +306,13 @@ function BotSettingsEditor({ bot: selected, initialSection, link, state, enabled
           <section className="bot-settings-card"><h4>访问权限</h4>
             <BotPreference label="允许同群 Bot 提问" hint="接收你指示群成员转发的问题。双方开启主动协作后，也可以在群里主动联系。" checked={preferences.allowGroupAsk} disabled={busy}
               onChange={(allowGroupAsk) => change("preferences", { ...preferences, allowGroupAsk })} />
-            <BotPreference label="允许 Bot 主动协作" hint="可与同样开启此设置的本机 Bot 互相提问、交接及回报结果。" checked={preferences.allowPeerCollaboration === true} disabled={busy}
+            <BotPreference label="允许 Bot 主动协作" hint="可与同样开启此设置的本机 Bot 互相提问和回答。要别的 Bot 交付工作，由主控派卡给它。" checked={preferences.allowPeerCollaboration === true} disabled={busy}
               onChange={(allowPeerCollaboration) => change("preferences", { ...preferences, allowPeerCollaboration })} />
           </section>
           <BotSkillsSection link={link} name={draft.name} profileId={draft.profileId} workspaceId={draft.workspaceId} shared={shared} skills={draft.skills}
             busy={busy} onChange={(skills) => change("skills", skills)} onManage={onManage} />
         </div>
-        <div hidden={section !== "memory"}><BotMemoryFiles link={link} botId={id} active={section === "memory"} file={memoryPage} select={setMemoryPage}
+        <div hidden={section !== "memory"}><BotMemoryFiles link={link} botId={id} active={section === "memory"} file={memoryPage} select={setMemoryPage} workspaces={state.workspaces}
           purpose={<div className="bot-form-field">
             <div className="bot-settings-file-title"><label htmlFor={purposeId}><code>SOUL.md</code></label>{importButton("purpose", "导入 SOUL.md")}</div>
             <textarea aria-label="职责" id={purposeId} className="field" rows={3} required maxLength={8000} disabled={busy} {...textField("purpose")} />

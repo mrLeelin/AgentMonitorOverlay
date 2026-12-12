@@ -100,6 +100,27 @@ test("a subagent DSH starts itself: a ▸ row with its status, its own session r
   await screenshot(studio.app, "studio", "dsh-subagent-done", page);
 });
 
+test("the header switcher leaves native subagents in the parent conversation", async () => {
+  studio = await launchStudio({ dsh: true });
+  const { page } = studio;
+  const ws = await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("alpha") });
+  await studio.api("POST", "/api/tasks", { title: "子 agent 切换菜单", workspaceId: ws.id, firstSession: { profileId: "dsh-mock", text: "[[subagent: 3000]]" } });
+  await page.getByTestId("task-card").filter({ hasText: "子 agent 切换菜单" }).click();
+  const row = page.getByTestId("msg-subagent");
+  await expect(row).toContainText("数文件", { timeout: 30_000 });
+  const switcher = page.getByTestId("session-switcher");
+  await expect(switcher).toHaveAccessibleName("切换会话（共 1 个）");
+  await switcher.click();
+  const menu = page.getByTestId("session-switcher-menu");
+  await expect(menu.getByRole("menuitemradio")).toHaveCount(1);
+  await expect(menu.getByRole("menuitemradio", { name: "数文件" })).toHaveCount(0);
+  await expect(menu.getByRole("menuitem", { name: "+ 新会话" })).toBeVisible();
+  await screenshot(studio.app, "studio", "session-switcher-without-subagent", page);
+  await page.keyboard.press("Escape");
+  await row.getByRole("button", { name: "查看" }).click();
+  await expect(page.getByTestId("thread-head")).toContainText("数文件");
+});
+
 test("a DSH goal going on by itself: each round a turn, the answers stay in sight, 打断 stops it (问题 #13)", async () => {
   // 标准 view: finished turns fold (the tests' default 完全展开 never folds).
   studio = await launchStudio({ dsh: true, transcriptView: "standard" });

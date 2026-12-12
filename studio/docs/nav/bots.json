@@ -4,13 +4,13 @@
     {
       "id": "studio.bots",
       "label": "Bots（主聊天、群组、值守与 Webhook）",
-      "aliases": ["Bot", "机器人", "机器人主控", "Bot 接单", "主控任命", "审核员", "主聊天", "Webhook", "Bot 模板", "Bot 分享链接", "Bot 技能", "共有技能", "专用技能", "Bot 设置", "Bot 资料目录", "Bot 记忆", "巡视", "主动协作", "Bot 工单转交", "协作流程", "Bot 流程", "退回复验", "巡视建议", "主动发现待办", "bot_suggest", "Bot 事项", "事项", "bot_item_add", "bot_item_set", "等你决定"],
+      "aliases": ["Bot", "机器人", "机器人主控", "Bot 接单", "主控任命", "审核员", "主聊天", "Webhook", "Bot 模板", "Bot 分享链接", "Bot 技能", "共有技能", "专用技能", "Bot 设置", "Bot 资料目录", "Bot 记忆", "巡视", "主动协作", "Bot 工单转交", "巡视建议", "主动发现待办", "bot_suggest", "Bot 事项", "事项", "bot_item_add", "bot_item_set", "等你决定"],
       "category": "host",
       "purpose": "本机 Bot 可选全部可用的本机模型渠道、型号和推理强度，职责、记忆和主聊天独立保存。所有本机渠道均可担任只读主控和从 Plane 接单带队。侧栏独立 Bots 区可折叠、搜索、排序、创建和管理 Bot 与群组。群聊可指定默认回复成员、提及成员或 @everyone，并逐条查看、停止每位成员的回复。工作台汇总历史、待办和自动运行。从任务 @ Bot 后可选主聊天、已有聊天或新会话，结论回到原会话。Webhook 经中转投递到账号绑定的设备。",
       "steps": [
         "调整导航和设置时，验证侧栏「Bot 选项 → 打开 Bots 工作台」、Bot 名称直达主聊天、右栏标签、折叠、筛选、普通新聊天、归档与恢复、主聊天重置。",
         "调整群聊路由时，验证普通消息、单人和 @everyone、同群历史以及 Bot 转问，核对排队消息与运行回合的停止范围。",
-        "调整主动协作时，验证双方授权、群内主动提及去重、单聊交接和回报恢复、同一工单换任，并测试撤销授权后的排队消息。调整协作流程时，验证通过后交给下一阶段、未通过退回再复验、退回超限或不回报时停下等人，以及重启后继续推进。",
+        "调整主动协作时，验证双方授权、群内主动提及去重、单聊提问（交接会被拒绝）和回报恢复、同一工单换任，并测试撤销授权后的排队消息。协作流程已于 2026-12-11 删除，几个 Bot 一起干活走主控和卡（plans/bot-card-holder.md）。",
         "调整路由或历史时，确保请求 ID、收件箱消息和模型回合保持一一对应，重试不重复运行。",
         "调整接收与接单设置时，核对右上角状态和设置页的自动保存、新 Plane 工单的候选列表及 Host 校验、已接工单可继续处理。",
         "从团队工单接单发起新带队目标。调整接单时，核对旧执行入口的同源回执、专题和正式卡的事务、任期绑定会话与启动恢复。普通任务可交给已有主控追加工作。",
@@ -43,8 +43,6 @@
         { "label": "Bot 事项的保存与状态规则", "path": "studio/packages/host/src/features/bots/items.ts", "anchor": "export class BotItems" },
         { "label": "用户回答事项并送回聊天", "path": "studio/packages/host/src/features/bots/service.ts", "anchor": "async answerItem" },
         { "label": "Bot 首页的事项区", "path": "studio/packages/ui/src/bots/BotItems.tsx", "anchor": "export function BotItemList" },
-        { "label": "协作流程的阶段推进与退回", "path": "studio/packages/host/src/features/bots/flows.ts", "anchor": "export class BotFlows" },
-        { "label": "协作流程设置与运行卡片", "path": "studio/packages/ui/src/bots/BotFlows.tsx", "anchor": "export function BotFlowSettings" },
         { "label": "Webhook 入口和事件", "path": "studio/packages/relay/src/bot-webhooks.ts", "anchor": "export class BotWebhooks" }
       ],
       "related": ["studio.sessions", "studio.duty", "studio.remote", "studio.skills"],

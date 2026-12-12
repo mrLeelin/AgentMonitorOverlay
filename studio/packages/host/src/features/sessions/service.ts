@@ -14,11 +14,10 @@ import { newId } from "../../store/store.js";
 import type { ContextBreakdown, SessionContextUsage, SessionForkOptions, SessionForkRequest, SessionGoalState, SessionGoalUpdate } from "@amo-studio/protocol";
 import { createForkWorktree, forkGitOptions, resolveLocalBranch } from "./fork-worktree.js";
 import { DIRECT_WORKTREE_PREFIX, recordedWorktrees, releaseDirectWorktree, rememberDirectWorktree, worktreeId } from "../worktrees/registry.js";
-import { SESSION_WORKTREE_SWITCH_PREFIX } from "../../store/kv-keys.js";
-import { resolveProjectWorktreeSettings } from "../worktrees/settings.js";
+import { SESSION_WORKTREE_SWITCH_PREFIX } from "../../store/kv-keys.js";import { resolveProjectWorktreeSettings } from "../worktrees/settings.js";
 import { planeManagedScope, planeSelfTestTask, planeSharedUnityWorker, usesPlaneLeadTree } from "../../store/plane-bot.js";
 import { keptInPlace, leadPolicyRoot, usesLeadTree } from "../../store/lead-tree.js";
-import { assertBotTaskEnabled, isBotHome, isBotTask, taskExecutor } from "../bots/data.js";
+import { assertBotTaskEnabled, isBotHome, isBotTask, recordModelOverride, taskExecutor } from "../bots/data.js";
 import { hasLeadAppointment } from "../../core/bot-lead-access.js";
 import { dispatchPermissionId, supportsDispatchPermission } from "../../runtime/choices.js";
 import { taskExecutionNetworkAccess, taskExecutionPermission } from "../../store/task-execution-permission.js";
@@ -137,13 +136,28 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
       else if (p.fast === null) delete next.fast;
       else throw new HostError("bad_request", "fast must be true, false or null");
     }
+    // A Fast or permission edit may repeat the model fields, including defaults filled in when the session started.
+    const changedModel = next.model !== s.options.model || next.effort !== s.options.effort;
     // While awaiting a cross-runtime handoff, the target runtime has not started yet; save options directly.
     if (s.pendingHandoff && !s.runtimeRef) {
       const updated = this.store.updateSession(sessionId, { options: next });
       this.publish({ type: "session.upserted", session: updated });
+      if (changedModel) this.rememberHolderModel(updated, s.options);
       return Promise.resolve(updated);
     }
-    return this.wrap(() => this.runtime.setOptions(sessionId, next));
+    return this.wrap(async () => {
+      const updated = await this.runtime.setOptions(sessionId, next);
+      if (changedModel) this.rememberHolderModel(updated, s.options);
+      return updated;
+    });
+  }
+
+  /** A held card's main session got a new model or effort: the card keeps it, marked 人工改 (Bot 持卡 step 2). */
+  private rememberHolderModel(session: Session, previous: SessionOptions): void {
+    if (!session.taskId || session.parentId || this.store.getTask(session.taskId)?.lead) return;
+    if (!recordModelOverride(this.store, session.taskId, session.options, previous)) return;
+    const task = this.store.getTask(session.taskId);
+    if (task) this.publish({ type: "task.upserted", task });
   }
 
   async resolveDispatchPermission(profileId: Id, scope: TaskPlanExecutionPermission): Promise<string> {
@@ -721,6 +735,7 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
    */
   async startPeer(fromSessionId: Id, input: { text?: unknown; model?: unknown; title?: unknown; report?: unknown; workspace?: unknown; permission?: unknown; effort?: unknown; forPerson?: unknown; setup?: unknown; fast?: unknown }): Promise<Session> {
     const from = this.requireSession(fromSessionId);
+    const [origin] = this.store.findItems(from.id, "turn", { state: "running" }, { newest: true, limit: 1 });
     if (from.kind === "sub") throw new HostError("bad_request", "子 agent 不能开 AMO 会话：交给你的主会话来开。");
     if (!from.taskId) throw new HostError("bad_request", "你是专题会话，没有自己的任务：开任务要用 task_plan_propose 提案。");
     const task = this.requireTask(from.taskId);
@@ -801,6 +816,14 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
     if (!forPerson) this.store.setSessionStartedBy(started.id, from.id);
     const session = report ? this.store.setSessionReportTo(started.id, from.id) : this.store.getSession(started.id)!;
     this.publish({ type: "session.upserted", session });
+    if (!forPerson) {
+      const item = this.store.appendItem({
+        id: newId("i"), type: "delegation", sessionId: from.id, createdAt: new Date().toISOString(), childSessionId: session.id,
+        title: title || session.title, profileId: session.profileId, preview: textPreview(text, 240),
+        raw: { runtime: from.runtime, method: "session/delegation", ...(origin?.type === "turn" ? { turnId: origin.turnId } : {}) },
+      });
+      this.publish({ type: "item.appended", item });
+    }
     const named = title ? await this.renameSession(session.id, title).catch(() => session) : session;
     // A quick turn may have ended before the session was marked.
     if (report) this.checkReport(this.requireSession(named.id));
@@ -1140,7 +1163,6 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
     if (!turn || turn.type !== "turn" || turn.state === "running") return;
     const key = `report-turn:${s.id}`;
     if (this.store.getKv(key)?.value === turn.id) return;
-    this.store.setKv(key, turn.id);
     const to = s.reportTo;
     const name = `「${s.title || "未命名会话"}」（${s.id}）`;
     let text: string;
@@ -1154,7 +1176,10 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
       text = mailed ? `【你开的会话${name}这一轮做完了，它已经用留言把结果发给你】` : `【你开的会话${name}这一轮做完了】\n${excerpt || "（它没有回复文字）"}`;
     }
     // Into the caller's inbox (2026-11-04): it goes in once the caller is free, rather than into its running turn.
-    this.inbox.put(to, text, undefined, undefined, { purpose: "notification", rebaseOnContextUpgrade: true }).catch(() => {
+    const outcome = turn.state === "failed" ? "failed" : turn.state === "interrupted" ? "interrupted" : "completed";
+    const delivery = this.inbox.put(to, text, undefined, `i-delegation-report-${s.id}-${turn.turnId}`, { purpose: "notification", rebaseOnContextUpgrade: true, delegationReport: { childSessionId: s.id, turnId: turn.turnId, outcome } });
+    this.store.setKv(key, turn.id);
+    delivery.catch(() => {
       // The caller is gone or archived: it can still read it as mail.
       try {
         this.f.collab.sendMail(s.id, { kind: "session", sessionId: to }, text);

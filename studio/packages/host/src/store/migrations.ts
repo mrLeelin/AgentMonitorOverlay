@@ -672,4 +672,30 @@ export const MIGRATIONS: readonly Migration[] = [
   );
   CREATE INDEX IF NOT EXISTS studio_bot_flow_runs_recent ON studio_bot_flow_runs (created_at DESC);
   `,
+  // 58: 协作流程删除 (2026-12-11, the user: Bot 之间的协作只走主控和卡, plans/bot-card-holder.md). Stage messages still
+  // queued in a Bot chat would otherwise reach the Bot as ordinary requests. A queued inbox row is cancelled the same way
+  // as a person deleting it, so its request settles as stopped; a request never put into a chat is stopped here. A stage
+  // already running finishes as an ordinary request, and every stage chat stays as a normal Bot chat.
+  `
+  UPDATE items SET body = json_set(body, '$.delivery', 'expired', '$.queueCancelled', json('true'), '$.deliveryReason', '协作流程已删除',
+    '$.deliveryEndedAt', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+  WHERE id IN (SELECT 'bot-request:' || id FROM studio_bot_requests WHERE json_extract(data, '$.flow') IS NOT NULL)
+    AND json_extract(body, '$.delivery') IN ('held', 'unsent');
+  UPDATE studio_bot_requests SET delivered = 1, data = json_set(data, '$.status', 'stopped', '$.result', '协作流程已删除',
+    '$.settledAt', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+  WHERE json_extract(data, '$.flow') IS NOT NULL AND delivered = 0 AND json_extract(data, '$.status') = 'queued';
+  DROP TABLE IF EXISTS studio_bot_flow_runs;
+  DROP TABLE IF EXISTS studio_bot_flows;
+  `,
+  // 59: Older dispatches kept the fallback reason only in the accepted plan. Match by key, since tasks can be reordered.
+  `
+  INSERT OR IGNORE INTO kv (key, value, updated_at)
+  SELECT 'task.route-decline:' || t.id, item.value ->> '$.holderReason', p.created_at
+  FROM task_plans p
+  JOIN json_each(p.body, '$.tasks') item
+  JOIN json_each(p.body, '$.created') made ON (made.value ->> '$.key') = (item.value ->> '$.key')
+  JOIN tasks t ON t.id = (made.value ->> '$.taskId')
+  WHERE p.state = 'accepted' AND json_valid(p.body) AND (item.value ->> '$.routeBotDeclined') IS NOT NULL
+    AND json_type(item.value, '$.holderReason') = 'text';
+  `,
 ];

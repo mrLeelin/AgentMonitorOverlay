@@ -691,7 +691,8 @@ export interface HostRoutes
   /** Local Git branches available for a new task's checkout. */
   "GET /api/workspaces/:id/git-options": { req: void; res: SessionForkOptions };
   /** 编辑项目: its name in Studio (the folder keeps its own) and its note; an empty note clears it. */
-  "PATCH /api/workspaces/:id": { req: { name?: string; description?: string }; res: Workspace };
+  /** allowedBotIds: the project's 可接卡 Bot 名单 (Bot 持卡 step 5); [] clears it, left out keeps it. */
+  "PATCH /api/workspaces/:id": { req: { name?: string; description?: string; allowedBotIds?: Id[] }; res: Workspace };
   /** Archives the project with all its tasks (and their sessions); the common space cannot be archived. */
   "POST /api/workspaces/:id/archive": { req: void; res: { workspace: Workspace; tasks: Task[] } };
   /** Restores the project and the tasks that were archived with it. */

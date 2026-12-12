@@ -42,6 +42,13 @@ it("keeps root submission pending, deduplicates retries and rejects changed pend
   expect(() => service.orchestration.submit(session.id, "改摘要", "改证据", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }] })).toThrow(/等待用户/);
 });
 
+it("lets the person accept a delivery the lead Bot submitted (Bot 持卡, 2026-12-11)", () => {
+  const result = submit();
+  const botId = service.botLeads.currentTerm(root.id)!.botId;
+  expect(result).toMatchObject({ submittedByBotId: botId, submittedByLead: { botId }, profileId: "test", model: "test" });
+  expect(service.orchestration.reviewByUser(root.id, result.id, true, "用户验收通过")).toMatchObject({ state: "accepted", reviewedBy: "user", submittedByBotId: botId });
+});
+
 it.each([true, false])("rejects root MCP self review (accept=%s) and ordinary AI completion", async (accept) => {
   const result = submit();
   expect((await tool("task_review_result").run({ resultId: result.id, accept, review: "AI 自评", contextExplanation: "不影响" })).isError).toBe(true);

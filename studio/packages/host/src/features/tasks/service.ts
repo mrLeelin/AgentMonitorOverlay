@@ -10,6 +10,7 @@ import { fillDefaults, readModelPrefs } from "../../core/model-prefs.js";
 import { checkSetups } from "../sessions/setups.js";
 import { assertBotTaskEnabled, botInstructions, botPermission, enabledExecutorBot, isBotTask, saveTaskExecutor, taskExecutor, type TaskExecutor } from "../bots/data.js";
 import { readBotFiles } from "../bots/files.js";
+import { holderSwitch } from "../../store/holder-switch.js";
 import { configuredBotSkills } from "../bots/skills.js";
 import { assertPlaneManagedBase, isPlaneBotWorker, planeBotWorkerSession, planeBotWorkspaceId, planeManagedMemberVersion, planeManagedScope, planeSelfTestTask, planeTicketChatForRoot } from "../../store/plane-bot.js";
 import { CODEX_PROMOTED_THREAD_PREFIX } from "../../store/kv-keys.js";
@@ -17,16 +18,18 @@ import { setTaskExecutionNetworkAccess, taskExecutionNetworkAccess, taskExecutio
 import { keepStartedInPlace, leadPolicyRoot, leadTreeRoot, underIncludingArchived, usesLeadTree } from "../../store/lead-tree.js";
 import { readOnlyBotPermission, supportsBotRuntime, supportsLeadRuntime } from "@amo-studio/protocol";
 import { createForkWorktree, resolveProjectBranch, switchProjectBranch } from "../sessions/fork-worktree.js";
-import { DIRECT_WORKTREE_PREFIX, rememberDirectWorktree, worktreeId } from "../worktrees/registry.js";
+import { DIRECT_WORKTREE_PREFIX, directTaskCwd, rememberDirectWorktree, worktreeId } from "../worktrees/registry.js";
 import { resolveProjectWorktreeSettings } from "../worktrees/settings.js";
 import { TaskLeadPromotion } from "./lead-promotion.js";
 import { currentMessagePurpose, keepsAcceptance } from "../../runtime/message-purpose.js";
 import { publicMessagePurpose } from "../../core/public-message-purpose.js";
 import { BotLeadStore, leadSessionShape } from "../../store/bot-leads.js";
-import { appointmentRequired, assertDistinctLeadChain, isLocalLeadSession } from "../../core/bot-lead-access.js";
+import { appointmentRequired, assertDistinctLeadChain, assertHolderOffChain, isLocalLeadSession } from "../../core/bot-lead-access.js";
+import { workspaceBotRefusal } from "../../store/workspace-bots.js";
 
 /** Tasks: creating, renaming, moving, archiving, their sessions; bringing older data into structure v2. */
-export class TasksFeature extends Feature<"canvases" | "config" | "mcp" | "remote" | "sessions" | "taskPlans"> {
+export class TasksFeature extends Feature<"canvases" | "config" | "mcp" | "remote" | "sessions"> {
+  pendingProfileId?: (taskId: Id) => Id | undefined;
   latestDelivery: (taskId: Id) => TaskResult | undefined = () => undefined;
   readonly leadPromotion = new TaskLeadPromotion(this.host);
   leadHandoffsUnblocked?: () => void;
@@ -248,6 +251,9 @@ export class TasksFeature extends Feature<"canvases" | "config" | "mcp" | "remot
     if (input.managerTaskId && planeManagedScope(this.store, input.managerTaskId)) throw new HostError("conflict", "请在 Plane 主控的已批准计划下派工。");
     if (input.worktree !== undefined && input.managerTaskId) this.refuseOwnWorktree(input.managerTaskId);
     const workspace = input.workspaceId ? this.requireLiveWorkspace(input.workspaceId) : this.commonWorkspace();
+    // Bot 持卡 step 5 (2026-12-11, 用户定): the project's 可接卡 list holds for the person's own pick of a Bot too.
+    const refusal = executor && workspaceBotRefusal(this.store, workspace.id, executor.bot.id, executor.bot.name);
+    if (refusal) throw new HostError("bad_request", refusal);
     const topic = input.topicId ? this.requireLiveTopic(input.topicId) : null;
     const leadBranch = input.leadBranch;
     const startTree = localLead && !input.managerTaskId ? this.startLeadTree : undefined;
@@ -294,6 +300,10 @@ export class TasksFeature extends Feature<"canvases" | "config" | "mcp" | "remot
     try {
       const bind = executor ? (created: Task) => {
         enabledExecutorBot(this.store, executor.bot.id);
+        assertHolderOffChain(this.store, created.managerTaskId, executor.bot.id);
+        // The project may have changed its list while an independent checkout was being prepared.
+        const refusal = workspaceBotRefusal(this.store, created.workspaceId, executor.bot.id, executor.bot.name);
+        if (refusal) throw new HostError("bad_request", refusal);
         saveTaskExecutor(this.store, created.id, executor);
         link?.(created);
       } : link;
@@ -347,13 +357,19 @@ export class TasksFeature extends Feature<"canvases" | "config" | "mcp" | "remot
     if (!first || typeof first.text !== "string" || !first.text.trim() || first.resumeFrom !== undefined || input.lead || input.leadMode) {
       throw new HostError("bad_request", "机器人执行需要填写第一句话并直接开始新的任务会话。");
     }
+    const executor = this.botExecutor(id);
+    if (first.profileId !== executor.profileId) throw new HostError("conflict", "机器人的模型渠道已变更，请刷新后重新选择。");
+    return executor;
+  }
+
+  /** A card's holder record for this Bot as it is configured now: new cards and 换持卡人 (Bot 持卡 step 2) share it. */
+  botExecutor(id: Id, source: TaskExecutor["source"] = "person", generation = 1): TaskExecutor {
     const bot = readBotFiles(this.store, id, enabledExecutorBot(this.store, id));
     const profile = this.requireProfile(bot.profileId);
     if (!supportsBotRuntime(profile.runtime) || profile.unavailable || profile.hidden) throw new HostError("bad_request", "这个机器人的模型渠道当前不可用，请检查机器人运行配置。");
-    if (first.profileId !== profile.id) throw new HostError("conflict", "机器人的模型渠道已变更，请刷新后重新选择。");
     const claudeBaseUrl = profile.provider ? this.options.channels?.claudeProviders[profile.provider]?.baseUrl : undefined;
     return {
-      bot: { id, name: bot.name, profileId: profile.id, avatar: bot.avatar }, profileId: profile.id,
+      bot: { id, name: bot.name, profileId: profile.id, avatar: bot.avatar }, source, generation, profileId: profile.id,
       options: { model: bot.model ?? undefined, effort: bot.effort ?? undefined, fast: bot.fast ?? undefined, permission: botPermission(bot.permission, profile.runtime, claudeBaseUrl) },
       prompt: botInstructions(bot), skills: configuredBotSkills(this.store, bot.skills),
     };
@@ -578,7 +594,7 @@ export class TasksFeature extends Feature<"canvases" | "config" | "mcp" | "remot
     const task = this.requireTask(id);
     const manager = task.managerTaskId ? this.store.getTask(task.managerTaskId) : undefined;
     const sessions = this.store.listSessions({ taskId: id }).filter((session) => !session.archivedAt && session.kind !== "sub");
-    const pendingProfile = this.f.taskPlans.pendingProfileId(id);
+    const pendingProfile = this.pendingProfileId?.(id);
     const eligible = !!manager?.lead && !manager.archivedAt && !task.archivedAt && !task.lead && !task.remote && !planeSelfTestTask(this.store, id)
       && taskExecutionPermission(this.store, id) === "workspace-write"
       && (!pendingProfile || this.profiles.some((profile) => profile.id === pendingProfile && profile.runtime === "codex"))
@@ -706,6 +722,9 @@ export class TasksFeature extends Feature<"canvases" | "config" | "mcp" | "remot
     this.leadPromotion.assertAvailable(taskId);
     const task = this.requireTask(taskId);
     if (task.archivedAt) throw new HostError("read_only", "archived tasks cannot get new sessions");
+    // A session started now would be archived by the switch it waits for (Bot 持卡 step 2).
+    const switching = holderSwitch(this.store, taskId)?.pending;
+    if (switching && switching.state !== "failed") throw new HostError("conflict", "这张卡正在换持卡人，换好后再开新会话，或先取消这次切换。");
     // A copy of a remote task (远程 step 2): the session starts where the task runs, on a model allowed there.
     if (task.remote) return this.f.remote.startCopySession(task, input);
     if (input.workspaceId && input.workspaceId !== task.workspaceId) throw new HostError("bad_request", "a task's sessions run in the task's own workspace");
@@ -905,6 +924,7 @@ export class TasksFeature extends Feature<"canvases" | "config" | "mcp" | "remot
     const purpose = publicMessagePurpose(input.purpose);
     const original = owner.taskId ? this.requireTask(owner.taskId) : undefined;
     const executor = taskExecutor(this.store, owner.taskId);
+    let directRoots: Session[] | undefined;
     const check = () => {
       if (original) {
         const current = this.requireTask(original.id);
@@ -925,6 +945,9 @@ export class TasksFeature extends Feature<"canvases" | "config" | "mcp" | "remot
         if (new BotLeadStore(this.store).currentTerm(current.id)) throw new HostError("read_only", "任命主控使用任务上指定的只读会话。");
         if (current.leadMode !== original.leadMode) throw new HostError("conflict", "会话启动前任务职责已变化，请刷新后重试。");
         if (current.lead && current.leadMode !== "local") appointmentRequired(current.id);
+        if (directRoots && directTaskCwd(this.store, current.id, workspace, directRoots) !== cwd) {
+          throw new HostError("conflict", "会话启动前独立工作树已变化，请核对原目录。");
+        }
       }
       beforeDispatch?.();
     };
@@ -962,6 +985,18 @@ export class TasksFeature extends Feature<"canvases" | "config" | "mcp" | "remot
       if (checkout) {
         if (resumeFrom) throw new HostError("conflict", "已分配工作树的任务须在该目录开启 Studio 会话。");
         cwd ??= checkout.cwd;
+      }
+    }
+    // A holder change archives all former sessions, including the only evidence of a manually allocated checkout.
+    // Prefer the current holder's roots. Taking the Bot off leaves only archived roots until the person starts again.
+    if (!cwd && original && !original.lead && !plane && workspace.id === original.workspaceId && (holderSwitch(this.store, original.id)?.generation ?? 1) > 1) {
+      const roots = this.store.listSessions({ taskId: original.id }).filter((s) => s.workspaceId === workspace.id && s.kind === "main" && !s.parentId);
+      const live = roots.filter((s) => !s.archivedAt);
+      const selected = live.length ? live : roots;
+      cwd = directTaskCwd(this.store, original.id, workspace, selected);
+      if (cwd) {
+        if (resumeFrom) throw new HostError("conflict", "已分配工作树的任务须在该目录开启 Studio 会话。");
+        directRoots = selected;
       }
     }
     check();

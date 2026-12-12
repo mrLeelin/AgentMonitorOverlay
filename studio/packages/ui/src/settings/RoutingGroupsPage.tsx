@@ -6,14 +6,18 @@ import {
   supportsIsolatedReply,
   type ModelProfile,
   type RoutingBehavior,
+  type RoutingBotRoute,
   type RoutingConfig,
   type RoutingGroup,
   type RoutingLane,
+  type StudioBot,
   type StudioSettings,
 } from "@amo-studio/protocol";
 import { call, HostApiError, type HostLink } from "../host/client.js";
 import { modelName, useChoicesFor } from "../lib/choices.js";
-import { pickable } from "../lib/profiles.js";
+import { pickable, shortModel } from "../lib/profiles.js";
+import { botProfiles, useBots } from "../bots/roster.js";
+import { BotAvatar } from "../bots/BotAvatar.js";
 import { useProfiles } from "../lib/balance.js";
 import { FastToggle, Mark } from "../chat/pickers.js";
 import { EffortPicker } from "../chat/EffortPicker.js";
@@ -45,6 +49,24 @@ function Grip() {
   );
 }
 
+// Bot 持卡 step 4b (2026-12-11, plans/bot-card-holder.md 「派工组路线的归属」): the 「交给 Bot」 column. A behavior sits in
+// one place per group, so dropping it here takes it off its lane; the fallback stays on a lane (no button here).
+const BOT_TARGET = "bots";
+
+/** The group with these Bot routes, leaving the field out when there are none (as the Host saves it). */
+function withBotRoutes(g: RoutingGroup, botRoutes: RoutingBotRoute[]): RoutingGroup {
+  const { botRoutes: _old, ...rest } = g;
+  return botRoutes.length ? { ...rest, botRoutes } : rest;
+}
+
+/** Why a route's Bot cannot take cards now: the lead's dispatch on this route then fails (the Host checks the rest). */
+function routeBotIssue(bot: StudioBot | undefined, profiles: readonly ModelProfile[]): string | undefined {
+  if (!bot) return "Bot 已删除";
+  if (!bot.enabled) return "Bot 已停用";
+  if (!botProfiles(profiles).some((p) => p.id === bot.profileId)) return "Bot 的模型渠道当前不可用";
+  return undefined;
+}
+
 function showModelDialog(dialog: HTMLDialogElement | null) {
   if (!dialog) return;
   dialog.showModal();
@@ -53,6 +75,7 @@ function showModelDialog(dialog: HTMLDialogElement | null) {
 
 export function RoutingGroupsPage({ link, settings }: { link: HostLink; settings: StudioSettings | null }) {
   const profiles = useProfiles(link);
+  const bots = useBots(link);
   const [config, setConfig] = useState<RoutingConfig>(() => settings?.routingConfig ?? emptyConfig());
   const latest = useRef(config);
   const writes = useRef(Promise.resolve());
@@ -163,12 +186,15 @@ export function RoutingGroupsPage({ link, settings }: { link: HostLink; settings
   }
 
   function deleteBehaviorGlobal(b: RoutingBehavior) {
-    const usedCount = config.groups.filter((g) => g.lanes.some((l) => l.behaviorIds.includes(b.id))).length;
+    const usedCount = config.groups.filter((g) => g.lanes.some((l) => l.behaviorIds.includes(b.id)) || g.botRoutes?.some((r) => r.behaviorId === b.id)).length;
     if (usedCount > 0 && !window.confirm(`当前有 ${usedCount} 个派工组正在使用「${b.name}」，删除后会从这些组中移除，确认删除吗？`)) return;
     commit((cur) => ({
       ...cur,
       behaviors: cur.behaviors.filter((x) => x.id !== b.id),
-      groups: cur.groups.map((g) => ({ ...g, lanes: g.lanes.map((l) => ({ ...l, behaviorIds: l.behaviorIds.filter((id) => id !== b.id) })) })),
+      groups: cur.groups.map((g) => withBotRoutes(
+        { ...g, lanes: g.lanes.map((l) => ({ ...l, behaviorIds: l.behaviorIds.filter((id) => id !== b.id) })) },
+        (g.botRoutes ?? []).filter((r) => r.behaviorId !== b.id),
+      )),
     }), `已从公用行为池删除「${b.name}」`);
     if (editingPoolId === b.id) setEditingPoolId(null);
     if (expandedCardId === b.id) setExpandedCardId(null);
@@ -205,16 +231,30 @@ export function RoutingGroupsPage({ link, settings }: { link: HostLink; settings
     }), "已更新主力兜底列");
   }
 
-  function assignBehavior(g: RoutingGroup, behaviorId: string, targetLaneId: string | "pool") {
-    updateGroup(g.id, (cur) => ({
-      ...cur,
-      lanes: cur.lanes.map((l) => {
+  /** Moves a behavior to a lane, the 「交给 Bot」 column (BOT_TARGET) or back to the pool, out of wherever it was. */
+  function assignBehavior(g: RoutingGroup, behaviorId: string, target: string) {
+    // A new Bot route goes to the first Bot that can take cards; the row's picker changes it.
+    const firstBot = bots.find((bot) => !routeBotIssue(bot, allProfiles));
+    if (target === BOT_TARGET && !firstBot && !g.botRoutes?.some((r) => r.behaviorId === behaviorId)) {
+      setError("还没有能接卡的 Bot：先在 Bot 页新建或启用一个，再把行为交给它。");
+      return;
+    }
+    updateGroup(g.id, (cur) => {
+      const lanes = cur.lanes.map((l) => {
         const cleaned = l.behaviorIds.filter((id) => id !== behaviorId);
-        return l.id === targetLaneId ? { ...l, behaviorIds: [...cleaned, behaviorId] } : { ...l, behaviorIds: cleaned };
-      }),
-    }));
-    if (targetLaneId !== "pool" && editingPoolId === behaviorId) setEditingPoolId(null);
+        return l.id === target ? { ...l, behaviorIds: [...cleaned, behaviorId] } : { ...l, behaviorIds: cleaned };
+      });
+      const existing = cur.botRoutes?.find((r) => r.behaviorId === behaviorId);
+      const kept = (cur.botRoutes ?? []).filter((r) => r.behaviorId !== behaviorId);
+      const botRoutes = target === BOT_TARGET ? [...kept, existing ?? { behaviorId, botId: firstBot!.id }] : kept;
+      return withBotRoutes({ ...cur, lanes }, botRoutes);
+    });
+    if (target !== "pool" && editingPoolId === behaviorId) setEditingPoolId(null);
     setPickerLaneId(null);
+  }
+
+  function setRouteBot(g: RoutingGroup, behaviorId: string, botId: string) {
+    updateGroup(g.id, (cur) => withBotRoutes(cur, (cur.botRoutes ?? []).map((r) => r.behaviorId === behaviorId ? { ...r, botId } : r)), "已更换 Bot");
   }
 
   function reorderLane(g: RoutingGroup, fromId: string, toId: string) {
@@ -237,7 +277,7 @@ export function RoutingGroupsPage({ link, settings }: { link: HostLink; settings
     if (!raw) return;
     try {
       const data = JSON.parse(raw) as { kind: "lane" | "behavior"; id: string };
-      if (data.kind === "lane" && target !== "pool") reorderLane(g, data.id, target);
+      if (data.kind === "lane" && target !== "pool" && target !== BOT_TARGET) reorderLane(g, data.id, target);
       if (data.kind === "behavior") assignBehavior(g, data.id, target);
     } catch { /* ignore external drags */ }
   }
@@ -257,14 +297,15 @@ export function RoutingGroupsPage({ link, settings }: { link: HostLink; settings
       const saved = await commit((cur) => {
         const behaviors = [...cur.behaviors, ...res.addedBehaviors.filter((b) => !cur.behaviors.some((x) => x.id === b.id))];
         const availableIds = new Set(behaviors.map((b) => b.id));
-        if (res.lanes.some((lane) => lane.behaviorIds.some((behaviorId) => !availableIds.has(behaviorId)))) {
+        const botRoutes = res.botRoutes ?? [];
+        if (res.lanes.some((lane) => lane.behaviorIds.some((behaviorId) => !availableIds.has(behaviorId))) || botRoutes.some((r) => !availableIds.has(r.behaviorId))) {
           throw new Error("生成期间公用行为池已变化，请重新生成。");
         }
         if (target) {
           if (JSON.stringify(cur.groups.find((g) => g.id === id)) !== JSON.stringify(target)) {
             throw new Error("生成期间该分组已变化，请重新生成。");
           }
-          return { ...cur, behaviors, groups: cur.groups.map((g) => g.id === id ? { ...g, lanes: res.lanes } : g) };
+          return { ...cur, behaviors, groups: cur.groups.map((g) => g.id === id ? withBotRoutes({ ...g, lanes: res.lanes }, botRoutes) : g) };
         }
         let name = res.name;
         const usedNames = new Set(cur.groups.map((g) => g.name.toLowerCase()));
@@ -272,7 +313,7 @@ export function RoutingGroupsPage({ link, settings }: { link: HostLink; settings
           const suffix = ` ${n}`;
           name = res.name.slice(0, ROUTING_NAME_MAX - suffix.length).trimEnd() + suffix;
         }
-        return { ...cur, behaviors, groups: [...cur.groups, { id, name, lanes: res.lanes }], defaultGroupId: cur.defaultGroupId ?? id };
+        return { ...cur, behaviors, groups: [...cur.groups, withBotRoutes({ id, name, lanes: res.lanes }, botRoutes)], defaultGroupId: cur.defaultGroupId ?? id };
       }, res.summary, true);
       if (saved) {
         setSelectedGroupId(id);
@@ -296,7 +337,7 @@ export function RoutingGroupsPage({ link, settings }: { link: HostLink; settings
 
   if (!profiles) return <span className="settings-hint">正在读取模型渠道…</span>;
 
-  const usedInGroup = new Set(group ? group.lanes.flatMap((l) => l.behaviorIds) : []);
+  const usedInGroup = new Set(group ? [...group.lanes.flatMap((l) => l.behaviorIds), ...(group.botRoutes ?? []).map((r) => r.behaviorId)] : []);
   const unassigned = config.behaviors.filter((b) => !usedInGroup.has(b.id));
   const editingPoolItem = unassigned.find((b) => b.id === editingPoolId) ?? null;
   const dialogLane = group?.lanes.find((l) => l.id === modelDialogLaneId) ?? null;
@@ -434,7 +475,7 @@ export function RoutingGroupsPage({ link, settings }: { link: HostLink; settings
             <button type="button" className="btn-primary small" title="同一型号可使用不同档位" onClick={() => addLane(group)}><IconPlus />添加模型列</button>
           </div>
 
-          <div className="rg-lanes" data-columns={Math.min(group.lanes.length, 3)}>
+          <div className="rg-lanes" data-columns={Math.min(group.lanes.length + 1, 3)}>
             {group.lanes.map((lane) => {
               const profile: ModelProfile | undefined = allProfiles.find((p) => p.id === lane.profileId);
               const catalog = choices.get(lane.profileId);
@@ -554,6 +595,50 @@ export function RoutingGroupsPage({ link, settings }: { link: HostLink; settings
                 </article>
               );
             })}
+
+            <article className={`rg-lane rg-bot-lane${dragOverTarget === BOT_TARGET ? " drag-over" : ""}`} aria-label="交给 Bot" data-testid="rg-bot-lane"
+              onDragOver={(e) => { e.preventDefault(); setDragOverTarget(BOT_TARGET); }}
+              onDragLeave={(e) => { if (!(e.relatedTarget instanceof Node && e.currentTarget.contains(e.relatedTarget))) setDragOverTarget((t) => (t === BOT_TARGET ? null : t)); }}
+              onDrop={(e) => handleDrop(e, group, BOT_TARGET)}>
+              <div className="rg-lane-head">
+                <h4 className="rg-bot-lane-title">交给 Bot <span className="rg-tag">{group.botRoutes?.length ?? 0} 条路线</span></h4>
+                <p className="rg-hint">这类活由 Bot 持卡，用它自己的模型。主控要换人或不用 Bot，必须写理由。兜底只能放在模型列。</p>
+              </div>
+              <div className="rg-cards">
+                {(group.botRoutes ?? []).map((route) => {
+                  const b = config.behaviors.find((x) => x.id === route.behaviorId);
+                  if (!b) return null;
+                  const bot = bots.find((x) => x.id === route.botId);
+                  const issue = routeBotIssue(bot, allProfiles);
+                  const model = bot ? bot.model ?? shortModel(allProfiles.find((p) => p.id === bot.profileId)) : "";
+                  return (
+                    <div key={b.id} className="rg-card rg-bot-row" data-unavailable={issue ? "" : undefined} data-testid="rg-bot-route" draggable title={issue ? `${issue}，派工会失败` : b.description}
+                      onDragStart={(e) => { e.stopPropagation(); e.dataTransfer.setData("text/plain", JSON.stringify({ kind: "behavior", id: b.id })); }}>
+                      <div className="rg-bot-top">
+                        <span className="rg-grip"><Grip /></span>
+                        <span className="rg-card-title">{b.name}</span>
+                        <span className="rg-bot-arrow" aria-hidden="true">→</span>
+                        {bot && <BotAvatar name={bot.name} avatar={bot.avatar} size={18} />}
+                        <span className="rg-bot-name">{bot?.name ?? "已删除的 Bot"}</span>
+                        {model && <span className="rg-bot-model">· {model}</span>}
+                      </div>
+                      <div className="rg-bot-bottom">
+                        <select className="field rg-bot-select" aria-label={`「${b.name}」交给哪个 Bot`} value={route.botId} onChange={(e) => setRouteBot(group, b.id, e.target.value)}>
+                          {!bot && <option value={route.botId}>已删除的 Bot</option>}
+                          {bots.map((x) => {
+                            const why = routeBotIssue(x, allProfiles);
+                            return <option key={x.id} value={x.id}>{why ? `${x.name}（${why.replace(/^Bot /, "")}）` : x.name}</option>;
+                          })}
+                        </select>
+                        <button type="button" className="btn-ghost small" onClick={() => assignBehavior(group, b.id, "pool")}>移回公用行为池</button>
+                      </div>
+                      {issue && <span className="rg-bot-unavailable" role="note">{issue}，派工会失败</span>}
+                    </div>
+                  );
+                })}
+                {!group.botRoutes?.length && <div className="rg-empty-drop">{bots.length ? "把公用行为或模型列里的行为拖到这里" : "还没有 Bot，先在 Bot 页新建"}</div>}
+              </div>
+            </article>
           </div>
         </section>
       )}

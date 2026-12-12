@@ -67,6 +67,30 @@
 .bot-suggestion-action > p { margin-top: 2px; padding-left: 8px; border-left: 1px solid var(--divider); color: var(--text); }
 .bot-suggestion-links code, .bot-suggestion-links .link-btn, .bot-item-links code, .bot-item-links .link-btn { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-cap); text-align: left; }
 .bot-suggestion-actions { display: flex; gap: 6px; margin-top: 2px; }
+/* Bot 持卡 step 7 (2026-12-11): the 开专题提案 cards a Bot files under its own reply in his chat. */
+.bot-topic-proposals { display: grid; gap: 6px; margin: 6px 0; }
+.bot-topic-proposal { display: grid; gap: 4px; padding: 8px 9px; border: 1px solid var(--border); border-left: 3px solid var(--primary); border-radius: var(--r-m); background: var(--panel-raised); font-size: 12px; }
+.bot-topic-proposal[data-status="declined"], .bot-topic-proposal[data-status="expired"] { border-left-color: var(--border); color: var(--text-dim); }
+.bot-topic-proposal header { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.bot-topic-proposal header svg { flex: none; width: 13px; height: 13px; color: var(--primary); }
+.bot-topic-proposal header strong { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.bot-topic-proposal header time { flex: none; color: var(--text-dim); font-size: 11px; }
+.bot-topic-proposal-state { flex: none; padding: 0 6px; border-radius: var(--r-s, 4px); background: var(--panel); color: var(--text-dim); font-size: 11px; }
+.bot-topic-proposal[data-status="open"] .bot-topic-proposal-state { color: var(--primary); }
+.bot-topic-proposal p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.bot-topic-proposal-meta { color: var(--text-dim); font-size: 11px; }
+.bot-topic-proposal-goal strong { margin-right: 6px; }
+.bot-topic-proposal-split > summary { width: fit-content; display: flex; align-items: center; gap: 3px; color: var(--text-dim); font-size: 11px; cursor: pointer; }
+.bot-topic-proposal-split > summary svg { width: 11px; height: 11px; }
+.bot-topic-proposal-split > p { margin-top: 2px; padding-left: 8px; border-left: 2px solid var(--border); }
+.bot-topic-proposal-actions { display: flex; gap: 6px; margin-top: 2px; }
+.bot-lesson-tag { display: inline-block; padding: 0 6px; border-radius: var(--r-s, 4px); background: var(--panel-raised); color: var(--text-dim); font-size: 11px; font-weight: 500; }
+.bot-lesson-tag[data-kind="promote"] { color: var(--primary); }
+.bot-lesson .bot-lesson-text { color: var(--text); }
+.bot-held-project { display: flex; align-items: baseline; gap: 8px; margin: 6px 5px 2px; color: var(--text-dim); font-size: 11px; font-weight: 500; }
+.bot-held-project span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bot-held-project small { flex: none; font-weight: 400; font-variant-numeric: tabular-nums; }
+.bot-held-group .bot-workspace-line small[data-state="failed"] { color: var(--danger); }
 /* Bot 事项 (2026-12-10): grouped by what the Bot needs from the person; needs-you gets an accent ring so it is seen first. */
 .bot-item-group { display: grid; gap: 6px; margin-bottom: 8px; }
 .bot-item-group > h4, .bot-item-closed > summary { display: flex; align-items: center; gap: 6px; margin: 0; color: var(--text-faint); font-size: var(--fs-cap); font-weight: 600; letter-spacing: var(--ls-label); }

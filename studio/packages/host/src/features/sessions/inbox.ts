@@ -1,4 +1,4 @@
-import { inTurn, managementRoot, splitAnnotationRefs, splitFileRefItems, splitRoleUpdate, type DecisionRequest, type Id, type MessageImage, type MessagePurpose, type Session, type SessionItem } from "@amo-studio/protocol";
+import { inTurn, managementRoot, splitAnnotationRefs, splitFileRefItems, splitRoleUpdate, type DecisionRequest, type DelegationReport, type Id, type MessageImage, type MessagePurpose, type Session, type SessionItem } from "@amo-studio/protocol";
 import { newId, type SessionItemInput } from "../../store/store.js";
 import { currentMessagePurpose, keepsAcceptance } from "../../runtime/message-purpose.js";
 import { personsMessage } from "../../runtime/items.js";
@@ -28,6 +28,7 @@ const TURN_SEEN_MS = 3000;
 
 interface InboxMessageOptions {
   botLetter?: import("@amo-studio/protocol").BotLetter;
+  delegationReport?: DelegationReport;
   purpose?: MessagePurpose;
   replacesItemId?: Id;
   rebaseOnContextUpgrade?: boolean;
@@ -440,15 +441,15 @@ export class SessionInbox extends Feature<"sharedContext"> {
         if (replace && !session.archivedAt && session.writer !== "archived") {
           const start = item.text.search(/^\[AMO_SHARED_CONTEXT:/m);
           const business = start < 0 ? item.text : item.text.slice(0, start).trimEnd();
-          void this.put(sessionId, business, item.relayFromSessionId, `${item.id}-context-${view.binding!.id}`, { purpose: automatic ? "notification" : item.messagePurpose, replacesItemId: item.id, images: item.images, ...(automatic ? { rebaseOnContextUpgrade: true } : {}) }).catch((error: unknown) => this.log(`replacement inbox: ${String(error)}`));
+          void this.put(sessionId, business, item.relayFromSessionId, `${item.id}-context-${view.binding!.id}`, { purpose: automatic ? "notification" : item.messagePurpose, replacesItemId: item.id, images: item.images, delegationReport: item.delegationReport, ...(automatic ? { rebaseOnContextUpgrade: true } : {}) }).catch((error: unknown) => this.log(`replacement inbox: ${String(error)}`));
         }
       });
     }
   }
 
   private append(s: Session, text: string, relayFromSessionId?: Id, messageId?: Id, options: InboxMessageOptions = {}): SessionItem {
-    const { images, replacesItemId, rebaseOnContextUpgrade, answersDecisionId, fromPerson, afterTurn, queuedSkillText, queuedFromDevice } = options;
-    const row = this.row(s, { type: "user", text, delivery: "held", messagePurpose: options.purpose ?? "work", images: images?.length ? images : undefined, replacesItemId, rebaseOnContextUpgrade, relayFromSessionId, answersDecisionId, fromPerson, afterTurn, queuedSkillText, queuedFromDevice, ...(options.botLetter ? { botLetter: options.botLetter } : {}) }, "user/inbox");
+    const { images, replacesItemId, rebaseOnContextUpgrade, answersDecisionId, fromPerson, afterTurn, queuedSkillText, queuedFromDevice, delegationReport } = options;
+    const row = this.row(s, { type: "user", text, delivery: "held", messagePurpose: options.purpose ?? "work", images: images?.length ? images : undefined, replacesItemId, rebaseOnContextUpgrade, relayFromSessionId, answersDecisionId, fromPerson, afterTurn, queuedSkillText, queuedFromDevice, delegationReport, ...(options.botLetter ? { botLetter: options.botLetter } : {}) }, "user/inbox");
     const item = this.store.appendItem({ ...row, ...(messageId ? { id: messageId } : {}) });
     this.publish({ type: "item.appended", item });
     return item;

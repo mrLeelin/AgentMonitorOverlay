@@ -15,8 +15,9 @@ import type { View, ViewContext } from "../shell/views.js";
 import { ArchiveIcon } from "../task/Archived.js";
 import { PlaneBotJobs } from "../teamtasks/PlaneBotJobs.js";
 import { BotAvatar } from "./BotAvatar.js";
-import { BotFlowRuns } from "./BotFlows.js";
+import { BotHeldCards } from "./BotHeldCards.js";
 import { BotItemList, useBotItems } from "./BotItems.js";
+import { BotLessonSection } from "./BotLessons.js";
 import { BotRequestList } from "./BotRequests.js";
 import { BotSuggestionSection } from "./BotSuggestions.js";
 import { BotWebhooks } from "./BotWebhooks.js";
@@ -147,6 +148,8 @@ export function BotWorkspace({ bot, context, selectedSession, onCanvas, children
                 {historyOpen && <BotRequestList rows={requests} bots={bots} onOpen={openTask} leadDirectory={directory} onChanged={reloadRequests} />}
               </details>}
             </section>
+            <BotHeldCards link={link} bot={bot} tasks={tasks} workspaces={workspaces} onOpen={openTask} />
+            <BotLessonSection link={link} bot={bot} workspaces={workspaces} />
             <details className="bot-workspace-section" open>
               <summary><IconChevronDown />自动化</summary>
               <button className="bot-workspace-line" type="button" onClick={() => showSettings("automation")}>
@@ -154,11 +157,6 @@ export function BotWorkspace({ bot, context, selectedSession, onCanvas, children
               </button>
               <button className="bot-workspace-line" type="button" onClick={() => showSettings("automation")}><IconPlan /><span>整理记忆</span><small>{!memorySupported ? "当前渠道不可用" : memory?.enabled ? scheduleText(memory.schedule) : "未启用"}</small></button>
             </details>
-            <BotFlowRuns link={link} bot={bot} bots={bots} onOpenSession={(sessionId) => {
-              const session = sessions.find((item) => item.id === sessionId);
-              const owner = session && bots.find((item) => item.taskId && item.taskId === session.taskId);
-              if (session && owner) setView(botConversationView(owner, session));
-            }} />
             <BotSuggestionSection link={link} bot={bot} onAdopt={newChat}>
               <button type="button" className="bot-workspace-line" disabled={!bot.enabled} onClick={() => newChat("介绍你能帮我做哪些事，以及开始前需要我提供什么。")}><IconSparkle /><span>了解 {bot.name} 能帮你做什么</span></button>
               {workspace && !isCommon(workspace) && <button type="button" className="bot-workspace-line" disabled={!bot.enabled}

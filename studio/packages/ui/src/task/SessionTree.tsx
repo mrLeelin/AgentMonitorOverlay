@@ -14,6 +14,7 @@ import { Mark } from "../chat/pickers.js";
 import { ArchiveIcon, formatDay } from "./Archived.js";
 import { useStoredIds } from "../lib/storedIds.js";
 import { dutyOfSession, useDuty } from "../duty/duty.js";
+import { executionHolder } from "./holder.js";
 
 const KIND = { main: "会话", fork: "分支", sub: "子 agent" } as const;
 
@@ -122,7 +123,7 @@ export function SessionTree({ link, task, sessions, workspaces, profiles, select
   const setCreating = (v: boolean) => onCreating(v);
   // An archived task takes no new sessions (stage 14): its banner restores it first.
   const closed = !!task.archivedAt;
-  const formOpen = !closed && (!task.executorBot || !!remote) && (creating || live.length === 0);
+  const formOpen = !closed && (!executionHolder(task) || !!remote) && (creating || live.length === 0);
   const profile = (id: string) => profiles.find((p) => p.id === id);
 
   // Folded sessions (10-22): their subagents, forks and 委派 sessions hide under「▸ N」, remembered per machine. A
@@ -244,16 +245,18 @@ export function SessionTree({ link, task, sessions, workspaces, profiles, select
                     </span>
                     <span className="srow-meta">
                       <Mark profile={p} small />
-                      <span className="srow-meta-text">{[meta, "已归档"].filter(Boolean).join(" · ")}</span>
+                      <span className="srow-meta-text">{[meta, s.holderRetired ? "换持卡人时归档" : "已归档"].filter(Boolean).join(" · ")}</span>
                     </span>
                   </button>
                   <span className="srow-actions">
                     <button type="button" className="link-btn" onClick={() => onSelect(s.id)}>
                       查看
                     </button>
-                    <button type="button" className="link-btn primary" disabled={busy} onClick={() => onRestore(s.id)}>
-                      恢复
-                    </button>
+                    {!s.holderRetired && (
+                      <button type="button" className="link-btn primary" disabled={busy} onClick={() => onRestore(s.id)}>
+                        恢复
+                      </button>
+                    )}
                   </span>
                 </div>
               );

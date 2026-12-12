@@ -1,5 +1,5 @@
 import { useEffect, useId, useState, type ReactNode } from "react";
-import { BOT_AUTO_INTAKE_LIMITS, DEFAULT_BOT_PREFERENCES, DEFAULT_PLANE_BOT_CONCURRENCY, defaultBotPermission, isCommon, type BotAutoIntake, type BotFiles, type BotInput, type BotPreferences, type BotSkillRef, type DutyItem, type GorillaRobotStatus, type Session, type StateSnapshot, type StudioBot } from "@amo-studio/protocol";
+import { BOT_AUTO_INTAKE_LIMITS, DEFAULT_BOT_PREFERENCES, DEFAULT_PLANE_BOT_CONCURRENCY, defaultBotPermission, isCommon, type BotAutoIntake, type BotFiles, type BotInput, type BotProjectNote, type BotPreferences, type BotSkillRef, type DutyItem, type GorillaRobotStatus, type Session, type StateSnapshot, type StudioBot } from "@amo-studio/protocol";
 import { IconAgent, IconCheck, IconChevronRight, IconClock, IconEdit, IconEnvironment, IconGlobe, IconPeople, IconPlan, IconPlus, IconRead, IconShield, IconThink, IconTrash } from "../chat/icons.js";
 import { setDuty, useDuty } from "../duty/duty.js";
 import { call, type HostLink } from "../host/client.js";
@@ -12,7 +12,7 @@ import type { ChangeBotDraft } from "./BotProfileFields.js";
 
 export const botSettingsTabs = [["overview", "概览"], ["runtime", "运行配置"], ["memory", "角色与记忆"], ["automation", "自动化"], ["access", "访问与技能"], ["notifications", "通知"], ["reception", "接收与接单"]] as const;
 export type BotSettingsTab = typeof botSettingsTabs[number][0];
-export type BotMemoryPage = "purpose" | "memory" | "notes";
+export type BotMemoryPage = "purpose" | "memory" | "notes" | "projects";
 
 const notificationLabels = { approval: "需要授权", completed: "任务完成", failed: "无法完成" };
 const permissionLabels: Record<string, string> = {
@@ -398,11 +398,14 @@ export function BotAutomation({ bot, link, preferences, disabled, memorySupporte
   </div>;
 }
 
-export function BotMemoryFiles({ link, botId, active, file, select, purpose, memory }: {
+export function BotMemoryFiles({ link, botId, active, file, select, purpose, memory, workspaces }: {
   link: HostLink; botId: string; active: boolean; file: BotMemoryPage; select(page: BotMemoryPage): void; purpose: ReactNode; memory: ReactNode;
+  workspaces: StateSnapshot["workspaces"];
 }) {
   const noteId = useId();
   const [files, setFiles] = useState<BotFiles>();
+  const [projectNotes, setProjectNotes] = useState<BotProjectNote[]>();
+  const [project, setProject] = useState<string>();
   const [note, setNote] = useState<string>();
   const [original, setOriginal] = useState<string | null>();
   const [content, setContent] = useState("");
@@ -421,6 +424,8 @@ export function BotMemoryFiles({ link, botId, active, file, select, purpose, mem
     if (!active) return;
     let live = true;
     void call(link, "GET /api/bots/:id/files", { id: botId }).then((result) => { if (live) { setFiles(result); setError(""); } },
+      (err: unknown) => { if (live) setError(err instanceof Error ? err.message : String(err)); });
+    void call(link, "GET /api/bots/:id/project-notes", { id: botId }).then((result) => { if (live) setProjectNotes(result); },
       (err: unknown) => { if (live) setError(err instanceof Error ? err.message : String(err)); });
     return () => { live = false; };
   }, [active, botId, link, revision]);
@@ -471,6 +476,11 @@ export function BotMemoryFiles({ link, botId, active, file, select, purpose, mem
           {files?.notes.map((value) => <button key={value} type="button" disabled={busy} aria-pressed={file === "notes" && !creating && note === value} onClick={() => selectNote(value)}>{value}</button>)}
           <button type="button" disabled={!files || busy} aria-pressed={file === "notes" && creating} onClick={() => { select("notes"); setNote(undefined); setCreating(true); setName(""); setContent(""); setOriginal(null); }}>新建记忆文件</button>
         </details>
+        <details open><summary>projects/ 工程笔记</summary>
+          {projectNotes?.map((value) => <button key={value.workspaceId} type="button" disabled={busy} title={value.name ? `${value.name} · ${value.length} 字` : "这个工程已移除"}
+            aria-pressed={file === "projects" && project === value.workspaceId} onClick={() => { select("projects"); setProject(value.workspaceId); }}>{value.name ?? "已移除的工程"}</button>)}
+          <button type="button" disabled={!projectNotes || busy} aria-pressed={file === "projects" && !project} onClick={() => { select("projects"); setProject(undefined); }}>新建工程笔记</button>
+        </details>
       </nav>
       <div className="bot-settings-file-body">
         <div hidden={file !== "purpose"}>{purpose}</div>
@@ -482,8 +492,67 @@ export function BotMemoryFiles({ link, botId, active, file, select, purpose, mem
           {generated ? <p className="settings-hint">旧版整理记录。现在的整理结果写入 MEMORY.md。</p>
             : <div className="settings-row"><button type="button" className="btn-primary small" disabled={busy || original === undefined || (creating ? !name.trim() : content === original)} onClick={saveNote}>保存文件</button></div>}
         </> : <p className="settings-hint">选择一份记忆文件，或新建笔记。</p>)}
+        {file === "projects" && projectNotes && <ProjectNoteEditor key={project ?? "new"} link={link} botId={botId} workspaceId={project} notes={projectNotes} workspaces={workspaces}
+          revision={revision} onSaved={(notes, workspaceId) => { setProjectNotes(notes); setProject(workspaceId); }} />}
       </div>
     </div>
     {error && <p className="form-error" role="alert">{error}{!files && <button className="link-btn" type="button" onClick={() => reload((n) => n + 1)}>重试</button>}</p>}
   </div>;
+}
+
+const PROJECT_NOTE_MAX = 32_000;
+
+/**
+ * Bot 持卡 step 5c (2026-12-11): one of the Bot's 工程笔记 (`projects/<工程 id>.md`), or a new one for a project without
+ * a note (`workspaceId` undefined). Saving sends the text it was opened with, so an append from an accepted delivery
+ * in the meantime is refused instead of overwritten; untouched text follows such changes on its own.
+ */
+function ProjectNoteEditor({ link, botId, workspaceId, notes, workspaces, revision, onSaved }: {
+  link: HostLink; botId: string; workspaceId?: string; notes: readonly BotProjectNote[]; workspaces: StateSnapshot["workspaces"]; revision: number;
+  onSaved(notes: BotProjectNote[], workspaceId: string): void;
+}) {
+  const textId = useId();
+  const [target, setTarget] = useState("");
+  const [original, setOriginal] = useState<string | null | undefined>(workspaceId ? undefined : null);
+  const [content, setContent] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const dirty = original !== undefined && content !== (original ?? "");
+  const choices = workspaces.filter((workspace) => !notes.some((note) => note.workspaceId === workspace.id));
+  const name = workspaceId ? notes.find((note) => note.workspaceId === workspaceId)?.name ?? "已移除的工程" : undefined;
+
+  useEffect(() => {
+    if (!workspaceId || dirty) return;
+    let live = true;
+    void call(link, "GET /api/bots/:id/project-notes/:workspaceId", { id: botId, workspaceId }).then(({ text }) => {
+      if (live) { setOriginal(text); setContent(text); setError(""); }
+    }, (err: unknown) => { if (live) setError(err instanceof Error ? err.message : String(err)); });
+    return () => { live = false; };
+    // Reloads on bot-files.changed (revision) only while the text is untouched.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [link, botId, workspaceId, revision]);
+
+  function save() {
+    const id = workspaceId ?? target;
+    if (!id || original === undefined) return;
+    setBusy(true);
+    setError("");
+    void call(link, "PUT /api/bots/:id/project-notes/:workspaceId", { id: botId, workspaceId: id }, { text: content, expected: original })
+      .then((result) => { setOriginal(content); onSaved(result, id); showToast({ text: "已保存工程笔记" }); },
+        (err: unknown) => setError(err instanceof Error ? err.message : String(err)))
+      .finally(() => setBusy(false));
+  }
+
+  return <>
+    {workspaceId ? <label className="bot-settings-file-title" htmlFor={textId}><span title={name}>{name}</span><code title={`projects/${workspaceId}.md`}>projects/{workspaceId}.md</code></label>
+      : <label className="bot-form-field">工程<select className="field" value={target} onChange={(event) => setTarget(event.target.value)}>
+        <option value="">选择工程</option>
+        {choices.map((workspace) => <option key={workspace.id} value={workspace.id}>{workspace.name}</option>)}
+      </select></label>}
+    <textarea aria-label="工程笔记内容" id={textId} className="field" value={content} disabled={busy || original === undefined} maxLength={PROJECT_NOTE_MAX}
+      placeholder={workspaceId ? undefined : "这个 Bot 在这个工程里要记住的事。持卡开工时只带卡所属工程的这一份。"} onChange={(event) => setContent(event.target.value)} />
+    <p className="settings-hint">{content.length} / {PROJECT_NOTE_MAX} 字。交付验收后，「本工程」经验会追加到这里；满了的经验先放进 Bot 首页的「待确认经验」。</p>
+    {error && <p className="form-error" role="alert">{error}</p>}
+    <div className="settings-row"><button type="button" className="btn-primary small" disabled={busy || original === undefined || (workspaceId ? !dirty : !target || !content.trim())} onClick={save}>保存工程笔记</button></div>
+  </>;
 }

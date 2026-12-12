@@ -1,11 +1,11 @@
 import { execFile } from "node:child_process";
 import { statSync } from "node:fs";
 import { promisify } from "node:util";
-import { inTurn, isCommon, readOnlyBotPermission, supportsLeadRuntime, topicWorkspaceIds, type BotInput, type BotLeadConfigSnapshot, type BotLeadHandoffBlocker, type BotLeadOperationReceipt, type BotLeadOperationView, type BotLeadSource, type BotLeadTaskState, type BotLeadTaskView, type BotLeadTerm, type BotLeadTermRef, type Id, type Session, type SessionOptions, type Task } from "@amo-studio/protocol";
+import { inTurn, isCommon, readOnlyBotPermission, supportsLeadRuntime, topicWorkspaceIds, type BotInput, type BotLeadConfigSnapshot, type BotLeadHandoffBlocker, type BotLeadOperationReceipt, type BotLeadOperationView, type BotLeadSource, type BotLeadTaskState, type BotLeadTaskView, type BotLeadTerm, type BotLeadTermRef, type BotTopicProposal, type Id, type Session, type SessionOptions, type Task, type TaskHolderView, TASK_PLAN_EXECUTION_PERMISSIONS } from "@amo-studio/protocol";
 import { appointmentRequired, assertManagementSession, assertDistinctLeadChain, hasLeadAppointment, isLocalLeadSession, leadBotUnavailable, leadScopeIssue } from "../../core/bot-lead-access.js";
 import { forEachDispatch } from "../../core/dispatch-queue.js";
 import { Feature } from "../../core/feature.js";
-import { HostError, boundedText, handoffReference } from "../../core/shared.js";
+import { HostError, boundedText, handoffReference, textPreview } from "../../core/shared.js";
 import type { SessionRuntimeApi } from "../../runtime/runtime.js";
 import { BotLeadStore, botRequestSourceKey, botWorkerOperationId, leadFingerprint, leadSessionShape, leadTermSummary, matchesLeadTerm, type LeadDelivery, type LeadOperation, type LeadUpgrade } from "../../store/bot-leads.js";
 import { readRoutingConfig, ROUTING_CONFIG_KEY } from "../config/routing.js";
@@ -15,6 +15,12 @@ import { newId } from "../../store/store.js";
 import { botsEnabled, isBotTask, taskExecutor } from "../bots/data.js";
 import { appointmentInput, controlInput } from "./input.js";
 import { LegacyLeadTrees } from "./legacy.js";
+import { HolderSwitches } from "./holder.js";
+import { holderSwitch, retiredHolderSession } from "../../store/holder-switch.js";
+import { taskExecutionNetworkAccess, taskExecutionPermission } from "../../store/task-execution-permission.js";
+import { taskOwnership } from "../../store/task-ownership.js";
+import { workspaceBotRefusal } from "../../store/workspace-bots.js";
+import { findOverlappingPaths, normalizeOwnedPaths } from "../taskplans/ownership.js";
 import type { LeadPromotionRecord, LocalPromotion } from "../tasks/lead-promotion.js";
 import { resolveProjectBranch, switchProjectBranch } from "../sessions/fork-worktree.js";
 
@@ -31,6 +37,13 @@ export class BotLeadsFeature extends Feature<"bots" | "canvases" | "sessions" | 
   private readonly retrying = new Set<Id>();
   private readonly availability = new Map<Id, string>();
   private readonly handoffAvailability = new Map<Id, string>();
+  /** 换持卡人 on execution cards (Bot 持卡 step 2): shares this feature's idle check, handoff text and recovery loop. */
+  readonly holders = new HolderSwitches(this.host, {
+    blockers: (taskId) => this.blockers(taskId, true),
+    handoff: (task, sessions, summary) => this.handoff(task, sessions, summary),
+    records: (task, sessions, text, heading) => this.handoffRecords(task, sessions, text, heading),
+    schedule: () => this.schedule(),
+  });
 
   currentTerm(taskId: Id): BotLeadTerm | null {
     return this.records.currentTerm(taskId);
@@ -198,9 +211,30 @@ export class BotLeadsFeature extends Feature<"bots" | "canvases" | "sessions" | 
 
   async appointFromUi(raw: unknown): Promise<BotLeadOperationReceipt> {
     const input = appointmentInput(raw);
+    if (input.source.kind === "bot-proposal") throw new HostError("bad_request", "开专题提案请在 Bot 聊天的提案卡片上点「同意，开专题」。");
     if (input.intent !== "create" || !input.startBranch || this.records.operation(input.operationId)?.receipt) return this.appoint(input);
     const base = await resolveProjectBranch(this.project(input.workspaceId).path, input.startBranch);
     return this.appoint(input, undefined, base);
+  }
+
+  /**
+   * 「同意，开专题」/「不用了」 on a Bot's 开专题提案 (Bot 持卡 step 7, 2026-12-11). Agreeing builds the topic and the lead card
+   * from the stored proposal only, with the proposing Bot as root lead (read-only, its own model, as every Bot lead). One
+   * operation per proposal: a second click, or a retry after a failure between the build and the record, returns the same topic.
+   */
+  settleTopicProposal(botId: Id, proposalId: Id, action: string): BotTopicProposal {
+    this.f.bots.bot(botId);
+    const proposals = this.f.bots.topicProposals;
+    if (action === "decline") return proposals.decline(botId, proposalId);
+    if (action !== "accept") throw new HostError("not_found", "没有这个操作。");
+    const proposal = proposals.get(botId, proposalId);
+    if (proposal.status === "accepted") return proposal;
+    const operationId = `bot-proposal-${proposal.id}`;
+    if (!this.records.operation(operationId)?.receipt) proposals.assertOpen(proposal);
+    const receipt = this.appoint({ operationId, source: { kind: "bot-proposal", proposalId: proposal.id }, intent: "create", botId, workspaceId: proposal.workspaceId,
+      title: proposal.topicTitle, description: proposal.goal, topic: { topicTitle: proposal.topicTitle }, ...(proposal.useWorktree ? {} : { useWorktree: false }) });
+    if (!receipt.topicId) throw new HostError("conflict", "专题还没建好，请稍后再试。");
+    return proposals.accepted(botId, proposal.id, { taskId: receipt.taskId, topicId: receipt.topicId });
   }
 
   appoint(raw: unknown, planeJobId?: Id, verifiedBranchBase?: string): BotLeadOperationReceipt {
@@ -247,7 +281,7 @@ export class BotLeadsFeature extends Feature<"bots" | "canvases" | "sessions" | 
       this.checkUpgrade(task, input.topicTitle);
       if (source.session?.taskId && source.session.taskId !== task.id) throw new HostError("bad_request", "这条用户消息不属于要升级的任务。");
       if (this.records.pendingUpgrade(task.id) || this.f.tasks.leadPromotion.pendingLocal(task.id)) throw new HostError("conflict", "该任务已有带队交接，请先处理原交接。");
-      const { botId, snapshot } = this.prepareBot(input, fingerprint);
+      const { botId, snapshot } = this.prepareBot(input, fingerprint, task.workspaceId);
       assertDistinctLeadChain(this.store, task, botId);
       const promotion = this.f.tasks.leadPromotion.status(task.id);
       const legacySummary = promotion?.local ? undefined : promotion?.summary;
@@ -275,7 +309,7 @@ export class BotLeadsFeature extends Feature<"bots" | "canvases" | "sessions" | 
     if (existing && !topicWorkspaceIds(existing, this.store.listTasks(), this.store.listWorkspaces()).includes(workspace.id)) {
       throw new HostError("conflict", "请选择该专题已授权的项目，或先把项目加入专题。");
     }
-    const { botId, snapshot } = this.prepareBot(input, fingerprint);
+    const { botId, snapshot } = this.prepareBot(input, fingerprint, planeJobId ? undefined : workspace.id);
     const receipt = this.host.transaction(() => {
       const replay = this.records.operation(operationId)?.receipt ?? (initial ? this.acceptance(input.source, source.key) : null);
       if (replay) return this.rememberReceipt(operationId, fingerprint, replay);
@@ -332,7 +366,7 @@ export class BotLeadsFeature extends Feature<"bots" | "canvases" | "sessions" | 
           const reopening = input.botId === term.botId && !!jobId;
           if (input.botId === term.botId && !reopening) throw new HostError("conflict", "请选择另一位机器人接任。");
           if (input.botId) assertDistinctLeadChain(this.store, task, input.botId);
-          const { botId, snapshot } = this.prepareBot(input, fingerprint);
+          const { botId, snapshot } = this.prepareBot(input, fingerprint, reopening ? undefined : task.workspaceId);
           this.records.beginReplacement(input.operationId, taskId, { botId, snapshot, source: jobId ? { kind: "plane", jobId } : { kind: "manual" }, replaces: input.expectedTerm,
             summary: input.summary ?? (reopening ? "用户为当前工单重开主控会话。" : "用户更换负责机器人。"), topicId: task.topicId, managerTaskId: task.managerTaskId ?? null, workspaceId: task.workspaceId });
         } else if (input.action === "pause") {
@@ -447,11 +481,21 @@ export class BotLeadsFeature extends Feature<"bots" | "canvases" | "sessions" | 
   assertOrdinarySession(sessionId: Id): void {
     const session = this.store.getSession(sessionId);
     if (!session?.taskId) return;
+    this.assertCurrentHolderSession(sessionId);
     this.f.tasks.leadPromotion.assertAvailable(session.taskId);
     if (session.botLeadTerm || this.store.getTask(session.taskId)?.lead || hasLeadAppointment(this.store, session.taskId)) throw new HostError("read_only", "该操作不能用于任命主控或交接前的历史会话。");
   }
 
+  /** A session 换持卡人 archived spoke for an earlier holder: it stays archived and is not forked (Bot 持卡 step 2). */
+  assertCurrentHolderSession(sessionId: Id): void {
+    const session = this.store.getSession(sessionId);
+    if (session && retiredHolderSession(this.store, session.taskId, session.id)) {
+      throw new HostError("read_only", "这条会话属于这张卡之前的持卡人，已在换持卡人时归档，不能再恢复或分叉。");
+    }
+  }
+
   assertSessionRestore(sessionId: Id): void {
+    this.assertCurrentHolderSession(sessionId);
     const session = this.store.getSession(sessionId);
     const task = session?.taskId ? this.store.getTask(session.taskId) : undefined;
     if (session && task?.leadMode === "local") {
@@ -514,6 +558,7 @@ export class BotLeadsFeature extends Feature<"bots" | "canvases" | "sessions" | 
         if (term && matchesLeadTerm(term, entry)) await this.advanceTerm(term);
       } catch (error) { this.log(`bot lead ${entry.taskId}: ${String(error)}`); }
     });
+    await this.holders.advance();
   }
 
   private async advanceLocalUpgrade(entry: LocalPromotion): Promise<void> {
@@ -650,7 +695,7 @@ export class BotLeadsFeature extends Feature<"bots" | "canvases" | "sessions" | 
         this.f.tasks.leadPromotion.completeLegacyBinding(task.id);
       }
       const text = this.handoffRecords(task, before, handoff);
-      const term = this.install(task.id, upgrade.botId, upgrade.snapshot, upgrade.source, text, entry.id);
+      const term = this.install(task.id, upgrade.botId, upgrade.snapshot, upgrade.source, text, entry.id, previous?.botId);
       const job = this.planeRootJob(task.id);
       if (job && job.bot_id !== term.botId) {
         this.store.db.prepare("UPDATE plane_bot_jobs SET bot_id = ? WHERE id = ?").run(term.botId, job.id);
@@ -885,7 +930,8 @@ export class BotLeadsFeature extends Feature<"bots" | "canvases" | "sessions" | 
   }
 
   private scheduleForSession(session: Session): void {
-    if (session.taskId && (session.botLeadTerm || this.records.pendingUpgrade(session.taskId) || this.f.tasks.leadPromotion.pendingLocal(session.taskId))) this.schedule();
+    if (session.taskId && (session.botLeadTerm || this.records.pendingUpgrade(session.taskId) || this.f.tasks.leadPromotion.pendingLocal(session.taskId) ||
+        holderSwitch(this.store, session.taskId)?.pending)) this.schedule();
   }
 
   private blockers(taskId: Id, replacing = false): BotLeadHandoffBlocker[] {
@@ -925,6 +971,8 @@ export class BotLeadsFeature extends Feature<"bots" | "canvases" | "sessions" | 
     const unsent = sessions.flatMap((session) => this.store.findItems(session.id, "user", { delivery: "expired", deliveryReason: "留作主控交接。" }))
       .filter((item) => item.type === "user").map((item) => `${item.id}\n${item.text.slice(0, 2000)}`).slice(0, 10);
     const result = this.f.tasks.latestDelivery(task.id);
+    const review = result?.state === "returned" ? result.review?.trim() : undefined;
+    const preview = review && textPreview(review, 2000);
     const children = this.store.listTasks().filter((child) => child.managerTaskId === task.id && !child.archivedAt).map((child) => {
       const latest = this.f.tasks.latestDelivery(child.id);
       return `${child.id} · ${child.title} · ${child.column}${latest ? ` · ${latest.id} ${latest.state}` : ""}`;
@@ -932,12 +980,21 @@ export class BotLeadsFeature extends Feature<"bots" | "canvases" | "sessions" | 
     return [`【${heading}】\n${summary}`, `【原会话证据】\n${sessions.map((s) => `${s.id} ${s.title} · ${s.cwd ?? workspace.path}`).join("\n")}`,
       questions ? `【未决问题】\n${questions}` : "", children.length ? `【直属任务与最新交付】\n${children.join("\n")}` : "",
       unsent.length ? `【用户保留的待发消息】\n${unsent.join("\n\n")}` : "",
-      result ? `【最近交付】\n${result.id} · ${result.state}` : ""].filter(Boolean).join("\n\n");
+      result ? `【最近交付】\n${result.id} · ${result.state}` : "",
+      preview ? `【退回意见】\n${preview}` : "",
+      result && review && review !== preview ? `完整意见请用 task_read_result(${JSON.stringify({ taskId: task.id, resultId: result.id, section: "review" })}) 分页读取。` : ""].filter(Boolean).join("\n\n");
   }
 
-  private install(taskId: Id, botId: Id, snapshot: BotLeadConfigSnapshot, source: BotLeadSource, handoff: string, opId: Id): BotLeadTerm {
+  private assertLeadProject(workspaceId: Id, botId: Id, name: string): void {
+    const refusal = workspaceBotRefusal(this.store, workspaceId, botId, name);
+    if (refusal) throw new HostError("bad_request", refusal);
+  }
+
+  private install(taskId: Id, botId: Id, snapshot: BotLeadConfigSnapshot, source: BotLeadSource, handoff: string, opId: Id, previousBotId?: Id): BotLeadTerm {
     const task = this.requireTask(taskId);
     this.assertScope(task);
+    // Recheck at commit, including delayed handoffs. Only intake and reopening the same Gorilla lead are exempt.
+    if (source.kind !== "plane" || (previousBotId && previousBotId !== botId)) this.assertLeadProject(task.workspaceId, botId, snapshot.name);
     assertDistinctLeadChain(this.store, task, botId);
     this.f.canvases.ensureManagementCards(taskId);
     const card = this.store.getCanvas(task.topicId!)?.nodes.some((node) => node.kind === "task" && node.taskId === taskId);
@@ -945,7 +1002,7 @@ export class BotLeadsFeature extends Feature<"bots" | "canvases" | "sessions" | 
     return this.records.appoint(taskId, botId, snapshot, source, handoff, opId);
   }
 
-  private prepareBot(input: { operationId: Id; botId?: Id; newBot?: BotInput }, fingerprint: string) {
+  private prepareBot(input: { operationId: Id; botId?: Id; newBot?: BotInput }, fingerprint: string, workspaceId: Id | undefined) {
     if (input.newBot && !input.newBot.enabled) throw new HostError("bad_request", "请启用要任命的新机器人。");
     if (input.newBot) {
       if (this.store.getKv("bots.enabled")?.value === "0") throw new HostError("read_only", "请在「设置 → 工具与自动化 → Bots」开启 Bots 后任命。");
@@ -953,7 +1010,11 @@ export class BotLeadsFeature extends Feature<"bots" | "canvases" | "sessions" | 
     }
     return this.host.transaction(() => {
       const entry = this.records.beginOperation(input.operationId, fingerprint);
+      if (workspaceId && !entry.botId && input.newBot && this.requireWorkspace(workspaceId).allowedBotIds?.length) {
+        throw new HostError("bad_request", "该项目限制了可接卡的 Bot。请先创建机器人，在「编辑项目」中把它加进名单后再任命。");
+      }
       const bot = entry.botId || input.botId ? this.f.bots.bot((entry.botId ?? input.botId)!) : this.f.bots.save({ ...input.newBot });
+      if (workspaceId) this.assertLeadProject(workspaceId, bot.id, bot.name);
       const snapshot = this.botSnapshot(bot.id);
       this.records.rememberBot(entry.id, bot.id);
       return { botId: bot.id, snapshot };
@@ -993,6 +1054,98 @@ export class BotLeadsFeature extends Feature<"bots" | "canvases" | "sessions" | 
     }).map((bot) => ({ id: bot.id, name: bot.name, purpose: bot.purpose }));
   }
 
+  /**
+   * Role-card short list of 执行卡持卡候选 (Bot 持卡 step 3): enabled Bots on an available channel that are not a lead on
+   * this chain. The card is synchronous, so grant and network rules are left to task_bots and to dispatch itself.
+   */
+  holderCandidates(leadTaskId: Id) {
+    if (!botsEnabled(this.store)) return [];
+    const chain = new Set<Id>(), seen = new Set<Id>();
+    for (let id: Id | null = leadTaskId; id && !seen.has(id); id = this.store.getTask(id)?.managerTaskId ?? null) {
+      seen.add(id);
+      const current = this.currentTerm(id);
+      if (current) chain.add(current.botId);
+    }
+    return this.f.bots.list().filter((bot) => {
+      const channel = this.profiles.find((profile) => profile.id === bot.profileId);
+      return bot.enabled && !chain.has(bot.id) && channel && !channel.unavailable && !channel.hidden;
+    }).map((bot) => ({ id: bot.id, name: bot.name, purpose: bot.purpose }));
+  }
+
+  /** The Bot holding this execution card (Bot 持卡), for the role card. */
+  cardHolder(taskId: Id): { id: Id; name: string } | null {
+    const executor = taskExecutor(this.store, taskId);
+    return executor && !this.store.getTask(taskId)?.lead ? { id: executor.bot.id, name: executor.bot.name } : null;
+  }
+
+  /** The lead task of a lead's management session: a Bot lead's current term, or a local read-only lead. */
+  private leadTaskOf(sessionId: Id): Id {
+    const session = this.store.getSession(sessionId);
+    if (session?.taskId && isLocalLeadSession(this.store, session)) return session.taskId;
+    return this.assertManagementSession(sessionId).taskId;
+  }
+
+  /**
+   * 持卡候选 (Bot 持卡 step 3, 2026-12-11, MCP task_bots): every Bot with what it is for, whether it can hold the card (the
+   * same 持卡人硬检查 as dispatch and 换持卡人, with the reason when not) and its unfinished cards in the same topic or project.
+   * Only ownedPaths meeting the card's mark 这件事已经有人在做: the Host reads nothing else into what a card is about.
+   */
+  async holderChoices(sessionId: Id, raw: unknown) {
+    const input = raw && typeof raw === "object" ? raw as Record<string, unknown> : {};
+    const caller = this.requireSession(sessionId);
+    const own = caller.taskId ? this.requireTask(caller.taskId) : undefined;
+    if (!own) throw new HostError("bad_request", "task_bots 要在任务的会话里用。");
+    const card = typeof input.taskId === "string" && input.taskId ? this.requireTask(input.taskId) : undefined;
+    if (card && card.id !== own.id && (!card.topicId || card.topicId !== own.topicId)) throw new HostError("bad_request", "只能查看同一专题里的卡。");
+    if (card?.lead) throw new HostError("bad_request", "主控卡的机器人用 task_lead_bots 查看。");
+    const permission = TASK_PLAN_EXECUTION_PERMISSIONS.find((item) => item === input.permission);
+    const managerTaskId = card ? card.managerTaskId ?? null : own.lead ? own.id : own.managerTaskId ?? null;
+    const grant = card ? taskExecutionPermission(this.store, card.id) : permission ?? (managerTaskId ? "read-only" : undefined);
+    const networkAccess = card ? taskExecutionNetworkAccess(this.store, card.id) : input.networkAccess === true;
+    const paths = card ? taskOwnership(this.store, card.id)?.ownedPaths ?? [] : normalizeOwnedPaths(input.ownedPaths, "ownedPaths") ?? [];
+    // Step 5: a planned card is checked against the 可接卡 list of the project it will land in.
+    const planned = !card && typeof input.project === "string" && input.project.trim() ? this.f.sessions.workspaceByRef(input.project).id : undefined;
+    const topicId = card?.topicId ?? own.topicId, workspaceId = card?.workspaceId ?? planned ?? own.workspaceId;
+    const open = this.store.listTasks().filter((task) => !task.archivedAt && !task.lead && !task.remote && task.column !== "done" && task.holderBot && task.id !== card?.id
+      && (topicId ? task.topicId === topicId : task.workspaceId === workspaceId));
+    const bots = [];
+    for (const bot of this.f.bots.list()) {
+      let why: string | undefined;
+      if (card?.holderBot?.id === bot.id) why = "已经持有这张卡。";
+      else await this.f.taskPlans.holderExecutor(bot.id, { workspaceId, managerTaskId, executionPermission: grant, networkAccess }, "lead").catch((error: unknown) => {
+        if (!(error instanceof HostError)) throw error;
+        why = error.message;
+      });
+      const profile = this.profiles.find((item) => item.id === bot.profileId);
+      const held = open.filter((task) => task.holderBot!.id === bot.id).slice(0, 10).map((task) => {
+        const overlap = paths.length ? findOverlappingPaths(paths, taskOwnership(this.store, task.id)?.ownedPaths ?? []) : [];
+        return { taskId: task.id, title: task.title, column: task.column, ...(overlap.length ? { overlap } : {}) };
+      });
+      const busy = held.filter((task) => task.overlap);
+      // Step 6: its record in this project (直属主控或人接受、退回的次数), absent before its first reviewed delivery here.
+      const deliveries = this.f.bots.deliveryRecord(bot.id, workspaceId);
+      bots.push({
+        botId: bot.id, name: bot.name, purpose: (bot.purpose.split("\n")[0] ?? "").slice(0, 200), skills: (bot.skills ?? []).map((skill) => skill.name),
+        model: [profile?.label ?? bot.profileId, bot.model].filter(Boolean).join(" / "), canHold: !why, ...(why ? { reason: why } : {}), heldCards: held,
+        ...(deliveries ? { deliveries } : {}),
+
+        ...(busy.length ? { alreadyWorking: `这件事已经有人在做：它持有的「${busy.map((task) => task.title).join("」「")}」写同样的路径。` } : {}),
+      });
+    }
+    return { ...(card ? { card: { taskId: card.id, title: card.title, holderBotId: card.holderBot?.id ?? null } } : {}), bots,
+      ...(botsEnabled(this.store) ? {} : { note: "全局 Bots 已关闭，可在「设置 → 工具与自动化 → Bots」开启。" }) };
+  }
+
+  /** 主控换持卡人 (Bot 持卡 step 3, MCP task_holder_set): the card's direct lead, through the person's switch with a reason. */
+  async leadHolderSet(sessionId: Id, raw: unknown): Promise<TaskHolderView> {
+    const input = raw && typeof raw === "object" ? raw as Record<string, unknown> : {};
+    const taskId = typeof input.taskId === "string" ? input.taskId.trim() : "";
+    if (!taskId) throw new HostError("bad_request", "缺少 taskId。");
+    const actor = { by: "lead" as const, managerTaskId: this.leadTaskOf(sessionId) };
+    if (input.cancel === true) return this.holders.cancel(taskId, {}, actor);
+    return this.holders.request(taskId, { operationId: input.operationId, botId: input.botId ?? null, reason: input.reason, summary: input.summary }, actor);
+  }
+
   private source(source: BotLeadSource): { key: string | null; material: string; session?: Session } {
     if (source.kind === "manual") return { key: null, material: "" };
     if (source.kind === "bot-request") {
@@ -1009,7 +1162,12 @@ export class BotLeadsFeature extends Feature<"bots" | "canvases" | "sessions" | 
           item.delivery === "expired" || item.queueCancelled) throw new HostError("read_only", "请选择该会话中由用户发送的真实消息。");
       return { key: `user-message:${item.id}`, session, material: `【用户原消息 ${item.id}】\n${item.text}` };
     }
-    throw new HostError("bad_request", "本机用户任命只接受手动操作、Bot 请求或真实用户消息。");
+    if (source.kind === "bot-proposal") {
+      const proposal = this.f.bots.topicProposals.find(this.f.bots.list().map((bot) => bot.id), source.proposalId);
+      return { key: `bot-proposal:${proposal.id}`, material: [`【开专题提案 ${proposal.id}】这是你在 Bot 聊天里提的方案，用户点了「同意，开专题」。`,
+        `项目：${proposal.workspaceName}`, `目标：\n${proposal.goal}`, `执行目录：${proposal.useWorktree ? "新的共享工作树" : "项目原目录"}`, `拆分思路：\n${proposal.split}`].join("\n") };
+    }
+    throw new HostError("bad_request", "本机用户任命只接受手动操作、Bot 请求、真实用户消息或用户同意的开专题提案。");
   }
 
   private acceptance(source: BotLeadSource, key: string | null) {

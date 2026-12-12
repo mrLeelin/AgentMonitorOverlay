@@ -59,6 +59,20 @@ it("uses the HTTP API without an installed DSH, streams thinking and text, and p
   expect(store.getKv(`deepseek:history:${s.id}`)?.value).not.toContain("test-key");
 });
 
+it("replaces the enqueue turn on a child report with its actual API review turn", async () => {
+  const session = await start();
+  await ended(session);
+  const delegationReport = { childSessionId: "child", turnId: "child-turn", outcome: "completed" as const };
+  const item = store.appendItem({ id: "i-delegation-report-child-child-turn", type: "user", sessionId: session.id, createdAt: new Date().toISOString(),
+    text: "子会话回传", delivery: "held", messagePurpose: "notification", delegationReport, raw: { runtime: "deepseek", method: "user/inbox", turnId: "earlier" } });
+  await runtime.resend(session.id, item.id, []);
+  await until(() => replies(session).length === 2);
+  await ended(session);
+  const turn = store.findItems(session.id, "turn", {}, { newest: true, limit: 1 })[0];
+  if (turn?.type !== "turn") throw new Error("Expected parent review turn");
+  expect(store.getItem(item.id)).toMatchObject({ delegationReport, raw: { method: "user/inbox", turnId: turn.turnId } });
+});
+
 it("executes a file tool and returns its result to the model before continuing", async () => {
   script = (req) => req.afterToolOutput ? { kind: "text", text: req.lastTool!.result } : { kind: "tool_use", name: "write", input: { path: "result.txt", content: "saved" } };
   const s = await start("write", { permission: "full-access" }); await ended(s);

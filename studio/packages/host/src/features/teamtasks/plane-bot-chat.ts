@@ -27,16 +27,24 @@ export function planeBotChatTools(service: FeatureHost<"bots" | "teamTasks">, ca
   });
   return [{
     name: PLANE_BOT_ORDERS_TOOL, title: "查看我的 猩球工单或原单评论", readOnly: true, autoApprove: true,
-    description: "In a dedicated ticket chat only the bound work item is available. In the home chat list all of the Bot's work items. With a jobId read live comments newest first. With details=true read the original work item instead. Use nextOffset and commentId to continue reading.",
-    inputSchema: { jobId: z.string().max(100).optional(), commentId: z.string().min(1).max(250).optional(), offset: z.number().int().min(0).max(9_999_999).optional(), details: z.boolean().optional() },
+    description: "In a dedicated ticket chat only the bound work item is available. In the home chat list all of the Bot's work items. With a jobId read live comments newest first. With details=true read the original work item and its attachments in original.item.files. Supply fileId to download an attachment, then open the returned local path (use an image viewer for images). Use nextOffset and commentId to continue reading.",
+    inputSchema: { jobId: z.string().max(100).optional(), commentId: z.string().min(1).max(250).optional(), offset: z.number().int().min(0).max(9_999_999).optional(), details: z.boolean().optional(), fileId: z.string().min(1).max(250).optional() },
     run: (args) => writeAsync(caller, async ({ sessionId }) => {
       const { bot, ticket } = owner(sessionId);
       const jobs = (await plane.forBot(bot.id, true)).filter((job) => job.manualIntake && (!ticket || job.jobId === ticket.id) &&
         (job.rootTaskId ? job.mode === "managed" && !service.store.getTask(job.rootTaskId)?.archivedAt : job.state === "queued" || job.state === "starting"));
-      const jobId = args.jobId ?? ((args.details || args.commentId || args.offset) ? ticket?.id : undefined);
+      const fileId = typeof args.fileId === "string" ? args.fileId : undefined;
+      const jobId = args.jobId ?? ((args.details || args.commentId || args.offset || fileId) ? ticket?.id : undefined);
+      if (fileId && !jobId) throw new HostError("bad_request", "请填写附件所属工单的 jobId。");
       if (!jobId) return jobs.map(summary);
       const job = jobs.find((candidate) => candidate.jobId === jobId);
       if (!job?.jobId) throw new HostError("not_found", "当前机器人没有这张工单。");
+      if (fileId) {
+        const attachment = job.rootTaskId ? await service.teamTasks.board.attachment(job.rootTaskId, fileId)
+          : await service.teamTasks.board.pendingBotAttachment(bot.id, job.jobId, fileId);
+        owner(sessionId);
+        return attachment;
+      }
       const query: PlaneContextQuery = { section: args.details ? undefined : args.commentId ? "comment" : "comments", offset: args.offset as number | undefined, commentId: args.commentId as string | undefined };
       const page = job.rootTaskId ? await service.teamTasks.board.context(job.rootTaskId, query)
         : await service.teamTasks.board.pendingBotContext(bot.id, job.jobId, query);

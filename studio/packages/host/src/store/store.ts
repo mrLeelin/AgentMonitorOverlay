@@ -8,15 +8,41 @@ import { ATTACHMENT_ID, str, strOrNull, toItem, toSession, toTask, toTopic, toWo
 import { MIGRATIONS } from "./migrations.js";
 import { kvPrefixes, MCP_SESSION_PREFIX, MCP_TOKEN_PREFIX, MESSAGE_PURPOSE_PREFIX, TASK_COMPLETION_ARCHIVE_PREFIX, TASK_EXECUTOR_PREFIX } from "./kv-keys.js";
 import { setTaskExecutionNetworkAccess } from "./task-execution-permission.js";
+import { HOLDER_SWITCH_PREFIX } from "./holder-switch.js";
+import { ROUTE_DECLINE_KEY } from "./task-dispatch-route.js";
+import { WORKSPACE_ALLOWED_BOTS_KEY } from "./workspace-bots.js";
 
+// Bot 持卡 step 1 (2026-12-11): the holder comes from the executor record (non-lead cards) or the lead's current term.
+// A term is current while ended_at IS NULL; studio_bot_lead_current_task keeps that to one row per task, so the join
+// cannot multiply tasks. Its identity is the appointment snapshot (name, avatar, profileId), its source a JSON column.
 const TASK_SELECT = `SELECT t.*, b.id AS bot_id, CASE WHEN json_valid(executor.value) THEN json_extract(executor.value, '$.bot') END AS executor_bot,
+  CASE WHEN json_valid(executor.value) THEN json_extract(executor.value, '$.source') END AS executor_source,
+  CASE WHEN json_valid(executor.value) THEN json_extract(executor.value, '$.reason') END AS executor_reason,
+  CASE WHEN json_valid(executor.value) THEN json_extract(executor.value, '$.generation') END AS executor_generation,
+  CASE WHEN json_valid(executor.value) THEN json_extract(executor.value, '$.modelOverride') END AS executor_model_override,
+  lead_term.bot_id AS lead_term_bot_id, lead_term.generation AS lead_term_generation,
+  CASE WHEN json_valid(lead_term.snapshot) THEN json_extract(lead_term.snapshot, '$.name') END AS lead_term_name,
+  CASE WHEN json_valid(lead_term.snapshot) THEN json_extract(lead_term.snapshot, '$.avatar') END AS lead_term_avatar,
+  CASE WHEN json_valid(lead_term.snapshot) THEN json_extract(lead_term.snapshot, '$.profileId') END AS lead_term_profile_id,
+  CASE WHEN json_valid(lead_term.source) THEN json_extract(lead_term.source, '$.kind') END AS lead_term_source,
+  CASE WHEN json_valid(holder_switch.value) THEN json_extract(holder_switch.value, '$.pending') END AS holder_switch_pending,
+  route_decline.value AS route_decline_reason,
   completion_archive.value = t.archived_at AS completion_archived
   FROM tasks t LEFT JOIN studio_bots b ON b.task_id = t.id
   LEFT JOIN kv executor ON executor.key = '${TASK_EXECUTOR_PREFIX}' || t.id
+  LEFT JOIN studio_bot_lead_terms lead_term ON lead_term.task_id = t.id AND lead_term.ended_at IS NULL
+  LEFT JOIN kv holder_switch ON holder_switch.key = '${HOLDER_SWITCH_PREFIX}' || t.id
+  LEFT JOIN kv route_decline ON route_decline.key = '${ROUTE_DECLINE_KEY}' || t.id
   LEFT JOIN kv completion_archive ON completion_archive.key = '${TASK_COMPLETION_ARCHIVE_PREFIX}' || t.id`;
 
+// Bot 持卡 step 5 (2026-12-11): a project's 可接卡 Bot 名单 rides along with it (store/workspace-bots.ts).
+const WORKSPACE_SELECT = `SELECT w.*, allowed_bots.value AS allowed_bots FROM workspaces w
+  LEFT JOIN kv allowed_bots ON allowed_bots.key = '${WORKSPACE_ALLOWED_BOTS_KEY}' || w.id`;
+
 const SESSION_SELECT = `SELECT sessions.*, CASE WHEN json_valid(kv.value) THEN json_extract(kv.value, '$.botConversation') END AS bot_conversation,
-    lead.id AS lead_term_id, lead.generation AS lead_generation, lead.bot_id AS lead_bot_id, json_extract(lead.snapshot, '$.name') AS lead_name
+    lead.id AS lead_term_id, lead.generation AS lead_generation, lead.bot_id AS lead_bot_id, json_extract(lead.snapshot, '$.name') AS lead_name,
+    EXISTS (SELECT 1 FROM kv switched, json_each(CASE WHEN json_valid(switched.value) THEN switched.value ELSE '{}' END, '$.retired') retired
+      WHERE switched.key = '${HOLDER_SWITCH_PREFIX}' || sessions.task_id AND retired.value = sessions.id) AS holder_retired
   FROM sessions LEFT JOIN kv ON kv.key = '${MESSAGE_PURPOSE_PREFIX}' || sessions.id
   LEFT JOIN studio_bot_lead_sessions ON studio_bot_lead_sessions.session_id = sessions.id
   LEFT JOIN studio_bot_lead_terms lead ON lead.id = studio_bot_lead_sessions.term_id`;
@@ -142,17 +168,17 @@ export class Store extends DocumentStore {
   }
 
   getWorkspace(id: Id): Workspace | undefined {
-    const r = this.db.prepare("SELECT * FROM workspaces WHERE id = ?").get(id) as Row | undefined;
+    const r = this.db.prepare(`${WORKSPACE_SELECT} WHERE w.id = ?`).get(id) as Row | undefined;
     return r && toWorkspace(r);
   }
 
   findWorkspaceByPath(path: string): Workspace | undefined {
-    const r = this.db.prepare("SELECT * FROM workspaces WHERE path = ?").get(path) as Row | undefined;
+    const r = this.db.prepare(`${WORKSPACE_SELECT} WHERE w.path = ?`).get(path) as Row | undefined;
     return r && toWorkspace(r);
   }
 
   listWorkspaces(): Workspace[] {
-    return (this.db.prepare("SELECT * FROM workspaces ORDER BY created_at, id").all() as Row[]).map(toWorkspace);
+    return (this.db.prepare(`${WORKSPACE_SELECT} ORDER BY w.created_at, w.id`).all() as Row[]).map(toWorkspace);
   }
 
   /** 编辑项目: its name in Studio (the folder keeps its own) and its note. */
@@ -175,6 +201,8 @@ export class Store extends DocumentStore {
     this.db.prepare("DELETE FROM review_comments WHERE workspace_id = ?").run(id);
     // So do its file marks (S12-D).
     this.db.prepare("DELETE FROM file_marks WHERE workspace_id = ?").run(id);
+    // And its 可接卡 Bot 名单 (store/workspace-bots.ts).
+    this.deleteKv(WORKSPACE_ALLOWED_BOTS_KEY + id);
     this.db.prepare("DELETE FROM workspaces WHERE id = ?").run(id);
   }
 

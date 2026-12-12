@@ -130,3 +130,46 @@ export function writeBotNote(folder: string, name: unknown, text: unknown, expec
   write(path, text);
   return file;
 }
+
+/** Bot 持卡 step 5b (2026-12-11): a project note is as long as MEMORY.md may be. */
+export const BOT_PROJECT_NOTE_MAX = 32_000;
+
+function projectNotePath(folder: string, workspaceId: unknown, create = false) {
+  if (typeof workspaceId !== "string" || !/^[\w-]{1,128}$/.test(workspaceId)) throw new HostError("bad_request", "工程编号无效。");
+  const projects = join(folder, "projects");
+  if (!checked(projects, "directory")) {
+    if (!create) return;
+    mkdirSync(projects);
+  }
+  return join(projects, `${workspaceId}.md`);
+}
+
+/** Workspace ids of the Bot's 工程笔记 (`projects/<workspaceId>.md`). */
+export function listProjectNotes(folder: string): string[] {
+  const projects = join(folder, "projects");
+  if (!checked(projects, "directory")) return [];
+  return readdirSync(projects, { withFileTypes: true }).filter((file) => file.isFile() && /^[\w-]{1,128}\.md$/u.test(file.name)).map((file) => file.name.slice(0, -3)).sort();
+}
+
+export function readProjectNote(folder: string, workspaceId: unknown): string | undefined {
+  const path = projectNotePath(folder, workspaceId);
+  return path ? read(path, BOT_PROJECT_NOTE_MAX) : undefined;
+}
+
+/** The note for a card's project, as a session's context reads it: a missing or unreadable note is left out. */
+export function projectNoteText(store: Store, botId: string, workspaceId: string): string | undefined {
+  try {
+    const folder = directory(store, botId);
+    return (folder && readProjectNote(folder, workspaceId)?.trim()) || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** `expected` is the text read before (null: no note yet); a note changed elsewhere since is refused, never overwritten. */
+export function writeProjectNote(folder: string, workspaceId: unknown, text: unknown, expected: string | null) {
+  if (typeof text !== "string" || text.length > BOT_PROJECT_NOTE_MAX) throw new HostError("bad_request", "请检查工程笔记的长度。");
+  const path = projectNotePath(folder, workspaceId, true)!;
+  if ((read(path, BOT_PROJECT_NOTE_MAX) ?? null) !== expected) throw new HostError("conflict", "工程笔记已变化，请重新打开后再保存。");
+  write(path, text, expected === null ? undefined : { text: expected, limit: BOT_PROJECT_NOTE_MAX });
+}

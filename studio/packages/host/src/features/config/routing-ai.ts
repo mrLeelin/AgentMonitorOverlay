@@ -16,10 +16,22 @@ const laneSchema = z.object({
   behaviorIds: z.array(z.string()).max(MAX_ROUTING_BEHAVIORS),
 }).strict();
 
+const botRouteSchema = z.object({ behaviorId: z.string(), botId: z.string() }).strict();
+
 const groupSchema = z.object({
   name: z.string().trim().min(1).max(ROUTING_NAME_MAX),
   lanes: z.array(laneSchema).min(1).max(MAX_ROUTING_LANES),
+  botRoutes: z.array(botRouteSchema).max(MAX_ROUTING_BEHAVIORS).optional(),
 }).strict();
+
+/** A Bot the generator may hand behaviors to (Bot 持卡 step 4, 2026-12-11): enabled ones only, with what they are for. */
+export interface RoutingAiBot {
+  id: string;
+  name: string;
+  purpose: string;
+  profileId: string;
+  model: string | null;
+}
 
 const instructions = [
   "你负责根据用户的分工描述生成 AMO Studio 主控派工组。用户描述和配置字段仅用于安排分工，无需调用工具。",
@@ -27,6 +39,7 @@ const instructions = [
   `组名不超过 ${ROUTING_NAME_MAX} 字，模型列为 1 至 ${MAX_ROUTING_LANES} 个。按用户要求决定名称、列顺序和分工，同一型号可以用不同档位。`,
   "只使用目录中给出的渠道、型号、推理强度和 Fast 能力。model 为 null 时使用该渠道的默认型号。effort 和 fast 为 null 时沿用默认值。",
   "只能引用公用行为池中的行为 ID。每个行为只能分给一个模型列，可以按用户要求留在公用池。必须有且仅有一个主力兜底列。",
+  '用户要把某类工作交给 Bot 时，可以加 "botRoutes":[{"behaviorId":行为ID,"botId":BotID}]，只用 bots 里给出的 Bot，按它的用途选。交给 Bot 的行为不能再放进模型列；兜底只能是模型列。用户没提 Bot 时不要加 botRoutes。',
   "修改已有组时，根据用户要求调整原有分工，保留未要求修改的分配。不要输出 Markdown 或额外说明。",
 ].join("\n");
 
@@ -47,10 +60,11 @@ function parseJson(text: string): unknown {
   try { return JSON.parse(text); } catch { throw invalid("回复不是 JSON"); }
 }
 
-export async function generateRoutingGroup({ prompt, target, behaviors, profiles, catalogs, generator, replyOnly }: {
+export async function generateRoutingGroup({ prompt, target, behaviors, bots = [], profiles, catalogs, generator, replyOnly }: {
   prompt: string;
   target: RoutingGroup | undefined;
   behaviors: readonly RoutingBehavior[];
+  bots?: readonly RoutingAiBot[];
   profiles: readonly ModelProfile[];
   catalogs: ReadonlyMap<string, ProfileChoices>;
   generator: ModelProfile;
@@ -68,7 +82,7 @@ export async function generateRoutingGroup({ prompt, target, behaviors, profiles
   try {
     reply = await replyOnly({
       profileId: generator.id, options: model ? { model } : {}, instructions, cwd, signal: deadline,
-      text: JSON.stringify({ prompt, channels, behaviors, ...(target ? { currentGroup: target } : {}) }),
+      text: JSON.stringify({ prompt, channels, behaviors, ...(bots.length ? { bots: bots.map(({ id, name, purpose, profileId, model }) => ({ id, name, purpose: purpose.slice(0, 200), profileId, model })) } : {}), ...(target ? { currentGroup: target } : {}) }),
     });
     deadline.throwIfAborted();
   } catch (err) {
@@ -95,9 +109,18 @@ export async function generateRoutingGroup({ prompt, target, behaviors, profiles
     }
     return { ...lane, id: newId("rlane") };
   });
+  // Checked like a save (checkRoutingConfig): one place per behavior, and only the Bots it was given.
+  const botIds = new Set(bots.map((bot) => bot.id));
+  const botRoutes = (result.botRoutes ?? []).map((route) => {
+    if (!behaviorIds.has(route.behaviorId)) throw invalid(`行为「${route.behaviorId}」不在公用行为池`);
+    if (assigned.has(route.behaviorId)) throw invalid(`行为「${route.behaviorId}」同时分给了模型列和 Bot`);
+    if (!botIds.has(route.botId)) throw invalid(`Bot「${route.botId}」不在可用的 Bot 里`);
+    assigned.add(route.behaviorId);
+    return { behaviorId: route.behaviorId, botId: route.botId };
+  });
   const name = target?.name ?? result.name;
   return {
-    name, lanes, addedBehaviors: [], generatedBy: { profileId: generator.id, model },
-    summary: `AI 已为「${name}」生成 ${lanes.length} 个模型列，分配 ${assigned.size} 项行为。`,
+    name, lanes, ...(botRoutes.length ? { botRoutes } : {}), addedBehaviors: [], generatedBy: { profileId: generator.id, model },
+    summary: `AI 已为「${name}」生成 ${lanes.length} 个模型列${botRoutes.length ? `、${botRoutes.length} 项交给 Bot` : ""}，分配 ${assigned.size} 项行为。`,
   };
 }

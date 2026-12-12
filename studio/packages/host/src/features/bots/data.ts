@@ -1,10 +1,10 @@
-import { defaultBotPermission, readOnlyBotPermission, supportsReadOnlyBotRuntime, type BotInput, type BotSkillRef, type Id, type Session, type SessionOptions, type Task } from "@amo-studio/protocol";
+import { defaultBotPermission, readOnlyBotPermission, supportsReadOnlyBotRuntime, type BotInput, type BotSkillRef, type Id, type Session, type SessionOptions, type TaskHolderBot, type TaskHolderSource, type TaskModelOverride } from "@amo-studio/protocol";
 import type { Store } from "../../store/store.js";
 import { TASK_EXECUTOR_PREFIX } from "../../store/kv-keys.js";
 import { taskExecutionPermission } from "../../store/task-execution-permission.js";
 import { HostError } from "../../core/shared.js";
 import { ANTIGRAVITY_PERMISSIONS, claudePermissions, codexPermissions, DEEPSEEK_PERMISSIONS, dispatchPermissionId, DSH_PERMISSIONS, PI_PERMISSIONS } from "../../runtime/choices.js";
-import { readBotFiles } from "./files.js";
+import { projectNoteText, readBotFiles } from "./files.js";
 
 export const BOTS_ENABLED_KEY = "bots.enabled";
 export const CONFIRM_BOT_HOME_RESET_KEY = "bots.confirmHomeReset";
@@ -16,8 +16,16 @@ export function withBotContextGuidance(prompt?: string): string {
 
 export const botsEnabled = (store: Store): boolean => store.getKv(BOTS_ENABLED_KEY)?.value !== "0";
 
+/**
+ * 持卡记录 of a non-lead card (Bot 持卡 step 1, 2026-12-11). source, generation and the rest were added without a
+ * migration: records saved before them read as source "person", generation 1 (here and in store.ts TASK_SELECT).
+ */
 export interface TaskExecutor {
-  bot: NonNullable<Task["executorBot"]>;
+  bot: TaskHolderBot;
+  source: TaskHolderSource;
+  reason?: string;
+  generation: number;
+  modelOverride?: TaskModelOverride;
   profileId: Id;
   options: SessionOptions;
   prompt: string;
@@ -26,11 +34,38 @@ export interface TaskExecutor {
 
 export function taskExecutor(store: Store, taskId: Id | null): TaskExecutor | undefined {
   const saved = taskId && store.getKv(TASK_EXECUTOR_PREFIX + taskId);
-  return saved ? JSON.parse(saved.value) as TaskExecutor : undefined;
+  if (!saved) return undefined;
+  const executor = JSON.parse(saved.value) as Partial<TaskExecutor> & Omit<TaskExecutor, "source" | "generation">;
+  return { ...executor, source: executor.source ?? "person", generation: executor.generation ?? 1 };
 }
 
 export function saveTaskExecutor(store: Store, taskId: Id, executor: TaskExecutor): void {
   store.setKv(TASK_EXECUTOR_PREFIX + taskId, JSON.stringify(executor));
+}
+
+/**
+ * The person changed a held card's model or effort in a session (Bot 持卡 step 2, decision 2, 2026-12-11): same channel,
+ * so the Bot keeps the card. Later sessions use the new choice; modelOverride keeps the Bot's own model for 人工改 and
+ * goes away when both model and effort are back to their original settings. Returns whether the record changed.
+ */
+export function recordModelOverride(store: Store, taskId: Id, options: SessionOptions, previous?: SessionOptions): boolean {
+  const executor = taskExecutor(store, taskId);
+  if (!executor) return false;
+  const model = options.model ?? null;
+  const effort = options.effort;
+  if ((executor.options.model ?? null) === model && executor.options.effort === effort) return false;
+  // The first session may have inherited channel defaults. Legacy overrides only kept the original model.
+  const baseline = previous ?? executor.options;
+  const original = executor.modelOverride?.from;
+  const from = original
+    ? { ...original, effort: original.effort === undefined ? executor.options.effort ?? null : original.effort }
+    : { profileId: executor.profileId, model: baseline.model ?? null, effort: baseline.effort ?? null };
+  const { model: _model, effort: _effort, ...rest } = executor.options;
+  const next: TaskExecutor = { ...executor, options: { ...rest, ...(model ? { model } : {}), ...(effort ? { effort } : {}) } };
+  if (from.model === model && from.effort === (effort ?? null)) delete next.modelOverride;
+  else next.modelOverride = { from, to: { profileId: executor.profileId, model, effort: effort ?? null }, at: new Date().toISOString() };
+  saveTaskExecutor(store, taskId, next);
+  return true;
 }
 
 export function enabledExecutorBot(store: Store, botId: Id): BotInput {
@@ -115,9 +150,22 @@ export function botInstructions(bot: { name: string; purpose: string; memory?: s
     `【记忆】\n${bot.memory?.trim() || "目前没有保存的长期记忆。"}`].join("\n\n");
 }
 
+/**
+ * Bot 持卡 step 5b (2026-12-11): a held card's instructions carry the holding Bot's 工程笔记 for the card's project (that
+ * one only). Read when the session starts and on each turn, so a note written meanwhile reaches it like a memory change.
+ */
+export function withProjectNote(store: Store, botId: Id, workspaceId: Id, instructions: string): string {
+  const note = projectNoteText(store, botId, workspaceId);
+  return note ? `${instructions}
+
+【你在这个工程的笔记】以下是你以前在这个工程验收通过的交付里记下的经验（人可能整理过），供参考：
+${note}` : instructions;
+}
+
 export function botTaskInstructions(store: Store, taskId: Id | null): string | undefined {
   const executor = taskExecutor(store, taskId);
-  if (executor && !store.getTask(taskId!)?.lead) return executor.prompt;
+  const task = executor && store.getTask(taskId!);
+  if (executor && !task?.lead) return task ? withProjectNote(store, executor.bot.id, task.workspaceId, executor.prompt) : executor.prompt;
   const row = taskId && store.db.prepare("SELECT id, data FROM studio_bots WHERE task_id = ?").get(taskId) as { id: string; data: string } | undefined;
   if (!row) return;
   const data = JSON.parse(row.data) as BotInput & { deletedAt?: string };

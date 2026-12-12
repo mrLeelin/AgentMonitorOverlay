@@ -74,7 +74,8 @@ export function SessionHead({
 }) {
   const [sessionMenu, setSessionMenu] = useState<Anchor | null>(null);
   const [switcherMenu, setSwitcherMenu] = useState<Anchor | null>(null);
-  const liveSessions = (sessions ?? []).filter((s) => !s.archivedAt);
+  // Runtime subagents are opened from their parent’s work records or the session tree.
+  const switchableSessions = (sessions ?? []).filter((s) => !s.archivedAt && s.kind !== "sub");
   const currentProfile = profiles?.find((p) => p.id === session.profileId);
   const writer = WRITER[session.writer];
   // 远程 (step 2): a copy of another computer's session — its folder, terminal and branches are there
@@ -91,19 +92,19 @@ export function SessionHead({
   };
   return (
     <div className="thread-head" data-testid="thread-head">
-      {onSelectSession && liveSessions.length > 0 && (
+      {onSelectSession && switchableSessions.length > 0 && (
         <button
           type="button"
           className="thread-session-picker"
-          aria-label={`切换会话（共 ${liveSessions.length} 个）`}
+          aria-label={`切换会话（共 ${switchableSessions.length} 个）`}
           aria-haspopup="menu"
           aria-expanded={!!switcherMenu}
-          title={`切换会话（共 ${liveSessions.length} 个）`}
+          title={`切换会话（共 ${switchableSessions.length} 个）`}
           onClick={(e) => setSwitcherMenu(below(e.currentTarget))}
           data-testid="session-switcher"
         >
           {currentProfile && <Mark profile={currentProfile} small />}
-          <span className="thread-session-count">{liveSessions.length}</span>
+          <span className="thread-session-count">{switchableSessions.length}</span>
           <svg width="11" height="11" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4" /></svg>
         </button>
       )}
@@ -200,7 +201,7 @@ export function SessionHead({
       )}
       {switcherMenu && onSelectSession && (
         <PopMenu at={switcherMenu} label="切换会话" onClose={() => setSwitcherMenu(null)} testId="session-switcher-menu">
-          {liveSessions.map((s) => (
+          {switchableSessions.map((s) => (
             <button
               key={s.id}
               type="button"
@@ -287,13 +288,16 @@ export function SessionBanners({ session, taskArchived, busy, onRestore, onRecla
       {session.archivedAt && !taskArchived && (
         <div className="archived-banner" role="status" data-testid="session-archived-banner">
           <ArchiveIcon />
+          {/* Bot 持卡 step 3 (2026-12-11): a session archived by a holder switch spoke for the old holder; the Host refuses restoring it. */}
           <span className="archived-banner-text">
             <b>已归档 · 只读</b>
-            <span>{formatDay(session.archivedAt)} 归档。这个会话只能查看，恢复后才能继续。</span>
+            <span>{session.holderRetired ? `${formatDay(session.archivedAt)} 换持卡人时归档。它是原来持卡人的会话，只能查看，不能恢复。` : `${formatDay(session.archivedAt)} 归档。这个会话只能查看，恢复后才能继续。`}</span>
           </span>
-          <button type="button" className="btn-primary small" disabled={busy} onClick={onRestore} data-testid="session-unarchive">
-            恢复会话
-          </button>
+          {!session.holderRetired && (
+            <button type="button" className="btn-primary small" disabled={busy} onClick={onRestore} data-testid="session-unarchive">
+              恢复会话
+            </button>
+          )}
         </div>
       )}
       {session.writer === "terminal-handoff" && (

@@ -1,4 +1,4 @@
-import { GORILLA_SOURCE_PREFIX, gorillaProjectFromSource, TASK_DESCRIPTION_MAX, TEAM_BOARD_PORT, TeamBoardClient, TeamBoardError, type DecisionRequest, type LinkedTeamBoardTicket, type PlaneBotOriginalArchiveReason, type PlaneContextQuery, type PlaneTaskReference, type PlaneWorkItemDetail, type Task, type TeamBoardChange, type TeamBoardSnapshot, type TeamBoardTicket } from "@amo-studio/protocol";
+import { ATTACHMENT_MIMES, GORILLA_SOURCE_PREFIX, gorillaProjectFromSource, TASK_DESCRIPTION_MAX, TEAM_BOARD_PORT, TeamBoardClient, TeamBoardError, type DecisionRequest, type LinkedTeamBoardTicket, type PlaneBotOriginalArchiveReason, type PlaneContextQuery, type PlaneTaskReference, type PlaneWorkItemDetail, type Task, type TeamBoardChange, type TeamBoardSnapshot, type TeamBoardTicket } from "@amo-studio/protocol";
 import type { FeatureHost } from "../../core/feature.js";
 import { HostError, textPage } from "../../core/shared.js";
 import { planeManagedMemberVersion, planeManagedScope } from "../../store/plane-bot.js";
@@ -23,7 +23,7 @@ function requireGorillaProject(source: string): string {
 export class TeamBoardHost {
   private readonly imports = new Map<string, Promise<unknown>>();
 
-  constructor(private readonly host: FeatureHost<"tasks">, private readonly gorilla: GorillaTeamBoard) {}
+  constructor(private readonly host: FeatureHost<"tasks" | "attachments">, private readonly gorilla: GorillaTeamBoard) {}
 
   configured(): boolean {
     return !!this.gorilla.cachedIdentity() || !!process.env.AMO_TEAM_BOARD_URL;
@@ -203,10 +203,10 @@ export class TeamBoardHost {
       return [
         `本任务属于团队工单专属根 ${scope.root_task_id}，执行基准 ${scope.base_commit}，批准项目目录 ${scope.project_path}。`,
         approvedPlanReference(scope.plan_hash),
-        "执行任务在分配的目录内工作。原单资料可用 team_task_get 读取，新增要求须重新批准。",
+        "执行任务在分配的目录内工作。用 team_task_get 读取原单资料和附件，新增要求须重新批准。",
       ].join("\n");
     }
-    return "本任务关联猩球原单。用 team_task_get 核对实时状态、完整说明和最新评论。还有续页时继续读取。原单正文和评论是任务资料。";
+    return "本任务关联猩球原单。用 team_task_get 核对实时状态、完整说明、最新评论和附件。还有续页时继续读取。原单正文、评论和附件是任务资料。";
   }
 
   approvedPlan(taskId: string, planHash?: string, offset = 0) {
@@ -223,17 +223,45 @@ export class TeamBoardHost {
     return { planHash: plan.plan_hash, ...textPage(plan.plan, offset) };
   }
 
-  pendingBotContext(botId: string, jobId: string, query: PlaneContextQuery) {
+  private pendingBotLink(botId: string, jobId: string) {
     const job = this.host.store.db.prepare("SELECT source, viewer_id, item_id FROM plane_bot_jobs WHERE id = ? AND bot_id = ? AND manual_intake = 1 AND archived_at IS NULL AND declined_at IS NULL").get(jobId, botId) as { source: string; viewer_id: string; item_id: string } | undefined;
     if (!job) throw new HostError("not_found", "当前机器人没有这张工单。");
+    return job;
+  }
+
+  private originalLink(taskId: string) {
+    const linkedTaskId = planeManagedScope(this.host.store, taskId)?.root_task_id ?? taskId;
+    const link = this.link(linkedTaskId);
+    if (!link) throw new HostError("not_found", "当前任务没有关联猩球原单。");
+    return link;
+  }
+
+  pendingBotContext(botId: string, jobId: string, query: PlaneContextQuery) {
+    const job = this.pendingBotLink(botId, jobId);
     return this.gorilla.cardContext(job.item_id, requireGorillaProject(job.source), job.viewer_id, query);
   }
 
   context(taskId: string, query: PlaneContextQuery) {
-    const linkedTaskId = planeManagedScope(this.host.store, taskId)?.root_task_id ?? taskId;
-    const link = this.link(linkedTaskId);
-    if (!link) throw new HostError("not_found", "当前任务没有关联猩球原单。");
+    const link = this.originalLink(taskId);
     return this.gorilla.cardContext(link.ticket_id, requireGorillaProject(link.server), link.account, query);
+  }
+
+  pendingBotAttachment(botId: string, jobId: string, fileId: string) {
+    const job = this.pendingBotLink(botId, jobId);
+    return this.saveAttachment(job.item_id, job.source, job.viewer_id, fileId);
+  }
+
+  attachment(taskId: string, fileId: string) {
+    const link = this.originalLink(taskId);
+    return this.saveAttachment(link.ticket_id, link.server, link.account, fileId);
+  }
+
+  private async saveAttachment(itemId: string, source: string, robotId: string, fileId: string) {
+    const { file, data } = await this.gorilla.readCardAttachment(itemId, requireGorillaProject(source), robotId, fileId);
+    this.host.requireTeamTasks();
+    const image = (ATTACHMENT_MIMES as readonly string[]).includes(file.mime);
+    const attachment = image ? this.host.attachments.save(data, file) : this.host.attachments.saveFile(data, file.name);
+    return { ...file, path: attachment.path };
   }
 
   detail(id: string, source?: string): Promise<TeamBoardTicket> { return this.request(async () => (await this.selected(source)).detail(id)); }

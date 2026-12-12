@@ -47,6 +47,8 @@ import { LeadRun, LeadWorkflowPanel, leadRunLabel } from "../bots/LeadWorkflow.j
 import { LegacyLeadIssues } from "../bots/LeadLifecycle.js";
 import type { LeadAttentionTarget } from "../bots/lead-navigation.js";
 import { useBots } from "../bots/roster.js";
+import { HolderSwitchDialog } from "../task/HolderTag.js";
+import { holderSwitchBlock } from "../task/holder.js";
 
 export { CARD_H, CARD_W, NOTE_H, NOTE_W } from "./cards.js";
 
@@ -228,6 +230,8 @@ export function CanvasPage({ link, topic, tasks, allTasks = tasks, topics = [top
   const [menu, setMenu] = useState<Menu | null>(null);
   const [linkFrom, setLinkFrom] = useState<Id | null>(null);
   const [describing, setDescribing] = useState<Id | null>(null);
+  // 换持卡人 from the card's right-click menu (Bot 持卡 step 2b): clicking the card itself drags it.
+  const [holderOf, setHolderOf] = useState<Id | null>(null);
   const closeMenu = useCallback(() => setMenu(null), []);
   const plans = useTaskPlans(link).filter((p) => p.topicId === topic.id);
   // 画布审阅 (2026-10-27): the bubbles on the cards, the one open in its window, and a short notice (opening a session…).
@@ -332,7 +336,7 @@ export function CanvasPage({ link, topic, tasks, allTasks = tasks, topics = [top
   // Delete / Backspace removes selected canvas cards (never the tasks themselves), or asks about a selected group's
   // cards, unless typing or interacting with an overlay. Escape leaves 连依赖, else closes the 详情框: a field in the box being
   // typed in is left first (its text kept), and an Esc meant for a dialog, a menu or a field elsewhere is not ours.
-  const overlayOpen = !!(menu || describing || deletingGroup || deletingSelection || openedCallout || picking || editingLink || renaming);
+  const overlayOpen = !!(menu || describing || holderOf || deletingGroup || deletingSelection || openedCallout || picking || editingLink || renaming);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement | null;
@@ -901,6 +905,7 @@ export function CanvasPage({ link, topic, tasks, allTasks = tasks, topics = [top
       item(task.description ? "编辑说明…" : "添加说明…", () => setDescribing(task.id), { testId: "menu-describe" }),
       item("打开任务", () => onOpenTask(task.id)),
       item("连依赖：选它之后的任务…", () => setLinkFrom(task.id), { hint: "再点一张任务卡片：那个任务要等这个做完才开始", testId: "menu-link" }),
+      ...(botsEnabled && !task.lead && !task.remote ? [item(task.holderBot ? "换持卡人…" : "交给 Bot…", () => setHolderOf(task.id), { disabled: !!holderSwitchBlock(task) || (!!task.holderSwitch && task.holderSwitch.state !== "failed"), hint: holderSwitchBlock(task) ?? (task.holderSwitch && task.holderSwitch.state !== "failed" ? "这张卡正在换持卡人，到任务页可以取消" : undefined), testId: "menu-holder" })] : []),
       ...groupItems(node),
       centreItem(node),
       SEP,
@@ -1033,6 +1038,7 @@ export function CanvasPage({ link, topic, tasks, allTasks = tasks, topics = [top
     return `${relations.management ? 1 : 0}:${relations.dependency ? 1 : 0}:${shown?.edges.length ?? 0}:${posSig}:${statusSig}`;
   }, [cardOf, tasks, flowStatus, taskFlow.results, prerequisites, relations.management, relations.dependency, shown?.edges.length]);
   const describedTask = describing ? anyTaskById.get(describing) : undefined;
+  const holderTask = holderOf ? anyTaskById.get(holderOf) : undefined;
   // The 详情框's card (or group) in the viewport's pixels: the box sits beside it wherever the view has put it.
   const selectedRect = (() => {
     if (!selection || !shown) return null;
@@ -1374,6 +1380,7 @@ export function CanvasPage({ link, topic, tasks, allTasks = tasks, topics = [top
                   startDrag(e, "node", node.id);
                 }}
                 onContextMenu={(e) => taskMenu(e, node, task)}
+                bots={bots}
               />
             );
           })}
@@ -1610,6 +1617,7 @@ export function CanvasPage({ link, topic, tasks, allTasks = tasks, topics = [top
       {menu && <CanvasMenu x={menu.x} y={menu.y} label={menu.label} entries={menu.entries} onClose={closeMenu} />}
       {legacyIssues && <LegacyLeadIssues link={link} onTask={onOpenTask} onClose={() => setLegacyIssues(false)} />}
       {describedTask && <DescriptionDialog link={link} task={describedTask} onClose={() => setDescribing(null)} />}
+      {holderTask && <HolderSwitchDialog link={link} task={holderTask} tasks={allTasks} bots={bots} profiles={profiles} running={(sessionsByTask.get(holderTask.id) ?? []).some((s) => !s.archivedAt && s.status === "running")} onClose={() => setHolderOf(null)} />}
       {deletingSelection && doc && <DeleteSelectionDialog doc={doc} selection={deletingSelection} onCancel={() => setDeletingSelection(null)} onConfirm={() => {
         const pending = deletingSelection;
         setDeletingSelection(null);

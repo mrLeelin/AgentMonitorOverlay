@@ -5,6 +5,7 @@ import { isCommon } from "@amo-studio/protocol";
 import { HostError } from "../../core/shared.js";
 import { Feature } from "../../core/feature.js";
 import { forkGitOptions } from "../sessions/fork-worktree.js";
+import { liveBotExists, setWorkspaceAllowedBots, WORKSPACE_ALLOWED_BOTS_MAX } from "../../store/workspace-bots.js";
 
 /** Projects (workspaces): registering, archiving and removing them. */
 export class ProjectsFeature extends Feature<"tasks"> {
@@ -26,7 +27,7 @@ export class ProjectsFeature extends Feature<"tasks"> {
   }
 
   /** 编辑项目: the name shown in Studio (the folder is not renamed) and a note on the project, both optional. */
-  updateWorkspace(id: Id, patch: { name?: unknown; description?: unknown }): Workspace {
+  updateWorkspace(id: Id, patch: { name?: unknown; description?: unknown; allowedBotIds?: unknown }): Workspace {
     const ws = this.requireWorkspace(id);
     if (isCommon(ws)) throw new HostError("conflict", "the common space cannot be edited here");
     const clean: { name?: string; description?: string } = {};
@@ -40,9 +41,21 @@ export class ProjectsFeature extends Feature<"tasks"> {
       if (patch.description.length > 2000) throw new HostError("bad_request", "description is too long (2000 at most)");
       clean.description = patch.description.trim();
     }
+    const allowedBotIds = patch.allowedBotIds === undefined ? undefined : this.checkAllowedBots(patch.allowedBotIds);
+    if (allowedBotIds) setWorkspaceAllowedBots(this.store, id, allowedBotIds);
     const workspace = this.store.updateWorkspace(id, clean);
     this.publish({ type: "workspace.upserted", workspace });
     return workspace;
+  }
+
+  /** 可接卡的 Bot: an empty list means every Bot may hold the project's cards. Ids must name Bots that exist (not deleted). */
+  private checkAllowedBots(raw: unknown): Id[] {
+    if (!Array.isArray(raw) || raw.some((id) => typeof id !== "string")) throw new HostError("bad_request", "allowedBotIds must be an array of Bot ids");
+    const ids = [...new Set(raw as string[])];
+    if (ids.length > WORKSPACE_ALLOWED_BOTS_MAX) throw new HostError("bad_request", `allowedBotIds is too long (${WORKSPACE_ALLOWED_BOTS_MAX} at most)`);
+    const missing = ids.filter((botId) => !liveBotExists(this.store, botId));
+    if (missing.length) throw new HostError("bad_request", `no such Bot: ${missing.join(", ")}`);
+    return ids;
   }
 
   /**

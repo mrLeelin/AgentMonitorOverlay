@@ -99,6 +99,7 @@ describe("managed delivery workflow", () => {
     setTerms(terms);
     const result = service.orchestration.submit(worker.id, "中控汇总", "隔离验证", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }] });
     expect(result.submittedByLead).toEqual({ termId: terms.get(branch.id)!.termId, generation: 1, botId: "提交的机器人", name: "提交的机器人" });
+    expect(result.submittedByBotId).toBe("提交的机器人");
     expect(() => service.orchestration.review(oldManager.id, result.id, true, "旧会话")).toThrow(/任期/);
     terms.set(branch.id, termFor(branch, session(branch).id, "另一位机器人", 2));
     terms.set(top.id, termFor(top, currentManager.id, "提交的机器人", 3));
@@ -121,6 +122,62 @@ describe("managed delivery workflow", () => {
     fault.mockRestore();
     const result = service.orchestration.submit(executing.id, "摘要", "证据", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }] });
     expect(service.orchestration.results(worker.id)).toEqual([result]);
+  });
+
+  it("takes lessons only from a Bot-held card and hands them on once, after the manager accepts (Bot 持卡 5b, 2026-12-11)", () => {
+    delivery();
+    const checks = { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified" as const, detail: "测试验证通过" }] };
+    const top = task("总主控", true), manager = session(top);
+    const plain = task("人的卡", false, top.id), plainSession = session(plain);
+    expect(() => service.orchestration.submit(plainSession.id, "摘要", "证据", { ...checks, lessons: { general: "经验" } })).toThrow(/只有 Bot 持有的卡/);
+    const held = task("Bot 的卡", false, top.id), heldSession = session(held);
+    store.setKv(`bots.taskExecutor:${held.id}`, JSON.stringify({ bot: { id: "bot-holder", name: "持卡员", profileId: "test", avatar: null } }));
+    expect(() => service.orchestration.submit(heldSession.id, "摘要", "证据", { ...checks, lessons: { project: "x".repeat(2001) } })).toThrow(/不超过 2000/);
+    const accepted = vi.fn();
+    service.orchestration.lessonsAccepted = accepted;
+    const result = service.orchestration.submit(heldSession.id, "摘要", "证据", { ...checks, lessons: { project: "  资源在 Assets/UI 下  ", general: "   " } });
+    expect(result).toMatchObject({ submittedByBotId: "bot-holder", lessons: { project: "资源在 Assets/UI 下" } });
+    expect(result.lessons).not.toHaveProperty("general");
+    // Changed lessons are a changed submission, not a retry.
+    expect(() => service.orchestration.submit(heldSession.id, "摘要", "证据", { ...checks, lessons: { project: "别的" } })).toThrow(/等待直属主控验收/);
+    expect(accepted).not.toHaveBeenCalled();
+    service.orchestration.review(manager.id, result.id, true, "通过");
+    expect(accepted).toHaveBeenCalledOnce();
+    expect(accepted.mock.calls[0]![0]).toMatchObject({ id: held.id });
+    expect(accepted.mock.calls[0]![1]).toMatchObject({ id: result.id, lessons: { project: "资源在 Assets/UI 下" } });
+    // A failing note write leaves the acceptance standing.
+    const other = task("另一张 Bot 卡", false, top.id), otherSession = session(other);
+    store.setKv(`bots.taskExecutor:${other.id}`, JSON.stringify({ bot: { id: "bot-holder", name: "持卡员", profileId: "test", avatar: null } }));
+    service.orchestration.lessonsAccepted = () => { throw new Error("写笔记失败"); };
+    const second = service.orchestration.submit(otherSession.id, "摘要", "证据", { ...checks, lessons: { general: "通用" } });
+    expect(service.orchestration.review(manager.id, second.id, true, "通过")).toMatchObject({ state: "accepted" });
+    expect(store.getTask(other.id)?.column).toBe("done");
+  });
+
+  it("counts each review of a Bot's delivery once, by the delivery's own project and model (Bot 持卡 6, 2026-12-11)", () => {
+    delivery();
+    const checks = { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified" as const, detail: "测试验证通过" }] };
+    const top = task("总主控", true), manager = session(top);
+    const held = task("Bot 的卡", false, top.id), heldSession = session(held);
+    store.setKv(`bots.taskExecutor:${held.id}`, JSON.stringify({ bot: { id: "bot-holder", name: "持卡员", profileId: "test", avatar: null } }));
+    const first = service.orchestration.submit(heldSession.id, "摘要", "证据", checks);
+    service.orchestration.review(manager.id, first.id, false, "要改");
+    // Repeating the same review is not a second return.
+    service.orchestration.review(manager.id, first.id, false, "要改");
+    const second = service.orchestration.submit(heldSession.id, "改好了", "证据", checks);
+    service.orchestration.review(manager.id, second.id, true, "通过");
+    const rows = service.bots.stats.rows("bot-holder");
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ workspaceId: held.workspaceId, profileId: first.profileId, accepted: 1, returned: 1 });
+    expect(rows[0]).not.toHaveProperty("lead");
+    // task_bots shows it per project; another project has no record yet.
+    expect(service.bots.deliveryRecord("bot-holder", held.workspaceId)).toMatchObject({ accepted: 1, returned: 1, byModel: [{ accepted: 1, returned: 1 }] });
+    expect(service.bots.deliveryRecord("bot-holder", "ws-other")).toBeUndefined();
+    // A delivery nobody's Bot submitted is not counted anywhere.
+    const plain = task("人的卡", false, top.id), plainSession = session(plain);
+    const third = service.orchestration.submit(plainSession.id, "摘要", "证据", checks);
+    service.orchestration.review(manager.id, third.id, true, "通过");
+    expect(service.bots.stats.rows("bot-holder")).toEqual(rows);
   });
 
   it("does not project a root pending review when a nested accepted prerequisite is now stale", () => {
@@ -470,6 +527,44 @@ describe("managed delivery workflow", () => {
     const failed = store.appendItem({ id: "peer-error", sessionId: source.id, createdAt: item.createdAt, type: "turn", state: "failed", turnId: "failed", startedAt: item.createdAt, error: text });
     expect(service.orchestration.readReply(parent.id, failed.id, 6000).text).toBe("尾部");
     expect(() => service.orchestration.readReply(sibling.id, item.id)).toThrow();
+  });
+
+  it("refuses a lead Bot accepting what it submitted as the card's holder, and lets another Bot accept (Bot 持卡, 2026-12-11)", () => {
+    delivery();
+    const top = task("总主控", true), manager = session(top), child = task("界面", false, top.id);
+    const holder = { id: "UI 助手", name: "UI 助手", profileId: "test", avatar: null };
+    store.setKv(`bots.taskExecutor:${child.id}`, JSON.stringify({ bot: holder, profileId: "test", options: {}, prompt: "", skills: [] }));
+    const worker = session(child);
+    const result = service.orchestration.submit(worker.id, "界面完成", "截图核对", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }] });
+    expect(result).toMatchObject({ submittedByBotId: "UI 助手" });
+    expect(result.submittedByLead).toBeUndefined();
+    const terms = new Map([[top.id, termFor(top, manager.id, "UI 助手", 2)]]);
+    setTerms(terms);
+    let refused: unknown;
+    try { service.orchestration.review(manager.id, result.id, true, "自己验收"); } catch (err) { refused = err; }
+    expect(refused).toMatchObject({ code: "conflict", message: expect.stringMatching(/同一个 Bot 提交/), details: { reason: "reviewer-is-submitter", taskId: child.id, resultId: result.id } });
+    expect(service.orchestration.workflow(child.id).results.at(-1)?.state).toBe("submitted");
+    terms.set(top.id, termFor(top, manager.id, "验收员", 3));
+    expect(service.orchestration.review(manager.id, result.id, true, "另一位 Bot 通过")).toMatchObject({ state: "accepted", submittedByBotId: "UI 助手" });
+  });
+
+  it("records the submitting session's channel, model and dispatch route on the delivery (Bot 持卡, 2026-12-11)", () => {
+    delivery();
+    const top = task("总主控", true), manager = session(top), plain = task("默认型号", false, top.id), routed = task("指定型号", false, top.id);
+    const first = service.orchestration.submit(session(plain).id, "完成", "验证通过", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }] });
+    // No model picked by the session: the channel's default is what ran.
+    expect(first).toMatchObject({ profileId: "test", model: "test-model" });
+    expect(first).not.toHaveProperty("routeKey");
+    expect(first).not.toHaveProperty("modelOverridden");
+    expect(first).not.toHaveProperty("submittedByBotId");
+    store.setKv(`task.dispatch-route:${routed.id}`, "behavior-ui");
+    const picked = store.updateSession(session(routed).id, { options: { model: "picked-model" } });
+    const second = service.orchestration.submit(picked.id, "完成", "验证通过", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }] });
+    expect(second).toMatchObject({ profileId: "test", model: "picked-model", routeKey: "behavior-ui" });
+    expect(second).not.toHaveProperty("modelOverridden");
+    // A repeated identical submission still returns the recorded delivery.
+    expect(service.orchestration.submit(picked.id, "完成", "验证通过", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }] }).id).toBe(second.id);
+    expect(service.orchestration.review(manager.id, second.id, true, "通过")).toMatchObject({ routeKey: "behavior-ui", model: "picked-model" });
   });
 
   it("returns work for correction, accepts it at each level and only then completes the root", async () => {

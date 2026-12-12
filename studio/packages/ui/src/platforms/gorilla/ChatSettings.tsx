@@ -26,6 +26,10 @@ export function ChatSettings({ link, initialBotId, profiles, workspaces, current
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [draftProjects, setDraftProjects] = useState<GorillaProjectPermissions[]>([]);
+  const [groupAccess, setGroupAccess] = useState<"all" | "off" | "selected">("all");
+  const [groupIds, setGroupIds] = useState("");
+  const [sendGroupMessage, setSendGroupMessage] = useState<"off" | "confirm" | "allow">("off");
+  const [readChatAttachments, setReadChatAttachments] = useState(false);
   const [editingPolicy, setEditingPolicy] = useState<GorillaChatPolicy | null>(null);
   const [botId, setBotId] = useState(initialBotId ?? "");
   const candidates = bots.filter((bot) => bot.enabled && profiles.some((profile) => profile.id === bot.profileId && ["codex", "claude"].includes(profile.runtime)));
@@ -66,7 +70,14 @@ export function ChatSettings({ link, initialBotId, profiles, workspaces, current
     const read = (name: string) => String(values.get(name) ?? "").trim();
     const policy: GorillaChatPolicy = {
       botId: read("botId"), description: read("description"), capabilities: read("capabilities").split(/[,，、]/).map((label) => label.trim()).filter(Boolean),
-      audience, projects: draftProjects, rules: read("rules"),
+      audience, ...(groupAccess !== "all" ? { groupAccess } : {}),
+      ...(groupAccess === "selected" ? { groupIds: [...new Set(groupIds.split(/\s+/u).filter(Boolean))] } : {}),
+      ...(sendGroupMessage !== "off" ? { sendGroupMessage } : {}),
+      ...(readChatAttachments ? { readChatAttachments } : {}),
+      projects: draftProjects.map(({ fileRoots, ...project }) => {
+        const roots = fileRoots?.map((path) => path.trim()).filter(Boolean);
+        return roots?.length ? { ...project, fileRoots: roots } : project;
+      }), rules: read("rules"),
     };
     void update(() => call(link, "PUT /api/gorilla/chat/policy", {}, { ...policy, expectedPolicy: editingPolicy }), () => setEditing(false));
   }
@@ -79,7 +90,7 @@ export function ChatSettings({ link, initialBotId, profiles, workspaces, current
       {status?.robot && <SettingField label="猩球机器人"><strong>{status.robot.name}</strong></SettingField>}
       {pairing && <form className="gorilla-chat-form" onSubmit={(event) => {
         event.preventDefault();
-        void update(() => call(link, "POST /api/gorilla/chat/pair", {}, { code }), () => { setCode(""); setReplacing(false); setEditing(false); setEditingPolicy(null); setDraftProjects([]); });
+        void update(() => call(link, "POST /api/gorilla/chat/pair", {}, { code }), () => { setCode(""); setReplacing(false); setEditing(false); setEditingPolicy(null); setDraftProjects([]); setGroupAccess("all"); setGroupIds(""); setSendGroupMessage("off"); setReadChatAttachments(false); });
       }}>
         <label htmlFor={`${id}-pair`}>机器人配对码</label>
         <div className="gorilla-chat-inline">
@@ -94,6 +105,17 @@ export function ChatSettings({ link, initialBotId, profiles, workspaces, current
         if (details) details.open = true;
       }}>
         <label htmlFor={`${id}-audience`}>谁可以叫它</label><select id={`${id}-audience`} name="audience" className="field" defaultValue={editingPolicy?.audience ?? ""} required><option value="">请选择</option><option value="owner">仅我本人</option><option value="everyone">所在的私聊和群里的人</option></select>
+        <label htmlFor={`${id}-groups`}>接收群消息</label><select id={`${id}-groups`} className="field" value={groupAccess} onChange={(event) => setGroupAccess(event.target.value as typeof groupAccess)}><option value="all">所在的全部群</option><option value="selected">指定群</option><option value="off">关闭</option></select>
+        {groupAccess === "selected" && <>
+          {status.groups?.map((group) => <label key={group.id}><input type="checkbox" checked={groupIds.split(/\s+/u).includes(group.id)} onChange={(event) => {
+            const selected = groupIds.split(/\s+/u).filter(Boolean);
+            setGroupIds((event.target.checked ? [...selected, group.id] : selected.filter((groupId) => groupId !== group.id)).join("\n"));
+          }} /> {group.name ?? group.id}</label>)}
+          <label htmlFor={`${id}-group-ids`}>已授权群 ID</label><textarea id={`${id}-group-ids`} className="field" rows={2} value={groupIds} onChange={(event) => setGroupIds(event.target.value)} placeholder="每行一个群 ID" />
+        </>}
+        <label htmlFor={`${id}-send-group`}>主动发送群消息</label><select id={`${id}-send-group`} className="field" value={sendGroupMessage} onChange={(event) => setSendGroupMessage(event.target.value as typeof sendGroupMessage)}><option value="off">关闭</option><option value="confirm">每次确认</option><option value="allow">直接执行</option></select>
+        {sendGroupMessage !== "off" && <span className="settings-hint">可从私聊或获准的群发送原文到获准群。用法：向群「群名」发送：正文</span>}
+        <label htmlFor={`${id}-read-attachments`}>读取来信附件</label><select id={`${id}-read-attachments`} className="field" value={readChatAttachments ? "allow" : "off"} onChange={(event) => setReadChatAttachments(event.target.value === "allow")}><option value="off">关闭</option><option value="allow">允许读取猩球提取的内容</option></select>
         <ProjectPermissions projects={draftProjects} workspaces={workspaces} busy={busy} onChange={setDraftProjects} />
         <details className="gorilla-chat-profile" open={!editingPolicy}>
           <summary>处理 Bot、介绍和能力标签</summary>
@@ -115,7 +137,7 @@ export function ChatSettings({ link, initialBotId, profiles, workspaces, current
       </form>}
       {!pairing && policy && !editing && <SettingField label={policy.audience === "owner" ? "仅我本人" : "所在的私聊和群里的人"} hint={policy.projects.length ? `已配置 ${policy.projects.length} 个项目的权限` : "仅公开答疑"}>
         <div className="gorilla-chat-inline">
-          <button className="btn-ghost small" type="button" disabled={busy} onClick={() => { setBotId(policy.botId); setEditingPolicy(policy); setDraftProjects(policy.projects); setEditing(true); }}>编辑权限</button>
+          <button className="btn-ghost small" type="button" disabled={busy} onClick={() => { setBotId(policy.botId); setEditingPolicy(policy); setDraftProjects(policy.projects); setGroupAccess(policy.groupAccess ?? "all"); setGroupIds(policy.groupIds?.join("\n") ?? ""); setSendGroupMessage(policy.sendGroupMessage ?? "off"); setReadChatAttachments(!!policy.readChatAttachments); setEditing(true); }}>编辑权限</button>
           <button className="btn-ghost small" type="button" disabled={busy} onClick={() => setReplacing(true)}>重新配对</button>
           <button className={receiving ? "btn-ghost small" : "btn-primary small"} type="button" disabled={busy} onClick={() => void update(() => call(link, "PUT /api/gorilla/chat/reception", {}, { enabled: !receiving }))}>{receiving ? "暂停接收" : "上线接收"}</button>
         </div>
@@ -134,7 +156,7 @@ export function ChatSettings({ link, initialBotId, profiles, workspaces, current
       </SettingField>}
     </SettingCard>}
     {!!status?.requests.length && <SettingCard title="待确认的操作">
-      {status.requests.map((request) => <SettingField key={request.id} label={`${GORILLA_CHAT_WRITES[request.operation].name} · ${request.target}`} hint={<span className="gorilla-approval-change">{`${request.workspace} · ${request.actor ?? request.conversation}\n${request.change}`}</span>}>
+      {status.requests.map((request) => <SettingField key={request.id} label={`${request.operation === "group-send" ? "主动发送群消息" : GORILLA_CHAT_WRITES[request.operation].name} · ${request.target}`} hint={<span className="gorilla-approval-change">{`${request.workspace} · ${request.actor ?? request.conversation}\n${request.change}`}</span>}>
         <div className="gorilla-chat-inline">
           <button className="btn-ghost small" type="button" disabled={busy} onClick={() => void update(() => call(link, "POST /api/gorilla/chat/decisions", {}, { eventId: request.id, approve: false }))}>拒绝</button>
           <button className="btn-primary small" type="button" disabled={busy} onClick={() => void update(() => call(link, "POST /api/gorilla/chat/decisions", {}, { eventId: request.id, approve: true }))}>确认执行</button>

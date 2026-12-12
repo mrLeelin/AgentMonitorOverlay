@@ -1,5 +1,7 @@
 import type { SQLInputValue } from "node:sqlite";
-import type { Id, PendingHandoff, Session, SessionGoal, SessionItem, SessionOptions, SessionWake, Task, TaskColumn, TaskRemote, Topic, Workspace } from "@amo-studio/protocol";
+import { TASK_HOLDER_SOURCES, type Id, type PendingHandoff, type Session, type SessionGoal, type SessionItem, type SessionOptions, type SessionWake, type Task, type TaskColumn, type TaskHolderBot, type TaskModelOverride, type TaskRemote, type Topic, type Workspace } from "@amo-studio/protocol";
+
+import { holderSwitchView, type HolderSwitchPending } from "./holder-switch.js";
 
 // Rows of the store's tables as entities (stage 16 split out of store.ts).
 
@@ -18,7 +20,18 @@ export function toWorkspace(r: Row): Workspace {
     createdAt: str(r.created_at),
     ...(typeof r.archived_at === "string" ? { archivedAt: r.archived_at } : {}),
     ...(typeof r.description === "string" && r.description ? { description: r.description } : {}),
+    ...allowedBots(r.allowed_bots),
   };
+}
+
+function allowedBots(value: unknown): { allowedBotIds?: string[] } {
+  if (typeof value !== "string") return {};
+  try {
+    const ids = JSON.parse(value) as unknown;
+    return Array.isArray(ids) && ids.length ? { allowedBotIds: ids.filter((id): id is string => typeof id === "string") } : {};
+  } catch {
+    return {};
+  }
 }
 
 export function toTask(r: Row): Task {
@@ -26,6 +39,8 @@ export function toTask(r: Row): Task {
     id: str(r.id),
     ...(typeof r.bot_id === "string" ? { botId: r.bot_id } : {}),
     ...(typeof r.executor_bot === "string" ? { executorBot: JSON.parse(r.executor_bot) as NonNullable<Task["executorBot"]> } : {}),
+    ...holder(r),
+    ...holderSwitch(r),
     title: str(r.title),
     // NULL only for tasks of the old cross-workspace area until the Host resolves them at start-up.
     workspaceId: strOrNull(r.workspace_id) ?? "",
@@ -44,6 +59,45 @@ export function toTask(r: Row): Task {
     updatedAt: str(r.updated_at),
     archivedAt: strOrNull(r.archived_at),
     ...(Number(r.completion_archived) === 1 ? { completionArchived: true } : {}),
+  };
+}
+
+/** Bot 持卡 step 2: a holder change not done yet. A damaged record reads as none. */
+function holderSwitch(r: Row): Pick<Task, "holderSwitch"> {
+  if (typeof r.holder_switch_pending !== "string") return {};
+  try { return { holderSwitch: holderSwitchView(JSON.parse(r.holder_switch_pending) as HolderSwitchPending) }; } catch { return {}; }
+}
+
+/**
+ * Bot 持卡 step 1 (2026-12-11): who holds the card. A lead card is held only by its current term and ignores any
+ * executor record (a lead never runs one); other cards read the executor record, older ones as source "person",
+ * generation 1. Term sources map to holder sources: tickets and automations are intake, a lead's split is lead, and
+ * every source started by the person (manual, user-message, bot-request, legacy-binding) is person.
+ */
+function holder(r: Row): Pick<Task, "holderBot" | "holderSource" | "holderReason" | "modelOverride" | "holderGeneration"> {
+  if (Number(r.lead) === 1) {
+    if (typeof r.lead_term_bot_id !== "string") return {};
+    const kind = r.lead_term_source;
+    return {
+      holderBot: { id: r.lead_term_bot_id, name: str(r.lead_term_name), profileId: str(r.lead_term_profile_id), avatar: strOrNull(r.lead_term_avatar) },
+      holderSource: kind === "plane" || kind === "automation" ? "intake" : kind === "task-plan" ? "lead" : "person",
+      holderGeneration: Number(r.lead_term_generation),
+    };
+  }
+  if (typeof r.executor_bot !== "string") return typeof r.route_decline_reason === "string" ? { holderReason: r.route_decline_reason } : {};
+  const source = TASK_HOLDER_SOURCES.find((item) => item === r.executor_source) ?? "person";
+  let modelOverride: TaskModelOverride | undefined;
+  try {
+    modelOverride = typeof r.executor_model_override === "string" ? JSON.parse(r.executor_model_override) as TaskModelOverride : undefined;
+  } catch {
+    // a damaged override reads as none
+  }
+  return {
+    holderBot: JSON.parse(r.executor_bot) as TaskHolderBot,
+    holderSource: source,
+    ...(typeof r.executor_reason === "string" && r.executor_reason ? { holderReason: r.executor_reason } : {}),
+    ...(modelOverride && typeof modelOverride === "object" ? { modelOverride } : {}),
+    holderGeneration: typeof r.executor_generation === "number" || typeof r.executor_generation === "bigint" ? Number(r.executor_generation) : 1,
   };
 }
 
@@ -93,6 +147,7 @@ export function toSession(r: Row): Session {
     title: str(r.title),
     status: str(r.status) as Session["status"],
     ...(r.bot_conversation === 1 ? { botConversation: true } : {}),
+    ...(Number(r.holder_retired) === 1 ? { holderRetired: true as const } : {}),
     ...(r.lead_term_id ? { botLeadTerm: { termId: str(r.lead_term_id), generation: Number(r.lead_generation), botId: str(r.lead_bot_id), name: str(r.lead_name) } } : {}),
     writer: str(r.writer) as Session["writer"],
     runtimeRef: strOrNull(r.runtime_ref),

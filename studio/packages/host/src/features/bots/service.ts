@@ -1,8 +1,8 @@
 import { createHash, randomUUID } from "node:crypto";
-import { BOT_AUTO_INTAKE_LIMITS, DEFAULT_BOT_PREFERENCES, GORILLA_PROJECT_ID_PATTERN, GORILLA_SOURCE_PREFIX, TASK_DESCRIPTION_MAX, botMentionNames, defaultBotPermission, inTurn, isCommon, type BotAutoIntake, type BotDestination, type BotGroup, type BotGroupPost, type BotInput, type BotItem, type BotPeerKind, type BotPeerReplyStage, type BotPeerRequest, type BotPreferences, type BotRequest, type BotSidebarData, type Id, type NewSessionInput, type Session, type SessionItem, type StudioBot, type Task } from "@amo-studio/protocol";
+import { BOT_AUTO_INTAKE_LIMITS, DEFAULT_BOT_PREFERENCES, GORILLA_PROJECT_ID_PATTERN, GORILLA_SOURCE_PREFIX, TASK_DESCRIPTION_MAX, botMentionNames, defaultBotPermission, inTurn, isCommon, type BotAutoIntake, type BotDestination, type BotGroup, type BotGroupPost, type BotInput, type BotItem, type BotLesson, type BotPeerKind, type BotPeerReplyStage, type BotPeerRequest, type BotPreferences, type BotRequest, type BotSidebarData, type Id, type NewSessionInput, type Session, type SessionItem, type StudioBot, type Task, type TaskResult } from "@amo-studio/protocol";
 import { Feature } from "../../core/feature.js";
 import { boundedText, handoffReference, HostError, isRemoteCopy, textPreview } from "../../core/shared.js";
-import { activeManagementTerm } from "../../core/bot-lead-access.js";
+import { activeManagementTerm, leadBotUnavailable } from "../../core/bot-lead-access.js";
 import type { DutyFeature } from "../duty/service.js";
 import { createForkWorktree } from "../sessions/fork-worktree.js";
 import { rememberDirectWorktree } from "../worktrees/registry.js";
@@ -10,15 +10,17 @@ import { resolveProjectWorktreeSettings } from "../worktrees/settings.js";
 import { planeBotWorkerSession } from "../../store/plane-bot.js";
 import { BotLeadStore, botRequestSourceKey, botWorkerOperationId, leadFingerprint } from "../../store/bot-leads.js";
 import { BotWebhookBridge } from "./webhooks.js";
-import { assertBotsEnabled, botsEnabled, botInstructions, botPermission, isBotTask, taskExecutor } from "./data.js";
+import { assertBotsEnabled, botsEnabled, botInstructions, botPermission, isBotTask, taskExecutor, withProjectNote } from "./data.js";
 import { botMascotId, supportsBotMemory, supportsBotRuntime, supportsReadOnlyBotRuntime } from "@amo-studio/protocol";
 import { botSkillPrompt, botSkillRefs, configuredBotSkills, readBotSkills, saveSharedBotSkills, sharedBotSkills } from "./skills.js";
-import { BOT_MEMORY_SUMMARY, ensureBotFiles, listBotNotes, readBotFiles, readBotNote, removeBotFiles, updateBotFiles, writeBotNote } from "./files.js";
+import { BOT_MEMORY_SUMMARY, BOT_PROJECT_NOTE_MAX, ensureBotFiles, listBotNotes, listProjectNotes, readBotFiles, readBotNote, readProjectNote, removeBotFiles, updateBotFiles, writeBotNote, writeProjectNote } from "./files.js";
 import { clearBotMemorySources, organizeBotMemory } from "./memory.js";
-import { BotFlows } from "./flows.js";
-import { BotSuggestions, patrolClues } from "./suggestions.js";
+import { BotSuggestions, clue, patrolClues } from "./suggestions.js";
 import { BotItems } from "./items.js";
-import type { BotLeadTerm, BotSkillRef, Workspace } from "@amo-studio/protocol";
+import { appendLines, BotLessons, lessonKey, lessonLines, localDay, noteKeys } from "./lessons.js";
+import { BotDeliveryStats, deliveryTotals } from "./stats.js";
+import { BotTopicProposals } from "./proposals.js";
+import type { BotDeliveryStat, BotLeadTerm, BotProjectNote, BotSkillRef, Workspace } from "@amo-studio/protocol";
 
 interface BotRow {
   id: Id;
@@ -28,9 +30,7 @@ interface BotRow {
 }
 
 type GroupRequest = { groupId: Id; postId: Id };
-/** A stage of a collaboration flow: the Host, not the sending Bot, owns the routing. */
-export type FlowRequest = { runId: Id; title: string; heading: string; workspaceId?: Id };
-type SavedRequest = BotRequest & { group?: GroupRequest; planningWorkspace?: Id; direct?: true; attachments?: Id[]; peerMentions?: true; mentionsDispatched?: true; flow?: FlowRequest };
+type SavedRequest = BotRequest & { group?: GroupRequest; planningWorkspace?: Id; direct?: true; attachments?: Id[]; peerMentions?: true; mentionsDispatched?: true };
 type WorkerTarget = { workspaceId: Id; topicId?: Id; title: string; commit?: string; text: string; link(task: Task): void };
 
 interface RequestRow {
@@ -133,9 +133,11 @@ export class BotsFeature extends Feature<"tasks" | "sessions" | "duty"> {
   private readonly operations = new Map<Id, Promise<unknown>>();
   private readonly notified = new Set<Id>();
   private hookBridge?: BotWebhookBridge;
-  private flowRunner?: BotFlows;
   private suggestionStore?: BotSuggestions;
   private itemStore?: BotItems;
+  private lessonStore?: BotLessons;
+  private statStore?: BotDeliveryStats;
+  private proposalStore?: BotTopicProposals;
   onRequestSettled: (id: Id) => void = () => {};
   get webhooks(): BotWebhookBridge {
     return this.hookBridge ??= new BotWebhookBridge(this.teamLink, this.store, (botId, id, text) => this.request(botId, { id, text, destination: "new" }));
@@ -145,6 +147,32 @@ export class BotsFeature extends Feature<"tasks" | "sessions" | "duty"> {
   }
   get items(): BotItems {
     return this.itemStore ??= new BotItems(this.store, () => this.publish({ type: "bots.changed" }));
+  }
+  get lessons(): BotLessons {
+    return this.lessonStore ??= new BotLessons(this.store, () => this.publish({ type: "bots.changed" }));
+  }
+  get stats(): BotDeliveryStats {
+    return this.statStore ??= new BotDeliveryStats(this.store, () => this.publish({ type: "bots.changed" }));
+  }
+  get topicProposals(): BotTopicProposals {
+    return this.proposalStore ??= new BotTopicProposals(this.store, () => this.publish({ type: "bots.changed" }));
+  }
+
+  /** 交付统计 of every Bot not deleted, for 换持卡人 and the Bot home page. */
+  deliveryStats(): { botId: Id; rows: BotDeliveryStat[] }[] {
+    return this.stats.all(this.list().map((bot) => bot.id));
+  }
+
+  /**
+   * One Bot's execution-card record in one project, for task_bots: totals and one line per channel, model and route
+   * (plans 交付统计的口径: candidates are judged by Bot + 实际渠道和型号 + 路线). Lead terms are a different job, left out.
+   */
+  deliveryRecord(botId: Id, workspaceId: Id): { accepted: number; returned: number; byModel: { model: string; routeKey?: string; accepted: number; returned: number }[] } | undefined {
+    const rows = this.stats.rows(botId).filter((row) => row.workspaceId === workspaceId && !row.lead);
+    if (!rows.length) return undefined;
+    const { accepted, returned } = deliveryTotals(rows);
+    const byModel = rows.map((row) => ({ model: [row.profileId, row.model].filter(Boolean).join(" / ") || "未记录", ...(row.routeKey ? { routeKey: row.routeKey } : {}), accepted: row.accepted, returned: row.returned }));
+    return { accepted, returned, byModel };
   }
 
   /** The Bot whose own local chat this is: suggestions and items are filed only from there, and only into that Bot's page. */
@@ -160,6 +188,28 @@ export class BotsFeature extends Feature<"tasks" | "sessions" | "duty"> {
   /** bot_suggest: only the Bot's own local chats file suggestions, and only into that Bot's home page. */
   suggest(sessionId: Id, raw: Record<string, unknown>) {
     return this.suggestions.add(this.ownBot(sessionId, "提交建议"), sessionId, raw);
+  }
+
+  /**
+   * bot_topic_propose (Bot 持卡 step 7): only a Bot's own local chat files one, for itself as the root lead. The project and
+   * the Bot's standing are checked now so the Bot hears at once, and again when the person agrees.
+   */
+  proposeTopic(sessionId: Id, raw: Record<string, unknown>) {
+    const botId = this.ownBot(sessionId, "提议开专题");
+    const workspace = typeof raw.workspaceId === "string" ? this.store.getWorkspace(raw.workspaceId) : undefined;
+    if (!workspace || isCommon(workspace)) throw new HostError("bad_request", "找不到这个项目：workspaceId 请填 project_context 列出的项目 id。");
+    const unavailable = leadBotUnavailable(this.store, botId);
+    if (unavailable) throw new HostError("read_only", unavailable);
+    const fields = this.topicProposals.fields(raw, workspace);
+    const [turn] = this.store.findItems(sessionId, "turn", {}, { newest: true, limit: 1 });
+    return this.topicProposals.add(botId, sessionId, turn?.type === "turn" && turn.state === "running" ? turn.id : undefined, fields);
+  }
+
+  /** The proposals filed in one Bot chat, for the cards under its replies. */
+  sessionTopicProposals(sessionId: Id) {
+    const session = this.requireSession(sessionId);
+    const row = session.taskId ? this.store.db.prepare(`SELECT id FROM studio_bots WHERE task_id = ? AND ${activeBot}`).get(session.taskId) as { id: Id } | undefined : undefined;
+    return row ? this.topicProposals.forSession(row.id, session.id) : [];
   }
 
   /** bot_item_add / bot_item_set / bot_item_list: a Bot keeps only its own items. */
@@ -191,36 +241,6 @@ export class BotsFeature extends Feature<"tasks" | "sessions" | "duty"> {
     const request = await this.request(bot.id, { id, destination: usable ? { sessionId: chat.id } : "home", text }, false, undefined, undefined, true);
     if (request.status === "failed") throw new HostError("conflict", `没能把回答送到「${bot.name}」：${request.result ?? "未知原因"}。事项仍在等你回答，可以再试一次。`);
     return this.items.answer(bot.id, item.id, answer);
-  }
-
-  get flows(): BotFlows {
-    return this.flowRunner ??= new BotFlows(this.store, {
-      bot: (id) => this.bot(id),
-      list: () => this.list(),
-      workspace: (id) => this.requireLiveWorkspace(id),
-      session: (id) => this.store.getSession(id),
-      stage: (botId, input) => this.flowStage(botId, input),
-      request: (id) => { const request = this.getRequest(id); return request && this.status(request); },
-      notify: (sessionId, itemId, heading, text) => this.f.sessions.inbox.put(sessionId, `【协作流程】${heading}\n\n${text}`, undefined, itemId,
-        { afterTurn: true, purpose: "notification", botLetter: { kind: "reply", heading, text } }).then(() => {}),
-      publish: () => this.publish({ type: "bots.changed" }),
-      log: (line) => this.log(line),
-    });
-  }
-
-  /** Sends one flow stage to its Bot. The request id is derived from the run and step, so a retry never sends twice. */
-  flowStage(botId: Id, input: { id: Id; text: string; destination: BotDestination; flow: FlowRequest }): Promise<BotRequest> {
-    return this.serial(botId, async () => {
-      const previous = this.getRequest(input.id);
-      if (previous) return this.deliver(previous);
-      assertBotsEnabled(this.store);
-      const bot = this.bot(botId);
-      if (!bot.enabled) throw new HostError("conflict", `${bot.name} 已暂停接收消息。`);
-      const queued: SavedRequest = { id: input.id, botId, botName: bot.name, sourceSessionId: null, destination: input.destination, sessionId: null,
-        text: boundedText(input.text, "阶段说明", 40_000), createdAt: new Date().toISOString(), status: "queued", flow: input.flow };
-      this.store.db.prepare("INSERT INTO studio_bot_requests (id, bot_id, source_session_id, created_at, data) VALUES (?, ?, ?, ?, ?)").run(queued.id, botId, null, queued.createdAt, JSON.stringify(queued));
-      return this.deliver(queued);
-    });
   }
 
   list(): StudioBot[] {
@@ -294,6 +314,100 @@ export class BotsFeature extends Feature<"tasks" | "sessions" | "duty"> {
     writeBotNote(this.files(id).folder, name, raw.text, raw.expected);
     this.publish({ type: "bot-files.changed", botId: id });
     return this.files(id);
+  }
+
+  /** 工程笔记 (Bot 持卡 step 5b, 2026-12-11): one per project the Bot learned something in, `projects/<workspaceId>.md`. */
+  projectNotes(id: Id): BotProjectNote[] {
+    const folder = this.files(id).folder;
+    return listProjectNotes(folder).map((workspaceId) => {
+      let length = 0;
+      try { length = readProjectNote(folder, workspaceId)?.length ?? 0; } catch { /* listed anyway; opening it says what is wrong */ }
+      return { workspaceId, name: this.store.getWorkspace(workspaceId)?.name ?? null, length };
+    });
+  }
+
+  projectNote(id: Id, workspaceId: string) {
+    const text = readProjectNote(this.files(id).folder, workspaceId);
+    if (text === undefined) throw new HostError("not_found", "这份工程笔记已不存在。");
+    return { text };
+  }
+
+  saveProjectNote(id: Id, workspaceId: string, raw: Record<string, unknown>) {
+    if (typeof raw.expected !== "string" && raw.expected !== null) throw new HostError("bad_request", "请先打开工程笔记再保存。");
+    // A new note only for a project that exists; an existing one stays editable after its project is removed.
+    if (raw.expected === null && !this.store.getWorkspace(workspaceId)) throw new HostError("not_found", "找不到这个工程。");
+    writeProjectNote(this.files(id).folder, workspaceId, raw.text, raw.expected);
+    this.publish({ type: "bot-files.changed", botId: id });
+    return this.projectNotes(id);
+  }
+
+  /**
+   * An accepted delivery's lessons (Bot 持卡 step 5b, 2026-12-11; plans/bot-card-holder.md 跨工程的经验). The project
+   * part is appended to the submitting Bot's note for the card's project, the general part waits in 待确认经验. Called
+   * once the acceptance is committed; it runs to the end before the next acceptance, so one Bot's notes are appended in
+   * acceptance order. A note that is full or was changed while writing keeps the lesson in 待确认经验 with the reason.
+   */
+  acceptedLessons(task: Task, result: TaskResult): void {
+    const botId = result.submittedByBotId ?? result.submittedByLead?.botId;
+    const lessons = result.lessons;
+    if (!botId || !lessons || !this.findBot(botId)) return;
+    const source = { taskId: task.id, taskTitle: task.title, resultId: result.id };
+    if (lessons.project) {
+      let reason: string | undefined;
+      try { this.writeProjectLesson(botId, task.workspaceId, task.title, lessons.project); }
+      catch (error) { reason = error instanceof HostError ? error.message : "写入工程笔记时出错。"; }
+      if (reason) this.lessons.add(botId, { kind: "project", text: lessons.project, workspaceIds: [task.workspaceId], reason, ...source });
+    }
+    if (lessons.general) this.lessons.add(botId, { kind: "general", text: lessons.general, ...source });
+  }
+
+  /** 写入 / 丢掉 a waiting lesson. Writing appends the way 记忆整理 does and is refused, the lesson kept, when the file is full or changed meanwhile. */
+  settleLesson(id: Id, lessonId: Id, action: string): BotLesson {
+    this.bot(id);
+    return this.lessons.settle(id, lessonId, action, (lesson) => {
+      if (lesson.kind !== "project") return this.writeMemoryLesson(id, lesson.text);
+      const workspaceId = lesson.workspaceIds?.[0];
+      if (!workspaceId) throw new HostError("conflict", "这条经验没有记下所属工程。");
+      this.writeProjectLesson(id, workspaceId, lesson.taskTitle ?? "交付经验", lesson.text);
+    });
+  }
+
+  private writeProjectLesson(botId: Id, workspaceId: Id, title: string, text: string): void {
+    const folder = this.files(botId).folder;
+    const before = readProjectNote(folder, workspaceId) ?? null;
+    const { after, added } = appendLines(before ?? "", `## 「${clue(title, 80)}」· ${localDay()}`, lessonLines(text));
+    if (!added.length) return;
+    if (after.length > BOT_PROJECT_NOTE_MAX) throw new HostError("conflict", "工程笔记已满，请先整理再写入。");
+    writeProjectNote(folder, workspaceId, after, before);
+    this.publish({ type: "bot-files.changed", botId });
+    this.suggestPromotions(botId, folder, workspaceId, added);
+  }
+
+  /** A line now in two or more of the Bot's project notes, and not yet in MEMORY.md, is suggested for 通用经验. */
+  private suggestPromotions(botId: Id, folder: string, workspaceId: Id, added: readonly string[]): void {
+    const memory = noteKeys(this.bot(botId).memory);
+    const others: Array<[Id, Set<string>]> = [];
+    for (const id of listProjectNotes(folder)) {
+      if (id === workspaceId) continue;
+      try { others.push([id, noteKeys(readProjectNote(folder, id) ?? "")]); } catch { /* an unreadable note is only skipped here */ }
+    }
+    for (const line of added) {
+      const key = lessonKey(line);
+      const found = others.filter(([, keys]) => keys.has(key)).map(([id]) => id);
+      if (found.length && !memory.has(key)) this.lessons.add(botId, { kind: "promote", text: line, workspaceIds: [workspaceId, ...found] });
+    }
+  }
+
+  private writeMemoryLesson(id: Id, text: string): void {
+    const current = this.bot(id);
+    const { after, added } = appendLines(current.memory, `## 待确认经验 · ${localDay()}`, lessonLines(text));
+    if (!added.length) return;
+    if (after.length > 32_000) throw new HostError("conflict", "MEMORY.md 空间不足，请先整理再写入。");
+    updateBotFiles(this.store, id, { ...current, memory: after }, current, () => this.store.transaction(() => {
+      this.store.db.prepare("UPDATE studio_bots SET data = json_set(data, '$.memory', ?) WHERE id = ?").run(after, id);
+    }));
+    this.publish({ type: "bot-files.changed", botId: id });
+    this.publish({ type: "bots.changed" });
   }
 
   listWebhooks(id: Id) { this.bot(id); return this.webhooks.list(id); }
@@ -445,11 +559,14 @@ export class BotsFeature extends Feature<"tasks" | "sessions" | "duty"> {
     if (term) {
       // The mandate stays tied to its term. Read the appointed Bot's own memory, including for older terms.
       const memory = this.findBot(term.botId)?.memory;
-      return { instructions: botInstructions({ name: term.name, purpose: term.snapshot.purpose, memory }), skills: term.snapshot.skills ?? [] };
+      const instructions = botInstructions({ name: term.name, purpose: term.snapshot.purpose, memory });
+      const workspaceId = this.store.getTask(taskId)?.workspaceId;
+      return { instructions: workspaceId ? withProjectNote(this.store, term.botId, workspaceId, instructions) : instructions, skills: term.snapshot.skills ?? [] };
     }
-    if (this.store.getTask(taskId)?.lead) return undefined;
+    const task = this.store.getTask(taskId);
+    if (task?.lead) return undefined;
     const executor = taskExecutor(this.store, taskId);
-    if (executor) return { instructions: executor.prompt, skills: executor.skills ?? [] };
+    if (executor) return { instructions: task ? withProjectNote(this.store, executor.bot.id, task.workspaceId, executor.prompt) : executor.prompt, skills: executor.skills ?? [] };
     const row = this.store.db.prepare(`SELECT * FROM studio_bots WHERE task_id = ? AND ${activeBot}`).get(taskId) as unknown as BotRow | undefined;
     if (!row) return undefined;
     const bot = this.readBot(row);
@@ -537,6 +654,9 @@ export class BotsFeature extends Feature<"tasks" | "sessions" | "duty"> {
         clearBotMemorySources(this.store, id);
         this.suggestions.clear(id);
         this.items.clear(id);
+        this.lessons.clear(id);
+        this.stats.clear(id);
+        this.topicProposals.clear(id);
         const update = this.store.db.prepare("UPDATE studio_bot_groups SET data = ? WHERE id = ?");
         for (const group of groups) update.run(JSON.stringify({ ...group, memberIds: group.memberIds.filter((member) => member !== id) }), group.id);
       }));
@@ -960,6 +1080,8 @@ export class BotsFeature extends Feature<"tasks" | "sessions" | "duty"> {
   }
 
   async contactPeer(sessionId: Id, raw: { botId: Id; kind: BotPeerKind; text: string; destination?: BotDestination }) {
+    // 2026-12-11 (plans/bot-card-holder.md): Bots only ask each other. Work another Bot must deliver goes on a card its lead dispatches.
+    if (raw.kind !== "question") throw new HostError("bad_request", "Bot 之间只能提问。要别的 Bot 交付工作，请由主控派卡给它。");
     const { session, bot } = this.peerActor(sessionId);
     const { turn, first } = this.peerTurn(session);
     const target = this.bot(raw.botId);
@@ -1225,7 +1347,6 @@ export class BotsFeature extends Feature<"tasks" | "sessions" | "duty"> {
       const post = JSON.parse(row.data) as SavedPost;
       void this.serial(`group:${row.group_id}`, () => this.dispatchPost(this.group(row.group_id), post)).catch((err: unknown) => this.log(`Bot group recovery failed: ${String(err)}`));
     }
-    this.flows.recover();
   }
 
   private notifyForItem(item: SessionItem) {
@@ -1285,8 +1406,8 @@ export class BotsFeature extends Feature<"tasks" | "sessions" | "duty"> {
   }
 
   private async startChat(bot: StudioBot, title: string, source?: Session, planningWorkspace?: Id,
-    ticket?: { sessionId: Id; workspaceId: Id; instructions: string; validate(): void }, flowWorkspace?: Id): Promise<Session> {
-    const workspaceId = planningWorkspace ?? ticket?.workspaceId ?? flowWorkspace ?? bot.workspaceId;
+    ticket?: { sessionId: Id; workspaceId: Id; instructions: string; validate(): void }): Promise<Session> {
+    const workspaceId = planningWorkspace ?? ticket?.workspaceId ?? bot.workspaceId;
     const workspace = workspaceId ? this.requireLiveWorkspace(workspaceId) : this.commonWorkspace();
     const task = bot.taskId ? this.requireTask(bot.taskId) : this.f.tasks.createTaskRecord({ title: bot.name, workspaceId: bot.workspaceId, column: "doing" }, (created) => {
       this.store.db.prepare("UPDATE studio_bots SET task_id = ? WHERE id = ?").run(created.id, bot.id);
@@ -1323,7 +1444,7 @@ export class BotsFeature extends Feature<"tasks" | "sessions" | "duty"> {
       const workSource = peer && bot.workspaceId !== source?.workspaceId ? undefined : source;
       const session = request.sessionId ? this.requireSession(request.sessionId)
         : selected === "home" ? await this.openHome(bot, false)
-        : selected === "new" ? await this.startChat(bot, request.flow?.title ?? request.text.slice(0, 50), request.group ? undefined : workSource, request.planningWorkspace, undefined, request.flow?.workspaceId)
+        : selected === "new" ? await this.startChat(bot, request.text.slice(0, 50), request.group ? undefined : workSource, request.planningWorkspace)
         : this.requireSession(selected.sessionId);
       const currentBot = this.bot(bot.id);
       if (request.planningWorkspace && (!supportsReadOnlyBotRuntime(session.runtime) || session.options.permission !== defaultBotPermission(session.runtime))) throw new HostError("conflict", "Bot 的权限已变更，请检查只读设置。");
@@ -1346,11 +1467,11 @@ export class BotsFeature extends Feature<"tasks" | "sessions" | "duty"> {
       const input = request.group ? [this.groupInput(request, request.group), peerInput].filter(Boolean).join("\n\n") : peerInput || `【本次请求】\n${request.text}`;
       const text = [`你是 ${bot.name}。`, `【职责】\n${bot.purpose}`, ...(bot.memory ? [`【记忆】\n${bot.memory}`] : []), ...(cwd ? [`【本次任务的工作目录】\n${cwd}`] : []), input].join("\n\n");
       const origin = source ? (source.taskId && this.store.getTask(source.taskId)?.title) || source.title || "项目会话" : null;
-      const heading = request.flow ? request.flow.heading : peer ? `${peer.senderName} · ${peer.kind === "handoff" ? "交接" : "提问"}` : `来自「${origin}」的请求`;
-      const letter = origin || request.flow ? `【Bot 来信】${heading}\n\n${text}` : text;
+      const heading = peer ? `${peer.senderName} · ${peer.kind === "handoff" ? "交接" : "提问"}` : `来自「${origin}」的请求`;
+      const letter = origin ? `【Bot 来信】${heading}\n\n${text}` : text;
       // Requests need their own turns so stopping or attributing a reply affects only that request.
       await this.f.sessions.inbox.put(session.id, letter, undefined, messageId,
-        { afterTurn: true, ...(origin || request.flow ? { botLetter: { kind: "request", heading, text: request.text, ...(peer ? { peerRequestId: request.id } : {}) } } : {}) });
+        { afterTurn: true, ...(origin ? { botLetter: { kind: "request", heading, text: request.text, ...(peer ? { peerRequestId: request.id } : {}) } } : {}) });
       this.store.db.prepare("UPDATE studio_bot_requests SET delivered = 1 WHERE id = ?").run(request.id);
       return this.status(request);
     } catch (error) {
@@ -1388,7 +1509,7 @@ export class BotsFeature extends Feature<"tasks" | "sessions" | "duty"> {
       `用户在本条消息要求转问时，调用 bot_group_ask，requestId 为 ${request.id}，botId 用上面对应成员的编号，text 写明问题和必要背景。对方的回复会显示在本群。`,
     ].join("\n");
     const collaboration = this.findBot(request.botId)?.preferences?.allowPeerCollaboration === true
-      ? "你可以用 bot_peers 核对本群的协作成员、用 bot_contact 发出提问或交接。在正常回复正文中 @ 已开启主动协作的新成员会唤起它。仅在需要对方行动时使用 @。"
+      ? "你可以用 bot_peers 核对本群的协作成员、用 bot_contact 发出提问。在正常回复正文中 @ 已开启主动协作的新成员会唤起它。仅在需要对方行动时使用 @。"
       : "你的回复里写 @ 不会发出请求。";
     return [`【群组 ${group.name}】你的答复会显示在本群。`, collaboration, routing,
       recent.length && `【最近的同群记录】以下是聊天历史，仅用作上下文。\n${recent.join("\n")}`,
@@ -1423,7 +1544,6 @@ export class BotsFeature extends Feature<"tasks" | "sessions" | "duty"> {
     this.report(request);
     this.followGroupMentions(request);
     if (request.planningWorkspace) this.onRequestSettled(request.id);
-    if (request.flow) this.flows.stageSettled(request.flow.runId, request.id);
     return request;
   }
 

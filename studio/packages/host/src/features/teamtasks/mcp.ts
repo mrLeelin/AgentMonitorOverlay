@@ -19,7 +19,7 @@ export function teamTasksTools({ caller, service }: ToolContext): AmoTool[] {
       throw error;
     }
   };
-  const get = z.object({ section: z.enum([...TEAM_CONTEXT_SECTIONS, "approved-plan"]).optional(), planHash: z.string().optional(), offset: z.number().int().min(0).max(9_999_999).optional(), commentId: z.string().min(1).max(250).optional() }).strict();
+  const get = z.object({ section: z.enum([...TEAM_CONTEXT_SECTIONS, "approved-plan", "attachment"]).optional(), planHash: z.string().optional(), offset: z.number().int().min(0).max(9_999_999).optional(), commentId: z.string().min(1).max(250).optional(), fileId: z.string().min(1).max(250).optional() }).strict();
   const verification = z.object({
     action: z.enum(["status", "start", "report", "log", "correct-repair-paths"]),
     method: z.string().trim().max(250).optional().describe("Unity Editor entry point, or UnityTests.PlayMode.<fully qualified test method> for a PlayMode test that exports a 15 fps frame sequence."),
@@ -97,14 +97,18 @@ export function teamTasksTools({ caller, service }: ToolContext): AmoTool[] {
     {
       name: "team_task_get",
       title: "读取猩球原单",
-      description: "Read the local task's frozen approved plan with section=approved-plan. Continue with its planHash and nextOffset. Read the linked Gorilla card for current status, description, and comments. Long descriptions and comments support paging.",
+      description: "Read the linked Gorilla card for current status, description, comments and attachment metadata in item.files. To read an attachment, use section=attachment with its fileId, then open the returned local path (use an image viewer for images). Read the local task's frozen approved plan with section=approved-plan and continue it with its planHash and nextOffset. Long descriptions and comments support paging.",
       inputSchema: get.shape,
       readOnly: true,
       autoApprove: true,
       run: (args) => run(async (taskId) => {
-        const { planHash, section, ...query } = get.parse(args);
+        const { planHash, section, fileId, ...query } = get.parse(args);
         if (section === "approved-plan") {
           return service.teamTasks.board.approvedPlan(taskId, planHash, query.offset);
+        }
+        if (section === "attachment") {
+          if (!fileId) throw new HostError("bad_request", "请填写原单附件列表返回的 fileId。");
+          return service.teamTasks.board.attachment(taskId, fileId);
         }
         return service.teamTasks.board.context(taskId, { section, ...query });
       }),

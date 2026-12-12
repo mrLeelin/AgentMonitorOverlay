@@ -24,7 +24,7 @@ export interface BotInput {
 
 export interface BotPreferences {
   allowGroupAsk: boolean;
-  /** Opt in to autonomous questions and handoffs with other opted-in local Bots. */
+  /** Opt in to autonomous questions with other opted-in local Bots (handoffs ended 2026-12-11; work goes on cards). */
   allowPeerCollaboration?: boolean;
   /** Older settings default to accepting new Plane work items handed to this Bot. */
   allowPlaneIntake?: boolean;
@@ -125,6 +125,7 @@ export interface BotSidebarData {
 export type BotDestination = "home" | "new" | { sessionId: Id };
 export interface BotRecipient { botId: Id; destination: BotDestination }
 
+/** "handoff" only appears on records from before 2026-12-11, when Bots could still hand work to each other in chat. */
 export type BotPeerKind = "question" | "handoff";
 export type BotPeerReplyStage = "accepted" | "progress" | "completed";
 export interface BotPeerRequest {
@@ -204,95 +205,6 @@ export interface BotWebhookEvent {
   text: string;
   status: BotRequest["status"];
   result?: string;
-}
-
-/**
- * 协作流程 (2026-12-10, the user: "除了手机和外部接入，其他都可以实现"): a fixed sequence of Bot stages that the Host
- * advances, so "测试发现缺陷 → 退回开发 → 修完复验" does not depend on each model deciding whom to contact.
- */
-export const BOT_FLOW_STAGE_LIMIT = 8;
-export const BOT_FLOW_RETRY_LIMIT = 10;
-export const DEFAULT_BOT_FLOW_RETRIES = 3;
-
-export interface BotFlowStage {
-  id: Id;
-  name: string;
-  botId: Id;
-  /** What this stage must do and what counts as passing. */
-  instructions: string;
-  /** An earlier stage that reworks a failed check. Absent or null: the stage right before this one. */
-  onFail?: Id | null;
-}
-
-export interface BotFlowInput {
-  name: string;
-  /** Project the stage chats work in. Null: each Bot's own default project. */
-  workspaceId: Id | null;
-  stages: BotFlowStage[];
-  /** How many times one stage may be sent back before the run waits for the person (1..BOT_FLOW_RETRY_LIMIT). */
-  maxRetries: number;
-}
-
-export interface BotFlow extends BotFlowInput {
-  id: Id;
-  createdAt: Timestamp;
-  updatedAt: Timestamp;
-}
-
-export type BotFlowOutcome = "passed" | "failed";
-/** start: first stage; next: previous stage passed; rework: a later check failed; recheck: rerun after its rework; retry/nudge: asked again. */
-export type BotFlowStepReason = "start" | "next" | "rework" | "recheck" | "retry" | "nudge";
-
-export interface BotFlowStep {
-  stageId: Id;
-  stageName: string;
-  botId: Id;
-  botName: string;
-  requestId: Id;
-  sessionId: Id | null;
-  reason: BotFlowStepReason;
-  startedAt: Timestamp;
-  endedAt?: Timestamp;
-  outcome?: BotFlowOutcome;
-  report?: string;
-  /** Who settled the stage: the stage Bot through bot_flow_report, or the person from the run card. */
-  resolvedBy?: "bot" | "person";
-  /** Rework reason or the person's note sent with this step; a retry of the step sends it again. */
-  context?: string;
-}
-
-export type BotFlowRunStatus = "running" | "waiting" | "completed" | "stopped";
-
-export interface BotFlowRun {
-  id: Id;
-  flowId: Id;
-  flowName: string;
-  title: string;
-  text: string;
-  workspaceId: Id | null;
-  sourceSessionId: Id | null;
-  /** Stages as they were when the run started; editing the flow later does not change a running one. */
-  stages: BotFlowStage[];
-  maxRetries: number;
-  status: BotFlowRunStatus;
-  stageIndex: number;
-  /** Times each stage was sent back for rework, for display. */
-  returns: Record<Id, number>;
-  /** Consecutive returns per "failingStage>reworkStage" pair, checked against maxRetries; cleared when the failing stage passes. */
-  attempts?: Record<string, number>;
-  steps: BotFlowStep[];
-  /** Why the run waits for the person. */
-  waitingReason?: string;
-  createdAt: Timestamp;
-  updatedAt: Timestamp;
-  endedAt?: Timestamp;
-}
-
-export interface BotFlowStart {
-  /** Client-chosen id that makes retries idempotent. */
-  id: Id;
-  text: string;
-  title?: string;
 }
 
 /**
@@ -379,15 +291,107 @@ export interface BotItem {
   closedAt?: Timestamp;
 }
 
+/**
+ * Bot 持卡 step 5b (2026-12-11): 待确认经验, what waits for the person before it goes into a Bot's files. `general`: the
+ * general part of an accepted delivery's lessons, for MEMORY.md. `project`: the project part when the project note
+ * could not take it (full, or changed while writing), for that note. `promote`: a line found in two or more of the
+ * Bot's project notes, suggested for MEMORY.md.
+ */
+export const BOT_LESSON_OPEN_LIMIT = 50;
+export type BotLessonKind = "general" | "project" | "promote";
+
+export interface BotLesson {
+  id: Id;
+  botId: Id;
+  kind: BotLessonKind;
+  text: string;
+  /** The project note it goes into (project), or the notes the line was found in (promote, two or more). */
+  workspaceIds?: Id[];
+  /** The delivery it came from (general, project). */
+  taskId?: Id;
+  taskTitle?: string;
+  resultId?: Id;
+  /** Why it is waiting instead of written, for a project lesson. */
+  reason?: string;
+  status: "open" | "adopted" | "dismissed";
+  createdAt: Timestamp;
+  updatedAt: Timestamp;
+}
+
+/** One of a Bot's 工程笔记 (`bots/<id>/projects/<workspaceId>.md`). `name` is null once the project is removed. */
+export interface BotProjectNote {
+  workspaceId: Id;
+  name: string | null;
+  length: number;
+}
+
+/**
+ * 交付统计 (Bot 持卡 step 6, 2026-12-11, plans/bot-card-holder.md 交付统计的口径): one row per project, channel, model,
+ * route and card kind of the deliveries a Bot submitted, counting only review events: a direct lead's or the person's
+ * 接受 (accepted) or 退回 (returned). Taken from the delivery's own record, so a later holder or model change does not
+ * move old results onto someone else.
+ */
+export interface BotDeliveryStat {
+  workspaceId: Id;
+  profileId?: Id;
+  model?: string | null;
+  /** 主控派工组 route of the card ("fallback" for the fallback lane); absent when it was not routed. */
+  routeKey?: string;
+  /** Deliveries of a lead card the Bot held (its term), apart from its execution cards. */
+  lead?: true;
+  accepted: number;
+  returned: number;
+  lastAt: Timestamp;
+}
+
+/**
+ * Bot 开专题提案 (2026-12-11, plans/bot-card-holder.md「Bot 自己开专题当主控」): a Bot in its own chat proposes a topic
+ * it leads, with bot_topic_propose. The Host keeps this record and the person agrees or declines on the card under the
+ * reply; agreeing builds the topic from this record, never from chat text. An open proposal expires after
+ * BOT_TOPIC_PROPOSAL_TTL_MS.
+ */
+export const BOT_TOPIC_PROPOSAL_TTL_MS = 7 * 86_400_000;
+export const BOT_TOPIC_PROPOSAL_OPEN_LIMIT = 10;
+export const BOT_TOPIC_PROPOSAL_GOAL_MAX = 2000;
+export const BOT_TOPIC_PROPOSAL_SPLIT_MAX = 8000;
+
+export interface BotTopicProposal {
+  id: Id;
+  botId: Id;
+  /** The Bot's operation id: the same one files and builds once. */
+  operationId: string;
+  /** The Bot chat and the turn it was filed in; the card shows under that turn's reply. */
+  sessionId: Id;
+  turnItemId?: Id;
+  workspaceId: Id;
+  /** The project's name when filed, kept for the card if the project is renamed or removed later. */
+  workspaceName: string;
+  topicTitle: string;
+  goal: string;
+  /** true: the lead's cards work in a new shared worktree; false: in the project folder itself. */
+  useWorktree: boolean;
+  split: string;
+  status: "open" | "accepted" | "declined" | "expired";
+  /** Set once agreed: the lead card and the topic built from this proposal. */
+  taskId?: Id;
+  topicId?: Id;
+  createdAt: Timestamp;
+  updatedAt: Timestamp;
+}
+
 export interface BotRoutes {
-  "GET /api/bot-flows": { req: void; res: BotFlow[] };
-  "POST /api/bot-flows": { req: BotFlowInput; res: BotFlow };
-  "PUT /api/bot-flows/:id": { req: BotFlowInput; res: BotFlow };
-  "DELETE /api/bot-flows/:id": { req: void; res: { ok: true } };
-  "POST /api/bot-flows/:id/runs": { req: BotFlowStart; res: BotFlowRun };
-  "GET /api/bot-flow-runs": { req: void; res: BotFlowRun[] };
-  "POST /api/bot-flow-runs/:id/stop": { req: void; res: BotFlowRun };
-  "POST /api/bot-flow-runs/:id/resolve": { req: { action: "retry" | "pass"; note?: string }; res: BotFlowRun };
+  /** Proposals filed in one Bot chat, newest first; open ones past their time read as expired. */
+  "GET /api/sessions/:id/bot-topic-proposals": { req: void; res: BotTopicProposal[] };
+  /** accept builds the topic and appoints the Bot as its root lead (same proposal: the same topic); decline sets it aside. */
+  "POST /api/bots/:id/topic-proposals/:proposalId/:action": { req: void; res: BotTopicProposal };
+  /** Every Bot's 交付统计 rows, for 换持卡人 and the Bot home page. */
+  "GET /api/bots/delivery-stats": { req: void; res: { botId: Id; rows: BotDeliveryStat[] }[] };
+  "GET /api/bots/:id/lessons": { req: void; res: BotLesson[] };
+  /** adopt writes it into MEMORY.md (or the project note), dismiss drops it. */
+  "POST /api/bots/:id/lessons/:lessonId/:action": { req: void; res: BotLesson };
+  "GET /api/bots/:id/project-notes": { req: void; res: BotProjectNote[] };
+  "GET /api/bots/:id/project-notes/:workspaceId": { req: void; res: { text: string } };
+  "PUT /api/bots/:id/project-notes/:workspaceId": { req: { text: string; expected: string | null }; res: BotProjectNote[] };
   "GET /api/bots/:id/suggestions": { req: void; res: BotSuggestion[] };
   "POST /api/bots/:id/suggestions/:suggestionId/:action": { req: void; res: BotSuggestion };
   "GET /api/bots/:id/items": { req: void; res: BotItem[] };

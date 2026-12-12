@@ -102,6 +102,70 @@ describe("routingConfig validation and resolution", () => {
   });
 });
 
+describe("behaviors handed to Bots (Bot 持卡 step 4, 2026-12-11)", () => {
+  const behaviors = [{ id: "b-ui", key: "ui", name: "复杂 UI", description: "界面" }, { id: "b-code", key: "code", name: "常规开发", description: "" }];
+  const lane = { id: "l1", profileId: "p-codex", model: null, isFallback: true, behaviorIds: ["b-code"] };
+
+  function withBots(run: (service: HostService, botId: string) => void) {
+    const store = new Store(":memory:");
+    const service = new HostService(store, new CodexRuntime({ store, servers: new FakeServers(profiles), profiles }), profiles);
+    try {
+      run(service, service.bots.save({ name: "UI 助手", purpose: "做界面", memory: "", workspaceId: null, profileId: "p-claude", model: "opus", enabled: true }).id);
+    } finally {
+      store.close();
+    }
+  }
+  const save = (service: HostService, group: Record<string, unknown>) => service.config.updateSettings({ routingConfig: { behaviors, groups: [{ id: "g1", name: "界面组", ...group }], defaultGroupId: "g1" } as RoutingConfig });
+
+  it("saves a Bot route and refuses a behavior in two places, no lane, or a deleted Bot", () => withBots((service, botId) => {
+    save(service, { lanes: [lane], botRoutes: [{ behaviorId: "b-ui", botId }] });
+    expect(service.config.routingConfig().groups[0]!.botRoutes).toEqual([{ behaviorId: "b-ui", botId }]);
+    expect(() => save(service, { lanes: [lane], botRoutes: [{ behaviorId: "b-code", botId }] })).toThrow("「常规开发」同时放在了模型列和交给 Bot");
+    expect(() => save(service, { lanes: [], botRoutes: [{ behaviorId: "b-ui", botId }] })).toThrow("至少一个模型列");
+    expect(() => save(service, { lanes: [lane], botRoutes: [{ behaviorId: "b-ui", botId: "nope" }] })).toThrow("不存在或已删除");
+    // A disabled Bot still saves; the guide and dispatch say it cannot take the card.
+    service.bots.save({ name: "UI 助手", purpose: "做界面", memory: "", workspaceId: null, profileId: "p-claude", model: "opus", enabled: false }, botId);
+    save(service, { lanes: [lane], botRoutes: [{ behaviorId: "b-ui", botId }] });
+  }));
+
+  it("resolves a Bot route to its Bot and shows it in the lead's guide", () => withBots((service, botId) => {
+    save(service, { lanes: [lane], botRoutes: [{ behaviorId: "b-ui", botId }] });
+    const group = service.config.routingConfig().groups[0]!;
+    expect(resolveRouteAssignment(service, group, "ui", { strict: true })).toMatchObject({ botId, routeKey: "ui", profileId: "p-codex" });
+    expect(resolveRouteAssignment(service, group, "code", { strict: true })?.botId).toBeUndefined();
+    const guide = formatLeadRoutingGuide(service, group).join("\n");
+    expect(guide).toContain('route: "ui"（复杂 UI） → 交给 Bot「UI 助手」（Claude · opus）');
+    expect(guide).toContain("holderBotId: null");
+    service.bots.save({ name: "UI 助手", purpose: "做界面", memory: "", workspaceId: null, profileId: "p-claude", model: "opus", enabled: false }, botId);
+    expect(formatLeadRoutingGuide(service, group).join("\n")).toContain("【Bot 不可用：Bot「UI 助手」已停用】");
+  }));
+
+  it("marks a route whose Bot is off the lead's project 可接卡 list", () => withBots((service, botId) => {
+    save(service, { lanes: [lane], botRoutes: [{ behaviorId: "b-ui", botId }] });
+    const group = service.config.routingConfig().groups[0]!;
+    const ws = service.store.addWorkspace({ path: "E:/nowhere/alpha", name: "alpha" });
+    const other = service.bots.save({ name: "别的 Bot", purpose: "做后台", memory: "", workspaceId: null, profileId: "p-claude", model: "opus", enabled: true }).id;
+    service.projects.updateWorkspace(ws.id, { allowedBotIds: [other] });
+    expect(formatLeadRoutingGuide(service, group, false, ws.id).join("\n")).toContain(`【Bot 不可用：项目「${ws.name}」的可接卡 Bot 名单里没有它】`);
+    expect(formatLeadRoutingGuide(service, group).join("\n")).not.toContain("可接卡");
+    service.projects.updateWorkspace(ws.id, { allowedBotIds: [botId, other] });
+    expect(formatLeadRoutingGuide(service, group, false, ws.id).join("\n")).not.toContain("可接卡");
+  }));
+
+  it("lets AI generation hand behaviors only to the Bots it was given", async () => {
+    const generator = profiles[1]!;
+    const catalogs = new Map<string, ProfileChoices>([[generator.id, { profileId: generator.id, models: [{ id: "m", label: "M", efforts: [], isDefault: true }], permissions: [], defaultPermission: "", source: "cli" }]]);
+    const aiLane = { profileId: generator.id, model: null, isFallback: true, behaviorIds: ["b-code"] };
+    const run = (botRoutes: unknown) => generateRoutingGroup({
+      prompt: "UI 交给 Bot", target: undefined, behaviors, bots: [{ id: "bot-ui", name: "UI 助手", purpose: "做界面", profileId: "p-claude", model: "opus" }],
+      profiles: [generator], catalogs, generator, replyOnly: async () => JSON.stringify({ name: "界面组", lanes: [aiLane], botRoutes }),
+    });
+    await expect(run([{ behaviorId: "b-ui", botId: "bot-ui" }])).resolves.toMatchObject({ botRoutes: [{ behaviorId: "b-ui", botId: "bot-ui" }] });
+    await expect(run([{ behaviorId: "b-ui", botId: "invented" }])).rejects.toThrow("不在可用的 Bot 里");
+    await expect(run([{ behaviorId: "b-code", botId: "bot-ui" }])).rejects.toThrow("同时分给了模型列和 Bot");
+  });
+});
+
 describe("AI routing generation", () => {
   const generator = profiles[1]!;
   const behaviors = defaultRoutingConfig().behaviors;

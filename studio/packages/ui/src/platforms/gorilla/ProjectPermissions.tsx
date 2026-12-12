@@ -69,6 +69,12 @@ export function ProjectPermissions({ projects, workspaces, busy, onChange }: {
             <button type="button" className="btn-ghost small" disabled={busy} onClick={() => onChange(projects.filter((project) => project.workspaceId !== selected.workspaceId))}>移除项目</button>
           </header>
           {!workspace && <p className="settings-hint">项目已归档或移除。请移除这项授权后再保存。</p>}
+          <div className="gorilla-permission-row">
+            <label htmlFor={`${id}-project-visibility`}><strong>可用对话</strong><span>控制这个项目的权限在哪些对话里生效。</span></label>
+            <select id={`${id}-project-visibility`} className="field" disabled={!enabled} value={selected.privateOnly ? "private" : "both"} onChange={(event) => edit({ ...selected, privateOnly: event.target.value === "private" || undefined })}>
+              <option value="both">私聊和获准群聊</option><option value="private">仅私聊</option>
+            </select>
+          </div>
           <h4>查询</h4>
           {reads.map(([operation, label]) => <div key={operation} className="gorilla-permission-row">
             <label htmlFor={`${id}-${operation}`}><strong>{label.name}</strong><span>{label.hint}</span></label>
@@ -76,11 +82,15 @@ export function ProjectPermissions({ projects, workspaces, busy, onChange }: {
               <option value="off">关闭</option><option value="allow">允许查看</option>
             </select>
           </div>)}
-          <h4>修改</h4>
+          {(selected.read.includes("file-search") || selected.read.includes("file-read") || selected.write["file-send"]) && <div className="gorilla-permission-row gorilla-permission-paths">
+            <label htmlFor={`${id}-file-roots`}><strong>可访问的仓库目录</strong><span>每行一个 Git 相对目录，例如 Docs 或 Assets/Protocols。留空时允许整个项目的已提交内容。</span></label>
+            <textarea id={`${id}-file-roots`} className="field" rows={3} disabled={!enabled} value={selected.fileRoots?.join("\n") ?? ""} onChange={(event) => edit({ ...selected, fileRoots: event.target.value.split("\n") })} />
+          </div>}
+          <h4>修改与发送</h4>
           {writes.map(([operation, label]) => <div key={operation} className="gorilla-permission-row">
             <label htmlFor={`${id}-${operation}`}><strong>{label.name}</strong><span>{label.hint}</span></label>
             <select id={`${id}-${operation}`} className="field" data-mode={selected.write[operation] ?? "off"} disabled={!enabled} value={selected.write[operation] ?? "off"} onChange={(event) => changeWrite(selected, operation, event.target.value)}>
-              <option value="off">关闭</option><option value="confirm">每次确认</option><option value="allow">直接执行</option>
+              <option value="off">关闭</option><option value="confirm">每次确认</option>{operation !== "task-delete" && operation !== "task-run" && <option value="allow">直接执行</option>}
             </select>
           </div>)}
         </div>
