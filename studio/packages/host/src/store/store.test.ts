@@ -150,6 +150,56 @@ describe("Store", () => {
     expect(reopened.listUnfinishedItems(main.id)).toEqual(remaining);
   });
 
+  it("recovers a declined Bot route from a v58 plan by task key, including reordered cards", () => {
+    const path = tempDbPath();
+    const old = makeStore(path);
+    const { task, ws } = seed(old);
+    const other = old.createTask({ title: "Other", workspaceId: ws.id });
+    old.db.exec("DELETE FROM schema_migrations WHERE version >= 59");
+    const body = {
+      tasks: [{ key: "a", routeBotDeclined: "old-bot", holderReason: "只改文案" }, { key: "b" }],
+      created: [{ key: "b", taskId: other.id }, { key: "a", taskId: task.id }],
+    };
+    old.db.prepare("INSERT INTO task_plans (id, state, created_at, body) VALUES (?, ?, ?, ?)").run("old", "accepted", task.createdAt, JSON.stringify(body));
+    open.pop()!.close();
+    const migrated = makeStore(path);
+    expect(migrated.getTask(task.id)?.holderReason).toBe("只改文案");
+    expect(migrated.getTask(other.id)?.holderReason).toBeUndefined();
+  });
+
+  it("stops queued 协作流程 stages and drops the flow tables when reopening a v57 database", () => {
+    const path = tempDbPath();
+    const old = makeStore(path);
+    old.db.exec(`DELETE FROM schema_migrations WHERE version >= 58; ${MIGRATIONS[56] as string}`);
+    expect(old.schemaVersion()).toBe(57);
+    const { main } = seed(old);
+    old.db.exec("INSERT INTO studio_bots (id, name_key, data) VALUES ('bot-flow', 'flow-fixture', '{}')");
+    old.db.exec("INSERT INTO studio_bot_flows (id, name_key, data) VALUES ('flow-1', '修缺陷', '{}')");
+    const request = (id: string, delivered: number, extra: Record<string, unknown>) => old.db.prepare("INSERT INTO studio_bot_requests (id, bot_id, session_id, created_at, data, delivered) VALUES (?, 'bot-flow', ?, '2026-12-10T00:00:00.000Z', ?, ?)")
+      .run(id, delivered ? main.id : null, JSON.stringify({ id, botId: "bot-flow", status: "queued", ...extra }), delivered);
+    const flow = { runId: "run-1", title: "修缺陷", heading: "协作流程「修缺陷」· 开发" };
+    request("never-sent", 0, { flow });
+    request("held", 1, { flow, sessionId: main.id });
+    request("running", 1, { flow, sessionId: main.id });
+    request("plain", 0, {});
+    const base = { sessionId: main.id, createdAt: "2026-12-10T00:00:00.000Z", type: "user" as const };
+    old.appendItem({ ...base, id: "bot-request:held", text: "开发阶段", delivery: "held", afterTurn: true });
+    old.appendItem({ ...base, id: "bot-request:running", text: "已经发出" });
+    open.pop()!.close();
+
+    const migrated = makeStore(path);
+    expect(migrated.schemaVersion()).toBe(MIGRATIONS.length);
+    expect(migrated.db.prepare("SELECT name FROM sqlite_master WHERE name LIKE 'studio_bot_flow%'").all()).toEqual([]);
+    const row = (id: string) => migrated.db.prepare("SELECT delivered, json_extract(data, '$.status') AS status FROM studio_bot_requests WHERE id = ?").get(id);
+    // Never put into a chat: stopped here, so startup recovery does not deliver it as an ordinary request.
+    expect(row("never-sent")).toEqual({ delivered: 1, status: "stopped" });
+    // Queued in a chat: cancelled like a deleted queued message; the request settles as stopped when next read.
+    expect(migrated.getItem("bot-request:held")).toMatchObject({ delivery: "expired", queueCancelled: true, deliveryReason: "协作流程已删除" });
+    // Already sent, and requests from other features: untouched.
+    expect(migrated.getItem("bot-request:running")).not.toHaveProperty("queueCancelled");
+    expect(row("plain")).toEqual({ delivered: 0, status: "queued" });
+  });
+
   it("recovers pending Plane intakes and only the current outstanding feedback from v48", () => {
     const path = tempDbPath();
     const old = makeStore(path);
@@ -242,6 +292,44 @@ describe("Store", () => {
       { bot_id: "dolphin", generation: 2, ended_at: null, snapshot: "{}" },
     ]);
     expect(reopened.db.prepare("SELECT task_id FROM studio_bot_lead_terms WHERE bot_id = 'whale' AND ended_at IS NULL").all()).toEqual([{ task_id: second.id }]);
+  });
+
+  it("projects the card holder from older executor records and a lead's current term without a migration (Bot 持卡, 2026-12-11)", () => {
+    const store = makeStore();
+    const { ws, task } = seed(store);
+    const bot = { id: "bot-ui", name: "UI 助手", profileId: "p", avatar: null };
+    store.setKv(`bots.taskExecutor:${task.id}`, JSON.stringify({ bot, profileId: "p", options: {}, prompt: "", skills: [] }));
+    const worker = store.getTask(task.id)!;
+    expect(worker).toMatchObject({ executorBot: bot, holderBot: bot, holderSource: "person", holderGeneration: 1 });
+    expect(worker.holderReason).toBeUndefined();
+    expect(worker.modelOverride).toBeUndefined();
+    const override = { from: { profileId: "p", model: null }, to: { profileId: "q", model: "m" }, at: "2026-12-11T00:00:00Z" };
+    store.setKv(`bots.taskExecutor:${task.id}`, JSON.stringify({ bot, source: "route", reason: "更熟悉动画", generation: 3, modelOverride: override, profileId: "p", options: {}, prompt: "", skills: [] }));
+    expect(store.getTask(task.id)).toMatchObject({ holderBot: bot, holderSource: "route", holderReason: "更熟悉动画", holderGeneration: 3, modelOverride: override });
+
+    // A lead card is held by its current term only; the executor record stays as it was and does not make it a holder.
+    const lead = store.createTask({ title: "主控", workspaceId: ws.id, lead: true });
+    store.setKv(`bots.taskExecutor:${lead.id}`, JSON.stringify({ bot, profileId: "p", options: {}, prompt: "", skills: [] }));
+    expect(store.getTask(lead.id)).toMatchObject({ executorBot: bot });
+    expect(store.getTask(lead.id)?.holderBot).toBeUndefined();
+    store.db.prepare("INSERT INTO studio_bots (id, name_key, data) VALUES (?, ?, '{}')").run("whale", "whale");
+    const appoint = store.db.prepare("INSERT INTO studio_bot_lead_terms (id, task_id, bot_id, generation, snapshot, source, handoff, started_at) VALUES (?, ?, 'whale', ?, ?, ?, '', '2026-12-11T00:00:00Z')");
+    const snapshot = JSON.stringify({ name: "小鲸鱼", avatar: "whale.png", profileId: "q" });
+    appoint.run("term-1", lead.id, 1, snapshot, JSON.stringify({ kind: "plane", jobId: "job" }));
+    expect(store.getTask(lead.id)).toMatchObject({ holderBot: { id: "whale", name: "小鲸鱼", profileId: "q", avatar: "whale.png" }, holderSource: "intake", holderGeneration: 1, executorBot: bot });
+    expect(store.listTasks().filter((t) => t.id === lead.id)).toHaveLength(1);
+    store.db.prepare("UPDATE studio_bot_lead_terms SET ended_at = '2026-12-11T01:00:00Z' WHERE id = 'term-1'").run();
+    appoint.run("term-2", lead.id, 2, snapshot, JSON.stringify({ kind: "task-plan", planId: "plan", taskKey: "t1" }));
+    expect(store.getTask(lead.id)).toMatchObject({ holderSource: "lead", holderGeneration: 2 });
+    expect(store.listTasks().filter((t) => t.id === lead.id)).toHaveLength(1);
+    store.db.prepare("UPDATE studio_bot_lead_terms SET ended_at = '2026-12-11T02:00:00Z' WHERE id = 'term-2'").run();
+    appoint.run("term-3", lead.id, 3, snapshot, JSON.stringify({ kind: "user-message", sessionId: "s", messageId: "m" }));
+    expect(store.getTask(lead.id)).toMatchObject({ holderSource: "person", holderGeneration: 3 });
+    store.db.prepare("UPDATE studio_bot_lead_terms SET ended_at = '2026-12-11T03:00:00Z' WHERE id = 'term-3'").run();
+    const ended = store.getTask(lead.id)!;
+    expect(ended.holderBot).toBeUndefined();
+    expect(ended.holderSource).toBeUndefined();
+    expect(ended.executorBot).toEqual(bot);
   });
 
   it("migrates the reserved #43 terms and keeps historical session attribution", () => {

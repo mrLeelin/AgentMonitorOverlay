@@ -1,0 +1,1180 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AMO Studio · Bot 持卡原型</title>
+  <link rel="icon" href="data:,">
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #101319; --panel: #171c25; --raised: #1d2430; --border: #303949;
+      --muted: #a1acbd; --text: #e9edf4; --accent: #a9c4ff; --accent-bg: #233651;
+      --green: #a3dfbf; --green-bg: #1a3028; --amber: #f0c060; --amber-bg: #2e2210;
+      --red: #f47070; --red-bg: #3b1a1a; --primary: #a9c4ff;
+    }
+    [data-theme=light] {
+      color-scheme: light;
+      --bg: #f4f6f2; --panel: #fff; --raised: #f0f2ef; --border: #d0d8d0;
+      --muted: #53665c; --text: #20302b; --accent: #215d49; --accent-bg: #e0ede8;
+      --green: #2a7a5a; --green-bg: #e0f4ec; --amber: #895612; --amber-bg: #fdf3e0;
+      --red: #c03030; --red-bg: #fce8e8; --primary: #215d49;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.55 'Segoe UI','Microsoft YaHei',sans-serif; }
+    button, input, select, textarea { font: inherit; color: inherit; }
+    button { cursor: pointer; }
+    h1,h2,h3,h4,p { margin: 0; }
+    /* ── Layout ── */
+    .app-top {
+      display: flex; align-items: center; gap: 10px; padding: 10px 20px;
+      background: var(--panel); border-bottom: 1px solid var(--border);
+      flex-wrap: wrap;
+    }
+    .brand { font-weight: 700; margin-right: 4px; }
+    .brand small { font-weight: 400; color: var(--muted); margin-left: 8px; }
+    .tab-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; flex: 1; }
+    .tab-btn {
+      padding: 5px 12px; border: 1px solid transparent; border-radius: 6px;
+      background: transparent; color: var(--muted); font-size: 13px;
+    }
+    .tab-btn:hover { color: var(--text); background: var(--raised); }
+    .tab-btn[aria-selected=true] { background: var(--accent-bg); border-color: color-mix(in srgb, var(--accent) 50%, transparent); color: var(--accent); font-weight: 600; }
+    .theme-btn {
+      margin-left: auto; padding: 5px 10px; border: 1px solid var(--border); border-radius: 6px;
+      background: var(--raised); color: var(--muted); font-size: 12px; white-space: nowrap;
+    }
+    .screen { display: none; padding: 20px; max-width: 1100px; margin: 0 auto; }
+    .screen.active { display: block; }
+    .screen-note {
+      margin-bottom: 16px; padding: 8px 12px; background: var(--accent-bg);
+      border-left: 3px solid var(--accent); border-radius: 0 6px 6px 0;
+      color: var(--muted); font-size: 13px;
+    }
+    /* ── Common components ── */
+    .card {
+      background: var(--panel); border: 1px solid var(--border); border-radius: 10px; overflow: hidden;
+    }
+    .card-head {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 12px 16px; border-bottom: 1px solid var(--border);
+    }
+    .card-body { padding: 16px; }
+    .btn {
+      display: inline-flex; align-items: center; gap: 5px;
+      padding: 6px 12px; border: 1px solid var(--border); border-radius: 7px;
+      background: var(--raised); color: var(--text); font-size: 13px;
+    }
+    .btn:hover { border-color: var(--accent); }
+    .btn-primary {
+      background: var(--accent); border-color: var(--accent);
+      color: #12213a; font-weight: 700;
+    }
+    [data-theme=light] .btn-primary { color: #fff; }
+    .btn-primary:hover { opacity: .9; }
+    .btn-ghost { background: transparent; border-color: transparent; color: var(--muted); padding: 4px 8px; border-radius: 5px; }
+    .btn-ghost:hover { background: var(--raised); color: var(--text); }
+    .chip {
+      display: inline-flex; align-items: center; gap: 5px;
+      padding: 3px 9px; border: 1px solid var(--border); border-radius: 5px;
+      background: var(--raised); font-size: 12px; color: var(--text); cursor: grab;
+    }
+    .chip:active { cursor: grabbing; }
+    .tag {
+      display: inline-flex; align-items: center; gap: 4px;
+      padding: 2px 7px; border-radius: 4px; font-size: 11px; font-weight: 500;
+    }
+    .tag-green { background: var(--green-bg); color: var(--green); }
+    .tag-amber { background: var(--amber-bg); color: var(--amber); }
+    .tag-red { background: var(--red-bg); color: var(--red); }
+    .tag-muted { background: var(--raised); color: var(--muted); }
+    .sep { width: 1px; height: 16px; background: var(--border); flex: none; }
+    .row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .col { display: flex; flex-direction: column; gap: 6px; }
+    .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 12px; }
+    .grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 12px; }
+    @media(max-width:720px) { .grid-2,.grid-3 { grid-template-columns: 1fr; } }
+    .avatar {
+      display: inline-flex; align-items: center; justify-content: center;
+      width: 24px; height: 24px; border-radius: 50%;
+      background: var(--accent-bg); color: var(--accent); font-size: 11px; font-weight: 700; flex: none;
+    }
+    .avatar-lg { width: 36px; height: 36px; font-size: 14px; }
+    .muted { color: var(--muted); }
+    .small { font-size: 12px; }
+    .mono { font: 12px Consolas, monospace; }
+    /* ── Tooltip ── */
+    [data-tip] { position: relative; }
+    [data-tip]:hover::after {
+      content: attr(data-tip); position: absolute; bottom: calc(100% + 6px); left: 50%; transform: translateX(-50%);
+      white-space: nowrap; padding: 5px 9px; border-radius: 6px;
+      background: #111827; color: #e9edf4; font-size: 12px; pointer-events: none;
+      border: 1px solid #374151; z-index: 20;
+    }
+    /* ── Screen 1: Routing Groups ── */
+    .rg-pool { padding: 12px 16px; background: var(--panel); border: 1px solid var(--border); border-radius: 10px; margin-bottom: 16px; }
+    .rg-pool-title { font-size: 13px; font-weight: 600; margin-bottom: 10px; color: var(--muted); }
+    .rg-pool-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+    .rg-lanes { display: grid; grid-template-columns: 1fr 1fr 2fr; gap: 12px; align-items: start; }
+    @media(max-width:800px) { .rg-lanes { grid-template-columns: 1fr; } }
+    .rg-lane {
+      border: 1px solid var(--border); border-radius: 10px; background: var(--panel);
+      transition: border-color .15s, background .15s;
+    }
+    .rg-lane.drag-over { border-color: var(--accent); background: var(--accent-bg); }
+    .rg-lane-head { padding: 12px 14px 10px; border-bottom: 1px solid var(--border); }
+    .rg-lane-name { font-size: 13px; font-weight: 650; display: flex; align-items: center; gap: 7px; }
+    .rg-lane-sub { font-size: 11.5px; color: var(--muted); margin-top: 3px; }
+    .rg-lane-body { padding: 10px 10px 12px; display: flex; flex-direction: column; gap: 6px; min-height: 60px; }
+    .rg-row {
+      display: flex; align-items: center; gap: 7px; padding: 7px 9px;
+      border: 1px solid var(--border); border-radius: 7px; background: var(--raised);
+      font-size: 13px;
+    }
+    /* Bot row: two-line layout so nothing gets truncated */
+    .rg-row.bot-row { flex-direction: column; align-items: stretch; gap: 5px; }
+    .rg-bot-top { display: flex; align-items: center; gap: 6px; flex-wrap: nowrap; min-width: 0; }
+    .rg-bot-top .chip { flex: none; }
+    .rg-bot-top .rg-arrow { flex: none; }
+    .rg-bot-name { font-size: 13px; font-weight: 500; white-space: nowrap; }
+    .rg-bot-model { color: var(--muted); font-size: 11.5px; white-space: nowrap; }
+    .rg-bot-bottom { display: flex; align-items: center; gap: 6px; }
+    .rg-bot-bottom-label { font-size: 11.5px; color: var(--muted); white-space: nowrap; flex: none; }
+    .rg-row.unavail { border-color: var(--red); background: var(--red-bg); }
+    .rg-row-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .rg-arrow { color: var(--muted); font-size: 11px; flex: none; }
+    .rg-bot-select { font-size: 12px; padding: 2px 6px; border: 1px solid var(--border); border-radius: 5px; background: var(--raised); flex: 1; max-width: none; }
+    .rg-fallback { padding: 2px 6px; border: 1px solid var(--border); border-radius: 4px; font-size: 11px; color: var(--accent); background: var(--accent-bg); cursor: pointer; }
+    .rg-unavail-msg { font-size: 12px; color: var(--red); font-weight: 500; }
+    .rg-empty-drop {
+      padding: 14px 10px; border: 1.5px dashed var(--border); border-radius: 7px;
+      text-align: center; color: var(--muted); font-size: 12px;
+    }
+    /* ── Screen 2: Holder Tags ── */
+    .holder-demo { display: flex; flex-wrap: wrap; gap: 16px; }
+    .holder-case { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; min-width: 200px; }
+    .holder-case h4 { font-size: 12px; color: var(--muted); margin-bottom: 10px; font-weight: 500; }
+    .holder-tag {
+      display: inline-flex; align-items: center; gap: 5px;
+      padding: 3px 9px; border: 1px solid var(--border); border-radius: 6px;
+      background: var(--raised); font-size: 13px; cursor: pointer;
+      position: relative;
+    }
+    .holder-tag:hover { border-color: var(--accent); }
+    .holder-tag .ht-icon { font-size: 14px; }
+    .holder-tag .ht-name { font-weight: 600; }
+    .holder-tag .ht-sep { color: var(--muted); }
+    .holder-tag .ht-model { color: var(--muted); font-size: 12px; }
+    .holder-tag .ht-override { font-size: 11px; color: var(--amber); }
+    .holder-tag .ht-reason-icon { font-size: 11px; color: var(--muted); }
+    .holder-tag.switching { border-color: var(--amber); background: var(--amber-bg); }
+    .holder-menu {
+      position: absolute; top: calc(100% + 4px); left: 0; z-index: 10;
+      background: var(--panel); border: 1px solid var(--border); border-radius: 8px;
+      padding: 5px; min-width: 170px; box-shadow: 0 6px 20px #0009;
+    }
+    .holder-menu button {
+      display: block; width: 100%; padding: 7px 10px; border: none; border-radius: 5px;
+      background: transparent; text-align: left; font-size: 13px; color: var(--text);
+    }
+    .holder-menu button:hover { background: var(--raised); }
+    .holder-menu button.danger { color: var(--red); }
+    .holder-menu .menu-sep { height: 1px; background: var(--border); margin: 4px 0; }
+    /* ── Screen 3: New Task ── */
+    .nt-frame { max-width: 680px; }
+    .nt-title { font-size: 15px; font-weight: 650; margin-bottom: 16px; }
+    .nt-field { margin-bottom: 14px; }
+    .nt-label { font-size: 12px; color: var(--muted); margin-bottom: 5px; }
+    .nt-input {
+      width: 100%; padding: 8px 10px; border: 1px solid var(--border); border-radius: 7px;
+      background: var(--raised); color: var(--text); font: inherit; font-size: 14px;
+    }
+    .nt-input:focus { outline: 2px solid var(--accent); border-color: transparent; }
+    .nt-bot-row {
+      display: flex; align-items: center; gap: 10px; padding: 10px 12px;
+      border: 1px solid var(--border); border-radius: 8px; background: var(--raised);
+    }
+    .nt-bot-info { flex: 1; }
+    .nt-bot-name { font-weight: 600; font-size: 13px; }
+    .nt-bot-model { font-size: 12px; color: var(--muted); }
+    .nt-model-row {
+      display: flex; align-items: center; gap: 8px; padding: 8px 10px;
+      border: 1px solid var(--border); border-radius: 8px; background: var(--raised);
+    }
+    .nt-model-fixed { flex: 1; color: var(--muted); font-size: 13px; font-style: italic; }
+    .nt-model-override { font-size: 12px; padding: 3px 8px; border: 1px solid var(--border); border-radius: 5px; background: var(--panel); color: var(--muted); }
+    /* 紧凑分段按钮替代大卡片 */
+    .nt-role-seg { display: inline-flex; border: 1px solid var(--border); border-radius: 7px; overflow: hidden; }
+    .nt-role-seg-btn {
+      padding: 7px 18px; border: none; background: var(--raised); color: var(--muted);
+      font-size: 13px; cursor: pointer; border-right: 1px solid var(--border);
+    }
+    .nt-role-seg-btn:last-child { border-right: none; }
+    .nt-role-seg-btn.selected { background: var(--accent-bg); color: var(--accent); font-weight: 600; }
+    .nt-role-seg-btn:hover:not(.selected) { color: var(--text); background: color-mix(in srgb, var(--raised) 60%, var(--accent-bg)); }
+    /* ── Screen 4: Change Holder Dialog ── */
+    .chd-frame { max-width: 560px; background: var(--panel); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }
+    .chd-head { padding: 16px 18px 14px; border-bottom: 1px solid var(--border); }
+    .chd-title { font-size: 16px; font-weight: 650; }
+    .chd-sub { font-size: 12px; color: var(--muted); margin-top: 3px; }
+    .chd-list { padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; max-height: 400px; overflow-y: auto; }
+    .chd-item {
+      display: flex; align-items: flex-start; gap: 10px; padding: 10px 11px;
+      border: 1px solid var(--border); border-radius: 8px; background: var(--raised);
+      cursor: pointer;
+    }
+    .chd-item:hover:not(.disabled) { border-color: var(--accent); background: var(--accent-bg); }
+    .chd-item.disabled { opacity: .55; cursor: default; }
+    .chd-item.selected { border-color: var(--accent); background: var(--accent-bg); }
+    .chd-item-info { flex: 1; min-width: 0; }
+    .chd-item-name { font-size: 13px; font-weight: 650; display: flex; align-items: center; gap: 6px; }
+    .chd-item-meta { font-size: 11.5px; color: var(--muted); margin-top: 2px; }
+    .chd-item-reason { font-size: 11.5px; color: var(--red); margin-top: 3px; }
+    .chd-badges { display: flex; gap: 4px; flex-wrap: wrap; margin-top: 4px; }
+    .chd-stats { display: flex; gap: 10px; font-size: 11px; color: var(--muted); margin-top: 4px; }
+    .chd-stats .ok { color: var(--green); }
+    .chd-stats .bad { color: var(--red); }
+    /* 换人理由文本框 */
+    .chd-reason { padding: 10px 12px 12px; border-top: 1px solid var(--border); }
+    .chd-reason-input {
+      width: 100%; padding: 7px 10px; border: 1px solid var(--border); border-radius: 7px;
+      background: var(--raised); color: var(--text); font: inherit; font-size: 13px;
+      resize: vertical; min-height: 56px;
+    }
+    .chd-reason-input:focus { outline: 2px solid var(--accent); border-color: transparent; }
+    .chd-reason-note { font-size: 11.5px; color: var(--muted); margin-top: 5px; }
+    .chd-foot { padding: 12px 16px; border-top: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+    /* ── Screen 5: Topic Proposal ── */
+    .tp-chat { max-width: 680px; }
+    .tp-bubble {
+      background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+      padding: 14px 16px; margin-bottom: 10px;
+    }
+    .tp-bubble.user { background: var(--accent-bg); border-color: color-mix(in srgb, var(--accent) 40%, transparent); margin-left: 60px; }
+    .tp-sender { font-size: 12px; color: var(--muted); margin-bottom: 6px; display: flex; align-items: center; gap: 7px; }
+    .tp-proposal-card {
+      margin-top: 12px; padding: 14px 15px;
+      border: 1.5px solid color-mix(in srgb, var(--accent) 55%, transparent);
+      border-radius: 9px; background: var(--accent-bg);
+    }
+    .tp-proposal-title { font-size: 14px; font-weight: 650; margin-bottom: 10px; display: flex; align-items: center; gap: 7px; }
+    .tp-proposal-row { display: flex; gap: 8px; margin-bottom: 6px; font-size: 13px; }
+    .tp-proposal-key { color: var(--muted); flex: none; width: 68px; }
+    .tp-proposal-val { color: var(--text); }
+    .tp-proposal-btns { display: flex; gap: 8px; margin-top: 12px; }
+    .tp-proposal-link {
+      display: inline-flex; align-items: center; gap: 5px; margin-top: 12px;
+      padding: 6px 10px; border: 1px solid var(--border); border-radius: 6px;
+      background: var(--raised); font-size: 13px; color: var(--accent);
+    }
+    .tp-proposal-expired {
+      margin-top: 12px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px;
+      background: var(--raised); font-size: 13px; color: var(--muted); text-decoration: line-through;
+    }
+    .tp-state-tabs { display: flex; gap: 6px; margin-bottom: 14px; flex-wrap: wrap; }
+    /* ── Screen 6: Bot Home ── */
+    .bh-layout { display: grid; grid-template-columns: 190px minmax(0,1fr); gap: 14px; align-items: start; }
+    @media(max-width:700px) { .bh-layout { grid-template-columns: 1fr; } }
+    .bh-nav { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 12px; }
+    .bh-nav-item {
+      display: flex; align-items: center; gap: 7px; padding: 7px 9px; border-radius: 6px;
+      cursor: pointer; font-size: 13px; color: var(--muted);
+    }
+    .bh-nav-item:hover { background: var(--raised); color: var(--text); }
+    .bh-nav-item.active { background: var(--accent-bg); color: var(--accent); }
+    .bh-panel { display: none; }
+    .bh-panel.active { display: flex; flex-direction: column; gap: 14px; }
+    .bh-section { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }
+    .bh-section-head { padding: 11px 15px; border-bottom: 1px solid var(--border); font-size: 14px; font-weight: 650; display: flex; align-items: center; justify-content: space-between; }
+    .bh-section-body { padding: 12px 15px; }
+    .bh-project-group { margin-bottom: 12px; }
+    .bh-project-label { font-size: 11.5px; color: var(--muted); font-weight: 600; margin-bottom: 6px; text-transform: uppercase; letter-spacing: .04em; }
+    .bh-card-row {
+      display: flex; align-items: center; gap: 8px; padding: 7px 9px;
+      border: 1px solid var(--border); border-radius: 7px; background: var(--raised);
+      margin-bottom: 5px; cursor: pointer; font-size: 13px;
+    }
+    .bh-card-row:hover { border-color: var(--accent); }
+    .bh-card-status { margin-left: auto; }
+    .bh-exp-row {
+      display: flex; align-items: flex-start; gap: 10px; padding: 9px 11px;
+      border: 1px solid var(--border); border-radius: 7px; background: var(--raised); margin-bottom: 6px;
+    }
+    .bh-exp-text { flex: 1; font-size: 13px; line-height: 1.6; }
+    .bh-exp-source { font-size: 11.5px; color: var(--muted); margin-top: 5px; }
+    .bh-exp-actions { display: flex; gap: 6px; flex: none; }
+    .bh-files-tabs { display: flex; gap: 6px; margin-bottom: 12px; }
+    .bh-files-tab { padding: 5px 11px; border: 1px solid var(--border); border-radius: 6px; background: transparent; color: var(--muted); font-size: 13px; }
+    .bh-files-tab.active { background: var(--accent-bg); border-color: color-mix(in srgb, var(--accent) 50%, transparent); color: var(--accent); }
+    .bh-note-proj { font-size: 12px; color: var(--muted); font-weight: 600; margin-bottom: 8px; display: flex; align-items: center; gap: 8px; }
+    .bh-note-body {
+      padding: 10px 12px; border: 1px solid var(--border); border-radius: 7px;
+      background: var(--raised); font-size: 13px; line-height: 1.7; color: var(--text);
+      white-space: pre-wrap; min-height: 100px;
+    }
+    /* ── Screen 7: Project Settings ── */
+    .ps-frame { max-width: 680px; }
+    .ps-section { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; overflow: hidden; margin-bottom: 14px; }
+    .ps-section-head { padding: 12px 16px; border-bottom: 1px solid var(--border); font-size: 14px; font-weight: 650; }
+    .ps-field { padding: 14px 16px; border-bottom: 1px solid var(--border); display: flex; align-items: flex-start; gap: 14px; }
+    .ps-field:last-child { border-bottom: none; }
+    .ps-field-label { width: 160px; flex: none; }
+    .ps-field-label strong { display: block; font-size: 13px; }
+    .ps-field-label span { font-size: 12px; color: var(--muted); }
+    .ps-field-control { flex: 1; }
+    .ps-bots-list { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+    .ps-bot-chip {
+      display: flex; align-items: center; gap: 7px; padding: 5px 10px;
+      border: 1.5px solid var(--border); border-radius: 7px; background: var(--raised);
+      font-size: 13px; cursor: pointer;
+    }
+    .ps-bot-chip:hover { border-color: var(--accent); }
+    .ps-bot-chip.selected { border-color: var(--accent); background: var(--accent-bg); color: var(--accent); }
+    .ps-hint { font-size: 12px; color: var(--muted); margin-top: 8px; }
+    .ps-add-btn { font-size: 13px; padding: 5px 10px; border: 1px dashed var(--border); border-radius: 6px; background: transparent; color: var(--muted); }
+    .ps-add-btn:hover { border-color: var(--accent); color: var(--accent); background: var(--accent-bg); }
+  </style>
+</head>
+<body>
+<header class="app-top">
+  <span class="brand">AMO Studio <small>Bot 持卡原型</small></span>
+  <nav class="tab-bar" id="tabBar">
+    <button class="tab-btn" data-tab="1" aria-selected="true">1 · 派工组</button>
+    <button class="tab-btn" data-tab="2">2 · 持卡人标签</button>
+    <button class="tab-btn" data-tab="3">3 · 新建任务</button>
+    <button class="tab-btn" data-tab="4">4 · 换持卡人</button>
+    <button class="tab-btn" data-tab="5">5 · 开专题提案</button>
+    <button class="tab-btn" data-tab="6">6 · Bot 首页</button>
+    <button class="tab-btn" data-tab="7">7 · 工程设置</button>
+  </nav>
+  <button class="theme-btn" id="themeBtn">☀ 浅色</button>
+</header>
+
+<!-- ═══════════════════════════════════════════════════════════
+     Screen 1: 设置 → 主控派工组
+     对应方案「派工组路线的归属」「模型从哪来」
+     ═══════════════════════════════════════════════════════════ -->
+<section class="screen active" id="screen-1">
+  <p class="screen-note">设置 → 主控派工组：现有「行为池 + 模型列」旁边新增「交给 Bot」列。每个行为在全组内只能放一处（移动即迁移）。兜底路线只能在模型列，Bot 列无兜底按钮。Bot 停用时对应行变红。</p>
+
+  <div class="rg-pool">
+    <div class="rg-pool-title">公用行为池 <span class="muted small">— 拖入下方某列后生效</span></div>
+    <div class="rg-pool-chips" id="poolChips">
+      <div class="chip" draggable="true" data-id="arch">🗂 架构拆解</div>
+      <div class="chip" draggable="true" data-id="debug">🔍 疑难排错</div>
+      <div class="chip" draggable="true" data-id="query">📖 查资料</div>
+      <div class="chip" draggable="true" data-id="test">🧪 补单测</div>
+    </div>
+  </div>
+
+  <div class="rg-lanes">
+    <!-- Lane 1: Claude Opus 高思考 -->
+    <div class="rg-lane" id="lane-claude" data-lane="claude">
+      <div class="rg-lane-head">
+        <div class="rg-lane-name">
+          <span style="width:10px;height:10px;border-radius:50%;background:#a9c4ff;display:inline-block;flex:none;"></span>
+          Claude Opus 高思考
+        </div>
+        <div class="rg-lane-sub">渠道：Claude · 型号：claude-opus-4-5</div>
+      </div>
+      <div class="rg-lane-body" id="body-claude">
+        <div class="rg-row" draggable="true" data-id="arch">
+          <span class="chip" style="cursor:grab">🗂 架构拆解</span>
+        </div>
+        <div class="rg-row" draggable="true" data-id="debug">
+          <span class="chip" style="cursor:grab">🔍 疑难排错</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Lane 2: Codex (兜底) -->
+    <div class="rg-lane" id="lane-codex" data-lane="codex">
+      <div class="rg-lane-head">
+        <div class="rg-lane-name">
+          <span style="width:10px;height:10px;border-radius:50%;background:#a3dfbf;display:inline-block;flex:none;"></span>
+          Codex
+          <span class="tag tag-amber" style="font-size:11px;padding:1px 6px;">兜底</span>
+        </div>
+        <div class="rg-lane-sub">渠道：Codex · 型号：codex-default</div>
+      </div>
+      <div class="rg-lane-body" id="body-codex">
+        <div class="rg-row" draggable="true" data-id="fix">
+          <span class="chip" style="cursor:grab">🔧 常规修复</span>
+        </div>
+        <div class="rg-row" draggable="true" data-id="test-codex">
+          <span class="chip" style="cursor:grab">🧪 补单测</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Lane 3: Bot 列 (new) -->
+    <div class="rg-lane" id="lane-bot" data-lane="bot" style="border-color:color-mix(in srgb, var(--accent) 55%, transparent);">
+      <div class="rg-lane-head" style="border-bottom-color:color-mix(in srgb, var(--accent) 30%, transparent);">
+        <div class="rg-lane-name">
+          🤖 交给 Bot
+          <span class="tag tag-muted" style="font-size:11px;padding:1px 6px;">3 条路线</span>
+        </div>
+        <div class="rg-lane-sub" style="color:var(--accent);opacity:.7;">路线指向 Bot 后由 Bot 强制持卡，主控换人须填理由</div>
+      </div>
+      <div class="rg-lane-body" id="body-bot">
+
+        <!-- Bot row: 复杂 UI 实现 → UI 助手（两行布局） -->
+        <div class="rg-row bot-row" draggable="true">
+          <div class="rg-bot-top">
+            <span class="chip" style="cursor:grab;font-size:12px;">复杂 UI 实现</span>
+            <span class="rg-arrow">→</span>
+            <span class="avatar" style="background:#2d3b66;color:#8aaef8;">UI</span>
+            <span class="rg-bot-name">UI 助手</span>
+            <span class="rg-bot-model">· Claude</span>
+          </div>
+          <div class="rg-bot-bottom">
+            <span class="rg-bot-bottom-label">更换 Bot：</span>
+            <select class="rg-bot-select" title="更换 Bot">
+              <option selected>UI 助手</option>
+              <option>动画 Bot</option>
+              <option>Unity 验收员</option>
+            </select>
+          </div>
+        </div>
+
+        <!-- Bot row: 动画调优 → 动画 Bot（两行布局） -->
+        <div class="rg-row bot-row" draggable="true">
+          <div class="rg-bot-top">
+            <span class="chip" style="cursor:grab;font-size:12px;">动画调优</span>
+            <span class="rg-arrow">→</span>
+            <span class="avatar" style="background:#2d4030;color:#7ecfa0;">动</span>
+            <span class="rg-bot-name">动画 Bot</span>
+            <span class="rg-bot-model">· Claude</span>
+          </div>
+          <div class="rg-bot-bottom">
+            <span class="rg-bot-bottom-label">更换 Bot：</span>
+            <select class="rg-bot-select" title="更换 Bot">
+              <option>UI 助手</option>
+              <option selected>动画 Bot</option>
+              <option>Unity 验收员</option>
+            </select>
+          </div>
+        </div>
+
+        <!-- Bot row: PlayMode 验证 → Unity 验收员（Codex）— Bot 停用，标红 -->
+        <div class="rg-row bot-row unavail" draggable="true" data-tip="Bot 已停用，派工时会报错">
+          <div class="rg-bot-top">
+            <span class="chip" style="cursor:grab;font-size:12px;opacity:.7;">PlayMode 验证</span>
+            <span class="rg-arrow">→</span>
+            <span class="avatar" style="background:#3b2222;color:#f47070;opacity:.7;">验</span>
+            <span style="font-size:13px;text-decoration:line-through;opacity:.6;">Unity 验收员</span>
+            <span class="rg-bot-model" style="opacity:.6;">· Codex</span>
+          </div>
+          <div class="rg-bot-bottom">
+            <span class="rg-unavail-msg">⚠ Bot 不可用，派工会失败</span>
+          </div>
+        </div>
+
+        <!-- Drop zone：说明行为要在公用行为池里新建 -->
+        <div class="rg-empty-drop" id="bot-drop">在公用行为池新建，再拖到这里</div>
+      </div>
+    </div>
+  </div>
+
+  <p class="small muted" style="margin-top:14px;">注：兜底标记（⭐）只能设在模型列，Bot 列无此按钮——Bot 可能被停用，不能作兜底。同一行为在全组只能在一处。</p>
+</section>
+
+<!-- ═══════════════════════════════════════════════════════════
+     Screen 2: 卡片和任务页头的持卡人标签
+     对应方案「模型从哪来」「已有卡换持卡人」
+     ═══════════════════════════════════════════════════════════ -->
+<section class="screen" id="screen-2">
+  <p class="screen-note">画布卡片和任务页头的「模型标签」换成「持卡人标签」。五种状态并排。点标签打开菜单：换持卡人 / 改这张卡的模型 / 取消 Bot。</p>
+
+  <div class="holder-demo" id="holderDemo">
+    <!-- Case 1: 路线指派 -->
+    <div class="holder-case">
+      <h4>路线指派（悬停查看派工组）</h4>
+      <div class="holder-tag" data-tip="派工组「Unity 项目」· 复杂 UI 实现" id="htag-1" onclick="toggleMenu('htag-1')">
+        <span class="ht-icon">🤖</span>
+        <span class="ht-name">UI 助手</span>
+        <span class="ht-sep">·</span>
+        <span class="ht-model">Claude Opus</span>
+        <div class="holder-menu" id="hmenu-1" hidden>
+          <button onclick="event.stopPropagation()">换持卡人…</button>
+          <button onclick="event.stopPropagation()">改这张卡的模型…</button>
+          <div class="menu-sep"></div>
+          <button class="danger" onclick="event.stopPropagation()">取消 Bot</button>
+        </div>
+      </div>
+    </div>
+    <!-- Case 2: 人工改模型 -->
+    <div class="holder-case">
+      <h4>人工改了模型（标注「人工改」）</h4>
+      <div class="holder-tag" id="htag-2" onclick="toggleMenu('htag-2')" data-tip="Bot 仍是 UI 助手，模型由人改为 Codex">
+        <span class="ht-icon">🤖</span>
+        <span class="ht-name">UI 助手</span>
+        <span class="ht-sep">·</span>
+        <span class="ht-model">Codex</span>
+        <span class="ht-override">人工改</span>
+        <div class="holder-menu" id="hmenu-2" hidden>
+          <button onclick="event.stopPropagation()">换持卡人…</button>
+          <button onclick="event.stopPropagation()">改这张卡的模型…</button>
+          <div class="menu-sep"></div>
+          <button class="danger" onclick="event.stopPropagation()">取消 Bot</button>
+        </div>
+      </div>
+    </div>
+    <!-- Case 3: 主控换人带理由 -->
+    <div class="holder-case">
+      <h4>主控换人（有理由，悬停查看）</h4>
+      <div class="holder-tag" id="htag-3" onclick="toggleMenu('htag-3')" data-tip="理由：Unity 验收员对本工程验收记录更多，改派">
+        <span class="ht-icon">🤖</span>
+        <span class="ht-name">Unity 验收员</span>
+        <span class="ht-sep">·</span>
+        <span class="ht-model">Codex</span>
+        <span class="ht-reason-icon" title="主控改派理由">📝</span>
+        <div class="holder-menu" id="hmenu-3" hidden>
+          <button onclick="event.stopPropagation()">换持卡人…</button>
+          <button onclick="event.stopPropagation()">改这张卡的模型…</button>
+          <div class="menu-sep"></div>
+          <button class="danger" onclick="event.stopPropagation()">取消 Bot</button>
+        </div>
+      </div>
+    </div>
+    <!-- Case 4: 切换中 -->
+    <div class="holder-case">
+      <h4>切换中（等当前回合结束）</h4>
+      <div class="holder-tag switching" id="htag-4" onclick="toggleMenu('htag-4')" data-tip="当前回合结束后切换到动画 Bot">
+        <span class="ht-icon">⏳</span>
+        <span style="color:var(--amber);">切换中</span>
+        <span class="rg-arrow">→</span>
+        <span class="ht-icon">🤖</span>
+        <span class="ht-name">动画 Bot</span>
+        <div class="holder-menu" id="hmenu-4" hidden>
+          <button onclick="event.stopPropagation()">取消切换</button>
+        </div>
+      </div>
+    </div>
+    <!-- Case 5: 无 Bot，只有模型 -->
+    <div class="holder-case">
+      <h4>无 Bot，只有模型（同现在）</h4>
+      <div class="holder-tag" id="htag-5" onclick="toggleMenu('htag-5')">
+        <span style="font-size:13px;color:var(--muted);">📐</span>
+        <span>Codex · codex-default</span>
+        <div class="holder-menu" id="hmenu-5" hidden>
+          <button onclick="event.stopPropagation()">换持卡人…</button>
+          <button onclick="event.stopPropagation()">改这张卡的模型…</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <p class="small muted" style="margin-top:16px;">仅人可见「改这张卡的模型」；主控通过 task_plan_propose 换人，无法直接改 Bot 的模型——想换模型就换一个 Bot。</p>
+</section>
+
+<!-- ═══════════════════════════════════════════════════════════
+     Screen 3: 新建任务
+     对应方案「新建任务」「Bot 执行 / Bot 做主控」
+     ═══════════════════════════════════════════════════════════ -->
+<section class="screen" id="screen-3">
+  <p class="screen-note">新建任务：选 Bot 后模型选择器变只读；「Bot 的角色」改为紧凑的分段按钮，不占用额外纵向空间。</p>
+
+  <div class="nt-frame card card-body" style="padding:20px;">
+    <div class="nt-title">新建任务</div>
+
+    <div class="nt-field">
+      <div class="nt-label">任务标题</div>
+      <input class="nt-input" type="text" placeholder="这张卡要完成什么…" value="优化动画过渡效果">
+    </div>
+
+    <div class="nt-field">
+      <div class="nt-label">执行机器人 <span class="muted">（@ 选择）</span></div>
+      <div class="nt-bot-row">
+        <span class="avatar avatar-lg" style="background:#2d4030;color:#7ecfa0;">动</span>
+        <div class="nt-bot-info">
+          <div class="nt-bot-name">动画 Bot</div>
+          <div class="nt-bot-model">擅长 Unity 动画系统、曲线调优、状态机设计</div>
+        </div>
+        <button class="btn-ghost" onclick="this.closest('.nt-bot-row').remove();document.getElementById('nt-model-normal').style.display='flex';document.getElementById('nt-model-fixed-row').style.display='none';">× 移除</button>
+      </div>
+    </div>
+
+    <div class="nt-field">
+      <div class="nt-label">模型</div>
+      <!-- Bot 选中时显示只读行 -->
+      <div class="nt-model-row" id="nt-model-fixed-row">
+        <span class="avatar" style="background:#2d4030;color:#7ecfa0;width:18px;height:18px;font-size:9px;">动</span>
+        <span class="nt-model-fixed">Claude Opus · 高思考（动画 Bot 的模型，跟随 Bot）</span>
+        <button class="nt-model-override" title="只有人可以覆盖模型">改模型</button>
+      </div>
+      <!-- 无 Bot 时显示正常选择器（隐藏） -->
+      <select class="nt-input" id="nt-model-normal" style="display:none;">
+        <option>Claude Opus · 高思考</option>
+        <option>Codex</option>
+      </select>
+    </div>
+
+    <div class="nt-field">
+      <div class="nt-label">Bot 的角色</div>
+      <!-- 紧凑分段按钮，不用大卡片 -->
+      <div class="nt-role-seg" id="roleSegGroup">
+        <button class="nt-role-seg-btn selected" onclick="selectRoleSeg(this)">🏃 Bot 执行</button>
+        <button class="nt-role-seg-btn" onclick="selectRoleSeg(this)">🎯 Bot 做主控</button>
+      </div>
+    </div>
+
+    <div style="display:flex;gap:9px;margin-top:8px;">
+      <button class="btn btn-primary">开始任务</button>
+      <button class="btn">放进待办</button>
+    </div>
+  </div>
+</section>
+
+<!-- ═══════════════════════════════════════════════════════════
+     Screen 4: 换持卡人对话框
+     对应方案「主控怎么选持卡人」「已有卡换持卡人」
+     ═══════════════════════════════════════════════════════════ -->
+<section class="screen" id="screen-4">
+  <p class="screen-note">「换持卡人」对话框：候选列表带验收统计和相关标记；不可选的 Bot 灰掉并写原因；底部「不用 Bot」选项；新增选填「换人理由」文本框。</p>
+
+  <div class="chd-frame">
+    <div class="chd-head">
+      <div class="chd-title">换持卡人</div>
+      <div class="chd-sub">任务：「优化动画过渡效果」· 工程 A</div>
+    </div>
+    <div class="chd-list">
+
+      <!-- Bot 1: 动画 Bot（推荐，有在做同一件事的标记）-->
+      <div class="chd-item selected" onclick="selectHolder(this)">
+        <span class="avatar avatar-lg" style="background:#2d4030;color:#7ecfa0;">动</span>
+        <div class="chd-item-info">
+          <div class="chd-item-name">
+            动画 Bot
+            <span class="tag tag-amber" title="同专题有相关进行中的卡">这件事已经有人在做</span>
+          </div>
+          <div class="chd-item-meta">Claude Opus · 高思考 · 擅长 Unity 动画系统、曲线调优、状态机</div>
+          <div class="chd-badges">
+            <span class="tag tag-muted">手上 2 张卡</span>
+          </div>
+          <div class="chd-stats">
+            <span class="ok">✓ 验收 8 次</span>
+            <span class="bad">✗ 退回 1 次</span>
+            <span>路线：动画调优</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Bot 2: UI 助手（有相关卡但不是同一件事）-->
+      <div class="chd-item" onclick="selectHolder(this)">
+        <span class="avatar avatar-lg" style="background:#2d3b66;color:#8aaef8;">UI</span>
+        <div class="chd-item-info">
+          <div class="chd-item-name">
+            UI 助手
+            <span class="tag tag-muted" title="同工程有别的卡">手上有相关的卡</span>
+          </div>
+          <div class="chd-item-meta">Claude Opus · 高思考 · 专注界面实现和组件设计</div>
+          <div class="chd-badges">
+            <span class="tag tag-muted">手上 1 张卡（工程 A）</span>
+          </div>
+          <div class="chd-stats">
+            <span class="ok">✓ 验收 15 次</span>
+            <span class="bad">✗ 退回 3 次</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Bot 3: Unity 验收员（禁用：管理链上有它自己）-->
+      <div class="chd-item disabled" title="不可选">
+        <span class="avatar avatar-lg" style="background:#1e1e1e;color:#666;">验</span>
+        <div class="chd-item-info">
+          <div class="chd-item-name">Unity 验收员</div>
+          <div class="chd-item-meta">Codex · 专注 PlayMode 测试和验收</div>
+          <div class="chd-item-reason">⚠ 管理链上已是主控，不能持有下级卡</div>
+        </div>
+      </div>
+
+      <!-- Bot 4: 文档 Bot（禁用：不允许接工程 A）-->
+      <div class="chd-item disabled" title="不可选">
+        <span class="avatar avatar-lg" style="background:#1e1e1e;color:#666;">文</span>
+        <div class="chd-item-info">
+          <div class="chd-item-name">文档 Bot</div>
+          <div class="chd-item-meta">Claude Sonnet · 专注文档写作</div>
+          <div class="chd-item-reason">⚠ 工程 A 的「可接卡 Bot」名单未包含此 Bot</div>
+        </div>
+      </div>
+
+      <!-- Bot 5: 高思考 Bot（禁用：渠道不能保持只读权限）-->
+      <div class="chd-item disabled" title="不可选">
+        <span class="avatar avatar-lg" style="background:#1e1e1e;color:#666;">思</span>
+        <div class="chd-item-info">
+          <div class="chd-item-name">高思考 Bot</div>
+          <div class="chd-item-meta">Claude Opus · Max · 适合深度分析</div>
+          <div class="chd-item-reason">⚠ 渠道不能保持这张卡的只读权限</div>
+        </div>
+      </div>
+
+    </div>
+
+    <!-- 换人理由（选填）：在候选列表下、按钮上方 -->
+    <div class="chd-reason">
+      <textarea class="chd-reason-input" placeholder="选填：为什么换人（会显示在卡上）" rows="2"></textarea>
+      <div class="chd-reason-note">主控通过工具换人时必须写理由，你换人可以不写</div>
+    </div>
+
+    <div class="chd-foot">
+      <button class="btn" onclick="selectHolder(null)">不用 Bot，只用模型</button>
+      <div style="display:flex;gap:8px;">
+        <button class="btn">取消</button>
+        <button class="btn btn-primary">确认换人</button>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ═══════════════════════════════════════════════════════════
+     Screen 5: Bot 聊天里的开专题提案
+     对应方案「Bot 自己开专题当主控」「bot_topic_propose」
+     ═══════════════════════════════════════════════════════════ -->
+<section class="screen" id="screen-5">
+  <p class="screen-note">Bot 在聊天里提案「建专题由我当主控」，人确认后建好。展示三种状态：初始提案（有按钮）、已建好（变链接）、已失效（变灰）。</p>
+
+  <div class="tp-state-tabs">
+    <button class="btn" id="tp-tab-pending" onclick="showTpState('pending')" style="background:var(--accent-bg);border-color:var(--accent);color:var(--accent);">初始提案（等待确认）</button>
+    <button class="btn" id="tp-tab-done" onclick="showTpState('done')">已建好（变链接）</button>
+    <button class="btn" id="tp-tab-expired" onclick="showTpState('expired')">已失效（变灰）</button>
+  </div>
+
+  <div class="tp-chat">
+    <!-- User message -->
+    <div class="tp-bubble user">
+      <div class="tp-sender">你</div>
+      帮我把工程 B 的动画系统重构一下，各种状态机和过渡曲线都要整理清楚。
+    </div>
+
+    <!-- Bot response -->
+    <div class="tp-bubble">
+      <div class="tp-sender">
+        <span class="avatar" style="background:#2d4030;color:#7ecfa0;">动</span>
+        动画 Bot
+      </div>
+      <p style="margin:0 0 8px;">这个需求涉及状态机重构、曲线标准化和多个动画控制器，工作量比较大。建议我在工程 B 里建一个专题来系统推进，我来当总主控、拆分子任务、派给合适的执行者。</p>
+
+      <!-- Proposal card: state pending -->
+      <div class="tp-proposal-card" id="tp-state-pending">
+        <div class="tp-proposal-title">
+          🎯 开专题提案
+          <span class="tag tag-amber">等你确认</span>
+        </div>
+        <div class="tp-proposal-row">
+          <span class="tp-proposal-key">专题名</span>
+          <span class="tp-proposal-val">工程 B 动画系统重构</span>
+        </div>
+        <div class="tp-proposal-row">
+          <span class="tp-proposal-key">项目</span>
+          <span class="tp-proposal-val">工程 B（AmoStudio）</span>
+        </div>
+        <div class="tp-proposal-row">
+          <span class="tp-proposal-key">目标</span>
+          <span class="tp-proposal-val">整理状态机、标准化过渡曲线、清理废弃控制器</span>
+        </div>
+        <div class="tp-proposal-row">
+          <span class="tp-proposal-key">执行目录</span>
+          <span class="tp-proposal-val mono">工作树（新建 worktree）</span>
+        </div>
+        <div class="tp-proposal-row" style="align-items:flex-start;">
+          <span class="tp-proposal-key">拆分思路</span>
+          <span class="tp-proposal-val">1. 梳理现有控制器和状态机（只读）<br>2. 重构核心状态机<br>3. 标准化曲线（执行卡，派 Codex）<br>4. 验收和回归测试（派 Unity 验收员）</span>
+        </div>
+        <div class="tp-proposal-btns">
+          <button class="btn btn-primary" onclick="showTpState('done')">同意，开专题</button>
+          <button class="btn" onclick="showTpState('expired')">不用了</button>
+        </div>
+      </div>
+
+      <!-- State: done (link) -->
+      <div id="tp-state-done" style="display:none;">
+        <p style="margin:0 0 8px;color:var(--muted);font-size:13px;">提案已确认，专题已建好。</p>
+        <a class="tp-proposal-link" href="javascript:void(0)">
+          🎯 工程 B 动画系统重构 →
+          <span class="tag tag-green">总主控：动画 Bot</span>
+        </a>
+      </div>
+
+      <!-- State: expired (gray) -->
+      <div id="tp-state-expired" style="display:none;">
+        <div class="tp-proposal-expired">🎯 开专题提案（已取消或失效）— 工程 B 动画系统重构</div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ═══════════════════════════════════════════════════════════
+     Screen 6: Bot 首页
+     对应方案「持有的卡」「待确认经验」「工程笔记」
+     ═══════════════════════════════════════════════════════════ -->
+<section class="screen" id="screen-6">
+  <p class="screen-note">Bot 首页新增「持有的卡」区（按工程分组）和「待确认经验」区；每条经验下方有灰色小字说明来源；「文件」标签增加「工程笔记」子标签。</p>
+
+  <div class="bh-layout">
+    <nav class="bh-nav">
+      <div class="bh-nav-item active" onclick="switchBhPanel('home',this)">🏠 主页</div>
+      <div class="bh-nav-item" onclick="switchBhPanel('files',this)">📁 文件</div>
+      <div class="bh-nav-item" onclick="switchBhPanel('tickets',this)">📋 工单</div>
+    </nav>
+
+    <div>
+      <!-- Panel: Home -->
+      <div class="bh-panel active" id="bh-panel-home">
+
+        <!-- 事项 -->
+        <div class="bh-section">
+          <div class="bh-section-head">事项 <span class="tag tag-amber">2</span></div>
+          <div class="bh-section-body">
+            <div class="bh-card-row">
+              <span class="avatar" style="background:#2d3b66;color:#8aaef8;">📌</span>
+              <span>「动画过渡优化」验收结论：是否写入工程笔记？</span>
+              <span class="bh-card-status"><span class="tag tag-amber">等你决定</span></span>
+            </div>
+            <div class="bh-card-row">
+              <span class="avatar" style="background:#2d4030;color:#7ecfa0;">🔔</span>
+              <span>工程 B 专题：状态机重构 · 等待前置</span>
+              <span class="bh-card-status"><span class="tag tag-muted">等外部</span></span>
+            </div>
+          </div>
+        </div>
+
+        <!-- 持有的卡（新增） -->
+        <div class="bh-section">
+          <div class="bh-section-head">持有的卡 <span class="tag tag-green">4</span></div>
+          <div class="bh-section-body">
+            <div class="bh-project-group">
+              <div class="bh-project-label">工程 A</div>
+              <div class="bh-card-row">
+                <span>🎬 优化动画过渡效果</span>
+                <span class="bh-card-status"><span class="tag tag-green">执行中</span></span>
+              </div>
+              <div class="bh-card-row">
+                <span>🎞 整理 Animator 参数命名</span>
+                <span class="bh-card-status"><span class="tag tag-muted">待开始</span></span>
+              </div>
+            </div>
+            <div class="bh-project-group">
+              <div class="bh-project-label">工程 B</div>
+              <div class="bh-card-row">
+                <span>🏗 状态机重构（主控卡）</span>
+                <span class="bh-card-status"><span class="tag tag-amber">等前置</span></span>
+              </div>
+              <div class="bh-card-row">
+                <span>📐 过渡曲线标准化</span>
+                <span class="bh-card-status"><span class="tag tag-green">执行中</span></span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 待确认经验（新增，每条下方有来源小字） -->
+        <div class="bh-section">
+          <div class="bh-section-head">待确认经验 <span class="tag tag-amber">2</span></div>
+          <div class="bh-section-body" style="display:flex;flex-direction:column;gap:8px;">
+            <div class="bh-exp-row">
+              <div class="bh-exp-text">
+                <span class="tag tag-muted" style="margin-bottom:4px;display:inline-block;">本工程</span><br>
+                工程 A：AnimatorOverrideController 在 iOS 上的 SetClips 有性能尖峰，改用预加载池可规避。已在验收记录 #A-23 中确认。
+                <div class="bh-exp-source">来自卡『优化动画过渡效果』的交付 · 已验收</div>
+              </div>
+              <div class="bh-exp-actions">
+                <button class="btn" style="font-size:12px;padding:4px 8px;" title="写入 MEMORY.md">写入通用经验</button>
+                <button class="btn-ghost" style="font-size:12px;" title="丢弃这条">丢掉</button>
+              </div>
+            </div>
+            <div class="bh-exp-row">
+              <div class="bh-exp-text">
+                <span class="tag tag-muted" style="margin-bottom:4px;display:inline-block;">通用</span><br>
+                Unity 2022 LTS 起，Animator.Play 的 normalizedTime 参数精度有变化，0f 不再保证从第一帧开始，建议改为 Mathf.Epsilon。
+                <div class="bh-exp-source">工程 A、B 的笔记里都出现过，建议提到通用经验</div>
+              </div>
+              <div class="bh-exp-actions">
+                <button class="btn btn-primary" style="font-size:12px;padding:4px 8px;">写入通用经验</button>
+                <button class="btn-ghost" style="font-size:12px;">丢掉</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Panel: Files / 工程笔记 -->
+      <div class="bh-panel" id="bh-panel-files">
+        <div class="bh-section">
+          <div class="bh-section-head">文件与记忆</div>
+          <div class="bh-section-body">
+            <div class="bh-files-tabs">
+              <button class="bh-files-tab active" onclick="switchFileTab(this,'notes')">工程笔记</button>
+              <button class="bh-files-tab" onclick="switchFileTab(this,'memory')">通用经验 (MEMORY.md)</button>
+              <button class="bh-files-tab" onclick="switchFileTab(this,'soul')">职责 (SOUL.md)</button>
+            </div>
+            <div id="bh-filetab-notes">
+              <div class="bh-note-proj">
+                工程 A
+                <select style="font-size:12px;border:1px solid var(--border);border-radius:5px;padding:2px 6px;background:var(--raised);">
+                  <option>工程 A</option>
+                  <option>工程 B</option>
+                </select>
+                <button class="btn-ghost" style="font-size:11px;">编辑</button>
+              </div>
+              <div class="bh-note-body"># 工程 A 动画笔记
+
+## 2026-12-10 · 任务 #A-23（已验收）
+AnimatorOverrideController.SetClips 在 iOS 上存在性能尖峰（约 3ms/帧）。
+建议改用预加载池，测试通过。
+
+## 2026-11-28 · 任务 #A-19（已验收）
+BlendTree 的 Layer Weight 应在 Awake 而非 Start 里初始化，
+否则与其他脚本的 Start 顺序依赖时有概率出现第一帧闪烁。</div>
+            </div>
+            <div id="bh-filetab-memory" style="display:none;">
+              <div class="bh-note-body"># 通用动画经验
+
+Unity 2022 LTS 起，Animator.Play 的 normalizedTime 参数精度有变化，
+建议改为 Mathf.Epsilon 而非 0f。
+
+AnimationEvent 在编辑器与真机的触发时序可能有差异，
+关键逻辑不要依赖帧级精确触发。</div>
+            </div>
+            <div id="bh-filetab-soul" style="display:none;">
+              <div class="bh-note-body"># 动画 Bot
+
+专注 Unity 动画系统：AnimatorController、BlendTree、Timeline、IK。
+善于调优曲线、重构状态机和处理跨平台动画问题。
+接单时优先阅读工程里的 AGENTS.md 和最近的工程笔记。</div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Panel: Tickets -->
+      <div class="bh-panel" id="bh-panel-tickets">
+        <div class="bh-section">
+          <div class="bh-section-head">工单</div>
+          <div class="bh-section-body muted small">暂无工单（此 Bot 未接 Gorilla 平台）</div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ═══════════════════════════════════════════════════════════
+     Screen 7: 工程设置
+     对应方案「工程的『可接卡 Bot』名单」
+     ═══════════════════════════════════════════════════════════ -->
+<section class="screen" id="screen-7">
+  <p class="screen-note">工程设置新增「可接卡的 Bot」多选。留空表示全部 Bot 都能接这个工程的卡。</p>
+
+  <div class="ps-frame">
+    <div class="ps-section">
+      <div class="ps-section-head">工程设置 · 工程 A</div>
+
+      <div class="ps-field">
+        <div class="ps-field-label">
+          <strong>工程名称</strong>
+        </div>
+        <div class="ps-field-control">
+          <input type="text" value="工程 A（AmoStudio）" style="padding:7px 10px;border:1px solid var(--border);border-radius:7px;background:var(--raised);width:100%;font:inherit;color:var(--text);">
+        </div>
+      </div>
+
+      <div class="ps-field">
+        <div class="ps-field-label">
+          <strong>可接卡的 Bot</strong>
+          <span>留空表示全部</span>
+        </div>
+        <div class="ps-field-control">
+          <div class="ps-bots-list" id="ps-bots-list">
+            <div class="ps-bot-chip selected" onclick="toggleBotChip(this)">
+              <span class="avatar" style="background:#2d4030;color:#7ecfa0;width:20px;height:20px;font-size:9px;">动</span>
+              动画 Bot
+              <span style="color:var(--accent);">✓</span>
+            </div>
+            <div class="ps-bot-chip selected" onclick="toggleBotChip(this)">
+              <span class="avatar" style="background:#2d3b66;color:#8aaef8;width:20px;height:20px;font-size:9px;">UI</span>
+              UI 助手
+              <span style="color:var(--accent);">✓</span>
+            </div>
+            <div class="ps-bot-chip selected" onclick="toggleBotChip(this)">
+              <span class="avatar" style="background:#2d2d50;color:#a0a4f8;width:20px;height:20px;font-size:9px;">验</span>
+              Unity 验收员
+              <span style="color:var(--accent);">✓</span>
+            </div>
+            <div class="ps-bot-chip" onclick="toggleBotChip(this)">
+              <span class="avatar" style="width:20px;height:20px;font-size:9px;">文</span>
+              文档 Bot
+            </div>
+          </div>
+          <div class="ps-hint">
+            已选 3 个 Bot。留空（取消全部勾选）则所有 Bot 均可接这个工程的卡。<br>
+            <strong>当前状态：</strong>仅「动画 Bot」「UI 助手」「Unity 验收员」可接工程 A 的卡，其余 Bot 在换持卡人时会标为不可选。
+          </div>
+        </div>
+      </div>
+
+      <div class="ps-field">
+        <div class="ps-field-label">
+          <strong>Git 工作目录</strong>
+        </div>
+        <div class="ps-field-control">
+          <input type="text" value="E:\Project\Tools\AmoStudio\studio" style="padding:7px 10px;border:1px solid var(--border);border-radius:7px;background:var(--raised);width:100%;font:inherit;color:var(--text);font-size:12px;" class="mono">
+        </div>
+      </div>
+
+    </div>
+
+    <div style="display:flex;gap:8px;">
+      <button class="btn btn-primary">保存</button>
+      <button class="btn">取消</button>
+    </div>
+  </div>
+</section>
+
+<script>
+// ── Tab switching ──
+document.getElementById('tabBar').addEventListener('click', e => {
+  const btn = e.target.closest('.tab-btn');
+  if (!btn) return;
+  document.querySelectorAll('.tab-btn').forEach(b => b.setAttribute('aria-selected', 'false'));
+  document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
+  btn.setAttribute('aria-selected', 'true');
+  document.getElementById('screen-' + btn.dataset.tab).classList.add('active');
+});
+
+// ── Theme toggle ──
+const themeBtn = document.getElementById('themeBtn');
+themeBtn.addEventListener('click', () => {
+  const isLight = document.documentElement.dataset.theme === 'light';
+  document.documentElement.dataset.theme = isLight ? '' : 'light';
+  themeBtn.textContent = isLight ? '☀ 浅色' : '🌙 深色';
+});
+
+// ── Screen 1: simple drag-and-drop ──
+(function() {
+  let dragging = null;
+  document.querySelectorAll('.chip[draggable]').forEach(chip => {
+    chip.addEventListener('dragstart', e => {
+      dragging = chip;
+      e.dataTransfer.effectAllowed = 'move';
+    });
+    chip.addEventListener('dragend', () => { dragging = null; });
+  });
+  document.querySelectorAll('.rg-lane').forEach(lane => {
+    lane.addEventListener('dragover', e => { e.preventDefault(); lane.classList.add('drag-over'); });
+    lane.addEventListener('dragleave', () => lane.classList.remove('drag-over'));
+    lane.addEventListener('drop', e => {
+      e.preventDefault();
+      lane.classList.remove('drag-over');
+      if (!dragging) return;
+      const body = lane.querySelector('.rg-lane-body');
+      if (!body) return;
+      const row = document.createElement('div');
+      if (lane.dataset.lane === 'bot') {
+        row.className = 'rg-row bot-row';
+        row.draggable = true;
+        row.innerHTML = `
+          <div class="rg-bot-top">
+            <span class="chip" style="cursor:grab;font-size:12px;">${dragging.textContent.trim()}</span>
+            <span class="rg-arrow">→</span>
+            <span class="avatar" style="background:#2d4030;color:#7ecfa0;">动</span>
+            <span class="rg-bot-name">动画 Bot</span>
+            <span class="rg-bot-model">· Claude</span>
+          </div>
+          <div class="rg-bot-bottom">
+            <span class="rg-bot-bottom-label">更换 Bot：</span>
+            <select class="rg-bot-select"><option selected>动画 Bot</option><option>UI 助手</option></select>
+          </div>`;
+      } else {
+        row.className = 'rg-row';
+        row.draggable = true;
+        row.innerHTML = `<span class="chip" style="cursor:grab;">${dragging.textContent.trim()}</span>`;
+      }
+      body.appendChild(row);
+      dragging.remove();
+    });
+  });
+})();
+
+// ── Screen 2: holder tag menu ──
+function toggleMenu(tagId) {
+  document.querySelectorAll('.holder-menu').forEach(m => {
+    if (m.id !== 'hmenu-' + tagId.split('-')[1]) m.hidden = true;
+  });
+  const menu = document.getElementById('hmenu-' + tagId.split('-')[1]);
+  if (menu) menu.hidden = !menu.hidden;
+}
+document.addEventListener('click', e => {
+  if (!e.target.closest('.holder-tag')) {
+    document.querySelectorAll('.holder-menu').forEach(m => m.hidden = true);
+  }
+});
+
+// ── Screen 3: 紧凑分段按钮 ──
+function selectRoleSeg(el) {
+  el.closest('.nt-role-seg').querySelectorAll('.nt-role-seg-btn').forEach(b => b.classList.remove('selected'));
+  el.classList.add('selected');
+}
+
+// ── Screen 4: holder select ──
+function selectHolder(el) {
+  document.querySelectorAll('.chd-item').forEach(i => i.classList.remove('selected'));
+  if (el) el.classList.add('selected');
+}
+
+// ── Screen 5: topic proposal states ──
+function showTpState(state) {
+  ['pending','done','expired'].forEach(s => {
+    const el = document.getElementById('tp-state-' + s);
+    if (el) el.style.display = s === state ? '' : 'none';
+    const tab = document.getElementById('tp-tab-' + s);
+    if (tab) {
+      tab.style.background = s === state ? 'var(--accent-bg)' : '';
+      tab.style.borderColor = s === state ? 'var(--accent)' : '';
+      tab.style.color = s === state ? 'var(--accent)' : '';
+    }
+  });
+}
+
+// ── Screen 6: Bot home panel switching ──
+function switchBhPanel(id, el) {
+  document.querySelectorAll('.bh-nav-item').forEach(i => i.classList.remove('active'));
+  document.querySelectorAll('.bh-panel').forEach(p => p.classList.remove('active'));
+  el.classList.add('active');
+  document.getElementById('bh-panel-' + id).classList.add('active');
+}
+function switchFileTab(el, tabId) {
+  el.closest('.bh-section-body').querySelectorAll('.bh-files-tab').forEach(t => t.classList.remove('active'));
+  el.classList.add('active');
+  ['notes','memory','soul'].forEach(id => {
+    const el2 = document.getElementById('bh-filetab-' + id);
+    if (el2) el2.style.display = id === tabId ? '' : 'none';
+  });
+}
+
+// ── Screen 7: bot chip toggle ──
+function toggleBotChip(el) {
+  el.classList.toggle('selected');
+  const isSelected = el.classList.contains('selected');
+  const mark = el.querySelector('span:last-child');
+  if (mark && mark.textContent === '✓' && !isSelected) mark.textContent = '';
+  if (mark && !isSelected) { mark.textContent = ''; }
+  if (isSelected) {
+    if (!el.querySelector('span:last-child').textContent) {
+      el.querySelector('span:last-child').textContent = '✓';
+      el.querySelector('span:last-child').style.color = 'var(--accent)';
+    }
+  }
+  // Update hint
+  const selected = document.querySelectorAll('.ps-bot-chip.selected').length;
+  const hint = document.querySelector('.ps-hint');
+  if (hint) {
+    if (selected === 0) {
+      hint.innerHTML = '已选 0 个 Bot。<strong>留空表示所有 Bot 均可接这个工程的卡。</strong>';
+    } else {
+      hint.innerHTML = `已选 ${selected} 个 Bot。仅勾选的 Bot 可接工程 A 的卡，其余在换持卡人时会标为不可选。`;
+    }
+  }
+}
+</script>
+</body>
+</html>

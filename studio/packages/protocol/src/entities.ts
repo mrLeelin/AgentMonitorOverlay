@@ -25,11 +25,34 @@ export interface Workspace {
   archivedAt?: Timestamp;
   /** The person's note on the project (编辑项目); agents read it through project_context. */
   description?: string;
+  /** Bot 持卡 step 5 (2026-12-11): Bots that may hold this project's cards (编辑项目 → 可接卡的 Bot). Absent: every Bot may. */
+  allowedBotIds?: Id[];
 }
 
 /** Board columns. Moved by the person; Studio itself moves 进行中 ⇄ 待审阅 as sessions stop and start (TasksFeature.watchColumns); agents never move cards. */
 export const TASK_COLUMNS = ["todo", "doing", "review", "done"] as const;
 export type TaskColumn = (typeof TASK_COLUMNS)[number];
+
+/**
+ * Bot 持卡 (2026-12-11, plans/bot-card-holder.md): how the holding Bot got a card. person: the person picked it;
+ * route: a routing group route pointing at a Bot; lead: a lead assigned it; takeover: handed over from another
+ * holder; intake: a ticket or automation took it; proposal: the person accepted a Bot's own topic proposal.
+ */
+export const TASK_HOLDER_SOURCES = ["person", "route", "lead", "takeover", "intake", "proposal"] as const;
+export type TaskHolderSource = (typeof TASK_HOLDER_SOURCES)[number];
+/** Identity of the Bot holding a card, captured when it got the card. */
+export interface TaskHolderBot { id: Id; name: string; profileId: Id; avatar?: string | null }
+/** null means default effort. Older model-only overrides did not record effort. */
+interface TaskModelSelection { profileId: Id; model: string | null; effort?: string | null }
+export interface TaskModelOverride { from: TaskModelSelection; to: TaskModelSelection; at: Timestamp }
+/**
+ * A holder change on an execution card not done yet (Bot 持卡 step 2, 2026-12-11). waiting: for the card's current turn
+ * and open requests to end; starting: switched, the new holder's session is being started; failed: stopped, see error.
+ * to null: the Bot is taken off the card.
+ */
+export interface TaskHolderSwitch { operationId: Id; to: TaskHolderBot | null; state: "waiting" | "starting" | "failed"; reason?: string; error?: string; requestedAt: Timestamp;
+  /** Who asked (step 3, 2026-12-11): the person, or the card's direct lead (task_holder_set). Absent on older records: the person. */
+  by?: "person" | "lead" }
 
 /**
  * A task belongs to one workspace (the common space when no project was picked) and sits in at most one topic.
@@ -38,8 +61,24 @@ export interface Task {
   id: Id;
   /** Owner of a Bot's conversations. These records back its chats in the Bots area. */
   botId?: Id;
-  /** Launch identity of the Bot selected to execute this task on the board. */
-  executorBot?: { id: Id; name: string; profileId: Id; avatar?: string | null };
+  /**
+   * Launch identity of the Bot selected to execute this task on the board. Older field: only present on non-lead cards
+   * with an executor record; new code reads holderBot (Bot 持卡 step 1, 2026-12-11). Kept because the UI still tells an
+   * execution card by it (SessionTree, TaskPage).
+   */
+  executorBot?: TaskHolderBot;
+  /** The Bot holding this card: a lead card's current term, otherwise its executor record. Absent: no Bot holds it. */
+  holderBot?: TaskHolderBot;
+  /** How the holder got the card; absent with holderBot absent. Older executor records read as "person". */
+  holderSource?: TaskHolderSource;
+  /** Why a lead picked another holder than the route's; shown on the card. */
+  holderReason?: string;
+  /** The person changed this card's model while the Bot keeps holding it. */
+  modelOverride?: TaskModelOverride;
+  /** Holder generation: a lead term's generation, or the executor record's (1 for older records). */
+  holderGeneration?: number;
+  /** An execution card's holder change waiting to finish; absent when none. */
+  holderSwitch?: TaskHolderSwitch;
   /** Empty until named; the UI falls back to the first user message. */
   title: string;
   /** Project on the board and default for new sessions. Existing sessions keep their own workspace. */
@@ -224,6 +263,8 @@ export interface Session {
   botConversation?: true;
   /** Historical attribution; only the current term's designated session may manage. */
   botLeadTerm?: BotLeadAttribution;
+  /** Bot 持卡: archived by a holder switch; it spoke for an earlier holder and cannot be restored or forked. */
+  holderRetired?: true;
   writer: WriterState;
   /** Codex thread id or Claude session id; null until the runtime has created it. */
   runtimeRef: string | null;
@@ -645,6 +686,19 @@ export interface PlannedTask {
   networkAccess?: true;
   /** Concrete startup options for this profile. */
   options?: Pick<SessionOptions, "model" | "effort" | "fast" | "permission">;
+  /** RoutingBehavior.id of the 主控派工组 route that picked it, "fallback" for the fallback lane; recorded on its deliveries. */
+  routeKey?: string;
+  /** Bot the lead named to hold this execution card (Bot 持卡 step 3, 2026-12-11): it runs on the Bot's model, not the route's. */
+  holderBotId?: Id;
+  /**
+   * Why the lead named that Bot; required with holderBotId and shown on the card. A route's Bot gets 「派工组『X』· 行为」;
+   * with routeBotDeclined, why the lead kept the route's Bot off the card.
+   */
+  holderReason?: string;
+  /** "route" when the 主控派工组 route handed the card to holderBotId (Bot 持卡 step 4, 2026-12-11); otherwise the lead named it. */
+  holderSource?: "route";
+  /** The route's Bot the lead turned down with holderBotId: null; the card runs on the group's fallback lane. */
+  routeBotDeclined?: Id;
   /** Keys of the planned tasks that must finish first. */
   dependsOn: string[];
 }
