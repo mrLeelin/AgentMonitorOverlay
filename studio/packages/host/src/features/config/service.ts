@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, statSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
 import { PLANE_WORKTREE_RETENTION_DAYS, parseRemoteProfileId, AUTO_COMPACT_MAX, AUTO_COMPACT_MIN, MAX_PROJECT_GROUPS, MAX_QUICK_MODELS, MAX_SUBSESSION_NOTES, SUBSESSION_NOTE_MAX, SUBSESSION_PERMISSIONS, type SubsessionNote, type SubsessionPermission, OPTIONAL_FEATURES, EXPERIMENTAL_FEATURES, type ExperimentalFeature, type ProjectGroup, type TopicGroup, type QuickModel, type AccountUsage, type CredentialStatus, type OptionalFeature, type ProfileChoices, type SessionPreset, type Id, type QuotaDisplay, type StudioSettings, type RoutingConfig, type RoutingGenerateInput, type RoutingGenerateResult } from "@amo-studio/protocol";
 import { MAX_ROUTING_GROUPS, ROUTING_PROMPT_MAX, supportsIsolatedReply } from "@amo-studio/protocol";
-import { checkRoutingConfig, readRoutingConfig, ROUTING_CONFIG_KEY } from "./routing.js";
+import { checkRoutingConfig, enabledRouteBots, readRoutingConfig, routeBot, ROUTING_CONFIG_KEY } from "./routing.js";
 import { generateRoutingGroup } from "./routing-ai.js";
 import { localClaudeHome, localClaudeSignedIn } from "../../runtime/claude/claude-login.js";
 import { readAutoCompact, readAutoCompactProfiles, writeAutoCompact, writeAutoCompactProfiles } from "../../runtime/compact.js";
@@ -96,7 +96,7 @@ export class ConfigFeature extends Feature<"claudeAccounts" | "scratchpad"> {
       try { catalogs.set(p.id, await this.choices(p.id)); }
       catch { /* Channels whose catalog cannot be read are omitted from the model's choices. */ }
     }));
-    return this.wrap(() => generateRoutingGroup({ prompt, target, behaviors: config.behaviors, profiles: usable, catalogs, generator, replyOnly }));
+    return this.wrap(() => generateRoutingGroup({ prompt, target, behaviors: config.behaviors, bots: enabledRouteBots(this.store), profiles: usable, catalogs, generator, replyOnly }));
   }
 
   /**
@@ -289,7 +289,7 @@ export class ConfigFeature extends Feature<"claudeAccounts" | "scratchpad"> {
       this.store.setKv(key, value ? "1" : "0");
     }
     if (input.subsessionNotes !== undefined) this.store.setKv(SUBSESSION_NOTES_KEY, JSON.stringify(this.checkSubsessionNotes(input.subsessionNotes)));
-    if (input.routingConfig !== undefined) this.store.setKv(ROUTING_CONFIG_KEY, JSON.stringify(checkRoutingConfig(input.routingConfig, this.profiles)));
+    if (input.routingConfig !== undefined) this.store.setKv(ROUTING_CONFIG_KEY, JSON.stringify(checkRoutingConfig(input.routingConfig, this.profiles, (botId) => routeBot(this.store, botId))));
     if (input.projectGroups !== undefined) this.store.setKv(PROJECT_GROUPS_KEY, JSON.stringify(this.checkProjectGroups(input.projectGroups)));
     if (input.topicGroups !== undefined) this.store.setKv(TOPIC_GROUPS_KEY, JSON.stringify(this.checkTopicGroups(input.topicGroups)));
     if (input.quickModels !== undefined) {

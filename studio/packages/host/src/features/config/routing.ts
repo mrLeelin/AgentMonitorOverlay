@@ -6,15 +6,62 @@ import {
   ROUTING_DESC_MAX,
   ROUTING_NAME_MAX,
   type ModelProfile,
+  type Id,
   type RoutingBehavior,
+  type RoutingBotRoute,
   type RoutingConfig,
   type RoutingGroup,
   type RoutingLane,
 } from "@amo-studio/protocol";
 import { HostError } from "../../core/shared.js";
-import { newId } from "../../store/store.js";
+import { newId, type Store } from "../../store/store.js";
 
 export const ROUTING_CONFIG_KEY = "routing-config";
+
+/** A Bot a 「交给 Bot」 route points at, as the routing settings and the lead's guide need it. */
+export interface RouteBot {
+  id: Id;
+  name: string;
+  profileId: Id;
+  model: string | null;
+  enabled: boolean;
+  deleted: boolean;
+}
+
+function readRouteBot(id: Id, raw: string): RouteBot & { purpose: string } {
+  const data = JSON.parse(raw) as { name?: unknown; purpose?: unknown; profileId?: unknown; model?: unknown; enabled?: unknown; deletedAt?: unknown };
+  return {
+    id, name: typeof data.name === "string" ? data.name : id, purpose: typeof data.purpose === "string" ? data.purpose : "",
+    profileId: typeof data.profileId === "string" ? data.profileId : "", model: typeof data.model === "string" && data.model ? data.model : null,
+    enabled: data.enabled === true, deleted: !!data.deletedAt,
+  };
+}
+
+/**
+ * Read straight from studio_bots (like readBotRoutingGroupId): config stays clear of the bots feature (feature-deps).
+ * A deleted Bot is still returned, so a route to it can be named in the error.
+ */
+export function routeBot(store: Store, botId: Id): RouteBot | undefined {
+  try {
+    const row = store.db.prepare("SELECT data FROM studio_bots WHERE id = ?").get(botId) as { data: string } | undefined;
+    if (!row) return undefined;
+    const { purpose: _purpose, ...bot } = readRouteBot(botId, row.data);
+    return bot;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The enabled Bots AI generation may hand behaviors to, with their purpose; none while Bots are off. */
+export function enabledRouteBots(store: Store): Array<RouteBot & { purpose: string }> {
+  if (store.getKv("bots.enabled")?.value === "0") return [];
+  try {
+    const rows = store.db.prepare("SELECT id, data FROM studio_bots ORDER BY name_key").all() as { id: Id; data: string }[];
+    return rows.map((row) => readRouteBot(row.id, row.data)).filter((bot) => bot.enabled && !bot.deleted);
+  } catch {
+    return [];
+  }
+}
 
 export function defaultRoutingConfig(): RoutingConfig {
   return {
@@ -48,7 +95,7 @@ function slugKey(raw: string, fallback: string, used: Set<string>): string {
   return candidate;
 }
 
-export function checkRoutingConfig(raw: unknown, profiles: readonly ModelProfile[]): RoutingConfig {
+export function checkRoutingConfig(raw: unknown, profiles: readonly ModelProfile[], bot: (botId: Id) => RouteBot | undefined = () => undefined): RoutingConfig {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new HostError("bad_request", "routingConfig must be an object");
   const obj = raw as Record<string, unknown>;
   if (!Array.isArray(obj.behaviors) || obj.behaviors.length > MAX_ROUTING_BEHAVIORS) {
@@ -126,12 +173,37 @@ export function checkRoutingConfig(raw: unknown, profiles: readonly ModelProfile
       });
     }
     if (lanes.length && !fallbackSeen) lanes[0]!.isFallback = true;
+    const botRoutes = checkBotRoutes(g.botRoutes, name, behaviors, seenBehaviors, bot);
+    // The fallback stays on a model lane (Bot 持卡 step 4, 2026-12-11): a Bot can be switched off, a lane's channel stays.
+    if (botRoutes.length && !lanes.length) throw new HostError("bad_request", `派工组「${name}」有交给 Bot 的行为，还要至少一个模型列作兜底`);
     groupIds.add(id);
     groupNames.add(lowerName);
-    groups.push({ id, name, lanes });
+    groups.push({ id, name, lanes, ...(botRoutes.length ? { botRoutes } : {}) });
   }
 
   const defaultGroupId = typeof obj.defaultGroupId === "string" && groupIds.has(obj.defaultGroupId) ? obj.defaultGroupId : null;
   const askOnUpgrade = typeof obj.askOnUpgrade === "boolean" ? obj.askOnUpgrade : true;
   return { behaviors, groups, defaultGroupId, askOnUpgrade };
+}
+
+/**
+ * The 「交给 Bot」 column (Bot 持卡 step 4, 2026-12-11). Unlike a lane's stray ids, a behavior already on a lane or a
+ * deleted Bot fails the save with its name: the person dragged it there, and dropping it quietly would hand the work
+ * elsewhere. A disabled Bot saves; the page shows it red and dispatch on it fails until a lead switches the holder.
+ */
+function checkBotRoutes(raw: unknown, groupName: string, behaviors: readonly RoutingBehavior[], seen: Set<string>, bot: (botId: Id) => RouteBot | undefined): RoutingBotRoute[] {
+  if (raw === undefined || raw === null) return [];
+  if (!Array.isArray(raw) || raw.length > MAX_ROUTING_BEHAVIORS) throw new HostError("bad_request", `botRoutes must be a list of at most ${MAX_ROUTING_BEHAVIORS}`);
+  const routes: RoutingBotRoute[] = [];
+  for (const item of raw as unknown[]) {
+    const r = item && typeof item === "object" ? (item as Record<string, unknown>) : {};
+    const behavior = typeof r.behaviorId === "string" ? behaviors.find((b) => b.id === r.behaviorId) : undefined;
+    if (!behavior) throw new HostError("bad_request", `派工组「${groupName}」交给 Bot 的行为不存在`);
+    if (seen.has(behavior.id)) throw new HostError("bad_request", `派工组「${groupName}」的行为「${behavior.name}」同时放在了模型列和交给 Bot，或重复放了两次`);
+    const target = typeof r.botId === "string" && r.botId.trim() ? bot(r.botId.trim()) : undefined;
+    if (!target || target.deleted) throw new HostError("bad_request", `派工组「${groupName}」的行为「${behavior.name}」交给的 Bot 不存在或已删除，请重新选择`);
+    seen.add(behavior.id);
+    routes.push({ behaviorId: behavior.id, botId: target.id });
+  }
+  return routes;
 }
