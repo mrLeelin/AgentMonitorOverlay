@@ -105,6 +105,8 @@
         { "label": "任务信息栏高度拖拽与记忆", "path": "studio/packages/ui/src/task/TaskHeader.tsx", "anchor": "export function TaskHeader" },
         { "label": "会话列表与就地折叠", "path": "studio/packages/ui/src/task/SessionTree.tsx", "anchor": "export function SessionTree" },
         { "label": "对话顶部的会话切换菜单", "path": "studio/packages/ui/src/task/SessionHead.tsx", "anchor": "const switchableSessions" },
+        { "label": "切换会话时搜索和预览最近回复", "path": "studio/packages/ui/src/task/SessionSwitcher.tsx", "anchor": "export function SessionSwitcher" },
+        { "label": "按任务读取会话的最近回复", "path": "studio/packages/host/src/store/store.ts", "anchor": "latestTaskReplies(taskId:" },
         { "label": "进度批注侧栏与就地折叠", "path": "studio/packages/ui/src/review/AnnotationPanel.tsx", "anchor": "export function AnnotationPanel" },
         { "label": "实体类型", "path": "studio/packages/protocol/src/entities.ts" }
       ],
@@ -310,7 +312,7 @@
       "label": "模型渠道、账号和额度",
       "aliases": ["渠道", "channel", "额度", "quota", "余额", "balance", "Claude 多账号", "ClaudeAccounts", "profile", "UsageFooter", "默认开启 Fast"],
       "category": "host",
-      "purpose": "会话能选的模型（profile）：内置的、用户加的第三方渠道（设置 → 模型与渠道）、Claude 多账号。点击渠道详情标题旁的图标可更换或恢复默认图标。每个渠道可排序、隐藏或恢复单个型号，并设定新会话默认型号。内置 GPT 和第三方 Codex 渠道可为支持 Fast 的新会话分别设置 Fast 默认值。订阅额度和渠道余额显示在左下角和额度页。Claude 只用本机 Claude Code 登录。",
+      "purpose": "会话能选的模型（profile）：内置的、用户加的第三方渠道（设置 → 模型与渠道）、Claude 多账号。点击渠道详情标题旁的图标可更换或恢复默认图标。每个渠道可排序、隐藏或恢复单个型号，并设定新会话默认型号。内置 GPT 和第三方 Codex 渠道可分别设置持续模式开关和新会话的 Fast 默认值。订阅额度和渠道余额显示在左下角和额度页。Claude 只用本机 Claude Code 登录。",
       "anchors": [
         { "label": "渠道注册表", "path": "studio/packages/host/src/runtime/channels.ts", "anchor": "export class ChannelRegistry" },
         { "label": "渠道详情与图标设置", "path": "studio/packages/ui/src/settings/ChannelsSection.tsx", "anchor": "export function ChannelPage" },
@@ -331,7 +333,7 @@
       "label": "设置、常用预设、功能开关",
       "aliases": ["设置", "搜索设置", "settings", "ConfigFeature", "预设", "功能开关", "测试功能", "命令行适配", "SettingsDialog", "主题", "浅色", "深色", "网络", "代理", "proxy", "HTTP_PROXY", "快捷键", "Enter", "放进待办", "主控派工组", "公用行为池", "AI 生成派工组"],
       "category": "host",
-      "purpose": "Studio 设置的读写（模型凭据、模型选择、常用预设、功能和测试功能的开关、命令行适配等）和设置窗口各页。左侧采用五类二级折叠菜单，GROUPS/PAGES 定义归类；搜索跨分类名称、页面名称和 keywords 筛选，清空恢复原页和展开状态，新增设置项时同步补充分组和关键词。右侧页头固定显示当前菜单名和 SettingsPageActions 提供的操作，INTROS 里的页面说明随正文滚动；单个设置用 SettingField（标签一列、控件一列、说明紧贴控件）。",
+      "purpose": "Studio 设置的读写（模型凭据、模型选择、常用预设、功能和测试功能的开关、命令行适配等）和设置窗口各页。左侧采用五类二级折叠菜单，GROUPS/PAGES 定义归类，平台接入（group: null）独立固定在环境与维护上方；搜索跨分类名称、页面名称和 keywords 筛选，清空恢复原页和展开状态，新增设置项时同步补充分组和关键词。右侧页头固定显示当前菜单名和 SettingsPageActions 提供的操作，INTROS 里的页面说明随正文滚动；单个设置用 SettingField（标签一列、控件一列、说明紧贴控件）。",
       "anchors": [
         { "label": "ConfigFeature", "path": "studio/packages/host/src/features/config/service.ts", "anchor": "export class ConfigFeature" },
         { "label": "开关和 kv 名", "path": "studio/packages/host/src/core/shared.ts", "anchor": "EXPERIMENTAL" },
@@ -589,6 +591,20 @@
       "next": ["studio/plans/done/remote-session.md"]
     },
     {
+      "id": "ui.motion",
+      "label": "工作台动效与页面过渡",
+      "aliases": ["动效", "动画", "过渡", "motion", "ViewTransition", "prefers-reduced-motion"],
+      "category": "ui",
+      "purpose": "主窗口导航时交叉淡化主内容。切换会话和侧栏页签只改变局部，连续收到消息时不重播。侧栏收放使用可调宽度，拖动时和系统要求减少动态效果时不做缓动。",
+      "anchors": [
+        { "label": "页面切换", "path": "studio/packages/ui/src/App.tsx", "anchor": "const setView = (next: View" },
+        { "label": "导航与局部切换", "path": "studio/packages/ui/src/shell/motion.ts", "anchor": "export function transitionOut" },
+        { "label": "时长、曲线和控件过渡", "path": "studio/packages/ui/src/styles/motion.css", "anchor": "@media (prefers-reduced-motion: no-preference)" }
+      ],
+      "related": ["ui.shell", "ui.scopeNav", "ui.envPanel"],
+      "next": ["studio/e2e/studio/motion.spec.ts"]
+    },
+    {
       "id": "ui.shell",
       "label": "Studio 界面骨架和读 Host 数据",
       "aliases": ["ui", "App.tsx", "VIEWS", "useLiveResource", "HostLink", "client.ts", "Modal", "界面"],
@@ -596,6 +612,8 @@
       "purpose": "所有窗口的 React 界面（ui 包，Vite 构建）：视图表 VIEWS、读 Host 数据的统一做法（host/live.ts 的 useLiveResource，事件推来再更新）、按路由键有类型的 call()、公共控件（lib/Modal 等）。",
       "anchors": [
         { "label": "主窗口", "path": "studio/packages/ui/src/App.tsx", "anchor": "export function App" },
+        { "label": "单行顶栏、视图导航和更多工具", "path": "studio/packages/ui/src/shell/TopBar.tsx", "anchor": "export function TopBar" },
+        { "label": "收起左栏的机器人头像与主聊天", "path": "studio/packages/ui/src/bots/BotsNav.tsx", "anchor": "if (rail) return avatars" },
         { "label": "最近会话与待处理快捷入口", "path": "studio/packages/ui/src/shell/WorkbenchShortcuts.tsx", "anchor": "export function ShortcutMenu" },
         { "label": "视图表", "path": "studio/packages/ui/src/features.ts", "anchor": "export const VIEWS" },
         { "label": "读 Host 数据", "path": "studio/packages/ui/src/host/live.ts", "anchor": "export function useLiveResource" },
@@ -610,7 +628,7 @@
       "label": "对话区",
       "aliases": ["对话", "Transcript", "chat", "详细", "完全展开", "思考", "审批", "提问", "questions", "会话工具栏", "有序列表", "自动续号", "用量", "花费", "费用", "执行计划", "任务清单", "update_plan", "TodoWrite"],
       "category": "ui",
-      "purpose": "会话的对话区：轮次、思考、执行计划、工具行、审批和提问。带执行计划的轮次展开后，按事件顺序显示思考、清单与改动文件。清单在首次出现的位置更新；文件可打开原文，有已记录的差异时可展开查看。模型没有计划工具时，可发一条只包含 amo-plan 代码块的消息，每行以 ✓、→ 或 ○ 加空格开头。输入框底部从附件、模型、思考强度到权限依次排列，「更多选项」中可设置 Fast、Goal、MCP 和常用预设。",
+      "purpose": "会话的对话区：轮次、思考、执行计划、工具行、审批和提问。带执行计划的轮次展开后，按事件顺序显示思考、清单与改动文件。清单在首次出现的位置更新；文件可打开原文，有已记录的差异时可展开查看。模型没有计划工具时，可发一条只包含 amo-plan 代码块的消息，每行以 ✓、→ 或 ○ 加空格开头。输入框底部从附件、模型、思考强度到权限依次排列，思考强度面板可切换 Fast，权限旁显示 MCP，输入 /goal 为本次发送设置目标，启用持续模式的 GPT 渠道直接选中 ∞。已设置的目标显示在输入框上方。",
       "anchors": [
         { "label": "对话区", "path": "studio/packages/ui/src/chat/Transcript.tsx", "anchor": "export const Transcript" },
         { "label": "会话内执行计划", "path": "studio/packages/ui/src/chat/ExecutionPlanCard.tsx", "anchor": "export function ExecutionPlanCard" },
@@ -668,7 +686,7 @@
       "label": "新建任务页",
       "aliases": ["新建任务", "新任务", "创建个人任务", "放进待办", "NewTaskPage", "接续已有会话", "ResumePicker", "远程新建", "分支与工作树", "worktree", "稀疏树", "稀疏检出", "sparse checkout", "执行机器人", "@Bot"],
       "category": "ui",
-        "purpose": "新建任务：选项目、模型、强度，第一句话；本机新开会话时，附件按钮旁可为 Codex、Claude、DSH 或 Pi 设置启动分支和独立工作树；新建主控可选择本地起始分支，用来创建共享工作树，或在启动时切换项目原目录；「更多选项」中可开启 Goal，以第一句话作为原生目标启动 Codex、Claude、DSH，按模型显示预算，失败或刷新后使用已建会话重试，暂不支持同时带图片、接续或存为待办；底部操作行可直接打开提示词模板，右下角放进待办可保留第一句话里的图片和文件引用，之后新建会话时恢复到输入框；接续终端或 Claude 桌面版里已有的会话；给远程电脑新建任务。",
+        "purpose": "新建任务：选项目、模型、强度，第一句话；本机新开会话时，附件按钮旁可为 Codex、Claude、DSH 或 Pi 设置启动分支和独立工作树；新建主控可选择本地起始分支，用来创建共享工作树，或在启动时切换项目原目录；输入 /goal 或从「+」菜单开启 Goal，以第一句话作为原生目标启动 Codex、Claude、DSH，按模型显示预算，失败或刷新后使用已建会话重试，暂不支持同时带图片、接续或存为待办；底部操作行可直接打开提示词模板，右下角放进待办可保留第一句话里的图片和文件引用，之后新建会话时恢复到输入框；接续终端或 Claude 桌面版里已有的会话；给远程电脑新建任务。",
       "steps": ["专题任务首次开始时自动放上画布；从新建页、快速新建或画布入口选择「放进待办」只保存任务，开工后再放卡。", "核对新建任务和快速新建只在已选专题时显示「主控任务」，取消选择专题后按普通任务提交。", "调整新建任务的 @Bot 时，核对输入框能选择执行机器人，任务首会话采用保存的机器人配置，并使用任务选定的项目或工作树。"],
       "anchors": [
         { "label": "新建任务与外部会话导入", "path": "studio/packages/host/src/features/tasks/service.ts", "anchor": "async createTask(input: NewTaskInput" },
