@@ -123,7 +123,22 @@ export function newChatOptions(store: Store, taskId: Id | null, profileId: Id, r
   return { ...options, permission };
 }
 
-/** Changing a Bot's settings affects new chats. Existing chats and forks keep their launch permission. */
+/** Only the current local Codex home follows saved defaults. Never migrate a fork or a managed grant. */
+export function codexHomeChange(store: Store, session: Session) {
+  const { taskId, id, profileId } = session;
+  if (!taskId || session.runtime !== "codex" || session.kind !== "main" || session.parentId || session.botLeadTerm || session.archivedAt || session.writer !== "workbench") return;
+  const bot = store.db.prepare("SELECT json_extract(data, '$.profileId') AS profileId, json_extract(data, '$.workspaceId') AS workspaceId, json_extract(data, '$.permission') AS permission FROM studio_bots WHERE home_session_id = ? AND task_id = ?").get(id, taskId) as Pick<BotInput, "profileId" | "workspaceId" | "permission"> | undefined;
+  if (!bot || bot.profileId !== profileId) return;
+  const task = store.getTask(taskId);
+  if (!task || task.lead || task.managerTaskId || taskExecutionPermission(store, taskId) || taskExecutor(store, taskId)) return;
+  const workspace = bot.workspaceId ? store.getWorkspace(bot.workspaceId) : store.listWorkspaces().find(w => w.builtin === "common");
+  if (!workspace || workspace.archivedAt) throw new HostError("conflict", "Bot 的默认项目不可用，请重新选择项目。");
+  const permission = botPermission(bot.permission, session.runtime);
+  if (workspace.id === session.workspaceId && !session.cwd && permission === session.options.permission) return;
+  return { workspaceId: workspace.id, cwd: undefined, options: { ...session.options, permission } };
+}
+
+/** Ordinary session option edits cannot override a Bot grant. */
 export function updatedChatOptions(store: Store, session: Session, options: SessionOptions): SessionOptions {
   if (!session.taskId) return options;
   const fallback = defaultBotPermission(session.runtime);

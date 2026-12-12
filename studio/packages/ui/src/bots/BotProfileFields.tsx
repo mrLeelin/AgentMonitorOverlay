@@ -98,7 +98,7 @@ export function BotModelField({ link, profiles, draft, change, disabled }: { lin
         : <><small className="settings-hint">{effortHint}</small><FastToggle {...fastProps} small /></>}
     </div>
     <div className="bot-permission-panel">
-      <div className="tray-h">权限 <span className="tray-note">新聊天生效</span></div>
+      <div className="tray-h">权限 <span className="tray-note">{current?.runtime === "codex" ? "同渠道主聊天下一轮生效" : "新聊天生效"}</span></div>
       {catalog?.permissions.length ? <PermissionTiles choices={catalog} value={draft.permission ?? defaultPermission} onChange={(id) => change("permission", id)} disabled={disabled}
         descriptions={readOnlySupported ? { [defaultPermission]: "只读项目文件，不能写入" } : undefined} />
         : <small className="settings-hint">{loadingCatalog ? "正在读取…" : "暂无可选权限"}</small>}

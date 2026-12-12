@@ -560,19 +560,47 @@ it("routes a request to the home once, ties the result to its own turn, and keep
   await vi.waitFor(() => expect(host.bots.requests(null).find((r) => r.id === "review-2")?.status).toBe("completed"));
 });
 
-it("pins the Bot's chosen permission at chat creation and preserves it on turns, forks and restore", async () => {
-  const { host, servers } = start();
+it("keeps a running read-only Bot home intact and applies saved access to the next direct message", async () => {
+  const { host, store, servers, root } = start();
+  const bot = host.bots.save(input);
+  const home = await host.bots.home(bot.id);
+  await host.sessions.sendMessage(home.id, "First [[slow]]", [], [], { fromPerson: true });
+  await vi.waitFor(() => expect(store.getSession(home.id)?.status).toBe("running"));
+  const path = join(root, "project");
+  mkdirSync(path);
+  const workspace = host.projects.addWorkspace({ path });
+  host.bots.save({ ...input, workspaceId: workspace.id, permission: "full-auto" }, bot.id);
+  expect(store.getSession(home.id)).toMatchObject({ workspaceId: home.workspaceId, options: { permission: "read-only" } });
+  await vi.waitFor(() => expect(store.getSession(home.id)?.status).toBe("idle"), { timeout: 6000 });
+  await host.sessions.sendMessage(home.id, "Second", [], [], { fromPerson: true });
+  const calls = servers.fakes.get("mock")!.calls;
+  expect(calls.filter(c => c.method === "thread/start")).toHaveLength(1);
+  expect(calls.filter(c => c.method === "turn/start").at(-1)?.params).toMatchObject({ threadId: home.runtimeRef, cwd: path, sandboxPolicy: { type: "dangerFullAccess" } });
+  await vi.waitFor(() => expect(store.getSession(home.id)?.status).toBe("idle"));
+  host.bots.save({ ...input, permission: "read-only" }, bot.id);
+  vi.spyOn(servers.handles.get("mock")!.client, "updateThreadSettings").mockRejectedValueOnce(new Error("no confirmation"));
+  await expect(host.sessions.sendMessage(home.id, "Third", [], [], { fromPerson: true })).rejects.toThrow("no confirmation");
+  expect(calls.filter(c => c.method === "turn/start")).toHaveLength(2);
+  expect(store.getKv(`codex-lead-readonly:${home.id}`)).toBeFalsy();
+}, 10000);
+
+it("refreshes the Codex home project and permission on the same thread without migrating forks or history", async () => {
+  const { host, servers, store, root } = start();
   const bot = host.bots.save({ ...input, permission: "workspace-write", fast: false });
   const home = await host.bots.home(bot.id);
   const last = (method: string) => servers.fakes.get("mock")!.calls.filter((c) => c.method === method).at(-1)?.params;
   expect(home.options).toMatchObject({ permission: "workspace-write", fast: false });
   expect(last("thread/start")).toMatchObject({ approvalPolicy: "on-request", sandbox: "workspace-write" });
-  host.bots.save({ ...input, permission: "full-auto" }, bot.id);
+  const fork = await host.sessions.fork(home.id);
+  const path = join(root, "project");
+  mkdirSync(path);
+  const project = host.projects.addWorkspace({ path });
+  host.bots.save({ ...input, workspaceId: project.id, permission: "full-auto" }, bot.id);
   expect((await host.sessions.updateSessionOptions(home.id, { permission: "full-auto" })).options.permission).toBe("workspace-write");
   await host.bots.request(bot.id, { id: "old-permission", text: "Review" });
   await vi.waitFor(() => expect(host.bots.requests(null)[0]?.status).toBe("completed"));
-  expect(last("turn/start")).toMatchObject({ approvalPolicy: "on-request", sandboxPolicy: { type: "workspaceWrite" } });
-  const fork = await host.sessions.fork(home.id);
+  expect(last("turn/start")).toMatchObject({ threadId: home.runtimeRef, cwd: path, approvalPolicy: "never", sandboxPolicy: { type: "dangerFullAccess" } });
+  expect(store.getSession(home.id)).toMatchObject({ workspaceId: project.id, options: { permission: "full-auto", fast: false } });
   expect(fork.options.permission).toBe("workspace-write");
   expect(last("thread/fork")).toMatchObject({ approvalPolicy: "on-request", sandbox: "workspace-write" });
   await host.sessions.archive(fork.id);
@@ -582,6 +610,10 @@ it("pins the Bot's chosen permission at chat creation and preserves it on turns,
   expect(fresh.options.permission).toBe("full-auto");
   expect(last("thread/start")).toMatchObject({ approvalPolicy: "never", sandbox: "danger-full-access" });
   host.bots.save({ ...input, permission: null }, bot.id);
+  await host.bots.request(bot.id, { id: "lower-permission", text: "Review again" });
+  await vi.waitFor(() => expect(host.bots.requests(null).find(r => r.id === "lower-permission")?.status).toBe("completed"));
+  expect(last("turn/start")).toMatchObject({ threadId: fresh.runtimeRef, cwd: store.getWorkspace(home.workspaceId)!.path, sandboxPolicy: { type: "readOnly" } });
+  expect(store.getSession(home.id)).toMatchObject({ workspaceId: project.id, options: { permission: "full-auto" } });
   const readOnly = await host.tasks.addSession(fresh.taskId!, { profileId: "mock", options: { permission: "full-auto" } });
   expect(readOnly.options.permission).toBe("read-only");
   expect(last("thread/start")).toMatchObject({ approvalPolicy: "never", sandbox: "read-only" });

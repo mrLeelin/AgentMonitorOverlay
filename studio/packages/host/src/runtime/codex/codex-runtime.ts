@@ -11,7 +11,7 @@ import type { Store } from "../../store/store.js";
 import { codexThreadParams, profileGone, type CodexConfig } from "../profiles.js";
 import { McpIdentities } from "../../mcp/identity.js";
 import { activeManagementTerm } from "../../core/bot-lead-access.js";
-import { botSessionPrompt, botSessionPromptKey, botTaskInstructions, isBotHome, isBotTask, isReadOnlyTask, newChatOptions, taskExecutor, updatedChatOptions, withBotContextGuidance } from "../../features/bots/data.js";
+import { botSessionPrompt, botSessionPromptKey, botTaskInstructions, codexHomeChange, isBotHome, isBotTask, isReadOnlyTask, newChatOptions, taskExecutor, updatedChatOptions, withBotContextGuidance } from "../../features/bots/data.js";
 import { LEAD_MANAGEMENT_TOOLS } from "../../mcp/names.js";
 import { codexAutoCompactConfig } from "../compact.js";
 import { CODEX_DEFAULT_PERMISSION, codexPermission, codexPermissions } from "../choices.js";
@@ -459,6 +459,7 @@ export class CodexRuntime extends RuntimeBase {
       await this.confirmActiveTurn(handle, session);
       if (!st.activeTurnId && st.unconfirmedActive) throw Object.assign(new Error("Codex 仍在运行这个会话，但暂时无法确认当前轮次，消息没有送出，请稍后重试。"), { code: "conflict" });
     }
+    if (!st.activeTurnId) session = await this.syncBotHome(handle, session);
     // Mentions inserted by either composer must carry the same native skill input as /skill commands.
     // RuntimeRouter supplies the original composer text; examples in appended role/business data are not selections.
     const skillText = options.skillText ?? (again ? "" : text.split(/\r?\n\r?\n(?=\[AMO_SHARED_CONTEXT:)/, 1)[0]!);
@@ -534,6 +535,7 @@ export class CodexRuntime extends RuntimeBase {
         await this.verifyDeliveryTools(handle, this.requireSession(sessionId), threadId, purpose);
         const bot = await this.pendingBotContext(sessionId);
         checkDispatch();
+        this.checkBotHome(sessionId);
         if (row) setDelivery(row, undefined);
         queueMessagePurpose(this.store, sessionId, purpose, false, !!row && isBotConversationInput(this.store.getItem(row)));
         const outbound = bot ? [...input, { type: "text" as const, text: bot.text, text_elements: [] }] : input;
@@ -776,9 +778,11 @@ export class CodexRuntime extends RuntimeBase {
       const firstRow = this.store.getItem(first.itemId);
       const firstPurpose = firstRow?.type === "user" ? firstRow.messagePurpose ?? "work" : "work";
       this.checkGoalPurpose(this.requireSession(sessionId), firstRow?.type === "user" ? firstRow.messagePurpose : undefined);
-      await this.verifyDeliveryTools(handle, this.requireSession(sessionId), session.runtimeRef, firstPurpose);
+      const home = await this.syncBotHome(handle, this.requireSession(sessionId));
+      await this.verifyDeliveryTools(handle, home, session.runtimeRef, firstPurpose);
       const bot = await this.pendingBotContext(sessionId);
       this.requireLeadThread(this.writable(sessionId));
+      this.checkBotHome(sessionId);
       this.assertCurrentMessage(sessionId, first.itemId);
       this.checkGoalPurpose(this.requireSession(sessionId), firstRow?.type === "user" ? firstRow.messagePurpose : undefined);
       queueMessagePurpose(this.store, sessionId, firstPurpose, false, isBotConversationInput(firstRow));
@@ -1522,6 +1526,29 @@ export class CodexRuntime extends RuntimeBase {
    * Who answers approvals and how commands run, for thread/start and thread/resume. Approvals always go to the person,
    * whatever `approvals_reviewer` their own Codex config sets (an automatic reviewer would answer instead).
    */
+  private async syncBotHome(handle: CodexServerHandle, session: Session): Promise<Session> {
+    const change = codexHomeChange(this.store, session);
+    if (!change) return session;
+    const { id, runtimeRef } = session;
+    if (runtimeRef && change.options.permission !== session.options.permission && this.restrictedTask(session.taskId, change.options)) {
+      // A read-only thread needs native confirmation, not just a new permission in the session row.
+      const { approvalPolicy, approvalsReviewer, sandboxPolicy } = this.turnOptions({ ...session, ...change });
+      await this.verifyLeadTools(handle, runtimeRef);
+      await handle.client.updateThreadSettings({ threadId: runtimeRef, approvalPolicy, approvalsReviewer, sandboxPolicy });
+      const current = this.writable(id);
+      if (current.runtimeRef !== runtimeRef || current.profileId !== session.profileId || this.sessionState(id).activeTurnId || !isDeepStrictEqual(codexHomeChange(this.store, current), change)) {
+        throw Object.assign(new Error("Bot 主聊天配置已变化，请重新发送消息。"), { code: "conflict" });
+      }
+      this.store.setKv(`codex-lead-readonly:${id}`, runtimeRef);
+    }
+    return this.updateSession(id, change);
+  }
+
+  // Skills and tool checks can yield while the person changes the project's permissions.
+  private checkBotHome(id: Id): void {
+    if (codexHomeChange(this.store, this.requireSession(id))) throw Object.assign(new Error("Bot 的项目或权限已变化，请重新发送消息。"), { code: "conflict" });
+  }
+
   private permissions(options: SessionOptions, taskId: Id | null) {
     const p = this.permissionOf(options, taskId);
     return { approvalPolicy: p.approvalPolicy, approvalsReviewer: p.reviewer, sandbox: p.sandbox };

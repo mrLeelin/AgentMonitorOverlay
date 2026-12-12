@@ -296,7 +296,7 @@ function BotSettingsEditor({ bot: selected, initialSection, link, state, enabled
           <h4 id="bot-editor-runtime-title">运行配置</h4>
           <div className="bot-editor-runtime">
             <BotModelField link={link} profiles={state.profiles} draft={draft} change={change} disabled={busy} />
-            {selected.homeSessionId && <small className="settings-hint">点「新建主聊天」即可在主聊天中使用新的运行配置。</small>}
+            {selected.homeSessionId && <small className="settings-hint">同一渠道的 Codex 主聊天下一轮会同步默认项目和权限。其他运行配置需「新建主聊天」生效。</small>}
             <BotLocalFields workspaces={state.workspaces} draft={draft} change={change} disabled={busy} routingConfig={liveSettings?.routingConfig} />
           </div>
         </section>

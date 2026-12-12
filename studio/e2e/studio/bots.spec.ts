@@ -547,6 +547,7 @@ test("creates a Bot from settings and routes a task mention to its own main chat
   await expect(drawer).toHaveCount(0);
   await expect(settings.getByTestId("effort-label")).toHaveText("低");
   const permissions = settings.getByRole("group", { name: "权限", exact: true });
+  await expect(settings.getByText("同渠道主聊天下一轮生效", { exact: true })).toBeVisible();
   await permissions.getByRole("button", { name: /^工作区可写/ }).click();
   await modelTrigger.click();
   await drawer.getByRole("group", { name: "Mock Claude", exact: true }).getByRole("button", { name: "mock-claude-b", exact: true }).click();
