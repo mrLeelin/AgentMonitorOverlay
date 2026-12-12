@@ -74,7 +74,8 @@ export function SessionHead({
 }) {
   const [sessionMenu, setSessionMenu] = useState<Anchor | null>(null);
   const [switcherMenu, setSwitcherMenu] = useState<Anchor | null>(null);
-  const liveSessions = (sessions ?? []).filter((s) => !s.archivedAt);
+  // Runtime subagents are opened from their parent’s work records or the session tree.
+  const switchableSessions = (sessions ?? []).filter((s) => !s.archivedAt && s.kind !== "sub");
   const currentProfile = profiles?.find((p) => p.id === session.profileId);
   const writer = WRITER[session.writer];
   // 远程 (step 2): a copy of another computer's session — its folder, terminal and branches are there
@@ -91,19 +92,19 @@ export function SessionHead({
   };
   return (
     <div className="thread-head" data-testid="thread-head">
-      {onSelectSession && liveSessions.length > 0 && (
+      {onSelectSession && switchableSessions.length > 0 && (
         <button
           type="button"
           className="thread-session-picker"
-          aria-label={`切换会话（共 ${liveSessions.length} 个）`}
+          aria-label={`切换会话（共 ${switchableSessions.length} 个）`}
           aria-haspopup="menu"
           aria-expanded={!!switcherMenu}
-          title={`切换会话（共 ${liveSessions.length} 个）`}
+          title={`切换会话（共 ${switchableSessions.length} 个）`}
           onClick={(e) => setSwitcherMenu(below(e.currentTarget))}
           data-testid="session-switcher"
         >
           {currentProfile && <Mark profile={currentProfile} small />}
-          <span className="thread-session-count">{liveSessions.length}</span>
+          <span className="thread-session-count">{switchableSessions.length}</span>
           <svg width="11" height="11" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4" /></svg>
         </button>
       )}
@@ -200,7 +201,7 @@ export function SessionHead({
       )}
       {switcherMenu && onSelectSession && (
         <PopMenu at={switcherMenu} label="切换会话" onClose={() => setSwitcherMenu(null)} testId="session-switcher-menu">
-          {liveSessions.map((s) => (
+          {switchableSessions.map((s) => (
             <button
               key={s.id}
               type="button"

@@ -49,7 +49,10 @@ for (const [profileId, other] of [["claude-mock", "codex-mock"], ["codex-mock", 
     await expect(row.getByTestId("session-project")).toHaveText("beta");
     // The new session says who started it.
     await expect(row).toHaveAttribute("title", /由「/);
-    await row.click();
+    const switcher = page.getByTestId("session-switcher");
+    await expect(switcher).toHaveAccessibleName("切换会话（共 2 个）");
+    await switcher.click();
+    await page.getByTestId("session-switcher-menu").getByRole("menuitemradio", { name: "数表", exact: true }).click();
     await expect(thread).toContainText("【由本任务的会话", { timeout: 30_000 });
     await expect(thread).toContainText("数一下掉落表有几张");
     if (profileId === "claude-mock") await screenshot(studio.app, "stage-18", "S18-session-start", page);
