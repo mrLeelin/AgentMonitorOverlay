@@ -455,6 +455,14 @@ if (!app.requestSingleInstanceLock() || quitAsked(process.argv) || detachAsked(p
   });
 
   ipcMain.handle("amo:host", () => (host ? { url: host.url, token: host.token } : null));
+  ipcMain.handle("amo:restart", (event) => {
+    if (!mainWindow || event.sender !== mainWindow.webContents || event.senderFrame !== mainWindow.webContents.mainFrame || !host) return;
+    if (testMode) {
+      (globalThis as { __amoRestartCount?: number }).__amoRestartCount = ((globalThis as { __amoRestartCount?: number }).__amoRestartCount ?? 0) + 1;
+      return;
+    }
+    restartDesktop();
+  });
   ipcMain.on("amo:workbench-ready", (event, url: unknown) => {
     if (!appQuitting && host && host.url === url && mainWindow?.webContents === event.sender && event.senderFrame === event.sender.mainFrame) writeShellFile(true);
   });

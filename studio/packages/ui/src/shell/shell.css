@@ -42,6 +42,7 @@
 .tb-tools { position: fixed; position-anchor: --tb-more; inset: calc(anchor(bottom) + 5px) anchor(right) auto auto; margin: 0; width: 236px; padding: 5px; background: var(--panel); color: var(--text); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 8px 24px var(--shadow); }
 .tb-tools .tb-btn { width: 100%; display: flex; justify-content: flex-start; gap: 10px; height: 36px; }
 .tb-tools .focus-state { margin-left: auto; }
+.tb-tools-sep { height: 1px; margin: 4px 6px; background: var(--border); }
 
 .topic-projects-popover svg { flex: none; color: var(--primary); }
 .topic-projects-popover {

@@ -18,6 +18,7 @@ declare global {
   interface Window {
     amo?: {
       host(): Promise<{ url: string; token: string } | null>;
+      restart?(): Promise<void>;
       workbenchReady?(url: string): void;
       openOutcome?(target: OutcomeWindowTarget): Promise<void>;
       currentOutcome?(): Promise<OutcomeWindowTarget | null>;

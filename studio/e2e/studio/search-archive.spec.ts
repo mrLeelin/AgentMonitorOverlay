@@ -95,9 +95,12 @@ test("no 置顶 in the workbench's title bar; a 置顶 left on by an older Studi
   const { page } = studio;
   await page.getByRole("button", { name: "更多工具" }).click();
   await expect(page.getByTestId("focus-toggle")).toBeVisible();
+  await expect(page.getByTestId("topbar-restart")).toBeVisible();
   await expect(page.getByTestId("pin-toggle")).toHaveCount(0);
   expect((await windowState(studio.app)).alwaysOnTop).toBe(false);
   await screenshot(studio.app, "stage-14", "S14-C-no-pin", page);
+  await page.getByTestId("topbar-restart").click();
+  await expect.poll(() => studio!.app.evaluate(() => (globalThis as { __amoRestartCount?: number }).__amoRestartCount ?? 0)).toBe(1);
 });
 
 test("归档任务: a box says what was archived and returns to the canvas or board; the page keeps a banner", async () => {

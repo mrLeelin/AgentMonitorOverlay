@@ -80,7 +80,9 @@ export function TopBar({
   const scratchpad = scratchpadBridge();
   const menuId = useId();
   const [open, setOpen] = useState(false);
-  const hasTools = onMarks || duty?.total || scratchpad || focus.available;
+  const canRestart = !!window.amo?.restart;
+  const hasUpperTools = !!(onMarks || duty?.total || scratchpad || focus.available);
+  const hasTools = hasUpperTools || canRestart;
   const viewBar = bar && <ViewBar {...bar} />;
   const tabsFirst = !!scopeExtra && !bar?.taskBar;
   return (
@@ -175,6 +177,24 @@ export function TopBar({
               Focus（{focus.on ? "已开" : "已关"}）
               <span className="focus-state" aria-hidden="true" />
             </button>
+          )}
+          {canRestart && (
+            <>
+              {hasUpperTools && <div className="tb-tools-sep" role="separator" />}
+              <button
+                type="button"
+                className="tb-btn"
+                title="重启 AMO Studio（会话继续；源码版会重新构建）"
+                onClick={() => void window.amo?.restart?.().catch((err: unknown) => showToast({ text: err instanceof Error ? err.message : String(err), error: true }))}
+                data-testid="topbar-restart"
+              >
+                <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+                  <path d="M13 8a5 5 0 1 1-1.46-3.54L13 5.8" />
+                  <path d="M13 2.6v3.2H9.8" />
+                </svg>
+                重启 AMO
+              </button>
+            </>
           )}
         </div>
       </>}

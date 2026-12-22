@@ -18,6 +18,7 @@ function onDesktopEvent<T extends unknown[]>(channel: string, cb: (...args: T) =
 
 electron.contextBridge.exposeInMainWorld("amo", {
   host: (): Promise<{ url: string; token: string } | null> => electron.ipcRenderer.invoke("amo:host"),
+  restart: (): Promise<void> => electron.ipcRenderer.invoke("amo:restart"),
   workbenchReady: (url: string) => electron.ipcRenderer.send("amo:workbench-ready", url),
   openOutcome: (target: OutcomeWindowTarget) => electron.ipcRenderer.invoke("amo:open-outcome", target),
   currentOutcome: () => electron.ipcRenderer.invoke("amo:outcome-current"),
