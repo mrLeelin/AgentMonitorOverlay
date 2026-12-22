@@ -27,7 +27,7 @@
 
 ## 还开着的事
 
-- [主控与执行卡协作](plans/done/managed-execution.md)的原项目实测准备、现场复测提醒及耗时统计、同卡只读助手、交付回报检查、[自动派卡配置与测速](plans/done/dispatch-speed.md)、[主控单次修改文档](plans/done/lead-single-edit.md)及主控读写权限设置待空闲时由人重启后试用。新版单次跑测脚本待真实 Unity 实例验证，尚未完成同条件提速对照。
+- [主控与执行卡协作](plans/done/managed-execution.md)的测试数据隔离与动态绑定交付检查、原项目 EditMode 测试、占用提醒及耗时统计、同卡只读助手、交付回报检查、[自动派卡配置与测速](plans/done/dispatch-speed.md)、[主控单次修改文档](plans/done/lead-single-edit.md)及主控读写权限设置待空闲时由人重启后试用。EditMode 脚本仅做模拟验证，未启动游戏，尚未完成同条件提速对照。
 
 - [机器人作为长期 AI 员工](plans/bot-employee.md)的[机器人入口](plans/bot-module-review.md)已合并为聊天、工作和档案。任务只显示负责和协作，工作清单只列负责，Focus 合并提醒。可独立交办、授权验收后开工和给主控追加要求。[机器人主聊天](plans/done/task-delivery.md)按消息内容识别咨询、原卡追加、独立工作和带队需求，取消模式选择，首次开工和首次带队分别授权。普通委托直接完成，项目成果库可引用到草稿，总主控交付复用团队窗口。[桌面增强八期](plans/done/amo-bot-design.md)已实现。真实模型改稿、人工验收和长期协作仍待试用，跨主控排期留待后续。
 
