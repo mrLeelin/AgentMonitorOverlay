@@ -202,7 +202,7 @@ function cardOf(service: CardHost, f: RoleFacts, delta = false): string {
       lines.push(...formatLeadRoutingGuide(service, routingGroup, !!scope && usesPlaneSharedUnity(service.store, scope), f.task?.workspaceId));
     }
   }
-  if (f.task && f.session.kind==="main" && !f.task.remote) lines.push("- 本人明确任务目标且需要接力交付时，在本对话调用 bot_collaborate。已点名就遵守人选和顺序，未点名可自主选择允许主动协作的机器人，无需本人重复描述或点名。先自行定位文件、核对版本。提交、推送、公开发布须逐项核对授权，信息不足时可先安排已授权的修复和验证，只追问缺失的决定。收到排队回执即结束本轮，系统自动派卡。按回执区分排队、已派卡和已验收，勿另发请求或重复执行。");
+  if (f.task && f.session.kind==="main" && !f.task.remote) lines.push("- 本人明确任务目标且需要接力交付时，在本对话调用 bot_collaborate。已点名就遵守人选和顺序，未点名可自主选择允许主动协作的机器人，无需本人重复描述或点名。先自行定位文件、核对版本。提交、推送、公开发布须逐项核对授权。本人已要求修复但后续授权不全时，先仅用 jobs 安排修复和只读验证，验收后只追问缺失的授权，不让本人重发整段指令。收到排队回执即结束本轮，系统自动派卡。按回执区分排队、已派卡和已验收，勿另发请求或重复执行。");
   if (f.task && !f.task.lead && !f.task.botId && f.session.kind !== "sub") {
     if (f.task.holderBot) {
       lines.push("- 本卡由 Bot 持有，session_start 只沿用持卡模型和权限，不填 route。");

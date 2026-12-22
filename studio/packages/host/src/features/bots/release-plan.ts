@@ -2,7 +2,7 @@ import { captureOrigin, freezeBrief } from "./task-brief.js";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { resolve } from "node:path";
-import { collaborationRoles, directCollaboration, unnamedRelease, splitRoleUpdate, splitAnnotationRefs, acceptsBotMessages, botCanSeeProject, type ReleaseRole, type ReleaseProgress, type ReleaseRequest, type TaskResult, type Task, type HostEvent } from "@amo-studio/protocol";
+import { collaborationRoles, directCollaboration, unnamedRelease, splitRoleUpdate, splitAnnotationRefs, acceptsBotMessages, botCanSeeProject, type ReleaseRole, type ReleaseProgress, type ReleaseRequest, type TaskResult, type Task, type HostEvent, type SessionItem } from "@amo-studio/protocol";
 import type { FeatureHost } from "../../core/feature.js";
 import { HostError } from "../../core/shared.js";
 import { planeManagedScope, planeSelfTestOwner } from "../../store/plane-bot.js";
@@ -16,6 +16,9 @@ const fail = (message:string) => new HostError("conflict", message);
 const reason = (error:unknown) => error instanceof Error ? error.message : "请核对原任务和执行记录。";
 const jobAt = (request:ReleaseRequest,role:ReleaseRole)=>request.jobs?.[Number(role.slice(3))];
 const writable = (request:ReleaseRequest,role:ReleaseRole)=>role==="fix" || !!jobAt(request,role)?.write;
+// Only guides the handoff. Ordinary jobs never carry Git or publication grants.
+const deferredOperations = (r:ReleaseRequest)=>r.jobs?.some(job=>job.write) && /(?:[，,。\s]|然后|再|并|后|继续)(?:提交(?:代码|并?推送|[，,。\s]|$)|推送|发版|公开发布)/u.test(r.request);
+const followUp = "修复和验证均验收通过后，由主控对照本人原话和实际差异，列明已核实的文件和版本，只追问缺失的授权。不要要求重发完整指令，不得代为授权。";
 const title = { fix:"修复并验证", git:"提交与推送", publish:"发布与回读" };
 const id = z.string().min(1).max(160);
 export const proposalSchema=z.object({
@@ -52,12 +55,20 @@ export function releaseRequest(raw:unknown):ReleaseRequest {
   return r;
 }
 
+type ChatRequest = {id:string; text:string; retryId?:string};
+const retryRequest=/^(?:请)?(?:再来一次|再试一次|再试一下|重试(?:一次|一下)?|重新派单|重新派卡)[。！!]?$/u;
+function directMessage(item:SessionItem|undefined) {
+  if (item?.type!=="user" || !item.fromPerson || item.delivery || item.queueCancelled || item.relayFromSessionId ||
+      item.answersDecisionId || item.queuedFromDevice || item.delegationReport || item.id.startsWith("bot-request:") ||
+      item.botLetter && item.botLetter.kind!=="mention") return;
+  return {id:item.id,seq:item.seq,text:item.botLetter?.text ?? splitAnnotationRefs(splitRoleUpdate(item.text).text).text.trim()};
+}
 type Run = OperationState & {
   source:string; original:string; workspaceId:string; topic?:string; managerId?:string; managerSession?:string;
   cards:Partial<Record<ReleaseRole,string>>; members:string; revision:string; authorizedAt:string;
   stopped?:boolean; error?:string; basis?:string; resumed?:string; reused:boolean;
   started?:"git"|"publish"; gitBasis?:string; releasedBasis?:string; retry?:number;
-  cardScope?:string; messageId?:string; queued?:boolean; generation?:number; sourceTopic?:string|null;
+  cardScope?:string; messageId?:string; retryId?:string; queued?:boolean; generation?:number; sourceTopic?:string|null;
 };
 type Host = FeatureHost<"bots"|"tasks"|"topics"|"sessions"|"taskPlans"|"canvases"|"sharedContext"|"orchestration">;
 export class ReleasePlans {
@@ -202,14 +213,27 @@ export class ReleasePlans {
     return {operation:request.operation,source,queued:run.queued,original:run.original,managerId,request,repository,branch,base,sha,pushed,stopped,error,stages,authorizedAt:run.authorizedAt,
       publications:request.releases.map(({product})=>({product,status:run.proofs[product]?.status ?? "waiting",url:run.proofs[product]?.url}))};
   }
-  private person(sessionId:string) {
-    const [item]=this.store.findItems(sessionId,"user",{},{newest:true,limit:1});
-    if (item?.type!=="user" || !item.fromPerson || item.delivery || item.queueCancelled || item.relayFromSessionId ||
-        item.answersDecisionId || item.queuedFromDevice || item.delegationReport || item.id.startsWith("bot-request:") ||
-        item.botLetter && item.botLetter.kind!=="mention") return;
-    return {id:item.id,text:item.botLetter?.text ?? splitAnnotationRefs(splitRoleUpdate(item.text).text).text.trim()};
+  private person(sessionId:string):ChatRequest|undefined {
+    const latest=directMessage(this.store.findItems(sessionId,"user",{},{newest:true,limit:1})[0]);
+    if (!latest || !retryRequest.test(latest.text)) return latest;
+    // Keep the original message for evidence and deduplication. The retry itself must still be current at dispatch.
+    const previous=this.store.findItems(sessionId,"user",{},{newest:true,limit:6}).slice(1);
+    const attempt=this.store.db.prepare("SELECT json_extract(body,'$.status') AS status FROM items WHERE session_id=? AND type='tool' AND seq>? AND seq<? AND json_extract(body,'$.name') IN ('amo.bot_collaborate','mcp__amo__bot_collaborate','bot_collaborate') ORDER BY seq DESC LIMIT 1");
+    let until=latest.seq;
+    for (const item of previous) {
+      const prior=directMessage(item);
+      if (!prior) break;
+      if (/^(?:还不行吗|成功了吗|派出去了吗|派单了吗)[?？]?$/u.test(prior.text)) {
+        until=prior.seq;
+        continue;
+      }
+      if (attempt.get(sessionId,prior.seq,until)?.status!=="failed") break;
+      if (!retryRequest.test(prior.text)) return {id:prior.id,text:prior.text,retryId:latest.id};
+      until=prior.seq;
+    }
+    return latest;
   }
-  // The latest local human message fixes any named participants and all operation grants.
+  // Only the person's own instruction fixes named participants and operation grants.
   private checkChatScope(request:ReleaseRequest, bots:ReturnType<Host["bots"]["list"]>,source:Task) {
     const holder=source.lead?undefined:source.holderBot?.id;
     const text=request.request;
@@ -245,17 +269,19 @@ export class ReleasePlans {
     if (!directed)
       throw fail("请依据本人明确的任务目标安排接力，普通提问无需派卡。");
     if (request.jobs) {
+      // Strip the generic recipient only for edit intent. Keep the original text for restrictions and operation grants.
+      const action=goal.replace(/^安排\s*(?:一?个)?机器人\s*/u,"");
       for (const [i,job] of request.jobs.entries()) {
         if (/(?:提交(?:代码|并推送|推送|到仓库|$)|(?:^|并|再|后|直接|负责|[，,。\s])(?:推送|发版|公开发布)|git\s+(?:push|commit|tag))/iu.test(job.instruction))
           throw fail("普通协作不能执行提交、推送或发布，请使用专用步骤核对授权。");
-        const scope=automatic?goal:parts[i+1]!;
+        const scope=automatic?action:parts[i+1]!;
         if (job.write && (/(?:全程|全部|所有人|都)(?:只读|不要改|不改|不能改)/.test(prose) || restricted.test(parts[0]!+" "+scope) || !edits.test(scope) || !edits.test(job.instruction)))
           throw fail("当前分工未明确授权这一步改项目，请按原话使用只读权限或询问缺少的工作范围。");
       }
       return;
     }
     const exact=automatic?unnamedRelease(text,request.members,holder):directCollaboration(text.replace(/^(?:请安排|请让|请|安排)\s*(?=@)/u,""),bots,holder);
-    if (automatic && !exact) throw fail("未能核对修复文件和提交、推送或公开发布范围。可先用 jobs 安排已授权的修复和验证，无需本人点名。");
+    if (automatic && !exact) throw fail("未能核对修复文件和提交、推送或公开发布范围。本人已要求修复时，先用 jobs 安排修复和只读验证，不附带 Git 或发布参数。"+followUp);
     if (!exact || exact.jobs || exact.commit!==request.commit || exact.push!==request.push ||
         hash(exact.paths)!==hash(request.paths) || hash(exact.members)!==hash(request.members))
       throw fail("请按本人指定的修复文件、提交和推送范围安排，不得扩大授权。");
@@ -265,6 +291,7 @@ export class ReleasePlans {
   async propose(sessionId:string,raw:Record<string,unknown>) {
     const person=this.person(sessionId);
     if (!person) throw fail("请在原会话收到本人直接要求后再拟定分工。");
+    if (retryRequest.test(person.text)) throw fail("没有找到可重试的派单失败记录，请核对当前任务。");
     const prior=this.all().find(r=>r.source===sessionId && r.messageId===person.id);
     if (prior) return this.receipt(prior);
     const current=await this.command(sessionId,{action:"status"});
@@ -280,6 +307,7 @@ export class ReleasePlans {
     };
     const parsed=proposalSchema.parse(raw);
     const {jobs,fix,git,publish,push,paths,notes,releases}=parsed;
+    if (person.retryId && !jobs) throw fail("重试派单只可用 jobs 接续原任务，不能据此提交、推送或发布。");
     const input=releaseRequest({
       operation:randomUUID(),request:person.text,managerId:source.lead?source.id:source.managerTaskId??undefined,
       members:{fix:resolveBot(fix),git:resolveBot(git),publish:resolveBot(publish) || (releases.length && !source.lead && source.holderBot?.id || "")},
@@ -294,7 +322,8 @@ export class ReleasePlans {
   }
   private receipt(run:Run) {
     return {operation:run.request.operation,status:run.stopped?"已停止":run.error?"协作待核对":run.queued?"已安排，本轮结束后自动派卡":"已派卡",
-      error:run.error,taskIds:Object.values(run.cards),note:"按回执报告，直接结束本轮。勿重复派工或要求本人再次确认。"};
+      error:run.error,taskIds:Object.values(run.cards),note:"按回执报告，直接结束本轮。勿重复派工或要求本人再次确认。"+
+        (!run.error && !run.stopped && deferredOperations(run.request)?"本次未安排提交、推送或发布。"+followUp:"")};
   }
   private closedSource(task:Task) {
     // An idle chat automatically moves to review. Sending a new instruction can continue it until formal delivery.
@@ -307,7 +336,7 @@ export class ReleasePlans {
     const original=this.store.getTask(run.original);
     run.queued=false;
     if (!session || !original || this.closedSource(original) || session.archivedAt || session.taskId!==original.id || session.writer!=="workbench" || !["idle","completed"].includes(session.status) ||
-        !person || person.id!==run.messageId || person.text!==run.request.request || original.holderSwitch ||
+        !person || person.id!==run.messageId || person.retryId!==run.retryId || person.text!==run.request.request || original.holderSwitch ||
         (original.lead?original.id:original.managerTaskId??undefined)!==run.managerId || original.topicId!==run.sourceTopic ||
         original.holderGeneration!==run.generation || !this.host.bots.localPeerTask(original.id) || planeManagedScope(this.store,original.id) || planeSelfTestOwner(this.store,original.id)) {
       run.stopped=true;
@@ -318,7 +347,7 @@ export class ReleasePlans {
     this.save(run);
     await this.arrange(run);
   }
-  async command(sessionId:string, raw:Record<string,unknown>, person?:{id:string;text:string}):Promise<ReleaseProgress|null> {
+  async command(sessionId:string, raw:Record<string,unknown>, person?:ChatRequest):Promise<ReleaseProgress|null> {
     const session = this.store.getSession(sessionId), source = session?.taskId && this.store.getTask(session.taskId);
     if (!source || !session || session.kind!=="main" || session.archivedAt || session.writer!=="workbench" ||
       !this.host.bots.localPeerTask(source.id) || planeManagedScope(this.store,source.id) || planeSelfTestOwner(this.store,source.id))
@@ -401,10 +430,11 @@ export class ReleasePlans {
     if (raw.action==="preview") return {...this.view(run), preview:run.revision};
     if (person) {
       const latest=this.person(sessionId);
-      if (latest?.id!==person.id || latest.text!==person.text) throw fail("原消息已变化，未派卡。");
+      if (latest?.id!==person.id || latest.retryId!==person.retryId || latest.text!==person.text) throw fail("原消息已变化，未派卡。");
       const existing=this.all().find(r=>r.source===sessionId && r.messageId===person.id);
       if (existing) return this.view(existing);
       run.messageId=person.id;
+      run.retryId=person.retryId;
       run.queued=true;
       run.generation=source.holderGeneration;
       run.sourceTopic=source.topicId;
@@ -447,10 +477,11 @@ export class ReleasePlans {
         run.topic = this.host.topics.createTopic({title:"协作 · "+original.title.slice(0,45),workspaceIds:[workspaceId]}).id;
         this.save(run);
       }
+      const reminder=deferredOperations(request)?followUp:"";
       if (!run.managerId) {
         const result = await this.host.tasks.createTask({workspaceId,topicId:run.topic,lead:true,leadMode:"local",leadWorktree:false,
           title:"协作 · "+original.title.slice(0,45),
-          firstSession:{profileId:session.profileId,text:"你是本次协作的只读主控。系统按本人发送的要求建卡，请等待交付，不要重复派工。逐项核对交付证据，验收通过才启动下一步，最终交用户验收。原任务 "+original.id}
+          firstSession:{profileId:session.profileId,text:"你是本次协作的只读主控。系统按本人发送的要求建卡，请等待交付，不要重复派工。逐项核对交付证据，验收通过才启动下一步，最终交用户验收。"+reminder+"原任务 "+original.id}
         },task=>{
           freezeBrief(this.store,task,captureOrigin(this.store,session.id,workspaceId,request.request,run.messageId));
           run.managerId=task.id; this.save(run);
@@ -464,13 +495,14 @@ export class ReleasePlans {
       const jobs = collaborationRoles(request).filter(k=>!(k==="publish" && run.reused));
       const tasks = jobs.map((role,i)=>{
         const job=jobAt(request,role);
+        const handoff=reminder && i===jobs.length-1?"\n交付时向主控列明实际改动文件、验证结果和仍待核对的后续操作。"+reminder:"";
         return {
           key:role, title:job ? job.instruction.slice(0,60) : (role==="git" && !request.push?"仅提交":title[role as keyof typeof title])+" · "+original.title.slice(0,48),
           route:"fallback", holderBotId:request.members[role]!, holderReason:"根据原对话安排的接力分工", permission:writable(request,role)?"workspace-write":"read-only",
           dependsOn:i?[jobs[i-1]!]:[], completionCriteria:job?"按分工交付成果和验证证据。":role==="fix"?"逐项归因、验证、列出变更和未复现项。":"提供 Host 操作回执和实际核验结果。",
           description:"原任务 "+original.id+" · "+request.request.slice(0,1200),
           firstMessage:[request.request,"原任务 "+original.id+"。以 Host 记录的授权为准。禁止自行提交代码、推送、发布、改标签或另派任务。",
-            job?"只执行本步，交付后等待主控验收。"+job.instruction:role==="fix"?"仅修复下列文件，禁止提交。验证后提交交付。\n"+request.paths.join("\n"):this.instruction(run,role)].join("\n")
+            job?"只执行本步，交付后等待主控验收。"+job.instruction+handoff:role==="fix"?"仅修复下列文件，禁止提交。验证后提交交付。\n"+request.paths.join("\n"):this.instruction(run,role)].join("\n")
         };
       });
       await this.host.taskPlans.propose(run.managerSession,{summary:"协作 · "+original.title.slice(0,48),operationKey:"release-"+request.operation,tasks},{

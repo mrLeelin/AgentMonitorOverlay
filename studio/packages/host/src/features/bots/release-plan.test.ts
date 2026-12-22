@@ -214,6 +214,135 @@ it("chooses peers for a direct goal without granting Git or publication via ordi
   expect(release).not.toHaveBeenCalled();
 },30000);
 
+it("queues the delegated repair first and starts read-only verification only after acceptance",async()=>{
+  const {host,plan,source,store,idle,git,release,request}=await setup();
+  const send=(text:string)=>store.appendItem({id:randomUUID(),sessionId:source,type:"user",text,fromPerson:true,createdAt:new Date().toISOString()});
+  const jobs=[{bot:"修复员",instruction:"修复发版脚本的解压错误",write:true},{bot:"提交员",instruction:"验证中文路径回归用例"}];
+  for (const text of ["安排机器人分析是否需要修复","请安排机器人只读检查","安排机器人修复一下，全程只读","别安排机器人修复","能否安排机器人修复一下？","安排机器人修复一下，交给 @未知 验证"]) {
+    send(text);
+    await expect(plan.propose(source,{jobs})).rejects.toThrow();
+  }
+  store.appendItem({id:randomUUID(),sessionId:source,type:"agent",markdown:"tar.exe 解压中文路径失败",streaming:false,createdAt:new Date().toISOString()});
+  const text="那你安排机器人修复一下，提交推送后继续发版。";
+  send(text);
+  store.updateSession(source,{status:"running"});
+  await expect(plan.propose(source,{fix:"修复员",git:"提交员",push:true,paths:request.paths,notes:request.notes,releases:request.releases})).rejects.toThrow(/jobs/);
+  await expect(plan.propose(source,{jobs:[jobs[0],{bot:"提交员",instruction:"提交并推送"}]})).rejects.toThrow(/专用步骤/);
+  const receipt=await plan.propose(source,{jobs});
+  expect(receipt.status).toContain("本轮结束后自动派卡");
+  expect(receipt.note).toContain("只追问缺失的授权");
+  expect(await plan.propose(source,{jobs})).toEqual(receipt);
+  store.updateSession(source,{status:"idle"});
+  plan.observe();
+  const progress=await vi.waitFor(async()=>{
+    const run=await plan.command(source,{action:"status"});
+    expect(run?.stages).toHaveLength(2);
+    return run!;
+  },{timeout:6000});
+  const [fix,verify]=progress.stages.map(s=>s.taskId) as [string,string];
+  const manager=await idle(progress.managerId!);
+  expect(store.listItems(manager).some(i=>i.type==="user" && i.text.includes("只追问缺失的授权"))).toBe(true);
+  await host.taskPlans.startReady();
+  const session=await idle(fix), task=store.getTask(fix)!;
+  expect(store.getSession(session)?.options.permission).toBe("workspace-write");
+  expect(task.originBrief?.goal).toBe(text);
+  expect(task.originBrief?.summary).toContain("解压中文路径失败");
+  expect(task.requiredChecks?.length).toBeGreaterThan(0);
+  const result=host.orchestration.submit(session,"已修复","回归通过",{acceptanceChecks:task.requiredChecks!.map(row=>({
+    requiredId:row.id,criterion:row.criterion,status:"verified" as const,detail:"重跑中文路径用例通过"
+  }))});
+  expect(plan.canStart(verify)).toBe(false);
+  host.orchestration.review(manager,result.id,true,"通过");
+  await host.taskPlans.startReady();
+  const next=await idle(verify);
+  expect(store.getSession(next)?.options.permission).toBe("read-only");
+  expect(store.listItems(next).some(i=>i.type==="user" && i.text.includes("缺失的授权"))).toBe(true);
+  await expect(plan.step(next,receipt.operation)).rejects.toThrow(/仅本次受管/);
+  expect(git).not.toHaveBeenCalled();
+  expect(release).not.toHaveBeenCalled();
+},30000);
+
+const retryJobs=[{bot:"修复员",instruction:"修复中文路径解压失败",write:true},{bot:"提交员",instruction:"只读验证中文路径回归用例"}];
+function retryChat(store:Store,sessionId:string) {
+  const item=()=>({id:randomUUID(),sessionId,createdAt:new Date().toISOString()});
+  return {
+    send:(text:string,fromPerson=true)=>store.appendItem({...item(),type:"user",text,fromPerson}),
+    failed:(name="amo.bot_collaborate")=>store.appendItem({...item(),type:"tool",name,kind:"mcp",summary:name,status:"failed"}),
+    answer:(markdown:string)=>store.appendItem({...item(),type:"agent",markdown,streaming:false})
+  };
+}
+it("retries a failed collaboration once with the original diagnosis and no Git or release grants",async()=>{
+  const {plan,store,source,request,git,release}=await setup();
+  const {send,failed,answer}=retryChat(store,source);
+  const diagnosis=answer("tar.exe 解压中文路径失败");
+  const goal="那你安排机器人修复一下，提交推送后继续发版。";
+  send(goal);
+  failed();
+  answer("派单失败，请重新说明。");
+  send("再来一次");
+  store.updateSession(source,{status:"running"});
+  await expect(plan.propose(source,{fix:"修复员",git:"提交员",push:true,paths:request.paths})).rejects.toThrow(/jobs/);
+  const receipt=await plan.propose(source,{jobs:retryJobs});
+  expect(receipt.status).toContain("本轮结束后自动派卡");
+  expect(receipt.note).toContain("只追问缺失的授权");
+  expect(await plan.propose(source,{jobs:retryJobs})).toEqual(receipt);
+  store.updateSession(source,{status:"idle"});
+  plan.observe();
+  const run=await vi.waitFor(async()=>{
+    const progress=await plan.command(source,{action:"status"});
+    expect(progress?.stages).toHaveLength(2);
+    return progress!;
+  },{timeout:6000});
+  expect(run.request).toMatchObject({request:goal,commit:false,push:false,releases:[]});
+  expect(store.getTask(run.stages[0]!.taskId!)?.originBrief).toMatchObject({goal,itemId:diagnosis.id,summary:"tar.exe 解压中文路径失败"});
+  expect(git).not.toHaveBeenCalled();
+  expect(release).not.toHaveBeenCalled();
+},30000);
+
+it("can retry again after a failed retry and a status question without treating the question as consent",async()=>{
+  const {plan,store,source}=await setup();
+  const {send,failed}=retryChat(store,source);
+  const goal="那你安排机器人修复一下，提交推送后继续发版。";
+  send(goal); failed(); send("再来一次"); failed(); send("还不行吗？");
+  await expect(plan.propose(source,{jobs:retryJobs})).rejects.toThrow(/提问/);
+  expect(await plan.command(source,{action:"status"})).toBeNull();
+  send("再来一次");
+  const receipt=await plan.propose(source,{jobs:retryJobs});
+  expect(receipt.taskIds).toHaveLength(2);
+  expect((await plan.command(source,{action:"status"}))?.request.request).toBe(goal);
+},30000);
+
+it("keeps questions, intervening instructions, non-person messages and unrelated failures out of retries",async()=>{
+  const {plan,store,source}=await setup();
+  const {send,failed}=retryChat(store,source);
+  const goal="安排机器人修复解压失败";
+  const propose=()=>plan.propose(source,{jobs:retryJobs});
+  const count=store.listTasks().length;
+  send(goal); failed("amo.bot_peers"); send("再来一次");
+  await expect(propose()).rejects.toThrow();
+  send(goal,false); failed(); send("再来一次");
+  await expect(propose()).rejects.toThrow();
+  send(goal); failed(); send("再来一次",false);
+  await expect(propose()).rejects.toThrow(/本人/);
+  send("@修复员 修复 src/main.ts，然后 @提交员 提交"); failed(); send("再来一次");
+  await expect(plan.propose(source,{fix:"修复员",git:"提交员",paths:["src/main.ts"]})).rejects.toThrow(/jobs/);
+  send(goal); failed(); send("还不行吗？");
+  await expect(propose()).rejects.toThrow();
+  send("取消协作"); send("再来一次");
+  await expect(propose()).rejects.toThrow();
+  send("安排机器人只读检查解压问题"); failed(); send("重试");
+  await expect(propose()).rejects.toThrow(/未明确授权/);
+  send("@修复员 先修复解压问题，然后 @提交员 复核"); failed(); send("再试一次");
+  await expect(plan.propose(source,{jobs:retryJobs.slice().reverse()})).rejects.toThrow(/顺序/);
+  store.updateSession(source,{status:"running"});
+  await propose();
+  send("先别改");
+  store.updateSession(source,{status:"idle"});
+  plan.observe();
+  await vi.waitFor(async()=>expect((await plan.command(source,{action:"status"}))?.stopped).toBe(true));
+  expect(store.listTasks()).toHaveLength(count);
+},30000);
+
 it("validates unnamed release operations against the same explicit scope",async()=>{
   const {plan,source,store,request}=await setup();
   const input={fix:"修复员",git:"提交员",push:true,paths:request.paths,notes:request.notes,releases:request.releases};
@@ -293,6 +422,7 @@ it("dispatches a named repair and review once when the arranging turn ends",asyn
   store.updateSession(source,{status:"running"});
   const receipt=await plan.propose(source,{jobs});
   expect(receipt.taskIds).toEqual([]);
+  expect(receipt.note).not.toContain("只追问缺失的授权");
   expect(await plan.propose(source,{jobs})).toEqual(receipt);
   store.updateSession(source,{status:"idle"});
   plan.observe();
