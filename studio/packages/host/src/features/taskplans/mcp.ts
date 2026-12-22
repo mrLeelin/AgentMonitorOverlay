@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { TASK_PLAN_EXECUTION_PERMISSIONS, TASK_PLAN_MAX_TASKS, TASK_PLAN_PHASES } from "@amo-studio/protocol";
+import { TASK_PLAN_EXECUTION_PERMISSIONS, TASK_PLAN_MAX_TASKS, TASK_PLAN_PHASES, TASK_TEST_SCOPES } from "@amo-studio/protocol";
 import { answer, fail, json, writeAsync, type AmoTool, type ToolContext } from "../../mcp/tool-kit.js";
 import { HostError } from "../../core/shared.js";
 import { supportsDispatchPermission } from "../../runtime/choices.js";
@@ -93,6 +93,7 @@ export function taskPlansTools({ service, caller }: ToolContext): AmoTool[] {
             project: z.string().optional(),
             description: z.string().optional(),
             completionCriteria: z.string().describe("Observable completion conditions from the request that this task owns, one per line. Match the delivery's acceptanceChecks to these conditions.").optional(),
+            testScope: z.enum(TASK_TEST_SCOPES).optional().describe("For managed execution cards using test/preview data set isolated, or dynamic-ui for variable UI bindings. Requires testEvidence on the relevant acceptanceChecks row. Omit for unrelated work. Fixed design elements alone are not dynamic bindings."),
             lead: z.boolean().describe("Set true to create a read-only middle lead. With no leadBotId the new lead uses the specified model channel or inherits the caller's channel and model.").optional(),
             leadBotId: z.string().describe("Optional Bot appointment for this middle lead. Get eligible IDs from task_lead_bots.").optional(),
             holderBotId: z.string().nullable().describe("Optional Bot to hold this execution card (see task_bots): the card runs on that Bot's own model, effort and Fast, so omit model, effort and fast; with a 主控派工组 still give route. Requires holderReason. A route handed to a Bot (your role card shows → 交给 Bot) puts that Bot on the card without this field; name another Bot here to switch, or pass null to keep Bots off the card and run it on the group's fallback lane (both need holderReason).").optional(),
@@ -120,8 +121,8 @@ export function taskPlansTools({ service, caller }: ToolContext): AmoTool[] {
           const plan = await service.taskPlans.propose(c.sessionId, args, { deferStart: true });
           if (plan.state === "accepted") service.dispatchTiming.log("proposal-reply-ready", { planId: plan.id, taskId: plan.fromTaskId,
             sessionId: c.sessionId, requestedAt, decidedAt: plan.decidedAt, elapsedMs: Math.round(performance.now() - started) });
-          const assignments = plan.tasks.filter((task) => !task.lead).map(({ key, profileId, options, phase, ownedPaths, networkAccess, holderBotId, holderSource }) =>
-            ({ key, profileId, model: options?.model, effort: options?.effort, fast: options?.fast, permission: options?.permission, ...(holderBotId ? { holderBotId, ...(holderSource ? { holderSource } : {}) } : {}), ...(networkAccess ? { networkAccess } : {}), ...(phase ? { phase } : {}), ...(ownedPaths?.length ? { ownedPaths } : {}) }));
+          const assignments = plan.tasks.filter((task) => !task.lead).map(({ key, profileId, options, phase, testScope, ownedPaths, networkAccess, holderBotId, holderSource }) =>
+            ({ key, profileId, model: options?.model, effort: options?.effort, fast: options?.fast, permission: options?.permission, ...(holderBotId ? { holderBotId, ...(holderSource ? { holderSource } : {}) } : {}), ...(networkAccess ? { networkAccess } : {}), ...(phase ? { phase } : {}), ...(testScope ? { testScope } : {}), ...(ownedPaths?.length ? { ownedPaths } : {}) }));
           const warnings = plan.state === "accepted" ? service.taskPlans.dispatchWarnings(plan) : [];
           return {
             proposalId: plan.id,

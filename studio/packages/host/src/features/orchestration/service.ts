@@ -14,6 +14,7 @@ import { isManagedPeer } from "../../store/task-execution-permission.js";
 import { assertPlaneManagedBase, inPlaneBotWorktree, isPlaneBotWorker, planeBotWorkspaceId, planeManagedMemberVersion, planeManagedScope, usesPlaneSharedCheckout, usesPlaneSharedTree } from "../../store/plane-bot.js";
 import { currentMessagePurpose, keepsAcceptance } from "../../runtime/message-purpose.js";
 import { parseAcceptanceChecks } from "./acceptance-checks.js";
+import { taskOwnership } from "../../store/task-ownership.js";
 import { TaskRecoveryCenter } from "./recovery.js";
 
 const RESULTS_KEY = "task-results:";
@@ -571,7 +572,7 @@ export class OrchestrationFeature extends Feature<"tasks" | "sessions" | "collab
     if (session.holderRetired || task.holderSwitch) throw new HostError("conflict", "当前会话已经交接或正在更换负责人，请由现任执行者交付。");
     const term = this.managementSession(session, task);
     const summary = requiredText(summaryIn, "交付摘要"), verification = requiredText(verificationIn, "验证证据");
-    const acceptanceChecks = parseAcceptanceChecks(input?.acceptanceChecks);
+    const acceptanceChecks = parseAcceptanceChecks(input?.acceptanceChecks, taskOwnership(this.store, task.id)?.testScope);
     const unityPlayModeTest = input?.unityPlayModeTest;
     const lessons = parseLessons(input?.lessons);
     if (unityPlayModeTest !== undefined && (typeof unityPlayModeTest !== "string" || unityPlayModeTest.length > 230 ||

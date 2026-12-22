@@ -734,6 +734,8 @@ export interface TaskNetworkAccess {
 
 export const TASK_PLAN_PHASES = ["scaffold", "test-only", "impl", "prod-fix", "review"] as const;
 export type TaskPlanPhase = (typeof TASK_PLAN_PHASES)[number];
+export const TASK_TEST_SCOPES = ["isolated", "dynamic-ui"] as const;
+export type TaskTestScope = (typeof TASK_TEST_SCOPES)[number];
 
 export interface PlannedTask {
   /** Explicit frozen requirement for this task; absent preserves unbound legacy behavior. */
@@ -751,6 +753,8 @@ export interface PlannedTask {
   execution?: PlannedTaskExecution;
   /** Optional stage classification for this task (2026-12-06). */
   phase?: TaskPlanPhase;
+  /** Evidence required of this execution card, never inferred from a title, file name or engine. */
+  testScope?: TaskTestScope;
   /** Literal project-relative file or directory paths this execution card is allowed to write (2026-12-06). */
   ownedPaths?: string[];
   /** The first message of its first session when it starts at once. */

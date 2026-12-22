@@ -26,6 +26,12 @@ export interface TaskAcceptanceCheck {
   criterion: string;
   status: "verified" | "failed" | "unverified" | "needs-human";
   detail: string;
+  /** Retained for re-submission. The detail also presents these observations to existing reviewers. */
+  testEvidence?: {
+    isolation: string;
+    diffReview: string;
+    binding?: { entry: string; samples: Array<{ input: string; display: string }> };
+  };
 }
 
 /** Each part of a delivery's lessons is at most this many characters. */

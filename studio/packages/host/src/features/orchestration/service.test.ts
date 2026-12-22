@@ -16,6 +16,7 @@ import { guideText, WORKFLOW_READING_GUIDE } from "../guide/guide.js";
 import { queueMessagePurpose } from "../../runtime/message-purpose.js";
 import { saveTaskExecutor } from "../bots/data.js";
 import { setTaskExecutionPermission } from "../../store/task-execution-permission.js";
+import { setTaskOwnership } from "../../store/task-ownership.js";
 import { requiredDeliveryTools } from "../../runtime/delivery-tools.js";
 
 const profiles: ModelProfile[] = [{ id: "test", label: "测试", runtime: "codex", provider: null, model: "test-model" }];
@@ -49,6 +50,79 @@ function setTerms(terms: Map<string, BotLeadTerm>): void {
 }
 
 const summaryInputs = { waitingFor: () => [], waitingForWorktree: () => [] };
+
+describe("test fixture evidence", () => {
+  const check = { criterion: "奖励跟随输入变化", status: "verified" as const, detail: "复用同一个格子" };
+  const evidence = { isolation: "只向测试实例注入内存数据", diffReview: "核对新增夹具和正式展示差异，无临时覆盖" };
+  const first = { input: "金币 10", display: "金币图标 ×10" };
+  const second = { input: "体力 2", display: "体力图标 ×2" };
+  const binding = (samples: typeof first[]) => ({ ...evidence, binding: { entry: "PassView.ShowRewards", samples } });
+
+  it("blocks missing evidence, repeated inputs and a forced display, then delivers the two observations in place", async () => {
+    delivery();
+    const lead = task("主控", true), manager = session(lead);
+    const child = task("奖励", false, lead.id), worker = session(child);
+    setTaskOwnership(store, child.id, { testScope: "dynamic-ui" });
+    const api = service.orchestration;
+    const submit = (testEvidence?: typeof evidence | ReturnType<typeof binding>) => api.submit(worker.id, "已检查", "测试结果", { acceptanceChecks: [{ ...check, testEvidence }] });
+    expect(() => submit()).toThrow(/testEvidence/);
+    expect(() => submit(evidence)).toThrow(/binding/);
+    expect(() => submit(binding([first]))).toThrow(/两组/);
+    expect(() => submit(binding([first, { ...second, input: " 金币 10 " }]))).toThrow(/两组/);
+    expect(() => submit(binding([first, { ...second, display: first.display }]))).toThrow(/显示未变化/);
+    expect(() => api.submit(worker.id, "检查", "证据", { acceptanceChecks: [
+      { ...check, detail: "样".repeat(4000), testEvidence: binding([first, second]) },
+    ] })).toThrow(/4000/);
+    expect(api.results(child.id)).toEqual([]);
+    const entry = binding([first, second]);
+    const tool = amoToolsFor(service, { sessionId: worker.id }).find(item => item.name === "task_submit_result")!;
+    const response = await tool.run({ summary: "已检查", verification: "测试结果", acceptanceChecks: [{ ...check, testEvidence: entry }] });
+    expect(response.isError, JSON.stringify(response.content)).toBeFalsy();
+    const result = submit(entry);
+    expect(JSON.parse(response.content[0]!.text).id).toBe(result.id);
+    expect(submit(entry).id).toBe(result.id);
+    expect(result.acceptanceChecks).toHaveLength(1);
+    expect(result.acceptanceChecks![0]).toMatchObject({ criterion: check.criterion, status: "verified" });
+    const text = api.readResult(child.id, result.id, 0, "acceptanceChecks").text;
+    const saved = JSON.parse(text);
+    expect(saved[0].testEvidence).toEqual(entry);
+    for (const word of [evidence.isolation, evidence.diffReview, entry.binding.entry, first.input, first.display, second.input, second.display]) expect(saved[0].detail).toContain(word);
+    expect(api.submit(worker.id, "已检查", "测试结果", { acceptanceChecks: saved }).id).toBe(result.id);
+    expect(api.review(manager.id, result.id, true, "确认入口和两组结果").state).toBe("accepted");
+  });
+
+  it("keeps deferred shared acceptance unverified and allows reporting a real failure", () => {
+    delivery();
+    const lead = task("主控", true), manager = session(lead);
+    const child = task("验证", false, lead.id), worker = session(child);
+    setTaskOwnership(store, child.id, { testScope: "dynamic-ui" });
+    const api = service.orchestration;
+    const failed = api.submit(worker.id, "发现覆盖", "显示仍是金币", { acceptanceChecks: [
+      { ...check, status: "failed", testEvidence: binding([first, { ...second, display: first.display }]) },
+    ] });
+    expect(() => api.review(manager.id, failed.id, true, "通过")).toThrow(/failed/);
+    api.review(manager.id, failed.id, false, "修复覆盖");
+    const waiting = api.submit(worker.id, "用例就绪", "等待正式验收", { acceptanceChecks: [
+      { ...check, status: "unverified", detail: "等待候选实测", testEvidence: binding([]) },
+    ] });
+    expect(waiting.acceptanceChecks).toMatchObject([{ status: "unverified", detail: expect.stringContaining("等待候选实测") }]);
+  });
+
+  it("requires isolation and diff review without imposing dynamic samples on static tests", () => {
+    delivery();
+    const lead = task("主控", true), child = task("固定图标", false, lead.id);
+    session(lead);
+    const worker = session(child);
+    setTaskOwnership(store, child.id, { testScope: "isolated" });
+    const submit = (testEvidence?: typeof evidence) => service.orchestration.submit(worker.id, "检查固定资源", "通过", {
+      acceptanceChecks: [{ ...check, criterion: "固定图标", testEvidence }],
+    });
+    expect(() => submit()).toThrow(/diffReview/);
+    expect(() => submit({ ...evidence, isolation: " " })).toThrow(/isolation/);
+    expect(() => submit({ ...evidence, diffReview: " " })).toThrow(/diffReview/);
+    expect(submit(evidence).acceptanceChecks![0]!.detail).toContain(evidence.diffReview);
+  });
+});
 
 describe("managed execution with read-only assistants", () => {
   function setup() {

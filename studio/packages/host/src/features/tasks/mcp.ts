@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { managementRoot } from "@amo-studio/protocol";
 import { HostError } from "../../core/shared.js";
+import { taskOwnership } from "../../store/task-ownership.js";
 import { answer, write, type AmoTool, type ToolContext } from "../../mcp/tool-kit.js";
 import { noteOwnDescription } from "../guide/role.js";
 import { taskGitTools } from "./task-git.js";
@@ -55,7 +56,7 @@ export function tasksTools({ service, caller, model, ownTask, inOwnTopic }: Tool
         if (args.section === "handoff") return model.handoffPage(taskId, typeof args.handoffId === "string" ? args.handoffId : "", Number(args.offset ?? 0));
         if (args.section !== "description") {
           const saved = service.store.getTask(taskId);
-          const task = { ...model.taskGet(taskId), originBrief: saved?.workspaceId === saved?.originBrief?.workspaceId ? saved?.originBrief : undefined, requiredChecks: saved?.requiredChecks };
+          const task = { ...model.taskGet(taskId), originBrief: saved?.workspaceId === saved?.originBrief?.workspaceId ? saved?.originBrief : undefined, requiredChecks: saved?.requiredChecks, testScope: taskOwnership(service.store, taskId)?.testScope };
           if (task.lead && caller && service.store.getSession(caller.sessionId)?.taskId === taskId) {
             const row = service.store.findItems(caller.sessionId, "notice", { "leadPatch.taskId": taskId }, { newest: true, limit: 1 })[0];
             if (row?.type === "notice" && row.leadPatch) {

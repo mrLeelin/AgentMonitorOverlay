@@ -111,6 +111,26 @@ describe("task plan ownership & phase validation", () => {
       removeTempDir(root);
     });
 
+    it("keeps the explicit binding requirement through dispatch without guessing from titles or paths", async () => {
+      await expect(service.taskPlans.propose(leadSession.id, {
+        summary: "无效范围", tasks: [{ title: "文档", testScope: "anything" }],
+      })).rejects.toThrow(/testScope/);
+      const plan = await service.taskPlans.propose(leadSession.id, {
+        summary: "奖励显示", tasks: [
+          { key: "fix", title: "奖励展示", permission: "workspace-write", testScope: "dynamic-ui" },
+          { key: "doc", title: "UI 奖励图标文档", permission: "read-only" },
+        ],
+      });
+      const id = plan.created!.find(row => row.key === "fix")!.taskId;
+      expect(taskOwnership(store, id)).toEqual({ testScope: "dynamic-ui" });
+      const get = amoToolsFor(service, { sessionId: leadSession.id }).find(tool => tool.name === "task_get")!;
+      expect(JSON.parse((await get.run({ taskId: id })).content[0]!.text)).toMatchObject({ testScope: "dynamic-ui" });
+      expect(taskOwnership(store, plan.created!.find(row => row.key === "doc")!.taskId)).toBeUndefined();
+      const card = roleCardFor(service, { taskId: id, topicId: topic.id, workspaceId: alpha.id, kind: "main", runtime: "codex" });
+      for (const word of ["testScope=dynamic-ui", "testEvidence", "binding.samples", "diffReview", "unverified"]) expect(card).toContain(word);
+      expect(card).not.toContain("unity_editor_slot");
+    });
+
     it("enforces per-card phase and permission consistency", async () => {
       await expect(service.taskPlans.propose(leadSession.id, {
         summary: "review 带写入路径",
@@ -192,13 +212,14 @@ describe("task plan ownership & phase validation", () => {
       const body = JSON.parse(response.content[0]!.text) as { created: Array<{ key: string; taskId: string }>; assignments: Array<{ key: string; phase?: string; ownedPaths?: string[] }> };
       expect(body.assignments).toEqual(expect.arrayContaining([
         expect.objectContaining({ key: "A2", phase: "scaffold", ownedPaths: ["Assets/Tests/PlayMode/StealCommon"] }),
-        expect.objectContaining({ key: "B", phase: "test-only", ownedPaths: ["Assets/Tests/PlayMode/StealLifecycle"] }),
+        expect.objectContaining({ key: "B", phase: "test-only", testScope: "isolated", ownedPaths: ["Assets/Tests/PlayMode/StealLifecycle"] }),
         expect.objectContaining({ key: "C", phase: "test-only", ownedPaths: ["Assets/Tests/PlayMode/StealInteraction"] }),
       ]));
 
       const bTaskId = body.created.find((item) => item.key === "B")!.taskId;
       const bCard = roleCardFor(service, { taskId: bTaskId, topicId: topic.id, workspaceId: alpha.id, kind: "main", runtime: "codex" });
       expect(bCard).toContain("专项测试（test-only）");
+      expect(bCard).toContain("testScope=isolated");
       expect(bCard).toContain("Assets/Tests/PlayMode/StealLifecycle");
       expect(bCard).toContain("禁止修改范围外文件");
 

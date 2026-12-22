@@ -1,6 +1,6 @@
 import { freezeBrief, repairChecks } from "../bots/task-brief.js";
 import { createHash } from "node:crypto";
-import { acceptsBotMessages, botCanSeeProject } from "@amo-studio/protocol";
+import { acceptsBotMessages, botCanSeeProject, TASK_TEST_SCOPES } from "@amo-studio/protocol";
 import { isCommon, isObjectId, managementRoot, retainsDelivery, supportsLeadRuntime, TASK_DESCRIPTION_MAX, TASK_PLAN_EXECUTION_PERMISSIONS, TASK_PLAN_MAX_TASKS, wouldCycle, type BotLeadTerm, type BotLeadTermRef, type Id, type MessagePurpose, type PlannedTask, type Session, type Task, type TaskPlan, type TaskHolderSource, type TaskPlanExecutionPermission, type TaskResult } from "@amo-studio/protocol";
 import { newId } from "../../store/store.js";
 import { plannedModel } from "../../store/rows.js";
@@ -256,6 +256,9 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "sessions"
       if (t.networkAccess === true && executionPermission !== "workspace-write") throw new HostError("bad_request", `task ${key}: 只有主控派出的工作区可写执行卡可以授权联网。`);
       const execution = plannedExecution(t.execution);
       const phase = plannedPhase(t.phase, `task ${key}: phase`);
+      const defaultScope = managedWorker && phase === "test-only" && executionPermission === "workspace-write" ? "isolated" : undefined;
+      const testScope = t.testScope === undefined ? defaultScope : TASK_TEST_SCOPES.find(scope => scope === t.testScope);
+      if (t.testScope !== undefined && (!managedWorker || !testScope)) throw new HostError("bad_request", `task ${key}: 只有受管执行卡可设置 testScope，请填 isolated 或 dynamic-ui。`);
       const ownedPaths = normalizeOwnedPaths(t.ownedPaths, `task ${key}: ownedPaths`);
       const firstMessage = optionalText(t.firstMessage, `task ${key}: firstMessage`, FIRST_MESSAGE_MAX);
       if (t.route !== undefined && typeof t.route !== "string") throw new HostError("bad_request", `task ${key}: route must be text`);
@@ -330,7 +333,7 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "sessions"
       const dependsOn = Array.isArray(t.dependsOn) ? t.dependsOn.map(String) : [];
       const contextBasis = plannedBasis(t.contextBasis);
       if (contextBasis) this.f.sharedContext.validatePlanBasis(sessionId, contextBasis);
-      tasks.push({ key, title, workspaceId, ...(t.lead || leadBotId ? { lead: true } : {}), ...(leadBotId ? { leadBotId } : {}), ...(description ? { description } : {}), ...(completionCriteria ? { completionCriteria } : {}), ...(execution ? { execution } : {}), ...(phase ? { phase } : {}), ...(ownedPaths?.length ? { ownedPaths } : {}), ...(firstMessage ? { firstMessage } : {}), profileId: picked.profileId, ...(options ? { options } : {}), ...(contextBasis ? { contextBasis } : {}), dependsOn, ...(executionPermission ? { executionPermission } : {}), ...(t.networkAccess === true ? { networkAccess: true } : {}), ...(routed ? { routeKey: routed.behavior?.id ?? "fallback" } : {}), ...(holderBotId ? { holderBotId, holderReason: holderNote, ...(fromRoute ? { holderSource: "route" as const } : {}) } : {}), ...(declinesRouteBot ? { routeBotDeclined: routeBotId, holderReason } : {}) });
+      tasks.push({ key, title, workspaceId, ...(testScope ? { testScope } : {}), ...(t.lead || leadBotId ? { lead: true } : {}), ...(leadBotId ? { leadBotId } : {}), ...(description ? { description } : {}), ...(completionCriteria ? { completionCriteria } : {}), ...(execution ? { execution } : {}), ...(phase ? { phase } : {}), ...(ownedPaths?.length ? { ownedPaths } : {}), ...(firstMessage ? { firstMessage } : {}), profileId: picked.profileId, ...(options ? { options } : {}), ...(contextBasis ? { contextBasis } : {}), dependsOn, ...(executionPermission ? { executionPermission } : {}), ...(t.networkAccess === true ? { networkAccess: true } : {}), ...(routed ? { routeKey: routed.behavior?.id ?? "fallback" } : {}), ...(holderBotId ? { holderBotId, holderReason: holderNote, ...(fromRoute ? { holderSource: "route" as const } : {}) } : {}), ...(declinesRouteBot ? { routeBotDeclined: routeBotId, holderReason } : {}) });
     }
     checkKeys(tasks, this.topicPrerequisites(facts.topic?.id ?? null));
     // Model lookup may await: re-read the task's role/scope before making anything durable.
@@ -422,7 +425,7 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "sessions"
         throw new HostError("bad_request", "更换执行渠道时需重新派工并核对权限。");
       }
       if (contextBasis) this.f.sharedContext.validatePlanBasis(plan.fromSessionId, contextBasis);
-      kept.push({ key: original.key, title, workspaceId, ...(lead || leadBotId ? { lead: true } : {}), ...(leadBotId ? { leadBotId } : {}), ...(description ? { description } : {}), ...(completionCriteria ? { completionCriteria } : {}), ...(execution ? { execution } : {}), ...(phase ? { phase } : {}), ...(ownedPaths?.length ? { ownedPaths } : {}), ...(firstMessage ? { firstMessage } : {}), ...(profileId ? { profileId } : {}), ...(options ? { options } : {}), ...(contextBasis ? { contextBasis } : {}), dependsOn: original.dependsOn, ...(executionPermission ? { executionPermission } : {}), ...(executionPermission && original.networkAccess ? { networkAccess: true } : {}), ...(routeKey && !lead && !leadBotId ? { routeKey } : {}), ...(original.holderBotId && !lead && !leadBotId && profileId === original.profileId ? { holderBotId: original.holderBotId, holderReason: original.holderReason, ...(original.holderSource ? { holderSource: original.holderSource } : {}) } : {}), ...(original.routeBotDeclined && routeKey && !lead && !leadBotId ? { routeBotDeclined: original.routeBotDeclined, holderReason: original.holderReason } : {}) });
+      kept.push({ key: original.key, title, workspaceId, ...(!lead && !leadBotId && original.testScope ? { testScope: original.testScope } : {}), ...(lead || leadBotId ? { lead: true } : {}), ...(leadBotId ? { leadBotId } : {}), ...(description ? { description } : {}), ...(completionCriteria ? { completionCriteria } : {}), ...(execution ? { execution } : {}), ...(phase ? { phase } : {}), ...(ownedPaths?.length ? { ownedPaths } : {}), ...(firstMessage ? { firstMessage } : {}), ...(profileId ? { profileId } : {}), ...(options ? { options } : {}), ...(contextBasis ? { contextBasis } : {}), dependsOn: original.dependsOn, ...(executionPermission ? { executionPermission } : {}), ...(executionPermission && original.networkAccess ? { networkAccess: true } : {}), ...(routeKey && !lead && !leadBotId ? { routeKey } : {}), ...(original.holderBotId && !lead && !leadBotId && profileId === original.profileId ? { holderBotId: original.holderBotId, holderReason: original.holderReason, ...(original.holderSource ? { holderSource: original.holderSource } : {}) } : {}), ...(original.routeBotDeclined && routeKey && !lead && !leadBotId ? { routeBotDeclined: original.routeBotDeclined, holderReason: original.holderReason } : {}) });
     }
     if (!kept.length) throw new HostError("bad_request", "keep at least one task, or dismiss the proposal");
     checkKeys(kept, this.topicPrerequisites(plan.topicId));
@@ -537,7 +540,7 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "sessions"
         }, plane?.plan_hash, run && t.profileId && !t.leadBotId ? plannedModel(t.profileId, t.options) : undefined);
         if (t.executionPermission) setTaskExecutionPermission(this.store, task.id, t.executionPermission);
         if (t.networkAccess && manager) setTaskExecutionNetworkAccess(this.store, task.id, manager.id);
-        if (t.phase || t.ownedPaths?.length) setTaskOwnership(this.store, task.id, { ...(t.phase ? { phase: t.phase } : {}), ...(t.ownedPaths?.length ? { ownedPaths: t.ownedPaths } : {}) });
+        setTaskOwnership(this.store, task.id, t);
         if (t.contextBasis) this.f.sharedContext.apply(plan.fromSessionId, { ...t.contextBasis, taskIds: [task.id] });
         if (topicId) this.f.canvases.canvasPlaceTask(task.id, groups.get(t.workspaceId) ?? null);
         made.push({ key: t.key, task });
@@ -860,7 +863,10 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "sessions"
         this.f.tasks.updateTask(taskId, { column: "doing" });
       });
       const index = !task.lead && entry.rootTaskId && this.host.teamTasksEnabled() ? workerItemIndex(this.store, taskId, entry.rootTaskId) : "";
-      const text = this.withPrerequisiteDeliveries(taskId, index ? `${entry.text}\n\n${index}` : entry.text, results);
+      // A channel without a native role card must also see the evidence requirement before starting.
+      const scope = taskOwnership(this.store, taskId)?.testScope;
+      const assignment = [entry.text, scope && `本卡 testScope=${scope}，在对应的验收项附 testEvidence。具体要求见 amo_whoami。`, index].filter(Boolean).join("\n\n");
+      const text = this.withPrerequisiteDeliveries(taskId, assignment, results);
       dispatchText = text;
       dispatchSessionId = prior?.id;
       const beforeDispatch = () => {
