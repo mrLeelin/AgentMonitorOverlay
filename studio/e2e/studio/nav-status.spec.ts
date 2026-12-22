@@ -142,6 +142,9 @@ test("collapsed rail shows running/inbox triage and project/topic doing & review
   await triageBtn.click();
   const popover = page.getByTestId("nav-agent-popover");
   await expect(popover).toBeVisible();
+  await expect(popover.getByRole("button", { name: "等你 1" })).toHaveAttribute("aria-pressed", "true");
+  await expect(popover).toContainText("待审阅的任务");
+  await popover.getByRole("button", { name: "在动 1" }).click();
   await expect(popover.getByTestId(`nav-agent-${runningSession.id}`)).toContainText("进行中的任务");
   await page.evaluate(() => { document.documentElement.dataset.theme = "dark"; });
   await screenshot(studio.app, "studio", "nav-rail-triage-dark", page);

@@ -175,3 +175,21 @@ test("archived sessions: rows like the live ones, faded and marked; opened, a ba
   await expect(page.getByTestId("session-row")).toHaveCount(2);
   await expect(page.getByLabel("输入消息")).toBeEditable();
 });
+
+test("quick search navigates directly to visible projects, topics and bots", async () => {
+  studio = await launchStudio();
+  const { page, app } = studio;
+  const { ws } = await seed(studio);
+  await studio.api("POST", "/api/bots", { name: "原型核对助手", purpose: "核对原型", profileId: "codex-mock", enabled: true, workspaceId: ws.id, memory: "" });
+  for (const [kind, query] of [["workspace", "alpha"], ["topic", "数值平衡"], ["bot", "原型核对助手"]] as const) {
+    await page.keyboard.press("Control+K");
+    const input = page.getByTestId("search-input");
+    await input.fill(query);
+    const first = page.getByTestId("search-row").first();
+    await expect(first).toHaveAttribute("data-kind", kind);
+    if (kind === "bot") await screenshot(app, "studio", "quick-search-bot", page);
+    await input.press("Enter");
+    await expect(page.getByTestId("search-results")).toHaveCount(0);
+    await expect(page.locator("main")).toContainText(query);
+  }
+});

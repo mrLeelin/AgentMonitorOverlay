@@ -430,3 +430,6 @@
 .nav-agent-popover .nav-agent-row { display: flex; align-items: center; gap: 8px; height: auto; min-height: 32px; padding: 6px 8px; }
 .nav-agent-popover .nav-agent-row:hover { background: var(--chip); }
 .nav-agent-popover .nav-agent-row[aria-current="true"] { background: var(--selected); color: var(--primary); }
+.nav-activity-tabs { display: flex; gap: 4px; position: sticky; top: 0; background: var(--panel); }
+.wb-shortcuts .nav-activity-tabs button { flex: 1; text-align: center; background: var(--chip); }
+.nav-activity-tabs button[aria-pressed="true"] { color: var(--primary); background: var(--selected); }

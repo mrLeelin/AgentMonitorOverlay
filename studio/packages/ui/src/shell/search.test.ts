@@ -32,7 +32,7 @@ describe("搜索", () => {
   });
 
   it("matches every word, also through the project, the topic or the task of a session", () => {
-    expect(searchAll(state, "tools").map((h) => h.id)).toEqual(["t3"]);
+    expect(searchAll(state, "tools").map((h) => h.id)).toEqual(["w2", "t3"]);
     expect(searchAll(state, "数值 概率").map((h) => h.id)).toEqual(["s1"]);
     expect(searchAll(state, "画布")[0]).toMatchObject({ kind: "session", taskId: null, topicId: "tp", owner: "数值平衡" });
     expect(searchAll(state, "未命名").map((h) => h.id)).toEqual(["t4"]);
@@ -56,6 +56,12 @@ describe("搜索", () => {
 
   it("lists the most recently active live ones for an empty query", () => {
     expect(searchAll(state, "  ").map((h) => h.id)).toEqual(["s1", "t3", "t1", "t4", "s2"]);
+  });
+
+  it("opens visible navigation targets without changing recents", () => {
+    expect(searchAll(state, "数值平衡")[0]?.kind).toBe("topic");
+    expect(searchAll(state, "助手", 20, [{ id: "b", name: "助手" }] as never)[0]?.kind).toBe("bot");
+    expect(searchAll(state, "助手")).toEqual([]);
   });
 
   it("marks the words found", () => {

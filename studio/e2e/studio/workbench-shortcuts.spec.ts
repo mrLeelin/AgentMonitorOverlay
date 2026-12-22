@@ -48,13 +48,20 @@ test("sidebar and bell resolve live work, and quick controls keep the board in p
   await page.keyboard.press("Space");
   await expect(grouped).toBeChecked();
 
-  const theme = page.getByRole("button", { name: "深色模式", exact: true });
-  await theme.click();
+  const theme = async (id: string) => {
+    await page.getByRole("button", { name: "设置", exact: true }).click();
+    await page.getByRole("tab", { name: "外观皮肤" }).click();
+    await page.getByTestId("skin-card-" + id).click();
+    await page.getByTestId("skin-save").click();
+    await expect(page.getByTestId("skin-status")).toContainText("已应用「");
+    await page.getByRole("button", { name: "关闭设置", exact: true }).click();
+  };
+  await theme("cyan");
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
   await screenshot(app, "studio", "workbench-shortcuts-dark", page);
   await page.reload();
-  await expect(theme).toHaveAttribute("aria-pressed", "true");
-  await theme.click();
+  await expect(page.locator("html")).toHaveAttribute("data-skin", "cyan");
+  await theme("paper");
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
   await screenshot(app, "studio", "workbench-shortcuts-light", page);
   await app.evaluate(({ BrowserWindow }, url) => { BrowserWindow.getAllWindows().find(w => w.webContents.getURL() === url)!.setSize(960, 600); }, page.url());

@@ -1,9 +1,10 @@
-import type { StateSnapshot } from "@amo-studio/protocol";
+import { projectWorkspaces, type StateSnapshot, type StudioBot } from "@amo-studio/protocol";
 
 // The search box left of "+ 新任务" (stage 14): tasks and sessions by name, project and topic. Pure, so it is tested
 // without the page.
 
 export type SearchHit =
+  | { kind: "workspace" | "topic" | "bot"; id: string; title: string; where: string; archived: false; updatedAt: ""; avatar?: string | null }
   | { kind: "task"; id: string; title: string; where: string; archived: boolean; updatedAt: string }
   | {
       kind: "session";
@@ -29,7 +30,7 @@ export const searchTokens = (query: string): string[] => query.toLowerCase().spl
  * the rest (found through the project or topic), each group most recently active first. An empty query lists the most
  * recently active live ones.
  */
-export function searchAll(state: Pick<StateSnapshot, "tasks" | "sessions" | "workspaces" | "topics">, query: string, limit = 20): SearchHit[] {
+export function searchAll(state: Pick<StateSnapshot, "tasks" | "sessions" | "workspaces" | "topics">, query: string, limit = 20, bots: readonly StudioBot[] = []): SearchHit[] {
   const workspace = new Map(state.workspaces.map((w) => [w.id, w.name]));
   const topic = new Map(state.topics.map((t) => [t.id, t.title || "专题"]));
   const taskById = new Map(state.tasks.map((t) => [t.id, t]));
@@ -59,6 +60,9 @@ export function searchAll(state: Pick<StateSnapshot, "tasks" | "sessions" | "wor
   const tokens = searchTokens(query);
   const newest = (a: SearchHit, b: SearchHit) => b.updatedAt.localeCompare(a.updatedAt);
   if (!tokens.length) return hits.filter((h) => !h.archived).sort(newest).slice(0, Math.min(limit, 8));
+  for (const w of projectWorkspaces(state.workspaces)) hits.push({ kind: "workspace", id: w.id, title: w.name, where: "项目", archived: false, updatedAt: "" });
+  for (const t of state.topics) if (!t.archivedAt) hits.push({ kind: "topic", id: t.id, title: t.title, where: "专题", archived: false, updatedAt: "" });
+  for (const b of bots) hits.push({ kind: "bot", id: b.id, title: b.name, avatar: b.avatar, where: "机器人", archived: false, updatedAt: "" });
   const whole = query.trim().toLowerCase();
   // An id (whole, or its start from 6 characters on), e.g. the session 问题页 shows on an issue (2026-10-31 晚, the
   // user: 复制后方便我在搜索里直接前往): that one first, archived or not.
@@ -72,7 +76,7 @@ export function searchAll(state: Pick<StateSnapshot, "tasks" | "sessions" | "wor
     const name = hit.title.toLowerCase();
     const all = [hit.title, hit.kind === "session" ? hit.owner : "", hit.where].join("\n").toLowerCase();
     if (!tokens.every((w) => all.includes(w))) continue;
-    const rank = name.includes(whole) ? 0 : tokens.every((w) => name.includes(w)) ? 1 : 2;
+    const rank = name === whole && !hit.updatedAt ? -0.5 : name.includes(whole) ? 0 : tokens.every((w) => name.includes(w)) ? 1 : 2;
     scored.push({ hit, rank: rank + (hit.archived ? 10 : 0) });
   }
   return scored

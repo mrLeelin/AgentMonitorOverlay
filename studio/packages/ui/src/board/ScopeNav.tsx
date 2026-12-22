@@ -68,7 +68,7 @@ interface ScopeNavProps {
   railShortcuts?: ReactNode;
   onScope(scope: Scope): void;
   /** Opens a session from the sidebar inbox / running group. */
-  activeSession?: { taskId?: string; sessionId?: string; onOpen(session: Session): void };
+  activeSession?: { pending?: readonly import("../shell/WorkbenchShortcuts.js").ShortcutItem[]; taskId?: string; sessionId?: string; onOpen(session: Session): void };
   /**
    * 全景 (测试功能, 11-04, the user's call): its own entry under 全部任务 — later the list of panoramas, one for now. Left
    * out while it is turned off. While it is in front no scope row is current.
@@ -484,6 +484,7 @@ export function ScopeNav({ link, workspaces, topics, tasks, sessions = [], profi
             currentTaskId={activeSession.taskId}
             currentSessionId={activeSession.sessionId}
             onOpen={activeSession.onOpen}
+            pending={activeSession.pending}
             rail
           />
         )}

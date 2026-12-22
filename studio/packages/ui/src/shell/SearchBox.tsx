@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { StateSnapshot, StudioBot, WorkHit } from "@amo-studio/protocol";
 import type { HostLink } from "../host/client.js";
+import { BotAvatar } from "../bots/BotAvatar.js";
 import { WorkSearch } from "./WorkSearch.js";
 import { relativeTime } from "../lib/status.js";
 import { markParts, searchAll, searchTokens, type SearchHit } from "./search.js";
@@ -16,13 +17,14 @@ export function SearchBox({ state, onOpen, disabled = false, deep }: { state: St
   const [active, setActive] = useState(0);
   const input = useRef<HTMLInputElement>(null);
   const box = useRef<HTMLDivElement>(null);
-  const hits = useMemo(() => (state && open ? searchAll(state, query) : []), [state, open, query]);
+  const hits = useMemo(() => (state && open ? searchAll(state, query, 20, deep?.bots) : []), [state, open, query, deep?.bots]);
   const tokens = searchTokens(query);
+  const selected = Math.min(active, Math.max(0, hits.length - 1));
 
   useEffect(() => setActive(0), [query]);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || e.key.toLowerCase() !== "k") return;
+      if (disabled || expanded || e.defaultPrevented || e.isComposing || !(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || e.key.toLowerCase() !== "k") return;
       e.preventDefault();
       input.current?.focus();
       input.current?.select();
@@ -30,7 +32,7 @@ export function SearchBox({ state, onOpen, disabled = false, deep }: { state: St
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  }, [disabled, expanded]);
   // A click elsewhere closes the list.
   useEffect(() => {
     if (!open) return;
@@ -41,8 +43,8 @@ export function SearchBox({ state, onOpen, disabled = false, deep }: { state: St
     return () => window.removeEventListener("mousedown", onDown);
   }, [open]);
   useEffect(() => {
-    box.current?.querySelector<HTMLElement>(`[data-index="${active}"]`)?.scrollIntoView({ block: "nearest" });
-  }, [active]);
+    box.current?.querySelector<HTMLElement>(`[data-index="${selected}"]`)?.scrollIntoView({ block: "nearest" });
+  }, [selected]);
 
   const pick = (hit: SearchHit | undefined) => {
     if (!hit) return;
@@ -64,9 +66,9 @@ export function SearchBox({ state, onOpen, disabled = false, deep }: { state: St
         type="search"
         value={query}
         disabled={disabled}
-        placeholder="搜索任务或会话"
-        aria-label="搜索任务或会话"
-        title="搜索任务或会话（Ctrl K）"
+        placeholder="全局搜索"
+        aria-label="全局搜索"
+        title="全局搜索任务、会话、项目、专题和机器人（Ctrl K）"
         role="combobox"
         aria-expanded={open && hits.length > 0}
         aria-controls="search-results"
@@ -85,7 +87,7 @@ export function SearchBox({ state, onOpen, disabled = false, deep }: { state: St
             setActive((i) => Math.max(i - 1, 0));
           } else if (e.key === "Enter" && !e.nativeEvent.isComposing) {
             e.preventDefault();
-            pick(hits[active]);
+            pick(hits[selected]);
           } else if (e.key === "Escape") {
             e.preventDefault();
             if (query) setQuery("");
@@ -110,7 +112,7 @@ export function SearchBox({ state, onOpen, disabled = false, deep }: { state: St
               key={`${hit.kind}:${hit.id}`}
               type="button"
               role="option"
-              aria-selected={i === active}
+              aria-selected={i === selected}
               className={hit.archived ? "search-row is-archived" : "search-row"}
               data-index={i}
               data-kind={hit.kind}
@@ -119,16 +121,17 @@ export function SearchBox({ state, onOpen, disabled = false, deep }: { state: St
               onClick={() => pick(hit)}
               data-testid="search-row"
             >
-              <span className="search-kind">{hit.kind === "task" ? "任务" : "会话"}</span>
+              <span className="search-kind">{hit.kind === "task" ? "任务" : hit.kind === "session" ? "会话" : hit.where}</span>
               <span className="search-main">
                 <span className="search-title">
+                  {hit.kind === "bot" && <BotAvatar name={hit.title} avatar={hit.avatar} size={20} />}
                   {markParts(hit.title, tokens).map((p, k) => (p.hit ? <mark key={k}>{p.text}</mark> : <span key={k}>{p.text}</span>))}
                 </span>
                 <span className="search-where">
-                  {[hit.kind === "session" ? hit.owner : "", hit.where].filter(Boolean).join(" · ")}
+                  {[hit.kind === "session" ? hit.owner : "", hit.updatedAt ? hit.where : ""].filter(Boolean).join(" · ")}
                 </span>
               </span>
-              <span className="search-side">{hit.archived ? "已归档" : relativeTime(hit.updatedAt)}</span>
+              <span className="search-side">{hit.archived ? "已归档" : hit.updatedAt ? relativeTime(hit.updatedAt) : "打开"}</span>
             </button>
           ))}
           {tokens.length > 0 && hits.length === 0 && <div className="search-empty">没有找到「{query.trim()}」</div>}

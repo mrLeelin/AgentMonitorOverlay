@@ -393,6 +393,15 @@ export function App() {
         pick: () => setView({ kind: "canvas" }, { kind: "topic", id: topic.id }) });
     }
   }
+  // Keep the existing toolbar and expanded navigation counts unchanged.
+  const railPending = [...waiting];
+  const listedTasks = new Set(waiting.map(item => item.id));
+  if (!paired) {
+    for (const t of navState.tasks) {
+      if (t.column !== "review" || t.archivedAt || t.remote || t.botId || listedTasks.has(t.id)) continue;
+      railPending.push({ id: t.id, title: t.title || "未命名任务", detail: "待审阅", pick: () => setView({ kind: "task", taskId: t.id, nav: Date.now() }) });
+    }
+  }
   const desk: DeviceDesk = {
     ...computers,
     count: waiting.length + computers.notices.length,
@@ -422,8 +431,10 @@ export function App() {
   // 搜索: a task, a task's session, or a topic's own session (on that topic's canvas).
   const openHit = (hit: SearchHit) => {
     if (hit.kind === "task") setView({ kind: "task", taskId: hit.id, nav: Date.now() });
-    else if (hit.taskId) setView({ kind: "task", taskId: hit.taskId, sessionId: hit.id, nav: Date.now() });
-    else if (hit.topicId) {
+    else if (hit.kind === "bot") setView({ kind: "bots", botId: hit.id });
+    else if (hit.kind === "workspace" || hit.kind === "topic") setView({ kind: "board" }, { kind: hit.kind, id: hit.id });
+    else if (hit.kind === "session" && hit.taskId) setView({ kind: "task", taskId: hit.taskId, sessionId: hit.id, nav: Date.now() });
+    else if (hit.kind === "session" && hit.topicId) {
       setView({ kind: "canvas" }, { kind: "topic", id: hit.topicId });
     }
   };
@@ -522,7 +533,6 @@ export function App() {
           </>}
           railShortcuts={<>
             <ShortcutMenu label="最近会话" icon={<RecentGlyph />} items={recent} empty="还没有最近会话" rail />
-            {paired ? <PendingButton mode="rail"/> : <ShortcutMenu label="待你处理" icon={<NeedsGlyph />} items={() => waiting} count={waiting.length} empty="当前没有待处理事项" rail />}
           </>}
           onScope={(s) => transitionOut("wb-page", () => {
             computers.setInbox(false);
@@ -531,6 +541,10 @@ export function App() {
             setShownView(current => ({ kind: s.kind === "topic" && current.kind === "canvas" ? "canvas" : "board" }));
           })}
           activeSession={{
+            pending: paired ? [...railPending, ...desk.notices.map(n => ({
+              id: "peer/" + n.id, title: n.title, detail: [desk.peers.find(p => p.peer.id === n.peer)?.peer.name, n.detail].filter(Boolean).join(" · "),
+              pick: () => desk.open(n.peer, n.place),
+            }))] : railPending,
             taskId: shown.kind === "task" ? shown.taskId : undefined,
             sessionId: shown.kind === "task" ? shown.sessionId : undefined,
             onOpen: (session) => {
