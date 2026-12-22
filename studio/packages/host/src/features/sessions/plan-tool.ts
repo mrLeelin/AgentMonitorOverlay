@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { fail, json, type AmoTool, type ToolContext } from "../../mcp/tool-kit.js";
 import { PLAN_TOOL } from "../../mcp/names.js";
+import { readExecutionPlanMode } from "../../core/plan-guidance.js";
 import { planFields, planStatus } from "../../runtime/execution-plan.js";
 import { newId } from "../../store/store.js";
 
@@ -12,14 +13,18 @@ const schema = z.object({
 /** The MCP bridge can wrap tool names and hide arguments. Record only accepted snapshots here, at the caller's turn. */
 export function planTools({ service, caller }: ToolContext, discovering: boolean): AmoTool[] {
   const { store } = service;
+  const mode = readExecutionPlanMode(store);
+  if (mode === "off") return [];
   const source = caller && store.getSession(caller.sessionId);
   if (!discovering && (!source || !fallback.has(source.runtime))) return [];
   return [{
     name: PLAN_TOOL, title: "更新本轮执行清单",
-    description: "Show progress for multi-step work in this conversation when no native plan tool is available. Send the entire ordered plan at the start and as step statuses change. Use [] to clear. Does not create or modify board tasks.",
+    description: (mode === "required" ? "Show a checklist before starting multi-step work." : "Optionally show a checklist, especially for long tasks, work across modules, or multiple independent deliverables.") +
+      " Use this when no native plan tool is available. Send the full ordered plan when creating or revising it, including final step statuses. Use [] to clear. Does not create or modify board tasks.",
     inputSchema: schema.shape,
     readOnly: false, autoApprove: true,
     run(args) {
+      if (readExecutionPlanMode(store) === "off") return fail("设置中已关闭执行清单。");
       const session = caller && store.getSession(caller.sessionId);
       if (!session || session.runtime !== source?.runtime || !fallback.has(session.runtime) || session.archivedAt) return fail("当前会话不能更新执行清单。");
       const parsed = schema.safeParse(args);

@@ -3,6 +3,7 @@ import { isAbsolute, join, resolve } from "node:path";
 import { PLANE_WORKTREE_RETENTION_DAYS, parseRemoteProfileId, AUTO_COMPACT_MAX, AUTO_COMPACT_MIN, MAX_PROJECT_GROUPS, MAX_QUICK_MODELS, OPTIONAL_FEATURES, EXPERIMENTAL_FEATURES, type ExperimentalFeature, type ProjectGroup, type TopicGroup, type QuickModel, type AccountUsage, type CredentialStatus, type OptionalFeature, type ProfileChoices, type SessionPreset, type Id, type QuotaDisplay, type StudioSettings, type RoutingConfig, type RoutingGenerateInput, type RoutingGenerateResult } from "@amo-studio/protocol";
 import { MAX_ROUTING_GROUPS, ROUTING_PROMPT_MAX, supportsIsolatedReply } from "@amo-studio/protocol";
 import { readLeadPolicy, saveLeadPolicy } from "../../store/lead-policy.js";
+import { EXECUTION_PLAN_MODE_KEY, isExecutionPlanMode, readExecutionPlanMode } from "../../core/plan-guidance.js";
 import { checkRoutingConfig, enabledRouteBots, readRoutingConfig, routeBot, ROUTING_CONFIG_KEY } from "./routing.js";
 import { generateRoutingGroup } from "./routing-ai.js";
 import { generateSkinConfig } from "./skin-ai.js";
@@ -58,6 +59,7 @@ export class ConfigFeature extends Feature<"claudeAccounts" | "scratchpad" | "ch
       planeIntakeBranches: true,
       devUiDir: this.devUiDir(),
       shellHelp: this.shellHelp(),
+      executionPlanMode: readExecutionPlanMode(this.store),
       network: readNetwork(this.store),
       scratchpadShortcut: this.f.scratchpad.shortcut(),
       scratchpadSafeNewlines: this.f.scratchpad.safeNewlines(),
@@ -259,7 +261,11 @@ export class ConfigFeature extends Feature<"claudeAccounts" | "scratchpad" | "ch
    * Moves the common space to another folder, replaces the 常用预设 list, turns optional features on or off, sets the
    * scratchpad shortcut (便签) and/or how the Claude subscription signs in (sessions started from then on).
    */
-  updateSettings(input: { network?: unknown; commonDir?: unknown; devUiDir?: unknown; presets?: unknown; disabledFeatures?: unknown; experimentalFeatures?: unknown; teamTasksEnabled?: unknown; planeWorktreeRetentionDays?: unknown; unityFrameRetentionDays?: unknown; worktrees?: unknown; botsEnabled?: unknown; confirmBotHomeReset?: unknown; shellHelp?: unknown; scratchpadShortcut?: unknown; modelPrefs?: unknown; scratchpadSafeNewlines?: unknown; quotaDisplay?: unknown; quickModels?: unknown; autoCompactTokens?: unknown; autoCompactProfiles?: unknown; projectGroups?: unknown; topicGroups?: unknown; routingConfig?: unknown; leadFilePolicy?: unknown }): StudioSettings {
+  updateSettings(input: { network?: unknown; commonDir?: unknown; devUiDir?: unknown; presets?: unknown; disabledFeatures?: unknown; experimentalFeatures?: unknown; teamTasksEnabled?: unknown; planeWorktreeRetentionDays?: unknown; unityFrameRetentionDays?: unknown; worktrees?: unknown; botsEnabled?: unknown; confirmBotHomeReset?: unknown; executionPlanMode?: unknown; shellHelp?: unknown; scratchpadShortcut?: unknown; modelPrefs?: unknown; scratchpadSafeNewlines?: unknown; quotaDisplay?: unknown; quickModels?: unknown; autoCompactTokens?: unknown; autoCompactProfiles?: unknown; projectGroups?: unknown; topicGroups?: unknown; routingConfig?: unknown; leadFilePolicy?: unknown }): StudioSettings {
+    if (input.executionPlanMode !== undefined) {
+      if (!isExecutionPlanMode(input.executionPlanMode)) throw new HostError("bad_request", "请选择有效的执行清单模式。");
+      this.store.setKv(EXECUTION_PLAN_MODE_KEY, input.executionPlanMode);
+    }
     for (const [field, key] of [["botsEnabled", BOTS_ENABLED_KEY], ["confirmBotHomeReset", CONFIRM_BOT_HOME_RESET_KEY]] as const) {
       const value = input[field];
       if (value === undefined) continue;

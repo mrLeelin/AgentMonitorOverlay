@@ -7,7 +7,7 @@ import { endLeadTurn } from "../../store/lead-turn.js";
 import { manualLeadPermission } from "../../store/bot-leads.js";
 import { isPlaneBotWorker, planeManagedWorktreeWorker, planeSelfTestOwner, planeSharedUnityWorker } from "../../store/plane-bot.js";
 import { SHARED_UNITY_WORKER_INSTRUCTION } from "../../features/guide/role.js";
-import { planGuidance } from "../../core/plan-guidance.js";
+import { missingWorkGuidance, readExecutionPlanMode } from "../../core/plan-guidance.js";
 import { isManagedPeer, taskExecutionNetworkAccess, taskExecutionPermission } from "../../store/task-execution-permission.js";
 import { CODEX_PROMOTED_THREAD_PREFIX, SESSION_WORKTREE_SWITCH_PREFIX } from "../../store/kv-keys.js";
 import type { Store } from "../../store/store.js";
@@ -112,6 +112,7 @@ export class CodexRuntime extends RuntimeBase {
 
   private readonly state = new Map<Id, SessionState>();
   private readonly attached = new WeakSet<CodexServerHandle["client"]>();
+  private readonly liveClients = new Map<Id, CodexServerHandle["client"]>();
   /** A connection is usable for turns only after its persisted threads have been loaded again. */
   private readonly restoring = new WeakMap<CodexServerHandle["client"], Promise<void>>();
   private readonly appliedThreadPolicies = new WeakMap<CodexServerHandle["client"], Map<Id, string>>();
@@ -242,8 +243,7 @@ export class CodexRuntime extends RuntimeBase {
     const unityWorker = planeSharedUnityWorker(this.store, input.taskId);
     const unityInstructions = unityWorker && !persona?.includes(SHARED_UNITY_WORKER_INSTRUCTION) ? SHARED_UNITY_WORKER_INSTRUCTION : "";
     // Bot chats supply their own persona in place of the standard role card.
-    const plan = planGuidance("codex");
-    const developerInstructions = [persona, input.supplementalInstructions, unityInstructions, token && !persona?.includes(plan) ? plan : undefined].filter(Boolean).join("\n\n");
+    const developerInstructions = [persona, input.supplementalInstructions, unityInstructions, token && missingWorkGuidance("codex", readExecutionPlanMode(this.store), persona)].filter(Boolean).join("\n\n");
     const cwd = input.cwd ?? input.workspace.path;
     const params = this.threadParams(profile, token, cwd);
     const lead = await this.leadConfig(handle, input.taskId, cwd, input.workspace.id, false, !!input.managedPeer);
@@ -1307,6 +1307,17 @@ export class CodexRuntime extends RuntimeBase {
     return !!st.activeTurnId && !this.exclusiveTurn(sessionId);
   }
 
+  /** Normal messages are retried in a new turn. Notices must never outlive this turn or start a server. */
+  async remindTurn(sessionId: Id, expectedTurnId: Id, noticeId: Id): Promise<void> {
+    const s = this.store.getSession(sessionId), notice = this.store.getItem(noticeId);
+    if (s?.status !== "running" || !s.runtimeRef || notice?.type !== "notice" || notice.sessionId !== sessionId ||
+        !noticeId.startsWith("i-turn-reminder-") || this.state.get(sessionId)?.activeTurnId !== expectedTurnId || this.exclusiveTurn(sessionId)) return;
+    const client = this.liveClients.get(s.profileId);
+    if (!client?.isOpen) return;
+    await client.request("turn/steer", { threadId: s.runtimeRef, expectedTurnId, clientUserMessageId: noticeId,
+      input: [{ type: "text", text: "【AMO 当前回合提醒，不增加操作授权】" + notice.message, text_elements: [] }] });
+  }
+
   exclusiveTurn(sessionId: Id): boolean {
     const st = this.state.get(sessionId);
     return !!(st?.compacting || st?.reviewTurns.size);
@@ -1630,6 +1641,7 @@ export class CodexRuntime extends RuntimeBase {
   private attach(handle: CodexServerHandle): void {
     if (this.attached.has(handle.client)) return;
     this.attached.add(handle.client);
+    this.liveClients.set(handle.profileId, handle.client);
     // One message Studio cannot handle stays a line in its session (and the log); the server and other sessions go on.
     handle.client.on("notification", (n) => {
       try {
@@ -1653,6 +1665,7 @@ export class CodexRuntime extends RuntimeBase {
       }
     });
     handle.client.once("close", () => {
+      if (this.liveClients.get(handle.profileId) === handle.client) this.liveClients.delete(handle.profileId);
       this.asks.onConnectionLost(handle.profileId);
       // Steered messages the app-server had not read went with it (2026-11-02).
       for (const [id, st] of this.state) {
@@ -1961,9 +1974,9 @@ export class CodexRuntime extends RuntimeBase {
     return { serviceTier: (session.options.fast && model?.fast?.tier) || STANDARD_TIER };
   }
 
-  // Codex 0.152+ defaults update_plan off. Enable it for Studio conversations only, leaving reply-only jobs tool-free.
+  // Only conversation threads opt in. Reply-only jobs stay tool-free.
   private conversationConfig(profileId: Id, token?: string): CodexConfig {
-    return { "tools.update_plan.enabled": true, ...codexAutoCompactConfig(this.store, profileId), ...(token ? McpIdentities.threadConfig(token) : {}) };
+    return { "tools.update_plan.enabled": readExecutionPlanMode(this.store) !== "off", ...codexAutoCompactConfig(this.store, profileId), ...(token ? McpIdentities.threadConfig(token) : {}) };
   }
 
   private threadParams(profile: ModelProfile, token: string | undefined, cwd?: string) {

@@ -142,6 +142,24 @@ it("replaces the enqueue turn on a child report with its actual API review turn"
   expect(store.getItem(item.id)).toMatchObject({ delegationReport, raw: { method: "user/inbox", turnId: turn.turnId } });
 });
 
+it("removes the AMO checklist tool and restores it on the next direct API turn", async () => {
+  deliveryHost = new HostService(store, runtime, profiles, { commonDir: join(root, "common") });
+  const name = "mcp__amo__session_update_plan";
+  try {
+    deliveryHost.config.updateSettings({ executionPlanMode: "off" });
+    const s = await start("checklist");
+    await ended(s);
+    expect(mock.requests[0]?.tools).not.toContain(name);
+    expect(mock.requests[0]?.body.system).toContain("不使用对话执行清单");
+    deliveryHost.config.updateSettings({ executionPlanMode: "required" });
+    await runtime.sendMessage(s.id, "next");
+    await until(() => mock.requests.length === 2);
+    await ended(s);
+    expect(mock.requests[1]?.tools).toContain(name);
+    expect(mock.requests[1]?.body.system).toContain("多步任务开始前");
+  } finally { deliveryHost.taskPlans.stop(); }
+});
+
 it.each(["read-only", "full-access"])("publishes the AMO fallback plan from a %s direct API tool call", async (permission) => {
   deliveryHost = new HostService(store, runtime, profiles, { commonDir: join(root, "common") });
   const name = "mcp__amo__session_update_plan";
@@ -151,7 +169,7 @@ it.each(["read-only", "full-access"])("publishes the AMO fallback plan from a %s
     const s = await start("checklist", { permission });
     await ended(s);
     expect(mock.requests[0]?.tools).toContain(name);
-    expect(mock.requests[0]?.body.system).toContain(`用 ${name} 列出执行清单`);
+    expect(mock.requests[0]?.body.system).toContain(`优先用 ${name} 列出执行清单`);
     if (permission === "read-only") expect(mock.requests[0]?.tools).not.toContain("shell");
     expect(store.listItems(s.id).map(readExecutionPlan).filter(Boolean)).toMatchObject([{ steps: [{ title: "检查改动", status: "in-progress" }] }]);
     await runtime.sendMessage(s.id, "next");

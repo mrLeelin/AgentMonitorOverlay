@@ -306,7 +306,11 @@ export interface NetworkTestResult {
 export const PLANE_WORKTREE_RETENTION_DAYS = [1, 3, 7, 14, 30, 90] as const;
 export type PlaneWorktreeRetentionDays = typeof PLANE_WORKTREE_RETENTION_DAYS[number];
 
+export type ExecutionPlanMode = "off" | "smart" | "required";
+
 export interface StudioSettings {
+  /** Global conversation checklist policy. Older Hosts omit this setting. */
+  executionPlanMode?: ExecutionPlanMode;
   network?: NetworkSettings;
   /**
    * The common space: the built-in workspace where tasks without a project, the scheduler and topic sessions without
@@ -747,7 +751,7 @@ export interface HostRoutes
   /** The file itself; also accepts `?token=` so an <img> can load it. */
   "GET /api/attachments/:id": { req: void; res: Blob };
   /** `commonDir`: moves the common space to this folder (created if missing; it must not be a registered project). */
-  "PUT /api/settings": { req: { network?: NetworkSettings; commonDir?: string; devUiDir?: string | null; presets?: SessionPreset[]; disabledFeatures?: OptionalFeature[]; experimentalFeatures?: ExperimentalFeature[]; teamTasksEnabled?: boolean; planeWorktreeRetentionDays?: PlaneWorktreeRetentionDays | null; unityFrameRetentionDays?: PlaneWorktreeRetentionDays | null; worktrees?: WorktreeSettings; botsEnabled?: boolean; confirmBotHomeReset?: boolean; shellHelp?: boolean; scratchpadShortcut?: string; modelPrefs?: Record<string, ModelPrefs | null>; scratchpadSafeNewlines?: boolean; quotaDisplay?: Record<string, QuotaDisplay | null>; quickModels?: QuickModel[]; autoCompactTokens?: number | null; autoCompactProfiles?: Record<string, AutoCompactChoice | null>; projectGroups?: Array<Omit<ProjectGroup, "id"> & { id?: Id }>; topicGroups?: Array<Omit<TopicGroup, "id"> & { id?: Id }>; routingConfig?: RoutingConfig; leadFilePolicy?: { expected: LeadFilePolicy; value: LeadFilePolicy } }; res: StudioSettings };
+  "PUT /api/settings": { req: { network?: NetworkSettings; commonDir?: string; devUiDir?: string | null; presets?: SessionPreset[]; disabledFeatures?: OptionalFeature[]; experimentalFeatures?: ExperimentalFeature[]; teamTasksEnabled?: boolean; planeWorktreeRetentionDays?: PlaneWorktreeRetentionDays | null; unityFrameRetentionDays?: PlaneWorktreeRetentionDays | null; worktrees?: WorktreeSettings; botsEnabled?: boolean; confirmBotHomeReset?: boolean; executionPlanMode?: ExecutionPlanMode; shellHelp?: boolean; scratchpadShortcut?: string; modelPrefs?: Record<string, ModelPrefs | null>; scratchpadSafeNewlines?: boolean; quotaDisplay?: Record<string, QuotaDisplay | null>; quickModels?: QuickModel[]; autoCompactTokens?: number | null; autoCompactProfiles?: Record<string, AutoCompactChoice | null>; projectGroups?: Array<Omit<ProjectGroup, "id"> & { id?: Id }>; topicGroups?: Array<Omit<TopicGroup, "id"> & { id?: Id }>; routingConfig?: RoutingConfig; leadFilePolicy?: { expected: LeadFilePolicy; value: LeadFilePolicy } }; res: StudioSettings };
     /** AI-assisted generation of a lead routing group from a natural-language description (2026-12-05). */
   "POST /api/routing/generate": { req: RoutingGenerateInput; res: RoutingGenerateResult };
   /** AI-assisted generation of a custom appearance skin from a natural-language description (2026-12-15). */

@@ -16,7 +16,7 @@ export function hasImageBlock(content: unknown): boolean {
 }
 
 /** Row fields for a Claude tool call (everything but its status and result). */
-export function describeToolUse(name: string, input: Record<string, unknown>, cwd?: string): Omit<ToolFields, "status"> {
+export function describeToolUse(name: string, input: Record<string, unknown>, cwd?: string, skipChecklist = false): Omit<ToolFields, "status"> {
   const str = (v: unknown) => (typeof v === "string" ? v : "");
   const path = shortPath(str(input.file_path ?? input.notebook_path ?? input.path), cwd);
   switch (name) {
@@ -52,7 +52,7 @@ export function describeToolUse(name: string, input: Record<string, unknown>, cw
     case "WebFetch":
       return { name: "web_fetch", kind: "web", summary: str(input.url) };
     case "TodoWrite": {
-      return todoFields(input.todos) ?? { name, kind: "plan", summary: "更新待办", input: formatInput(input) };
+      return (skipChecklist ? undefined : todoFields(input.todos)) ?? { name, kind: "plan", summary: "更新待办", input: formatInput(input) };
     }
     case "Agent":
     case "Task":

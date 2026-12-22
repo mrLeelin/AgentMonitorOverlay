@@ -30,7 +30,7 @@ import { BLOCKED_COMMANDS, claudeCommands } from "./commands.js";
 import type { ClaudeCore } from "./core.js";
 import { newLive, type Live, type LiveInput } from "./live.js";
 import { appendSystemReminder, ClaudeRoleInput, ROLE_CARD_GUIDANCE } from "./role-input.js";
-import { planGuidance } from "../../core/plan-guidance.js";
+import { missingWorkGuidance, readExecutionPlanMode } from "../../core/plan-guidance.js";
 import { ClaudeMessages } from "./messages.js";
 import { askCommandList, askModels, CLI_SETTING_SOURCES, withTimeout } from "./probe.js";
 import { ClaudeSubagents } from "./subagents.js";
@@ -992,7 +992,7 @@ export class ClaudeRuntime extends RuntimeBase implements SessionRuntimeApi {
     const systemAppend = [project, botTaskInstructions(this.store, session.taskId),
       bot || executor || session.botLeadTerm ? withBotContextGuidance(savedPrompt) : savedPrompt,
       withRole ? this.options.amoInstructions?.() : undefined, withRole ? ROLE_CARD_GUIDANCE : undefined,
-      bot ? planGuidance("claude") : undefined].filter(Boolean).join("\n\n");
+      bot ? missingWorkGuidance("claude", readExecutionPlanMode(this.store), savedPrompt) : undefined].filter(Boolean).join("\n\n");
     // Before anything is set up: without a Claude Code the person is told so, not a spawn error.
     const exe = requireClaudeCode();
 
@@ -1016,7 +1016,9 @@ export class ClaudeRuntime extends RuntimeBase implements SessionRuntimeApi {
     guardAgentShell(this.store, cwd, env);
     const settingsEnv = !isolated && home.login === "local" ? claudeSettingsEnv(home.dir) : {};
     // The SDK hides even deferred TaskCreate/TaskUpdate in non-interactive mode without this opt-in.
-    env.CLAUDE_CODE_ENABLE_TODO_TOOLS ??= settingsEnv.CLAUDE_CODE_ENABLE_TODO_TOOLS ?? "1";
+    const noChecklist = readExecutionPlanMode(this.store) === "off";
+    if (noChecklist) env.CLAUDE_CODE_ENABLE_TODO_TOOLS = "0";
+    else env.CLAUDE_CODE_ENABLE_TODO_TOOLS ??= settingsEnv.CLAUDE_CODE_ENABLE_TODO_TOOLS ?? "1";
     const secrets = [env, settingsEnv].flatMap((source) => [source.ANTHROPIC_API_KEY, source.ANTHROPIC_AUTH_TOKEN, source.CLAUDE_CODE_OAUTH_TOKEN]).filter((key): key is string => !!key);
     const live = newLive(
       (next) => {
@@ -1042,6 +1044,7 @@ export class ClaudeRuntime extends RuntimeBase implements SessionRuntimeApi {
         // Claude Code's own system prompt, as in a terminal (without it the SDK sends a one-line prompt), plus a project's
         // AGENTS.md when it has no CLAUDE.md.
         systemPrompt: { type: "preset", preset: "claude_code", ...(systemAppend ? { append: systemAppend } : {}), ...(withRole ? { snapshot: false } : {}) },
+        ...(noChecklist ? { disallowedTools: ["TodoWrite", "TaskCreate", "TaskUpdate", "TaskGet", "TaskList"] } : {}),
         permissionMode: this.readOnlyTask(session.id) ? "plan" : claudePermissionMode(session.options.permission),
         // Lets the person switch to 全部允许 mid-session; the mode itself stays what the session chose.
         allowDangerouslySkipPermissions: !this.readOnlyTask(session.id),

@@ -24,6 +24,7 @@ export const SESSION_WORKTREE_SWITCH_PREFIX = "sessions.worktree-switch:";
 export const SESSION_GIT_BASE_PREFIX = "sessions.git-base:";
 
 export const KV_KEYS: readonly KvKey[] = [
+  { key: "settings:execution-plan-mode", scope: "global", owner: "core/plan-guidance.ts", what: "所有模型的执行清单策略（不使用、智能规划、强制规划）" },
   { key: "bots.release-plans", scope: "global", owner: "features/bots/release-plan.ts", what: "本人发送的协作要求、待派卡记录、前置交付、撤销和逐端回执" },
   { key: "visual.project:", scope: "workspace", owner: "features/gitreview/visual.ts", what: "本地选稿画面与批注" },
   { key: "visual.task:", scope: "task", owner: "features/gitreview/visual.ts", what: "任务选稿、区域批注和复验状态" },
@@ -63,7 +64,7 @@ export const KV_KEYS: readonly KvKey[] = [
   { key: "task.assignment:", scope: "task", owner: "store/task-dispatch-route.ts", what: "本地交付详情中的原始派工要求" },
   { key: "task.dispatch-route:", scope: "task", owner: "store/task-dispatch-route.ts", what: "主控派工时选中的路线，交付时记到结果上" },
   { key: "task.route-decline:", scope: "task", owner: "store/task-dispatch-route.ts", what: "派工时主控改用兜底模型的理由" },
-  { key: "task.ownership:", scope: "task", owner: "store/task-ownership.ts", what: "主控分配的执行阶段（phase）和允许写入路径（ownedPaths）" },
+  { key: "task.ownership:", scope: "task", owner: "store/task-ownership.ts", what: "主控分配的执行阶段（phase）、测试范围（testScope）和允许写入路径（ownedPaths）" },
   { key: "taskplans.worktree:", scope: "task", owner: "features/taskplans/worktrees.ts", what: "执行任务批准的 Git 基准、工作树分配与逐版接入证据" },
   { key: "worktrees.created:", scope: "global", owner: "features/worktrees/registry.ts", what: "Studio 创建的独立工作树，独立于所属会话的归档保留" },
   { key: "worktrees.removal:", scope: "global", owner: "features/worktrees/service.ts", what: "工作树删除意图，保存 Git 移除登记后重试清理目录所需的身份" },

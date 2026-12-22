@@ -6,7 +6,7 @@ import type { Store } from "../../store/store.js";
 import { MCP_SESSION_HEADER, type McpIdentities } from "../../mcp/identity.js";
 import { DeliveryToolsError, requiredDeliveryTools, sameHttpMcpLaunch, verifyHttpDeliveryTools, type HttpMcpLaunch } from "../delivery-tools.js";
 import { agentCommandProblem, guardAgentShell } from "../agent-shell.js";
-import { planGuidance } from "../../core/plan-guidance.js";
+import { missingWorkGuidance, readExecutionPlanMode } from "../../core/plan-guidance.js";
 import { isManagedPeer } from "../../store/task-execution-permission.js";
 import { shellHelpEnv, withoutHostEnv } from "../agent-env.js";
 import { agentNetworkEnv } from "../network.js";
@@ -847,8 +847,8 @@ export class AntigravityRuntime extends RuntimeBase implements SessionRuntimeApi
     if (promptText) content.push({ type: "text", text: live.permission === "read-only" && promptText.trimStart().startsWith("/") ? `用户消息：\n${promptText}` : promptText });
     const bot = botContextBlock(botParts, promptText);
     if (bot) content.push({ type: "text", text: bot });
-    const plan = planGuidance("antigravity");
-    if (live.amoMcp && !isManagedPeer(this.store, session) && !text.trimStart().startsWith("/") && !promptText.includes(plan)) content.push({ type: "text", text: plan });
+    const guidance = live.amoMcp && !isManagedPeer(this.store, session) && !text.trimStart().startsWith("/") && missingWorkGuidance("antigravity", readExecutionPlanMode(this.store), promptText);
+    if (guidance) content.push({ type: "text", text: guidance });
     if (skillReferences.length) content.push({ type: "text", text: [
       "先读取消息所引用技能的 SKILL.md，再按其中与当前请求相关的步骤执行。技能内的相对路径以 SKILL.md 所在目录为准。",
       ...new Set(skillReferences),

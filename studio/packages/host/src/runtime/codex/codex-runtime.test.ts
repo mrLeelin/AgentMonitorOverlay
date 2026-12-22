@@ -7,6 +7,7 @@ import { registerPlaneSelfTest } from "../../store/plane-bot.js";
 import { describeReview, CodexRuntime } from "./codex-runtime.js";
 import { FakeServers } from "./fake-servers.test-support.js";
 import { writeModelPrefs } from "../../core/model-prefs.js";
+import { EXECUTION_PLAN_MODE_KEY } from "../../core/plan-guidance.js";
 import { fallbackQueue, modelFailure } from "./failover.js";
 import { CodexRpcClient, RpcError, type ParamsOf } from "./rpc-client.js";
 import { LEAD_MANAGEMENT_TOOLS } from "../../mcp/names.js";
@@ -73,7 +74,8 @@ function blockApprovalLookup() {
 }
 
 describe("CodexRuntime", () => {
-  it.each(["p-default", "p-ds"])("enables native plan updates on start, fork and resume for %s", async (profileId) => {
+  it.each([["p-default", "smart"], ["p-ds", "smart"], ["p-default", "off"], ["p-ds", "required"]] as const)("sets native plan updates on start, fork and resume for %s in %s mode", async (profileId, mode) => {
+    store.setKv(EXECUTION_PLAN_MODE_KEY, mode);
     const s = await runtime.startSession({ taskId, topicId: null, profileId, workspace, text: "inspect" });
     await until(idle(s.id));
     await runtime.fork(s.id);
@@ -81,7 +83,7 @@ describe("CodexRuntime", () => {
     await runtime.unarchive(s.id);
     const calls = servers.fakes.get(profileId)!.calls;
     for (const method of ["thread/start", "thread/fork", "thread/resume"]) {
-      expect(calls.filter((call) => call.method === method).at(-1)?.params).toMatchObject({ config: { "tools.update_plan.enabled": true } });
+      expect(calls.filter((call) => call.method === method).at(-1)?.params).toMatchObject({ config: { "tools.update_plan.enabled": mode !== "off" } });
     }
   });
 

@@ -1,6 +1,7 @@
 import { independentBotWork, isCommon, managementRoot, taskManagement, type BotLeadTerm, type Id, type Task } from "@amo-studio/protocol";
 import { textPreview } from "../../core/shared.js";
-import { planGuidance } from "../../core/plan-guidance.js";
+import { planGuidance, readExecutionPlanMode } from "../../core/plan-guidance.js";
+import { TEST_DATA_GUIDANCE, UNITY_FIXTURE_ISOLATION } from "../../core/test-isolation.js";
 import type { FeatureHost } from "../../core/feature.js";
 import { memoryLines, NAMED_DELEGATION, NO_MODEL_PROCESS, ROLE_DUTY, ROLE_NAME, roleFacts, roleReceipt, subjectFacts, type RoleFacts, type RoleSubject } from "../../core/role.js";
 import { DISPATCH_MODEL_GUIDANCE, LEAD_DISPATCH_GUIDANCE, MANAGED_COLLAB_GUIDANCE, MILESTONE_GUIDANCE, WORKFLOW_READING_GUIDE } from "./guide.js";
@@ -20,7 +21,7 @@ import { formatOwnershipRoleLine } from "../taskplans/ownership.js";
 // the MCP server and the tests.
 export { leadsTopic, noteOwnDescription, recordRole, refTopics, roleFacts, roleUpdate, type AmoRole, type RoleFacts, type RoleSubject } from "../../core/role.js";
 
-export const SHARED_UNITY_WORKER_INSTRUCTION = "本工单的执行目录是已分配的稀疏工作树。复现、修改和返工都在该目录进行，需要其他文件请用 task_worktree_add_paths；不要新建克隆、工作树或完整 Unity 工程，也不要直接启动 Unity。Studio 共享 Unity 验收直接在当前用户的共享全量验收树以 -batchmode -runTests -testPlatform PlayMode 启动 Unity.exe，仅额外注入 AMO_UNITY_EVIDENCE_DIR、AMO_UNITY_RUN_ID、AMO_UNITY_COMMIT，不提供独立 Windows 用户、系统断网或外部启动脚本包装器。PlayMode 测试必须在 C# 夹具内自包含完成网络/登录离线拦截和 PlayerPrefs 备份还原（或使用测试隔离键）；禁止编写或要求外部启动器、独立 Windows 账号或自定义环境标记。提交时记录已做的检查和需实测的步骤，由 Studio 共享 Unity 验收运行交付版本。";
+export const SHARED_UNITY_WORKER_INSTRUCTION = "本工单的执行目录是已分配的稀疏工作树。复现、修改和返工都在该目录进行，需要其他文件请用 task_worktree_add_paths；不要新建克隆、工作树或完整 Unity 工程，也不要直接启动 Unity。Studio 共享 Unity 验收直接在当前用户的共享全量验收树以 -batchmode -runTests -testPlatform PlayMode 启动 Unity.exe，仅额外注入 AMO_UNITY_EVIDENCE_DIR、AMO_UNITY_RUN_ID、AMO_UNITY_COMMIT，不提供独立 Windows 用户、系统断网或外部启动脚本包装器。" + UNITY_FIXTURE_ISOLATION + "禁止编写或要求外部启动器、独立 Windows 账号或自定义环境标记。提交时记录已做的检查和需实测的步骤，由 Studio 共享 Unity 验收运行交付版本。";
 
 type CardHost = FeatureHost<"botLeads" | "config" | "teamTasks">;
 
@@ -62,7 +63,7 @@ export function botLeadRoleCardFor(service: CardHost, task: Task, term: BotLeadT
 
 function cardOf(service: CardHost, f: RoleFacts, delta = false): string {
   const ws = service.store.getWorkspace(f.session.workspaceId);
-  const plan = f.session.kind === "sub" ? "" : planGuidance(f.session.runtime);
+  const plan = f.session.kind === "sub" ? "" : planGuidance(f.session.runtime, readExecutionPlanMode(service.store));
   const sessionLine = `- 会话：${f.session.title || "（未命名）"}（${f.sessionId ?? "新会话"}，${f.session.runtime}）`;
   // session_start creates a main session. Do not inject the card owner's delivery and delegation instructions into it.
   if (f.task && isManagedPeer(service.store, f.session)) {
@@ -73,6 +74,7 @@ function cardOf(service: CardHost, f: RoleFacts, delta = false): string {
       ws ? `- 项目：${ws.name}（${ws.path}）。` : "",
       "- 只做发起者指定的调查或复核，给出结论、依据和未验证项，疑问写在回复里。系统自动回报发起者，由执行卡负责人整合、提问和交付。",
       "- 不修改文件，不操作 Unity Editor，不暂存或提交，不向主控发起决定或提交交付，不再委派。",
+      "- 只读复核以下要求，发现问题仅报告给发起者。" + TEST_DATA_GUIDANCE,
       "- " + NO_MODEL_PROCESS,
       // Managed helpers only receive read-only MCP tools. Native checklists are still available.
       plan && (f.session.runtime === "codex" || f.session.runtime === "claude" || f.session.runtime === "dsh") ? "- " + plan : "",
@@ -80,6 +82,7 @@ function cardOf(service: CardHost, f: RoleFacts, delta = false): string {
   }
   const lines: string[] = [`## 你在 AMO Studio 里的角色：${ROLE_NAME[f.role]}`, "", ROLE_DUTY[f.role], NO_MODEL_PROCESS, ""];
   if (plan) lines.push(plan, "");
+  if (f.session.kind !== "sub" && f.session.runtime !== "remote") lines.push(TEST_DATA_GUIDANCE, "");
   if (f.task?.lead && f.role !== "lead") lines.push(ROLE_DUTY.lead, "");
   lines.push(sessionLine);
   if (f.task) {
@@ -159,6 +162,10 @@ function cardOf(service: CardHost, f: RoleFacts, delta = false): string {
         else lines.push(`- Codex 执行会话联网：${enabled ? "已授权本项目的工作回合。" : "关闭。需要访问外部服务时由直属主控或用户授权。"} 当前状态见 task_get。`);
       }
       const ownership = taskOwnership(service.store, f.task.id);
+      if (ownership?.testScope) {
+        lines.push(`- 本卡 testScope=${ownership.testScope}。交付时在对应的 acceptanceChecks 条目填 testEvidence，写明 isolation（隔离方法）和 diffReview（差异范围与检查结果）。` +
+          (ownership.testScope === "dynamic-ui" ? "另填 binding.entry（正式入口）和 binding.samples（每组 input 与实际 display）。未能运行时填空数组并标为 unverified，写明原因。" : ""));
+      }
       const line = ownership ? formatOwnershipRoleLine(ownership) : null;
       if (line) lines.push(line);
       if (f.session.kind === "main" && ws && !isCommon(ws) && (f.sessionId ? canUseUnityEditorSlot(service.store, f.sessionId) :

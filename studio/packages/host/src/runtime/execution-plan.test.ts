@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { readExecutionPlan, type SessionRuntime } from "@amo-studio/protocol";
 import { Store } from "../store/store.js";
+import { EXECUTION_PLAN_MODE_KEY } from "../core/plan-guidance.js";
 import { RuntimeBase } from "./runtime.js";
 import { AntigravityTranscript } from "./antigravity/transcript.js";
 import { DshTranscript } from "./dsh/transcript.js";
@@ -43,6 +44,25 @@ it.each(["dsh", "antigravity"] as const)("keeps ACP snapshots local to one %s tu
   expect(plans()).toMatchObject([{ completed: 1 }, { steps: [{ title: "next" }] }]);
   plan([]);
   expect(plans()).toMatchObject([{ completed: 1 }, { steps: [] }]);
+});
+
+it.each(["dsh", "antigravity"] as const)("respects checklist switches without discarding %s history", (runtime) => {
+  const { id, core, plans } = setup(runtime);
+  const t = runtime === "dsh" ? new DshTranscript(core, id) : new AntigravityTranscript(core, id);
+  const publish = (content: string) => t.update({ sessionUpdate: "plan", entries: [{ content, status: "completed" }] });
+  t.openTurn();
+  publish("History");
+  t.closeTurn("end_turn");
+  store.setKv(EXECUTION_PLAN_MODE_KEY, "off");
+  t.openTurn();
+  publish("Ignored");
+  if (runtime === "dsh") t.update({ sessionUpdate: "tool_call", title: "todo_write", toolCallId: "native", rawInput: { todos: [{ content: "Ignored", status: "pending" }] }, status: "completed" });
+  expect(plans()).toMatchObject([{ steps: [{ title: "History" }] }]);
+  t.closeTurn("end_turn");
+  store.setKv(EXECUTION_PLAN_MODE_KEY, "required");
+  t.openTurn();
+  publish("New");
+  expect(plans()).toMatchObject([{ steps: [{ title: "History" }] }, { steps: [{ title: "New" }] }]);
 });
 
 it("does not suppress a new DSH todo_write after clearing the previous turn via ACP", () => {

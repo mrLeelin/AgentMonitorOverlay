@@ -1,11 +1,12 @@
-import type { Id, Session, Task, Topic } from "@amo-studio/protocol";
+import type { ExecutionPlanMode, Id, Session, Task, Topic } from "@amo-studio/protocol";
 import { independentBotWork, isManagedBy, supportsLeadRuntime } from "@amo-studio/protocol";
 import { memories } from "../store/topic-memory.js";
 import { isManagedPeer } from "../store/task-execution-permission.js";
 import type { Store } from "../store/store.js";
 import { activeManagementTerm, isLocalLeadSession, leadScopeIssue } from "./bot-lead-access.js";
 import { routingGroupSignature } from "../features/config/routing-resolve.js";
-import { planGuidance } from "./plan-guidance.js";
+import { planGuidance, readExecutionPlanMode } from "./plan-guidance.js";
+import { TEST_DATA_GUIDANCE, TEST_REVIEW_GUIDANCE } from "./test-isolation.js";
 import { canUseUnityEditorSlot, hasUnityEditorProject, UNITY_EDITOR_GUIDANCE } from "../features/teamtasks/unity-editor-slot.js";
 
 // Who a session is in AMO — 主控, 执行, a topic's own session or a branch — and what it was last told of it: the judgment
@@ -96,8 +97,9 @@ const oneLine = (s: string, max: number) => s.replace(/\s+/g, " ").slice(0, max)
 
 /** The parts of the card whose change the session hears about. */
 interface RoleStamp {
-  editorWorkflow?: boolean;
-  executionPlan?: boolean;
+  editorWorkflow?: boolean | number;
+  testIsolation?: boolean;
+  executionPlan?: ExecutionPlanMode | boolean;
   amoDelegation?: boolean;
   memory?: string[];
   commissionedReview?: boolean;
@@ -147,8 +149,9 @@ export function memoryLines(host: RoleHost, f: RoleFacts, delta = false): string
 
 function stampOf(host: RoleHost, f: RoleFacts): RoleStamp {
   return {
-    executionPlan: true,
-    editorWorkflow: true,
+    executionPlan: readExecutionPlanMode(host.store),
+    testIsolation: true,
+    editorWorkflow: 2,
     amoDelegation: true,
     memory: memoryBrief(host,f).map(n => n.key),
     role: f.role,
@@ -203,8 +206,16 @@ export function roleUpdate(host: RoleHost, sessionId: Id): { lines: string[]; to
   }
   const lines = before ? changes(before, now) : [];
   // Existing threads retain their opening instructions. Deliver the new rule once, on the next successful send.
-  if (!before?.executionPlan && facts.session.runtime === "codex" && facts.session.kind !== "sub" && (before || facts.session.kind === "fork" || facts.task?.lead || facts.task?.botId)) lines.push(planGuidance("codex"));
-  if (before && !before.editorWorkflow && facts.session.runtime === "codex" && canUseUnityEditorSlot(host.store, sessionId)) {
+  const { runtime, kind } = facts.session;
+  if (before?.executionPlan !== now.executionPlan && kind !== "sub" && runtime !== "remote" &&
+      (before || (runtime === "codex" && (kind === "fork" || facts.task?.lead || facts.task?.botId)))) {
+    lines.push(planGuidance(runtime, readExecutionPlanMode(host.store)));
+  }
+  if (!before?.testIsolation && (before || kind === "fork") && runtime === "codex" && kind !== "sub") {
+    lines.push(TEST_DATA_GUIDANCE);
+    if (facts.role === "lead") lines.push(TEST_REVIEW_GUIDANCE);
+  }
+  if (before && before.editorWorkflow !== now.editorWorkflow && facts.session.runtime === "codex" && canUseUnityEditorSlot(host.store, sessionId)) {
     const workspace = host.store.getWorkspace(facts.session.workspaceId);
     if (workspace && hasUnityEditorProject(workspace.path)) lines.push(UNITY_EDITOR_GUIDANCE);
   }

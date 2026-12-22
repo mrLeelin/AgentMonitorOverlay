@@ -12,6 +12,7 @@ import { turnKey, type CodexCore, type ThreadLike } from "./state.js";
 import type { CodexTurnCharges } from "./turn-charges.js";
 import { clockFor, CodexTurnClock } from "./turn-clock.js";
 import { modelFailure } from "./failover.js";
+import { readExecutionPlanMode } from "../../core/plan-guidance.js";
 
 // What a Codex app-server's notifications become in Studio (stage 16 split out of codex-runtime.ts): turns, items
 // (messages, reasoning, tools, compaction, reviews, subagents), token usage, retries and notices. Approvals and
@@ -271,6 +272,7 @@ export class CodexEvents {
         const key = `plan:${n.params.turnId}`;
         const plan = describePlan(n.params.plan, n.params.explanation);
         const existing = st.items.get(key);
+        if (!existing && readExecutionPlanMode(this.core.store) === "off") return;
         if (existing) this.core.updateItem(existing, (it) => (it.type === "tool" ? { ...it, ...plan } : it));
         else st.items.set(key, this.core.appendItem(s.id, { type: "tool", ...plan }, { method: n.method, turnId: n.params.turnId }).id);
         return;
@@ -432,6 +434,11 @@ export class CodexEvents {
         if (!done || review) return;
         // Shown when it was sent (a steer, or a message sent again): the echo settles that row (立即发送, 2026-11-02).
         const clientId = (item as { clientId?: unknown }).clientId;
+        // The originating notice is already on the transcript. Its echo isn't a new user instruction.
+        if (typeof clientId === "string" && clientId.startsWith("i-turn-reminder-")) {
+          const notice = this.core.store.getItem(clientId);
+          if (notice?.type === "notice" && notice.sessionId === s.id) return;
+        }
         if (st.failover) {
           if (st.failover.clientId !== clientId || st.failover.turnId) delete st.failover;
           else {

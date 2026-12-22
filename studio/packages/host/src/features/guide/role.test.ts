@@ -17,7 +17,10 @@ import { SHARED_WORKTREE_INSTRUCTIONS } from "../worktrees/registry.js";
 import { HostService } from "../../service.js";
 import { Store } from "../../store/store.js";
 import { startLeadFixture } from "../botleads/lead.test-support.js";
-import { noteOwnDescription, recordRole, roleCard, roleCardFor, roleUpdate } from "./role.js";
+import { noteOwnDescription, recordRole, roleCard, roleCardFor, roleUpdate, SHARED_UNITY_WORKER_INSTRUCTION } from "./role.js";
+import { missingWorkGuidance, planGuidance } from "../../core/plan-guidance.js";
+import { TEST_DATA_GUIDANCE, TEST_REVIEW_GUIDANCE } from "../../core/test-isolation.js";
+import { guideText } from "./guide.js";
 
 // 2026-10-17: Codex threads start with the role card as developer instructions; a task's later changes (topic, canvas
 // references, 主控, 说明) come with the session's next message; a 主控 relays to tasks referenced on its canvas.
@@ -78,27 +81,77 @@ describe("role card (2026-10-17)", () => {
     ["codex", "update_plan"], ["claude", "TaskCreate 和 TaskUpdate（旧版用 TodoWrite）"],
     ["dsh", "todo_write"], ["deepseek", "mcp__amo__session_update_plan"],
     ["pi", "session_update_plan"], ["antigravity", "原生计划工具（没有时用 AMO 工具 session_update_plan）"],
-  ] as const)("guides %s to keep multi-step work in the chat checklist", (runtime, tool) => {
+  ] as const)("lets %s decide when a chat checklist is useful", (runtime, tool) => {
     const subject = { taskId: task.id, topicId: null, workspaceId: alpha.id, kind: "main", runtime } as const;
     const card = roleCardFor(service, subject);
-    expect(card).toContain("多步任务开始前");
+    expect(card).toContain("自主决定是否使用执行清单");
+    expect(card).not.toContain("多步任务开始前");
+    expect(card).toContain("耗时较长、跨模块或有多个独立交付项时，优先用");
     expect(card).toContain(tool);
-    expect(card).toContain("随进度更新");
-    expect(card).toContain("简单问答和单步操作跳过");
+    expect(card).toContain("按实际进展调整步骤和状态");
+    expect(card).toContain("结束时标明实际完成情况");
+    expect(card).toContain("简单任务直接执行");
     expect(card).toContain("不为清单创建看板任务");
     expect(card).not.toContain("amo-plan");
-    expect(roleCardFor(service, { ...subject, kind: "sub" })).not.toContain("多步任务开始前");
-    expect(roleCardFor(service, { ...subject, runtime: "remote" })).not.toContain("多步任务开始前");
+    expect(card).toContain(TEST_DATA_GUIDANCE);
+    expect(missingWorkGuidance(runtime, "smart", card)).toBe("");
+    expect(missingWorkGuidance(runtime, "smart", planGuidance(runtime, "smart"))).toBe(TEST_DATA_GUIDANCE);
+    expect(roleCardFor(service, { ...subject, kind: "sub" })).not.toContain("自主决定是否使用执行清单");
+    expect(roleCardFor(service, { ...subject, runtime: "remote" })).not.toContain("自主决定是否使用执行清单");
+    service.config.updateSettings({ executionPlanMode: "required" });
+    const required = roleCardFor(service, subject);
+    expect(required).toContain("多步任务开始前");
+    expect(required).toContain(tool);
+    expect(required).not.toContain("自主决定是否使用执行清单");
+    service.config.updateSettings({ executionPlanMode: "off" });
+    const off = roleCardFor(service, subject);
+    expect(off).toContain("不使用对话执行清单");
+    expect(off).not.toContain(tool);
+    expect(off).toContain(TEST_DATA_GUIDANCE);
+    expect(missingWorkGuidance(runtime, "off", off)).toBe("");
   });
 
-  it("gives existing Codex threads the native checklist guidance once after delivery", async () => {
+  it("updates checklist instructions once per change and rejects invalid settings", async () => {
+    expect(service.config.settings().executionPlanMode).toBe("smart");
+    const session = await start(task.id);
+    for (const mode of ["off", "required", "smart"] as const) {
+      expect(service.config.updateSettings({ executionPlanMode: mode }).executionPlanMode).toBe(mode);
+      expect(splitRoleUpdate(await send(session, "继续")).update).toContain(planGuidance("codex", mode));
+      expect(roleUpdate(service, session.id).lines).toEqual([]);
+      expect(() => service.config.updateSettings({ executionPlanMode: "unknown" })).toThrow("执行清单");
+      expect(service.config.settings().executionPlanMode).toBe(mode);
+    }
+  });
+
+  it("keeps isolation independent of engine, limits the two-input check to dynamic UI and avoids restore-only saves", () => {
+    expect(TEST_DATA_GUIDANCE).not.toMatch(/Unity|PlayMode|Editor|PlayerPrefs/);
+    for (const term of ["Figma", "隔离预览", "禁止在正式代码", "真实存档", "中断", "新增文件和差异", "测试资源引用", "强制覆盖", "固定值", "动态 UI", "两组不同输入", "正式绑定入口", "关闭重开", "列表复用", "独立子控件"]) expect(TEST_DATA_GUIDANCE).toContain(term);
+    expect(guideText("collab")).toContain(TEST_DATA_GUIDANCE);
+    expect(guideText("lead")).toContain(TEST_REVIEW_GUIDANCE);
+    expect(SHARED_UNITY_WORKER_INSTRUCTION).toContain("禁止改写真实 PlayerPrefs");
+    expect(SHARED_UNITY_WORKER_INSTRUCTION).toContain("-testPlatform PlayMode");
+    expect(SHARED_UNITY_WORKER_INSTRUCTION).not.toContain("备份还原");
+  });
+
+  it("delivers isolation to a retained plain-project thread once, after a successful send", async () => {
     const session = await start(task.id);
     const key = "role-stamp:" + session.id;
     const old = JSON.parse(store.getKv(key)!.value);
-    delete old.executionPlan;
+    delete old.testIsolation;
     store.setKv(key, JSON.stringify(old));
-    expect(roleUpdate(service, session.id).lines.join("")).toContain("update_plan");
-    expect(splitRoleUpdate(await send(session, "继续")).update).toContain("update_plan");
+    expect(roleUpdate(service, session.id).lines).toEqual([TEST_DATA_GUIDANCE]);
+    expect(splitRoleUpdate(await send(session, "继续")).update).toContain(TEST_DATA_GUIDANCE);
+    expect(splitRoleUpdate(await send(session, "下一步")).update).toBeNull();
+  });
+
+  it.each([undefined, true])("updates Codex checklist guidance once after delivery (previous stamp %s)", async (previous) => {
+    const session = await start(task.id);
+    const key = "role-stamp:" + session.id;
+    const old = JSON.parse(store.getKv(key)!.value);
+    old.executionPlan = previous;
+    store.setKv(key, JSON.stringify(old));
+    expect(roleUpdate(service, session.id).lines).toContain(planGuidance("codex", "smart"));
+    expect(splitRoleUpdate(await send(session, "继续")).update).toContain(planGuidance("codex", "smart"));
     expect(splitRoleUpdate(await send(session, "下一步")).update).toBeNull();
   });
 
@@ -115,6 +168,7 @@ describe("role card (2026-10-17)", () => {
     expect(owner).not.toContain("unity_editor_slot"); // A plain repository has no engine-specific playbook.
     const peer = roleCardFor(service, { ...draft, startedBy: "session-owner" });
     expect(peer).toContain("同卡只读助手");
+    expect(peer).toContain("只读复核以下要求");
     expect(peer).toContain("update_plan");
     expect(roleCardFor(service, { ...draft, runtime: "pi", startedBy: "session-owner" })).not.toContain("session_update_plan");
     expect(peer).toContain("session-owner");
@@ -177,7 +231,8 @@ describe("role card (2026-10-17)", () => {
     const call = servers.fakes.get("p-ds")!.calls.find((c) => c.method === "thread/start")!;
     const instructions = (call.params as { developerInstructions?: string }).developerInstructions;
     expect(instructions).toContain("你在 AMO Studio 里的角色：执行");
-    expect(instructions?.match(/多步任务开始前/g)).toHaveLength(1);
+    expect(instructions?.match(/自主决定是否使用执行清单/g)).toHaveLength(1);
+    expect(instructions?.match(/测试数据隔离/g)).toHaveLength(1);
     expect(instructions).toContain("update_plan");
     expect(instructions).toContain("任务：装甲车");
     expect(instructions).toContain("新会话");

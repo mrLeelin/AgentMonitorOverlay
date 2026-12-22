@@ -3,6 +3,7 @@ import type { DshTurnStats } from "./session-log.js";
 import { newId } from "../../store/store.js";
 import type { RuntimeCore } from "../runtime.js";
 import { acpPlan, todoFields } from "../execution-plan.js";
+import { readExecutionPlanMode } from "../../core/plan-guidance.js";
 import { classifyCommand, fileDiff, formatInput, head, shortPath, tail, textDiff } from "../items.js";
 import { DSH_MCP_PREFIX, DSH_SEND_MESSAGE, DSH_SHELL_TOOLS, DSH_SUBAGENT_TOOLS } from "./install.js";
 import type { DshSubagents } from "./subagents.js";
@@ -48,6 +49,11 @@ export class DshTranscript {
   /** `raw.turnId` for items of the running turn. */
   turnRef(): { turnId?: string } {
     return this.turn ? { turnId: this.turn.turnId } : {};
+  }
+
+  private describeTool(name: string, input: unknown) {
+    const skipChecklist = !!this.turn?.planId || (name === "todo_write" && readExecutionPlanMode(this.core.store) === "off");
+    return describeDshTool(name, input, this.cwd, skipChecklist);
   }
 
   /** The running turn's item, if a turn runs. */
@@ -144,7 +150,7 @@ export class DshTranscript {
           return;
         }
         if (name === DSH_SEND_MESSAGE) this.subs?.messageTo(this.sessionId, u.rawInput);
-        const fields = describeDshTool(name, u.rawInput, this.cwd, !!this.turn?.planId);
+        const fields = this.describeTool(name, u.rawInput);
         const item = this.core.appendItem(this.sessionId, { type: "tool", ...fields, status: toolStatus(u.status) ?? "running" }, { method: "tool_call", itemId: u.toolCallId, ...this.turnRef() });
         this.tools.set(u.toolCallId, { itemId: item.id, name, rawInput: u.rawInput });
         return;
@@ -168,7 +174,7 @@ export class DshTranscript {
           it.type === "tool"
             ? {
                 ...it,
-                ...(u.rawInput !== undefined ? describeDshTool(t.name, u.rawInput, this.cwd, !!this.turn?.planId) : {}),
+                ...(u.rawInput !== undefined ? this.describeTool(t.name, u.rawInput) : {}),
                 ...(status ? { status } : {}),
                 ...(output ? { detail: tail(output) } : {}),
               }
@@ -238,7 +244,7 @@ export function toolOutput(content: unknown): string {
 }
 
 /** A DSH tool call as a row: its kind, a one-line summary and its input (DSH's tool names, spikes s17-00). */
-export function describeDshTool(name: string, rawInput: unknown, cwd: string | undefined, hasAcpPlan = false): Omit<ToolFields, "status"> {
+export function describeDshTool(name: string, rawInput: unknown, cwd: string | undefined, skipChecklist = false): Omit<ToolFields, "status"> {
   const input = rawInput && typeof rawInput === "object" ? (rawInput as Record<string, unknown>) : {};
   const path = str(input.path) || str(input.file_path) || str(input.filePath);
   const shown = path ? shortPath(path, cwd) : "";
@@ -257,7 +263,7 @@ export function describeDshTool(name: string, rawInput: unknown, cwd: string | u
   if (name === "glob" || name === "grep") return { name, kind: "search", summary: [str(input.pattern) || str(input.query), shown].filter(Boolean).join(" · ") || name, ...(asJson ? { input: asJson } : {}) };
   if (name === "web_search" || name === "web_fetch") return { name, kind: "web", summary: str(input.query) || str(input.url) || name, ...(asJson ? { input: asJson } : {}) };
   if (name === "todo_write") {
-    const plan = hasAcpPlan ? undefined : todoFields(input.todos);
+    const plan = skipChecklist ? undefined : todoFields(input.todos);
     return plan ?? { name, kind: "plan", summary: "更新待办", ...(asJson ? { input: asJson } : {}) };
   }
   if (name === "write" || name === "edit" || name === "str_replace_editor") {

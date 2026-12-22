@@ -11,7 +11,7 @@ import { DSH_DEFAULT_PERMISSION, DSH_PERMISSIONS, dshPermissionMode } from "../c
 import { botSessionPrompt, botTaskInstructions, isBotTask, isReadOnlyTask, newChatOptions, taskExecutor, updatedChatOptions } from "../../features/bots/data.js";
 import type { CredentialReader } from "../credentials.js";
 import { botContextBlock, RuntimeBase, STOP_GRACE_MS, type SendMode, type SendOptions, type SessionRuntimeApi } from "../runtime.js";
-import { planGuidance } from "../../core/plan-guidance.js";
+import { missingWorkGuidance, readExecutionPlanMode } from "../../core/plan-guidance.js";
 import { tracksInboxTurn, withDelivery } from "../items.js";
 import { currentMessagePurpose, isBotConversationInput, mergeMessagePurposes, queueMessagePurpose } from "../message-purpose.js";
 import { AcpConnection, AcpError } from "./acp.js";
@@ -1313,9 +1313,8 @@ export class DshRuntime extends RuntimeBase implements SessionRuntimeApi {
     const saved = botSessionPrompt(this.store, sessionId);
     // Bot chats keep the persona in their saved launch prompt already; add it only when it is missing there.
     // ACP may read server instructions before its session token has been bound to the role card.
-    const plan = planGuidance("dsh");
     const launch = [saved, persona && !sent.some((id) => id.startsWith("bot-request:")) && !saved?.includes(persona) ? persona : undefined,
-      saved?.includes(plan) ? undefined : plan].filter(Boolean).join("\n\n");
+      missingWorkGuidance("dsh", readExecutionPlanMode(this.store), saved)].filter(Boolean).join("\n\n");
     const botBlock = botContextBlock(botParts, launch);
     const due = this.launchDue(session, [launch, botBlock]);
     if (due && launch) text = `${launch}\n\n${text}`;

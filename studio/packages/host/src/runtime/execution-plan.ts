@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { Id, ToolFields } from "@amo-studio/protocol";
 import { PLAN_TOOL } from "../mcp/names.js";
+import { readExecutionPlanMode } from "../core/plan-guidance.js";
 import type { RuntimeCore } from "./runtime.js";
 
 export const planStatus = z.enum(["pending", "in_progress", "completed"]);
@@ -24,6 +25,8 @@ export function todoFields(raw: unknown) {
 
 /** Keep one projection per turn even when native task receipts arrive out of call order. */
 export function recordPlan(core: RuntimeCore, sessionId: Id, turn: { planId?: Id }, fields: ReturnType<typeof planFields>, turnId?: string) {
+  // Live connections can still emit snapshots after a switch. Let existing cards finish.
+  if (!turn.planId && readExecutionPlanMode(core.store) === "off") return;
   if (turn.planId) core.updateItem(turn.planId, (item) => item.type === "tool" ? { ...item, ...fields } : item);
   else turn.planId = core.appendItem(sessionId, { type: "tool", ...fields, status: "completed" }, { method: "plan", turnId }).id;
 }
@@ -32,6 +35,7 @@ export function recordPlan(core: RuntimeCore, sessionId: Id, turn: { planId?: Id
 export function acpPlan(core: RuntimeCore, sessionId: Id, turn: { turnId: string; planId?: Id } | null, raw: unknown): boolean {
   const fields = todoFields(raw);
   if (!turn || !fields) return false;
+  if (!turn.planId && readExecutionPlanMode(core.store) === "off") return false;
   // A client can start with the AMO tool and later publish native snapshots. Reuse the existing card.
   if (!turn.planId) {
     const [prior] = core.store.findItems(sessionId, "tool", { "raw.turnId": turn.turnId, name: "update_plan" }, { newest: true, limit: 1 });

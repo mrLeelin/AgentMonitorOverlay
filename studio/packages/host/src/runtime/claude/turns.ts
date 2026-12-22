@@ -4,6 +4,7 @@ import { tail } from "../items.js";
 import type { ClaudeCore } from "./core.js";
 import { waitingStatus, type Live } from "./live.js";
 import { describeToolUse, hasImageBlock, toolResultText } from "./tool-use.js";
+import { readExecutionPlanMode } from "../../core/plan-guidance.js";
 import { ClaudeTaskPlan } from "./task-plan.js";
 import { recordPlan } from "../execution-plan.js";
 
@@ -98,7 +99,8 @@ export class ClaudeTurns {
   }
 
   addToolCard(sessionId: Id, live: Live, toolUseId: string, name: string, input: Record<string, unknown>): void {
-    const created = this.core.appendItem(sessionId, { type: "tool", ...describeToolUse(name, input, this.core.cwdOf(sessionId)), status: "running" }, { method: "tool_use", itemId: toolUseId });
+    const skipChecklist = name === "TodoWrite" && readExecutionPlanMode(this.core.store) === "off";
+    const created = this.core.appendItem(sessionId, { type: "tool", ...describeToolUse(name, input, this.core.cwdOf(sessionId), skipChecklist), status: "running" }, { method: "tool_use", itemId: toolUseId });
     live.tools.set(toolUseId, created.id);
     live.calls.set(toolUseId, { name, input, itemId: created.id });
     live.toolStarted.set(toolUseId, this.core.now().getTime());

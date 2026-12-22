@@ -11,7 +11,7 @@ import { amoToolsFor } from "../../mcp/tools.js";
 import { registerPlaneSharedUnity } from "../../store/plane-bot.js";
 import { SHARED_WORKTREE_INSTRUCTIONS } from "../../features/worktrees/registry.js";
 import { AcpConnection } from "../acp/connection.js";
-import { planGuidance } from "../../core/plan-guidance.js";
+import { missingWorkGuidance } from "../../core/plan-guidance.js";
 import { FakeServers } from "../codex/fake-servers.test-support.js";
 import { StaticCredentialReader } from "../credentials.js";
 import type { FolderAccess } from "./folder-access.js";
@@ -69,7 +69,7 @@ const items = (host: RunningHost, id: string) => call<SessionItem[]>(host, "GET"
 const status = async (host: RunningHost, id: string) => (await call<StateSnapshot>(host, "GET", "/api/state")).sessions.find((s) => s.id === id)?.status;
 // Every chat gets the shared-worktree note at launch (237e47b, 2026-12-08). DSH has no system prompt, so the note leads
 // each prompt and the fake agent echoes it; the tests below compare what the person wrote.
-const LAUNCH_NOTE = `${SHARED_WORKTREE_INSTRUCTIONS}\n\n${planGuidance("dsh")}\n\n`;
+const LAUNCH_NOTE = `${SHARED_WORKTREE_INSTRUCTIONS}\n\n${missingWorkGuidance("dsh", "smart")}\n\n`;
 const rawReplies = (list: SessionItem[]) => list.filter((i) => i.type === "agent").map((i) => (i.type === "agent" ? i.markdown : ""));
 const replies = (list: SessionItem[]) => rawReplies(list).map((reply) => reply.replace(`MOCK-DSH: ${LAUNCH_NOTE}`, "MOCK-DSH: "));
 const idle = (host: RunningHost, id: string) => until(() => status(host, id), (s) => s === "idle");
@@ -395,7 +395,7 @@ describe("DSH runtime", () => {
     const list = await items(host, s.id);
     expect(list.map((i) => i.type)).toEqual(["user", "turn", "reasoning", "agent"]);
     expect(rawReplies(list)).toEqual([`MOCK-DSH: ${LAUNCH_NOTE}你好 [[context: 4321]]`]);
-    expect(rawReplies(list)[0]).toContain("用 todo_write 列出执行清单");
+    expect(rawReplies(list)[0]).toContain("优先用 todo_write 列出执行清单");
     expect(userRow(list, "你好 [[context: 4321]]")).toBeDefined(); // The note goes to the model only, not into the chat.
     expect(list.find((i) => i.type === "turn")).toMatchObject({ state: "completed", usage: { context: 4321, contextWindow: 1_000_000 } });
     // Tokens and speed from DSH's own log (ACP has only the context size): 400 output tokens over 2 s.
