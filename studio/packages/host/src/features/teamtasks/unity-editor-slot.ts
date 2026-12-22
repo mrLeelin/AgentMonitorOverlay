@@ -10,18 +10,19 @@ import type { Store } from "../../store/store.js";
 import { isManagedPeer, taskExecutionPermission } from "../../store/task-execution-permission.js";
 import { withinReviewPath } from "./plane-original-review-git.js";
 import { checkAdvice, DIAGNOSIS_MS, editorResourceId, holdAdvice, HOLD_REPORT_MS, HOLD_WARNING_MS, recordEditorUsage, STAGE_LABEL, type EditorCheck, type EditorProgress, type EditorStage, type EditorUsage, type TestOutcome } from "./editor-usage.js";
-import { playModeCommands } from "./unity-playmode.js";
+import { editModeCommands } from "./unity-editmode.js";
 
 const QUEUE = "unity-editor-slots";
 const WAKE = "i-unity-editor-slot-";
 const OFFER_MS = 120_000;
+type Preparation = { testMethod?: string; purpose?: "compile" | "inspect" };
 type Ticket = {
   sessionId: Id; taskId?: Id; attemptId?: string; assignment: string; project: string; acquired: boolean; turnId?: Id;
   offeredAt?: number; messageId?: Id; since?: number; failure?: ResourceQueueEntry["failure"];
   // Keep the original wait and offer when 'since' changes to the start of the current hold.
-  queuedAt?: number; notifiedAt?: number; check?: EditorCheck; reminded?: boolean; testMethod?: string;
+  queuedAt?: number; notifiedAt?: number; check?: EditorCheck; reminded?: boolean;
   holdWarning?: boolean; holdReport?: boolean; yieldWarning?: boolean; progress?: EditorProgress;
-};
+} & Preparation;
 type Action = "status" | "acquire" | "progress" | "result" | "retest" | "release" | "cancel";
 type Reminder = { ticket: Ticket; message: string; active: boolean };
 
@@ -32,11 +33,12 @@ function nextReminder(t: Ticket): number {
 }
 
 export const UNITY_EDITOR_GUIDANCE = [
-  "原项目共享编辑器实测只由可写执行主会话操作。先离线备好 Test、断言、日志和截图，能预编译就先检查。别人实测时别往 Assets 写入会触发重编译的半成品。",
-  "准备好再用 unity_editor_slot({action:\"acquire\",projectPath}) 排队。已有 PlayMode 用例时可附完整方法名 testMethod。queued 时继续独立工作或结束本轮等唤醒，再次 acquire。放弃用 cancel。",
-  "仅 acquired 后核对工程、版本、已打开的实例和场景。通过同一测试入口集中编译、运行、取证和清理，兼容时使用返回的 playMode.powershell，不另启 Unity。必要时可短时探查只能现场确认的状态。",
+  "原项目验证直接用 Test 驱动。可重复验证必须先离线编写或复用 EditMode 测试，使用测试数据直接调用被测代码，批量断言、取证并清理。能预编译就先检查，别人测试时别往 Assets 写入半成品。",
+  "不启动游戏、不切换 PlayMode、不登录真实账号、不逐步点击或反复 eval 探查。未覆盖的运行时行为标明未验证，不自动改用真实运行。正式验收仍走原流程。",
+  "准备好后由原项目可写执行主会话用 unity_editor_slot({action:\"acquire\",projectPath,testMethod}) 排队，testMethod 填完整方法名。queued 时做独立工作或结束本轮等唤醒，再次 acquire。放弃用 cancel。",
+  "仅 acquired 后核对工程、版本、已打开的实例和场景。可使用回执中 editMode.powershell 一次跑测，不另启 Unity。仅编译或短时只读核查用 purpose=compile 或 inspect。",
   "拿到测试结果立即用 result 回报 outcome。通过填 passed，业务失败填 failed，先存证、恢复后 release，再离线排查。现场不安全填 blocked。入口小错或缺证填 retryable，申请 retest，仅 retestGranted=true 时复测一次并再次回报 result。额外排查限 2 分钟，有人等待优先交还。",
-  "status 查时长和等待数。只退出自己启动的 PlayMode，保护未保存现场，不代点弹窗。恢复后 release，本轮结束占用失效。正式验收仍走原流程。",
+  "status 查占用和等待数。占用满 5 分钟检查进展，满 10 分钟用 progress 回报 stage，有人等优先交还。不中断编译或测试，保护未保存现场，不代点弹窗。恢复后 release，本轮结束占用失效。",
 ].join("");
 
 /** Only coordinate direct use of the original project. Sparse/isolated verification has its own queue. */
@@ -129,7 +131,7 @@ export class UnityEditorSlots {
   }
 
   private failed(t: Ticket, reason: string): Ticket {
-    return { sessionId: t.sessionId, assignment: t.assignment, project: t.project, testMethod: t.testMethod, acquired: false, since: Date.now(), failure: { id: randomUUID(), reason } };
+    return { sessionId: t.sessionId, assignment: t.assignment, project: t.project, testMethod: t.testMethod, purpose: t.purpose, acquired: false, since: Date.now(), failure: { id: randomUUID(), reason } };
   }
 
   private current(rows: Ticket[]): Ticket[] {
@@ -174,7 +176,7 @@ export class UnityEditorSlots {
       throw new HostError("conflict", "排队记录已变化，请查看最新状态。");
     }
     this.reconcile(rows, [...queue.filter(t => t !== failed), {
-      sessionId: failed.sessionId, taskId: ctx.task.id, attemptId: randomUUID(), assignment: failed.assignment, project: failed.project, testMethod: failed.testMethod, acquired: false, since: Date.now(),
+      sessionId: failed.sessionId, taskId: ctx.task.id, attemptId: randomUUID(), assignment: failed.assignment, project: failed.project, testMethod: failed.testMethod, purpose: failed.purpose, acquired: false, since: Date.now(),
     }]);
   }
 
@@ -192,7 +194,8 @@ export class UnityEditorSlots {
     return waiting.size;
   }
 
-  request(sessionId: Id, action: Action, projectPath?: string, outcome?: TestOutcome, testMethod?: string, stage?: EditorStage) {
+  request(sessionId: Id, action: Action, projectPath?: string, options: Preparation & { outcome?: TestOutcome; stage?: EditorStage } = {}) {
+    const { outcome, testMethod, stage, purpose } = options;
     const { store, sessions } = this.host;
     const context = caller(store, sessionId);
     if (!context || keepsAcceptance(currentMessagePurpose(store, sessionId)) || !inTurn(context.session.status) || sessions.inbox.isPaused(sessionId)) {
@@ -213,32 +216,46 @@ export class UnityEditorSlots {
     const project = editorProject(context.path, projectPath ?? prior?.project);
     if (existing && existing.project !== project) throw new HostError("conflict", "请先释放已占用的 Editor 或取消原排队。");
     const now = Date.now();
+    if (action === "acquire" && testMethod && purpose) throw new HostError("bad_request", "测试填 testMethod，单独编译或核查才填 purpose。");
     if (action === "acquire" && !existing) {
-      queue.push({ sessionId, taskId: context.task.id, attemptId: randomUUID(), assignment: context.assignment, project, testMethod: testMethod ?? (prior?.project === project ? prior.testMethod : undefined), acquired: false, since: now });
-    } else if (action === "acquire" && existing && testMethod) {
-      if (existing.testMethod && existing.testMethod !== testMethod) throw new HostError("conflict", "本次排队已绑定其他用例。请先恢复并交还编辑器或取消原排队。");
+      const prepared = !testMethod && !purpose && prior?.project === project ? prior : options;
+      if (!prepared.testMethod && !prepared.purpose) {
+        throw new HostError("bad_request", "请先离线准备 EditMode 用例，填写完整 testMethod 再排队。仅编译或短时只读核查可填 purpose=compile 或 inspect。请勿启动游戏。");
+      }
+      queue.push({ sessionId, taskId: context.task.id, attemptId: randomUUID(), assignment: context.assignment, project,
+        testMethod: prepared.testMethod, purpose: prepared.purpose, acquired: false, since: now });
+    } else if (action === "acquire" && existing && (testMethod || purpose)) {
+      if (existing.testMethod && existing.testMethod !== testMethod || existing.purpose && existing.purpose !== purpose) {
+        throw new HostError("conflict", "本次排队已绑定其他用例或用途。请先恢复并交还编辑器或取消原排队。");
+      }
       existing.testMethod = testMethod;
+      existing.purpose = purpose;
     }
     const lane = queue.filter(t => !t.failure && t.project === project);
     // A busy waiter has continued other work; do not block a ready requester behind it.
     const first = lane.find(t => t.acquired || t.messageId) ?? lane.find(t => t.sessionId === sessionId || !inTurn(store.getSession(t.sessionId)!.status));
     if (action === "acquire" && first?.sessionId === sessionId && !first.acquired) {
       queue[queue.indexOf(first)] = { sessionId, taskId: context.task.id, attemptId: first.attemptId, assignment: context.assignment, project, acquired: true, since: now,
-        queuedAt: existing?.since, notifiedAt: first.offeredAt, testMethod: first.testMethod,
+        queuedAt: existing?.since, notifiedAt: first.offeredAt, testMethod: first.testMethod, purpose: first.purpose,
         turnId: store.findItems(sessionId, "turn", { state: "running" }, { newest: true, limit: 1 })[0]?.id };
     }
     const holder = queue.find(t => t.sessionId === sessionId && t.acquired);
     if (holder) {
       const waitingCount = this.waitingCount(holder, queue);
+      let reported: Reminder | undefined;
       if (action === "progress") {
         if (!stage) throw new HostError("bad_request", "请用 stage 说明当前阶段。");
         if (holder.progress?.stage !== stage || holdAdvice(holder.since, holder.progress, waitingCount, now).stageRequired) {
           holder.progress = { stage, at: now };
+          if (holder.since !== undefined && now - holder.since >= HOLD_REPORT_MS) {
+            reported = { ticket: holder, active: false, message: `编辑器已占用 ${Math.floor((now - holder.since) / 60_000)} 分钟，当前阶段为${STAGE_LABEL[stage]}。另有 ${waitingCount} 张卡等待。` };
+          }
         }
       }
       const hold = holdAdvice(holder.since, holder.progress, waitingCount, now);
       if (action === "result") {
         if (!outcome) throw new HostError("bad_request", "请填写本次实测结果。");
+        if (!holder.testMethod && (outcome === "passed" || outcome === "retryable")) throw new HostError("bad_request", "仅编译或核查不能记作测试通过或复测。请交还后携带 EditMode 用例重新申请。");
         const check = holder.check;
         if (!check) holder.check = { resultAt: now, outcome };
         else if (check.retestAt !== undefined && check.retestResultAt === undefined) {
@@ -253,22 +270,30 @@ export class UnityEditorSlots {
         holder.check.retestAt = now;
         retestGranted = true;
       }
-      this.reconcile(rows, queue);
+      this.reconcile(rows, queue, undefined, reported);
       const advice = checkAdvice(holder.check, waitingCount, now);
+      if (!holder.testMethod && !holder.check) {
+        advice.next = holder.purpose ?? "inspect";
+        advice.note = "本次仅限" + (holder.purpose === "compile" ? "编译" : "短时只读核查") + "，不启动游戏或逐步探查，完成后立即恢复并交还。功能验证先准备 EditMode 用例。";
+      }
+      if (!holder.check && holder.progress && holder.progress.stage !== "compiling") {
+        advice.next = holder.progress.stage === "blocked" ? "protect" : "finish";
+        advice.note = "当前阶段为" + STAGE_LABEL[holder.progress.stage] + "。请勿重复启动，完成已有测试并取证，保护用户现场，安全后交还。";
+      }
       if (hold.stageRequired || hold.shouldYield) {
         advice.canRetest = false;
         if (hold.stageRequired) {
           advice.next = "progress";
           advice.note = "已占用满 10 分钟。请用 progress 和 stage 说明当前阶段，已完成可直接回报结果并安全交还。";
-        } else if (advice.next === "run") {
+        } else if (!holder.check && advice.next !== "protect") {
           advice.next = "finish";
           advice.note = "仅完成已在进行的编译或测试，保存证据并恢复现场。";
         }
         if (hold.shouldYield) advice.note += "有其他卡等待，请优先安全交还，不再开始新测试。";
       }
       return { state: "acquired", project, ...hold, ...advice, ...(action === "retest" && { retestGranted }),
-        ...(holder.testMethod && !hold.stageRequired && !hold.shouldYield && (!holder.check && action === "acquire" || retestGranted) && {
-          playMode: playModeCommands(project, holder.testMethod, holder.check && holder.check.resultAt + DIAGNOSIS_MS),
+        ...(holder.testMethod && !hold.stageRequired && !hold.shouldYield && (advice.next === "run" && action === "acquire" || retestGranted) && {
+          editMode: editModeCommands(project, holder.testMethod, holder.check && holder.check.resultAt + DIAGNOSIS_MS),
         }) };
     }
     this.reconcile(rows, queue);
@@ -327,7 +352,7 @@ export class UnityEditorSlots {
     return reminders;
   }
 
-  private reconcile(previous = this.tickets(), rows = this.current(previous), closed?: { sessionId: Id; action: "release" | "cancel" }): void {
+  private reconcile(previous = this.tickets(), rows = this.current(previous), closed?: { sessionId: Id; action: "release" | "cancel" }, reported?: Reminder): void {
     const { store, sessions } = this.host;
     const seen = new Set(rows.filter(t => t.acquired || t.messageId).map(t => t.project)), notify: Ticket[] = [];
     for (const row of rows) {
@@ -340,6 +365,7 @@ export class UnityEditorSlots {
       notify.push(row);
     }
     const reminders = this.reminders(rows);
+    if (reported) reminders.push(reported);
     const next = JSON.stringify(rows);
     if (next !== (store.getKv(QUEUE)?.value ?? "[]")) {
       const ended = this.ended(previous, rows, closed);

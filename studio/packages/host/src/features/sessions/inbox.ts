@@ -398,6 +398,15 @@ export class SessionInbox extends Feature<"sharedContext"> {
     return s.status === "running" && writable(s) && !this.pauses().has(s.id) && !this.refused.has(s.id) && s.goal?.status !== "active" && !keepsAcceptance(currentMessagePurpose(this.store, s.id)) && this.runtime.steerable?.(s.id) === true;
   }
 
+  /** A timed notice expires with its originating turn. Never enqueue, resume or start a turn for it. */
+  remindCurrentTurn(item: SessionItem, turnItemId: Id): void {
+    if (item.type !== "notice" || !item.id.startsWith("i-turn-reminder-")) return;
+    const session = this.store.getSession(item.sessionId), turn = this.store.getItem(turnItemId);
+    if (!session || !this.joinsRunningTurn(session) || !this.canAutoDispatch(session.id) ||
+        turn?.type !== "turn" || turn.sessionId !== session.id || turn.state !== "running") return;
+    void this.runtime.remindTurn?.(session.id, turn.turnId, item.id).catch(error => this.log(`Turn reminder skipped: ${String(error)}`));
+  }
+
   /** The direct manager's answer to the session's decision, which can join its running turn now (collab, 2026-11-17). */
   joinsWithAnswer(s: Session, decision: DecisionRequest): boolean {
     return this.managerAnswer(s, decision) && this.joinsRunningTurn(s);

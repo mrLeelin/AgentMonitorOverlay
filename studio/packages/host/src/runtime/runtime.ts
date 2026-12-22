@@ -151,6 +151,8 @@ export interface SessionRuntimeApi {
    * 传话 and answers in then, instead of holding them until the turn ends.
    */
   steerable?(sessionId: Id): boolean;
+  /** Deliver an existing Studio notice to that active turn only. Unsupported runtimes keep the visible notice. */
+  remindTurn?(sessionId: Id, expectedTurnId: Id, noticeId: Id): Promise<void>;
   /** A command owns the thread and cannot accept messages until its turn ends. */
   exclusiveTurn?(sessionId: Id): boolean;
   /**
@@ -377,6 +379,10 @@ export class RuntimeRouter extends EventEmitter<RuntimeEvents> implements Sessio
   steerable(sessionId: Id): boolean {
     const s = this.store.getSession(sessionId);
     return !!s && s.runtime !== "remote" && !!(this.runtimes[s.runtime] ?? this.fallback)?.steerable?.(sessionId);
+  }
+
+  async remindTurn(sessionId: Id, expectedTurnId: Id, noticeId: Id): Promise<void> {
+    if (this.steerable(sessionId)) await this.forSession(sessionId).remindTurn?.(sessionId, expectedTurnId, noticeId);
   }
 
   /** Codex's 等待回答 with no turn running: only the person's answer is awaited (the inbox lets theirs in, 2026-11-17). */

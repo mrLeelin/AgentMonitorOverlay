@@ -3,7 +3,7 @@ import { TEAM_CONTEXT_SECTIONS, PLANE_UNITY_BUILD_TARGETS, type PlaneUnityBuildT
 import { HostError } from "../../core/shared.js";
 import { fail, json, write, type AmoTool, type ToolContext } from "../../mcp/tool-kit.js";
 import { canUseUnityEditorSlot } from "./unity-editor-slot.js";
-import { TEST_OUTCOMES } from "./editor-usage.js";
+import { EDITOR_STAGES, TEST_OUTCOMES } from "./editor-usage.js";
 
 export function teamTasksTools({ caller, service }: ToolContext): AmoTool[] {
   const boardEnabled = service.teamTasksEnabled();
@@ -68,22 +68,26 @@ export function teamTasksTools({ caller, service }: ToolContext): AmoTool[] {
   }] : [];
   if (caller && canUseUnityEditorSlot(service.store, caller.sessionId)) {
     const slot = z.object({
-      action: z.enum(["acquire", "status", "result", "retest", "release", "cancel"]),
+      action: z.enum(["acquire", "status", "progress", "result", "retest", "release", "cancel"]),
+      stage: z.enum(EDITOR_STAGES).optional().describe("Required only for progress. Report the current stage at 10 minutes, even if the test has not finished."),
+      purpose: z.enum(["compile", "inspect"]).optional().describe("Only for a compile-only or short read-only inspection request without testMethod. Never start the game."),
       outcome: z.enum(TEST_OUTCOMES).optional().describe("Required only for result. passed, failed (business assertion or unknown cause), retryable (obvious test entry typo or missing evidence), blocked (unsafe scene or environment)."),
       testMethod: z.string().trim().max(512).regex(/^[\p{L}_][\p{L}\p{N}_]*(?:\.[\p{L}_][\p{L}\p{N}_]*)+$/u).optional()
-        .describe("Optional for acquire only. Fully qualified PlayMode test method. Retained across the wait. Only the holder receives a PowerShell recipe for a single run on the connected Editor. Review before running in your session."),
+        .describe("For a new test acquire, provide the fully qualified EditMode test method. Retained across wake-up. Only the holder receives editMode.powershell to run on the existing Editor."),
       projectPath: z.string().trim().min(1).max(1024).optional().describe("Unity project folder under the registered project. Defaults to the project root or its same-named subfolder."),
     }).strict();
     ordinary.push({
       name: "unity_editor_slot", title: "协调原项目 Unity Editor 占用",
-      description: "Prepare the test, assertions and evidence offline before acquire. Avoid triggering reloads in a busy project. If queued work independently or end the turn, then acquire again on notification. Only acquired permits use this turn. Check project, version, running Editor and scene, run the prepared test with automatic evidence there. Call result with outcome as soon as each test finishes. status returns heldMs and waitingCount. Only retestGranted=true from retest permits one quick fix or evidence retry within two minutes. Protect unsaved changes, restore only your actions and release before offline diagnosis or ending. Cancel an unwanted wait. This cooperative queue never drives the Editor or replaces formal verification.",
+      description: "For repeatable checks write or reuse an EditMode Test offline, then acquire with testMethod. Use fixtures and assertions, never start gameplay, enter PlayMode, click through live UI or repeatedly eval. Avoid triggering reloads while others test. If queued work independently or end the turn, then acquire again on notification. Only acquired permits use this turn. Check project, version, existing Editor and scene before running editMode.powershell. Report result with outcome immediately. status gives heldMs and waitingCount. Check after 5 minutes, report progress with stage at 10 minutes. Finish ongoing work safely and yield if others wait. Only retestGranted=true allows one quick retry within two minutes. Restore your changes and release before analysis. Cancel unwanted waits. Formal verification is separate.",
       inputSchema: slot.shape, readOnly: false, autoApprove: true,
       run: args => write(caller, c => {
         const parsed = slot.safeParse(args);
-        if (!parsed.success || (parsed.data.action === "result") !== (parsed.data.outcome !== undefined) || parsed.data.testMethod && parsed.data.action !== "acquire") {
-          throw new HostError("bad_request", "请使用 acquire、status、result、retest、release 或 cancel。只有 acquire 可附完整用例名 testMethod。仅 result 需要 outcome，填写 passed、failed、retryable 或 blocked。");
+        if (!parsed.success || (parsed.data.action === "result") !== (parsed.data.outcome !== undefined) ||
+            (parsed.data.action === "progress") !== (parsed.data.stage !== undefined) ||
+            (parsed.data.testMethod || parsed.data.purpose) && parsed.data.action !== "acquire") {
+          throw new HostError("bad_request", "请检查操作参数。acquire 填 EditMode 的 testMethod 或非测试用途 purpose。progress 填 stage，result 填 outcome。status、retest、release 和 cancel 不带这些参数。");
         }
-        return service.teamTasks.editorSlots.request(c.sessionId, parsed.data.action, parsed.data.projectPath, parsed.data.outcome, parsed.data.testMethod);
+        return service.teamTasks.editorSlots.request(c.sessionId, parsed.data.action, parsed.data.projectPath, parsed.data);
       }),
     });
   }

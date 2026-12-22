@@ -1,11 +1,12 @@
 import { execFileSync } from "node:child_process";
 import { expect, it } from "vitest";
-import { playModeCommands } from "./unity-playmode.js";
+import { editModeCommands } from "./unity-editmode.js";
 
 it.runIf(process.platform === "win32")("executes the PowerShell recipe against a fake Pipeline, never spawning or driving an Editor", () => {
-  const { powershell } = playModeCommands("E:\\Game's $shared & Test", "Example.PlayMode.Check");
+  const { powershell } = editModeCommands("E:\\Game's $shared & Test", "Example.EditMode.Check");
   expect(powershell.match(/unity @target test run/g)).toHaveLength(1);
-  expect(powershell).not.toMatch(/-batchmode|test cancel|editor play|SaveScene/);
+  expect(powershell).toContain("--mode editmode");
+  expect(powershell).not.toMatch(/--mode playmode|-batchmode|test cancel|editor[ .]play|SaveScene|EnterPlayMode|\beval\b/i);
   // Replace every invocation before starting Windows PowerShell. The fake refuses a second start.
   const script = powershell.replaceAll("unity @target", "Invoke-FixturePipeline @target");
   expect(script).not.toMatch(/\bunity\b/i);
@@ -23,19 +24,19 @@ it.runIf(process.platform === "win32")("executes the PowerShell recipe against a
         if ($case -eq 'wrong') { 'projectPath: E:\\Other' } else { 'projectPath: ' + $args[2] }
       } elseif ($args[4] -eq 'run') {
         $script:starts++
-        if ($args[8] -cne 'Example.PlayMode.Check' -or $script:starts -ne 1) { throw 'wrong filter or repeated start' }
+        if ($args[6] -cne 'editmode' -or $args[8] -cne 'Example.EditMode.Check' -or $script:starts -ne 1) { throw 'wrong mode, filter or repeated start' }
         if ($case -ne 'stale') { 'status: running' }
       } else {
         'status: completed'
         if ($case -eq 'fail') {
           'summary: {"total":1,"passed":0,"failed":1}'
-          'results: [{"fullName":"Example.PlayMode.Check","status":"Failed"}]'
+          'results: [{"fullName":"Example.EditMode.Check","status":"Failed"}]'
         } elseif ($case -eq 'empty') {
           'summary: {"total":0}'
           'results: []'
         } else {
           'summary: {"total":1,"passed":1,"failed":0}'
-          'results: [{"fullName":"Example.PlayMode.Check","status":"Passed"}]'
+          'results: [{"fullName":"Example.EditMode.Check","status":"Passed"}]'
         }
       }
     }
@@ -47,8 +48,8 @@ it.runIf(process.platform === "win32")("executes the PowerShell recipe against a
       } catch { "$case $script:starts blocked " + $_.Exception.Message }
     }
   `], { windowsHide: true, encoding: "utf8", timeout: 10_000 });
-  expect(result).toContain("pass 1 用例通过");
-  expect(result).toContain("fail 1 实测断言失败");
-  expect(result).toContain("compiling 1 用例通过");
+  expect(result).toContain("pass 1 EditMode 用例通过");
+  expect(result).toContain("fail 1 EditMode 测试失败");
+  expect(result).toContain("compiling 1 EditMode 用例通过");
   for (const text of ["wrong 0 blocked", "empty 1 blocked", "stale 1 blocked", "playing 0 blocked", "notRestored 1 blocked"]) expect(result).toContain(text);
 }, 15_000);

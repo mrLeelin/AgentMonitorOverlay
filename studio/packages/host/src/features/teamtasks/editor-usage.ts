@@ -54,8 +54,8 @@ export function recordEditorUsage(store: Store, ended: EditorUsage[]): void {
 
 export function holdAdvice(since: number | undefined, progress: EditorProgress | undefined, waitingCount: number, now: number) {
   const heldMs = since === undefined ? null : Math.max(0, now - since);
-  const longHold = heldMs !== null && heldMs >= HOLD_REPORT_MS;
-  const stageRequired = longHold && (!progress || progress.at - since! < HOLD_REPORT_MS);
+  const longHold = since !== undefined && now >= since + HOLD_REPORT_MS;
+  const stageRequired = longHold && (!progress || progress.at < since + HOLD_REPORT_MS);
   const shouldYield = longHold && waitingCount > 0;
   return { heldMs, waitingCount, stage: progress?.stage, stageRequired, shouldYield };
 }
