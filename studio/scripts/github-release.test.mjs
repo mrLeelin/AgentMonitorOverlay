@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -7,7 +8,7 @@ import { GITHUB_RELEASES, GITHUB_REPO } from "@amo-studio/updates";
 import { removeTempDir } from "@amo-studio/testkit";
 import { GithubClient } from "../packages/updates/src/github.ts";
 import { ToolUpdater, currentProgram, updateHome } from "../packages/updates/src/updater.ts";
-import { branchMismatch, githubAssets, githubPublish, releaseBuildEnv } from "./github-release.mjs";
+import { branchMismatch, extractReleaseSource, githubAssets, githubPublish, releaseBuildEnv } from "./github-release.mjs";
 import { androidAssets, androidCode, androidEnvironment } from "./android-release.mjs";
 import { failedAssertions, testFailureSummary } from "./release-test-report.mjs";
 
@@ -24,6 +25,23 @@ const release = (v, prerelease, tool = "studio") => {
 };
 
 describe("GitHub 公开发布", () => {
+  it("extracts UTF-8 paths and contents from a Git release archive on Windows", () => {
+    root = mkdtempSync(join(tmpdir(), "amo-release-source-"));
+    const archive = join(root, "source.tar");
+    const files = [
+      ["studio/docs/tutorial/AMO-Studio-新功能实操手册.html", "<p>操作手册</p>"],
+      ["studio/docs/tutorial/AMO-Studio-第一课.gif", "GIF89a"],
+      ["studio/docs/机器人模块改动说明.md", "# 改动说明"],
+    ];
+    // The release test suite itself runs without .git. Add fixture files to Git's empty SHA-1 tree.
+    const options = { cwd: root, windowsHide: true, stdio: "inherit" };
+    execFileSync("git", ["init", "--quiet", "--bare", "--object-format=sha1"], options);
+    execFileSync("git", ["archive", "--format=tar", "--output", archive,
+      ...files.map(([path, content]) => `--add-virtual-file=${path}:${content}`), "4b825dc642cb6eb9a060e54bf8d69288fbee4904"], options);
+    extractReleaseSource(archive, root, (cmd, args, opts) => execFileSync(cmd, args, { ...options, ...opts }));
+    for (const [path, content] of files) expect(readFileSync(join(root, path))).toEqual(Buffer.from(content));
+  });
+
   it("lets archived tests use Git pathspecs without changing the Host's literal file checks", () => {
     const host = { GIT_LITERAL_PATHSPECS: "1", GIT_NO_LAZY_FETCH: "1", GIT_TERMINAL_PROMPT: "0", Path: "tools" };
     const expected = { GIT_NO_LAZY_FETCH: "1", GIT_TERMINAL_PROMPT: "0", Path: "tools" };

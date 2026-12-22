@@ -63,12 +63,17 @@ export function releaseBuildEnv(env = process.env) {
   return Object.fromEntries(Object.entries(env).filter(([key]) => key.toUpperCase() !== "GIT_LITERAL_PATHSPECS"));
 }
 
+export function extractReleaseSource(archive, output, run) {
+  const tar = join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe");
+  // Git writes UTF-8 names in tar headers. Windows bsdtar otherwise decodes them with the local code page.
+  run(tar, ["--options", "hdrcharset=UTF-8", "-xf", archive, "-C", output], { shell: false });
+}
+
 async function build({ id, version, sha, notes, output, run, tests, repository, stage, signing }) {
   stage("install");
   const archive = join(output, "source.tar");
   git("archive", "--format=tar", "--output", archive, sha);
-  const tar = join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe");
-  run(tar, ["-xf", archive, "-C", output], { shell: false });
+  extractReleaseSource(archive, output, run);
   const cwd = join(output, "studio");
   run("npm", ["ci", "--prefer-offline", "--no-fund", "--no-audit"], { cwd });
   if (id === "android") {
