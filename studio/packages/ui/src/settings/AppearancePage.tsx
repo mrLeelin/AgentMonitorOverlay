@@ -169,8 +169,8 @@ function SurfaceTab({ draft, edit, wallpaper, onStatus }: { draft: SkinConfig; e
   const focusOpId = useId();
   return (
     <>
-      <Row title="背景材质" hint={draft.surfaceBg !== "solid" ? "光晕、点阵和壁纸画在工作台最底层，面板会变成半透明让它透出来。" : undefined}>
-        <Seg label="背景材质" value={draft.surfaceBg} options={[["solid", "纯色"], ["glow", "品牌光晕"], ["dots", "点阵纹理"], ["image", "自定义壁纸"]]} onChange={(v) => edit("surfaceBg", v)} />
+      <Row title="背景材质" hint={draft.surfaceBg !== "solid" ? "光晕、纹理和壁纸画在工作台最底层，面板会变成半透明让它透出来。" : undefined}>
+        <Seg label="背景材质" value={draft.surfaceBg} options={[["solid", "纯色"], ["glow", "品牌光晕"], ["dots", "跟随画布纹理"], ["image", "自定义壁纸"]]} onChange={(v) => edit("surfaceBg", v)} />
       </Row>
       {draft.surfaceBg === "image" && (
         <Row title="壁纸与文字保护" hint={draft.bgImageId ? "图片压到最长边 1920px 存在这台电脑上，导出 JSON 时不带图片。" : "还没选图片，预览里先用示例底图。"}>
@@ -189,13 +189,13 @@ function SurfaceTab({ draft, edit, wallpaper, onStatus }: { draft: SkinConfig; e
       <Row title="泛光强度" htmlFor={glowId} aside={<output>{draft.glowIntensity}%</output>} hint="控制背景品牌光晕、主按钮、选中项、气泡与状态环的多层 Bloom 泛光；拉到 0% 关闭泛光。">
         <Range id={glowId} value={draft.glowIntensity} min={0} max={100} step={5} onChange={(v) => edit("glowIntensity", v)} />
       </Row>
-      <Row title="面板层次" hint={draft.panelStyle === "glass" && draft.surfaceBg === "solid" ? "毛玻璃要配合光晕、点阵或壁纸才看得出来。" : undefined}>
+      <Row title="面板层次" hint={draft.panelStyle === "glass" && draft.surfaceBg === "solid" ? "毛玻璃要配合光晕、纹理或壁纸才看得出来。" : undefined}>
         <Seg label="面板层次" value={draft.panelStyle} options={[["flat", "扁平"], ["elevated", "轻投影"], ["glass", "微妙毛玻璃"]]} onChange={(v) => edit("panelStyle", v)} />
       </Row>
       <Row title="边框清晰度">
         <Seg label="边框清晰度" value={draft.borderLevel} options={[["subtle", "极隐"], ["standard", "标准"], ["crisp", "清晰"]]} onChange={(v) => edit("borderLevel", v)} />
       </Row>
-      <Row title="画布纹理与连线">
+      <Row title="画布纹理与连线" hint={draft.surfaceBg === "dots" ? "纹理同时用于看板背景和专题画布。" : "仅影响专题画布。看板背景可在上方选择「跟随画布纹理」。"}>
         <Seg label="画布纹理" value={draft.canvasPattern} options={[["dots", "点阵"], ["grid", "细网格"], ["plain", "纯净"]]} onChange={(v) => edit("canvasPattern", v)} />
         <Seg label="画布连线" value={draft.canvasEdge} options={[["solid", "柔和实线"], ["dashed", "虚线"], ["glow", "霓虹发光"]]} onChange={(v) => edit("canvasEdge", v)} />
       </Row>

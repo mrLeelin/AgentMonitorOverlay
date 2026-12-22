@@ -865,8 +865,8 @@ export function compileSkinCss(skin: SkinConfig, wallpaperUrl?: string): string 
     out.push(`:root[data-skin] .composer-card:focus-within { box-shadow: ${crispGlow}; }`);
   }
   // 画布纹理 & 连线风格
-  if (skin.canvasPattern === "plain") out.push(`:root[data-skin] .canvas-stage { background-image: none; }`);
-  else if (skin.canvasPattern === "grid") out.push(`:root[data-skin] .canvas-stage { background-image: linear-gradient(to right, ${ld("line")} 1px, transparent 1px), linear-gradient(to bottom, ${ld("line")} 1px, transparent 1px); background-size: 24px 24px; }`);
+  if (skin.canvasPattern === "plain") out.push(`:root[data-skin] .canvas-viewport { background-image: none; }`);
+  else if (skin.canvasPattern === "grid") out.push(`:root[data-skin] .canvas-viewport { background-image: ${skinGridImage(ld("line"))}; }`);
   if (skin.canvasEdge === "dashed") out.push(`:root[data-skin] .canvas-edge { stroke-dasharray: 5 4; }`);
   else if (skin.canvasEdge === "glow") out.push(`:root[data-skin] .canvas-edge { stroke: ${ld("accent")}; filter: drop-shadow(0 0 4px ${ld("accent")}); }`);
   // 对话输入框 & 思考/工具卡
@@ -895,6 +895,10 @@ export function compileSkinCss(skin: SkinConfig, wallpaperUrl?: string): string 
   return out.join("\n");
 }
 
+export function skinGridImage(color: string): string {
+  return `linear-gradient(to right, ${color} 1px, transparent 1px), linear-gradient(to bottom, ${color} 1px, transparent 1px)`;
+}
+
 /** 光晕、点阵、壁纸画在工作台窗口最底下（Focus 和桌宠的窗口是透明的，不画）。 */
 function surfaceCss(skin: SkinConfig, d: SkinPalette, l: SkinPalette, wallpaperUrl?: string): string[] {
   const layer = ":root[data-skin] body.studio-workbench::before";
@@ -904,6 +908,11 @@ function surfaceCss(skin: SkinConfig, d: SkinPalette, l: SkinPalette, wallpaperU
     const k = Math.max(0.08, skin.glowIntensity / 100);
     out.push(`${layer} { ${pos} background: radial-gradient(circle at 16% 10%, light-dark(${rgba(skin.brand, +(0.34 * k).toFixed(2))}, ${rgba(skin.brand, +(0.68 * k).toFixed(2))}), transparent 58%), radial-gradient(circle at 86% 84%, light-dark(${rgba(l.link, +(0.26 * k).toFixed(2))}, ${rgba(d.link, +(0.54 * k).toFixed(2))}), transparent 54%); }`);
   } else if (skin.surfaceBg === "dots") {
+    if (skin.canvasPattern === "plain") return out;
+    if (skin.canvasPattern === "grid") {
+      out.push(`${layer} { ${pos} background-image: ${skinGridImage(`light-dark(${l.line}, ${d.line})`)}; background-size: 24px 24px; }`);
+      return out;
+    }
     out.push(`${layer} { ${pos} background-image: radial-gradient(light-dark(${rgba(l.accent, 0.22)}, ${rgba(d.accent, 0.24)}) 1px, transparent 1px); background-size: 14px 14px; }`);
   } else if (skin.surfaceBg === "image" && wallpaperUrl && /^(blob:|data:image\/)/.test(wallpaperUrl)) {
     const scrim = skin.bgScrim / 100;

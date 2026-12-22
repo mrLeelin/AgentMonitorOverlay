@@ -212,8 +212,8 @@
 .skin-mock[data-process="rail"] .skin-mock-process { padding-left: 7px; border-left: 2px solid var(--m-accent); }
 .skin-mock-diff { display: flex; flex-direction: column; gap: 1px; margin-top: 5px; font-family: var(--m-code); font-size: 10px; border-radius: var(--m-radius); overflow: hidden; }
 .skin-mock-diff span { padding: 1px 6px; }
-.skin-mock[data-canvas-pattern="plain"] .skin-mock-canvas { background-image: none; }
-.skin-mock[data-canvas-pattern="grid"] .skin-mock-canvas { background-image: linear-gradient(to right, var(--m-line) 1px, transparent 1px), linear-gradient(to bottom, var(--m-line) 1px, transparent 1px); background-size: 12px 12px; }
+.skin-mock[data-canvas-pattern="plain"] :is(.skin-mock-canvas, .skin-stage-surface.is-canvas) { background-image: none; }
+.skin-mock[data-canvas-pattern="grid"] :is(.skin-mock-canvas, .skin-stage-surface.is-canvas) { background-image: linear-gradient(to right, var(--m-line) 1px, transparent 1px), linear-gradient(to bottom, var(--m-line) 1px, transparent 1px); background-size: 12px 12px; }
 .skin-mock-edge { width: 22px; height: 0; border-top: 1.5px solid var(--m-muted); display: inline-block; }
 .skin-mock[data-canvas-edge="dashed"] .skin-mock-edge { border-top-style: dashed; }
 .skin-mock[data-canvas-edge="glow"] .skin-mock-edge { border-top-color: var(--m-accent); filter: drop-shadow(0 0 4px var(--m-accent)); }

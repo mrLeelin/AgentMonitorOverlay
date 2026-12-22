@@ -74,6 +74,15 @@ describe("compileSkinCss", () => {
     expect(css).not.toMatch(/light-dark\([^)]*(gradient|px)/);
   });
 
+  it("switches the workbench texture and the canvas viewport together", () => {
+    const css = (canvasPattern: SkinConfig["canvasPattern"]) => compileSkinCss(skin({ surfaceBg: "dots", canvasPattern }));
+    expect(css("dots")).toContain("background-size: 14px 14px");
+    expect(css("grid")).toMatch(/body\.studio-workbench::before [^\n]*linear-gradient/);
+    expect(css("grid")).toContain(".canvas-viewport { background-image: linear-gradient");
+    expect(css("plain")).not.toContain("body.studio-workbench::before");
+    expect(css("plain")).toContain(".canvas-viewport { background-image: none");
+  });
+
   it("paints glow, dots and a wallpaper only on the workbench", () => {
     expect(compileSkinCss(skin({ surfaceBg: "solid" }))).not.toContain("::before");
     expect(compileSkinCss(skin({ surfaceBg: "glow" }))).toContain("body.studio-workbench::before");

@@ -3,7 +3,7 @@ import { IconFileSolid } from "../attach/icons.js";
 import { botMascotUrl } from "../bots/BotAvatar.js";
 import { BOT_SHORT_LABELS, botStatusGlowFilter, botStatusRingBackground, botStatusRingBloom } from "../bots/botStatusVisual.js";
 import { BOT_NAV_STATUS_LABELS, type ActiveBotStatus } from "../bots/botNavStatus.js";
-import { contrastRatio, deriveSkin, rgba, SKIN_CODE_FONTS, SKIN_UI_FONTS, type SkinConfig, type SkinMode } from "../lib/skin.js";
+import { contrastRatio, deriveSkin, rgba, skinGridImage, SKIN_CODE_FONTS, SKIN_UI_FONTS, type SkinConfig, type SkinMode } from "../lib/skin.js";
 
 // 外观皮肤页右栏的「聚焦实时预览舞台」：跟随当前编辑分页，1:1 清晰放大展示你正在改的那一块，
 // 改颜色、材质、字号、超链接、机器人拖动框或圆角密度时，每一项变化都一眼可见。
@@ -43,6 +43,8 @@ function backgroundLayer(skin: SkinConfig, mode: SkinMode, wallpaper?: string): 
     return { layer: { background: `radial-gradient(circle at 16% 10%, ${rgba(skin.brand, +(dark ? 0.68 * k : 0.34 * k).toFixed(2))}, transparent 58%), radial-gradient(circle at 86% 84%, ${rgba(p.link, +(dark ? 0.54 * k : 0.26 * k).toFixed(2))}, transparent 54%)` }, scrim: {} };
   }
   if (skin.surfaceBg === "dots") {
+    if (skin.canvasPattern === "plain") return { layer: {}, scrim: {} };
+    if (skin.canvasPattern === "grid") return { layer: { backgroundImage: skinGridImage(p.line), backgroundSize: "24px 24px" }, scrim: {} };
     return { layer: { backgroundImage: `radial-gradient(${rgba(p.accent, dark ? 0.24 : 0.22)} 1px, transparent 1px)`, backgroundSize: "14px 14px" }, scrim: {} };
   }
   if (skin.surfaceBg === "image") {
