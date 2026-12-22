@@ -6,7 +6,10 @@ import type { Id } from "./entities.js";
 /** Most paths one `POST /api/fs/exists` checks. */
 export const MAX_EXISTS_PATHS = 200;
 
+export const MAX_EXISTS_COMMITS = 20;
+
 export interface FsExistsRequest {
+  commits?: string[];
   /** As written: absolute, `file://…`, or relative to `cwd` (else to the project `workspaceId`). */
   paths: string[];
   workspaceId?: Id;
@@ -21,6 +24,7 @@ export interface ExistingPath {
 }
 
 export interface FsExistsResult {
+  commits?: Record<string, boolean>;
   /** Every asked path, as written: what it resolved to, or null when there is nothing there (or it cannot be told). */
   found: Record<string, ExistingPath | null>;
 }

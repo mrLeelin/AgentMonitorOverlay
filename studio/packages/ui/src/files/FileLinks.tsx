@@ -7,7 +7,7 @@ import { isWebPage, openInApps, openInDefault, openInEditor, revealInExplorer, t
 import { openReview } from "../gitreview/open.js";
 import { markOrShow } from "../marks/open.js";
 import { openViewer } from "../viewer/open.js";
-import { useExistingPath } from "./exists.js";
+import { useExistingCommit, useExistingPath } from "./exists.js";
 import { showToast } from "../lib/toast.js";
 import { fileName, parseInlinePath, parseLinkTarget } from "./paths.js";
 import { IconFileSolid, IconFolderSolid } from "../attach/icons.js";
@@ -345,16 +345,29 @@ export function FileLink({
   );
 }
 
-/** A written path may name a file. Explicit Markdown links may also name a directory. */
+function CommitMention({ target, children, fallback }: MarkdownFileLinkProps) {
+  const ctx = useFileLinks();
+  const workspaceId = ctx?.workspaceId;
+  const commit = target.toLowerCase();
+  const exists = useExistingCommit(ctx?.link, workspaceId, commit);
+  const drag = botSurface(() => commitMaterial(target, ctx?.cwd));
+  if (!workspaceId || !exists) return <span {...drag}>{fallback}</span>;
+  return <a role="link" tabIndex={0} {...drag} className="file-link md-link" title="在 Reviewer 中查看提交" onKeyDown={e => { if (e.key === "Enter") e.currentTarget.click(); }} onClick={e => {
+    e.stopPropagation();
+    openReview({ workspaceId, commit, ...(ctx?.cwd && ctx.sessionId ? { worktreeSessionId: ctx.sessionId } : {}) });
+  }}>{children}</a>;
+}
+
 function MentionLink({ kind, target, children, fallback }: MarkdownFileLinkProps) {
   const ctx = useFileLinks();
-  if (kind === "code" && !ctx?.remote && isCommitRef(target.toLowerCase()) && /[a-f]/i.test(target) && /\d/.test(target)) {
-    return <span {...botSurface(() => commitMaterial(target, ctx?.cwd))}>{children}</span>;
+  if (ctx?.remote && kind === "path") return <>{fallback}</>;
+  if (kind !== "link" && !ctx?.remote && isCommitRef(target.toLowerCase()) && /[a-f]/i.test(target) && /\d/.test(target)) {
+    return <CommitMention kind={kind} target={target} fallback={fallback}>{children}</CommitMention>;
   }
   const mention = kind === "link" ? parseLinkTarget(target) : parseInlinePath(target);
   if (!mention) return <>{fallback}</>;
   return (
-    <FileLink path={mention.path} line={mention.line} endLine={mention.endLine} column={mention.column} allowDirectory={kind === "link"} showIcon fallback={fallback} className={kind === "code" ? "file-link-code" : "md-link"}>
+    <FileLink path={mention.path} line={mention.line} endLine={mention.endLine} column={mention.column} allowDirectory={!mention.line} showIcon fallback={fallback} className={kind === "code" ? "file-link-code" : "md-link"}>
       {children}
     </FileLink>
   );

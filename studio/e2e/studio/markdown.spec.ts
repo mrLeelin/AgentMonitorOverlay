@@ -1,4 +1,5 @@
-import { writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
 import type { Session, Task, Workspace } from "@amo-studio/protocol";
@@ -162,4 +163,27 @@ test("Ctrl+F finds text in the conversation", async () => {
   await screenshot(app, "stage-18", "S18-session-find", page);
   await page.getByTestId("find-input").press("Escape");
   await expect(bar).toHaveCount(0);
+});
+
+test("plain file, folder and existing Git commit links in replies", async () => {
+  let text = "";
+  studio = await launchStudio({ mockScript: () => ({ kind: "text", text }) });
+  const { page, app } = studio;
+  const path = studio.workspace("links");
+  mkdirSync(join(path, "docs", "guide"), { recursive: true });
+  writeFileSync(join(path, "docs", "guide", "readme.md"), "hello");
+  const git = (...args: string[]) => execFileSync("git", args, { cwd: path, encoding: "utf8" }).trim();
+  git("init", "-q");
+  git("add", "docs");
+  git("-c", "user.name=Fixture", "-c", "user.email=test@example.invalid", "commit", "-qm", "sample");
+  const sha = git("rev-parse", "HEAD");
+  text = "文档 docs/guide/readme.md:1，目录 docs/guide/，提交 " + sha + "，无效 12abcde45678。";
+  const ws = await studio.api<Workspace>("POST", "/api/workspaces", { path });
+  await studio.api("POST", "/api/tasks", { title: "文件链接", workspaceId: ws.id, firstSession: { profileId: "codex-mock", text: "查看路径" } });
+  await page.getByTestId("task-card").first().click();
+  const reply = page.getByTestId("msg-agent").last();
+  await expect(reply.getByTestId("file-link")).toHaveCount(2);
+  await expect(reply.locator('[data-ref-kind="folder"]')).toContainText("docs/guide/");
+  await expect(reply.getByTitle("在 Reviewer 中查看提交")).toHaveText(sha);
+  await screenshot(app, "studio", "chat-plain-mentions", page);
 });

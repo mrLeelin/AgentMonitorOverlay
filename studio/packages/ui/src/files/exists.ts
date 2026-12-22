@@ -1,5 +1,5 @@
 import { useEffect, useSyncExternalStore } from "react";
-import { MAX_EXISTS_PATHS, type ExistingPath } from "@amo-studio/protocol";
+import { MAX_EXISTS_COMMITS, MAX_EXISTS_PATHS, type ExistingPath } from "@amo-studio/protocol";
 import { call, type HostLink } from "../host/client.js";
 
 // Whether the files a conversation names exist (stage 12, S12-C). Names are asked in batches (one request per
@@ -94,4 +94,33 @@ export function useExistingPath(link: HostLink | null, base: ExistsBase, path: s
   });
   if (!key) return undefined;
   return entry?.value;
+}
+
+const commitCache = new Map<string, { found: boolean; at: number }>();
+const commitQueues = new Map<string, Set<string>>();
+
+export function useExistingCommit(link: HostLink | undefined, workspaceId: string | null | undefined, sha: string): boolean {
+  const group = JSON.stringify([link?.url, workspaceId]);
+  const key = group + sha;
+  const entry = useSyncExternalStore(subscribe, () => commitCache.get(key));
+  useEffect(() => {
+    if (!link || !workspaceId || entry?.found || (entry && Date.now() - entry.at < MISSING_TTL_MS)) return;
+    const pending = commitQueues.get(group);
+    if (pending) { pending.add(sha); return; }
+    const queue = new Set([sha]);
+    commitQueues.set(group, queue);
+    setTimeout(async () => {
+      while (queue.size) {
+        const commits = Array.from(queue).slice(0, MAX_EXISTS_COMMITS);
+        const reply = await call(link, "POST /api/fs/exists", {}, { workspaceId, paths: [], commits }).catch(() => null);
+        for (const id of commits) {
+          commitCache.set(group + id, { found: reply?.commits?.[id] === true, at: Date.now() });
+          queue.delete(id);
+        }
+        changed();
+      }
+      commitQueues.delete(group);
+    }, BATCH_DELAY_MS);
+  }, [link, workspaceId, entry, group, sha]);
+  return !!entry?.found;
 }

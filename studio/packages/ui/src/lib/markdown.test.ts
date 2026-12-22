@@ -91,3 +91,13 @@ describe("parseBlocks", () => {
     ]);
   });
 });
+
+it("keeps shorter and opposite fences inside a longer block and preserves offsets", () => {
+  for (const fence of ["````", "~~~~"]) {
+    const src = fence + "text\n```ts\nconst x = 1\n```\n~~~\n" + fence + fence[0] + "\n# End";
+    const blocks = parseBlocks(src);
+    expect(kinds(blocks)).toEqual(["code", "heading"]);
+    expect(blocks[0]).toMatchObject({ lang: "text", text: "```ts\nconst x = 1\n```\n~~~" });
+    expect(slice(src, blocks[0]!)).toBe(src.split("\n# End")[0]);
+  }
+});

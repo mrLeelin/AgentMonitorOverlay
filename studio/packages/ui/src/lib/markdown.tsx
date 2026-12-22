@@ -97,15 +97,16 @@ export function parseBlocks(source: string, documentMode = false): Block[] {
 
   scan: for (let i = 0; i < lines.length; i++) {
     const line = lines[i]!;
-    const fence = /^\s*```\s*([\w+#.-]*)\s*$/.exec(line);
+    const fence = /^\s*(`{3,}|~{3,})\s*([\w+#.-]*)\s*$/.exec(line);
     if (fence) {
       flush();
       const first = i;
       const body: string[] = [];
       i++;
-      while (i < lines.length && !/^\s*```\s*$/.test(lines[i]!)) body.push(lines[i++]!);
+      const closing = new RegExp("^\\s*" + fence[1]![0] + "{" + fence[1]!.length + ",}\\s*$");
+      while (i < lines.length && !closing.test(lines[i]!)) body.push(lines[i++]!);
       const last = Math.min(i, lines.length - 1);
-      blocks.push({ kind: "code", lang: fence[1] ?? "", text: body.join("\n"), start: offsets[first]!, end: lineEnd(last) });
+      blocks.push({ kind: "code", lang: fence[2] ?? "", text: body.join("\n"), start: offsets[first]!, end: lineEnd(last) });
       continue;
     }
     if (documentMode && /^\s*<!--.*-->\s*$/.test(line)) {
@@ -115,7 +116,7 @@ export function parseBlocks(source: string, documentMode = false): Block[] {
     if (documentMode && /^\s*<table[\s>]/i.test(line)) {
       let last = i;
       while (last < lines.length) {
-        if (last !== i && /^\s*(?:```|<table[\s>])/i.test(lines[last]!)) break;
+        if (last !== i && /^\s*(?:```|~~~|<table[\s>])/i.test(lines[last]!)) break;
         if (/<\/table>\s*$/i.test(lines[last]!)) {
           flush();
           blocks.push({ kind: "htmlTable", text: src.slice(offsets[i], lineEnd(last)), start: offsets[i]!, end: lineEnd(last) });
@@ -163,7 +164,7 @@ export function parseBlocks(source: string, documentMode = false): Block[] {
           while (j < lines.length && !lines[j]!.trim()) j++;
           const next = j < lines.length ? lines[j]! : "";
           const n = LIST_ITEM.exec(next);
-          if (n ? n[1]!.length > items[0]!.indent || !!n[3] === items[0]!.ordered : /^\s{2,}\S/.test(next) && !/^\s*```/.test(next)) {
+          if (n ? n[1]!.length > items[0]!.indent || !!n[3] === items[0]!.ordered : /^\s{2,}\S/.test(next) && !/^\s*(?:```|~~~)/.test(next)) {
             i = j;
             if (!n) items.push({ indent: /^\s*/.exec(next)![0].length, ordered: false, num: 0, text: lines[i++]!.trim(), para: true });
           } else break;
@@ -265,15 +266,28 @@ function PlainFilePath({ target }: { target: string }) {
   return FileLink ? <FileLink kind="path" target={target} fallback={target}>{target}</FileLink> : <>{target}</>;
 }
 
-/** A drive path pasted in parentheses is a file mention, including in a user's plain-text message. */
+// Preserve parentheses around drive paths containing spaces. Verify each candidate in FileLinks before making it clickable.
+const plainMention = /(?<![\w.\\/-])(?:[a-z]:[\\/][^\s"'<>|*?，。！？、；：（）()]+|(?:[\w.-]+[\\/])+[\w.-]+\.[a-z]\w*(?::\d+(?:-\d+)?)?|(?:[\w.-]+[\\/]){2,}|[a-f0-9]{7,64})(?![\w\\/-])/gi;
+function plainParts(text: string): ReactNode {
+  const parts: ReactNode[] = [];
+  let end = 0;
+  for (const m of text.matchAll(plainMention)) {
+    const target = m[0].replace(/[.,;:]+$/, "");
+    if (/^[a-f0-9]+$/i.test(target) && (!/[a-f]/i.test(target) || !/\d/.test(target))) continue;
+    parts.push(text.slice(end, m.index), <PlainFilePath key={m.index} target={target} />);
+    end = m.index + target.length;
+  }
+  return end ? [...parts, text.slice(end)] : text;
+}
+
 export function renderPlainFilePaths(text: string): ReactNode {
   const parts: ReactNode[] = [];
   let last = 0;
   for (const match of text.matchAll(PARENTHESIZED_DRIVE_PATH)) {
-    parts.push(text.slice(last, match.index), <Fragment key={match.index}>(<PlainFilePath target={match[1]!} />)</Fragment>);
+    parts.push(<Fragment key={"prefix" + match.index}>{plainParts(text.slice(last, match.index))}</Fragment>, <Fragment key={match.index}>(<PlainFilePath target={match[1]!} />)</Fragment>);
     last = match.index + match[0].length;
   }
-  return last ? [...parts, text.slice(last)] : text;
+  return last ? [...parts, <Fragment key="tail">{plainParts(text.slice(last))}</Fragment>] : plainParts(text);
 }
 
 function InlineCode({ text }: { text: string }) {

@@ -1,6 +1,6 @@
 import { stat } from "node:fs/promises";
 import path from "node:path";
-import { MAX_EXISTS_PATHS, type ExistingPath, type FsExistsRequest, type FsExistsResult } from "@amo-studio/protocol";
+import { isCommitRef, MAX_EXISTS_COMMITS, MAX_EXISTS_PATHS, type ExistingPath, type FsExistsRequest, type FsExistsResult } from "@amo-studio/protocol";
 import { HostError } from "../../core/shared.js";
 import { Feature } from "../../core/feature.js";
 import { git } from "../gitreview/git.js";
@@ -37,6 +37,9 @@ export class ChatFilesFeature extends Feature {
   async exists(input: Partial<FsExistsRequest>): Promise<FsExistsResult> {
     if (!Array.isArray(input.paths) || !input.paths.every((p) => typeof p === "string")) throw new HostError("bad_request", "paths must be a list of strings");
     if (input.paths.length > MAX_EXISTS_PATHS) throw new HostError("bad_request", `at most ${MAX_EXISTS_PATHS} paths at once`);
+    if (input.commits !== undefined && (!Array.isArray(input.commits) || input.commits.length > MAX_EXISTS_COMMITS || !input.commits.every(isCommitRef))) {
+      throw new HostError("bad_request", "提交编号列表无效或过长。");
+    }
     let base: string | null = null;
     const project = typeof input.workspaceId === "string" && input.workspaceId ? this.requireWorkspace(input.workspaceId).path : null;
     if (typeof input.cwd === "string" && input.cwd.trim() && path.isAbsolute(input.cwd.trim())) base = input.cwd.trim();
@@ -46,14 +49,15 @@ export class ChatFilesFeature extends Feature {
       [...new Set(input.paths)].map(async (p) => {
         const abs = resolveMentioned(p, base);
         const info = abs ? await stat(abs).catch(() => null) : null;
-        found[p] = abs && info ? { path: abs, dir: info.isDirectory() } : null;
+        const folder = /[\\/]$/.test(p.trim());
+        found[p] = abs && info && (!folder || info.isDirectory()) ? { path: abs, dir: info.isDirectory() } : null;
       }),
     );
     // S18: a relative path that is not there from the project's folder may be written from somewhere inside it
     // ("路径相对 UnityProject/…/Simulation/" and then `System/…/X.cs:8`, or a bare `X.cs`): the one file of the
     // project whose path ends with it. Git projects only (their file list is quick to get); several matches link none.
     const root = project ?? base;
-    const missing = Object.keys(found).filter((p) => !found[p] && relativeMention(p));
+    const missing = Object.keys(found).filter((p) => !found[p] && !/[\\/]$/.test(p.trim()) && relativeMention(p));
     if (root && missing.length) {
       const list = await this.fileList(root);
       if (list)
@@ -67,7 +71,15 @@ export class ChatFilesFeature extends Feature {
           }),
         );
     }
-    return { found };
+    if (!input.commits?.length) return { found };
+    const commits: Record<string, boolean> = {};
+    const ids = [...new Set(input.commits)];
+    for (let offset = 0; offset < ids.length; offset += 4) {
+      await Promise.all(ids.slice(offset, offset + 4).map(async id => {
+        commits[id] = !!project && await git(project, ["cat-file", "-e", id + "^{commit}"]).then(() => true, () => false);
+      }));
+    }
+    return { found, commits };
   }
 
   /**

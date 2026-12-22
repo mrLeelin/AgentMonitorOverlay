@@ -58,13 +58,17 @@ function fromFileUrl(s: string): string | null {
 }
 
 /** Whether a path (no line suffix) could name a file, judged by its shape only. */
-export function looksLikeFilePath(path: string): boolean {
+function safeMention(path: string): boolean {
   if (!path || path.length > MAX_PATH || /[\r\n\t]/.test(path)) return false;
   if (/^[a-z][a-z\d+.-]*:/i.test(path) && !DRIVE.test(path)) return false; // URLs and other schemes
   if (/^[\\/]{2}/.test(path) || path.startsWith("~") || path.startsWith("-")) return false; // network paths, home, flags
   if (/\s/.test(path) && !DRIVE.test(path)) return false;
   if (NOT_IN_PATH.test(path)) return false;
-  if (/[\\/]$/.test(path)) return false; // a folder
+  return true;
+}
+
+export function looksLikeFilePath(path: string): boolean {
+  if (!safeMention(path) || /[\\/]$/.test(path)) return false;
   const name = path.slice(Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")) + 1);
   const hasDir = name.length < path.length;
   if (!name || name === "." || name === ".." || VERSION.test(name)) return false;
@@ -80,6 +84,7 @@ export function parseInlinePath(code: string): FileMention | null {
   const url = fromFileUrl(text);
   if (url === null) return null;
   const mention = splitLine(dropDriveSlash(url));
+  if (!mention.line && safeMention(mention.path) && /[^\\/:][\\/]$/.test(mention.path) && !/(?:^|[\\/])\.{1,2}[\\/]$/.test(mention.path)) return mention;
   return looksLikeFilePath(mention.path) ? mention : null;
 }
 

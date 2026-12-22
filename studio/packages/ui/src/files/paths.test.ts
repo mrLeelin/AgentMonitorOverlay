@@ -3,6 +3,7 @@ import { fileName, folderOf, looksLikeFilePath, parseInlinePath, parseLinkTarget
 
 describe("parseInlinePath", () => {
   it("reads paths with lines and columns", () => {
+    expect(parseInlinePath("src/")).toEqual({ path: "src/" });
     expect(parseInlinePath("src/a.cs")).toEqual({ path: "src/a.cs" });
     expect(parseInlinePath("importer.py:4")).toEqual({ path: "importer.py", line: 4 });
     expect(parseInlinePath("src\\Player.cs:12:5")).toEqual({ path: "src\\Player.cs", line: 12, column: 5 });
@@ -29,7 +30,6 @@ describe("parseInlinePath", () => {
       "https://example.com/a.ts",
       "1.2.3",
       "v2.0",
-      "src/",
       "*.ts",
       "a = b.c",
       "~/notes.md",

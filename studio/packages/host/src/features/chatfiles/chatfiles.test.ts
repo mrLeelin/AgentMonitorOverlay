@@ -112,12 +112,17 @@ describe("a path written from inside the project (S18)", () => {
     writeFileSync(join(sim, "ignored.cs"), "\n");
     execFileSync("git", ["init", "-q"], { cwd: dir });
     execFileSync("git", ["-c", "core.autocrlf=false", "add", "-A"], { cwd: dir });
+    execFileSync("git", ["-c", "user.name=Fixture", "-c", "user.email=test@example.invalid", "commit", "-qm", "fixture"], { cwd: dir });
+    const commit = execFileSync("git", ["rev-parse", "--short", "HEAD"], { cwd: dir, encoding: "utf8" }).trim();
     writeFileSync(join(sim, "Custom", "New.cs"), "\n"); // untracked, not ignored
     const ws = (await api<Workspace>("POST", "/api/workspaces", { path: dir })).data;
     const r = await api<FsExistsResult>("POST", "/api/fs/exists", {
       workspaceId: ws.id,
+      commits: [commit, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"],
       paths: ["System/V2/Resolver.cs", "system\\v2\\resolver.cs", "Cache.Parts.cs", "./Custom/Cache.Parts.cs", "New.cs", "README.md", "ignored.cs", "V2/Nope.cs", "../Resolver.cs"],
     });
+    expect(r.data.commits).toEqual({ [commit]: true, aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa: false });
+    expect((await api("POST", "/api/fs/exists", { paths: [], commits: ["HEAD"] })).status).toBe(400);
     const at = (...p: string[]) => ({ path: join(ws.path, ...p), dir: false });
     expect(r.data.found["System/V2/Resolver.cs"]).toEqual(at("Unity", "Assets", "Simulation", "System", "V2", "Resolver.cs"));
     expect(r.data.found["system\\v2\\resolver.cs"]).toEqual(at("Unity", "Assets", "Simulation", "System", "V2", "Resolver.cs"));

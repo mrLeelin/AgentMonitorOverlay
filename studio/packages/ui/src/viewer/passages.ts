@@ -469,6 +469,9 @@ function frameMain(makeKit: typeof passageKit, makeFind: typeof frameFind, match
     }, 150);
   }).observe(document.documentElement, { childList: true, subtree: true, characterData: true });
 
+  let restoreTimer: number | undefined;
+  const cancelRestore = () => window.clearTimeout(restoreTimer);
+  for (const event of ["wheel", "pointerdown", "keydown", "pagehide"]) window.addEventListener(event, cancelRestore, true);
   window.addEventListener("message", (e) => {
     if (e.source !== parent) return;
     const d = (e.data as { amoPassage?: ToFrame } | null)?.amoPassage;
@@ -507,7 +510,18 @@ function frameMain(makeKit: typeof passageKit, makeFind: typeof frameFind, match
     // Ctrl+A pressed outside the page (2026-11-05): its text, not the viewer's buttons and comments.
     else if (d.type === "selectAll" && document.body) getSelection()?.selectAllChildren(document.body);
     // 查看器的返回 (2026-11-06): back where the page was left.
-    else if (d.type === "scrollTo" && typeof d.y === "number") scrollTo(0, d.y);
+    else if (d.type === "scrollTo" && typeof d.y === "number") {
+      cancelRestore();
+      const y = d.y;
+      const deadline = performance.now() + 5000;
+      const restore = () => {
+        const root = document.scrollingElement;
+        if (performance.now() < deadline && (!root || !innerHeight || root.scrollHeight < innerHeight + y)) {
+          restoreTimer = window.setTimeout(restore, 100);
+        } else scrollTo(0, y);
+      };
+      restore();
+    }
   });
 
   const report = () => {
