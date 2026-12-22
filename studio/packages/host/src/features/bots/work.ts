@@ -1,6 +1,6 @@
 import { captureOrigin, freezeBrief, repairChecks } from "./task-brief.js";
 import { createHash, randomUUID } from "node:crypto";
-import { acceptsBotMessages, TASK_DESCRIPTION_MAX, topicWorkspaceIds, type BotAssignment, type BotAssignmentCandidate, type BotAssignmentPreview, type BotHomeWorkDraft, type BotHomeWorkPreview, type BotLeadAppointmentInput, type BotLeadOperationReceipt, type ModelProfile } from "@amo-studio/protocol";
+import { TASK_DESCRIPTION_MAX, topicWorkspaceIds, type BotAssignment, type BotAssignmentCandidate, type BotAssignmentPreview, type BotHomeWorkDraft, type BotHomeWorkPreview, type BotLeadAppointmentInput, type BotLeadOperationReceipt, type ModelProfile } from "@amo-studio/protocol";
 import { assignmentData, assignmentFingerprint, validateMaterials } from "./assignment.js";
 import { BOT_FOLLOW_WHEN, DEFAULT_BOT_PREFERENCES, activeWorkSession, botCanSeeProject, botItemClosed, hasFormalReview, ownsBotWork, splitAnnotationRefs, splitRoleUpdate, teamWork,
   independentBotWork, readExecutionPlan, type BotWorkCommission, type BotWorkStartReceipt, type BotWorkStartState, type BotWorkRetryReceipt, type SessionItem, type BotReminder, type BotFollow, type BotInput, type BotWorkBoard, type BotWorkBrief, type BotWorkCard, type BotWorkRole, type BotWorkStart,
@@ -377,7 +377,7 @@ export class BotWork {
         const assignment = { operationId: this.homeOperation(id, draft.operationId), workspaceId: workspace.id,
           text: draft.text, title: task.title, attachments: [] };
         const target = this.candidate(bot, task, assignment).target;
-        return { taskId: task.id, title: task.title, canAppend: !!target && acceptsBotMessages(bot), binding: target?.revision };
+        return { taskId: task.id, title: task.title, canAppend: !!target, binding: target?.revision };
       });
       return { kind: "existing", project, revision: revision("existing", candidates),
         candidates: candidates.slice(0, 12).map(({ binding, ...candidate }) => candidate) };
@@ -915,7 +915,6 @@ export class BotWork {
       }
       return { candidates: [], revision: "", receipt: { taskId: task.id, repeated: true, state, status: original?.status } };
     }
-    if (!acceptsBotMessages(bot)) throw new HostError("read_only", "该机器人已暂停接收消息。");
     this.checkTopic(data);
     const profile = this.cb.profile(bot.profileId);
     const files = validateMaterials(workspace, data, profile, bot.model, this.cb.imageAvailable);
@@ -959,7 +958,7 @@ export class BotWork {
         const task = this.store.getTask(row.taskId);
         const workspace = this.project(bot, data.workspaceId);
         this.checkTopic(data);
-        if (!task || task.archivedAt || task.remote || task.workspaceId !== workspace.id || !acceptsBotMessages(bot) ||
+        if (!task || task.archivedAt || task.remote || task.workspaceId !== workspace.id ||
           this.candidate(bot, task, data).target?.revision !== target.revision) throw new HostError("conflict", "目标会话已变化，请重新核对。");
       };
       try {
@@ -1030,7 +1029,8 @@ export class BotWork {
         const activeProject = this.project(current, workspace.id);
         if (grant(current, activeProject.path) !== grant(bot, workspace.path)) throw new HostError("conflict", "工作权限已变化，请重新交办。");
         const activeBot = this.bots.bot(id);
-        if (verify && (!acceptsBotMessages(activeBot) || activeBot.model !== bot.model)) throw new HostError("conflict", "机器人配置已变化，请重新核对。");
+        // Personal assignments require an active bot, independent of @, group and peer reception.
+        if (verify && activeBot.model !== bot.model) throw new HostError("conflict", "机器人模型已变化，请重新核对。");
         const currentFiles = validateMaterials(activeProject, data, this.cb.profile(current.profileId), activeBot.model, this.cb.imageAvailable);
         if (assignmentFingerprint(currentFiles) !== assignmentFingerprint(files)) throw new HostError("conflict", "材料已变化，请重新核对。");
         this.assertDirectWork(current, data, task.id);

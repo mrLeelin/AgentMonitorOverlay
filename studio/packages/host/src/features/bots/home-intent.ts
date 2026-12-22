@@ -16,6 +16,7 @@ const existingCard = /(?:原|现有|已有)(?:任务|卡片|卡|工单)|(?:昨�
 const quotedText = /「[^」]*」|『[^』]*』|“[^”]*”|‘[^’]*’|"[^"]*"|'[^']*'|`[^`]*`/gu;
 const leadVerb = /^(?:开(?:启|个)?主控(?:任务)?(?:来|完成)?|带队(?:来|完成)?|牵头(?:完成)?|统筹|拆分(?:任务|工作)|安排(?:分工|团队)|让[^，。；!?！？\n]{1,14}带队|lead\b|coordinate\b)/iu;
 const requestedDeliverable = /^(?:请\s*)?(?:给我|帮我)\s*(?:一|两|三|几|[1-9]\d*)(?:个|套|份|版|张|篇)(?!\s*(?:建议|思路|想法|解释|意见))[^\s，。！？；;：:]+/u;
+const adviceOnly = /^[^，,。！？!；;\n]*(?:建议|思路|想法|意见)(?:吧|就好|即可)?[\s。.!！…]*$/u;
 const fullSystem = /^(?:(?:开发|实现|搭建|制作|设计|做)\s*(?:一套|一个)?\s*(?:完整的?|整套|一整套|从零)|从零(?:开始)?(?:开发|实现|搭建|制作|做)|(?:build|implement|create)\s+(?:(?:a|an|the)\s+)?(?:complete|full|end-to-end)\b)[^，,。；;\n]{0,38}(?:系统|平台|应用|\b(?:system|platform|app|application)\b)(?=$|[\s，,。；;！!、：:（(]|并(?:部署|上线|交付|验收))/iu;
 const objectFirstWork = /^(?:把|将)\s*(.+?)\s*(?:(?:修好|修复|删掉|删除|重写|重构|更新|做好)(?:吧)?$|(?:改成|改为|换成|调整为)\s*\S+)/u;
 const noSubject = /^(?:(?:一下|下|看看|试试|事情|这个|那个|这件事|那件事|这东西|点东西|它|一套|一个|一份|it|this|that|something|whatever)\s*)*[.。!！…:：]*$/iu;
@@ -60,6 +61,9 @@ export function homeIntent(text: string, project?: Workspace): { kind: "chat" | 
   const lead = leadVerb.exec(firstClause);
   const work = workVerb.exec(firstClause);
   const action = lead ?? work;
+  // Match the whole request so generating a file or carrying out a suggestion remains work.
+  const deliverable = !action && requestedDeliverable.test(text);
+  if ((work?.[0] === "生成" || deliverable) && adviceOnly.test(request)) return { kind: "chat" };
   const reference = request.replace(quotedText, "").split(clauseBreak, 1)[0]!;
   const referencesId = taskId.test(reference);
   if ((referencesId || existingCard.test(reference)) &&
@@ -68,7 +72,7 @@ export function homeIntent(text: string, project?: Workspace): { kind: "chat" | 
   // A progress report with a completed verb is a statement, even if it starts with an action word.
   if (action && /^(?:了|过了|完了|完毕|好了)(?=\S|$)/u.test(firstClause.slice(action[0].length))) return { kind: "chat" };
   const subject = action ? firstClause.slice(action[0].length).trim() : objectFirstWork.exec(firstClause)?.[1]?.trim();
-  if (subject === undefined ? !requestedDeliverable.test(text) : noSubject.test(subject)) return { kind: "chat" };
+  if (subject === undefined ? !deliverable : noSubject.test(subject)) return { kind: "chat" };
   const title = request.split(/[\n。！？；;]/u, 1)[0]!.trim().replace(/[,，。!！]+$/u, "").slice(0, 100);
   return { kind: lead || fullSystem.test(firstClause) ? "lead" : "execute", title };
 }

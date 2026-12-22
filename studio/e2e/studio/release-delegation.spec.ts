@@ -1,8 +1,119 @@
 import { test, expect } from "@playwright/test";
-import { defaultScript } from "@amo-studio/testkit";
-import type { Session, Task, Topic, StudioBot, BotRequest } from "@amo-studio/protocol";
+import { defaultScript, type MockScript } from "@amo-studio/testkit";
+import type { Session, Task, Topic, StudioBot, BotRequest, ReleaseProgress, Workspace } from "@amo-studio/protocol";
 import { launchStudio, screenshot } from "../support/studio.js";
-import { project, snapshot } from "../support/bot-lead-local.js";
+import { createBot, firstSession, items, project, resultIn, snapshot, submitMessage } from "../support/bot-lead-local.js";
+
+test("派单失败后经再来一次、进度提问和继续，重新派单只接续原修复及只读验证",async()=>{
+  test.setTimeout(120000);
+  const goal="那你安排机器人修复一下，提交推送后继续发版。";
+  const diagnosis="Studio 实际构建在源码解压阶段失败。Windows tar.exe 报 Invalid empty pathname。";
+  const jobs=[
+    {bot:"公司Codex",write:true,instruction:"修复共享树中 studio/scripts/github-release.mjs 的 Git 归档中文路径解压失败问题，并在 studio/scripts/github-release.test.mjs 添加回归测试。保留已有测试、签名和校验。"},
+    {bot:"公司Claude",write:false,instruction:"独立只读验证中文文件名解压修复，核对 Git 归档中文路径及内容、原有校验、回归测试和变更边界。"}
+  ];
+  const mockScript:MockScript=req=>{
+    if (req.afterToolOutput && req.lastTool?.name.includes("bot_collaborate")) {
+      return {kind:"text",text:req.lastTool.output.includes("本轮结束后自动派卡")?"修复和独立验证已排队，本轮结束后自动派卡。未安排提交、推送或发布。":"本次派单失败，未创建新任务。"};
+    }
+    if (req.afterToolOutput || req.lastUserText.includes("原任务 ")) return defaultScript(req);
+    const text=req.lastUserText.trim();
+    if (text.endsWith("核对原始解压故障")) return {kind:"text",text:diagnosis};
+    if (text.endsWith("还不行吗？")) return {kind:"text",text:"当前还没有派卡。"};
+    // Reproduce failed calls through the actual tool. Only the final attempt uses ordinary repair jobs.
+    if ([goal,"再来一次","继续","重新派单"].some(s=>text.endsWith(s))) {
+      const args=text.endsWith("重新派单")?{jobs}:{fix:"公司Codex",git:"公司Claude",push:true,paths:["studio/scripts/github-release.mjs"]};
+      return defaultScript({...req,lastUserText:"[[mcp: bot_collaborate "+JSON.stringify(args)+"]]"});
+    }
+    return defaultScript(req);
+  };
+  let studio=await launchStudio({mockScript});
+  try {
+    const open=async(name:string,title:string)=>{
+      await studio.page.evaluate(()=>{
+        localStorage.setItem("amo.notifyInApp","0");
+        localStorage.setItem("amo.notifySound","0");
+        window.dispatchEvent(new Event("amo:notifyPrefs"));
+      });
+      await studio.page.getByTestId("scope-ws-"+name).click();
+      await studio.page.getByTestId("task-card").filter({hasText:title}).click();
+    };
+    const ws=await studio.api<Workspace>("POST","/api/workspaces",{path:studio.workspace("RetryDemo")});
+    const fix=await createBot(studio,ws,"公司Codex"), verify=await createBot(studio,ws,"公司Claude","claude-mock");
+    const holder=await createBot(studio,ws,"发版机器人");
+    const {task,session}=await studio.api<{task:Task;session:Session}>("POST","/api/tasks",{
+      title:"原对话重试派单",workspaceId:ws.id,executorBotId:holder.id,firstSession:{profileId:"codex-mock",text:"核对原始解压故障"}
+    });
+    const status=()=>studio.api<ReleaseProgress|null>("POST","/api/sessions/"+session.id+"/release-plan",{action:"status"});
+    const idle=async(id:string)=>expect.poll(async()=>(await snapshot(studio)).sessions.find(s=>s.id===id)?.status,{timeout:20000}).toBe("idle");
+    await expect.poll(async()=>(await items(studio,session.id)).some(i=>i.type==="agent" && i.markdown===diagnosis && !i.streaming),{timeout:20000}).toBe(true);
+    await idle(session.id);
+    await open(ws.name,task.title);
+    const send=async(text:string)=>{
+      const input=studio.page.getByRole("textbox",{name:"输入消息"});
+      await input.fill(text);
+      await input.press("Enter");
+      await expect.poll(async()=>{
+        const log=await items(studio,session.id);
+        const message=log.findLast(i=>i.type==="user" && i.text===text);
+        return message && log.some(i=>i.seq>message.seq && i.type==="agent" && !i.streaming);
+      },{timeout:20000}).toBe(true);
+      await idle(session.id);
+    };
+    for (const text of [goal,"再来一次","还不行吗？","继续"]) {
+      await send(text);
+      expect(await status()).toBeNull();
+    }
+    const attempts=async()=>(await items(studio,session.id)).flatMap(i=>i.type==="tool" && i.name==="amo.bot_collaborate"?[i]:[]);
+    expect((await attempts()).map(i=>i.status)).toEqual(["failed","failed","failed"]);
+    // Recovery must work from the transcript after replacing the Host, without a cached proposal.
+    const root=studio.root;
+    await studio.close({keepData:true});
+    studio=await launchStudio({root,mockScript});
+    const {page,app}=studio;
+    await open(ws.name,task.title);
+    await send("重新派单");
+    const calls=await attempts();
+    expect(calls.map(i=>i.status),calls.at(-1)?.detail).toEqual(["failed","failed","failed","completed"]);
+    const last=calls.at(-1)!;
+    expect(last.detail).toContain("本轮结束后自动派卡");
+    await expect.poll(async()=>(await status())?.stages.length,{timeout:20000}).toBe(2);
+    const run=(await status())!;
+    expect(run.request).toMatchObject({request:goal,commit:false,push:false,releases:[],jobs:[{botId:fix.id,write:true},{botId:verify.id,write:false}]});
+    const [repair,review]=run.stages.map(s=>s.taskId) as [string,string];
+    const manager=await firstSession(studio,run.managerId!);
+    const first=await firstSession(studio,repair);
+    expect(first.options.permission).toBe("workspace-write");
+    const state=await snapshot(studio);
+    expect(state.tasks.filter(t=>t.managerTaskId===run.managerId)).toHaveLength(2);
+    expect(state.sessions.some(s=>s.taskId===review)).toBe(false);
+    expect(state.tasks.find(t=>t.id===repair)?.originBrief).toMatchObject({goal,summary:diagnosis});
+    const card=page.getByRole("region",{name:"协作进度"});
+    await expect(card).toContainText("等待上一步验收",{timeout:15000});
+    await card.getByText("原要求与授权记录").click();
+    await expect(card.getByText(goal,{exact:true})).toBeVisible();
+    await screenshot(app,"studio","collaboration-retry-dispatched",page);
+    await card.getByText("原要求与授权记录").click();
+    for (const id of [repair,review]) {
+      const worker=await firstSession(studio,id);
+      if (id===review) expect(worker.options.permission).toBe("plan");
+      await idle(worker.id);
+      const checks=state.tasks.find(t=>t.id===id)?.requiredChecks ?? [];
+      if (id===repair) expect(checks.some(c=>c.criterion.includes("中文路径"))).toBe(true);
+      const acceptanceChecks=checks.length?checks.map(c=>({requiredId:c.id,criterion:c.criterion,status:"verified",detail:"隔离测试逐项核验"})):
+        [{criterion:"独立复核",status:"verified",detail:"隔离测试已核对前置结果"}];
+      await submitMessage(studio,worker.id,"[[mcp: task_submit_result "+JSON.stringify({summary:"隔离测试交付",verification:"核对接力任务验收流程",acceptanceChecks})+"]]");
+      const result=await resultIn(studio,id,"submitted",20000);
+      if (id===repair) expect((await snapshot(studio)).sessions.some(s=>s.taskId===review)).toBe(false);
+      await idle(manager.id);
+      await submitMessage(studio,manager.id,"[[mcp: task_review_result "+JSON.stringify({resultId:result.id,accept:true,review:"已核对本次隔离验收"})+"]]");
+      await resultIn(studio,id,"accepted",20000);
+    }
+    await expect(card.locator(".collaboration-count")).toHaveText("已验收 2/2",{timeout:15000});
+    expect((await status())?.stages.map(s=>s.status)).toEqual(["已验收","已验收"]);
+    await screenshot(app,"studio","collaboration-retry-accepted",page);
+  } finally { await studio.close(); }
+});
 
 test("原对话接力交付，手输和已绑定的指令均不并发分发",async()=>{
   const studio=await launchStudio({mockScript:req=>{

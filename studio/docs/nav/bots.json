@@ -4,10 +4,10 @@
     {
       "id": "studio.releaseDelegation",
       "label": "在对话中安排机器人接力与发布协作",
-      "aliases": ["安排协作", "bot_collaborate", "发送即派卡", "协作进度", "跨机器人发版", "收件人绑定", "原卡续办", "release_step", "来源与背景", "必须验收项", "接单执行权限"],
+      "aliases": ["安排协作", "bot_collaborate", "发送即派卡", "协作进度", "跨机器人发版", "收件人绑定", "原卡续办", "重新派单", "派单重试", "release_step", "来源与背景", "必须验收项", "接单执行权限"],
       "category": "host",
       "purpose": "输入框保留接力要求整段。目标明确且未点名时，AI 可选择开启主动协作的机器人。点名时核对人选和顺序，提交、推送和公开发布始终按本人原话逐项核对。主控按依赖派卡，原持卡会话收到验收后的续办，Host 保存回执。",
-      "steps": ["收件人核对同时检查任务草稿和机器人新聊天。", "权限和恢复同时检查来源、持卡人、前置验收编号、差异、远端提交与逐端附件。验收只用本地替身。"],
+      "steps": ["收件人核对同时检查任务草稿和机器人新聊天。", "派单重试看原会话中连续的失败回执和本人指令。原指令用于核对授权、故障来源和去重，排队期间另核对重试消息。", "权限和恢复同时检查来源、持卡人、前置验收编号、差异、远端提交与逐端附件。验收只用本地替身。"],
       "anchors": [
         { "label": "收件人和逐人回执", "path": "studio/packages/ui/src/attach/useBotRecipients.tsx", "anchor": "export function RecipientNotice" },
         { "label": "接力分流与完整指令", "path": "studio/packages/protocol/src/chat-collaboration.ts", "anchor": "export function directCollaboration" },

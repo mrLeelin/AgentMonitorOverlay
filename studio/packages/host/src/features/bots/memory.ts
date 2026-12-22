@@ -1,7 +1,7 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { SessionItem, StudioBot } from "@amo-studio/protocol";
+import { splitRoleUpdate, type SessionItem, type StudioBot } from "@amo-studio/protocol";
 import { personsMessage } from "../../runtime/items.js";
 import type { ReplyOnlyInput } from "../../runtime/runtime.js";
 import type { Store } from "../../store/store.js";
@@ -43,7 +43,7 @@ function collectSources(store: Store, bot: StudioBot, startedAt: string): Source
   for (const { body } of rows) {
     const item = JSON.parse(body) as UserItem;
     if (!direct(item)) continue;
-    const user = visibleText(item.text).slice(0, 1200);
+    const user = visibleText(splitRoleUpdate(item.text).text).slice(0, 1200);
     if (!user) continue;
     const turnId = item.raw?.turnId;
     const replyKey = `${item.sessionId}:${turnId}`;
@@ -54,7 +54,7 @@ function collectSources(store: Store, bot: StudioBot, startedAt: string): Source
       if (turn?.type === "turn" && turn.state === "completed"
         && store.findItems(item.sessionId, "user", { "raw.turnId": turnId }).every((message) => message.type === "user" && direct(message))) {
         const [agent] = store.findItems(item.sessionId, "agent", { "raw.turnId": turnId, streaming: false }, { newest: true, limit: 1 });
-        if (agent?.type === "agent" && agent.createdAt <= startedAt) reply = visibleText(agent.markdown).slice(0, 700);
+        if (agent?.type === "agent" && agent.createdAt <= startedAt) reply = visibleText(splitRoleUpdate(agent.markdown).text).slice(0, 700);
       }
       includedReplies.add(replyKey);
     }

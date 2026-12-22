@@ -8,7 +8,7 @@ import { BotAvatar, botMascotUrl, encodeBotAvatar, randomBotMascot } from "./Bot
 import { botProfiles } from "./roster.js";
 import type { HostLink } from "../host/client.js";
 import { useSettings } from "../settings/useSettings.js";
-import { activeModel, effortLabel, modelName, useChoicesFor, useProfileChoices } from "../lib/choices.js";
+import { useFreshModels, activeModel, effortLabel, modelName, useChoicesFor, useProfileChoices } from "../lib/choices.js";
 
 export type ChangeBotDraft = <K extends keyof BotInput>(field: K, value: BotInput[K]) => void;
 export type BotMarkdownField = "purpose" | "memory";
@@ -56,6 +56,7 @@ export function BotModelField({ workspaces = [], link, profiles, draft, change, 
   const [open, setOpen] = useState(false);
   const drawerId = useId();
   const trigger = useRef<HTMLButtonElement>(null);
+  useFreshModels(link, open ? choices : []);
   const catalogs = useChoicesFor(link, open ? choices.map((p) => p.id) : []);
   const close = () => { setOpen(false); trigger.current?.focus(); };
   const title = modelName(model) ?? draft.model ?? current?.label ?? "选择模型";

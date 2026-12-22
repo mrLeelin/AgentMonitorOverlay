@@ -17,6 +17,9 @@ describe("homeIntent", () => {
     ["请修复昨天发现的登录问题", "修复昨天发现的登录问题"],
     ["新增一个继续购物按钮", "新增一个继续购物按钮"],
     ["给我一份商城接口测试报告", "一份商城接口测试报告"],
+    ["生成机器人建议清单.md", "生成机器人建议清单.md"],
+    ["生成机器人建议并写入文档", "生成机器人建议并写入文档"],
+    ["修复机器人建议", "修复机器人建议"],
     ["编写包含「task-checkout」示例的使用文档", "编写包含「task-checkout」示例的使用文档"],
     ["Please fix duplicate checkout.", "fix duplicate checkout."],
   ])("executes a concrete single assignment: %s", (text, title) => {
@@ -77,6 +80,10 @@ describe("homeIntent", () => {
     "引用：继续 task-checkout",
     "他说帮我修复商城重复购买",
     "给我一个思路",
+    "先生成机器人的建议。",
+    "生成机器人建议",
+    "请帮我生成三条界面优化建议！",
+    "给我一份机器人改进建议",
     "商城重复购买",
     "帮我修复一下",
     "帮我开发一套",
@@ -107,6 +114,7 @@ describe("home chat project references", () => {
     expect(homeIntent("@ws-shop 你来带队完成商城", shop)).toEqual({ kind: "lead", title: "带队完成商城" });
     expect(homeIntent("在 Shop 项目继续昨天那张卡", shop)).toEqual({ kind: "existing" });
     expect(homeIntent("在 Shop 项目修复订单要多久", shop)).toEqual({ kind: "chat" });
+    expect(homeIntent("在 Shop 项目先生成机器人的建议。", shop)).toEqual({ kind: "chat" });
   });
 
   it("retains the selected project for local work and leaves unknown or conflicting targets unresolved", () => {

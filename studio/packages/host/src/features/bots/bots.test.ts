@@ -3,14 +3,14 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { removeTempDir, TINY_PNG_BASE64 } from "@amo-studio/testkit";
-import { DEFAULT_BOT_PREFERENCES, type HostEvent, type ModelProfile } from "@amo-studio/protocol";
+import { splitRoleUpdate, DEFAULT_BOT_PREFERENCES, type HostEvent, type ModelProfile } from "@amo-studio/protocol";
 import { afterEach, expect, it, vi } from "vitest";
 import { CodexRuntime } from "../../runtime/codex/codex-runtime.js";
 import { botContextBlock } from "../../runtime/runtime.js";
 import { FakeServers } from "../../runtime/codex/fake-servers.test-support.js";
 import { HostService } from "../../service.js";
 import { Store } from "../../store/store.js";
-import { botPermission, botPromptText, botSessionPrompt, botSessionPromptKey, isReadOnlyTask, saveTaskExecutor, taskExecutor } from "./data.js";
+import { cardMemory, botPermission, botPromptText, botSessionPrompt, botSessionPromptKey, isReadOnlyTask, saveTaskExecutor, taskExecutor } from "./data.js";
 
 const profiles: ModelProfile[] = [
   { id: "mock", label: "Mock", runtime: "codex", provider: null, model: null },
@@ -161,8 +161,10 @@ it.each(["send", "resend"])("recovers a missing empty Bot home thread on %s", as
   }
 
   await vi.waitFor(() => expect(store.findItems(home.id, "turn")).toMatchObject([{ state: "completed" }]));
-  expect(store.findItems(home.id, "agent")[0]).toMatchObject({ markdown: "FAKE: look at the image [images: 1]" });
-  expect(store.findItems(home.id, "user", { text })).toMatchObject([{ text, images: pictures }]);
+  const answer = store.findItems(home.id, "agent")[0];
+  expect(answer?.type === "agent" && answer.markdown).toMatch(/^FAKE: look at the image(?:\n\n【AMO：你的任务有变化】[\s\S]+)? \[images: 1\]$/);
+  const messages = store.findItems(home.id, "user").filter(item => item.type === "user" && splitRoleUpdate(item.text).text === text);
+  expect(messages).toMatchObject([{ images: pictures }]);
   expect(host.bots.bot(bot.id).homeSessionId).toBe(home.id);
   expect(host.bots.chats(bot.id)).toHaveLength(1);
   expect(store.getSession(home.id)?.runtimeRef).not.toBe(home.runtimeRef);
@@ -397,7 +399,8 @@ it("resolves shared and private skills at launch and refreshes Bot context in ol
       for (const text of ["你是 新名字。", "核对发布", "先看发布记录", "Fixture skill", sharedPath.replaceAll("\\", "/")]) expect(outbound).toContain(text);
       expect(outbound).not.toContain("plugin-review");
       await vi.waitFor(() => expect(store.getSession(session.id)?.status).toBe("idle"));
-      expect(store.findItems(session.id, "user")[0]).toMatchObject({ text: "你是谁，负责什么，有哪些记忆和技能？" });
+      const message = store.findItems(session.id, "user")[0];
+      expect(message?.type === "user" && splitRoleUpdate(message.text).text).toBe("你是谁，负责什么，有哪些记忆和技能？");
     }
     await host.sessions.sendMessage(home.id, "继续");
     expect(turnText()).toBe("继续");
@@ -1319,4 +1322,24 @@ it("includes open suggestion counts and latest titles in sidebar data", () => {
   expect(host.bots.sidebar().suggestions?.[bot.id]).toEqual({ count: 1, latestTitle: "合并重复校验" });
   host.bots.suggestions.settle(bot.id, first.suggestion.id, "adopt", 4_000);
   expect(host.bots.sidebar().suggestions?.[bot.id]).toBeUndefined();
+});
+
+it("keeps appended decisions across successive saves of a stale draft and rejects overlapping edits", () => {
+  const { host } = start();
+  const bot = host.bots.save(input);
+  const save = (base: string, text: string) => host.bots.save({ changes: { memory: text }, expectedFiles: { memory: base } }, bot.id);
+  save(input.memory, input.memory + "\n新增决定");
+  expect(save(input.memory, "第一次").memory).toBe("第一次\n新增决定");
+  expect(save("第一次", "第二次").memory).toBe("第二次\n新增决定");
+  expect(() => save("第一次", "冲突")).toThrow("已在其他地方修改");
+});
+
+it("keeps written rules around long automatic history and includes the newest decisions", () => {
+  const memory = "手工要求\n## 自动整理 · 2026-12-01\n" + "- 早期记录\n".repeat(1800) + "- 新决定\n## 人工确认\n始终保留";
+  const card = cardMemory(memory);
+  expect(card.length).toBeLessThan(8200);
+  expect(card).toContain("手工要求");
+  expect(card).toContain("新决定");
+  expect(card).toContain("始终保留");
+  expect(memory.length).toBeGreaterThan(10000);
 });

@@ -607,6 +607,17 @@ export class BotsFeature extends Feature<"tasks" | "sessions" | "duty"> {
       }
       for (const [field, name] of [["purpose", "SOUL.md"], ["memory", "MEMORY.md"]] as const) {
         if (Object.hasOwn(fields, field) && expected?.[field] !== previous[field]) {
+          // A new section appended while the editor was open is independent of the edited prefix.
+          // Replacements and same-line edits still require an explicit conflict resolution.
+          if (field === "memory" && typeof expected?.memory === "string" && typeof fields.memory === "string") {
+            const base = expected.memory;
+            const added = previous.memory.slice(base.length);
+            if (previous.memory.startsWith(base) && added.trim() && (!base || base.endsWith("\n") || /^\r?\n/.test(added))) {
+              const draft = fields.memory.trimEnd();
+              fields = { ...fields, memory: draft.endsWith(added.trimEnd()) ? draft : draft + (draft && !/^\r?\n/.test(added) ? "\n" : "") + added };
+              continue;
+            }
+          }
           throw new HostError("conflict", `${name} 已在其他地方修改。可以复制这次编辑的文字，再放弃未保存的改动。`);
         }
       }

@@ -56,7 +56,8 @@ export function releaseRequest(raw:unknown):ReleaseRequest {
 }
 
 type ChatRequest = {id:string; text:string; retryId?:string};
-const retryRequest=/^(?:请)?(?:再来一次|再试一次|再试一下|重试(?:一次|一下)?|重新派单|重新派卡)[。！!]?$/u;
+const retryRequest=/^(?:请|麻烦你)?\s*(?:再来一次|再试一次|再试一下|重试(?:一次|一下)?|继续(?:执行|重试)?|(?:重新|继续)(?:派单|派卡|派工))[。！!]?$/u;
+const statusQuestion=/^(?:还不行吗|成功了吗|派出去了吗|派单了吗|派成功了吗|现在怎么样了|进度怎么样了?)[?？]?$/u;
 function directMessage(item:SessionItem|undefined) {
   if (item?.type!=="user" || !item.fromPerson || item.delivery || item.queueCancelled || item.relayFromSessionId ||
       item.answersDecisionId || item.queuedFromDevice || item.delegationReport || item.id.startsWith("bot-request:") ||
@@ -216,20 +217,29 @@ export class ReleasePlans {
   private person(sessionId:string):ChatRequest|undefined {
     const latest=directMessage(this.store.findItems(sessionId,"user",{},{newest:true,limit:1})[0]);
     if (!latest || !retryRequest.test(latest.text)) return latest;
-    // Keep the original message for evidence and deduplication. The retry itself must still be current at dispatch.
-    const previous=this.store.findItems(sessionId,"user",{},{newest:true,limit:6}).slice(1);
-    const attempt=this.store.db.prepare("SELECT json_extract(body,'$.status') AS status FROM items WHERE session_id=? AND type='tool' AND seq>? AND seq<? AND json_extract(body,'$.name') IN ('amo.bot_collaborate','mcp__amo__bot_collaborate','bot_collaborate') ORDER BY seq DESC LIMIT 1");
-    let until=latest.seq;
-    for (const item of previous) {
-      const prior=directMessage(item);
-      if (!prior) break;
-      if (/^(?:还不行吗|成功了吗|派出去了吗|派单了吗)[?？]?$/u.test(prior.text)) {
-        until=prior.seq;
+    // Walk only the uninterrupted chain of unsuccessful dispatches. Even a progress question
+    // must not hide a successful, declined or still running call. Never use tool arguments as grants.
+    const history=this.store.db.prepare(
+      "SELECT id,type,CASE WHEN type='tool' THEN json_extract(body,'$.status') END AS status FROM items WHERE session_id=? AND seq<? AND " +
+      "(type='user' OR (type='tool' AND json_extract(body,'$.name') IN ('amo.bot_collaborate','mcp__amo__bot_collaborate','bot_collaborate'))) ORDER BY seq DESC"
+    );
+    let failed=false;
+    for (const row of history.iterate(sessionId,latest.seq)) {
+      if (row.type==="tool") {
+        if (row.status!=="failed") break;
+        failed=true;
         continue;
       }
-      if (attempt.get(sessionId,prior.seq,until)?.status!=="failed") break;
+      const prior=directMessage(this.store.getItem(String(row.id)));
+      if (!prior) break;
+      if (statusQuestion.test(prior.text)) {
+        failed=false;
+        continue;
+      }
+      if (!failed) break;
+      // Reuse the original id for evidence and deduplication. Pin the retry separately until dispatch.
       if (!retryRequest.test(prior.text)) return {id:prior.id,text:prior.text,retryId:latest.id};
-      until=prior.seq;
+      failed=false;
     }
     return latest;
   }
@@ -267,7 +277,7 @@ export class ReleasePlans {
       ? edits.test(goal) || /^(?:分析|排查|检查|复核|评审|审核|调查|整理|验证|测试|对比|总结|审查|审阅|核对|安排|协作|分工|接力|定位|设计|研究|调研|解决|处理|完成)/u.test(goal)
       : /先|再|后|依次|接力|顺序|接着|交给|协[作同]|安排|分工|然后|负责|提交|推送|发版|发布/.test(prose);
     if (!directed)
-      throw fail("请依据本人明确的任务目标安排接力，普通提问无需派卡。");
+      throw fail("当前会话没有明确的派单目标，未创建任务。若要重试其他会话里的派单，请在原会话发送「继续」。");
     if (request.jobs) {
       // Strip the generic recipient only for edit intent. Keep the original text for restrictions and operation grants.
       const action=goal.replace(/^安排\s*(?:一?个)?机器人\s*/u,"");
@@ -291,7 +301,7 @@ export class ReleasePlans {
   async propose(sessionId:string,raw:Record<string,unknown>) {
     const person=this.person(sessionId);
     if (!person) throw fail("请在原会话收到本人直接要求后再拟定分工。");
-    if (retryRequest.test(person.text)) throw fail("没有找到可重试的派单失败记录，请核对当前任务。");
+    if (retryRequest.test(person.text)) throw fail("当前会话没有可接续的派单失败记录。请核对已有协作进度，或在原派单会话重试。");
     const prior=this.all().find(r=>r.source===sessionId && r.messageId===person.id);
     if (prior) return this.receipt(prior);
     const current=await this.command(sessionId,{action:"status"});

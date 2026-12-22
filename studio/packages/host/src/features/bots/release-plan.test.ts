@@ -268,6 +268,7 @@ function retryChat(store:Store,sessionId:string) {
   return {
     send:(text:string,fromPerson=true)=>store.appendItem({...item(),type:"user",text,fromPerson}),
     failed:(name="amo.bot_collaborate")=>store.appendItem({...item(),type:"tool",name,kind:"mcp",summary:name,status:"failed"}),
+    completed:()=>store.appendItem({...item(),type:"tool",name:"amo.bot_collaborate",kind:"mcp",summary:"bot_collaborate",status:"completed"}),
     answer:(markdown:string)=>store.appendItem({...item(),type:"agent",markdown,streaming:false})
   };
 }
@@ -299,25 +300,69 @@ it("retries a failed collaboration once with the original diagnosis and no Git o
   expect(release).not.toHaveBeenCalled();
 },30000);
 
-it("can retry again after a failed retry and a status question without treating the question as consent",async()=>{
+it("recovers the original repair after 再来一次, a status question, 继续 and 重新派单",async()=>{
   const {plan,store,source}=await setup();
-  const {send,failed}=retryChat(store,source);
+  const {send,failed,answer}=retryChat(store,source);
+  const diagnosis=answer("Studio 实际构建在源码解压阶段失败。Windows tar.exe 报 Invalid empty pathname。");
   const goal="那你安排机器人修复一下，提交推送后继续发版。";
   send(goal); failed(); send("再来一次"); failed(); send("还不行吗？");
   await expect(plan.propose(source,{jobs:retryJobs})).rejects.toThrow(/提问/);
   expect(await plan.command(source,{action:"status"})).toBeNull();
-  send("再来一次");
+  send("继续"); failed();
+  answer("请直接发送「重新派单」。");
+  send("重新派单");
+  const receipt=await plan.propose(source,{jobs:retryJobs});
+  expect(receipt.taskIds).toHaveLength(2);
+  expect((await plan.command(source,{action:"status"}))?.request.request).toBe(goal);
+  expect(store.getTask(receipt.taskIds[0]!)?.originBrief?.itemId).toBe(diagnosis.id);
+},30000);
+
+it("resolves a long uninterrupted chain of failed retries including a final 继续",async()=>{
+  const {plan,store,source}=await setup();
+  const {send,failed}=retryChat(store,source);
+  const goal="安排机器人修复解压失败";
+  send(goal); failed();
+  for (let i=0;i<9;i++) {
+    send("再试一次"); failed("mcp__amo__bot_collaborate");
+  }
+  send("继续");
   const receipt=await plan.propose(source,{jobs:retryJobs});
   expect(receipt.taskIds).toHaveLength(2);
   expect((await plan.command(source,{action:"status"}))?.request.request).toBe(goal);
 },30000);
 
+it("never takes a failed dispatch from another chat as consent, even with a screenshot",async()=>{
+  const {host,project,plan,store,source,idle}=await setup();
+  const original=retryChat(store,source);
+  original.send("安排机器人修复解压失败");
+  original.failed();
+  const {session,task}=await host.tasks.createTask({workspaceId:project.id,title:"另一会话",firstSession:{profileId:"work-mock",text:"检查截图"}});
+  await idle(task.id);
+  const other=retryChat(store,session!.id);
+  const count=store.listTasks().length;
+  other.send("【图片 1：image.png】 你自己尝试 直到完成。");
+  await expect(plan.propose(session!.id,{jobs:retryJobs})).rejects.toThrow(/原会话/);
+  other.send("继续");
+  await expect(plan.propose(session!.id,{jobs:retryJobs})).rejects.toThrow(/当前会话没有可接续/);
+  expect(store.listTasks()).toHaveLength(count);
+  expect(await plan.command(source,{action:"status"})).toBeNull();
+  expect(await plan.command(session!.id,{action:"status"})).toBeNull();
+},30000);
+
 it("keeps questions, intervening instructions, non-person messages and unrelated failures out of retries",async()=>{
   const {plan,store,source}=await setup();
-  const {send,failed}=retryChat(store,source);
+  const {send,failed,completed}=retryChat(store,source);
   const goal="安排机器人修复解压失败";
   const propose=()=>plan.propose(source,{jobs:retryJobs});
   const count=store.listTasks().length;
+  send(goal); failed(); send("继续？");
+  await expect(propose()).rejects.toThrow(/提问/);
+  send(goal); failed(); send("先别改"); failed(); send("继续");
+  await expect(propose()).rejects.toThrow();
+  send(goal); failed(); send("还不行吗？"); completed(); send("重新派单");
+  await expect(propose()).rejects.toThrow();
+  send(goal); failed(); send("继续"); completed(); send("再来一次");
+  await expect(propose()).rejects.toThrow();
   send(goal); failed("amo.bot_peers"); send("再来一次");
   await expect(propose()).rejects.toThrow();
   send(goal,false); failed(); send("再来一次");

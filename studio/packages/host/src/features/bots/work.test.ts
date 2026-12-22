@@ -165,8 +165,33 @@ it("rejects ambiguous project, existing tasks, conversational intent and non-hom
   expect(preview("请修复订单").kind).toBe("project");
 });
 
-it("appends a home commission to the explicitly chosen original card once", async () => {
+it("allows personal work with external messages off but never commissions advice, even after a grant", async () => {
   const { host, work, bot, store, project } = fixture();
+  host.bots.save({ changes: { preferences: { ...DEFAULT_BOT_PREFERENCES, receiveMessages: false } } }, bot.id);
+  const chat = await host.bots.home(bot.id);
+  const draft = { sessionId: chat.id, operationId: "new-work", text: "生成库存报表" };
+  const preview = work.homePreview(bot.id, draft);
+  expect(preview).toMatchObject({ kind: "execute", confirmation: true });
+  const neverLead = () => { throw new Error("must not appoint a lead"); };
+  const receipt = await work.dispatchHome(bot.id, { ...draft, revision: preview.revision, action: "execute", confirm: true }, neverLead);
+  const [session] = store.listSessions({ taskId: receipt.taskId });
+  expect(store.findItems(session!.id, "user", {})).toMatchObject([{ text: draft.text }]);
+  expect(work.homeGrants(bot.id)).toEqual([{ workspaceId: project.id, kind: "execute" }]);
+  const advice = { ...draft, operationId: "advice", text: "先生成机器人的建议。" };
+  expect(work.homePreview(bot.id, advice)).toEqual({ kind: "chat" });
+  await expect(work.dispatchHome(bot.id, { ...advice, action: "execute", confirm: true }, neverLead)).rejects.toThrow("重新核对");
+  await expect(host.bots.request(bot.id, { id: "blocked", destination: "home", text: "external" })).rejects.toThrow("已关闭接收消息");
+  expect(host.bots.peerEnabled(host.bots.bot(bot.id))).toBe(false);
+  const peer = host.bots.save({ name: "搭档", purpose: "协作", workspaceId: project.id, enabled: true, profileId: bot.profileId, memory: "" });
+  const group = host.bots.saveGroup({ name: "协作组", memberIds: [bot.id, peer.id] });
+  await expect(host.bots.post(group.id, { id: "blocked-post", text: "external", targetIds: [bot.id] })).rejects.toThrow("群组成员");
+  host.bots.save({ changes: { enabled: false } }, bot.id);
+  expect(() => work.homePreview(bot.id, draft)).toThrow("恢复机器人");
+});
+
+it.each([true, false])("appends a home commission to the explicitly chosen original card once (receiveMessages=%s)", async receiveMessages => {
+  const { host, work, bot, store, project } = fixture();
+  host.bots.save({ changes: { preferences: { ...DEFAULT_BOT_PREFERENCES, receiveMessages } } }, bot.id);
   const chat = await host.bots.home(bot.id);
   const { taskId } = await work.start(bot.id, { title: "结算修复", text: "核对结算逻辑", workspaceId: project.id, operationId: "original" });
   const session = store.listSessions({ taskId })[0]!;

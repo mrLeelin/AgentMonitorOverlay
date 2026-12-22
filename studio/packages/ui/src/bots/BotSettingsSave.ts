@@ -106,7 +106,13 @@ class BotSettingsSave {
       for (const field of Object.keys(changes) as (keyof BotInput)[]) {
         if (Object.is(pending[field], changes[field])) delete pending[field];
         // The focused text stays as typed. Only a successful save of that text can advance its expected file version.
-        if (field === "purpose" || field === "memory") this.expected[field] = field in pending || this.editingDocument === field ? saved[field] : undefined;
+        if (field === "purpose" || field === "memory") {
+          // While the editor still shows the pre-merge text, the next save must merge the appended suffix again.
+          const typed = changes[field]?.trim();
+          this.expected[field] = field in pending || this.editingDocument === field
+            ? field === "memory" && typed !== undefined && saved.memory.startsWith(typed) ? typed : saved[field]
+            : undefined;
+        }
       }
       this.set({ bot: saved, changes: pending, saved: !Object.keys(pending).length });
       return true;

@@ -221,9 +221,30 @@ export function isBotHome(store: Store, id: Id): boolean {
   return !!store.db.prepare("SELECT id FROM studio_bots WHERE home_session_id = ?").get(id);
 }
 
+// Keep hand-written rules in the card. Only trim old machine-organized bullet lists from the prompt,
+// never from the editable Markdown or the saved decision history.
+export function cardMemory(memory: string): string {
+  const sections = memory.split(/(?=^#{1,6} )/m);
+  let budget = 8000;
+  return sections.reverse().map(section => {
+    if (!/^## 自动整理 · \d{4}-\d{2}-\d{2}\r?\n/.test(section)) return section;
+    const [heading, ...lines] = section.split(/\r?\n/);
+    if (lines.some(line => line.trim() && !line.startsWith("- "))) return section;
+    if (section.length <= budget) { budget -= section.length; return section; }
+    const kept: string[] = [];
+    for (const line of lines.reverse()) {
+      if (line.length + 1 > budget) break;
+      budget -= line.length + 1;
+      if (line.trim()) kept.unshift(line);
+    }
+    budget = 0;
+    return (kept.length ? [heading, ...kept].join("\n") : "") + "\n";
+  }).reverse().join("").trim();
+}
+
 export function botInstructions(bot: { name: string; purpose: string; memory?: string }): string {
   return [`你是 ${bot.name}。`, `【职责】\n${bot.purpose.trim() || "尚未设置专门职责。"}`,
-    `【记忆】\n${bot.memory?.trim() || "目前没有保存的长期记忆。"}${bot.memory && lessonConflicts(bot.memory, bot.memory).length ? "\n适用规则有冲突时列出原文并请求确认。" : ""}`].join("\n\n");
+    `【记忆】\n${cardMemory(bot.memory ?? "") || "目前没有保存的长期记忆。"}${bot.memory && lessonConflicts(bot.memory, bot.memory).length ? "\n适用规则有冲突时列出原文并请求确认。" : ""}`].join("\n\n");
 }
 
 /**
