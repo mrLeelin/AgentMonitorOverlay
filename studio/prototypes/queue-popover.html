@@ -1,0 +1,376 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>实测队列 · 贴边轻量浮层原型</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; }
+  :root {
+    color-scheme: dark;
+    --font-ui: "Noto Sans SC", "Microsoft YaHei UI", "PingFang SC", system-ui, sans-serif;
+    --bg: #111317;
+    --col-bg: #16181e;
+    --panel: #1d2027;
+    --panel-raised: #22262f;
+    --chip: #272b35;
+    --border: rgba(255, 255, 255, 0.09);
+    --border-strong: rgba(255, 255, 255, 0.16);
+    --divider: rgba(255, 255, 255, 0.08);
+    --text: #eef1f6;
+    --text-dim: #9aa3b2;
+    --text-faint: #6f7888;
+    --running: #34d399;
+    --running-text: #4ade9a;
+    --queue: #52d1d6;
+    --queue-text: #6ee2e6;
+    --queue-bg: rgba(82, 209, 214, 0.12);
+    --error: #f87171;
+    --error-text: #fca5a5;
+    --error-bg: rgba(248, 113, 113, 0.14);
+    --shadow: 0 10px 28px rgba(0, 0, 0, 0.45), 0 2px 8px rgba(0, 0, 0, 0.28);
+  }
+  [data-theme="light"] {
+    color-scheme: light;
+    --bg: #eef1f6;
+    --col-bg: #f6f8fb;
+    --panel: #ffffff;
+    --panel-raised: #ffffff;
+    --chip: #eceff5;
+    --border: rgba(20, 28, 45, 0.10);
+    --border-strong: rgba(20, 28, 45, 0.18);
+    --divider: rgba(20, 28, 45, 0.08);
+    --text: #181d26;
+    --text-dim: #556072;
+    --text-faint: #7d8799;
+    --running: #059669;
+    --running-text: #047857;
+    --queue: #0d8ea3;
+    --queue-text: #0b7486;
+    --queue-bg: rgba(13, 142, 163, 0.10);
+    --error: #dc2626;
+    --error-text: #b91c1c;
+    --error-bg: rgba(220, 38, 38, 0.10);
+    --shadow: 0 10px 28px rgba(15, 23, 42, 0.14), 0 2px 6px rgba(15, 23, 42, 0.06);
+  }
+  body {
+    margin: 0; min-height: 100vh; background: var(--bg); color: var(--text);
+    font-family: var(--font-ui); font-size: 13px; line-height: 1.45; font-variant-numeric: tabular-nums;
+  }
+  button { font: inherit; color: inherit; background: none; border: none; padding: 0; cursor: pointer; }
+  .topbar {
+    display: flex; align-items: center; gap: 10px; padding: 12px 24px;
+    border-bottom: 1px solid var(--divider); background: var(--col-bg);
+  }
+  .topbar h1 { margin: 0; font-size: 14.5px; font-weight: 700; }
+  .topbar .hint { font-size: 12px; color: var(--text-dim); }
+  .topbar .spacer { flex: 1; }
+  .tool-btn {
+    height: 30px; padding: 0 11px; border-radius: 8px; font-size: 12px; font-weight: 500;
+    border: 1px solid var(--border-strong); background: var(--panel); color: var(--text-dim);
+  }
+  .tool-btn:hover { color: var(--text); border-color: var(--queue); }
+
+  .stage {
+    max-width: 820px; margin: 28px auto; padding: 0 24px 120px;
+    display: grid; grid-template-columns: 350px 1fr; gap: 28px; align-items: start;
+  }
+  @media (max-width: 720px) { .stage { grid-template-columns: 1fr; } }
+
+  .col {
+    background: var(--col-bg); border: 1px solid var(--border); border-radius: 14px; padding: 14px;
+    display: flex; flex-direction: column; gap: 10px;
+  }
+  .col-head {
+    display: flex; align-items: center; gap: 8px; padding-bottom: 8px; border-bottom: 1px solid var(--divider);
+    font-size: 13px; font-weight: 700;
+  }
+  .col-count { font-size: 11px; padding: 1px 6px; border-radius: 999px; background: var(--chip); color: var(--text-dim); }
+  .col-queue-link {
+    margin-left: auto; font-size: 11.5px; font-weight: 600; color: var(--queue-text);
+    padding: 2px 6px; border-radius: 5px;
+  }
+  .col-queue-link:hover { background: var(--queue-bg); }
+
+  .card {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 12px;
+    padding: 12px 14px; display: flex; flex-direction: column; gap: 8px;
+  }
+  .card-title { font-size: 14px; font-weight: 650; }
+  .card-status, .card-foot { display: flex; align-items: center; gap: 7px; font-size: 12px; color: var(--text-dim); }
+  .card-foot { font-size: 11.5px; color: var(--text-faint); }
+  .dot { width: 7px; height: 7px; border-radius: 50%; flex: none; background: #656e7e; }
+  .dot.run { background: var(--running); }
+  .status-run { color: var(--running-text); font-weight: 500; }
+  .spacer { flex: 1; }
+
+  .q-mini {
+    flex: none; height: 18px; padding: 0 6px; border-radius: 4px;
+    display: inline-flex; align-items: center; gap: 3px;
+    font-size: 11px; font-weight: 600; line-height: 1; white-space: nowrap;
+  }
+  .q-mini:hover { text-decoration: underline; text-underline-offset: 2px; }
+  .q-mini.acquired { background: color-mix(in srgb, var(--running) 12%, transparent); color: var(--running-text); }
+  .q-mini.queued { background: var(--queue-bg); color: var(--queue-text); }
+  .q-mini.failed { background: var(--error-bg); color: var(--error-text); }
+
+  .model-pill {
+    align-self: flex-start; display: inline-flex; align-items: center; gap: 6px;
+    padding: 3px 9px 3px 5px; border-radius: 999px;
+    border: 1px solid var(--border-strong); background: color-mix(in srgb, var(--chip) 55%, transparent);
+    font-size: 11.5px; color: var(--text-dim);
+  }
+  .model-icon {
+    width: 16px; height: 16px; border-radius: 50%; background: #3f6d5a; color: #d6f5e6;
+    display: grid; place-items: center; font-size: 8px; font-weight: 700;
+  }
+  .model-pill strong { color: var(--text); font-weight: 600; }
+
+  /* ===== New Lightweight Anchored Popover ===== */
+  .rq-popover {
+    position: fixed;
+    z-index: 100;
+    width: 276px;
+    border-radius: 11px;
+    border: 1px solid var(--border-strong);
+    background: var(--panel-raised);
+    box-shadow: var(--shadow);
+    padding: 6px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    transform-origin: top right;
+    animation: pop-in 120ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+  @keyframes pop-in {
+    from { opacity: 0; transform: translateY(-4px) scale(0.98); }
+    to { opacity: 1; transform: translateY(0) scale(1); }
+  }
+  .rq-pop-head {
+    display: flex; align-items: center; gap: 6px;
+    padding: 3px 6px 6px;
+    border-bottom: 1px solid var(--divider);
+    margin-bottom: 3px;
+    font-size: 11px; font-weight: 600; color: var(--text-faint);
+  }
+  .rq-pop-head select {
+    margin-left: auto; font: inherit; font-size: 11px; color: var(--text-dim);
+    background: var(--chip); border: 1px solid var(--border); border-radius: 5px; padding: 1px 4px;
+  }
+  .rq-pop-row {
+    display: flex; align-items: center; gap: 7px;
+    padding: 6px 7px; border-radius: 7px; text-align: left; width: 100%;
+    transition: background-color 120ms;
+  }
+  .rq-pop-row:hover { background: var(--chip); }
+  .rq-pop-row.is-current { background: color-mix(in srgb, var(--queue) 9%, transparent); }
+  .rq-pop-mark {
+    width: 16px; height: 16px; border-radius: 50%; flex: none;
+    display: grid; place-items: center; font-size: 10px; font-weight: 700;
+  }
+  .rq-pop-mark.acquired { background: color-mix(in srgb, var(--running) 16%, transparent); color: var(--running-text); }
+  .rq-pop-mark.queued { background: var(--queue-bg); color: var(--queue-text); }
+  .rq-pop-mark.failed { background: var(--error-bg); color: var(--error-text); }
+  .rq-pop-main {
+    flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px;
+  }
+  .rq-pop-title {
+    font-size: 12px; font-weight: 600; color: var(--text);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .rq-pop-sub { font-size: 10.5px; color: var(--text-dim); }
+  .rq-pop-sub.err { color: var(--error-text); }
+  .rq-pop-time { font-size: 11px; color: var(--text-faint); white-space: nowrap; flex: none; }
+  .rq-retry-btn {
+    flex: none; padding: 3px 7px; border-radius: 5px; font-size: 11px; font-weight: 600;
+    background: var(--error-bg); color: var(--error-text);
+    border: 1px solid color-mix(in srgb, var(--error) 35%, transparent);
+  }
+  .rq-retry-btn:hover { background: var(--error); color: #fff; }
+
+  .side-note {
+    background: var(--col-bg); border: 1px solid var(--border); border-radius: 12px; padding: 16px 18px;
+    display: flex; flex-direction: column; gap: 10px;
+  }
+  .side-note h2 { margin: 0; font-size: 13.5px; }
+  .side-note ul { margin: 0; padding-left: 18px; color: var(--text-dim); font-size: 12.5px; line-height: 1.75; }
+  .side-note b { color: var(--text); }
+  .log {
+    padding: 9px 11px; border-radius: 8px; background: var(--panel); border: 1px solid var(--border);
+    font-size: 12px; color: var(--queue-text);
+  }
+</style>
+</head>
+<body>
+  <div class="topbar">
+    <h1>实测队列 · 贴边轻量浮层原型</h1>
+    <span class="hint">点击左侧任意「实测中 / 第 1 位 / 排队异常 / 2 项排队」试试</span>
+    <span class="spacer"></span>
+    <button type="button" class="tool-btn" id="toggle-multi">切换：多队列</button>
+    <button type="button" class="tool-btn" id="toggle-theme">切换浅色</button>
+  </div>
+
+  <main class="stage">
+    <section class="col">
+      <div class="col-head">
+        <span>进行中</span>
+        <span class="col-count">3</span>
+        <button type="button" class="col-queue-link" data-open="q2">1 项排队 ›</button>
+      </div>
+
+      <div class="card">
+        <div class="card-title">通行证界面ui</div>
+        <div class="card-status"><span class="dot run"></span><span class="status-run">运行中</span><span class="spacer"></span><span>刚刚</span></div>
+        <div class="model-pill"><span class="model-icon">DC</span> Dxx_Codex <strong>GPT-6.3-Astra</strong> 思考 高 ⚡关</div>
+        <div class="card-foot">
+          <span>1 个会话</span>
+          <span class="spacer"></span>
+          <button type="button" class="q-mini acquired" data-open="q1">实测中</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">合成奖励弹窗动效</div>
+        <div class="card-status"><span class="dot"></span><span>进行中</span><span class="spacer"></span><span>4 分钟前</span></div>
+        <div class="model-pill"><span class="model-icon">DC</span> Dxx_Codex <strong>GPT-6.3-Astra</strong> 思考 高 ⚡关</div>
+        <div class="card-foot">
+          <span>1 个会话</span>
+          <span class="spacer"></span>
+          <button type="button" class="q-mini queued" data-open="q2">⏳ 第 1 位</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">背包拖拽边界修复</div>
+        <div class="card-status"><span class="dot"></span><span>空闲</span><span class="spacer"></span><span>6 分钟前</span></div>
+        <div class="model-pill"><span class="model-icon">DC</span> Dxx_Codex <strong>GPT-6.3-Astra</strong> 思考 高 ⚡关</div>
+        <div class="card-foot">
+          <span>1 个会话</span>
+          <span class="spacer"></span>
+          <button type="button" class="q-mini failed" data-open="q3">⚠ 排队异常</button>
+        </div>
+      </div>
+    </section>
+
+    <aside class="side-note">
+      <h2>相比旧弹窗的改变</h2>
+      <ul>
+        <li><b>无全屏遮罩、不居中打断</b>：紧贴点击的按钮展开，点外部或按 Esc 立即收起。</li>
+        <li><b>去掉大标题栏、选中态和底部废话</b>：宽仅 276px，只放队列名 + 任务行。</li>
+        <li><b>点击任务直接打开</b>，不再需要「先点选 → 看底部 → 再操作」。</li>
+        <li><b>异常行内直接「重新排队」</b>，一步完成。</li>
+      </ul>
+      <div class="log" id="log">提示：直接点左侧的「实测中」或「⚠ 排队异常」看浮层效果（默认已展开一个示例）</div>
+    </aside>
+  </main>
+
+  <div class="rq-popover" id="popover" hidden></div>
+
+<script>
+let multiQueue = false;
+let activeQueueKey = "jellybeanunity";
+let currentId = null;
+
+const DATA = {
+  jellybeanunity: [
+    { id: "q1", title: "通行证界面ui", state: "acquired", time: "已用 39 分" },
+    { id: "q2", title: "合成奖励弹窗动效", state: "queued", pos: 1, time: "已等 4 分" },
+    { id: "q3", title: "背包拖拽边界修复", state: "failed", reason: "唤醒超时" }
+  ],
+  "arena-client": [
+    { id: "q4", title: "战斗结算界面适配", state: "acquired", time: "已用 6 分" }
+  ]
+};
+
+const pop = document.getElementById("popover");
+const log = msg => { document.getElementById("log").textContent = msg; };
+
+function closePop() { pop.hidden = true; currentId = null; }
+
+function openPop(anchorEl, targetId) {
+  currentId = targetId;
+  activeQueueKey = "jellybeanunity";
+  renderPop();
+  pop.hidden = false;
+  const r = anchorEl.getBoundingClientRect();
+  const pw = pop.offsetWidth;
+  const ph = pop.offsetHeight;
+  let left = Math.min(window.innerWidth - pw - 12, Math.max(12, r.right - pw));
+  let top = r.bottom + 6;
+  if (top + ph > window.innerHeight - 12) top = Math.max(12, r.top - ph - 6);
+  pop.style.left = left + "px";
+  pop.style.top = top + "px";
+}
+
+function renderPop() {
+  const rows = DATA[activeQueueKey];
+  pop.innerHTML = `
+    <div class="rq-pop-head">
+      <span>实测队列 · ${activeQueueKey}</span>
+      ${multiQueue ? `<select id="q-sel">
+        ${Object.keys(DATA).map(k => `<option value="${k}" ${k === activeQueueKey ? "selected" : ""}>${k}</option>`).join("")}
+      </select>` : ""}
+    </div>
+    ${rows.map(e => `
+      <div class="rq-pop-row${e.id === currentId ? " is-current" : ""}">
+        <button type="button" style="display:flex;align-items:center;gap:7px;flex:1;min-width:0;text-align:left" data-jump="${e.title}">
+          <span class="rq-pop-mark ${e.state}">${e.state === "acquired" ? "●" : e.state === "queued" ? e.pos : "!"}</span>
+          <span class="rq-pop-main">
+            <span class="rq-pop-title">${e.title}</span>
+            ${e.state === "failed" ? `<span class="rq-pop-sub err">${e.reason}</span>` : ""}
+          </span>
+        </button>
+        ${e.state === "failed"
+          ? `<button type="button" class="rq-retry-btn" data-retry="${e.id}">重新排队</button>`
+          : `<span class="rq-pop-time">${e.time}</span>`}
+      </div>
+    `).join("")}
+  `;
+  pop.querySelector("#q-sel")?.addEventListener("change", e => {
+    activeQueueKey = e.target.value;
+    renderPop();
+  });
+  pop.querySelectorAll("[data-jump]").forEach(b => {
+    b.onclick = () => { closePop(); log(`跳转到任务：${b.dataset.jump}`); };
+  });
+  pop.querySelectorAll("[data-retry]").forEach(b => {
+    b.onclick = () => {
+      const item = rows.find(x => x.id === b.dataset.retry);
+      item.state = "queued";
+      item.pos = rows.filter(x => x.state === "queued").length;
+      item.time = "已等 0 秒";
+      delete item.reason;
+      renderPop();
+      log(`「${item.title}」已重新加入队尾（第 ${item.pos} 位）`);
+    };
+  });
+}
+
+document.querySelectorAll("[data-open]").forEach(btn => {
+  btn.addEventListener("click", e => {
+    e.stopPropagation();
+    openPop(btn, btn.dataset.open);
+  });
+});
+document.addEventListener("click", e => { if (!pop.hidden && !pop.contains(e.target)) closePop(); });
+document.addEventListener("keydown", e => { if (e.key === "Escape") closePop(); });
+
+document.getElementById("toggle-theme").onclick = e => {
+  const dark = document.documentElement.getAttribute("data-theme") !== "light";
+  document.documentElement.setAttribute("data-theme", dark ? "light" : "dark");
+  e.target.textContent = dark ? "切换深色" : "切换浅色";
+};
+document.getElementById("toggle-multi").onclick = e => {
+  multiQueue = !multiQueue;
+  e.target.textContent = multiQueue ? "切换：单队列" : "切换：多队列";
+  if (!pop.hidden) renderPop();
+};
+
+// Open once by default on load so the user sees it immediately
+window.addEventListener("load", () => {
+  const first = document.querySelector('[data-open="q1"]');
+  if (first) openPop(first, "q1");
+});
+</script>
+</body>
+</html>

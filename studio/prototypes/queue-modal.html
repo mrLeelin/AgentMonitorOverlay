@@ -1,0 +1,330 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>实测队列 · 宽敞弹窗原型</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; }
+  :root {
+    color-scheme: dark;
+    --font-ui: "Noto Sans SC", "Microsoft YaHei UI", "PingFang SC", system-ui, sans-serif;
+    --bg: #101216;
+    --panel: #1a1d24;
+    --panel-raised: #20242d;
+    --chip: #272c37;
+    --border: rgba(255, 255, 255, 0.09);
+    --border-strong: rgba(255, 255, 255, 0.16);
+    --divider: rgba(255, 255, 255, 0.08);
+    --text: #eef1f6;
+    --text-dim: #9aa3b2;
+    --text-faint: #6f7888;
+    --primary: #52d1d6;
+    --running: #34d399;
+    --running-text: #4ade9a;
+    --queue: #52d1d6;
+    --queue-text: #6ee2e6;
+    --queue-bg: rgba(82, 209, 214, 0.12);
+    --queue-border: rgba(82, 209, 214, 0.28);
+    --error: #f87171;
+    --error-text: #fca5a5;
+    --error-bg: rgba(248, 113, 113, 0.14);
+    --error-border: rgba(248, 113, 113, 0.34);
+    --shadow: 0 24px 64px rgba(0, 0, 0, 0.56), 0 4px 16px rgba(0, 0, 0, 0.32);
+  }
+  [data-theme="light"] {
+    color-scheme: light;
+    --bg: #e9edf3;
+    --panel: #ffffff;
+    --panel-raised: #f6f8fb;
+    --chip: #eceff5;
+    --border: rgba(20, 28, 45, 0.10);
+    --border-strong: rgba(20, 28, 45, 0.18);
+    --divider: rgba(20, 28, 45, 0.08);
+    --text: #181d26;
+    --text-dim: #556072;
+    --text-faint: #7d8799;
+    --primary: #0d8ea3;
+    --running: #059669;
+    --running-text: #047857;
+    --queue: #0d8ea3;
+    --queue-text: #0b7486;
+    --queue-bg: rgba(13, 142, 163, 0.10);
+    --queue-border: rgba(13, 142, 163, 0.26);
+    --error: #dc2626;
+    --error-text: #b91c1c;
+    --error-bg: rgba(220, 38, 38, 0.10);
+    --error-border: rgba(220, 38, 38, 0.28);
+    --shadow: 0 22px 60px rgba(15, 23, 42, 0.18), 0 4px 14px rgba(15, 23, 42, 0.08);
+  }
+  body {
+    margin: 0; min-height: 100vh; background: var(--bg); color: var(--text);
+    font-family: var(--font-ui); font-size: 13px; line-height: 1.5; font-variant-numeric: tabular-nums;
+    display: flex; flex-direction: column;
+  }
+  button { font: inherit; color: inherit; background: none; border: none; padding: 0; cursor: pointer; }
+  .topbar {
+    display: flex; align-items: center; gap: 10px; padding: 12px 24px;
+    border-bottom: 1px solid var(--divider); background: var(--panel);
+  }
+  .topbar h1 { margin: 0; font-size: 14.5px; font-weight: 700; }
+  .topbar .spacer { flex: 1; }
+  .tool-btn {
+    height: 30px; padding: 0 11px; border-radius: 8px; font-size: 12px; font-weight: 500;
+    border: 1px solid var(--border-strong); background: var(--panel-raised); color: var(--text-dim);
+  }
+  .tool-btn:hover { color: var(--text); border-color: var(--primary); }
+
+  .backdrop {
+    flex: 1;
+    display: grid;
+    place-items: center;
+    padding: 32px 20px;
+    background: radial-gradient(circle at 50% 40%, color-mix(in srgb, var(--primary) 8%, transparent), transparent 60%);
+  }
+
+  /* ===== Spacious Modal Dialog (560px) ===== */
+  .modal {
+    width: min(560px, calc(100vw - 32px));
+    border-radius: 16px;
+    border: 1px solid var(--border-strong);
+    background: var(--panel);
+    box-shadow: var(--shadow);
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+  }
+  .modal-head {
+    display: flex; align-items: center; gap: 12px;
+    padding: 18px 20px 14px;
+    border-bottom: 1px solid var(--divider);
+  }
+  .modal-head-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+  .modal-title-row { display: flex; align-items: center; gap: 8px; }
+  .modal-title { font-size: 16px; font-weight: 700; letter-spacing: -0.01em; }
+  .modal-summary { font-size: 12px; color: var(--text-dim); }
+  .close-btn {
+    width: 30px; height: 30px; border-radius: 8px; color: var(--text-dim);
+    display: grid; place-items: center;
+  }
+  .close-btn:hover { background: var(--chip); color: var(--text); }
+
+  /* Tabs for multi-queue */
+  .tabs {
+    display: flex; align-items: center; gap: 6px;
+    padding: 10px 20px 0;
+    border-bottom: 1px solid var(--divider);
+    background: color-mix(in srgb, var(--panel-raised) 55%, var(--panel));
+  }
+  .tab {
+    padding: 7px 12px 9px;
+    font-size: 12.5px; font-weight: 600; color: var(--text-dim);
+    border-bottom: 2px solid transparent;
+    margin-bottom: -1px;
+    display: inline-flex; align-items: center; gap: 6px;
+  }
+  .tab:hover { color: var(--text); }
+  .tab[aria-selected="true"] { color: var(--text); border-bottom-color: var(--primary); }
+  .tab-count {
+    font-size: 11px; padding: 0 6px; height: 18px; border-radius: 999px;
+    background: var(--chip); color: var(--text-dim); display: inline-flex; align-items: center;
+  }
+
+  /* Body */
+  .modal-body {
+    padding: 16px 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    max-height: 58vh;
+    overflow-y: auto;
+  }
+  .row-card {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 12px 14px;
+    border-radius: 11px;
+    border: 1px solid var(--border);
+    background: var(--panel-raised);
+    transition: border-color 140ms;
+  }
+  .row-card[data-state="acquired"] {
+    border-color: color-mix(in srgb, var(--running) 30%, var(--border));
+    background: color-mix(in srgb, var(--running) 5%, var(--panel-raised));
+  }
+  .row-card[data-state="failed"] {
+    border-color: var(--error-border);
+    background: color-mix(in srgb, var(--error) 6%, var(--panel-raised));
+  }
+  .row-card.is-target { box-shadow: 0 0 0 1px color-mix(in srgb, var(--primary) 45%, transparent); }
+
+  .row-badge {
+    width: 28px; height: 28px; border-radius: 8px; flex: none;
+    display: grid; place-items: center; font-size: 12px; font-weight: 700;
+  }
+  .row-card[data-state="acquired"] .row-badge { background: color-mix(in srgb, var(--running) 16%, transparent); color: var(--running-text); }
+  .row-card[data-state="queued"] .row-badge,
+  .row-card[data-state="offered"] .row-badge { background: var(--queue-bg); color: var(--queue-text); }
+  .row-card[data-state="failed"] .row-badge { background: var(--error-bg); color: var(--error-text); }
+
+  .row-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+  .row-title-line { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .row-title {
+    font-size: 13.5px; font-weight: 650; color: var(--text);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .state-tag {
+    flex: none; font-size: 11px; font-weight: 600; padding: 1px 6px; border-radius: 5px;
+  }
+  .row-card[data-state="acquired"] .state-tag { background: color-mix(in srgb, var(--running) 14%, transparent); color: var(--running-text); }
+  .row-card[data-state="queued"] .state-tag,
+  .row-card[data-state="offered"] .state-tag { background: var(--queue-bg); color: var(--queue-text); }
+  .row-card[data-state="failed"] .state-tag { background: var(--error-bg); color: var(--error-text); }
+
+  .row-meta { font-size: 12px; color: var(--text-dim); }
+  .row-meta.err { color: var(--error-text); }
+
+  .row-actions { display: inline-flex; align-items: center; gap: 8px; flex: none; }
+  .btn-retry {
+    height: 28px; padding: 0 11px; border-radius: 7px; font-size: 12px; font-weight: 600;
+    background: var(--text); color: var(--panel);
+  }
+  .btn-retry:hover { opacity: 0.88; }
+  .btn-open {
+    height: 28px; padding: 0 10px; border-radius: 7px; font-size: 12px; font-weight: 500;
+    border: 1px solid var(--border-strong); color: var(--text-dim);
+  }
+  .btn-open:hover { color: var(--text); background: var(--chip); }
+
+  .modal-foot {
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    padding: 12px 20px;
+    border-top: 1px solid var(--divider);
+    background: color-mix(in srgb, var(--panel-raised) 60%, var(--panel));
+    font-size: 12px; color: var(--text-faint);
+  }
+  .log { color: var(--queue-text); font-weight: 500; }
+</style>
+</head>
+<body>
+  <div class="topbar">
+    <h1>实测队列 · 宽敞弹窗原型（仅主窗口看板使用）</h1>
+    <span class="spacer"></span>
+    <button type="button" class="tool-btn" id="toggle-multi">切换：单队列 / 多队列</button>
+    <button type="button" class="tool-btn" id="toggle-theme">切换浅色</button>
+  </div>
+
+  <div class="backdrop">
+    <div class="modal" id="modal"></div>
+  </div>
+
+<script>
+let multi = true;
+let tab = "jellybeanunity";
+let logText = "当前任务结束后会自动唤醒下一位，无需手动操作。";
+
+const QUEUES = {
+  jellybeanunity: [
+    { id: "q1", title: "通行证界面ui", state: "acquired", meta: "已用 39 分 23 秒", target: true },
+    { id: "q2", title: "合成奖励弹窗动效与层级遮挡修复", state: "queued", pos: 1, meta: "已等 4 分 12 秒" },
+    { id: "q3", title: "每日签到入口适配", state: "queued", pos: 2, meta: "已等 1 分 05 秒" },
+    { id: "q4", title: "背包拖拽边界修复", state: "failed", meta: "唤醒超时，已超过 2 分钟 · 重新排队会加入队尾" }
+  ],
+  "arena-client": [
+    { id: "q5", title: "战斗结算界面适配", state: "acquired", meta: "已用 6 分 10 秒" },
+    { id: "q6", title: "匹配倒计时音效同步", state: "offered", meta: "已通知会话，剩余 01:42 确认" }
+  ]
+};
+
+function render() {
+  const keys = multi ? Object.keys(QUEUES) : ["jellybeanunity"];
+  if (!keys.includes(tab)) tab = keys[0];
+  const rows = QUEUES[tab];
+  const running = rows.filter(r => r.state === "acquired" || r.state === "offered").length;
+  const queued = rows.filter(r => r.state === "queued").length;
+  const failed = rows.filter(r => r.state === "failed").length;
+  const parts = [
+    running && `${running} 项实测中`,
+    queued && `${queued} 项排队`,
+    failed && `${failed} 项异常`
+  ].filter(Boolean).join(" · ");
+
+  const stateTag = r => r.state === "acquired" ? "实测中" : r.state === "offered" ? "唤醒中" : r.state === "queued" ? `第 ${r.pos} 位` : "排队异常";
+  const badgeChar = r => r.state === "acquired" ? "●" : r.state === "offered" ? "⚡" : r.state === "queued" ? r.pos : "!";
+
+  document.getElementById("modal").innerHTML = `
+    <div class="modal-head">
+      <div class="modal-head-text">
+        <div class="modal-title-row">
+          <span class="modal-title">实测队列</span>
+          ${!multi ? `<span class="tab-count">${tab}</span>` : ""}
+        </div>
+        <div class="modal-summary">${parts}</div>
+      </div>
+      <button type="button" class="close-btn" id="btn-close" aria-label="关闭">✕</button>
+    </div>
+    ${multi ? `
+      <div class="tabs" role="tablist">
+        ${keys.map(k => `
+          <button type="button" class="tab" role="tab" aria-selected="${k === tab}" data-tab="${k}">
+            <span>${k}</span>
+            <span class="tab-count">${QUEUES[k].length}</span>
+          </button>
+        `).join("")}
+      </div>
+    ` : ""}
+    <div class="modal-body">
+      ${rows.map(r => `
+        <div class="row-card${r.target ? " is-target" : ""}" data-state="${r.state}">
+          <span class="row-badge">${badgeChar(r)}</span>
+          <div class="row-main">
+            <div class="row-title-line">
+              <span class="row-title">${r.title}</span>
+              <span class="state-tag">${stateTag(r)}</span>
+            </div>
+            <div class="row-meta${r.state === "failed" ? " err" : ""}">${r.meta}</div>
+          </div>
+          <div class="row-actions">
+            ${r.state === "failed" ? `<button type="button" class="btn-retry" data-retry="${r.id}">重新排队</button>` : ""}
+            <button type="button" class="btn-open" data-open="${r.title}">打开任务</button>
+          </div>
+        </div>
+      `).join("")}
+    </div>
+    <div class="modal-foot">
+      <span class="${logText.startsWith("已") ? "log" : ""}">${logText}</span>
+      <button type="button" class="btn-open" id="btn-foot-close">关闭</button>
+    </div>
+  `;
+
+  document.querySelectorAll("[data-tab]").forEach(b => {
+    b.onclick = () => { tab = b.dataset.tab; render(); };
+  });
+  document.querySelectorAll("[data-open]").forEach(b => {
+    b.onclick = () => { logText = `已跳转到任务：${b.dataset.open}`; render(); };
+  });
+  document.querySelectorAll("[data-retry]").forEach(b => {
+    b.onclick = () => {
+      const item = rows.find(x => x.id === b.dataset.retry);
+      const maxPos = Math.max(0, ...rows.filter(x => x.state === "queued").map(x => x.pos || 0));
+      item.state = "queued";
+      item.pos = maxPos + 1;
+      item.meta = "已等 0 秒";
+      logText = `已将「${item.title}」重新加入队尾（第 ${item.pos} 位）`;
+      render();
+    };
+  });
+}
+
+document.getElementById("toggle-theme").onclick = e => {
+  const dark = document.documentElement.getAttribute("data-theme") !== "light";
+  document.documentElement.setAttribute("data-theme", dark ? "light" : "dark");
+  e.target.textContent = dark ? "切换深色" : "切换浅色";
+};
+document.getElementById("toggle-multi").onclick = () => { multi = !multi; render(); };
+
+render();
+</script>
+</body>
+</html>
