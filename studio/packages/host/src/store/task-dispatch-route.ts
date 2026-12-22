@@ -14,3 +14,14 @@ export function setTaskDispatchRoute(store: Store, taskId: Id, key: string, decl
   store.setKv(dispatchRouteKey(taskId), key);
   if (declineReason) store.setKv(ROUTE_DECLINE_KEY + taskId, declineReason);
 }
+
+// Store the accepted assignment before the start queue consumes firstMessage. Never include injected
+// agent context, runtime instructions or dependency reports in the local review UI.
+const assignmentKey = (taskId: Id) => `task.assignment:${taskId}`;
+export function saveAssignment(store: Store, taskId: Id, text: string): void {
+  store.setKv(assignmentKey(taskId), text);
+}
+
+export function assignmentOf(store: Store, taskId: Id): string | undefined {
+  return store.getKv(assignmentKey(taskId))?.value;
+}

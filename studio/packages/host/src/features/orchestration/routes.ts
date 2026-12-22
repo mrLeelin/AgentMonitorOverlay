@@ -1,3 +1,4 @@
+import { assignmentOf } from "../../store/task-dispatch-route.js";
 import type { HostService } from "../../service.js";
 import type { SubmissionInput } from "./service.js";
 import { HostError } from "../../core/shared.js";
@@ -28,7 +29,12 @@ export function orchestrationRoutes(service: HostService): Route[] {
         const checks = await bots.verifiedUnityChecks(result.taskId, result.id, report.documentId);
         return checks ? { ...result, planeBotVerification: { ...report, acceptanceChecks: checks } } : result;
       }));
-      return { ...workflow, results, staleResultIds, rootReviewGate: service.orchestration.rootReviewGate(params.id!) };
+      const assignments: Record<string, string> = {};
+      for (const id of new Set(results.map(result => result.taskId))) {
+        const original = assignmentOf(service.store, id);
+        if (original) assignments[id] = original;
+      }
+      return { ...workflow, assignments, results, staleResultIds, rootReviewGate: service.orchestration.rootReviewGate(params.id!) };
     }),
     route("GET /api/tasks/:id/workflow/summary", ({ params, query }) => service.orchestration.workflowSummaryPage(params.id!, { parentTaskId: query.get("parentTaskId") ?? undefined, cursor: query.get("cursor") ?? undefined, limit: optionalInteger(query, "limit") }, {
       waitingFor: (id) => service.taskPlans.waitingFor(id).map((task) => task.id),

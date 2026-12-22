@@ -123,6 +123,9 @@ test("a local lead created from the new-task form dispatches work and delivers i
   await expect(delivery).toHaveAttribute("data-state", "submitted");
   await delivery.locator("summary").first().click();
   await expect(delivery).toContainText("教学验证");
+  const originalRequest = delivery.getByTestId("assignment-history");
+  await originalRequest.locator("summary").click();
+  await expect(originalRequest).toContainText(plan.tasks[0]!.firstMessage);
   await delivery.scrollIntoViewIfNeeded();
   await screenshot(app, "studio", "managed-workflow-submitted", page);
   await settled(soundSession.id);
@@ -139,7 +142,8 @@ test("a local lead created from the new-task form dispatches work and delivers i
   await settled(rootSession.id);
   const rootDelivery = page.getByTestId("workflow-result").filter({ hasText: "投币音效最终交付" });
   await rootDelivery.locator("summary").first().click();
-  await rootDelivery.getByRole("button", { name: "验收通过", exact: true }).click();
+  await page.locator(".workflow-heading").getByText("验收交付").click();
+  await page.getByTestId("root-delivery-modal-accept").click();
   expect(await resultIn(own, root.id, "accepted", 30_000)).toMatchObject({ id: final.id, reviewedBy: "user" });
   expect((await snapshot(own)).sessions.filter((session) => session.taskId === root.id)).toHaveLength(1);
 });

@@ -17,7 +17,7 @@ import { assertPlaneManagedBase, planeManagedScope, usesPlaneLeadTree, usesPlane
 import { keptInPlace, leadHomeInPlace, leadPolicyRoot, usesLeadTree } from "../../store/lead-tree.js";
 import { formatRouteOptions, resolveLeadRoutingGroup, resolveRouteAssignment } from "../config/routing-resolve.js";
 import { setTaskExecutionNetworkAccess, setTaskExecutionPermission, taskExecutionPermission } from "../../store/task-execution-permission.js";
-import { setTaskDispatchRoute } from "../../store/task-dispatch-route.js";
+import { saveAssignment, setTaskDispatchRoute } from "../../store/task-dispatch-route.js";
 import { setTaskOwnership, taskOwnership } from "../../store/task-ownership.js";
 import { leadTurnBusy } from "../../store/lead-turn.js";
 import { grantedLeadSessions } from "../../store/bot-leads.js";
@@ -522,6 +522,7 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "sessions"
             }
           }
           freezeBrief(this.store, created, origin, criteria);
+          if (!plan.planePlanHash) saveAssignment(this.store, created.id, t.firstMessage || this.startInstruction(created));
           if (t.leadBotId) this.appointPlannedLead!(created, t.leadBotId, plan.id, t.key, run);
           else if (t.routeKey) setTaskDispatchRoute(this.store, created.id, t.routeKey, t.routeBotDeclined ? t.holderReason : undefined);
           const holder = holders.get(t.key);

@@ -81,6 +81,9 @@ export function TaskWorkflow({ link, task, tasks, onOpenTask, onReview, planeBot
     {runtimeResults.map((result, index) => { const view = contexts[result.taskId]; const binding = view?.binding; const mismatch = result.contextMismatch || (binding && (!view.validBinding ? "原共同需求归属已失效。" : result.contextBasis?.contextId !== binding.contextId || result.contextBasis?.version !== binding.version ? "实际交付依据与当前任务要求不同。" : ""));
       const inSidebar = index === 0 && reviewInSidebar && reviewTarget;
       const review = planeBot && canUserReview(result) && <UserReview key={result.id} link={link} result={result} mismatch={!!mismatch} planeBot={planeBot} waitingForBot={pendingBot(result)} hint={inSidebar ? reviewHint : undefined} unified={splitDelivery} originalReview={splitDelivery ? originalReview : undefined} onJobChange={onJobChange} />;
+      const original = workflow.assignments?.[result.taskId];
+      const previous = workflow.results.slice(0, workflow.results.indexOf(result)).findLast(r => r.taskId === result.taskId);
+      const revision = previous?.state === "returned" && !previous.withdrawn ? previous.review : undefined;
       const failedUnityRun = unityRun?.resultId === result.id && unityRun.state === "failed";
       const checks = (failedUnityRun ? undefined : result.planeBotVerification?.acceptanceChecks) ?? result.acceptanceChecks;
       const splitEvidence = !!(result.verification.trim() || (!splitDelivery && result.worktrees?.length) || (unityRun?.resultId === result.id && (unityRun.video || unityRun.evidenceFiles?.length)));
@@ -92,6 +95,11 @@ export function TaskWorkflow({ link, task, tasks, onOpenTask, onReview, planeBot
         : undefined;
       return <details key={result.id} open={planeBot && index === 0 ? true : undefined} className="workflow-result" data-testid="workflow-result" data-state={result.state} data-plane-bot={planeBot ? "true" : undefined} data-paired-card={pairedEvidence && index === 0 ? "true" : undefined}>
       <summary><span>{planeBot ? index === 0 ? "交付摘要" : "历史交付" : title(result.taskId)}</span>{!inSidebar && <span className="workflow-state">{pendingBot(result) ? "机器人验收中" : reopenedCompletion(result) ? "重开前的交付" : !result.managerTaskId && result.state === "submitted" ? "待用户审核" : !result.managerTaskId && result.state === "accepted" && result.reviewedBy === "user" ? "用户已验收" : !result.managerTaskId && result.state === "accepted" && !result.reviewedBy ? "历史交付" : result.recheck?.targetResultId ? "依据已更新，待复验" : RESULT_LABEL[result.state]}</span>}</summary>
+      {(original || revision) && <details className="workflow-evidence-record" data-testid="assignment-history">
+        <summary>派工要求{revision ? "与上次退回意见" : ""}</summary>
+        {original && <p className="workflow-text">{original}</p>}
+        {revision && <><strong>上次退回意见</strong><p className="workflow-text">{revision}</p></>}
+      </details>}
       {pairedEvidence ? <div className="workflow-evidence-layout">
         {splitDelivery ? <div className="workflow-evidence-grid workflow-evidence-split" data-paired="true">
           <div className="workflow-evidence-primary">

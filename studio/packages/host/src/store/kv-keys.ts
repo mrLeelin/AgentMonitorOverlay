@@ -60,6 +60,7 @@ export const KV_KEYS: readonly KvKey[] = [
   { key: "task.brief:", scope: "task", owner: "features/bots/task-brief.ts", what: "任务来源、交接摘要及冻结的必须验收项" },
   { key: "task.execution-permission:", scope: "task", owner: "store/task-execution-permission.ts", what: "主控授予执行卡的文件权限" },
   { key: "task.execution-network:", scope: "task", owner: "store/task-execution-permission.ts", what: "Codex 执行卡的联网授权，记录授予它的主控" },
+  { key: "task.assignment:", scope: "task", owner: "store/task-dispatch-route.ts", what: "本地交付详情中的原始派工要求" },
   { key: "task.dispatch-route:", scope: "task", owner: "store/task-dispatch-route.ts", what: "主控派工时选中的路线，交付时记到结果上" },
   { key: "task.route-decline:", scope: "task", owner: "store/task-dispatch-route.ts", what: "派工时主控改用兜底模型的理由" },
   { key: "task.ownership:", scope: "task", owner: "store/task-ownership.ts", what: "主控分配的执行阶段（phase）和允许写入路径（ownedPaths）" },

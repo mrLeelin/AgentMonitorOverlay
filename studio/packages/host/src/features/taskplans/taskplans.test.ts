@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { HostEvent, ModelProfile, Session, Task, Topic, Workspace } from "@amo-studio/protocol";
+import { splitRoleUpdate, type HostEvent, type ModelProfile, type Session, type Task, type Topic, type Workspace } from "@amo-studio/protocol";
 import { removeTempDir } from "@amo-studio/testkit";
 import { amoToolsFor } from "../../mcp/tools.js";
 import { CodexRuntime } from "../../runtime/codex/codex-runtime.js";
@@ -125,6 +125,7 @@ describe("task plans (拆任务提案)", () => {
     await vi.waitFor(() => expect(store.hasWorkInput(session!.id)).toBe(true));
     await service.taskPlans.startReady();
     expect(store.getTask(taskId)?.firstMessage).toBeUndefined();
+    expect(store.getKv(`task.assignment:${taskId}`)?.value).toBe("原始派工内容");
     expect(store.listSessions({ taskId }).map((entry) => entry.id)).toEqual([session!.id]);
     expect(store.listItems(session!.id).filter((item) => item.type === "user").map((item) => item.id)).toEqual([blocked!.id]);
     await vi.waitFor(() => expect(store.getSession(session!.id)?.status).toBe("idle"));
@@ -689,6 +690,7 @@ describe("task plans (拆任务提案)", () => {
     ] }, { deferStart: true });
     expect(plan.tasks.map((t) => t.routeKey)).toEqual(["beh-code", "fallback", undefined]);
     const [dev, other, art] = plan.created!.map(({ taskId }) => taskId) as [string, string, string];
+    expect(store.getKv(`task.assignment:${dev}`)?.value).toBe("开始开发");
     expect(store.getKv(`task.dispatch-route:${dev}`)?.value).toBe("beh-code");
     expect(store.getKv(`task.dispatch-route:${other}`)?.value).toBe("fallback");
     expect(store.getKv(`task.dispatch-route:${art}`)).toBeUndefined();
@@ -1141,7 +1143,7 @@ describe("task plans (拆任务提案)", () => {
     await vi.waitFor(() => {
       const current = service.botLeads.currentTerm(first);
       expect(current?.runState).toBe("idle");
-      expect(store.findItems(current!.sessionId!, "user").some((item) => item.type === "user" && item.text === "组织资源制作")).toBe(true);
+      expect(store.findItems(current!.sessionId!, "user").some((item) => item.type === "user" && splitRoleUpdate(item.text).text === "组织资源制作")).toBe(true);
     });
     expect(seen).toEqual([]);
     service.tasks.updateTask(first, { column: "review" });

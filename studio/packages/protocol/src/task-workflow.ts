@@ -117,6 +117,8 @@ export function reopenedCompletion(result: TaskResult): boolean {
 }
 
 export interface TaskWorkflow {
+  /** Local review only, one accepted instruction per card, shared by its revisions. */
+  assignments?: Record<Id, string>;
   rootReviewGate?: { resultId: Id; blockers: string[]; nextTasks?: Array<{ taskId: Id; title: string }>; continuationIds?: Id[] };
   /** Only populated by the full local workflow endpoint. A stale report still belongs in history. */
   staleResultIds?: Id[];
