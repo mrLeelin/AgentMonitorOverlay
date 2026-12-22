@@ -99,11 +99,9 @@ test("a topic gathers tasks from two projects on its own canvas, and a task can 
 
   await page.getByRole("button", { name: "看板", exact: true }).click();
   await page.getByTestId("task-card").filter({ hasText: "Elite 表补测试" }).click();
-  await page.getByTestId("new-session-toggle").click();
   await page.getByRole("button", { name: "开始新会话" }).click();
-  await expect(page.getByLabel("输入消息")).toHaveText("Elite 表补测试");
-  await page.getByRole("button", { name: "发送", exact: true }).click();
   await expect(page.getByTestId("msg-agent")).toContainText("MOCK: Elite 表补测试", { timeout: 30_000 });
+  await expect(page.getByTestId("msg-user")).toHaveCount(1);
   await page.getByRole("button", { name: "画布", exact: true }).click();
   await expect(cards).toHaveCount(2);
   await expect(cards.filter({ hasText: "Elite 表补测试" })).toContainText("beta");

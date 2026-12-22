@@ -68,34 +68,26 @@
 @media (prefers-reduced-motion: reduce) { .card-runner:not([data-always-animate]) { animation: none; } }
 .card-meta { font-size: var(--fs-cap); color: var(--text-faint); }
 .card.review-unseen { border-left: 3px solid var(--attention); padding-left: 12px; }
-.card-footer { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.card-heading { display: flex; align-items: flex-start; gap: 8px 14px; flex-wrap: wrap; container-type: inline-size; }
-.card-heading .card-title { flex: 1 1 6em; min-width: 0; }
+.card-footer { display: flex; align-items: center; gap: 6px 8px; flex-wrap: wrap; }
 .card button.card-title { border: 0; background: none; padding: 0; text-align: left; color: inherit; cursor: pointer; }
-.card-bots, .card-participants { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; font: inherit; font-size: var(--fs-cap); white-space: nowrap; cursor: pointer; interest-delay: 150ms 260ms; }
+.card-bots, .card-participants { display: inline-flex; align-items: center; gap: 4px; font: inherit; font-size: var(--fs-cap); white-space: nowrap; cursor: pointer; interest-delay: 150ms 260ms; }
 .card-bots {
-  min-width: 0; max-width: min(100%, max(116px, 46%)); margin-block: -3px; padding: 2px;
-  border-radius: 999px; border: 1px solid color-mix(in srgb, var(--bot-tone) 20%, transparent);
-  background: color-mix(in srgb, var(--bot-tone) 10%, var(--panel)); color: var(--text);
+  min-width: 0; max-width: 100%; padding: 1px 4px 1px 2px; border: 0; border-radius: 5px;
+  background: transparent; color: var(--text-dim);
 }
 :is(.card-bots, .card-bot-role)[data-role="负责"] { --bot-tone: light-dark(#2857a1, #a0c4ff); }
 :is(.card-bots, .card-bot-role)[data-role="协作"] { --bot-tone: light-dark(#14695f, #75ddc6); }
 .card-bot-role {
-  display: inline-grid; place-items: center; flex: none; width: 20px; height: 20px; border-radius: 50%;
-  background: var(--bot-tone); color: light-dark(#fff, #151a23);
+  display: inline-grid; place-items: center; flex: none; color: var(--bot-tone);
 }
-.card-bot-name { max-width: 9em; overflow: hidden; text-overflow: ellipsis; font-weight: 550; }
-@container (max-width: 218px) {
-  .card-heading .card-title { flex-basis: 100%; }
-  .card-bots { max-width: 100%; margin: 0; }
-}
+.card-bot-name { max-width: 11em; overflow: hidden; text-overflow: ellipsis; font-weight: 500; color: var(--text); }
 .card-participants { border: none; background: none; padding: 0; color: var(--text-dim); border-radius: var(--r-s); }
-.card-bots:hover { border-color: var(--bot-tone); }
+.card-bots:hover { background: color-mix(in srgb, var(--bot-tone) 12%, transparent); }
 .card-participants:hover { color: var(--text); }
-.card-bot-stack { display: inline-flex; align-items: center; padding-left: 5px; }
-.card-bot-stack > * { margin-left: -5px; box-shadow: 0 0 0 2px var(--panel); }
+.card-bot-stack { display: inline-flex; align-items: center; padding-left: 4px; }
+.card-bot-stack > * { margin-left: -4px; box-shadow: 0 0 0 1.5px var(--panel); }
 .card-bot-more { font-size: 11px; font-variant-numeric: tabular-nums; }
-.card-bot-stack .card-bot-more { line-height: 19px; min-width: 19px; padding-inline: 2px; border-radius: 999px; background: var(--chip); }
+.card-bot-stack .card-bot-more { line-height: 16px; min-width: 16px; padding-inline: 2px; border-radius: 999px; background: var(--chip); }
 .card-bot-list {
   position: fixed; inset: auto; position-area: bottom span-left; justify-self: end; align-self: start;
   position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline; margin: 6px 0;
@@ -106,6 +98,8 @@
 .card-bot-row > :last-child { display: inline-flex; gap: 5px; align-items: center; margin-left: auto; flex: none; font-size: var(--fs-cap); color: var(--text-dim); }
 .card-review-unseen { margin-left: auto; display: inline-flex; align-items: center; gap: 5px; padding: 2px 7px; border-radius: var(--r-btn); background: var(--attention-bg); color: var(--attention); font-size: var(--fs-cap); font-weight: 600; white-space: nowrap; }
 .card-review-unseen .dot { width: 5px; height: 5px; background: currentColor; }
+.card-gorilla-link { flex: none; display: inline-flex; align-items: center; gap: 3px; padding: 1px 7px; border-radius: 999px; border: 1px solid color-mix(in srgb, var(--primary) 42%, var(--border)); background: color-mix(in srgb, var(--primary) 10%, transparent); color: var(--primary); font-size: 11px; font-weight: 500; line-height: 1.5; white-space: nowrap; cursor: pointer; transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease; }
+.card-gorilla-link:hover { background: var(--primary); color: var(--on-primary, #ffffff); border-color: var(--primary); }
 /* 等待前置 (2026-11-17): a task not started whose prerequisites are not finished — information, not an alarm. */
 .card-waiting { font-size: 12px; color: var(--text-dim); overflow-wrap: anywhere; }
 /* 归属行 (2026-10-19): 「专题 › 项目」 above the title — the topic in the accent with the left column's bookmark, the

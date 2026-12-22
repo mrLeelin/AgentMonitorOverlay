@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type DragEvent, type MouseEvent } from "react";
 import { Users, Zap } from "lucide-react";
-import { TASK_COLUMNS, taskProject, type ModelProfile, type ProfileChoices, type Session, type StudioBot, type Task, type TaskColumn, type Topic, type Workspace } from "@amo-studio/protocol";
-import { HostApiError, type HostLink } from "../host/client.js";
+import { QueueCount, QueueDialog, QueueStatus, useQueuePopup, useResourceQueues } from "../resources/ResourceQueue.js";
+import type { ResourceQueueEntry } from "@amo-studio/protocol";
+import { TASK_COLUMNS, taskProject, type GorillaBoardReference, type ModelProfile, type ProfileChoices, type Session, type StudioBot, type Task, type TaskColumn, type Topic, type Workspace } from "@amo-studio/protocol";
+import { call, HostApiError, type HostLink } from "../host/client.js";
 import { copyStatus, type CopyStatus } from "../remote/remote.js";
 import { COLUMN_NAMES, relativeTime, SESSION_LOOK, taskSessions, taskStatus } from "../lib/status.js";
 import { ArchiveIcon } from "../task/Archived.js";
@@ -61,6 +63,7 @@ export function topicGroups(cards: readonly Task[], topics: readonly Topic[]): A
 
 interface BoardProps {
   botsEnabled: boolean;
+  teamTasksEnabled?: boolean;
   tasks: readonly Task[];
   sessions: readonly Session[];
   workspaces: readonly Workspace[];
@@ -68,6 +71,7 @@ interface BoardProps {
   profiles: readonly ModelProfile[];
   scope: Scope;
   onOpen(task: Task, sessionId?: string): void;
+  onOpenGorillaOriginal?(reference: GorillaBoardReference): void;
   onOpenCanvas?(task: Task): void;
   onNew?(column: "todo" | "doing"): void;
   /** A card dropped on another column (the person moves cards; agents never do). */
@@ -87,10 +91,22 @@ type CardMove = { column: TaskColumn; updatedAt: string; saved?: Task };
 const topicGroupKey = (column: TaskColumn, topicId?: string | null) => `${column}:${topicId ?? ""}`;
 
 /** Four columns; the person moves cards (drag a card onto another column), agents never do. */
-export function Board({ tasks, sessions, workspaces, topics, profiles, botsEnabled, scope, onOpen, onOpenCanvas, onNew, onMove, mail, decisions, checklist, onArchive, link }: BoardProps) {
+export function Board({ tasks, sessions, workspaces, topics, profiles, botsEnabled, teamTasksEnabled = false, scope, onOpen, onOpenGorillaOriginal, onOpenCanvas, onNew, onMove, mail, decisions, checklist, onArchive, link }: BoardProps) {
   const bots = useBots(link, botsEnabled);
   const botsById = useMemo(() => new Map(bots.map(bot => [bot.id, bot])), [bots]);
+  const [gorillaRefs, setGorillaRefs] = useState<Record<string, GorillaBoardReference>>({});
+  useEffect(() => {
+    if (!teamTasksEnabled) { setGorillaRefs({}); return; }
+    let live = true;
+    void call(link, "GET /api/team-board/local/references").then(
+      (value) => { if (live) setGorillaRefs(value); },
+      () => undefined,
+    );
+    return () => { live = false; };
+  }, [link, teamTasksEnabled, tasks.length]);
   const prerequisites = usePrerequisites(link);
+  const queues = useResourceQueues(link);
+  const popup = useQueuePopup();
   const [moves, setMoves] = useState<ReadonlyMap<string, CardMove>>(new Map());
   // The PATCH response and the live task update travel separately. Keep the saved position until the board catches up.
   useEffect(() => {
@@ -223,6 +239,8 @@ export function Board({ tasks, sessions, workspaces, topics, profiles, botsEnabl
     const leadSummary = foldLeads ? (leadSummaries.get(task.id) ?? null) : null;
     const content = <TaskCard
       key={task.id}
+      resources={queues.entries.filter(e => e.taskId === task.id || leadSummary?.hiddenIds.has(e.taskId))}
+      onQueue={popup.open}
       task={task}
       botsById={botsById}
       sessions={taskSessions(task, sessions)}
@@ -268,6 +286,8 @@ export function Board({ tasks, sessions, workspaces, topics, profiles, botsEnabl
       mail={mail?.get(task.id) ?? 0}
       decisions={decisions?.get(task.id) ?? 0}
       {...(checklist?.get(task.id) ? { checklist: checklist.get(task.id)! } : {})}
+      gorillaRef={teamTasksEnabled && !task.remote ? gorillaRefs[task.id] : undefined}
+      onOpenGorillaOriginal={onOpenGorillaOriginal}
     />;
     const isCommandOpen = leadModal?.id === task.id;
     const isCommandRecalled = recalledLeadId === task.id;
@@ -336,6 +356,7 @@ export function Board({ tasks, sessions, workspaces, topics, profiles, botsEnabl
             <div className="column-head">
               <span className="column-name">{COLUMN_NAMES[col]}</span>
               <span className="column-count">{cards.length}</span>
+              {col === "doing" && <QueueCount entries={queues.waiting.filter(e => visible.some(t => t.column === col && t.id === e.taskId))} open={popup.open}/>}
               {onNew && (col === "todo" || col === "doing") && (
                 <button type="button" className="bar-btn column-new" aria-label={`${COLUMN_NAMES[col]}：新建任务`} title="新建任务" onClick={() => onNew(col)}>
                   <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10" /></svg>
@@ -387,6 +408,7 @@ export function Board({ tasks, sessions, workspaces, topics, profiles, botsEnabl
           </div>
         );
       })}
+      {popup.target && <QueueDialog target={popup.target} entries={queues.entries} link={link} close={popup.close} reload={queues.reload} onOpenTask={e => { const t = tasks.find(x => x.id === e.taskId); if (t) onOpen(t); }}/>}
       {reviewTask && <BoardDelivery key={reviewTask.id} profiles={profiles} workspaces={workspaces} link={link} task={reviewTask} tasks={tasks} onOpen={onOpen} onClose={() => setReviewId(undefined)} />}
       {activeLeadSummary && leadModal && (
         <LeadCommandModal
@@ -437,7 +459,7 @@ function rosterTrigger(panelId: string) {
 
 function BotRoleIcon({ role }: { role: CardTeam["role"] }) {
   const Icon = role === "负责" ? Zap : Users;
-  return <span className="card-bot-role" data-role={role} aria-hidden="true"><Icon size={13} strokeWidth={2.2} /></span>;
+  return <span className="card-bot-role" data-role={role} aria-hidden="true"><Icon size={11} strokeWidth={2.2} /></span>;
 }
 
 function CardBots({ team, panelId }: { team: CardTeam; panelId: string }) {
@@ -446,7 +468,7 @@ function CardBots({ team, panelId }: { team: CardTeam; panelId: string }) {
   return <>
     <button type="button" className="card-bots" data-role={role} data-testid="card-bots" {...rosterTrigger(panelId)}
       aria-label={`查看任务机器人，${detail}`}>
-      <BotAvatar name={primary.name} avatar={primary.avatar} size={20} />
+      <BotAvatar name={primary.name} avatar={primary.avatar} size={16} />
       <span className="card-bot-name">{primary.name}</span>
       {!owner && members.length > 1 && <span className="card-bot-more">+{members.length - 1}</span>}
       <BotRoleIcon role={role} />
@@ -466,6 +488,7 @@ function CardBots({ team, panelId }: { team: CardTeam; panelId: string }) {
 }
 
 function TaskCard({
+  resources, onQueue,
   task,
   botsById,
   sessions,
@@ -487,7 +510,11 @@ function TaskCard({
   leadSummary = null,
   onReview,
   onOpenLeadModal,
+  gorillaRef,
+  onOpenGorillaOriginal,
 }: {
+  resources: ResourceQueueEntry[];
+  onQueue(entry: ResourceQueueEntry): void;
   task: Task;
   botsById: ReadonlyMap<string, StudioBot>;
   sessions: Session[];
@@ -512,6 +539,8 @@ function TaskCard({
   leadSummary?: RootLeadSummary | null;
   onReview(): void;
   onOpenLeadModal(sourceRect: RectBox | null): void;
+  gorillaRef?: GorillaBoardReference;
+  onOpenGorillaOriginal?(reference: GorillaBoardReference): void;
 }) {
   const status = taskStatus(sessions);
   const unseen = useReviewUnseen(task);
@@ -547,7 +576,7 @@ function TaskCard({
   const model = <TaskModels sessions={sessions} profiles={profiles} choices={choices} planned={task.plannedModel} />;
   // 名单和指挥舱有各自的按钮，避免把按钮嵌进整张卡的打开按钮。
   const pendingReport = task.column === "review" && (task.finalDelivery?.pendingId || task.finalDelivery?.reopenedId);
-  const Card = leadSummary || team || pendingReport ? "div" : "button";
+  const Card = leadSummary || team || pendingReport || resources.length || (gorillaRef && onOpenGorillaOriginal) ? "div" : "button";
   const Title = Card === "div" ? "button" : "span";
   const taskButton = { type: "button", "aria-pressed": selected } as const;
   const title = (
@@ -610,12 +639,7 @@ function TaskCard({
           )}
         </span>
       )}
-      {team ? (
-        <span className="card-heading">
-          {title}
-          <CardBots team={team} panelId={panelId} />
-        </span>
-      ) : title}
+      {title}
       <span className="card-status">
         {leadSummary ? (
           <>
@@ -713,6 +737,21 @@ function TaskCard({
         {inlineModel && model}
         {(!leadSummary || !pendingReport) && <span className="card-meta">{leadSummary ? `挂靠 ${leadSummary.counts.total} 张执行卡` : meta}</span>}
         {unseen && <span className="card-review-unseen" data-testid="card-review-unseen" title="进入待审阅后还未打开过，点击任务查看后消失"><span className="dot" aria-hidden="true" />未查看</span>}
+        {gorillaRef && onOpenGorillaOriginal && (
+          <button
+            type="button"
+            className="card-gorilla-link"
+            data-testid="card-gorilla-link"
+            title={gorillaRef.title ? `查看绑定的猩球原单：${gorillaRef.key ? `${gorillaRef.key} ` : ""}${gorillaRef.title}` : "查看绑定的猩球原单"}
+            onClick={(event) => {
+              event.stopPropagation();
+              onOpenGorillaOriginal(gorillaRef);
+            }}
+          >
+            <span>猩球{gorillaRef.key ? ` ${gorillaRef.key}` : "原单"}</span>
+            <span aria-hidden="true">↗</span>
+          </button>
+        )}
         {leadSummary && (
           <button type="button" className="lead-open-hint" aria-haspopup="dialog" onClick={(event) => {
             event.stopPropagation();
@@ -720,16 +759,18 @@ function TaskCard({
             onOpenLeadModal(rectFromDom(cardEl));
           }}>打开指挥舱 <span aria-hidden="true">→</span></button>
         )}
+        {team && <CardBots team={team} panelId={panelId} />}
         {team?.owner && team.members.length > 0 && (
           <button type="button" className="card-participants" data-testid="card-participants" {...rosterTrigger(panelId)}
             aria-label={`查看 ${team.members.length} 位协作机器人`}>
             <BotRoleIcon role="协作" />
             <span className="card-bot-stack">
-              {team.members.slice(0, 3).map(bot => <BotAvatar key={bot.id} name={bot.name} avatar={bot.avatar} size={19} />)}
+              {team.members.slice(0, 3).map(bot => <BotAvatar key={bot.id} name={bot.name} avatar={bot.avatar} size={16} />)}
               {team.members.length > 3 && <span className="card-bot-more">+{team.members.length - 3}</span>}
             </span>
           </button>
         )}
+        {resources.length > 0 && <QueueStatus entries={resources} open={onQueue}/>}
       </span>
       {asks && (
         <span className="card-asks" data-testid="card-asks">

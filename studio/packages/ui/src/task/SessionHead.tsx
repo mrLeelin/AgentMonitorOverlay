@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { ModelProfile, Session } from "@amo-studio/protocol";
+import type { GorillaBoardReference, ModelProfile, Session } from "@amo-studio/protocol";
 import { HostApiError, type HostLink } from "../host/client.js";
 import { openMarks } from "../marks/open.js";
 import { CopyId } from "../lib/CopyId.js";
@@ -47,6 +47,8 @@ export function SessionHead({
   onArchive,
   onError,
   onBindTodo,
+  gorillaRef,
+  onOpenGorillaOriginal,
 }: {
   link: HostLink;
   session: Session;
@@ -76,6 +78,9 @@ export function SessionHead({
   onError(text: string): void;
   /** 绑定到待办 (问题 #10): absent where it cannot be done (a plain browser, a remote task's copy). */
   onBindTodo?(): void;
+  /** Bound Gorilla original card (2026-12-22): quick jump right next to session short id. */
+  gorillaRef?: GorillaBoardReference | null;
+  onOpenGorillaOriginal?(reference: GorillaBoardReference): void;
 }) {
   const [sessionMenu, setSessionMenu] = useState<Anchor | null>(null);
   const [switcherMenu, setSwitcherMenu] = useState<{ at: Anchor; trigger: HTMLButtonElement } | null>(null);
@@ -128,6 +133,21 @@ export function SessionHead({
         {badge && <> · 思考 {badge.effort} · Fast {badge.fast}</>}
       </span>
       <CopyId id={session.id} label="会话" className="thread-id" testId="session-id" />
+      {gorillaRef && onOpenGorillaOriginal && (
+        <button
+          type="button"
+          className="thread-gorilla-link"
+          title={gorillaRef.title ? `查看绑定的猩球原单：${gorillaRef.key ? `${gorillaRef.key} ` : ""}${gorillaRef.title}` : "查看绑定的猩球原单"}
+          onClick={() => onOpenGorillaOriginal(gorillaRef)}
+          data-testid="session-gorilla-link"
+        >
+          <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <rect x="2.5" y="2.5" width="11" height="11" rx="2" />
+            <path d="M6 6h4v4M10 6l-4.5 4.5" />
+          </svg>
+          <span>猩球{gorillaRef.key ? ` ${gorillaRef.key}` : "原单"}</span>
+        </button>
+      )}
       {session.cwd && !remote && <span className="thread-model" title={session.cwd} data-testid="session-worktree">独立工作目录</span>}
       {/* 仅工作台 is the usual case and says nothing; the other writers matter. */}
       {writer && !session.archivedAt && session.writer !== "workbench" && (

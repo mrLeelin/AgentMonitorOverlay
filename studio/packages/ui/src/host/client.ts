@@ -1,4 +1,4 @@
-import type { GorillaCardSelection, HostErrorBody, HostRoute, RouteRequest, RouteResponse, StateSnapshot } from "@amo-studio/protocol";
+import type { GorillaCardBinding, GorillaCardSelection, HostErrorBody, HostRoute, RouteRequest, RouteResponse, StateSnapshot } from "@amo-studio/protocol";
 import type { UpdateAction, ReleaseCatalog, ReleaseJob, ReleaseLogPart, ReleasePreview, ReleaseRequest, VersionStatus } from "../../../app/src/version-view.js";
 import type { OutcomeReferenceRequest, OutcomeWindowTarget } from "@amo-studio/protocol";
 
@@ -59,11 +59,15 @@ declare global {
         reload(id: string): void;
         hide(id: string): void;
         clearCard?(id: string): void;
+        setBindings?(id: string, bindings: Record<string, GorillaCardBinding[]>): void;
+        dispatchCard?(id: string, itemId: string, action: "dispatch" | "todo"): void;
         onSignInClosed(cb: () => void): () => void;
         onViewError(cb: (id: string) => void): () => void;
         onHelp(cb: () => void): () => void;
         onCardDispatch(cb: (id: string, card: GorillaCardSelection, action: "dispatch" | "todo") => void): () => void;
         onCardError(cb: (id: string, error: string) => void): () => void;
+        onOpenTask?(cb: (id: string, taskId: string, projectId: string, itemId: string) => void): () => void;
+        onActiveCard?(cb: (id: string, active: { projectId: string; itemId: string } | null) => void): () => void;
         assignCard(itemId: string, robotId: string): Promise<void>;
       };
       /** The workbench window's icon (taskbar): one of 「AMO 娘」's faces by file name (focus/mascot.ts), or null for the app's. */

@@ -1,11 +1,28 @@
-.gorilla-board.tb-panel { display: flex; flex: 1 1 auto; flex-direction: column; min-width: 0; min-height: 0; padding: 18px 16px 12px; border: 0; gap: 10px; }
-.gorilla-board .tb-head { margin: 0; gap: 10px; }
-.gorilla-board .tb-head h2 { font-size: 18px; }
+.gorilla-board.tb-panel { display: flex; flex: 1 1 auto; flex-direction: column; min-width: 0; min-height: 0; padding: 0; border: 0; gap: 0; background: var(--bg); }
+.gorilla-board .gorilla-board-head { flex: none; min-height: 44px; margin: 0; padding: 7px 16px; gap: 12px; border-bottom: 1px solid var(--border); background: var(--bg-header); }
+.gorilla-board .gorilla-board-head h2 { font-size: 14px; font-weight: 600; line-height: 1.4; color: var(--text); letter-spacing: 0.01em; }
+.gorilla-board .gorilla-head-btn { display: inline-flex; align-items: center; gap: 6px; }
+.gorilla-board .gorilla-head-btn svg { flex: none; color: var(--text-dim); }
+.gorilla-board .gorilla-head-btn:hover:not(:disabled) svg { color: var(--text); }
+.gorilla-status { padding: 12px 16px; color: var(--text-dim); font-size: var(--fs-sm); }
+.gorilla-board-error { margin: 12px 16px 0; font-size: var(--fs-sm); }
+.gorilla-link-bar { flex: none; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; padding: 7px 16px; border-bottom: 1px solid var(--border); background: color-mix(in srgb, var(--primary) 8%, var(--panel)); font-size: var(--fs-cap); }
+.gorilla-link-bar-info { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; flex: 1 1 280px; }
+.gorilla-link-bar-muted { color: var(--text-dim); white-space: nowrap; }
+.gorilla-link-bar-title { color: var(--text); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 420px; }
+.gorilla-link-bar-status { flex: none; padding: 1px 7px; border-radius: 999px; font-size: 11px; font-weight: 500; border: 1px solid var(--border); background: var(--panel); color: var(--text-dim); }
+.gorilla-link-bar-status[data-tone="doing"] { color: var(--primary); border-color: color-mix(in srgb, var(--primary) 40%, transparent); background: color-mix(in srgb, var(--primary) 12%, var(--panel)); }
+.gorilla-link-bar-status[data-tone="review"] { color: var(--attention); border-color: color-mix(in srgb, var(--attention) 42%, transparent); background: var(--attention-bg); }
+.gorilla-link-bar-status[data-tone="done"] { color: var(--running-text); border-color: color-mix(in srgb, var(--running) 38%, transparent); background: color-mix(in srgb, var(--running) 12%, var(--panel)); }
+.gorilla-link-bar-chips { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
+.gorilla-link-chip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 9px; border-radius: 999px; border: 1px solid color-mix(in srgb, var(--primary) 40%, var(--border)); background: var(--panel); color: var(--primary); font-size: 12px; font-weight: 500; cursor: pointer; transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease; }
+.gorilla-link-chip:hover { background: var(--primary); color: var(--on-primary, #ffffff); border-color: var(--primary); }
+.gorilla-link-bar-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; flex: none; }
 .gorilla-native-region { flex: 1; min-height: 0; min-width: 0; }
-.gorilla-actions { flex-wrap: wrap; }
-.gorilla-connect { max-width: 480px; padding: 18px; border: 1px solid var(--tb-line); border-radius: var(--r-m, 8px); }
-.gorilla-connect p { line-height: 1.55; color: var(--tb-muted); }
-.gorilla-connect > .tb-button { margin-top: 12px; }
+.gorilla-actions { flex-wrap: wrap; gap: 8px; }
+.gorilla-connect { max-width: 480px; margin: 20px 16px; padding: 18px 20px; border: 1px solid var(--border); border-radius: var(--r-l, 10px); background: var(--panel); }
+.gorilla-connect p { line-height: 1.55; color: var(--text-dim); font-size: var(--fs-sm); }
+.gorilla-connect > :is(.tb-button, .btn-primary) { margin-top: 14px; }
 .gorilla-reference { display: grid; justify-items: start; gap: 6px; min-width: 0; padding: 8px; border: 1px solid var(--tb-line); border-radius: var(--r-m, 7px); }
 .gorilla-reference span { overflow-wrap: anywhere; }
 .gorilla-todo-source { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; font-size: var(--fs-body); font-weight: 600; }

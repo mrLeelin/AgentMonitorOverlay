@@ -1,4 +1,4 @@
-import { ATTACHMENT_MIMES, GORILLA_SOURCE_PREFIX, gorillaProjectFromSource, type DecisionRequest, type PlaneBotOriginalArchiveReason, type PlaneContextQuery, type PlaneTaskReference, type PlaneWorkItemDetail } from "@amo-studio/protocol";
+import { ATTACHMENT_MIMES, GORILLA_SOURCE_PREFIX, gorillaProjectFromSource, type DecisionRequest, type GorillaBoardReference, type GorillaCardBinding, type PlaneBotOriginalArchiveReason, type PlaneContextQuery, type PlaneTaskReference, type PlaneWorkItemDetail } from "@amo-studio/protocol";
 import { DEFAULT_BOARD_REPLIES, GORILLA_ITEM_ID_PATTERN, GORILLA_PROJECT_ID_PATTERN, MAX_ATTACHMENT_BYTES, TASK_DESCRIPTION_MAX, gorillaBoardSource } from "@amo-studio/protocol";
 import { z } from "zod";
 import type { FeatureHost } from "../../core/feature.js";
@@ -167,6 +167,95 @@ export class TeamBoardHost {
     if (!link || !project) return null;
     const context = link.plane_context ? JSON.parse(link.plane_context) as PlaneContext : undefined;
     return { ...context, url: gorillaCardUrl(project, link.ticket_id) };
+  }
+
+  /** Batch read all Gorilla original references keyed by local taskId for board cards (2026-12-22). */
+  localReferences(): Record<string, GorillaBoardReference> {
+    const rows = this.host.store.db.prepare("SELECT task_id, server, ticket_id, plane_context FROM local_team_board_links WHERE server LIKE ?")
+      .all(`${GORILLA_SOURCE_PREFIX}%`) as Array<Pick<Link, "task_id" | "server" | "ticket_id" | "plane_context">>;
+    const result: Record<string, GorillaBoardReference> = {};
+    for (const row of rows) {
+      const projectId = gorillaProjectFromSource(row.server);
+      if (!projectId || !GORILLA_ITEM_ID_PATTERN.test(row.ticket_id)) continue;
+      let context: PlaneContext | undefined;
+      try { context = row.plane_context ? JSON.parse(row.plane_context) as PlaneContext : undefined; } catch { context = undefined; }
+      result[row.task_id] = {
+        projectId,
+        projectName: "",
+        itemId: row.ticket_id,
+        key: context?.number ?? "",
+        title: context?.title ?? "",
+      };
+    }
+    return result;
+  }
+
+  /** Query local tasks bound to Gorilla cards, grouped by Gorilla itemId (2026-12-22). */
+  gorillaLinks(filter?: { projectId?: string | null; itemId?: string | null }): Record<string, GorillaCardBinding[]> {
+    const projectIdFilter = filter?.projectId?.trim() || undefined;
+    const itemIdFilter = filter?.itemId?.trim() || undefined;
+    if (projectIdFilter && !GORILLA_PROJECT_ID_PATTERN.test(projectIdFilter)) return {};
+    if (itemIdFilter && !GORILLA_ITEM_ID_PATTERN.test(itemIdFilter)) return {};
+    const where = ["server LIKE ?"];
+    const params: string[] = [projectIdFilter ? gorillaBoardSource(projectIdFilter) : `${GORILLA_SOURCE_PREFIX}%`];
+    if (itemIdFilter) {
+      where.push("ticket_id = ?");
+      params.push(itemIdFilter);
+    }
+    const rows = this.host.store.db.prepare(`SELECT task_id, server, account, ticket_id FROM local_team_board_links WHERE ${where.join(" AND ")}`)
+      .all(...params) as Array<Pick<Link, "task_id" | "server" | "account" | "ticket_id">>;
+    if (!rows.length) return {};
+    const workspaces = new Map(this.host.store.listWorkspaces().map((w) => [w.id, w]));
+    const topics = new Map(this.host.store.listTopics().map((t) => [t.id, t]));
+    const bots = new Map<string, string>();
+    for (const row of this.host.store.db.prepare("SELECT id, data FROM studio_bots").all() as Array<{ id: string; data: string }>) {
+      try {
+        const parsed = JSON.parse(row.data) as { name?: string };
+        if (typeof parsed.name === "string" && parsed.name) bots.set(row.id, parsed.name);
+      } catch { /* ignore malformed bot row */ }
+    }
+    const byItem = new Map<string, Array<{ binding: GorillaCardBinding; updatedAt: string }>>();
+    for (const row of rows) {
+      const projectId = gorillaProjectFromSource(row.server);
+      if (!projectId || !GORILLA_ITEM_ID_PATTERN.test(row.ticket_id)) continue;
+      const task = this.host.store.getTask(row.task_id);
+      if (!task || task.remote) continue;
+      const topic = task.topicId ? topics.get(task.topicId) : undefined;
+      const workspace = task.workspaceId ? workspaces.get(task.workspaceId) : undefined;
+      const scopeKind = topic ? "topic" : (workspace && !workspace.builtin ? "workspace" : "none");
+      const scopeName = topic ? topic.title : (workspace && !workspace.builtin ? workspace.name : "公共空间");
+      const botId = task.holderBot?.id ?? task.botId;
+      const botName = botId ? (bots.get(botId) ?? task.holderBot?.name) : undefined;
+      const binding: GorillaCardBinding = {
+        taskId: task.id,
+        projectId,
+        itemId: row.ticket_id,
+        title: task.title || task.firstMessage || "未命名任务",
+        column: task.column,
+        archivedAt: task.archivedAt ?? null,
+        kind: row.account ? "bot" : "todo",
+        scopeKind,
+        scopeName,
+        ...(workspace && !workspace.builtin ? { workspaceId: workspace.id } : {}),
+        ...(topic ? { topicId: topic.id } : {}),
+        ...(botId ? { botId } : {}),
+        ...(botName ? { botName } : {}),
+      };
+      const list = byItem.get(row.ticket_id) ?? [];
+      list.push({ binding, updatedAt: task.updatedAt });
+      byItem.set(row.ticket_id, list);
+    }
+    const result: Record<string, GorillaCardBinding[]> = {};
+    for (const [itemId, entries] of byItem) {
+      entries.sort((a, b) => {
+        const aArchived = a.binding.archivedAt ? 1 : 0;
+        const bArchived = b.binding.archivedAt ? 1 : 0;
+        if (aArchived !== bArchived) return aArchived - bArchived;
+        return b.updatedAt.localeCompare(a.updatedAt);
+      });
+      result[itemId] = entries.map((e) => e.binding);
+    }
+    return result;
   }
 
   contextInstruction(taskId: string): string {

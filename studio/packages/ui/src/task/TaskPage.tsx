@@ -76,7 +76,7 @@ import { usePrerequisites, waitingTitles, WAITING_HINT } from "./prerequisites.j
 import { ConfirmDialog } from "../lib/ConfirmDialog.js";
 import { decisionNeedsPerson } from "../focus/managedAttention.js";
 import { useMarkReviewSeen } from "../board/reviewSeen.js";
-import { LocalTeamBoardTask } from "../teamtasks/StudioTeamBoard.js";
+import { LocalTeamBoardTask, parseGorillaReference } from "../teamtasks/StudioTeamBoard.js";
 import { LocalGorillaTask } from "../teamtasks/LocalGorillaTask.js";
 import { PlaneBotTaskAction, usePlaneBotJob } from "../teamtasks/PlaneBot.js";
 import { planeBotNeedsAttention } from "../teamtasks/planeBotAttention.js";
@@ -138,6 +138,10 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
   const executorBot = executor && bots.find((bot) => bot.id === executor.id);
   useMarkReviewSeen(task);
   const own = sessions.filter((s) => s.taskId === task.id);
+  // Imported todos may only have a title and description. They are task context, not user-authored instructions.
+  const startFromTask = !task.remote && task.column === "todo" && own.length === 0 && !task.firstMessageAttachments?.length &&
+    (task.title.trim() || task.description?.trim());
+  const firstMessage = task.firstMessage || (startFromTask ? "请根据当前任务的标题和说明开始处理。如有关联原单，请先核对最新要求。" : undefined);
   const localLead = task.lead && task.leadMode === "local";
   const localMain = localLeadSession(task, own);
   // The first live session; in an archived task (or one whose sessions are all archived), the latest archived one.
@@ -150,13 +154,13 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
   const [preview, setPreview] = useState<PreviewTarget | null>(null);
 
   useEffect(() => {
-    // The session event may arrive before the create response stores the filed input and its group.
-    if (!selected && busy && (task.firstMessage || task.firstMessageAttachments?.length)) return;
+    // The session event may arrive before the start request completes.
+    if (!selected && busy) return;
     if (!selected || !own.some((s) => s.id === selected)) {
       const first = firstSession();
       if (first) setSelected(first.id);
     }
-  }, [selected, own, busy, task.firstMessage, task.firstMessageAttachments]);
+  }, [selected, own, busy]);
 
   const session = own.find((s) => s.id === selected) ?? null;
   const conversation = useContentFade(session?.id ?? null);
@@ -213,6 +217,16 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
   const profile = (id: string) => profiles.find((p) => p.id === id);
   const copy = copyStatus(task);
   const [planeBotJob, setPlaneBotJob] = usePlaneBotJob(link, teamTasksEnabled && !copy ? task.id : null);
+  const [gorillaRef, setGorillaRef] = useState<GorillaBoardReference | null>(null);
+  useEffect(() => {
+    if (!teamTasksEnabled || copy) { setGorillaRef(null); return; }
+    let live = true;
+    void call(link, "GET /api/team-board/local/:id/reference", { id: task.id }).then(
+      (value) => { if (live) setGorillaRef(parseGorillaReference(value)); },
+      () => { if (live) setGorillaRef(null); },
+    );
+    return () => { live = false; };
+  }, [link, task.id, teamTasksEnabled, copy]);
   const localSessionId = copy ? null : session?.id ?? null;
   const reviewItems = useReviewItems(link, earlier ? localSessionId : null, items);
   const prerequisites = usePrerequisites(link);
@@ -419,18 +433,22 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
   // once confirmed — the Host refuses the first session otherwise.
   const [early, setEarly] = useState<{ input: { profileId: string; options?: SessionOptions }; waiting: string[] } | null>(null);
   const newSession = async (input: { profileId: string; options?: SessionOptions }, confirmed = false) => {
-    if (!confirmed && !copy && own.length === 0) {
-      const waiting = await call(link, "GET /api/tasks/:id/prerequisites", { id: task.id }).catch(() => []);
-      if (waiting.length) return setEarly({ input, waiting: waiting.map((t) => t.title || t.id) });
-    }
-    const filed = !copy && (task.firstMessage || task.firstMessageAttachments?.length);
+    if (busy) return;
     const request = {
       ...input,
       ...(confirmed ? { confirmed } : {}),
-      ...(filed && task.firstMessage ? { text: task.firstMessage } : {}),
-      ...(filed && task.firstMessageAttachments?.length ? { attachments: task.firstMessageAttachments } : {}),
+      ...(!copy && firstMessage ? { text: firstMessage } : {}),
+      ...(!copy && task.firstMessageAttachments?.length ? { attachments: task.firstMessageAttachments } : {}),
     };
-    return run(starts(input.profileId, () => call(link, "POST /api/tasks/:id/sessions", { id: task.id }, request)), (s) => {
+    // Disable Start during the prerequisite check too, so a double click cannot launch two first turns.
+    return run(starts(input.profileId, async () => {
+      if (!confirmed && !copy && own.length === 0) {
+        const waiting = await call(link, "GET /api/tasks/:id/prerequisites", { id: task.id }).catch(() => []);
+        if (waiting.length) return setEarly({ input, waiting: waiting.map((t) => t.title || t.id) });
+      }
+      return call(link, "POST /api/tasks/:id/sessions", { id: task.id }, request);
+    }), (s) => {
+      if (!s) return;
       setSelected(s.id);
       if (!copy && s.workspaceId === task.workspaceId) {
         try { movePendingOutcomeDraft(task.workspaceId, task.id, s.id); }
@@ -794,8 +812,28 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
               onFork={localLead ? undefined : () => void fork(session.id)}
               onArchive={() => void archive(session.id)}
               onError={showError}
+              gorillaRef={gorillaRef}
+              onOpenGorillaOriginal={onOpenGorillaOriginal}
               {...(!copy && canBindTodo() ? { onBindTodo: () => bindTodo({ taskId: task.id, taskTitle: task.title, sessionId: session.id, sessionTitle: session.title }) } : {})}
             />
+          )}
+          {!chatBot && !session && gorillaRef && onOpenGorillaOriginal && (
+            <div className="thread-head thread-head-empty" data-testid="thread-head-gorilla-fallback">
+              <button
+                type="button"
+                className="thread-gorilla-link"
+                title={gorillaRef.title ? `查看绑定的猩球原单：${gorillaRef.key ? `${gorillaRef.key} ` : ""}${gorillaRef.title}` : "查看绑定的猩球原单"}
+                onClick={() => onOpenGorillaOriginal(gorillaRef)}
+                data-testid="session-gorilla-link"
+              >
+                <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <rect x="2.5" y="2.5" width="11" height="11" rx="2" />
+                  <path d="M6 6h4v4M10 6l-4.5 4.5" />
+                </svg>
+                <span>猩球{gorillaRef.key ? ` ${gorillaRef.key}` : "原单"}</span>
+              </button>
+              {gorillaRef.title && <span className="thread-gorilla-title" title={gorillaRef.title}>{gorillaRef.title}</span>}
+            </div>
           )}
           {session && <SessionBanners session={session} taskArchived={!!task.archivedAt} busy={busy} onRestore={() => void restore(session.id)} onReclaim={() => void reclaim(session.id)} />}
           {session && session.cwd && !copy && <WorktreeBar link={link} session={session} onArchiveSession={() => void archive(session.id)} />}
@@ -816,7 +854,7 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
                   profiles={sessionProfiles}
                   busy={busy}
                   localLead={localLead}
-                  {...(task.firstMessage ? { firstMessage: task.firstMessage } : {})}
+                  {...(firstMessage ? { firstMessage } : {})}
                   {...(remoteSpec ? { remote: remoteSpec } : {})}
                   variant="stage"
                   onStart={(input) => {
@@ -853,7 +891,7 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
               {...(copy ? { remote: { blocked: copy.blocked, revoked: copy.state === "revoked" } } : {})}
               presets={settings?.presets ?? []}
               session={session}
-              {...(task.firstMessage ? { firstMessage: task.firstMessage } : {})}
+              {...(firstMessage ? { firstMessage } : {})}
               {...(session && profile(session.profileId) ? { profile: profile(session.profileId)! } : {})}
               profiles={profiles}
               routingConfig={routingConfig}
@@ -1235,7 +1273,7 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
             <div id="task-sidebar-activity" className="task-sidebar-body" hidden={activeSidebarView !== "activity"}>
               {teamTasksEnabled && !copy && <>
                 {!planeBotJob && <LocalGorillaTask link={link} taskId={task.id} onOpen={onOpenGorillaOriginal} />}
-                <LocalTeamBoardTask key={task.id} link={link} taskId={task.id} archived={!!task.archivedAt} onOpenGorillaOriginal={onOpenGorillaOriginal}
+                <LocalTeamBoardTask key={task.id} link={link} taskId={task.id} archived={!!task.archivedAt} onOpenGorillaOriginal={onOpenGorillaOriginal} onUnlinked={() => setGorillaRef(null)}
                   onDescribe={planeBotJob && task.description && !task.archivedAt ? () => setDescribing(true) : undefined}
                   actions={planeBotJob ? (openOriginal) => <PlaneBotTaskAction key={task.id} link={link} task={task} tasks={tasks} job={planeBotJob} setJob={setPlaneBotJob}
                     openOriginal={openOriginal} onOpen={openTask} /> : undefined} />

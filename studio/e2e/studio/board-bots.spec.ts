@@ -61,8 +61,7 @@ test("board cards distinguish the current lead or executor from participating bo
     await screenshot(app, "studio", "board-bots", page);
     const title = (await card(worker.id).locator(".card-title").boundingBox())!;
     const badge = (await bots(worker.id).boundingBox())!;
-    expect(badge.x).toBeGreaterThan(title.x + title.width);
-    expect(Math.abs(badge.y - title.y)).toBeLessThan(5);
+    expect(badge.y).toBeGreaterThan(title.y + title.height);
     await bots(receipt.taskId).hover();
     await expect(roster.locator(".card-bot-row")).toHaveText(["薄荷负责", "小紫协作", "多语言界面与排版检查员协作"]);
     await roster.hover();

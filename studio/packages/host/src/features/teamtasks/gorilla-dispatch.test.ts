@@ -372,3 +372,80 @@ it("claims and submits a Gorilla ticket, and recovers, bounds, and confirms its 
     removeTempDir(root);
   }
 }, 30_000); // 接单、提问、验收人回复后继续，整套并发跑时会超过默认的 5 秒。
+
+it("lists bidirectional Gorilla card bindings and local task references", async () => {
+  const root = mkdtempSync(join(tmpdir(), "amo-studio-test-gorilla-links-"));
+  const repoDir = join(root, "repo");
+  const store = new Store(join(root, "studio.db"));
+  const profiles: ModelProfile[] = [{ id: "local", label: "测试模型", runtime: "codex", provider: null, model: "mock" }];
+  const identities = new McpIdentities(store);
+  const servers = new FakeServers(profiles, { mcp: () => null });
+  const runtime = new CodexRuntime({ store, servers, profiles, identities });
+  const host = new HostService(store, runtime, profiles, {
+    commonDir: join(root, "common"),
+    credentials: { read: () => null, write: () => undefined },
+  });
+  try {
+    execFileSync("cmd", ["/c", "mkdir", repoDir], { windowsHide: true });
+    initGitRepo(repoDir);
+    host.config.updateSettings({ teamTasksEnabled: true });
+    const workspace = store.addWorkspace({ name: "GorillaRepo", path: repoDir });
+    const topic = store.createTopic({ title: "团队任务优化", workspaceIds: [workspace.id] });
+    const projectId = "pj_links001";
+    const itemId = "cd_links001";
+
+    const first = host.teamTasks.board.createTodo(itemId, {
+      projectId, key: "#42", title: "双向跳转测试", description: "原单正文", workspaceId: workspace.id,
+    });
+    const second = host.teamTasks.board.createTodo(itemId, {
+      projectId, key: "#42", title: "双向跳转测试", description: "原单正文", topicId: topic.id, workspaceId: workspace.id,
+    });
+    expect(first.existing).toBe(false);
+    expect(second.existing).toBe(false);
+
+    // Archive the first task so we verify active bindings sort before archived ones.
+    store.updateTask(first.taskId, { archivedAt: new Date().toISOString() });
+
+    const allLinks = host.teamTasks.board.gorillaLinks();
+    expect(allLinks[itemId]).toHaveLength(2);
+    expect(allLinks[itemId]![0]).toMatchObject({
+      taskId: second.taskId,
+      projectId,
+      itemId,
+      kind: "todo",
+      scopeKind: "topic",
+      scopeName: "团队任务优化",
+      archivedAt: null,
+    });
+    expect(allLinks[itemId]![1]).toMatchObject({
+      taskId: first.taskId,
+      scopeKind: "workspace",
+      scopeName: "GorillaRepo",
+    });
+    expect(allLinks[itemId]![1]!.archivedAt).toBeTruthy();
+
+    expect(host.teamTasks.board.gorillaLinks({ projectId, itemId })[itemId]).toHaveLength(2);
+    expect(host.teamTasks.board.gorillaLinks({ projectId: "pj_other01" })).toEqual({});
+
+    const refs = host.teamTasks.board.localReferences();
+    expect(refs[second.taskId]).toEqual({
+      projectId,
+      projectName: "",
+      itemId,
+      key: "#42",
+      title: "双向跳转测试",
+    });
+
+    host.teamTasks.board.detach(second.taskId);
+    expect(host.teamTasks.board.localReferences()[second.taskId]).toBeUndefined();
+    expect(host.teamTasks.board.gorillaLinks({ itemId })[itemId]).toHaveLength(1);
+  } finally {
+    host.teamTasks.planeBots.stopRecoveryRetries();
+    await host.teamTasks.planeBots.stopWorktreeReclamation();
+    host.removeAllListeners("event");
+    await host.botLeads.flush();
+    await servers.close();
+    store.close();
+    removeTempDir(root);
+  }
+});

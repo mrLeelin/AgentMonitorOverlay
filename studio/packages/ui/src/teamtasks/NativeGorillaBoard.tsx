@@ -1,5 +1,5 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { gorillaBoardSource, type GorillaCardSelection, type ModelProfile, type Topic, type Workspace } from "@amo-studio/protocol";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { gorillaBoardSource, type GorillaCardBinding, type GorillaCardSelection, type ModelProfile, type Topic, type Workspace } from "@amo-studio/protocol";
 import type { Scope } from "../board/Board.js";
 import { call, type HostLink, type TeamBoardRegion } from "../host/client.js";
 import { openGorillaSettings } from "../platforms/gorilla/navigation.js";
@@ -11,6 +11,22 @@ import "../platforms/gorilla/board.css";
 type Target = { projectId?: string; itemId?: string };
 type SessionState = "loading" | "ready" | "login" | "unavailable";
 type CardIntake = { card: GorillaCardSelection; robot: { id: string; name: string } };
+type ActiveCard = { projectId: string; itemId: string };
+
+const BINDING_STATUS: Record<GorillaCardBinding["column"], string> = {
+  todo: "待办",
+  doing: "进行中",
+  review: "待审阅",
+  done: "已完成",
+};
+
+function bindingStateLabel(binding: GorillaCardBinding): string {
+  return binding.archivedAt ? "已归档" : (BINDING_STATUS[binding.column] ?? binding.column);
+}
+
+function bindingScopeLabel(binding: GorillaCardBinding): string {
+  return binding.kind === "bot" && binding.botName ? `${binding.botName} · ${binding.scopeName}` : binding.scopeName;
+}
 
 export function NativeGorillaBoard({ link, scope, workspaces, topics, profiles, target, onOpen }: {
   link: HostLink; scope: Scope; workspaces: readonly Workspace[]; topics: readonly Topic[]; profiles: readonly ModelProfile[]; target: Target;
@@ -26,10 +42,40 @@ export function NativeGorillaBoard({ link, scope, workspaces, topics, profiles, 
   const [todo, setTodo] = useState<GorillaCardSelection | null>(null);
   const [cardError, setCardError] = useState("");
   const [openingLogin, setOpeningLogin] = useState(false);
+  const [bindings, setBindings] = useState<Record<string, GorillaCardBinding[]>>({});
+  const [activeCard, setActiveCard] = useState<ActiveCard | null>(() =>
+    target.projectId && target.itemId ? { projectId: target.projectId, itemId: target.itemId } : null,
+  );
   const dispatchSeq = useRef(0);
+  const onOpenRef = useRef(onOpen);
+  onOpenRef.current = onOpen;
   const busy = session === "loading" || (session === "ready" && !loaded);
   const localProjects = workspaces.filter((entry) => !entry.archivedAt && !entry.builtin);
   const scopeProjectId = scope.kind === "workspace" && localProjects.some((entry) => entry.id === scope.id) ? scope.id : undefined;
+
+  const refreshBindings = useCallback(() => {
+    void call(link, "GET /api/team-board/gorilla/links").then((next) => {
+      setBindings(next);
+      api?.setBindings?.(id, next);
+    }, () => undefined);
+  }, [api, id, link]);
+
+  useEffect(() => {
+    refreshBindings();
+  }, [refreshBindings, check, loaded]);
+
+  useEffect(() => {
+    if (session !== "ready") return;
+    api?.setBindings?.(id, bindings);
+  }, [api, bindings, id, session]);
+
+  useEffect(() => api?.onOpenTask?.((reported, taskId, projectId, itemId) => {
+    if (reported === id) onOpenRef.current(taskId, undefined, projectId, itemId);
+  }), [api, id]);
+
+  useEffect(() => api?.onActiveCard?.((reported, active) => {
+    if (reported === id) setActiveCard(active);
+  }), [api, id]);
 
   useEffect(() => {
     if (!api) return;
@@ -127,32 +173,108 @@ export function NativeGorillaBoard({ link, scope, workspaces, topics, profiles, 
 
   return (
     <section className="tb-panel gorilla-board" aria-label="猩球办公团队任务" id="studio-team-board">
-      <header className="tb-between tb-head">
+      <header className="tb-between tb-head gorilla-board-head">
         <h2>猩球办公项目看板</h2>
         <div className="tb-row gorilla-actions">
-          <button type="button" className="tb-button" onClick={() => openGorillaSettings({ section: "board" })}>团队任务设置</button>
-          {api && <button type="button" className="tb-button" onClick={() => { if (loaded && session === "ready") api.reload(id); setCheck((n) => n + 1); }}>刷新</button>}
+          <button type="button" className="btn-ghost small gorilla-head-btn" onClick={() => openGorillaSettings({ section: "board" })}>
+            <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.45" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M2.5 4.5h3.5M9.5 4.5h4M2.5 11.5h6.5M12.5 11.5h1" />
+              <circle cx="7.75" cy="4.5" r="1.75" />
+              <circle cx="10.75" cy="11.5" r="1.75" />
+            </svg>
+            <span>团队任务设置</span>
+          </button>
+          {api && (
+            <button type="button" className="btn-ghost small gorilla-head-btn" onClick={() => { if (loaded && session === "ready") api.reload(id); setCheck((n) => n + 1); }}>
+              <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.45" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M13.2 8a5.2 5.2 0 1 1-1.4-3.5" />
+                <path d="M13.3 2.7v2.6h-2.6" />
+              </svg>
+              <span>刷新</span>
+            </button>
+          )}
         </div>
       </header>
-      {busy && <p role="status">正在打开猩球办公…</p>}
+      {busy && <p className="gorilla-status" role="status">正在打开猩球办公…</p>}
       {session === "login" && (
         <div className="gorilla-connect">
           <p>登录猩球办公后，可在这里拖动任务、编辑原单和指派负责人。</p>
-          <button type="button" className="tb-button tb-primary" disabled={openingLogin} onClick={() => void openLogin()}>
+          <button type="button" className="btn-primary" disabled={openingLogin} onClick={() => void openLogin()}>
             {openingLogin ? "请在登录窗口继续" : "登录猩球办公"}
           </button>
         </div>
       )}
       {session === "unavailable" && (
-        <p className="tb-error" role="alert">
+        <p className="tb-error gorilla-board-error" role="alert">
           {api ? "猩球办公页面暂时无法打开，请刷新重试。" : "请在 AMO Studio 桌面客户端打开猩球办公看板。"}
         </p>
       )}
-      {cardError && <p className="tb-error" role="alert">{cardError}</p>}
+      {cardError && <p className="tb-error gorilla-board-error" role="alert">{cardError}</p>}
+      {session === "ready" && activeCard && (() => {
+        const activeBindings = bindings[activeCard.itemId] ?? [];
+        const single = activeBindings.length === 1 ? activeBindings[0] : null;
+        return (
+          <div className="gorilla-link-bar" data-testid="gorilla-active-link-bar">
+            <div className="gorilla-link-bar-info">
+              {activeBindings.length === 0 && <span className="gorilla-link-bar-muted">当前打开的原单尚未绑定 AMO 本地任务</span>}
+              {single && (
+                <>
+                  <span className="gorilla-link-bar-muted">已绑定本地任务：</span>
+                  <strong className="gorilla-link-bar-title" title={single.title}>{bindingScopeLabel(single)} · {single.title}</strong>
+                  <span className="gorilla-link-bar-status" data-tone={single.archivedAt ? "archived" : single.column}>{bindingStateLabel(single)}</span>
+                </>
+              )}
+              {activeBindings.length > 1 && (
+                <>
+                  <span className="gorilla-link-bar-muted">已绑定 {activeBindings.length} 个本地任务：</span>
+                  <div className="gorilla-link-bar-chips">
+                    {activeBindings.map((binding) => (
+                      <button
+                        key={binding.taskId}
+                        type="button"
+                        className="gorilla-link-chip"
+                        data-tone={binding.archivedAt ? "archived" : binding.column}
+                        title={`打开本地任务：${binding.title}`}
+                        onClick={() => onOpen(binding.taskId, undefined, activeCard.projectId, activeCard.itemId)}
+                      >
+                        <span>{bindingScopeLabel(binding)}（{bindingStateLabel(binding)}）</span>
+                        <span aria-hidden="true">↗</span>
+                      </button>
+                    ))}
+                  </div>
+                </>
+              )}
+            </div>
+            <div className="gorilla-link-bar-actions">
+              {single && (
+                <button type="button" className="btn-primary small" onClick={() => onOpen(single.taskId, undefined, activeCard.projectId, activeCard.itemId)}>
+                  打开本地任务 ↗
+                </button>
+              )}
+              {api?.dispatchCard && (
+                <>
+                  <button
+                    type="button"
+                    className={activeBindings.length === 0 ? "btn-primary small" : "btn-ghost small"}
+                    onClick={() => api.dispatchCard?.(id, activeCard.itemId, "todo")}
+                  >
+                    {activeBindings.length === 0 ? "创建本地待办" : "+ 新增待办"}
+                  </button>
+                  {activeBindings.length === 0 && (
+                    <button type="button" className="btn-ghost small" onClick={() => api.dispatchCard?.(id, activeCard.itemId, "dispatch")}>
+                      交给 AMO Bot
+                    </button>
+                  )}
+                </>
+              )}
+            </div>
+          </div>
+        );
+      })()}
       {session === "ready" && <div ref={region} className="gorilla-native-region" aria-label="猩球办公原生页面" />}
 
       {todo && <GorillaTodoDialog link={link} card={todo} projects={localProjects} topics={topics} onClose={() => setTodo(null)}
-        onOpen={(taskId) => onOpen(taskId, undefined, todo.projectId, todo.itemId)} />}
+        onOpen={(taskId) => { refreshBindings(); onOpen(taskId, undefined, todo.projectId, todo.itemId); }} />}
       {cardIntake && (
         <PlaneBotIntakeDialog
           key={`${cardIntake.card.projectId}:${cardIntake.card.itemId}`}
@@ -182,6 +304,7 @@ export function NativeGorillaBoard({ link, scope, workspaces, topics, profiles, 
             const { projectId, itemId } = cardIntake.card;
             setCardIntake(null);
             api?.clearCard?.(id);
+            refreshBindings();
             onOpen(taskId, sessionId, projectId, itemId);
           }}
           onClose={() => {

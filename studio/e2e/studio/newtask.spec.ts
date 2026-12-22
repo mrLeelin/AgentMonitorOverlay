@@ -308,7 +308,8 @@ test("files a task into 待办 in the topic in scope, without starting a session
   const [, beta] = await registerWorkspaces(studio, ["alpha", "beta"]);
   const topic = await studio.api<Topic>("POST", "/api/topics", { title: "掉落表重构" });
   await page.getByTestId("scope-topic-掉落表重构").click();
-  await page.getByRole("button", { name: "+ 新任务" }).click();
+  await page.getByTestId("column-todo").locator(".column-new").click();
+  await expect(page.getByTestId("draft-start")).toHaveCount(0);
   await expectDraftTopic(page, "掉落表重构");
   await pickDraftProject(page, "beta");
   await page.getByLabel("第一句话").fill("Elite 掉落表补单元测试\n先补边界：0 掉落和满背包");

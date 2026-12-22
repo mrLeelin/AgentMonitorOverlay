@@ -120,11 +120,9 @@ test("canvas: filing from the board or the canvas leaves the task off the canvas
   await expect(cards).toHaveCount(0);
   await page.getByRole("button", { name: "看板", exact: true }).click();
   await page.getByTestId("task-card").filter({ hasText: "画布上建的任务" }).click();
-  await page.getByTestId("new-session-toggle").click();
   await page.getByRole("button", { name: "开始新会话" }).click();
-  await expect(page.getByLabel("输入消息")).toHaveText("画布上建的任务");
-  await page.getByRole("button", { name: "发送", exact: true }).click();
   await expect(page.getByTestId("msg-agent")).toContainText("MOCK: 画布上建的任务", { timeout: 30_000 });
+  await expect(page.getByTestId("msg-user")).toHaveCount(1);
   await page.getByRole("button", { name: "画布", exact: true }).click();
   await expect(cards).toHaveCount(1);
   await expect(cards).toContainText("画布上建的任务");
@@ -146,6 +144,7 @@ test("canvas: filing from the board or the canvas leaves the task off the canvas
   // On the canvas, the sidebar takes a card off; the task stays in the topic.
   await page.getByRole("button", { name: "画布", exact: true }).click();
   await expect(cards).toHaveCount(2);
+  await page.getByRole("button", { name: "隐藏状态热力小图" }).click();
   await cards.filter({ hasText: "看板上建的任务" }).click();
   await page.getByRole("button", { name: "从画布上拿掉（任务不变）" }).click();
   await expect(cards).toHaveCount(1);

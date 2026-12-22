@@ -169,6 +169,22 @@ export interface GorillaBoardReference {
   title: string;
 }
 
+export interface GorillaCardBinding {
+  taskId: string;
+  projectId: string;
+  itemId: string;
+  title: string;
+  column: Task["column"];
+  archivedAt: string | null;
+  kind: "todo" | "bot";
+  scopeKind: "workspace" | "topic" | "none";
+  scopeName: string;
+  workspaceId?: string;
+  topicId?: string;
+  botId?: string;
+  botName?: string;
+}
+
 export interface GorillaRobotStatus {
   robot: { id: string; name: string } | null;
   projects: GorillaBoardProject[];
@@ -250,7 +266,9 @@ export interface TeamBoardHostRoutes {
   "GET /api/team-board/gorilla/status": { req: void; res: GorillaRobotStatus };
   "POST /api/team-board/gorilla/cards/:itemId/validate": { req: GorillaCardIntakeCheck; res: { ok: true; needsAssign: boolean; existing: boolean } };
   "GET /api/team-board/gorilla/projects": { req: void; res: { projects: GorillaBoardProject[] } };
+  "GET /api/team-board/gorilla/links": { req: void; res: Record<string, GorillaCardBinding[]> };
   "GET /api/team-board/gorilla/local/:id/reference": { req: void; res: GorillaBoardReference | null };
+  "GET /api/team-board/local/references": { req: void; res: Record<string, GorillaBoardReference> };
   "GET /api/team-board/gorilla/cards/:id/bot": { req: void; res: PlaneBotJob | null };
   "POST /api/team-board/gorilla/cards/:id/bot": { req: PlaneBotIntake; res: PlaneBotJob };
   "POST /api/team-board/gorilla/cards/:id/bot/approve": { req: PlaneBotApproval; res: PlaneBotJob };

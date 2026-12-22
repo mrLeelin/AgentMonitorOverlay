@@ -9,6 +9,7 @@ export function teamTasksRoutes(service: HostService): Route[] {
   return [
     route("GET /api/team-board/gorilla/reads/:id", ({ params }) => board.desktop.target(params.id)),
     route("POST /api/team-board/gorilla/reads/:id", ({ params, body, query }) => board.desktop.finish(params.id, bytes(body), query.get("failed") === "1"), { rawBody: MAX_ATTACHMENT_BYTES }),
+    route("GET /api/team-board/gorilla/links", ({ query }) => board.gorillaLinks({ projectId: query.get("projectId"), itemId: query.get("itemId") })),
     route("POST /api/team-board/gorilla/cards/:itemId/todo", ({ params, body }) => board.createTodo(params.itemId, body)),
     route("POST /api/team-board/gorilla/cards/:itemId/validate", ({ params, body }) => bots.validateGorillaIntake(params.itemId, obj(body) as unknown as GorillaCardIntakeCheck)),
     route("GET /api/team-board/gorilla/cards/:id/bot", ({ params, query }) => bots.forItem(params.id, query.get("source") ?? undefined)),
@@ -59,6 +60,7 @@ export function teamTasksRoutes(service: HostService): Route[] {
       return new FileReply(media.path, params.kind === "video" ? "video/mp4" : "text/plain; charset=utf-8", { rangeSize: media.size, fresh: true });
     }, { queryToken: true }),
     route("GET /api/team-board/local/:id/bot/review-files/:resultId", ({ params, query }) => bots.reviewFiles(params.id, params.resultId, query.get("workspace"))),
+    route("GET /api/team-board/local/references", () => board.localReferences()),
     route("GET /api/team-board/local/:id/reference", ({ params }) => board.reference(params.id)),
     route("DELETE /api/team-board/local/:id/reference", ({ params }) => board.detach(params.id)),
   ].map((entry) => ({ ...entry, handle: (context) => {

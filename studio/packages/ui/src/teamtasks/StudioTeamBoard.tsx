@@ -13,7 +13,7 @@ function openOriginal(url: string | undefined, fail: (message: string) => void):
   return () => { void window.amo?.openExternal?.(url).catch((err) => fail(teamBoardMessage(err))); };
 }
 
-function parseGorillaReference(reference: PlaneTaskReference | null | undefined): GorillaBoardReference | null {
+export function parseGorillaReference(reference: PlaneTaskReference | null | undefined): GorillaBoardReference | null {
   if (!reference?.url) return null;
   const parsed = URL.parse(reference.url);
   if (!parsed || parsed.origin !== GORILLA_BOARD_ORIGIN || parsed.pathname !== "/ai/board/") return null;
@@ -41,8 +41,8 @@ export const teamBoardView: ViewDef<"team"> = {
   ),
 };
 
-export function LocalTeamBoardTask({ link, taskId, archived, onOpenGorillaOriginal, actions, onDescribe }: {
-  link: HostLink; taskId: string; archived: boolean; onOpenGorillaOriginal?(reference: GorillaBoardReference): void; actions?(openOriginal: ReactNode): ReactNode; onDescribe?(): void;
+export function LocalTeamBoardTask({ link, taskId, archived, onOpenGorillaOriginal, onUnlinked, actions, onDescribe }: {
+  link: HostLink; taskId: string; archived: boolean; onOpenGorillaOriginal?(reference: GorillaBoardReference): void; onUnlinked?(): void; actions?(openOriginal: ReactNode): ReactNode; onDescribe?(): void;
 }) {
   const [error, setError] = useState("");
   const [reference, setReference] = useState<PlaneTaskReference | null>();
@@ -61,7 +61,7 @@ export function LocalTeamBoardTask({ link, taskId, archived, onOpenGorillaOrigin
     ? () => onOpenGorillaOriginal(gorillaRef)
     : openOriginal(reference?.url, setError);
   const unlink = () => void call(link, "DELETE /api/team-board/local/:id/reference", { id: taskId }).then(
-    () => { setReference(null); showToast("原单链接已移除。"); }, (err) => setError(teamBoardMessage(err)),
+    () => { setReference(null); onUnlinked?.(); showToast("原单链接已移除。"); }, (err) => setError(teamBoardMessage(err)),
   );
   if (actions) return <section className="tb-panel tb-local plane-bot-task" aria-label="关联的团队原单">
     <div className="plane-bot-source">

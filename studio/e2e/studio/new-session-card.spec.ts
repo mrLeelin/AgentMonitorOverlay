@@ -1,9 +1,54 @@
 import { expect, test } from "@playwright/test";
-import type { Task, Workspace } from "@amo-studio/protocol";
+import type { StateSnapshot, Task, Workspace } from "@amo-studio/protocol";
 import { launchStudio, screenshot, type Studio } from "../support/studio.js";
 
 let studio: Studio | undefined;
 test.afterEach(async () => { await studio?.close(); studio = undefined; });
+
+test("猩球本地待办只有标题时，首次开始新会话自动开工，另开会话不重复发送", async () => {
+  studio = await launchStudio();
+  const { page, app } = studio;
+  const ws = await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("local-todo") });
+  await studio.api("PUT", "/api/settings", { teamTasksEnabled: true });
+  const { taskId } = await studio.api<{ taskId: string }>("POST", "/api/team-board/gorilla/cards/cd_fixtureone/todo", {
+    projectId: "pj_fixture", key: "DEMO-3", title: "核对承接说明", workspaceId: ws.id,
+  });
+  await page.getByTestId("column-todo").getByTestId("task-card").filter({ hasText: "核对承接说明" }).click();
+  const start = page.getByRole("button", { name: "开始新会话" });
+  const preview = page.getByTestId("task-first-message").locator(".new-session-brief");
+  await expect(preview).toContainText("开始处理");
+  await expect(page.getByTestId("new-session-card").getByLabel("权限")).toBeVisible();
+  await screenshot(app, "studio", "local-todo-start", page);
+  const check = page.waitForRequest(r => r.url().endsWith(`/tasks/${taskId}/prerequisites`));
+  let resume!: () => void;
+  const gate = new Promise<void>(resolve => { resume = resolve; });
+  await page.route(`**/tasks/${taskId}/prerequisites`, async route => { await gate; await route.continue(); });
+  const posted = page.waitForRequest(r => r.method() === "POST" && r.url().endsWith(`/tasks/${taskId}/sessions`));
+  const expected = await preview.innerText();
+  try {
+    await start.click();
+    await check;
+    await expect(start).toBeDisabled();
+  } finally {
+    resume();
+  }
+  const { text } = (await posted).postDataJSON();
+  expect(text).toBe(expected);
+  await expect(page.getByTestId("msg-agent")).toContainText(`MOCK: ${text}`, { timeout: 30_000 });
+  await expect(page.getByTestId("msg-user")).toHaveCount(1);
+  await expect(page.getByTestId("msg-user")).toContainText("team_task_get");
+  const state = await studio.api<StateSnapshot>("GET", "/api/state");
+  expect(["doing", "review"]).toContain(state.tasks.find(t => t.id === taskId)?.column);
+  expect(state.sessions.filter(s => s.taskId === taskId)).toHaveLength(1);
+  await screenshot(app, "studio", "local-todo-started", page);
+
+  await studio.api("PATCH", `/api/tasks/${taskId}`, { column: "todo" });
+  await page.getByTestId("new-session-toggle").click();
+  const again = page.waitForRequest(r => r.method() === "POST" && r.url().endsWith(`/tasks/${taskId}/sessions`));
+  await start.click();
+  expect((await again).postDataJSON().text).toBeUndefined();
+  await expect(page.getByTestId("session-row")).toHaveCount(2);
+});
 
 test("wide new-session card centers in empty tasks and pops beside sidebar when sessions exist", async () => {
   studio = await launchStudio();
