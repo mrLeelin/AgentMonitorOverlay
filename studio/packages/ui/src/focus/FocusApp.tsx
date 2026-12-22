@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
-import { type Session, type Task } from "@amo-studio/protocol";
+import { type ResourceQueueEntry, type Session, type Task } from "@amo-studio/protocol";
 import { BotAvatar } from "../bots/BotAvatar.js";
 import { botChatName, unreadBotHomes, useBots } from "../bots/roster.js";
 import { useHostState } from "../host/useHostState.js";
@@ -31,6 +31,7 @@ import { historyRows, readHistory, updateHistory, writeHistory, type Attention, 
 import { relativeTime, SESSION_LOOK } from "../lib/status.js";
 import { FocusSettings, ICON, type SettingItem } from "./FocusSettings.js";
 import { useWindowShape } from "./windowShape.js";
+import { QueueChip, useResourceQueues } from "../resources/ResourceQueue.js";
 import { replyNeedsPerson } from "./managedAttention.js";
 import { useFocusPrompts } from "./leadQuestions.js";
 import { focusCanvasTarget } from "../bots/lead-navigation.js";
@@ -60,6 +61,7 @@ const BOT_REPLY = { label: "有新回复", dot: "var(--primary)", text: "var(--p
 
 export function FocusApp() {
   const host = useHostState();
+  const queues = useResourceQueues(host.kind === "ready" ? host.link : null);
   const [compact, setCompact] = useState(false);
   const [open, setOpen] = useState<string | null>(null);
   // The entry folded by a click on its title: it stays folded (the newest otherwise opens by itself, 2026-10-26).
@@ -171,7 +173,7 @@ export function FocusApp() {
   useEffect(() => void (liveSessionsId !== null && subsOpen.keepOnly(new Set(liveSessionsId.split("|")))), [liveSessionsId]);
   const subs = live ? subsByParent(live.sessions) : new Map<string, Session[]>();
   const unseen = live ? unseenSessions(live.sessions, seenData).filter((s) => !planeWorkers.has(s.taskId ?? "")) : [];
-  const finished = live ? unseen.filter((s) => !waiting.includes(s) && !checks.duplicates(s) && replyNeedsPerson(s, live.tasks, live.sessions, botsEnabled ? bots : undefined)) : [];
+  const finished = live ? unseen.filter((s) => !queues.sessions.has(s.id) && !waiting.includes(s) && !checks.duplicates(s) && replyNeedsPerson(s, live.tasks, live.sessions, botsEnabled ? bots : undefined)) : [];
   // Seen means reviewed (我知道了, 在工作台打开, or looked at in the workbench) and it leaves at once, open or not
   // (2026-10-26: an entry kept while open looked unreviewed for half an hour after 在工作台打开, then vanished when its
   // title folded it). Opening it here no longer counts as seeing it.
@@ -181,6 +183,7 @@ export function FocusApp() {
   const gorillaKeys = gorilla.map(({ target }) => `gorilla:${target.kind}:${target.id}`);
   const checkKeys = checks.extra.filter(rows => rows.some(e => !e.seen)).map(rows => rows[0]!.key);
   const keys = attentionKeys([...waiting, ...finished], asks.map((d) => d.id), [...proposals.map((p) => p.id), ...plans.map((p) => p.id), ...relays.map((r) => r.id), ...canvasAsks.map((q) => q.first.id), ...planeNeeds.map((job) => `plane:${job.id}:${job.state}`), ...leadKeys, ...gorillaKeys, ...checkKeys]);
+  keys.push(...queues.failures.map((e) => "resource:" + e.failure!.id));
   const keysId = keys.join("|");
   // Forget what was handled, so it alerts again if it comes back.
   // eslint-disable-next-line react-hooks/exhaustive-deps -- follows the keys by content
@@ -213,7 +216,7 @@ export function FocusApp() {
   const reviewKeys = new Set(attentionKeys(toReview, [], [...leadKeys, ...planeReviews.map((job) => `plane:${job.id}:${job.state}`)]));
   // Green when everything new is finished work to look at.
   const calm = alerting && keys.every((k) => seen.has(k) || reviewKeys.has(k));
-  const needs = checks.extra.length + waiting.length + finished.length + asks.length + proposals.length + plans.length + relays.length + canvasAsks.length + planeNeeds.length + leadReviews.length + gorilla.length;
+  const needs = checks.extra.length + waiting.length + finished.length + asks.length + proposals.length + plans.length + relays.length + canvasAsks.length + planeNeeds.length + leadReviews.length + gorilla.length + queues.failures.length;
   const reviewCount = checks.extra.filter(rows => checkCategory(rows) === "待验收").length + toReview.length + leadReviews.length + planeReviews.length;
   const things = needs - reviewCount;
 
@@ -312,10 +315,22 @@ export function FocusApp() {
     // The originating task can be running while it handles a Bot reply. replyNeedsPerson still skips the completed relay.
     return !task?.botId || (botsEnabled && !task.archivedAt);
   });
+  // Resource queue entries stay as subtle inline chips on their existing cards; only failures surface as attention.
+  const queueRank = { acquired: 0, offered: 1, queued: 2, failed: 3 } as const;
+  const activeQueues = [...queues.entries]
+    .filter((e) => e.state !== "failed")
+    .sort((a, b) => queueRank[a.state] - queueRank[b.state] || (a.position ?? 0) - (b.position ?? 0));
+  const queueBySession = new Map<string, ResourceQueueEntry>();
+  const queueByRoot = new Map<string, ResourceQueueEntry>();
+  for (const entry of activeQueues) {
+    if (!queueBySession.has(entry.sessionId)) queueBySession.set(entry.sessionId, entry);
+    const root = botRoot(entry.taskId);
+    if (root && !queueByRoot.has(root.id)) queueByRoot.set(root.id, entry);
+  }
   const workingRoots = new Map<string, Task>();
   for (const session of localSessions) {
     const root = botRoot(session.taskId);
-    if (root && session.status === "running") workingRoots.set(root.id, root);
+    if (root && (session.status === "running" || queueBySession.has(session.id))) workingRoots.set(root.id, root);
   }
   for (const [rootId, job] of planeByRoot) {
     const root = botRoot(rootId);
@@ -329,7 +344,7 @@ export function FocusApp() {
   const under = hangsUnderOf(state.sessions);
   const progressSessions = localSessions.filter((s) => !botRoot(s.taskId) && s.kind !== "sub" && !under(s));
   const workingSubs = subsByParent(state.sessions.filter((s) => !botRoot(s.taskId)));
-  const runningSessions = progressSessions.filter((s) => !needsPerson(s.status) && (s.status === "running" || runningSubs(s.id, workingSubs).length > 0));
+  const runningSessions = progressSessions.filter((s) => !needsPerson(s.status) && (s.status === "running" || runningSubs(s.id, workingSubs).length > 0 || queueBySession.has(s.id)));
   const running = runningSessions.length + workingRoots.size;
   // 置顶 (2026-10-21): one session of each pinned task, on top; listed nowhere else. Its task's other sessions do not
   // show under 进行中 either (10-22).
@@ -444,24 +459,29 @@ export function FocusApp() {
     const bot = botsById.get(botId);
     const name = bot?.name ?? job?.botName ?? term?.name ?? "机器人";
     const topic = state.topics.find((item) => item.id === root.topicId && !item.archivedAt);
+    const queue = queueByRoot.get(root.id);
     addBotRow(botId, <div key={root.id} className="focus-entry" data-tone="run" data-testid="focus-bot-topic">
-      <button type="button" className="focus-row" title={topic ? "在工作台打开专题" : "在工作台打开主控"} onClick={() => openWorkingRoot(root)}>
-        <span className="focus-avatar-wrap">
-          <BotAvatar name={name} avatar={bot?.avatar ?? job?.botAvatar ?? term?.avatar} size={28} />
-          <span className="focus-avatar-badge run" aria-hidden="true" />
-        </span>
-        <span className="focus-row-text">
-          <span className="focus-row-head">
-            <span className="focus-title">{name}</span>
-            <span className="focus-row-right"><StatusWord tone="run" word="工作中" /></span>
+      <div className="focus-row-line">
+        <button type="button" className="focus-row" title={topic ? "在工作台打开专题" : "在工作台打开主控"} onClick={() => openWorkingRoot(root)}>
+          <span className="focus-avatar-wrap">
+            <BotAvatar name={name} avatar={bot?.avatar ?? job?.botAvatar ?? term?.avatar} size={28} />
+            <span className="focus-avatar-badge run" aria-hidden="true" />
           </span>
-          <span className="focus-sub">{topic?.title ?? root.title}</span>
-        </span>
-      </button>
+          <span className="focus-row-text">
+            <span className="focus-row-head">
+              <span className="focus-title">{name}</span>
+              {!queue && <span className="focus-row-right"><StatusWord tone="run" word="工作中" /></span>}
+            </span>
+            <span className="focus-sub">{topic?.title ?? root.title}</span>
+          </span>
+        </button>
+        {queue && <span className="focus-row-controls"><QueueChip entry={queue} /></span>}
+      </div>
     </div>);
   }
   const workingRow = (s: Session, managed = false, leadRole?: string, managedToggle?: ReactNode) => {
     const chat = botChat(s);
+    const queue = queueBySession.get(s.id);
     return <WorkingEntry
       key={s.id}
       session={s}
@@ -475,6 +495,7 @@ export function FocusApp() {
       subsOpen={subsOpen.has(s.id)}
       onToggleSubs={toggleSubs(s)}
       onPin={pinOf(s)}
+      badge={queue && <QueueChip entry={queue} />}
       goTo={goTo}
     />;
   };
@@ -527,6 +548,31 @@ export function FocusApp() {
     const row = reminders.byKey.get(taskId);
     return row && <span className="focus-reminder-chip" data-testid="focus-merged-reminder">提醒我 · {row.label}</span>;
   };
+  for (const e of queues.failures) {
+    const task = tasks.get(e.taskId);
+    const botId = botIdForTask(e.taskId);
+    const bot = botId ? botsById.get(botId) : undefined;
+    const row = <div key={"resource:" + e.failure!.id} className="focus-entry" data-tone="bad" data-testid="focus-queue-failure">
+      <button type="button" className="focus-row" onClick={() => goTo(e.sessionId, e.taskId)} title={`${e.projectName} · ${e.failure!.reason}，在工作台打开任务`}>
+        {bot ? (
+          <span className="focus-avatar-wrap">
+            <BotAvatar name={bot.name} avatar={bot.avatar} size={28} />
+            <span className="focus-avatar-badge bad" aria-hidden="true" />
+          </span>
+        ) : (
+          <StatusAnchor tone="bad" />
+        )}
+        <span className="focus-row-text">
+          <span className="focus-row-head">
+            <span className="focus-title">{e.taskTitle}</span>
+            <span className="focus-row-right"><StatusWord tone="bad" word="排队异常" /></span>
+          </span>
+          <span className="focus-sub">{[e.projectName, e.failure!.reason].filter(Boolean).join(" · ")}</span>
+        </span>
+      </button>
+    </div>;
+    grouped("resource:" + e.failure!.id, task, "异常", row);
+  }
   for (const rows of checks.extra) {
     const e = rows[0]!;
     const category = checkCategory(rows);
@@ -653,6 +699,7 @@ export function FocusApp() {
     const s = list[0];
     const d = asks[0];
     if (s) goToDeal(s.id, s.taskId);
+    else if (queues.failures.length) goTo(queues.failures[0]!.sessionId, queues.failures[0]!.taskId);
     else if (d) goToDecision(d);
     else if (leadReviews[0]) goToLead(leadReviews[0]);
     else if (checks.extra[0]) openCheck(checks.extra[0][0]!.taskId);
@@ -784,6 +831,7 @@ export function FocusApp() {
                   const waitsSubs = s.status !== "running" && running.length > 0 && !needsPerson(s.status);
                   const look = plain.has(s.id) ? SESSION_LOOK["awaiting-answer"] : unreadBotSessions.has(s.id) ? BOT_REPLY : review && isToReview(s, waiting) ? TO_REVIEW : waitsSubs ? WAITING_SUBS : SESSION_LOOK[s.status];
                   const task = taskOf(s);
+                  const queue = !needsPerson(s.status) ? queueBySession.get(s.id) : undefined;
                   const row = (managedToggle?: ReactNode) => (
                     <PinnedEntry
                       key={s.id}
@@ -800,6 +848,7 @@ export function FocusApp() {
                       subsOpen={subsOpen.has(s.id)}
                       onToggleSubs={toggleSubs(s)}
                       onUnpin={() => s.taskId && pins.toggle(s.taskId)}
+                      badge={queue && <QueueChip entry={queue} />}
                       detail={waiting.includes(s)}
                       {...(plain.has(s.id) ? { onDone: () => { reminders.seen(s.taskId ?? s.id); dismiss(plain.get(s.id)!); noteSeen([s.id]); } } : {})}
                       goTo={review || waiting.includes(s) ? goToDeal : goTo}

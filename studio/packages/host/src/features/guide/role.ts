@@ -8,7 +8,7 @@ import { isPlaneBotWorker, planeManagedScope, planeSharedUnityWorker, usesPlaneL
 import { leadPolicyRoot, usesLeadTree } from "../../store/lead-tree.js";
 import { taskOwnership } from "../../store/task-ownership.js";
 import { isManagedPeer, taskExecutionNetworkAccess, taskExecutionPermission } from "../../store/task-execution-permission.js";
-import { canUseUnityEditorSlot } from "../teamtasks/unity-editor-slot.js";
+import { canUseUnityEditorSlot, hasUnityEditorProject, UNITY_EDITOR_GUIDANCE } from "../teamtasks/unity-editor-slot.js";
 import { formatLeadRoutingGuide, resolveLeadRoutingGroup } from "../config/routing-resolve.js";
 import { formatOwnershipRoleLine } from "../taskplans/ownership.js";
 
@@ -26,8 +26,6 @@ type CardHost = FeatureHost<"botLeads" | "config" | "teamTasks">;
 
 const taskName = (t: Task) => t.title || "未命名任务";
 const oneLine = (s: string, max: number) => s.replace(/\s+/g, " ").slice(0, max);
-
-const EDITOR_SLOT_GUIDANCE = "仅原项目可写执行主会话操作共享 Unity Editor 前，用 unity_editor_slot({action:\"acquire\",projectPath}) 排队。仅 state=acquired 时核对工程和实例后操作，本轮有效。queued 时继续独立工作或结束本轮等自动唤醒，轮到后重新 acquire。用 status 查状态，恢复现场后 release，放弃排队用 cancel。此协作队列不代替 Studio 共享 Unity 验收。";
 
 function gitGuidance(plane: ReturnType<typeof planeManagedScope>): string {
   if (plane && !plane.use_worktree) return "原目录工单不暂存、不提交，不调用 task_git。保留现场，交付实际改动和验证证据。";
@@ -165,7 +163,7 @@ function cardOf(service: CardHost, f: RoleFacts, delta = false): string {
       if (line) lines.push(line);
       if (f.session.kind === "main" && ws && !isCommon(ws) && (f.sessionId ? canUseUnityEditorSlot(service.store, f.sessionId) :
         !f.task.remote && !f.task.botId && permission !== "read-only" && !(root && usesLeadTree(service.store, root.id)) && !plane?.use_worktree)) {
-        lines.push("- " + EDITOR_SLOT_GUIDANCE);
+        if (hasUnityEditorProject(ws.path)) lines.push("- " + UNITY_EDITOR_GUIDANCE);
       }
     }
     if (f.task.lead) {

@@ -3,6 +3,7 @@ import { TEAM_CONTEXT_SECTIONS, PLANE_UNITY_BUILD_TARGETS, type PlaneUnityBuildT
 import { HostError } from "../../core/shared.js";
 import { fail, json, write, type AmoTool, type ToolContext } from "../../mcp/tool-kit.js";
 import { canUseUnityEditorSlot } from "./unity-editor-slot.js";
+import { TEST_OUTCOMES } from "./editor-usage.js";
 
 export function teamTasksTools({ caller, service }: ToolContext): AmoTool[] {
   const boardEnabled = service.teamTasksEnabled();
@@ -67,17 +68,22 @@ export function teamTasksTools({ caller, service }: ToolContext): AmoTool[] {
   }] : [];
   if (caller && canUseUnityEditorSlot(service.store, caller.sessionId)) {
     const slot = z.object({
-      action: z.enum(["acquire", "status", "release", "cancel"]),
+      action: z.enum(["acquire", "status", "result", "retest", "release", "cancel"]),
+      outcome: z.enum(TEST_OUTCOMES).optional().describe("Required only for result. passed, failed (business assertion or unknown cause), retryable (obvious test entry typo or missing evidence), blocked (unsafe scene or environment)."),
+      testMethod: z.string().trim().max(512).regex(/^[\p{L}_][\p{L}\p{N}_]*(?:\.[\p{L}_][\p{L}\p{N}_]*)+$/u).optional()
+        .describe("Optional for acquire only. Fully qualified PlayMode test method. Retained across the wait. Only the holder receives a PowerShell recipe for a single run on the connected Editor. Review before running in your session."),
       projectPath: z.string().trim().min(1).max(1024).optional().describe("Unity project folder under the registered project. Defaults to the project root or its same-named subfolder."),
     }).strict();
     ordinary.push({
       name: "unity_editor_slot", title: "协调原项目 Unity Editor 占用",
-      description: "Cooperative queue for a shared local Unity Editor. Call acquire before using it. Only acquired permits use this turn. If queued continue independent work or end the turn; on notification acquire again. Restore state and release before ending, or cancel if no longer needed. Does not provide permission to change a user's game or replace formal verification.",
+      description: "Prepare the test, assertions and evidence offline before acquire. Avoid triggering reloads in a busy project. If queued work independently or end the turn, then acquire again on notification. Only acquired permits use this turn. Check project, version, running Editor and scene, run the prepared test with automatic evidence there. Call result with outcome as soon as each test finishes. status returns heldMs and waitingCount. Only retestGranted=true from retest permits one quick fix or evidence retry within two minutes. Protect unsaved changes, restore only your actions and release before offline diagnosis or ending. Cancel an unwanted wait. This cooperative queue never drives the Editor or replaces formal verification.",
       inputSchema: slot.shape, readOnly: false, autoApprove: true,
       run: args => write(caller, c => {
         const parsed = slot.safeParse(args);
-        if (!parsed.success) throw new HostError("bad_request", "请使用 acquire、status、release 或 cancel。");
-        return service.teamTasks.editorSlots.request(c.sessionId, parsed.data.action, parsed.data.projectPath);
+        if (!parsed.success || (parsed.data.action === "result") !== (parsed.data.outcome !== undefined) || parsed.data.testMethod && parsed.data.action !== "acquire") {
+          throw new HostError("bad_request", "请使用 acquire、status、result、retest、release 或 cancel。只有 acquire 可附完整用例名 testMethod。仅 result 需要 outcome，填写 passed、failed、retryable 或 blocked。");
+        }
+        return service.teamTasks.editorSlots.request(c.sessionId, parsed.data.action, parsed.data.projectPath, parsed.data.outcome, parsed.data.testMethod);
       }),
     });
   }

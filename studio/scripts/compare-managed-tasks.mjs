@@ -2,13 +2,15 @@
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { parseArgs } from "node:util";
+import { editorObservations, summarizeEditors } from "./editor-usage.mjs";
 
 const help = `node scripts/compare-managed-tasks.mjs --a 任务ID,任务ID --b 任务ID,任务ID [--db studio.db]
 指定两组互不重叠的完整任务 ID。按当前管理树纳入下辖卡片，只输出统计字段和会话配置。
 时间单位 ms，从任务创建到末版正式通过。未通过的观测截至查询时，手动完成或缺少结束记录不推算通过时间。
 并发和 idleMs 按执行卡的回合区间统计，含工具时间。allIdleMs 还扣除主控工作。pendingIdleMs 是执行空档与待决区间的交集，不能据此断定停工原因。
 firstRecordedEditMs 只看标记为完成的编辑工具记录，未识别的修改不推算。resubmissionMs 累加正式退回到下一次提交的历时，尚未重提的标为未知。
-中位数仅统计已通过的任务。模型配置是当前会话快照，默认值未知或配置不同不能按同配置比较。请另行核对需求与验收标准。`;
+交付中位数仅统计已通过的任务。模型配置是当前会话快照，默认值未知或配置不同不能按同配置比较。请另行核对需求与验收标准。
+editors 按引擎和工程分组，限观测期内已结束的记录。新版保留最近 1024 条，旧版仅纳入有明确获取和释放回执的样本。等待只统计排队后取得使用权的区间，可与独立工作重叠。结果后耗时从首次回报起算，含复测和恢复。空值代表缺少样本。`;
 const time = (s) => Date.parse(s);
 
 // 同一会话可能有相邻或交叠的回合，先合并，避免把一个执行者算两次。
@@ -47,7 +49,7 @@ function sweep(start, end, sessions, decisions) {
 }
 
 // 仅提取数值、时间、状态和模型标识。原始说明、命令、验收内容和问题正文均留在 SQLite 内。
-function sample(db, id, seen, now) {
+function sample(db, id, seen, now, observations) {
   const tasks = db.prepare(`WITH RECURSIVE tree(id) AS (
     SELECT id FROM tasks WHERE id=? UNION SELECT t.id FROM tasks t JOIN tree ON t.manager_task_id=tree.id
   ) SELECT id, lead, column_name, created_at, archived_at FROM tasks JOIN tree USING(id)`).all(id);
@@ -77,7 +79,7 @@ function sample(db, id, seen, now) {
   const edit = db.prepare(`SELECT min(created_at) at FROM items WHERE session_id=? AND type='tool'
     AND body ->> '$.kind'='edit' AND body ->> '$.status'='completed'`);
   const questions = db.prepare(`SELECT created_at, state, body ->> '$.answeredAt' answered FROM decisions WHERE task_id=?`);
-  const work = [], pending = [], configs = new Map();
+  const work = [], pending = [], configs = new Map(), editors = [];
   const tokens = { inputUncached: 0, cached: 0, output: 0, coveredTurns: 0, turns: 0 };
   let firstEdit = Infinity, missingTimes = 0, childReturns = 0;
   const validWindow = end > start && end <= now;
@@ -92,6 +94,7 @@ function sample(db, id, seen, now) {
     }
     for (const s of sessions.all(t.id, new Date(end).toISOString())) {
       const { id: sid, ...options } = s;
+      editors.push(...observations(sid, t.id, start, end));
       const config = { role: t.lead ? "lead" : "worker", ...options, fast: options.fast == null ? null : !!options.fast };
       configs.set(JSON.stringify(config), config);
       const intervals = [];
@@ -124,7 +127,7 @@ function sample(db, id, seen, now) {
     resubmissionMs: retries.every(ms => ms >= 0) ? retries.reduce((sum, ms) => sum + ms, 0) : null,
     observedMs: validWindow ? end - start : null, missingTimes,
     execution: work.some(s => !s.lead) && !missingTimes ? sweep(start, end, work, pending) : null,
-    tokens: tokens.turns ? tokens : null, configs: [...configs.values()],
+    tokens: tokens.turns ? tokens : null, configs: [...configs.values()], editors,
   };
 }
 
@@ -136,13 +139,15 @@ function summarize(rows) {
     return n ? (values[Math.floor((n - 1) / 2)] + values[Math.floor(n / 2)]) / 2 : null;
   };
   return { count: rows.length, accepted: accepted.length, passedFirstTry: accepted.filter(r => r.firstPass).length,
-    medianFirstSubmissionMs: median("firstSubmissionMs"), medianAcceptedMs: median("acceptedMs"), rows };
+    medianFirstSubmissionMs: median("firstSubmissionMs"), medianAcceptedMs: median("acceptedMs"),
+    editors: summarizeEditors(rows.flatMap(r => r.editors)), rows: rows.map(r => ({ ...r, editors: summarizeEditors(r.editors) })) };
 }
 
 export function compare(db, a, b, now = Date.now()) {
   if (![a, b].every(g => g.length && g.every(id => /^task-[\w-]+$/.test(id)))) throw new Error(help);
   const seen = new Set();
-  const groups = [a, b].map(g => summarize(g.map(id => sample(db, id, seen, now))));
+  const observations = editorObservations(db);
+  const groups = [a, b].map(g => summarize(g.map(id => sample(db, id, seen, now, observations))));
   const all = groups.flatMap(g => g.rows);
   const profiles = all.map(r => r.configs.map(c => JSON.stringify(c)).sort().join("\n"));
   const unknown = all.some(r => !r.configs.length || r.configs.some(c => Object.values(c).some(v => v == null)));

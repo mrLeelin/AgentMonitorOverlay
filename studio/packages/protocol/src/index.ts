@@ -13,6 +13,7 @@ export * from "./canvas-relations.js";
 export * from "./session-tree.js";
 export * from "./examples.js";
 export * from "./api.js";
+export * from "./resource-queue.js";
 export * from "./topic-memory.js";
 export * from "./worktrees.js";
 export * from "./canvas.js";

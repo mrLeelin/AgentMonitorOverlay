@@ -155,6 +155,7 @@ export const KV_KEYS: readonly KvKey[] = [
   { key: "plane-bot.original-review:", scope: "task", owner: "features/teamtasks/plane-original-review.ts", what: "Plane 原工程验收版本、实测记录及接入恢复凭据" },
   { key: "plane-unity.runs", scope: "global", owner: "features/teamtasks/plane-unity-review.ts", what: "同一项目跨工单的 Unity 验收队列、占用和录像记录" },
   { key: "unity-editor-slots", scope: "global", owner: "features/teamtasks/unity-editor-slot.ts", what: "共享 Unity Editor 排队、占用和唤醒记录" },
+  { key: "editor-usage.v1", scope: "global", owner: "features/teamtasks/editor-usage.ts", what: "原项目编辑器最近 1024 次排队、占用和实测回报耗时，按引擎与工程摘要区分" },
   { key: "plane-bot.shared-unity:", scope: "task", owner: "store/plane-bot.ts", what: "新 Unity 工单启用单执行树、受限执行与共享验收" },
   { key: "plane-bot.shared-tree:", scope: "task", owner: "store/plane-bot.ts", what: "工单批准时给总主控建一棵执行树，主控和下级执行卡都在其中" },
   { key: "plane-bot.self-test:", scope: "task", owner: "store/plane-bot.ts", what: "隔离自测任务所属的 猩球工单任务，用于隔离工具权限和回传证据" },

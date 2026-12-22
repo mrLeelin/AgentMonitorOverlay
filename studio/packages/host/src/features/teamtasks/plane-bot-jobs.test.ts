@@ -1113,7 +1113,8 @@ it("reuses only the current approved job index in worker startup without a board
   }, waitOptions);
   const role = roleCard(host, worker.id);
   expect(role).toContain("原目录工单不暂存、不提交");
-  expect(role).toContain("unity_editor_slot");
+  expect(role).not.toContain("unity_editor_slot"); // This fixture is a plain Git repository.
+  expect(amoToolsFor(host, { sessionId: worker.id }).some(t => t.name === "unity_editor_slot")).toBe(true);
   const text = store.listItems(worker.id).flatMap(i => i.type === "user" ? [i.text] : []).join("\n");
   expect(text).toContain("检查首屏");
   expect(text).toContain("img_fixture");

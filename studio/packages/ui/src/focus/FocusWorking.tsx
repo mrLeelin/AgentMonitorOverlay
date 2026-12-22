@@ -166,6 +166,7 @@ function Row({
   onToggleSubs,
   pinned,
   onPin,
+  badge,
   goTo,
 }: {
   session: Session;
@@ -182,16 +183,17 @@ function Row({
   onToggleSubs(): void;
   pinned: boolean;
   onPin?: (() => void) | undefined;
+  badge?: ReactNode;
   goTo: GoTo;
 }) {
   const { tone, word } = rowWord(session, look, ring);
   // Plain running rows rely on the pulsing green leading anchor to save horizontal room; other states show their tag.
-  const showInlineTag = !(tone === "run" && !ring);
+  const showInlineTag = !badge && !(tone === "run" && !ring);
   const statusTag = <StatusWord tone={tone} word={word} showMark={Boolean(leadRole)} />;
   const rowClass = leadRole ? "focus-row focus-lead-row" : managed ? "focus-row focus-managed-row" : "focus-row";
   const updated = relativeTime(session.updatedAt);
   const tooltip = leadRole || managed ? [title, typeof line === "string" ? line : null, updated].filter(Boolean).join("\n") : "在工作台打开";
-  const hasTrailing = Boolean(managedToggle || subs.length > 0 || onPin);
+  const hasTrailing = Boolean(badge || managedToggle || subs.length > 0 || onPin);
   return (
     <>
       <div className="focus-row-line">
@@ -210,7 +212,7 @@ function Row({
                 <span className="focus-title">{title}</span>
                 <span className="focus-row-right">
                   {showInlineTag && statusTag}
-                  <span className="focus-time">{updated}</span>
+                  {!badge && <span className="focus-time">{updated}</span>}
                 </span>
               </span>
               {!managed && line && <span className="focus-sub" style={{ color: look.text }}>{line}</span>}
@@ -219,6 +221,7 @@ function Row({
         </button>
         {hasTrailing && (
           <span className="focus-row-controls">
+            {badge}
             {managedToggle}
             {subs.length > 0 && <SubsToggle count={subs.length} open={subsOpen} onToggle={onToggleSubs} />}
             {onPin && <PinButton pinned={pinned} onToggle={onPin} />}
@@ -243,6 +246,7 @@ export function WorkingEntry({
   subsOpen,
   onToggleSubs,
   onPin,
+  badge,
   goTo,
 }: {
   session: Session;
@@ -256,16 +260,18 @@ export function WorkingEntry({
   subsOpen: boolean;
   onToggleSubs(): void;
   onPin?: (() => void) | undefined;
+  badge?: ReactNode;
   goTo: GoTo;
 }) {
   const own = session.status === "running";
-  const look = own ? SESSION_LOOK.running : WAITING_SUBS;
+  const waitsSubs = !own && subs.length > 0;
+  const look = waitsSubs ? WAITING_SUBS : SESSION_LOOK.running;
   // Deduplicate subtitle when brief repeats the task title verbatim.
   const dedupedBrief = brief && brief.trim() === title.trim() ? (subs.length ? undefined : "主会话运行中") : brief;
   const line = subs.length ? [look.label, dedupedBrief].filter(Boolean).join(" · ") : dedupedBrief;
   return (
-    <div className="focus-entry" data-tone="run" data-testid="focus-working-entry" data-waiting-subs={!own || undefined}>
-      <Row session={session} title={title} leadRole={leadRole} managed={managed} managedToggle={managedToggle} avatar={avatar} line={line} look={{ ...look, text: "var(--text-dim)" }} ring={!own} subs={subs} subsOpen={subsOpen} onToggleSubs={onToggleSubs} pinned={false} onPin={onPin} goTo={goTo} />
+    <div className="focus-entry" data-tone="run" data-testid="focus-working-entry" data-waiting-subs={waitsSubs || undefined}>
+      <Row session={session} title={title} leadRole={leadRole} managed={managed} managedToggle={managedToggle} avatar={avatar} line={line} look={{ ...look, text: "var(--text-dim)" }} ring={waitsSubs} subs={subs} subsOpen={subsOpen} onToggleSubs={onToggleSubs} pinned={false} onPin={onPin} badge={badge} goTo={goTo} />
     </div>
   );
 }
@@ -285,6 +291,7 @@ export function PinnedEntry({
   subsOpen,
   onToggleSubs,
   onUnpin,
+  badge,
   detail,
   onDone,
   goTo,
@@ -302,6 +309,7 @@ export function PinnedEntry({
   subsOpen: boolean;
   onToggleSubs(): void;
   onUnpin(): void;
+  badge?: ReactNode;
   /** It waits for an approval, an answer or a plan: dealt with right here. */
   detail: boolean;
   onDone?: () => void;
@@ -310,7 +318,7 @@ export function PinnedEntry({
   const dedupedBrief = brief && brief.trim() === title.trim() ? undefined : brief;
   return (
     <div className={detail ? "focus-entry open pinned" : "focus-entry pinned"} data-tone={rowWord(session, look, ring).tone} data-testid="focus-pinned">
-      <Row session={session} title={title} leadRole={leadRole} managedToggle={managedToggle} avatar={avatar} line={dedupedBrief ? `${look.label} · ${dedupedBrief}` : look.label} look={look} ring={ring} subs={subs} subsOpen={subsOpen} onToggleSubs={onToggleSubs} pinned onPin={onUnpin} goTo={goTo} />
+      <Row session={session} title={title} leadRole={leadRole} managedToggle={managedToggle} avatar={avatar} line={dedupedBrief ? `${look.label} · ${dedupedBrief}` : look.label} look={look} ring={ring} subs={subs} subsOpen={subsOpen} onToggleSubs={onToggleSubs} pinned onPin={onUnpin} badge={badge} goTo={goTo} />
       {detail && <FocusDetail link={link} session={session} onOpen={() => goTo(session.id, session.taskId)} {...(onDone ? { onDone } : {})} />}
     </div>
   );

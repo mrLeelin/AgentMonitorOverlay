@@ -12,6 +12,9 @@ import { HostService } from "../../service.js";
 import { Store } from "../../store/store.js";
 import { setTaskExecutionPermission } from "../../store/task-execution-permission.js";
 import { canUseUnityEditorSlot } from "./unity-editor-slot.js";
+import { tasksRoutes } from "../tasks/routes.js";
+import { recordRole, roleCard, roleCardFor, roleUpdate } from "../guide/role.js";
+import type { EditorUsage } from "./editor-usage.js";
 
 // Only marker probes are simulated. The temporary directories contain no Unity project or running Editor.
 const projects = vi.hoisted(() => new Set<string>());
@@ -49,6 +52,171 @@ function worker(workspace = workspaceId, managerTaskId?: string) {
 }
 const status = (id: string, value: SessionStatus) => host.publish({ type: "session.upserted", session: store.updateSession(id, { status: value }) });
 const spy = () => vi.spyOn(host.sessions.inbox, "put").mockResolvedValue({ delivered: true, waiting: 0 });
+const history = (): EditorUsage[] => JSON.parse(store.getKv("editor-usage.v1")?.value ?? "[]");
+
+it("retains the prepared method across wake-up and returns a recipe only on a grant, never in queue or history", async () => {
+  const slots = host.teamTasks.editorSlots, a = worker(), b = worker();
+  spy();
+  const tool = amoToolsFor(host, { sessionId: b.id }).find(t => t.name === "unity_editor_slot")!;
+  const testMethod = "Example.PlayMode.Rewards";
+  slots.request(a.id, "acquire");
+  expect((await tool.run({ action: "acquire", testMethod: "a.b | something" })).isError).toBe(true);
+  expect((await tool.run({ action: "status", testMethod })).isError).toBe(true);
+  const queued = await tool.run({ action: "acquire", testMethod });
+  expect(JSON.parse(queued.content[0]!.text)).toMatchObject({ state: "queued" });
+  expect(queued.content[0]!.text).not.toContain("powershell");
+  expect(JSON.stringify(slots.entries())).not.toContain(testMethod);
+  status(b.id, "idle");
+  slots.request(a.id, "release");
+  status(b.id, "running");
+  expect(slots.request(b.id, "status")).not.toHaveProperty("playMode");
+  const granted = JSON.parse((await tool.run({ action: "acquire" })).content[0]!.text);
+  expect(granted.playMode.powershell).toContain(testMethod);
+  expect(granted.playMode.powershell).toContain(JSON.stringify(granted.project));
+  expect((await tool.run({ action: "acquire", testMethod: "Other.Test" })).isError).toBe(true);
+  expect(slots.request(b.id, "status")).not.toHaveProperty("playMode");
+  slots.request(b.id, "result", undefined, "retryable");
+  expect(slots.request(b.id, "retest")).toHaveProperty("playMode");
+  expect(slots.request(b.id, "retest")).not.toHaveProperty("playMode");
+  slots.request(b.id, "release");
+  expect(JSON.stringify(history())).not.toContain(testMethod);
+});
+
+it("guides eligible original-project owners before acquisition and updates a retained Codex thread only once", () => {
+  const a = worker();
+  const text = roleCard(host, a.id);
+  for (const word of ["unity_editor_slot", "先离线", "预编译", "断言", "Assets", "result", "retestGranted", "未保存", "release"]) expect(text).toContain(word);
+  expect(roleCardFor(host, { taskId: a.taskId, workspaceId, kind: "main", runtime: "codex", topicId: null })).toContain("先离线");
+  recordRole(host, a.id);
+  const key = "role-stamp:" + a.id, old = JSON.parse(store.getKv(key)!.value);
+  delete old.editorWorkflow;
+  store.setKv(key, JSON.stringify(old));
+  const delta = roleUpdate(host, a.id);
+  expect(delta.lines.join("")).toContain("unity_editor_slot");
+  delta.told();
+  expect(roleUpdate(host, a.id).lines.join("")).not.toContain("unity_editor_slot");
+  setTaskExecutionPermission(store, a.taskId!, "read-only");
+  expect(roleCard(host, a.id)).not.toContain("unity_editor_slot");
+});
+
+it("attaches clocks and a single bounded retest to the owner without extending the budget or recording paths", async () => {
+  vi.useFakeTimers();
+  const a = worker(), slots = host.teamTasks.editorSlots, t = Date.now();
+  const tool = amoToolsFor(host, { sessionId: a.id }).find(t => t.name === "unity_editor_slot")!;
+  const ask = async (args: Record<string, unknown>) => JSON.parse((await tool.run(args)).content[0]!.text);
+  expect((await tool.run({ action: "result" })).isError).toBe(true);
+  expect((await tool.run({ action: "status", outcome: "passed" })).isError).toBe(true);
+  expect((await tool.run({ action: "result", outcome: "passed" })).isError).toBe(true);
+  expect(await ask({ action: "acquire" })).toMatchObject({ state: "acquired", heldMs: 0, waitingCount: 0 });
+  await vi.advanceTimersByTimeAsync(200_000);
+  expect(store.findItems(a.id, "notice", {})).toHaveLength(0);
+  expect(await ask({ action: "result", outcome: "retryable" })).toMatchObject({ heldMs: 200_000, remainingMs: 120_000, canRetest: true });
+  await vi.advanceTimersByTimeAsync(30_000);
+  expect(await ask({ action: "result", outcome: "retryable" })).toMatchObject({ remainingMs: 90_000 });
+  expect(await ask({ action: "retest" })).toMatchObject({ retestGranted: true, next: "finish" });
+  expect(await ask({ action: "retest" })).toMatchObject({ retestGranted: false });
+  await vi.advanceTimersByTimeAsync(120_000);
+  expect(slots.request(a.id, "acquire")).toMatchObject({ state: "acquired", heldMs: 350_000, next: "finish", remainingMs: 0 });
+  expect(store.findItems(a.id, "notice", {})).toHaveLength(1);
+  expect(store.findItems(a.id, "user", {})).toHaveLength(0);
+  expect(await ask({ action: "result", outcome: "passed" })).toMatchObject({ next: "release", canRetest: false });
+  slots.request(a.id, "release");
+  slots.request(a.id, "release");
+  expect(history()).toMatchObject([{ provider: "unity-editor", taskId: a.taskId, sessionId: a.id, acquiredAt: t, endedAt: t + 350_000,
+    endReason: "release", check: { resultAt: t + 200_000, outcome: "retryable", retestAt: t + 230_000, retestResultAt: t + 350_000, retestOutcome: "passed" } }]);
+  expect(JSON.stringify(history()).toLowerCase()).not.toContain(root.toLowerCase());
+});
+
+it("rechecks other cards in the same lane before a retest and records the complete wake and claim interval", async () => {
+  vi.useFakeTimers();
+  const a = worker(), b = worker(), other = worker(project(join(root, "other"))), slots = host.teamTasks.editorSlots, t = Date.now();
+  const notify = spy();
+  slots.request(a.id, "acquire");
+  slots.request(other.id, "acquire");
+  expect(slots.request(a.id, "result", undefined, "retryable")).toMatchObject({ canRetest: true, waitingCount: 0 });
+  slots.request(b.id, "acquire");
+  expect(() => slots.request(b.id, "result", undefined, "passed")).toThrow(/使用权/);
+  expect(() => slots.request(b.id, "retest")).toThrow(/使用权/);
+  await vi.advanceTimersByTimeAsync(3_000);
+  slots.request(b.id, "acquire");
+  status(b.id, "idle");
+  expect(slots.request(a.id, "retest")).toMatchObject({ waitingCount: 1, retestGranted: false, next: "release" });
+  slots.request(a.id, "release");
+  expect(notify).toHaveBeenCalledTimes(1);
+  await vi.advanceTimersByTimeAsync(4_000);
+  status(b.id, "running");
+  slots.request(b.id, "acquire");
+  await vi.advanceTimersByTimeAsync(130_000);
+  expect(slots.request(b.id, "status")).toMatchObject({ state: "acquired", heldMs: 130_000 });
+  slots.request(b.id, "release");
+  expect(history()).toHaveLength(2);
+  expect(history()[1]).toMatchObject({ queuedAt: t, offeredAt: t + 3000, acquiredAt: t + 7000, endedAt: t + 137_000, resourceId: history()[0]!.resourceId });
+});
+
+it.each(["passed", "failed", "blocked", "retryable"] as const)("prevents reopening %s or extending a result after the soft limit", async outcome => {
+  vi.useFakeTimers();
+  const a = worker(), slots = host.teamTasks.editorSlots;
+  slots.request(a.id, "acquire");
+  const result = slots.request(a.id, "result", undefined, outcome);
+  expect(result).toMatchObject({ next: outcome === "blocked" ? "protect" : outcome === "retryable" ? "retest" : "release" });
+  expect(() => slots.request(a.id, "result", undefined, outcome === "failed" ? "passed" : "failed")).toThrow(/已记录/);
+  await vi.advanceTimersByTimeAsync(120_000);
+  expect(slots.request(a.id, "retest")).toMatchObject({ state: "acquired", retestGranted: false, remainingMs: 0 });
+  status(a.id, "interrupted");
+  await Promise.resolve();
+  expect(history()).toMatchObject([{ endReason: "invalidated", check: { outcome } }]);
+});
+
+it("projects waiting positions per resource and retains an idle card through timeout and retry", async () => {
+  vi.useFakeTimers();
+  const slots = host.teamTasks.editorSlots, notify = spy();
+  const a = worker(), b = worker(), c = worker(), other = worker(project(join(root, "other")));
+  const routes = tasksRoutes(host);
+  const retry = (failureId: string, provider = slots.provider) => routes.find(r => r.path.endsWith("/:provider/retry"))!.handle({
+    method: "POST", path: "", params: { provider }, query: new URLSearchParams(), body: { failureId },
+  });
+  for (const s of [a,b,c,other]) slots.request(s.id, "acquire");
+  const list = slots.entries();
+  expect(list.map(t => [t.state, t.position])).toEqual([["acquired", undefined], ["queued", 1], ["queued", 2], ["acquired", undefined]]);
+  expect(list[0]!.resourceId).not.toBe(list[3]!.resourceId);
+  expect(JSON.stringify(list)).not.toContain(root);
+  status(b.id, "running");
+  status(b.id, "idle");
+  status(c.id, "idle");
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(store.getTask(b.taskId!)!.column).toBe("doing");
+  slots.request(a.id, "release");
+  expect(slots.entries()[0]).toMatchObject({ state: "offered", expiresAt: Date.now() + 120000 });
+  await vi.advanceTimersByTimeAsync(120001);
+  const failure = slots.entries()[0]!;
+  expect(failure.state).toBe("failed");
+  expect(history().map(t => t.endReason)).toEqual(["release", "timeout"]);
+  expect(slots.entries()[1]!.state).toBe("offered");
+  expect(slots.holdsTask(b.taskId!)).toBe(true);
+  const id = failure.failure!.id;
+  expect(() => retry(id, "different-engine")).toThrow();
+  expect(retry(id)).toEqual({ ok: true });
+  expect(() => retry(id)).toThrow();
+  expect(slots.entries().at(-1)).toMatchObject({ state: "queued", sessionId: b.id, position: 1, since: Date.now() });
+  expect(notify).toHaveBeenCalledTimes(2);
+  expect(history()).toHaveLength(2);
+});
+
+it("surfaces failed delivery, advances the queue and rechecks assignment before retry", async () => {
+  const slots = host.teamTasks.editorSlots, notify = spy().mockRejectedValueOnce(new Error("unavailable"));
+  const a = worker(), b = worker(), c = worker();
+  for (const s of [a,b,c]) slots.request(s.id, "acquire");
+  status(b.id, "idle");
+  status(c.id, "idle");
+  slots.request(a.id, "release");
+  await vi.waitFor(() => expect(notify).toHaveBeenCalledTimes(2));
+  const id = slots.entries()[0]!.failure!.id;
+  expect(history().map(t => t.endReason)).toEqual(["release", "undelivered"]);
+  expect(slots.entries()[1]).toMatchObject({ sessionId: c.id, state: "offered" });
+  setTaskExecutionPermission(store, b.taskId!, "read-only");
+  expect(() => slots.retry(id)).toThrow();
+  expect(slots.entries().some(t => t.sessionId === b.id)).toBe(false);
+});
 
 it("queues in project order, never grants by notification, and cancels only the caller's request", async () => {
   const slots = host.teamTasks.editorSlots, notify = spy();
@@ -63,6 +231,7 @@ it("queues in project order, never grants by notification, and cancels only the 
   expect(slots.request(c.id, "acquire").position).toBe(3);
   expect(slots.request(d.id, "acquire").state).toBe("acquired");
   slots.request(c.id, "cancel");
+  expect(history()).toMatchObject([{ taskId: c.taskId, endReason: "cancel" }]);
   expect(slots.request(a.id, "status").state).toBe("acquired");
   status(b.id, "idle");
   slots.request(a.id, "release");
@@ -92,6 +261,18 @@ it("reclaims stopped owners and expires unclaimed offers without a polling clien
   expect(slots.request(c.id, "acquire").state).toBe("acquired");
   status(c.id, "idle");
   await Promise.resolve();
+  expect(slots.request(worker().id, "acquire").state).toBe("acquired");
+});
+
+it("records real inbox dispatch rejections without waiting for the offer timeout", async () => {
+  const slots = host.teamTasks.editorSlots;
+  const a = worker(), b = worker();
+  vi.spyOn(host.runtime, "resend").mockRejectedValue(new Error("dispatch unavailable"));
+  slots.request(a.id, "acquire");
+  slots.request(b.id, "acquire");
+  status(b.id, "idle");
+  slots.request(a.id, "release");
+  await vi.waitFor(() => expect(slots.entries()[0]?.failure?.reason).toContain("未送达"));
   expect(slots.request(worker().id, "acquire").state).toBe("acquired");
 });
 

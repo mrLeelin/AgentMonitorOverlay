@@ -112,7 +112,7 @@ describe("role card (2026-10-17)", () => {
     expect(owner).toContain("执行卡不能用 task_message 上报");
     expect(owner).toContain("自检通过留证后直接继续");
     expect(owner).toContain("仍由主控先验收该阶段");
-    expect(owner).toContain("unity_editor_slot");
+    expect(owner).not.toContain("unity_editor_slot"); // A plain repository has no engine-specific playbook.
     const peer = roleCardFor(service, { ...draft, startedBy: "session-owner" });
     expect(peer).toContain("同卡只读助手");
     expect(peer).toContain("update_plan");

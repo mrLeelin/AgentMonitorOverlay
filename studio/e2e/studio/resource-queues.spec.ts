@@ -1,0 +1,96 @@
+import { expect, test } from "@playwright/test";
+import type { ResourceQueueEntry, Session, StateSnapshot, Task } from "@amo-studio/protocol";
+import { launchStudio, screenshot } from "../support/studio.js";
+
+test("queue entries show inline chips in Focus, surface failures as attention, and keep full details on the board", async () => {
+  const studio = await launchStudio();
+  try {
+    const { app, page, api } = studio;
+    expect(await api("GET", "/api/resource-queues")).toEqual([]);
+    const entries: ResourceQueueEntry[] = [];
+    for (const title of ["家园建筑升级引导", "合成奖励弹窗动效", "每日签到入口适配"]) {
+      const { task } = await api<{ task: Task }>("POST", "/api/tasks", { title, column: "doing" });
+      const session = await api<Session>("POST", `/api/tasks/${task.id}/sessions`, { profileId: "codex-mock" });
+      const n = entries.length;
+      entries.push({ provider: "unity-editor", resourceId: "game", label: "Unity", projectName: "示例工程", taskTitle: title, taskId: task.id,
+        sessionId: session.id, since: Date.now() - (12 - 4 * n) * 60000, ...(n ? { state: "queued", position: n } : { state: "acquired" }) });
+    }
+    const state = await api<StateSnapshot>("GET", "/api/state");
+    state.tasks = state.tasks.map(t => ({ ...t, column: "doing" }));
+    state.sessions = state.sessions.map(s => ({ ...s, status: s.id === entries[0]!.sessionId ? "running" : "idle" }));
+    await app.context().route("**/api/state", route => route.fulfill({ json: state }));
+    await app.context().route("**/api/resource-queues", route => route.fulfill({ json: entries }));
+    await page.reload();
+    await page.getByTestId("scope-all").click();
+    const card = page.getByTestId("task-card").filter({ hasText: "合成奖励" });
+    await expect(card.locator(".card-footer").getByTestId("card-resource-queue")).toContainText("第 1 位");
+    expect(await card.locator(".card-status").evaluate(el => el.getBoundingClientRect().height)).toBeLessThanOrEqual(22);
+    await expect(page.getByTestId("board-resource-count")).toContainText("2 项排队");
+    await screenshot(app, "studio", "resource-queue-board", page);
+    await card.getByTestId("card-resource-queue").click();
+    const dialog = page.getByTestId("resource-dialog");
+    await expect(dialog).toContainText("家园建筑升级引导");
+    await expect(dialog).not.toContainText(/Unity|其他引擎/i);
+    await expect(dialog.locator(".is-target")).toContainText("合成奖励");
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+    await page.getByTestId("board-resource-count").click();
+    await dialog.getByRole("button", { name: "关闭队列详情" }).click();
+    await page.getByRole("button", { name: "更多工具", exact: true }).click();
+    const opened = app.waitForEvent("window");
+    await page.getByRole("button", { name: /^Focus/ }).click();
+    const focus = await opened;
+    await expect(focus.getByTestId("focus-working")).toContainText("家园建筑升级引导");
+    await expect(focus.getByTestId("focus-working")).toContainText("合成奖励弹窗动效");
+    await expect(focus.getByTestId("focus-panel")).not.toContainText("等待实测");
+    await expect(focus.getByTestId("focus-resource-count")).toHaveCount(0);
+    await expect(focus.getByTestId("focus-running")).toContainText("运行中 3");
+    await expect(focus.getByTestId("focus-working-entry").filter({ hasText: "家园建筑升级引导" }).getByTestId("focus-queue-chip")).toContainText("实测中");
+    const queuedRow = focus.getByTestId("focus-working-entry").filter({ hasText: "合成奖励弹窗动效" });
+    await expect(queuedRow.getByTestId("focus-queue-chip")).toContainText("排队第 1 位");
+    await screenshot(app, "studio", "resource-queue-focus-inline", focus, "focus");
+    await expect(focus.getByTestId("resource-dialog")).toHaveCount(0);
+    await focus.getByTestId("focus-compact").click();
+    await expect(focus.getByTestId("focus-panel")).not.toContainText("排队");
+    await focus.getByTestId("focus-compact").click();
+    entries.shift();
+    delete entries[0]!.position;
+    entries[0] = { ...entries[0]!, state: "offered", expiresAt: Date.now() + 120000 };
+    await page.reload();
+    await expect(card.getByTestId("card-resource-queue")).toContainText("唤醒中");
+    await expect(card).toContainText(/剩余 \d+:\d+/);
+    entries[1] = { ...entries[1]!, provider: "another-editor", label: "其他引擎", position: 1 };
+    delete entries[0]!.expiresAt;
+    entries[0] = { ...entries[0]!, state: "failed", failure: { id: "example", reason: "唤醒超时" } };
+    let retried = false;
+    await app.context().route("**/api/resource-queues/unity-editor/retry", route => {
+      retried = route.request().postDataJSON().failureId === "example";
+      delete entries[0]!.failure;
+      entries[0] = { ...entries[0]!, state: "queued", position: 1 };
+      return route.fulfill({ json: { ok: true } });
+    });
+    await page.reload();
+    await expect(card.getByTestId("card-resource-queue")).toContainText("排队异常");
+    await focus.reload();
+    await expect(focus.getByTestId("focus-needs")).toContainText("需要你 1");
+    await expect(focus.getByTestId("focus-queue-failure")).toContainText("排队异常");
+    await screenshot(app, "studio", "resource-queue-focus-failure", focus, "focus");
+    await card.getByTestId("card-resource-queue").click();
+    const detail = page.getByTestId("resource-dialog");
+    await expect(detail).not.toContainText("每日签到");
+    const tabs = detail.getByRole("tab");
+    await expect(tabs).toHaveCount(2);
+    await expect(detail).not.toContainText(/Unity|其他引擎|game/i);
+    await expect(tabs.nth(0)).toContainText("示例工程 · 队列 1");
+    await expect(tabs.nth(1)).toContainText("示例工程 · 队列 2");
+    await screenshot(app, "studio", "resource-queue-board-failure", page);
+    await tabs.nth(0).click();
+    await expect(detail).toContainText("每日签到");
+    await expect(detail).not.toContainText("合成奖励");
+    await tabs.nth(1).click();
+    await detail.getByRole("button", { name: "重新排队" }).click();
+    await detail.getByRole("button", { name: "关闭队列详情" }).click();
+    await expect(page.getByTestId("board-resource-count")).toContainText("2 项排队");
+    expect(retried).toBe(true);
+  } finally { await studio.close(); }
+});

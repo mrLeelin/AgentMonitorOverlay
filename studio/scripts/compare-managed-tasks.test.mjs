@@ -122,6 +122,55 @@ it("does not infer Fast or a duration from absent fields", () => {
   expect(report.a.rows[0]).toMatchObject({ missingTimes: 1, execution: null });
 });
 
+it("groups finished editor attempts by engine and project, including child tasks, with honest timing denominators", () => {
+  session("one", "task-c");
+  session("two", "task-b");
+  const base = { taskId: "task-c", sessionId: "one", provider: "unity-editor", resourceId: "same", endReason: "release" };
+  db.prepare("INSERT INTO kv VALUES (?,?)").run("editor-usage.v1", JSON.stringify([
+    { ...base, queuedAt: 1, offeredAt: 6, acquiredAt: 9, endedAt: 19, check: { resultAt: 12, retestAt: 13, retestResultAt: 18 } },
+    { ...base, acquiredAt: 21, endedAt: 51 },
+    { ...base, queuedAt: 52, endedAt: 61, endReason: "timeout" },
+    { ...base, queuedAt: 62, endedAt: 63, endReason: "cancel" },
+    { ...base, provider: "different-engine", acquiredAt: 64, endedAt: 65 },
+    { ...base, resourceId: "different", acquiredAt: 66, endedAt: 70, endReason: "invalidated" },
+    { ...base, acquiredAt: 72, endedAt: 102 },
+  ]));
+  const { a, b } = read();
+  expect(a.rows[0].editors).toEqual(a.editors);
+  expect(a.editors).toMatchObject([
+    { provider: "unity-editor", attempts: 4, legacyPairs: 0, holds: 2, repeatHolds: 1, waits: 1, medianWaitMs: 8, medianWakeToClaimMs: 3,
+      totalHeldMs: 40, medianHeldMs: 20, p90HeldMs: 30, reported: 1, medianAfterResultMs: 7, retests: 1, timeouts: 1, cancelled: 1 },
+    { provider: "different-engine", holds: 1, medianHeldMs: 1, medianWaitMs: null },
+    { resourceId: "different", invalidated: 1, medianAfterResultMs: null },
+  ]);
+  expect(b.editors).toEqual([]);
+});
+
+it("reconstructs only complete legacy claims and does not count duplicate requests, modern receipts or leaked text", () => {
+  session("one", "task-c");
+  const slot = (start, action, state, extra = {}) => item("one", "tool", start, {
+    name: "amo.unity_editor_slot", status: "completed", input: JSON.stringify({ action }),
+    detail: JSON.stringify({ state, project: "PRIVATE", note: "acquired PRIVATE", ...extra }),
+  });
+  slot(1, "acquire", "queued");
+  slot(2, "acquire", "queued");
+  slot(4, "status", "queued");
+  item("one", "user", 5, { id: "i-unity-editor-slot-sample", text: "PRIVATE" });
+  slot(9, "acquire", "acquired");
+  slot(10, "acquire", "acquired");
+  slot(11, "status", "acquired");
+  slot(19, "release", "released");
+  slot(21, "acquire", "acquired", { heldMs: 0 });
+  slot(29, "release", "released");
+  slot(32, "acquire", "queued");
+  slot(33, "cancel", "released");
+  slot(35, "acquire", "acquired");
+  item("one", "tool", 39, { name: "amo.unity_editor_slot", status: "completed", input: "truncated", detail: "truncated" });
+  const report = read();
+  expect(report.a.editors).toMatchObject([{ holds: 1, attempts: 1, legacyPairs: 1, medianWaitMs: 8, medianWakeToClaimMs: 4, medianHeldMs: 10, medianAfterResultMs: null }]);
+  expect(JSON.stringify(report)).not.toContain("PRIVATE");
+});
+
 it("uses one task per observation, without counting a pending return as a completed retry", () => {
   db.prepare("INSERT INTO tasks VALUES (?,?,?,?,?,NULL)").run("task-d", null, 0, "done", at(0));
   delivery("task-a", [["accepted", 20, 50]]);
