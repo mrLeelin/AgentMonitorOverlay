@@ -9,6 +9,7 @@ import type { EarlierItems } from "../host/useSessionItems.js";
 import { IconBranch, IconCheck, IconChevronDown, IconChevronRight, IconCopy, IconEdit, IconTerminal, IconSparkle } from "./icons.js";
 import { ProcessCounts, ProcessGroup, Shimmer, MemberRow } from "./ProcessRows.js";
 import { ExecutionPlanCard } from "./ExecutionPlanCard.js";
+import { TimelineRailFx } from "./TimelineRailFx.js";
 import { DelegationRow } from "./DelegatedSessions.js";
 import { LeadPatchCard } from "./LeadPatchCard.js";
 import { TurnWork, WorkThread } from "../bots/WorkThread.js";
@@ -296,7 +297,8 @@ const TurnView = memo(function TurnView({
         </button>
       )}
       {visibleRows.length > 0 && (
-        <div className="turn-work" data-planned-work={plannedWork || undefined}>
+        <div className="turn-work" data-planned-work={plannedWork || undefined} data-turn-running={plannedWork && seg.running ? "" : undefined}>
+          {plannedWork && seg.running && <TimelineRailFx />}
           {visibleRows.map((row, index) => (
             <RowBoundary key={row.key}>
               <RowView row={row} view={view} flat={plannedWork ? view === "verbose" || index < planIndex : flat} plannedWork={plannedWork} running={seg.running} busy={busy} highlights={highlights} onApprove={onApprove} onJump={onJump} />

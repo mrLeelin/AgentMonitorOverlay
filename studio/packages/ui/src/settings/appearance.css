@@ -282,3 +282,13 @@
 .skin-file input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
 .skin-file[aria-disabled] { opacity: 0.6; pointer-events: none; }
 .skin-paused { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 7px 10px; border: 1px solid var(--attention-border); border-radius: 7px; background: var(--attention-bg); color: var(--attention); font-size: 12px; }
+.skin-stage-timeline-box {
+  padding: 10px 12px 10px 8px; border: 1px solid var(--m-line); border-radius: var(--m-radius); background: var(--m-chat);
+  --chat-brand: var(--m-accent); --chat-hairline: var(--m-line-strong); --chat-caption: var(--m-muted); --chat-panel: var(--m-chat); --bg: var(--m-chat); --chat-warn: #f59e0b;
+}
+.skin-stage-timeline-box .turn-work[data-planned-work] { gap: 8px; }
+.skin-stage-timeline-box .pg[data-planned]::before { top: 6px; }
+.skin-stage-timeline-box .turn-work[data-planned-work][data-timeline-motion="monsoon"] > .pg[data-planned][data-running]::after { top: 6px; }
+.skin-stage-timeline-box .turn-work[data-planned-work][data-timeline-motion="matrix-rain"] > .pg[data-planned][data-running]::before { top: 4px; }
+.skin-tl-row { font-size: 11.5px; line-height: 18px; color: var(--m-muted); }
+.skin-tl-row.is-active { color: var(--m-ink); font-weight: 500; }

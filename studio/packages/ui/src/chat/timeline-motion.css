@@ -1,0 +1,437 @@
+/* Planned-turn continuous timeline rail motion skins (2026-12-22, 9 selected variants + none). */
+/* Uses container-relative positioning/backgrounds so animations adapt cleanly to any turn height. */
+
+.timeline-rail-fx {
+  position: absolute;
+  inset-inline-start: -1.5px;
+  top: 0;
+  bottom: 0;
+  width: 1.5px;
+  pointer-events: none;
+  z-index: 1;
+  overflow: visible;
+}
+
+.turn-work[data-planned-work][data-turn-running] > .pg[data-planned]::before {
+  z-index: 2;
+}
+
+/* ============================================================================
+   T1 · 心跳示波器 (ecg)
+   ============================================================================ */
+:is(:root[data-timeline-motion="ecg"] .turn-work[data-planned-work][data-turn-running]:not([data-timeline-motion]),
+    .turn-work[data-planned-work][data-turn-running][data-timeline-motion="ecg"]) {
+  border-inline-start-color: transparent;
+}
+.timeline-rail-fx[data-kind="ecg"] {
+  width: 22px;
+  inset-inline-start: -11.75px;
+}
+.tl-ecg-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.tl-ecg-glow {
+  stroke-dasharray: 70 360;
+  filter: drop-shadow(0 0 4px var(--chat-brand));
+  animation: tl-ecg-trace 2.1s linear infinite;
+}
+:is(:root[data-timeline-motion="ecg"] .turn-work[data-planned-work][data-turn-running]:not([data-timeline-motion]),
+    .turn-work[data-planned-work][data-turn-running][data-timeline-motion="ecg"]) > .pg[data-planned][data-running]::before {
+  animation: tl-ecg-beat 2.1s ease-out infinite;
+}
+@keyframes tl-ecg-trace {
+  from { stroke-dashoffset: 430; }
+  to { stroke-dashoffset: 0; }
+}
+@keyframes tl-ecg-beat {
+  0%, 72%, 100% { transform: scale(1); box-shadow: 0 0 0 2px color-mix(in srgb, var(--chat-brand) 20%, transparent); }
+  82% { transform: scale(1.42); box-shadow: 0 0 0 6px color-mix(in srgb, var(--chat-brand) 38%, transparent), 0 0 12px var(--chat-brand); }
+}
+
+/* ============================================================================
+   T2 · 气象微雨幕 (monsoon)
+   ============================================================================ */
+:is(:root[data-timeline-motion="monsoon"] .turn-work[data-planned-work][data-turn-running]:not([data-timeline-motion]),
+    .turn-work[data-planned-work][data-turn-running][data-timeline-motion="monsoon"]) {
+  border-inline-start-color: color-mix(in srgb, var(--chat-brand) 26%, transparent);
+}
+.timeline-rail-fx[data-kind="monsoon"] {
+  width: 16px;
+  inset-inline-start: -8.75px;
+  overflow: hidden;
+}
+.tl-rain {
+  position: absolute;
+  top: -40px;
+  width: 1.25px;
+  border-radius: 99px;
+  background: linear-gradient(to bottom, transparent, color-mix(in srgb, var(--chat-brand) 85%, #ffffff));
+  animation: tl-rain-fall 1.4s linear infinite;
+}
+.tl-rain.r1 { left: 4px; height: 28px; animation-duration: 1.15s; }
+.tl-rain.r2 { left: 7.5px; height: 40px; animation-duration: 1.55s; animation-delay: -0.5s; }
+.tl-rain.r3 { left: 11px; height: 22px; animation-duration: 1.3s; animation-delay: -0.9s; opacity: 0.72; }
+:is(:root[data-timeline-motion="monsoon"] .turn-work[data-planned-work][data-turn-running]:not([data-timeline-motion]),
+    .turn-work[data-planned-work][data-turn-running][data-timeline-motion="monsoon"]) > .pg[data-planned][data-running]::before {
+  box-shadow: 0 0 8px var(--chat-brand);
+}
+:is(:root[data-timeline-motion="monsoon"] .turn-work[data-planned-work][data-turn-running]:not([data-timeline-motion]),
+    .turn-work[data-planned-work][data-turn-running][data-timeline-motion="monsoon"]) > .pg[data-planned][data-running]::after {
+  content: "";
+  position: absolute;
+  inset-inline-start: -22.25px;
+  top: 9px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  border: 1px solid var(--chat-brand);
+  box-sizing: border-box;
+  pointer-events: none;
+  animation: tl-puddle 1.4s ease-out infinite;
+}
+@keyframes tl-rain-fall {
+  0% { top: -44px; opacity: 0; }
+  12% { opacity: 1; }
+  88% { opacity: 1; }
+  100% { top: 100%; opacity: 0; }
+}
+@keyframes tl-puddle {
+  0% { transform: scale(1, 0.55); opacity: 0.9; }
+  100% { transform: scale(3.5, 1.5); opacity: 0; }
+}
+
+/* ============================================================================
+   T3 · 像素贪吃蛇 (pixel-snake)
+   ============================================================================ */
+:is(:root[data-timeline-motion="pixel-snake"] .turn-work[data-planned-work][data-turn-running]:not([data-timeline-motion]),
+    .turn-work[data-planned-work][data-turn-running][data-timeline-motion="pixel-snake"]) {
+  border-inline-start-color: transparent;
+}
+.timeline-rail-fx[data-kind="pixel-snake"] {
+  width: 4px;
+  inset-inline-start: -2.75px;
+  overflow: hidden;
+  background-image: repeating-linear-gradient(
+    to bottom,
+    color-mix(in srgb, var(--chat-hairline) 95%, transparent) 0 3px,
+    transparent 3px 6px
+  );
+}
+.tl-snake {
+  position: absolute;
+  left: 0;
+  top: -34px;
+  width: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  animation: tl-snake-crawl 2.4s steps(44, end) infinite;
+}
+.tl-snake i { display: block; width: 4px; height: 4px; background: var(--chat-brand); }
+.tl-snake i:nth-child(1) { opacity: 0.2; }
+.tl-snake i:nth-child(2) { opacity: 0.4; }
+.tl-snake i:nth-child(3) { opacity: 0.65; }
+.tl-snake i:nth-child(4) { opacity: 0.85; }
+.tl-snake i:nth-child(5) { opacity: 1; background: color-mix(in srgb, var(--chat-brand) 65%, #ffffff); }
+:is(:root[data-timeline-motion="pixel-snake"] .turn-work[data-planned-work][data-turn-running]:not([data-timeline-motion]),
+    .turn-work[data-planned-work][data-turn-running][data-timeline-motion="pixel-snake"]) > .pg[data-planned]::before {
+  border-radius: 1px;
+}
+:is(:root[data-timeline-motion="pixel-snake"] .turn-work[data-planned-work][data-turn-running]:not([data-timeline-motion]),
+    .turn-work[data-planned-work][data-turn-running][data-timeline-motion="pixel-snake"]) > .pg[data-planned][data-running]::before {
+  background: var(--chat-warn, #f59e0b);
+  border-color: var(--chat-warn, #f59e0b);
+  box-shadow: 0 0 8px var(--chat-warn, #f59e0b);
+  animation: tl-pixel-apple 0.8s steps(2, end) infinite;
+}
+@keyframes tl-snake-crawl {
+  from { top: -34px; }
+  to { top: 100%; }
+}
+@keyframes tl-pixel-apple {
+  0% { transform: scale(1); }
+  50% { transform: scale(1.3); }
+}
+
+/* ============================================================================
+   T4 · 矩阵微代码雨 (matrix-rain)
+   ============================================================================ */
+:is(:root[data-timeline-motion="matrix-rain"] .turn-work[data-planned-work][data-turn-running]:not([data-timeline-motion]),
+    .turn-work[data-planned-work][data-turn-running][data-timeline-motion="matrix-rain"]) {
+  border-inline-start-color: color-mix(in srgb, var(--chat-brand) 22%, transparent);
+}
+.timeline-rail-fx[data-kind="matrix-rain"] {
+  width: 14px;
+  inset-inline-start: -7.75px;
+  overflow: hidden;
+  mask-image: linear-gradient(to bottom, transparent 0%, #000 12%, #000 88%, transparent 100%);
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0%, #000 12%, #000 88%, transparent 100%);
+}
+.tl-matrix-col {
+  display: block;
+  font-family: var(--font-code);
+  font-size: 9px;
+  line-height: 11px;
+  text-align: center;
+  color: var(--chat-brand);
+  text-shadow: 0 0 6px var(--chat-brand);
+  white-space: pre;
+  animation: tl-matrix-fall 2.6s linear infinite;
+}
+:is(:root[data-timeline-motion="matrix-rain"] .turn-work[data-planned-work][data-turn-running]:not([data-timeline-motion]),
+    .turn-work[data-planned-work][data-turn-running][data-timeline-motion="matrix-rain"]) > .pg[data-planned][data-running]::before {
+  width: 8px;
+  height: 11px;
+  border-radius: 1.5px;
+  inset-inline-start: -22.75px;
+  top: 7px;
+  border: none;
+  background: var(--chat-brand);
+  box-shadow: 0 0 10px var(--chat-brand);
+  animation: tl-matrix-cursor 0.85s steps(2, start) infinite;
+}
+@keyframes tl-matrix-fall {
+  from { transform: translateY(-132px); }
+  to { transform: translateY(0); }
+}
+@keyframes tl-matrix-cursor {
+  0%, 49% { opacity: 1; }
+  50%, 100% { opacity: 0.25; }
+}
+
+/* ============================================================================
+   T5 · 液态金属弹珠 (pinball)
+   ============================================================================ */
+.timeline-rail-fx[data-kind="pinball"]::before {
+  content: "";
+  position: absolute;
+  left: -2.25px;
+  top: 8px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 0 8px var(--chat-warn, #fbbf24), 0 0 14px var(--chat-brand);
+  animation: tl-pinball-bounce 2.4s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite alternate;
+}
+:is(:root[data-timeline-motion="pinball"] .turn-work[data-planned-work][data-turn-running]:not([data-timeline-motion]),
+    .turn-work[data-planned-work][data-turn-running][data-timeline-motion="pinball"]) > .pg[data-planned]:nth-of-type(1)::before {
+  animation: tl-pinball-hit1 2.4s ease-out infinite alternate;
+}
+:is(:root[data-timeline-motion="pinball"] .turn-work[data-planned-work][data-turn-running]:not([data-timeline-motion]),
+    .turn-work[data-planned-work][data-turn-running][data-timeline-motion="pinball"]) > .pg[data-planned]:nth-of-type(2)::before {
+  animation: tl-pinball-hit2 2.4s ease-out infinite alternate;
+}
+:is(:root[data-timeline-motion="pinball"] .turn-work[data-planned-work][data-turn-running]:not([data-timeline-motion]),
+    .turn-work[data-planned-work][data-turn-running][data-timeline-motion="pinball"]) > .pg[data-planned]:nth-of-type(3)::before {
+  animation: tl-pinball-hit3 2.4s ease-out infinite alternate;
+}
+:is(:root[data-timeline-motion="pinball"] .turn-work[data-planned-work][data-turn-running]:not([data-timeline-motion]),
+    .turn-work[data-planned-work][data-turn-running][data-timeline-motion="pinball"]) > .pg[data-planned][data-running]::before {
+  animation: tl-pinball-hit4 2.4s ease-out infinite alternate;
+}
+@keyframes tl-pinball-bounce {
+  0% { top: 8px; background: var(--chat-brand); }
+  50% { background: #ffffff; }
+  100% { top: calc(100% - 14px); background: var(--chat-warn, #fbbf24); }
+}
+@keyframes tl-pinball-hit1 {
+  0%, 40%, 62%, 100% { transform: scale(1); border-color: var(--chat-caption); }
+  50% { transform: scale(1.55); border-color: var(--chat-warn, #fbbf24); box-shadow: 0 0 10px var(--chat-warn, #fbbf24); }
+}
+@keyframes tl-pinball-hit2 {
+  0%, 54%, 74%, 100% { transform: scale(1); border-color: var(--chat-caption); }
+  64% { transform: scale(1.55); border-color: var(--chat-brand); box-shadow: 0 0 10px var(--chat-brand); }
+}
+@keyframes tl-pinball-hit3 {
+  0%, 66%, 86%, 100% { transform: scale(1); border-color: var(--chat-caption); }
+  76% { transform: scale(1.55); border-color: var(--chat-brand); box-shadow: 0 0 10px var(--chat-brand); }
+}
+@keyframes tl-pinball-hit4 {
+  0%, 88% { transform: scale(1); }
+  100% { transform: scale(1.5); box-shadow: 0 0 14px var(--chat-warn, #fbbf24), 0 0 0 5px color-mix(in srgb, var(--chat-warn, #fbbf24) 30%, transparent); }
+}
+
+/* ============================================================================
+   T6 · 光纤流束 (fiber)
+   ============================================================================ */
+.timeline-rail-fx[data-kind="fiber"] {
+  overflow: hidden;
+}
+.timeline-rail-fx[data-kind="fiber"]::before {
+  content: "";
+  position: absolute;
+  left: -0.5px;
+  top: -64px;
+  width: 2.5px;
+  height: 64px;
+  border-radius: 999px;
+  background: linear-gradient(
+    to bottom,
+    transparent 0%,
+    color-mix(in srgb, var(--chat-brand) 45%, transparent) 45%,
+    var(--chat-brand) 88%,
+    #ffffff 100%
+  );
+  filter: drop-shadow(0 0 5px var(--chat-brand));
+  animation: tl-fiber-travel 2.4s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite;
+}
+:is(:root[data-timeline-motion="fiber"] .turn-work[data-planned-work][data-turn-running]:not([data-timeline-motion]),
+    .turn-work[data-planned-work][data-turn-running][data-timeline-motion="fiber"]) > .pg[data-planned][data-running]::before {
+  animation: tl-fiber-catch 2.4s ease-out infinite;
+}
+@keyframes tl-fiber-travel {
+  0% { top: -64px; opacity: 0; }
+  12% { opacity: 1; }
+  84% { opacity: 1; }
+  100% { top: 100%; opacity: 0; }
+}
+@keyframes tl-fiber-catch {
+  0%, 72%, 100% { transform: scale(1); box-shadow: 0 0 0 2.5px color-mix(in srgb, var(--chat-brand) 20%, transparent); }
+  84% { transform: scale(1.38); box-shadow: 0 0 0 6px color-mix(in srgb, var(--chat-brand) 38%, transparent), 0 0 12px var(--chat-brand); }
+}
+
+/* ============================================================================
+   T7 · 彗星尾迹 (comet)
+   ============================================================================ */
+:is(:root[data-timeline-motion="comet"] .turn-work[data-planned-work][data-turn-running]:not([data-timeline-motion]),
+    .turn-work[data-planned-work][data-turn-running][data-timeline-motion="comet"]) {
+  border-inline-start-color: transparent;
+}
+:is(:root[data-timeline-motion="comet"] .turn-work[data-planned-work][data-turn-running]:not([data-timeline-motion]),
+    .turn-work[data-planned-work][data-turn-running][data-timeline-motion="comet"])::before {
+  content: "";
+  position: absolute;
+  inset-inline-start: -1.5px;
+  top: 0;
+  bottom: 0;
+  width: 1.5px;
+  background: linear-gradient(to bottom, var(--chat-hairline) 0%, var(--chat-hairline) 82%, transparent 100%);
+  pointer-events: none;
+}
+.timeline-rail-fx[data-kind="comet"] {
+  overflow: hidden;
+}
+.timeline-rail-fx[data-kind="comet"]::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: -110px;
+  width: 1.5px;
+  height: 110px;
+  background: linear-gradient(
+    to bottom,
+    transparent 0%,
+    color-mix(in srgb, var(--chat-brand) 18%, transparent) 35%,
+    var(--chat-brand) 85%,
+    #ecfdf5 100%
+  );
+  animation: tl-comet-fall 1.9s cubic-bezier(0.25, 0.1, 0.25, 1) infinite;
+}
+:is(:root[data-timeline-motion="comet"] .turn-work[data-planned-work][data-turn-running]:not([data-timeline-motion]),
+    .turn-work[data-planned-work][data-turn-running][data-timeline-motion="comet"]) > .pg[data-planned][data-running]::before {
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--chat-brand) 22%, transparent), 0 0 14px color-mix(in srgb, var(--chat-brand) 55%, transparent);
+  animation: tl-comet-glow 1.9s ease-out infinite;
+}
+@keyframes tl-comet-fall {
+  0% { top: -110px; opacity: 0; }
+  15% { opacity: 1; }
+  85% { opacity: 1; }
+  100% { top: 100%; opacity: 0; }
+}
+@keyframes tl-comet-glow {
+  0%, 60%, 100% { filter: brightness(1); transform: scale(1); }
+  78% { filter: brightness(1.4); transform: scale(1.22); }
+}
+
+/* ============================================================================
+   T8 · 极简心电 (heartbeat)
+   ============================================================================ */
+.timeline-rail-fx[data-kind="heartbeat"] {
+  top: auto;
+  bottom: 4px;
+  height: 62px;
+  background: linear-gradient(to bottom, transparent 0%, var(--chat-brand) 52%, transparent 100%);
+  animation: tl-hb-rail 2.4s ease-in-out infinite;
+}
+:is(:root[data-timeline-motion="heartbeat"] .turn-work[data-planned-work][data-turn-running]:not([data-timeline-motion]),
+    .turn-work[data-planned-work][data-turn-running][data-timeline-motion="heartbeat"]) > .pg[data-planned][data-running]::before {
+  animation: tl-hb-dot 2.4s ease-in-out infinite;
+}
+@keyframes tl-hb-dot {
+  0%, 46%, 100% { transform: scale(1); box-shadow: 0 0 0 2px color-mix(in srgb, var(--chat-brand) 16%, transparent); }
+  10% { transform: scale(1.26); box-shadow: 0 0 0 5px color-mix(in srgb, var(--chat-brand) 34%, transparent); }
+  20% { transform: scale(1.02); box-shadow: 0 0 0 2px color-mix(in srgb, var(--chat-brand) 18%, transparent); }
+  30% { transform: scale(1.18); box-shadow: 0 0 0 4.5px color-mix(in srgb, var(--chat-brand) 28%, transparent); }
+}
+@keyframes tl-hb-rail {
+  0%, 46%, 100% { opacity: 0.18; }
+  10% { opacity: 0.9; }
+  20% { opacity: 0.35; }
+  30% { opacity: 0.72; }
+}
+
+/* ============================================================================
+   T9 · 突触连锁 (synapse)
+   ============================================================================ */
+:is(:root[data-timeline-motion="synapse"] .turn-work[data-planned-work][data-turn-running]:not([data-timeline-motion]),
+    .turn-work[data-planned-work][data-turn-running][data-timeline-motion="synapse"]) > .pg[data-planned]:not([data-running]):nth-of-type(1)::before {
+  animation: tl-synapse-hop 2.8s ease-in-out 0s infinite;
+}
+:is(:root[data-timeline-motion="synapse"] .turn-work[data-planned-work][data-turn-running]:not([data-timeline-motion]),
+    .turn-work[data-planned-work][data-turn-running][data-timeline-motion="synapse"]) > .pg[data-planned]:not([data-running]):nth-of-type(2)::before {
+  animation: tl-synapse-hop 2.8s ease-in-out 0.32s infinite;
+}
+:is(:root[data-timeline-motion="synapse"] .turn-work[data-planned-work][data-turn-running]:not([data-timeline-motion]),
+    .turn-work[data-planned-work][data-turn-running][data-timeline-motion="synapse"]) > .pg[data-planned]:not([data-running]):nth-of-type(3)::before {
+  animation: tl-synapse-hop 2.8s ease-in-out 0.64s infinite;
+}
+:is(:root[data-timeline-motion="synapse"] .turn-work[data-planned-work][data-turn-running]:not([data-timeline-motion]),
+    .turn-work[data-planned-work][data-turn-running][data-timeline-motion="synapse"]) > .pg[data-planned]:not([data-running]):nth-of-type(4)::before {
+  animation: tl-synapse-hop 2.8s ease-in-out 0.96s infinite;
+}
+:is(:root[data-timeline-motion="synapse"] .turn-work[data-planned-work][data-turn-running]:not([data-timeline-motion]),
+    .turn-work[data-planned-work][data-turn-running][data-timeline-motion="synapse"]) > .pg[data-planned][data-running]::before {
+  animation: tl-synapse-land 2.8s cubic-bezier(0.34, 1.56, 0.64, 1) 0.96s infinite;
+}
+@keyframes tl-synapse-hop {
+  0%, 24%, 100% {
+    border-color: var(--chat-caption);
+    background: var(--bg, var(--chat-panel));
+    box-shadow: none;
+    transform: scale(1);
+  }
+  10% {
+    border-color: var(--chat-brand);
+    background: color-mix(in srgb, var(--chat-brand) 40%, var(--bg, var(--chat-panel)));
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--chat-brand) 25%, transparent);
+    transform: scale(1.22);
+  }
+}
+@keyframes tl-synapse-land {
+  0%, 35%, 100% {
+    transform: scale(1);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--chat-brand) 20%, transparent);
+  }
+  14% {
+    transform: scale(1.42);
+    box-shadow: 0 0 0 6px color-mix(in srgb, var(--chat-brand) 36%, transparent);
+  }
+}
+
+/* ============================================================================
+   Accessibility: respect prefers-reduced-motion
+   ============================================================================ */
+@media (prefers-reduced-motion: reduce) {
+  .timeline-rail-fx,
+  .timeline-rail-fx::before,
+  .timeline-rail-fx::after,
+  .timeline-rail-fx *,
+  .turn-work[data-planned-work][data-turn-running] > .pg[data-planned]::before,
+  .turn-work[data-planned-work][data-turn-running] > .pg[data-planned]::after {
+    animation: none !important;
+  }
+}

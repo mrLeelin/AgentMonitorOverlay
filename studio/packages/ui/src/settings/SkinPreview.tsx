@@ -1,5 +1,6 @@
 import type { CSSProperties } from "react";
 import { IconFileSolid } from "../attach/icons.js";
+import { TimelineRailFx } from "../chat/TimelineRailFx.js";
 import { botMascotUrl } from "../bots/BotAvatar.js";
 import { BOT_SHORT_LABELS, botStatusGlowFilter, botStatusRingBackground, botStatusRingBloom } from "../bots/botStatusVisual.js";
 import { BOT_NAV_STATUS_LABELS, type ActiveBotStatus } from "../bots/botNavStatus.js";
@@ -349,6 +350,15 @@ export function SkinPreview({
                 帮我把设置页的实时预览改成按当前分页放大聚焦，调字号、气泡和代码块时一眼就能看出变化。
               </div>
               <div className="skin-mock-process">已读取 AppearancePage.tsx · 思考 1.2s · 3 处样式同步</div>
+              <div className="skin-stage-timeline-box">
+                <div className="turn-work" data-planned-work="" data-turn-running="" data-timeline-motion={skin.timelineMotion}>
+                  <TimelineRailFx motion={skin.timelineMotion} />
+                  <div className="pg" data-planned=""><span className="skin-tl-row">执行过程 · 5 次工具</span></div>
+                  <div className="pg" data-planned=""><span className="skin-tl-row">执行过程 · 4 次工具</span></div>
+                  <div className="pg" data-planned=""><span className="skin-tl-row">执行过程 · 1 次思考</span></div>
+                  <div className="pg" data-planned="" data-running=""><span className="skin-tl-row is-active">正在分析请求 · 1 次工具</span></div>
+                </div>
+              </div>
               <div className="skin-mock-reply">
                 已按当前皮肤的 <strong>{skin.chatFontSize}px</strong> 字号与 <strong>{skin.chatLineHeight}</strong> 行距渲染正文。行内代码如 <span className="skin-mock-code">compileSkinCss</span> 与独立代码块保持清晰对比：
                 <pre className="skin-mock-pre">{"const next = deriveSkin(draft, draft.mode);\napplySkin(next); // 工作台与 Focus 同步生效"}</pre>

@@ -41,6 +41,18 @@ export type SkinCanvasPattern = "dots" | "grid" | "plain";
 export type SkinCanvasEdge = "solid" | "dashed" | "glow";
 export type SkinComposerStyle = "floating" | "flat" | "accent";
 export type SkinProcessStyle = "minimal" | "card" | "rail";
+/** 对话中计划任务左侧连续时间轴的运行态动效皮肤（2026-12-22 用户选定 9 版 + 静止）。 */
+export type SkinTimelineMotion =
+  | "ecg"
+  | "monsoon"
+  | "pixel-snake"
+  | "matrix-rain"
+  | "pinball"
+  | "fiber"
+  | "comet"
+  | "heartbeat"
+  | "synapse"
+  | "none";
 export type SkinNavActiveStyle = "fill" | "bar" | "outline";
 export type SkinScrollbarStyle = "thin" | "hidden" | "accent";
 export type SkinLinkStyle = "ink-glyph" | "soft-chip" | "split-badge" | "underline-accent" | "prism-outline";
@@ -155,6 +167,8 @@ export interface SkinConfig {
   codeStyle: SkinCodeStyle;
   composerStyle: SkinComposerStyle;
   processStyle: SkinProcessStyle;
+  /** 计划任务左侧连续时间轴的运行态动效皮肤。 */
+  timelineMotion: SkinTimelineMotion;
   // 机器人状态（折叠态 + 展开态自由定制）
   botStatus: SkinBotStatusConfig;
   // 形态与进阶（含侧栏、滚动条、桌宠与状态小人）
@@ -265,6 +279,20 @@ export const SKIN_BOT_ASTROLABE_STYLES: ReadonlyArray<{ id: SkinBotAstrolabeStyl
   { id: "prism", code: "A05", name: "琉璃天文馆", desc: "Carbon & Indigo × 72 分度精密表盘与光学折射玻璃星核，深浅双主题均克制耐看" },
 ];
 
+export const SKIN_TIMELINE_MOTIONS: ReadonlyArray<{ id: SkinTimelineMotion; code: string; name: string; desc: string }> = [
+  { id: "ecg", code: "T1", name: "心跳示波器", desc: "竖线嵌入心电折线波，高亮荧光点沿尖峰波形实时描边游走" },
+  { id: "monsoon", code: "T2", name: "气象微雨幕", desc: "三道错落速率的青蓝细雨丝滑落，当前节点泛起水洼涟漪" },
+  { id: "pixel-snake", code: "T3", name: "像素贪吃蛇", desc: "离散像素格 + 步进爬行的 5 节像素蛇，奔向闪动金色像素果" },
+  { id: "matrix-rain", code: "T4", name: "矩阵微代码雨", desc: "极细等宽符号瀑布流沿时间轴垂落，当前节点化作闪烁终端光标" },
+  { id: "pinball", code: "T5", name: "液态金属弹珠", desc: "高亮弹珠沿竖线往返弹射，掠过每个历史节点时撞亮回弹" },
+  { id: "fiber", code: "T6", name: "光纤流束", desc: "高亮光束沿时间轴自上而下滑落，触达当前运行节点时点亮反馈" },
+  { id: "comet", code: "T7", name: "彗星尾迹", desc: "高亮拖尾流光快速划过竖线，底部渐隐表达持续生长" },
+  { id: "heartbeat", code: "T8", name: "极简心电", desc: "超克制双拍心跳节律（lub-dub），仅微微点亮周围局部竖线" },
+  { id: "synapse", code: "T9", name: "突触连锁", desc: "历史节点依次泛起微光波，汇入底部当前节点轻盈回弹" },
+  { id: "none", code: "关", name: "默认静止", desc: "关闭时间轴动效，仅保留静态竖线与当前节点标记" },
+];
+const SKIN_TIMELINE_MOTION_IDS: readonly SkinTimelineMotion[] = SKIN_TIMELINE_MOTIONS.map((m) => m.id);
+
 export const DEFAULT_BOT_STATUS: SkinBotStatusConfig = {
   frame: "circle",
   railName: "dock",
@@ -323,6 +351,7 @@ const SHAPE: Omit<SkinConfig, "id" | "name" | "brand" | "base"> = {
   codeStyle: "blended",
   composerStyle: "floating",
   processStyle: "minimal",
+  timelineMotion: "fiber",
   botStatus: DEFAULT_BOT_STATUS,
   navActiveStyle: "fill",
   scrollbarStyle: "thin",
@@ -1056,6 +1085,7 @@ export function normalizeSkin(raw: unknown): SkinConfig | null {
     codeStyle: oneOf(s.codeStyle, ["blended", "card", "bordered"], "blended"),
     composerStyle: oneOf(s.composerStyle, ["floating", "flat", "accent"], "floating"),
     processStyle: oneOf(s.processStyle, ["minimal", "card", "rail"], "minimal"),
+    timelineMotion: oneOf(s.timelineMotion, SKIN_TIMELINE_MOTION_IDS, SHAPE.timelineMotion),
     botStatus: normalizeBotStatus(s.botStatus),
     navActiveStyle: oneOf(s.navActiveStyle, ["fill", "bar", "outline"], "fill"),
     scrollbarStyle: oneOf(s.scrollbarStyle, ["thin", "hidden", "accent"], "thin"),
@@ -1192,6 +1222,7 @@ export function applySkin(skin: SkinConfig = activeSkin()): void {
   root.dataset.botDragStyle = bs.dragStyle;
   root.dataset.botWheelStyle = bs.wheelStyle;
   root.dataset.botAstrolabeStyle = bs.astrolabeStyle;
+  root.dataset.timelineMotion = skin.timelineMotion ?? SHAPE.timelineMotion;
   if (typeof window !== "undefined") {
     const solidBg = deriveSkin(skin, skin.mode).bgSolid;
     (window as Window & { amo?: { setWindowBg?: (hex: string) => void } }).amo?.setWindowBg?.(solidBg);

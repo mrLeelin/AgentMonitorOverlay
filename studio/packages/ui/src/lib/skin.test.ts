@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { BUILTIN_SKINS, compileSkinCss, contrastRatio, customSkins, DEFAULT_LINK_COLORS, deriveSkin, ensureContrast, normalizeHex, normalizeSkin, SKIN_BOT_ASTROLABE_STYLES, SKIN_BOT_DRAG_STYLES, SKIN_BOT_WHEEL_STYLES, SKIN_LINK_STYLES, type SkinConfig } from "./skin.js";
+import { BUILTIN_SKINS, compileSkinCss, contrastRatio, customSkins, DEFAULT_LINK_COLORS, deriveSkin, ensureContrast, normalizeHex, normalizeSkin, SKIN_BOT_ASTROLABE_STYLES, SKIN_BOT_DRAG_STYLES, SKIN_BOT_WHEEL_STYLES, SKIN_LINK_STYLES, SKIN_TIMELINE_MOTIONS, type SkinConfig } from "./skin.js";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -158,6 +158,11 @@ describe("normalizeSkin", () => {
     expect(SKIN_BOT_ASTROLABE_STYLES.map((x) => x.id)).toEqual(["eclipse", "constellation", "prism"]);
     expect(normalizeSkin({ brand: "#5b7cfa", base: "black", botStatus: { astrolabeStyle: "constellation" } })!.botStatus.astrolabeStyle).toBe("constellation");
     expect(normalizeSkin({ brand: "#5b7cfa", base: "black", botStatus: { astrolabeStyle: "prism" } })!.botStatus.astrolabeStyle).toBe("prism");
+    expect(SKIN_TIMELINE_MOTIONS.map((x) => x.id)).toEqual([
+      "ecg", "monsoon", "pixel-snake", "matrix-rain", "pinball", "fiber", "comet", "heartbeat", "synapse", "none",
+    ]);
+    expect(normalizeSkin({ brand: "#5b7cfa", base: "black", timelineMotion: "pixel-snake" })!.timelineMotion).toBe("pixel-snake");
+    expect(normalizeSkin({ brand: "#5b7cfa", base: "black", timelineMotion: "invalid" })!.timelineMotion).toBe("fiber");
     expect(normalizeSkin({ brand: "#5b7cfa", base: "black", botStatus: { astrolabeStyle: "bad" } })!.botStatus.astrolabeStyle).toBe("eclipse");
     expect(s.botStatus.thickness).toBe(3.8);
     expect(s.botStatus.glow).toBe(0);

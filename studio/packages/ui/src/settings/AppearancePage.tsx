@@ -6,7 +6,7 @@ import { BOT_STATUS_PRESETS, BOT_STATUS_STYLES } from "../bots/botStatusVisual.j
 import { floatPeriod, orbitPeriods } from "../bots/astrolabeMotion.js";
 import {
   activeSkin, applySkin, BUILTIN_SKINS, DEFAULT_LINK_COLORS, DEFAULT_SKIN_ID, deleteCustomSkin, isBuiltinSkin, newSkinId, normalizeSkin, saveCustomSkin, setActiveSkin,
-  setCustomCssPaused, SKIN_BASES, SKIN_BOT_ASTROLABE_STYLES, SKIN_BOT_DRAG_STYLES, SKIN_BOT_WHEEL_STYLES, SKIN_BRAND_PRESETS, SKIN_CODE_FONTS, SKIN_LINK_STYLES, SKIN_UI_FONTS, useSkins,
+  setCustomCssPaused, SKIN_BASES, SKIN_BOT_ASTROLABE_STYLES, SKIN_BOT_DRAG_STYLES, SKIN_BOT_WHEEL_STYLES, SKIN_BRAND_PRESETS, SKIN_CODE_FONTS, SKIN_LINK_STYLES, SKIN_TIMELINE_MOTIONS, SKIN_UI_FONTS, useSkins,
   type SkinBotStatusColors, type SkinBotStatusConfig, type SkinConfig, type SkinLinkColors, type SkinLinkConfig, type SkinSurfaceOverrides,
 } from "../lib/skin.js";
 import "../bots/botDrag.css";
@@ -267,6 +267,27 @@ function ReadingTab({ draft, edit, onOpenLinks }: { draft: SkinConfig; edit: Edi
       </Row>
       <Row title="思考与工具调用行">
         <Seg label="思考与工具调用行" value={draft.processStyle} options={[["minimal", "极简行"], ["card", "柔和卡片"], ["rail", "左侧竖线"]]} onChange={(v) => edit("processStyle", v)} />
+      </Row>
+      <Row title="任务时间轴动效（9 版皮肤）" hint="作用于运行中计划任务的左侧连续时间轴，完成后自动静默；右侧预览实时联动。">
+        <div className="skin-link-styles" role="radiogroup" aria-label="任务时间轴动效">
+          {SKIN_TIMELINE_MOTIONS.map((m) => (
+            <button
+              key={m.id}
+              type="button"
+              role="radio"
+              className="skin-link-style-card"
+              aria-checked={draft.timelineMotion === m.id}
+              data-testid={`skin-timeline-motion-${m.id}`}
+              onClick={() => edit("timelineMotion", m.id)}
+            >
+              <span className="skin-link-style-head">
+                <span className="skin-link-style-code">{m.code}</span>
+                <strong>{m.name}</strong>
+              </span>
+              <span className="skin-link-style-desc">{m.desc}</span>
+            </button>
+          ))}
+        </div>
       </Row>
     </>
   );
