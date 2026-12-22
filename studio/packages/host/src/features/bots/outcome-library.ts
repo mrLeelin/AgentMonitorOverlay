@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { statSync } from "node:fs";
 import { basename, extname, resolve } from "node:path";
 import { OUTCOME_LIBRARY_KINDS, activeWorkSession, botCanSeeProject, recordedFileEdits, type OutcomeDraftTarget,
-  type OutcomeLibraryEntry, type OutcomeLibraryKind, type OutcomeLibraryPreview, type Session, type Task, type Workspace } from "@amo-studio/protocol";
+  type OutcomeLibraryCounts, type OutcomeLibraryEntry, type OutcomeLibraryKind, type OutcomeLibraryPreview, type Session, type Task, type Workspace } from "@amo-studio/protocol";
 import type { FeatureHost } from "../../core/feature.js";
 import { isLocalLeadSession } from "../../core/bot-lead-access.js";
 import { boundedText, HostError } from "../../core/shared.js";
@@ -180,14 +180,36 @@ export class OutcomeLibrary {
     const tasks = taskId ? [this.store.getTask(taskId)] : this.store.listTasks();
     const scope = outcomeFileScope(this.host, project);
     const text = typeof raw.text === "string" ? raw.text.trim().slice(0, 200).toLowerCase() : "";
+    const parseKinds = (value: unknown): OutcomeLibraryKind[] | undefined => {
+      if (value === undefined) return undefined;
+      if (!Array.isArray(value) || value.some(item => typeof item !== "string" || !OUTCOME_LIBRARY_KINDS.includes(item as OutcomeLibraryKind))) {
+        throw new HostError("bad_request", "成果类型无效。");
+      }
+      return value as OutcomeLibraryKind[];
+    };
     if (raw.kind !== undefined && !OUTCOME_LIBRARY_KINDS.includes(raw.kind as OutcomeLibraryKind)) throw new HostError("bad_request", "成果类型无效。");
-    const entries = tasks.filter(t => this.visible(project, t)).flatMap(t => this.candidates(project, t, scope))
-      .filter(({ entry, search }) => (!raw.kind || raw.kind === entry.kind) &&
-        (!text || [entry.title, entry.taskTitle, entry.path, entry.version, search].some(value => value?.toLowerCase().includes(text))))
-      .map(({ entry }) => entry)
+    const kinds = parseKinds(raw.kinds);
+    const excludeKinds = parseKinds(raw.excludeKinds);
+    const selectedOnly = raw.selectedOnly === true;
+    const isSelected = (entry: OutcomeLibraryEntry) => entry.version.split(" · ")[0] === "已选用";
+    const matched = tasks.filter(t => this.visible(project, t)).flatMap(t => this.candidates(project, t, scope))
+      .filter(({ entry, search }) => !text || [entry.title, entry.taskTitle, entry.path, entry.version, search].some(value => value?.toLowerCase().includes(text)))
+      .map(({ entry }) => entry);
+    const byKind = Object.fromEntries(OUTCOME_LIBRARY_KINDS.map(k => [k, 0])) as Record<OutcomeLibraryKind, number>;
+    let selected = 0;
+    for (const entry of matched) {
+      byKind[entry.kind] += 1;
+      if (isSelected(entry)) selected += 1;
+    }
+    const counts: OutcomeLibraryCounts = { all: matched.length, selected, byKind };
+    const entries = matched
+      .filter(entry => (!raw.kind || raw.kind === entry.kind) &&
+        (!kinds?.length || kinds.includes(entry.kind)) &&
+        (!excludeKinds?.length || !excludeKinds.includes(entry.kind)) &&
+        (!selectedOnly || isSelected(entry)))
       .sort((a, b) => b.at.localeCompare(a.at) || a.taskId.localeCompare(b.taskId) || a.id.localeCompare(b.id));
     const offset = typeof raw.offset === "number" && Number.isSafeInteger(raw.offset) ? Math.max(0, raw.offset) : 0;
-    return { entries: entries.slice(offset, offset + PAGE), total: entries.length };
+    return { entries: entries.slice(offset, offset + PAGE), total: entries.length, counts };
   }
   private selection(raw: Input) {
     const project = this.project(raw);

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { ArrowUpRight, Inbox, LibraryBig, Plus, Search, X } from "lucide-react";
-import { OUTCOME_LIBRARY_KINDS, type HostEvent, type OutcomeLibraryEntry, type OutcomeLibraryKind, type OutcomeWindowTarget, type Session, type Task, type Workspace } from "@amo-studio/protocol";
+import { ArrowUpRight, Inbox, Layers, LibraryBig, Plus, Search, Star, X } from "lucide-react";
+import { OUTCOME_LIBRARY_KINDS, type HostEvent, type OutcomeLibraryCounts, type OutcomeLibraryEntry, type OutcomeLibraryKind, type OutcomeLibraryQuery, type OutcomeWindowTarget, type Session, type Task, type Workspace } from "@amo-studio/protocol";
 import { OutcomeDetail, KindIcon, useOutcomeTarget } from "./OutcomeDetail.js";
 import { useDraftAnchor } from "../gitreview/drafts.js";
 import { call, type HostLink } from "../host/client.js";
@@ -88,18 +88,41 @@ function ProjectDialog({ link, workspaceId, workspaces, onOpenTask, close }: Pro
   </Modal>;
 }
 
-type Filters = { text: string; kind: OutcomeLibraryKind | "" };
-const noFilters: Filters = { text: "", kind: "" };
+type CategoryGroupId = "group:decision" | "group:visual" | "group:process";
+type CategoryScope = "" | "selected" | CategoryGroupId | OutcomeLibraryKind;
+const CATEGORY_GROUPS: ReadonlyArray<{ id: CategoryGroupId; label: string; kinds: readonly OutcomeLibraryKind[] }> = [
+  { id: "group:decision", label: "决策与交付", kinds: ["交付", "结论"] },
+  { id: "group:visual", label: "文档与视觉", kinds: ["文档", "原型", "图片"] },
+  { id: "group:process", label: "过程与参考", kinds: ["代码记录", "链接"] },
+];
+const ORDERED_KINDS: readonly OutcomeLibraryKind[] = CATEGORY_GROUPS.flatMap(g => g.kinds);
+
+type Filters = { text: string; scope: CategoryScope; hideCode?: boolean };
+type LegacyFilters = Filters | { text?: string; kind?: OutcomeLibraryKind | "" };
+const noFilters: Filters = { text: "", scope: "" };
+function normalizeFilters(value: LegacyFilters | null | undefined): Filters {
+  if (!value) return noFilters;
+  const text = typeof value.text === "string" ? value.text : "";
+  if ("scope" in value) return { text, scope: value.scope ?? "", hideCode: !!value.hideCode };
+  return { text, scope: value.kind ?? "" };
+}
+function scopeTitle(scope: CategoryScope, hideCode?: boolean) {
+  if (!scope) return hideCode ? "全部成果（已隐藏代码记录）" : "全部成果";
+  if (scope === "selected") return "已选用";
+  const group = CATEGORY_GROUPS.find(g => g.id === scope);
+  return group ? group.label + "（" + group.kinds.join(" / ") + "）" : scope;
+}
 
 export function TaskOutcomes({ task, ...props }: Props & { task: Task }) {
   const [save, setSave] = useState(false);
   // Returning from the preview recreates TaskPage. Keep this search in the window, scoped to the original task.
-  const [filters, remember] = useDraftAnchor<Filters>("outcome/filters/" + task.workspaceId + "/" + task.id);
+  const [filters, remember] = useDraftAnchor<LegacyFilters>("outcome/filters/" + task.workspaceId + "/" + task.id);
+  const current = normalizeFilters(filters);
   return <section aria-label="任务成果" className="task-outcomes">
     <header><strong>任务成果</strong><ProjectOutcomes {...props}/></header>
     {save && <SaveConclusion link={props.link} taskId={task.id} workspaceId={props.workspaceId} close={() => setSave(false)}/>}
     <Library key={task.id} link={props.link} workspaceId={task.workspaceId} taskId={task.id} onOpenTask={props.onOpenTask}
-      taskFilters={filters ?? noFilters} remember={value => remember(value.text || value.kind ? value : null)}
+      taskFilters={current} remember={value => remember(value.text || value.scope || value.hideCode ? value : null)}
       allowReference={props.workspaces.some(w => w.id === task.workspaceId && w.builtin !== "common")}
       saveAction={<button type="button" className="btn-ghost small" aria-expanded={save} onClick={() => setSave(!save)}><Plus size={15} aria-hidden="true"/>保存结论</button>}/>
   </section>;
@@ -141,7 +164,7 @@ function SaveConclusion({ link, taskId, workspaceId, close }: Pick<Props, "link"
 function Library({ link, workspaceId, taskId, onOpenTask, allowReference = true, busy, setBusy, saveAction, taskFilters, remember }: Pick<Props, "link" | "workspaceId" | "onOpenTask"> &
     { taskId?: string; allowReference?: boolean; busy?: boolean; setBusy?(value: boolean): void; saveAction?: React.ReactNode; taskFilters?: Filters; remember?(value: Filters): void }) {
   const [localFilters, setLocalFilters] = useState(noFilters);
-  const { text, kind } = taskFilters ?? localFilters;
+  const { text, scope, hideCode } = taskFilters ?? localFilters;
   const setFilters = remember ?? setLocalFilters;
   const [offset, setOffset] = useState(0);
   const [entry, setEntry] = useState<Pick<OutcomeLibraryEntry, "taskId" | "id">>();
@@ -152,8 +175,17 @@ function Library({ link, workspaceId, taskId, onOpenTask, allowReference = true,
     query.addEventListener("change", changed);
     return () => query.removeEventListener("change", changed);
   }, []);
-  const query = { workspaceId, taskId, text, kind: kind || undefined, offset };
-  const [loaded] = useLiveResource<{ entries: OutcomeLibraryEntry[]; total: number } | { error: string } | null>({
+  const showSideNav = !taskId && !compact;
+  const group = CATEGORY_GROUPS.find(g => g.id === scope);
+  const singleKind = OUTCOME_LIBRARY_KINDS.includes(scope as OutcomeLibraryKind) ? (scope as OutcomeLibraryKind) : undefined;
+  const query: OutcomeLibraryQuery = {
+    workspaceId, taskId, text, offset,
+    ...(singleKind ? { kind: singleKind } : {}),
+    ...(group ? { kinds: [...group.kinds] } : {}),
+    ...(scope === "selected" ? { selectedOnly: true } : {}),
+    ...(!scope && hideCode && !taskId ? { excludeKinds: ["代码记录"] } : {}),
+  };
+  const [loaded] = useLiveResource<{ entries: OutcomeLibraryEntry[]; total: number; counts?: OutcomeLibraryCounts } | { error: string } | null>({
     initial: null, reset: true,
     load: async () => {
       try { return await call(link, "POST /api/outcomes/library", {}, query); }
@@ -161,8 +193,9 @@ function Library({ link, workspaceId, taskId, onOpenTask, allowReference = true,
     },
     reloadOn: event => scopeChanged(event.type) || changedOutput(event),
     reloadDelay: 350,
-  }, [link.url, link.token, workspaceId, taskId, text, kind, offset]);
+  }, [link.url, link.token, workspaceId, taskId, text, scope, hideCode, offset]);
   const page = loaded && "entries" in loaded ? loaded : null;
+  const counts = page?.counts;
   const error = loaded && "error" in loaded ? loaded.error : "";
   const list = useRef<HTMLDivElement>(null);
   const target = useOutcomeTarget(!!taskId);
@@ -172,6 +205,10 @@ function Library({ link, workspaceId, taskId, onOpenTask, allowReference = true,
     setOffset(n);
     setEntry(undefined);
     list.current?.scrollTo(0, 0);
+  }
+  function pickScope(next: CategoryScope) {
+    setFilters({ text, scope: next, hideCode });
+    changePage(0);
   }
   useEffect(() => {
     if (entry && !taskId) list.current?.querySelector('[aria-current="true"]')?.scrollIntoView({ block: "nearest" });
@@ -186,10 +223,12 @@ function Library({ link, workspaceId, taskId, onOpenTask, allowReference = true,
       void window.amo.openOutcome(selection).catch(e => { showToast({ text: errorText(e), error: true }); setEntry(row); });
     } else setEntry({ taskId: row.taskId, id: row.id });
   }
-  const filtered = !!(text || kind);
+  const filtered = !!(text || scope || (hideCode && !taskId));
   const days = page?.entries.map(item => dayLabel(item.at)) ?? [];
   const dayCounts = new Map<string, number>();
   for (const day of days) dayCounts.set(day, (dayCounts.get(day) ?? 0) + 1);
+  const allCount = counts ? (hideCode && !taskId ? Math.max(0, counts.all - counts.byKind["代码记录"]) : counts.all) : undefined;
+  const visibleChipKinds = counts ? ORDERED_KINDS.filter(k => counts.byKind[k] > 0 || scope === k) : ORDERED_KINDS;
   const detail = active && <OutcomeDetail key={active.taskId + "/" + active.id} link={link}
     selection={{ workspaceId, taskId: active.taskId, entryId: active.id }} allowReference={allowReference} onOpenTask={onOpenTask}
     detach={!taskId && window.amo?.openOutcome && index >= 0 ? () => open(page!.entries[index]!, true) : undefined}
@@ -197,15 +236,63 @@ function Library({ link, workspaceId, taskId, onOpenTask, allowReference = true,
     previous={index > 0 ? () => open(page!.entries[index - 1]!) : undefined}
     next={page && index >= 0 && index + 1 < page.entries.length ? () => open(page.entries[index + 1]!) : undefined}/>;
   return <>
+    {showSideNav && <nav className="outcome-cat-nav" aria-label="成果类型导航" inert={busy}>
+      <button type="button" className="outcome-cat-item" aria-pressed={scope === ""} onClick={() => pickScope("")}>
+        <span className="outcome-cat-dot" aria-hidden="true"><Layers size={14}/></span>
+        <span className="outcome-cat-name">全部成果</span>
+        {allCount !== undefined && <span className="outcome-cat-cnt">{allCount}</span>}
+      </button>
+      <button type="button" className={"outcome-cat-item" + (counts && !counts.selected ? " zero" : "")} aria-pressed={scope === "selected"} onClick={() => pickScope("selected")}>
+        <span className="outcome-cat-dot selected" aria-hidden="true"><Star size={14}/></span>
+        <span className="outcome-cat-name">已选用</span>
+        {counts !== undefined && <span className="outcome-cat-cnt">{counts.selected}</span>}
+      </button>
+      {CATEGORY_GROUPS.map(g => {
+        const gCount = counts ? g.kinds.reduce((sum, k) => sum + counts.byKind[k], 0) : undefined;
+        return <div key={g.id} className="outcome-cat-section">
+          <button type="button" className={"outcome-cat-group" + (gCount === 0 ? " zero" : "")} aria-pressed={scope === g.id}
+            title={"查看「" + g.label + "」分组全部成果"} onClick={() => pickScope(g.id)}>
+            <span>{g.label}</span>
+            {gCount !== undefined && <span className="outcome-cat-cnt">{gCount}</span>}
+          </button>
+          {g.kinds.map(k => {
+            const c = counts?.byKind[k];
+            return <button key={k} type="button" className={"outcome-cat-item" + (c === 0 ? " zero" : "")} aria-pressed={scope === k} onClick={() => pickScope(k)}>
+              <KindIcon kind={k}/>
+              <span className="outcome-cat-name">{k}</span>
+              {c !== undefined && <span className="outcome-cat-cnt">{c}</span>}
+            </button>;
+          })}
+        </div>;
+      })}
+      <div className="outcome-cat-footer">
+        <label className="outcome-noise-toggle" title="仅在「全部成果」下生效，避免高频代码记录刷屏">
+          <input type="checkbox" checked={!!hideCode} onChange={e => { setFilters({ text, scope, hideCode: e.target.checked }); changePage(0); }}/>
+          <span>全部中隐藏代码记录</span>
+        </label>
+      </div>
+    </nav>}
     <div className="outcome-index" inert={busy}>
       <div className="outcome-library-filters">
         <label><Search size={15} aria-hidden="true"/><input type="search" aria-label="搜索成果" className="field" placeholder={taskId ? "搜索成果" : "搜索成果或来源任务"} maxLength={200} value={text}
-          onChange={e => { setFilters({ text: e.target.value, kind }); changePage(0); }}/></label>
-        <select aria-label="成果类型" className="field" value={kind} onChange={e => { setFilters({ text, kind: e.target.value as Filters["kind"] }); changePage(0); }}>
-          <option value="">全部类型</option>
-          {OUTCOME_LIBRARY_KINDS.map(k => <option key={k}>{k}</option>)}
-        </select>
+          onChange={e => { setFilters({ text: e.target.value, scope, hideCode }); changePage(0); }}/></label>
       </div>
+      {!showSideNav && <div className="outcome-kind-chips" role="group" aria-label="成果类型">
+        <button type="button" className="outcome-kind-chip" aria-pressed={scope === ""} onClick={() => pickScope("")}>
+          全部{counts !== undefined && <span>{counts.all}</span>}
+        </button>
+        {(scope === "selected" || (counts?.selected ?? 0) > 0) && <button type="button" className="outcome-kind-chip" aria-pressed={scope === "selected"} onClick={() => pickScope("selected")}>
+          已选用{counts !== undefined && <span>{counts.selected}</span>}
+        </button>}
+        {visibleChipKinds.map(k => <button key={k} type="button" className={"outcome-kind-chip" + (counts && !counts.byKind[k] ? " zero" : "")}
+          aria-pressed={scope === k} onClick={() => pickScope(k)}>
+          {k}{counts !== undefined && <span>{counts.byKind[k]}</span>}
+        </button>)}
+      </div>}
+      {showSideNav && (scope !== "" || hideCode) && <div className="outcome-active-scope">
+        <span>{scopeTitle(scope, hideCode)}{page ? " · " + page.total + " 项" : ""}</span>
+        <button type="button" onClick={() => { setFilters({ text, scope: "", hideCode: false }); changePage(0); }}>清除</button>
+      </div>}
       <div ref={list} className="outcome-library-list" aria-label={taskId ? "本任务成果列表" : "项目成果列表"}>
         {error ? <p role="alert">{error}</p> : !page ? <p role="status">正在加载成果…</p> :
           page.entries.length ? page.entries.map((item, i) => {

@@ -1,0 +1,1305 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>项目成果库 · 类型归类交互原型</title>
+<style>
+* { box-sizing: border-box; }
+:root {
+  color-scheme: dark;
+  --backdrop: #0e1013;
+  --panel: #1b1e23;
+  --panel-raised: #20242a;
+  --nav-bg: #171a1f;
+  --well: #14171b;
+  --border: #2c313a;
+  --text: #e8ecf2;
+  --text-dim: #8d96a5;
+  --primary: #3ec6b2;
+  --primary-hover: #56dac6;
+  --primary-ink: #0c1f1c;
+  --tint: rgba(62, 198, 178, 0.11);
+  --tint-strong: rgba(62, 198, 178, 0.18);
+  --chip: #272c34;
+  --hover: #252a32;
+  --ok: #5cd6a3;
+  --attention: #f0b963;
+  --violet: #b68df8;
+  --blue: #7ab0ff;
+  --danger: #f07b88;
+  --shadow: rgba(0, 0, 0, 0.55);
+  --font-ui: "Segoe UI", "Microsoft YaHei UI", system-ui, sans-serif;
+  --font-code: "Cascadia Mono", Consolas, "Courier New", monospace;
+}
+:root.light {
+  color-scheme: light;
+  --backdrop: #e6e9ef;
+  --panel: #ffffff;
+  --panel-raised: #f6f8fa;
+  --nav-bg: #f1f4f8;
+  --well: #f2f4f7;
+  --border: #dce1e8;
+  --text: #1b2230;
+  --text-dim: #626c7c;
+  --primary: #148f7e;
+  --primary-hover: #0f786a;
+  --primary-ink: #ffffff;
+  --tint: rgba(20, 143, 126, 0.09);
+  --tint-strong: rgba(20, 143, 126, 0.16);
+  --chip: #eaeef3;
+  --hover: #edf1f6;
+  --ok: #168052;
+  --attention: #a86a14;
+  --violet: #7347c4;
+  --blue: #2d62c4;
+  --danger: #c6394c;
+  --shadow: rgba(15, 23, 42, 0.16);
+}
+
+html, body { height: 100%; margin: 0; }
+body {
+  background: var(--backdrop);
+  color: var(--text);
+  font: 13px/1.5 var(--font-ui);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+button, input, select { font: inherit; color: inherit; }
+button, select { cursor: pointer; }
+svg { flex: none; vertical-align: middle; }
+::-webkit-scrollbar { width: 7px; height: 7px; }
+::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--text-dim) 28%, transparent); border-radius: 6px; }
+::-webkit-scrollbar-thumb:hover { background: color-mix(in srgb, var(--text-dim) 45%, transparent); }
+
+/* 顶部原型演示控制栏 */
+.demo-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 20px;
+  background: var(--nav-bg);
+  border-bottom: 1px solid var(--border);
+}
+.demo-title {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-weight: 600;
+  font-size: 13px;
+}
+.demo-badge {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--tint-strong);
+  color: var(--primary-hover);
+}
+.seg {
+  display: inline-flex;
+  gap: 2px;
+  padding: 3px;
+  background: var(--well);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.seg button {
+  height: 28px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-dim);
+  font-size: 12px;
+  font-weight: 500;
+  transition: background .12s, color .12s;
+}
+.seg button:hover { color: var(--text); background: var(--hover); }
+.seg button.active { background: var(--tint-strong); color: var(--primary-hover); font-weight: 600; }
+.demo-right { display: flex; align-items: center; gap: 8px; }
+.icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--panel);
+  color: var(--text-dim);
+  font-size: 12px;
+}
+.icon-btn:hover { color: var(--text); background: var(--hover); }
+
+/* 主舞台 */
+.stage-wrap {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  overflow: hidden;
+}
+
+/* 项目成果库弹窗 */
+.modal {
+  width: min(1420px, 96vw);
+  height: min(860px, 100%);
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  box-shadow: 0 22px 54px var(--shadow);
+  overflow: hidden;
+}
+.modal.mode-a { grid-template-columns: 186px clamp(300px, 24vw, 356px) minmax(0, 1fr); }
+.modal.mode-b { grid-template-columns: clamp(320px, 27vw, 390px) minmax(0, 1fr); }
+
+.modal-header {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 16px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--border);
+}
+.modal-header .logo-icon { color: var(--primary-hover); }
+.modal-header strong { font-size: 15px; font-weight: 600; }
+.field {
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--well);
+  color: var(--text);
+  font-size: 12px;
+}
+.field:focus { outline: none; border-color: var(--primary); }
+.modal-close {
+  margin-left: auto;
+  width: 30px;
+  height: 30px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-dim);
+  display: grid;
+  place-items: center;
+}
+.modal-close:hover { background: var(--chip); color: var(--text); }
+
+/* 方案 A：最左侧类型导航栏 */
+.cat-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 12px 10px;
+  background: var(--nav-bg);
+  border-right: 1px solid var(--border);
+  overflow-y: auto;
+}
+.cat-section-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  margin: 12px 0 3px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-dim);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: .02em;
+  text-align: left;
+  transition: background .12s, color .12s;
+}
+.cat-section-label:hover { background: var(--hover); color: var(--text); }
+.cat-section-label.active { background: var(--tint); color: var(--primary-hover); }
+.cat-section-label span.cnt { font-weight: 500; font-variant-numeric: tabular-nums; opacity: .85; }
+
+.cat-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 32px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text);
+  font-size: 12.5px;
+  text-align: left;
+  transition: background .12s, color .12s;
+}
+.cat-item:hover { background: var(--hover); }
+.cat-item.active { background: var(--tint-strong); color: var(--primary-hover); font-weight: 600; }
+.cat-item.zero { color: var(--text-dim); opacity: .52; }
+.cat-item .cat-dot {
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+.cat-item .cat-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cat-item .cat-cnt {
+  font-size: 11.5px;
+  color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+}
+.cat-item.active .cat-cnt { color: var(--primary-hover); }
+.cat-divider { height: 1px; background: var(--border); margin: 8px 6px; }
+.cat-footer-toggle {
+  margin-top: auto;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+.noise-toggle {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 8px;
+  border-radius: 7px;
+  font-size: 12px;
+  color: var(--text-dim);
+  cursor: pointer;
+  user-select: none;
+}
+.noise-toggle:hover { background: var(--hover); color: var(--text); }
+.noise-toggle input { accent-color: var(--primary); margin: 0; }
+
+/* 中间栏：搜索 + 列表 + 分页 */
+.outcome-index {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 10px;
+  background: var(--panel-raised);
+  border-right: 1px solid var(--border);
+  min-width: 0;
+  min-height: 0;
+}
+.search-box { position: relative; }
+.search-box svg { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); color: var(--text-dim); pointer-events: none; }
+.search-box input { width: 100%; height: 34px; padding: 0 28px 0 32px; }
+.search-clear {
+  position: absolute;
+  right: 5px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 22px;
+  height: 22px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-dim);
+  display: grid;
+  place-items: center;
+}
+.search-clear:hover { background: var(--hover); color: var(--text); }
+
+/* 当前筛选状态提示条（方案 A 选中分组/已选用时） */
+.active-scope-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 9px;
+  border-radius: 7px;
+  background: var(--tint);
+  color: var(--primary-hover);
+  font-size: 12px;
+}
+.active-scope-bar button {
+  border: 0;
+  background: transparent;
+  color: var(--text-dim);
+  font-size: 11.5px;
+  padding: 2px 5px;
+  border-radius: 4px;
+}
+.active-scope-bar button:hover { background: var(--hover); color: var(--text); }
+
+/* 方案 B / 任务侧栏：带计数的类型胶囊 */
+.chips-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 9px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--panel);
+  color: var(--text-dim);
+  font-size: 11.5px;
+  transition: all .12s;
+}
+.chip:hover { color: var(--text); border-color: color-mix(in srgb, var(--text-dim) 45%, transparent); }
+.chip.active {
+  background: var(--tint-strong);
+  border-color: color-mix(in srgb, var(--primary) 55%, transparent);
+  color: var(--primary-hover);
+  font-weight: 600;
+}
+.chip.zero { opacity: .45; }
+.chip span { font-variant-numeric: tabular-nums; opacity: .82; }
+
+/* 列表 */
+.outcome-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+.outcome-day {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 8px 6px;
+  color: var(--text-dim);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+.outcome-day + .outcome-day,
+.outcome-row + .outcome-day { margin-top: 10px; }
+.outcome-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 9px 9px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  text-align: left;
+  margin-bottom: 2px;
+  transition: background .1s;
+}
+.outcome-row:hover { background: var(--hover); }
+.outcome-row[aria-current="true"] { background: var(--tint-strong); }
+.outcome-row[aria-current="true"] b { color: var(--primary-hover); font-weight: 600; }
+.kind-box {
+  width: 34px;
+  height: 36px;
+  border-radius: 8px;
+  display: grid;
+  place-items: center;
+  flex: none;
+  background: color-mix(in srgb, currentColor 12%, transparent);
+}
+.k-交付 { color: var(--ok); }
+.k-结论 { color: var(--attention); }
+.k-文档 { color: var(--primary); }
+.k-原型 { color: var(--violet); }
+.k-图片 { color: var(--ok); }
+.k-代码记录 { color: var(--text-dim); }
+.k-链接 { color: var(--blue); }
+
+.row-summary {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
+  min-width: 0;
+}
+.row-summary b, .row-summary > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.row-summary b { font-size: 13px; font-weight: 500; }
+.row-summary > span { font-size: 11.5px; color: var(--text-dim); }
+.tag-picked { color: var(--ok); font-weight: 600; }
+.outcome-row time {
+  align-self: start;
+  line-height: 1.7;
+  font-size: 11.5px;
+  color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.list-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+  font-size: 12px;
+  color: var(--text-dim);
+}
+.pager { display: flex; align-items: center; gap: 6px; }
+.btn-ghost {
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  font-size: 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.btn-ghost:hover:not(:disabled) { background: var(--hover); }
+.btn-ghost:disabled { opacity: .4; cursor: default; }
+.btn-primary {
+  height: 32px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 7px;
+  background: var(--primary);
+  color: var(--primary-ink);
+  font-weight: 600;
+  font-size: 12.5px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.btn-primary:hover { background: var(--primary-hover); }
+
+/* 右侧详情预览 */
+.detail {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--panel);
+}
+.detail-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 20px;
+  min-height: 68px;
+}
+.detail-head > div { flex: 1; min-width: 0; }
+.detail-head strong { display: block; font-size: 16px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.detail-head small { display: block; margin-top: 2px; font-size: 12px; color: var(--text-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.detail-nav { display: flex; gap: 4px; }
+.detail-nav button {
+  width: 28px; height: 28px; border: 0; border-radius: 6px;
+  background: transparent; color: var(--text-dim); display: grid; place-items: center;
+}
+.detail-nav button:hover:not(:disabled) { background: var(--hover); color: var(--text); }
+.detail-nav button:disabled { opacity: .35; cursor: default; }
+
+.detail-tools {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 18px;
+  min-height: 40px;
+  background: var(--panel-raised);
+  border-block: 1px solid var(--border);
+  font-size: 12px;
+  color: var(--text-dim);
+}
+.detail-tools .path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-code); }
+.detail-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  background: var(--well);
+}
+.detail-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 18px;
+  min-height: 54px;
+  border-top: 1px solid var(--border);
+  background: var(--panel);
+}
+
+/* 预览内容样式 */
+.code-view {
+  padding: 14px 0;
+  font: 12.5px/1.75 var(--font-code);
+  white-space: pre;
+}
+.code-line { display: flex; padding: 0 18px 0 8px; }
+.code-line:hover { background: color-mix(in srgb, var(--text-dim) 8%, transparent); }
+.code-ln { width: 38px; text-align: right; padding-right: 14px; color: var(--text-dim); opacity: .6; user-select: none; flex: none; }
+.kw { color: #c792ea; }
+.str { color: #9ccc65; }
+.fn { color: #82aaff; }
+.cm { color: #676e95; }
+
+.doc-view {
+  max-width: 72ch;
+  margin: 0 auto;
+  padding: 28px 32px;
+  background: var(--panel);
+  min-height: 100%;
+  line-height: 1.8;
+  font-size: 14px;
+}
+.doc-view h2 { margin: 0 0 12px; font-size: 19px; }
+.doc-view h3 { margin: 20px 0 8px; font-size: 15px; }
+.doc-view p { margin: 0 0 12px; color: color-mix(in srgb, var(--text) 90%, transparent); }
+.doc-view ul { padding-left: 20px; margin: 0 0 14px; }
+.doc-view li { margin-bottom: 6px; }
+.doc-callout {
+  padding: 12px 14px;
+  border-radius: 8px;
+  border-left: 3px solid var(--primary);
+  background: var(--tint);
+  margin: 14px 0;
+  font-size: 13px;
+}
+
+.proto-frame {
+  margin: 18px auto;
+  width: min(860px, calc(100% - 36px));
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--panel);
+  overflow: hidden;
+  box-shadow: 0 10px 30px var(--shadow);
+}
+.proto-bar {
+  display: flex; align-items: center; gap: 6px; padding: 10px 14px;
+  background: var(--panel-raised); border-bottom: 1px solid var(--border);
+  font-size: 12px; color: var(--text-dim);
+}
+.dot { width: 9px; height: 9px; border-radius: 50%; background: var(--border); }
+.proto-canvas { padding: 24px; display: grid; gap: 14px; }
+.proto-card {
+  padding: 16px; border-radius: 9px; border: 1px solid var(--border); background: var(--panel-raised);
+  display: flex; justify-content: space-between; align-items: center;
+}
+
+.img-stage {
+  min-height: 100%;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+}
+.mock-shot {
+  width: min(760px, 100%);
+  aspect-ratio: 16 / 10;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: linear-gradient(145deg, #1b242c 0%, #161b22 55%, #1d2a2d 100%);
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  box-shadow: 0 14px 36px var(--shadow);
+}
+.mock-shot-row { display: grid; grid-template-columns: 180px 1fr; gap: 12px; flex: 1; }
+.mock-box { border-radius: 8px; border: 1px solid #2e3844; background: rgba(255,255,255,.03); padding: 12px; }
+
+.empty-state {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  color: var(--text-dim);
+  padding: 40px 16px;
+  text-align: center;
+}
+
+/* 任务侧栏窄屏演示模式 */
+.sidebar-shell {
+  width: min(980px, 96vw);
+  height: min(820px, 100%);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 344px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  overflow: hidden;
+  background: var(--panel);
+  box-shadow: 0 22px 54px var(--shadow);
+}
+.fake-chat {
+  display: flex;
+  flex-direction: column;
+  border-right: 1px solid var(--border);
+  background: var(--panel);
+}
+.fake-chat-head {
+  padding: 13px 20px;
+  border-bottom: 1px solid var(--border);
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.fake-chat-body {
+  flex: 1;
+  padding: 26px 28px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  color: var(--text-dim);
+}
+.bubble {
+  align-self: flex-end;
+  max-width: 74%;
+  padding: 10px 14px;
+  border-radius: 12px 12px 3px 12px;
+  background: var(--tint-strong);
+  color: var(--text);
+}
+.reply {
+  max-width: 84%;
+  padding: 12px 16px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--panel-raised);
+  color: var(--text);
+  line-height: 1.7;
+}
+.task-side {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--panel-raised);
+}
+.task-side-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 12px 0;
+}
+.task-side .outcome-index { border-right: 0; flex: 1; }
+
+/* Toast */
+.toast {
+  position: fixed;
+  bottom: 24px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 9px 16px;
+  border-radius: 8px;
+  background: var(--text);
+  color: var(--backdrop);
+  font-size: 12.5px;
+  font-weight: 600;
+  box-shadow: 0 8px 24px var(--shadow);
+  z-index: 30;
+}
+.toast[hidden] { display: none; }
+</style>
+</head>
+<body>
+
+<div class="demo-bar">
+  <div class="demo-title">
+    <span>项目成果库 · 类型归类原型</span>
+    <span class="demo-badge">交互对比</span>
+  </div>
+  <div class="seg" role="tablist" aria-label="布局方案">
+    <button type="button" data-mode="a" class="active">方案 A：三栏分组导航（推荐）</button>
+    <button type="button" data-mode="b">方案 B：两栏顶部胶囊</button>
+    <button type="button" data-mode="sidebar">任务侧栏（窄栏适配）</button>
+  </div>
+  <div class="demo-right">
+    <button type="button" class="icon-btn" id="themeBtn">浅色主题</button>
+  </div>
+</div>
+
+<div class="stage-wrap" id="stage"></div>
+<div class="toast" id="toast" hidden></div>
+
+<script>
+const GROUPS = [
+  { id: "group:decision", label: "决策与交付", kinds: ["交付", "结论"] },
+  { id: "group:visual",   label: "文档与视觉", kinds: ["文档", "原型", "图片"] },
+  { id: "group:process",  label: "过程与参考", kinds: ["代码记录", "链接"] },
+];
+const ALL_KINDS = ["交付", "结论", "文档", "原型", "图片", "代码记录", "链接"];
+
+// 模拟真实项目的成果条目（包含截图中的真实文件与高频代码记录）
+const ITEMS = [
+  {
+    id: "e1", day: "今天", time: "16:48", kind: "代码记录", title: "choices.ts",
+    version: "当前文件", task: "协作 · 修复发布脚本，提交推送后重新发版",
+    path: "studio/packages/host/src/runtime/choices.ts", picked: false,
+    content: [
+      'import { existsSync, readFileSync } from "node:fs";',
+      'import { homedir } from "node:os";',
+      'import { join } from "node:path";',
+      'import { readOnlyBotPermission, type ModelOption, type PermissionOption } from "@amo-studio/protocol";',
+      '',
+      '/** Studio\'s `workspace-write` dispatch grant mapped to each runtime\'s direct writable mode. */',
+      'const DISPATCH_WRITE_PERMISSION: Record<string, string> = {',
+      '  codex: "workspace-write",',
+      '  dsh: "workspace-write",',
+      '  claude: "bypassPermissions",',
+      '  deepseek: "full-access",',
+      '  antigravity: "full-access",',
+      '  pi: "full-access",',
+      '};',
+      '',
+      'export function dispatchPermissionId(runtime: string, scope: TaskPlanExecutionPermission): string {',
+      '  return scope === "read-only" ? readOnlyBotPermission(runtime) : (DISPATCH_WRITE_PERMISSION[runtime] ?? "workspace-write");',
+      '}'
+    ]
+  },
+  {
+    id: "e2", day: "今天", time: "16:16", kind: "代码记录", title: "github-release.mjs",
+    version: "会话记录 #42", task: "从已验收远端提交发布 Studio 1.0",
+    path: "studio/scripts/github-release.mjs", picked: false,
+    content: [
+      'export async function verifyRemoteRelease({ origin, branch, tag }) {',
+      '  const head = await git(["rev-parse", "HEAD"]);',
+      '  const remote = await git(["rev-parse", `${origin}/${branch}`]);',
+      '  if (head !== remote) throw new Error("本地提交尚未推送到远端分支");',
+      '  return { head, tag };',
+      '}'
+    ]
+  },
+  {
+    id: "e3", day: "今天", time: "16:14", kind: "交付", title: "交付第 1 版",
+    version: "已选用 · 8f3a1c20", task: "补交并推送教程两行，核验四文件发布清单",
+    path: "", picked: true,
+    summary: "已完成发布脚本校验与四份教程文档核对，全部单测与打包检查通过。",
+    bullets: [
+      "修正 github-release.mjs 在已推送提交与 tag 校验上的边界条件",
+      "补齐 ch06-canvas.md 两行操作说明并核验四份交付清单",
+      "运行 npm run verify 与发布脚本单测全部通过（0 失败）"
+    ]
+  },
+  {
+    id: "e4", day: "今天", time: "16:11", kind: "交付", title: "交付第 1 版",
+    version: "交付快照 · 4b9e2107", task: "提交与推送 · 修复发布脚本，提交推送后重新发版",
+    path: "", picked: false,
+    summary: "已将发布脚本修复提交并推送至 master，等待远端 GitHub Release 触发构建。",
+    bullets: [
+      "提交范围仅包含 scripts/github-release.mjs 与对应单测",
+      "核对 origin/master 已同步"
+    ]
+  },
+  {
+    id: "e5", day: "今天", time: "16:05", kind: "交付", title: "交付第 1 版",
+    version: "交付快照 · 2c80a512", task: "修复并验证 · 修复发布脚本，提交推送后重新发版",
+    path: "", picked: false,
+    summary: "本地修复 release 校验逻辑并补充 4 条回归用例。",
+    bullets: [
+      "覆盖未推送提交、脏工作区、重复 tag 三种失败场景"
+    ]
+  },
+  {
+    id: "e6", day: "今天", time: "16:01", kind: "代码记录", title: "release.mjs",
+    version: "会话记录 #31", task: "修复并验证 · 修复发布脚本",
+    path: "studio/scripts/release.mjs", picked: false,
+    content: [
+      'import { verifyRemoteRelease } from "./github-release.mjs";',
+      '',
+      'const result = await verifyRemoteRelease({ origin: "origin", branch: "master", tag });',
+      'console.log("Release verified:", result.head.slice(0, 8));'
+    ]
+  },
+  {
+    id: "e7", day: "今天", time: "16:01", kind: "代码记录", title: "github-release.test.mjs",
+    version: "会话记录 #31", task: "修复并验证 · 修复发布脚本",
+    path: "studio/scripts/github-release.test.mjs", picked: false,
+    content: [
+      'test("rejects unpushed local commits before tagging", async () => {',
+      '  await expect(verifyRemoteRelease(ctx)).rejects.toThrow("尚未推送");',
+      '});'
+    ]
+  },
+  {
+    id: "e8", day: "今天", time: "16:00", kind: "文档", title: "ch06-canvas.md",
+    version: "当前文件", task: "修复并验证 · 修复发布脚本，提交推送后重新发版",
+    path: "studio/docs/guide/ch06-canvas.md", picked: false,
+    docTitle: "第 6 章：画布编排与连线规则",
+    docBody: [
+      "画布上的新执行依赖限定在同一主控树内，既有的跨树依赖继续生效。",
+      "未选中的任务卡片可直接拖动，松手后不会误触发详情弹窗；仅点击松手时打开详情。"
+    ]
+  },
+  {
+    id: "e9", day: "今天", time: "14:22", kind: "结论", title: "成果库归类不推翻现有 7 个原子类型",
+    version: "已保存 · 91a4d0ef", task: "项目成果库交互评审",
+    path: "", picked: true,
+    docTitle: "人工结论：成果库归类策略",
+    docBody: [
+      "保持协议层 7 种原子类型不变（交付、结论、文档、原型、图片、代码记录、链接），仅在展示层按价值密度分为三组。",
+      "高频的「代码记录」沉到最底部，并提供一键隐藏开关，避免淹没文档与交付。"
+    ]
+  },
+  {
+    id: "e10", day: "昨天", time: "22:13", kind: "文档", title: "完整操作说明",
+    version: "已选用 · 6f12bc89", task: "现在需要探讨一下机器人和任务",
+    path: "studio/plans/bot-employee.md", picked: true,
+    docTitle: "机器人作为长期 AI 员工 · 完整操作说明",
+    docBody: [
+      "机器人入口合并为「聊天」「工作」「档案」三页；每张任务最多由一个机器人负责，也可借用多位机器人的职责与技能协作。",
+      "主聊天按消息内容自动识别咨询、原卡追加、独立工作或带队，取消冗余模式选择器。"
+    ]
+  },
+  {
+    id: "e11", day: "昨天", time: "22:13", kind: "原型", title: "查看最新实际界面截图",
+    version: "已选用 · 55d0a1e3", task: "现在需要探讨一下机器人和任务",
+    path: "studio/design/bot-workspace.prototype.html", picked: true,
+    protoTitle: "Bot 工位与任务侧栏交互原型",
+    protoCards: [
+      { name: "研发助手 · Codex", desc: "负责 2 张任务 · 工作中" },
+      { name: "架构审阅 · Claude", desc: "只读主控 · 待审阅 1 项" }
+    ]
+  },
+  {
+    id: "e12", day: "昨天", time: "22:12", kind: "图片", title: "查看修改后的实际界面",
+    version: "交付快照 · 3a98f12c", task: "现在需要探讨一下机器人和任务",
+    path: "studio/screenshots/studio/bot-workspace-dark.png", picked: false
+  },
+  {
+    id: "e13", day: "昨天", time: "19:40", kind: "原型", title: "成果库预览窗口原型",
+    version: "当前文件", task: "项目成果库一期实现",
+    path: "studio/design/outcome-library.prototype.html", picked: false,
+    protoTitle: "独立预览窗口 + 逐行批注原型",
+    protoCards: [
+      { name: "单栏 / 左右对照 / Rider 对比", desc: "支持文本修改逐行批注" },
+      { name: "HTML 宽屏 / 手机预览", desc: "支持一键切换设备宽度" }
+    ]
+  },
+  {
+    id: "e14", day: "昨天", time: "17:15", kind: "图片", title: "看板深色主题验收截图",
+    version: "已选用 · 11c9e4b0", task: "看板待审阅未查看提示",
+    path: "studio/screenshots/studio/board-review-unseen-dark.png", picked: true
+  },
+  {
+    id: "e15", day: "昨天", time: "15:02", kind: "结论", title: "重启 Host 必须由人点击确认",
+    version: "已保存 · 7e22c810", task: "常驻执行服务架构评审",
+    path: "", picked: false,
+    docTitle: "架构约束：重启必须由人点",
+    docBody: [
+      "任何更新或脚本修改都不能在有会话运行时自动重启 Host，避免打断进行中的模型会话。"
+    ]
+  },
+  {
+    id: "e16", day: "2026/12/20", time: "18:30", kind: "代码记录", title: "OutcomeLibrary.tsx",
+    version: "会话记录 #19", task: "项目成果库一期实现",
+    path: "studio/packages/ui/src/bots/OutcomeLibrary.tsx", picked: false,
+    content: [
+      'export function ProjectOutcomes({ boardSessions, ...props }: Props) {',
+      '  const [open, setOpen] = useState(false);',
+      '  return <button onClick={() => setOpen(true)}>项目成果库</button>;',
+      '}'
+    ]
+  },
+  {
+    id: "e17", day: "2026/12/20", time: "16:08", kind: "代码记录", title: "outcome-library.ts",
+    version: "会话记录 #14", task: "项目成果库一期实现",
+    path: "studio/packages/host/src/features/bots/outcome-library.ts", picked: false,
+    content: [
+      'const entries = tasks.filter(t => this.visible(project, t))',
+      '  .flatMap(t => this.candidates(project, t, scope))',
+      '  .sort((a, b) => b.at.localeCompare(a.at));'
+    ]
+  },
+  {
+    id: "e18", day: "2026/12/20", time: "11:20", kind: "文档", title: "standalone-tools.md",
+    version: "当前文件", task: "独立工具分发与自动更新",
+    path: "studio/plans/done/standalone-tools.md", picked: false,
+    docTitle: "独立工具分发与自动更新方案",
+    docBody: [
+      "Studio、Reviewer、便签三个 Windows 工具独立运行，程序与数据目录分离。",
+      "直接检查当前 GitHub 仓库公开发布，校验清单后切换版本并保留可回退版本。"
+    ]
+  }
+];
+
+// 为了让原型更贴近真实 700+ 条项目中「代码记录占比极高」的体感，再生成一批历史代码记录
+const extraFiles = [
+  "WorkSearch.tsx", "BotWorkspace.tsx", "CanvasPage.tsx", "TaskPage.tsx",
+  "service.ts", "routes.ts", "store.ts", "session-runner.ts", "outcomes.css",
+  "outcomeLibrary.css", "OutcomeDetail.tsx", "BotActivity.tsx"
+];
+for (let i = 0; i < 24; i++) {
+  const f = extraFiles[i % extraFiles.length];
+  ITEMS.push({
+    id: "ec" + i,
+    day: i < 10 ? "昨天" : "2026/12/20",
+    time: String(10 + (i % 9)).padStart(2, "0") + ":" + String((i * 7) % 60).padStart(2, "0"),
+    kind: "代码记录",
+    title: f,
+    version: "会话记录 #" + (40 - i),
+    task: i % 2 === 0 ? "修复发布脚本，提交推送后重新发版" : "项目成果库一期实现",
+    path: "studio/packages/ui/src/" + f,
+    picked: false,
+    content: [
+      `// ${f} 的会话改动记录`,
+      `export const updated = true;`,
+      `// 共变更 +${12 + i} / -${3 + (i % 5)} 行`
+    ]
+  });
+}
+
+// 简洁 SVG 图标
+const ICONS = {
+  LibraryBig: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="8" height="18" x="3" y="3" rx="1"/><path d="M7 3v18"/><path d="M20.4 18.9c.2.5-.1 1.1-.6 1.3l-1.9.7c-.5.2-1.1-.1-1.3-.6L11.1 5.1c-.2-.5.1-1.1.6-1.3l1.9-.7c.5-.2 1.1.1 1.3.6Z"/></svg>',
+  Search: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>',
+  X: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>',
+  Star: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>',
+  Layers: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg>',
+  ChevronLeft: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>',
+  ChevronRight: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>',
+  ArrowUpRight: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 7h10v10"/><path d="M7 17 17 7"/></svg>',
+  Plus: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="M12 5v14"/></svg>',
+  "交付": '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M11 21.73a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73z"/><path d="M12 22V12"/><path d="m3.3 7 7.7 4.73a2 2 0 0 0 2 0L20.7 7"/></svg>',
+  "结论": '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>',
+  "文档": '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/></svg>',
+  "原型": '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 9h18"/><path d="M9 21V9"/></svg>',
+  "图片": '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.09-3.09a2 2 0 0 0-2.82 0L6 21"/></svg>',
+  "代码记录": '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="m18 16 4-4-4-4"/><path d="m6 8-4 4 4 4"/><path d="m14.5 4-5 16"/></svg>',
+  "链接": '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M9 17H7A5 5 0 0 1 7 7h2"/><path d="M15 7h2a5 5 0 1 1 0 10h-2"/><line x1="8" x2="16" y1="12" y2="12"/></svg>'
+};
+
+const state = {
+  mode: "a",           // "a" | "b" | "sidebar"
+  scope: "all",        // "all" | "picked" | "group:..." | kind name
+  hideCodeInAll: false,
+  search: "",
+  page: 0,
+  selectedId: "e1",
+  pageSize: 12,
+};
+
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+function showToast(msg) {
+  const el = document.getElementById("toast");
+  el.textContent = msg;
+  el.hidden = false;
+  clearTimeout(showToast.t);
+  showToast.t = setTimeout(() => { el.hidden = true; }, 2200);
+}
+
+function searchMatched(list) {
+  const q = state.search.trim().toLowerCase();
+  if (!q) return list;
+  return list.filter(x => [x.title, x.task, x.kind, x.path, x.version].some(v => (v || "").toLowerCase().includes(q)));
+}
+
+function getScopedItems(base) {
+  if (state.scope === "all") return state.hideCodeInAll ? base.filter(x => x.kind !== "代码记录") : base;
+  if (state.scope === "picked") return base.filter(x => x.picked);
+  if (state.scope.startsWith("group:")) {
+    const g = GROUPS.find(x => x.id === state.scope);
+    return g ? base.filter(x => g.kinds.includes(x.kind)) : base;
+  }
+  return base.filter(x => x.kind === state.scope);
+}
+
+function scopeLabel() {
+  if (state.scope === "all") return state.hideCodeInAll ? "全部成果（已隐藏代码记录）" : "全部成果";
+  if (state.scope === "picked") return "已选用";
+  const g = GROUPS.find(x => x.id === state.scope);
+  if (g) return g.label + "（" + g.kinds.join(" / ") + "）";
+  return state.scope;
+}
+
+function renderCatNav(matched) {
+  const countKind = k => matched.filter(x => x.kind === k).length;
+  const countGroup = g => matched.filter(x => g.kinds.includes(x.kind)).length;
+  const pickedCount = matched.filter(x => x.picked).length;
+  const allCount = state.hideCodeInAll ? matched.filter(x => x.kind !== "代码记录").length : matched.length;
+
+  return `<aside class="cat-nav" aria-label="成果类型导航">
+    <button type="button" class="cat-item ${state.scope === "all" ? "active" : ""}" data-scope="all">
+      <span class="cat-dot">${ICONS.Layers}</span>
+      <span class="cat-name">全部成果</span>
+      <span class="cat-cnt">${allCount}</span>
+    </button>
+    <button type="button" class="cat-item ${state.scope === "picked" ? "active" : ""} ${pickedCount === 0 ? "zero" : ""}" data-scope="picked">
+      <span class="cat-dot" style="color:var(--ok)">${ICONS.Star}</span>
+      <span class="cat-name">已选用</span>
+      <span class="cat-cnt">${pickedCount}</span>
+    </button>
+    ${GROUPS.map(g => {
+      const gCnt = countGroup(g);
+      return `<button type="button" class="cat-section-label ${state.scope === g.id ? "active" : ""}" data-scope="${g.id}" title="点击查看整个「${g.label}」分组">
+        <span>${g.label}</span>
+        <span class="cnt">${gCnt}</span>
+      </button>
+      ${g.kinds.map(k => {
+        const c = countKind(k);
+        return `<button type="button" class="cat-item ${state.scope === k ? "active" : ""} ${c === 0 ? "zero" : ""}" data-scope="${k}">
+          <span class="cat-dot k-${k}">${ICONS[k]}</span>
+          <span class="cat-name">${k}</span>
+          <span class="cat-cnt">${c}</span>
+        </button>`;
+      }).join("")}`;
+    }).join("")}
+    <div class="cat-footer-toggle">
+      <label class="noise-toggle" title="仅在「全部成果」视图下生效，减少高频代码记录刷屏">
+        <input type="checkbox" id="hideCodeToggle" ${state.hideCodeInAll ? "checked" : ""}>
+        <span>全部中隐藏代码记录</span>
+      </label>
+    </div>
+  </aside>`;
+}
+
+function renderChips(matched) {
+  const countKind = k => matched.filter(x => x.kind === k).length;
+  const pickedCount = matched.filter(x => x.picked).length;
+  const chips = [
+    { id: "all", label: "全部", cnt: matched.length },
+    { id: "picked", label: "★ 已选用", cnt: pickedCount },
+    ...ALL_KINDS.map(k => ({ id: k, label: k, cnt: countKind(k) }))
+  ];
+  return `<div class="chips-wrap" role="tablist" aria-label="成果类型筛选">
+    ${chips.map(ch => `<button type="button" class="chip ${state.scope === ch.id ? "active" : ""} ${ch.cnt === 0 ? "zero" : ""}" data-scope="${ch.id}">
+      ${ch.label} <span>${ch.cnt}</span>
+    </button>`).join("")}
+  </div>`;
+}
+
+function renderIndex(matched, filtered, pageItems, totalPages, isSidebar) {
+  let lastDay = "";
+  const showScopeBar = state.mode === "a" && (state.scope !== "all" || state.hideCodeInAll);
+
+  const listHtml = pageItems.length ? pageItems.map(item => {
+    const dayHead = item.day !== lastDay ? `<div class="outcome-day">${esc(item.day)}</div>` : "";
+    lastDay = item.day;
+    const active = !isSidebar && item.id === state.selectedId;
+    return `${dayHead}<button type="button" class="outcome-row" data-id="${item.id}" aria-current="${active ? "true" : "false"}">
+      <span class="kind-box k-${item.kind}">${ICONS[item.kind]}</span>
+      <span class="row-summary">
+        <b>${esc(item.title)}</b>
+        <span>${item.picked ? '<span class="tag-picked">已选用 · </span>' : ""}${esc(item.kind)} · ${esc(item.task)}</span>
+      </span>
+      <time>${esc(item.time)}</time>
+    </button>`;
+  }).join("") : `<div class="empty-state">
+    <b>当前分类下没有匹配的成果</b>
+    <button type="button" class="btn-ghost" id="resetFilter">查看全部成果</button>
+  </div>`;
+
+  return `<div class="outcome-index">
+    <div class="search-box">
+      ${ICONS.Search}
+      <input type="search" id="searchInput" class="field" placeholder="${isSidebar ? "搜索本任务成果" : "搜索成果或来源任务"}" value="${esc(state.search)}">
+      ${state.search ? `<button type="button" class="search-clear" id="clearSearch" aria-label="清除搜索">${ICONS.X}</button>` : ""}
+    </div>
+    ${state.mode !== "a" ? renderChips(matched) : ""}
+    ${showScopeBar ? `<div class="active-scope-bar">
+      <span>${esc(scopeLabel())} · ${filtered.length} 项</span>
+      <button type="button" id="resetFilter">清除</button>
+    </div>` : ""}
+    <div class="outcome-list">${listHtml}</div>
+    <div class="list-footer">
+      ${totalPages > 1 ? `<div class="pager">
+        <button type="button" class="btn-ghost" id="prevPage" ${state.page <= 0 ? "disabled" : ""}>上一页</button>
+        <span>${state.page + 1} / ${totalPages}</span>
+        <button type="button" class="btn-ghost" id="nextPage" ${state.page + 1 >= totalPages ? "disabled" : ""}>下一页</button>
+      </div>` : `<span>共 ${filtered.length} 项</span>`}
+      ${isSidebar ? `<button type="button" class="btn-ghost" id="saveNoteBtn">${ICONS.Plus} 保存结论</button>` : ""}
+    </div>
+  </div>`;
+}
+
+function renderDetail(item, filtered) {
+  if (!item) {
+    return `<section class="detail"><div class="empty-state">请选择左侧成果进行预览</div></section>`;
+  }
+  const idx = filtered.findIndex(x => x.id === item.id);
+  let body = "";
+  if (item.kind === "代码记录") {
+    const lines = item.content || ["// 暂无代码内容"];
+    body = `<div class="code-view">${lines.map((ln, i) => `<div class="code-line"><span class="code-ln">${i + 1}</span><span>${esc(ln)}</span></div>`).join("")}</div>`;
+  } else if (item.kind === "交付") {
+    body = `<article class="doc-view">
+      <h2>${esc(item.title)}</h2>
+      <div class="doc-callout">${esc(item.summary)}</div>
+      <h3>核验要点</h3>
+      <ul>${(item.bullets || []).map(b => `<li>${esc(b)}</li>`).join("")}</ul>
+    </article>`;
+  } else if (item.kind === "文档" || item.kind === "结论") {
+    body = `<article class="doc-view">
+      <h2>${esc(item.docTitle || item.title)}</h2>
+      ${(item.docBody || []).map(p => `<p>${esc(p)}</p>`).join("")}
+    </article>`;
+  } else if (item.kind === "原型") {
+    body = `<div class="proto-frame">
+      <div class="proto-bar"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span style="margin-left:6px">${esc(item.protoTitle || item.title)}</span></div>
+      <div class="proto-canvas">
+        ${(item.protoCards || []).map(c => `<div class="proto-card"><div><strong>${esc(c.name)}</strong><div style="color:var(--text-dim);font-size:12px;margin-top:3px">${esc(c.desc)}</div></div><span class="demo-badge">可交互</span></div>`).join("")}
+      </div>
+    </div>`;
+  } else if (item.kind === "图片") {
+    body = `<div class="img-stage">
+      <div class="mock-shot">
+        <div style="display:flex;justify-content:space-between;color:var(--text-dim);font-size:12px"><span>${esc(item.title)}</span><span>1920 × 1200</span></div>
+        <div class="mock-shot-row">
+          <div class="mock-box"></div>
+          <div class="mock-box" style="display:grid;place-items:center;color:var(--primary-hover);font-weight:600">界面截图预览区域</div>
+        </div>
+      </div>
+    </div>`;
+  }
+
+  return `<section class="detail">
+    <div class="detail-head">
+      <span class="kind-box k-${item.kind}" style="width:38px;height:38px">${ICONS[item.kind]}</span>
+      <div>
+        <strong>${esc(item.title)}</strong>
+        <small>${esc(item.kind)} · ${esc(item.version)} · ${esc(item.day)} ${esc(item.time)} · ${esc(item.task)}</small>
+      </div>
+      <div class="detail-nav">
+        <button type="button" id="prevItem" ${idx <= 0 ? "disabled" : ""} aria-label="上一条">${ICONS.ChevronLeft}</button>
+        <button type="button" id="nextItem" ${idx < 0 || idx + 1 >= filtered.length ? "disabled" : ""} aria-label="下一条">${ICONS.ChevronRight}</button>
+      </div>
+    </div>
+    <div class="detail-tools">
+      <span class="path">${esc(item.path || "任务内记录")}</span>
+      <span>${item.picked ? "已选用版本" : "可引用到同项目任务草稿"}</span>
+    </div>
+    <div class="detail-body">${body}</div>
+    <div class="detail-foot">
+      <button type="button" class="btn-ghost" id="gotoTaskBtn">回到来源任务 ${ICONS.ArrowUpRight}</button>
+      <button type="button" class="btn-primary" id="refBtn">${ICONS.Plus} 引用到任务草稿</button>
+    </div>
+  </section>`;
+}
+
+function render() {
+  const stage = document.getElementById("stage");
+  const matched = searchMatched(ITEMS);
+  const filtered = getScopedItems(matched);
+  const totalPages = Math.max(1, Math.ceil(filtered.length / state.pageSize));
+  if (state.page >= totalPages) state.page = totalPages - 1;
+  const pageItems = filtered.slice(state.page * state.pageSize, (state.page + 1) * state.pageSize);
+  let active = filtered.find(x => x.id === state.selectedId) || pageItems[0] || null;
+  if (active) state.selectedId = active.id;
+
+  if (state.mode === "sidebar") {
+    stage.innerHTML = `<div class="sidebar-shell">
+      <div class="fake-chat">
+        <div class="fake-chat-head">
+          <span>协作 · 修复发布脚本，提交推送后重新发版</span>
+          <span class="demo-badge">任务主视图</span>
+        </div>
+        <div class="fake-chat-body">
+          <div class="bubble">帮忙检查一下发布脚本的远端提交校验，然后补齐教程里的两行说明。</div>
+          <div class="reply">已完成修改并通过验证：<br>1. 修复 <code>github-release.mjs</code> 远端分支对齐检查<br>2. 更新 <code>ch06-canvas.md</code> 操作说明<br>3. 已产出「交付第 1 版」，可在右侧任务成果栏按类型筛选查看。</div>
+        </div>
+      </div>
+      <aside class="task-side">
+        <div class="task-side-head">
+          <strong>任务成果</strong>
+          <button type="button" class="btn-ghost" id="openProjectLib">${ICONS.LibraryBig} 项目成果库 ${ICONS.ArrowUpRight}</button>
+        </div>
+        ${renderIndex(matched, filtered, pageItems, totalPages, true)}
+      </aside>
+    </div>`;
+  } else {
+    stage.innerHTML = `<div class="modal mode-${state.mode}">
+      <header class="modal-header">
+        <span class="logo-icon">${ICONS.LibraryBig}</span>
+        <strong>项目成果库</strong>
+        <select class="field" aria-label="项目">
+          <option selected>AmoStudio</option>
+          <option>GunBean</option>
+        </select>
+        <button type="button" class="modal-close" aria-label="关闭" id="closeModal">${ICONS.X}</button>
+      </header>
+      ${state.mode === "a" ? renderCatNav(matched) : ""}
+      ${renderIndex(matched, filtered, pageItems, totalPages, false)}
+      ${renderDetail(active, filtered)}
+    </div>`;
+  }
+
+  // 绑定事件
+  stage.querySelectorAll("[data-scope]").forEach(btn => {
+    btn.addEventListener("click", () => {
+      state.scope = btn.dataset.scope;
+      state.page = 0;
+      render();
+    });
+  });
+  stage.querySelectorAll(".outcome-row").forEach(btn => {
+    btn.addEventListener("click", () => {
+      state.selectedId = btn.dataset.id;
+      if (state.mode === "sidebar") {
+        const hit = ITEMS.find(x => x.id === state.selectedId);
+        showToast("将在独立预览窗口打开：" + (hit ? hit.title : ""));
+      } else {
+        render();
+      }
+    });
+  });
+  const searchInput = document.getElementById("searchInput");
+  if (searchInput) {
+    searchInput.addEventListener("input", e => {
+      const pos = e.target.selectionStart;
+      state.search = e.target.value;
+      state.page = 0;
+      render();
+      const nextInput = document.getElementById("searchInput");
+      if (nextInput) { nextInput.focus(); nextInput.setSelectionRange(pos, pos); }
+    });
+  }
+  document.getElementById("clearSearch")?.addEventListener("click", () => { state.search = ""; state.page = 0; render(); });
+  document.getElementById("hideCodeToggle")?.addEventListener("change", e => { state.hideCodeInAll = e.target.checked; state.page = 0; render(); });
+  document.getElementById("resetFilter")?.addEventListener("click", () => { state.scope = "all"; state.hideCodeInAll = false; state.search = ""; state.page = 0; render(); });
+  document.getElementById("prevPage")?.addEventListener("click", () => { state.page = Math.max(0, state.page - 1); render(); });
+  document.getElementById("nextPage")?.addEventListener("click", () => { state.page = Math.min(totalPages - 1, state.page + 1); render(); });
+  document.getElementById("prevItem")?.addEventListener("click", () => {
+    const idx = filtered.findIndex(x => x.id === state.selectedId);
+    if (idx > 0) { state.selectedId = filtered[idx - 1].id; state.page = Math.floor((idx - 1) / state.pageSize); render(); }
+  });
+  document.getElementById("nextItem")?.addEventListener("click", () => {
+    const idx = filtered.findIndex(x => x.id === state.selectedId);
+    if (idx >= 0 && idx + 1 < filtered.length) { state.selectedId = filtered[idx + 1].id; state.page = Math.floor((idx + 1) / state.pageSize); render(); }
+  });
+  document.getElementById("refBtn")?.addEventListener("click", () => showToast("已引用到目标任务草稿"));
+  document.getElementById("gotoTaskBtn")?.addEventListener("click", () => showToast("已跳转到来源任务"));
+  document.getElementById("saveNoteBtn")?.addEventListener("click", () => showToast("打开「保存结论」表单"));
+  document.getElementById("openProjectLib")?.addEventListener("click", () => {
+    state.mode = "a";
+    syncModeButtons();
+    render();
+  });
+  document.getElementById("closeModal")?.addEventListener("click", () => showToast("关闭项目成果库弹窗"));
+}
+
+function syncModeButtons() {
+  document.querySelectorAll(".seg button[data-mode]").forEach(b => {
+    b.classList.toggle("active", b.dataset.mode === state.mode);
+  });
+}
+
+document.querySelectorAll(".seg button[data-mode]").forEach(btn => {
+  btn.addEventListener("click", () => {
+    state.mode = btn.dataset.mode;
+    if (state.mode !== "a" && state.scope.startsWith("group:")) state.scope = "all";
+    syncModeButtons();
+    render();
+  });
+});
+
+document.getElementById("themeBtn").addEventListener("click", e => {
+  const light = document.documentElement.classList.toggle("light");
+  e.target.textContent = light ? "深色主题" : "浅色主题";
+});
+
+render();
+</script>
+</body>
+</html>

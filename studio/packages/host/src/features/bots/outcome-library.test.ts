@@ -284,3 +284,43 @@ it("checks old task-only pins against both the local draft and persisted user me
   store.appendItem({ type: "user", id: "cited", sessionId: targetSession.id, text: "来源任务 " + source.id + " / snapshot/" + rows[0].id, createdAt: targetSession.createdAt });
   await expect(host.outcomes.change({ ...action, noLocalDraft: true, revision: before.revision })).rejects.toThrow("引用状态已变化");
 });
+
+it("returns search-scoped category counts and filters by kind group, excluded kinds and selected status", () => {
+  const { host, api, store, first, source, sourceSession, query } = fixture();
+  const at = source.createdAt;
+  writeFileSync(join(first.path, "spec.md"), "方案说明");
+  writeFileSync(join(first.path, "demo.html"), "<h1>原型</h1>");
+  store.appendItem({ id: "reply-spec", type: "agent", sessionId: sourceSession.id, createdAt: at, streaming: false,
+    markdown: "[方案说明](spec.md) [交互原型](demo.html)" });
+  store.appendItem({ id: "edit-code", type: "tool", sessionId: sourceSession.id, createdAt: at, name: "edit", kind: "edit",
+    status: "completed", summary: "修改脚本", files: [{ path: "src/app.ts", change: "update", added: 2, removed: 1, diff: "+const ok = true;" }] });
+  api.saveConclusion({ ...query, title: "关键结论", text: "统一使用三栏分组导航" });
+  const preview = host.outcomes.preview({ taskId: source.id, sessionId: sourceSession.id, path: "spec.md" });
+  host.outcomes.choose({ source: preview.source, revision: preview.revision, decision: "use", reason: "定稿", keep: "" });
+
+  const all = api.list(query);
+  expect(all.counts).toMatchObject({
+    all: 5,
+    selected: 1,
+    byKind: { 文档: 2, 原型: 1, 代码记录: 1, 结论: 1, 交付: 0, 图片: 0, 链接: 0 },
+  });
+  const visual = api.list({ ...query, kinds: ["文档", "原型", "图片"] });
+  expect(visual.entries.every(e => ["文档", "原型", "图片"].includes(e.kind))).toBe(true);
+  expect(visual.total).toBe(3);
+  expect(visual.counts?.byKind["代码记录"]).toBe(1);
+
+  const noCode = api.list({ ...query, excludeKinds: ["代码记录"] });
+  expect(noCode.total).toBe(4);
+  expect(noCode.entries.some(e => e.kind === "代码记录")).toBe(false);
+
+  const selected = api.list({ ...query, selectedOnly: true });
+  expect(selected.total).toBe(1);
+  expect(selected.entries[0]?.version.startsWith("已选用")).toBe(true);
+
+  const searched = api.list({ ...query, text: "三栏分组" });
+  expect(searched.total).toBe(1);
+  expect(searched.counts).toMatchObject({ all: 1, byKind: { 结论: 1, 代码记录: 0 } });
+
+  expect(() => api.list({ ...query, kinds: ["未知" as never] })).toThrow("成果类型无效");
+  expect(() => api.list({ ...query, excludeKinds: ["未知" as never] })).toThrow("成果类型无效");
+});

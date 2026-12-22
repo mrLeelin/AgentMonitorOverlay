@@ -72,7 +72,19 @@ export interface OutcomeReceipt { taskId: string; status: string }
 export const OUTCOME_LIBRARY_KINDS = ["文档", "原型", "图片", "代码记录", "链接", "结论", "交付"] as const;
 export type OutcomeLibraryKind = typeof OUTCOME_LIBRARY_KINDS[number];
 export interface OutcomeLibraryScope { workspaceId: string; taskId?: string }
-export interface OutcomeLibraryQuery extends OutcomeLibraryScope { text?: string; kind?: OutcomeLibraryKind; offset?: number }
+export interface OutcomeLibraryQuery extends OutcomeLibraryScope {
+  text?: string;
+  kind?: OutcomeLibraryKind;
+  kinds?: OutcomeLibraryKind[];
+  excludeKinds?: OutcomeLibraryKind[];
+  selectedOnly?: boolean;
+  offset?: number;
+}
+export interface OutcomeLibraryCounts {
+  all: number;
+  selected: number;
+  byKind: Record<OutcomeLibraryKind, number>;
+}
 export interface OutcomeLibraryEntry {
   id: string;
   taskId: string;
@@ -106,7 +118,7 @@ export interface OutcomeDraftTarget { taskId: string; taskTitle: string; session
 export interface OutcomeDraftPin { id: string; sourceTaskId: string; versionId: string; targetTaskId: string }
 
 export interface OutcomeRoutes {
-  "POST /api/outcomes/library": { req: OutcomeLibraryQuery; res: { entries: OutcomeLibraryEntry[]; total: number } };
+  "POST /api/outcomes/library": { req: OutcomeLibraryQuery; res: { entries: OutcomeLibraryEntry[]; total: number; counts?: OutcomeLibraryCounts } };
   "POST /api/outcomes/library/preview": { req: OutcomeLibrarySelection; res: OutcomeLibraryPreview };
   "POST /api/outcomes/library/targets": { req: OutcomeLibrarySelection; res: OutcomeDraftTarget[] };
   "POST /api/outcomes/library/reference": { req: OutcomeReferenceRequest;
