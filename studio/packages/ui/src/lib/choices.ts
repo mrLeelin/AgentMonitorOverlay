@@ -10,20 +10,24 @@ import { readStoredJson, writeStoredJson } from "./stored.js";
 export const EFFORT_LABELS: Record<string, string> = { none: "不思考", off: "不思考", minimal: "极低", low: "低", medium: "中", high: "高", xhigh: "超高", max: "最高", ultra: "极致", persistent: "持续" };
 export const effortLabel = (e: string) => EFFORT_LABELS[e] ?? e;
 
-// One request per profile for the page's life; a failed one is asked again next time. 设置 → 模型 (order, defaults)
+// Display-only consumers reuse cached choices. Opening a picker rechecks local catalogs. 设置 → 模型
 // and the channels themselves (a channel's model list, 10-22) change what the Host answers, so a change to either drops
 // the cache and the pickers ask again. `profiles.updated` does not say which channel changed: every profile is asked.
 const cache = new Map<string, Promise<ProfileChoices>>();
+const checked = new Map<string, number>();
+const checking = new Map<string, Promise<void>>();
 const forceRefresh = new Set<string>();
 const CHANGED = "amo:choices-changed";
 let prefsSeen: string | null = null;
 const dropChoices = () => {
   cache.clear();
+  checking.clear();
   window.dispatchEvent(new Event(CHANGED));
 };
 
 /** Native CLIs can change their login and model list outside Studio, without a Host settings event. */
 export function reloadProfileChoices(profileId: string): void {
+  checking.delete(profileId);
   forceRefresh.add(profileId);
   cache.delete(profileId);
   window.dispatchEvent(new Event(CHANGED));
@@ -35,6 +39,8 @@ export function reloadProfileChoices(profileId: string): void {
  * existing caches intact and rethrows so the caller can show an inline error.
  */
 export async function refreshProfileChoices(link: HostLink, profileId: string): Promise<ProfileChoices> {
+  checking.delete(profileId);
+  checked.set(profileId, Date.now());
   const choices = await call(link, "GET /api/profiles/:id/choices", { id: profileId }, undefined, { refresh: "1" });
   const resolved = Promise.resolve(choices);
   cache.set(profileId, resolved);
@@ -43,6 +49,35 @@ export async function refreshProfileChoices(link: HostLink, profileId: string): 
   window.dispatchEvent(new Event(CHANGED));
   return choices;
 }
+// A picker can open in a window that has been in the tray for days. A stale response must not
+// supersede a channel edit, explicit refresh, or the original effort retry.
+export function recheckChoices(link: HostLink, id: string): Promise<void> {
+  const current = checking.get(id);
+  if (current) return current;
+  if (Date.now() - (checked.get(id) ?? -Infinity) < 5000) return Promise.resolve();
+  checked.set(id, Date.now());
+  const old = cache.get(id);
+  const request = (old ?? loadChoices(link, id)).catch(() => null).then(async known => {
+    if (checking.get(id) !== request || known?.effortsPending) return;
+    const next = await call(link, "GET /api/profiles/:id/choices", { id }, undefined, { refresh: "1" }).catch(() => null);
+    if (checking.get(id) !== request || !next || next.effortsPending || !next.models.length ||
+        (known?.source === "cli" && next.source === "builtin") || JSON.stringify(next) === JSON.stringify(known)) return;
+    cache.set(id, Promise.resolve(next));
+    writeStoredJson(storedKey(id), next);
+    window.dispatchEvent(new Event(CHANGED));
+  }).finally(() => { if (checking.get(id) === request) checking.delete(id); });
+  checking.set(id, request);
+  return request;
+}
+
+export function useFreshModels(link: HostLink, profiles: readonly ModelProfile[]) {
+  // Custom channels use an explicit network sync. Do not trigger that sync by opening a drawer.
+  const ids = JSON.stringify(profiles.filter(p => !p.custom && !p.hidden && !p.unavailable && p.runtime !== "remote").map(p => p.id));
+  useEffect(() => {
+    for (const id of JSON.parse(ids) as string[]) void recheckChoices(link, id);
+  }, [link, ids]);
+}
+
 onHostEvent((e) => {
   if (e.type === "profiles.updated") return dropChoices();
   if (e.type !== "settings.updated") return;

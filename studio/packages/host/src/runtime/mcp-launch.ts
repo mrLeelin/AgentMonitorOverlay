@@ -50,6 +50,8 @@ export function acpServer(name: string, spec: McpServerSpec, env: NodeJS.Process
 }
 
 /** ACP rejects bare commands before starting any MCP (2026-11-07); Claude's config commonly has node/npx/codegraph. */
+export class MissingMcpCommand extends Error {}
+
 function acpCommand(name: string, spec: McpServerSpec, env: NodeJS.ProcessEnv, cwd: string, runtimeLabel: string): string {
   const command = spec.command ?? "";
   if (isAbsolute(command)) return command;
@@ -66,5 +68,5 @@ function acpCommand(name: string, spec: McpServerSpec, env: NodeJS.ProcessEnv, c
       return file;
     } catch { /* Try the next PATH entry. */ }
   }
-  throw new Error(`${runtimeLabel} 的 MCP「${name}」找不到启动命令「${command}」：请在 MCP 设置中填写程序的绝对路径，或把它加入 PATH`);
+  throw new MissingMcpCommand(`${runtimeLabel} 的 MCP「${name}」找不到启动命令「${command}」：请在 MCP 设置中填写程序的绝对路径，或把它加入 PATH`);
 }

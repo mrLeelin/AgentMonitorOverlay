@@ -8,7 +8,7 @@ import { CapabilityChips, capabilityChoices } from "../bots/CapabilityChips.js";
 import { useBots } from "../bots/roster.js";
 import type { Scope } from "../board/Board.js";
 import { call, HostApiError, type HostLink } from "../host/client.js";
-import { activeModel, sameOptions, useChoicesFor, useProfileChoices } from "../lib/choices.js";
+import { useFreshModels, activeModel, sameOptions, useChoicesFor, useProfileChoices } from "../lib/choices.js";
 import { isHiddenPick, samePick } from "../lib/recents.js";
 import { pickable, pickFolder, shortModel } from "../lib/profiles.js";
 import { StartingCover } from "../lib/StartingCover.js";
@@ -92,6 +92,7 @@ export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], pr
     if (draft.title) setTitleOpen(true);
   }, [draft.title]);
   const drawerProfiles = drawer ? pickable(profiles, draft.pick.profileId) : [];
+  useFreshModels(link, drawerProfiles);
   const drawerChoices = useChoicesFor(link, drawerProfiles.map(p => p.id));
   const modelButton = useRef<HTMLButtonElement>(null);
   const modelPickerId = useId();

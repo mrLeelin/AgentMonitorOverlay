@@ -49,7 +49,7 @@ import { grantFailurePath, windowsFolderAccess, type FolderAccess, type FolderAc
 import { agentCommandProblem, guardAgentShell } from "../agent-shell.js";
 import { shellHelpEnv, withoutHostEnv } from "../agent-env.js";
 import { agentNetworkEnv } from "../network.js";
-import { acpServer, type McpLaunch, type McpSource } from "../mcp-launch.js";
+import { acpServer, MissingMcpCommand, type McpLaunch, type McpSource } from "../mcp-launch.js";
 import type { SessionGoalState, SessionGoalUpdate, VisionFallback } from "@amo-studio/protocol";
 import { DshGoalBridge, DSH_GOAL_BRIDGE_ENV, DSH_GOAL_CAPABILITIES, DSH_GOAL_NOTE, dshGoalState } from "./goal-bridge.js";
 import { DeepSeekVision, knownImageInput, visionError, visionId, type VisionChannel } from "../deepseek/vision.js";
@@ -419,7 +419,7 @@ export class DshRuntime extends RuntimeBase implements SessionRuntimeApi {
     const readOnly = isReadOnlyTask(this.store, input.taskId, "dsh", options);
     const permission = dshPermissionMode(options.permission);
     const cwd = input.cwd ?? input.workspace.path;
-    const extra = bot || readOnly || taskExecutionPermission(this.store, input.taskId) || taskExecutor(this.store, input.taskId) ? { list: [], key: "" } : this.extraMcp({ workspaceId: input.workspace.id, cwd, ...(options.mcp ? { mcp: options.mcp } : {}) });
+    const extra = bot || readOnly || taskExecutionPermission(this.store, input.taskId) || taskExecutor(this.store, input.taskId) ? { list: [], key: "", skipped: [] } : this.extraMcp({ workspaceId: input.workspace.id, cwd, ...(options.mcp ? { mcp: options.mcp } : {}) });
     input.beforeStart?.();
     const conn = this.spawn(cwd, profile, permission, `new-${Date.now()}`, options.model);
     const token = this.options.identities?.issue(bot, this.channelIds.has(conn) ? "vision" : undefined);
@@ -431,7 +431,7 @@ export class DshRuntime extends RuntimeBase implements SessionRuntimeApi {
       image = (await this.initialize(conn)).image;
       input.beforeDispatch?.();
       amoMcp = this.amoMcpLaunch(token);
-      const created = await conn.request<{ sessionId: string; configOptions?: ConfigOption[] }>("session/new", { cwd, mcpServers: [...this.mcpServers(amoMcp), ...extra.list] });
+      const created = await this.connectWithExtras(extra, servers => conn.request<{ sessionId: string; configOptions?: ConfigOption[] }>("session/new", { cwd, mcpServers: [...this.mcpServers(amoMcp), ...servers] }));
       this.remember(created.configOptions, profile);
       initialModel = selectedModel(created.configOptions);
       session = this.createSession({
@@ -460,6 +460,7 @@ export class DshRuntime extends RuntimeBase implements SessionRuntimeApi {
     const live = this.adopt(session, conn, {}, permission, image, options.model, amoMcp);
     live.initialModel = initialModel;
     live.mcpKey = extra.key;
+    this.reportSkipped(session.id, extra);
     await this.applyOptions(session.id, live);
     if (input.text) await this.sendMessage(session.id, input.text, [], { purpose: input.firstMessagePurpose, beforeDispatch: input.beforeDispatch, confirmedEarly: input.confirmedEarly });
     return this.store.getSession(session.id)!;
@@ -933,12 +934,12 @@ export class DshRuntime extends RuntimeBase implements SessionRuntimeApi {
         const token = this.options.identities?.tokenFor(session.id, isBotTask(this.store, session.taskId));
         amoMcp = this.amoMcpLaunch(token);
         if (!session.runtimeRef) {
-          const created = await conn.request<{ sessionId: string; configOptions?: ConfigOption[] }>("session/new", { cwd, mcpServers: [...this.mcpServers(amoMcp), ...extra.list] });
+          const created = await this.connectWithExtras(extra, servers => conn.request<{ sessionId: string; configOptions?: ConfigOption[] }>("session/new", { cwd, mcpServers: [...this.mcpServers(amoMcp), ...servers] }));
           this.remember(created.configOptions, this.profile(session.profileId));
           initialModel = selectedModel(created.configOptions);
           active = this.updateSession(session.id, { runtimeRef: created.sessionId });
         } else {
-          const resumed = await conn.request<{ configOptions?: ConfigOption[] }>("session/resume", { sessionId: session.runtimeRef, cwd, mcpServers: [...this.mcpServers(amoMcp), ...extra.list] });
+          const resumed = await this.connectWithExtras(extra, servers => conn.request<{ configOptions?: ConfigOption[] }>("session/resume", { sessionId: session.runtimeRef, cwd, mcpServers: [...this.mcpServers(amoMcp), ...servers] }));
           this.remember(resumed.configOptions, this.profile(session.profileId));
           initialModel = selectedModel(resumed.configOptions);
         }
@@ -949,6 +950,7 @@ export class DshRuntime extends RuntimeBase implements SessionRuntimeApi {
       const live = this.adopt(active, conn, {}, permission, image, active.options.model, amoMcp);
       live.initialModel = initialModel;
       live.mcpKey = extra.key;
+      this.reportSkipped(active.id, extra);
       await this.applyOptions(active.id, live);
       return live;
     })().finally(() => this.starting.delete(session.id));
@@ -1583,22 +1585,62 @@ export class DshRuntime extends RuntimeBase implements SessionRuntimeApi {
   }
 
   /** The session's other MCP servers in ACP's shape, and a key to tell a change. */
-  private extraMcp(target: Id | { workspaceId: Id; cwd: string; mcp?: Record<string, boolean> }, forLaunch = true): { list: unknown[]; key: string } {
+  private async connectWithExtras<T>(extra: DshExtras, connect: (servers: unknown[]) => Promise<T>): Promise<T> {
+    // Only DSH's exact diagnostic for an optional server can trigger another attempt.
+    // Never expose raw ACP error data or silently remove the AMO endpoint.
+    for (;;) {
+      try { return await connect(extra.list.map(entry => entry.server)); }
+      catch (err) {
+        const detail = err instanceof AcpError ? (err.data as { details?: unknown } | null)?.details : undefined;
+        const name = typeof detail === "string" && /^mcp-client\(([\w-]{1,32})\): initial connection or tool synchronization failed$/.exec(detail)?.[1];
+        const index = name && name !== "amo" ? extra.list.findIndex(entry => entry.server.name === name) : -1;
+        if (index < 0) throw err;
+        extra.skipped.push(extra.list.splice(index, 1)[0]!.name);
+      }
+    }
+  }
+
+  private reportSkipped(sessionId: Id, extra: DshExtras) {
+    if (extra.skipped.length) this.appendItem(sessionId, { type: "notice", level: "warning",
+      message: `以下附加 MCP 未能启动，已跳过：${extra.skipped.join("、")}。请在设置 → MCP 检查命令路径或连接。` }, { method: "dsh/mcp" });
+  }
+
+  private extraMcp(target: Id | { workspaceId: Id; cwd: string; mcp?: Record<string, boolean> }, forLaunch = true): DshExtras {
     if (typeof target === "string") {
       const session = this.store.getSession(target);
-      if (session && (isBotTask(this.store, session.taskId) || this.readOnlyTask(session) || taskExecutionPermission(this.store, session.taskId) || taskExecutor(this.store, session.taskId))) return { list: [], key: "" };
+      if (session && (isBotTask(this.store, session.taskId) || this.readOnlyTask(session) || taskExecutionPermission(this.store, session.taskId) || taskExecutor(this.store, session.taskId))) return { list: [], key: "", skipped: [] };
     }
     let plan: McpLaunch | undefined;
     try {
       plan = this.options.mcpServers?.launch(target, false);
     } catch (err) {
       this.emit("log", `MCP servers for a DSH session could not be read: ${String(err)}`);
-      return { list: [], key: "" };
+      return { list: [], key: "", skipped: [] };
     }
-    if (!plan) return { list: [], key: "" };
+    if (!plan) return { list: [], key: "", skipped: [] };
     const cwd = typeof target === "string" ? this.folderOf(target) : target.cwd;
     const names = Object.keys(plan.explicit).sort();
-    return { list: forLaunch ? names.map((n) => acpServer(n, plan.explicit[n]!, this.options.env ?? process.env, cwd)) : [], key: JSON.stringify(names.map((n) => [n, plan.explicit[n]])) };
+    const extra: DshExtras = { key: JSON.stringify(names.map(n => [n, plan.explicit[n]])), list: [], skipped: [] };
+    if (!forLaunch) return extra;
+    const used = new Set(["amo", ...names.filter(n => /^[\w-]{1,32}$/.test(n))]);
+    for (const name of names) {
+      if (name === "amo") throw new Error("附加 MCP 不能使用保留名称 amo");
+      let wire = name;
+      if (!/^[\w-]{1,32}$/.test(name)) {
+        // Match DSH's existing tool namespace so that prior tool references keep working.
+        const slug = name.normalize("NFKD").replace(/[^A-Za-z0-9_-]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 20) || "server";
+        const prefix = slug + "_";
+        wire = prefix + createHash("sha256").update(name).digest("hex").slice(0, 8);
+        for (let i = 1; used.has(wire); i++) wire = prefix + createHash("sha256").update(name + ":" + i).digest("hex").slice(0, 10);
+        used.add(wire);
+      }
+      try { extra.list.push({ name, server: acpServer(wire, plan.explicit[name]!, this.options.env ?? process.env, cwd) }); }
+      catch (error) {
+        if (!(error instanceof MissingMcpCommand)) throw error;
+        extra.skipped.push(name);
+      }
+    }
+    return extra;
   }
 
   private mcpChanged(sessionId: Id, live: Live): boolean {
@@ -1847,4 +1889,10 @@ export function dshModels(config: readonly ConfigOption[]): ModelOption[] {
     ...(effort?.currentValue ? { defaultEffort: effort.currentValue } : {}),
     ...(o.value === model?.currentValue ? { isDefault: true } : {}),
   }));
+}
+
+interface DshExtras {
+  key: string;
+  list: Array<{ name: string; server: Record<string, unknown> }>;
+  skipped: string[];
 }

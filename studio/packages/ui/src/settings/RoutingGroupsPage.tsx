@@ -14,7 +14,7 @@ import {
   type StudioSettings,
 } from "@amo-studio/protocol";
 import { call, HostApiError, type HostLink } from "../host/client.js";
-import { modelName, useChoicesFor } from "../lib/choices.js";
+import { useFreshModels, modelName, useChoicesFor } from "../lib/choices.js";
 import { pickable, shortModel } from "../lib/profiles.js";
 import { botProfiles, useBots } from "../bots/roster.js";
 import { BotAvatar } from "../bots/BotAvatar.js";
@@ -110,6 +110,7 @@ export function RoutingGroupsPage({ link, settings, initialGroupId }: { initialG
   const aiProfiles = available.filter((profile) => supportsIsolatedReply(profile.runtime));
   const aiProfile = aiProfiles.find((profile) => profile.id === aiProfileId) ?? aiProfiles[0];
   const allProfiles = profiles ?? [];
+  useFreshModels(link, allProfiles);
   const choices = useChoicesFor(link, allProfiles.map((p) => p.id));
 
   const group = config.groups.find((g) => g.id === selectedGroupId) ?? config.groups[0] ?? null;

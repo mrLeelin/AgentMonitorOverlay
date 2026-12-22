@@ -52,7 +52,7 @@ test("GPT channel Fast default is shown on new tasks and can be overridden or re
     await dialog.locator('[data-testid="channel-nav"][data-id="codex-default"]').click();
     return dialog;
   };
-  await page.getByRole("button", { name: "深色模式", exact: true }).click();
+  await page.evaluate(() => { document.documentElement.dataset.theme = "dark"; });
   const dialog = await openGpt();
   const continuous = section.getByRole("switch", { name: "持续模式" });
   await expect(continuous).not.toBeChecked();

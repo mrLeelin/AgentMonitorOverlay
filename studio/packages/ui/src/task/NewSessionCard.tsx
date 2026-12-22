@@ -2,7 +2,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } f
 import { createPortal } from "react-dom";
 import type { ModelProfile, SessionOptions, Task } from "@amo-studio/protocol";
 import type { HostLink } from "../host/client.js";
-import { activeModel, sameOptions, useChoicesFor, useProfileChoices } from "../lib/choices.js";
+import { useFreshModels, activeModel, sameOptions, useChoicesFor, useProfileChoices } from "../lib/choices.js";
 import { defaultProfile, pickable, rememberProfile, repick } from "../lib/profiles.js";
 import { isHiddenPick, rememberPick, samePick, type ModelPick } from "../lib/recents.js";
 import { useSettings } from "../settings/useSettings.js";
@@ -117,6 +117,7 @@ export function NewSessionCard({ link, task, profiles, busy, localLead = false, 
   }, [profiles, pick.profileId, modelHidden]);
 
   const drawerProfiles = pickable(profiles, pick.profileId);
+  useFreshModels(link, drawer ? drawerProfiles : []);
   const drawerChoices = useChoicesFor(link, drawer ? drawerProfiles.map((p) => p.id) : []);
   const { choices } = useProfileChoices(link, pick.profileId);
   const profile = profiles.find((p) => p.id === pick.profileId);

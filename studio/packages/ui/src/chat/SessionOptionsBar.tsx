@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ComponentProps } from "react";
 import type { ModelProfile, ProfileChoices, Session, SessionOptions, SessionPreset } from "@amo-studio/protocol";
 import { call, HostApiError, type HostLink } from "../host/client.js";
-import { optionsSummary, sameOptions, sessionModel, useProfileChoices } from "../lib/choices.js";
+import { useFreshModels, optionsSummary, sameOptions, sessionModel, useProfileChoices } from "../lib/choices.js";
 import { isHiddenPick, rememberPick } from "../lib/recents.js";
 import { FastToggle, Mark, nextEffort, PermissionTiles, pickLabel, RISKY_PERMISSIONS } from "./pickers.js";
 import { EffortPicker, useUltraGuard, withEffort } from "./EffortPicker.js";
@@ -63,6 +63,7 @@ export function SessionOptionsBar({
   taskTag?: React.ReactNode;
 }) {
   const [tray, setTray] = useState<Tray>(null);
+  useFreshModels(link, tray === "model" && profile && profile.runtime === session.runtime ? [profile] : []);
   const [handoffTarget, setHandoffTarget] = useState<ModelProfile | null>(null);
   const [stagedModelId, setStagedModelId] = useState<string | null>(null);
   const { choices: handoffChoices, error: handoffChoicesError } = useProfileChoices(link, tray === "model" ? handoffTarget?.id : null);
@@ -324,6 +325,7 @@ export function SessionOptionsBar({
                     <kbd>Alt M</kbd>
                   </div>
                   <div className="model-tray-list" role="group" aria-label="型号">
+                    {session.options.model && !model && <p className="tray-note">当前型号已不在列表中，保留原选择和思考强度。</p>}
                     {choices.models.map((m) => {
                       const active = model?.id === m.id;
                       return (

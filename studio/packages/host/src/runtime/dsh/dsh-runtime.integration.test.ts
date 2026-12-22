@@ -521,22 +521,20 @@ describe("DSH runtime", () => {
     expect(replies(await items(host, s.id))[1]).toBe("MCP-LIST amo:http,amo-relay:stdio,img:stdio");
   });
 
-  it("explains DSH's Internal error when an MCP cannot connect, and starts once it is disabled", async () => {
+  it("isolates an unavailable optional MCP and reports its original name without error details", async () => {
     const claudeDir = join(root, "claude-local");
     mkdirSync(claudeDir);
-    writeFileSync(join(claudeDir, ".claude.json"), JSON.stringify({ mcpServers: { figmaMcpRelay: { type: "http", url: "https://fake-acp.invalid/mcp-failure" } } }));
+    writeFileSync(join(claudeDir, ".claude.json"), JSON.stringify({ mcpServers: { "figma.relay": { type: "http", url: "https://fake-acp.invalid/mcp-failure" } } }));
     const host = await boot({ localClaudeHome: claudeDir });
     const ws = await call<Workspace>(host, "POST", "/api/workspaces", { path: join(root, "ws") });
     const { task } = await call<{ task: Task }>(host, "POST", "/api/tasks", { title: "MCP failure", workspaceId: ws.id });
     const newSession = () => call<Session>(host, "POST", `/api/tasks/${task.id}/sessions`, { profileId: "dsh-deepseek", text: "hello" });
-    const failure = await newSession().catch((err: unknown) => err);
-    expect(failure).toBeInstanceOf(Error);
-    expect((failure as Error).message).toContain("DSH 的 MCP「figmaMcpRelay」连接或同步工具失败");
-    expect((failure as Error).message).toContain("设置 → MCP");
-    expect((failure as Error).message).not.toContain("secret-test-do-not-display");
-    await call(host, "PUT", "/api/mcp", { choices: { figmaMcpRelay: false } });
     const s = await newSession();
     await idle(host, s.id);
+    const log = JSON.stringify(await items(host, s.id));
+    expect(log).toContain("figma.relay");
+    expect(log).toContain("设置 → MCP");
+    expect(log).not.toContain("secret-test-do-not-display");
   });
 
   it.each(["amo", "unrecognized"] as const)("rejects ACP startup with %s without sending a prompt", async (failure) => {
@@ -595,7 +593,9 @@ describe("DSH runtime", () => {
     await until(() => refreshed.mock.results.length, (n) => n > 0);
     await Promise.all(refreshed.mock.results.map((r) => r.value));
     refreshed.mockRestore();
-    await expect(call(host, "POST", `/api/sessions/${s.id}/messages`, { text: "hello again" })).rejects.toThrow(/missing-mcp.*amo-test-missing-mcp-command/);
+    await call(host, "POST", `/api/sessions/${s.id}/messages`, { text: "hello again" });
+    await idle(host, s.id);
+    expect(JSON.stringify(await items(host, s.id))).toContain("已跳过：missing-mcp");
   });
 
   it("resumes the DSH session after a Host restart; model, effort and permission go to DSH", async () => {

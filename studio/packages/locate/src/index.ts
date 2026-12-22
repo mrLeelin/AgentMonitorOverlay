@@ -146,8 +146,23 @@ export function locateDshDesktop(env: Env = process.env, chosen?: string | null,
  */
 export function dshDesktopIn(dir: string): { exe: string; cli: string } | null {
   const exe = join(dir, DSH_DESKTOP_EXE);
-  if (!existsSync(exe) || !existsSync(join(dir, "resources", "app.asar"))) return null;
+  if (!existsSync(exe) || !hasDesktopArchive(dir)) return null;
   return { exe, cli: join(dir, ...DSH_DESKTOP_CLI) };
+}
+
+// Electron can otherwise keep the archive open and block the desktop updater's rename.
+function hasDesktopArchive(dir: string): boolean {
+  const runtime = process as { noAsar?: boolean };
+  const path = join(dir, "resources", "app.asar");
+  if (!process.versions.electron) return existsSync(path);
+  const saved = runtime.noAsar;
+  try {
+    runtime.noAsar = true;
+    return existsSync(path);
+  } finally {
+    if (saved === undefined) delete runtime.noAsar;
+    else runtime.noAsar = saved;
+  }
 }
 
 // ---- Codex, git -------------------------------------------------------------------------------------------------

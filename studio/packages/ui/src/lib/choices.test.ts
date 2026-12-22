@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 import type { HostLink } from "../host/client.js";
-import { loadChoices, refreshProfileChoices, reloadProfileChoices } from "./choices.js";
+import { recheckChoices, loadChoices, refreshProfileChoices, reloadProfileChoices } from "./choices.js";
 
 const call = vi.hoisted(() => vi.fn());
 vi.mock("../host/client.js", () => ({ call }));
@@ -62,4 +62,24 @@ it("refreshes remote choices in place without clearing existing cache on failure
   expect(await loadChoices(link, "p1")).toEqual(updated);
   expect(setItem).toHaveBeenLastCalledWith("amo.choices.p1", JSON.stringify(updated));
   expect(dispatchEvent).toHaveBeenCalledOnce();
+});
+
+it("coalesces picker opens, keeps the last working list on failure and publishes a later change", async () => {
+  vi.useFakeTimers();
+  const dispatchEvent = vi.fn();
+  vi.stubGlobal("window", { dispatchEvent });
+  vi.stubGlobal("localStorage", { setItem: vi.fn() });
+  const old = { ...ready, source: "cli" };
+  call.mockResolvedValueOnce(old).mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce({ ...ready, source: "builtin" }).mockResolvedValueOnce({ ...old, models: [{ id: "new" }] });
+  await loadChoices(link, "auto");
+  await Promise.all([recheckChoices(link, "auto"), recheckChoices(link, "auto")]);
+  await recheckChoices(link, "auto");
+  expect(call).toHaveBeenCalledTimes(2);
+  await vi.advanceTimersByTimeAsync(5100);
+  await recheckChoices(link, "auto");
+  expect(await loadChoices(link, "auto")).toEqual(old);
+  await vi.advanceTimersByTimeAsync(5100);
+  await recheckChoices(link, "auto");
+  expect((await loadChoices(link, "auto")).models[0]?.id).toBe("new");
+  expect(dispatchEvent).toHaveBeenCalledTimes(1);
 });
