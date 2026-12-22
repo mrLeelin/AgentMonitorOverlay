@@ -23,15 +23,12 @@ import { McpPage } from "./McpPage.js";
 import { AppearancePage } from "./AppearancePage.js";
 import { FolderAccessSection } from "./FolderAccessSection.js";
 import { setScrollOnSend, setTranscriptView, TRANSCRIPT_VIEW_HINTS, TRANSCRIPT_VIEW_LABELS, useScrollOnSend, useTranscriptView, type TranscriptView } from "../chat/prefs.js";
-import { setRunnerMotion, useRunnerMotion } from "../board/runnerMotion.js";
 import { setRunningGroupEnabled, useRunningGroupPref } from "../board/AgentInboxNav.js";
 import { setNotifyPref, useNotifyPrefs } from "../lib/sessionNotify.js";
 import { setWorkflowPref, useWorkflowPrefs } from "../lib/workflowPrefs.js";
 import { useChatSettings } from "../chat/cli/chatSettings.js";
 import { CHAT_SHORTCUTS, FOLLOWUP_MODES, TODO_SHORTCUTS, setChatShortcuts, todoCtrlConflict, useEnterMode, useFollowupMode, useNewlineShortcut, useTodoShortcut } from "../chat/inputPrefs.js";
 import { defaultFolder, setDefaultFolder } from "../lib/profiles.js";
-import { BotArt, MascotArt, ReaderArt } from "../focus/PixelBot.js";
-import { PET_SKINS, usePetSkin, writePetSkin, type PetSkin } from "../focus/petSkin.js";
 import { pickDirectory } from "../folders/FolderPicker.js";
 import { GitEditorPage } from "./GitEditorPage.js";
 import { PromptTemplateManager } from "../attach/PromptTemplateDialog.js";
@@ -56,8 +53,8 @@ type SettingsLayout = "form" | "wide" | "split" | "stats" | "editor";
 
 /** Stable page ids keep links from the rest of Studio opening the right group. */
 const PAGES = [
-  { id: "ui", group: "general", layout: "form", label: "界面", keywords: "外观 HDR 亮度 scRGB Focus 桌宠 对话 工作步骤 工作状态 小人 动画 发送 跳到最新 建议 输入 Enter 回车 换行 快捷键 排队 插话 后续消息 放进待办" },
-  { id: "appearance", group: "general", layout: "editor", label: "外观皮肤", keywords: "皮肤 主题 深色 浅色 外观 配色 颜色 主色 底色 侧栏 画布 状态色 机器人状态 分段环 壁纸 背景 光晕 点阵 毛玻璃 投影 边框 字体 字号 行距 对比度 链接 气泡 代码块 圆角 密度 动效 CSS 导入 导出" },
+  { id: "ui", group: "general", layout: "form", label: "界面", keywords: "外观 HDR 亮度 scRGB 对话 工作步骤 发送 跳到最新 建议 输入 Enter 回车 换行 快捷键 排队 插话 后续消息 放进待办" },
+  { id: "appearance", group: "general", layout: "editor", label: "外观皮肤", keywords: "皮肤 Focus 桌宠 工作状态 小人 动画 主题 深色 浅色 外观 配色 颜色 主色 底色 侧栏 画布 状态色 机器人状态 分段环 壁纸 背景 光晕 点阵 毛玻璃 投影 边框 字体 字号 行距 对比度 链接 气泡 代码块 圆角 密度 动效 CSS 导入 导出" },
   { id: "common", group: "general", layout: "form", label: "项目与目录", keywords: "默认 公共 工作 文件夹 访问 权限 沙箱" },
   { id: "scratchpad", group: "general", layout: "form", label: "便签", keywords: "随手记 快捷键" },
   { id: "models", group: "models", layout: "split", label: "模型与渠道", keywords: "渠道 Claude GPT Codex DeepSeek Pi Antigravity 登录 账号 密钥 API Key 常用预设 型号 排序 隐藏 压缩 Fast 持续模式 Goal 目标" },
@@ -423,23 +420,15 @@ export function SettingsDialog({ link, state, settings, page: startPage, startBo
   );
 }
 
-const PET_SUBS: Record<PetSkin, string> = {
-  robot: "经典极客风格",
-  reader: "橙发像素伴读",
-  mascot: "窗口图标同步切换",
-};
-
 /**
  * 设置 → 界面: grouped into 外观 / 对话 / 输入 cards. Everything here is kept on this machine except 建议的下一句
  * (the Host's chat settings).
  */
 function UiPage({ link }: { link: HostLink }) {
   const view = useTranscriptView();
-  const runnerMotion = useRunnerMotion();
   const runningGroup = useRunningGroupPref();
   const notifyPrefs = useNotifyPrefs();
   const workflowPrefs = useWorkflowPrefs();
-  const runnerMotionId = useId();
   const runningGroupId = useId();
   const notifyInAppId = useId();
   const notifySoundId = useId();
@@ -453,16 +442,11 @@ function UiPage({ link }: { link: HostLink }) {
   const [error, setError] = useState<string | null>(null);
   return (
     <>
-      <SettingCard title="外观" ariaLabel="外观" extra={<span className="settings-pill">仅影响本机 Studio 与 Focus</span>}>
-        {window.amo?.hdr && <HdrDisplayRow />}
-        <SettingField icon={<IconAgent />} iconTone="purple" label="工作状态小人" htmlFor={runnerMotionId} hint="会话、看板和画布共用。选择「始终播放」后，即使系统关闭动画，小人也会跑动。">
-          <select id={runnerMotionId} className="field" value={runnerMotion} onChange={(event) => setRunnerMotion(event.target.value === "on" ? "on" : "system")}>
-            <option value="system">跟随系统</option>
-            <option value="on">始终播放</option>
-          </select>
-        </SettingField>
-        <PetSkinRow />
-      </SettingCard>
+      {window.amo?.hdr && (
+        <SettingCard title="外观" ariaLabel="外观" extra={<span className="settings-pill">仅影响本机 Studio 与 Focus</span>}>
+          <HdrDisplayRow />
+        </SettingCard>
+      )}
 
       <SettingCard title="通知" ariaLabel="通知">
         <SettingField
@@ -671,7 +655,6 @@ function DefaultFolderSection() {
   );
 }
 
-/** Focus 桌宠 (2026-10-15 evening): who pops up on Focus when something needs the person, and flies about when ignored. */
 function HdrDisplayRow() {
   const id = useId();
   const [state, setState] = useState<{ enabled: boolean; active: boolean } | null>(null);
@@ -698,44 +681,6 @@ function HdrDisplayRow() {
           void window.amo?.hdr?.set(next);
         }}
       />
-    </SettingField>
-  );
-}
-
-function PetSkinRow() {
-  const skin = usePetSkin();
-  return (
-    <SettingField label="Focus 桌宠" hint="有事时在 Focus 上冒出来提醒你；放着 5 分钟不管会生气、满屏乱飞。只影响这台电脑。" stack>
-      <div role="radiogroup" aria-label="Focus 桌宠" className="settings-visual-grid">
-        {(Object.keys(PET_SKINS) as PetSkin[]).map((k) => {
-          const selected = skin === k;
-          return (
-            <button
-              key={k}
-              type="button"
-              role="radio"
-              className="settings-visual-card"
-              aria-label={PET_SKINS[k]}
-              aria-checked={selected}
-              aria-pressed={selected}
-              onClick={() => writePetSkin(k)}
-              data-testid={`pet-skin-${k}`}
-            >
-              <span className="settings-visual-check" aria-hidden="true"><IconCheck /></span>
-              <span className="settings-visual-stage pet-stage" data-testid={selected ? "pet-skin-preview" : undefined}>
-                {k === "reader" ? <ReaderArt mood="calm" /> : k === "mascot" ? <MascotArt mood="calm" /> : <BotArt mood="calm" />}
-              </span>
-              <span className="settings-visual-title" aria-hidden="true">{PET_SKINS[k]}</span>
-              <span className="settings-visual-sub" aria-hidden="true">{PET_SUBS[k]}</span>
-            </button>
-          );
-        })}
-      </div>
-      {skin === "mascot" && (
-        <span className="settings-callout-note" data-testid="pet-skin-mascot-hint">
-          选了 AMO 娘，左上角和窗口（标题栏、任务栏）的图标也换成她，并跟着换表情：出错或等你审批是「待命」，没额度是「睿智」，有会话在跑是「认真」，只剩等你审核是「开心」，什么都没有是她的头像。
-        </span>
-      )}
     </SettingField>
   );
 }

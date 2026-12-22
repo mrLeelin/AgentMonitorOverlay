@@ -1,4 +1,4 @@
-import { selectSettingsPage } from "../support/settings.js";
+import { applySkinOption } from "../support/settings.js";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
@@ -504,7 +504,7 @@ test("Focus: 「机器人动作测试」 plays the robot's moods; the angry one 
   await expect(focus.getByTestId("focus-bot")).toHaveCount(0);
 });
 
-test("Focus 桌宠: the robot by default; 「看书的 Claude 娘」 picked in 设置 → 界面 shows on Focus and flies (2026-10-15)", async () => {
+test("Focus 桌宠: the robot by default; 「看书的 Claude 娘」 picked in 设置 → 外观皮肤 shows on Focus and flies (2026-10-15)", async () => {
   studio = await launchStudio();
   const { page, app } = studio;
   const opened = app.waitForEvent("window");
@@ -516,12 +516,7 @@ test("Focus 桌宠: the robot by default; 「看书的 Claude 娘」 picked in �
   // The robot by default.
   await page.getByRole("button", { name: "设置" }).click();
   const dialog = page.getByRole("dialog", { name: "设置" });
-  await selectSettingsPage(dialog, "界面");
-  await expect(dialog.getByTestId("pet-skin-robot")).toHaveAttribute("aria-checked", "true");
-  await expect(dialog.getByTestId("pet-skin-preview").locator("svg")).toHaveCount(1);
-  await dialog.getByTestId("pet-skin-reader").click();
-  await expect(dialog.getByTestId("pet-skin-reader")).toHaveAttribute("aria-checked", "true");
-  await expect(dialog.getByTestId("reader-art")).toBeVisible();
+  await applySkinOption(dialog, "像素机器人", "看书的 Claude 娘");
   await screenshot(app, "stage-14", "pet-skin-setting", page);
   await page.keyboard.press("Escape");
 
@@ -563,10 +558,7 @@ test("Focus 桌宠 「AMO 娘」: her faces on Focus, and the top-left and windo
   await expect(focus.getByTestId("focus-needs")).toHaveText("没有待处理", { timeout: 30_000 });
   await page.getByRole("button", { name: "设置" }).click();
   const dialog = page.getByRole("dialog", { name: "设置" });
-  await selectSettingsPage(dialog, "界面");
-  await dialog.getByTestId("pet-skin-mascot").click();
-  await expect(dialog.getByTestId("mascot-art")).toBeVisible();
-  await expect(dialog.getByTestId("pet-skin-mascot-hint")).toContainText("任务栏");
+  await applySkinOption(dialog, "像素机器人", "AMO 娘");
   await screenshot(app, "stage-18", "S18-pet-mascot-setting", page);
   await page.keyboard.press("Escape");
   // Nothing going on: her icon.
@@ -588,8 +580,7 @@ test("Focus 桌宠 「AMO 娘」: her faces on Focus, and the top-left and windo
 
   // Another pet: the icons are the app's again.
   await page.getByRole("button", { name: "设置" }).click();
-  await selectSettingsPage(dialog, "界面");
-  await dialog.getByTestId("pet-skin-robot").click();
+  await applySkinOption(dialog, "AMO 娘", "像素机器人");
   await page.keyboard.press("Escape");
   await expect(page.getByTestId("brand-mark")).toHaveAttribute("src", "./workbench-mark.svg");
   await expect.poll(appIcon).toMatch(/assets[\\/]icon\.png$/);

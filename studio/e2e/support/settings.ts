@@ -3,7 +3,7 @@ import { expect, type Locator } from "@playwright/test";
 const ALIASES: Record<string, string> = { 模型: "模型与渠道", 统计: "用量统计", 功能: "功能开关" };
 const GROUPS: Record<string, string> = {
   设备连接: "工具与自动化",
-  界面: "通用", 项目与目录: "通用", 便签: "通用",
+  外观皮肤: "通用", 界面: "通用", 项目与目录: "通用", 便签: "通用",
   主控读写权限: "模型与会话", 模型与渠道: "模型与会话", 子会话: "模型与会话", 专题记忆: "模型与会话", 提示词模板: "模型与会话", 额度: "模型与会话", 用量统计: "模型与会话",
   MCP: "工具与自动化", 技能展览: "工具与自动化", Bots: "工具与自动化", "Git 编辑器": "工具与自动化", 值守: "工具与自动化",
   网络: "高级设置", 功能开关: "高级设置", 测试功能: "高级设置",
@@ -24,4 +24,13 @@ export async function selectSettingsPage(dialog: Locator, name: string): Promise
   }
   await expect(tab).toBeVisible();
   await tab.click();
+}
+
+export async function applySkinOption(dialog: Locator, current: string, next: string): Promise<void> {
+  await selectSettingsPage(dialog, "外观皮肤");
+  await dialog.getByRole("tab", { name: "形态进阶" }).click();
+  await expect(dialog.getByRole("radio", { name: current, exact: true })).toHaveAttribute("aria-checked", "true");
+  await dialog.getByRole("radio", { name: next, exact: true }).click();
+  await dialog.getByTestId("skin-save").click();
+  await expect(dialog.getByTestId("skin-status")).toContainText("已保存并应用");
 }

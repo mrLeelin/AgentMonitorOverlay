@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import type { CanvasDoc, Session, Task, Topic, Workspace } from "@amo-studio/protocol";
 import { startMockAnthropic, type ClaudeMockServer } from "@amo-studio/testkit";
 import { launchStudio, screenshot, type Studio } from "../support/studio.js";
-import { selectSettingsPage } from "../support/settings.js";
+import { applySkinOption } from "../support/settings.js";
 
 let studio: Studio | undefined;
 let claude: ClaudeMockServer | undefined;
@@ -41,8 +41,8 @@ test("Claude and DeepSeek use their own runners on the board and canvas", async 
   const selectMotion = async (value: "system" | "on") => {
     await page.getByRole("button", { name: "设置", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "设置", exact: true });
-    await selectSettingsPage(dialog, "界面");
-    await dialog.getByLabel("工作状态小人", { exact: true }).selectOption(value);
+    const system = "小人：跟随系统", always = "小人：始终播放";
+    await applySkinOption(dialog, value === "on" ? system : always, value === "on" ? always : system);
     await page.keyboard.press("Escape");
     await expect(dialog).toHaveCount(0);
   };
@@ -83,7 +83,8 @@ test("Claude and DeepSeek use their own runners on the board and canvas", async 
   await expect(ref).toBeVisible();
   await studio.api("POST", `/api/sessions/${referenced.session.id}/interrupt`, {});
   await expect(ref).toHaveCount(0);
-  await blueCard.dblclick();
+  // 画布底部的活跃任务定位条可能遮住卡片中心。
+  await blueCard.press("Enter");
   const chat = page.getByTestId("run-status").locator(".card-runner");
   await expect(chat).toHaveAttribute("data-skin", "deepseek");
   expect(await chat.evaluate((el) => getComputedStyle(el).backgroundImage)).toBe(blueImage);

@@ -6,7 +6,7 @@ import type { Session, SessionItem, Task, Workspace } from "@amo-studio/protocol
 import { removeTempDir, startFakeAppServer, type FakeAppServer } from "@amo-studio/testkit";
 import { pickDraftProject } from "../support/newtask.js";
 import { launchStudio, screenshot, type Studio } from "../support/studio.js";
-import { selectSettingsPage } from "../support/settings.js";
+import { applySkinOption, selectSettingsPage } from "../support/settings.js";
 
 // Chat panel against the real Codex app-server and the mock model: approvals, steer, interrupt, subagents.
 
@@ -378,11 +378,11 @@ test("the chat runner can animate while Windows has animations off", async () =>
   await page.getByRole("button", { name: "设置", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "设置", exact: true });
   await selectSettingsPage(dialog, "界面");
-  const motion = dialog.getByLabel("工作状态小人", { exact: true });
-  await expect(motion).toHaveValue("system");
-  await motion.selectOption("on");
+  await expect(dialog.getByText("HDR 显示（scRGB）")).toBeVisible();
+  await expect(dialog.getByText(/工作状态小人|Focus 桌宠/)).toHaveCount(0);
+  await screenshot(app, "studio", "interface-hdr", page);
+  await applySkinOption(dialog, "小人：跟随系统", "小人：始终播放");
   await screenshot(app, "studio", "chat-runner-motion-settings", page);
-  await dialog.getByRole("radio", { name: "深色", exact: true }).click();
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
   await expect(runner).toHaveCSS("animation-name", "card-runner-frames");
@@ -394,9 +394,7 @@ test("the chat runner can animate while Windows has animations off", async () =>
   await page.reload();
   await expect(runner).toHaveCSS("animation-name", "card-runner-frames");
   await page.getByRole("button", { name: "设置", exact: true }).click();
-  await selectSettingsPage(dialog, "界面");
-  await expect(motion).toHaveValue("on");
-  await motion.selectOption("system");
+  await applySkinOption(dialog, "小人：始终播放", "小人：跟随系统");
   await page.keyboard.press("Escape");
   await expect(runner).toHaveCSS("animation-name", "none");
   await studio.api("POST", `/api/sessions/${session.id}/interrupt`, {});
