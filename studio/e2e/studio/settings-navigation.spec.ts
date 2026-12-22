@@ -4,6 +4,26 @@ import { launchStudio, screenshot, type Studio } from "../support/studio.js";
 let studio: Studio | undefined;
 test.afterEach(async () => { await studio?.close(); studio = undefined; });
 
+test("execution checklist mode applies across channels and survives reopening settings", async () => {
+  studio = await launchStudio();
+  const { page, app, api } = studio;
+  const open = async () => {
+    await page.getByRole("button", { name: "设置", exact: true }).click();
+    await page.getByRole("tab", { name: "执行清单", exact: true }).click();
+  };
+  const radio = (name: string) => page.getByRole("radio", { name, exact: true });
+  await open();
+  await expect(radio("智能规划")).toBeChecked();
+  await screenshot(app, "studio", "execution-plan-settings", page);
+  for (const [label, mode] of [["不使用", "off"], ["强制规划", "required"], ["智能规划", "smart"]] as const) {
+    await radio(label).check();
+    await expect.poll(async () => (await api<{ executionPlanMode: string }>("GET", "/api/settings")).executionPlanMode).toBe(mode);
+    await page.keyboard.press("Escape");
+    await open();
+    await expect(radio(label)).toBeChecked();
+  }
+});
+
 test("settings groups default expanded, allow independent collapse, remember state and restore after cross-group search", async () => {
   studio = await launchStudio();
   const { page, app } = studio;
@@ -104,7 +124,7 @@ test("settings reopens the last page and exposes every group's pages", async () 
   const dialog = page.getByRole("dialog", { name: "设置", exact: true });
   const groups = [
     ["通用", ["界面", "外观皮肤", "项目与目录", "便签"]],
-    ["模型与会话", ["模型与渠道", "专题记忆", "主控读写权限", "模型分工", "提示词模板", "额度", "用量统计"]],
+    ["模型与会话", ["模型与渠道", "执行清单", "专题记忆", "主控读写权限", "模型分工", "提示词模板", "额度", "用量统计"]],
     ["工具与自动化", ["MCP", "技能展览", "Bots", "Git 编辑器", "值守", "设备连接"]],
     ["高级设置", ["网络", "功能开关", "测试功能"]],
     ["数据与维护", ["数据管理", "工作树管理", "维护"]],

@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { isCommon, type StateSnapshot, type StudioSettings } from "@amo-studio/protocol";
 import { call, HostApiError, type HostLink } from "../host/client.js";
 import { ModelsPage } from "./ModelsPage.js";
+import { ExecutionPlanPage } from "./ExecutionPlanPage.js";
 import { NetworkPage } from "./NetworkPage.js";
 import { TopicMemoryPage } from "./TopicMemoryPage.js";
 import { LeadPermissionsPage } from "./LeadPermissionsPage.js";
@@ -58,6 +59,7 @@ const PAGES = [
   { id: "common", group: "general", layout: "form", label: "项目与目录", keywords: "默认 公共 工作 文件夹 访问 权限 沙箱" },
   { id: "scratchpad", group: "general", layout: "form", label: "便签", keywords: "随手记 快捷键" },
   { id: "models", group: "models", layout: "split", label: "模型与渠道", keywords: "渠道 Claude GPT Codex DeepSeek Pi Antigravity 登录 账号 密钥 API Key 常用预设 型号 排序 隐藏 压缩 Fast 持续模式 Goal 目标" },
+  { id: "execution-plan", group: "models", layout: "form", label: "执行清单", keywords: "计划 规划 不使用 智能规划 强制规划 对话 进度 多步任务 plan update_plan todo" },
   { id: "topic-memory", group: "models", layout: "form", label: "专题记忆", keywords: "增量 记忆 整理 自动 间隔 频率 分钟 型号 渠道 模型 本机提取 Codex Claude" },
   { id: "lead-permissions", group: "models", layout: "form", label: "主控读写权限", keywords: "主控 权限 自动 读写 只读 工作区 默认 项目 单独 配置 机器人 Bot 委托 接单" },
   { id: "routing", group: "models", layout: "wide", label: "模型分工", keywords: "分配模型 主控派工组 子会话 子对话 默认 Fast 思考强度 主控 派工 分组 行为池 模型 路由 合作 精密思考 codex AI生成" },
@@ -85,6 +87,7 @@ const INTROS: Partial<Record<SettingsPage, string>> = {
   scratchpad: "便签是独立的小程序，跟 Studio 一起安装。Studio 重启不会关掉它，它的设置也在它自己那里（托盘图标右键 → 设置…）。",
   appearance: "深色和浅色作为不同皮肤管理：选一套预设或自由组合配色、背景、阅读与机器人状态，保存后 Studio 各窗口同步生效。",
   "topic-memory": "各专题独立保存记忆。只整理新增内容。",
+  "execution-plan": "选择模型何时在对话里列出步骤、更新进度。所有模型渠道共用此设置。",
   routing: "主控派任务和普通会话开子会话共用这里的模型、强度和 Fast。开子会话时可在输入框 @派工组，未指定时用默认组。交给 Bot 的行为仅用于主控派任务。",
   "prompt-templates": "管理全局和各项目的常用提示词。在输入框中输入 /，选择「提示词模板…」即可粘入。",
   quota: "Studio 能跟踪的额度：GPT、Claude 订阅的用量，和设置了余额查询的渠道（在 设置 → 模型 里给渠道选查询方式）。左下角点开能看每个窗口剩多少、什么时候重置。",
@@ -346,6 +349,7 @@ export function SettingsDialog({ link, state, settings, page: startPage, startBo
                   {page === "appearance" && <AppearancePage link={link} profiles={state.profiles} />}
 
                   {page === "models" && <ModelsPage link={link} settings={settings} />}
+                  {page === "execution-plan" && <ExecutionPlanPage link={link} settings={settings} />}
                   {page === "topic-memory" && <TopicMemoryPage link={link} profiles={state.profiles} tasks={state.tasks} topics={state.topics} />}
                   {page === "lead-permissions" && <LeadPermissionsPage link={link} state={state} settings={settings} />}
                   {page === "routing" && <RoutingGroupsPage initialGroupId={startRoutingId} link={link} settings={settings} />}

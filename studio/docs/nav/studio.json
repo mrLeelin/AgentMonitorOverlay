@@ -89,7 +89,7 @@
         { "label": "工具写法", "path": "studio/packages/host/src/mcp/tool-kit.ts", "anchor": "export interface AmoTool" },
         { "label": "amo_guide 的文字", "path": "studio/packages/host/src/features/guide/guide.ts", "anchor": "GUIDE" },
         { "label": "角色卡", "path": "studio/packages/host/src/features/guide/role.ts", "anchor": "export function roleCard" },
-        { "label": "多步任务的执行清单指引（按渠道选择工具）", "path": "studio/packages/host/src/core/plan-guidance.ts", "anchor": "export function planGuidance" },
+        { "label": "执行清单的三档指引与渠道工具选择", "path": "studio/packages/host/src/core/plan-guidance.ts", "anchor": "export function planGuidance" },
         { "label": "角色判断", "path": "studio/packages/host/src/core/role.ts", "anchor": "roleFacts" }
       ],
       "related": ["workflow.newMcpTool", "studio.topics", "studio.mcpServers"],
@@ -360,7 +360,7 @@
     {
       "id": "studio.config",
       "label": "设置、常用预设、功能开关",
-      "aliases": ["设置", "搜索设置", "settings", "ConfigFeature", "预设", "功能开关", "测试功能", "命令行适配", "SettingsDialog", "HDR", "scRGB", "主题", "浅色", "深色", "网络", "代理", "proxy", "HTTP_PROXY", "快捷键", "Enter", "放进待办", "主控派工组", "公用行为池", "AI 生成派工组"],
+      "aliases": ["设置", "搜索设置", "settings", "ConfigFeature", "执行清单", "智能规划", "强制规划", "executionPlanMode", "预设", "功能开关", "测试功能", "命令行适配", "SettingsDialog", "HDR", "scRGB", "主题", "浅色", "深色", "网络", "代理", "proxy", "HTTP_PROXY", "快捷键", "Enter", "放进待办", "主控派工组", "公用行为池", "AI 生成派工组"],
       "category": "host",
       "purpose": "Studio 设置的读写（模型凭据、模型选择、常用预设、功能和测试功能的开关、命令行适配等）和设置窗口各页。左侧采用五类二级折叠菜单，GROUPS/PAGES 定义归类，平台接入（group: null）独立固定在环境与维护上方；搜索跨分类名称、页面名称和 keywords 筛选，清空恢复原页和展开状态，新增设置项时同步补充分组和关键词。右侧页头固定显示当前菜单名和 SettingsPageActions 提供的操作，INTROS 里的页面说明随正文滚动；单个设置用 SettingField（标签一列、控件一列、说明紧贴控件）。",
       "anchors": [
@@ -370,6 +370,8 @@
         { "label": "模型代理与连通性测试", "path": "studio/packages/host/src/runtime/network.ts", "anchor": "export function networkEnv" },
         { "label": "网络设置页", "path": "studio/packages/ui/src/settings/NetworkPage.tsx", "anchor": "export function NetworkPage" },
         { "label": "设置窗口", "path": "studio/packages/ui/src/settings/SettingsDialog.tsx", "anchor": "export function SettingsDialog" },
+        { "label": "模型与会话 → 执行清单（不使用、智能规划、强制规划）", "path": "studio/packages/ui/src/settings/ExecutionPlanPage.tsx", "anchor": "export function ExecutionPlanPage" },
+        { "label": "全局 executionPlanMode 读写和各渠道指引", "path": "studio/packages/host/src/core/plan-guidance.ts", "anchor": "export function readExecutionPlanMode" },
         { "label": "界面 → HDR 显示（重启生效）", "path": "studio/packages/app/src/main.ts", "anchor": "const hdrActive =" },
         { "label": "页头说明", "path": "studio/packages/ui/src/settings/SettingsDialog.tsx", "anchor": "const INTROS" },
         { "label": "主控派工组和公用行为池设置", "path": "studio/packages/ui/src/settings/RoutingGroupsPage.tsx", "anchor": "export function RoutingGroupsPage" },
