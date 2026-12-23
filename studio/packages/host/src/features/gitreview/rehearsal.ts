@@ -1,3 +1,4 @@
+import { workOrder } from "../../store/work-order.js";
 import { createHash } from "node:crypto";
 import { lstat, readFile, readlink, realpath } from "node:fs/promises";
 import { isAbsolute, relative, resolve, sep } from "node:path";
@@ -5,7 +6,7 @@ import { recordedFileEdits, type FileDiff, type TaskPatchPart, type TaskPatchSou
 import { HostError } from "../../core/shared.js";
 import type { Store } from "../../store/store.js";
 import { git } from "./git.js";
-import { planeManagedScope, planeSelfTestOwner } from "../../store/plane-bot.js";
+import { isolatedOrderOwner } from "../../store/work-order-identity.js";
 
 interface Piece {
   path: string; line: number; old: string[]; added: string[]; patch: string;
@@ -163,7 +164,7 @@ export async function rehearse(store: Store, workspaceId: string, cwd: string, t
     if (!eligibility.has(id)) {
       const owner = store.getTask(id);
       eligibility.set(id, !!owner && !owner.archivedAt && !(owner.topicId && store.getTopic(owner.topicId)?.archivedAt) &&
-        !planeManagedScope(store,id) && !planeSelfTestOwner(store,id));
+        !workOrder(store,id) && !isolatedOrderOwner(store,id));
     }
     return eligibility.get(id);
   }

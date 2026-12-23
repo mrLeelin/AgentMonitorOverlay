@@ -1,9 +1,10 @@
 import type { KvKey } from "./kv-keys.js";
 
 // Keep the persisted names and purge scopes independent of which services a program starts.
-export const ORDER_RETENTION = [
-  { key: "settings:plane-worktree-retention-days", scope: "global", owner: "store/plane-bot.ts", what: "已接入的 猩球工单专题归档后，保留执行工作树的天数" },
-  { key: "settings:unity-frame-retention-days", scope: "global", owner: "store/plane-bot.ts", what: "Unity 工单验收画面保留天数" },
+export const TEAM_TASKS_ENABLED_KEY = "settings:team-tasks-enabled";
+export const TEAM_SETTINGS = [
+  { key: TEAM_TASKS_ENABLED_KEY, scope: "global", owner: "store/work-order-keys.ts", what: "团队任务的本机开关，首次使用按已有连接判断" },
+  { key: "settings:plane-worktree-retention-days", scope: "global", owner: "store/retention.ts", what: "已接入的 猩球工单专题归档后，保留执行工作树的天数" },
 ] as const satisfies readonly KvKey[];
 
 export const ORDER_JOBS = [
@@ -12,13 +13,12 @@ export const ORDER_JOBS = [
   { key: "plane-bot.writeback-retry:", scope: "task", owner: "features/teamtasks/plane-bot-jobs.ts", what: "当前人工验收版本的回写恢复次数，重启后保留" },
   { key: "plane-bot.writeback-attempt:", scope: "task", owner: "features/teamtasks/plane-bot-jobs.ts", what: "当前回写的验收版本、录像运行 ID、文件大小和摘要提交阶段，成功后移除" },
   { key: "plane-bot.original-review:", scope: "task", owner: "features/teamtasks/plane-original-review.ts", what: "Plane 原工程验收版本、实测记录及接入恢复凭据" },
-  { key: "plane-unity.runs", scope: "global", owner: "features/teamtasks/plane-unity-review.ts", what: "同一项目跨工单的 Unity 验收队列、占用和录像记录" },
 ] as const satisfies readonly KvKey[];
 
 export const ORDER_TREES = [
   { key: "plane-bot.shared-unity:", scope: "task", owner: "store/plane-bot.ts", what: "新 Unity 工单启用单执行树、受限执行与共享验收" },
   { key: "plane-bot.shared-tree:", scope: "task", owner: "store/plane-bot.ts", what: "工单批准时给总主控建一棵执行树，主控和下级执行卡都在其中" },
-  { key: "plane-bot.self-test:", scope: "task", owner: "store/plane-bot.ts", what: "隔离自测任务所属的 猩球工单任务，用于隔离工具权限和回传证据" },
+  { key: "plane-bot.self-test:", scope: "task", owner: "store/work-order-identity.ts", what: "隔离自测任务所属的 猩球工单任务，用于隔离工具权限和回传证据" },
 ] as const satisfies readonly KvKey[];
 
 export const TEAM_BOARD = [

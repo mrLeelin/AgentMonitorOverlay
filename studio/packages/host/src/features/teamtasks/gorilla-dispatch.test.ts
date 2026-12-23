@@ -361,7 +361,7 @@ it("claims and submits a Gorilla ticket, and recovers, bounds, and confirms its 
     expect(remoteCalls.filter((call) => call.startsWith("POST"))).toEqual([`POST tasks/${itemId}/claim`, ...Array(7).fill(`POST tasks/${itemId}/comments`), `POST tasks/${itemId}/submit`]);
   } finally {
     host.teamTasks.planeBots.stopRecoveryRetries();
-    await host.teamTasks.planeBots.stopWorktreeReclamation();
+    await host.retention.stop();
     host.removeAllListeners("event");
     await host.botLeads.flush();
     vi.spyOn(host.botLeads, "flush").mockResolvedValue();
@@ -441,7 +441,7 @@ it("lists bidirectional Gorilla card bindings and local task references", async 
     expect(host.teamTasks.board.gorillaLinks({ itemId })[itemId]).toHaveLength(1);
   } finally {
     host.teamTasks.planeBots.stopRecoveryRetries();
-    await host.teamTasks.planeBots.stopWorktreeReclamation();
+    await host.retention.stop();
     host.removeAllListeners("event");
     await host.botLeads.flush();
     await servers.close();

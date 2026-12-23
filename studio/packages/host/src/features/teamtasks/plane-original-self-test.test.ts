@@ -4,7 +4,8 @@ import { join } from "node:path";
 import type { Session, TaskResult } from "@amo-studio/protocol";
 import { afterEach, expect, it, vi } from "vitest";
 import type { FeatureHost } from "../../core/feature.js";
-import { reviewGit, reviewRef } from "./plane-original-review-git.js";
+import { reviewGit, reviewRef } from "../gitreview/review-repository.js";
+
 import { PlaneOriginalReviews } from "./plane-original-review.js";
 import { freezePlaneSelfTest, PlaneOriginalSelfTest } from "./plane-original-self-test.js";
 

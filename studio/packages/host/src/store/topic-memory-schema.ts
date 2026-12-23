@@ -89,3 +89,17 @@ export const topicMemorySchema = `
     DELETE FROM tm_notes WHERE source='decision' AND ref=OLD.id;
   END;
 `;
+
+// 62: An empty scope is the default. Only topics that opt out of inheritance keep a row.
+export const topicMemoryPreferences = `
+  CREATE TABLE IF NOT EXISTS tm_preferences (
+    scope TEXT PRIMARY KEY, topic TEXT UNIQUE REFERENCES topics(id) ON DELETE CASCADE,
+    minutes INTEGER NOT NULL CHECK(minutes BETWEEN 1 AND 1440), profile TEXT, model TEXT,
+    CHECK(scope = coalesce(topic,'')), CHECK(profile IS NOT NULL OR model IS NULL)
+  );
+  INSERT OR IGNORE INTO tm_preferences(scope,topic,minutes,profile)
+    SELECT topic,topic,5,profile FROM tm_settings WHERE profile IS NOT NULL OR generation>0;
+  `;
+
+// 63: Optional reasoning effort for automatic topic memory.
+export const topicMemoryEffort = `ALTER TABLE tm_preferences ADD COLUMN effort TEXT;`;

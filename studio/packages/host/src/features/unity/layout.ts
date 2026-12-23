@@ -1,8 +1,9 @@
 import { realpathSync } from "node:fs";
 import { relative, sep } from "node:path";
-import { projectMarkers as markers } from "../unity/project.js";
+import { projectMarkers as markers } from "./project.js";
 import { HostError } from "../../core/shared.js";
-import { reviewGit, reviewRoot, withinReviewPath } from "./plane-original-review-git.js";
+import { reviewGit, reviewRoot, withinReviewPath } from "../gitreview/review-repository.js";
+
 
 const conflict = (message: string) => new HostError("conflict", message);
 

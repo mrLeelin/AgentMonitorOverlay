@@ -172,6 +172,30 @@ describe("画布审阅", () => {
     await expect(service.canvasReview.discuss(topic.id, item.id + "x", {})).rejects.toThrow(/no review item/);
   });
 
+  it("restores unqueued rounds after stopping mid-return and only sends each once", async () => {
+    await run("canvas_items_post", { group: "甲", items: [{ title: "颜色" }] });
+    await run("canvas_items_post", { group: "乙", items: [{ title: "文字" }] });
+    let release!: () => void;
+    const wait = new Promise<void>(resolve => { release = resolve; });
+    const put = vi.spyOn(service.sessions.inbox, "put").mockImplementationOnce(async () => { await wait; throw new Error("closing"); });
+    service.canvases.mutateCanvas(topic.id, doc => ({ ...doc, nodes: doc.nodes.map(n => n.kind === "item" ? { ...n, status: "confirmed", conclusion: "确认" } : n) }));
+    try {
+      await vi.waitFor(() => expect(put).toHaveBeenCalledOnce());
+      const closed = vi.fn();
+      const done = service.stopWorkflows().then(closed);
+      await new Promise<void>(resolve => setImmediate(resolve));
+      expect(closed).not.toHaveBeenCalled();
+      release();
+      await done;
+      expect(put).toHaveBeenCalledOnce();
+      expect(service.canvasReview.returns.status(topic.id).rounds.map(r => r.state)).toEqual(["pending", "pending"]);
+      service = new HostService(store, new CodexRuntime({ store, servers, profiles: PROFILES }), PROFILES, { commonDir: join(root, "common") });
+      await vi.waitFor(() => expect(service.canvasReview.returns.status(topic.id).rounds.map(r => r.state)).not.toContain("pending"));
+      await service.stopWorkflows();
+      expect(store.findItems(caller.id, "user").map(row => [row.id, row.type === "user" && row.text])).toEqual([[expect.stringMatching(/^i-canvas-return-/), expect.stringContaining("分组「甲」")], [expect.stringMatching(/^i-canvas-return-/), expect.stringContaining("分组「乙」")]]);
+    } finally { release(); put.mockRestore(); }
+  });
+
   it("returns each UI confirmation and automatically resumes the source only when the group is settled", async () => {
     await run("canvas_items_post", { group: "按钮", items: [{ title: "颜色" }, { title: "文字" }] });
     const confirm = (num: number, conclusion: string) => service.canvases.mutateCanvas(topic.id, (doc) => ({ ...doc, nodes: doc.nodes.map((n) => n.kind === "item" && n.num === num ? { ...n, status: "confirmed", conclusion } : n) }));

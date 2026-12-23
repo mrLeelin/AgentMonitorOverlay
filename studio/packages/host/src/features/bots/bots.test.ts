@@ -34,6 +34,32 @@ function start(seed?: (store: Store) => void) {
   return { host, store, root, servers, runtime };
 }
 
+it("keeps a queued Bot request if shutdown prevents its first session from opening", async () => {
+  const { host, store, runtime, servers, root } = start();
+  const bot = host.bots.save(input);
+  let release!: () => void;
+  const wait = new Promise<void>(resolve => { release = resolve; });
+  const opening = vi.spyOn(runtime, "startSession").mockImplementationOnce(async () => { await wait; throw new Error("closing"); });
+  const work = host.bots.request(bot.id, { id: "start-on-next-host", destination: "new", text: "继续核对" });
+  try {
+    await vi.waitFor(() => expect(opening).toHaveBeenCalledOnce());
+    const closed = vi.fn();
+    const done = host.stopWorkflows().then(closed);
+    await new Promise<void>(resolve => setImmediate(resolve));
+    expect(closed).not.toHaveBeenCalled();
+    release();
+    const [request] = await Promise.all([work, done]);
+    expect(request.status).toBe("queued");
+    expect(host.bots.appointmentRequest(request.id).status).toBe("queued");
+    const next = new HostService(store, new CodexRuntime({ store, servers, profiles }), profiles, { commonDir: join(root, "common") });
+    try {
+      await vi.waitFor(() => expect(next.bots.appointmentRequest(request.id).status).toBe("completed"));
+      const sessionId = next.bots.appointmentRequest(request.id).sessionId!;
+      expect(store.findItems(sessionId, "user").map(row => [row.id, row.type === "user" && row.text])).toEqual([[`bot-request:${request.id}`, expect.stringContaining("继续核对")]]);
+    } finally { await next.stopWorkflows(); }
+  } finally { release(); }
+});
+
 it("migrates old memory to one directory per Bot and uses on-disk Markdown without changing its work directory", async () => {
   const { host, root, servers } = start((store) => {
     store.db.prepare("INSERT INTO studio_bots (id, name_key, data) VALUES (?, ?, ?)").run("legacy-bot", input.name, JSON.stringify(input));

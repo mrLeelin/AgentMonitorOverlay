@@ -68,6 +68,25 @@ interface Candidate {
 const CONFIG_SCOPES = new Set(["user", "project", "local", "sdk", "dynamic"]);
 
 export class McpFeature extends Feature {
+  private readonly refreshTimers = new Set<NodeJS.Timeout>();
+  private stopped = false;
+
+  private delayRefresh(refresh: () => void): void {
+    if (this.stopped) return;
+    const timer = setTimeout(() => {
+      this.refreshTimers.delete(timer);
+      refresh();
+    }, REFRESH_DELAY_MS);
+    this.refreshTimers.add(timer);
+    timer.unref?.();
+  }
+
+  stop(): void {
+    this.stopped = true;
+    for (const timer of this.refreshTimers) clearTimeout(timer);
+    this.refreshTimers.clear();
+  }
+
   // ---- 设置 → MCP ------------------------------------------------------------------------------------------------
 
   state(): McpState {
@@ -201,7 +220,7 @@ export class McpFeature extends Feature {
     const s = this.requireSession(sessionId);
     if (s.runtime === "codex") return "codex-restart";
     await this.wrap(() => this.runtime.setOptions(sessionId, { ...s.options, mcp: { ...(s.options.mcp ?? {}), [name]: true } }));
-    setTimeout(() => void this.runtime.refreshMcp?.(sessionId).catch(() => undefined), REFRESH_DELAY_MS).unref?.();
+    this.delayRefresh(() => void this.runtime.refreshMcp?.(sessionId).catch(() => undefined));
     return s.runtime === "claude" ? "now" : "after-turn";
   }
 
@@ -412,9 +431,9 @@ export class McpFeature extends Feature {
       .map((s) => s.id);
     // Not at once: the change may come from an agent's tool call (mcp_server_save), whose own MCP set must not change
     // under the call.
-    setTimeout(() => {
+    this.delayRefresh(() => {
       for (const id of ids) void refresh(id).catch((err: unknown) => this.publish({ type: "host.error", message: `MCP 没能应用到会话 ${id}：${String(err)}` }));
-    }, REFRESH_DELAY_MS).unref?.();
+    });
   }
 
   private projectWorkspace(id: Id): Workspace {

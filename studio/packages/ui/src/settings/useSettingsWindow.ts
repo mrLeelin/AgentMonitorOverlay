@@ -1,7 +1,8 @@
+import type { EntrySettings } from "../shell/entries.js";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { GORILLA_SETTINGS_PAGE, OPEN_GORILLA_SETTINGS, type GorillaSettingsTarget } from "../platforms/gorilla/navigation.js";
 import { transitionOut } from "../shell/motion.js";
-import { PAGES, type SettingsPage } from "./catalog.js";
+import { PAGES, pageAvailable, type SettingsPage } from "./catalog.js";
 import { OPEN_SETTINGS_EVENT } from "./navigation.js";
 
 interface SettingsTarget {
@@ -13,11 +14,17 @@ interface SettingsTarget {
 }
 
 /** A later navigation supersedes outstanding connection callbacks and closing animations. */
-export function useSettingsWindow() {
+export function useSettingsWindow(settings: EntrySettings | null) {
+  const latest = useRef(settings);
+  latest.current = settings;
   const [current, setCurrent] = useState<(SettingsTarget & { key: number }) | null>(null);
   const active = useRef<SettingsTarget | null>(null);
   const sequence = useRef(0);
   const open = useCallback((target: SettingsTarget = {}) => {
+    if (target.page && latest.current && !pageAvailable(target.page, latest.current)) {
+      target.gorilla?.onCancel?.();
+      return;
+    }
     const previous = active.current;
     active.current = target;
     setCurrent({ ...target, key: ++sequence.current });
@@ -29,6 +36,10 @@ export function useSettingsWindow() {
     setCurrent(null);
     previous?.gorilla?.onCancel?.();
   }, []);
+  useEffect(() => {
+    const page = active.current?.page;
+    if (page && settings && !pageAvailable(page, settings)) dismiss();
+  }, [settings, dismiss]);
   useEffect(() => {
     const onPage = (e: Event) => {
       const page = PAGES.find(p => p.id === (e as CustomEvent<unknown>).detail);
@@ -58,7 +69,7 @@ export function useSettingsWindow() {
       });
     },
     onGorillaConnected: ((status) => {
-      if (current.key !== sequence.current || !active.current || !status.robot || !current.gorilla?.onConnected) return;
+      if (!pageAvailable(GORILLA_SETTINGS_PAGE.id, latest.current) || current.key !== sequence.current || !active.current || !status.robot || !current.gorilla?.onConnected) return;
       active.current = null;
       setCurrent(null);
       current.gorilla.onConnected(status);

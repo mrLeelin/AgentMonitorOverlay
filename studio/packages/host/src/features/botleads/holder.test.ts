@@ -37,6 +37,22 @@ async function start() {
   return { host, store, workspace, first, second, task, session: session!, live };
 }
 
+it("keeps a holder handoff restartable when stopping during setup", async () => {
+  const { host, store, second, task } = await start();
+  let release!: () => void;
+  const wait = new Promise<void>(resolve => { release = resolve; });
+  const launching = vi.spyOn(host.tasks, "startSession").mockImplementationOnce(async () => { await wait; throw new Error("shutdown"); });
+  await host.botLeads.holders.request(task.id, { operationId: "handoff-stop", botId: second.id });
+  const work = host.botLeads.flush();
+  try {
+    await vi.waitFor(() => expect(launching).toHaveBeenCalledOnce());
+    const done = host.stopWorkflows();
+    release();
+    await Promise.all([work, done]);
+    expect(holderSwitch(store, task.id)?.pending).toMatchObject({ operationId: "handoff-stop", state: "starting" });
+  } finally { release(); }
+});
+
 it("switches an idle card in progress to the new Bot and starts it again with a handoff", async () => {
   const { host, store, first, second, task, session, live } = await start();
   expect(store.getTask(task.id)).toMatchObject({ column: "doing", holderBot: { id: first.id }, holderGeneration: 1 });

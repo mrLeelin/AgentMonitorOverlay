@@ -11,7 +11,7 @@ import { noteFocusJump } from "../lib/focusJump.js";
 import { hangsUnderOf, interruptedSince, noteSeen, runningSubs, subsByParent, unseenSessions, useSessionSeen, withGrants } from "../lib/sessionSeen.js";
 import { DecisionCard, decisionAudienceLabel, useOpenDecisions } from "../collab/DecisionPanel.js";
 import { planeBotStatus } from "../teamtasks/PlaneBot.js";
-import { planeBotArchiveReason, planeBotAttentionWord, orderAttentionEnabled, useWorkOrderAttention } from "../teamtasks/planeBotAttention.js";
+import { planeBotArchiveReason, planeBotAttentionWord, useWorkOrderAttention } from "../teamtasks/planeBotAttention.js";
 import { usePendingProposals } from "../planning/ProposalsPanel.js";
 import { useTaskPlans } from "../taskplans/TaskPlans.js";
 import { RelayCard, useRelays } from "../relays/Relays.js";
@@ -79,7 +79,7 @@ export function FocusApp() {
   const botsEnabled = settings?.botsEnabled !== false;
   const bots = useBots(host.kind === "ready" ? host.link : NO_LINK);
   const planeJobs = useWorkOrderAttention(host.kind === "ready" ? host.link : null, settings);
-  const gorilla = useGorillaAttention(host.kind === "ready" ? host.link : null, orderAttentionEnabled(settings));
+  const gorilla = useGorillaAttention(host.kind === "ready" ? host.link : null, settings);
   // Scheduler proposals belong to the planning feature (设置 → 功能).
   const proposals = settings?.disabledFeatures.includes("planning") ? [] : pending;
   // 拆任务提案 (stage 16): a 主控 waits for the person to accept or dismiss them.

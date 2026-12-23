@@ -1,3 +1,4 @@
+import { workbenchEntries, type EntrySettings } from "../shell/entries.js";
 import { GORILLA_CHAT_WRITES, type IntakeCenterView, type RouteResponse } from "@amo-studio/protocol";
 import { useEffect } from "react";
 import { call, type HostLink } from "../host/client.js";
@@ -21,7 +22,9 @@ export function gorillaNotices(center: Pick<IntakeCenterView, "pending" | "persi
   return notices;
 }
 
-export function useGorillaAttention(link: HostLink | null, intakeEnabled: boolean) {
+export function useGorillaAttention(source: HostLink | null, settings: EntrySettings | null) {
+  const { teamPlatform, orderAttention: intakeEnabled } = workbenchEntries(settings);
+  const link = teamPlatform ? source : null;
   // Chat approvals remain actionable even when the team board is disabled.
   const [requests] = useLiveResource<RouteResponse<"GET /api/gorilla/chat/attention">>({
     load: link ? () => call(link, "GET /api/gorilla/chat/attention") : null,
@@ -38,5 +41,5 @@ export function useGorillaAttention(link: HostLink | null, intakeEnabled: boolea
     const timer = setInterval(reload, 30_000);
     return () => clearInterval(timer);
   }, [link, intakeEnabled, reload]);
-  return gorillaNotices(center, requests);
+  return link ? gorillaNotices(intakeEnabled ? center : null, requests) : [];
 }

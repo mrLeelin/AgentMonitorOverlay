@@ -58,7 +58,7 @@ it("rehearses schema 42 on a backup copy and preserves ownership, evidence, layo
     copyFileSync(oldPath, copy);
 
     const store = new Store(copy);
-    const host = { store, transaction: store.transaction.bind(store), publish() {}, requireTask: store.getTask.bind(store),
+    const host = { store, platformUnavailable: () => false, transaction: store.transaction.bind(store), publish() {}, requireTask: store.getTask.bind(store),
       requireWorkspace: store.getWorkspace.bind(store), requireTopic: store.getTopic.bind(store), requireLiveTopic: store.getTopic.bind(store) } as unknown as FeatureHost<"topics" | "canvases" | "tasks">;
     Object.assign(host, { topics: new TopicsFeature(host), canvases: new CanvasFeature(host) });
     const legacy = new LegacyLeadTrees(host);

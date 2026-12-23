@@ -502,11 +502,12 @@ describe("进行中 ⇄ 待审阅", () => {
     store.setKv(SCHEDULER_TASK_KEY, scheduler.id);
     const sch = await service.tasks.addSession(scheduler.id, { profileId: "p-ds" });
     expect(column(todo)).toBe("todo");
-    await service.sessions.sendMessage(d.id, "[[slow]]");
+    // Keep the first turn in flight without coupling this transition to thirty streaming delays.
+    await service.sessions.sendMessage(d.id, "[[busy: 250]]");
     expect(column(todo)).toBe("doing");
     await service.sessions.sendMessage(sch.id, "排一下");
-    await until(() => status(d.id) === "idle" && status(sch.id) === "idle");
-    await pause(300);
+    await until(() => status(d.id) === "idle" && status(sch.id) === "idle" && column(todo) === "review");
+    await pause(service.tasks.reviewSettleMs * 2);
     expect(column(todo)).toBe("review");
     expect(column(scheduler)).toBe("doing");
 

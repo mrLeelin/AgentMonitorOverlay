@@ -24,7 +24,6 @@ import { grantedLeadSessions } from "../../store/bot-leads.js";
 import { workspaceBotRefusal } from "../../store/workspace-bots.js";
 import { findOverlappingPaths, normalizeOwnedPaths, plannedPhase, validateTaskOwnership, type ActiveWriteTask } from "./ownership.js";
 import type { AcceptedPrerequisiteCheck } from "../sharedcontext/service.js";
-import { workerItemIndex } from "../teamtasks/dispatch-facts.js";
 
 const SUMMARY_MAX = 2000;
 const FIRST_MESSAGE_MAX = 20_000;
@@ -52,6 +51,7 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "sessions"
   assertManagementSession?: (sessionId: Id, expectedTerm?: BotLeadTermRef) => BotLeadTerm;
   appointPlannedLead?: (task: Task, botId: Id, planId: Id, taskKey: string, run: boolean) => void;
   startupContext?: (taskId: Id) => string;
+  workerItemIndex?: (taskId: Id, root: Id) => string;
   releaseReady?: (taskId:Id) => boolean;
   readonly worktrees = new TaskPlanWorktrees(() => this.store, (dependent, prerequisite) => this.acceptedPrerequisite(dependent, prerequisite), (id) => {
     const task = this.store.getTask(id);
@@ -81,7 +81,7 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "sessions"
 
   /** Only accepted plans enter this durable queue; installing it never starts old unaccepted proposals. */
   watch(): void {
-    this.host.on("event", (event) => {
+    this.host.observe((event) => {
       if (this.stopped) return;
       if (event.type === "task.upserted") {
         // Revoke synchronously: transferring away and back before the async scan must not revive old dispatch.
@@ -111,13 +111,15 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "sessions"
   }
 
   private scheduleStarts(): void {
+    if (this.stopped) return;
     // Commit events also arrive during MCP proposals. Yield an event-loop turn before a scan can run synchronous Git checks.
     this.startScheduled ??= setImmediate(() => { void this.startReady(); }).unref();
   }
 
-  stop(): void {
+  stop(): Promise<void> | undefined {
     this.stopped = true;
     this.clearScheduledStart();
+    return this.starting ?? undefined;
   }
 
   private clearScheduledStart(): void {
@@ -798,6 +800,7 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "sessions"
 
   private async startPending(queued: PendingStart): Promise<void> {
     const { taskId, planId } = queued;
+    if (this.host.platformUnavailable(taskId) || this.host.platformUnavailable(queued.rootTaskId)) return;
     // A relay or explicit session creation can precede this scan without having saved a row yet.
     while (!this.stopped && this.f.tasks.hasStartingSession(taskId)) await this.f.tasks.waitForSessionStarts(taskId);
     const initial = this.pending()[taskId];
@@ -866,7 +869,7 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "sessions"
         this.setPending({ ...entry, starting: true });
         this.f.tasks.updateTask(taskId, { column: "doing" });
       });
-      const index = !task.lead && entry.rootTaskId && this.host.teamTasksEnabled() ? workerItemIndex(this.store, taskId, entry.rootTaskId) : "";
+      const index = !task.lead && entry.rootTaskId && this.host.teamTasksEnabled() ? this.workerItemIndex?.(taskId, entry.rootTaskId) ?? "" : "";
       // A channel without a native role card must also see the evidence requirement before starting.
       const scope = taskOwnership(this.store, taskId)?.testScope;
       const assignment = [entry.text, scope && `本卡 testScope=${scope}，在对应的验收项附 testEvidence。具体要求见 amo_whoami。`, index].filter(Boolean).join("\n\n");
@@ -891,6 +894,7 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "sessions"
       });
     } catch (error) {
       stopTiming?.();
+      if (this.stopped) return;
       // A failed checkout must not overwrite a concurrent retarget with its stale entry either.
       if (!dispatchText) {
         const current = this.pending()[taskId];

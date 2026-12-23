@@ -1,3 +1,4 @@
+import { PendingWork } from "../../core/lifecycle.js";
 import { randomUUID } from "node:crypto";
 import { basename } from "node:path";
 import { inTurn, type Id, type ResourceQueueEntry, type SessionItem } from "@amo-studio/protocol";
@@ -23,6 +24,7 @@ export interface ResourceEndpoint {
   version?: (project: string) => string | undefined;
   basis?: (taskId: Id) => string;
   watch(): void;
+  stop?(): void | Promise<void>;
   validateMessage(item: SessionItem): void;
   holdsTask(taskId: Id): boolean;
   entries(): ResourceQueueEntry[];
@@ -50,6 +52,8 @@ export abstract class ResourceQueue<P extends object, Options extends object> im
   // Feature instances are constructed before Host attaches its Store.
   protected get receipts() { return new ResourceReceipts(this.host.store, this.provider, !!this.policy.legacyReceipts); }
   private pending = false;
+  private stopped = false;
+  private readonly deliveries = new PendingWork();
   private timer?: NodeJS.Timeout;
   private active = new Set<Id>();
   version?: (project: string) => string | undefined;
@@ -115,7 +119,7 @@ export abstract class ResourceQueue<P extends object, Options extends object> im
   }
 
   watch(): void {
-    this.host.on("event", (e) => {
+    this.host.observe((e) => {
       if (e.type === "item.updated" && e.item.type === "user" && e.item.id.startsWith(this.wakePrefix) && e.item.delivery === "unsent") this.schedule();
       if (this.active.size && ((e.type === "session.upserted" && this.active.has(e.session.id)) || e.type === "task.upserted" || e.type === "topic.upserted" || e.type === "workspace.upserted" || e.type === "workspace.removed" || e.type === "data.purged")) this.schedule();
     });
@@ -127,12 +131,19 @@ export abstract class ResourceQueue<P extends object, Options extends object> im
     }
   }
 
+  stop(): Promise<void> {
+    this.stopped = true;
+    clearTimeout(this.timer);
+    this.active.clear();
+    return this.deliveries.drain();
+  }
+
   private schedule(): void {
-    if (this.pending) return;
+    if (this.stopped || this.pending) return;
     this.pending = true;
     queueMicrotask(() => {
       this.pending = false;
-      if (this.host.store.db.isOpen) this.reconcile();
+      if (!this.stopped && this.host.store.db.isOpen) this.reconcile();
     });
   }
 
@@ -203,6 +214,7 @@ export abstract class ResourceQueue<P extends object, Options extends object> im
 
   /** The UI can only restore an existing failed ticket. The original session must claim it in a work turn. */
   retry(failureId: string): void {
+    if (this.stopped) throw new HostError("conflict", "工作台正在关闭。");
     const rows = this.tickets(), queue = this.current(rows);
     const failed = queue.find(t => t.failure?.id === failureId);
     const ctx = failed && resourceCaller(this.host.store, failed.sessionId);
@@ -230,6 +242,7 @@ export abstract class ResourceQueue<P extends object, Options extends object> im
 
   protected operate<R extends object>(sessionId: Id, action: string, projectPath: string | undefined, options: Options,
     use: (holder: Ticket<P>, waitingCount: number, inspect: boolean, report: (message: string) => void) => R) {
+    if (this.stopped) throw new HostError("conflict", "工作台正在关闭。");
     const context = this.owner(sessionId), { store } = this.host;
     const rows = this.tickets(), current = this.current(rows);
     const own = current.filter(t => t.sessionId === sessionId);
@@ -360,7 +373,7 @@ export abstract class ResourceQueue<P extends object, Options extends object> im
     }
     this.active = new Set(rows.map(row => row.sessionId));
     clearTimeout(this.timer);
-    if (rows.some(t => !t.failure)) {
+    if (!this.stopped && rows.some(t => !t.failure)) {
       const untilOffer = rows.flatMap(t => t.offeredAt === undefined ? [] : [t.offeredAt + OFFER_MS - Date.now()]);
       const untilReminder = rows.map(t => this.nextReminder(t) - Date.now());
       this.timer = setTimeout(() => this.schedule(), Math.max(1, Math.min(15_000, ...untilOffer, ...untilReminder))).unref();
@@ -370,8 +383,9 @@ export abstract class ResourceQueue<P extends object, Options extends object> im
     }
     for (const row of notify) {
       const text = this.policy.wake(basename(row.project));
-      void sessions.inbox.put(row.sessionId, text, undefined, row.messageId, { purpose: "work" }).catch(error => {
-        if (!store.db.isOpen) return;
+      if (this.stopped) return;
+      void this.deliveries.track(() => sessions.inbox.put(row.sessionId, text, undefined, row.messageId, { purpose: "work" })).catch(error => {
+        if (this.stopped || !store.db.isOpen) return;
         this.host.log(`资源排队通知未送达：${String(error)}`);
         const now = this.tickets();
         if (now.some(r => r.messageId === row.messageId)) this.reconcile(now, this.current(now).map(r =>

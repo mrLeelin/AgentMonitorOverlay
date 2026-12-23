@@ -3,7 +3,7 @@ import type { Attachment, HostEvent, ModelProfile, Session, SessionItem, Workspa
 import { startFakeAppServer } from "@amo-studio/testkit";
 import { Store } from "../../store/store.js";
 import { setTaskExecutionNetworkAccess, setTaskExecutionPermission } from "../../store/task-execution-permission.js";
-import { registerPlaneSelfTest } from "../../store/plane-bot.js";
+import { registerIsolatedOrderTask } from "../../store/work-order-identity.js";
 import { describeReview, CodexRuntime } from "./codex-runtime.js";
 import { FakeServers } from "./fake-servers.test-support.js";
 import { writeModelPrefs } from "../../core/model-prefs.js";
@@ -285,7 +285,7 @@ describe("CodexRuntime", () => {
   });
 
   it("excludes system temporary directories from every Plane self-test work turn", async () => {
-    registerPlaneSelfTest(store, taskId, "plane-root", workspace.path);
+    registerIsolatedOrderTask(store, taskId, "plane-root", workspace.path);
     await runtime.startSession({ taskId, topicId: null, profileId: "p-ds", workspace, text: "self test" });
     const fake = servers.fakes.get("p-ds")!;
     expect(fake.calls.find((x) => x.method === "turn/start")?.params).toMatchObject({ sandboxPolicy: {

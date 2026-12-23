@@ -2,25 +2,25 @@ import { spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync, unlinkSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { PLANE_UNITY_BUILD_TARGETS, type PlaneReviewEvidence, type PlaneUnityEvidenceFile, type PlaneUnityReview, type PlaneUnityReviewInput, type PlaneUnityRun } from "@amo-studio/protocol";
 import { HostError } from "../../core/shared.js";
 import type { Store } from "../../store/store.js";
 import { git } from "../gitreview/git.js";
-import { reviewBranch, reviewGit, reviewRef, reviewRoot, withinReviewPath } from "./plane-original-review-git.js";
-import { projectVersionFile } from "../unity/project.js";
-import { sourceUnityBuildTarget } from "../unity/build-target.js";
-import { readUnityFailureDiagnostics, readUnityRunFile, type UnityFailureDiagnostics } from "../unity/diagnostics.js";
-import { clearUnityCheckoutIndexFlags, restoreCheckoutLineEndings } from "../unity/generated.js";
-import { resolveUnityLayout } from "./plane-unity-layout.js";
-import type { UnityLaunch, UnityProcessState } from "./plane-unity-process.js";
-import { readUnityChecks } from "./plane-unity-process.js";
-import { sequenceTestName } from "./plane-unity-sequence.js";
-import { reclaimUnityStorage } from "./plane-unity-retention.js";
+import { reviewBranch, reviewGit, reviewRef, reviewRoot, withinReviewPath } from "../gitreview/review-repository.js";
 
-const KEY = "plane-unity.runs";
+import { projectVersionFile } from "./project.js";
+import { sourceUnityBuildTarget } from "./build-target.js";
+import { readUnityFailureDiagnostics, readUnityRunFile, type UnityFailureDiagnostics } from "./diagnostics.js";
+import { clearUnityCheckoutIndexFlags, restoreCheckoutLineEndings } from "./generated.js";
+import { resolveUnityLayout } from "./layout.js";
+import type { UnityLaunch, UnityProcessState } from "./shared-process.js";
+import { readUnityChecks } from "./shared-process.js";
+import { sequenceTestName } from "./shared-sequence.js";
+import { reclaimUnityStorage } from "./shared-retention.js";
+
+import { REVIEW_RUNS_KEY as KEY, reviewCheckouts, reviewCheckoutRoot } from "../../store/review-checkouts.js";
 const EVIDENCE_FILES = { nunit: "tests.xml", "frame-index": "frame-index.tsv", observations: "observations.tsv" } satisfies Record<PlaneUnityEvidenceFile, string>;
 const conflict = (message: string) => new HostError("conflict", message);
 export type UnityCandidate = { jobId: string; taskId: string; path: string; base: string; item: string; resultId: string; commit: string; submittedAt?: string;
@@ -107,20 +107,21 @@ function verifyTree(checkout: string, library: string, commit: string): void {
   if (unexpected.length) throw new UnityReviewFailure("environment", `共享验收树清理后仍有残留：${unexpected.slice(0, 6).map((row) => `${row.slice(0, 2).trim()} ${row.slice(3)}`).join("、")}。`);
 }
 
-export class PlaneUnityReviews {
+export class SharedUnityReviews {
   private timer?: ReturnType<typeof setTimeout>;
-  private readonly running = new Set<string>();
+  private readonly running = new Map<string, Promise<void>>();
+  private stopped = false;
   constructor(private readonly getStore: () => Store, private readonly current: (run: Run) => boolean, private readonly changed: (jobId: string) => void,
     private readonly enabled: (run: UnityCandidate | Run) => boolean, private readonly startProcess = (dir: string) => {
-      const child = spawn(process.execPath, [fileURLToPath(new URL("./plane-unity-process.js", import.meta.url)), dir],
+      const child = spawn(process.execPath, [fileURLToPath(new URL("./shared-process.js", import.meta.url)), dir],
         { detached: true, windowsHide: true, stdio: "ignore", env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" } });
       child.on("error", (error) => { console.warn("Could not start Plane Unity runner:", error.message); });
       child.unref();
-    }) {}
+    }, private readonly attached: (run: Run) => boolean = () => true) {}
 
   private get store(): Store { return this.getStore(); }
 
-  private root() { return join(this.store.path === ":memory:" ? tmpdir() : dirname(this.store.path), "plane-unity"); }
+  private root() { return reviewCheckoutRoot(this.store); }
   private key(root: string, directory: string) {
     const path = join(root, directory);
     return createHash("sha256").update(process.platform === "win32" ? path.toLowerCase() : path).digest("hex").slice(0, 24);
@@ -138,22 +139,18 @@ export class PlaneUnityReviews {
   }
 
   worktreeCheckouts() {
-    const runs = this.runs();
-    return [...new Map(runs.map((run) => [run.key, run])).values()].map((run) => ({
-      key: run.key, taskId: run.taskId, source: run.path, name: `${run.item} 全量验收树`,
-      checkout: join(this.root(), run.key, "worktree"), cwd: run.project ?? join(this.root(), run.key, "worktree"),
-      releasedAt: run.releasedAt ?? null, busy: this.worktreeBusy(run.key),
-    }));
+    return reviewCheckouts(this.store, key => this.worktreeBusy(key));
   }
 
   private worktreeBusy(key: string): boolean {
     return this.running.has(key) || this.runs().some((run) => run.key === key && (live(run) || run.state === "queued"));
   }
 
-  async reclaimStorage(now: number, stopping: () => boolean, log: (message: string) => void): Promise<void> {
-    if (this.store.path === ":memory:" || stopping()) return;
-    const idle = () => !stopping() && this.store.db.isOpen && !this.running.size &&
-      !this.runs().some(r => live(r) || r.state === "queued");
+  async reclaimStorage(now: number, stopping: () => boolean, log: (message: string) => void, includeOrders: boolean): Promise<void> {
+    if (this.store.path === ":memory:" || this.stopped || stopping()) return;
+    // An unattached order waiting in the queue cannot start here. An already running Editor still owns the tree.
+    const idle = () => !this.stopped && !stopping() && this.store.db.isOpen && !this.running.size &&
+      !this.runs().some(r => live(r) || r.state === "queued" && (includeOrders || this.attached(r)));
     if (!idle()) return;
     await reclaimUnityStorage(this.store, this.root(), this.runs(), now, idle, run => {
       // Keep the summary and checkout provenance, including failed attempts used for retry limits.
@@ -163,7 +160,7 @@ export class PlaneUnityReviews {
         current.expired = true;
         this.store.setKv(KEY, JSON.stringify(rows));
       }
-    }, log);
+    }, log, includeOrders);
   }
   private directory(run: Run) { return join(this.root(), run.key, "runs", run.id); }
   private viewRun(run: Run, includeEvidence = false): PlaneUnityRun {
@@ -201,6 +198,7 @@ export class PlaneUnityReviews {
     if (this.runs().some((run) => run.key === key && !run.executionSessionId &&
         (run.state === "queued" || run.state === "preparing") && this.enabled(run))) return;
     const checkout = join(this.root(), key, "worktree");
+    // Only the approved order flow owns tree creation. A local task can use an existing tree.
     try { this.assertSharedCheckout(layout.root, checkout); }
     catch (error) {
       if (error instanceof UnityReviewFailure) throw conflict(error.message);
@@ -210,6 +208,7 @@ export class PlaneUnityReviews {
   }
 
   enqueue(candidate: UnityCandidate, input: PlaneUnityReviewInput, automated?: true, expectedChecks?: number, mode?: PlaneUnityRun["mode"]): string {
+    if (this.stopped) throw conflict("工作台正在关闭，请稍后重试。");
     if (mode && (!candidate.executionSessionId || !automated)) throw conflict("普通任务的验证模式仅适用于本地执行会话。");
     if (process.platform !== "win32") throw conflict("共享 Unity 录像目前支持 Windows。");
     const layout = resolveUnityLayout(candidate.path, candidate.base, candidate.commit);
@@ -390,8 +389,16 @@ export class PlaneUnityReviews {
     return file;
   }
 
+  async stop(): Promise<void> {
+    this.stopped = true;
+    clearTimeout(this.timer);
+    this.timer = undefined;
+    // Hand off already launched runners through their persisted ownership records.
+    await Promise.all(this.running.values());
+  }
+
   resume(): void {
-    if (this.timer || !this.store.db.isOpen) return;
+    if (this.stopped || this.timer || !this.store.db.isOpen) return;
     this.timer = setTimeout(() => {
       this.timer = undefined;
       if (!this.store.db.isOpen) return;
@@ -399,11 +406,11 @@ export class PlaneUnityReviews {
       for (const key of new Set(rows.map((row) => row.key))) {
         if (this.running.has(key)) continue;
         const run = rows.find((row) => row.key === key && live(row)) ?? rows.find((row) => row.key === key && this.enabled(row));
-        if (!run) continue;
-        this.running.add(key);
-        void this.advance(run).catch((error: unknown) => console.warn("Plane Unity review:", error)).finally(() => this.running.delete(key));
+        if (!run || !this.attached(run)) continue;
+        const advance = this.advance(run).catch((error: unknown) => console.warn("Unity review:", error)).finally(() => this.running.delete(key));
+        this.running.set(key, advance);
       }
-      if (rows.length) this.resume();
+      if (rows.some(row => this.attached(row))) this.resume();
     }, 750);
     this.timer.unref();
   }
@@ -420,11 +427,12 @@ export class PlaneUnityReviews {
         if (run.state === "queued") this.save({ ...run, state: "preparing", preparingAt, timings });
         preparing = true;
         const cwd = await this.prepare(run);
-        if (!this.store.db.isOpen) return;
+        if (this.stopped || !this.store.db.isOpen) return;
         if (!this.current(run)) throw conflict(run.executionSessionId ? "准备期间任务候选已变化，请核对当前提交后再排队。" : "准备期间工单已换版，请从最新交付重新排队。");
         await mkdir(dir, { recursive: true });
         const spec: UnityLaunch = { runId: run.id, mode: run.mode, cwd, editor: run.editor, buildTarget: run.buildTarget, method: run.method, seconds: run.seconds, commit: run.commit, automated: run.automated, expectedChecks: run.expectedChecks };
         await writeFile(join(dir, "launch.json"), JSON.stringify(spec));
+        if (this.stopped) return;
         const started = Date.now();
         this.save({ ...run, project: cwd, state: "opening", preparingAt, started, launches: 1, timings: { ...timings, checkoutMs: started - preparingAt } });
         this.startProcess(dir);
@@ -462,6 +470,7 @@ export class PlaneUnityReviews {
     }
     if (pidAlive(owner?.pid) || pidAlive(status?.editorPid)) return;
     if (Date.now() - (run.started ?? 0) < 12_000) return;
+    if (this.stopped) return;
     if (!existsSync(ownerFile) && !status && (run.launches ?? 0) < 2 && this.current(run)) {
       // The detached supervisor takes an exclusive on-disk claim before it opens Unity.
       this.save({ ...run, started: Date.now(), launches: (run.launches ?? 0) + 1 });

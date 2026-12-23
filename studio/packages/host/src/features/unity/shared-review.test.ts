@@ -3,13 +3,16 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { removeTempDir } from "@amo-studio/testkit";
 import { expect, it, vi } from "vitest";
+import { REVIEW_RUNS_KEY } from "../../store/review-checkouts.js";
+import { UnityVerification } from "./task-review.js";
 import { Store } from "../../store/store.js";
 import { TaskPlanWorktrees } from "../taskplans/worktrees.js";
-import { prepareReviewCommit, reviewBranch, reviewGit, reviewRef } from "./plane-original-review-git.js";
-import { sourceUnityBuildTarget } from "../unity/build-target.js";
-import { resolveUnityLayout } from "./plane-unity-layout.js";
-import { readyLog, type UnityLaunch, type UnityProcessState } from "./plane-unity-process.js";
-import { PlaneUnityReviews, lockEditor, unityEditorCandidates } from "./plane-unity-review.js";
+import { reviewBranch, reviewGit, reviewRef } from "../gitreview/review-repository.js";
+import { prepareReviewCommit } from "../teamtasks/plane-original-review-git.js";
+import { sourceUnityBuildTarget } from "./build-target.js";
+import { resolveUnityLayout } from "./layout.js";
+import { readyLog, type UnityLaunch, type UnityProcessState } from "./shared-process.js";
+import { SharedUnityReviews, lockEditor, unityEditorCandidates } from "./shared-review.js";
 
 const git = (cwd: string, ...args: string[]) => reviewGit(cwd, ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "-c", "commit.gpgsign=false", ...args]);
 
@@ -232,7 +235,7 @@ it.skipIf(process.platform !== "win32")("serializes a bot and an ordinary task o
       writeFileSync(join(dir, "owner.json"), JSON.stringify({ pid: process.pid }));
       saveStatus(dir, { state: "recording", editorPid: process.pid });
     };
-    const launchQueue = (db: Store) => new PlaneUnityReviews(() => db, (run) => latest.get(run.jobId)?.resultId === run.resultId, () => {}, () => true, mock);
+    const launchQueue = (db: Store) => new SharedUnityReviews(() => db, (run) => latest.get(run.jobId)?.resultId === run.resultId, () => {}, () => true, mock);
     let queue = launchQueue(store);
     const firstInput = { ...first, editor, seconds: 3, method: "Fixture.Run" };
     const runId = queue.enqueue(first, firstInput, true);
@@ -294,7 +297,7 @@ it.skipIf(process.platform !== "win32")("serializes a bot and an ordinary task o
     saveStatus(secondDir, { state: "ready", video: true });
     await vi.waitFor(() => expect(queue.view(second)?.current?.state).toBe("ready"), waitOptions);
     const secondRun = queue.view(second)!.current!;
-    await queue.reclaimStorage(Date.now(), () => false, () => {});
+    await queue.reclaimStorage(Date.now(), () => false, () => {}, true);
     expect(existsSync(checkout)).toBe(true);
     expect(secondRun.evidenceFiles).toEqual(["nunit", "frame-index"]);
     expect(readFileSync(queue.media(second.taskId, secondRun.id, "nunit").path, "utf8")).toBe("<test-run />");
@@ -412,7 +415,7 @@ it.skipIf(process.platform !== "win32")("requeues a crashed automated PlayMode r
     runs.at(-1)!.started = Date.now() - 13_000;
     store.setKv("plane-unity.runs", JSON.stringify(runs));
   };
-  const queue = new PlaneUnityReviews(() => store, () => true, () => {}, () => true, (dir) => {
+  const queue = new SharedUnityReviews(() => store, () => true, () => {}, () => true, (dir) => {
     launches.push(JSON.parse(readFileSync(join(dir, "launch.json"), "utf8")) as UnityLaunch);
     writeFileSync(join(dir, "owner.json"), JSON.stringify({ pid: 999999999 }));
     ageJob();
@@ -455,7 +458,7 @@ it.skipIf(process.platform !== "win32")("restores the same frozen commit and rem
   const store = new Store(join(data, "studio.db"));
   const launches: { dir: string; cwd: string }[] = [];
   const fail = (dir: string) => writeFileSync(join(dir, "status.json"), JSON.stringify({ state: "failed", message: "fixture" }));
-  const queue = new PlaneUnityReviews(() => store, () => true, () => {}, () => true, (dir) => {
+  const queue = new SharedUnityReviews(() => store, () => true, () => {}, () => true, (dir) => {
     const { cwd } = JSON.parse(readFileSync(join(dir, "launch.json"), "utf8")) as UnityLaunch;
     launches.push({ dir, cwd });
     fail(dir);
@@ -514,5 +517,22 @@ it("clears a 0-byte stale Temp/UnityLockfile when no Editor PID is alive, but st
     expect(existsSync(join(cwd, "Temp", "UnityLockfile"))).toBe(true);
   } finally {
     removeTempDir(cwd);
+  }
+});
+
+it("leaves a saved order run untouched while only the local Unity service is installed", async () => {
+  vi.useFakeTimers();
+  const store = new Store(":memory:");
+  try {
+    const runs = JSON.stringify([{ key: "project", jobId: "order", id: "previous", state: "recording", taskId: "lead" }]);
+    store.setKv(REVIEW_RUNS_KEY, runs);
+    const { reviews } = new UnityVerification(store);
+    reviews.resume();
+    await vi.advanceTimersByTimeAsync(1600);
+    expect(store.getKv(REVIEW_RUNS_KEY)?.value).toBe(runs);
+    expect(vi.getTimerCount()).toBe(0);
+  } finally {
+    store.close();
+    vi.useRealTimers();
   }
 });

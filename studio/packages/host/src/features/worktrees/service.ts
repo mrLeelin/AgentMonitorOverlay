@@ -1,6 +1,9 @@
+import { PendingWork } from "../../core/lifecycle.js";
 import { lstat, readFile, realpath, rm } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
-import { inTurn, isCommon, isObjectId, managementRoot, resolveWorktreeSettings, type Id, type Session, type StudioWorktreeEntry, type StudioWorktreeKind, type StudioWorktreeRemoval, type WorktreeCleanupResult, type WorktreeDirtyPolicy, type Workspace } from "@amo-studio/protocol";
+import { inTurn, isCommon, isObjectId, managementRoot, resolveWorktreeSettings, type Id, type Session, type TaskResult, type StudioWorktreeEntry, type StudioWorktreeKind, type StudioWorktreeRemoval, type WorktreeCleanupResult, type WorktreeDirtyPolicy, type Workspace } from "@amo-studio/protocol";
+import { reviewCheckouts } from "../../store/review-checkouts.js";
+import type { WorkOrder } from "../../store/work-order.js";
 import { forEachDispatch } from "../../core/dispatch-queue.js";
 import { Feature } from "../../core/feature.js";
 import { HostError } from "../../core/shared.js";
@@ -99,16 +102,20 @@ function removalError(error: unknown): HostError {
   return error instanceof HostError ? error : new HostError("conflict", `无法删除工作树：${error instanceof Error ? error.message : String(error)}`);
 }
 
-export class WorktreesFeature extends Feature<"bots" | "taskPlans" | "teamTasks" | "tasks"> {
+export class WorktreesFeature extends Feature<"bots" | "taskPlans" | "tasks"> {
+  orderReclamation?: (id: Id) => { order: WorkOrder; result: TaskResult; eligible: () => boolean; reclaimAt: string | null } | undefined;
+  reviewCheckouts?: () => UnityCheckout[];
   private readonly removing = new Map<Id, string[]>();
-  private draining = false;
-  private cleaning = false;
-  get keepsHostAlive(): boolean { return this.draining || this.cleaning || this.removing.size > 0; }
+  private draining?: Promise<void>;
+  private cleaning?: Promise<WorktreeCleanupResult>;
+  private stopped = false;
+  private readonly manual = new PendingWork();
+  get keepsHostAlive(): boolean { return !!this.draining || !!this.cleaning || this.removing.size > 0; }
   private cleanupDelay: ReturnType<typeof setTimeout> | null = null;
   private cleanupTimer: ReturnType<typeof setInterval> | null = null;
 
   startAutoCleanup(): void {
-    if (this.cleanupDelay || this.cleanupTimer) return;
+    if (this.stopped || this.cleanupDelay || this.cleanupTimer) return;
     this.cleanupDelay = setTimeout(() => {
       this.cleanupDelay = null;
       if (!this.store.db.isOpen) return;
@@ -127,69 +134,77 @@ export class WorktreesFeature extends Feature<"bots" | "taskPlans" | "teamTasks"
     if (this.cleanupTimer) { clearInterval(this.cleanupTimer); this.cleanupTimer = null; }
   }
 
+  async shutdown(): Promise<void> {
+    this.stopped = true;
+    this.stopAutoCleanup();
+    const results = await Promise.allSettled([this.draining, this.cleaning, this.manual.drain()]);
+    for (const result of results) if (result.status === "rejected") throw result.reason;
+  }
+
   /** Run automatic worktree cleanup according to global & per-project settings (preserves Git branches and session history). */
   async runAutoCleanup(trigger: "schedule" | "manual" | "session-deleted" | "completed" = "manual", nowMs = Date.now()): Promise<WorktreeCleanupResult> {
     const summary: WorktreeCleanupResult = { checked: 0, removed: [], skipped: 0, errors: [] };
-    if (!this.store.db.isOpen || this.cleaning) return summary;
-    this.cleaning = true;
-    try {
-      const settings = readWorktreeSettings(this.store);
-      const inspections = await this.inspect();
-      const defaultRefs = new Map<string, Promise<string | null>>();
-      const getDefaultRef = (repo: string) => {
-        let p = defaultRefs.get(repo);
-        if (!p) { p = defaultBranchRef(repo); defaultRefs.set(repo, p); }
-        return p;
-      };
+    if (this.stopped || !this.store.db.isOpen || this.cleaning) return summary;
+    this.cleaning = this.cleanupPass(trigger, nowMs, summary);
+    try { return await this.cleaning; }
+    finally { this.cleaning = undefined; }
+  }
 
-      for (const item of inspections) {
-        if (!this.store.db.isOpen) break;
-        const { entry, registration, checkout, repo } = item;
-        // Plane and Unity managed worktrees keep their dedicated retention/evidence lifecycle.
-        if (item.remainder || (entry.kind !== "task" && entry.kind !== "fork")) continue;
-        if (this.removing.has(entry.id) || entry.state === "using" || entry.state === "blocked") continue;
+  private async cleanupPass(trigger: "schedule" | "manual" | "session-deleted" | "completed", nowMs: number, summary: WorktreeCleanupResult) {
+    const settings = readWorktreeSettings(this.store);
+    const inspections = await this.inspect();
+    const defaultRefs = new Map<string, Promise<string | null>>();
+    const getDefaultRef = (repo: string) => {
+      let p = defaultRefs.get(repo);
+      if (!p) { p = defaultBranchRef(repo); defaultRefs.set(repo, p); }
+      return p;
+    };
 
-        const resolved = resolveWorktreeSettings(settings, entry.workspaceId);
-        const override = settings.projects[entry.workspaceId];
-        if (override?.autoCleanup === "disabled") { summary.skipped++; continue; }
-        const rules = resolved.cleanup;
-        const allowByTrigger = trigger === "session-deleted"
-          ? rules.deleteOnSessionDelete
-          : trigger === "completed"
-            ? rules.deleteCompleted && rules.completedDays === 0
-            : (rules.deleteOnSessionDelete || rules.deleteMerged || rules.deleteInactive || rules.deleteCompleted || rules.deleteUnchanged);
-        if (!allowByTrigger) { summary.skipped++; continue; }
+    for (const item of inspections) {
+      if (this.stopped || !this.store.db.isOpen) break;
+      const { entry, registration, checkout, repo } = item;
+      // Plane and Unity managed worktrees keep their dedicated retention/evidence lifecycle.
+      if (item.remainder || (entry.kind !== "task" && entry.kind !== "fork")) continue;
+      if (this.removing.has(entry.id) || entry.state === "using" || entry.state === "blocked") continue;
 
-        summary.checked++;
-        const dirty = await hasLocalChanges(entry.path, rules.keepDirty);
-        if (dirty !== false) { summary.skipped++; continue; }
+      const resolved = resolveWorktreeSettings(settings, entry.workspaceId);
+      const override = settings.projects[entry.workspaceId];
+      if (override?.autoCleanup === "disabled") { summary.skipped++; continue; }
+      const rules = resolved.cleanup;
+      const allowByTrigger = trigger === "session-deleted"
+        ? rules.deleteOnSessionDelete
+        : trigger === "completed"
+          ? rules.deleteCompleted && rules.completedDays === 0
+          : (rules.deleteOnSessionDelete || rules.deleteMerged || rules.deleteInactive || rules.deleteCompleted || rules.deleteUnchanged);
+      if (!allowByTrigger) { summary.skipped++; continue; }
 
-        const reason = await this.autoCleanupReason(item, rules, getDefaultRef, trigger, nowMs);
-        if (!reason) { summary.skipped++; continue; }
+      summary.checked++;
+      const dirty = await hasLocalChanges(entry.path, rules.keepDirty);
+      if (dirty !== false) { summary.skipped++; continue; }
 
-        this.reserve(item);
-        try {
-          const canonical = await this.validateCheckout(repo, checkout.path, false);
-          const currentHead = (await git(canonical, ["rev-parse", "--verify", "HEAD^{commit}"])).trim();
-          if (currentHead !== checkout.head) { summary.skipped++; continue; }
-          const occupied = await this.occupancy(registration, canonical);
-          if (occupied.occupants.length) { summary.skipped++; continue; }
-          const stillDirty = await hasLocalChanges(canonical, rules.keepDirty);
-          if (stillDirty !== false) { summary.skipped++; continue; }
-          // When keepDirty is "uncommitted" or "tracked", ignored/untracked files may remain; --force removes only those unguarded files while preserving Git branches.
-          await git(repo, ["worktree", "remove", ...(rules.keepDirty === "any" ? [] : ["--force"]), "--", canonical], undefined, 180_000);
-          await this.finishRemoval(registration, entry.id);
-          summary.removed.push({ id: entry.id, name: entry.name, path: entry.path, reason });
-        } catch (error) {
-          summary.errors.push({ id: entry.id, name: entry.name, error: removalError(error).message });
-        } finally {
-          this.removing.delete(entry.id);
-        }
+      const reason = await this.autoCleanupReason(item, rules, getDefaultRef, trigger, nowMs);
+      if (!reason) { summary.skipped++; continue; }
+
+      this.reserve(item);
+      try {
+        const canonical = await this.validateCheckout(repo, checkout.path, false);
+        const currentHead = (await git(canonical, ["rev-parse", "--verify", "HEAD^{commit}"])).trim();
+        if (currentHead !== checkout.head) { summary.skipped++; continue; }
+        const occupied = await this.occupancy(registration, canonical);
+        if (occupied.occupants.length) { summary.skipped++; continue; }
+        const stillDirty = await hasLocalChanges(canonical, rules.keepDirty);
+        if (this.stopped || stillDirty !== false) { summary.skipped++; continue; }
+        // When keepDirty is "uncommitted" or "tracked", ignored/untracked files may remain; --force removes only those unguarded files while preserving Git branches.
+        await git(repo, ["worktree", "remove", ...(rules.keepDirty === "any" ? [] : ["--force"]), "--", canonical], undefined, 180_000);
+        await this.finishRemoval(registration, entry.id);
+        summary.removed.push({ id: entry.id, name: entry.name, path: entry.path, reason });
+      } catch (error) {
+        summary.errors.push({ id: entry.id, name: entry.name, error: removalError(error).message });
+      } finally {
+        this.removing.delete(entry.id);
       }
-      return summary;
-    } finally {
-      this.cleaning = false;
     }
+    return summary;
   }
 
   private async autoCleanupReason(
@@ -261,18 +276,17 @@ export class WorktreesFeature extends Feature<"bots" | "taskPlans" | "teamTasks"
   }
 
   resumeRemovals(): void {
-    if (!this.store.db.isOpen) return;
+    if (this.stopped || !this.store.db.isOpen) return;
     const pending = this.jobs().filter((job) => job.error === undefined);
     for (const { target: { inspection } } of pending) this.reserve(inspection);
     if (this.draining || !pending.length) return;
-    this.draining = true;
-    void this.drainRemovals().catch((error: unknown) => this.log(`[worktrees] 后台删除队列出错：${removalError(error).message}`));
+    this.draining = Promise.resolve().then(() => this.drainRemovals()).catch((error: unknown) => this.log(`[worktrees] 后台删除队列出错：${removalError(error).message}`));
   }
 
   private async drainRemovals(): Promise<void> {
     try {
       // Full Unity trees can saturate the disk even with a single Git process.
-      while (this.store.db.isOpen) {
+      while (!this.stopped && this.store.db.isOpen) {
         const job = this.jobs().find((row) => row.error === undefined);
         if (!job) break;
         const initial = job.target.inspection;
@@ -287,7 +301,7 @@ export class WorktreesFeature extends Feature<"bots" | "taskPlans" | "teamTasks"
         } finally { this.removing.delete(id); }
       }
     } finally {
-      this.draining = false;
+      this.draining = undefined;
       if (this.store.db.isOpen && this.jobs().some((row) => row.error === undefined)) this.resumeRemovals();
     }
   }
@@ -323,9 +337,15 @@ export class WorktreesFeature extends Feature<"bots" | "taskPlans" | "teamTasks"
     return initial;
   }
 
-  async queueRemoval(id: Id, force: ForceRemoval): Promise<{ ok: true; queued: true }> {
+  queueRemoval(id: Id, force: ForceRemoval) {
+    if (this.stopped) return Promise.reject(new HostError("conflict", "工作台正在关闭。"));
+    return this.manual.track(() => this.persistRemoval(id, force));
+  }
+
+  private async persistRemoval(id: Id, force: ForceRemoval): Promise<{ ok: true; queued: true }> {
     try {
       const initial = await this.removalCandidate(id, force);
+      if (this.stopped) throw new HostError("conflict", "工作台正在关闭。");
       const saved = this.store.getKv(JOB_PREFIX + id);
       const prior = saved && (JSON.parse(saved.value) as RemovalJob);
       const target = initial ? initial.remainder ?? await this.removalIntent(initial, initial.entry.path) : prior?.target;
@@ -335,14 +355,21 @@ export class WorktreesFeature extends Feature<"bots" | "taskPlans" | "teamTasks"
       }
       if (target.inspection.entry.head !== force.head) throw new HostError("conflict", "工作树提交已变化，请核对后重新确认。");
       if (this.removing.has(id)) throw new HostError("conflict", "工作树正在删除，请稍后刷新。");
+      if (this.stopped) throw new HostError("conflict", "工作台正在关闭。");
       this.store.setKv(JOB_PREFIX + id, JSON.stringify({ target } satisfies RemovalJob));
       this.resumeRemovals();
       return { ok: true, queued: true };
     } catch (error) { throw removalError(error); }
   }
 
-  async remove(id: Id, force?: ForceRemoval): Promise<{ ok: true }> {
+  remove(id: Id, force?: ForceRemoval) {
+    if (this.stopped) return Promise.reject(new HostError("conflict", "工作台正在关闭。"));
+    return this.manual.track(() => this.removeNow(id, force));
+  }
+
+  private async removeNow(id: Id, force?: ForceRemoval): Promise<{ ok: true }> {
     const initial = await this.removalCandidate(id, force);
+    if (this.stopped) throw new HostError("conflict", "工作台正在关闭。");
     if (!initial) throw new HostError("not_found", "工作树已不存在，请刷新列表。");
     if (this.removing.has(id)) throw new HostError("conflict", "工作树正在删除，请稍后刷新。");
     if (!force && initial.entry.state !== "ready") throw new HostError("conflict", initial.entry.reason);
@@ -368,12 +395,13 @@ export class WorktreesFeature extends Feature<"bots" | "taskPlans" | "teamTasks"
     const { registration, checkout, repo } = current;
     if (registration.kind === "unity") throw new HostError("conflict", UNITY_RETAINED);
     const managed = registration.managed;
-    const plane = managed?.kind === "plane" ? this.f.teamTasks.planeBots.worktreeReclamation(managed.taskId) : undefined;
+    const plane = managed?.kind === "plane" ? this.orderReclamation?.(managed.taskId) : undefined;
+    if (managed?.kind === "plane" && (!this.orderReclamation || this.host.platformUnavailable(managed.taskId))) throw new HostError("conflict", "请在装配团队工单的工作台处理工单工作树。");
     if (!force && managed?.kind === "plane") {
       if (!plane) throw new HostError("conflict", "猩球工单的归档或接入状态已变化。");
       const canonical = await this.validateCheckout(repo, checkout.path, false);
       await this.noteRemoval(current, canonical);
-      await this.f.taskPlans.worktrees.reclaimPlaneExecution(plane.scope, plane.result, plane.eligible, managed.key);
+      await this.f.taskPlans.worktrees.reclaimPlaneExecution(plane.order, plane.result, plane.eligible, managed.key);
     } else {
       const remove = async (preserveAs?: string) => {
         if (current.remainder) {
@@ -404,7 +432,7 @@ export class WorktreesFeature extends Feature<"bots" | "taskPlans" | "teamTasks"
         await this.finishRemoval(registration, id);
       };
       if (managed) {
-        const planeResultId = plane?.eligible() && this.f.taskPlans.worktrees.canReclaimPlaneCheckout(plane.scope, plane.result, managed.key, checkout.head)
+        const planeResultId = plane?.eligible() && this.f.taskPlans.worktrees.canReclaimPlaneCheckout(plane.order, plane.result, managed.key, checkout.head)
           ? plane.result.id : undefined;
         await this.f.taskPlans.worktrees.removeManagedCheckout(managed, checkout.head, remove, force ? { planeResultId } : undefined);
       } else await remove();
@@ -478,7 +506,7 @@ export class WorktreesFeature extends Feature<"bots" | "taskPlans" | "teamTasks"
     for (const entry of direct) {
       if (!byId.has(entry.workspaceId) && entry.projectPath) byId.set(entry.workspaceId, { id: entry.workspaceId, path: entry.projectPath, name: entry.projectName });
     }
-    const unity = this.f.teamTasks.planeBots.unityReviews.worktreeCheckouts();
+    const unity = this.reviewCheckouts?.() ?? reviewCheckouts(this.store);
     const sessions = this.store.listSessions().filter((session) => session.cwd && session.runtime !== "remote" && (!onlyWorkspaceId || session.workspaceId === onlyWorkspaceId));
     const known: Registration[] = [];
     for (const entry of managed) {
@@ -557,8 +585,8 @@ export class WorktreesFeature extends Feature<"bots" | "taskPlans" | "teamTasks"
       const occupancy = await this.occupancy(registration, path, users);
       const locked = (this.removing.has(id) && !ignoreOwnRemoval) || registration.managed?.busy || registration.unity?.busy;
       if (locked) occupancy.occupants.push({ name: "工作树", status: "正在准备、验收或回收" });
-      const plane = registration.managed?.kind === "plane" ? this.f.teamTasks.planeBots.worktreeReclamation(registration.managed.taskId) : undefined;
-      const canReclaim = !!(plane && registration.managed && this.f.taskPlans.worktrees.canReclaimPlaneCheckout(plane.scope, plane.result, registration.managed.key, checkout.head));
+      const plane = registration.managed?.kind === "plane" ? this.orderReclamation?.(registration.managed.taskId) : undefined;
+      const canReclaim = !!(plane && registration.managed && this.f.taskPlans.worktrees.canReclaimPlaneCheckout(plane.order, plane.result, registration.managed.key, checkout.head));
       const guard = await this.gitState(registration, actual, repo.primary, projectPaths, occupancy.occupants.length > 0, canReclaim, force);
       const task = registration.taskId ? this.store.getTask(registration.taskId) : undefined;
       const reviewSession = [...users].sort((a, b) => Number(!!a.archivedAt) - Number(!!b.archivedAt) || b.updatedAt.localeCompare(a.updatedAt))[0];

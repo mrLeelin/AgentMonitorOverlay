@@ -16,7 +16,8 @@ import { saveTaskExecutor, taskExecutor } from "../bots/data.js";
 import { roleCard, roleCardFor } from "../guide/role.js";
 import { HostService } from "../../service.js";
 import { enableLeadTree } from "../../store/lead-tree.js";
-import { registerPlaneSelfTest, registerPlaneSharedUnity } from "../../store/plane-bot.js";
+import { registerIsolatedOrderTask } from "../../store/work-order-identity.js";
+import { registerPlaneSharedUnity } from "../../store/plane-bot.js";
 import { Store } from "../../store/store.js";
 import { isManagedPeer, setTaskExecutionPermission } from "../../store/task-execution-permission.js";
 import { SESSION_WORKTREE_SWITCH_PREFIX } from "../../store/kv-keys.js";
@@ -493,7 +494,7 @@ describe("session_start (开会话)", () => {
     }, 15000);
 
     it("keeps an isolated verification conversation in the assigned directory for both fork and switch", async () => {
-      registerPlaneSelfTest(store, task.id, "verification-root", alpha.path);
+      registerIsolatedOrderTask(store, task.id, "verification-root", alpha.path);
       const now = new Date().toISOString();
       const done = store.appendItem({ id: "i-verify", sessionId: caller.id, createdAt: now, type: "turn", turnId: "turn-verify", state: "completed", startedAt: now });
       const before = git(alpha.path, "worktree", "list", "--porcelain");

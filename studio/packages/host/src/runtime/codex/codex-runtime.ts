@@ -5,8 +5,9 @@ import { isDeepStrictEqual } from "node:util";
 import { AMO_MCP_SERVER_NAME, inTurn, type ApprovalDecision, type Attachment, type Id, type ModelOption, type ModelProfile, type ProfileChoices, type QuestionReply, type Session, type SessionOptions, type SlashCommand, type SlashCommandList, type SlashCommandResult, type UserDelivery, type Workspace, type AccountUsage, type codex } from "@amo-studio/protocol";
 import { endLeadTurn } from "../../store/lead-turn.js";
 import { manualLeadPermission } from "../../store/bot-leads.js";
-import { isPlaneBotWorker, planeManagedWorktreeWorker, planeSelfTestOwner } from "../../store/plane-bot.js";
+import { isOrderWorker, isolatedOrderOwner } from "../../store/work-order-identity.js";
 import { workerGuidance } from "../../guidance/work-order.js";
+import { isOrderWorktreeWorker } from "../../store/work-order.js";
 import { missingWorkGuidance, readExecutionPlanMode } from "../../core/plan-guidance.js";
 import { isManagedPeer, taskExecutionNetworkAccess, taskExecutionPermission } from "../../store/task-execution-permission.js";
 import { CODEX_PROMOTED_THREAD_PREFIX, SESSION_WORKTREE_SWITCH_PREFIX } from "../../store/kv-keys.js";
@@ -55,6 +56,7 @@ export { describePlan, describeReview, describeTool, inputQuestions } from "./de
 export interface CodexServers {
   ensure(profileId: string): Promise<CodexServerHandle>;
   on(event: "ready", listener: (handle: CodexServerHandle) => void): unknown;
+  off(event: "ready", listener: (handle: CodexServerHandle) => void): unknown;
 }
 
 export interface CodexCheckpoint {
@@ -111,7 +113,8 @@ export class CodexRuntime extends RuntimeBase {
   }
 
   private readonly state = new Map<Id, SessionState>();
-  private readonly attached = new WeakSet<CodexServerHandle["client"]>();
+  private readonly attached = new Map<CodexServerHandle["client"], () => void>();
+  private detached = false;
   private readonly liveClients = new Map<Id, CodexServerHandle["client"]>();
   /** A connection is usable for turns only after its persisted threads have been loaded again. */
   private readonly restoring = new WeakMap<CodexServerHandle["client"], Promise<void>>();
@@ -166,10 +169,24 @@ export class CodexRuntime extends RuntimeBase {
     for (const s of this.store.listSessions()) {
       if (s.runtime === "codex" && !inTurn(s.status) && !kept?.snapshot.sessions.has(s.id)) this.settleTurn(s.id, false);
     }
-    options.servers.on("ready", (handle) => {
-      this.attach(handle);
-      void this.restore(handle).catch((err: unknown) => this.emit("log", `resubscribe failed: ${String(err)}`));
-    });
+    options.servers.on("ready", this.onReady);
+  }
+
+  private readonly onReady = (handle: CodexServerHandle) => {
+    if (this.detached) return;
+    this.attach(handle);
+    void this.restore(handle).catch((err: unknown) => this.emit("log", "resubscribe failed: " + String(err)));
+  };
+
+  /** An injected manager can outlive this Host. Release only our subscriptions, never its clients. */
+  async detachObservers(): Promise<void> {
+    if (this.detached) return;
+    this.detached = true;
+    this.options.servers.off("ready", this.onReady);
+    const pending = [...this.attached.keys()].map(client => this.restoring.get(client));
+    for (const detach of this.attached.values()) detach();
+    this.liveClients.clear();
+    await Promise.allSettled(pending);
   }
 
   checkpoint(handles: Map<string, CodexServerHandle>): CodexCheckpoint | undefined {
@@ -218,10 +235,10 @@ export class CodexRuntime extends RuntimeBase {
   }
 
   /** Reattach worktree execution recorded as active so its inbox can distinguish live work from an interrupted turn. */
-  async reconnectPlaneWorktreeSessions(): Promise<void> {
+  async reconnectPlaneWorktreeSessions(installed: (session: Session) => boolean = () => true): Promise<void> {
     const profiles = new Set(this.store.listSessions().filter((session) =>
       session.runtime === "codex" && session.writer === "workbench" && !session.archivedAt && session.runtimeRef &&
-      inTurn(session.status) && planeManagedWorktreeWorker(this.store, session.taskId)).map((session) => session.profileId));
+      inTurn(session.status) && isOrderWorktreeWorker(this.store, session.taskId) && installed(session)).map((session) => session.profileId));
     await Promise.all([...profiles].map(async (id) => {
       try { await this.handleFor(id); } catch (error) { this.emit("log", `Plane execution reconnect failed for ${id}: ${String(error)}`); }
     }));
@@ -235,7 +252,7 @@ export class CodexRuntime extends RuntimeBase {
     const profile = this.profile(input.profileId);
     const handle = await this.handleFor(profile.id);
     const bot = isBotTask(this.store, input.taskId);
-    const token = planeSelfTestOwner(this.store, input.taskId) ? undefined : this.options.identities?.issue(bot);
+    const token = isolatedOrderOwner(this.store, input.taskId) ? undefined : this.options.identities?.issue(bot);
     const options = newChatOptions(this.store, input.taskId, profile.id, "codex", input.options);
     const role = token && !bot && !input.leadSessionId ? this.options.roleInstructions?.({ taskId: input.taskId, topicId: input.topicId, workspaceId: input.workspace.id, ...input.managedPeer }) : undefined;
     const executor = !input.leadSessionId && taskExecutor(this.store, input.taskId);
@@ -383,7 +400,7 @@ export class CodexRuntime extends RuntimeBase {
   /** The developer instructions thread/start gave a session that kept no copy: its role card, or its Bot task's. */
   private startInstructions(session: Session): string | undefined {
     const bot = isBotTask(this.store, session.taskId);
-    const role = this.options.identities && !bot && !planeSelfTestOwner(this.store, session.taskId)
+    const role = this.options.identities && !bot && !isolatedOrderOwner(this.store, session.taskId)
       ? this.options.roleInstructions?.({ taskId: session.taskId, topicId: session.topicId, workspaceId: session.workspaceId, startedBy: session.startedBy }) : undefined;
     const executor = taskExecutor(this.store, session.taskId);
     const persona = executor ? [role, executor.prompt].filter(Boolean).join("\n\n") : role ?? botTaskInstructions(this.store, session.taskId);
@@ -485,7 +502,7 @@ export class CodexRuntime extends RuntimeBase {
       const workspace = this.store.getWorkspace(session.workspaceId);
       if (!workspace) throw new Error(`workspace ${session.workspaceId} not found`);
       const bot = isBotTask(this.store, session.taskId);
-      const token = planeSelfTestOwner(this.store, session.taskId) ? undefined : this.options.identities?.issue(bot);
+      const token = isolatedOrderOwner(this.store, session.taskId) ? undefined : this.options.identities?.issue(bot);
       const role = token && !bot ? this.options.roleInstructions?.({ taskId: session.taskId, topicId: session.topicId, workspaceId: workspace.id, startedBy: session.startedBy }) : undefined;
       const cwd = session.cwd ?? workspace.path;
       const params = this.threadParams(profile, token, cwd);
@@ -741,7 +758,7 @@ export class CodexRuntime extends RuntimeBase {
     if (!cwd) throw new Error("找不到会话所属的项目目录。");
     const lead = await this.leadConfig(handle, source.taskId, cwd, source.workspaceId, false, isManagedPeer(this.store, source));
     const permissions = this.permissions(options, source.taskId);
-    const token = planeSelfTestOwner(this.store, source.taskId) ? undefined : this.options.identities?.tokenFor(source.id);
+    const token = isolatedOrderOwner(this.store, source.taskId) ? undefined : this.options.identities?.tokenFor(source.id);
     const params = this.threadParams(target, token, cwd);
     const developerInstructions = botSessionPrompt(this.store, source.id) ?? this.startInstructions(source);
     check();
@@ -1638,11 +1655,10 @@ export class CodexRuntime extends RuntimeBase {
   // ---- server events ----------------------------------------------------------------------------------------------
 
   private attach(handle: CodexServerHandle): void {
-    if (this.attached.has(handle.client)) return;
-    this.attached.add(handle.client);
+    if (this.detached || this.attached.has(handle.client)) return;
     this.liveClients.set(handle.profileId, handle.client);
     // One message Studio cannot handle stays a line in its session (and the log); the server and other sessions go on.
-    handle.client.on("notification", (n) => {
+    const notification = (n: codex.ServerNotification) => {
       try {
         if (n.method === "thread/goal/updated" || n.method === "thread/goal/cleared") {
           const s = this.findByThread(n.params.threadId);
@@ -1653,8 +1669,8 @@ export class CodexRuntime extends RuntimeBase {
       } catch (err) {
         this.events.handlerFailed(n.method, (n.params as { threadId?: string } | undefined)?.threadId, err);
       }
-    });
-    handle.client.on("request", (r) => {
+    };
+    const request = (r: codex.ServerRequest) => {
       try {
         this.asks.onServerRequest(handle, r);
       } catch (err) {
@@ -1662,8 +1678,9 @@ export class CodexRuntime extends RuntimeBase {
         // Unanswered, the turn would wait for ever.
         handle.client.respondError(r.id, -32603, `AMO Studio could not handle ${r.method}`);
       }
-    });
-    handle.client.once("close", () => {
+    };
+    const close = () => {
+      detach();
       if (this.liveClients.get(handle.profileId) === handle.client) this.liveClients.delete(handle.profileId);
       this.asks.onConnectionLost(handle.profileId);
       // Steered messages the app-server had not read went with it (2026-11-02).
@@ -1677,7 +1694,17 @@ export class CodexRuntime extends RuntimeBase {
         // handleFor will resubscribe and check the actual turn before any new input goes to this thread.
         if (!st.activeTurnId && this.exclusiveTurn(id)) this.setStatus(id, "interrupted");
       }
-    });
+    };
+    const detach = () => {
+      handle.client.off("notification", notification);
+      handle.client.off("request", request);
+      handle.client.off("close", close);
+      this.attached.delete(handle.client);
+    };
+    this.attached.set(handle.client, detach);
+    handle.client.on("notification", notification);
+    handle.client.on("request", request);
+    handle.client.once("close", close);
   }
 
   /** After a (re)connect, subscribe again to every live thread served by this profile's server. */
@@ -1694,6 +1721,7 @@ export class CodexRuntime extends RuntimeBase {
 
   private async resubscribe(handle: CodexServerHandle): Promise<void> {
     for (const s of this.store.listSessions()) {
+      if (this.detached) return;
       if (s.profileId !== handle.profileId || !s.runtimeRef || s.archivedAt || s.kind === "sub") continue;
       try {
         await this.resumeThread(handle, s);
@@ -1919,13 +1947,13 @@ export class CodexRuntime extends RuntimeBase {
   }
 
   private permissionOf(options: SessionOptions, taskId: Id | null) {
-    if (planeSelfTestOwner(this.store, taskId)) return { approvalPolicy: "never" as const, sandbox: "workspace-write" as const, reviewer: "user" as const };
+    if (isolatedOrderOwner(this.store, taskId)) return { approvalPolicy: "never" as const, sandbox: "workspace-write" as const, reviewer: "user" as const };
     // 2026-11-07: 主控 manages tasks and canvases through AMO, never escalates into local file editing.
     if (this.restrictedTask(taskId, options)) return { approvalPolicy: "never" as const, sandbox: "read-only" as const, reviewer: "user" as const };
     const assigned = assignmentPermission(this.store, taskId);
     if (assigned && assigned !== options.permission) throw new Error("当前会话与机器人接单权限不一致，请重新指派。");
-    if (assigned && assigned !== "workspace-write" && !planeManagedWorktreeWorker(this.store, taskId)) return codexPermission(assigned);
-    if (taskExecutionPermission(this.store, taskId) || planeManagedWorktreeWorker(this.store, taskId)) {
+    if (assigned && assigned !== "workspace-write" && !isOrderWorktreeWorker(this.store, taskId)) return codexPermission(assigned);
+    if (taskExecutionPermission(this.store, taskId) || isOrderWorktreeWorker(this.store, taskId)) {
       return { approvalPolicy: "never" as const, sandbox: "workspace-write" as const, reviewer: "user" as const };
     }
     const p = codexPermission(options.permission);
@@ -1975,8 +2003,8 @@ export class CodexRuntime extends RuntimeBase {
     const { approvalPolicy, sandbox, reviewer } = purpose === "inquiry" || manual || automatic
       ? { approvalPolicy: "never" as const, sandbox: automatic ? "workspace-write" : !manual ? "read-only" : options.permission === "full-auto" ? "danger-full-access" : "workspace-write", reviewer: "user" as const }
       : this.permissionOf(options, taskId);
-    const selfTest = !!planeSelfTestOwner(this.store, taskId);
-    const onlyWorktree = sandbox === "workspace-write" && (manual || automatic || selfTest || !!taskExecutionPermission(this.store, taskId) || planeManagedWorktreeWorker(this.store, taskId));
+    const selfTest = !!isolatedOrderOwner(this.store, taskId);
+    const onlyWorktree = sandbox === "workspace-write" && (manual || automatic || selfTest || !!taskExecutionPermission(this.store, taskId) || isOrderWorktreeWorker(this.store, taskId));
     const sandboxPolicy: codex.v2.SandboxPolicy =
       sandbox === "danger-full-access"
         ? { type: "dangerFullAccess" }
@@ -2033,12 +2061,12 @@ export class CodexRuntime extends RuntimeBase {
   }
 
   private threadPolicyKey(taskId: Id | null, workspaceId: Id, promoting = false): string | undefined {
-    if (planeSelfTestOwner(this.store, taskId)) return "plane-self-test";
+    if (isolatedOrderOwner(this.store, taskId)) return "plane-self-test";
     if (promoting || this.leadTask(taskId)) return "read-only-lead";
     const grant = taskExecutionPermission(this.store, taskId);
     const assigned = assignmentPermission(this.store, taskId);
     if (assigned && assigned !== "workspace-write") return "assignment:" + assigned;
-    if (grant || planeManagedWorktreeWorker(this.store, taskId)) return `${grant ?? "workspace-write"}:${taskExecutionNetworkAccess(this.store, taskId, workspaceId)}`;
+    if (grant || isOrderWorktreeWorker(this.store, taskId)) return `${grant ?? "workspace-write"}:${taskExecutionNetworkAccess(this.store, taskId, workspaceId)}`;
   }
 
   private staleThreadPolicy(handle: CodexServerHandle, session: Session): boolean {
@@ -2073,14 +2101,14 @@ export class CodexRuntime extends RuntimeBase {
   /** MCP servers run outside the command sandbox: a read-only lead must not inherit their write tools. */
   private async leadConfig(handle: CodexServerHandle, taskId: Id | null, cwd: string | undefined, workspaceId: Id, promoting = false, managedPeer = false): Promise<{ config?: CodexConfig; policyKey?: string }> {
     const bot = isBotTask(this.store, taskId);
-    const selfTest = planeSelfTestOwner(this.store, taskId);
-    const worktreeWorker = managedPeer || !!taskExecutionPermission(this.store, taskId) || planeManagedWorktreeWorker(this.store, taskId);
+    const selfTest = isolatedOrderOwner(this.store, taskId);
+    const worktreeWorker = managedPeer || !!taskExecutionPermission(this.store, taskId) || isOrderWorktreeWorker(this.store, taskId);
     const lead = promoting || this.leadTask(taskId);
     const executor = !!taskExecutor(this.store, taskId);
     const restricted = selfTest || bot || lead || worktreeWorker || executor;
     const managedWorker = !restricted && !!taskId && (() => {
       const task = this.store.getTask(taskId);
-      return !!task && (!!task.managerTaskId || isPlaneBotWorker(this.store, task.id));
+      return !!task && (!!task.managerTaskId || isOrderWorker(this.store, task.id));
     })();
     if (!restricted && !managedWorker) return {};
     if (managedWorker) {
@@ -2141,12 +2169,14 @@ export class CodexRuntime extends RuntimeBase {
   /** thread/resume applies these settings when the server loads the thread again. */
   private identityConfig(sessionId: Id): { config: CodexConfig } {
     const session = this.requireSession(sessionId);
-    const ids = planeSelfTestOwner(this.store, session.taskId) ? undefined : this.options.identities;
+    const ids = isolatedOrderOwner(this.store, session.taskId) ? undefined : this.options.identities;
     return { config: this.conversationConfig(session.profileId, ids?.tokenFor(sessionId, isBotTask(this.store, session.taskId))) };
   }
 
   private async handleFor(profileId: Id): Promise<CodexServerHandle> {
+    if (this.detached) throw Object.assign(new Error("工作台正在关闭。"), { code: "conflict" });
     const handle = await this.options.servers.ensure(profileId);
+    if (this.detached) throw Object.assign(new Error("工作台正在关闭。"), { code: "conflict" });
     this.attach(handle);
     await this.restore(handle);
     return handle;

@@ -5,9 +5,9 @@ import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { removeTempDir } from "@amo-studio/testkit";
 import { Store } from "../../store/store.js";
-import { UNITY_FRAME_RETENTION_KEY } from "../../store/plane-bot.js";
-import { PlaneUnityReviews, type UnityReviewRun } from "./plane-unity-review.js";
-import { reclaimUnityArchives } from "./plane-unity-retention.js";
+import { UNITY_FRAME_RETENTION_KEY } from "../../store/retention.js";
+import { SharedUnityReviews, type UnityReviewRun } from "./shared-review.js";
+import { reclaimUnityArchives } from "./shared-retention.js";
 import { git } from "../gitreview/git.js";
 import { readyToRemove } from "../taskplans/worktrees.js";
 import { HostService } from "../../service.js";
@@ -29,7 +29,7 @@ function fixture() {
   roots.push({ path, store });
   const workspace = store.addWorkspace({ name: "Unity", path });
   const changed = vi.fn();
-  const queue = new PlaneUnityReviews(() => store, () => false, changed, () => true);
+  const queue = new SharedUnityReviews(() => store, () => false, changed, () => true);
   const key = "a".repeat(24), base = join(path, "plane-unity", key);
   const checkout = join(base, "worktree");
   mkdirSync(checkout, { recursive: true });
@@ -50,7 +50,7 @@ function fixture() {
   }
   const scan = (days: number) => queue.reclaimStorage(Date.now() + days * day, () => false, message => {
     if (message.includes("skipped")) throw new Error(message);
-  });
+  }, true);
   return { store, checkout, add, scan, changed, queue };
 }
 
@@ -115,18 +115,62 @@ it("runs independently of the execution tree policy, protects queued jobs and pe
     expect(host.config.settings().unityFrameRetentionDays).toBe(7);
     const saved = store.getKv("plane-unity.runs")!.value;
     store.setKv("plane-unity.runs", JSON.stringify([...JSON.parse(saved), { ...old.run, id: randomUUID(), state: "queued" }]));
-    await host.teamTasks.planeBots.reclaimArchivedWorktrees(Date.now() + 8 * day);
+    await host.retention.run(Date.now() + 8 * day);
     expect(existsSync(old.dir)).toBe(true);
     store.setKv("plane-unity.runs", saved);
-    await host.teamTasks.planeBots.reclaimArchivedWorktrees(Date.now() + 9 * day);
+    await host.retention.run(Date.now() + 9 * day);
     expect(existsSync(old.dir)).toBe(false);
     expect(existsSync(join(success.dir, "frames", "frame-0001.png"))).toBe(false);
     expect(existsSync(join(success.dir, "runtime.mp4"))).toBe(true);
   } finally {
     host.taskPlans.stop();
-    await host.teamTasks.planeBots.stopWorktreeReclamation();
+    await host.retention.stop();
     await servers.close();
   }
+});
+
+it("runs the local policy without the platform while leaving orders, unknown owners and archives untouched", async () => {
+  const { store, add } = fixture();
+  const servers = new FakeServers([]);
+  const host = new HostService(store, new CodexRuntime({ store, servers, profiles: [] }), [], { teamPlatform: false, deferWorkflows: true });
+  const gitCalls = vi.mocked(git);
+  gitCalls.mockClear();
+  try {
+    const local = add("ready"), failure = add("failed"), order = add("failed"), orphan = add("ready");
+    const rows = JSON.parse(store.getKv("plane-unity.runs")!.value) as UnityReviewRun[];
+    for (const run of rows) {
+      if (run.id === order.run.id) continue;
+      const task = store.getTask(run.taskId)!;
+      const session = store.createSession({ taskId: task.id, workspaceId: task.workspaceId, parentId: null, topicId: null, kind: "main",
+        runtime: "codex", profileId: "local", title: "isolated", status: "idle", writer: "workbench", runtimeRef: null });
+      run.executionSessionId = run.id === orphan.run.id ? "unknown" : session.id;
+      run.workspaceId = task.workspaceId;
+      run.jobId = `local-task:${task.id}:${task.workspaceId}`;
+    }
+    const parked = { ...order.run, id: randomUUID(), state: "queued" };
+    host.config.updateSettings({ unityFrameRetentionDays: 3 });
+    const archive = join(roots[0]!.path, "plane-unity-archive", "worktree-before-android-1234abcd");
+    mkdirSync(archive, { recursive: true });
+    writeFileSync(join(archive, ".git"), "retained");
+    const time = Date.now() + 8 * day;
+    store.setKv("plane-unity.runs", JSON.stringify([...rows, { ...parked, state: "recording" }]));
+    await host.retention.run(time);
+    expect(existsSync(failure.dir)).toBe(true);
+    store.setKv("plane-unity.runs", JSON.stringify([...rows, parked]));
+    await host.retention.run(time + 3_600_000);
+    const frame = (dir: string) => existsSync(join(dir, "frames", "frame-0001.png"));
+    expect(frame(local.dir)).toBe(false);
+    expect(existsSync(join(local.dir, "runtime.mp4"))).toBe(true);
+    expect(existsSync(failure.dir)).toBe(false);
+    expect(frame(order.dir)).toBe(true);
+    expect(frame(orphan.dir)).toBe(true);
+    expect(gitCalls).not.toHaveBeenCalled();
+    expect(existsSync(archive)).toBe(true);
+    const after = JSON.parse(store.getKv("plane-unity.runs")!.value) as UnityReviewRun[];
+    expect(after.filter(row => row.expired).map(row => row.id)).toEqual([failure.run.id]);
+    expect(after.find(row => row.id === order.run.id)).toEqual(order.run);
+    expect(after.find(row => row.id === parked.id)).toEqual(parked);
+  } finally { await host.stopWorkflows(); await servers.close(); }
 });
 
 it("only asks Git to remove a clean, registered, detached archive whose HEAD is already retained", async () => {

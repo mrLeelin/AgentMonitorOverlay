@@ -7,8 +7,7 @@ import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
 import { isCommon, isManagedBy, isObjectId, retainsDelivery, type Id, type Session, type StudioWorktreeKind, type Task, type TaskResult, type TaskWorktreeEvidence, type TaskWorktreeIntegrations, type TaskWorktreeTarget, type WorktreeIntegrationInput, type WorktreeIntegrationReceipt, type WorktreeIntegrationReviewInput } from "@amo-studio/protocol";
 import { HostError } from "../../core/shared.js";
 import { newId, type Store } from "../../store/store.js";
-import type { WorkOrder } from "../../store/work-order.js";
-import { assertPlaneManagedBase, planeManagedMemberVersion, planeManagedScope, usesPlaneLeadTree, usesPlaneSharedTree, usesPlaneSharedUnity, type PlaneManagedScope } from "../../store/plane-bot.js";
+import { workOrder, type WorkOrder } from "../../store/work-order.js";
 import { enableLeadTree, keepLeadInProject, keepStartedInPlace, keptInPlace, leadHomeInPlace, leadPolicyRoot, leadTreeRoot, setLeadHomeInPlace, underIncludingArchived, usesLeadTree } from "../../store/lead-tree.js";
 import { git } from "../gitreview/git.js";
 import { prepareWorktreeDirectory, refsWorktreeStorage, type RefsWorktree } from "../sessions/refs-worktree.js";
@@ -402,7 +401,7 @@ export class TaskPlanWorktrees {
 
   private get store(): Store { return this.getStore(); }
 
-  private sharedKey(scope: PlaneManagedScope): Id { return `${scope.root_task_id}:${scope.plan_hash}`; }
+  private sharedKey(scope: WorkOrder): Id { return `${scope.rootTaskId}:${scope.planHash}`; }
 
   private leadKey(rootId: Id, workspaceId: Id): Id { return `lead:${rootId}:${workspaceId}`; }
 
@@ -411,11 +410,11 @@ export class TaskPlanWorktrees {
     // A checkout frozen for the task itself (before 2026-12-02, or before it joined a lead's tree) stays where it is. A
     // card made top lead keeps its old checkout as evidence and reads in its new shared tree.
     if (this.store.getKv(KEY + taskId) && root?.id !== taskId) return taskId;
-    const scope = planeManagedScope(this.store, taskId);
-    if (scope && usesPlaneSharedTree(this.store, scope)) {
-      const member = planeManagedMemberVersion(this.store, taskId) === scope.plan_hash;
+    const scope = workOrder(this.store, taskId);
+    if (scope && scope.sharedTree) {
+      const member = scope.hasMember(taskId);
       // A Unity job's shared checkout from before 2026-12-02 leaves its leads in the project; a lead's tree includes them.
-      if (usesPlaneLeadTree(this.store, scope) ? member || taskId === scope.root_task_id : member && !this.store.getTask(taskId)?.lead) return this.sharedKey(scope);
+      if (scope.leadTree ? member || taskId === scope.rootTaskId : member && !this.store.getTask(taskId)?.lead) return this.sharedKey(scope);
     }
     // A task that already ran in its project when the tree came to it stays there (decision C).
     const task = root && this.store.getTask(taskId);
@@ -441,9 +440,9 @@ export class TaskPlanWorktrees {
       if (!spec.target || spec.reclamation?.removed) return [];
       const ownerKey = key.startsWith("lead:") ? key.slice(5) : key;
       const taskId = ownerKey.split(":")[0]!;
-      const plane = planeManagedScope(this.store, taskId);
+      const plane = workOrder(this.store, taskId);
       const kind = key.startsWith("lead:") ? "lead" : key.includes(":") || plane ? "plane" : "task";
-      return [{ key, taskId: kind === "plane" ? plane?.root_task_id ?? taskId : taskId, workspaceId: spec.workspaceId, id: spec.id, cwd: spec.target.cwd,
+      return [{ key, taskId: kind === "plane" ? plane?.rootTaskId ?? taskId : taskId, workspaceId: spec.workspaceId, id: spec.id, cwd: spec.target.cwd,
         storage: spec.storage, kind, ready: spec.ready === true, busy: this.opening.has(key) || this.reclaiming.has(key) }];
     });
   }
@@ -482,16 +481,16 @@ export class TaskPlanWorktrees {
     else if (spec.manualRemovalHead === head && spec.ready) this.save(entry.key, { ...spec, ready: undefined, reclamation: undefined });
   }
 
-  private planeExecutionTrees(scope: PlaneManagedScope, result: TaskResult) {
+  private planeExecutionTrees(scope: WorkOrder, result: TaskResult) {
     const keys = new Set<Id>();
     return (result.worktrees ?? []).flatMap((row) => {
       const shared = this.sharedKey(scope);
       const task = this.store.getTask(row.taskId);
-      if (!task || planeManagedScope(this.store, task.id)?.job_id !== scope.job_id ||
-          (task.id !== scope.root_task_id && planeManagedMemberVersion(this.store, task.id) !== scope.plan_hash)) return [];
+      if (!task || workOrder(this.store, task.id)?.jobId !== scope.jobId ||
+          (task.id !== scope.rootTaskId && !scope.hasMember(task.id))) return [];
       const [matching] = [shared, task.id].flatMap((key) => {
         const spec = this.read(key);
-        return spec?.ready && spec.target && spec.workspaceId === scope.workspace_id && spec.baseCommit === scope.base_commit &&
+        return spec?.ready && spec.target && spec.workspaceId === scope.workspaceId && spec.baseCommit === scope.baseCommit &&
           row.baseCommit === spec.baseCommit && relative(row.cwd, spec.target.cwd) === "" ? [{ key, spec, row }] : [];
       });
       if (!matching || keys.has(matching.key)) return [];
@@ -500,14 +499,14 @@ export class TaskPlanWorktrees {
     });
   }
 
-  canReclaimPlaneCheckout(scope: PlaneManagedScope, result: TaskResult, key: Id, head: string): boolean {
+  canReclaimPlaneCheckout(scope: WorkOrder, result: TaskResult, key: Id, head: string): boolean {
     return this.planeExecutionTrees(scope, result).some((entry) => entry.key === key && entry.row.headCommit === head &&
       !!entry.row.changeDigest && !entry.row.workingTreeDirty);
   }
 
-  private reclamationPaths(scope: PlaneManagedScope, spec: WorktreeSpec) {
-    const workspace = this.store.getWorkspace(scope.workspace_id);
-    if (!workspace || workspace.archivedAt || workspace.path !== scope.project_path || !spec.target ||
+  private reclamationPaths(scope: WorkOrder, spec: WorktreeSpec) {
+    const workspace = this.store.getWorkspace(scope.workspaceId);
+    if (!workspace || workspace.archivedAt || workspace.path !== scope.projectPath || !spec.target ||
         !/^checkout-[0-9a-f-]{36}$/.test(spec.id)) return;
     const root = localGit(workspace.path, "rev-parse", "--show-toplevel");
     if (!root || !isAbsolute(root)) return;
@@ -522,7 +521,7 @@ export class TaskPlanWorktrees {
   }
 
   /** Keep the exact clean source HEAD referenced before Git removes its detached checkout. */
-  async reclaimPlaneExecution(scope: PlaneManagedScope, result: TaskResult, stillEligible: () => boolean, onlyKey?: Id): Promise<void> {
+  async reclaimPlaneExecution(scope: WorkOrder, result: TaskResult, stillEligible: () => boolean, onlyKey?: Id): Promise<void> {
     let failure: unknown;
     for (const { key, spec, row } of this.planeExecutionTrees(scope, result)) {
       if (onlyKey && onlyKey !== key) continue;
@@ -537,7 +536,7 @@ export class TaskPlanWorktrees {
     if (onlyKey && !this.read(onlyKey)?.reclamation?.removed) throw new HostError("conflict", "工作树不符合回收条件，请刷新后检查交付、占用和 Git 状态。");
   }
 
-  private async reclaimPlaneTree(scope: PlaneManagedScope, key: Id, spec: WorktreeSpec, row: TaskWorktreeEvidence, resultId: Id, stillEligible: () => boolean): Promise<void> {
+  private async reclaimPlaneTree(scope: WorkOrder, key: Id, spec: WorktreeSpec, row: TaskWorktreeEvidence, resultId: Id, stillEligible: () => boolean): Promise<void> {
     const paths = this.reclamationPaths(scope, spec);
     const head = row.headCommit;
     if (!paths || !head || !isObjectId(head) || !row.changeDigest || row.workingTreeDirty) return;
@@ -554,7 +553,7 @@ export class TaskPlanWorktrees {
     }
     if (!samePath(join(directory, "worktree"), checkout) || relative(checkout, realpathSync(checkout)) ||
         !samePath(localGit(cwd, "rev-parse", "--show-toplevel") ?? "", checkout)) return;
-    this.assertCheckout(this.store.getTask(scope.root_task_id)!, spec);
+    this.assertCheckout(this.store.getTask(scope.rootTaskId)!, spec);
     // Archive state alone cannot prove nobody is using the checkout. Include all sessions, even ones from another task.
     const usesCheckout = (path: string) => {
       if (withinPath(join(directory, "worktree"), path) || withinPath(checkout, path)) return true;
@@ -580,7 +579,7 @@ export class TaskPlanWorktrees {
   }
 
   /** Restore before publishing the topic as active so its existing sessions keep the same working directory. */
-  async restorePlaneExecution(scope: PlaneManagedScope, result: TaskResult): Promise<void> {
+  async restorePlaneExecution(scope: WorkOrder, result: TaskResult): Promise<void> {
     for (const { key } of this.planeExecutionTrees(scope, result)) {
       await this.reclaiming.get(key)?.catch(() => undefined);
       const spec = this.read(key);
@@ -590,7 +589,7 @@ export class TaskPlanWorktrees {
       if (!paths) throw new HostError("conflict", "找不到工单原来的工作树位置，暂时无法恢复专题。");
       const { workspace, directory, checkout, cwd } = paths;
       if (!missingPath(checkout) && !record.removed) {
-        this.assertCheckout(this.store.getTask(scope.root_task_id)!, spec);
+        this.assertCheckout(this.store.getTask(scope.rootTaskId)!, spec);
       } else {
         if (localGit(workspace.path, "rev-parse", "--verify", reclaimedRef(spec, record.head)) !== record.head) {
           throw new HostError("conflict", "找不到已回收工作树的 Git 提交，暂时无法恢复专题。");
@@ -607,29 +606,29 @@ export class TaskPlanWorktrees {
           await git(checkout, ["read-tree", "-m", "-u", "HEAD"], undefined, 180_000);
         }
         await mkdir(cwd, { recursive: true });
-        this.assertCheckout(this.store.getTask(scope.root_task_id)!, spec);
+        this.assertCheckout(this.store.getTask(scope.rootTaskId)!, spec);
       }
       this.save(key, { ...spec, reclamation: undefined });
     }
   }
 
   /** The job's tree is fixed by its approval: written on first use, at the approved base, sparse for a shared Unity job. */
-  private ensurePlaneTree(scope: PlaneManagedScope): void {
+  private ensurePlaneTree(scope: WorkOrder): void {
     const key = this.sharedKey(scope);
-    if (!usesPlaneLeadTree(this.store, scope) || this.read(key)) return;
-    assertPlaneManagedBase(this.store, scope);
+    if (!scope.leadTree || this.read(key)) return;
+    scope.assertBase();
     // Unity: the cards add the paths they need, and the game itself runs in the job's shared Unity project.
-    this.save(key, { id: newId("checkout"), workspaceId: scope.workspace_id, baseCommit: scope.base_commit, ...(usesPlaneSharedUnity(this.store, scope) ? { sparsePaths: [] } : {}), prerequisites: [], receipts: [] });
+    this.save(key, { id: newId("checkout"), workspaceId: scope.workspaceId, baseCommit: scope.baseCommit, ...(scope.sharedVerification ? { sparsePaths: [] } : {}), prerequisites: [], receipts: [] });
   }
 
-  checkSharedDispatch(managerId: Id, { scope }: WorkOrder, paths: string[]): void {
-    if (usesPlaneSharedUnity(this.store, scope)) guardSparsePaths(scope.project_path, "", paths, scope.base_commit);
-    if (usesPlaneLeadTree(this.store, scope)) {
+  checkSharedDispatch(managerId: Id, scope: WorkOrder, paths: string[]): void {
+    if (scope.sharedVerification) guardSparsePaths(scope.projectPath, "", paths, scope.baseCommit);
+    if (scope.leadTree) {
       this.sparseToAdd(scope, paths);
       return;
     }
     const spec = this.read(this.sharedKey(scope));
-    if (!spec && (managerId !== scope.root_task_id || !paths.length)) {
+    if (!spec && (managerId !== scope.rootTaskId || !paths.length)) {
       throw new HostError("conflict", "由总主控先派执行卡并声明 execution.sparsePaths，才能建立工单共享执行树。");
     }
     if (paths.length) normalizeSparsePaths([...new Set(paths)]);
@@ -643,8 +642,8 @@ export class TaskPlanWorktrees {
    * 100-path limit checked on what the spec would hold. Each card's own list was checked when the plan was read. A full
    * checkout (not Unity) adds nothing.
    */
-  private sparseToAdd(scope: PlaneManagedScope, paths: string[]): string[] {
-    if (!usesPlaneSharedUnity(this.store, scope)) return [];
+  private sparseToAdd(scope: WorkOrder, paths: string[]): string[] {
+    if (!scope.sharedVerification) return [];
     const wanted = this.read(this.sharedKey(scope))?.sparsePaths ?? [];
     const added = [...new Set(paths)].filter((path) => !wanted.some((existing) => path === existing || path.startsWith(existing + "/")));
     if (added.length) normalizeSparsePaths([...new Set([...wanted, ...added])]);
@@ -654,9 +653,9 @@ export class TaskPlanWorktrees {
   /** Returns the sparse paths this dispatch adds to a lead's tree; `prepare` applies them once the transaction commits. */
   assignShared(managerId: Id, order: WorkOrder, paths: string[]): string[] {
     this.checkSharedDispatch(managerId, order, paths);
-    const { scope } = order;
+    const scope = order;
     const key = this.sharedKey(scope);
-    if (usesPlaneLeadTree(this.store, scope)) {
+    if (scope.leadTree) {
       this.ensurePlaneTree(scope);
       const spec = this.read(key)!;
       const added = spec.sparsePaths ? this.sparseToAdd(scope, paths) : [];
@@ -665,7 +664,7 @@ export class TaskPlanWorktrees {
       return added;
     }
     const current = this.read(key);
-    if (!current) this.save(key, { id: newId("checkout"), workspaceId: scope.workspace_id, baseCommit: scope.base_commit,
+    if (!current) this.save(key, { id: newId("checkout"), workspaceId: scope.workspaceId, baseCommit: scope.baseCommit,
       sparsePaths: normalizeSparsePaths(paths), prerequisites: [], receipts: [] });
     return [];
   }
@@ -700,7 +699,7 @@ export class TaskPlanWorktrees {
    */
   startLeadTree(rootId: Id, useTree = true, baseCommit?: string): boolean {
     const root = this.liveTask(rootId);
-    if (!root.lead || root.managerTaskId || planeManagedScope(this.store, rootId)) return false;
+    if (!root.lead || root.managerTaskId || workOrder(this.store, rootId)) return false;
     if (!useTree) {
       keepLeadInProject(this.store, rootId);
       return false;
@@ -758,7 +757,7 @@ export class TaskPlanWorktrees {
   prepare(taskId: Id, beforeAllocate?: () => void): Promise<TaskWorktreeTarget | null> {
     const key = this.owner(taskId);
     if (this.reclaiming.has(key)) return Promise.reject(new HostError("conflict", "工作树正在回收，请稍后重试。"));
-    const scope = planeManagedScope(this.store, taskId);
+    const scope = workOrder(this.store, taskId);
     if (scope && key === this.sharedKey(scope)) {
       try { this.ensurePlaneTree(scope); } catch (error) { return Promise.reject(error); }
     }
@@ -777,8 +776,8 @@ export class TaskPlanWorktrees {
     const spec = this.read(key);
     if (!spec) return null;
     const task = this.liveTask(taskId), workspace = this.store.getWorkspace(spec.workspaceId);
-    const plane = planeManagedScope(this.store, taskId);
-    if (plane) assertPlaneManagedBase(this.store, plane);
+    const plane = workOrder(this.store, taskId);
+    if (plane) plane.assertBase();
     if (!workspace || workspace.archivedAt || task.workspaceId !== spec.workspaceId) throw new HostError("conflict", "执行项目已变化，不能接入原工作树。");
     if (spec.ready && spec.target && !(spec.manualRemovalHead && missingPath(spec.target.cwd))) {
       // Paths a dispatch added to a ready sparse tree (2026-12-02) are applied before anyone works in it.
@@ -905,7 +904,7 @@ export class TaskPlanWorktrees {
   private requiresIntegration(taskId: Id, spec: WorktreeSpec, prerequisiteId: Id): boolean {
     if (this.spec(prerequisiteId)?.id === spec.id) return false;
     if (spec.prerequisites.includes(prerequisiteId)) return true;
-    const plane = planeManagedScope(this.store, taskId);
+    const plane = workOrder(this.store, taskId);
     if (!plane) return false;
     const result = this.accepted(taskId, prerequisiteId);
     if (result) return !!result.worktrees?.some((tree) => !!tree.changedPaths?.length || (!!tree.headCommit && tree.headCommit !== tree.baseCommit));
@@ -955,25 +954,25 @@ export class TaskPlanWorktrees {
   private assertWorktree(taskId: Id, cwd: string | undefined, work: boolean, options?: { includeCompletedArchives: boolean; orderLead?: boolean }): void {
     if (this.reclaiming.has(this.owner(taskId))) throw new HostError("conflict", "工作树正在回收，请稍后重试。");
     const spec = this.spec(taskId);
-    const plane = planeManagedScope(this.store, taskId);
-    if (options?.orderLead && (!plane || !usesPlaneLeadTree(this.store, plane) || !this.store.getTask(taskId)?.lead ||
+    const plane = workOrder(this.store, taskId);
+    if (options?.orderLead && (!plane || !plane.leadTree || !this.store.getTask(taskId)?.lead ||
         this.owner(taskId) !== this.sharedKey(plane) || !spec?.ready || spec.reclamation?.removed)) {
       throw new HostError("conflict", "请使用工单批准的主控共享工作树。");
     }
     if (plane) {
-      if (work) assertPlaneManagedBase(this.store, plane);
+      if (work) plane.assertBase();
       // Only dispatched members have membership records. The root owns the approval itself.
-      if (!(options?.orderLead && taskId === plane.root_task_id) && planeManagedMemberVersion(this.store, taskId) !== plane.plan_hash) throw new HostError("conflict", "此执行任务不属于当前批准的 工单计划。");
-      if (!plane.use_worktree) {
-        if (spec || (cwd !== undefined && !samePath(cwd, plane.project_path))) throw new HostError("conflict", "此 Plane 执行任务须使用接单时选定的项目目录。");
+      if (!(options?.orderLead && taskId === plane.rootTaskId) && !plane.hasMember(taskId)) throw new HostError("conflict", "此执行任务不属于当前批准的 工单计划。");
+      if (!plane.usesWorktree) {
+        if (spec || (cwd !== undefined && !samePath(cwd, plane.projectPath))) throw new HostError("conflict", "此 Plane 执行任务须使用接单时选定的项目目录。");
         return;
       }
       // Older Plane worktrees were allocated only to workers. A local coordinator reads in the approved project directory.
-      if (!spec && !usesPlaneLeadTree(this.store, plane) && this.store.getTask(taskId)?.leadMode === "local") {
-        if (cwd !== undefined && !samePath(cwd, plane.project_path)) throw new HostError("conflict", "此 Plane 主控须在接单时选定的项目目录中只读运行。");
+      if (!spec && !plane.leadTree && this.store.getTask(taskId)?.leadMode === "local") {
+        if (cwd !== undefined && !samePath(cwd, plane.projectPath)) throw new HostError("conflict", "此 Plane 主控须在接单时选定的项目目录中只读运行。");
         return;
       }
-      if (!spec || spec.baseCommit !== plane.base_commit) throw new HostError("conflict", "此执行任务没有当前 工单批准版本的独立工作树。");
+      if (!spec || spec.baseCommit !== plane.baseCommit) throw new HostError("conflict", "此执行任务没有当前 工单批准版本的独立工作树。");
     }
     if (!spec) return;
     const task = this.liveTask(taskId, options), target = this.assertCheckout(task, spec);
@@ -1029,10 +1028,10 @@ export class TaskPlanWorktrees {
     if (input !== undefined && (!Array.isArray(input) || input.length > 100)) throw new HostError("bad_request", "工作树证据必须是最多 100 项的列表。");
     const rows: TaskWorktreeEvidence[] = input as TaskWorktreeEvidence[] | undefined ?? [];
     const own = this.spec(task.id);
-    const plane = planeManagedScope(this.store, task.id);
+    const plane = workOrder(this.store, task.id);
     if (plane && !task.lead) {
       this.assertStartable(task.id, session.cwd ?? "");
-      if (!plane.use_worktree) {
+      if (!plane.usesWorktree) {
         if (rows.length) throw new HostError("conflict", "此 Plane 执行任务在项目目录交付，请在验证记录中说明实际改动。");
         return;
       }
@@ -1103,7 +1102,7 @@ export class TaskPlanWorktrees {
 
   /** The person accepts the top lead's trees as frozen at its final delivery: a later change needs a new delivery. */
   assertLeadTreeEvidence(task: Task, rows: readonly TaskWorktreeEvidence[]): void {
-    if (!task.lead || task.managerTaskId || planeManagedScope(this.store, task.id)) return;
+    if (!task.lead || task.managerTaskId || workOrder(this.store, task.id)) return;
     const frozen = rows.filter((row) => row.taskId === task.id && row.changeDigest);
     const trees = this.leadTrees(task);
     for (const { spec, target } of trees) {

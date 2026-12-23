@@ -8,8 +8,8 @@ import { CodexRuntime } from "../../runtime/codex/codex-runtime.js";
 import { FakeServers } from "../../runtime/codex/fake-servers.test-support.js";
 import { HostService } from "../../service.js";
 import { Store } from "../../store/store.js";
-import { EDITOR_STATE, RESOURCE_HISTORY } from "../../store/verification-keys.js";
-import { ORDER_JOBS, ORDER_RETENTION, ORDER_TREES, TEAM_BOARD, TEAM_CHAT } from "../../store/work-order-keys.js";
+import { EDITOR_STATE, RESOURCE_HISTORY, UNITY_RETENTION, UNITY_REVIEWS } from "../../store/verification-keys.js";
+import { ORDER_JOBS, TEAM_SETTINGS, ORDER_TREES, TEAM_BOARD, TEAM_CHAT } from "../../store/work-order-keys.js";
 
 // 设置 → 数据管理 and archived projects (2026-10-14).
 
@@ -311,7 +311,7 @@ describe("数据管理", () => {
     await host.tasks.archiveTask(t1.id);
     const removed: string[] = [];
     const retained: string[] = [];
-    for (const { key, scope } of [...ORDER_JOBS, ...ORDER_RETENTION, ...ORDER_TREES, ...TEAM_BOARD, ...TEAM_CHAT, ...RESOURCE_HISTORY, ...EDITOR_STATE]) {
+    for (const { key, scope } of [...ORDER_JOBS, ...TEAM_SETTINGS, ...ORDER_TREES, ...TEAM_BOARD, ...TEAM_CHAT, ...RESOURCE_HISTORY, ...EDITOR_STATE, ...UNITY_RETENTION, ...UNITY_REVIEWS]) {
       if (scope === "task") {
         removed.push(key + t1.id);
         retained.push(key + t2.id);
@@ -321,6 +321,7 @@ describe("数据管理", () => {
       }
     }
     for (const key of [...removed, ...retained]) store.setKv(key, JSON.stringify({ key }));
+    expect([removed.length, retained.length]).toEqual([7, 23]);
     host.data.purge("task", t1.id);
     expect(task(t1.id)).toBeUndefined();
     expect(task(t2.id)).toBeDefined();

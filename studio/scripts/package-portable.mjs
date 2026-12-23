@@ -214,9 +214,12 @@ async function build(id, buildRoot) {
       }
       return true;
     } });
-    if (name === "host" && reviewHost) writeFileSync(join(dest, "package.json"), JSON.stringify(reviewHost.pkg, null, 2));
-    else if (name !== "ui") cpSync(join(from, "package.json"), join(dest, "package.json"));
-    if (stamp && name === spec.pkg) writeFileSync(join(dest, "package.json"), JSON.stringify({ ...readJson(join(from, "package.json")), version }, null, 2));
+    if (name !== "ui") {
+      // Match what the production dependency walk below actually ships, including the reduced Reviewer Host.
+      const { devDependencies, ...manifest } = metadata(name);
+      if (stamp && name === spec.pkg) manifest.version = version;
+      writeFileSync(join(dest, "package.json"), JSON.stringify(manifest, null, 2));
+    }
     // Window, tray and exe icons (each tool's own since 2026-10-28, scripts/make-icons.mjs); the Codex model catalogue (host).
     if (existsSync(join(from, "assets"))) cpSync(join(from, "assets"), join(dest, "assets"), { recursive: true });
     if (byPath && byName) forwardPackage(name, from, app, metadata(name));

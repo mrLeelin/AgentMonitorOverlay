@@ -1,3 +1,4 @@
+import { useWorkbenchEntry } from "../lib/features.js";
 import { botItemClosed, ownsBotWork, independentBotReview, type Task, type StudioBot } from "@amo-studio/protocol";
 import { DecisionCard, useOpenDecisions } from "../collab/DecisionPanel.js";
 import { RootDeliveryReviewDialog, useRootDelivery } from "../task/RootDeliveryReview.js";
@@ -114,6 +115,7 @@ export function StationOverview(props: StationProps & { embedded: boolean; share
   const { stats } = useDeliverySummary(link, bot.id);
   const [items] = useBotItems(link, bot.id);
   const [requests] = useStationRequests(link, bot);
+  const teamPlatform = useWorkbenchEntry("teamPlatform");
   const jobs = usePlaneJobs(link, bot.id, context.teamTasksEnabled);
   const duties = useDuty()?.items.filter(d => d.action.kind === "bot" && d.action.botId === bot.id);
   const [expanded, expand] = useState(false);
@@ -154,7 +156,7 @@ export function StationOverview(props: StationProps & { embedded: boolean; share
             {["待开始", "执行中", "需要你"].map(label => <button key={label} type="button" onClick={() => go("待办与任务")}>
               <b>{work.board ? groups.find(g => g.group === label)?.cards.length : "—"}</b>{label}</button>)}
           </div>
-          {bot.preferences?.allowPlaneIntake === false && <div className="nil">已暂停接收新团队工单，已有工作继续执行。</div>}
+          {teamPlatform && bot.preferences?.allowPlaneIntake === false && <div className="nil">已暂停接收新团队工单，已有工作继续执行。</div>}
           {work.error && <div role="alert" className="form-error">{work.error}</div>}
           {groups.filter(g => g.cards.length).map(({ group, cards }) => <div key={group} className="station-work-group">
             <b>{group} · {cards.length}</b>

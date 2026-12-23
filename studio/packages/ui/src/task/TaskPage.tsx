@@ -1,3 +1,4 @@
+import { workbenchEntries } from "../shell/entries.js";
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { LibraryBig } from "lucide-react";
 import { useTaskSource } from "../teamtasks/useTaskSource.js";
@@ -199,7 +200,7 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
   const leadRoutingLabel = task.lead && !task.remote && !task.archivedAt && routingConfig
     ? (explicitRoutingGroup ?? inheritedRoutingGroup)?.name ?? "未配置"
     : null;
-  const teamTasksEnabled = settings?.teamTasksEnabled === true;
+  const { teamTasksEnabled } = workbenchEntries(settings);
   const botsEnabled = settings?.botsEnabled !== false;
   const conversationBot = executor ? executorBot : ownerBot;
   const botBlock = (task.botId || ownerBot || executor) && (!botsEnabled ? "Bots 已关闭" : !conversationBot ? "Bot 配置不可用" : !conversationBot.enabled ? "这个 Bot 已停用" : undefined);

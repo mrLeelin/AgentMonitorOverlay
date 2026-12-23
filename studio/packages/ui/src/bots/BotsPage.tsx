@@ -1,3 +1,4 @@
+import { useWorkbenchEntry } from "../lib/features.js";
 import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ChangeEvent, type ReactNode } from "react";
 import { DEFAULT_BOT_PREFERENCES, supportsBotMemory, supportsLeadRuntime, type BotInput, type BotSkillRef, type Session, type StateSnapshot, type StudioBot, type StudioSettings } from "@amo-studio/protocol";
 import { call, type HostLink } from "../host/client.js";
@@ -174,6 +175,7 @@ function BotSettingsEditor({ bot: selected, initialSection, link, state, enabled
   const save = botSettingsSave(link, selected);
   const { bot, changes, saving, saved, error } = useSyncExternalStore(save.subscribe, save.read);
   const liveSettings = useSettings(link);
+  const teamPlatform = useWorkbenchEntry("teamPlatform");
   const draft: BotInput = { ...bot, ...changes };
   const { change } = save;
   const [textEdit, editText] = useState<{ field: "name" | BotMarkdownField; value: string }>();
@@ -193,6 +195,9 @@ function BotSettingsEditor({ bot: selected, initialSection, link, state, enabled
     else scroll.current?.querySelector<HTMLInputElement>("input[type=search]")?.focus({ preventScroll: true });
     origin.current = null;
   }, [detail]);
+  useEffect(() => {
+    if (liveSettings && !teamPlatform && (detail === "orders" || detail === "count")) setDetail(undefined);
+  }, [teamPlatform, liveSettings, detail]);
   const dialog = detail && stationDetails[detail];
   const DialogIcon = dialog?.[1];
   const [chats, setChats] = useState<Session[]>([]);
@@ -413,12 +418,12 @@ function BotSettingsEditor({ bot: selected, initialSection, link, state, enabled
       <button type="button" className="bot-editor-reception" aria-label="接收设置" aria-describedby={receptionStatusId} onClick={() => openSection("reception")}>
         <span id={receptionStatusId} className="bot-reception-status">
           <span data-active={acceptsMessages}>{acceptsMessages ? "消息开启" : "消息暂停"}</span>
-          <span data-active={acceptsPlane}>{!supportsPlane ? "接单不可用" : acceptsPlane ? "接单开启" : "接单暂停"}</span>
+          {teamPlatform && <span data-active={acceptsPlane}>{!supportsPlane ? "接单不可用" : acceptsPlane ? "接单开启" : "接单暂停"}</span>}
         </span><IconChevronRight />
       </button>
     </header>
     <nav ref={tabs} className="bot-settings-tabs" aria-label="Bot 设置分区">
-      {botSettingsTabs.map(([key, label]) => <button key={key} type="button" aria-current={section === key ? "page" : undefined} onClick={() => openSection(key)}>{label}</button>)}
+      {botSettingsTabs.map(([key, label]) => <button key={key} type="button" aria-current={section === key ? "page" : undefined} onClick={() => openSection(key)}>{key === "reception" && !teamPlatform ? "消息与运行" : label}</button>)}
     </nav></>}
     {workspace ? <>
       <div className="station-body" ref={scroll} inert={!!detail}>

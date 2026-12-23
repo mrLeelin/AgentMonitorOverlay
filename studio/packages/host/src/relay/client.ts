@@ -228,7 +228,7 @@ export class SessionRelay extends EventEmitter<CodexServerManagerEvents> {
     finally { this.disconnect(); }
   }
 
-  disconnect() { this.parked = true; this.ws.close(); }
+  disconnect() { this.parked = true; this.settleOnline(false); this.ws.close(); }
   detachAll() { this.disconnect(); }
 
   async park(check: (handles: Map<string, CodexServerHandle>) => CodexCheckpoint | undefined, fence: (held: boolean) => boolean) {

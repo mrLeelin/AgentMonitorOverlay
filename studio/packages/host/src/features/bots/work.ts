@@ -42,6 +42,7 @@ type HomeReceipt = { operationId: Id; binding: string; sessionId: Id; taskId: Id
 type Saved = { follows: Follow[]; starts: Start[]; supplements?: Supplement[]; homeGrants?: HomeGrant[]; homeReceipts?: HomeReceipt[] };
 type Principal = Pick<StudioBot, "id" | "taskId" | "homeSessionId" | "preferences" | "workspaceId" | "profileId" | "permission" | "assignmentPolicy" | "enabled">;
 type Callbacks = {
+  workflow: Pick<import("../../core/feature.js").HostCore, "stopping" | "trackWorkflow">;
   notify(item: SessionItem): void;
   profile(id: Id): ModelProfile;
   append(sessionId: Id, data: BotAssignment, check: () => void): Promise<{ mode: string }>;
@@ -1232,6 +1233,7 @@ export class BotWork {
     this.scheduled = true;
     queueMicrotask(() => {
       this.scheduled = false;
+      if (this.cb.workflow.stopping) return;
       const ids = [...this.pending];
       this.pending.clear();
       for (const botId of ids) {
@@ -1328,8 +1330,10 @@ export class BotWork {
       if ((follow.delivery && !card.formalReview && !ordinary) || !reached(follow, card)) continue;
       if (follow.afterAcceptance) {
         if (bot.preferences?.autonomousWork === false) continue;
-        void this.start(id, { workspaceId: follow.workspaceId, title: text(follow.afterAcceptance, 80), text: follow.afterAcceptance,
-          operationId: "after-" + follow.id, sessionId: follow.sessionId }, { followId: follow.id, source: card }).catch(error => {
+        const message = follow.afterAcceptance;
+        void this.cb.workflow.trackWorkflow(() => this.start(id, { workspaceId: follow.workspaceId, title: text(message, 80), text: message,
+          operationId: "after-" + follow.id, sessionId: follow.sessionId }, { followId: follow.id, source: card })).catch(error => {
+          if (this.cb.workflow.stopping) return;
           this.record(id, follow.id, "后续工作未能启动，请核对原卡与权限后处理。", card);
           this.cb.log(`Bot continuation failed for ${follow.id}: ${String(error)}`);
         });

@@ -57,6 +57,33 @@ it("does not replay old failures on opt-in, and manual recovery claims the origi
   expect(put.mock.calls[0]?.[1]).toContain("不要重复");
 });
 
+it.each([true, false])("drains recovery deliveries on shutdown (automatic=%s)", async automatic => {
+  await center().act({ action: "configure", enabled: true });
+  await new Promise(resolve => setTimeout(resolve, 10));
+  fail(execution());
+  const request = { action: "recover", issueId: center().snapshot().issues[0]!.id };
+  let release!: () => void;
+  const pending = new Promise<void>(resolve => { release = resolve; });
+  const put = vi.spyOn(service.sessions.inbox, "put").mockImplementationOnce(async () => {
+    await pending;
+    return { delivered: true, waiting: 0 };
+  });
+  vi.spyOn(Date, "now").mockReturnValue(Date.now() + 120_000);
+  const work = automatic ? center().tick() : center().act(request);
+  try {
+    expect(put).toHaveBeenCalledOnce();
+    const closed = vi.fn();
+    const done = center().stop().then(closed);
+    await expect(center().act(request)).rejects.toThrow(/正在关闭/);
+    await center().tick();
+    expect(put).toHaveBeenCalledOnce();
+    expect(closed).not.toHaveBeenCalled();
+    release();
+    await Promise.all([work, done]);
+    expect(closed).toHaveBeenCalledOnce();
+  } finally { release(); }
+});
+
 it("backs off, caps consecutive failures, and survives rebuilding the Host", async () => {
   await center().act({ action: "configure", enabled: true });
   await new Promise(resolve => setTimeout(resolve, 10));

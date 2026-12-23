@@ -177,9 +177,8 @@ export interface Topic {
  * `remote` (远程, step 2, 2026-10-29): this computer's copy of a session that runs on a paired device; what is sent to it goes
  * there through the team server (features/remote/).
  */
-export type SessionRuntime = "codex" | "claude" | "dsh" | "deepseek" | "pi" | "antigravity" | "remote";
-/** How the runtime is named next to a profile ("Codex · DeepSeek", "DSH · DeepSeek"). */
-export const RUNTIME_LABELS: Record<SessionRuntime, string> = { codex: "Codex", claude: "Claude", dsh: "DSH", deepseek: "API 直连", pi: "Pi", antigravity: "Antigravity", remote: "远程" };
+export type SessionRuntime = import("./runtime-capabilities.js").LocalRuntime | "remote";
+export { RUNTIME_LABELS } from "./runtime-capabilities.js";
 export type SessionKind = "main" | "fork" | "sub";
 
 /**

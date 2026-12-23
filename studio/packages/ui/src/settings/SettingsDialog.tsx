@@ -1,3 +1,4 @@
+import { workbenchEntries } from "../shell/entries.js";
 import { useEffect, useId, useRef, useState } from "react";
 import { isCommon, type StateSnapshot, type StudioSettings } from "@amo-studio/protocol";
 import { call, HostApiError, type HostLink } from "../host/client.js";
@@ -42,7 +43,7 @@ import { SettingCard, SettingField, SettingSwitch } from "./SettingField.js";
 import { GorillaPlatformSettings } from "../platforms/gorilla/PlatformSettings.js";
 import type { GorillaSettingsTarget } from "../platforms/gorilla/navigation.js";
 
-import { GROUPS, matchedKeyword, pageMeta, pinnedPages, settingsPages, type SettingsPage, type SettingsGroup, type SettingsLayout } from "./catalog.js";
+import { GROUPS, matchedKeyword, pageAvailable, pageMeta, pinnedPages, settingsPages, type SettingsPage, type SettingsGroup, type SettingsLayout } from "./catalog.js";
 import { GORILLA_SETTINGS_PAGE } from "../platforms/gorilla/navigation.js";
 
 /** 页头说明 (2026-11-23 设置整理): the paragraph each page opened with, moved word for word under the page's title. */
@@ -80,9 +81,10 @@ export function SettingsDialog({ link, state, settings, page: startPage, startBo
   const [searchPage, setSearchPage] = useState<SettingsPage | null>(null);
   const terms = search.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const searching = terms.length > 0;
-  const pages = settingsPages(terms);
+  const entries = workbenchEntries(settings);
+  const pages = settingsPages(terms, settings);
   // Search previews never overwrite the page/groups to restore when it is cleared.
-  const page = searching ? pages.find((p) => p.id === searchPage)?.id ?? pages.find((p) => p.id === selectedPage)?.id ?? pages[0]?.id : selectedPage;
+  const page = searching ? pages.find((p) => p.id === searchPage)?.id ?? pages.find((p) => p.id === selectedPage)?.id ?? pages[0]?.id : pageAvailable(selectedPage, settings) ? selectedPage : "ui";
   const activeMeta = page ? pageMeta(page) : null;
   const activeGroup = GROUPS.find((g) => g.id === activeMeta?.group);
   const layout: SettingsLayout = activeMeta?.layout ?? "form";
@@ -92,6 +94,9 @@ export function SettingsDialog({ link, state, settings, page: startPage, startBo
   const [actionsSlot, setActionsSlot] = useState<HTMLElement | null>(null);
   const size = useDialogSize("amo.settings.size", 640, 420);
 
+  useEffect(() => {
+    if (settings && !pageAvailable(selectedPage, settings)) open("ui");
+  }, [selectedPage, settings]);
   useEffect(() => { lastPage = selectedPage; lastExpanded = new Set(expanded); }, [selectedPage, expanded]);
   useEffect(() => setDir(settings?.commonWorkspace?.path ?? ""), [settings?.commonWorkspace?.path]);
   useEffect(() => {
@@ -259,7 +264,7 @@ export function SettingsDialog({ link, state, settings, page: startPage, startBo
               })}
             </nav>
             <div className="settings-sidebar-foot">
-              {pinnedPages.map(item => (
+              {pinnedPages.filter(item => pageAvailable(item.id, settings)).map(item => (
                 <button type="button" key={item.id} id={`settings-tab-${item.id}`} className="settings-foot-btn" aria-controls="settings-page"
                   aria-current={page === item.id ? "page" : undefined} onClick={() => open(item.id, true)}>
                   <IconGlobe />
@@ -342,7 +347,7 @@ export function SettingsDialog({ link, state, settings, page: startPage, startBo
                   )}
                   {page === "common" && <FolderAccessSection link={link} />}
                   {page === "features" && <FeaturesSection link={link} disabled={settings?.disabledFeatures ?? []} shellHelp={settings?.shellHelp ?? true} />}
-                  {page === GORILLA_SETTINGS_PAGE.id && <GorillaPlatformSettings link={link} teamTasksEnabled={settings?.teamTasksEnabled} target={gorillaTarget} onConnected={onGorillaConnected} profiles={state.profiles} workspaces={state.workspaces} currentSession={state.sessions.find((session) => session.id === currentSessionId)} />}
+                  {page === GORILLA_SETTINGS_PAGE.id && <GorillaPlatformSettings link={link} teamTasksEnabled={entries.teamTasksEnabled} target={gorillaTarget} onConnected={onGorillaConnected} profiles={state.profiles} workspaces={state.workspaces} currentSession={state.sessions.find((session) => session.id === currentSessionId)} />}
                   {page === "experimental" && (
                     <>
                       <ExperimentalSection link={link} on={settings?.experimentalFeatures ?? []} />
@@ -354,8 +359,8 @@ export function SettingsDialog({ link, state, settings, page: startPage, startBo
                   {page === "worktrees" && (
                     <WorktreesPage
                       link={link}
-                      retentionDays={settings?.planeWorktreeRetentionDays}
-                      frameDays={settings?.unityFrameRetentionDays}
+                      retentionDays={entries.teamPlatform ? settings?.planeWorktreeRetentionDays : undefined}
+                      frameDays={entries.unity ? settings?.unityFrameRetentionDays : undefined}
                       worktreeSettings={settings?.worktrees}
                       workspaces={state.workspaces}
                       initialProject={startWorktreeProject}

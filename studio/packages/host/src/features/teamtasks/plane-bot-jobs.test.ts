@@ -1,3 +1,4 @@
+import { TEAM_TASKS_ENABLED_KEY } from "../../store/work-order-keys.js";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -9,7 +10,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import * as gitReview from "../gitreview/git.js";
 import { CodexRuntime } from "../../runtime/codex/codex-runtime.js";
 import { queueMessagePurpose, startTurnPurpose } from "../../runtime/message-purpose.js";
-import { HostError, TEAM_TASKS_ENABLED_KEY } from "../../core/shared.js";
+import { HostError } from "../../core/shared.js";
 import { FakeServers } from "../../runtime/codex/fake-servers.test-support.js";
 import { RpcError } from "../../runtime/codex/rpc-client.js";
 import { HostService } from "../../service.js";
@@ -47,7 +48,7 @@ function start(root: string, deferWorkflows = false) {
     closed = true;
     host.taskPlans.stop();
     jobs.stopRecoveryRetries();
-    await jobs.stopWorktreeReclamation();
+    await host.retention.stop();
     await servers.close();
     store.close();
   };
@@ -213,8 +214,19 @@ function prepare(writeback?: "lost-receipt", projectSubdir?: string, legacy = tr
 const approvalTarget = { source, viewerId };
 const waitOptions = { timeout: 10_000 };
 
-it.skipIf(process.platform !== "win32")("cleans only the registered shared Unity tree and tests the calling task's commit without Plane", async () => {
-  const { host, jobs, repo, root, git, store, workspace, boardCall } = prepare(undefined, undefined, false);
+it.skipIf(process.platform !== "win32").each([true, false])("cleans only the registered shared Unity tree and tests the calling task's commit without Plane (platform=%s)", async teamPlatform => {
+  const fixture = prepare(undefined, undefined, false);
+  const { repo, root, git, boardCall } = fixture;
+  let { host, store, workspace } = fixture;
+  if (!teamPlatform) {
+    await fixture.close();
+    store = new Store(join(root, "studio.db"));
+    const servers = new FakeServers(profiles);
+    host = new HostService(store, new CodexRuntime({ store, servers, profiles }), profiles, { teamPlatform, commonDir: join(root, "common") });
+    cleanup.push(async () => { host.taskPlans.stop(); await servers.close(); store.close(); });
+    workspace = store.getWorkspace(workspace.id)!;
+    expect(host.hasTeamPlatform).toBe(false);
+  }
   store.setKv(TEAM_TASKS_ENABLED_KEY, "0");
   for (const dir of ["Assets", "Packages", "ProjectSettings"]) mkdirSync(join(repo, "Game", dir), { recursive: true });
   writeFileSync(join(repo, "Game", "Assets", "Zh.asset"), "baseline");
@@ -249,6 +261,7 @@ it.skipIf(process.platform !== "win32")("cleans only the registered shared Unity
   expect(await call({ action: "start", method, commit: base })).toMatchObject({ isError: true, content: [{ text: expect.stringContaining("不一致") }] });
   expect(await call({ action: "start", method, commit })).toMatchObject({ isError: true, content: [{ text: expect.stringContaining("验收树缺失") }] });
   expect(existsSync(join(root, "plane-unity"))).toBe(false);
+  if (!teamPlatform) expect(value(await call({ action: "status" })).blocked).toContain("只复用已登记");
   expect(await call({ action: "start", method, commit, taskId: other.id })).toMatchObject({ isError: true });
   expect(await call({ action: "report" })).toMatchObject({ isError: true });
 
@@ -276,7 +289,7 @@ it.skipIf(process.platform !== "win32")("cleans only the registered shared Unity
     writeFileSync(join(dir, "status.json"), JSON.stringify({ state: "recording", editorPid: process.pid }));
     runDirectory = dir;
   });
-  Object.assign(jobs.unityReviews, { startProcess: launched });
+  Object.assign(host.unity!.reviews, { startProcess: launched });
   expect(await call({ action: "start", method: "UnityEditor.EditorApplication.QueuePlayerLoopUpdate", commit })).toMatchObject({ isError: true });
   expect(await call({ action: "start", mode: "compile", method, commit })).toMatchObject({ isError: true });
   expect(await call({ action: "start", mode: "test", commit })).toMatchObject({ isError: true });
@@ -2513,23 +2526,23 @@ async function deliverForWorktreeReclamation(integrate = true, applySparse = fal
 
 it("reclaims after the selected archive deadline, preserves delivery history and restores an exact sparse checkout after restart", async () => {
   const fixture = await deliverForWorktreeReclamation(true, true);
-  const { host, store, jobs, git, archive, cwd, commit, topicId, rootId, result, sourceHead, worker } = fixture;
+  const { host, store, git, archive, cwd, commit, topicId, rootId, result, sourceHead, worker } = fixture;
   expect(host.config.settings().planeWorktreeRetentionDays).toBeNull();
   expect(() => host.config.updateSettings({ planeWorktreeRetentionDays: -1 })).toThrow("回收时间");
   host.config.updateSettings({ planeWorktreeRetentionDays: 14 });
-  await jobs.reclaimArchivedWorktrees(Date.now() + 90 * RECLAIM_DAY);
+  await host.retention.run(Date.now() + 90 * RECLAIM_DAY);
   expect(existsSync(cwd)).toBe(true);
   const unrelated = store.createTask({ title: "同专题的普通任务", workspaceId: fixture.workspace.id, topicId });
   const archived = await archive();
   expect(host.data.cleanupExpiredTasks(archived + 8 * RECLAIM_DAY)).toContain(unrelated.id);
   expect(store.getTask(rootId)?.archivedAt).toBeTruthy();
-  await jobs.reclaimArchivedWorktrees(archived + 14 * RECLAIM_DAY - 1);
+  await host.retention.run(archived + 14 * RECLAIM_DAY - 1);
   expect(existsSync(cwd)).toBe(true);
   host.config.updateSettings({ planeWorktreeRetentionDays: null });
-  await jobs.reclaimArchivedWorktrees(archived + 14 * RECLAIM_DAY);
+  await host.retention.run(archived + 14 * RECLAIM_DAY);
   expect(existsSync(cwd)).toBe(true);
   host.config.updateSettings({ planeWorktreeRetentionDays: 7 });
-  await Promise.all([jobs.reclaimArchivedWorktrees(archived + 7 * RECLAIM_DAY), jobs.reclaimArchivedWorktrees(archived + 7 * RECLAIM_DAY)]);
+  await Promise.all([host.retention.run(archived + 7 * RECLAIM_DAY), host.retention.run(archived + 7 * RECLAIM_DAY)]);
   expect(existsSync(cwd)).toBe(false);
   expect(git("worktree", "list", "--porcelain").match(/^worktree /gm)).toHaveLength(1);
   expect(git("rev-parse", "HEAD")).toBe(commit);
@@ -2546,22 +2559,22 @@ it("reclaims after the selected archive deadline, preserves delivery history and
 
   const resumed = start(fixture.root, true);
   expect(resumed.host.config.settings().planeWorktreeRetentionDays).toBe(7);
-  await resumed.jobs.reclaimArchivedWorktrees(archived + 7 * RECLAIM_DAY);
+  await resumed.host.retention.run(archived + 7 * RECLAIM_DAY);
   expect(JSON.parse(resumed.store.getKv(key)!.value).reclamation.removed).toBe(true);
   await resumed.host.topics.unarchiveTopic(topicId);
   expect(gitAt(cwd, "rev-parse", "HEAD")).toBe(sourceHead);
   expect(gitAt(cwd, "config", "--bool", "core.sparseCheckout")).toBe("true");
   expect(readFileSync(join(cwd, "fixture.txt"), "utf8")).toBe("approved change");
   expect(resumed.store.getSession(worker.id)).toMatchObject({ cwd, archivedAt: null });
-  await resumed.jobs.reclaimArchivedWorktrees(archived + 90 * RECLAIM_DAY);
+  await resumed.host.retention.run(archived + 90 * RECLAIM_DAY);
   expect(existsSync(cwd)).toBe(true);
 }, 45_000);
 
 it("keeps a worktree when the delivery was only marked as passed", async () => {
-  const { host, jobs, archive, cwd, git, base } = await deliverForWorktreeReclamation(false);
+  const { host, archive, cwd, git, base } = await deliverForWorktreeReclamation(false);
   host.config.updateSettings({ planeWorktreeRetentionDays: 1 });
   const archived = await archive();
-  await jobs.reclaimArchivedWorktrees(archived + 90 * RECLAIM_DAY);
+  await host.retention.run(archived + 90 * RECLAIM_DAY);
   expect(git("rev-parse", "HEAD")).toBe(base);
   expect(existsSync(cwd)).toBe(true);
 }, 35_000);
@@ -2587,11 +2600,11 @@ it.each(["normal", "force"] as const)("lists an integrated archived Plane worktr
 }, 35_000);
 
 it("preserves rewound targets, active sessions, Unity locks and uncommitted work, and retries a locked Git checkout", async () => {
-  const { host, store, jobs, archive, cwd, checkout, repo, git, base, commit, worker, workspace, topicId } = await deliverForWorktreeReclamation();
+  const { host, store, archive, cwd, checkout, repo, git, base, commit, worker, workspace, topicId } = await deliverForWorktreeReclamation();
   host.config.updateSettings({ planeWorktreeRetentionDays: 1 });
   const due = (await archive()) + RECLAIM_DAY;
   const stillExists = async () => {
-    await jobs.reclaimArchivedWorktrees(due);
+    await host.retention.run(due);
     expect(existsSync(cwd)).toBe(true);
   };
   git("update-ref", "refs/heads/main", base, commit);
@@ -2630,9 +2643,9 @@ it("preserves rewound targets, active sessions, Unity locks and uncommitted work
   git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "--allow-empty", "-qm", "target advanced");
   const advanced = git("rev-parse", "HEAD");
   store.updateTopic(topicId, { archivedAt: new Date(Date.now() - 2 * RECLAIM_DAY).toISOString() });
-  jobs.startWorktreeReclamation();
+  host.retention.start();
   try { await vi.waitFor(() => expect(existsSync(cwd)).toBe(false), waitOptions); }
-  finally { await jobs.stopWorktreeReclamation(); }
+  finally { await host.retention.stop(); }
   expect(existsSync(cwd)).toBe(false);
   expect(git("rev-parse", "HEAD")).toBe(advanced);
 }, 45_000);

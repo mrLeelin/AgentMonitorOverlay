@@ -2,6 +2,7 @@ import { DEFAULT_BOARD_REPLIES } from "@amo-studio/protocol";
 import { z } from "zod";
 import { HostError } from "../../core/shared.js";
 import { Feature } from "../../core/feature.js";
+import { workerItemIndex } from "./dispatch-facts.js";
 import { TeamBoardHost } from "./board.js";
 import { PlaneBotJobs } from "./plane-bot-jobs.js";
 import { PlaneBotAutoIntake } from "./plane-bot-auto-intake.js";
@@ -18,6 +19,7 @@ const replySchema = z.object({
 
 export class TeamTasksFeature extends Feature<"tasks" | "bots" | "orchestration" | "sessions" | "botLeads" | "topics" | "topicDocs" | "gorilla" | "attachments"> {
   get gorilla() { return this.f.gorilla.board; }
+  workerItemIndex(id: string, root: string) { return workerItemIndex(this.store, id, root); }
   readonly board = new TeamBoardHost(this.host, this.gorilla);
   readonly planeFeedback = new PlaneBotFeedback(this.host, this.board);
   readonly planeBots = new PlaneBotJobs(this.host, this.board, this.planeFeedback);

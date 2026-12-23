@@ -16,7 +16,7 @@ import { FakeServers } from "../../../runtime/codex/fake-servers.test-support.js
 import { queueMessagePurpose, startTurnPurpose } from "../../../runtime/message-purpose.js";
 import { HostService } from "../../../service.js";
 import { Store } from "../../../store/store.js";
-import { registerPlaneSelfTest } from "../../../store/plane-bot.js";
+import { registerIsolatedOrderTask } from "../../../store/work-order-identity.js";
 import { setTaskExecutionPermission } from "../../../store/task-execution-permission.js";
 import { canUseUnityEditorSlot } from "./unity-editor-slot.js";
 import { tasksRoutes } from "../../tasks/routes.js";
@@ -530,6 +530,34 @@ it("guards the original project and rechecks permissions, peers, and work purpos
   expect(() => slots.request(d.id, "acquire", undefined, prepared)).toThrow(/工作回合/);
 });
 
+it("drains an offered slot notification and blocks retry and acquire during shutdown", async () => {
+  const slots = host.editorSlots;
+  const a = worker(), b = worker();
+  let release!: () => void;
+  const pending = new Promise<void>(resolve => { release = resolve; });
+  const put = spy().mockImplementationOnce(async () => {
+    await pending;
+    throw new Error("late delivery failure");
+  });
+  slots.request(a.id, "acquire", undefined, prepared);
+  slots.request(b.id, "acquire", undefined, prepared);
+  status(b.id, "idle");
+  slots.request(a.id, "release");
+  try {
+    await vi.waitFor(() => expect(put).toHaveBeenCalledOnce());
+    const closed = vi.fn();
+    const done = slots.stop().then(closed);
+    expect(() => slots.retry("late")).toThrow(/正在关闭/);
+    expect(() => slots.request(a.id, "acquire", undefined, prepared)).toThrow(/正在关闭/);
+    await new Promise<void>(resolve => setImmediate(resolve));
+    expect(closed).not.toHaveBeenCalled();
+    release();
+    await done;
+    expect(closed).toHaveBeenCalledOnce();
+    expect(put).toHaveBeenCalledOnce();
+  } finally { release(); }
+});
+
 it("coordinates the nested project and its parent, wakes through the inbox and lets busy waiters keep working", async () => {
   const slots = host.editorSlots;
   const outer = join(root, "registered"), nested = join(outer, "registered");
@@ -605,7 +633,7 @@ it("rechecks the same original-directory grant for both editor and non-editor qu
   expect(canUseUnityEditorSlot(store, isolated.id)).toBe(true);
   const tool = amoToolsFor(host, { sessionId: isolated.id }).find(t => t.name === "unity_editor_slot");
   expect(tool).toBeDefined();
-  registerPlaneSelfTest(store, isolated.taskId!, "isolated-root", store.getWorkspace(workspaceId)!.path);
+  registerIsolatedOrderTask(store, isolated.taskId!, "isolated-root", store.getWorkspace(workspaceId)!.path);
   expect(canUseUnityEditorSlot(store, isolated.id)).toBe(false);
   expect(() => editor.request(isolated.id, "acquire", undefined, prepared)).toThrow(/原项目/);
   expect(() => build.request(isolated.id, "acquire")).toThrow(/原项目/);

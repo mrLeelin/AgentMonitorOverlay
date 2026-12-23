@@ -60,10 +60,12 @@ import { statsRoutes } from "./stats/routes.js";
 import { teamTasksRoutes } from "./teamtasks/routes.js";
 import { gorillaRoutes } from "./gorilla/routes.js";
 import { gorillaTools } from "./gorilla/mcp.js";
+import { unityTools } from "./unity/mcp.js";
 import { teamTasksTools } from "./teamtasks/mcp.js";
 import { dutyRoutes } from "./duty/routes.js";
 import { dutyTools } from "./duty/mcp.js";
 import { botsRoutes } from "./bots/routes.js";
+import { planeBotChatTools } from "./teamtasks/plane-bot-chat.js";
 import { botsTools } from "./bots/mcp.js";
 import { botLeadsRoutes } from "./botleads/routes.js";
 
@@ -116,9 +118,20 @@ export const FEATURES: readonly HostFeature[] = [
   { name: "maintenance", routes: maintenanceRoutes },
   { name: "devices", routes: deviceRoutes },
   { name: "stats", routes: statsRoutes },
+  { name: "unity", routes: () => [], tools: unityTools },
   { name: "teamtasks", routes: teamTasksRoutes, tools: teamTasksTools },
   { name: "gorilla", routes: gorillaRoutes, tools: gorillaTools },
   { name: "duty", routes: dutyRoutes, tools: dutyTools },
-  { name: "bots", routes: botsRoutes, tools: botsTools },
+  { name: "bots", routes: botsRoutes, tools: ctx => ctx.service.hasTeamPlatform ? [...botsTools(ctx), ...planeBotChatTools(ctx.service, ctx.caller)] : botsTools(ctx) },
   { name: "botleads", routes: botLeadsRoutes },
 ];
+
+export function featureInstalled(host: HostService, name: string): boolean {
+  if (name === "unity") return !!host.unity;
+  return host.hasTeamPlatform || name !== "gorilla" && name !== "teamtasks";
+}
+
+/** Both HTTP generations and MCP use the same set. Disabling a page is a separate preference. */
+export function installedFeatures(host: HostService): readonly HostFeature[] {
+  return FEATURES.filter(({ name }) => featureInstalled(host, name));
+}

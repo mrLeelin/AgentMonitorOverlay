@@ -1,3 +1,4 @@
+import { workbenchEntries, type WorkbenchEntry, type EntrySettings } from "../shell/entries.js";
 import { createContext, useContext, type ReactNode } from "react";
 import type { ExperimentalFeature, OptionalFeature } from "@amo-studio/protocol";
 
@@ -6,8 +7,14 @@ import type { ExperimentalFeature, OptionalFeature } from "@amo-studio/protocol"
 
 const Disabled = createContext<readonly OptionalFeature[]>([]);
 
-export function FeaturesProvider({ disabled, children }: { disabled: readonly OptionalFeature[] | undefined; children: ReactNode }) {
-  return <Disabled.Provider value={disabled ?? []}>{children}</Disabled.Provider>;
+const Entries = createContext<EntrySettings | null>(null);
+
+export function FeaturesProvider({ settings, disabled, children }: { settings: EntrySettings | null; disabled: readonly OptionalFeature[] | undefined; children: ReactNode }) {
+  return <Entries.Provider value={settings}><Disabled.Provider value={disabled ?? []}>{children}</Disabled.Provider></Entries.Provider>;
+}
+
+export function useWorkbenchEntry(name: WorkbenchEntry): boolean {
+  return workbenchEntries(useContext(Entries))[name];
 }
 
 /** Whether an optional feature is on. */

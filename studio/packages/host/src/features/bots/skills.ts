@@ -1,7 +1,7 @@
 import { realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
-import { BOT_SKILL_LIMIT, type BotSkillCatalog, type BotSkillChoice, type BotSkillRef, type ModelProfile, type Workspace } from "@amo-studio/protocol";
+import { isLocalRuntime, RUNTIME_LABELS, BOT_SKILL_LIMIT, type BotSkillCatalog, type BotSkillChoice, type BotSkillRef, type ModelProfile, type Workspace } from "@amo-studio/protocol";
 import { HostError } from "../../core/shared.js";
 import type { SessionRuntimeApi } from "../../runtime/runtime.js";
 import type { Store } from "../../store/store.js";
@@ -11,7 +11,7 @@ import { BOT_CONTEXT_GUIDANCE } from "./data.js";
 const SHARED_SKILLS_KEY = "bots.sharedSkills";
 const caseKey = (path: string) => process.platform === "win32" ? path.toLowerCase() : path;
 const key = (...parts: string[]) => JSON.stringify(parts);
-const runtimeLabel = { codex: "Codex", claude: "Claude Code", dsh: "DSH", antigravity: "Antigravity", pi: "Pi" } as Record<string, string>;
+const runtimeLabel = (id: string) => id === "claude" ? "Claude Code" : isLocalRuntime(id) && id !== "deepseek" ? RUNTIME_LABELS[id] : id;
 
 export function botSkillRefs(raw: unknown, shared = false): BotSkillRef[] {
   if (!Array.isArray(raw) || raw.length > BOT_SKILL_LIMIT) throw new HostError("bad_request", `最多可设置 ${BOT_SKILL_LIMIT} 个技能。`);
@@ -55,7 +55,7 @@ function pluginChoice(runtime: string, pluginId: string, skill: { name: string; 
   const pluginName = pluginId.split("@")[0]!;
   const prefix = `${pluginName}:`;
   const name = skill.name.startsWith(prefix) ? skill.name.slice(prefix.length) : skill.name;
-  return { id: key("plugin", runtime, pluginId, name), name, source: "plugin", label: `${pluginName} · ${runtimeLabel[runtime]}`,
+  return { id: key("plugin", runtime, pluginId, name), name, source: "plugin", label: `${pluginName} · ${runtimeLabel(runtime)}`,
     description: skill.description, path: skill.path, ...(unavailable ? { unavailable } : {}) };
 }
 
@@ -116,7 +116,7 @@ export async function readBotSkills(
       const isProject = skill.skillScope === "project" || (skill.skillScope === undefined && !!part);
       if ((isProject && !options.project) || skill.skillDisabled) continue;
       const id = isProject ? key("project", vendor, workspace.id, caseKey(part ?? path)) : key("global", vendor, caseKey(path));
-      skills.set(id, { id, name: skill.name, description: skill.description, path, source: isProject ? "project" : "global", label: runtimeLabel[vendor] ?? vendor });
+      skills.set(id, { id, name: skill.name, description: skill.description, path, source: isProject ? "project" : "global", label: runtimeLabel(vendor) });
     }
   }
   if (options.includeCache) {

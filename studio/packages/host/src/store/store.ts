@@ -7,6 +7,7 @@ import { collectSubtreeIds, sessionRoutingMention, ENDED_STATUSES, pruneLinks, r
 import { enqueueItem } from "./topic-memory.js";
 import { DocumentStore } from "./documents.js";
 import { ATTACHMENT_ID, str, strOrNull, toItem, toSession, toTask, toTopic, toWorkspace, type Row } from "./rows.js";
+import { purgeTaskOrders } from "./team-data.js";
 import { MIGRATIONS } from "./migrations.js";
 import { kvPrefixes, SESSION_ROUTING_PREFIX, MCP_SESSION_PREFIX, MCP_TOKEN_PREFIX, MESSAGE_PURPOSE_PREFIX, TASK_CAPABILITIES_PREFIX, TASK_PARTICIPATION_PREFIX, TASK_COMPLETION_ARCHIVE_PREFIX, TASK_EXECUTOR_PREFIX } from "./kv-keys.js";
 import { setTaskExecutionNetworkAccess } from "./task-execution-permission.js";
@@ -560,7 +561,7 @@ export class Store extends DocumentStore {
       // Forks point at their parents: one statement per owner set is checked at its end, so order does not matter.
       if (sessions.size) this.db.prepare(`DELETE FROM sessions WHERE id IN (${[...sessions].map(() => "?").join(", ")})`).run(...sessions);
       // A whole management subtree may go together, independent of parent/child insertion order.
-      each(tasks, "DELETE FROM plane_bot_jobs WHERE task_id = ? OR root_task_id = ?1");
+      purgeTaskOrders(this, tasks);
       if (tasks.size) this.db.prepare(`DELETE FROM tasks WHERE id IN (${[...tasks].map(() => "?").join(", ")})`).run(...tasks);
       each(topics, "DELETE FROM canvas_docs WHERE id = ?");
       each(topics, "DELETE FROM canvas_callouts WHERE topic_id = ?");

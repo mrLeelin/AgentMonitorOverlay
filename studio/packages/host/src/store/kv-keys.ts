@@ -1,5 +1,5 @@
-import { EDITOR_STATE, RESOURCE_HISTORY } from "./verification-keys.js";
-import { ORDER_RETENTION, ORDER_JOBS, ORDER_TREES, TEAM_BOARD, TEAM_CHAT } from "./work-order-keys.js";
+import { EDITOR_STATE, RESOURCE_HISTORY, UNITY_RETENTION, UNITY_REVIEWS } from "./verification-keys.js";
+import { TEAM_SETTINGS, ORDER_JOBS, ORDER_TREES, TEAM_BOARD, TEAM_CHAT } from "./work-order-keys.js";
 
 // Every key the Host keeps in the kv table (2026-11-04, 架构整理第 6 步: about 60 keys had no list, and the ones
 // per session were never deleted with the session). The features keep their own constants; kv-keys.test.ts reads the
@@ -81,8 +81,8 @@ export const KV_KEYS: readonly KvKey[] = [
   { key: "settings:network", scope: "global", owner: "runtime/network.ts", what: "模型后台的代理与连接方式" },
   { key: "settings:disabled-features", scope: "global", owner: "core/shared.ts", what: "设置 → 功能：关掉的功能" },
   { key: "settings:experimental-features", scope: "global", owner: "core/shared.ts", what: "设置 → 功能：打开的实验功能" },
-  { key: "settings:team-tasks-enabled", scope: "global", owner: "core/shared.ts", what: "设置 → 功能：团队任务的本机开关，首次使用按已有连接判断" },
-  ...ORDER_RETENTION,
+  ...TEAM_SETTINGS,
+  ...UNITY_RETENTION,
   { key: "settings:worktrees", scope: "global", owner: "features/worktrees/settings.ts", what: "工作树创建、分支命名与自动清理设置（含按项目覆盖）" },
   { key: "settings:archived-task-retention-days", scope: "global", owner: "features/datamgmt/service.ts", what: "已归档任务的自动清理期限" },
   { key: "data:pending-attachments", scope: "global", owner: "features/datamgmt/service.ts", what: "已删除归档中待核对引用的附件" },
@@ -152,6 +152,7 @@ export const KV_KEYS: readonly KvKey[] = [
   { key: SESSION_GIT_BASE_PREFIX, scope: "session", owner: "features/gitreview/session-changes.ts", what: "会话启动或切换工作树时的 Git HEAD 基线提交，用于对比自开始至今的净改动" },
   { key: "sessions.peer-queue", scope: "global", owner: "features/sessions/inbox.ts", what: "收件箱以前 session_send 的队列（启动时迁进收件箱，过一两个版本删）" },
   ...ORDER_JOBS,
+  ...UNITY_REVIEWS,
   ...EDITOR_STATE,
   ...RESOURCE_HISTORY,
   ...ORDER_TREES,

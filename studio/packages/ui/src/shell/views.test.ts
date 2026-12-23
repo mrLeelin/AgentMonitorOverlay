@@ -29,6 +29,14 @@ describe("workbench views", () => {
     { kind: "team", enabledBy: "teamTasksEnabled", render: () => null },
     { kind: "panorama", experimental: "panorama", render: () => null },
   ];
+  it("does not restore a missing platform even with a saved board switch", () => {
+    const settings = { teamTasksEnabled: true, modules: { teamPlatform: false, unity: true } };
+    const current = visibleViews(pages, settings);
+    expect(current.map(page => page.kind)).toEqual(["board", "bots"]);
+    expect(backTo({ kind: "team" }, current)).toEqual({ view: { kind: "board" }, label: "看板" });
+    expect(visibleViews(pages, { ...settings, modules: { teamPlatform: true, unity: false } }).map(page => page.kind)).toEqual(["board", "bots", "team"]);
+  });
+
   it("uses the same choices for navigation, restoring history and returning from a task", () => {
     const boot = visibleViews(pages, null);
     expect(boot.map(v => v.kind)).toEqual(["board", "bots"]);

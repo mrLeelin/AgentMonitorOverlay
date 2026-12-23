@@ -3,9 +3,10 @@ import { relative } from "node:path";
 import { inTurn, taskManagement, type PlaneOriginalReview, type PlaneOriginalReviewAction, type PlaneReviewEvidence, type Session, type TaskResult } from "@amo-studio/protocol";
 import type { FeatureHost } from "../../core/feature.js";
 import { HostError } from "../../core/shared.js";
-import { fixturePaths, integrateReview, isFixtureFile, localReviewEdits, prepareReviewCommit, pushReview, reviewBranch, reviewGit, reviewRef, reviewRoot, switchReview, integrationCommit } from "./plane-original-review-git.js";
+import { reviewBranch, reviewGit, reviewRef, reviewRoot } from "../gitreview/review-repository.js";
+import { fixturePaths, integrateReview, isFixtureFile, localReviewEdits, prepareReviewCommit, pushReview, switchReview, integrationCommit } from "./plane-original-review-git.js";
 import { freezePlaneSelfTest, type PlaneOriginalSelfTest, type PlaneSelfTestSpec } from "./plane-original-self-test.js";
-import { independentChanges, resolveUnityLayout } from "./plane-unity-layout.js";
+import { independentChanges, resolveUnityLayout } from "../unity/layout.js";
 
 const REVIEW_KEY = "plane-bot.original-review:";
 const conflict = (message: string) => new HostError("conflict", message);

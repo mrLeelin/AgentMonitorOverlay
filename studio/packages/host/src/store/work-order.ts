@@ -1,11 +1,12 @@
 import { GORILLA_SOURCE_PREFIX, type Id } from "@amo-studio/protocol";
 import { HostError } from "../core/shared.js";
-import { assertPlaneManagedBase, isPlaneBotWorker, planeManagedMemberVersion, planeManagedScope, planeSelfTestTask, usesPlaneLeadTree, usesPlaneSharedCheckout, usesPlaneSharedUnity, type PlaneManagedScope } from "./plane-bot.js";
+import { isOrderWorker, isolatedOrderTask } from "./work-order-identity.js";
+import { assertPlaneManagedBase, planeManagedMemberVersion, planeManagedScope, usesPlaneLeadTree, usesPlaneSharedCheckout, usesPlaneSharedUnity, type PlaneManagedScope } from "./plane-bot.js";
 import type { Store } from "./store.js";
 
 /** An order already owns its root during intake, before an approved plan exists. */
 export function isWorkOrderTask(store: Store, id: Id): boolean {
-  return isPlaneBotWorker(store, id) || !!store.db.prepare("SELECT 1 FROM plane_bot_jobs WHERE root_task_id = ?").get(id);
+  return isOrderWorker(store, id) || !!store.db.prepare("SELECT 1 FROM plane_bot_jobs WHERE root_task_id = ?").get(id);
 }
 
 /** Reopening and replacing the lead also apply to older jobs, before there was a board source filter. */
@@ -51,10 +52,16 @@ export function workOrder(store: Store, taskId: Id | null): WorkOrder | undefine
   return scope && new WorkOrder(store, scope);
 }
 
+export function isOrderWorktreeWorker(store: Store, taskId: Id | null): boolean {
+  if (!taskId || store.getTask(taskId)?.lead) return false;
+  const order = workOrder(store, taskId);
+  return !!order && (order.leadTree || order.sharedVerification);
+}
+
 /** An isolated verification task has a fixed directory even when it is outside the order's management tree. */
 export function orderDirectory(store: Store, taskId: Id | null) {
   const order = workOrder(store, taskId);
-  const isolated = planeSelfTestTask(store, taskId);
+  const isolated = isolatedOrderTask(store, taskId);
   return {
     order,
     isolated,
@@ -83,11 +90,14 @@ export function orderForMember(store: Store, managerId: Id | null, workspaceId: 
 export class WorkOrder {
   constructor(private readonly store: Store, readonly scope: PlaneManagedScope) {}
 
+  get jobId() { return this.scope.job_id; }
   get rootTaskId() { return this.scope.root_task_id; }
   get planHash() { return this.scope.plan_hash; }
   get workspaceId() { return this.scope.workspace_id; }
   get approvedAt() { return this.scope.approved_at; }
   get approved() { return !!this.approvedAt; }
+  get projectPath() { return this.scope.project_path; }
+  get usesWorktree() { return !!this.scope.use_worktree; }
   get baseCommit() { return this.scope.base_commit; }
   get originalDirectory() { return this.scope.use_worktree ? undefined : this.scope.project_path; }
   get sharedVerification() { return usesPlaneSharedUnity(this.store, this.scope); }
@@ -99,8 +109,12 @@ export class WorkOrder {
     assertPlaneManagedBase(this.store, this.scope);
   }
 
+  hasMember(taskId: Id): boolean {
+    return planeManagedMemberVersion(this.store, taskId) === this.planHash;
+  }
+
   assertCurrentMember(taskId: Id): void {
-    if (taskId !== this.rootTaskId && planeManagedMemberVersion(this.store, taskId) !== this.planHash) {
+    if (taskId !== this.rootTaskId && !this.hasMember(taskId)) {
       throw new HostError("conflict", "此任务属于旧版 工单计划，历史结果及工作树仍可查看。");
     }
   }

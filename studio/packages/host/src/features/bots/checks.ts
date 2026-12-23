@@ -21,6 +21,7 @@ export class BotChecks {
   constructor(private host: FeatureHost<"attachments" | "bots" | "gitReview" | "orchestration">) {}
   private get store() { return this.host.store; }
   private active = new Set<string>();
+  private stopped = false;
   private timers = new Map<string, NodeJS.Timeout>();
   private scanning = new Set<string>();
   private dirty = new Set<string>();
@@ -201,8 +202,13 @@ export class BotChecks {
       this.schedule(taskId);
     }
   }
+  shutdown() {
+    this.stopped = true;
+    for (const timer of this.timers.values()) clearTimeout(timer);
+    this.timers.clear();
+  }
   private schedule(taskId: string) {
-    if (this.timers.has(taskId)) return;
+    if (this.stopped || this.timers.has(taskId)) return;
     const timer = setTimeout(() => {
       this.timers.delete(taskId);
       if (this.store.db.isOpen) void this.scan(taskId).catch(err => this.host.log("Bot check failed: " + String(err)));

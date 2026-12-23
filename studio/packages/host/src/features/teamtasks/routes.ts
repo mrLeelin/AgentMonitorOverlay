@@ -46,6 +46,20 @@ export function teamTasksRoutes(service: HostService): Route[] {
     route("POST /api/team-board/local/:id/bot/retry", ({ params }) => bots.retry(params.id)),
     route("POST /api/team-board/local/:id/bot/check", ({ params, body }) => bots.check(params.id, obj(body).resultId)),
     route("POST /api/team-board/local/:id/bot/original-review", ({ params, body }) => bots.originalReview(params.id, obj(body) as PlaneOriginalReviewAction)),
+    ...(service.unity ? unityRoutes(service) : []),
+    route("GET /api/team-board/local/:id/bot/review-files/:resultId", ({ params, query }) => bots.reviewFiles(params.id, params.resultId, query.get("workspace"))),
+    route("GET /api/team-board/local/references", () => board.localReferences()),
+    route("GET /api/team-board/local/:id/reference", ({ params }) => board.reference(params.id)),
+    route("DELETE /api/team-board/local/:id/reference", ({ params }) => board.detach(params.id)),
+  ].map((entry) => ({ ...entry, handle: (context) => {
+    service.requireTeamTasks();
+    return entry.handle(context);
+  } }));
+}
+
+function unityRoutes(service: HostService): Route[] {
+  const bots = service.teamTasks.planeBots;
+  return [
     route("POST /api/team-board/local/:id/bot/unity-review", ({ params, body }) => bots.unityReview(params.id, obj(body) as PlaneUnityReviewInput)),
     route("POST /api/team-board/local/:id/bot/unity-review/:runId/record", async ({ params }) => {
       service.requireTeamTasks();
@@ -59,12 +73,5 @@ export function teamTasksRoutes(service: HostService): Route[] {
       const media = bots.unityReviews.media(params.id, params.runId, params.kind);
       return new FileReply(media.path, params.kind === "video" ? "video/mp4" : "text/plain; charset=utf-8", { rangeSize: media.size, fresh: true });
     }, { queryToken: true }),
-    route("GET /api/team-board/local/:id/bot/review-files/:resultId", ({ params, query }) => bots.reviewFiles(params.id, params.resultId, query.get("workspace"))),
-    route("GET /api/team-board/local/references", () => board.localReferences()),
-    route("GET /api/team-board/local/:id/reference", ({ params }) => board.reference(params.id)),
-    route("DELETE /api/team-board/local/:id/reference", ({ params }) => board.detach(params.id)),
-  ].map((entry) => ({ ...entry, handle: (context) => {
-    service.requireTeamTasks();
-    return entry.handle(context);
-  } }));
+  ];
 }

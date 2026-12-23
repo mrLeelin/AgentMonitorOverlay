@@ -3,17 +3,30 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ModelProfile, Session, Task, TerminalAttach, Workspace } from "@amo-studio/protocol";
+import type { ModelProfile, Session, StudioSettings, Task, TerminalAttach, Workspace } from "@amo-studio/protocol";
 import { listenInStudioRange, removeTempDir } from "@amo-studio/testkit";
 import { HostAlreadyRunningError, hostPaths, readHostInfo, startHost, type RunningHost, type StartHostOptions } from "./host-process.js";
+import { EventEmitter } from "node:events";
+import * as resident from "./http/resident.js";
+import { SessionRelay } from "./relay/client.js";
 import { HostPortInUseError } from "./http/server.js";
 import { FakeServers } from "./runtime/codex/fake-servers.test-support.js";
 import { StaticCredentialReader } from "./runtime/credentials.js";
-import { TERMINAL_TOKEN_ENV } from "./service.js";
+import { HostService, TERMINAL_TOKEN_ENV } from "./service.js";
 import { MIGRATIONS } from "./store/migrations.js";
+import { BotLeadStore } from "./store/bot-leads.js";
 import { StoreTooNewError } from "./store/store.js";
 import { RecordingTerminalLauncher } from "./terminal/launcher.js";
+import * as signatures from "./restart-signature.js";
+import { initialBusiness, prepareBusiness } from "./http/business.js";
+import { CodexRuntime } from "./runtime/codex/codex-runtime.js";
+import { reviewCheckouts, REVIEW_RUNS_KEY } from "./store/review-checkouts.js";
 import { businessServices } from "./restart-signature.js";
+import { amoToolsFor } from "./mcp/tools.js";
+import { GorillaFeature } from "./features/gorilla/service.js";
+import { verificationGuides } from "./core/verification-guides.js";
+import { sessionWorktreeInstructions } from "./features/worktrees/registry.js";
+import { installedFeatures } from "./features/index.js";
 import { TeamBoardPoller } from "./features/teamtasks/team-board-poller.js";
 import { ClaudeRuntime } from "./runtime/claude/claude-runtime.js";
 
@@ -31,7 +44,7 @@ const running: RunningHost[] = [];
 
 async function boot(extra: Partial<StartHostOptions> = {}) {
   servers = new FakeServers(PROFILES);
-  const host = await startHost({ dataDir, port: 0, profiles: PROFILES, servers: Object.assign(servers, { stopAll: () => servers.close() }), launcher, ...extra });
+  const host = await startHost({ dataDir, port: 0, profiles: PROFILES, credentials: new StaticCredentialReader({}), servers: Object.assign(servers, { stopAll: () => servers.close() }), launcher, ...extra });
   running.push(host);
   return host;
 }
@@ -60,6 +73,259 @@ async function call<T>(host: RunningHost, method: string, path: string, body?: u
 }
 
 describe("Host process", () => {
+  it.each([
+    { teamPlatform: true, unity: true },
+    { teamPlatform: true, unity: false },
+    { teamPlatform: false, unity: true },
+    { teamPlatform: false, unity: false },
+  ])("isolates platform and engine services (teamPlatform=$teamPlatform, unity=$unity)", async ({ teamPlatform, unity }) => {
+    const host = await boot({ teamPlatform, unity });
+    const { service } = host;
+    const path = join(root, "ws");
+    for (const dir of ["Assets", "ProjectSettings", "Packages"]) mkdirSync(join(path, dir));
+    writeFileSync(join(path, "ProjectSettings", "ProjectVersion.txt"), "m_EditorVersion: 2022.3.0f1");
+    writeFileSync(join(path, "Packages", "manifest.json"), "{}");
+    const ws = await call<Workspace>(host, "POST", "/api/workspaces", { path });
+    const { task, session } = await call<{ task: Task; session: Session }>(host, "POST", "/api/tasks", {
+      workspaceId: ws.id, firstSession: { profileId: "p-ds", options: { permission: "workspace-write" } },
+    });
+    expect(service.hasTeamPlatform).toBe(teamPlatform);
+    const settings = await call<StudioSettings>(host, "GET", "/api/settings");
+    expect(settings.modules).toEqual({ teamPlatform, unity });
+    expect("planeWorktreeRetentionDays" in settings).toBe(teamPlatform);
+    expect("unityFrameRetentionDays" in settings).toBe(unity);
+    const update = await call<StudioSettings>(host, "PUT", "/api/settings", { modules: { teamPlatform: !teamPlatform, unity: !unity }, shellHelp: false });
+    expect(update.modules).toEqual(settings.modules);
+    if (!teamPlatform) {
+      expect(() => service.config.updateSettings({ teamTasksEnabled: false, shellHelp: true })).toThrow(/未装配/);
+      expect(() => service.config.updateSettings({ planeWorktreeRetentionDays: 7 })).toThrow(/未装配/);
+    }
+    if (!unity) expect(() => service.config.updateSettings({ unityFrameRetentionDays: 14, shellHelp: true })).toThrow(/未装配/);
+    expect(service.config.settings().shellHelp).toBe(false);
+    expect(!!service.unity).toBe(unity);
+    expect(!!service.unity?.orders).toBe(unity && teamPlatform);
+    expect(service.tasks.resourceQueues.map(q => q.provider)).toEqual(unity ? ["unity-editor"] : []);
+    expect(verificationGuides(service.store, session.id).map(([id]) => id)).toEqual(unity ? ["unity-editor"] : []);
+    expect(sessionWorktreeInstructions(service.store, task.id, path).includes("Unity")).toBe(unity);
+    const tools = amoToolsFor(service, { sessionId: session.id }).map(tool => tool.name);
+    expect(tools.filter(t => t === "unity_editor_slot")).toHaveLength(unity ? 1 : 0);
+    expect(tools.filter(t => t === "team_unity_verification")).toHaveLength(unity && process.platform === "win32" ? 1 : 0);
+    expect(tools).toContain("session_start");
+    const routes = installedFeatures(service).flatMap(f => f.routes(service));
+    expect(routes.some(r => r.path.includes("unity-review"))).toBe(unity && teamPlatform);
+    if (!unity) {
+      expect(() => service.editorSlots).toThrow(/未装配/);
+      expect(() => service.sessions.inbox.validateProducerMessage({ id: "i-unity-editor-slot-previous", type: "user",
+        sessionId: session.id, seq: 1, text: "旧唤醒", createdAt: new Date().toISOString() })).toThrow(/未装配/);
+    }
+    const peer = await service.sessions.startPeer(session.id, { text: "核对完成条件", permission: "read-only" });
+    expect(peer.taskId).toBe(task.id);
+    expect(peer.options.permission).toBe("read-only");
+    expect(service.orchestration.workflow(task.id).results).toEqual([]);
+  });
+
+  it("keeps existing platform rows and optional settings across a local-only restart and reattachment", async () => {
+    const full = await boot();
+    const { store } = full.service;
+    const workspace = store.addWorkspace({ name: "isolated", path: join(root, "ws") });
+    const task = store.createTask({ title: "linked", workspaceId: workspace.id });
+    store.db.prepare("INSERT INTO local_gorilla_board_links (task_id, project_id, item_id, project_name, item_key, title) VALUES (?, 'project', 'item', 'group', 'key', 'source')").run(task.id);
+    store.db.prepare("INSERT INTO plane_bot_jobs (id, request_id, source, viewer_id, item_id, bot_id, workspace_id, prompt, item_data, task_id) VALUES ('job', 'req', 'previous', 'viewer', 'item', 'bot', ?, '', '{}', ?)").run(workspace.id, task.id);
+    full.service.config.updateSettings({ teamTasksEnabled: false, planeWorktreeRetentionDays: 14, unityFrameRetentionDays: 90 });
+    const snapshot = (service: HostService) => ({
+      migrations: service.store.db.prepare("SELECT * FROM schema_migrations ORDER BY version").all(),
+      links: service.store.db.prepare("SELECT * FROM local_gorilla_board_links").all(),
+      orders: service.store.db.prepare("SELECT * FROM plane_bot_jobs").all(),
+      settings: service.store.db.prepare("SELECT * FROM kv WHERE key IN ('settings:team-tasks-enabled', 'settings:plane-worktree-retention-days', 'settings:unity-frame-retention-days') ORDER BY key").all(),
+    });
+    const expected = snapshot(full.service);
+    expect(expected.settings).toHaveLength(3);
+    await full.shutdown();
+    const local = await boot({ teamPlatform: false, unity: false });
+    expect(local.service.config.settings()).not.toHaveProperty("planeWorktreeRetentionDays");
+    expect(local.service.config.settings()).not.toHaveProperty("unityFrameRetentionDays");
+    local.service.config.updateSettings({ shellHelp: false });
+    await local.service.retention.run(Date.now() + 100 * 86_400_000);
+    expect(snapshot(local.service)).toEqual(expected);
+    await local.shutdown();
+    const restored = await boot();
+    expect(restored.service.config.settings()).toMatchObject({ teamTasksEnabled: false, planeWorktreeRetentionDays: 14, unityFrameRetentionDays: 90, shellHelp: false });
+    expect(snapshot(restored.service)).toEqual(expected);
+    expect(restored.service.store.db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
+  });
+
+  it("retains imported links without an order row until the platform is attached", async () => {
+    const { service } = await boot({ teamPlatform: false });
+    const { store, data } = service;
+    const workspace = store.addWorkspace({ name: "isolated", path: join(root, "ws") });
+    const makeTask = (title: string) => {
+      const task = store.createTask({ workspaceId: workspace.id, title });
+      return store.updateTask(task.id, { archivedAt: "2025-10-01T00:00:00.000Z" });
+    };
+    const a = makeTask("import"), b = makeTask("source"), c = makeTask("gorilla"), d = makeTask("pending"), plain = makeTask("local");
+    store.db.prepare("INSERT INTO local_team_tickets (task_id, server, ticket_id) VALUES (?, 'legacy', 'old')").run(a.id);
+    store.db.prepare("INSERT INTO local_team_board_links (task_id, server, account, ticket_id) VALUES (?, 'legacy', 'account', 'old')").run(b.id);
+    store.db.prepare("INSERT INTO local_gorilla_board_links VALUES (?, 'project', 'item', 'group', 'key', 'source')").run(c.id);
+    store.db.prepare("INSERT INTO gorilla_board_dispatches VALUES ('project', 'item', ?, 'robot', 'term', 1, 'group', 'key', 'source', 0)").run(d.id);
+    for (const task of [a, b, c, d]) {
+      expect(() => data.preview("task", task.id)).toThrow(/装配团队工单/);
+      expect(() => data.purge("task", task.id)).toThrow(/装配团队工单/);
+    }
+    expect(() => data.batch([plain, d].map(t => ({ kind: "task", id: t.id })), true)).toThrow(/装配团队工单/);
+    expect(store.getTask(plain.id)).toBeDefined();
+    data.setRetention(1);
+    expect(data.cleanupExpiredTasks()).toEqual([plain.id]);
+    for (const task of [a, b, c, d]) expect(store.getTask(task.id)).toBeDefined();
+  });
+
+  it("holds shared deliveries and their archived topics when only the platform is installed", async () => {
+    const { service } = await boot({ unity: false });
+    const { store } = service;
+    const ws = store.addWorkspace({ path: join(root, "ws"), name: "legacy" });
+    const topic = store.createTopic({ title: "shared" });
+    const lead = store.createTask({ title: "previous", workspaceId: ws.id, topicId: topic.id, lead: true });
+    const at = new Date().toISOString();
+    store.db.prepare(`INSERT INTO plane_bot_jobs (id, request_id, source, viewer_id, item_id, bot_id, workspace_id, prompt, item_data, root_task_id, approved_plan_hash, approved_at, use_worktree)
+      VALUES ('order', 'req', 'fixture', 'viewer', 'item', 'bot', ?, '', '{}', ?, 'v1', ?, 1)`).run(ws.id, lead.id, at);
+    store.db.prepare(`INSERT INTO plane_bot_approvals (job_id, plan_hash, operation_id, plan, base_commit, workspace_id, project_path, target, approved_at)
+      VALUES ('order', 'v1', 'approve', '{}', 'base', ?, ?, '{}', ?)`).run(ws.id, ws.path, at);
+    store.setKv("plane-bot.shared-unity:" + lead.id, "2");
+    expect(service.platformUnavailable(lead.id)).toBe(true);
+    const jobs = service.teamTasks.planeBots;
+    expect(() => jobs.unityReviews).toThrow(/未装配/);
+    await expect(jobs.retry(lead.id)).rejects.toThrow(/装配 Unity/);
+    expect(store.db.prepare("SELECT * FROM plane_bot_writebacks").all()).toEqual([]);
+    store.updateTopic(topic.id, { archivedAt: at });
+    await expect(service.topics.unarchiveTopic(topic.id)).rejects.toThrow(/装配 Unity/);
+    expect(store.getTopic(topic.id)?.archivedAt).toBe(at);
+    store.updateTask(lead.id, { archivedAt: at });
+    store.db.prepare("UPDATE plane_bot_jobs SET topic_id = ?, manual_intake = 1 WHERE id = 'order'").run(topic.id);
+    store.setKv("settings:plane-worktree-retention-days", "7");
+    const inspect = vi.spyOn(jobs, "worktreeReclamation");
+    const reclaim = vi.spyOn(service.taskPlans.worktrees, "reclaimPlaneExecution");
+    await service.retention.run(Date.now() + 30 * 86_400_000);
+    expect(inspect).not.toHaveBeenCalled();
+    expect(reclaim).not.toHaveBeenCalled();
+    expect(store.getKv(REVIEW_RUNS_KEY)).toBeUndefined();
+  });
+
+  it("keeps retained order trees, archived topics and pending starts dormant without the platform", async () => {
+    const reconnect = vi.spyOn(CodexRuntime.prototype, "reconnectPlaneWorktreeSessions");
+    try {
+      const { service } = await boot({ teamPlatform: false });
+      expect(reconnect).not.toHaveBeenCalled();
+      const { store } = service;
+      const ws = store.addWorkspace({ path: join(root, "ws"), name: "local" });
+      const topic = store.createTopic({ title: "legacy" });
+      const task = store.createTask({ workspaceId: ws.id, title: "held", topicId: topic.id });
+      store.db.prepare("INSERT INTO plane_bot_jobs (id, request_id, source, viewer_id, item_id, bot_id, workspace_id, prompt, item_data, task_id) VALUES ('job', 'req', 'legacy', 'viewer', 'item', 'bot', ?, '', '{}', ?)").run(ws.id, task.id);
+      const pending = JSON.stringify({ [task.id]: { taskId: task.id, planId: "plan", managerTaskId: null, dependsOn: [], profileId: "p-ds", text: "pending" } });
+      store.setKv("taskplans.pending-starts", pending);
+      const prepare = vi.spyOn(service.taskPlans.worktrees, "prepare");
+      await service.taskPlans.startReady();
+      expect(prepare).not.toHaveBeenCalled();
+      expect(store.getKv("taskplans.pending-starts")?.value).toBe(pending);
+      expect(store.getTask(task.id)?.column).toBe("todo");
+      expect(store.listSessions({ taskId: task.id })).toEqual([]);
+      const lead = store.createTask({ workspaceId: ws.id, title: "held lead", topicId: topic.id, lead: true });
+      const bot = service.bots.save({ name: "主控", purpose: "核对", memory: "", workspaceId: ws.id, profileId: "p-ds", enabled: true });
+      const records = new BotLeadStore(store);
+      const initial = records.appoint(lead.id, bot.id, { name: bot.name, purpose: bot.purpose, profileId: "p-ds", runtime: "codex", options: { permission: "read-only" } }, { kind: "manual" }, "", "pending-order");
+      store.db.prepare("UPDATE plane_bot_jobs SET root_task_id = ?").run(lead.id);
+      const allocation = vi.spyOn(service.taskPlans.worktrees, "prepareLead");
+      await service.botLeads.flush();
+      expect(allocation).not.toHaveBeenCalled();
+      expect(() => service.botLeads.control(lead.id, { operationId: "resume", action: "resume", expectedTerm: initial })).toThrow(/装配团队工单/);
+      await expect(service.botLeads.holders.request(task.id, { operationId: "switch", botId: bot.id })).rejects.toThrow(/装配团队工单/);
+      expect(() => service.botLeads.holders.cancel(task.id, { operationId: "switch" })).toThrow(/装配团队工单/);
+      const ensure = vi.spyOn(service.topics, "ensureLeadTopic");
+      service.botLeads.repairLegacyTrees();
+      expect(ensure).not.toHaveBeenCalled();
+      store.putRelay({ id: "pending-order-relay", fromSessionId: "old", fromTaskId: lead.id, toTaskId: task.id,
+        state: "pending", text: "保留", createdAt: new Date().toISOString(), decidedAt: null });
+      const deliver = vi.spyOn(service.relays, "deliver");
+      service.relays.watch();
+      expect(deliver).not.toHaveBeenCalled();
+      await expect(service.relays.deliver("pending-order-relay")).rejects.toThrow(/装配团队工单/);
+      expect(store.getRelay("pending-order-relay")?.state).toBe("pending");
+      expect(records.currentTerm(lead.id)).toEqual(initial);
+      expect(store.listSessions({ taskId: lead.id })).toEqual([]);
+      const at = new Date().toISOString();
+      store.updateTopic(topic.id, { archivedAt: at });
+      await expect(service.topics.unarchiveTopic(topic.id)).rejects.toThrow(/装配团队工单/);
+      expect(store.getTopic(topic.id)?.archivedAt).toBe(at);
+      store.setKv(REVIEW_RUNS_KEY, JSON.stringify([{ taskId: task.id, path: ws.path, key: "old", item: "item" }]));
+      expect(reviewCheckouts(store)).toMatchObject([{ checkout: join(dataDir, "plane-unity", "old", "worktree"), taskId: task.id, busy: true }]);
+    } finally { reconnect.mockRestore(); }
+  });
+
+  it("ignores changes to uninstalled routes when reloading business code", async () => {
+    const { service } = await boot({ teamPlatform: false });
+    const modules = { "features/teamtasks/routes.js": "a", "features/gorilla/routes.js": "b" };
+    const previous = initialBusiness(service, { signature: "old", modules });
+    const build = vi.spyOn(signatures, "businessBuild").mockReturnValue({ signature: "new", modules: { "features/teamtasks/routes.js": "aa", "features/gorilla/routes.js": "bb" } });
+    try {
+      const next = await prepareBusiness(service, previous, "new");
+      expect(next.routes).toEqual(previous.routes);
+      expect(next.routes.map(fn => fn.name)).not.toContain("teamTasksRoutes");
+      expect(next.routes.map(fn => fn.name)).not.toContain("gorillaRoutes");
+      await expect(prepareBusiness(service, previous, "unknown")).rejects.toThrow(/不兼容/);
+    } finally { build.mockRestore(); }
+  });
+
+  it("runs local tasks, sessions and peer collaboration without installing the team platform", async () => {
+    const poller = vi.spyOn(TeamBoardPoller.prototype, "start");
+    const chat = vi.spyOn(GorillaFeature.prototype, "start");
+    try {
+      const host = await boot({ teamPlatform: false });
+      const { service } = host;
+      expect(service.hasTeamPlatform).toBe(false);
+      expect(() => service.teamTasks).toThrow(/未装配/);
+      expect(() => service.gorilla).toThrow(/未装配/);
+      expect(() => service.config.updateSettings({ teamTasksEnabled: true })).toThrow(/未装配/);
+      expect(service.teamTasksEnabled()).toBe(false);
+      expect(installedFeatures(service).map(f => f.name)).not.toContain("teamtasks");
+      for (const path of ["/api/team-board/gorilla/status", "/api/team-board/gorilla/links"]) {
+        await expect(call(host, "GET", path)).rejects.toThrow(/404/);
+      }
+      const ws = await call<Workspace>(host, "POST", "/api/workspaces", { path: join(root, "ws") });
+      const { task, session } = await call<{ task: Task; session: Session }>(host, "POST", "/api/tasks", { workspaceId: ws.id, firstSession: { profileId: "p-ds" } });
+      const tools = amoToolsFor(service, { sessionId: session.id }).map(t => t.name);
+      expect(tools).toContain("session_start");
+      expect(tools.filter(name => name.startsWith("team_"))).toEqual([]);
+      expect(amoToolsFor(service, { sessionId: session.id }, true).map(t => t.name)).not.toContain("team_bot_orders");
+      const peer = await service.sessions.startPeer(session.id, { text: "核对任务", permission: "read-only" });
+      expect(service.store.getSession(peer.id)).toMatchObject({ taskId: task.id, options: { permission: "read-only" } });
+      await expect(call(host, "GET", "/api/tasks/" + task.id + "/workflow")).resolves.toMatchObject({ results: [] });
+      expect(service.originalTaskContext(task.id)).toBe("");
+      const inbox = service.sessions.inbox;
+      expect(inbox.canAutoDispatch(session.id)).toBe(true);
+      for (const prefix of ["i-gorilla-mention-", "plane-bot-continuation:", "plane-bot-lead-dispatch:", "plane-bot-lead-summary:", "plane-bot-lead-recovery:"]) {
+        expect(() => inbox.validateProducerMessage({ id: prefix + "unverified", sessionId: session.id, type: "user", text: "旧消息", seq: 1, createdAt: new Date().toISOString() })).toThrow(/核实/);
+      }
+      service.store.db.prepare("INSERT INTO plane_bot_jobs (id, request_id, source, viewer_id, item_id, bot_id, workspace_id, prompt, item_data, root_task_id) VALUES ('job', 'req', 'old', 'viewer', 'item', 'bot', ?, '', '{}', ?)").run(ws.id, task.id);
+      expect(inbox.canAutoDispatch(session.id)).toBe(false);
+      expect(() => service.orchestration.reviewByUser(task.id, "old", false, "退回")).toThrow(/装配团队工单/);
+      const allocation = vi.spyOn(service.tasks, "prepareWorktree");
+      await expect(service.tasks.addSession(task.id, { profileId: "p-ds" })).rejects.toThrow(/装配团队工单/);
+      expect(allocation).not.toHaveBeenCalled();
+      const historical = service.store.createTask({ title: "旧工单", workspaceId: ws.id });
+      service.store.updateTask(historical.id, { archivedAt: "2025-10-01T00:00:00.000Z" });
+      service.store.db.prepare("UPDATE plane_bot_jobs SET task_id = ?").run(historical.id);
+      service.data.setRetention(1);
+      expect(service.data.cleanupExpiredTasks()).not.toContain(historical.id);
+      expect(() => service.data.purge("task", historical.id)).toThrow(/装配团队工单/);
+      await expect(service.tasks.unarchiveTask(historical.id)).rejects.toThrow(/装配团队工单/);
+      expect(service.store.getTask(historical.id)?.archivedAt).toBe("2025-10-01T00:00:00.000Z");
+      expect(() => inbox.validateProducerMessage({ id: "pending", sessionId: session.id, type: "user", text: "旧工单", seq: 1, createdAt: new Date().toISOString() })).toThrow(/未装配/);
+      expect(poller).not.toHaveBeenCalled();
+      expect(chat).not.toHaveBeenCalled();
+    } finally {
+      poller.mockRestore();
+      chat.mockRestore();
+    }
+  });
+
   it("rechecks a local profile's credentials on refresh without changing other runtimes", async () => {
     const credentials = new StaticCredentialReader({});
     const host = await boot({ credentials, profiles: [...PROFILES, { id: "direct", runtime: "deepseek", credentialId: "direct-fixture", provider: null, label: "直连", model: null }] });
@@ -137,6 +403,165 @@ describe("Host process", () => {
     }
     const retry = await boot(options);
     expect(readHostInfo(dataDir)?.url).toBe(retry.info.url);
+  });
+
+  it.each([true, false])("stops owned timers and observers exactly once, leaves external listeners installed (platform=%s)", async teamPlatform => {
+    const host = await boot({ teamPlatform, unity: teamPlatform });
+    const { service } = host;
+    const external = vi.fn();
+    service.on("event", external);
+    const before = service.listenerCount("event");
+    service.startWorkflows();
+    service.startBackground();
+    service.startMaintenance();
+    expect(service.listenerCount("event")).toBe(before);
+    const worktrees = vi.spyOn(service.worktrees, "stopAutoCleanup");
+    const leads = vi.spyOn(service.botLeads, "stop");
+    const recovery = vi.spyOn(service.orchestration.recovery, "stop");
+    const slots = service.unity && vi.spyOn(service.editorSlots, "stop");
+    const reviews = service.unity && vi.spyOn(service.unity.reviews, "stop");
+    const end = host.shutdown();
+    expect(host.shutdown()).toBe(end);
+    expect(worktrees).toHaveBeenCalledOnce();
+    expect(recovery).toHaveBeenCalledOnce();
+    expect(leads).toHaveBeenCalledOnce();
+    if (slots && reviews) {
+      expect(slots).toHaveBeenCalledOnce();
+      expect(reviews).toHaveBeenCalledOnce();
+    }
+    await end;
+    expect(service.listeners("event")).toEqual([external]);
+    expect(() => service.startBackground()).toThrow(/正在关闭/);
+    expect(() => service.startWorkflows()).toThrow(/正在关闭/);
+    expect(service.store.db.isOpen).toBe(false);
+    service.off("event", external);
+  });
+
+  it.each(["remove", "queueRemoval"] as const)("waits for manual %s inspection and refuses new removals on shutdown", async action => {
+    const host = await boot();
+    const { worktrees, store } = host.service;
+    let release!: () => void;
+    const pending = new Promise<void>(resolve => { release = resolve; });
+    const inspect = vi.spyOn(worktrees as unknown as { inspect(): Promise<never[]> }, "inspect").mockImplementation(async () => {
+      await pending;
+      expect(store.db.isOpen).toBe(true);
+      return [];
+    });
+    const remove = () => worktrees[action]("1".repeat(64), { head: "a".repeat(40) });
+    const first = expect(remove()).rejects.toThrow(/正在关闭/);
+    try {
+      expect(inspect).toHaveBeenCalledOnce();
+      const end = host.shutdown();
+      await expect(remove()).rejects.toThrow(/正在关闭/);
+      await new Promise<void>(resolve => setImmediate(resolve));
+      expect(store.db.isOpen).toBe(true);
+      expect(inspect).toHaveBeenCalledOnce();
+      release();
+      await Promise.all([first, end]);
+      expect(store.db.isOpen).toBe(false);
+    } finally { release(); inspect.mockRestore(); }
+  });
+
+  it("waits for the board poller when startup fails before maintenance", async () => {
+    const failure = new Error("workflow init failed");
+    const watch = vi.spyOn(HostService.prototype, "startWorkflows").mockImplementationOnce(() => { throw failure; });
+    const start = vi.spyOn(TeamBoardPoller.prototype, "start");
+    let release!: () => void;
+    const pending = new Promise<void>(resolve => { release = resolve; });
+    const close = vi.spyOn(TeamBoardPoller.prototype, "shutdown").mockReturnValueOnce(pending);
+    const result = expect(boot()).rejects.toBe(failure);
+    try {
+      await vi.waitFor(() => expect(close).toHaveBeenCalledOnce());
+      expect(start).not.toHaveBeenCalled();
+      expect(existsSync(hostPaths(dataDir).lock)).toBe(true);
+      release();
+      await result;
+      expect(existsSync(hostPaths(dataDir).lock)).toBe(false);
+    } finally { release(); start.mockRestore(); watch.mockRestore(); close.mockRestore(); }
+  });
+
+  it("drains the in-flight platform pass before closing storage and skips the next pass", async () => {
+    const host = await boot();
+    const { service } = host;
+    const { poller } = service.teamTasks;
+    let release!: () => void;
+    const pending = new Promise<void>(resolve => { release = resolve; });
+    let entered = false;
+    const next = vi.fn(async () => {});
+    poller.add("hold", async () => { entered = true; await pending; });
+    poller.add("next", next);
+    service.config.updateSettings({ teamTasksEnabled: true });
+    const checking = poller.poke();
+    try {
+      await vi.waitFor(() => expect(entered).toBe(true));
+      const end = host.shutdown();
+      await Promise.resolve();
+      expect(service.store.db.isOpen).toBe(true);
+      expect(poller.running).toBe(false);
+      release();
+      await Promise.all([checking, end]);
+      expect(next).not.toHaveBeenCalled();
+      expect(service.store.db.isOpen).toBe(false);
+    } finally { release(); }
+  });
+
+  it("unblocks an offline relay before waiting for a workflow on failed attachment", async () => {
+    const socket = Object.assign(new EventEmitter(), { close: vi.fn() });
+    // The fake transport deliberately never emits close. Use the real online gate and disconnect.
+    const relay: SessionRelay = Reflect.construct(SessionRelay, [{}, { pid: 1 }, socket]);
+    const failure = new Error("serve failed before online");
+    const open = vi.spyOn(SessionRelay, "open").mockResolvedValueOnce(relay);
+    const stop = vi.spyOn(relay, "stopAll");
+    const waiting = relay.ensure("p-ds").then(() => "attached", () => "released");
+    const serve = vi.spyOn(relay, "serve").mockRejectedValueOnce(failure);
+    const close = vi.fn(async () => {});
+    const listen = vi.spyOn(resident, "startResidentServer").mockImplementationOnce(async ({ service }) => {
+      const stopPlans = service.taskPlans.stop.bind(service.taskPlans);
+      vi.spyOn(service.taskPlans, "stop").mockImplementation(() => {
+        stopPlans();
+        return waiting.then(() => undefined);
+      });
+      return { hostPid: 1, runtimePort: 0, url: "http://127.0.0.1", port: 0, close, canDetach: () => false };
+    });
+    try {
+      await expect(startHost({ dataDir, port: 0, profiles: PROFILES, credentials: new StaticCredentialReader({}),
+        separateHost: true, restartSignature: "fixture", launcher })).rejects.toBe(failure);
+      expect(await waiting).toBe("released");
+      expect(socket.close).toHaveBeenCalledOnce();
+      expect(stop).not.toHaveBeenCalled();
+      expect(close).toHaveBeenCalledOnce();
+      expect(existsSync(hostPaths(dataDir).lock)).toBe(false);
+    } finally {
+      listen.mockRestore(); serve.mockRestore(); stop.mockRestore(); open.mockRestore();
+    }
+  });
+
+  it("detaches this Host from injected servers and clients without removing their own listeners", async () => {
+    const injected = new FakeServers(PROFILES);
+    const external = vi.fn();
+    injected.on("ready", external);
+    const { client } = await injected.ensure("p-ds");
+    const incoming = vi.fn();
+    client.on("notification", incoming);
+    const observed = () => (["notification", "request", "close"] as const).map(event => client.listenerCount(event));
+    const before = observed();
+    try {
+      const host = await boot({ servers: injected, teamPlatform: false });
+      injected.emit("ready", injected.handles.get("p-ds")!);
+      expect(observed()).toEqual(before.map(n => n + 1));
+      expect(injected.listenerCount("ready")).toBe(2);
+      await host.shutdown({ keepServers: true });
+      expect(injected.listeners("ready")).toEqual([external]);
+      expect(observed()).toEqual(before);
+      expect(client.listeners("notification")).toContain(incoming);
+      expect(client.isOpen).toBe(true);
+      const fail = vi.spyOn(HostService.prototype, "startWorkflows").mockImplementationOnce(() => { throw new Error("start failed"); });
+      try { await expect(boot({ servers: injected })).rejects.toThrow("start failed"); }
+      finally { fail.mockRestore(); }
+      expect(injected.listeners("ready")).toEqual([external]);
+      expect(observed()).toEqual(before);
+      expect(client.isOpen).toBe(true);
+    } finally { await injected.close(); }
   });
 
   it("shares shutdown and continues cleanup after a failed adapter close", async () => {

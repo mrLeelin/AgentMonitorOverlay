@@ -2,10 +2,11 @@ import { appendFileSync, mkdtempSync, mkdirSync, readFileSync, rmSync, unlinkSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
-import { independentChanges, resolveUnityLayout } from "./plane-unity-layout.js";
+import { independentChanges, resolveUnityLayout } from "../unity/layout.js";
 import { unitySnapshotInputs } from "../unity/project.js";
 import { testTreeSnapshot, unityEditorPresent } from "../taskplans/worktrees.js";
-import { fixturePaths, integrateReview, isFixtureFile, localReviewEdits, prepareReviewCommit, pushReview, reviewBranch, reviewGit, reviewRef, switchReview, integrationCommit } from "./plane-original-review-git.js";
+import { reviewBranch, reviewGit, reviewRef } from "../gitreview/review-repository.js";
+import { fixturePaths, integrateReview, isFixtureFile, localReviewEdits, prepareReviewCommit, pushReview, switchReview, integrationCommit } from "./plane-original-review-git.js";
 
 const testTreeVersion = (cwd: string) => testTreeSnapshot(cwd, unitySnapshotInputs)?.version;
 const scratch: string[] = [];

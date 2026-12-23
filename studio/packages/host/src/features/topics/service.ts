@@ -93,6 +93,9 @@ export class TopicsFeature extends Feature<"tasks"> {
   async unarchiveTopic(id: Id): Promise<{ topic: Topic; tasks: Task[] }> {
     const current = this.requireTopic(id);
     if (!current.archivedAt) return { topic: current, tasks: [] };
+    if (!this.host.hasTeamPlatform || !this.host.unity) {
+      for (const task of this.store.listTasks()) if (task.topicId === id) this.host.assertPlatformAvailable(task.id);
+    }
     const since = current.archivedAt;
     const pending = this.store.listTasks().filter((x) => x.topicId === id && x.archivedAt && x.archivedAt >= since);
     this.f.tasks.checkTopicRestore(id, new Set(pending.map((task) => task.id)));

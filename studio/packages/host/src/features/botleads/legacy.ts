@@ -48,7 +48,7 @@ export class LegacyLeadTrees extends Feature<"canvases" | "topics"> {
 
   repair(): void {
     for (const root of this.store.listTasks()) {
-      if (!root.lead || root.leadMode === "local" || root.managerTaskId || root.remote || root.archivedAt || this.issue(root)) continue;
+      if (this.host.platformUnavailable(root.id) || !root.lead || root.leadMode === "local" || root.managerTaskId || root.remote || root.archivedAt || this.issue(root)) continue;
       if (root.column === "done" && !this.members(root.id).some((task) => task.lead && task.column !== "done")) continue;
       this.host.transaction(() => {
         const topic = this.f.topics.ensureLeadTopic(root.id, root.topicId ? undefined : this.title(root));

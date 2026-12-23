@@ -43,6 +43,8 @@ import { acquireLock, EVENTS_KEPT, hostPaths, loadOrCreateToken, pidAlive, write
 export { HostAlreadyRunningError, hostPaths, readHostInfo, type HostInfo } from "./host-files.js";
 
 export interface StartHostOptions {
+  teamPlatform?: boolean;
+  unity?: boolean;
   businessBuild?: BusinessBuild;
   /** The Studio executable owns a resident Runtime. Embedded Reviewer and library users stay inline. */
   separateHost?: boolean;
@@ -113,12 +115,15 @@ export async function startHost(options: StartHostOptions): Promise<RunningHost>
   let pruning: NodeJS.Timeout | undefined;
   let http: HostServer | undefined;
   let manager: CodexServerManager | SessionRelay | undefined;
-  let claude: ClaudeRuntime | undefined;
-  let dsh: DshRuntime | undefined;
-  let pi: PiRuntime | undefined;
-  let antigravity: AntigravityRuntime | undefined;
-  let deepseek: DeepSeekRuntime | undefined;
+  // Register ownership at construction time, including adapters created before a later factory fails.
+  // Codex stays under the separate server/relay ownership rules below.
+  const adapters: Array<{ closeAll(): Promise<void> }> = [];
+  function own<T extends SessionRuntimeApi & { closeAll(): Promise<void> }>(adapter: T): T {
+    adapters.push(adapter);
+    return adapter;
+  }
   let started: HostService | undefined;
+  let observers: CodexRuntime | RuntimeRouter | undefined;
   let published = false;
   let delayedStats: NodeJS.Timeout | undefined;
   let stopped = false;
@@ -131,28 +136,20 @@ export async function startHost(options: StartHostOptions): Promise<RunningHost>
     // Stop producers before the first await, including failures after HTTP bind and before startup returns.
     const errors: unknown[] = [];
     const stop = (work: () => void) => { try { work(); } catch (error) { errors.push(error); } };
-    if (started) {
-      const service = started;
-      stop(() => service.devices.stop());
-      stop(() => service.data.stop());
-      stop(() => service.duty.stop());
-      stop(() => service.topicMemory.stop());
-      stop(() => service.gorilla.stop());
-      stop(() => service.taskPlans.stop());
-      stop(() => service.teamTasks.planeBots.stopRecoveryRetries());
-      stop(() => service.teamTasks.poller.stop());
-    }
+    // A failed serve can leave startup jobs waiting for the relay to come online.
+    // End the attachment before draining them, without stopping any existing servers.
+    const failedRelay = failedStart && manager instanceof SessionRelay ? manager : undefined;
+    const ending = started?.stopWorkflows();
+    if (failedRelay) stop(() => failedRelay.disconnect());
     const drain = async (work: () => void | Promise<void> | undefined) => {
       try { await work(); } catch (error) { errors.push(error); }
     };
-    await drain(() => started?.teamTasks.planeBots.stopWorktreeReclamation());
-    await drain(() => http?.close());
-    for (const adapter of [claude, dsh, pi, antigravity, deepseek]) {
-      if (adapter) await drain(() => adapter.closeAll());
-    }
+    await Promise.all([drain(() => ending), drain(() => http?.close())]);
+    if (!started) await drain(() => observers?.detachObservers());
+    for (const adapter of adapters) await drain(() => adapter.closeAll());
     await drain(() => {
       // A failed attachment must not terminate an existing relay or take ownership of injected servers.
-      if (failedStart && manager instanceof SessionRelay) return manager.disconnect();
+      if (failedRelay) return;
       const servers = manager ?? (failedStart ? undefined : options.servers);
       if (keepServers) return servers?.detachAll?.();
       return servers?.stopAll?.();
@@ -253,6 +250,7 @@ export async function startHost(options: StartHostOptions): Promise<RunningHost>
         }
       },
     });
+    observers = codex;
     // Managed Claude sessions keep their transcripts in Studio's own config dir, unless the person chose the local login
     // (设置 → 模型): then sessions started with it use their Claude Code login and ~/.claude.
     const localClaudeHome = options.localClaudeHome ?? localClaudeHomeOf(options.claudeBaseEnv ?? process.env);
@@ -263,62 +261,69 @@ export async function startHost(options: StartHostOptions): Promise<RunningHost>
       ...(options.claudeAccountsDir ? { root: options.claudeAccountsDir } : {}),
       ...(options.claudeBaseEnv ? { baseEnv: options.claudeBaseEnv } : {}),
     });
-    claude = new ClaudeRuntime({
-      store,
-      profiles,
-      providers: channels.claudeProviders,
-      credentials,
-      claudeHome: paths.claudeHome,
-      ...(options.claudeBaseEnv ? { baseEnv: options.claudeBaseEnv } : {}),
-      // Only an explicit dir is passed down: otherwise the CLI is left to find ~/.claude (and ~/.claude.json) itself.
-      ...(options.localClaudeHome ? { localClaudeHome: options.localClaudeHome } : {}),
-      accounts: claudeAccounts,
-      mcp: { launch: (target, native): McpLaunch => service.mcp.launch(target, native), noteStatus: (sessionId, list): void => service.mcp.noteStatus(sessionId, list) },
-      mcpTools: (sessionId) => amoToolsFor(service, { sessionId }),
-      roleInstructions: (sessionId): ReturnType<typeof roleCardDelivery> => roleCardDelivery(service, sessionId),
-      amoInstructions: (): string => amoInstructions(service),
-    });
-    dsh = new DshRuntime({
-      store,
-      profiles,
-      credentials,
-      providers: channels.dshProviders,
-      dir: paths.dsh,
-      mcp: () => mcp,
-      mcpServers: { launch: (target, native): McpLaunch => service.mcp.launch(target, native) },
-      identities,
-      ...(options.dshAgent ? { agent: options.dshAgent } : {}),
-      ...(options.dshEnv ? { env: options.dshEnv } : {}),
-      ...(options.dshFolderAccess !== undefined ? { folderAccess: options.dshFolderAccess } : {}),
-      ...(options.dshFolderScanMs !== undefined ? { folderScanEveryMs: options.dshFolderScanMs } : {}),
-      ...(options.dshAutoQuietMs !== undefined ? { autoQuietMs: options.dshAutoQuietMs } : {}),
-      ...(options.stopGraceMs !== undefined ? { stopGraceMs: options.stopGraceMs } : {}),
-      ...(options.dshAutoStallMs !== undefined ? { autoStallMs: options.dshAutoStallMs } : {}),
-    });
-    pi = new PiRuntime(store, profiles, {
-      dir: join(options.dataDir, "pi"),
-      mcp: () => mcp,
-      identities,
-      mcpServers: { launch: (target, native): McpLaunch => service.mcp.launch(target, native) },
-      ...options.pi,
-    });
-    antigravity = new AntigravityRuntime({
-      store,
-      profiles,
-      dir: join(options.dataDir, "antigravity"),
-      mcp: () => mcp,
-      identities,
-      mcpServers: { launch: (target, native): McpLaunch => service.mcp.launch(target, native) },
-      leadMcpToolAllowed: (sessionId, name): boolean => amoToolsFor(service, { sessionId }).some((tool) => tool.name === name && (tool.readOnly || tool.autoApprove)),
-      ...(options.stopGraceMs !== undefined ? { stopGraceMs: options.stopGraceMs } : {}),
-      ...options.antigravity,
-    });
-    deepseek = new DeepSeekRuntime(store, profiles, { credentials, ...(options.deepseekClient ? { client: options.deepseekClient } : {}), tools: (id): ReturnType<typeof amoToolsFor> => amoToolsFor(service, { sessionId: id }), instructions: (id): string => `${amoInstructions(service)}\n\n${roleCard(service, id)}`, skills: { ...(options.codexEnv?.CODEX_HOME ? { codexHome: options.codexEnv.CODEX_HOME } : {}), claudeHome: localClaudeHome } });
-    const local: Record<LocalRuntime, SessionRuntimeApi> = { codex, claude, dsh, deepseek, pi, antigravity };
+    const local = {
+      codex,
+      claude: own(new ClaudeRuntime({
+        teamPlatform: options.teamPlatform,
+        store,
+        profiles,
+        providers: channels.claudeProviders,
+        credentials,
+        claudeHome: paths.claudeHome,
+        ...(options.claudeBaseEnv ? { baseEnv: options.claudeBaseEnv } : {}),
+        // Only an explicit dir is passed down: otherwise the CLI is left to find ~/.claude (and ~/.claude.json) itself.
+        ...(options.localClaudeHome ? { localClaudeHome: options.localClaudeHome } : {}),
+        accounts: claudeAccounts,
+        mcp: { launch: (target, native): McpLaunch => service.mcp.launch(target, native), noteStatus: (sessionId, list): void => service.mcp.noteStatus(sessionId, list) },
+        mcpTools: (sessionId): ReturnType<typeof amoToolsFor> => amoToolsFor(service, { sessionId }),
+        roleInstructions: (sessionId): ReturnType<typeof roleCardDelivery> => roleCardDelivery(service, sessionId),
+        amoInstructions: (): string => amoInstructions(service),
+      })),
+      dsh: own(new DshRuntime({
+        store,
+        profiles,
+        credentials,
+        providers: channels.dshProviders,
+        dir: paths.dsh,
+        mcp: () => mcp,
+        mcpServers: { launch: (target, native): McpLaunch => service.mcp.launch(target, native) },
+        identities,
+        ...(options.dshAgent ? { agent: options.dshAgent } : {}),
+        ...(options.dshEnv ? { env: options.dshEnv } : {}),
+        ...(options.dshFolderAccess !== undefined ? { folderAccess: options.dshFolderAccess } : {}),
+        ...(options.dshFolderScanMs !== undefined ? { folderScanEveryMs: options.dshFolderScanMs } : {}),
+        ...(options.dshAutoQuietMs !== undefined ? { autoQuietMs: options.dshAutoQuietMs } : {}),
+        ...(options.stopGraceMs !== undefined ? { stopGraceMs: options.stopGraceMs } : {}),
+        ...(options.dshAutoStallMs !== undefined ? { autoStallMs: options.dshAutoStallMs } : {}),
+      })),
+      pi: own(new PiRuntime(store, profiles, {
+        dir: join(options.dataDir, "pi"),
+        mcp: () => mcp,
+        identities,
+        mcpServers: { launch: (target, native): McpLaunch => service.mcp.launch(target, native) },
+        ...options.pi,
+      })),
+      antigravity: own(new AntigravityRuntime({
+        store,
+        profiles,
+        dir: join(options.dataDir, "antigravity"),
+        mcp: () => mcp,
+        identities,
+        mcpServers: { launch: (target, native): McpLaunch => service.mcp.launch(target, native) },
+        leadMcpToolAllowed: (sessionId, name): boolean => amoToolsFor(service, { sessionId }).some((tool) => tool.name === name && (tool.readOnly || tool.autoApprove)),
+        ...(options.stopGraceMs !== undefined ? { stopGraceMs: options.stopGraceMs } : {}),
+        ...options.antigravity,
+      })),
+      deepseek: own(new DeepSeekRuntime(store, profiles, { credentials, ...(options.deepseekClient ? { client: options.deepseekClient } : {}), tools: (id): ReturnType<typeof amoToolsFor> => amoToolsFor(service, { sessionId: id }), instructions: (id): string => `${amoInstructions(service)}\n\n${roleCard(service, id)}`, skills: { ...(options.codexEnv?.CODEX_HOME ? { codexHome: options.codexEnv.CODEX_HOME } : {}), claudeHome: localClaudeHome } })),
+    } satisfies Record<LocalRuntime, SessionRuntimeApi>;
+    const { claude, dsh } = local;
     const runtime = new RuntimeRouter(store, profiles, local);
+    observers = runtime;
     const liveStore = store;
-    const service = new HostService(store, runtime, profiles, {
+    const service: HostService = new HostService(store, runtime, profiles, {
       deferWorkflows: true,
+      unity: options.unity,
+      teamPlatform: options.teamPlatform,
       launcher: options.launcher ?? new WindowsTerminalLauncher(),
       credentials,
       localClaudeHome,
@@ -407,7 +412,7 @@ export async function startHost(options: StartHostOptions): Promise<RunningHost>
     http = resident ?? await startHostServer(serverOptions);
     mcp = { url: resident ? `http://127.0.0.1:${resident.runtimePort}/mcp` : `${http.url}/mcp`, token: mcpToken };
     // Restored inbox rows check their Gorilla connection before the first dispatch.
-    service.gorilla.start();
+    service.connectPlatform();
     // Subscribe to completions before replay. SessionRelay.ensure waits for serve's
     // receipt so recovering Plane jobs cannot send to a partially attached daemon.
     service.startWorkflows();
@@ -415,10 +420,9 @@ export async function startHost(options: StartHostOptions): Promise<RunningHost>
       await relay.serve(resident.runtimePort);
       codex.publishStreamingText();
     }
-    void codex.reconnectPlaneWorktreeSessions();
+    if (service.hasTeamPlatform) void codex.reconnectPlaneWorktreeSessions(session => !service.platformUnavailable(session.taskId, session.id));
     // 值守 (2026-10-31): its clock runs in every Host; without items it does nothing.
-    service.duty.start();
-    service.topicMemory.start();
+    service.startBackground();
     const info: HostInfo = {
       ...(relay ? { relay: RELAY_VERSION, relayPid: relay.endpoint.pid } : {}),
       url: http.url, port: http.port, pid: resident?.hostPid ?? process.pid, startedAt: new Date().toISOString(),
@@ -459,9 +463,7 @@ export async function startHost(options: StartHostOptions): Promise<RunningHost>
         return closing ??= close(false, keepServers);
       },
     };
-    service.data.start();
-    service.teamTasks.poller.start();
-    service.teamTasks.planeBots.startWorktreeReclamation();
+    service.startMaintenance();
     return self;
   } catch (err) {
     try { await (closing ??= close(true, false)); }

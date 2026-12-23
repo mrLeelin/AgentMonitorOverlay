@@ -2,6 +2,7 @@ import { existsSync, readdirSync, unlinkSync } from "node:fs";
 import { setImmediate } from "node:timers/promises";
 import { join } from "node:path";
 import { collectSubtreeIds, isCommon, managementRoot, type ArchiveRetention, type ArchivedEntry, type DataKind, type Id, type PurgeBatchSummary, type PurgeSummary, type Session, type Task } from "@amo-studio/protocol";
+import { hasTeamTaskData } from "../../store/team-data.js";
 import { HostError } from "../../core/shared.js";
 import { Feature } from "../../core/feature.js";
 
@@ -262,6 +263,10 @@ export class DataFeature extends Feature<"attachments" | "projects"> {
   }
 
   private checkNothingLive(set: PurgeSet, sessions: readonly Session[], tasks: readonly Task[]): void {
+    if (set.taskIds.some(id => this.host.platformUnavailable(id) || !this.host.hasTeamPlatform && hasTeamTaskData(this.store, id)) ||
+        set.sessionIds.some(id => this.host.platformUnavailable(null, id))) {
+      throw new HostError("conflict", "请在装配团队工单及对应验收工具的工作台检查归属后再清理。");
+    }
     const deletedTasks = new Set(set.taskIds);
     const retained = tasks.find((task) => !deletedTasks.has(task.id) && task.managerTaskId && deletedTasks.has(task.managerTaskId));
     if (retained) throw new HostError("conflict", `任务「${retained.title || retained.id}」仍归要删除的主控管理，请先转交或解除归属（含已归档任务）`);

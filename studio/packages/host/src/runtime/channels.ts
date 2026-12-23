@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { AMO_CHANNEL_KEYS, CHANNEL_ICON_MAX_BYTES, CHANNEL_MODELS_MAX, CODEX_OVERRIDE_EFFORTS, DEEPSEEK_MESSAGES_URL, type BalanceConfig, type BalanceTemplate, type ChannelInput, type ChannelKind, type CodexModelOverride, type ModelChannel, type ModelOption, type ModelProfile, type VisionFallback } from "@amo-studio/protocol";
+import { channelRuntime, isChannelKind, usesClaudeCode, AMO_CHANNEL_KEYS, CHANNEL_ICON_MAX_BYTES, CHANNEL_MODELS_MAX, CODEX_OVERRIDE_EFFORTS, DEEPSEEK_MESSAGES_URL, type BalanceConfig, type BalanceTemplate, type ChannelInput, type ChannelKind, type CodexModelOverride, type ModelChannel, type ModelOption, type ModelProfile, type VisionFallback } from "@amo-studio/protocol";
 import type { ClaudeProviderDef } from "./claude/claude-env.js";
 import { CLAUDE_BUILTIN_MODELS, CLAUDE_EFFORTS } from "./choices.js";
 import type { CredentialReader, CredentialStore } from "./credentials.js";
@@ -57,7 +57,6 @@ const accessId = (id: string) => `channel-${id.slice(3)}-access`;
 const codexProviderId = (id: string) => `amo-${id}`;
 const isChannelId = (id: string) => /^ch-[0-9a-f]{8}$/.test(id);
 const builtinIconKey = (id: string) => `profileIcon:${id}`;
-const usesClaudeCode = (kind: ChannelKind) => kind === "claude" || kind === "antigravity";
 
 /** Keep user-selected channel art small and raster-only so it is safe to render directly in the UI. */
 function channelIcon(value: unknown): string | undefined {
@@ -226,7 +225,7 @@ export class ChannelRegistry {
 
   create(input: ChannelInput): ModelChannel {
     const kind = input.kind;
-    if (kind !== "claude" && kind !== "codex" && kind !== "dsh" && kind !== "antigravity") throw new ChannelError("bad_request", "渠道类型不受支持");
+    if (!isChannelKind(kind)) throw new ChannelError("bad_request", "渠道类型不受支持");
     let id: string;
     do id = `ch-${randomBytes(4).toString("hex")}`;
     while (this.profiles.some((p) => p.id === id));
@@ -376,7 +375,7 @@ export class ChannelRegistry {
     if (!raw) return [];
     try {
       const list = JSON.parse(raw) as unknown;
-      return Array.isArray(list) ? (list as StoredChannel[]).filter((c) => c && isChannelId(c.id) && (c.kind === "claude" || c.kind === "codex" || c.kind === "dsh" || c.kind === "antigravity")) : [];
+      return Array.isArray(list) ? (list as StoredChannel[]).filter((c) => c && isChannelId(c.id) && isChannelKind(c.kind)) : [];
     } catch {
       return [];
     }
@@ -499,19 +498,20 @@ export class ChannelRegistry {
     });
     for (const c of channels) {
       const credentialId = c.keyFrom ?? keyId(c.id);
+      const runtime = channelRuntime(c.kind);
       const flags = { custom: true, ...(c.icon ? { icon: c.icon } : {}), ...(hidden.has(c.id) ? { hidden: true } : {}), ...(c.balance ? { balance: true } : {}) };
-      if (c.kind === "codex") {
+      if (runtime === "codex") {
         const provider = codexProviderId(c.id);
         codexProviders[provider] = { name: c.label, baseUrl: c.baseUrl, wireApi: "responses", envKey: `AMO_${c.id.toUpperCase().replace(/[^A-Z0-9]/g, "_")}_KEY` };
-        next.push({ id: c.id, label: c.label, runtime: "codex", provider, model: c.model, credentialId, ...(c.models?.length ? { upstreamModels: c.models } : {}), ...(c.codexOverrides ? { codexOverrides: c.codexOverrides } : {}), ...flags });
-      } else if (c.kind === "dsh") {
+        next.push({ id: c.id, label: c.label, runtime, provider, model: c.model, credentialId, ...(c.models?.length ? { upstreamModels: c.models } : {}), ...(c.codexOverrides ? { codexOverrides: c.codexOverrides } : {}), ...flags });
+      } else if (runtime === "dsh") {
         // DSH talks to the channel's address with its key. Its models: the site's own names when the channel lists
         // them (DSH gets them as its catalog), else DSH's built-in ones; both as `deepseek-official/<name>`.
         const models = c.models ?? [];
         dshProviders[c.id] = { baseUrl: c.baseUrl, ...(models.length ? { models } : {}), ...(c.visionFallback ? { visionFallback: c.visionFallback } : {}) };
         const first = c.model ?? models[0];
         const model = first ? dshRouteModel(first) : null;
-        next.push({ id: c.id, label: c.label, runtime: "dsh", provider: c.id, model, credentialId, ...flags });
+        next.push({ id: c.id, label: c.label, runtime, provider: c.id, model, credentialId, ...flags });
       } else {
         // Third-party Antigravity endpoints use the Anthropic-compatible API through Claude Code, not local agy ACP.
         claudeProviders[c.id] = {
@@ -520,7 +520,7 @@ export class ChannelRegistry {
           ...(c.model ? { models: channelModels(c.model) } : {}),
           ...(c.smallModel ? { env: { ANTHROPIC_DEFAULT_HAIKU_MODEL: c.smallModel } } : {}),
         };
-        next.push({ id: c.id, label: c.label, runtime: "claude", provider: c.id, model: c.model, credentialId, ...flags });
+        next.push({ id: c.id, label: c.label, runtime, provider: c.id, model: c.model, credentialId, ...flags });
       }
     }
     const marked = next.map((p) => {

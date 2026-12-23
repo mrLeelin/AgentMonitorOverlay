@@ -1,3 +1,4 @@
+import { workOrder } from "../../store/work-order.js";
 import { enforceRequired } from "../bots/task-brief.js";
 import type { TaskAcceptanceCheck } from "@amo-studio/protocol";
 import { createHash, randomUUID } from "node:crypto";
@@ -12,7 +13,7 @@ import { BOT_COMMISSION_PREFIX, TASK_PARTICIPATION_PREFIX } from "../../store/kv
 import { taskDispatchRoute } from "../../store/task-dispatch-route.js";
 import { executionOwner } from "../../store/execution-owner.js";
 import { isManagedPeer } from "../../store/task-execution-permission.js";
-import { assertPlaneManagedBase, inPlaneBotWorktree, isPlaneBotWorker, planeBotWorkspaceId, planeManagedMemberVersion, planeManagedScope, usesPlaneSharedCheckout, usesPlaneSharedTree } from "../../store/plane-bot.js";
+import { inOrderWorktree, isOrderWorker, orderWorkerWorkspaceId } from "../../store/work-order-identity.js";
 import { currentMessagePurpose, keepsAcceptance } from "../../runtime/message-purpose.js";
 import { assertReviewChecks, carryPendingChecks, parseAcceptanceChecks } from "./acceptance-checks.js";
 import { parseTestScope, setTaskOwnership, taskOwnership } from "../../store/task-ownership.js";
@@ -109,9 +110,9 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
 
   private deliveryTree(taskId: Id, tasks: readonly Task[] = this.store.listTasks()) {
     const tree = taskManagement(tasks, taskId, DELIVERY_TREE);
-    const scope = planeManagedScope(this.store, taskId);
+    const scope = workOrder(this.store, taskId);
     if (!scope) return tree;
-    const current = (task: Task) => !task.completionArchived || planeManagedMemberVersion(this.store, task.id) === scope.plan_hash;
+    const current = (task: Task) => !task.completionArchived || scope.hasMember(task.id);
     return { ...tree, descendants: tree.descendants.filter(current), direct: tree.direct.filter(current) };
   }
 
@@ -297,8 +298,8 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
   private acceptedCurrent(task: Task, result: TaskResult, latestId: Id | undefined): boolean {
     const filedForReview = task.column === "review" && result.reviewedBy === "user" && this.humanReviewable(task);
     if (result.planePlanHash) {
-      const scope = planeManagedScope(this.store, task.id);
-      if (!scope?.approved_at || result.planePlanHash !== scope.plan_hash) return false;
+      const scope = workOrder(this.store, task.id);
+      if (!scope?.approvedAt || result.planePlanHash !== scope.planHash) return false;
     }
     return (task.column === "done" || filedForReview) && result.state === "accepted" && latestId === result.id && result.managerTaskId === (task.managerTaskId ?? null) && this.f.sharedContext.isResultCurrent(task.id, result);
   }
@@ -340,11 +341,11 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
   }
 
   private assertCurrentPlaneWorkers(task: Task, result: TaskResult): void {
-    const scope = planeManagedScope(this.store, task.id);
-    if (!scope?.approved_at) throw new HostError("conflict", "猩球工单没有当前批准的执行计划。");
-    const current = this.planeWorkerEvidence(task, scope.plan_hash, !!scope.use_worktree);
+    const scope = workOrder(this.store, task.id);
+    if (!scope?.approvedAt) throw new HostError("conflict", "猩球工单没有当前批准的执行计划。");
+    const current = this.planeWorkerEvidence(task, scope.planHash, !!scope.usesWorktree);
     const worktrees = result.worktrees ?? [];
-    if (task.id === scope.root_task_id && usesPlaneSharedTree(this.store, scope)) {
+    if (task.id === scope.rootTaskId && scope.sharedTree) {
       if (worktrees.length === 1 && JSON.stringify(result.planeWorkerResultIds) === JSON.stringify(this.planeWorkerResultIds(current))) return;
       throw new HostError("conflict", "共享执行树的下级交付已换版，请重新汇总本轮改动。");
     }
@@ -456,14 +457,14 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
   private humanReviewable(task: Task): boolean {
     return !task.managerTaskId && (task.lead
       ? managementRoot(this.store.listTasks(), task.id)?.id === task.id
-      : isPlaneBotWorker(this.store, task.id) || independentBotReview(task));
+      : isOrderWorker(this.store, task.id) || independentBotReview(task));
   }
 
   private own(sessionId: Id, allowPlaneWorker = false): { session: Session; task: Task } {
     const session = this.requireSession(sessionId);
     if (isManagedPeer(this.store, session)) throw new HostError("read_only", "协作会话只回报发起者，由执行主会话统一提问和交付。");
     const task = session.taskId ? this.requireTask(session.taskId) : null;
-    if (allowPlaneWorker && task && independentBotWork(task) && task.commissionedReviewDisabled && !isPlaneBotWorker(this.store, task.id)) {
+    if (allowPlaneWorker && task && independentBotWork(task) && task.commissionedReviewDisabled && !isOrderWorker(this.store, task.id)) {
       throw new HostError("conflict", "这张任务已关闭交付与验收，请直接在对话中回复成果和验证情况。");
     }
     if (!task || task.archivedAt || task.remote || session.archivedAt || session.kind === "sub" || session.writer === "archived" || (!managementRoot(this.store.listTasks(), task.id) && !(allowPlaneWorker && this.humanReviewable(task)))) throw new HostError("bad_request", "此操作需要有效管理树中的本地任务会话。");
@@ -528,8 +529,8 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
 
   private ready(task: Task, localLead = false): Id[] {
     const { descendants, direct } = this.deliveryTree(task.id);
-    const plane = descendants.length && planeManagedScope(this.store, task.id);
-    const shared = !!plane && usesPlaneSharedCheckout(this.store, plane);
+    const plane = descendants.length && workOrder(this.store, task.id);
+    const shared = !!plane && plane.sharedCheckout;
     const included: Id[] = [];
     const unfinished = descendants.filter((t) => {
       const result = this.results(t.id).at(-1);
@@ -588,6 +589,7 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
   }
 
   submit(sessionId: Id, summaryIn: unknown, verificationIn: unknown, input?: SubmissionInput): TaskResult {
+    this.host.assertPlatformAvailable(null, sessionId);
     const { session, task } = this.own(sessionId, true);
     if (session.holderRetired || task.holderSwitch) throw new HostError("conflict", "当前会话已经交接或正在更换负责人，请由现任执行者交付。");
     const term = this.managementSession(session, task);
@@ -627,10 +629,10 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
         const pending = this.pendingPeer(source, assistantReportIds);
         if (pending) throw new HostError("conflict", pending);
       }
-      const planeWorkspace = planeBotWorkspaceId(this.store, current.id);
-      if (planeWorkspace && !inPlaneBotWorktree(source, current.id, planeWorkspace)) throw new HostError("conflict", "请在执行任务的独立工作树会话中提交交付。");
-      const plane = planeManagedScope(this.store, current.id);
-      if (plane) assertPlaneManagedBase(this.store, plane);
+      const planeWorkspace = orderWorkerWorkspaceId(this.store, current.id);
+      if (planeWorkspace && !inOrderWorktree(source, current.id, planeWorkspace)) throw new HostError("conflict", "请在执行任务的独立工作树会话中提交交付。");
+      const plane = workOrder(this.store, current.id);
+      if (plane) plane.assertBase();
       // A later accepted revision of a child must never silently replace what this lead reviewed.
       // Team jobs keep their plan hash and worktree evidence contract.
       const localLead = !!current.lead && !plane && (!!current.managerTaskId || !!this.f.tasks.deliveryMode(current, currentTerm));
@@ -638,18 +640,18 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
       const included = this.ready(current, localLead);
       if (input?.worktrees !== undefined && !this.verifyWorktrees) throw new HostError("conflict", "当前 Host 没有工作树证据核验能力。");
       const checkedWorktrees = this.verifyWorktrees?.(current, source, input?.worktrees);
-      const workers = plane && current.lead ? this.planeWorkerEvidence(current, plane.plan_hash, !!plane.use_worktree) : undefined;
-      const sharedRoot = plane && current.id === plane.root_task_id && usesPlaneSharedTree(this.store, plane);
+      const workers = plane && current.lead ? this.planeWorkerEvidence(current, plane.planHash, !!plane.usesWorktree) : undefined;
+      const sharedRoot = plane && current.id === plane.rootTaskId && plane.sharedTree;
       const snapshot = sharedRoot && workers?.[0] ? this.captureSharedPlaneDelivery?.({ ...workers[0], title: "工单共享执行树" }) : undefined;
       if (sharedRoot && !snapshot) throw new HostError("conflict", "找不到可冻结的工单共享执行树。");
       const workerIds = sharedRoot ? this.planeWorkerResultIds(workers ?? []) : undefined;
       const worktrees = snapshot ? [snapshot] : workers ?? checkedWorktrees;
-      if (plane && current.lead) this.assertPlaneEvidence?.(worktrees ?? [], !!sharedRoot || !usesPlaneSharedTree(this.store, plane));
+      if (plane && current.lead) this.assertPlaneEvidence?.(worktrees ?? [], !!sharedRoot || !plane.sharedTree);
       const children = current.lead ? this.deliveryTree(current.id).direct.map(child => this.results(child.id).at(-1)!) : [];
-      const hasCandidate = !!plane && usesPlaneSharedCheckout(this.store, plane);
+      const hasCandidate = !!plane && plane.sharedCheckout;
       const independent = hasCandidate && !!snapshot?.changedPaths && !unityPlayModeTest && !acceptanceChecks.some(row => row.deferTo) &&
         !children.some(child => child.acceptanceChecks?.some(row => row.deferTo)) &&
-        this.verification.independent(plane.project_path, plane.base_commit, snapshot.changedPaths);
+        this.verification.independent(plane.projectPath, plane.baseCommit, snapshot.changedPaths);
       const sharedRuntime = hasCandidate && !independent;
       carryPendingChecks(acceptanceChecks, children, sharedRuntime);
       const botVerification = !!workerIds && sharedRuntime;
@@ -661,7 +663,7 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
       // A shared candidate has its own frozen run. For other scoped deliveries, pin the
       // assigned checkout here so an intervening sibling edit cannot reuse a stale result.
       const scopedRow = acceptanceChecks.find(row => row.testEvidence && row.status === "verified");
-      if ((requested || ownership?.testScope) && !current.lead && !plane?.use_worktree && scopedRow?.testEvidence &&
+      if ((requested || ownership?.testScope) && !current.lead && !plane?.usesWorktree && scopedRow?.testEvidence &&
           !acceptanceChecks.some(row => row.testEvidence?.editMode || row.testEvidence?.verifiedRun)) {
         const checkout = checkedWorktrees?.find(tree => tree.taskId === current.id)?.cwd ?? this.store.getWorkspace(current.workspaceId)?.path;
         const snapshot = checkout && this.currentTestSnapshot?.(checkout);
@@ -673,7 +675,7 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
       }
       if (!botVerification && unityPlayModeTest) this.verification.assertScope(unityPlayModeTest, false, false);
       const results = this.results(current.id), previous = results.at(-1);
-      if (previous && previous.planePlanHash === plane?.plan_hash && (previous.state === "submitted" || this.acceptedCurrent(current, previous, previous.id)) && previous.summary === summary && previous.verification === verification && previous.unityPlayModeTest === unityPlayModeTest && JSON.stringify(previous.acceptanceChecks) === JSON.stringify(acceptanceChecks) && previous.managerTaskId === (current.managerTaskId ?? null) && JSON.stringify(previous.contextBasis) === JSON.stringify(basis.contextBasis) && JSON.stringify(previous.prerequisiteResultIds) === JSON.stringify(basis.prerequisiteResultIds) && JSON.stringify(previous.worktrees) === JSON.stringify(worktrees) && JSON.stringify(previous.planeWorkerResultIds) === JSON.stringify(workerIds) && JSON.stringify(previous.lessons) === JSON.stringify(lessons)) return previous;
+      if (previous && previous.planePlanHash === plane?.planHash && (previous.state === "submitted" || this.acceptedCurrent(current, previous, previous.id)) && previous.summary === summary && previous.verification === verification && previous.unityPlayModeTest === unityPlayModeTest && JSON.stringify(previous.acceptanceChecks) === JSON.stringify(acceptanceChecks) && previous.managerTaskId === (current.managerTaskId ?? null) && JSON.stringify(previous.contextBasis) === JSON.stringify(basis.contextBasis) && JSON.stringify(previous.prerequisiteResultIds) === JSON.stringify(basis.prerequisiteResultIds) && JSON.stringify(previous.worktrees) === JSON.stringify(worktrees) && JSON.stringify(previous.planeWorkerResultIds) === JSON.stringify(workerIds) && JSON.stringify(previous.lessons) === JSON.stringify(lessons)) return previous;
       if (previous?.state === "manual") throw new HostError("conflict", "用户已手动完成任务，请先重新开始任务再交付。");
       if (previous?.state === "submitted") throw new HostError("conflict", current.managerTaskId ? "交付已提交，等待直属主控验收；需修改时由主控先退回。" : "最终交付已提交，等待用户在 Studio 验收或退回；AI 不能自行验收。");
       const at = new Date().toISOString();
@@ -692,7 +694,7 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
       const model = source.options.model ?? this.profiles.find((profile) => profile.id === source.profileId)?.model ?? null;
       const routeKey = taskDispatchRoute(this.store, current.id);
       const attribution = { ...(submittedByBotId ? { submittedByBotId } : {}), ...(lessons ? { lessons } : {}), profileId: source.profileId, model, ...(routeKey ? { routeKey } : {}), ...(current.modelOverride ? { modelOverridden: true as const } : {}) };
-      const next: TaskResult = { id: newId("result"), taskId: current.id, sessionId, managerTaskId: current.managerTaskId ?? null, summary, verification, acceptanceChecks, ...(unityPlayModeTest ? { unityPlayModeTest } : {}), ...(independent ? { independentVerification: true as const } : {}), ...basis, ...(plane ? { planePlanHash: plane.plan_hash } : {}), ...(submittedByLead ? { submittedByLead } : {}), ...attribution, ...(worktrees?.length ? { worktrees } : {}), ...(workerIds ? { planeWorkerResultIds: workerIds, ...(botVerification ? { planeBotVerification: {} } : {}) } : {}), state: "submitted", createdAt: at, updatedAt: at };
+      const next: TaskResult = { id: newId("result"), taskId: current.id, sessionId, managerTaskId: current.managerTaskId ?? null, summary, verification, acceptanceChecks, ...(unityPlayModeTest ? { unityPlayModeTest } : {}), ...(independent ? { independentVerification: true as const } : {}), ...basis, ...(plane ? { planePlanHash: plane.planHash } : {}), ...(submittedByLead ? { submittedByLead } : {}), ...attribution, ...(worktrees?.length ? { worktrees } : {}), ...(workerIds ? { planeWorkerResultIds: workerIds, ...(botVerification ? { planeBotVerification: {} } : {}) } : {}), state: "submitted", createdAt: at, updatedAt: at };
       if (previous?.recheck?.targetResultId && !previous.recheck.stopped) {
         const targetResultId = previous.recheck.targetResultId;
         const problems = previous.acceptanceChecks?.filter(c => c.status === "failed") ?? [];
@@ -776,7 +778,7 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
     if (typeof enabled !== "boolean") throw new HostError("bad_request", "请指定是否开启交付与验收。");
     return this.host.transaction(() => {
       const task = this.requireTask(taskId);
-      if (task.archivedAt || !independentBotWork(task) || isPlaneBotWorker(this.store, taskId) || planeManagedScope(this.store, taskId)) {
+      if (task.archivedAt || !independentBotWork(task) || isOrderWorker(this.store, taskId) || workOrder(this.store, taskId)) {
         throw new HostError("bad_request", "只有未归档的本地机器人独立任务可以切换交付与验收。");
       }
       if (task.topicId) this.requireLiveTopic(task.topicId);
@@ -838,6 +840,7 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
 
   /** Human-only REST entry; the MCP credential cannot reach REST and no AI tool exposes this operation. */
   reviewByUser(taskId: Id, resultId: Id, accept: boolean, reviewIn: unknown, contextExplanation?: string, reviewImages?: TaskResult["reviewImages"], continuationIds?: unknown): TaskResult {
+    this.host.assertPlatformAvailable(taskId);
     const task = this.requireTask(taskId);
     if (task.archivedAt || task.remote || !this.humanReviewable(task)) throw new HostError("bad_request", "用户可验收总主控、机器人独立任务和独立工单。受管任务由直属主控验收。");
     if (task.topicId) this.requireLiveTopic(task.topicId);
@@ -864,8 +867,8 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
     if (task.topicId) this.requireLiveTopic(task.topicId);
     // The same preflight is used before preparing a shared candidate and before integrating it.
     // Keep runtime rows pending for the runner, but never stage an already failed delivery.
-    const scope = planeManagedScope(this.store, taskId);
-    const shared = !!scope && usesPlaneSharedCheckout(this.store, scope);
+    const scope = workOrder(this.store, taskId);
+    const shared = !!scope && scope.sharedCheckout;
     assertReviewChecks(latest.acceptanceChecks ?? [], taskOwnership(this.store, taskId)?.testScope, shared);
     enforceRequired(task, latest.acceptanceChecks ?? [], true, shared);
     this.assertAcceptance(task, latest, callerSessionId);
@@ -894,14 +897,14 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
         if (pending) throw new HostError("conflict", pending);
       }
     }
-    const planeWorkspace = planeBotWorkspaceId(this.store, task.id);
-    if (planeWorkspace && !inPlaneBotWorktree(this.store.getSession(result.sessionId), task.id, planeWorkspace)) throw new HostError("conflict", "这份交付未关联独立工作树，请退回后从执行工作树重新提交。");
-    const plane = planeManagedScope(this.store, task.id);
+    const planeWorkspace = orderWorkerWorkspaceId(this.store, task.id);
+    if (planeWorkspace && !inOrderWorktree(this.store.getSession(result.sessionId), task.id, planeWorkspace)) throw new HostError("conflict", "这份交付未关联独立工作树，请退回后从执行工作树重新提交。");
+    const plane = workOrder(this.store, task.id);
     if (plane) {
-      assertPlaneManagedBase(this.store, plane);
-      if (result.planePlanHash !== plane.plan_hash) throw new HostError("conflict", "这份交付属于旧版 工单计划，请退回后重新提交。");
+      plane.assertBase();
+      if (result.planePlanHash !== plane.planHash) throw new HostError("conflict", "这份交付属于旧版 工单计划，请退回后重新提交。");
       if (task.lead) this.assertCurrentPlaneWorkers(task, result);
-      this.assertPlaneEvidence?.(result.worktrees ?? [], task.id === plane.root_task_id || !usesPlaneSharedTree(this.store, plane));
+      this.assertPlaneEvidence?.(result.worktrees ?? [], task.id === plane.rootTaskId || !plane.sharedTree);
     } else if (task.lead && !task.managerTaskId) this.assertLeadTreeEvidence?.(task, result.worktrees ?? []);
     this.assertReviewSettled(task.id, callerSessionId);
     if (plane) this.ready(task);
@@ -919,6 +922,7 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
   }
 
   private reviewResult(child: Task, expectedManager: Id | null, resultId: Id, accept: boolean, review: string, contextExplanation?: string, actor?: { sessionId: Id; term: BotLeadTerm | null }, reviewImages?: TaskResult["reviewImages"]): TaskResult {
+    this.host.assertPlatformAvailable(child.id);
     const state = accept ? "accepted" : "returned";
     const reviewer = expectedManager ? "manager" : "user";
     let acceptedNow = false;
@@ -942,17 +946,17 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
       }
       if (currentLatest.state !== "submitted" || current.column !== "review") throw new HostError("conflict", "此交付已经处理或任务已重新开始，请读取最新状态。");
       if (accept) {
-        const scope = planeManagedScope(this.store, current.id);
-        const sharedRuntime = !!scope && usesPlaneSharedCheckout(this.store, scope);
+        const scope = workOrder(this.store, current.id);
+        const sharedRuntime = !!scope && scope.sharedCheckout;
         const checks = currentLatest.acceptanceChecks ?? [];
         enforceRequired(current, checks, true, sharedRuntime);
         assertReviewChecks(checks, taskOwnership(this.store, current.id)?.testScope, sharedRuntime);
       }
       if (accept) this.releaseAcceptance?.(currentLatest);
-      const plane = !accept && expectedManager ? planeManagedScope(this.store, current.id) : undefined;
-      if (plane && plane.root_task_id === expectedManager && usesPlaneSharedCheckout(this.store, plane) &&
+      const plane = !accept && expectedManager ? workOrder(this.store, current.id) : undefined;
+      if (plane && plane.rootTaskId === expectedManager && plane.sharedCheckout &&
           currentLatest.acceptanceChecks?.some((check) => check.status === "unverified") &&
-          this.results(plane.root_task_id).at(-1)?.state !== "submitted") {
+          this.results(plane.rootTaskId).at(-1)?.state !== "submitted") {
         const notice = this.verification.pendingRunNotice(review, resultId);
         if (notice) throw new PendingRunError(notice);
       }
@@ -1033,7 +1037,7 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
     const session = this.targetSession(check.id);
     if (!this.validateChecker || !project || project.archivedAt || manager.managerTaskId || !manager.lead || manager.archivedAt ||
         manager.remote || manager.holderSwitch || !manager.topicId || !this.store.getTopic(manager.topicId) || this.store.getTopic(manager.topicId)?.archivedAt ||
-        planeManagedScope(this.store, manager.id) || !plan?.team || plan.state !== "accepted" || plan.fromTaskId !== manager.id ||
+        workOrder(this.store, manager.id) || !plan?.team || plan.state !== "accepted" || plan.fromTaskId !== manager.id ||
         role?.kind !== "check" || !plan.created?.some(c => c.key === role.returnTo && c.taskId === source.id) ||
         [check, source].some(t => t.managerTaskId !== manager.id || t.workspaceId !== manager.workspaceId || t.topicId !== manager.topicId ||
           t.archivedAt || t.remote || t.holderSwitch && (!waiting || t.id === check.id) || t.lead) || !this.targetSession(manager.id))
@@ -1160,9 +1164,9 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
   }
 
   recordPlaneBotVerification(taskId: Id, resultId: Id, documentId: Id | undefined, failure?: string): void {
-    const scope = planeManagedScope(this.store, taskId), results = this.results(taskId), result = results.at(-1);
-    if ((!documentId && !failure) || !scope || scope.root_task_id !== taskId || !usesPlaneSharedCheckout(this.store, scope) ||
-        result?.id !== resultId || result.state !== "submitted" || result.planePlanHash !== scope.plan_hash) {
+    const scope = workOrder(this.store, taskId), results = this.results(taskId), result = results.at(-1);
+    if ((!documentId && !failure) || !scope || scope.rootTaskId !== taskId || !scope.sharedCheckout ||
+        result?.id !== resultId || result.state !== "submitted" || result.planePlanHash !== scope.planHash) {
       throw new HostError("conflict", "待复验的机器人交付已更新。");
     }
     this.saveResults(taskId, [...results.slice(0, -1), { ...result, planeBotVerification: documentId ? { documentId } : {},
@@ -1173,10 +1177,10 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
 
   resumePlaneUnityCandidate(sessionId: Id, resultId: Id, block: string): void {
     const taskId = this.requireSession(sessionId).taskId;
-    const task = taskId && this.store.getTask(taskId), scope = task && planeManagedScope(this.store, task.id);
+    const task = taskId && this.store.getTask(taskId), scope = task && workOrder(this.store, task.id);
     const results = task ? this.results(task.id) : [], result = results.at(-1);
-    if (!task || task.archivedAt || task.remote || task.managerTaskId || task.column !== "doing" || !scope || scope.root_task_id !== task.id ||
-        !usesPlaneSharedCheckout(this.store, scope) || result?.id !== resultId || result.planePlanHash !== scope.plan_hash ||
+    if (!task || task.archivedAt || task.remote || task.managerTaskId || task.column !== "doing" || !scope || scope.rootTaskId !== task.id ||
+        !scope.sharedCheckout || result?.id !== resultId || result.planePlanHash !== scope.planHash ||
         result.state !== "returned" || result.review !== block || result.reviewedBy || result.userReview ||
         !result.planeBotVerification || result.planeBotVerification.documentId || !result.unityPlayModeTest) {
       throw new HostError("conflict", "只能恢复因返工文件未变化而退回的最新共享 Unity 候选。");
@@ -1231,7 +1235,7 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
     this.saveNotices(this.notices().map((n) => n.sent && !n.error && !this.store.getItem(n.messageId ?? n.id)
       ? n.id.includes("-recheck-") ? { ...n, error: "复验通知缺少回执，请核对原会话后决定是否重试。" } : { ...n, sent: false } : n));
     const owners = new Map(this.store.listTasks().map((task) => [task.id, task.managerTaskId ?? null]));
-    this.host.on("event", (event) => {
+    this.host.observe((event) => {
       if (this.waitingChecks.size && ["task.upserted", "workspace.upserted", "workspace.removed", "bots.changed", "settings.updated",
         "canvas.updated", "topic.upserted", "bot-lead.changed", "data.purged"].includes(event.type)) this.invalidateWaitingChecks();
       if ((event.type === "workspace.upserted" || event.type === "canvas.updated") &&
@@ -1480,6 +1484,7 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
   }
 
   private deliver(): void {
+    if (this.host.stopping || !this.store.db.isOpen) return;
     for (const notice of this.notices()) {
       if (notice.expiredAt || notice.retiredAt) continue;
       if (this.sending.has(notice.id)) continue;
@@ -1508,7 +1513,9 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
       if (notice.sent || notice.error) continue;
       if (notice.resultId && notice.direction === "up" && this.store.listSessions({ taskId: notice.sourceTaskId }).some(sessionMoving)) continue;
       this.sending.add(notice.id);
-      void Promise.resolve().then(async () => {
+      void this.host.trackWorkflow(async () => {
+        await Promise.resolve();
+        if (this.host.stopping || !this.store.db.isOpen) return;
         const saved = this.notices().find((n) => n.id === notice.id);
         if (!saved || !this.valid(saved) || saved.sent || !this.sameTarget(saved)) return;
         // Never create a new session just to wake a stopped/archived one. A resumed manager receives the pending notice.
@@ -1556,11 +1563,15 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
           const row = this.store.getItem(messageId);
           if (row?.type === "user" && row.delivery === "unsent") this.patchNotice(notice.id, { error: row.deliveryReason ?? "通知未送达，请进入目标任务的会话重新发送。" });
           else this.patchNotice(notice.id, { sent: true, error: undefined });
-        } catch (error) { for (const n of batch) this.patchNotice(n.id, { error: String(error) }); }
+        } catch (error) {
+          const retry = this.host.stopping && !this.store.getItem(messageId);
+          for (const n of batch) this.patchNotice(n.id, retry ? { sent: false } : { error: String(error) });
+        }
         const current = this.notices().find((n) => n.id === notice.id);
         if (current?.error) this.changed(notice.targetTaskId);
       }).catch((error: unknown) => this.log(`managed delivery: ${String(error)}`)).finally(() => {
         this.sending.delete(notice.id);
+        if (this.host.stopping || !this.store.db.isOpen) return;
         // A binding/ownership update can arrive while put waits for a cold runtime. Reconcile that change after
         // releasing the per-notice lock; unrelated failures and missing sessions never spin in a retry loop.
         const current = this.notices().find((n) => n.id === notice.id), row = current ? this.store.getItem(current.messageId ?? current.id) : undefined;

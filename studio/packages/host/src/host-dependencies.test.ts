@@ -24,19 +24,14 @@ const existing: Record<string, string[]> = {
   "features/teamtasks/service": ["service"],
   "features/teamtasks/mcp": ["features/index"],
   "features/teamtasks/routes": ["features/index"],
-  "features/teamtasks/plane-bot-chat": ["features/bots/mcp"],
-  "features/teamtasks/dispatch-facts": ["features/taskplans/service"],
-  "features/teamtasks/plane-unity-layout": ["service"],
+  "features/teamtasks/plane-bot-chat": ["features/index"],
+  "features/unity/layout": ["service"],
+  "features/unity/mcp": ["features/index"],
+  "features/unity/task-review": ["service"],
   "features/unity/editmode/unity-editor-slot": ["service"],
   "features/unity/delivery": ["service"],
-  "features/unity/project": ["service", "features/worktrees/occupancy", "features/worktrees/registry", "features/worktrees/sparse-unity", "features/sessions/unity-worktree"],
-  "store/plane-bot": [
-    "features/botleads/holder", "features/botleads/service", "features/bots/release-plan", "features/bots/service",
-    "features/bots/team", "features/config/service", "features/gitreview/rehearsal", "features/guide/role",
-    "features/orchestration/mcp", "features/orchestration/service", "features/relays/service", "features/sessions/inbox",
-    "features/taskplans/worktrees", "features/tasks/service",
-    "mcp/tools", "runtime/codex/codex-runtime", "runtime/delivery-tools", "store/work-order",
-  ],
+  "features/unity/project": ["service", "features/worktrees/occupancy", "features/worktrees/sparse-unity", "features/sessions/unity-worktree"],
+  "store/plane-bot": ["store/work-order"],
 };
 
 function dependencies(from: string, source: string): string[] {

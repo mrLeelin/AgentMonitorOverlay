@@ -1,3 +1,4 @@
+import { useWorkbenchEntry } from "../lib/features.js";
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent } from "react";
 import { createPortal } from "react-dom";
 import { inTurn, isCommon, type ModelProfile, type PlaneBotAttention, type Session, type StudioBot, type Task, type Workspace } from "@amo-studio/protocol";
@@ -100,6 +101,7 @@ export function BotsNav({ link, live, profiles, workspaces, tasks, sessions, nav
   const [edit, setEdit] = useState<BotEntityEdit>();
   const [creation, setCreation] = useState<BotCreationEntry>();
   const [expandedTickets, setExpandedTickets] = useState<ReadonlySet<string>>(() => new Set());
+  const orderAttention = useWorkbenchEntry("orderAttention");
   const [selectedTicket, setSelectedTicket] = useState<{ botId: string; job: PlaneBotAttention }>();
   const searchBox = useRef<HTMLInputElement>(null);
   const railListRef = useRef<HTMLDivElement>(null);
@@ -109,6 +111,7 @@ export function BotsNav({ link, live, profiles, workspaces, tasks, sessions, nav
   const [dockPeek, setDockPeek] = useState<Array<{ id: string; left: number; top: number }>>([]);
   const [drawerBox, setDrawerBox] = useState<{ left: number; top: number; height: number; scrollTop: number } | null>(null);
   const railMode = bs.railName;
+  useEffect(() => { if (!orderAttention) setSelectedTicket(undefined); }, [orderAttention]);
   useEffect(() => { if (search && !folded) searchBox.current?.focus(); }, [search, folded]);
   useEffect(() => () => { if (drawerTimer.current !== null) window.clearTimeout(drawerTimer.current); }, []);
   useEffect(() => {
@@ -628,7 +631,7 @@ export function BotsNav({ link, live, profiles, workspaces, tasks, sessions, nav
         {!shown.length && !shownGroups.length && <p className="bot-nav-empty">{term ? "没有匹配的 Bot 或群组" : bots.length ? "当前没有显示的 Bot" : "还没有 Bot"}</p>}
       </div>
     </div>}
-    {selectedTicket && <SidebarPlaneJob key={selectedTicket.job.id} link={link} ticket={selectedTicket.job} botId={selectedTicket.botId} tasks={tasks}
+    {orderAttention && selectedTicket && <SidebarPlaneJob key={selectedTicket.job.id} link={link} ticket={selectedTicket.job} botId={selectedTicket.botId} tasks={tasks}
       onClose={() => setSelectedTicket(undefined)} onOpen={(taskId, sessionId) => { setSelectedTicket(undefined); nav.openChat(taskId, sessionId, selectedTicket.botId); }} />}
     {menu && <BotNavMenu anchor={menu} key={menu.type} sort={sort} filters={filters} onClose={() => setMenu(undefined)}
       onSort={(value) => { setSort(value); writeStored(SORT_KEY, value); }}

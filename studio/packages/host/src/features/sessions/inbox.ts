@@ -1,3 +1,4 @@
+import { PendingWork } from "../../core/lifecycle.js";
 import { inTurn, managementRoot, splitAnnotationRefs, splitFileRefItems, splitRoleUpdate, type DecisionRequest, type DelegationReport, type Id, type MessageImage, type MessagePurpose, type Session, type SessionItem } from "@amo-studio/protocol";
 import { newId, type SessionItemInput } from "../../store/store.js";
 import { currentMessagePurpose, keepsAcceptance } from "../../runtime/message-purpose.js";
@@ -7,7 +8,7 @@ import type { SessionsFeature } from "./service.js";
 import { HostError, isRemoteCopy } from "../../core/shared.js";
 import { managesTask } from "../../core/role.js";
 import { BotLeadStore } from "../../store/bot-leads.js";
-import { PLANE_TICKET_INSTRUCTION, planeTicketChatForRoot } from "../../store/plane-bot.js";
+import { ORDER_CHAT_INSTRUCTION, orderChatForRoot } from "../../store/work-order-identity.js";
 import { isBotHome } from "../bots/data.js";
 
 // 会话收件箱 (2026-11-04, plans/done/message-delivery.md): messages from agents and from Studio itself — a 中转 reply, 值守
@@ -60,6 +61,14 @@ export class SessionInbox extends Feature<"sharedContext"> {
   }
 
   private known: Set<Id> | null = null;
+  private stopped = false;
+  private readonly pending = new PendingWork();
+
+  async stop(): Promise<void> {
+    this.stopped = true;
+    this.again.clear();
+    await Promise.allSettled([this.pending.drain(), ...this.flushing.values()]);
+  }
   /** One delivery at a time per session; `again`: something came meanwhile, look once more after it. */
   private readonly flushing = new Map<Id, Promise<void>>();
   private readonly dispatchingItems = new Set<Id>();
@@ -133,7 +142,11 @@ export class SessionInbox extends Feature<"sharedContext"> {
    * A message from an agent or from Studio into `sessionId`: shown at once, sent now when the session is free, else
    * when it is. `delivered`: it went in now; `waiting`: how many of the session's are still held.
    */
-  async put(sessionId: Id, text: string, relayFromSessionId?: Id, messageId?: Id, options: InboxMessageOptions = {}): Promise<{ delivered: boolean; waiting: number }> {
+  put(sessionId: Id, text: string, relayFromSessionId?: Id, messageId?: Id, options: InboxMessageOptions = {}): Promise<{ delivered: boolean; waiting: number }> {
+    return this.pending.track(() => this.enqueue(sessionId, text, relayFromSessionId, messageId, options));
+  }
+
+  private async enqueue(sessionId: Id, text: string, relayFromSessionId: Id | undefined, messageId: Id | undefined, options: InboxMessageOptions) {
     const s = this.requireSession(sessionId);
     if (s.archivedAt || s.writer === "archived") throw new HostError("read_only", "这个会话已归档，不能再往里发消息");
     if (s.kind === "sub") throw new HostError("read_only", "子 agent 不能单独接收消息");
@@ -254,7 +267,7 @@ export class SessionInbox extends Feature<"sharedContext"> {
     // New sessions get the frozen context in their first runtime input. Queuing a second automatic input during
     // session creation can race that first turn; task changes still enqueue notices for every existing session.
     const resumed = new Set(this.store.listSessions().map((s) => s.id));
-    this.host.on("event", (e) => {
+    this.host.observe((e) => {
       if (e.type === "session.upserted" && this.ids().has(e.session.id)) void this.flush(e.session.id).catch(() => undefined);
       if (e.type === "item.updated" && e.item.type === "user" && e.item.delivery === "held") this.heldAgain(e.item.sessionId);
       if (e.type === "session.upserted" && resumed.has(e.session.id)) this.queueContext(e.session);
@@ -281,7 +294,7 @@ export class SessionInbox extends Feature<"sharedContext"> {
   }
 
   private queueContext(session: Session): void {
-    if (session.kind !== "main" || session.archivedAt || session.writer === "archived" || isRemoteCopy(session) || this.sessions.startingTaskSession(session.taskId) || this.contextQueueing.has(session.id) || !this.canAutoDispatch(session.id)) return;
+    if (this.stopped || session.kind !== "main" || session.archivedAt || session.writer === "archived" || isRemoteCopy(session) || this.sessions.startingTaskSession(session.taskId) || this.contextQueueing.has(session.id) || !this.canAutoDispatch(session.id)) return;
     const notices = this.f.sharedContext.pendingNotifications(session.id);
     if (!notices.length) return;
     // The first work input can carry the same frozen context while its native echo is still on the way.
@@ -291,13 +304,15 @@ export class SessionInbox extends Feature<"sharedContext"> {
           !first.id.startsWith("i-context-") && notices.every((notice) => first.text.includes(notice.text))) return;
     }
     this.contextQueueing.add(session.id);
-    void (async () => {
+    void this.pending.track(async () => {
       for (const notice of notices) {
+        if (this.stopped) return;
         this.f.sharedContext.markQueued(session.id, notice.id);
         await this.put(session.id, notice.text, undefined, notice.id, { purpose: "notification" });
       }
-    })().catch((error: unknown) => this.log(`shared context inbox: ${String(error)}`)).finally(() => {
+    }).catch((error: unknown) => this.log(`shared context inbox: ${String(error)}`)).finally(() => {
       this.contextQueueing.delete(session.id);
+      if (this.stopped) return;
       // apply can arrive while put awaits a runtime. Replay only a newly selected requirement, never the same held row.
       const current = this.store.getSession(session.id);
       if (current && this.f.sharedContext.pendingNotifications(session.id).some((n) => !notices.some((old) => old.id === n.id))) this.queueContext(current);
@@ -311,6 +326,7 @@ export class SessionInbox extends Feature<"sharedContext"> {
 
   /** `withTurn`: also into a turn already running (the person's message that ended a pause). */
   flush(sessionId: Id, withTurn = false): Promise<void> {
+    if (this.stopped) return Promise.resolve();
     const running = this.flushing.get(sessionId);
     if (running) {
       this.again.add(sessionId);
@@ -357,7 +373,7 @@ export class SessionInbox extends Feature<"sharedContext"> {
     for (const it of held) {
       if (!goes(this.store.getItem(it.id))) continue; // without waiting for the last one's turn (2026-11-17)
       if (before !== null) await this.turnSeen(sessionId, before);
-      if (!this.canAutoDispatch(sessionId)) break;
+      if (this.stopped || !this.canAutoDispatch(sessionId)) break;
       const current = this.store.getItem(it.id);
       if (!goes(current)) continue;
       const latest = this.store.getSession(sessionId) ?? s;
@@ -376,6 +392,7 @@ export class SessionInbox extends Feature<"sharedContext"> {
         try { await this.dispatch(sessionId, current); }
         finally { this.dispatchingItems.delete(it.id); }
       } catch (err) {
+        if (this.stopped) return; // A pre-dispatch shutdown leaves this durable row for the next Host.
         before = null; // No turn was started by a failed dispatch; do not delay the next independent message.
         const why = err instanceof Error ? err.message : String(err);
         if (this.store.getItem(it.id)?.type === "user" && (this.store.getItem(it.id) as Extract<SessionItem, { type: "user" }>).delivery === "expired") continue;
@@ -440,7 +457,7 @@ export class SessionInbox extends Feature<"sharedContext"> {
    */
   private async turnSeen(sessionId: Id, afterSeq: number): Promise<void> {
     const end = Date.now() + TURN_SEEN_MS;
-    while (Date.now() < end) {
+    while (!this.stopped && Date.now() < end) {
       const s = this.store.getSession(sessionId);
       if (!s || inTurn(s.status)) return;
       const [turn] = this.store.findItems(sessionId, "turn", {}, { newest: true, limit: 1 });
@@ -450,11 +467,11 @@ export class SessionInbox extends Feature<"sharedContext"> {
   }
 
   private relaySourceError(item: Extract<SessionItem, { type: "user" }>, taskId?: Id | null): string | undefined {
-    if (item.id.startsWith(PLANE_TICKET_INSTRUCTION)) {
+    if (item.id.startsWith(ORDER_CHAT_INSTRUCTION)) {
       // The ticket chat relays the person's request to its own lead. It never manages the execution tree.
       const invalid = "工单聊天或主控已变更，或工单已停止执行。请在当前工单中重新发送。";
       if (!taskId || this.store.getTask(taskId)?.column !== "doing" || item.messagePurpose !== "work" || !item.afterTurn) return invalid;
-      const chat = planeTicketChatForRoot(this.store, taskId);
+      const chat = orderChatForRoot(this.store, taskId);
       if (!chat || chat.archivedAt || chat.id !== item.relayFromSessionId) return invalid;
       const term = new BotLeadStore(this.store).currentTerm(taskId);
       if (term?.state !== "active" || term.sessionId !== item.sessionId) return invalid;
@@ -469,7 +486,7 @@ export class SessionInbox extends Feature<"sharedContext"> {
     if (item.type === "user" && item.delivery === "expired") throw new HostError("read_only", item.deliveryReason ?? "这条通知已过期，不能重新发送。");
     if (!this.f.sharedContext.validateMessage(item.sessionId, item.id)) { this.expire(item.id, "共同需求通知已失效，请读取当前任务的共同需求。"); throw new HostError("read_only", "共同需求通知已失效，请读取当前任务的共同需求。"); }
     if (item.type !== "user") return;
-    if (item.id.startsWith(PLANE_TICKET_INSTRUCTION)) this.host.requireTeamTasks();
+    if (item.id.startsWith(ORDER_CHAT_INSTRUCTION)) this.host.requireTeamTasks();
     else if (!item.relayFromSessionId) return;
     const error = this.relaySourceError(item, this.store.getSession(item.sessionId)?.taskId);
     if (error) { this.expire(item.id, error); throw new HostError("read_only", error); }

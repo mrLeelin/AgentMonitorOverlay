@@ -1,4 +1,4 @@
-import { readOnlyBotPermission, addItems, CALLOUT_DETAIL_MAX, CALLOUT_OPTIONS_MAX, CALLOUT_TEXT_MAX, findItem, isReviewStatus, REVIEW_BODY_MAX, REVIEW_STATUSES, REVIEW_TITLE_MAX, type CanvasCallout, type CanvasDoc, type CanvasItem, type CalloutKind, type Id, type NewItem, type ReviewStatus, type Session } from "@amo-studio/protocol";
+import { supportsLeadDiscussion, readOnlyBotPermission, addItems, CALLOUT_DETAIL_MAX, CALLOUT_OPTIONS_MAX, CALLOUT_TEXT_MAX, findItem, isReviewStatus, REVIEW_BODY_MAX, REVIEW_STATUSES, REVIEW_TITLE_MAX, type CanvasCallout, type CanvasDoc, type CanvasItem, type CalloutKind, type Id, type NewItem, type ReviewStatus, type Session } from "@amo-studio/protocol";
 import { newId } from "../../store/store.js";
 import { boundedText, HostError, MAX_OPTION_CHARS } from "../../core/shared.js";
 import { Feature } from "../../core/feature.js";
@@ -225,7 +225,7 @@ export class CanvasReviewFeature extends Feature<"canvases" | "sessions" | "task
       "",
       `先用几句话说说你对这一条的理解和需要人确认的点，然后等人说话。聊出结论后，用 canvas_item_update（item: "#${item.num}"）写回结论、改状态。Studio 会自动将确认结果回传来源会话，同一来源、同一分组的条目全部确认、完成或搁置后会自动通知它继续；不要再为同一个结论调用 mailbox_send。`,
     ].join("\n");
-    if (task.lead && !["codex", "claude", "dsh"].includes(profile.runtime)) throw new HostError("bad_request", "请选择支持只读讨论的模型。");
+    if (task.lead && !supportsLeadDiscussion(profile.runtime)) throw new HostError("bad_request", "请选择支持只读讨论的模型。");
     const owner = task.lead ? { taskId: null, topicId: topic.id } : { taskId: task.id, topicId: null };
     const options = task.lead ? { permission: readOnlyBotPermission(profile.runtime) } : undefined;
     const started = await this.f.tasks.startSession(owner, this.requireLiveWorkspace(task.workspaceId), { profileId, text, options });

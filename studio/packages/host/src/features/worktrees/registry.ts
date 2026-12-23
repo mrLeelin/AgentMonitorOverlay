@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { hasUnityEditorProject } from "../unity/project.js";
+import { worktreeGuide } from "../../core/verification-guides.js";
 import { statSync } from "node:fs";
 import { isAbsolute, normalize, sep } from "node:path";
 import { inTurn, type Id, type Session, type Workspace } from "@amo-studio/protocol";
@@ -99,13 +99,14 @@ export function replaceWorktreeInstructions(prompt: string | undefined, instruct
 /** Keep sparse development and shared verification distinct, including when resuming a pre-split thread. */
 export function sessionWorktreeInstructions(store: Store, taskId: Id | null, cwd?: string): string {
   const task = taskId ? store.getTask(taskId) : undefined;
-  const shared = (project?: string) => project && hasUnityEditorProject(project, task) ? ENGINE_WORKTREE_INSTRUCTIONS : SHARED_WORKTREE_INSTRUCTIONS;
+  const engineProject = worktreeGuide(store);
+  const shared = (project?: string) => project && engineProject?.(project, task) ? ENGINE_WORKTREE_INSTRUCTIONS : SHARED_WORKTREE_INSTRUCTIONS;
   if (!taskId || !cwd) return shared(cwd);
-  if (workOrder(store, taskId)?.sharedVerification) return SPARSE_RULE + "\n" + MANAGED_VERIFICATION;
+  if (engineProject && workOrder(store, taskId)?.sharedVerification) return SPARSE_RULE + "\n" + MANAGED_VERIFICATION;
   const path = worktreePathKey(cwd);
   const match = recordedWorktrees(store).find(({ record }) => (record.kind === "task" || record.kind === "fork") && record.taskId === taskId && worktreePathKey(record.cwd) === path);
   if (!match) return shared(cwd);
-  const engine = hasUnityEditorProject(match.record.projectPath, task);
+  const engine = engineProject?.(match.record.projectPath, task);
   if (!match.record.sparse) return `${shared(match.record.projectPath)}\n\n当前会话的独立工作树目录为 ${cwd}，后续项目操作使用这个目录。`;
   return [
     ...(engine ? [SPARSE_RULE, LOCAL_VERIFICATION] : [PLAIN_SPARSE_RULE]),

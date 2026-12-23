@@ -162,6 +162,48 @@ it("keeps a Bot's explicit Fast off and skips unsupported defaults when appointi
   expect(host.botLeads.currentTerm(unsupported.taskId)!.snapshot.options).toEqual({ model: "fake-slow", permission: "read-only" });
 });
 
+it("waits for a retry of the initial lead message and does not persist a shutdown error", async () => {
+  vi.spyOn(runtime, "resend").mockRejectedValueOnce(new Error("initial delivery failed"));
+  const { taskId } = host.botLeads.appoint(newRoot("retry-on-close"));
+  await vi.waitFor(() => expect(host.botLeads.currentTerm(taskId)?.runState).toBe("failed"));
+  const expectedTerm = host.botLeads.currentTerm(taskId)!;
+  let release!: () => void;
+  const wait = new Promise<void>(resolve => { release = resolve; });
+  const retry = vi.spyOn(host.sessions, "resend").mockImplementationOnce(async () => { await wait; throw new Error("shutdown"); });
+  host.botLeads.control(taskId, { operationId: "retry-stop", action: "retry-start", expectedTerm });
+  try {
+    expect(retry).toHaveBeenCalledOnce();
+    const before = host.botLeads.currentTerm(taskId);
+    const closed = vi.fn();
+    const done = host.stopWorkflows().then(closed);
+    await new Promise<void>(resolve => setImmediate(resolve));
+    expect(closed).not.toHaveBeenCalled();
+    release();
+    await done;
+    expect(host.botLeads.currentTerm(taskId)).toEqual(before);
+  } finally { release(); }
+});
+
+it("keeps a pending lead restartable when shutdown interrupts runtime setup", async () => {
+  let release!: () => void;
+  const pending = new Promise<void>(resolve => { release = resolve; });
+  const start = vi.spyOn(runtime, "startSession").mockImplementationOnce(async input => {
+    await pending;
+    input.beforeStart?.();
+    throw new Error("start interrupted");
+  });
+  const { taskId } = host.botLeads.appoint(newRoot("shutdown"));
+  const work = host.botLeads.flush();
+  try {
+    await vi.waitFor(() => expect(start).toHaveBeenCalledOnce());
+    const done = host.stopWorkflows();
+    release();
+    await Promise.all([work, done]);
+    expect(host.botLeads.currentTerm(taskId)).toMatchObject({ state: "active", runState: "pending" });
+    expect(store.listSessions({ taskId })).toEqual([]);
+  } finally { release(); }
+});
+
 it("reuses the resolved snapshot after a failed launch, cold restart and preference change", async () => {
   const prefs = { model: "fake-model", effort: "low", fast: true };
   writeModelPrefs(store, profiles, { local: prefs });

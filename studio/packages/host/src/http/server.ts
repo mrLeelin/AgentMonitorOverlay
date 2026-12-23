@@ -2,7 +2,7 @@ import { finished } from "node:stream/promises";
 import { eventFeed } from "./event-feed.js";
 import type { HostService } from "../service.js";
 import { handleMcpRequest } from "../mcp/amo-mcp.js";
-import { FEATURES } from "../features/index.js";
+import { installedFeatures } from "../features/index.js";
 import { HostError, isRemoteCopy, sessionMoving } from "../core/shared.js";
 import { timeSync } from "../core/stalls.js";
 import { JsonReply, obj, route, type Route } from "./route.js";
@@ -89,13 +89,13 @@ export function runtimeApi(options: HostServerOptions, hostPid: () => number) {
   ];
 
   return {
-    routes: [...routes, ...FEATURES.flatMap((f) => f.routes(service))],
+    routes: [...routes, ...installedFeatures(service).flatMap((f) => f.routes(service))],
     core: routes,
     stopping: () => shuttingDown || parking,
     canStopWhenIdle: () => !!options.onShutdown && !shuttingDown && !parking && !writes && !service.liveWindows &&
-      !service.duty.keepsHostAlive && !service.gorilla.keepsHostAlive && !service.teamTasks.keepsHostAlive &&
+      !service.duty.keepsHostAlive && (!service.hasTeamPlatform || !service.gorilla.keepsHostAlive && !service.teamTasks.keepsHostAlive) &&
       !service.taskPlans.keepsHostAlive && !service.releasePlans.keepsHostAlive && !service.sessions.inbox.keepsHostAlive && !service.topicMemory.keepsHostAlive &&
-      !service.worktrees.keepsHostAlive && runningCount() === 0,
+      !service.retention.running && !service.worktrees.keepsHostAlive && runningCount() === 0,
     stopWhenIdle: () => stop(0, false),
     log: (line) => service.log(line),
     devUiDir: () => service.config.devUiDir(),

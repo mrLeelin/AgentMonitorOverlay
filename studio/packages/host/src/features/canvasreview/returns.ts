@@ -25,7 +25,7 @@ export class CanvasReturns extends Feature<"sessions"> {
       for (const item of this.store.getCanvas(topic.id)?.nodes ?? []) if (item.kind === "item") state.seen[item.id] = fingerprint(item);
     }
     this.save();
-    this.host.on("event", (event) => {
+    this.host.observe((event) => {
       if (event.type === "canvas.updated") this.changed(event.canvas, event.actorSessionId);
     });
     for (const topicId of Object.keys(this.data)) this.deliver(topicId);
@@ -139,13 +139,15 @@ export class CanvasReturns extends Feature<"sessions"> {
   private save(): void { this.store.setKv(KEY, JSON.stringify(this.data)); }
 
   private deliver(topicId: Id): void {
-    if (this.sending.has(topicId) || this.store.getTopic(topicId)?.archivedAt) return;
+    if (this.host.stopping || this.sending.has(topicId) || this.store.getTopic(topicId)?.archivedAt) return;
     this.sending.add(topicId);
     // Synchronous canvas writes in the same turn coalesce before dispatch.
-    void Promise.resolve().then(async () => {
+    void this.host.trackWorkflow(async () => {
+      await Promise.resolve();
       const state = this.data[topicId];
       if (!state) return;
       for (const round of Object.values(state.rounds)) {
+        if (this.host.stopping) return;
         if (!round.pending || !round.messageId || !round.text) continue;
         if (!Object.values(state.rounds).includes(round)) continue;
         try {
@@ -153,6 +155,7 @@ export class CanvasReturns extends Feature<"sessions"> {
           round.pending = false;
           delete round.error;
         } catch (error) {
+          if (this.host.stopping) return;
           round.pending = false;
           round.error = error instanceof Error ? error.message : String(error);
         }
@@ -161,7 +164,7 @@ export class CanvasReturns extends Feature<"sessions"> {
       }
     }).catch((error: unknown) => this.log(`canvas returns: ${String(error)}`)).finally(() => {
       this.sending.delete(topicId);
-      if (Object.values(this.data[topicId]?.rounds ?? {}).some((r) => r.pending)) this.deliver(topicId);
+      if (!this.host.stopping && Object.values(this.data[topicId]?.rounds ?? {}).some((r) => r.pending)) this.deliver(topicId);
     });
   }
 }

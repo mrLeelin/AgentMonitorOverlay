@@ -1,7 +1,7 @@
 import { readFile, stat } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { readUnityChecks, readUnityTimings } from "../packages/host/dist/features/teamtasks/plane-unity-process.js";
-import { sequenceTestName, validateSequenceIndex, verifySequenceResults } from "../packages/host/dist/features/teamtasks/plane-unity-sequence.js";
+import { readUnityChecks, readUnityTimings } from "../packages/host/dist/features/unity/shared-process.js";
+import { sequenceTestName, validateSequenceIndex, verifySequenceResults } from "../packages/host/dist/features/unity/shared-sequence.js";
 
 async function main() {
   const [directory, commit, count, ...rest] = process.argv.slice(2);

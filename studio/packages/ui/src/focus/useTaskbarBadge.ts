@@ -32,7 +32,7 @@ export function useTaskbarBadge(host: HostState, planeJobs: readonly PlaneBotAtt
   const settings = useSettings(noLink);
   const botsEnabled = settings?.botsEnabled !== false;
   const bots = useBots(noLink, botsEnabled);
-  const gorilla = useGorillaAttention(link, settings?.teamTasksEnabled === true && botsEnabled);
+  const gorilla = useGorillaAttention(link, settings);
   const seenHere = useSessionSeen();
   const seen = live ? withGrants(seenHere, live.tasks, live.sessions) : seenHere;
   const { waiting, asks, planeNeeds, planeWorkers } = useFocusPrompts(link, live, decisions, planeJobs, leadReviews);

@@ -236,7 +236,7 @@ describe("in-place cross-runtime switchProfile + lazy sendMessage", () => {
 it("reclaims a Codex terminal session through setWriter without reading terminal history", async () => {
   const store = new Store(":memory:");
   try {
-    const servers = { on: vi.fn(), ensure: vi.fn(async () => { throw new Error("unexpected app-server access"); }) };
+    const servers = { on: vi.fn(), off: vi.fn(), ensure: vi.fn(async () => { throw new Error("unexpected app-server access"); }) };
     const codex = new CodexRuntime({ store, servers, profiles: PROFILES });
     const launcher = new RecordingTerminalLauncher();
     const host = new HostService(store, new RuntimeRouter(store, PROFILES, { codex }), PROFILES, { launcher });

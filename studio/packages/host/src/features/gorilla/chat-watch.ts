@@ -9,7 +9,7 @@ import { hash, policyKey } from "./chat-policy.js";
 
 const WATCH = "gorilla.chat.watch:";
 const MESSAGE = "gorilla.chat.mention:";
-const ITEM = "i-gorilla-mention-";
+import { GROUP_MENTION as ITEM } from "../../core/platform-messages.js";
 const watchSchema = z.object({
   id: z.string(), sessionId: z.string(), robotId: z.string(), policyKey: z.string(), groupId: z.string(), group: z.string(),
   start: z.number(), until: z.number(), follow: z.boolean(), ownerOnly: z.boolean(), claimed: z.boolean(),

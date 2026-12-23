@@ -1,27 +1,7 @@
 import { execFileSync } from "node:child_process";
-import { PLANE_WORKTREE_RETENTION_DAYS, planeTicketChatId, type Id, type PlaneWorktreeRetentionDays, type Session } from "@amo-studio/protocol";
+import type { Id } from "@amo-studio/protocol";
 import { HostError } from "../core/shared.js";
 import type { Store } from "./store.js";
-
-export const PLANE_WORKTREE_RETENTION_KEY = "settings:plane-worktree-retention-days";
-export const UNITY_FRAME_RETENTION_KEY = "settings:unity-frame-retention-days";
-export function unityFrameRetentionDays(store: Store): PlaneWorktreeRetentionDays | null {
-  const saved = store.getKv(UNITY_FRAME_RETENTION_KEY)?.value;
-  if (saved === undefined) return 30;
-  return PLANE_WORKTREE_RETENTION_DAYS.find(days => String(days) === saved) ?? null;
-}
-export function planeWorktreeRetentionDays(store: Store): PlaneWorktreeRetentionDays | null {
-  const saved = store.getKv(PLANE_WORKTREE_RETENTION_KEY)?.value;
-  return PLANE_WORKTREE_RETENTION_DAYS.find((days) => String(days) === saved) ?? null;
-}
-
-const PLANE_SELF_TEST_KEY = "plane-bot.self-test:";
-export function planeSelfTestTask(store: Store, taskId: Id | null): { rootTaskId: Id; cwd: string } | undefined {
-  const record = taskId ? store.getKv(PLANE_SELF_TEST_KEY + taskId) : undefined;
-  return record ? JSON.parse(record.value) : undefined;
-}
-export const planeSelfTestOwner = (store: Store, taskId: Id | null) => planeSelfTestTask(store, taskId)?.rootTaskId;
-export const registerPlaneSelfTest = (store: Store, taskId: Id, rootTaskId: Id, cwd: string) => store.setKv(PLANE_SELF_TEST_KEY + taskId, JSON.stringify({ rootTaskId, cwd }));
 
 export type PlaneManagedScope = { job_id: Id; root_task_id: Id; approved_at: string | null; plan_hash: string; base_commit: string; workspace_id: Id; project_path: string; use_worktree: number; start_branch?: string | null };
 
@@ -41,12 +21,6 @@ export function planeSharedUnityWorker(store: Store, taskId: Id | null): boolean
   if (!taskId || store.getTask(taskId)?.lead) return false;
   const scope = planeManagedScope(store, taskId);
   return !!scope && usesPlaneSharedUnity(store, scope);
-}
-
-export function planeManagedWorktreeWorker(store: Store, taskId: Id | null): boolean {
-  if (!taskId || store.getTask(taskId)?.lead) return false;
-  const scope = planeManagedScope(store, taskId);
-  return !!scope && (usesPlaneLeadTree(store, scope) || usesPlaneSharedUnity(store, scope));
 }
 
 export function planeManagedScope(store: Store, taskId: Id): PlaneManagedScope | undefined {
@@ -113,31 +87,4 @@ export function assertPlaneManagedBase(store: Store, scope: PlaneManagedScope): 
 export function planeManagedMemberVersion(store: Store, taskId: Id): string | undefined {
   const member = store.db.prepare("SELECT plan_hash FROM plane_bot_managed_members WHERE task_id = ?").get(taskId) as { plan_hash: string } | undefined;
   return member?.plan_hash;
-}
-
-export function planeBotWorkspaceId(store: Store, taskId: Id): Id | undefined {
-  const job = store.db.prepare("SELECT workspace_id FROM plane_bot_jobs WHERE task_id = ?").get(taskId) as { workspace_id: Id } | undefined;
-  return job?.workspace_id;
-}
-
-export const PLANE_TICKET_INSTRUCTION = "plane-ticket-instruction:";
-
-/** The ticket chat lives on the Bot's own task, outside the execution topic. */
-export function planeTicketChatForRoot(store: Store, taskId: Id): Session | undefined {
-  const job = store.db.prepare("SELECT id FROM plane_bot_jobs WHERE root_task_id = ? AND manual_intake = 1 AND archived_at IS NULL")
-    .get(taskId) as { id: Id } | undefined;
-  return job && store.getSession(planeTicketChatId(job.id));
-}
-
-export function isPlaneBotWorker(store: Store, taskId: Id): boolean {
-  return planeBotWorkspaceId(store, taskId) !== undefined;
-}
-
-export function inPlaneBotWorktree(session: Session | undefined, taskId: Id, workspaceId: Id): session is Session & { cwd: string } {
-  return !!session?.cwd && session.taskId === taskId && session.workspaceId === workspaceId;
-}
-
-/** A new main session on the same task takes the worker's checkout, even if its original chat was archived. */
-export function planeBotWorkerSession(store: Store, taskId: Id, workspaceId: Id) {
-  return store.listSessions({ taskId }).find((session) => session.kind === "main" && !session.parentId && inPlaneBotWorktree(session, taskId, workspaceId));
 }

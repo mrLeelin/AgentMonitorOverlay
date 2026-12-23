@@ -3,8 +3,8 @@ import { join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { KV_KEYS, kvPrefixes } from "./kv-keys.js";
-import { EDITOR_STATE, RESOURCE_HISTORY } from "./verification-keys.js";
-import { ORDER_JOBS, ORDER_RETENTION, ORDER_TREES, TEAM_BOARD, TEAM_CHAT } from "./work-order-keys.js";
+import { EDITOR_STATE, RESOURCE_HISTORY, UNITY_RETENTION, UNITY_REVIEWS } from "./verification-keys.js";
+import { ORDER_JOBS, TEAM_SETTINGS, ORDER_TREES, TEAM_BOARD, TEAM_CHAT } from "./work-order-keys.js";
 
 // The kv table's list (kv-keys.ts) against the Host's sources: a key used that is not listed, or listed and no longer
 // used, fails here. Keys are found as the features write them: a constant named …KEY… with a string, a string or a
@@ -86,7 +86,11 @@ describe("kv keys", () => {
   });
 
   it("keeps shared resource state out of task cleanup and retains legacy cleanup prefixes", () => {
-    const grouped = [...ORDER_JOBS, ...ORDER_RETENTION, ...ORDER_TREES, ...TEAM_BOARD, ...TEAM_CHAT, ...RESOURCE_HISTORY, ...EDITOR_STATE];
+    const grouped = [...ORDER_JOBS, ...TEAM_SETTINGS, ...ORDER_TREES, ...TEAM_BOARD, ...TEAM_CHAT, ...RESOURCE_HISTORY, ...EDITOR_STATE, ...UNITY_RETENTION, ...UNITY_REVIEWS];
+    expect(grouped).toHaveLength(23);
+    expect([...TEAM_SETTINGS, ...ORDER_JOBS].map(item => item.key)).not.toContain("plane-unity.runs");
+    expect(UNITY_REVIEWS.map(k => k.key)).toEqual(["plane-unity.runs"]);
+    expect(UNITY_RETENTION.map(k => k.key)).toEqual(["settings:unity-frame-retention-days"]);
     const scoped = new Set([
       "plane-bot.writeback-retry:", "plane-bot.writeback-attempt:", "plane-bot.original-review:",
       "plane-bot.shared-unity:", "plane-bot.shared-tree:", "plane-bot.self-test:", "editor-receipts:",

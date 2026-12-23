@@ -1,7 +1,7 @@
+import { workOrder } from "../../store/work-order.js";
 import { RELAY_TEXT_MAX, type Id, type Relay, type Session, type SessionItem, type Task, type TaskResult } from "@amo-studio/protocol";
 import { newId } from "../../store/store.js";
 import { executionOwner } from "../../store/execution-owner.js";
-import { planeManagedScope, usesPlaneSharedCheckout } from "../../store/plane-bot.js";
 import { HostError, sessionMoving } from "../../core/shared.js";
 import { Feature } from "../../core/feature.js";
 import { managesTask, roleFacts } from "../../core/role.js";
@@ -30,6 +30,7 @@ export class RelaysFeature extends Feature<"collab" | "sessions" | "sharedContex
   prepareInbox(): void {
     const relays: StoredRelay[] = this.store.listRelays();
     for (const relay of relays) {
+      if (this.host.platformUnavailable(relay.fromTaskId, relay.fromSessionId) || this.host.platformUnavailable(relay.toTaskId)) continue;
       if (relay.prerequisiteRestart && relay.sessionId) {
         if (relay.prerequisiteRestart.needsCheck) this.awaitingCheck.add(relay.sessionId);
         else if (relay.state === "pending" || relay.state === "delivered") this.prepareRestartRecovery(relay, relay.sessionId, relay.prerequisiteRestart);
@@ -80,6 +81,7 @@ export class RelaysFeature extends Feature<"collab" | "sessions" | "sharedContex
   /** Resume owned dispatches that were persisted before a Host interruption. */
   watch(): void {
     for (const relay of this.store.listRelays()) {
+      if (this.host.platformUnavailable(relay.fromTaskId, relay.fromSessionId) || this.host.platformUnavailable(relay.toTaskId)) continue;
       if (relay.state === "pending" && relay.fromTaskId && this.store.getTask(relay.fromTaskId)?.lead) void this.deliver(relay.id).catch(() => undefined);
     }
   }
@@ -107,6 +109,7 @@ export class RelaysFeature extends Feature<"collab" | "sessions" | "sharedContex
     if (facts.role !== "lead" && facts.role !== "topic") throw new HostError("bad_request", "只有主控（或专题会话）能传话：要找别的任务，用 mailbox_send 留言。");
     const target = this.store.getTask(String(input.taskId ?? ""));
     if (!target || target.archivedAt) throw new HostError("bad_request", `task ${String(input.taskId)} not found`);
+    this.host.assertPlatformAvailable(target.id, fromSessionId);
     if (target.id === facts.task?.id) throw new HostError("bad_request", "传话是给别的任务的");
     // A task of the topic, or one its canvas shows as a reference card (2026-10-17).
     if (!managesTask(this.host, fromSessionId, target.id)) throw new HostError("bad_request", `任务 ${target.id} 不在你的管理范围；平级协作请用 mailbox_send。`);
@@ -121,8 +124,8 @@ export class RelaysFeature extends Feature<"collab" | "sessions" | "sharedContex
       const raw = this.store.getKv(`task-results:${facts.task.id}`)?.value;
       const latest = raw ? (JSON.parse(raw) as TaskResult[]).at(-1) : undefined;
       if (latest?.state === "submitted") {
-        const scope = planeManagedScope(this.store, facts.task.id);
-        const sharedUnity = !!scope && usesPlaneSharedCheckout(this.store, scope);
+        const scope = workOrder(this.store, facts.task.id);
+        const sharedUnity = !!scope && scope.sharedCheckout;
         throw new HostError("conflict", sharedUnity
           ? "当前已提交共享 Unity 验收候选，Studio 正在冻结或排队运行。请勿在候选未退回前向执行卡发送 work/reopen 传话（这会撤销候选并取消排队）；请直接结束本轮等待运行通知，只读核对请使用 purpose=\"inquiry\"。"
           : "当前最终交付已提交并在「待审阅」等待验收；请勿在候选未退回前向执行卡发送 work/reopen 传话（这会撤销当前提交）。只读询问请使用 purpose=\"inquiry\"。");
@@ -269,13 +272,15 @@ export class RelaysFeature extends Feature<"collab" | "sessions" | "sharedContex
   deliver(id: Id): Promise<Relay> {
     const existing = this.delivering.get(id);
     if (existing) return existing;
-    const pending = this.deliverOnce(id).finally(() => this.delivering.delete(id));
+    const pending = this.host.trackWorkflow(() => this.deliverOnce(id)).finally(() => this.delivering.delete(id));
     this.delivering.set(id, pending);
     return pending;
   }
 
   private async deliverOnce(id: Id): Promise<Relay> {
     const relay = this.requireRelay(id);
+    this.host.assertPlatformAvailable(relay.fromTaskId, relay.fromSessionId);
+    this.host.assertPlatformAvailable(relay.toTaskId);
     if (relay.state !== "pending") throw new HostError("conflict", "this relay was decided already");
     const target = this.store.getTask(relay.toTaskId);
     const from = this.store.getSession(relay.fromSessionId);
@@ -316,6 +321,8 @@ export class RelaysFeature extends Feature<"collab" | "sessions" | "sharedContex
       this.tellLead(delivered, held ? `传话已放进「${target.title || "未命名任务"}」的会话，它这一轮做完就送进去。` : steered ? `传话已插进「${target.title || "未命名任务"}」正在做的这一轮，它做完手上这一步就会读到。` : `传话已送到「${target.title || "未命名任务"}」。`);
       return delivered;
     } catch (err) {
+      // A replacement session can still be waiting for the Host relay. Retry by the same durable id.
+      if (this.host.stopping && !this.store.getItem(RELAY_ITEM_PREFIX + id)) return this.requireRelay(id);
       const error = err instanceof Error ? err.message : String(err);
       const latest = this.requireRelay(id);
       if (latest.state !== "pending") return latest;

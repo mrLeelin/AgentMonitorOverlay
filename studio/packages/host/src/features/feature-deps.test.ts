@@ -29,7 +29,7 @@ const GRAPH: Record<string, string[]> = {
   botleads: ["bots", "canvas", "sessions", "taskplans", "tasks", "topics"],
   gitreview: ["attachments", "orchestration", "sessions"],
   gorilla: ["botleads", "bots", "datamgmt", "sessions", "tasks", "topics"],
-  guide: ["botleads", "config", "teamtasks"],
+  guide: ["botleads", "config"],
   marks: ["openin"],
   orchestration: ["collab", "sessions", "sharedcontext", "tasks"],
   planning: ["canvas", "tasks"],
@@ -45,7 +45,7 @@ const GRAPH: Record<string, string[]> = {
   verification: ["orchestration", "sessions"],
   topicmemory: ["config"],
   topics: ["tasks"],
-  worktrees: ["bots", "taskplans", "tasks", "teamtasks"],
+  worktrees: ["bots", "taskplans", "tasks"],
 };
 
 /**

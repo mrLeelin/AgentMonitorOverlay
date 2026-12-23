@@ -1,3 +1,4 @@
+import { PendingWork } from "../../core/lifecycle.js";
 import type { Id, RecoveryIssue, RecoveryRecord, RecoverySnapshot, Session, SessionItem, Task, TaskResult } from "@amo-studio/protocol";
 import type { FeatureHost } from "../../core/feature.js";
 import { HostError, sessionMoving } from "../../core/shared.js";
@@ -22,6 +23,8 @@ const label = (s: string) => s.replace(/\s+/g, " ").slice(0, 240);
 /** Recheck local main sessions, never replay a person's prompt or switch checkout, model or holder. */
 export class TaskRecoveryCenter {
   private running = false;
+  private stopped = false;
+  private readonly operations = new PendingWork();
   private timer?: ReturnType<typeof setTimeout>;
   constructor(private host: FeatureHost<"sessions">, private source: Source) {}
   private get store() { return this.host.store; }
@@ -58,15 +61,21 @@ export class TaskRecoveryCenter {
     this.record({ id: watch.id, issueId: watch.id, sessionId: watch.sessionId, taskId: watch.managerId, kind: "command",
       automatic: true, at: new Date().toISOString(), outcome: "sending", detail: "检测到命令成功，正在通知主控。" }, 0);
   }
+  stop() {
+    this.stopped = true;
+    clearTimeout(this.timer);
+    this.timer = undefined;
+    return this.operations.drain();
+  }
   start() {
-    if (!this.read().enabledSince || this.timer) return;
+    if (this.stopped || !this.read().enabledSince || this.timer) return;
     const tick = async () => {
       if (!this.store.db.isOpen) return;
       try { await this.tick(); }
       catch (error) { this.host.log("[任务恢复] " + String(error)); }
       finally {
         this.timer = undefined;
-        if (this.store.db.isOpen && this.read().enabledSince) {
+        if (!this.stopped && this.store.db.isOpen && this.read().enabledSince) {
           this.timer = setTimeout(tick, 30_000);
           this.timer.unref?.();
         }
@@ -75,7 +84,11 @@ export class TaskRecoveryCenter {
     this.timer = setTimeout(tick, 15_000);
     this.timer.unref?.();
   }
-  async tick() {
+  tick() {
+    if (this.stopped) return Promise.resolve();
+    return this.operations.track(() => this.sweep());
+  }
+  private async sweep() {
     if (this.running || !this.read().enabledSince) return;
     this.running = true;
     try {
@@ -205,7 +218,11 @@ export class TaskRecoveryCenter {
     return { enabledSince: state.enabledSince, checkedAt: new Date().toISOString(),
       issues: this.candidates().map(({ purpose, attempts, ...row }) => row), history: state.history.map(row => this.project(row)) };
   }
-  async act(body: Record<string, unknown>) {
+  act(body: Record<string, unknown>) {
+    if (this.stopped) return Promise.reject(new HostError("conflict", "工作台正在关闭。"));
+    return this.operations.track(() => this.perform(body));
+  }
+  private async perform(body: Record<string, unknown>) {
     if (body.action === "configure" && typeof body.enabled === "boolean") {
       const state = this.read();
       state.enabledSince = body.enabled ? state.enabledSince ?? new Date().toISOString() : null;

@@ -3,7 +3,6 @@ import { z } from "zod";
 import { BOT_ITEM_LINK_LIMIT, ownsBotWork, BOT_ITEM_OPTION_LIMIT, BOT_SUGGESTION_LINK_LIMIT, BOT_TOPIC_PROPOSAL_GOAL_MAX, BOT_TOPIC_PROPOSAL_SPLIT_MAX, splitAnnotationRefs, splitRoleUpdate, type BotItem } from "@amo-studio/protocol";
 import { HostError } from "../../core/shared.js";
 import { BOT_GROUP_ASK_TOOL, BOT_SUGGEST_TOOL, BOT_TASK_GET_TOOL, BOT_TOPIC_PROPOSE_TOOL, BOT_WORK_ITEM_REASSIGN_TOOL } from "../../mcp/names.js";
-import { planeBotChatTools } from "../teamtasks/plane-bot-chat.js";
 import { answer, write, writeAsync, type AmoTool, type ToolContext } from "../../mcp/tool-kit.js";
 import { assertBotTaskEnabled, isBotHome, isBotTask } from "./data.js";
 import { proposalSchema } from "./release-plan.js";
@@ -185,7 +184,7 @@ export function botsTools({ service, caller, model }: ToolContext): AmoTool[] {
       if (!service.bots.work.board(bot.id, { taskId }).cards.length) throw new HostError("not_found", "找不到可读取的本机 AMO 任务。");
       return model.taskSummary(task);
     }),
-  } satisfies AmoTool] : []), ...planeBotChatTools(service, caller)];
+  } satisfies AmoTool] : [])];
 }
 
 /**

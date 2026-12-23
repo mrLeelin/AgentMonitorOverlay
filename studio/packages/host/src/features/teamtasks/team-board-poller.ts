@@ -57,6 +57,11 @@ export class TeamBoardPoller {
     this.timer = undefined;
   }
 
+  async shutdown(): Promise<void> {
+    this.stop();
+    await this.pending;
+  }
+
   poke(): Promise<void> {
     if (!this.running) return Promise.resolve();
     if (this.pending) {

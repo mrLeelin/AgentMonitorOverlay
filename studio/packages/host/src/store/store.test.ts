@@ -1,3 +1,6 @@
+import { createHash } from "node:crypto";
+import { teamSchema } from "./team-schema.js";
+import { botSchema } from "./bot-schema.js";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -119,6 +122,14 @@ describe("Store", () => {
       startedBy: main.id, reportTo: main.id, options: { permission: "read-only" } });
     open.pop()!.close();
     expect(makeStore(path).getSession(peer.id)).toMatchObject({ startedBy: main.id, reportTo: main.id, options: { permission: "read-only" } });
+  });
+
+  it("keeps the original schema history and its handover signature after splitting by owner", () => {
+    for (const [version, sql] of Object.entries({ ...teamSchema, ...botSchema })) {
+      expect(MIGRATIONS[Number(version) - 1], "v" + version).toBe(sql);
+    }
+    // The resident Host compares this exact serialized history before accepting a live handover.
+    expect(createHash("sha256").update(JSON.stringify(MIGRATIONS.slice(0, 63))).digest("hex")).toBe("cc45e3e608bc48e809a3d042d530b430e1591ed62ce4dd608a045c43ffe5eb06");
   });
 
   it("applies migrations once", () => {

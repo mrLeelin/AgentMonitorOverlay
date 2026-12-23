@@ -157,7 +157,7 @@ export class CollabFeature extends Feature<"sessions"> {
    * conversation as a message (the inbox: held while the session is not free, see sessions/inbox.ts).
    */
   watchAnswers(): void {
-    this.host.on("event", (e) => {
+    this.host.observe((e) => {
       if (e.type === "session.upserted" && this.answersFor.has(e.session.id) && !inTurn(e.session.status)) this.forwardAnswers(e.session);
     });
     // Answers a Host before a restart had not handed on yet (a decision without mailId predates this: left as it was).

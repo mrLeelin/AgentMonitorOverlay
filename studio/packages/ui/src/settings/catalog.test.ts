@@ -17,3 +17,13 @@ describe("settings catalog", () => {
     expect(settingsPages([])).toEqual(PAGES);
   });
 });
+
+it("uses Host assembly for search and pinned links independently of the board switch", () => {
+  const legacy = { teamTasksEnabled: false };
+  const unavailable = { modules: { teamPlatform: false, unity: true }, teamTasksEnabled: true };
+  expect(settingsPages(["猩球办公"], legacy).map(p => p.id)).toEqual(["gorilla"]);
+  expect(settingsPages(["猩球办公"], unavailable)).toEqual([]);
+  expect(settingsPages([], unavailable).filter(p => p.group === null)).toEqual([]);
+  expect(settingsPages([], null).map(p => p.id)).not.toContain("gorilla");
+  expect(settingsPages([], unavailable).map(p => p.id)).toContain("worktrees");
+});

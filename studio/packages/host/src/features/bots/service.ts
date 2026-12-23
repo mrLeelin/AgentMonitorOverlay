@@ -11,7 +11,7 @@ import type { DutyFeature } from "../duty/service.js";
 import { createForkWorktree } from "../sessions/fork-worktree.js";
 import { rememberDirectWorktree } from "../worktrees/registry.js";
 import { resolveProjectWorktreeSettings } from "../worktrees/settings.js";
-import { isPlaneBotWorker, planeBotWorkerSession } from "../../store/plane-bot.js";
+import { isOrderWorker, orderWorkerSession } from "../../store/work-order-identity.js";
 import { hasOpenBotOrders } from "../../store/work-order.js";
 import { BotLeadStore, botRequestSourceKey, botWorkerOperationId, leadFingerprint } from "../../store/bot-leads.js";
 import { assertBotsEnabled, botsEnabled, botInstructions, botPermission, isBotTask, taskExecutor, withProjectNote, TASK_CAPABILITY_GUIDANCE } from "./data.js";
@@ -129,6 +129,7 @@ function boundedSet<V>(map: Map<string, V>, key: string, value: V): void {
 export class BotsFeature extends Feature<"tasks" | "sessions" | "duty"> {
   currentWorkAccepted: (task: Task, result: TaskResult, tasks: Task[]) => boolean = () => false;
   readonly work = new BotWork(this, {
+    workflow: this.host,
     notify: item => this.publish({ type: "item.appended", item }),
     profile: id => this.requireProfile(id),
     append: (sessionId, input, beforeDispatch) => this.f.sessions.sendMessage(sessionId, input.text, input.attachments, [], { fromPerson: true, purpose: "work", beforeDispatch }),
@@ -754,7 +755,7 @@ export class BotsFeature extends Feature<"tasks" | "sessions" | "duty"> {
     }
     parts.push(...warnings);
     if (!loaded.length) parts.push("当前没有引用任何可用的机器人能力。");
-    else if (hasFormalReview(task) || isPlaneBotWorker(this.store, task.id)) parts.push("本次工作由参与机器人共同完成。正式交付用 task_submit_result 提交证据，lessons.project 共享本项目经验，lessons.general 共享通用经验，lessons.specialties 按 botId 分别提炼与各自职责匹配的专业经验。没有经验可省略。");
+    else if (hasFormalReview(task) || isOrderWorker(this.store, task.id)) parts.push("本次工作由参与机器人共同完成。正式交付用 task_submit_result 提交证据，lessons.project 共享本项目经验，lessons.general 共享通用经验，lessons.specialties 按 botId 分别提炼与各自职责匹配的专业经验。没有经验可省略。");
     else parts.push("这是普通任务，直接在回复中交付成果和验证情况。");
     const skills = loaded.length ? this.configuredSkills([...subject?.skills ?? [], ...assigned]) : subject?.skills ?? [];
     if (subject) parts.unshift(subject.instructions);
@@ -1143,6 +1144,7 @@ export class BotsFeature extends Feature<"tasks" | "sessions" | "duty"> {
           ON CONFLICT(group_id, bot_id) DO UPDATE SET session_id = excluded.session_id`).run(group.id, botId, result.sessionId);
       }
     }));
+    if (this.host.stopping) return;
     this.store.db.prepare("UPDATE studio_bot_group_posts SET dispatched = 1 WHERE id = ?").run(record.id);
     this.publish({ type: "bot-group-posts.changed", groupId: group.id });
   }
@@ -1454,7 +1456,7 @@ export class BotsFeature extends Feature<"tasks" | "sessions" | "duty"> {
       if (record.planningWorkspace && !target) throw new HostError("conflict", "这条 Plane 请求由 Studio 创建执行任务，请从原单进入。");
       const previous = this.store.db.prepare("SELECT task_id FROM studio_bot_workers WHERE request_id = ?").get(id) as { task_id: Id } | undefined;
       const previousTask = previous && this.requireTask(previous.task_id);
-      const previousSession = previousTask && (target ? planeBotWorkerSession(this.store, previousTask.id, target.workspaceId)
+      const previousSession = previousTask && (target ? orderWorkerSession(this.store, previousTask.id, target.workspaceId)
         : this.store.listSessions({ taskId: previousTask.id }).find((session) => !session.parentId));
       if (previousTask && (previousSession || !target)) {
         if (!target && prior && !operation?.receipt) leads.finishOperation(operationId, prior);
@@ -1567,7 +1569,7 @@ export class BotsFeature extends Feature<"tasks" | "sessions" | "duty"> {
       }
       catch (error) { this.log(`Bot data folder migration failed for ${row.id}: ${String(error)}`); }
     }
-    this.host.on("event", (event) => {
+    this.host.observe((event) => {
       if (event.type === "task.upserted") this.work.onTask(event.task.id, event.task.managerTaskId);
       else if (event.type === "task.note.added") this.work.onTask(event.note.taskId);
       else if (event.type === "checklist.upserted") this.work.onTask(event.item.taskId);
@@ -1630,7 +1632,11 @@ export class BotsFeature extends Feature<"tasks" | "sessions" | "duty"> {
   }
 
   private serial<T>(id: Id, action: () => Promise<T>): Promise<T> {
-    const result = (this.operations.get(id) ?? Promise.resolve()).catch(() => {}).then(action);
+    const previous = this.operations.get(id) ?? Promise.resolve();
+    const result = this.host.trackWorkflow(() => previous.catch(() => {}).then(() => {
+      if (this.host.stopping) throw new HostError("conflict", "工作台正在关闭。");
+      return action();
+    }));
     const release = () => { if (this.operations.get(id) === result) this.operations.delete(id); };
     this.operations.set(id, result);
     void result.then(release, release);
@@ -1731,6 +1737,7 @@ export class BotsFeature extends Feature<"tasks" | "sessions" | "duty"> {
       this.store.db.prepare("UPDATE studio_bot_requests SET delivered = 1 WHERE id = ?").run(request.id);
       return this.status(request);
     } catch (error) {
+      if (this.host.stopping && !this.store.getItem(messageId)) return request;
       const failed: SavedRequest = { ...request, status: "failed", result: error instanceof Error ? error.message : String(error) };
       return this.settled(failed);
     }

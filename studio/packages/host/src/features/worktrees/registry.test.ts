@@ -1,5 +1,5 @@
 import { EventEmitter } from "node:events";
-import * as probe from "../unity/project.js";
+import { registerGuide } from "../../core/verification-guides.js";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ModelProfile } from "@amo-studio/protocol";
@@ -46,7 +46,7 @@ describe("session shared-worktree instructions", () => {
     const plain = sessionWorktreeInstructions(store!, "task", record.cwd);
     expect(plain).toContain("git sparse-checkout add");
     expect(plain).not.toMatch(/Unity|unity_editor_slot|team_unity_verification|PlayMode/);
-    vi.spyOn(probe, "hasUnityEditorProject").mockImplementation(path => path === record.projectPath);
+    registerGuide(store!, "unity-editor", { version: 1, text: "", applies: () => false, preview: () => false, worktreeProject: path => path === record.projectPath });
     const prompt = sessionWorktreeInstructions(store!, "task", record.cwd);
     expect(prompt).toContain("在另一棵共享全量验收树排队运行");
     expect(prompt).toContain(record.cwd);

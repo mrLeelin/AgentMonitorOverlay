@@ -117,6 +117,12 @@ export function missingImports(folder) {
       if (own || (file.startsWith("node_modules/") && dependencyTestFile(file))) {
         throw new Error(`程序包内含测试文件，请检查构建输入和依赖：${file}`);
       }
+      if (/^(?:packages|node_modules\/@amo-studio)\/[^/]+\/package\.json$/.test(file)) {
+        const manifest = JSON.parse(readFileSync(p, "utf8"));
+        if (["dependencies", "devDependencies", "optionalDependencies", "peerDependencies"].some(key => Object.hasOwn(manifest[key] ?? {}, "@amo-studio/testkit"))) {
+          throw new Error(`程序包清单引用了测试工具：${file}`);
+        }
+      }
       if (/\.(c|m)?js$/.test(e.name)) {
         const text = readFileSync(p, "utf8");
         const specs = new Set();

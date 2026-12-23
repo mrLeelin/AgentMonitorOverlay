@@ -1,3 +1,4 @@
+import { workbenchEntries, type EntrySettings, type WorkbenchEntry } from "../shell/entries.js";
 import { IconAgent, IconEnvironment, IconPlan, IconShield, IconTerminal } from "../chat/icons.js";
 import { GORILLA_SETTINGS_PAGE } from "../platforms/gorilla/navigation.js";
 
@@ -38,7 +39,7 @@ export const PAGES = [
   { id: "worktrees", group: "maintenance", layout: "wide", label: "工作树管理", keywords: "Git worktree 工作树设置 位置 远程分支 子模块 分支命名 前缀 自动清理 释放时间 目录 占用 删除 工单 回收" },
   GORILLA_SETTINGS_PAGE,
   { id: "maintenance", group: "maintenance", layout: "wide", label: "维护", keywords: "环境与维护 运行环境 运行方式 终端 CLI 安装 Claude Codex Pi 工具版本 工具检查 更新 检查更新 版本号 便携版 AMO Studio 平台 打包 分发 一键发布 版本发布 发布记录 发布进度 发布日志 失败日志 ZIP 稳定 测试 通道 GitHub Releases" },
-] as const satisfies readonly { id: string; group: SettingsGroup | null; layout: SettingsLayout; label: string; keywords: string }[];
+] as const satisfies readonly { id: string; enabledBy?: WorkbenchEntry; group: SettingsGroup | null; layout: SettingsLayout; label: string; keywords: string }[];
 export type SettingsPage = (typeof PAGES)[number]["id"];
 
 export const pageMeta = (page: SettingsPage) => PAGES.find((p) => p.id === page)!;
@@ -52,8 +53,13 @@ export function matchedKeyword(page: (typeof PAGES)[number], terms: readonly str
   return tokens.find((k) => terms.some((t) => k.toLowerCase().includes(t))) ?? null;
 }
 
-export function settingsPages(terms: readonly string[]) {
-  return PAGES.filter((p) => terms.every((term) => `${GROUPS.find((g) => g.id === p.group)?.label ?? ""} ${p.label} ${p.keywords}`.toLowerCase().includes(term)));
+export function pageAvailable(page: SettingsPage, settings: EntrySettings | null) {
+  const meta = pageMeta(page);
+  return !("enabledBy" in meta) || workbenchEntries(settings)[meta.enabledBy];
+}
+
+export function settingsPages(terms: readonly string[], settings: EntrySettings | null = {}) {
+  return PAGES.filter((p) => pageAvailable(p.id, settings) && terms.every((term) => `${GROUPS.find((g) => g.id === p.group)?.label ?? ""} ${p.label} ${p.keywords}`.toLowerCase().includes(term)));
 }
 
 export const pinnedPages = PAGES.filter(p => p.group === null);

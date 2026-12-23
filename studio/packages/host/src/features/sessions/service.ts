@@ -482,6 +482,7 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
   }
 
   async fork(sessionId: Id, profileId?: Id, target?: Omit<SessionForkRequest, "profileId"> & { turnItemId: Id }): Promise<Session> {
+    this.host.assertPlatformAvailable(null, sessionId);
     const s = this.requireSession(sessionId);
     if (isManagedPeer(this.store, s)) throw new HostError("read_only", "受管协作子会话不能创建分支，请由本卡负责会话另开只读协作。");
     assertBotTaskEnabled(this.store, s.taskId);
@@ -886,6 +887,7 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
    * write / full) picks its runtime's matching permission instead of the model's default.
    */
   async startPeer(fromSessionId: Id, input: { text?: unknown; model?: unknown; title?: unknown; report?: unknown; workspace?: unknown; permission?: unknown; effort?: unknown; forPerson?: unknown; route?: unknown; fast?: unknown }): Promise<Session> {
+    this.host.assertPlatformAvailable(null, fromSessionId);
     const from = this.requireSession(fromSessionId);
     const [origin] = this.store.findItems(from.id, "turn", { state: "running" }, { newest: true, limit: 1 });
     if (from.kind === "sub") throw new HostError("bad_request", "子 agent 不能开 AMO 会话：交给你的主会话来开。");
@@ -1027,6 +1029,7 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
   }
 
   private assertWorktreeSwitch(sessionId: Id, request: WorktreeSwitch): Workspace {
+    this.host.assertPlatformAvailable(request.taskId, sessionId);
     const from = this.requireSession(sessionId);
     if (isManagedPeer(this.store, from)) throw new HostError("read_only", "受管协作子会话须沿用本卡的工作目录。");
     const { taskId } = request;
@@ -1057,7 +1060,7 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
     if ((busy(session) && !this.runtime.betweenTurns?.(id)) || this.runtime.hasPendingDispatch?.(id) || this.switchingWorktrees.has(id)) return;
     const key = SESSION_WORKTREE_SWITCH_PREFIX + id;
     const saved = this.store.getKv(key)?.value;
-    if (!saved) return;
+    if (!saved || this.host.platformUnavailable(session.taskId, id)) return;
     this.switchingWorktrees.add(id);
     void this.applyWorktreeSwitch(id, saved, key).finally(() => this.switchingWorktrees.delete(id)).catch((err) => this.log(String(err)));
   }
@@ -1265,7 +1268,7 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
    * has not ended. Which turn was told last is kept, so a restart neither repeats nor loses one.
    */
   watchReports(): void {
-    this.host.on("event", (e) => {
+    this.host.observe((e) => {
       if (e.type !== "session.upserted") return;
       this.maybeSwitchWorktree(e.session);
       if (e.session.reportTo) this.checkReport(e.session);

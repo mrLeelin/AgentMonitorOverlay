@@ -1,3 +1,4 @@
+import { workbenchEntries, type WorkbenchEntry, type EntrySettings } from "./entries.js";
 import { experimentalOn, featureOn } from "../lib/features.js";
 import type { ReactNode } from "react";
 import type { ChecklistItem, DecisionRequest, ExperimentalFeature, MailMessage, OptionalFeature, Point, ScheduleProposal, StateSnapshot, StudioSettings, TodoItem } from "@amo-studio/protocol";
@@ -74,7 +75,7 @@ export interface ViewContext {
 
 export interface ViewDef<K extends View["kind"] = View["kind"]> {
   kind: K;
-  enabledBy?: "teamTasksEnabled" | "botsEnabled";
+  enabledBy?: WorkbenchEntry;
   /** The optional feature it belongs to: gone while that is turned off. */
   feature?: OptionalFeature;
   /** The feature being tried out it belongs to: there only while that is turned on (设置 → 测试功能). */
@@ -87,10 +88,10 @@ export interface ViewDef<K extends View["kind"] = View["kind"]> {
 /** Any one feature's view, whatever its kind. */
 export type AnyViewDef = { [K in View["kind"]]: ViewDef<K> }[View["kind"]];
 
-type ViewSettings = Partial<Pick<StudioSettings, "botsEnabled" | "teamTasksEnabled" | "disabledFeatures" | "experimentalFeatures">>;
+type ViewSettings = EntrySettings & Partial<Pick<StudioSettings, "disabledFeatures" | "experimentalFeatures">>;
 
 export function visibleViews(pages: readonly AnyViewDef[], settings: ViewSettings | null) {
-  const enabled = { teamTasksEnabled: settings?.teamTasksEnabled === true, botsEnabled: settings?.botsEnabled !== false };
+  const enabled = workbenchEntries(settings);
   return pages.filter(page => (!page.enabledBy || enabled[page.enabledBy])
     && featureOn(settings?.disabledFeatures, page.feature) && experimentalOn(settings?.experimentalFeatures, page.experimental));
 }

@@ -1,3 +1,4 @@
+import { PendingWork } from "../../core/lifecycle.js";
 import { execFile } from "node:child_process";
 import { statSync } from "node:fs";
 import { promisify } from "node:util";
@@ -12,7 +13,7 @@ import { HostError, boundedText, handoffReference, textPreview } from "../../cor
 import type { SessionRuntimeApi } from "../../runtime/runtime.js";
 import { BotLeadStore, botRequestSourceKey, botWorkerOperationId, leadFingerprint, leadSessionShape, leadTermSummary, matchesLeadTerm, type LeadDelivery, type LeadOperation, type LeadUpgrade } from "../../store/bot-leads.js";
 import { readRoutingConfig, ROUTING_CONFIG_KEY } from "../config/routing.js";
-import { isPlaneBotWorker } from "../../store/plane-bot.js";
+import { isOrderWorker } from "../../store/work-order-identity.js";
 import { activeRootOrder, transferRootOrder, workOrder } from "../../store/work-order.js";
 import { CODEX_PROMOTED_THREAD_PREFIX } from "../../store/kv-keys.js";
 import { newId } from "../../store/store.js";
@@ -39,13 +40,16 @@ export class BotLeadsFeature extends Feature<"bots" | "canvases" | "sessions" | 
   private get records(): BotLeadStore { return new BotLeadStore(this.store); }
   private get legacy(): LegacyLeadTrees { return new LegacyLeadTrees(this.host); }
   private timer: NodeJS.Timeout | undefined;
+  private stopped = false;
   private flushing: Promise<void> | null = null;
   private dirty = false;
+  private readonly operations = new PendingWork();
   private readonly retrying = new Set<Id>();
   private readonly availability = new Map<Id, string>();
   private readonly handoffAvailability = new Map<Id, string>();
   /** 换持卡人 on execution cards (Bot 持卡 step 2): shares this feature's idle check, handoff text and recovery loop. */
   readonly holders = new HolderSwitches(this.host, {
+    stopped: () => this.stopped,
     blockers: (taskId) => this.blockers(taskId, true),
     handoff: (task, sessions, summary) => this.handoff(task, sessions, summary),
     records: (task, sessions, text, heading) => this.handoffRecords(task, sessions, text, heading),
@@ -102,6 +106,7 @@ export class BotLeadsFeature extends Feature<"bots" | "canvases" | "sessions" | 
   }
 
   bindLegacy(rootId: Id, raw: unknown): BotLeadTaskView[] {
+    this.host.assertPlatformAvailable(rootId);
     const { operationId: rawId, bindings } = (raw ?? {}) as { operationId?: unknown; bindings?: unknown };
     const operationId = boundedText(rawId, "operationId", 200);
     if (!Array.isArray(bindings) || !bindings.length || bindings.length > 200) throw new HostError("bad_request", "请选择要绑定的旧主控及机器人。");
@@ -203,6 +208,7 @@ export class BotLeadsFeature extends Feature<"bots" | "canvases" | "sessions" | 
   }
 
   requestUpgrade(sessionId: Id, rawSummary: unknown, rawTopicTitle?: unknown, rawRoutingGroup?: unknown, proof?: LocalPromotion["local"]["proof"]) {
+    this.host.assertPlatformAvailable(null, sessionId);
     const source = this.requireSession(sessionId);
     if (!source.taskId || source.kind !== "main" || source.parentId || source.archivedAt || source.writer !== "workbench") {
       throw new HostError("bad_request", "请从任务当前的工作台主会话提交主控升级申请。");
@@ -259,6 +265,7 @@ export class BotLeadsFeature extends Feature<"bots" | "canvases" | "sessions" | 
   }
 
   changeLocalLead(taskId: Id, body: unknown) {
+    this.host.assertPlatformAvailable(taskId);
     const entry = this.f.tasks.leadPromotion.status(taskId);
     if (!body || typeof body !== "object" || !("id" in body) || !("action" in body) || !entry?.local || entry.local.messageId !== body.id) {
       throw new HostError("conflict", "主控升级记录已变化，请刷新任务。");
@@ -363,6 +370,7 @@ export class BotLeadsFeature extends Feature<"bots" | "canvases" | "sessions" | 
 
   appoint(raw: unknown, planeJobId?: Id, verifiedBranchBase?: string): BotLeadOperationReceipt {
     const input = appointmentInput(raw);
+    if (input.intent !== "create") this.host.assertPlatformAvailable(input.taskId);
     const provenance: BotLeadSource = planeJobId ? { kind: "plane", jobId: planeJobId } : input.source;
     const { operationId } = input;
     const fingerprint = leadFingerprint(input);
@@ -462,6 +470,7 @@ export class BotLeadsFeature extends Feature<"bots" | "canvases" | "sessions" | 
   }
 
   control(taskId: Id, raw: unknown, planeJobId?: Id): BotLeadTaskView {
+    this.host.assertPlatformAvailable(taskId);
     const input = controlInput(raw);
     const fingerprint = leadFingerprint({ ...input, taskId, planeJobId });
     const task = this.requireTask(taskId);
@@ -535,7 +544,7 @@ export class BotLeadsFeature extends Feature<"bots" | "canvases" | "sessions" | 
   }
 
   watch(): void {
-    this.host.on("event", (event) => {
+    this.host.observe((event) => {
       if (event.type === "topic.upserted" || event.type === "bots.changed" || event.type === "settings.updated" || event.type === "canvas.updated") this.schedule();
       else if (event.type === "task.upserted") this.schedule();
       else if (event.type === "session.upserted") this.scheduleForSession(event.session);
@@ -554,11 +563,18 @@ export class BotLeadsFeature extends Feature<"bots" | "canvases" | "sessions" | 
     this.schedule();
   }
 
+  stop(): Promise<void> {
+    this.stopped = true;
+    clearTimeout(this.timer);
+    this.timer = undefined;
+    return this.operations.drain();
+  }
+
   /** Cold recovery and in-process dispatch share a single consumer. */
   flush(): Promise<void> {
-    if (!this.store.db.isOpen) return Promise.resolve();
+    if (this.stopped || !this.store.db.isOpen) return Promise.resolve();
     if (this.flushing) { this.dirty = true; return this.flushing; }
-    this.flushing = this.advance().finally(() => {
+    this.flushing = this.operations.track(() => this.advance()).finally(() => {
       this.flushing = null;
       if (this.dirty) { this.dirty = false; this.schedule(); }
     });
@@ -664,8 +680,11 @@ export class BotLeadsFeature extends Feature<"bots" | "canvases" | "sessions" | 
   private async advance(): Promise<void> {
     const localQueue = this.f.tasks.leadPromotion.localQueue();
     if (localQueue.length) await forEachDispatch(localQueue, async (entry) => {
+      if (this.host.platformUnavailable(entry.taskId)) return;
+      if (this.stopped) return;
       try { await this.advanceLocalUpgrade(entry); }
       catch (error) {
+        if (this.stopped) return;
         const current = this.f.tasks.leadPromotion.pendingLocal(entry.taskId);
         if (current?.local.messageId !== entry.local.messageId) return;
         const reason = error instanceof Error ? error.message : String(error);
@@ -675,7 +694,8 @@ export class BotLeadsFeature extends Feature<"bots" | "canvases" | "sessions" | 
       }
     });
     for (const entry of this.records.upgrades()) {
-      if (entry.upgrade?.lastError) continue;
+      if (this.stopped) return;
+      if (entry.upgrade?.lastError || this.host.platformUnavailable(entry.taskId)) continue;
       const reason = this.snapshotUnavailable(entry.upgrade!.botId, entry.upgrade!.snapshot);
       if (reason !== this.handoffAvailability.get(entry.id)) {
         if (reason) this.handoffAvailability.set(entry.id, reason);
@@ -685,6 +705,7 @@ export class BotLeadsFeature extends Feature<"bots" | "canvases" | "sessions" | 
       if (reason) continue;
       try { await this.advanceUpgrade(entry); }
       catch (error) {
+        if (this.stopped) return;
         const current = this.records.pendingUpgrade(entry.taskId!);
         if (current?.id === entry.id && current.upgrade) {
           const message = error instanceof Error ? error.message : String(error);
@@ -696,13 +717,14 @@ export class BotLeadsFeature extends Feature<"bots" | "canvases" | "sessions" | 
         }
       }
     }
+    if (this.stopped) return;
     await forEachDispatch(this.records.currentTerms(), async (entry) => {
       try {
         const term = this.currentTerm(entry.taskId);
         if (term && matchesLeadTerm(term, entry)) await this.advanceTerm(term);
       } catch (error) { this.log(`bot lead ${entry.taskId}: ${String(error)}`); }
     });
-    await this.holders.advance();
+    if (!this.stopped) await this.holders.advance();
   }
 
   private async advanceLocalUpgrade(entry: LocalPromotion): Promise<void> {
@@ -724,6 +746,7 @@ export class BotLeadsFeature extends Feature<"bots" | "canvases" | "sessions" | 
     }
 
     const check = () => {
+      if (this.stopped) throw new HostError("conflict", "工作台正在关闭。");
       const current = this.requireTask(entry.taskId);
       this.assertScope(current);
       this.checkHandoffScope(current, entry.local);
@@ -743,6 +766,7 @@ export class BotLeadsFeature extends Feature<"bots" | "canvases" | "sessions" | 
     const text = `本任务已升级为主控。请接续以下交接，用 amo_whoami 核对角色，把具体实现和文件修改交给执行任务。\n\n${handoffReference(entry.local.handoff ?? entry.summary, entry.local.messageId)}`;
     this.f.tasks.leadPromotion.save({ ...entry, sessionId: target.id });
     await this.f.sessions.inbox.put(target.id, text, undefined, entry.local.messageId);
+    if (this.stopped) return;
     const message = this.store.getItem(entry.local.messageId);
     if (message?.type === "user" && message.delivery === "unsent") throw new HostError("conflict", "主控会话已就绪，交接消息可在该会话中重发。");
     this.f.tasks.leadPromotion.save({ ...entry, sessionId: target.id, state: "done" });
@@ -755,6 +779,7 @@ export class BotLeadsFeature extends Feature<"bots" | "canvases" | "sessions" | 
     const switching = { ...entry, state: "switching" as const };
     this.f.tasks.leadPromotion.save(switching);
     const check = () => {
+      if (this.stopped) throw new HostError("conflict", "工作台正在关闭。");
       const task = this.requireTask(entry.taskId);
       const current = this.requireSession(source.id);
       this.checkUpgrade(task, entry.topicTitle, true);
@@ -827,6 +852,7 @@ export class BotLeadsFeature extends Feature<"bots" | "canvases" | "sessions" | 
     const before = this.store.listSessions({ taskId: task.id }).filter((session) => !session.archivedAt);
     if (this.f.tasks.hasStartingSession(task.id) || this.blockers(task.id, !!upgrade.replaces).length) return;
     const handoff = await this.handoff(task, before, upgrade.summary);
+    if (this.stopped) return;
     task = this.requireTask(task.id);
     if (this.records.pendingUpgrade(task.id)?.id !== entry.id || this.f.tasks.hasStartingSession(task.id) || this.blockers(task.id, !!upgrade.replaces).length ||
         leadFingerprint(before) !== leadFingerprint(this.store.listSessions({ taskId: task.id }).filter((session) => !session.archivedAt))) return;
@@ -868,7 +894,7 @@ export class BotLeadsFeature extends Feature<"bots" | "canvases" | "sessions" | 
   }
 
   private async advanceTerm(term: BotLeadTerm): Promise<void> {
-    if (term.state !== "active") return;
+    if (this.stopped || term.state !== "active" || this.host.platformUnavailable(term.taskId)) return;
     const reason = this.unavailable(term);
     if (this.availability.get(term.termId) !== reason) {
       if (reason) this.availability.set(term.termId, reason);
@@ -902,12 +928,14 @@ export class BotLeadsFeature extends Feature<"bots" | "canvases" | "sessions" | 
         // A lead in its top lead's shared tree reads in it; an earlier lead (no tree) stays in its project, as before.
         const treeStart = performance.now();
         const checkout = await this.f.taskPlans.worktrees.prepareLead(task.id);
+        if (this.stopped) return;
         const operationId = this.records.launch(term.termId).operationId;
         const branch = operationId ? this.records.operation(operationId)?.delivery?.projectBranch : undefined;
         if (!checkout && branch) {
           if (branch.workspaceId !== task.workspaceId) throw new HostError("conflict", "工单的项目已改变，请重新确认起始分支。");
           const workspace = this.project(task.workspaceId);
           await resolveProjectBranch(workspace.path, branch.name);
+          if (this.stopped) return;
           const current = this.currentTerm(task.id);
           if (!current || !matchesLeadTerm(current, term) || current.runState !== "pending" || this.unavailable(current)) return;
           await switchProjectBranch(workspace.path, branch.name);
@@ -916,9 +944,11 @@ export class BotLeadsFeature extends Feature<"bots" | "canvases" | "sessions" | 
         const planId = term.source.kind === "task-plan" ? term.source.planId : undefined;
         this.host.dispatchTiming.log("lead-checkout-ready", { taskId: task.id, termId: term.termId, planId, appointedAt: term.startedAt, approvedAt: order?.approvedAt, hasWorktree: !!checkout, elapsedMs: Math.round(performance.now() - treeStart) });
         const snapshot = await this.startSnapshot(term.snapshot);
+        if (this.stopped) return;
         const session = await this.runtime.startSession({ taskId: task.id, topicId: null, workspace: this.project(task.workspaceId), ...(checkout ? { cwd: checkout.cwd } : {}),
           profileId: snapshot.profileId, options: snapshot.options, title: task.title, leadSessionId: id,
           developerInstructions: this.instructions(task, term, !!checkout), beforeStart: () => {
+            if (this.stopped) throw new HostError("conflict", "工作台正在关闭。");
             const current = this.currentTerm(task.id);
             if (!current || !matchesLeadTerm(current, term) || current.state !== "active" || current.runState !== "pending" || this.unavailable(current) ||
                 this.records.launch(term.termId).sessionId !== id) throw new HostError("conflict", "主控启动已被暂停或替代。");
@@ -936,6 +966,7 @@ export class BotLeadsFeature extends Feature<"bots" | "canvases" | "sessions" | 
           this.host.dispatchTiming.log("lead-session-ready", { taskId: task.id, termId: term.termId, sessionId: session.id, planId });
         }
       } catch (error) {
+        if (this.stopped) return;
         const current = this.currentTerm(term.taskId);
         if (current?.termId === term.termId && current.state === "active" && !this.unavailable(current) && (current.runState === "starting" || current.runState === "pending")) {
           const message = error instanceof Error ? error.message : String(error);
@@ -945,6 +976,7 @@ export class BotLeadsFeature extends Feature<"bots" | "canvases" | "sessions" | 
         return;
       }
     }
+    if (this.stopped) return;
     const current = this.currentTerm(term.taskId);
     if (!current || current.termId !== term.termId || current.state !== "active" || this.unavailable(current) || !current.sessionId || current.runState === "paused") return;
     const session = this.store.getSession(current.sessionId);
@@ -963,11 +995,13 @@ export class BotLeadsFeature extends Feature<"bots" | "canvases" | "sessions" | 
     }
     this.setState(current, inTurn(session.status) ? "running" : "idle");
     if (this.f.sessions.inbox.held(session.id).length) await this.f.sessions.inbox.flush(session.id);
+    if (this.stopped) return;
     const launchId = this.records.launch(current.termId).operationId;
     const firstId = launchId ? this.records.operation(launchId)?.delivery?.messageId : undefined;
     const deliveries = this.records.deliveries(term.taskId);
     deliveries.sort((a, b) => Number(b.messageId === firstId) - Number(a.messageId === firstId));
     for (const delivery of deliveries) {
+      if (this.stopped) return;
       if (!matchesLeadTerm(delivery.term, term)) continue;
       if (this.store.getItem(delivery.messageId)) continue;
       this.assertTurn(session.id);
@@ -999,8 +1033,10 @@ export class BotLeadsFeature extends Feature<"bots" | "canvases" | "sessions" | 
   }
 
   private retryInitialDelivery({ sessionId, messageId, term }: { sessionId: Id; messageId: Id; term: BotLeadTerm }): void {
+    if (this.stopped) return;
     this.retrying.add(term.termId);
-    void this.f.sessions.resend(sessionId, messageId).catch((error: unknown) => {
+    void this.operations.track(() => this.f.sessions.resend(sessionId, messageId)).catch((error: unknown) => {
+      if (this.stopped || !this.store.db.isOpen) return;
       const current = this.currentTerm(term.taskId);
       if (current?.termId === term.termId && current.runState !== "paused") this.setState(current, "failed", error instanceof Error ? error.message : String(error));
     }).finally(() => { this.retrying.delete(term.termId); this.schedule(); });
@@ -1018,7 +1054,7 @@ export class BotLeadsFeature extends Feature<"bots" | "canvases" | "sessions" | 
     if (upgrade && incoming) return { kind: "pending-upgrade", operationId: upgrade.id, botId: incoming.botId, blockers: this.blockers(task.id), ...(switchReason ? { reason: switchReason } : {}) };
     if (task.remote || task.leadMode === "local") return null;
     if (task.archivedAt || task.column === "done") return task.lead ? { kind: "legacy", state: "historical" } : null;
-    const pending = promotion && !promotion.local && (promotion.state !== "done" && (promotion.state !== "failed" || promotion.retryState !== "pending")) && !isPlaneBotWorker(this.store, task.id);
+    const pending = promotion && !promotion.local && (promotion.state !== "done" && (promotion.state !== "failed" || promotion.retryState !== "pending")) && !isOrderWorker(this.store, task.id);
     if (!task.lead && !pending) return null;
     const issue = this.legacy.issue(task);
     return { kind: "legacy", state: "needs-bot", ...(issue ? { issue } : {}), ...(pending ? { summary: promotion.summary, ...(promotion.topicTitle ? { topicTitle: promotion.topicTitle } : {}) } : {}) };
@@ -1052,7 +1088,7 @@ export class BotLeadsFeature extends Feature<"bots" | "canvases" | "sessions" | 
   private assertUpgradeTask(task: Task, automatic = false): void {
     this.assertScope(task, false);
     this.project(task.workspaceId);
-    if (isPlaneBotWorker(this.store, task.id)) throw new HostError("conflict", "Plane Bot 执行任务由用户直接验收，不能设为主控。");
+    if (isOrderWorker(this.store, task.id)) throw new HostError("conflict", "Plane Bot 执行任务由用户直接验收，不能设为主控。");
     if (task.lead || this.currentTerm(task.id) || isBotTask(this.store, task.id)) {
       throw new HostError("conflict", "请选择可以升级的本地普通任务。");
     }
@@ -1390,6 +1426,7 @@ export class BotLeadsFeature extends Feature<"bots" | "canvases" | "sessions" | 
   }
 
   private assertScope(task: Task, requireTopic = true): void {
+    this.host.assertPlatformAvailable(task.id);
     const issue = leadScopeIssue(this.store, task, requireTopic);
     if (issue) throw new HostError("conflict", issue);
   }
@@ -1424,7 +1461,7 @@ export class BotLeadsFeature extends Feature<"bots" | "canvases" | "sessions" | 
   }
 
   private schedule(): void {
-    if (this.timer) return;
+    if (this.stopped || this.timer) return;
     this.timer = setTimeout(() => {
       this.timer = undefined;
       void this.flush().catch((error: unknown) => this.log(`bot leads recovery: ${String(error)}`));

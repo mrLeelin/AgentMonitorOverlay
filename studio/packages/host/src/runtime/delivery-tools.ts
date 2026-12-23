@@ -2,15 +2,15 @@ import type { MessagePurpose, Session } from "@amo-studio/protocol";
 import { HostError } from "../core/shared.js";
 import { MCP_SESSION_HEADER } from "../mcp/identity.js";
 import { CONTEXT_BINDING_PREFIX, CONTEXT_PREREQUISITES_PREFIX } from "../store/kv-keys.js";
-import { isPlaneBotWorker, planeSelfTestOwner } from "../store/plane-bot.js";
+import { isOrderWorker, isolatedOrderOwner } from "../store/work-order-identity.js";
 import type { Store } from "../store/store.js";
 import { isManagedPeer } from "../store/task-execution-permission.js";
 
 export function requiredDeliveryTools(store: Store, session: Session, purpose: MessagePurpose = "work"): string[] {
   if (purpose === "inquiry" || purpose === "notification" || session.kind === "sub" || !session.taskId) return [];
   const task = store.getTask(session.taskId);
-  if (!task || task.lead || task.archivedAt || task.remote || planeSelfTestOwner(store, task.id)) return [];
-  if (!task.managerTaskId && !isPlaneBotWorker(store, task.id)) return [];
+  if (!task || task.lead || task.archivedAt || task.remote || isolatedOrderOwner(store, task.id)) return [];
+  if (!task.managerTaskId && !isOrderWorker(store, task.id)) return [];
   const peer = isManagedPeer(store, session);
   const tools = peer ? ["task_get"] : ["task_get", "task_submit_result"];
   const bindingRaw = store.getKv(CONTEXT_BINDING_PREFIX + task.id);

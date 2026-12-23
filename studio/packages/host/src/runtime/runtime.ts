@@ -114,6 +114,8 @@ export interface SessionRuntimeApi {
   hasBackgroundWork?(sessionId: Id, runtime: SessionRuntime): boolean;
   pendingStarts?(): number;
   beginShutdown?(): void;
+  detachObservers?(): Promise<void>;
+  off?<K extends keyof RuntimeEvents>(event: K, listener: (...args: RuntimeEvents[K]) => void): unknown;
   /** Reconfigure an existing native thread and commit its new role only after the restrictions are verified. */
   promoteLeadThread?(sessionId: Id, recheck: () => void, commit: () => void): Promise<void>;
   moveWorktreeThread?(sessionId: Id, cwd: string, recheck: () => void, commit: () => void): Promise<void>;
@@ -344,10 +346,31 @@ export class RuntimeRouter extends EventEmitter<RuntimeEvents> implements Sessio
     await target?.releaseSession?.(sessionId);
   }
 
+  private readonly subscriptions = new Map<SessionRuntimeApi, () => void>();
+
   private listen(r: SessionRuntimeApi): void {
-    r.on("event", (e) => this.emit("event", e));
-    r.on("log", (line) => this.emit("log", line));
-    r.on("message-delivered", (sessionId, text) => this.emit("message-delivered", sessionId, text));
+    if (this.subscriptions.has(r)) return;
+    const event = (e: HostEvent) => this.emit("event", e);
+    const log = (line: string) => this.emit("log", line);
+    const delivered = (id: Id, text: string) => this.emit("message-delivered", id, text);
+    r.on("event", event);
+    r.on("log", log);
+    r.on("message-delivered", delivered);
+    this.subscriptions.set(r, () => {
+      r.off?.("event", event);
+      r.off?.("log", log);
+      r.off?.("message-delivered", delivered);
+    });
+  }
+
+  async detachObservers(): Promise<void> {
+    const subscriptions = [...this.subscriptions];
+    this.subscriptions.clear();
+    const results = await Promise.allSettled(subscriptions.map(async ([runtime, detach]) => {
+      detach();
+      await runtime.detachObservers?.();
+    }));
+    for (const result of results) if (result.status === "rejected") throw result.reason;
   }
 
   private byRuntime(runtime: SessionRuntime): SessionRuntimeApi {
@@ -622,11 +645,15 @@ export class RuntimeRouter extends EventEmitter<RuntimeEvents> implements Sessio
       const text = /^\[AMO_SHARED_CONTEXT:[^\]]+\]\r?$/m.test(item.text) ? item.text : this.withContext(item.text, this.context?.session(sessionId) ?? "");
       if (text !== item.text) this.emit("event", this.store.appendEvent({ type: "item.updated", item: this.store.replaceItem({ ...item, text }) }));
     }
+    let dispatchStarted = false;
     const send = () => r.resend!(sessionId, itemId, images, { ...options, skillText: item?.type === "user" ? item.queuedSkillText : undefined, purpose, beforeDispatch: () => {
       options.beforeDispatch?.();
       this.checkSessionStart(sessionId, purpose, options.confirmedEarly);
+      dispatchStarted = true;
     } });
     return (item?.type === "user" && item.sessionId === sessionId && (item.delivery === "held" || item.delivery === "unsent") ? this.dispatchMessage(sessionId, item.messagePurpose ?? "work", send) : send()).catch((error: unknown) => {
+      // Only retry automatically if the adapter had not reached dispatch. A lost receipt after dispatch is ambiguous.
+      if ((this.stopping && !dispatchStarted) || !this.store.db.isOpen) throw error;
       const latest = this.store.getItem(itemId);
       if (latest?.type === "user" && (latest.delivery === "held" || latest.delivery === "unsent")) this.emit("event", this.store.appendEvent({ type: "item.updated", item: this.store.replaceItem({ ...latest, delivery: "unsent", deliveryReason: error instanceof Error ? error.message : String(error) }) }));
       throw error;

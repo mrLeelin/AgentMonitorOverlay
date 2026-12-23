@@ -4,8 +4,8 @@ import { lstat, mkdir, readFile, readdir, realpath, rename, symlink, unlink, wri
 import { basename, dirname, join, parse, relative, resolve } from "node:path";
 import { promisify } from "node:util";
 import { UNITY_PLAYMODE_TEST_NAME } from "@amo-studio/protocol";
-import type { UnityLaunch } from "./plane-unity-process.js";
-import { watchUnityBuild, type UnityBuildFailure } from "../unity/diagnostics.js";
+import type { UnityLaunch } from "./shared-process.js";
+import { watchUnityBuild, type UnityBuildFailure } from "./diagnostics.js";
 
 const exec = promisify(execFile);
 const methodPrefix = "UnityTests.PlayMode.";

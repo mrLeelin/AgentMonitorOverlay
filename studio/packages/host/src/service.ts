@@ -1,3 +1,5 @@
+import { RetentionSchedule } from "./core/retention-schedule.js";
+import { TEAM_TASKS_ENABLED_KEY } from "./store/work-order-keys.js";
 import { EventEmitter } from "node:events";
 import type { HostErrorCode, HostEvent, Id, ModelProfile, Session, StateSnapshot, Task, Topic, Workspace } from "@amo-studio/protocol";
 import { isCommon } from "@amo-studio/protocol";
@@ -38,8 +40,9 @@ import { TopicDocsFeature } from "./features/topicdocs/service.js";
 import { CanvasReviewFeature } from "./features/canvasreview/service.js";
 import { TaskPlansFeature } from "./features/taskplans/service.js";
 import { assertPlayModeEntry, assertPlayModeScope, pendingRunNotice } from "./features/unity/delivery.js";
-import { independentChanges } from "./features/teamtasks/plane-unity-layout.js";
+import { independentChanges } from "./features/unity/layout.js";
 import { registerGuide } from "./core/verification-guides.js";
+import { UnityVerification } from "./features/unity/task-review.js";
 import { UnityEditorSlots } from "./features/unity/editmode/unity-editor-slot.js";
 import { unitySnapshotInputs } from "./features/unity/project.js";
 import { testTreeSnapshot, testTreeVersion } from "./features/taskplans/worktrees.js";
@@ -58,6 +61,9 @@ import { CliFeature } from "./features/cli/service.js";
 import { DataFeature } from "./features/datamgmt/service.js";
 import { WorktreesFeature } from "./features/worktrees/service.js";
 import { sessionWorktreeInstructions } from "./features/worktrees/registry.js";
+import { isOrderOwnedTask, isOrderSession } from "./store/work-order-identity.js";
+import { WorkOrder, workOrder } from "./store/work-order.js";
+import { assertLocalMessage } from "./core/platform-messages.js";
 import { SESSION_WORKTREE_SWITCH_PREFIX } from "./store/kv-keys.js";
 import { StatsFeature } from "./features/stats/service.js";
 import { ChannelsFeature } from "./features/channels/service.js";
@@ -65,11 +71,12 @@ import { MaintenanceFeature } from "./features/maintenance/service.js";
 import { DevicesFeature } from "./features/devices/service.js";
 import { ArchivedRuntime } from "./runtime/archived.js";
 import { RuntimeRouter } from "./runtime/runtime.js";
+import { HostLifecycle, PendingWork } from "./core/lifecycle.js";
 import { DispatchTiming } from "./core/dispatch-timing.js";
 import type { FeatureName, WorkspaceFeature } from "./core/feature.js";
 import { requireWorkspace, requireLiveWorkspace } from "./core/workspaces.js";
 import type { businessServices } from "./restart-signature.js";
-import { HostError, TEAM_TASKS_ENABLED_KEY, type HostServiceEvents } from "./core/shared.js";
+import { HostError, type HostServiceEvents } from "./core/shared.js";
 
 // The composition root behind the Host API: the store, the runtimes and the event stream, the helpers every feature
 // shares, and one object per feature (features/<name>/). HTTP routes and MCP tools call into the features.
@@ -77,6 +84,16 @@ import { HostError, TEAM_TASKS_ENABLED_KEY, type HostServiceEvents } from "./cor
 export { HostError, PROPOSALS_PER_ROUND, TERMINAL_TOKEN_ENV, type HostServiceEvents } from "./core/shared.js";
 
 export class HostService extends EventEmitter<HostServiceEvents> {
+  private readonly lifecycle = new HostLifecycle();
+  private readonly pendingWorkflows = new PendingWork();
+
+  get stopping() { return this.lifecycle.stopped; }
+
+  /** Durable outboxes share the Host's admission fence and must finish before the Store closes. */
+  trackWorkflow<T>(work: () => Promise<T>): Promise<T> {
+    if (this.stopping) return Promise.reject(new HostError("conflict", "工作台正在关闭。"));
+    return this.pendingWorkflows.track(work);
+  }
   private transactionEvents: HostEvent[] | null = null;
   readonly dispatchTiming = new DispatchTiming(this);
   /** Studio windows listening to the event socket (the HTTP server counts them): 外部打开 Review needs one. */
@@ -120,8 +137,15 @@ export class HostService extends EventEmitter<HostServiceEvents> {
   get topicDocs(): TopicDocsFeature { return this.business.topicDocs; }
   readonly taskPlans: TaskPlansFeature = new TaskPlansFeature(this);
   readonly orchestration: OrchestrationFeature = new OrchestrationFeature(this, {
-    assertEntry: assertPlayModeEntry, assertScope: assertPlayModeScope, pendingRunNotice, independent: independentChanges,
-    assertFinal: (id, result) => this.teamTasks.planeBots.assertSharedUnityAcceptance(id, result),
+    assertEntry: (entry, checks) => {
+      if (!this.unity && entry !== undefined) throw new HostError("read_only", "当前工作台未装配 Unity 验收。");
+      if (this.unity) assertPlayModeEntry(entry, checks);
+    },
+    assertScope: assertPlayModeScope, pendingRunNotice, independent: independentChanges,
+    assertFinal: (id, result) => {
+      if (this.ordersPlatform) this.ordersPlatform.planeBots.assertSharedUnityAcceptance(id, result);
+      else if (isOrderOwnedTask(this.store, id) || result.planeBotVerification) throw new HostError("read_only", "请在装配团队工单的工作台确认这次交付。");
+    },
   });
   readonly sharedContext: SharedContextFeature = new SharedContextFeature(this);
   readonly relays: RelaysFeature = new RelaysFeature(this);
@@ -134,9 +158,28 @@ export class HostService extends EventEmitter<HostServiceEvents> {
   readonly dsh: DshFeature = new DshFeature(this);
   readonly maintenance: MaintenanceFeature = new MaintenanceFeature(this);
   readonly devices: DevicesFeature = new DevicesFeature(this);
-  readonly gorilla: GorillaFeature = new GorillaFeature(this);
-  readonly editorSlots: UnityEditorSlots = new UnityEditorSlots(this);
-  readonly teamTasks: TeamTasksFeature = new TeamTasksFeature(this);
+  private readonly chatPlatform?: GorillaFeature;
+  private readonly ordersPlatform?: TeamTasksFeature;
+  get hasTeamPlatform() { return !!this.ordersPlatform; }
+  get gorilla(): GorillaFeature {
+    if (!this.chatPlatform) throw new HostError("read_only", "当前工作台未装配猩球办公。");
+    return this.chatPlatform;
+  }
+  get teamTasks(): TeamTasksFeature {
+    if (!this.ordersPlatform) throw new HostError("read_only", "当前工作台未装配团队工单。");
+    return this.ordersPlatform;
+  }
+
+  originalTaskContext(id: Id): string {
+    return this.ordersPlatform?.board.contextInstruction(id) ?? "";
+  }
+  readonly unity?: UnityVerification;
+  readonly retention: RetentionSchedule;
+  private readonly editorQueue?: UnityEditorSlots;
+  get editorSlots(): UnityEditorSlots {
+    if (!this.editorQueue) throw new HostError("read_only", "当前工作台未装配 Unity 编辑器。");
+    return this.editorQueue;
+  }
   /** 值守 (2026-10-31): items that start a session, run a command or one of Studio's jobs at set times. */
   readonly duty: DutyFeature = new DutyFeature(this);
   readonly bots: BotsFeature = new BotsFeature(this);
@@ -149,7 +192,21 @@ export class HostService extends EventEmitter<HostServiceEvents> {
   /** The runtimes of this computer, plus "remote" for copies of tasks paired devices granted it (远程 step 2). */
   readonly runtime: SessionRuntimeApi;
 
+  platformUnavailable(taskId?: Id | null, sessionId?: Id): boolean {
+    if (!this.hasTeamPlatform && (isOrderOwnedTask(this.store, taskId) || !!sessionId && isOrderSession(this.store, sessionId))) return true;
+    if (this.unity) return false;
+    const id = taskId ?? (sessionId && this.store.getSession(sessionId)?.taskId);
+    return !!id && !!workOrder(this.store, id)?.sharedVerification;
+  }
+
+  assertPlatformAvailable(taskId?: Id | null, sessionId?: Id): void {
+    if (this.platformUnavailable(taskId, sessionId)) {
+      throw new HostError("read_only", this.hasTeamPlatform ? "此工单需要在装配 Unity 的工作台执行。" : "这项操作需要在装配团队工单的工作台执行。");
+    }
+  }
+
   teamTasksEnabled(): boolean {
+    if (!this.ordersPlatform) return false;
     const choice = this.store.getKv(TEAM_TASKS_ENABLED_KEY)?.value;
     return choice === undefined ? this.teamTasks.board.configured() : choice === "1";
   }
@@ -160,6 +217,34 @@ export class HostService extends EventEmitter<HostServiceEvents> {
 
   private workflowsStarted = false;
 
+  observe(listener: (event: HostEvent) => void) {
+    this.lifecycle.onStop(() => { this.off("event", listener); });
+    this.on("event", listener);
+  }
+
+  connectPlatform(): void {
+    const chat = this.chatPlatform;
+    if (chat) this.lifecycle.start("gorilla", () => chat.start(), () => chat.stop());
+  }
+
+  startBackground(): void {
+    this.lifecycle.start("duty", () => this.duty.start(), () => this.duty.stop());
+    this.lifecycle.start("topic-memory", () => this.topicMemory.start(), () => this.topicMemory.stop());
+  }
+
+  startMaintenance(): void {
+    this.lifecycle.start("data", () => this.data.start(), () => this.data.stop());
+    const orders = this.ordersPlatform;
+    if (orders) {
+      this.lifecycle.start("board-poller", () => orders.poller.start());
+    }
+    this.lifecycle.start("retention", () => this.retention.start());
+  }
+
+  stopWorkflows(): Promise<void> {
+    return this.lifecycle.stop().finally(() => this.runtime.detachObservers?.());
+  }
+
   constructor(
     readonly store: Store,
     runtime: SessionRuntimeApi,
@@ -167,6 +252,9 @@ export class HostService extends EventEmitter<HostServiceEvents> {
     readonly options: {
       /** startHost starts persisted work after its HTTP MCP endpoint is listening. */
       deferWorkflows?: boolean;
+      /** Selected by the embedding program before startup. User preferences never install a service. */
+      teamPlatform?: boolean;
+      unity?: boolean;
       launcher?: TerminalLauncher;
       credentials?: CredentialReader | CredentialStore;
       /** Where the common space lives when it is first made; default `common/` next to the database. */
@@ -194,18 +282,40 @@ export class HostService extends EventEmitter<HostServiceEvents> {
     const router = runtime instanceof RuntimeRouter ? runtime : RuntimeRouter.around(store, runtime);
     router.register("remote", new ArchivedRuntime());
     this.runtime = router;
+    if (options.unity !== false) {
+      this.unity = new UnityVerification(store);
+      this.editorQueue = new UnityEditorSlots(this);
+    }
+    if (options.teamPlatform !== false) {
+      this.chatPlatform = new GorillaFeature(this);
+      this.ordersPlatform = new TeamTasksFeature(this);
+    }
+    const unity = this.unity, orders = this.ordersPlatform;
+    this.retention = new RetentionSchedule(message => this.log(message),
+      unity && ((at, stopping) => unity.reviews.reclaimStorage(at, stopping, message => this.log(message), !!orders)),
+      orders && ((at, stopping) => orders.planeBots.reclaimArchivedWorktrees(at, stopping)));
+    this.lifecycle.onStop(() => this.retention.stop());
     this.wireTaskWorkflow(router);
-    router.checkLeadStart = (input) => this.botLeads.assertStart(input);
-    router.checkLeadTurn = (sessionId) => this.botLeads.assertTurn(sessionId);
+    router.checkLeadStart = (input) => {
+      this.assertPlatformAvailable(input.taskId, input.chatSessionId ?? input.reopenSessionId);
+      this.botLeads.assertStart(input);
+    };
+    router.checkLeadTurn = (sessionId) => {
+      this.assertPlatformAvailable(null, sessionId);
+      this.botLeads.assertTurn(sessionId);
+    };
     router.checkLeadBoundary = (sessionId) => {
+      this.assertPlatformAvailable(null, sessionId);
       this.worktrees.assertAvailable(this.store.getSession(sessionId)?.cwd);
       this.botLeads.assertOrdinarySession(sessionId);
     };
     router.checkLeadRestore = (sessionId) => {
+      this.assertPlatformAvailable(null, sessionId);
       this.worktrees.assertAvailable(this.store.getSession(sessionId)?.cwd);
       this.botLeads.assertSessionRestore(sessionId);
     };
     router.checkLeadOptions = (sessionId, options) => {
+      this.assertPlatformAvailable(null, sessionId);
       this.botLeads.assertSessionOptions(sessionId, options);
       if ((options.permission === "workspace-write" || options.permission === "full-auto") && this.store.getSession(sessionId)?.options.permission !== options.permission) {
         checkManualLeadWrite(this, sessionId, true);
@@ -221,7 +331,7 @@ export class HostService extends EventEmitter<HostServiceEvents> {
       task: (id) => this.sharedContext.taskContext(id),
       session: (id) => this.sharedContext.sessionContext(id),
       goal: (id) => this.sharedContext.goalContext(id),
-      startup: (id) => this.teamTasks.board.contextInstruction(id),
+      startup: (id) => this.originalTaskContext(id),
       validate: (sessionId, itemId) => {
         const item = this.store.getItem(itemId);
         if (!item || item.sessionId !== sessionId) return false;
@@ -234,22 +344,45 @@ export class HostService extends EventEmitter<HostServiceEvents> {
       },
       defer: (sessionId, text, images, options) => this.sessions.deferMessage(sessionId, text, images, options),
     });
-    router.on("message-delivered", (sessionId, text) => this.sharedContext.markDelivered(sessionId, text));
-    router.on("message-delivered", sessionId => this.bots.recordParticipation(sessionId));
-    router.on("event", (e) => this.emit("event", e));
-    router.on("log", (line) => this.log(line));
-    this.config.watchClaudeAccounts();
+    const markDelivered = (id: Id, text: string) => this.sharedContext.markDelivered(id, text);
+    const participate = (id: Id) => this.bots.recordParticipation(id);
+    const forward = (event: HostEvent) => this.emit("event", event);
+    const log = (line: string) => this.log(line);
+    router.on("message-delivered", markDelivered);
+    router.on("message-delivered", participate);
+    router.on("event", forward);
+    router.on("log", log);
+    this.lifecycle.onStop(() => {
+      router.off("message-delivered", markDelivered);
+      router.off("message-delivered", participate);
+      router.off("event", forward);
+      router.off("log", log);
+    });
+    this.lifecycle.onStop(() => this.ordersPlatform?.poller.shutdown());
+    this.lifecycle.onStop(() => this.devices.stop());
+    this.lifecycle.onStop(() => this.mcp.stop());
+    this.lifecycle.onStop(() => this.checks.shutdown());
+    this.lifecycle.onStop(() => this.tasks.stopColumns());
+    this.lifecycle.onStop(this.config.watchClaudeAccounts());
     this.tasks.latestDelivery = (id) => this.orchestration.results(id).at(-1);
-    this.editorSlots.version = path => testTreeSnapshot(path, unitySnapshotInputs)?.version;
-    this.editorSlots.baseline = (path, files) => testTreeSnapshot(path, unitySnapshotInputs, files)?.version;
-    this.registerResourceQueue(this.editorSlots);
+    if (this.editorQueue && this.unity) {
+      const reviews = this.unity.reviews;
+      this.worktrees.reviewCheckouts = () => reviews.worktreeCheckouts();
+      this.editorQueue.version = path => testTreeSnapshot(path, unitySnapshotInputs)?.version;
+      this.editorQueue.baseline = (path, files) => testTreeSnapshot(path, unitySnapshotInputs, files)?.version;
+      this.registerResourceQueue(this.editorQueue);
+    }
     this.bots.currentWorkAccepted = (task, result, tasks) => this.orchestration.acceptedInTree(task, result, result.id, tasks);
     this.sessions.leadDigest = (session) => this.orchestration.leadDigest(session);
     this.tasks.ensureStructure();
+    this.lifecycle.onStop(() => this.pendingWorkflows.drain());
+    this.lifecycle.onStop(() => this.sessions.inbox.stop());
+    this.lifecycle.onStop(() => router.beginShutdown());
     if (!options.deferWorkflows) this.startWorkflows();
   }
 
   registerResourceQueue(queue: import("./features/verification/resource-queue.js").ResourceEndpoint): void {
+    if (this.lifecycle.stopped) throw new HostError("conflict", "工作台正在关闭。");
     const keys = [queue.policy.queueKey, queue.policy.recoveryKey].filter(Boolean);
     if (!queue.provider || !queue.wakePrefix || new Set(keys).size !== keys.length || this.tasks.resourceQueues.some(other =>
       other.provider === queue.provider || other.wakePrefix.startsWith(queue.wakePrefix) || queue.wakePrefix.startsWith(other.wakePrefix) ||
@@ -263,28 +396,44 @@ export class HostService extends EventEmitter<HostServiceEvents> {
     if (queue.policy.guide) registerGuide(this.store, queue.provider, queue.policy.guide);
     queue.version ??= testTreeVersion;
     this.tasks.resourceQueues.push(queue);
+    this.lifecycle.onStop(() => queue.stop?.());
     if (this.workflowsStarted) queue.watch();
   }
 
   startWorkflows(): void {
+    if (this.lifecycle.stopped) throw new HostError("conflict", "工作台正在关闭。");
     if (this.workflowsStarted) return;
     this.workflowsStarted = true;
+    this.lifecycle.onStop(() => this.taskPlans.stop());
+    this.lifecycle.onStop(() => this.botLeads.stop());
+    this.lifecycle.onStop(() => this.orchestration.recovery.stop());
+    this.lifecycle.onStop(() => this.worktrees.shutdown());
+    this.lifecycle.onStop(() => this.unity?.reviews.stop());
+    this.lifecycle.onStop(() => this.ordersPlatform?.planeBots.stopRecoveryRetries());
     this.botLeads.repairLegacyTrees();
     this.relays.prepareInbox();
     this.sharedContext.watch();
     this.orchestration.prepareInbox();
-    this.collab.canAskPlaneRequester = (decision) => this.teamTasks.planeQuestions.canAskRequester(decision);
+    if (this.ordersPlatform) this.collab.canAskPlaneRequester = (decision) => this.teamTasks.planeQuestions.canAskRequester(decision);
     this.sessions.inbox.canAutoDispatch = (id) => {
       if (this.store.getKv(SESSION_WORKTREE_SWITCH_PREFIX + id)) return false;
       if (!this.relays.canAutoDispatch(id)) return false;
-      try { this.botLeads.assertTurn(id); return this.teamTasks.planeQuestions.canAutoDispatch(id); }
+      if (this.platformUnavailable(null, id)) return false;
+      try { this.botLeads.assertTurn(id); return this.ordersPlatform?.planeQuestions.canAutoDispatch(id) ?? true; }
       catch { return false; }
     };
     this.sessions.inbox.validateProducerMessage = (item) => {
-      this.gorilla.groupSessions.validate(item);
+      if (!this.hasTeamPlatform) {
+        assertLocalMessage(item);
+        if (isOrderSession(this.store, item.sessionId)) throw new HostError("read_only", "当前工作台未装配团队工单。");
+      }
+      if (!this.unity && item.type === "user" && ["i-unity-editor-slot-", "plane-unity-notice:", "plane-unity-repair-paths:"].some(prefix => item.id.startsWith(prefix))) {
+        throw new HostError("read_only", "当前工作台未装配 Unity 编辑器。");
+      }
+      this.chatPlatform?.groupSessions.validate(item);
       this.bots.validatePeerMessage(item);
       this.orchestration.validateMessage(item);
-      this.teamTasks.planeBots.validateContinuation(item);
+      this.ordersPlatform?.planeBots.validateContinuation(item);
       for (const queue of this.tasks.resourceQueues) queue.validateMessage(item);
       this.relays.validateMessage(item);
     };
@@ -298,11 +447,12 @@ export class HostService extends EventEmitter<HostServiceEvents> {
     this.orchestration.watch();
     this.worktrees.resumeRemovals();
     this.worktrees.startAutoCleanup();
-    this.teamTasks.planeBots.watch();
-    this.teamTasks.planeQuestions.watch();
+    this.unity?.reviews.resume();
+    this.ordersPlatform?.planeBots.watch();
+    this.ordersPlatform?.planeQuestions.watch();
     for (const queue of this.tasks.resourceQueues) queue.watch();
-    this.teamTasks.loadReplies();
-    this.teamTasks.planeAutoIntake.watch();
+    this.ordersPlatform?.loadReplies();
+    this.ordersPlatform?.planeAutoIntake.watch();
     this.taskPlans.watch();
     this.relays.watch();
     this.tasks.recoverColumns();
@@ -332,27 +482,35 @@ export class HostService extends EventEmitter<HostServiceEvents> {
       return { project: receipt.project, version: receipt.run.version!, method: receipt.method, ...receipt.scope };
     };
     this.orchestration.currentTestVersion = (path, provider) => provider ?
-      this.tasks.resourceQueues.find(q => q.provider === provider)?.version?.(path) : testTreeSnapshot(path, unitySnapshotInputs)?.version;
-    this.orchestration.currentTestSnapshot = path => testTreeSnapshot(path, unitySnapshotInputs);
+      this.tasks.resourceQueues.find(q => q.provider === provider)?.version?.(path) : testTreeSnapshot(path, this.unity ? unitySnapshotInputs : undefined)?.version;
+    this.orchestration.currentTestSnapshot = path => testTreeSnapshot(path, this.unity ? unitySnapshotInputs : undefined);
     this.orchestration.assertPlaneEvidence = (worktrees, exact) => this.taskPlans.worktrees.assertPlaneEvidence(worktrees, exact);
     this.orchestration.captureSharedPlaneDelivery = (row) => this.taskPlans.worktrees.captureSharedDelivery(row);
     this.orchestration.assertLeadTreeEvidence = (task, worktrees) => this.taskPlans.worktrees.assertLeadTreeEvidence(task, worktrees);
-    this.orchestration.queuePlaneReturn = (taskId, resultId) => this.teamTasks.planeBots.queueEngineeringReturn(taskId, resultId);
+    if (this.ordersPlatform) this.orchestration.queuePlaneReturn = (taskId, resultId) => this.teamTasks.planeBots.queueEngineeringReturn(taskId, resultId);
     this.orchestration.receivedBotReply = (sessionId, requestId) => this.bots.receivedReply(sessionId, requestId);
     this.orchestration.lessonsAccepted = (task, result) => this.bots.acceptedLessons(task, result);
     this.orchestration.deliveryFiled = (task, result) => this.outcomes.captureDelivery(task, result);
     this.orchestration.deliveryReviewed = (task, result) => this.bots.stats.record(task, result);
     this.orchestration.continuations = taskId => this.bots.work.afterAcceptancePreview(taskId);
     this.orchestration.validateChecker = task => this.taskPlans.validateChecker(task);
-    this.teamTasks.planeBots.reclaimExecution = (scope, result, eligible) => this.taskPlans.worktrees.reclaimPlaneExecution(scope, result, eligible);
-    this.teamTasks.planeBots.restoreExecution = (scope, result) => this.taskPlans.worktrees.restorePlaneExecution(scope, result);
-    this.topics.restorePlaneWorktrees = (topicId) => this.teamTasks.planeBots.restoreTopicWorktrees(topicId);
-    this.data.retainedWorktreeTasks = (topicId) => this.teamTasks.planeBots.retainedWorktreeTasks(topicId);
+    if (this.ordersPlatform) {
+      this.teamTasks.planeBots.reclaimExecution = (scope, result, eligible) => this.taskPlans.worktrees.reclaimPlaneExecution(new WorkOrder(this.store, scope), result, eligible);
+      this.teamTasks.planeBots.restoreExecution = (scope, result) => this.taskPlans.worktrees.restorePlaneExecution(new WorkOrder(this.store, scope), result);
+      this.topics.restorePlaneWorktrees = (topicId) => this.teamTasks.planeBots.restoreTopicWorktrees(topicId);
+      this.data.retainedWorktreeTasks = (topicId) => this.teamTasks.planeBots.retainedWorktreeTasks(topicId);
+      this.worktrees.orderReclamation = id => {
+        if (this.platformUnavailable(id)) return;
+        const job = this.teamTasks.planeBots.worktreeReclamation(id);
+        return job && { order: new WorkOrder(this.store, job.scope), result: job.result, eligible: job.eligible, reclaimAt: job.reclaimAt };
+      };
+      this.taskPlans.workerItemIndex = (id, root) => this.teamTasks.workerItemIndex(id, root);
+    }
     this.taskPlans.appointPlannedLead = (task, bot, plan, key, run) => this.botLeads.appointPlannedLead(task, bot, plan, key, run);
-    this.taskPlans.startupContext = (id) => this.teamTasks.board.contextInstruction(id);
+    this.taskPlans.startupContext = (id) => this.originalTaskContext(id);
     this.botLeads.openingRoleCard = (task, term) => botLeadRoleCardFor(this, task, term);
-    this.botLeads.holders.assignmentApproved = (key, taskId, botId) => this.gorilla.assignmentApproved(key, taskId, botId);
-    this.on("event", (event) => {
+    if (this.chatPlatform) this.botLeads.holders.assignmentApproved = (key, taskId, botId) => this.gorilla.assignmentApproved(key, taskId, botId);
+    this.observe((event) => {
       this.dispatchTiming.observe(event);
       this.checks.observe(event);
       this.releasePlans.observe(event);

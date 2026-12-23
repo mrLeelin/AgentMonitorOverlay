@@ -103,7 +103,7 @@ export class SharedContextFeature extends Feature {
       }
       for (const taskId of affected) this.changed(taskId);
     };
-    this.host.on("event", (e) => { if (e.type === "task.upserted" || e.type === "topic.upserted") reconcile(); });
+    this.host.observe((e) => { if (e.type === "task.upserted" || e.type === "topic.upserted") reconcile(); });
     reconcile();
   }
   projectTask(task: Task): Task {

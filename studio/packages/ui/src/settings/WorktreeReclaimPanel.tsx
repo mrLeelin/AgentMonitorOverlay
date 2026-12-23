@@ -257,14 +257,14 @@ export function WorktreeReclaimPanel({
             <strong>平衡模式</strong>
             <span className="worktree-status" data-state="ready">推荐</span>
           </div>
-          <p className="worktree-preset-desc">已搞定 3 天 / 不活跃 14 天 / 工单归档 7 天后回收，保护未提交改动。</p>
+          <p className="worktree-preset-desc">已搞定 3 天 / 不活跃 14 天{retentionDays !== undefined && " / 工单归档 7 天"}后回收，保护未提交改动。</p>
         </button>
         <button type="button" className="worktree-preset-card" aria-pressed={activePreset === "aggressive"} disabled={saving} onClick={() => applyPreset("aggressive")}>
           <div className="worktree-preset-head">
             <strong>激进省空间</strong>
-            <span className="worktree-preset-tag">适合 Unity</span>
+            {frameDays !== undefined && <span className="worktree-preset-tag">适合 Unity</span>}
           </div>
-          <p className="worktree-preset-desc">已搞定 1 天 / 不活跃 7 天 / 工单 3 天回收，仅保护已跟踪文件的修改。</p>
+          <p className="worktree-preset-desc">已搞定 1 天 / 不活跃 7 天{retentionDays !== undefined && " / 工单 3 天"}回收，仅保护已跟踪文件的修改。</p>
         </button>
       </div>
 
@@ -333,7 +333,7 @@ export function WorktreeReclaimPanel({
             {frameDays !== undefined && <div className="worktree-rule-row">
               <div>
                 <div className="worktree-rule-label">Unity 验收通过后的逐帧截图</div>
-                <div className="worktree-muted">保留录像和报告。失败验收文件保留 7 天，在办工单暂不清理。</div>
+                <div className="worktree-muted">保留录像和报告。失败验收文件保留 7 天{retentionDays !== undefined && "，在办工单暂不清理"}。</div>
               </div>
               <div className="worktree-rule-ctrl">
                 <select className="field" aria-label="成功验收截图保留时间" value={frameDays ?? ""} disabled={saving}
@@ -406,7 +406,7 @@ export function WorktreeReclaimPanel({
             <div className="worktree-reclaim-card">
               <div className="worktree-reclaim-card-head">
                 <strong>3. 按 Git 地址组单独覆盖回收策略</strong>
-                <span className="worktree-muted">可为特定大仓（如 Unity）单独开启或关闭自动回收</span>
+                <span className="worktree-muted">可为特定大仓{frameDays !== undefined && "（如 Unity）"}单独开启或关闭自动回收</span>
               </div>
               {gitGroups.map((group) => {
                 const mode: WorktreeProjectCleanupMode = draft.projects[group.id]?.autoCleanup ?? "inherit";

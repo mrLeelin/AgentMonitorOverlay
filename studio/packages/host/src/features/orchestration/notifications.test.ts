@@ -11,6 +11,7 @@ import { Store } from "../../store/store.js";
 import { bindLeadFixture } from "../botleads/lead.test-support.js";
 
 const profiles: ModelProfile[] = [{ id: "test", label: "测试", runtime: "codex", provider: null, model: "test" }];
+const hosts: HostService[] = [];
 let folder: string, store: Store, servers: FakeServers, service: HostService, workspaceId: string, topicId: string;
 beforeEach(() => {
   folder = mkdtempSync(join(tmpdir(), "amo-studio-test-notifications-"));
@@ -20,7 +21,13 @@ beforeEach(() => {
   workspaceId = store.addWorkspace({ name: "隔离验证", path: folder }).id;
   topicId = service.topics.createTopic({ title: "隔离通知", workspaceIds: [workspaceId] }).id;
 });
-afterEach(async () => { vi.restoreAllMocks(); await servers.close(); store.close(); removeTempDir(folder); });
+afterEach(async () => {
+  await Promise.all(hosts.splice(0).map(instance => instance.stopWorkflows()));
+  vi.restoreAllMocks();
+  await servers.close();
+  store.close();
+  removeTempDir(folder);
+});
 
 it("reuses unchanged outbox history and observes replacements and rollbacks", () => {
   const key = "orchestration.outbox", row = { id: "expired", targetSessionId: "s", expiredAt: "past" };
@@ -38,7 +45,11 @@ it("reuses unchanged outbox history and observes replacements and rollbacks", ()
   store.deleteKv(key);
   validate();
 });
-function host() { return new HostService(store, new CodexRuntime({ store, servers, profiles }), profiles, { commonDir: join(folder, "common") }); }
+function host() {
+  const instance = new HostService(store, new CodexRuntime({ store, servers, profiles }), profiles, { commonDir: join(folder, "common") });
+  hosts.push(instance);
+  return instance;
+}
 const task = (title: string, lead = false, managerTaskId: string | null = null) => store.createTask({ title, lead, managerTaskId, workspaceId, topicId });
 const session = (owner: Task) => bindLeadFixture(service, store.createSession({ taskId: owner.id, topicId: null, parentId: null, kind: "main", runtime: "codex", profileId: "test", workspaceId, title: owner.title, status: "running", writer: "workbench", runtimeRef: null }));
 function publish(lead: string, root: string) {

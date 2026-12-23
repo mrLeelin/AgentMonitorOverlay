@@ -1,12 +1,14 @@
 import { createHash, randomUUID } from "node:crypto";
 import { statSync } from "node:fs";
 import { isAbsolute, relative, resolve, sep } from "node:path";
-import { DEFAULT_PLANE_BOT_CONCURRENCY, GORILLA_ITEM_ID_PATTERN, GORILLA_PROJECT_ID_PATTERN, GORILLA_SOURCE_PREFIX, gorillaBoardSource, gorillaProjectFromSource, inTurn, isCommon, planeBotTopicTaskCount, recordedFileEdits, supportsLeadRuntime, taskManagement, topicWorkspaceIds, type BotRequest, type BotLeadTopicTarget, type FileDiff, type GorillaCardIntakeCheck, type PlaneBotApproval, type PlaneBotAttention, type PlaneBotCheck, type PlaneBotDecision, type PlaneBotDelivery, type PlaneBotExecutionChoice, type PlaneBotIntake, type PlaneBotJob, type PlaneBotOriginalArchiveReason, type PlaneBotPlanChoice, type PlaneBotReplan, type PlaneBotWriteback, type PlaneWorkItemDetail, type Session, type SessionItem, type TaskResult, type TaskUnityMode } from "@amo-studio/protocol";
+import { DEFAULT_PLANE_BOT_CONCURRENCY, GORILLA_ITEM_ID_PATTERN, GORILLA_PROJECT_ID_PATTERN, GORILLA_SOURCE_PREFIX, gorillaBoardSource, gorillaProjectFromSource, inTurn, isCommon, planeBotTopicTaskCount, recordedFileEdits, supportsLeadRuntime, taskManagement, topicWorkspaceIds, type BotRequest, type BotLeadTopicTarget, type FileDiff, type GorillaCardIntakeCheck, type PlaneBotApproval, type PlaneBotAttention, type PlaneBotCheck, type PlaneBotDecision, type PlaneBotDelivery, type PlaneBotExecutionChoice, type PlaneBotIntake, type PlaneBotJob, type PlaneBotOriginalArchiveReason, type PlaneBotPlanChoice, type PlaneBotReplan, type PlaneBotWriteback, type PlaneWorkItemDetail, type Session, type SessionItem, type TaskResult } from "@amo-studio/protocol";
 import { activeManagementTerm, leadBotUnavailable } from "../../core/bot-lead-access.js";
 import type { FeatureHost } from "../../core/feature.js";
 import { HostError, textPreview } from "../../core/shared.js";
 import { underIncludingArchived } from "../../store/lead-tree.js";
-import { PLANE_TICKET_INSTRUCTION, assertPlaneManagedBase, inPlaneBotWorktree, planeBotWorkerSession, planeGitHead, planeManagedScope, planeProjectPathBlocked, planeSelfTestOwner, planeWorktreeRetentionDays, registerPlaneSharedTree, registerPlaneSharedUnity, usesPlaneLeadTree, usesPlaneSharedCheckout, usesPlaneSharedUnity, type PlaneManagedScope } from "../../store/plane-bot.js";
+import { ORDER_CHAT_INSTRUCTION, inOrderWorktree, orderWorkerSession, isolatedOrderOwner } from "../../store/work-order-identity.js";
+import { planeWorktreeRetentionDays } from "../../store/retention.js";
+import { assertPlaneManagedBase, planeGitHead, planeManagedScope, planeProjectPathBlocked, registerPlaneSharedTree, registerPlaneSharedUnity, usesPlaneLeadTree, usesPlaneSharedCheckout, usesPlaneSharedUnity, type PlaneManagedScope } from "../../store/plane-bot.js";
 import { git, parseNameStatus } from "../gitreview/git.js";
 import { GORILLA_SUMMARY_LIMIT, type GorillaCardDetail } from "../gorilla/board.js";
 import { forkGitOptions, resolveLocalBranch, resolveProjectBranch, switchProjectBranch } from "../sessions/fork-worktree.js";
@@ -19,13 +21,12 @@ import { originalItemFacts, originalItemIndex } from "./dispatch-facts.js";
 import type { PlaneBotFeedback } from "./plane-bot-feedback.js";
 import type { PlaneOriginalReview, PlaneOriginalReviewAction, PlaneUnityBotReport, PlaneUnityBuildTarget, PlaneUnityReviewInput, PlaneUnityRun, TaskAcceptanceCheck } from "@amo-studio/protocol";
 import { PlaneOriginalReviews } from "./plane-original-review.js";
-import { reviewRoot } from "./plane-original-review-git.js";
+import { reviewRoot } from "../gitreview/review-repository.js";
+
 import { PlaneOriginalSelfTest } from "./plane-original-self-test.js";
-import { PlaneUnityReviews, type UnityCandidate } from "./plane-unity-review.js";
-import { resolveUnityLayout } from "./plane-unity-layout.js";
-import { canVerifyTaskUnity, taskUnityCandidate } from "./task-unity-review.js";
-import { sequenceTestName } from "./plane-unity-sequence.js";
-import { currentMessagePurpose } from "../../runtime/message-purpose.js";
+import type { SharedUnityReviews, UnityCandidate } from "../unity/shared-review.js";
+import { resolveUnityLayout } from "../unity/layout.js";
+import type { TaskVerificationInput } from "../unity/task-review.js";
 import { planeTicketChatId, planeTicketChatJobId } from "@amo-studio/protocol";
 
 type JobRow = {
@@ -52,10 +53,7 @@ type WorkerProgress = WorkerQuestions & {
   error?: string;
 };
 
-const WORKER_CONTINUATION = "plane-bot-continuation:";
-const LEAD_DISPATCH = "plane-bot-lead-dispatch:";
-const LEAD_SUMMARY = "plane-bot-lead-summary:";
-const LEAD_RECOVERY = "plane-bot-lead-recovery:";
+import { WORKER_CONTINUATION, LEAD_DISPATCH, LEAD_SUMMARY, LEAD_RECOVERY } from "../../core/platform-messages.js";
 const INTAKE_RETRIES_KEY = "plane-bot.intake-retries";
 const TICKET_CHAT_ARCHIVE_REPAIR_KEY = "plane-bot.ticket-chat-archive-repaired";
 const INTAKE_RETRY_DELAYS = [2_000, 8_000] as const;
@@ -79,9 +77,7 @@ type BotReportReceipt = PlaneUnityBotReport & UnityRepairPaths & {
   runId: string; documentDigest: string; acceptanceChecks?: TaskAcceptanceCheck[]; failureSignature?: string; planHash?: string;
   repairPathCorrections?: Array<Required<UnityRepairPaths> & { correctedAt: string; sessionId: string }>;
 };
-type BotUnityVerification = { action: "status" } |
-  { action: "log"; runId?: string; file?: "log" | "nunit" | "capture" | "frame-index"; offset?: number; limit?: number; tail?: boolean; query?: string } |
-  { action: "start"; method: string; seconds?: number; buildTarget?: PlaneUnityBuildTarget } |
+type BotUnityVerification = TaskVerificationInput |
   ({ action: "report"; runId: string; passed: boolean; verdict: string } & UnityRepairPaths) |
   ({ action: "correct-repair-paths"; runId: string } & UnityRepairPaths);
 
@@ -107,7 +103,7 @@ function allRepairPaths(paths: UnityRepairPaths): string[] {
 
 const repairBlockPrefix = (runId: string) => "上轮失败 " + runId + " 对应的返工文件没有变化，已停止重复排队";
 
-function passingUnityChecks(checks: readonly TaskAcceptanceCheck[], outcome: Awaited<ReturnType<PlaneUnityReviews["botOutcome"]>>): TaskAcceptanceCheck[] | undefined {
+function passingUnityChecks(checks: readonly TaskAcceptanceCheck[], outcome: Awaited<ReturnType<SharedUnityReviews["botOutcome"]>>): TaskAcceptanceCheck[] | undefined {
   if (!outcome || outcome.state !== "ready" || !outcome.complete || !outcome.video || !checks.length ||
       outcome.checks.length !== checks.length || outcome.checks.some((row, index) => row.index !== index + 1 || !row.passed)) return;
   const verified: TaskAcceptanceCheck[] = [];
@@ -220,23 +216,21 @@ export class PlaneBotJobs {
   private get store() { return this.host.store; }
 
   private readonly originalReviews: PlaneOriginalReviews;
-  readonly unityReviews: PlaneUnityReviews;
+  get unityReviews(): SharedUnityReviews {
+    if (!this.host.unity) throw new HostError("read_only", "当前工作台未装配 Unity 验收。");
+    return this.host.unity.reviews;
+  }
   private readonly pendingOriginalReviews = new Set<string>();
   private readonly startingOriginalCheckouts = new Map<string, Promise<void>>();
   private readonly stallTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private readonly writebackTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private readonly intakeTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private recoveryRetriesStopped = false;
-  private reclaimTimer?: ReturnType<typeof setInterval>;
-  private reclaimStartup?: ReturnType<typeof setImmediate>;
-  private stopReclaiming = false;
-  private reclaimPass?: Promise<void>;
-  private nextUnityCleanup = 0;
   private readonly restoringTopics = new Map<string, Promise<void>>();
   get keepsHostAlive(): boolean {
     return !!(this.advancing.size || this.archiving.size || this.checking.size || this.queueWakeScheduled || this.archiveCheckRunning ||
       this.pendingOriginalReviews.size || this.startingOriginalCheckouts.size || this.stallTimers.size ||
-      this.writebackTimers.size || this.intakeTimers.size || this.reclaimPass || this.restoringTopics.size);
+      this.writebackTimers.size || this.intakeTimers.size || this.restoringTopics.size);
   }
   private readonly reclaimErrors = new Map<string, string>();
   reclaimExecution?: (scope: PlaneManagedScope, result: TaskResult, eligible: () => boolean) => Promise<void>;
@@ -258,34 +252,14 @@ export class PlaneBotJobs {
     return branch ? planeGitHead(path, branch) : null;
   }
 
-  startWorktreeReclamation(): void {
-    if (this.reclaimTimer) return;
-    this.stopReclaiming = false;
-    const poll = () => void this.reclaimArchivedWorktrees().catch((error: unknown) => this.host.log(`Plane worktree reclamation: ${String(error)}`));
-    this.reclaimTimer = setInterval(poll, 60_000).unref();
-    this.reclaimStartup = setImmediate(poll).unref();
-  }
-
-  async stopWorktreeReclamation(): Promise<void> {
-    this.stopReclaiming = true;
-    clearImmediate(this.reclaimStartup);
-    clearInterval(this.reclaimTimer);
-    this.reclaimTimer = undefined;
-    await this.reclaimPass?.catch(() => undefined);
-  }
-
   stopRecoveryRetries(): void {
     this.recoveryRetriesStopped = true;
+    for (const timer of this.stallTimers.values()) clearTimeout(timer);
+    this.stallTimers.clear();
     for (const timer of this.writebackTimers.values()) clearTimeout(timer);
     this.writebackTimers.clear();
     for (const timer of this.intakeTimers.values()) clearTimeout(timer);
     this.intakeTimers.clear();
-  }
-
-  reclaimArchivedWorktrees(at = Date.now()): Promise<void> {
-    if (this.reclaimPass) return this.reclaimPass;
-    this.reclaimPass = this.scanArchivedWorktrees(at).finally(() => { this.reclaimPass = undefined; });
-    return this.reclaimPass;
   }
 
   private archivedExecution(rootId: string, topicId: string) {
@@ -305,6 +279,7 @@ export class PlaneBotJobs {
 
   /** Manual and scheduled removal must preserve the same Plane delivery and restoration evidence. */
   worktreeReclamation(rootId: string) {
+    if (this.host.platformUnavailable(rootId)) return;
     const topicId = this.store.getTask(rootId)?.topicId;
     const topic = topicId ? this.store.getTopic(topicId) : undefined;
     if (!topicId || !topic?.archivedAt) return;
@@ -339,27 +314,22 @@ export class PlaneBotJobs {
     return tasks;
   }
 
-  private async scanArchivedWorktrees(at: number): Promise<void> {
-    // Evidence has its own retention policy even if ordinary execution checkout reclamation is disabled.
-    if (!this.stopReclaiming && this.store.db.isOpen && at >= this.nextUnityCleanup) {
-      this.nextUnityCleanup = at + 3_600_000;
-      await this.unityReviews.reclaimStorage(at, () => this.stopReclaiming, message => this.host.log(message))
-        .catch(error => this.host.log(`Unity retention: ${String(error)}`));
-    }
-    if (this.stopReclaiming || !this.store.db.isOpen || !this.reclaimExecution || planeWorktreeRetentionDays(this.store) === null) return;
+  async reclaimArchivedWorktrees(at: number, stopping: () => boolean = () => this.host.stopping): Promise<void> {
+    if (stopping() || !this.store.db.isOpen || !this.reclaimExecution || planeWorktreeRetentionDays(this.store) === null) return;
     const candidates = this.store.db.prepare(`SELECT j.id, j.root_task_id AS rootId, j.topic_id AS topicId
       FROM plane_bot_jobs j JOIN tasks t ON t.id = j.root_task_id JOIN topics p ON p.id = j.topic_id
       WHERE j.manual_intake = 1 AND j.use_worktree = 1 AND j.archived_at IS NULL AND t.archived_at IS NOT NULL AND p.archived_at IS NOT NULL`)
       .all() as Array<{ id: string; rootId: string; topicId: string }>;
     for (const { id, rootId, topicId } of candidates) {
-      if (this.stopReclaiming) break;
+      if (stopping()) break;
+      if (this.host.platformUnavailable(rootId)) continue;
       const job = this.worktreeReclamation(rootId);
       if (!job || job.scope.job_id !== id) continue;
       const { scope, result } = job;
       const eligible = () => {
         const days = planeWorktreeRetentionDays(this.store);
         const archivedAt = Date.parse(this.store.getTopic(topicId)?.archivedAt ?? "");
-        return !this.stopReclaiming && days !== null && Number.isFinite(archivedAt) && at - archivedAt >= days * 86_400_000 && job.eligible();
+        return !stopping() && days !== null && Number.isFinite(archivedAt) && at - archivedAt >= days * 86_400_000 && job.eligible();
       };
       try {
         await this.reclaimExecution(scope, result, eligible);
@@ -389,6 +359,7 @@ export class PlaneBotJobs {
   }
 
   async originalReview(taskId: string, input: PlaneOriginalReviewAction): Promise<PlaneBotJob> {
+    this.host.assertPlatformAvailable(taskId);
     this.host.requireTeamTasks();
     const job = this.taskJob(taskId);
     const scope = job && this.originalScope(job);
@@ -419,6 +390,7 @@ export class PlaneBotJobs {
   assertSharedUnityAcceptance(taskId: string, result: TaskResult, integrating = false): void {
     if (!integrating) this.originalReviews.assertPushComplete(taskId, result.id);
     if (!this.requiresSharedUnityEvidence(taskId, result)) return;
+    if (!this.host.unity) throw new HostError("read_only", "请在装配 Unity 的工作台核验工单交付。");
     const job = this.taskJob(taskId), scope = job && this.originalScope(job);
     const review = scope && this.originalReviews.view(scope, result.id);
     const managed = planeManagedScope(this.store, taskId);
@@ -435,48 +407,10 @@ export class PlaneBotJobs {
   }
 
   canVerifyUnity(sessionId: string): boolean {
+    if (!this.host.unity) return false;
     const taskId = this.store.getSession(sessionId)?.taskId;
     const scope = taskId && planeManagedScope(this.store, taskId);
     return !!scope && taskId === scope.root_task_id && usesPlaneSharedCheckout(this.store, scope);
-  }
-
-  canVerifyTaskUnity(sessionId: string): boolean {
-    return process.platform === "win32" && canVerifyTaskUnity(this.store, sessionId);
-  }
-
-  async verifyUnityForTask(sessionId: string, input: Extract<BotUnityVerification, { action: "status" | "log" | "start" }> & { commit?: string; mode?: TaskUnityMode }) {
-    const { candidate, changes, mayStart } = taskUnityCandidate(this.store, sessionId);
-    if (input.action === "log") return this.unityReviews.readRunLog(candidate, input);
-    if (input.action === "start") {
-      if (!mayStart || currentMessagePurpose(this.store, sessionId) === "inquiry") throw new HostError("read_only", "只读会话或只读询问不能启动 Unity 验收。");
-      if (input.commit !== candidate.commit) throw new HostError("conflict", "候选提交与本会话的当前 Git 提交不一致。请先用 status 核对完整提交号。");
-      const mode = input.mode ?? "visual";
-      if (mode === "compile") {
-        if (input.method || input.seconds) throw new HostError("bad_request", "仅编译不接受测试方法和录制时长。");
-      } else {
-        if (mode === "test" && input.seconds) throw new HostError("bad_request", "自动化测试不接受录制时长。");
-        try {
-          if (!sequenceTestName(input.method)) throw new Error();
-        } catch {
-          throw new HostError("bad_request", "测试和画面验收请填写 UnityTests.PlayMode.命名空间.类.方法。只检查编译请改用 mode=compile 并省略 method。缺少测试不影响继续开发。");
-        }
-      }
-      if (changes.length) throw new HostError("conflict", "任务执行目录有未提交改动，请保留现场并请用户确认候选版本。");
-      const editor = this.unityReviews.botEditor(candidate);
-      const runId = this.unityReviews.enqueue(candidate, { ...candidate, editor, method: input.method || undefined, buildTarget: input.buildTarget, seconds: input.seconds }, true, undefined, mode);
-      return { runId, mode, resultId: candidate.resultId, commit: candidate.commit };
-    }
-    const review = this.unityReviews.view(candidate), outcome = await this.unityReviews.botOutcome(candidate);
-    let blocked: string | undefined, videoPath: string | undefined;
-    try { this.unityReviews.assertTaskWorktree(candidate); }
-    catch (error) { blocked = error instanceof Error ? error.message : "共享验收树不可用。"; }
-    if (outcome?.video) {
-      try { videoPath = this.unityReviews.media(candidate.taskId, outcome.id, "video").path; } catch { /* The run may have no saved recording to open. */ }
-    }
-    return { resultId: candidate.resultId, commit: candidate.commit, modes: ["compile", "test", "visual"], outcome, videoPath,
-      screenshotPaths: videoPath && outcome ? this.unityReviews.screenshots(candidate.taskId, outcome.id) : undefined, blocked, position: review?.position,
-      history: review?.history.slice(0, 20), dirtyPaths: changes.slice(0, 12).map((row) => row.slice(3)),
-      ...(changes.length ? { message: "任务执行目录有未提交改动，当前提交不包含这些改动。请保留现场并请用户确认候选版本。" } : {}) };
   }
 
   private unityReportKey(jobId: string, resultId: string, commit: string): string { return `plane-unity.bot-report:${jobId}:${resultId}:${commit}`; }
@@ -575,6 +509,7 @@ export class PlaneBotJobs {
 
   /** The submitted checks stay as filed. Display completed checks only for the matching current candidate and report. */
   async verifiedUnityChecks(taskId: string, resultId: string, documentId?: string): Promise<TaskAcceptanceCheck[] | undefined> {
+    if (!this.host.unity) return;
     if (!documentId) return;
     const job = this.taskJob(taskId), scope = job && this.originalScope(job);
     if (!job || !scope || scope.taskId !== taskId) return;
@@ -587,6 +522,7 @@ export class PlaneBotJobs {
   }
 
   private async unityChecksForDelivery(job: JobRow, result: TaskResult, review: PlaneOriginalReview | undefined, receipt: BotReportReceipt | undefined): Promise<TaskAcceptanceCheck[] | undefined> {
+    if (!this.host.unity) return;
     if (!review?.commit || review.resultId !== result.id || !["ready", "integrating", "integrated"].includes(review.state) ||
         !receipt?.passed || receipt.docId !== result.planeBotVerification?.documentId) return;
     const candidate = this.unityCandidate(job, result, review.commit);
@@ -709,6 +645,7 @@ export class PlaneBotJobs {
   }
 
   private scheduleOriginalReview(job: JobRow): void {
+    if (this.host.platformUnavailable(this.currentTaskId(job))) return;
     const scope = this.originalScope(job);
     if (!scope || this.pendingOriginalReviews.has(job.id)) return;
     this.pendingOriginalReviews.add(job.id);
@@ -727,6 +664,7 @@ export class PlaneBotJobs {
   }
 
   private async notifyUnityBot(job: JobRow, result: TaskResult): Promise<void> {
+    if (!this.host.unity) return;
     if (!this.store.db.isOpen || !job.root_task_id || !this.host.teamTasksEnabled() || !this.sameAccount(job)) return;
     const scope = this.originalScope(job);
     const managed = scope && planeManagedScope(this.store, scope.taskId);
@@ -784,30 +722,27 @@ export class PlaneBotJobs {
       const job = this.findJob(id);
       if (job) this.changed(job.item_id, job.task_id, job.root_task_id);
     };
-    this.unityReviews = new PlaneUnityReviews(() => host.store, (run) => {
-      if (run.executionSessionId) {
-        try {
-          const { candidate, changes, mayStart } = taskUnityCandidate(host.store, run.executionSessionId);
-          return mayStart && !changes.length && candidate.jobId === run.jobId && candidate.taskId === run.taskId && candidate.path === run.path &&
-            candidate.workspaceId === run.workspaceId && candidate.resultId === run.resultId && candidate.commit === run.commit;
-        } catch { return false; }
-      }
-      const job = this.findJob(run.jobId), scope = job && this.originalScope(job);
-      if (!scope || scope.taskId !== run.taskId || scope.path !== run.path || run.base !== undefined && scope.base !== run.base) return false;
-      // The current lead's own turn (read-only; it may be the one that just started this run) does not make the run stale.
-      try { this.originalReviews.assertUnityCandidate(scope, run.resultId, run.commit, host.botLeads.currentTerm(scope.taskId)?.sessionId ?? undefined); return true; } catch { return false; }
-    }, (id) => {
-      changed(id);
-      setImmediate(() => {
-        if (!this.store.db.isOpen) return;
-        const job = this.findJob(id), result = job?.root_task_id ? this.host.orchestration.results(job.root_task_id).at(-1) : undefined;
-        if (job && result) void this.notifyUnityBot(job, result).catch((error: unknown) => {
-          if (!(error instanceof HostError)) console.warn("Could not notify Plane Unity verification:", error);
+    if (host.unity) host.unity.orders = {
+      enabled: () => host.teamTasksEnabled(),
+      current: run => {
+        const job = this.findJob(run.jobId), scope = job && this.originalScope(job);
+        if (!scope || scope.taskId !== run.taskId || scope.path !== run.path || run.base !== undefined && scope.base !== run.base) return false;
+        // The current lead's own turn (read-only; it may be the one that just started this run) does not make the run stale.
+        try { this.originalReviews.assertUnityCandidate(scope, run.resultId, run.commit, host.botLeads.currentTerm(scope.taskId)?.sessionId ?? undefined); return true; } catch { return false; }
+      },
+      changed: id => {
+        changed(id);
+        setImmediate(() => {
+          if (!this.store.db.isOpen) return;
+          const job = this.findJob(id), result = job?.root_task_id ? this.host.orchestration.results(job.root_task_id).at(-1) : undefined;
+          if (job && result) void this.notifyUnityBot(job, result).catch((error: unknown) => {
+            if (!(error instanceof HostError)) console.warn("Could not notify Plane Unity verification:", error);
+          });
         });
-      });
-    }, (run) => !!run.executionSessionId || host.teamTasksEnabled());
+      },
+    };
     this.originalReviews = new PlaneOriginalReviews(host, changed, new PlaneOriginalSelfTest(host),
-      (scope, resultId, commit) => this.unityReviews.proof({ jobId: scope.id, taskId: scope.taskId, resultId, commit }));
+      (scope, resultId, commit) => host.unity?.reviews.proof({ jobId: scope.id, taskId: scope.taskId, resultId, commit }));
     feedback.canResumeRework = (botId, jobId) => this.hasSlot(botId, jobId);
   }
 
@@ -851,6 +786,7 @@ export class PlaneBotJobs {
     let running = 0;
     const waiting: JobRow[] = [];
     for (const row of rows) {
+      if (this.host.platformUnavailable(this.currentTaskId(row))) continue;
       if (row.waiting_id || (row.manual_intake && !row.root_task_id)) {
         if (this.sameAccount(row)) waiting.push(row);
       } else if (row.approved_at && !this.leadSummary(row)?.error) {
@@ -883,11 +819,11 @@ export class PlaneBotJobs {
   }
 
   private wakeQueue(): void {
-    if (this.queueWakeScheduled || !this.host.teamTasksEnabled()) return;
+    if (this.recoveryRetriesStopped || this.queueWakeScheduled || !this.host.teamTasksEnabled()) return;
     this.queueWakeScheduled = true;
     queueMicrotask(() => {
       this.queueWakeScheduled = false;
-      if (!this.host.teamTasksEnabled()) return;
+      if (this.recoveryRetriesStopped || !this.host.teamTasksEnabled()) return;
       const bots = this.store.db.prepare(`SELECT DISTINCT bot_id FROM plane_bot_jobs WHERE manual_intake = 1 AND (root_task_id IS NULL OR id IN (SELECT job_id FROM plane_bot_run_queue))
         AND declined_at IS NULL AND archived_at IS NULL AND error IS NULL AND source GLOB ?`).all(GORILLA_JOB_SOURCES) as { bot_id: string }[];
       for (const { bot_id } of bots) {
@@ -971,7 +907,7 @@ export class PlaneBotJobs {
     const term = this.host.botLeads.currentTerm(root.id);
     const lead = term?.sessionId ? this.store.getSession(term.sessionId) : undefined;
     if (!lead || !activeManagementTerm(this.store, lead)) throw new HostError("conflict", "总主控尚未启动，请稍后再转达。");
-    return this.host.sessions.inbox.put(lead.id, `【用户通过工单聊天追加的要求】\n${text}`, sessionId, PLANE_TICKET_INSTRUCTION + itemId, { purpose: "work", afterTurn: true });
+    return this.host.sessions.inbox.put(lead.id, `【用户通过工单聊天追加的要求】\n${text}`, sessionId, ORDER_CHAT_INSTRUCTION + itemId, { purpose: "work", afterTurn: true });
   }
 
   private async ensureTicketChat(job: JobRow): Promise<void> {
@@ -1413,6 +1349,7 @@ export class PlaneBotJobs {
     const oldScope = job.root_task_id ? planeManagedScope(this.store, job.root_task_id) : undefined;
     const sharedUnity = job.root_task_id ? !!oldScope && usesPlaneSharedUnity(this.store, oldScope)
       : process.platform === "win32" && !!job.use_worktree && !!resolveUnityLayout(workspace.path, job.base_commit!);
+    if (sharedUnity && !this.host.unity) throw new HostError("read_only", "此工单需要完整的 Unity 验收，请在装配 Unity 的工作台批准。");
     // 总主控的共享执行树 (2026-12-02): every new job with its own worktree; a root approved before keeps its mode (decision C).
     const leadTree = job.root_task_id ? !!oldScope && usesPlaneLeadTree(this.store, oldScope) : !!job.use_worktree;
     this.host.transaction(() => {
@@ -1527,6 +1464,7 @@ export class PlaneBotJobs {
   }
 
   async retry(taskId: string): Promise<PlaneBotJob> {
+    this.host.assertPlatformAvailable(taskId);
     const job = this.taskJob(taskId);
     if (!job || job.archived_at || this.archiving.has(job.id) || (!this.accepted(job) && !(job.approved_at && (this.needsWorkerSession(job) || this.workerProgress(job).idle)))) {
       throw new HostError("conflict", "此任务当前没有可以重试的操作。");
@@ -1537,6 +1475,7 @@ export class PlaneBotJobs {
 
   async retryForBot(botId: string, jobId: string): Promise<PlaneBotJob> {
     const job = this.botJob(botId, jobId);
+    this.host.assertPlatformAvailable(this.currentTaskId(job));
     if (job.task_id || (job.root_task_id && this.accepted(job))) return this.retry(this.currentTaskId(job)!);
     if (!job.error) throw new HostError("conflict", "此工单当前没有可以重试的操作。");
     return this.reopenIntake(job);
@@ -1606,6 +1545,7 @@ export class PlaneBotJobs {
   }
 
   async check(taskId: string, resultId: unknown): Promise<PlaneBotJob> {
+    this.host.assertPlatformAvailable(taskId);
     const job = this.taskJob(taskId);
     if (!job || job.archived_at || this.archiving.has(job.id)) throw new HostError("not_found", "找不到可检查的 Bot 工单记录。");
     const result = this.requireSubmitted(taskId, resultId);
@@ -1681,9 +1621,9 @@ export class PlaneBotJobs {
       if (checked) this.changed(checked.item_id, checked.task_id, checked.root_task_id);
     };
     let enabled = this.host.teamTasksEnabled();
-    this.host.on("event", (event) => {
+    this.host.observe((event) => {
       const session = event.type === "session.upserted" ? event.session : (event.type === "item.appended" || event.type === "item.updated") && event.item.type === "turn" ? this.store.getSession(event.item.sessionId) : undefined;
-      const tester = session && planeSelfTestOwner(this.store, session.taskId);
+      const tester = session && isolatedOrderOwner(this.store, session.taskId);
       if (session && tester) {
         const owner = this.taskJob(tester), scope = owner && this.originalScope(owner);
         if (scope) this.originalReviews.selfTestChanged(scope, session);
@@ -1739,10 +1679,10 @@ export class PlaneBotJobs {
   }
 
   private resumeJobs(retryFailed: boolean): void {
-    this.unityReviews.resume();
     if (!this.host.teamTasksEnabled()) return;
     // A saved plan must still wait for the user, even after enabling the feature again.
     for (const row of this.store.db.prepare("SELECT * FROM plane_bot_jobs WHERE archived_at IS NULL AND source GLOB ?").all(GORILLA_JOB_SOURCES) as JobRow[]) {
+      if (this.host.platformUnavailable(this.currentTaskId(row))) continue;
       if (row.manual_intake && !row.declined_at && (row.root_task_id ? !this.store.getTask(row.root_task_id)?.archivedAt : row.plan_hash)) {
         void this.ensureTicketChat(row).catch((error: unknown) => this.host.log(`工单 ${row.id} 聊天恢复失败：${String(error)}`));
       }
@@ -1790,11 +1730,13 @@ export class PlaneBotJobs {
   }
 
   private advance(id: string, retry = false): Promise<void> {
+    if (this.recoveryRetriesStopped) return Promise.resolve();
     const pending = this.advancing.get(id);
     if (pending) return pending;
     const operation = Promise.resolve().then(async () => {
+      if (this.recoveryRetriesStopped) return;
       const job = this.findJob(id);
-      if (!job || !this.host.teamTasksEnabled() || job.declined_at || job.archived_at || this.archiving.has(id) || (job.error && !retry)) return;
+      if (!job || !this.host.teamTasksEnabled() || this.host.platformUnavailable(this.currentTaskId(job)) || job.declined_at || job.archived_at || this.archiving.has(id) || (job.error && !retry)) return;
       const returned = job.manual_intake && job.root_task_id ? this.pendingReturn(id) : undefined;
       try {
         if (returned && job.root_task_id) {
@@ -1895,7 +1837,7 @@ export class PlaneBotJobs {
   private needsWorkerSession(job: JobRow): boolean {
     if (!job.task_id) return false;
     const task = this.store.getTask(job.task_id);
-    return !!task && !task.archivedAt && !this.host.orchestration.results(task.id).length && !planeBotWorkerSession(this.store, task.id, job.workspace_id);
+    return !!task && !task.archivedAt && !this.host.orchestration.results(task.id).length && !orderWorkerSession(this.store, task.id, job.workspace_id);
   }
 
   private workerQuestions(taskId: string, sessions: readonly Session[]): WorkerQuestions | undefined {
@@ -1995,7 +1937,7 @@ export class PlaneBotJobs {
   }
 
   private scheduleStallCheck(job: JobRow, delayMs: number): void {
-    if (this.stallTimers.has(job.id) || !this.store.db.isOpen) return;
+    if (this.recoveryRetriesStopped || this.stallTimers.has(job.id) || !this.store.db.isOpen) return;
     const timer = setTimeout(() => {
       this.stallTimers.delete(job.id);
       if (!this.store.db.isOpen) return;
@@ -2076,7 +2018,7 @@ export class PlaneBotJobs {
         return { error: review.message || "共享验收提交准备受阻，请查看主控会话或处理冲突。" };
       }
       if (this.pendingOriginalReviews.has(job.id) || !review || review.state === "pending") { this.clearStallTimer(job.id); return; }
-      const run: PlaneUnityRun | undefined = this.unityReviews.latestRun(job.id, rootId, latest.id, review.commit);
+      const run: PlaneUnityRun | undefined = this.host.unity?.reviews.latestRun(job.id, rootId, latest.id, review.commit);
       if (run && ["queued", "preparing", "opening", "recording", "playing"].includes(run.state)) { this.clearStallTimer(job.id); return; }
       if (leadTurn?.type !== "turn" || !leadTurn.endedAt || leadTurn.state === "running") return;
       const sinceMs = Math.max(lastActiveMs, Date.parse(latest.updatedAt) || 0);
@@ -2141,8 +2083,8 @@ export class PlaneBotJobs {
     if (questions) return { state: "awaiting-user", ...questions };
     const phase = this.workerPhase(taskId);
     if (!job.approved_at || !phase || this.host.tasks.hasStartingSession(taskId)) return running;
-    const worker = (phase.sessionId && this.store.getSession(phase.sessionId)) || planeBotWorkerSession(this.store, taskId, job.workspace_id);
-    if (!inPlaneBotWorktree(worker, taskId, job.workspace_id) || worker.archivedAt || worker.writer === "archived") return running;
+    const worker = (phase.sessionId && this.store.getSession(phase.sessionId)) || orderWorkerSession(this.store, taskId, job.workspace_id);
+    if (!inOrderWorktree(worker, taskId, job.workspace_id) || worker.archivedAt || worker.writer === "archived") return running;
     const inbox = this.host.sessions.inbox;
     if (inbox.isPaused(worker.id)) return { state: "paused", systemPauseReason: inbox.systemPauseReason(worker.id) };
     if (worker.writer !== "workbench" || sessions.some((s) => inTurn(s.status) || s.goal?.status === "active") || inbox.held(worker.id).length) return running;
@@ -2179,7 +2121,7 @@ export class PlaneBotJobs {
     const job = task ? this.taskJob(task.id) : undefined;
     const phase = task && this.workerPhase(task.id);
     if (!this.host.teamTasksEnabled() || !task || task.archivedAt || task.column === "done" || task.column === "todo" || !job?.approved_at || job.archived_at || this.archiving.has(job.id)
-      || !phase || !item.id.startsWith(`${WORKER_CONTINUATION}${job.id}:${phase.id}:`) || !inPlaneBotWorktree(session, task.id, job.workspace_id)
+      || !phase || !item.id.startsWith(`${WORKER_CONTINUATION}${job.id}:${phase.id}:`) || !inOrderWorktree(session, task.id, job.workspace_id)
       || !this.sameAccount(job) || this.workerQuestions(task.id, this.store.listSessions({ taskId: task.id }).filter((s) => !s.archivedAt))) {
       throw new HostError("conflict", "执行任务或验收状态已变更，已停止自动续跑。");
     }
@@ -2275,6 +2217,7 @@ export class PlaneBotJobs {
   }
 
   private async publish(job: JobRow): Promise<void> {
+    if (this.host.platformUnavailable(this.currentTaskId(job))) return;
     const result = this.accepted(job);
     const taskId = this.currentTaskId(job);
     if (!result || result.id === job.sent_result_id || !taskId) return;
@@ -2289,7 +2232,7 @@ export class PlaneBotJobs {
       const previous = saved && JSON.parse(saved) as WritebackAttempt;
       if (!fresh && previous && previous.resultId === result.id) return previous;
       const run = original?.commit && original.resultId === result.id
-        ? this.unityReviews.latestRun(job.id, taskId, result.id, original.commit) : undefined;
+        ? this.host.unity?.reviews.latestRun(job.id, taskId, result.id, original.commit) : undefined;
       // 旧版仅保留回写行，沿用原来的对账方式。新版单独记录是否已经开始提交摘要。
       const pending = { resultId: result.id, runId: run?.state === "ready" && run.video ? run.id : undefined, submitStarted: !fresh };
       this.store.setKv(attemptKey, JSON.stringify(pending));
@@ -2375,7 +2318,7 @@ export class PlaneBotJobs {
 
   private deliverySession(job: JobRow, result: TaskResult) {
     const session = this.store.getSession(result.sessionId);
-    return inPlaneBotWorktree(session, result.taskId, job.workspace_id) ? session : undefined;
+    return inOrderWorktree(session, result.taskId, job.workspace_id) ? session : undefined;
   }
 
   private async view(job: JobRow, compact = false, heads?: Map<string, string | null>): Promise<PlaneBotJob> {
@@ -2491,7 +2434,7 @@ export class PlaneBotJobs {
     const originalReview = compact ? undefined : review;
     const receipt = usesBotVerification && review?.commit ? this.botUnityReport(job.id, review.resultId, review.commit) : undefined;
     const unityRun = !archived && !acceptance && usesBotVerification && latest
-      ? this.unityReviews.latestRun(job.id, job.root_task_id, latest.id) : undefined;
+      ? this.host.unity?.reviews.latestRun(job.id, job.root_task_id, latest.id) : undefined;
     const unityEnvironment = unityRun?.state === "failed" && unityRun.failureStage === "environment" && latest?.state === "submitted" && !receipt && review?.commit === unityRun.commit
       ? { runId: unityRun.id, message: unityRun.message ?? "共享 Unity 验收环境异常。" } : undefined;
     const unityFailure = unityRun?.state === "failed" && unityRun.failureStage !== "environment"
@@ -2499,7 +2442,7 @@ export class PlaneBotJobs {
     const managedIdle = !archived && !acceptance && !error && !returning && !rootQuestions
       ? this.managedIdleState(job, job.root_task_id, latest, usesBotVerification, review, receipt) : undefined;
     const verifying = !managedIdle && view.state === "review" && usesBotVerification && (!receipt?.passed || !review || !["ready", "integrating"].includes(review.state));
-    if (originalScope && originalReview && !latest?.independentVerification) originalReview.unity = this.unityReviews.view({ jobId: job.id, taskId: originalScope.taskId, path: originalScope.path,
+    if (this.host.unity && originalScope && originalReview && !latest?.independentVerification) originalReview.unity = this.unityReviews.view({ jobId: job.id, taskId: originalScope.taskId, path: originalScope.path,
       base: originalScope.base, item: number, resultId: originalReview.resultId, commit: originalReview.commit ?? "" });
     if (originalReview?.unity && latest && this.requiresSharedUnityEvidence(job.root_task_id, latest)) originalReview.unity.requiresRecording = true;
     if (originalReview?.unity && usesBotVerification) {

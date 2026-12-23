@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { ChannelKind, ModelChannel, StudioSettings } from "@amo-studio/protocol";
+import { CHANNEL_MENU_KINDS, type ChannelKind, type ModelChannel, type StudioSettings } from "@amo-studio/protocol";
 import type { HostLink } from "../host/client.js";
 import { CredentialMessage, useCredentials, type SettingsMessage } from "./CredentialsSection.js";
 import { PresetsSection } from "./PresetsSection.js";
@@ -95,7 +95,7 @@ export function ModelsPage({ link, settings }: { link: HostLink; settings: Studi
         {custom.map((p) => (
           <ChannelNavItem key={p.id} profile={p} channel={channels.find((c) => c.id === p.id)} selected={current.kind === "channel" && current.id === p.id} onSelect={() => select({ kind: "channel", id: p.id })} />
         ))}
-        {(["codex", "claude", "dsh", "antigravity"] as const).map((k) => (
+        {CHANNEL_MENU_KINDS.map((k) => (
           <button key={k} type="button" className="models-nav-add" onClick={() => setDialog({ channel: null, kind: k })} title={ADD_HINT[k]} data-testid={`channel-add-${k}`}>
             + {SCHEME[k]}
           </button>

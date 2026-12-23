@@ -78,7 +78,7 @@ async function setup() {
   });
   onTestFinished(async () => {
     host.teamTasks.planeBots.stopRecoveryRetries();
-    await host.teamTasks.planeBots.stopWorktreeReclamation();
+    await host.retention.stop();
     host.removeAllListeners("event");
     await host.botLeads.flush();
     vi.spyOn(host.botLeads, "flush").mockResolvedValue();

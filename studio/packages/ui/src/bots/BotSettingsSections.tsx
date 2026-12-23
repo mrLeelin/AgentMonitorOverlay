@@ -1,3 +1,4 @@
+import { useWorkbenchEntry } from "../lib/features.js";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { DEFAULT_BOT_PREFERENCES, DEFAULT_PLANE_BOT_CONCURRENCY, defaultBotPermission, type BotFiles, type BotInput, type BotProjectNote, type BotPreferences, type BotSkillRef, type DutyItem, type Session, type StateSnapshot, type StudioBot } from "@amo-studio/protocol";
 import { IconChevronRight, IconPlus, IconTrash } from "../chat/icons.js";
@@ -46,6 +47,7 @@ const receptionHints = {
 };
 
 export function BotReceptionSettings({ only, draft, enabled, disabled, supportsPlane = true, change }: { draft: BotInput; enabled: boolean; disabled: boolean; supportsPlane?: boolean; only?: StationDetail; change: ChangeBotDraft }) {
+  const teamPlatform = useWorkbenchEntry("teamPlatform");
   const preferences = draft.preferences ?? DEFAULT_BOT_PREFERENCES;
   const acceptsPlane = preferences.allowPlaneIntake !== false;
   const limit = preferences.planeConcurrency ?? DEFAULT_PLANE_BOT_CONCURRENCY;
@@ -67,7 +69,7 @@ export function BotReceptionSettings({ only, draft, enabled, disabled, supportsP
       {(!only || only === "run") && <BotPreference label="运行机器人" hint={receptionHints.run} checked={draft.enabled} disabled={disabled}
         onChange={(enabled) => change("enabled", enabled)} />}
     </section>}
-    {(!only || only === "orders" || only === "count") && <section className="bot-settings-card" aria-label="猩球工单">
+    {teamPlatform && (!only || only === "orders" || only === "count") && <section className="bot-settings-card" aria-label="猩球工单">
       <h4>猩球工单</h4>
       {(!only || only === "orders") && <BotPreference label="接收 猩球工单" hint={!supportsPlane ? "当前模型渠道不能接收 猩球工单，请选择可用的本机模型。" : draft.enabled ? "允许团队看板分配新工单。关闭不影响已接工单。" : "恢复机器人后，这项设置才会生效。"}
         checked={supportsPlane && acceptsPlane} disabled={disabled || !supportsPlane} onChange={(allowPlaneIntake) => change("preferences", { ...preferences, allowPlaneIntake })} />}
@@ -113,6 +115,7 @@ export function useModelSummary(link: HostLink, draft: BotInput, profile: StateS
 export function BotSettingsOverview({ link, bot, draft, state, shared, chats, open }: {
   link: HostLink; bot: StudioBot; draft: BotInput; state: StateSnapshot; shared?: BotSkillRef[]; chats: Session[]; open(tab: BotSettingsTab, file?: BotMemoryPage): void;
 }) {
+  const teamPlatform = useWorkbenchEntry("teamPlatform");
   const duty = useDuty();
   const jobs = duty?.items.filter((item) => item.action.kind === "bot" && item.action.botId === bot.id) ?? [];
   const preferences = draft.preferences ?? DEFAULT_BOT_PREFERENCES;
@@ -145,7 +148,7 @@ export function BotSettingsOverview({ link, bot, draft, state, shared, chats, op
       <OverviewRow label="工作范围与自主工作" value={workAccess(bot.id, draft, state)} open={() => open("access")} />
       <OverviewRow label="谁可以提问" value={preferences.allowPeerCollaboration !== false ? "允许协作的本机 Bot" : preferences.allowGroupAsk ? "你及同群 Bot" : "自己"} open={() => open("access")} />
       <OverviewRow label="技能" value={`${shared?.length ?? 0} 项共有 · ${draft.skills?.length ?? 0} 项专用`} open={() => open("access")} />
-      <OverviewRow label="连接器" value="猩球办公" open={() => open("reception")} />
+      {teamPlatform && <OverviewRow label="连接器" value="猩球办公" open={() => open("reception")} />}
     </section>
     <section className="bot-settings-card bot-settings-summary-wide"><h4>通知</h4>
       <OverviewRow label="需要授权、完成与失败" value={`${Object.values(preferences.notifications).filter(Boolean).length} 项已开启`} open={() => open("notifications")} />
@@ -242,6 +245,7 @@ export function BotWorkspaceSettingsOverview({ surface, supportsPlane, botId, li
   botId: string; link: HostLink; draft: BotInput; state: StateSnapshot; shared?: readonly BotSkillRef[]; disabled: boolean; canDelete: boolean; memorySupported: boolean;
   enabled: boolean; open(detail: StationDetail): void; onConnectors?(): void; onShare?(): void; onDelete(): void; change: ChangeBotDraft;
 }) {
+  const teamPlatform = useWorkbenchEntry("teamPlatform");
   const duty = useDuty();
   const [savingSchedule, setSavingSchedule] = useState(false);
   const [scheduleError, setScheduleError] = useState("");
@@ -326,12 +330,12 @@ export function BotWorkspaceSettingsOverview({ surface, supportsPlane, botId, li
     <input type="checkbox" className="bot-setting-switch" role="switch" aria-label="启用自主工作" checked={preferences.autonomousWork !== false}
       disabled={disabled} onChange={e => change("preferences", { ...preferences, autonomousWork: e.currentTarget.checked })} />
   </div>;
-  const connectors = onConnectors && match("访问与协作 连接器 猩球办公") && <button key="connect" className="bot-workspace-settings-row" type="button" aria-label="连接器" onClick={onConnectors}>
+  const connectors = teamPlatform && onConnectors && match("访问与协作 连接器 猩球办公") && <button key="connect" className="bot-workspace-settings-row" type="button" aria-label="连接器" onClick={onConnectors}>
     <Globe aria-hidden="true"/><span>连接器</span><small>猩球办公</small><IconChevronRight />
   </button>;
   const run = toggle("run", draft.enabled, next => change("enabled", next));
-  const orders = toggle("orders", intake, next => change("preferences", { ...preferences, allowPlaneIntake: next }));
-  const count = row("count", limit + " 单", "猩球工单 并发上限 接单");
+  const orders = teamPlatform && toggle("orders", intake, next => change("preferences", { ...preferences, allowPlaneIntake: next }));
+  const count = teamPlatform && row("count", limit + " 单", "猩球工单 并发上限 接单");
   const patrol = scheduleRow("patrol");
   const cards = [
     { title: "运行环境", Icon: Cpu, rows: [
@@ -364,7 +368,7 @@ export function BotWorkspaceSettingsOverview({ surface, supportsPlane, botId, li
     { title: "猩球工单", Icon: Inbox, rows: [
       orders,
       count,
-      match("猩球工单 自动接单") && <button key="rules" className="bot-workspace-settings-row" type="button"
+      teamPlatform && match("猩球工单 自动接单") && <button key="rules" className="bot-workspace-settings-row" type="button"
         onClick={() => openGorillaSettings({ section: "board", boardPage: "rules" })}><Settings2/><span>自动接单</span><small>配置规则</small><IconChevronRight/></button>,
     ] },
   ];
@@ -397,7 +401,7 @@ export function BotWorkspaceSettingsOverview({ surface, supportsPlane, botId, li
     {scheduleError && <p className="form-error" role="alert">{scheduleError}</p>}
     {collaboration && <div className="station-stats">
       <button type="button" onClick={() => open("ask")}>提问范围<b>{ask}</b>{!active ? "机器人已暂停" : receive ? "接收消息已开启" : "接收消息已关闭"}</button>
-      <button type="button" onClick={() => go("接收与接单")}>猩球工单<b>{!supportsPlane ? "渠道不支持" : !active ? "机器人已暂停" : intake ? "允许接单" : "不接单"}</b>并发上限 {limit} 单</button>
+      {teamPlatform && <button type="button" onClick={() => go("接收与接单")}>猩球工单<b>{!supportsPlane ? "渠道不支持" : !active ? "机器人已暂停" : intake ? "允许接单" : "不接单"}</b>并发上限 {limit} 单</button>}
     </div>}
     {(settings || collaboration) && <div className="station-config-grid">{groups}</div>}
     {settings && !groups.some(Boolean) && !showMaterials && <p className="settings-hint">未找到匹配的配置。<button type="button" className="link-btn" onClick={() => setQuery("")}>清空搜索</button></p>}

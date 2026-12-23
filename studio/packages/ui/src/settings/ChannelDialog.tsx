@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { AMO_CHANNEL_KEYS, BALANCE_TEMPLATES, CHANNEL_KIND_LABEL, DEEPSEEK_MESSAGES_URL, type BalanceConfig, type BalanceTemplate, type ChannelBalance, type ChannelInput, type ChannelKind, type ModelChannel, type VisionFallback } from "@amo-studio/protocol";
+import { CHANNEL_KINDS, usesClaudeCode, AMO_CHANNEL_KEYS, BALANCE_TEMPLATES, CHANNEL_KIND_LABEL, DEEPSEEK_MESSAGES_URL, type BalanceConfig, type BalanceTemplate, type ChannelBalance, type ChannelInput, type ChannelKind, type ModelChannel, type VisionFallback } from "@amo-studio/protocol";
 import { call, HostApiError, type HostLink } from "../host/client.js";
 import { balanceText } from "../lib/balance.js";
 import { Modal } from "../lib/Modal.js";
@@ -115,7 +115,7 @@ export function ChannelDialog({ link, channel, channels, officialVision, kind = 
       ...(d.kind === "codex" ? { codexOverrides: d.codexOverrides.map(row => ({ ...row, model: row.model.trim() })) } : {}),
       ...(d.kind === "dsh" ? { models: modelLines(d.models), visionFallback: fallback ? d.visionFallback : null } : {}),
       balance: balanceOf(d),
-      ...(d.kind === "claude" || d.kind === "antigravity" ? { smallModel: d.smallModel.trim() || null, claudeAuth: d.claudeAuth } : {}),
+      ...(usesClaudeCode(d.kind) ? { smallModel: d.smallModel.trim() || null, claudeAuth: d.claudeAuth } : {}),
       ...(d.key.trim() ? { key: d.key.trim() } : { keyFrom: d.keyFrom }),
       ...(d.accessToken.trim() ? { accessToken: d.accessToken.trim() } : {}),
     };
@@ -183,10 +183,10 @@ export function ChannelDialog({ link, channel, channels, officialVision, kind = 
       </span>
       {!editing && (
         <div className="kind-choices" role="radiogroup" aria-label="渠道类型">
-          {(["claude", "codex", "dsh", "antigravity"] as const).map((k) => (
+          {CHANNEL_KINDS.map((k) => (
             <button key={k} type="button" role="radio" aria-checked={d.kind === k} className="kind-choice" onClick={() => set({ kind: k, keyFrom: null })} data-testid={`channel-kind-${k}`}>
               {CHANNEL_KIND_LABEL[k]}
-              <span className="kind-sub">{k === "claude" || k === "antigravity" ? "用 Anthropic CLI 跑" : k === "codex" ? "用 Codex 跑" : "用 DSH 跑"}</span>
+              <span className="kind-sub">{usesClaudeCode(k) ? "用 Anthropic CLI 跑" : k === "codex" ? "用 Codex 跑" : "用 DSH 跑"}</span>
             </button>
           ))}
         </div>
@@ -231,7 +231,7 @@ export function ChannelDialog({ link, channel, channels, officialVision, kind = 
         {d.kind !== "dsh" && (
           <label className="channel-field">
             <span>模型</span>
-            <input className="field mono" value={d.model} spellCheck={false} onChange={(e) => set({ model: e.target.value })} placeholder={d.kind === "claude" || d.kind === "antigravity" ? "留空用 Anthropic CLI 默认型号；也可填写服务商型号" : "留空用 Codex 默认的；例如 gpt-5.6-sol"} aria-label="模型" data-testid="channel-model" />
+            <input className="field mono" value={d.model} spellCheck={false} onChange={(e) => set({ model: e.target.value })} placeholder={usesClaudeCode(d.kind) ? "留空用 Anthropic CLI 默认型号；也可填写服务商型号" : "留空用 Codex 默认的；例如 gpt-5.6-sol"} aria-label="模型" data-testid="channel-model" />
           </label>
         )}
         {d.kind === "codex" && <CodexOverrides model={d.model} rows={d.codexOverrides} onChange={codexOverrides => set({ codexOverrides })} />}
@@ -282,7 +282,7 @@ export function ChannelDialog({ link, channel, channels, officialVision, kind = 
             </span>
           </>
         )}
-        {(d.kind === "claude" || d.kind === "antigravity") && (
+        {(usesClaudeCode(d.kind)) && (
           <>
             <label className="channel-field">
               <span>快速模型</span>

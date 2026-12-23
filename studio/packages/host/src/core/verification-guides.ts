@@ -7,6 +7,7 @@ export interface VerificationGuide {
   applies(store: Store, sessionId: Id): boolean;
   preview(path: string, task: Task): boolean;
   legacyReceipts?: boolean;
+  worktreeProject?(path: string, task?: Task): boolean;
 }
 
 // Store identity scopes registrations to one Host, including when multiple test Hosts are alive.
@@ -15,6 +16,10 @@ export function registerGuide(store: Store, provider: string, guide: Verificatio
   let entries = guides.get(store);
   if (!entries) guides.set(store, entries = new Map());
   entries.set(provider, guide);
+}
+
+export function worktreeGuide(store: Store) {
+  return [...(guides.get(store) ?? [])].find(([, guide]) => guide.worktreeProject)?.[1].worktreeProject;
 }
 
 export function verificationGuides(store: Store, sessionId: Id | null, preview?: { path: string; task: Task }) {

@@ -76,6 +76,7 @@ export class ProjectsFeature extends Feature<"tasks"> {
     const restoring = this.store.listTasks().filter((x) => x.workspaceId === id && x.archivedAt && x.archivedAt >= since && !(x.topicId && this.store.getTopic(x.topicId)?.archivedAt));
     const restoringIds = new Set(restoring.map((t) => t.id));
     for (const t of restoring) {
+      this.host.assertPlatformAvailable(t.id);
       const seen = new Set<string>([t.id]);
       let parentId = t.managerTaskId;
       while (parentId) {

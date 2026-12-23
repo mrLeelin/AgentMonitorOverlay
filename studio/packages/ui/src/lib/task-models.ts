@@ -1,7 +1,7 @@
 import { inTurn, isLocalRuntime, supportsFast, type ModelProfile, type ProfileChoices, type Session, type Task } from "@amo-studio/protocol";
 import { effortLabel, modelName, sessionModel } from "./choices.js";
 
-export const RUNTIME_LETTERS: Record<Session["runtime"], string> = { claude: "C", codex: "G", dsh: "D", deepseek: "D", pi: "P", antigravity: "A", remote: "R" };
+export { RUNTIME_LETTERS } from "@amo-studio/protocol";
 
 /** The task's root main session; launched sessions only stand in when no root main remains. */
 export function taskModelSessions(sessions: readonly Session[]): Session[] {

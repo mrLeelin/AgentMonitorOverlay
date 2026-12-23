@@ -5,8 +5,9 @@ import { dirname, join, posix, relative } from "node:path";
 import { stripVTControlCharacters } from "node:util";
 import { inTurn, type PlaneReviewCheckCommand, type PlaneReviewEvidence, type PlaneReviewSelfTest, type Session, type TaskResult } from "@amo-studio/protocol";
 import type { FeatureHost } from "../../core/feature.js";
-import { registerPlaneSelfTest } from "../../store/plane-bot.js";
-import { cloneReviewCandidate, reviewGit, reviewRef, reviewRoot, withinReviewPath } from "./plane-original-review-git.js";
+import { registerIsolatedOrderTask } from "../../store/work-order-identity.js";
+import { reviewGit, reviewRef, reviewRoot, withinReviewPath } from "../gitreview/review-repository.js";
+import { cloneReviewCandidate } from "./plane-original-review-git.js";
 
 export type SelfTestInput = { taskId: string; botId: string; workspaceId: string; path: string; commit: string; result: TaskResult; plan: string };
 type Check = { command: string; cwd: string; expected: string; outputIncludes?: string };
@@ -82,7 +83,7 @@ export class PlaneOriginalSelfTest {
     current();
     const title = `Plane 自测 · ${input.commit.slice(0, 10)}`;
     const task = this.host.tasks.createTaskRecord({ title, workspaceId: workspace.id, column: "doing" }, (row) => {
-      registerPlaneSelfTest(store, row.id, input.taskId, cwd);
+      registerIsolatedOrderTask(store, row.id, input.taskId, cwd);
       link(row.id);
     });
     const text = [

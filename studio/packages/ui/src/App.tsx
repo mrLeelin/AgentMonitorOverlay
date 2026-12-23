@@ -1,3 +1,4 @@
+import { workbenchEntries } from "./shell/entries.js";
 import { Activity, useEffect, useState, useRef } from "react";
 import { MentionNavigation, MentionTopics } from "./attach/MentionNavigation.js";
 import { DeviceContext, useDeviceDesk, type DeviceDesk } from "./devices/useDeviceDesk.js";
@@ -95,7 +96,7 @@ export function App() {
   const planeJobs = useWorkOrderAttention(host.kind === "ready" ? host.link : null, settings);
   const leadWork = useLeadWorkStatus(host.kind === "ready" ? host.link : NO_LINK, host.kind === "ready" ? host.state : null);
   useTaskbarBadge(host, planeJobs, leadWork.reviews);
-  useGorillaWorkbench(host.kind === "ready" ? host.link.url : null);
+  useGorillaWorkbench(host.kind === "ready" && workbenchEntries(settings).teamPlatform ? host.link.url : null);
   useBotNotifications(availableBots, paired ? computers.localName : undefined);
   // Where the workbench was left, again after a restart or reload (2026-10-15; shell/lastPlace).
   const [scope, setScope] = useState<Scope>(() => readPlace().scope);
@@ -179,7 +180,7 @@ export function App() {
     setDutyOpener(() => setDutyOpen(true));
     return () => setDutyOpener(null);
   }, []);
-  const { current: settingsOpen, dialog: settingsDialog, open: openSettings, dismiss: dismissSettings } = useSettingsWindow();
+  const { current: settingsOpen, dialog: settingsDialog, open: openSettings, dismiss: dismissSettings } = useSettingsWindow(settings);
   const versions = useToolVersions(!!settingsOpen);
   const [quickOpen, setQuickOpen] = useState(false);
   const [taskBarSource, setTaskBarSource] = useState<TaskBarSource | null>(null);
@@ -452,7 +453,7 @@ export function App() {
   const openWorktreesForProject = (workspaceId: string) => openSettings({ page: "worktrees", worktreeProject: workspaceId });
 
   return (
-    <FeaturesProvider disabled={disabled}>
+    <FeaturesProvider settings={settings} disabled={disabled}>
     <MentionTopics.Provider value={state.topics}>
     <MentionNavigation.Provider value={(kind, id) => {
       if (kind === "派工组") openSettings({ page: "routing", routingId: id });

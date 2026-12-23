@@ -31,6 +31,16 @@ it.each([
   expect(() => checkPackage(root)).toThrow(file);
 });
 
+it.each(["packages/host", "node_modules/@amo-studio/host"])("rejects testkit references in the shipped %s manifest", dir => {
+  for (const key of ["dependencies", "devDependencies", "optionalDependencies", "peerDependencies"]) {
+    add(dir + "/package.json", JSON.stringify({ [key]: { "@amo-studio/testkit": "0.0.0" } }));
+    expect(() => checkPackage(root)).toThrow(dir + "/package.json");
+  }
+  add(dir + "/package.json", JSON.stringify({ dependencies: { "@amo-studio/protocol": "0.0.0" } }));
+  add("node_modules/other/package.json", JSON.stringify({ devDependencies: { "@amo-studio/testkit": "0.0.0" } }));
+  expect(checkPackage(root).unexpected).toEqual([]);
+});
+
 it("keeps runtime modules with similar names and still reports missing imports", () => {
   add("node_modules/example/dist/examples.js");
   add("node_modules/@modelcontextprotocol/sdk/dist/esm/spec.types.js");

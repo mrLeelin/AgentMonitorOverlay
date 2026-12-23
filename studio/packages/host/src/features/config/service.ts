@@ -1,3 +1,4 @@
+import { TEAM_TASKS_ENABLED_KEY } from "../../store/work-order-keys.js";
 import { existsSync, mkdirSync, statSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
 import { PLANE_WORKTREE_RETENTION_DAYS, parseRemoteProfileId, AUTO_COMPACT_MAX, AUTO_COMPACT_MIN, MAX_PROJECT_GROUPS, MAX_QUICK_MODELS, OPTIONAL_FEATURES, EXPERIMENTAL_FEATURES, type ExperimentalFeature, type ProjectGroup, type TopicGroup, type QuickModel, type AccountUsage, type CredentialStatus, type OptionalFeature, type ProfileChoices, type SessionPreset, type Id, type QuotaDisplay, type StudioSettings, type RoutingConfig, type RoutingGenerateInput, type RoutingGenerateResult } from "@amo-studio/protocol";
@@ -14,11 +15,11 @@ import { DSH_CHECK_KEY, DSH_KEY_CREDENTIAL } from "../../runtime/dsh/install.js"
 import { applyModelPrefs, readModelPrefs, writeModelPrefs } from "../../core/model-prefs.js";
 import { newId } from "../../store/store.js";
 import type { CredentialStore } from "../../runtime/credentials.js";
-import { HostError, sessionOptions, boundedText, PRESETS_KEY, MAX_PRESETS, WRITABLE_CREDENTIALS, DISABLED_FEATURES_KEY, EXPERIMENTAL_FEATURES_KEY, TEAM_TASKS_ENABLED_KEY, QUOTA_DISPLAY_KEY, QUICK_MODELS_KEY, PROJECT_GROUPS_KEY, TOPIC_GROUPS_KEY } from "../../core/shared.js";
+import { HostError, sessionOptions, boundedText, PRESETS_KEY, MAX_PRESETS, WRITABLE_CREDENTIALS, DISABLED_FEATURES_KEY, EXPERIMENTAL_FEATURES_KEY, QUOTA_DISPLAY_KEY, QUICK_MODELS_KEY, PROJECT_GROUPS_KEY, TOPIC_GROUPS_KEY } from "../../core/shared.js";
 import { Feature } from "../../core/feature.js";
 import { checkNetwork, readNetwork, NETWORK_KEY } from "../../runtime/network.js";
 import { inTurn } from "@amo-studio/protocol";
-import { PLANE_WORKTREE_RETENTION_KEY, planeWorktreeRetentionDays, UNITY_FRAME_RETENTION_KEY, unityFrameRetentionDays } from "../../store/plane-bot.js";
+import { PLANE_WORKTREE_RETENTION_KEY, planeWorktreeRetentionDays, UNITY_FRAME_RETENTION_KEY, unityFrameRetentionDays } from "../../store/retention.js";
 import { readWorktreeSettings, writeWorktreeSettings } from "../worktrees/settings.js";
 import { BOTS_ENABLED_KEY, CONFIRM_BOT_HOME_RESET_KEY, botsEnabled } from "../bots/data.js";
 
@@ -37,8 +38,12 @@ export class ConfigFeature extends Feature<"claudeAccounts" | "scratchpad" | "ch
    * rather than in ClaudeAccountsFeature since 2026-11-06 (plans/host-structure.md 8c): the settings are this
    * feature's, and claudeAccounts no longer needs config back. Still once the Host is built (a microtask, as there).
    */
-  watchClaudeAccounts(): void {
-    queueMicrotask(() => this.f.claudeAccounts.accounts.onChange(() => this.publish({ type: "settings.updated", settings: this.settings() })));
+  watchClaudeAccounts(): () => void {
+    let stopped = false, unsubscribe: (() => void) | undefined;
+    queueMicrotask(() => {
+      if (!stopped) unsubscribe = this.f.claudeAccounts.accounts.onChange(() => this.publish({ type: "settings.updated", settings: this.settings() }));
+    });
+    return () => { stopped = true; unsubscribe?.(); };
   }
 
   settings(): StudioSettings {
@@ -47,9 +52,10 @@ export class ConfigFeature extends Feature<"claudeAccounts" | "scratchpad" | "ch
       commonWorkspace: this.commonWorkspace(),
       presets: this.presets(),
       disabledFeatures: this.disabledFeatures(),
+      modules: { teamPlatform: this.host.hasTeamPlatform, unity: !!this.host.unity },
       teamTasksEnabled: this.host.teamTasksEnabled(),
-      planeWorktreeRetentionDays: planeWorktreeRetentionDays(this.store),
-      unityFrameRetentionDays: unityFrameRetentionDays(this.store),
+      ...(this.host.hasTeamPlatform ? { planeWorktreeRetentionDays: planeWorktreeRetentionDays(this.store) } : {}),
+      ...(this.host.unity ? { unityFrameRetentionDays: unityFrameRetentionDays(this.store) } : {}),
       worktrees: readWorktreeSettings(this.store),
       botsEnabled: botsEnabled(this.store),
       confirmBotHomeReset: this.store.getKv(CONFIRM_BOT_HOME_RESET_KEY)?.value !== "0",
@@ -262,6 +268,11 @@ export class ConfigFeature extends Feature<"claudeAccounts" | "scratchpad" | "ch
    * scratchpad shortcut (便签) and/or how the Claude subscription signs in (sessions started from then on).
    */
   updateSettings(input: { network?: unknown; commonDir?: unknown; devUiDir?: unknown; presets?: unknown; disabledFeatures?: unknown; experimentalFeatures?: unknown; teamTasksEnabled?: unknown; planeWorktreeRetentionDays?: unknown; unityFrameRetentionDays?: unknown; worktrees?: unknown; botsEnabled?: unknown; confirmBotHomeReset?: unknown; executionPlanMode?: unknown; shellHelp?: unknown; scratchpadShortcut?: unknown; modelPrefs?: unknown; scratchpadSafeNewlines?: unknown; quotaDisplay?: unknown; quickModels?: unknown; autoCompactTokens?: unknown; autoCompactProfiles?: unknown; projectGroups?: unknown; topicGroups?: unknown; routingConfig?: unknown; leadFilePolicy?: unknown }): StudioSettings {
+    // A stale settings window must not rewrite preferences belonging to an absent integration.
+    if (!this.host.hasTeamPlatform && (input.teamTasksEnabled !== undefined || input.planeWorktreeRetentionDays !== undefined)) {
+      throw new HostError("read_only", "当前工作台未装配团队工单。");
+    }
+    if (!this.host.unity && input.unityFrameRetentionDays !== undefined) throw new HostError("read_only", "当前工作台未装配 Unity 验收。");
     if (input.executionPlanMode !== undefined) {
       if (!isExecutionPlanMode(input.executionPlanMode)) throw new HostError("bad_request", "请选择有效的执行清单模式。");
       this.store.setKv(EXECUTION_PLAN_MODE_KEY, input.executionPlanMode);

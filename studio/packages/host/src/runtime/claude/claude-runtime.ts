@@ -20,7 +20,7 @@ import { agentCommandProblem, guardAgentShell } from "../agent-shell.js";
 import { shellHelpEnv } from "../agent-env.js";
 import { agentNetworkEnv } from "../network.js";
 import { agentsMdInstructions, botProjectInstructions } from "./project-instructions.js";
-import { AMO_MCP_INSTRUCTIONS, AMO_MCP_NAME, BOT_MCP_INSTRUCTIONS, type AmoTool } from "../../mcp/tools.js";
+import { AMO_MCP_INSTRUCTIONS, AMO_MCP_NAME, botInstructions, type AmoTool } from "../../mcp/tools.js";
 import { assertDeliveryTools, DeliveryToolsError, requiredDeliveryTools } from "../delivery-tools.js";
 import { setTimeout as delay } from "node:timers/promises";
 import { BOT_GROUP_ASK_TOOL, BOT_SUGGEST_TOOL, BOT_TOPIC_PROPOSE_TOOL, BOT_WORK_ITEM_REASSIGN_TOOL, isBotItemTool, isBotPeerTool, PLANE_BOT_FEEDBACK_TOOL } from "../../mcp/names.js";
@@ -72,6 +72,7 @@ export { askedQuestions, describeToolUse, retryReason } from "./tool-use.js";
 // the turn's rows (turns.ts), loops and usage limits (wake-control.ts) and the quota (usage-tracker.ts) are parts.
 
 export interface ClaudeRuntimeOptions {
+  teamPlatform?: boolean;
   store: Store;
   profiles: readonly ModelProfile[];
   providers: Record<string, ClaudeProviderDef>;
@@ -1277,7 +1278,7 @@ export class ClaudeRuntime extends RuntimeBase implements SessionRuntimeApi {
     const server = createSdkMcpServer({
       name: AMO_MCP_NAME,
       version: "0.5.0",
-      instructions: bot ? BOT_MCP_INSTRUCTIONS : this.options.roleInstructions
+      instructions: bot ? botInstructions(this.options.teamPlatform !== false) : this.options.roleInstructions
         ? "AMO Studio 工具。使用 amo_whoami 查看当前完整角色卡，使用 amo_guide 查询操作说明。"
         : AMO_MCP_INSTRUCTIONS,
       tools: tools.map((t) => tool(t.name, t.description, t.inputSchema, async (args) => t.run(args as Record<string, unknown>), { annotations: { readOnlyHint: t.readOnly } })),

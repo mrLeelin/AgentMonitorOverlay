@@ -289,6 +289,22 @@ it("revalidates the same native session on reconnect before sending another lead
   expect(store.listSessions({ taskId: task.id })).toHaveLength(1);
 });
 
+it("leaves a local upgrade recoverable when the Host closes during the thread switch", async () => {
+  let release!: () => void;
+  const wait = new Promise<void>(resolve => { release = resolve; });
+  const switching = vi.spyOn(runtime, "promoteLeadThread").mockImplementationOnce(async () => { await wait; throw new Error("shutdown"); });
+  host.botLeads.requestUpgrade(source.id, summary);
+  const work = host.botLeads.flush();
+  try {
+    await vi.waitFor(() => expect(switching).toHaveBeenCalledOnce());
+    const done = host.stopWorkflows();
+    release();
+    await Promise.all([work, done]);
+    expect(host.tasks.leadPromotion.status(task.id)).toMatchObject({ state: "switching", sourceSessionId: source.id });
+    expect(store.getSession(source.id)?.archivedAt).toBeNull();
+  } finally { release(); }
+});
+
 it("keeps the execution session when the automatic upgrade is stopped or the canvas fails", async () => {
   status("running");
   host.botLeads.requestUpgrade(source.id, summary);

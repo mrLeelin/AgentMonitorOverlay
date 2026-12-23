@@ -2,11 +2,13 @@ import { lstat, readdir, readFile, realpath, rm, unlink } from "node:fs/promises
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { inTurn } from "@amo-studio/protocol";
 import type { Store } from "../../store/store.js";
-import { unityFrameRetentionDays } from "../../store/plane-bot.js";
+import { hasTeamTaskData } from "../../store/team-data.js";
+import { isOrderOwnedTask } from "../../store/work-order-identity.js";
+import { orderRetainsEvidence, unityFrameRetentionDays } from "../../store/retention.js";
 import { git } from "../gitreview/git.js";
-import { markerGlob, markerDirectories } from "../unity/project.js";
+import { markerGlob, markerDirectories } from "./project.js";
 import { readyToRemove, unityEditorPresent } from "../taskplans/worktrees.js";
-import type { UnityReviewRun } from "./plane-unity-review.js";
+import type { UnityReviewRun } from "./shared-review.js";
 
 const day = 86_400_000;
 const finished = (run: UnityReviewRun) => run.state === "failed" || run.state === "ready";
@@ -21,11 +23,18 @@ async function directory(path: string): Promise<boolean> {
   return !!stat?.isDirectory() && !relative(resolve(path), await realpath(path));
 }
 
+// Without the platform, an unknown owner is never permission to clean an old order.
+function localRun(store: Store, run: UnityReviewRun): boolean {
+  if (!run.executionSessionId || !run.workspaceId || run.jobId !== `local-task:${run.taskId}:${run.workspaceId}`) return false;
+  const session = store.getSession(run.executionSessionId);
+  return session?.taskId === run.taskId && session.workspaceId === run.workspaceId &&
+    store.getTask(run.taskId)?.workspaceId === run.workspaceId && !isOrderOwnedTask(store, run.taskId) && !hasTeamTaskData(store, run.taskId);
+}
+
 function active(store: Store, run: UnityReviewRun): boolean {
   const task = store.getTask(run.taskId);
   if (task && !task.archivedAt && task.column !== "done") return true;
-  const job = store.db.prepare("SELECT root_task_id, archived_at, sent_result_id FROM plane_bot_jobs WHERE id = ?").get(run.jobId) as { root_task_id?: string; archived_at?: string; sent_result_id?: string } | undefined;
-  if (job && !job.archived_at && (!task || job.root_task_id !== run.taskId || (!task.archivedAt && !job.sent_result_id))) return true;
+  if (orderRetainsEvidence(store, run.jobId, run.taskId, task)) return true;
   return store.listSessions({ taskId: run.taskId }).some(s => inTurn(s.status) || s.writer.startsWith("terminal-"));
 }
 
@@ -116,21 +125,23 @@ export async function reclaimUnityArchives(store: Store, root: string, sources: 
 }
 
 export async function reclaimUnityStorage(store: Store, root: string, runs: UnityReviewRun[], now: number,
-  idle: () => boolean, expired: (run: UnityReviewRun) => void, log: (message: string) => void) {
+  idle: () => boolean, expired: (run: UnityReviewRun) => void, log: (message: string) => void, includeOrders: boolean) {
   const days = unityFrameRetentionDays(store);
+  const owned = (run: UnityReviewRun) => includeOrders || localRun(store, run);
   let failures = 0, frames = 0;
   const busyJobs = new Set(runs.filter(r => !finished(r)).map(r => r.jobId));
   for (const run of runs) {
     if (!idle()) return;
-    if (!finished(run) || run.expired || busyJobs.has(run.jobId) || active(store, run)) continue;
+    if (!finished(run) || run.expired || busyJobs.has(run.jobId) || !owned(run) || active(store, run)) continue;
     try {
-      const result = await expireUnityRun(root, run, now, days ?? 0, () => idle() && !active(store, run) &&
+      const result = await expireUnityRun(root, run, now, days ?? 0, () => idle() && owned(run) && !active(store, run) &&
         (run.state === "failed" || days === unityFrameRetentionDays(store)));
       if (result === "expired") { expired(run); failures++; }
       else frames += result ?? 0;
     } catch (error) { log(`Unity retention skipped ${run.id}: ${String(error)}`); }
   }
   if (!idle()) return;
-  const removed = await reclaimUnityArchives(store, root, runs.map(r => r.path), idle);
+  // Archived shared checkouts have no per-task ownership. Only a complete installation may reclaim them.
+  const removed = includeOrders ? await reclaimUnityArchives(store, root, runs.map(r => r.path), idle) : 0;
   if (failures || frames || removed) log(`Unity retention removed ${failures} failed runs, ${frames} frames, ${removed} archived checkouts.`);
 }

@@ -31,7 +31,7 @@ export class PlaneBotQuestions {
    * upsert; following it with another round would reread a card whose fresh comment may not show yet (2026-12-09 review).
    */
   watch(): void {
-    this.host.on("event", (event) => {
+    this.host.observe((event) => {
       const delivery = event.type === "decision.upserted" ? event.decision.planeDelivery : undefined;
       if (event.type === "decision.upserted" && delivery?.state === "pending" && !delivery.reviewerId && !delivery.confirmed && this.jobFor(event.decision)) void this.refresh();
     });

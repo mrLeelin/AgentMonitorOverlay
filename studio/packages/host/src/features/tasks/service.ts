@@ -14,7 +14,7 @@ import { holderSwitch } from "../../store/holder-switch.js";
 import { executionOwner } from "../../store/execution-owner.js";
 import { configuredBotSkills } from "../bots/skills.js";
 import { isWorkOrderTask, orderForMember, workOrder } from "../../store/work-order.js";
-import { isPlaneBotWorker, planeBotWorkerSession, planeBotWorkspaceId, planeSelfTestTask, planeTicketChatForRoot } from "../../store/plane-bot.js";
+import { isOrderWorker, orderWorkerSession, orderWorkerWorkspaceId, isolatedOrderTask, orderChatForRoot } from "../../store/work-order-identity.js";
 import { CODEX_PROMOTED_THREAD_PREFIX } from "../../store/kv-keys.js";
 import { setTaskExecutionNetworkAccess, taskExecutionNetworkAccess, taskExecutionPermission } from "../../store/task-execution-permission.js";
 import { keepStartedInPlace, leadPolicyRoot, leadTreeRoot, underIncludingArchived, usesLeadTree } from "../../store/lead-tree.js";
@@ -77,7 +77,7 @@ export class TasksFeature extends Feature<"canvases" | "config" | "mcp" | "sessi
   watchColumns(): void {
     for (const s of this.store.listSessions()) this.movingBefore.set(s.id, sessionMoving(s));
     const managers = new Map(this.store.listTasks().map((t) => [t.id, t.managerTaskId]));
-    this.host.on("event", (e) => {
+    this.host.observe((e) => {
       if (e.type === "task.upserted") {
         if (e.task.column !== "doing" || e.task.archivedAt) this.deferredReview.delete(e.task.id);
         const previous = managers.get(e.task.id);
@@ -193,6 +193,11 @@ export class TasksFeature extends Feature<"canvases" | "config" | "mcp" | "sessi
     }
   }
 
+  stopColumns(): void {
+    for (const timer of this.settling.values()) clearTimeout(timer);
+    this.settling.clear();
+  }
+
   private sessionStarted(taskId: Id): void {
     this.deferredReview.delete(taskId);
     clearTimeout(this.settling.get(taskId));
@@ -212,7 +217,7 @@ export class TasksFeature extends Feature<"canvases" | "config" | "mcp" | "sessi
         // Stopping, including Codex returning to idle after interrupt, does not announce work as ready.
         // Managed tasks enter review through submit(), never by the end-of-turn timer.
         if (this.deliveryMode(current) || current.managerTaskId && !workOrder(this.store, taskId)) return;
-        if (!current.lead && !current.managerTaskId && !current.botId && !isPlaneBotWorker(this.store, taskId)) {
+        if (!current.lead && !current.managerTaskId && !current.botId && !isOrderWorker(this.store, taskId)) {
           const stopped = endedSessionId ? this.store.getSession(endedSessionId) : this.store.listSessions({ taskId })
             .filter(s => !s.archivedAt && !s.holderRetired).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
           const last = stopped && this.store.findItems(stopped.id, "turn", {}, { newest: true, limit: 1 })[0];
@@ -590,7 +595,7 @@ export class TasksFeature extends Feature<"canvases" | "config" | "mcp" | "sessi
   }
 
   updateTask(id: Id, patch: { title?: unknown; description?: unknown; firstMessage?: unknown; lead?: unknown; routingGroupId?: unknown; managerTaskId?: unknown; relayAuto?: unknown; column?: unknown; workspaceId?: unknown; topicId?: unknown }, personMove = false): Task {
-    if ((patch.column === "done" || patch.managerTaskId || patch.lead === true) && isPlaneBotWorker(this.store, id)) {
+    if ((patch.column === "done" || patch.managerTaskId || patch.lead === true) && isOrderWorker(this.store, id)) {
       if (patch.managerTaskId || patch.lead === true) throw new HostError("conflict", "Plane Bot 执行任务由用户直接验收。");
       const result = this.latestDelivery(id);
       if (result?.state !== "accepted" || result.reviewedBy !== "user") throw new HostError("conflict", "请先在「交付与验收」验收此任务。");
@@ -665,7 +670,7 @@ export class TasksFeature extends Feature<"canvases" | "config" | "mcp" | "sessi
     if (patch.workspaceId !== undefined) {
       const workspaceId = patch.workspaceId === null || patch.workspaceId === "" ? this.commonWorkspace().id : this.requireLiveWorkspace(String(patch.workspaceId)).id;
       if (workspaceId !== current.workspaceId) {
-        const planeWorkspace = planeBotWorkspaceId(this.store, id);
+        const planeWorkspace = orderWorkerWorkspaceId(this.store, id);
         if (planeWorkspace && workspaceId !== planeWorkspace) throw new HostError("conflict", "Plane Bot 执行任务须保留接单时的 Git 项目。");
         if (current.leadMode === "local" && this.store.listSessions({ taskId: id }).some((session) => session.kind === "main")) throw new HostError("conflict", "已有主控会话使用当前项目，请在新项目新建主控任务。");
         if (this.hasStartingSession(id)) throw new HostError("conflict", "任务有会话正在创建，等待创建结束后再切换工作区。");
@@ -749,7 +754,7 @@ export class TasksFeature extends Feature<"canvases" | "config" | "mcp" | "sessi
       await pending;
       return this.requireTask(id);
     }
-    const ticketChat = planeTicketChatForRoot(this.store, id);
+    const ticketChat = orderChatForRoot(this.store, id);
     if (task.archivedAt && !task.completionArchived && (!ticketChat || ticketChat.archivedAt)) return task;
     this.checkArchive(id);
     // A copy of a remote task (远程 step 2): it goes from this computer, the task stays where it runs.
@@ -785,7 +790,7 @@ export class TasksFeature extends Feature<"canvases" | "config" | "mcp" | "sessi
     const pendingProfile = this.pendingProfileId?.(id);
     const assigned = taskExecutor(this.store, id)?.assignment?.permission;
     if (assigned && assigned !== "workspace-write") return { enabled: assigned !== "read-only" && assigned !== "auto-review", eligible: false };
-    const eligible = !!manager?.lead && !manager.archivedAt && !task.archivedAt && !task.lead && !task.remote && !planeSelfTestTask(this.store, id)
+    const eligible = !!manager?.lead && !manager.archivedAt && !task.archivedAt && !task.lead && !task.remote && !isolatedOrderTask(this.store, id)
       && taskExecutionPermission(this.store, id) === "workspace-write"
       && (!pendingProfile || this.profiles.some((profile) => profile.id === pendingProfile && profile.runtime === "codex"))
       && sessions.every((session) => session.runtime === "codex" && session.workspaceId === task.workspaceId);
@@ -891,6 +896,7 @@ export class TasksFeature extends Feature<"canvases" | "config" | "mcp" | "sessi
     if (pending) await pending;
     const task = this.requireTask(id);
     if (!task.archivedAt) return task;
+    this.host.assertPlatformAvailable(id);
     workOrder(this.store, id)?.assertCurrentMember(id);
     if (task.managerTaskId) this.checkManager(task, task.managerTaskId);
     if (task.topicId && this.store.getTopic(task.topicId)?.archivedAt) throw new HostError("conflict", "its topic is archived; restore the topic or move the task out of it first");
@@ -903,7 +909,7 @@ export class TasksFeature extends Feature<"canvases" | "config" | "mcp" | "sessi
       else if (restored.topicId) this.f.canvases.ensureAppointedCards(restored.topicId);
     });
     if (!task.lead || task.leadMode === "local") await this.unarchiveSessions(this.store.listSessions({ taskId: id }), since);
-    const ticketChat = planeTicketChatForRoot(this.store, id);
+    const ticketChat = orderChatForRoot(this.store, id);
     if (ticketChat) await this.unarchiveSessions([ticketChat], since);
     return this.store.getTask(id)!;
   }
@@ -983,6 +989,7 @@ export class TasksFeature extends Feature<"canvases" | "config" | "mcp" | "sessi
   }
 
   async startSession(owner: SessionOwner, workspace: Workspace, input: NewSessionInput, cwd?: string, beforeDispatch?: () => void, confirmedEarly?: readonly Id[], fromPerson = false): Promise<Session> {
+    this.host.assertPlatformAvailable(owner.taskId);
     const task = owner.taskId ? this.requireTask(owner.taskId) : undefined;
     const localLead = task?.leadMode === "local";
     if (localLead) {
@@ -991,7 +998,7 @@ export class TasksFeature extends Feature<"canvases" | "config" | "mcp" | "sessi
         throw new HostError("conflict", "主控任务只能有一个只读主会话，请继续使用已有会话。");
       }
     }
-    const selfTest = planeSelfTestTask(this.store, owner.taskId);
+    const selfTest = isolatedOrderTask(this.store, owner.taskId);
     if (selfTest && (cwd !== selfTest.cwd || input.resumeFrom || this.requireProfile(input.profileId).runtime !== "codex")) {
       throw new HostError("read_only", "Plane 自测只能在它的隔离验收目录启动。请从工单重跑自测。");
     }
@@ -999,11 +1006,11 @@ export class TasksFeature extends Feature<"canvases" | "config" | "mcp" | "sessi
     const executor = taskExecutor(this.store, owner.taskId);
     if (executor && (input.profileId !== executor.profileId || input.resumeFrom !== undefined)) throw new HostError("bad_request", "这个任务的会话须使用所选机器人及其模型渠道。");
     if (isBotTask(this.store, owner.taskId) && !supportsBotRuntime(this.requireProfile(input.profileId).runtime)) throw new HostError("bad_request", "请选择支持 Bot 的模型渠道。");
-    const planeWorkspace = owner.taskId ? planeBotWorkspaceId(this.store, owner.taskId) : undefined;
+    const planeWorkspace = owner.taskId ? orderWorkerWorkspaceId(this.store, owner.taskId) : undefined;
     if (owner.taskId && planeWorkspace) {
       if (workspace.id !== planeWorkspace) throw new HostError("conflict", "Plane Bot 执行会话须使用接单时的 Git 项目。");
       if (input.resumeFrom) throw new HostError("bad_request", "Plane Bot 执行任务须在独立工作树内开始新会话。");
-      cwd ??= planeBotWorkerSession(this.store, owner.taskId, planeWorkspace)?.cwd ?? undefined;
+      cwd ??= orderWorkerSession(this.store, owner.taskId, planeWorkspace)?.cwd ?? undefined;
       if (!cwd || !statSync(cwd, { throwIfNoEntry: false })?.isDirectory()) throw new HostError("conflict", "执行任务的独立工作树不可用，请检查原执行会话的工作目录。");
     }
     const start = () => this.startPreparedSession(owner, workspace, input, cwd, beforeDispatch, confirmedEarly, fromPerson);
@@ -1125,6 +1132,7 @@ export class TasksFeature extends Feature<"canvases" | "config" | "mcp" | "sessi
     let directRoots: Session[] | undefined;
     const check = () => {
       if (original) {
+        this.host.assertPlatformAvailable(original.id);
         const current = this.requireTask(original.id);
         if (executor) assertBotTaskEnabled(this.store, current.id);
         if (!current.lead && purpose !== "inquiry") workOrder(this.store, current.id)?.assertBase();

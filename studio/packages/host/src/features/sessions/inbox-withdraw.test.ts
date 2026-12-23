@@ -39,17 +39,48 @@ function fixture() {
     }),
   });
   const router = new RuntimeRouter(store, profiles, { codex: native as unknown as SessionRuntimeApi });
-  const sessions = new HostService(store, router, profiles, { deferWorkflows: true }).sessions;
+  const host = new HostService(store, router, profiles, { deferWorkflows: true });
+  const { sessions } = host;
   const inbox = sessions.inbox;
   inbox.watch();
   const enqueue = async (text: string): Promise<SessionItem> => {
     expect(await sessions.sendMessage(session.id, text, [], [], { afterTurn: true, fromPerson: true })).toEqual({ mode: "queue" });
     return inbox.held(session.id).at(-1)!;
   };
-  return { store, session, sessions, inbox, native, enqueue, status, sent };
+  return { host, profiles, store, session, sessions, inbox, native, enqueue, status, sent };
 }
 
 describe("queued message withdrawal", () => {
+  it.each([true, false])("only replays rows interrupted before dispatch on restart (started=%s)", async started => {
+    const f = fixture();
+    const row = await f.enqueue("queued while busy");
+    let release!: () => void;
+    const wait = new Promise<void>(resolve => { release = resolve; });
+    f.native.resend.mockImplementationOnce(async (_id, _item, _images, options) => {
+      if (started) options?.beforeDispatch?.();
+      await wait;
+      throw new Error("connection closed");
+    });
+    f.status("idle");
+    try {
+      await vi.waitFor(() => expect(f.native.resend).toHaveBeenCalledOnce());
+      const closed = vi.fn();
+      const end = f.host.stopWorkflows().then(closed);
+      await new Promise<void>(resolve => setImmediate(resolve));
+      expect(closed).not.toHaveBeenCalled();
+      release();
+      await end;
+      expect(f.store.getItem(row.id)).toMatchObject({ delivery: started ? "unsent" : "held" });
+      const adapter = Object.assign(new EventEmitter<RuntimeEvents>(), { resend: vi.fn(async (_s: string, id: string) => f.sent(id)) });
+      const next = new HostService(f.store, new RuntimeRouter(f.store, f.profiles, { codex: adapter as unknown as SessionRuntimeApi }), f.profiles, { deferWorkflows: true });
+      next.sessions.inbox.watch();
+      await next.sessions.inbox.flush(f.session.id);
+      expect(adapter.resend).toHaveBeenCalledTimes(started ? 0 : 1);
+      if (!started) expect(adapter.resend.mock.calls[0]![1]).toBe(row.id);
+      await next.stopWorkflows();
+    } finally { release(); }
+  });
+
   it("keeps a withdrawn row terminal while dispatching the next follow-up", async () => {
     const f = fixture();
     const withdrawn = await f.enqueue("withdraw me");

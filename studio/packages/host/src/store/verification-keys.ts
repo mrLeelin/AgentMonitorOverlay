@@ -1,5 +1,13 @@
 import type { KvKey } from "./kv-keys.js";
 
+export const UNITY_RETENTION = [
+  { key: "settings:unity-frame-retention-days", scope: "global", owner: "store/retention.ts", what: "Unity 验收画面保留天数" },
+] as const satisfies readonly KvKey[];
+
+export const UNITY_REVIEWS = [
+  { key: "plane-unity.runs", scope: "global", owner: "store/review-checkouts.ts", what: "本地任务和工单共用的 Unity 验收队列、占用和录像记录" },
+] as const satisfies readonly KvKey[];
+
 // The generic resource history and editor-specific state have different owners and lifetimes.
 export const EDITOR_STATE = [
   { key: "unity-editor-slots", scope: "global", owner: "features/unity/editmode/unity-editor-slot.ts", what: "共享 Unity Editor 排队、占用和唤醒记录" },

@@ -1,3 +1,4 @@
+import { gitConfig, gitEnv, repository, reviewBranch, reviewGit, reviewRef, reviewRoot, withinReviewPath } from "../gitreview/review-repository.js";
 import { execFile, execFileSync } from "node:child_process";
 import { existsSync, lstatSync, mkdtempSync, realpathSync } from "node:fs";
 import { chmod, mkdir, readdir, realpath, rm, writeFile } from "node:fs/promises";
@@ -9,9 +10,7 @@ import type { TaskWorktreeEvidence } from "@amo-studio/protocol";
 import { HostError } from "../../core/shared.js";
 
 const conflict = (message: string) => new HostError("conflict", message);
-const gitConfig = ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false"];
 const run = promisify(execFile);
-const gitEnv = (env?: NodeJS.ProcessEnv) => ({ ...process.env, GIT_OPTIONAL_LOCKS: "0", GIT_TERMINAL_PROMPT: "0", ...env });
 
 async function removeScratch(dir: string): Promise<void> {
   if (process.platform === "win32") {
@@ -28,21 +27,11 @@ async function removeScratch(dir: string): Promise<void> {
   await rm(dir, { force: true, recursive: true, maxRetries: 8, retryDelay: 200 });
 }
 
-export function reviewGit(cwd: string, args: string[], env?: NodeJS.ProcessEnv): string {
-  return execFileSync("git", [...gitConfig, ...args], {
-    cwd, encoding: "utf8", windowsHide: true, timeout: 30_000, maxBuffer: 32 * 1024 * 1024,
-    stdio: ["ignore", "pipe", "pipe"], env: gitEnv(env),
-  });
-}
-
 async function asyncGit(cwd: string, args: string[], env?: NodeJS.ProcessEnv): Promise<string> {
   const { stdout } = await run("git", [...gitConfig, ...args], { cwd, encoding: "utf8", windowsHide: true, timeout: 60_000, maxBuffer: 32 * 1024 * 1024, env: gitEnv(env) });
   return stdout;
 }
 
-export function reviewRef(cwd: string, ref = "HEAD"): string | null {
-  try { return reviewGit(cwd, ["rev-parse", "--verify", `${ref}^{commit}`]).trim(); } catch { return null; }
-}
 
 /** Publish exactly the reviewed change. Never push HEAD or an unreviewed local branch history. */
 export async function pushReview(cwd: string, branch: string, target: string, landing: string, check: () => void, manualHead?: string): Promise<string> {
@@ -91,21 +80,6 @@ export async function pushReview(cwd: string, branch: string, target: string, la
     // Transport errors can include credentials in remote URLs.
     throw conflict(`未能确认推送到 ${remote}，工单未回写。请检查网络、分支和推送权限后重试。`);
   }
-}
-
-export function reviewBranch(cwd: string): string | null {
-  try { return reviewGit(cwd, ["symbolic-ref", "--quiet", "HEAD"]).trim(); } catch { return null; }
-}
-
-function repository(cwd: string, flag: "--show-toplevel" | "--git-common-dir"): string {
-  return realpathSync(reviewGit(cwd, ["rev-parse", "--path-format=absolute", flag]).trim());
-}
-
-export const reviewRoot = (cwd: string) => repository(cwd, "--show-toplevel");
-
-export function withinReviewPath(root: string, path: string): boolean {
-  const rel = relative(root, path);
-  return !isAbsolute(rel) && rel !== ".." && !rel.startsWith(`..${sep}`);
 }
 
 export async function cloneReviewCandidate(project: string, dir: string, candidate: string): Promise<string> {

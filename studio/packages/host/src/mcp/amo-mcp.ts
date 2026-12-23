@@ -4,7 +4,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import type { HostService } from "../service.js";
 import { MCP_SESSION_HEADER, McpIdentities, type McpDiscovery } from "./identity.js";
-import { AMO_MCP_NAME, BOT_MCP_INSTRUCTIONS, amoInstructions, amoToolsFor, isBotCaller, isLeadCaller, type McpCaller } from "./tools.js";
+import { AMO_MCP_NAME, botInstructions, amoInstructions, amoToolsFor, isBotCaller, isLeadCaller, type McpCaller } from "./tools.js";
 import { PROMPTED_WRITE_TOOLS } from "./names.js";
 import { recordRole, roleCard } from "../features/guide/role.js";
 
@@ -19,7 +19,7 @@ export function createAmoMcpServer(service: HostService, caller: McpCaller | nul
   const session = caller ? service.store.getSession(caller.sessionId) : null;
   const dsh = session?.runtime === "dsh";
   const lead = isLeadCaller(service, caller);
-  const instructions = botOnly || isBotCaller(service, caller) ? BOT_MCP_INSTRUCTIONS : dsh && caller ? dshInstructions(service, caller.sessionId, connecting) : amoInstructions(service);
+  const instructions = botOnly || isBotCaller(service, caller) ? botInstructions(service.hasTeamPlatform) : dsh && caller ? dshInstructions(service, caller.sessionId, connecting) : amoInstructions(service);
   const server = new McpServer({ name: AMO_MCP_NAME, version: "0.5.0" }, { instructions });
   const prompted = new Set<string>(PROMPTED_WRITE_TOOLS);
   for (const t of amoToolsFor(service, caller, botOnly, discovery)) {

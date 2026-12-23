@@ -4,12 +4,12 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { removeTempDir } from "@amo-studio/testkit";
 import { expect, it, vi } from "vitest";
-import * as sequence from "./plane-unity-sequence.js";
-import { ensureUnityShortPath, sequenceEditorEnv, sequenceTestName, validateSequenceIndex, verifySequenceResults } from "./plane-unity-sequence.js";
-import { readUnityFailureDiagnostics, readUnityRunFile, watchUnityBuild } from "../unity/diagnostics.js";
-import * as generatedOutput from "../unity/generated.js";
-import { archiveSequenceEditorOutput, restoreRegeneratedUnityFiles } from "../unity/generated.js";
-import { readUnityChecks, readUnityTimings, runUnityReviewProcess } from "./plane-unity-process.js";
+import * as sequence from "./shared-sequence.js";
+import { ensureUnityShortPath, sequenceEditorEnv, sequenceTestName, validateSequenceIndex, verifySequenceResults } from "./shared-sequence.js";
+import { readUnityFailureDiagnostics, readUnityRunFile, watchUnityBuild } from "./diagnostics.js";
+import * as generatedOutput from "./generated.js";
+import { archiveSequenceEditorOutput, restoreRegeneratedUnityFiles } from "./generated.js";
+import { readUnityChecks, readUnityTimings, runUnityReviewProcess } from "./shared-process.js";
 
 const method = "Game.Tests.CoinRollAndAlignment";
 it("requires an aborted build and refused PlayMode entry before diagnosing this run's Bee memory failure", async () => {

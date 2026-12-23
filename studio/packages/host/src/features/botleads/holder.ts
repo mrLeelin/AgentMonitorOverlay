@@ -1,3 +1,4 @@
+import { workOrder } from "../../store/work-order.js";
 import { statSync } from "node:fs";
 import type { BotLeadHandoffBlocker, Id, Session, Task, TaskHolderSwitchInput, TaskHolderView } from "@amo-studio/protocol";
 import { Feature, type FeatureHost } from "../../core/feature.js";
@@ -6,13 +7,14 @@ import { leadFingerprint } from "../../store/bot-leads.js";
 import { holderSwitch, holderSwitchView, pendingHolderSwitches, saveHolderSwitch, type GorillaAssignment, type HolderSwitchPending, type HolderSwitchRecord } from "../../store/holder-switch.js";
 import { dispatchPermissionId } from "../../runtime/permissions.js";
 import { TASK_EXECUTOR_PREFIX } from "../../store/kv-keys.js";
-import { planeBotWorkspaceId, planeManagedScope } from "../../store/plane-bot.js";
+import { orderWorkerWorkspaceId } from "../../store/work-order-identity.js";
 import { taskExecutionNetworkAccess, taskExecutionPermission } from "../../store/task-execution-permission.js";
 import { enabledExecutorBot, saveTaskExecutor, taskExecutor, type TaskExecutor } from "../bots/data.js";
 import { directTaskCwd, recordedWorktrees, worktreePathKey } from "../worktrees/registry.js";
 
 /** What 换持卡人 borrows from the lead handover: when a card is idle, and how its handoff is written. */
 export interface HolderSwitchDeps {
+  stopped(): boolean;
   blockers(taskId: Id): BotLeadHandoffBlocker[];
   handoff(task: Task, sessions: Session[], summary: string): Promise<string>;
   records(task: Task, sessions: Session[], text: string, heading: string): string;
@@ -74,6 +76,7 @@ export class HolderSwitches extends Feature<"sessions" | "tasks" | "taskPlans"> 
   }
 
   async request(taskId: Id, raw: unknown, actor: HolderSwitchActor = { by: "person" }, beforeSave?: () => void): Promise<TaskHolderView> {
+    this.host.assertPlatformAvailable(taskId);
     const input = switchInput(raw);
     const task = this.requireTask(taskId);
     const record = holderSwitch(this.store, taskId);
@@ -112,6 +115,7 @@ export class HolderSwitches extends Feature<"sessions" | "tasks" | "taskPlans"> 
 
   /** The person cancels by the operation id; the direct lead (task_holder_set with cancel) cancels whichever one waits. */
   cancel(taskId: Id, raw: unknown, actor: HolderSwitchActor = { by: "person" }): TaskHolderView {
+    this.host.assertPlatformAvailable(taskId);
     const operationId = raw && typeof raw === "object" ? (raw as { operationId?: unknown }).operationId : undefined;
     const record = holderSwitch(this.store, taskId);
     if (actor.by === "lead") this.assertActor(this.requireTask(taskId), actor);
@@ -125,12 +129,14 @@ export class HolderSwitches extends Feature<"sessions" | "tasks" | "taskPlans"> 
   /** Cold recovery and event-driven progress: called from the lead handover's flush. */
   async advance(): Promise<void> {
     for (const record of pendingHolderSwitches(this.store)) {
+      if (this.deps.stopped()) return;
       const pending = record.pending!;
-      if (pending.state === "failed") continue;
+      if (pending.state === "failed" || this.host.platformUnavailable(record.taskId) || pending.gorilla && !this.host.hasTeamPlatform) continue;
       try {
         if (pending.state === "waiting") await this.switchWhenIdle(record);
         else await this.startNewHolder(record);
       } catch (error) {
+        if (this.deps.stopped()) return;
         const current = holderSwitch(this.store, record.taskId);
         if (current?.pending?.operationId !== pending.operationId) continue;
         saveHolderSwitch(this.store, { ...current, pending: { ...current.pending, state: "failed", error: error instanceof Error ? error.message : String(error) } });
@@ -146,7 +152,7 @@ export class HolderSwitches extends Feature<"sessions" | "tasks" | "taskPlans"> 
       if (task) saveHolderSwitch(this.store, { ...record, pending: undefined });
       return;
     }
-    const idle = () => !this.f.tasks.hasStartingSession(task.id) && !this.deps.blockers(task.id).length;
+    const idle = () => !this.deps.stopped() && !this.f.tasks.hasStartingSession(task.id) && !this.deps.blockers(task.id).length;
     if (!idle()) return;
     const before = this.liveSessions(task.id);
     const handoff = before.length ? await this.deps.handoff(task, before, pending.summary ?? DEFAULT_SUMMARY) : "";
@@ -197,14 +203,14 @@ export class HolderSwitches extends Feature<"sessions" | "tasks" | "taskPlans"> 
       return old;
     });
     if (archived.length) void this.runtime.finishArchive?.(archived).catch((error: unknown) => this.log(`holder switch archive: ${String(error)}`));
-    if (text) await this.startNewHolder(holderSwitch(this.store, current.id)!);
+    if (text && !this.deps.stopped()) await this.startNewHolder(holderSwitch(this.store, current.id)!);
   }
 
   private directCwd(task: Task, sessions: Session[]): string | undefined {
     // Managed cards get their own checkout from the normal session start path. A direct checkout is tied to
     // the original main session, so never silently fall back to the project if its registration has disappeared.
     const trees = this.f.taskPlans.worktrees;
-    if (trees.sharesTree(task.id) || trees.hasOwnCheckout(task.id) || planeManagedScope(this.store, task.id) || planeBotWorkspaceId(this.store, task.id)) return;
+    if (trees.sharesTree(task.id) || trees.hasOwnCheckout(task.id) || workOrder(this.store, task.id) || orderWorkerWorkspaceId(this.store, task.id)) return;
     return directTaskCwd(this.store, task.id, this.requireLiveWorkspace(task.workspaceId), sessions);
   }
 
@@ -222,6 +228,7 @@ export class HolderSwitches extends Feature<"sessions" | "tasks" | "taskPlans"> 
     const cwd = pending.cwd === undefined ? this.directCwd(task, this.store.listSessions({ taskId: task.id })
       .filter((s) => s.archivedAt && s.archivedAt >= pending.requestedAt && record.retired.includes(s.id))) : pending.cwd ?? undefined;
     const check = () => {
+      if (this.deps.stopped()) throw new HostError("conflict", "工作台正在关闭。");
       if (cwd && (!statSync(cwd, { throwIfNoEntry: false })?.isDirectory() || !recordedWorktrees(this.store).some(({ record: tree }) =>
           tree.taskId === task.id && tree.workspaceId === task.workspaceId && worktreePathKey(tree.cwd) === worktreePathKey(cwd)))) {
         throw new HostError("conflict", "原执行会话的独立工作树不可用，请先恢复原目录。");
@@ -246,6 +253,7 @@ export class HolderSwitches extends Feature<"sessions" | "tasks" | "taskPlans"> 
       }
       if (!pending.sessionId) saveHolderSwitch(this.store, { ...record, pending: { ...pending, sessionId: session.id } });
       await this.f.sessions.inbox.put(session.id, handoff, undefined, messageId, { purpose: "work" });
+      if (this.deps.stopped()) return;
       const item = this.store.getItem(messageId);
       if (item?.type !== "user" || item.delivery === "unsent" || item.delivery === "expired") throw new HostError("conflict", "交接消息未送达，请在新会话中核对后重新发送。");
       if (item.delivery) return;

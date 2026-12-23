@@ -7,7 +7,19 @@ import type { Id, ModelProfile, Timestamp } from "./entities.js";
 // channel, built in or not, can be hidden from the model pickers.
 
 /** `dsh` (2026-10-19): a third-party DeepSeek endpoint run by DeepSeek Harness (its Anthropic-compatible address). */
-export type ChannelKind = "claude" | "codex" | "dsh" | "antigravity";
+// A third-party scheme describes an endpoint. It need not use the built-in runtime with the same name.
+const channelKinds = {
+  claude: { runtime: "claude", menu: 1, label: "第三方 Claude" },
+  codex: { runtime: "codex", menu: 0, label: "第三方 Codex" },
+  dsh: { runtime: "dsh", menu: 2, label: "第三方 DeepSeek" },
+  antigravity: { runtime: "claude", menu: 3, label: "第三方反重力" },
+} as const satisfies Record<string, { runtime: "codex" | "claude" | "dsh"; menu: number; label: string }>;
+export type ChannelKind = keyof typeof channelKinds;
+export const CHANNEL_KINDS: readonly ChannelKind[] = Object.freeze(Object.keys(channelKinds) as ChannelKind[]);
+export const CHANNEL_MENU_KINDS = Object.freeze([...CHANNEL_KINDS].sort((a, b) => channelKinds[a].menu - channelKinds[b].menu));
+export const channelRuntime = (kind: ChannelKind) => channelKinds[kind].runtime;
+export const isChannelKind = (value: unknown): value is ChannelKind => typeof value === "string" && Object.hasOwn(channelKinds, value);
+export const usesClaudeCode = (kind: ChannelKind) => channelRuntime(kind) === "claude";
 
 export const CODEX_OVERRIDE_EFFORTS = ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent"] as const;
 export interface CodexModelOverride {
@@ -21,7 +33,7 @@ export interface CodexModelOverride {
 export interface VisionFallback { profileId: Id; baseUrl: string }
 export const DEEPSEEK_MESSAGES_URL = "https://api.deepseek.com/anthropic";
 
-export const CHANNEL_KIND_LABEL: Record<ChannelKind, string> = { claude: "第三方 Claude", codex: "第三方 Codex", dsh: "第三方 DeepSeek", antigravity: "第三方反重力" };
+export const CHANNEL_KIND_LABEL = Object.fromEntries(CHANNEL_KINDS.map(id => [id, channelKinds[id].label])) as Record<ChannelKind, string>;
 
 /**
  * How a balance is asked for (CC Switch's 用量查询 templates):

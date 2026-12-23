@@ -308,7 +308,14 @@ export type PlaneWorktreeRetentionDays = typeof PLANE_WORKTREE_RETENTION_DAYS[nu
 
 export type ExecutionPlanMode = "off" | "smart" | "required";
 
+/** Selected once by the Host. Older Hosts always included both modules. */
+export interface StudioModules {
+  readonly teamPlatform: boolean;
+  readonly unity: boolean;
+}
+
 export interface StudioSettings {
+  readonly modules?: StudioModules;
   /** Global conversation checklist policy. Older Hosts omit this setting. */
   executionPlanMode?: ExecutionPlanMode;
   network?: NetworkSettings;

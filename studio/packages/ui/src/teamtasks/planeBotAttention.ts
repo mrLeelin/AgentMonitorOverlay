@@ -1,14 +1,15 @@
-import type { PlaneBotArchiveReason, PlaneBotAttention, StudioSettings } from "@amo-studio/protocol";
+import { workbenchEntries, type EntrySettings } from "../shell/entries.js";
+import type { PlaneBotArchiveReason, PlaneBotAttention } from "@amo-studio/protocol";
 import { useEffect, useRef } from "react";
 import { dismissToast, showToast } from "../lib/toast.js";
 import { call, type HostLink } from "../host/client.js";
 import { useLiveResource } from "../host/live.js";
 
-export function orderAttentionEnabled(settings: Pick<StudioSettings, "teamTasksEnabled" | "botsEnabled"> | null) {
-  return settings?.teamTasksEnabled === true && settings.botsEnabled !== false;
+export function orderAttentionEnabled(settings: EntrySettings | null) {
+  return workbenchEntries(settings).orderAttention;
 }
 
-export function useWorkOrderAttention(source: HostLink | null, settings: Pick<StudioSettings, "teamTasksEnabled" | "botsEnabled"> | null) {
+export function useWorkOrderAttention(source: HostLink | null, settings: EntrySettings | null) {
   const link = orderAttentionEnabled(settings) ? source : null;
   const [jobs, , reload] = useLiveResource<PlaneBotAttention[]>({
     load: link ? () => call(link, "GET /api/team-board/bot-attention") : null,
@@ -24,7 +25,7 @@ export function useWorkOrderAttention(source: HostLink | null, settings: Pick<St
     return () => clearInterval(timer);
   }, [link, trackPlane, reload]);
   const visible = link ? jobs : [];
-  useUnityEnvironmentAlerts(visible);
+  useUnityEnvironmentAlerts(workbenchEntries(settings).unity ? visible : []);
   return visible;
 }
 

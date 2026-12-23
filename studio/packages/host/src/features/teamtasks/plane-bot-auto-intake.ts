@@ -140,7 +140,7 @@ export class PlaneBotAutoIntake {
     try { migrateIntake(this.host); }
     catch { this.host.log("auto intake: invalid settings, intake disabled"); }
     this.refresh(false);
-    this.host.on("event", (event) => {
+    this.host.observe((event) => {
       if (!["bots.changed", "settings.updated", "profiles.updated", "workspace.upserted", "workspace.removed"].includes(event.type)) return;
       try { this.refresh(); }
       catch (error) { this.host.log(`auto intake rules: ${String(error)}`); }

@@ -59,6 +59,28 @@ const lastMail = () => service.collab.readMailFromSession(leadSession.id).at(-1)
 const userTexts = (sessionId: string) => store.listItems(sessionId).flatMap((i) => (i.type === "user" ? [i.text] : []));
 
 describe("relays (传话)", () => {
+  it("keeps an undelivered relay pending across shutdown during session creation", async () => {
+    let release!: () => void;
+    const wait = new Promise<void>(resolve => { release = resolve; });
+    const opening = vi.spyOn(service.tasks, "ensureMainSession").mockImplementationOnce(async () => { await wait; throw new Error("closing"); });
+    const sent = service.relays.send(leadSession.id, { taskId: target.id, text: "待送指示" });
+    try {
+      await until(() => opening.mock.calls.length === 1);
+      const closed = vi.fn();
+      const done = service.stopWorkflows().then(closed);
+      await new Promise<void>(resolve => setImmediate(resolve));
+      expect(closed).not.toHaveBeenCalled();
+      release();
+      await done;
+      expect(store.getRelay(sent.id)?.state).toBe("pending");
+      expect(store.getItem("i-relay-" + sent.id)).toBeUndefined();
+      service = new HostService(store, new CodexRuntime({ store, servers, profiles: PROFILES }), PROFILES, { commonDir: join(root, "common") });
+      await until(() => store.getRelay(sent.id)?.state === "delivered");
+      expect(store.getItem("i-relay-" + sent.id)).toMatchObject({ type: "user" });
+      await service.stopWorkflows();
+    } finally { release(); }
+  });
+
   it("reports an actual inbox runtime failure as failed with its reason instead of claiming delivery or waiting", async () => {
     vi.spyOn(service.runtime, "resend").mockRejectedValue(new Error("runtime transport is unavailable"));
     const sent = service.relays.send(leadSession.id, { taskId: target.id, text: "需要送达" });

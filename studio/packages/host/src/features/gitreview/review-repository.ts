@@ -1,0 +1,33 @@
+import { execFileSync } from "node:child_process";
+import { realpathSync } from "node:fs";
+import { isAbsolute, relative, sep } from "node:path";
+
+export const gitConfig = ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false"];
+
+export const gitEnv = (env?: NodeJS.ProcessEnv) => ({ ...process.env, GIT_OPTIONAL_LOCKS: "0", GIT_TERMINAL_PROMPT: "0", ...env });
+
+export function reviewGit(cwd: string, args: string[], env?: NodeJS.ProcessEnv): string {
+  return execFileSync("git", [...gitConfig, ...args], {
+    cwd, encoding: "utf8", windowsHide: true, timeout: 30_000, maxBuffer: 32 * 1024 * 1024,
+    stdio: ["ignore", "pipe", "pipe"], env: gitEnv(env),
+  });
+}
+
+export function reviewRef(cwd: string, ref = "HEAD"): string | null {
+  try { return reviewGit(cwd, ["rev-parse", "--verify", `${ref}^{commit}`]).trim(); } catch { return null; }
+}
+
+export function reviewBranch(cwd: string): string | null {
+  try { return reviewGit(cwd, ["symbolic-ref", "--quiet", "HEAD"]).trim(); } catch { return null; }
+}
+
+export function repository(cwd: string, flag: "--show-toplevel" | "--git-common-dir"): string {
+  return realpathSync(reviewGit(cwd, ["rev-parse", "--path-format=absolute", flag]).trim());
+}
+
+export const reviewRoot = (cwd: string) => repository(cwd, "--show-toplevel");
+
+export function withinReviewPath(root: string, path: string): boolean {
+  const rel = relative(root, path);
+  return !isAbsolute(rel) && rel !== ".." && !rel.startsWith(`..${sep}`);
+}

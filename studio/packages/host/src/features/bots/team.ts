@@ -1,9 +1,10 @@
+import { workOrder } from "../../store/work-order.js";
 import { randomUUID } from "node:crypto";
 import { acceptsBotMessages, botCanSeeProject, TEAM_ROLES, type TeamBoard, type TeamKind, type TeamRole, type TeamTemplate, type TeamTrace } from "@amo-studio/protocol";
 import type { FeatureHost } from "../../core/feature.js";
 import { boundedText, HostError } from "../../core/shared.js";
 import { obj } from "../../http/route.js";
-import { planeManagedScope, planeSelfTestOwner } from "../../store/plane-bot.js";
+import { isolatedOrderOwner } from "../../store/work-order-identity.js";
 import { assignmentFingerprint } from "./assignment.js";
 import { parseTestScope, taskOwnership } from "../../store/task-ownership.js";
 
@@ -50,7 +51,7 @@ export async function team(host: FeatureHost<"bots" | "orchestration" | "taskPla
   const { store, orchestration: flow } = host;
   const root = store.getTask(taskId), w = root && store.getWorkspace(root.workspaceId);
   if (!root?.lead || root.managerTaskId || root.remote || root.botId || root.archivedAt || !w || w.archivedAt || w.builtin === "common" ||
-      root.topicId && store.getTopic(root.topicId)?.archivedAt || planeManagedScope(store, taskId) || planeSelfTestOwner(store, taskId)) throw fail("仅支持有效的本地总主控任务，请核对项目及工单范围。");
+      root.topicId && store.getTopic(root.topicId)?.archivedAt || workOrder(store, taskId) || isolatedOrderOwner(store, taskId)) throw fail("仅支持有效的本地总主控任务，请核对项目及工单范围。");
   const templates: TeamTemplate[] = JSON.parse(store.getKv(key)?.value ?? "[]");
   const people = host.bots.list().map(b => ({ id: b.id, name: b.name, avatar:b.avatar, profileId:b.profileId, model:b.model, effort:b.effort, capability: b.purpose?.split("\n")[0]?.slice(0,80) ?? "",
     available: botCanSeeProject(b,w) && acceptsBotMessages(b) && b.id !== root.holderBot?.id }));

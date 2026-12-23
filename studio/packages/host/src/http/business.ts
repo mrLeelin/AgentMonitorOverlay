@@ -1,7 +1,7 @@
 import { fileURLToPath } from "node:url";
 import { HostError } from "../core/shared.js";
 import { Feature } from "../core/feature.js";
-import { FEATURES, type HostFeature } from "../features/index.js";
+import { featureInstalled, installedFeatures, type HostFeature } from "../features/index.js";
 import { businessBuild, businessServices, type BusinessBuild } from "../restart-signature.js";
 import type { HostService } from "../service.js";
 
@@ -17,7 +17,7 @@ export interface BusinessGeneration {
 }
 
 export function initialBusiness(host: HostService, build: BusinessBuild): BusinessGeneration {
-  return { build, services: host.business, routes: FEATURES.map((feature) => feature.routes) };
+  return { build, services: host.business, routes: installedFeatures(host).map((feature) => feature.routes) };
 }
 
 /** The control request carries only a digest. Resolve every module under the installed
@@ -31,12 +31,13 @@ export async function prepareBusiness(host: HostService, previous: BusinessGener
   for (const [path, digest] of Object.entries(build.modules)) {
     if (previous.build.modules[path] === digest) continue;
     const feature = path.split("/")[1]!;
+    if (path.endsWith("/routes.js") && !featureInstalled(host, feature)) continue;
     const url = new URL("../" + path, import.meta.url);
     url.searchParams.set("generation", digest);
     const exports = await import(url.href) as Record<string, unknown>;
     if (path.endsWith("/routes.js")) {
-      const index = FEATURES.findIndex((entry) => entry.name === feature);
-      const factory = index < 0 ? null : exports[FEATURES[index]!.routes.name];
+      const index = installedFeatures(host).findIndex((entry) => entry.name === feature);
+      const factory = index < 0 ? null : exports[installedFeatures(host)[index]!.routes.name];
       if (typeof factory !== "function") throw conflict();
       routes[index] = factory as Routes;
     } else {

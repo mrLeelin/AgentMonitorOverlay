@@ -1,3 +1,4 @@
+import { workOrder } from "../../store/work-order.js";
 import { captureOrigin, freezeBrief } from "./task-brief.js";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
@@ -5,7 +6,7 @@ import { resolve } from "node:path";
 import { collaborationRoles, directCollaboration, unnamedRelease, splitRoleUpdate, splitAnnotationRefs, acceptsBotMessages, botCanSeeProject, type ReleaseRole, type ReleaseProgress, type ReleaseRequest, type TaskResult, type Task, type HostEvent, type SessionItem } from "@amo-studio/protocol";
 import type { FeatureHost } from "../../core/feature.js";
 import { HostError } from "../../core/shared.js";
-import { planeManagedScope, planeSelfTestOwner } from "../../store/plane-bot.js";
+import { isolatedOrderOwner } from "../../store/work-order-identity.js";
 import { taskExecutionPermission, taskExecutionNetworkAccess } from "../../store/task-execution-permission.js";
 import { botsEnabled } from "./data.js";
 import { assignmentFingerprint as hash } from "./assignment.js";
@@ -348,7 +349,7 @@ export class ReleasePlans {
     if (!session || !original || this.closedSource(original) || session.archivedAt || session.taskId!==original.id || session.writer!=="workbench" || !["idle","completed"].includes(session.status) ||
         !person || person.id!==run.messageId || person.retryId!==run.retryId || person.text!==run.request.request || original.holderSwitch ||
         (original.lead?original.id:original.managerTaskId??undefined)!==run.managerId || original.topicId!==run.sourceTopic ||
-        original.holderGeneration!==run.generation || !this.host.bots.localPeerTask(original.id) || planeManagedScope(this.store,original.id) || planeSelfTestOwner(this.store,original.id)) {
+        original.holderGeneration!==run.generation || !this.host.bots.localPeerTask(original.id) || workOrder(this.store,original.id) || isolatedOrderOwner(this.store,original.id)) {
       run.stopped=true;
       run.error="原会话、分工或消息已变化，未启动这次协作。";
       this.save(run);
@@ -360,7 +361,7 @@ export class ReleasePlans {
   async command(sessionId:string, raw:Record<string,unknown>, person?:ChatRequest):Promise<ReleaseProgress|null> {
     const session = this.store.getSession(sessionId), source = session?.taskId && this.store.getTask(session.taskId);
     if (!source || !session || session.kind!=="main" || session.archivedAt || session.writer!=="workbench" ||
-      !this.host.bots.localPeerTask(source.id) || planeManagedScope(this.store,source.id) || planeSelfTestOwner(this.store,source.id))
+      !this.host.bots.localPeerTask(source.id) || workOrder(this.store,source.id) || isolatedOrderOwner(this.store,source.id))
       throw fail("请在本地工作台的有效主会话中安排协作。");
     const related = this.all().reverse().find(r=>(r.source===sessionId || !source.botId && r.original===source.id || r.managerId===source.id || Object.values(r.cards).includes(source.id)) &&
       (!raw.operation || raw.operation===r.request.operation));
@@ -426,7 +427,7 @@ export class ReleasePlans {
     const managerSession = managerId ? this.host.orchestration.teamSession(managerId) : undefined;
     if (managerId && (!manager?.lead || !managerSession || !manager.topicId || manager.archivedAt || manager.remote ||
         manager.workspaceId!==workspace.id || (manager.id===source.id ? this.closedSource(manager) : manager.column==="done" || manager.column==="review") || (source.topicId && source.topicId!==manager.topicId) ||
-        planeManagedScope(this.store,managerId))) throw fail("请选同项目、同专题中已启动的独立只读主控。");
+        workOrder(this.store,managerId))) throw fail("请选同项目、同专题中已启动的独立只读主控。");
     if (managerSession && resolve(this.store.getSession(managerSession)?.cwd ?? workspace.path)!==resolve(workspace.path)) throw fail("主控工作树与原任务不一致。");
     const members = this.memberState(workspace.id,request);
     const checkout = request.jobs ? {cwd:workspace.path,repository:"",branch:"",base:""} : this.ops.releaseCheckout(workspace.path,request);

@@ -5,7 +5,7 @@ import { HostError } from "../../core/shared.js";
 import { route, obj, type Route } from "../../http/route.js";
 
 export function orchestrationRoutes(service: HostService): Route[] {
-  const bots = service.teamTasks.planeBots;
+  const bots = service.hasTeamPlatform ? service.teamTasks.planeBots : undefined;
   const own = (taskId: string, input: Record<string, unknown>) => {
     const sessionId = String(input.sessionId ?? "");
     if (service.store.getSession(sessionId)?.taskId !== taskId) throw new HostError("bad_request", "会话不属于这个任务。");
@@ -26,7 +26,7 @@ export function orchestrationRoutes(service: HostService): Route[] {
       const results = await Promise.all(workflow.results.map(async (result) => {
         const report = result.planeBotVerification;
         if (!report?.documentId) return result;
-        const checks = await bots.verifiedUnityChecks(result.taskId, result.id, report.documentId);
+        const checks = await bots?.verifiedUnityChecks(result.taskId, result.id, report.documentId);
         return checks ? { ...result, planeBotVerification: { ...report, acceptanceChecks: checks } } : result;
       }));
       const assignments: Record<string, string> = {};
@@ -45,7 +45,7 @@ export function orchestrationRoutes(service: HostService): Route[] {
       const page = service.orchestration.readResult(params.id!, params.resultId!, offset);
       const report = page.result.planeBotVerification;
       if (offset || !page.latest || !report?.documentId) return page;
-      const checks = await bots.verifiedUnityChecks(page.result.taskId, page.result.id, report.documentId);
+      const checks = await bots?.verifiedUnityChecks(page.result.taskId, page.result.id, report.documentId);
       return checks ? { ...page, verifiedAcceptanceChecks: checks } : page;
     }),
     route("POST /api/tasks/:id/workflow/user-review", ({ params, body }) => {
