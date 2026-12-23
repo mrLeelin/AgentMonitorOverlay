@@ -1,5 +1,5 @@
 import { setTimeout as delay } from "node:timers/promises";
-import { GORILLA_CHAT_READS, GORILLA_CHAT_WRITES, topicWorkspaceIds, type GorillaChatGroup, type GorillaChatPolicy, type GorillaChatStatus, type GorillaChatWrite, type GorillaProjectPermissions, type Workspace } from "@amo-studio/protocol";
+import { GORILLA_CHAT_READS, GORILLA_CHAT_WRITES, supportsIsolatedReply, topicWorkspaceIds, type GorillaChatGroup, type GorillaChatPolicy, type GorillaChatStatus, type GorillaChatWrite, type GorillaProjectPermissions, type Workspace } from "@amo-studio/protocol";
 import { z } from "zod";
 import { Feature } from "../../core/feature.js";
 import { HostError } from "../../core/shared.js";
@@ -213,7 +213,7 @@ export class GorillaFeature extends Feature<"botLeads" | "bots" | "data" | "task
     assertBotsEnabled(this.store);
     const bot = this.f.bots.bot(policy.botId);
     const profile = this.profiles.find((candidate) => candidate.id === bot.profileId);
-    if (!bot.enabled || !profile || !["codex", "claude"].includes(profile.runtime) || !this.runtime.replyOnly) {
+    if (!bot.enabled || !supportsIsolatedReply(profile?.runtime) || !this.runtime.replyOnly) {
       throw new HostError("bad_request", "请选择已启用且支持独立文本回复的 Codex 或 Claude Bot。");
     }
     return bot;

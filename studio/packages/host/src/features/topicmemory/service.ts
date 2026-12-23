@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { setImmediate as yieldTurn } from "node:timers/promises";
 import { readModelPrefs } from "../../core/model-prefs.js";
-import type { TopicMemoryOptions, TopicMemoryPreferences, MemoryKind, TopicMemoryAction, TopicMemoryQuery, TopicMemoryView } from "@amo-studio/protocol";
+import { supportsIsolatedReply, type TopicMemoryOptions, type TopicMemoryPreferences, type MemoryKind, type TopicMemoryAction, type TopicMemoryQuery, type TopicMemoryView } from "@amo-studio/protocol";
 import { Feature } from "../../core/feature.js";
 import { HostError } from "../../core/shared.js";
 import { clean, eligible, memories, memoryText, normalize, remember } from "../../store/topic-memory.js";
@@ -121,7 +121,7 @@ export class TopicMemoryFeature extends Feature<"config"> {
 
   private checkChannel(profile: string) {
     const p = this.requireProfile(profile);
-    if (p.hidden || p.unavailable || !["codex","claude"].includes(p.runtime) || !this.runtime.replyOnly) throw new HostError("bad_request", "请选择可用于独立文本整理的模型渠道。");
+    if (p.hidden || p.unavailable || !supportsIsolatedReply(p.runtime) || !this.runtime.replyOnly) throw new HostError("bad_request", "请选择可用于独立文本整理的模型渠道。");
   }
 
   async change(id: string, action: TopicMemoryAction) {
