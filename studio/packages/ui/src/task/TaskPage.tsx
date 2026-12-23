@@ -783,7 +783,6 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
       {managedDescription && <DescriptionDialog link={link} task={managedDescription} onClose={() => setManagedDescription(null)} />}
       {managementOpen && <div className="task-management-panel"><TaskManagement link={link} task={task} tasks={tasks} onReview={rootDelivery.isRoot && !planeBotJob ? () => setDeliveryReviewOpen(true) : undefined} onOpenTask={(id) => onOpenTask ? onOpenTask(id) : void window.amo?.openInWorkbench?.({ taskId: id })} onDescribe={(id) => setManagedDescription(tasks.find((t) => t.id === id) ?? null)} /></div>}
       {todoBind && <TodoBindDialog view={todoBind.view} target={todoBind.target} onClose={() => setTodoBind(null)} />}
-      {!copy && !task.archivedAt && task.leadChange && <LeadChangeBanner change={task.leadChange} busy={busy} onAction={changeLead} />}
       <PlanBanner link={link} plans={plans} tasks={tasks} workspaces={workspaces} profiles={profiles} />
       <RelayBanner link={link} relays={relays} tasks={tasks} />
 
@@ -920,11 +919,12 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
               annotations={annotations}
               annotationRefs={annotationRefs}
               decisions={session ? decisions.filter((d) => d.sessionId === session.id) : []}
-              composerNotice={
-                teamTasksEnabled && botsEnabled && ownerBot && !copy
+              composerNotice={<>
+                {teamTasksEnabled && botsEnabled && ownerBot && !copy
                   ? <PlaneBotConversation key={ownerBot.id} link={link} bot={ownerBot} session={session} sessions={own} tasks={tasks} onOpen={(id, sessionId) => onOpenTask?.(id, sessionId)} />
-                  : <RootDeliveryNotice link={link} delivery={rootDelivery} hidden={deliveryReviewOpen || managementOpen} pulseKey={sentPulseKey} defaultQuickReject={jumpQuickReject} onOpenModal={() => setDeliveryReviewOpen(true)} onJumpRoot={(id) => openTask(id)} />
-              }
+                  : <RootDeliveryNotice link={link} delivery={rootDelivery} hidden={deliveryReviewOpen || managementOpen} pulseKey={sentPulseKey} defaultQuickReject={jumpQuickReject} onOpenModal={() => setDeliveryReviewOpen(true)} onJumpRoot={(id) => openTask(id)} />}
+                {!copy && !task.archivedAt && task.leadChange && <LeadChangeBanner change={task.leadChange} busy={busy} onAction={changeLead} />}
+              </>}
             />
             </ForkFromReply.Provider>
           </FileLinks>

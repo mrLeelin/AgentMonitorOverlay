@@ -1,5 +1,4 @@
-.lead-change { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 10px 24px 0; padding: 10px 14px; border: 1px solid var(--attention-border); border-radius: var(--r-l); background: var(--attention-bg); color: var(--text); font-size: var(--fs-sm); }
-.lead-change > svg { color: var(--attention); flex: none; }
+.wake-bar.lead-change { flex-wrap: wrap; color: var(--text); }
 .lead-change-copy { flex: 1 1 260px; min-width: 0; line-height: 1.6; }
 .lead-change-copy strong { margin-right: 6px; }
 .lead-change-copy span, .lead-change-copy q { color: var(--text-dim); }

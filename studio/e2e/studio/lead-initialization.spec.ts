@@ -213,6 +213,13 @@ test("a person can decline an ambiguous request, confirm a different one and und
     }
     await page.evaluate(theme => document.documentElement.setAttribute("data-theme", theme), i ? "light" : "dark");
     await screenshot(app, "studio", i ? "lead-change-confirm" : "lead-change-decline", page);
+    const banner = (await card.boundingBox())!;
+    const input = (await page.locator(".composer-dock > .composer-card").boundingBox())!;
+    expect(Math.abs(banner.x - input.x)).toBeLessThanOrEqual(1);
+    expect(Math.abs(banner.width - input.width)).toBeLessThanOrEqual(1);
+    const gap = input.y - banner.y - banner.height;
+    expect(gap).toBeGreaterThanOrEqual(0);
+    expect(gap).toBeLessThanOrEqual(12);
     await card.getByRole("button", { name: i ? "转为主控" : "保持执行" }).click();
     await expect(card).toHaveCount(0, { timeout: 20000 });
     if (!i) expect((await current()).lead).toBeFalsy();
