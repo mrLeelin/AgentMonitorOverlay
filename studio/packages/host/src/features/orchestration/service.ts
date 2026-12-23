@@ -77,13 +77,14 @@ export class OrchestrationFeature extends Feature<"tasks" | "sessions" | "collab
   assertManagementSession?: (sessionId: Id, expectedTerm?: BotLeadTermRef) => BotLeadTerm;
   projectBotLead?: (taskId: Id) => BotLeadTaskState | null;
   verifyWorktrees?: (task: Task, session: Session, input: unknown) => TaskWorktreeEvidence[] | undefined;
-  checkEditorRun?: (taskId: Id, sessionId: Id, runId: string, binding?: NonNullable<TaskAcceptanceCheck["testEvidence"]>["binding"]) => NonNullable<NonNullable<TaskAcceptanceCheck["testEvidence"]>["editMode"]>;
-  currentTestVersion?: (project: string) => string | undefined;
+  checkResourceRun?: (taskId: Id, sessionId: Id, provider: string | undefined, runId: string, binding?: NonNullable<TaskAcceptanceCheck["testEvidence"]>["binding"]) => NonNullable<NonNullable<TaskAcceptanceCheck["testEvidence"]>["verifiedRun"]>;
+  currentTestVersion?: (project: string, provider?: string) => string | undefined;
   currentTestSnapshot?: (project: string) => { version: string; changedPaths: string[] } | undefined;
   assertPlaneEvidence?: (worktrees: readonly TaskWorktreeEvidence[], exact: boolean) => void;
   captureSharedPlaneDelivery?: (row: TaskWorktreeEvidence) => TaskWorktreeEvidence;
   /** The person accepts a top lead's shared trees as frozen at its final delivery (2026-12-02). */
   assertLeadTreeEvidence?: (task: Task, worktrees: readonly TaskWorktreeEvidence[]) => void;
+  independentVerification?: (path: string, base: string, files: string[]) => boolean;
   assertSharedUnityAcceptance?: (taskId: Id, result: TaskResult) => void;
   queuePlaneReturn?: (taskId: Id, resultId: Id) => boolean;
   /** Bot 持卡 step 5b (2026-12-11): a Bot's delivery was just accepted; its lessons go to the Bot's notes (features/bots). */
@@ -587,13 +588,18 @@ export class OrchestrationFeature extends Feature<"tasks" | "sessions" | "collab
     const last = this.results(task.id).at(-1);
     for (const row of acceptanceChecks) {
       const evidence = row.testEvidence;
-      if (!evidence?.editModeRunId) continue;
-      if (!this.checkEditorRun || row.status !== "verified" || task.lead) throw new HostError("bad_request", "只有原项目执行卡可引用已通过的 EditMode 实测回执。");
+      if (!evidence) continue;
+      const runId = evidence.receipt?.runId ?? evidence.editModeRunId;
+      if (!runId) continue;
+      if (!this.checkResourceRun || row.status !== "verified" || task.lead) throw new HostError("bad_request", "只有原项目执行卡可引用已通过的测试回执。");
+      const provider = evidence.receipt?.provider;
+      const field = provider ? "verifiedRun" : "editMode";
       const prior = last?.state === "submitted" && last.sessionId === sessionId &&
-        last.acceptanceChecks?.find(old => old.testEvidence?.editModeRunId === evidence.editModeRunId)?.testEvidence;
-      evidence.editMode = prior && prior.editMode || this.checkEditorRun(task.id, sessionId, evidence.editModeRunId, evidence.binding);
-      const { method, environment, sampleVersion, version } = evidence.editMode;
-      const note = "\n\nEditMode　" + [method, environment, sampleVersion, version, evidence.editModeRunId].join(" · ");
+        last.acceptanceChecks?.find(old => old.criterion === row.criterion && old.testEvidence?.receipt?.provider === provider &&
+          (old.testEvidence?.receipt?.runId ?? old.testEvidence?.editModeRunId) === runId &&
+          JSON.stringify(old.testEvidence?.binding) === JSON.stringify(evidence.binding))?.testEvidence;
+      const run = evidence[field] = prior && prior[field] || this.checkResourceRun(task.id, sessionId, provider, runId, evidence.binding);
+      const note = "\n\n" + (provider ?? "EditMode") + "　" + [run.method, run.environment, run.sampleVersion, run.version, runId].join(" · ");
       if (!row.detail.endsWith(note)) row.detail += note;
       if (row.detail.length > 4000) throw new HostError("bad_request", "核对说明和实测回执合计最多 4000 字符。");
     }
@@ -622,8 +628,21 @@ export class OrchestrationFeature extends Feature<"tasks" | "sessions" | "collab
       const localLead = !!current.lead && !plane && (!!current.managerTaskId || !!this.f.tasks.deliveryMode(current, currentTerm));
       enforceRequired(current, acceptanceChecks, false);
       const included = this.ready(current, localLead);
-      const sharedRuntime = !!plane && usesPlaneSharedCheckout(this.store, plane);
+      if (input?.worktrees !== undefined && !this.verifyWorktrees) throw new HostError("conflict", "当前 Host 没有工作树证据核验能力。");
+      const checkedWorktrees = this.verifyWorktrees?.(current, source, input?.worktrees);
+      const workers = plane && current.lead ? this.planeWorkerEvidence(current, plane.plan_hash, !!plane.use_worktree) : undefined;
+      const sharedRoot = plane && current.id === plane.root_task_id && usesPlaneSharedTree(this.store, plane);
+      const snapshot = sharedRoot && workers?.[0] ? this.captureSharedPlaneDelivery?.({ ...workers[0], title: "工单共享执行树" }) : undefined;
+      if (sharedRoot && !snapshot) throw new HostError("conflict", "找不到可冻结的工单共享执行树。");
+      const workerIds = sharedRoot ? this.planeWorkerResultIds(workers ?? []) : undefined;
+      const worktrees = snapshot ? [snapshot] : workers ?? checkedWorktrees;
+      if (plane && current.lead) this.assertPlaneEvidence?.(worktrees ?? [], !!sharedRoot || !usesPlaneSharedTree(this.store, plane));
       const children = current.lead ? this.deliveryTree(current.id).direct.map(child => this.results(child.id).at(-1)!) : [];
+      const hasCandidate = !!plane && usesPlaneSharedCheckout(this.store, plane);
+      const independent = hasCandidate && !!snapshot?.changedPaths && !unityPlayModeTest && !acceptanceChecks.some(row => row.deferTo) &&
+        !children.some(child => child.acceptanceChecks?.some(row => row.deferTo)) &&
+        this.independentVerification?.(plane.project_path, plane.base_commit, snapshot.changedPaths);
+      const sharedRuntime = hasCandidate && !independent;
       carryPendingChecks(acceptanceChecks, children, sharedRuntime);
       if (sharedRuntime && current.id === plane?.root_task_id && acceptanceChecks.some(check => check.deferTo) && !unityPlayModeTest) {
         throw new HostError("bad_request", "汇总含待正式验证项，请指定本版共享验收的 unityPlayModeTest。");
@@ -631,13 +650,11 @@ export class OrchestrationFeature extends Feature<"tasks" | "sessions" | "collab
       if (localLead && !current.managerTaskId && acceptanceChecks.some(c => c.status === "failed"))
         throw new HostError("conflict", "仍有未通过的完成条件，请先修复并验证，再提交总交付。");
       const basis = this.f.sharedContext.captureBasis(sessionId, input);
-      if (input?.worktrees !== undefined && !this.verifyWorktrees) throw new HostError("conflict", "当前 Host 没有工作树证据核验能力。");
-      const checkedWorktrees = this.verifyWorktrees?.(current, source, input?.worktrees);
       // A shared candidate has its own frozen run. For other scoped deliveries, pin the
       // assigned checkout here so an intervening sibling edit cannot reuse a stale result.
       const scopedRow = acceptanceChecks.find(row => row.testEvidence && row.status === "verified");
       if ((requested || ownership?.testScope) && !current.lead && !plane?.use_worktree && scopedRow?.testEvidence &&
-          !acceptanceChecks.some(row => row.testEvidence?.editMode)) {
+          !acceptanceChecks.some(row => row.testEvidence?.editMode || row.testEvidence?.verifiedRun)) {
         const checkout = checkedWorktrees?.find(tree => tree.taskId === current.id)?.cwd ?? this.store.getWorkspace(current.workspaceId)?.path;
         const snapshot = checkout && this.currentTestSnapshot?.(checkout);
         if (snapshot) scopedRow.testEvidence.source = { version: snapshot.version, changedCount: snapshot.changedPaths.length, changedPaths: snapshot.changedPaths.slice(0, 100) };
@@ -646,15 +663,8 @@ export class OrchestrationFeature extends Feature<"tasks" | "sessions" | "collab
         if (!scopedRow.detail.endsWith(note)) scopedRow.detail += "\n\n" + note;
         if (scopedRow.detail.length > 4000) throw new HostError("bad_request", "核对说明和版本证据合计最多 4000 字符。");
       }
-      const workers = plane && current.lead ? this.planeWorkerEvidence(current, plane.plan_hash, !!plane.use_worktree) : undefined;
-      const sharedRoot = plane && current.id === plane.root_task_id && usesPlaneSharedTree(this.store, plane);
-      const snapshot = sharedRoot && workers?.[0] ? this.captureSharedPlaneDelivery?.({ ...workers[0], title: "工单共享执行树" }) : undefined;
-      if (sharedRoot && !snapshot) throw new HostError("conflict", "找不到可冻结的工单共享执行树。");
-      const workerIds = sharedRoot ? this.planeWorkerResultIds(workers ?? []) : undefined;
-      const worktrees = snapshot ? [snapshot] : workers ?? checkedWorktrees;
-      if (plane && current.lead) this.assertPlaneEvidence?.(worktrees ?? [], !!sharedRoot || !usesPlaneSharedTree(this.store, plane));
       // Only a shared Unity job waits for the lead's game run before the person can accept (2026-12-02).
-      const botVerification = !!workerIds && !!plane && usesPlaneSharedCheckout(this.store, plane);
+      const botVerification = !!workerIds && sharedRuntime;
       if (unityPlayModeTest && !botVerification) throw new HostError("bad_request", "只有共享 Unity 工单的总主控交付可以指定自动排队的 PlayMode 测试。");
       const results = this.results(current.id), previous = results.at(-1);
       if (previous && previous.planePlanHash === plane?.plan_hash && (previous.state === "submitted" || this.acceptedCurrent(current, previous, previous.id)) && previous.summary === summary && previous.verification === verification && previous.unityPlayModeTest === unityPlayModeTest && JSON.stringify(previous.acceptanceChecks) === JSON.stringify(acceptanceChecks) && previous.managerTaskId === (current.managerTaskId ?? null) && JSON.stringify(previous.contextBasis) === JSON.stringify(basis.contextBasis) && JSON.stringify(previous.prerequisiteResultIds) === JSON.stringify(basis.prerequisiteResultIds) && JSON.stringify(previous.worktrees) === JSON.stringify(worktrees) && JSON.stringify(previous.planeWorkerResultIds) === JSON.stringify(workerIds) && JSON.stringify(previous.lessons) === JSON.stringify(lessons)) return previous;
@@ -676,7 +686,7 @@ export class OrchestrationFeature extends Feature<"tasks" | "sessions" | "collab
       const model = source.options.model ?? this.profiles.find((profile) => profile.id === source.profileId)?.model ?? null;
       const routeKey = taskDispatchRoute(this.store, current.id);
       const attribution = { ...(submittedByBotId ? { submittedByBotId } : {}), ...(lessons ? { lessons } : {}), profileId: source.profileId, model, ...(routeKey ? { routeKey } : {}), ...(current.modelOverride ? { modelOverridden: true as const } : {}) };
-      const next: TaskResult = { id: newId("result"), taskId: current.id, sessionId, managerTaskId: current.managerTaskId ?? null, summary, verification, acceptanceChecks, ...(unityPlayModeTest ? { unityPlayModeTest } : {}), ...basis, ...(plane ? { planePlanHash: plane.plan_hash } : {}), ...(submittedByLead ? { submittedByLead } : {}), ...attribution, ...(worktrees?.length ? { worktrees } : {}), ...(workerIds ? { planeWorkerResultIds: workerIds, ...(botVerification ? { planeBotVerification: {} } : {}) } : {}), state: "submitted", createdAt: at, updatedAt: at };
+      const next: TaskResult = { id: newId("result"), taskId: current.id, sessionId, managerTaskId: current.managerTaskId ?? null, summary, verification, acceptanceChecks, ...(unityPlayModeTest ? { unityPlayModeTest } : {}), ...(independent ? { independentVerification: true as const } : {}), ...basis, ...(plane ? { planePlanHash: plane.plan_hash } : {}), ...(submittedByLead ? { submittedByLead } : {}), ...attribution, ...(worktrees?.length ? { worktrees } : {}), ...(workerIds ? { planeWorkerResultIds: workerIds, ...(botVerification ? { planeBotVerification: {} } : {}) } : {}), state: "submitted", createdAt: at, updatedAt: at };
       if (previous?.recheck?.targetResultId && !previous.recheck.stopped) {
         const targetResultId = previous.recheck.targetResultId;
         const problems = previous.acceptanceChecks?.filter(c => c.status === "failed") ?? [];
@@ -861,11 +871,13 @@ export class OrchestrationFeature extends Feature<"tasks" | "sessions" | "collab
     const versions = new Map<string, string | undefined>();
     const verify = (item: Task, latest: TaskResult | undefined) => {
       for (const row of latest?.acceptanceChecks ?? []) {
-        const receipt = row.testEvidence?.editMode ?? row.testEvidence?.source;
+        const provider = row.testEvidence?.receipt?.provider;
+        const receipt = row.testEvidence?.verifiedRun ?? row.testEvidence?.editMode ?? row.testEvidence?.source;
         if (!receipt) continue;
         const path = "project" in receipt ? receipt.project : latest?.worktrees?.find(tree => tree.taskId === item.id)?.cwd ?? this.store.getWorkspace(item.workspaceId)?.path;
-        if (path && !versions.has(path)) versions.set(path, this.currentTestVersion?.(path));
-        if (!path || versions.get(path) !== receipt.version) throw new HostError("conflict", "实测后工程或夹具已变化，请退回复测：" + item.title);
+        const key = JSON.stringify([provider, path]);
+        if (path && !versions.has(key)) versions.set(key, this.currentTestVersion?.(path, provider));
+        if (!path || versions.get(key) !== receipt.version) throw new HostError("conflict", "实测后工程或夹具已变化，请退回复测：" + item.title);
       }
     };
     verify(task, result);

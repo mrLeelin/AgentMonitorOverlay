@@ -196,7 +196,8 @@ describe("role card (2026-10-17)", () => {
         const legacy = "保留角色\n\n" + SHARED_WORKTREE_INSTRUCTIONS + "\n\n独立稀疏工作树的任务目录为 E:/old\n用 git rev-parse 查根\n在该根目录用 git sparse-checkout add 追加\n\n保留技能";
         store.setKv(key, legacy);
         const restored = botSessionPrompt(store, session!.id)!;
-        expect(restored).toContain("team_unity_verification(action=status)");
+        expect(restored).toContain("git sparse-checkout add");
+        expect(restored).not.toMatch(/team_unity_verification|Unity|PlayMode/);
         expect(restored).not.toContain("E:/old");
         expect(restored).not.toContain("项目读写、构建和验证只使用");
         expect(restored).toContain("保留角色");

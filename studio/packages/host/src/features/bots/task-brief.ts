@@ -58,7 +58,7 @@ export function enforceRequired(task: Task, checks: TaskAcceptanceCheck[], accep
     if (matches.length !== 1 || !check || check.criterion !== row.criterion)
       throw new HostError("bad_request", "请原样逐项提交 requiredId 和 criterion，不能漏项、重复或替换：" + row.criterion);
     // Old repair cards predate the runtime flag. Only allow exact known runtime conditions there.
-    const deferred = sharedRuntime && check.deferTo === "shared-unity" && check.status === "unverified" &&
+    const deferred = sharedRuntime && !!check.deferTo && check.status === "unverified" &&
       (row.runtime || repairChecks("fix").slice(2).includes(row.criterion));
     if (accepting && check.status !== "verified" && !deferred) throw new HostError("conflict", "必须验收项尚未验证，请退回补证：" + row.criterion);
   }

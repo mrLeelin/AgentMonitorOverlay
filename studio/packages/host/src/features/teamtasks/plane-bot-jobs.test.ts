@@ -1123,7 +1123,10 @@ it("reuses only the current approved job index in worker startup without a board
   const role = roleCard(host, worker.id);
   expect(role).toContain("原目录工单不暂存、不提交");
   expect(role).not.toContain("unity_editor_slot"); // This fixture is a plain Git repository.
-  expect(amoToolsFor(host, { sessionId: worker.id }).some(t => t.name === "unity_editor_slot")).toBe(true);
+  const plainTools = amoToolsFor(host, { sessionId: worker.id });
+  expect(plainTools.map(t => t.name)).not.toEqual(expect.arrayContaining(["unity_editor_slot"]));
+  expect(plainTools.map(t => t.name)).not.toContain("team_unity_verification");
+  expect(role + plainTools.map(t => t.description).join(" ")).not.toMatch(/Unity|unity_editor_slot|shared-unity|PlayMode|EditMode/);
   const text = store.listItems(worker.id).flatMap(i => i.type === "user" ? [i.text] : []).join("\n");
   expect(text).toContain("检查首屏");
   expect(text).toContain("img_fixture");
@@ -3112,3 +3115,44 @@ it("lets a re-approved job's new lead session dispatch in the new version's tree
   expect(dispatched.created).toHaveLength(1);
   await host.botLeads.flush();
 }, 60_000);
+
+it.skipIf(process.platform !== "win32")("keeps a frozen service-only delivery in a mixed repository on the ordinary review path", async () => {
+  const { host, jobs, request, repo, git, store, servers } = prepare(undefined, undefined, false);
+  for (const folder of ["Client/Assets", "Client/Packages", "Client/ProjectSettings", "Server"]) mkdirSync(join(repo, folder), { recursive: true });
+  writeFileSync(join(repo, "Client/Assets/seed.txt"), "asset");
+  writeFileSync(join(repo, "Client/Packages/manifest.json"), "{}");
+  writeFileSync(join(repo, "Client/ProjectSettings/ProjectVersion.txt"), "m_EditorVersion: fixture");
+  writeFileSync(join(repo, "Server/service.ts"), "export const message = 'original';");
+  git("add", "--", ".");
+  git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "-qm", "mixed projects");
+  servers.fakes.set("test", await startFakeAppServer({ script: ctx => ctx.agentMessage("已核对服务端文件") }));
+  const job = await jobs.intake(itemId, { ...request, useWorktree: true });
+  const rootId = job.rootTaskId!;
+  const lead = await vi.waitFor(() => {
+    const session = store.getSession(host.botLeads.currentTerm(rootId)?.sessionId ?? "");
+    expect(session?.status).toBe("idle");
+    return session!;
+  }, waitOptions);
+  expect(JSON.stringify(servers.fakes.get("test")!.calls)).toContain("混合仓库先按任务范围选择验证工具");
+  const plan = await proposeAsLead(host, store, lead.id, { summary: "只改后台", tasks: [{
+    title: "服务端", permission: "workspace-write", firstMessage: "修改服务端内容",
+    execution: { kind: "worktree", baseCommit: job.baseCommit!, sparsePaths: ["Server/service.ts"] },
+  }] });
+  const worker = await vi.waitFor(() => {
+    const session = store.listSessions({ taskId: plan.created![0]!.taskId })[0];
+    expect(session?.status).toBe("idle");
+    return session!;
+  }, waitOptions);
+  writeFileSync(join(worker.cwd!, "Server/service.ts"), "export const message = 'service';");
+  const checks = [{ criterion: "后台输出正确", status: "verified" as const, detail: "核对服务端输出" }];
+  const leaf = host.orchestration.submit(worker.id, "服务端", "核对文件", { acceptanceChecks: checks });
+  host.orchestration.review(lead.id, leaf.id, true, "通过");
+  const result = await vi.waitFor(() => host.orchestration.submit(lead.id, "后台交付", "核对结果", { acceptanceChecks: checks }), waitOptions);
+  expect(result.independentVerification).toBe(true);
+  expect(result.planeBotVerification).toBeUndefined();
+  const prepared = await jobs.originalReview(rootId, { action: "prepare", resultId: result.id });
+  expect(prepared.originalReview?.state).toBe("ready");
+  expect(prepared.originalReview?.unity).toBeUndefined();
+  expect(git("show", prepared.originalReview!.commit! + ":Server/service.ts")).toContain("'service'");
+  expect(git("show", "HEAD:Server/service.ts")).toContain("'original'");
+}, 45_000);

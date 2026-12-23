@@ -1,7 +1,7 @@
 import { independentBotWork, isCommon, managementRoot, taskManagement, type BotLeadTerm, type Id, type Task } from "@amo-studio/protocol";
 import { textPreview } from "../../core/shared.js";
 import { planGuidance, readExecutionPlanMode } from "../../core/plan-guidance.js";
-import { TEST_DATA_GUIDANCE, UNITY_FIXTURE_ISOLATION } from "../../core/test-isolation.js";
+import { TEST_DATA_GUIDANCE, UNITY_FIXTURE_ISOLATION, MIXED_PROJECT_GUIDANCE } from "../../core/test-isolation.js";
 import type { FeatureHost } from "../../core/feature.js";
 import { memoryLines, NAMED_DELEGATION, NO_MODEL_PROCESS, ROLE_DUTY, ROLE_NAME, roleFacts, roleReceipt, subjectFacts, type RoleFacts, type RoleSubject } from "../../core/role.js";
 import { DISPATCH_MODEL_GUIDANCE, LEAD_DISPATCH_GUIDANCE, MANAGED_COLLAB_GUIDANCE, MILESTONE_GUIDANCE, WORKFLOW_READING_GUIDE } from "./guide.js";
@@ -21,7 +21,7 @@ import { formatOwnershipRoleLine } from "../taskplans/ownership.js";
 // the MCP server and the tests.
 export { leadsTopic, noteOwnDescription, recordRole, refTopics, roleFacts, roleUpdate, type AmoRole, type RoleFacts, type RoleSubject } from "../../core/role.js";
 
-export const SHARED_UNITY_WORKER_INSTRUCTION = "本工单的执行目录是已分配的稀疏工作树。复现、修改和返工都在该目录进行，需要其他文件请用 task_worktree_add_paths；不要新建克隆、工作树或完整 Unity 工程，也不要直接启动 Unity。Studio 共享 Unity 验收直接在当前用户的共享全量验收树以 -batchmode -runTests -testPlatform PlayMode 启动 Unity.exe，仅额外注入 AMO_UNITY_EVIDENCE_DIR、AMO_UNITY_RUN_ID、AMO_UNITY_COMMIT，不提供独立 Windows 用户、系统断网或外部启动脚本包装器。" + UNITY_FIXTURE_ISOLATION + "禁止编写或要求外部启动器、独立 Windows 账号或自定义环境标记。提交时记录已做的检查和需实测的步骤，由 Studio 共享 Unity 验收运行交付版本。";
+export const SHARED_UNITY_WORKER_INSTRUCTION = "本工单的执行目录是已分配的稀疏工作树。复现、修改和返工都在该目录进行，需要其他文件请用 task_worktree_add_paths；不要新建克隆、工作树或完整 Unity 工程，也不要直接启动 Unity。" + MIXED_PROJECT_GUIDANCE + "Studio 共享 Unity 验收直接在当前用户的共享全量验收树以 -batchmode -runTests -testPlatform PlayMode 启动 Unity.exe，仅额外注入 AMO_UNITY_EVIDENCE_DIR、AMO_UNITY_RUN_ID、AMO_UNITY_COMMIT，不提供独立 Windows 用户、系统断网或外部启动脚本包装器。" + UNITY_FIXTURE_ISOLATION + "禁止编写或要求外部启动器、独立 Windows 账号或自定义环境标记。提交时记录已做的检查和需实测的步骤，由 Studio 共享 Unity 验收运行交付版本。";
 
 type CardHost = FeatureHost<"botLeads" | "config" | "teamTasks">;
 
@@ -73,7 +73,7 @@ function cardOf(service: CardHost, f: RoleFacts, delta = false): string {
       `- 任务：${taskName(f.task)}（${f.task.id}）。发起会话：${f.session.startedBy}。`,
       ws ? `- 项目：${ws.name}（${ws.path}）。` : "",
       "- 只做发起者指定的调查或复核，给出结论、依据和未验证项，疑问写在回复里。系统自动回报发起者，由执行卡负责人整合、提问和交付。",
-      "- 不修改文件，不操作 Unity Editor，不暂存或提交，不向主控发起决定或提交交付，不再委派。",
+      "- 不修改文件，不操作共享工具，不暂存或提交，不向主控发起决定或提交交付，不再委派。",
       "- 只读复核以下要求，发现问题仅报告给发起者。" + TEST_DATA_GUIDANCE,
       "- " + NO_MODEL_PROCESS,
       // Managed helpers only receive read-only MCP tools. Native checklists are still available.
@@ -172,7 +172,7 @@ function cardOf(service: CardHost, f: RoleFacts, delta = false): string {
       if (line) lines.push(line);
       if (f.session.kind === "main" && ws && !isCommon(ws) && (f.sessionId ? canUseUnityEditorSlot(service.store, f.sessionId) :
         !f.task.remote && !f.task.botId && permission !== "read-only" && !(root && usesLeadTree(service.store, root.id)) && !plane?.use_worktree)) {
-        if (hasUnityEditorProject(ws.path)) lines.push("- " + UNITY_EDITOR_GUIDANCE);
+        if (f.sessionId || hasUnityEditorProject(ws.path)) lines.push("- " + UNITY_EDITOR_GUIDANCE);
       }
     }
     if (f.task.lead) {

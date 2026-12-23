@@ -4,6 +4,7 @@ import { HostError } from "../../core/shared.js";
 
 const evidenceText = z.string().trim().min(1).max(1000);
 const testEvidence = z.object({
+  receipt: z.object({ provider: z.string().trim().min(1).max(120), runId: z.string().uuid() }).strict().optional().describe("Reference a released, verified run from the same provider, session and resource."),
   editModeRunId: z.string().uuid().optional().describe("Use only the released versioned original-project EditMode run ID. Never substitutes for a shared candidate run."),
   isolation: evidenceText.describe("Where test data was injected and how production assets, saves and live services stay untouched even on interruption."),
   diffReview: evidenceText.describe("Which changed and new files were checked for temporary overrides, test references and debug branches, and the outcome."),
@@ -14,15 +15,22 @@ const testEvidence = z.object({
   }).optional(),
 });
 
-export const acceptanceChecksSchema = z.array(z.object({
+const checkRow = z.object({
   requiredId: z.string().trim().min(1).max(200).optional(),
   criterion: z.string().trim().min(1, "完成条件不能为空。").max(1000, "每条完成条件最多 1000 字符。"),
   status: z.enum(["verified", "failed", "unverified", "needs-human"]),
-  deferTo: z.literal("shared-unity").optional().describe("Only for unverified runtime checks awaiting Studio shared Unity acceptance. Preserve the exact criterion through summary."),
+  deferTo: z.enum(["shared", "shared-unity"]).optional().describe("Only for unverified runtime checks awaiting shared candidate acceptance. Preserve the exact criterion through summary."),
   nonBindingReason: evidenceText.optional().describe("On mixed dynamic-ui tasks explain why a specific check concerns static design or another non-binding condition."),
   detail: z.string().trim().min(1, "请写明验证证据、失败表现、未验证原因或需要人工执行的动作。").max(4000, "每条核对说明最多 4000 字符。"),
   testEvidence: testEvidence.optional().describe("On the relevant check include isolation and diffReview for test or preview data. Include binding for dynamic UI. Required for cards with testScope. Keep fixed design assets out of the samples."),
-})).min(1, "请至少提供一条逐项验收检查（acceptanceChecks）。").max(100, "每份交付最多包含 100 条完成条件。");
+});
+export const acceptanceChecksSchema = z.array(checkRow).min(1, "请至少提供一条逐项验收检查（acceptanceChecks）。").max(100, "每份交付最多包含 100 条完成条件。");
+
+// Keep old submissions readable without advertising a tool's private fields to unrelated sessions.
+const ordinaryRow = checkRow.omit({ deferTo: true }).extend({ testEvidence: testEvidence.omit({ editModeRunId: true }).optional() });
+const ordinaryChecks = z.array(ordinaryRow).min(1).max(100);
+const editorChecks = z.array(checkRow.omit({ deferTo: true })).min(1).max(100);
+export const checksForTool = (shared: boolean, editor: boolean) => shared ? acceptanceChecksSchema : editor ? editorChecks : ordinaryChecks;
 
 export function parseAcceptanceChecks(input: unknown, scope?: TaskTestScope): TaskAcceptanceCheck[] {
   const parsed = acceptanceChecksSchema.safeParse(input);
@@ -38,6 +46,7 @@ export function parseAcceptanceChecks(input: unknown, scope?: TaskTestScope): Ta
   // carries the evidence through review, exports and older clients without adding synthetic checks.
   return parsed.data.map((check, index) => {
     const evidence = check.testEvidence;
+    if (evidence?.receipt && evidence.editModeRunId) throw new HostError("bad_request", "每项验证只能引用一份测试回执。");
     if (check.deferTo && check.status !== "unverified") throw new HostError("bad_request", "只有未验证的运行项可留待共享验收。");
     if (check.nonBindingReason && evidence?.binding) throw new HostError("bad_request", "动态绑定证据不能同时声明为非绑定项。");
     if (dynamic && (check.status === "verified" || check.deferTo) && !evidence?.binding && !check.nonBindingReason) {
@@ -69,7 +78,7 @@ export function parseAcceptanceChecks(input: unknown, scope?: TaskTestScope): Ta
 // Never append synthetic rows: the order is the contract with the shared runner. Match each
 // pending check to one existing row, then bind its provenance ourselves, ignoring caller-supplied ids.
 export function carryPendingChecks(checks: TaskAcceptanceCheck[], children: TaskResult[], shared: boolean): void {
-  if (!shared && checks.some(row => row.deferTo)) throw new HostError("bad_request", "本卡没有共享 Unity 候选，不能挂起到该阶段。");
+  if (!shared && checks.some(row => row.deferTo)) throw new HostError("bad_request", "本卡没有共享验收候选，不能挂起到该阶段。");
   for (const source of children) {
     let previous = -1;
     for (const [index, origin] of (source.acceptanceChecks ?? []).entries()) {
@@ -90,7 +99,7 @@ export function carryPendingChecks(checks: TaskAcceptanceCheck[], children: Task
       if (binding && other && match.deferredFrom?.length && JSON.stringify(binding) !== JSON.stringify(other)) {
         throw new HostError("conflict", "同名完成条件的样本或同显规则不一致，请分别核对后重新汇总。");
       }
-      match.deferTo = "shared-unity";
+      match.deferTo = origin.deferTo ?? "shared";
       (match.deferredFrom ??= []).push({ resultId: source.id, index });
       if (origin.testEvidence?.binding || !match.testEvidence) match.testEvidence = origin.testEvidence;
     }
@@ -108,7 +117,7 @@ export function assertReviewChecks(checks: TaskAcceptanceCheck[], scope: TaskTes
     if (row.deferTo && (!shared || row.status !== "unverified")) throw new HostError("conflict", "待正式验证项缺少对应的共享验收阶段。");
     const separateHumanCheck = row.status === "needs-human" && row.nonBindingReason && !row.testEvidence;
     if ((scope || row.testEvidence) && row.status !== "verified" && !row.deferTo && !separateHumanCheck) {
-      throw new HostError("conflict", "测试项尚未通过，请补证或为确需共享运行的未测项填写 deferTo=shared-unity：" + row.criterion);
+      throw new HostError("conflict", "测试项尚未通过，请补证或为确需共享运行的未测项填写 deferTo=shared：" + row.criterion);
     }
   }
 }

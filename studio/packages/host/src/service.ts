@@ -37,6 +37,7 @@ import { TopicMemoryFeature } from "./features/topicmemory/service.js";
 import { TopicDocsFeature } from "./features/topicdocs/service.js";
 import { CanvasReviewFeature } from "./features/canvasreview/service.js";
 import { TaskPlansFeature } from "./features/taskplans/service.js";
+import { independentChanges } from "./features/teamtasks/plane-unity-layout.js";
 import { testTreeSnapshot, testTreeVersion } from "./features/taskplans/worktrees.js";
 import { checkManualLeadWrite, reserveAutomaticLeadWrite } from "./features/tasks/lead-patch-scope.js";
 import { RelaysFeature } from "./features/relays/service.js";
@@ -230,11 +231,27 @@ export class HostService extends EventEmitter<HostServiceEvents> {
     router.on("log", (line) => this.log(line));
     this.config.watchClaudeAccounts();
     this.tasks.latestDelivery = (id) => this.orchestration.results(id).at(-1);
-    this.tasks.resourceQueues.push(this.teamTasks.editorSlots);
+    this.registerResourceQueue(this.teamTasks.editorSlots);
     this.bots.currentWorkAccepted = (task, result, tasks) => this.orchestration.acceptedInTree(task, result, result.id, tasks);
     this.sessions.leadDigest = (session) => this.orchestration.leadDigest(session);
     this.tasks.ensureStructure();
     if (!options.deferWorkflows) this.startWorkflows();
+  }
+
+  registerResourceQueue(queue: import("./features/teamtasks/resource-queue.js").ResourceEndpoint): void {
+    const keys = [queue.policy.queueKey, queue.policy.recoveryKey].filter(Boolean);
+    if (!queue.provider || !queue.wakePrefix || new Set(keys).size !== keys.length || this.tasks.resourceQueues.some(other =>
+      other.provider === queue.provider || other.wakePrefix.startsWith(queue.wakePrefix) || queue.wakePrefix.startsWith(other.wakePrefix) ||
+      keys.includes(other.policy.queueKey) || keys.includes(other.policy.recoveryKey) || queue.policy.legacyReceipts && other.policy.legacyReceipts)) {
+      throw new HostError("conflict", "重复的资源队列或存储标识。");
+    }
+    queue.basis = id => {
+      const manager = this.store.getTask(id)?.managerTaskId;
+      return JSON.stringify([this.sharedContext.binding(id), this.sharedContext.prerequisites(id), manager && this.botLeads.currentTerm(manager)?.termId]);
+    };
+    queue.version ??= testTreeVersion;
+    this.tasks.resourceQueues.push(queue);
+    if (this.workflowsStarted) queue.watch();
   }
 
   startWorkflows(): void {
@@ -256,7 +273,7 @@ export class HostService extends EventEmitter<HostServiceEvents> {
       this.bots.validatePeerMessage(item);
       this.orchestration.validateMessage(item);
       this.teamTasks.planeBots.validateContinuation(item);
-      this.teamTasks.editorSlots.validateMessage(item);
+      for (const queue of this.tasks.resourceQueues) queue.validateMessage(item);
       this.relays.validateMessage(item);
     };
     this.sessions.watchReports();
@@ -271,7 +288,7 @@ export class HostService extends EventEmitter<HostServiceEvents> {
     this.worktrees.startAutoCleanup();
     this.teamTasks.planeBots.watch();
     this.teamTasks.planeQuestions.watch();
-    this.teamTasks.editorSlots.watch();
+    for (const queue of this.tasks.resourceQueues) queue.watch();
     this.teamTasks.loadReplies();
     this.teamTasks.planeAutoIntake.watch();
     this.taskPlans.watch();
@@ -291,23 +308,22 @@ export class HostService extends EventEmitter<HostServiceEvents> {
       return task ? this.botLeads.projectTask(task).botLead ?? null : null;
     };
     this.orchestration.verifyWorktrees = (task, session, input) => this.taskPlans.verifyWorktrees(task, session, input);
-    this.teamTasks.editorSlots.version = testTreeVersion;
-    this.teamTasks.editorSlots.basis = id => {
-      const manager = this.store.getTask(id)?.managerTaskId;
-      return JSON.stringify([this.sharedContext.binding(id), this.sharedContext.prerequisites(id), manager && currentTerm(manager)?.termId]);
-    };
-    this.orchestration.checkEditorRun = (taskId, sessionId, runId, binding) => {
-      const receipt = this.teamTasks.editorSlots.checkReceipt(taskId, sessionId, runId, binding?.entry);
+    this.orchestration.checkResourceRun = (taskId, sessionId, provider, runId, binding) => {
+      const queue = this.tasks.resourceQueues.find(q => provider ? q.provider === provider : q.policy.legacyReceipts);
+      if (!queue) throw new HostError("conflict", "找不到该回执对应的验证工具，请重新验证。");
+      const receipt = queue.checkReceipt(taskId, sessionId, runId, binding?.entry);
       if (binding && JSON.stringify(binding.samples) !== JSON.stringify(receipt.run.samples)) {
-        throw new HostError("conflict", "绑定样本与 EditMode 回报不一致。请在回报通过时记录同一组输入、预期和实际显示。");
+        throw new HostError("conflict", "绑定样本与工具回报不一致。请在回报通过时记录同一组输入、预期和实际显示。");
       }
       return { project: receipt.project, version: receipt.run.version!, method: receipt.method, ...receipt.scope };
     };
-    this.orchestration.currentTestVersion = testTreeVersion;
+    this.orchestration.currentTestVersion = (path, provider) => provider ?
+      this.tasks.resourceQueues.find(q => q.provider === provider)?.version?.(path) : testTreeVersion(path);
     this.orchestration.currentTestSnapshot = testTreeSnapshot;
     this.orchestration.assertPlaneEvidence = (worktrees, exact) => this.taskPlans.worktrees.assertPlaneEvidence(worktrees, exact);
     this.orchestration.captureSharedPlaneDelivery = (row) => this.taskPlans.worktrees.captureSharedDelivery(row);
     this.orchestration.assertLeadTreeEvidence = (task, worktrees) => this.taskPlans.worktrees.assertLeadTreeEvidence(task, worktrees);
+    this.orchestration.independentVerification = independentChanges;
     this.orchestration.assertSharedUnityAcceptance = (taskId, result) => this.teamTasks.planeBots.assertSharedUnityAcceptance(taskId, result);
     this.orchestration.queuePlaneReturn = (taskId, resultId) => this.teamTasks.planeBots.queueEngineeringReturn(taskId, resultId);
     this.orchestration.receivedBotReply = (sessionId, requestId) => this.bots.receivedReply(sessionId, requestId);

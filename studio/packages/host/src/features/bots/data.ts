@@ -4,7 +4,7 @@ import { TASK_EXECUTOR_PREFIX } from "../../store/kv-keys.js";
 import { isManagedPeer, taskExecutionPermission } from "../../store/task-execution-permission.js";
 import { HostError } from "../../core/shared.js";
 import { ANTIGRAVITY_PERMISSIONS, claudePermissions, codexPermissions, DEEPSEEK_PERMISSIONS, dispatchPermissionId, DSH_PERMISSIONS, PI_PERMISSIONS } from "../../runtime/choices.js";
-import { replaceWorktreeInstructions, sessionWorktreeInstructions, SPARSE_RULE } from "../worktrees/registry.js";
+import { replaceWorktreeInstructions, sessionWorktreeInstructions, PLAIN_SPARSE_RULE, SPARSE_RULE } from "../worktrees/registry.js";
 import { projectNoteText, readBotFiles } from "./files.js";
 import { lessonConflicts } from "./lessons.js";
 
@@ -276,7 +276,8 @@ export function botSessionPrompt(store: Store, id: Id): string | undefined {
   const session = store.getSession(id);
   if (!session?.taskId || !session.cwd || session.runtime === "remote") return saved;
   const current = sessionWorktreeInstructions(store, session.taskId, session.cwd);
-  return current.startsWith(SPARSE_RULE) ? replaceWorktreeInstructions(saved, current) : saved;
+  return current.startsWith(SPARSE_RULE) || current.startsWith(PLAIN_SPARSE_RULE) || saved?.includes("工作树约束：项目读写、构建和验证只使用 AMO") ?
+    replaceWorktreeInstructions(saved, current) : saved;
 }
 
 /** Prepend Bot instructions and session skill prompt for runtimes that carry Bot context in prompt text. */

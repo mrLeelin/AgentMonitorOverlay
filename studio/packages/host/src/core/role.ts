@@ -7,7 +7,7 @@ import { activeManagementTerm, isLocalLeadSession, leadScopeIssue } from "./bot-
 import { routingGroupSignature } from "../features/config/routing-resolve.js";
 import { planGuidance, readExecutionPlanMode } from "./plan-guidance.js";
 import { TEST_DATA_GUIDANCE, TEST_REVIEW_GUIDANCE } from "./test-isolation.js";
-import { canUseUnityEditorSlot, hasUnityEditorProject, UNITY_EDITOR_GUIDANCE } from "../features/teamtasks/unity-editor-slot.js";
+import { canUseUnityEditorSlot, UNITY_PROVIDER, UNITY_EDITOR_GUIDANCE } from "../features/teamtasks/unity-editor-slot.js";
 
 // Who a session is in AMO — 主控, 执行, a topic's own session or a branch — and what it was last told of it: the judgment
 // several features make (relays, task plans, the inbox's role updates), here since 2026-11-06 (plans/host-structure.md
@@ -97,7 +97,7 @@ const oneLine = (s: string, max: number) => s.replace(/\s+/g, " ").slice(0, max)
 
 /** The parts of the card whose change the session hears about. */
 interface RoleStamp {
-  editorWorkflow?: boolean | number;
+  editorWorkflow?: boolean | number | Record<string, number>;
   testIsolation?: boolean | number;
   executionPlan?: ExecutionPlanMode | boolean;
   amoDelegation?: boolean;
@@ -151,7 +151,7 @@ function stampOf(host: RoleHost, f: RoleFacts): RoleStamp {
   return {
     executionPlan: readExecutionPlanMode(host.store),
     testIsolation: 2,
-    editorWorkflow: 3,
+    editorWorkflow: f.sessionId && canUseUnityEditorSlot(host.store, f.sessionId) ? { [UNITY_PROVIDER]: 4 } : undefined,
     amoDelegation: true,
     memory: memoryBrief(host,f).map(n => n.key),
     role: f.role,
@@ -215,9 +215,10 @@ export function roleUpdate(host: RoleHost, sessionId: Id): { lines: string[]; to
     lines.push(TEST_DATA_GUIDANCE);
     if (facts.role === "lead") lines.push(TEST_REVIEW_GUIDANCE);
   }
-  if (before && before.editorWorkflow !== now.editorWorkflow && facts.session.runtime === "codex" && canUseUnityEditorSlot(host.store, sessionId)) {
-    const workspace = host.store.getWorkspace(facts.session.workspaceId);
-    if (workspace && hasUnityEditorProject(workspace.path)) lines.push(UNITY_EDITOR_GUIDANCE);
+  if (before && now.editorWorkflow && JSON.stringify(before.editorWorkflow) !== JSON.stringify(now.editorWorkflow)) {
+    lines.push(UNITY_EDITOR_GUIDANCE);
+  } else if (typeof before?.editorWorkflow === "object" && !now.editorWorkflow) {
+    lines.push("先前项目的独占工具指引已不适用，请以当前任务和可用工具为准。");
   }
   if (before && !before.amoDelegation) {
     lines.push(NO_MODEL_PROCESS);

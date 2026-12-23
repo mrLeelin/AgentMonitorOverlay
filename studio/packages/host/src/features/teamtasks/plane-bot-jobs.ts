@@ -11,7 +11,7 @@ import { git, parseNameStatus } from "../gitreview/git.js";
 import { GORILLA_SUMMARY_LIMIT, type GorillaCardDetail } from "../gorilla/board.js";
 import { forkGitOptions, resolveLocalBranch, resolveProjectBranch, switchProjectBranch } from "../sessions/fork-worktree.js";
 import { approvedPlanReference, type TeamBoardHost } from "./board.js";
-import { TEST_REVIEW_GUIDANCE, UNITY_FIXTURE_ISOLATION } from "../../core/test-isolation.js";
+import { TEST_REVIEW_GUIDANCE, UNITY_FIXTURE_ISOLATION, MIXED_PROJECT_GUIDANCE } from "../../core/test-isolation.js";
 import { verifiedRunCheck } from "../orchestration/acceptance-checks.js";
 import { MILESTONE_GUIDANCE } from "../guide/guide.js";
 import { originalItemFacts, originalItemIndex } from "./dispatch-facts.js";
@@ -124,8 +124,8 @@ function passingUnityChecks(checks: readonly TaskAcceptanceCheck[], outcome: Awa
   return verified;
 }
 
-const botUnityInstruction = (leadTree: boolean) => [leadTree ? BOT_UNITY_LEAD_TREE : BOT_UNITY_TREE, UNITY_CANDIDATE_INSTRUCTION, BOT_UNITY_INSTRUCTION,
-  "目标版本未配置 fixturePaths 且工程为 JellybeanUnity/Assets/MagicWarrior 时，临时验收代码、测试程序集及其元数据统一放在 JellybeanUnity/Assets/MagicWarrior/Tests/ 和 Tests.meta。已配置时以目标分支 .amo/acceptance.json 中的专用目录为准。专用目录只进入验收版本，不接入业务分支。若已被忽略，仅在本单独立执行工作树中用 task_git（action=stage、force=true，paths 逐项列出本次需要的测试文件及对应 .meta）暂存，核对回执。不要提交或修改忽略规则。可用 git for-each-ref refs/amo/fixtures/ 查找本地旧夹具，用 git show 只读查阅。不要在目录外添加临时测试辅助代码。",
+const botUnityInstruction = (leadTree: boolean) => [leadTree ? BOT_UNITY_LEAD_TREE : BOT_UNITY_TREE, MIXED_PROJECT_GUIDANCE, UNITY_CANDIDATE_INSTRUCTION, BOT_UNITY_INSTRUCTION,
+  "按目标提交 .amo/acceptance.json 的 fixturePaths 选择本工程的验收专用目录。临时验收代码、测试程序集及其元数据只进入验收版本，不得接入业务分支。未确认专用目录时先核实隔离范围。若已被忽略，仅在本单独立执行工作树中用 task_git（action=stage、force=true，paths 逐项列出本次需要的测试文件及对应 .meta）暂存，核对回执。不要提交或修改忽略规则。可用 git for-each-ref refs/amo/fixtures/ 查找本地旧夹具，用 git show 只读查阅。不要在目录外添加临时测试辅助代码。",
   "提交前先做项目可用的预编译、资源和 GUID 核对。首次覆盖的新场景先做最小开窗探针，再补全业务验收。", UNITY_REWORK_INSTRUCTION].join("\n");
 
 // 总主控的共享执行树 (2026-12-02): the lead reads in the job's one tree and every card works in it. A Unity job's tree checks
@@ -140,7 +140,7 @@ const projectPathBlockedMessage = (path: string) => `Git 基准里的「${path}�
 function planeExecutionInstruction(job: JobRow, leadTree = false, unity = false): string {
   return job.use_worktree
     ? (leadTree ? planeLeadTree(unity) : "执行任务使用批准基准上的独立工作树，汇总时列出前置改动的接入情况。") + "验证记录写明实际环境、运行的提交及未提交文件、操作、预期、实际结果和未测原因，附上已有的截图、视频或测试记录。若批准计划要求检查原项目当前未提交的改动，独立工作树只包含基准提交，不能反映原项目的暂存、未暂存和未跟踪文件。派工时明确让执行者从上述批准的原项目目录只读取证（例如 git --no-optional-locks -C <原项目目录> status、diff），并在验证证据中记录实际取证目录及基准；不要复制、提交或修改原项目的改动。"
-    : "接单时已选定直接在项目目录执行。派工使用 execution: { kind: \"project\" } 或省略 execution。执行者开工前核对现有改动，保留已有修改，交付时列出本单实际修改和验证。此工单不暂存、不提交，不要求执行卡操作 Git 索引。涉及同一文件的任务应串行执行。需操作原项目共享 Unity Editor 时，由可写执行卡负责人用 unity_editor_slot 排队并独占实测。";
+    : "接单时已选定直接在项目目录执行。派工使用 execution: { kind: \"project\" } 或省略 execution。执行者开工前核对现有改动，保留已有修改，交付时列出本单实际修改和验证。此工单不暂存、不提交，不要求执行卡操作 Git 索引。涉及同一文件的任务应串行执行。需独占工具时由可写执行卡负责人按该工具的指引排队。";
 }
 
 // A new analysis can return the same words, so bind the decision to this request and baseline.
@@ -417,7 +417,7 @@ export class PlaneBotJobs {
   private requiresSharedUnityEvidence(taskId: string, result: TaskResult): boolean {
     const scope = planeManagedScope(this.store, taskId);
     if (!scope || scope.root_task_id !== taskId || !usesPlaneSharedUnity(this.store, scope)) return false;
-    if (usesPlaneSharedCheckout(this.store, scope)) return true;
+    if (usesPlaneSharedCheckout(this.store, scope)) return !result.independentVerification;
     const layout = resolveUnityLayout(scope.project_path, scope.base_commit);
     if (!layout) return false;
     const prefix = layout.directory ? layout.directory + "/" : "";
@@ -610,6 +610,7 @@ export class PlaneBotJobs {
     const term = this.host.botLeads.assertManagementSession(sessionId);
     const job = this.taskJob(term.taskId), scope = job && this.originalScope(job);
     if (!this.canVerifyUnity(sessionId) || !job || !scope || scope.taskId !== term.taskId) throw new HostError("read_only", "只有该工单的现任总主控可以安排机器人验收。");
+    if (this.host.orchestration.results(term.taskId).at(-1)?.independentVerification) throw new HostError("conflict", "本次交付适用普通项目验证。");
     if (input.action === "correct-repair-paths") return this.correctUnityRepairPaths(sessionId, job, scope, input);
     const result = this.host.orchestration.results(term.taskId).at(-1);
     if (!result || result.state !== "submitted") throw new HostError("conflict", "请先提交候选交付，供 Studio 准备验收版本。");
@@ -737,7 +738,7 @@ export class PlaneBotJobs {
     if (!this.store.db.isOpen || !job.root_task_id || !this.host.teamTasksEnabled() || !this.sameAccount(job)) return;
     const scope = this.originalScope(job);
     const managed = scope && planeManagedScope(this.store, scope.taskId);
-    if (!scope || !managed || !usesPlaneSharedCheckout(this.store, managed)) return;
+    if (result.independentVerification || !scope || !managed || !usesPlaneSharedCheckout(this.store, managed)) return;
     const latest = this.host.orchestration.results(scope.taskId).at(-1);
     if (latest?.id !== result.id || latest.state !== "submitted") return;
     const review = this.originalReviews.view(scope, result.id);
@@ -2492,7 +2493,7 @@ export class PlaneBotJobs {
     const integratedWorktree = changedTrees.length > 1 ? changedTrees.find((target) => changedTrees.every((tree) =>
       tree.taskId === target.taskId || target.integrations?.some((receipt) => receipt.prerequisiteTaskId === tree.taskId && receipt.prerequisiteResultId === tree.resultId))) : undefined;
     const managedScope = planeManagedScope(this.store, job.root_task_id);
-    const usesBotVerification = !!managedScope && usesPlaneSharedCheckout(this.store, managedScope);
+    const usesBotVerification = !!managedScope && usesPlaneSharedCheckout(this.store, managedScope) && !latest?.independentVerification;
     const originalScope = (!compact || usesBotVerification) && this.originalScope(job);
     const review = originalScope ? this.originalReviews.view(originalScope, delivery?.resultId ?? (usesBotVerification ? latest?.id : undefined)) : undefined;
     const originalReview = compact ? undefined : review;
@@ -2506,7 +2507,7 @@ export class PlaneBotJobs {
     const managedIdle = !archived && !acceptance && !error && !returning && !rootQuestions
       ? this.managedIdleState(job, job.root_task_id, latest, usesBotVerification, review, receipt) : undefined;
     const verifying = !managedIdle && view.state === "review" && usesBotVerification && (!receipt?.passed || !review || !["ready", "integrating"].includes(review.state));
-    if (originalScope && originalReview) originalReview.unity = this.unityReviews.view({ jobId: job.id, taskId: originalScope.taskId, path: originalScope.path,
+    if (originalScope && originalReview && !latest?.independentVerification) originalReview.unity = this.unityReviews.view({ jobId: job.id, taskId: originalScope.taskId, path: originalScope.path,
       base: originalScope.base, item: number, resultId: originalReview.resultId, commit: originalReview.commit ?? "" });
     if (originalReview?.unity && latest && this.requiresSharedUnityEvidence(job.root_task_id, latest)) originalReview.unity.requiresRecording = true;
     if (originalReview?.unity && usesBotVerification) {

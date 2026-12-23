@@ -20,6 +20,8 @@ export function managementRoot(tasks: readonly Task[], taskId: Id, { includeComp
   return null;
 }
 
+export type VerifiedRun = { project: string; version: string; method: string; entry: string; sampleVersion: string; environment: string };
+
 /** Each result records the submitter's evidence, gap or specific action requested of the reviewer. */
 export interface TaskAcceptanceCheck {
   requiredId?: string;
@@ -27,17 +29,21 @@ export interface TaskAcceptanceCheck {
   status: "verified" | "failed" | "unverified" | "needs-human";
   detail: string;
   /** Only a shared candidate can resolve this pending runtime check. Sources are assigned by Host. */
-  deferTo?: "shared-unity";
+  deferTo?: "shared" | "shared-unity";
   deferredFrom?: { resultId: Id; index: number }[];
   nonBindingReason?: string;
   /** Retained for re-submission. The detail also presents these observations to existing reviewers. */
   testEvidence?: {
     isolation: string;
     diffReview: string;
+    receipt?: { provider: string; runId: string };
+    /** Resolved by Host, never taken from the caller. */
+    verifiedRun?: VerifiedRun;
+    /** Backward compatible with the original editor-only submission. */
     editModeRunId?: string;
     /** Host snapshot of the assigned checkout at submission. It does not establish that a test ran. */
     source?: { version: string; changedCount: number; changedPaths: string[] };
-    editMode?: { project: string; version: string; method: string; entry: string; sampleVersion: string; environment: string };
+    editMode?: VerifiedRun;
     binding?: { entry: string; sameDisplayReason?: string; samples: Array<{ input: string; expected?: string; display: string }> };
   };
 }
@@ -78,6 +84,8 @@ export interface TaskResult {
   acceptanceChecks?: TaskAcceptanceCheck[];
   /** Exact PlayMode test selected for automatic shared Unity verification of this delivery. */
   unityPlayModeTest?: string;
+  /** Host froze a complete delivery outside the nested editor project. Older results retain their original route. */
+  independentVerification?: true;
   /** Captured by the Host from the actual submitting session. */
   submittedByLead?: BotLeadAttribution;
   /** Bot holding the card when it was submitted (lead term or executor record); never changes after a handover. Absent before 2026-12. */

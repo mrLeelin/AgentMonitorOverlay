@@ -1,3 +1,6 @@
+import { randomUUID } from "node:crypto";
+import { ResourceQueue, type QueueTicket } from "./resource-queue.js";
+import type { Run } from "./resource-receipts.js";
 import { mkdirSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
@@ -371,6 +374,7 @@ it("requires the next holder to inspect an interrupted project and rejects a sta
   expect(() => slots.request(b.id, "result", undefined, { outcome: "passed" })).toThrow(/核对/);
   slots.request(b.id, "release");
   const next = slots.request(c.id, "acquire", undefined, prepared);
+  if (!("inspectionId" in locked && locked.inspectionId && "inspectionId" in next && next.inspectionId)) throw new Error("both grants need an inspection ID");
   expect(() => slots.request(c.id, "confirm", undefined, { inspectionId: locked.inspectionId })).toThrow(/失效/);
   slots.request(c.id, "confirm", undefined, { inspectionId: next.inspectionId });
   expect(slots.request(c.id, "acquire")).toHaveProperty("editMode");
@@ -436,8 +440,8 @@ it("queues in project order, never grants by notification, and cancels only the 
   expect(JSON.parse((await tool.run({ action: "acquire", ...prepared })).content[0]!.text).state).toBe("acquired");
   expect(slots.request(a.id, "acquire", undefined, prepared).state).toBe("acquired");
   expect(slots.request(b.id, "acquire", undefined, prepared)).toMatchObject({ state: "queued", position: 2 });
-  expect(slots.request(b.id, "acquire", undefined, prepared).position).toBe(2);
-  expect(slots.request(c.id, "acquire", undefined, prepared).position).toBe(3);
+  expect(slots.request(b.id, "acquire", undefined, prepared)).toMatchObject({ state: "queued", position: 2 });
+  expect(slots.request(c.id, "acquire", undefined, prepared)).toMatchObject({ state: "queued", position: 3 });
   expect(slots.request(d.id, "acquire", undefined, prepared).state).toBe("acquired");
   slots.request(c.id, "cancel");
   expect(history()).toMatchObject([{ taskId: c.taskId, endReason: "cancel" }]);
@@ -449,7 +453,7 @@ it("queues in project order, never grants by notification, and cancels only the 
   expect(notify).toHaveBeenCalledWith(b.id, expect.stringContaining("acquire"), undefined, expect.stringContaining("i-unity-editor-slot-"), { purpose: "work" });
   status(b.id, "running");
   expect(slots.request(b.id, "status").state).toBe("queued");
-  expect(slots.request(c.id, "acquire", undefined, prepared).position).toBe(2);
+  expect(slots.request(c.id, "acquire", undefined, prepared)).toMatchObject({ state: "queued", position: 2 });
   expect(slots.request(b.id, "acquire", undefined, prepared).state).toBe("acquired");
   expect(notify).toHaveBeenCalledTimes(1);
 });
@@ -541,4 +545,145 @@ it("coordinates the nested project and its parent, wakes through the inbox and l
   expect(slots.request(c.id, "acquire", undefined, prepared).state).toBe("acquired");
   slots.request(c.id, "release");
   expect(slots.request(b.id, "acquire", undefined, prepared).state).toBe("acquired");
+});
+
+// A non-editor tool with session lifetime and no compilation, scene or inspection protocol.
+type Build = { run?: Run };
+class BuildQueue extends ResourceQueue<Build, object> {
+  constructor() {
+    super(host, { provider: "build", label: "构建", queueKey: "test-build-slots", lifetime: "session",
+      resolve: path => path, wake: () => "重新申请构建资源" });
+    host.registerResourceQueue(this);
+  }
+  protected prepare() { return {}; }
+  protected grant(ticket: QueueTicket & Build) {
+    this.receipts.invalidate(ticket.taskId!, ticket.project, "build");
+    ticket.run = { id: randomUUID(), version: this.version?.(ticket.project), context: this.context(ticket.taskId!) };
+  }
+  protected released(t: QueueTicket & Build) {
+    if (!t.run?.passed || t.run.version !== this.version?.(t.project)) return;
+    return { method: "build", sessionId: t.sessionId, project: t.project, run: t.run, assignment: t.assignment, scope: scoped.reuseScope };
+  }
+  request(session: string, action: "acquire" | "cancel" | "release" | "result") {
+    return this.operate(session, action, undefined, {}, (holder, waitingCount, inspect) => {
+      if (action === "result") holder.run!.passed = true;
+      return { runId: holder.run!.id, waitingCount, inspect };
+    });
+  }
+}
+
+it("isolates a second tool's session lease, wake, release and submitted versioned receipt", () => {
+  const manager = store.createTask({ workspaceId, title: "主控", column: "doing", lead: true });
+  const a = worker(workspaceId, manager.id), b = worker(), build = new BuildQueue(), editor = host.teamTasks.editorSlots;
+  const notify = spy();
+  let version = "build-v1";
+  build.version = () => version;
+  editor.version = () => "editor-v1";
+  expect(() => new BuildQueue()).toThrow(/重复/);
+  const original = acquireScoped(a.id);
+  const first = build.request(a.id, "acquire");
+  if (first.state !== "acquired") throw new Error("missing grant");
+  expect(build.request(b.id, "acquire").state).toBe("queued");
+  expect(editor.request(b.id, "acquire", undefined, prepared).state).toBe("queued");
+  editor.request(a.id, "result", undefined, { ...prepared, runId: original.runId, outcome: "passed" });
+  editor.request(a.id, "release");
+  expect(build.entries().map(t => t.state)).toEqual(["acquired", "queued"]);
+  status(a.id, "idle");
+  status(b.id, "idle");
+  expect(build.holdsTask(b.taskId!)).toBe(true);
+  status(a.id, "running");
+  build.request(a.id, "result");
+  build.request(a.id, "release");
+  expect(notify.mock.calls.filter(call => call[3]?.startsWith("i-resource-build-"))).toHaveLength(1);
+  expect(editor.request(a.id, "reuse", undefined, scoped).state).toBe("reused");
+  expect(() => editor.checkReceipt(a.taskId!, a.id, first.runId)).toThrow(/失效/);
+  const submit = () => host.orchestration.submit(a.id, "build", "ok", { acceptanceChecks: [{
+    criterion: "构建", status: "verified", detail: "通过", testEvidence: { receipt: { provider: "build", runId: first.runId }, isolation: "临时目录", diffReview: "完成" }
+  }] });
+  version = "build-v2";
+  expect(() => submit()).toThrow(/失效/);
+  version = "build-v1";
+  expect(submit().acceptanceChecks?.[0]?.testEvidence?.verifiedRun?.version).toBe("build-v1");
+  status(b.id, "running");
+  build.request(b.id, "cancel");
+  expect(editor.entries()).toHaveLength(1);
+  expect(build.entries()).toEqual([]);
+});
+
+it("keeps two distinct projects apart in one session and refuses ambiguous release", () => {
+  const a = worker(), slots = host.teamTasks.editorSlots;
+  const second = join(root, "game", "second");
+  project(second);
+  slots.request(a.id, "acquire", ".", prepared);
+  slots.request(a.id, "acquire", "second", prepared);
+  expect(slots.entries().map(e => e.state)).toEqual(["acquired", "acquired"]);
+  expect(() => slots.request(a.id, "release")).toThrow(/多个资源/);
+  slots.request(a.id, "release", "second");
+  expect(slots.entries().map(e => e.projectName)).toEqual(["game"]);
+  slots.request(a.id, "release");
+});
+
+it("honors an old persisted offer and rejects its cancelled wake without granting twice", () => {
+  const a = worker(), slots = host.teamTasks.editorSlots;
+  const { path } = store.getWorkspace(workspaceId)!;
+  const messageId = "i-unity-editor-slot-legacy", task = store.getTask(a.taskId!)!;
+  store.setKv("unity-editor-slots", JSON.stringify([{ sessionId: a.id, project: process.platform === "win32" ? path.toLowerCase() : path,
+    assignment: JSON.stringify([workspaceId, path, task.id, task.managerTaskId, task.holderGeneration, task.topicId]),
+    acquired: false, messageId, since: Date.now(), offeredAt: Date.now(), ...prepared }]));
+  const item = { id: messageId, seq: 1, type: "user" as const, sessionId: a.id, createdAt: new Date().toISOString(), text: "旧通知", raw: { runtime: "codex" as const, method: "user/inbox" } };
+  expect(() => host.sessions.inbox.checkSource(item)).not.toThrow();
+  expect(slots.request(worker().id, "acquire", undefined, prepared).state).toBe("queued");
+  slots.request(a.id, "cancel");
+  expect(() => host.sessions.inbox.checkSource(item)).toThrow(/取消|过期/);
+  expect(slots.entries()).toHaveLength(1);
+});
+
+it("keeps ordinary tool lists and role cards free of engine-specific guidance", () => {
+  const path = join(root, "web");
+  mkdirSync(path);
+  const a = worker(store.addWorkspace({ name: "Web", path }).id);
+  const tools = amoToolsFor(host, { sessionId: a.id });
+  expect(tools.map(t => t.name)).not.toContain("unity_editor_slot");
+  expect(tools.map(t => t.name)).not.toContain("team_unity_verification");
+  expect(roleCard(host, a.id)).not.toMatch(/Unity|EditMode|PlayMode|shared-unity/);
+  for (const tool of tools) expect(tool.description + JSON.stringify(tool.inputSchema), tool.name).not.toMatch(/Unity|unity_editor_slot|shared-unity|PlayMode|EditMode|editModeRunId/);
+});
+
+it("discovers an unrelated folder name and routes parent and child aliases to the same resource", () => {
+  const outer = join(root, "repository"), nested = join(outer, "Client");
+  const a = worker(project(nested)), b = worker(store.addWorkspace({ name: "Repo", path: outer }).id);
+  expect(roleCard(host, b.id)).toContain("unity_editor_slot");
+  const slots = host.teamTasks.editorSlots;
+  slots.request(a.id, "acquire", undefined, prepared);
+  expect(slots.request(b.id, "acquire", undefined, prepared).state).toBe("queued");
+  expect(new Set(slots.entries().map(e => e.resourceId)).size).toBe(1);
+  expect(slots.entries().some(e => e.label === "Unity")).toBe(false);
+});
+
+it("recovers a previous Host's unconfirmed holder, waiting order and receipt after restart", async () => {
+  const a = worker(), b = worker(), c = worker(project(join(root, "separate")));
+  const slots = host.teamTasks.editorSlots;
+  slots.version = () => "head/tree";
+  const approved = acquireScoped(c.id);
+  slots.request(c.id, "result", undefined, { outcome: "passed", runId: approved.runId, ...prepared });
+  slots.request(c.id, "release");
+  const key = "editor-receipts:" + c.taskId;
+  const legacy = JSON.parse(store.getKv(key)!.value);
+  delete legacy[0].provider;
+  delete legacy[0].resourceId;
+  store.setKv(key, JSON.stringify(legacy));
+  slots.request(a.id, "acquire", undefined, prepared);
+  slots.request(b.id, "acquire", undefined, prepared);
+  store.close();
+  store = new Store(join(root, "studio.db"));
+  host = new HostService(store, new CodexRuntime({ store, servers, profiles }), profiles, { commonDir: join(root, "common") });
+  const resumed = host.teamTasks.editorSlots;
+  resumed.version = () => "head/tree";
+  expect(resumed.entries().map(e => e.sessionId)).toEqual([b.id]);
+  expect(resumed.request(c.id, "reuse", undefined, scoped)).toMatchObject({ state: "reused", runId: approved.runId });
+  const inspection = resumed.request(b.id, "acquire");
+  expect(inspection).toMatchObject({ state: "acquired", inspectionOnly: true });
+  expect(inspection).not.toHaveProperty("editMode");
+  expect(() => resumed.request(b.id, "result", undefined, { outcome: "passed" })).toThrow(/核对/);
+  expect(host.tasks.resourceQueues).toHaveLength(1);
 });

@@ -2,6 +2,8 @@
 export interface ResourceQueueEntry {
   provider: string;
   resourceId: string;
+  /** Controls generic display copy. Older entries are verification runs. */
+  activity?: "verification" | "build" | "resource";
   label: string;
   projectName: string;
   taskId: string;

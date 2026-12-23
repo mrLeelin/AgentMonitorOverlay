@@ -66,7 +66,8 @@ export function teamTasksTools({ caller, service }: ToolContext): AmoTool[] {
       }
     },
   }] : [];
-  if (caller && canUseUnityEditorSlot(service.store, caller.sessionId)) {
+  // A moved project or missing marker must not strand an existing ticket. Every call rechecks the owner.
+  if (caller && (canUseUnityEditorSlot(service.store, caller.sessionId) || service.teamTasks.editorSlots.hasTicket(caller.sessionId))) {
     const slot = z.object({
       action: z.enum(["acquire", "status", "progress", "result", "retest", "release", "cancel", "confirm", "reuse"]),
       runId: z.string().uuid().optional().describe("For versioned passed results, copy runId and testMethod from the script output."),
@@ -80,7 +81,7 @@ export function teamTasksTools({ caller, service }: ToolContext): AmoTool[] {
       outcome: z.enum(TEST_OUTCOMES).optional().describe("Required only for result. passed, failed (business assertion or unknown cause), retryable (obvious test entry typo or missing evidence), blocked (unsafe scene or environment)."),
       testMethod: z.string().trim().max(512).regex(/^[\p{L}_][\p{L}\p{N}_]*(?:\.[\p{L}_][\p{L}\p{N}_]*)+$/u).optional()
         .describe("For a new test acquire, provide the fully qualified EditMode test method. Retained across wake-up. Only the holder receives editMode.powershell to run on the existing Editor."),
-      projectPath: z.string().trim().min(1).max(1024).optional().describe("Unity project folder under the registered project. Defaults to the project root or its same-named subfolder."),
+      projectPath: z.string().trim().min(1).max(1024).optional().describe("Unity project folder under the registered project. Specify the directory for multiple projects. Omit only for a single detected project or ticket."),
     }).strict();
     ordinary.push({
       name: "unity_editor_slot", title: "协调原项目 Unity Editor 占用",

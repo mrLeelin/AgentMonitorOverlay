@@ -35,12 +35,7 @@ type SessionOwner = { taskId: Id | null; topicId: Id | null; managedPeer?: { sta
 
 /** Tasks: creating, renaming, moving, archiving, their sessions; bringing older data into structure v2. */
 export class TasksFeature extends Feature<"canvases" | "config" | "mcp" | "sessions"> {
-  readonly resourceQueues: {
-    provider: string;
-    entries(): import("@amo-studio/protocol").ResourceQueueEntry[];
-    retry(failureId: string): void;
-    holdsTask(taskId: Id): boolean;
-  }[] = [];
+  readonly resourceQueues: import("../teamtasks/resource-queue.js").ResourceEndpoint[] = [];
   pendingProfileId?: (taskId: Id) => Id | undefined;
   latestDelivery: (taskId: Id) => TaskResult | undefined = () => undefined;
 

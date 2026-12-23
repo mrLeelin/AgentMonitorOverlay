@@ -6,6 +6,7 @@ import { isPlaneBotWorker, planeManagedScope, planeSelfTestOwner } from "../../s
 import type { Store } from "../../store/store.js";
 import { reviewGit, reviewRef, reviewRoot, withinReviewPath } from "./plane-original-review-git.js";
 import type { UnityCandidate } from "./plane-unity-review.js";
+import { hasUnityEditorProject } from "./unity-project.js";
 import { resolveUnityLayout } from "./plane-unity-layout.js";
 
 const conflict = (message: string) => new HostError("conflict", message);
@@ -22,7 +23,8 @@ function taskSession(store: Store, sessionId: string) {
 }
 
 export function canVerifyTaskUnity(store: Store, sessionId: string): boolean {
-  return !!taskSession(store, sessionId);
+  const target = taskSession(store, sessionId);
+  return !!target && hasUnityEditorProject(target.workspace.path);
 }
 
 export function taskUnityCandidate(store: Store, sessionId: string) {
