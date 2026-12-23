@@ -12,7 +12,11 @@ import { recordResult } from "../../store/topic-memory.js";
 import { roleCard, roleCardDelivery, roleUpdate } from "../guide/role.js";
 import { amoToolsFor } from "../../mcp/tools.js";
 
-const profiles: ModelProfile[] = [{ id: "p", label: "Mock", runtime: "codex", provider: null, model: null }];
+const profiles: ModelProfile[] = [
+  { id: "p", label: "Mock", runtime: "codex", provider: null, model: null },
+  { id: "second", label: "Mock Claude", runtime: "claude", provider: null, model: null },
+  { id: "unsupported", label: "Mock Pi", runtime: "pi", provider: null, model: null },
+];
 let root: string, store: Store, host: HostService, servers: FakeServers, runtime: CodexRuntime;
 let a: string, b: string, ws: string;
 function open() {
@@ -44,6 +48,13 @@ afterEach(async () => {
 });
 
 describe("专题记忆", () => {
+  it("按独立回复能力选择整理渠道，拒绝不支持的渠道时保留原配置", async () => {
+    const settings = { intervalMinutes: 5, model: null, profileId: "second" };
+    await expect(host.topicMemory.configure(a, settings)).resolves.toMatchObject(settings);
+    await expect(host.topicMemory.configure(a, { ...settings, profileId: "unsupported" })).rejects.toThrow("独立文本整理");
+    expect(host.topicMemory.preferences(a)).toMatchObject(settings);
+  });
+
   it("全局与独立专题按各自间隔整理，固定型号传入请求，重启后保留选择", async () => {
     const memory = host.topicMemory;
     const x = session(task("独立配置"));
