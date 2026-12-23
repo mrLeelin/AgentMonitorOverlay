@@ -139,7 +139,7 @@ it("groups finished editor attempts by engine and project, including child tasks
   expect(a.rows[0].editors).toEqual(a.editors);
   expect(a.editors).toMatchObject([
     { provider: "unity-editor", attempts: 4, legacyPairs: 0, holds: 2, repeatHolds: 1, waits: 1, medianWaitMs: 8, medianWakeToClaimMs: 3,
-      successfulRuns: 1, medianSuccessfulHeldMs: 10, maxSuccessfulHeldMs: 10, medianCommandMs: 4, medianCaseMs: 2, compilationCount: 1, medianCompileMs: 1,
+      successfulRuns: 1, medianSuccessfulHeldMs: 10, maxSuccessfulHeldMs: 10, medianReleaseTailMs: 1, medianBaselineMs: 1, medianPreparationMs: 0, medianCommandMs: 4, medianCaseMs: 2, compilationCount: 1, medianCompileMs: 1,
       totalHeldMs: 40, medianHeldMs: 20, p90HeldMs: 30, reported: 1, medianAfterResultMs: 7, retests: 1, timeouts: 1, cancelled: 1 },
     { provider: "different-engine", holds: 1, medianHeldMs: 1, medianWaitMs: null },
     { resourceId: "different", invalidated: 1, medianAfterResultMs: null },
