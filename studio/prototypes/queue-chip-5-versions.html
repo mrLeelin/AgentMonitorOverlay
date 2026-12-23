@@ -1,0 +1,1303 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>AMO Studio · 看板卡片全状态 × 5 版设计方案</title>
+<style>
+  :root, :root[data-theme="dark"] {
+    color-scheme: dark;
+    --bg: #111316;
+    --bg-col: #14171b;
+    --panel: #181c21;
+    --panel-raised: #1f242b;
+    --chip: #232932;
+    --selected: #1f2836;
+    --border: #2c333d;
+    --border-strong: #3e4756;
+    --divider: #242a33;
+    --text: #eef0f3;
+    --text-dim: #9aa3b2;
+    --text-faint: #727c8b;
+    --primary: #57c7b5; /* workbench teal-blue accent seen in master lead */
+    --primary-blue: #6aa6ff;
+    --lead-badge-bg: #2b6cb0;
+    --lead-badge-text: #eaf4ff;
+    --gorilla-bg: rgba(45, 190, 152, 0.13);
+    --gorilla-border: rgba(56, 204, 165, 0.36);
+    --gorilla-text: #56d4b3;
+    --running: #38c976;
+    --running-text: #56db8e;
+    --offered: #58ccf2;
+    --queued: #8fb4ff;
+    --failed: #f06568;
+    --failed-bg: rgba(235, 76, 82, 0.16);
+    --failed-border: rgba(235, 76, 82, 0.45);
+    --attention: #f2b544;
+    --attention-bg: rgba(242, 181, 68, 0.14);
+    --attention-border: rgba(242, 181, 68, 0.38);
+    --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.35);
+    --shadow-hover: 0 5px 16px rgba(0, 0, 0, 0.45);
+    --font-ui: "Noto Sans SC", "Microsoft YaHei UI", "Segoe UI", system-ui, sans-serif;
+    --font-mono: "JetBrains Mono", "Cascadia Mono", Consolas, monospace;
+  }
+
+  :root[data-theme="light"] {
+    color-scheme: light;
+    --bg: #efede8;
+    --bg-col: #e7e4dc;
+    --panel: #fbfaf7;
+    --panel-raised: #f3f0e9;
+    --chip: #e8e3d9;
+    --selected: #ebe4d4;
+    --border: #d7d0c3;
+    --border-strong: #b4aa98;
+    --divider: #e4ded3;
+    --text: #1f1d19;
+    --text-dim: #575249;
+    --text-faint: #7a7468;
+    --primary: #177265;
+    --primary-blue: #234a80;
+    --lead-badge-bg: #234a80;
+    --lead-badge-text: #fbfaf7;
+    --gorilla-bg: rgba(16, 128, 102, 0.10);
+    --gorilla-border: rgba(16, 128, 102, 0.32);
+    --gorilla-text: #0f7660;
+    --running: #227a48;
+    --running-text: #1f7344;
+    --offered: #0b6f8e;
+    --queued: #28559a;
+    --failed: #b42824;
+    --failed-bg: rgba(180, 40, 36, 0.11);
+    --failed-border: rgba(180, 40, 36, 0.38);
+    --attention: #9a5b08;
+    --attention-bg: rgba(154, 91, 8, 0.12);
+    --attention-border: rgba(154, 91, 8, 0.35);
+    --shadow-card: 0 1px 2px rgba(31, 29, 25, 0.06);
+    --shadow-hover: 0 4px 12px rgba(31, 29, 25, 0.11);
+  }
+
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; background: var(--bg); color: var(--text); font-family: var(--font-ui); font-size: 13px; line-height: 1.5; -webkit-font-smoothing: antialiased; }
+  button { font-family: inherit; }
+
+  /* === Top Toolbar === */
+  .topbar {
+    position: sticky; top: 0; z-index: 60;
+    display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap;
+    padding: 12px 24px;
+    background: color-mix(in srgb, var(--bg) 90%, transparent);
+    backdrop-filter: blur(12px);
+    border-bottom: 1px solid var(--border);
+  }
+  .brand { display: flex; align-items: center; gap: 10px; }
+  .brand-mark {
+    width: 28px; height: 28px; border-radius: 7px;
+    background: linear-gradient(135deg, #2563eb, #10b981);
+    display: grid; place-items: center; color: #fff; font-weight: 700; font-size: 12px;
+  }
+  .brand h1 { margin: 0; font-size: 15px; font-weight: 700; }
+  .brand p { margin: 0; font-size: 12px; color: var(--text-dim); }
+
+  .controls { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .seg-group {
+    display: inline-flex; align-items: center; padding: 2px; border-radius: 8px;
+    background: var(--panel); border: 1px solid var(--border);
+  }
+  .seg-btn {
+    border: 0; background: transparent; color: var(--text-dim);
+    padding: 5px 10px; border-radius: 6px; font-size: 12px; font-weight: 500; cursor: pointer;
+    transition: background 150ms ease, color 150ms ease;
+  }
+  .seg-btn:hover { color: var(--text); }
+  .seg-btn.active { background: var(--chip); color: var(--text); font-weight: 600; }
+
+  .page { max-width: 1560px; margin: 0 auto; padding: 20px 24px 64px; display: flex; flex-direction: column; gap: 26px; }
+
+  /* === State Inventory Banner === */
+  .inventory {
+    padding: 16px 20px; border-radius: 14px; background: var(--panel); border: 1px solid var(--border);
+    display: flex; flex-direction: column; gap: 10px;
+  }
+  .inventory h2 { margin: 0; font-size: 14.5px; font-weight: 700; display: flex; align-items: center; gap: 8px; }
+  .inv-tag { font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 999px; background: color-mix(in srgb, var(--primary-blue) 16%, transparent); color: var(--primary-blue); }
+  .inv-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
+  .inv-item {
+    padding: 9px 11px; border-radius: 9px; background: var(--panel-raised); border: 1px solid var(--divider);
+    font-size: 12px; color: var(--text-dim);
+  }
+  .inv-item strong { display: block; color: var(--text); font-size: 12px; margin-bottom: 2px; }
+
+  /* === Quick Nav === */
+  .v-nav { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .v-nav a {
+    text-decoration: none; color: var(--text-dim); font-size: 12.5px; font-weight: 600;
+    padding: 6px 12px; border-radius: 999px; background: var(--panel); border: 1px solid var(--border);
+    transition: border-color 150ms ease, color 150ms ease;
+  }
+  .v-nav a:hover { border-color: var(--primary-blue); color: var(--text); }
+  .v-nav .tag-rec { margin-left: 4px; font-size: 10.5px; color: var(--running-text); }
+
+  /* === Long Bot Name Side-by-Side Comparison === */
+  .compare-block { border-radius: 16px; border: 1px solid color-mix(in srgb, var(--primary-blue) 40%, var(--border)); background: var(--bg-col); overflow: hidden; }
+  .compare-head {
+    display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; flex-wrap: wrap;
+    padding: 16px 22px 14px; background: var(--panel); border-bottom: 1px solid var(--divider);
+  }
+  .compare-head h2 { margin: 0 0 4px; font-size: 15.5px; font-weight: 700; display: flex; align-items: center; gap: 8px; }
+  .compare-head p { margin: 0; font-size: 12.5px; color: var(--text-dim); }
+  .compare-grid {
+    display: grid; grid-template-columns: repeat(4, minmax(var(--col-w, 300px), 1fr));
+    gap: 16px; padding: 18px 22px 22px; overflow-x: auto; align-items: start;
+  }
+  .compare-col { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+  .compare-col-head {
+    padding: 8px 10px; border-radius: 9px; background: var(--panel); border: 1px solid var(--divider);
+    display: flex; flex-direction: column; gap: 3px;
+  }
+  .compare-col-title { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 12.5px; font-weight: 700; color: var(--text); }
+  .compare-col-note { font-size: 11.5px; color: var(--text-dim); }
+  .c-top-bot.trunc { min-width: 0; max-width: 110px; }
+  .c-top-bot.trunc .bot-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .c-foot-bot {
+    display: inline-flex; align-items: center; gap: 4px; min-width: 0; max-width: 100%;
+    padding: 1px 6px 1px 2px; border-radius: 999px;
+    background: color-mix(in srgb, var(--primary-blue) 10%, var(--panel-raised));
+    border: 1px solid color-mix(in srgb, var(--primary-blue) 24%, var(--border));
+    font-size: 11px; color: var(--text); font-weight: 500;
+  }
+  .c-foot-bot .bot-name { max-width: 11em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  /* === Version Section === */
+  .version-block { border-radius: 16px; border: 1px solid var(--border); background: var(--bg-col); overflow: hidden; }
+  .version-head {
+    display: flex; align-items: flex-start; justify-content: space-between; gap: 18px; flex-wrap: wrap;
+    padding: 16px 22px 14px; background: var(--panel); border-bottom: 1px solid var(--divider);
+  }
+  .version-title-row { display: flex; align-items: center; gap: 10px; margin-bottom: 4px; flex-wrap: wrap; }
+  .v-letter {
+    width: 26px; height: 26px; border-radius: 7px; display: grid; place-items: center;
+    background: color-mix(in srgb, var(--primary-blue) 16%, transparent); color: var(--primary-blue);
+    font-family: var(--font-mono); font-weight: 700; font-size: 13px; flex: none;
+  }
+  .version-head h3 { margin: 0; font-size: 15.5px; font-weight: 700; }
+  .v-pill { font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 999px; background: var(--chip); color: var(--text-dim); }
+  .v-pill.rec { background: color-mix(in srgb, var(--running) 16%, transparent); color: var(--running-text); }
+  .version-desc { margin: 0; font-size: 12.5px; color: var(--text-dim); max-width: 760px; }
+  .version-pros {
+    display: flex; gap: 12px; flex-wrap: wrap; font-size: 12px; color: var(--text-dim);
+    background: var(--panel-raised); padding: 8px 12px; border-radius: 10px; border: 1px solid var(--divider);
+  }
+  .version-pros span { display: inline-flex; align-items: center; gap: 5px; }
+  .pro-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--running); flex: none; }
+  .con-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--attention); flex: none; }
+
+  /* === Scenario Grid === */
+  .scenario-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(var(--col-w, 330px), 1fr));
+    gap: 16px; padding: 18px 22px 24px; align-items: start;
+  }
+  .scenario-cell { display: flex; flex-direction: column; gap: 7px; width: 100%; max-width: var(--col-max, 370px); }
+  .scenario-label {
+    display: flex; align-items: center; justify-content: space-between; gap: 6px;
+    font-size: 11.5px; font-weight: 600; color: var(--text-dim); padding: 0 2px;
+  }
+  .scenario-sub { font-weight: 400; color: var(--text-faint); font-size: 11px; white-space: nowrap; }
+
+  /* === Master Lead Deck Wrapper (Exact Match to Screenshot 2) === */
+  .lead-deck-wrap { position: relative; padding-bottom: 12px; display: grid; }
+  .lead-deck-wrap::before, .lead-deck-wrap::after {
+    content: ""; position: absolute; border-radius: 0 0 10px 10px; pointer-events: none;
+  }
+  .lead-deck-wrap::before {
+    left: 7px; right: 7px; bottom: 6px; height: 16px; z-index: 1;
+    background: color-mix(in srgb, var(--primary) 13%, var(--panel-raised));
+    border: 1px solid color-mix(in srgb, var(--primary) 45%, var(--border-strong)); border-top: 0;
+  }
+  .lead-deck-wrap::after {
+    left: 15px; right: 15px; bottom: 0; height: 14px; z-index: 0;
+    background: color-mix(in srgb, var(--primary) 7%, var(--panel));
+    border: 1px solid color-mix(in srgb, var(--primary) 28%, var(--border-strong)); border-top: 0;
+  }
+  .lead-deck-wrap.has-alert::before {
+    background: color-mix(in srgb, var(--failed) 14%, var(--panel-raised));
+    border-color: color-mix(in srgb, var(--failed) 52%, var(--border-strong));
+  }
+  .lead-deck-wrap.has-alert::after {
+    background: color-mix(in srgb, var(--failed) 8%, var(--panel));
+    border-color: color-mix(in srgb, var(--failed) 34%, var(--border-strong));
+  }
+  .lead-deck-wrap > .amo-card { position: relative; z-index: 2; }
+
+  /* === Base Task Card === */
+  .amo-card {
+    position: relative;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 12px 14px;
+    display: flex; flex-direction: column; gap: 8px;
+    box-shadow: var(--shadow-card);
+    cursor: pointer;
+    transition: border-color 150ms ease, box-shadow 150ms ease, background 150ms ease;
+    overflow: hidden;
+  }
+  .amo-card:hover { border-color: var(--border-strong); box-shadow: var(--shadow-hover); }
+  .amo-card.is-selected {
+    border-color: var(--primary-blue); background: var(--selected);
+    box-shadow: 0 0 0 1px var(--primary-blue), var(--shadow-hover);
+  }
+  .amo-card.is-root-lead {
+    border-color: color-mix(in srgb, var(--primary) 52%, var(--border-strong));
+    box-shadow: 0 4px 12px rgba(0,0,0,.35), inset 3px 0 0 var(--primary);
+  }
+  .amo-card.is-root-lead.has-alert {
+    border-color: var(--failed-border);
+    box-shadow: 0 4px 12px rgba(0,0,0,.35), inset 3px 0 0 var(--failed);
+  }
+  .amo-card.is-unseen {
+    border-left: 3px solid var(--attention);
+    padding-left: 12px;
+  }
+  .amo-card.is-remote-off {
+    border-style: dashed; opacity: 0.78;
+  }
+
+  /* Top Meta Row (Topic > Project / Remote / Top-Right Robot / Ver-E Queue) */
+  .c-top-row {
+    display: flex; align-items: center; justify-content: space-between; gap: 6px;
+    min-height: 18px; margin-bottom: -2px;
+  }
+  .c-where {
+    display: inline-flex; align-items: center; gap: 4px; min-width: 0;
+    font-size: 11.5px; color: var(--text-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .c-where-topic { color: var(--primary-blue); font-weight: 600; }
+  .c-where-sep { color: var(--text-faint); }
+  .c-where-proj { font-family: var(--font-mono); font-size: 11px; color: var(--text-dim); }
+  .c-remote-badge {
+    padding: 0 5px; border-radius: 4px; border: 1px solid var(--primary-blue);
+    color: var(--primary-blue); font-size: 10.5px; font-weight: 600; line-height: 16px;
+  }
+  .c-top-right { display: inline-flex; align-items: center; gap: 6px; flex: none; margin-left: auto; }
+
+  /* Top-right Robot Badge (User specifically highlighted!) */
+  .c-top-bot {
+    display: inline-flex; align-items: center; gap: 4px; padding: 1px 6px 1px 2px;
+    border-radius: 999px; background: color-mix(in srgb, var(--primary-blue) 12%, var(--panel-raised));
+    border: 1px solid color-mix(in srgb, var(--primary-blue) 28%, var(--border));
+    font-size: 11px; color: var(--text); font-weight: 500; white-space: nowrap;
+  }
+  .bot-ava {
+    width: 16px; height: 16px; border-radius: 50%; flex: none;
+    display: grid; place-items: center; font-size: 9px; font-weight: 700; color: #fff;
+    background: linear-gradient(135deg, #3b82f6, #1d4ed8);
+  }
+  .bot-ava.b2 { background: linear-gradient(135deg, #10b981, #047857); }
+  .bot-ava.b3 { background: linear-gradient(135deg, #8b5cf6, #6d28d9); }
+  .bot-role-ico { color: var(--primary-blue); display: inline-flex; }
+
+  /* Title Row */
+  .c-title-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+  .c-title {
+    margin: 0; font-size: 14px; font-weight: 650; line-height: 1.42; color: var(--text);
+    overflow-wrap: anywhere;
+  }
+  .lead-badge {
+    display: inline-flex; align-items: center; vertical-align: 1px; margin-right: 6px;
+    padding: 1px 7px; border-radius: 999px; font-size: 11px; font-weight: 700; line-height: 1.4;
+    background: var(--lead-badge-bg); color: var(--lead-badge-text);
+  }
+  .duty-chip {
+    display: inline-flex; align-items: center; vertical-align: 1px; margin-right: 6px;
+    padding: 1px 6px; border-radius: 4px; font-size: 10.5px; font-weight: 600;
+    background: var(--attention-bg); color: var(--attention); border: 1px solid var(--attention-border);
+  }
+
+  /* Status Row */
+  .c-status { display: flex; align-items: center; gap: 7px; font-size: 12.5px; color: var(--text-dim); min-height: 20px; }
+  .c-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; }
+  .c-dot.running { background: var(--running); }
+  .c-dot.lead-doing { background: var(--primary); }
+  .c-dot.lead-blocked { background: var(--failed); }
+  .c-dot.review { background: var(--attention); }
+  .c-dot.idle { background: #6b7480; }
+  .c-status-text.running { color: var(--running-text); font-weight: 500; }
+  .c-status-text.lead-doing { color: var(--primary); font-weight: 500; }
+  .c-status-text.lead-blocked { color: var(--failed); font-weight: 600; }
+  .c-status-text.review { color: var(--attention); font-weight: 500; }
+  .c-spacer { flex: 1; }
+  .c-time { font-size: 11.5px; color: var(--text-faint); white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .c-runner {
+    width: 19px; height: 19px; flex: none; display: inline-flex; align-items: center; justify-content: center;
+    border-radius: 5px; background: color-mix(in srgb, var(--text) 7%, transparent);
+    animation: runner-bob 0.7s ease-in-out infinite alternate;
+  }
+  @keyframes runner-bob { from { transform: translateY(0); } to { transform: translateY(-2px); } }
+  @media (prefers-reduced-motion: reduce) { .c-runner, .pulse-dot { animation: none !important; } }
+
+  /* Model Pill */
+  .c-model {
+    display: inline-flex; align-items: center; gap: 6px; align-self: flex-start; max-width: 100%;
+    padding: 3px 9px 3px 5px; border-radius: 999px;
+    background: color-mix(in srgb, var(--bg) 55%, var(--panel));
+    border: 1px solid var(--border);
+    font-size: 11.5px; color: var(--text-dim); white-space: nowrap; overflow: hidden;
+  }
+  .c-model-icon {
+    width: 16px; height: 16px; border-radius: 50%; flex: none;
+    background: #235347; color: #8ef2d3; font-size: 7px; font-weight: 700;
+    display: grid; place-items: center; font-family: var(--font-mono);
+  }
+  .c-model-icon.claude { background: #5a3222; color: #f6b092; }
+  .c-model-name { color: var(--text); font-weight: 500; overflow: hidden; text-overflow: ellipsis; }
+  .c-model-sub { color: var(--text-faint); font-size: 11px; }
+  .c-model-fast { color: var(--primary); font-weight: 600; font-size: 11px; }
+
+  /* Multi-session capsules */
+  .c-sessions { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+  .c-sess-cap {
+    display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 6px;
+    border-radius: 5px; border: 1px solid var(--border); background: var(--panel-raised); font-size: 10.5px; color: var(--text-dim);
+  }
+  .c-sess-cap.is-run { border-color: color-mix(in srgb, var(--running) 42%, var(--border)); background: color-mix(in srgb, var(--running) 10%, var(--panel)); }
+
+  /* Master Lead Segmented Bar & Aggregate Pills (Exact Match to Screenshot 2) */
+  .lead-seg-bar { display: flex; width: 100%; height: 6px; border-radius: 99px; overflow: hidden; background: var(--chip); gap: 1px; }
+  .lead-seg.done { background: var(--running); }
+  .lead-seg.doing { background: var(--primary); }
+  .lead-seg.blocked { background: var(--failed); }
+  .lead-seg.review { background: var(--attention); }
+  .lead-agg-pills { display: flex; flex-wrap: wrap; gap: 5px; font-family: var(--font-mono); font-size: 11px; }
+  .lead-agg-pill {
+    display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 999px;
+    border: 1px solid var(--border); background: var(--panel-raised); color: var(--text-dim);
+  }
+  .lead-agg-pill strong { color: var(--text); }
+  .lead-agg-pill.doing { border-color: color-mix(in srgb, var(--primary) 42%, var(--border)); color: var(--primary); }
+  .lead-agg-pill.blocked { background: var(--failed-bg); border-color: var(--failed-border); color: var(--failed); font-weight: 600; }
+
+  /* Review Delivery Action Row */
+  .c-delivery {
+    display: flex; align-items: center; justify-content: space-between; gap: 6px;
+    padding-top: 6px; border-top: 1px solid var(--divider); font-size: 12px;
+  }
+  .c-delivery-btn {
+    border: 0; background: none; padding: 0; color: var(--primary-blue); font-weight: 600; font-size: 12px; cursor: pointer;
+  }
+  .c-delivery-btn:hover { text-decoration: underline; }
+
+  /* Footer & Action Row */
+  .c-footer { display: flex; align-items: center; gap: 6px 8px; flex-wrap: wrap; min-height: 22px; }
+  .c-footer-actions {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+    padding-top: 6px; border-top: 1px dashed var(--divider);
+  }
+  .c-meta { font-size: 12px; color: var(--text-faint); white-space: nowrap; }
+  .c-gorilla {
+    flex: none; display: inline-flex; align-items: center; gap: 3px;
+    height: 21px; padding: 0 8px; border-radius: 999px;
+    border: 1px solid var(--gorilla-border); background: var(--gorilla-bg); color: var(--gorilla-text);
+    font-size: 11px; font-weight: 550; line-height: 1; white-space: nowrap; cursor: pointer;
+  }
+  .c-gorilla:hover { background: var(--gorilla-text); color: var(--bg); }
+  .c-unseen-pill {
+    display: inline-flex; align-items: center; gap: 4px; height: 21px; padding: 0 7px; border-radius: 5px;
+    background: var(--attention-bg); color: var(--attention); font-size: 11px; font-weight: 600; white-space: nowrap;
+  }
+  .c-lead-open {
+    border: 0; cursor: pointer; height: 22px; padding: 0 8px; border-radius: 5px;
+    background: color-mix(in srgb, var(--primary) 16%, transparent); color: var(--primary);
+    font-size: 11.5px; font-weight: 600; white-space: nowrap;
+  }
+  .c-lead-open:hover { background: color-mix(in srgb, var(--primary) 26%, transparent); }
+  .c-lead-close {
+    border: 0; background: none; cursor: pointer; padding: 2px 4px; color: var(--text-dim);
+    font-size: 11.5px; font-weight: 500; white-space: nowrap;
+  }
+  .c-lead-close:hover { color: var(--failed); }
+  .c-bot-stack { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; color: var(--text-dim); }
+  .c-bot-stack .bot-ava + .bot-ava { margin-left: -7px; box-shadow: 0 0 0 1.5px var(--panel); }
+
+  /* Extra bottom lines: asks & waitingOn */
+  .c-asks { font-size: 11.5px; color: var(--attention); font-weight: 500; }
+  .c-waiting { font-size: 11.5px; color: var(--text-dim); background: var(--panel-raised); padding: 4px 8px; border-radius: 6px; border: 1px dashed var(--border-strong); }
+
+  .pulse-dot {
+    width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex: none;
+    animation: q-pulse 1.8s ease-in-out infinite;
+  }
+  @keyframes q-pulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: 0.45; transform: scale(0.8); } }
+
+  /* =========================================================
+     VERSION A: Refined Tinted Pill + Action-Row Separation
+     ========================================================= */
+  .qa-chip {
+    --q: var(--queued);
+    margin-left: auto; flex: none;
+    height: 21px; padding: 0 7px; border-radius: 999px;
+    display: inline-flex; align-items: center; gap: 4px;
+    border: 1px solid color-mix(in srgb, var(--q) 36%, transparent);
+    background: color-mix(in srgb, var(--q) 12%, transparent);
+    color: var(--q); font-size: 11px; font-weight: 600; line-height: 1; white-space: nowrap;
+    font-variant-numeric: tabular-nums; cursor: pointer;
+    transition: background 150ms ease, border-color 150ms ease;
+  }
+  .qa-chip[data-state="acquired"] { --q: var(--running-text); }
+  .qa-chip[data-state="offered"]  { --q: var(--offered); }
+  .qa-chip[data-state="queued"]   { --q: var(--queued); }
+  .qa-chip[data-state="failed"]   { --q: var(--failed); background: var(--failed-bg); border-color: var(--failed-border); }
+  .qa-chip:hover { background: color-mix(in srgb, var(--q) 22%, transparent); border-color: var(--q); }
+
+  /* =========================================================
+     VERSION B: Docked Resource Slot (底部独立状态槽)
+     ========================================================= */
+  .amo-card.vb-card { padding-bottom: 0; }
+  .vb-strip {
+    --q: var(--queued);
+    margin: 2px -14px 0;
+    padding: 7px 14px;
+    border: 0; border-top: 1px solid color-mix(in srgb, var(--q) 22%, var(--divider));
+    background: color-mix(in srgb, var(--q) 7%, var(--panel-raised));
+    color: var(--text-dim);
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    width: calc(100% + 28px); text-align: left; cursor: pointer;
+    font-size: 11.5px; line-height: 1.2; font-variant-numeric: tabular-nums;
+    transition: background 150ms ease;
+  }
+  .amo-card.is-unseen.vb-card .vb-strip { margin-left: -12px; width: calc(100% + 26px); padding-left: 12px; }
+  .vb-strip[data-state="acquired"] { --q: var(--running-text); }
+  .vb-strip[data-state="offered"]  { --q: var(--offered); }
+  .vb-strip[data-state="queued"]   { --q: var(--queued); }
+  .vb-strip[data-state="failed"]   { --q: var(--failed); background: color-mix(in srgb, var(--failed) 13%, var(--panel-raised)); border-top-color: var(--failed-border); }
+  .vb-strip:hover { background: color-mix(in srgb, var(--q) 15%, var(--panel-raised)); }
+  .vb-left { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+  .vb-state { color: var(--q); font-weight: 650; white-space: nowrap; }
+  .vb-detail { color: var(--text-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .vb-right { display: inline-flex; align-items: center; gap: 3px; color: var(--text-faint); font-size: 11px; flex: none; }
+  .vb-strip:hover .vb-right { color: var(--q); }
+  .vb-retry { padding: 2px 7px; border-radius: 5px; font-weight: 600; font-size: 11px; background: color-mix(in srgb, var(--failed) 22%, transparent); color: var(--failed); }
+
+  /* =========================================================
+     VERSION C: Status-Row Telemetry (状态行右侧双轨遥测)
+     ========================================================= */
+  .vc-chip {
+    --q: var(--queued);
+    flex: none; height: 20px; padding: 0 7px; border-radius: 6px;
+    display: inline-flex; align-items: center; gap: 4px;
+    border: 1px solid color-mix(in srgb, var(--q) 32%, var(--border));
+    background: color-mix(in srgb, var(--q) 10%, var(--panel-raised));
+    color: var(--q); font-size: 11px; font-weight: 600; line-height: 1; white-space: nowrap;
+    font-variant-numeric: tabular-nums; cursor: pointer;
+    transition: background 150ms ease, border-color 150ms ease;
+  }
+  .vc-chip[data-state="acquired"] { --q: var(--running-text); }
+  .vc-chip[data-state="offered"]  { --q: var(--offered); }
+  .vc-chip[data-state="queued"]   { --q: var(--queued); }
+  .vc-chip[data-state="failed"]   { --q: var(--failed); background: var(--failed-bg); border-color: var(--failed-border); }
+  .vc-chip:hover { background: color-mix(in srgb, var(--q) 20%, var(--panel-raised)); border-color: var(--q); }
+
+  /* =========================================================
+     VERSION D: Adaptive Split Telemetry (自适应双段徽章/紧凑条)
+     ========================================================= */
+  .vd-split {
+    --q: var(--queued);
+    margin-left: auto; flex: none; height: 21px; padding: 0; border-radius: 6px; overflow: hidden;
+    display: inline-flex; align-items: stretch;
+    border: 1px solid color-mix(in srgb, var(--q) 36%, var(--border)); background: transparent; cursor: pointer;
+    font-size: 11px; line-height: 1; white-space: nowrap; font-variant-numeric: tabular-nums;
+  }
+  .vd-split.is-wide { width: 100%; margin-left: 0; height: 24px; justify-content: space-between; background: color-mix(in srgb, var(--q) 6%, var(--panel-raised)); }
+  .vd-split[data-state="acquired"] { --q: var(--running-text); }
+  .vd-split[data-state="offered"]  { --q: var(--offered); }
+  .vd-split[data-state="queued"]   { --q: var(--queued); }
+  .vd-split[data-state="failed"]   { --q: var(--failed); }
+  .vd-k {
+    display: inline-flex; align-items: center; gap: 4px; padding: 0 7px;
+    background: var(--panel-raised); color: var(--text-dim); font-weight: 600;
+    border-right: 1px solid color-mix(in srgb, var(--q) 26%, var(--border));
+  }
+  .vd-v {
+    display: inline-flex; align-items: center; gap: 4px; padding: 0 7px;
+    background: color-mix(in srgb, var(--q) 14%, transparent); color: var(--q); font-weight: 650;
+  }
+  .vd-split.is-wide .vd-v { flex: 1; justify-content: space-between; }
+  .vd-split[data-state="failed"] .vd-v { background: var(--failed-bg); }
+  .vd-split:hover { border-color: var(--q); }
+
+  /* =========================================================
+     VERSION E: Top-Right Header Rail (顶栏右上角融合)
+     ========================================================= */
+  .ve-pill {
+    --q: var(--queued);
+    flex: none; height: 19px; padding: 0 6px; border-radius: 5px;
+    display: inline-flex; align-items: center; gap: 3px;
+    border: 1px solid color-mix(in srgb, var(--q) 30%, transparent);
+    background: color-mix(in srgb, var(--q) 11%, transparent);
+    color: var(--q); font-size: 10.5px; font-weight: 650; line-height: 1; white-space: nowrap;
+    font-variant-numeric: tabular-nums; cursor: pointer;
+    transition: background 150ms ease, border-color 150ms ease;
+  }
+  .ve-pill[data-state="acquired"] { --q: var(--running-text); }
+  .ve-pill[data-state="offered"]  { --q: var(--offered); }
+  .ve-pill[data-state="queued"]   { --q: var(--queued); }
+  .ve-pill[data-state="failed"]   { --q: var(--failed); background: var(--failed-bg); border-color: var(--failed-border); }
+  .ve-pill:hover { background: color-mix(in srgb, var(--q) 22%, transparent); border-color: var(--q); }
+
+  /* === Matrix === */
+  .matrix-wrap { border-radius: 14px; border: 1px solid var(--border); background: var(--panel); overflow: hidden; }
+  .matrix-wrap h2 { margin: 0; padding: 14px 20px; font-size: 14.5px; border-bottom: 1px solid var(--divider); }
+  .matrix-scroll { overflow-x: auto; }
+  table.matrix { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  table.matrix th, table.matrix td { padding: 10px 14px; text-align: left; border-bottom: 1px solid var(--divider); vertical-align: top; }
+  table.matrix th { background: var(--panel-raised); color: var(--text-dim); font-weight: 600; white-space: nowrap; }
+  .sc-hi { color: var(--running-text); font-weight: 700; }
+  .sc-mid { color: var(--attention); font-weight: 700; }
+  .sc-low { color: var(--failed); font-weight: 700; }
+
+  .toast {
+    position: fixed; right: 20px; bottom: 20px; z-index: 100;
+    padding: 10px 14px; border-radius: 10px;
+    background: var(--panel-raised); border: 1px solid var(--border-strong);
+    color: var(--text); font-size: 12.5px; box-shadow: 0 12px 32px rgba(0,0,0,.38);
+    display: flex; align-items: center; gap: 8px; opacity: 0; transform: translateY(8px); pointer-events: none;
+    transition: opacity 180ms ease, transform 180ms ease;
+  }
+  .toast.show { opacity: 1; transform: translateY(0); }
+  .toast-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--primary); }
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand">
+    <div class="brand-mark">UI</div>
+    <div>
+      <h1>AMO Studio 看板卡片 · 全状态矩阵 × 5 版设计方案</h1>
+      <p>覆盖 普通卡 / 总主控叠卡 / 阻塞告警总控 / 右上角机器人卡 / 待审阅未查看 / 值守多会话 / 远程前置依赖 / 极度拥挤 8 类真实卡片</p>
+    </div>
+  </div>
+  <div class="controls">
+    <div class="seg-group">
+      <button type="button" class="seg-btn active" data-set-theme="dark">深色模式</button>
+      <button type="button" class="seg-btn" data-set-theme="light">浅色模式</button>
+    </div>
+    <div class="seg-group">
+      <button type="button" class="seg-btn active" data-set-width="normal">标准列宽 (330px)</button>
+      <button type="button" class="seg-btn" data-set-width="narrow">窄列压测 (260px)</button>
+    </div>
+    <div class="seg-group">
+      <button type="button" class="seg-btn active" data-set-act="test">实测</button>
+      <button type="button" class="seg-btn" data-set-act="build">构建</button>
+      <button type="button" class="seg-btn" data-set-act="resource">资源</button>
+    </div>
+    <div class="seg-group">
+      <button type="button" class="seg-btn active" data-set-sel="0">默认态</button>
+      <button type="button" class="seg-btn" data-set-sel="1">选中态</button>
+    </div>
+  </div>
+</header>
+
+<main class="page">
+
+  <section class="inventory">
+    <h2>为什么不能只看单张卡？AMO 卡片真实冲突点盘点 <span class="inv-tag">全状态约束</span></h2>
+    <div class="inv-grid">
+      <div class="inv-item"><strong>1. 总主控叠卡（is-root-lead）</strong>已有左侧 3px 青/红边条 + 底部叠卡 + 进度条 + 聚合胶囊 + 底栏「打开指挥舱 →」「结束任务」，底栏空间基本占满。</div>
+      <div class="inv-item"><strong>2. 右上角/底栏机器人（team）</strong>既有负责机器人头像+名字+⚡，又有协作机器人叠头像，极易和右上角/底栏的队列标签打架。</div>
+      <div class="inv-item"><strong>3. 待审阅「未查看」（review-unseen）</strong>已占用左侧 3px 橙色边条 + 上方「验收交付」+ 底栏「● 未查看」，任何左侧色带方案都会与之冲突。</div>
+      <div class="inv-item"><strong>4. 多维度叠加态</strong>值守徽章、多会话胶囊、远程虚线框、待决策/留言行、等待前置行、猩球原单与多队列 `+1` 可能同时出现。</div>
+    </div>
+  </section>
+
+  <nav class="v-nav">
+    <a href="#long-bot-compare" style="border-color:var(--primary-blue);color:var(--text)">长机器人名 4 方案对比 <span class="tag-rec">新</span></a>
+    <a href="#ver-a">方案 A · 底栏微胶囊 + 动作分层</a>
+    <a href="#ver-b">方案 B · 底部独立状态槽 <span class="tag-rec">全状态最稳</span></a>
+    <a href="#ver-c">方案 C · 状态行右侧双轨遥测</a>
+    <a href="#ver-d">方案 D · 自适应双段徽章/紧凑条 <span class="tag-rec">工程辨识高</span></a>
+    <a href="#ver-e">方案 E · 顶栏右上角融合（与机器人协同）</a>
+    <a href="#matrix">8 状态冲突矩阵评估</a>
+  </nav>
+
+  <section id="long-bot-compare" class="compare-block"></section>
+
+  <div id="versions-root" style="display:flex;flex-direction:column;gap:26px;"></div>
+
+  <section id="matrix" class="matrix-wrap">
+    <h2>5 版方案在 8 类真实卡片状态下的冲突与合理性评估</h2>
+    <div class="matrix-scroll">
+      <table class="matrix">
+        <thead>
+          <tr>
+            <th>方案</th>
+            <th>普通卡 + 猩球</th>
+            <th>总主控叠卡（含指挥舱+结束）</th>
+            <th>右上角机器人 + 唤醒倒计时</th>
+            <th>待审阅「未查看」+ 验收交付</th>
+            <th>值守多会话 + 待决策 + 多队列</th>
+            <th>远程离线 + 前置依赖</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>A · 底栏微胶囊 + 动作分层</strong></td>
+            <td><span class="sc-hi">极佳</span> · 与猩球 21px 等高齐平</td>
+            <td><span class="sc-hi">良好</span> · 动作行下沉后不与「打开指挥舱」抢位</td>
+            <td><span class="sc-hi">极佳</span> · 右上角归机器人，底栏归队列，上下分离</td>
+            <td><span class="sc-mid">中等</span> · 底栏有「未查看」+ 队列，窄列易折行</td>
+            <td><span class="sc-mid">中等</span> · 底栏元素多时折行右对齐</td>
+            <td><span class="sc-hi">极佳</span> · 与底部等待前置区清晰隔离</td>
+          </tr>
+          <tr>
+            <td><strong>B · 底部独立状态槽（推荐）</strong></td>
+            <td><span class="sc-hi">极佳</span> · 附带「已用 4 分」，不挤底栏</td>
+            <td><span class="sc-hi">极佳</span> · 紧贴主卡底边（叠卡在其下），完全不碰指挥舱按钮</td>
+            <td><span class="sc-hi">极佳</span> · 右上角机器人与底部状态槽零冲突，倒计时空间最充裕</td>
+            <td><span class="sc-hi">极佳</span> · 不碰左侧橙条，不碰「未查看」与「验收交付」</td>
+            <td><span class="sc-hi">极佳</span> · 多队列 `+1` 与多会话、待决策层次分明</td>
+            <td><span class="sc-hi">极佳</span> · 异常态直接出「重试」按钮，热区最大</td>
+          </tr>
+          <tr>
+            <td><strong>C · 状态行右侧双轨遥测</strong></td>
+            <td><span class="sc-hi">良好</span> · 上半区一眼看完运行态与实测态</td>
+            <td><span class="sc-mid">中等</span> · 「推进中·2张进行中」较长，窄列会挤占队列空间</td>
+            <td><span class="sc-hi">良好</span> · 顶行给机器人，第二行给队列，互不遮挡</td>
+            <td><span class="sc-hi">极佳</span> · 彻底释放底栏给「未查看」</td>
+            <td><span class="sc-mid">中等</span> · 多会话汇总文案长时（运行中 2 · 等待 1）空间偏紧</td>
+            <td><span class="sc-hi">极佳</span> · 异常置顶，辨识快</td>
+          </tr>
+          <tr>
+            <td><strong>D · 自适应双段徽章/紧凑条</strong></td>
+            <td><span class="sc-hi">极佳</span> · `实测 \| 进行中` 强工程质感</td>
+            <td><span class="sc-hi">极佳</span> · 总控卡自动切为通宽双段条，彻底避免挤底栏</td>
+            <td><span class="sc-hi">极佳</span> · 拥挤卡自动通宽，倒计时清晰不折行</td>
+            <td><span class="sc-hi">极佳</span> · 与「未查看」分层展示，无拥挤</td>
+            <td><span class="sc-hi">极佳</span> · 混排「实测/构建/资源」时区分度第一</td>
+            <td><span class="sc-hi">极佳</span> · 左灰右红异常条一眼识别</td>
+          </tr>
+          <tr>
+            <td><strong>E · 顶栏右上角融合</strong></td>
+            <td><span class="sc-hi">良好</span> · 顶行右上角很轻盈，底栏零负担</td>
+            <td><span class="sc-hi">极佳</span> · 与总主控底栏按钮完全隔离，左青边条零冲突</td>
+            <td><span class="sc-low">偏紧</span> · 若同时有「专题›项目」+「右上角机器人」+「唤醒倒计时」，顶栏 260px 窄列会很挤</td>
+            <td><span class="sc-hi">极佳</span> · 彻底避开左侧橙边条与底栏「未查看」</td>
+            <td><span class="sc-hi">良好</span> · 上下彻底解耦</td>
+            <td><span class="sc-mid">中等</span> · 远程徽章 + 机器名 + 异常胶囊在窄列易截断机器名</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+</main>
+
+<div id="toast" class="toast"><span class="toast-dot"></span><span id="toast-text"></span></div>
+
+<script>
+const ICONS = {
+  zap: `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>`,
+  hourglass: `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 22h14"/><path d="M5 2h14"/><path d="M17 22v-4.172a2 2 0 0 0-.586-1.414L12 12l-4.414 4.414A2 2 0 0 0 7 17.828V22"/><path d="M7 2v4.172a2 2 0 0 0 .586 1.414L12 12l4.414-4.414A2 2 0 0 0 17 6.172V2"/></svg>`,
+  alert: `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg>`,
+  chev: `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>`,
+  runner: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="7" r="3"/><path d="M5 21v-2a5 5 0 0 1 10 0v2"/><path d="M16 11l3-2"/></svg>`
+};
+
+const ACT_MAP = {
+  test: { name: "实测", running: "实测中" },
+  build: { name: "构建", running: "构建中" },
+  resource: { name: "资源", running: "使用中" },
+};
+
+let state = { theme: "dark", width: "normal", act: "test", selected: false, countdown: 42 };
+
+// 8 Real Comprehensive AMO Studio TaskCard States
+const SCENARIOS = [
+  {
+    id: "normal-acquired",
+    label: "1. 普通执行卡 + 猩球原单（截图 1）",
+    sub: "实测中",
+    title: "棋盘上点击钞票，体力收取ui",
+    statusTone: "running", statusText: "运行中", runner: true, time: "4 分钟前",
+    model: { icon: "Dxx", cls: "", name: "Dxx_Codex GPT-6.3-Astra", sub: "思考 高", fast: "默认" },
+    meta: "1 个会话", gorilla: "#43",
+    q: { state: "acquired", elapsed: "已用 4 分", count: 1 }
+  },
+  {
+    id: "root-lead-doing",
+    label: "2. 总主控叠卡 + 指挥舱（截图 2）",
+    sub: "左青边 + 叠卡 + 实测中",
+    isRootLead: true,
+    leadBadge: "总主控",
+    title: "协作·修复发布脚本，提交推送后重新发版",
+    statusTone: "lead-doing", statusText: "推进中 · 2 张进行中", time: "20 小时前",
+    model: { icon: "Dxx", cls: "", name: "Dxx_Codex GPT-6.3-Astra", sub: "思考 高", fast: "⚡开" },
+    leadSegs: [{ cls: "done", pct: 60 }, { cls: "doing", pct: 40 }],
+    leadPills: [{ text: "<strong>3/5</strong> 执行卡已完成", cls: "" }, { text: "● 2 运行中", cls: "doing" }],
+    meta: "挂靠 5 张执行卡", leadActions: true,
+    q: { state: "acquired", elapsed: "已用 12 分", count: 1 }
+  },
+  {
+    id: "root-lead-blocked",
+    label: "3. 总主控阻塞告警 + 排队异常",
+    sub: "左红边 + 异常重试",
+    isRootLead: true, hasAlert: true,
+    leadBadge: "总主控",
+    title: "商店礼包改版与支付回调联调",
+    statusTone: "lead-blocked", statusText: "1 张阻塞 · 需处理", time: "38 分钟前",
+    model: { icon: "Cl", cls: "claude", name: "Claude Opus 4.6", sub: "思考 高" },
+    leadSegs: [{ cls: "done", pct: 40 }, { cls: "blocked", pct: 20 }, { cls: "doing", pct: 40 }],
+    leadPills: [{ text: "<strong>2/5</strong> 已完成", cls: "" }, { text: "● 1 阻塞", cls: "blocked" }, { text: "2 运行中", cls: "doing" }],
+    meta: "挂靠 5 张执行卡", leadActions: true,
+    q: { state: "failed", reason: "Unity 锁超时", count: 1 }
+  },
+  {
+    id: "bot-offered",
+    label: "4. 右上角机器人 + 协作叠头像 + 唤醒中",
+    sub: "含倒计时 00:42",
+    where: { topic: "合成主循环", proj: "Gorilla" },
+    topBot: { name: "小猩QA", ava: "Q" },
+    title: "家园建筑升级引导流回放验证",
+    statusTone: "running", statusText: "运行中", runner: true, time: "1 分钟前",
+    model: { icon: "Cl", cls: "claude", name: "Claude Sonnet 4.6", sub: "思考 中" },
+    meta: "1 个会话", gorilla: "#51", collabBots: true,
+    q: { state: "offered", count: 1 }
+  },
+  {
+    id: "review-unseen",
+    label: "5. 待审阅「未查看」+ 验收交付 + 排队",
+    sub: "左橙边 + 排队第 2 位",
+    isUnseen: true,
+    title: "主城昼夜光影切换与粒子合批优化",
+    statusTone: "review", statusText: "待审阅", time: "15 分钟前",
+    model: { icon: "Dxx", cls: "", name: "Dxx_Codex GPT-6.3-Astra", sub: "思考 高" },
+    delivery: "验收交付",
+    meta: "1 个会话 · 清单 4/4", unseenPill: true,
+    q: { state: "queued", pos: 2, elapsed: "已等 6 分", count: 1 }
+  },
+  {
+    id: "duty-multi-asks",
+    label: "6. 值守 + 多会话 + 待决策 + 多队列 +1",
+    sub: "高频高密状态",
+    duty: true,
+    title: "背包道具批量合成性能回归",
+    statusTone: "running", statusText: "运行中 2 · 等待 1", runner: true, time: "9 分钟前",
+    multi: true,
+    meta: "3 个会话 · 1 分支", gorilla: "#48",
+    asks: "2 个待决策 · 3 条留言",
+    q: { state: "acquired", elapsed: "已用 8 分", count: 2 }
+  },
+  {
+    id: "remote-waiting",
+    label: "7. 远程机器（离线虚线）+ 前置依赖",
+    sub: "远程 + 等待前置 + 异常",
+    isRemoteOff: true,
+    remote: "在 Mac-Mini 上（离线）",
+    title: "iOS 真机热更包体积基线对比",
+    statusTone: "idle", statusText: "等待前置", time: "2 小时前",
+    model: { icon: "Cl", cls: "claude", name: "Claude Sonnet 4.6", sub: "思考 低" },
+    meta: "1 个会话",
+    waitingOn: "等待前置：构建管线升级、资源分包",
+    q: { state: "failed", reason: "远端断开", count: 1 }
+  },
+  {
+    id: "mega-crowded",
+    label: "8. 极限堆满压测（全要素齐聚）",
+    sub: "归属+机器人+猩球+多队列",
+    where: { topic: "发版验收", proj: "AmoStudio" },
+    topBot: { name: "发布Bot", ava: "发" },
+    leadBadge: "主控",
+    title: "全量 E2E 验收回归与独立包签名校验",
+    statusTone: "running", statusText: "运行中", runner: true, time: "刚刚",
+    model: { icon: "Dxx", cls: "", name: "Dxx_Codex GPT-6.3-Astra", sub: "思考 高", fast: "⚡开" },
+    meta: "2 个会话 · 1 分支", gorilla: "#62", collabBots: true,
+    q: { state: "offered", count: 2 }
+  }
+];
+
+const VERSIONS = [
+  {
+    id: "ver-a", letter: "A", name: "底栏微胶囊 + 动作行自动分层（Refined Pill & Action Split）", badge: "改动最小", rec: false,
+    desc: "普通卡保持底栏右侧 21px 微胶囊（与猩球齐平）；当卡片是「总主控」带「打开指挥舱 / 结束任务」时，将元数据+队列胶囊留在第一行，操作按钮独立为虚线分隔的底行，避免 4 组按钮挤成一团。",
+    pros: ["不改普通卡高度，修复 CSS 优先级后立即可用", "总主控的操作按钮分层后，与队列状态互不抢位"],
+    cons: ["待审阅「未查看」或极限拥挤卡在 260px 窄列仍会折行"]
+  },
+  {
+    id: "ver-b", letter: "B", name: "底部独立状态槽（Docked Resource Slot）", badge: "推荐 · 全状态最稳", rec: true,
+    desc: "无论普通卡、总主控叠卡、右上角机器人卡还是待审阅未查看卡，资源队列永远独占卡片最底部的独立微通栏（总主控卡位于主卡底边、叠卡层之上）。彻底与左侧边条、右上角机器人、指挥舱按钮零冲突。",
+    pros: ["8 种真实卡片 × 260px 窄列全部零挤压、零冲突", "能完整展示耗时、倒计时与异常原因，点击热区最清晰"],
+    cons: ["有队列的卡片增加 ~30px 高度（看板中通常仅少数卡处于队列中）"]
+  },
+  {
+    id: "ver-c", letter: "C", name: "状态行右侧双轨遥测（Status-Row Telemetry）", badge: "上区集中扫视", rec: false,
+    desc: "把队列状态固定在第二行（运行状态行）右侧，时间移至底栏右侧。顶栏给归属/右上角机器人，第二行集中展示「运行态 + 队列态」，底栏专注元数据与操作按钮。",
+    pros: ["彻底解放总主控底栏和待审阅「未查看」底栏", "扫视上半区就能同时掌握运行状态与资源占用"],
+    cons: ["总主控「推进中 · 2 张进行中」或多会话汇总文案长时，窄列会较挤"]
+  },
+  {
+    id: "ver-d", letter: "D", name: "自适应双段徽章 / 紧凑条（Adaptive Split Telemetry）", badge: "推荐 · 工程辨识高", rec: true,
+    desc: "采用 `实测 | 进行中` 双段结构：简单卡片内嵌在底栏右侧保持紧凑；遇到「总主控 / 待审阅 / 拥挤多要素卡」时自动伸展为独立通宽双段条，兼具省空间与高承载力。",
+    pros: ["同看板混排实测/构建/资源多类队列时辨识度第一", "简单卡不增高、复杂总控卡不拥挤，两全其美"],
+    cons: ["存在紧凑/通宽两种形态，视觉节奏略不如方案 B 统一"]
+  },
+  {
+    id: "ver-e", letter: "E", name: "顶栏右上角融合（Top-Header Meta Rail）", badge: "底栏零负担", rec: false,
+    desc: "将队列状态作为极简角标放进卡片最右上角（与归属行 / 远程标识 / 右上角机器人同行；无顶栏时与标题顶对齐）。完全避开左侧 3px 边条与复杂的底栏按钮区。",
+    pros: ["总主控底栏、待审阅未查看、底部等待前置全部零干扰", "异常态置顶在最右上角，扫列时一眼可见"],
+    cons: ["若同时存在「专题›项目」+「右上角机器人」+「唤醒倒计时」，260px 窄列顶栏会很拥挤"]
+  }
+];
+
+function fmtCountdown(sec) {
+  return `${String(Math.floor(sec / 60)).padStart(2, "0")}:${String(sec % 60).padStart(2, "0")}`;
+}
+function qIcon(s) {
+  if (s === "acquired") return `<span class="pulse-dot"></span>`;
+  if (s === "offered") return ICONS.zap;
+  if (s === "queued") return ICONS.hourglass;
+  return ICONS.alert;
+}
+function qShort(q, act) {
+  const a = ACT_MAP[act];
+  if (q.state === "acquired") return a.running;
+  if (q.state === "offered") return `唤醒中 ${fmtCountdown(state.countdown)}`;
+  if (q.state === "queued") return `第 ${q.pos} 位`;
+  return "排队异常";
+}
+function qFull(q, act) {
+  const a = ACT_MAP[act];
+  if (q.state === "acquired") return { h: a.running, d: q.elapsed || "运行中" };
+  if (q.state === "offered") return { h: "唤醒中", d: `剩余 ${fmtCountdown(state.countdown)}` };
+  if (q.state === "queued") return { h: `排队第 ${q.pos} 位`, d: q.elapsed || "等待中" };
+  return { h: `${a.name}排队异常`, d: q.reason || "需处理" };
+}
+function qSplitVal(q) {
+  if (q.state === "acquired") return "进行中";
+  if (q.state === "offered") return fmtCountdown(state.countdown);
+  if (q.state === "queued") return `#${q.pos}`;
+  return "异常";
+}
+
+function renderQueue(verId, sc) {
+  const q = sc.q;
+  const act = state.act;
+  const more = q.count > 1 ? ` +${q.count - 1}` : "";
+  const click = `onclick="event.stopPropagation();ping('${verId.toUpperCase()} · 打开队列详情：${sc.title}（${qShort(q, act)}${more}）')"`;
+
+  if (verId === "ver-a") {
+    return `<button type="button" class="qa-chip" data-state="${q.state}" ${click}>${qIcon(q.state)}<span>${qShort(q, act)}${more}</span>${ICONS.chev}</button>`;
+  }
+  if (verId === "ver-b") {
+    const f = qFull(q, act);
+    return `<button type="button" class="vb-strip" data-state="${q.state}" ${click}>
+      <span class="vb-left"><span style="color:var(--q);display:inline-flex">${qIcon(q.state)}</span><span class="vb-state">${f.h}${more}</span><span class="vb-detail">· ${f.d}</span></span>
+      <span class="vb-right">${q.state === "failed" ? `<span class="vb-retry">重试</span>` : `<span>队列</span>${ICONS.chev}`}</span>
+    </button>`;
+  }
+  if (verId === "ver-c") {
+    const compact = q.state === "offered" ? fmtCountdown(state.countdown) : q.state === "queued" ? `排队 #${q.pos}` : qShort(q, act);
+    return `<button type="button" class="vc-chip" data-state="${q.state}" ${click}>${qIcon(q.state)}<span>${compact}${more}</span></button>`;
+  }
+  if (verId === "ver-d") {
+    const a = ACT_MAP[act];
+    const isComplex = !!(sc.isRootLead || sc.isUnseen || sc.collabBots || sc.waitingOn);
+    if (isComplex) {
+      const f = qFull(q, act);
+      return `<button type="button" class="vd-split is-wide" data-state="${q.state}" ${click}>
+        <span class="vd-k">${a.name}队列</span>
+        <span class="vd-v">
+          <span style="display:inline-flex;align-items:center;gap:5px">${qIcon(q.state)}<span>${q.state === "offered" ? "唤醒中" : qSplitVal(q)}${more}</span><span style="font-weight:400;opacity:.8">· ${f.d}</span></span>
+          ${q.state === "failed" ? `<span style="font-size:10.5px;text-decoration:underline">重试</span>` : ICONS.chev}
+        </span>
+      </button>`;
+    }
+    return `<button type="button" class="vd-split" data-state="${q.state}" ${click}><span class="vd-k">${a.name}</span><span class="vd-v">${qIcon(q.state)}<span>${qSplitVal(q)}${more}</span></span></button>`;
+  }
+  if (verId === "ver-e") {
+    const compact = q.state === "offered" ? fmtCountdown(state.countdown) : q.state === "queued" ? `#${q.pos}` : qShort(q, act);
+    return `<button type="button" class="ve-pill" data-state="${q.state}" ${click}>${qIcon(q.state)}<span>${compact}${more}</span></button>`;
+  }
+  return "";
+}
+
+function renderCard(verId, sc) {
+  const classes = [
+    "amo-card",
+    state.selected ? "is-selected" : "",
+    sc.isRootLead ? "is-root-lead" : "",
+    sc.hasAlert ? "has-alert" : "",
+    sc.isUnseen ? "is-unseen" : "",
+    sc.isRemoteOff ? "is-remote-off" : "",
+    verId === "ver-b" ? "vb-card" : ""
+  ].filter(Boolean).join(" ");
+
+  const hasTopLeft = !!(sc.where || sc.remote);
+  const hasTopRight = !!(sc.topBot || verId === "ver-e");
+  const topRowHtml = (hasTopLeft || hasTopRight) ? `
+    <div class="c-top-row">
+      ${sc.where ? `<span class="c-where"><span class="c-where-topic">${sc.where.topic}</span><span class="c-where-sep">›</span><span class="c-where-proj">${sc.where.proj}</span></span>` : ""}
+      ${sc.remote ? `<span class="c-where"><span class="c-remote-badge">远程</span><span>${sc.remote}</span></span>` : ""}
+      <span class="c-top-right">
+        ${sc.topBot ? `<span class="c-top-bot" title="负责机器人：${sc.topBot.name}"><span class="bot-ava">${sc.topBot.ava}</span><span>${sc.topBot.name}</span><span class="bot-role-ico">${ICONS.zap}</span></span>` : ""}
+        ${verId === "ver-e" ? renderQueue("ver-e", sc) : ""}
+      </span>
+    </div>` : "";
+
+  const statusRight = verId === "ver-c" ? renderQueue("ver-c", sc) : `<span class="c-time">${sc.time}</span>`;
+
+  const modelHtml = sc.model ? `
+    <div class="c-model">
+      <span class="c-model-icon ${sc.model.cls}">${sc.model.icon}</span>
+      <span class="c-model-name">${sc.model.name}</span>
+      <span class="c-model-sub">${sc.model.sub}</span>
+      ${sc.model.fast ? `<span class="c-model-fast">${sc.model.fast}</span>` : ""}
+    </div>` : "";
+
+  const multiHtml = sc.multi ? `
+    <div class="c-sessions">
+      <span class="c-sess-cap is-run"><span class="c-dot running" style="width:5px;height:5px"></span>Codex</span>
+      <span class="c-sess-cap is-run"><span class="c-dot running" style="width:5px;height:5px"></span>Claude</span>
+      <span class="c-sess-cap"><span class="c-dot idle" style="width:5px;height:5px"></span>DeepSeek</span>
+    </div>` : "";
+
+  const leadBodyHtml = sc.leadSegs ? `
+    <div class="lead-seg-bar">${sc.leadSegs.map(s => `<span class="lead-seg ${s.cls}" style="width:${s.pct}%"></span>`).join("")}</div>
+    <div class="lead-agg-pills">${sc.leadPills.map(p => `<span class="lead-agg-pill ${p.cls}">${p.text}</span>`).join("")}</div>` : "";
+
+  const deliveryHtml = sc.delivery ? `
+    <div class="c-delivery">
+      <button type="button" class="c-delivery-btn" onclick="event.stopPropagation();ping('打开验收交付弹窗')">${sc.delivery}</button>
+      <span class="c-time">待验收</span>
+    </div>` : "";
+
+  const isDComplex = verId === "ver-d" && !!(sc.isRootLead || sc.isUnseen || sc.collabBots || sc.waitingOn);
+  const inlineQueueInFooter = (verId === "ver-a") || (verId === "ver-d" && !isDComplex);
+  const splitLeadActions = sc.leadActions && verId === "ver-a";
+
+  const footerHtml = `
+    <div class="c-footer">
+      <span class="c-meta">${sc.meta}</span>
+      ${sc.unseenPill ? `<span class="c-unseen-pill"><span class="c-dot review" style="width:5px;height:5px"></span>未查看</span>` : ""}
+      ${sc.gorilla ? `<button type="button" class="c-gorilla" onclick="event.stopPropagation();ping('打开猩球 ${sc.gorilla}')">猩球 ${sc.gorilla} ↗</button>` : ""}
+      ${sc.collabBots ? `<span class="c-bot-stack" title="协作机器人"><span class="bot-ava b2">M</span><span class="bot-ava b3">K</span></span>` : ""}
+      ${sc.leadActions && !splitLeadActions ? `
+        <span class="c-spacer"></span>
+        <button type="button" class="c-lead-open" onclick="event.stopPropagation();ping('打开总主控指挥舱')">打开指挥舱 →</button>
+        <button type="button" class="c-lead-close" onclick="event.stopPropagation();ping('结束总主控任务')">结束任务</button>
+      ` : ""}
+      ${verId === "ver-c" && !sc.leadActions ? `<span class="c-spacer"></span><span class="c-time">${sc.time}</span>` : ""}
+      ${inlineQueueInFooter ? renderQueue(verId, sc) : ""}
+    </div>
+    ${splitLeadActions ? `
+      <div class="c-footer-actions">
+        <button type="button" class="c-lead-open" onclick="event.stopPropagation();ping('打开总主控指挥舱')">打开指挥舱 →</button>
+        <button type="button" class="c-lead-close" onclick="event.stopPropagation();ping('结束总主控任务')">结束任务</button>
+      </div>` : ""}
+    ${isDComplex ? renderQueue("ver-d", sc) : ""}
+  `;
+
+  const cardInner = `
+    <div class="${classes}" onclick="ping('打开任务：${sc.title}')">
+      ${topRowHtml}
+      <div class="c-title-row">
+        <h4 class="c-title">
+          ${sc.leadBadge ? `<span class="lead-badge">${sc.leadBadge}</span>` : ""}
+          ${sc.duty ? `<span class="duty-chip">值守</span>` : ""}
+          ${sc.title}
+        </h4>
+      </div>
+      <div class="c-status">
+        <span class="c-dot ${sc.statusTone}"></span>
+        <span class="c-status-text ${sc.statusTone}">${sc.statusText}</span>
+        ${sc.runner ? `<span class="c-runner">${ICONS.runner}</span>` : ""}
+        <span class="c-spacer"></span>
+        ${statusRight}
+      </div>
+      ${modelHtml}
+      ${multiHtml}
+      ${leadBodyHtml}
+      ${deliveryHtml}
+      ${footerHtml}
+      ${sc.asks ? `<div class="c-asks">${sc.asks}</div>` : ""}
+      ${sc.waitingOn ? `<div class="c-waiting">${sc.waitingOn}</div>` : ""}
+      ${verId === "ver-b" ? renderQueue("ver-b", sc) : ""}
+    </div>
+  `;
+
+  const wrapped = sc.isRootLead
+    ? `<div class="lead-deck-wrap${sc.hasAlert ? " has-alert" : ""}">${cardInner}</div>`
+    : cardInner;
+
+  return `
+    <div class="scenario-cell">
+      <div class="scenario-label"><span>${sc.label}</span><span class="scenario-sub">${sc.sub}</span></div>
+      ${wrapped}
+    </div>
+  `;
+}
+
+function renderLongBotCompare() {
+  const root = document.getElementById("long-bot-compare");
+  const isNarrow = state.width === "narrow";
+  const colW = isNarrow ? "260px" : "300px";
+  const sel = state.selected ? " is-selected" : "";
+  const act = state.act;
+  const longName = "猩球客户端自动化验收机器人";
+  const t = fmtCountdown(state.countdown);
+  const runTxt = ACT_MAP[act].running;
+  const actName = ACT_MAP[act].name;
+
+  const cols = [
+    {
+      title: "E1 · 顶栏硬截断共存",
+      badge: "挤占明显", badgeCls: "sc-low",
+      note: "归属 + 长机器人名 + 队列同挤顶栏，机器人名被压到 3~4 字",
+      cards: [
+        `
+        <div class="amo-card${sel}">
+          <div class="c-top-row">
+            <span class="c-where"><span class="c-where-topic">合成主循环</span><span class="c-where-sep">›</span><span class="c-where-proj">Gorilla</span></span>
+            <span class="c-top-right">
+              <span class="c-top-bot trunc" title="${longName}"><span class="bot-ava">猩</span><span class="bot-name">${longName}</span><span class="bot-role-ico">${ICONS.zap}</span></span>
+              <button type="button" class="ve-pill" data-state="offered">${ICONS.zap}<span>${t}</span></button>
+            </span>
+          </div>
+          <h4 class="c-title">家园建筑升级引导流回放验证</h4>
+          <div class="c-status"><span class="c-dot running"></span><span class="c-status-text running">运行中</span><span class="c-runner">${ICONS.runner}</span><span class="c-spacer"></span><span class="c-time">1 分钟前</span></div>
+          <div class="c-model"><span class="c-model-icon claude">Cl</span><span class="c-model-name">Claude Sonnet 4.6</span><span class="c-model-sub">思考 中</span></div>
+          <div class="c-footer"><span class="c-meta">1 个会话</span><button type="button" class="c-gorilla">猩球 #51 ↗</button></div>
+        </div>`,
+        `
+        <div class="lead-deck-wrap"><div class="amo-card is-root-lead${sel}">
+          <div class="c-top-row">
+            <span class="c-where"><span class="c-where-topic">发版验收</span><span class="c-where-sep">›</span><span class="c-where-proj">AmoStudio</span></span>
+            <span class="c-top-right">
+              <span class="c-top-bot trunc" title="${longName}"><span class="bot-ava">猩</span><span class="bot-name">${longName}</span><span class="bot-role-ico">${ICONS.zap}</span></span>
+              <button type="button" class="ve-pill" data-state="acquired"><span class="pulse-dot"></span><span>${runTxt}</span></button>
+            </span>
+          </div>
+          <h4 class="c-title"><span class="lead-badge">总主控</span>协作·修复发布脚本，提交推送后重新发版</h4>
+          <div class="c-status"><span class="c-dot lead-doing"></span><span class="c-status-text lead-doing">推进中 · 2 张进行中</span><span class="c-spacer"></span><span class="c-time">20 小时前</span></div>
+          <div class="lead-seg-bar"><span class="lead-seg done" style="width:60%"></span><span class="lead-seg doing" style="width:40%"></span></div>
+          <div class="c-footer"><span class="c-meta">挂靠 5 张执行卡</span><span class="c-spacer"></span><button type="button" class="c-lead-open">打开指挥舱 →</button><button type="button" class="c-lead-close">结束任务</button></div>
+        </div></div>`
+      ]
+    },
+    {
+      title: "E2 · 改良版 E（动静分离）",
+      badge: "推荐 · 最清爽", badgeCls: "sc-hi",
+      note: "顶栏右上角专属于队列，长机器人名留底栏（max-width 11em 完整可读）",
+      cards: [
+        `
+        <div class="amo-card${sel}">
+          <div class="c-top-row">
+            <span class="c-where"><span class="c-where-topic">合成主循环</span><span class="c-where-sep">›</span><span class="c-where-proj">Gorilla</span></span>
+            <span class="c-top-right">
+              <button type="button" class="ve-pill" data-state="offered">${ICONS.zap}<span>唤醒中 ${t}</span></button>
+            </span>
+          </div>
+          <h4 class="c-title">家园建筑升级引导流回放验证</h4>
+          <div class="c-status"><span class="c-dot running"></span><span class="c-status-text running">运行中</span><span class="c-runner">${ICONS.runner}</span><span class="c-spacer"></span><span class="c-time">1 分钟前</span></div>
+          <div class="c-model"><span class="c-model-icon claude">Cl</span><span class="c-model-name">Claude Sonnet 4.6</span><span class="c-model-sub">思考 中</span></div>
+          <div class="c-footer">
+            <span class="c-meta">1 个会话</span>
+            <button type="button" class="c-gorilla">猩球 #51 ↗</button>
+            <span class="c-foot-bot" title="${longName}"><span class="bot-ava">猩</span><span class="bot-name">${longName}</span><span class="bot-role-ico">${ICONS.zap}</span></span>
+          </div>
+        </div>`,
+        `
+        <div class="lead-deck-wrap"><div class="amo-card is-root-lead${sel}">
+          <div class="c-top-row">
+            <span class="c-where"><span class="c-where-topic">发版验收</span><span class="c-where-sep">›</span><span class="c-where-proj">AmoStudio</span></span>
+            <span class="c-top-right">
+              <button type="button" class="ve-pill" data-state="acquired"><span class="pulse-dot"></span><span>${runTxt}</span></button>
+            </span>
+          </div>
+          <h4 class="c-title"><span class="lead-badge">总主控</span>协作·修复发布脚本，提交推送后重新发版</h4>
+          <div class="c-status"><span class="c-dot lead-doing"></span><span class="c-status-text lead-doing">推进中 · 2 张进行中</span><span class="c-spacer"></span><span class="c-time">20 小时前</span></div>
+          <div class="lead-seg-bar"><span class="lead-seg done" style="width:60%"></span><span class="lead-seg doing" style="width:40%"></span></div>
+          <div class="c-footer">
+            <span class="c-foot-bot" title="${longName}"><span class="bot-ava">猩</span><span class="bot-name">${longName}</span><span class="bot-role-ico">${ICONS.zap}</span></span>
+            <span class="c-spacer"></span>
+            <button type="button" class="c-lead-open">打开指挥舱 →</button>
+            <button type="button" class="c-lead-close">结束任务</button>
+          </div>
+        </div></div>`
+      ]
+    },
+    {
+      title: "B · 底部独立状态槽",
+      badge: "推荐 · 零冲突", badgeCls: "sc-hi",
+      note: "长机器人名放右上角也有宽裕空间，队列独占最底部通栏",
+      cards: [
+        `
+        <div class="amo-card vb-card${sel}">
+          <div class="c-top-row">
+            <span class="c-where"><span class="c-where-topic">合成主循环</span><span class="c-where-sep">›</span><span class="c-where-proj">Gorilla</span></span>
+            <span class="c-top-right">
+              <span class="c-foot-bot" title="${longName}"><span class="bot-ava">猩</span><span class="bot-name">${longName}</span><span class="bot-role-ico">${ICONS.zap}</span></span>
+            </span>
+          </div>
+          <h4 class="c-title">家园建筑升级引导流回放验证</h4>
+          <div class="c-status"><span class="c-dot running"></span><span class="c-status-text running">运行中</span><span class="c-runner">${ICONS.runner}</span><span class="c-spacer"></span><span class="c-time">1 分钟前</span></div>
+          <div class="c-model"><span class="c-model-icon claude">Cl</span><span class="c-model-name">Claude Sonnet 4.6</span><span class="c-model-sub">思考 中</span></div>
+          <div class="c-footer"><span class="c-meta">1 个会话</span><button type="button" class="c-gorilla">猩球 #51 ↗</button></div>
+          <button type="button" class="vb-strip" data-state="offered"><span class="vb-left"><span style="color:var(--q);display:inline-flex">${ICONS.zap}</span><span class="vb-state">唤醒中</span><span class="vb-detail">· 剩余 ${t}</span></span><span class="vb-right"><span>队列</span>${ICONS.chev}</span></button>
+        </div>`,
+        `
+        <div class="lead-deck-wrap"><div class="amo-card is-root-lead vb-card${sel}">
+          <div class="c-top-row">
+            <span class="c-where"><span class="c-where-topic">发版验收</span><span class="c-where-sep">›</span><span class="c-where-proj">AmoStudio</span></span>
+            <span class="c-top-right">
+              <span class="c-foot-bot" title="${longName}"><span class="bot-ava">猩</span><span class="bot-name">${longName}</span><span class="bot-role-ico">${ICONS.zap}</span></span>
+            </span>
+          </div>
+          <h4 class="c-title"><span class="lead-badge">总主控</span>协作·修复发布脚本，提交推送后重新发版</h4>
+          <div class="c-status"><span class="c-dot lead-doing"></span><span class="c-status-text lead-doing">推进中 · 2 张进行中</span><span class="c-spacer"></span><span class="c-time">20 小时前</span></div>
+          <div class="lead-seg-bar"><span class="lead-seg done" style="width:60%"></span><span class="lead-seg doing" style="width:40%"></span></div>
+          <div class="c-footer"><span class="c-meta">挂靠 5 张执行卡</span><span class="c-spacer"></span><button type="button" class="c-lead-open">打开指挥舱 →</button><button type="button" class="c-lead-close">结束任务</button></div>
+          <button type="button" class="vb-strip" data-state="acquired"><span class="vb-left"><span style="color:var(--q);display:inline-flex"><span class="pulse-dot"></span></span><span class="vb-state">${runTxt}</span><span class="vb-detail">· 已用 12 分</span></span><span class="vb-right"><span>队列</span>${ICONS.chev}</span></button>
+        </div></div>`
+      ]
+    },
+    {
+      title: "D · 自适应双段条",
+      badge: "工程辨识高", badgeCls: "sc-hi",
+      note: "有长机器人名/总主控时队列自动展开为双段通宽条，互不争宽",
+      cards: [
+        `
+        <div class="amo-card${sel}">
+          <div class="c-top-row">
+            <span class="c-where"><span class="c-where-topic">合成主循环</span><span class="c-where-sep">›</span><span class="c-where-proj">Gorilla</span></span>
+            <span class="c-top-right">
+              <span class="c-foot-bot" title="${longName}"><span class="bot-ava">猩</span><span class="bot-name">${longName}</span><span class="bot-role-ico">${ICONS.zap}</span></span>
+            </span>
+          </div>
+          <h4 class="c-title">家园建筑升级引导流回放验证</h4>
+          <div class="c-status"><span class="c-dot running"></span><span class="c-status-text running">运行中</span><span class="c-runner">${ICONS.runner}</span><span class="c-spacer"></span><span class="c-time">1 分钟前</span></div>
+          <div class="c-model"><span class="c-model-icon claude">Cl</span><span class="c-model-name">Claude Sonnet 4.6</span><span class="c-model-sub">思考 中</span></div>
+          <div class="c-footer"><span class="c-meta">1 个会话</span><button type="button" class="c-gorilla">猩球 #51 ↗</button></div>
+          <button type="button" class="vd-split is-wide" data-state="offered"><span class="vd-k">${actName}队列</span><span class="vd-v"><span style="display:inline-flex;align-items:center;gap:5px">${ICONS.zap}<span>唤醒中</span><span style="font-weight:400;opacity:.8">· 剩余 ${t}</span></span>${ICONS.chev}</span></button>
+        </div>`,
+        `
+        <div class="lead-deck-wrap"><div class="amo-card is-root-lead${sel}">
+          <div class="c-top-row">
+            <span class="c-where"><span class="c-where-topic">发版验收</span><span class="c-where-sep">›</span><span class="c-where-proj">AmoStudio</span></span>
+            <span class="c-top-right">
+              <span class="c-foot-bot" title="${longName}"><span class="bot-ava">猩</span><span class="bot-name">${longName}</span><span class="bot-role-ico">${ICONS.zap}</span></span>
+            </span>
+          </div>
+          <h4 class="c-title"><span class="lead-badge">总主控</span>协作·修复发布脚本，提交推送后重新发版</h4>
+          <div class="c-status"><span class="c-dot lead-doing"></span><span class="c-status-text lead-doing">推进中 · 2 张进行中</span><span class="c-spacer"></span><span class="c-time">20 小时前</span></div>
+          <div class="lead-seg-bar"><span class="lead-seg done" style="width:60%"></span><span class="lead-seg doing" style="width:40%"></span></div>
+          <div class="c-footer"><span class="c-meta">挂靠 5 张执行卡</span><span class="c-spacer"></span><button type="button" class="c-lead-open">打开指挥舱 →</button><button type="button" class="c-lead-close">结束任务</button></div>
+          <button type="button" class="vd-split is-wide" data-state="acquired"><span class="vd-k">${actName}队列</span><span class="vd-v"><span style="display:inline-flex;align-items:center;gap:5px"><span class="pulse-dot"></span><span>进行中</span><span style="font-weight:400;opacity:.8">· 已用 12 分</span></span>${ICONS.chev}</span></button>
+        </div></div>`
+      ]
+    }
+  ];
+
+  root.innerHTML = `
+    <div class="compare-head">
+      <div>
+        <h2>长机器人名称专项对比（「${longName}」）<span class="inv-tag">${isNarrow ? "260px 窄列压测中" : "330px 标准列宽"}</span></h2>
+        <p>同屏对比 E1（顶栏硬截断）、E2（改良版：顶栏只放队列、机器人留底栏）、B（底部独立状态槽）、D（自适应双段条）在普通卡与总主控卡上的真实空间表现。</p>
+      </div>
+    </div>
+    <div class="compare-grid" style="--col-w:${colW}">
+      ${cols.map(c => `
+        <div class="compare-col">
+          <div class="compare-col-head">
+            <div class="compare-col-title"><span>${c.title}</span><span class="${c.badgeCls}" style="font-size:11px">${c.badge}</span></div>
+            <div class="compare-col-note">${c.note}</div>
+          </div>
+          ${c.cards.join("")}
+        </div>
+      `).join("")}
+    </div>
+  `;
+}
+
+function renderAll() {
+  renderLongBotCompare();
+  const root = document.getElementById("versions-root");
+  const colW = state.width === "narrow" ? "260px" : "330px";
+  const colMax = state.width === "narrow" ? "260px" : "370px";
+  root.innerHTML = VERSIONS.map(v => `
+    <section id="${v.id}" class="version-block">
+      <div class="version-head">
+        <div>
+          <div class="version-title-row">
+            <span class="v-letter">${v.letter}</span>
+            <h3>${v.name}</h3>
+            <span class="v-pill${v.rec ? " rec" : ""}">${v.badge}</span>
+          </div>
+          <p class="version-desc">${v.desc}</p>
+        </div>
+        <div class="version-pros">
+          ${v.pros.map(p => `<span><i class="pro-dot"></i>${p}</span>`).join("")}
+          ${v.cons.map(c => `<span><i class="con-dot"></i>${c}</span>`).join("")}
+        </div>
+      </div>
+      <div class="scenario-grid" style="--col-w:${colW};--col-max:${colMax}">
+        ${SCENARIOS.map(sc => renderCard(v.id, sc)).join("")}
+      </div>
+    </section>
+  `).join("");
+}
+
+let toastTimer;
+function ping(msg) {
+  const el = document.getElementById("toast");
+  document.getElementById("toast-text").textContent = msg;
+  el.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove("show"), 2600);
+}
+
+document.querySelectorAll("[data-set-theme]").forEach(btn => btn.addEventListener("click", () => {
+  state.theme = btn.dataset.setTheme;
+  document.documentElement.dataset.theme = state.theme;
+  document.querySelectorAll("[data-set-theme]").forEach(b => b.classList.toggle("active", b === btn));
+}));
+document.querySelectorAll("[data-set-width]").forEach(btn => btn.addEventListener("click", () => {
+  state.width = btn.dataset.setWidth;
+  document.querySelectorAll("[data-set-width]").forEach(b => b.classList.toggle("active", b === btn));
+  renderAll();
+}));
+document.querySelectorAll("[data-set-act]").forEach(btn => btn.addEventListener("click", () => {
+  state.act = btn.dataset.setAct;
+  document.querySelectorAll("[data-set-act]").forEach(b => b.classList.toggle("active", b === btn));
+  renderAll();
+}));
+document.querySelectorAll("[data-set-sel]").forEach(btn => btn.addEventListener("click", () => {
+  state.selected = btn.dataset.setSel === "1";
+  document.querySelectorAll("[data-set-sel]").forEach(b => b.classList.toggle("active", b === btn));
+  renderAll();
+}));
+
+renderAll();
+
+setInterval(() => {
+  state.countdown = state.countdown > 1 ? state.countdown - 1 : 59;
+  const t = fmtCountdown(state.countdown);
+  document.querySelectorAll('[data-state="offered"]').forEach(el => {
+    if (el.classList.contains("vb-strip")) {
+      const det = el.querySelector(".vb-detail");
+      if (det) det.textContent = `· 剩余 ${t}`;
+    } else if (el.classList.contains("vd-split")) {
+      const sp = el.querySelector(".vd-v span span");
+      if (sp) sp.textContent = sp.textContent.replace(/\d\d:\d\d/, t);
+    } else if (el.classList.contains("vc-chip") || el.classList.contains("ve-pill")) {
+      const sp = el.querySelector("span:last-child");
+      if (sp) sp.textContent = sp.textContent.replace(/\d\d:\d\d/, t);
+    } else {
+      const sp = el.querySelector("span:not(.pulse-dot)");
+      if (sp) sp.textContent = sp.textContent.replace(/\d\d:\d\d/, t);
+    }
+  });
+}, 1000);
+</script>
+</body>
+</html>

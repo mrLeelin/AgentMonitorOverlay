@@ -6,7 +6,7 @@
 :is(.rq-row,.rq-status,.rq-chip)[data-state=failed] { --rq: var(--error-text, #dc4545); }
 :is(.rq-row,.rq-status,.rq-chip)[data-state=acquired] { --rq: var(--running-text, var(--running)); }
 :is(.rq-row,.rq-status,.rq-chip)[data-state=offered] { --rq: light-dark(#09728f, #72d3ef); }
-.rq-link, .rq-heading button, .rq-tab, .rq-btn-primary, .rq-btn-ghost, button.rq-chip {
+:where(.rq-link, .rq-heading button, .rq-tab, .rq-btn-primary, .rq-btn-ghost, button.rq-chip) {
   background: none; border: none; padding: 0; font: inherit; color: inherit; display: inline-flex; align-items: center; gap: 4px; cursor: pointer;
 }
 .rq-chip {
@@ -17,7 +17,27 @@
 button.rq-chip:hover { background: color-mix(in srgb, var(--rq) 20%, transparent); text-decoration: underline; text-underline-offset: 2px; }
 .rq-chip-static { pointer-events: none; }
 .rq-chip svg { flex: none; }
-.rq-card-chip { margin-left: auto; height: 18px; padding: 0 5px; border-radius: 4px; font-size: 11px; }
+/* 看板卡片右下角精致微胶囊 (2026-12-23, 方案 A): 与猩球原单等高 21px 圆角胶囊，脉冲点 + 右箭头提示可展开队列详情。 */
+.rq-card-chip {
+  margin-left: auto; height: 21px; padding: 0 7px; border-radius: 999px; gap: 4px; font-size: 11px;
+  border: 1px solid color-mix(in srgb, var(--rq) 36%, transparent);
+  transition: background-color 150ms ease, border-color 150ms ease;
+}
+.rq-card-chip[data-state=failed] {
+  background: color-mix(in srgb, var(--rq) 16%, transparent);
+  border-color: color-mix(in srgb, var(--rq) 48%, transparent);
+}
+button.rq-card-chip:hover {
+  background: color-mix(in srgb, var(--rq) 22%, transparent);
+  border-color: color-mix(in srgb, var(--rq) 58%, transparent);
+  text-decoration: none;
+}
+button.rq-card-chip:focus-visible { outline: 2px solid var(--rq); outline-offset: 1px; }
+.rq-card-chip .rq-chev { opacity: 0.65; margin-left: -1px; transition: transform 150ms ease, opacity 150ms ease; }
+button.rq-card-chip:hover .rq-chev { opacity: 1; transform: translateX(1.5px); }
+.rq-pulse-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex: none; animation: rq-pulse 1.8s ease-in-out infinite; }
+@keyframes rq-pulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: 0.45; transform: scale(0.82); } }
+@media (prefers-reduced-motion: reduce) { .rq-pulse-dot { animation: none; } }
 .rq-link { min-width: 0; font-size: 12px; line-height: 18px; color: var(--rq); font-weight: 600; white-space: nowrap; }
 .rq-link:hover { text-decoration: underline; text-underline-offset: 3px; }
 .rq-link svg { flex: none; }

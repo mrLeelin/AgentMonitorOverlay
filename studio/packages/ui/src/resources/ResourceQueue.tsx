@@ -63,9 +63,10 @@ export function QueueStatus({ entries, open }: { entries: Entry[]; open: Open })
   return <button type="button" className="rq-chip rq-card-chip" data-state={e.state} aria-haspopup="dialog"
     title={queueLabel(e) + "，查看队列详情"} data-testid="card-resource-queue"
     onClick={event => { event.stopPropagation(); open(e); }}>
-    {e.state !== "acquired" && <Mark size={11}/>}
+    {e.state === "acquired" ? <span className="rq-pulse-dot" aria-hidden="true" /> : <Mark size={11}/>}
     <span>{label}{entries.length > 1 ? " +" + (entries.length - 1) : ""}</span>
     {e.state === "offered" && e.expiresAt !== undefined && <Time entry={e} short />}
+    <ChevronRight size={11} className="rq-chev" aria-hidden="true" />
   </button>;
 }
 
