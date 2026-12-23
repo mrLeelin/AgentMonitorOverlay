@@ -680,6 +680,25 @@ it("reports a new commission as an ordinary task once and never grants acceptanc
   expect(work.updates(bot.id)).toBe(0);
 });
 
+it("enables formal review only on scoped commissions, freezes the declared scope and rejects failed human acceptance", async () => {
+  const { bot, store, host, project, work } = fixture();
+  const job = { workspaceId: project.id, operationId: "binding", title: "核对奖励", text: "正式界面绑定", testScope: "dynamic-ui" as const };
+  const { taskId } = await work.start(bot.id, job);
+  const session = store.listSessions({ taskId })[0]!;
+  store.updateSession(session.id, { status: "completed" });
+  expect(roleCard(host, session.id)).toContain("testScope=dynamic-ui");
+  const api = host.orchestration;
+  const row = { criterion: "奖励绑定", detail: "最终图案未变化", status: "verified" as const };
+  expect(() => api.submit(session.id, "验证", "截图", { acceptanceChecks: [row] })).toThrow(/testEvidence/);
+  expect(() => api.submit(session.id, "验证", "截图", { acceptanceChecks: [row], testScope: "isolated" })).toThrow(/不能替换/);
+  const result = api.submit(session.id, "验证", "入口覆盖", { acceptanceChecks: [{ ...row, status: "failed",
+    testEvidence: { isolation: "隔离预览", diffReview: "核对正式入口", binding: { entry: "Panel.Bind", samples: [] } } }] });
+  expect(() => api.reviewByUser(taskId, result.id, true, "通过")).toThrow(/failed/);
+  expect(() => api.assertUserAcceptance(taskId, result.id)).toThrow(/failed/);
+  expect(api.results(taskId).at(-1)?.state).toBe("submitted");
+  expect(api.reviewByUser(taskId, result.id, false, "请重测").state).toBe("returned");
+});
+
 it("keeps an independent Bot report without credit when completed manually", async () => {
   const { bot, store, host, project, work } = fixture();
   const { taskId } = await work.start(bot.id, { workspaceId: project.id, operationId: "manual-delivery", title: "整理棋盘", text: "整理验证记录" });

@@ -170,6 +170,7 @@ export interface BotWorkBoard {
 }
 
 export interface BotWorkStart {
+  testScope?: import("./entities.js").TaskTestScope;
   linkedProject?: boolean;
   topicId?: Id;
   attachments?: Id[];
@@ -213,6 +214,7 @@ export interface BotWorkCommission {
 }
 
 export interface BotAssignment {
+  testScope?: import("./entities.js").TaskTestScope;
   workspaceId: Id;
   topicId?: Id;
   linkedProject?: boolean;

@@ -162,9 +162,11 @@ function cardOf(service: CardHost, f: RoleFacts, delta = false): string {
         else lines.push(`- Codex 执行会话联网：${enabled ? "已授权本项目的工作回合。" : "关闭。需要访问外部服务时由直属主控或用户授权。"} 当前状态见 task_get。`);
       }
       const ownership = taskOwnership(service.store, f.task.id);
-      if (ownership?.testScope) {
+      if (ownership?.testScope && !chatOnly) {
         lines.push(`- 本卡 testScope=${ownership.testScope}。交付时在对应的 acceptanceChecks 条目填 testEvidence，写明 isolation（隔离方法）和 diffReview（差异范围与检查结果）。` +
-          (ownership.testScope === "dynamic-ui" ? "另填 binding.entry（正式入口）和 binding.samples（每组 input 与实际 display）。未能运行时填空数组并标为 unverified，写明原因。" : ""));
+          (ownership.testScope === "dynamic-ui" ? "每项动态验证另填 binding.entry（正式入口）和 binding.samples（每组 input、完整预期 expected 与实际 display）。合法同显写 binding.sameDisplayReason，非绑定项写 nonBindingReason。未能运行时填空数组并标为 unverified，写明原因。" : ""));
+      } else if (!chatOnly && !ownership?.testScope && (f.task.managerTaskId || independentBotWork(f.task) || isPlaneBotWorker(service.store, f.task.id))) {
+        lines.push("- 首次交付可在 task_submit_result 补设 testScope。测试或预览数据用 isolated，动态界面绑定用 dynamic-ui。提交后不能替换。");
       }
       const line = ownership ? formatOwnershipRoleLine(ownership) : null;
       if (line) lines.push(line);

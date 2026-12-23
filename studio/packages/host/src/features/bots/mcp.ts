@@ -154,13 +154,14 @@ export function botsTools({ service, caller, model }: ToolContext): AmoTool[] {
   } satisfies AmoTool, {
     name: "bot_work_start", title: "交给机器人独立执行", readOnly: false, autoApprove: true,
     description: "Only for an explicit new deliverable in local home chat with direct work enabled. Check bot_work_find first. Pass the exact latest user request and use startProjectId as workspaceId only if it matches the person's intended project. A reference to another project is not a request to work there. Use defaultProject only when no target was specified. If unclear, unavailable or ambiguous, ask for one project and the work in the same message. Never use for questions, discussions or existing tasks.",
-    inputSchema: { workspaceId: z.string().min(1).max(200), title: z.string().min(1).max(100), request: text },
+    inputSchema: { workspaceId: z.string().min(1).max(200), title: z.string().min(1).max(100), request: text,
+      testScope: z.enum(["isolated", "dynamic-ui"]).optional().describe("For deliverables using test fixtures choose isolated, or dynamic-ui for dynamic UI bindings. This requests formal review. Omit for ordinary chat work.") },
     run: (args) => writeAsync(caller, async c => {
       const { bot, message } = service.bots.work.caller(c.sessionId);
       if (message.text !== args.request || message.images) throw new HostError("read_only", "独立开工需要本人在主聊天最新一条纯文字消息的完整原文。图片任务请在任务页直接交办。");
       if (/[?？]$|(?:先别|不要|不用|暂不|先不|禁止)(?:直接|现在|马上)?(?:在|给|改|做|动|执行|建|开|实施)|(?:只|先)(?:是|想)?(?:讨论|聊聊|探讨|看看|问问|查进度)|(?:跟进|盯着|提醒我|进度如何|怎么样了)|\b(?:do not|don't|just discuss|remind me|follow up)\b/iu.test(message.text))
         throw new HostError("read_only", "这条消息可能只是在询问、讨论或跟进，请先沿用原工作。独立开工需要明确的新委托。");
-      return service.bots.work.start(bot.id, { workspaceId: args.workspaceId, title: args.title, text: message.text,
+      return service.bots.work.start(bot.id, { workspaceId: args.workspaceId, title: args.title, text: message.text, testScope: args.testScope,
         sessionId: c.sessionId, sourceItemId: message.id, operationId: "message-" + createHash("sha256").update(message.id).digest("hex") });
     }),
   } satisfies AmoTool, {

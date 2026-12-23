@@ -518,13 +518,17 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "sessions"
           const origin = manager?.originBrief?.workspaceId === created.workspaceId ? manager.originBrief : undefined;
           const releaseFix = t.key === "fix" && plan.operationId?.startsWith("key:release-");
           const criteria = t.lead || t.executionPermission === "read-only" ? [] : repairChecks(t.title, origin, !!releaseFix);
+          const runtimeChecks = plane && usesPlaneSharedCheckout(this.store, plane) ? criteria.slice(2) : [];
           if (criteria.length && t.completionCriteria && !releaseFix) {
-            for (let start = 0; start < t.completionCriteria.length; start += 900) {
-              const condition = t.completionCriteria.slice(start, start + 900).trim();
-              if (condition) criteria.push(condition);
+            const lines = runtimeChecks.length ? t.completionCriteria.split(/\r?\n/) : [t.completionCriteria];
+            for (const line of lines) for (let start = 0; start < line.length; start += 900) {
+              const condition = line.slice(start, start + 900).trim();
+              if (!condition) continue;
+              criteria.push(condition);
+              if (runtimeChecks.length && line.trimStart().startsWith("[共享实测]")) runtimeChecks.push(condition);
             }
           }
-          freezeBrief(this.store, created, origin, criteria);
+          freezeBrief(this.store, created, origin, criteria, runtimeChecks);
           if (!plan.planePlanHash) saveAssignment(this.store, created.id, t.firstMessage || this.startInstruction(created));
           if (t.leadBotId) this.appointPlannedLead!(created, t.leadBotId, plan.id, t.key, run);
           else if (t.routeKey) setTaskDispatchRoute(this.store, created.id, t.routeKey, t.routeBotDeclined ? t.holderReason : undefined);

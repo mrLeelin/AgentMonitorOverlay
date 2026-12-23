@@ -1,4 +1,5 @@
 import { enforceRequired } from "../bots/task-brief.js";
+import type { TaskAcceptanceCheck } from "@amo-studio/protocol";
 import { createHash, randomUUID } from "node:crypto";
 import { readOnlyBotPermission, reopenedCompletion, REOPENED_DELIVERY } from "@amo-studio/protocol";
 import { independentBotReview, independentBotWork, managementRoot, retainsDelivery, taskManagement, TASK_LESSON_MAX, UNITY_PLAYMODE_TEST_NAME, type BotLeadTaskState, type BotLeadTerm, type BotLeadTermRef, type DecisionRequest, type Id, type Session, type SessionItem, type Task, type TaskResult, type TaskResultHeader, type TaskResultPage, type TaskWorkflow, type TaskWorkflowSummaryPage, type TaskWorkflowSummaryQuery, type TaskWorktreeEvidence, type WorktreeIntegrationRequirement } from "@amo-studio/protocol";
@@ -13,8 +14,8 @@ import { executionOwner } from "../../store/execution-owner.js";
 import { isManagedPeer } from "../../store/task-execution-permission.js";
 import { assertPlaneManagedBase, inPlaneBotWorktree, isPlaneBotWorker, planeBotWorkspaceId, planeManagedMemberVersion, planeManagedScope, usesPlaneSharedCheckout, usesPlaneSharedTree } from "../../store/plane-bot.js";
 import { currentMessagePurpose, keepsAcceptance } from "../../runtime/message-purpose.js";
-import { parseAcceptanceChecks } from "./acceptance-checks.js";
-import { taskOwnership } from "../../store/task-ownership.js";
+import { assertReviewChecks, carryPendingChecks, parseAcceptanceChecks } from "./acceptance-checks.js";
+import { parseTestScope, setTaskOwnership, taskOwnership } from "../../store/task-ownership.js";
 import { TaskRecoveryCenter } from "./recovery.js";
 
 const RESULTS_KEY = "task-results:";
@@ -23,7 +24,7 @@ const RECOVERY_KEY = "orchestration.commandRecovery";
 export type CommandWatch = { id: Id; sessionId: Id; managerId: Id; workerId: Id; workspaceId: Id; after: string; reason: string };
 const RETARGET_REASON = "原主控任期或会话已变化，旧通知终止。";
 type Notice = { id: Id; sourceTaskId: Id; targetTaskId: Id; text: string; rootTaskId?: Id; targetSessionId?: Id; targetTerm?: BotLeadTermRef; requiresTerm?: boolean; messageId?: Id; sent?: boolean; error?: string; expiredAt?: string; expiredReason?: string; retiredAt?: string; replacesNoticeId?: Id; replacesItemId?: Id; decisionId?: Id; resultId?: Id; turnId?: Id; direction: "up" | "down" | "user-return" };
-export type SubmissionInput = Pick<TaskResult, "acceptanceChecks" | "contextBasis" | "prerequisiteResultIds" | "worktrees" | "unityPlayModeTest"> & { lessons?: unknown };
+export type SubmissionInput = Pick<TaskResult, "acceptanceChecks" | "contextBasis" | "prerequisiteResultIds" | "worktrees" | "unityPlayModeTest"> & { lessons?: unknown; testScope?: unknown };
 type SummaryInputs = { waitingFor: (taskId: Id) => readonly Id[]; waitingForWorktree: (taskId: Id) => WorktreeIntegrationRequirement[] };
 export const RESULT_SECTIONS = ["summary", "verification", "review", "acceptanceChecks"] as const;
 const SUMMARY_PAGE_SIZE = 30;
@@ -59,6 +60,7 @@ export class OrchestrationFeature extends Feature<"tasks" | "sessions" | "collab
     const blockers: string[] = [];
     try {
       this.checkLocalBasis(task, result);
+      assertReviewChecks(result.acceptanceChecks ?? [], taskOwnership(this.store, task.id)?.testScope, false);
     } catch (error) {
       if (!(error instanceof HostError)) throw error;
       blockers.push(error.message);
@@ -75,6 +77,9 @@ export class OrchestrationFeature extends Feature<"tasks" | "sessions" | "collab
   assertManagementSession?: (sessionId: Id, expectedTerm?: BotLeadTermRef) => BotLeadTerm;
   projectBotLead?: (taskId: Id) => BotLeadTaskState | null;
   verifyWorktrees?: (task: Task, session: Session, input: unknown) => TaskWorktreeEvidence[] | undefined;
+  checkEditorRun?: (taskId: Id, sessionId: Id, runId: string, binding?: NonNullable<TaskAcceptanceCheck["testEvidence"]>["binding"]) => NonNullable<NonNullable<TaskAcceptanceCheck["testEvidence"]>["editMode"]>;
+  currentTestVersion?: (project: string) => string | undefined;
+  currentTestSnapshot?: (project: string) => { version: string; changedPaths: string[] } | undefined;
   assertPlaneEvidence?: (worktrees: readonly TaskWorktreeEvidence[], exact: boolean) => void;
   captureSharedPlaneDelivery?: (row: TaskWorktreeEvidence) => TaskWorktreeEvidence;
   /** The person accepts a top lead's shared trees as frozen at its final delivery (2026-12-02). */
@@ -511,10 +516,13 @@ export class OrchestrationFeature extends Feature<"tasks" | "sessions" | "collab
 
   private ready(task: Task, localLead = false): Id[] {
     const { descendants, direct } = this.deliveryTree(task.id);
+    const plane = descendants.length && planeManagedScope(this.store, task.id);
+    const shared = !!plane && usesPlaneSharedCheckout(this.store, plane);
     const included: Id[] = [];
     const unfinished = descendants.filter((t) => {
       const result = this.results(t.id).at(-1);
       if (!result || !this.acceptedCurrent(t, result, result.id) || this.hasOpenWork(t.id)) return true;
+      assertReviewChecks(result.acceptanceChecks ?? [], taskOwnership(this.store, t.id)?.testScope, shared);
       if (localLead && result.reviewedBy !== "manager") return true;
       if (localLead) included.push(result.id);
       return false;
@@ -572,7 +580,23 @@ export class OrchestrationFeature extends Feature<"tasks" | "sessions" | "collab
     if (session.holderRetired || task.holderSwitch) throw new HostError("conflict", "当前会话已经交接或正在更换负责人，请由现任执行者交付。");
     const term = this.managementSession(session, task);
     const summary = requiredText(summaryIn, "交付摘要"), verification = requiredText(verificationIn, "验证证据");
-    const acceptanceChecks = parseAcceptanceChecks(input?.acceptanceChecks, taskOwnership(this.store, task.id)?.testScope);
+    const ownership = taskOwnership(this.store, task.id);
+    const requested = parseTestScope(input?.testScope);
+    if (requested && ownership?.testScope && requested !== ownership.testScope) throw new HostError("conflict", "本卡已有测试范围，交付时不能替换。");
+    const acceptanceChecks = parseAcceptanceChecks(input?.acceptanceChecks, ownership?.testScope ?? requested);
+    const last = this.results(task.id).at(-1);
+    for (const row of acceptanceChecks) {
+      const evidence = row.testEvidence;
+      if (!evidence?.editModeRunId) continue;
+      if (!this.checkEditorRun || row.status !== "verified" || task.lead) throw new HostError("bad_request", "只有原项目执行卡可引用已通过的 EditMode 实测回执。");
+      const prior = last?.state === "submitted" && last.sessionId === sessionId &&
+        last.acceptanceChecks?.find(old => old.testEvidence?.editModeRunId === evidence.editModeRunId)?.testEvidence;
+      evidence.editMode = prior && prior.editMode || this.checkEditorRun(task.id, sessionId, evidence.editModeRunId, evidence.binding);
+      const { method, environment, sampleVersion, version } = evidence.editMode;
+      const note = "\n\nEditMode　" + [method, environment, sampleVersion, version, evidence.editModeRunId].join(" · ");
+      if (!row.detail.endsWith(note)) row.detail += note;
+      if (row.detail.length > 4000) throw new HostError("bad_request", "核对说明和实测回执合计最多 4000 字符。");
+    }
     const unityPlayModeTest = input?.unityPlayModeTest;
     const lessons = parseLessons(input?.lessons);
     if (unityPlayModeTest !== undefined && (typeof unityPlayModeTest !== "string" || unityPlayModeTest.length > 230 ||
@@ -598,11 +622,30 @@ export class OrchestrationFeature extends Feature<"tasks" | "sessions" | "collab
       const localLead = !!current.lead && !plane && (!!current.managerTaskId || !!this.f.tasks.deliveryMode(current, currentTerm));
       enforceRequired(current, acceptanceChecks, false);
       const included = this.ready(current, localLead);
+      const sharedRuntime = !!plane && usesPlaneSharedCheckout(this.store, plane);
+      const children = current.lead ? this.deliveryTree(current.id).direct.map(child => this.results(child.id).at(-1)!) : [];
+      carryPendingChecks(acceptanceChecks, children, sharedRuntime);
+      if (sharedRuntime && current.id === plane?.root_task_id && acceptanceChecks.some(check => check.deferTo) && !unityPlayModeTest) {
+        throw new HostError("bad_request", "汇总含待正式验证项，请指定本版共享验收的 unityPlayModeTest。");
+      }
       if (localLead && !current.managerTaskId && acceptanceChecks.some(c => c.status === "failed"))
         throw new HostError("conflict", "仍有未通过的完成条件，请先修复并验证，再提交总交付。");
       const basis = this.f.sharedContext.captureBasis(sessionId, input);
       if (input?.worktrees !== undefined && !this.verifyWorktrees) throw new HostError("conflict", "当前 Host 没有工作树证据核验能力。");
       const checkedWorktrees = this.verifyWorktrees?.(current, source, input?.worktrees);
+      // A shared candidate has its own frozen run. For other scoped deliveries, pin the
+      // assigned checkout here so an intervening sibling edit cannot reuse a stale result.
+      const scopedRow = acceptanceChecks.find(row => row.testEvidence && row.status === "verified");
+      if ((requested || ownership?.testScope) && !current.lead && !plane?.use_worktree && scopedRow?.testEvidence &&
+          !acceptanceChecks.some(row => row.testEvidence?.editMode)) {
+        const checkout = checkedWorktrees?.find(tree => tree.taskId === current.id)?.cwd ?? this.store.getWorkspace(current.workspaceId)?.path;
+        const snapshot = checkout && this.currentTestSnapshot?.(checkout);
+        if (snapshot) scopedRow.testEvidence.source = { version: snapshot.version, changedCount: snapshot.changedPaths.length, changedPaths: snapshot.changedPaths.slice(0, 100) };
+        const note = snapshot ? "交付版本　" + snapshot.version + " · 工作区差异 " + snapshot.changedPaths.length + " 项" :
+          "未获得可核对的 Git 版本，验收者需独立检查本次差异和新增文件，不能据此复用测试。";
+        if (!scopedRow.detail.endsWith(note)) scopedRow.detail += "\n\n" + note;
+        if (scopedRow.detail.length > 4000) throw new HostError("bad_request", "核对说明和版本证据合计最多 4000 字符。");
+      }
       const workers = plane && current.lead ? this.planeWorkerEvidence(current, plane.plan_hash, !!plane.use_worktree) : undefined;
       const sharedRoot = plane && current.id === plane.root_task_id && usesPlaneSharedTree(this.store, plane);
       const snapshot = sharedRoot && workers?.[0] ? this.captureSharedPlaneDelivery?.({ ...workers[0], title: "工单共享执行树" }) : undefined;
@@ -618,6 +661,8 @@ export class OrchestrationFeature extends Feature<"tasks" | "sessions" | "collab
       if (previous?.state === "manual") throw new HostError("conflict", "用户已手动完成任务，请先重新开始任务再交付。");
       if (previous?.state === "submitted") throw new HostError("conflict", current.managerTaskId ? "交付已提交，等待直属主控验收；需修改时由主控先退回。" : "最终交付已提交，等待用户在 Studio 验收或退回；AI 不能自行验收。");
       const at = new Date().toISOString();
+      // An idempotent retry of an already submitted delivery must not change its original scope.
+      if (requested && !ownership?.testScope) setTaskOwnership(this.store, current.id, { ...ownership, testScope: requested });
       const submittedByLead = currentTerm ? { termId: currentTerm.termId, generation: currentTerm.generation, botId: currentTerm.botId, name: currentTerm.name } : undefined;
       // Bot 持卡 step 1 (2026-12-11): fixed at submission so a later handover or model change leaves this record alone.
       // The channel and model are the submitting session's own, its channel's default when it picked none.
@@ -802,11 +847,29 @@ export class OrchestrationFeature extends Feature<"tasks" | "sessions" | "collab
       throw new HostError("conflict", "只能接入当前等待人工验收的最新交付，请刷新后重试。");
     }
     if (task.topicId) this.requireLiveTopic(task.topicId);
+    // The same preflight is used before preparing a shared candidate and before integrating it.
+    // Keep runtime rows pending for the runner, but never stage an already failed delivery.
+    const scope = planeManagedScope(this.store, taskId);
+    const shared = !!scope && usesPlaneSharedCheckout(this.store, scope);
+    assertReviewChecks(latest.acceptanceChecks ?? [], taskOwnership(this.store, taskId)?.testScope, shared);
+    enforceRequired(task, latest.acceptanceChecks ?? [], true, shared);
     this.assertAcceptance(task, latest, callerSessionId);
     this.f.sharedContext.assertAcceptable(task.id, latest);
   }
 
   private assertAcceptance(task: Task, result: TaskResult, callerSessionId?: Id): void {
+    const versions = new Map<string, string | undefined>();
+    const verify = (item: Task, latest: TaskResult | undefined) => {
+      for (const row of latest?.acceptanceChecks ?? []) {
+        const receipt = row.testEvidence?.editMode ?? row.testEvidence?.source;
+        if (!receipt) continue;
+        const path = "project" in receipt ? receipt.project : latest?.worktrees?.find(tree => tree.taskId === item.id)?.cwd ?? this.store.getWorkspace(item.workspaceId)?.path;
+        if (path && !versions.has(path)) versions.set(path, this.currentTestVersion?.(path));
+        if (!path || versions.get(path) !== receipt.version) throw new HostError("conflict", "实测后工程或夹具已变化，请退回复测：" + item.title);
+      }
+    };
+    verify(task, result);
+    if (task.lead) for (const child of this.deliveryTree(task.id).descendants) verify(child, this.results(child.id).at(-1));
     if (task.managerTaskId && !task.lead) {
       const source = this.store.getSession(result.sessionId);
       if (source) {
@@ -861,7 +924,13 @@ export class OrchestrationFeature extends Feature<"tasks" | "sessions" | "collab
         return currentLatest;
       }
       if (currentLatest.state !== "submitted" || current.column !== "review") throw new HostError("conflict", "此交付已经处理或任务已重新开始，请读取最新状态。");
-      if (accept) enforceRequired(current, currentLatest.acceptanceChecks ?? [], true);
+      if (accept) {
+        const scope = planeManagedScope(this.store, current.id);
+        const sharedRuntime = !!scope && usesPlaneSharedCheckout(this.store, scope);
+        const checks = currentLatest.acceptanceChecks ?? [];
+        enforceRequired(current, checks, true, sharedRuntime);
+        assertReviewChecks(checks, taskOwnership(this.store, current.id)?.testScope, sharedRuntime);
+      }
       if (accept) this.releaseAcceptance?.(currentLatest);
       const plane = !accept && expectedManager ? planeManagedScope(this.store, current.id) : undefined;
       if (plane && plane.root_task_id === expectedManager && usesPlaneSharedCheckout(this.store, plane) &&
@@ -873,7 +942,6 @@ export class OrchestrationFeature extends Feature<"tasks" | "sessions" | "collab
       if (accept) {
         if (expectedManager) {
           if (!currentLatest.acceptanceChecks?.length) throw new HostError("conflict", "这份交付缺少逐项验收检查（acceptanceChecks），不能验收通过；请退回执行者按完成条件逐项补齐核对证据后重提。");
-          if (currentLatest.acceptanceChecks.some((check) => check.status === "failed")) throw new HostError("conflict", "这份交付仍有状态为 failed 的验收检查项，不能验收通过；请退回执行者修复并重新验证后再重提。");
         }
         this.assertAcceptance(current, currentLatest);
       }

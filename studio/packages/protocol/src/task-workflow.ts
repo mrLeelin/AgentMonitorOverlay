@@ -26,11 +26,19 @@ export interface TaskAcceptanceCheck {
   criterion: string;
   status: "verified" | "failed" | "unverified" | "needs-human";
   detail: string;
+  /** Only a shared candidate can resolve this pending runtime check. Sources are assigned by Host. */
+  deferTo?: "shared-unity";
+  deferredFrom?: { resultId: Id; index: number }[];
+  nonBindingReason?: string;
   /** Retained for re-submission. The detail also presents these observations to existing reviewers. */
   testEvidence?: {
     isolation: string;
     diffReview: string;
-    binding?: { entry: string; samples: Array<{ input: string; display: string }> };
+    editModeRunId?: string;
+    /** Host snapshot of the assigned checkout at submission. It does not establish that a test ran. */
+    source?: { version: string; changedCount: number; changedPaths: string[] };
+    editMode?: { project: string; version: string; method: string; entry: string; sampleVersion: string; environment: string };
+    binding?: { entry: string; sameDisplayReason?: string; samples: Array<{ input: string; expected?: string; display: string }> };
   };
 }
 

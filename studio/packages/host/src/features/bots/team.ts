@@ -5,6 +5,7 @@ import { boundedText, HostError } from "../../core/shared.js";
 import { obj } from "../../http/route.js";
 import { planeManagedScope, planeSelfTestOwner } from "../../store/plane-bot.js";
 import { assignmentFingerprint } from "./assignment.js";
+import { parseTestScope, taskOwnership } from "../../store/task-ownership.js";
 
 const key = "bot.team.templates";
 const fail = (message: string) => new HostError("conflict", message);
@@ -25,6 +26,7 @@ export function teamRoles(input: unknown): TeamRole[] {
     const r = obj(x), kind = r.kind as TeamKind;
     if (!keys.includes(kind) || typeof r.key !== "string" || !/^r[0-9]{1,5}$/.test(r.key)) throw fail("岗位类型或编号无效。");
     return { key: r.key, kind, candidates: strings(r.candidates), needs: strings(r.needs), input: reusable(r.input,400), output: reusable(r.output,400),
+      ...(r.testScope !== undefined && { testScope: parseTestScope(r.testScope) }),
       returnTo: kind === "check" ? String(r.returnTo) : r.key };
   });
   if (new Set(roles.map(r => r.key)).size !== roles.length) throw fail("岗位编号重复。");
@@ -60,7 +62,7 @@ export async function team(host: FeatureHost<"bots" | "orchestration" | "taskPla
   });
   const draft = children.length ? children.slice(0,20).map((t,i) => {
     const kind = /验收|检查|复验|测试/.test(t.title) ? "check" : /设计|选稿/.test(t.title) ? "design" : /需求/.test(t.title) ? "scope" : "build";
-    return row(kind, i, children.slice(0,20).flatMap((up,j) => edges.some(e => e.from === up.id && e.to === t.id) ? ["r"+j] : []), t.holderBot?.id);
+    return { ...row(kind, i, children.slice(0,20).flatMap((up,j) => edges.some(e => e.from === up.id && e.to === t.id) ? ["r"+j] : []), t.holderBot?.id), testScope: taskOwnership(store,t.id)?.testScope };
   }) : keys.map((k,i) => row(k,i,i ? ["r"+(i-1)] : []));
   const name = (id?: string) => people.find(b => b.id === id)?.name ?? id ?? "本地会话";
   const history: TeamTrace[] = [];
@@ -128,6 +130,7 @@ export async function team(host: FeatureHost<"bots" | "orchestration" | "taskPla
     const description = [request, "输入要求：" + r.input, "产出要求：" + r.output, "由直属主控验收，最终由人确认。",
       r.kind === "check" ? "检查失败时列出失败项和证据，标明退回 " + target.key + " 的具体交付版本，不修改原稿。" : "退回时在原卡修正并重提交付。"].join("\n");
     return { key:r.key, title: label + " · " + title + " " + r.key, description, completionCriteria:r.output, dependsOn:r.needs,
+      ...(r.testScope && { testScope: r.testScope }),
       holderBotId:who, holderReason:"人工确认的小组分工 · " + title, permission:write.includes(r.key) ? "workspace-write" as const : "read-only" as const, route:"fallback" };
   });
   const operationKey = "team-" + operation;

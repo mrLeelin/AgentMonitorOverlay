@@ -54,9 +54,26 @@ const summaryInputs = { waitingFor: () => [], waitingForWorktree: () => [] };
 describe("test fixture evidence", () => {
   const check = { criterion: "奖励跟随输入变化", status: "verified" as const, detail: "复用同一个格子" };
   const evidence = { isolation: "只向测试实例注入内存数据", diffReview: "核对新增夹具和正式展示差异，无临时覆盖" };
-  const first = { input: "金币 10", display: "金币图标 ×10" };
-  const second = { input: "体力 2", display: "体力图标 ×2" };
+  const first = { input: "金币 10", expected: "金币图标 ×10", display: "金币图标 ×10" };
+  const second = { input: "体力 2", expected: "体力图标 ×2", display: "体力图标 ×2" };
   const binding = (samples: typeof first[]) => ({ ...evidence, binding: { entry: "PassView.ShowRewards", samples } });
+
+  it.each([false, true])("pins scoped diffs in the assigned checkout and detects sibling changes before accepting a summary (managed=%s)", managed => {
+    delivery();
+    const lead = task("主控", true), manager = session(lead), child = task("显示", false, lead.id), worker = session(child);
+    const api = service.orchestration;
+    let version = "head/first";
+    const cwd = managed ? join(folder, "assigned") : folder;
+    if (managed) api.verifyWorktrees = current => current.id === child.id ? [{ taskId: current.id, sessionId: worker.id, cwd, baseCommit: "head" }] : undefined;
+    api.currentTestSnapshot = path => { expect(path).toBe(cwd); return { version, changedPaths: ["Panel.cs"] }; };
+    api.currentTestVersion = path => { expect(path).toBe(cwd); return version; };
+    const result = api.submit(worker.id, "已实测", "检查", { testScope: "dynamic-ui", acceptanceChecks: [{ ...check, testEvidence: binding([first, second]) }] });
+    expect(result.acceptanceChecks?.[0]?.testEvidence?.source).toEqual({ version, changedCount: 1, changedPaths: ["Panel.cs"] });
+    expect(api.review(manager.id, result.id, true, "通过").state).toBe("accepted");
+    const root = api.submit(manager.id, "汇总", "逐项核对", { acceptanceChecks: [check] });
+    version = "head/sibling-edit";
+    expect(() => api.reviewByUser(lead.id, root.id, true, "通过")).toThrow(/复测/);
+  });
 
   it("blocks missing evidence, repeated inputs and a forced display, then delivers the two observations in place", async () => {
     delivery();
@@ -70,6 +87,10 @@ describe("test fixture evidence", () => {
     expect(() => submit(binding([first]))).toThrow(/两组/);
     expect(() => submit(binding([first, { ...second, input: " 金币 10 " }]))).toThrow(/两组/);
     expect(() => submit(binding([first, { ...second, display: first.display }]))).toThrow(/显示未变化/);
+    expect(() => submit(binding([first, { ...second, display: "金币图标 ×2" }]))).toThrow(/预期/);
+    expect(() => api.submit(worker.id, "检查", "证据", { acceptanceChecks: [
+      check, { ...check, criterion: "其他入口", status: "unverified", testEvidence: binding([]) },
+    ] })).toThrow(/单独提供/);
     expect(() => api.submit(worker.id, "检查", "证据", { acceptanceChecks: [
       { ...check, detail: "样".repeat(4000), testEvidence: binding([first, second]) },
     ] })).toThrow(/4000/);
@@ -106,6 +127,7 @@ describe("test fixture evidence", () => {
       { ...check, status: "unverified", detail: "等待候选实测", testEvidence: binding([]) },
     ] });
     expect(waiting.acceptanceChecks).toMatchObject([{ status: "unverified", detail: expect.stringContaining("等待候选实测") }]);
+    expect(() => api.review(manager.id, waiting.id, true, "先通过")).toThrow(/尚未通过/);
   });
 
   it("requires isolation and diff review without imposing dynamic samples on static tests", () => {

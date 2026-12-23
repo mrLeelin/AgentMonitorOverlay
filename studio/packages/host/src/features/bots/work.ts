@@ -1,4 +1,5 @@
 import { captureOrigin, freezeBrief, repairChecks } from "./task-brief.js";
+import { parseTestScope, setTaskOwnership } from "../../store/task-ownership.js";
 import { createHash, randomUUID } from "node:crypto";
 import { TASK_DESCRIPTION_MAX, topicWorkspaceIds, type BotAssignment, type BotAssignmentCandidate, type BotAssignmentPreview, type BotHomeWorkDraft, type BotHomeWorkPreview, type BotLeadAppointmentInput, type BotLeadOperationReceipt, type ModelProfile } from "@amo-studio/protocol";
 import { assignmentData, assignmentFingerprint, validateMaterials } from "./assignment.js";
@@ -20,7 +21,7 @@ const text = (value: string, max: number) => value.replace(/\s+/gu, " ").trim().
 const date = () => new Date().toISOString();
 export const workSearchKey = (v: string) => v.normalize("NFKC").toLowerCase().replace(/[\s._-]+/gu, "");
 const normal = workSearchKey;
-type Start = Pick<BotWorkStart, "operationId" | "sessionId" | "sourceItemId" | "workspaceId"> & {
+type Start = Pick<BotWorkStart, "operationId" | "sessionId" | "sourceItemId" | "workspaceId" | "testScope"> & {
   taskId: Id; autonomous: boolean; fingerprint: string; sourceTaskId?: Id; resultId?: Id;
   /**
    * The complete commission, kept beyond the task's truncated description (2026-12-20, task 01.1). The attachment ids
@@ -903,7 +904,7 @@ export class BotWork {
     if (previous || supplement) {
       const task = this.store.getTask((previous ?? supplement)!.taskId);
       if (!task || task.archivedAt || task.remote || task.workspaceId !== workspace.id || task.topicId && this.store.getTopic(task.topicId)?.archivedAt) throw missing();
-      if (previous && (previous.text !== data.text || previous.title !== data.title || previous.topicId !== data.topicId ||
+      if (previous && (previous.testScope !== data.testScope || previous.text !== data.text || previous.title !== data.title || previous.topicId !== data.topicId ||
         JSON.stringify(previous.attachments ?? []) !== JSON.stringify(data.attachments)) || supplement && supplement.fingerprint !== assignmentFingerprint(data))
         throw new HostError("conflict", "操作编号已用于其他要求，请核对原卡。");
       const original = previous && this.stateOf(previous);
@@ -985,13 +986,14 @@ export class BotWork {
       if (sessionId && (!bot.taskId || this.store.getSession(sessionId)?.taskId !== bot.taskId)) throw new HostError("read_only", "请使用自己的聊天。");
       if (raw.attachments !== undefined && (!Array.isArray(raw.attachments) || raw.attachments.some(id => typeof id !== "string"))) throw new HostError("bad_request", "任务附件无效。");
       const data: BotWorkStart = {
+        ...(raw.testScope !== undefined && { testScope: parseTestScope(raw.testScope) }),
         ...(raw.topicId !== undefined ? { topicId: boundedText(raw.topicId, "专题编号", 200), linkedProject: raw.linkedProject === true } : {}),
         ...(Array.isArray(raw.attachments) && raw.attachments.length ? { attachments: raw.attachments } : {}),
         workspaceId: workspace.id, operationId: boundedText(raw.operationId, "操作编号", 220),
         title: boundedText(raw.title, "标题", 100), text: boundedText(raw.text, "工作要求", 20_000), sessionId,
         ...(raw.sourceItemId ? { sourceItemId: boundedText(raw.sourceItemId, "来源消息", 200) } : {}) };
       this.assertDirectWork(bot, data);
-      const fingerprint = createHash("sha256").update(JSON.stringify([data.workspaceId, data.title, data.text, requestedSession, data.sourceItemId, ...(data.topicId || data.attachments ? [data.topicId, data.attachments] : [])])).digest("hex");
+      const fingerprint = createHash("sha256").update(JSON.stringify([data.workspaceId, data.title, data.text, requestedSession, data.sourceItemId, ...(data.topicId || data.attachments ? [data.topicId, data.attachments] : []), ...(data.testScope ? [{ testScope: data.testScope }] : [])])).digest("hex");
       const history = this.read(id);
       if (history.supplements?.some(s => s.operationId === data.operationId)) throw new HostError("conflict", "该操作已经用于追加要求。");
       const already = history.starts.find(s => s.operationId === data.operationId);
@@ -1023,6 +1025,7 @@ export class BotWork {
         const origin = basis ? this.store.getTask(basis.taskId)?.originBrief : captureOrigin(this.store, sessionId, workspace.id, data.text, data.sourceItemId);
         const required = repairChecks(data.text, origin);
         freezeBrief(this.store, task, origin, required);
+        if (data.testScope) setTaskOwnership(this.store, task.id, { testScope: data.testScope });
         const saved = this.read(id);
         const current = this.principal(id);
         this.assertActive(current);
@@ -1042,10 +1045,10 @@ export class BotWork {
             level: "info", message: data.operationId.startsWith(homeItem) ? data.text : "已创建机器人任务", createdAt: date() });
         }
         saved.starts.unshift({ taskId: task.id, workspaceId: workspace.id, sessionId, sourceItemId: data.sourceItemId ?? notice?.id, operationId: data.operationId, autonomous: !!continuation, fingerprint,
-          title: data.title, text: data.text, ...(data.attachments ? { attachments: data.attachments } : {}), ...(data.topicId ? { topicId: data.topicId } : {}), createdAt: date(),
+          title: data.title, text: data.text, ...(data.testScope && { testScope: data.testScope }), ...(data.attachments ? { attachments: data.attachments } : {}), ...(data.topicId ? { topicId: data.topicId } : {}), createdAt: date(),
           ...(basis?.evidence ? { sourceTaskId: basis.taskId, resultId: basis.evidence.id } : {}) });
-        // A repair with an observed failure needs a reviewable result. Other ordinary work stays in chat.
-        this.store.setKv(BOT_COMMISSION_PREFIX + task.id, required.length && origin?.summary ? "1" : "ordinary");
+        // Explicit test scopes and repairs with observed failures need a reviewable result.
+        this.store.setKv(BOT_COMMISSION_PREFIX + task.id, data.testScope || required.length && origin?.summary ? "1" : "ordinary");
         saved.follows.unshift({ id: randomUUID(), workspaceId: task.workspaceId, taskId: task.id, sessionId, sourceItemId: data.sourceItemId,
           when: "review", state: "watching", baseline: "", delivery: true, createdAt: date() });
         if (continuation) {

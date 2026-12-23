@@ -28,9 +28,9 @@ export function captureOrigin(store: Store, sessionId: string | undefined, works
     itemId: use ? String(answer.id) : anchor ? sourceItemId : undefined, evidenceIds };
 }
 
-export function freezeBrief(store: Store, task: Task, origin: TaskOrigin | undefined, conditions: string[] = []) {
+export function freezeBrief(store: Store, task: Task, origin: TaskOrigin | undefined, conditions: string[] = [], runtimeChecks: readonly string[] = []) {
   const originBrief = origin?.workspaceId === task.workspaceId ? origin : undefined;
-  const requiredChecks = conditions.map((criterion, index) => ({ id: task.id + "/" + (index + 1), criterion }));
+  const requiredChecks = conditions.map((criterion, index) => ({ id: task.id + "/" + (index + 1), criterion, ...(runtimeChecks.includes(criterion) ? { runtime: true } : {}) }));
   if (!originBrief && !requiredChecks.length) return;
   const key = `task.brief:${task.id}`;
   if (!store.getKv(key)) store.setKv(key, JSON.stringify({ originBrief, requiredChecks: requiredChecks.length ? requiredChecks : undefined }));
@@ -48,7 +48,7 @@ export function repairChecks(text: string, origin?: TaskOrigin, release = false)
   ];
 }
 
-export function enforceRequired(task: Task, checks: TaskAcceptanceCheck[], accepting: boolean) {
+export function enforceRequired(task: Task, checks: TaskAcceptanceCheck[], accepting: boolean, sharedRuntime = false) {
   const required = task.requiredChecks ?? [];
   if (checks.some(check => check.requiredId && !required.some(row => row.id === check.requiredId)))
     throw new HostError("bad_request", "必须验收项不属于当前任务，请读取 task_get。");
@@ -57,6 +57,9 @@ export function enforceRequired(task: Task, checks: TaskAcceptanceCheck[], accep
     const check = matches[0];
     if (matches.length !== 1 || !check || check.criterion !== row.criterion)
       throw new HostError("bad_request", "请原样逐项提交 requiredId 和 criterion，不能漏项、重复或替换：" + row.criterion);
-    if (accepting && check.status !== "verified") throw new HostError("conflict", "必须验收项尚未验证，请退回补证：" + row.criterion);
+    // Old repair cards predate the runtime flag. Only allow exact known runtime conditions there.
+    const deferred = sharedRuntime && check.deferTo === "shared-unity" && check.status === "unverified" &&
+      (row.runtime || repairChecks("fix").slice(2).includes(row.criterion));
+    if (accepting && check.status !== "verified" && !deferred) throw new HostError("conflict", "必须验收项尚未验证，请退回补证：" + row.criterion);
   }
 }

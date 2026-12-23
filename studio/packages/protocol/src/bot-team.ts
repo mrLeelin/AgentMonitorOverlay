@@ -6,6 +6,7 @@ export const TEAM_ROLES = {
 } as const;
 export type TeamKind = keyof typeof TEAM_ROLES;
 export interface TeamRole {
+  testScope?: import("./entities.js").TaskTestScope;
   key: string; kind: TeamKind; candidates: string[]; needs: string[]; input: string; output: string;
   returnTo: string;
 }

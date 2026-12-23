@@ -1,5 +1,13 @@
 import { TASK_PLAN_PHASES, TASK_TEST_SCOPES, type Id, type TaskPlanPhase, type TaskTestScope } from "@amo-studio/protocol";
 import type { Store } from "./store.js";
+import { HostError } from "../core/shared.js";
+
+export function parseTestScope(value: unknown): TaskTestScope | undefined {
+  if (value === undefined) return;
+  const scope = TASK_TEST_SCOPES.find(item => item === value);
+  if (!scope) throw new HostError("bad_request", "请将 testScope 设为 isolated 或 dynamic-ui。");
+  return scope;
+}
 
 export interface TaskOwnership {
   phase?: TaskPlanPhase;

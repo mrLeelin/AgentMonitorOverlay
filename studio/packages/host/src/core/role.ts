@@ -98,7 +98,7 @@ const oneLine = (s: string, max: number) => s.replace(/\s+/g, " ").slice(0, max)
 /** The parts of the card whose change the session hears about. */
 interface RoleStamp {
   editorWorkflow?: boolean | number;
-  testIsolation?: boolean;
+  testIsolation?: boolean | number;
   executionPlan?: ExecutionPlanMode | boolean;
   amoDelegation?: boolean;
   memory?: string[];
@@ -150,8 +150,8 @@ export function memoryLines(host: RoleHost, f: RoleFacts, delta = false): string
 function stampOf(host: RoleHost, f: RoleFacts): RoleStamp {
   return {
     executionPlan: readExecutionPlanMode(host.store),
-    testIsolation: true,
-    editorWorkflow: 2,
+    testIsolation: 2,
+    editorWorkflow: 3,
     amoDelegation: true,
     memory: memoryBrief(host,f).map(n => n.key),
     role: f.role,
@@ -211,7 +211,7 @@ export function roleUpdate(host: RoleHost, sessionId: Id): { lines: string[]; to
       (before || (runtime === "codex" && (kind === "fork" || facts.task?.lead || facts.task?.botId)))) {
     lines.push(planGuidance(runtime, readExecutionPlanMode(host.store)));
   }
-  if (!before?.testIsolation && (before || kind === "fork") && runtime === "codex" && kind !== "sub") {
+  if (before?.testIsolation !== now.testIsolation && (before || kind === "fork") && runtime === "codex" && kind !== "sub") {
     lines.push(TEST_DATA_GUIDANCE);
     if (facts.role === "lead") lines.push(TEST_REVIEW_GUIDANCE);
   }

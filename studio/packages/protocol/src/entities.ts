@@ -70,7 +70,7 @@ export interface TaskOrigin {
 export interface Task {
   originBrief?: TaskOrigin;
   assignmentMode?: "follow" | "workspace-write" | "read-only";
-  requiredChecks?: { id: string; criterion: string }[];
+  requiredChecks?: { id: string; criterion: string; runtime?: boolean }[];
   /** Explicitly commissioned from a Bot's work list. Ordinary cards with participants keep delivering in chat. */
   commissionedWork?: true;
   /** The user opted this independent assignment out of formal delivery. Ownership and the original brief stay intact. */

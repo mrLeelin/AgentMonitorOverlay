@@ -92,7 +92,7 @@ export function taskPlansTools({ service, caller }: ToolContext): AmoTool[] {
             title: z.string(),
             project: z.string().optional(),
             description: z.string().optional(),
-            completionCriteria: z.string().describe("Observable completion conditions from the request that this task owns, one per line. Match the delivery's acceptanceChecks to these conditions.").optional(),
+            completionCriteria: z.string().describe("Observable completion conditions from the request that this task owns, one per line. Only for shared Unity repair tasks, prefix runtime-only lines with [共享实测]. Keep source checks separate. Match acceptanceChecks to these conditions.").optional(),
             testScope: z.enum(TASK_TEST_SCOPES).optional().describe("For managed execution cards using test/preview data set isolated, or dynamic-ui for variable UI bindings. Requires testEvidence on the relevant acceptanceChecks row. Omit for unrelated work. Fixed design elements alone are not dynamic bindings."),
             lead: z.boolean().describe("Set true to create a read-only middle lead. With no leadBotId the new lead uses the specified model channel or inherits the caller's channel and model.").optional(),
             leadBotId: z.string().describe("Optional Bot appointment for this middle lead. Get eligible IDs from task_lead_bots.").optional(),

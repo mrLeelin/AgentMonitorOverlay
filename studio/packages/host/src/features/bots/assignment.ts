@@ -3,6 +3,7 @@ import { accessSync, constants, realpathSync, statSync } from "node:fs";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 import { splitFileRefItems, type BotAssignment, type ModelProfile, type Workspace } from "@amo-studio/protocol";
 import { boundedText, HostError } from "../../core/shared.js";
+import { parseTestScope } from "../../store/task-ownership.js";
 import { knownImageInput } from "../../runtime/deepseek/vision.js";
 
 export function assignmentFingerprint(value: unknown) {
@@ -14,6 +15,7 @@ export function assignmentData(raw: Record<string, unknown>): BotAssignment {
     throw new HostError("bad_request", "请检查附件，单次最多交办 10 张图片。");
   return {
     workspaceId: boundedText(raw.workspaceId, "项目编号", 200),
+    ...(raw.testScope !== undefined && { testScope: parseTestScope(raw.testScope) }),
     ...(raw.topicId ? { topicId: boundedText(raw.topicId, "专题编号", 200), linkedProject: raw.linkedProject === true } : {}),
     title: boundedText(raw.title, "标题", 100), text: boundedText(raw.text, "工作要求", 20_000),
     attachments: raw.attachments, operationId: boundedText(raw.operationId, "操作编号", 220),
