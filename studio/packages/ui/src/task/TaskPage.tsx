@@ -270,8 +270,6 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
   const lastDeliveryTaskId = useRef(task.id);
   const rootDelivery = useRootDelivery(link, task, tasks, !copy && !inBotWorkspace && !planeBotJob, deliveryReviewOpen);
   const rootDeliveryPending = rootDelivery.isRoot && !!rootDelivery.pendingReview && !planeBotJob;
-  const closedOrdinary = task.column === "done" && !task.lead && !task.managerTaskId && !task.finalDelivery &&
-    !task.botId && !task.remote && !task.archivedAt && !copy && !inBotWorkspace && !planeBotJob && !session?.botLeadTerm;
   const rootDeliveryBadge = rootResultStatusBadge(rootDelivery.latestRootResult);
   const deliveryTarget = taskInfoSurface(task, "交付与验收", [rootDelivery.version > 0 && `第 ${rootDelivery.version} 版交付`, rootDeliveryBadge.text].filter(Boolean).join(" · "), "松手引用交付状态 · 不验收");
   const manager = tasks.find(t => t.id === task.managerTaskId);
@@ -584,7 +582,7 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
     if (!session) return false;
     try {
       const referred = annotationRefs.list.map((a) => a.id);
-      const post = (restartClaudeRef?: string) => call(link, "POST /api/sessions/:id/messages", { id: session.id }, { text, ...(session.botLeadTerm ? { purpose: "work" } : closedOrdinary ? { purpose: "inquiry" } : {}), ...(attachments.length ? { attachments } : {}), ...(referred.length ? { annotations: referred } : {}), ...(now ? { now: true } : {}), ...(afterTurn ? { afterTurn: true } : {}), ...(restartClaudeRef ? { restartClaudeRef } : {}) });
+      const post = (restartClaudeRef?: string) => call(link, "POST /api/sessions/:id/messages", { id: session.id }, { text, ...(session.botLeadTerm ? { purpose: "work" } : {}), ...(attachments.length ? { attachments } : {}), ...(referred.length ? { annotations: referred } : {}), ...(now ? { now: true } : {}), ...(afterTurn ? { afterTurn: true } : {}), ...(restartClaudeRef ? { restartClaudeRef } : {}) });
       try {
         await post();
       } catch (err) {
@@ -919,10 +917,7 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
               annotationRefs={annotationRefs}
               decisions={session ? decisions.filter((d) => d.sessionId === session.id) : []}
               composerNotice={
-                closedOrdinary ? <div className="ordinary-complete-notice">
-                  <span>任务已完成，可以继续追问。</span>
-                  <button type="button" className="link-btn" disabled={busy} onClick={() => void setColumn("doing")}>继续修改</button>
-                </div> : teamTasksEnabled && botsEnabled && ownerBot && !copy
+                teamTasksEnabled && botsEnabled && ownerBot && !copy
                   ? <PlaneBotConversation key={ownerBot.id} link={link} bot={ownerBot} session={session} sessions={own} tasks={tasks} onOpen={(id, sessionId) => onOpenTask?.(id, sessionId)} />
                   : <RootDeliveryNotice link={link} delivery={rootDelivery} hidden={deliveryReviewOpen || managementOpen} pulseKey={sentPulseKey} defaultQuickReject={jumpQuickReject} onOpenModal={() => setDeliveryReviewOpen(true)} onJumpRoot={(id) => openTask(id)} />
               }

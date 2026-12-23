@@ -83,6 +83,26 @@ describe("主控等待下辖任务返回", () => {
   const child = (manager: Task, input: Partial<Task> = {}) => store.createTask({ title: "执行任务", workspaceId: alpha.id, topicId: store.getTask(manager.id)?.topicId, managerTaskId: manager.id, column: "doing", ...input });
   const holdNotices = () => vi.spyOn(service.sessions.inbox, "put").mockResolvedValue({ delivered: false, waiting: 0 });
 
+  it("keeps a person's drag to done across recovery without accepting or moving old children", async () => {
+    const topicId = service.topics.createTopic({ title: "版本核对" }).id;
+    const top = store.createTask({ title: "发布检查", workspaceId: alpha.id, topicId, lead: true, leadMode: "local", column: "doing" });
+    const workers = ["done", "done", "done", "doing", "doing"].map(column => child(top, { column: column as Task["column"] }));
+    const pending = workers[4]!;
+    const owner = store.createSession({ taskId: pending.id, topicId: null, parentId: null, kind: "main", runtime: "codex", profileId: "p-ds", workspaceId: alpha.id, title: "", status: "idle", writer: "workbench", runtimeRef: null });
+    store.putDecision({ id: "pending", sessionId: owner.id, taskId: pending.id, question: "是否继续？", options: [], state: "open", answer: null, createdAt: owner.createdAt, answeredAt: null, routedToTaskId: top.id });
+    expect(() => service.tasks.patchTask(pending.id, { column: "done" })).toThrow(/直属主控/);
+    expect(() => service.tasks.updateTask(top.id, { column: "done" })).toThrow(/交付与验收/);
+    await service.tasks.patchTask(top.id, { column: "done" });
+    service.tasks.recoverColumns();
+    expect(column(top)).toBe("done");
+    expect(workers.map(column)).toEqual(["done", "done", "done", "doing", "doing"]);
+    expect(store.getDecision("pending")).toMatchObject({ state: "open", answer: null });
+    expect(service.orchestration.results(top.id)).toEqual([]);
+    expect(store.getSession(owner.id)).toMatchObject({ status: "idle", archivedAt: null });
+    await service.tasks.createTask({ title: "后续核对", workspaceId: alpha.id, topicId, managerTaskId: top.id });
+    expect(column(top)).toBe("doing");
+  });
+
   it("keeps an idle lead doing while a child has not delivered, even if that child's turn has stopped", async () => {
     const top = lead();
     const worker = child(top);
@@ -341,6 +361,33 @@ describe("进行中 ⇄ 待审阅", () => {
     expect(column(task)).toBe("review");
   });
 
+  it("waits for a report in the same session without losing the completed work", async () => {
+    const task = store.createTask({ title: "主会话汇总", workspaceId: alpha.id, column: "doing" });
+    const main = await service.tasks.addSession(task.id, { profileId: "p-ds" });
+    await service.sessions.sendMessage(main.id, "审核");
+    await until(() => status(main.id) === "idle");
+    await service.sessions.sendMessage(main.id, "[[busy: 400]] 汇总回报", [], [], { purpose: "notification" });
+    await pause(200);
+    expect(status(main.id)).toBe("running");
+    expect(column(task)).toBe("doing");
+    await until(() => status(main.id) === "idle");
+    await pause(250);
+    expect(column(task)).toBe("review");
+  });
+
+  it("a completed report cannot turn interrupted work in that session into a review", async () => {
+    const task = store.createTask({ title: "中断后回报", workspaceId: alpha.id, column: "doing" });
+    const main = await service.tasks.addSession(task.id, { profileId: "p-ds" });
+    await service.sessions.sendMessage(main.id, "[[slow]]");
+    await until(() => status(main.id) === "running");
+    await service.sessions.interrupt(main.id);
+    await until(() => status(main.id) === "idle");
+    await service.sessions.sendMessage(main.id, "汇总回报", [], [], { purpose: "notification" });
+    await until(() => status(main.id) === "idle");
+    await pause(250);
+    expect(column(task)).toBe("doing");
+  });
+
   it("a notification alone leaves a manually positioned task alone", async () => {
     const task = store.createTask({ title: "仅通知", workspaceId: alpha.id, column: "doing" });
     const main = await service.tasks.addSession(task.id, { profileId: "p-ds" });
@@ -365,6 +412,37 @@ describe("进行中 ⇄ 待审阅", () => {
     service.tasks.recoverColumns();
     await pause(200);
     expect(column(task)).toBe("doing");
+  });
+
+  it("recovers the main session's work hidden by its report even when a reviewer finished earlier", async () => {
+    const task = store.createTask({ title: "主会话连续回合", workspaceId: alpha.id, column: "doing" });
+    const main = await service.tasks.addSession(task.id, { profileId: "p-ds" });
+    const reviewer = await service.tasks.addSession(task.id, { profileId: "p-ds" });
+    const now = Date.now();
+    const at = (ms: number) => new Date(now + ms).toISOString();
+    store.appendItem({ type: "turn", id: "earlier", sessionId: reviewer.id, turnId: "earlier", state: "completed", createdAt: at(-30000), startedAt: at(-30000), endedAt: at(-22000), messagePurpose: "work" });
+    store.appendItem({ type: "turn", id: "work", sessionId: main.id, turnId: "work", state: "completed", createdAt: at(-40000), startedAt: at(-40000), endedAt: at(0), messagePurpose: "work" });
+    store.appendItem({ type: "turn", id: "report", sessionId: main.id, turnId: "report", state: "completed", createdAt: at(0), startedAt: at(0), endedAt: at(37000), messagePurpose: "notification" });
+    service.tasks.recoverColumns();
+    await pause(200);
+    expect(column(task)).toBe("review");
+    service.tasks.updateTask(task.id, { column: "doing" });
+    service.tasks.recoverColumns();
+    await pause(200);
+    expect(column(task)).toBe("doing");
+  });
+
+  it.each(["completed", "interrupted", "failed"] as const)("checks the latest work (%s) before recovering a single session with a report", async (state) => {
+    const task = store.createTask({ title: "同会话恢复", workspaceId: alpha.id, column: "doing" });
+    const main = await service.tasks.addSession(task.id, { profileId: "p-ds" });
+    const now = Date.now();
+    const at = (ms: number) => new Date(now + ms).toISOString();
+    store.appendItem({ type: "turn", id: "old", sessionId: main.id, turnId: "old", state: "completed", createdAt: at(-1000), startedAt: at(-1000), endedAt: at(0), messagePurpose: "work" });
+    store.appendItem({ type: "turn", id: "new", sessionId: main.id, turnId: "new", state, createdAt: at(0), startedAt: at(0), endedAt: at(10), messagePurpose: "reopen" });
+    store.appendItem({ type: "turn", id: "report", sessionId: main.id, turnId: "report", state: "completed", createdAt: at(20), startedAt: at(20), endedAt: at(200), messagePurpose: "notification" });
+    service.tasks.recoverColumns();
+    await pause(200);
+    expect(column(task)).toBe(state === "completed" ? "review" : "doing");
   });
 
   it("an explicit work turn reopens a completed task but interrupting it never requests review", async () => {

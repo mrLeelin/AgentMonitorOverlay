@@ -2,6 +2,35 @@ import { expect, test } from "@playwright/test";
 import type { Task, Topic } from "@amo-studio/protocol";
 import { launchStudio, screenshot } from "../support/studio.js";
 
+test("本地总主控没有总交付时，拖到完成只移动该卡，刷新后仍在完成列", async () => {
+  const studio = await launchStudio();
+  try {
+    const { page } = studio;
+    const topic = await studio.api<Topic>("POST", "/api/topics", { title: "发布检查" });
+    const { task } = await studio.api<{ task: Task }>("POST", "/api/tasks", { title: "核对发布脚本", topicId: topic.id, column: "doing", lead: true, leadMode: "local" });
+    const columns = ["done", "done", "done", "doing", "doing"];
+    for (const [i, column] of columns.entries()) await studio.api("POST", "/api/tasks", { title: `核对项 ${i + 1}`, topicId: topic.id, managerTaskId: task.id, column });
+    const card = page.locator(`[data-testid="task-card"][data-task-id="${task.id}"]`);
+    const done = page.getByTestId("column-done");
+    const doing = page.getByTestId("column-doing");
+    await expect(card).toContainText("3/5");
+    await card.dragTo(done);
+    await expect(done.getByTestId("task-card")).toContainText("用户手动完成");
+    await page.reload();
+    await expect(done.getByTestId("task-card")).toContainText("用户手动完成");
+    await expect(card).toContainText("3/5");
+    await expect(card).not.toContainText("已验收完成");
+    const saved = (await studio.api<{ tasks: Task[] }>("GET", "/api/state")).tasks;
+    expect(saved.filter(t => t.managerTaskId === task.id && !t.archivedAt).map(t => t.column).sort()).toEqual([...columns].sort());
+    await screenshot(studio.app, "studio", "board-lead-drag-done", page);
+    await card.dragTo(doing);
+    await expect(doing.getByTestId("task-card")).toContainText(task.title);
+    await expect(card).not.toContainText("用户手动完成");
+  } finally {
+    await studio.close();
+  }
+});
+
 test("only the command button on a folded lead opens its execution cards", async () => {
   const studio = await launchStudio({ dsh: true });
   try {

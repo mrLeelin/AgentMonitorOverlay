@@ -1,10 +1,10 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test, expect } from "@playwright/test";
-import type { OutcomePreview, OutcomeVersion, Session, StateSnapshot, StudioBot, Task, Workspace } from "@amo-studio/protocol";
+import type { OutcomePreview, OutcomeVersion, Session, SessionItem, StateSnapshot, StudioBot, Task, Workspace } from "@amo-studio/protocol";
 import { launchStudio, screenshot } from "../support/studio.js";
 
-test("new bot requires explicit separate permission, then files ordinary work once without formal review", async () => {
+test("new bot requires explicit separate permission, then ordinary work resumes on every message after completion", async () => {
   const studio = await launchStudio();
   const { app, page } = studio;
   try {
@@ -75,18 +75,24 @@ test("new bot requires explicit separate permission, then files ordinary work on
     await page.getByTestId("scope-all").click();
     await page.locator(`[data-testid="task-card"][data-task-id="${original.id}"]`).click();
     await expect(page.getByTestId("task-delivery-review-open")).toHaveCount(0);
-    const closed = page.locator(".ordinary-complete-notice");
-    await expect(closed).toBeVisible();
-    await send("上次为什么会出错？");
-    await expect.poll(async () => {
-      const s = (await studio.api<StateSnapshot>("GET", "/api/state")).sessions.find(row => row.taskId === original.id);
-      return s ? (await studio.api<Array<{ type: string; state: string }>>("GET", `/api/sessions/${s.id}/items`))
-        .filter(i => i.type === "turn" && i.state === "completed").length : 0;
-    }).toBeGreaterThanOrEqual(2);
-    expect((await tasks())[0]?.column).toBe("done");
-    await screenshot(app, "studio", "bot-ordinary-complete", page);
-    await closed.getByText("继续修改").click();
-    await expect.poll(async () => (await tasks())[0]?.column).toBe("doing");
+    const status = page.getByTestId("task-status");
+    const session = (await studio.api<StateSnapshot>("GET", "/api/state")).sessions.find(row => row.taskId === original.id)!;
+    const items = () => studio.api<SessionItem[]>("GET", `/api/sessions/${session.id}/items`);
+    for (const [index, message] of ["上次为什么会出错？", "方案确认，请继续修复登录按钮"].entries()) {
+      if (index) await studio.api("PATCH", `/api/tasks/${original.id}`, { column: "done" });
+      await expect(status).toHaveAttribute("data-column", "done");
+      await expect(page.getByRole("button", { name: "继续修改", exact: true })).toHaveCount(0);
+      if (!index) await screenshot(app, "studio", "bot-ordinary-complete", page);
+      const turns = (await items()).filter(i => i.type === "turn").length;
+      await send(message);
+      await expect(status).toHaveAttribute("data-column", "doing");
+      await expect.poll(async () => (await tasks()).map(t => [t.id, t.column])).toEqual([[original.id, "doing"]]);
+      if (index) await screenshot(app, "studio", "bot-ordinary-resumed", page);
+      await expect(status).toHaveAttribute("data-column", "review", { timeout: 20_000 });
+      const history = await items();
+      expect(history.filter(i => i.type === "user" && i.text === message)).toHaveLength(1);
+      expect(history.filter(i => i.type === "turn").slice(turns)).toEqual([expect.objectContaining({ state: "completed", messagePurpose: "work" })]);
+    }
   } finally { await studio.close(); }
 });
 

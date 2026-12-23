@@ -163,7 +163,7 @@ export class BotLeadsFeature extends Feature<"bots" | "canvases" | "sessions" | 
       task = { ...task, finalDelivery: { mode: policy.mode,
         ...(latest?.state === "submitted" && !latest.managerTaskId && task.column === "review" ? { pendingId: latest.id } : {}),
         ...(latest && task.column === "review" && reopenedCompletion(latest) ? { reopenedId: latest.id } : {}),
-        ...(latest?.state === "manual" ? { manual: true } : {}) } };
+        ...(latest?.state === "manual" || (task.lead && task.column === "done" && !latest) ? { manual: true } : {}) } };
     }
     if (independentBotReview(task) && task.column === "review" && !task.archivedAt) {
       const result = latest ?? this.f.tasks.latestDelivery(task.id);

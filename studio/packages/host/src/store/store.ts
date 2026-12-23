@@ -712,6 +712,13 @@ export class Store extends DocumentStore {
     return !!this.db.prepare("SELECT 1 FROM items WHERE session_id = ? AND type = 'user' AND COALESCE(json_extract(body, '$.messagePurpose'), 'work') IN ('work', 'reopen') AND json_extract(body, '$.delivery') IS NULL LIMIT 1").get(sessionId);
   }
 
+  /** A report or inquiry can follow the work in the same session. Keep failed and interrupted work visible. */
+  latestWorkTurn(sessionId: Id): Extract<SessionItem, { type: "turn" }> | undefined {
+    const row = this.db.prepare("SELECT * FROM items WHERE session_id = ? AND type = 'turn' AND COALESCE(json_extract(body, '$.messagePurpose'), 'work') IN ('work', 'reopen') ORDER BY seq DESC LIMIT 1").get(sessionId) as Row | undefined;
+    const item = row && toItem(row);
+    return item?.type === "turn" ? item : undefined;
+  }
+
   /** Seek by the (session_id, seq) primary key. Reverse only the bounded page, oldest first. */
   listLastItems(sessionId: Id, count: number, beforeSeq?: number): SessionItem[] {
     const bound = beforeSeq === undefined ? [] : [beforeSeq];

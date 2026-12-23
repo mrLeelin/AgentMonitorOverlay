@@ -83,7 +83,7 @@ export class TasksFeature extends Feature<"canvases" | "config" | "mcp" | "sessi
         if (e.task.column !== "doing" || e.task.archivedAt) this.deferredReview.delete(e.task.id);
         const previous = managers.get(e.task.id);
         managers.set(e.task.id, e.task.managerTaskId);
-        this.refreshManagerColumns(e.task.id, previous);
+        this.refreshManagerColumns(e.task.id, previous ?? null);
         return;
       }
       if ((e.type === "item.appended" || e.type === "item.updated") && e.item.type === "background") {
@@ -130,15 +130,17 @@ export class TasksFeature extends Feature<"canvases" | "config" | "mcp" | "sessi
     for (const task of this.store.listTasks()) {
       if (task.lead) this.refreshLeadColumn(task.id);
       else if (task.column === "doing" && !task.archivedAt && !task.remote && !task.managerTaskId && !task.botId) {
-        // Older Hosts lost the timer when a review report immediately followed another session's work.
+        // Older Hosts lost the timer when a review report immediately followed work, including in the same session.
         // Require the actual overlap and no later card edit, so a manually repositioned card stays put.
         const sessions = this.store.listSessions({ taskId: task.id }).filter(s => !s.archivedAt && !s.holderRetired);
-        if (sessions.length < 2 || sessions.some(s => s.status !== "idle")) continue;
+        if (!sessions.length || sessions.some(s => s.status !== "idle")) continue;
         const turns = sessions.map(s => this.store.findItems(s.id, "turn", {}, { newest: true, limit: 1 })[0])
           .filter(t => t?.type === "turn").sort((a, b) => (b.endedAt ?? "").localeCompare(a.endedAt ?? ""));
-        const report = turns[0], work = turns.find(t => !keepsAcceptance(t.messagePurpose ?? "work"));
-        if (report?.messagePurpose !== "notification" || report.state !== "completed" || !report.endedAt ||
-            work?.state !== "completed" || !work.endedAt || task.updatedAt > work.endedAt) continue;
+        const report = turns[0];
+        if (report?.messagePurpose !== "notification" || report.state !== "completed" || !report.endedAt) continue;
+        const work = turns.map(t => keepsAcceptance(t.messagePurpose ?? "work") ? this.store.latestWorkTurn(t.sessionId) : t)
+          .filter(t => t !== undefined).sort((a, b) => (b.endedAt ?? "").localeCompare(a.endedAt ?? ""))[0];
+        if (work?.state !== "completed" || !work.endedAt || task.updatedAt > work.endedAt) continue;
         const elapsed = Date.parse(work.endedAt) + this.reviewSettleMs;
         if (Date.parse(report.startedAt) <= elapsed && Date.parse(report.endedAt) >= elapsed) this.sessionStopped(task.id, work.sessionId);
       }
@@ -146,20 +148,22 @@ export class TasksFeature extends Feature<"canvases" | "config" | "mcp" | "sessi
   }
 
   /** Stopping a turn is not a delivery. Check the whole explicit tree, including nested coordinators. */
-  private hasPendingManagedWork(taskId: Id): boolean {
+  private hasPendingManagedWork(taskId: Id, activeOnly = false): boolean {
     return taskManagement(this.store.listTasks(), taskId).descendants.some((child) => {
       if (this.workSessionStarts.has(child.id) || hasPendingBotReply(this.store, child.id)) return true;
       if (this.store.listSessions({ taskId: child.id }).some((s) => !s.archivedAt && !keepsAcceptance(currentMessagePurpose(this.store, s.id)) && (sessionMoving(s) || this.store.findItems(s.id, "background", { state: "running" }).length > 0))) return true;
-      if (child.column === "done") return false;
+      if (activeOnly || child.column === "done") return false;
       const result = this.latestDelivery(child.id);
       return child.column !== "review" || !result || result.managerTaskId !== child.managerTaskId || !["submitted", "accepted"].includes(result.state);
     });
   }
 
-  private refreshLeadColumn(taskId: Id, allowEmpty = false): void {
+  private refreshLeadColumn(taskId: Id, allowEmpty = false, newAssignment = false): void {
     const task = this.store.getTask(taskId);
     if (!task?.lead || task.archivedAt || task.remote) return;
-    if (this.hasPendingManagedWork(taskId) || (task.column === "review" && this.planeRootNeedsDelivery(taskId))) {
+    // An idle child left in doing before the person moved the root is not new work on restart.
+    const filed = task.column === "done" && !newAssignment && !task.managerTaskId && !!this.deliveryMode(task) && !this.latestDelivery(taskId);
+    if (this.hasPendingManagedWork(taskId, filed) || (task.column === "review" && this.planeRootNeedsDelivery(taskId))) {
       clearTimeout(this.settling.get(taskId));
       this.settling.delete(taskId);
       if (this.followsSessions(taskId, "review") || this.followsSessions(taskId, "done")) this.updateTask(taskId, { column: "doing" });
@@ -178,10 +182,13 @@ export class TasksFeature extends Feature<"canvases" | "config" | "mcp" | "sessi
 
   private refreshManagerColumns(taskId: Id, previousManagerId?: Id | null): void {
     const seen = new Set<Id>();
-    for (let id of [previousManagerId, this.store.getTask(taskId)?.managerTaskId]) {
+    const current = this.store.getTask(taskId)?.managerTaskId;
+    for (const manager of [current, previousManagerId]) {
+      const newAssignment = manager === current && previousManagerId !== undefined && previousManagerId !== current;
+      let id = manager;
       while (id && !seen.has(id)) {
         seen.add(id);
-        this.refreshLeadColumn(id, true);
+        this.refreshLeadColumn(id, true, newAssignment);
         id = this.store.getTask(id)?.managerTaskId;
       }
     }
@@ -210,11 +217,15 @@ export class TasksFeature extends Feature<"canvases" | "config" | "mcp" | "sessi
           const stopped = endedSessionId ? this.store.getSession(endedSessionId) : this.store.listSessions({ taskId })
             .filter(s => !s.archivedAt && !s.holderRetired).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
           const last = stopped && this.store.findItems(stopped.id, "turn", {}, { newest: true, limit: 1 })[0];
-          if (stopped?.status === "interrupted" || stopped?.status === "error" || (last?.type === "turn" && last.state !== "completed")) return;
+          if (stopped?.status === "interrupted" || stopped?.status === "error") return;
+          // A notification may already be running (or finished) when the work timer fires.
+          // Only the work can request review. A running report defers it until the session settles.
+          if (last?.type === "turn" && keepsAcceptance(last.messagePurpose ?? "work") && this.store.latestWorkTurn(last.sessionId)?.state !== "completed") return;
           if (stopped && this.store.listSessions({ taskId }).some(s => sessionMoving(s) && keepsAcceptance(currentMessagePurpose(this.store, s.id)))) {
             this.deferredReview.set(taskId, stopped.id);
             return;
           }
+          if (last?.type === "turn" && last.state !== "completed") return;
         }
         if (this.resourceQueues.some(queue => queue.holdsTask(taskId))) return;
         if (this.hasStartingSession(taskId) || this.store.listSessions({ taskId }).some(sessionMoving) || hasPendingBotReply(this.store, taskId) || this.hasPendingManagedWork(taskId) || this.planeRootNeedsDelivery(taskId)) return;
@@ -577,10 +588,10 @@ export class TasksFeature extends Feature<"canvases" | "config" | "mcp" | "sessi
       if (!title) throw new HostError("bad_request", "title must not be empty");
       throw new HostError("read_only", "旧远程任务仅供查看。");
     }
-    return this.updateTask(id, patch);
+    return this.updateTask(id, patch, Object.keys(patch).length === 1 && patch.column === "done");
   }
 
-  updateTask(id: Id, patch: { title?: unknown; description?: unknown; firstMessage?: unknown; lead?: unknown; routingGroupId?: unknown; managerTaskId?: unknown; relayAuto?: unknown; column?: unknown; workspaceId?: unknown; topicId?: unknown }): Task {
+  updateTask(id: Id, patch: { title?: unknown; description?: unknown; firstMessage?: unknown; lead?: unknown; routingGroupId?: unknown; managerTaskId?: unknown; relayAuto?: unknown; column?: unknown; workspaceId?: unknown; topicId?: unknown }, personMove = false): Task {
     if ((patch.column === "done" || patch.managerTaskId || patch.lead === true) && isPlaneBotWorker(this.store, id)) {
       if (patch.managerTaskId || patch.lead === true) throw new HostError("conflict", "Plane Bot 执行任务由用户直接验收。");
       const result = this.latestDelivery(id);
@@ -615,7 +626,8 @@ export class TasksFeature extends Feature<"canvases" | "config" | "mcp" | "sessi
     }
     if (patch.column === "done" && current.lead && !current.managerTaskId && (current.leadMode === "local" || assignments.currentTerm(id))) {
       const result = this.latestDelivery(id);
-      if (result?.state !== "manual" && (result?.state !== "accepted" || result.reviewedBy !== "user")) throw new HostError("conflict", "请在「交付与验收」中验收当前最终交付后再完成任务。");
+      const moveOnly = personMove && !result && !plane && this.deliveryMode(current);
+      if (!moveOnly && result?.state !== "manual" && (result?.state !== "accepted" || result.reviewedBy !== "user")) throw new HostError("conflict", "请在「交付与验收」中验收当前最终交付后再完成任务。");
     }
     if (assignments.currentTerm(id) && (patch.lead === false || nextTopic !== current.topicId || nextWorkspace !== current.workspaceId)) {
       throw new HostError("conflict", "已有机器人任期，请在主控卡处理任期后再调整任务范围。");
