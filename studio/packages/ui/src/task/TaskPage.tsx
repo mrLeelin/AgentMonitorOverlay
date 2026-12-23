@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { LibraryBig } from "lucide-react";
-import { useTaskBarGorilla } from "../shell/TopBar.js";
+import { useTaskSource } from "../teamtasks/useTaskSource.js";
 import { useContentFade } from "../shell/motion.js";
 import { planeTicketChatJobId, type Id } from "@amo-studio/protocol";
 import { isManagedBy, projectWorkspaces, selectLeadRoutingGroup, supportsLeadRuntime, type Annotation, type BotTopicProposal, type ApprovalDecision, type ChecklistItem, type GorillaBoardReference, type ModelProfile, type Session, type SessionOptions, type Task, type TaskColumn, type TodoView, type Topic, type Workspace } from "@amo-studio/protocol";
@@ -78,9 +78,8 @@ import { usePrerequisites, waitingTitles, WAITING_HINT } from "./prerequisites.j
 import { ConfirmDialog } from "../lib/ConfirmDialog.js";
 import { decisionNeedsPerson } from "../focus/managedAttention.js";
 import { useMarkReviewSeen } from "../board/reviewSeen.js";
-import { LocalTeamBoardTask, parseGorillaReference } from "../teamtasks/StudioTeamBoard.js";
+import { LocalTeamBoardTask } from "../teamtasks/StudioTeamBoard.js";
 import { LocalGorillaTask } from "../teamtasks/LocalGorillaTask.js";
-import { GorillaCardDialog } from "../teamtasks/GorillaCardDialog.js";
 import { PlaneBotTaskAction, usePlaneBotJob } from "../teamtasks/PlaneBot.js";
 import { planeBotNeedsAttention } from "../teamtasks/planeBotAttention.js";
 import { PlaneBotConversation } from "../teamtasks/PlaneBotConversation.js";
@@ -220,24 +219,7 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
   const profile = (id: string) => profiles.find((p) => p.id === id);
   const copy = copyStatus(task);
   const [planeBotJob, setPlaneBotJob] = usePlaneBotJob(link, teamTasksEnabled && !copy ? task.id : null);
-  const [gorillaRef, setGorillaRef] = useState<GorillaBoardReference | null>(null);
-  const [showOriginal, setShowOriginal] = useState(false);
-  useTaskBarGorilla(!chatBot && gorillaRef ? {
-    taskId: task.id,
-    label: `猩球${gorillaRef.key ? ` ${gorillaRef.key}` : "原单"}`,
-    title: `打开猩球原单 ${gorillaRef.key} ${gorillaRef.title}`.trim(),
-    expanded: showOriginal,
-    onOpen: () => setShowOriginal(true),
-  } : null);
-  useEffect(() => {
-    if (!teamTasksEnabled || copy) { setShowOriginal(false); setGorillaRef(null); return; }
-    let live = true;
-    void call(link, "GET /api/team-board/local/:id/reference", { id: task.id }).then(
-      (value) => { if (live) setGorillaRef(parseGorillaReference(value)); },
-      () => { if (live) setGorillaRef(null); },
-    );
-    return () => { live = false; };
-  }, [link, task.id, teamTasksEnabled, copy]);
+  const taskSource = useTaskSource(link, task.id, { enabled: copy ? false : settings && teamTasksEnabled, showLink: !chatBot });
   const localSessionId = copy ? null : session?.id ?? null;
   const reviewItems = useReviewItems(link, earlier ? localSessionId : null, items);
   const prerequisites = usePrerequisites(link);
@@ -933,7 +915,7 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
             onCreated={created => { setForkPoint(undefined); setSelected(created.id); setSessionsHiddenState(false); }} />}
           {starting && <StartingCover label={starting} />}
         </div>
-        {showOriginal && gorillaRef && <GorillaCardDialog target={gorillaRef} onClose={() => setShowOriginal(false)} />}
+        {taskSource.dialog}
         {/* While open, the quick look takes the right column (files.css hides the sidebar beside it). */}
         {preview && (
           <FilePreview
@@ -1273,7 +1255,7 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
             <div id="task-sidebar-activity" className="task-sidebar-body" hidden={activeSidebarView !== "activity"}>
               {teamTasksEnabled && !copy && <>
                 {!planeBotJob && <LocalGorillaTask link={link} taskId={task.id} onOpen={onOpenGorillaOriginal} />}
-                <LocalTeamBoardTask key={task.id} link={link} taskId={task.id} archived={!!task.archivedAt} onOpenGorillaOriginal={onOpenGorillaOriginal} onUnlinked={() => setGorillaRef(null)}
+                <LocalTeamBoardTask key={task.id} link={link} taskId={task.id} archived={!!task.archivedAt} onOpenGorillaOriginal={onOpenGorillaOriginal} source={taskSource}
                   onDescribe={planeBotJob && task.description && !task.archivedAt ? () => setDescribing(true) : undefined}
                   actions={planeBotJob ? (openOriginal) => <PlaneBotTaskAction key={task.id} link={link} task={task} tasks={tasks} job={planeBotJob} setJob={setPlaneBotJob}
                     openOriginal={openOriginal} onOpen={openTask} /> : undefined} />

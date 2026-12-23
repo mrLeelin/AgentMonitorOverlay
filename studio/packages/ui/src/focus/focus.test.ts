@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { exampleItems, exampleSessions, exampleTasks, exampleWorkspaces, type SessionItem, type StateSnapshot } from "@amo-studio/protocol";
+import type { SessionItem, StateSnapshot } from "@amo-studio/protocol";
+import { exampleItems, exampleSessions, exampleTasks, exampleWorkspaces } from "@amo-studio/testkit";
 import { isToReview, latestSnippet, needsMe, summary } from "./FocusApp.js";
 
 describe("Focus", () => {

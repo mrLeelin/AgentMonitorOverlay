@@ -1,16 +1,21 @@
-import type { PlaneBotArchiveReason, PlaneBotAttention } from "@amo-studio/protocol";
+import type { PlaneBotArchiveReason, PlaneBotAttention, StudioSettings } from "@amo-studio/protocol";
 import { useEffect, useRef } from "react";
 import { dismissToast, showToast } from "../lib/toast.js";
 import { call, type HostLink } from "../host/client.js";
 import { useLiveResource } from "../host/live.js";
 
-export function usePlaneBotAttention(link: HostLink | null) {
+export function orderAttentionEnabled(settings: Pick<StudioSettings, "teamTasksEnabled" | "botsEnabled"> | null) {
+  return settings?.teamTasksEnabled === true && settings.botsEnabled !== false;
+}
+
+export function useWorkOrderAttention(source: HostLink | null, settings: Pick<StudioSettings, "teamTasksEnabled" | "botsEnabled"> | null) {
+  const link = orderAttentionEnabled(settings) ? source : null;
   const [jobs, , reload] = useLiveResource<PlaneBotAttention[]>({
-    load: () => link ? call(link, "GET /api/team-board/bot-attention") : Promise.resolve([]),
+    load: link ? () => call(link, "GET /api/team-board/bot-attention") : null,
     initial: [], reset: true, reloadDelay: 80,
     reloadOn: (event) => event.type === "plane.bot.changed" || event.type === "data.purged" || event.type === "bots.changed"
       || event.type === "profiles.updated" || event.type === "workspace.upserted" || event.type === "workspace.removed",
-  }, [link]);
+  }, [link?.url, link?.token]);
   const trackPlane = jobs.some((job) => job.requesterReview === "waiting" || (job.manualIntake && job.rootTaskId));
   useEffect(() => {
     if (!link || !trackPlane) return;
@@ -18,7 +23,9 @@ export function usePlaneBotAttention(link: HostLink | null) {
     const timer = setInterval(reload, 30_000);
     return () => clearInterval(timer);
   }, [link, trackPlane, reload]);
-  return jobs;
+  const visible = link ? jobs : [];
+  useUnityEnvironmentAlerts(visible);
+  return visible;
 }
 
 type ArchiveState = Pick<PlaneBotAttention, "state" | "requesterReview" | "archiveReason">;
@@ -37,8 +44,12 @@ export function unityEnvironmentHint(message: string) {
   return "Unity 验收环境异常。请打开工单的「诊断与日志」查看原因，处理后在工单聊天中让机器人重试本版。";
 }
 
-export function useUnityEnvironmentAlerts(jobs: readonly PlaneBotAttention[]) {
+function useUnityEnvironmentAlerts(jobs: readonly PlaneBotAttention[]) {
   const active = useRef(new Set<string>());
+  useEffect(() => () => {
+    for (const key of active.current) dismissToast(key);
+    active.current.clear();
+  }, []);
   useEffect(() => {
     const next = new Set<string>();
     for (const job of jobs) {

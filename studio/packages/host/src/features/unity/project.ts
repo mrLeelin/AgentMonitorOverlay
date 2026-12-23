@@ -1,10 +1,11 @@
 import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { HostError } from "../../../core/shared.js";
+import { HostError } from "../../core/shared.js";
 
-export const projectMarkers = ["ProjectSettings/ProjectVersion.txt", "Packages/manifest.json"] as const;
-export const markerGlob = ":(glob)**/" + projectMarkers[0];
-export const markerDirectories = (markers: string[]) => markers.filter(m => m.endsWith(projectMarkers[0])).map(m => m.slice(0, -projectMarkers[0].length));
+export const projectVersionFile = "ProjectSettings/ProjectVersion.txt";
+export const projectMarkers = [projectVersionFile, "Packages/manifest.json"] as const;
+export const markerGlob = ":(glob)**/" + projectVersionFile;
+export const markerDirectories = (markers: string[]) => markers.filter(m => m.endsWith(projectVersionFile)).map(m => m.slice(0, -projectVersionFile.length));
 export const projectInputs = ["Assets", "Packages", "ProjectSettings"];
 const skip = new Set([".git", "library", "node_modules", "temp", "logs", "obj", "build", "dist"]);
 const probeCache = new Map<string, { until: number; roots: string[] }>();
@@ -38,10 +39,14 @@ export function childDirectories(root: string): string[] {
   return readdirSync(root, { withFileTypes: true }).filter(e => e.isDirectory() && !skip.has(e.name.toLowerCase()) && !e.name.startsWith(".")).map(e => e.name);
 }
 
+export function hasProjectMarkers(directory: string): boolean {
+  return projectMarkers.every(marker => existsSync(join(directory, marker)));
+}
+
 function physicalProject(root: string, candidate: string): string | undefined {
   if (!inside(root, candidate) || !existsSync(candidate)) return;
   const actual = realpathSync.native(candidate);
-  if (inside(root, actual) && projectMarkers.every(marker => existsSync(join(actual, marker)))) return actual;
+  if (inside(root, actual) && hasProjectMarkers(actual)) return actual;
 }
 
 // Only hints in roles/tool lists may use the short cache. Acquisition, reuse and snapshots re-probe.

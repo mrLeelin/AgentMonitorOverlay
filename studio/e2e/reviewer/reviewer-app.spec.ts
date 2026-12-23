@@ -1,5 +1,5 @@
 import { execFile, execFileSync } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -116,6 +116,7 @@ test("独立 Reviewer 的组合选稿保留本地批注且不会误报送达", a
   await modal.getByText("保存批注").click();
   await expect(modal.locator("article")).toContainText("保持图标");
   await app.close();
+  for (const file of ["host.json", "host.lock", "mcp-token"]) expect(existsSync(join(root, "home", "data", file)), file).toBe(false);
   app = await start();
   const again = await windowAt(app, "reviewer.html#viewer");
   await again.getByText("组合选稿", { exact: true }).click();
@@ -163,6 +164,8 @@ test("started with a folder it reviews its changes; comments are copied; amo-rev
   await updater.getByRole("button", { name: "关闭", exact: true }).click();
   // Bookmarks are Studio's: none here.
   await expect(review.getByRole("button", { name: /书签/ })).toHaveCount(0);
+  await expect(review.getByRole("button", { name: "按任务预演" })).toHaveCount(0);
+  await expect(review.getByRole("button", { name: "组合选稿" })).toBeVisible();
 
   await review.getByRole("button", { name: "Rider 对比", exact: true }).click();
   const rider = review.getByTestId("diff-rider");
@@ -205,10 +208,12 @@ test("started with a folder it reviews its changes; comments are copied; amo-rev
   await expect.poll(() => app!.evaluate(({ nativeTheme }) => nativeTheme.themeSource)).toBe("dark");
   await expect.poll(viewerBg).not.toBe(lightBg);
   expect(JSON.parse(readFileSync(join(home, "theme.json"), "utf8"))).toEqual({ theme: "dark" });
+  await expectTitleBar(viewer, ".vw-head");
   await screenshot(app, "reviewer", "R3-viewer-dark", viewer, "viewer");
   await screenshot(app, "reviewer", "titlebar-viewer-dark", viewer, "viewer");
   await review.emulateMedia({ colorScheme: null });
   await expect.poll(() => review.evaluate(() => getComputedStyle(document.body).backgroundColor)).toBe(await viewerBg());
+  await expectTitleBar(review, ".gr-head");
   await screenshot(app, "reviewer", "titlebar-review-dark", review, "review");
   await theme.click();
   await expect(theme).toHaveText("跟随系统");

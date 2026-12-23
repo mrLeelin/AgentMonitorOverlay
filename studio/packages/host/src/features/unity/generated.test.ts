@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { removeTempDir } from "@amo-studio/testkit";
 import { expect, it } from "vitest";
-import { restoreRegeneratedUnityFiles, restoreTrackedEditorModifications } from "./plane-unity-generated.js";
+import { restoreRegeneratedUnityFiles, restoreTrackedEditorModifications } from "./generated.js";
 
 const es3 = "Assets/Plugins/Easy Save 3/Resources/ES3/ES3Defaults.asset";
 const asset = (names: string[], indent = "    ") => [

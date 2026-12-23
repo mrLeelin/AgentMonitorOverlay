@@ -5,8 +5,7 @@ import { ComputerSwitch, DeviceInbox, PendingButton } from "./devices/DeviceSwit
 import { DesktopWorkspace } from "./devices/DesktopWorkspace.js";
 import { transitionOut } from "./shell/motion.js";
 import { useSessionNotifications } from "./lib/sessionNotify.js";
-import { OPEN_SETTINGS_EVENT } from "./mcp/shared.js";
-import { OPEN_GORILLA_SETTINGS, listenForGorillaJump, type GorillaSettingsTarget } from "./platforms/gorilla/navigation.js";
+import { useSettingsWindow } from "./settings/useSettingsWindow.js";
 import type { Scope } from "./board/Board.js";
 import { ScopeNav } from "./board/ScopeNav.js";
 import { canvasTopicFor } from "./canvas/topic.js";
@@ -21,28 +20,31 @@ import { useBots } from "./bots/roster.js";
 import { useHostState } from "./host/useHostState.js";
 import { QuickStart } from "./newtask/QuickStart.js";
 import { BellGlyph, NeedsGlyph, RecentGlyph, ShortcutMenu, pendingItems, recentSessions } from "./shell/WorkbenchShortcuts.js";
-import { usePlaneBotAttention, useUnityEnvironmentAlerts } from "./teamtasks/planeBotAttention.js";
+import { useWorkOrderAttention } from "./teamtasks/planeBotAttention.js";
+import { useGorillaWorkbench } from "./platforms/gorilla/useGorillaWorkbench.js";
+import { useBotNotifications } from "./bots/notifications.js";
 import { useUnreadMail } from "./collab/useInbox.js";
 import { useOpenDecisions } from "./collab/DecisionPanel.js";
 import { decisionNeedsPerson } from "./focus/managedAttention.js";
 import { useChecklist } from "./collab/ChecklistPanel.js";
 import { usePendingProposals } from "./planning/ProposalsPanel.js";
 import { useTodos } from "./planning/useTodos.js";
-import { SettingsDialog, type SettingsPage } from "./settings/SettingsDialog.js";
+import { SettingsDialog } from "./settings/SettingsDialog.js";
 import { ToolVersionContext, UpdateNotice, useToolVersions } from "./settings/ToolVersions.js";
 import { useSettings } from "./settings/useSettings.js";
 import { DevUiBar } from "./settings/DevUi.js";
 import { setModelPickerSettings } from "./lib/recents.js";
-import { TaskBarGorillaContext, TopBar, useFocusToggle, type TaskBarGorilla, type TaskBarMeta } from "./shell/TopBar.js";
+import { TopBar, useFocusToggle, type TaskBarMeta } from "./shell/TopBar.js";
+import { TaskBarSourceContext, type TaskBarSource } from "./shell/taskSource.js";
 import { TopicProjects } from "./shell/TopicProjects.js";
-import { backTo, withOrigin, type View, type ViewContext, type ViewDef } from "./shell/views.js";
+import { backTo, visibleViews, viewAvailable, withOrigin, type View, type ViewContext, type ViewDef } from "./shell/views.js";
 import { isCommon } from "@amo-studio/protocol";
 import { useGitBranch } from "./task/TaskHead.js";
 import { readPlace, savePlace } from "./shell/lastPlace.js";
 import { SearchBox } from "./shell/SearchBox.js";
 import type { SearchHit } from "./shell/search.js";
 import { VIEWS } from "./features.js";
-import { experimentalOn, featureOn, FeaturesProvider } from "./lib/features.js";
+import { featureOn, FeaturesProvider } from "./lib/features.js";
 import { openMarks, useMarksShortcut } from "./marks/open.js";
 import { navHistory, useNavHistory } from "./shell/navHistory.js";
 import type { MarksTarget } from "./marks/logic.js";
@@ -85,20 +87,16 @@ export function App() {
   const remote = !!computers.selected;
   const paired = computers.peers.length > 0;
   const settings = useSettings(host.kind === "ready" ? host.link : NO_LINK);
-  const teamTasksEnabled = settings?.teamTasksEnabled === true;
-  const botsEnabled = settings?.botsEnabled !== false;
+  const views = visibleViews(VIEWS, settings);
+  const teamTasksEnabled = viewAvailable(views, "team");
+  const botsEnabled = viewAvailable(views, "bots");
   const availableBots = useBots(host.kind === "ready" ? host.link : NO_LINK, botsEnabled);
   const [leadTopicsBotId, setLeadTopicsBotId] = useState<string>();
-  const planeJobs = usePlaneBotAttention(host.kind === "ready" && teamTasksEnabled && botsEnabled ? host.link : null);
-  useUnityEnvironmentAlerts(planeJobs);
+  const planeJobs = useWorkOrderAttention(host.kind === "ready" ? host.link : null, settings);
   const leadWork = useLeadWorkStatus(host.kind === "ready" ? host.link : NO_LINK, host.kind === "ready" ? host.state : null);
   useTaskbarBadge(host, planeJobs, leadWork.reviews);
-  useEffect(() => onHostEvent((event) => {
-    if (event.type === "gorilla.card.read") window.amo?.teamGorilla?.readLinkedCard?.(event.requestId);
-    if (event.type !== "bot.notification") return;
-    const label = { approval: "需要授权", completed: "已回复", failed: "回复失败" }[event.notice];
-    showToast({ text: (paired ? computers.localName + " · " : "") + `${event.botName} · ${label}`, error: event.notice === "failed" });
-  }), [paired, computers.localName]);
+  useGorillaWorkbench(host.kind === "ready" ? host.link.url : null);
+  useBotNotifications(availableBots, paired ? computers.localName : undefined);
   // Where the workbench was left, again after a restart or reload (2026-10-15; shell/lastPlace).
   const [scope, setScope] = useState<Scope>(() => readPlace().scope);
   const [view, setShownView] = useState<View>(() => readPlace().view);
@@ -106,13 +104,13 @@ export function App() {
   useEffect(() => {
     if (view.kind !== "team") lastLocalView.current = view;
   }, [view]);
+  const currentAvailable = viewAvailable(views, view.kind);
+  const previous = lastLocalView.current;
+  const fallback = view.kind === "team" && viewAvailable(views, previous.kind) ? previous : undefined;
   useEffect(() => {
-    if (settings?.teamTasksEnabled !== false) return;
-    if (view.kind === "team") setShownView(lastLocalView.current);
-  }, [settings?.teamTasksEnabled, view.kind]);
-  useEffect(() => {
-    if (!botsEnabled && view.kind === "bots") setShownView({ kind: "board" });
-  }, [botsEnabled, view.kind]);
+    // Preserve a restored page until its switches arrive, but never return to a disabled feature.
+    if (settings && !currentAvailable) setShownView(fallback ?? { kind: "board" });
+  }, [settings, currentAvailable, fallback]);
   useEffect(() => savePlace(view, scope), [view, scope]);
   // 后退 / 前进 (2026-10-19): every place shown is a step, except the one a step back or forward just restored.
   const restoring = useRef(false);
@@ -126,7 +124,7 @@ export function App() {
   const nav = useNavHistory();
   const go = (dir: -1 | 1) => {
     const tasks = host.kind === "ready" ? host.state.tasks : [];
-    const place = navHistory.step(dir, (p) => (p.view.kind !== "team" || teamTasksEnabled) && (p.view.kind !== "bots" || botsEnabled) && (p.view.kind !== "task" || tasks.some((t) => t.id === (p.view as { taskId: string }).taskId)));
+    const place = navHistory.step(dir, ({ view }) => viewAvailable(views, view.kind) && (view.kind !== "task" || tasks.some((t) => t.id === view.taskId)));
     if (!place) return;
     transitionOut("wb-page", () => {
       restoring.current = true;
@@ -159,7 +157,7 @@ export function App() {
   }, [remote]);
   // A task or new-task page remembers where it was opened from (stage 14), whoever opens it: its "←" goes back there.
   const setView = (next: View, nextScope?: Scope) => {
-    if ((next.kind === "team" && !teamTasksEnabled) || (next.kind === "bots" && !botsEnabled)) return;
+    if (!viewAvailable(views, next.kind)) return;
     computers.choose("");
     // Scope and page must land in one commit, including in navigation history.
     transitionOut("wb-page", () => {
@@ -181,21 +179,10 @@ export function App() {
     setDutyOpener(() => setDutyOpen(true));
     return () => setDutyOpener(null);
   }, []);
-  // Open, and on which page when something asked for one; `at` remounts it there.
-  const [settingsOpen, setSettingsOpen] = useState<false | { page?: SettingsPage; routingId?: string; botId?: string; worktreeProject?: string; gorilla?: GorillaSettingsTarget; at: number }>(false);
+  const { current: settingsOpen, dialog: settingsDialog, open: openSettings, dismiss: dismissSettings } = useSettingsWindow();
   const versions = useToolVersions(!!settingsOpen);
-  // 设置 on a page asked for from deep inside (the composer's MCP tray: 管理 MCP…).
-  useEffect(() => {
-    const open = (e: Event) => setSettingsOpen({ page: (e as CustomEvent<SettingsPage>).detail, at: Date.now() });
-    const openGorilla = (e: Event) => setSettingsOpen({ page: "gorilla", gorilla: (e as CustomEvent<GorillaSettingsTarget>).detail, at: Date.now() });
-    window.addEventListener(OPEN_SETTINGS_EVENT, open);
-    window.addEventListener(OPEN_GORILLA_SETTINGS, openGorilla);
-    return () => { window.removeEventListener(OPEN_SETTINGS_EVENT, open); window.removeEventListener(OPEN_GORILLA_SETTINGS, openGorilla); };
-  }, []);
-  const hostUrl = host.kind === "ready" ? host.link.url : null;
-  useEffect(() => hostUrl ? listenForGorillaJump(hostUrl) : undefined, [hostUrl]);
   const [quickOpen, setQuickOpen] = useState(false);
-  const [taskBarGorilla, setTaskBarGorilla] = useState<TaskBarGorilla | null>(null);
+  const [taskBarSource, setTaskBarSource] = useState<TaskBarSource | null>(null);
 
   // Ctrl N: the quick bar from anywhere; Ctrl Shift N: the draft task page.
   useEffect(() => {
@@ -325,7 +312,7 @@ export function App() {
     return (
       <div className="app">
         <TopBar onView={() => undefined} needs={0} scopeName="" focus={focus}
-          bar={{ views: VIEWS.filter((d) => !d.experimental), view, scope, onView: () => undefined, onNew: () => undefined,
+          bar={{ views, view, scope, onView: () => undefined, onNew: () => undefined,
             search: <SearchBox state={null} onOpen={() => undefined} disabled />, disabled: true }} />
         <div className="placeholder" data-testid="host-status">
           {host.kind === "connecting" ? "正在连接 Host…" : `未连接：${host.reason}`}
@@ -340,13 +327,13 @@ export function App() {
   setModelPickerSettings(settings);
   // 测试功能 (2026-11-01): their tabs and pages are there only while turned on; until the settings arrive, none are.
   const experimental = settings?.experimentalFeatures ?? [];
-  const views = VIEWS.filter((d) => (d.kind !== "team" || teamTasksEnabled) && (d.kind !== "bots" || botsEnabled) && featureOn(disabled, d.feature) && experimentalOn(experimental, d.experimental));
   const planning = featureOn(disabled, "planning");
   const decisionsByTask = new Map<string, number>();
   for (const d of openDecisions) if (d.taskId) decisionsByTask.set(d.taskId, (decisionsByTask.get(d.taskId) ?? 0) + 1);
   const scopeTopic = scope.kind === "topic" ? state.topics.find((t) => t.id === scope.id && !t.archivedAt) : undefined;
   const scopeName = scopeTopic?.title ?? (scope.kind === "workspace" ? (state.workspaces.find((w) => w.id === scope.id)?.name ?? "") : "");
   const ctx: ViewContext = {
+    views,
     link,
     state,
     scope,
@@ -359,7 +346,7 @@ export function App() {
     setView,
   };
   // A page of a feature that was just turned off falls back to the board.
-  const visibleView: View = views.some((d) => d.kind === view.kind) ? view : { kind: "board" };
+  const visibleView: View = currentAvailable ? view : fallback ?? { kind: "board" };
   // Requests, search and other links can open a Bot's task without going through the Bots sidebar.
   const chatOwner = botsEnabled && visibleView.kind === "task"
     ? availableBots.find((bot) => bot.taskId === visibleView.taskId) : undefined;
@@ -409,9 +396,9 @@ export function App() {
     localItems: waiting,
     countUpdate: !!versions.status?.pending.length,
     managePeers: !!settingsOpen && settingsOpen.page === "devices",
-    manage: () => setSettingsOpen({ page: "devices", at: Date.now() }),
+    manage: () => openSettings({ page: "devices" }),
     open: (id, place) => {
-      setSettingsOpen(false);
+      dismissSettings();
       setQuickOpen(false);
       computers.choose(id, place);
     },
@@ -444,7 +431,7 @@ export function App() {
   const activeTaskWs = activeTask ? state.workspaces.find((w) => w.id === activeTask.workspaceId) : undefined;
   const activeTaskTopic = activeTask?.topicId ? state.topics.find((t) => t.id === activeTask.topicId && !t.archivedAt) : undefined;
   const taskBar: TaskBarMeta | undefined = activeTask && shown.kind === "task" ? (() => {
-    const back = backTo(shown.back, teamTasksEnabled, botsEnabled);
+    const back = backTo(shown.back, views);
     return {
       id: activeTask.id,
       title: activeTask.title,
@@ -457,18 +444,18 @@ export function App() {
       branch: activeTaskBranch,
       topicId: activeTask.topicId,
       ...(activeTaskTopic ? { onOpenTopicCanvas: () => setView(leadCanvasView(activeTaskTopic.id, activeTask.id, undefined, shown)) } : {}),
-      gorilla: taskBarGorilla?.taskId === activeTask.id ? taskBarGorilla : null,
+      source: taskBarSource?.taskId === activeTask.id ? taskBarSource : null,
     };
   })() : undefined;
 
   const team = shown.kind === "team" ? shown : null;
-  const openWorktreesForProject = (workspaceId: string) => setSettingsOpen({ page: "worktrees", worktreeProject: workspaceId, at: Date.now() });
+  const openWorktreesForProject = (workspaceId: string) => openSettings({ page: "worktrees", worktreeProject: workspaceId });
 
   return (
     <FeaturesProvider disabled={disabled}>
     <MentionTopics.Provider value={state.topics}>
     <MentionNavigation.Provider value={(kind, id) => {
-      if (kind === "派工组") setSettingsOpen({ page: "routing", routingId: id, at: Date.now() });
+      if (kind === "派工组") openSettings({ page: "routing", routingId: id });
       else if (kind === "机器人" && botsEnabled) openStation(id);
       else if (kind === "项目") setView({ kind: "board" }, { kind: "workspace", id });
       else if (kind === "专题") setView({ kind: "canvas" }, { kind: "topic", id });
@@ -481,7 +468,7 @@ export function App() {
       }
     }}>
     <DeviceContext.Provider value={desk}>
-    <TaskBarGorillaContext.Provider value={setTaskBarGorilla}>
+    <TaskBarSourceContext.Provider value={setTaskBarSource}>
     <div className="app">
       {/* Activity preserves local editors and scroll positions while suspending their shortcuts and subscriptions. */}
       <Activity mode={remote ? "hidden" : "visible"}>
@@ -520,14 +507,14 @@ export function App() {
           profiles={state.profiles}
           scope={scope}
           live={live}
-          teamBoard={teamTasksEnabled ? { open: !!team, toggle: () => setView(team ? lastLocalView.current : { kind: "team" }) } : undefined}
+          teamBoard={teamTasksEnabled ? { open: !!team, toggle: () => setView(team ? fallback ?? { kind: "board" } : { kind: "team" }) } : undefined}
           bots={botsEnabled ? {
             current: shown.kind === "bots" || (shown.kind === "task" && (shown.back?.kind === "bots" || state.tasks.some((task) => task.id === shown.taskId && task.botId))),
             ...(shown.kind === "bots" ? { botId: shown.botId, groupId: shown.groupId } : {}),
             ...(shown.kind === "task" ? { taskId: shown.taskId, sessionId: shown.sessionId, botId: shown.botWorkspace } : {}),
             open: (pick) => setView({ kind: "bots", ...pick }),
             openChat: (taskId, sessionId, botId, workspace) => setView({ kind: "task", taskId, sessionId, back: { kind: "bots", botId }, nav: Date.now(), ...(workspace ? { botWorkspace: botId } : {}) }),
-            openSettings: (botId) => setSettingsOpen({ page: "bots", botId, at: Date.now() }),
+            openSettings: (botId) => openSettings({ page: "bots", botId }),
             openLeadTopics: setLeadTopicsBotId,
           } : undefined}
           shortcuts={<>
@@ -557,7 +544,7 @@ export function App() {
               }
             },
           }}
-          onSettings={() => setSettingsOpen({ at: Date.now() })}
+          onSettings={() => openSettings()}
           hasUpdate={!!versions.status?.pending.length}
           onOpenWorktrees={openWorktreesForProject}
           // 全景 (11-04): from the left column, not a tab; a task opened from it counts as in it.
@@ -587,40 +574,30 @@ export function App() {
       </BotActivityProvider>
       </Activity>
       {remote && <DesktopWorkspace key={desk.selected} focus={focus} mark={mascot?.src} views={views.filter(v => v.kind === "board")}
-        settingsOpen={!!settingsOpen} settings={() => setSettingsOpen({ at: Date.now() })}/>}
+        settingsOpen={!!settingsOpen} settings={() => openSettings()}/>}
       <HostErrorToast />
-      {!settingsOpen && !team && <UpdateNotice versions={versions} open={() => setSettingsOpen({ page: "maintenance", at: Date.now() })} />}
+      {!settingsOpen && !team && <UpdateNotice versions={versions} open={() => openSettings({ page: "maintenance" })} />}
       {leadTopicsBot && <BotLeadTopicsDialog bot={leadTopicsBot} sessions={state.sessions} canAppoint={live} onClose={() => setLeadTopicsBotId(undefined)} directory={{
         link, tasks: state.tasks, topics: state.topics, profiles: state.profiles, workspaces: state.workspaces, bots: availableBots, decisions: openDecisions,
         onTask: (taskId, sessionId) => { setLeadTopicsBotId(undefined); setView({ kind: "task", taskId, sessionId, back: shown, nav: Date.now() }); },
         onCanvas: (topicId, taskId, attention) => { setLeadTopicsBotId(undefined); setView(leadCanvasView(topicId, taskId, attention, shown)); },
       }} />}
-      {settingsOpen && (
+      {settingsOpen && settingsDialog && (
         <ToolVersionContext.Provider value={versions}>
         <SettingsDialog
-          key={settingsOpen.at}
+          key={settingsOpen.key}
           link={link}
           state={state}
           settings={settings}
-          {...(settingsOpen.page ? { page: settingsOpen.page } : {})}
-          startRoutingId={settingsOpen.routingId}
-          startBotId={settingsOpen.botId}
-          startWorktreeProject={settingsOpen.worktreeProject}
-          gorillaTarget={settingsOpen.gorilla}
-          gorillaSessionId={shown.kind === "task" ? shown.sessionId : undefined}
-          onClose={() => { settingsOpen.gorilla?.onCancel?.(); transitionOut("wb-settings", () => setSettingsOpen(false)); }}
-          onGorillaConnected={(status) => {
-            if (!status.robot || !settingsOpen.gorilla?.onConnected) return;
-            settingsOpen.gorilla.onConnected(status);
-            setSettingsOpen(false);
-          }}
+          {...settingsDialog}
+          currentSessionId={shown.kind === "task" ? shown.sessionId : undefined}
           onOpenTask={(taskId, sessionId) => {
-            setSettingsOpen(false);
+            dismissSettings();
             setView({ kind: "task", taskId, ...(sessionId ? { sessionId } : {}), nav: Date.now() });
           }}
           onOpenBotChat={(session) => {
             if (!session.taskId) return;
-            setSettingsOpen(false);
+            dismissSettings();
             const owner = state.tasks.find((task) => task.id === session.taskId)?.botId;
             setView({ kind: "task", taskId: session.taskId, sessionId: session.id, back: botsEnabled ? { kind: "bots", botId: owner } : { kind: "board" },
               ...(botsEnabled && owner ? { botWorkspace: owner } : {}), nav: Date.now() });
@@ -640,7 +617,7 @@ export function App() {
           }}
           onSettings={() => {
             setDutyOpen(false);
-            setSettingsOpen({ page: "duty", at: Date.now() });
+            openSettings({ page: "duty" });
           }}
         />
       )}
@@ -665,7 +642,7 @@ export function App() {
         />
       )}
     </div>
-    </TaskBarGorillaContext.Provider>
+    </TaskBarSourceContext.Provider>
     </DeviceContext.Provider>
     </MentionNavigation.Provider>
     </MentionTopics.Provider>

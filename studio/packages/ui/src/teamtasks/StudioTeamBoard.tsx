@@ -1,5 +1,6 @@
-import { useEffect, useState, type ReactNode } from "react";
-import { GORILLA_BOARD_ORIGIN, GORILLA_ITEM_ID_PATTERN, GORILLA_PROJECT_ID_PATTERN, type GorillaBoardReference, type PlaneTaskReference } from "@amo-studio/protocol";
+import { useState, type ReactNode } from "react";
+import type { GorillaBoardReference } from "@amo-studio/protocol";
+import type { useTaskSource } from "./useTaskSource.js";
 import type { ViewDef } from "../shell/views.js";
 import { call, type HostLink } from "../host/client.js";
 import { showToast } from "../lib/toast.js";
@@ -13,18 +14,8 @@ function openOriginal(url: string | undefined, fail: (message: string) => void):
   return () => { void window.amo?.openExternal?.(url).catch((err) => fail(teamBoardMessage(err))); };
 }
 
-export function parseGorillaReference(reference: PlaneTaskReference | null | undefined): GorillaBoardReference | null {
-  if (!reference?.url) return null;
-  const parsed = URL.parse(reference.url);
-  if (!parsed || parsed.origin !== GORILLA_BOARD_ORIGIN || parsed.pathname !== "/ai/board/") return null;
-  const projectId = parsed.searchParams.get("project") ?? "";
-  const itemId = parsed.searchParams.get("card") ?? "";
-  if (!GORILLA_PROJECT_ID_PATTERN.test(projectId) || !GORILLA_ITEM_ID_PATTERN.test(itemId)) return null;
-  return { projectId, itemId, projectName: "", key: reference.number ?? "", title: reference.title ?? "" };
-}
-
 export const teamBoardView: ViewDef<"team"> = {
-  kind: "team",
+  kind: "team", enabledBy: "teamTasksEnabled",
   render: (view, { link, scope, state, setView }) => (
     <NativeGorillaBoard
       key={`${view.gorillaProject ?? ""}:${view.gorillaItem ?? ""}`}
@@ -41,27 +32,22 @@ export const teamBoardView: ViewDef<"team"> = {
   ),
 };
 
-export function LocalTeamBoardTask({ link, taskId, archived, onOpenGorillaOriginal, onUnlinked, actions, onDescribe }: {
-  link: HostLink; taskId: string; archived: boolean; onOpenGorillaOriginal?(reference: GorillaBoardReference): void; onUnlinked?(): void; actions?(openOriginal: ReactNode): ReactNode; onDescribe?(): void;
+export function LocalTeamBoardTask({ link, taskId, source, archived, onOpenGorillaOriginal, actions, onDescribe }: {
+  link: HostLink; taskId: string; archived: boolean;
+  source: Pick<ReturnType<typeof useTaskSource>, "reference" | "card" | "onUnlinked">;
+  onOpenGorillaOriginal?(reference: GorillaBoardReference): void;
+  actions?(openOriginal: ReactNode): ReactNode;
+  onDescribe?(): void;
 }) {
+  const { reference, card: gorillaRef, onUnlinked } = source;
   const [error, setError] = useState("");
-  const [reference, setReference] = useState<PlaneTaskReference | null>();
   const [options, setOptions] = useState<Anchor | null>(null);
-  useEffect(() => {
-    let live = true;
-    void call(link, "GET /api/team-board/local/:id/reference", { id: taskId }).then(
-      (value) => { if (live) setReference(value); },
-      () => { if (live) setReference(null); },
-    );
-    return () => { live = false; };
-  }, [link, taskId]);
   if (!reference && !error && !actions) return null;
-  const gorillaRef = parseGorillaReference(reference);
   const openLinkedOriginal = gorillaRef && onOpenGorillaOriginal
     ? () => onOpenGorillaOriginal(gorillaRef)
     : openOriginal(reference?.url, setError);
   const unlink = () => void call(link, "DELETE /api/team-board/local/:id/reference", { id: taskId }).then(
-    () => { setReference(null); onUnlinked?.(); showToast("原单链接已移除。"); }, (err) => setError(teamBoardMessage(err)),
+    () => { onUnlinked(); showToast("原单链接已移除。"); }, (err) => setError(teamBoardMessage(err)),
   );
   if (actions) return <section className="tb-panel tb-local plane-bot-task" aria-label="关联的团队原单">
     <div className="plane-bot-source">

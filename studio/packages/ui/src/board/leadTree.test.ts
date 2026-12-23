@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { exampleSessions, type Session, type Task } from "@amo-studio/protocol";
+import type { Session, Task } from "@amo-studio/protocol";
+import { exampleSessions } from "@amo-studio/testkit";
 import { buildRootLeadSummaries, leadBucketOf, leadHeadline } from "./leadTree.js";
 
 const task = (id: string, overrides: Partial<Task> = {}): Task => ({

@@ -3,7 +3,7 @@ import { type BotGroup, type Session, type StateSnapshot, type StudioBot } from 
 import { ArrowLeft, ListFilter, Plus, Search, Settings2, Users, LayoutGrid, X } from "lucide-react";
 import type { ViewDef, ViewContext } from "../shell/views.js";
 import { call, type HostLink } from "../host/client.js";
-import { OPEN_SETTINGS_EVENT } from "../mcp/shared.js";
+import { openSettingsPage } from "../settings/navigation.js";
 import { BotAvatar, BotGroupAvatar } from "./BotAvatar.js";
 import { BotGroupPage } from "./BotGroupChat.js";
 import { BotGroupDialog } from "./BotGroupDialog.js";
@@ -23,7 +23,7 @@ import "./BotsWorkbench.css";
 const RESTORE_HOME = "恢复任务并打开主聊天";
 
 export const botsView: ViewDef<"bots"> = {
-  kind: "bots",
+  kind: "bots", enabledBy: "botsEnabled",
   render: (view, context) => {
     const { link, state, online, setView } = context;
     const openChat = (taskId: string, sessionId?: string, botId?: string) => setView({ kind: "task", taskId, ...(sessionId ? { sessionId } : {}), back: { ...view, ...(botId ? { botId } : {}) }, ...(botId ? { botWorkspace: botId } : {}), nav: Date.now() });
@@ -143,7 +143,7 @@ function BotTeamOverview({ context, botId }: { context: ViewContext; botId?: str
   const count = (key: Category) => key === "全部" ? roster.length : roster.filter(row => row.category === key).length;
   const noMatches = !roster.length && !matchingTeams.length && !!term;
 
-  const manage = () => window.dispatchEvent(new CustomEvent(OPEN_SETTINGS_EVENT, { detail: "bots" }));
+  const manage = () => openSettingsPage("bots");
   return <section className="bot-team" aria-label="机器人团队总览">
     <aside className="bot-team-rail">
       <header className="bot-team-header">

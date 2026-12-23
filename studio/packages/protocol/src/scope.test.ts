@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Task, Topic, Workspace } from "./entities.js";
-import { exampleWorkspaces } from "./examples.js";
+import { exampleWorkspaces } from "@amo-studio/testkit";
 import { projectWorkspaces, taskProject, taskWhere, topicWorkspaceIds } from "./scope.js";
 
 const common: Workspace = { id: "ws-common", name: "公共", path: "C:/data/common", builtin: "common", createdAt: "2026-10-01T00:00:00Z" };

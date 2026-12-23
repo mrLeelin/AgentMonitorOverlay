@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { exampleSessions, type Session } from "@amo-studio/protocol";
+import type { Session } from "@amo-studio/protocol";
+import { exampleSessions } from "@amo-studio/testkit";
 import { mascotFace } from "./mascot.js";
 
 const at = (id: string, status: Session["status"], extra: Partial<Session> = {}): Session => ({ ...exampleSessions[0]!, id, status, updatedAt: "2026-10-26T10:00:00.000Z", archivedAt: null, kind: "main", ...extra });

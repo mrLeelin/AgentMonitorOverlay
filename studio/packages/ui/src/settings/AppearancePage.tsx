@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useState, type CSSProperties, type ReactNode } from "react";
-import type { ModelProfile } from "@amo-studio/protocol";
+import { supportsIsolatedReply, type ModelProfile } from "@amo-studio/protocol";
 import { call, type HostLink } from "../host/client.js";
 import { PET_SKINS } from "../focus/petSkin.js";
 import { BOT_STATUS_PRESETS, BOT_STATUS_STYLES } from "../bots/botStatusVisual.js";
@@ -705,7 +705,7 @@ function AiSkinPanel({ link, profiles, draft, onApplied, onClose }: {
   onClose: () => void;
 }) {
   const usable = useMemo(
-    () => profiles.filter((p) => !p.hidden && !p.unavailable && (p.runtime === "codex" || p.runtime === "claude")),
+    () => profiles.filter((p) => !p.hidden && !p.unavailable && supportsIsolatedReply(p.runtime)),
     [profiles],
   );
   const [prompt, setPrompt] = useState("");

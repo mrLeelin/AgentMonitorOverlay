@@ -6,9 +6,9 @@ import { removeTempDir } from "@amo-studio/testkit";
 import { expect, it, vi } from "vitest";
 import * as sequence from "./plane-unity-sequence.js";
 import { ensureUnityShortPath, sequenceEditorEnv, sequenceTestName, validateSequenceIndex, verifySequenceResults } from "./plane-unity-sequence.js";
-import { readUnityFailureDiagnostics, readUnityRunFile, watchUnityBuild } from "./plane-unity-diagnostics.js";
-import * as generatedOutput from "./plane-unity-generated.js";
-import { archiveSequenceEditorOutput, restoreRegeneratedUnityFiles } from "./plane-unity-generated.js";
+import { readUnityFailureDiagnostics, readUnityRunFile, watchUnityBuild } from "../unity/diagnostics.js";
+import * as generatedOutput from "../unity/generated.js";
+import { archiveSequenceEditorOutput, restoreRegeneratedUnityFiles } from "../unity/generated.js";
 import { readUnityChecks, readUnityTimings, runUnityReviewProcess } from "./plane-unity-process.js";
 
 const method = "Game.Tests.CoinRollAndAlignment";

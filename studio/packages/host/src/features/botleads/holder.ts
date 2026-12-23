@@ -4,7 +4,7 @@ import { Feature, type FeatureHost } from "../../core/feature.js";
 import { HostError } from "../../core/shared.js";
 import { leadFingerprint } from "../../store/bot-leads.js";
 import { holderSwitch, holderSwitchView, pendingHolderSwitches, saveHolderSwitch, type GorillaAssignment, type HolderSwitchPending, type HolderSwitchRecord } from "../../store/holder-switch.js";
-import { dispatchPermissionId } from "../../runtime/choices.js";
+import { dispatchPermissionId } from "../../runtime/permissions.js";
 import { TASK_EXECUTOR_PREFIX } from "../../store/kv-keys.js";
 import { planeBotWorkspaceId, planeManagedScope } from "../../store/plane-bot.js";
 import { taskExecutionNetworkAccess, taskExecutionPermission } from "../../store/task-execution-permission.js";

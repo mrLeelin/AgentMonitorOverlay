@@ -5,7 +5,7 @@ import { basename, dirname, join, parse, relative, resolve } from "node:path";
 import { promisify } from "node:util";
 import { UNITY_PLAYMODE_TEST_NAME } from "@amo-studio/protocol";
 import type { UnityLaunch } from "./plane-unity-process.js";
-import { watchUnityBuild, type UnityBuildFailure } from "./plane-unity-diagnostics.js";
+import { watchUnityBuild, type UnityBuildFailure } from "../unity/diagnostics.js";
 
 const exec = promisify(execFile);
 const methodPrefix = "UnityTests.PlayMode.";

@@ -148,6 +148,7 @@ it("blocks failed local root checks even for stale clients", () => {
   const api = service.orchestration;
   const failed = [{ criterion: "购买", status: "failed" as const, detail: "重复发货" }];
   expect(() => api.submit(session.id, "完成", "未通过", { acceptanceChecks: failed })).toThrow(/未通过/);
+  expect(() => api.submit(session.id, "完成", "未通过", { acceptanceChecks: failed, unityPlayModeTest: "Client.Tests.Verify" })).toThrow(/未通过/);
   const result = submit();
   store.setKv("task-results:" + root.id, JSON.stringify([{ ...result, acceptanceChecks: failed }]));
   expect(() => api.reviewByUser(root.id, result.id, true, "通过")).toThrow("未通过");

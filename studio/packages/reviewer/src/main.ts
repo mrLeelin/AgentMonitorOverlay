@@ -3,8 +3,8 @@ import { app, BrowserWindow, clipboard, ClipboardItem, ipcMain, Menu, nativeThem
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { startHost, type RunningHost } from "@amo-studio/host";
-import type { HostEvent } from "@amo-studio/protocol";
+import { startReviewerHost, type RunningReviewerHost } from "@amo-studio/host/reviewer";
+import type { HostEvent, ReviewOpenRequest } from "@amo-studio/protocol";
 import { setupReviewWindows } from "./review-window.js";
 import { setupViewerWindows } from "./viewer-window.js";
 import { installWindowControls } from "./window-controls.js";
@@ -32,24 +32,28 @@ app.setPath("userData", join(home, "electron"));
 // Its own taskbar group, also when it runs from AMO Studio.exe.
 if (process.platform === "win32") app.setAppUserModelId("AMO.Reviewer");
 
-let host: RunningHost | null = null;
+let host: RunningReviewerHost | null = null;
 const pageUrl = () => (host ? `${host.info.url}/reviewer.html` : null);
 const reviews = setupReviewWindows({ url: pageUrl, preload, icon: ICON, testMode });
 const viewers = setupViewerWindows({ url: pageUrl, preload, icon: ICON, testMode });
 
 /** What the command line asks to open: a folder (its changes, or a file of it), as `amo-review` takes it. */
-export function parseArgs(argv: readonly string[]): Record<string, unknown> | null {
+export function parseArgs(argv: readonly string[]): ReviewOpenRequest | null {
   // `electron …/main.js <folder>` in development; the portable exe has no script argument: `AMO Reviewer.exe <folder>`.
   const script = argv.findIndex((a) => /main\.js$|[\\/]reviewer$/i.test(a));
   const args = argv.slice(script >= 0 ? script + 1 : 1).filter((a) => !a.startsWith("--inspect"));
-  const out: Record<string, unknown> = {};
+  const out: ReviewOpenRequest = {};
   let folder: string | null = null;
   for (let i = 0; i < args.length; i++) {
     const a = args[i]!;
     const value = args[i + 1];
     if (a === "--file" && value) out.file = (i++, value);
     else if ((a === "--line" || a === "--end-line") && value) out[a === "--line" ? "line" : "endLine"] = (i++, Number(value));
-    else if (a === "--mode" && value) out.mode = (i++, value);
+    else if (a === "--mode" && value) {
+      if (value !== "file" && value !== "changes") throw new Error("mode must be file or changes");
+      out.mode = value;
+      i++;
+    }
     else if (a === "--commit" && value) out.commit = (i++, value);
     else if (a === "--base" && value) out.base = (i++, value);
     else if (!a.startsWith("--") && !folder) folder = a;
@@ -59,12 +63,13 @@ export function parseArgs(argv: readonly string[]): Record<string, unknown> | nu
 
 /** Asks the Host to open what the command line names; the Host's event opens the window. */
 async function openFromArgs(argv: readonly string[]): Promise<void> {
-  const target = parseArgs(argv);
-  if (!target || !host) return;
+  if (!host) return;
+  let target: ReviewOpenRequest | null = null;
   try {
-    await host.service.gitReview.openReview(target as never);
+    target = parseArgs(argv);
+    if (target) await host.openReview(target);
   } catch (err) {
-    console.error(`AMO Reviewer: cannot open ${String(target.path)}: ${err instanceof Error ? err.message : String(err)}`);
+    console.error(`AMO Reviewer: cannot open ${String(target?.path ?? "Review")}: ${err instanceof Error ? err.message : String(err)}`);
   }
 }
 
@@ -110,12 +115,9 @@ async function start(): Promise<void> {
       // still applies until it ends
     }
   });
-  host = await startHost({ dataDir, port: 0, uiDir, profiles: [] });
-  // The Host opens Review only for a listening window; here the program itself listens (onHostEvent).
-  host.service.liveWindows = 1;
+  host = await startReviewerHost({ dataDir, uiDir, version: app.getVersion(), onEvent: onHostEvent });
   auxiliaryUpdates({ id: "reviewer", version: app.getVersion(), test: testMode }, () =>
     BrowserWindow.getAllWindows().filter(win => !!host && win.webContents.getURL().startsWith(host.info.url + "/reviewer.html")));
-  host.service.on("event", onHostEvent);
 
   ipcMain.handle("amo:host", () => (host ? { url: host.info.url, token: host.token } : null));
   ipcMain.handle("amo:copy", (_event, text: string) => {
@@ -187,6 +189,20 @@ if (!app.requestSingleInstanceLock()) {
   app.on("window-all-closed", () => {
     if (hadWindow) app.quit();
   });
-  app.on("will-quit", () => void host?.shutdown());
-  void app.whenReady().then(start);
+  // Electron does not await will-quit listeners. Finish releasing the local database and lock before exiting.
+  let quitting = false;
+  app.on("before-quit", (event) => {
+    if (!host) return;
+    event.preventDefault();
+    if (quitting) return;
+    quitting = true;
+    void host.shutdown().catch(err => console.error("AMO Reviewer: shutdown failed", err)).finally(() => {
+      host = null;
+      app.quit();
+    });
+  });
+  void app.whenReady().then(start).catch((err: unknown) => {
+    console.error("AMO Reviewer: startup failed", err);
+    app.quit();
+  });
 }

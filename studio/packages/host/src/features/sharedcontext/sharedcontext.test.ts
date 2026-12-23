@@ -230,12 +230,14 @@ describe("explicit shared requirements", () => {
     expect(await amoToolsFor(service, null).find((t) => t.name === "context_adopt")!.run(basis)).toHaveProperty("isError", true);
   });
 
-  it("keeps old unassigned reads and managed fork submissions compatible", () => {
+  it("keeps old unassigned reads while only the managed owner submits a fork’s findings", () => {
     const old = session(task("旧未分配任务"));
     expect(service.sharedContext.getForSession(old.id)).toMatchObject({ binding: null, context: null, validBinding: false });
     const { worker, executor } = setup();
     const fork = store.createSession({ ...executor, id: undefined, taskId: worker.id, parentId: executor.id, kind: "fork" });
-    expect(service.orchestration.submit(fork.id, "分支成果", "分支验证", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }] })).toMatchObject({ state: "submitted" });
+    expect(() => service.orchestration.submit(fork.id, "分支成果", "分支验证", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }] })).toThrow("只有当前执行主会话");
+    expect(service.orchestration.results(worker.id)).toEqual([]);
+    expect(service.orchestration.submit(executor.id, "分支成果", "分支验证", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }] })).toMatchObject({ state: "submitted" });
   });
 
   it("refuses stale ordinary inbox text as well as notices after explicit upgrade", () => {
@@ -292,17 +294,21 @@ describe("explicit shared requirements", () => {
   it.each(["missing_context", "missing_version", "not_provided", "wrong_session", "other_tree"])("saves but never waives forged or unauthorized evidence: %s", (mode) => {
     const { worker, executor, lead, basis, draft } = setup();
     service.sharedContext.apply(lead.id, { ...basis, taskIds: [worker.id] });
-    let actual = basis, submitter = executor;
+    let actual = basis;
     if (mode === "missing_context") actual = { contextId: "does-not-exist", version: 1 };
     if (mode === "missing_version") actual = { ...basis, version: 999 };
-    if (mode === "wrong_session") { service.sharedContext.getForSession(executor.id); submitter = session(worker); }
+    if (mode === "wrong_session") {
+      const other = session(worker);
+      // The owner cannot cite a version delivered only to a different session on the same card.
+      expect(service.sharedContext.getForSession(other.id)).toMatchObject({ validBinding: true });
+    }
     if (mode === "other_tree") {
       const other = task("另一管理根", true), otherSession = session(other);
       const saved = service.sharedContext.save(otherSession.id, { ...draft, rootTaskId: other.id });
       const published = service.sharedContext.publishVersion(otherSession.id, saved.id, saved.revision);
       actual = { contextId: published.id, version: 1 };
     }
-    const result = service.orchestration.submit(submitter.id, "成果保留", "实际验证", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }], contextBasis: actual });
+    const result = service.orchestration.submit(executor.id, "成果保留", "实际验证", { acceptanceChecks: [{ criterion: "完成任务要求", status: "verified", detail: "测试验证通过" }], contextBasis: actual });
     expect(result.state).toBe("submitted");
     expect(result.contextMismatch).toBeTruthy();
     expect(() => service.orchestration.review(lead.id, result.id, true, "尝试接受", "差异不影响")).toThrow(/不能通过 contextExplanation 豁免/);

@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { Session, SessionGoal, SessionGoalState, SessionGoalUpdate } from "@amo-studio/protocol";
+import { supportsGoal, type Session, type SessionGoal, type SessionGoalState, type SessionGoalUpdate } from "@amo-studio/protocol";
 import { call, HostApiError, type HostLink } from "../host/client.js";
 import { useLiveResource } from "../host/live.js";
 import { ComposerToolIcon } from "../attach/ComposerToolIcon.js";
 import { IconEdit, IconPause, IconTrash } from "./icons.js";
-import { goalObjective, supportsGoal } from "./goalMode.js";
+import { goalObjective } from "./goalMode.js";
 import "./goal.css";
 
 const STATUS: Record<SessionGoal["status"], string> = { active: "进行中", paused: "已暂停", blocked: "遇到阻碍", usageLimited: "额度已用尽", budgetLimited: "预算已用尽", complete: "已完成" };

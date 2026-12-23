@@ -1,5 +1,65 @@
 import { expect, test } from "@playwright/test";
+import type { PlaneBotAttention } from "@amo-studio/protocol";
 import { launchStudio, screenshot } from "../support/studio.js";
+
+test("Focus 和工作台刷新同一工单的头像、验收提醒及开关状态", async () => {
+  const studio = await launchStudio();
+  try {
+    const { page, app, api } = studio;
+    const cases = [
+      { name: "构建助手", avatar: "A1", number: "#28", title: "核对任务说明", run: "build", message: "系统可用内存不足",
+        hint: "内存不足，Unity 编译中断。请保存工作，关闭闲置的 Unity 或其他高内存程序，等内存释放后在工单聊天中让机器人重试本版。" },
+      { name: "验收助手", avatar: "B1", number: "#73", title: "检查结算界面", run: "check", message: "测试超时",
+        hint: "Unity 验收超时。请在工单的「诊断与日志」检查内存和编译错误，处理后让机器人重试本版。" },
+    ];
+    let jobs: PlaneBotAttention[] = [];
+    await app.context().route("**/api/team-board/bot-attention", route => route.fulfill({ json: jobs }));
+    await page.getByRole("button", { name: "更多工具", exact: true }).click();
+    const opened = app.waitForEvent("window");
+    await page.getByRole("button", { name: /^Focus/ }).click();
+    const focus = await opened;
+    const needs = focus.getByTestId("focus-needs");
+    const row = focus.getByTestId("focus-plane-bot");
+    const alerts = [page, focus].map(win => win.locator(".toast-error"));
+    const empty = async () => {
+      await expect(needs).toHaveText("没有待处理");
+      await expect(row).toHaveCount(0);
+      for (const alert of alerts) await expect(alert).toHaveCount(0);
+    };
+    await empty();
+    for (const [i, c] of cases.entries()) {
+      // Keep React's row key while the Host supplies a different bot, reference and review run.
+      jobs = [{ id: "ticket", botTaskId: "bot", botSessionId: null, taskId: "work", state: "executing",
+        item: { number: c.number, title: c.title }, botName: c.name, botAvatar: "mascot:" + c.avatar,
+        unityEnvironment: { runId: c.run, message: c.message } }];
+      if (!i) await api("PUT", "/api/settings", { teamTasksEnabled: true });
+      else await api("POST", "/api/workspaces", { path: studio.workspace("Refresh") });
+      await expect(needs).toHaveText("需要你 1");
+      await expect(row).toHaveCount(1);
+      await expect(row.locator(".focus-title")).toHaveText(`${c.name} · ${c.number}`);
+      await expect(row.locator(".focus-sub")).toHaveText(`Unity 验收环境异常，待处理 · ${c.title}`);
+      await expect(row.getByTestId("focus-status-word")).toHaveText("验收环境异常");
+      const avatar = row.locator(".bot-avatar img");
+      await expect(avatar).toHaveAttribute("src", new RegExp(`/${c.avatar}-[^/]+[.]svg$`));
+      await expect.poll(() => avatar.evaluate(img => (img as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
+      for (const alert of alerts) {
+        await expect(alert).toHaveCount(1);
+        await expect(alert.locator("span").first()).toHaveText(`${c.number} · ${c.title}　${c.hint}`);
+        await expect(alert.getByRole("button", { name: "打开工单聊天" })).toBeVisible();
+      }
+      await screenshot(app, "studio", `focus-work-order-${i + 1}`, focus, "focus");
+    }
+    await api("PUT", "/api/settings", { botsEnabled: false });
+    await empty();
+    await api("PUT", "/api/settings", { botsEnabled: true });
+    await expect(needs).toHaveText("需要你 1");
+    for (const alert of alerts) await expect(alert).toContainText("#73");
+    await api("PUT", "/api/settings", { teamTasksEnabled: false });
+    await empty();
+  } finally {
+    await studio.close();
+  }
+});
 
 test("Focus shows a status beside each actionable bot ticket", async () => {
   const studio = await launchStudio();

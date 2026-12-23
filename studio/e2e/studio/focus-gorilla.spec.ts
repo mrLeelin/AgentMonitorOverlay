@@ -49,6 +49,17 @@ test("Focus opens Gorilla assignments, approvals and persistent intake errors", 
     await api("POST", "/api/bots", { name: "接单助手", avatar: "mascot:B1", purpose: "协助接单", memory: "", profileId: "codex-mock", workspaceId: null, enabled: true });
     await expect(needs).toHaveText("需要你 2");
     await expect(group).not.toContainText("#14");
+    await api("PUT", "/api/settings", { teamTasksEnabled: false });
+    await expect(needs).toHaveText("需要你 1");
+    await expect(group).toContainText("主动发送群消息");
+    await expect(group).not.toContainText(persistentError);
+    await api("PUT", "/api/settings", { teamTasksEnabled: true });
+    await expect(needs).toHaveText("需要你 2");
+    await expect(group).toContainText(persistentError);
+    await api("PUT", "/api/settings", { botsEnabled: false });
+    await expect(needs).toHaveText("需要你 1");
+    await expect(group).toContainText("主动发送群消息");
+    await expect(group).not.toContainText(persistentError);
   } finally {
     auth.close();
     await studio.close();

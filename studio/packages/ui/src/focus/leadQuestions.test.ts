@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
-import { exampleSessions, exampleTasks, type DecisionRequest, type PlaneBotAttention, type StateSnapshot } from "@amo-studio/protocol";
+import type { DecisionRequest, PlaneBotAttention, StateSnapshot } from "@amo-studio/protocol";
+import { exampleSessions, exampleTasks } from "@amo-studio/testkit";
 import { leadQuestionId } from "./leadQuestions.js";
 import { pendingPrompts } from "./managedAttention.js";
 

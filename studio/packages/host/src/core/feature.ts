@@ -60,17 +60,33 @@ export type HostCore = Omit<HostService, FeatureName | "business">;
  */
 export type FeatureHost<D extends FeatureName = never> = HostCore & Pick<HostService, D>;
 
+/** Local Review services must not need a model runtime, profiles or the Studio workflow. */
+export type WorkspaceHost = Pick<HostService, "store" | "liveWindows" | "publish" | "requireWorkspace" | "requireLiveWorkspace">
+  & Partial<Pick<HostService, "requireSession">>; // Only Studio can resolve a conversation or its worktree.
+
+export abstract class WorkspaceFeature<H extends WorkspaceHost = WorkspaceHost> {
+  constructor(protected readonly host: H) {}
+
+  get store(): Store {
+    return this.host.store;
+  }
+  publish(event: HostEventInput) {
+    return this.host.publish(event);
+  }
+  protected requireWorkspace(id: Id): Workspace {
+    return this.host.requireWorkspace(id);
+  }
+  protected requireLiveWorkspace(id: Id): Workspace {
+    return this.host.requireLiveWorkspace(id);
+  }
+}
+
 /**
  * Base of every feature (features/<name>/service.ts): the shared store, runtime and helpers through the Host, and the
  * other features it declared in `D` as `this.f.<name>` for the calls that cross a feature's edge. Declaring a new one
  * is checked by src/features/feature-deps.test.ts (the dependency graph, and no new cycles).
  */
-export abstract class Feature<D extends FeatureName = never> {
-  constructor(protected readonly host: FeatureHost<D>) {}
-
-  get store(): Store {
-    return this.host.store;
-  }
+export abstract class Feature<D extends FeatureName = never> extends WorkspaceFeature<FeatureHost<D>> {
   get runtime(): SessionRuntimeApi {
     return this.host.runtime;
   }
@@ -85,9 +101,6 @@ export abstract class Feature<D extends FeatureName = never> {
     return this.host;
   }
 
-  publish(event: HostEventInput) {
-    return this.host.publish(event);
-  }
   protected wrap<T>(fn: () => Promise<T>, fallback?: HostErrorCode): Promise<T> {
     return this.host.wrap(fn, fallback);
   }
@@ -103,12 +116,6 @@ export abstract class Feature<D extends FeatureName = never> {
   }
   protected requireProfile(id: Id): ModelProfile {
     return this.host.requireProfile(id);
-  }
-  protected requireWorkspace(id: Id): Workspace {
-    return this.host.requireWorkspace(id);
-  }
-  protected requireLiveWorkspace(id: Id): Workspace {
-    return this.host.requireLiveWorkspace(id);
   }
   protected requireTask(id: Id): Task {
     return this.host.requireTask(id);

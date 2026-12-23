@@ -10,5 +10,3 @@ export const TEST_REVIEW_GUIDANCE = "派工时把测试隔离要求写入相关�
 export const MIXED_PROJECT_GUIDANCE = "混合仓库先按任务范围选择验证工具。仅改独立同级目录、没有工程依赖或运行验收要求时，按普通项目提交验证结果，不填专属测试入口或延迟验证项。工程相关、跨目录依赖或范围未确认时，按以下共享验收流程执行。";
 
 export const SHARED_CANDIDATE_GUIDANCE = "共享验收才可运行的条件单独列出，修复卡在该行前加 [共享实测]。先验源码，汇总逐项保留原条件和 unverified、deferTo=shared，最终以本次候选报告为准。";
-
-export const UNITY_FIXTURE_ISOLATION = SHARED_CANDIDATE_GUIDANCE + "测试必须在 C# 夹具内拦截网络和登录，存档使用内存替身或测试专用键，禁止改写真实 PlayerPrefs 后再还原。核对目标版本 .amo/acceptance.json 的 fixturePaths，临时用例只放验收专用目录。动态绑定每项的 AMO_UNITY_CHECK.observed 填 JSON 字符串，含正式入口 entry 和 samples 数组，每组写 input、expected、display，至少两组。";

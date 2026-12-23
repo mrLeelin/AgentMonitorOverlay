@@ -1,4 +1,4 @@
-import { coordinatedMessage, acceptsBotMessages } from "@amo-studio/protocol";
+import { supportsGoal, coordinatedMessage, acceptsBotMessages } from "@amo-studio/protocol";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { readWorkflowPrefs, recommendedWorktreePermission } from "../lib/workflowPrefs.js";
 import { showToast } from "../lib/toast.js";
@@ -42,7 +42,7 @@ import { ResumePicker, SOURCE_LABEL } from "./ResumePicker.js";
 import { relativeTime } from "../lib/status.js";
 import type { OutsideSession } from "@amo-studio/protocol";
 import { activateDraftGoal, existingGoalStart, GoalStartError, readPendingGoalStart, savePendingGoalStart } from "./goalStart.js";
-import { goalCommand, supportsGoal } from "../chat/goalMode.js";
+import { goalCommand } from "../chat/goalMode.js";
 import { GoalTag } from "../chat/GoalTag.js";
 
 /** 接续已有会话 runs on this profile only: the outside sessions are the local Claude Code login's. */

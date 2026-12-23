@@ -13,7 +13,8 @@ import { readBotFiles } from "../bots/files.js";
 import { holderSwitch } from "../../store/holder-switch.js";
 import { executionOwner } from "../../store/execution-owner.js";
 import { configuredBotSkills } from "../bots/skills.js";
-import { assertPlaneManagedBase, isPlaneBotWorker, planeBotWorkerSession, planeBotWorkspaceId, planeManagedMemberVersion, planeManagedScope, planeSelfTestTask, planeTicketChatForRoot } from "../../store/plane-bot.js";
+import { isWorkOrderTask, orderForMember, workOrder } from "../../store/work-order.js";
+import { isPlaneBotWorker, planeBotWorkerSession, planeBotWorkspaceId, planeSelfTestTask, planeTicketChatForRoot } from "../../store/plane-bot.js";
 import { CODEX_PROMOTED_THREAD_PREFIX } from "../../store/kv-keys.js";
 import { setTaskExecutionNetworkAccess, taskExecutionNetworkAccess, taskExecutionPermission } from "../../store/task-execution-permission.js";
 import { keepStartedInPlace, leadPolicyRoot, leadTreeRoot, underIncludingArchived, usesLeadTree } from "../../store/lead-tree.js";
@@ -35,15 +36,13 @@ type SessionOwner = { taskId: Id | null; topicId: Id | null; managedPeer?: { sta
 
 /** Tasks: creating, renaming, moving, archiving, their sessions; bringing older data into structure v2. */
 export class TasksFeature extends Feature<"canvases" | "config" | "mcp" | "sessions"> {
-  readonly resourceQueues: import("../teamtasks/resource-queue.js").ResourceEndpoint[] = [];
+  readonly resourceQueues: import("../verification/resource-queue.js").ResourceEndpoint[] = [];
   pendingProfileId?: (taskId: Id) => Id | undefined;
   latestDelivery: (taskId: Id) => TaskResult | undefined = () => undefined;
 
   deliveryMode(task: Task, term = task.lead ? new BotLeadStore(this.store).currentTerm(task.id) : null) {
     if (task.remote || task.archivedAt || task.managerTaskId || (!task.lead && !independentBotReview(task))) return;
-    // Plane jobs are strict even before plan approval, when planeManagedScope does not yet exist.
-    if (term?.source.kind === "plane" || isPlaneBotWorker(this.store, task.id) ||
-        this.store.db.prepare("SELECT 1 FROM plane_bot_jobs WHERE root_task_id = ?").get(task.id)) return;
+    if (term?.source.kind === "plane" || isWorkOrderTask(this.store, task.id)) return;
     const kind = !task.lead ? "independent" : term ? "appointed" : task.leadMode === "local" ? "local" : undefined;
     if (!kind) return;
     const key = DELIVERY_MODE_PREFIX + task.id;
@@ -174,10 +173,10 @@ export class TasksFeature extends Feature<"canvases" | "config" | "mcp" | "sessi
 
   /** Plane roots are reviewed against a specific approved delivery, even when the lead stops before allocating work. */
   private planeRootNeedsDelivery(taskId: Id): boolean {
-    const plane = planeManagedScope(this.store, taskId);
-    if (plane?.root_task_id !== taskId || !plane.approved_at) return false;
+    const plane = workOrder(this.store, taskId);
+    if (plane?.rootTaskId !== taskId || !plane.approved) return false;
     const result = this.latestDelivery(taskId);
-    return result?.planePlanHash !== plane.plan_hash || !["submitted", "accepted"].includes(result.state);
+    return result?.planePlanHash !== plane.planHash || !["submitted", "accepted"].includes(result.state);
   }
 
   private refreshManagerColumns(taskId: Id, previousManagerId?: Id | null): void {
@@ -212,7 +211,7 @@ export class TasksFeature extends Feature<"canvases" | "config" | "mcp" | "sessi
         if (!current) return;
         // Stopping, including Codex returning to idle after interrupt, does not announce work as ready.
         // Managed tasks enter review through submit(), never by the end-of-turn timer.
-        if (this.deliveryMode(current) || current.managerTaskId && !planeManagedScope(this.store, taskId)) return;
+        if (this.deliveryMode(current) || current.managerTaskId && !workOrder(this.store, taskId)) return;
         if (!current.lead && !current.managerTaskId && !current.botId && !isPlaneBotWorker(this.store, taskId)) {
           const stopped = endedSessionId ? this.store.getSession(endedSessionId) : this.store.listSessions({ taskId })
             .filter(s => !s.archivedAt && !s.holderRetired).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
@@ -332,7 +331,7 @@ export class TasksFeature extends Feature<"canvases" | "config" | "mcp" | "sessi
     if (input.lead === true && !localLead) appointmentRequired();
     if (localLead && input.worktree !== undefined) throw new HostError("bad_request", "主控任务在项目目录中只读运行，请将独立工作树分配给执行任务。");
     if (input.leadWorktree !== undefined && typeof input.leadWorktree !== "boolean") throw new HostError("bad_request", "请明确主控是否使用独立工作树。");
-    if (input.managerTaskId && planeManagedScope(this.store, input.managerTaskId)) throw new HostError("conflict", "请在 Plane 主控的已批准计划下派工。");
+    if (input.managerTaskId && workOrder(this.store, input.managerTaskId)) throw new HostError("conflict", "请在 Plane 主控的已批准计划下派工。");
     if (input.worktree !== undefined && input.managerTaskId) this.refuseOwnWorktree(input.managerTaskId);
     const workspace = input.workspaceId ? this.requireLiveWorkspace(input.workspaceId) : this.commonWorkspace();
     // Bot 持卡 step 5 (2026-12-11, 用户定): the project's 可接卡 list holds for the person's own pick of a Bot too.
@@ -536,8 +535,7 @@ export class TasksFeature extends Feature<"canvases" | "config" | "mcp" | "sessi
     const title = input.title?.trim() || firstMessage.split("\n")[0]!.slice(0, 60) || (localLead ? "主控任务" : "");
     const column = input.column ?? "todo";
     const managerTaskId = this.checkManager({ id: "", workspaceId: workspace.id, topicId: topic?.id ?? null }, input.managerTaskId ?? null);
-    const plane = managerTaskId ? planeManagedScope(this.store, managerTaskId) : undefined;
-    if (plane && (plane.plan_hash !== planePlanHash || plane.workspace_id !== workspace.id)) throw new HostError("conflict", "猩球工单下级须从已批准的本地项目和派工计划创建。");
+    const order = orderForMember(this.store, managerTaskId, workspace.id, planePlanHash);
     const description = input.description?.trim() ?? "";
     if (description.length > TASK_DESCRIPTION_MAX) throw new HostError("bad_request", "任务说明过长。");
     const routingGroupId = typeof input.routingGroupId === "string" && input.routingGroupId.trim() ? input.routingGroupId.trim() : undefined;
@@ -550,14 +548,14 @@ export class TasksFeature extends Feature<"canvases" | "config" | "mcp" | "sessi
     const placeOnStart = !!topic && column !== "todo";
     const center = input.canvasCenter;
     if (center !== undefined && (!topic || !Number.isFinite(center?.x) || !Number.isFinite(center?.y))) throw new HostError("bad_request", "请选择有效的专题和画布位置。");
-    const task = managedCard || link || placeOnStart || center || input.capabilityBotIds?.length ? this.host.transaction(() => {
+    const task = order || managedCard || link || placeOnStart || center || input.capabilityBotIds?.length ? this.host.transaction(() => {
       const created = create();
       if (input.capabilityBotIds?.length) {
         const refs = this.resolveCapabilities(input.capabilityBotIds, workspace.id);
         for (const ref of refs) assertHolderOffChain(this.store, managerTaskId, ref.id);
         this.store.setKv(TASK_CAPABILITIES_PREFIX + created.id, JSON.stringify(refs));
       }
-      if (plane) this.store.db.prepare("INSERT INTO plane_bot_managed_members (task_id, job_id, plan_hash) VALUES (?, ?, ?)").run(created.id, plane.job_id, plane.plan_hash);
+      order?.recordMember(created.id);
       link?.(created);
       if (created.lead && !localLead && !appointments.currentTerm(created.id)) appointmentRequired(created.id);
       if (managedCard) this.f.canvases.ensureManagementCards(created.id, center);
@@ -606,11 +604,11 @@ export class TasksFeature extends Feature<"canvases" | "config" | "mcp" | "sessi
     const nextTopic = patch.topicId === undefined ? current.topicId : (patch.topicId === null || patch.topicId === "" ? null : String(patch.topicId));
     const nextWorkspace = patch.workspaceId === undefined ? current.workspaceId : (patch.workspaceId ? String(patch.workspaceId) : this.commonWorkspace().id);
     if (current.leadMode === "local" && patch.lead !== false && !nextTopic) throw new HostError("conflict", "主控任务需要保留在专题里。");
-    const plane = planeManagedScope(this.store, id);
+    const plane = workOrder(this.store, id);
     if (plane && (nextWorkspace !== current.workspaceId || nextTopic !== current.topicId || (patch.managerTaskId !== undefined && (patch.managerTaskId || null) !== (current.managerTaskId ?? null)))) {
       throw new HostError("conflict", "Plane 专属主控和下级的项目、专题及归属由已批准计划绑定。");
     }
-    if (!plane && typeof patch.managerTaskId === "string" && planeManagedScope(this.store, patch.managerTaskId)) throw new HostError("conflict", "猩球工单的执行任务须由主控按批准计划派工。");
+    if (!plane && typeof patch.managerTaskId === "string" && workOrder(this.store, patch.managerTaskId)) throw new HostError("conflict", "猩球工单的执行任务须由主控按批准计划派工。");
     const assignments = new BotLeadStore(this.store);
     // Device and chat actions call updateTask directly. A column change must not stand in for a manager's review.
     if (patch.column === "done" && current.column !== "done" && (current.managerTaskId || patch.managerTaskId)) {
@@ -893,8 +891,7 @@ export class TasksFeature extends Feature<"canvases" | "config" | "mcp" | "sessi
     if (pending) await pending;
     const task = this.requireTask(id);
     if (!task.archivedAt) return task;
-    const plane = planeManagedScope(this.store, id);
-    if (plane && plane.root_task_id !== id && planeManagedMemberVersion(this.store, id) !== plane.plan_hash) throw new HostError("conflict", "此任务属于旧版 工单计划，历史结果及工作树仍可查看。");
+    workOrder(this.store, id)?.assertCurrentMember(id);
     if (task.managerTaskId) this.checkManager(task, task.managerTaskId);
     if (task.topicId && this.store.getTopic(task.topicId)?.archivedAt) throw new HostError("conflict", "its topic is archived; restore the topic or move the task out of it first");
     const since = task.archivedAt;
@@ -1130,8 +1127,7 @@ export class TasksFeature extends Feature<"canvases" | "config" | "mcp" | "sessi
       if (original) {
         const current = this.requireTask(original.id);
         if (executor) assertBotTaskEnabled(this.store, current.id);
-        const plane = planeManagedScope(this.store, current.id);
-        if (plane && !current.lead && purpose !== "inquiry") assertPlaneManagedBase(this.store, plane);
+        if (!current.lead && purpose !== "inquiry") workOrder(this.store, current.id)?.assertBase();
         if (current.archivedAt || current.remote || current.workspaceId !== original.workspaceId || current.topicId !== original.topicId || current.managerTaskId !== original.managerTaskId) {
           throw new HostError("conflict", "会话启动前任务归属已变化，请刷新后重试。");
         }
@@ -1173,10 +1169,10 @@ export class TasksFeature extends Feature<"canvases" | "config" | "mcp" | "sessi
     // A first message with images goes as an ordinary message once the session exists (the runtimes start with text only).
     const resumeFrom = this.resumeFrom(input);
     check();
-    const plane = owner.taskId ? planeManagedScope(this.store, owner.taskId) : undefined;
-    if (plane && !plane.use_worktree) {
+    const plane = owner.taskId ? workOrder(this.store, owner.taskId) : undefined;
+    if (plane?.originalDirectory !== undefined) {
       if (resumeFrom) throw new HostError("conflict", "请在 猩球工单选定的项目目录中开启 Studio 会话。");
-      cwd ??= plane.project_path;
+      cwd ??= plane.originalDirectory;
     }
     const openingLead = original?.leadMode === "local" && !this.store.listSessions({ taskId: original.id }).length ? original : undefined;
     if (owner.taskId && this.prepareWorktree) {

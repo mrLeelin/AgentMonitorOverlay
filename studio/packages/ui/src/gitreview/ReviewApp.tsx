@@ -41,6 +41,7 @@ import { CommitPicker, readHistory } from "./CommitPicker.js";
 import { openReview, switchReview } from "./open.js";
 import { FileHead, ReviewHead } from "./ReviewHead.js";
 import { Rehearsal } from "./Rehearsal.js";
+import { inAmo } from "../lib/where.js";
 import { VisualReview } from "./VisualReview.js";
 import { WindowPlaceholder } from "../shell/WindowControls.js";
 import { TurnReview } from "./TurnReview.js";
@@ -675,7 +676,7 @@ export function ReviewPage({
       <ReviewHead
         tools={!remote && !commit && !workspace.archivedAt && <>
           <VisualReview link={link} workspaceId={workspace.id} taskId={state.sessions.find(s => s.id === sessionId)?.taskId ?? undefined}/>
-          {status?.repo && <Rehearsal link={link} workspaceId={workspace.id} worktree={worktreeSessionId} tasks={state.tasks} sessionTask={state.sessions.find(s => s.id === sessionId)?.taskId}/>}
+          {inAmo() && status?.repo && <Rehearsal link={link} workspaceId={workspace.id} worktree={worktreeSessionId} tasks={state.tasks} sessionTask={state.sessions.find(s => s.id === sessionId)?.taskId}/>}
         </>}
         workspaceName={workspace.name}
         worktreePath={worktreeSessionId ? workspace.path : undefined}

@@ -3,7 +3,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { removeTempDir } from "@amo-studio/testkit";
-import { ANTIGRAVITY_PERMISSIONS, CLAUDE_PERMISSIONS, claudePermissionMode, claudePermissions, codexPermission, codexPermissions, codexWindowsSandbox, DEEPSEEK_PERMISSIONS, dispatchPermissionId, DSH_PERMISSIONS, PI_PERMISSIONS, supportsDispatchPermission } from "./choices.js";
+import { ANTIGRAVITY_PERMISSIONS, CLAUDE_PERMISSIONS, claudePermissionMode, claudePermissions, codexPermission, codexPermissions, codexWindowsSandbox, DEEPSEEK_PERMISSIONS, DSH_PERMISSIONS, PI_PERMISSIONS } from "./choices.js";
+import { dispatchPermissionId, supportsDispatchPermission } from "./permissions.js";
 
 describe("Codex permissions", () => {
   it("maps each option to an approval policy and a sandbox, defaulting to ask-every-command", () => {

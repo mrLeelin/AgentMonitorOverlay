@@ -5,7 +5,7 @@ import { open, stat } from "node:fs/promises";
 import { dirname, extname, isAbsolute, join, normalize, relative, sep } from "node:path";
 import { MAX_HTML_PREVIEW_BYTES, MAX_TEXT_FILE_BYTES, PAGE_ASSET_TYPES, PREVIEW_IMAGE_TYPES, PREVIEW_VIDEO_TYPES, type GitEditorOpenResult, type GitEditorState, type Id, type OpenInApp, type OpenInApps, type OpenInRequest, type OpenInResult, type PageBase, type TextFile } from "@amo-studio/protocol";
 import { HostError } from "../../core/shared.js";
-import { Feature } from "../../core/feature.js";
+import { WorkspaceFeature } from "../../core/feature.js";
 import { checkedGitEditorPath, detectGitEditors, GIT_EDITOR_KEY, gitEditorArgs, gitEditorName, gitRepositoryRoot, startGitEditor } from "./git-editor.js";
 
 const APPS: readonly OpenInApp[] = ["vscode", "explorer", "default"];
@@ -29,7 +29,7 @@ export interface OpenInLaunch {
  * Opens files outside Studio (stage 12): in VS Code at a line, in Explorer with the file selected, or in its default
  * program; and reads one for a quick look. Programs start detached through execFile/spawn, never a shell.
  */
-export class OpenInFeature extends Feature {
+export class OpenInFeature extends WorkspaceFeature {
   /** Test runs (AMO_STUDIO_TEST=1) only record launches. */
   readonly launches: OpenInLaunch[] = [];
   private vscode: Promise<VsCode | null> | null = null;

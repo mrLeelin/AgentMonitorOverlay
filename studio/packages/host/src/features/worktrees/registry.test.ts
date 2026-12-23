@@ -1,5 +1,5 @@
 import { EventEmitter } from "node:events";
-import * as probe from "../teamtasks/unity-project.js";
+import * as probe from "../unity/project.js";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ModelProfile } from "@amo-studio/protocol";

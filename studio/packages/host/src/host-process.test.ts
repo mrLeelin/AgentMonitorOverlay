@@ -14,6 +14,8 @@ import { MIGRATIONS } from "./store/migrations.js";
 import { StoreTooNewError } from "./store/store.js";
 import { RecordingTerminalLauncher } from "./terminal/launcher.js";
 import { businessServices } from "./restart-signature.js";
+import { TeamBoardPoller } from "./features/teamtasks/team-board-poller.js";
+import { ClaudeRuntime } from "./runtime/claude/claude-runtime.js";
 
 // Each test boots a fresh server, and the OS may hand out a port that a closed server just used. A pooled keep-alive
 // socket to that old server would then fail ("fetch failed"), so test requests never reuse connections.
@@ -58,6 +60,20 @@ async function call<T>(host: RunningHost, method: string, path: string, body?: u
 }
 
 describe("Host process", () => {
+  it("rechecks a local profile's credentials on refresh without changing other runtimes", async () => {
+    const credentials = new StaticCredentialReader({});
+    const host = await boot({ credentials, profiles: [...PROFILES, { id: "direct", runtime: "deepseek", credentialId: "direct-fixture", provider: null, label: "直连", model: null }] });
+    const unavailable = () => host.service.allProfiles().map(p => [p.id, p.unavailable]);
+    const missing = [["p-ds", undefined], ["direct", "请先保存 DeepSeek API Key"]];
+    expect(unavailable()).toEqual(missing);
+    credentials.write("direct-fixture", "isolated-test");
+    host.service.options.channels!.refresh();
+    expect(unavailable()).toEqual([["p-ds", undefined], ["direct", undefined]]);
+    credentials.remove("direct-fixture");
+    host.service.options.channels!.refresh();
+    expect(unavailable()).toEqual(missing);
+  });
+
   it("only the reserved successor can open the live database during handover", async () => {
     mkdirSync(dataDir, { recursive: true });
     const reservation = join(dataDir, "runtime-handover.json");
@@ -97,6 +113,50 @@ describe("Host process", () => {
     expect(host.info.port).toBe(port);
     const health = await fetch(`${host.info.url}/api/health`);
     expect(await health.json()).toMatchObject({ ok: true, pid: process.pid });
+  });
+
+  it("stops already started features and adapters when startup fails after the HTTP server is published", async () => {
+    const options = { credentials: new StaticCredentialReader({}) };
+    const failure = new Error("injected poller start failure");
+    const start = vi.spyOn(TeamBoardPoller.prototype, "start").mockImplementationOnce(() => {
+      expect(readHostInfo(dataDir)?.url).toMatch(/^http:/);
+      throw failure;
+    });
+    const closed = vi.spyOn(ClaudeRuntime.prototype, "closeAll");
+    try {
+      vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+      await expect(boot(options)).rejects.toBe(failure);
+      expect(closed).toHaveBeenCalledOnce();
+      expect(vi.getTimerCount()).toBe(0);
+      expect(readHostInfo(dataDir)).toBeNull();
+      expect(existsSync(hostPaths(dataDir).lock)).toBe(false);
+    } finally {
+      vi.useRealTimers();
+      start.mockRestore();
+      closed.mockRestore();
+    }
+    const retry = await boot(options);
+    expect(readHostInfo(dataDir)?.url).toBe(retry.info.url);
+  });
+
+  it("shares shutdown and continues cleanup after a failed adapter close", async () => {
+    const host = await boot({ credentials: new StaticCredentialReader({}) });
+    const failure = new Error("injected close failure");
+    const close = vi.spyOn(ClaudeRuntime.prototype, "closeAll").mockRejectedValueOnce(failure);
+    const later = vi.spyOn(servers, "close");
+    try {
+      const done = host.shutdown();
+      expect(host.shutdown()).toBe(done);
+      await expect(done).rejects.toMatchObject({ errors: [failure] });
+      expect(later).toHaveBeenCalledOnce();
+      expect(readHostInfo(dataDir)).toBeNull();
+      expect(existsSync(hostPaths(dataDir).lock)).toBe(false);
+    } finally {
+      running.splice(running.indexOf(host), 1);
+      close.mockRestore();
+      later.mockRestore();
+    }
+    await boot({ credentials: new StaticCredentialReader({}) });
   });
 
   it("writes host.json and a token, and refuses a second instance on the same data dir", async () => {

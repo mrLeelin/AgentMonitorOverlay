@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DEFAULT_BOT_PREFERENCES, gorillaBoardSource, type ModelProfile, type PlaneBotExecutionChoice } from "@amo-studio/protocol";
+import { DEFAULT_BOT_PREFERENCES, gorillaBoardSource, gorillaCardUrl, type ModelProfile, type PlaneBotExecutionChoice } from "@amo-studio/protocol";
 import { removeTempDir, startFakeAppServer } from "@amo-studio/testkit";
 import { afterEach, expect, it, vi } from "vitest";
 import * as gitReview from "../gitreview/git.js";
@@ -14,9 +14,10 @@ import { FakeServers } from "../../runtime/codex/fake-servers.test-support.js";
 import { RpcError } from "../../runtime/codex/rpc-client.js";
 import { HostService } from "../../service.js";
 import { Store } from "../../store/store.js";
-import { GorillaTeamBoard, gorillaCardUrl, toWorkItemDetail } from "../gorilla/board.js";
+import { GorillaTeamBoard, toWorkItemDetail } from "../gorilla/board.js";
 import { amoToolsFor } from "../../mcp/tools.js";
 import { roleCard } from "../guide/role.js";
+import { leadPatchScope } from "../tasks/lead-patch-scope.js";
 import { originalItemFacts, originalItemIndex, workerItemIndex } from "./dispatch-facts.js";
 
 const project = "pj_fixture";
@@ -444,7 +445,10 @@ it.skipIf(process.platform !== "win32")("shares each Plane execution tree, queue
       const recoveries = () => store.findItems(lead.id, "user", {}).filter((item) => item.id.startsWith("plane-bot-lead-summary:"));
       await vi.waitFor(async () => {
         expect(recoveries()).toHaveLength(1);
-        expect(recoveries()[0]).toMatchObject({ type: "user", text: expect.stringContaining("本轮修正并重试") });
+        const recovery = recoveries()[0];
+        expect(recovery).toMatchObject({ type: "user", text: expect.stringContaining("本轮修正并重试") });
+        expect(recovery).toMatchObject({ text: expect.stringContaining("unityPlayModeTest") });
+        expect(recovery).not.toMatchObject({ text: expect.stringMatching(/第一次派执行卡|开工时已建好/) });
         const view = await jobs.forTask(rootTaskId);
         expect(view).toMatchObject({ state: "failed", error: expect.stringContaining("仍未提交 Unity 验收候选") });
       }, later);
@@ -2995,6 +2999,33 @@ it("allows a fresh intake after the person permanently deletes the old worker", 
   await host.botLeads.flush();
 }, 15_000);
 
+it("keeps a legacy local sub-lead read-only in the original checkout even when the worker uses a worktree", async () => {
+  const { host, store, workspace, repo, git } = prepare();
+  const topicId = host.topics.createTopic({ title: "旧版工单" }).id;
+  const workspaceId = workspace.id;
+  const root = store.createTask({ title: "管理根", topicId, workspaceId, lead: true });
+  const lead = store.createTask({ title: "本地主控", topicId, workspaceId, managerTaskId: root.id, lead: true, leadMode: "local" });
+  const session = store.createSession({ taskId: lead.id, topicId: null, parentId: null, kind: "main", runtime: "codex", profileId: "test", workspaceId,
+    title: "旧主控", status: "idle", writer: "workbench", runtimeRef: "original", options: { permission: "read-only" } });
+  store.setKv("codex-lead-readonly:" + session.id, "original");
+  const now = new Date().toISOString();
+  store.db.prepare(`INSERT INTO plane_bot_jobs
+    (id, request_id, source, viewer_id, item_id, bot_id, workspace_id, prompt, item_data, root_task_id, approved_plan_hash, approved_at, use_worktree)
+    VALUES ('job', 'request', 'fixture', 'viewer', 'card', 'bot', ?, '', '{}', ?, 'v1', ?, 1)`).run(workspaceId, root.id, now);
+  store.db.prepare(`INSERT INTO plane_bot_approvals
+    (job_id, plan_hash, operation_id, plan, base_commit, workspace_id, project_path, target, approved_at)
+    VALUES ('job', 'v1', 'approve', '{}', ?, ?, ?, '{}', ?)`).run(git("rev-parse", "HEAD"), workspaceId, repo, now);
+  store.db.prepare("INSERT INTO plane_bot_managed_members (task_id, job_id, plan_hash) VALUES (?, 'job', 'v1')").run(lead.id);
+  expect(() => host.taskPlans.worktrees.assertStartable(lead.id, repo)).not.toThrow();
+  writeFileSync(join(repo, "fixture.txt"), "must stay unstaged");
+  const tool = amoToolsFor(host, { sessionId: session.id }).find(t => t.name === "task_git")!;
+  const result = await tool.run({ action: "stage", paths: ["fixture.txt"] });
+  expect(result.isError).toBe(true);
+  expect(JSON.stringify(result.content)).toContain("主控共享工作树");
+  expect(git("diff", "--cached", "--name-only")).toBe("");
+  expect(() => leadPatchScope(host, session.id)).toThrow("主控共享工作树");
+});
+
 it("gives a new job's lead one tree at approval, reads in it, and runs every card there without integration waits", async () => {
   const { jobs, host, store, servers, request, repo } = prepare();
   servers.fakes.set("test", await startFakeAppServer({ script: (ctx) => ctx.agentMessage("在共享执行树中完成。") }));
@@ -3012,6 +3043,8 @@ it("gives a new job's lead one tree at approval, reads in it, and runs every car
   expect(lead.cwd).not.toBe(repo);
   expect(lead.options.permission).toBe("read-only");
   expect(gitAt(lead.cwd!, "rev-parse", "HEAD")).toBe(plan.baseCommit);
+  expect(leadPatchScope(host, lead.id)).toMatchObject({ taskId: rootId });
+  expect(() => host.taskPlans.worktrees.assertStartable(rootId, lead.cwd!)).toThrow("不属于当前批准");
   await expect(host.taskPlans.propose(lead.id, { summary: "另接改动", tasks: [{ key: "a", title: "上游" },
     { key: "b", title: "下游", dependsOn: ["a"], execution: { kind: "worktree", baseCommit: plan.baseCommit, integrateFrom: ["a"] } }] })).rejects.toThrow("integrateFrom");
 
@@ -3131,9 +3164,12 @@ it.skipIf(process.platform !== "win32")("keeps a frozen service-only delivery in
   const lead = await vi.waitFor(() => {
     const session = store.getSession(host.botLeads.currentTerm(rootId)?.sessionId ?? "");
     expect(session?.status).toBe("idle");
+    // Creation records an idle thread before the workflow sends its first message.
+    expect(store.findItems(session!.id, "turn")).toContainEqual(expect.objectContaining({ state: "completed" }));
     return session!;
   }, waitOptions);
-  expect(JSON.stringify(servers.fakes.get("test")!.calls)).toContain("混合仓库先按任务范围选择验证工具");
+  const sent = servers.fakes.get("test")!.calls.filter(call => call.method === "turn/start" || call.method === "thread/start");
+  expect(sent.some(call => JSON.stringify(call.params).includes("混合仓库先按任务范围选择验证工具"))).toBe(true);
   const plan = await proposeAsLead(host, store, lead.id, { summary: "只改后台", tasks: [{
     title: "服务端", permission: "workspace-write", firstMessage: "修改服务端内容",
     execution: { kind: "worktree", baseCommit: job.baseCommit!, sparsePaths: ["Server/service.ts"] },

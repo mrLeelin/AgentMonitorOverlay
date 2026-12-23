@@ -6,7 +6,7 @@ import { z } from "zod";
 import { isLocalLeadSession } from "../../core/bot-lead-access.js";
 import { HostError } from "../../core/shared.js";
 import { writeAsync, type AmoTool, type ToolContext } from "../../mcp/tool-kit.js";
-import { assertPlaneManagedBase, planeManagedScope, planeSelfTestOwner, usesPlaneLeadTree } from "../../store/plane-bot.js";
+import { orderDirectory, workOrder } from "../../store/work-order.js";
 import { currentMessagePurpose } from "../../runtime/message-purpose.js";
 import { isManagedPeer, taskExecutionPermission } from "../../store/task-execution-permission.js";
 import { taskOwnership } from "../../store/task-ownership.js";
@@ -39,7 +39,7 @@ function checkFile(root: string, file: string) {
 export function taskGitTools(service: ToolContext["service"], caller: ToolContext["caller"]): AmoTool[] {
   const session = caller && service.store.getSession(caller.sessionId);
   if (!session?.taskId || (!service.store.getTask(session.taskId)?.lead && taskExecutionPermission(service.store, session.taskId) !== "workspace-write")) return [];
-  if ((session.options.permission === "read-only" && !service.store.getTask(session.taskId)?.lead) || isManagedPeer(service.store, session) || planeManagedScope(service.store, session.taskId)?.use_worktree === 0) return [];
+  if ((session.options.permission === "read-only" && !service.store.getTask(session.taskId)?.lead) || isManagedPeer(service.store, session) || workOrder(service.store, session.taskId)?.originalDirectory !== undefined) return [];
   return [{
     name: "task_git", title: "暂存文件或本地提交",
     description: "Only in work or reopen turns, stage explicit project-relative paths in the assigned tree. Never stage in notification or inquiry turns. Use force only for explicitly needed ignored files. For a user-requested local commit, first stage, then pass action=commit, the same paths and message. No push. Plane jobs only stage in independent worktrees.",
@@ -56,8 +56,9 @@ export function taskGitTools(service: ToolContext["service"], caller: ToolContex
         const s = store.getSession(c.sessionId);
         if (s && isManagedPeer(store, s)) throw denied("协作会话只读，由执行主会话处理本卡文件。");
         const task = s?.taskId && store.getTask(s.taskId);
+        const directory = orderDirectory(store, s?.taskId ?? null);
         if (!s || !task || task.id !== session.taskId || task.remote || task.archivedAt || task.column === "done" || s.archivedAt || s.writer !== "workbench" || s.kind !== "main" ||
-            s.workspaceId !== task.workspaceId || planeSelfTestOwner(store, task.id)) throw denied("只有本机当前任务的主会话可以操作 Git。");
+            s.workspaceId !== task.workspaceId || directory.isolated) throw denied("只有本机当前任务的主会话可以操作 Git。");
         if (task.lead) {
           if (!isLocalLeadSession(store, s)) service.botLeads.assertManagementSession(s.id);
         } else {
@@ -66,17 +67,15 @@ export function taskGitTools(service: ToolContext["service"], caller: ToolContex
           const owned = taskOwnership(store, task.id)?.ownedPaths;
           if (owned?.length && paths.some(p => !owned.some(o => p === o || p.startsWith(o.replace(/\/$/, "") + "/")))) throw denied("文件超出本卡派工范围。");
         }
-        const plane = planeManagedScope(store, task.id);
-        if (plane && (action === "commit" || !plane.use_worktree)) throw denied("猩球工单只能在独立工作树暂存验收文件，由交付流程生成版本。");
+        const order = directory.order;
+        if (order && (action === "commit" || order.originalDirectory !== undefined)) throw denied("猩球工单只能在独立工作树暂存验收文件，由交付流程生成版本。");
         const workspace = store.getWorkspace(s.workspaceId);
         if (!workspace || workspace.archivedAt) throw denied("找不到当前任务的可用项目。");
         const cwd = s.cwd ?? workspace.path;
         const trees = service.taskPlans.worktrees;
         service.worktrees.assertAvailable(cwd);
-        // A Plane root owns the plan. Only dispatched members have a plane_bot_managed_members row.
-        if (plane && task.id === plane.root_task_id) {
-          assertPlaneManagedBase(store, plane);
-          if (!usesPlaneLeadTree(store, plane) || !trees.isLeadCheckout(task.id, cwd)) throw denied("请使用工单批准的主控共享工作树。");
+        if (order && task.lead) {
+          trees.assertOrderLeadWrite(task.id, cwd);
         } else {
           trees.assertStartable(task.id, cwd);
           if (relative(workspace.path, cwd) && !trees.view(task.id).worktree) throw denied("会话目录不是当前任务的工作树。");

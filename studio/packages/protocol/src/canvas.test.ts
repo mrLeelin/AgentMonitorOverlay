@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { canvasOutline, emptyCanvas, findCycle, pruneLinks, validateCanvas, wouldCycle } from "./canvas.js";
 import type { CanvasDoc, Task, Topic } from "./entities.js";
-import { exampleSessions, exampleTasks, exampleWorkspaces } from "./examples.js";
+import { exampleSessions, exampleTasks, exampleWorkspaces } from "@amo-studio/testkit";
 
 const TASKS = new Set(exampleTasks.map((t) => t.id));
 

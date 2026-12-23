@@ -2,7 +2,7 @@ import { z } from "zod";
 import { TASK_PLAN_EXECUTION_PERMISSIONS, TASK_PLAN_MAX_TASKS, TASK_PLAN_PHASES, TASK_TEST_SCOPES } from "@amo-studio/protocol";
 import { answer, fail, json, writeAsync, type AmoTool, type ToolContext } from "../../mcp/tool-kit.js";
 import { HostError } from "../../core/shared.js";
-import { supportsDispatchPermission } from "../../runtime/choices.js";
+import { supportsDispatchPermission } from "../../runtime/permissions.js";
 
 /** The AMO MCP tools of this feature (gathered in mcp/tools.ts). */
 export function taskPlansTools({ service, caller }: ToolContext): AmoTool[] {

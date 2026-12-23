@@ -1,4 +1,4 @@
-import { DEFAULT_BOARD_REPLIES, GORILLA_FILE_ID_PATTERN, type BoardReplySettings } from "@amo-studio/protocol";
+import { DEFAULT_BOARD_REPLIES, GORILLA_FILE_ID_PATTERN, gorillaCardUrl, type BoardReplySettings } from "@amo-studio/protocol";
 import { createHash } from "node:crypto";
 import { openAsBlob } from "node:fs";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -236,10 +236,6 @@ export function gorillaQuestionReply(detail: GorillaCardDetail, robotId: string,
     ? `${entry.author.name || entry.author.id}：${commentBody(entry)}` : commentBody(entry)).join("\n\n");
   const answer = whole.length > MAX_ANSWER_CHARS ? whole.slice(0, MAX_ANSWER_CHARS - TRUNCATED_NOTE.length) + TRUNCATED_NOTE : whole;
   return { posted: true, reply: { commentId: first.id || `gorilla-reply:${questionId}`, answer } };
-}
-
-export function gorillaCardUrl(projectId: string, itemId: string): string {
-  return `${GORILLA_BOARD_ORIGIN}/ai/board/?project=${encodeURIComponent(projectId)}&card=${encodeURIComponent(itemId)}`;
 }
 
 export function toWorkItemDetail(data: GorillaCardDetail): PlaneWorkItemDetail {

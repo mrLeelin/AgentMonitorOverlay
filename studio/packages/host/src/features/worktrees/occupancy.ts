@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { lstatSync, realpathSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { childDirectories, markerDirectories, markerGlob, unityRoots } from "../unity/editmode/unity-project.js";
+import { childDirectories, markerDirectories, markerGlob, unityRoots } from "../unity/project.js";
 
 function missingPath(path: string): boolean {
   try { lstatSync(path); return false; }

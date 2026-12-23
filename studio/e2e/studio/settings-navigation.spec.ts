@@ -24,6 +24,35 @@ test("execution checklist mode applies across channels and survives reopening se
   }
 });
 
+test("设置关闭和连续跳转只取消一次，旧窗口的关闭动画不影响新页面", async () => {
+  studio = await launchStudio();
+  const { page } = studio;
+  const dialog = page.getByRole("dialog", { name: "设置", exact: true });
+  const events = await page.evaluateHandle(() => {
+    const calls: string[] = [];
+    window.dispatchEvent(new CustomEvent("amo:open-gorilla-settings", { detail: {
+      section: "board", onCancel: () => calls.push("cancel"), onConnected: () => calls.push("connected"),
+    } }));
+    return calls;
+  });
+  await expect(dialog.getByRole("heading", { name: "平台接入" })).toBeVisible();
+  // Close and navigate from another part of Studio in the very same event loop turn.
+  const cancelled = await page.evaluate(calls => {
+    document.querySelector<HTMLButtonElement>('button[aria-label="关闭设置"]')!.click();
+    const count = calls.length;
+    window.dispatchEvent(new CustomEvent("amo:open-settings", { detail: "features" }));
+    return count;
+  }, events);
+  expect(cancelled).toBe(1);
+  await expect(dialog.getByRole("heading", { name: "功能开关" })).toBeVisible();
+  await page.evaluate(() => window.dispatchEvent(new CustomEvent("amo:open-settings", { detail: "unknown-page" })));
+  await expect(dialog.getByTestId("shell-help")).toBeAttached();
+  await dialog.getByRole("button", { name: "关闭设置" }).click();
+  await expect(dialog).toBeHidden();
+  expect(await events.jsonValue()).toEqual(["cancel"]);
+  await events.dispose();
+});
+
 test("settings groups default expanded, allow independent collapse, remember state and restore after cross-group search", async () => {
   studio = await launchStudio();
   const { page, app } = studio;
@@ -70,7 +99,8 @@ test("settings groups default expanded, allow independent collapse, remember sta
   await expect(group("模型与会话")).toHaveAttribute("aria-expanded", "true");
   await expect(nav.getByRole("tab", { name: "提示词模板", exact: true })).toHaveAttribute("aria-selected", "true");
   await search.fill("模型");
-  await expect(nav.getByRole("tab")).toHaveCount(7);
+  await expect(nav.getByRole("tab")).toHaveCount(8);
+  await expect(nav.getByRole("tab", { name: "执行清单", exact: true })).toBeVisible();
   await expect(nav.getByRole("tab", { name: "主控读写权限" })).toBeVisible();
   await expect(nav.getByRole("tab", { name: /专题记忆/ })).toBeVisible();
   await expect(nav.getByRole("tab", { name: /模型分工/ })).toBeVisible();

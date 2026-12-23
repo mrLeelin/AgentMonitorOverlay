@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { sessionRoutingRef, type ModelProfile, type Session, type Task, type Workspace } from "@amo-studio/protocol";
 import { removeTempDir } from "@amo-studio/testkit";
 import { startHostServer, type HostServer } from "../../http/server.js";
@@ -16,11 +16,12 @@ import { saveTaskExecutor, taskExecutor } from "../bots/data.js";
 import { roleCard, roleCardFor } from "../guide/role.js";
 import { HostService } from "../../service.js";
 import { enableLeadTree } from "../../store/lead-tree.js";
+import { registerPlaneSelfTest, registerPlaneSharedUnity } from "../../store/plane-bot.js";
 import { Store } from "../../store/store.js";
 import { isManagedPeer, setTaskExecutionPermission } from "../../store/task-execution-permission.js";
 import { SESSION_WORKTREE_SWITCH_PREFIX } from "../../store/kv-keys.js";
 import { recordedWorktrees, sessionWorktreeInstructions } from "../worktrees/registry.js";
-import { peerPermission } from "./service.js";
+import { peerPermission } from "../../runtime/permissions.js";
 
 // 开会话 (session_start, 2026-10-22): a session starts another main session in its own task, at once; with report, the
 // new session's first finished turn comes back into the caller's conversation.
@@ -74,6 +75,29 @@ const until = async (pred: () => boolean) => {
 const userTexts = (sessionId: string) => store.listItems(sessionId).flatMap((i) => (i.type === "user" ? [i.text] : []));
 
 describe("session_start (开会话)", () => {
+  it("keeps shared verification instructions on the owner and off the helper's actual Codex thread", async () => {
+    const lead = store.createTask({ title: "主控", workspaceId: alpha.id, lead: true });
+    const card = store.createTask({ title: "处理", workspaceId: alpha.id, managerTaskId: lead.id });
+    const now = new Date().toISOString();
+    store.db.prepare(`INSERT INTO plane_bot_jobs
+      (id, request_id, source, viewer_id, item_id, bot_id, workspace_id, prompt, item_data, root_task_id, approved_plan_hash, approved_at, use_worktree)
+      VALUES ('guide', 'request', 'fixture', 'viewer', 'item', 'bot', ?, '', '{}', ?, 'v1', ?, 1)`).run(alpha.id, lead.id, now);
+    store.db.prepare(`INSERT INTO plane_bot_approvals
+      (job_id, plan_hash, operation_id, plan, base_commit, workspace_id, project_path, target, approved_at)
+      VALUES ('guide', 'v1', 'approve', '{}', 'base', ?, ?, '{}', ?)`).run(alpha.id, alpha.path, now);
+    registerPlaneSharedUnity(store, lead.id);
+    const runtime = new CodexRuntime({ store, servers, profiles: PROFILES, identities,
+      roleInstructions: draft => roleCardFor(service, { ...draft, kind: "main", runtime: "codex" }) });
+    const input = { taskId: card.id, topicId: null, profileId: "p-ds", workspace: alpha, options: { permission: "read-only" } };
+    const instructions = () => (servers.fakes.get("p-ds")!.calls.filter(c => c.method === "thread/start").at(-1)!.params as { developerInstructions: string }).developerInstructions;
+    const owner = await runtime.startSession(input);
+    expect(instructions().match(/AMO_UNITY_RUN_ID/g)).toHaveLength(1);
+    await runtime.startSession({ ...input, managedPeer: { startedBy: owner.id, reportTo: owner.id } });
+    expect(instructions()).toContain("同卡只读助手");
+    expect(instructions()).not.toContain("AMO_UNITY_RUN_ID");
+    expect(instructions()).not.toContain("task_worktree_add_paths");
+  });
+
   it("starts a managed assistant read-only before its first turn and reports to the executor on every turn", async () => {
     http = await startHostServer({ service, token: "ui", mcpToken: "model", mcpIdentities: identities, port: 0 });
     const lead = store.createTask({ title: "主控", workspaceId: alpha.id, lead: true });
@@ -468,6 +492,41 @@ describe("session_start (开会话)", () => {
       expect(recordedWorktrees(store)).toEqual([]);
     }, 15000);
 
+    it("keeps an isolated verification conversation in the assigned directory for both fork and switch", async () => {
+      registerPlaneSelfTest(store, task.id, "verification-root", alpha.path);
+      const now = new Date().toISOString();
+      const done = store.appendItem({ id: "i-verify", sessionId: caller.id, createdAt: now, type: "turn", turnId: "turn-verify", state: "completed", startedAt: now });
+      const before = git(alpha.path, "worktree", "list", "--porcelain");
+      expect((await service.sessions.forkOptions(caller.id)).git).toBeNull();
+      await expect(service.sessions.fork(caller.id, undefined, { newWorktree: true, turnItemId: done.id })).rejects.toThrow(/已分配的执行目录/);
+      await expect(service.sessions.queueWorktreeSwitch(caller.id, { branch: "main", checkout: "full" })).rejects.toThrow(/已分配的执行目录/);
+      expect(git(alpha.path, "worktree", "list", "--porcelain")).toBe(before);
+      expect(recordedWorktrees(store)).toEqual([]);
+    });
+
+    it("checks the checkout policy again when a lead takes over during the model lookup", async () => {
+      const options = await service.sessions.forkOptions(caller.id);
+      expect(options.git?.branch).toBe("main");
+      const before = git(alpha.path, "worktree", "list", "--porcelain");
+      const now = new Date().toISOString();
+      const done = store.appendItem({ id: "i-fork", sessionId: caller.id, createdAt: now, type: "turn", turnId: "turn-fork", state: "completed", startedAt: now });
+      const choices = vi.spyOn(service.config, "choices").mockImplementationOnce(async (profileId) => {
+        const lead = store.createTask({ title: "新主控", workspaceId: alpha.id, lead: true });
+        store.updateTask(task.id, { managerTaskId: lead.id });
+        enableLeadTree(store, lead.id);
+        return { profileId, defaultPermission: "", permissions: [], source: "builtin", models: [] };
+      });
+      try {
+        await expect(service.sessions.fork(caller.id, undefined, { newWorktree: true, turnItemId: done.id, options: { fast: false } })).rejects.toThrow(/总主控的执行树/);
+        expect(choices).toHaveBeenCalledOnce();
+        expect((await service.sessions.forkOptions(caller.id)).git).toBeNull();
+        expect(git(alpha.path, "worktree", "list", "--porcelain")).toBe(before);
+        expect(recordedWorktrees(store)).toEqual([]);
+      } finally {
+        choices.mockRestore();
+      }
+    });
+
     it("keeps a worker in its lead's assigned checkout", async () => {
       const lead = store.createTask({ title: "总主控", workspaceId: alpha.id, lead: true });
       store.updateTask(task.id, { managerTaskId: lead.id });
@@ -530,6 +589,7 @@ describe("session_start (开会话)", () => {
     expect(() => peerPermission(auto, "claude", "full", claude)).toThrow(/不能比你宽：permission 用 read-only 或 write/);
     // No classifier on another endpoint (GLM…): write is 自动接受编辑.
     const glm = { permissions: CLAUDE_PERMISSIONS.map((p) => (p.id === "auto" ? { ...p, unavailable: "x" } : p)), defaultPermission: "default" };
+    expect(peerPermission(auto, "claude", null, glm)).toBe("acceptEdits");
     expect(peerPermission({ runtime: "claude", permission: "acceptEdits" }, "claude", "write", glm)).toBe("acceptEdits");
     // The same CLI goes by order: a caller on 自动接受编辑 cannot start one on 帮我审批.
     expect(() => peerPermission({ runtime: "claude", permission: "acceptEdits" }, "claude", "write", claude)).toThrow(/不能比你宽/);

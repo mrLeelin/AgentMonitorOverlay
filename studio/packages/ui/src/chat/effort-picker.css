@@ -38,7 +38,7 @@
 .effort-picker-head .effort-fast:disabled { visibility: hidden; }
 .effort-fast, .effort-reset { width: 28px; height: 28px; display: grid; place-items: center; color: var(--text-dim); }
 .effort-fast[aria-pressed="true"], .effort-fast[aria-pressed="true"]:hover:not(:disabled) { color: var(--primary); background: var(--tint); }
-.effort-fast[aria-pressed="false"] svg path { fill: none; stroke-width: 1.2; }
+.effort-fast[aria-pressed="false"] svg path { fill: none; stroke: currentColor; stroke-width: 1.2; }
 .effort-heading { grid-column: 2; min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 2px; }
 .effort-heading strong { font-size: 17px; line-height: 1.45; color: var(--level-color); }
 .effort-heading button { max-width: 100%; padding: 2px 5px; overflow-wrap: anywhere; font-size: var(--fs-sm); }

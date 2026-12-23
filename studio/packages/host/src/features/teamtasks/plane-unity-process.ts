@@ -7,9 +7,9 @@ import { setTimeout as wait } from "node:timers/promises";
 import { promisify } from "node:util";
 import { pathToFileURL } from "node:url";
 import type { PlaneUnityBuildTarget, PlaneUnityRun, PlaneUnityTimings } from "@amo-studio/protocol";
-import { readUnityFailureDiagnostics, UnityBuildFailure } from "./plane-unity-diagnostics.js";
+import { readUnityFailureDiagnostics, UnityBuildFailure } from "../unity/diagnostics.js";
 import { encodeSequence, runSequenceEditor, sequenceEditorEnv, sequenceTestName, verifySequenceResults } from "./plane-unity-sequence.js";
-import { archiveSequenceEditorOutput, restoreTrackedEditorModifications } from "./plane-unity-generated.js";
+import { archiveSequenceEditorOutput, restoreTrackedEditorModifications } from "../unity/generated.js";
 
 export type UnityLaunch = { mode?: PlaneUnityRun["mode"]; runId?: string; cwd: string; editor: string; buildTarget?: PlaneUnityBuildTarget; method?: string; seconds: number; commit: string; automated?: true; expectedChecks?: number };
 export type UnityProcessState = { state: "opening" | "recording" | "playing" | "ready" | "failed"; editorPid?: number; video?: true; awaitingRecord?: true; message?: string; failureStage?: PlaneUnityRun["failureStage"]; timings?: PlaneUnityTimings };

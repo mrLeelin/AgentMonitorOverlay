@@ -140,11 +140,25 @@ export type PlaneItemContext = {
   [section: string]: unknown;
 };
 export const GORILLA_BOARD_ORIGIN = "https://workbench.dxx.cn";
-export const GORILLA_SOURCE_PREFIX = `${GORILLA_BOARD_ORIGIN}/ai/board/projects/`;
+export const GORILLA_BOARD_PATH = "/ai/board/";
+export const GORILLA_GUIDE_PATH = "/ai/api/board/files/BOARD.md";
+export const GORILLA_GUIDE_URL = GORILLA_BOARD_ORIGIN + GORILLA_GUIDE_PATH;
+export const GORILLA_SOURCE_PREFIX = GORILLA_BOARD_ORIGIN + GORILLA_BOARD_PATH + "projects/";
 export const GORILLA_PROJECT_ID_PATTERN = /^pj_[a-z0-9]{6,24}$/;
 export const GORILLA_ITEM_ID_PATTERN = /^cd_[a-z0-9]{6,24}$/;
 export const GORILLA_FILE_ID_PATTERN = /^bf_[a-zA-Z0-9_-]+$/;
 export type GorillaDesktopRead = { projectId: string; itemId: string; file?: { id: string; size: number } };
+
+export function gorillaCardUrl(projectId: string, itemId: string): string {
+  return `${GORILLA_BOARD_ORIGIN}${GORILLA_BOARD_PATH}?project=${encodeURIComponent(projectId)}&card=${encodeURIComponent(itemId)}`;
+}
+
+/** The embedded board allows subpages. A saved task reference must match the board's exact path. */
+export function gorillaCardIds(page: URL) {
+  const projectId = page.searchParams.get("project") ?? "";
+  const itemId = page.searchParams.get("card") ?? "";
+  return GORILLA_PROJECT_ID_PATTERN.test(projectId) && GORILLA_ITEM_ID_PATTERN.test(itemId) ? { projectId, itemId } : null;
+}
 
 export function gorillaBoardSource(projectId: string): string {
   return `${GORILLA_SOURCE_PREFIX}${projectId}`;
@@ -167,6 +181,13 @@ export interface GorillaBoardReference {
   itemId: string;
   key: string;
   title: string;
+}
+
+export function parseGorillaReference(reference: PlaneTaskReference | null | undefined): GorillaBoardReference | null {
+  const page = reference?.url ? URL.parse(reference.url) : null;
+  if (!reference || !page || page.origin !== GORILLA_BOARD_ORIGIN || page.pathname !== GORILLA_BOARD_PATH) return null;
+  const ids = gorillaCardIds(page);
+  return ids && { ...ids, projectName: "", key: reference.number ?? "", title: reference.title ?? "" };
 }
 
 export interface GorillaCardBinding {

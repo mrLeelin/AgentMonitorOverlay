@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 import { readdir, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { fuzzyMatch, type Id, type ProjectFile, type ProjectFiles } from "@amo-studio/protocol";
-import { Feature } from "../../core/feature.js";
+import { WorkspaceFeature } from "../../core/feature.js";
 
 /** Folders a walk never enters (only used when the project is not a git repository). */
 const SKIP_DIRS = new Set([
@@ -47,7 +47,7 @@ const zsplit = (out: string) => out.split("\0").filter(Boolean);
  * tracks plus untracked files it does not ignore), otherwise by a bounded walk. Paths only go to the UI, which
  * references them by absolute path; nothing here reads file contents.
  */
-export class FilesFeature extends Feature {
+export class FilesFeature extends WorkspaceFeature {
   private readonly cache = new Map<Id, { at: number; listing: Promise<Listing>; refreshing?: boolean }>();
   /** The last search of each project and what matched it: a longer query only looks among those (2026-10-20). */
   private readonly lastSearch = new Map<Id, { listing: Listing; query: string; paths: string[] }>();

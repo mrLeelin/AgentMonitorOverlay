@@ -238,14 +238,17 @@ describe("画布审阅", () => {
   it("separates groups and sources; parked cards do not block the round", async () => {
     const other = await service.topics.addTopicSession(topic.id, { profileId: "p-ds", workspaceId: alpha.id });
     service.canvasReview.postItems(caller.id, topic.id, { group: "A", items: [{ title: "颜色" }, { title: "以后" }] });
-    service.canvasReview.postItems(caller.id, topic.id, { group: "B", items: [{ title: "独立" }] });
+    const otherTitle = "B 组独立审阅配色";
+    service.canvasReview.postItems(caller.id, topic.id, { group: "B", items: [{ title: otherTitle }] });
     service.canvasReview.postItems(other.id, topic.id, { group: "A", items: [{ title: "另一个来源" }] });
     service.canvasReview.updateItem(topic.id, "#1", { status: "confirmed" });
     service.canvasReview.updateItem(topic.id, "#2", { status: "parked" });
     await until(() => userTexts(caller.id).some((s) => s.includes("【画布本轮已确认】")));
     const message = userTexts(caller.id).find((s) => s.includes("【画布本轮已确认】"))!;
     expect(message).toContain("搁置");
-    expect(message).not.toContain("独立");
+    expect(message).toContain("「颜色」");
+    expect(message).toContain("「以后」");
+    expect(message).not.toContain(otherTitle);
     expect(message).not.toContain("另一个来源");
     expect(userTexts(other.id)).toHaveLength(0);
     await until(() => service.canvasReview.returns.status(topic.id).rounds[0]?.state === "sent");

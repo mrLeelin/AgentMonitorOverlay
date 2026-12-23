@@ -4,7 +4,7 @@ import { basename, dirname, join } from "node:path";
 import { ATTACHMENT_MIMES, MAX_ATTACHMENT_BYTES, type Attachment } from "@amo-studio/protocol";
 import { newId } from "../../store/store.js";
 import { HostError } from "../../core/shared.js";
-import { Feature } from "../../core/feature.js";
+import { WorkspaceFeature } from "../../core/feature.js";
 
 const EXT: Record<string, string> = { "image/png": ".png", "image/jpeg": ".jpg", "image/gif": ".gif", "image/webp": ".webp" };
 const ID = /^att-[0-9a-f-]{36}$/;
@@ -13,7 +13,7 @@ const ID = /^att-[0-9a-f-]{36}$/;
  * Files Studio keeps for conversations and the scratchpad (stage 11): images pasted or dropped in. They live in the
  * data folder (`attachments/`, never in a project) as `<id><ext>` with a `<id>.json` beside it; agents get the path.
  */
-export class AttachmentsFeature extends Feature {
+export class AttachmentsFeature extends WorkspaceFeature {
   dir(): string {
     const db = this.store.path;
     return db === ":memory:" ? join(tmpdir(), "amo-studio-attachments") : join(dirname(db), "attachments");

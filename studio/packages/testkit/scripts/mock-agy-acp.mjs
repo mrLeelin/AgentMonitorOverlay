@@ -296,8 +296,9 @@ async function handle(method, params) {
         notify(s.id, { sessionUpdate: "tool_call_update", toolCallId: toolCall.toolCallId, status: allowed ? "completed" : "failed" });
         if (!allowed) return { stopReason: "end_turn" };
       }
+      // The task and session identities follow the role instructions. Keep the full tool result in this fixture.
       const out = await callMcpTool(amo, tool);
-      notify(s.id, { sessionUpdate: "agent_message_chunk", messageId: msgId, content: { type: "text", text: `MCP_OK:${out.instructions.slice(0, 40)}|${out.result.slice(0, 1500)}` } });
+      notify(s.id, { sessionUpdate: "agent_message_chunk", messageId: msgId, content: { type: "text", text: `MCP_OK:${out.instructions.slice(0, 40)}|${out.result}` } });
       notify(s.id, { sessionUpdate: "usage_update", used: 3000, size: 1048576 });
       return { stopReason: "end_turn" };
     }

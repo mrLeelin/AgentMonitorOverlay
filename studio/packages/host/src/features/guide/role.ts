@@ -1,11 +1,13 @@
 import { independentBotWork, isCommon, managementRoot, taskManagement, type BotLeadTerm, type Id, type Task } from "@amo-studio/protocol";
 import { textPreview } from "../../core/shared.js";
 import { planGuidance, readExecutionPlanMode } from "../../core/plan-guidance.js";
-import { TEST_DATA_GUIDANCE, UNITY_FIXTURE_ISOLATION, MIXED_PROJECT_GUIDANCE } from "../../core/test-isolation.js";
+import { gitGuidance, workerGuidance } from "../../guidance/work-order.js";
+import { TEST_DATA_GUIDANCE } from "../../core/test-isolation.js";
 import type { FeatureHost } from "../../core/feature.js";
 import { memoryLines, NAMED_DELEGATION, NO_MODEL_PROCESS, ROLE_DUTY, ROLE_NAME, roleFacts, roleReceipt, subjectFacts, type RoleFacts, type RoleSubject } from "../../core/role.js";
 import { DISPATCH_MODEL_GUIDANCE, LEAD_DISPATCH_GUIDANCE, MANAGED_COLLAB_GUIDANCE, MILESTONE_GUIDANCE, WORKFLOW_READING_GUIDE } from "./guide.js";
-import { isPlaneBotWorker, planeManagedScope, planeSharedUnityWorker, usesPlaneLeadTree, usesPlaneSharedCheckout, usesPlaneSharedUnity } from "../../store/plane-bot.js";
+import { isPlaneBotWorker } from "../../store/plane-bot.js";
+import { workOrder } from "../../store/work-order.js";
 import { leadPolicyRoot, usesLeadTree } from "../../store/lead-tree.js";
 import { taskOwnership } from "../../store/task-ownership.js";
 import { isManagedPeer, taskExecutionNetworkAccess, taskExecutionPermission } from "../../store/task-execution-permission.js";
@@ -21,18 +23,10 @@ import { formatOwnershipRoleLine } from "../taskplans/ownership.js";
 // the MCP server and the tests.
 export { leadsTopic, noteOwnDescription, recordRole, refTopics, roleFacts, roleUpdate, type AmoRole, type RoleFacts, type RoleSubject } from "../../core/role.js";
 
-export const SHARED_UNITY_WORKER_INSTRUCTION = "本工单的执行目录是已分配的稀疏工作树。复现、修改和返工都在该目录进行，需要其他文件请用 task_worktree_add_paths；不要新建克隆、工作树或完整 Unity 工程，也不要直接启动 Unity。" + MIXED_PROJECT_GUIDANCE + "Studio 共享 Unity 验收直接在当前用户的共享全量验收树以 -batchmode -runTests -testPlatform PlayMode 启动 Unity.exe，仅额外注入 AMO_UNITY_EVIDENCE_DIR、AMO_UNITY_RUN_ID、AMO_UNITY_COMMIT，不提供独立 Windows 用户、系统断网或外部启动脚本包装器。" + UNITY_FIXTURE_ISOLATION + "禁止编写或要求外部启动器、独立 Windows 账号或自定义环境标记。提交时记录已做的检查和需实测的步骤，由 Studio 共享 Unity 验收运行交付版本。";
-
 type CardHost = FeatureHost<"botLeads" | "config" | "teamTasks">;
 
 const taskName = (t: Task) => t.title || "未命名任务";
 const oneLine = (s: string, max: number) => s.replace(/\s+/g, " ").slice(0, max);
-
-function gitGuidance(plane: ReturnType<typeof planeManagedScope>): string {
-  if (plane && !plane.use_worktree) return "原目录工单不暂存、不提交，不调用 task_git。保留现场，交付实际改动和验证证据。";
-  return "通知和询问回合不操作 Git。仅在工作或重开回合用 task_git 按清单暂存本卡文件。" +
-    (plane ? "工单独立工作树只暂存，由交付流程生成版本。" : "用户明确要求本地提交时才用 commit。");
-}
 
 /** A topic's 主控 tasks, as text. */
 function leadsOf(service: CardHost, topicId: Id): string {
@@ -109,12 +103,12 @@ function cardOf(service: CardHost, f: RoleFacts, delta = false): string {
     if (!root && isPlaneBotWorker(service.store, f.task.id)) lines.push("- 工单执行任务：完成后调用 task_submit_result 提交摘要和验证证据，等待用户在 Studio 验收。验收通过后由 Studio 提交原单验收。");
     else if (chatOnly) lines.push("- 这是独立普通任务，直接在原会话回复成果和验证情况，由用户查看后移到完成。不要调用 task_submit_result。");
     else if (!root && independentBotWork(f.task)) lines.push("- 这是机器人独立执行的任务。完成后用 task_submit_result 提交结果、验证证据和逐项检查，等用户验收。不要自己通过或改成已完成。");
-    const plane = root ? planeManagedScope(service.store, root.id) : undefined;
+    const plane = root ? workOrder(service.store, root.id) : undefined;
     if (root) {
       lines.push(`- 统一沟通入口：${taskName(root)}（${root.id}）。业务问题用 decision_request 交直属主控，只有总主控向人提问；命令授权和工具原生问答照常。`);
-      if (usesLeadTree(service.store, root.id) || (plane && usesPlaneLeadTree(service.store, plane))) {
+      if (usesLeadTree(service.store, root.id) || plane?.leadTree) {
         // A Unity job's tree checks out only the docs at first: its cards still name the paths they need (2026-12-02).
-        const dispatch = plane && usesPlaneSharedCheckout(service.store, plane)
+        const dispatch = plane?.sharedCheckout
           ? "派工时只在执行卡要用还没检出的路径时写 execution: { kind: \"worktree\", baseCommit: 批准基准, sparsePaths: [...] }（Host 在这棵树里追加检出），其余情况省略 execution"
           : "派工时省略 execution";
         lines.push(`- 执行树：本管理树共用总主控的工作树（每个项目一棵；没有可用提交的项目在原项目目录，总主控所在项目任命时没有提交的就一直在原目录）。主控默认只读，执行任务在其中修改；${dispatch}，修改同一批文件的任务用 dependsOn 排成先后。同目录拆多张可写卡时填写 phase（scaffold / test-only / impl / prod-fix / review）与 ownedPaths（项目相对文件或目录）：跨卡共用底座先拆为 scaffold；多模块写测试可先用 test-only 配互不重叠的 ownedPaths 并行（不改共用生产代码），待复现真实缺陷后再以 prod-fix 按共用文件串行修复；Host 会自动校核并行写入路径冲突。`);
@@ -124,7 +118,7 @@ function cardOf(service: CardHost, f: RoleFacts, delta = false): string {
       lines.push(f.task.lead ? "- 分工与验收：task_plan_propose 自动创建并启动下级任务。用 task_workflow 读取交付和待决问题，用 task_review_result 验收或退回、task_decision_answer 回答直属问题。全部下辖验收完成后用 task_submit_result 汇总交付，不能把会话停止当成任务完成。" : "- 工作完成后必须用 task_submit_result 提交摘要和实际验证证据，自动回报直属主控；等待验收或按退回意见修改。handoff_submit 和普通回复不代替交付。不要自己用 task_update 标记完成。");
       if (f.role === "lead") {
         lines.push("- 主控默认本地文件只读。用户可为 Codex 主控设置自动读写或手动授权，按当前回合实际沙箱执行。自动读写回合结束前，同树可写执行卡会等待，派工后及时结束本轮。" + gitGuidance(plane));
-        if (!plane || usesPlaneLeadTree(service.store, plane)) lines.push("- 工作树没有在途写卡、尚未交付时，只读主控可用 task_patch_propose 提议更正已有说明文档的一行普通文字。用户核对差异后由 Studio 应用一次。提案后结束本轮，不能视为已写入。只读回合的代码、配置、指令、测试和构建仍交执行卡。");
+        if (!plane || plane.leadTree) lines.push("- 工作树没有在途写卡、尚未交付时，只读主控可用 task_patch_propose 提议更正已有说明文档的一行普通文字。用户核对差异后由 Studio 应用一次。提案后结束本轮，不能视为已写入。只读回合的代码、配置、指令、测试和构建仍交执行卡。");
         lines.push("- 需要二级主控时，派工填 lead: true 即可启动本地只读主控；可以指定模型，省略时沿用当前模型渠道和型号。需要指定某个机器人带队时才填 leadBotId，可用 task_lead_bots 查询。");
       }
       if (f.role === "lead" && f.task.leadMode !== "local") {
@@ -149,7 +143,8 @@ function cardOf(service: CardHost, f: RoleFacts, delta = false): string {
       }
     }
     if (!f.task.lead) {
-      if (planeSharedUnityWorker(service.store, f.task.id)) lines.push(`- 共享 Unity 执行约束：${SHARED_UNITY_WORKER_INSTRUCTION}`);
+      const guidance = workerGuidance(service.store, f.session);
+      if (guidance) lines.push(`- 共享 Unity 执行约束：${guidance.text}`);
       const currentPermission = f.sessionId && service.store.getSession(f.sessionId)?.options.permission;
       const permission = currentPermission === "read-only" ? "read-only" : taskExecutionPermission(service.store, f.task.id);
       if (f.task.managerTaskId && permission === "read-only") {
@@ -171,7 +166,7 @@ function cardOf(service: CardHost, f: RoleFacts, delta = false): string {
       const line = ownership ? formatOwnershipRoleLine(ownership) : null;
       if (line) lines.push(line);
       if (f.session.kind === "main" && ws && !isCommon(ws) && (f.sessionId ||
-        !f.task.remote && !f.task.botId && permission !== "read-only" && !(root && usesLeadTree(service.store, root.id)) && !plane?.use_worktree)) {
+        !f.task.remote && !f.task.botId && permission !== "read-only" && !(root && usesLeadTree(service.store, root.id)) && (!plane || plane.originalDirectory !== undefined))) {
         for (const [, guide] of verificationGuides(service.store, f.sessionId, { path: ws.path, task: f.task })) lines.push("- " + guide.text);
       }
     }
@@ -205,8 +200,8 @@ function cardOf(service: CardHost, f: RoleFacts, delta = false): string {
   if (f.role === "lead") {
     lines.push(`- ${LEAD_DISPATCH_GUIDANCE}`);
     if (routingGroup) {
-      const scope = f.task ? planeManagedScope(service.store, f.task.id) : undefined;
-      lines.push(...formatLeadRoutingGuide(service, routingGroup, !!scope && usesPlaneSharedUnity(service.store, scope), f.task?.workspaceId));
+      const scope = f.task ? workOrder(service.store, f.task.id) : undefined;
+      lines.push(...formatLeadRoutingGuide(service, routingGroup, !!scope?.sharedVerification, f.task?.workspaceId));
     }
   }
   if (f.task && f.session.kind==="main" && !f.task.remote) lines.push("- 本人明确任务目标且需要接力交付时，在本对话调用 bot_collaborate。已点名就遵守人选和顺序，未点名可自主选择允许主动协作的机器人，无需本人重复描述或点名。先自行定位文件、核对版本。提交、推送、公开发布须逐项核对授权。本人已要求修复但后续授权不全时，先仅用 jobs 安排修复和只读验证，验收后只追问缺失的授权，不让本人重发整段指令。收到排队回执即结束本轮，系统自动派卡。按回执区分排队、已派卡和已验收，勿另发请求或重复执行。");

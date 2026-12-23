@@ -1,9 +1,10 @@
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { promisify } from "node:util";
-import { BOT_ITEM_STATUS_LABEL, BOT_SUGGESTION_LINK_LIMIT, BOT_SUGGESTION_OPEN_LIMIT, GORILLA_SOURCE_PREFIX, botItemClosed, botCanSeeProject, ownsBotWork, type BotItem, type BotSuggestion, type BotWorkCard, type Id, type StudioBot } from "@amo-studio/protocol";
+import { BOT_ITEM_STATUS_LABEL, BOT_SUGGESTION_LINK_LIMIT, BOT_SUGGESTION_OPEN_LIMIT, botItemClosed, botCanSeeProject, ownsBotWork, type BotItem, type BotSuggestion, type BotWorkCard, type Id, type StudioBot } from "@amo-studio/protocol";
 import { HostError } from "../../core/shared.js";
 import type { Store } from "../../store/store.js";
+import { ordersForPatrol } from "../../store/work-order.js";
 
 const git = promisify(execFile);
 const suggestionsKey = (botId: string) => `bots.suggestions:${botId}`;
@@ -165,24 +166,20 @@ export async function patrolClues(store: Store, bot: StudioBot, known: { open: s
   const items = (known.items ?? []).filter((item) => !botItemClosed(item.status));
   if (items.length) sections.push(`你还没结束的事项（共 ${items.length} 个）：\n${items.slice(0, PATROL_ITEMS).map((item) => `- #${item.number} [${BOT_ITEM_STATUS_LABEL[item.status]}] ${clue(item.title)}${
     item.status === "waiting" && item.waitNote ? `（在等：${clue(item.waitNote, 200)}）` : ""}`).join("\n")}${items.length > PATROL_ITEMS ? `\n……其余 ${items.length - PATROL_ITEMS} 个用 bot_item_list 看` : ""}`);
-  const jobs = store.db.prepare(`SELECT j.item_data, j.error, t.id AS task_id, t.column_name FROM plane_bot_jobs j LEFT JOIN tasks t ON t.id = COALESCE(j.root_task_id, j.task_id)
-    WHERE j.bot_id = ? AND j.source GLOB ? AND j.archived_at IS NULL AND j.declined_at IS NULL AND (j.error IS NOT NULL OR t.column_name = 'review')
-    ORDER BY j.rowid DESC LIMIT 10`).all(bot.id, `${GORILLA_SOURCE_PREFIX}*`) as { item_data: string; error: string | null; task_id: string | null; column_name: string | null }[];
+  const jobs = ordersForPatrol(store, bot.id);
   if (project) {
     const inactive = known.work?.filter(c => c.workspaceId === project.id && c.inactiveDays && ownsBotWork(c));
     if (inactive?.length) sections.push(`长期没有更新的任务，请核对等待条件，已有同类建议时不要重复提交。\n${inactive.slice(0, 8).map(c => `- ${clue(c.title)} · ${c.status} · ${c.inactiveDays} 天没有更新`).join("\n")}`);
     sections.push(`默认项目「${clue(project.name)}」（${clue(project.path, 300)}）未提交的改动：\n${await gitStatus(project.path)}`);
     // Only the Bot's own project: tasks of other projects are not for it to read unless the person names them. A ticket's task is listed with the ticket below.
-    const ticketTasks = new Set(jobs.map((job) => job.task_id).filter(Boolean));
+    const ticketTasks = new Set(jobs.map((job) => job.taskId).filter(Boolean));
     const review = store.listTasks().filter((task) => task.column === "review" && !task.archivedAt && !task.remote && !task.botId && task.id !== bot.taskId &&
       task.workspaceId === project.id && !ticketTasks.has(task.id) && (!task.topicId || !store.getTopic(task.topicId)?.archivedAt))
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
     if (review.length) sections.push(`待审阅的任务（共 ${review.length} 个，是否已正式交付以原卡为准）：\n${review.slice(0, 10).map((task) => `- ${task.id} ${clue(task.title)}`).join("\n")}`);
   }
   if (jobs.length) sections.push(`待处理的猩球工单：\n${jobs.map((job) => {
-    let item: { number?: unknown; title?: unknown } = {};
-    try { item = JSON.parse(job.item_data) as typeof item; } catch { /* the title is only for reading */ }
-    const name = clue([item.number, item.title].filter((part): part is string => typeof part === "string" && !!part).join(" ")) || "工单";
+    const name = clue([job.number, job.title].filter(Boolean).join(" ")) || "工单";
     return `- ${name}：${job.error ? `失败（${clue(job.error, 200)}）` : "待验收"}`;
   }).join("\n")}`);
   if (known.open.length) sections.push(`你已经提过、用户还没处理的建议（同一件事用原标题再提交就是更新，不要换个说法另提）：\n${known.open.map((title) => `- ${clue(title)}`).join("\n")}`);

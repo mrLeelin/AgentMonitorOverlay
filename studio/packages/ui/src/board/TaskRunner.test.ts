@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { exampleSessions, type Session } from "@amo-studio/protocol";
+import type { Session } from "@amo-studio/protocol";
+import { exampleSessions } from "@amo-studio/testkit";
 import { taskRunnerSkin } from "./TaskRunner.js";
 
 const session = (patch: Partial<Session> = {}): Session => ({ ...exampleSessions[0]!, id: "runner", runtime: "claude", kind: "main", status: "running", archivedAt: null, createdAt: "2026-11-11T00:00:00Z", ...patch });

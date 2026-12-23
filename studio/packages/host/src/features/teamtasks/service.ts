@@ -23,7 +23,6 @@ export class TeamTasksFeature extends Feature<"tasks" | "bots" | "orchestration"
   readonly planeBots = new PlaneBotJobs(this.host, this.board, this.planeFeedback);
   readonly poller = new TeamBoardPoller(() => this.store.db.isOpen && this.host.teamTasksEnabled(), (message) => this.host.log(message));
   readonly planeQuestions = new PlaneBotQuestions(this.host, this.board, this.poller);
-  get editorSlots() { return this.host.editorSlots; } // Compatibility for older callers.
   readonly planeAutoIntake = new PlaneBotAutoIntake(this.host, this.gorilla, this.planeBots, this.poller);
 
   get keepsHostAlive(): boolean {

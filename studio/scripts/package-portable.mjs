@@ -3,7 +3,8 @@ import { execFileSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { TOOLS, studio, toolVersion } from "./amo-tools.mjs";
-import { checkPackage } from "./check-package.mjs";
+import { checkPackage, dependencyTestFile } from "./check-package.mjs";
+import { reviewerHostFiles } from "./reviewer-host-files.mjs";
 import { buildManifest } from "./release-manifest.mjs";
 import { checkoutRepository } from "../packages/updates/src/github-releases.ts";
 
@@ -35,7 +36,7 @@ const BY_PATH = new Set(["app", "host", "reviewer", "notes", "ui"]);
 // configs. Licences (LICENSE, NOTICE, COPYING) stay, each package's as it ships. Kept on purpose: .ts sources, the empty
 // modules of generated types, @anthropic-ai/sdk, the fonts.
 const LICENCE = /^(licen[cs]e|notice|copying)/i;
-const NOT_RUN_DIR = /^(test|tests|__tests__|example|examples|docs|\.github|benchmark|bench)$/i;
+const NOT_RUN_DIR = /^(example|examples|docs|\.github)$/i;
 const NOT_RUN_FILE = [
   /^(readme|changelog|history|authors|contributing)\b/i,
   /\.(md|markdown)$/i,
@@ -48,13 +49,13 @@ function shipped(path, packageRoot) {
   const name = basename(path);
   if (/\.d\.[cm]?ts$|\.map$|\.tsbuildinfo$/.test(name)) return false;
   if (!packageRoot || LICENCE.test(name)) return true;
-  if (relative(packageRoot, path).split(sep).some((part) => NOT_RUN_DIR.test(part))) return false;
+  const parts = relative(packageRoot, path).split(sep);
+  if (parts.some((part) => NOT_RUN_DIR.test(part)) || dependencyTestFile(parts.join("/"))) return false;
   return !NOT_RUN_FILE.some((re) => re.test(name));
 }
 
 /** node_modules/@amo-studio/<name> of a package that lives in packages/: its package.json and one file per export. */
-function forwardPackage(name, from, app) {
-  const pkg = readJson(join(from, "package.json"));
+function forwardPackage(name, from, app, pkg) {
   const dir = join(app, "node_modules", "@amo-studio", name);
   const exportsOut = {};
   for (const [key, entry] of Object.entries(pkg.exports ?? { ".": { default: `./${pkg.main}` } })) {
@@ -194,7 +195,9 @@ async function build(id, buildRoot) {
   //    node_modules/@amo-studio/<name> to packages/<name>; here a package reached by path stays in packages/, one only
   //    imported by name goes to node_modules/@amo-studio/, and one that is both (host, reviewer) gets in node_modules only
   //    a package.json and files passing its exports on to packages/ — what the link did.
-  const ownDeps = (name) => (name === "ui" ? [] : Object.keys(readJson(join(studio, "packages", name, "package.json")).dependencies ?? {}));
+  const reviewHost = id === "reviewer" ? reviewerHostFiles(join(studio, "packages", "host")) : null;
+  const metadata = (name) => name === "host" && reviewHost ? reviewHost.pkg : readJson(join(studio, "packages", name, "package.json"));
+  const ownDeps = (name) => name === "ui" ? [] : Object.keys(metadata(name).dependencies ?? {});
   for (const name of spec.packages) {
     const from = join(studio, "packages", name);
     if (!existsSync(join(from, "dist"))) throw new Error(`packages/${name}/dist is missing: run npm run build first`);
@@ -202,6 +205,7 @@ async function build(id, buildRoot) {
     const byName = spec.packages.some((other) => other !== name && ownDeps(other).includes(`@amo-studio/${name}`));
     const dest = byPath || !byName ? join(app, "packages", name) : join(app, "node_modules", "@amo-studio", name);
     cpSync(join(from, "dist"), join(dest, "dist"), { recursive: true, filter: (p) => {
+      if (name === "host" && reviewHost && !reviewHost.files.has(resolve(p)) && !statSync(p).isDirectory()) return false;
       if (!shipped(p) || /\.(test|test-support)\.js$/.test(p)) return false;
       // A local incremental build may still contain JS for a source module that was removed.
       if (name !== "ui" && /\.[cm]?js$/.test(p)) {
@@ -210,11 +214,12 @@ async function build(id, buildRoot) {
       }
       return true;
     } });
-    if (name !== "ui") cpSync(join(from, "package.json"), join(dest, "package.json"));
+    if (name === "host" && reviewHost) writeFileSync(join(dest, "package.json"), JSON.stringify(reviewHost.pkg, null, 2));
+    else if (name !== "ui") cpSync(join(from, "package.json"), join(dest, "package.json"));
     if (stamp && name === spec.pkg) writeFileSync(join(dest, "package.json"), JSON.stringify({ ...readJson(join(from, "package.json")), version }, null, 2));
     // Window, tray and exe icons (each tool's own since 2026-10-28, scripts/make-icons.mjs); the Codex model catalogue (host).
     if (existsSync(join(from, "assets"))) cpSync(join(from, "assets"), join(dest, "assets"), { recursive: true });
-    if (byPath && byName) forwardPackage(name, from, app);
+    if (byPath && byName) forwardPackage(name, from, app, metadata(name));
   }
   if (id === "studio") {
     const skill = join(".agents", "skills", "unity-worktree-cow");
@@ -272,8 +277,7 @@ async function build(id, buildRoot) {
     for (const dep of [...Object.keys(pkg.dependencies ?? {}), ...Object.keys(pkg.optionalDependencies ?? {})]) copyDep(dep, src);
   }
   for (const name of spec.packages.filter((n) => n !== "ui")) {
-    const pkg = readJson(join(studio, "packages", name, "package.json"));
-    for (const dep of Object.keys(pkg.dependencies ?? {})) copyDep(dep, join(studio, "packages", name));
+    for (const dep of ownDeps(name)) copyDep(dep, join(studio, "packages", name));
   }
   if (id === "studio" && args.includes("--with-android")) {
     // Only opt-in preview builds carry an APK. Never copy the adjacent signing key or temporary build directories.

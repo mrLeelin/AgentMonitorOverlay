@@ -9,6 +9,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./reviewer": {
+      "types": "./dist/reviewer-host.d.ts",
+      "default": "./dist/reviewer-host.js"
     }
   },
   "dependencies": {

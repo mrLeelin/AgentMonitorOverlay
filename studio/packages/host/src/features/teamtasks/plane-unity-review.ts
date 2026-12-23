@@ -10,9 +10,10 @@ import { HostError } from "../../core/shared.js";
 import type { Store } from "../../store/store.js";
 import { git } from "../gitreview/git.js";
 import { reviewBranch, reviewGit, reviewRef, reviewRoot, withinReviewPath } from "./plane-original-review-git.js";
-import { sourceUnityBuildTarget } from "./plane-unity-build-target.js";
-import { readUnityFailureDiagnostics, readUnityRunFile, type UnityFailureDiagnostics } from "./plane-unity-diagnostics.js";
-import { clearUnityCheckoutIndexFlags, restoreCheckoutLineEndings } from "./plane-unity-generated.js";
+import { projectVersionFile } from "../unity/project.js";
+import { sourceUnityBuildTarget } from "../unity/build-target.js";
+import { readUnityFailureDiagnostics, readUnityRunFile, type UnityFailureDiagnostics } from "../unity/diagnostics.js";
+import { clearUnityCheckoutIndexFlags, restoreCheckoutLineEndings } from "../unity/generated.js";
 import { resolveUnityLayout } from "./plane-unity-layout.js";
 import type { UnityLaunch, UnityProcessState } from "./plane-unity-process.js";
 import { readUnityChecks } from "./plane-unity-process.js";
@@ -301,7 +302,7 @@ export class PlaneUnityReviews {
   botEditor(candidate: UnityCandidate): string {
     const layout = resolveUnityLayout(candidate.path, candidate.base, candidate.commit);
     if (!layout) throw conflict("找不到本版 Unity 工程。");
-    const versionFile = [layout.directory, "ProjectSettings/ProjectVersion.txt"].filter(Boolean).join("/");
+    const versionFile = [layout.directory, projectVersionFile].filter(Boolean).join("/");
     const text = reviewGit(layout.root, ["show", `${candidate.commit}:${versionFile}`]);
     const version = /^m_EditorVersion:\s*([\w.]+)\s*$/m.exec(text)?.[1];
     if (!version) throw conflict("验收提交的 ProjectVersion.txt 缺少 Unity 版本。");
@@ -540,7 +541,7 @@ export class PlaneUnityReviews {
     const before = this.runs().findLast((row) => row.key === run.key && row.started && row.commit !== run.commit)?.commit;
     await this.cleanCheckout(checkout, cwd, run.commit, join(directory, "environment-recovery", run.id), before);
     unityCwd(checkout, unityDirectory);
-    if (!existsSync(join(cwd, "ProjectSettings", "ProjectVersion.txt"))) throw conflict("待验收版本没有 Unity 项目设置。");
+    if (!existsSync(join(cwd, projectVersionFile))) throw conflict("待验收版本没有 Unity 项目设置。");
     if (run.base && (run.mode === "compile" || sequenceTestName(run.method))) verifyScriptGuids(checkout, unityDirectory, run.base, run.commit);
     return cwd;
   }

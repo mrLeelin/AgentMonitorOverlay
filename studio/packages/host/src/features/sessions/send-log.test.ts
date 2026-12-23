@@ -54,9 +54,18 @@ describe("a message from the person in host.log", () => {
   it("one still on its way after 5 s is written then, and again when it goes in", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
     let release!: () => void;
-    vi.spyOn(runtime, "sendMessage").mockImplementationOnce(() => new Promise((r) => (release = () => r({ mode: "start" }))));
+    // The initial Git baseline is captured asynchronously before the send timer starts.
+    let ready!: () => void;
+    const sending = new Promise<void>(resolve => { ready = resolve; });
+    vi.spyOn(runtime, "sendMessage").mockImplementationOnce(() => new Promise((resolve) => {
+      release = () => resolve({ mode: "start" });
+      ready();
+    }));
     const sent = service.sessions.sendMessage(session.id, "你好");
-    await vi.advanceTimersByTimeAsync(5000);
+    await sending;
+    await vi.advanceTimersByTimeAsync(4999);
+    expect(lines).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1);
     expect(lines).toEqual([`${session.id} (codex): a message from the person is still on its way after 5000 ms`]);
     release();
     await expect(sent).resolves.toEqual({ mode: "start" });

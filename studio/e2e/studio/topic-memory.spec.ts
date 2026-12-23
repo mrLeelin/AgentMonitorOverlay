@@ -4,7 +4,7 @@ import { selectSettingsPage } from "../support/settings.js";
 import { launchStudio, screenshot } from "../support/studio.js";
 
 test("专题记忆可设置全局间隔、具体型号，专题可单独覆盖后恢复默认", async () => {
-  const studio = await launchStudio();
+  const studio = await launchStudio({ dsh: true });
   try {
     const { page, app } = studio;
     const topic = await studio.api<Topic>("POST","/api/topics",{ title: "合成玩法" });
@@ -31,6 +31,8 @@ test("专题记忆可设置全局间隔、具体型号，专题可单独覆盖�
     await expect(save).toBeDisabled();
     await minutes.fill("17");
     await dialog.getByTestId("all-models").click();
+    await expect(picker.getByTestId("drawer-profile-codex-mock")).toBeVisible();
+    await expect(picker.getByTestId("drawer-profile-dsh-mock")).toHaveCount(0);
     await picker.getByRole("tab",{name:"Mock Claude"}).click();
     const choice = picker.getByRole("group",{name:"Mock Claude"}).getByRole("button",{name:/mock-claude-b/});
     await expect(choice).toBeVisible();
@@ -48,6 +50,11 @@ test("专题记忆可设置全局间隔、具体型号，专题可单独覆盖�
     await save.click();
     await expect(dialog).toContainText("已保存，下次整理生效");
     await expect.poll(view).toMatchObject({ intervalMinutes:17, inherited:true, profileId:"claude-mock",model:"mock-claude-b",effort:"high" });
+    const selected = dialog.locator(".model-row [aria-pressed=true]");
+    await expect(selected.locator(".mark")).toHaveText("M");
+    await expect(selected).toContainText("Mock Claude");
+    await expect(dialog.getByTestId("effort-label")).toHaveText("高");
+    await expect(minutes).toHaveValue("17");
     await screenshot(app,"studio","topic-memory-settings",page);
     await page.evaluate(() => { document.documentElement.dataset.theme = "light"; });
     await screenshot(app,"studio","topic-memory-settings-light",page);
@@ -56,6 +63,10 @@ test("专题记忆可设置全局间隔、具体型号，专题可单独覆盖�
     await dialog.getByText("本机提取 · 不调用模型").click();
     await save.click();
     await expect.poll(view).toMatchObject({ intervalMinutes:10, inherited:false, profileId:null,model:null });
+    await expect(minutes).toHaveValue("10");
+    await expect(dialog.getByRole("button",{ name:"本机提取 · 不调用模型" })).toHaveAttribute("aria-pressed","true");
+    await expect(selected).toHaveCount(0);
+    await expect(dialog.getByTestId("effort")).toHaveCount(0);
     await dialog.getByRole("button",{ name:"关闭设置" }).click();
     await expect(dialog).toBeHidden();
     await expect(panel).toContainText("每 10 分钟整理");
@@ -63,6 +74,8 @@ test("专题记忆可设置全局间隔、具体型号，专题可单独覆盖�
     await panel.getByRole("button",{ name:"沿用默认设置" }).click();
     await expect(panel).toContainText("每 17 分钟整理");
     await expect(panel.locator(".model-row [aria-pressed=true]")).toContainText("mock-claude-b");
+    await expect(panel.locator(".model-row [aria-pressed=true] .mark")).toHaveText("M");
+    await expect(panel.getByTestId("effort-label")).toHaveText("高");
     await panel.getByTestId("all-models").click();
     await expect(panel.getByTestId("model-drawer").getByRole("group",{name:"Mock Claude"}).getByRole("button",{name:/mock-claude-b/})).toHaveAttribute("aria-pressed","true");
     await screenshot(app,"studio","topic-memory-picker-compact",page);

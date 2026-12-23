@@ -7,7 +7,7 @@ export const studio = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 export const ANDROID = { name: "AMO Android", description: "AMO Android" };
 export const TOOLS = {
   studio: { name: "AMO Studio", zip: "AMO-Studio", pkg: "app", description: "AMO Studio", packages: ["app", "host", "protocol", "locate", "updates", "traymenu", "ui", "reviewer", "notes"] },
-  reviewer: { name: "AMO Reviewer", zip: "AMO-Reviewer", pkg: "reviewer", description: "AMO Reviewer", packages: ["reviewer", "host", "protocol", "locate", "updates", "ui"] },
+  reviewer: { name: "AMO Reviewer", zip: "AMO-Reviewer", pkg: "reviewer", description: "AMO Reviewer", packages: ["reviewer", "host", "protocol", "updates", "ui"] },
   notes: { name: "AMO Notes", zip: "AMO-Notes", pkg: "notes", description: "AMO 便签", packages: ["notes", "protocol", "updates", "ui"] },
 };
 

@@ -12,7 +12,8 @@ import { HostError, boundedText, handoffReference, textPreview } from "../../cor
 import type { SessionRuntimeApi } from "../../runtime/runtime.js";
 import { BotLeadStore, botRequestSourceKey, botWorkerOperationId, leadFingerprint, leadSessionShape, leadTermSummary, matchesLeadTerm, type LeadDelivery, type LeadOperation, type LeadUpgrade } from "../../store/bot-leads.js";
 import { readRoutingConfig, ROUTING_CONFIG_KEY } from "../config/routing.js";
-import { isPlaneBotWorker, planeManagedScope, usesPlaneSharedCheckout } from "../../store/plane-bot.js";
+import { isPlaneBotWorker } from "../../store/plane-bot.js";
+import { activeRootOrder, transferRootOrder, workOrder } from "../../store/work-order.js";
 import { CODEX_PROMOTED_THREAD_PREFIX } from "../../store/kv-keys.js";
 import { newId } from "../../store/store.js";
 import { botsEnabled, isBotTask, taskExecutor } from "../bots/data.js";
@@ -485,7 +486,7 @@ export class BotLeadsFeature extends Feature<"bots" | "canvases" | "sessions" | 
         if (term.state !== "active") this.stale(task.id);
         if (input.action === "replace") {
           this.project(task.workspaceId);
-          const jobId = planeJobId ?? this.planeRootJob(task.id)?.id;
+          const jobId = planeJobId ?? activeRootOrder(this.store, task.id)?.id;
           const reopening = input.botId === term.botId && !!jobId;
           if (input.botId === term.botId && !reopening) throw new HostError("conflict", "请选择另一位机器人接任。");
           if (input.botId) assertDistinctLeadChain(this.store, task, input.botId);
@@ -845,11 +846,8 @@ export class BotLeadsFeature extends Feature<"bots" | "canvases" | "sessions" | 
       }
       const text = this.handoffRecords(task, before, handoff);
       const term = this.install(task.id, upgrade.botId, upgrade.snapshot, upgrade.source, text, entry.id, previous?.botId);
-      const job = this.planeRootJob(task.id);
-      if (job && job.bot_id !== term.botId) {
-        this.store.db.prepare("UPDATE plane_bot_jobs SET bot_id = ? WHERE id = ?").run(term.botId, job.id);
-        this.publish({ type: "plane.bot.changed", itemId: job.item_id, taskId: null, rootTaskId: task.id });
-      }
+      const itemId = transferRootOrder(this.store, task.id, term.botId);
+      if (itemId !== undefined) this.publish({ type: "plane.bot.changed", itemId, taskId: null, rootTaskId: task.id });
       if (newLead) this.f.taskPlans.worktrees.startLeadTree(task.id, upgrade.useWorktree !== false);
       if (previous) {
         const oldLaunch = this.records.launch(previous.termId).operationId;
@@ -914,9 +912,9 @@ export class BotLeadsFeature extends Feature<"bots" | "canvases" | "sessions" | 
           if (!current || !matchesLeadTerm(current, term) || current.runState !== "pending" || this.unavailable(current)) return;
           await switchProjectBranch(workspace.path, branch.name);
         }
-        const plane = term.source.kind === "plane" ? planeManagedScope(this.store, task.id) : undefined;
+        const order = term.source.kind === "plane" ? workOrder(this.store, task.id) : undefined;
         const planId = term.source.kind === "task-plan" ? term.source.planId : undefined;
-        this.host.dispatchTiming.log("lead-checkout-ready", { taskId: task.id, termId: term.termId, planId, appointedAt: term.startedAt, approvedAt: plane?.approved_at, hasWorktree: !!checkout, elapsedMs: Math.round(performance.now() - treeStart) });
+        this.host.dispatchTiming.log("lead-checkout-ready", { taskId: task.id, termId: term.termId, planId, appointedAt: term.startedAt, approvedAt: order?.approvedAt, hasWorktree: !!checkout, elapsedMs: Math.round(performance.now() - treeStart) });
         const snapshot = await this.startSnapshot(term.snapshot);
         const session = await this.runtime.startSession({ taskId: task.id, topicId: null, workspace: this.project(task.workspaceId), ...(checkout ? { cwd: checkout.cwd } : {}),
           profileId: snapshot.profileId, options: snapshot.options, title: task.title, leadSessionId: id,
@@ -1015,7 +1013,7 @@ export class BotLeadsFeature extends Feature<"bots" | "canvases" | "sessions" | 
       const visible = this.visibleTerm(term);
       const handoff = upgrade?.upgrade?.replaces ? { operationId: upgrade.id, blockers: this.blockers(task.id, true) } : undefined;
       const reason = switchReason ?? visible.reason;
-      return { kind: "appointed", term: { ...leadTermSummary(visible), state: handoff ? "handing-off" : "active", ...(reason ? { reason } : {}) }, ...(handoff ? { handoff } : {}), ...(this.planeRootJob(task.id) ? { canReopen: true } : {}) };
+      return { kind: "appointed", term: { ...leadTermSummary(visible), state: handoff ? "handing-off" : "active", ...(reason ? { reason } : {}) }, ...(handoff ? { handoff } : {}), ...(activeRootOrder(this.store, task.id) ? { canReopen: true } : {}) };
     }
     if (upgrade && incoming) return { kind: "pending-upgrade", operationId: upgrade.id, botId: incoming.botId, blockers: this.blockers(task.id), ...(switchReason ? { reason: switchReason } : {}) };
     if (task.remote || task.leadMode === "local") return null;
@@ -1024,11 +1022,6 @@ export class BotLeadsFeature extends Feature<"bots" | "canvases" | "sessions" | 
     if (!task.lead && !pending) return null;
     const issue = this.legacy.issue(task);
     return { kind: "legacy", state: "needs-bot", ...(issue ? { issue } : {}), ...(pending ? { summary: promotion.summary, ...(promotion.topicTitle ? { topicTitle: promotion.topicTitle } : {}) } : {}) };
-  }
-
-  private planeRootJob(taskId: Id): { id: Id; item_id: Id; bot_id: Id } | undefined {
-    return this.store.db.prepare("SELECT id, item_id, bot_id FROM plane_bot_jobs WHERE root_task_id = ? AND archived_at IS NULL AND declined_at IS NULL")
-      .get(taskId) as { id: Id; item_id: Id; bot_id: Id } | undefined;
   }
 
   private visibleTerm(term: BotLeadTerm): BotLeadTerm {
@@ -1404,8 +1397,8 @@ export class BotLeadsFeature extends Feature<"bots" | "canvases" | "sessions" | 
   /** inTree: the session starts in its top lead's shared tree (a project that is not a Git repository has none). */
   private instructions(task: Task, term: BotLeadTerm, inTree: boolean): string {
     // A Plane Unity job's tree checks out only the docs at first: its cards still name the paths they need (2026-12-02).
-    const plane = inTree ? planeManagedScope(this.store, task.id) : undefined;
-    const dispatch = plane && usesPlaneSharedCheckout(this.store, plane) ? "派工时只在执行卡要用还没检出的路径时按工单说明写 execution.sparsePaths，其余情况省略 execution" : "派工时省略 execution";
+    const order = inTree ? workOrder(this.store, task.id) : undefined;
+    const dispatch = order?.sharedCheckout ? "派工时只在执行卡要用还没检出的路径时按工单说明写 execution.sparsePaths，其余情况省略 execution" : "派工时省略 execution";
     const tree = inTree ? `本管理树使用总主控的共享执行树：你的会话默认在其中只读运行，下级任务都在同一棵树里执行。${dispatch}；修改同一批文件的任务用 dependsOn 排成先后，不要同时派。同目录拆多张可写卡时用 phase（scaffold / test-only / impl / prod-fix / review）和 ownedPaths 明确写入边界：共用夹具/底座先单独拆 scaffold，互不重叠目录的 test-only 卡可直接并行，待复现缺陷后再按共用文件串行派 prod-fix；Host 会自动拦截并行写入路径冲突。` : "";
     return [`你是本任务的现任机器人主控 ${term.name}。默认本地文件只读，只有用户可调整当前主控的文件权限。工作回合可用 task_git 按文件暂存或按用户要求本地提交，猩球工单只暂存。禁止开写入会话、操作用户级任命、代替用户做最终验收。`,
       "开工时直接采用启动指令和角色卡中的资料。需要刷新角色、任期或收到角色变更提示时，再调用 amo_whoami。工具未直接列出时，搜索要调用的工具名，例如 task_plan_propose 或 task_workflow。发现无结果或调用失败时，报告工具名和实际返回。",

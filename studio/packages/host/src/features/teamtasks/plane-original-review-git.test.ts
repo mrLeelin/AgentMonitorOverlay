@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
 import { independentChanges, resolveUnityLayout } from "./plane-unity-layout.js";
-import { unitySnapshotInputs } from "../unity/editmode/unity-project.js";
+import { unitySnapshotInputs } from "../unity/project.js";
 import { testTreeSnapshot, unityEditorPresent } from "../taskplans/worktrees.js";
 import { fixturePaths, integrateReview, isFixtureFile, localReviewEdits, prepareReviewCommit, pushReview, reviewBranch, reviewGit, reviewRef, switchReview, integrationCommit } from "./plane-original-review-git.js";
 

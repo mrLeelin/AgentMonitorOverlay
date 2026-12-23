@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { exampleSessions, type Session } from "@amo-studio/protocol";
+import type { Session } from "@amo-studio/protocol";
+import { exampleSessions } from "@amo-studio/testkit";
 import { pinnedSession, ranFor } from "./pins.js";
 
 const at = (id: string, updatedAt: string, extra: Partial<Session> = {}): Session => ({ ...exampleSessions[0]!, id, taskId: "t", updatedAt, archivedAt: null, kind: "main", ...extra });

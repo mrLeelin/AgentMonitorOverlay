@@ -1,6 +1,7 @@
 import { selectSettingsPage } from "../support/settings.js";
 import { expect, test } from "@playwright/test";
 import type { Topic } from "@amo-studio/protocol";
+import { createBot, project } from "../support/bot-lead-local.js";
 import { launchStudio, screenshot, type Studio } from "../support/studio.js";
 
 // 设置 → 功能: optional features turned off disappear from the workbench (tabs, panels, the canvas sidebar) and come
@@ -44,6 +45,68 @@ test("turn planning off and on again", async () => {
   await expect(dialog).toBeHidden();
   await expect(page.getByTestId("side-tab-memory")).toBeVisible();
   await expect(page.getByRole("tab", { name: "整体待办" })).toHaveCount(0);
+});
+
+test("全景开关同时控制恢复、当前视图和后退历史", async () => {
+  studio = await launchStudio();
+  const { page } = studio;
+  const entry = page.getByTestId("nav-panorama");
+  const tab = (name: string) => page.getByRole("navigation", { name: "视图" }).getByRole("button", { name, exact: true });
+  const panorama = page.getByText(/全景画的是每个专题/);
+  await studio.api("PUT", "/api/settings", { experimentalFeatures: ["panorama"] });
+  await entry.click();
+  await expect(panorama).toBeVisible();
+  await page.reload();
+  await expect(panorama).toBeVisible();
+  await tab("画布").click();
+  await expect(tab("画布")).toHaveAttribute("aria-current", "page");
+  await entry.click();
+  await expect(panorama).toBeVisible();
+  await studio.api("PUT", "/api/settings", { experimentalFeatures: [] });
+  await expect(entry).toHaveCount(0);
+  await expect(tab("看板")).toHaveAttribute("aria-current", "page");
+  await page.keyboard.press("Alt+ArrowLeft");
+  await expect(tab("画布")).toHaveAttribute("aria-current", "page");
+  await page.keyboard.press("Alt+ArrowRight");
+  await expect(tab("看板")).toHaveAttribute("aria-current", "page");
+  await studio.api("PUT", "/api/settings", { experimentalFeatures: ["panorama"] });
+  await expect(entry).toBeVisible();
+  await expect(tab("看板")).toHaveAttribute("aria-current", "page");
+});
+
+test("从机器人群组打开带队画布，关闭 Bots 后改为返回看板", async () => {
+  studio = await launchStudio({ dsh: true });
+  const { page, api } = studio;
+  const workspace = await project(studio, "canvas-origin");
+  const owner = await createBot(studio, workspace, "画布负责人", "dsh-mock");
+  const peer = await createBot(studio, workspace, "画布协作", "dsh-mock");
+  await api("POST", "/api/bot-groups", { name: "画布群组", memberIds: [owner.id, peer.id] });
+  const topic = await api<Topic>("POST", "/api/topics", { title: "画布返回", workspaceIds: [workspace.id] });
+  await api("POST", "/api/bot-leads/appointments", {
+    operationId: "canvas-origin", source: { kind: "manual" }, intent: "create", workspaceId: workspace.id,
+    title: "核对导航", topic: { topicId: topic.id }, botId: owner.id,
+  });
+  const nav = page.getByTestId("bots-nav");
+  const group = nav.getByRole("button", { name: "画布群组", exact: true });
+  await group.click();
+  await expect(group).toHaveAttribute("aria-current", "true");
+  const open = async () => {
+    await nav.getByRole("button", { name: owner.name, exact: true }).click({ button: "right" });
+    await page.getByRole("menuitem", { name: "带队专题…", exact: true }).click();
+    await page.getByRole("button", { name: "打开专题画布", exact: true }).click();
+    await expect(page.getByRole("button", { name: "返回 Bots", exact: true })).toBeVisible();
+  };
+  await open();
+  await page.getByRole("button", { name: "返回 Bots", exact: true }).click();
+  await expect(group).toHaveAttribute("aria-current", "true");
+  await open();
+  await api("PUT", "/api/settings", { botsEnabled: false });
+  await expect(nav).toHaveCount(0);
+  const back = page.getByRole("button", { name: "返回看板", exact: true });
+  await expect(back).toBeVisible();
+  await screenshot(studio.app, "studio", "canvas-back-after-bots-disabled", page);
+  await back.click();
+  await expect(page.locator(".view-tab[aria-current=page]")).toHaveText("看板");
 });
 
 // 命令行适配 (2026-11-06): Python's UTF-8 variables and the Windows command lines for every agent, on by default; one

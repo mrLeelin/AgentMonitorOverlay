@@ -4,11 +4,14 @@
     {
       "id": "tool.reviewer",
       "label": "AMO Reviewer（Git Review 和查看器）",
-      "aliases": ["Reviewer", "Git Review", "查看器", "viewer", "Markdown 渲染", "视频播放", "HTML 批注", "位置批注", "amo-review", "ReviewApp", "ViewerApp", "按会话隔离预览窗口", "平铺", "目录树", "工作树列表", "组合选稿", "区域批注", "滑动对比", "退回对比", "按任务预演"],
+      "aliases": ["Reviewer", "Git Review", "查看器", "viewer", "Markdown 渲染", "视频播放", "HTML 批注", "位置批注", "amo-review", "ReviewApp", "ViewerApp", "按会话隔离预览窗口", "平铺", "目录树", "工作树列表", "组合选稿", "区域批注", "滑动对比", "退回对比", "按任务预演", "标题栏", "Reviewer 启动", "Reviewer Host"],
       "category": "tool",
-      "purpose": "Git Review 和文件查看器，支持 HTML 位置批注和本地视频播放。可以单独用，Studio 里也带着同一份（AGENTS.md 架构约束第 4 条：只有一份）。独立程序是 reviewer 包的 Electron 入口，界面在 ui 包，后台用 Host。",
+      "purpose": "Git Review 和文件查看器，支持 HTML 位置批注和本地视频播放。可以单独用，Studio 里也带着同一份（AGENTS.md 架构约束第 4 条：只有一份）。独立程序使用 host/reviewer 入口，共用 Git、预览、查看包和项目批注。任务预演、会话回传和模型服务仅由 Studio 提供。",
       "anchors": [
         { "label": "独立程序入口", "path": "studio/packages/reviewer/src/main.ts", "anchor": "parseArgs" },
+        { "label": "独立版的启动、路由及退出", "path": "studio/packages/host/src/reviewer-host.ts", "anchor": "export async function startReviewerHost" },
+        { "label": "本地 Git 操作及批注", "path": "studio/packages/host/src/features/gitreview/local.ts", "anchor": "export class LocalGitReview" },
+        { "label": "标题栏最小宽度", "path": "studio/packages/ui/src/lib/fitWidth.ts", "anchor": "export function neededWidth" },
         { "label": "Review 窗口", "path": "studio/packages/reviewer/src/review-window.ts", "anchor": "export function setupReviewWindows" },
         { "label": "查看器窗口", "path": "studio/packages/reviewer/src/viewer-window.ts", "anchor": "export function setupViewerWindows" },
         { "label": "按会话隔离预览窗口", "path": "studio/packages/reviewer/src/viewer-rules.ts", "anchor": "viewerPreviewKey" },

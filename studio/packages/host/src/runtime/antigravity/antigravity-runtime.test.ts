@@ -10,7 +10,7 @@ import { McpIdentities } from "../../mcp/identity.js";
 import { amoToolsFor } from "../../mcp/tools.js";
 import { HostService } from "../../service.js";
 import { Store } from "../../store/store.js";
-import { peerPermission } from "../../features/sessions/service.js";
+import { peerPermission } from "../permissions.js";
 import { RuntimeRouter } from "../runtime.js";
 import { AntigravityRuntime, parseAntigravityModels } from "./antigravity-runtime.js";
 import { agyUnavailable, resolveAgyCommand } from "./launch.js";

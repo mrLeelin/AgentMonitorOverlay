@@ -6,7 +6,7 @@ import { expect, it, vi } from "vitest";
 import { Store } from "../../store/store.js";
 import { TaskPlanWorktrees } from "../taskplans/worktrees.js";
 import { prepareReviewCommit, reviewBranch, reviewGit, reviewRef } from "./plane-original-review-git.js";
-import { sourceUnityBuildTarget } from "./plane-unity-build-target.js";
+import { sourceUnityBuildTarget } from "../unity/build-target.js";
 import { resolveUnityLayout } from "./plane-unity-layout.js";
 import { readyLog, type UnityLaunch, type UnityProcessState } from "./plane-unity-process.js";
 import { PlaneUnityReviews, lockEditor, unityEditorCandidates } from "./plane-unity-review.js";

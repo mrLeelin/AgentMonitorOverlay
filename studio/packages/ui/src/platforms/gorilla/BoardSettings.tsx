@@ -1,12 +1,10 @@
 import { useEffect, useId, useRef, useState } from "react";
-import type { GorillaCardSelection, GorillaRobotStatus } from "@amo-studio/protocol";
+import { GORILLA_GUIDE_URL, type GorillaCardSelection, type GorillaRobotStatus } from "@amo-studio/protocol";
 import { call, type HostLink } from "../../host/client.js";
 import { BotAvatar } from "../../bots/BotAvatar.js";
 import { SettingCard, SettingField, SettingSwitch } from "../../settings/SettingField.js";
 import { teamBoardMessage } from "../../teamtasks/SharedTeamBoard.js";
 import "./board.css";
-
-const GUIDE_URL = "https://workbench.dxx.cn/ai/api/board/files/BOARD.md";
 
 function IconRobot() {
   return (
@@ -145,7 +143,7 @@ export function BoardSettings({ link, enabled, pendingCard, session: controlledS
   const enteringKey = status !== null && (!connected || changingKey);
   const keyInputId = `${id}-key`;
   const openGuide = window.amo?.openExternal
-    ? () => { void window.amo?.openExternal?.(GUIDE_URL).catch(() => undefined); }
+    ? () => { void window.amo?.openExternal?.(GORILLA_GUIDE_URL).catch(() => undefined); }
     : undefined;
 
   return (

@@ -2,16 +2,16 @@ import { execFileSync } from "node:child_process";
 import { relative, sep } from "node:path";
 import { HostError } from "../../core/shared.js";
 import type { Store } from "../../store/store.js";
+import { markerDirectories, markerGlob } from "../unity/project.js";
 import { recordedWorktrees, worktreePathKey } from "./registry.js";
 
-const marker = "ProjectSettings/ProjectVersion.txt";
 export const SPARSE_UNITY_REASON = "稀疏开发树禁止检出整个 Unity 工程、整个 Assets、关闭稀疏检出或启动 Unity。请只取需要的文件或子目录，编译和测试走共享 Unity 验收。";
 
 // --with-tree also sees markers in a freshly created --no-checkout worktree with an empty index.
 export function unityRoots(checkout: string, tree = "HEAD"): string[] {
-  const result = execFileSync("git", ["ls-files", "--with-tree=" + tree, "-z", "--", ":(glob)**/" + marker],
+  const result = execFileSync("git", ["ls-files", "--with-tree=" + tree, "-z", "--", markerGlob],
     { cwd: checkout, windowsHide: true, encoding: "utf8", timeout: 15000, stdio: ["ignore", "pipe", "pipe"] });
-  return result.split("\0").filter(Boolean).map((p) => p.slice(0, -marker.length).replace(/\/$/, ""));
+  return markerDirectories(result.split("\0")).map((p) => p.replace(/\/$/, ""));
 }
 
 export function guardSparsePaths(checkout: string, within: string, paths: string[], tree = "HEAD") {

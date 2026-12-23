@@ -59,7 +59,7 @@
 1. [通用测试指引](../packages/host/src/core/test-isolation.ts)保留数据隔离、正式绑定、动态输入和证据要求。把奖励、Prefab、存档实现等示例移到适用任务的指引。角色提示、工具列表和交付检查共用同一份能力判断，保留已有票据的查询、取消和交还。
 2. [资源队列](../packages/host/src/features/verification/resource-queue.ts)按工具和规范化资源身份排队、唤醒、授权及异常恢复。[通用计时](../packages/host/src/features/verification/editor-usage.ts)和 [Unity 复测规则](../packages/host/src/features/unity/editmode/policy.ts)分开。保持现有队列键、通知前缀、历史记录和占用期限。
 3. [版本计算](../packages/host/src/features/taskplans/worktrees.ts)默认只取通用 Git 快照。[Host 注册](../packages/host/src/service.ts)为 Unity 队列补充专用输入。准备基线只排除已声明的改动，跑测和交还时复查完整版本。无法证明等价的旧回执返回未命中。
-4. [工程发现](../packages/host/src/features/unity/editmode/unity-project.ts)、[编辑器占用](../packages/host/src/features/unity/editmode/unity-editor-slot.ts)和[跑测脚本](../packages/host/src/features/unity/editmode/unity-editmode.ts)归入 Unity 模块。保留 `unity_editor_slot` 接口。Host 负责校验授权与记录，执行会话调用受限脚本，沿用当前 Host 不直接启动 Unity 的做法。
+4. [工程发现](../packages/host/src/features/unity/project.ts)、[编辑器占用](../packages/host/src/features/unity/editmode/unity-editor-slot.ts)和[跑测脚本](../packages/host/src/features/unity/editmode/unity-editmode.ts)归入 Unity 模块。保留 `unity_editor_slot` 接口。Host 负责校验授权与记录，执行会话调用受限脚本，沿用当前 Host 不直接启动 Unity 的做法。
 
 ## Unity 专用流程
 

@@ -22,6 +22,13 @@ const SPECIFIERS = [
   /\brequire\(\s*["']([^"'\n]+)["']\s*\)/g,
 ];
 const isFile = (p) => existsSync(p) && statSync(p).isFile();
+
+/** Paths are relative to a dependency or to the packed node_modules. Do not match runtime modules like spec.types.js. */
+export function dependencyTestFile(path) {
+  return /(?:^|\/)(?:tests?|__tests__|specs?|fixtures?|benchmarks?|bench)(?:\/|$)/i.test(path)
+    || /(?:^|[./])(?:tests?|spec|bench|benchmark)\.[cm]?[jt]sx?$/i.test(path);
+}
+
 const readJson = (p) => {
   try {
     return JSON.parse(readFileSync(p, "utf8"));
@@ -103,8 +110,14 @@ export function missingImports(folder) {
   const walk = (dir) => {
     for (const e of readdirSync(dir, { withFileTypes: true })) {
       const p = join(dir, e.name);
-      if (e.isDirectory()) walk(p);
-      else if (/\.(c|m)?js$/.test(e.name)) {
+      if (e.isDirectory()) { walk(p); continue; }
+      // Both layouts ship workspace packages. Check unreferenced files too, before applying the import allow list.
+      const file = relative(appDir, p).split(sep).join("/");
+      const own = /^(?:packages|node_modules\/@amo-studio)\/(?:testkit\/|protocol\/dist\/examples\.js$|[^/]+\/dist\/.*\.test(?:-support)?\.[cm]?js$)/.test(file);
+      if (own || (file.startsWith("node_modules/") && dependencyTestFile(file))) {
+        throw new Error(`程序包内含测试文件，请检查构建输入和依赖：${file}`);
+      }
+      if (/\.(c|m)?js$/.test(e.name)) {
         const text = readFileSync(p, "utf8");
         const specs = new Set();
         for (const re of SPECIFIERS) for (const m of text.matchAll(re)) specs.add(m[1]);

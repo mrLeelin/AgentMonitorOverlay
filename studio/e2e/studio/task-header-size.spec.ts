@@ -41,6 +41,8 @@ test("任务顶栏按可用宽度折叠，保留搜索、复制和视图跳转",
   await bar.locator(".tb-views").click();
   await bar.getByRole("button", { name: "画布", exact: true }).click();
   await expect(bar.locator(".view-tab[aria-current=page]")).toHaveText("画布");
+  await page.getByRole("button", { name: "返回原对话", exact: true }).click();
+  await expect(bar.getByTestId("viewbar-task-id")).toHaveAttribute("title", new RegExp(task.id));
 });
 
 function git(cwd: string, ...args: string[]): void {

@@ -194,17 +194,26 @@ describe("Codex CLI features", () => {
   });
 
   it("shows retries on the turn, not as rows, and clears them once the model answers", async () => {
-    const seen: unknown[] = [];
+    const seen: Extract<SessionItem, { type: "turn" }>[] = [];
     runtime.on("event", (e) => {
-      if (e.type === "item.updated" && e.item.type === "turn" && e.item.retry) seen.push(e.item.retry);
+      if (e.type === "item.updated" && e.item.type === "turn" && e.item.retry) seen.push(e.item);
     });
     const s = await start("[[retry]]");
     await until(() => replied(s.id, "FAKE-RETRIED"), "reply");
-    expect(seen).toEqual([
-      { attempt: 1, max: 5, reason: "连接中断" },
-      { attempt: 2, max: 5, reason: "连接中断" },
+    // This fixture emits retry 1 before acknowledging turn/start. The receipt updates
+    // the same turn with the channel, without incrementing or clearing the retry.
+    const request = { profileId: "p-ds", channel: "DS" };
+    const first = { attempt: 1, max: 5, reason: "连接中断" };
+    expect(seen.map(item => ({ retry: item.retry, request: item.request }))).toEqual([
+      { retry: first, request: undefined },
+      { retry: first, request },
+      { retry: { attempt: 2, max: 5, reason: "连接中断" }, request },
     ]);
-    expect(ofType(s.id, "turn")[0]!.retry).toBeUndefined();
+    const turns = ofType(s.id, "turn");
+    expect(turns).toHaveLength(1);
+    expect(seen.every(item => item.id === turns[0]!.id)).toBe(true);
+    expect(turns[0]!.request).toEqual(request);
+    expect(turns[0]!.retry).toBeUndefined();
     expect(ofType(s.id, "error")).toHaveLength(0);
   });
 

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { exampleSessions, type ModelProfile, type ProfileChoices, type Session } from "@amo-studio/protocol";
+import type { ModelProfile, ProfileChoices, Session } from "@amo-studio/protocol";
+import { exampleSessions } from "@amo-studio/testkit";
 import { boardCardSessions, boardProgressLook, boardSessionCapsules, boardStatusSummary, capsuleTone } from "./cardSessions.js";
 
 it("keeps idle doing cards in progress without masking actionable states", () => {

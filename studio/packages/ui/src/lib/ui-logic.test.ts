@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { exampleItems, exampleSessions, type HostEvent, type SessionItem } from "@amo-studio/protocol";
+import type { HostEvent, SessionItem } from "@amo-studio/protocol";
+import { exampleItems, exampleSessions } from "@amo-studio/testkit";
 import { applyItemEvent } from "../host/useSessionItems.js";
 import { applyEvent } from "../host/useHostState.js";
 import { relativeTime, taskStatus } from "./status.js";

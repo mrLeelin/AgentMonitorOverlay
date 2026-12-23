@@ -1,3 +1,6 @@
+import { EDITOR_STATE, RESOURCE_HISTORY } from "./verification-keys.js";
+import { ORDER_RETENTION, ORDER_JOBS, ORDER_TREES, TEAM_BOARD, TEAM_CHAT } from "./work-order-keys.js";
+
 // Every key the Host keeps in the kv table (2026-11-04, 架构整理第 6 步: about 60 keys had no list, and the ones
 // per session were never deleted with the session). The features keep their own constants; kv-keys.test.ts reads the
 // Host's sources and fails when a key is used that is not here, or listed here and no longer used.
@@ -31,7 +34,7 @@ export const KV_KEYS: readonly KvKey[] = [
   { key: "bot.checks:", scope: "task", owner: "features/bots/checks.ts", what: "主动检查规则、交付依据、处理记录和开工回执" },
   { key: "bots.daily:", scope: "bot", owner: "features/bots/checks.ts", what: "每日检查摘要开关" },
   { key: "bot.team.templates", scope: "global", owner: "features/bots/team.ts", what: "本机固定小组的岗位、候选与依赖" },
-  { key: "bots.practices:", scope: "bot", owner: "features/bots/practices.ts", what: "各项目经验历史和本机个人偏好" },
+  { key: "bots.practices:", scope: "bot", owner: "features/bots/lessons.ts", what: "各项目经验历史和本机个人偏好" },
   { key: "outcomes:", scope: "task", owner: "features/bots/outcomes.ts", what: "本机交付文件、选用决定及继续修改回执" },
   { key: "lead-digest:", scope: "session", owner: "features/orchestration/service.ts", what: "上次用户向主控发送消息时的下辖任务状态" },
   { key: "devices.direct.v1", scope: "global", owner: "features/devices/service.ts", what: "本机设备授权、证书和凭据引用" },
@@ -79,8 +82,7 @@ export const KV_KEYS: readonly KvKey[] = [
   { key: "settings:disabled-features", scope: "global", owner: "core/shared.ts", what: "设置 → 功能：关掉的功能" },
   { key: "settings:experimental-features", scope: "global", owner: "core/shared.ts", what: "设置 → 功能：打开的实验功能" },
   { key: "settings:team-tasks-enabled", scope: "global", owner: "core/shared.ts", what: "设置 → 功能：团队任务的本机开关，首次使用按已有连接判断" },
-  { key: "settings:plane-worktree-retention-days", scope: "global", owner: "store/plane-bot.ts", what: "已接入的 猩球工单专题归档后，保留执行工作树的天数" },
-  { key: "settings:unity-frame-retention-days", scope: "global", owner: "store/plane-bot.ts", what: "Unity 工单验收画面保留天数" },
+  ...ORDER_RETENTION,
   { key: "settings:worktrees", scope: "global", owner: "features/worktrees/settings.ts", what: "工作树创建、分支命名与自动清理设置（含按项目覆盖）" },
   { key: "settings:archived-task-retention-days", scope: "global", owner: "features/datamgmt/service.ts", what: "已归档任务的自动清理期限" },
   { key: "data:pending-attachments", scope: "global", owner: "features/datamgmt/service.ts", what: "已删除归档中待核对引用的附件" },
@@ -149,27 +151,12 @@ export const KV_KEYS: readonly KvKey[] = [
   { key: SESSION_WORKTREE_SWITCH_PREFIX, scope: "session", owner: "features/sessions/service.ts", what: "原会话待执行的工作树切换，阻止下一轮消息提前投递" },
   { key: SESSION_GIT_BASE_PREFIX, scope: "session", owner: "features/gitreview/session-changes.ts", what: "会话启动或切换工作树时的 Git HEAD 基线提交，用于对比自开始至今的净改动" },
   { key: "sessions.peer-queue", scope: "global", owner: "features/sessions/inbox.ts", what: "收件箱以前 session_send 的队列（启动时迁进收件箱，过一两个版本删）" },
-  { key: "plane-bot.intake-retries", scope: "global", owner: "features/teamtasks/plane-bot-jobs.ts", what: "未创建执行根的 Plane 接单恢复次数，按原请求隔离" },
-  { key: "plane-bot.ticket-chat-archive-repaired", scope: "global", owner: "features/teamtasks/plane-bot-jobs.ts", what: "历史猩球工单聊天已完成补归档" },
-  { key: "plane-bot.writeback-retry:", scope: "task", owner: "features/teamtasks/plane-bot-jobs.ts", what: "当前人工验收版本的回写恢复次数，重启后保留" },
-  { key: "plane-bot.writeback-attempt:", scope: "task", owner: "features/teamtasks/plane-bot-jobs.ts", what: "当前回写的验收版本、录像运行 ID、文件大小和摘要提交阶段，成功后移除" },
-  { key: "plane-bot.original-review:", scope: "task", owner: "features/teamtasks/plane-original-review.ts", what: "Plane 原工程验收版本、实测记录及接入恢复凭据" },
-  { key: "plane-unity.runs", scope: "global", owner: "features/teamtasks/plane-unity-review.ts", what: "同一项目跨工单的 Unity 验收队列、占用和录像记录" },
-  { key: "unity-editor-slots", scope: "global", owner: "features/teamtasks/unity-editor-slot.ts", what: "共享 Unity Editor 排队、占用和唤醒记录" },
-  { key: "unity-editor-recovery", scope: "global", owner: "features/teamtasks/unity-editor-slot.ts", what: "异常交还后尚待核对的工程摘要" },
-  { key: "editor-receipts:", scope: "task", owner: "features/teamtasks/resource-receipts.ts", what: "每个任务按工具保留最近 16 份已交还的验证回执" },
-  { key: "editor-usage.v1", scope: "global", owner: "features/teamtasks/editor-usage.ts", what: "原项目编辑器最近 1024 次排队、占用和实测回报耗时，按引擎与工程摘要区分" },
-  { key: "plane-bot.shared-unity:", scope: "task", owner: "store/plane-bot.ts", what: "新 Unity 工单启用单执行树、受限执行与共享验收" },
-  { key: "plane-bot.shared-tree:", scope: "task", owner: "store/plane-bot.ts", what: "工单批准时给总主控建一棵执行树，主控和下级执行卡都在其中" },
-  { key: "plane-bot.self-test:", scope: "task", owner: "store/plane-bot.ts", what: "隔离自测任务所属的 猩球工单任务，用于隔离工具权限和回传证据" },
-  { key: "team-board:gorilla-robot", scope: "global", owner: "features/gorilla/board.ts", what: "猩球办公已连接机器人的缓存身份，与本机凭据钥匙摘要绑定" },
-  { key: "team-board:reply-settings", scope: "global", owner: "features/teamtasks/service.ts", what: "猩球看板轮询间隔、提问对象和评论合并时间" },
-  { key: "team-board:intake-center", scope: "global", owner: "features/teamtasks/intake-center.ts", what: "Studio 自动接单总开关、规则和智能分配范围" },
-  { key: "gorilla.chat.config", scope: "global", owner: "features/gorilla/service.ts", what: "猩球聊天机器人身份、权限与启动配置，连接凭据另存" },
-  { key: "gorilla.chat.receipt:", scope: "global", owner: "features/gorilla/service.ts", what: "猩球聊天消息与回复记录，用于去重和恢复发送" },
-  { key: "gorilla.chat.watch:", scope: "global", owner: "features/gorilla/chat-watch.ts", what: "按群保存的限时会话监听，停止或更换权限时撤销" },
-  { key: "gorilla.chat.mention:", scope: "global", owner: "features/gorilla/chat-watch.ts", what: "监听期间的群提及和引用回复回执，按机器人、群和消息去重" },
-  // 远程
+  ...ORDER_JOBS,
+  ...EDITOR_STATE,
+  ...RESOURCE_HISTORY,
+  ...ORDER_TREES,
+  ...TEAM_BOARD,
+  ...TEAM_CHAT,
   // Per session, task, project: deleted with it (Store.purge)
   { key: "role-stamp:", scope: "session", owner: "core/role.ts", what: "会话上次看到的角色卡" },
   { key: "message-purpose:", scope: "session", owner: "runtime/message-purpose.ts", what: "结构化消息用途、实际回合用途和 Bot 对话标记" },

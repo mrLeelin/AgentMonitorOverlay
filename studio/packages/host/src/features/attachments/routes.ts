@@ -3,7 +3,7 @@ import type { HostService } from "../../service.js";
 import { bytes, FileReply, route, type Route } from "../../http/route.js";
 
 /** The HTTP routes of this feature (see protocol/src/api.ts for each route's request and response). */
-export function attachmentsRoutes(service: HostService): Route[] {
+export function attachmentsRoutes(service: Pick<HostService, "attachments">): Route[] {
   return [
     route(
       "POST /api/attachments",

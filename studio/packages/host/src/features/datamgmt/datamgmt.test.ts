@@ -8,6 +8,8 @@ import { CodexRuntime } from "../../runtime/codex/codex-runtime.js";
 import { FakeServers } from "../../runtime/codex/fake-servers.test-support.js";
 import { HostService } from "../../service.js";
 import { Store } from "../../store/store.js";
+import { EDITOR_STATE, RESOURCE_HISTORY } from "../../store/verification-keys.js";
+import { ORDER_JOBS, ORDER_RETENTION, ORDER_TREES, TEAM_BOARD, TEAM_CHAT } from "../../store/work-order-keys.js";
 
 // 设置 → 数据管理 and archived projects (2026-10-14).
 
@@ -302,6 +304,28 @@ describe("数据管理", () => {
     expect(list.map((e) => `${e.kind}:${e.title}`).sort()).toEqual(["session:导入", "task:别的项目", "topic:数值"]);
     expect(list.find((e) => e.kind === "task")!.context).toBe("项目 beta");
     expect(list.find((e) => e.kind === "session")!.context).toBe("任务 导入重试");
+  });
+
+  it("purges only the archived task's work-order and verification records, preserving other tasks and shared state", async () => {
+    const { t1, t2 } = await setup();
+    await host.tasks.archiveTask(t1.id);
+    const removed: string[] = [];
+    const retained: string[] = [];
+    for (const { key, scope } of [...ORDER_JOBS, ...ORDER_RETENTION, ...ORDER_TREES, ...TEAM_BOARD, ...TEAM_CHAT, ...RESOURCE_HISTORY, ...EDITOR_STATE]) {
+      if (scope === "task") {
+        removed.push(key + t1.id);
+        retained.push(key + t2.id);
+      } else {
+        // A global per-channel key may end with the same string as a task id.
+        retained.push(key.endsWith(":") ? key + t1.id : key);
+      }
+    }
+    for (const key of [...removed, ...retained]) store.setKv(key, JSON.stringify({ key }));
+    host.data.purge("task", t1.id);
+    expect(task(t1.id)).toBeUndefined();
+    expect(task(t2.id)).toBeDefined();
+    for (const key of removed) expect(store.getKv(key), key).toBeUndefined();
+    for (const key of retained) expect(store.getKv(key)?.value, key).toBe(JSON.stringify({ key }));
   });
 
   it("deletes an archived task with its sessions, records, cards and images, and nothing else", async () => {

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { DEFAULT_BOT_PREFERENCES, supportsReadOnlyBotRuntime, type BotInput, type DutyItem, type ModelProfile, type StudioBot } from "@amo-studio/protocol";
+import { DEFAULT_BOT_PREFERENCES, supportsFast, supportsReadOnlyBotRuntime, type BotInput, type DutyItem, type ModelProfile, type StudioBot } from "@amo-studio/protocol";
 import { call, copyText, type HostLink } from "../host/client.js";
 import { Modal } from "../lib/Modal.js";
 import { activeModel, loadChoices } from "../lib/choices.js";
@@ -91,7 +91,7 @@ export async function sharedDraft(link: HostLink, data: BotSharePackage, profile
     if (catalog && model && catalog.models.includes(model)) {
       draft.model = hint.model;
       if (hint.effort && model.efforts.includes(hint.effort)) draft.effort = hint.effort;
-      if (model.fast && (profile.runtime === "codex" || profile.runtime === "claude")) draft.fast = hint.fast;
+      if (model.fast && supportsFast(profile.runtime)) draft.fast = hint.fast;
     }
   }
   return draft;

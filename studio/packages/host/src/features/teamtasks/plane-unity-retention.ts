@@ -4,7 +4,7 @@ import { inTurn } from "@amo-studio/protocol";
 import type { Store } from "../../store/store.js";
 import { unityFrameRetentionDays } from "../../store/plane-bot.js";
 import { git } from "../gitreview/git.js";
-import { markerGlob, markerDirectories } from "./unity-project.js";
+import { markerGlob, markerDirectories } from "../unity/project.js";
 import { readyToRemove, unityEditorPresent } from "../taskplans/worktrees.js";
 import type { UnityReviewRun } from "./plane-unity-review.js";
 

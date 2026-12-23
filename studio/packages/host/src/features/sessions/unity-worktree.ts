@@ -6,10 +6,10 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { isObjectId } from "@amo-studio/protocol";
 import { HostError } from "../../core/shared.js";
+import { projectVersionFile as versionFile } from "../unity/project.js";
 import { git } from "../gitreview/git.js";
 
 const run = promisify(execFile);
-const versionFile = "ProjectSettings/ProjectVersion.txt";
 // Installed Studio stages .agents in resources/app; source development finds it at the repository root.
 const skillScript = ".agents/skills/unity-worktree-cow/scripts/unity-worktree-cow.sh";
 const packagedSkill = fileURLToPath(new URL(`../../../../../${skillScript}`, import.meta.url));

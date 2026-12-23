@@ -6,13 +6,13 @@ import { leadCanvasView } from "../bots/lead-navigation.js";
 /** One task: its sessions and conversation, notes, mail, decisions and checklist. "←" returns where it was opened from. */
 export const taskView: ViewDef<"task"> = {
   kind: "task",
-  render: (view, { link, state, data, setView, teamTasksEnabled, botsEnabled }) => {
+  render: (view, { link, state, data, setView, views, botsEnabled }) => {
     if (view.botWorkspace && view.sessionId && !state.sessions.some((session) => session.id === view.sessionId)) {
       return <div className="placeholder" role="status">正在打开 Bot 聊天…</div>;
     }
     const task = state.tasks.find((t) => t.id === view.taskId);
     if (!task) return <div className="placeholder">任务不存在或已被删除。</div>;
-    const back = backTo(view.back, teamTasksEnabled, botsEnabled);
+    const back = backTo(view.back, views);
     return (
       <TaskPage
         key={`${task.id}:${view.nav ?? 0}`}

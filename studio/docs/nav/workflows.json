@@ -70,7 +70,8 @@
       "purpose": "构建 Studio、Reviewer、便签。独立包包含应用自身的更新模块，数据和程序分开存放。",
       "anchors": [
         { "label": "打包", "path": "studio/scripts/package-portable.mjs" },
-        { "label": "查缺的依赖", "path": "studio/scripts/check-package.mjs", "anchor": "export function checkPackage" },
+        { "label": "独立 Reviewer 的 Host 文件和依赖", "path": "studio/scripts/reviewer-host-files.mjs", "anchor": "export function reviewerHostFiles" },
+        { "label": "检查缺少的依赖与误入程序包的测试文件", "path": "studio/scripts/check-package.mjs", "anchor": "export function checkPackage" },
         { "label": "允许的例外", "path": "studio/scripts/check-package.allow.json" },
         { "label": "冒烟", "path": "studio/scripts/smoke-portable.mjs" }
       ],
@@ -89,6 +90,7 @@
         { "label": "Playwright 耗时汇总", "path": "studio/scripts/e2e-related.mjs", "anchor": "function timingRows" },
         { "label": "开一个测试用 Studio", "path": "studio/e2e/support/studio.ts", "anchor": "launchStudio" },
         { "label": "vitest 配置", "path": "studio/vitest.config.ts", "anchor": "include" },
+        { "label": "任务、会话和工作区测试数据", "path": "studio/packages/testkit/src/protocol-examples.ts", "anchor": "export const exampleWorkspaces" },
         { "label": "mock 模型", "path": "studio/packages/testkit/src/mock-model.ts" },
         { "label": "假 Codex", "path": "studio/packages/testkit/src/fake-app-server.ts", "anchor": "export async function startFakeAppServer" },
         { "label": "假 Anthropic", "path": "studio/packages/testkit/src/mock-anthropic.ts", "anchor": "export async function startMockAnthropic" }

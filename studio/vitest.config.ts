@@ -14,6 +14,7 @@ export default defineConfig({
       "@amo-studio/locate/download": fileURLToPath(new URL("./packages/locate/src/download.ts", import.meta.url)),
       "@amo-studio/locate": src("locate"),
       "@amo-studio/traymenu": src("traymenu"),
+      "@amo-studio/host/reviewer": fileURLToPath(new URL("./packages/host/src/reviewer-host.ts", import.meta.url)),
       "@amo-studio/host": src("host"),
       "@amo-studio/reviewer": src("reviewer"),
     },

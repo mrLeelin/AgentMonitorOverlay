@@ -2,7 +2,7 @@ import { assignmentPermission } from "../bots/data.js";
 import { inheritedClaudeEnv } from "../../runtime/claude/config-dir.js";
 import { resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import { inTurn, isCommon, readExecutionPlan, type ModelOption, type PendingHandoff, type Workspace, asyncAnswerText, composeAnnotationRefs, composeHandoffContext, composeRoleUpdate, formContent, type Attachment, type SessionOptions, type ProfileChoices, type ApprovalDecision, type Id, type QuestionAnswer, type QuestionReply, type Session, type SessionItem, type TerminalAttach } from "@amo-studio/protocol";
+import { inTurn, isCommon, isLocalRuntime, readExecutionPlan, type ModelOption, type PendingHandoff, type Workspace, asyncAnswerText, composeAnnotationRefs, composeHandoffContext, composeRoleUpdate, formContent, type Attachment, type SessionOptions, type ApprovalDecision, type Id, type QuestionAnswer, type QuestionReply, type Session, type SessionItem, type TerminalAttach } from "@amo-studio/protocol";
 import type { SendMode, SendOptions } from "../../runtime/runtime.js";
 import type { TerminalHandle } from "../../terminal/launcher.js";
 import { HostError, isRemoteCopy, optionValue, boundedText, textPreview, TERMINAL_TOKEN_ENV, MAX_SESSION_TEXT_CHARS, MAX_SESSION_TITLE_CHARS } from "../../core/shared.js";
@@ -18,11 +18,11 @@ import type { ContextBreakdown, SessionContextUsage, SessionForkOptions, Session
 import { createForkWorktree, forkGitOptions, resolveLocalBranch } from "./fork-worktree.js";
 import { DIRECT_WORKTREE_PREFIX, recordedWorktrees, releaseDirectWorktree, rememberDirectWorktree, worktreeId } from "../worktrees/registry.js";
 import { SESSION_WORKTREE_SWITCH_PREFIX } from "../../store/kv-keys.js";import { resolveProjectWorktreeSettings } from "../worktrees/settings.js";
-import { planeManagedScope, planeSelfTestTask, planeSharedUnityWorker, usesPlaneLeadTree } from "../../store/plane-bot.js";
+import { orderDirectory, workOrder } from "../../store/work-order.js";
 import { keptInPlace, leadPolicyRoot, usesLeadTree } from "../../store/lead-tree.js";
 import { assertBotTaskEnabled, homeModel, isBotHome, isBotTask, recordModelOverride, taskExecutor } from "../bots/data.js";
 import { hasLeadAppointment } from "../../core/bot-lead-access.js";
-import { dispatchPermissionId, supportsDispatchPermission } from "../../runtime/choices.js";
+import { dispatchPermissionId, peerPermission, peerPermissionLevel, supportsDispatchPermission, type PermissionLevel } from "../../runtime/permissions.js";
 import { isManagedPeer, taskExecutionNetworkAccess, taskExecutionPermission } from "../../store/task-execution-permission.js";
 import { executionOwner } from "../../store/execution-owner.js";
 import { captureSessionGitBase, readSessionGitBase, recordWorktreeBoundary } from "../gitreview/session-changes.js";
@@ -414,14 +414,14 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
     const s = this.requireTurnForkSession(sessionId);
     const cwd = s.cwd ?? this.store.getWorkspace(s.workspaceId)?.path;
     const locks = this.forkLocks(s);
-    if (planeSharedUnityWorker(this.store, s.taskId) || s.taskId && planeManagedScope(this.store, s.taskId)?.use_worktree === 0 || this.ownCheckoutRefusal(s.taskId)) return { ...locks, git: null };
+    if (this.ownCheckoutRefusal(s.taskId)) return { ...locks, git: null };
     return { ...locks, git: cwd && !this.isLeadSession(s) ? await this.wrap(() => forkGitOptions(cwd)) : null };
   }
 
   private forkLocks(s: Session) {
     // A new main conversation must not step into a Bot's or a lead's role.
     const siblingLocked = this.isLeadSession(s) || isBotTask(this.store, s.taskId) || !!taskExecutor(this.store, s.taskId) || !!s.botLeadTerm || !!s.holderRetired;
-    const permissionLocked = siblingLocked || !!taskExecutionPermission(this.store, s.taskId) || !!(s.taskId && planeManagedScope(this.store, s.taskId));
+    const permissionLocked = siblingLocked || !!taskExecutionPermission(this.store, s.taskId) || !!workOrder(this.store, s.taskId);
     return { ...(permissionLocked ? { permissionLocked: true } : {}), ...(siblingLocked ? { siblingLocked: true } : {}) };
   }
 
@@ -431,6 +431,7 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
       const current = this.requireTurnForkSession(s.id);
       if (s.runtimeRef !== current.runtimeRef || s.profileId !== current.profileId || s.cwd !== current.cwd || s.taskId !== current.taskId ||
           s.parentId !== current.parentId || !isDeepStrictEqual(current.options, s.options)) throw new HostError("conflict", "原会话已变化，请重新创建分支。");
+      if (request.newWorktree) this.assertForkCheckout(current);
       const locks = this.forkLocks(current);
       if (request.placement === "sibling" && locks.siblingLocked) throw new HostError("read_only", "主控和机器人只能创建下级分支。");
       if (patch.permission && patch.permission !== current.options.permission && locks.permissionLocked) throw new HostError("read_only", "此分支须沿用原会话的权限。");
@@ -461,14 +462,23 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
    * where its management tree works, cards stay in its tree or the project folder, as task creation and dispatch already
    * hold them. Tasks under leads from before keep branching into new worktrees.
    */
-  private ownCheckoutRefusal(taskId: Id | null): string | null {
+  private ownCheckoutRefusal(taskId: Id | null, switching = false): string | null {
     if (!taskId) return null;
-    const plane = planeManagedScope(this.store, taskId);
-    if (plane && usesPlaneLeadTree(this.store, plane)) return "这张卡在本单的共享执行树里工作，分支会话也留在这棵树里，不能新建工作树。";
+    const directory = orderDirectory(this.store, taskId);
+    if (!switching && directory.sharedWorker) return "共享 Unity 工单的分支会话须沿用同一棵执行工作树。";
+    if (!switching && directory.order?.originalDirectory !== undefined) return "此 猩球工单的执行目录已锁定为项目原目录。";
+    if (directory.order?.leadTree) return "这张卡在本单的共享执行树里工作，分支会话也留在这棵树里，不能新建工作树。";
+    if (directory.isolated || (switching && directory.order)) return "此工单的会话须使用工单已分配的执行目录。";
     const root = leadPolicyRoot(this.store, taskId);
     if (!root || root.id === taskId) return null;
     if (!usesLeadTree(this.store, root.id)) return "总主控选择了不用工作树，分支会话也在原项目目录，不能新建工作树。";
     return keptInPlace(this.store, taskId) ? "这张卡在执行树建好之前已经在原项目目录开工，分支会话也留在原目录，不能新建工作树。" : "这张卡在总主控的执行树里工作，分支会话也留在这棵树里，不能新建工作树。";
+  }
+
+  private assertForkCheckout(session: Session): void {
+    if (this.isLeadSession(session)) throw new HostError("read_only", "主控会话只能在当前目录创建会话分支。");
+    const refusal = this.ownCheckoutRefusal(session.taskId);
+    if (refusal) throw new HostError("conflict", refusal);
   }
 
   async fork(sessionId: Id, profileId?: Id, target?: Omit<SessionForkRequest, "profileId"> & { turnItemId: Id }): Promise<Session> {
@@ -478,8 +488,8 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
     if (s.archivedAt) throw new HostError("read_only", "archived sessions cannot be forked");
     if (profileId && profileId !== s.profileId && taskExecutor(this.store, s.taskId)) throw new HostError("bad_request", "机器人任务的分支须沿用原会话的模型渠道。");
     const profile = profileId ? this.requireProfile(profileId) : undefined;
-    if (planeSharedUnityWorker(this.store, s.taskId)) {
-      if (target?.newWorktree) throw new HostError("conflict", "共享 Unity 工单的分支会话须沿用同一棵执行工作树。");
+    if (target?.newWorktree) this.assertForkCheckout(s);
+    if (orderDirectory(this.store, s.taskId).sharedWorker) {
       if (profile && profile.runtime !== s.runtime) throw new HostError("bad_request", "原生会话分支须沿用同一运行时。要切换运行时，请在此执行卡新建会话。");
     }
     if (!target) return this.f.tasks.trackSessionStart(s.taskId, () => this.wrap(() => this.runtime.fork(sessionId, profileId)));
@@ -489,21 +499,18 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
     if (turn?.sessionId !== sessionId || turn.type !== "turn" || turn.state !== "completed") {
       throw new HostError("conflict", "找不到这轮已完成的回复，请刷新后重试。");
     }
-    if (target.newWorktree && this.isLeadSession(s)) throw new HostError("read_only", "主控会话只能在当前目录创建会话分支。");
-    if (target.newWorktree && s.taskId && planeManagedScope(this.store, s.taskId)?.use_worktree === 0) throw new HostError("conflict", "此 猩球工单的执行目录已锁定为项目原目录。");
-    const refusal = target.newWorktree ? this.ownCheckoutRefusal(s.taskId) : null;
-    if (refusal) throw new HostError("conflict", refusal);
     return this.f.tasks.trackSessionStart(s.taskId, () => this.wrap(async () => {
       const project = this.store.getWorkspace(s.workspaceId), projectDir = project?.path;
       const settings = await this.forkSettings(s, target);
       if (!target.newWorktree) return this.runtime.fork(sessionId, profileId, { lastTurnId: turn.turnId, ...settings });
       if (!project || !projectDir) throw new HostError("conflict", "找不到会话的项目目录。");
+      settings.recheck();
       const worktree = await createForkWorktree(s.cwd ?? projectDir, projectDir, target.branch, undefined, {
         settings: resolveProjectWorktreeSettings(this.store, project.id),
         promptHint: s.title || (s.taskId ? this.store.getTask(s.taskId)?.title : undefined),
       });
       try {
-        this.requireTurnForkSession(sessionId);
+        settings.recheck();
         const fork = await this.runtime.fork(sessionId, profileId, { lastTurnId: turn.turnId, cwd: worktree.cwd, ...settings });
         rememberDirectWorktree(this.store, worktree, project, s.taskId ?? undefined, "fork");
         return fork;
@@ -867,7 +874,7 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
     if (!session.taskId || session.kind === "sub" || this.requireTask(session.taskId).lead) throw new HostError("read_only", "只有普通任务会话和 AMO 子会话可以按派工组开子会话。");
     if (isManagedPeer(this.store, session)) throw new HostError("read_only", "受管协作子会话不能再开会话，请交给本卡负责会话。");
     if (taskExecutor(this.store, session.taskId)) return { group: null, routes: [], note: this.requireTask(session.taskId).managerTaskId ? "本卡由 Bot 持有，协作子会话沿用持卡模型，权限只读，自动回报，不填 route。" : "本卡由 Bot 持有，session_start 沿用持卡模型和权限，不填 route。" };
-    return sessionRoutes(this.host, session.id, planeSharedUnityWorker(this.store, session.taskId));
+    return sessionRoutes(this.host, session.id, orderDirectory(this.store, session.taskId).sharedWorker);
   }
 
   /**
@@ -909,7 +916,7 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
     if (group && (input.effort || typeof input.fast === "boolean")) {
       throw new HostError("bad_request", `按派工组「${group.name}」派工时请填 route，不要指定 effort 或 fast。用户点名模型时请填 model 并省略 route。`);
     }
-    const routed = group ? resolveRouteAssignment(this.host, group, input.route, { sharedUnity: planeSharedUnityWorker(this.store, task.id), strict: true }) : null;
+    const routed = group ? resolveRouteAssignment(this.host, group, input.route, { sharedUnity: orderDirectory(this.store, task.id).sharedWorker, strict: true }) : null;
     if (routed?.botId) throw new HostError("bad_request", "这条路线仅用于主控派发 Bot 持卡任务。子会话请选择模型路线或明确填写 fallback。");
     if (routed && !this.profiles.some((p) => p.id === routed.profileId && !p.hidden && !p.unavailable)) {
       throw new HostError("bad_request", `派工组「${routed.group.name}」没有可用的模型渠道，请检查派工组配置。`);
@@ -931,11 +938,7 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
       if (profile.unavailable) throw new HostError("bad_request", `指定的渠道「${profile.label}」当前不可用：${profile.unavailable}`);
     }
     const options: SessionOptions = picked.model ? { model: picked.model } : {};
-    let level: PermissionLevel | null = null;
-    if (input.permission !== undefined && input.permission !== null && input.permission !== "") {
-      level = PERMISSION_LEVELS.find((l) => l === input.permission) ?? null;
-      if (!level) throw new HostError("bad_request", `permission must be one of: ${PERMISSION_LEVELS.join(", ")}`);
-    }
+    const level = peerPermissionLevel(input.permission);
     if (managedPeer && level && level !== "read-only") throw new HostError("read_only", "受管协作子会话只读，写入和交付由本卡负责会话完成。请省略 permission 或填写 read-only。");
     if (managedPeer && workspace.id !== task.workspaceId) throw new HostError("read_only", "受管协作子会话须使用本卡项目。");
     const permission = await this.peerPermission(from, profileId, managedPeer ? "read-only" : level);
@@ -1032,9 +1035,8 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
     }
     const task = this.requireTask(taskId);
     if (from.archivedAt || task.archivedAt || task.lead || hasLeadAppointment(this.store, taskId)) throw new HostError("read_only", "当前会话不能新建执行工作树。");
-    const refusal = this.ownCheckoutRefusal(taskId);
+    const refusal = this.ownCheckoutRefusal(taskId, true);
     if (refusal) throw new HostError("conflict", refusal);
-    if (planeManagedScope(this.store, taskId) || planeSelfTestTask(this.store, taskId)) throw new HostError("conflict", "此工单的会话须使用工单已分配的执行目录。");
     if (from.runtime === "remote" || task.remote) {
       throw new HostError("conflict", "远程任务或已授权远程使用的任务须使用原先分配的执行目录。");
     }
@@ -1169,10 +1171,10 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
    */
   private async peerPermission(from: Session, profileId: Id, level: PermissionLevel | null): Promise<string | undefined> {
     const runtime = this.requireProfile(profileId).runtime;
-    if (!isPeerRuntime(runtime)) return undefined;
+    if (!isLocalRuntime(runtime)) return undefined;
     const choices = await this.f.config.choices(profileId).catch(() => null);
-    const callerPermission = isPeerRuntime(from.runtime) ? from.options.permission || (await this.f.config.choices(from.profileId).catch(() => null))?.defaultPermission || "" : "";
-    const caller = isPeerRuntime(from.runtime) && callerPermission ? { runtime: from.runtime, permission: callerPermission } : null;
+    const callerPermission = isLocalRuntime(from.runtime) ? from.options.permission || (await this.f.config.choices(from.profileId).catch(() => null))?.defaultPermission || "" : "";
+    const caller = isLocalRuntime(from.runtime) && callerPermission ? { runtime: from.runtime, permission: callerPermission } : null;
     if (runtime === "pi" && !caller) throw new HostError("bad_request", "无法核验当前会话的权限，不能开启具有完全访问权限的 Pi 会话；请先明确设置当前会话的权限。");
     return peerPermission(caller, runtime, level, choices);
   }
@@ -1185,11 +1187,7 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
     const from = this.requireSession(fromSessionId);
     const picked: { profileId: Id; model?: string } = typeof input.model === "string" && input.model.trim() ? await this.modelByRef(input.model.trim()) : { profileId: from.profileId };
     let options: SessionOptions = picked.model ? { model: picked.model } : {};
-    let level: PermissionLevel | null = null;
-    if (input.permission !== undefined && input.permission !== null && input.permission !== "") {
-      level = PERMISSION_LEVELS.find((l) => l === input.permission) ?? null;
-      if (!level) throw new HostError("bad_request", `permission must be one of: ${PERMISSION_LEVELS.join(", ")}`);
-    }
+    const level = peerPermissionLevel(input.permission);
     const permission = await this.peerPermission(from, picked.profileId, level);
     if (permission) options = { ...options, permission };
     if (typeof input.effort === "string" && input.effort.trim()) options = { ...options, effort: await this.effortFor(picked.profileId, picked.model, input.effort.trim()) };
@@ -1314,82 +1312,6 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
       }
     });
   }
-}
-
-/** session_start's permission levels, as each runtime's own permission option. */
-const PERMISSION_LEVELS = ["read-only", "write", "full"] as const;
-type PermissionLevel = (typeof PERMISSION_LEVELS)[number];
-type PeerRuntime = Exclude<Session["runtime"], "remote">;
-const PERMISSIONS: Record<PeerRuntime, Record<PermissionLevel, string>> = {
-  codex: { "read-only": "read-only", write: "workspace-write", full: "full-auto" },
-  // write = 帮我审批 (10-29): 自动接受编辑 asked about every command, read-only ones too — narrower than the caller's
-  // 帮我审批 and than Codex's and DSH's write, which run commands in their folder without asking.
-  claude: { "read-only": "plan", write: "auto", full: "bypassPermissions" },
-  dsh: { "read-only": "read-only", write: "workspace-write", full: "full-access" },
-  pi: { "read-only": "read-only", write: "workspace-write", full: "full-access" },
-  antigravity: { "read-only": "read-only", write: "ask", full: "full-access" },
-  deepseek: { "read-only": "read-only", write: "workspace-write", full: "full-access" },
-};
-/** Each runtime's permission options, narrowest first (for 「不比开它的会话宽」 on the same CLI). */
-const PERMISSION_ORDER: Record<PeerRuntime, string[]> = {
-  codex: ["read-only", "ask", "workspace-write", "auto-review", "on-request", "full-auto"],
-  claude: ["plan", "default", "acceptEdits", "auto", "bypassPermissions"],
-  dsh: ["read-only", "workspace-write", "full-access"],
-  pi: ["full-access"],
-  antigravity: ["sandbox", "ask", "full-access"],
-  deepseek: ["read-only", "full-access"],
-};
-
-function isPeerRuntime(runtime: string): runtime is PeerRuntime {
-  return runtime in PERMISSIONS;
-}
-
-/** The level a permission amounts to across CLIs: 0 read-only, 1 write (anything between), 2 full. */
-function permissionLevel(runtime: PeerRuntime, permission: string): number {
-  return permission === PERMISSIONS[runtime]["read-only"] ? 0 : permission === PERMISSIONS[runtime].full ? 2 : 1;
-}
-
-/** Whether `permission` (of `runtime`) lets a session do more than the caller's: by order on the same CLI, by level across. */
-function widerPermission(runtime: PeerRuntime, permission: string, callerRuntime: PeerRuntime, callerPermission: string): boolean {
-  if (runtime === callerRuntime) {
-    const order = PERMISSION_ORDER[runtime];
-    const [a, b] = [order.indexOf(permission), order.indexOf(callerPermission)];
-    if (a >= 0 && b >= 0) return a > b;
-  }
-  return permissionLevel(runtime, permission) > permissionLevel(callerRuntime, callerPermission);
-}
-
-/** 开会话's permission for a session of `runtime` (see SessionService.peerPermission); undefined = the model's default. */
-export function peerPermission(caller: { runtime: PeerRuntime; permission: string } | null, runtime: PeerRuntime, level: PermissionLevel | null, choices: Pick<ProfileChoices, "permissions" | "defaultPermission"> | null): string | undefined {
-  // Pi exposes no sandbox: a narrower caller must never silently start a fully privileged Pi session.
-  if (runtime === "pi") {
-    if (level && level !== "full") throw new HostError("bad_request", "Pi 暂不支持只读或工作区沙箱权限，请选择支持这些权限的模型；Pi 只能使用完全访问。");
-    if (caller && permissionLevel(caller.runtime, caller.permission) < 2) throw new HostError("bad_request", `你自己的权限是 ${caller.permission}，开的 Pi 会话不能比你宽；Pi 只能使用完全访问，请选择支持只读或工作区沙箱的模型。`);
-    return caller || level ? "full-access" : undefined;
-  }
-  if (runtime === "antigravity") {
-    if (level === "read-only") throw new HostError("bad_request", "Antigravity 首版暂不支持只读权限，请选择支持只读权限的模型。");
-    if (caller && permissionLevel(caller.runtime, caller.permission) === 0) throw new HostError("bad_request", `你自己的权限是 ${caller.permission}，开的 Antigravity 会话不能比你宽；Antigravity 首版暂不支持只读权限，请选择支持只读的模型。`);
-  }
-  const usable = (id: string) => !choices || choices.permissions.some((p) => p.id === id && !p.unavailable);
-  const forLevel = (l: PermissionLevel) => {
-    const id = PERMISSIONS[runtime][l];
-    // 帮我审批 needs Anthropic's classifier: a Claude Code session on another endpoint (GLM…) gets 自动接受编辑.
-    return usable(id) ? id : runtime === "claude" && l === "write" ? "acceptEdits" : id;
-  };
-  if (level) {
-    const permission = forLevel(level);
-    if (caller && widerPermission(runtime, permission, caller.runtime, caller.permission)) {
-      const allowed = PERMISSION_LEVELS.filter((l) => !widerPermission(runtime, forLevel(l), caller.runtime, caller.permission));
-      throw new HostError("bad_request", `你自己的权限是 ${caller.permission}，开的会话不能比你宽：permission ${allowed.length ? `用 ${allowed.join(" 或 ")}，或者` : ""}不填（沿用你的）`);
-    }
-    return permission;
-  }
-  if (!caller) return undefined;
-  if (caller.runtime === runtime) return caller.permission;
-  const fallback = choices?.defaultPermission;
-  if (!fallback || !widerPermission(runtime, fallback, caller.runtime, caller.permission)) return undefined;
-  return forLevel(PERMISSION_LEVELS[permissionLevel(caller.runtime, caller.permission)]!);
 }
 
 /** How much of the new session's reply a report carries. */

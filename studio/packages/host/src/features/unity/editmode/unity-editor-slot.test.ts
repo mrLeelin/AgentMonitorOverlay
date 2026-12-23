@@ -1,27 +1,28 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { createHash, randomUUID } from "node:crypto";
-import { evidencePath } from "../unity/editmode/exchange.js";
-import { ResourceQueue, type QueueTicket } from "./resource-queue.js";
-import type { Run } from "./resource-receipts.js";
+import { evidencePath } from "./exchange.js";
+import { ResourceQueue, type QueueTicket } from "../../verification/resource-queue.js";
+import type { Run } from "../../verification/resource-receipts.js";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import type { ModelProfile, SessionStatus } from "@amo-studio/protocol";
 import { removeTempDir } from "@amo-studio/testkit";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { amoToolsFor } from "../../mcp/tools.js";
-import { CodexRuntime } from "../../runtime/codex/codex-runtime.js";
-import { FakeServers } from "../../runtime/codex/fake-servers.test-support.js";
-import { queueMessagePurpose, startTurnPurpose } from "../../runtime/message-purpose.js";
-import { HostService } from "../../service.js";
-import { Store } from "../../store/store.js";
-import { setTaskExecutionPermission } from "../../store/task-execution-permission.js";
+import { amoToolsFor } from "../../../mcp/tools.js";
+import { CodexRuntime } from "../../../runtime/codex/codex-runtime.js";
+import { FakeServers } from "../../../runtime/codex/fake-servers.test-support.js";
+import { queueMessagePurpose, startTurnPurpose } from "../../../runtime/message-purpose.js";
+import { HostService } from "../../../service.js";
+import { Store } from "../../../store/store.js";
+import { registerPlaneSelfTest } from "../../../store/plane-bot.js";
+import { setTaskExecutionPermission } from "../../../store/task-execution-permission.js";
 import { canUseUnityEditorSlot } from "./unity-editor-slot.js";
-import { tasksRoutes } from "../tasks/routes.js";
-import { bindLeadFixture } from "../botleads/lead.test-support.js";
-import { recordRole, roleCard, roleCardFor, roleUpdate } from "../guide/role.js";
-import type { EditorUsage } from "./editor-usage.js";
+import { tasksRoutes } from "../../tasks/routes.js";
+import { bindLeadFixture } from "../../botleads/lead.test-support.js";
+import { recordRole, roleCard, roleCardFor, roleUpdate } from "../../guide/role.js";
+import type { EditorUsage } from "../../verification/editor-usage.js";
 
 // Only marker probes are simulated. The temporary directories contain no Unity project or running Editor.
 const projects = vi.hoisted(() => new Set<string>());
@@ -65,13 +66,13 @@ const prepared = { testMethod: "Example.EditMode.Check" };
 const scoped = { ...prepared, reuseScope: { entry: "Panel.Bind", sampleVersion: "cases-v1", environment: "Editor A, Windows" } };
 const samples = [{ input: "a", expected: "A", display: "A" }, { input: "b", expected: "B", display: "B" }];
 function acquireScoped(sessionId: string) {
-  const grant = host.teamTasks.editorSlots.request(sessionId, "acquire", undefined, scoped);
+  const grant = host.editorSlots.request(sessionId, "acquire", undefined, scoped);
   if (!("editMode" in grant) || !grant.editMode?.runId) throw new Error("expected versioned test");
   return grant.editMode;
 }
 
 it("reuses only a released, matching pass and invalidates it even on an unversioned rerun", () => {
-  const a = worker(), b = worker(), slots = host.teamTasks.editorSlots;
+  const a = worker(), b = worker(), slots = host.editorSlots;
   slots.version = () => "head/tree";
   const grant = acquireScoped(a.id);
   const runId = grant.runId!;
@@ -101,7 +102,7 @@ it("reuses only a released, matching pass and invalidates it even on an unversio
 });
 
 it("does not recertify an earlier pass when an intervening version mismatch disappears", () => {
-  const a = worker(), slots = host.teamTasks.editorSlots;
+  const a = worker(), slots = host.editorSlots;
   let version = "v1";
   slots.version = () => version;
   const runId = acquireScoped(a.id).runId!;
@@ -117,7 +118,7 @@ it("does not recertify an earlier pass when an intervening version mismatch disa
 it("binds the production samples to the same run and rechecks the project on delivery and acceptance", () => {
   const manager = store.createTask({ workspaceId, title: "主控", column: "doing", lead: true });
   const lead = bindLeadFixture(host, store.createSession({ workspaceId, title: "主控", taskId: manager.id, topicId: null, parentId: null, kind: "main", runtime: "codex", profileId: "test", status: "idle", writer: "workbench", runtimeRef: null, options: {} }));
-  const a = worker(workspaceId, manager.id), slots = host.teamTasks.editorSlots;
+  const a = worker(workspaceId, manager.id), slots = host.editorSlots;
   spy();
   let version = "v1", basis = "context";
   slots.version = host.orchestration.currentTestVersion = () => version;
@@ -151,7 +152,7 @@ it("binds the production samples to the same run and rechecks the project on del
 const notices = (id: string) => store.listItems(id).flatMap(i => i.type === "notice" && i.id.startsWith("i-turn-reminder-") ? [i.message] : []);
 
 it("requires a prepared test for new test requests, keeping compile and inspection outside game play", async () => {
-  const a = worker(), slots = host.teamTasks.editorSlots;
+  const a = worker(), slots = host.editorSlots;
   const tool = amoToolsFor(host, { sessionId: a.id }).find(t => t.name === "unity_editor_slot")!;
   for (const input of [
     { action: "acquire" }, { action: "acquire", purpose: "playmode" }, { action: "acquire", purpose: "compile", ...prepared },
@@ -170,7 +171,7 @@ it("requires a prepared test for new test requests, keeping compile and inspecti
 
 it("warns at 5 and requests stage at 10 minutes without any test report, then yields to a late waiter", async () => {
   vi.useFakeTimers();
-  const a = worker(), b = worker(), slots = host.teamTasks.editorSlots;
+  const a = worker(), b = worker(), slots = host.editorSlots;
   const tool = amoToolsFor(host, { sessionId: a.id }).find(t => t.name === "unity_editor_slot")!;
   const ask = async (args: Record<string, unknown>) => JSON.parse((await tool.run(args)).content[0]!.text);
   const started = Date.now();
@@ -210,7 +211,7 @@ it("warns at 5 and requests stage at 10 minutes without any test report, then yi
 
 it("does not grant another run when the ten-minute report is missing, and never traps release or result", async () => {
   vi.useFakeTimers();
-  const a = worker(), b = worker(), slots = host.teamTasks.editorSlots;
+  const a = worker(), b = worker(), slots = host.editorSlots;
   const notify = spy();
   slots.request(a.id, "acquire", undefined, prepared);
   slots.request(b.id, "acquire", undefined, prepared);
@@ -231,7 +232,7 @@ it("delivers a timed reminder inside its original Codex turn without a user echo
   const task = store.createTask({ workspaceId, title: "离线测试", column: "doing" });
   const s = await host.tasks.startSession({ taskId: task.id, topicId: null }, store.getWorkspace(workspaceId)!, { profileId: "test", text: "[[busy: 1200]]" });
   await vi.waitFor(() => expect(host.runtime.steerable?.(s.id)).toBe(true));
-  const slots = host.teamTasks.editorSlots;
+  const slots = host.editorSlots;
   slots.request(s.id, "acquire", undefined, prepared);
   const tickets = JSON.parse(store.getKv("unity-editor-slots")!.value);
   tickets[0].since -= 300_001;
@@ -251,7 +252,7 @@ it("delivers a timed reminder inside its original Codex turn without a user echo
 }, 8000);
 
 it("retains the prepared method across wake-up and returns a recipe only on a grant, never in queue or history", async () => {
-  const slots = host.teamTasks.editorSlots, a = worker(), b = worker();
+  const slots = host.editorSlots, a = worker(), b = worker();
   spy();
   const tool = amoToolsFor(host, { sessionId: b.id }).find(t => t.name === "unity_editor_slot")!;
   const testMethod = "Example.EditMode.Rewards";
@@ -302,7 +303,7 @@ it("guides eligible original-project owners before acquisition and updates a ret
 
 it("attaches clocks and a single bounded retest to the owner without extending the budget or recording paths", async () => {
   vi.useFakeTimers();
-  const a = worker(), slots = host.teamTasks.editorSlots, t = Date.now();
+  const a = worker(), slots = host.editorSlots, t = Date.now();
   const tool = amoToolsFor(host, { sessionId: a.id }).find(t => t.name === "unity_editor_slot")!;
   const ask = async (args: Record<string, unknown>) => JSON.parse((await tool.run(args)).content[0]!.text);
   expect((await tool.run({ action: "result" })).isError).toBe(true);
@@ -330,7 +331,7 @@ it("attaches clocks and a single bounded retest to the owner without extending t
 
 it("rechecks other cards in the same lane before a retest and records the complete wake and claim interval", async () => {
   vi.useFakeTimers();
-  const a = worker(), b = worker(), other = worker(project(join(root, "other"))), slots = host.teamTasks.editorSlots, t = Date.now();
+  const a = worker(), b = worker(), other = worker(project(join(root, "other"))), slots = host.editorSlots, t = Date.now();
   const notify = spy();
   slots.request(a.id, "acquire", undefined, prepared);
   slots.request(other.id, "acquire", undefined, prepared);
@@ -356,7 +357,7 @@ it("rechecks other cards in the same lane before a retest and records the comple
 
 it.each(["passed", "failed", "blocked", "retryable"] as const)("prevents reopening %s or extending a result after the soft limit", async outcome => {
   vi.useFakeTimers();
-  const a = worker(), slots = host.teamTasks.editorSlots;
+  const a = worker(), slots = host.editorSlots;
   slots.request(a.id, "acquire", undefined, prepared);
   const result = slots.request(a.id, "result", undefined, { outcome });
   expect(result).toMatchObject({ next: outcome === "blocked" ? "protect" : outcome === "retryable" ? "retest" : "release" });
@@ -369,7 +370,7 @@ it.each(["passed", "failed", "blocked", "retryable"] as const)("prevents reopeni
 });
 
 it("requires the next holder to inspect an interrupted project and rejects a stale confirmation", async () => {
-  const slots = host.teamTasks.editorSlots, a = worker(), b = worker(), c = worker();
+  const slots = host.editorSlots, a = worker(), b = worker(), c = worker();
   slots.request(a.id, "acquire", undefined, prepared);
   status(a.id, "interrupted");
   const locked = slots.request(b.id, "acquire", undefined, prepared);
@@ -386,7 +387,7 @@ it("requires the next holder to inspect an interrupted project and rejects a sta
 
 it("projects waiting positions per resource and retains an idle card through timeout and retry", async () => {
   vi.useFakeTimers();
-  const slots = host.teamTasks.editorSlots, notify = spy();
+  const slots = host.editorSlots, notify = spy();
   const a = worker(), b = worker(), c = worker(), other = worker(project(join(root, "other")));
   const routes = tasksRoutes(host);
   const retry = (failureId: string, provider = slots.provider) => routes.find(r => r.path.endsWith("/:provider/retry"))!.handle({
@@ -420,7 +421,7 @@ it("projects waiting positions per resource and retains an idle card through tim
 });
 
 it("surfaces failed delivery, advances the queue and rechecks assignment before retry", async () => {
-  const slots = host.teamTasks.editorSlots, notify = spy().mockRejectedValueOnce(new Error("unavailable"));
+  const slots = host.editorSlots, notify = spy().mockRejectedValueOnce(new Error("unavailable"));
   const a = worker(), b = worker(), c = worker();
   for (const s of [a,b,c]) slots.request(s.id, "acquire", undefined, prepared);
   status(b.id, "idle");
@@ -436,7 +437,7 @@ it("surfaces failed delivery, advances the queue and rechecks assignment before 
 });
 
 it("queues in project order, never grants by notification, and cancels only the caller's request", async () => {
-  const slots = host.teamTasks.editorSlots, notify = spy();
+  const slots = host.editorSlots, notify = spy();
   const a = worker(), b = worker(), c = worker(), d = worker(project(join(root, "other")));
   const tool = amoToolsFor(host, { sessionId: a.id }).find(t => t.name === "unity_editor_slot")!;
   expect(tool.autoApprove).toBe(true);
@@ -464,7 +465,7 @@ it("queues in project order, never grants by notification, and cancels only the 
 
 it("reclaims stopped owners and expires unclaimed offers without a polling client", async () => {
   vi.useFakeTimers();
-  const slots = host.teamTasks.editorSlots, notify = spy();
+  const slots = host.editorSlots, notify = spy();
   const a = worker(), b = worker(), c = worker();
   for (const s of [a, b, c]) slots.request(s.id, "acquire", undefined, prepared);
   status(b.id, "idle");
@@ -482,7 +483,7 @@ it("reclaims stopped owners and expires unclaimed offers without a polling clien
 });
 
 it("records real inbox dispatch rejections without waiting for the offer timeout", async () => {
-  const slots = host.teamTasks.editorSlots;
+  const slots = host.editorSlots;
   const a = worker(), b = worker();
   vi.spyOn(host.runtime, "resend").mockRejectedValue(new Error("dispatch unavailable"));
   slots.request(a.id, "acquire", undefined, prepared);
@@ -494,7 +495,7 @@ it("records real inbox dispatch rejections without waiting for the offer timeout
 });
 
 it("drops transfers, archives and stale work notifications before delivery", async () => {
-  const slots = host.teamTasks.editorSlots, notify = spy();
+  const slots = host.editorSlots, notify = spy();
   const manager = store.createTask({ workspaceId, title: "主控", lead: true });
   const a = worker(), b = worker(workspaceId, manager.id), c = worker(), d = worker();
   for (const s of [a, b, c, d]) slots.request(s.id, "acquire", undefined, prepared);
@@ -513,7 +514,7 @@ it("drops transfers, archives and stale work notifications before delivery", asy
 it("guards the original project and rechecks permissions, peers, and work purpose on invocation", async () => {
   const manager = store.createTask({ workspaceId, title: "主控", lead: true });
   const a = worker(workspaceId, manager.id), b = worker(workspaceId, manager.id), c = worker();
-  const slots = host.teamTasks.editorSlots;
+  const slots = host.editorSlots;
   const cached = amoToolsFor(host, { sessionId: a.id }).find(t => t.name === "unity_editor_slot")!;
   expect(() => slots.request(a.id, "acquire", "..")).toThrow(/工程目录/);
   store.setSessionStartedBy(a.id, b.id);
@@ -530,7 +531,7 @@ it("guards the original project and rechecks permissions, peers, and work purpos
 });
 
 it("coordinates the nested project and its parent, wakes through the inbox and lets busy waiters keep working", async () => {
-  const slots = host.teamTasks.editorSlots;
+  const slots = host.editorSlots;
   const outer = join(root, "registered"), nested = join(outer, "registered");
   const innerId = project(nested), outerId = store.addWorkspace({ name: "包含工程", path: outer }).id;
   const a = worker(innerId), b = worker(outerId), c = worker(innerId);
@@ -576,9 +577,47 @@ class BuildQueue extends ResourceQueue<Build, object> {
   }
 }
 
+it("withdraws access to original-project resources when the order switches to a worktree", async () => {
+  const lead = store.createTask({ workspaceId, title: "主控", lead: true });
+  const session = worker(workspaceId, lead.id), build = new BuildQueue();
+  const now = new Date().toISOString();
+  store.db.prepare(`INSERT INTO plane_bot_jobs
+    (id, request_id, source, viewer_id, item_id, bot_id, workspace_id, prompt, item_data, root_task_id, approved_plan_hash, approved_at, use_worktree)
+    VALUES ('job', 'request', 'fixture', 'viewer', 'item', 'bot', ?, '', '{}', ?, 'v1', ?, 0)`).run(workspaceId, lead.id, now);
+  store.db.prepare(`INSERT INTO plane_bot_approvals
+    (job_id, plan_hash, operation_id, plan, base_commit, workspace_id, project_path, target, approved_at)
+    VALUES ('job', 'v1', 'approve', '{}', 'base', ?, ?, '{}', ?)`).run(workspaceId, store.getWorkspace(workspaceId)!.path, now);
+  const cached = amoToolsFor(host, { sessionId: session.id }).find(t => t.name === "unity_editor_slot")!;
+  expect(canUseUnityEditorSlot(store, session.id)).toBe(true);
+  expect(build.request(session.id, "acquire").state).toBe("acquired");
+  build.request(session.id, "release");
+  store.db.prepare("UPDATE plane_bot_jobs SET use_worktree=1 WHERE id='job'").run();
+  expect(canUseUnityEditorSlot(store, session.id)).toBe(false);
+  expect((await cached.run({ action: "acquire", ...prepared })).isError).toBe(true);
+  expect(() => build.request(session.id, "acquire")).toThrow(/原项目/);
+  expect(build.entries()).toEqual([]);
+  expect(host.editorSlots.entries()).toEqual([]);
+});
+
+it("rechecks the same original-directory grant for both editor and non-editor queues", () => {
+  const active = worker(), isolated = worker(), build = new BuildQueue();
+  const editor = host.editorSlots;
+  expect(canUseUnityEditorSlot(store, isolated.id)).toBe(true);
+  const tool = amoToolsFor(host, { sessionId: isolated.id }).find(t => t.name === "unity_editor_slot");
+  expect(tool).toBeDefined();
+  registerPlaneSelfTest(store, isolated.taskId!, "isolated-root", store.getWorkspace(workspaceId)!.path);
+  expect(canUseUnityEditorSlot(store, isolated.id)).toBe(false);
+  expect(() => editor.request(isolated.id, "acquire", undefined, prepared)).toThrow(/原项目/);
+  expect(() => build.request(isolated.id, "acquire")).toThrow(/原项目/);
+  expect(build.entries()).toEqual([]);
+  expect(editor.entries()).toEqual([]);
+  expect(build.request(active.id, "acquire").state).toBe("acquired");
+  build.request(active.id, "release");
+});
+
 it("isolates a second tool's session lease, wake, release and submitted versioned receipt", () => {
   const manager = store.createTask({ workspaceId, title: "主控", column: "doing", lead: true });
-  const a = worker(workspaceId, manager.id), b = worker(), build = new BuildQueue(), editor = host.teamTasks.editorSlots;
+  const a = worker(workspaceId, manager.id), b = worker(), build = new BuildQueue(), editor = host.editorSlots;
   const notify = spy();
   let version = "build-v1";
   build.version = () => version;
@@ -615,7 +654,7 @@ it("isolates a second tool's session lease, wake, release and submitted versione
 });
 
 it("keeps two distinct projects apart in one session and refuses ambiguous release", () => {
-  const a = worker(), slots = host.teamTasks.editorSlots;
+  const a = worker(), slots = host.editorSlots;
   const second = join(root, "game", "second");
   project(second);
   slots.request(a.id, "acquire", ".", prepared);
@@ -628,7 +667,7 @@ it("keeps two distinct projects apart in one session and refuses ambiguous relea
 });
 
 it("honors an old persisted offer and rejects its cancelled wake without granting twice", () => {
-  const a = worker(), slots = host.teamTasks.editorSlots;
+  const a = worker(), slots = host.editorSlots;
   const { path } = store.getWorkspace(workspaceId)!;
   const messageId = "i-unity-editor-slot-legacy", task = store.getTask(a.taskId!)!;
   store.setKv("unity-editor-slots", JSON.stringify([{ sessionId: a.id, project: process.platform === "win32" ? path.toLowerCase() : path,
@@ -657,7 +696,7 @@ it("discovers an unrelated folder name and routes parent and child aliases to th
   const outer = join(root, "repository"), nested = join(outer, "Client");
   const a = worker(project(nested)), b = worker(store.addWorkspace({ name: "Repo", path: outer }).id);
   expect(roleCard(host, b.id)).toContain("unity_editor_slot");
-  const slots = host.teamTasks.editorSlots;
+  const slots = host.editorSlots;
   slots.request(a.id, "acquire", undefined, prepared);
   expect(slots.request(b.id, "acquire", undefined, prepared).state).toBe("queued");
   expect(new Set(slots.entries().map(e => e.resourceId)).size).toBe(1);
@@ -666,7 +705,7 @@ it("discovers an unrelated folder name and routes parent and child aliases to th
 
 it("recovers a previous Host's unconfirmed holder, waiting order and receipt after restart", async () => {
   const a = worker(), b = worker(), c = worker(project(join(root, "separate")));
-  const slots = host.teamTasks.editorSlots;
+  const slots = host.editorSlots;
   slots.version = () => "head/tree";
   const approved = acquireScoped(c.id);
   slots.request(c.id, "result", undefined, { outcome: "passed", runId: approved.runId, ...prepared });
@@ -681,7 +720,7 @@ it("recovers a previous Host's unconfirmed holder, waiting order and receipt aft
   store.close();
   store = new Store(join(root, "studio.db"));
   host = new HostService(store, new CodexRuntime({ store, servers, profiles }), profiles, { commonDir: join(root, "common") });
-  const resumed = host.teamTasks.editorSlots;
+  const resumed = host.editorSlots;
   resumed.version = () => "head/tree";
   expect(resumed.entries().map(e => e.sessionId)).toEqual([b.id]);
   expect(resumed.request(c.id, "reuse", undefined, scoped)).toMatchObject({ state: "reused", runId: approved.runId });
@@ -699,7 +738,7 @@ const plannedSamples = [
 function plannedFixture() {
   // No running Editor, application data or actual game project is touched.
   for (const key of ["TMP", "TEMP", "TMPDIR"]) vi.stubEnv(key, root);
-  const a = worker(), slots = host.teamTasks.editorSlots;
+  const a = worker(), slots = host.editorSlots;
   let version = "v1";
   slots.version = () => version;
   const tool = amoToolsFor(host, { sessionId: a.id }).find(t => t.name === "unity_editor_slot")!;
@@ -854,7 +893,7 @@ it("sends no installation instructions to a waiter, preserves the plan across wa
   await call({ action: "release" });
 });
 it.runIf(process.platform === "win32")("consults the live Host once per start and blocks a released script before any editor call", async () => {
-  const slots = host.teamTasks.editorSlots, a = worker(), other = worker(project(join(root, "other")));
+  const slots = host.editorSlots, a = worker(), other = worker(project(join(root, "other")));
   const grant = slots.request(a.id, "acquire", undefined, prepared);
   if (!("editMode" in grant) || !grant.editMode) throw Error("Expected a recipe");
   const invoke = async (powershell: string) => {

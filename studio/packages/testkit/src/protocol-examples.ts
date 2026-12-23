@@ -1,5 +1,5 @@
-// Neutral sample data for tests and UI development. Not product content.
-import type { ModelProfile, Session, SessionItem, Task, Workspace } from "./entities.js";
+// The protocol is shipped with all three programs. Shared test data stays in testkit.
+import type { ModelProfile, Session, SessionItem, Task, Workspace } from "@amo-studio/protocol";
 
 const t = (minute: number) => `2026-10-12T10:${String(minute).padStart(2, "0")}:00.000Z`;
 

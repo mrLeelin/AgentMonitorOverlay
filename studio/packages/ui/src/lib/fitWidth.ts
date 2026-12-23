@@ -29,6 +29,8 @@ export function neededWidth(bar: HTMLElement): number {
   w += (parseFloat(cs.columnGap) || 0) * Math.max(0, kids.length - 1);
   for (const k of kids) {
     const ks = getComputedStyle(k);
+    // The controls' outside spacing is not part of their bounding rectangle or the flex gap.
+    w += (parseFloat(ks.marginLeft) || 0) + (parseFloat(ks.marginRight) || 0);
     w += ks.flexShrink === "0" ? k.getBoundingClientRect().width : parseFloat(ks.minWidth) || 0;
   }
   return Math.ceil(w + beside);

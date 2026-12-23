@@ -1,13 +1,11 @@
 import { randomUUID } from "node:crypto";
-import { basename, relative } from "node:path";
-import { inTurn, isCommon, type Id, type ResourceQueueEntry, type SessionItem } from "@amo-studio/protocol";
+import { basename } from "node:path";
+import { inTurn, type Id, type ResourceQueueEntry, type SessionItem } from "@amo-studio/protocol";
 import type { FeatureHost } from "../../core/feature.js";
 import { HostError } from "../../core/shared.js";
 import { currentMessagePurpose, keepsAcceptance } from "../../runtime/message-purpose.js";
-import { planeManagedScope, planeSelfTestOwner } from "../../store/plane-bot.js";
-import type { Store } from "../../store/store.js";
-import { isManagedPeer, taskExecutionPermission } from "../../store/task-execution-permission.js";
 import { taskOwnership } from "../../store/task-ownership.js";
+import { resourceCaller } from "./resource-caller.js";
 import { editorResourceId, recordEditorUsage, type EditorUsage } from "./editor-usage.js";
 import { ResourceReceipts, type Receipt } from "./resource-receipts.js";
 
@@ -43,24 +41,6 @@ export type ResourcePolicy = {
   wake(projectName: string): string;
   queued?: string;
 };
-
-/** Only coordinate direct use of the original project. Isolated candidate verification runs separately. */
-export function resourceCaller(store: Store, sessionId: Id) {
-  const session = store.getSession(sessionId);
-  const task = session?.taskId && store.getTask(session.taskId);
-  if (!session || !task || session.kind !== "main" || session.writer !== "workbench" || session.runtime === "remote" ||
-      session.botLeadTerm || session.archivedAt || session.holderRetired || task.holderSwitch || task.lead || task.archivedAt ||
-      task.column === "done" || task.remote || session.workspaceId !== task.workspaceId || isManagedPeer(store, session) ||
-      session.options.permission === "plan" || session.options.permission === "read-only" ||
-      taskExecutionPermission(store, task.id) === "read-only" || planeSelfTestOwner(store, task.id)) return;
-  const workspace = store.getWorkspace(task.workspaceId);
-  if (!workspace || workspace.archivedAt || isCommon(workspace) || (session.cwd && relative(workspace.path, session.cwd)) ||
-      (task.topicId && store.getTopic(task.topicId)?.archivedAt !== null) || planeManagedScope(store, task.id)?.use_worktree) return;
-  const manager = task.managerTaskId && store.getTask(task.managerTaskId);
-  if (task.managerTaskId && (!manager || !manager.lead || manager.archivedAt)) return;
-  return { session, task, path: workspace.path, assignment: JSON.stringify([workspace.id, workspace.path, task.id, task.managerTaskId, task.holderGeneration, task.topicId]) };
-}
-
 
 // All mutations for a provider use the same Host queue, including compatibility entry points.
 // No task, session or adapter may supply its own grant. A wake only reserves a place.

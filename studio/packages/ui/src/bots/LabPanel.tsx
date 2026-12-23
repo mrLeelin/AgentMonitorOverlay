@@ -11,7 +11,7 @@ import { MemoryAppend } from "./LabTools.js";
 import { LabStatus } from "./LabStatus.js";
 import { materialCount, StationMaterials } from "./StationMaterials.js";
 import { Activity, MessagesSquare, Settings2, BookOpen, ListChecks, Pencil, History, Inbox } from "lucide-react";
-import { OPEN_SETTINGS_EVENT } from "../mcp/shared.js";
+import { OPEN_SETTINGS_EVENT } from "../settings/navigation.js";
 import { useDuty } from "../duty/duty.js";
 import { openGorillaSettings } from "../platforms/gorilla/navigation.js";
 import { PlaneBotJobs } from "../teamtasks/PlaneBotJobs.js";

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { TASK_COLUMNS, type SessionItem } from "./entities.js";
-import { exampleItems, exampleSessions, exampleTasks } from "./examples.js";
+import { exampleItems, exampleSessions, exampleTasks } from "@amo-studio/testkit";
 import { buildSessionTree, collectSubtreeIds } from "./session-tree.js";
 
 describe("example data", () => {

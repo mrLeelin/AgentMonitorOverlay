@@ -1,6 +1,4 @@
-import type { SessionRuntime } from "@amo-studio/protocol";
-
-export const supportsGoal = (runtime?: SessionRuntime) => runtime === "codex" || runtime === "claude" || runtime === "dsh";
+import { supportsGoal, type SessionRuntime } from "@amo-studio/protocol";
 
 /** The send button and pasted commands can bypass the slash menu. A bare command only arms the composer. */
 export function goalCommand(text: string): string | null {

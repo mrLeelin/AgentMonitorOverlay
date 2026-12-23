@@ -11,7 +11,8 @@ import { git, parseNameStatus } from "../gitreview/git.js";
 import { GORILLA_SUMMARY_LIMIT, type GorillaCardDetail } from "../gorilla/board.js";
 import { forkGitOptions, resolveLocalBranch, resolveProjectBranch, switchProjectBranch } from "../sessions/fork-worktree.js";
 import { approvedPlanReference, type TeamBoardHost } from "./board.js";
-import { TEST_REVIEW_GUIDANCE, UNITY_FIXTURE_ISOLATION, MIXED_PROJECT_GUIDANCE } from "../../core/test-isolation.js";
+import { botUnityInstruction, BOT_UNITY_SUBMISSION, SHARED_UNITY_INSTRUCTION, UNITY_REWORK_INSTRUCTION } from "../../guidance/unity.js";
+import { TEST_REVIEW_GUIDANCE } from "../../core/test-isolation.js";
 import { verifiedRunCheck } from "../orchestration/acceptance-checks.js";
 import { MILESTONE_GUIDANCE } from "../guide/guide.js";
 import { originalItemFacts, originalItemIndex } from "./dispatch-facts.js";
@@ -69,16 +70,10 @@ const turnRecoveryRecord = (turn: Extract<SessionItem, { type: "turn" }>) => fai
   ? `上轮技术执行未完成，请先核对已有成果再恢复，避免重复操作。运行回执仅作诊断数据：${JSON.stringify({ turnId: turn.id, state: turn.state, error: checkExcerpt(turn.error || "运行时没有提供错误详情。", 600) })}`
   : "";
 const PLANE_REPAIR_INSTRUCTION = "所有已接工单均允许在批准的项目与 Git 基准上直接修复完成条件涉及的生产缺陷，包括相关代码、Prefab、资源和配置。即使初始计划只写了测试夹具，复测发现的本单缺陷也由原执行卡在本单工作树修复。用户只做最终验收。涉及更换项目、基准或变更业务需求时才提请决策。";
-const UNITY_CANDIDATE_INSTRUCTION = "共享 Unity 的直属执行交付先验收可冻结的源码、完整测试入口、预编译和 GUID 等证据。执行卡不能启动 Host 验收，首份交付没有 runId、NUnit 或录像是正常的。源码交付具备条件时，主控先验收该交付，再提交自己的候选：acceptanceChecks 按原顺序标未验证，unityPlayModeTest 填完整方法名。等 Host 跑完后再报告真实结果并进入人工验收。";
-const UNITY_REWORK_INSTRUCTION = "验收失败先读日志和 NUnit，区分环境拦截、编译或夹具错误与生产行为失败。用 report 填写实际返工文件的仓库相对路径 repairPaths；确需新建的文件放进 newRepairPaths。路径须以失败时的冻结提交为依据。若已报告的路径有误，用 correct-repair-paths 和失败 runId 更正，Host 会恢复符合条件的误退候选。再用 task_message(purpose=reopen) 派原执行卡修复。变更诊断文字或无关文件不会让候选重新排队。仍在排队或运行时只用 purpose=inquiry 核对事实，等 Host 通知再继续。";
 const LEAD_SUMMARY_INSTRUCTION = "直属交付验收完后，由你正式调用 task_submit_result，并以工具返回的交付编号为准。使用工具的对象参数，复用已读取的结构化检查条目。若调用脚本语法或参数校验失败，在本轮修正并重试，常规技术错误不用请用户回复。用户负责最终验收。";
 const LEAD_DISPATCH_INSTRUCTION = "用户已批准以机器人带队执行。请在本轮调用 task_plan_propose 派出至少一个计划范围内的执行任务，再按工作流验收和提交；同一主干链路和共用文件由一张主实现卡收口负责，不横切碎卡，验证失败或工具异常优先回原卡修复而非另开补丁卡。制定计划时不能创建任务的限制只适用于审批前的分析回合。只读的业务工作仍由只读取证任务完成；若原单明确限制执行阶段派工，请通过 decision_request 说明冲突。";
 const LEAD_ACCEPTANCE_INSTRUCTION = "从原单和用户已确认的要求列出可观察的完成条件（含必须复用的工程入口与画面/交互对照要求），派工时把对应条件、已核实的入口和相关附件编号写入执行任务。" + MILESTONE_GUIDANCE + TEST_REVIEW_GUIDANCE + "按条件核对下级证据，失败或漏测的优先退回原执行卡修复补齐。汇总时用 task_submit_result 的 acceptanceChecks 逐项写明证据、未验证原因或需人验证的具体操作。";
 const SELF_TEST_DECLARATION = "能在隔离项目自动复验的功能，每条另起一行写「功能检查：」后接 JSON，字段为 command（实际断言业务结果的单条命令）、cwd（相对项目目录，默认 .）、expected（功能预期），可加 outputIncludes（通过时必有的实际输出）。命令须在断言失败时退出非零。版本、路径和环境探测不要写入功能检查。";
-const SHARED_UNITY_INSTRUCTION = "本单从复现、批准后修改到返工都复用同一张执行卡和同一棵稀疏工作树。按派工组或用户要求选择可用模型。需确认时在原卡暂停并等待，再向原卡传话继续；只读取证可由同一张卡的会话完成。用 execution.sparsePaths 声明必要路径。交付时写清已做的静态检查及需要 Unity 实测的步骤，先提交本版供 Studio 准备验收提交。完整工程启动、Play Mode 和录像使用工单的「共享 Unity 验收」；执行会话不要另行 clone、建 worktree、复制完整工程或启动另一个 Unity Editor。";
-const BOT_UNITY_TREE = "由总主控第一次派执行卡时用 execution.sparsePaths 初始化本单的共享执行树，后续子卡沿用。";
-const BOT_UNITY_LEAD_TREE = "本单的共享执行树开工时已建好，只检出了说明文件。执行卡要读写还没检出的路径时，派卡用 execution: { kind: \"worktree\", baseCommit: 批准基准, sparsePaths: [...] } 声明这些路径，Host 在这棵树里追加检出（不另建工作树），后续子卡沿用；需要的路径都已检出时省略 execution。";
-const BOT_UNITY_INSTRUCTION = "修改同一组文件的子卡按依赖顺序安排。主干界面与玩法收口在同一张主实现卡连续推进，正式入口同分辨率首屏对齐列为首项检查，最终由同一负责人把整局操作、同分辨率画面对照和实际复用入口收在同一份交付里；共享工作树和 Unity 实测通过依赖顺序或共享验收队列串行，不并行抢占。先固定按序编号的完成条件，执行卡和最终 acceptanceChecks 沿用同一顺序。为 UI 或动画安排一个加载真实示例场景的 PlayMode 测试，直接断言画面对象的值、可见性和时间或位置。Studio 共享 Unity 验收直接在当前用户的共享全量验收树以 -batchmode -runTests -testPlatform PlayMode 启动 Unity.exe，仅额外注入 AMO_UNITY_EVIDENCE_DIR、AMO_UNITY_RUN_ID、AMO_UNITY_COMMIT，不提供独立 Windows 用户、系统断网或外部启动脚本包装器。" + UNITY_FIXTURE_ISOLATION + "禁止编写或要求外部启动器、独立 Windows 账号或自定义环境标记，也不要为此向用户提问。在 60 Hz 模拟中每四帧取样，在 AMO_UNITY_EVIDENCE_DIR 下保存 frames/frame-0000.png 起的连续帧和 frame-index.tsv（index、unityFrame、seconds）。游戏画面就绪时输出一次 AMO_UNITY_RUN_READY，按序输出 AMO_UNITY_CHECK 单行 JSON（index 从 1 开始，passed 为布尔，observed 写实际读到的值），最后输出一次 AMO_UNITY_RUN_COMPLETE。最终交付填写 unityPlayModeTest 为执行卡确认的完整测试方法名（命名空间.类.方法）。Studio 冻结候选后直接排队。沿用 Editor 静态入口时等通知调用 team_unity_verification start。让出回合等待，收到结果后用 status 核对候选提交、运行 ID、逐项结果和失败原因；需看详细报错时直接用 action=log 读取 editor.log 或 tests.xml，再用 report 写报告。业务失败在原树修复，环境阻塞先查日志。由用户做最终验收。";
 type UnityRepairPaths = { repairPaths?: string[]; newRepairPaths?: string[] };
 type BotReportReceipt = PlaneUnityBotReport & UnityRepairPaths & {
   runId: string; documentDigest: string; acceptanceChecks?: TaskAcceptanceCheck[]; failureSignature?: string; planHash?: string;
@@ -124,9 +119,6 @@ function passingUnityChecks(checks: readonly TaskAcceptanceCheck[], outcome: Awa
   return verified;
 }
 
-const botUnityInstruction = (leadTree: boolean) => [leadTree ? BOT_UNITY_LEAD_TREE : BOT_UNITY_TREE, MIXED_PROJECT_GUIDANCE, UNITY_CANDIDATE_INSTRUCTION, BOT_UNITY_INSTRUCTION,
-  "按目标提交 .amo/acceptance.json 的 fixturePaths 选择本工程的验收专用目录。临时验收代码、测试程序集及其元数据只进入验收版本，不得接入业务分支。未确认专用目录时先核实隔离范围。若已被忽略，仅在本单独立执行工作树中用 task_git（action=stage、force=true，paths 逐项列出本次需要的测试文件及对应 .meta）暂存，核对回执。不要提交或修改忽略规则。可用 git for-each-ref refs/amo/fixtures/ 查找本地旧夹具，用 git show 只读查阅。不要在目录外添加临时测试辅助代码。",
-  "提交前先做项目可用的预编译、资源和 GUID 核对。首次覆盖的新场景先做最小开窗探针，再补全业务验收。", UNITY_REWORK_INSTRUCTION].join("\n");
 
 // 总主控的共享执行树 (2026-12-02): the lead reads in the job's one tree and every card works in it. A Unity job's tree checks
 // out only the docs at first, so its cards still name the paths they need (BOT_UNITY_LEAD_TREE).
@@ -2121,7 +2113,7 @@ export class PlaneBotJobs {
     const messageId = `${LEAD_SUMMARY}${job.id}:${createHash("sha256").update(JSON.stringify([job.plan_hash, term?.termId, previous?.id, basis.resultIds])).digest("hex")}`;
     const text = needsRework
       ? `【Studio 自动继续 Unity 返工】验收结果 ${previous.id} 已记录失败，尚无新执行交付。\n${UNITY_REWORK_INSTRUCTION}\n${PLANE_REPAIR_INSTRUCTION}`
-      : `【Studio 自动继续提交候选】当前下级交付已验收，这一版尚无待验收候选。\n${LEAD_SUMMARY_INSTRUCTION}\n${botUnityInstruction(true)}`;
+      : `【Studio 自动继续提交候选】当前下级交付已验收，这一版尚无待验收候选。\n${LEAD_SUMMARY_INSTRUCTION}\n${BOT_UNITY_SUBMISSION}`;
     if (pendingId) return pendingId === messageId ? { session, messageId, text, automatic: false } : undefined;
     if (this.host.sessions.inbox.held(session.id).length) return;
     const [turn] = this.store.findItems(session.id, "turn", {}, { newest: true, limit: 1 });

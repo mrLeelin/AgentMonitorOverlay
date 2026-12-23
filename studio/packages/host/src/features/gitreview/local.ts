@@ -1,0 +1,418 @@
+import {
+  composeGitReviewMessage,
+  GIT_LOG_MAX,
+  isCommitRef,
+  isGitBaseMode,
+  isGitRange,
+  isObjectId,
+  PASSAGE_CONTEXT,
+  rangeBase,
+  sortComments,
+  type GitBaseMode,
+  type GitBranches,
+  type GitChanges,
+  type GitCommentPassage,
+  type GitCommentPoint,
+  type GitCommentRange,
+  type GitCommitChanges,
+  type GitFileDiff,
+  type GitLog,
+  type GitRange,
+  type GitReviewComment,
+  type GitStatus,
+  type Id,
+  type NewGitReviewComment,
+  type ReviewOpenRequest,
+  type ReviewOpenResult,
+  type ReviewOpenTarget,
+} from "@amo-studio/protocol";
+import { isAbsolute, relative, resolve } from "node:path";
+import { realpath, stat } from "node:fs/promises";
+import { newId } from "../../store/store.js";
+import { HostError } from "../../core/shared.js";
+import { WorkspaceFeature } from "../../core/feature.js";
+import { registerWorkspace } from "../../core/workspaces.js";
+import { GitError, mergeBase, readBranches, readChanges, readCommit, readCommitFileDiff, readFileDiff, readLog, readStatus, resolveCommit } from "./git.js";
+
+const NOTE_MAX = 10_000;
+const LINE_TEXT_MAX = 2_000;
+
+/** File, Git and comment operations shared by the standalone Reviewer and Studio. */
+export class LocalGitReview extends WorkspaceFeature {
+  private worktree(workspaceId: Id, sessionId?: string | null): string | undefined {
+    if (sessionId == null) return undefined;
+    const session = this.host.requireSession?.(sessionId);
+    if (!session?.cwd || session.workspaceId !== workspaceId) throw new HostError("not_found", "找不到这个项目的会话工作树");
+    return session.cwd;
+  }
+
+  protected directory(workspaceId: Id, sessionId?: string | null): string {
+    const workspace = this.requireWorkspace(workspaceId);
+    return this.worktree(workspaceId, sessionId) ?? workspace.path;
+  }
+
+  async status(workspaceId: Id, worktree?: string | null): Promise<GitStatus> {
+    return this.git(() => readStatus(this.directory(workspaceId, worktree)));
+  }
+
+  /**
+   * The changed files of a range. With `branch`, either `base` (a full commit id, 外部打开 Review) or `baseRef` (a branch
+   * or ref chosen in Git Review) replaces the auto-detected default base; `baseMode` picks between its fork point
+   * (`merge-base`, default) and comparing directly against the ref's tip commit (`direct`).
+   */
+  async changes(workspaceId: Id, range: unknown, base?: unknown, label?: unknown, worktree?: string | null, baseRef?: unknown, baseMode?: unknown): Promise<GitChanges> {
+    const r = this.range(range);
+    const own = base === undefined || base === null || base === "" ? null : base;
+    const ref = baseRef === undefined || baseRef === null || baseRef === "" ? null : typeof baseRef === "string" ? baseRef.trim() : null;
+    if (baseRef !== undefined && baseRef !== null && baseRef !== "" && !ref) throw new HostError("bad_request", "baseRef must be a non-empty string");
+    if (own !== null && ref !== null) throw new HostError("bad_request", "use base or baseRef, not both");
+    if (own !== null && !isObjectId(own)) throw new HostError("bad_request", "base must be a full commit id");
+    if ((own !== null || ref !== null) && r !== "branch") throw new HostError("bad_request", "base goes with the branch range");
+    const mode: GitBaseMode = baseMode === undefined || baseMode === null || baseMode === "" ? "merge-base" : isGitBaseMode(baseMode) ? baseMode : (() => {
+      throw new HostError("bad_request", `unknown baseMode ${String(baseMode)}`);
+    })();
+    const dir = this.directory(workspaceId, worktree);
+    const name = typeof label === "string" && label.trim() ? label.trim().slice(0, 80) : own?.slice(0, 7);
+    const status = own
+      ? readStatus(dir).then((s): GitStatus => (s.repo ? { ...s, mergeBase: own, base: name ?? own } : s))
+      : ref
+        ? Promise.all([readStatus(dir), resolveCommit(dir, ref)]).then(async ([s, sha]): Promise<GitStatus> => {
+            if (!s.repo) return s;
+            const target = mode === "direct" || !s.head ? sha : await mergeBase(dir, sha, s.head);
+            return { ...s, mergeBase: target, base: ref, baseMode: mode };
+          })
+        : readStatus(dir);
+    // Avoid an unhandled rejection if `readChanges` finishes/rejects before awaiting `status`.
+    status.catch(() => undefined);
+    // The status and the listing's untracked scan run side by side (readChanges starts the scan before waiting).
+    return this.git(async () => readChanges(dir, r, status));
+  }
+
+  /** Local and remote branches of the repository, for switching the base branch in Git Review. */
+  async branches(workspaceId: Id, worktree?: string | null): Promise<GitBranches> {
+    const dir = this.directory(workspaceId, worktree);
+    return this.git(async () => {
+      try {
+        return await readBranches(dir);
+      } catch (err) {
+        const status = await readStatus(dir);
+        if (!status.repo) throw new HostError("bad_request", status.reason ?? "不是 git 仓库");
+        throw err;
+      }
+    });
+  }
+
+  /**
+   * One file's diff. With the list's `base` (and whether the file is untracked) it is a single git call; without
+   * them the status is read first (several calls).
+   */
+  async diff(
+    workspaceId: Id,
+    range: unknown,
+    path: unknown,
+    oldPath?: unknown,
+    known: { base?: unknown; untracked?: unknown; expectedRoot?: unknown } = {},
+    worktree?: string | null,
+  ): Promise<GitFileDiff> {
+    const r = this.range(range);
+    if (typeof path !== "string" || !path) throw new HostError("bad_request", "path is required");
+    if (known.base != null && known.base !== "" && !isObjectId(known.base)) throw new HostError("bad_request", "base must be a full commit id");
+    const untracked = known.untracked === "1" ? true : known.untracked === "0" ? false : undefined;
+    const dir = this.directory(workspaceId, worktree);
+    const expectedRoot = typeof known.expectedRoot === "string" && known.expectedRoot ? known.expectedRoot : null;
+    if (expectedRoot) {
+      const [actualReal, expectedReal] = await Promise.all([realpath(dir).catch(() => resolve(dir)), realpath(expectedRoot).catch(() => resolve(expectedRoot))]);
+      const same = process.platform === "win32" ? actualReal.toLowerCase() === expectedReal.toLowerCase() : actualReal === expectedReal;
+      if (!same) throw new HostError("conflict", "会话已切换到新的工作树，请刷新会话改动。");
+    }
+    return this.git(async () => {
+      const given = known.base;
+      let base = isObjectId(given) ? given : null;
+      if (!base) {
+        const status = await readStatus(dir);
+        if (!status.repo) throw new HostError("bad_request", status.reason ?? "不是 git 仓库");
+        base = rangeBase(r, status);
+      }
+      return readFileDiff(dir, r, base, path, typeof oldPath === "string" && oldPath ? oldPath : undefined, untracked);
+    });
+  }
+
+  /** HEAD's history, newest first (S13-B). */
+  async log(workspaceId: Id, limit?: unknown, worktree?: string | null): Promise<GitLog> {
+    const n = limit === undefined || limit === null || limit === "" ? GIT_LOG_MAX : Number(limit);
+    if (!Number.isInteger(n) || n < 1) throw new HostError("bad_request", "limit must be a positive whole number");
+    const dir = this.directory(workspaceId, worktree);
+    return this.git(async () => {
+      try {
+        return await readLog(dir, n);
+      } catch (err) {
+        // Only then the status: why there is no history (no git, not a repository).
+        const status = await readStatus(dir);
+        if (!status.repo) throw new HostError("bad_request", status.reason ?? "不是 git 仓库");
+        throw err;
+      }
+    });
+  }
+
+  /** One commit's changed files against its first parent (S13-B). */
+  async commit(workspaceId: Id, sha: unknown, base?: unknown, worktree?: string | null): Promise<GitCommitChanges> {
+    if (!isCommitRef(sha)) throw new HostError("bad_request", "sha must be 7 to 64 hex digits");
+    if (base !== undefined && base !== null && base !== "" && !isObjectId(base)) throw new HostError("bad_request", "base must be a full commit id");
+    const dir = this.directory(workspaceId, worktree);
+    return this.git(() => readCommit(dir, sha, typeof base === "string" && base ? base : undefined));
+  }
+  /**
+   * 外部打开 Review (2026-10-18): another tool (a harness, a script) asks the open Studio to show a project's changes.
+   * The project is found by its folder (registered when new) or its id. What to show:
+   * - nothing: the uncommitted changes (工作区), comments allowed;
+   * - `base`: the working tree against that ref (the 本分支 view with this base), comments allowed;
+   * - `commit`: that commit, read-only; with `base`, the commit against it;
+   * - `range` `A..B` (B against A) or `A...B` (B against where it left A), read-only.
+   * Refs are branch names, tags, `HEAD~2` or ids; they are resolved here, so the window gets full ids. `sessionId` is
+   * where 发回 sends the comments. The main window opens the review window when it receives the event.
+   */
+  async openReview(input: Partial<ReviewOpenRequest>, { background = false } = {}): Promise<ReviewOpenResult> {
+    if (!this.host.liveWindows) throw new HostError("conflict", "AMO Studio 的窗口没有打开：先启动 AMO Studio，再打开 Review");
+    const text = (v: unknown, name: string): string | undefined => {
+      if (v === undefined || v === null || v === "") return undefined;
+      if (typeof v !== "string" || !v.trim() || v.length > 1000 || /[\0\r\n]/.test(v)) throw new HostError("bad_request", `${name} must be a non-empty string without control characters`);
+      return v.trim();
+    };
+    const mode = input.mode ?? "changes";
+    if (mode !== "file" && mode !== "changes") throw new HostError("bad_request", "mode must be file or changes");
+    const file = text(input.file, "file");
+    if (mode === "file" && !file) throw new HostError("bad_request", "file mode requires file");
+    if (mode === "file" && (input.base || input.commit || input.range)) throw new HostError("bad_request", "file mode shows the current file, without base, commit or range");
+    for (const name of ["line", "endLine"] as const) {
+      const n = input[name];
+      if (n !== undefined && (!Number.isSafeInteger(n) || n < 1)) throw new HostError("bad_request", `${name} must be a positive whole number`);
+    }
+    if ((input.line !== undefined || input.endLine !== undefined) && mode !== "file") throw new HostError("bad_request", "line and endLine go with file mode");
+    if (input.endLine !== undefined && (input.line === undefined || input.endLine < input.line)) throw new HostError("bad_request", "endLine requires line and must be at least line");
+    const id = text(input.workspaceId, "workspaceId");
+    const folder = text(input.path, "path");
+    if (id && folder) throw new HostError("bad_request", "use path or workspaceId, not both");
+    if (!id && !folder) throw new HostError("bad_request", "path (the project's folder) or workspaceId is required");
+    let workspace = id ? this.requireWorkspace(id) : this.store.findWorkspaceByPath(resolve(folder!));
+    if (workspace?.archivedAt) throw new HostError("conflict", `这个文件夹是已归档的项目「${workspace.name}」，到 设置 → 数据管理 里恢复它`);
+    const dir = workspace?.path ?? resolve(folder!);
+    if (!workspace && !(await stat(dir).catch(() => null))?.isDirectory()) throw new HostError("bad_request", `not a directory: ${dir}`);
+
+    let commit = text(input.commit, "commit");
+    let base = text(input.base, "base");
+    let forked = false;
+    const range = text(input.range, "range");
+    if (range) {
+      if (commit || base) throw new HostError("bad_request", "range goes alone, without commit or base");
+      const m = /^(.+?)(\.\.\.?)(.+)$/.exec(range);
+      if (!m) throw new HostError("bad_request", "range is A..B or A...B");
+      [base, commit, forked] = [m[1]!, m[3]!, m[2] === "..."];
+    }
+    const sessionId = text(input.sessionId, "sessionId");
+    if (sessionId && !this.host.requireSession?.(sessionId)) throw new HostError("not_found", `session ${sessionId} not found`);
+    let relativeFile = file ? relative(dir, resolve(dir, file)).replace(/\\/g, "/") : undefined;
+    if (relativeFile !== undefined && (!relativeFile || relativeFile === ".." || relativeFile.startsWith("../") || isAbsolute(relativeFile))) {
+      throw new HostError("bad_request", "file must be inside the project folder");
+    }
+    if (mode === "file") {
+      const info = await stat(resolve(dir, relativeFile!)).catch(() => null);
+      if (!info) throw new HostError("not_found", `file ${file} not found`);
+      if (!info.isFile()) throw new HostError("bad_request", "file must be a file, not a folder");
+    }
+    const resolved = await this.git(async (): Promise<Omit<ReviewOpenTarget, "workspaceId">> => {
+      const head = commit ? await resolveCommit(dir, commit) : undefined;
+      let from = base ? await resolveCommit(dir, base) : undefined;
+      if (forked && from && head) from = await mergeBase(dir, from, head);
+      if (mode === "changes" && relativeFile) {
+        const status = head ? null : await readStatus(dir);
+        if (status && !status.repo) throw new HostError("bad_request", status.reason ?? "不是 git 仓库");
+        const changes = head ? await readCommit(dir, head, from) : await readChanges(dir, from ? "branch" : "working", from ? { ...status!, mergeBase: from } : status!);
+        const key = relativeFile.toLowerCase();
+        const hit = changes.files.find((f) => f.path.toLowerCase() === key) ?? changes.files.find((f) => f.oldPath?.toLowerCase() === key);
+        if (!hit) throw new HostError("not_found", changes.truncated ? "指定文件不在已列出的改动中（改动列表已截断）" : "指定文件在这个范围内没有改动；查看当前文件请用 mode=file");
+        relativeFile = hit.path;
+      }
+      return {
+        ...(sessionId ? { sessionId } : {}),
+        ...(head ? { commit: head } : {}),
+        ...(from ? { base: from, baseLabel: forked ? `${base} 的分叉点` : base! } : {}),
+        ...(relativeFile ? { file: relativeFile } : {}),
+        ...(input.mode ? { mode } : {}),
+        ...(input.line !== undefined ? { line: input.line } : {}),
+        ...(input.endLine !== undefined ? { endLine: input.endLine } : {}),
+      };
+    });
+    // A refused request must not leave a newly registered project behind.
+    workspace ??= this.store.findWorkspaceByPath(dir);
+    if (workspace?.archivedAt) throw new HostError("conflict", "这个项目已归档，请先恢复它");
+    const workspaceAdded = !workspace;
+    workspace ??= registerWorkspace(this.host, { path: dir });
+    const target: ReviewOpenTarget = { workspaceId: workspace.id, ...resolved, ...(background ? { background } : {}) };
+    this.publish({ type: "review.open", target, at: new Date().toISOString() });
+    return { target, workspaceAdded };
+  }
+
+
+  /** One file of a commit, against the base its listing gave (S13-B). */
+  async commitDiff(workspaceId: Id, sha: unknown, base: unknown, path: unknown, oldPath?: unknown, worktree?: string | null): Promise<GitFileDiff> {
+    if (!isObjectId(sha) || !isObjectId(base)) throw new HostError("bad_request", "sha and base must be full commit ids");
+    if (typeof path !== "string" || !path) throw new HostError("bad_request", "path is required");
+    const dir = this.directory(workspaceId, worktree);
+    return this.git(() => readCommitFileDiff(dir, base, sha, path, typeof oldPath === "string" && oldPath ? oldPath : undefined));
+  }
+
+  comments(workspaceId: Id, worktree?: string | null): GitReviewComment[] {
+    this.requireWorkspace(workspaceId);
+    const cwd = this.worktree(workspaceId, worktree);
+    return this.store.listReviewComments(workspaceId).filter((c) => c.worktree === cwd);
+  }
+
+  addComment(workspaceId: Id, input: NewGitReviewComment, worktree?: string | null): GitReviewComment {
+    this.requireWorkspace(workspaceId);
+    const cwd = this.worktree(workspaceId, worktree);
+    const comment = this.draftComment(workspaceId, input);
+    if (cwd) comment.worktree = cwd;
+    this.store.putReviewComment(comment);
+    return comment;
+  }
+
+  /**
+   * A new draft from what a window sent, checked, not kept anywhere yet: this computer's comments keep it in the store,
+   * a remote task's comments (远程 Reviewer, 2026-11-02) beside that task's copy.
+   */
+  draftComment(workspaceId: Id, input: NewGitReviewComment): GitReviewComment {
+    if (!input || typeof input !== "object") throw new HostError("bad_request", "a comment is an object");
+    const range = this.commentRange(input.range);
+    const path = typeof input.path === "string" ? input.path.trim() : "";
+    if (!path || path.length > 1000) throw new HostError("bad_request", "path is required");
+    if (input.side !== "new" && input.side !== "old") throw new HostError("bad_request", "side must be new or old");
+    // The viewer's 文件 mode (S14-A) shows the file as it is now: there is no old side.
+    if (range === "file" && input.side !== "new") throw new HostError("bad_request", "a file comment is on the new side");
+    const line = Number(input.line);
+    if (!Number.isInteger(line) || line < 1) throw new HostError("bad_request", "line must be a line number");
+    const note = this.note(input.note);
+    const passage = this.passage(input.passage, range);
+    const at = new Date().toISOString();
+    const comment: GitReviewComment = {
+      id: newId("rc"),
+      workspaceId,
+      range,
+      path,
+      side: input.side,
+      line,
+      lineText: typeof input.lineText === "string" ? input.lineText.slice(0, LINE_TEXT_MAX) : "",
+      note,
+      state: "draft",
+      sessionId: null,
+      createdAt: at,
+      updatedAt: at,
+      sentAt: null,
+      ...(passage ? { passage } : {}),
+    };
+    return comment;
+  }
+
+  updateComment(id: Id, note: unknown): GitReviewComment {
+    const next = this.editedComment(this.requireComment(id), note);
+    this.store.putReviewComment(next);
+    return next;
+  }
+
+  /** A draft with its note changed (409 once sent), not kept yet. */
+  editedComment(current: GitReviewComment, note: unknown): GitReviewComment {
+    if (current.state === "sent") throw new HostError("conflict", "sent comments cannot be edited");
+    return { ...current, note: this.note(note), updatedAt: new Date().toISOString() };
+  }
+
+  deleteComment(id: Id): void {
+    this.requireComment(id);
+    this.store.deleteReviewComment(id);
+  }
+
+  /**
+   * 复制注释 (2026-10-23): the drafts as the text a session got before, for the person to copy; they leave the drafts
+   * (marked sent, to no session). Picking a session to send them to added nothing.
+   */
+  copy(workspaceId: Id, ids?: unknown, worktree?: string | null): { text: string; sent: GitReviewComment[] } {
+    const ws = this.requireWorkspace(workspaceId);
+    if (ids !== undefined && !(Array.isArray(ids) && ids.every((x) => typeof x === "string"))) throw new HostError("bad_request", "ids must be a list of comment ids");
+    const wanted = ids ? new Set(ids as string[]) : null;
+    const drafts = sortComments(this.comments(workspaceId, worktree).filter((c) => c.state === "draft" && (!wanted || wanted.has(c.id))));
+    if (!drafts.length) throw new HostError("bad_request", "no comments to copy");
+    const text = composeGitReviewMessage(drafts, ws.name);
+    const at = new Date().toISOString();
+    const sent = drafts.map((c) => {
+      const next: GitReviewComment = { ...c, state: "sent", sessionId: null, sentAt: at, updatedAt: at };
+      this.store.putReviewComment(next);
+      return next;
+    });
+    return { text, sent };
+  }
+
+  private range(v: unknown): GitRange {
+    if (v === undefined || v === null || v === "") return "working";
+    if (!isGitRange(v)) throw new HostError("bad_request", `unknown range ${String(v)}`);
+    return v;
+  }
+
+  /** A comment's range: a Git Review range, or `file` (the viewer's 文件 mode, S14-A). */
+  private commentRange(v: unknown): GitCommentRange {
+    return v === "file" ? "file" : this.range(v);
+  }
+
+  /** 渲染批注 (2026-10-28): a passage of the file as shown rendered, only in the viewer's 文件 mode. */
+  private passage(v: unknown, range: GitCommentRange): GitCommentPassage | undefined {
+    if (v === undefined || v === null) return undefined;
+    if (range !== "file" || typeof v !== "object") throw new HostError("bad_request", "a passage is on a file in the viewer");
+    const p = v as Record<string, unknown>;
+    const text = (x: unknown, max: number) => (typeof x === "string" ? x.slice(0, max) : "");
+    const quote = text(p.quote, LINE_TEXT_MAX).trim();
+    const point = this.point(p.point);
+    // A place on the page may have no words near it (a picture, an empty box).
+    if (!quote && !point) throw new HostError("bad_request", "a passage needs its words");
+    const source = text(p.source, 1000).trim();
+    return { quote, prefix: text(p.prefix, PASSAGE_CONTEXT * 2), suffix: text(p.suffix, PASSAGE_CONTEXT * 2), ...(source ? { source } : {}), ...(point ? { point } : {}) };
+  }
+
+  /** 位置批注 (2026-10-28): a place on an HTML page — the element and the point inside its box. */
+  private point(v: unknown): GitCommentPoint | undefined {
+    if (v === undefined || v === null) return undefined;
+    if (typeof v !== "object") throw new HostError("bad_request", "a point is an object");
+    const p = v as Record<string, unknown>;
+    const text = (x: unknown, max: number) => (typeof x === "string" ? x.slice(0, max).trim() : "");
+    const where = text(p.where, 300);
+    const path = text(p.path, 2000);
+    if (!where || !path) throw new HostError("bad_request", "a point needs where it is and its element's path");
+    const frac = (x: unknown) => (typeof x === "number" && Number.isFinite(x) ? Math.min(1, Math.max(0, x)) : 0.5);
+    const id = text(p.id, 200);
+    return { where, path, ...(id ? { id } : {}), text: text(p.text, 80), x: frac(p.x), y: frac(p.y) };
+  }
+
+  private note(v: unknown): string {
+    const note = typeof v === "string" ? v.trim() : "";
+    if (!note) throw new HostError("bad_request", "note is required");
+    if (note.length > NOTE_MAX) throw new HostError("bad_request", `note is limited to ${NOTE_MAX} characters`);
+    return note;
+  }
+
+  private requireComment(id: Id): GitReviewComment {
+    const c = this.store.getReviewComment(id);
+    if (!c) throw new HostError("not_found", `review comment ${id} not found`);
+    return c;
+  }
+
+  /** git failures as Host errors: a bad request for paths, a runtime error otherwise. */
+  protected async git<T>(fn: () => Promise<T>): Promise<T> {
+    try {
+      return await fn();
+    } catch (err) {
+      if (err instanceof HostError) throw err;
+      if (err instanceof GitError) {
+        if (err.kind === "failed" && / not found$/.test(err.message)) throw new HostError("not_found", err.message);
+        throw new HostError(err.kind === "failed" && /path|bad commit|full commit/.test(err.message) ? "bad_request" : "runtime_error", err.message);
+      }
+      if ((err as NodeJS.ErrnoException).code === "ENOENT") throw new HostError("not_found", "file not found");
+      throw new HostError("runtime_error", (err as Error).message ?? String(err));
+    }
+  }
+}

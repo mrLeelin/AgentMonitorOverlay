@@ -1,12 +1,12 @@
 import { execFileSync } from "node:child_process";
-import { expect, test } from "@playwright/test";
+import { expect, test, type Route, type WebSocketRoute } from "@playwright/test";
 import { createServer } from "node:http";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { gorillaBoardSource, planeTicketChatId, type GorillaChatPolicy, type GorillaChatStatus, type PlaneBotJob, type Session, type Task, type Workspace } from "@amo-studio/protocol";
 import { listenInStudioRange } from "@amo-studio/testkit";
-import { launchStudio, screenshot, studioRoot } from "../support/studio.js";
-import { items, snapshot, submitMessage } from "../support/bot-lead-local.js";
+import { launchStudio, screenshot, studioRoot, type Studio } from "../support/studio.js";
+import { holdRequest, items, snapshot, submitMessage } from "../support/bot-lead-local.js";
 
 function initGitWorkspace(dir: string) {
   const run = (...args: string[]) => execFileSync("git", ["-C", dir, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgsign=false", ...args], { windowsHide: true, stdio: "ignore" });
@@ -271,6 +271,86 @@ test("猩球平台页未登录时全量拦截，登录后集中显示团队任�
   }
 });
 
+test("旧连接回调晚到不影响新设置入口，当前连接成功只回调一次", async () => {
+  const auth = createServer((req, res) => {
+    if (req.url?.startsWith("/ai/api/board/me")) res.writeHead(200, { "content-type": "application/json" }).end('{"visible":true}');
+    else res.writeHead(404).end();
+  });
+  const port = await listenInStudioRange(auth);
+  const studio = await launchStudio({ env: { AMO_STUDIO_TEST_GORILLA_ORIGIN: `http://127.0.0.1:${port}` } }).catch(error => { auth.close(); throw error; });
+  try {
+    const { page } = studio;
+    const headers = { "access-control-allow-origin": "*" };
+    await page.route("**/api/team-board/gorilla/status", route => route.fulfill({ headers, json: { robot: null, projects: [], error: "" } }));
+    const path = "/api/team-board/gorilla/connect";
+    const held = holdRequest(page, path);
+    await held.installed;
+    const calls = await page.evaluateHandle(() => [] as string[]);
+    const open = async (name: string) => {
+      await page.evaluate(({ log, name }) => {
+        window.dispatchEvent(new CustomEvent("amo:open-gorilla-settings", { detail: {
+          section: "board", onCancel: () => log.push(name + "取消"), onConnected: () => log.push(name + "连接"),
+        } }));
+      }, { log: calls, name });
+      const dialog = page.getByRole("dialog", { name: "设置", exact: true });
+      await dialog.getByLabel("机器人钥匙").fill("gbk_fixture_settings_0123456789");
+      await dialog.getByRole("button", { name: "连接机器人", exact: true }).click();
+    };
+    await open("旧页面");
+    const previous = await held.arrived;
+    await page.evaluate(() => window.dispatchEvent(new CustomEvent("amo:open-settings", { detail: "features" })));
+    await expect(page.getByRole("heading", { name: "功能开关" })).toBeVisible();
+    const json = { robot: { id: "rb_test", name: "设置连接演练" }, projects: [], error: "" };
+    const read = page.waitForResponse(response => response.url().endsWith(path) && response.ok());
+    await previous.fulfill({ headers, json });
+    await (await read).finished();
+    await expect(page.getByTestId("shell-help")).toBeAttached();
+    expect(await calls.jsonValue()).toEqual(["旧页面取消"]);
+    await page.route("**" + path, route => route.fulfill({ headers, json }));
+    await open("新页面");
+    await expect(page.getByRole("dialog", { name: "设置", exact: true })).toBeHidden();
+    expect(await calls.jsonValue()).toEqual(["旧页面取消", "新页面连接"]);
+    await calls.dispose();
+  } finally {
+    await studio.close();
+    auth.close();
+  }
+});
+
+// Rotate only the isolated window's discovery result. Hold settings and the current link
+// independently, forwarding other reads to the same throwaway Host.
+async function rotatePreviewHost({ page, app, api }: Studio, endpoint: string, taskId: string, sockets: WebSocketRoute[]) {
+  const path = `/api/team-board/local/${taskId}/reference`;
+  const headers = { "access-control-allow-origin": "*" };
+  const held: Route[] = [];
+  await page.route(`${endpoint}/api/**`, async route => {
+    const req = route.request();
+    const url = new URL(req.url());
+    if (req.method() !== "GET") return route.fulfill({ headers, status: 405 });
+    if (url.pathname === "/api/settings" || url.pathname === path) { held.push(route); return; }
+    return api("GET", url.pathname + url.search).then(
+      json => route.fulfill({ headers, json }),
+      () => route.fulfill({ headers, status: 503 }),
+    );
+  });
+  await app.evaluate(({ ipcMain }, url) => {
+    if (process.env.AMO_STUDIO_TEST !== "1") throw new Error("需要隔离测试进程");
+    ipcMain.removeHandler("amo:host");
+    ipcMain.handle("amo:host", () => ({ url, token: "rotated-fixture" }));
+  }, endpoint);
+  const reconnect = async () => {
+    const count = sockets.length;
+    await sockets[count - 1]!.close();
+    await expect.poll(() => sockets.length, { timeout: 10_000 }).toBe(count + 1);
+  };
+  const nextRead = async (name: string) => {
+    const index = () => held.findIndex(route => new URL(route.request().url()).pathname === name);
+    await expect.poll(index).toBeGreaterThanOrEqual(0);
+    return held.splice(index(), 1)[0]!;
+  };
+  return { path, headers, reconnect, nextRead };
+}
+
 test("看板卡片和任务顶栏共用居中的猩球原单窗口，移动缩放和关闭后保留原页面", async () => {
   const cards = [
     { projectId: "pj_alphatest", itemId: "cd_firstcard", key: "#28", title: "核对任务说明", description: "确认首次登录流程" },
@@ -293,17 +373,24 @@ test("看板卡片和任务顶栏共用居中的猩球原单窗口，移动缩�
         </aside></div></div></body></html>`);
   });
   const port = await listenInStudioRange(fixture);
-  const studio = await launchStudio({ env: { AMO_STUDIO_TEST_GORILLA_ORIGIN: `http://127.0.0.1:${port}` } });
+  const studio = await launchStudio({ dsh: true, env: { AMO_STUDIO_TEST_GORILLA_ORIGIN: `http://127.0.0.1:${port}` } });
   try {
     const { page, app } = studio;
     await studio.api("PUT", "/api/settings", { teamTasksEnabled: true });
     const workspace = await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("GorillaPreview") });
+    const sockets: WebSocketRoute[] = [];
+    await page.routeWebSocket(/\/api\/events\?/, ws => {
+      sockets.push(ws);
+      if (new URL(ws.url()).port !== String(port)) ws.connectToServer();
+    });
+    await page.reload();
+    await expect.poll(() => sockets.length).toBe(1);
     const button = page.getByTestId("session-gorilla-link");
     const preview = page.getByRole("dialog", { name: /猩球原单/ });
     for (const [index, card] of cards.entries()) {
       const { itemId, ...input } = card;
       const { taskId } = await studio.api<{ taskId: string }>("POST", `/api/team-board/gorilla/cards/${itemId}/todo`, { ...input, workspaceId: workspace.id });
-      const session = index ? await studio.api<Session>("POST", `/api/tasks/${taskId}/sessions`, { profileId: "codex-mock" }) : null;
+      const session = index ? await studio.api<Session>("POST", `/api/tasks/${taskId}/sessions`, { profileId: "dsh-mock" }) : null;
       if (index) await page.getByTestId("scope-ws-GorillaPreview").click();
       const checkWindow = async () => {
         if (auth === 401) await preview.getByRole("button", { name: "登录猩球办公" }).click();
@@ -347,20 +434,40 @@ test("看板卡片和任务顶栏共用居中的猩球原单窗口，移动缩�
       await expect(preview).toHaveCount(0);
       await expect.poll(() => fromBoard.child.isClosed()).toBe(true);
       await expect(chip).toBeVisible();
+      const reads: string[] = [];
+      page.on("request", request => {
+        if (request.method() === "GET" && new URL(request.url()).pathname === `/api/team-board/local/${taskId}/reference`) reads.push(request.method());
+      });
       await localCard.locator(".card-title").click();
       await expect(button).toHaveText(`猩球 ${card.key}`);
+      await expect(button).toHaveAttribute("title", `打开猩球原单 ${card.key} ${card.title}`);
+      await expect(button).toHaveAttribute("aria-expanded", "false");
+      await expect(button.locator("svg.lucide-app-window")).toHaveCount(1);
+      await page.getByTestId("sidebar-activity").click();
+      const summary = page.locator(".tb-source-summary");
+      await expect(summary).toHaveText(`${card.key} · ${card.title}`);
+      await expect(summary).toHaveAttribute("title", card.title);
+      expect(reads).toEqual(["GET"]);
+      await expect(page.getByText("正在读取这个模型的选项…", { exact: true })).toHaveCount(0);
+      await screenshot(app, "studio", `work-order-source-${index + 1}`, page);
       const composer = page.getByRole("textbox", { name: "输入消息" });
       if (session) {
         await expect(page.getByTestId("session-id")).toHaveAttribute("data-id", session.id);
         await composer.fill("还没发出的草稿");
         await page.getByTestId("sidebar-collapse").click();
-      } else await page.getByTestId("sidebar-activity").click();
+      }
       const open = async () => {
         const infoButton = page.getByRole("button", { name: "任务信息", exact: true });
         if (await infoButton.isVisible()) {
           await infoButton.click();
-          await page.getByRole("button", { name: `猩球原单 猩球 ${card.key}` }).click();
-        } else await button.click();
+          const compact = page.getByRole("button", { name: `猩球原单 猩球 ${card.key}` });
+          await expect(compact.locator("svg.lucide-app-window")).toBeVisible();
+          await expect(compact).toHaveAttribute("title", `打开猩球原单 ${card.key} ${card.title}`);
+          await compact.click();
+        } else {
+          await expect(button.locator("svg.lucide-app-window")).toBeVisible();
+          await button.click();
+        }
         const opened = await checkWindow();
         await expect(button).toHaveAttribute("aria-expanded", "true");
         await expect(page.locator(".taskpage")).toBeVisible();
@@ -372,6 +479,15 @@ test("看板卡片和任务顶栏共用居中的猩球原单窗口，移动缩�
       };
       const { child, win, info } = await open();
       await child.getByRole("textbox", { name: "评论" }).fill("保留未提交内容");
+      if (!session) {
+        const readAgain = page.waitForResponse(res => new URL(res.url()).pathname === `/api/team-board/local/${taskId}/reference` && res.ok());
+        await sockets[0]!.close();
+        await expect.poll(() => sockets.length, { timeout: 10_000 }).toBe(2);
+        await readAgain;
+        await expect(button).toHaveAttribute("aria-expanded", "true");
+        await expect(child.getByRole("textbox", { name: "评论" })).toHaveValue("保留未提交内容");
+        expect(reads).toEqual(["GET", "GET"]);
+      }
       await win.evaluate(w => {
         const { x, y } = w.getContentBounds();
         w.setContentBounds({ x: x + 60, y: y - 40, width: 540, height: 590 });
@@ -387,6 +503,7 @@ test("看板卡片和任务顶栏共用居中的猩球原单窗口，移动缩�
       await expect(child.getByRole("textbox", { name: "评论" })).toHaveValue("保留未提交内容");
       await child.getByRole("button", { name: "关闭" }).click().catch(error => { if (!child.isClosed()) throw error; });
       await expect(preview).toHaveCount(0);
+      await expect(button).toHaveAttribute("aria-expanded", "false");
       if (session) await expect(page.getByTestId("sidebar-expand")).toBeVisible();
       else await expect(page.getByTestId("sidebar-activity")).toHaveAttribute("aria-pressed", "true");
       revision++;
@@ -395,6 +512,57 @@ test("看板卡片和任务顶栏共用居中的猩球原单窗口，移动缩�
       else await reopened.child.keyboard.press("Escape").catch(error => { if (!reopened.child.isClosed()) throw error; });
       await expect(preview).toHaveCount(0);
       await expect.poll(() => reopened.child.isClosed()).toBe(true);
+      await expect(button).toHaveAttribute("aria-expanded", "false");
+      if (!session) {
+        const active = await open();
+        await studio.api("PUT", "/api/settings", { teamTasksEnabled: false });
+        await expect(button).toHaveCount(0);
+        await expect(summary).toHaveCount(0);
+        await expect.poll(() => active.child.isClosed()).toBe(true);
+        await studio.api("PUT", "/api/settings", { teamTasksEnabled: true });
+        await expect(button).toHaveAttribute("aria-expanded", "false");
+        await expect(summary).toHaveText(`${card.key} · ${card.title}`);
+        await expect(preview).toHaveCount(0);
+        await page.getByRole("button", { name: "移除链接", exact: true }).click();
+        await expect(button).toHaveCount(0);
+        await expect(summary).toHaveCount(0);
+        const removed = page.locator(".toast").filter({ hasText: "原单链接已移除。" });
+        await removed.getByRole("button", { name: "关闭提示" }).click();
+        await expect(removed).toHaveCount(0);
+      } else {
+        const active = await open();
+        const comment = active.child.getByRole("textbox", { name: "评论" });
+        await comment.fill("换端口后保留评论");
+        await expect(comment).toHaveValue("换端口后保留评论");
+        const taskElement = await page.locator(".taskpage").elementHandle();
+        const { path, headers, reconnect, nextRead } = await rotatePreviewHost(studio, `http://127.0.0.1:${port}`, taskId, sockets);
+        await reconnect();
+        const settingsRead = await nextRead("/api/settings");
+        await expect(button).toHaveCount(0);
+        await expect(page.getByTestId("session-id")).toHaveAttribute("data-id", session.id);
+        expect(await taskElement!.evaluate(el => el.isConnected)).toBe(true);
+        await expect(preview).toHaveCount(1);
+        expect(active.child.isClosed()).toBe(false);
+        await expect(comment).toHaveValue("换端口后保留评论");
+        await settingsRead.fulfill({ headers, json: await studio.api("GET", "/api/settings") });
+        const referenceRead = await nextRead(path);
+        await expect(comment).toHaveValue("换端口后保留评论");
+        await referenceRead.fulfill({ headers, status: 503 });
+        await expect(comment).toHaveValue("换端口后保留评论");
+        await reconnect();
+        await (await nextRead("/api/settings")).fulfill({ headers, json: await studio.api("GET", "/api/settings") });
+        await (await nextRead(path)).fulfill({ headers, json: await studio.api("GET", path) });
+        await expect(button).toHaveAttribute("aria-expanded", "true");
+        await expect(button).toHaveText(`猩球 ${card.key}`);
+        await expect(comment).toHaveValue("换端口后保留评论");
+        await expect(composer).toHaveText("还没发出的草稿");
+        await reconnect();
+        await (await nextRead("/api/settings")).fulfill({ headers, json: await studio.api("GET", "/api/settings") });
+        await (await nextRead(path)).fulfill({ headers, json: null });
+        await expect.poll(() => active.child.isClosed()).toBe(true);
+        await expect(button).toHaveCount(0);
+        await expect(preview).toHaveCount(0);
+      }
       auth = 503;
     }
   } finally {

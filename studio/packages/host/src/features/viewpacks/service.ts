@@ -1,7 +1,7 @@
 import { MAX_VIEW_ITEMS, VIEW_KINDS, VIEW_MERGE_MS, viewItemLabel, type GitFileDiff, type Id, type ViewItem, type ViewItemInput, type ViewOpenResult, type ViewPack } from "@amo-studio/protocol";
 import { newId } from "../../store/store.js";
 import { HostError } from "../../core/shared.js";
-import { Feature } from "../../core/feature.js";
+import { WorkspaceFeature } from "../../core/feature.js";
 import { VIEW_KIND_MODULES } from "./kinds/index.js";
 import { kindContext, optionalText, type ViewKindModule } from "./kinds/kind.js";
 
@@ -11,7 +11,7 @@ import { kindContext, optionalText, type ViewKindModule } from "./kinds/kind.js"
  * sending again within a few seconds adds to the pack it just sent — an agent opening a then b gets one window with
  * both, not b over a.
  */
-export class ViewPacksFeature extends Feature {
+export class ViewPacksFeature extends WorkspaceFeature {
   get(id: Id): ViewPack {
     const pack = this.store.getViewPack(id);
     if (!pack) throw new HostError("not_found", `查看包 ${id} not found`);
@@ -33,7 +33,7 @@ export class ViewPacksFeature extends Feature {
     // 远程 Reviewer (2026-11-02): a turn a paired device started shows there — no window here is needed then.
     if (!this.host.liveWindows) throw new HostError("conflict", "AMO Studio 的窗口没有打开：先启动 AMO Studio，再给人看");
     const sessionId = from.sessionId ?? (typeof body.sessionId === "string" && body.sessionId ? body.sessionId : null);
-    const session = sessionId ? this.store.getSession(sessionId) : undefined;
+    const session = sessionId ? this.host.requireSession?.(sessionId) : undefined;
     if (sessionId && !session) throw new HostError("not_found", `session ${sessionId} not found`);
     const workspaceId = typeof body.workspaceId === "string" && body.workspaceId ? body.workspaceId : session?.workspaceId;
     if (!workspaceId) throw new HostError("bad_request", "workspaceId is required (a project from project_context)");

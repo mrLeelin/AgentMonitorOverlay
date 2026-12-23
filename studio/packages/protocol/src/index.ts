@@ -1,4 +1,5 @@
 export * from "./entities.js";
+export * from "./runtime-capabilities.js";
 export * from "./lead-policy.js";
 export * from "./execution-plan.js";
 export * from "./script-targets.js";
@@ -11,7 +12,6 @@ export * from "./gorilla.js";
 export * from "./shared-context.js";
 export * from "./canvas-relations.js";
 export * from "./session-tree.js";
-export * from "./examples.js";
 export * from "./api.js";
 export * from "./resource-queue.js";
 export * from "./topic-memory.js";

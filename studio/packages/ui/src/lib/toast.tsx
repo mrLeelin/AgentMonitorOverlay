@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 
 // Short notices ("已把留言转进对话。", errors of an action) for every window: they float at the top centre over the page,
 // never push it down, and go away by themselves (errors stay longer; hovering keeps one). One <Toaster /> per window.
 
 export interface ToastInput {
   text: string;
+  icon?: ReactNode;
   error?: boolean;
   /** A command to show under the text (copyable). */
   command?: string;
@@ -83,7 +84,7 @@ function ToastView({ toast, newest }: { toast: ToastItem; newest: boolean }) {
       onMouseEnter={stop}
       onMouseLeave={start}
     >
-      <span>{toast.text}</span>
+      {toast.icon ? <span className="toast-with-icon">{toast.icon}<span>{toast.text}</span></span> : <span>{toast.text}</span>}
       {toast.command && <code>{toast.command}</code>}
       {toast.action && (
         <button

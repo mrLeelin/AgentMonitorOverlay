@@ -37,10 +37,11 @@ import { TopicMemoryFeature } from "./features/topicmemory/service.js";
 import { TopicDocsFeature } from "./features/topicdocs/service.js";
 import { CanvasReviewFeature } from "./features/canvasreview/service.js";
 import { TaskPlansFeature } from "./features/taskplans/service.js";
+import { assertPlayModeEntry, assertPlayModeScope, pendingRunNotice } from "./features/unity/delivery.js";
 import { independentChanges } from "./features/teamtasks/plane-unity-layout.js";
 import { registerGuide } from "./core/verification-guides.js";
 import { UnityEditorSlots } from "./features/unity/editmode/unity-editor-slot.js";
-import { unitySnapshotInputs } from "./features/unity/editmode/unity-project.js";
+import { unitySnapshotInputs } from "./features/unity/project.js";
 import { testTreeSnapshot, testTreeVersion } from "./features/taskplans/worktrees.js";
 import { checkManualLeadWrite, reserveAutomaticLeadWrite } from "./features/tasks/lead-patch-scope.js";
 import { RelaysFeature } from "./features/relays/service.js";
@@ -65,7 +66,8 @@ import { DevicesFeature } from "./features/devices/service.js";
 import { ArchivedRuntime } from "./runtime/archived.js";
 import { RuntimeRouter } from "./runtime/runtime.js";
 import { DispatchTiming } from "./core/dispatch-timing.js";
-import type { Feature, FeatureName } from "./core/feature.js";
+import type { FeatureName, WorkspaceFeature } from "./core/feature.js";
+import { requireWorkspace, requireLiveWorkspace } from "./core/workspaces.js";
 import type { businessServices } from "./restart-signature.js";
 import { HostError, TEAM_TASKS_ENABLED_KEY, type HostServiceEvents } from "./core/shared.js";
 
@@ -117,7 +119,10 @@ export class HostService extends EventEmitter<HostServiceEvents> {
   readonly topicMemory: TopicMemoryFeature = new TopicMemoryFeature(this);
   get topicDocs(): TopicDocsFeature { return this.business.topicDocs; }
   readonly taskPlans: TaskPlansFeature = new TaskPlansFeature(this);
-  readonly orchestration: OrchestrationFeature = new OrchestrationFeature(this);
+  readonly orchestration: OrchestrationFeature = new OrchestrationFeature(this, {
+    assertEntry: assertPlayModeEntry, assertScope: assertPlayModeScope, pendingRunNotice, independent: independentChanges,
+    assertFinal: (id, result) => this.teamTasks.planeBots.assertSharedUnityAcceptance(id, result),
+  });
   readonly sharedContext: SharedContextFeature = new SharedContextFeature(this);
   readonly relays: RelaysFeature = new RelaysFeature(this);
   readonly chatFiles: ChatFilesFeature = new ChatFilesFeature(this);
@@ -332,8 +337,6 @@ export class HostService extends EventEmitter<HostServiceEvents> {
     this.orchestration.assertPlaneEvidence = (worktrees, exact) => this.taskPlans.worktrees.assertPlaneEvidence(worktrees, exact);
     this.orchestration.captureSharedPlaneDelivery = (row) => this.taskPlans.worktrees.captureSharedDelivery(row);
     this.orchestration.assertLeadTreeEvidence = (task, worktrees) => this.taskPlans.worktrees.assertLeadTreeEvidence(task, worktrees);
-    this.orchestration.independentVerification = independentChanges;
-    this.orchestration.assertSharedUnityAcceptance = (taskId, result) => this.teamTasks.planeBots.assertSharedUnityAcceptance(taskId, result);
     this.orchestration.queuePlaneReturn = (taskId, resultId) => this.teamTasks.planeBots.queueEngineeringReturn(taskId, resultId);
     this.orchestration.receivedBotReply = (sessionId, requestId) => this.bots.receivedReply(sessionId, requestId);
     this.orchestration.lessonsAccepted = (task, result) => this.bots.acceptedLessons(task, result);
@@ -435,16 +438,11 @@ export class HostService extends EventEmitter<HostServiceEvents> {
   }
 
   requireWorkspace(id: Id): Workspace {
-    const ws = this.store.getWorkspace(id);
-    if (!ws) throw new HostError("not_found", `workspace ${id} not found`);
-    return ws;
+    return requireWorkspace(this.store, id);
   }
 
-  /** A project new work can go to: not archived. */
   requireLiveWorkspace(id: Id): Workspace {
-    const ws = this.requireWorkspace(id);
-    if (ws.archivedAt) throw new HostError("read_only", `project ${ws.name} is archived`);
-    return ws;
+    return requireLiveWorkspace(this.store, id);
   }
 
   requireTask(id: Id): Task {
@@ -520,7 +518,7 @@ export class HostService extends EventEmitter<HostServiceEvents> {
 }
 
 // FeatureName (core/feature.ts) names exactly the features above: a new one must be added there so others can declare it.
-type FeatureFields = { [K in keyof HostService]-?: HostService[K] extends Feature<never> ? K : never }[keyof HostService];
+type FeatureFields = { [K in keyof HostService]-?: HostService[K] extends WorkspaceFeature ? K : never }[keyof HostService];
 type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
 const featureNamesListed: Same<FeatureFields, FeatureName> = true;
 void featureNamesListed;

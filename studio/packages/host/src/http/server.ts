@@ -1,5 +1,5 @@
 import { finished } from "node:stream/promises";
-import type { HostEvent } from "@amo-studio/protocol";
+import { eventFeed } from "./event-feed.js";
 import type { HostService } from "../service.js";
 import { handleMcpRequest } from "../mcp/amo-mcp.js";
 import { FEATURES } from "../features/index.js";
@@ -88,8 +88,6 @@ export function runtimeApi(options: HostServerOptions, hostPid: () => number) {
       : []),
   ];
 
-  const listeners = new Set<(event: HostEvent) => void>();
-  const broadcast = (event: HostEvent) => timeSync("broadcast", () => { for (const listener of listeners) listener(event); });
   return {
     routes: [...routes, ...FEATURES.flatMap((f) => f.routes(service))],
     core: routes,
@@ -101,25 +99,7 @@ export function runtimeApi(options: HostServerOptions, hostPid: () => number) {
     stopWhenIdle: () => stop(0, false),
     log: (line) => service.log(line),
     devUiDir: () => service.config.devUiDir(),
-    subscribe(since, emit) {
-      // One synchronous cut between durable backlog and live delivery, even if the desktop
-      // was absent when an item finished. Streaming text is in the session items snapshot.
-      let cursor = since;
-      for (;;) {
-        const batch = service.store.listEvents(cursor, 1000);
-        for (const event of batch) emit(event);
-        if (batch.length < 1000) break;
-        cursor = batch.at(-1)!.seq;
-      }
-      if (!listeners.size) service.on("event", broadcast);
-      listeners.add(emit);
-      service.liveWindows++;
-      return () => {
-        if (!listeners.delete(emit)) return;
-        service.liveWindows--;
-        if (!listeners.size) service.off("event", broadcast);
-      };
-    },
+    subscribe: eventFeed(service),
     async mcp(req, res, body) {
       if (shuttingDown || fenced) throw new HostError("conflict", "后台正在关闭，请在重启完成后重试。");
       writes++;

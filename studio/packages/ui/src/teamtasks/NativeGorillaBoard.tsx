@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { gorillaBoardSource, type GorillaCardBinding, type GorillaCardSelection, type ModelProfile, type Topic, type Workspace } from "@amo-studio/protocol";
+import { GORILLA_GUIDE_URL, gorillaBoardSource, type GorillaCardBinding, type GorillaCardSelection, type ModelProfile, type Topic, type Workspace } from "@amo-studio/protocol";
 import type { Scope } from "../board/Board.js";
 import { call, type HostLink, type TeamBoardRegion } from "../host/client.js";
 import { openGorillaSettings } from "../platforms/gorilla/navigation.js";
@@ -87,7 +87,7 @@ export function NativeGorillaBoard({ link, scope, workspaces, topics, profiles, 
   }, [api, check]);
 
   useEffect(() => api?.onSignInClosed(() => { setOpeningLogin(false); setCheck((n) => n + 1); }), [api]);
-  useEffect(() => api?.onHelp(() => { void window.amo?.openExternal?.("https://workbench.dxx.cn/ai/api/board/files/BOARD.md").catch(() => undefined); }), [api]);
+  useEffect(() => api?.onHelp(() => { void window.amo?.openExternal?.(GORILLA_GUIDE_URL).catch(() => undefined); }), [api]);
   useEffect(() => api?.onCardDispatch((reported, card, action) => {
     if (reported !== id) return;
     const seq = ++dispatchSeq.current;

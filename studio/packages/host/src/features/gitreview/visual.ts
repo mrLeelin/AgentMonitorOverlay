@@ -15,7 +15,10 @@ function pixel(value: unknown, min = 0) {
   return value;
 }
 
-function validate(host: FeatureHost<"attachments" | "orchestration" | "sessions">, raw: unknown, previous: ReviewBoard) {
+export type BoardHost = Pick<FeatureHost<"attachments">, "store" | "attachments">
+  & Partial<Pick<FeatureHost<"orchestration">, "orchestration">>;
+
+function validate(host: BoardHost, raw: unknown, previous: ReviewBoard) {
   const input = obj(raw);
   if (!Array.isArray(input.images) || !Array.isArray(input.regions) || input.images.length > 60 || input.regions.length > 200) throw conflict("一个审阅最多支持 60 张图和 200 条批注。");
   const images: ReviewImage[] = input.images.map(value => {
@@ -55,8 +58,9 @@ function validate(host: FeatureHost<"attachments" | "orchestration" | "sessions"
   return { images, regions, base, candidate };
 }
 
-export function visualBoard(host: FeatureHost<"attachments" | "orchestration" | "sessions">, workspaceId: string, raw: Record<string, unknown>): ReviewBoardState {
+export function visualBoard(host: BoardHost, workspaceId: string, raw: Record<string, unknown>): ReviewBoardState {
   const workspace = host.store.getWorkspace(workspaceId);
+  if (raw.taskId && !host.orchestration) throw conflict("独立 Reviewer 只支持项目本地批注。");
   const task = raw.taskId ? host.store.getTask(id(raw.taskId)) : undefined;
   if (!workspace || workspace.archivedAt || raw.taskId && (!task || task.workspaceId !== workspaceId || task.archivedAt || task.remote || task.botId ||
       task.topicId && host.store.getTopic(task.topicId)?.archivedAt)) throw conflict("项目或来源任务已不可用。");
@@ -72,8 +76,8 @@ export function visualBoard(host: FeatureHost<"attachments" | "orchestration" | 
     host.store.setKv(key, body);
     revision = hash(body);
   }
-  const latest = task && host.orchestration.results(task.id).at(-1);
-  const pending = task && latest?.state === "submitted" && host.orchestration.visualReviewTarget(task) ? latest.id : undefined;
+  const latest = task && host.orchestration?.results(task.id).at(-1);
+  const pending = task && latest?.state === "submitted" && host.orchestration?.visualReviewTarget(task) ? latest.id : undefined;
   return { title: task?.title ?? workspace.name, board, revision, pending };
 }
 

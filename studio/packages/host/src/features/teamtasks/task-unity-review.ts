@@ -6,7 +6,7 @@ import { isPlaneBotWorker, planeManagedScope, planeSelfTestOwner } from "../../s
 import type { Store } from "../../store/store.js";
 import { reviewGit, reviewRef, reviewRoot, withinReviewPath } from "./plane-original-review-git.js";
 import type { UnityCandidate } from "./plane-unity-review.js";
-import { hasUnityEditorProject } from "./unity-project.js";
+import { hasUnityEditorProject } from "../unity/project.js";
 import { resolveUnityLayout } from "./plane-unity-layout.js";
 
 const conflict = (message: string) => new HostError("conflict", message);

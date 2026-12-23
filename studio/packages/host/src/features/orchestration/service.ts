@@ -2,8 +2,8 @@ import { enforceRequired } from "../bots/task-brief.js";
 import type { TaskAcceptanceCheck } from "@amo-studio/protocol";
 import { createHash, randomUUID } from "node:crypto";
 import { readOnlyBotPermission, reopenedCompletion, REOPENED_DELIVERY } from "@amo-studio/protocol";
-import { independentBotReview, independentBotWork, managementRoot, retainsDelivery, taskManagement, TASK_LESSON_MAX, UNITY_PLAYMODE_TEST_NAME, type BotLeadTaskState, type BotLeadTerm, type BotLeadTermRef, type DecisionRequest, type Id, type Session, type SessionItem, type Task, type TaskResult, type TaskResultHeader, type TaskResultPage, type TaskWorkflow, type TaskWorkflowSummaryPage, type TaskWorkflowSummaryQuery, type TaskWorktreeEvidence, type WorktreeIntegrationRequirement } from "@amo-studio/protocol";
-import { Feature } from "../../core/feature.js";
+import { independentBotReview, independentBotWork, managementRoot, retainsDelivery, taskManagement, TASK_LESSON_MAX, type BotLeadTaskState, type BotLeadTerm, type BotLeadTermRef, type DecisionRequest, type Id, type Session, type SessionItem, type Task, type TaskResult, type TaskResultHeader, type TaskResultPage, type TaskWorkflow, type TaskWorkflowSummaryPage, type TaskWorkflowSummaryQuery, type TaskWorktreeEvidence, type WorktreeIntegrationRequirement } from "@amo-studio/protocol";
+import { Feature, type FeatureHost } from "../../core/feature.js";
 import { isLocalLeadSession } from "../../core/bot-lead-access.js";
 import { HostError, sessionMoving, textPage, textPreview } from "../../core/shared.js";
 import { recordResult } from "../../store/topic-memory.js";
@@ -35,14 +35,27 @@ function sameIds(left: readonly Id[], right: readonly Id[]): boolean {
   return left.length === right.length && left.every((id, i) => id === right[i]);
 }
 
-class PlaneUnityCandidateOrderError extends HostError {
-  constructor() {
-    super("conflict", "共享 Unity 必须由总主控先提交候选才会启动。请核对执行卡的可冻结源码、测试入口和静态证据；如果具备这些证据，验收本次源码交付，再由总主控提交含 unityPlayModeTest 的候选。各项实测暂记未验证。若有源码或静态证据问题，请指出执行卡能直接修正的具体问题。");
-  }
+type ReviewNotice = { id: string; message: string; text: string };
+interface DeliveryVerification {
+  assertEntry(entry: unknown, hasChecks: boolean): void;
+  assertScope(entry: string | undefined, rootCandidate: boolean, deferred: boolean): void;
+  independent(project: string, base: string, paths: string[]): boolean;
+  pendingRunNotice(review: string, resultId: Id): ReviewNotice | undefined;
+  assertFinal(taskId: Id, result: TaskResult): void;
 }
 
+class PendingRunError extends HostError {
+  constructor(readonly notice: ReviewNotice) { super("conflict", notice.message); }
+}
+
+type OrchestrationPeers = "tasks" | "sessions" | "collab" | "sharedContext";
+
 /** The management tree runs work; the inbox remains the sole automatic conversation delivery path. */
-export class OrchestrationFeature extends Feature<"tasks" | "sessions" | "collab" | "sharedContext"> {
+export class OrchestrationFeature extends Feature<OrchestrationPeers> {
+  constructor(host: FeatureHost<OrchestrationPeers>, private readonly verification: DeliveryVerification) {
+    super(host);
+  }
+
   readonly recovery = new TaskRecoveryCenter(this.host, {
     owner: (taskId, allowPaused) => this.targetSession(taskId, { allowPaused }),
     latest: taskId => this.results(taskId).at(-1),
@@ -84,8 +97,6 @@ export class OrchestrationFeature extends Feature<"tasks" | "sessions" | "collab
   captureSharedPlaneDelivery?: (row: TaskWorktreeEvidence) => TaskWorktreeEvidence;
   /** The person accepts a top lead's shared trees as frozen at its final delivery (2026-12-02). */
   assertLeadTreeEvidence?: (task: Task, worktrees: readonly TaskWorktreeEvidence[]) => void;
-  independentVerification?: (path: string, base: string, files: string[]) => boolean;
-  assertSharedUnityAcceptance?: (taskId: Id, result: TaskResult) => void;
   queuePlaneReturn?: (taskId: Id, resultId: Id) => boolean;
   /** Bot 持卡 step 5b (2026-12-11): a Bot's delivery was just accepted; its lessons go to the Bot's notes (features/bots). */
   lessonsAccepted?: (task: Task, result: TaskResult) => void;
@@ -605,10 +616,7 @@ export class OrchestrationFeature extends Feature<"tasks" | "sessions" | "collab
     }
     const unityPlayModeTest = input?.unityPlayModeTest;
     const lessons = parseLessons(input?.lessons);
-    if (unityPlayModeTest !== undefined && (typeof unityPlayModeTest !== "string" || unityPlayModeTest.length > 230 ||
-        unityPlayModeTest.startsWith("UnityTests.PlayMode.") || !UNITY_PLAYMODE_TEST_NAME.test(unityPlayModeTest) || !acceptanceChecks?.length)) {
-      throw new HostError("bad_request", "请提供完整的 PlayMode 测试方法名和对应的 acceptanceChecks。方法名从命名空间开始。");
-    }
+    this.verification.assertEntry(unityPlayModeTest, acceptanceChecks.length > 0);
     const result = this.host.transaction(() => {
       const { task: current, session: source } = this.own(sessionId, true);
       const currentTerm = this.managementSession(source, current, term ?? undefined);
@@ -641,12 +649,12 @@ export class OrchestrationFeature extends Feature<"tasks" | "sessions" | "collab
       const hasCandidate = !!plane && usesPlaneSharedCheckout(this.store, plane);
       const independent = hasCandidate && !!snapshot?.changedPaths && !unityPlayModeTest && !acceptanceChecks.some(row => row.deferTo) &&
         !children.some(child => child.acceptanceChecks?.some(row => row.deferTo)) &&
-        this.independentVerification?.(plane.project_path, plane.base_commit, snapshot.changedPaths);
+        this.verification.independent(plane.project_path, plane.base_commit, snapshot.changedPaths);
       const sharedRuntime = hasCandidate && !independent;
       carryPendingChecks(acceptanceChecks, children, sharedRuntime);
-      if (sharedRuntime && current.id === plane?.root_task_id && acceptanceChecks.some(check => check.deferTo) && !unityPlayModeTest) {
-        throw new HostError("bad_request", "汇总含待正式验证项，请指定本版共享验收的 unityPlayModeTest。");
-      }
+      const botVerification = !!workerIds && sharedRuntime;
+      // Missing shared evidence is checked first. Ordinary deliveries keep their own validation errors first.
+      if (botVerification) this.verification.assertScope(unityPlayModeTest, true, acceptanceChecks.some(check => !!check.deferTo));
       if (localLead && !current.managerTaskId && acceptanceChecks.some(c => c.status === "failed"))
         throw new HostError("conflict", "仍有未通过的完成条件，请先修复并验证，再提交总交付。");
       const basis = this.f.sharedContext.captureBasis(sessionId, input);
@@ -663,9 +671,7 @@ export class OrchestrationFeature extends Feature<"tasks" | "sessions" | "collab
         if (!scopedRow.detail.endsWith(note)) scopedRow.detail += "\n\n" + note;
         if (scopedRow.detail.length > 4000) throw new HostError("bad_request", "核对说明和版本证据合计最多 4000 字符。");
       }
-      // Only a shared Unity job waits for the lead's game run before the person can accept (2026-12-02).
-      const botVerification = !!workerIds && sharedRuntime;
-      if (unityPlayModeTest && !botVerification) throw new HostError("bad_request", "只有共享 Unity 工单的总主控交付可以指定自动排队的 PlayMode 测试。");
+      if (!botVerification && unityPlayModeTest) this.verification.assertScope(unityPlayModeTest, false, false);
       const results = this.results(current.id), previous = results.at(-1);
       if (previous && previous.planePlanHash === plane?.plan_hash && (previous.state === "submitted" || this.acceptedCurrent(current, previous, previous.id)) && previous.summary === summary && previous.verification === verification && previous.unityPlayModeTest === unityPlayModeTest && JSON.stringify(previous.acceptanceChecks) === JSON.stringify(acceptanceChecks) && previous.managerTaskId === (current.managerTaskId ?? null) && JSON.stringify(previous.contextBasis) === JSON.stringify(basis.contextBasis) && JSON.stringify(previous.prerequisiteResultIds) === JSON.stringify(basis.prerequisiteResultIds) && JSON.stringify(previous.worktrees) === JSON.stringify(worktrees) && JSON.stringify(previous.planeWorkerResultIds) === JSON.stringify(workerIds) && JSON.stringify(previous.lessons) === JSON.stringify(lessons)) return previous;
       if (previous?.state === "manual") throw new HostError("conflict", "用户已手动完成任务，请先重新开始任务再交付。");
@@ -748,10 +754,9 @@ export class OrchestrationFeature extends Feature<"tasks" | "sessions" | "collab
     try {
       return this.reviewResult(child, manager.id, resultId, accept, review, contextExplanation, { sessionId, term });
     } catch (error) {
-      if (error instanceof PlaneUnityCandidateOrderError) {
+      if (error instanceof PendingRunError) {
         // The submitted child remains the basis of this one recovery notice. Acceptance retires it automatically.
-        this.queue({ id: `i-${resultId}-unity-candidate-order`, sourceTaskId: child.id, targetTaskId: manager.id,
-          direction: "up", resultId, text: `【Studio 自动纠正共享 Unity 交付顺序】\n执行交付 ${resultId} 仍待审核。\n${error.message}` });
+        this.queue({ id: error.notice.id, sourceTaskId: child.id, targetTaskId: manager.id, direction: "up", resultId, text: error.notice.text });
         this.deliver();
       }
       throw error;
@@ -947,9 +952,9 @@ export class OrchestrationFeature extends Feature<"tasks" | "sessions" | "collab
       const plane = !accept && expectedManager ? planeManagedScope(this.store, current.id) : undefined;
       if (plane && plane.root_task_id === expectedManager && usesPlaneSharedCheckout(this.store, plane) &&
           currentLatest.acceptanceChecks?.some((check) => check.status === "unverified") &&
-          this.results(plane.root_task_id).at(-1)?.state !== "submitted" &&
-          /(?:尚无|尚未|没有|缺少|未提供|未生成)\s*(?:同轮|本轮|正式|真实|实际)?\s*(?:共享\s*)?(?:Unity\s*)?(?:run\s*Id|PlayMode|NUnit|录像|帧回放|frame-index)|\b(?:missing|no|without)\s+(?:shared\s+)?(?:Unity\s+)?(?:run\s*id|PlayMode|NUnit|recording)\b/i.test(review)) {
-        throw new PlaneUnityCandidateOrderError();
+          this.results(plane.root_task_id).at(-1)?.state !== "submitted") {
+        const notice = this.verification.pendingRunNotice(review, resultId);
+        if (notice) throw new PendingRunError(notice);
       }
       if (accept) {
         if (expectedManager) {
@@ -957,7 +962,7 @@ export class OrchestrationFeature extends Feature<"tasks" | "sessions" | "collab
         }
         this.assertAcceptance(current, currentLatest);
       }
-      if (!expectedManager && accept) this.assertSharedUnityAcceptance?.(current.id, currentLatest);
+      if (!expectedManager && accept) this.verification.assertFinal(current.id, currentLatest);
       const contextResolution = accept ? this.f.sharedContext.assertAcceptable(current.id, currentLatest, contextExplanation) : undefined;
       const updatedAt = new Date().toISOString();
       const next: TaskResult = { ...currentLatest, ...(reviewImages && !accept && !expectedManager ? { reviewImages } : {}), state, review, reviewedBy: reviewer, ...(!expectedManager ? { userReview: { state, review, reviewedAt: updatedAt } } : {}), ...(contextResolution ? { contextResolution } : {}), updatedAt };

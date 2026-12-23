@@ -8,7 +8,7 @@ import { HostService } from "../../service.js";
 import { Store } from "../../store/store.js";
 import { CodexRuntime } from "../../runtime/codex/codex-runtime.js";
 import { FakeServers } from "../../runtime/codex/fake-servers.test-support.js";
-import { peerPermission } from "./service.js";
+import { peerPermission } from "../../runtime/permissions.js";
 
 const choices = { permissions: [{ id: "full-access", label: "完全访问", description: "Pi" }], defaultPermission: "full-access" };
 

@@ -1,5 +1,6 @@
+import { experimentalOn, featureOn } from "../lib/features.js";
 import type { ReactNode } from "react";
-import type { ChecklistItem, DecisionRequest, ExperimentalFeature, MailMessage, OptionalFeature, Point, ScheduleProposal, StateSnapshot, TodoItem } from "@amo-studio/protocol";
+import type { ChecklistItem, DecisionRequest, ExperimentalFeature, MailMessage, OptionalFeature, Point, ScheduleProposal, StateSnapshot, StudioSettings, TodoItem } from "@amo-studio/protocol";
 import type { HostLink, Passage } from "../host/client.js";
 import type { Scope } from "../board/Board.js";
 import type { ReadPlace } from "../task/readPlace.js";
@@ -29,8 +30,8 @@ export type View =
 const BACK_LABEL: Partial<Record<View["kind"], string>> = { board: "看板", bots: "Bots", team: "团队任务", canvas: "画布", panorama: "全景" };
 
 /** Where a page's "←" goes and what it says: the page it came from when that is the board, a canvas or 全景, else the board. */
-export function backTo(back: View | undefined, teamTasksEnabled = true, botsEnabled = true): { view: View; label: string } {
-  const label = back && (back.kind !== "team" || teamTasksEnabled) && (back.kind !== "bots" || botsEnabled) ? BACK_LABEL[back.kind] : undefined;
+export function backTo(back: View | undefined, available?: readonly AnyViewDef[]): { view: View; label: string } {
+  const label = back && (!available || viewAvailable(available, back.kind)) ? BACK_LABEL[back.kind] : undefined;
   return back && label ? { view: back, label } : { view: { kind: "board" }, label: "看板" };
 }
 
@@ -64,6 +65,7 @@ export interface ViewContext {
   disabled: readonly OptionalFeature[];
   /** Features being tried out that are turned on (设置 → 测试功能). */
   experimental: readonly ExperimentalFeature[];
+  views: readonly AnyViewDef[];
   teamTasksEnabled: boolean;
   botsEnabled: boolean;
   online?: boolean;
@@ -72,6 +74,7 @@ export interface ViewContext {
 
 export interface ViewDef<K extends View["kind"] = View["kind"]> {
   kind: K;
+  enabledBy?: "teamTasksEnabled" | "botsEnabled";
   /** The optional feature it belongs to: gone while that is turned off. */
   feature?: OptionalFeature;
   /** The feature being tried out it belongs to: there only while that is turned on (设置 → 测试功能). */
@@ -83,6 +86,18 @@ export interface ViewDef<K extends View["kind"] = View["kind"]> {
 
 /** Any one feature's view, whatever its kind. */
 export type AnyViewDef = { [K in View["kind"]]: ViewDef<K> }[View["kind"]];
+
+type ViewSettings = Partial<Pick<StudioSettings, "botsEnabled" | "teamTasksEnabled" | "disabledFeatures" | "experimentalFeatures">>;
+
+export function visibleViews(pages: readonly AnyViewDef[], settings: ViewSettings | null) {
+  const enabled = { teamTasksEnabled: settings?.teamTasksEnabled === true, botsEnabled: settings?.botsEnabled !== false };
+  return pages.filter(page => (!page.enabledBy || enabled[page.enabledBy])
+    && featureOn(settings?.disabledFeatures, page.feature) && experimentalOn(settings?.experimentalFeatures, page.experimental));
+}
+
+export function viewAvailable(pages: readonly AnyViewDef[], kind: View["kind"]) {
+  return pages.some(page => page.kind === kind);
+}
 
 /** Something a feature shows above the board. */
 export interface BoardPanel {

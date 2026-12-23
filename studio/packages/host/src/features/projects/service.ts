@@ -1,5 +1,4 @@
-import { existsSync, statSync } from "node:fs";
-import { basename, resolve } from "node:path";
+import { registerWorkspace } from "../../core/workspaces.js";
 import type { CanvasDoc, Id, Task, Workspace } from "@amo-studio/protocol";
 import { isCommon } from "@amo-studio/protocol";
 import { HostError } from "../../core/shared.js";
@@ -15,15 +14,7 @@ export class ProjectsFeature extends Feature<"tasks"> {
   }
 
   addWorkspace(input: { path: string; name?: string }): Workspace {
-    if (!input.path?.trim()) throw new HostError("bad_request", "path is required");
-    const path = resolve(input.path.trim());
-    if (!existsSync(path) || !statSync(path).isDirectory()) throw new HostError("bad_request", `not a directory: ${path}`);
-    const known = this.store.findWorkspaceByPath(path);
-    if (known?.archivedAt) throw new HostError("conflict", `这个文件夹是已归档的项目「${known.name}」，到 设置 → 数据管理 里恢复它`);
-    if (known) throw new HostError("conflict", `workspace already registered: ${path}`);
-    const ws = this.store.addWorkspace({ path, name: input.name?.trim() || basename(path) || path });
-    this.publish({ type: "workspace.upserted", workspace: ws });
-    return ws;
+    return registerWorkspace(this.host, input);
   }
 
   /** 编辑项目: the name shown in Studio (the folder is not renamed) and a note on the project, both optional. */

@@ -10,6 +10,7 @@ import { CodexRuntime } from "../../runtime/codex/codex-runtime.js";
 import { FakeServers } from "../../runtime/codex/fake-servers.test-support.js";
 import { type CodexRpcClient } from "../../runtime/codex/rpc-client.js";
 import { HostService } from "../../service.js";
+import { workerGuidance } from "../../guidance/work-order.js";
 import { registerPlaneSharedUnity } from "../../store/plane-bot.js";
 import { Store } from "../../store/store.js";
 import { bindLeadFixture } from "../botleads/lead.test-support.js";
@@ -549,6 +550,35 @@ describe("task plans (拆任务提案)", () => {
     }
   });
 
+  it("binds a member to the approved project and version in the same transaction as the task", () => {
+    // Legacy roots need no live appointment or canvas operation to trigger the membership transaction.
+    const orderRoot = store.createTask({ title: "工单主控", workspaceId: alpha.id, topicId: topic.id, lead: true });
+    const input = { workspaceId: alpha.id, topicId: topic.id, managerTaskId: orderRoot.id, title: "工单下级" };
+    const add = (version: string, link?: (task: Task) => void) => service.tasks.createTaskRecord(input, link, version);
+    const members = () => store.db.prepare("SELECT task_id, plan_hash FROM plane_bot_managed_members WHERE job_id = 'order'").all();
+    expect(() => add("v1")).toThrow("已批准");
+    store.db.prepare(`INSERT INTO plane_bot_jobs
+      (id, request_id, source, viewer_id, item_id, bot_id, workspace_id, prompt, item_data, root_task_id)
+      VALUES ('order', 'request', 'fixture', 'viewer', 'item', 'bot', ?, '', '{}', ?)`).run(alpha.id, orderRoot.id);
+    expect(service.tasks.deliveryMode(orderRoot)).toBeUndefined();
+    const approved = new Date().toISOString();
+    store.db.prepare(`INSERT INTO plane_bot_approvals
+      (job_id, plan_hash, operation_id, plan, base_commit, workspace_id, project_path, target, approved_at)
+      VALUES ('order', 'v1', 'approve', '{}', 'base', ?, ?, '{}', ?)`).run(alpha.id, alpha.path, approved);
+    store.db.prepare("UPDATE plane_bot_jobs SET approved_plan_hash='v1', approved_at=? WHERE id='order'").run(approved);
+    expect(() => add("old")).toThrow("已批准");
+    expect(() => service.tasks.createTaskRecord({ ...input, workspaceId: beta.id }, undefined, "v1")).toThrow("已批准");
+    const before = store.listTasks().length;
+    expect(() => add("v1", () => { throw new Error("link failed"); })).toThrow("link failed");
+    expect(store.listTasks()).toHaveLength(before);
+    expect(members()).toEqual([]);
+    const child = add("v1");
+    expect(members()).toEqual([{ task_id: child.id, plan_hash: "v1" }]);
+    store.db.prepare("UPDATE plane_bot_jobs SET approved_at=NULL WHERE id='order'").run();
+    expect(() => add("v1")).toThrow("已批准");
+    expect(members()).toHaveLength(1);
+  });
+
   it("uses the configured runtime and effort for shared Unity and reports an actually unavailable channel", async () => {
     const git = (...args: string[]) => execFileSync("git", ["-C", alpha.path, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", ...args], { encoding: "utf8", windowsHide: true }).trim();
     git("init", "-q");
@@ -596,6 +626,14 @@ describe("task plans (拆任务提案)", () => {
       const workerCard = roleCardFor(service, { taskId: plan.created![0]!.taskId, topicId: topic.id, workspaceId: alpha.id, kind: "main", runtime: "deepseek", title: "修一次简单校验" });
       expect(workerCard).toContain("AMO_UNITY_RUN_ID");
       expect(workerCard).toContain("不提供独立 Windows 用户");
+      const workerId = plan.created![0]!.taskId;
+      expect(workerGuidance(store, { taskId: workerId }, workerCard)).toEqual({ text: "" });
+      expect(workerGuidance(store, { taskId: workerId }, "自定义角色")?.text).toContain("AMO_UNITY_RUN_ID");
+      const peer = { taskId: workerId, startedBy: "owner" };
+      expect(workerGuidance(store, peer, "同卡只读助手")).toBeUndefined();
+      expect(roleCardFor(service, { ...peer, topicId: topic.id, workspaceId: alpha.id, kind: "main", runtime: "codex" })).not.toContain("AMO_UNITY_RUN_ID");
+      expect(workerGuidance(store, { taskId: leadTask.id })).toBeUndefined();
+      expect(workerGuidance(store, worker)).toBeUndefined();
     } finally {
       nonCodex.runtime = runtime;
       nonCodex.unavailable = unavailable;

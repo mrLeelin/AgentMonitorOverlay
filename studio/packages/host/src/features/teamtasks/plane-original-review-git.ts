@@ -2,7 +2,7 @@ import { execFile, execFileSync } from "node:child_process";
 import { existsSync, lstatSync, mkdtempSync, realpathSync } from "node:fs";
 import { chmod, mkdir, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { literalDirectory } from "./unity-project.js";
+import { literalDirectory } from "../unity/project.js";
 import { isAbsolute, join, posix, relative, sep } from "node:path";
 import { promisify } from "node:util";
 import type { TaskWorktreeEvidence } from "@amo-studio/protocol";

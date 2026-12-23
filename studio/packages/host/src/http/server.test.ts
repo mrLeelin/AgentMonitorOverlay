@@ -63,6 +63,19 @@ async function api<T>(method: string, path: string, body?: unknown, token = TOKE
   });
   return { status: res.status, data: (await res.json()) as T };
 }
+// Ordinary tasks can keep an older execution dependency, but only a lead's tree can create one now.
+async function withLegacyDependency(doc: CanvasDoc, from: string, to: string) {
+  const current: CanvasDoc = { ...doc, edges: [{ id: "e1", kind: "depends", from, to }] };
+  const path = `/api/topics/${doc.id}/canvas`;
+  const refused = await api("PUT", path, current);
+  expect(refused.status).toBe(400);
+  expect(refused.data).toMatchObject({ error: { message: expect.stringContaining("同一棵主控管理树") } });
+  store.putCanvas(current);
+  const saved = await ok<CanvasDoc>("PUT", path, current);
+  expect(saved.edges).toEqual(current.edges);
+  return saved;
+}
+
 const ok = async <T>(method: string, path: string, body?: unknown) => {
   const r = await api<T>(method, path, body);
   if (r.status !== 200) throw new Error(`${method} ${path} -> ${r.status} ${JSON.stringify(r.data)}`);
@@ -261,14 +274,13 @@ describe("Host API", () => {
     const outsider = (await ok<{ task: Task }>("POST", "/api/tasks", { title: "别处" })).task;
     const withOutsider = { ...canvas, nodes: [{ id: "n9", kind: "task", taskId: outsider.id, groupId: null, pos: { x: 0, y: 0 } }] };
     expect((await api("PUT", `/api/topics/${topic.id}/canvas`, withOutsider)).status).toBe(400);
-    const saved = await ok<CanvasDoc>("PUT", `/api/topics/${topic.id}/canvas`, {
+    const saved = await withLegacyDependency({
       ...canvas,
       nodes: [
         { id: "n1", kind: "task", taskId: t1.id, groupId: null, pos: { x: 0, y: 0 } },
         { id: "n2", kind: "task", taskId: t2.id, groupId: null, pos: { x: 300, y: 0 } },
       ],
-      edges: [{ id: "e1", kind: "depends", from: t1.id, to: t2.id }],
-    });
+    }, t1.id, t2.id);
 
     // Transfer: t2 moves to the other topic and leaves the first canvas with its dependency.
     expect((await ok<Task>("PATCH", `/api/tasks/${t2.id}`, { topicId: other.id })).topicId).toBe(other.id);
@@ -816,7 +828,7 @@ describe("Host API", () => {
     doc = await ok<CanvasDoc>("PUT", `/api/tasks/${b.id}/canvas`, { onCanvas: true });
     expect(doc.nodes.map((n) => n.kind === "task" && n.taskId)).toEqual([a.id, b.id]);
     expect((await ok<CanvasDoc>("PUT", `/api/tasks/${a.id}/canvas`, { onCanvas: true })).version).toBe(doc.version); // already there
-    doc = await ok<CanvasDoc>("PUT", `/api/topics/${topic.id}/canvas`, { ...doc, edges: [{ id: "e1", kind: "depends", from: a.id, to: b.id }] });
+    doc = await withLegacyDependency(doc, a.id, b.id);
 
     // Hidden: the card goes, the dependency stays, and the outline lists the task as not placed.
     doc = await ok<CanvasDoc>("PUT", `/api/tasks/${a.id}/canvas`, { onCanvas: false });

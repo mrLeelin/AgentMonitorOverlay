@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ComponentProps } from "react";
-import type { ModelProfile, ProfileChoices, Session, SessionOptions, SessionPreset } from "@amo-studio/protocol";
+import { supportsFast, type ModelProfile, type ProfileChoices, type Session, type SessionOptions, type SessionPreset } from "@amo-studio/protocol";
 import { call, HostApiError, type HostLink } from "../host/client.js";
 import { useFreshModels, optionsSummary, sameOptions, sessionModel, useProfileChoices } from "../lib/choices.js";
 import { isHiddenPick, rememberPick } from "../lib/recents.js";
@@ -179,7 +179,7 @@ export function SessionOptionsBar({
   }
   const setEffort = (effort: string | null) => apply(withEffort(session.options, effort), effort === null ? "已恢复默认强度" : "思考强度已改");
   const setFast = (on: boolean) => void apply(session.options, on ? "Fast 已开" : "Fast 已关", on);
-  const fastProps = { fast: session.runtime === "codex" || session.runtime === "claude" ? model?.fast : undefined, value: session.options.fast, onChange: setFast, disabled: disabled || busy, when };
+  const fastProps = { fast: supportsFast(session.runtime) ? model?.fast : undefined, value: session.options.fast, onChange: setFast, disabled: disabled || busy, when };
   const setPermission = (id: string) => void apply({ ...session.options, permission: id }, id === "read-only" && leadAccess.automatic ? "已恢复跟随主控读写设置" : `权限换成「${choices?.permissions.find((p) => p.id === id)?.label ?? id}」`);
   const offerPatch = lead && !followsPolicy && !leadAccess.reserved && !!onRequestPatch && (session.options.permission === "read-only" || session.options.permission === "plan");
 
@@ -465,7 +465,7 @@ export function SessionOptionsBar({
           {session.pendingHandoff && <span className="seg-handoff-pill" data-testid="pending-handoff-badge">待交接</span>}
           <IconChevronDown />
         </button>
-        {model?.fast && !model.efforts.length && <FastToggle {...fastProps} iconOnly />}
+        {fastProps.fast && !model?.efforts.length && <FastToggle {...fastProps} iconOnly />}
         {model && model.efforts.length > 0 && (
           <EffortPicker key={session.id + "/" + model.id} efforts={model.efforts} value={session.options.effort ?? null} fallback={model.defaultEffort}
             fastControl={<FastToggle {...fastProps} iconOnly />}

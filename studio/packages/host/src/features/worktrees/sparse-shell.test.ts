@@ -7,6 +7,7 @@ import { removeTempDir } from "@amo-studio/testkit";
 import { Store } from "../../store/store.js";
 import { rememberDirectWorktree } from "./registry.js";
 import { guardSparsePaths, sparseCommandProblem, unityRoots } from "./sparse-unity.js";
+import { unityRoots as localEditorRoots } from "../unity/project.js";
 import { codexAgentShell, guardAgentShell } from "../../runtime/agent-shell.js";
 
 it("blocks whole Unity directories before checkout and guards the sparse shell without changing Host PATH", async () => {
@@ -23,6 +24,11 @@ it("blocks whole Unity directories before checkout and guards the sparse shell w
     git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "baseline");
     git("read-tree", "--empty");
     expect(unityRoots(cwd)).toEqual(["Game"]);
+    // The sparse guard needs only the tracked version marker. A local editor also needs the package manifest.
+    expect(localEditorRoots(cwd)).toEqual([]);
+    mkdirSync(join(cwd, "Game", "Packages"));
+    writeFileSync(join(cwd, "Game", "Packages", "manifest.json"), "{}");
+    expect(localEditorRoots(cwd).map(path => path.replaceAll("\\", "/").split("/").at(-1))).toEqual(["Game"]);
     expect(() => guardSparsePaths(cwd, "", ["Game"])).toThrow(/整个 Unity/);
     expect(() => guardSparsePaths(cwd, "Game", ["ASSETS/"])).toThrow(/整个 Assets/);
     guardSparsePaths(cwd, "", ["Game/Assets/UI", "Game/Assets.meta"]);

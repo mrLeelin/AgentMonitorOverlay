@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Session } from "./entities.js";
-import { exampleSessions } from "./examples.js";
+import { exampleSessions } from "@amo-studio/testkit";
 import { workspaceActivity, workspacesActivity } from "./scheduler.js";
 
 const base = exampleSessions[0]!;

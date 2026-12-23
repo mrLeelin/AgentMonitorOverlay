@@ -51,6 +51,8 @@
       "anchors": [
         { "label": "进程组装", "path": "studio/packages/host/src/host-process.ts", "anchor": "export async function startHost" },
         { "label": "HostService", "path": "studio/packages/host/src/service.ts", "anchor": "export class HostService" },
+        { "label": "Studio 与 Reviewer 共用的目录锁及启动信息", "path": "studio/packages/host/src/host-files.ts", "anchor": "export function acquireLock" },
+        { "label": "不依赖模型的工作区服务", "path": "studio/packages/host/src/core/feature.ts", "anchor": "export abstract class WorkspaceFeature" },
         { "label": "Feature 基类和 FeatureHost", "path": "studio/packages/host/src/core/feature.ts", "anchor": "FeatureHost" },
         { "label": "feature 清单", "path": "studio/packages/host/src/features/index.ts", "anchor": "export const FEATURES" },
         { "label": "依赖图测试", "path": "studio/packages/host/src/features/feature-deps.test.ts", "anchor": "KNOWN_CYCLES" },
@@ -67,13 +69,15 @@
       "purpose": "Host 的 SQLite（数据目录里的 studio.db）：表结构靠只增不减的迁移，零散设置和状态放 kv；每个 kv 键前缀都要登记在 kv-keys.ts，彻底删除数据时按它连带清掉。数据目录在程序文件夹外（AGENTS.md 架构约束第 2 条）。",
       "steps": [
         "加表或列：在 MIGRATIONS 末尾追加一条，不改已有的。",
-        "加 kv 键：在 kv-keys.ts 登记前缀和作用范围（kv-keys.test.ts 会查漏登记的）。"
+        "加 kv 键时在所属清单登记前缀、作用范围和实际定义文件，由 kv-keys.ts 汇总。kv-keys.test.ts 检查重复、遗漏和失效的归属路径。"
       ],
       "anchors": [
         { "label": "Store", "path": "studio/packages/host/src/store/store.ts", "anchor": "export class Store" },
         { "label": "查找未完成条目", "path": "studio/packages/host/src/store/store.ts", "anchor": "listUnfinishedItems(sessionId" },
         { "label": "迁移", "path": "studio/packages/host/src/store/migrations.ts", "anchor": "export const MIGRATIONS" },
         { "label": "kv 键登记", "path": "studio/packages/host/src/store/kv-keys.ts", "anchor": "kvPrefixes" },
+        { "label": "工单、团队任务与聊天状态", "path": "studio/packages/host/src/store/work-order-keys.ts", "anchor": "ORDER_JOBS" },
+        { "label": "验证回执与编辑器状态", "path": "studio/packages/host/src/store/verification-keys.ts", "anchor": "RESOURCE_HISTORY" },
         { "label": "数据目录怎么定", "path": "studio/packages/app/src/paths.ts", "anchor": "export function resolveDataDir" }
       ],
       "related": ["host.structure", "studio.settingsMisc"],
@@ -287,6 +291,7 @@
       "purpose": "Host 读 git（状态、diff、提交范围）给 Reviewer 窗口用。批注发回会话（review）。任务页「会话改动」按当前会话（或一键切换整个任务同工作树）碰过的文件列表过滤，在 Git 仓库里默认显示合并后的真实 Git 净差异（支持未提交 / 自开始至今切换），并可一键切回「编辑过程」看分次补丁与脚本线索。未确认脚本线索不参与 Git 归属。通过「Review」查看工作树或项目的全部 Git 改动。「本轮改动」读取单轮记录。界面和独立程序见 tool.reviewer。",
       "anchors": [
         { "label": "git 读取", "path": "studio/packages/host/src/features/gitreview/git.ts", "anchor": "export async function readStatus" },
+        { "label": "共用本地 Git Review", "path": "studio/packages/host/src/features/gitreview/local.ts", "anchor": "export class LocalGitReview" },
         { "label": "GitReviewFeature", "path": "studio/packages/host/src/features/gitreview/service.ts" },
         { "label": "片段归属与预演前后核对", "path": "studio/packages/host/src/features/gitreview/rehearsal.ts", "anchor": "export async function rehearse" },
         { "label": "核对补丁、保留暂存并本地提交", "path": "studio/packages/host/src/features/gitreview/selection.ts", "anchor": "export async function selection" },
@@ -372,6 +377,9 @@
         { "label": "模型代理与连通性测试", "path": "studio/packages/host/src/runtime/network.ts", "anchor": "export function networkEnv" },
         { "label": "网络设置页", "path": "studio/packages/ui/src/settings/NetworkPage.tsx", "anchor": "export function NetworkPage" },
         { "label": "设置窗口", "path": "studio/packages/ui/src/settings/SettingsDialog.tsx", "anchor": "export function SettingsDialog" },
+        { "label": "设置分组、搜索与固定入口", "path": "studio/packages/ui/src/settings/catalog.ts", "anchor": "export const PAGES" },
+        { "label": "打开设置、平台跳转与关闭回调", "path": "studio/packages/ui/src/settings/useSettingsWindow.ts", "anchor": "export function useSettingsWindow" },
+        { "label": "跨页打开设置", "path": "studio/packages/ui/src/settings/navigation.ts", "anchor": "export function openSettingsPage" },
         { "label": "模型与会话 → 执行清单（不使用、智能规划、强制规划）", "path": "studio/packages/ui/src/settings/ExecutionPlanPage.tsx", "anchor": "export function ExecutionPlanPage" },
         { "label": "全局 executionPlanMode 读写和各渠道指引", "path": "studio/packages/host/src/core/plan-guidance.ts", "anchor": "export function readExecutionPlanMode" },
         { "label": "界面 → HDR 显示（重启生效）", "path": "studio/packages/app/src/main.ts", "anchor": "const hdrActive =" },
@@ -437,6 +445,7 @@
         { "label": "普通任务共享树编译、PlayMode 测试和画面验收", "path": "studio/packages/host/src/features/teamtasks/plane-bot-jobs.ts", "anchor": "async verifyUnityForTask" },
         { "label": "共享 Unity 验收树永久保留、旧树检查和验收文件过期", "path": "studio/packages/host/src/features/teamtasks/plane-unity-retention.ts", "anchor": "export async function reclaimUnityStorage(" },
         { "label": "成功验收逐帧截图保留期限", "path": "studio/packages/ui/src/settings/WorktreeReclaimPanel.tsx", "anchor": "async function saveFrameDays(" },
+        { "label": "分支和切换前复查目录约束", "path": "studio/packages/host/src/features/sessions/service.ts", "anchor": "private ownCheckoutRefusal(" },
         { "label": "工作树设置面板", "path": "studio/packages/ui/src/settings/WorktreesSettingsPanel.tsx", "anchor": "export function WorktreesSettingsPanel" },
         { "label": "工作树设置读写与校验", "path": "studio/packages/host/src/features/worktrees/settings.ts", "anchor": "export function readWorktreeSettings" },
         { "label": "清单、手动删除与自动清理", "path": "studio/packages/host/src/features/worktrees/service.ts", "anchor": "export class WorktreesFeature" },
@@ -513,10 +522,13 @@
     {
       "id": "runtime.common",
       "label": "runtime 公共层：路由、发送、自动压缩",
-      "aliases": ["runtime", "RuntimeRouter", "RuntimeBase", "agent-env", "agent-shell", "模型进程", "codex exec", "自动压缩", "auto compact", "items"],
+      "aliases": ["runtime", "模型能力", "派工权限", "子会话权限", "RuntimeRouter", "RuntimeBase", "agent-env", "agent-shell", "模型进程", "codex exec", "自动压缩", "auto compact", "items"],
       "category": "runtime",
       "purpose": "六个模型后端（Codex、Claude、DSH、DeepSeek API 直连、Pi、Antigravity）共用的接口和路由：RuntimeRouter 按 profile 启动新会话，已有会话按自身 runtime 路由；会话行（items）、自动压缩、agent 命令的环境变量和 PATH。",
       "anchors": [
+        { "label": "本机运行时能力、独立回复、Fast 与 Goal", "path": "studio/packages/protocol/src/runtime-capabilities.ts", "anchor": "interface RuntimeCapabilities" },
+        { "label": "派工、普通协作和 Bot 的权限选择", "path": "studio/packages/host/src/runtime/permissions.ts", "anchor": "interface PermissionPolicy" },
+        { "label": "运行时装配与渠道可用性", "path": "studio/packages/host/src/host-process.ts", "anchor": "const unavailable: Record<LocalRuntime" },
         { "label": "接口和路由", "path": "studio/packages/host/src/runtime/runtime.ts", "anchor": "export class RuntimeRouter" },
         { "label": "会话行", "path": "studio/packages/host/src/runtime/items.ts" },
         { "label": "自动压缩", "path": "studio/packages/host/src/runtime/compact.ts" },
@@ -600,7 +612,7 @@
         { "label": "Pi 安装与 RPC 启动", "path": "studio/packages/host/src/runtime/pi/launch.ts" },
         { "label": "内置 Pi profile", "path": "studio/packages/host/src/runtime/profiles.ts", "anchor": "BUILTIN_PROFILES" },
         { "label": "设置中的 Pi 说明", "path": "studio/packages/ui/src/settings/ModelsPage.tsx", "anchor": "pi-section" },
-        { "label": "子会话权限边界", "path": "studio/packages/host/src/features/sessions/service.ts", "anchor": "export function peerPermission" }
+        { "label": "子会话权限边界", "path": "studio/packages/host/src/runtime/permissions.ts", "anchor": "export function peerPermission(" }
       ],
       "related": ["runtime.common", "studio.channels", "studio.sessions", "host.agentMcp"],
       "next": ["studio/plans/done/pi-runtime.md", "studio/packages/host/src/runtime/pi/pi-runtime.ts"]
@@ -678,7 +690,7 @@
     {
       "id": "ui.shell",
       "label": "Studio 界面骨架和读 Host 数据",
-      "aliases": ["ui", "App.tsx", "VIEWS", "useLiveResource", "HostLink", "client.ts", "Modal", "界面"],
+      "aliases": ["ui", "App.tsx", "VIEWS", "useLiveResource", "HostLink", "client.ts", "Modal", "界面", "任务顶栏", "历史导航", "原单入口"],
       "category": "ui",
       "purpose": "所有窗口的 React 界面（ui 包，Vite 构建）：视图表 VIEWS、读 Host 数据的统一做法（host/live.ts 的 useLiveResource，事件推来再更新）、按路由键有类型的 call()、公共控件（lib/Modal 等）。",
       "anchors": [
@@ -687,6 +699,10 @@
         { "label": "收起左栏的机器人头像与主聊天", "path": "studio/packages/ui/src/bots/BotsNav.tsx", "anchor": "if (rail) {" },
         { "label": "最近会话与待处理快捷入口", "path": "studio/packages/ui/src/shell/WorkbenchShortcuts.tsx", "anchor": "export function ShortcutMenu" },
         { "label": "视图表", "path": "studio/packages/ui/src/features.ts", "anchor": "export const VIEWS" },
+        { "label": "功能开关与可返回的视图", "path": "studio/packages/ui/src/shell/views.ts", "anchor": "export function visibleViews" },
+        { "label": "任务顶栏关联入口", "path": "studio/packages/ui/src/shell/taskSource.ts", "anchor": "export function useTaskBarSource" },
+        { "label": "机器人会话提醒与头像", "path": "studio/packages/ui/src/bots/notifications.tsx", "anchor": "export function useBotNotifications" },
+        { "label": "窗口通用提示", "path": "studio/packages/ui/src/lib/toast.tsx", "anchor": "export function showToast" },
         { "label": "读 Host 数据", "path": "studio/packages/ui/src/host/live.ts", "anchor": "export function useLiveResource" },
         { "label": "调路由", "path": "studio/packages/ui/src/host/client.ts" },
         { "label": "弹窗外壳", "path": "studio/packages/ui/src/lib/Modal.tsx" }

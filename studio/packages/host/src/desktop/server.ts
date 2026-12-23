@@ -16,7 +16,7 @@ import { EncodedJsonReply, FileReply, JsonReply, obj, type Route, type RouteCont
 export interface DesktopApi {
   routes: Route[];
   invoke(route: Route, ctx: RouteContext): Promise<unknown>;
-  mcp(req: IncomingMessage, res: ServerResponse, body: unknown): Promise<void>;
+  mcp?(req: IncomingMessage, res: ServerResponse, body: unknown): Promise<void>;
   devUiDir(): string | null | undefined | Promise<string | null | undefined>;
   subscribe?(since: number, emit: (event: HostEvent) => void): () => void;
   log(line: string): void;
@@ -225,6 +225,7 @@ export async function startDesktopServer(options: DesktopOptions, api: DesktopAp
     cors(req, res);
     if (req.method === "OPTIONS") return res.writeHead(204).end();
     const isMcp = url.pathname === "/mcp";
+    if (isMcp && !api.mcp) return fail(res, 404, "not_found", "not found");
     if (!url.pathname.startsWith("/api/") && !isMcp) {
       try { if (await serveUi(req, res, url.pathname)) return; }
       catch { return fail(res, 503, "internal", "界面资源暂不可用"); }
@@ -260,7 +261,7 @@ export async function startDesktopServer(options: DesktopOptions, api: DesktopAp
     if (write) writes++;
     if (shutdown) shutdownRequests++;
     try {
-      if (isMcp) {
+      if (isMcp && api.mcp) {
         await api.mcp(req, res, req.method === "POST" ? await readBody(req) : undefined);
         // The SDK can return after dispatching a tool, before the handler writes its response.
         if (write && !res.writableFinished && !res.destroyed) await finished(res, { cleanup: true });

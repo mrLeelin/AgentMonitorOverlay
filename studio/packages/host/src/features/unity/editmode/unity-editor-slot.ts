@@ -6,14 +6,14 @@ import { commandTimes, compilePath, compileTime, inputReader, publishInputs, obs
 import { freezeSamples, type Planned } from "../../verification/samples.js";
 import type { PhaseTimes } from "../../verification/editor-usage.js";
 import { randomUUID } from "node:crypto";
-import { editorProject, hasUnityEditorProject, taskProjects } from "./unity-project.js";
-export { hasUnityEditorProject } from "./unity-project.js";
+import { editorProject, hasUnityEditorProject, taskProjects } from "../project.js";
 import type { Id } from "@amo-studio/protocol";
 import { HostError } from "../../../core/shared.js";
 import type { Store } from "../../../store/store.js";
 import { checkAdvice, DIAGNOSIS_MS, holdAdvice, HOLD_REPORT_MS, HOLD_WARNING_MS, STAGE_LABEL, type EditorCheck, type EditorProgress, type EditorStage, type TestOutcome } from "./policy.js";
 import { editModeCommands } from "./unity-editmode.js";
-import { ResourceQueue, resourceCaller, type QueueHost, type QueueTicket } from "../../verification/resource-queue.js";
+import { resourceCaller } from "../../verification/resource-caller.js";
+import { ResourceQueue, type QueueHost, type QueueTicket } from "../../verification/resource-queue.js";
 import { sameScope, type Receipt, type ReuseScope, type Run, type Sample } from "../../verification/resource-receipts.js";
 
 // Keep the existing storage and message namespace. Older pending offers are still validated by Host.

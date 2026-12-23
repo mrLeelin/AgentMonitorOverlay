@@ -4,7 +4,7 @@
   const T = globalThis.AMO_TUTORIAL;
   const P = (T.parts = {});
 
-  T.uses("AMO Studio", "书签", "便签", "Focus", "置顶", "需要你", "看板", "画布", "搜索任务或会话", "+ 新任务", "全部任务", "专题", "项目", "Host 运行中", "设置", "+ 新专题", "+ 添加项目");
+  T.uses("AMO Studio", "书签", "便签", "Focus", "置顶", "需要你", "看板", "画布", "全局搜索", "+ 新任务", "全部任务", "专题", "项目", "Host 运行中", "设置", "+ 新专题", "+ 添加项目");
   /** Studio 主窗口。nav / main 是里面的内容；needs: 顶栏的「需要你」先显示出来。 */
   P.studio = ({ nav, main, needs = false, scope = "", withNav = false }) => `
     <div class="s-app${withNav ? " with-nav" : ""}" data-k="app">
@@ -23,7 +23,7 @@
       </div>
       <div class="s-viewbar">
         <span class="s-tab on" data-k="tabBoard">看板</span><span class="s-tab" data-k="tabCanvas">画布</span>
-        <span class="s-sp"></span><span class="s-search">搜索任务或会话</span>
+        <span class="s-sp"></span><span class="s-search">全局搜索</span>
         <span class="s-btn pri" data-k="newBtn">+ 新任务</span>
       </div>
       <div class="s-main">${main}</div>

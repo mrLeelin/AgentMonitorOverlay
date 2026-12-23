@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { exampleSessions, type ModelProfile, type ProfileChoices, type Session } from "@amo-studio/protocol";
+import type { ModelProfile, ProfileChoices, Session } from "@amo-studio/protocol";
+import { exampleSessions } from "@amo-studio/testkit";
 import { taskModelBadges, taskModelSessions } from "./task-models.js";
 import { TaskModels } from "./TaskModels.js";
 import { FastToggle } from "../chat/pickers.js";
@@ -90,6 +91,16 @@ describe("task model badges", () => {
     const badges = taskModelBadges([session("a"), session("b", { options: { model: "default" } })], [profile], choices);
     expect(badges).toHaveLength(1);
     expect(badges[0]).toMatchObject({ name: "Opus 5.5", channel: "Claude 渠道" });
+  });
+
+  it("keeps badges consistent with local Fast support without rewriting remote requests", () => {
+    for (const runtime of ["dsh", "deepseek", "pi", "antigravity"] as const) {
+      const channel = { ...profile, runtime };
+      const options = { model: "one", fast: true };
+      expect(taskModelBadges([session("local", { runtime, options })], [channel], fastChoices)[0]?.fast).toBe("不支持");
+      expect(taskModelBadges([], [channel], new Map(), { profileId: "p", options })[0]?.fast).toBe("不支持");
+      expect(taskModelBadges([session("copy", { runtime: "remote", options })], [channel], fastChoices)[0]?.fast).toBe("开");
+    }
   });
 
   it("shows the root main model without adding models from launched sessions", () => {

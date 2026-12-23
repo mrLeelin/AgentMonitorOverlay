@@ -13,7 +13,7 @@ import { assignedExecutor, enabledExecutorBot, saveTaskExecutor, type TaskExecut
 import { keepsAcceptance } from "../../runtime/message-purpose.js";
 import { DeliveryToolsError } from "../../runtime/delivery-tools.js";
 import { normalizeSparsePaths, TaskPlanWorktrees } from "./worktrees.js";
-import { assertPlaneManagedBase, planeManagedScope, usesPlaneLeadTree, usesPlaneSharedCheckout, usesPlaneSharedTree, usesPlaneSharedUnity, type PlaneManagedScope } from "../../store/plane-bot.js";
+import { dispatchOrder, workOrder, type WorkOrder } from "../../store/work-order.js";
 import { keptInPlace, leadHomeInPlace, leadPolicyRoot, usesLeadTree } from "../../store/lead-tree.js";
 import { formatRouteOptions, resolveLeadRoutingGroup, resolveRouteAssignment } from "../config/routing-resolve.js";
 import { setTaskExecutionNetworkAccess, setTaskExecutionPermission, taskExecutionPermission } from "../../store/task-execution-permission.js";
@@ -207,12 +207,12 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "sessions"
       throw new HostError("bad_request", "只有现任主控或专题会话能提拆任务的提案。");
     }
     const term = facts.task ? this.assertLead(sessionId, facts.task.id) : null;
-    const plane = facts.task ? planeManagedScope(this.store, facts.task.id) : undefined;
-    if (plane) assertPlaneManagedBase(this.store, plane);
+    const plane = facts.task ? workOrder(this.store, facts.task.id) : undefined;
+    plane?.assertBase();
     // 总主控的共享执行树 (2026-12-02): a re-approved job's new version has a tree of its own, and the lead's session moves
     // into it only after its current turn. Until then the old session must not dispatch: its cards would work in a tree
     // it cannot read.
-    if (plane && term && usesPlaneLeadTree(this.store, plane) && !this.worktrees.isLeadCheckout(facts.task!.id, this.requireSession(sessionId).cwd ?? "")) {
+    if (plane?.leadTree && term && !this.worktrees.isLeadCheckout(facts.task!.id, this.requireSession(sessionId).cwd ?? "")) {
       throw new HostError("conflict", "工单计划已换版，这个主控会话还在旧版的执行树里，不能再派工。新版主控会话开工后会在新版的执行树里按新计划派工；如果这次交接被取消了，请在任务页点「更换机器人」重新开一个主控会话。");
     }
     if (facts.topic?.archivedAt || this.requireSession(sessionId).archivedAt || this.requireSession(sessionId).writer === "archived") throw new HostError("read_only", "提案来源会话或专题已归档。");
@@ -228,7 +228,7 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "sessions"
     const defaultWs = facts.task?.workspaceId ?? facts.topic?.workspaceIds[0] ?? this.commonWorkspace().id;
     const callerSession = this.requireSession(sessionId);
     const routingGroup = facts.role === "lead" ? resolveLeadRoutingGroup(this.host, facts.task) : null;
-    const sharedUnity = !!plane && usesPlaneSharedUnity(this.store, plane);
+    const sharedUnity = !!plane?.sharedVerification;
     const pinnedDefaults = new Map<string, { effort?: string; fast?: boolean }>();
     const permissionRequests = new Set<string>();
     const tasks: PlannedTask[] = [];
@@ -340,7 +340,7 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "sessions"
     const current = roleFacts(this.host, sessionId);
     if (current.role !== facts.role || current.task?.managerTaskId !== facts.task?.managerTaskId || current.task?.archivedAt || current.task?.remote || this.requireSession(sessionId).archivedAt) throw new HostError("conflict", "提案期间角色或管理范围已变化，请重新核对后提案。");
     if (current.task) this.assertLead(sessionId, current.task.id, term ?? undefined);
-    if (plane) this.checkPlanePlan(current.task!.id, plane.plan_hash, tasks);
+    if (plane) this.checkOrderPlan(current.task!.id, plane.planHash, tasks);
     const topicTitle = input.topicTitle === undefined ? undefined : optionalText(input.topicTitle, "topicTitle", 100);
     // Existing receipts normalized omitted models and explicit channel defaults to no model selection.
     // Keep their replay fingerprint while storing the exact model on newly created cards.
@@ -353,7 +353,7 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "sessions"
       // Keep fingerprints from before the default permission was assigned, and distinguish explicit grants.
       return permissionRequests.has(task.key) ? { ...normalized, executionPermission } : normalized;
     });
-    const requestKey = createHash("sha256").update(JSON.stringify({ summary, topicTitle, tasks: requestTasks, planePlanHash: plane?.plan_hash })).digest("hex");
+    const requestKey = createHash("sha256").update(JSON.stringify({ summary, topicTitle, tasks: requestTasks, planePlanHash: plane?.planHash })).digest("hex");
     // Capture the real turn before model lookup awaits. New turns may repeat the same work intentionally.
     if (!operationKey && turn && this.store.findItems(sessionId, "turn", {}, { newest: true, limit: 1 })[0]?.id !== turn.id) throw new HostError("conflict", "提案期间会话回合已变化，请在当前回合重新提案。");
     const previous = this.previousOperation(operationId, requestKey, sessionId, facts.task?.id ?? null, current.topic?.id ?? null);
@@ -370,7 +370,7 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "sessions"
         assertDistinctLeadChain(this.store, { id: "", managerTaskId: facts.task.id }, task.leadBotId);
       }
     }
-    const plan: TaskPlan = { id: newId("plan"), ...(options.team ? {team: options.team} : {}), requestKey, ...(operationId ? { operationId } : {}), ...(plane ? { planePlanHash: plane.plan_hash } : {}), topicId: current.topic?.id ?? null, ...(topicTitle ? { topicTitle } : {}), fromSessionId: sessionId, fromTaskId: facts.task?.id ?? null, summary, tasks, state: "open", createdAt: at, decidedAt: null };
+    const plan: TaskPlan = { id: newId("plan"), ...(options.team ? {team: options.team} : {}), requestKey, ...(operationId ? { operationId } : {}), ...(plane ? { planePlanHash: plane.planHash } : {}), topicId: current.topic?.id ?? null, ...(topicTitle ? { topicTitle } : {}), fromSessionId: sessionId, fromTaskId: facts.task?.id ?? null, summary, tasks, state: "open", createdAt: at, decidedAt: null };
     // Automatic dispatch is recorded by the same transaction that creates the managed tasks.
     return facts.role === "lead" ? this.acceptPlan(plan, { run: true }, true, term ?? undefined, options.deferStart, options.verifyTeam, options.bindCreated) : this.save(plan);
   }
@@ -437,7 +437,7 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "sessions"
     const manager = plan.fromTaskId ? this.store.getTask(plan.fromTaskId) : null;
     if (plan.fromTaskId && (!manager || !manager.lead || manager.archivedAt || manager.remote || manager.topicId !== topicId)) throw new HostError("conflict", "提案来源主控已失效或离开范围，请重新提案后确认。");
     const term = manager && returnedToCaller ? this.assertLead(plan.fromSessionId, manager.id, expectedTerm) : null;
-    const plane = manager ? this.checkPlanePlan(manager.id, plan.planePlanHash, kept) : undefined;
+    const plane = manager ? this.checkOrderPlan(manager.id, plan.planePlanHash, kept) : undefined;
     // 总主控的共享执行树 (2026-12-02): cards work in the top lead's checkout of their project. A project without one yet gets
     // it now at its current HEAD, still owned by the top lead; a project that is not a Git repository runs in place. A top
     // lead that turned the tree off keeps everyone in the project folder.
@@ -518,7 +518,7 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "sessions"
           const origin = manager?.originBrief?.workspaceId === created.workspaceId ? manager.originBrief : undefined;
           const releaseFix = t.key === "fix" && plan.operationId?.startsWith("key:release-");
           const criteria = t.lead || t.executionPermission === "read-only" ? [] : repairChecks(t.title, origin, !!releaseFix);
-          const runtimeChecks = plane && usesPlaneSharedCheckout(this.store, plane) ? criteria.slice(2) : [];
+          const runtimeChecks = plane?.sharedCheckout ? criteria.slice(2) : [];
           if (criteria.length && t.completionCriteria && !releaseFix) {
             const lines = runtimeChecks.length ? t.completionCriteria.split(/\r?\n/) : [t.completionCriteria];
             for (const line of lines) for (let start = 0; start < line.length; start += 900) {
@@ -541,7 +541,7 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "sessions"
             assertHolderOffChain(this.store, manager?.id, holder.bot.id);
             saveTaskExecutor(this.store, created.id, holder);
           }
-        }, plane?.plan_hash, run && t.profileId && !t.leadBotId ? plannedModel(t.profileId, t.options) : undefined);
+        }, plane?.planHash, run && t.profileId && !t.leadBotId ? plannedModel(t.profileId, t.options) : undefined);
         if (t.executionPermission) setTaskExecutionPermission(this.store, task.id, t.executionPermission);
         if (t.networkAccess && manager) setTaskExecutionNetworkAccess(this.store, task.id, manager.id);
         setTaskOwnership(this.store, task.id, t);
@@ -550,7 +550,7 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "sessions"
         made.push({ key: t.key, task });
       }
       const taskIdFor = (key: Id) => made.find((m) => m.key === key)?.task.id ?? key;
-      const shared = manager && plane && usesPlaneSharedTree(this.store, plane);
+      const shared = manager && plane?.sharedTree;
       if (shared && kept.some((task) => !task.lead)) {
         sparseAdded = this.worktrees.assignShared(manager.id, plane, kept.flatMap((task) => task.execution?.kind === "worktree" ? task.execution.sparsePaths ?? [] : []));
       }
@@ -1081,54 +1081,46 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "sessions"
     return this.f.sharedContext.acceptedPrerequisiteCheck()(dependentId, prerequisiteId);
   }
 
-  private checkPlanePlan(managerId: Id, planHash: string | undefined, tasks: PlannedTask[]): PlaneManagedScope | undefined {
-    const scope = planeManagedScope(this.store, managerId);
-    if (!scope && !planHash) return undefined;
-    if (!scope || scope.plan_hash !== planHash) throw new HostError("conflict", "工单批准的计划已换版，请从当前主控重新派工。");
-    assertPlaneManagedBase(this.store, scope);
-    const sharedUnity = usesPlaneSharedUnity(this.store, scope);
-    const sharedCheckout = usesPlaneSharedCheckout(this.store, scope), sharedTree = usesPlaneSharedTree(this.store, scope), leadTree = usesPlaneLeadTree(this.store, scope);
+  private checkOrderPlan(managerId: Id, planHash: string | undefined, tasks: PlannedTask[]): WorkOrder | undefined {
+    const scope = dispatchOrder(this.store, managerId, planHash);
+    if (!scope) return;
+    const { sharedVerification, sharedCheckout, sharedTree, leadTree } = scope;
     const workers = tasks.filter((task) => !task.lead);
     if (sharedTree && workers.length) {
       this.worktrees.checkSharedDispatch(managerId, scope, workers.flatMap((task) => task.execution?.kind === "worktree" ? task.execution.sparsePaths ?? [] : []));
     }
-    if (sharedUnity && !sharedCheckout && workers.length) {
-      const existing = this.store.db.prepare(`SELECT t.title FROM plane_bot_managed_members m JOIN tasks t ON t.id = m.task_id
-        WHERE m.job_id = ? AND m.plan_hash = ? AND t.lead = 0 LIMIT 1`).get(scope.job_id, scope.plan_hash) as { title: string } | undefined;
-      if (existing) throw new HostError("conflict", `此 Unity 工单已有执行卡「${existing.title}」。请在原卡继续复现、修复或返工，复用同一棵工作树。`);
-      if (workers.length > 1) throw new HostError("conflict", "此 Unity 工单只使用一张执行卡。请把复现、修复和验证步骤放进同一张卡。");
-    }
+    scope.checkWorkerCount(workers.length);
     for (const task of tasks) {
-      if (task.workspaceId !== scope.workspace_id) throw new HostError("conflict", "此执行项目不在 Plane 已批准范围内，请在原单重新批准。");
+      if (task.workspaceId !== scope.workspaceId) throw new HostError("conflict", "此执行项目不在 Plane 已批准范围内，请在原单重新批准。");
       if (task.lead) continue;
       // In the top lead's shared tree (2026-12-02) kind "project", which lead prompts send for "no checkout of its own",
       // means that tree, as it does under a topic lead.
       const execution = leadTree && task.execution?.kind === "project" ? undefined : task.execution;
-      if (!scope.use_worktree) {
+      if (scope.originalDirectory !== undefined) {
         if (execution?.kind === "worktree") throw new HostError("conflict", "此 猩球工单接单时已选定项目目录，执行任务须使用该目录。");
         continue;
       }
-      if (execution && (execution.kind !== "worktree" || execution.baseCommit !== scope.base_commit || execution.branch)) throw new HostError("conflict", "Plane 执行任务须使用批准提交上的独立工作树。");
+      if (execution && (execution.kind !== "worktree" || execution.baseCommit !== scope.baseCommit || execution.branch)) throw new HostError("conflict", "Plane 执行任务须使用批准提交上的独立工作树。");
       // Only the new shared tree refuses it; a legacy shared Unity job ("2") keeps accepting it (it needs no integration).
       if (leadTree && execution?.kind === "worktree" && execution.integrateFrom?.length) throw new HostError("bad_request", "本单的执行卡共用总主控的一棵工作树，不需要 integrateFrom，请用 dependsOn 排先后。");
-      if (sharedUnity && !sharedCheckout && (execution?.kind !== "worktree" || !execution.sparsePaths?.length)) {
+      if (sharedVerification && !sharedCheckout && (execution?.kind !== "worktree" || !execution.sparsePaths?.length)) {
         throw new HostError("bad_request", "请在执行卡的 execution.sparsePaths 中列出需要检出的文件或目录。");
       }
-      task.execution = execution ?? { kind: "worktree", baseCommit: scope.base_commit };
+      task.execution = execution ?? { kind: "worktree", baseCommit: scope.baseCommit };
     }
     return scope;
   }
 
-  private checkOwnership(manager: Task | null, topicId: Id | null, plane: PlaneManagedScope | undefined, tasks: readonly PlannedTask[]): void {
+  private checkOwnership(manager: Task | null, topicId: Id | null, plane: WorkOrder | undefined, tasks: readonly PlannedTask[]): void {
     const allTasks = this.store.listTasks();
     const rootTask = manager ? managementRoot(allTasks, manager.id) ?? manager : null;
     const rootId = rootTask?.id ?? null;
-    const planeShared = !!plane && usesPlaneSharedTree(this.store, plane);
+    const planeShared = !!plane?.sharedTree;
     const leadShared = !plane && !!rootId && usesLeadTree(this.store, rootId);
     const homeInPlace = leadShared && !!rootId && leadHomeInPlace(this.store, rootId);
     const inLeadSharedTree = (workspaceId: Id): boolean => leadShared && (!homeInPlace || workspaceId !== rootTask?.workspaceId);
     const directoryKeyOf = (task: PlannedTask): string => {
-      if (planeShared) return `shared:plane:${plane!.root_task_id}:${task.workspaceId}`;
+      if (planeShared) return `shared:plane:${plane!.rootTaskId}:${task.workspaceId}`;
       if (inLeadSharedTree(task.workspaceId)) return `shared:lead:${rootId}:${task.workspaceId}`;
       if (task.execution?.kind === "worktree") return `own:${task.key}`;
       return `project:${task.workspaceId}`;
@@ -1159,7 +1151,7 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "sessions"
       if (this.worktrees.hasOwnCheckout(other.id)) {
         directoryKey = `own:${other.id}`;
       } else if (planeShared && this.worktrees.sharesTree(other.id) && otherRootId === rootId) {
-        directoryKey = `shared:plane:${plane!.root_task_id}:${other.workspaceId}`;
+        directoryKey = `shared:plane:${plane!.rootTaskId}:${other.workspaceId}`;
       } else if (otherRootId === rootId && inLeadSharedTree(other.workspaceId) && !keptInPlace(this.store, other.id)) {
         directoryKey = `shared:lead:${rootId}:${other.workspaceId}`;
       } else if (this.worktrees.sharesTree(other.id) && !keptInPlace(this.store, other.id)) {

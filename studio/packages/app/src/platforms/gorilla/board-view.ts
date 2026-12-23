@@ -1,5 +1,5 @@
 import { app, BrowserWindow, ipcMain, Menu, session, WebContentsView, type MenuItemConstructorOptions, type Rectangle } from "electron";
-import { GORILLA_BOARD_ORIGIN, GORILLA_ITEM_ID_PATTERN, GORILLA_PROJECT_ID_PATTERN, type GorillaCardBinding, type GorillaCardSelection } from "@amo-studio/protocol";
+import { GORILLA_BOARD_ORIGIN, GORILLA_BOARD_PATH, GORILLA_GUIDE_PATH, GORILLA_ITEM_ID_PATTERN, GORILLA_PROJECT_ID_PATTERN, gorillaCardIds, type GorillaCardBinding, type GorillaCardSelection } from "@amo-studio/protocol";
 import { answerLinkedRead } from "./linked-read.js";
 import { createGorillaCardWindow } from "./card-window.js";
 import type { HostConnection } from "../../host-link.js";
@@ -34,11 +34,8 @@ function bindingMenuLabel(binding: GorillaCardBinding): string {
 
 function parseActiveCard(rawUrl: string, origin: string): ActiveCard {
   const page = URL.parse(rawUrl);
-  if (!page || page.origin !== origin || !page.pathname.startsWith("/ai/board/")) return null;
-  const projectId = page.searchParams.get("project") ?? "";
-  const itemId = page.searchParams.get("card") ?? "";
-  if (!projectPattern.test(projectId) || !itemPattern.test(itemId)) return null;
-  return { projectId, itemId };
+  if (!page || page.origin !== origin || !page.pathname.startsWith(GORILLA_BOARD_PATH)) return null;
+  return gorillaCardIds(page);
 }
 
 function applyBoardBindings(contents: Electron.WebContents, bindings: Record<string, GorillaCardBinding[]>) {
@@ -303,7 +300,7 @@ export function installTeamGorillaView(mainWindow: () => BrowserWindow | null, h
     if (!owner || (testMode && origin === officialOrigin) || typeof id !== "string" ||
       typeof target?.projectId !== "string" || typeof target?.itemId !== "string" ||
       !projectPattern.test(target.projectId) || !itemPattern.test(target.itemId)) return false;
-    const url = new URL("/ai/board/", origin);
+    const url = new URL(GORILLA_BOARD_PATH, origin);
     url.searchParams.set("project", target.projectId);
     url.searchParams.set("card", target.itemId);
     cardWindow?.close();
@@ -331,7 +328,7 @@ export function installTeamGorillaView(mainWindow: () => BrowserWindow | null, h
     if (!owner || !bounds || typeof id !== "string" || !target || typeof target !== "object") return false;
     const selectedTheme = theme === "dark" ? "dark" : "light";
     if ((target.projectId !== undefined && !projectPattern.test(target.projectId)) || (target.itemId !== undefined && !itemPattern.test(target.itemId))) return false;
-    const url = new URL("/ai/board/", origin);
+    const url = new URL(GORILLA_BOARD_PATH, origin);
     if (target.projectId) url.searchParams.set("project", target.projectId);
     if (target.itemId) url.searchParams.set("card", target.itemId);
     if (guest?.owner === owner && guest.url === url.href && guest.loaded && !guest.failed) {
@@ -361,13 +358,13 @@ export function installTeamGorillaView(mainWindow: () => BrowserWindow | null, h
     });
     const navigationAllowed = (navigation: Electron.Event<Electron.WebContentsWillNavigateEventParams>) => {
       const page = URL.parse(navigation.url);
-      if (page?.origin !== origin || !page.pathname.startsWith("/ai/board/")) navigation.preventDefault();
+      if (page?.origin !== origin || !page.pathname.startsWith(GORILLA_BOARD_PATH)) navigation.preventDefault();
     };
     contents.on("will-navigate", navigationAllowed);
     contents.on("will-redirect", navigationAllowed);
     contents.setWindowOpenHandler(({ url }) => {
       const page = URL.parse(url);
-      if (page?.origin === origin && page.pathname === "/ai/api/board/files/BOARD.md") {
+      if (page?.origin === origin && page.pathname === GORILLA_GUIDE_PATH) {
         owner.webContents.send("amo:gorilla-help");
       } else if (page?.origin === bridgeOrigin && page.pathname === "/open-binding" && guest === current && view.getVisible()) {
         const itemId = page.searchParams.get("item") ?? "";
@@ -495,7 +492,7 @@ export function installTeamGorillaView(mainWindow: () => BrowserWindow | null, h
     const path = JSON.stringify(`/ai/api/board/cards/${itemId}`);
     const body = JSON.stringify(JSON.stringify({ assignee: { kind: "robot", id: robotId } }));
     const assigned: unknown = await current.view.webContents.executeJavaScriptInIsolatedWorld(boardWorld, [{ code: `(async () => {
-      if (location.origin !== ${JSON.stringify(origin)} || !location.pathname.startsWith('/ai/board/')) return false;
+      if (location.origin !== ${JSON.stringify(origin)} || !location.pathname.startsWith(${JSON.stringify(GORILLA_BOARD_PATH)})) return false;
       const response = await fetch(${path}, { method: 'PATCH', credentials: 'same-origin', redirect: 'error', signal: AbortSignal.timeout(7000),
         headers: { 'x-ai-request': '1', 'content-type': 'application/json', accept: 'application/json' }, body: ${body} });
       return response.ok;

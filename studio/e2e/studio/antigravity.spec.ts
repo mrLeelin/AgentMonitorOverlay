@@ -24,6 +24,7 @@ test("Gemini offers project skills in the first message and session composer", a
   await page.getByRole("button", { name: "+ 新任务" }).click();
   await pickDraftProject(page, "agy-skills");
   await page.getByTestId("all-models").click();
+  await page.getByTestId("model-drawer").getByRole("tab", { name: "Antigravity", exact: true }).click();
   await page.getByTestId("model-drawer").getByRole("group", { name: "Antigravity", exact: true }).getByRole("button", { name: "Gemini 4 Neon", exact: true }).click();
   const draft = page.getByLabel("第一句话");
   const menu = page.getByTestId("slash-menu");
@@ -165,6 +166,7 @@ test("starts a Gemini coordinator from the topic's new task screen", async () =>
   await page.getByRole("button", { name: "画布", exact: true }).click();
   await page.getByRole("button", { name: "+ 在专题里新建任务", exact: true }).click();
   await page.getByTestId("all-models").click();
+  await page.getByTestId("model-drawer").getByRole("tab", { name: "Antigravity", exact: true }).click();
   await page.getByTestId("model-drawer").getByRole("group", { name: "Antigravity", exact: true }).getByRole("button", { name: "Gemini 4 Neon", exact: true }).click();
   await page.getByTestId("draft-lead").check();
   await page.getByLabel("第一句话").fill("核对主控身份 [[mcp: amo_whoami]]");

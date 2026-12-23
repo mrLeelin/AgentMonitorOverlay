@@ -5,8 +5,8 @@ import { isDeepStrictEqual } from "node:util";
 import { AMO_MCP_SERVER_NAME, inTurn, type ApprovalDecision, type Attachment, type Id, type ModelOption, type ModelProfile, type ProfileChoices, type QuestionReply, type Session, type SessionOptions, type SlashCommand, type SlashCommandList, type SlashCommandResult, type UserDelivery, type Workspace, type AccountUsage, type codex } from "@amo-studio/protocol";
 import { endLeadTurn } from "../../store/lead-turn.js";
 import { manualLeadPermission } from "../../store/bot-leads.js";
-import { isPlaneBotWorker, planeManagedWorktreeWorker, planeSelfTestOwner, planeSharedUnityWorker } from "../../store/plane-bot.js";
-import { SHARED_UNITY_WORKER_INSTRUCTION } from "../../features/guide/role.js";
+import { isPlaneBotWorker, planeManagedWorktreeWorker, planeSelfTestOwner } from "../../store/plane-bot.js";
+import { workerGuidance } from "../../guidance/work-order.js";
 import { missingWorkGuidance, readExecutionPlanMode } from "../../core/plan-guidance.js";
 import { isManagedPeer, taskExecutionNetworkAccess, taskExecutionPermission } from "../../store/task-execution-permission.js";
 import { CODEX_PROMOTED_THREAD_PREFIX, SESSION_WORKTREE_SWITCH_PREFIX } from "../../store/kv-keys.js";
@@ -240,10 +240,9 @@ export class CodexRuntime extends RuntimeBase {
     const role = token && !bot && !input.leadSessionId ? this.options.roleInstructions?.({ taskId: input.taskId, topicId: input.topicId, workspaceId: input.workspace.id, ...input.managedPeer }) : undefined;
     const executor = !input.leadSessionId && taskExecutor(this.store, input.taskId);
     const persona = input.developerInstructions ?? (executor ? [role, executor.prompt].filter(Boolean).join("\n\n") : role ?? botTaskInstructions(this.store, input.taskId));
-    const unityWorker = planeSharedUnityWorker(this.store, input.taskId);
-    const unityInstructions = unityWorker && !persona?.includes(SHARED_UNITY_WORKER_INSTRUCTION) ? SHARED_UNITY_WORKER_INSTRUCTION : "";
+    const worker = workerGuidance(this.store, { taskId: input.taskId, ...input.managedPeer }, persona);
     // Bot chats supply their own persona in place of the standard role card.
-    const developerInstructions = [persona, input.supplementalInstructions, unityInstructions, token && missingWorkGuidance("codex", readExecutionPlanMode(this.store), persona)].filter(Boolean).join("\n\n");
+    const developerInstructions = [persona, input.supplementalInstructions, worker?.text, token && missingWorkGuidance("codex", readExecutionPlanMode(this.store), persona)].filter(Boolean).join("\n\n");
     const cwd = input.cwd ?? input.workspace.path;
     const params = this.threadParams(profile, token, cwd);
     const lead = await this.leadConfig(handle, input.taskId, cwd, input.workspace.id, false, !!input.managedPeer);
@@ -283,7 +282,7 @@ export class CodexRuntime extends RuntimeBase {
       title: input.title ?? "",
       runtimeRef: started.thread.id,
       options,
-    }, input.supplementalInstructions || executor || unityWorker || input.leadSessionId ? developerInstructions : undefined);
+    }, input.supplementalInstructions || executor || worker || input.leadSessionId ? developerInstructions : undefined);
     if (lead.config && permissions.sandbox === "read-only" && permissions.approvalPolicy === "never") this.store.setKv(`codex-lead-readonly:${session.id}`, started.thread.id);
     this.rememberThreadPolicy(handle, started.thread.id, lead.policyKey);
     if (token) this.options.identities!.bind(token, session.id);
@@ -388,8 +387,8 @@ export class CodexRuntime extends RuntimeBase {
       ? this.options.roleInstructions?.({ taskId: session.taskId, topicId: session.topicId, workspaceId: session.workspaceId, startedBy: session.startedBy }) : undefined;
     const executor = taskExecutor(this.store, session.taskId);
     const persona = executor ? [role, executor.prompt].filter(Boolean).join("\n\n") : role ?? botTaskInstructions(this.store, session.taskId);
-    const unity = planeSharedUnityWorker(this.store, session.taskId) && !persona?.includes(SHARED_UNITY_WORKER_INSTRUCTION) ? SHARED_UNITY_WORKER_INSTRUCTION : "";
-    return [persona, unity].filter(Boolean).join("\n\n") || undefined;
+    const worker = workerGuidance(this.store, session, persona);
+    return [persona, worker?.text].filter(Boolean).join("\n\n") || undefined;
   }
 
   private async reloadRestrictedThread(handle: CodexServerHandle, threadId: Id, before: codex.v2.ThreadResumeResponse, config: CodexConfig, expected: codex.v2.SandboxPolicy, recheck: () => void): Promise<codex.v2.ThreadResumeResponse> {

@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import type { BotLessonDecision } from "@amo-studio/protocol";
 import { isDeepStrictEqual } from "node:util";
-import { acceptsBotMessages, activeWorkSession, botCanSeeProject, hasFormalReview, botWorkLoads, DEFAULT_BOT_PREFERENCES, GORILLA_SOURCE_PREFIX, TASK_DESCRIPTION_MAX, botMentionNames, defaultBotPermission, inTurn, isCommon, type BotDestination, type BotGroup, type BotGroupPost, type BotInput, type BotItem, type BotLesson, type BotPeerKind, type BotPeerReplyStage, type BotPeerRequest, type BotPreferences, type BotRequest, type BotSidebarData, type Id, type NewSessionInput, type Session, type SessionItem, type StudioBot, type Task, type TaskResult } from "@amo-studio/protocol";
+import { supportsFast, acceptsBotMessages, activeWorkSession, botCanSeeProject, hasFormalReview, botWorkLoads, DEFAULT_BOT_PREFERENCES, TASK_DESCRIPTION_MAX, botMentionNames, defaultBotPermission, inTurn, isCommon, type BotDestination, type BotGroup, type BotGroupPost, type BotInput, type BotItem, type BotLesson, type BotPeerKind, type BotPeerReplyStage, type BotPeerRequest, type BotPreferences, type BotRequest, type BotSidebarData, type Id, type NewSessionInput, type Session, type SessionItem, type StudioBot, type Task, type TaskResult } from "@amo-studio/protocol";
 import { autoIntakeRules } from "./auto-intake.js";
 import { Feature } from "../../core/feature.js";
 import { boundedText, handoffReference, HostError, isRemoteCopy, textPreview } from "../../core/shared.js";
@@ -12,6 +12,7 @@ import { createForkWorktree } from "../sessions/fork-worktree.js";
 import { rememberDirectWorktree } from "../worktrees/registry.js";
 import { resolveProjectWorktreeSettings } from "../worktrees/settings.js";
 import { isPlaneBotWorker, planeBotWorkerSession } from "../../store/plane-bot.js";
+import { hasOpenBotOrders } from "../../store/work-order.js";
 import { BotLeadStore, botRequestSourceKey, botWorkerOperationId, leadFingerprint } from "../../store/bot-leads.js";
 import { assertBotsEnabled, botsEnabled, botInstructions, botPermission, isBotTask, taskExecutor, withProjectNote, TASK_CAPABILITY_GUIDANCE } from "./data.js";
 import { newId } from "../../store/store.js";
@@ -635,7 +636,7 @@ export class BotsFeature extends Feature<"tasks" | "sessions" | "duty"> {
     const sameModel = sameProfile && previous?.model === model;
     const effort = fields.effort === undefined ? (sameModel ? previous?.effort : null) : fields.effort === null ? null : boundedText(fields.effort, "推理强度", 50);
     const fast = fields.fast === undefined ? (sameModel ? previous?.fast : null) : fields.fast;
-    if (fast != null && (typeof fast !== "boolean" || (profile.runtime !== "codex" && profile.runtime !== "claude"))) throw new HostError("bad_request", "请检查模型的快速模式设置。");
+    if (fast != null && (typeof fast !== "boolean" || !supportsFast(profile.runtime))) throw new HostError("bad_request", "请检查模型的快速模式设置。");
     const claudeBaseUrl = profile.provider ? this.options.channels?.claudeProviders[profile.provider]?.baseUrl : undefined;
     const permission = botPermission(fields.permission === undefined && sameProfile ? previous?.permission : fields.permission, profile.runtime, claudeBaseUrl);
     const routingGroupId = fields.routingGroupId === undefined ? (previous?.routingGroupId ?? null) : (typeof fields.routingGroupId === "string" && fields.routingGroupId.trim() ? fields.routingGroupId.trim() : null);
@@ -875,13 +876,7 @@ export class BotsFeature extends Feature<"tasks" | "sessions" | "duty"> {
       ]);
       const appointments = [...taskIds].map((taskId) => this.store.getTask(taskId)).filter((task): task is Task => !!task && !task.archivedAt && !(task.topicId && this.store.getTopic(task.topicId)?.archivedAt));
       if (appointments.length) throw new HostError("conflict", `「${bot.name}」还负责 ${appointments.map((task) => `「${task.title}」`).join("、")}。请先到任务卡换任、取消交接或归档。`);
-      // Normal topic archival archives tasks/topics without setting plane_bot_jobs.archived_at (so topics can be unarchived).
-      if (this.store.db.prepare(`SELECT 1 FROM plane_bot_jobs j
-        LEFT JOIN tasks t ON t.id = COALESCE(j.root_task_id, j.task_id)
-        LEFT JOIN topics tp ON tp.id = COALESCE(t.topic_id, j.topic_id)
-        WHERE j.bot_id = ? AND j.source GLOB ? AND j.archived_at IS NULL AND j.declined_at IS NULL
-          AND ((j.root_task_id IS NULL AND j.task_id IS NULL) OR (t.id IS NOT NULL AND t.archived_at IS NULL AND (tp.id IS NULL OR tp.archived_at IS NULL)))
-        LIMIT 1`).get(id, GORILLA_SOURCE_PREFIX + "*")) {
+      if (hasOpenBotOrders(this.store, id)) {
         throw new HostError("conflict", `「${bot.name}」还有未归档的猩球工单。请先换任或归档工单。`);
       }
       const sessions = bot.taskId ? this.store.listSessions({ taskId: bot.taskId }) : [];

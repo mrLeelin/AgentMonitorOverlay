@@ -1,10 +1,10 @@
 import { ATTACHMENT_MIMES, GORILLA_SOURCE_PREFIX, gorillaProjectFromSource, type DecisionRequest, type GorillaBoardReference, type GorillaCardBinding, type PlaneBotOriginalArchiveReason, type PlaneContextQuery, type PlaneTaskReference, type PlaneWorkItemDetail } from "@amo-studio/protocol";
-import { DEFAULT_BOARD_REPLIES, GORILLA_ITEM_ID_PATTERN, GORILLA_PROJECT_ID_PATTERN, MAX_ATTACHMENT_BYTES, TASK_DESCRIPTION_MAX, gorillaBoardSource } from "@amo-studio/protocol";
+import { DEFAULT_BOARD_REPLIES, GORILLA_ITEM_ID_PATTERN, GORILLA_PROJECT_ID_PATTERN, MAX_ATTACHMENT_BYTES, TASK_DESCRIPTION_MAX, gorillaBoardSource, gorillaCardUrl } from "@amo-studio/protocol";
 import { z } from "zod";
 import type { FeatureHost } from "../../core/feature.js";
 import { HostError, textPage } from "../../core/shared.js";
 import { planeManagedMemberVersion, planeManagedScope } from "../../store/plane-bot.js";
-import { gorillaCardUrl, gorillaQuestionComment, gorillaQuestionConfirming, gorillaQuestionReply, gorillaReviewer, parseDesktopCard, toWorkItemDetail, type GorillaCardDetail, type GorillaDelivery, type GorillaTeamBoard } from "../gorilla/board.js";
+import { gorillaQuestionComment, gorillaQuestionConfirming, gorillaQuestionReply, gorillaReviewer, parseDesktopCard, toWorkItemDetail, type GorillaCardDetail, type GorillaDelivery, type GorillaTeamBoard } from "../gorilla/board.js";
 import { GorillaDesktopReads } from "./desktop-reads.js";
 
 type Link = { task_id: string; server: string; account: string; ticket_id: string; plane_context: string | null };

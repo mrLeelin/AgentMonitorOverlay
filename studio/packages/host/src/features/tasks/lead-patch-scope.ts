@@ -7,7 +7,7 @@ import { activeManagementTerm, isLocalLeadSession } from "../../core/bot-lead-ac
 import { HostError } from "../../core/shared.js";
 import type { ToolContext } from "../../mcp/tool-kit.js";
 import { currentMessagePurpose, keepsAcceptance } from "../../runtime/message-purpose.js";
-import { planeManagedScope, planeSelfTestOwner, usesPlaneLeadTree } from "../../store/plane-bot.js";
+import { orderDirectory, workOrder } from "../../store/work-order.js";
 import { writableExecutionTaskIds } from "../../store/task-execution-permission.js";
 import { BotLeadStore, grantedLeadSessions, manualLeadPermission } from "../../store/bot-leads.js";
 import { worktreePathKey } from "../worktrees/registry.js";
@@ -72,7 +72,7 @@ export function checkManualLeadWrite(service: Service, sessionId: string, grant 
 
 function leadMayWrite(service: Service, session: Session) {
   const task = session.taskId && service.store.getTask(session.taskId);
-  if (!task || !task.lead || task.managerTaskId || planeManagedScope(service.store, task.id)) return false;
+  if (!task || !task.lead || task.managerTaskId || workOrder(service.store, task.id)) return false;
   if (!session.botLeadTerm) return isLocalLeadSession(service.store, session, { allowPaused: true });
   const term = activeManagementTerm(service.store, session);
   const project = service.store.getWorkspace(task.workspaceId);
@@ -100,8 +100,9 @@ export function leadPatchScope(service: Service, sessionId: string) {
 function checkLeadScope(service: Service, session: Session | undefined, manual: boolean) {
   const { store } = service;
   const task = session?.taskId ? store.getTask(session.taskId) : undefined;
+  const directory = orderDirectory(store, session?.taskId ?? null);
   if (!session || !task?.lead || task.remote || task.archivedAt || session.workspaceId !== task.workspaceId ||
-      !session.runtimeRef || (!manual && session.options.permission !== readOnlyBotPermission(session.runtime)) || planeSelfTestOwner(store, task.id)) {
+      !session.runtimeRef || (!manual && session.options.permission !== readOnlyBotPermission(session.runtime)) || directory.isolated) {
     throw new HostError("read_only", "只有现任只读主控会话可以提出单次修改。");
   }
   if (!isLocalLeadSession(store, session, { allowPaused: manual })) service.botLeads.assertManagementSession(session.id);
@@ -118,17 +119,17 @@ function checkLeadScope(service: Service, session: Session | undefined, manual: 
     }
     chain.push([owner.id, last?.id, last?.state, last?.reopened, last?.withdrawn]);
   }
-  const plane = planeManagedScope(store, task.id);
+  const order = directory.order;
   const trees = service.taskPlans.worktrees;
   const dir = session.cwd ?? workspace.path;
   service.worktrees.assertAvailable(dir);
-  if (plane && (!usesPlaneLeadTree(store, plane) || !trees.isLeadCheckout(task.id, dir))) throw conflict("仅支持工单批准的主控共享工作树。");
-  trees.assertStartable(task.id, dir);
+  if (order) trees.assertOrderLeadWrite(task.id, dir);
+  else trees.assertStartable(task.id, dir);
   const target = trees.view(task.id).worktree;
   if (relative(target?.cwd ?? workspace.path, dir)) throw conflict("会话目录与主控分配的工作树不一致。");
   const cwd = realpathSync.native(dir);
   requireQuietTree(service, tasks, session, cwd);
-  const scope = patchHash(JSON.stringify([session.id, session.runtimeRef, session.profileId, session.botLeadTerm, task.workspaceId, task.topicId, chain, target?.id, target?.baseCommit, plane?.plan_hash, cwd]));
+  const scope = patchHash(JSON.stringify([session.id, session.runtimeRef, session.profileId, session.botLeadTerm, task.workspaceId, task.topicId, chain, target?.id, target?.baseCommit, order?.planHash, cwd]));
   return { taskId: task.id, cwd, scope };
 }
 
@@ -137,7 +138,7 @@ export function reserveAutomaticLeadWrite(service: Service, session: Session, it
   if (session.runtime !== "codex" || session.options.permission !== "read-only" || !session.taskId || session.goal?.status === "active") return false;
   const { store } = service;
   const task = store.getTask(session.taskId);
-  if (!task?.lead || task.managerTaskId || planeManagedScope(store, task.id)) return false;
+  if (!task?.lead || task.managerTaskId || workOrder(store, task.id)) return false;
   const workspace = store.getWorkspace(task.workspaceId);
   if (!workspace || workspace.builtin === "common") return false;
   const term = session.botLeadTerm ? activeManagementTerm(store, session) : null;

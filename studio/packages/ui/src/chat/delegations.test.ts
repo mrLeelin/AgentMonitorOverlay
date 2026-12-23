@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { exampleSessions, type Session, type SessionItem } from "@amo-studio/protocol";
+import type { Session, SessionItem } from "@amo-studio/protocol";
+import { exampleSessions } from "@amo-studio/testkit";
 import { delegationProgress, reportText, withDelegationHistory } from "./delegations.js";
 
 const time = "2026-12-12T00:00:00.000Z";

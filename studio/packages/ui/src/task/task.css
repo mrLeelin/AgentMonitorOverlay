@@ -276,6 +276,7 @@
 .toast { pointer-events: auto; max-width: 100%; padding: 9px 34px 9px 14px; border-radius: var(--r-l); background: var(--panel-raised); border: 1px solid var(--border-strong); box-shadow: 0 8px 24px var(--shadow); font-size: var(--fs-sm); line-height: var(--lh); display: flex; flex-direction: column; gap: 4px; position: relative; animation: toast-in 0.16s ease-out; }
 @keyframes toast-in { from { opacity: 0; transform: translateY(-6px); } }
 .toast code { font-family: var(--font-code); font-size: 12px; color: var(--primary-hover); word-break: break-all; }
+.toast-with-icon { display: flex; align-items: center; gap: 7px; overflow-wrap: anywhere; }
 .toast-error { background: var(--error-bg); border-color: var(--error-border); color: var(--error-text); }
 .toast-close { position: absolute; top: 6px; right: 8px; border: none; background: transparent; color: var(--text-dim); font-size: 16px; cursor: pointer; }
 .toast-action { margin-left: 10px; padding: 2px 9px; border-radius: 6px; border: 1px solid var(--primary); background: var(--tint); color: var(--primary); font-size: 12px; font-weight: 600; cursor: pointer; vertical-align: middle; }

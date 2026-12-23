@@ -1,4 +1,4 @@
-import { addItems, CALLOUT_DETAIL_MAX, CALLOUT_OPTIONS_MAX, CALLOUT_TEXT_MAX, findItem, isReviewStatus, REVIEW_BODY_MAX, REVIEW_STATUSES, REVIEW_TITLE_MAX, type CanvasCallout, type CanvasDoc, type CanvasItem, type CalloutKind, type Id, type NewItem, type ReviewStatus, type Session } from "@amo-studio/protocol";
+import { readOnlyBotPermission, addItems, CALLOUT_DETAIL_MAX, CALLOUT_OPTIONS_MAX, CALLOUT_TEXT_MAX, findItem, isReviewStatus, REVIEW_BODY_MAX, REVIEW_STATUSES, REVIEW_TITLE_MAX, type CanvasCallout, type CanvasDoc, type CanvasItem, type CalloutKind, type Id, type NewItem, type ReviewStatus, type Session } from "@amo-studio/protocol";
 import { newId } from "../../store/store.js";
 import { boundedText, HostError, MAX_OPTION_CHARS } from "../../core/shared.js";
 import { Feature } from "../../core/feature.js";
@@ -227,7 +227,7 @@ export class CanvasReviewFeature extends Feature<"canvases" | "sessions" | "task
     ].join("\n");
     if (task.lead && !["codex", "claude", "dsh"].includes(profile.runtime)) throw new HostError("bad_request", "请选择支持只读讨论的模型。");
     const owner = task.lead ? { taskId: null, topicId: topic.id } : { taskId: task.id, topicId: null };
-    const options = task.lead ? { permission: profile.runtime === "claude" ? "plan" as const : "read-only" as const } : undefined;
+    const options = task.lead ? { permission: readOnlyBotPermission(profile.runtime) } : undefined;
     const started = await this.f.tasks.startSession(owner, this.requireLiveWorkspace(task.workspaceId), { profileId, text, options });
     const session = await this.f.sessions.renameSession(started.id, `#${item.num} ${item.title}`.slice(0, 100)).catch(() => started);
     this.f.canvases.mutateCanvas(topicId, (doc) => ({ ...doc, nodes: doc.nodes.map((n) => (n.id === item.id && n.kind === "item" ? { ...n, threads: [...(n.threads ?? []), session.id] } : n)) }));

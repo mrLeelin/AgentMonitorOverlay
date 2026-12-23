@@ -2,7 +2,9 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { KV_KEYS } from "./kv-keys.js";
+import { KV_KEYS, kvPrefixes } from "./kv-keys.js";
+import { EDITOR_STATE, RESOURCE_HISTORY } from "./verification-keys.js";
+import { ORDER_JOBS, ORDER_RETENTION, ORDER_TREES, TEAM_BOARD, TEAM_CHAT } from "./work-order-keys.js";
 
 // The kv table's list (kv-keys.ts) against the Host's sources: a key used that is not listed, or listed and no longer
 // used, fails here. Keys are found as the features write them: a constant named …KEY… with a string, a string or a
@@ -70,6 +72,33 @@ describe("kv keys", () => {
     const usedNames = new Set([...used.keys()].map((k) => k.replace(/\*$/, "")));
     expect(KV_KEYS.filter((k) => !usedNames.has(k.key)).map((k) => k.key)).toEqual([]);
     expect(new Set(KV_KEYS.map((k) => k.key)).size).toBe(KV_KEYS.length);
+  });
+
+  it("keeps each owner path live after a module moves", () => {
+    const definitions = readFileSync(join(SRC, "store/kv-keys.ts"), "utf8");
+    const constants = new Map([...definitions.matchAll(/export const (\w+_PREFIX) = "([^"]+)"/g)].map(match => [match[2], match[1]]));
+    const stale = KV_KEYS.filter(({ key, owner }) => {
+      const source = readFileSync(join(SRC, owner), "utf8");
+      const prefix = constants.get(key);
+      return !source.includes(key) && !(prefix && source.includes(prefix));
+    });
+    expect(stale).toEqual([]);
+  });
+
+  it("keeps shared resource state out of task cleanup and retains legacy cleanup prefixes", () => {
+    const grouped = [...ORDER_JOBS, ...ORDER_RETENTION, ...ORDER_TREES, ...TEAM_BOARD, ...TEAM_CHAT, ...RESOURCE_HISTORY, ...EDITOR_STATE];
+    const scoped = new Set([
+      "plane-bot.writeback-retry:", "plane-bot.writeback-attempt:", "plane-bot.original-review:",
+      "plane-bot.shared-unity:", "plane-bot.shared-tree:", "plane-bot.self-test:", "editor-receipts:",
+    ]);
+    const task = kvPrefixes("task");
+    expect(new Set(grouped.filter(item => item.scope === "task").map(item => item.key))).toEqual(scoped);
+    for (const item of grouped) {
+      expect(item.scope).toBe(scoped.has(item.key) ? "task" : "global");
+      expect(task.includes(item.key)).toBe(scoped.has(item.key));
+    }
+    expect(task).toEqual(expect.arrayContaining(["editor-receipts:", "plane-bot.shared-unity:", "plane-bot.shared-tree:", "remote.review-comments:"]));
+    expect(kvPrefixes("session")).toContain("subsession-setup:");
   });
 
   it("recognizes the SQL source formatter without dropping real KV calls or other key helpers", () => {

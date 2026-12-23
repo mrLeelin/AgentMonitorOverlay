@@ -1,6 +1,6 @@
 import { useEffect, useId, useState, type ReactNode } from "react";
 import { Check, Layers3 } from "lucide-react";
-import type { Task, ModelProfile, Topic, TopicMemoryPreferences } from "@amo-studio/protocol";
+import { supportsIsolatedReply, type Task, type ModelProfile, type Topic, type TopicMemoryPreferences } from "@amo-studio/protocol";
 import { call, type HostLink } from "../host/client.js";
 import { defaultModel, useProfileChoices } from "../lib/choices.js";
 import { EffortPicker } from "../chat/EffortPicker.js";
@@ -70,7 +70,7 @@ export function MemoryPreferencesForm({ link, profiles, topicId, saved, compact,
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
-  const channels = pickable(profiles).filter(p => p.runtime === "codex" || p.runtime === "claude");
+  const channels = pickable(profiles).filter(p => supportsIsolatedReply(p.runtime));
   const missing = !!channel && !channels.some(p => p.id === channel);
   const { choices, error: loadError } = useProfileChoices(link, missing ? null : channel);
   const [open, setOpen] = useState(false);

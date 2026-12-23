@@ -1,13 +1,11 @@
 import type { ModelProfile, ProfileChoices, Session, SessionStatus, TaskColumn } from "@amo-studio/protocol";
-import { modelBadge } from "../lib/task-models.js";
+import { modelBadge, RUNTIME_LETTERS } from "../lib/task-models.js";
 import { SESSION_LOOK, type StatusLook } from "../lib/status.js";
 
 // 等机器人或其他任务时会话可以暂时空闲，卡片仍显示任务进度，不启动运行计时。
 export function boardProgressLook(column: TaskColumn, status: SessionStatus | null): StatusLook | null {
   return column === "doing" && status === "idle" ? { ...SESSION_LOOK.running, label: "进行中" } : null;
 }
-
-export const RUNTIME_LETTERS: Record<Session["runtime"], string> = { claude: "C", codex: "G", dsh: "D", deepseek: "D", pi: "P", antigravity: "A", remote: "R" };
 
 export type CapsuleTone = "attention" | "error" | "running" | "idle";
 

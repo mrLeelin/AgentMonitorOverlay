@@ -2,7 +2,7 @@ import { stat } from "node:fs/promises";
 import path from "node:path";
 import { isCommitRef, MAX_EXISTS_COMMITS, MAX_EXISTS_PATHS, type ExistingPath, type FsExistsRequest, type FsExistsResult } from "@amo-studio/protocol";
 import { HostError } from "../../core/shared.js";
-import { Feature } from "../../core/feature.js";
+import { WorkspaceFeature } from "../../core/feature.js";
 import { git } from "../gitreview/git.js";
 
 type PathApi = Pick<typeof path, "isAbsolute" | "join" | "normalize">;
@@ -31,7 +31,7 @@ export function indexFiles(files: string[]): NonNullable<FileList> {
  * Files named in a conversation (stage 12, S12-C): tells which of the paths a reply, a tool row or a file chip names
  * exist, so the UI only links those. Never reads the files; network shares are not looked at (they can stall).
  */
-export class ChatFilesFeature extends Feature {
+export class ChatFilesFeature extends WorkspaceFeature {
   private readonly lists = new Map<string, { at: number; list: Promise<FileList> }>();
 
   async exists(input: Partial<FsExistsRequest>): Promise<FsExistsResult> {

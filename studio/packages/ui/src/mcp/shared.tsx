@@ -1,14 +1,14 @@
 import { useEffect, useState } from "react";
 import { MCP_SOURCE_LABELS, type McpEntry, type McpServerStatusSeen, type McpServerSpec } from "@amo-studio/protocol";
 import { onHostEvent } from "../host/events.js";
+import { openSettingsPage } from "../settings/navigation.js";
 import "./mcp.css";
 
 // MCP 设置 (2026-11-04, plans/done/mcp.md): what 设置 → MCP, 编辑项目 and the composer's MCP tray share.
 
 /** Opens 设置 on its MCP page from anywhere in the main window (App listens). */
-export const OPEN_SETTINGS_EVENT = "amo:open-settings";
 export function openMcpSettings(): void {
-  window.dispatchEvent(new CustomEvent(OPEN_SETTINGS_EVENT, { detail: "mcp" }));
+  openSettingsPage("mcp");
 }
 
 /** Calls `reload` again whenever the Host says something about MCP changed. */

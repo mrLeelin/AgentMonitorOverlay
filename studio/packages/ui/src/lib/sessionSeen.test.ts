@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { exampleSessions, type Session } from "@amo-studio/protocol";
+import type { Session } from "@amo-studio/protocol";
+import { exampleSessions } from "@amo-studio/testkit";
 import { awaitsPerson, hangsUnderOf, interruptedSince, markSeen, readSeen, subsByParent, unseenSessions, withGrants } from "./sessionSeen.js";
 
 function memory(): Pick<Storage, "getItem" | "setItem"> & { data: Map<string, string> } {

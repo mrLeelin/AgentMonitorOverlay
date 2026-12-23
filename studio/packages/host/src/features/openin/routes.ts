@@ -7,7 +7,7 @@ import { FileReply, route, type Route } from "../../http/route.js";
 const WHOLE_MAX = 32 * 1024 * 1024;
 
 /** The HTTP routes of this feature (see protocol/src/api.ts for each route's request and response). */
-export function openInRoutes(service: HostService): Route[] {
+export function openInRoutes(service: Pick<HostService, "openIn">): Route[] {
   return [
     route("GET /api/git-editor", () => service.openIn.gitEditor()),
     route("PUT /api/git-editor", ({ body }) => service.openIn.setGitEditor((body as { path?: unknown } | null)?.path)),

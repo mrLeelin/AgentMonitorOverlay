@@ -1,4 +1,5 @@
-import { createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import type { TaskBarSource } from "./taskSource.js";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { AppWindow } from "lucide-react";
 import { IconBranch, IconCheck, IconChevronDown, IconCopy, IconFolder, IconHash } from "../chat/icons.js";
 import { copyText } from "../host/client.js";
@@ -207,32 +208,6 @@ export function TopBar({
   );
 }
 
-export interface TaskBarGorilla {
-  taskId: string;
-  label: string;
-  title: string;
-  expanded: boolean;
-  onOpen(): void;
-}
-
-export const TaskBarGorillaContext = createContext<((next: TaskBarGorilla | null) => void) | null>(null);
-
-export function useTaskBarGorilla(entry: TaskBarGorilla | null) {
-  const set = useContext(TaskBarGorillaContext);
-  const taskId = entry?.taskId;
-  const label = entry?.label;
-  const title = entry?.title;
-  const expanded = entry?.expanded;
-  const onOpenRef = useRef(entry?.onOpen);
-  onOpenRef.current = entry?.onOpen;
-  useEffect(() => {
-    if (!set) return;
-    if (!taskId || !label) { set(null); return; }
-    set({ taskId, label, title: title ?? "", expanded: !!expanded, onOpen: () => onOpenRef.current?.() });
-    return () => set(null);
-  }, [set, taskId, label, title, expanded]);
-}
-
 export interface TaskBarMeta {
   id: string;
   title: string;
@@ -244,8 +219,8 @@ export interface TaskBarMeta {
   branch?: string | null;
   topicId?: string | null;
   onOpenTopicCanvas?(): void;
-  /** Bound Gorilla original card (2026-12-23, Variant C): paired with task short id in a split pill. */
-  gorilla?: TaskBarGorilla | null;
+  /** Optional source card paired with the task short id. */
+  source?: TaskBarSource | null;
 }
 
 interface ViewBarProps {
@@ -285,21 +260,21 @@ function TaskInfo({ task }: { task: TaskBarMeta }) {
       {task.remoteLabel ? row(<IconFolder />, "远程", task.remoteLabel) : task.projectName && row(<IconFolder />, "项目", task.projectName)}
       {task.branch && row(<IconBranch />, "分支", task.branch)}
       {row(<IconHash />, "任务 ID", task.id, "#" + shortId(task.id))}
-      {task.gorilla && (
+      {task.source && (
         <button
           type="button"
           className="tb-btn tb-info-gorilla"
-          title={task.gorilla.title}
+          title={task.source.title}
           aria-haspopup="dialog"
-          aria-expanded={task.gorilla.expanded}
+          aria-expanded={task.source.expanded}
           onClick={(e) => {
             e.currentTarget.closest<HTMLElement>("[popover]")?.hidePopover();
-            task.gorilla?.onOpen();
+            task.source?.onOpen();
           }}
         >
           <AppWindow size={14} aria-hidden="true" />
-          <span>猩球原单</span>
-          <strong>{task.gorilla.label}</strong>
+          <span>{task.source.name}</span>
+          <strong>{task.source.label}</strong>
         </button>
       )}
     </div>
@@ -351,20 +326,20 @@ function ViewBar({ views, view, scope, onView, taskBar, disabled }: ViewBarProps
               <span>{taskBar.branch}</span>
             </span>
           )}
-          {taskBar.gorilla ? (
+          {taskBar.source ? (
             <span className="viewbar-id-link" data-testid="viewbar-id-link">
               <CopyId id={taskBar.id} label="任务" className="viewbar-id-link-id" testId="viewbar-task-id" />
               <button
                 type="button"
                 className="viewbar-id-link-gorilla"
                 data-testid="session-gorilla-link"
-                title={taskBar.gorilla.title}
+                title={taskBar.source.title}
                 aria-haspopup="dialog"
-                aria-expanded={taskBar.gorilla.expanded}
-                onClick={taskBar.gorilla.onOpen}
+                aria-expanded={taskBar.source.expanded}
+                onClick={taskBar.source.onOpen}
               >
                 <AppWindow size={12} aria-hidden="true" />
-                <span>{taskBar.gorilla.label}</span>
+                <span>{taskBar.source.label}</span>
               </button>
             </span>
           ) : (

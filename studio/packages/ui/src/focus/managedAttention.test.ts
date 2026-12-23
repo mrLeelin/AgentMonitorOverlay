@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { exampleSessions, exampleTasks, planeTicketChatId, type DecisionRequest, type Session, type StudioBot, type Task } from "@amo-studio/protocol";
+import { planeTicketChatId, type DecisionRequest, type Session, type StudioBot, type Task } from "@amo-studio/protocol";
+import { exampleSessions, exampleTasks } from "@amo-studio/testkit";
 import { decisionNeedsPerson, replyNeedsPerson } from "./managedAttention.js";
 
 const task = (id: string, lead = false, managerTaskId: string | null = null): Task => ({ ...exampleTasks[0]!, id, lead, managerTaskId });

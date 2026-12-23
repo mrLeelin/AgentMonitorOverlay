@@ -7,6 +7,7 @@ import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
 import { isCommon, isManagedBy, isObjectId, retainsDelivery, type Id, type Session, type StudioWorktreeKind, type Task, type TaskResult, type TaskWorktreeEvidence, type TaskWorktreeIntegrations, type TaskWorktreeTarget, type WorktreeIntegrationInput, type WorktreeIntegrationReceipt, type WorktreeIntegrationReviewInput } from "@amo-studio/protocol";
 import { HostError } from "../../core/shared.js";
 import { newId, type Store } from "../../store/store.js";
+import type { WorkOrder } from "../../store/work-order.js";
 import { assertPlaneManagedBase, planeManagedMemberVersion, planeManagedScope, usesPlaneLeadTree, usesPlaneSharedTree, usesPlaneSharedUnity, type PlaneManagedScope } from "../../store/plane-bot.js";
 import { enableLeadTree, keepLeadInProject, keepStartedInPlace, keptInPlace, leadHomeInPlace, leadPolicyRoot, leadTreeRoot, setLeadHomeInPlace, underIncludingArchived, usesLeadTree } from "../../store/lead-tree.js";
 import { git } from "../gitreview/git.js";
@@ -621,7 +622,7 @@ export class TaskPlanWorktrees {
     this.save(key, { id: newId("checkout"), workspaceId: scope.workspace_id, baseCommit: scope.base_commit, ...(usesPlaneSharedUnity(this.store, scope) ? { sparsePaths: [] } : {}), prerequisites: [], receipts: [] });
   }
 
-  checkSharedDispatch(managerId: Id, scope: PlaneManagedScope, paths: string[]): void {
+  checkSharedDispatch(managerId: Id, { scope }: WorkOrder, paths: string[]): void {
     if (usesPlaneSharedUnity(this.store, scope)) guardSparsePaths(scope.project_path, "", paths, scope.base_commit);
     if (usesPlaneLeadTree(this.store, scope)) {
       this.sparseToAdd(scope, paths);
@@ -651,8 +652,9 @@ export class TaskPlanWorktrees {
   }
 
   /** Returns the sparse paths this dispatch adds to a lead's tree; `prepare` applies them once the transaction commits. */
-  assignShared(managerId: Id, scope: PlaneManagedScope, paths: string[]): string[] {
-    this.checkSharedDispatch(managerId, scope, paths);
+  assignShared(managerId: Id, order: WorkOrder, paths: string[]): string[] {
+    this.checkSharedDispatch(managerId, order, paths);
+    const { scope } = order;
     const key = this.sharedKey(scope);
     if (usesPlaneLeadTree(this.store, scope)) {
       this.ensurePlaneTree(scope);
@@ -945,13 +947,23 @@ export class TaskPlanWorktrees {
     this.assertWorktree(taskId, cwd, work);
   }
 
-  private assertWorktree(taskId: Id, cwd: string | undefined, work: boolean, options?: { includeCompletedArchives: boolean }): void {
+  /** A legacy coordinator may read from the original project. Only the approved shared lead tree permits writes. */
+  assertOrderLeadWrite(taskId: Id, cwd: string): void {
+    this.assertWorktree(taskId, cwd, true, { includeCompletedArchives: false, orderLead: true });
+  }
+
+  private assertWorktree(taskId: Id, cwd: string | undefined, work: boolean, options?: { includeCompletedArchives: boolean; orderLead?: boolean }): void {
     if (this.reclaiming.has(this.owner(taskId))) throw new HostError("conflict", "工作树正在回收，请稍后重试。");
     const spec = this.spec(taskId);
     const plane = planeManagedScope(this.store, taskId);
+    if (options?.orderLead && (!plane || !usesPlaneLeadTree(this.store, plane) || !this.store.getTask(taskId)?.lead ||
+        this.owner(taskId) !== this.sharedKey(plane) || !spec?.ready || spec.reclamation?.removed)) {
+      throw new HostError("conflict", "请使用工单批准的主控共享工作树。");
+    }
     if (plane) {
       if (work) assertPlaneManagedBase(this.store, plane);
-      if (planeManagedMemberVersion(this.store, taskId) !== plane.plan_hash) throw new HostError("conflict", "此执行任务不属于当前批准的 工单计划。");
+      // Only dispatched members have membership records. The root owns the approval itself.
+      if (!(options?.orderLead && taskId === plane.root_task_id) && planeManagedMemberVersion(this.store, taskId) !== plane.plan_hash) throw new HostError("conflict", "此执行任务不属于当前批准的 工单计划。");
       if (!plane.use_worktree) {
         if (spec || (cwd !== undefined && !samePath(cwd, plane.project_path))) throw new HostError("conflict", "此 Plane 执行任务须使用接单时选定的项目目录。");
         return;

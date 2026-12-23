@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { DEFAULT_BOT_PREFERENCES, supportsReadOnlyBotRuntime, type DeviceResult, type DeviceRight, type DirectBotConfig, type StudioBot } from "@amo-studio/protocol";
+import { DEFAULT_BOT_PREFERENCES, supportsFast, supportsReadOnlyBotRuntime, type DeviceResult, type DeviceRight, type DirectBotConfig, type StudioBot } from "@amo-studio/protocol";
 import type { Access, DirectHost } from "./catalog.js";
 import { DeviceError, hash } from "./transport.js";
 import { forNewSession, tuningSchema } from "./models.js";
@@ -154,7 +154,7 @@ export async function executeDesk(host:DirectHost,access:Access,base:DeviceResul
         if(c.workspaceId&&workspace(c.workspaceId).builtin)invalid();
         const changes={
           name:c.name,purpose:c.purpose,workspaceId:c.workspaceId,profileId:p.id,model:c.model||null,effort:c.effort||null,
-          fast:p.runtime==="codex"||p.runtime==="claude"?c.fast??null:null,
+          fast:supportsFast(p.runtime)?c.fast??null:null,
           preferences:{...DEFAULT_BOT_PREFERENCES,allowPlaneIntake:false,...previous?.preferences,allowGroupAsk:c.allowGroupAsk??true},
         };
         if(!can("configureBots"))throw new DeviceError("电脑未授权配置机器人");

@@ -12,7 +12,7 @@ import { BotAvatar } from "./BotAvatar.js";
 import { BotAvatarPicker, BotLocalFields, BotModelField, readBotMarkdown, type BotMarkdownField } from "./BotProfileFields.js";
 import { BotSharedSkills, BotSkillsSection } from "./BotSkills.js";
 import { botChatName, useBots } from "./roster.js";
-import { OPEN_SETTINGS_EVENT } from "../mcp/shared.js";
+import { openSettingsPage } from "../settings/navigation.js";
 import { BotEntityDialog } from "./BotEntityDialog.js";
 import { botSettingsSave } from "./BotSettingsSave.js";
 import { BotAutomation, BotMemoryFiles, BotNotificationSettings, BotPreference, BotReceptionSettings, BotSettingsOverview, BotWorkspaceSettingsOverview, botSettingsTabs, stationDetails, type StationSurface, type StationDetail, type BotMemoryPage, type BotSettingsTab } from "./BotSettingsSections.js";
@@ -136,7 +136,7 @@ export function BotWorkspaceSettings({ surface, link, state, bot, initialSection
   return <BotSettingsEditor key={`${bot.id}:${initialSection}`} bot={bot} initialSection={initialSection} link={link} state={state}
     enabled={settings?.botsEnabled !== false} confirmReset={settings?.confirmBotHomeReset !== false} shared={shared}
     workspace={{ surface, onBack, onOpenConnectors, onShare, onGrowth }} onDelete={onDeleted} onOpenChat={onOpenChat}
-    onManage={() => window.dispatchEvent(new CustomEvent(OPEN_SETTINGS_EVENT, { detail: "bots" }))} />;
+    onManage={() => openSettingsPage("bots")} />;
 }
 
 /** Show existing grants only. The action itself is inferred from the message, never configured here. */
@@ -392,7 +392,7 @@ function BotSettingsEditor({ bot: selected, initialSection, link, state, enabled
     </form>
     {(!workspace || section === "automation") && <div hidden={section !== "automation"}><BotAutomation bot={bot} link={link} preferences={preferences} disabled={busy}
       memorySupported={memorySupported} only={detail === "patrol" ? "patrol" : detail === "tidy" ? "memory" : undefined}
-      onChange={(value) => change("preferences", value)} onManage={() => window.dispatchEvent(new CustomEvent(OPEN_SETTINGS_EVENT, { detail: "duty" }))} /></div>}
+      onChange={(value) => change("preferences", value)} onManage={() => openSettingsPage("duty")} /></div>}
     {workspace && !detail && section === "automation" && <BotNotificationSettings preferences={preferences} disabled={busy} onChange={(value) => change("preferences", value)} />}
     {section === "notifications" && <BotNotificationSettings preferences={preferences} disabled={busy} onChange={(value) => change("preferences", value)} />}
     {!workspace && section === "runtime" && !!chats.length && <section className="settings-section"><h4 className="settings-heading">聊天记录</h4>

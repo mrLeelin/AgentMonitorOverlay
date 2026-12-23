@@ -134,6 +134,7 @@
         { "label": "同群 Bot 提问", "path": "studio/packages/host/src/features/bots/service.ts", "anchor": "async askGroupMember" },
         { "label": "Bot 主动协作与工单转交工具", "path": "studio/packages/host/src/features/bots/mcp.ts", "anchor": "export function botsTools" },
         { "label": "Bot 建议的保存、去重与巡视线索", "path": "studio/packages/host/src/features/bots/suggestions.ts", "anchor": "export class BotSuggestions" },
+        { "label": "Bot 换任、删除和巡视各自的工单条件", "path": "studio/packages/host/src/store/work-order.ts", "anchor": "export function activeRootOrder" },
         { "label": "Bot 首页的建议区", "path": "studio/packages/ui/src/bots/BotSuggestions.tsx", "anchor": "export function BotSuggestionSection" },
         { "label": "Bot 事项的保存与状态规则", "path": "studio/packages/host/src/features/bots/items.ts", "anchor": "export class BotItems" },
         { "label": "用户回答事项并送回聊天", "path": "studio/packages/host/src/features/bots/service.ts", "anchor": "async answerItem" },

@@ -110,7 +110,7 @@
 | 事项 | 状态（2026-11-06 核对） |
 |---|---|
 | 文档整理（Archify 三层） | 11-06 用户审过，合进 master：HANDOFF 瘦身、导航索引 `docs/nav/`（`node scripts/nav.mjs`）+ 锚点测试、plans 只留决定、`plans/later/` 放以后推进的。维护办法和对比实验在 `plans/doc-architecture.md`；以后每批文档改动后用里面的 3 个问题复测 |
-| Host 结构 | [现有模块整理与解耦顺序](plans/host-structure.md)。后续整理工单执行范围、Unity 验证和独立 Reviewer 启动依赖。剩余循环依赖涉及 collab、review、sessions、tasks。 |
+| Host 结构 | [模块边界和后续拆分条件](plans/host-structure.md)。保持静态装配。后续优先收拢仍直连工单存储的调用，再拆 collab、review、sessions、tasks 的循环依赖。 |
 | 全景（userlayer） | 分支 `studio/panorama`（worktree `G:\PROJECT\AgentMonitorOverlay-panorama`）比 master 多 4 个提交：全景里抽屉打开会话（`plans/userlayer/framework.md` 第 1 步）、内存测量，没合 |
 | 历史任务 | 旧远程会话只读，保留原数据。猩球办公接入独立运行。 |
 | 设备连接 | Studio 左上角切换电脑，在主窗口查看远程看板和跨设备待处理。配对、授权、Android 0.8.0 测试版的手机 Focus、附件、项目查看、窗口截图确认和悬浮球见 `android-direct/README.md`。旧移动工程仅供参考，签名和分发见 `plans/release.md`。 |

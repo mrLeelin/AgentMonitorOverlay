@@ -1,9 +1,9 @@
 import { createHash } from "node:crypto";
-import { hasUnityEditorProject } from "../teamtasks/unity-project.js";
+import { hasUnityEditorProject } from "../unity/project.js";
 import { statSync } from "node:fs";
 import { isAbsolute, normalize, sep } from "node:path";
 import { inTurn, type Id, type Session, type Workspace } from "@amo-studio/protocol";
-import { planeManagedScope, usesPlaneSharedUnity } from "../../store/plane-bot.js";
+import { workOrder } from "../../store/work-order.js";
 import { HostError } from "../../core/shared.js";
 import type { Store } from "../../store/store.js";
 import type { RefsWorktree } from "../sessions/refs-worktree.js";
@@ -101,8 +101,7 @@ export function sessionWorktreeInstructions(store: Store, taskId: Id | null, cwd
   const task = taskId ? store.getTask(taskId) : undefined;
   const shared = (project?: string) => project && hasUnityEditorProject(project, task) ? ENGINE_WORKTREE_INSTRUCTIONS : SHARED_WORKTREE_INSTRUCTIONS;
   if (!taskId || !cwd) return shared(cwd);
-  const scope = planeManagedScope(store, taskId);
-  if (scope && usesPlaneSharedUnity(store, scope)) return SPARSE_RULE + "\n" + MANAGED_VERIFICATION;
+  if (workOrder(store, taskId)?.sharedVerification) return SPARSE_RULE + "\n" + MANAGED_VERIFICATION;
   const path = worktreePathKey(cwd);
   const match = recordedWorktrees(store).find(({ record }) => (record.kind === "task" || record.kind === "fork") && record.taskId === taskId && worktreePathKey(record.cwd) === path);
   if (!match) return shared(cwd);

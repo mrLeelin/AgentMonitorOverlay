@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { backTo, withOrigin } from "./views.js";
+import { backTo, withOrigin, visibleViews, viewAvailable, type AnyViewDef } from "./views.js";
 
 describe("where a task page returns", () => {
   it("remembers the board or canvas it was opened from", () => {
@@ -19,5 +19,28 @@ describe("where a task page returns", () => {
   it("keeps a page's own origin, and leaves other pages alone", () => {
     expect(withOrigin({ kind: "task", taskId: "t1", back: { kind: "board" } }, { kind: "canvas" })).toEqual({ kind: "task", taskId: "t1", back: { kind: "board" } });
     expect(withOrigin({ kind: "canvas" }, { kind: "task", taskId: "t1", back: { kind: "board" } })).toEqual({ kind: "canvas" });
+  });
+});
+
+describe("workbench views", () => {
+  const pages: AnyViewDef[] = [
+    { kind: "board", render: () => null },
+    { kind: "bots", enabledBy: "botsEnabled", render: () => null },
+    { kind: "team", enabledBy: "teamTasksEnabled", render: () => null },
+    { kind: "panorama", experimental: "panorama", render: () => null },
+  ];
+  it("uses the same choices for navigation, restoring history and returning from a task", () => {
+    const boot = visibleViews(pages, null);
+    expect(boot.map(v => v.kind)).toEqual(["board", "bots"]);
+    const before = visibleViews(pages, { teamTasksEnabled: true, botsEnabled: false, experimentalFeatures: ["panorama"] });
+    expect(before.map(v => v.kind)).toEqual(["board", "team", "panorama"]);
+    const linked = { kind: "team" as const, gorillaItem: "item", gorillaProject: "project" };
+    expect(backTo(linked, before)).toEqual({ view: linked, label: "团队任务" });
+    expect(backTo({ kind: "bots" }, before).view).toEqual({ kind: "board" });
+    const after = visibleViews(pages, { teamTasksEnabled: false, botsEnabled: true, experimentalFeatures: [] });
+    expect(after.map(v => v.kind)).toEqual(["board", "bots"]);
+    expect(viewAvailable(after, "team")).toBe(false);
+    expect(backTo(linked, after)).toEqual({ view: { kind: "board" }, label: "看板" });
+    expect(backTo({ kind: "panorama" }, after)).toEqual({ view: { kind: "board" }, label: "看板" });
   });
 });

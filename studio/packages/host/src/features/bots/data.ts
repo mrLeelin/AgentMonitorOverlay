@@ -3,7 +3,7 @@ import type { Store } from "../../store/store.js";
 import { TASK_EXECUTOR_PREFIX } from "../../store/kv-keys.js";
 import { isManagedPeer, taskExecutionPermission } from "../../store/task-execution-permission.js";
 import { HostError } from "../../core/shared.js";
-import { ANTIGRAVITY_PERMISSIONS, claudePermissions, codexPermissions, DEEPSEEK_PERMISSIONS, dispatchPermissionId, DSH_PERMISSIONS, PI_PERMISSIONS } from "../../runtime/choices.js";
+import { botPermissionOptions, dispatchPermissionId } from "../../runtime/permissions.js";
 import { replaceWorktreeInstructions, sessionWorktreeInstructions, PLAIN_SPARSE_RULE, SPARSE_RULE } from "../worktrees/registry.js";
 import { projectNoteText, readBotFiles } from "./files.js";
 import { lessonConflicts } from "./lessons.js";
@@ -119,9 +119,7 @@ export function assignmentPermission(store: Store, taskId: Id | null) {
 
 export function botPermission(value: unknown, runtime: Session["runtime"], claudeBaseUrl?: string): string {
   if (value == null) return defaultBotPermission(runtime);
-  const choices = runtime === "claude" ? claudePermissions(claudeBaseUrl) : runtime === "dsh" ? DSH_PERMISSIONS
-    : runtime === "antigravity" ? ANTIGRAVITY_PERMISSIONS : runtime === "pi" ? PI_PERMISSIONS
-    : runtime === "deepseek" ? DEEPSEEK_PERMISSIONS : codexPermissions(null);
+  const choices = botPermissionOptions(runtime, claudeBaseUrl);
   const option = choices.find((item) => item.id === value);
   if (!option || option.unavailable) throw new HostError("bad_request", option?.unavailable ?? "请选择该 Bot 模型渠道支持的权限。");
   return option.id;

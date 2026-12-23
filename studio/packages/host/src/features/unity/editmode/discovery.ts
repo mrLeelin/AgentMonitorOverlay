@@ -2,7 +2,7 @@ import { existsSync, lstatSync, readFileSync, realpathSync, readdirSync } from "
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { createHash } from "node:crypto";
 import { HostError } from "../../../core/shared.js";
-import { editorProject, literalDirectory } from "./unity-project.js";
+import { editorProject, hasProjectMarkers, literalDirectory } from "../project.js";
 
 function conflict(message: string): never { throw new HostError("conflict", message); }
 
@@ -60,7 +60,7 @@ export function discoverTests(workspace: string, target: string, method?: string
   const path = resolve(root, target);
   if (!existsSync(path) || relative(path, realpathSync.native(path)) || !lstatSync(path).isFile()) conflict("目标文件不存在或经过链接。");
   let project = dirname(path);
-  while (!existsSync(join(project, "ProjectSettings/ProjectVersion.txt")) || !existsSync(join(project, "Packages/manifest.json"))) {
+  while (!hasProjectMarkers(project)) {
     if (project === root || project === dirname(project)) conflict("目标文件不属于已识别的工程。");
     project = dirname(project);
   }

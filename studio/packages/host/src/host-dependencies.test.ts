@@ -1,7 +1,7 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { join, posix } from "node:path";
 import { fileURLToPath } from "node:url";
-import { preProcessFile } from "typescript";
+import { createSourceFile, forEachChild, isStringLiteralLike, isTemplateHead, isTemplateMiddle, isTemplateTail, preProcessFile, ScriptTarget, type Node } from "typescript";
 import { expect, it } from "vitest";
 
 // feature-deps.test.ts checks feature behaviour. This also sees type dependencies, routes,
@@ -14,7 +14,6 @@ const existing: Record<string, string[]> = {
     "runtime/codex/codex-runtime", "runtime/deepseek/deepseek-runtime", "runtime/dsh/dsh-runtime", "runtime/pi/pi-runtime",
   ],
   "features/gitreview/session-changes": ["runtime/runtime"],
-  "features/guide/role": ["runtime/codex/codex-runtime"],
   "features/sessions/handoff": ["runtime/codex/codex-runtime"],
   "features/worktrees/registry": ["runtime/codex/codex-runtime"],
   "features/worktrees/sparse-shell": ["runtime/agent-shell"],
@@ -28,32 +27,53 @@ const existing: Record<string, string[]> = {
   "features/teamtasks/plane-bot-chat": ["features/bots/mcp"],
   "features/teamtasks/dispatch-facts": ["features/taskplans/service"],
   "features/teamtasks/plane-unity-layout": ["service"],
-  "features/teamtasks/resource-queue": ["features/tasks/service"],
-  "features/teamtasks/unity-project": ["features/worktrees/registry"],
   "features/unity/editmode/unity-editor-slot": ["service"],
-  "features/unity/editmode/unity-project": ["service", "features/worktrees/occupancy"],
+  "features/unity/delivery": ["service"],
+  "features/unity/project": ["service", "features/worktrees/occupancy", "features/worktrees/registry", "features/worktrees/sparse-unity", "features/sessions/unity-worktree"],
   "store/plane-bot": [
     "features/botleads/holder", "features/botleads/service", "features/bots/release-plan", "features/bots/service",
     "features/bots/team", "features/config/service", "features/gitreview/rehearsal", "features/guide/role",
     "features/orchestration/mcp", "features/orchestration/service", "features/relays/service", "features/sessions/inbox",
-    "features/sessions/service", "features/taskplans/service", "features/taskplans/worktrees", "features/tasks/lead-patch-scope",
-    "features/tasks/service", "features/tasks/task-git", "features/verification/resource-queue", "features/worktrees/registry",
-    "mcp/tools", "runtime/codex/codex-runtime", "runtime/delivery-tools",
+    "features/taskplans/worktrees", "features/tasks/service",
+    "mcp/tools", "runtime/codex/codex-runtime", "runtime/delivery-tools", "store/work-order",
   ],
 };
 
 function dependencies(from: string, source: string): string[] {
   const targets = new Set<string>();
+  // A query written in the caller bypasses the import check entirely.
+  if (!/^(?:store|features\/(?:teamtasks|gorilla))\//.test(from) && /\bplane_/i.test(source)) {
+    const visit = (node: Node) => {
+      if (isStringLiteralLike(node) || isTemplateHead(node) || isTemplateMiddle(node) || isTemplateTail(node)) {
+        for (const match of node.text.matchAll(/\b(?:FROM|INTO|JOIN|UPDATE|TABLE|REFERENCES)\s+["`\[]?(plane_\w+)/gi)) targets.add("SQL " + match[1]!.toLowerCase());
+      }
+      forEachChild(node, visit);
+    };
+    visit(createSourceFile(from + ".ts", source, ScriptTarget.Latest));
+  }
   for (const { fileName } of preProcessFile(source, true, true).importedFiles) {
     if (!fileName.startsWith(".")) continue;
     const to = posix.join(posix.dirname(from), fileName).replace(/\.[cm]?[jt]s$/, "");
-    if (/^(core|runtime)\//.test(from) && to.startsWith("features/")) targets.add(to);
+    if (/^(core|runtime|guidance)\//.test(from) && to.startsWith("features/")) targets.add(to);
     if (/^features\/(teamtasks|gorilla)\//.test(from)) continue;
     if (/^(features\/(teamtasks|gorilla)\/|store\/plane-)/.test(to)) targets.add(to);
     if (to.startsWith("features/unity/") && !from.startsWith("features/unity/")) targets.add(to);
   }
   return [...targets];
 }
+
+it("keeps work order SQL in storage and platform modules", () => {
+  const source = [
+    '// SELECT * FROM plane_old_example',
+    'db.prepare("SELECT 1 FROM plane_bot_jobs WHERE bot_id = ?")',
+    'db.prepare(`SELECT ${fields} FROM [plane_bot_approvals] WHERE job_id = ?`)',
+    'db.prepare("update plane_bot_jobs set bot_id = ?")',
+  ].join("\n");
+  expect(dependencies("features/bots/service", source)).toEqual(["SQL plane_bot_jobs", "SQL plane_bot_approvals"]);
+  for (const from of ["store/work-order", "features/teamtasks/plane-bot-jobs", "features/gorilla/board"]) {
+    expect(dependencies(from, source)).toEqual([]);
+  }
+});
 
 it("checks type imports, re-exports and literal dynamic imports without counting comments or metadata", () => {
   expect(dependencies("features/verification/check", [

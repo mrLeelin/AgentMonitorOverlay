@@ -27,7 +27,7 @@ const GRAPH: Record<string, string[]> = {
   duty: ["sessions", "tasks"],
   bots: ["attachments", "canvas", "datamgmt", "duty", "gitreview", "orchestration", "sessions", "sharedcontext", "taskplans", "tasks", "topics"],
   botleads: ["bots", "canvas", "sessions", "taskplans", "tasks", "topics"],
-  gitreview: ["attachments", "orchestration", "projects", "sessions"],
+  gitreview: ["attachments", "orchestration", "sessions"],
   gorilla: ["botleads", "bots", "datamgmt", "sessions", "tasks", "topics"],
   guide: ["botleads", "config", "teamtasks"],
   marks: ["openin"],
@@ -40,7 +40,7 @@ const GRAPH: Record<string, string[]> = {
   sessions: ["attachments", "collab", "config", "review", "sharedcontext", "tasks"],
   taskplans: ["canvas", "collab", "orchestration", "sessions", "sharedcontext", "tasks", "topics"],
   tasks: ["canvas", "config", "mcp", "sessions"],
-  teamtasks: ["attachments", "botleads", "bots", "gorilla", "orchestration", "sessions", "tasks", "topicdocs", "topics", "unity", "verification"],
+  teamtasks: ["attachments", "botleads", "bots", "gorilla", "orchestration", "sessions", "tasks", "topicdocs", "topics"],
   unity: ["verification"],
   verification: ["orchestration", "sessions"],
   topicmemory: ["config"],
@@ -77,7 +77,7 @@ const text = new Map(files.map((f) => [f, readFileSync(f, "utf8")]));
 /** Both permanent fields and replaceable service getters declare the feature class. */
 function featureFolders(): Map<string, string> {
   const classFolder = new Map<string, string>();
-  for (const f of files) for (const m of text.get(f)!.matchAll(/export class (\w+) extends Feature\b/g)) classFolder.set(m[1]!, folderOf(f)!);
+  for (const f of files) for (const m of text.get(f)!.matchAll(/export class (\w+Feature) extends \w+\b/g)) classFolder.set(m[1]!, folderOf(f)!);
   const out = new Map<string, string>();
   for (const m of readFileSync(join(SRC, "service.ts"), "utf8").matchAll(/(?:readonly|get) (\w+)(?:\(\))?: (\w+Feature)\b/g)) {
     const folder = classFolder.get(m[2]!);
@@ -125,7 +125,7 @@ function isLeaf(file: string): boolean {
   if (leafMemo.has(file)) return leafMemo.get(file)!;
   leafMemo.set(file, true); // an import cycle among plain files stays plain
   const own = text.get(file) ?? "";
-  const leaf = !/\bextends Feature\b|\bFeatureHost\b/.test(own) && valueImports(file).filter((t) => folderOf(t)).every(isLeaf);
+  const leaf = !/\bextends (?:Feature|WorkspaceFeature)\b|\bFeatureHost\b/.test(own) && valueImports(file).filter((t) => folderOf(t)).every(isLeaf);
   leafMemo.set(file, leaf);
   return leaf;
 }
@@ -228,7 +228,7 @@ describe("feature dependencies", () => {
 
   it("declares only features it uses", () => {
     const unused: string[] = [];
-    for (const file of files.filter((f) => !isApi(f) && /\bextends Feature</.test(text.get(f)!))) {
+    for (const file of files.filter((f) => !isApi(f) && /\bextends Feature<|\bclass \w+Feature extends \w+/.test(text.get(f)!))) {
       const folderText = files.filter((f) => folderOf(f) === folderOf(file) && !isApi(f)).map((f) => text.get(f)!).join("\n");
       for (const name of declared(file)) if (!new RegExp(`\\.${name}\\b`).test(folderText)) unused.push(`${rel(file)}："${name}"`);
     }
