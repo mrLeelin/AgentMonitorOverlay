@@ -165,9 +165,11 @@ test("a new chat blocks unassigned messages and can create a project task withou
     await expect(chip).toHaveAttribute("aria-invalid", "true");
     await chip.click();
     await picker.getByRole("radio", { name: /Solo/ }).check();
+    await picker.getByLabel("测试范围").selectOption("dynamic-ui");
     await picker.getByRole("button", { name: "确认" }).click();
     await page.getByRole("button", { name: "发送并创建任务" }).click();
     await expect.poll(async () => (await studio.api<BotWorkBoard>("GET", `/api/bots/${bot.id}/work`)).cards.map(c => [c.title, c.workspaceId, c.topic ?? null])).toEqual([["核对文件清单", project.id, null]]);
+    expect((await studio.api<BotWorkBoard>("GET", `/api/bots/${bot.id}/work`)).cards[0]?.formalReview).toBe(true);
   } finally { await studio.close(); }
 });
 

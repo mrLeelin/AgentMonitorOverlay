@@ -1,14 +1,15 @@
 import { useContext, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { Check, ChevronDown, ClipboardList, SquarePlus, X } from "lucide-react";
-import { topicWorkspaceIds, type StudioBot } from "@amo-studio/protocol";
+import { topicWorkspaceIds, type StudioBot, type TaskTestScope } from "@amo-studio/protocol";
+import { TestScope } from "./TestScope.js";
 import { IconArrowUp } from "../chat/icons.js";
 import { call } from "../host/client.js";
 import { showToast } from "../lib/toast.js";
 import { WorkThread } from "./WorkThread.js";
 import "./assignWork.css";
 
-type Target = { workspaceId: string; topicId?: string; linkedProject?: boolean };
+type Target = { workspaceId: string; topicId?: string; linkedProject?: boolean; testScope?: TaskTestScope };
 type Work = NonNullable<React.ContextType<typeof WorkThread>>;
 
 function destinations(work: Work) {
@@ -28,10 +29,11 @@ function destinations(work: Work) {
 function Destination({ work, anchor, initial, close }: { work: Work; anchor: RefObject<HTMLSpanElement | null>; initial?: Target; close(target?: Target, restoreFocus?: boolean): void }) {
   const panel = useRef<HTMLDivElement>(null);
   const [picked, setPicked] = useState(initial);
+  const [testScope, setTestScope] = useState(initial?.testScope);
   const choices = destinations(work);
   const selected = choices.find(c => c.topicId ? c.topicId === picked?.topicId : !picked?.topicId && c.options[0]?.id === picked?.workspaceId);
   const project = selected?.options.find(p => p.id === picked?.workspaceId);
-  const target = selected && project && { workspaceId: project.id, ...(selected.topicId ? { topicId: selected.topicId, linkedProject: selected.linkedProject } : {}) };
+  const target = selected && project && { workspaceId: project.id, ...(testScope && { testScope }), ...(selected.topicId ? { topicId: selected.topicId, linkedProject: selected.linkedProject } : {}) };
   useLayoutEffect(() => {
     const node = panel.current!;
     const chip = anchor.current!;
@@ -80,6 +82,8 @@ function Destination({ work, anchor, initial, close }: { work: Work; anchor: Ref
         {selected.options.map(p => <option value={p.id} key={p.id}>{p.name}</option>)}
       </select>
     </label>}
+    <TestScope standalone value={testScope} change={setTestScope}/>
+    {testScope && <small>开启正式验收，{testScope === "dynamic-ui" ? "核对两组输入的预期与实际显示。" : "提交测试隔离和差异检查证据。"}</small>}
     <footer><small>{selected ? !selected.options.length ? "请检查专题关联和机器人工作范围" : !project ? "请选择执行项目" : selected.topicId ? "执行项目 · " + project.name : selected.name : "尚未选择"}</small>
       <button type="button" className="btn-ghost small" onClick={() => close()}>取消</button>
       <button type="button" className="btn-primary small" disabled={!target} onClick={() => close(target)}>确认</button>

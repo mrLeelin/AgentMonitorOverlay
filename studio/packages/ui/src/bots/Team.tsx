@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useLiveResource } from "../host/live.js";
 import { BotAvatar } from "./BotAvatar.js";
+import { TestScope, scopeLabel } from "./TestScope.js";
 import { Mark } from "../chat/pickers.js";
 import type { ModelProfile } from "@amo-studio/protocol";
 import { TEAM_ROLES, type TeamBoard, type TeamKind, type TeamRole, type TeamRun, type TeamTrace } from "@amo-studio/protocol";
@@ -67,7 +68,7 @@ export function Team({ taskId, link, openTask, profiles }: { taskId:string; link
         {busy && <span role="status">正在核对…</span>}</nav>
       {error && <p role="alert" className="form-error">{error}</p>}
       {message && <p role="status">{message}</p>}
-      {board && <fieldset disabled={busy}>
+      {board && <div className="tm-scroll"><fieldset disabled={busy}>
         {tab === "history" ? board.history.map(t => <article key={t.taskId}>
           <header><strong>{t.title}</strong> {member(t.owner)} {t.changed && <b>前置已变化，需复验</b>}
             {t.taskId !== taskId && <button className="btn-ghost" onClick={() => { show(false); openTask ? openTask(t.taskId) : void window.amo?.openInWorkbench?.({taskId:t.taskId}); }}>打开原卡</button>}</header>
@@ -110,6 +111,7 @@ export function Team({ taskId, link, openTask, profiles }: { taskId:string; link
                   const id = e.target.value; change(r,{candidates: [...new Set([id,...r.candidates].filter(Boolean))]}, {members:{...run.members,[r.key]:id}});
                 }}><option value="">选择成员</option>{board.people.map(p => <option key={p.id} value={p.id} disabled={!p.available}>{p.name}{p.available ? "" : " · 不可用"}</option>)}</select>
                 {r.kind !== "check" && <label><input type="checkbox" checked={run.write.includes(r.key)} onChange={() => set({...run,write:toggle(run.write,r.key)})}/>本次可写</label>}
+                <TestScope value={r.testScope} change={testScope => change(r,{testScope})}/>
                 <button className="btn-ghost" onClick={() => set({...run,roles:run.roles.filter(x => x !== r).map(x => ({...x,needs:x.needs.filter(k => k !== r.key)})),write:run.write.filter(x => x !== r.key)})}>移除岗位</button></nav>
                 <details><summary>候选成员 · {r.candidates.length ? r.candidates.map(id=><span key={id}>{member(name(id))} </span>) : "待选"}</summary>{board.people.map(p =>
                   <label key={p.id}><input type="checkbox" checked={r.candidates.includes(p.id)} onChange={() => change(r,{candidates:toggle(r.candidates,p.id)})}/>{member(p.name)} · {capability(p.id)}</label>)}</details>
@@ -122,11 +124,12 @@ export function Team({ taskId, link, openTask, profiles }: { taskId:string; link
               </> : <><b>{label(r)} · {member(name(who))} · {run.write.includes(r.key) ? "工作区可写" : "只读"}</b>
                 <p>{capability(who)}</p>
                 <p>输入 · {r.input}</p><p>产出 · {r.output}</p>
+                <p>测试范围 · {r.testScope ? scopeLabel[r.testScope] : "常规检查"}{r.testScope === "dynamic-ui" && "，核对正式入口两组输入的预期与实际显示"}</p>
                 <small>前置 {run.roles.filter(x => r.needs.includes(x.key)).map(label).join("、") || "无"} · 退回 {target ? label(target) : "原卡"}</small></>}
             </article>;
           })}
         </>}
-      </fieldset>}
+      </fieldset></div>}
       {board && tab !== "history" && <footer>{edit ? <><button disabled={busy || run.roles.length >= 20} className="btn-ghost" onClick={() => {
         const key = "r" + (Math.max(0,...run.roles.map(r => Number(r.key.slice(1))))+1);
         set({...run, roles:[...run.roles,{key,kind:"build",needs:[],candidates:[],returnTo:key,input:TEAM_ROLES.build[1],output:TEAM_ROLES.build[2]}]});

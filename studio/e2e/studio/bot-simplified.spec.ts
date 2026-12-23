@@ -33,6 +33,10 @@ test("ownership, borrowed capabilities and reminders stay separate across chat, 
     await page.getByRole("menuitem", { name: /创建任务/ }).click();
     await page.getByRole("button", { name: "创建任务 · 选择专题或项目" }).click();
     await expect(page.getByRole("dialog", { name:"创建任务" })).toBeVisible();
+    const dialog = page.getByRole("dialog", { name:"创建任务" });
+    await dialog.getByLabel("测试范围").selectOption("dynamic-ui");
+    await expect(dialog).toContainText("两组输入的预期与实际显示");
+    await screenshot(app,"studio","bot-test-scope",page);
     await page.getByRole("dialog", { name:"创建任务" }).getByText("取消").click();
     await expect(page.getByRole("button", { name: "发送并创建任务" })).toBeDisabled();
     await page.getByRole("button", { name: "取消创建任务" }).click();

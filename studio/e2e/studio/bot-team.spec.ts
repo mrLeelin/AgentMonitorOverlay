@@ -28,14 +28,19 @@ for (const automatic of [true, false]) test((automatic ? "一次授权复验" : 
     const panel = page.locator(".tm-dialog");
     for (let i=0;i<4;i++) await panel.getByLabel("本次成员 r"+i).selectOption(bots[i]!.id);
     await panel.getByLabel("本次可写").last().check();
+    await panel.getByLabel("测试范围").nth(2).selectOption("isolated");
     await panel.getByLabel("本次委托").fill("本轮按方案 F 实现，保留底部高度 64");
     await panel.getByText("另存为小组").click();
     await expect(panel).toContainText("已保存小组");
     const root = "/api/tasks/" + lead.id;
     const team = () => studio.api<TeamBoard>("POST",root+"/team",{action:"board"});
     const template = (await team()).templates[0]!;
+    expect(template.roles[2]?.testScope).toBe("isolated");
     for (const forbidden of [ws.id, session.id, "本轮按方案", "workspace-write", "operation"]) expect(JSON.stringify(template)).not.toContain(forbidden);
     await panel.getByLabel("套用小组").selectOption(template.id);
+    await expect(panel.getByLabel("测试范围").nth(2)).toHaveValue("isolated");
+    expect(await panel.evaluate(el => el.querySelector(".tm-scroll")!.getBoundingClientRect().bottom <= el.querySelector("footer")!.getBoundingClientRect().top)).toBe(true);
+    if (automatic) await screenshot(app,"studio","team-test-scope",page);
     await expect(panel.getByLabel("本次委托")).toHaveValue("");
     await expect(panel.getByLabel("本次可写").last()).not.toBeChecked();
     await panel.getByLabel("本次委托").fill("本次委托 · 方案 F 保持底部不变");
@@ -48,6 +53,7 @@ for (const automatic of [true, false]) test((automatic ? "一次授权复验" : 
     await panel.getByLabel("本次可写").last().check();
     await panel.getByText("预览本次分工").click();
     await expect(panel.getByText("确认分工并派发")).toBeEnabled();
+    await expect(panel).toContainText("测试范围 · 测试数据隔离");
     if (automatic) await screenshot(app,"studio","team-recheck-preview",page);
     await panel.getByText("确认分工并派发").click();
     await expect(panel).toContainText("已派发",{timeout:18000});
@@ -59,7 +65,8 @@ for (const automatic of [true, false]) test((automatic ? "一次授权复验" : 
       const s = await firstSession(studio,t.id,15000);
       await idle(s.id);
       return studio.api<TaskResult>("POST","/api/tasks/"+t.id+"/workflow/submit",{
-        sessionId:s.id, summary, verification:"检查顶部与底部", acceptanceChecks:[{criterion:"底部保持 64", status:failed?"failed":"verified",detail:summary}],
+        sessionId:s.id, summary, verification:"检查顶部与底部", acceptanceChecks:[{criterion:"底部保持 64", status:failed?"failed":"verified",detail:summary,
+          ...(t.id === cards[2]!.id && {testEvidence:{isolation:"仅用隔离预览",diffReview:"已核对新增和修改的界面文件"}})}],
       });
     };
     const review = async (r:TaskResult, accept=true) => {

@@ -5,7 +5,9 @@
 .tm-dialog header strong { font-size: 16px; }
 .tm-dialog .tm-member { display: inline-flex; vertical-align: middle; align-items: center; flex-wrap: wrap; gap: 5px; }
 .tm-dialog small { color: var(--text-dim); }
-.tm-dialog fieldset { min-width: 0; min-height: 0; padding: 0 6px 0 0; overflow: auto; border: 0; }
+.tm-dialog .tm-scroll { min-height: 0; overflow: auto; }
+.tm-dialog fieldset { min-width: 0; padding: 0 6px 0 0; border: 0; }
+.tm-dialog > footer { flex: none; background: var(--panel); }
 .tm-dialog article { background: var(--panel-raised); border: 1px solid var(--border); border-radius: 8px; padding: 12px; margin: 8px 0; overflow-wrap: anywhere; }
 .tm-dialog details { margin: 7px 0; }
 .tm-dialog summary { cursor: pointer; }
