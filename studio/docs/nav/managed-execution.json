@@ -3,7 +3,7 @@
   "topics": [{
     "id": "studio.managedExecution",
     "label": "主控提速、同卡只读助手与共享资源排队",
-    "aliases": ["主控慢", "主控提速", "受管子会话", "交付人", "耗时对照", "unity_editor_slot", "附件索引", "资源队列", "等待资源", "引擎解耦", "通用资源队列", "Unity 排队", "工程识别", "混合仓库", "projectPaths", "排队提示", "队列详情", "EditMode", "占用提醒", "测试驱动", "测试数据隔离", "正式数据", "动态绑定", "testScope", "testEvidence", "小组分工", "测试范围", "测试回执", "fixturePaths", "待正式验证"],
+    "aliases": ["主控慢", "主控提速", "受管子会话", "交付人", "耗时对照", "unity_editor_slot", "附件索引", "资源队列", "等待资源", "引擎解耦", "通用资源队列", "Unity 排队", "工程识别", "混合仓库", "projectPaths", "排队提示", "队列详情", "EditMode", "测试目录", "Test 注入", "plannedSamples", "占用提醒", "测试驱动", "测试数据隔离", "正式数据", "动态绑定", "testScope", "testEvidence", "小组分工", "测试范围", "测试回执", "fixturePaths", "待正式验证"],
     "category": "host",
     "purpose": "在执行卡内并行核查，按负责人汇总证据，Host 统一协调独占资源，工具按需加载。按同一计时范围对比任务组。",
     "steps": [
@@ -26,21 +26,26 @@
       { "label": "仅供验收的测试目录", "path": "studio/packages/host/src/features/teamtasks/plane-original-review-git.ts", "anchor": "export function fixturePaths" },
       { "label": "原单索引", "path": "studio/packages/host/src/features/teamtasks/dispatch-facts.ts", "anchor": "export function workerItemIndex" },
       { "label": "Host 注册独占资源", "path": "studio/packages/host/src/service.ts", "anchor": "registerResourceQueue(queue:" },
-      { "label": "统一授权、排队、唤醒与交还", "path": "studio/packages/host/src/features/teamtasks/resource-queue.ts", "anchor": "export abstract class ResourceQueue" },
-      { "label": "按工具隔离测试回执", "path": "studio/packages/host/src/features/teamtasks/resource-receipts.ts", "anchor": "export class ResourceReceipts" },
-      { "label": "本地编辑器工程定位", "path": "studio/packages/host/src/features/teamtasks/unity-project.ts", "anchor": "export function unityRoots(" },
+      { "label": "统一授权、排队、唤醒与交还", "path": "studio/packages/host/src/features/verification/resource-queue.ts", "anchor": "export abstract class ResourceQueue" },
+      { "label": "按工具隔离测试回执", "path": "studio/packages/host/src/features/verification/resource-receipts.ts", "anchor": "export class ResourceReceipts" },
+      { "label": "本地编辑器工程定位", "path": "studio/packages/host/src/features/unity/editmode/unity-project.ts", "anchor": "export function unityRoots(" },
       { "label": "冻结交付的独立目录判定", "path": "studio/packages/host/src/features/teamtasks/plane-unity-layout.ts", "anchor": "export function independentChanges(" },
-      { "label": "原项目 Unity 适配器", "path": "studio/packages/host/src/features/teamtasks/unity-editor-slot.ts", "anchor": "export class UnityEditorSlots" },
-      { "label": "现有实例的 EditMode 测试脚本", "path": "studio/packages/host/src/features/teamtasks/unity-editmode.ts", "anchor": "export function editModeCommands" },
-      { "label": "占用时长与阶段说明", "path": "studio/packages/host/src/features/teamtasks/editor-usage.ts", "anchor": "export function holdAdvice" },
+      { "label": "原项目 Unity 适配器", "path": "studio/packages/host/src/features/unity/editmode/unity-editor-slot.ts", "anchor": "export class UnityEditorSlots" },
+      { "label": "现有实例的 EditMode 测试脚本", "path": "studio/packages/host/src/features/unity/editmode/unity-editmode.ts", "anchor": "export function editModeCommands" },
+      { "label": "自动选择测试程序集", "path": "studio/packages/host/src/features/unity/editmode/discovery.ts", "anchor": "export function discoverTests(" },
+      { "label": "新增隔离测试代码", "path": "studio/packages/host/src/features/unity/editmode/injection.ts", "anchor": "export function planInjection(" },
+      { "label": "新脚本编译确认", "path": "studio/packages/host/src/features/unity/editmode/prepare.ts", "anchor": "export function importCommands(" },
+      { "label": "独立输入与本轮实测", "path": "studio/packages/host/src/features/unity/editmode/exchange.ts", "anchor": "export function observedRun(" },
+      { "label": "通用样本比对", "path": "studio/packages/host/src/features/verification/samples.ts", "anchor": "export function compareSamples(" },
+      { "label": "占用时长与阶段说明", "path": "studio/packages/host/src/features/unity/editmode/policy.ts", "anchor": "export function holdAdvice" },
       { "label": "仅提醒当前回合", "path": "studio/packages/host/src/features/sessions/inbox.ts", "anchor": "remindCurrentTurn(" },
-      { "label": "现场复测和计时", "path": "studio/packages/host/src/features/teamtasks/editor-usage.ts", "anchor": "export function checkAdvice" },
+      { "label": "现场复测和计时", "path": "studio/packages/host/src/features/unity/editmode/policy.ts", "anchor": "export function checkAdvice" },
       { "label": "分引擎统计等待和占用", "path": "studio/scripts/editor-usage.mjs", "anchor": "export function summarizeEditors" },
       { "label": "按引擎和工程区分队列", "path": "studio/packages/protocol/src/resource-queue.ts", "anchor": "export interface ResourceQueueEntry" },
       { "label": "看板排队与重排", "path": "studio/packages/ui/src/resources/ResourceQueue.tsx", "anchor": "export function QueueDialog" },
       { "label": "只读耗时对照", "path": "studio/scripts/compare-managed-tasks.mjs", "anchor": "export function compare(" }
     ],
     "related": ["studio.managedWorkflow", "studio.sessions"],
-    "next": ["studio/plans/done/managed-execution.md", "studio/packages/host/src/features/sessions/peer.test.ts"]
+    "next": ["studio/plans/unity-editmode-automation.md", "studio/plans/done/managed-execution.md", "studio/packages/host/src/features/sessions/peer.test.ts"]
   }]
 }
