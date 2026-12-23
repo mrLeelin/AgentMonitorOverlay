@@ -2,7 +2,8 @@ import { execFile, execFileSync } from "node:child_process";
 import { existsSync, lstatSync, mkdtempSync, realpathSync } from "node:fs";
 import { chmod, mkdir, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { isAbsolute, join, relative, sep } from "node:path";
+import { literalDirectory } from "./unity-project.js";
+import { isAbsolute, join, posix, relative, sep } from "node:path";
 import { promisify } from "node:util";
 import type { TaskWorktreeEvidence } from "@amo-studio/protocol";
 import { HostError } from "../../core/shared.js";
@@ -122,29 +123,96 @@ export async function cloneReviewCandidate(project: string, dir: string, candida
 
 function paths(value: string): string[] { return value.split("\0").filter(Boolean); }
 
-const legacyFixtures = ["JellybeanUnity/Assets/MagicWarrior/Tests"];
 const fixtureManifest = ".amo/acceptance.json";
 
-// Read policy from the target revision. The candidate must never decide which files to hide.
-export function fixturePaths(cwd: string, target: string, legacy = true): string[] {
-  const root = reviewRoot(cwd);
-  const entry = reviewGit(root, ["ls-tree", target, "--", fixtureManifest]);
-  if (!entry) return legacy ? legacyFixtures : [];
-  try {
-    if (!entry.startsWith("100644 blob ") && !entry.startsWith("100755 blob ")) throw new Error();
-    const config = JSON.parse(reviewGit(root, ["show", target + ":" + fixtureManifest]).replace(/^\uFEFF/, ""));
-    const dirs: unknown = config.fixturePaths;
-    if (!Array.isArray(dirs) || dirs.length > 32 || dirs.some(dir => typeof dir !== "string" || dir.length > 300 ||
-        !dir.includes("/") || dir.split("/").some(part => !part || part !== part.trim() || /[. ]$|^\.(?:git|amo)$|[\\:*?"<>|\x00-\x1f]/i.test(part)))) throw new Error();
-    if (dirs.some((dir, i) => dirs.some((other, j) => i !== j && (dir.toLowerCase() + "/").startsWith(other.toLowerCase() + "/")))) throw new Error();
-    return dirs;
-  } catch {
-    throw conflict("请核对目标分支 .amo/acceptance.json 的 fixturePaths。只允许互不重叠的仓库相对专用目录，例如 Assets/AcceptanceTests。");
-  }
+// Some older projects explicitly ignored a single private test subtree before manifests existed.
+// Never infer policy from a checkout, from a project name, or merely from a folder named Tests.
+function migratingFixtures(root: string, target: string, project: string): string[] {
+  if (!reviewGit(root, ["ls-tree", target, "--", ".gitignore"]).startsWith("100")) return [];
+  const prefix = project ? project + "/" : "";
+  const declarations = reviewGit(root, ["show", target + ":.gitignore"]).split(/\r?\n/);
+  const matches = declarations.map(line => line.replace(/^\//, "").replace(/\/$/, ""))
+    .filter(dir => literalDirectory(dir) && dir.startsWith(prefix) && /^Assets\/[^/]+\/Tests$/.test(dir.slice(prefix.length)));
+  if (matches.length !== 1) return [];
+  // An ignored pattern is not sufficient to hide any tracked business code.
+  const dir = matches[0]!;
+  if (reviewGit(root, ["--literal-pathspecs", "ls-tree", target, "--", dir, dir + ".meta"])) return [];
+  return matches;
 }
 
-export const isUnityFixture = (path: string, dirs = legacyFixtures) =>
-  dirs.some(dir => path === dir + ".meta" || path.startsWith(dir + "/"));
+// Only the frozen target defines what may be omitted. Shared verification specifies its actual project,
+// including the empty prefix for an engine project occupying the repository root.
+export function fixturePaths(cwd: string, target: string, sharedProject?: string, changes: readonly string[] = []): string[] {
+  const root = reviewRoot(cwd);
+  const prefix = relative(root, realpathSync.native(cwd)).split(sep).join("/");
+  if (prefix && !literalDirectory(prefix)) throw conflict("登记目录不在目标仓库中。");
+  const entry = reviewGit(root, ["ls-tree", target, "--", fixtureManifest]);
+  let dirs: string[] = [];
+  if (entry) {
+    try {
+      if (!entry.startsWith("100644 blob ") && !entry.startsWith("100755 blob ")) throw new Error();
+      const config = JSON.parse(reviewGit(root, ["show", target + ":" + fixtureManifest]).replace(/^\uFEFF/, ""));
+      const declared: unknown = config.fixturePaths === undefined && Array.isArray(config.projectPaths) ? [] : config.fixturePaths;
+      if (!Array.isArray(declared) || declared.length > 32 || !declared.every(literalDirectory) || declared.some(dir => /(?:^|\/)(?:Assets|Packages|ProjectSettings)$/i.test(dir))) throw new Error();
+      if (declared.some((dir, i) => declared.some((other, j) => i !== j &&
+          ((dir.toLowerCase() + "/").startsWith(other.toLowerCase() + "/") || dir.toLowerCase() === other.toLowerCase() + ".meta")))) throw new Error();
+      dirs = declared;
+    } catch {
+      throw conflict("请核对目标分支 .amo/acceptance.json 的 fixturePaths。只允许互不重叠的仓库相对专用目录。");
+    }
+  } else if (sharedProject !== undefined) {
+    dirs = migratingFixtures(root, target, sharedProject);
+  }
+  const scoped = dirs.filter(dir => (!prefix || dir.startsWith(prefix + "/")) && (!sharedProject || dir.startsWith(sharedProject + "/")));
+  if (sharedProject !== undefined && !scoped.length) throw conflict("目标版本未确认本工程的验收专用目录。请在 .amo/acceptance.json 的 fixturePaths 声明后重新准备。");
+  // Mixed deliveries can also include declared fixtures of a sibling service.
+  return [...scoped, ...dirs.filter(dir => !scoped.includes(dir) && (!prefix || dir.startsWith(prefix + "/")) &&
+    changes.some(file => isFixtureFile(file, [dir])))];
+}
+
+export const isFixtureFile = (path: string, dirs: readonly string[]) =>
+  dirs.some(dir => path.startsWith(dir + "/") || path === dir + ".meta" && /(?:^|\/)Assets\//.test(dir));
+
+// The private index must not accidentally include a force-added, ignored input as ordinary production data.
+function checkIgnoredAdditions(cwd: string, baseline: string, tree: string | undefined, dirs: string[]) {
+  const added = paths(reviewGit(cwd, ["diff", "--diff-filter=A", "--no-renames", "--name-only", "-z", baseline, ...(tree ? [tree] : []), "--"]));
+  const unknown = added.filter(file => !isFixtureFile(file, dirs));
+  if (!unknown.length) return;
+  let ignored: string;
+  try {
+    ignored = execFileSync("git", [...gitConfig, "check-ignore", "--no-index", "--stdin", "-z"], {
+      cwd, env: gitEnv(), encoding: "utf8", input: unknown.join("\0") + "\0", windowsHide: true, timeout: 30_000,
+      maxBuffer: 32 * 1024 * 1024, stdio: ["pipe", "pipe", "pipe"],
+    });
+  } catch (error) {
+    if ((error as { status?: number }).status === 1) return;
+    throw conflict("无法核对被忽略的交付文件。");
+  }
+  if (ignored) throw conflict("新增的被忽略文件未在目标版本 fixturePaths 中声明，无法确认隔离范围：" + paths(ignored)[0]);
+}
+
+// Match concrete relative or repo-root imports only. Computed and aliased references require project tests.
+function checkSourceImports(root: string, candidate: string, dirs: string[]) {
+  let lines: string;
+  try {
+    const needles = [...new Set(dirs.map(dir => "/" + posix.basename(dir)))];
+    lines = reviewGit(root, ["grep", "-IzF", ...needles.flatMap(word => ["-e", word]), candidate, "--",
+      "*.js", "*.jsx", "*.mjs", "*.cjs", "*.ts", "*.tsx", "*.mts", "*.cts", "*.css", "*.vue", "*.svelte"]);
+  } catch (error) {
+    if ((error as { status?: number }).status === 1) return;
+    throw conflict("无法核对验收文件引用，请检查候选版本。");
+  }
+  for (const line of lines.split("\n")) {
+    const split = line.indexOf("\0");
+    if (split < 0) continue;
+    const file = line.slice(candidate.length + 1, split);
+    if (isFixtureFile(file, dirs)) continue;
+    for (const match of line.slice(split + 1).matchAll(/(?:\bfrom|\bimport|\brequire|@import)\s*\(?\s*["']([./][^"']*)["']/g)) {
+      const path = posix.resolve("/", posix.dirname(file), match[1]!).slice(1);
+      if (dirs.includes(path) || isFixtureFile(path, dirs)) throw conflict("正式代码引用了验收专用文件，请移除引用并复测：" + file);
+    }
+  }
+}
 
 // Only check concrete serialized references to excluded assets. Business constants are not evidence of pollution.
 function checkFixtureReferences(root: string, candidate: string, dirs: string[]): void {
@@ -166,18 +234,22 @@ function checkFixtureReferences(root: string, candidate: string, dirs: string[])
     if ((error as { status?: number }).status === 1) return;
     throw conflict("无法核对测试资源引用，请检查候选版本。");
   }
-  const leaked = paths(matches).map(file => file.slice(candidate.length + 1)).find(file => !isUnityFixture(file, dirs));
+  const leaked = paths(matches).map(file => file.slice(candidate.length + 1)).find(file => !isFixtureFile(file, dirs));
   if (leaked) throw conflict("正式资源引用了仅供验收的测试资源，请移除引用并复测：" + leaked);
 }
 
-export function unityIntegrationCommit(cwd: string, target: string, candidate: string, dirs = fixturePaths(cwd, target)): string {
+export function integrationCommit(cwd: string, target: string, candidate: string, dirs = fixturePaths(cwd, target)): string {
   const root = reviewRoot(cwd);
   const delta = paths(reviewGit(root, ["diff", "--name-only", "--no-renames", "-z", target, candidate, "--"]));
-  const omitted = delta.filter(path => isUnityFixture(path, dirs));
-  if (dirs.length) checkFixtureReferences(root, candidate, dirs);
+  const omitted = delta.filter(path => isFixtureFile(path, dirs));
+  checkIgnoredAdditions(root, target, candidate, dirs);
+  if (dirs.length) {
+    checkSourceImports(root, candidate, dirs);
+    checkFixtureReferences(root, candidate, dirs);
+  }
   if (!omitted.length) return candidate;
   if (omitted.length === delta.length) return target;
-  const scratch = mkdtempSync(join(tmpdir(), "amo-unity-business-"));
+  const scratch = mkdtempSync(join(tmpdir(), "amo-business-"));
   const env = { GIT_INDEX_FILE: join(scratch, "index") };
   try {
     // Restore the target's test subtree, including deletions. The tested commit remains pinned for evidence.
@@ -186,12 +258,12 @@ export function unityIntegrationCommit(cwd: string, target: string, candidate: s
     reviewGit(root, ["--literal-pathspecs", "restore", "--staged", "--source", target, "--", ...selected], env);
     const tree = reviewGit(root, ["write-tree"], env).trim();
     const changed = paths(reviewGit(root, ["diff", "--no-renames", "--name-only", "-z", candidate, tree, "--"]));
-    if (changed.some((path) => !isUnityFixture(path, dirs)) ||
+    if (changed.some((path) => !isFixtureFile(path, dirs)) ||
         reviewGit(root, ["--literal-pathspecs", "diff", "--name-only", "-z", target, tree, "--", ...selected])) {
       throw conflict("业务版本与验收版本不一致，已停止接入。");
     }
     return reviewGit(root, ["-c", "user.name=AMO Studio", "-c", "user.email=review@amo.invalid", "-c", "commit.gpgSign=false",
-      "commit-tree", tree, "-p", target, "-m", "AMO Unity 业务交付", "-m", "AMO review " + candidate]).trim();
+      "commit-tree", tree, "-p", target, "-m", "AMO 业务交付", "-m", "AMO review " + candidate]).trim();
   } finally { void removeScratch(scratch).catch(() => {}); }
 }
 
@@ -199,7 +271,7 @@ function commit(cwd: string, tree: string, parent: string, text: string): Promis
   return asyncGit(cwd, ["-c", "user.name=AMO Studio", "-c", "user.email=review@amo.invalid", "-c", "commit.gpgSign=false", "commit-tree", tree, "-p", parent, "-m", text]).then((value) => value.trim());
 }
 
-async function snapshotDelivery(root: string, worker: string, evidence: TaskWorktreeEvidence, target: string, scratch: string, indexName: string, assertEvidence: () => void): Promise<string> {
+async function snapshotDelivery(root: string, worker: string, evidence: TaskWorktreeEvidence, target: string, scratch: string, indexName: string, assertEvidence: () => void, dirs: string[]): Promise<string> {
   if (!relative(root, worker) || relative(repository(root, "--git-common-dir"), repository(worker, "--git-common-dir"))) {
     throw conflict("交付没有来自这个项目的独立工作树，请退回并补交集成工作树。");
   }
@@ -213,12 +285,12 @@ async function snapshotDelivery(root: string, worker: string, evidence: TaskWork
     asyncGit(worker, ["ls-files", "--others", "--exclude-standard", "-z"]),
   ]);
   const dirty = [...new Set([...paths(edited), ...paths(untracked)])];
-  const dirs = fixturePaths(root, target);
+  checkIgnoredAdditions(worker, evidence.baseCommit, undefined, dirs);
   await asyncGit(worker, ["read-tree", "HEAD"], index);
   // An absent out-of-cone file is still part of HEAD. Only stage actual changes in the private index.
   for (const force of [false, true]) {
     // Explicitly staged ignored fixtures appear in diff HEAD, but the private index starts clean.
-    const selected = dirty.filter((file) => isUnityFixture(file, dirs) === force);
+    const selected = dirty.filter((file) => isFixtureFile(file, dirs) === force);
     if (!selected.length) continue;
     const file = join(scratch, "files");
     await writeFile(file, selected.join("\0") + "\0");
@@ -244,7 +316,7 @@ async function mergeDelivery(sandbox: string, base: string, left: string, snapsh
   return merged;
 }
 
-export async function prepareReviewCommit(cwd: string, evidence: TaskWorktreeEvidence | readonly TaskWorktreeEvidence[], target: string, pin: string, assertEvidence: () => void): Promise<string> {
+export async function prepareReviewCommit(cwd: string, evidence: TaskWorktreeEvidence | readonly TaskWorktreeEvidence[], target: string, pin: string, assertEvidence: () => void, dirs = fixturePaths(cwd, target)): Promise<string> {
   const inputs = "cwd" in evidence ? [evidence] : evidence;
   if (!inputs.length) throw conflict("找不到可接入的工作树交付。");
   const root = repository(cwd, "--show-toplevel"), scratch = mkdtempSync(join(tmpdir(), "amo-plane-review-"));
@@ -253,7 +325,7 @@ export async function prepareReviewCommit(cwd: string, evidence: TaskWorktreeEvi
     await asyncGit(scratch, ["clone", "--bare", "--shared", "--local", "--", root, sandbox]);
     let candidate = target, tree = (await asyncGit(sandbox, ["rev-parse", `${target}^{tree}`])).trim();
     for (const [i, row] of inputs.entries()) {
-      const snapshot = await snapshotDelivery(root, repository(row.cwd, "--show-toplevel"), row, target, scratch, `index-${i}`, assertEvidence);
+      const snapshot = await snapshotDelivery(root, repository(row.cwd, "--show-toplevel"), row, target, scratch, `index-${i}`, assertEvidence, dirs);
       const merged = await mergeDelivery(sandbox, row.baseCommit, candidate, snapshot);
       if (merged === tree) continue;
       // Every delivery has the approved base and the result must fast-forward from the target.

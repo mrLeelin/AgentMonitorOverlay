@@ -1,4 +1,5 @@
 import { EventEmitter } from "node:events";
+import * as probe from "../teamtasks/unity-project.js";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ModelProfile } from "@amo-studio/protocol";
@@ -10,6 +11,7 @@ describe("session shared-worktree instructions", () => {
   let store: Store | undefined;
 
   afterEach(() => {
+    vi.restoreAllMocks();
     store?.close();
     store = undefined;
   });
@@ -33,13 +35,18 @@ describe("session shared-worktree instructions", () => {
     expect(sessionWorktreeInstructions(store!, null)).toBe(ordinary);
     expect(ordinary).toContain("只使用 AMO 为本会话分配的共享工作树");
     expect(ordinary).toContain("向用户说明卡点并等待确认");
-    expect(ordinary).toContain("不得自行新建或换用 Git worktree、clone、临时 checkout 或 Unity 验证工程");
+    expect(ordinary).toContain("不得自行新建或换用 Git worktree、clone、临时 checkout 或验证工程");
+    expect(ordinary).not.toMatch(/Unity|Library/);
     expect(ordinary).toContain("用户未明确选择稀疏树或全量树时，先在聊天询问并等待回答");
     expect(ordinary).not.toContain("git sparse-checkout add");
   });
 
   it("keeps sparse checkout instructions local to the assigned task and uses the same rule for Unity", () => {
     const record = recordSparseTask();
+    const plain = sessionWorktreeInstructions(store!, "task", record.cwd);
+    expect(plain).toContain("git sparse-checkout add");
+    expect(plain).not.toMatch(/Unity|unity_editor_slot|team_unity_verification|PlayMode/);
+    vi.spyOn(probe, "hasUnityEditorProject").mockImplementation(path => path === record.projectPath);
     const prompt = sessionWorktreeInstructions(store!, "task", record.cwd);
     expect(prompt).toContain("在另一棵共享全量验收树排队运行");
     expect(prompt).toContain(record.cwd);

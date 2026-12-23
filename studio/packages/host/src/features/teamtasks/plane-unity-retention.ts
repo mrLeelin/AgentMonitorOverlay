@@ -4,6 +4,7 @@ import { inTurn } from "@amo-studio/protocol";
 import type { Store } from "../../store/store.js";
 import { unityFrameRetentionDays } from "../../store/plane-bot.js";
 import { git } from "../gitreview/git.js";
+import { markerGlob, markerDirectories } from "./unity-project.js";
 import { readyToRemove, unityEditorPresent } from "../taskplans/worktrees.js";
 import type { UnityReviewRun } from "./plane-unity-review.js";
 
@@ -89,7 +90,7 @@ export async function reclaimUnityArchives(store: Store, root: string, sources: 
     if (!await directory(checkout) || !(await lstat(join(checkout, ".git")).catch(() => null))?.isFile()) continue;
     const free = () => idle() && !store.listWorkspaces().some(w => within(checkout, w.path)) &&
       !store.listSessions().some(s => s.cwd && within(checkout, s.cwd) && (!s.archivedAt || inTurn(s.status))) &&
-      !unityEditorPresent(checkout) && !unityEditorPresent(join(checkout, "JellybeanUnity"));
+      !unityEditorPresent(checkout);
     if (!free()) continue;
     for (const source of new Set(sources)) {
       const list = await git(source, ["worktree", "list", "--porcelain", "-z"]).catch(() => "");
@@ -102,7 +103,10 @@ export async function reclaimUnityArchives(store: Store, root: string, sources: 
           relative(checkout, (await git(checkout, ["rev-parse", "--show-toplevel"])).trim())) continue;
       const refs = await git(source, ["for-each-ref", "--contains", head, "--format=%(refname)", "refs/heads", "refs/remotes"]);
       if (!refs.trim() || !await directory(checkout) || !free() || !readyToRemove(checkout, head)) break;
-      if ((await git(checkout, ["rev-parse", "--verify", "HEAD"])).trim() !== head || !free()) break;
+      const markers = await git(checkout, ["ls-files", "-z", "--", markerGlob]).catch(() => null);
+      if (markers === null) break;
+      const nested = markerDirectories(markers.split("\0"));
+      if ((await git(checkout, ["rev-parse", "--verify", "HEAD"])).trim() !== head || !free() || unityEditorPresent(checkout, nested)) break;
       await git(source, ["worktree", "remove", "--", checkout], undefined, 180_000);
       removed++;
       break;

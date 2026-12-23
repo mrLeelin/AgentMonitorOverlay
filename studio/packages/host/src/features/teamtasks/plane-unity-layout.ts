@@ -1,10 +1,11 @@
 import { realpathSync } from "node:fs";
 import { relative, sep } from "node:path";
+import { projectMarkers as markers } from "./unity-project.js";
 import { HostError } from "../../core/shared.js";
 import { reviewGit, reviewRoot, withinReviewPath } from "./plane-original-review-git.js";
 
 const conflict = (message: string) => new HostError("conflict", message);
-const markers = ["ProjectSettings/ProjectVersion.txt", "Packages/manifest.json"];
+
 const layouts = new Map<string, string[]>();
 
 function projectsAt(root: string, scope: string, commit: string): string[] {
@@ -44,4 +45,24 @@ export function resolveUnityLayout(path: string, base: string, candidate?: strin
   const directory = at(base);
   if (candidate && candidate !== base && at(candidate) !== directory) throw conflict("验收提交的 Unity 工程目录与开工基准不同，请核对工程目录后重新接单。");
   return directory === undefined ? undefined : { root, directory };
+}
+
+// Only a complete, frozen list confined to sibling folders can use ordinary verification.
+// Root files, linked packages, ambiguous scopes and explicit runtime requirements stay on the shared path.
+export function independentChanges(path: string, base: string, changed: readonly string[], candidate?: string): boolean {
+  if (!changed.length) return false;
+  const layout = resolveUnityLayout(path, base, candidate);
+  if (!layout?.directory) return false;
+  const root = layout.directory.split("/")[0]!.toLowerCase();
+  if (!changed.every(file => {
+    const [top, ...rest] = file.split("/");
+    return top && !top.startsWith(".") && top.toLowerCase() !== root && rest.length && rest.every(part => part && part !== "." && part !== "..");
+  })) return false;
+  // Local packages can reach outside the project. Never skip validation on unknown dependencies.
+  return [...new Set([base, ...(candidate ? [candidate] : [])])].every(commit => {
+    try {
+      const manifest = JSON.parse(reviewGit(layout.root, ["show", commit + ":" + layout.directory + "/Packages/manifest.json"]));
+      return !Object.values(manifest.dependencies ?? {}).some(value => typeof value !== "string" || /^file:/i.test(value));
+    } catch { return false; }
+  });
 }

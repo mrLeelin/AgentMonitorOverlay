@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { hasUnityEditorProject } from "../teamtasks/unity-project.js";
 import { statSync } from "node:fs";
 import { isAbsolute, normalize, sep } from "node:path";
 import { inTurn, type Id, type Session, type Workspace } from "@amo-studio/protocol";
@@ -9,11 +10,18 @@ import type { RefsWorktree } from "../sessions/refs-worktree.js";
 
 export const DIRECT_WORKTREE_PREFIX = "worktrees.created:";
 
-export const SHARED_WORKTREE_INSTRUCTIONS = [
+const ENGINE_WORKTREE_INSTRUCTIONS = [
   "工作树约束：项目读写、构建和验证只使用 AMO 为本会话分配的共享工作树，或用户明确指定的现有共享工作树。",
   "Unity 编译和实测也在共享树进行。先核对工作树路径、检出版本和对应的 Editor 实例。",
   "共享树缺失、不可用、版本不符或无法完成验证时，暂停相关操作，向用户说明卡点并等待确认。不得自行新建或换用 Git worktree、clone、临时 checkout 或 Unity 验证工程，也不得通过复制 Library 另建工程。",
   "在普通本地 Codex 任务中，用户明确要求新建工作树时，用 session_switch_worktree 请 AMO 从用户指定的分支建树，本轮结束后原会话会切过去。用户未明确选择稀疏树或全量树时，先在聊天询问并等待回答，不替用户选择。工具确认安排后，结束本轮，等切换完成再在新工作树中继续。",
+].join("\n");
+
+export const SHARED_WORKTREE_INSTRUCTIONS = [
+  ENGINE_WORKTREE_INSTRUCTIONS.split("\n")[0],
+  "先核对工作树路径、检出版本和正在使用的工具实例。",
+  "共享树缺失、不可用、版本不符或无法完成验证时，暂停相关操作，向用户说明卡点并等待确认。不得自行新建或换用 Git worktree、clone、临时 checkout 或验证工程，也不得复制缓存另建工程。",
+  ENGINE_WORKTREE_INSTRUCTIONS.split("\n").at(-1),
 ].join("\n");
 
 export type DirectCheckout = { checkout: string; directory: string; cwd: string; storage?: RefsWorktree; sparse?: boolean };
@@ -66,6 +74,10 @@ export const SPARSE_RULE = [
   "验证前核对任务、候选提交和共享树状态。缺测试、暂未提交或验收树不可用时，只暂停相应验证，报告原因并继续可独立完成的开发。不得擅自提交。",
   SHARED_WORKTREE_INSTRUCTIONS.split("\n").at(-1),
 ].join("\n");
+export const PLAIN_SPARSE_RULE = [
+  "工作树约束：当前目录是稀疏开发树，只在这里按需读写、构建和验证。不得关闭稀疏检出或切到其他工作树。缺文件先查 Git，只追加本次需要的路径。",
+  ...SHARED_WORKTREE_INSTRUCTIONS.split("\n").slice(1),
+].join("\n");
 const LOCAL_VERIFICATION = "普通任务由本地执行主会话调用 team_unity_verification(action=status)，核对 blocked 和 dirtyPaths。执行树干净后用 status 返回的完整 commit 调 action=start。mode=compile 只编译，省略 method。mode=test 运行 Unity Test Framework 单个 PlayMode 用例，可用离线模拟数据。mode=visual 还须输出逐项断言和序列帧。后两者 method 填 UnityTests.PlayMode.命名空间.类.方法。用 status 和 log 核对结果。子会话交回主会话验证。";
 const MANAGED_VERIFICATION = "工单共享稀疏树按 execution.sparsePaths 声明所需文件，执行卡用 task_worktree_add_paths 按需追加。共享 Unity 验收由工单主控安排，保留工单的断言和录像要求。";
 
@@ -78,7 +90,7 @@ const WORKTREE_DETAIL = /\n\n(?:当前会话的独立工作树目录为 [^\n]*|�
 export function replaceWorktreeInstructions(prompt: string | undefined, instructions: string): string {
   if (!prompt) return instructions;
   const rest = prompt.replace(WORKTREE_DETAIL, "").replace("\n" + LOCAL_VERIFICATION, "").replace("\n" + MANAGED_VERIFICATION, "");
-  for (const rule of [SPARSE_RULE, SHARED_WORKTREE_INSTRUCTIONS, LEGACY_WORKTREE_INSTRUCTIONS]) {
+  for (const rule of [SPARSE_RULE, PLAIN_SPARSE_RULE, SHARED_WORKTREE_INSTRUCTIONS, ENGINE_WORKTREE_INSTRUCTIONS, LEGACY_WORKTREE_INSTRUCTIONS, ENGINE_WORKTREE_INSTRUCTIONS.split("\n").slice(0, 3).join("\n")]) {
     if (rest.includes(rule)) return rest.replace(rule, instructions);
   }
   return `${rest}\n\n${instructions}`;
@@ -86,20 +98,21 @@ export function replaceWorktreeInstructions(prompt: string | undefined, instruct
 
 /** Keep sparse development and shared verification distinct, including when resuming a pre-split thread. */
 export function sessionWorktreeInstructions(store: Store, taskId: Id | null, cwd?: string): string {
-  if (!taskId || !cwd) return SHARED_WORKTREE_INSTRUCTIONS;
+  const shared = (project?: string) => project && hasUnityEditorProject(project) ? ENGINE_WORKTREE_INSTRUCTIONS : SHARED_WORKTREE_INSTRUCTIONS;
+  if (!taskId || !cwd) return shared(cwd);
   const scope = planeManagedScope(store, taskId);
   if (scope && usesPlaneSharedUnity(store, scope)) return SPARSE_RULE + "\n" + MANAGED_VERIFICATION;
   const path = worktreePathKey(cwd);
   const match = recordedWorktrees(store).find(({ record }) => (record.kind === "task" || record.kind === "fork") && record.taskId === taskId && worktreePathKey(record.cwd) === path);
-  if (!match) return SHARED_WORKTREE_INSTRUCTIONS;
-  if (!match.record.sparse) return `${SHARED_WORKTREE_INSTRUCTIONS}\n\n当前会话的独立工作树目录为 ${cwd}，后续项目操作使用这个目录。`;
+  if (!match) return shared(cwd);
+  const engine = hasUnityEditorProject(match.record.projectPath);
+  if (!match.record.sparse) return `${shared(match.record.projectPath)}\n\n当前会话的独立工作树目录为 ${cwd}，后续项目操作使用这个目录。`;
   return [
-    SPARSE_RULE,
-    LOCAL_VERIFICATION,
+    ...(engine ? [SPARSE_RULE, LOCAL_VERIFICATION] : [PLAIN_SPARSE_RULE]),
     "",
     `独立稀疏工作树的任务目录为 ${cwd}。把引用文件在原项目 ${match.record.projectPath} 下的相对路径映射到这个目录中读写。`,
     "用 git rev-parse --show-toplevel 找到当前工作树的仓库根目录。在该根目录用 git ls-tree --name-only HEAD 逐层查找（对子目录使用 HEAD:目录），或用 git grep -n -e '关键词' HEAD -- '目录' 搜索未检出的内容。",
-    "在该根目录用 git sparse-checkout add -- '/仓库相对路径' 追加具体文件或小目录，同时补齐适用的 AGENTS.md、Unity 资源与祖先目录对应的 .meta。执行卡提供 task_worktree_add_paths 时优先使用该工具。",
+    "在该根目录用 git sparse-checkout add -- '/仓库相对路径' 追加具体文件或小目录，同时补齐适用的 AGENTS.md 和所需元数据。执行卡提供 task_worktree_add_paths 时优先使用该工具。",
   ].join("\n");
 }
 

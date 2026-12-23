@@ -13,6 +13,7 @@ import { git } from "../gitreview/git.js";
 import { prepareWorktreeDirectory, refsWorktreeStorage, type RefsWorktree } from "../sessions/refs-worktree.js";
 import { finishUnityClone, tryUnityClone, unityCacheRoot, unityProjects } from "../sessions/unity-worktree.js";
 import { rememberDirectWorktree, sessionUsesWorktree } from "../worktrees/registry.js";
+import { childDirectories, localHints, markerDirectories, markerGlob, projectInputs, unityRoots } from "../teamtasks/unity-project.js";
 import { guardSparsePaths } from "../worktrees/sparse-unity.js";
 import { setSparsePaths } from "../worktrees/sparse.js";
 
@@ -58,7 +59,19 @@ function missingPath(path: string): boolean {
   catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return true; throw error; }
 }
 
-export function unityEditorPresent(cwd: string): boolean {
+/** Never assume a single product name or that the registered folder is the actual editor project. */
+export function unityEditorPresent(cwd: string, removing: boolean | string[] = false): boolean {
+  if (missingPath(cwd)) return false;
+  try {
+    const root = realpathSync.native(cwd);
+    const shallow = [root, ...childDirectories(root).map(dir => join(root, dir))];
+    if (shallow.some(editorAt)) return true;
+    const nested = Array.isArray(removing) ? removing : removing ? markerDirectories(listPaths(gitSnapshot(root, "ls-files", "-z", "--", markerGlob))) : [];
+    return unityRoots(root, false, nested).some(editorAt);
+  } catch { return true; } // Incomplete occupancy information is never permission to remove a checkout.
+}
+
+function editorAt(cwd: string): boolean {
   if (!missingPath(join(cwd, "Temp", "UnityLockfile"))) return true;
   const instance = join(cwd, "Library", "EditorInstance.json");
   if (missingPath(instance)) return false;
@@ -373,9 +386,18 @@ export function testTreeSnapshot(cwd: string): { version: string; changedPaths: 
   if (!head) return;
   try {
     const snapshot = treeChanges({ id: "test", cwd, baseCommit: head }, "topic-frozen");
-    // Unity can compile a local ignored fixture just like a tracked test. Include these inputs,
-    // but never traverse Library, Temp or the other Editor caches.
-    const ignored = listPaths(gitSnapshot(cwd, "ls-files", "--others", "--ignored", "--exclude-standard", "-z", "--", "Assets", "Packages", "ProjectSettings"));
+    // Only a delivery or explicit reuse pays for checking nested and ignored inputs.
+    const root = realpathSync.native(cwd);
+    const repo = realpathSync.native(localGit(root, "rev-parse", "--show-toplevel")!);
+    const hints = localHints(repo);
+    const nested = markerDirectories(listPaths(gitSnapshot(root, "ls-files", "-z", "--", markerGlob)));
+    const inputs = unityRoots(root, false, nested).flatMap(project =>
+      projectInputs.map(dir => relative(root, join(project, dir)).replaceAll("\\", "/")));
+    for (const dir of hints.fixturePaths) {
+      const local = relative(root, join(repo, dir));
+      if (local && local !== ".." && !local.startsWith(".." + sep) && !isAbsolute(local)) inputs.push(local.replaceAll("\\", "/"));
+    }
+    const ignored = inputs.length ? listPaths(gitSnapshot(root, "--literal-pathspecs", "ls-files", "--others", "--ignored", "--exclude-standard", "-z", "--", ...inputs)) : [];
     const digest = createHash("sha256").update(snapshot.changeDigest!);
     hashUntracked(digest, cwd, ignored);
     if (head === localGit(cwd, "rev-parse", "--verify", "HEAD^{commit}")) {
@@ -555,7 +577,7 @@ export class TaskPlanWorktrees {
       try { return withinPath(checkout, realpathSync(path)); } catch { return false; }
     };
     if (this.store.listSessions().some((session) => session.cwd && usesCheckout(session.cwd) && sessionUsesWorktree(this.store, session))) return;
-    if (localGit(checkout, "rev-parse", "--verify", "HEAD^{commit}") !== head || !readyToRemove(checkout, head) || unityEditorPresent(cwd)) return;
+    if (localGit(checkout, "rev-parse", "--verify", "HEAD^{commit}") !== head || !readyToRemove(checkout, head) || unityEditorPresent(cwd, true)) return;
     if (!stillEligible()) return;
     const ref = reclaimedRef(spec, head);
     const pinned = localGit(workspace.path, "rev-parse", "--verify", ref);

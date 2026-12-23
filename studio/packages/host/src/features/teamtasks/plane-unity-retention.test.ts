@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
@@ -141,6 +141,7 @@ it("only asks Git to remove a clean, registered, detached archive whose HEAD is 
   let retained = false;
   vi.mocked(git).mockImplementation(async (_, args) => {
     if (args[0] === "worktree" && args[1] === "list") return `worktree ${source}\0\0worktree ${old}\0HEAD ${head}\0detached\0\0`;
+    if (args[0] === "ls-files") return "";
     if (args[0] === "for-each-ref") return retained ? "refs/heads/main" : "";
     if (args[0] === "rev-parse") return args.includes("--git-common-dir") ? admin : args.includes("--show-toplevel") ? old : head;
     expect(args).toEqual(["worktree", "remove", "--", old]);
@@ -154,6 +155,12 @@ it("only asks Git to remove a clean, registered, detached archive whose HEAD is 
   clean.mockReturnValue(false);
   expect(await scan()).toBe(0);
   clean.mockReturnValue(true);
+  const lock = join(old, "Client", "Temp", "UnityLockfile");
+  mkdirSync(join(old, "Client", "Temp"), { recursive: true });
+  writeFileSync(lock, "");
+  expect(await scan()).toBe(0);
+  expect(removed).toEqual([]);
+  unlinkSync(lock);
   expect(await scan()).toBe(1);
   expect(removed).toEqual([old]);
   expect(existsSync(checkout)).toBe(true);

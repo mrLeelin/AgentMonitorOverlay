@@ -2,8 +2,9 @@ import { appendFileSync, mkdtempSync, mkdirSync, readFileSync, rmSync, unlinkSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
-import { testTreeVersion } from "../taskplans/worktrees.js";
-import { fixturePaths, integrateReview, isUnityFixture, localReviewEdits, prepareReviewCommit, pushReview, reviewBranch, reviewGit, reviewRef, switchReview, unityIntegrationCommit } from "./plane-original-review-git.js";
+import { independentChanges, resolveUnityLayout } from "./plane-unity-layout.js";
+import { testTreeVersion, unityEditorPresent } from "../taskplans/worktrees.js";
+import { fixturePaths, integrateReview, isFixtureFile, localReviewEdits, prepareReviewCommit, pushReview, reviewBranch, reviewGit, reviewRef, switchReview, integrationCommit } from "./plane-original-review-git.js";
 
 const scratch: string[] = [];
 afterEach(() => { for (const dir of scratch.splice(0)) rmSync(dir, { recursive: true, force: true }); });
@@ -33,7 +34,9 @@ function fixture() {
 
 it("pins untracked, ignored test inputs, working files and staged changes at the same HEAD", () => {
   const { repo, git, write, baseCommit } = fixture();
-  mkdirSync(join(repo, "Assets"));
+  for (const name of ["Assets", "Packages", "ProjectSettings"]) mkdirSync(join(repo, name));
+  write("Packages/manifest.json", "{}");
+  write("ProjectSettings/ProjectVersion.txt", "m_EditorVersion: fixture");
   write(".gitignore", "Assets/Local.cs\n");
   const versions = [testTreeVersion(repo)];
   write("Assets/Local.cs", "fixture v1");
@@ -103,7 +106,7 @@ it("rejects ambiguous and overlapping fixture directories and ignores a candidat
   manifest(["Assets/Production"]);
   const changed = record("Assets/Production/View.cs", "production");
   expect(fixturePaths(repo, base)).toEqual(["Assets/ReviewOnly"]);
-  expect(unityIntegrationCommit(repo, base, changed)).toBe(changed);
+  expect(integrationCommit(repo, base, changed)).toBe(changed);
 });
 
 it("uses the target's fixture list, keeps unrelated Tests and detects production links to an omitted asset", async () => {
@@ -124,18 +127,18 @@ it("uses the target's fixture list, keeps unrelated Tests and detects production
   const build = (pin: string) => prepareReviewCommit(repo, { taskId:"t", sessionId:"s", cwd:worker, baseCommit, changedPaths }, baseCommit, "refs/amo/test/" + pin, () => {});
   const candidate = await build("isolated");
   expect(git("show", candidate + ":" + test)).toBe("probe");
-  const landing = unityIntegrationCommit(repo, baseCommit, candidate);
+  const landing = integrationCommit(repo, baseCommit, candidate);
   expect(git("ls-tree", "-r", "--name-only", landing, "--", dir)).toBe("");
   expect(git("show", landing + ":Tests/Kept.cs")).toBe("maintained");
   writeFileSync(join(worker, "Assets/View.prefab"), "sprite: {" + guid + "}\n");
   changedPaths.push("Assets/View.prefab");
   const polluted = await build("linked");
-  expect(() => unityIntegrationCommit(repo, baseCommit, polluted)).toThrow(/View.prefab/);
+  expect(() => integrationCommit(repo, baseCommit, polluted)).toThrow(/View.prefab/);
   writeFileSync(join(worker, "Assets/View.prefab"), "fixed design\n");
   writeFileSync(join(worker, "Assets/Core.asmdef"), JSON.stringify({ references: ["GUID:" + guid.slice(6)] }));
   changedPaths.push("Assets/Core.asmdef");
   const linkedAssembly = await build("assembly");
-  expect(() => unityIntegrationCommit(repo, baseCommit, linkedAssembly)).toThrow(/Core.asmdef/);
+  expect(() => integrationCommit(repo, baseCommit, linkedAssembly)).toThrow(/Core.asmdef/);
   git("branch", "amo/review/scoped", candidate);
   switchReview(repo, "amo/review/scoped", baseCommit, candidate);
   const land = () => integrateReview(repo, "dev", baseCommit, landing, "amo/review/scoped", [], false, candidate);
@@ -152,7 +155,10 @@ it("uses the target's fixture list, keeps unrelated Tests and detects production
 it("freezes explicitly staged ignored fixtures, then lands only business files on an idle branch without touching a dirty checkout", async () => {
   const { repo, worker, git, write, record } = fixture();
   const dir = "JellybeanUnity/Assets/MagicWarrior/Tests", test = dir + "/Probe.cs";
-  const baseCommit = record(".gitignore", dir + "/\n" + dir + ".meta\n");
+  record(".gitignore", dir + "/\n" + dir + ".meta\n");
+  mkdirSync(join(repo, ".amo"));
+  const baseCommit = record(".amo/acceptance.json", JSON.stringify({ fixturePaths: [dir] }));
+  const dirs = fixturePaths(repo, baseCommit);
   reviewGit(worker, ["checkout", "--detach", baseCommit]);
   mkdirSync(join(worker, dir), { recursive: true });
   writeFileSync(join(worker, test), "probe");
@@ -170,13 +176,13 @@ it("freezes explicitly staged ignored fixtures, then lands only business files o
   mkdirSync(join(repo, dir), { recursive: true });
   write(test, "local test");
   const before = git("status", "--porcelain");
-  const landing = unityIntegrationCommit(repo, baseCommit, candidate);
+  const landing = integrationCommit(repo, baseCommit, candidate);
   expect(git("rev-parse", landing + "^")).toBe(baseCommit);
   expect(git("ls-tree", "-r", "--name-only", landing, "--", dir, dir + ".meta")).toBe("");
   expect(git("show", landing + ":release.md")).toBe("Worker result");
-  expect(isUnityFixture(dir + "Extra/real.cs")).toBe(false);
-  expect(isUnityFixture("Assets/Other/Tests/real.cs")).toBe(false);
-  const deliver = () => integrateReview(repo, "dev", baseCommit, landing, undefined, changedPaths.filter((file) => !isUnityFixture(file)), true);
+  expect(isFixtureFile(dir + "Extra/real.cs", dirs)).toBe(false);
+  expect(isFixtureFile("Assets/Other/Tests/real.cs", dirs)).toBe(false);
+  const deliver = () => integrateReview(repo, "dev", baseCommit, landing, undefined, changedPaths.filter((file) => !isFixtureFile(file, dirs)), true);
   git("worktree", "add", join(repo, ".git", "busy"), "dev");
   expect(deliver).toThrow("另一个工作树");
   git("worktree", "remove", join(repo, ".git", "busy"));
@@ -195,12 +201,14 @@ it("keeps tracked fixtures at their target version, including when the delivery 
   const { repo, git, record } = fixture();
   const dir = "JellybeanUnity/Assets/MagicWarrior/Tests", file = dir + "/Probe.cs";
   mkdirSync(join(repo, dir), { recursive: true });
+  mkdirSync(join(repo, ".amo"));
+  record(".amo/acceptance.json", JSON.stringify({ fixturePaths: [dir] }));
   const target = record(file, "old");
   const onlyTests = record(file, "new");
-  expect(unityIntegrationCommit(repo, target, onlyTests)).toBe(target);
+  expect(integrationCommit(repo, target, onlyTests)).toBe(target);
   git("rm", "--", file);
   const candidate = record("release.md", "new");
-  const business = unityIntegrationCommit(repo, target, candidate);
+  const business = integrationCommit(repo, target, candidate);
   expect(git("show", business + ":" + file)).toBe("old");
   expect(git("diff", "--name-only", target, business)).toBe("release.md");
 }, 30_000);
@@ -337,3 +345,73 @@ it("ignores 512 sibling Unity cache files and catches ignored files and director
   expect(() => localReviewEdits(project, target, candidate, ["Game/Assets/Replacement"])).toThrow("Game/Assets/Replacement/local.bin");
   expect(localReviewEdits(project, target, candidate)).toEqual([]);
 }, 30_000);
+
+it("includes ignored fixtures in a nested project and protects its live editor", () => {
+  const { repo, write } = fixture();
+  const project = "Client";
+  for (const name of ["Assets", "Packages", "ProjectSettings", "Temp"]) mkdirSync(join(repo, project, name), { recursive: true });
+  write(project + "/Packages/manifest.json", "{}");
+  write(project + "/ProjectSettings/ProjectVersion.txt", "m_EditorVersion: fixture");
+  write(".gitignore", "Client/Assets/OnlyLocal.cs\nClient/Temp/\n");
+  write("Client/Assets/OnlyLocal.cs", "version one");
+  const before = testTreeVersion(repo);
+  expect(before).toBeTruthy();
+  write("Client/Assets/OnlyLocal.cs", "version two");
+  const after = testTreeVersion(repo);
+  expect(after).toBeTruthy();
+  expect(before).not.toBe(after);
+  expect(unityEditorPresent(repo, true)).toBe(false);
+  write("Client/Temp/UnityLockfile", "");
+  expect(unityEditorPresent(repo, true)).toBe(true);
+  expect(testTreeVersion(repo)).toBe(after);
+});
+
+it("requires a scoped policy for a shared candidate, never for an ordinary unconfigured repository", () => {
+  const { repo, baseCommit, git, record, write } = fixture();
+  expect(fixturePaths(repo, baseCommit)).toEqual([]);
+  for (const name of ["Assets", "Packages", "ProjectSettings"]) mkdirSync(join(repo, "Client", name), { recursive: true });
+  write("Client/Assets/Icon.asset", "asset");
+  write("Client/ProjectSettings/ProjectVersion.txt", "version");
+  git("add", "--", "Client");
+  const base = record("Client/Packages/manifest.json", "{}");
+  expect(resolveUnityLayout(repo, base)?.directory).toBe("Client");
+  expect(() => fixturePaths(repo, base, "Client")).toThrow(/fixturePaths/);
+  expect(independentChanges(repo, base, ["Server/service.ts"])).toBe(true);
+  expect(independentChanges(repo, base, ["Server/service.ts", "Client/Assets/Icon.asset"])).toBe(false);
+  expect(independentChanges(repo, base, ["root.json"])).toBe(false);
+  const external = record("Client/Packages/manifest.json", JSON.stringify({ dependencies: { local: "file:../../Server" } }));
+  expect(independentChanges(repo, base, ["Server/service.ts"], external)).toBe(false);
+  const legacy = record(".gitignore", "Client/Assets/Game/Tests/\n");
+  expect(fixturePaths(repo, legacy, "Client")).toEqual(["Client/Assets/Game/Tests"]);
+  expect(fixturePaths(repo, legacy)).toEqual([]);
+  mkdirSync(join(repo, ".amo"));
+  const scoped = record(".amo/acceptance.json", JSON.stringify({ fixturePaths: ["Server/Acceptance", "Client/QA"] }));
+  expect(fixturePaths(repo, scoped, "Client")).toEqual(["Client/QA"]);
+  expect(fixturePaths(join(repo, "Client"), scoped)).toEqual(["Client/QA"]);
+  expect(() => fixturePaths(repo, scoped, "Other")).toThrow(/fixturePaths/);
+});
+
+it("refuses a forced ignored input outside the target policy before freezing", async () => {
+  const { repo, worker, record, git } = fixture();
+  const baseCommit = record(".gitignore", "fixture.dat\n");
+  reviewGit(worker, ["checkout", "--detach", baseCommit]);
+  writeFileSync(join(worker, "fixture.dat"), "not for delivery");
+  reviewGit(worker, ["add", "-f", "--", "fixture.dat"]);
+  const evidence = { taskId: "a", sessionId: "b", cwd: worker, baseCommit, changedPaths: ["asset.bin", "release.md", "fixture.dat"] };
+  await expect(prepareReviewCommit(repo, evidence, baseCommit, "refs/amo/test/ignored", () => {})).rejects.toThrow(/fixturePaths.*fixture.dat/);
+  expect(git("rev-parse", "HEAD")).toBe(baseCommit);
+  expect(reviewRef(repo, "refs/amo/test/ignored")).toBeNull();
+});
+
+it("checks non-engine imports and keeps unrelated maintained tests", () => {
+  const { repo, record, git } = fixture();
+  for (const name of [".amo", "test-data", "src", "tests"]) mkdirSync(join(repo, name));
+  const base = record(".amo/acceptance.json", JSON.stringify({ fixturePaths: ["test-data"] }));
+  record("test-data/input.ts", "export const value = 123;");
+  record("tests/real.ts", "export const test = true;");
+  const polluted = record("src/load.ts", "import {value} from '../test-data/input';");
+  expect(() => integrationCommit(repo, base, polluted)).toThrow(/src\/load.ts/);
+  const fixed = record("src/load.ts", "export const load = () => {};");
+  const landed = integrationCommit(repo, base, fixed);
+  expect(git("ls-tree", "-r", "--name-only", landed, "--", "tests", "test-data", "src")).toBe("src/load.ts\ntests/real.ts");
+});

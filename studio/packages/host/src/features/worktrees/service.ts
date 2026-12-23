@@ -394,7 +394,7 @@ export class WorktreesFeature extends Feature<"bots" | "taskPlans" | "teamTasks"
         } else {
           const occupied = await this.occupancy(registration, canonical);
           if (occupied.occupants.length) throw new HostError("conflict", "工作树正在使用，请先结束占用。");
-          if (!readyToRemove(canonical, head, false) || unityEditorPresent(registration.cwd)) {
+          if (!readyToRemove(canonical, head, false) || unityEditorPresent(canonical, true)) {
             throw new HostError("conflict", "工作树的 Git 状态或 Unity 占用已变化，请刷新后确认。");
           }
         }

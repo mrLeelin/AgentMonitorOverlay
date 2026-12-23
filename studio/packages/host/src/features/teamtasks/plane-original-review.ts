@@ -3,14 +3,14 @@ import { relative } from "node:path";
 import { inTurn, taskManagement, type PlaneOriginalReview, type PlaneOriginalReviewAction, type PlaneReviewEvidence, type Session, type TaskResult } from "@amo-studio/protocol";
 import type { FeatureHost } from "../../core/feature.js";
 import { HostError } from "../../core/shared.js";
-import { fixturePaths, integrateReview, isUnityFixture, localReviewEdits, prepareReviewCommit, pushReview, reviewBranch, reviewGit, reviewRef, reviewRoot, switchReview, unityIntegrationCommit } from "./plane-original-review-git.js";
+import { fixturePaths, integrateReview, isFixtureFile, localReviewEdits, prepareReviewCommit, pushReview, reviewBranch, reviewGit, reviewRef, reviewRoot, switchReview, integrationCommit } from "./plane-original-review-git.js";
 import { freezePlaneSelfTest, type PlaneOriginalSelfTest, type PlaneSelfTestSpec } from "./plane-original-self-test.js";
-import { resolveUnityLayout } from "./plane-unity-layout.js";
+import { independentChanges, resolveUnityLayout } from "./plane-unity-layout.js";
 
 const REVIEW_KEY = "plane-bot.original-review:";
 const conflict = (message: string) => new HostError("conflict", message);
 type Scope = { id: string; taskId: string; path: string; planHash: string; base: string; botId?: string; workspaceId?: string; plan?: string };
-type SavedReview = PlaneOriginalReview & { scope: Scope; checkout?: string; integration?: string; pushedCommit?: string; deliveryPaths?: string[]; testAttempt?: string; testSpec?: PlaneSelfTestSpec; requiresCheckout?: boolean };
+type SavedReview = PlaneOriginalReview & { scope: Scope; fixtures?: string[]; checkout?: string; integration?: string; pushedCommit?: string; deliveryPaths?: string[]; testAttempt?: string; testSpec?: PlaneSelfTestSpec; requiresCheckout?: boolean };
 const branchRef = (name: string) => `refs/heads/${name}`;
 const onBranch = (path: string, name?: string) => !!name && reviewBranch(path) === branchRef(name);
 function failure(error: unknown): string {
@@ -19,6 +19,24 @@ function failure(error: unknown): string {
   return `无法操作本地 Git 仓库。请检查工作树和磁盘后重试。${detail ? `\n${detail.slice(0, 600)}` : ""}`;
 }
 const changedPaths = (result: TaskResult) => [...new Set(result.worktrees?.flatMap((tree) => tree.changedPaths ?? []))];
+function deliveryPolicy(scope: Scope, target: string, result: TaskResult) {
+  const layout = resolveUnityLayout(scope.path, scope.base, target);
+  const files = changedPaths(result);
+  const ordinary = !!result.independentVerification && independentChanges(scope.path, scope.base, files, target);
+  if (result.independentVerification && !ordinary) throw conflict("工程范围或外部依赖已变化，请重新提交并验证。");
+  const required = !!layout && !ordinary && (!!result.planeBotVerification || !!result.unityPlayModeTest || files.some(file =>
+    file.startsWith(layout.directory ? layout.directory + "/" : "") && /^(Assets|Packages|ProjectSettings)\//.test(file.slice(layout.directory ? layout.directory.length + 1 : 0))));
+  return fixturePaths(scope.path, target, required ? layout?.directory : undefined, files);
+}
+
+function needsCandidate(scope: Scope, result: TaskResult, commit: string) {
+  if (result.independentVerification) {
+    if (!independentChanges(scope.path, scope.base, changedPaths(result), commit)) throw conflict("交付已超出普通项目验证范围。");
+    return false;
+  }
+  return !!resolveUnityLayout(scope.path, scope.base, commit);
+}
+
 const acceptanceFailure = (error: unknown) => `本地分支已指向验收提交，尚未完成正式验收。请核对并继续接入。${error instanceof Error ? `\n${error.message.slice(0, 600)}` : ""}`;
 const needsEvidence = "这版没有可用于接入的验证记录。请重跑功能检查，或登记同版人工实测。";
 // Older Host builds only attached commandLog to automatic evidence. Keep human records and require new receipts for automatic ones.
@@ -121,7 +139,7 @@ export class PlaneOriginalReviews {
       if (latest) return { resultId: latest, branch: "", target: null, state: "pending", message: "请选择开发分支，准备验收版本。" };
       return;
     }
-    const { scope: _, checkout, integration, requiresCheckout, deliveryPaths: _paths, testAttempt: _attempt, testSpec: _spec, ...view } = saved;
+    const { scope: _, fixtures: _fixtures, checkout, integration, requiresCheckout, deliveryPaths: _paths, testAttempt: _attempt, testSpec: _spec, ...view } = saved;
     view.evidence = this.evidence(saved);
     view.evidenceSource = view.evidence ? manualEvidence(saved) ? "manual" : automaticEvidence(saved) ? "automatic" : "unity" : undefined;
     if (view.selfTest?.state === "passed" && !automaticEvidence(saved)) {
@@ -183,7 +201,9 @@ export class PlaneOriginalReviews {
       const inputs = primary ? [primary] : trees;
       if (!inputs.length || inputs.some((tree) => !tree.changeDigest || tree.baseCommit !== scope.base)) throw conflict("缺少使用批准基准的工作树交付，请退回补交。");
       const ref = `refs/amo/plane-review/${scope.id}/${createHash("sha256").update(JSON.stringify([resultId, target])).digest("hex")}`;
-      next.commit = await prepareReviewCommit(scope.path, inputs, target, ref, () => this.host.orchestration.assertUserAcceptance(scope.taskId, resultId));
+      next.fixtures = deliveryPolicy(scope, target, result);
+      next.commit = await prepareReviewCommit(scope.path, inputs, target, ref, () => this.host.orchestration.assertUserAcceptance(scope.taskId, resultId), next.fixtures);
+      if (result.independentVerification) needsCandidate(scope, result, next.commit);
       this.host.orchestration.assertUserAcceptance(scope.taskId, resultId);
       next.deliveryPaths = changedPaths(result);
       next.state = "ready";
@@ -212,7 +232,7 @@ export class PlaneOriginalReviews {
     // A full clone per delivery would duplicate the same Unity assets and miss the shared Editor lease.
     if (!this.selfTests || !botId || !workspaceId || !commit || review.selfTest?.state === "running") return;
     // Ambiguous or unreadable layouts are explained on the Unity card. Starting the legacy clone would bypass that decision.
-    try { if (resolveUnityLayout(path, scope.base, commit)) return; } catch { return; }
+    try { if (needsCandidate(scope, result, commit)) return; } catch { return; }
     const attempt = randomUUID();
     const previousSelfTests = review.selfTest ? [...review.previousSelfTests ?? [], review.selfTest] : review.previousSelfTests;
     let testSpec: PlaneSelfTestSpec;
@@ -421,7 +441,7 @@ export class PlaneOriginalReviews {
     const head = reviewRef(path, branchRef(branch));
     if (head !== target && !(needsRecoveryEvidence && head === (review.integrationCommit ?? commit))) throw conflict("开发分支已前进，请准备最新版本并复测。");
     if (input.action === "self-test") {
-      if (resolveUnityLayout(path, scope.base, commit)) throw conflict("请用工单卡片中的「共享 Unity 验收」运行这版交付。");
+      if (needsCandidate(scope, result, commit)) throw conflict("请用工单卡片中的「共享 Unity 验收」运行这版交付。");
       void this.runSelfTest(scope, review, result);
       return;
     }
@@ -444,15 +464,17 @@ export class PlaneOriginalReviews {
       if (!reviewRef(path, branchRef(next))) reviewGit(path, ["update-ref", branchRef(next), commit, ""]);
       this.save({ ...review, checkout: next });
       const localEdits = switchReview(path, next, target, commit, deliveryPaths);
-      this.save({ ...review, checkout: next, localEdits, state: "testing", message: "已切换，请在 Unity 检查编译并验证。" });
+      this.save({ ...review, checkout: next, localEdits, state: "testing", message: "已切换，请检查构建并验证功能。" });
     } else if (input.action === "integrate") {
       const evidence = this.evidence(review);
       if (!evidence) throw conflict(needsEvidence);
       this.host.orchestration.assertUserAcceptance(scope.taskId, resultId);
-      const dirs = fixturePaths(path, target, sharedUnity);
-      const landing = dirs.length ? unityIntegrationCommit(path, target, commit, dirs) : commit;
+      if (result.independentVerification) needsCandidate(scope, result, commit);
+      const dirs = deliveryPolicy(scope, target, result);
+      if (review.fixtures && JSON.stringify(review.fixtures) !== JSON.stringify(dirs)) throw conflict("验收目录规则已变化，请重新准备验收版本。");
+      const landing = integrationCommit(path, target, commit, dirs);
       const pending = { ...review, integration: integrationText(landing, evidence),
-        ...(sharedUnity || landing !== commit ? { integrationCommit: landing, requiresCheckout: !sharedUnity, deliveryPaths: deliveryPaths.filter((file) => !isUnityFixture(file, dirs)) } : {}) };
+        ...(sharedUnity || landing !== commit ? { integrationCommit: landing, requiresCheckout: !sharedUnity, deliveryPaths: deliveryPaths.filter((file) => !isFixtureFile(file, dirs)) } : {}) };
       this.save(pending);
       await this.finish(pending);
     } else throw new HostError("bad_request", "无法识别此验收操作。");
