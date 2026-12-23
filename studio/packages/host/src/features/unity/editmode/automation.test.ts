@@ -5,9 +5,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { removeTempDir } from "@amo-studio/testkit";
-import { stagingFile, planInjection, verifyDestination, installCommands } from "./injection.js";
+import { resumeInjection, stagingFile, planInjection, verifyDestination, installCommands } from "./injection.js";
 import { discoverTests, checkChanges } from "./discovery.js";
-import { taskProjects } from "./unity-project.js";
+import { testTreeSnapshot } from "../../taskplans/worktrees.js";
+import { taskProjects, unitySnapshotInputs } from "./unity-project.js";
 import { compilePath, compileTime, evidencePath, inputReader, observedRun, publishInputs, revokeInputs } from "./exchange.js";
 import { editModeCommands } from "./unity-editmode.js";
 import { importCommands } from "./prepare.js";
@@ -122,11 +123,12 @@ it.runIf(process.platform === "win32")("requires a fresh compile confirmation an
   const path = "Assets/Code/Panel.cs";
   writeFileSync(join(project, path), "fixture");
   const after = createHash("sha256").update(readFileSync(join(project, path))).digest("hex");
-  const compile = importCommands(project, attempt, receipt, [{path, after}]);
+  const compile = importCommands(project, attempt, receipt, [{path, after}]).replace("$watch = [System.Diagnostics.Stopwatch]::StartNew()", "$watch = [pscustomobject]@{Elapsed=@{TotalSeconds=33}; ElapsedMilliseconds=33000}");
   const script = `
 function Invoke-FakePipeline {
   $global:LASTEXITCODE = 0
   if ($args[3] -eq 'editor') {
+    if ($case -eq 'success' -and !$script:initial) { $script:initial = 1; $global:LASTEXITCODE = 1; return }
     'projectPath: ' + $args[2]
     'playMode: stopped'
     'status: ready'
@@ -142,7 +144,7 @@ foreach ($case in @('failed', 'success')) {
   } catch { if ($case -ne 'failed') { throw }; 'blocked' }
 }`;
   expect(invoke(script)).toContain("blocked");
-  expect(compileTime(project, attempt)).toBeGreaterThan(0);
+  expect(compileTime(project, attempt)).toBe(33000);
   expect(() => compileTime(project, randomUUID())).toThrow();
 }, 25000);
 it.runIf(process.platform === "win32")("installs the prepared guarded test once without selecting a destination, then discovers and reuses it", () => {
@@ -179,3 +181,64 @@ ${installCommands(plan)}`;
   expect(() => planInjection(root, "owner", target, method, hash)).toThrow();
   expect(readFileSync(join(root, target), "utf8")).toBe("");
 }, 25000);
+it("reuses only the recorded prefix and accepts importer additions only on generated metadata", () => {
+  marker(project);
+  const target = "one/nested/Assets/Code/Panel.cs", method = "UI.PanelTests.Recover";
+  writeFileSync(join(root, target), "");
+  writeFileSync(join(project, "Assets/Code/Client.asmdef"), '{"name":"Client"}');
+  const source = "#if UNITY_EDITOR && UNITY_INCLUDE_TESTS\nclass PanelTests { void Recover() {} }\n#endif";
+  const hash = createHash("sha256").update(source).digest("hex");
+  writeFileSync(stagingFile(project, "owner", method), source);
+  const original = planInjection(root, "owner", target, method, hash);
+  for (const [index, entry] of original.files.entries()) {
+    const resume = resumeInjection(original, hash);
+    expect(resume.files.filter(f => f.before)).toHaveLength(index);
+    verifyDestination(root, resume, method);
+    checkChanges(project, resume.files, "before");
+    const file = join(project, entry.path);
+    mkdirSync(join(file, ".."), { recursive: true });
+    const importer = entry.path.endsWith(".asmdef.meta") ? "AssemblyDefinitionImporter" : entry.path.endsWith(".cs.meta") ? "MonoImporter" : "DefaultImporter";
+    writeFileSync(file, entry.generatedGuid ? entry.content + importer + ":\n  userData: \n" : entry.content ?? source);
+    if (index === 0) expect(() => planInjection(root, "other", target, method, hash)).toThrow();
+  }
+  checkChanges(project, original.files, "after");
+  const first = original.files[0]!;
+  const path = join(project, first.path);
+  writeFileSync(path, first.content!.replace(first.generatedGuid!, "0".repeat(32)));
+  expect(() => resumeInjection(original, hash)).toThrow();
+  expect(() => checkChanges(project, original.files, "after")).toThrow();
+  writeFileSync(path, first.content!);
+  writeFileSync(join(project, original.files.at(-1)!.path), "foreign");
+  expect(() => resumeInjection(original, hash)).toThrow();
+});
+
+it("requires an explicit rule for equal structured displays before starting", () => {
+  const plan = [{ input: "1", expected: '{"a":1,"b":2}' }, { input: "2", expected: '{"b":2,"a":1}' }];
+  expect(() => freezeSamples(plan)).toThrow(/sameDisplayReason/);
+  expect(freezeSamples(plan, "显示值达到上限")).toHaveLength(2);
+});
+it("compares declared LFS, hidden, ignored and new files against a real isolated Git index without changing the working checkout", () => {
+  // Synthetic Git data only. No remote, worktree add, checkout, LFS process or Editor.
+  const git = (...args: string[]) => execFileSync("git", args, { cwd: root, windowsHide: true, stdio: "pipe" });
+  git("init", "-q");
+  for (const [key,value] of [["filter.lfs.process",""], ["filter.lfs.clean",""], ["filter.lfs.required","false"]] as const)
+    git("config", "--local", key, value);
+  marker(project);
+  writeFileSync(join(root, ".gitattributes"), "*.bin filter=lfs\n");
+  writeFileSync(join(root, ".gitignore"), "local.txt\n");
+  const names = ["Assets/a.bin", "Assets/b.txt", "Assets/c.txt", "Assets/local.txt", "Assets/New.cs"];
+  for (const name of names.slice(0,3)) writeFileSync(join(project, name), "before");
+  git("add", "--", ".");
+  git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgSign=false", "-c", "core.hooksPath=.git/no-hooks", "commit", "-qm", "fixture");
+  git("update-index", "--assume-unchanged", "one/nested/Assets/b.txt");
+  const snapshot = (allowed: string[]) => testTreeSnapshot(project, unitySnapshotInputs, allowed)?.version;
+  const before = snapshot(names);
+  const full = snapshot([]);
+  expect(before).toBeTruthy();
+  expect(full).toBeTruthy();
+  for (const name of names) writeFileSync(join(project, name), "modified data");
+  expect(snapshot(names)).toBe(before);
+  expect(snapshot([])).not.toBe(full);
+  writeFileSync(join(project, "Assets/extra.txt"), "unexpected");
+  expect(snapshot(names)).not.toBe(before);
+}, 60000);

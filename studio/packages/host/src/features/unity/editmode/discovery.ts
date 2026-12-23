@@ -30,7 +30,7 @@ export function generatedMeta(path: string, guid: string) {
   const type = path.endsWith(".cs.meta") ? "MonoImporter" : path.endsWith(".asmdef.meta") ? "AssemblyDefinitionImporter" : "DefaultImporter";
   return headers[0] === "fileFormatVersion: 2" && headers[1] === "guid: " + guid &&
     (type !== "DefaultImporter" || headers[2] === "folderAsset: yes") &&
-    headers.slice(2).every(l => l === type + ":" || type === "DefaultImporter" && l === "folderAsset: yes");
+    headers.slice(2).every(l => l === type + ":" || /^timeCreated: \d+$/.test(l) || /^licenseType: [\w -]+$/.test(l) || type === "DefaultImporter" && l === "folderAsset: yes");
 }
 
 export function checkChanges(project: string, files: Change[], side: "before" | "after") {

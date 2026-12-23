@@ -240,3 +240,9 @@ describe("feature dependencies", () => {
     expect(whole, `这些文件拿了整个 HostService，它们用到哪些 feature 就看不出来了：改成 FeatureHost<"用到的"…>（core/feature.ts）${HOW}`).toEqual([]);
   });
 });
+it("keeps shared verification, role selection and snapshots independent of the EditMode implementation", () => {
+  for (const file of [join(SRC, "core/role.ts"), join(FEATURES, "guide/role.ts"), join(FEATURES, "taskplans/worktrees.ts"),
+    ...sources(join(FEATURES, "verification"))]) {
+    expect(readFileSync(file, "utf8"), file).not.toMatch(/from ".*(?:unity\/editmode|teamtasks\/unity-)/);
+  }
+});

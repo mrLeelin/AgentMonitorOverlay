@@ -9,7 +9,7 @@ import { isPlaneBotWorker, planeManagedScope, planeSharedUnityWorker, usesPlaneL
 import { leadPolicyRoot, usesLeadTree } from "../../store/lead-tree.js";
 import { taskOwnership } from "../../store/task-ownership.js";
 import { isManagedPeer, taskExecutionNetworkAccess, taskExecutionPermission } from "../../store/task-execution-permission.js";
-import { canUseUnityEditorSlot, hasUnityEditorProject, UNITY_EDITOR_GUIDANCE } from "../teamtasks/unity-editor-slot.js";
+import { verificationGuides } from "../../core/verification-guides.js";
 import { formatLeadRoutingGuide, resolveLeadRoutingGroup } from "../config/routing-resolve.js";
 import { formatOwnershipRoleLine } from "../taskplans/ownership.js";
 
@@ -170,9 +170,9 @@ function cardOf(service: CardHost, f: RoleFacts, delta = false): string {
       }
       const line = ownership ? formatOwnershipRoleLine(ownership) : null;
       if (line) lines.push(line);
-      if (f.session.kind === "main" && ws && !isCommon(ws) && (f.sessionId ? canUseUnityEditorSlot(service.store, f.sessionId) :
+      if (f.session.kind === "main" && ws && !isCommon(ws) && (f.sessionId ||
         !f.task.remote && !f.task.botId && permission !== "read-only" && !(root && usesLeadTree(service.store, root.id)) && !plane?.use_worktree)) {
-        if (f.sessionId || hasUnityEditorProject(ws.path, f.task)) lines.push("- " + UNITY_EDITOR_GUIDANCE);
+        for (const [, guide] of verificationGuides(service.store, f.sessionId, { path: ws.path, task: f.task })) lines.push("- " + guide.text);
       }
     }
     if (f.task.lead) {

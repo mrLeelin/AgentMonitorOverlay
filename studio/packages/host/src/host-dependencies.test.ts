@@ -28,9 +28,10 @@ const existing: Record<string, string[]> = {
   "features/teamtasks/plane-bot-chat": ["features/bots/mcp"],
   "features/teamtasks/dispatch-facts": ["features/taskplans/service"],
   "features/teamtasks/plane-unity-layout": ["service"],
-  "features/teamtasks/resource-queue": ["service", "features/tasks/service"],
-  "features/teamtasks/unity-project": ["features/taskplans/worktrees", "features/worktrees/registry"],
-  "features/teamtasks/unity-editor-slot": ["core/role", "features/guide/role", "features/orchestration/mcp"],
+  "features/teamtasks/resource-queue": ["features/tasks/service"],
+  "features/teamtasks/unity-project": ["features/worktrees/registry"],
+  "features/unity/editmode/unity-editor-slot": ["service"],
+  "features/unity/editmode/unity-project": ["service", "features/worktrees/occupancy"],
   "store/plane-bot": [
     "features/botleads/holder", "features/botleads/service", "features/bots/release-plan", "features/bots/service",
     "features/bots/team", "features/config/service", "features/gitreview/rehearsal", "features/guide/role",

@@ -78,16 +78,16 @@ ${config}
   $summary = ConvertFrom-Json -InputObject ([string]($details -match '^summary: ' | Select-Object -First 1) -replace '^summary: ', '')
   $results = ConvertFrom-Json -InputObject ([string]($details -match '^results: ' | Select-Object -First 1) -replace '^results: ', '')
   if ($summary.total -ne 1 -or @($results).Count -ne 1 -or $results.fullName -cne $run.method) { throw '用例数量或名称不匹配，请核对本次实测。' }
+  if ($run.evidenceFile) {
+    $record = @{runId=$run.runId; method=$results.fullName; total=$summary.total; passed=$summary.passed; failed=$summary.failed; status=$results.status; duration=$results.duration; wallMs=$elapsed.ElapsedMilliseconds}
+    $file = [IO.File]::Open($run.evidenceFile, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write)
+    try {
+      $bytes = [Text.Encoding]::UTF8.GetBytes(($record | ConvertTo-Json -Compress))
+      $file.Write($bytes, 0, $bytes.Length)
+    } finally { $file.Dispose() }
+  }
   if ($summary.failed -eq 1 -and $results.status -eq 'Failed') { 'EditMode 测试失败，请回报 failed 并保留证据。' }
   elseif ($summary.passed -eq 1 -and $results.status -eq 'Passed') {
-    if ($run.evidenceFile) {
-      $record = @{runId=$run.runId; method=$results.fullName; total=$summary.total; passed=$summary.passed; failed=$summary.failed; status=$results.status; duration=$results.duration; wallMs=$elapsed.ElapsedMilliseconds}
-      $file = [IO.File]::Open($run.evidenceFile, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write)
-      try {
-        $bytes = [Text.Encoding]::UTF8.GetBytes(($record | ConvertTo-Json -Compress))
-        $file.Write($bytes, 0, $bytes.Length)
-      } finally { $file.Dispose() }
-    }
     if ($run.runId) { @{runId=$run.runId; testMethod=$results.fullName; outcome='passed'; action='result'} | ConvertTo-Json -Compress }
     'EditMode 用例通过，仅覆盖测试断言。请核对证据后回报 passed。'
   }

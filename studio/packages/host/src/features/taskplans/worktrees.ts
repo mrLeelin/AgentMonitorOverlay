@@ -13,7 +13,8 @@ import { git } from "../gitreview/git.js";
 import { prepareWorktreeDirectory, refsWorktreeStorage, type RefsWorktree } from "../sessions/refs-worktree.js";
 import { finishUnityClone, tryUnityClone, unityCacheRoot, unityProjects } from "../sessions/unity-worktree.js";
 import { rememberDirectWorktree, sessionUsesWorktree } from "../worktrees/registry.js";
-import { childDirectories, markerDirectories, markerGlob, unitySnapshotInputs, unityRoots } from "../teamtasks/unity-project.js";
+import { unityEditorPresent } from "../worktrees/occupancy.js";
+export { unityEditorPresent } from "../worktrees/occupancy.js";
 import { guardSparsePaths } from "../worktrees/sparse-unity.js";
 import { setSparsePaths } from "../worktrees/sparse.js";
 
@@ -59,29 +60,6 @@ function missingPath(path: string): boolean {
   catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return true; throw error; }
 }
 
-/** Never assume a single product name or that the registered folder is the actual editor project. */
-export function unityEditorPresent(cwd: string, removing: boolean | string[] = false): boolean {
-  if (missingPath(cwd)) return false;
-  try {
-    const root = realpathSync.native(cwd);
-    const shallow = [root, ...childDirectories(root).map(dir => join(root, dir))];
-    if (shallow.some(editorAt)) return true;
-    const nested = Array.isArray(removing) ? removing : removing ? markerDirectories(listPaths(gitSnapshot(root, "ls-files", "-z", "--", markerGlob))) : [];
-    return unityRoots(root, false, nested).some(editorAt);
-  } catch { return true; } // Incomplete occupancy information is never permission to remove a checkout.
-}
-
-function editorAt(cwd: string): boolean {
-  if (!missingPath(join(cwd, "Temp", "UnityLockfile"))) return true;
-  const instance = join(cwd, "Library", "EditorInstance.json");
-  if (missingPath(instance)) return false;
-  let pid: unknown;
-  try { pid = JSON.parse(readFileSync(instance, "utf8")).process_id; }
-  catch { return true; }
-  if (typeof pid !== "number" || !Number.isSafeInteger(pid) || pid < 1) return true;
-  try { process.kill(pid, 0); return true; }
-  catch (error) { return (error as NodeJS.ErrnoException).code !== "ESRCH"; }
-}
 
 const reclaimedRef = (spec: WorktreeSpec, head: string) => `refs/amo/reclaimed-worktrees/${spec.id}/${head}`;
 
@@ -220,8 +198,8 @@ function plainFiles(dir: string, prefix = ""): string[] {
  * do not tell a texture from the pointer a checkout that skipped the download leaves. A frozen tree pins which of the two
  * each one is, and its size; the content itself is pinned by the pointer Git compares. Reads only each file's first bytes.
  */
-function hashLfs(digest: Hash, root: string): void {
-  const files = [...new Set(listPaths(gitSnapshot(root, "ls-files", "-z", "--", ":(attr:filter=lfs)")))].sort();
+function hashLfs(digest: Hash, root: string, omit: (path: string) => boolean = () => false): void {
+  const files = [...new Set(listPaths(gitSnapshot(root, "ls-files", "-z", "--", ":(attr:filter=lfs)")))].filter(file => !omit(file)).sort();
   if (!files.length) return;
   digest.update("\0lfs\0");
   const head = Buffer.alloc(lfsPointer.length);
@@ -347,6 +325,12 @@ type TreeEvidence = "plane" | "topic" | "topic-frozen";
  * `.gitmodules` says to ignore it). Plane leaves these out: it takes the files from disk through a private index and
  * checks its files list against them.
  */
+function exclusions(paths: string[]) {
+  const key = (path: string) => process.platform === "win32" ? path.toLowerCase() : path;
+  const set = new Set(paths.map(key));
+  return (path: string) => set.has(key(path));
+}
+
 function treeChanges(target: TaskWorktreeTarget, kind: TreeEvidence = "plane", exclude: string[] = []): Pick<TaskWorktreeEvidence, "changedPaths" | "changeDigest" | "workingTreeDirty"> {
   const { cwd, baseCommit } = target;
   const frozen = kind === "topic-frozen";
@@ -354,7 +338,8 @@ function treeChanges(target: TaskWorktreeTarget, kind: TreeEvidence = "plane", e
   const submodules = frozen ? ["--ignore-submodules=none"] : [];
   const root = localGit(cwd, "rev-parse", "--show-toplevel");
   if (!root) throw new HostError("conflict", "无法定位执行工作树。");
-  const except = exclude.map(file => ":(top,exclude,literal)" + file);
+  const omit = exclusions(exclude);
+  const except = exclude.map(file => (process.platform === "win32" ? ":(top,exclude,literal,icase)" : ":(top,exclude,literal)") + file);
   const untracked = listPaths(gitSnapshot(root, "ls-files", "--others", "--exclude-standard", "-z", "--", ...except));
   const tracked = listPaths(gitSnapshot(root, "diff", "--no-renames", "--name-only", "-z", ...submodules, baseCommit, "--"));
   if (kind === "plane") {
@@ -370,9 +355,9 @@ function treeChanges(target: TaskWorktreeTarget, kind: TreeEvidence = "plane", e
     digest.update("\0index\0");
     hashDiff(digest, root, "--cached", "--binary", "--no-ext-diff", "--no-textconv", ...submodules, baseCommit, "--");
     const entries = indexEntries(root);
-    hashHidden(digest, root, entries);
+    hashHidden(digest, root, exclude.length ? entries.filter(entry => !omit(entry.path)) : entries);
     hashUnmerged(digest, entries);
-    hashLfs(digest, root);
+    hashLfs(digest, root, omit);
     // Hidden files of the tree, and submodules whose own files changed (even where only their index hides it).
     hidden = [...changedHidden(root, entries, baseCommit), ...hashSubmodules(digest, root, entries, 0)];
   }
@@ -382,7 +367,7 @@ function treeChanges(target: TaskWorktreeTarget, kind: TreeEvidence = "plane", e
 }
 
 /** Only for a scoped delivery or explicit reuse. Queue status and board refreshes never scan a checkout. */
-export function testTreeSnapshot(cwd: string, includeProjectInputs = true, allowed: string[] = []): { version: string; changedPaths: string[] } | undefined {
+export function testTreeSnapshot(cwd: string, extraInputs?: (root: string, repo: string, tracked: (glob: string) => string[]) => string[], allowed: string[] = []): { version: string; changedPaths: string[] } | undefined {
   const head = localGit(cwd, "rev-parse", "--verify", "HEAD^{commit}");
   if (!head) return;
   try {
@@ -393,10 +378,11 @@ export function testTreeSnapshot(cwd: string, includeProjectInputs = true, allow
     // hidden changes and the final tested version are always complete.
     const exclude = allowed.map(file => relative(repo, join(root, file)).replaceAll("\\", "/"));
     const snapshot = treeChanges({ id: "test", cwd, baseCommit: head }, "topic-frozen", exclude);
-    const inputs = includeProjectInputs ? unitySnapshotInputs(root, repo, markerDirectories(listPaths(gitSnapshot(root, "ls-files", "-z", "--", markerGlob)))) : [];
+    const inputs = extraInputs?.(root, repo, glob => listPaths(gitSnapshot(root, "ls-files", "-z", "--", glob))) ?? [];
     const ignored = inputs.length ? listPaths(gitSnapshot(root, "--literal-pathspecs", "ls-files", "--others", "--ignored", "--exclude-standard", "-z", "--", ...inputs)) : [];
     const digest = createHash("sha256").update(snapshot.changeDigest!);
-    hashUntracked(digest, cwd, ignored.filter(file => !allowed.includes(file)));
+    const omit = exclusions(allowed);
+    hashUntracked(digest, cwd, ignored.filter(file => !omit(file)));
     if (head === localGit(cwd, "rev-parse", "--verify", "HEAD^{commit}")) {
       return { version: head + "/" + digest.digest("hex"), changedPaths: snapshot.changedPaths ?? [] };
     }

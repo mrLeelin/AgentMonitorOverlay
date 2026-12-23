@@ -7,7 +7,7 @@ import { activeManagementTerm, isLocalLeadSession, leadScopeIssue } from "./bot-
 import { routingGroupSignature } from "../features/config/routing-resolve.js";
 import { planGuidance, readExecutionPlanMode } from "./plan-guidance.js";
 import { TEST_DATA_GUIDANCE, TEST_REVIEW_GUIDANCE } from "./test-isolation.js";
-import { canUseUnityEditorSlot, UNITY_PROVIDER, UNITY_EDITOR_GUIDANCE } from "../features/teamtasks/unity-editor-slot.js";
+import { guideStamp, verificationGuides } from "./verification-guides.js";
 
 // Who a session is in AMO — 主控, 执行, a topic's own session or a branch — and what it was last told of it: the judgment
 // several features make (relays, task plans, the inbox's role updates), here since 2026-11-06 (plans/host-structure.md
@@ -151,7 +151,7 @@ function stampOf(host: RoleHost, f: RoleFacts): RoleStamp {
   return {
     executionPlan: readExecutionPlanMode(host.store),
     testIsolation: 3,
-    editorWorkflow: f.sessionId && canUseUnityEditorSlot(host.store, f.sessionId) ? { [UNITY_PROVIDER]: 5 } : undefined,
+    editorWorkflow: guideStamp(host.store, f.sessionId),
     amoDelegation: true,
     memory: memoryBrief(host,f).map(n => n.key),
     role: f.role,
@@ -216,7 +216,7 @@ export function roleUpdate(host: RoleHost, sessionId: Id): { lines: string[]; to
     if (facts.role === "lead") lines.push(TEST_REVIEW_GUIDANCE);
   }
   if (before && now.editorWorkflow && JSON.stringify(before.editorWorkflow) !== JSON.stringify(now.editorWorkflow)) {
-    lines.push(UNITY_EDITOR_GUIDANCE);
+    for (const [, guide] of verificationGuides(host.store, sessionId)) lines.push(guide.text);
   } else if (typeof before?.editorWorkflow === "object" && !now.editorWorkflow) {
     lines.push("先前项目的独占工具指引已不适用，请以当前任务和可用工具为准。");
   }

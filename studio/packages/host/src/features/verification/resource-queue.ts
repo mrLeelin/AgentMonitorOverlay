@@ -36,6 +36,7 @@ type Ticket<P> = QueueTicket & P;
 type Reminder<P> = { ticket: Ticket<P>; message: string; active: boolean };
 type Close = { ticket: QueueTicket; action: "release" | "cancel" };
 export type ResourcePolicy = {
+  guide?: import("../../core/verification-guides.js").VerificationGuide;
   provider: string; label: string; activity?: ResourceQueueEntry["activity"]; queueKey: string; recoveryKey?: string; wakePrefix?: string;
   lifetime: "turn" | "session"; legacyReceipts?: boolean;
   resolve(root: string, hint?: string): string;

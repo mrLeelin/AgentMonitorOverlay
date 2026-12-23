@@ -13,10 +13,12 @@ function canonical(value: string) {
   } catch { return value; }
 }
 
-export function freezeSamples(samples: Planned[]): Planned[] {
+export function freezeSamples(samples: Planned[], sameDisplayReason?: string): Planned[] {
   const copy = samples.map(s => ({ input: canonical(s.input.trim()), expected: canonical(s.expected.trim()) }));
   if (copy.length < 2 || copy.length > 20 || copy.some(s => !s.input || !s.expected || s.input.length > 1000 || s.expected.length > 1000) ||
       new Set(copy.map(s => s.input)).size !== copy.length) throw new HostError("bad_request", "跑测前请准备至少两组不同输入和独立的完整预期。");
+  if (new Set(copy.map(s => s.expected)).size === 1 && !sameDisplayReason?.trim())
+    throw new HostError("bad_request", "多组预期完全相同时，跑测前请提供同显依据 sameDisplayReason。");
   return copy;
 }
 

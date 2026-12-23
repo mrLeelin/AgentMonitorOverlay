@@ -1,3 +1,5 @@
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { createHash, randomUUID } from "node:crypto";
 import { evidencePath } from "../unity/editmode/exchange.js";
 import { ResourceQueue, type QueueTicket } from "./resource-queue.js";
@@ -801,6 +803,12 @@ it("keeps an independent sibling task free of editor tools in a mixed workspace"
   mkdirSync(join(repo, "web"));
   writeFileSync(join(repo, "web", "page.ts"), "");
   const a = worker(store.addWorkspace({ name: "mixed", path: repo }).id);
+  for (const title of ["修网页按钮", "更新 package.json", "修改 web/page.ts"]) {
+    store.updateTask(a.taskId!, { title });
+    expect(roleCard(host, a.id)).not.toContain("unity_editor_slot");
+  }
+  store.updateTask(a.taskId!, { title: "Unity EditMode" });
+  expect(roleCard(host, a.id)).toContain("unity_editor_slot");
   store.updateTask(a.taskId!, { title: "修改 web/page.ts" });
   expect(roleCard(host, a.id)).not.toContain("unity_editor_slot");
   expect(amoToolsFor(host, { sessionId: a.id }).some(t => t.name === "unity_editor_slot")).toBe(false);
@@ -844,4 +852,132 @@ it("sends no installation instructions to a waiter, preserves the plan across wa
   setVersion("v2");
   expect(await call({ action: "begin" })).toMatchObject({ state: "acquired", editMode: { mode: "EditMode" } });
   await call({ action: "release" });
+});
+it.runIf(process.platform === "win32")("consults the live Host once per start and blocks a released script before any editor call", async () => {
+  const slots = host.teamTasks.editorSlots, a = worker(), other = worker(project(join(root, "other")));
+  const grant = slots.request(a.id, "acquire", undefined, prepared);
+  if (!("editMode" in grant) || !grant.editMode) throw Error("Expected a recipe");
+  const invoke = async (powershell: string) => {
+    const script = powershell.replaceAll("unity @target", "Invoke-FakePipeline @target");
+    expect(script).not.toContain("unity @target");
+    const result = await promisify(execFile)("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", `
+      $script:starts = 0
+      $script:calls = 0
+      function Invoke-FakePipeline {
+        $script:calls++
+        $global:LASTEXITCODE = 0
+        if ($args[3] -eq 'editor') {
+          'projectPath: ' + $args[2]; 'playMode: stopped'; 'status: ready'; 'compiling: false'
+        } elseif ($args[4] -eq 'run') { $script:starts++; 'status: running' }
+        else {
+          'status: completed'
+          'summary: {"total":1,"passed":1,"failed":0}'
+          'results: [{"fullName":"Example.EditMode.Check","status":"Passed","duration":0.1}]'
+        }
+      }
+      try { ${script} } catch { 'blocked' }
+      "calls=$script:calls starts=$script:starts"
+    `], { windowsHide: true, encoding: "utf8", timeout: 15000 });
+    return result.stdout;
+  };
+  slots.request(other.id, "acquire", undefined, prepared);
+  const script = grant.editMode.powershell;
+  expect(await invoke(script)).toContain("starts=1");
+  expect(await invoke(script)).toContain("starts=0");
+  slots.request(a.id, "release");
+  expect(await invoke(script)).toContain("calls=0 starts=0");
+  const next = slots.request(a.id, "acquire", undefined, prepared);
+  if (!("editMode" in next) || !next.editMode) throw Error("Expected a new recipe");
+  status(a.id, "interrupted");
+  expect(await invoke(next.editMode.powershell)).toContain("calls=0 starts=0");
+  slots.request(other.id, "release");
+}, 35000);
+it("does not spend the retest on a failed version check", async () => {
+  const { acquire, begin, call, setVersion } = plannedFixture();
+  await acquire();
+  await begin();
+  await call({ action: "result", outcome: "retryable" });
+  setVersion("concurrent");
+  await expect(call({ action: "retest" })).rejects.toThrow();
+  expect(await call({ action: "status" })).toMatchObject({ canRetest: true });
+  setVersion("v1");
+  expect(await call({ action: "retest" })).toMatchObject({ retestGranted: true });
+  await call({ action: "release" });
+});
+it("allows a new authorized main session of the same task to resume a partial install with the same GUIDs", async () => {
+  const { a, call, slots } = plannedFixture();
+  slots.baseline = () => "stable";
+  const folder = join(root, "game");
+  mkdirSync(join(folder, "Assets", "UI"), { recursive: true });
+  mkdirSync(join(folder, "Packages"));
+  writeFileSync(join(folder, "Packages/manifest.json"), '{"dependencies":{"com.unity.test-framework":"fixture"}}');
+  writeFileSync(join(folder, "Assets/UI/UI.asmdef"), '{"name":"UI"}');
+  const targetFile = "Assets/UI/Widget.cs";
+  writeFileSync(join(folder, targetFile), "");
+  const query = { action: "discover", targetFile, ...prepared };
+  const { stagingFile } = await call(query);
+  const source = "#if UNITY_EDITOR && UNITY_INCLUDE_TESTS\nclass EditMode { void Check() {} }\n#endif";
+  writeFileSync(stagingFile, source);
+  const sha256 = createHash("sha256").update(source).digest("hex");
+  const input = { ...scoped, newTest: { targetFile, sha256 } };
+  const grant = await call({ action: "acquire", ...input });
+  const first = grant.changes[0];
+  const install = async (script: string) => {
+    const fake = script.replaceAll("unity @target", "Invoke-FakePipeline @target");
+    expect(fake).not.toContain("unity @target");
+    return (await promisify(execFile)("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", `
+      function Invoke-FakePipeline {
+        $global:LASTEXITCODE = 0
+        if ($args[3] -eq 'editor') {
+          'projectPath: ' + $args[2]; 'playMode: stopped'; 'status: ready'; 'compiling: false'
+        } else { 'status: completed' }
+      }
+      try { ${fake} } catch { $_.Exception.Message }
+    `], { windowsHide: true, encoding: "utf8", timeout: 15000 })).stdout;
+  };
+  if (process.platform === "win32") {
+    const move = "[IO.File]::Move($tmp, $item.path)";
+    expect(grant.install).toContain(move);
+    expect(await install(grant.install.replace(move, move + "; throw 'interrupted'"))).toMatch(/release.*discover.*acquire.*interrupted/);
+    expect(await install(grant.install)).toContain("release");
+    expect(existsSync(join(folder, grant.changes[1].path))).toBe(false);
+  } else writeFileSync(join(folder, first.path), "fileFormatVersion: 2\nguid: " + first.generatedGuid + "\nfolderAsset: yes\n");
+  status(a.id, "interrupted");
+  const next = store.createSession({ workspaceId, title: "继续", taskId: a.taskId, topicId: null, parentId: null, kind: "main", runtime: "codex", profileId: "test", status: "running", writer: "workbench", runtimeRef: null, options: { permission: "workspace-write" } });
+  expect(slots.request(next.id, "discover", undefined, query)).toMatchObject({ kind: "resume", stagingFile, sha256 });
+  expect(() => slots.request(worker().id, "acquire", undefined, input)).toThrow();
+  const check = slots.request(next.id, "acquire", undefined, input);
+  if (!("inspectionId" in check) || !check.inspectionId) throw Error("missing inspection");
+  slots.request(next.id, "confirm", undefined, { inspectionId: check.inspectionId });
+  const resumed = slots.request(next.id, "acquire");
+  if (!("changes" in resumed)) throw Error("missing changes");
+  expect(resumed.changes?.[0]).toMatchObject({ before: first.after, generatedGuid: first.generatedGuid });
+  expect(resumed.changes?.slice(1)).toEqual(grant.changes.slice(1));
+  if (process.platform === "win32") {
+    if (!("install" in resumed) || !resumed.install) throw Error("missing install");
+    expect(await install(resumed.install)).toContain(".cs");
+    for (const entry of grant.changes)
+      expect(createHash("sha256").update(readFileSync(join(folder, entry.path))).digest("hex")).toBe(entry.after);
+    expect(readFileSync(join(folder, targetFile), "utf8")).toBe("");
+  }
+  slots.request(next.id, "release");
+}, 45000);
+it("keeps discovery available for ambiguous mixed work, without granting before the verified target", async () => {
+  const repo = join(root, "mixed");
+  const client = join(repo, "Client");
+  project(client);
+  mkdirSync(join(client, "Assets"));
+  writeFileSync(join(client, "Assets/Panel.cs"), "");
+  mkdirSync(join(repo, "web"));
+  const a = worker(store.addWorkspace({ name: "mixed", path: repo }).id);
+  const tool = amoToolsFor(host, { sessionId: a.id }).find(t => t.name === "unity_editor_slot")!;
+  expect(roleCard(host, a.id)).not.toContain("unity_editor_slot");
+  expect((await tool.run({ action: "acquire", ...prepared })).isError).toBe(true);
+  expect((await tool.run({ action: "discover", targetFile: "Client/Assets/Panel.cs" })).isError).not.toBe(true);
+  expect(roleCard(host, a.id)).toContain("unity_editor_slot");
+  const grant = await tool.run({ action: "acquire", ...prepared });
+  expect(JSON.parse(grant.content[0]!.text)).toMatchObject({ state: "acquired", project: process.platform === "win32" ? client.toLowerCase() : client });
+  await tool.run({ action: "release" });
+  store.updateTask(a.taskId!, { title: "修改网页" });
+  expect((await tool.run({ action: "acquire", ...prepared })).isError).toBe(true);
 });

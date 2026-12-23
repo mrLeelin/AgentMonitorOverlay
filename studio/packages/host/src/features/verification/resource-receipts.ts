@@ -5,7 +5,7 @@ import { editorResourceId } from "./editor-usage.js";
 
 export type ReuseScope = { entry: string; sampleVersion: string; environment: string };
 export type Sample = { input: string; expected: string; display: string };
-export type Run = { planDigest?: string; id: string; version?: string; context?: string; passed?: boolean; samples?: Sample[] };
+export type Run = { sameDisplayReason?: string; planDigest?: string; id: string; version?: string; context?: string; passed?: boolean; samples?: Sample[] };
 export type Receipt = { provider?: string; resourceId?: string; project: string; assignment: string; method: string; scope: ReuseScope; run: Run; sessionId: Id };
 const receiptKey = (taskId: Id) => `editor-receipts:${taskId}`;
 export const sameScope = (a: ReuseScope | undefined, b: ReuseScope | undefined) =>

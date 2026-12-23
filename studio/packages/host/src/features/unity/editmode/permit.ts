@@ -6,7 +6,7 @@ import { createServer, type Server } from "node:net";
 export class EditorPermits {
   private name = "";
   private server?: Server;
-  private readonly issued = new Map<string, { attempt: string; valid: () => boolean; used: Set<string> }>();
+  private readonly issued = new Map<string, { attempt: string; expires: number; valid: () => boolean; used: Set<string> }>();
 
   revoke(attempt?: string) {
     if (!attempt) return;
@@ -18,7 +18,8 @@ export class EditorPermits {
   }
 
   issue(attempt: string, valid: () => boolean) {
-    if (!this.server && process.platform === "win32") {
+    if (process.platform !== "win32") return "throw '当前受控执行脚本需要 Windows 命名管道。'";
+    if (!this.server) {
       this.name = "amo-editmode-" + randomUUID();
       const server = createServer(socket => {
         socket.setTimeout(4000, () => socket.destroy());
@@ -32,7 +33,7 @@ export class EditorPermits {
           const [id, step] = input.trim().split(" ");
           const entry = id && this.issued.get(id);
           try {
-            if (entry && step && /^(check|install|compile|test)$/.test(step) && !entry.used.has(step) && entry.valid()) {
+            if (entry && step && /^(check|install|compile|test)$/.test(step) && !entry.used.has(step) && Date.now() < entry.expires && entry.valid()) {
               if (step !== "check") entry.used.add(step);
               socket.end("ok\n");
               return;
@@ -45,9 +46,10 @@ export class EditorPermits {
       this.server = server.listen("\\\\.\\pipe\\" + this.name).unref();
     }
     const previous = [...this.issued].find(([, entry]) => entry.attempt === attempt);
-    const id = previous?.[0] ?? randomUUID();
+    const id = previous && previous[1].expires > Date.now() ? previous[0] : randomUUID();
     const expires = Date.now() + 15 * 60_000;
-    if (!previous) this.issued.set(id, { attempt, valid: () => Date.now() < expires && valid(), used: new Set() });
+    if (previous && id !== previous[0]) this.issued.delete(previous[0]);
+    this.issued.set(id, { attempt, expires: previous?.[0] === id ? previous[1].expires : expires, valid, used: previous?.[1].used ?? new Set() });
     return String.raw`function Assert-AmoSlot([string]$step = 'check') {
     $pipe = [IO.Pipes.NamedPipeClientStream]::new('.', '${this.name}', [IO.Pipes.PipeDirection]::InOut, [IO.Pipes.PipeOptions]::Asynchronous)
     try {

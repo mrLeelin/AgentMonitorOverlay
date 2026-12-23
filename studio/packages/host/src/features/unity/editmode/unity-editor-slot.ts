@@ -20,7 +20,7 @@ import { sameScope, type Receipt, type ReuseScope, type Run, type Sample } from 
 const QUEUE_KEY = "unity-editor-slots";
 const RECOVERY_KEY = "unity-editor-recovery";
 export const UNITY_PROVIDER = "unity-editor";
-type Preparation = { injection?: Injection; plannedSamples?: Planned[]; changes?: Change[]; testMethod?: string; purpose?: "compile" | "inspect"; reuseScope?: ReuseScope };
+type Preparation = { sameDisplayReason?: string; injection?: Injection; plannedSamples?: Planned[]; changes?: Change[]; testMethod?: string; purpose?: "compile" | "inspect"; reuseScope?: ReuseScope };
 type Options = Preparation & { newTest?: { targetFile: string; sha256: string }; targetFile?: string; outcome?: TestOutcome; stage?: EditorStage; inspectionId?: string; runId?: string; samples?: Sample[] };
 type EditorState = Preparation & {
   initial?: string; initialContext?: string; timings?: PhaseTimes; observations?: Sample[];
@@ -34,8 +34,8 @@ export const UNITY_EDITOR_GUIDANCE = [
   "仅操作本工程的共享 Unity Editor 时遵循以下规则，其他目录的独立任务使用各自工具。原项目验证直接用 Test 驱动。可重复验证必须先离线编写或复用 EditMode 测试，使用测试数据直接调用被测代码，批量断言、取证并清理。能预编译就先检查，别人测试时别往 Assets 写入半成品。",
   "不启动游戏、不切换 PlayMode、不登录真实账号、不逐步点击或反复 eval 探查。未覆盖的运行时行为标明未验证，不自动改用真实运行。正式验收仍走原流程。",
   "从任务目标自行定位测试，不让用户指认文件夹。对目标脚本先用 discover(targetFile=工作区相对文件名，testMethod=完整用例名)。核验已有测试、程序集和编译依赖，按需新增可保留的 Editor 测试，不能进入正式包。发现结果只用于本任务。模拟奖励只进隔离测试实例。",
-  "需要新测试时，先把可独立保留的完整 C# 测试写到 discover 返回的 stagingFile，首行 #if UNITY_EDITOR && UNITY_INCLUDE_TESTS，末行 #endif。先检查测试隔离和引用、预编译。acquire 带 testMethod、reuseScope 及 newTest={targetFile,sha256}，由 AMO 选择位置并生成清单。核对未保存内容、弹窗和当前场景后仅在本轮获权时执行 install 一次，再执行 compile，最后 begin。不得绕过测试隔离或改写已有文件。",
-  "动态 UI 优先复用参数化测试。discover 返回可嵌入测试类的 inputReader，AmoData.Run(完整方法名, item => 从正式绑定读取的最终显示字符串)，解析 item.input，不写正式资源。acquire 带 reuseScope 和 plannedSamples（至少两组不同 input 和独立 expected）。其他已批准的文件改动附 changes（Assets 相对路径及前后文件字节 SHA256，含新增 .meta），提前准备完整文件。排队期间不落盘。获权后核对现场并应用清单、等导入完成，再用 begin 绑定版本并执行返回脚本。仅换数据不改测试源码。",
+  "需要新测试时，先把可独立保留的完整 C# 测试写到 discover 返回的 stagingFile，首行 #if UNITY_EDITOR && UNITY_INCLUDE_TESTS，末行 #endif。先检查测试隔离和引用、预编译。acquire 带 testMethod、reuseScope 及 newTest={targetFile,sha256}，由 AMO 选择位置并生成清单。核对未保存内容、弹窗和当前场景后仅在本轮获权时执行 install 一次，再执行 compile，最后 begin。中断或失效后先安全交还，原任务重新 discover 并申请续装，禁止重复执行旧脚本。不得绕过测试隔离或改写已有文件。",
+  "动态 UI 优先复用参数化测试。discover 返回可嵌入测试类的 inputReader，AmoData.Run(完整方法名, item => 从正式绑定读取的最终显示字符串)，解析 item.input，不写正式资源。acquire 带 reuseScope 和 plannedSamples（至少两组不同 input 和独立 expected，同显需 sameDisplayReason）。其他已批准的文件改动附 changes（Assets 相对路径及前后文件字节 SHA256，含新增 .meta），提前准备完整文件。排队期间不落盘。获权后核对现场并应用清单、等导入完成，再用 begin 绑定版本并执行返回脚本。仅换数据不改测试源码。",
   "准备好后由原项目可写执行主会话用 unity_editor_slot({action:\"acquire\",projectPath,testMethod}) 排队，testMethod 填完整方法名。queued 时做独立工作或结束本轮等唤醒，再次 acquire。放弃用 cancel。",
   "仅 acquired 后核对工程、版本、已打开的实例和场景。可使用回执中 editMode.powershell 一次跑测，不另启 Unity。仅编译或短时只读核查用 purpose=compile 或 inspect。",
   "若 inspectionOnly=true，只读核对差异、未保存场景、测试和弹窗，确认安全才用 confirm 携带 inspectionId 并再次 acquire。无法确认时交还并报告。",
@@ -44,9 +44,33 @@ export const UNITY_EDITOR_GUIDANCE = [
   "status 查占用和等待数。占用满 5 分钟检查进展，满 10 分钟用 progress 回报 stage，有人等优先交还。不中断编译或测试，保护未保存现场，不代点弹窗。恢复后 release，本轮结束占用失效。",
 ].join("");
 
+const discovered = new WeakMap<Store, Map<Id, { scope: string; project: string }>>();
+function scopeOf(owner: NonNullable<ReturnType<typeof resourceCaller>>) {
+  return JSON.stringify([owner.assignment, owner.task.title, owner.task.description, owner.task.firstMessage]);
+}
+function rememberTarget(store: Store, sessionId: Id, project: string) {
+  const owner = resourceCaller(store, sessionId);
+  if (!owner) return;
+  let targets = discovered.get(store);
+  if (!targets) discovered.set(store, targets = new Map());
+  if (targets.size >= 256) targets.delete(targets.keys().next().value!);
+  targets.set(sessionId, { scope: scopeOf(owner), project });
+}
+
+export function needsEditorDiscovery(store: Store, sessionId: Id) {
+  const owner = resourceCaller(store, sessionId);
+  try { return !!owner && !hasUnityEditorProject(owner.path, owner.task) && taskProjects(owner.path, owner.task, true).length > 0; }
+  catch { return false; }
+}
+
 export function canUseUnityEditorSlot(store: Store, sessionId: Id): boolean {
   const owner = resourceCaller(store, sessionId);
-  return !!owner && hasUnityEditorProject(owner.path, owner.task);
+  if (!owner) return false;
+  if (hasUnityEditorProject(owner.path, owner.task)) return true;
+  const target = discovered.get(store)?.get(sessionId);
+  if (target?.scope !== scopeOf(owner)) return false;
+  try { return editorProject(owner.path, target.project) === target.project; }
+  catch { return false; }
 }
 
 export class UnityEditorSlots extends ResourceQueue<EditorState, Options> {
@@ -54,18 +78,19 @@ export class UnityEditorSlots extends ResourceQueue<EditorState, Options> {
   baseline?: (project: string, files: string[]) => string | undefined;
 
   constructor(host: QueueHost) {
-    super(host, { provider: UNITY_PROVIDER, label: "编辑器", activity: "verification", queueKey: QUEUE_KEY, recoveryKey: RECOVERY_KEY,
+    super(host, { provider: UNITY_PROVIDER,
+      guide: { version: 6, text: UNITY_EDITOR_GUIDANCE, applies: canUseUnityEditorSlot, preview: hasUnityEditorProject, legacyReceipts: true }, label: "编辑器", activity: "verification", queueKey: QUEUE_KEY, recoveryKey: RECOVERY_KEY,
       wakePrefix: "i-unity-editor-slot-", lifetime: "turn", legacyReceipts: true, resolve: editorProject,
       wake: name => `【编辑器排队】已轮到本会话，请在 2 分钟内重新调用 unity_editor_slot(action=acquire) 核实。多工程时请指定对应的 projectPath（${name}）。只有收到 acquired 后才可继续原授权范围的操作，结束恢复后 release。不再需要请 cancel。`,
       queued: "仅做独立准备，避免改动共享工程触发重新编译。可结束本轮等自动唤醒，收到通知后重新 acquire，返回 acquired 前不要操作 Editor。不再需要请 cancel。" });
   }
 
-  protected prepare({ testMethod, purpose, reuseScope, plannedSamples, changes, injection }: Options, prior?: Ticket): Preparation {
-    const plan = plannedSamples && freezeSamples(plannedSamples);
+  protected prepare({ testMethod, purpose, reuseScope, plannedSamples, sameDisplayReason, changes, injection }: Options, prior?: Ticket): Preparation {
+    const plan = plannedSamples && freezeSamples(plannedSamples, sameDisplayReason);
     if ((plan || changes) && (!testMethod || !reuseScope)) throw new HostError("bad_request", "输入和改动清单需要同时提供用例与复用范围。");
-    if (prior && (plan && JSON.stringify(plan) !== JSON.stringify(prior.plannedSamples) ||
+    if (prior && (plan && prior.sameDisplayReason !== sameDisplayReason || plan && JSON.stringify(plan) !== JSON.stringify(prior.plannedSamples) ||
         changes && JSON.stringify(changes) !== JSON.stringify(prior.changes))) throw new HostError("conflict", "本轮预期和改动清单已冻结。");
-    const frozen = { injection: prior?.injection ?? injection, plannedSamples: prior?.plannedSamples ?? plan, changes: prior?.changes ?? changes };
+    const frozen = { sameDisplayReason: prior?.sameDisplayReason ?? sameDisplayReason, injection: prior?.injection ?? injection, plannedSamples: prior?.plannedSamples ?? plan, changes: prior?.changes ?? changes };
     if (testMethod && purpose) throw new HostError("bad_request", "测试填 testMethod，单独编译或核查才填 purpose。");
     if (prior && (testMethod || purpose) && (prior.testMethod && prior.testMethod !== testMethod || prior.purpose && prior.purpose !== purpose ||
         reuseScope && !sameScope(prior.reuseScope, reuseScope))) {
@@ -112,11 +137,11 @@ export class UnityEditorSlots extends ResourceQueue<EditorState, Options> {
     checkChanges(project, changes, "after");
     if (retry) this.endedTicket(holder);
     else this.permits.revoke(holder.attemptId);
-    if (holder.injection) this.host.store.deleteKv(journalKey(holder.taskId, holder.sessionId, holder.assignment, holder.injection.targetFile, testMethod));
-    const run = { id: randomUUID(), context, version, planDigest: plan && planDigest(plan) };
+    if (holder.injection) this.host.store.deleteKv(journalKey(holder.taskId, this.owner(holder.sessionId).path, holder.injection.targetFile, testMethod));
+    const run = { id: randomUUID(), context, version, sameDisplayReason: holder.sameDisplayReason, planDigest: plan && planDigest(plan) };
     if (plan) publishInputs(project, run.id, testMethod, plan);
     holder.run = run;
-    holder.timings = { ...holder.timings, boundAt: Date.now() };
+    holder.timings = { ...holder.timings, boundAt: holder.timings?.boundAt ?? Date.now() };
   }
 
   protected nextReminder(t: Ticket): number {
@@ -150,11 +175,26 @@ export class UnityEditorSlots extends ResourceQueue<EditorState, Options> {
   request(sessionId: Id, action: Action, projectPath?: string, options: Options = {}) {
     const { testMethod, stage } = options;
     let outcome = options.outcome;
+    if (action === "acquire" && projectPath && needsEditorDiscovery(this.host.store, sessionId)) {
+      const owner = this.owner(sessionId);
+      const target = discovered.get(this.host.store)?.get(sessionId);
+      if (target?.scope === scopeOf(owner) && editorProject(owner.path, projectPath) !== target.project)
+        throw new HostError("conflict", "申请的工程与已确认的业务脚本不一致。");
+    }
+    if ((action === "acquire" || action === "reuse") && !projectPath && !this.hasTicket(sessionId) && needsEditorDiscovery(this.host.store, sessionId)) {
+      const owner = this.owner(sessionId);
+      const target = discovered.get(this.host.store)?.get(sessionId);
+      if (target?.scope !== scopeOf(owner))
+        throw new HostError("conflict", "混合仓库先用 discover 核对本次业务脚本，不能自动选取工程。");
+      projectPath = target.project;
+    }
     if (action === "acquire" && options.newTest) {
       if (!testMethod || !options.reuseScope) throw new HostError("bad_request", "新增测试须提供完整方法名与版本范围。");
       const owner = this.owner(sessionId);
-      const saved = this.host.store.getKv(journalKey(owner.task.id, sessionId, owner.assignment, options.newTest.targetFile, testMethod));
-      const injection = saved ? resumeInjection(JSON.parse(saved.value), options.newTest.sha256)
+      const saved = this.host.store.getKv(journalKey(owner.task.id, owner.path, options.newTest.targetFile, testMethod));
+      const original: Injection | undefined = saved ? JSON.parse(saved.value) : undefined;
+      if (original && editorProject(owner.path, original.project) !== original.project) throw new HostError("conflict", "原工程已变化。");
+      const injection = original ? resumeInjection(original, options.newTest.sha256)
         : planInjection(owner.path, sessionId, options.newTest.targetFile, testMethod, options.newTest.sha256);
       if (projectPath && editorProject(owner.path, projectPath) !== injection.project) throw new HostError("conflict", "目标脚本与编辑器工程不一致。");
       projectPath = injection.project;
@@ -170,14 +210,17 @@ export class UnityEditorSlots extends ResourceQueue<EditorState, Options> {
       if (!options.targetFile) throw new HostError("bad_request", "请从任务差异选择要验证的业务脚本。");
       if (testMethod) {
         const owner = this.owner(sessionId);
-        const saved = this.host.store.getKv(journalKey(owner.task.id, sessionId, owner.assignment, options.targetFile, testMethod));
+        const saved = this.host.store.getKv(journalKey(owner.task.id, owner.path, options.targetFile, testMethod));
         if (saved) {
           const original: Injection = JSON.parse(saved.value);
+          if (editorProject(path, original.project) !== original.project) throw new HostError("conflict", "原工程已变化。");
+          rememberTarget(this.host.store, sessionId, original.project);
           return { kind: "resume", projectPath: original.project, stagingFile: original.staged, sha256: original.files.at(-1)?.after,
             note: "用原 newTest 和原用例重新申请。核对中断现场后只补齐清单缺失文件。" };
         }
       }
       const location = discoverTests(path, options.targetFile, testMethod);
+      rememberTarget(this.host.store, sessionId, location.projectPath);
       return { ...location, inputReader, stagingFile: testMethod && location.kind !== "inspect" ? stagingFile(location.projectPath, sessionId, testMethod) : undefined };
     }
     if (action === "reuse") {
@@ -185,14 +228,14 @@ export class UnityEditorSlots extends ResourceQueue<EditorState, Options> {
       const context = this.owner(sessionId);
       const project = editorProject(context.path, projectPath);
       const found = this.receipts.find(context.task.id, r => r.project === project && r.method === testMethod &&
-        sameScope(r.scope, options.reuseScope) && r.run.planDigest === (options.plannedSamples && planDigest(freezeSamples(options.plannedSamples))));
+        sameScope(r.scope, options.reuseScope) && r.run.sameDisplayReason === options.sameDisplayReason && r.run.planDigest === (options.plannedSamples && planDigest(freezeSamples(options.plannedSamples, options.sameDisplayReason))));
       if (!found) return { state: "miss", note: "没有相同环境、样本和入口的测试回执，请按需排队。" };
       try { this.checkReceipt(context.task.id, sessionId, found.run.id, options.reuseScope.entry); }
       catch (error) {
         if (error instanceof HostError && error.code === "conflict") return { state: "miss", note: error.message };
         throw error;
       }
-      return { state: "reused", mode: "EditMode", receipt: { provider: this.provider, runId: found.run.id }, testMethod, runId: found.run.id, version: found.run.version, scope: found.scope, samples: found.run.samples };
+      return { state: "reused", mode: "EditMode", receipt: { provider: this.provider, runId: found.run.id }, testMethod, runId: found.run.id, version: found.run.version, scope: found.scope, sameDisplayReason: found.run.sameDisplayReason, samples: found.run.samples };
     }
     return this.operate(sessionId, action, projectPath, options, (holder, waitingCount, inspect, report) => {
       const { project } = holder, now = Date.now();
@@ -227,7 +270,7 @@ export class UnityEditorSlots extends ResourceQueue<EditorState, Options> {
         holder.initial = files.length ? this.baseline?.(project, files.map(f => f.path)) : this.version?.(project);
         if (!holder.initial) throw new HostError("conflict", "无法建立完整的测试版本基线，未开始写入。");
         if (holder.injection) {
-          const key = journalKey(holder.taskId!, sessionId, holder.assignment, holder.injection.targetFile, holder.testMethod!);
+          const key = journalKey(holder.taskId!, this.owner(sessionId).path, holder.injection.targetFile, holder.testMethod!);
           this.host.store.setKv(key, JSON.stringify(holder.injection));
         }
         holder.initialContext = this.context(holder.taskId!);
@@ -242,6 +285,11 @@ export class UnityEditorSlots extends ResourceQueue<EditorState, Options> {
         if (!outcome) throw new HostError("bad_request", "请填写本次实测结果。");
         if (!holder.testMethod && (outcome === "passed" || outcome === "retryable")) throw new HostError("bad_request", "仅编译或核查不能记作测试通过或复测。请交还后携带 EditMode 用例重新申请。");
         const check = holder.check;
+        if (controlled && outcome !== "passed" && holder.run && holder.testMethod) {
+          try {
+            holder.timings = { ...holder.timings, ...commandTimes(project, holder.run.id, holder.testMethod, false) };
+          } catch { /* A missing CLI record must not prevent reporting an interruption. */ }
+        }
         if (outcome === "passed" && holder.reuseScope && (!holder.run || options.runId !== holder.run.id || testMethod !== holder.testMethod)) {
           throw new HostError("conflict", "请使用本次 EditMode 实测脚本输出的 runId 和 testMethod 回报结果。");
         }
@@ -268,12 +316,12 @@ export class UnityEditorSlots extends ResourceQueue<EditorState, Options> {
       }
       let retestGranted = false;
       if (action === "retest" && holder.check && !hold.stageRequired && checkAdvice(holder.check, waitingCount, now).canRetest) {
+        if (controlled) this.bind(holder, true);
         holder.check.retestAt = now;
         retestGranted = true;
       }
       const taskId = holder.taskId!;
       if (holder.testMethod && holder.reuseScope) {
-        if (controlled && retestGranted) this.bind(holder, true);
         if (!controlled && ((!holder.run && action === "acquire" && !holder.check && !hold.stageRequired && !hold.shouldYield) || retestGranted)) {
           holder.run = { id: randomUUID(), version: this.version?.(project), context: this.context(taskId) };
         }
@@ -309,14 +357,14 @@ export class UnityEditorSlots extends ResourceQueue<EditorState, Options> {
         if (hold.shouldYield) advice.note += "有其他卡等待，请优先安全交还，不再开始新测试。";
       }
       if (controlled && !holder.run && !holder.check && advice.next === "run") {
-        const compile = holder.attemptId && holder.changes?.some(f => /\.(cs|asmdef|asmref)$/i.test(f.path))
+        const compile = action === "acquire" && holder.attemptId && holder.changes?.some(f => /\.(cs|asmdef|asmref)$/i.test(f.path))
           ? importCommands(project, holder.attemptId, compilePath(project, holder.attemptId), holder.changes, permit()) : undefined;
         return { ...hold, ...advice, next: "begin", changes: holder.changes, compile,
           install: holder.injection && action === "acquire" ? installCommands(holder.injection, permit()) : undefined,
-          note: "核对实例、未保存内容、弹窗和活动测试。仅按清单写入，新增测试执行 install 一次，写完执行返回的 compile 脚本一次（如有）。确认本次导入、编译和用例可见后调用 begin。" };
+          note: "核对实例、未保存内容、弹窗和活动测试。仅按清单写入，新增测试执行 install 一次。安装失败或中断时禁止重跑旧脚本，现场安全后 release，由原任务重新 discover 并 acquire 续装。写完执行返回的 compile 脚本一次（如有）。确认本次导入、编译和用例可见后调用 begin。" };
       }
       return { ...hold, ...advice,
-        ...(holder.observations && { samples: holder.observations, outcome: holder.check?.retestOutcome ?? holder.check?.outcome }),
+        ...(holder.observations && { samples: holder.observations, sameDisplayReason: holder.sameDisplayReason, outcome: holder.check?.retestOutcome ?? holder.check?.outcome }),
         ...(holder.run?.passed === false && { reuseReason: "版本或任务依据已变化，无法复用。" }), ...(action === "retest" && { retestGranted }),
         ...(holder.reuseScope && { reusableAfterRelease: !!holder.run?.passed }),
         ...(holder.testMethod && !hold.stageRequired && !hold.shouldYield && (advice.next === "run" && (controlled ? action === "begin" : action === "acquire") || retestGranted) && {

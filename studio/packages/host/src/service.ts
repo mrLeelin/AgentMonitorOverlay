@@ -38,6 +38,9 @@ import { TopicDocsFeature } from "./features/topicdocs/service.js";
 import { CanvasReviewFeature } from "./features/canvasreview/service.js";
 import { TaskPlansFeature } from "./features/taskplans/service.js";
 import { independentChanges } from "./features/teamtasks/plane-unity-layout.js";
+import { registerGuide } from "./core/verification-guides.js";
+import { UnityEditorSlots } from "./features/unity/editmode/unity-editor-slot.js";
+import { unitySnapshotInputs } from "./features/unity/editmode/unity-project.js";
 import { testTreeSnapshot, testTreeVersion } from "./features/taskplans/worktrees.js";
 import { checkManualLeadWrite, reserveAutomaticLeadWrite } from "./features/tasks/lead-patch-scope.js";
 import { RelaysFeature } from "./features/relays/service.js";
@@ -127,6 +130,7 @@ export class HostService extends EventEmitter<HostServiceEvents> {
   readonly maintenance: MaintenanceFeature = new MaintenanceFeature(this);
   readonly devices: DevicesFeature = new DevicesFeature(this);
   readonly gorilla: GorillaFeature = new GorillaFeature(this);
+  readonly editorSlots: UnityEditorSlots = new UnityEditorSlots(this);
   readonly teamTasks: TeamTasksFeature = new TeamTasksFeature(this);
   /** 值守 (2026-10-31): items that start a session, run a command or one of Studio's jobs at set times. */
   readonly duty: DutyFeature = new DutyFeature(this);
@@ -231,16 +235,16 @@ export class HostService extends EventEmitter<HostServiceEvents> {
     router.on("log", (line) => this.log(line));
     this.config.watchClaudeAccounts();
     this.tasks.latestDelivery = (id) => this.orchestration.results(id).at(-1);
-    this.teamTasks.editorSlots.version = testTreeVersion;
-    this.teamTasks.editorSlots.baseline = (path, files) => testTreeSnapshot(path, true, files)?.version;
-    this.registerResourceQueue(this.teamTasks.editorSlots);
+    this.editorSlots.version = path => testTreeSnapshot(path, unitySnapshotInputs)?.version;
+    this.editorSlots.baseline = (path, files) => testTreeSnapshot(path, unitySnapshotInputs, files)?.version;
+    this.registerResourceQueue(this.editorSlots);
     this.bots.currentWorkAccepted = (task, result, tasks) => this.orchestration.acceptedInTree(task, result, result.id, tasks);
     this.sessions.leadDigest = (session) => this.orchestration.leadDigest(session);
     this.tasks.ensureStructure();
     if (!options.deferWorkflows) this.startWorkflows();
   }
 
-  registerResourceQueue(queue: import("./features/teamtasks/resource-queue.js").ResourceEndpoint): void {
+  registerResourceQueue(queue: import("./features/verification/resource-queue.js").ResourceEndpoint): void {
     const keys = [queue.policy.queueKey, queue.policy.recoveryKey].filter(Boolean);
     if (!queue.provider || !queue.wakePrefix || new Set(keys).size !== keys.length || this.tasks.resourceQueues.some(other =>
       other.provider === queue.provider || other.wakePrefix.startsWith(queue.wakePrefix) || queue.wakePrefix.startsWith(other.wakePrefix) ||
@@ -251,7 +255,8 @@ export class HostService extends EventEmitter<HostServiceEvents> {
       const manager = this.store.getTask(id)?.managerTaskId;
       return JSON.stringify([this.sharedContext.binding(id), this.sharedContext.prerequisites(id), manager && this.botLeads.currentTerm(manager)?.termId]);
     };
-    queue.version ??= path => testTreeSnapshot(path, false)?.version;
+    if (queue.policy.guide) registerGuide(this.store, queue.provider, queue.policy.guide);
+    queue.version ??= testTreeVersion;
     this.tasks.resourceQueues.push(queue);
     if (this.workflowsStarted) queue.watch();
   }
@@ -314,14 +319,16 @@ export class HostService extends EventEmitter<HostServiceEvents> {
       const queue = this.tasks.resourceQueues.find(q => provider ? q.provider === provider : q.policy.legacyReceipts);
       if (!queue) throw new HostError("conflict", "找不到该回执对应的验证工具，请重新验证。");
       const receipt = queue.checkReceipt(taskId, sessionId, runId, binding?.entry);
+      if (binding && receipt.run.sameDisplayReason && receipt.run.sameDisplayReason !== binding.sameDisplayReason)
+        throw new HostError("conflict", "同显依据与本轮预期不符。");
       if (binding && JSON.stringify(binding.samples) !== JSON.stringify(receipt.run.samples)) {
         throw new HostError("conflict", "绑定样本与工具回报不一致。请在回报通过时记录同一组输入、预期和实际显示。");
       }
       return { project: receipt.project, version: receipt.run.version!, method: receipt.method, ...receipt.scope };
     };
     this.orchestration.currentTestVersion = (path, provider) => provider ?
-      this.tasks.resourceQueues.find(q => q.provider === provider)?.version?.(path) : testTreeVersion(path);
-    this.orchestration.currentTestSnapshot = testTreeSnapshot;
+      this.tasks.resourceQueues.find(q => q.provider === provider)?.version?.(path) : testTreeSnapshot(path, unitySnapshotInputs)?.version;
+    this.orchestration.currentTestSnapshot = path => testTreeSnapshot(path, unitySnapshotInputs);
     this.orchestration.assertPlaneEvidence = (worktrees, exact) => this.taskPlans.worktrees.assertPlaneEvidence(worktrees, exact);
     this.orchestration.captureSharedPlaneDelivery = (row) => this.taskPlans.worktrees.captureSharedDelivery(row);
     this.orchestration.assertLeadTreeEvidence = (task, worktrees) => this.taskPlans.worktrees.assertLeadTreeEvidence(task, worktrees);

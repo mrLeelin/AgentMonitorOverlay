@@ -62,9 +62,10 @@ export function revokeInputs(project: string, runId: string) {
   } catch { /* Expiry and the single-use run id also prevent reusing stale results. */ }
 }
 
-export function commandTimes(project: string, runId: string, method: string) {
+export function commandTimes(project: string, runId: string, method: string, mustPass = true) {
   const cli = read(evidencePath(project, runId));
-  if (cli?.runId !== runId || cli.method !== method || cli.total !== 1 || cli.passed !== 1 || cli.failed !== 0 || cli.status !== "Passed" ||
+  if (cli?.runId !== runId || cli.method !== method || cli.total !== 1 ||
+      !(cli.passed === 1 && cli.failed === 0 && cli.status === "Passed" || !mustPass && cli.failed === 1 && cli.passed === 0 && cli.status === "Failed") ||
       !Number.isFinite(cli.duration) || cli.duration < 0 || !Number.isSafeInteger(cli.wallMs) || cli.wallMs < 0) {
     throw new HostError("conflict", "执行结果与本轮不符，不能复用历史输出。");
   }
@@ -103,9 +104,30 @@ private static class AmoData
             return System.BitConverter.ToString(hash.ComputeHash(System.Text.Encoding.UTF8.GetBytes(text))).Replace("-", "").ToLowerInvariant();
     }
 
+    // Match Host realpath even when the Editor opened a junction or a mapped path.
+    [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet=System.Runtime.InteropServices.CharSet.Unicode, SetLastError=true)]
+    private static extern Microsoft.Win32.SafeHandles.SafeFileHandle CreateFile(string path, uint access, uint share, System.IntPtr security, uint mode, uint flags, System.IntPtr template);
+    [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet=System.Runtime.InteropServices.CharSet.Unicode, SetLastError=true)]
+    private static extern uint GetFinalPathNameByHandle(Microsoft.Win32.SafeHandles.SafeFileHandle handle, System.Text.StringBuilder name, uint size, uint flags);
+    private static string ProjectPath()
+    {
+        string path = System.IO.Directory.GetParent(UnityEngine.Application.dataPath).FullName;
+        if (System.IO.Path.DirectorySeparatorChar != '\\') return path;
+        using (var handle = CreateFile(path, 0, 7, System.IntPtr.Zero, 3, 0x02000000, System.IntPtr.Zero))
+        {
+            var name = new System.Text.StringBuilder(32768);
+            uint size = handle.IsInvalid ? 0 : GetFinalPathNameByHandle(handle, name, (uint)name.Capacity, 0);
+            if (size == 0 || size >= name.Capacity) throw new System.IO.IOException("Could not resolve the Editor project.");
+            path = name.ToString();
+            if (path.StartsWith(@"\\?\UNC\")) path = @"\\" + path.Substring(8);
+            else if (path.StartsWith(@"\\?\")) path = path.Substring(4);
+            return path.ToLowerInvariant();
+        }
+    }
+
     public static void Run(string method, System.Func<Input, string> observe)
     {
-        var project = Hash(System.IO.Directory.GetParent(UnityEngine.Application.dataPath).FullName.ToLowerInvariant());
+        var project = Hash(ProjectPath());
         var root = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "AMO-EditMode", project);
         var index = System.IO.Path.Combine(root, "active.json");
         var json = System.IO.File.ReadAllText(index);

@@ -63,7 +63,7 @@ export function unityRoots(path: string, cached = false, additional: string[] = 
 }
 
 // Use file references as discovery hints, never as write authority. A shared dependency keeps the editor available.
-export function taskProjects(path: string, task?: { title: string; description?: string | null; firstMessage?: string | null } | null): string[] {
+export function taskProjects(path: string, task?: { title: string; description?: string | null; firstMessage?: string | null } | null, allowAmbiguous = false): string[] {
   const root = realpathSync.native(path);
   const refs = ((task?.title ?? "") + "\n" + (task?.description ?? "") + "\n" + (task?.firstMessage ?? "")).replaceAll("\\", "/");
   const targets = new Set<string>(), matches = new Set<string>();
@@ -76,18 +76,36 @@ export function taskProjects(path: string, task?: { title: string; description?:
     targets.add(dir);
     for (let parent = dirname(dir); inside(root, parent); parent = dirname(parent)) {
       const project = physicalProject(root, parent);
-      if (project) { matches.add(project); break; }
+      if (project) {
+        if (project !== root || projectInputs.includes(relative(project, dir).split(sep)[0]!)) matches.add(project);
+        break;
+      }
       if (parent === root) break;
     }
   }
   if (matches.size) return [...matches];
   const roots = unityRoots(root, true);
-  if (!targets.size || roots.includes(root)) return roots;
-  if ([...targets].some(path => !relative(root, path).includes(sep)) || /\b(?:Unity|EditMode|PlayMode)\b/i.test(refs)) return roots;
+  if (!task || !roots.length || /\b(?:Unity|EditMode|PlayMode)\b|\.(?:prefab|unity|asmdef|asmref)\b/i.test(refs)) return roots;
+  // A project marker is not a declaration that every sibling application needs its editor.
+  const applications = ["package.json", "go.mod", "pyproject.toml", "Cargo.toml", "pom.xml", "project.godot"];
+  const app = (dir: string) => applications.some(marker => existsSync(join(dir, marker)));
+  if (roots.includes(root) && [...targets].some(target => projectInputs.includes(relative(root, target).split(sep)[0]!))) return roots;
+  if (!targets.size) {
+    const mixed = roots.length > 1 || app(root) || childDirectories(root).some(name => {
+      const child = join(root, name);
+      return !roots.includes(child) && (app(child) || /^(web|frontend|server|backend|website|desktop)$/i.test(name));
+    });
+    if (/(?:^|[\s"'`])package\.json\b/i.test(refs)) return [];
+    if (mixed && /网页|网站|前端|后端|服务端|服务器|小程序|\b(?:web|frontend|backend|server|HTML|CSS|TypeScript|React|Vue|npm|node\.js)\b/i.test(refs)) return [];
+    // No reliable reference: expose discovery only, never assume the first sibling is the target.
+    if (mixed && !allowAmbiguous) return [];
+    return roots;
+  }
+  if (roots.includes(root) && ![...targets].every(path => app(join(root, relative(root, path).split(sep)[0]!)))) return roots;
   const shared = roots.some(project => {
     try {
       const manifest = JSON.parse(readFileSync(join(project, projectMarkers[1]), "utf8").replace(/^\uFEFF/, ""));
-      return !manifest.dependencies || Object.values(manifest.dependencies).some(dep => typeof dep !== "string" || dep.startsWith("file:"));
+      return Object.values(manifest.dependencies ?? {}).some(dep => typeof dep !== "string" || dep.startsWith("file:"));
     } catch { return true; }
   });
   return shared ? roots : [];
@@ -97,7 +115,8 @@ export function hasUnityEditorProject(path: string, task?: Parameters<typeof tas
   try { return taskProjects(path, task).length > 0; } catch { return false; }
 }
 
-export function unitySnapshotInputs(root: string, repo: string, nested: string[]) {
+export function unitySnapshotInputs(root: string, repo: string, tracked: (glob: string) => string[]) {
+  const nested = markerDirectories(tracked(markerGlob));
   const inputs = unityRoots(root, false, nested).flatMap(project =>
     projectInputs.map(dir => relative(root, join(project, dir)).replaceAll("\\", "/")));
   for (const dir of localHints(repo).fixturePaths) {

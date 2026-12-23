@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { answer, write, type AmoTool, type ToolContext } from "../../mcp/tool-kit.js";
 import { resultHeader, RESULT_SECTIONS, type SubmissionInput } from "./service.js";
-import { canUseUnityEditorSlot } from "../teamtasks/unity-editor-slot.js";
+import { verificationGuides } from "../../core/verification-guides.js";
 import { planeManagedScope, usesPlaneSharedCheckout } from "../../store/plane-bot.js";
 import { checksForTool } from "./acceptance-checks.js";
 import { MAX_QUESTION_CHARS } from "../../core/shared.js";
@@ -11,7 +11,7 @@ export function orchestrationTools({ service, caller, ownTask }: ToolContext): A
   const taskId = caller && service.store.getSession(caller.sessionId)?.taskId;
   const managed = taskId ? planeManagedScope(service.store, taskId) : undefined;
   const shared = !!managed && usesPlaneSharedCheckout(service.store, managed);
-  const editor = !!caller && canUseUnityEditorSlot(service.store, caller.sessionId);
+  const editor = !!caller && verificationGuides(service.store, caller.sessionId).some(([, g]) => g.legacyReceipts);
   return [
     { name: "task_command_recovery", title: "登记命令恢复复查", description: "Current lead only. When a direct worker is blocked by Codex process startup, register its reason before ending the turn. A later successful Codex command in that workspace notifies you once. New human instructions to either task cancel the watch. Omit reason to cancel.", readOnly: false, autoApprove: true, inputSchema: { taskId: z.string(), reason: z.string().trim().min(1).max(500).optional() }, run: args => write(caller, c => service.orchestration.commandRecovery(c.sessionId, String(args.taskId), args.reason as string | undefined)) },
     { name: "task_read_reply", title: "读取直属任务完整回复", description: "Read the reply or error from a status notice by itemId. Available to its current direct manager or to the session that started it with reporting. Follow nextOffset for more.", inputSchema: { itemId: z.string(), offset: z.number().int().nonnegative().optional() }, readOnly: true, autoApprove: true, run: (args) => write(caller, (c) => service.orchestration.readReply(c.sessionId, String(args.itemId), Number(args.offset ?? 0))) },

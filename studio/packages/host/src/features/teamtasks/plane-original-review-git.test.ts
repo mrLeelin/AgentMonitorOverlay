@@ -3,9 +3,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
 import { independentChanges, resolveUnityLayout } from "./plane-unity-layout.js";
-import { testTreeVersion, unityEditorPresent } from "../taskplans/worktrees.js";
+import { unitySnapshotInputs } from "../unity/editmode/unity-project.js";
+import { testTreeSnapshot, unityEditorPresent } from "../taskplans/worktrees.js";
 import { fixturePaths, integrateReview, isFixtureFile, localReviewEdits, prepareReviewCommit, pushReview, reviewBranch, reviewGit, reviewRef, switchReview, integrationCommit } from "./plane-original-review-git.js";
 
+const testTreeVersion = (cwd: string) => testTreeSnapshot(cwd, unitySnapshotInputs)?.version;
 const scratch: string[] = [];
 afterEach(() => { for (const dir of scratch.splice(0)) rmSync(dir, { recursive: true, force: true }); });
 

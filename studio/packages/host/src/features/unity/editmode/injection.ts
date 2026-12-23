@@ -50,13 +50,13 @@ export function planInjection(workspace: string, session: string, targetFile: st
   return { project, staged, files, targetFile };
 }
 
-export function journalKey(task: string, session: string, assignment: string, target: string, method: string) {
-  return "editmode-install:" + digest(JSON.stringify([task, session, assignment, target, method]));
+export function journalKey(task: string, workspace: string, target: string, method: string) {
+  return "editmode-install:" + digest(JSON.stringify([task, workspace, target, method]));
 }
 
 // An interrupted install is a prefix of the saved, ordered plan. Never infer ownership from the filename.
 export function resumeInjection(saved: Injection, hash: string): Injection {
-  if (saved.files.at(-1)?.after !== hash || !lstatSync(saved.staged).isFile() || digest(readFileSync(saved.staged)) !== hash)
+  if (saved.files.at(-1)?.after !== hash || !existsSync(saved.staged) || !lstatSync(saved.staged).isFile() || lstatSync(saved.staged).size > 512000 || digest(readFileSync(saved.staged)) !== hash)
     throw new HostError("conflict", "原测试草稿已变更，不能接续安装。");
   let missing = false;
   const files = saved.files.map(file => {
@@ -132,6 +132,8 @@ ${config}
       ${permit && "Assert-AmoSlot"}
       [IO.File]::Move($tmp, $item.path)
     }
+  } catch {
+    throw ("安装未完成，禁止重复执行旧脚本。现场安全后 release，由原任务重新 discover 并 acquire 续装。" + $_.Exception.Message)
   } finally { $digest.Dispose() }
   if ($pending) { $pending.path }
 }`;

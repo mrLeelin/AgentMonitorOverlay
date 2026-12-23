@@ -9,8 +9,16 @@ ${config}
 '@
   $target = @('command','--project-path',$run.project)
   $watch = [System.Diagnostics.Stopwatch]::StartNew()
-  $state = @(unity @target editor status --timeout 10)
-  if ($LASTEXITCODE -ne 0 -or $state -notcontains ('projectPath: ' + $run.project) -or $state -notcontains 'playMode: stopped') {
+  $disconnected = $null
+  do {
+    ${permit && "Assert-AmoSlot"}
+    $state = @(unity @target editor status --timeout 10)
+    if ($LASTEXITCODE -eq 0) { break }
+    if (!$disconnected) { $disconnected = [System.Diagnostics.Stopwatch]::StartNew() }
+    if ($disconnected.Elapsed.TotalSeconds -ge 30) { throw '初次检查时编辑器连接未恢复。' }
+    Start-Sleep -Milliseconds 500
+  } while ($true)
+  if ($state -notcontains ('projectPath: ' + $run.project) -or $state -notcontains 'playMode: stopped') {
     throw '未确认目标工程或编辑器状态。'
   }
   foreach ($change in $run.changes) {
