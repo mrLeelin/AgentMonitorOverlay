@@ -60,6 +60,7 @@ import { useDragWidth } from "../lib/dragWidth.js";
 import { DescriptionDialog } from "./DescriptionDialog.js";
 import { canBindTodo, loadTodoForBind, TodoBindDialog, type TodoBindTarget } from "./TodoBindDialog.js";
 import { PlanBanner, useTaskPlans } from "../taskplans/TaskPlans.js";
+import { LeadChangeBanner, UndoLeadChange } from "./LeadChange.js";
 import { RelayBanner, useRelays } from "../relays/Relays.js";
 import type { ReadPlace } from "./readPlace.js";
 import { copyStatus } from "../remote/remote.js";
@@ -375,6 +376,17 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
       setToast({ text: err instanceof HostApiError ? err.message : String(err), error: true });
       return false;
     }
+  }
+
+  function changeLead(action: "confirm" | "cancel" | "undo") {
+    const change = task.leadChange;
+    if (!change) return;
+    setTaskMenu(null);
+    if (action === "undo" && !window.confirm("撤销主控升级并恢复原执行会话和权限？专题和交接记录会保留。")) return;
+    void run(() => call(link, "POST /api/tasks/:id/lead-change", { id: task.id }, { id: change.id, action }), ({ sessionId }) => {
+      if (action === "undo") setSelected(sessionId);
+      showToast(action === "undo" ? "已恢复原执行会话" : action === "cancel" ? "已取消升级" : "已确认，当前工作结束后切换为主控");
+    });
   }
 
   async function run<T>(fn: () => Promise<T>, onDone?: (value: T) => void) {
@@ -716,6 +728,7 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
       {taskMenu && (
         <PopMenu at={taskMenu} label="任务" onClose={() => setTaskMenu(null)} testId="task-menu">
           {copy && <span className="menu-note">历史副本仅供查看</span>}
+          {!copy && !task.archivedAt && task.leadChange?.state === "done" && <UndoLeadChange busy={busy} onAction={changeLead} />}
           {!task.archivedAt && !copy && (
             <button
               type="button"
@@ -770,6 +783,7 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
       {managedDescription && <DescriptionDialog link={link} task={managedDescription} onClose={() => setManagedDescription(null)} />}
       {managementOpen && <div className="task-management-panel"><TaskManagement link={link} task={task} tasks={tasks} onReview={rootDelivery.isRoot && !planeBotJob ? () => setDeliveryReviewOpen(true) : undefined} onOpenTask={(id) => onOpenTask ? onOpenTask(id) : void window.amo?.openInWorkbench?.({ taskId: id })} onDescribe={(id) => setManagedDescription(tasks.find((t) => t.id === id) ?? null)} /></div>}
       {todoBind && <TodoBindDialog view={todoBind.view} target={todoBind.target} onClose={() => setTodoBind(null)} />}
+      {!copy && !task.archivedAt && task.leadChange && <LeadChangeBanner change={task.leadChange} busy={busy} onAction={changeLead} />}
       <PlanBanner link={link} plans={plans} tasks={tasks} workspaces={workspaces} profiles={profiles} />
       <RelayBanner link={link} relays={relays} tasks={tasks} />
 

@@ -9,7 +9,7 @@ export type LeadPromotionRecord = {
   summary: string;
   topicTitle?: string;
   oldSessionIds: Id[];
-  state: "pending" | "switching" | "starting" | "done" | "failed";
+  state: "confirming" | "cancelled" | "pending" | "switching" | "starting" | "done" | "failed";
   sessionId?: Id;
   error?: string;
   retryState?: "pending" | "switching" | "starting";
@@ -18,6 +18,9 @@ export type LeadPromotionRecord = {
     topicId: Id | null;
     managerTaskId: Id | null;
     messageId: Id;
+    proof?: { itemId: Id; evidence: string; confirm: boolean; excerpt?: string };
+    routingGroupId?: Id | null;
+    previous?: { permission?: string; routingGroupId: Id | null; runtimeRef: string | null };
     handoff?: string;
   };
 };

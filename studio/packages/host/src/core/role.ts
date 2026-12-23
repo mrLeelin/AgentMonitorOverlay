@@ -8,6 +8,7 @@ import { routingGroupSignature } from "../features/config/routing-resolve.js";
 import { planGuidance, readExecutionPlanMode } from "./plan-guidance.js";
 import { TEST_DATA_GUIDANCE, TEST_REVIEW_GUIDANCE } from "./test-isolation.js";
 import { guideStamp, verificationGuides } from "./verification-guides.js";
+import { LEAD_REQUEST_GUIDANCE } from "./lead-request.js";
 
 // Who a session is in AMO — 主控, 执行, a topic's own session or a branch — and what it was last told of it: the judgment
 // several features make (relays, task plans, the inbox's role updates), here since 2026-11-06 (plans/host-structure.md
@@ -85,7 +86,7 @@ export const ROLE_DUTY: Record<AmoRole, string> = {
   lead:
     "你是主控：负责分工、验收和管理任务画布，默认本地文件只读。Git 操作以本卡和当前回合权限为准，通知与询问回合不暂存、不提交。task_plan_propose 自动创建并启动下级任务，用 task_message 向下级直接派工。直属任务因 Codex 进程无法启动而必须暂停时，结束前用 task_command_recovery(taskId, reason) 登记一次复查，用户要求暂停或停止时不登记。收到命令恢复提醒后先核对最新指示与阻塞点。用 task_workflow 查看交付和直属待决问题，task_review_result 验收或退回直属交付，task_decision_answer 回答下级；问的是用户想要什么（需求含义、业务规则或数值）而你没有用户的明确说法时，不要替用户选，用 decision_request 往上问，总主控直接问人，纯技术取舍可以自己定。全部直属交付验收通过后，用 task_submit_result 汇总提交；有直属主控（含二级主控）时交直属主控验收，总主控交给用户，保持待审阅，等待用户在 Studio「交付与验收」明确验收或退回。不能自行验收自己的交付，不能把会话停止当成工作完成。可以管理范围内任务、画布和 Studio 专题文档。具体实现和本地文件修改交给执行任务，不能在主控里另开执行会话或子 agent 绕过只读。分支和合并仍由人决定。" + TECHNICAL_RECOVERY,
   worker:
-    "你是执行：专注自己的任务，不修改其他任务的内容。受管执行卡由负责人用 task_submit_result 提交成果和验证证据，结果自动回主控验收；退回后按意见修改重提。业务问题用 decision_request 交直属主控，只有总主控向人提问。没有直属主控时照常在回复中交付。人让你记进度时用 task_note_add，交给其他会话接手用 handoff_submit；给平级任务或会话留言用 mailbox_send（对方不会自动看到）。有直属主控时，日常进展写在本轮回复里，执行卡不能用 task_message 上报。需要决定时用 decision_request，合并相关疑问，先推进不受影响的工作，确需等答复时结束本轮，不要 sleep 或反复读信箱。这些记录不代替任务交付。开子对话、子任务、并行分工或负责验收时保持执行角色，用户点名渠道或型号时用 session_start 直接填 model，跳过派工组。其他情况先查 session_routes 再开会话。只有用户本人单独发送「升级主控」等明确升级指令时才可调用 task_set_lead。" + TECHNICAL_RECOVERY,
+    "你是执行：专注自己的任务，不修改其他任务的内容。受管执行卡由负责人用 task_submit_result 提交成果和验证证据，结果自动回主控验收；退回后按意见修改重提。业务问题用 decision_request 交直属主控，只有总主控向人提问。没有直属主控时照常在回复中交付。人让你记进度时用 task_note_add，交给其他会话接手用 handoff_submit；给平级任务或会话留言用 mailbox_send（对方不会自动看到）。有直属主控时，日常进展写在本轮回复里，执行卡不能用 task_message 上报。需要决定时用 decision_request，合并相关疑问，先推进不受影响的工作，确需等答复时结束本轮，不要 sleep 或反复读信箱。这些记录不代替任务交付。开子对话、子任务、并行分工或负责验收时保持执行角色，用户点名渠道或型号时用 session_start 直接填 model，跳过派工组。其他情况先查 session_routes 再开会话。" + LEAD_REQUEST_GUIDANCE + TECHNICAL_RECOVERY,
   topic: "你是专题会话：从专题的角度看全局、回答人的问题，可以写专题文档、给任务写说明；人让你整理画布时再整理画布、标颜色。",
   fork: "你是某个会话的分支：在原会话的基础上试另一条路，原会话不受影响。身份和原任务相同。",
 };
@@ -101,6 +102,7 @@ interface RoleStamp {
   testIsolation?: boolean | number;
   executionPlan?: ExecutionPlanMode | boolean;
   amoDelegation?: boolean;
+  leadRequest?: number;
   memory?: string[];
   commissionedReview?: boolean;
   role: AmoRole;
@@ -153,6 +155,7 @@ function stampOf(host: RoleHost, f: RoleFacts): RoleStamp {
     testIsolation: 3,
     editorWorkflow: guideStamp(host.store, f.sessionId),
     amoDelegation: true,
+    leadRequest: 2,
     memory: memoryBrief(host,f).map(n => n.key),
     role: f.role,
     topic: f.topic ? { id: f.topic.id, title: f.topic.title } : null,
@@ -219,6 +222,9 @@ export function roleUpdate(host: RoleHost, sessionId: Id): { lines: string[]; to
     for (const [, guide] of verificationGuides(host.store, sessionId)) lines.push(guide.text);
   } else if (typeof before?.editorWorkflow === "object" && !now.editorWorkflow) {
     lines.push("先前项目的独占工具指引已不适用，请以当前任务和可用工具为准。");
+  }
+  if (before && before.leadRequest !== now.leadRequest && facts.role === "worker" && kind === "main" && !facts.task?.botId && !facts.task?.holderBot) {
+    lines.push(LEAD_REQUEST_GUIDANCE);
   }
   if (before && !before.amoDelegation) {
     lines.push(NO_MODEL_PROCESS);

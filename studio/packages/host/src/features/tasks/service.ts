@@ -1204,15 +1204,15 @@ export class TasksFeature extends Feature<"canvases" | "config" | "mcp" | "sessi
     check();
     // Scheduled starts and task-plan messages also pass through here. Only the Studio route
     // attests that the first message came from the person, never a field on the request body.
-    const personalLead = fromPerson && original?.leadMode === "local" && !original.managerTaskId && !plane;
-    const deferredFirst = personalLead || !!commitResume || purpose === "inquiry" || purpose === "reopen" || images.length > 0;
+    const personalFirst = fromPerson && original && !plane && (original.leadMode === "local" ? !original.managerTaskId : !original.lead && !executor && !original.botId);
+    const deferredFirst = personalFirst || !!commitResume || purpose === "inquiry" || purpose === "reopen" || images.length > 0;
     const firstMessagePurpose = input.text?.trim() || images.length ? purpose ?? "work" : undefined;
     const stopTiming = openingLead && firstMessagePurpose === "work" ? this.host.dispatchTiming.expectFirstWork({ kind: "lead", taskId: openingLead.id }) : undefined;
     const session = await this.wrap(() => this.runtime.startSession({ ...owner, profileId: input.profileId, workspace, cwd, ...(input.text && !deferredFirst ? { text: input.text } : {}), options, resumeFrom, commitResume, firstMessagePurpose, beforeDispatch: check, confirmedEarly })).catch((error: unknown) => {
       stopTiming?.();
       throw error;
     });
-    if (deferredFirst && firstMessagePurpose) await this.f.sessions.sendMessage(session.id, input.text ?? "", images, [], { ...(personalLead ? { fromPerson: true } : {}), purpose: firstMessagePurpose, beforeDispatch: check, confirmedEarly });
+    if (deferredFirst && firstMessagePurpose) await this.f.sessions.sendMessage(session.id, input.text ?? "", images, [], { ...(personalFirst ? { fromPerson: true } : {}), purpose: firstMessagePurpose, beforeDispatch: check, confirmedEarly });
     // The owner's updatedAt moves with its sessions so the board can sort by activity.
     if (session.taskId) this.publish({ type: "task.upserted", task: this.store.updateTask(session.taskId, {}) });
     else if (owner.topicId) this.publish({ type: "topic.upserted", topic: this.store.updateTopic(owner.topicId, {}) });

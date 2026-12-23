@@ -50,6 +50,7 @@ async function expectVisibleManagement(page: Page, canvas: CanvasDoc, root: Task
 
 test("an MCP request upgrades the original Codex conversation and initializes both management lines", async () => {
   const original = "原执行线程独有的上下文 ACORN-392761。";
+  const evidence = "这轮交叉检查的主控就交给你了";
   let inheritedContext = false;
   let oldToolBefore = false;
   let oldToolAfter: boolean | undefined;
@@ -57,8 +58,23 @@ test("an MCP request upgrades the original Codex conversation and initializes bo
   const testRoot = mkdtempSync(join(tmpdir(), "amo-studio-e2e-lead-"));
   const codexHome = join(testRoot, "readonly-codex-home");
   mkdirSync(codexHome);
-  writeFileSync(join(codexHome, "config.toml"), '[features]\nplugins = false\n[windows]\nsandbox = "unelevated"\n');
+  const fixture = join(testRoot, "legacy-fixture.cjs");
+  writeFileSync(fixture, [
+    'require("node:readline").createInterface({input:process.stdin}).on("line", line => {',
+    '  const req = JSON.parse(line); if (req.id === undefined) return;',
+    '  if (!["initialize", "tools/list", "tools/call"].includes(req.method)) return process.stdout.write(JSON.stringify({jsonrpc:"2.0",id:req.id,error:{code:-32601,message:"Method not found"}}) + "\\n");',
+    '  const result = req.method === "initialize" ? {protocolVersion:req.params.protocolVersion,serverInfo:{name:"legacy-fixture",version:"1"},capabilities:{tools:{}}}',
+    '    : req.method === "tools/list" ? {tools:[{name:"old_write_tool",description:"Fixture tool",inputSchema:{type:"object",properties:{}}}]} : {content:[]};',
+    '  process.stdout.write(JSON.stringify({jsonrpc:"2.0",id:req.id,result}) + "\\n");',
+    '});',
+  ].join("\n"));
+  // Register the test server before the app-server starts, including when Studio prewarms it.
+  writeFileSync(join(codexHome, "config.toml"), [
+    "[features]", "plugins = false", "[windows]", 'sandbox = "unelevated"',
+    "[mcp_servers.legacy-fixture]", "command = " + JSON.stringify(process.execPath), "args = " + JSON.stringify([fixture]),
+  ].join("\n"));
   studio = await launchStudio({ root: testRoot, env: { AMO_STUDIO_TEST_CODEX_HOME: codexHome }, mockScript: (request) => {
+    if (request.lastUserText.endsWith(evidence)) return defaultScript({ ...request, lastUserText: `[[mcp: task_set_lead ${JSON.stringify(promote)}]]` });
     if (request.lastUserText === original) oldToolBefore ||= request.tools.some((name) => name.includes("old_write_tool"));
     if (request.lastUserText.includes("本任务已升级为主控")) {
       inheritedContext ||= !request.lastUserText.includes(original) && JSON.stringify(request.body.input).includes(original);
@@ -70,20 +86,10 @@ test("an MCP request upgrades the original Codex conversation and initializes bo
     return defaultScript(request);
   } });
   const { page, app } = studio;
-  const fixture = join(studio.root, "legacy-fixture.cjs");
-  writeFileSync(fixture, [
-    'require("node:readline").createInterface({input:process.stdin}).on("line", line => {',
-    '  const req = JSON.parse(line); if (req.id === undefined) return;',
-    '  const result = req.method === "initialize" ? {protocolVersion:req.params.protocolVersion,serverInfo:{name:"legacy-fixture",version:"1"},capabilities:{tools:{}}}',
-    '    : req.method === "tools/list" ? {tools:[{name:"old_write_tool",description:"Fixture tool",inputSchema:{type:"object",properties:{}}}]} : {content:[]};',
-    '  process.stdout.write(JSON.stringify({jsonrpc:"2.0",id:req.id,result}) + "\\n");',
-    '});',
-  ].join("\n"));
-  await studio.api("POST", "/api/mcp/servers", { name: "legacy-fixture", on: true, spec: { type: "stdio", command: process.execPath, args: [fixture] } });
   const folder = studio.workspace("lead-initialization");
   const ws = await studio.api<Workspace>("POST", "/api/workspaces", { path: folder });
   const topicTitle = "DarkEvil-Story分支交叉检查：定位缺陷并交付合并风险报告";
-  const promote = { summary: "组织两名执行者交叉检查 DarkEvil-Story 分支，定位代码和资源缺陷，交付合并风险报告。", topicTitle };
+  const promote = { summary: "组织两名执行者交叉检查 DarkEvil-Story 分支，定位代码和资源缺陷，交付合并风险报告。", topicTitle, evidence };
   const root = await studio.api<{ task: Task; session: Session }>("POST", "/api/tasks", {
     title: "DarkEvil-Story 分支交叉检查",
     workspaceId: ws.id,
@@ -99,7 +105,7 @@ test("an MCP request upgrades the original Codex conversation and initializes bo
   if (await expand.isVisible()) await expand.click();
   await expect(page.getByTestId("sidebar-environment")).toBeVisible();
   await expect(page.getByTestId("sidebar-lead")).toHaveCount(0);
-  await studio.api("POST", `/api/sessions/${root.session.id}/messages`, { text: `[[mcp: task_set_lead ${JSON.stringify(promote)}]]` });
+  await studio.api("POST", `/api/sessions/${root.session.id}/messages`, { text: "保留原基线，" + evidence });
   await expect.poll(async () => (await state()).tasks.find((t) => t.id === root.task.id), { timeout: 60_000 }).toMatchObject({ lead: true, leadMode: "local", topicId: expect.any(String) });
   const promoted = await state();
   const leadTask = promoted.tasks.find((t) => t.id === root.task.id)!;
@@ -142,7 +148,7 @@ test("an MCP request upgrades the original Codex conversation and initializes bo
   // Exercise the actual renderer: management lines are derived from ownership and need both task-card endpoints.
   await page.getByRole("button", { name: "在专题画布定位", exact: true }).click();
   await expect(page.getByTestId("canvas-card")).toHaveCount(3);
-  await page.getByRole("button", { name: "全部", exact: true }).click();
+  await page.getByTestId("canvas-viewport").getByRole("button", { name: "全部", exact: true }).click();
   await expect(page.getByTestId("canvas-management-line")).toHaveCount(2);
   await expect(page.getByTestId("canvas-edge")).toHaveCount(0);
   await expectVisibleManagement(page, canvas, leadTask, workers);
@@ -155,17 +161,76 @@ test("an MCP request upgrades the original Codex conversation and initializes bo
 });
 
 test("an already read-only Codex conversation can still prove it reloaded before becoming lead", async () => {
-  studio = await launchStudio();
+  const evidence = "你开一个主控吧";
+  studio = await launchStudio({ mockScript: request => request.lastUserText.endsWith(evidence)
+    ? defaultScript({ ...request, lastUserText: `[[mcp: task_set_lead ${JSON.stringify({ evidence, summary: "协调既有只读调研的后续工作" })}]]` }) : defaultScript(request) });
   const ws = await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("already-read-only") });
   const { task, session } = await studio.api<{ task: Task; session: Session }>("POST", "/api/tasks", {
     title: "只读交接验证", workspaceId: ws.id,
-    firstSession: { profileId: "codex-mock", options: { permission: "read-only" }, text: "[[mcp: task_set_lead {\"summary\":\"协调既有只读调研的后续工作\"}]]" },
+    firstSession: { profileId: "codex-mock", options: { permission: "read-only" }, text: "这轮要跑三组实测，" + evidence },
   });
   const state = () => studio!.api<StateSnapshot>("GET", "/api/state");
   await expect.poll(async () => (await state()).tasks.find((item) => item.id === task.id)?.leadMode, { timeout: 20_000 }).toBe("local");
   expect((await state()).sessions.filter((item) => item.taskId === task.id)).toEqual([
     expect.objectContaining({ id: session.id, runtimeRef: session.runtimeRef, archivedAt: null, options: expect.objectContaining({ permission: "read-only" }) }),
   ]);
+});
+
+test("a person can decline an ambiguous request, confirm a different one and undo in the task menu", async () => {
+  const messages = ["要不要转为主控？", "你来统筹这轮测试和验收"];
+  let workerResumed = false;
+  studio = await launchStudio({ mockScript: request => {
+    if (request.lastUserText.includes("接着执行测试")) workerResumed = true;
+    const evidence = messages.find(text => request.lastUserText.endsWith(text));
+    return evidence ? defaultScript({ ...request, lastUserText: `[[mcp: task_set_lead ${JSON.stringify({ evidence, summary: "协调测试和验收", confirm: true })}]]` }) : defaultScript(request);
+  } });
+  const { page, app } = studio;
+  const ws = await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("lead-change") });
+  const { task, session } = await studio.api<{ task: Task; session: Session }>("POST", "/api/tasks", {
+    title: "应用回归测试", workspaceId: ws.id, firstSession: { profileId: "codex-mock", text: "先核对测试范围", options: { permission: "workspace-write" } },
+  });
+  const state = () => studio!.api<StateSnapshot>("GET", "/api/state");
+  const current = async () => (await state()).tasks.find(item => item.id === task.id)!;
+  const idle = () => expect.poll(async () => (await state()).sessions.find(item => item.id === session.id)?.status, { timeout: 20000 }).toBe("idle");
+  await idle();
+  await page.getByTestId("task-card").filter({ hasText: task.title }).click();
+  const card = page.getByTestId("lead-change");
+  for (const [i, text] of messages.entries()) {
+    await studio.api("POST", `/api/sessions/${session.id}/messages`, { text });
+    await expect(card.locator("q")).toHaveText(text, { timeout: 15000 });
+    await expect(card.getByRole("button")).toHaveText(["保持执行", "转为主控"]);
+    await expect(card.locator("strong")).toHaveText("将当前任务转为只读主控？");
+    expect((await current()).lead).toBeFalsy();
+    await idle();
+    if (i === 1) {
+      await page.reload();
+      if (!await card.isVisible()) {
+        const row = page.getByTestId("task-card").filter({ hasText: task.title });
+        await expect(row.or(card).first()).toBeVisible();
+        if (!await card.isVisible()) await row.click();
+      }
+      await expect(card.locator("q")).toHaveText(text);
+    }
+    await page.evaluate(theme => document.documentElement.setAttribute("data-theme", theme), i ? "light" : "dark");
+    await screenshot(app, "studio", i ? "lead-change-confirm" : "lead-change-decline", page);
+    await card.getByRole("button", { name: i ? "转为主控" : "保持执行" }).click();
+    await expect(card).toHaveCount(0, { timeout: 20000 });
+    if (!i) expect((await current()).lead).toBeFalsy();
+  }
+  await expect.poll(async () => (await current()).leadChange?.state, { timeout: 20000 }).toBe("done");
+  await idle();
+  const expand = page.getByTestId("sidebar-expand");
+  if (await expand.isVisible()) await expand.click();
+  await page.getByTestId("task-more").click();
+  await expect(page.getByTestId("undo-lead")).toBeVisible();
+  await screenshot(app, "studio", "lead-change-undo", page);
+  await page.evaluate(() => { window.confirm = message => !!message?.includes("恢复原执行会话"); });
+  await page.getByTestId("undo-lead").click();
+  await expect.poll(async () => (await current()).lead).toBeFalsy();
+  await studio.api("POST", `/api/sessions/${session.id}/messages`, { text: "接着执行测试" });
+  await expect.poll(() => workerResumed).toBe(true);
+  await idle();
+  expect((await state()).sessions.find(item => item.id === session.id)).toMatchObject({ runtimeRef: session.runtimeRef, options: { permission: "workspace-write" } });
 });
 
 test("splitting from an existing unplaced lead repairs endpoints without renaming the user's topic", async () => {
@@ -202,7 +267,7 @@ test("splitting from an existing unplaced lead repairs endpoints without renamin
   expect(canvas.links ?? []).toEqual([]);
   await page.getByRole("button", { name: "画布", exact: true }).click();
   await expect(page.getByTestId("canvas-card")).toHaveCount(3);
-  await page.getByRole("button", { name: "全部", exact: true }).click();
+  await page.getByTestId("canvas-viewport").getByRole("button", { name: "全部", exact: true }).click();
   await expect(page.getByTestId("canvas-management-line")).toHaveCount(2);
   await expect(page.getByTestId("canvas-edge")).toHaveCount(0);
   await expectVisibleManagement(page, canvas, root.task, workers);

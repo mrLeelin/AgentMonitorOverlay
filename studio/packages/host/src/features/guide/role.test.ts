@@ -133,6 +133,18 @@ describe("role card (2026-10-17)", () => {
     expect(SHARED_UNITY_WORKER_INSTRUCTION).not.toContain("备份还原");
   });
 
+  it("allows a direct lead request with context in new and retained execution threads", async () => {
+    const session = await start(task.id);
+    expect(roleCard(service, session.id)).toContain("你开一个主控吧");
+    expect(guideText("tasks")).toContain("你开一个主控吧");
+    const key = "role-stamp:" + session.id;
+    const old = JSON.parse(store.getKv(key)!.value);
+    delete old.leadRequest;
+    store.setKv(key, JSON.stringify(old));
+    expect(splitRoleUpdate(await send(session, "继续")).update).toContain("无需单独发送");
+    expect(splitRoleUpdate(await send(session, "下一步")).update).toBeNull();
+  });
+
   it("delivers isolation to a retained plain-project thread once, after a successful send", async () => {
     const session = await start(task.id);
     const key = "role-stamp:" + session.id;

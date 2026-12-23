@@ -3,6 +3,7 @@ import type { HostService } from "../../service.js";
 
 export function botLeadsRoutes(host: HostService): Route[] {
   return [
+    route("POST /api/tasks/:id/lead-change", ({ params, body }) => host.botLeads.changeLocalLead(params.id, body)),
     route("GET /api/bot-leads/legacy-issues", () => host.botLeads.legacyIssues()),
     route("POST /api/bot-leads/appointments", ({ body }) => host.botLeads.appointFromUi(body)),
     // Bot 开专题提案 (Bot 持卡 step 7): agreeing appoints a lead, so it lives with the appointments.

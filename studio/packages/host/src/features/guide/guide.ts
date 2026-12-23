@@ -1,5 +1,6 @@
 // AMO Studio's full usage for agents (stage 16): amo_guide returns one section, or the overview with the list.
 import { NAMED_DELEGATION, NO_MODEL_PROCESS } from "../../core/role.js";
+import { LEAD_REQUEST_GUIDANCE } from "../../core/lead-request.js";
 import { TEST_DATA_GUIDANCE, TEST_REVIEW_GUIDANCE } from "../../core/test-isolation.js";
 
 export const GUIDE_SECTIONS = ["overview", "tasks", "topics", "canvas", "collab", "lead", "files"] as const;
@@ -35,7 +36,7 @@ const GUIDE: Record<GuideSection, string> = {
   tasks: `# 任务
 
 - board_list：看板上的任务（可按项目、专题、状态筛选）。task_get：一个任务的详情（说明、依赖、分组、进度、会话）。
-- task_set_lead：只有用户本人单独发送「升级主控」等明确指令时，执行任务的根主会话才可升级。开子对话分工、验收用 session_start。升级时，填写交接摘要，可为没有专题的任务指定专题名。调用后结束当前轮。Codex 验证原线程切为只读后继续同一对话。其他支持的渠道沿用原模型配置启动只读主控会话。
+- task_set_lead：${LEAD_REQUEST_GUIDANCE}开子对话分工、验收用 session_start。升级时，填写交接摘要，可为没有专题的任务指定专题名。调用后结束当前轮。Codex 验证原线程切为只读后继续同一对话。其他支持的渠道沿用原模型配置启动只读主控会话。
 - task_describe：写任务说明（自己的任务，或管理范围内的任务）。说明显示在画布卡片和任务页上，几行讲清楚要做什么、目标和范围。
 - task_update：改任务标题、看板状态（column），或移动到其他专题（topicId，null 移出专题）。主控只能直接管理自身与下辖任务；专题会话可管理本专题任务。执行会话只能管理自己的任务，操作要人批准。不执行任务、不改权限或本地文件。
 - task_management：读取直属与完整下辖树，含去重后的直属主控数和下辖执行数。task_manager_set：设置、转交或解除直属主控（managerTaskId: null）。主控只能将下辖任务转交给自身或下辖主控；首次分配、跨范围转交由用户或专题会话处理。旧任务未分配就保持未分配。同专题、画布位置、普通线和协作都不授予管理权。

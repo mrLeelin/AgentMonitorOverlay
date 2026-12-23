@@ -6,6 +6,7 @@ import { botWorkLoads, independentBotReview, inTurn, isCommon, readOnlyBotPermis
 import { appointmentRequired, assertManagementSession, assertDistinctLeadChain, hasLeadAppointment, isLocalLeadSession, leadBotUnavailable, leadScopeIssue } from "../../core/bot-lead-access.js";
 import { forEachDispatch } from "../../core/dispatch-queue.js";
 import { Feature } from "../../core/feature.js";
+import { leadRequestMessage } from "../../core/lead-request.js";
 import { applyModelPrefs, fillDefaults, readModelPrefs } from "../../core/model-prefs.js";
 import { HostError, boundedText, handoffReference, textPreview } from "../../core/shared.js";
 import type { SessionRuntimeApi } from "../../runtime/runtime.js";
@@ -157,6 +158,15 @@ export class BotLeadsFeature extends Feature<"bots" | "canvases" | "sessions" | 
   }
 
   projectTask(task: Task, term = this.currentTerm(task.id), upgrade = this.records.pendingUpgrade(task.id), promotion = this.f.tasks.leadPromotion.status(task.id)): Task {
+    if (promotion?.local && !term && !upgrade && !task.archivedAt && !task.remote) {
+      const { state, local, sourceSessionId } = promotion;
+      const id = local.messageId;
+      if (!task.lead && (state === "confirming" || state === "pending")) {
+        task = { ...task, leadChange: { id, sessionId: sourceSessionId, state, evidence: local.proof?.excerpt ?? local.proof?.evidence } };
+      } else if (task.leadMode === "local" && local.previous && (state === "done" || state === "failed")) {
+        task = { ...task, leadChange: { id, sessionId: promotion.sessionId ?? sourceSessionId, state: "done" } };
+      }
+    }
     const policy = this.f.tasks.deliveryMode(task, term);
     const latest = policy && (task.column === "review" || task.column === "done") ? this.f.tasks.latestDelivery(task.id) : undefined;
     if (policy) {
@@ -191,7 +201,7 @@ export class BotLeadsFeature extends Feature<"bots" | "canvases" | "sessions" | 
     return { receipt: entry.receipt, ...(delivery ? { delivery: this.deliveryState(delivery) } : {}) };
   }
 
-  requestUpgrade(sessionId: Id, rawSummary: unknown, rawTopicTitle?: unknown, rawRoutingGroup?: unknown) {
+  requestUpgrade(sessionId: Id, rawSummary: unknown, rawTopicTitle?: unknown, rawRoutingGroup?: unknown, proof?: LocalPromotion["local"]["proof"]) {
     const source = this.requireSession(sessionId);
     if (!source.taskId || source.kind !== "main" || source.parentId || source.archivedAt || source.writer !== "workbench") {
       throw new HostError("bad_request", "请从任务当前的工作台主会话提交主控升级申请。");
@@ -202,7 +212,14 @@ export class BotLeadsFeature extends Feature<"bots" | "canvases" | "sessions" | 
     const reply = { taskId: task.id, state: "pending", message: source.runtime === "codex"
       ? "已登记主控升级。请完成当前回合，Host 验证原 Codex 线程已切为只读后，会在同一会话接续。"
       : "已登记主控升级。请完成当前回合，Host 会在原工作安定后启动只读主控会话。" };
-    if (this.f.tasks.leadPromotion.pendingLocal(task.id)) return reply;
+    const confirmation = { taskId: task.id, state: "confirming", message: "已在任务页请求本人确认。当前仍为执行，请结束本轮，不要重复申请。" };
+    const prior = this.f.tasks.leadPromotion.status(task.id);
+    if (prior?.local && (this.f.tasks.leadPromotion.pendingLocal(task.id) || (proof && prior.local.proof?.itemId === proof.itemId))) {
+      if (prior.sourceSessionId !== sessionId || prior.local.proof?.itemId !== proof?.itemId) throw new HostError("conflict", "已有另一条主控交接申请，请先处理。");
+      if (prior.state === "confirming") return confirmation;
+      if (prior.state === "cancelled") throw new HostError("conflict", "本人已取消本次升级，请勿重复申请。");
+      if (prior.state !== "failed") return reply;
+    }
     this.assertLocalUpgradeProfile(source);
     const summary = boundedText(rawSummary, "交接摘要", 20_000);
     const topicTitle = this.f.topics.leadTopicTitle(task.id, rawTopicTitle);
@@ -215,15 +232,101 @@ export class BotLeadsFeature extends Feature<"bots" | "canvases" | "sessions" | 
       throw new HostError("bad_request", names ? `未找到派工组「${rawRoutingGroup.trim()}」，可选：${names}` : `未找到派工组「${rawRoutingGroup.trim()}」`);
     }
     const chosenGroupId = explicitGroup?.id ?? task.routingGroupId ?? routingConfig.defaultGroupId ?? null;
-    const request: LocalPromotion = { taskId: task.id, sourceSessionId: source.id, summary, ...(topicTitle ? { topicTitle } : {}), oldSessionIds: [], state: "pending",
-      local: { workspaceId: task.workspaceId, topicId: task.topicId, managerTaskId: task.managerTaskId ?? null, messageId: newId("lead-handoff") } };
+    const request: LocalPromotion = { taskId: task.id, sourceSessionId: source.id, summary, ...(topicTitle ? { topicTitle } : {}), oldSessionIds: [], state: proof?.confirm ? "confirming" : "pending",
+      local: { workspaceId: task.workspaceId, topicId: task.topicId, managerTaskId: task.managerTaskId ?? null, messageId: newId("lead-handoff"), proof, routingGroupId: chosenGroupId } };
     this.host.transaction(() => {
-      if (chosenGroupId && chosenGroupId !== task.routingGroupId) this.store.updateTask(task.id, { routingGroupId: chosenGroupId });
       this.f.tasks.leadPromotion.save(request);
-      this.localUpgradeNotice(source.id, reply.message);
+      this.publish({ type: "task.upserted", task });
+      this.localUpgradeNotice(source.id, proof?.confirm ? "请在任务页确认是否将本任务转为只读主控。" : reply.message);
     });
+    if (proof?.confirm) return confirmation;
     this.schedule();
     return reply;
+  }
+
+  private checkLocalRequest(entry: LocalPromotion): void {
+    const source = this.requireSession(entry.sourceSessionId);
+    const proof = entry.local.proof;
+    if (source.taskId !== entry.taskId || source.kind !== "main" || source.parentId || source.archivedAt || source.writer !== "workbench" ||
+        source.workspaceId !== entry.local.workspaceId || this.records.pendingUpgrade(entry.taskId)) {
+      throw new HostError("conflict", "原执行会话或任务归属已变化，请重新申请。");
+    }
+    if (proof) {
+      const current = leadRequestMessage(this.store, source.id);
+      if (current.id !== proof.itemId || !current.text.includes(proof.evidence)) throw new HostError("conflict", "已有新消息，原升级申请已失效。");
+    }
+  }
+
+  changeLocalLead(taskId: Id, body: unknown) {
+    const entry = this.f.tasks.leadPromotion.status(taskId);
+    if (!body || typeof body !== "object" || !("id" in body) || !("action" in body) || !entry?.local || entry.local.messageId !== body.id) {
+      throw new HostError("conflict", "主控升级记录已变化，请刷新任务。");
+    }
+    const task = this.requireTask(taskId);
+    const local = { ...entry, local: entry.local };
+    const sessionId = entry.sourceSessionId;
+    if (body.action === "undo" && (entry.state === "done" || entry.state === "failed")) {
+      this.undoLocalLead(task, local);
+      return { sessionId };
+    }
+    if (body.action === "cancel" && (entry.state === "confirming" || entry.state === "pending")) {
+      this.f.tasks.leadPromotion.save({ ...entry, state: "cancelled" });
+      this.publish({ type: "task.upserted", task });
+      this.localUpgradeNotice(sessionId, "已取消升级，继续以执行身份工作。");
+      return { sessionId };
+    }
+    if (body.action !== "confirm" || entry.state !== "confirming" || !entry.local.proof) throw new HostError("conflict", "该申请已处理或正在交接。");
+    this.checkUpgrade(task, entry.topicTitle, true);
+    this.checkHandoffScope(task, entry.local);
+    this.checkLocalRequest(local);
+    this.assertLocalUpgradeProfile(this.requireSession(sessionId));
+    this.f.tasks.leadPromotion.save({ ...entry, state: "pending" });
+    this.publish({ type: "task.upserted", task });
+    this.localUpgradeNotice(sessionId, "已确认升级，等待当前工作结束。");
+    this.schedule();
+    return { sessionId };
+  }
+
+  private undoLocalLead(task: Task, entry: LocalPromotion): void {
+    const previous = entry.local.previous;
+    this.assertScope(task);
+    this.checkHandoffScope(task, entry.local);
+    if (!previous || !task.lead || task.leadMode !== "local" || this.currentTerm(task.id) || this.records.pendingUpgrade(task.id) ||
+        task.column === "review" || task.column === "done") throw new HostError("conflict", "当前主控已变更或进入交付流程，不能撤销这次升级。");
+    if (this.store.listTasks().some(child => child.managerTaskId === task.id) ||
+        this.store.listTaskPlans().some(plan => plan.fromTaskId === task.id && plan.state === "open")) {
+      throw new HostError("conflict", "请先转交下级任务并处理待确认的派工，再撤销升级。");
+    }
+    if (this.f.tasks.hasStartingSession(task.id) || this.blockers(task.id).length) {
+      throw new HostError("conflict", "请等主控空闲，处理待发消息、审批或后台命令后再撤销。");
+    }
+    const source = this.requireSession(entry.sourceSessionId);
+    const retained = entry.sessionId === source.id;
+    const archivedIds = new Set(entry.oldSessionIds);
+    const sessions = this.store.listSessions({ taskId: task.id });
+    if (source.taskId !== task.id || source.runtimeRef !== previous.runtimeRef || source.workspaceId !== task.workspaceId ||
+        (retained ? source.archivedAt || source.writer !== "workbench" || this.store.getKv(CODEX_PROMOTED_THREAD_PREFIX + source.id)?.value !== source.runtimeRef
+          : !archivedIds.has(source.id)) ||
+        entry.oldSessionIds.some(id => !sessions.some(s => s.id === id && s.archivedAt && s.writer === "archived")) ||
+        sessions.some(s => !s.archivedAt && s.id !== entry.sessionId)) {
+      throw new HostError("conflict", "交接后的会话或归属已变化，无法安全恢复原会话。");
+    }
+    const archived = this.host.transaction(() => {
+      const archived = !retained && entry.sessionId ? this.store.archiveSubtree(entry.sessionId) : [];
+      const restored = this.store.restoreSessions(archivedIds);
+      if (retained) {
+        // 保留原地升级标记，Codex 下次发送前据此强制重新加载执行权限和工具。
+        restored.push(this.store.updateSession(source.id, { options: { ...source.options, permission: previous.permission } }));
+      }
+      const routingGroupId = (task.routingGroupId ?? null) === entry.local.routingGroupId ? previous.routingGroupId : task.routingGroupId;
+      const updated = this.store.updateTask(task.id, { lead: false, routingGroupId });
+      this.f.tasks.leadPromotion.save({ ...entry, state: "cancelled" });
+      this.publish({ type: "task.upserted", task: updated });
+      for (const session of [...archived, ...restored]) this.publish({ type: "session.upserted", session });
+      this.localUpgradeNotice(source.id, "已撤销主控升级，恢复原执行会话。专题和交接记录已保留。");
+      return archived;
+    });
+    if (archived.length) void this.runtime.finishArchive?.(archived).catch((error: unknown) => this.log(`undo lead archive: ${String(error)}`));
   }
 
   async appointFromUi(raw: unknown): Promise<BotLeadOperationReceipt> {
@@ -437,6 +540,13 @@ export class BotLeadsFeature extends Feature<"bots" | "canvases" | "sessions" | 
       else if (event.type === "session.upserted") this.scheduleForSession(event.session);
       else if ((event.type === "item.appended" || event.type === "item.updated") && ["user", "approval", "question", "background", "turn"].includes(event.item.type)) {
         const session = this.store.getSession(event.item.sessionId);
+        if (session?.taskId && event.item.type === "user" && event.type === "item.appended") {
+          const entry = this.f.tasks.leadPromotion.status(session.taskId);
+          if (entry?.state === "confirming" && entry.sourceSessionId === session.id && entry.local?.proof && entry.local.proof.itemId !== event.item.id) {
+            this.f.tasks.leadPromotion.save({ ...entry, state: "cancelled" });
+            this.publish({ type: "task.upserted", task: this.requireTask(session.taskId) });
+          }
+        }
         if (session) this.scheduleForSession(session);
       }
     });
@@ -559,6 +669,7 @@ export class BotLeadsFeature extends Feature<"bots" | "canvases" | "sessions" | 
         if (current?.local.messageId !== entry.local.messageId) return;
         const reason = error instanceof Error ? error.message : String(error);
         this.f.tasks.leadPromotion.save({ ...current, state: "failed", error: reason });
+        this.publish({ type: "task.upserted", task: this.requireTask(entry.taskId) });
         this.localUpgradeNotice(entry.sourceSessionId, `主控升级未完成：${reason}`, "warning");
       }
     });
@@ -594,11 +705,13 @@ export class BotLeadsFeature extends Feature<"bots" | "canvases" | "sessions" | 
   }
 
   private async advanceLocalUpgrade(entry: LocalPromotion): Promise<void> {
+    if (this.f.tasks.leadPromotion.pendingLocal(entry.taskId)?.local.messageId !== entry.local.messageId) return;
     const task = this.requireTask(entry.taskId);
     const source = this.requireSession(entry.sourceSessionId);
     this.checkHandoffScope(task, entry.local);
     this.assertLocalUpgradeProfile(source);
     if (entry.state === "pending" || entry.state === "switching") {
+      this.checkLocalRequest(entry);
       this.checkUpgrade(task, entry.topicTitle, true);
       const [turn] = this.store.findItems(source.id, "turn", {}, { newest: true, limit: 1 });
       if (source.archivedAt || this.f.sessions.inbox.isPaused(source.id) || source.status === "interrupted" || source.status === "error" ||
@@ -632,6 +745,7 @@ export class BotLeadsFeature extends Feature<"bots" | "canvases" | "sessions" | 
     const message = this.store.getItem(entry.local.messageId);
     if (message?.type === "user" && message.delivery === "unsent") throw new HostError("conflict", "主控会话已就绪，交接消息可在该会话中重发。");
     this.f.tasks.leadPromotion.save({ ...entry, sessionId: target.id, state: "done" });
+    this.publish({ type: "task.upserted", task: this.requireTask(task.id) });
     this.localUpgradeNotice(source.id, `已升级为主控，只读主控会话：${target.id}。`);
   }
 
@@ -644,6 +758,7 @@ export class BotLeadsFeature extends Feature<"bots" | "canvases" | "sessions" | 
       const current = this.requireSession(source.id);
       this.checkUpgrade(task, entry.topicTitle, true);
       this.checkHandoffScope(task, entry.local);
+      this.checkLocalRequest(entry);
       this.assertLocalUpgradeProfile(current);
       if (current.taskId !== task.id || current.profileId !== source.profileId || current.workspaceId !== task.workspaceId || current.runtimeRef !== source.runtimeRef || current.archivedAt ||
           current.writer !== "workbench" || this.f.sessions.inbox.isPaused(source.id) || this.f.tasks.hasStartingSession(task.id) || this.blockers(task.id).length) {
@@ -664,7 +779,9 @@ export class BotLeadsFeature extends Feature<"bots" | "canvases" | "sessions" | 
       const topic = this.f.topics.ensureLeadTopic(task.id, entry.topicTitle);
       const archived = sessions.filter((session) => session.id !== retained?.id && (!session.parentId || session.parentId === retained?.id))
         .flatMap((session) => this.store.archiveSubtree(session.id));
-      const updated = this.store.updateTask(task.id, { lead: true, leadMode: "local" });
+      const source = this.requireSession(entry.sourceSessionId);
+      const previous = { permission: source.options.permission, routingGroupId: task.routingGroupId ?? null, runtimeRef: source.runtimeRef };
+      const updated = this.store.updateTask(task.id, { lead: true, leadMode: "local", routingGroupId: entry.local.routingGroupId ?? task.routingGroupId });
       this.f.canvases.ensureManagementCards(task.id);
       if (retained?.runtimeRef) {
         const session = this.store.updateSession(retained.id, { options: { ...retained.options, permission: "read-only" } });
@@ -673,7 +790,7 @@ export class BotLeadsFeature extends Feature<"bots" | "canvases" | "sessions" | 
         this.publish({ type: "session.upserted", session });
       }
       const next: LocalPromotion = { ...entry, state: "starting", ...(retained ? { sessionId: retained.id } : {}), oldSessionIds: archived.map((session) => session.id),
-        local: { ...entry.local, topicId: topic.id, handoff } };
+        local: { ...entry.local, topicId: topic.id, handoff, previous } };
       this.f.tasks.leadPromotion.save(next);
       for (const session of archived) this.publish({ type: "session.upserted", session });
       this.publish({ type: "task.upserted", task: updated });

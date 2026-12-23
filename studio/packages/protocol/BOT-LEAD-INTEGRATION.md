@@ -44,7 +44,8 @@ Host 接线归阶段一派工任务的 `SharedContextFeature` 投影与受影响
 |---|---|---|
 | POST `/api/tasks` | 本机 Host 用户凭据 | `tasks/routes.ts → TasksFeature.createTask → createTaskRecord`。UI 新建、QuickStart、草稿及画布新建共用 `submitDraft`。第二阶段在创建与副作用前统一任命门禁。 |
 | PATCH `/api/tasks/:id` | 本机 Host 用户凭据 | `tasks/routes.ts → TasksFeature.patchTask → updateTask`。任务页设置或取消主控。第二阶段收口提升、撤销和变更管理关系。 |
-| MCP `task_set_lead` | 自己的有效本地普通任务根主会话，工作台持有写权 | `tasks/mcp.ts → BotLeadsFeature.requestUpgrade → TaskLeadPromotion.save`。保存交接并排队。Codex 原线程安定后重新订阅并验证只读配置，保留同一会话。其他渠道归档执行会话后启动同模型的只读本地主控。 |
+| MCP `task_set_lead` | 自己的有效本地普通任务根主会话，工作台持有写权 | 模型根据上下文判断，`evidence` 必须逐字来自本人最新送达的消息。传 `confirm: true` 或命中歧义提示时返回 `confirming`，等待工作台确认。只有 `pending` 才开始交接。Codex 在原线程核验只读配置，其他渠道归档执行会话后启动同模型的只读本地主控。 |
+| 工作台 `POST /api/tasks/:id/lead-change` | 使用 `Task.leadChange.id` 和 `action`，不向模型提供操作工具 | `confirm` 会复核来源和消息，`cancel` 可取消待确认或待交接的升级。升级后在任务菜单中点「撤销主控升级」执行 `undo`，保留专题，恢复原会话和权限。先处理下级归属、待确认派工、运行中的工作和交付。 |
 | MCP `task_plan_propose` | 当前主控自动采用，专题会话提案由人确认 | `taskplans/mcp.ts → TaskPlansFeature.propose → accept → createTaskRecord`。第二阶段把 `lead:true` 项与 Bot 任命同事务写入。 |
 | POST `/api/task-plans/:id/accept` | 本机 Host 用户凭据 | `TaskPlansFeature.accept` 会消费分工项或接受编辑的 lead，`ui/src/taskplans/TaskPlans.tsx` 的 `PlanDialog` 原样带回旧 lead。第二阶段包括已排队提案。 |
 

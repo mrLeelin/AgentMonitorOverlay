@@ -132,6 +132,8 @@ export interface Task {
   routingGroupId?: Id | null;
   /** Optional projection in Host snapshots. The task still owns its topic and management relations. */
   botLead?: BotLeadTaskState;
+  /** Workbench-only actions for an upgrade of this execution task. */
+  leadChange?: { id: Id; sessionId: Id; state: "confirming" | "pending" | "done"; evidence?: string };
   /** On local live task snapshots and upserts. Null means no cue; omission means the projection is unavailable. */
   contextHint?: TaskContextHint | null;
   /** Single direct manager, explicitly assigned; absent/null on tasks created before management was introduced. */

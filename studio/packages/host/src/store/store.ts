@@ -479,17 +479,21 @@ export class Store extends DocumentStore {
     return this.transaction(() => {
       const root = this.getSession(rootId);
       if (!root) throw new Error(`session ${rootId} not found`);
-      const ids = collectSubtreeIds(this.ownerSessions(root), rootId);
-      const at = this.timestamp();
-      const changed: Session[] = [];
-      for (const id of ids) {
-        const s = this.getSession(id)!;
-        if (!s.archivedAt) continue;
-        this.db.prepare("UPDATE sessions SET archived_at = NULL, writer = 'workbench', updated_at = ? WHERE id = ?").run(at, id);
-        changed.push({ ...s, archivedAt: null, writer: "workbench", updatedAt: at });
-      }
-      return changed;
+      return this.restoreSessions(collectSubtreeIds(this.ownerSessions(root), rootId));
     });
+  }
+
+  /** A role change must not reopen branches archived before the handoff. */
+  restoreSessions(ids: Iterable<Id>): Session[] {
+    const at = this.timestamp();
+    const changed: Session[] = [];
+    for (const id of ids) {
+      const s = this.getSession(id)!;
+      if (!s.archivedAt) continue;
+      this.db.prepare("UPDATE sessions SET archived_at = NULL, writer = 'workbench', updated_at = ? WHERE id = ?").run(at, id);
+      changed.push({ ...s, archivedAt: null, writer: "workbench", updatedAt: at });
+    }
+    return changed;
   }
 
   // Permanent deletion (数据管理, 2026-10-14)

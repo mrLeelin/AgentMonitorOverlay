@@ -129,6 +129,7 @@ export interface TaskHolderSwitchInput { operationId: Id; botId: Id | null; reas
 export interface TaskHolderView { taskId: Id; holderBot?: TaskHolderBot; generation: number; switch?: TaskHolderSwitch; blockers: BotLeadHandoffBlocker[] }
 
 export interface BotLeadRoutes {
+  "POST /api/tasks/:id/lead-change": { req: { id: Id; action: "confirm" | "cancel" | "undo" }; res: { sessionId: Id } };
   "GET /api/tasks/:id/holder": { req: void; res: TaskHolderView };
   "POST /api/tasks/:id/holder": { req: TaskHolderSwitchInput; res: TaskHolderView };
   "POST /api/tasks/:id/holder/cancel": { req: { operationId: Id }; res: TaskHolderView };

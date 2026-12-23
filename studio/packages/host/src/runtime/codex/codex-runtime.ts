@@ -1719,7 +1719,9 @@ export class CodexRuntime extends RuntimeBase {
       this.blockedRestores.add(current.id);
       throw error;
     }
-    const promoted = this.leadTask(current.taskId) && this.store.getKv(CODEX_PROMOTED_THREAD_PREFIX + current.id)?.value === current.runtimeRef;
+    const marked = this.store.getKv(CODEX_PROMOTED_THREAD_PREFIX + current.id)?.value === current.runtimeRef;
+    const promoted = marked && this.leadTask(current.taskId);
+    const restoring = marked && !promoted;
     let r = await handle.client.request("thread/resume", { threadId, ...config, ...this.permissions(current.options, current.taskId), ...(promoted ? { excludeTurns: true } : {}) }).catch((error: unknown) => {
       // A thread created without a turn can still be live in the app-server but have no rollout to resume.
       if (!refresh && this.missingThreadOnResume(error, threadId) && error instanceof Error && /no rollout found/i.test(error.message) && !this.store.findItems(current.id, "turn", {}, { limit: 1 }).length) return null;
@@ -1728,7 +1730,7 @@ export class CodexRuntime extends RuntimeBase {
     });
     const expected = this.turnOptions(current).sandboxPolicy;
     const differentPolicy = verifyLoadedPolicy && policyKey && r && (!isDeepStrictEqual(r.sandbox, expected) || r.approvalPolicy !== "never" || r.approvalsReviewer !== "user");
-    if ((refresh || promoted || differentPolicy) && r) {
+    if ((refresh || marked || differentPolicy) && r) {
       this.blockedRestores.add(current.id);
       if (r.thread.status?.type === "idle" && (await this.readGoal(handle, current)).goal?.status !== "active") {
         const recheck = () => {
@@ -1739,14 +1741,57 @@ export class CodexRuntime extends RuntimeBase {
           }
           this.assertExecutionReady(current.id, purpose ?? "inquiry");
         };
-        r = await this.reloadRestrictedThread(handle, threadId, r, config.config, expected, recheck);
+        if (restoring) {
+          // 撤销只还原任务记录。首次接续须冷加载执行会话的配置，确认成功才清除持久标记。
+          const permissions = this.permissions(current.options, current.taskId);
+          const validate = () => {
+            recheck();
+            const latest = this.requireSession(current.id);
+            if (this.leadTask(latest.taskId) || latest.taskId !== current.taskId || !isDeepStrictEqual(latest.options, current.options)) {
+              throw Object.assign(new Error("恢复期间任务权限已变化，请重试。"), { code: "conflict" });
+            }
+          };
+          const previousCwd = r.cwd;
+          const reload = async (temporary: boolean) => {
+            validate();
+            await handle.client.request("thread/unsubscribe", { threadId }, { timeoutMs: 10000 });
+            validate();
+            const policy = temporary ? { sandbox: "read-only" as const, approvalPolicy: "never" as const, approvalsReviewer: "auto_review" as const } : permissions;
+            const settings = !temporary && expected.type === "workspaceWrite" ? { ...config.config,
+              "sandbox_workspace_write.writable_roots": expected.writableRoots, "sandbox_workspace_write.network_access": expected.networkAccess,
+              "sandbox_workspace_write.exclude_tmpdir_env_var": expected.excludeTmpdirEnvVar, "sandbox_workspace_write.exclude_slash_tmp": expected.excludeSlashTmp,
+            } : config.config;
+            const result = await handle.client.request("thread/resume", { threadId, ...config, config: settings, ...policy, excludeTurns: true }, { timeoutMs: 10000 });
+            validate();
+            const readOnly = { type: "readOnly", networkAccess: false };
+            const stricter = !temporary && expected.type !== "readOnly" && isDeepStrictEqual(result.sandbox, readOnly);
+            const mismatch = result.thread.id !== threadId || result.thread.status?.type !== "idle" ? "线程状态"
+              : !await sameDirectory(previousCwd, result.cwd) ? "工作目录"
+              : !stricter && !isDeepStrictEqual(result.sandbox, temporary ? readOnly : expected) ? "文件权限（" + result.sandbox.type + "）"
+              : result.approvalPolicy !== policy.approvalPolicy || result.approvalsReviewer !== policy.approvalsReviewer ? "审批设置" : undefined;
+            if (mismatch) {
+              throw Object.assign(new Error("未确认原线程已恢复执行权限，" + mismatch + "与原配置不符。请关闭占用此线程的其他窗口后重试。"), { code: "conflict" });
+            }
+            if (stricter) {
+              validate();
+              await handle.client.updateThreadSettings({ threadId, approvalPolicy: permissions.approvalPolicy, approvalsReviewer: permissions.approvalsReviewer, sandboxPolicy: expected });
+            }
+            return result;
+          };
+          if (r.approvalPolicy === permissions.approvalPolicy && r.approvalsReviewer === permissions.approvalsReviewer) await reload(true);
+          r = await reload(false);
+          if (policyKey) await this.verifyLeadTools(handle, threadId);
+          validate();
+          this.store.deleteKv(CODEX_PROMOTED_THREAD_PREFIX + current.id);
+          this.appliedThreadPolicies.get(handle.client)?.delete(threadId);
+        } else r = await this.reloadRestrictedThread(handle, threadId, r, config.config, expected, recheck);
         this.rememberThreadPolicy(handle, threadId, policyKey);
       } else if (promoted) {
         if (r.thread.id !== threadId || r.sandbox?.type !== "readOnly" || r.sandbox.networkAccess || r.approvalPolicy !== "never" || r.approvalsReviewer !== "user") {
           throw Object.assign(new Error("Codex 重连时未能确认原地升级线程的只读权限。"), { code: "conflict" });
         }
         await this.verifyLeadTools(handle, threadId);
-      } else if (purpose && r.thread.status?.type === "idle") {
+      } else if (restoring || (purpose && r.thread.status?.type === "idle")) {
         throw Object.assign(new Error("请暂停 Goal，再重新加载此会话的最新权限。"), { code: "conflict" });
       } else if (verifyLoadedPolicy) {
         throw Object.assign(new Error("当前回合仍在使用旧权限，请等回合结束后再接入终端。"), { code: "conflict" });
@@ -1998,6 +2043,7 @@ export class CodexRuntime extends RuntimeBase {
   }
 
   private staleThreadPolicy(handle: CodexServerHandle, session: Session): boolean {
+    if (session.runtimeRef && !this.leadTask(session.taskId) && this.store.getKv(CODEX_PROMOTED_THREAD_PREFIX + session.id)?.value === session.runtimeRef) return true;
     const key = this.threadPolicyKey(session.taskId, session.workspaceId);
     return !!key && !!session.runtimeRef && this.appliedThreadPolicies.get(handle.client)?.get(session.runtimeRef) !== key;
   }

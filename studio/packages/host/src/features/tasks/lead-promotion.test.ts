@@ -44,25 +44,120 @@ const appoint = (operationId: string, topicTitle = "投币按钮 · 交付与验
 });
 const status = (status: Session["status"]) => host.publish({ type: "session.upserted", session: store.updateSession(source.id, { status }) });
 
-it("rejects delegation, questions, negation and relayed promotion commands", async () => {
-  const tool = amoToolsFor(host, { sessionId: source.id }).find((candidate) => candidate.name === "task_set_lead")!;
-  for (const text of ["开 DeepSeek 子任务，你负责验收", "不要升级主控", "为什么升级主控？", "升级主控"]) {
-    store.appendItem({ id: crypto.randomUUID(), sessionId: source.id, type: "user", text, fromPerson: text !== "升级主控", createdAt: new Date().toISOString() });
-    expect((await tool.run({ summary })).isError).toBe(true);
+function person(text: string) {
+  store.appendItem({ id: crypto.randomUUID(), sessionId: source.id, type: "user", text, fromPerson: true, createdAt: new Date().toISOString() });
+}
+const upgradeTool = () => amoToolsFor(host, { sessionId: source.id }).find(candidate => candidate.name === "task_set_lead")!;
+const change = () => host.botLeads.projectTask(store.getTask(task.id)!).leadChange;
+
+it("requires exact evidence in the latest delivered human message, never a previous command or handoff", async () => {
+  const tool = upgradeTool();
+  person("升级主控");
+  person("开 DeepSeek 子任务，你负责验收");
+  for (const evidence of [undefined, "", "升级主控", summary]) expect((await tool.run({ summary, evidence })).isError).toBe(true);
+  for (const flags of [{ fromPerson: false }, { fromPerson: true, delivery: "waiting" as const }, { fromPerson: true, queueCancelled: true }, { fromPerson: true, relayFromSessionId: "other" }]) {
+    store.appendItem({ id: crypto.randomUUID(), sessionId: source.id, type: "user", text: "你开一个主控吧", ...flags, createdAt: new Date().toISOString() });
+    expect((await tool.run({ summary, evidence: "你开一个主控吧" })).isError).toBe(true);
+  }
+  expect(host.tasks.leadPromotion.status(task.id)).toBeNull();
+});
+
+it("requires a real decision when the model mistakes discussion or quoted text for permission", async () => {
+  const tool = upgradeTool();
+  for (const text of [
+    "不要升级主控", "为什么升级主控？", "能不能 你开一个主控吧", "你开一个主控吧，可以吗",
+    "例如：你开一个主控吧", "比如我说  什么什么 你开一个主控吧    这种。 应该也算。 你看看", "原话是「这次，你开一个主控吧」",
+    "请解释这句话：\n你开一个主控吧", "> 你开一个主控吧", "如果有必要，你开一个主控吧", "先别 升级主控", "你开个主控吧，算了先别开",
+    "另开一个主控吧", "在别的任务里，你开个主控吧", "你开一个主控面板", "你开个主控设置页面", "让小李当主控",
+    "不需要你开一个主控吧", "你开一个主控吧，先别升级", "上次让你开一个主控吧", "给他发消息：你开一个主控吧", "不要自己 升级主控",
+    "我没让你开一个主控吧", "不要让你当主控", "要不要你来当主控", "文档里的例子是“前面说完，你开一个主控吧”", "代码示意\n```\n你开一个主控吧\n```",
+  ]) {
+    person(text);
+    const evidence = text.includes("你开一个主控吧") ? "你开一个主控吧" : text;
+    const result = await tool.run({ summary, evidence });
+    expect(JSON.parse(result.content[0]!.text).state, text).toBe("confirming");
+    await host.botLeads.flush();
+    expect(change()).toMatchObject({ state: "confirming", evidence: text });
     expect(host.tasks.leadPromotion.pendingLocal(task.id)).toBeFalsy();
+    expect(store.getTask(task.id)?.lead).toBeFalsy();
+    host.botLeads.changeLocalLead(task.id, { id: change()!.id, action: "cancel" });
+    expect(change()).toBeUndefined();
+    expect((await tool.run({ summary, evidence })).isError).toBe(true);
   }
 });
 
-it("upgrades the MCP caller's original Codex conversation after its turn, even with Bots disabled", async () => {
+it("accepts model-identified requests independently of wording and allows cancellation while waiting", async () => {
+  const tool = upgradeTool();
+  status("running");
+  for (const text of [
+    "请帮我把当前任务升级为主控！", "帮我把这个任务升级成主控", "升级主控，然后派发实测任务", "直接升级主控 开搞",
+    "你开一个主控吧", "这块工作比较多，你开个主控吧", "这个问题你来当主控吧", "测试不通过，\n你开一个主控吧，检查是否正常，如果失败就重试。",
+    "这件事你开个主控来处理吧", "你开一个主控帮我安排一下", "你开一个主控吧，另开子任务跑测试", "这轮的主控就交给你了，接着做。",
+  ]) {
+    person(text);
+    const result = await tool.run({ summary, evidence: text.includes("你开一个主控吧") ? "你开一个主控吧" : text });
+    expect(result.isError, text).toBeUndefined();
+    expect(JSON.parse(result.content[0]!.text), text).toMatchObject({ taskId: task.id, state: "pending" });
+    host.botLeads.changeLocalLead(task.id, { action: "cancel", id: change()!.id });
+  }
+  status("idle");
+  await host.botLeads.flush();
+  expect(store.getTask(task.id)?.lead).toBeFalsy();
+});
+
+it("binds confirmation to its message and request, and ignores attempts to bypass it", async () => {
+  const tool = upgradeTool();
+  const evidence = "你来当主控";
+  person(evidence);
+  await tool.run({ summary, evidence, confirm: true });
+  const first = change()!;
+  expect(first.state).toBe("confirming");
+  await tool.run({ summary: "替换摘要", evidence });
+  expect(change()).toEqual(first);
+  person("你来统筹整个项目");
+  expect(() => host.botLeads.changeLocalLead(task.id, { id: first.id, action: "confirm" })).toThrow("新消息");
+  await tool.run({ summary, evidence: "你来统筹整个项目" });
+  const next = change()!;
+  expect(next.state).toBe("confirming");
+  expect(() => host.botLeads.changeLocalLead(task.id, { id: first.id, action: "confirm" })).toThrow("记录已变化");
+  host.botLeads.changeLocalLead(task.id, { id: next.id, action: "confirm" });
+  expect(() => host.botLeads.changeLocalLead(task.id, { id: next.id, action: "confirm" })).toThrow("已处理");
+  await host.botLeads.flush();
+  expect(change()?.state).toBe("done");
+  expect(store.getTask(task.id)?.lead).toBe(true);
+});
+
+it("does not promote from an authorization superseded while waiting", async () => {
+  status("running");
+  person("升级主控");
+  await upgradeTool().run({ summary, evidence: "升级主控" });
+  person("算了，先别开");
+  status("idle");
+  await host.botLeads.flush();
+  expect(host.tasks.leadPromotion.status(task.id)).toMatchObject({ state: "failed" });
+  expect(store.getTask(task.id)?.lead).toBeFalsy();
+});
+
+it("removes an unanswered confirmation when new input is delivered to the same session", async () => {
+  person("你来统筹吧");
+  await upgradeTool().run({ summary, evidence: "你来统筹吧", confirm: true });
+  const id = change()!.id;
+  const item = store.appendItem({ id: crypto.randomUUID(), sessionId: source.id, type: "user", text: "继续当前任务", fromPerson: true, createdAt: new Date().toISOString() });
+  host.publish({ type: "item.appended", item });
+  expect(change()).toBeUndefined();
+  expect(() => host.botLeads.changeLocalLead(task.id, { id, action: "confirm" })).toThrow("已处理");
+});
+
+it.each(["升级主控", "这轮要跑三组 Unity 实测  你开一个主控吧，沿用原用例。"])("upgrades the original Codex conversation after its turn with Bots disabled: %s", async (text) => {
   const tool = amoToolsFor(host, { sessionId: source.id }).find((candidate) => candidate.name === "task_set_lead")!;
   const topicTitle = "投币按钮 · 交付与验证";
-  store.appendItem({ id: "promotion-command", sessionId: source.id, type: "user", text: "升级主控", fromPerson: true, createdAt: new Date().toISOString() });
+  store.appendItem({ id: "promotion-command", sessionId: source.id, type: "user", text, fromPerson: true, createdAt: new Date().toISOString() });
   store.setKv("bots.enabled", "0");
   status("running");
-  const result = await tool.run({ summary, topicTitle, taskId: "ignored-task-id" });
+  const result = await tool.run({ summary, topicTitle, evidence: text, taskId: "ignored-task-id" });
   expect(result.isError).toBeUndefined();
   expect(JSON.parse(result.content[0]!.text)).toMatchObject({ taskId: task.id, state: "pending" });
-  expect(await tool.run({ summary, topicTitle })).toEqual(result);
+  expect(await tool.run({ summary, topicTitle, evidence: text })).toEqual(result);
   await host.botLeads.flush();
   expect(host.botLeads.taskView(task.id).state).toBeNull();
   expect(host.tasks.leadPromotion.status(task.id)).toMatchObject({ sourceSessionId: source.id, state: "pending", topicTitle, summary });
@@ -80,8 +175,64 @@ it("upgrades the MCP caller's original Codex conversation after its turn, even w
   await host.botLeads.flush();
   expect(store.listSessions({ taskId: task.id })).toHaveLength(1);
   expect(store.findItems(source.id, "user")).toEqual([
-    expect.objectContaining({ text: "原会话中的关键决定" }), expect.objectContaining({ text: "升级主控" }), expect.objectContaining({ text: expect.stringContaining(summary) }),
+    expect.objectContaining({ text: "原会话中的关键决定" }), expect.objectContaining({ text }), expect.objectContaining({ text: expect.stringContaining(summary) }),
   ]);
+});
+
+it.each(["full-auto", "workspace-write", "read-only"])("undo restores %s on the original thread before its next turn", async (permission) => {
+  store.updateSession(source.id, { options: { ...source.options, permission } });
+  const prior = store.createSession({ taskId: task.id, topicId: null, workspaceId: workspace.id, parentId: source.id, kind: "fork",
+    runtime: "codex", profileId: "test", title: "原已归档", status: "idle", writer: "workbench", runtimeRef: null });
+  store.archiveSubtree(prior.id);
+  const peer = store.createSession({ taskId: task.id, topicId: null, workspaceId: workspace.id, parentId: source.id, kind: "fork",
+    runtime: "codex", profileId: "test", title: "旧分支", status: "idle", writer: "workbench", runtimeRef: null });
+  host.botLeads.requestUpgrade(source.id, summary);
+  await host.botLeads.flush();
+  await vi.waitFor(() => expect(store.getSession(source.id)?.status).toBe("idle"));
+  const request = { id: change()!.id, action: "undo" };
+  expect(store.getSession(peer.id)?.archivedAt).toBeTruthy();
+  expect(() => host.botLeads.changeLocalLead(task.id, { ...request, id: "wrong" })).toThrow("记录已变化");
+  status("running");
+  expect(() => host.botLeads.changeLocalLead(task.id, request)).toThrow("空闲");
+  status("idle");
+  const child = store.createTask({ title: "下级", managerTaskId: task.id, topicId: store.getTask(task.id)!.topicId, workspaceId: workspace.id });
+  expect(() => host.botLeads.changeLocalLead(task.id, request)).toThrow("下级");
+  store.updateTask(child.id, { managerTaskId: null });
+  expect(host.botLeads.changeLocalLead(task.id, request)).toEqual({ sessionId: source.id });
+  expect(change()).toBeUndefined();
+  expect(store.getTask(task.id)?.lead).toBeFalsy();
+  expect(store.getTask(task.id)?.leadMode).toBeUndefined();
+  expect(store.getSession(source.id)).toMatchObject({ runtimeRef: source.runtimeRef, options: { permission } });
+  expect(store.getSession(peer.id)?.archivedAt).toBeNull();
+  expect(store.getSession(prior.id)?.archivedAt).toBeTruthy();
+  expect(() => host.botLeads.changeLocalLead(task.id, request)).toThrow("已处理");
+  const calls = servers.fakes.get(source.profileId)!.calls;
+  const offset = calls.length;
+  await host.sessions.sendMessage(source.id, "继续执行");
+  const sent = calls.slice(offset);
+  expect(sent.some(call => call.method === "thread/unsubscribe")).toBe(true);
+  expect(sent.findLast(call => call.method === "thread/resume")?.params).toMatchObject({ threadId: source.runtimeRef, sandbox: permission === "full-auto" ? "danger-full-access" : permission });
+  expect(sent.findLast(call => call.method === "turn/start")?.params).toMatchObject({ threadId: source.runtimeRef,
+    approvalPolicy: permission === "full-auto" ? "never" : "on-request", sandboxPolicy: { type: permission === "full-auto" ? "dangerFullAccess" : permission === "workspace-write" ? "workspaceWrite" : "readOnly" } });
+});
+
+it("does not send on a still-shared lead thread after undo, and retries when the other client disconnects", async () => {
+  host.botLeads.requestUpgrade(source.id, summary);
+  await host.botLeads.flush();
+  await vi.waitFor(() => expect(store.getSession(source.id)?.status).toBe("idle"));
+  const handle = await servers.ensure(source.profileId);
+  const peer = await CodexRpcClient.connect({ url: handle.url, token: handle.token, clientName: "undo-peer-fixture" });
+  try {
+    await peer.request("thread/resume", { threadId: source.runtimeRef!, excludeTurns: true });
+    host.botLeads.changeLocalLead(task.id, { action: "undo", id: change()!.id });
+    const calls = servers.fakes.get(source.profileId)!.calls;
+    const offset = calls.length;
+    await expect(host.sessions.sendMessage(source.id, "执行")).rejects.toThrow("未确认原线程已恢复执行权限");
+    expect(calls.slice(offset).some(call => call.method === "turn/start")).toBe(false);
+    await peer.request("thread/unsubscribe", { threadId: source.runtimeRef! });
+    await host.sessions.sendMessage(source.id, "重新执行");
+    expect(calls.slice(offset).findLast(call => call.method === "turn/start")?.params).toMatchObject({ threadId: source.runtimeRef, sandboxPolicy: { type: "dangerFullAccess" } });
+  } finally { peer.close(); }
 });
 
 it("keeps the original execution conversation when a second Codex client still owns the thread", async () => {
@@ -175,6 +326,22 @@ it("resumes a persisted handoff on the already-created read-only session and kee
   expect(store.getTask(task.id)).toMatchObject({ topicId: topic.id, managerTaskId: manager.id, leadMode: "local" });
   expect(store.listSessions({ taskId: task.id })).toHaveLength(2);
   expect(store.findItems(target.id, "user")).toEqual([expect.objectContaining({ id: messageId, text: expect.stringContaining(summary) })]);
+});
+
+it("undo on a separate lead session archives that session and restores the original worker and manager", async () => {
+  const topic = host.topics.createTopic({ title: "现有专题", workspaceIds: [workspace.id] });
+  const manager = store.createTask({ title: "直属主控", workspaceId: workspace.id, topicId: topic.id, lead: true, leadMode: "local" });
+  store.updateTask(task.id, { topicId: topic.id, managerTaskId: manager.id, lead: true, leadMode: "local", routingGroupId: "new-group" });
+  store.archiveSubtree(source.id);
+  const target = await host.tasks.addSession(task.id, { profileId: source.profileId });
+  host.tasks.leadPromotion.save({ taskId: task.id, sessionId: target.id, sourceSessionId: source.id, summary, oldSessionIds: [source.id], state: "done",
+    local: { workspaceId: workspace.id, topicId: topic.id, managerTaskId: manager.id, messageId: "local-handoff", routingGroupId: "new-group",
+      previous: { runtimeRef: source.runtimeRef, permission: source.options.permission, routingGroupId: "original-group" } } });
+  host.botLeads.changeLocalLead(task.id, { action: "undo", id: change()!.id });
+  expect(store.getTask(task.id)).toMatchObject({ topicId: topic.id, managerTaskId: manager.id, routingGroupId: "original-group" });
+  expect(store.getTask(task.id)?.lead).toBeFalsy();
+  expect(store.getSession(target.id)?.archivedAt).toBeTruthy();
+  expect(store.getSession(source.id)).toMatchObject({ archivedAt: null, writer: "workbench", runtimeRef: source.runtimeRef, options: source.options });
 });
 
 it("rejects branches, archived sessions and completed tasks before storing an upgrade request", () => {
