@@ -172,7 +172,7 @@ function cardOf(service: CardHost, f: RoleFacts, delta = false): string {
       if (line) lines.push(line);
       if (f.session.kind === "main" && ws && !isCommon(ws) && (f.sessionId ? canUseUnityEditorSlot(service.store, f.sessionId) :
         !f.task.remote && !f.task.botId && permission !== "read-only" && !(root && usesLeadTree(service.store, root.id)) && !plane?.use_worktree)) {
-        if (f.sessionId || hasUnityEditorProject(ws.path)) lines.push("- " + UNITY_EDITOR_GUIDANCE);
+        if (f.sessionId || hasUnityEditorProject(ws.path, f.task)) lines.push("- " + UNITY_EDITOR_GUIDANCE);
       }
     }
     if (f.task.lead) {
@@ -226,4 +226,3 @@ function cardOf(service: CardHost, f: RoleFacts, delta = false): string {
   lines.push("", "完整用法：amo_guide。身份随看板变化，需要时再调 amo_whoami。");
   return lines.join("\n");
 }
-

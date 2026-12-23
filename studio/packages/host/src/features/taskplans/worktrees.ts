@@ -13,7 +13,7 @@ import { git } from "../gitreview/git.js";
 import { prepareWorktreeDirectory, refsWorktreeStorage, type RefsWorktree } from "../sessions/refs-worktree.js";
 import { finishUnityClone, tryUnityClone, unityCacheRoot, unityProjects } from "../sessions/unity-worktree.js";
 import { rememberDirectWorktree, sessionUsesWorktree } from "../worktrees/registry.js";
-import { childDirectories, localHints, markerDirectories, markerGlob, projectInputs, unityRoots } from "../teamtasks/unity-project.js";
+import { childDirectories, markerDirectories, markerGlob, unitySnapshotInputs, unityRoots } from "../teamtasks/unity-project.js";
 import { guardSparsePaths } from "../worktrees/sparse-unity.js";
 import { setSparsePaths } from "../worktrees/sparse.js";
 
@@ -347,21 +347,22 @@ type TreeEvidence = "plane" | "topic" | "topic-frozen";
  * `.gitmodules` says to ignore it). Plane leaves these out: it takes the files from disk through a private index and
  * checks its files list against them.
  */
-function treeChanges(target: TaskWorktreeTarget, kind: TreeEvidence = "plane"): Pick<TaskWorktreeEvidence, "changedPaths" | "changeDigest" | "workingTreeDirty"> {
+function treeChanges(target: TaskWorktreeTarget, kind: TreeEvidence = "plane", exclude: string[] = []): Pick<TaskWorktreeEvidence, "changedPaths" | "changeDigest" | "workingTreeDirty"> {
   const { cwd, baseCommit } = target;
   const frozen = kind === "topic-frozen";
   // A frozen tree sees its submodules whatever the repository's ignore settings say.
   const submodules = frozen ? ["--ignore-submodules=none"] : [];
   const root = localGit(cwd, "rev-parse", "--show-toplevel");
   if (!root) throw new HostError("conflict", "无法定位执行工作树。");
-  const untracked = listPaths(gitSnapshot(root, "ls-files", "--others", "--exclude-standard", "-z"));
+  const except = exclude.map(file => ":(top,exclude,literal)" + file);
+  const untracked = listPaths(gitSnapshot(root, "ls-files", "--others", "--exclude-standard", "-z", "--", ...except));
   const tracked = listPaths(gitSnapshot(root, "diff", "--no-renames", "--name-only", "-z", ...submodules, baseCommit, "--"));
   if (kind === "plane") {
     const prefix = gitSnapshot(cwd, "rev-parse", "--show-prefix").toString("utf8").replace(/\r?\n$/, "");
     if ([...tracked, ...untracked].some((file) => !file.startsWith(prefix))) throw new HostError("conflict", "工作树存在批准项目目录之外的改动，请核对范围。");
   }
   const digest = createHash("sha256");
-  hashDiff(digest, root, "--binary", "--no-ext-diff", "--no-textconv", ...submodules, baseCommit, "--");
+  hashDiff(digest, root, "--binary", "--no-ext-diff", "--no-textconv", ...submodules, baseCommit, "--", ...except);
   hashUntracked(digest, root, untracked);
   let staged: string[] = [], hidden: string[] = [];
   if (frozen) {
@@ -381,25 +382,21 @@ function treeChanges(target: TaskWorktreeTarget, kind: TreeEvidence = "plane"): 
 }
 
 /** Only for a scoped delivery or explicit reuse. Queue status and board refreshes never scan a checkout. */
-export function testTreeSnapshot(cwd: string): { version: string; changedPaths: string[] } | undefined {
+export function testTreeSnapshot(cwd: string, includeProjectInputs = true, allowed: string[] = []): { version: string; changedPaths: string[] } | undefined {
   const head = localGit(cwd, "rev-parse", "--verify", "HEAD^{commit}");
   if (!head) return;
   try {
-    const snapshot = treeChanges({ id: "test", cwd, baseCommit: head }, "topic-frozen");
     // Only a delivery or explicit reuse pays for checking nested and ignored inputs.
     const root = realpathSync.native(cwd);
     const repo = realpathSync.native(localGit(root, "rev-parse", "--show-toplevel")!);
-    const hints = localHints(repo);
-    const nested = markerDirectories(listPaths(gitSnapshot(root, "ls-files", "-z", "--", markerGlob)));
-    const inputs = unityRoots(root, false, nested).flatMap(project =>
-      projectInputs.map(dir => relative(root, join(project, dir)).replaceAll("\\", "/")));
-    for (const dir of hints.fixturePaths) {
-      const local = relative(root, join(repo, dir));
-      if (local && local !== ".." && !local.startsWith(".." + sep) && !isAbsolute(local)) inputs.push(local.replaceAll("\\", "/"));
-    }
+    // Exclude only the predeclared working files while comparing the preparation baseline. The index,
+    // hidden changes and the final tested version are always complete.
+    const exclude = allowed.map(file => relative(repo, join(root, file)).replaceAll("\\", "/"));
+    const snapshot = treeChanges({ id: "test", cwd, baseCommit: head }, "topic-frozen", exclude);
+    const inputs = includeProjectInputs ? unitySnapshotInputs(root, repo, markerDirectories(listPaths(gitSnapshot(root, "ls-files", "-z", "--", markerGlob)))) : [];
     const ignored = inputs.length ? listPaths(gitSnapshot(root, "--literal-pathspecs", "ls-files", "--others", "--ignored", "--exclude-standard", "-z", "--", ...inputs)) : [];
     const digest = createHash("sha256").update(snapshot.changeDigest!);
-    hashUntracked(digest, cwd, ignored);
+    hashUntracked(digest, cwd, ignored.filter(file => !allowed.includes(file)));
     if (head === localGit(cwd, "rev-parse", "--verify", "HEAD^{commit}")) {
       return { version: head + "/" + digest.digest("hex"), changedPaths: snapshot.changedPaths ?? [] };
     }

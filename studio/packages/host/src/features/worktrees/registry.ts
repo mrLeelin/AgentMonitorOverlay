@@ -98,14 +98,15 @@ export function replaceWorktreeInstructions(prompt: string | undefined, instruct
 
 /** Keep sparse development and shared verification distinct, including when resuming a pre-split thread. */
 export function sessionWorktreeInstructions(store: Store, taskId: Id | null, cwd?: string): string {
-  const shared = (project?: string) => project && hasUnityEditorProject(project) ? ENGINE_WORKTREE_INSTRUCTIONS : SHARED_WORKTREE_INSTRUCTIONS;
+  const task = taskId ? store.getTask(taskId) : undefined;
+  const shared = (project?: string) => project && hasUnityEditorProject(project, task) ? ENGINE_WORKTREE_INSTRUCTIONS : SHARED_WORKTREE_INSTRUCTIONS;
   if (!taskId || !cwd) return shared(cwd);
   const scope = planeManagedScope(store, taskId);
   if (scope && usesPlaneSharedUnity(store, scope)) return SPARSE_RULE + "\n" + MANAGED_VERIFICATION;
   const path = worktreePathKey(cwd);
   const match = recordedWorktrees(store).find(({ record }) => (record.kind === "task" || record.kind === "fork") && record.taskId === taskId && worktreePathKey(record.cwd) === path);
   if (!match) return shared(cwd);
-  const engine = hasUnityEditorProject(match.record.projectPath);
+  const engine = hasUnityEditorProject(match.record.projectPath, task);
   if (!match.record.sparse) return `${shared(match.record.projectPath)}\n\n当前会话的独立工作树目录为 ${cwd}，后续项目操作使用这个目录。`;
   return [
     ...(engine ? [SPARSE_RULE, LOCAL_VERIFICATION] : [PLAIN_SPARSE_RULE]),

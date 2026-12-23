@@ -150,8 +150,8 @@ export function memoryLines(host: RoleHost, f: RoleFacts, delta = false): string
 function stampOf(host: RoleHost, f: RoleFacts): RoleStamp {
   return {
     executionPlan: readExecutionPlanMode(host.store),
-    testIsolation: 2,
-    editorWorkflow: f.sessionId && canUseUnityEditorSlot(host.store, f.sessionId) ? { [UNITY_PROVIDER]: 4 } : undefined,
+    testIsolation: 3,
+    editorWorkflow: f.sessionId && canUseUnityEditorSlot(host.store, f.sessionId) ? { [UNITY_PROVIDER]: 5 } : undefined,
     amoDelegation: true,
     memory: memoryBrief(host,f).map(n => n.key),
     role: f.role,

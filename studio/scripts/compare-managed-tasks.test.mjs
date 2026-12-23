@@ -127,7 +127,7 @@ it("groups finished editor attempts by engine and project, including child tasks
   session("two", "task-b");
   const base = { taskId: "task-c", sessionId: "one", provider: "unity-editor", resourceId: "same", endReason: "release" };
   db.prepare("INSERT INTO kv VALUES (?,?)").run("editor-usage.v1", JSON.stringify([
-    { ...base, queuedAt: 1, offeredAt: 6, acquiredAt: 9, endedAt: 19, check: { resultAt: 12, retestAt: 13, retestResultAt: 18 } },
+    { ...base, queuedAt: 1, offeredAt: 6, acquiredAt: 9, endedAt: 19, check: { resultAt: 12, retestAt: 13, retestResultAt: 18, retestOutcome: "passed" }, timings: { preparedAt: 10, boundAt: 11, commandMs: 4, caseMs: 2, compileMs: 1 } },
     { ...base, acquiredAt: 21, endedAt: 51 },
     { ...base, queuedAt: 52, endedAt: 61, endReason: "timeout" },
     { ...base, queuedAt: 62, endedAt: 63, endReason: "cancel" },
@@ -139,6 +139,7 @@ it("groups finished editor attempts by engine and project, including child tasks
   expect(a.rows[0].editors).toEqual(a.editors);
   expect(a.editors).toMatchObject([
     { provider: "unity-editor", attempts: 4, legacyPairs: 0, holds: 2, repeatHolds: 1, waits: 1, medianWaitMs: 8, medianWakeToClaimMs: 3,
+      successfulRuns: 1, medianSuccessfulHeldMs: 10, maxSuccessfulHeldMs: 10, medianCommandMs: 4, medianCaseMs: 2, compilationCount: 1, medianCompileMs: 1,
       totalHeldMs: 40, medianHeldMs: 20, p90HeldMs: 30, reported: 1, medianAfterResultMs: 7, retests: 1, timeouts: 1, cancelled: 1 },
     { provider: "different-engine", holds: 1, medianHeldMs: 1, medianWaitMs: null },
     { resourceId: "different", invalidated: 1, medianAfterResultMs: null },

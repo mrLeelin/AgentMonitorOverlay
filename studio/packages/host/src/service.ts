@@ -231,6 +231,8 @@ export class HostService extends EventEmitter<HostServiceEvents> {
     router.on("log", (line) => this.log(line));
     this.config.watchClaudeAccounts();
     this.tasks.latestDelivery = (id) => this.orchestration.results(id).at(-1);
+    this.teamTasks.editorSlots.version = testTreeVersion;
+    this.teamTasks.editorSlots.baseline = (path, files) => testTreeSnapshot(path, true, files)?.version;
     this.registerResourceQueue(this.teamTasks.editorSlots);
     this.bots.currentWorkAccepted = (task, result, tasks) => this.orchestration.acceptedInTree(task, result, result.id, tasks);
     this.sessions.leadDigest = (session) => this.orchestration.leadDigest(session);
@@ -249,7 +251,7 @@ export class HostService extends EventEmitter<HostServiceEvents> {
       const manager = this.store.getTask(id)?.managerTaskId;
       return JSON.stringify([this.sharedContext.binding(id), this.sharedContext.prerequisites(id), manager && this.botLeads.currentTerm(manager)?.termId]);
     };
-    queue.version ??= testTreeVersion;
+    queue.version ??= path => testTreeSnapshot(path, false)?.version;
     this.tasks.resourceQueues.push(queue);
     if (this.workflowsStarted) queue.watch();
   }

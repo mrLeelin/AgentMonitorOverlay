@@ -68,6 +68,9 @@ export function summarizeEditors(records) {
     const wait = durations(rows, r => r.queuedAt, r => r.acquiredAt);
     const wake = durations(rows, r => r.offeredAt, r => r.acquiredAt);
     const tail = durations(rows, r => r.check?.resultAt, r => r.endedAt);
+    const completed = rows.filter(r => r.endReason === "release" && r.check && (r.check.retestOutcome ?? r.check.outcome) === "passed");
+    const success = durations(completed, r => r.acquiredAt, r => r.endedAt);
+    const phase = (from, to) => median(durations(completed, from, to));
     const claimed = rows.filter(r => r.acquiredAt != null);
     const count = reason => rows.filter(r => r.endReason === reason).length;
     return {
@@ -75,6 +78,14 @@ export function summarizeEditors(records) {
       attempts: rows.length, legacyPairs: rows.filter(r => r.legacy).length, holds: held.length,
       repeatHolds: claimed.length - new Set(claimed.map(r => r.taskId)).size,
       waits: wait.length, totalWaitMs: total(wait), medianWaitMs: median(wait), medianWakeToClaimMs: median(wake),
+      successfulRuns: success.length, medianSuccessfulHeldMs: median(success), maxSuccessfulHeldMs: success.at(-1) ?? null,
+      medianPreflightMs: phase(r => r.acquiredAt, r => r.timings?.preparedAt),
+      medianPreparationMs: phase(r => r.timings?.preparedAt, r => r.timings?.boundAt),
+      medianCommandMs: phase(() => 0, r => r.timings?.commandMs),
+      compilationCount: rows.filter(r => Number.isFinite(r.timings?.compileMs)).length,
+      medianCompileMs: phase(() => 0, r => r.timings?.compileMs),
+      medianCaseMs: phase(() => 0, r => r.timings?.caseMs),
+      medianRestoreMs: phase(r => r.timings?.stages?.restoring, r => r.endedAt),
       totalHeldMs: total(held), medianHeldMs: median(held), p90HeldMs: held[Math.ceil(held.length * 0.9) - 1] ?? null,
       reported: tail.length, medianAfterResultMs: median(tail), retests: rows.filter(r => r.check?.retestAt != null).length,
       timeouts: count("timeout"), undelivered: count("undelivered"), cancelled: count("cancel"), invalidated: count("invalidated"),

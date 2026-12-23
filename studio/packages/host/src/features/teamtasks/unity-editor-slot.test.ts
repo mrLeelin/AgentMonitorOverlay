@@ -1,9 +1,10 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
+import { evidencePath } from "../unity/editmode/exchange.js";
 import { ResourceQueue, type QueueTicket } from "./resource-queue.js";
 import type { Run } from "./resource-receipts.js";
-import { mkdirSync, mkdtempSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import type { ModelProfile, SessionStatus } from "@amo-studio/protocol";
 import { removeTempDir } from "@amo-studio/testkit";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -44,6 +45,7 @@ beforeEach(() => {
 afterEach(async () => {
   vi.useRealTimers();
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
   await servers.close();
   store.close();
   projects.clear();
@@ -686,4 +688,160 @@ it("recovers a previous Host's unconfirmed holder, waiting order and receipt aft
   expect(inspection).not.toHaveProperty("editMode");
   expect(() => resumed.request(b.id, "result", undefined, { outcome: "passed" })).toThrow(/核对/);
   expect(host.tasks.resourceQueues).toHaveLength(1);
+});
+
+const plannedSamples = [
+  { input: '{"amount":3}', expected: '{"icon":"red","count":3}' },
+  { input: '{"amount":9}', expected: '{"icon":"blue","count":9}' },
+];
+function plannedFixture() {
+  // No running Editor, application data or actual game project is touched.
+  for (const key of ["TMP", "TEMP", "TMPDIR"]) vi.stubEnv(key, root);
+  const a = worker(), slots = host.teamTasks.editorSlots;
+  let version = "v1";
+  slots.version = () => version;
+  const tool = amoToolsFor(host, { sessionId: a.id }).find(t => t.name === "unity_editor_slot")!;
+  const call = async (args: Record<string, unknown>) => {
+    const r = await tool.run(args);
+    if (r.isError) throw Error(r.content[0]!.text);
+    return JSON.parse(r.content[0]!.text);
+  };
+  const acquire = () => call({ action: "acquire", ...scoped, plannedSamples });
+  const begin = async () => {
+    const { editMode, project } = await call({ action: "begin" });
+    const runId = editMode.runId;
+    const file = evidencePath(project, runId);
+    const active = join(dirname(file), "active.json");
+    const claim = file.replace(".cli.json", ".claimed");
+    const actual = file.replace(".cli.json", ".observed.json");
+    const result = () => call({ action: "result", outcome: "passed", runId, ...prepared });
+    const simulate = (second = "blue") => {
+      const method = scoped.testMethod;
+      renameSync(active, claim);
+      writeFileSync(actual, JSON.stringify({ runId, method, items: [
+        { id: 0, display: '{"count":3,"icon":"red"}' }, { id: 1, display: JSON.stringify({ icon: second, count: 9 }) },
+      ] }));
+      writeFileSync(file, JSON.stringify({ runId, method, total: 1, passed: 1, failed: 0, status: "Passed", duration: 0.3, wallMs: 900 }));
+    };
+    return { runId, file, active, claim, result, simulate };
+  };
+  return { a, slots, call, acquire, begin, setVersion: (v: string) => { version = v; } };
+}
+
+it("freezes the independent plan, claims only this run and reuses a released matching observation", async () => {
+  const { acquire, call, begin, setVersion } = plannedFixture();
+  expect(await acquire()).toMatchObject({ state: "acquired", next: "begin" });
+  await expect(call({ action: "acquire", ...scoped, plannedSamples: [...plannedSamples].reverse() })).rejects.toThrow();
+  const run = await begin();
+  expect(readFileSync(run.active, "utf8")).not.toMatch(/expected|blue|red/);
+  await expect(call({ action: "begin" })).rejects.toThrow();
+  await expect(call({ action: "result", runId: run.runId, outcome: "passed", ...prepared, samples })).rejects.toThrow();
+  await expect(run.result()).rejects.toThrow();
+  run.simulate();
+  const actual = await run.result();
+  expect(actual).toMatchObject({ reusableAfterRelease: true, outcome: "passed", next: "release" });
+  expect(actual.samples).toEqual([
+    { input: '{"amount":3}', expected: '{"count":3,"icon":"red"}', display: '{"count":3,"icon":"red"}' },
+    { input: '{"amount":9}', expected: '{"count":9,"icon":"blue"}', display: '{"count":9,"icon":"blue"}' },
+  ]);
+  await call({ action: "release" });
+  expect(existsSync(run.claim)).toBe(false);
+  expect(history()[0]?.timings).toMatchObject({ commandMs: 900, caseMs: 300 });
+  expect((await call({ action: "reuse", ...scoped })).state).toBe("miss");
+  const reuse = () => call({ action: "reuse", ...scoped, plannedSamples });
+  expect(await reuse()).toMatchObject({ state: "reused", runId: run.runId, samples: actual.samples });
+  setVersion("v2");
+  expect((await reuse()).state).toBe("miss");
+});
+
+it("reports a wrong observed field as failed even if the CLI passed, and rejects stale evidence", async () => {
+  const { acquire, call, begin } = plannedFixture();
+  await acquire();
+  const run = await begin();
+  run.simulate("red");
+  const fresh = readFileSync(run.file, "utf8");
+  writeFileSync(run.file, fresh.replace(run.runId, randomUUID()));
+  await expect(run.result()).rejects.toThrow();
+  writeFileSync(run.file, fresh);
+  expect(await run.result()).toMatchObject({ outcome: "failed", reusableAfterRelease: false });
+  await call({ action: "release" });
+  expect((await call({ action: "reuse", ...scoped, plannedSamples })).state).toBe("miss");
+});
+
+it("does not rebase a run over unrelated edits and revokes an interrupted claim", async () => {
+  const { a, slots, call, begin, acquire, setVersion } = plannedFixture();
+  const changes = [{ path: "Assets/Only.prefab", before: null, after: createHash("sha256").update("fixture").digest("hex") }];
+  let rest = "same";
+  slots.baseline = (_, files) => files.join() === "Assets/Only.prefab" ? rest : undefined;
+  await call({ action: "acquire", ...scoped, changes, plannedSamples });
+  await expect(call({ action: "begin" })).rejects.toThrow();
+  mkdirSync(join(root, "game", "Assets"));
+  writeFileSync(join(root, "game", "Assets", "Only.prefab"), "fixture");
+  rest = "concurrent";
+  await expect(call({ action: "begin" })).rejects.toThrow();
+  await call({ action: "release" });
+  await acquire();
+  setVersion("different");
+  await expect(call({ action: "begin" })).rejects.toThrow();
+  await call({ action: "release" });
+  await acquire();
+  const run = await begin();
+  status(a.id, "interrupted");
+  const b = worker();
+  expect(slots.request(b.id, "acquire", undefined, prepared)).toMatchObject({ inspectionOnly: true });
+  expect(existsSync(run.active)).toBe(false);
+});
+
+it("keeps an independent sibling task free of editor tools in a mixed workspace", () => {
+  const repo = join(root, "mixed");
+  const client = join(repo, "Client");
+  project(client);
+  mkdirSync(join(client, "Packages"));
+  writeFileSync(join(client, "Packages", "manifest.json"), '{"dependencies":{}}');
+  mkdirSync(join(repo, "web"));
+  writeFileSync(join(repo, "web", "page.ts"), "");
+  const a = worker(store.addWorkspace({ name: "mixed", path: repo }).id);
+  store.updateTask(a.taskId!, { title: "修改 web/page.ts" });
+  expect(roleCard(host, a.id)).not.toContain("unity_editor_slot");
+  expect(amoToolsFor(host, { sessionId: a.id }).some(t => t.name === "unity_editor_slot")).toBe(false);
+});
+it("sends no installation instructions to a waiter, preserves the plan across wakeup and binds only after matching the declared files", async () => {
+  const { a, slots, call, setVersion } = plannedFixture();
+  const folder = join(root, "game");
+  mkdirSync(join(folder, "Assets", "UI"), { recursive: true });
+  mkdirSync(join(folder, "Packages"));
+  writeFileSync(join(folder, "Packages", "manifest.json"), '{"dependencies":{"com.unity.test-framework":"fixture"}}');
+  writeFileSync(join(folder, "Assets", "UI", "UI.asmdef"), '{"name":"UI"}');
+  const targetFile = "Assets/UI/Widget.cs";
+  writeFileSync(join(folder, targetFile), "");
+  const { stagingFile, kind } = await call({ action: "discover", targetFile, ...prepared });
+  expect(kind).toBe("create");
+  const source = "#if UNITY_EDITOR && UNITY_INCLUDE_TESTS\nclass EditMode { void Check() {} }\n#endif";
+  writeFileSync(stagingFile, source);
+  const sha256 = createHash("sha256").update(source).digest("hex");
+  const other = worker();
+  slots.request(other.id, "acquire", undefined, prepared);
+  spy();
+  const waiting = await call({ action: "acquire", ...scoped, plannedSamples, newTest: { targetFile, sha256 } });
+  expect(waiting.state).toBe("queued");
+  expect(waiting).not.toHaveProperty("install");
+  expect(waiting).not.toHaveProperty("compile");
+  expect(existsSync(join(folder, "Assets/UI.EditModeTests"))).toBe(false);
+  status(a.id, "idle");
+  slots.request(other.id, "release");
+  status(a.id, "running");
+  slots.baseline = () => "same";
+  const grant = await call({ action: "acquire" });
+  expect(grant.install).toContain("CreateNew");
+  expect(grant.compile).toContain("recompile_status");
+  expect(grant).not.toHaveProperty("editMode");
+  await expect(call({ action: "begin" })).rejects.toThrow();
+  await call({ action: "release" });
+  const path = "Assets/UI/Widget.cs.meta";
+  const changes = [{ path, before: null, after: createHash("sha256").update("meta").digest("hex") }];
+  await call({ action: "acquire", ...scoped, changes, plannedSamples });
+  writeFileSync(join(folder, path), "meta");
+  setVersion("v2");
+  expect(await call({ action: "begin" })).toMatchObject({ state: "acquired", editMode: { mode: "EditMode" } });
+  await call({ action: "release" });
 });
