@@ -2,15 +2,16 @@
   "schemaVersion": 1,
   "topics": [{
     "id": "studio.managedExecution",
-    "label": "主控提速、同卡只读助手与原项目 Unity 排队",
-    "aliases": ["主控慢", "主控提速", "受管子会话", "交付人", "耗时对照", "unity_editor_slot", "附件索引", "资源队列", "等待资源", "排队提示", "队列详情", "EditMode", "占用提醒", "测试驱动", "测试数据隔离", "正式数据", "动态绑定", "testScope", "testEvidence", "小组分工", "测试范围", "测试回执", "fixturePaths", "待正式验证"],
+    "label": "主控提速、同卡只读助手与共享资源排队",
+    "aliases": ["主控慢", "主控提速", "受管子会话", "交付人", "耗时对照", "unity_editor_slot", "附件索引", "资源队列", "等待资源", "引擎解耦", "通用资源队列", "Unity 排队", "工程识别", "混合仓库", "projectPaths", "排队提示", "队列详情", "EditMode", "占用提醒", "测试驱动", "测试数据隔离", "正式数据", "动态绑定", "testScope", "testEvidence", "小组分工", "测试范围", "测试回执", "fixturePaths", "待正式验证"],
     "category": "host",
-    "purpose": "在执行卡内并行核查，按负责人汇总证据，原项目实测按 Unity 工程目录协调。按同一计时范围对比任务组。",
+    "purpose": "在执行卡内并行核查，按负责人汇总证据，Host 统一协调独占资源，工具按需加载。按同一计时范围对比任务组。",
     "steps": [
       "主控派正式卡，执行负责人按需开只读助手。核对启动、续发、模型切换和 MCP 工具权限。",
       "交付时核对回报实际送达，验收时复查回报是否换版。自动通知和返工回到负责人。",
       "受管任务、独立机器人任务和小组岗位可声明 testScope。交付附 testEvidence，动态界面核对正式入口两组输入的预期与实测。共享运行项按原条件逐层保留到候选验收。",
-      "原项目先准备 EditMode 用例，取得使用权后由 Test 驱动验证，不启动游戏。占用 5 分钟提醒、10 分钟说明阶段。首次回报后按等待卡数和两分钟预算判断是否可复测，恢复后交还。共享隔离验收另走专用流程。"
+      "原项目需要独占工具时按工具和实际资源排队。普通项目不加载引擎指引。冻结、接入共用目标版本的 fixturePaths。",
+      "原项目需要使用 Unity 时先准备 EditMode 用例，取得使用权后由 Test 驱动验证，不启动游戏。占用 5 分钟提醒、10 分钟说明阶段。首次回报后按等待卡数和两分钟预算判断是否可复测，恢复后交还。共享隔离验收另走专用流程。"
     ],
     "anchors": [
       { "label": "受管协作入口", "path": "studio/packages/host/src/features/sessions/service.ts", "anchor": "async startPeer(" },
@@ -24,7 +25,12 @@
       { "label": "原项目交付版本与实测回执", "path": "studio/packages/host/src/features/taskplans/worktrees.ts", "anchor": "export function testTreeSnapshot" },
       { "label": "仅供验收的测试目录", "path": "studio/packages/host/src/features/teamtasks/plane-original-review-git.ts", "anchor": "export function fixturePaths" },
       { "label": "原单索引", "path": "studio/packages/host/src/features/teamtasks/dispatch-facts.ts", "anchor": "export function workerItemIndex" },
-      { "label": "原项目实测", "path": "studio/packages/host/src/features/teamtasks/unity-editor-slot.ts", "anchor": "export class UnityEditorSlots" },
+      { "label": "Host 注册独占资源", "path": "studio/packages/host/src/service.ts", "anchor": "registerResourceQueue(queue:" },
+      { "label": "统一授权、排队、唤醒与交还", "path": "studio/packages/host/src/features/teamtasks/resource-queue.ts", "anchor": "export abstract class ResourceQueue" },
+      { "label": "按工具隔离测试回执", "path": "studio/packages/host/src/features/teamtasks/resource-receipts.ts", "anchor": "export class ResourceReceipts" },
+      { "label": "本地编辑器工程定位", "path": "studio/packages/host/src/features/teamtasks/unity-project.ts", "anchor": "export function unityRoots(" },
+      { "label": "冻结交付的独立目录判定", "path": "studio/packages/host/src/features/teamtasks/plane-unity-layout.ts", "anchor": "export function independentChanges(" },
+      { "label": "原项目 Unity 适配器", "path": "studio/packages/host/src/features/teamtasks/unity-editor-slot.ts", "anchor": "export class UnityEditorSlots" },
       { "label": "现有实例的 EditMode 测试脚本", "path": "studio/packages/host/src/features/teamtasks/unity-editmode.ts", "anchor": "export function editModeCommands" },
       { "label": "占用时长与阶段说明", "path": "studio/packages/host/src/features/teamtasks/editor-usage.ts", "anchor": "export function holdAdvice" },
       { "label": "仅提醒当前回合", "path": "studio/packages/host/src/features/sessions/inbox.ts", "anchor": "remindCurrentTurn(" },

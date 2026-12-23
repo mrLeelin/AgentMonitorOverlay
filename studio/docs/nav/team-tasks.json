@@ -54,7 +54,7 @@
       { "label": "原目录工单的专题文件 Review", "path": "studio/packages/host/src/features/teamtasks/plane-bot-jobs.ts", "anchor": "reviewFiles(taskId:" },
       { "label": "原工程验收版本、试跑与接入", "path": "studio/packages/host/src/features/teamtasks/plane-original-review.ts", "anchor": "export class PlaneOriginalReviews" },
       { "label": "共享 Unity 验收排队与录像证据", "path": "studio/packages/host/src/features/teamtasks/plane-unity-review.ts", "anchor": "export class PlaneUnityReviews" },
-      { "label": "共享 Unity 接入时分离临时测试，保留完整验收提交", "path": "studio/packages/host/src/features/teamtasks/plane-original-review-git.ts", "anchor": "export function unityIntegrationCommit(" },
+      { "label": "正式接入时分离临时测试，保留完整验收提交", "path": "studio/packages/host/src/features/teamtasks/plane-original-review-git.ts", "anchor": "export function integrationCommit(" },
       { "label": "目标分支空闲时跨分支接入，保护当前工作区", "path": "studio/packages/host/src/features/teamtasks/plane-original-review-git.ts", "anchor": "export function integrateReview(" },
       { "label": "工单回归先推送并核实远端提交，再通过和回写", "path": "studio/packages/host/src/features/teamtasks/plane-original-review-git.ts", "anchor": "export async function pushReview(" },
       { "label": "Unity 人工最终验收前核对本版机器人报告", "path": "studio/packages/host/src/features/teamtasks/plane-bot-jobs.ts", "anchor": "assertSharedUnityAcceptance(" },
