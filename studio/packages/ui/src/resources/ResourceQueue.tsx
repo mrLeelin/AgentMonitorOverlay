@@ -25,12 +25,16 @@ export function useQueuePopup() {
 const marks = { queued: Hourglass, offered: Zap, acquired: Play, failed: AlertTriangle };
 const rank = { failed: 0, acquired: 1, offered: 2, queued: 3 };
 
+// Do not display provider names, project paths or labels supplied by older hosts.
+const activityName = (e: Entry) => e.activity === "build" ? "构建" : e.activity === "resource" ? "资源" : "实测";
+const runningLabel = (e: Entry) => e.activity === "resource" ? "使用中" : activityName(e) + "中";
+
 export function queueLabel(e: Entry) {
   switch (e.state) {
-    case "queued": return `等待实测 · 第 ${e.position} 位`;
+    case "queued": return `等待${activityName(e)} · 第 ${e.position} 位`;
     case "offered": return "唤醒中";
-    case "acquired": return "实测中";
-    case "failed": return "实测排队异常";
+    case "acquired": return runningLabel(e);
+    case "failed": return activityName(e) + "排队异常";
   }
 }
 
@@ -55,7 +59,7 @@ type Open = (e: Entry) => void;
 export function QueueStatus({ entries, open }: { entries: Entry[]; open: Open }) {
   const e = [...entries].sort((a,b) => rank[a.state] - rank[b.state])[0]!;
   const Mark = marks[e.state];
-  const label = e.state === "acquired" ? "实测中" : e.state === "offered" ? "唤醒中" : e.state === "queued" ? `第 ${e.position} 位` : "排队异常";
+  const label = e.state === "acquired" ? runningLabel(e) : e.state === "offered" ? "唤醒中" : e.state === "queued" ? `第 ${e.position} 位` : "排队异常";
   return <button type="button" className="rq-chip rq-card-chip" data-state={e.state} aria-haspopup="dialog"
     title={queueLabel(e) + "，查看队列详情"} data-testid="card-resource-queue"
     onClick={event => { event.stopPropagation(); open(e); }}>
@@ -67,7 +71,7 @@ export function QueueStatus({ entries, open }: { entries: Entry[]; open: Open })
 
 export function QueueChip({ entry: e }: { entry: Entry }) {
   const Mark = marks[e.state];
-  const label = e.state === "acquired" ? "实测中" : e.state === "offered" ? "唤醒中" : e.state === "queued" ? `排队第 ${e.position} 位` : "排队异常";
+  const label = e.state === "acquired" ? runningLabel(e) : e.state === "offered" ? "唤醒中" : e.state === "queued" ? `排队第 ${e.position} 位` : "排队异常";
   return <span className="rq-chip rq-chip-static" data-state={e.state} data-testid="focus-queue-chip"
     title={e.projectName + " · " + queueLabel(e)}>
     {e.state !== "acquired" && <Mark size={11}/>}
@@ -114,6 +118,9 @@ export function QueueDialog({ target, entries, link, close, reload, onOpenTask }
   // Keep the provider and resource ID internal, even when project names collide.
   const choices = [...groups].sort(([a, x], [b, y]) => x.projectName.localeCompare(y.projectName) || a.localeCompare(b));
   const projectLabel = (name: string, index: number) => {
+    const current = choices[index]![1];
+    if (choices.some(([, e]) => e.projectName === name && activityName(e) !== activityName(current)) &&
+        choices.filter(([, e]) => e.projectName === name && activityName(e) === activityName(current)).length === 1) return name + " · " + activityName(current);
     const first = choices.findIndex(([, e]) => e.projectName === name);
     return first < index || choices[index + 1]?.[1].projectName === name ? `${name} · 队列 ${index - first + 1}` : name;
   };
@@ -123,8 +130,9 @@ export function QueueDialog({ target, entries, link, close, reload, onOpenTask }
   const rows = [...lane, ...failures];
   const runningCount = lane.filter(e => e.state === "acquired" || e.state === "offered").length;
   const queuedCount = lane.filter(e => e.state === "queued").length;
+  const title = activityName(activeSample) + "队列";
   const summary = [
-    runningCount && `${runningCount} 项实测中`,
+    runningCount && `${runningCount} 项${runningLabel(activeSample)}`,
     queuedCount && `${queuedCount} 项排队`,
     failures.length && `${failures.length} 项异常`,
   ].filter(Boolean).join(" · ") || "当前队列已空闲";
@@ -143,23 +151,23 @@ export function QueueDialog({ target, entries, link, close, reload, onOpenTask }
       setError(err instanceof Error ? err.message : "重新排队失败");
     } finally { reload(); setBusyId(null); }
   };
-  const stateTag = (e: Entry) => e.state === "acquired" ? "实测中" : e.state === "offered" ? "唤醒中" : e.state === "queued" ? `第 ${e.position} 位` : "排队异常";
+  const stateTag = (e: Entry) => e.state === "acquired" ? runningLabel(e) : e.state === "offered" ? "唤醒中" : e.state === "queued" ? `第 ${e.position} 位` : "排队异常";
   const isTarget = (e: Entry) => e.provider === target.provider && e.resourceId === target.resourceId && e.sessionId === target.sessionId;
-  return <dialog ref={ref} className="rq-dialog" aria-label="实测队列" data-testid="resource-dialog"
+  return <dialog ref={ref} className="rq-dialog" aria-label={title} data-testid="resource-dialog"
     onCancel={close} onClick={event => { if (event.target === event.currentTarget) close(); }}>
     <div className="rq-modal">
       <div className="rq-heading">
         <div className="rq-head-text">
           <div className="rq-head-title">
             <Box size={18}/>
-            <strong>实测队列</strong>
+            <strong>{title}</strong>
             {choices.length === 1 && <span className="rq-head-tag">{activeSample.projectName}</span>}
           </div>
           <small>{summary}</small>
         </div>
         <button type="button" onClick={close} aria-label="关闭队列详情"><X size={16}/></button>
       </div>
-      {choices.length > 1 && <div className="rq-tabs" role="tablist" aria-label="切换实测队列">
+      {choices.length > 1 && <div className="rq-tabs" role="tablist" aria-label="切换队列">
         {choices.map(([key, e], index) => {
           const count = entries.filter(r => r.provider === e.provider && r.resourceId === e.resourceId).length;
           return <button type="button" role="tab" key={key} className="rq-tab" aria-selected={key === activeKey}
@@ -173,7 +181,7 @@ export function QueueDialog({ target, entries, link, close, reload, onOpenTask }
         {rows.length === 0 ? <div className="rq-empty">这项排队已结束。</div> : rows.map(e => {
           const Mark = marks[e.state];
           const retrying = busyId === e.failure?.id;
-          return <div key={e.sessionId} data-state={e.state} className={"rq-row" + (isTarget(e) ? " is-target" : "")}>
+          return <div key={JSON.stringify([activeKey, e.sessionId, e.failure?.id])} data-state={e.state} className={"rq-row" + (isTarget(e) ? " is-target" : "")}>
             <span className="rq-icon">{e.state === "queued" ? e.position : <Mark size={14}/>}</span>
             <div className="rq-row-main">
               <div className="rq-row-title">

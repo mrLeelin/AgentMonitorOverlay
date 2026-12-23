@@ -65,6 +65,7 @@ test("queue entries show inline chips in Focus, surface failures as attention, a
     let retried = false;
     await app.context().route("**/api/resource-queues/unity-editor/retry", route => {
       retried = route.request().postDataJSON().failureId === "example";
+      entries[1] = { ...entries[1]!, state: "queued", position: 1 };
       delete entries[0]!.failure;
       entries[0] = { ...entries[0]!, state: "queued", position: 1 };
       return route.fulfill({ json: { ok: true } });
@@ -87,6 +88,18 @@ test("queue entries show inline chips in Focus, surface failures as attention, a
     await tabs.nth(0).click();
     await expect(detail).toContainText("每日签到");
     await expect(detail).not.toContainText("合成奖励");
+    await tabs.nth(1).click();
+    // Same display name, now with a second kind of exclusive tool. No provider branding is exposed.
+    entries[1] = { ...entries[1]!, activity: "build", state: "acquired" };
+    delete entries[1]!.position;
+    await page.reload();
+    await card.getByTestId("card-resource-queue").click();
+    await expect(tabs.nth(0)).toContainText("示例工程 · 构建");
+    await expect(tabs.nth(1)).toContainText("示例工程 · 实测");
+    await tabs.nth(0).click();
+    await expect(detail).toContainText("构建中");
+    await expect(detail).not.toContainText(/Unity|其他引擎|game/i);
+    await screenshot(app, "studio", "resource-queue-build", page);
     await tabs.nth(1).click();
     await detail.getByRole("button", { name: "重新排队" }).click();
     await detail.getByRole("button", { name: "关闭队列详情" }).click();
