@@ -4,7 +4,7 @@ import { BACKGROUND_OUTPUT_LIMIT, type BackgroundOutput, type ChatSettings, type
 import { HostError } from "../../core/shared.js";
 import { Feature } from "../../core/feature.js";
 import { readChatSettings, writeChatSettings } from "../../runtime/chat-settings.js";
-import { readSkillCatalog } from "./skill-catalog.js";
+import { readSkillCatalog } from "../../runtime/skill-catalog.js";
 
 /** Studio's own `/` commands, offered for every session (before the runtime's). */
 const STUDIO_COMMANDS: readonly SlashCommand[] = [

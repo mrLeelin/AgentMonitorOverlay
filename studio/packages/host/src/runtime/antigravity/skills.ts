@@ -1,7 +1,7 @@
 import { stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { SlashCommand } from "@amo-studio/protocol";
-import { scanSkillSource } from "../../features/cli/skill-catalog.js";
+import { scanSkillSource } from "../skill-catalog.js";
 
 const SKILL_NAME = /^[A-Za-z0-9][\w:.-]*$/;
 

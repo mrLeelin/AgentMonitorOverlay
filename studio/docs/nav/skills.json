@@ -13,7 +13,7 @@
       ],
       "anchors": [
         { "label": "技能展览", "path": "studio/packages/ui/src/settings/SkillsPage.tsx", "anchor": "export function SkillsPage" },
-        { "label": "只读扫描", "path": "studio/packages/host/src/features/cli/skill-catalog.ts", "anchor": "export async function readSkillCatalog" },
+        { "label": "只读扫描", "path": "studio/packages/host/src/runtime/skill-catalog.ts", "anchor": "export async function readSkillCatalog" },
         { "label": "扫描接口", "path": "studio/packages/host/src/features/cli/routes.ts", "anchor": "GET /api/skills" },
         { "label": "协议", "path": "studio/packages/protocol/src/skills.ts", "anchor": "export interface SkillCatalog" }
       ],

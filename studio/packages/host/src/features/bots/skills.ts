@@ -5,7 +5,7 @@ import { BOT_SKILL_LIMIT, type BotSkillCatalog, type BotSkillChoice, type BotSki
 import { HostError } from "../../core/shared.js";
 import type { SessionRuntimeApi } from "../../runtime/runtime.js";
 import type { Store } from "../../store/store.js";
-import { scanSkillSource } from "../cli/skill-catalog.js";
+import { scanSkillSource } from "../../runtime/skill-catalog.js";
 import { BOT_CONTEXT_GUIDANCE } from "./data.js";
 
 const SHARED_SKILLS_KEY = "bots.sharedSkills";

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import type Anthropic from "@anthropic-ai/sdk";
 import type { MessageParam, ToolResultBlockParam } from "@anthropic-ai/sdk/resources/messages";
 import { inTurn, type Attachment, type Id, type ModelProfile, type ProfileChoices, type Session, type SessionOptions, type SlashCommand, type SlashCommandList, type SlashCommandResult, type Workspace } from "@amo-studio/protocol";
-import { readSkillCatalog } from "../../features/cli/skill-catalog.js";
+import { readSkillCatalog } from "../skill-catalog.js";
 import type { AmoTool } from "../../mcp/tool-kit.js";
 import { PLAN_TOOL } from "../../mcp/names.js";
 import type { Store } from "../../store/store.js";
