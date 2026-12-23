@@ -103,6 +103,31 @@
   font-family: var(--font-code); font-size: 11.5px; color: var(--text-faint); cursor: pointer; white-space: nowrap;
 }
 .viewbar-id:hover { background: var(--chip); color: var(--text); }
+/* Linked ID Split-Pill (2026-12-23, user's pick C): pairs local #taskId (copy) with bound Gorilla original card (open). */
+.viewbar-id-link {
+  flex: none; display: inline-flex; align-items: center; height: 24px; box-sizing: border-box;
+  border: 1px solid var(--border); border-radius: 6px; background: var(--panel); overflow: hidden;
+}
+.viewbar-id-link-id {
+  flex: none; height: 100%; padding: 0 7px; border: 0; border-right: 1px solid var(--divider);
+  background: transparent; color: var(--text-faint); font-family: var(--font-code); font-size: 11px;
+  display: inline-flex; align-items: center; cursor: pointer; white-space: nowrap;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+.viewbar-id-link-id:hover { background: var(--chip); color: var(--text); }
+.viewbar-id-link-id.copied { color: var(--running-text); }
+.viewbar-id-link-gorilla {
+  flex: none; height: 100%; padding: 0 8px; border: 0;
+  background: color-mix(in srgb, var(--running) 12%, transparent); color: var(--running-text);
+  font-size: 11.5px; font-weight: 600; line-height: 1; white-space: nowrap; cursor: pointer;
+  display: inline-flex; align-items: center; gap: 4px;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+.viewbar-id-link-gorilla:hover { background: var(--running); color: var(--on-primary, #0b1626); }
+.viewbar-id-link-gorilla:focus-visible, .viewbar-id-link-id:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
+.viewbar-id-link-gorilla svg { flex: none; }
+.tb-info-gorilla { color: var(--running-text); }
+.tb-info-gorilla strong { color: var(--running-text); }
 .topbar .tb-info, .topbar .tb-views { display: none; height: 34px; }
 .tb-info { anchor-name: --tb-info; }
 .tb-views { anchor-name: --tb-views; }
@@ -113,7 +138,7 @@
 .tb-info-menu .tb-btn { height: auto; min-height: 40px; text-align: left; padding-block: 6px; }
 .tb-info-menu .tb-btn span { width: 50px; flex: none; }
 .tb-info-menu strong { flex: 1; white-space: normal; overflow-wrap: anywhere; color: var(--text); font-weight: 500; }
-.topbar[data-fold~="meta"] :is(.viewbar-chip, .viewbar-id) { display: none; }
+.topbar[data-fold~="meta"] :is(.viewbar-chip, .viewbar-id, .viewbar-id-link-id) { display: none; }
 .topbar[data-fold~="meta"] .tb-info { display: inline-flex; }
 .topbar[data-fold~="short"] { gap: 10px; }
 .topbar[data-fold~="short"] .search-box { width: 158px; }

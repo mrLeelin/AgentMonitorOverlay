@@ -61,8 +61,8 @@ export function NativeGorillaBoard({ link, scope, workspaces, topics, profiles, 
   }, [api, id, link]);
 
   useEffect(() => {
-    refreshBindings();
-  }, [refreshBindings, check, loaded]);
+    if (session === "ready") refreshBindings();
+  }, [refreshBindings, session]);
 
   useEffect(() => {
     if (session !== "ready") return;

@@ -54,6 +54,9 @@ declare global {
         readLinkedCard?(requestId: string): void;
         checkSession(): Promise<"ready" | "login" | "unavailable">;
         signIn(): Promise<void>;
+        openCard(id: string, target: { projectId: string; itemId: string }, theme: TeamBoardTheme): Promise<boolean>;
+        closeCard(id: string): void;
+        onCardClosed(cb: (id: string) => void): () => void;
         show(id: string, target: { projectId?: string; itemId?: string }, region: TeamBoardRegion, theme: TeamBoardTheme): Promise<boolean>;
         position(id: string, region: TeamBoardRegion, visible: boolean, theme: TeamBoardTheme): void;
         reload(id: string): void;

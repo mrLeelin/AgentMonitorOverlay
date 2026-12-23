@@ -33,7 +33,7 @@ import { ToolVersionContext, UpdateNotice, useToolVersions } from "./settings/To
 import { useSettings } from "./settings/useSettings.js";
 import { DevUiBar } from "./settings/DevUi.js";
 import { setModelPickerSettings } from "./lib/recents.js";
-import { TopBar, useFocusToggle, type TaskBarMeta } from "./shell/TopBar.js";
+import { TaskBarGorillaContext, TopBar, useFocusToggle, type TaskBarGorilla, type TaskBarMeta } from "./shell/TopBar.js";
 import { TopicProjects } from "./shell/TopicProjects.js";
 import { backTo, withOrigin, type View, type ViewContext, type ViewDef } from "./shell/views.js";
 import { isCommon } from "@amo-studio/protocol";
@@ -195,6 +195,7 @@ export function App() {
   const hostUrl = host.kind === "ready" ? host.link.url : null;
   useEffect(() => hostUrl ? listenForGorillaJump(hostUrl) : undefined, [hostUrl]);
   const [quickOpen, setQuickOpen] = useState(false);
+  const [taskBarGorilla, setTaskBarGorilla] = useState<TaskBarGorilla | null>(null);
 
   // Ctrl N: the quick bar from anywhere; Ctrl Shift N: the draft task page.
   useEffect(() => {
@@ -456,6 +457,7 @@ export function App() {
       branch: activeTaskBranch,
       topicId: activeTask.topicId,
       ...(activeTaskTopic ? { onOpenTopicCanvas: () => setView(leadCanvasView(activeTaskTopic.id, activeTask.id, undefined, shown)) } : {}),
+      gorilla: taskBarGorilla?.taskId === activeTask.id ? taskBarGorilla : null,
     };
   })() : undefined;
 
@@ -479,6 +481,7 @@ export function App() {
       }
     }}>
     <DeviceContext.Provider value={desk}>
+    <TaskBarGorillaContext.Provider value={setTaskBarGorilla}>
     <div className="app">
       {/* Activity preserves local editors and scroll positions while suspending their shortcuts and subscriptions. */}
       <Activity mode={remote ? "hidden" : "visible"}>
@@ -662,6 +665,7 @@ export function App() {
         />
       )}
     </div>
+    </TaskBarGorillaContext.Provider>
     </DeviceContext.Provider>
     </MentionNavigation.Provider>
     </MentionTopics.Provider>

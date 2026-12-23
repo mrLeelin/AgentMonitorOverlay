@@ -41,9 +41,10 @@ test("猩球平台页未登录时全量拦截，登录后集中显示团队任�
     const names = ["李林的 AMO Studio", "替换后的机器人"];
     let robot: { id: string; name: string } | null = null;
     let chat: GorillaChatStatus = { robot: null, policy: null, state: "unpaired", startup: true, recent: [], requests: [] };
-    const requests: string[] = [];
+    const requests: { path: string; method: string }[] = [];
     const cors = { "access-control-allow-origin": "*" };
-    page.on("request", (request) => { const path = new URL(request.url()).pathname; if (path.startsWith("/api/team-board/")) requests.push(path); });
+    page.on("request", (request) => { const path = new URL(request.url()).pathname; if (path.startsWith("/api/team-board/")) requests.push({ path, method: request.method() }); });
+    const gorillaRequests = () => new Set(requests.filter(({ path }) => path.startsWith("/api/team-board/gorilla/")).map(({ method, path }) => `${method} ${path}`));
     await page.route("**/api/team-board/gorilla/connect", (route) => {
       const { key } = route.request().postDataJSON();
       const index = keys.indexOf(key);
@@ -78,7 +79,7 @@ test("猩球平台页未登录时全量拦截，登录后集中显示团队任�
     await expect(loginGate).toBeVisible();
     await expect(loginGate.getByText("先登录猩球办公账号")).toBeVisible();
     await expect(settings.getByRole("navigation", { name: "猩球办公平台功能" })).toHaveCount(0);
-    expect(requests.filter((path) => path.startsWith("/api/team-board/gorilla/"))).toEqual([]);
+    expect(gorillaRequests()).toEqual(new Set());
     await screenshot(app, "studio", "gorilla-settings-login-gate", page);
 
     // 亮色模式登录门禁截图
@@ -260,12 +261,145 @@ test("猩球平台页未登录时全量拦截，登录后集中显示团队任�
     await feature.check();
     await expect.poll(() => studio.api("GET", "/api/settings")).toMatchObject({ teamTasksEnabled: true });
     await settings.getByRole("button", { name: "关闭设置", exact: true }).click();
-    expect(requests.filter((path) => path.startsWith("/api/team-board/gorilla/")).every((path) => ["/api/team-board/gorilla/status", "/api/team-board/gorilla/connect"].includes(path))).toBe(true);
-    expect(requests.some((path) => path.startsWith("/api/team-board/plane/work-items") || path === "/api/team-board/plane")).toBe(false);
+    // 登录后，设置背后的原生看板还会读取已绑定的本地任务。
+    expect(gorillaRequests()).toEqual(new Set(["GET /api/team-board/gorilla/status", "POST /api/team-board/gorilla/connect", "GET /api/team-board/gorilla/links"]));
+    expect(requests.some(({ path }) => path.startsWith("/api/team-board/plane/work-items") || path === "/api/team-board/plane")).toBe(false);
     await expect(studio.api("GET", "/api/team-board/gorilla/dispatch")).rejects.toThrow(/404/);
   } finally {
     await studio.close();
     await new Promise<void>((done) => authFixture.close(() => done()));
+  }
+});
+
+test("看板卡片和任务顶栏共用居中的猩球原单窗口，移动缩放和关闭后保留原页面", async () => {
+  const cards = [
+    { projectId: "pj_alphatest", itemId: "cd_firstcard", key: "#28", title: "核对任务说明", description: "确认首次登录流程" },
+    { projectId: "pj_betatest", itemId: "cd_secondcard", key: "#73", title: "检查结算界面", description: "补充奖励明细" },
+  ];
+  let revision = 1;
+  let auth = 401;
+  const fixture = createServer((request, response) => {
+    const url = new URL(request.url ?? "/", "http://127.0.0.1");
+    if (url.pathname === "/ai/api/board/me") return response.writeHead(auth).end("{}");
+    if (url.pathname === "/api/v1/auth/login") { auth = 200; return response.end("OK"); }
+    const card = cards.find(c => c.projectId === url.searchParams.get("project") && c.itemId === url.searchParams.get("card"));
+    if (url.pathname !== "/ai/board/" || !card) return response.writeHead(404).end();
+    response.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" }).end(
+      `<!doctype html><html lang="zh-CN"><body style="margin:0">
+        <div class="bd-app"><main class="bd-main">项目看板</main><aside class="bd-aside">项目列表</aside>
+        <div class="bd-panel-scrim"><aside class="bd-panel" style="width:620px">
+          <header class="bd-panel-head">${card.key}<button aria-label="关闭" onclick="this.closest('aside').remove()">×</button></header>
+          <article class="bd-panel-body">${card.key} ${card.title} · ${card.description} · 第 ${revision} 版</article><textarea aria-label="评论"></textarea>
+        </aside></div></div></body></html>`);
+  });
+  const port = await listenInStudioRange(fixture);
+  const studio = await launchStudio({ env: { AMO_STUDIO_TEST_GORILLA_ORIGIN: `http://127.0.0.1:${port}` } });
+  try {
+    const { page, app } = studio;
+    await studio.api("PUT", "/api/settings", { teamTasksEnabled: true });
+    const workspace = await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("GorillaPreview") });
+    const button = page.getByTestId("session-gorilla-link");
+    const preview = page.getByRole("dialog", { name: /猩球原单/ });
+    for (const [index, card] of cards.entries()) {
+      const { itemId, ...input } = card;
+      const { taskId } = await studio.api<{ taskId: string }>("POST", `/api/team-board/gorilla/cards/${itemId}/todo`, { ...input, workspaceId: workspace.id });
+      const session = index ? await studio.api<Session>("POST", `/api/tasks/${taskId}/sessions`, { profileId: "codex-mock" }) : null;
+      if (index) await page.getByTestId("scope-ws-GorillaPreview").click();
+      const checkWindow = async () => {
+        if (auth === 401) await preview.getByRole("button", { name: "登录猩球办公" }).click();
+        if (auth === 503) {
+          await expect(preview.getByRole("alert")).toContainText("无法打开");
+          auth = 200;
+          await preview.getByRole("button", { name: "重试" }).click();
+        }
+        await expect(page.locator(".gorilla-card-open")).toHaveCount(1);
+        const cardPage = () => app.windows().find(child => child.url().includes("/ai/board/?project="));
+        await expect.poll(() => !!cardPage()).toBe(true);
+        const child = cardPage()!;
+        await expect(child.locator(".bd-panel-body")).toHaveText(`${card.key} ${card.title} · ${card.description} · 第 ${revision} 版`);
+        await expect(child.locator(".bd-panel-head")).toContainText(card.key);
+        await expect(child.locator(".bd-main")).toBeHidden();
+        await expect(child.locator(".bd-aside")).toBeHidden();
+        await expect(child.locator(".bd-panel-head")).toHaveCSS("-webkit-app-region", "drag");
+        await expect(child.getByRole("button", { name: "关闭" })).toHaveCSS("-webkit-app-region", "no-drag");
+        expect(await child.evaluate(() => "amo" in window)).toBe(false);
+        const win = await app.browserWindow(child);
+        const info = await win.evaluate(w => ({
+          bounds: w.getContentBounds(), parent: w.getParentWindow()!.getContentBounds(), movable: w.isMovable(), resizable: w.isResizable(),
+        }));
+        expect(info.movable && info.resizable).toBe(true);
+        expect(info.bounds.width).toBe(820);
+        expect(info.bounds.x - info.parent.x).toBe(Math.round((info.parent.width - info.bounds.width) / 2));
+        expect(info.bounds.y - info.parent.y).toBe(Math.round((info.parent.height - info.bounds.height) / 2));
+        return { child, win, info };
+      };
+      const localCard = page.getByTestId("task-card").filter({ hasText: card.title });
+      const chip = localCard.getByTestId("card-gorilla-link");
+      await expect(chip).toHaveText(`猩球 ${card.key}`);
+      await expect(chip).toHaveAttribute("title", `打开猩球原单 ${card.key} ${card.title}`);
+      await expect(chip.locator("svg.lucide-app-window")).toBeVisible();
+      if (index) await screenshot(app, "studio", "gorilla-board-card-trigger", page);
+      await chip.click();
+      const fromBoard = await checkWindow();
+      await expect(localCard).toBeVisible();
+      await expect(page.locator(".taskpage, #studio-team-board")).toHaveCount(0);
+      await page.mouse.click(40, 200);
+      await expect(preview).toHaveCount(0);
+      await expect.poll(() => fromBoard.child.isClosed()).toBe(true);
+      await expect(chip).toBeVisible();
+      await localCard.locator(".card-title").click();
+      await expect(button).toHaveText(`猩球 ${card.key}`);
+      const composer = page.getByRole("textbox", { name: "输入消息" });
+      if (session) {
+        await expect(page.getByTestId("session-id")).toHaveAttribute("data-id", session.id);
+        await composer.fill("还没发出的草稿");
+        await page.getByTestId("sidebar-collapse").click();
+      } else await page.getByTestId("sidebar-activity").click();
+      const open = async () => {
+        const infoButton = page.getByRole("button", { name: "任务信息", exact: true });
+        if (await infoButton.isVisible()) {
+          await infoButton.click();
+          await page.getByRole("button", { name: `猩球原单 猩球 ${card.key}` }).click();
+        } else await button.click();
+        const opened = await checkWindow();
+        await expect(button).toHaveAttribute("aria-expanded", "true");
+        await expect(page.locator(".taskpage")).toBeVisible();
+        if (session) {
+          await expect(page.getByTestId("session-id")).toHaveAttribute("data-id", session.id);
+          await expect(composer).toHaveText("还没发出的草稿");
+        }
+        return opened;
+      };
+      const { child, win, info } = await open();
+      await child.getByRole("textbox", { name: "评论" }).fill("保留未提交内容");
+      await win.evaluate(w => {
+        const { x, y } = w.getContentBounds();
+        w.setContentBounds({ x: x + 60, y: y - 40, width: 540, height: 590 });
+      });
+      // Windows can include its invisible resize borders in a frameless window's bounds.
+      const resized = await win.evaluate(w => w.getContentBounds());
+      expect(resized.x).toBeGreaterThan(info.bounds.x + 40);
+      expect(resized.y).toBeLessThan(info.bounds.y - 20);
+      expect(resized.width).toBeLessThan(info.bounds.width - 240);
+      expect(resized.height).toBeLessThan(info.bounds.height - 80);
+      await expect(child.locator(".bd-panel")).toHaveCSS("width", `${resized.width}px`);
+      await expect(child.locator(".bd-panel")).toHaveCSS("height", `${resized.height}px`);
+      await expect(child.getByRole("textbox", { name: "评论" })).toHaveValue("保留未提交内容");
+      await child.getByRole("button", { name: "关闭" }).click().catch(error => { if (!child.isClosed()) throw error; });
+      await expect(preview).toHaveCount(0);
+      if (session) await expect(page.getByTestId("sidebar-expand")).toBeVisible();
+      else await expect(page.getByTestId("sidebar-activity")).toHaveAttribute("aria-pressed", "true");
+      revision++;
+      const reopened = await open();
+      if (session) await page.mouse.click(40, 200);
+      else await reopened.child.keyboard.press("Escape").catch(error => { if (!reopened.child.isClosed()) throw error; });
+      await expect(preview).toHaveCount(0);
+      await expect.poll(() => reopened.child.isClosed()).toBe(true);
+      auth = 503;
+    }
+  } finally {
+    await studio.close();
+    fixture.close();
   }
 });
 
@@ -427,7 +561,8 @@ test("内嵌猩球原页跟随主题，右键卡片可创建本地待办或接�
     await expect(todo).toHaveCount(0);
     await expect.poll(guestState).toMatchObject({ card: itemId, detail: true });
     for (const destination of ["验收流程", "GorillaSource"]) {
-      await selectCard("创建本地待办…");
+      if (destination === "GorillaSource") await expect(page.getByTestId("gorilla-active-link-bar")).toContainText("验收流程");
+      await selectCard(destination === "验收流程" ? "创建本地待办…" : "再创建本地待办…");
       await expect(todo.getByText(/核对承接说明/)).toBeVisible();
       if (destination === "验收流程") {
         await screenshot(app, "studio", "gorilla-card-todo", page);

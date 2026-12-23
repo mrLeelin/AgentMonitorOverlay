@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { LibraryBig } from "lucide-react";
+import { useTaskBarGorilla } from "../shell/TopBar.js";
 import { useContentFade } from "../shell/motion.js";
 import { planeTicketChatJobId, type Id } from "@amo-studio/protocol";
 import { isManagedBy, projectWorkspaces, selectLeadRoutingGroup, supportsLeadRuntime, type Annotation, type BotTopicProposal, type ApprovalDecision, type ChecklistItem, type GorillaBoardReference, type ModelProfile, type Session, type SessionOptions, type Task, type TaskColumn, type TodoView, type Topic, type Workspace } from "@amo-studio/protocol";
@@ -78,6 +79,7 @@ import { decisionNeedsPerson } from "../focus/managedAttention.js";
 import { useMarkReviewSeen } from "../board/reviewSeen.js";
 import { LocalTeamBoardTask, parseGorillaReference } from "../teamtasks/StudioTeamBoard.js";
 import { LocalGorillaTask } from "../teamtasks/LocalGorillaTask.js";
+import { GorillaCardDialog } from "../teamtasks/GorillaCardDialog.js";
 import { PlaneBotTaskAction, usePlaneBotJob } from "../teamtasks/PlaneBot.js";
 import { planeBotNeedsAttention } from "../teamtasks/planeBotAttention.js";
 import { PlaneBotConversation } from "../teamtasks/PlaneBotConversation.js";
@@ -218,8 +220,16 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
   const copy = copyStatus(task);
   const [planeBotJob, setPlaneBotJob] = usePlaneBotJob(link, teamTasksEnabled && !copy ? task.id : null);
   const [gorillaRef, setGorillaRef] = useState<GorillaBoardReference | null>(null);
+  const [showOriginal, setShowOriginal] = useState(false);
+  useTaskBarGorilla(!chatBot && gorillaRef ? {
+    taskId: task.id,
+    label: `猩球${gorillaRef.key ? ` ${gorillaRef.key}` : "原单"}`,
+    title: `打开猩球原单 ${gorillaRef.key} ${gorillaRef.title}`.trim(),
+    expanded: showOriginal,
+    onOpen: () => setShowOriginal(true),
+  } : null);
   useEffect(() => {
-    if (!teamTasksEnabled || copy) { setGorillaRef(null); return; }
+    if (!teamTasksEnabled || copy) { setShowOriginal(false); setGorillaRef(null); return; }
     let live = true;
     void call(link, "GET /api/team-board/local/:id/reference", { id: task.id }).then(
       (value) => { if (live) setGorillaRef(parseGorillaReference(value)); },
@@ -810,28 +820,8 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
               onFork={localLead ? undefined : () => void fork(session.id)}
               onArchive={() => void archive(session.id)}
               onError={showError}
-              gorillaRef={gorillaRef}
-              onOpenGorillaOriginal={onOpenGorillaOriginal}
               {...(!copy && canBindTodo() ? { onBindTodo: () => bindTodo({ taskId: task.id, taskTitle: task.title, sessionId: session.id, sessionTitle: session.title }) } : {})}
             />
-          )}
-          {!chatBot && !session && gorillaRef && onOpenGorillaOriginal && (
-            <div className="thread-head thread-head-empty" data-testid="thread-head-gorilla-fallback">
-              <button
-                type="button"
-                className="thread-gorilla-link"
-                title={gorillaRef.title ? `查看绑定的猩球原单：${gorillaRef.key ? `${gorillaRef.key} ` : ""}${gorillaRef.title}` : "查看绑定的猩球原单"}
-                onClick={() => onOpenGorillaOriginal(gorillaRef)}
-                data-testid="session-gorilla-link"
-              >
-                <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                  <rect x="2.5" y="2.5" width="11" height="11" rx="2" />
-                  <path d="M6 6h4v4M10 6l-4.5 4.5" />
-                </svg>
-                <span>猩球{gorillaRef.key ? ` ${gorillaRef.key}` : "原单"}</span>
-              </button>
-              {gorillaRef.title && <span className="thread-gorilla-title" title={gorillaRef.title}>{gorillaRef.title}</span>}
-            </div>
           )}
           {session && <SessionBanners session={session} taskArchived={!!task.archivedAt} busy={busy} onRestore={() => void restore(session.id)} onReclaim={() => void reclaim(session.id)} />}
           {session && session.cwd && !copy && <WorktreeBar link={link} session={session} onArchiveSession={() => void archive(session.id)} />}
@@ -929,6 +919,7 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
             onCreated={created => { setForkPoint(undefined); setSelected(created.id); setSessionsHiddenState(false); }} />}
           {starting && <StartingCover label={starting} />}
         </div>
+        {showOriginal && gorillaRef && <GorillaCardDialog target={gorillaRef} onClose={() => setShowOriginal(false)} />}
         {/* While open, the quick look takes the right column (files.css hides the sidebar beside it). */}
         {preview && (
           <FilePreview

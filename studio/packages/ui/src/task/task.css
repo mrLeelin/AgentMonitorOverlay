@@ -268,9 +268,9 @@
 .archive-child-list span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .archive-child-list small { color: var(--text-dim); }
 .thread-col { flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--panel); position: relative; container-type: inline-size; }
-.thread-head { display: flex; align-items: center; gap: 10px; padding: 10px 24px; border-bottom: 1px solid var(--border); background: var(--panel); flex-wrap: wrap; }
+.thread-head { display: flex; align-items: center; border-bottom: 1px solid var(--border); background: var(--bg-header); }
 .thread-title { font-weight: 600; }
-.writer { font-size: 12px; }
+.writer { font-size: 11.5px; font-weight: 500; white-space: nowrap; }
 /* Notices (lib/toast.tsx): float at the top centre of the window over the page, never push it down. */
 .toaster { position: fixed; top: 64px; left: 50%; transform: translateX(-50%); z-index: 80; display: flex; flex-direction: column; align-items: center; gap: 6px; width: max-content; max-width: min(560px, calc(100vw - 32px)); pointer-events: none; }
 .toast { pointer-events: auto; max-width: 100%; padding: 9px 34px 9px 14px; border-radius: var(--r-l); background: var(--panel-raised); border: 1px solid var(--border-strong); box-shadow: 0 8px 24px var(--shadow); font-size: var(--fs-sm); line-height: var(--lh); display: flex; flex-direction: column; gap: 4px; position: relative; animation: toast-in 0.16s ease-out; }
@@ -441,12 +441,23 @@
 /* S18: the task's and the session's id; a click copies the whole id. */
 .copy-id { color: var(--text-dim); }
 .copy-id.copied { color: var(--running-text); }
-.thread-id { flex: none; height: 22px; padding: 0 5px; border: 0; border-radius: var(--r-btn); background: transparent; font-family: var(--font-code); font-size: 11.5px; cursor: pointer; white-space: nowrap; }
-.thread-id:hover { background: var(--tint); color: var(--text); }
-.thread-gorilla-link { flex: none; display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 8px; border: 1px solid color-mix(in srgb, var(--primary) 42%, var(--border)); border-radius: 999px; background: color-mix(in srgb, var(--primary) 10%, transparent); color: var(--primary); font-size: 11.5px; font-weight: 500; line-height: 1; white-space: nowrap; cursor: pointer; transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease; }
-.thread-gorilla-link:hover { background: var(--primary); color: var(--on-primary, #ffffff); border-color: var(--primary); }
+.thread-id {
+  flex: none; height: 22px; padding: 0 5px; border: 0; border-radius: 999px; background: transparent;
+  color: var(--text-faint); font-family: var(--font-code); font-size: 11px; cursor: pointer; white-space: nowrap;
+  display: inline-flex; align-items: center; transition: background-color 140ms ease, color 140ms ease;
+}
+.thread-id:hover { background: var(--chip); color: var(--text); }
+.thread-gorilla-link {
+  flex: none; display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 8px;
+  border: 1px solid color-mix(in srgb, var(--running) 42%, var(--border)); border-radius: 999px;
+  background: color-mix(in srgb, var(--running) 11%, transparent); color: var(--running-text);
+  font-size: 11px; font-weight: 500; line-height: 1; white-space: nowrap; cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+.thread-gorilla-link:hover { background: var(--running); color: var(--on-primary, #0b1626); border-color: var(--running); }
+.thread-gorilla-link:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
 .thread-gorilla-link svg { flex: none; }
-.thread-head-empty { min-height: 36px; gap: 8px; }
+.thread-head-empty { min-height: 44px; gap: 8px; padding: 8px 14px 4px; background: transparent; border-bottom: 0; }
 .thread-gorilla-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--text-dim); }
 .meta-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; }
 .meta-sep { color: var(--text-faint); }
@@ -478,49 +489,122 @@
 .topic-picker .topic-mark.dim { color: var(--text-dim); }
 .topic-picker .topic-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
 
-/* The session's bar (2026-10-15): name, the model as a quiet chip, the writer when it is not the usual 仅工作台, then
-   icon buttons — the outside-Studio openers as one group, 分支 with the git-branch glyph, ⋯. */
-.thread-head { position: relative; z-index: 6; flex-wrap: nowrap; flex: none; gap: 6px 8px; padding: 5px 14px; min-height: 40px; box-sizing: border-box; }
+/* The session's bar (2026-12-23, user's pick V2 「悬浮磨砂双岛」): two floating frosted glass islands above the
+   conversation — left island for switcher, capped title, model/effort/fast chips, short id and Gorilla link; right
+   island for compact pill actions — echoing bot-chat-head and worktree-dock. */
+.thread-head {
+  position: relative; z-index: 6; flex: none; flex-wrap: nowrap; gap: 8px;
+  min-height: 40px; padding: 0 12px; box-sizing: border-box;
+}
+.thread-head.thread-head-islands {
+  height: auto; min-height: 44px; padding: 8px 14px 4px;
+  background: transparent; border-bottom: 0;
+}
+.thread-island {
+  display: inline-flex; align-items: center; min-width: 0; height: 32px; box-sizing: border-box;
+  border-radius: 999px;
+  background: light-dark(
+    color-mix(in srgb, var(--panel) 92%, transparent),
+    color-mix(in srgb, var(--panel-raised) 82%, transparent)
+  );
+  backdrop-filter: blur(14px) saturate(1.4); -webkit-backdrop-filter: blur(14px) saturate(1.4);
+  border: 1px solid light-dark(var(--border), color-mix(in srgb, var(--border-strong) 72%, transparent));
+  box-shadow: 0 4px 16px light-dark(rgba(31, 29, 26, 0.07), rgba(0, 0, 0, 0.34));
+}
+.thread-island-left { flex: 0 1 auto; gap: 6px; padding: 0 6px 0 4px; overflow: hidden; }
+.thread-island-left:not(:has(.thread-session-picker)) { padding-left: 10px; }
+.thread-island-right { flex: none; gap: 2px; padding: 0 4px; }
+.thread-dot { flex: none; width: 3px; height: 3px; border-radius: 50%; background: var(--border-strong); }
+
 .thread-session-picker {
-  flex: none; height: 26px; padding: 0 7px 0 6px; border: 1px solid var(--border); border-radius: var(--r-btn);
-  background: var(--panel-raised); color: var(--text); font-size: 12px;
-  display: inline-flex; align-items: center; gap: 5px; cursor: pointer;
+  flex: none; height: 24px; padding: 0 7px 0 4px; border: 0; border-radius: 999px;
+  background: var(--chip); color: var(--text); font-size: 11px;
+  display: inline-flex; align-items: center; gap: 4px; cursor: pointer;
+  transition: background-color 140ms ease;
 }
-.thread-session-picker:hover { border-color: var(--border-strong); background: var(--chip); }
-.thread-session-picker svg { fill: none; stroke: var(--text-dim); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
-.thread-session-count { min-width: 16px; height: 16px; padding: 0 4px; border-radius: 99px; background: var(--chip); color: var(--text-dim); font-family: var(--font-code); font-size: 10.5px; display: inline-flex; align-items: center; justify-content: center; }
-.thread-head .thread-title { flex: 1 1 120px; min-width: 0; overflow: hidden; font-size: 14px; }
-.thread-head .thread-title .task-title-btn { display: block; max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.thread-head .thread-title .rename-input { width: 100%; min-width: 0; box-sizing: border-box; }
-@container (max-width: 650px) {
-  .thread-head { gap: 4px; padding: 4px 8px; }
-  .thread-head .thread-title { flex-basis: 100%; }
-  .thread-head .bar-label, .thread-head .head-sep, .thread-head > .spacer { display: none; }
-  .thread-head .bar-btn.labeled { padding: 0 6px; }
+.thread-session-picker:hover { background: var(--selected); }
+.thread-session-picker:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
+.thread-session-picker .mark.small { width: 15px; height: 15px; font-size: 8.5px; }
+.thread-session-picker svg { fill: none; stroke: var(--text-dim); stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.thread-session-count {
+  min-width: 12px; color: var(--text-dim); font-family: var(--font-code); font-size: 11px; font-variant-numeric: tabular-nums;
+  display: inline-flex; align-items: center; justify-content: center;
 }
-.thread-model { flex: none; max-width: 40%; overflow: hidden; text-overflow: ellipsis; padding: 2px 9px; border-radius: 10px; background: var(--chip); font-size: 12px; line-height: 16px; color: var(--text-dim); white-space: nowrap; }
-.bar-btn { flex: none; height: 30px; min-width: 30px; padding: 0 7px; box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; gap: 6px; border: 1px solid transparent; border-radius: var(--r-btn); background: transparent; color: var(--text-dim); font: inherit; font-size: var(--fs-sm); cursor: pointer; }
+
+/* Cap session title width so long auto-titles (first message) don't swallow the island; widen smoothly while renaming. */
+.thread-head .thread-title {
+  flex: 0 1 auto; min-width: 50px; max-width: clamp(88px, 14cqw, 144px); overflow: hidden;
+  font-size: 12.5px; line-height: 1;
+}
+.thread-head .thread-title:has(.rename-input) { flex: 0 1 220px; max-width: 260px; }
+.thread-head .thread-title .task-title-btn {
+  display: block; max-width: 100%; height: 24px; padding: 0 6px; margin: 0;
+  border: 0; border-radius: 999px; font-size: 12.5px; font-weight: 600; line-height: 24px;
+  overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+  transition: background-color 140ms ease;
+}
+.thread-head .thread-title .task-title-btn:hover:not(:disabled) { background: var(--chip); }
+.thread-head .thread-title .rename-input { width: 100%; min-width: 0; height: 24px; padding: 0 8px; border-radius: 999px; font-size: 12.5px; box-sizing: border-box; }
+
+.thread-model {
+  flex: 0 1 auto; min-width: 0; max-width: 100%; height: 24px; box-sizing: border-box;
+  display: inline-flex; align-items: center; gap: 5px; overflow: hidden;
+  font-size: 11.5px; line-height: 1; color: var(--text-dim); white-space: nowrap;
+}
+.thread-model .mark.small { width: 15px; height: 15px; font-size: 8.5px; flex: none; }
+.thread-model-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--text); font-weight: 500; }
+.thread-model-chip {
+  flex: none; height: 20px; padding: 0 7px; border-radius: 999px; background: var(--chip);
+  color: var(--text-dim); font-size: 11px; display: inline-flex; align-items: center; gap: 2px;
+}
+.thread-model-key { color: var(--text-faint); }
+.thread-model-fast { color: var(--text-faint); }
+.thread-model-fast[data-fast="开"] { color: var(--primary); background: color-mix(in srgb, var(--primary) 14%, transparent); font-weight: 500; }
+.thread-model-fast[data-fast="开"] svg { fill: currentColor; }
+.thread-pill {
+  flex: none; height: 20px; padding: 0 7px; box-sizing: border-box;
+  border-radius: 999px; background: var(--chip);
+  display: inline-flex; align-items: center; font-size: 11px; color: var(--text-dim); white-space: nowrap;
+}
+
+.bar-btn { flex: none; height: 30px; min-width: 30px; padding: 0 7px; box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; gap: 6px; border: 1px solid transparent; border-radius: var(--r-btn); background: transparent; color: var(--text-dim); font: inherit; font-size: var(--fs-sm); cursor: pointer; transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease; }
 .bar-btn svg { width: 17px; height: 17px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 .bar-btn svg.filled { fill: currentColor; stroke: none; }
 .bar-btn:hover:not(:disabled) { color: var(--text); border-color: var(--border); background: var(--panel-raised); }
 .bar-btn:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
 .bar-btn:disabled { opacity: 0.45; cursor: default; }
 .bar-btn.labeled { padding: 0 10px 0 8px; }
+.thread-head-islands .bar-btn { height: 24px; min-width: 24px; padding: 0 6px; gap: 4px; border: 0; border-radius: 999px; font-size: 11.5px; }
+.thread-head-islands .bar-btn:hover:not(:disabled) { background: var(--chip); border-color: transparent; }
+.thread-head-islands .bar-btn svg { width: 14px; height: 14px; }
+.thread-head-islands .bar-btn.labeled { padding: 0 9px 0 7px; }
 /* 归档 (任务, 会话, 完成 column, 2026-10-28, the user's pick 「B」): the face of the buttons beside it, only the glyph in
    deep red; red-tinted under the pointer. */
 .soft-danger svg { color: var(--danger-text); }
 .bar-btn.soft-danger:hover:not(:disabled) { background: var(--danger-soft-bg); border-color: var(--danger-soft-border); color: var(--danger-soft-text); }
-.thread-head .head-sep { height: 18px; margin: 0; }
+.thread-head .head-sep { width: 1px; height: 14px; margin: 0 2px; background: var(--divider); }
 /* 追踪 (2026-11-03, 问题 #15): on while the task is pinned in Focus — tinted, the target's centre filled, 「追踪中」. */
 .bar-btn.track .dot { fill: none; }
-.bar-btn.track.on { color: var(--primary); background: color-mix(in srgb, var(--primary) 12%, transparent); }
+.bar-btn.track.on { color: var(--primary); background: color-mix(in srgb, var(--primary) 14%, transparent); font-weight: 500; }
 .bar-btn.track.on .dot { fill: currentColor; }
-.bar-btn.track.on:hover:not(:disabled) { color: var(--primary); border-color: color-mix(in srgb, var(--primary) 40%, transparent); background: color-mix(in srgb, var(--primary) 16%, transparent); }
-/* A narrow window keeps the icons and drops the words. */
+.bar-btn.track.on:hover:not(:disabled) { color: var(--primary); background: color-mix(in srgb, var(--primary) 20%, transparent); }
+
+/* Responsive collapse inside the thread column: drop action labels first, then compact secondary metadata. */
+@container (max-width: 860px) {
+  .thread-head .bar-label { display: none; }
+  .thread-head-islands .bar-btn.labeled { padding: 0 6px; }
+}
+@container (max-width: 680px) {
+  .thread-head.thread-head-islands { gap: 6px; padding: 6px 8px 4px; }
+  .thread-head .thread-title { max-width: 100px; }
+  .thread-head .thread-model-key, .thread-head .thread-id { display: none; }
+}
+@container (max-width: 520px) {
+  .thread-head .head-sep { display: none; }
+}
 @media (max-width: 1000px) {
   .bar-btn .bar-label { display: none; }
   .bar-btn.labeled { padding: 0 7px; }
-  .thread-head { gap: 6px; padding-left: 16px; }
 }
 /* A Bot chat has no bar: the avatar and name float over the top of the thread as a frosted capsule, paired with a
    lighter secondary capsule showing the active model and reasoning effort; the messages scroll under them. */

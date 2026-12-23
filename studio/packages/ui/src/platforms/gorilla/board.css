@@ -19,6 +19,12 @@
 .gorilla-link-chip:hover { background: var(--primary); color: var(--on-primary, #ffffff); border-color: var(--primary); }
 .gorilla-link-bar-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; flex: none; }
 .gorilla-native-region { flex: 1; min-height: 0; min-width: 0; }
+.modal-backdrop.gorilla-card-backdrop { align-items: center; padding: 16px; backdrop-filter: none; }
+.modal.gorilla-card-status { width: 380px; max-height: 100%; }
+.modal.gorilla-card-status p { margin: 0; }
+.gorilla-card-status footer { display: flex; justify-content: flex-end; gap: 8px; }
+/* Once ready, the original page occupies a separate native child window. */
+.modal.gorilla-card-open { width: 0; height: 0; padding: 0; border: 0; box-shadow: none; }
 .gorilla-actions { flex-wrap: wrap; gap: 8px; }
 .gorilla-connect { max-width: 480px; margin: 20px 16px; padding: 18px 20px; border: 1px solid var(--border); border-radius: var(--r-l, 10px); background: var(--panel); }
 .gorilla-connect p { line-height: 1.55; color: var(--text-dim); font-size: var(--fs-sm); }

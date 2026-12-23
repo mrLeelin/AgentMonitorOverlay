@@ -30,7 +30,6 @@ export function boardView(panels: readonly BoardPanel[]): ViewDef<"board"> {
             teamTasksEnabled={ctx.teamTasksEnabled}
             scope={scope}
             onOpen={(task, sessionId) => setView({ kind: "task", taskId: task.id, ...(sessionId ? { sessionId } : {}) })}
-            onOpenGorillaOriginal={(reference) => setView({ kind: "team", gorillaProject: reference.projectId, gorillaItem: reference.itemId })}
             onOpenCanvas={(task) => { if (task.topicId) setView(leadCanvasView(task.topicId, task.id, undefined, { kind: "board" })); }}
             onNew={(column) => setView({ kind: "new", todoOnly: column === "todo" })}
             onMove={(task, column) => moveTask(link, task, column)}

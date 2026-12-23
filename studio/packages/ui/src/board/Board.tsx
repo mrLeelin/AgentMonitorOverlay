@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type DragEvent, type MouseEvent } from "react";
-import { Users, Zap } from "lucide-react";
+import { AppWindow, Users, Zap } from "lucide-react";
+import { GorillaCardDialog } from "../teamtasks/GorillaCardDialog.js";
 import { QueueCount, QueueDialog, QueueStatus, useQueuePopup, useResourceQueues } from "../resources/ResourceQueue.js";
 import type { ResourceQueueEntry } from "@amo-studio/protocol";
 import { TASK_COLUMNS, taskProject, type GorillaBoardReference, type ModelProfile, type ProfileChoices, type Session, type StudioBot, type Task, type TaskColumn, type Topic, type Workspace } from "@amo-studio/protocol";
@@ -71,7 +72,6 @@ interface BoardProps {
   profiles: readonly ModelProfile[];
   scope: Scope;
   onOpen(task: Task, sessionId?: string): void;
-  onOpenGorillaOriginal?(reference: GorillaBoardReference): void;
   onOpenCanvas?(task: Task): void;
   onNew?(column: "todo" | "doing"): void;
   /** A card dropped on another column (the person moves cards; agents never do). */
@@ -91,12 +91,13 @@ type CardMove = { column: TaskColumn; updatedAt: string; saved?: Task };
 const topicGroupKey = (column: TaskColumn, topicId?: string | null) => `${column}:${topicId ?? ""}`;
 
 /** Four columns; the person moves cards (drag a card onto another column), agents never do. */
-export function Board({ tasks, sessions, workspaces, topics, profiles, botsEnabled, teamTasksEnabled = false, scope, onOpen, onOpenGorillaOriginal, onOpenCanvas, onNew, onMove, mail, decisions, checklist, onArchive, link }: BoardProps) {
+export function Board({ tasks, sessions, workspaces, topics, profiles, botsEnabled, teamTasksEnabled = false, scope, onOpen, onOpenCanvas, onNew, onMove, mail, decisions, checklist, onArchive, link }: BoardProps) {
   const bots = useBots(link, botsEnabled);
   const botsById = useMemo(() => new Map(bots.map(bot => [bot.id, bot])), [bots]);
   const [gorillaRefs, setGorillaRefs] = useState<Record<string, GorillaBoardReference>>({});
+  const [original, setOriginal] = useState<GorillaBoardReference | null>(null);
   useEffect(() => {
-    if (!teamTasksEnabled) { setGorillaRefs({}); return; }
+    if (!teamTasksEnabled) { setGorillaRefs({}); setOriginal(null); return; }
     let live = true;
     void call(link, "GET /api/team-board/local/references").then(
       (value) => { if (live) setGorillaRefs(value); },
@@ -287,7 +288,7 @@ export function Board({ tasks, sessions, workspaces, topics, profiles, botsEnabl
       decisions={decisions?.get(task.id) ?? 0}
       {...(checklist?.get(task.id) ? { checklist: checklist.get(task.id)! } : {})}
       gorillaRef={teamTasksEnabled && !task.remote ? gorillaRefs[task.id] : undefined}
-      onOpenGorillaOriginal={onOpenGorillaOriginal}
+      onOpenGorillaOriginal={setOriginal}
     />;
     const isCommandOpen = leadModal?.id === task.id;
     const isCommandRecalled = recalledLeadId === task.id;
@@ -299,7 +300,7 @@ export function Board({ tasks, sessions, workspaces, topics, profiles, botsEnabl
       </div> : wrapped;
   };
 
-  return (
+  return (<>
     <section ref={selection.board} className="board with-tools" aria-label="看板" onPointerDown={selection.onPointerDown} onPointerMove={selection.onPointerMove} onPointerUp={selection.onPointerUp} onPointerCancel={selection.onLostPointerCapture} onLostPointerCapture={selection.onLostPointerCapture}>
       {selection.box && <div className="board-selection-box" data-testid="board-selection-box" style={{ left: selection.box.x, top: selection.box.y, width: selection.box.width, height: selection.box.height }} />}
         <div className="board-tools">
@@ -424,7 +425,8 @@ export function Board({ tasks, sessions, workspaces, topics, profiles, botsEnabl
         />
       )}
     </section>
-  );
+    {original && <GorillaCardDialog target={original} onClose={() => setOriginal(null)} />}
+  </>);
 }
 
 function BoardDelivery({ link, task, tasks, profiles, workspaces, onOpen, onClose }: Pick<BoardProps, "link" | "tasks" | "onOpen" | "profiles" | "workspaces"> & { task: Task; onClose(): void }) {
@@ -540,7 +542,7 @@ function TaskCard({
   onReview(): void;
   onOpenLeadModal(sourceRect: RectBox | null): void;
   gorillaRef?: GorillaBoardReference;
-  onOpenGorillaOriginal?(reference: GorillaBoardReference): void;
+  onOpenGorillaOriginal(reference: GorillaBoardReference): void;
 }) {
   const status = taskStatus(sessions);
   const unseen = useReviewUnseen(task);
@@ -576,7 +578,7 @@ function TaskCard({
   const model = <TaskModels sessions={sessions} profiles={profiles} choices={choices} planned={task.plannedModel} />;
   // 名单和指挥舱有各自的按钮，避免把按钮嵌进整张卡的打开按钮。
   const pendingReport = task.column === "review" && (task.finalDelivery?.pendingId || task.finalDelivery?.reopenedId);
-  const Card = leadSummary || team || pendingReport || resources.length || (gorillaRef && onOpenGorillaOriginal) ? "div" : "button";
+  const Card = leadSummary || team || pendingReport || resources.length || gorillaRef ? "div" : "button";
   const Title = Card === "div" ? "button" : "span";
   const taskButton = { type: "button", "aria-pressed": selected } as const;
   const title = (
@@ -737,19 +739,20 @@ function TaskCard({
         {inlineModel && model}
         {(!leadSummary || !pendingReport) && <span className="card-meta">{leadSummary ? `挂靠 ${leadSummary.counts.total} 张执行卡` : meta}</span>}
         {unseen && <span className="card-review-unseen" data-testid="card-review-unseen" title="进入待审阅后还未打开过，点击任务查看后消失"><span className="dot" aria-hidden="true" />未查看</span>}
-        {gorillaRef && onOpenGorillaOriginal && (
+        {gorillaRef && (
           <button
             type="button"
             className="card-gorilla-link"
             data-testid="card-gorilla-link"
-            title={gorillaRef.title ? `查看绑定的猩球原单：${gorillaRef.key ? `${gorillaRef.key} ` : ""}${gorillaRef.title}` : "查看绑定的猩球原单"}
+            aria-haspopup="dialog"
+            title={`打开猩球原单 ${gorillaRef.key} ${gorillaRef.title}`.trim()}
             onClick={(event) => {
               event.stopPropagation();
               onOpenGorillaOriginal(gorillaRef);
             }}
           >
+            <AppWindow size={12} aria-hidden="true" />
             <span>猩球{gorillaRef.key ? ` ${gorillaRef.key}` : "原单"}</span>
-            <span aria-hidden="true">↗</span>
           </button>
         )}
         {leadSummary && (

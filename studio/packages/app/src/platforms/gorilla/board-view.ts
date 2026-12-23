@@ -1,6 +1,7 @@
 import { app, BrowserWindow, ipcMain, Menu, session, WebContentsView, type MenuItemConstructorOptions, type Rectangle } from "electron";
 import { GORILLA_BOARD_ORIGIN, GORILLA_ITEM_ID_PATTERN, GORILLA_PROJECT_ID_PATTERN, type GorillaCardBinding, type GorillaCardSelection } from "@amo-studio/protocol";
 import { answerLinkedRead } from "./linked-read.js";
+import { createGorillaCardWindow } from "./card-window.js";
 import type { HostConnection } from "../../host-link.js";
 
 const officialOrigin = GORILLA_BOARD_ORIGIN;
@@ -294,6 +295,34 @@ export function installTeamGorillaView(mainWindow: () => BrowserWindow | null, h
       void signedIn().then((ready) => { if (ready && !window.isDestroyed()) window.close(); }, () => undefined);
     });
     void window.loadURL(`${origin}/api/v1/auth/login`).catch(() => { if (!window.isDestroyed()) window.close(); });
+  });
+
+  let cardWindow: { id: string; close(): void } | undefined;
+  ipcMain.handle("amo:gorilla-open-card", async (event, id: string, target: { projectId: string; itemId: string }, theme: Theme) => {
+    const owner = ownerOf(event);
+    if (!owner || (testMode && origin === officialOrigin) || typeof id !== "string" ||
+      typeof target?.projectId !== "string" || typeof target?.itemId !== "string" ||
+      !projectPattern.test(target.projectId) || !itemPattern.test(target.itemId)) return false;
+    const url = new URL("/ai/board/", origin);
+    url.searchParams.set("project", target.projectId);
+    url.searchParams.set("card", target.itemId);
+    cardWindow?.close();
+    const child = createGorillaCardWindow(owner, url, webPreferences(), testMode);
+    cardWindow = { id, close: child.close };
+    let opened = false;
+    child.win.webContents.once("did-finish-load", () => void applyBoardTheme(child.win.webContents, theme === "dark" ? "dark" : "light"));
+    child.win.once("closed", () => {
+      if (cardWindow?.id === id) cardWindow = undefined;
+      if (opened && !owner.isDestroyed()) owner.webContents.send("amo:gorilla-card-closed", id);
+    });
+    try {
+      opened = await child.ready(boardWorld);
+      return opened;
+    } catch { return false; }
+    finally { if (!opened) child.close(); }
+  });
+  ipcMain.on("amo:gorilla-close-card", (event, id: string) => {
+    if (ownerOf(event) && cardWindow?.id === id) cardWindow.close();
   });
 
   ipcMain.handle("amo:gorilla-show", async (event, id: string, target: { projectId?: string; itemId?: string }, region: Rectangle, theme: Theme) => {

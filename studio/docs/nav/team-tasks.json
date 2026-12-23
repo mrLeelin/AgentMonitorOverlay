@@ -28,6 +28,8 @@
       { "label": "猩球聊天权限设置", "path": "studio/packages/ui/src/platforms/gorilla/ProjectPermissions.tsx", "anchor": "export function ProjectPermissions" },
       { "label": "猩球聊天授权的仓库文件查找", "path": "studio/packages/host/src/features/gorilla/chat-files.ts", "anchor": "export async function findRepoFiles" },
       { "label": "猩球看板宿主页面与 Bot 工单入口", "path": "studio/packages/ui/src/teamtasks/NativeGorillaBoard.tsx", "anchor": "export function NativeGorillaBoard" },
+      { "label": "看板卡片和任务顶栏共用的猩球原单弹窗、登录和重试", "path": "studio/packages/ui/src/teamtasks/GorillaCardDialog.tsx", "anchor": "export function GorillaCardDialog" },
+      { "label": "可拖动缩放的原生详情窗口与看板隔离", "path": "studio/packages/app/src/platforms/gorilla/card-window.ts", "anchor": "export function createGorillaCardWindow" },
       { "label": "猩球办公原生网页与登录", "path": "studio/packages/app/src/platforms/gorilla/board-view.ts", "anchor": "export function installTeamGorillaView" },
       { "label": "猩球原单会话工具", "path": "studio/packages/host/src/features/teamtasks/mcp.ts", "anchor": "export function teamTasksTools" },
       { "label": "团队任务本机开关", "path": "studio/packages/host/src/service.ts", "anchor": "teamTasksEnabled(): boolean" },

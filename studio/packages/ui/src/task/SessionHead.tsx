@@ -1,5 +1,6 @@
 import { useState } from "react";
-import type { GorillaBoardReference, ModelProfile, Session } from "@amo-studio/protocol";
+import { Zap } from "lucide-react";
+import type { ModelProfile, Session } from "@amo-studio/protocol";
 import { HostApiError, type HostLink } from "../host/client.js";
 import { openMarks } from "../marks/open.js";
 import { CopyId } from "../lib/CopyId.js";
@@ -47,8 +48,6 @@ export function SessionHead({
   onArchive,
   onError,
   onBindTodo,
-  gorillaRef,
-  onOpenGorillaOriginal,
 }: {
   link: HostLink;
   session: Session;
@@ -78,9 +77,6 @@ export function SessionHead({
   onError(text: string): void;
   /** 绑定到待办 (问题 #10): absent where it cannot be done (a plain browser, a remote task's copy). */
   onBindTodo?(): void;
-  /** Bound Gorilla original card (2026-12-22): quick jump right next to session short id. */
-  gorillaRef?: GorillaBoardReference | null;
-  onOpenGorillaOriginal?(reference: GorillaBoardReference): void;
 }) {
   const [sessionMenu, setSessionMenu] = useState<Anchor | null>(null);
   const [switcherMenu, setSwitcherMenu] = useState<{ at: Anchor; trigger: HTMLButtonElement } | null>(null);
@@ -100,85 +96,81 @@ export function SessionHead({
     setSessionMenu(null);
     f();
   };
+  const showSwitcher = !!(onSelectSession && switchableSessions.length > 0);
+  const showFork = !!(onFork && !session.archivedAt && !remote && (session.runtime === "codex" || (session.runtime === "claude" && session.kind !== "sub")));
+  const showArchive = !session.archivedAt;
   return (
-    <div className="thread-head" data-testid="thread-head">
-      {onSelectSession && switchableSessions.length > 0 && (
-        <button
-          type="button"
-          className="thread-session-picker"
-          aria-label={`切换会话（共 ${switchableSessions.length} 个）`}
-          aria-haspopup="menu"
-          aria-expanded={!!switcherMenu}
-          title={`切换会话（共 ${switchableSessions.length} 个）`}
-          onClick={(e) => setSwitcherMenu(switcherMenu ? null : { at: below(e.currentTarget), trigger: e.currentTarget })}
-          data-testid="session-switcher"
-        >
-          {currentProfile && <Mark profile={currentProfile} small />}
-          <span className="thread-session-count">{switchableSessions.length}</span>
-          <svg width="11" height="11" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4" /></svg>
-        </button>
-      )}
-      <span className="thread-title" {...sessionSurface(session, model)}>
-        <EditableName
-          value={session.title}
-          placeholder="新会话"
-          label="会话名"
-          disabled={!!session.archivedAt}
-          onSave={onRename}
-        />
-      </span>
-      <span className="thread-model" title={badge?.title}>
-        {badge && !(onSelectSession && switchableSessions.length) && <Mark profile={badge.profile} small />}
-        <span data-testid="thread-model">{model}</span>
-        {badge && <> · 思考 {badge.effort} · Fast {badge.fast}</>}
-      </span>
-      <CopyId id={session.id} label="会话" className="thread-id" testId="session-id" />
-      {gorillaRef && onOpenGorillaOriginal && (
-        <button
-          type="button"
-          className="thread-gorilla-link"
-          title={gorillaRef.title ? `查看绑定的猩球原单：${gorillaRef.key ? `${gorillaRef.key} ` : ""}${gorillaRef.title}` : "查看绑定的猩球原单"}
-          onClick={() => onOpenGorillaOriginal(gorillaRef)}
-          data-testid="session-gorilla-link"
-        >
-          <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <rect x="2.5" y="2.5" width="11" height="11" rx="2" />
-            <path d="M6 6h4v4M10 6l-4.5 4.5" />
-          </svg>
-          <span>猩球{gorillaRef.key ? ` ${gorillaRef.key}` : "原单"}</span>
-        </button>
-      )}
-      {session.cwd && !remote && <span className="thread-model" title={session.cwd} data-testid="session-worktree">独立工作目录</span>}
-      {/* 仅工作台 is the usual case and says nothing; the other writers matter. */}
-      {writer && !session.archivedAt && session.writer !== "workbench" && (
-        <span className="writer" style={{ color: writer.color }} data-testid="writer">
-          {writer.label}
+    <div className="thread-head thread-head-islands" data-testid="thread-head">
+      <div className="thread-island thread-island-left">
+        {showSwitcher && (
+          <button
+            type="button"
+            className="thread-session-picker"
+            aria-label={`切换会话（共 ${switchableSessions.length} 个）`}
+            aria-haspopup="menu"
+            aria-expanded={!!switcherMenu}
+            title={`切换会话（共 ${switchableSessions.length} 个）`}
+            onClick={(e) => setSwitcherMenu(switcherMenu ? null : { at: below(e.currentTarget), trigger: e.currentTarget })}
+            data-testid="session-switcher"
+          >
+            {currentProfile && <Mark profile={currentProfile} small />}
+            <span className="thread-session-count">{switchableSessions.length}</span>
+            <svg width="10" height="10" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4" /></svg>
+          </button>
+        )}
+        <span className="thread-title" {...sessionSurface(session, model)}>
+          <EditableName
+            value={session.title}
+            placeholder="新会话"
+            label="会话名"
+            disabled={!!session.archivedAt}
+            onSave={onRename}
+          />
         </span>
-      )}
+        <span className="thread-dot" aria-hidden="true" />
+        <span className="thread-model" title={badge?.title}>
+          {badge?.profile && <Mark profile={badge.profile} small />}
+          <span className="thread-model-name" data-testid="thread-model">{model}</span>
+          {badge && (
+            <>
+              <span className="thread-model-chip thread-model-effort"><span className="thread-model-key">思考 </span>{badge.effort}</span>
+              <span className="thread-model-chip thread-model-fast" data-fast={badge.fast}><Zap size={11} aria-hidden="true" />{badge.fast}</span>
+            </>
+          )}
+        </span>
+        <CopyId id={session.id} label="会话" className="thread-id" testId="session-id" />
+        {session.cwd && !remote && <span className="thread-pill" title={session.cwd} data-testid="session-worktree">独立工作目录</span>}
+        {/* 仅工作台 is the usual case and says nothing; the other writers matter. */}
+        {writer && !session.archivedAt && session.writer !== "workbench" && (
+          <span className="writer" style={{ color: writer.color }} data-testid="writer">
+            {writer.label}
+          </span>
+        )}
+      </div>
       <span className="spacer" />
-      {/* 追踪 (2026-11-03, 问题 #15): the same as 置顶 in Focus — the task stays on top there; the button shows whether it
-          is. VS Code, 资源管理器 and 在终端打开 went into ⋯ to make room (the user's call, same issue). */}
-      {onTrack && (
-        <button
-          type="button"
-          className={tracked ? "bar-btn labeled track on" : "bar-btn labeled track"}
-          aria-pressed={!!tracked}
-          aria-label="在 Focus 里追踪"
-          title={tracked ? "追踪中：这个任务置顶在 Focus 最上面。点一下取消" : "追踪：把这个任务置顶在 Focus 最上面（和在 Focus 里点置顶一样）"}
-          onClick={onTrack}
-          data-testid="session-track"
-        >
-          <svg viewBox="0 0 16 16" aria-hidden="true">
-            <circle cx="8" cy="8" r="5.6" />
-            <circle cx="8" cy="8" r="2.1" className={tracked ? "dot on" : "dot"} />
-            <path d="M8 .9v2.2M8 12.9v2.2M.9 8h2.2M12.9 8h2.2" />
-          </svg>
-          <span className="bar-label">{tracked ? "追踪中" : "追踪"}</span>
-        </button>
-      )}
-      {onFork && !session.archivedAt && !remote && (session.runtime === "codex" || (session.runtime === "claude" && session.kind !== "sub")) && (
-        <>
-          {onTrack && <span className="head-sep" aria-hidden="true" />}
+      <div className="thread-island thread-island-right">
+        {/* 追踪 (2026-11-03, 问题 #15): the same as 置顶 in Focus — the task stays on top there; the button shows whether it
+            is. VS Code, 资源管理器 and 在终端打开 went into ⋯ to make room (the user's call, same issue). */}
+        {onTrack && (
+          <button
+            type="button"
+            className={tracked ? "bar-btn labeled track on" : "bar-btn labeled track"}
+            aria-pressed={!!tracked}
+            aria-label="在 Focus 里追踪"
+            title={tracked ? "追踪中：这个任务置顶在 Focus 最上面。点一下取消" : "追踪：把这个任务置顶在 Focus 最上面（和在 Focus 里点置顶一样）"}
+            onClick={onTrack}
+            data-testid="session-track"
+          >
+            <svg viewBox="0 0 16 16" aria-hidden="true">
+              <circle cx="8" cy="8" r="5.6" />
+              <circle cx="8" cy="8" r="2.1" className={tracked ? "dot on" : "dot"} />
+              <path d="M8 .9v2.2M8 12.9v2.2M.9 8h2.2M12.9 8h2.2" />
+            </svg>
+            <span className="bar-label">{tracked ? "追踪中" : "追踪"}</span>
+          </button>
+        )}
+        {onTrack && (showFork || showArchive) && <span className="head-sep" aria-hidden="true" />}
+        {showFork && (
           <button type="button" className="bar-btn labeled" aria-label="分支" title="分支：从这里分出一个新会话，原会话不受影响" disabled={busy || !session.runtimeRef} onClick={onFork} data-testid="session-fork">
             <svg viewBox="0 0 16 16" aria-hidden="true">
               <circle cx="4.5" cy="3.5" r="1.7" />
@@ -188,44 +180,47 @@ export function SessionHead({
             </svg>
             <span className="bar-label">分支</span>
           </button>
-        </>
-      )}
-      {/* 归档 out of ⋯, right of 分支 (2026-10-28); an archived session is restored from its banner below. */}
-      {/* A remote task's session is archived on its own computer too (2026-10-30). */}
-      {!session.archivedAt && (
-        <button type="button" className="bar-btn labeled soft-danger" aria-label="归档会话" title="归档会话：变成只读，从它开出的分支一起归档；之后可以恢复" disabled={busy} onClick={onArchive} data-testid="session-archive">
-          <ArchiveIcon />
-          <span className="bar-label">归档</span>
-        </button>
-      )}
-      <button
-        type="button"
-        className="bar-btn"
-        aria-label="会话的更多操作"
-        title={["更多", [dir && vscode && "VS Code", dir && "资源管理器", terminal && "在终端打开", "书签", onBindTodo && "绑定到待办"].filter(Boolean).join("、")].join("：")}
-        onClick={(e) => setSessionMenu(below(e.currentTarget))}
-        data-testid="session-more"
-      >
-        <svg viewBox="0 0 16 16" aria-hidden="true" className="filled">
-          <circle cx="3.5" cy="8" r="1.3" />
-          <circle cx="8" cy="8" r="1.3" />
-          <circle cx="12.5" cy="8" r="1.3" />
-        </svg>
-      </button>
-      {rightPanel && !rightPanel.open && (
+        )}
+        {/* 归档 out of ⋯, right of 分支 (2026-10-28); an archived session is restored from its banner below. */}
+        {/* A remote task's session is archived on its own computer too (2026-10-30). */}
+        {showArchive && (
+          <button type="button" className="bar-btn labeled soft-danger" aria-label="归档会话" title="归档会话：变成只读，从它开出的分支一起归档；之后可以恢复" disabled={busy} onClick={onArchive} data-testid="session-archive">
+            <ArchiveIcon />
+            <span className="bar-label">归档</span>
+          </button>
+        )}
         <button
           type="button"
-          className="bar-btn labeled"
-          aria-pressed={false}
-          title="展开右侧任务中枢"
-          onClick={rightPanel.toggle}
-          data-testid="sidebar-toggle"
+          className="bar-btn"
+          aria-label="会话的更多操作"
+          title={["更多", [dir && vscode && "VS Code", dir && "资源管理器", terminal && "在终端打开", "书签", onBindTodo && "绑定到待办"].filter(Boolean).join("、")].join("：")}
+          onClick={(e) => setSessionMenu(below(e.currentTarget))}
+          data-testid="session-more"
         >
-          <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2.5" width="12" height="11" rx="1" /><path d="M10 2.5v11" /></svg>
-          <span className="bar-label">任务</span>
-          {rightPanel.count > 0 && <span className="sidebar-count">{rightPanel.count}</span>}
+          <svg viewBox="0 0 16 16" aria-hidden="true" className="filled">
+            <circle cx="3.5" cy="8" r="1.3" />
+            <circle cx="8" cy="8" r="1.3" />
+            <circle cx="12.5" cy="8" r="1.3" />
+          </svg>
         </button>
-      )}
+        {rightPanel && !rightPanel.open && (
+          <>
+            <span className="head-sep" aria-hidden="true" />
+            <button
+              type="button"
+              className="bar-btn labeled"
+              aria-pressed={false}
+              title="展开右侧任务中枢"
+              onClick={rightPanel.toggle}
+              data-testid="sidebar-toggle"
+            >
+              <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2.5" width="12" height="11" rx="1" /><path d="M10 2.5v11" /></svg>
+              <span className="bar-label">任务</span>
+              {rightPanel.count > 0 && <span className="sidebar-count">{rightPanel.count}</span>}
+            </button>
+          </>
+        )}
+      </div>
       {switcherMenu && onSelectSession && session.taskId && (
         <SessionSwitcher
           key={session.taskId}

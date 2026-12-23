@@ -45,9 +45,11 @@ export function EditableName({
       />
     );
   }
+  const display = value || placeholder;
+  const tooltip = disabled ? (value || undefined) : value ? `${value}\n点击修改${label}` : `点击修改${label}`;
   return (
-    <button type="button" className={className} disabled={disabled} title={disabled ? undefined : `点击修改${label}`} onClick={() => setEditing(true)}>
-      {value || placeholder}
+    <button type="button" className={className} disabled={disabled} title={tooltip} onClick={() => setEditing(true)}>
+      {display}
     </button>
   );
 }
