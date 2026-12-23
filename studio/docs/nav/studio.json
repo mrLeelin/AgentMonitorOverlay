@@ -38,13 +38,14 @@
     {
       "id": "host.structure",
       "label": "Host 进程和 feature 框架",
-      "aliases": ["Host", "HostService", "feature", "Feature<", "FEATURES", "feature-deps", "host-process", "常驻后台"],
+      "aliases": ["Host", "HostService", "feature", "Feature<", "FEATURES", "feature-deps", "host-process", "常驻后台", "解耦", "跨层依赖", "反向依赖"],
       "category": "host",
       "purpose": "Studio 常驻执行服务在 host-process 组装 Store、渠道、六个模型适配器、RuntimeRouter 和 HostService。HostService 持有 features/<名字>/service.ts 中的功能，依赖图由测试守着。桌面 HTTP Host 独立运行，切换入口见 app.sourceLaunch。",
       "steps": [
         "新 feature：建 features/<名字>/（service.ts 里 `class XxxFeature extends Feature<\"用到的 feature\">`，routes.ts、可选 mcp.ts），在 HostService 上加字段，在 features/index.ts 的 FEATURES 加一行。",
         "一个 feature 要用另一个：加进它的 Feature<…>，再把这条边加进 feature-deps.test.ts 的 GRAPH；成环的不让加白名单。",
         "feature 文件夹里的模块用 Host 时收 FeatureHost<…>，不 import HostService。",
+        "整理跨层依赖时检查 host-dependencies.test.ts。共用代码放在调用双方都能引用的位置，已移除的依赖从 existing 删掉。",
         "改了 Host 代码，开发版要 `npm run host:stop` 再 `npm start`（先问用户，见 AGENTS.md）。"
       ],
       "anchors": [
@@ -52,7 +53,8 @@
         { "label": "HostService", "path": "studio/packages/host/src/service.ts", "anchor": "export class HostService" },
         { "label": "Feature 基类和 FeatureHost", "path": "studio/packages/host/src/core/feature.ts", "anchor": "FeatureHost" },
         { "label": "feature 清单", "path": "studio/packages/host/src/features/index.ts", "anchor": "export const FEATURES" },
-        { "label": "依赖图测试", "path": "studio/packages/host/src/features/feature-deps.test.ts", "anchor": "KNOWN_CYCLES" }
+        { "label": "依赖图测试", "path": "studio/packages/host/src/features/feature-deps.test.ts", "anchor": "KNOWN_CYCLES" },
+        { "label": "跨层依赖检查", "path": "studio/packages/host/src/host-dependencies.test.ts", "anchor": "function dependencies" }
       ],
       "related": ["workflow.newRoute", "workflow.newMcpTool", "host.store", "runtime.common"],
       "next": ["studio/plans/host-structure.md"]

@@ -12,7 +12,14 @@
 4. `begin` 复查清单、其他变更和任务上下文，返回本轮跑测脚本。执行后按实际情况 `result`，不再接收手填的 `samples`。字段按规范化 JSON 或文本比对，范围断言由测试执行并保留原始值。确认现场已恢复后 `release`。若证据缺失或版本变化，不得引用为可复用结果。复用时 `reuse` 提供完全相同的计划和范围。
 5. 交换文件位于当前 Windows 用户的临时目录下，由 AMO 按工程身份及运行编号隔离。Host 和 Editor 须能访问同一临时区。原始输出留作核查，交还及中断作废入口。异常中断时下位先只读确认，不能清除前任改动。
 
-**当前限制**　混合仓库通过任务文字中的可解析文件路径、工程标记及本地包依赖辅助判断。路径缺失、引用间接或存在歧义时仍需执行会话核查。自动新增只覆盖能确认的独立测试程序集，不自动重写已有测试或安装依赖。测试结果依赖测试代码的正确性。PowerShell 脚本及 C# 输入读取器已经由模拟 Pipeline 和序列化替身验证，真实 Unity 导入、打包排除及三类耗时尚未实测。
+### 适用范围和中断恢复
+
+- 混合仓库按任务中的文件路径、工程标记和本地包依赖判断范围。明确属于独立应用时隐藏 Unity 工具。范围不明且没有票据时，只开放 `discover`，由执行会话从任务差异选择业务脚本。Host 重启或任务范围变化后重新确认。自动新增只覆盖可验证隔离的测试程序集，不重写已有测试或安装依赖。
+- Windows 脚本经本机命名管道向运行中的 Host 核对占用。安装、编译和跑测分别只能启动一次。凭证过期后重新获取脚本仍保留已执行步骤。交还、会话中断或 Host 失联后，下一次核对会拒绝执行。已启动的编辑器操作仍需等到安全状态。
+- 安装失败后不要重复执行旧脚本。确认现场安全后交还，原任务可由新的授权会话携带同一业务脚本和方法重新 `discover`。收到 `resume` 后用原草稿摘要和用例重新申请。若返回 `inspectionOnly`，先只读检查，再用 `confirm` 确认并重新申请。仅补齐清单中缺失的后续文件，保留原 GUID。草稿丢失、已写内容不符或目录冲突时停止，保护现场。
+- 编译前首次检查和重载期间分别按连续断连计时，恢复连接会重置断连计时。连续断连达到 30 秒后停止等待，不重复触发编译。没有本轮编译成功记录时不启动需要编译的测试。
+
+**证据边界**　同一 Windows 用户的临时交换文件能防止误用其他轮次的结果，无法证明同权限进程未改写数据。仍须核对测试是否调用正式入口、是否读取最终显示值。隔离回归使用 Windows PowerShell、实际命名管道、模拟 Pipeline 和 C# 序列化替身。Git 用例使用本地索引和 `filter=lfs` 属性，未调用真实 LFS 过滤器。真实 CLI 字段、失焦及关闭自动刷新时的导入、Unity 重写 `.meta`、原生 `JsonUtility`、中断恢复、正式包排除和三类耗时均待实测。
 
 ## 用户已确定的范围（2026-12-23）
 
@@ -50,9 +57,9 @@
 ### 对现有实现的具体调整
 
 1. [通用测试指引](../packages/host/src/core/test-isolation.ts)保留数据隔离、正式绑定、动态输入和证据要求。把奖励、Prefab、存档实现等示例移到适用任务的指引。角色提示、工具列表和交付检查共用同一份能力判断，保留已有票据的查询、取消和交还。
-2. [资源队列](../packages/host/src/features/teamtasks/resource-queue.ts)保留按工具和规范化资源身份排队、唤醒、授权及异常恢复。把[计时逻辑](../packages/host/src/features/teamtasks/editor-usage.ts)里的通用记录和 Unity 复测规则分开。保持现有队列键、通知前缀、历史记录和占用期限。
-3. [版本计算](../packages/host/src/features/taskplans/worktrees.ts)拆成通用 Git 快照和适配器补充的输入清单。现有 [Host 注册](../packages/host/src/service.ts)默认使用的快照包含 Unity 输入探测。新注册的通用队列默认只取 Git 快照，Unity 队列补充专用输入，保留对忽略文件、夹具及关联输入的校验。对无法证明等价的旧回执返回未命中，禁止降低校验标准。
-4. [工程发现](../packages/host/src/features/teamtasks/unity-project.ts)、[编辑器占用](../packages/host/src/features/teamtasks/unity-editor-slot.ts)和[跑测脚本](../packages/host/src/features/teamtasks/unity-editmode.ts)归入 Unity 模块。保留 `unity_editor_slot` 接口。Host 负责校验授权与记录，执行会话调用受限脚本，沿用当前 Host 不直接启动 Unity 的做法。
+2. [资源队列](../packages/host/src/features/verification/resource-queue.ts)按工具和规范化资源身份排队、唤醒、授权及异常恢复。[通用计时](../packages/host/src/features/verification/editor-usage.ts)和 [Unity 复测规则](../packages/host/src/features/unity/editmode/policy.ts)分开。保持现有队列键、通知前缀、历史记录和占用期限。
+3. [版本计算](../packages/host/src/features/taskplans/worktrees.ts)默认只取通用 Git 快照。[Host 注册](../packages/host/src/service.ts)为 Unity 队列补充专用输入。准备基线只排除已声明的改动，跑测和交还时复查完整版本。无法证明等价的旧回执返回未命中。
+4. [工程发现](../packages/host/src/features/unity/editmode/unity-project.ts)、[编辑器占用](../packages/host/src/features/unity/editmode/unity-editor-slot.ts)和[跑测脚本](../packages/host/src/features/unity/editmode/unity-editmode.ts)归入 Unity 模块。保留 `unity_editor_slot` 接口。Host 负责校验授权与记录，执行会话调用受限脚本，沿用当前 Host 不直接启动 Unity 的做法。
 
 ## Unity 专用流程
 
@@ -87,7 +94,7 @@
 ### 4. 证据和复用
 
 - 验证前按输入冻结独立预期。每个样本都有稳定标识，测试只产出实测字段。统一字段类型、单位和允许误差，范围型要求用明确断言，例如字号增大且文字不溢出。不能把测得的字号回填为预期。
-- 动态 UI 至少用两组不同输入，通过正式绑定入口逐项核对图标、数量、文本和其他适用字段。按适用情况验证刷新、关闭重开及列表复用。预期相同要记依据。截图是补充证据。
+- 动态 UI 至少用两组不同输入，通过正式绑定入口逐项核对图标、数量、文本和其他适用字段。按适用情况验证刷新、关闭重开及列表复用。所有样本的预期完全相同时，申请前用 `sameDisplayReason` 写明设计依据，复用时原样提供。截图是补充证据。
 - Host 校验本次运行编号、用例、版本、样本完整性及原始结果。缺证不能判通过，业务不符记录失败。交还后可补充说明，不可改写原运行的预期和结果。仅有运行编号或两份相同字符串无法证明测试真实执行。
 - 正常交还后才能复用。同卡授权、上下文、测试入口、正式输入、Test 代码、样本或环境变化时失效。分开显示用例结果和回执能否复用，列出具体原因。保持已有交付和验收时的版本复查。
 
