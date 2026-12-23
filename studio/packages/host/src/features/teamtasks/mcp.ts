@@ -68,7 +68,13 @@ export function teamTasksTools({ caller, service }: ToolContext): AmoTool[] {
   }] : [];
   if (caller && canUseUnityEditorSlot(service.store, caller.sessionId)) {
     const slot = z.object({
-      action: z.enum(["acquire", "status", "progress", "result", "retest", "release", "cancel"]),
+      action: z.enum(["acquire", "status", "progress", "result", "retest", "release", "cancel", "confirm", "reuse"]),
+      runId: z.string().uuid().optional().describe("For versioned passed results, copy runId and testMethod from the script output."),
+      samples: z.array(z.object({ input: z.string().trim().min(1).max(1000), expected: z.string().trim().min(1).max(1000), display: z.string().trim().min(1).max(1000) }).strict()).min(2).max(20).optional()
+        .describe("On versioned result(passed), record the actual dynamic UI samples to be used by this receipt. Match them exactly on submission."),
+      reuseScope: z.object({ entry: z.string().trim().min(1).max(320), sampleVersion: z.string().trim().min(1).max(320), environment: z.string().trim().min(1).max(320) }).strict().optional()
+        .describe("On acquire or reuse, supply production entry, sample version, and environment (Editor version and target). Reuse is limited to the same card, project and exact EditMode test."),
+      inspectionId: z.string().uuid().optional().describe("For confirm only. While inspectionOnly, check project changes, unsaved scenes, active tests and dialogs read-only before confirming a safe scene."),
       stage: z.enum(EDITOR_STAGES).optional().describe("Required only for progress. Report the current stage at 10 minutes, even if the test has not finished."),
       purpose: z.enum(["compile", "inspect"]).optional().describe("Only for a compile-only or short read-only inspection request without testMethod. Never start the game."),
       outcome: z.enum(TEST_OUTCOMES).optional().describe("Required only for result. passed, failed (business assertion or unknown cause), retryable (obvious test entry typo or missing evidence), blocked (unsafe scene or environment)."),
@@ -78,13 +84,18 @@ export function teamTasksTools({ caller, service }: ToolContext): AmoTool[] {
     }).strict();
     ordinary.push({
       name: "unity_editor_slot", title: "协调原项目 Unity Editor 占用",
-      description: "For repeatable checks write or reuse an EditMode Test offline, then acquire with testMethod. Use fixtures and assertions, never start gameplay, enter PlayMode, click through live UI or repeatedly eval. Avoid triggering reloads while others test. If queued work independently or end the turn, then acquire again on notification. Only acquired permits use this turn. Check project, version, existing Editor and scene before running editMode.powershell. Report result with outcome immediately. status gives heldMs and waitingCount. Check after 5 minutes, report progress with stage at 10 minutes. Finish ongoing work safely and yield if others wait. Only retestGranted=true allows one quick retry within two minutes. Restore your changes and release before analysis. Cancel unwanted waits. Formal verification is separate.",
+      description: "For repeatable checks write or reuse an EditMode Test offline, then acquire with testMethod. Use fixtures and assertions, never start gameplay, enter PlayMode, click through live UI or repeatedly eval. Avoid triggering reloads while others test. If queued work independently or end the turn, then acquire again on notification. Only acquired permits use this turn. While inspectionOnly, only inspect for interrupted work. Confirm with that inspectionId once safe and acquire again. Optional reuseScope pins one original-project test. For reuse pass the exact same method, inputs and environment. Check project, version, existing Editor and scene before running editMode.powershell. Report result with outcome immediately. status gives heldMs and waitingCount. Check after 5 minutes, report progress with stage at 10 minutes. Finish ongoing work safely and yield if others wait. Only retestGranted=true allows one quick retry within two minutes. Restore your changes and release before analysis. Cancel unwanted waits. Formal verification is separate.",
       inputSchema: slot.shape, readOnly: false, autoApprove: true,
       run: args => write(caller, c => {
         const parsed = slot.safeParse(args);
         if (!parsed.success || (parsed.data.action === "result") !== (parsed.data.outcome !== undefined) ||
+            (parsed.data.action === "confirm") !== (parsed.data.inspectionId !== undefined) ||
             (parsed.data.action === "progress") !== (parsed.data.stage !== undefined) ||
-            (parsed.data.testMethod || parsed.data.purpose) && parsed.data.action !== "acquire") {
+            parsed.data.purpose && parsed.data.action !== "acquire" ||
+            parsed.data.testMethod && !["acquire", "reuse", "result"].includes(parsed.data.action) ||
+            parsed.data.reuseScope && (!parsed.data.testMethod || !["acquire", "reuse"].includes(parsed.data.action)) ||
+            parsed.data.samples && !parsed.data.runId ||
+            parsed.data.runId && (parsed.data.outcome !== "passed" || !parsed.data.testMethod)) {
           throw new HostError("bad_request", "请检查操作参数。acquire 填 EditMode 的 testMethod 或非测试用途 purpose。progress 填 stage，result 填 outcome。status、retest、release 和 cancel 不带这些参数。");
         }
         return service.teamTasks.editorSlots.request(c.sessionId, parsed.data.action, parsed.data.projectPath, parsed.data);

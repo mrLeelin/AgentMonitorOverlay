@@ -13,6 +13,7 @@ import { Store } from "../../store/store.js";
 import { setTaskExecutionPermission } from "../../store/task-execution-permission.js";
 import { canUseUnityEditorSlot } from "./unity-editor-slot.js";
 import { tasksRoutes } from "../tasks/routes.js";
+import { bindLeadFixture } from "../botleads/lead.test-support.js";
 import { recordRole, roleCard, roleCardFor, roleUpdate } from "../guide/role.js";
 import type { EditorUsage } from "./editor-usage.js";
 
@@ -46,7 +47,7 @@ afterEach(async () => {
   removeTempDir(root);
 });
 function worker(workspace = workspaceId, managerTaskId?: string) {
-  const task = store.createTask({ workspaceId: workspace, title: "核对动效", column: "doing", managerTaskId });
+  const task = store.createTask({ workspaceId: workspace, title: "核对动效", column: "doing", managerTaskId, topicId: managerTaskId ? store.getTask(managerTaskId)?.topicId : null });
   if (managerTaskId) setTaskExecutionPermission(store, task.id, "workspace-write");
   return store.createSession({ workspaceId: workspace, title: "执行", taskId: task.id, topicId: null, parentId: null, kind: "main", runtime: "codex", profileId: "test", status: "running", writer: "workbench", runtimeRef: null, options: { permission: "workspace-write" } });
 }
@@ -54,6 +55,92 @@ const status = (id: string, value: SessionStatus) => host.publish({ type: "sessi
 const spy = () => vi.spyOn(host.sessions.inbox, "put").mockResolvedValue({ delivered: true, waiting: 0 });
 const history = (): EditorUsage[] => JSON.parse(store.getKv("editor-usage.v1")?.value ?? "[]");
 const prepared = { testMethod: "Example.EditMode.Check" };
+const scoped = { ...prepared, reuseScope: { entry: "Panel.Bind", sampleVersion: "cases-v1", environment: "Editor A, Windows" } };
+const samples = [{ input: "a", expected: "A", display: "A" }, { input: "b", expected: "B", display: "B" }];
+function acquireScoped(sessionId: string) {
+  const grant = host.teamTasks.editorSlots.request(sessionId, "acquire", undefined, scoped);
+  if (!("editMode" in grant) || !grant.editMode?.runId) throw new Error("expected versioned test");
+  return grant.editMode;
+}
+
+it("reuses only a released, matching pass and invalidates it even on an unversioned rerun", () => {
+  const a = worker(), b = worker(), slots = host.teamTasks.editorSlots;
+  slots.version = () => "head/tree";
+  const grant = acquireScoped(a.id);
+  const runId = grant.runId!;
+  expect(grant.powershell).toContain("testMethod=$results.fullName");
+  expect(() => slots.request(a.id, "result", undefined, { outcome: "passed" })).toThrow(/runId/);
+  expect(() => slots.request(a.id, "result", undefined, { outcome: "passed", runId, testMethod: "Other" })).toThrow(/testMethod/);
+  expect(() => slots.request(a.id, "result", undefined, { outcome: "passed", runId, ...prepared, samples: [samples[0]!, { ...samples[1]!, display: "A" }] })).toThrow(/failed/);
+  expect(slots.request(a.id, "result", undefined, { outcome: "passed", runId, samples, ...prepared })).toMatchObject({ reusableAfterRelease: true });
+  const reuse = () => slots.request(a.id, "reuse", undefined, scoped);
+  expect(reuse().state).toBe("miss");
+  slots.request(a.id, "release");
+  expect(reuse()).toMatchObject({ state: "reused", runId, samples, version: "head/tree" });
+  expect(slots.entries()).toHaveLength(0);
+  expect(slots.request(b.id, "reuse", undefined, scoped).state).toBe("miss");
+  for (const diff of [{ entry: "Cell.Bind" }, { sampleVersion: "v2" }, { environment: "Editor B" }]) {
+    expect(slots.request(a.id, "reuse", undefined, { ...prepared, reuseScope: { ...scoped.reuseScope, ...diff } }).state).toBe("miss");
+  }
+  expect(() => slots.checkReceipt(a.taskId!, b.id, runId)).toThrow(/失效/);
+  expect(() => slots.checkReceipt(a.taskId!, a.id, runId, "Cell.Bind")).toThrow(/入口/);
+  slots.version = () => "changed";
+  expect(reuse().state).toBe("miss");
+  slots.version = () => "head/tree";
+  slots.request(a.id, "acquire", undefined, prepared);
+  slots.request(a.id, "result", undefined, { outcome: "failed" });
+  slots.request(a.id, "release");
+  expect(reuse().state).toBe("miss");
+});
+
+it("does not recertify an earlier pass when an intervening version mismatch disappears", () => {
+  const a = worker(), slots = host.teamTasks.editorSlots;
+  let version = "v1";
+  slots.version = () => version;
+  const runId = acquireScoped(a.id).runId!;
+  const pass = () => slots.request(a.id, "result", undefined, { outcome: "passed", runId, ...prepared });
+  version = "v2";
+  expect(pass()).toMatchObject({ reusableAfterRelease: false });
+  version = "v1";
+  expect(pass()).toMatchObject({ reusableAfterRelease: false });
+  slots.request(a.id, "release");
+  expect(slots.request(a.id, "reuse", undefined, scoped).state).toBe("miss");
+});
+
+it("binds the production samples to the same run and rechecks the project on delivery and acceptance", () => {
+  const manager = store.createTask({ workspaceId, title: "主控", column: "doing", lead: true });
+  const lead = bindLeadFixture(host, store.createSession({ workspaceId, title: "主控", taskId: manager.id, topicId: null, parentId: null, kind: "main", runtime: "codex", profileId: "test", status: "idle", writer: "workbench", runtimeRef: null, options: {} }));
+  const a = worker(workspaceId, manager.id), slots = host.teamTasks.editorSlots;
+  spy();
+  let version = "v1", basis = "context";
+  slots.version = host.orchestration.currentTestVersion = () => version;
+  slots.basis = () => basis;
+  const runId = acquireScoped(a.id).runId!;
+  slots.request(a.id, "result", undefined, { outcome: "passed", runId, samples, ...prepared });
+  slots.request(a.id, "release");
+  const submit = (data = samples) => host.orchestration.submit(a.id, "界面", "Test", { acceptanceChecks: [{
+    criterion: "绑定", status: "verified", detail: "两组", testEvidence: { editModeRunId: runId, isolation: "预览", diffReview: "已检查",
+      binding: { entry: scoped.reuseScope.entry, samples: data } },
+  }] });
+  expect(() => submit([...samples].reverse())).toThrow(/样本/);
+  basis = "updated";
+  expect(slots.request(a.id, "reuse", undefined, scoped).state).toBe("miss");
+  expect(() => submit()).toThrow(/失效/);
+  basis = "context";
+  version = "v2";
+  expect(() => submit()).toThrow(/失效/);
+  version = "v1";
+  const result = submit();
+  expect(submit().id).toBe(result.id);
+  expect(result.acceptanceChecks?.[0]?.testEvidence?.editMode).toMatchObject({ version, method: scoped.testMethod, ...scoped.reuseScope });
+  status(a.id, "idle");
+  version = "v2";
+  expect(() => host.orchestration.review(lead.id, result.id, true, "通过")).toThrow(/复测/);
+  host.orchestration.review(lead.id, result.id, false, "复测");
+  status(a.id, "running");
+  version = "v1";
+  expect(() => submit()).toThrow(/失效/);
+});
 const notices = (id: string) => store.listItems(id).flatMap(i => i.type === "notice" && i.id.startsWith("i-turn-reminder-") ? [i.message] : []);
 
 it("requires a prepared test for new test requests, keeping compile and inspection outside game play", async () => {
@@ -272,6 +359,21 @@ it.each(["passed", "failed", "blocked", "retryable"] as const)("prevents reopeni
   status(a.id, "interrupted");
   await Promise.resolve();
   expect(history()).toMatchObject([{ endReason: "invalidated", check: { outcome } }]);
+});
+
+it("requires the next holder to inspect an interrupted project and rejects a stale confirmation", async () => {
+  const slots = host.teamTasks.editorSlots, a = worker(), b = worker(), c = worker();
+  slots.request(a.id, "acquire", undefined, prepared);
+  status(a.id, "interrupted");
+  const locked = slots.request(b.id, "acquire", undefined, prepared);
+  expect(locked).toMatchObject({ state: "acquired", inspectionOnly: true });
+  expect(locked).not.toHaveProperty("editMode");
+  expect(() => slots.request(b.id, "result", undefined, { outcome: "passed" })).toThrow(/核对/);
+  slots.request(b.id, "release");
+  const next = slots.request(c.id, "acquire", undefined, prepared);
+  expect(() => slots.request(c.id, "confirm", undefined, { inspectionId: locked.inspectionId })).toThrow(/失效/);
+  slots.request(c.id, "confirm", undefined, { inspectionId: next.inspectionId });
+  expect(slots.request(c.id, "acquire")).toHaveProperty("editMode");
 });
 
 it("projects waiting positions per resource and retains an idle card through timeout and retry", async () => {

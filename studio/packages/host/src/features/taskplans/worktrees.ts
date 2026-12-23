@@ -367,6 +367,25 @@ function treeChanges(target: TaskWorktreeTarget, kind: TreeEvidence = "plane"): 
   return { changedPaths, changeDigest: digest.digest("hex"), workingTreeDirty: dirty };
 }
 
+/** Only for a scoped delivery or explicit reuse. Queue status and board refreshes never scan a checkout. */
+export function testTreeSnapshot(cwd: string): { version: string; changedPaths: string[] } | undefined {
+  const head = localGit(cwd, "rev-parse", "--verify", "HEAD^{commit}");
+  if (!head) return;
+  try {
+    const snapshot = treeChanges({ id: "test", cwd, baseCommit: head }, "topic-frozen");
+    // Unity can compile a local ignored fixture just like a tracked test. Include these inputs,
+    // but never traverse Library, Temp or the other Editor caches.
+    const ignored = listPaths(gitSnapshot(cwd, "ls-files", "--others", "--ignored", "--exclude-standard", "-z", "--", "Assets", "Packages", "ProjectSettings"));
+    const digest = createHash("sha256").update(snapshot.changeDigest!);
+    hashUntracked(digest, cwd, ignored);
+    if (head === localGit(cwd, "rev-parse", "--verify", "HEAD^{commit}")) {
+      return { version: head + "/" + digest.digest("hex"), changedPaths: snapshot.changedPaths ?? [] };
+    }
+  } catch { /* Missing or unreadable data cannot establish equality. */ }
+}
+
+export const testTreeVersion = (cwd: string) => testTreeSnapshot(cwd)?.version;
+
 /** Checkout identity and input receipts persist independently of a pending automatic start or a particular session. */
 export class TaskPlanWorktrees {
   private readonly opening = new Map<Id, Promise<TaskWorktreeTarget | null>>();

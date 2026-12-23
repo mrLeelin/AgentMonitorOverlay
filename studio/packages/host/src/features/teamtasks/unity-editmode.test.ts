@@ -3,7 +3,8 @@ import { expect, it } from "vitest";
 import { editModeCommands } from "./unity-editmode.js";
 
 it.runIf(process.platform === "win32")("executes the PowerShell recipe against a fake Pipeline, never spawning or driving an Editor", () => {
-  const { powershell } = editModeCommands("E:\\Game's $shared & Test", "Example.EditMode.Check");
+  const runId = "512cc9be-87ce-479b-9f99-c1d560c7b70e";
+  const { powershell } = editModeCommands("E:\\Game's $shared & Test", "Example.EditMode.Check", undefined, runId);
   expect(powershell.match(/unity @target test run/g)).toHaveLength(1);
   expect(powershell).toContain("--mode editmode");
   expect(powershell).not.toMatch(/--mode playmode|-batchmode|test cancel|editor[ .]play|SaveScene|EnterPlayMode|\beval\b/i);
@@ -45,11 +46,15 @@ it.runIf(process.platform === "win32")("executes the PowerShell recipe against a
       try {
         $output = ${script}
         "$case $script:starts " + $output[-1]
+        $output | Where-Object { $_.StartsWith('{') }
       } catch { "$case $script:starts blocked " + $_.Exception.Message }
     }
   `], { windowsHide: true, encoding: "utf8", timeout: 10_000 });
   expect(result).toContain("pass 1 EditMode 用例通过");
   expect(result).toContain("fail 1 EditMode 测试失败");
   expect(result).toContain("compiling 1 EditMode 用例通过");
+  const receipts = result.split(/\r?\n/).filter(line => line.startsWith("{")).map(line => JSON.parse(line));
+  const passed = { action: "result", testMethod: "Example.EditMode.Check", outcome: "passed", runId };
+  expect(receipts).toEqual([passed, passed]);
   for (const text of ["wrong 0 blocked", "empty 1 blocked", "stale 1 blocked", "playing 0 blocked", "notRestored 1 blocked"]) expect(result).toContain(text);
 }, 15_000);

@@ -122,14 +122,59 @@ export async function cloneReviewCandidate(project: string, dir: string, candida
 
 function paths(value: string): string[] { return value.split("\0").filter(Boolean); }
 
-// Only this project's dedicated acceptance directory is disposable. Other Tests folders may ship with the project.
-const fixtures = "JellybeanUnity/Assets/MagicWarrior/Tests";
-export const isUnityFixture = (path: string) => path === fixtures + ".meta" || path.startsWith(fixtures + "/");
+const legacyFixtures = ["JellybeanUnity/Assets/MagicWarrior/Tests"];
+const fixtureManifest = ".amo/acceptance.json";
 
-export function unityIntegrationCommit(cwd: string, target: string, candidate: string): string {
+// Read policy from the target revision. The candidate must never decide which files to hide.
+export function fixturePaths(cwd: string, target: string, legacy = true): string[] {
+  const root = reviewRoot(cwd);
+  const entry = reviewGit(root, ["ls-tree", target, "--", fixtureManifest]);
+  if (!entry) return legacy ? legacyFixtures : [];
+  try {
+    if (!entry.startsWith("100644 blob ") && !entry.startsWith("100755 blob ")) throw new Error();
+    const config = JSON.parse(reviewGit(root, ["show", target + ":" + fixtureManifest]).replace(/^\uFEFF/, ""));
+    const dirs: unknown = config.fixturePaths;
+    if (!Array.isArray(dirs) || dirs.length > 32 || dirs.some(dir => typeof dir !== "string" || dir.length > 300 ||
+        !dir.includes("/") || dir.split("/").some(part => !part || part !== part.trim() || /[. ]$|^\.(?:git|amo)$|[\\:*?"<>|\x00-\x1f]/i.test(part)))) throw new Error();
+    if (dirs.some((dir, i) => dirs.some((other, j) => i !== j && (dir.toLowerCase() + "/").startsWith(other.toLowerCase() + "/")))) throw new Error();
+    return dirs;
+  } catch {
+    throw conflict("请核对目标分支 .amo/acceptance.json 的 fixturePaths。只允许互不重叠的仓库相对专用目录，例如 Assets/AcceptanceTests。");
+  }
+}
+
+export const isUnityFixture = (path: string, dirs = legacyFixtures) =>
+  dirs.some(dir => path === dir + ".meta" || path.startsWith(dir + "/"));
+
+// Only check concrete serialized references to excluded assets. Business constants are not evidence of pollution.
+function checkFixtureReferences(root: string, candidate: string, dirs: string[]): void {
+  if (!dirs.length) return;
+  let metadata: string;
+  try {
+    metadata = reviewGit(root, ["--literal-pathspecs", "grep", "-IHz", "^guid: ", candidate, "--", ...dirs, ...dirs.map(d => d + ".meta")]);
+  } catch (error) {
+    if ((error as { status?: number }).status === 1) return;
+    throw conflict("无法核对验收目录的资源标识，请检查候选版本。");
+  }
+  const ids = new Set([...metadata.matchAll(/\.meta\0guid: ([\da-f]{32})\s*$/gim)].map(match => match[1]));
+  if (!ids.size) return;
+  let matches: string;
+  try {
+    matches = execFileSync("git", [...gitConfig, "grep", "-Ilzi", "-F", "-f", "-", candidate, "--", "*.prefab", "*.unity", "*.asset", "*.mat", "*.anim", "*.controller", "*.meta", "*.asmdef", "*.asmref"],
+      { cwd: root, input: [...ids].flatMap(id => ["guid: " + id, "GUID:" + id]).join("\n") + "\n", encoding: "utf8", windowsHide: true, timeout: 30_000, maxBuffer: 8 * 1024 * 1024, env: gitEnv() });
+  } catch (error) {
+    if ((error as { status?: number }).status === 1) return;
+    throw conflict("无法核对测试资源引用，请检查候选版本。");
+  }
+  const leaked = paths(matches).map(file => file.slice(candidate.length + 1)).find(file => !isUnityFixture(file, dirs));
+  if (leaked) throw conflict("正式资源引用了仅供验收的测试资源，请移除引用并复测：" + leaked);
+}
+
+export function unityIntegrationCommit(cwd: string, target: string, candidate: string, dirs = fixturePaths(cwd, target)): string {
   const root = reviewRoot(cwd);
   const delta = paths(reviewGit(root, ["diff", "--name-only", "--no-renames", "-z", target, candidate, "--"]));
-  const omitted = delta.filter(isUnityFixture);
+  const omitted = delta.filter(path => isUnityFixture(path, dirs));
+  if (dirs.length) checkFixtureReferences(root, candidate, dirs);
   if (!omitted.length) return candidate;
   if (omitted.length === delta.length) return target;
   const scratch = mkdtempSync(join(tmpdir(), "amo-unity-business-"));
@@ -137,12 +182,12 @@ export function unityIntegrationCommit(cwd: string, target: string, candidate: s
   try {
     // Restore the target's test subtree, including deletions. The tested commit remains pinned for evidence.
     reviewGit(root, ["read-tree", candidate], env);
-    reviewGit(root, ["--literal-pathspecs", "restore", "--staged", "--source", target, "--",
-      ...new Set(omitted.map((file) => file === fixtures + ".meta" ? file : fixtures))], env);
+    const selected = dirs.flatMap(dir => [dir, dir + ".meta"]).filter(dir => omitted.some(file => file === dir || file.startsWith(dir + "/")));
+    reviewGit(root, ["--literal-pathspecs", "restore", "--staged", "--source", target, "--", ...selected], env);
     const tree = reviewGit(root, ["write-tree"], env).trim();
     const changed = paths(reviewGit(root, ["diff", "--no-renames", "--name-only", "-z", candidate, tree, "--"]));
-    if (changed.some((path) => !isUnityFixture(path)) ||
-        reviewGit(root, ["diff", "--name-only", "-z", target, tree, "--", fixtures, fixtures + ".meta"])) {
+    if (changed.some((path) => !isUnityFixture(path, dirs)) ||
+        reviewGit(root, ["--literal-pathspecs", "diff", "--name-only", "-z", target, tree, "--", ...selected])) {
       throw conflict("业务版本与验收版本不一致，已停止接入。");
     }
     return reviewGit(root, ["-c", "user.name=AMO Studio", "-c", "user.email=review@amo.invalid", "-c", "commit.gpgSign=false",
@@ -168,11 +213,12 @@ async function snapshotDelivery(root: string, worker: string, evidence: TaskWork
     asyncGit(worker, ["ls-files", "--others", "--exclude-standard", "-z"]),
   ]);
   const dirty = [...new Set([...paths(edited), ...paths(untracked)])];
+  const dirs = fixturePaths(root, target);
   await asyncGit(worker, ["read-tree", "HEAD"], index);
   // An absent out-of-cone file is still part of HEAD. Only stage actual changes in the private index.
   for (const force of [false, true]) {
     // Explicitly staged ignored fixtures appear in diff HEAD, but the private index starts clean.
-    const selected = dirty.filter((file) => isUnityFixture(file) === force);
+    const selected = dirty.filter((file) => isUnityFixture(file, dirs) === force);
     if (!selected.length) continue;
     const file = join(scratch, "files");
     await writeFile(file, selected.join("\0") + "\0");
@@ -265,7 +311,7 @@ export function switchReview(cwd: string, branch: string, expectedHead: string, 
   return changes;
 }
 
-export function integrateReview(cwd: string, branch: string, target: string, candidate: string, review: string | undefined, delivery: readonly string[] = [], sharedUnity = false): void {
+export function integrateReview(cwd: string, branch: string, target: string, candidate: string, review: string | undefined, delivery: readonly string[] = [], sharedUnity = false, tested = candidate): void {
   const ref = `refs/heads/${branch}`, head = reviewRef(cwd), checkout = reviewBranch(cwd);
   if (sharedUnity && checkout !== ref && !review) {
     if (!checkout || checkout.startsWith("refs/heads/amo/review/") || reviewRef(cwd, ref) !== target) throw conflict("当前工程或开发分支已变化，请按最新版本复测。");
@@ -283,12 +329,15 @@ export function integrateReview(cwd: string, branch: string, target: string, can
     return;
   }
   if (reviewRef(cwd, ref) !== target || (checkout !== ref && (!review || checkout !== `refs/heads/${review}`)) ||
-      head !== (checkout === ref ? target : candidate)) throw conflict("当前工程或开发分支已变化，请按最新版本复测。");
+      head !== (checkout === ref ? target : tested)) throw conflict("当前工程或开发分支已变化，请按最新版本复测。");
   for (const marker of ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply", "sequencer"]) {
     const path = reviewGit(cwd, ["rev-parse", "--path-format=absolute", "--git-path", marker]).trim();
     if (existsSync(path)) throw conflict("当前工程有尚未完成的 Git 操作，请处理后再接入。");
   }
+  // A manual checkout still points at the tested revision containing the fixtures. Protect
+  // local edits to both trees before moving the development branch to the filtered commit.
   localReviewEdits(cwd, target, candidate, delivery);
+  if (checkout !== ref && tested !== candidate) localReviewEdits(cwd, tested, candidate);
   if (target !== candidate) {
     try {
       if (checkout === ref) {
@@ -305,5 +354,5 @@ export function integrateReview(cwd: string, branch: string, target: string, can
     }
   }
   if (reviewRef(cwd, ref) !== candidate) throw conflict("开发分支在接入期间发生变化，请核对现场后重试。");
-  if (checkout !== ref) switchReview(cwd, branch, candidate, candidate);
+  if (checkout !== ref) switchReview(cwd, branch, tested, candidate);
 }

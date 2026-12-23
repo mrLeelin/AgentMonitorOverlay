@@ -408,8 +408,10 @@ it.skipIf(process.platform !== "win32")("shares each Plane execution tree, queue
       expect(git("diff", "--cached", "--name-only")).toBe("");
     }
     const leaf = host.orchestration.submit(worker.id, name, "核对自己的二进制文件", {
+      ...(unityPlayModeTest && { testScope: "dynamic-ui" }),
       acceptanceChecks: unityPlayModeTest
-        ? [{ criterion: "游戏画面可见", status: "unverified", detail: "等主控提交候选后由 Host 运行" }]
+        ? [{ criterion: "游戏场景加载后能显示工单指定内容", status: "unverified", deferTo: "shared-unity", detail: "等主控提交候选后由 Host 运行",
+          testEvidence: { isolation: "内存夹具", diffReview: "核对新增文件", binding: { entry: "Panel.Bind", samples: [] } } }]
         : [{ criterion: `完成 ${name}`, status: "verified", detail: "核对自己的二进制文件" }],
     });
     if (unityPlayModeTest) {
@@ -452,6 +454,8 @@ it.skipIf(process.platform !== "win32")("shares each Plane execution tree, queue
     }
     const acceptanceChecks = [{ criterion: "游戏场景加载后能显示工单指定内容", status: "unverified" as const, detail: "等待共享项目运行" }];
     if (unityPlayModeTest) {
+      expect(() => host.orchestration.submit(lead.id, name, "漏项", { acceptanceChecks: [{ ...acceptanceChecks[0]!, status: "verified" }], unityPlayModeTest })).toThrow(/不能提前/);
+      expect(() => host.orchestration.submit(lead.id, name, "无用例", { acceptanceChecks })).toThrow(/unityPlayModeTest/);
       expect(() => host.orchestration.submit(lead.id, name, "携带旧交付", {
         acceptanceChecks, unityPlayModeTest, prerequisiteResultIds: ["revoked-result", next.id],
       })).toThrow(/前置交付 revoked-result/);
@@ -461,6 +465,7 @@ it.skipIf(process.platform !== "win32")("shares each Plane execution tree, queue
     expect(result.worktrees).toHaveLength(1);
     expect(result.planeWorkerResultIds).toEqual([leaf.id, next.id].sort());
     expect(result.planeBotVerification).toEqual({});
+    if (unityPlayModeTest) expect(result.acceptanceChecks).toMatchObject([{ deferTo: "shared-unity", deferredFrom: [{ resultId: leaf.id, index: 0 }], testEvidence: { binding: { entry: "Panel.Bind" } } }]);
     await expect(jobs.verifyUnityByBot(second.id, { action: "status" })).rejects.toThrow();
     const review = await vi.waitFor(async () => {
       const view = await jobs.forTask(rootTaskId);
@@ -473,7 +478,7 @@ it.skipIf(process.platform !== "win32")("shares each Plane execution tree, queue
     expect(() => host.orchestration.reviewByUser(rootTaskId, result.id, true, "通过")).toThrow("生成验收文档");
     await expect(jobs.originalReview(rootTaskId, { action: "switch", resultId: result.id, commit: review.commit! })).rejects.toThrow("共享 Unity 验收");
     if (!conflict) await expect(jobs.originalReview(rootTaskId, { action: "self-test", resultId: result.id, commit: review.commit! })).rejects.toThrow("共享 Unity 验收");
-    return { rootTaskId, leadId: lead.id, second, topicId: intake.topicId!, id: item, jobId: intake.jobId!, resultId: result.id, commit: review.commit! };
+    return { rootTaskId, leadId: lead.id, second, topicId: intake.topicId!, id: item, jobId: intake.jobId!, resultId: result.id, leafId: leaf.id, commit: review.commit! };
   };
   const a = await deliver(itemId, "First");
   const launches: string[] = [];
@@ -547,7 +552,9 @@ it.skipIf(process.platform !== "win32")("shares each Plane execution tree, queue
   expect(readFileSync(join(current.cwd, "Assets", "Second-second.bytes"), "utf8")).toBe("Second");
   expect(readFileSync(join(current.cwd, "Assets/MagicWarrior/Tests/Probe.cs"), "utf8")).toBe("fixture");
   writeFileSync(join(launches[1]!, "runtime.mp4"), "second isolated video fixture");
-  writeFileSync(join(launches[1]!, "editor.log"), 'AMO_UNITY_RUN_READY\nAMO_UNITY_CHECK {"index":1,"passed":true,"observed":"实际游戏中显示了目标内容"}\nAMO_UNITY_RUN_COMPLETE\n');
+  const samples = [{ input: "1", expected: "实际游戏中显示了目标内容", display: "实际游戏中显示了目标内容" }, { input: "2", expected: "另一项", display: "另一项" }];
+  const observed = JSON.stringify({ entry: "Panel.Bind", samples });
+  writeFileSync(join(launches[1]!, "editor.log"), "AMO_UNITY_RUN_READY\nAMO_UNITY_CHECK " + JSON.stringify({ index: 1, passed: true, observed }) + "\nAMO_UNITY_RUN_COMPLETE\n");
   phase(launches[1]!, { state: "ready", video: true });
   await vi.waitFor(async () => expect((await jobs.forTask(b.rootTaskId))?.originalReview?.evidenceSource).toBe("unity"), later);
   expect((await jobs.forTask(b.rootTaskId))?.delivery?.acceptanceChecks?.[0]?.status).toBe("unverified");
@@ -675,11 +682,13 @@ it.skipIf(process.platform !== "win32")("shares each Plane execution tree, queue
   expect(store.listTopicDocs(b.topicId)[0]?.body).toContain("实际游戏中显示了目标内容");
   expect((await jobs.forTask(b.rootTaskId))?.originalReview?.unity?.botReport?.passed).toBe(true);
   const docId = store.listTopicDocs(b.topicId)[0]!.id;
-  const verifiedChecks = [{ criterion: "游戏场景加载后能显示工单指定内容", status: "verified", detail: "实际游戏中显示了目标内容" }];
+  const verifiedChecks = [{ criterion: "游戏场景加载后能显示工单指定内容", status: "verified", deferredFrom: [{ resultId: b.leafId, index: 0 }],
+    testEvidence: { isolation: "内存夹具", diffReview: "核对新增文件", binding: { entry: "Panel.Bind", samples } },
+    detail: "共享验收实测\n\n测试隔离　内存夹具\n\n差异检查　核对新增文件\n\n正式绑定入口　Panel.Bind\n\n输入 1 → 预期 实际游戏中显示了目标内容 → 实际显示 实际游戏中显示了目标内容\n\n输入 2 → 预期 另一项 → 实际显示 另一项" }];
   expect((await jobs.forTask(b.rootTaskId))?.delivery?.acceptanceChecks).toEqual(verifiedChecks);
   expect(host.orchestration.results(b.rootTaskId).at(-1)).toMatchObject({
     state: "submitted", planeBotVerification: { documentId: docId },
-    acceptanceChecks: [{ status: "unverified", detail: "等待共享项目运行" }],
+    acceptanceChecks: [{ status: "unverified", detail: "等待共享项目运行\n\n待正式验证　随共享候选运行\n\n测试隔离　内存夹具\n\n差异检查　核对新增文件\n\n正式绑定入口　Panel.Bind" }],
   });
   await expect(jobs.verifiedUnityChecks(b.rootTaskId, a.resultId, docId)).resolves.toBeUndefined();
   await expect(jobs.verifiedUnityChecks(b.rootTaskId, b.resultId, "another-document")).resolves.toBeUndefined();

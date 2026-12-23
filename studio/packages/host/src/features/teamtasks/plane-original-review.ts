@@ -3,14 +3,14 @@ import { relative } from "node:path";
 import { inTurn, taskManagement, type PlaneOriginalReview, type PlaneOriginalReviewAction, type PlaneReviewEvidence, type Session, type TaskResult } from "@amo-studio/protocol";
 import type { FeatureHost } from "../../core/feature.js";
 import { HostError } from "../../core/shared.js";
-import { integrateReview, isUnityFixture, localReviewEdits, prepareReviewCommit, pushReview, reviewBranch, reviewGit, reviewRef, reviewRoot, switchReview, unityIntegrationCommit } from "./plane-original-review-git.js";
+import { fixturePaths, integrateReview, isUnityFixture, localReviewEdits, prepareReviewCommit, pushReview, reviewBranch, reviewGit, reviewRef, reviewRoot, switchReview, unityIntegrationCommit } from "./plane-original-review-git.js";
 import { freezePlaneSelfTest, type PlaneOriginalSelfTest, type PlaneSelfTestSpec } from "./plane-original-self-test.js";
 import { resolveUnityLayout } from "./plane-unity-layout.js";
 
 const REVIEW_KEY = "plane-bot.original-review:";
 const conflict = (message: string) => new HostError("conflict", message);
 type Scope = { id: string; taskId: string; path: string; planHash: string; base: string; botId?: string; workspaceId?: string; plan?: string };
-type SavedReview = PlaneOriginalReview & { scope: Scope; checkout?: string; integration?: string; pushedCommit?: string; deliveryPaths?: string[]; testAttempt?: string; testSpec?: PlaneSelfTestSpec };
+type SavedReview = PlaneOriginalReview & { scope: Scope; checkout?: string; integration?: string; pushedCommit?: string; deliveryPaths?: string[]; testAttempt?: string; testSpec?: PlaneSelfTestSpec; requiresCheckout?: boolean };
 const branchRef = (name: string) => `refs/heads/${name}`;
 const onBranch = (path: string, name?: string) => !!name && reviewBranch(path) === branchRef(name);
 function failure(error: unknown): string {
@@ -121,7 +121,7 @@ export class PlaneOriginalReviews {
       if (latest) return { resultId: latest, branch: "", target: null, state: "pending", message: "请选择开发分支，准备验收版本。" };
       return;
     }
-    const { scope: _, checkout, integration, deliveryPaths: _paths, testAttempt: _attempt, testSpec: _spec, ...view } = saved;
+    const { scope: _, checkout, integration, requiresCheckout, deliveryPaths: _paths, testAttempt: _attempt, testSpec: _spec, ...view } = saved;
     view.evidence = this.evidence(saved);
     view.evidenceSource = view.evidence ? manualEvidence(saved) ? "manual" : automaticEvidence(saved) ? "automatic" : "unity" : undefined;
     if (view.selfTest?.state === "passed" && !automaticEvidence(saved)) {
@@ -130,7 +130,7 @@ export class PlaneOriginalReviews {
     }
     const canReturn = onBranch(scope.path, checkout);
     if (latest !== view.resultId && !canReturn && !integration) return latest ? { resultId: latest, branch: view.branch, target: null, state: "pending" } : undefined;
-    if (integration) return { ...view, canReturn, state: "integrating", needsCheckoutConfirmation: view.integrationCommit ? reviewRef(scope.path, branchRef(view.branch)) !== view.integrationCommit : !onBranch(scope.path, view.branch) || reviewRef(scope.path) !== view.commit };
+    if (integration) return { ...view, canReturn, state: "integrating", needsCheckoutConfirmation: view.integrationCommit && !requiresCheckout ? reviewRef(scope.path, branchRef(view.branch)) !== view.integrationCommit : !onBranch(scope.path, view.branch) || reviewRef(scope.path) !== (view.integrationCommit ?? view.commit) };
     if (view.target && view.state !== "integrated" && reviewRef(scope.path, branchRef(view.branch)) !== view.target) {
       return { ...view, canReturn, state: "stale", message: "开发分支已前进。旧证据仍可查看，请准备最新版本并复测。" };
     }
@@ -356,7 +356,7 @@ export class PlaneOriginalReviews {
     const evidence = this.evidence(review);
     if (result.state === "submitted" && !evidence) throw conflict(needsEvidence);
     const landing = review.integrationCommit ?? commit;
-    const independent = !!review.integrationCommit && !review.checkout;
+    const independent = !!review.integrationCommit && !review.checkout && !review.requiresCheckout;
     const delivery = review.deliveryPaths ?? changedPaths(result);
     const local = reviewRef(path, branchRef(branch));
     const manualHead = local && local !== target && local !== landing ? local : undefined;
@@ -369,7 +369,7 @@ export class PlaneOriginalReviews {
       if (!independent && !onBranch(path, branch)) this.back(review);
     } else {
       this.host.orchestration.assertUserAcceptance(taskId, resultId);
-      integrateReview(path, branch, target, landing, review.checkout, delivery, independent);
+      integrateReview(path, branch, target, landing, review.checkout, delivery, independent, commit);
     }
     const expected = manualHead ?? landing;
     if (!independent && (!onBranch(path, branch) || reviewRef(path) !== expected)) throw conflict("本地开发分支与业务版本不匹配，请核对后重试。");
@@ -449,9 +449,10 @@ export class PlaneOriginalReviews {
       const evidence = this.evidence(review);
       if (!evidence) throw conflict(needsEvidence);
       this.host.orchestration.assertUserAcceptance(scope.taskId, resultId);
-      const landing = sharedUnity ? unityIntegrationCommit(path, target, commit) : commit;
+      const dirs = fixturePaths(path, target, sharedUnity);
+      const landing = dirs.length ? unityIntegrationCommit(path, target, commit, dirs) : commit;
       const pending = { ...review, integration: integrationText(landing, evidence),
-        ...(sharedUnity ? { integrationCommit: landing, deliveryPaths: deliveryPaths.filter((file) => !isUnityFixture(file)) } : {}) };
+        ...(sharedUnity || landing !== commit ? { integrationCommit: landing, requiresCheckout: !sharedUnity, deliveryPaths: deliveryPaths.filter((file) => !isUnityFixture(file, dirs)) } : {}) };
       this.save(pending);
       await this.finish(pending);
     } else throw new HostError("bad_request", "无法识别此验收操作。");

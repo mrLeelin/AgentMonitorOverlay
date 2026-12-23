@@ -12,6 +12,7 @@ import { GORILLA_SUMMARY_LIMIT, type GorillaCardDetail } from "../gorilla/board.
 import { forkGitOptions, resolveLocalBranch, resolveProjectBranch, switchProjectBranch } from "../sessions/fork-worktree.js";
 import { approvedPlanReference, type TeamBoardHost } from "./board.js";
 import { TEST_REVIEW_GUIDANCE, UNITY_FIXTURE_ISOLATION } from "../../core/test-isolation.js";
+import { verifiedRunCheck } from "../orchestration/acceptance-checks.js";
 import { MILESTONE_GUIDANCE } from "../guide/guide.js";
 import { originalItemFacts, originalItemIndex } from "./dispatch-facts.js";
 import type { PlaneBotFeedback } from "./plane-bot-feedback.js";
@@ -111,14 +112,20 @@ function allRepairPaths(paths: UnityRepairPaths): string[] {
 
 const repairBlockPrefix = (runId: string) => "上轮失败 " + runId + " 对应的返工文件没有变化，已停止重复排队";
 
-function passingUnityChecks(criteria: readonly string[], outcome: Awaited<ReturnType<PlaneUnityReviews["botOutcome"]>>): TaskAcceptanceCheck[] | undefined {
-  if (!outcome || outcome.state !== "ready" || !outcome.complete || !outcome.video || !criteria.length ||
-      outcome.checks.length !== criteria.length || outcome.checks.some((row, index) => row.index !== index + 1 || !row.passed)) return;
-  return outcome.checks.map((row, index) => ({ criterion: criteria[index]!, status: "verified", detail: row.observed }));
+function passingUnityChecks(checks: readonly TaskAcceptanceCheck[], outcome: Awaited<ReturnType<PlaneUnityReviews["botOutcome"]>>): TaskAcceptanceCheck[] | undefined {
+  if (!outcome || outcome.state !== "ready" || !outcome.complete || !outcome.video || !checks.length ||
+      outcome.checks.length !== checks.length || outcome.checks.some((row, index) => row.index !== index + 1 || !row.passed)) return;
+  const verified: TaskAcceptanceCheck[] = [];
+  for (const [index, row] of outcome.checks.entries()) {
+    const check = verifiedRunCheck(checks[index]!, row.observed);
+    if (!check) return;
+    verified.push(check);
+  }
+  return verified;
 }
 
 const botUnityInstruction = (leadTree: boolean) => [leadTree ? BOT_UNITY_LEAD_TREE : BOT_UNITY_TREE, UNITY_CANDIDATE_INSTRUCTION, BOT_UNITY_INSTRUCTION,
-  "若工程为 JellybeanUnity/Assets/MagicWarrior，临时验收代码、测试程序集及其元数据统一放在 JellybeanUnity/Assets/MagicWarrior/Tests/ 和 Tests.meta。此目录只进入验收版本，不接入业务分支。若已被忽略，仅在本单独立执行工作树中用 task_git（action=stage、force=true，paths 逐项列出本次需要的测试文件及对应 .meta）暂存，核对回执。不要提交或修改忽略规则。可用 git for-each-ref refs/amo/fixtures/ 查找本地旧夹具，用 git show 只读查阅。不要在目录外添加临时测试辅助代码。",
+  "目标版本未配置 fixturePaths 且工程为 JellybeanUnity/Assets/MagicWarrior 时，临时验收代码、测试程序集及其元数据统一放在 JellybeanUnity/Assets/MagicWarrior/Tests/ 和 Tests.meta。已配置时以目标分支 .amo/acceptance.json 中的专用目录为准。专用目录只进入验收版本，不接入业务分支。若已被忽略，仅在本单独立执行工作树中用 task_git（action=stage、force=true，paths 逐项列出本次需要的测试文件及对应 .meta）暂存，核对回执。不要提交或修改忽略规则。可用 git for-each-ref refs/amo/fixtures/ 查找本地旧夹具，用 git show 只读查阅。不要在目录外添加临时测试辅助代码。",
   "提交前先做项目可用的预编译、资源和 GUID 核对。首次覆盖的新场景先做最小开窗探针，再补全业务验收。", UNITY_REWORK_INSTRUCTION].join("\n");
 
 // 总主控的共享执行树 (2026-12-02): the lead reads in the job's one tree and every card works in it. A Unity job's tree checks
@@ -595,7 +602,7 @@ export class PlaneBotJobs {
     if (run?.id !== receipt.runId || run.state !== "ready" || !run.video) return;
     if (receipt.acceptanceChecks) return receipt.acceptanceChecks;
     const outcome = await this.unityReviews.botOutcome(candidate);
-    return outcome?.id === receipt.runId ? passingUnityChecks(result.acceptanceChecks?.map((row) => row.criterion) ?? [], outcome) : undefined;
+    return outcome?.id === receipt.runId ? passingUnityChecks(result.acceptanceChecks ?? [], outcome) : undefined;
   }
 
   async verifyUnityByBot(sessionId: string, input: BotUnityVerification, automatic = false): Promise<unknown> {
@@ -664,9 +671,9 @@ export class PlaneBotJobs {
         JSON.stringify(previous.repairPaths ?? []) === JSON.stringify(repairPaths) &&
         JSON.stringify(previous.newRepairPaths ?? []) === JSON.stringify(newRepairPaths)) return previous;
     if (previous) throw new HostError("conflict", "本版已有机器人验收结论，如需变更请提交新版交付。");
-    const verified = input.passed ? passingUnityChecks(criteria, outcome) : undefined;
+    const verified = input.passed ? passingUnityChecks(result.acceptanceChecks ?? [], outcome) : undefined;
     if (input.passed && !verified) {
-      throw new HostError("conflict", "本轮游戏运行尚未实测通过全部完成条件，不能出具通过结论。");
+      throw new HostError("conflict", "本轮游戏运行尚未实测通过全部完成条件，不能出具通过结论。动态绑定的 observed 须是含正式入口 entry 和两组 input、expected、display 的 JSON 字符串。");
     }
     const failedChecks = input.passed ? [] : outcome.checks.filter((check) => !check.passed);
     const failureSignature = failedChecks.length ? createHash("sha256").update(JSON.stringify(failedChecks.map((check) =>
@@ -675,6 +682,8 @@ export class PlaneBotJobs {
     if (!topicId) throw new HostError("conflict", "工单专题不可用，无法保存验收文档。");
     const checks = criteria.map((criterion, index) => {
       const check = outcome.checks.find((row) => row.index === index + 1);
+      const measured = verified?.[index];
+      if (measured?.testEvidence?.binding) return `${index + 1}. ${criterion.slice(0, 280)}\n   - 通过 · ${measured.detail}`;
       return `${index + 1}. ${criterion.slice(0, 280)}\n   - ${check ? `${check.passed ? "通过" : "失败"} · ${check.observed.slice(0, 110)}` : "本轮无对应实测"}`;
     });
     const body = [`# ${candidate.item} · 机器人验收报告`, `**结论**　${input.passed ? "通过，待人工最终验收" : "未通过，已返回执行"}`,

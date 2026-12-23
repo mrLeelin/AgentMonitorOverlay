@@ -37,6 +37,7 @@ import { TopicMemoryFeature } from "./features/topicmemory/service.js";
 import { TopicDocsFeature } from "./features/topicdocs/service.js";
 import { CanvasReviewFeature } from "./features/canvasreview/service.js";
 import { TaskPlansFeature } from "./features/taskplans/service.js";
+import { testTreeSnapshot, testTreeVersion } from "./features/taskplans/worktrees.js";
 import { checkManualLeadWrite, reserveAutomaticLeadWrite } from "./features/tasks/lead-patch-scope.js";
 import { RelaysFeature } from "./features/relays/service.js";
 import { TeamTasksFeature } from "./features/teamtasks/service.js";
@@ -290,6 +291,20 @@ export class HostService extends EventEmitter<HostServiceEvents> {
       return task ? this.botLeads.projectTask(task).botLead ?? null : null;
     };
     this.orchestration.verifyWorktrees = (task, session, input) => this.taskPlans.verifyWorktrees(task, session, input);
+    this.teamTasks.editorSlots.version = testTreeVersion;
+    this.teamTasks.editorSlots.basis = id => {
+      const manager = this.store.getTask(id)?.managerTaskId;
+      return JSON.stringify([this.sharedContext.binding(id), this.sharedContext.prerequisites(id), manager && currentTerm(manager)?.termId]);
+    };
+    this.orchestration.checkEditorRun = (taskId, sessionId, runId, binding) => {
+      const receipt = this.teamTasks.editorSlots.checkReceipt(taskId, sessionId, runId, binding?.entry);
+      if (binding && JSON.stringify(binding.samples) !== JSON.stringify(receipt.run.samples)) {
+        throw new HostError("conflict", "绑定样本与 EditMode 回报不一致。请在回报通过时记录同一组输入、预期和实际显示。");
+      }
+      return { project: receipt.project, version: receipt.run.version!, method: receipt.method, ...receipt.scope };
+    };
+    this.orchestration.currentTestVersion = testTreeVersion;
+    this.orchestration.currentTestSnapshot = testTreeSnapshot;
     this.orchestration.assertPlaneEvidence = (worktrees, exact) => this.taskPlans.worktrees.assertPlaneEvidence(worktrees, exact);
     this.orchestration.captureSharedPlaneDelivery = (row) => this.taskPlans.worktrees.captureSharedDelivery(row);
     this.orchestration.assertLeadTreeEvidence = (task, worktrees) => this.taskPlans.worktrees.assertLeadTreeEvidence(task, worktrees);

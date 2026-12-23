@@ -2,7 +2,8 @@ import { appendFileSync, mkdtempSync, mkdirSync, readFileSync, rmSync, unlinkSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
-import { integrateReview, isUnityFixture, localReviewEdits, prepareReviewCommit, pushReview, reviewBranch, reviewGit, reviewRef, switchReview, unityIntegrationCommit } from "./plane-original-review-git.js";
+import { testTreeVersion } from "../taskplans/worktrees.js";
+import { fixturePaths, integrateReview, isUnityFixture, localReviewEdits, prepareReviewCommit, pushReview, reviewBranch, reviewGit, reviewRef, switchReview, unityIntegrationCommit } from "./plane-original-review-git.js";
 
 const scratch: string[] = [];
 afterEach(() => { for (const dir of scratch.splice(0)) rmSync(dir, { recursive: true, force: true }); });
@@ -29,6 +30,26 @@ function fixture() {
   const candidate = (target: string, pin = "first") => prepareReviewCommit(repo, tree, target, `refs/amo/test/${pin}`, () => {});
   return { repo, worker, git, write, record, baseCommit, candidate };
 }
+
+it("pins untracked, ignored test inputs, working files and staged changes at the same HEAD", () => {
+  const { repo, git, write, baseCommit } = fixture();
+  mkdirSync(join(repo, "Assets"));
+  write(".gitignore", "Assets/Local.cs\n");
+  const versions = [testTreeVersion(repo)];
+  write("Assets/Local.cs", "fixture v1");
+  versions.push(testTreeVersion(repo));
+  write("Assets/Local.cs", "fixture v2");
+  versions.push(testTreeVersion(repo));
+  write("Assets/Other.cs", "new fixture");
+  versions.push(testTreeVersion(repo));
+  write("release.md", "new source");
+  versions.push(testTreeVersion(repo));
+  git("add", "--", "release.md");
+  versions.push(testTreeVersion(repo));
+  expect(versions.every(v => v?.startsWith(baseCommit + "/"))).toBe(true);
+  expect(new Set(versions).size).toBe(versions.length);
+  expect(testTreeVersion(repo)).toBe(versions.at(-1));
+});
 
 it.each([false, true])("publishes on top of newer origin only with identical delivery blobs (overlap=%s)", async (overlap) => {
   const { repo, git, baseCommit, candidate, record } = fixture();
@@ -68,6 +89,65 @@ it("does not publish unrelated local commits or create missing remote branches",
   expect(reviewRef(origin, "refs/heads/dev")).toBe(baseCommit);
   expect(reviewRef(origin, "refs/heads/missing")).toBeNull();
 }, 20000);
+
+it("rejects ambiguous and overlapping fixture directories and ignores a candidate's attempt to suppress business changes", () => {
+  const { repo, record } = fixture();
+  mkdirSync(join(repo, ".amo"));
+  const manifest = (paths: string[]) => record(".amo/acceptance.json", JSON.stringify({ fixturePaths: paths }));
+  for (const paths of [["../outside"], ["Assets/../Core"], ["Assets/QA", "assets/qa/sub"], ["Assets/*"], ["C:/project"]]) {
+    const target = manifest(paths);
+    expect(() => fixturePaths(repo, target)).toThrow(/fixturePaths/);
+  }
+  const base = manifest(["Assets/ReviewOnly"]);
+  mkdirSync(join(repo, "Assets/Production"), { recursive: true });
+  manifest(["Assets/Production"]);
+  const changed = record("Assets/Production/View.cs", "production");
+  expect(fixturePaths(repo, base)).toEqual(["Assets/ReviewOnly"]);
+  expect(unityIntegrationCommit(repo, base, changed)).toBe(changed);
+});
+
+it("uses the target's fixture list, keeps unrelated Tests and detects production links to an omitted asset", async () => {
+  const { repo, worker, git, record } = fixture();
+  const dir = "Assets/ReviewOnly", test = dir + "/Case.cs";
+  mkdirSync(join(repo, ".amo"));
+  record(".gitignore", dir + "/\n");
+  const baseCommit = record(".amo/acceptance.json", JSON.stringify({ fixturePaths: [dir] }));
+  reviewGit(worker, ["checkout", "--detach", baseCommit]);
+  mkdirSync(join(worker, dir), { recursive: true });
+  mkdirSync(join(worker, "Tests"));
+  const guid = "guid: 1234567890abcdef1234567890abcdef";
+  writeFileSync(join(worker, test), "probe");
+  writeFileSync(join(worker, test + ".meta"), guid + "\n");
+  writeFileSync(join(worker, "Tests/Kept.cs"), "maintained");
+  reviewGit(worker, ["add", "-f", "--", test, test + ".meta"]);
+  const changedPaths = ["asset.bin", "release.md", test, test + ".meta", "Tests/Kept.cs"];
+  const build = (pin: string) => prepareReviewCommit(repo, { taskId:"t", sessionId:"s", cwd:worker, baseCommit, changedPaths }, baseCommit, "refs/amo/test/" + pin, () => {});
+  const candidate = await build("isolated");
+  expect(git("show", candidate + ":" + test)).toBe("probe");
+  const landing = unityIntegrationCommit(repo, baseCommit, candidate);
+  expect(git("ls-tree", "-r", "--name-only", landing, "--", dir)).toBe("");
+  expect(git("show", landing + ":Tests/Kept.cs")).toBe("maintained");
+  writeFileSync(join(worker, "Assets/View.prefab"), "sprite: {" + guid + "}\n");
+  changedPaths.push("Assets/View.prefab");
+  const polluted = await build("linked");
+  expect(() => unityIntegrationCommit(repo, baseCommit, polluted)).toThrow(/View.prefab/);
+  writeFileSync(join(worker, "Assets/View.prefab"), "fixed design\n");
+  writeFileSync(join(worker, "Assets/Core.asmdef"), JSON.stringify({ references: ["GUID:" + guid.slice(6)] }));
+  changedPaths.push("Assets/Core.asmdef");
+  const linkedAssembly = await build("assembly");
+  expect(() => unityIntegrationCommit(repo, baseCommit, linkedAssembly)).toThrow(/Core.asmdef/);
+  git("branch", "amo/review/scoped", candidate);
+  switchReview(repo, "amo/review/scoped", baseCommit, candidate);
+  const land = () => integrateReview(repo, "dev", baseCommit, landing, "amo/review/scoped", [], false, candidate);
+  writeFileSync(join(repo, test), "local edit");
+  expect(land).toThrow(/Case.cs/);
+  expect(git("rev-parse", "dev")).toBe(baseCommit);
+  writeFileSync(join(repo, test), "probe");
+  land();
+  expect(git("rev-parse", "HEAD")).toBe(landing);
+  expect(git("ls-files", "--", dir)).toBe("");
+  expect(git("show", "HEAD:Tests/Kept.cs")).toBe("maintained");
+}, 30_000);
 
 it("freezes explicitly staged ignored fixtures, then lands only business files on an idle branch without touching a dirty checkout", async () => {
   const { repo, worker, git, write, record } = fixture();

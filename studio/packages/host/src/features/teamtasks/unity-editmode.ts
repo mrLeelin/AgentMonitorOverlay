@@ -1,7 +1,7 @@
 // The project session must first verify the checkout, running instance and unsaved scene state.
 // Host returns a recipe, never spawns a process. The fixture must isolate data before exercising production code.
-export function editModeCommands(project: string, method: string, retestUntil?: number) {
-  const config = JSON.stringify({ project, method, retestUntil });
+export function editModeCommands(project: string, method: string, retestUntil?: number, runId?: string) {
+  const config = JSON.stringify({ project, method, retestUntil, runId });
   // The single-quoted here-string holds one JSON line. Project paths are never interpolated as PowerShell code.
   const powershell = String.raw`& {
   $ErrorActionPreference = 'Stop'
@@ -47,11 +47,14 @@ ${config}
   $results = ConvertFrom-Json -InputObject ([string]($details -match '^results: ' | Select-Object -First 1) -replace '^results: ', '')
   if ($summary.total -ne 1 -or @($results).Count -ne 1 -or $results.fullName -cne $run.method) { throw '用例数量或名称不匹配，请核对本次实测。' }
   if ($summary.failed -eq 1 -and $results.status -eq 'Failed') { 'EditMode 测试失败，请回报 failed 并保留证据。' }
-  elseif ($summary.passed -eq 1 -and $results.status -eq 'Passed') { 'EditMode 用例通过，仅覆盖测试断言。请核对证据后回报 passed。' }
+  elseif ($summary.passed -eq 1 -and $results.status -eq 'Passed') {
+    if ($run.runId) { @{runId=$run.runId; testMethod=$results.fullName; outcome='passed'; action='result'} | ConvertTo-Json -Compress }
+    'EditMode 用例通过，仅覆盖测试断言。请核对证据后回报 passed。'
+  }
   else { throw '没有得到明确的通过或失败结果。' }
 }`;
   return {
-    mode: "EditMode", powershell,
+    mode: "EditMode", powershell, runId,
     note: "仅用于已核对版本、实例和现场的现有编辑器。先确认用例不切换 PlayMode，不启动游戏、不登录、不连真实服务。只给夹具内的临时实例注入数据，不写正式资源或真实存档。动态 UI 用两组不同输入驱动正式绑定入口，断言最终显示变化。超时或不支持时先核对状态，不自动改用真实运行。回报 result 并注明未覆盖的运行时行为。",
   };
 }
