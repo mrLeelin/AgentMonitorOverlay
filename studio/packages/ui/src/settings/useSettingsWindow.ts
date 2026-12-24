@@ -1,8 +1,7 @@
-import type { EntrySettings } from "../shell/entries.js";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { GORILLA_SETTINGS_PAGE, OPEN_GORILLA_SETTINGS, type GorillaSettingsTarget } from "../platforms/gorilla/navigation.js";
 import { transitionOut } from "../shell/motion.js";
-import { PAGES, pageAvailable, type SettingsPage } from "./catalog.js";
+import { PAGES, isPluginSettingsPage, pageAvailable, type SettingsAvailability, type SettingsPage } from "./catalog.js";
 import { OPEN_SETTINGS_EVENT } from "./navigation.js";
 
 interface SettingsTarget {
@@ -14,7 +13,7 @@ interface SettingsTarget {
 }
 
 /** A later navigation supersedes outstanding connection callbacks and closing animations. */
-export function useSettingsWindow(settings: EntrySettings | null) {
+export function useSettingsWindow(settings: SettingsAvailability | null) {
   const latest = useRef(settings);
   latest.current = settings;
   const [current, setCurrent] = useState<(SettingsTarget & { key: number }) | null>(null);
@@ -22,8 +21,11 @@ export function useSettingsWindow(settings: EntrySettings | null) {
   const sequence = useRef(0);
   const open = useCallback((target: SettingsTarget = {}) => {
     if (target.page && latest.current && !pageAvailable(target.page, latest.current)) {
-      target.gorilla?.onCancel?.();
-      return;
+      if (isPluginSettingsPage(target.page)) target = { page: "ui" };
+      else {
+        target.gorilla?.onCancel?.();
+        return;
+      }
     }
     const previous = active.current;
     active.current = target;
@@ -38,7 +40,8 @@ export function useSettingsWindow(settings: EntrySettings | null) {
   }, []);
   useEffect(() => {
     const page = active.current?.page;
-    if (page && settings && !pageAvailable(page, settings)) dismiss();
+    // SettingsDialog falls back in place when a plugin page disappears.
+    if (page && settings && !isPluginSettingsPage(page) && !pageAvailable(page, settings)) dismiss();
   }, [settings, dismiss]);
   useEffect(() => {
     const onPage = (e: Event) => {

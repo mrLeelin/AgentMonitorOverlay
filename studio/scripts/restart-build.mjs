@@ -3,6 +3,7 @@ import { spawnSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { checkInternalPluginFiles } from "./internal-plugin-files.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const out = resolve(process.argv[2]);
@@ -52,6 +53,7 @@ writeFileSync(join(out, "tsconfig.json"), JSON.stringify({ files: [], references
 const tsc = spawnSync(process.execPath, [join(root, "node_modules/typescript/bin/tsc"), "-b", out], { cwd: root, stdio: "inherit", windowsHide: true });
 if (tsc.error) throw tsc.error;
 if (tsc.status !== 0) process.exit(1);
+checkInternalPluginFiles(join(out, "packages/host/dist"));
 
 // The Host reads its distribution beside dist, including when an isolated stage is run before activation.
 cpSync(join(root, "packages/host/package.json"), join(out, "packages/host/package.json"));

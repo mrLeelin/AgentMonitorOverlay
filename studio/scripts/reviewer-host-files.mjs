@@ -21,7 +21,7 @@ export function reviewerHostFiles(root) {
     if (!file.startsWith(dist + sep) || !file.endsWith(".js")) throw new Error("独立 Reviewer 的 Host 引用了 dist 外部或非 JS 模块 " + file);
     // Store and schema metadata are shared. A transitive import must not pull in Studio execution.
     const path = relative(dist, file).split(sep).join("/");
-    if (/^(?:runtime\/|mcp\/|modules\/|(?:builtin-loader|module-distribution|host-modules|host-process|host-router|host-runtime-catalog|host-runtimes|feature-registration|service)\.js$|store\/(?:work-order|plane-bot)\.js$)/.test(path) ||
+    if (/^(?:runtime\/|mcp\/|modules\/|plugins\/|(?:builtin-loader|module-distribution|module-ports|platform-host|host-modules|host-process|host-router|host-runtime-catalog|host-runtimes|feature-registration|service)\.js$|store\/(?:work-order|plane-bot|module-state)\.js$)/.test(path) ||
       (path.startsWith("features/") && !sharedFiles.has(path) && !sharedFeatures.has(path.split("/")[1]))) {
       throw new Error("独立 Reviewer 引用了 Studio 执行模块 " + path);
     }

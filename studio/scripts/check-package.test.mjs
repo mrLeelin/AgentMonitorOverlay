@@ -103,3 +103,16 @@ it("never copies or accepts a module missing from the compiled-in registry", () 
   add(dir + "dist/" + path);
   expect(() => checkPackage(root)).toThrow(/modules\/unknown/);
 });
+
+it("requires the process runner and exactly the local plugin payloads before packaging", () => {
+  const dir = "packages/host/";
+  add(dir + "package.json", JSON.stringify({ amoHostModules: hostSelection("none") }));
+  for (const file of ["bin", "plugins/catalog", "plugins/manager", "plugins/process"]) add(dir + "dist/" + file + ".js", "export {}");
+  expect(() => checkPackage(root)).toThrow(/runner\.js/);
+  add(dir + "dist/plugins/runner.js", "export {}");
+  expect(() => checkPackage(root)).toThrow(/packages\/usage\.js/);
+  add(dir + "dist/plugins/packages/usage.js", "export {}");
+  expect(checkPackage(root).unexpected).toEqual([]);
+  add(dir + "dist/plugins/packages/unknown.js", "export {}");
+  expect(() => checkPackage(root)).toThrow(/未登记/);
+});

@@ -823,19 +823,20 @@ export class Store extends DocumentStore {
     return Object.fromEntries(rows.map(({ id, reply }) => [String(id), String(reply ?? "")]));
   }
 
-  /** Items still under way: a pending approval or question, a reply streaming, a tool, command, turn or compaction running. */
-  /** Every turn that recorded usage, with only what 设置 → 统计 needs (SQLite reads the JSON; nothing else is parsed). */
-  listTurnUsage(): Array<{ sessionId: Id; startedAt: string; input: number; cached: number; output: number }> {
+  /** Filter at the data source for the session-only grant. No transcript or session identifier crosses the plugin boundary. */
+  listTurnUsage(sessionId?: Id): Array<{ profileId: Id; startedAt: string; input: number; cached: number; output: number }> {
     return this.db
       .prepare(
-        `SELECT session_id AS sessionId, COALESCE(json_extract(body, '$.startedAt'), created_at) AS startedAt,
+        `SELECT s.profile_id AS profileId, COALESCE(json_extract(body, '$.startedAt'), i.created_at) AS startedAt,
                 COALESCE(json_extract(body, '$.usage.input'), 0) AS input, COALESCE(json_extract(body, '$.usage.cachedInput'), 0) AS cached,
                 COALESCE(json_extract(body, '$.usage.output'), 0) AS output
-           FROM items WHERE type = 'turn' AND json_extract(body, '$.usage') IS NOT NULL`,
+           FROM items i JOIN sessions s ON i.session_id = s.id WHERE i.type = 'turn' AND json_extract(body, '$.usage') IS NOT NULL
+           ${sessionId === undefined ? "" : "AND i.session_id = ?"} ORDER BY i.seq`,
       )
-      .all() as Array<{ sessionId: Id; startedAt: string; input: number; cached: number; output: number }>;
+      .all(...(sessionId === undefined ? [] : [sessionId])) as Array<{ profileId: Id; startedAt: string; input: number; cached: number; output: number }>;
   }
 
+  /** Items still under way: a pending approval or question, a reply streaming, a tool, command, turn or compaction running. */
   listUnfinishedItems(sessionId: Id): SessionItem[] {
     return (
       this.db

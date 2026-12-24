@@ -1,7 +1,15 @@
 import { workbenchEntries, type EntrySettings, type WorkbenchEntry } from "../shell/entries.js";
 import { IconAgent, IconEnvironment, IconPlan, IconShield, IconTerminal } from "../chat/icons.js";
 import { moduleEntries } from "../modules/index.js";
+import { internalPluginPages } from "../modules/internalPlugins.js";
 import { uniqueEntries } from "../modules/registry.js";
+import type { StudioSettings } from "@amo-studio/protocol";
+
+export type SettingsAvailability = EntrySettings & Pick<StudioSettings, "internalPlugins">;
+
+export function isPluginSettingsPage(page: SettingsPage) {
+  return "availableWhen" in pageMeta(page);
+}
 
 export const GROUPS = [
   { id: "general", label: "通用", icon: IconPlan },
@@ -26,8 +34,9 @@ export const PAGES = uniqueEntries([
   { id: "routing", group: "models", layout: "wide", label: "模型分工", keywords: "分配模型 主控派工组 子会话 子对话 默认 Fast 思考强度 主控 派工 分组 行为池 模型 路由 合作 精密思考 codex AI生成" },
   { id: "prompt-templates", group: "models", layout: "wide", label: "提示词模板", keywords: "提示词 模板 prompt template 常用 新建 编辑 全局 项目" },
   { id: "quota", group: "models", layout: "wide", label: "额度", keywords: "用量 余额 订阅 GPT Claude DeepSeek 左下角" },
-  { id: "stats", group: "models", layout: "stats", label: "用量统计", keywords: "用量 token 费用 花费 消耗 图表" },
+  ...internalPluginPages,
   { id: "mcp", group: "tools", layout: "wide", label: "MCP", keywords: "服务 工具 stdio HTTP 本机配置" },
+  { id: "internal-plugins", group: "tools", layout: "form", label: "内部插件", keywords: "插件 本机 安装 卸载 启用 停用 权限 自动刷新 会话用量工具", availableWhen: (settings: SettingsAvailability | null) => settings?.internalPlugins !== undefined },
   { id: "skills", group: "tools", layout: "wide", label: "技能展览", keywords: "技能 Skills Agent 全局 项目 发现 来源 目录 Codex Claude ClawHub skills.sh" },
   { id: "bots", group: "tools", layout: "split", label: "Bots", keywords: "Bot 机器人 审核员 主聊天 记忆 技能 共有技能 专用技能 插件 启用 群组 模板 链接" },
   { id: "git-editor", group: "tools", layout: "form", label: "Git 编辑器", keywords: "程序 路径 自动 检测 打开方式 Fork Sourcetree" },
@@ -40,7 +49,7 @@ export const PAGES = uniqueEntries([
   { id: "worktrees", group: "maintenance", layout: "wide", label: "工作树管理", keywords: "Git worktree 工作树设置 位置 远程分支 子模块 分支命名 前缀 自动清理 释放时间 目录 占用 删除 工单 回收" },
   ...moduleEntries.settings,
   { id: "maintenance", group: "maintenance", layout: "wide", label: "维护", keywords: "环境与维护 运行环境 运行方式 终端 CLI 安装 Claude Codex Pi 工具版本 工具检查 更新 检查更新 版本号 便携版 AMO Studio 平台 打包 分发 一键发布 版本发布 发布记录 发布进度 发布日志 失败日志 ZIP 稳定 测试 通道 GitHub Releases" },
-] as const satisfies readonly { id: string; enabledBy?: WorkbenchEntry; group: SettingsGroup | null; layout: SettingsLayout; label: string; keywords: string }[], page => page.id);
+] as const satisfies readonly { id: string; enabledBy?: WorkbenchEntry; availableWhen?(settings: SettingsAvailability | null): boolean; group: SettingsGroup | null; layout: SettingsLayout; label: string; keywords: string }[], page => page.id);
 export type SettingsPage = (typeof PAGES)[number]["id"];
 
 export const pageMeta = (page: SettingsPage) => PAGES.find((p) => p.id === page)!;
@@ -54,12 +63,13 @@ export function matchedKeyword(page: (typeof PAGES)[number], terms: readonly str
   return tokens.find((k) => terms.some((t) => k.toLowerCase().includes(t))) ?? null;
 }
 
-export function pageAvailable(page: SettingsPage, settings: EntrySettings | null) {
+export function pageAvailable(page: SettingsPage, settings: SettingsAvailability | null) {
   const meta = pageMeta(page);
+  if ("availableWhen" in meta) return meta.availableWhen(settings);
   return !("enabledBy" in meta) || workbenchEntries(settings)[meta.enabledBy];
 }
 
-export function settingsPages(terms: readonly string[], settings: EntrySettings | null = {}) {
+export function settingsPages(terms: readonly string[], settings: SettingsAvailability | null = {}) {
   return PAGES.filter((p) => pageAvailable(p.id, settings) && terms.every((term) => `${GROUPS.find((g) => g.id === p.group)?.label ?? ""} ${p.label} ${p.keywords}`.toLowerCase().includes(term)));
 }
 

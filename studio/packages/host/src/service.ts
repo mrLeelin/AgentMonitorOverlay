@@ -54,6 +54,7 @@ import { WorktreesFeature } from "./features/worktrees/service.js";
 import { sessionWorktreeInstructions } from "./features/checkout/registry.js";
 import { SESSION_WORKTREE_SWITCH_PREFIX } from "./store/kv-keys.js";
 import { StatsFeature } from "./features/stats/service.js";
+import { InternalPluginManager } from "./plugins/manager.js";
 import { ChannelsFeature } from "./features/channels/service.js";
 import { MaintenanceFeature } from "./features/maintenance/service.js";
 import { DevicesFeature } from "./features/devices/service.js";
@@ -144,6 +145,7 @@ export class HostService extends EventEmitter<HostServiceEvents> {
   readonly maintenance: MaintenanceFeature = new MaintenanceFeature(this);
   readonly devices: DevicesFeature = new DevicesFeature(this);
   readonly modules: StudioModules;
+  readonly internalPlugins: InternalPluginManager;
   private readonly hooks: readonly ModuleHooks[];
   readonly retention: RetentionSchedule;
   get modulesBusy() { return this.hooks.some(module => module.keepsHostAlive?.()); }
@@ -214,6 +216,17 @@ export class HostService extends EventEmitter<HostServiceEvents> {
     this.hooks = installModules(this, this.integrations.installed);
     this.retention = moduleRetention(this, this.integrations.installed);
     this.lifecycle.onStop(() => this.retention.stop());
+    this.internalPlugins = new InternalPluginManager({
+      store,
+      changed: () => { if (!this.stopping) this.publish({ type: "settings.updated", settings: this.config.settings() }); },
+      refresh: pluginId => { if (!this.stopping) this.publish({ type: "plugin.refresh", pluginId }); },
+      subscribe: listener => {
+        this.on("event", listener);
+        return () => { this.off("event", listener); };
+      },
+    });
+    this.config.internalPlugins = () => this.internalPlugins.list();
+    this.lifecycle.onStop(() => this.internalPlugins.stop());
     this.wireTaskWorkflow(router);
     router.checkLeadStart = (input) => {
       this.assertPlatformAvailable(input.taskId, input.chatSessionId ?? input.reopenSessionId);

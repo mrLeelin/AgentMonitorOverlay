@@ -36,6 +36,35 @@
       "next": ["studio/e2e/studio/bot-outcomes.spec.ts", "studio/packages/host/src/features/bots/work.test.ts"]
     },
     {
+      "id": "host.internalPlugins",
+      "label": "内部插件管理、权限、独立进程与用量统计",
+      "aliases": ["内部插件", "内部插件 SDK", "安装插件", "卸载插件", "插件授权", "插件进程", "用量统计", "会话用量工具", "session_token_usage", "plugin.refresh", "InternalPluginManager", "internalPlugins"],
+      "category": "host",
+      "purpose": "设置 → 工具与自动化 → 内部插件。只允许本版本随附的可信插件。用量统计在独立进程计算，Host 控制授权、会话过滤、通知及停用。Unity 和团队平台仍按 Studio 模块装配。",
+      "steps": [
+        "新增内部插件时在 plugins/ 下提供宿主适配器，扩展 PluginOperations，说明每项能力的输入、返回校验、权限和触发条件。向 catalog.ts 登记清单。",
+        "plugins/packages/<id>.ts 只导入类型。插件没有宿主引用，按 SDK 处理同步 JSON 请求。权限校验和范围过滤留在 Host。",
+        "界面通过 ui/src/modules/internalPlugins.tsx 按授权和安装状态登记。设置管理路由只用桌面认证。工具在对应功能下暴露，调用时复查身份。",
+        "运行 npm run verify:modules，检查内部插件、业务换版与设置导航的桌面用例。接入不信任的公共代码需要另行设计。"
+      ],
+      "anchors": [
+        { "label": "协议与接口版本", "path": "studio/packages/protocol/src/internal-plugins.ts", "anchor": "export const INTERNAL_PLUGIN_API" },
+        { "label": "内部插件 SDK", "path": "studio/packages/host/src/plugins/sdk.ts", "anchor": "export interface InternalPlugin" },
+        { "label": "内置插件清单", "path": "studio/packages/host/src/plugins/catalog.ts", "anchor": "export const internalCatalog" },
+        { "label": "安装、启停和事件订阅", "path": "studio/packages/host/src/plugins/manager.ts", "anchor": "export class InternalPluginManager" },
+        { "label": "进程回收和故障恢复", "path": "studio/packages/host/src/plugins/process.ts", "anchor": "export class PluginProcess" },
+        { "label": "独立执行入口", "path": "studio/packages/host/src/plugins/runner.ts", "anchor": "async function start()" },
+        { "label": "用量授权与输出校验", "path": "studio/packages/host/src/plugins/usage.ts", "anchor": "export const usageOperations" },
+        { "label": "用量统计实现", "path": "studio/packages/host/src/plugins/packages/usage.ts", "anchor": "const plugin:" },
+        { "label": "会话工具", "path": "studio/packages/host/src/features/stats/mcp.ts", "anchor": "export function statsTools" },
+        { "label": "内部插件管理页", "path": "studio/packages/ui/src/settings/InternalPluginsPage.tsx", "anchor": "export function InternalPluginsPage" },
+        { "label": "设置入口声明", "path": "studio/packages/ui/src/modules/internalPlugins.tsx", "anchor": "export const internalPluginPages" },
+        { "label": "发行与换版构建检查", "path": "studio/scripts/internal-plugin-files.mjs", "anchor": "export function checkInternalPluginFiles" }
+      ],
+      "related": ["host.structure", "studio.config", "studio.settingsMisc"],
+      "next": ["studio/plans/done/internal-plugins.md", "studio/e2e/studio/internal-plugins.spec.ts"]
+    },
+    {
       "id": "host.structure",
       "label": "Host 进程和 feature 框架",
       "aliases": ["Host", "HostService", "HostLifecycle", "生命周期", "模块依赖", "模块装配", "内部架构图", "依赖矩阵", "内核", "HostCore", "插件设计", "插件化", "扩展点", "ModuleHooks", "ResourceEndpoint", "循环依赖", "feature", "Feature<", "FEATURES", "feature-deps", "host-process", "常驻后台", "解耦", "跨层依赖", "反向依赖"],

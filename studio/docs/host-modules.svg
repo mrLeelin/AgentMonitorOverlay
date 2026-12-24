@@ -98,14 +98,14 @@
   <text x="1019" y="830" text-anchor="middle" class="sub">检查排队状态与回执</text>
   <text x="602" y="917" text-anchor="middle" class="sub">Host 通过 registerResourceQueue() 登记队列。工程识别与验收规则仍需为新引擎单独实现。</text>
 
-  <rect x="40" y="949" width="1120" height="140" rx="15" class="possible"/>
-  <text x="68" y="992" class="section idea">未来可选方案</text>
-  <text x="262" y="992" class="idea">目标是让用户单独安装插件。当前 Host 尚不支持加载外部插件包。</text>
-  <text x="68" y="1050" class="bold">独立插件包</text>
-  <path class="proposed" d="M189 1043h79"/>
-  <text x="288" y="1050" class="bold">读取插件清单</text>
-  <path class="proposed" d="M432 1043h81"/>
-  <text x="533" y="1050" class="bold">核对接口版本与权限</text>
-  <path class="proposed" d="M741 1043h80"/>
-  <text x="841" y="1050" class="bold">隔离运行，只开放授权能力</text>
+  <rect x="40" y="949" width="1120" height="140" rx="15" class="current"/>
+  <text x="68" y="992" class="section real">内部插件</text>
+  <text x="222" y="992" class="sub">用量统计支持本地装卸、独立进程与故障恢复。只运行随程序发布的审核代码。</text>
+  <text x="68" y="1050" class="bold">随附插件包</text>
+  <path class="link" d="M189 1043h79"/>
+  <text x="288" y="1050" class="bold">插件管理器</text>
+  <path class="link" d="M432 1043h81"/>
+  <text x="533" y="1050" class="bold">版本与权限校验</text>
+  <path class="link" d="M741 1043h80"/>
+  <text x="841" y="1050" class="bold">仅传必要字段，返回统计结果</text>
 </svg>

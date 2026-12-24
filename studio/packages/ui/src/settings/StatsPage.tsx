@@ -2,6 +2,7 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNod
 import type { TokenStats } from "@amo-studio/protocol";
 import { call, HostApiError, type HostLink } from "../host/client.js";
 import { SettingsPageActions } from "./PageActions.js";
+import { watchStatsRefresh } from "./statsRefresh.js";
 import {
   activeModels, addDays, byDate, columns, firstDate, fmtTokens, mondayOf, niceMax, rangeStart, smoothPath, statModels, sumRange, value, ymd,
   type ByDate, type Column, type Grain, type Metric, type StatModel, type Usage,
@@ -70,7 +71,7 @@ function lastHour() {
   return { from: new Date(end - 3600000).toISOString(), to: new Date(end).toISOString() };
 }
 
-export function StatsPage({ link }: { link: HostLink }) {
+export function StatsPage({ link, refreshPluginId }: { link: HostLink; refreshPluginId?: string }) {
   const [stats, setStats] = useState<TokenStats | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -84,6 +85,8 @@ export function StatsPage({ link }: { link: HostLink }) {
   const valid = fromTime < toTime && minute(fromTime) === from && minute(toTime) === to;
   const rangeLabel = range ? [range.from, range.to].map(v => minute(new Date(v)).replace("T", " ")).join(" 至 ") : RANGE[grain];
   const request = useRef(0);
+  const inFlight = useRef<Promise<void> | undefined>(undefined);
+  const countedRange = useRef<Interval | undefined>(undefined);
   const [metric, setMetric] = useState(last.metric);
   const [style, setStyle] = useState(last.style);
   const [view, setView] = useState(last.view);
@@ -92,28 +95,44 @@ export function StatsPage({ link }: { link: HostLink }) {
     Object.assign(last, { grain: selectedGrain, metric, style, view, hidden });
   }, [selectedGrain, metric, style, view, hidden]);
 
-  const load = useCallback(async (interval?: Interval) => {
+  const load = useCallback((interval?: Interval, automatic = false) => {
+    if (inFlight.current) return inFlight.current;
     const id = ++request.current;
-    setBusy(true);
-    setError(null);
-    try {
-      const result = await call(link, "GET /api/stats/tokens", {}, undefined, interval);
-      if (id !== request.current) return;
-      if (interval && (result.range?.from !== interval.from || result.range.to !== interval.to)) {
-        setError("后台尚不支持按时间段统计，请更新后台。");
-        return;
+    const run = async () => {
+      setBusy(true);
+      setError(null);
+      try {
+        const result = await call(link, "GET /api/stats/tokens", {}, undefined, interval);
+        if (id !== request.current) return;
+        if (interval && (result.range?.from !== interval.from || result.range.to !== interval.to)) {
+          setError("后台尚不支持按时间段统计，请更新后台。");
+          return;
+        }
+        countedRange.current = result.range;
+        setStats(result);
+        if (!automatic) setCustom(!!interval);
+      } catch (err) {
+        if (id === request.current) setError(err instanceof HostApiError ? err.message : String(err));
+      } finally {
+        if (id === request.current) {
+          inFlight.current = undefined;
+          setBusy(false);
+        }
       }
-      setStats(result);
-      setCustom(!!interval);
-    } catch (err) {
-      if (id === request.current) setError(err instanceof HostApiError ? err.message : String(err));
-    } finally {
-      if (id === request.current) setBusy(false);
-    }
+    };
+    return inFlight.current = run();
   }, [link]);
   useEffect(() => {
     void load();
+    return () => {
+      request.current++;
+      inFlight.current = undefined;
+      countedRange.current = undefined;
+    };
   }, [load]);
+  useEffect(() => {
+    if (refreshPluginId) return watchStatsRefresh(refreshPluginId, () => inFlight.current, () => load(countedRange.current, true));
+  }, [load, refreshPluginId]);
 
   const today = useMemo(() => (stats ? new Date(stats.generatedAt) : new Date()), [stats]);
   const models = useMemo(() => (stats ? statModels(stats) : []), [stats]);

@@ -1,6 +1,7 @@
 // Host API: REST requests/responses and the WS event stream. Host listens on 127.0.0.1 only.
 import type { AccountUsage, Annotation, FolderAccessStatus, CanvasDoc, ChecklistItem, ScheduleProposal, DecisionRequest, Id, MailMessage, MailRecipient, ModelProfile, Point, TaskNetworkAccess, TaskNote, TodoItem, Session, SessionItem, SessionOptions, Task, TaskColumn, TaskPlan, PlannedTask, Relay, Timestamp, Topic, TopicDoc, Workspace } from "./entities.js";
 import type { StudioModules } from "./studio-modules.js";
+import type { InternalPluginChange, InternalPluginStatus } from "./internal-plugins.js";
 export { studioModules, type StudioModules } from "./studio-modules.js";
 import type { CanvasRoutes } from "./canvas.js";
 import type { TaskManagement } from "./task-management.js";
@@ -311,6 +312,8 @@ export type PlaneWorktreeRetentionDays = typeof PLANE_WORKTREE_RETENTION_DAYS[nu
 export type ExecutionPlanMode = "off" | "smart" | "required";
 
 export interface StudioSettings {
+  /** Missing on a Host without the internal plugin manager. */
+  readonly internalPlugins?: readonly InternalPluginStatus[];
   readonly modules?: StudioModules;
   /** Global conversation checklist policy. Older Hosts omit this setting. */
   executionPlanMode?: ExecutionPlanMode;
@@ -763,6 +766,7 @@ export interface HostRoutes
   "GET /api/profiles/:id/choices": { req: void; res: ProfileChoices };
   "GET /api/credentials": { req: void; res: CredentialStatus[] };
   "GET /api/stats/tokens": { req: void; res: TokenStats };
+  "PUT /api/internal-plugins/:id": { req: InternalPluginChange; res: StudioSettings };
   /** Saves a writable credential (the Claude subscription token) in the Windows Credential Manager. */
   "PUT /api/credentials/:id": { req: { secret: string }; res: CredentialStatus[] };
   "DELETE /api/credentials/:id": { req: void; res: CredentialStatus[] };
@@ -1025,6 +1029,7 @@ export type HostEvent = { seq: number } & (
   | { type: "checklist.upserted"; item: ChecklistItem }
   | { type: "proposal.upserted"; proposal: ScheduleProposal }
   | { type: "settings.updated"; settings: StudioSettings }
+  | { type: "plugin.refresh"; pluginId: string }
   /** The model profiles changed: a channel was added, edited or removed, or one was hidden or shown (设置 → 模型). */
   | { type: "profiles.updated"; profiles: ModelProfile[] }
   /** File marks (S12-D) changed: one was added, edited or removed (`workspaceId` is its project, null for 其他). */

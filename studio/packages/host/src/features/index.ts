@@ -59,6 +59,7 @@ import { dshTools } from "./dsh/mcp.js";
 import { maintenanceRoutes } from "./maintenance/routes.js";
 import { deviceRoutes } from "./devices/routes.js";
 import { statsRoutes } from "./stats/routes.js";
+import { statsTools } from "./stats/mcp.js";
 import { dutyRoutes } from "./duty/routes.js";
 import { dutyTools } from "./duty/mcp.js";
 import { botsRoutes } from "./bots/routes.js";
@@ -102,7 +103,7 @@ export const FEATURES = attachModuleTools([
   { name: "worktrees", routes: worktreeRoutes },
   { name: "maintenance", routes: maintenanceRoutes },
   { name: "devices", routes: deviceRoutes },
-  { name: "stats", routes: statsRoutes },
+  { name: "stats", routes: statsRoutes, tools: statsTools },
   ...moduleFeatures(),
   { name: "duty", routes: dutyRoutes, tools: dutyTools },
   { name: "bots", routes: botsRoutes, tools: botsTools },

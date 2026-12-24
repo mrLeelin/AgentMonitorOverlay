@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { GROUPS, PAGES, matchedKeyword, pageMeta, pinnedPages, settingsPages } from "./catalog.js";
+import type { InternalPluginStatus } from "@amo-studio/protocol";
+import { settingsPageForPlugin } from "../modules/internalPlugins.js";
+import { GROUPS, PAGES, matchedKeyword, pageAvailable, pageMeta, pinnedPages, settingsPages } from "./catalog.js";
 
 describe("settings catalog", () => {
   it("keeps stable, unique page ids and exposes each page once", () => {
@@ -14,8 +16,31 @@ describe("settings catalog", () => {
     expect(settingsPages(["猩球办公", "配对码"]).map(page => page.id)).toEqual(["gorilla"]);
     expect(matchedKeyword(pageMeta("gorilla"), ["配对码"])).toBe("配对码");
     expect(matchedKeyword(pageMeta("gorilla"), ["平台"])).toBeNull();
-    expect(settingsPages([])).toEqual(PAGES);
+    expect(settingsPages([])).toEqual(PAGES.filter(page => page.id !== "internal-plugins"));
   });
+});
+
+it("keeps legacy statistics and filters plugin pages and search using live Host capabilities", () => {
+  const usage: InternalPluginStatus = {
+    id: "usage", name: "用量统计", description: "查看用量", version: "1.0.0", apiVersion: 1,
+    permissions: [], settingsPage: "stats", tools: [], events: [], installed: true, enabled: true,
+    state: "ready", preferences: { sessionTool: false, autoRefresh: true },
+  };
+  expect(pageAvailable("stats", {})).toBe(true);
+  expect(pageAvailable("stats", null)).toBe(false);
+  expect(settingsPages(["用量统计"], {}).map(page => page.id)).toEqual(["stats"]);
+  expect(pageAvailable("internal-plugins", {})).toBe(false);
+  expect(pageAvailable("internal-plugins", { internalPlugins: [] })).toBe(true);
+  expect(pageAvailable("stats", { internalPlugins: [] })).toBe(false);
+  expect(pageMeta("internal-plugins").group).toBe("tools");
+  const settings = { internalPlugins: [usage] };
+  expect(settingsPages(["用量统计"], settings).map(page => page.id)).toEqual(["stats"]);
+  expect(settingsPageForPlugin(usage)?.id).toBe("stats");
+  for (const plugin of [{ ...usage, enabled: false }, { ...usage, installed: false }, { ...usage, settingsPage: "other" }, { ...usage, id: "other" }]) {
+    expect(pageAvailable("stats", { internalPlugins: [plugin] })).toBe(false);
+    expect(settingsPages(["用量统计"], { internalPlugins: [plugin] })).toEqual([]);
+    expect(settingsPageForPlugin(plugin)).toBeUndefined();
+  }
 });
 
 it("uses Host assembly for search and pinned links independently of the board switch", () => {

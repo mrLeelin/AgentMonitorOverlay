@@ -121,6 +121,9 @@ if (!process.argv[3]) {
         return body;
       };
       const settings = await get("/api/settings");
+      assert.equal(settings.internalPlugins.find(plugin => plugin.id === "usage")?.state, "ready");
+      assert.deepEqual((await get("/api/stats/tokens")).days, []);
+      assert.equal((await get("/api/settings")).internalPlugins.find(plugin => plugin.id === "usage")?.state, "running");
       assert.deepEqual(settings.modules, selected);
       assert.equal("planeWorktreeRetentionDays" in settings, selected.teamPlatform);
       assert.equal("unityFrameRetentionDays" in settings, selected.unity);

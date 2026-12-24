@@ -41,6 +41,7 @@ async function verifyReplacement(teamPlatform: boolean, unity: boolean) {
     const sessions = service.sessions;
     const runtime = service.runtime;
     const verification = service.unity;
+    const plugins = service.internalPlugins;
     const orders = teamPlatform ? service.teamTasks : undefined;
     expect(!!verification).toBe(unity);
     expect(service.hasTeamPlatform).toBe(teamPlatform);
@@ -66,6 +67,10 @@ async function verifyReplacement(teamPlatform: boolean, unity: boolean) {
       return { status: response.status, body: await response.json() };
     };
     const readBack = async () => {
+      const usage = await fetch(address + "/api/stats/tokens", { headers });
+      expect(usage.status).toBe(200);
+      expect(await usage.json()).toMatchObject({ days: [], turns: 0, models: [] });
+      expect(plugins.list().find(p => p.id === "usage")?.state).toBe("running");
       // The platform is installed independently of the board preference. Closed boards stay read-only.
       const settings = await fetch(address + "/api/team-board/reply-settings", { headers });
       expect(settings.status).toBe(teamPlatform ? 409 : 404);
@@ -94,6 +99,7 @@ async function verifyReplacement(teamPlatform: boolean, unity: boolean) {
     expect(service.sessions).toBe(sessions);
     expect(service.runtime).toBe(runtime);
     expect(service.unity).toBe(verification);
+    expect(service.internalPlugins).toBe(plugins);
     if (orders) expect(service.teamTasks).toBe(orders);
     for (const name of businessServices) {
       expect(service[name].constructor, name).not.toBe(initial[name].constructor);

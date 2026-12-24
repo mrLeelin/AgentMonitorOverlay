@@ -143,7 +143,12 @@ try {
   console.log(`AMO Studio Host listening on ${host.info.url} (data: ${dataDir})`);
   reportTo = (err) => host.service.reportError(err);
   const stop = (keepServers: boolean) => {
-    void host.shutdown({ keepServers }).then(() => process.exit(0));
+    // Cleanup attempts every release before rejecting. The parent IPC channel may still be open;
+    // never return a shutdown error to the general "keep serving" rejection handler.
+    void host.shutdown({ keepServers }).then(() => process.exit(0), error => {
+      console.error("stopping the Host failed:", error);
+      process.exit(1);
+    });
   };
   process.on("SIGINT", () => stop(false));
   process.on("SIGTERM", () => stop(false));

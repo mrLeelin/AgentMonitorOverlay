@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { studioCatalog } from "../packages/protocol/src/studio-modules.ts";
+import { checkInternalPluginFiles } from "./internal-plugin-files.mjs";
 
 const { entries: builtinEntries, distribution: distributionModules, ids: moduleIds } = studioCatalog;
 
@@ -30,6 +31,7 @@ export function checkHostModules(dir, pkg) {
   if (!Object.hasOwn(pkg, "amoHostModules") && !existsSync(join(dist, "builtin-loader.js"))) return;
   const selection = distributionModules(pkg.amoHostModules);
   if (!selection) throw new Error("Studio 程序包缺少 Host 内置模块清单。");
+  if (existsSync(join(dist, "bin.js")) || existsSync(join(dist, "plugins"))) checkInternalPluginFiles(dist);
   const folder = join(dist, "modules");
   if (existsSync(folder)) for (const file of readdirSync(folder)) {
     if (!includeHostFile("modules/" + file, selection)) throw new Error("Host 模块入口与清单不符 ./modules/" + file);

@@ -8,7 +8,7 @@ beforeEach(() => { store = new Store(":memory:"); });
 afterEach(() => store.close());
 
 it("keeps documents with their module, outside task and session cleanup", () => {
-  expect(KV_KEYS.filter(key => key.scope === "module").map(key => key.key)).toEqual(["module.state:"]);
+  expect(KV_KEYS.filter(key => key.scope === "module").map(key => key.key)).toEqual(["internal.plugin:", "module.state:"]);
   for (const scope of ["task", "session", "workspace"] as const) expect(kvPrefixes(scope)).not.toContain("module.state:");
   expect(openModuleState(store, "plain")).toBeUndefined();
   expect(store.listKv("module.state:")).toEqual([]);

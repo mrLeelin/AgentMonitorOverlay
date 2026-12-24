@@ -7,6 +7,10 @@ import { HostError } from "../../core/shared.js";
 export function configRoutes(service: HostService): Route[] {
   return [
     route("GET /api/settings", () => service.config.settings()),
+    route("PUT /api/internal-plugins/:id", async ({ params, body }) => {
+      await service.internalPlugins.change(params.id, body);
+      return service.config.settings();
+    }),
     route("POST /api/settings/network/apply", () => service.config.applyNetwork()),
     route("POST /api/settings/network/test", ({ body }) => {
       let settings;
