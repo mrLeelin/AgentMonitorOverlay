@@ -1,8 +1,9 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { join, posix } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createSourceFile, forEachChild, isCallExpression, isExportDeclaration, isExternalModuleReference, isIdentifier, isImportDeclaration, isImportEqualsDeclaration, isNamedExports, isNamedImports, SyntaxKind, isStringLiteralLike, ScriptTarget, type Node } from "typescript";
-import { dependencies } from "./host-imports.test-support.js";
+import { createSourceFile, forEachChild, ScriptTarget, type Node } from "typescript";
+import { builtinEntries, moduleIds } from "./module-distribution.js";
+import { dependencies, moduleReference } from "./host-imports.test-support.js";
 import { expect, expectTypeOf, it } from "vitest";
 import type { FeatureServices, FeatureHost, HostCore } from "./core/feature.js";
 
@@ -16,20 +17,17 @@ it("keeps service instances and lifecycle controls out of the common feature con
 // MCP tools and forwarding modules, including callers outside features/. Remove entries as
 // callers migrate. Keep the exceptions at file granularity so moving a dependency is visible.
 const existing: Record<string, string[]> = {
-  "features/gorilla/service": ["host-modules"],
-  "features/gorilla/mcp": ["host-modules"],
-  "features/gorilla/routes": ["host-modules"],
-  "features/teamtasks/service": ["host-modules"],
-  "features/teamtasks/mcp": ["host-modules"],
-  "features/teamtasks/routes": ["host-modules"],
-  "features/teamtasks/plane-bot-chat": ["host-modules"],
-  "features/unity/order-contract": ["features/teamtasks/mcp", "features/teamtasks/plane-bot-jobs", "features/teamtasks/service"],
-  "features/unity/layout": ["host-modules", "features/teamtasks/plane-bot-jobs", "features/teamtasks/plane-original-review"],
-  "features/unity/mcp": ["host-modules"],
-  "features/unity/task-review": ["host-modules"],
-  "features/unity/editmode/unity-editor-slot": ["host-modules"],
-  "features/unity/delivery": ["host-modules"],
-  "features/unity/project": ["host-modules", "features/worktrees/occupancy", "features/worktrees/sparse-unity", "features/sessions/unity-worktree", "features/teamtasks/plane-original-review-git"],
+  "features/gorilla/service": ["modules/teamPlatform"],
+  "features/gorilla/mcp": ["modules/teamPlatform"],
+  "features/gorilla/routes": ["modules/teamPlatform"],
+  "features/teamtasks/service": ["modules/teamPlatform"],
+  "features/teamtasks/mcp": ["modules/teamPlatform"],
+  "features/teamtasks/routes": ["modules/teamPlatform"],
+  "features/teamtasks/plane-bot-chat": ["modules/teamPlatform"],
+  "features/unity/mcp": ["modules/unity"],
+  "features/unity/task-review": ["modules/unity"],
+  "features/unity/editmode/unity-editor-slot": ["modules/unity"],
+  "features/unity/project": ["modules/unity"],
   "store/plane-bot": ["store/work-order"],
 };
 
@@ -79,24 +77,12 @@ it("prevents new Host dependencies on feature implementations and work order sto
 });
 
 /** The runtime imports protocol helpers from MCP. Those must not pull in the tool catalog, even indirectly. */
-function runtimeImports(file: string, source: string) {
+function runtimeImports(file: string, source: string, includeTypes = false) {
   const deps = new Set<string>();
-  function add(node: Node | undefined) {
-    if (node && isStringLiteralLike(node) && node.text.startsWith(".")) {
-      deps.add(posix.join(posix.dirname(file), node.text).replace(/\.[cm]?[jt]s$/, ""));
-    }
-  }
   function visit(node: Node) {
-    if (isImportDeclaration(node)) {
-      const clause = node.importClause, bindings = clause?.namedBindings;
-      if (!clause?.isTypeOnly && (!bindings || clause?.name || !isNamedImports(bindings) || !bindings.elements.length || bindings.elements.some(e => !e.isTypeOnly))) add(node.moduleSpecifier);
-    } else if (isExportDeclaration(node)) {
-      const bindings = node.exportClause;
-      if (!node.isTypeOnly && (!bindings || !isNamedExports(bindings) || !bindings.elements.length || bindings.elements.some(e => !e.isTypeOnly))) add(node.moduleSpecifier);
-    } else if (isImportEqualsDeclaration(node) && !node.isTypeOnly && isExternalModuleReference(node.moduleReference)) {
-      add(node.moduleReference.expression);
-    } else if (isCallExpression(node) && (node.expression.kind === SyntaxKind.ImportKeyword || isIdentifier(node.expression) && node.expression.text === "require")) {
-      add(node.arguments[0]);
+    const ref = moduleReference(node);
+    if (ref && (includeTypes || ref.kind !== "T") && ref.specifier.text.startsWith(".")) {
+      deps.add(posix.join(posix.dirname(file), ref.specifier.text).replace(/\.[cm]?[jt]s$/, ""));
     }
     forEachChild(node, visit);
   }
@@ -126,13 +112,42 @@ it("keeps core, runtime and storage independent of feature code through transiti
   expect(imports).toEqual([]);
 });
 
-it("follows both re-exports and literal imports without treating type declarations as executable", () => {
+it("follows side effects retained by verbatimModuleSyntax, re-exports and literal imports", () => {
   expect([...runtimeImports("mcp/bridge", [
     'import type { A } from "../service.js";',
-    'import { type B } from "../features/unused.js";',
+    'export type { A } from "../features/erased.js";',
+    'import { type B } from "../features/loaded.js";',
+    'export { type E } from "../features/forwarded.js";',
     'export { type C, call } from "../features/one.js";',
     'import "../features/two.js";',
     'const read = () => import("../features/three.js");',
     'const other = require("../features/four.js");',
-  ].join("\n"))]).toEqual(["features/one", "features/two", "features/three", "features/four"]);
+  ].join("\n"))]).toEqual(["features/loaded", "features/forwarded", "features/one", "features/two", "features/three", "features/four"]);
+});
+
+it("keeps the optional entry points and implementations loadable independently", () => {
+  const owner = (path: string) => moduleIds.find(id => {
+    const { entry, features } = builtinEntries[id];
+    return path === entry.slice(2, -3) || features.some(name => path.startsWith("features/" + name + "/"));
+  });
+  // Type contracts are shared. Only the Host composition root may name optional entry types directly.
+  const invalid = (from: string, source: string) => [...runtimeImports(from, source, from !== "host-modules" && from !== "builtin-loader")]
+    .filter(to => owner(to) && owner(to) !== owner(from)).map(to => from + " → " + to);
+  expect(invalid("modules/teamPlatform", [
+    'import type { OrderVerification } from "../features/verification/order-contract.js";',
+    'type Concrete = import("../features/unity/shared-review.js").SharedUnityReviews;',
+    'export { type A } from "../features/unity/candidate.js";',
+    'const load = () => import("./unity.js");',
+    'import "../features/gorilla/service.js";',
+  ].join("\n"))).toEqual(["modules/teamPlatform → features/unity/shared-review", "modules/teamPlatform → features/unity/candidate", "modules/teamPlatform → modules/unity"]);
+  expect(invalid("features/teamtasks/mcp", 'import type { Engine } from "../unity/task-review.js";')).toEqual(["features/teamtasks/mcp → features/unity/task-review"]);
+  expect(invalid("service", 'import "./modules/teamPlatform.js";')).toEqual(["service → modules/teamPlatform"]);
+  const root = fileURLToPath(new URL(".", import.meta.url));
+  const violations = [];
+  for (const path of readdirSync(root, { recursive: true, encoding: "utf8" })) {
+    if (!/\.[cm]?ts$/.test(path) || /\.test(-support)?\.[cm]?ts$/.test(path)) continue;
+    const from = path.replaceAll("\\", "/").replace(/\.[cm]?ts$/, "");
+    violations.push(...invalid(from, readFileSync(join(root, path), "utf8")));
+  }
+  expect(violations).toEqual([]);
 });

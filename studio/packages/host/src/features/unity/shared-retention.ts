@@ -5,9 +5,10 @@ import type { Store } from "../../store/store.js";
 import { hasTeamTaskData } from "../../store/team-data.js";
 import { isOrderOwnedTask } from "../../store/work-order-identity.js";
 import { orderRetainsEvidence, unityFrameRetentionDays } from "../../store/retention.js";
-import { git } from "../gitreview/git.js";
-import { markerGlob, markerDirectories } from "./project.js";
-import { readyToRemove, unityEditorPresent } from "../taskplans/worktrees.js";
+import { git } from "../repository/git.js";
+import { markerGlob, markerDirectories } from "../unityproject/unity-project.js";
+import { readyToRemove } from "../checkout/snapshot.js";
+import { unityEditorPresent } from "../checkout/occupancy.js";
 import type { UnityReviewRun } from "./shared-review.js";
 
 const day = 86_400_000;

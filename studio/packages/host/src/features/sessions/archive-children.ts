@@ -1,7 +1,7 @@
 import type { Session } from "@amo-studio/protocol";
 import { HostError, isRemoteCopy } from "../../core/shared.js";
 import { SESSION_WORKTREE_SWITCH_PREFIX } from "../../store/kv-keys.js";
-import { isBotHome } from "../bots/data.js";
+import { isBotHome } from "../botdata/data.js";
 import type { SessionsFeature } from "./service.js";
 
 export function childSelection(value: unknown): Map<string, string> {

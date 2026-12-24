@@ -7,7 +7,7 @@ import type { FeatureHost } from "../../core/feature.js";
 import type { Outcomes } from "./outcomes.js";
 import { isLocalLeadSession } from "../../core/bot-lead-access.js";
 import { boundedText, HostError } from "../../core/shared.js";
-import { worktreePathKey } from "../worktrees/registry.js";
+import { worktreePathKey } from "../checkout/registry.js";
 import { foreignOutcomePath, outcomeFileScope, privateOutcomePath, realOutcomeFile } from "./outcome-paths.js";
 
 type Input = Record<string, unknown>;

@@ -10,7 +10,7 @@ import { HostService } from "../../service.js";
 import { BotLeadStore } from "../../store/bot-leads.js";
 import { holderSwitch, saveHolderSwitch } from "../../store/holder-switch.js";
 import { Store } from "../../store/store.js";
-import { rememberDirectWorktree } from "../worktrees/registry.js";
+import { rememberDirectWorktree } from "../checkout/registry.js";
 
 // 换持卡人 on execution cards (Bot 持卡 step 2, 2026-12-11, plans/bot-card-holder.md).
 const profiles: ModelProfile[] = [{ id: "mock", label: "Mock", runtime: "codex", provider: null, model: null }];

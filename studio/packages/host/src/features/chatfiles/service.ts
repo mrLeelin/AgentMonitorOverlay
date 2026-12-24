@@ -3,7 +3,7 @@ import path from "node:path";
 import { isCommitRef, MAX_EXISTS_COMMITS, MAX_EXISTS_PATHS, type ExistingPath, type FsExistsRequest, type FsExistsResult } from "@amo-studio/protocol";
 import { HostError } from "../../core/shared.js";
 import { WorkspaceFeature } from "../../core/feature.js";
-import { git } from "../gitreview/git.js";
+import { git } from "../repository/git.js";
 
 type PathApi = Pick<typeof path, "isAbsolute" | "join" | "normalize">;
 

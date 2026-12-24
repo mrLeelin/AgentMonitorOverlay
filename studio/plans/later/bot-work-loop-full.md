@@ -15,7 +15,7 @@ AMO 的 Bot 现在是一个配好的聊天角色：答完一段话，后面的�
 | worker | 按来源地址记录 Bot 的工作，包括没有答复地址的本地聊天（`bot-work-store.ts:12–19`）。派工有变化时刷新归属索引和界面（`bot-chat-tree-index.ts:242–255`）。worker 的结果作为新消息回到 Bot，Bot 再把结果记到事项上。提示词要求「代码活交给 worker」 | 记录、索引和结果回信是框架；记到事项、交给 worker 是约定 | 普通任务，不带 Bot 的职责和技能（`bots/service.ts:605–624`）；`studio_bot_workers` 只用于侧栏和防重，结果不回 Bot |
 | 需要你 | 事项进入「需要你」并记下当前提问，等待外部时记下等待原因 | 状态和字段是框架，怎么问是约定 | Bots 工作台的「待你处理」列出等回答、等批准、等审阅的 Bot 聊天，但不按事项分（`packages/ui/src/bots/view.tsx:40`、`81`）。顶栏按任务取第一条待决定，Focus 和任务栏角标逐条计数（`ui/src/shell/WorkbenchShortcuts.tsx:25–36`、`ui/src/focus/FocusApp.tsx:165`、`ui/src/focus/useTaskbarBadge.ts:46–47`），同一个 Bot 有多件事时几处数字对不上 |
 | 答复到发起处 | 在哪里被叫醒（Slack、GitHub、Linear），Orca 就把最终消息发回哪里；「在哪被问就在哪答」 | 发送是框架，答在哪是约定 | Plane 只在验收后写一条评论；Webhook 默认只回状态，回结论要先允许外发，进入终态后不能再改（`packages/relay/src/bot-webhooks.ts:80–86`） |
-| 改代码 | worker 在独立 worktree，交付是 PR。默认提示词允许不问就先派调查 worker（`bot-preamble.ts:72`），「先问再修」是用例 | worktree 是框架，先问再修是示例 | 分析完不问人就开 worker；工作树是 detached 的，不提交，改动没有去处（`sessions/fork-worktree.ts:22`） |
+| 改代码 | worker 在独立 worktree，交付是 PR。默认提示词允许不问就先派调查 worker（`bot-preamble.ts:72`），「先问再修」是用例 | worktree 是框架，先问再修是示例 | 分析完不问人就开 worker；工作树是 detached 的，不提交，改动没有去处（`worktrees/fork-worktree.ts:22`） |
 | 自动化 | 定时（RRULE）和事件触发，一次性等待（`once`），调度每 60 秒检查一次；Bot 可以在聊天里自己建 | 框架 | 巡视靠值守定时开聊天，在设置里填；没有事件触发 |
 | 记忆 | 每个 Bot 的 `MEMORY.md` 写入要排队，比对原文后替换，最多试 3 次；撤销会跳过后来改过的行（`bot-memory-record.ts:24`、`99–114`、`176–185`）；夜间整理 | 框架 | 记忆整理只把最近 12 条请求写进 `memory/自动整理.md`（`bots/service.ts:163`），要人手抄进长期记忆 |
 | 主动建议 | Look around 只读巡看，建议保留 3 天，被忽略后 30 天不再提（`bot-look-around-state.ts`） | 框架 | 没有 |
@@ -213,7 +213,7 @@ Bot 会话新增一组 AMO 工具，为此要放宽 `mcp/tools.ts:55–98` 的�
 
 ## 风险与约束
 
-- **改动面（第 2–7 阶段）。** `teamtasks`（Plane 接单）、`sessions/fork-worktree.ts`（分支）、`orchestration`（人工验收范围、交付冻结）、`collab`（待决定关联事项）、`mcp/tools.ts`（Bot 工具）、`tasks`（首个会话的说明）、`sessions/inbox.ts`（事项来信）、`packages/ui/src/bots`、`packages/ui/src/teamtasks`。相关测试：`teamtasks/plane-bot-jobs.test.ts`、`e2e/studio/team-board-plane.spec.ts`、`bots/bots.test.ts`、`e2e/studio/bots.spec.ts`、`focus.spec.ts`、`feature-deps.test.ts`、`amo-mcp.test.ts`、`duty.test.ts`。
+- **改动面（第 2–7 阶段）。** `teamtasks`（Plane 接单）、`worktrees/fork-worktree.ts`（分支）、`orchestration`（人工验收范围、交付冻结）、`collab`（待决定关联事项）、`mcp/tools.ts`（Bot 工具）、`tasks`（首个会话的说明）、`sessions/inbox.ts`（事项来信）、`packages/ui/src/bots`、`packages/ui/src/teamtasks`。相关测试：`teamtasks/plane-bot-jobs.test.ts`、`e2e/studio/team-board-plane.spec.ts`、`bots/bots.test.ts`、`e2e/studio/bots.spec.ts`、`focus.spec.ts`、`feature-deps.test.ts`、`amo-mcp.test.ts`、`duty.test.ts`。
 - **依赖模型守规矩。** Bot 推进依赖模型按工具办事。授权、状态变化和交付事实由 Host 把关，「停下了」兜底。
 - **模型轮次。** 预审和来信叫醒会多用模型轮次。控制办法：只在需要 Bot 做事时叫醒，多件事合并，预审可以关掉。
 - **不跑钩子。** 靠钩子做检查的仓库，这些检查要放进 worker 的验证里，或者在合并时做。

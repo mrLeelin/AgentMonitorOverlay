@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { GIT_EMPTY_TREE, isCommitRef } from "@amo-studio/protocol";
 import { removeTempDir } from "@amo-studio/testkit";
-import { GitError, parseLog, readCommit, readCommitFileDiff, readLog } from "./git.js";
+import { GitError, parseLog, readCommit, readCommitFileDiff, readLog } from "../repository/git.js";
 
 // S13-B commit history against a real (temporary) repository: the log, one commit's files, and one file of a commit.
 

@@ -10,7 +10,7 @@ export function sessionsRoutes(service: HostService): Route[] {
     route("GET /api/tasks/:id/archive-children", ({ params }) => service.sessions.finishedChildren(params.id!)),
     route("POST /api/tasks/:id/archive-children", ({ params, body }) => service.sessions.archiveChildren(params.id!, obj(body))),
     route("POST /api/tasks/:id/restore-children", ({ params, body }) => service.sessions.restoreChildren(params.id!, obj(body))),
-    route("GET /api/sessions/:id/lead-file-status", ({ params }) => leadFileStatus(service, params.id!)),
+    route("GET /api/sessions/:id/lead-file-status", ({ params }) => service.taskFiles.status(params.id!)),
     route("GET /api/sessions/:id/goal", ({ params }) => service.sessions.getGoal(params.id!)),
     route("PUT /api/sessions/:id/goal", ({ params, body }) => service.sessions.setGoal(params.id!, body)),
     route("DELETE /api/sessions/:id/goal", ({ params }) => service.sessions.clearGoal(params.id!)),
@@ -104,4 +104,3 @@ export function sessionsRoutes(service: HostService): Route[] {
     }),
   ];
 }
-import { leadFileStatus } from "../taskfiles/lead-patch-scope.js";

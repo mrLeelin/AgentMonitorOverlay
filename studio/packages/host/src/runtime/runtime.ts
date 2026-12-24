@@ -12,6 +12,7 @@ import type { RuntimePolicy } from "./policy.js";
 import { TASK_CAPABILITY_GUIDANCE } from "../guidance/task-capability.js";
 import { SESSION_WORKTREE_SWITCH_PREFIX } from "../store/kv-keys.js";
 import type { SessionGoalState, SessionGoalUpdate, ContextBreakdown } from "@amo-studio/protocol";
+import { PendingWork, StopOnce, stopInOrder } from "../core/lifecycle.js";
 
 // What HostService needs from a runtime, and a router that sends each call to the runtime a session (or profile)
 // belongs to. Codex and Claude implement the same operations; a few are runtime-specific (see the comments).
@@ -364,14 +365,17 @@ export abstract class RuntimeRouter extends EventEmitter<RuntimeEvents> implemen
     });
   }
 
-  async detachObservers(): Promise<void> {
-    const subscriptions = [...this.subscriptions];
-    this.subscriptions.clear();
-    const results = await Promise.allSettled(subscriptions.map(async ([runtime, detach]) => {
-      detach();
-      await runtime.detachObservers?.();
-    }));
-    for (const result of results) if (result.status === "rejected") throw result.reason;
+  private readonly detaching = new StopOnce();
+  detachObservers(): Promise<void> {
+    return this.detaching.run(async () => {
+      const subscriptions = [...this.subscriptions];
+      this.subscriptions.clear();
+      const results = await Promise.allSettled(subscriptions.map(([runtime, detach]) =>
+        stopInOrder(detach, () => runtime.detachObservers?.())));
+      const errors = results.flatMap(r => r.status === "rejected" ? [r.reason] : []);
+      if (errors.length === 1) throw errors[0];
+      if (errors.length) throw new AggregateError(errors, "多个运行时未正常释放监听。");
+    });
   }
 
   private byRuntime(runtime: SessionRuntime): SessionRuntimeApi {
@@ -1004,6 +1008,11 @@ export const STOP_GRACE_MS = 15_000;
  */
 export abstract class RuntimeBase extends EventEmitter<RuntimeEvents> {
   protected abstract get sessionPolicy(): RuntimePolicy;
+  private readonly initialGitProbes = new PendingWork();
+
+  /** Session creation stays asynchronous. The starting revision must reach the Store before it closes. */
+  detachObservers(): Promise<void> { return this.initialGitProbes.drain(); }
+
   private dispatchValidation: ((sessionId: Id, itemId: Id) => boolean) | null = null;
   private executionValidation: ((sessionId: Id, purpose: MessagePurpose, confirmedEarly?: readonly Id[]) => void) | null = null;
   private botContextResolver?: BotContextResolver;
@@ -1161,7 +1170,8 @@ export abstract class RuntimeBase extends EventEmitter<RuntimeEvents> {
       return session;
     });
     this.publish({ type: "session.upserted", session: s });
-    void this.sessionPolicy.captureSessionGitBase(this.store, s);
+    void this.initialGitProbes.track(() => this.sessionPolicy.captureSessionGitBase(this.store, s))
+      .catch((err: unknown) => this.emit("log", "Git baseline capture failed: " + String(err)));
     return s;
   }
 

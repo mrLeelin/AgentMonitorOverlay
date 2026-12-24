@@ -3,10 +3,10 @@ import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, realpath, stat } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { HostError } from "../../core/shared.js";
-import { git, GitError, resolveCommit } from "../gitreview/git.js";
+import { git, GitError, resolveCommit } from "../repository/git.js";
 import { isObjectId, type ResolvedWorktreeSettings, type SessionForkOptions } from "@amo-studio/protocol";
-import { setSparsePaths } from "../worktrees/sparse.js";
-import { expandWorktreeLocation, normalizeBranchPrefix } from "../worktrees/settings.js";
+import { setSparsePaths } from "./sparse.js";
+import { expandWorktreeLocation, normalizeBranchPrefix } from "./settings.js";
 import { prepareWorktreeDirectory, refsWorktreeStorage, removeWorktreeDirectory } from "./refs-worktree.js";
 import { tryUnityClone, unityCacheRoot, unityProjects } from "./unity-worktree.js";
 

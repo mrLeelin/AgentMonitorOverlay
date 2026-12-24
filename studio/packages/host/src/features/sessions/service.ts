@@ -1,4 +1,4 @@
-import { assignmentPermission } from "../bots/data.js";
+import { assignmentPermission } from "../botdata/data.js";
 import { inheritedClaudeEnv } from "../../runtime/claude/config-dir.js";
 import { resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
@@ -17,17 +17,17 @@ import { childSelection, eligibleChildren } from "./archive-children.js";
 import { resolveRouteAssignment, sessionRoutes, sessionRoutingGroup } from "../config/routing-resolve.js";
 import { newId } from "../../store/store.js";
 import type { ContextBreakdown, SessionContextUsage, SessionForkOptions, SessionForkRequest, SessionGoalState, SessionGoalUpdate } from "@amo-studio/protocol";
-import { createForkWorktree, forkGitOptions, resolveLocalBranch } from "./fork-worktree.js";
-import { DIRECT_WORKTREE_PREFIX, recordedWorktrees, releaseDirectWorktree, rememberDirectWorktree, worktreeId } from "../worktrees/registry.js";
-import { SESSION_WORKTREE_SWITCH_PREFIX } from "../../store/kv-keys.js";import { resolveProjectWorktreeSettings } from "../worktrees/settings.js";
+import { createForkWorktree, forkGitOptions, resolveLocalBranch } from "../checkout/fork-worktree.js";
+import { DIRECT_WORKTREE_PREFIX, recordedWorktrees, releaseDirectWorktree, rememberDirectWorktree, worktreeId } from "../checkout/registry.js";
+import { SESSION_WORKTREE_SWITCH_PREFIX } from "../../store/kv-keys.js";import { resolveProjectWorktreeSettings } from "../checkout/settings.js";
 import { orderDirectory, workOrder } from "../../store/work-order.js";
 import { keptInPlace, leadPolicyRoot, usesLeadTree } from "../../store/lead-tree.js";
-import { assertBotTaskEnabled, homeModel, isBotHome, isBotTask, recordModelOverride, taskExecutor } from "../bots/data.js";
+import { assertBotTaskEnabled, homeModel, isBotHome, isBotTask, recordModelOverride, taskExecutor } from "../botdata/data.js";
 import { hasLeadAppointment } from "../../core/bot-lead-access.js";
 import { dispatchPermissionId, peerPermission, peerPermissionLevel, type PermissionLevel } from "../../runtime/permissions.js";
 import { isManagedPeer, taskExecutionNetworkAccess, taskExecutionPermission } from "../../store/task-execution-permission.js";
 import { executionOwner } from "../../store/execution-owner.js";
-import { captureSessionGitBase, readSessionGitBase, recordWorktreeBoundary } from "../gitreview/session-changes.js";
+import { captureSessionGitBase, readSessionGitBase, recordWorktreeBoundary } from "../repository/session-changes.js";
 
 /** A message from the person still on its way after this long is written to host.log (sendMessage). */
 export const SLOW_SEND_MS = 5000;

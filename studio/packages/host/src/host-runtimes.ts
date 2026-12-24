@@ -11,12 +11,12 @@ import { PiRuntime as PiAdapter } from "./runtime/pi/pi-runtime.js";
 import {
   assignmentPermission, botPromptText, botSessionPrompt, botSessionPromptKey, botTaskInstructions,
   codexHomeChange, isBotHome, isBotTask, isReadOnlyTask, newChatOptions, taskExecutor, updatedChatOptions, withBotContextGuidance,
-} from "./features/bots/data.js";
-import { captureSessionGitBase, recordInitialPendingSegment } from "./features/gitreview/session-changes.js";
+} from "./features/botdata/data.js";
+import { captureSessionGitBase, recordInitialPendingSegment } from "./features/repository/session-changes.js";
 import { buildHandoffDigest } from "./features/sessions/handoff.js";
-import { replaceWorktreeInstructions, sessionWorktreeInstructions } from "./features/worktrees/registry.js";
-import { guardShellEnv } from "./features/worktrees/sparse-shell.js";
-import { sparseCommandProblem } from "./features/worktrees/sparse-unity.js";
+import { replaceWorktreeInstructions, sessionWorktreeInstructions } from "./features/checkout/registry.js";
+import { guardShellEnv } from "./features/checkout/sparse-shell.js";
+import { sparseCommandProblem } from "./features/checkout/sparse-unity.js";
 
 export function agentCommandProblem(store: Store, cwd: string | undefined, command?: string | null) {
   return modelCommandProblem(command) ?? sparseCommandProblem(store, cwd, command);

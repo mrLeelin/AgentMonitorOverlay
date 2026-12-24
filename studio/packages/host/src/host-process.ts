@@ -2,7 +2,9 @@ import { createHash } from "node:crypto";
 import { MIGRATIONS } from "./store/migrations.js";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { HOST_DEFAULT_PORT, inTurn, studioModules, type StudioModules, type ModelProfile } from "@amo-studio/protocol";
+import { HOST_DEFAULT_PORT, inTurn, type StudioModules, type ModelProfile } from "@amo-studio/protocol";
+import { StopOnce } from "./core/lifecycle.js";
+import { hostModules } from "./host-modules.js";
 import { startHostServer, type HostServer, type HostServerOptions } from "./http/server.js";
 import { startResidentServer, type ResidentServer } from "./http/resident.js";
 import { HOST_BRIDGE_VERSION } from "./http/runtime-bridge.js";
@@ -100,7 +102,7 @@ export interface RunningHost {
 }
 
 export async function startHost(options: StartHostOptions): Promise<RunningHost> {
-  const modules = studioModules(options);
+  const modules = hostModules(options);
   mkdirSync(options.dataDir, { recursive: true });
   const paths = hostPaths(options.dataDir);
   const release = acquireLock(options.dataDir);
@@ -116,11 +118,10 @@ export async function startHost(options: StartHostOptions): Promise<RunningHost>
   let observers: CodexRuntime | RuntimeRouter | undefined;
   let published = false;
   let delayedStats: NodeJS.Timeout | undefined;
-  let stopped = false;
-  let closing: Promise<void> | undefined;
+  const closing = new StopOnce();
+  const close = (failedStart: boolean, keepServers: boolean) => closing.run(() => releaseResources(failedStart, keepServers));
 
-  async function close(failedStart: boolean, keepServers: boolean) {
-    stopped = true;
+  async function releaseResources(failedStart: boolean, keepServers: boolean) {
     clearInterval(pruning);
     clearTimeout(delayedStats);
     // Stop producers before the first await, including failures after HTTP bind and before startup returns.
@@ -336,39 +337,47 @@ export async function startHost(options: StartHostOptions): Promise<RunningHost>
     };
     publish(info.pid);
 
-    const finalClaude = claude;
-    const finalDsh = dsh;
+    const stopBackfill = () => service.stopping;
     // 2026-10-27: DSH turns that ended without their tokens and speed get them from DSH's logs, once the Host settled.
     delayedStats = setTimeout(() => {
-      if (stopped) return;
+      if (stopBackfill()) return;
       // DSH's stderr logs not written for a month, or empty since yesterday (2026-11-04).
       try {
-        const n = finalDsh.pruneLogs();
+        const n = dsh.pruneLogs();
         if (n) console.log(`DSH: removed ${n} old logs`);
       } catch (err) {
         console.log(`DSH log cleanup failed: ${String(err)}`);
       }
-      void finalDsh
-        .backfillStats()
-        .then((n) => n && console.log(`DSH: filled in the tokens and speed of ${n} turns from DSH's logs`))
-        .catch((err: unknown) => console.log(`DSH stats backfill failed: ${String(err)}`))
+      // Cancelling the startup timer alone cannot stop a pass already waiting between sessions.
+      void service.trackWorkflow(async () => {
+        try {
+          const n = await dsh.backfillStats(undefined, stopBackfill);
+          if (n) console.log(`DSH: filled in the tokens and speed of ${n} turns from DSH's logs`);
+        } catch (err) {
+          console.log(`DSH stats backfill failed: ${String(err)}`);
+        }
+        if (stopBackfill()) return;
         // Claude subagents' tokens and speed from Claude Code's transcripts (2026-10-27), after DSH's.
-        .then(() => (stopped ? 0 : finalClaude.backfillSubagentStats()))
-        .then((n) => n && console.log(`Claude: filled in the tokens and speed of ${n} subagents from Claude Code's transcripts`))
-        .catch((err: unknown) => console.log(`Claude subagent stats backfill failed: ${String(err)}`));
+        try {
+          const n = await claude.backfillSubagentStats(undefined, stopBackfill);
+          if (n) console.log(`Claude: filled in the tokens and speed of ${n} subagents from Claude Code's transcripts`);
+        } catch (err) {
+          console.log(`Claude subagent stats backfill failed: ${String(err)}`);
+        }
+      }).catch((err: unknown) => console.log(`Host stats backfill failed: ${String(err)}`));
     }, 20_000).unref();
     self = {
       info,
       token,
       service,
       shutdown({ keepServers = false } = {}) {
-        return closing ??= close(false, keepServers);
+        return close(false, keepServers);
       },
     };
     service.startMaintenance();
     return self;
   } catch (err) {
-    try { await (closing ??= close(true, false)); }
+    try { await close(true, false); }
     catch (cleanup) { throw new AggregateError([err, cleanup], "Host 启动失败且清理未完成。", { cause: err }); }
     throw err;
   }

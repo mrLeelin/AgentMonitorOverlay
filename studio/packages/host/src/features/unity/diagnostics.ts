@@ -2,6 +2,7 @@ import { createReadStream } from "node:fs";
 import { open, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
+import type { RunLogPage, UnityFailureDiagnostics } from "../verification/order-contract.js";
 
 export class UnityBuildFailure extends Error {}
 
@@ -42,12 +43,6 @@ export function watchUnityBuild(dir: string, project: string, started: number) {
   };
 }
 
-export type UnityFailureCategory = "compile" | "environment" | "nunit" | "unknown";
-export type UnityFailureDiagnostics = {
-  category: UnityFailureCategory;
-  summary: string;
-  details: string[];
-};
 
 const COMPILE_ERROR = /\berror CS\d+:/;
 const ENV_ERROR = /DirectoryNotFoundException:.*(?:amo-unity-|Library[\\/]Bee|\.mvfrm)|Multiple Unity instances cannot open the same project|Another Unity instance is running/i;
@@ -172,7 +167,7 @@ export async function readUnityFailureDiagnostics(dir: string): Promise<UnityFai
 export async function readUnityRunFile(
   path: string,
   options: { offset?: number; limit?: number; tail?: boolean; query?: string } = {},
-): Promise<{ totalBytes: number; offset: number; nextOffset: number | null; truncated: boolean; content: string; matchedLines?: number }> {
+): Promise<RunLogPage> {
   const info = await stat(path);
   const totalBytes = info.size;
   const limit = Math.max(256, Math.min(options.limit ?? 12_000, 32_000));

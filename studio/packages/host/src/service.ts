@@ -1,9 +1,9 @@
 import type { RetentionSchedule } from "./core/retention-schedule.js";
-import { installModules, moduleRetention, ModuleAccess, type ModuleHooks, type TeamTasksFeature, type GorillaFeature, type UnityEditorSlots, type UnityVerification } from "./host-modules.js";
+import { hostModules, installModules, moduleRetention, ModuleAccess, type ModuleHooks, type TeamTasksFeature, type GorillaFeature, type UnityEditorSlots, type UnityVerification } from "./host-modules.js";
 import { EventEmitter } from "node:events";
 import type { HostErrorCode, HostEvent, Id, ModelProfile, Session, StateSnapshot, Task, Topic, Workspace } from "@amo-studio/protocol";
-import { isCommon, studioModules, type StudioModules } from "@amo-studio/protocol";
-import { type HostEventInput, type Store } from "./store/store.js";
+import { isCommon, type StudioModules } from "@amo-studio/protocol";
+import type { HostEventInput, Store } from "./store/store.js";
 import type { SessionRuntimeApi } from "./runtime/runtime.js";
 import type { HostOptions } from "./core/options.js";
 import { DshFeature } from "./features/dsh/service.js";
@@ -37,8 +37,9 @@ import { TopicDocsFeature } from "./features/topicdocs/service.js";
 import { CanvasReviewFeature } from "./features/canvasreview/service.js";
 import { TaskPlansFeature } from "./features/taskplans/service.js";
 import { registerGuide } from "./core/verification-guides.js";
-import { testTreeVersion } from "./features/taskplans/worktrees.js";
+import { testTreeVersion } from "./features/checkout/snapshot.js";
 import { checkManualLeadWrite, reserveAutomaticLeadWrite } from "./features/taskfiles/lead-patch-scope.js";
+import { taskFileActions } from "./features/taskfiles/actions.js";
 import { RelaysFeature } from "./features/relays/service.js";
 import { DutyFeature } from "./features/duty/service.js";
 import { BotsFeature } from "./features/bots/service.js";
@@ -50,7 +51,7 @@ import { ChatFilesFeature } from "./features/chatfiles/service.js";
 import { CliFeature } from "./features/cli/service.js";
 import { DataFeature } from "./features/datamgmt/service.js";
 import { WorktreesFeature } from "./features/worktrees/service.js";
-import { sessionWorktreeInstructions } from "./features/worktrees/registry.js";
+import { sessionWorktreeInstructions } from "./features/checkout/registry.js";
 import { SESSION_WORKTREE_SWITCH_PREFIX } from "./store/kv-keys.js";
 import { StatsFeature } from "./features/stats/service.js";
 import { ChannelsFeature } from "./features/channels/service.js";
@@ -58,7 +59,7 @@ import { MaintenanceFeature } from "./features/maintenance/service.js";
 import { DevicesFeature } from "./features/devices/service.js";
 import { ArchivedRuntime } from "./runtime/archived.js";
 import { RuntimeRouter } from "./host-router.js";
-import { HostLifecycle, PendingWork } from "./core/lifecycle.js";
+import { HostLifecycle, PendingWork, StopOnce, stopInOrder } from "./core/lifecycle.js";
 import { DispatchTiming } from "./core/dispatch-timing.js";
 import type { FeatureName, WorkspaceFeature } from "./core/feature.js";
 import { requireWorkspace, requireLiveWorkspace } from "./core/workspaces.js";
@@ -128,6 +129,7 @@ export class HostService extends EventEmitter<HostServiceEvents> {
   readonly topicMemory: TopicMemoryFeature = new TopicMemoryFeature(this);
   get topicDocs(): TopicDocsFeature { return this.business.topicDocs; }
   readonly taskPlans: TaskPlansFeature = new TaskPlansFeature(this);
+  readonly taskFiles = taskFileActions(this);
   private readonly integrations = new ModuleAccess(this);
   readonly orchestration: OrchestrationFeature = new OrchestrationFeature(this, this.integrations.delivery);
   readonly sharedContext: SharedContextFeature = new SharedContextFeature(this);
@@ -144,6 +146,7 @@ export class HostService extends EventEmitter<HostServiceEvents> {
   readonly modules: StudioModules;
   private readonly hooks: readonly ModuleHooks[];
   readonly retention: RetentionSchedule;
+  get modulesBusy() { return this.hooks.some(module => module.keepsHostAlive?.()); }
   get hasTeamPlatform() { return this.integrations.hasTeamPlatform; }
   get gorilla(): GorillaFeature { return this.integrations.gorilla; }
   get teamTasks(): TeamTasksFeature { return this.integrations.teamTasks; }
@@ -189,8 +192,9 @@ export class HostService extends EventEmitter<HostServiceEvents> {
     this.lifecycle.start("retention", () => this.retention.start());
   }
 
+  private readonly ending = new StopOnce();
   stopWorkflows(): Promise<void> {
-    return this.lifecycle.stop().finally(() => this.runtime.detachObservers?.());
+    return this.ending.run(() => stopInOrder(() => this.lifecycle.stop(), () => this.runtime.detachObservers?.()));
   }
 
   constructor(
@@ -206,7 +210,7 @@ export class HostService extends EventEmitter<HostServiceEvents> {
     const router = runtime instanceof RuntimeRouter ? runtime : RuntimeRouter.around(store, runtime);
     router.register("remote", new ArchivedRuntime());
     this.runtime = router;
-    this.modules = studioModules(options);
+    this.modules = hostModules(options);
     this.hooks = installModules(this, this.integrations.installed);
     this.retention = moduleRetention(this, this.integrations.installed);
     this.lifecycle.onStop(() => this.retention.stop());
@@ -290,7 +294,7 @@ export class HostService extends EventEmitter<HostServiceEvents> {
     if (!options.deferWorkflows) this.startWorkflows();
   }
 
-  registerResourceQueue(queue: import("./features/verification/resource-queue.js").ResourceEndpoint): void {
+  registerResourceQueue(queue: import("./core/resource-endpoint.js").ResourceEndpoint): void {
     if (this.lifecycle.stopped) throw new HostError("conflict", "工作台正在关闭。");
     const keys = [queue.policy.queueKey, queue.policy.recoveryKey].filter(Boolean);
     if (!queue.provider || !queue.wakePrefix || new Set(keys).size !== keys.length || this.tasks.resourceQueues.some(other =>

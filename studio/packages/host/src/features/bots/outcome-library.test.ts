@@ -9,7 +9,7 @@ import { CodexRuntime } from "../../host-runtimes.js";
 import { HostService } from "../../service.js";
 import { enableLeadTree } from "../../store/lead-tree.js";
 import { Store } from "../../store/store.js";
-import { DIRECT_WORKTREE_PREFIX, rememberDirectWorktree } from "../worktrees/registry.js";
+import { DIRECT_WORKTREE_PREFIX, rememberDirectWorktree } from "../checkout/registry.js";
 
 const cleanup: Array<() => Promise<void>> = [];
 afterEach(async () => { for (const close of cleanup.splice(0)) await close(); });

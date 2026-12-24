@@ -8,20 +8,20 @@ import { HostError, sessionOptions, sessionMoving, LEGACY_COMMON_WORKSPACE_KEY, 
 import { Feature, type FeatureHost } from "../../core/feature.js";
 import { managesTask } from "../../core/role.js";
 import { fillDefaults, readModelPrefs } from "../../core/model-prefs.js";
-import { assignedExecutor, assignmentPermission, assertBotTaskEnabled, botInstructions, botPermission, enabledExecutorBot, hasPendingBotReply, isBotTask, saveTaskExecutor, taskExecutor, type TaskExecutor } from "../bots/data.js";
-import { readBotFiles } from "../bots/files.js";
+import { assignedExecutor, assignmentPermission, assertBotTaskEnabled, botInstructions, botPermission, enabledExecutorBot, hasPendingBotReply, isBotTask, saveTaskExecutor, taskExecutor, type TaskExecutor } from "../botdata/data.js";
+import { readBotFiles } from "../botdata/files.js";
 import { holderSwitch } from "../../store/holder-switch.js";
 import { executionOwner } from "../../store/execution-owner.js";
-import { configuredBotSkills } from "../bots/skills.js";
+import { configuredBotSkills } from "../botdata/skills.js";
 import { isWorkOrderTask, orderForMember, workOrder } from "../../store/work-order.js";
 import { isOrderWorker, orderWorkerSession, orderWorkerWorkspaceId, isolatedOrderTask, orderChatForRoot } from "../../store/work-order-identity.js";
 import { CODEX_PROMOTED_THREAD_PREFIX } from "../../store/kv-keys.js";
 import { setTaskExecutionNetworkAccess, taskExecutionNetworkAccess, taskExecutionPermission } from "../../store/task-execution-permission.js";
 import { keepStartedInPlace, leadPolicyRoot, leadTreeRoot, underIncludingArchived, usesLeadTree } from "../../store/lead-tree.js";
 import { readOnlyBotPermission, supportsBotRuntime, supportsLeadRuntime } from "@amo-studio/protocol";
-import { createForkWorktree, resolveProjectBranch, switchProjectBranch } from "../sessions/fork-worktree.js";
-import { DIRECT_WORKTREE_PREFIX, directTaskCwd, rememberDirectWorktree, worktreeId } from "../worktrees/registry.js";
-import { resolveProjectWorktreeSettings } from "../worktrees/settings.js";
+import { createForkWorktree, resolveProjectBranch, switchProjectBranch } from "../checkout/fork-worktree.js";
+import { DIRECT_WORKTREE_PREFIX, directTaskCwd, rememberDirectWorktree, worktreeId } from "../checkout/registry.js";
+import { resolveProjectWorktreeSettings } from "../checkout/settings.js";
 import { TaskLeadPromotion } from "./lead-promotion.js";
 import { currentMessagePurpose, keepsAcceptance } from "../../runtime/message-purpose.js";
 import { publicMessagePurpose } from "../../core/public-message-purpose.js";
@@ -47,7 +47,7 @@ export class TasksFeature extends Feature<TaskDependencies> {
     super(host);
   }
 
-  readonly resourceQueues: import("../verification/resource-queue.js").ResourceEndpoint[] = [];
+  readonly resourceQueues: import("../../core/resource-endpoint.js").ResourceEndpoint[] = [];
   pendingProfileId?: (taskId: Id) => Id | undefined;
   latestDelivery: (taskId: Id) => TaskResult | undefined = () => undefined;
 

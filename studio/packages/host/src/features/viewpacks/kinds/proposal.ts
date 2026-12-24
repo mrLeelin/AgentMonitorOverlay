@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { diffHunks, MAX_PROPOSAL_BYTES, type GitDiffLine, type GitFileDiff } from "@amo-studio/protocol";
 import { HostError } from "../../../core/shared.js";
-import { DIFF_MAX_LINES, parseUnifiedDiff, textLines } from "../../gitreview/git.js";
+import { DIFF_MAX_LINES, parseUnifiedDiff, textLines } from "../../repository/git.js";
 import { common, type ViewKindModule } from "./kind.js";
 
 // 改动预览: a change the agent suggests but has not made — the file as it is when the pack is made, and the whole

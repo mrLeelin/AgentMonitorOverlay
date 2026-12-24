@@ -21,8 +21,8 @@ import { checkNetwork, readNetwork, NETWORK_KEY } from "../../runtime/network.js
 import { inTurn, type TaskPlanExecutionPermission } from "@amo-studio/protocol";
 import { dispatchPermissionId, supportsDispatchPermission } from "../../runtime/permissions.js";
 import { PLANE_WORKTREE_RETENTION_KEY, planeWorktreeRetentionDays, UNITY_FRAME_RETENTION_KEY, unityFrameRetentionDays } from "../../store/retention.js";
-import { readWorktreeSettings, writeWorktreeSettings } from "../worktrees/settings.js";
-import { BOTS_ENABLED_KEY, CONFIRM_BOT_HOME_RESET_KEY, botsEnabled } from "../bots/data.js";
+import { readWorktreeSettings, writeWorktreeSettings } from "../checkout/settings.js";
+import { BOTS_ENABLED_KEY, CONFIRM_BOT_HOME_RESET_KEY, botsEnabled } from "../botdata/data.js";
 
 /** Studio settings, 常用预设, model credentials, model choices and subscription usage. */
 export class ConfigFeature extends Feature<"claudeAccounts" | "scratchpad" | "channels"> {

@@ -3,7 +3,7 @@ import type { CanvasDoc, Id, Task, Workspace } from "@amo-studio/protocol";
 import { isCommon } from "@amo-studio/protocol";
 import { HostError } from "../../core/shared.js";
 import { Feature } from "../../core/feature.js";
-import { forkGitOptions } from "../sessions/fork-worktree.js";
+import { forkGitOptions } from "../checkout/fork-worktree.js";
 import { liveBotExists, setWorkspaceAllowedBots, WORKSPACE_ALLOWED_BOTS_MAX } from "../../store/workspace-bots.js";
 
 /** Projects (workspaces): registering, archiving and removing them. */

@@ -93,7 +93,7 @@ export function runtimeApi(options: HostServerOptions, hostPid: () => number) {
     core: routes,
     stopping: () => shuttingDown || parking,
     canStopWhenIdle: () => !!options.onShutdown && !shuttingDown && !parking && !writes && !service.liveWindows &&
-      !service.duty.keepsHostAlive && (!service.hasTeamPlatform || !service.gorilla.keepsHostAlive && !service.teamTasks.keepsHostAlive) &&
+      !service.duty.keepsHostAlive && !service.modulesBusy &&
       !service.taskPlans.keepsHostAlive && !service.releasePlans.keepsHostAlive && !service.sessions.inbox.keepsHostAlive && !service.topicMemory.keepsHostAlive &&
       !service.retention.running && !service.worktrees.keepsHostAlive && runningCount() === 0,
     stopWhenIdle: () => stop(0, false),

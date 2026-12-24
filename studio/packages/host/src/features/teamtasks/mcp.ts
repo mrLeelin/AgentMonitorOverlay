@@ -2,7 +2,7 @@ import { z } from "zod";
 import { TEAM_CONTEXT_SECTIONS } from "@amo-studio/protocol";
 import { HostError } from "../../core/shared.js";
 import { fail, json, type AmoTool, type ToolContext } from "../../mcp/tool-kit.js";
-import { verification } from "../unity/order-contract.js";
+import { verification } from "../verification/unity-input.js";
 
 export function teamTasksTools({ caller, service }: ToolContext): AmoTool[] {
   if (!service.teamTasksEnabled()) return [];

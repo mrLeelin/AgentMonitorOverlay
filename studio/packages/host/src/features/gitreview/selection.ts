@@ -4,7 +4,7 @@ import { dirname, join, resolve } from "node:path";
 import type { SelectionResult, TaskPatchPart } from "@amo-studio/protocol";
 import { HostError } from "../../core/shared.js";
 import type { FeatureHost } from "../../core/feature.js";
-import { git } from "./git.js";
+import { git } from "../repository/git.js";
 import { parseGit, snapshot } from "./rehearsal.js";
 
 const conflict = (reason = "预演已过期") => new HostError("conflict", reason + "。请重新预演并核对选择。");

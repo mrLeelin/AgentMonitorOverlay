@@ -7,10 +7,10 @@ import { CodexRuntime } from "../../host-runtimes.js";
 import { FakeServers } from "../../runtime/codex/fake-servers.test-support.js";
 import { HostService } from "../../service.js";
 import { Store } from "../../store/store.js";
-import { git } from "../gitreview/git.js";
-import { rememberDirectWorktree, worktreeId } from "./registry.js";
+import { git } from "../repository/git.js";
+import { rememberDirectWorktree, worktreeId } from "../checkout/registry.js";
 
-vi.mock("../gitreview/git.js", { spy: true });
+vi.mock("../repository/git.js", { spy: true });
 
 it.each([false, true])("resumes a persisted deletion and checks the directory identity (replaced: %s)", async (replace) => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "amo-worktrees-removal-")));
@@ -21,7 +21,7 @@ it.each([false, true])("resumes a persisted deletion and checks the directory id
   const id = worktreeId(path);
   const key = `worktrees.force-job:${id}`;
   const servers = new FakeServers([]);
-  const original = await vi.importActual<typeof import("../gitreview/git.js")>("../gitreview/git.js");
+  const original = await vi.importActual<typeof import("../repository/git.js")>("../repository/git.js");
   let store = new Store(db);
   const host = () => new HostService(store, new CodexRuntime({ store, servers, profiles: [] }), [], { deferWorkflows: true });
   let interrupt = () => {};

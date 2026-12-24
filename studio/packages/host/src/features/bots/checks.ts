@@ -4,7 +4,7 @@ import { CHECK_MODES, CHECK_TRIGGERS, acceptsBotMessages, type CheckBoard, type 
 import { boundedText, HostError } from "../../core/shared.js";
 import { obj } from "../../http/route.js";
 import type { FeatureHost } from "../../core/feature.js";
-import { botsEnabled } from "./data.js";
+import { botsEnabled } from "../botdata/data.js";
 import { deliverySignal, screenSignal, failureSignal, parallelSignal, fingerprint, type Signal } from "./checkSignals.js";
 
 const prefix = "bot.checks:";

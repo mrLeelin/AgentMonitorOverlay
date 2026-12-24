@@ -53,6 +53,9 @@ const tsc = spawnSync(process.execPath, [join(root, "node_modules/typescript/bin
 if (tsc.error) throw tsc.error;
 if (tsc.status !== 0) process.exit(1);
 
+// The Host reads its distribution beside dist, including when an isolated stage is run before activation.
+cpSync(join(root, "packages/host/package.json"), join(out, "packages/host/package.json"));
+
 // A staged Electron used by AMO_E2E_BUILD_DIR resolves icons relative to dist.
 // Missing icons open a blocking native error dialog even in a hidden test window.
 if (!existsSync(join(root, "packages/app/assets/icon.png"))) throw new Error("源码目录缺少 Studio 图标，已保留当前窗口。");

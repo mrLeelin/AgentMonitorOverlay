@@ -3,11 +3,13 @@ import { worktreeGuide } from "../../core/verification-guides.js";
 import { statSync } from "node:fs";
 import { isAbsolute, sep } from "node:path";
 import { worktreePathKey } from "../../core/worktree-path.js";
-import { inTurn, type Id, type Session, type Workspace } from "@amo-studio/protocol";
+import { inTurn, type Id, type Session, type StudioWorktreeKind, type Workspace } from "@amo-studio/protocol";
 import { workOrder } from "../../store/work-order.js";
 import { HostError } from "../../core/shared.js";
 import type { Store } from "../../store/store.js";
-import type { RefsWorktree } from "../sessions/refs-worktree.js";
+import type { RefsWorktree } from "./refs-worktree.js";
+
+export type ManagedCheckout = { key: Id; taskId: Id; workspaceId: Id; id: Id; cwd: string; storage?: RefsWorktree; kind: StudioWorktreeKind; ready: boolean; busy: boolean };
 
 export const DIRECT_WORKTREE_PREFIX = "worktrees.created:";
 

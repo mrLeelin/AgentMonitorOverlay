@@ -4,7 +4,7 @@ import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import WebSocket from "ws";
 import { composeAnnotationRefs, type Annotation, type ProjectFiles, type CanvasDoc, type HostEvent, type ModelProfile, type Session, type SessionItem, type StateSnapshot, type StudioSettings, type Task, type Topic, type Workspace } from "@amo-studio/protocol";
 import { removeTempDir } from "@amo-studio/testkit";
@@ -86,6 +86,12 @@ describe("关闭期间的会话保护", () => {
   it("退出桌面后的空闲回收须等值守关闭、实时连接断开、所有写请求完成", async () => {
     const api = runtimeApi({ service, token: TOKEN, onShutdown() {} }, () => process.pid);
     await until(() => api.canStopWhenIdle(), "startup jobs settled");
+    for (const module of [service.gorilla, service.teamTasks]) {
+      const busy = vi.spyOn(module, "keepsHostAlive", "get").mockReturnValue(true);
+      try { expect(api.canStopWhenIdle()).toBe(false); }
+      finally { busy.mockRestore(); }
+      expect(api.canStopWhenIdle()).toBe(true);
+    }
     const unsubscribe = api.subscribe(0, () => {});
     expect(api.canStopWhenIdle()).toBe(false);
     unsubscribe();

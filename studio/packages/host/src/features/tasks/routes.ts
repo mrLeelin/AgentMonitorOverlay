@@ -2,7 +2,6 @@ import type { HostService } from "../../service.js";
 import type { NewTaskInput } from "@amo-studio/protocol";
 import { HostError } from "../../core/shared.js";
 import { route, type Route, obj, str } from "../../http/route.js";
-import { decideLeadPatch } from "../taskfiles/lead-patch.js";
 
 /** The HTTP routes of this feature (see protocol/src/api.ts for each route's request and response). */
 export function tasksRoutes(service: HostService): Route[] {
@@ -14,7 +13,7 @@ export function tasksRoutes(service: HostService): Route[] {
       queue.retry(str(obj(body).failureId, "排队记录"));
       return { ok: true as const };
     }),
-    route("POST /api/sessions/:id/lead-patches/:itemId", ({ params, body }) => decideLeadPatch(service, params.id!, params.itemId!, body)),
+    route("POST /api/sessions/:id/lead-patches/:itemId", ({ params, body }) => service.taskFiles.decide(params.id!, params.itemId!, body)),
     route("GET /api/tasks/:id/management", ({ params }) => service.tasks.management(params.id!)),
     route("GET /api/tasks/:id/network-access", ({ params }) => service.tasks.networkAccess(params.id!)),
     route("PATCH /api/tasks/:id/network-access", ({ params, body }) => {

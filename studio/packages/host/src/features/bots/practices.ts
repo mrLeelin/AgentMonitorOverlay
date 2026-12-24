@@ -4,8 +4,8 @@ import type { FeatureHost } from "../../core/feature.js";
 import { boundedText, HostError } from "../../core/shared.js";
 import { obj } from "../../http/route.js";
 import { assignmentFingerprint as fingerprint } from "./assignment.js";
-import { readProjectNote } from "./files.js";
-import { lessonConflicts, lessonKey, lessonLines, practiceKey } from "./lessons.js";
+import { readProjectNote } from "../botdata/files.js";
+import { lessonConflicts, lessonKey, lessonLines, practiceKey } from "../botdata/lessons.js";
 
 type Input = Record<string, unknown>;
 const conflict = (message: string) => new HostError("conflict", message);

@@ -1,4 +1,4 @@
-import { freezeBrief, repairChecks } from "../bots/task-brief.js";
+import { freezeBrief, repairChecks } from "../botdata/task-brief.js";
 import { createHash } from "node:crypto";
 import { acceptsBotMessages, botCanSeeProject, TASK_TEST_SCOPES } from "@amo-studio/protocol";
 import { isCommon, isObjectId, managementRoot, retainsDelivery, supportsLeadRuntime, TASK_DESCRIPTION_MAX, TASK_PLAN_EXECUTION_PERMISSIONS, TASK_PLAN_MAX_TASKS, wouldCycle, type BotLeadTerm, type BotLeadTermRef, type Id, type MessagePurpose, type PlannedTask, type Session, type Task, type TaskPlan, type TaskHolderSource, type TaskPlanExecutionPermission, type TaskResult } from "@amo-studio/protocol";
@@ -9,7 +9,7 @@ import { HostError, sessionMoving, textPreview } from "../../core/shared.js";
 import { Feature } from "../../core/feature.js";
 import { roleFacts } from "../../core/role.js";
 import { appointmentRequired, assertDistinctLeadChain, assertHolderOffChain, isLocalLeadSession, leadBotUnavailable } from "../../core/bot-lead-access.js";
-import { assignedExecutor, enabledExecutorBot, saveTaskExecutor, type TaskExecutor } from "../bots/data.js";
+import { assignedExecutor, enabledExecutorBot, saveTaskExecutor, type TaskExecutor } from "../botdata/data.js";
 import { keepsAcceptance } from "../../runtime/message-purpose.js";
 import { DeliveryToolsError } from "../../runtime/delivery-tools.js";
 import { normalizeSparsePaths, TaskPlanWorktrees } from "./worktrees.js";

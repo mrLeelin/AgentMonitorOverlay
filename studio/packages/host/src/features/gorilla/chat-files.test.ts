@@ -1,9 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import type { GorillaProjectPermissions, Workspace } from "@amo-studio/protocol";
-import { git } from "../gitreview/git.js";
+import { git } from "../repository/git.js";
 import { findRepoAttachment, findRepoFiles, namedFile, requestsFile } from "./chat-files.js";
 
-vi.mock("../gitreview/git.js", () => ({ git: vi.fn() }));
+vi.mock("../repository/git.js", () => ({ git: vi.fn() }));
 
 const workspace: Workspace = { id: "w1", name: "可改项目", path: "mock", createdAt: "2026-12-12" };
 const grant: GorillaProjectPermissions = { workspaceId: workspace.id, read: [], write: { "file-send": "allow" }, fileRoots: ["Docs"] };

@@ -2,7 +2,7 @@ import { it, expect, vi } from "vitest";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { git } from "./git.js";
+import { git } from "../repository/git.js";
 import { rehearse } from "./rehearsal.js";
 import { selection } from "./selection.js";
 import type { Store } from "../../store/store.js";

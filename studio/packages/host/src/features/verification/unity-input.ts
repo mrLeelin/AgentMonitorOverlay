@@ -1,26 +1,5 @@
 import { z } from "zod";
 import { PLANE_UNITY_BUILD_TARGETS, type PlaneUnityBuildTarget } from "@amo-studio/protocol";
-import type { SharedUnityReviews, UnityReviewRun } from "./shared-review.js";
-export type { UnityCandidate } from "./shared-review.js";
-
-export type TaskVerificationInput = { action: "status" } |
-  { action: "log"; runId?: string; file?: "log" | "nunit" | "capture" | "frame-index"; offset?: number; limit?: number; tail?: boolean; query?: string } |
-  { action: "start"; method: string; seconds?: number; buildTarget?: PlaneUnityBuildTarget };
-
-export interface OrderReview {
-  current(run: UnityReviewRun): boolean;
-  changed(id: string): void;
-  enabled(): boolean;
-}
-
-/** An order may inspect and submit candidates. Only the Host owns recovery, cleanup and shutdown. */
-export type OrderReviews = Pick<SharedUnityReviews,
-  "proof" | "view" | "enqueue" | "latestRun" | "failedBotRun" | "failedBotRuns" | "validateRepairFiles" |
-  "hasRepairChange" | "sameTreeFailedRun" | "botEditor" | "botOutcome" | "readRunLog" | "record" | "media">;
-export interface OrderVerification {
-  readonly reviews: OrderReviews;
-  connect(callbacks: OrderReview): void;
-}
 
 // The two tools share validation without importing each other's MCP handlers.
 export const verification = z.object({

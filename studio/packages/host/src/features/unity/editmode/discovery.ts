@@ -2,7 +2,8 @@ import { existsSync, lstatSync, readFileSync, realpathSync, readdirSync } from "
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { createHash } from "node:crypto";
 import { HostError } from "../../../core/shared.js";
-import { editorProject, hasProjectMarkers, literalDirectory } from "../project.js";
+import { editorProject } from "../project.js";
+import { hasProjectMarkers, literalDirectory } from "../../unityproject/unity-project.js";
 
 function conflict(message: string): never { throw new HostError("conflict", message); }
 

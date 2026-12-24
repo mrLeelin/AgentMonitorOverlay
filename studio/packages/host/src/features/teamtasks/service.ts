@@ -6,7 +6,7 @@ import type { GorillaTeamBoard } from "../gorilla/board.js";
 import { workerItemIndex } from "./dispatch-facts.js";
 import { TeamBoardHost } from "./board.js";
 import { PlaneBotJobs } from "./plane-bot-jobs.js";
-import type { OrderVerification } from "../unity/order-contract.js";
+import type { OrderVerification } from "../verification/order-contract.js";
 import { PlaneBotAutoIntake } from "./plane-bot-auto-intake.js";
 import { PlaneBotFeedback } from "./plane-bot-feedback.js";
 import { PlaneBotQuestions } from "./plane-bot-questions.js";

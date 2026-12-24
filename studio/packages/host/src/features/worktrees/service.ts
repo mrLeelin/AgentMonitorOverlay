@@ -7,11 +7,11 @@ import type { WorkOrder } from "../../store/work-order.js";
 import { forEachDispatch } from "../../core/dispatch-queue.js";
 import { Feature } from "../../core/feature.js";
 import { HostError } from "../../core/shared.js";
-import { git } from "../gitreview/git.js";
-import { readyToRemove, unityEditorPresent, type ManagedCheckout } from "../taskplans/worktrees.js";
-import { removeWorktreeDirectory } from "../sessions/refs-worktree.js";
-import { DIRECT_WORKTREE_PREFIX, recordedWorktrees, sessionUsesWorktree, worktreeId, worktreePathKey, type DirectWorktree } from "./registry.js";
-import { readWorktreeSettings } from "./settings.js";
+import { git } from "../repository/git.js";
+import { checkoutFree, unityEditorPresent } from "../checkout/occupancy.js";
+import { removeWorktreeDirectory } from "../checkout/refs-worktree.js";
+import { DIRECT_WORKTREE_PREFIX, recordedWorktrees, sessionUsesWorktree, worktreeId, worktreePathKey, type DirectWorktree, type ManagedCheckout } from "../checkout/registry.js";
+import { readWorktreeSettings } from "../checkout/settings.js";
 
 type Checkout = { path: string; head: string; branch: string | null; locked: boolean };
 type UnityCheckout = { key: string; taskId: Id; source: string; name: string; checkout: string; cwd: string; releasedAt: string | null; busy: boolean };
@@ -422,7 +422,7 @@ export class WorktreesFeature extends Feature<"bots" | "taskPlans" | "tasks"> {
         } else {
           const occupied = await this.occupancy(registration, canonical);
           if (occupied.occupants.length) throw new HostError("conflict", "工作树正在使用，请先结束占用。");
-          if (!readyToRemove(canonical, head, false) || unityEditorPresent(canonical, true)) {
+          if (!checkoutFree(canonical, head, canonical, false)) {
             throw new HostError("conflict", "工作树的 Git 状态或 Unity 占用已变化，请刷新后确认。");
           }
         }

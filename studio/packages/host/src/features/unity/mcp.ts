@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { verification } from "./order-contract.js";
+import { verification } from "../verification/unity-input.js";
 import { HostError } from "../../core/shared.js";
 import { fail, json, type AmoTool, type ToolContext } from "../../mcp/tool-kit.js";
 import { editModeTools } from "./editmode/mcp.js";

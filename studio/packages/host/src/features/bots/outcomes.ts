@@ -7,7 +7,7 @@ import type { FeatureHost } from "../../core/feature.js";
 import { boundedText, HostError } from "../../core/shared.js";
 import { obj } from "../../http/route.js";
 import { assignmentFingerprint, validateMaterials } from "./assignment.js";
-import { worktreePathKey } from "../worktrees/registry.js";
+import { worktreePathKey } from "../checkout/registry.js";
 import { insideOutcomeRoot, outcomeFileScope, realOutcomeFile } from "./outcome-paths.js";
 
 type Input = Record<string, unknown>;

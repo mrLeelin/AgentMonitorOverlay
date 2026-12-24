@@ -10,7 +10,7 @@
       "steps": [
         "在 protocol 里这个主题自己的文件声明：`\"POST /api/xxx/:id\": { req: …; res: … }` 加进它的 XxxRoutes（如 duty.ts 的 DutyRoutes）；没有主题文件的公共路由加进 api.ts 的 HostRoutes。新的主题文件要在 api.ts 里让 HostRoutes extends 它。不要在 api.ts 末尾再追加 `interface HostRoutes {…}`。",
         "在 feature 的 routes.ts 里 `route(\"POST /api/xxx/:id\", (ctx) => …)`：ctx.params 按路径有类型，返回值要合声明的 res（文件用 FileReply，带状态码用 JsonReply）；请求体是 unknown，自己用 obj / str 检查。业务逻辑写在 service.ts。",
-        "新建常驻功能时在 features/index.ts 登记入口，可选模块的入口随工厂在 host-modules.ts 声明。",
+        "新建常驻功能时在 features/index.ts 登记入口，可选模块的入口在 modules/ 声明，通过 module-distribution.ts 登记。",
         "界面里 `call(link, \"POST /api/xxx/:id\", …)` 直接按键有类型。给 agent 用的是 MCP 工具，不是路由（见 workflow.newMcpTool）。"
       ],
       "anchors": [
@@ -32,7 +32,7 @@
       "purpose": "agent 用的 amo_* / task_* 等工具写在各 feature 的 mcp.ts，由 mcp/tools.ts 汇总；会改别的任务或画布结构的要人批准，自己任务的备注和说明不用。",
       "steps": [
         "在 feature 的 mcp.ts 里加一项（写法看 tool-kit.ts 的 AmoTool、json / answer / fail / write）。",
-        "常驻功能的工具在 features/index.ts 登记。内置可选模块在 host-modules.ts 的 catalog 声明 tools 或 extraTools。",
+        "常驻功能的工具在 features/index.ts 登记。内置模块在 modules/ 的 features 声明 tools，在 host-modules.ts 的 catalog 声明 extraTools。",
         "工具说明是给模型读的：写清什么时候用、参数、谁要批准；必要时同步 amo_guide 的说明（features/guide/guide.ts）。"
       ],
       "anchors": [
@@ -65,11 +65,15 @@
     {
       "id": "infra.packaging",
       "label": "独立版和便携 ZIP 打包",
-      "aliases": ["打包", "package-portable", "portable", "瘦身", "裁剪", "check-package", "smoke"],
+      "aliases": ["打包", "package-portable", "portable", "瘦身", "裁剪", "host-modules", "按需加载", "check-package", "smoke"],
       "category": "infra",
-      "purpose": "构建 Studio、Reviewer、便签。打包时从 Reviewer 的本地入口追踪依赖，拒绝带入 Studio 专用功能。独立包包含应用自身的更新模块，数据和程序分开存放。",
+      "purpose": "构建 Studio、Reviewer、便签。Studio 默认完整，--host-modules 选择要打入包中的 Host 模块。打包时从 Reviewer 的本地入口追踪依赖，拒绝带入 Studio 专用功能。独立包包含应用自身的更新模块，数据和程序分开存放。",
       "anchors": [
         { "label": "打包", "path": "studio/scripts/package-portable.mjs" },
+        { "label": "按模块排除 Host 目录并核对发行清单", "path": "studio/scripts/host-module-files.mjs", "anchor": "export function checkHostModules" },
+        { "label": "同一隔离库跨包切换与清理保护", "path": "studio/scripts/verify-host-reattachment.mjs" },
+        { "label": "逐组合冷启动与文件加载检查", "path": "studio/scripts/verify-host-modules.mjs" },
+        { "label": "正式入口与设置重开", "path": "studio/e2e/studio/host-distribution.spec.ts" },
         { "label": "独立 Reviewer 的 Host 文件和依赖", "path": "studio/scripts/reviewer-host-files.mjs", "anchor": "export function reviewerHostFiles" },
         { "label": "检查缺少的依赖与误入程序包的测试文件", "path": "studio/scripts/check-package.mjs", "anchor": "export function checkPackage" },
         { "label": "允许的例外", "path": "studio/scripts/check-package.allow.json" },

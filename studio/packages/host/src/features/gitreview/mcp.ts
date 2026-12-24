@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { fail, json, writeAsync, type AmoTool, type ToolContext } from "../../mcp/tool-kit.js";
 import { HostError, isRemoteCopy } from "../../core/shared.js";
-import { GitError, readSessionHistory } from "./git.js";
+import { GitError, readSessionHistory } from "../repository/git.js";
 
 const historyInput = z.strictObject({
   operation: z.enum(["log", "show"]),

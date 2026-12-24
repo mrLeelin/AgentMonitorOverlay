@@ -6,8 +6,8 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { isObjectId } from "@amo-studio/protocol";
 import { HostError } from "../../core/shared.js";
-import { projectVersionFile as versionFile } from "../unity/project.js";
-import { git } from "../gitreview/git.js";
+import { projectVersionFile as versionFile } from "../unityproject/unity-project.js";
+import { git } from "../repository/git.js";
 
 const run = promisify(execFile);
 // Installed Studio stages .agents in resources/app; source development finds it at the repository root.

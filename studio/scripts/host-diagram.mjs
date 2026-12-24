@@ -3,9 +3,10 @@
 import { readFileSync, readdirSync, existsSync, writeFileSync } from "node:fs";
 import { posix } from "node:path";
 import ts from "typescript";
-import { actualGraph, cycles } from "../packages/host/src/features/feature-graph.test-support.ts";
-import { dependencies } from "../packages/host/src/host-imports.test-support.ts";
-import { FEATURES } from "../packages/host/dist/features/index.js";
+import { actualGraph, combinedGraph, cycles } from "../packages/host/src/features/feature-graph.test-support.ts";
+import { dependencies, moduleReference } from "../packages/host/src/host-imports.test-support.ts";
+import { builtinEntries } from "../packages/host/dist/module-distribution.js";
+import { FEATURES, installedFeatures } from "../packages/host/dist/features/index.js";
 import { noRoutes } from "../packages/host/dist/feature-registration.js";
 import { businessServices } from "../packages/host/dist/restart-signature.js";
 
@@ -17,6 +18,7 @@ const sum = object => Object.values(object).reduce((a, b) => a + b, 0);
 function group(path) {
   const parts = path.split("/");
   if (parts[0] === "features") return parts[1] === "index.ts" ? "@features" : parts[1];
+  if (parts[0] === "modules") return "@modules/" + parts[1].replace(/\.ts$/, "");
   if (parts[0] === "runtime" && parts.length > 2) return "@runtime/" + parts[1];
   return "@" + parts[0].replace(/\.ts$/, "");
 }
@@ -26,7 +28,6 @@ function references(file, raw) {
   const refs = [];
   const tree = ts.createSourceFile(file, raw, ts.ScriptTarget.Latest, true);
   function add(node, kind) {
-    if (!node || !ts.isStringLiteralLike(node)) return;
     const spec = node.text;
     let target, sink;
     if (spec.startsWith(".")) {
@@ -42,21 +43,26 @@ function references(file, raw) {
     refs.push([group(file), sink, kind, file, line, target]);
   }
   function visit(node) {
-    if (ts.isImportDeclaration(node)) {
-      const clause = node.importClause, names = clause?.namedBindings;
-      const type = clause?.isTypeOnly || !clause?.name && names && ts.isNamedImports(names) && names.elements.length && names.elements.every(x => x.isTypeOnly);
-      add(node.moduleSpecifier, type ? "T" : "V");
-    } else if (ts.isExportDeclaration(node)) {
-      const names = node.exportClause;
-      const type = node.isTypeOnly || names && ts.isNamedExports(names) && names.elements.length && names.elements.every(x => x.isTypeOnly);
-      add(node.moduleSpecifier, type ? "T" : "V");
-    } else if (ts.isImportTypeNode(node) && ts.isLiteralTypeNode(node.argument)) add(node.argument.literal, "T");
-    else if (ts.isImportEqualsDeclaration(node) && ts.isExternalModuleReference(node.moduleReference)) add(node.moduleReference.expression, node.isTypeOnly ? "T" : "V");
-    else if (ts.isCallExpression(node) && (node.expression.kind === ts.SyntaxKind.ImportKeyword || ts.isIdentifier(node.expression) && node.expression.text === "require")) add(node.arguments[0], "D");
+    const ref = moduleReference(node);
+    if (ref) add(ref.specifier, ref.kind);
     ts.forEachChild(node, visit);
   }
   visit(tree);
   return refs;
+}
+
+// A service may have no dependency on a peer while their helpers still need one another when packaged by folder.
+function directoryImports(names, importsBy) {
+  const folders = new Map(names.map(from => [from, new Set(names.filter(to =>
+    importsBy[from]?.[to]?.some(([kind]) => kind === "V")
+  ))]));
+  const pairs = [];
+  let count = 0;
+  for (const [from, targets] of folders) {
+    count += targets.size;
+    for (const to of targets) if (from < to && folders.get(to).has(from)) pairs.push([from, to]);
+  }
+  return { count, groups: cycles(folders), pairs };
 }
 
 function snapshot() {
@@ -103,7 +109,21 @@ function snapshot() {
     packages[id] = [pkg.name, internal(pkg.dependencies), internal(pkg.devDependencies)];
   }
   const replace = businessServices.map(name => name.toLowerCase());
-  return { names, edges, cross, files, reg, replace, packages, ids, importsBy, fileKeys };
+  const builtins = Object.entries(builtinEntries).map(([id, { entry, features }]) => {
+    const registered = Object.keys(reg).filter(name => reg[name].module === id);
+    if (features.join() !== registered.join()) throw new Error("模块入口与打包清单不符 " + id);
+    return { id, file: entry.slice(2).replace(/\.js$/, ".ts"), features };
+  });
+  const selections = [{}];
+  for (const { id } of builtins) selections.splice(0, selections.length, ...selections.flatMap(selected =>
+    [false, true].map(enabled => ({ ...selected, [id]: enabled }))));
+  const assemblies = selections.map(modules => ({ modules, features: installedFeatures({ modules }).map(f => f.name) }));
+  const combined = combinedGraph(graph, refs);
+  const combinedLoops = cycles(combined);
+  if (combinedLoops.length) throw new Error("服务与目录依赖合并后成环 " + JSON.stringify(combinedLoops));
+  const folders = { ...directoryImports(names, importsBy), combined: [...combined.values()].reduce((n, targets) => n + targets.size, 0) };
+  if (folders.groups.length) throw new Error("功能目录成环 " + JSON.stringify(folders.groups));
+  return { names, edges, cross, files, reg, replace, packages, ids, importsBy, fileKeys, folders, builtins, assemblies };
 }
 
 const data = snapshot();
@@ -120,7 +140,12 @@ const pattern = /(<script id="snapshot" type="application\/json">)[^\n]*?(<\/scr
 if ([...source.matchAll(pattern)].length !== 1) throw new Error("找不到唯一的依赖图数据。");
 const updated = source.replace(pattern, (_, start, end) => start + JSON.stringify(data).replaceAll("<", "\\u003c") + end);
 const n = Object.entries(data.edges).reduce((count, [, tos]) => count + Object.keys(tos).length, 0);
-console.log("Host 源文件 " + sum(data.ids) + "，功能目录 " + data.names.length + "，登记入口 " + Object.keys(data.reg).length + "，直接依赖 " + n + "，跨层引用 " + data.cross.length);
+console.log("Host 源文件 " + sum(data.ids) + "，功能目录 " + data.names.length + "，登记入口 " + Object.keys(data.reg).length + "，功能服务直接依赖 " + n + "，服务无环，跨层引用 " + data.cross.length);
+const { count, groups, pairs } = data.folders;
+console.log("功能目录间静态导入 " + count + " 条，含辅助文件和 API 入口。相互依赖的目录组 " + groups.length + " 个。");
+console.log("合并服务声明、值导入和类型引用并去重 " + data.folders.combined + " 条，无循环。");
+for (const group of groups) console.log("同一组内可相互到达的目录有 " + group.join("、"));
+if (pairs.length) console.log("存在直接双向导入的目录有 " + pairs.map(pair => pair.join(" ↔ ")).join("，"));
 if (updated !== source) {
   if (!process.argv.includes("--write")) throw new Error("依赖图快照已变化。执行 npm run diagram:host -- --write 后核对总图、布局和回调说明。");
   writeFileSync(diagram, updated, "utf8");

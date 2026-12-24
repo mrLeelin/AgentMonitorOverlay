@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import { HostLifecycle, PendingWork } from "./lifecycle.js";
+import { HostLifecycle, PendingWork, StopOnce, stopInOrder } from "./lifecycle.js";
 
 it("owns a partially started service and waits for every release even after a failure", async () => {
   const lifecycle = new HostLifecycle();
@@ -48,4 +48,29 @@ it("tracks work before a reentrant drain and preserves errors for the original c
   await expect(job).rejects.toBe(failed);
   await done;
   expect(closed).toHaveBeenCalledOnce();
+});
+
+it("records synchronous failures and shares the original outcome with nested and later callers", async () => {
+  const once = new StopOnce();
+  let nested: Promise<void> | undefined;
+  const retry = vi.fn(async () => {});
+  const failure = new Error("failed release");
+  const result = once.run(() => {
+    expect(once.started).toBe(true);
+    nested = once.run(retry);
+    throw failure;
+  });
+  expect(nested).toBe(result);
+  await expect(result).rejects.toBe(failure);
+  expect(once.run(retry)).toBe(result);
+  expect(retry).not.toHaveBeenCalled();
+});
+
+it("collects failures in order while still running the final release", async () => {
+  const first = new Error("observer");
+  const second = new Error("writes");
+  const last = vi.fn();
+  await expect(stopInOrder(() => { throw first; }, async () => { throw second; }, last)).rejects.toMatchObject({ errors: [first, second] });
+  expect(last).toHaveBeenCalledOnce();
+  await expect(stopInOrder(() => { throw first; })).rejects.toBe(first);
 });

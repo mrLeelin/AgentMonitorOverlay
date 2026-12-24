@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import type { MaintenanceCli, MaintenanceInfo, MaintenanceTerminalResult, StudioSource } from "@amo-studio/protocol";
 import { HostError } from "../../core/shared.js";
 import { Feature, type FeatureHost } from "../../core/feature.js";
-import { git } from "../gitreview/git.js";
+import { git } from "../repository/git.js";
 import { codexOnPath } from "@amo-studio/locate";
 import { installedClaudeExe } from "../../runtime/claude/transcripts.js";
 import { findClaudeCode } from "../../runtime/claude/executable.js";

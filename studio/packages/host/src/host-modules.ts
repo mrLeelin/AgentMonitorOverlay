@@ -1,32 +1,26 @@
-import type { Id, SessionItem, StudioModules } from "@amo-studio/protocol";
+import { readFileSync } from "node:fs";
+import { builtinEntries, distributionModules, moduleIds } from "./module-distribution.js";
+import { studioModules, type Id, type SessionItem, type StudioModules } from "@amo-studio/protocol";
 import type { HostService } from "./service.js";
-import { noRoutes, type HostFeature } from "./feature-registration.js";
-import { teamTasksRoutes } from "./features/teamtasks/routes.js";
-import { gorillaRoutes } from "./features/gorilla/routes.js";
-import { gorillaTools } from "./features/gorilla/mcp.js";
-import { unityTools } from "./features/unity/mcp.js";
-import { teamTasksTools } from "./features/teamtasks/mcp.js";
-import { planeBotChatTools } from "./features/teamtasks/plane-bot-chat.js";
+import type { HostFeature } from "./feature-registration.js";
+import { loadBuiltin, type Builtins } from "./builtin-loader.js";
+import type { GorillaFeature, TeamTasksFeature } from "./modules/teamPlatform.js";
+import type { UnityVerification, UnityEditorSlots } from "./modules/unity.js";
 import type { HostLifecycle } from "./core/lifecycle.js";
 import { RetentionSchedule } from "./core/retention-schedule.js";
-import { GorillaFeature } from "./features/gorilla/service.js";
-import { TeamTasksFeature } from "./features/teamtasks/service.js";
-import { UnityVerification } from "./features/unity/task-review.js";
-import { queueHost } from "./features/verification/resource-queue.js";
-import { UnityEditorSlots } from "./features/unity/editmode/unity-editor-slot.js";
-import { unitySnapshotInputs } from "./features/unity/project.js";
-import { testTreeSnapshot } from "./features/taskplans/worktrees.js";
+import { testTreeSnapshot } from "./features/checkout/snapshot.js";
 import { WorkOrder, workOrder } from "./store/work-order.js";
 import { HostError } from "./core/shared.js";
 import type { DeliveryVerification } from "./features/orchestration/service.js";
 import { TEAM_TASKS_ENABLED_KEY } from "./store/work-order-keys.js";
-import { assertPlayModeEntry, assertPlayModeScope, pendingRunNotice } from "./features/unity/delivery.js";
-import { independentChanges } from "./features/unity/layout.js";
+import { assertPlayModeEntry, assertPlayModeScope, pendingRunNotice } from "./features/orchestration/playmode.js";
+import { independentChanges } from "./features/unityproject/unity-layout.js";
 import { isOrderOwnedTask, isOrderSession } from "./store/work-order-identity.js";
 import { assertLocalMessage } from "./core/platform-messages.js";
 
 /** The embedding application chooses the built-ins once. Only selected factories run. */
 export interface ModuleHooks {
+  keepsHostAlive?(): boolean;
   register(): void;
   stop?(): void | Promise<void>;
   connect?(lifecycle: HostLifecycle): void;
@@ -36,96 +30,52 @@ export interface ModuleHooks {
   afterQueues?(): void;
 }
 
-type UnityHost = Parameters<typeof queueHost>[0] & Pick<HostService, "registerResourceQueue" | "worktrees">;
-type PlatformHost = ConstructorParameters<typeof GorillaFeature>[0] & ConstructorParameters<typeof TeamTasksFeature>[0]
-  & Pick<HostService, "collab" | "taskPlans" | "worktrees">;
-type ModuleHost = UnityHost & PlatformHost & Pick<HostService, "modules">;
-
-function unity(host: UnityHost) {
-  const verification = new UnityVerification(host.store);
-  const editor = new UnityEditorSlots(queueHost(host));
-  const reviews = verification.reviews;
-  return {
-    verification, editor, snapshotInputs: unitySnapshotInputs,
-    register() {
-      host.worktrees.reviewCheckouts = () => reviews.worktreeCheckouts();
-      editor.version = path => testTreeSnapshot(path, unitySnapshotInputs)?.version;
-      editor.baseline = (path, files) => testTreeSnapshot(path, unitySnapshotInputs, files)?.version;
-      host.registerResourceQueue(editor);
-    },
-    prepare(lifecycle: HostLifecycle) { lifecycle.onStop(() => reviews.stop()); },
-    resume() { reviews.resume(); },
-  };
-}
-
-type ModuleLinks = { readonly unity?: ReturnType<typeof unity> };
-
-function teamPlatform(host: PlatformHost, available: ModuleLinks) {
-  const chat = new GorillaFeature(host);
-  const orders = new TeamTasksFeature(host, chat.board, available.unity?.verification.forOrders());
-  const jobs = orders.planeBots;
-  return {
-    chat, orders,
-    register() {
-      host.orchestration.queuePlaneReturn = (id, result) => jobs.queueEngineeringReturn(id, result);
-      jobs.reclaimExecution = (scope, result, eligible) => host.taskPlans.worktrees.reclaimPlaneExecution(new WorkOrder(host.store, scope), result, eligible);
-      jobs.restoreExecution = (scope, result) => host.taskPlans.worktrees.restorePlaneExecution(new WorkOrder(host.store, scope), result);
-      host.topics.restorePlaneWorktrees = id => jobs.restoreTopicWorktrees(id);
-      host.data.retainedWorktreeTasks = id => jobs.retainedWorktreeTasks(id);
-      host.worktrees.orderReclamation = id => {
-        if (host.platformUnavailable(id)) return;
-        const job = jobs.worktreeReclamation(id);
-        return job && { order: new WorkOrder(host.store, job.scope), result: job.result, eligible: job.eligible, reclaimAt: job.reclaimAt };
-      };
-      host.taskPlans.workerItemIndex = (id, root) => orders.workerItemIndex(id, root);
-      host.botLeads.holders.assignmentApproved = (key, taskId, botId) => chat.assignmentApproved(key, taskId, botId);
-    },
-    stop() { return orders.poller.shutdown(); },
-    connect(lifecycle: HostLifecycle) { lifecycle.start("gorilla", () => chat.start(), () => chat.stop()); },
-    maintain(lifecycle: HostLifecycle) { lifecycle.start("board-poller", () => orders.poller.start()); },
-    prepare(lifecycle: HostLifecycle) {
-      lifecycle.onStop(() => jobs.stopRecoveryRetries());
-      host.collab.canAskPlaneRequester = decision => orders.planeQuestions.canAskRequester(decision);
-    },
-    resume() {
-      jobs.watch();
-      orders.planeQuestions.watch();
-    },
-    afterQueues() {
-      orders.loadReplies();
-      orders.planeAutoIntake.watch();
-    },
-  };
-}
+type BuiltinFeatures = Readonly<Record<string, Pick<HostFeature, "routes" | "tools">>>;
+type ModuleHost = Parameters<Builtins["unity"]["create"]>[0] & Parameters<Builtins["teamPlatform"]["create"]>[0]
+  & Pick<HostService, "modules">;
+type ModuleLinks = { readonly unity?: ReturnType<Builtins["unity"]["create"]> };
 
 interface BuiltinModule {
   create(host: ModuleHost, available: ModuleLinks): ModuleHooks;
-  features: readonly Omit<HostFeature, "requires" | "extraTools">[];
   extraTools?: Readonly<Record<string, NonNullable<HostFeature["tools"]>>>;
 }
 
 /** Order is intentional: shared verification is available to the team factory, never the reverse. */
 const catalog = {
   unity: {
-    create: unity,
-    features: [{ name: "unity", routes: noRoutes, tools: unityTools }],
+    create: (host: ModuleHost) => loadBuiltin("unity").create(host),
   },
   teamPlatform: {
-    create: teamPlatform,
-    features: [
-      { name: "teamtasks", routes: teamTasksRoutes, tools: teamTasksTools },
-      { name: "gorilla", routes: gorillaRoutes, tools: gorillaTools },
-    ],
-    extraTools: { bots: ctx => planeBotChatTools(ctx.service, ctx.caller) },
+    create: (host: ModuleHost, available: ModuleLinks) => loadBuiltin("teamPlatform").create(host, available.unity?.verification.forOrders()),
+    extraTools: { bots: ctx => loadBuiltin("teamPlatform").planeBotChatTools(ctx.service, ctx.caller) },
   },
 } satisfies Record<keyof StudioModules, BuiltinModule>;
 
-const moduleIds = Object.keys(catalog) as Array<keyof StudioModules>;
+const manifest = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+const shipped = studioModules(distributionModules(manifest.amoHostModules));
+
+export function hostModules(requested: Partial<StudioModules>, available = shipped): StudioModules {
+  const selected = { ...studioModules(requested) };
+  for (const id of moduleIds) {
+    if (available[id]) continue;
+    if (requested[id] === true) throw new Error(`此安装包未包含 Host 模块 ${id}。`);
+    selected[id] = false;
+  }
+  return Object.freeze(selected);
+}
+
 export type InstalledModules = { [K in keyof StudioModules]?: ReturnType<typeof catalog[K]["create"]> };
 
 /** Keep optional entries in their old HTTP/MCP positions and under their owners' existing role filters. */
 export function moduleFeatures(): HostFeature[] {
-  return moduleIds.flatMap(requires => catalog[requires].features.map(feature => ({ ...feature, requires })));
+  // Enumerating names for hot replacement and packaging must not resolve disabled providers.
+  return moduleIds.flatMap(requires => builtinEntries[requires].features.map(name => {
+    const resolve = () => {
+      const entries: BuiltinFeatures = loadBuiltin(requires).features;
+      return entries[name]!;
+    };
+    return { name, requires, get routes() { return resolve().routes; }, get tools() { return resolve().tools; } };
+  }));
 }
 
 export function attachModuleTools(features: readonly HostFeature[]): readonly HostFeature[] {

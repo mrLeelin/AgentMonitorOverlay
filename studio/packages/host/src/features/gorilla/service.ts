@@ -3,7 +3,7 @@ import { GORILLA_CHAT_READS, GORILLA_CHAT_WRITES, supportsIsolatedReply, topicWo
 import { z } from "zod";
 import { Feature } from "../../core/feature.js";
 import { HostError } from "../../core/shared.js";
-import { assertBotsEnabled } from "../bots/data.js";
+import { assertBotsEnabled } from "../botdata/data.js";
 import type { CredentialStore } from "../../runtime/credentials.js";
 import { GorillaTeamBoard } from "./board.js";
 import { agentIdentity, chatEvent, eventEnvelope, GorillaChatHub, HubFailure, type ChatEvent } from "./chat-hub.js";
@@ -13,7 +13,7 @@ import { discussionHistory, discussionReply, discussionSchema, nextDiscussion, s
 import { columnLabel, GorillaChatActions, mentionedWorkspaces, operationPreview, operationSchema, TASK_RUN_TEXT_MAX, type ChatOperation } from "./chat-actions.js";
 import { hash, hubPolicy, policyKey, readChatPolicy } from "./chat-policy.js";
 import { fileQuestion, findRepoAttachment, findRepoFiles, inFileScope, makeRepoAttachment, namedFile, readRepoText, requestsFile, validateRepoAttachment } from "./chat-files.js";
-import { readLog } from "../gitreview/git.js";
+import { readLog } from "../repository/git.js";
 import { readMarkdown, writeMarkdown } from "./chat-markdown.js";
 import { consultBots, resolveConsultPeers } from "./chat-consult.js";
 import { defaultPlanPath, kickoffInstructions, planInstructions, planningIntent, planningProject } from "./chat-planning.js";

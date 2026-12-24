@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 import { posix } from "node:path";
 import type { GorillaProjectPermissions, Workspace } from "@amo-studio/protocol";
 import { HostError } from "../../core/shared.js";
-import { git } from "../gitreview/git.js";
+import { git } from "../repository/git.js";
 import { validRepoPath } from "./chat-policy.js";
 
 const FILE_LIMIT = 500 * 1024; // Base64 plus its JSON wrapper also stays below the Hub's 700 KB limit.

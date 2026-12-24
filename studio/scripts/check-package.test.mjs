@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
+import { hostSelection, includeHostFile } from "./host-module-files.mjs";
 import { checkPackage } from "./check-package.mjs";
 
 let root;
@@ -46,4 +47,50 @@ it("keeps runtime modules with similar names and still reports missing imports",
   add("node_modules/@modelcontextprotocol/sdk/dist/esm/spec.types.js");
   add("packages/app/dist/main.js", 'import "./missing.js";');
   expect(checkPackage(root).unexpected).toEqual([expect.stringContaining("./missing.js")]);
+});
+
+it("selects only supported modules and keeps the default distribution complete", () => {
+  expect(hostSelection()).toEqual({ unity: true, teamPlatform: true });
+  expect(hostSelection("teamPlatform,unity")).toEqual(hostSelection());
+  for (const value of ["", "none,unity", "unity,unity", "external", "constructor", "../features/unity"]) {
+    expect(() => hostSelection(value)).toThrow(/--host-modules/);
+  }
+});
+
+it.each(["none", "unity", "teamPlatform", "unity,teamPlatform"])("checks the Studio Host distribution %s", spec => {
+  const selection = hostSelection(spec);
+  const dir = "packages/host/";
+  add(dir + "package.json", JSON.stringify({ amoHostModules: selection }));
+  add(dir + "dist/builtin-loader.js");
+  const files = {
+    "modules/unity.js": selection.unity,
+    "modules/teamPlatform.js": selection.teamPlatform,
+    "features/teamtasks/service.js": selection.teamPlatform,
+    "features/gorilla/service.js": selection.teamPlatform,
+    "features/unity/task-review.js": selection.unity,
+    "features/unityproject/unity-layout.js": true,
+    "features/verification/resource-queue.js": true,
+    "store/team-schema.js": true,
+  };
+  for (const [file, included] of Object.entries(files)) {
+    expect(includeHostFile(file, selection)).toBe(included);
+    if (included) add(dir + "dist/" + file);
+  }
+  expect(checkPackage(root).unexpected).toEqual([]);
+  const entry = dir + "dist/modules/unity.js";
+  if (selection.unity) rmSync(join(root, "resources/app", entry));
+  else add(entry);
+  expect(() => checkPackage(root)).toThrow(/modules\/unity/);
+});
+
+it("rejects absent, malformed or stale Host selections and implementation residue", () => {
+  const dir = "packages/host/";
+  add(dir + "dist/builtin-loader.js");
+  for (const invalid of [undefined, null, [], { unity: false }, { teamPlatform: false, unity: "yes" }, { ...hostSelection(), extra: true }]) {
+    add(dir + "package.json", JSON.stringify({ amoHostModules: invalid }));
+    expect(() => checkPackage(root)).toThrow(/清单/);
+  }
+  add(dir + "package.json", JSON.stringify({ amoHostModules: hostSelection("none") }));
+  add(dir + "dist/features/gorilla/unused.js");
+  expect(() => checkPackage(root)).toThrow(/features\/gorilla/);
 });

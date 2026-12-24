@@ -32,7 +32,7 @@ import { newId } from "../../store/store.js";
 import { HostError } from "../../core/shared.js";
 import { WorkspaceFeature } from "../../core/feature.js";
 import { registerWorkspace } from "../../core/workspaces.js";
-import { GitError, mergeBase, readBranches, readChanges, readCommit, readCommitFileDiff, readFileDiff, readLog, readStatus, resolveCommit } from "./git.js";
+import { GitError, mergeBase, readBranches, readChanges, readCommit, readCommitFileDiff, readFileDiff, readLog, readStatus, resolveCommit } from "../repository/git.js";
 
 const NOTE_MAX = 10_000;
 const LINE_TEXT_MAX = 2_000;

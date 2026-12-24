@@ -1,4 +1,4 @@
-import { assignmentPermission } from "./data.js";
+import { assignmentPermission } from "../botdata/data.js";
 import { randomUUID } from "node:crypto";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";

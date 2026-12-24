@@ -8,7 +8,7 @@ import { AMO_MCP_INSTRUCTIONS } from "./instructions.js";
 import { fail, toolContext, type AmoTool, type McpCaller } from "./tool-kit.js";
 import { BOT_TASK_GET_TOOL, botConversationTool, isBotPeerTool, isBotWorkTool, LEAD_MANAGEMENT_TOOLS, PLAN_TOOL } from "./names.js";
 import { currentMessagePurpose } from "../runtime/message-purpose.js";
-import { isBotTask } from "../features/bots/data.js";
+import { isBotTask } from "../features/botdata/data.js";
 import { isolatedOrderOwner } from "../store/work-order-identity.js";
 import { isLocalLeadSession } from "../core/bot-lead-access.js";
 import { isManagedPeer } from "../store/task-execution-permission.js";

@@ -1,5 +1,5 @@
 import { workOrder } from "../../store/work-order.js";
-import { captureOrigin, freezeBrief } from "./task-brief.js";
+import { captureOrigin, freezeBrief } from "../botdata/task-brief.js";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { resolve } from "node:path";
@@ -8,7 +8,7 @@ import type { FeatureHost } from "../../core/feature.js";
 import { HostError } from "../../core/shared.js";
 import { isolatedOrderOwner } from "../../store/work-order-identity.js";
 import { taskExecutionPermission, taskExecutionNetworkAccess } from "../../store/task-execution-permission.js";
-import { botsEnabled } from "./data.js";
+import { botsEnabled } from "../botdata/data.js";
 import { assignmentFingerprint as hash } from "./assignment.js";
 import { releaseCheckout, executeGit, executeRelease, snapshot, type OperationState } from "./release-operations.js";
 

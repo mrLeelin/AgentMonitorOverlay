@@ -10,7 +10,7 @@ import { TASK_LESSON_MAX, TASK_TEST_SCOPES } from "@amo-studio/protocol";
 export function orchestrationTools({ service, caller, ownTask }: ToolContext): AmoTool[] {
   const taskId = caller && service.store.getSession(caller.sessionId)?.taskId;
   const managed = taskId ? workOrder(service.store, taskId) : undefined;
-  const shared = !!service.unity && !!managed && managed.sharedCheckout;
+  const shared = service.modules.unity && !!managed && managed.sharedCheckout;
   const editor = !!caller && verificationGuides(service.store, caller.sessionId).some(([, g]) => g.legacyReceipts);
   return [
     { name: "task_command_recovery", title: "登记命令恢复复查", description: "Current lead only. When a direct worker is blocked by Codex process startup, register its reason before ending the turn. A later successful Codex command in that workspace notifies you once. New human instructions to either task cancel the watch. Omit reason to cancel.", readOnly: false, autoApprove: true, inputSchema: { taskId: z.string(), reason: z.string().trim().min(1).max(500).optional() }, run: args => write(caller, c => service.orchestration.commandRecovery(c.sessionId, String(args.taskId), args.reason as string | undefined)) },

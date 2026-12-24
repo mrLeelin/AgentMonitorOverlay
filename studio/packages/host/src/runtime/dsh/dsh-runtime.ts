@@ -1493,7 +1493,7 @@ export abstract class DshRuntime extends RuntimeBase implements SessionRuntimeAp
    * logs, so every DSH turn had none): read once from each session's log, matched to its turns by start time. One
    * session at a time, `gapMs` apart, so a Host just started is not held up. No model is called.
    */
-  async backfillStats(gapMs = 200): Promise<number> {
+  async backfillStats(gapMs = 200, stopping?: () => boolean): Promise<number> {
     const home = join(this.options.dir, "home");
     let filled = 0;
     for (const s of this.store.listSessions()) {
@@ -1501,6 +1501,7 @@ export abstract class DshRuntime extends RuntimeBase implements SessionRuntimeAp
       const missing = this.store.findItems(s.id, "turn").filter((t) => t.type === "turn" && t.state !== "running" && !t.decode);
       if (!missing.length) continue;
       await new Promise((r) => setTimeout(r, gapMs));
+      if (stopping?.()) break;
       try {
         const text = dshLogText(home, s.runtimeRef);
         if (text === null) continue;

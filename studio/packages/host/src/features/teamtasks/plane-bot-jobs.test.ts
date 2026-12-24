@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { DEFAULT_BOT_PREFERENCES, gorillaBoardSource, gorillaCardUrl, type ModelProfile, type PlaneBotExecutionChoice } from "@amo-studio/protocol";
 import { removeTempDir, startFakeAppServer } from "@amo-studio/testkit";
 import { afterEach, expect, it, vi } from "vitest";
-import * as gitReview from "../gitreview/git.js";
+import * as gitReview from "../repository/git.js";
 import { CodexRuntime } from "../../host-runtimes.js";
 import { queueMessagePurpose, startTurnPurpose } from "../../runtime/message-purpose.js";
 import { HostError } from "../../core/shared.js";

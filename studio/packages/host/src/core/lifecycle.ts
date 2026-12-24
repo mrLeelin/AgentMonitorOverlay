@@ -1,10 +1,36 @@
+/** Publish completion before notifying listeners. Stop callbacks can synchronously request the same shutdown. */
+export class StopOnce {
+  private completion?: Promise<void>;
+  get started() { return !!this.completion; }
+
+  run(stop: () => Promise<void>): Promise<void> {
+    if (!this.completion) {
+      let finish!: (pending: Promise<void>) => void;
+      let reject!: (reason: unknown) => void;
+      this.completion = new Promise<void>((resolve, fail) => { finish = resolve; reject = fail; });
+      try { finish(stop()); } catch (error) { reject(error); }
+    }
+    return this.completion;
+  }
+}
+
+/** Later releases run even when an earlier one failed. A second failure must not hide the first. */
+export async function stopInOrder(...steps: Array<() => void | Promise<void>>): Promise<void> {
+  const errors: unknown[] = [];
+  for (const step of steps) {
+    try { const result = step(); if (result) await result; } catch (error) { errors.push(error); }
+  }
+  if (errors.length === 1) throw errors[0];
+  if (errors.length) throw new AggregateError(errors, "关闭时有多项清理未完成。");
+}
+
 /** A running Host owns its observers and background work. Quiesce every producer before waiting for pending writes. */
 export class HostLifecycle {
   private readonly cleanup: Array<() => void | Promise<void>> = [];
   private readonly started = new Set<string>();
-  private closing?: Promise<void>;
+  private readonly closing = new StopOnce();
 
-  get stopped() { return !!this.closing; }
+  get stopped() { return this.closing.started; }
 
   onStop(stop: () => void | Promise<void>): void {
     if (this.stopped) throw new Error("Host 正在关闭，不能再注册服务。");
@@ -20,19 +46,11 @@ export class HostLifecycle {
   }
 
   stop(): Promise<void> {
-    if (this.closing) return this.closing;
-    // Save the promise before running callbacks. A synchronous stop can itself emit a shutdown request.
-    let resolve!: () => void;
-    let reject!: (error: unknown) => void;
-    const promise = new Promise<void>((done, fail) => { resolve = done; reject = fail; });
-    this.closing = promise;
-    const pending = this.cleanup.splice(0).reverse().map(async stop => { await stop(); });
-    void Promise.allSettled(pending).then(results => {
-      const errors = results.flatMap(r => r.status === "rejected" ? [r.reason] : []);
-      if (errors.length) reject(new AggregateError(errors, "Host 模块停止时发生错误。"));
-      else resolve();
+    return this.closing.run(async () => {
+      const pending = this.cleanup.splice(0).reverse().map(async stop => { await stop(); });
+      const errors = (await Promise.allSettled(pending)).flatMap(r => r.status === "rejected" ? [r.reason] : []);
+      if (errors.length) throw new AggregateError(errors, "Host 模块停止时发生错误。");
     });
-    return promise;
   }
 }
 

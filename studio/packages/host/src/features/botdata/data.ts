@@ -4,7 +4,7 @@ import { TASK_EXECUTOR_PREFIX } from "../../store/kv-keys.js";
 import { isManagedPeer, taskExecutionPermission } from "../../store/task-execution-permission.js";
 import { HostError } from "../../core/shared.js";
 import { botPermissionOptions, dispatchPermissionId } from "../../runtime/permissions.js";
-import { replaceWorktreeInstructions, sessionWorktreeInstructions, PLAIN_SPARSE_RULE, SPARSE_RULE } from "../worktrees/registry.js";
+import { replaceWorktreeInstructions, sessionWorktreeInstructions, PLAIN_SPARSE_RULE, SPARSE_RULE } from "../checkout/registry.js";
 import { projectNoteText, readBotFiles } from "./files.js";
 import { lessonConflicts } from "./lessons.js";
 

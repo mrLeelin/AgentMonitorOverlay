@@ -306,7 +306,7 @@
 | 方向 | 先看这里 |
 |---|---|
 | 机器人委托与重试 | `packages/protocol/src/bot-work.ts`、`packages/host/src/features/bots/work.ts`、同目录 `service.ts`、`packages/host/src/features/tasks/service.ts` |
-| 交办、工位与经验 | `packages/ui/src/bots/` 下的 `AssignWork.tsx`、`BotWork.tsx`、`WorkThread.tsx`、`LabPanel.tsx`、`TeamDashboard.tsx`、`BotLessons.tsx` 和 `packages/host/src/features/bots/lessons.ts` |
+| 交办、工位与经验 | `packages/ui/src/bots/` 下的 `AssignWork.tsx`、`BotWork.tsx`、`WorkThread.tsx`、`LabPanel.tsx`、`TeamDashboard.tsx`、`BotLessons.tsx` 和 `packages/host/src/features/botdata/lessons.ts` |
 | 附件与项目文件 | `packages/host/src/features/attachments/service.ts`、`packages/host/src/features/files/service.ts` |
 | 画布讨论 | `packages/ui/src/canvas/CanvasPage.tsx`、`TopicSessionChat.tsx`、`packages/host/src/features/canvasreview/service.ts`、`e2e/studio/review-canvas.spec.ts` |
 | Reviewer 与 Git | `packages/reviewer/src/`、`packages/ui/src/gitreview/`、`packages/host/src/features/gitreview/` 及 `packages/host/src/features/review/service.ts` |

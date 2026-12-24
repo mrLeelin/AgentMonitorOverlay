@@ -17,7 +17,7 @@ import { isOrderWorker } from "../../store/work-order-identity.js";
 import { activeRootOrder, transferRootOrder, workOrder } from "../../store/work-order.js";
 import { CODEX_PROMOTED_THREAD_PREFIX } from "../../store/kv-keys.js";
 import { newId } from "../../store/store.js";
-import { botsEnabled, isBotTask, taskExecutor } from "../bots/data.js";
+import { botsEnabled, isBotTask, taskExecutor } from "../botdata/data.js";
 import { appointmentInput, controlInput } from "./input.js";
 import { LegacyLeadTrees } from "./legacy.js";
 import { HolderSwitches } from "./holder.js";
@@ -27,7 +27,7 @@ import { taskOwnership } from "../../store/task-ownership.js";
 import { workspaceBotRefusal } from "../../store/workspace-bots.js";
 import { findOverlappingPaths, normalizeOwnedPaths } from "../taskplans/ownership.js";
 import type { LeadPromotionRecord, LocalPromotion } from "../tasks/lead-promotion.js";
-import { resolveProjectBranch, switchProjectBranch } from "../sessions/fork-worktree.js";
+import { resolveProjectBranch, switchProjectBranch } from "../checkout/fork-worktree.js";
 
 const git = promisify(execFile);
 const deliveryId = () => newId("lead-input");

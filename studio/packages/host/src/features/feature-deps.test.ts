@@ -1,7 +1,9 @@
 import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
+import { createSourceFile, forEachChild, ScriptTarget, type Node } from "typescript";
+import { moduleReference } from "../host-imports.test-support.js";
 import { describe, expect, it } from "vitest";
-import { SRC, FEATURES, sources, files, text, facts, rel, folderOf, isApi, featureProgram, reachingFeatures, actualGraph, cycles } from "./feature-graph.test-support.js";
+import { SRC, FEATURES, sources, files, text, facts, rel, folderOf, isApi, featureProgram, reachingFeatures, actualGraph, combinedGraph, cycles } from "./feature-graph.test-support.js";
 
 // Which features use which (plans/host-structure.md 8c, 2026-11-06). A feature names the others it uses in its class,
 // `class DutyFeature extends Feature<"sessions" | "tasks">`, and only those are on its `this.f` (core/feature.ts); a
@@ -10,7 +12,7 @@ import { SRC, FEATURES, sources, files, text, facts, rel, folderOf, isApi, featu
 //   - an edge not in GRAPH below fails, and so does one in GRAPH that is gone (take it out);
 //   - every cycle between features fails, including one made entirely of declared edges.
 // Not counted: routes.ts and mcp.ts (the API, handed the whole Host), tests, `import type`, and imports of a file that
-// reaches no feature itself (gitreview/git.ts: plain helpers that happen to live in a folder).
+// reaches no feature itself (repository/git.ts: plain helpers that happen to live in a folder).
 
 const HOW = "（依赖图：src/features/feature-deps.test.ts；为什么、怎么拆：plans/host-structure.md 的 8c）";
 
@@ -73,11 +75,44 @@ describe("feature dependencies", () => {
     expect(edges, `功能模块形成循环依赖。共用判断下沉到 core/，跨模块操作在 Host 装配处连接${HOW}`).toEqual([]);
   });
 
+  it("also keeps whole directories acyclic including helpers, API entries, types and literal dynamic imports", () => {
+    const reasons: [string, string, string][] = [];
+    for (const file of files) {
+      const from = folderOf(file);
+      if (!from) continue;
+      const tree = createSourceFile(file, text.get(file)!, ScriptTarget.Latest);
+      const visit = (node: Node) => {
+        const spec = moduleReference(node)?.specifier.text;
+        if (spec?.startsWith(".")) {
+          const to = folderOf(resolve(dirname(file), spec));
+          if (to && to !== from) {
+            reasons.push([from, to, rel(file) + " → " + spec]);
+          }
+        }
+        forEachChild(node, visit);
+      };
+      visit(tree);
+    }
+    const loops = cycles(combinedGraph(graph, reasons));
+    for (const [from, targets] of graph) for (const [to, evidence] of targets) reasons.push([from, to, from + " → " + to + " / " + evidence.join(", ")]);
+    expect(reasons.filter(([from, to]) => loops.some(g => g.includes(from) && g.includes(to))).map(row => row[2]),
+      "目录出现循环。请将共同使用的代码放到不依赖调用方的模块。" + HOW).toEqual([]);
+  });
+
+  it("rejects a service call returning through a helper even though neither graph alone contains a cycle", () => {
+    const services = new Map([["bots", new Map([["sessions", ["Feature"]]])]]);
+    const helper = [["sessions", "bots", "data.ts"]] as const;
+    expect(cycles(combinedGraph(services, []))).toEqual([]);
+    expect(cycles(combinedGraph(new Map(), helper))).toEqual([]);
+    expect(cycles(combinedGraph(services, helper))).toEqual([["bots", "sessions"]]);
+  });
+
   it("checks side effects, mixed imports, re-exports and literal dynamic imports", () => {
     const testFile = join(FEATURES, "tasks", "imports.fixture.ts");
     const inspectImports = featureProgram([], new Map([[testFile, [
       "import './start.js';",
       "import type { A } from './types.js';",
+      "export type { A } from './erased.js';",
       "import { type B } from './interfaces.js';",
       "export { type C } from './models.js';",
       "import D, { type E } from './default.js';",
@@ -89,7 +124,7 @@ describe("feature dependencies", () => {
       "// import './example.js';",
       "const sample = \"import('./example.js')\";",
     ].join("\n")]]));
-    expect(inspectImports(testFile).imports).toEqual(["./start.js", "./default.js", "./worker.js", "./all.js", "./late.js", "./helper.js"]);
+    expect(inspectImports(testFile).imports).toEqual(["./start.js", "./interfaces.js", "./models.js", "./default.js", "./worker.js", "./all.js", "./late.js", "./helper.js"]);
   });
 
   it("resolves renamed, forwarded, inline and borrowed host types in the caller's own folder", () => {

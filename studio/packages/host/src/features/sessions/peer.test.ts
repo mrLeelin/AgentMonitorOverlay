@@ -12,7 +12,7 @@ import { CodexRuntime } from "../../host-runtimes.js";
 import { CodexRpcClient } from "../../runtime/codex/rpc-client.js";
 import { FakeServers } from "../../runtime/codex/fake-servers.test-support.js";
 import { McpIdentities } from "../../mcp/identity.js";
-import { saveTaskExecutor, taskExecutor } from "../bots/data.js";
+import { saveTaskExecutor, taskExecutor } from "../botdata/data.js";
 import { roleCard, roleCardFor } from "../guide/role.js";
 import { HostService } from "../../service.js";
 import { enableLeadTree } from "../../store/lead-tree.js";
@@ -21,7 +21,7 @@ import { registerPlaneSharedUnity } from "../../store/plane-bot.js";
 import { Store } from "../../store/store.js";
 import { isManagedPeer, setTaskExecutionPermission } from "../../store/task-execution-permission.js";
 import { SESSION_WORKTREE_SWITCH_PREFIX } from "../../store/kv-keys.js";
-import { recordedWorktrees, sessionWorktreeInstructions } from "../worktrees/registry.js";
+import { recordedWorktrees, sessionWorktreeInstructions } from "../checkout/registry.js";
 import { peerPermission } from "../../runtime/permissions.js";
 
 // 开会话 (session_start, 2026-10-22): a session starts another main session in its own task, at once; with report, the

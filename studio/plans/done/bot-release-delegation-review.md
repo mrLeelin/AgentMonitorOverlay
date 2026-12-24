@@ -80,7 +80,7 @@
 | 15 | `packages/host/src/store/store.test.ts` | 旧库夹具重放第 63 次迁移时报 effort 列重复。核对回退夹具与真实旧库结构，保留已发布迁移 |
 | 2 | `packages/host/src/features/taskplans/lead-tree.test.ts` 第 69、183 行 | 实际返回多出 permissionLocked 为 true。先复核权限契约，保留锁定保护 |
 | 1 | `docs/tutorial/ch06-canvas.md` 第 39 行 | 教程仍引用「开子会话…」，应与现有界面入口一致 |
-| 1 | `packages/host/src/features/sessions/fork-worktree.test.ts` 第 113 行 | 隔离环境克隆 Game/[Lib] 时报 transport 'file' not allowed。检查第 132 行测试环境变量如何传到子进程，不放宽全局 Git 策略 |
+| 1 | `packages/host/src/features/checkout/fork-worktree.test.ts` 第 113 行 | 隔离环境克隆 Game/[Lib] 时报 transport 'file' not allowed。检查第 132 行测试环境变量如何传到子进程，不放宽全局 Git 策略 |
 
 ### 发版机器人自身的问题
 

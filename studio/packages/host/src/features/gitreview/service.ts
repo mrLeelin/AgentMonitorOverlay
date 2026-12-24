@@ -4,7 +4,7 @@ import { HostError } from "../../core/shared.js";
 import type { SendMode } from "../../runtime/runtime.js";
 import { LocalGitReview } from "./local.js";
 import { rehearse } from "./rehearsal.js";
-import { readSessionChanges } from "./session-changes.js";
+import { readSessionChanges } from "../repository/session-changes.js";
 
 /** Task rehearsal, recorded session changes and returning drafts need the Studio session service. */
 export class GitReviewFeature extends LocalGitReview {

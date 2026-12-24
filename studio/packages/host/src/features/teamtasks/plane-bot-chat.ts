@@ -5,7 +5,7 @@ import { HostError } from "../../core/shared.js";
 import { PLANE_BOT_FEEDBACK_TOOL, PLANE_BOT_ORDERS_TOOL } from "../../mcp/names.js";
 import { writeAsync, type AmoTool, type McpCaller } from "../../mcp/tool-kit.js";
 import { personsMessage } from "../../runtime/items.js";
-import { assertBotTaskEnabled, isBotHome } from "../bots/data.js";
+import { assertBotTaskEnabled, isBotHome } from "../botdata/data.js";
 
 export function planeBotChatTools(service: FeatureHost<"bots" | "teamTasks">, caller: McpCaller | null): AmoTool[] {
   const plane = service.teamTasks.planeBots;

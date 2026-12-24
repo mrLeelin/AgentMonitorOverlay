@@ -121,7 +121,7 @@
 - **重试接单**：分析失败、被中止或计划为空时，换一个新的分析请求；分析请求没建成的，沿用原来的请求编号。这两种情况都会重新分析，所以基准提交改记为当时的 HEAD，worker 才会从 Bot 看到的代码开工；已批准的单子保留原基准。读提交要等 git，所以写入带条件，连点两次只开一次分析。
 - **查询接口**：多返回 `workspaceId`，放弃后预填项目用；在「计划待确认」时再返回 `plan`、`planHash`、`baseCommit` 和 `behind`。`behind` 是基准之后项目新增的提交数（`git rev-list --count <基准>..HEAD`）。
 - **worker 从基准提交开出**：
-  - `createForkWorktree`（`packages/host/src/features/sessions/fork-worktree.ts:38`）加一个可选的提交参数；
+  - `createForkWorktree`（`packages/host/src/features/checkout/fork-worktree.ts:38`）加一个可选的提交参数；
   - `packages/host/src/features/tasks/service.ts` 建任务时的 `worktree` 选项加 `commit`；
   - `bots/service.ts` 的 `worker()` 把它传下去，「重试执行」时复用已建任务的那条路径也要传。
 - **分析提示词**（`plane-bot-jobs.ts` 的 `intake()`）要求 Bot 写明：结论、拟改范围、完成标准、验证方法、需要确认的缺失信息。

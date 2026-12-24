@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { assertPlayModeEntry, assertPlayModeScope, pendingRunNotice } from "./delivery.js";
+import { assertPlayModeEntry, assertPlayModeScope, pendingRunNotice } from "./playmode.js";
 
 it("accepts no entry for a plain delivery and a qualified entry for a shared candidate only", () => {
   const entry = "Client.Tests.Verify";

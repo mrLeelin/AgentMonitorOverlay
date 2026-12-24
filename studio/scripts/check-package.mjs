@@ -10,6 +10,7 @@
 // like an import) is in check-package.allow.json, per file of the program folder; anything else missing fails.
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { builtinModules } from "node:module";
+import { checkHostModules } from "./host-module-files.mjs";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -119,6 +120,7 @@ export function missingImports(folder) {
       }
       if (/^(?:packages|node_modules\/@amo-studio)\/[^/]+\/package\.json$/.test(file)) {
         const manifest = JSON.parse(readFileSync(p, "utf8"));
+        if (file.endsWith("/host/package.json")) checkHostModules(dirname(p), manifest);
         if (["dependencies", "devDependencies", "optionalDependencies", "peerDependencies"].some(key => Object.hasOwn(manifest[key] ?? {}, "@amo-studio/testkit"))) {
           throw new Error(`程序包清单引用了测试工具：${file}`);
         }

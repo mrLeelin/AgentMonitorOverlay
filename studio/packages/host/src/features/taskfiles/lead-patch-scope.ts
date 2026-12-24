@@ -10,7 +10,7 @@ import { currentMessagePurpose, keepsAcceptance } from "../../runtime/message-pu
 import { orderDirectory, workOrder } from "../../store/work-order.js";
 import { writableExecutionTaskIds } from "../../store/task-execution-permission.js";
 import { BotLeadStore, grantedLeadSessions, manualLeadPermission } from "../../store/bot-leads.js";
-import { worktreePathKey } from "../worktrees/registry.js";
+import { worktreePathKey } from "../checkout/registry.js";
 import { patchHash } from "./lead-patch-file.js";
 
 export type LeadPatchHost = FeatureHost<"tasks" | "taskPlans" | "bots" | "botLeads" | "orchestration" | "worktrees">;

@@ -9,9 +9,9 @@ import { underIncludingArchived } from "../../store/lead-tree.js";
 import { ORDER_CHAT_INSTRUCTION, inOrderWorktree, orderWorkerSession, isolatedOrderOwner } from "../../store/work-order-identity.js";
 import { planeWorktreeRetentionDays } from "../../store/retention.js";
 import { assertPlaneManagedBase, planeGitHead, planeManagedScope, planeProjectPathBlocked, registerPlaneSharedTree, registerPlaneSharedUnity, usesPlaneLeadTree, usesPlaneSharedCheckout, usesPlaneSharedUnity, type PlaneManagedScope } from "../../store/plane-bot.js";
-import { git, parseNameStatus } from "../gitreview/git.js";
+import { git, parseNameStatus } from "../repository/git.js";
 import { GORILLA_SUMMARY_LIMIT, type GorillaCardDetail } from "../gorilla/board.js";
-import { forkGitOptions, resolveLocalBranch, resolveProjectBranch, switchProjectBranch } from "../sessions/fork-worktree.js";
+import { forkGitOptions, resolveLocalBranch, resolveProjectBranch, switchProjectBranch } from "../checkout/fork-worktree.js";
 import { approvedPlanReference, type TeamBoardHost } from "./board.js";
 import { botUnityInstruction, BOT_UNITY_SUBMISSION, SHARED_UNITY_INSTRUCTION, UNITY_REWORK_INSTRUCTION } from "../../guidance/unity.js";
 import { TEST_REVIEW_GUIDANCE } from "../../core/test-isolation.js";
@@ -21,11 +21,11 @@ import { originalItemFacts, originalItemIndex } from "./dispatch-facts.js";
 import type { PlaneBotFeedback } from "./plane-bot-feedback.js";
 import type { PlaneOriginalReview, PlaneOriginalReviewAction, PlaneUnityBotReport, PlaneUnityBuildTarget, PlaneUnityReviewInput, PlaneUnityRun, TaskAcceptanceCheck } from "@amo-studio/protocol";
 import { PlaneOriginalReviews } from "./plane-original-review.js";
-import { reviewRoot } from "../gitreview/review-repository.js";
+import { reviewRoot } from "../repository/review-repository.js";
 
 import { PlaneOriginalSelfTest } from "./plane-original-self-test.js";
-import type { OrderReviews, OrderVerification, TaskVerificationInput, UnityCandidate } from "../unity/order-contract.js";
-import { resolveUnityLayout } from "../unity/layout.js";
+import type { OrderReviews, OrderVerification, TaskVerificationInput, UnityCandidate } from "../verification/order-contract.js";
+import { resolveUnityLayout } from "../unityproject/unity-layout.js";
 import { planeTicketChatId, planeTicketChatJobId } from "@amo-studio/protocol";
 
 type JobRow = {

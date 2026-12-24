@@ -14,7 +14,7 @@ import { bindLeadFixture } from "../botleads/lead.test-support.js";
 import { roleCard } from "../guide/role.js";
 import { guideText, WORKFLOW_READING_GUIDE } from "../guide/guide.js";
 import { queueMessagePurpose } from "../../runtime/message-purpose.js";
-import { saveTaskExecutor } from "../bots/data.js";
+import { saveTaskExecutor } from "../botdata/data.js";
 import { setTaskExecutionPermission } from "../../store/task-execution-permission.js";
 import { setTaskOwnership } from "../../store/task-ownership.js";
 import { requiredDeliveryTools } from "../../runtime/delivery-tools.js";

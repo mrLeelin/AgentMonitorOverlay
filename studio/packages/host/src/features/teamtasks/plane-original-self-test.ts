@@ -6,7 +6,7 @@ import { stripVTControlCharacters } from "node:util";
 import { inTurn, type PlaneReviewCheckCommand, type PlaneReviewEvidence, type PlaneReviewSelfTest, type Session, type TaskResult } from "@amo-studio/protocol";
 import type { FeatureHost } from "../../core/feature.js";
 import { registerIsolatedOrderTask } from "../../store/work-order-identity.js";
-import { reviewGit, reviewRef, reviewRoot, withinReviewPath } from "../gitreview/review-repository.js";
+import { reviewGit, reviewRef, reviewRoot, withinReviewPath } from "../repository/review-repository.js";
 import { cloneReviewCandidate } from "./plane-original-review-git.js";
 
 export type SelfTestInput = { taskId: string; botId: string; workspaceId: string; path: string; commit: string; result: TaskResult; plan: string };

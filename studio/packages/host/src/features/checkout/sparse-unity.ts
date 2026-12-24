@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { relative, sep } from "node:path";
 import { HostError } from "../../core/shared.js";
 import type { Store } from "../../store/store.js";
-import { markerDirectories, markerGlob } from "../unity/project.js";
+import { markerDirectories, markerGlob } from "../unityproject/unity-project.js";
 import { recordedWorktrees, worktreePathKey } from "./registry.js";
 
 export const SPARSE_UNITY_REASON = "稀疏开发树禁止检出整个 Unity 工程、整个 Assets、关闭稀疏检出或启动 Unity。请只取需要的文件或子目录，编译和测试走共享 Unity 验收。";

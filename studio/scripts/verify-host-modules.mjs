@@ -1,0 +1,153 @@
+// Exercise the real Node loader in a new process per selection. Never open an existing Host or user database.
+// After npm run build: node scripts/verify-host-modules.mjs [path to a packed Studio folder]
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { EventEmitter } from "node:events";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { registerHooks } from "node:module";
+import { tmpdir } from "node:os";
+import { join, relative, resolve, sep } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { studio } from "./amo-tools.mjs";
+import { checkHostModules, hostSelection } from "./host-module-files.mjs";
+import { builtinEntries, moduleIds } from "../packages/host/src/module-distribution.ts";
+
+const packed = process.argv[2] && process.argv[2] !== "--source";
+const base = packed ? resolve(process.argv[2], "resources/app") : studio;
+const root = join(base, "packages/host");
+const dist = join(root, "dist");
+const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
+if (packed) checkHostModules(root, pkg);
+const shipped = pkg.amoHostModules ?? hostSelection();
+const script = fileURLToPath(import.meta.url);
+
+// Exercise the real tool list in the isolated Host. No tool runs and no model or editor is started.
+function checkTools(service, temp, selected, amoToolsFor) {
+  const path = join(temp, "workspace");
+  for (const folder of ["Assets", "Packages", "ProjectSettings"]) mkdirSync(join(path, folder), { recursive: true });
+  writeFileSync(join(path, "ProjectSettings", "ProjectVersion.txt"), "m_EditorVersion: 2022.3.0f1");
+  writeFileSync(join(path, "Packages", "manifest.json"), "{}");
+  const workspace = service.store.addWorkspace({ name: "test", path });
+  const task = service.store.createTask({ workspaceId: workspace.id, title: "test" });
+  const session = service.store.createSession({
+    taskId: task.id, topicId: null, parentId: null, kind: "main", workspaceId: workspace.id, profileId: "test",
+    runtime: "codex", runtimeRef: null, writer: "workbench", title: "test", status: "idle", options: { permission: "workspace-write" },
+  });
+  const caller = { sessionId: session.id };
+  const names = (who, bot = false) => amoToolsFor(service, who, bot).map(tool => tool.name);
+  const optional = tools => tools.filter(name => /^(team_|gorilla_|unity_)/.test(name)).sort();
+  const chat = selected.teamPlatform ? ["gorilla_people_find", "gorilla_dm_send", "gorilla_group_members",
+    "gorilla_group_watch", "gorilla_group_inbox", "gorilla_group_send"] : [];
+  const editor = selected.unity ? ["unity_editor_slot"] : [];
+  if (selected.unity && process.platform === "win32") editor.push("team_unity_verification");
+  for (const enabled of selected.teamPlatform ? [true, false] : [false]) {
+    if (selected.teamPlatform && !enabled) service.config.updateSettings({ teamTasksEnabled: false });
+    const platform = enabled ? [...chat, "team_task_get"] : chat;
+    const ordinary = names(caller);
+    const anonymous = names(null);
+    assert.ok(ordinary.includes("session_start"));
+    assert.ok(anonymous.length > 0);
+    assert.deepEqual(optional(ordinary), [...platform, ...editor].sort());
+    assert.deepEqual(optional(anonymous), [...platform].sort());
+    assert.deepEqual(optional(names(null, true)), enabled ? ["team_bot_feedback", "team_bot_orders"] : []);
+  }
+}
+
+if (!process.argv[3]) {
+  const requests = [{}];
+  for (const unity of [false, true]) for (const teamPlatform of [false, true]) {
+    if (unity && !shipped.unity || teamPlatform && !shipped.teamPlatform) continue;
+    requests.push({ unity, teamPlatform });
+  }
+  for (const id of moduleIds) if (!shipped[id]) requests.push({ [id]: true });
+  for (const request of requests) {
+    execFileSync(process.execPath, [script, process.argv[2] || "--source", JSON.stringify(request)], {
+      windowsHide: true, stdio: "inherit", timeout: 45_000,
+    });
+  }
+} else {
+  const request = JSON.parse(process.argv[3]);
+  assert.ok(request && Object.keys(request).every(id => moduleIds.includes(id) && typeof request[id] === "boolean"));
+  const selected = { ...shipped, ...request };
+  const seen = new Set();
+  const hook = registerHooks({
+    load(url, context, next) {
+      if (url.startsWith("file:")) {
+        const file = fileURLToPath(url);
+        if (file.startsWith(dist + sep)) {
+          const path = relative(dist, file).split(sep).join("/");
+          if (!packed && /\.[cm]?js$/.test(path)) {
+            const source = join(root, "src", path.replace(/\.([cm]?)js$/, ".$1ts"));
+            assert.ok(existsSync(source) || existsSync(source + "x"), "加载了已无源码的旧编译文件 " + path);
+          }
+          seen.add(path);
+        }
+        if (packed && file.includes(sep + "node_modules" + sep)) assert.ok(file.startsWith(base + sep), "包外依赖 " + file);
+      }
+      return next(url, context);
+    },
+  });
+  const load = path => import(pathToFileURL(join(dist, path)).href);
+  const optional = () => [...seen].filter(file => file.startsWith("modules/") || /^features\/(teamtasks|gorilla|unity)\//.test(file));
+  const { startHost, StaticCredentialReader, hostPaths } = await load("index.js");
+  const { amoToolsFor } = await load("mcp/tools.js");
+  const { installedFeatures } = await load("features/index.js");
+  assert.deepEqual(optional(), [], "导入 Host 就加载了可选实现");
+  const temp = mkdtempSync(join(tmpdir(), "amo-module-smoke-"));
+  const dataDir = join(temp, "data");
+  const servers = Object.assign(new EventEmitter(), { ensure: () => assert.fail("不能启动真实模型") });
+  const start = () => startHost({
+    ...request, dataDir, port: 0, profiles: [], credentials: new StaticCredentialReader({}), servers,
+    localClaudeHome: join(temp, "claude"), claudeConfigFile: join(temp, "claude.json"), claudeAccountsDir: join(temp, "accounts"),
+    codexEnv: { CODEX_HOME: join(temp, "codex") },
+  });
+  let host;
+  try {
+    if (moduleIds.some(id => request[id] && !shipped[id])) {
+      await assert.rejects(start, /未包含 Host 模块/);
+      assert.equal(existsSync(dataDir), false);
+      assert.deepEqual(optional(), []);
+      console.log(JSON.stringify({ rejected: request }));
+    } else {
+      host = await start();
+      const { service } = host;
+      const get = async (path, status = 200) => {
+        const response = await fetch(host.info.url + path, { headers: { authorization: "Bearer " + host.token, connection: "close" } });
+        const body = await response.json();
+        assert.equal(response.status, status, path + " HTTP " + response.status + " " + (body.error?.message ?? ""));
+        return body;
+      };
+      const settings = await get("/api/settings");
+      assert.deepEqual(settings.modules, selected);
+      assert.equal("planeWorktreeRetentionDays" in settings, selected.teamPlatform);
+      assert.equal("unityFrameRetentionDays" in settings, selected.unity);
+      await get("/api/state");
+      if (selected.teamPlatform) service.config.updateSettings({ teamTasksEnabled: true });
+      await get("/api/team-board/reply-settings", selected.teamPlatform ? 200 : 404);
+      await get("/api/gorilla/chat/attention", selected.teamPlatform ? 200 : 404);
+      const names = installedFeatures(service).map(feature => feature.name);
+      checkTools(service, temp, selected, amoToolsFor);
+      assert.equal(!!service.unity, selected.unity);
+      assert.equal(!!service.unity?.orders, selected.teamPlatform && selected.unity);
+      assert.deepEqual(service.tasks.resourceQueues.map(q => q.provider), selected.unity ? ["unity-editor"] : []);
+      await host.shutdown();
+      assert.equal(existsSync(hostPaths(dataDir).lock), false);
+      assert.equal(existsSync(hostPaths(dataDir).info), false);
+      const counts = {};
+      for (const id of moduleIds) {
+        const { entry, features } = builtinEntries[id];
+        assert.equal(seen.has(entry.slice(2)), selected[id], entry);
+        for (const name of features) {
+          counts[name] = optional().filter(file => file.startsWith("features/" + name + "/")).length;
+          assert.equal(counts[name] > 0, selected[id], name + " 加载");
+          assert.equal(names.includes(name), selected[id], name + " 登记");
+        }
+      }
+      console.log(JSON.stringify({ request, selected, loadedFiles: counts, entries: names.length }));
+    }
+  } finally {
+    await host?.shutdown();
+    hook.deregister();
+    rmSync(temp, { recursive: true, force: true, maxRetries: 3 });
+  }
+}

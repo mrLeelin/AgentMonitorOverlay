@@ -8,14 +8,14 @@ import { Store } from "../../store/store.js";
 import { UNITY_FRAME_RETENTION_KEY } from "../../store/retention.js";
 import { SharedUnityReviews, type UnityReviewRun } from "./shared-review.js";
 import { reclaimUnityArchives } from "./shared-retention.js";
-import { git } from "../gitreview/git.js";
-import { readyToRemove } from "../taskplans/worktrees.js";
+import { git } from "../repository/git.js";
+import { readyToRemove } from "../checkout/snapshot.js";
 import { HostService } from "../../service.js";
 import { FakeServers } from "../../runtime/codex/fake-servers.test-support.js";
 import { CodexRuntime } from "../../host-runtimes.js";
 
-vi.mock("../gitreview/git.js", { spy: true });
-vi.mock("../taskplans/worktrees.js", { spy: true });
+vi.mock("../repository/git.js", { spy: true });
+vi.mock("../checkout/snapshot.js", { spy: true });
 
 const day = 86_400_000;
 const roots: { path: string; store: Store }[] = [];

@@ -5,8 +5,8 @@ import { basename, dirname, join } from "node:path";
 import { removeTempDir } from "@amo-studio/testkit";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { Store } from "../../store/store.js";
-import { createForkWorktree } from "../sessions/fork-worktree.js";
-import { removeWorktreeDirectory } from "../sessions/refs-worktree.js";
+import { createForkWorktree } from "../checkout/fork-worktree.js";
+import { removeWorktreeDirectory } from "../checkout/refs-worktree.js";
 import { TaskPlanWorktrees } from "./worktrees.js";
 
 const { getVolume } = vi.hoisted(() => ({ getVolume: vi.fn() }));

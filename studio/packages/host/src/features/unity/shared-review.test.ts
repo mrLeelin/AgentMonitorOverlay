@@ -7,10 +7,10 @@ import { REVIEW_RUNS_KEY } from "../../store/review-checkouts.js";
 import { UnityVerification } from "./task-review.js";
 import { Store } from "../../store/store.js";
 import { TaskPlanWorktrees } from "../taskplans/worktrees.js";
-import { reviewBranch, reviewGit, reviewRef } from "../gitreview/review-repository.js";
+import { reviewBranch, reviewGit, reviewRef } from "../repository/review-repository.js";
 import { prepareReviewCommit } from "../teamtasks/plane-original-review-git.js";
 import { sourceUnityBuildTarget } from "./build-target.js";
-import { resolveUnityLayout } from "./layout.js";
+import { resolveUnityLayout } from "../unityproject/unity-layout.js";
 import { readyLog, type UnityLaunch, type UnityProcessState } from "./shared-process.js";
 import { SharedUnityReviews, lockEditor, unityEditorCandidates } from "./shared-review.js";
 

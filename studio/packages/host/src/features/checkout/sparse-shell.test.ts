@@ -7,7 +7,7 @@ import { removeTempDir } from "@amo-studio/testkit";
 import { Store } from "../../store/store.js";
 import { rememberDirectWorktree } from "./registry.js";
 import { guardSparsePaths, sparseCommandProblem, unityRoots } from "./sparse-unity.js";
-import { unityRoots as localEditorRoots } from "../unity/project.js";
+import { unityRoots as localEditorRoots } from "../unityproject/unity-project.js";
 import { codexAgentShell, guardAgentShell } from "../../host-runtimes.js";
 
 it("blocks whole Unity directories before checkout and guards the sparse shell without changing Host PATH", async () => {

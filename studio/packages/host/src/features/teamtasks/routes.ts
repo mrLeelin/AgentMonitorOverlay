@@ -46,7 +46,7 @@ export function teamTasksRoutes(service: HostService): Route[] {
     route("POST /api/team-board/local/:id/bot/retry", ({ params }) => bots.retry(params.id)),
     route("POST /api/team-board/local/:id/bot/check", ({ params, body }) => bots.check(params.id, obj(body).resultId)),
     route("POST /api/team-board/local/:id/bot/original-review", ({ params, body }) => bots.originalReview(params.id, obj(body) as PlaneOriginalReviewAction)),
-    ...(service.unity ? unityRoutes(service) : []),
+    ...(service.modules.unity ? unityRoutes(service) : []),
     route("GET /api/team-board/local/:id/bot/review-files/:resultId", ({ params, query }) => bots.reviewFiles(params.id, params.resultId, query.get("workspace"))),
     route("GET /api/team-board/local/references", () => board.localReferences()),
     route("GET /api/team-board/local/:id/reference", ({ params }) => board.reference(params.id)),

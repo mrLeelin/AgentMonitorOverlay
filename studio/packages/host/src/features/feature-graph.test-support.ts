@@ -114,10 +114,10 @@ function inspectSource(tree: ts.SourceFile, checker: ts.TypeChecker) {
       const clause = node.importClause;
       const names = clause?.namedBindings;
       if (names && ts.isNamedImports(names) && names.elements.some(s => ["HostService", "FeatureServices"].includes(targetSymbol(checker, s.name)?.name ?? ""))) importsHost = true;
-      if (!clause?.isTypeOnly && (!names || clause?.name || !ts.isNamedImports(names) || !names.elements.length || names.elements.some(s => !s.isTypeOnly))) add(node.moduleSpecifier);
+      // verbatimModuleSyntax emits import {} / export {} for inline type specifiers. Both load the target.
+      if (!clause?.isTypeOnly) add(node.moduleSpecifier);
     } else if (ts.isExportDeclaration(node)) {
-      const names = node.exportClause;
-      if (!node.isTypeOnly && (!names || !ts.isNamedExports(names) || !names.elements.length || names.elements.some(s => !s.isTypeOnly))) add(node.moduleSpecifier);
+      if (!node.isTypeOnly) add(node.moduleSpecifier);
     } else if (ts.isImportEqualsDeclaration(node) && !node.isTypeOnly && ts.isExternalModuleReference(node.moduleReference)) {
       add(node.moduleReference.expression);
     } else if (ts.isCallExpression(node) && (node.expression.kind === ts.SyntaxKind.ImportKeyword || ts.isIdentifier(node.expression) && node.expression.text === "require")) {
@@ -170,6 +170,18 @@ function actualGraph(): Map<string, Map<string, string[]>> {
       const to = folderOf(target);
       if (to && linked.has(target)) add(from, to, `${rel(file)} import 了 ${rel(target)}`);
     }
+  }
+  return graph;
+}
+
+/** Merge service permissions with every directory import, including API code, type references and helpers. */
+export function combinedGraph(services: ReturnType<typeof actualGraph>, references: Iterable<readonly [string, string, ...unknown[]]>) {
+  const graph = new Map([...services].map(([from, targets]) => [from, new Set(targets.keys())]));
+  for (const [from, to] of references) {
+    if (from === to || from.startsWith("@") || to.startsWith("@")) continue;
+    const targets = graph.get(from) ?? new Set<string>();
+    targets.add(to);
+    graph.set(from, targets);
   }
   return graph;
 }

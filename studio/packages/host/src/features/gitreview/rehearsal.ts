@@ -5,7 +5,7 @@ import { isAbsolute, relative, resolve, sep } from "node:path";
 import { recordedFileEdits, type FileDiff, type TaskPatchPart, type TaskPatchSource, type TaskRehearsal } from "@amo-studio/protocol";
 import { HostError } from "../../core/shared.js";
 import type { Store } from "../../store/store.js";
-import { git } from "./git.js";
+import { git } from "../repository/git.js";
 import { isolatedOrderOwner } from "../../store/work-order-identity.js";
 
 interface Piece {

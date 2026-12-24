@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { codexAgentShell } from "../../host-runtimes.js";
-import { rememberDirectWorktree } from "../../features/worktrees/registry.js";
+import { rememberDirectWorktree } from "../../features/checkout/registry.js";
 import { Store } from "../../store/store.js";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

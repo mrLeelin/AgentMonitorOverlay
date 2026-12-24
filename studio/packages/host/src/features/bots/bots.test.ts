@@ -10,7 +10,7 @@ import { botContextBlock } from "../../runtime/runtime.js";
 import { FakeServers } from "../../runtime/codex/fake-servers.test-support.js";
 import { HostService } from "../../service.js";
 import { Store } from "../../store/store.js";
-import { cardMemory, botPermission, botPromptText, botSessionPrompt, botSessionPromptKey, isReadOnlyTask, saveTaskExecutor, taskExecutor } from "./data.js";
+import { cardMemory, botPermission, botPromptText, botSessionPrompt, botSessionPromptKey, isReadOnlyTask, saveTaskExecutor, taskExecutor } from "../botdata/data.js";
 
 const profiles: ModelProfile[] = [
   { id: "mock", label: "Mock", runtime: "codex", provider: null, model: null },

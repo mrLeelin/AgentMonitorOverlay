@@ -9,8 +9,8 @@ import { dispatchPermissionId } from "../../runtime/permissions.js";
 import { TASK_EXECUTOR_PREFIX } from "../../store/kv-keys.js";
 import { orderWorkerWorkspaceId } from "../../store/work-order-identity.js";
 import { taskExecutionNetworkAccess, taskExecutionPermission } from "../../store/task-execution-permission.js";
-import { enabledExecutorBot, saveTaskExecutor, taskExecutor, type TaskExecutor } from "../bots/data.js";
-import { directTaskCwd, recordedWorktrees, worktreePathKey } from "../worktrees/registry.js";
+import { enabledExecutorBot, saveTaskExecutor, taskExecutor, type TaskExecutor } from "../botdata/data.js";
+import { directTaskCwd, recordedWorktrees, worktreePathKey } from "../checkout/registry.js";
 
 /** What 换持卡人 borrows from the lead handover: when a card is idle, and how its handoff is written. */
 export interface HolderSwitchDeps {

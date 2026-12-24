@@ -7,7 +7,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { removeTempDir } from "@amo-studio/testkit";
 import { resumeInjection, stagingFile, planInjection, verifyDestination, installCommands } from "./injection.js";
 import { discoverTests, checkChanges } from "./discovery.js";
-import { testTreeSnapshot } from "../../taskplans/worktrees.js";
+import { testTreeSnapshot } from "../../checkout/snapshot.js";
 import { taskProjects, unitySnapshotInputs } from "../project.js";
 import { compilePath, compileTime, evidencePath, inputReader, observedRun, publishInputs, revokeInputs } from "./exchange.js";
 import { editModeCommands } from "./unity-editmode.js";

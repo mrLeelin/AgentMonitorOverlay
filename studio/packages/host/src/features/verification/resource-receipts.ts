@@ -3,10 +3,8 @@ import type { Store } from "../../store/store.js";
 import { HostError } from "../../core/shared.js";
 import { editorResourceId } from "./editor-usage.js";
 
-export type ReuseScope = { entry: string; sampleVersion: string; environment: string };
-export type Sample = { input: string; expected: string; display: string };
-export type Run = { sameDisplayReason?: string; planDigest?: string; id: string; version?: string; context?: string; passed?: boolean; samples?: Sample[] };
-export type Receipt = { provider?: string; resourceId?: string; project: string; assignment: string; method: string; scope: ReuseScope; run: Run; sessionId: Id };
+import type { Receipt, ReuseScope } from "../../core/resource-endpoint.js";
+export type { Receipt, ReuseScope, Run, Sample } from "../../core/resource-endpoint.js";
 const receiptKey = (taskId: Id) => `editor-receipts:${taskId}`;
 export const sameScope = (a: ReuseScope | undefined, b: ReuseScope | undefined) =>
   !!a && !!b && a.entry === b.entry && a.sampleVersion === b.sampleVersion && a.environment === b.environment;

@@ -3,6 +3,7 @@ import { readFile, realpath, stat } from "node:fs/promises";
 import { relative } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { AMO_MCP_SERVER_NAME, inTurn, type ApprovalDecision, type Attachment, type Id, type ModelOption, type ModelProfile, type ProfileChoices, type QuestionReply, type Session, type SessionOptions, type SlashCommand, type SlashCommandList, type SlashCommandResult, type UserDelivery, type Workspace, type AccountUsage, type codex } from "@amo-studio/protocol";
+import { StopOnce, stopInOrder } from "../../core/lifecycle.js";
 import { endLeadTurn } from "../../store/lead-turn.js";
 import { manualLeadPermission } from "../../store/bot-leads.js";
 import { isOrderWorker, isolatedOrderOwner } from "../../store/work-order-identity.js";
@@ -110,7 +111,7 @@ export abstract class CodexRuntime extends RuntimeBase {
 
   private readonly state = new Map<Id, SessionState>();
   private readonly attached = new Map<CodexServerHandle["client"], () => void>();
-  private detached = false;
+  private readonly detaching = new StopOnce();
   private readonly liveClients = new Map<Id, CodexServerHandle["client"]>();
   /** A connection is usable for turns only after its persisted threads have been loaded again. */
   private readonly restoring = new WeakMap<CodexServerHandle["client"], Promise<void>>();
@@ -169,20 +170,24 @@ export abstract class CodexRuntime extends RuntimeBase {
   }
 
   private readonly onReady = (handle: CodexServerHandle) => {
-    if (this.detached) return;
+    if (this.detaching.started) return;
     this.attach(handle);
     void this.restore(handle).catch((err: unknown) => this.emit("log", "resubscribe failed: " + String(err)));
   };
 
   /** An injected manager can outlive this Host. Release only our subscriptions, never its clients. */
-  async detachObservers(): Promise<void> {
-    if (this.detached) return;
-    this.detached = true;
-    this.options.servers.off("ready", this.onReady);
-    const pending = [...this.attached.keys()].map(client => this.restoring.get(client));
-    for (const detach of this.attached.values()) detach();
-    this.liveClients.clear();
-    await Promise.allSettled(pending);
+  override detachObservers(): Promise<void> {
+    return this.detaching.run(() => {
+      const pending = [...this.attached.keys()].map(client => this.restoring.get(client));
+      const releases = [...this.attached.values()];
+      return stopInOrder(
+        () => { this.options.servers.off("ready", this.onReady); },
+        ...releases,
+        () => this.liveClients.clear(),
+        async () => { await Promise.allSettled(pending); },
+        () => super.detachObservers(),
+      );
+    });
   }
 
   checkpoint(handles: Map<string, CodexServerHandle>): CodexCheckpoint | undefined {
@@ -1651,7 +1656,7 @@ export abstract class CodexRuntime extends RuntimeBase {
   // ---- server events ----------------------------------------------------------------------------------------------
 
   private attach(handle: CodexServerHandle): void {
-    if (this.detached || this.attached.has(handle.client)) return;
+    if (this.detaching.started || this.attached.has(handle.client)) return;
     this.liveClients.set(handle.profileId, handle.client);
     // One message Studio cannot handle stays a line in its session (and the log); the server and other sessions go on.
     const notification = (n: codex.ServerNotification) => {
@@ -1717,7 +1722,7 @@ export abstract class CodexRuntime extends RuntimeBase {
 
   private async resubscribe(handle: CodexServerHandle): Promise<void> {
     for (const s of this.store.listSessions()) {
-      if (this.detached) return;
+      if (this.detaching.started) return;
       if (s.profileId !== handle.profileId || !s.runtimeRef || s.archivedAt || s.kind === "sub") continue;
       try {
         await this.resumeThread(handle, s);
@@ -2170,9 +2175,9 @@ export abstract class CodexRuntime extends RuntimeBase {
   }
 
   private async handleFor(profileId: Id): Promise<CodexServerHandle> {
-    if (this.detached) throw Object.assign(new Error("工作台正在关闭。"), { code: "conflict" });
+    if (this.detaching.started) throw Object.assign(new Error("工作台正在关闭。"), { code: "conflict" });
     const handle = await this.options.servers.ensure(profileId);
-    if (this.detached) throw Object.assign(new Error("工作台正在关闭。"), { code: "conflict" });
+    if (this.detaching.started) throw Object.assign(new Error("工作台正在关闭。"), { code: "conflict" });
     this.attach(handle);
     await this.restore(handle);
     return handle;

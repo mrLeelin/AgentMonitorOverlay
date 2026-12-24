@@ -1,7 +1,7 @@
 import { supportsIsolatedReply, type GorillaChatPolicy, type StudioBot } from "@amo-studio/protocol";
 import type { FeatureHost } from "../../core/feature.js";
 import { HostError } from "../../core/shared.js";
-import { assertBotsEnabled } from "../bots/data.js";
+import { assertBotsEnabled } from "../botdata/data.js";
 
 type ConsultHost = FeatureHost<"bots">;
 

@@ -626,13 +626,14 @@ export abstract class ClaudeRuntime extends RuntimeBase implements SessionRuntim
    * Finished subagents whose usage turn has no speed (before 2026-10-27 none had, and their output was counted far too
    * low): their tokens and speed from Claude Code's transcripts, one session at a time, `gapMs` apart. No model is called.
    */
-  async backfillSubagentStats(gapMs = 100): Promise<number> {
+  async backfillSubagentStats(gapMs = 100, stopping?: () => boolean): Promise<number> {
     let filled = 0;
     for (const s of this.store.listSessions()) {
       if (s.runtime !== "claude" || s.kind !== "sub" || s.status === "running") continue;
       const turn = this.store.findItems(s.id, "turn", {}, { newest: true, limit: 1 })[0];
       if (turn?.type !== "turn" || turn.decode) continue;
       await new Promise((r) => setTimeout(r, gapMs));
+      if (stopping?.()) break;
       try {
         if (this.subagents.fillFromLog(s)) filled++;
       } catch (err) {

@@ -5,14 +5,14 @@ import { HostError } from "../../core/shared.js";
 import { isOrderWorker, isolatedOrderOwner } from "../../store/work-order-identity.js";
 import { workOrder } from "../../store/work-order.js";
 import type { Store } from "../../store/store.js";
-import { reviewGit, reviewRef, reviewRoot, withinReviewPath } from "../gitreview/review-repository.js";
+import { reviewGit, reviewRef, reviewRoot, withinReviewPath } from "../repository/review-repository.js";
 
 import { sequenceTestName } from "./shared-sequence.js";
 import { currentMessagePurpose } from "../../runtime/message-purpose.js";
-import { SharedUnityReviews, type UnityCandidate } from "./shared-review.js";
-import type { OrderReview, OrderReviews, OrderVerification, TaskVerificationInput } from "./order-contract.js";
+import { SharedUnityReviews } from "./shared-review.js";
+import type { OrderReview, OrderReviews, OrderVerification, TaskVerificationInput, UnityCandidate } from "../verification/order-contract.js";
 import { hasUnityEditorProject } from "./project.js";
-import { resolveUnityLayout } from "./layout.js";
+import { resolveUnityLayout } from "../unityproject/unity-layout.js";
 
 const conflict = (message: string) => new HostError("conflict", message);
 function taskSession(store: Store, sessionId: string) {

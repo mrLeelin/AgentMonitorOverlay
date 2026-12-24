@@ -1,5 +1,5 @@
 import { workOrder } from "../../store/work-order.js";
-import { enforceRequired } from "../bots/task-brief.js";
+import { enforceRequired } from "../botdata/task-brief.js";
 import type { TaskAcceptanceCheck } from "@amo-studio/protocol";
 import { createHash, randomUUID } from "node:crypto";
 import { readOnlyBotPermission, reopenedCompletion, REOPENED_DELIVERY } from "@amo-studio/protocol";
@@ -99,6 +99,7 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
   /** The person accepts a top lead's shared trees as frozen at its final delivery (2026-12-02). */
   assertLeadTreeEvidence?: (task: Task, worktrees: readonly TaskWorktreeEvidence[]) => void;
   queuePlaneReturn?: (taskId: Id, resultId: Id) => boolean;
+  verifiedChecks?: (taskId: Id, resultId: Id, documentId: Id) => Promise<TaskAcceptanceCheck[] | undefined>;
   /** Bot 持卡 step 5b (2026-12-11): a Bot's delivery was just accepted; its lessons go to the Bot's notes (features/bots). */
   lessonsAccepted?: (task: Task, result: TaskResult) => void;
   /** Bot 持卡 step 6: a delivery was accepted or returned by its reviewer, inside that write (交付统计). */

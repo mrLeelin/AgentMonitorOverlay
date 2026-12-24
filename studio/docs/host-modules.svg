@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1200" height="1128" viewBox="0 0 1200 1128" role="img" aria-labelledby="title desc" lang="zh-CN">
   <title id="title">AMO 的插件化设计与当前边界</title>
-  <desc id="desc">Host 只装配源码登记的 Unity 与团队平台，通过生命周期接口管理服务，通过功能清单筛选入口。Unity 实现通用资源队列接口，任务系统用它检查任务是否仍在排队。假设新增 Godot 验收队列，可以复用接口，仍需登记并重新构建。外部插件包的加载与隔离尚未实现。</desc>
+  <desc id="desc">Host 仅按需加载内置的 Unity 与团队平台，打包时可独立移除对应实现，通过生命周期接口管理服务，通过功能清单筛选入口。Unity 实现通用资源队列接口，任务系统用它检查任务是否仍在排队。假设新增 Godot 验收队列，可以复用接口，仍需登记并重新构建。外部插件包的加载与隔离尚未实现。</desc>
   <defs>
     <style>
       svg {
@@ -43,7 +43,7 @@
   <text x="42" y="61" class="heading">AMO 的插件化设计</text>
   <path class="link" d="M756 49h54"/><text x="824" y="56" class="real bold">已实现</text>
   <path class="proposed" d="M945 49h54"/><text x="1013" y="56" class="idea bold">设想，尚未实现</text>
-  <text x="44" y="101" class="sub">内置模块随程序编译，Host 启动时选择。新增模块仍要修改源码并重新构建。</text>
+  <text x="44" y="101" class="sub">Host 支持按需加载，发行包可以分别移除两套内置实现。新增模块仍需修改源码并构建。</text>
 
   <rect x="40" y="131" width="1120" height="204" rx="16" fill="var(--host)"/>
   <text x="70" y="175" class="section on">AMO Host</text>
@@ -53,7 +53,7 @@
   <g>
     <text x="70" y="240" class="on bold">选择模块</text>
     <text x="70" y="273" class="code hint">StudioModules · catalog</text>
-    <text x="70" y="306" class="hint">工厂与路由、工具一起声明</text>
+    <text x="70" y="306" class="hint">按发行范围与开关加载实现</text>
     <text x="436" y="240" class="on bold">管理生命周期</text>
     <text x="436" y="273" class="code hint">ModuleHooks</text>
     <text x="436" y="306" class="hint">注册、恢复工作、登记清理动作</text>

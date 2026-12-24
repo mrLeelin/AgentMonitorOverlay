@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { parseRemoteProfileId, supportsIsolatedReply } from "@amo-studio/protocol";
 import { z } from "zod";
 import type { FeatureHost } from "../../core/feature.js";
-import { botsEnabled } from "../bots/data.js";
+import { botsEnabled } from "../botdata/data.js";
 
 const recommendation = z.object({ leadBotId: z.string().min(1).nullable() }).strict();
 const instructions = [

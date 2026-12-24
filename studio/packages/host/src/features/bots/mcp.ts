@@ -4,7 +4,7 @@ import { BOT_ITEM_LINK_LIMIT, ownsBotWork, BOT_ITEM_OPTION_LIMIT, BOT_SUGGESTION
 import { HostError } from "../../core/shared.js";
 import { BOT_GROUP_ASK_TOOL, BOT_SUGGEST_TOOL, BOT_TASK_GET_TOOL, BOT_TOPIC_PROPOSE_TOOL, BOT_WORK_ITEM_REASSIGN_TOOL } from "../../mcp/names.js";
 import { answer, write, writeAsync, type AmoTool, type ToolContext } from "../../mcp/tool-kit.js";
-import { assertBotTaskEnabled, isBotHome, isBotTask } from "./data.js";
+import { assertBotTaskEnabled, isBotHome, isBotTask } from "../botdata/data.js";
 import { proposalSchema } from "./release-plan.js";
 import { workSearchKey } from "./work.js";
 

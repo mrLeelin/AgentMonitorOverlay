@@ -2,7 +2,7 @@ import { realpathSync } from "node:fs";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 import type { Session, Task, Workspace } from "@amo-studio/protocol";
 import type { FeatureHost } from "../../core/feature.js";
-import { recordedWorktrees, worktreePathKey } from "../worktrees/registry.js";
+import { recordedWorktrees, worktreePathKey } from "../checkout/registry.js";
 
 export function insideOutcomeRoot(root: string, full: string) {
   const path = relative(root, full);

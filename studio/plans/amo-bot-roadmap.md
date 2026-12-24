@@ -31,7 +31,7 @@
 | 1.4 | 1 天 | 修复画布「就这条展开聊」，支持打开和继续只读专题会话 | 普通任务、专题主控分别测试。连续点击不重复开会话，关闭再打开可继续讨论并回到原卡 |
 | 1.5 | 2 天 | 补 Host 回归、界面自动化和人工验收清单 | 上述场景逐项留证，记录未验证的真实模型或渠道 |
 
-建议从 [交办记录](../packages/host/src/features/bots/work.ts)、[机器人建卡](../packages/host/src/features/bots/service.ts)、[任务启动](../packages/host/src/features/tasks/service.ts)、[创建任务选择器](../packages/ui/src/bots/AssignWork.tsx)、[经验去重](../packages/host/src/features/bots/lessons.ts)、[画布讨论](../packages/ui/src/canvas/CanvasPage.tsx) 开始。
+建议从 [交办记录](../packages/host/src/features/bots/work.ts)、[机器人建卡](../packages/host/src/features/bots/service.ts)、[任务启动](../packages/host/src/features/tasks/service.ts)、[创建任务选择器](../packages/ui/src/bots/AssignWork.tsx)、[经验去重](../packages/host/src/features/botdata/lessons.ts)、[画布讨论](../packages/ui/src/canvas/CanvasPage.tsx) 开始。
 
 ## 第 2 期　让日常交办更直接
 

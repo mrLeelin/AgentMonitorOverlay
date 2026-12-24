@@ -4,7 +4,7 @@ import { z } from "zod";
 import type { FeatureHost } from "../../core/feature.js";
 import { HostError } from "../../core/shared.js";
 import { autoIntakeRules } from "../bots/auto-intake.js";
-import { botsEnabled } from "../bots/data.js";
+import { botsEnabled } from "../botdata/data.js";
 
 const INTAKE_CENTER_KEY = "team-board:intake-center";
 const id = z.string().trim().min(1).max(128);

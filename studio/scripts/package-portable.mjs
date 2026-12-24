@@ -4,13 +4,18 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, 
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { TOOLS, studio, toolVersion } from "./amo-tools.mjs";
 import { checkPackage, dependencyTestFile } from "./check-package.mjs";
+import { hostSelection, includeHostFile } from "./host-module-files.mjs";
 import { reviewerHostFiles } from "./reviewer-host-files.mjs";
 import { buildManifest } from "./release-manifest.mjs";
 import { checkoutRepository } from "../packages/updates/src/github-releases.ts";
 
 const args = process.argv.slice(2);
+const moduleArgs = args.filter(arg => arg === "--host-modules" || arg.startsWith("--host-modules="));
+if (moduleArgs.length > 1) throw new Error("--host-modules 只能传一次。");
+const moduleArg = moduleArgs[0];
+const hostModules = hostSelection(moduleArg === "--host-modules" ? args[args.indexOf(moduleArg) + 1] ?? "" : moduleArg?.slice("--host-modules=".length));
 const standalone = args.includes("--standalone");
-const outRoot = resolve(studio, args.find((a, i) => !a.startsWith("--") && !["--only", "--portable-version"].includes(args[i - 1])) ?? (standalone ? join("release", "standalone") : "release"));
+const outRoot = resolve(studio, args.find((a, i) => !a.startsWith("--") && !["--only", "--portable-version", "--host-modules"].includes(args[i - 1])) ?? (standalone ? join("release", "standalone") : "release"));
 const zip = args.includes("--zip");
 const only = args.includes("--only") ? args[args.indexOf("--only") + 1].split(",") : null;
 // 设置 → 工具版本: stamp a one-off zip without changing the checkout's version or the release sequence.
@@ -205,6 +210,7 @@ async function build(id, buildRoot) {
     const byName = spec.packages.some((other) => other !== name && ownDeps(other).includes(`@amo-studio/${name}`));
     const dest = byPath || !byName ? join(app, "packages", name) : join(app, "node_modules", "@amo-studio", name);
     cpSync(join(from, "dist"), join(dest, "dist"), { recursive: true, filter: (p) => {
+      if (name === "host" && id === "studio" && !includeHostFile(relative(join(from, "dist"), p).split(sep).join("/"), hostModules)) return false;
       if (name === "host" && reviewHost && !reviewHost.files.has(resolve(p)) && !statSync(p).isDirectory()) return false;
       if (!shipped(p) || /\.(test|test-support)\.js$/.test(p)) return false;
       // A local incremental build may still contain JS for a source module that was removed.
@@ -217,6 +223,7 @@ async function build(id, buildRoot) {
     if (name !== "ui") {
       // Match what the production dependency walk below actually ships, including the reduced Reviewer Host.
       const { devDependencies, ...manifest } = metadata(name);
+      if (name === "host" && id === "studio") manifest.amoHostModules = hostModules;
       if (stamp && name === spec.pkg) manifest.version = version;
       writeFileSync(join(dest, "package.json"), JSON.stringify(manifest, null, 2));
     }
@@ -297,6 +304,7 @@ async function build(id, buildRoot) {
   }
   const result = {
     program: spec.name,
+    ...(id === "studio" ? { hostModules } : {}),
     target,
     version,
     mode: amoBuild.mode,
@@ -324,6 +332,7 @@ async function build(id, buildRoot) {
 }
 
 const ids = only ?? Object.keys(BUILDS);
+if (moduleArg && !ids.includes("studio")) throw new Error("--host-modules 只适用于 Studio。");
 for (const id of ids) if (!TOOLS[id] || !BUILDS[id]) throw new Error(`unknown program ${id}: ${Object.keys(BUILDS).join(", ")}`);
 if (stamp) {
   // The UI keeps every zip. Don't also leave a full copy of Electron for every build.

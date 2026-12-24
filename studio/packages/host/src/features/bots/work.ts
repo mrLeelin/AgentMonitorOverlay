@@ -1,4 +1,4 @@
-import { captureOrigin, freezeBrief, repairChecks } from "./task-brief.js";
+import { captureOrigin, freezeBrief, repairChecks } from "../botdata/task-brief.js";
 import { parseTestScope, setTaskOwnership } from "../../store/task-ownership.js";
 import { createHash, randomUUID } from "node:crypto";
 import { TASK_DESCRIPTION_MAX, topicWorkspaceIds, type BotAssignment, type BotAssignmentCandidate, type BotAssignmentPreview, type BotHomeWorkDraft, type BotHomeWorkPreview, type BotLeadAppointmentInput, type BotLeadOperationReceipt, type ModelProfile } from "@amo-studio/protocol";
@@ -11,7 +11,7 @@ import { mentionedWorkspaces } from "../../core/workspace-mentions.js";
 import { BotLeadStore } from "../../store/bot-leads.js";
 import { BOT_COMMISSION_PREFIX } from "../../store/kv-keys.js";
 import type { Store } from "../../store/store.js";
-import { botsEnabled, homeModel } from "./data.js";
+import { botsEnabled, homeModel } from "../botdata/data.js";
 import { hasHomeProjectReference, homeIntent, homeWorkSubject, targetHomeProject } from "./home-intent.js";
 import type { BotsFeature } from "./service.js";
 

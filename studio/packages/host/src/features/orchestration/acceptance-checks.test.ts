@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import type { Task, TaskAcceptanceCheck, TaskResult } from "@amo-studio/protocol";
-import { enforceRequired, repairChecks } from "../bots/task-brief.js";
+import { enforceRequired, repairChecks } from "../botdata/task-brief.js";
 import { assertReviewChecks, carryPendingChecks, parseAcceptanceChecks, verifiedRunCheck } from "./acceptance-checks.js";
 
 const pending = { criterion: "父界面绑定", status: "unverified" as const, detail: "等候选" };

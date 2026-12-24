@@ -2,10 +2,11 @@ import { appendFileSync, mkdtempSync, mkdirSync, readFileSync, rmSync, unlinkSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
-import { independentChanges, resolveUnityLayout } from "../unity/layout.js";
+import { independentChanges, resolveUnityLayout } from "../unityproject/unity-layout.js";
 import { unitySnapshotInputs } from "../unity/project.js";
-import { testTreeSnapshot, unityEditorPresent } from "../taskplans/worktrees.js";
-import { reviewBranch, reviewGit, reviewRef } from "../gitreview/review-repository.js";
+import { testTreeSnapshot } from "../checkout/snapshot.js";
+import { unityEditorPresent } from "../checkout/occupancy.js";
+import { reviewBranch, reviewGit, reviewRef } from "../repository/review-repository.js";
 import { fixturePaths, integrateReview, isFixtureFile, localReviewEdits, prepareReviewCommit, pushReview, switchReview, integrationCommit } from "./plane-original-review-git.js";
 
 const testTreeVersion = (cwd: string) => testTreeSnapshot(cwd, unitySnapshotInputs)?.version;
@@ -55,7 +56,7 @@ it("pins untracked, ignored test inputs, working files and staged changes at the
   expect(versions.every(v => v?.startsWith(baseCommit + "/"))).toBe(true);
   expect(new Set(versions).size).toBe(versions.length);
   expect(testTreeVersion(repo)).toBe(versions.at(-1));
-});
+}, 30_000); // Seven complete Git snapshots, including ignored files, can exceed five seconds on Windows.
 
 it.each([false, true])("publishes on top of newer origin only with identical delivery blobs (overlap=%s)", async (overlap) => {
   const { repo, git, baseCommit, candidate, record } = fixture();

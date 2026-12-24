@@ -5,7 +5,7 @@ import { splitRoleUpdate, type SessionItem, type StudioBot } from "@amo-studio/p
 import { personsMessage } from "../../runtime/items.js";
 import type { ReplyOnlyInput } from "../../runtime/runtime.js";
 import type { Store } from "../../store/store.js";
-import { updateBotFiles } from "./files.js";
+import { updateBotFiles } from "../botdata/files.js";
 
 const maxMemory = 32_000;
 const maxSources = 20;

@@ -8,10 +8,10 @@ import { CodexRuntime } from "../../host-runtimes.js";
 import { FakeServers } from "../../runtime/codex/fake-servers.test-support.js";
 import { Store } from "../../store/store.js";
 import { HostService } from "../../service.js";
-import { buildWorktreeBranchName, createForkWorktree } from "../sessions/fork-worktree.js";
+import { buildWorktreeBranchName, createForkWorktree } from "./fork-worktree.js";
 import { rememberDirectWorktree } from "./registry.js";
 import { checkWorktreeSettings, readWorktreeSettings, writeWorktreeSettings } from "./settings.js";
-import { hasLocalChanges } from "./service.js";
+import { hasLocalChanges } from "../worktrees/service.js";
 
 const dirs: string[] = [];
 const stores: Store[] = [];

@@ -21,16 +21,18 @@ import * as signatures from "./restart-signature.js";
 import { Feature, WorkspaceFeature } from "./core/feature.js";
 import { initialBusiness, prepareBusiness, replacementService } from "./http/business.js";
 import { ClaudeRuntime, CodexRuntime, DshRuntime, RuntimeBase } from "./host-runtimes.js";
-import { attachModuleTools } from "./host-modules.js";
+import { attachModuleTools, hostModules } from "./host-modules.js";
 import { reviewCheckouts, REVIEW_RUNS_KEY } from "./store/review-checkouts.js";
 import { businessServices } from "./restart-signature.js";
 import { amoToolsFor } from "./mcp/tools.js";
 import { GorillaFeature } from "./features/gorilla/service.js";
 import { verificationGuides } from "./core/verification-guides.js";
-import { sessionWorktreeInstructions } from "./features/worktrees/registry.js";
+import { sessionWorktreeInstructions } from "./features/checkout/registry.js";
 import { FEATURES, installedFeatures } from "./features/index.js";
 import { PLANE_BOT_FEEDBACK_TOOL, PLANE_BOT_ORDERS_TOOL } from "./mcp/names.js";
 import { TeamBoardPoller } from "./features/teamtasks/team-board-poller.js";
+import * as git from "./features/repository/git.js";
+import { readSessionGitBase } from "./features/repository/session-changes.js";
 
 // Each test boots a fresh server, and the OS may hand out a port that a closed server just used. A pooled keep-alive
 // socket to that old server would then fail ("fetch failed"), so test requests never reuse connections.
@@ -73,6 +75,20 @@ async function call<T>(host: RunningHost, method: string, path: string, body?: u
   if (res.status !== 200) throw new Error(`${method} ${path} -> ${res.status} ${JSON.stringify(data)}`);
   return data;
 }
+
+it("combines startup preferences with immutable shipped modules", () => {
+  expect(hostModules({})).toEqual({ unity: true, teamPlatform: true });
+  for (const unity of [true, false]) for (const teamPlatform of [true, false]) {
+    const available = Object.freeze({ unity, teamPlatform });
+    expect(hostModules({}, available)).toEqual(available);
+    expect(Object.isFrozen(hostModules({}, available))).toBe(true);
+    expect(hostModules({ unity: false }, available)).toEqual({ unity: false, teamPlatform });
+    expect(hostModules({ teamPlatform: false }, available)).toEqual({ unity, teamPlatform: false });
+    for (const key of ["unity", "teamPlatform"] as const) {
+      if (!available[key]) expect(() => hostModules({ [key]: true }, available)).toThrow(key);
+    }
+  }
+});
 
 describe("Host process", () => {
   it("binds optional tools to registered owners in the original order and rejects ambiguous declarations", () => {
@@ -130,8 +146,16 @@ describe("Host process", () => {
     expect(service.config.settings().shellHelp).toBe(false);
     expect(!!service.unity).toBe(unity);
     expect(!!service.unity?.orders).toBe(unity && teamPlatform);
+    expect(!!service.orchestration.verifiedChecks).toBe(unity && teamPlatform);
+    if (!teamPlatform) expect(service.modulesBusy).toBe(false);
     if (unity && teamPlatform) {
-      const port = service.teamTasks.planeBots.unityReviews;
+      const jobs = service.teamTasks.planeBots;
+      const checks = vi.spyOn(jobs, "verifiedUnityChecks").mockResolvedValueOnce([]);
+      try {
+        await expect(service.orchestration.verifiedChecks!(task.id, "result", "doc")).resolves.toEqual([]);
+        expect(checks).toHaveBeenCalledWith(task.id, "result", "doc");
+      } finally { checks.mockRestore(); }
+      const port = jobs.unityReviews;
       expect(Object.isFrozen(port)).toBe(true);
       expect(port).not.toBe(service.unity!.reviews);
       for (const operation of ["stop", "resume", "worktreeCheckouts", "reclaimStorage"]) expect(port).not.toHaveProperty(operation);
@@ -468,6 +492,29 @@ describe("Host process", () => {
     expect(readHostInfo(dataDir)?.url).toBe(retry.info.url);
   });
 
+  it("shares startup rollback with a shutdown request received during a stop callback", async () => {
+    const failure = new Error("maintenance failed");
+    const close = vi.fn(async () => {});
+    const detachAll = vi.fn();
+    const stopAll = vi.fn(async () => {});
+    const exit = vi.fn();
+    const start = vi.spyOn(TeamBoardPoller.prototype, "start").mockImplementationOnce(() => { throw failure; });
+    const listen = vi.spyOn(resident, "startResidentServer").mockImplementationOnce(async ({ service, onShutdown }) => {
+      const stop = service.duty.stop.bind(service.duty);
+      vi.spyOn(service.duty, "stop").mockImplementationOnce(() => { onShutdown!(0, true); stop(); });
+      return { hostPid: 1, runtimePort: 0, url: "http://127.0.0.1", port: 0, close, canDetach: () => false };
+    });
+    const injected = Object.assign(new FakeServers(PROFILES), { detachAll, stopAll });
+    try {
+      await expect(boot({ separateHost: true, servers: injected, exit })).rejects.toBe(failure);
+      await vi.waitFor(() => expect(exit).toHaveBeenCalledOnce());
+      expect(close).toHaveBeenCalledOnce();
+      expect(detachAll).not.toHaveBeenCalled();
+      expect(stopAll).not.toHaveBeenCalled();
+      expect(existsSync(hostPaths(dataDir).lock)).toBe(false);
+    } finally { start.mockRestore(); listen.mockRestore(); await injected.close(); }
+  });
+
   it("stops already started features and adapters when startup fails after the HTTP server is published", async () => {
     const options = { credentials: new StaticCredentialReader({}) };
     const failure = new Error("injected poller start failure");
@@ -658,6 +705,125 @@ describe("Host process", () => {
       expect(observed()).toEqual(before);
       expect(client.isOpen).toBe(true);
     } finally { await injected.close(); }
+  });
+
+  it.each([
+    { state: "commit", head: "a".repeat(40) },
+    { state: "unavailable", head: null },
+  ] as const)("persists the initial Git probe result ($state) before releasing the database on immediate shutdown", async result => {
+    const host = await boot();
+    const ws = await call<Workspace>(host, "POST", "/api/workspaces", { path: join(root, "ws") });
+    let release!: () => void;
+    const pending = new Promise<void>(resolve => { release = resolve; });
+    const probe = vi.spyOn(git, "probeGitHead").mockImplementationOnce(async () => {
+      await pending;
+      return result;
+    });
+    const detach = vi.spyOn(CodexRuntime.prototype, "detachObservers");
+    try {
+      const { session } = await call<{ session: Session }>(host, "POST", "/api/tasks", { workspaceId: ws.id, firstSession: { profileId: "p-ds" } });
+      expect(probe).toHaveBeenCalledOnce();
+      expect(readSessionGitBase(host.service.store, session.id)?.state).toBe("pending");
+      const end = host.shutdown();
+      await vi.waitFor(() => expect(detach).toHaveBeenCalledOnce());
+      await new Promise<void>(resolve => setImmediate(resolve));
+      const openDuringProbe = host.service.store.db.isOpen;
+      const current = detach.mock.contexts[0];
+      if (!(current instanceof CodexRuntime)) throw new Error("缺少当前 Host 的 Codex 运行时。");
+      const again = current.detachObservers();
+      expect(again).toBe(detach.mock.results[0]!.value);
+      const router = host.service.runtime.detachObservers!();
+      expect(host.service.runtime.detachObservers!()).toBe(router);
+      let released = false;
+      void Promise.all([again, router]).then(() => { released = true; });
+      await new Promise<void>(resolve => setImmediate(resolve));
+      expect(released).toBe(false);
+      release();
+      await end;
+      const next = await boot();
+      expect(readSessionGitBase(next.service.store, session.id)).toMatchObject({ cwd: ws.path, ...result, fromSeq: 0 });
+      expect(openDuringProbe).toBe(true);
+    } finally { release(); probe.mockRestore(); detach.mockRestore(); }
+  });
+
+  it.each([true, false])("uses the first keepServers=%s on nested shutdown requests", async keepServers => {
+    const stopAll = vi.fn(async () => {});
+    const detachAll = vi.fn();
+    const host = await boot({ servers: Object.assign(new FakeServers(PROFILES), { stopAll, detachAll }) });
+    const stop = host.service.duty.stop.bind(host.service.duty);
+    const adapters = vi.spyOn(ClaudeRuntime.prototype, "closeAll");
+    let nested: Promise<void> | undefined;
+    const reenter = vi.spyOn(host.service.duty, "stop").mockImplementationOnce(() => { nested = host.shutdown({ keepServers: !keepServers }); stop(); });
+    try {
+      const outer = host.shutdown({ keepServers });
+      const results = await Promise.allSettled([outer, nested]);
+      expect(stopAll).toHaveBeenCalledTimes(keepServers ? 0 : 1);
+      expect(detachAll).toHaveBeenCalledTimes(keepServers ? 1 : 0);
+      expect(nested).toBe(outer);
+      expect(results.map(r => r.status)).toEqual(["fulfilled", "fulfilled"]);
+      expect(adapters).toHaveBeenCalledOnce();
+      expect(existsSync(hostPaths(dataDir).lock)).toBe(false);
+    } finally { reenter.mockRestore(); adapters.mockRestore(); }
+  });
+
+  it.each([
+    { runtime: "dsh", wait: 1 }, { runtime: "dsh", wait: 2 },
+    { runtime: "claude", wait: 1 }, { runtime: "claude", wait: 2 },
+  ] as const)("stops $runtime statistics backfill during wait $wait before closing storage", async ({ runtime, wait }) => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const dsh = vi.spyOn(DshRuntime.prototype, "backfillStats");
+    const claude = vi.spyOn(ClaudeRuntime.prototype, "backfillSubagentStats");
+    try {
+      const host = await boot({ teamPlatform: false, unity: false, localClaudeHome: join(root, "claude"), claudeAccountsDir: join(root, "accounts") });
+      const { store } = host.service;
+      const workspaceId = host.service.commonWorkspace().id;
+      const task = store.createTask({ workspaceId, title: "统计补录" });
+      const ids = new Set<string>();
+      for (const ref of ["first", "second", "third"]) {
+        const s = store.createSession({ taskId: task.id, topicId: null, workspaceId, profileId: "p-ds", runtime, runtimeRef: ref,
+          kind: runtime === "claude" ? "sub" : "main", parentId: null, title: ref, status: "idle", writer: "workbench" });
+        ids.add(s.id);
+        store.appendItem({ id: ref, sessionId: s.id, type: "turn", turnId: ref, state: "completed", startedAt: s.createdAt, createdAt: s.createdAt });
+      }
+      const reads = vi.spyOn(store, "findItems");
+      const turns = () => reads.mock.calls.filter(([id, kind]) => ids.has(id) && kind === "turn");
+      const gap = runtime === "dsh" ? 200 : 100;
+      await vi.advanceTimersByTimeAsync(20_000 + (wait - 1) * gap);
+      const started = turns().map(([id]) => id);
+      expect(started).toHaveLength(wait);
+      expect(new Set(started).size).toBe(wait);
+      const end = host.shutdown();
+      await new Promise<void>(resolve => setImmediate(resolve));
+      const openDuringWait = store.db.isOpen;
+      await vi.advanceTimersByTimeAsync(500);
+      await end;
+      expect(openDuringWait).toBe(true);
+      expect(turns().map(([id]) => id)).toEqual(started);
+      expect(dsh).toHaveBeenCalledOnce();
+      expect(claude).toHaveBeenCalledTimes(runtime === "claude" ? 1 : 0);
+      expect(store.db.isOpen).toBe(false);
+    } finally { dsh.mockRestore(); claude.mockRestore(); vi.useRealTimers(); }
+  });
+
+  it("preserves both workflow and observer failures and still closes the Store", async () => {
+    const host = await boot();
+    const workflow = new Error("workflow");
+    const observer = new Error("observer");
+    const stop = host.service.duty.stop.bind(host.service.duty);
+    const detach = host.service.runtime.detachObservers!.bind(host.service.runtime);
+    const duty = vi.spyOn(host.service.duty, "stop").mockImplementationOnce(() => { stop(); throw workflow; });
+    const runtime = vi.spyOn(host.service.runtime, "detachObservers").mockImplementationOnce(async () => { await detach(); throw observer; });
+    try {
+      const close = host.shutdown();
+      await expect(close).rejects.toMatchObject({ errors: [{ errors: [{ errors: [workflow] }, observer] }] });
+      expect(host.shutdown()).toBe(close);
+      expect(host.service.store.db.isOpen).toBe(false);
+      expect(existsSync(hostPaths(dataDir).lock)).toBe(false);
+    } finally {
+      running.splice(running.indexOf(host), 1);
+      duty.mockRestore();
+      runtime.mockRestore();
+    }
   });
 
   it("shares shutdown and continues cleanup after a failed adapter close", async () => {

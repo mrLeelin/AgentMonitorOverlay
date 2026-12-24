@@ -1,11 +1,12 @@
 import { execFileSync } from "node:child_process";
-import { lstatSync, realpathSync, readFileSync } from "node:fs";
+import { realpathSync, readFileSync } from "node:fs";
+import { missingPath, readyToRemove } from "./snapshot.js";
 import { join } from "node:path";
-import { childDirectories, markerDirectories, markerGlob, unityRoots } from "../unity/project.js";
+import { childDirectories, markerDirectories, markerGlob, unityRoots } from "../unityproject/unity-project.js";
 
-function missingPath(path: string): boolean {
-  try { lstatSync(path); return false; }
-  catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return true; throw error; }
+/** Managed trees must be detached. Direct worktrees may have a branch. Check the original Editor path in both. */
+export function checkoutFree(checkout: string, head: string, editorPath: string, detached = true) {
+  return readyToRemove(checkout, head, detached) && !unityEditorPresent(editorPath, true);
 }
 
 /** Never assume a single product name or that the registered folder is the actual editor project. */

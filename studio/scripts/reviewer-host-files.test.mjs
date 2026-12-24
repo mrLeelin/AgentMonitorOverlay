@@ -44,7 +44,7 @@ it.each(['import("./" + name)', 'import "missing";', 'import "../other.js";', 'i
   expect(() => reviewerHostFiles(root)).toThrow();
 });
 
-it.each(["store/work-order", "store/plane-bot", "runtime/runtime", "mcp/tools", "host-modules", "host-process",
+it.each(["store/work-order", "store/plane-bot", "runtime/runtime", "mcp/tools", "modules/unity", "modules/teamPlatform", "builtin-loader", "module-distribution", "host-modules", "host-process",
   "host-router", "host-runtimes", "host-runtime-catalog", "feature-registration", "service", "features/index", "features/teamtasks/service",
   "features/taskfiles/task-git", "features/gitreview/service", "features/projects/service", "features/other/service"])("rejects a hidden Studio dependency through a shared module: %s", target => {
   writeFileSync(join(root, "dist", "local.js"), 'import "./shared.js";');

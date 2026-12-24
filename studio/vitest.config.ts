@@ -6,6 +6,7 @@ const src = (name: string) => fileURLToPath(new URL(`./packages/${name}/src/inde
 export default defineConfig({
   resolve: {
     alias: {
+      "./builtin-loader.js": fileURLToPath(new URL("./packages/host/src/builtin-loader.test-support.ts", import.meta.url)),
       "@amo-studio/protocol": src("protocol"),
       "@amo-studio/testkit": src("testkit"),
       "@amo-studio/updates/electron": fileURLToPath(new URL("./packages/updates/src/electron.ts", import.meta.url)),

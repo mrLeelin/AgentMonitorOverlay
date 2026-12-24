@@ -1,6 +1,6 @@
 import { MAX_VIEW_HIGHLIGHTS, type GitViewHighlight, type GitViewSource } from "@amo-studio/protocol";
 import { HostError } from "../../../core/shared.js";
-import { GitError, mergeBase, readCommit, readStatus, resolveCommit } from "../../gitreview/git.js";
+import { GitError, mergeBase, readCommit, readStatus, resolveCommit } from "../../repository/git.js";
 import { common, optionalText, type ViewKindModule } from "./kind.js";
 import { highlight } from "./file.js";
 

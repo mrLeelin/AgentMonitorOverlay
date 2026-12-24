@@ -8,7 +8,8 @@ import { currentMessagePurpose, keepsAcceptance } from "../../runtime/message-pu
 import { taskOwnership } from "../../store/task-ownership.js";
 import { resourceCaller } from "./resource-caller.js";
 import { editorResourceId, recordEditorUsage, type EditorUsage } from "./editor-usage.js";
-import { ResourceReceipts, type Receipt } from "./resource-receipts.js";
+import { ResourceReceipts } from "./resource-receipts.js";
+import type { Receipt, ResourceEndpoint, ResourcePolicy } from "../../core/resource-endpoint.js";
 
 const OFFER_MS = 120_000;
 export interface QueueHost extends Pick<HostCore, "store" | "observe" | "publish" | "log"> {
@@ -39,32 +40,10 @@ export type QueueTicket = {
   offeredAt?: number; messageId?: Id; since?: number; failure?: ResourceQueueEntry["failure"];
   queuedAt?: number; notifiedAt?: number;
 };
-export interface ResourceEndpoint {
-  readonly provider: string;
-  readonly wakePrefix: string;
-  readonly policy: ResourcePolicy;
-  version?: (project: string) => string | undefined;
-  basis?: (taskId: Id) => string;
-  watch(): void;
-  stop?(): void | Promise<void>;
-  validateMessage(item: SessionItem): void;
-  holdsTask(taskId: Id): boolean;
-  entries(): ResourceQueueEntry[];
-  retry(failureId: string): void;
-  checkReceipt(taskId: Id, sessionId: Id, runId: string, entry?: string): Receipt;
-}
 
 type Ticket<P> = QueueTicket & P;
 type Reminder<P> = { ticket: Ticket<P>; message: string; active: boolean };
 type Close = { ticket: QueueTicket; action: "release" | "cancel" };
-export type ResourcePolicy = {
-  guide?: import("../../core/verification-guides.js").VerificationGuide;
-  provider: string; label: string; activity?: ResourceQueueEntry["activity"]; queueKey: string; recoveryKey?: string; wakePrefix?: string;
-  lifetime: "turn" | "session"; legacyReceipts?: boolean;
-  resolve(root: string, hint?: string): string;
-  wake(projectName: string): string;
-  queued?: string;
-};
 
 // All mutations for a provider use the same Host queue, including compatibility entry points.
 // No task, session or adapter may supply its own grant. A wake only reserves a place.

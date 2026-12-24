@@ -7,7 +7,7 @@ import { defaultClaudeScript, MOCK_CLAUDE_MODEL, mockClaudeProvider, removeTempD
 import type { ModelProfile, Session } from "@amo-studio/protocol";
 import { expect, it, vi } from "vitest";
 import { bindLeadFixture } from "../../features/botleads/lead.test-support.js";
-import { botSessionPrompt } from "../../features/bots/data.js";
+import { botSessionPrompt } from "../../features/botdata/data.js";
 import { roleCard } from "../../features/guide/role.js";
 import { hostPaths, startHost, type RunningHost } from "../../host-process.js";
 import { setTaskExecutionPermission } from "../../store/task-execution-permission.js";

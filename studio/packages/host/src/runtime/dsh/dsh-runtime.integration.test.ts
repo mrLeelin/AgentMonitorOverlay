@@ -9,7 +9,7 @@ import { startHost, type RunningHost } from "../../host-process.js";
 import { bindLeadFixture, startLeadFixture } from "../../features/botleads/lead.test-support.js";
 import { amoToolsFor } from "../../mcp/tools.js";
 import { registerPlaneSharedUnity } from "../../store/plane-bot.js";
-import { SHARED_WORKTREE_INSTRUCTIONS } from "../../features/worktrees/registry.js";
+import { SHARED_WORKTREE_INSTRUCTIONS } from "../../features/checkout/registry.js";
 import { AcpConnection } from "../acp/connection.js";
 import { missingWorkGuidance } from "../../core/plan-guidance.js";
 import { FakeServers } from "../codex/fake-servers.test-support.js";
