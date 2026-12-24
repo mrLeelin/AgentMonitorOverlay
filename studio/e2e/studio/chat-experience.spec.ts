@@ -115,7 +115,7 @@ test("a working turn folds into one line and opens into thinking, commands and d
 
   // 完全展开: every row shown, the fold line only states the duration.
   await page.getByRole("button", { name: "设置", exact: true }).click();
-  await dialog.getByRole("tab", { name: "界面", exact: true }).click();
+  await dialog.getByRole("tab", { name: "对话与快捷键", exact: true }).click();
   await dialog.getByRole("radio", { name: "完全展开" }).click();
   await dialog.getByRole("tab", { name: "外观皮肤" }).click();
   await dialog.getByTestId("skin-card-default").click();

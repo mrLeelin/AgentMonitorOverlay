@@ -7,7 +7,7 @@ import { TaskRunner } from "../board/TaskRunner.js";
 import { copyText } from "../host/client.js";
 import type { EarlierItems } from "../host/useSessionItems.js";
 import { IconBranch, IconCheck, IconChevronDown, IconChevronRight, IconCopy, IconEdit, IconTerminal, IconSparkle } from "./icons.js";
-import { ProcessCounts, ProcessGroup, Shimmer, MemberRow } from "./ProcessRows.js";
+import { ProcessCounts, ProcessGroup, ProcessActions, Shimmer, MemberRow } from "./ProcessRows.js";
 import { ExecutionPlanCard } from "./ExecutionPlanCard.js";
 import { TimelineRailFx } from "./TimelineRailFx.js";
 import { DelegationRow } from "./DelegatedSessions.js";
@@ -112,8 +112,6 @@ function TranscriptBody({ session, items, annotations, model, busy, view, onAppr
     });
   }, []);
   const startsOpen = view === "detailed";
-  const startsOpenRef = useRef(startsOpen);
-  startsOpenRef.current = startsOpen;
 
   // The drawn window: from the turn keyed `key` on (null: all of them), worked out once per session and view; new
   // turns come after it. 完全展开 draws every turn's work, so it holds fewer turns.
@@ -158,33 +156,40 @@ function TranscriptBody({ session, items, annotations, model, busy, view, onAppr
     setFrom({ session: session?.id, view, key: startAt(windowStart(segments, unfoldedWork, start)) });
   };
 
-  const segmentsRef = useRef(segments);
-  segmentsRef.current = segments;
-  const startRef = useRef(start);
-  startRef.current = start;
-  useEffect(() => {
-    const reveal = (e: Event) => {
-      const id = (e as CustomEvent<string>).detail;
-      const index = segmentsRef.current.findIndex((s) => s.rows.some((r) => (r.kind === "item" ? r.item.id === id : r.members.some((m) => m.id === id))) || s.answer?.id === id || s.inputs.some((i) => i.id === id) || s.tail.some((i) => i.id === id));
-      const seg = segmentsRef.current[index];
+  // A frame can run before React commits an older page. Resolve the jump against the committed transcript.
+  const pendingJump = useRef<{ sessionId?: string; id: string } | null>(null);
+  useLayoutEffect(() => {
+    const revealItem = (id: string) => {
+      const index = segments.findIndex((s) => s.rows.some((r) => (r.kind === "item" ? r.item.id === id : r.members.some((m) => m.id === id))) || s.answer?.id === id || s.inputs.some((i) => i.id === id) || s.tail.some((i) => i.id === id));
+      const seg = segments[index];
       if (!seg) {
-        if (earlier && !items.some(row => row.id === id)) earlier.load(() => {
-          requestAnimationFrame(() => window.dispatchEvent(new CustomEvent(REVEAL_ITEM_EVENT, { detail: id })));
-        }, id);
+        if (earlier && !earlier.error && !items.some(row => row.id === id)) {
+          pendingJump.current = { sessionId: session?.id, id };
+          if (!earlier.loading) earlier.load(() => {}, id);
+        }
         return;
       }
       setToggled((cur) => {
         const next = new Set(cur);
-        if (startsOpenRef.current) next.delete(seg.key);
+        if (startsOpen) next.delete(seg.key);
         else next.add(seg.key);
         return next;
       });
       // Earlier than the window: drawn from there on.
-      if (index < startRef.current) setFrom((cur) => (cur ? { ...cur, key: seg.key } : cur));
+      if (index < start) setFrom({ session: session?.id, view, key: seg.key });
     };
+    const reveal = (e: Event) => {
+      pendingJump.current = null;
+      revealItem((e as CustomEvent<string>).detail);
+    };
+    const pending = pendingJump.current;
+    if (pending && !earlier?.loading) {
+      pendingJump.current = null;
+      if (pending.sessionId === session?.id) revealItem(pending.id);
+    }
     window.addEventListener(REVEAL_ITEM_EVENT, reveal);
     return () => window.removeEventListener(REVEAL_ITEM_EVENT, reveal);
-  }, [earlier, items]);
+  }, [earlier, items, segments, start, startsOpen, session?.id, view]);
 
   const highlights = useCallback((id: string) => annotations.filter((a) => a.itemId === id && !a.sentAt), [annotations]);
   const last = segments.at(-1);
@@ -202,6 +207,7 @@ function TranscriptBody({ session, items, annotations, model, busy, view, onAppr
       {segments.slice(start).map((seg, i) => (
         // One turn that cannot be drawn shows a line saying so; the turns around it stay.
         <RowBoundary key={seg.key} what="这一轮">
+        {seg === last && carried && <ExecutionPlanCard key={carried.item.id} plan={carried.plan} running={false} showSteps={false} recordedAt={carried.item.createdAt} previous />}
         <TurnView
           seg={seg}
           latest={start + i === segments.length - 1}
@@ -217,7 +223,6 @@ function TranscriptBody({ session, items, annotations, model, busy, view, onAppr
         />
         </RowBoundary>
       ))}
-      {carried && <ExecutionPlanCard key={carried.item.id} plan={carried.plan} running={false} showSteps={false} recordedAt={carried.item.createdAt} previous />}
       {sessionRunning && (
         <RunningStatus
           session={session}
@@ -278,6 +283,16 @@ const TurnView = memo(function TurnView({
   const flat = view === "verbose" || (view === "detailed" && seg.running);
   const planIndex = seg.rows.findIndex((row) => row.kind === "item" && row.plan);
   const plannedWork = !folded && planIndex >= 0;
+  const [processFolded, setProcessFolded] = useState(false);
+  // The outer fold unmounts process rows, so keep each section's choice on the turn.
+  const [openGroups, setOpenGroups] = useState(() => new Set<string>());
+  const toggleGroup = (key: string) => setOpenGroups(prev => {
+    const next = new Set(prev);
+    if (!next.delete(key)) next.add(key);
+    return next;
+  });
+  const processes = !folded && view !== "verbose" ? seg.rows.filter(row => row.kind === "group") : [];
+  const hideProcesses = processes.length > 1 && processFolded;
   const visibleRows = folded ? seg.rows.filter((row) => row.kind === "item" && (row.item.type === "delegation" || latest && row.plan)) : seg.rows;
   return (
     <section className="turn" data-testid="turn" data-key={seg.key} data-recent={recent || undefined} data-running={seg.running || undefined} data-folded={folded || undefined}>
@@ -299,9 +314,18 @@ const TurnView = memo(function TurnView({
       {visibleRows.length > 0 && (
         <div className="turn-work" data-planned-work={plannedWork || undefined} data-turn-running={plannedWork && seg.running ? "" : undefined}>
           {plannedWork && seg.running && <TimelineRailFx />}
+          {processes.length > 1 && (
+            <button type="button" className="turn-fold" data-testid="process-fold" aria-expanded={!hideProcesses} onClick={() => setProcessFolded(value => !value)}>
+              {hideProcesses ? <IconChevronRight /> : <IconChevronDown />}
+              <span className="turn-fold-label">本轮执行过程 · {processes.length} 段</span>
+              {hideProcesses && <ProcessCounts members={processes.flatMap(row => row.members)} />}
+            </button>
+          )}
           {visibleRows.map((row, index) => (
             <RowBoundary key={row.key}>
-              <RowView row={row} view={view} flat={plannedWork ? view === "verbose" || index < planIndex : flat} plannedWork={plannedWork} running={seg.running} busy={busy} highlights={highlights} onApprove={onApprove} onJump={onJump} />
+              {hideProcesses && row.kind === "group"
+                ? <ProcessActions members={row.members} />
+                : <RowView row={row} view={view} flat={plannedWork ? view === "verbose" || index < planIndex : flat} plannedWork={plannedWork} open={openGroups.has(row.key)} toggleGroup={toggleGroup} running={seg.running} busy={busy} highlights={highlights} onApprove={onApprove} onJump={onJump} />}
             </RowBoundary>
           ))}
         </div>
@@ -351,6 +375,8 @@ const TurnView = memo(function TurnView({
 
 function RowView({
   row,
+  open,
+  toggleGroup,
   view,
   flat,
   plannedWork,
@@ -361,6 +387,8 @@ function RowView({
   onJump,
 }: {
   row: Row;
+  open: boolean;
+  toggleGroup(key: string): void;
   view: TranscriptView;
   flat: boolean;
   plannedWork: boolean;
@@ -374,7 +402,7 @@ function RowView({
     if (plannedWork && flat) return row.members.map((item) => <MemberRow key={item.id} item={item} view={view} onJump={onJump} inlineFiles />);
     // A single thought needs no header of its own.
     if (!plannedWork && row.members.length === 1 && row.members[0]!.type === "reasoning") return <MemberRow item={row.members[0]!} view={view} onJump={onJump} />;
-    return <ProcessGroup members={row.members} closed={row.closed} view={view} planned={plannedWork} flat={flat || (!plannedWork && view === "detailed" && !row.closed)} onJump={onJump} />;
+    return <ProcessGroup members={row.members} open={open} onToggle={() => toggleGroup(row.key)} closed={row.closed} view={view} planned={plannedWork} flat={flat || (!plannedWork && view === "detailed" && !row.closed)} onJump={onJump} />;
   }
   if (row.plan) return <ExecutionPlanCard plan={row.plan} running={running} showSteps={plannedWork} recordedAt={row.item.createdAt} />;
   if (row.item.type === "delegation") return <DelegationRow itemId={row.item.id} onOpen={onJump} renderDelivery={(item) => <DeliveryLine item={item} report />} />;

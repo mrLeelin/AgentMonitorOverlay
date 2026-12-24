@@ -18,7 +18,8 @@ export function ExecutionPlanCard({ plan, running, showSteps, recordedAt, previo
         <button className="execution-plan-head" type="button" aria-expanded={open} aria-controls={listId} onClick={() => setExpanded(!open)}>
           <span className="execution-plan-chevron"><IconChevronRight /></span>
           <span className="execution-plan-icon"><IconPlan /></span>
-          <span className="execution-plan-count" aria-live="polite">{previous ? "最近清单" : "任务"} {plan.completed}/{plan.steps.length}</span>
+          <span className="execution-plan-count" aria-live="polite">{previous ? "历史清单" : "任务"} {plan.completed}/{plan.steps.length}</span>
+          {previous && <span className="execution-plan-history">本轮未更新</span>}
           {plan.steps.length > 0 && (
             <span className="execution-plan-bar" aria-hidden="true">
               <span className="execution-plan-bar-fill" style={{ width: `${pct}%` }} />
@@ -26,7 +27,7 @@ export function ExecutionPlanCard({ plan, running, showSteps, recordedAt, previo
           )}
           {current && <span className="execution-plan-current" title={current.title}>{current.title}</span>}
         </button>
-        {showSteps && Number.isFinite(recorded) && <time className="execution-plan-time" dateTime={recordedAt} title="首次收到执行计划的时间">{planClock.format(recorded)}</time>}
+        {(showSteps || previous) && Number.isFinite(recorded) && <time className="execution-plan-time" dateTime={recordedAt} title={previous ? "历史清单记录时间" : "首次收到执行计划的时间"}>{previous ? new Date(recorded).toLocaleDateString("zh-CN") + " " : ""}{planClock.format(recorded)}</time>}
       </div>
       <div id={listId} hidden={!open} className="execution-plan-body">
         {plan.explanation && <p className="execution-plan-explanation">{plan.explanation}</p>}

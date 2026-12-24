@@ -23,6 +23,7 @@ import {
   LIVE_TITLE,
   liveTitle,
   processStats,
+  toolOutcome,
   toolKind,
   type ApprovalItem,
   type ProcessMember,
@@ -148,9 +149,7 @@ function toolSummary(tool: ToolItem): string {
   return tool.summary;
 }
 
-const STATUS_NOTE: Partial<Record<ToolItem["status"], string>> = { failed: "失败", declined: "未执行" };
-/** A review row's summary already says approved / denied. */
-const noteFor = (item: ToolItem) => (toolKind(item) === "review" ? undefined : STATUS_NOTE[item.status]);
+const outcomeNote = { failed: "失败", "no-match": "无匹配", "query-exit": "查询退出码 1", normal: undefined };
 
 function DiffStat({ files }: { files: readonly FileDiff[] }) {
   const added = files.reduce((n, f) => n + f.added, 0);
@@ -171,7 +170,9 @@ export function ToolRow({ item, inlineFiles }: { item: ToolItem; inlineFiles?: b
   const running = item.status === "running";
   const expandable = !!(item.detail || item.input || item.files?.some((f) => f.diff) || kind === "command");
   const summary = toolSummary(item);
-  const note = noteFor(item);
+  const outcome = toolOutcome(item);
+  const failed = outcome === "failed";
+  const note = kind === "review" ? undefined : item.status === "declined" ? "未执行" : outcomeNote[outcome];
   if (inlineFiles && kind === "edit" && item.files?.length) {
     return (
       <div className="pr pr-tool pr-file-changes" data-testid="tool" data-status={item.status} data-kind={kind}>
@@ -191,8 +192,8 @@ export function ToolRow({ item, inlineFiles }: { item: ToolItem; inlineFiles?: b
   const mention = kind === "read" || kind === "edit" ? parseInlinePath(summary) : null;
   return (
     <div className="pr pr-tool" data-testid="tool" data-status={item.status} data-kind={kind}
-      {...((item.status === "failed" || !!item.exitCode) && botSurface(hit => ({
-        kind: "error", title: "工具运行失败", hint: "松手排查失败原因",
+      {...((failed || outcome === "query-exit") && botSurface(hit => ({
+        kind: "error", title: failed ? "工具运行失败" : "查询返回非零退出码", hint: failed ? "松手排查失败原因" : "松手查看查询原因",
         // A long command may show just its last few lines. Never include the collapsed output.
         text: [summary || toolTitle(item), item.exitCode != null && `退出码 ${item.exitCode}`, open && hit.closest(".pr-tool")?.querySelector<HTMLElement>(":scope > .pr-body")?.innerText].filter(Boolean).join("\n"),
       })))}>
@@ -203,7 +204,7 @@ export function ToolRow({ item, inlineFiles }: { item: ToolItem; inlineFiles?: b
         {summary && (
           <>
             <span className="pr-dot" />
-            <span className={`pr-summary${kind === "command" || kind === "search" ? " code" : ""}${item.status === "failed" || (kind === "review" && item.status === "declined") ? " failed" : ""}`}>
+            <span className={`pr-summary${kind === "command" || kind === "search" ? " code" : ""}${failed || (kind === "review" && item.status === "declined") ? " failed" : ""}`}>
               {mention ? (
                 <FileLink nested path={mention.path} line={mention.line} cwd={item.cwd}>
                   {summary}
@@ -221,7 +222,7 @@ export function ToolRow({ item, inlineFiles }: { item: ToolItem; inlineFiles?: b
           </span>
         )}
         {running && <Elapsed since={item.createdAt} />}
-        {note && <span className={`pr-note ${item.status}`}>{note}</span>}
+        {note && <span className={`pr-note ${outcome === "normal" ? item.status : outcome}`}>{note}</span>}
       </RowButton>
       {item.images?.length ? <ToolImages images={item.images} /> : null}
       <ReopenButton item={item} />
@@ -319,7 +320,7 @@ function TerminalCard({ item }: { item: ToolItem }) {
     const el = out.current;
     if (el && follow.current) el.scrollTop = el.scrollHeight;
   }, [item.detail]);
-  const failed = item.status === "failed" || (item.exitCode != null && item.exitCode !== 0);
+  const failed = toolOutcome(item) === "failed";
   // A long output shows its end (where a running command is); the rest on request (2026-10-20: all of it was set
   // again on every new chunk).
   const [full, setFull] = useState(false);
@@ -520,8 +521,14 @@ export function MemberRow({ item, view, onJump, inlineFiles = false }: { item: P
 
 // ---- a group of work --------------------------------------------------------------------------------------------
 
+/** Preserve approval records and links to opened artifacts even with no process headers. */
+export function ProcessActions({ members }: { members: readonly ProcessMember[] }) {
+  return members.map(item => item.type === "approval" ? <ApprovalRow key={item.id} item={item} />
+    : item.type === "tool" && reopenTarget(item) ? <ReopenButton key={item.id} item={item} /> : null);
+}
+
 export function ProcessCounts({ members, showDuration = false }: { members: readonly ProcessMember[]; showDuration?: boolean }) {
-  const { tools, thoughts, failures, duration } = processStats(members);
+  const { tools, thoughts, failures, noMatches, queryExits, duration } = processStats(members);
   const counts = [
     tools && `${tools} 次工具调用`,
     thoughts && `${thoughts} 次思考`,
@@ -529,7 +536,9 @@ export function ProcessCounts({ members, showDuration = false }: { members: read
   ].filter(Boolean).join(" · ");
   return <>
     {counts && <span className="pg-counts" title={counts}>· {counts}</span>}
-    {failures > 0 && <span className="pr-note failed">{failures} 次失败</span>}
+    {failures > 0 && <span className="pr-note failed" title="按工具调用计数，重复报错和重试分别记录">{failures} 次失败</span>}
+    {noMatches > 0 && <span className="pr-note">{noMatches} 次无匹配</span>}
+    {queryExits > 0 && <span className="pr-note query-exit" title="查询命令返回 1，展开查看原始输出">{queryExits} 次查询退出码 1</span>}
   </>;
 }
 
@@ -556,6 +565,8 @@ function LatestActivity({ members }: { members: readonly ProcessMember[] }) {
  * scrolls within a capped height and follows new rows while at its bottom.
  */
 export function ProcessGroup({
+  open,
+  onToggle,
   members,
   closed,
   view,
@@ -564,6 +575,8 @@ export function ProcessGroup({
   onJump,
 }: {
   members: readonly ProcessMember[];
+  open: boolean;
+  onToggle(): void;
   closed: boolean;
   view: TranscriptView;
   /** Show the rows without a header (详细 while running, 完全展开 always). */
@@ -571,7 +584,6 @@ export function ProcessGroup({
   planned?: boolean;
   onJump(id: string): void;
 }) {
-  const [open, setOpen] = useState(false);
   const body = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
   const [fade, setFade] = useState({ top: false, bottom: false });
@@ -608,7 +620,7 @@ export function ProcessGroup({
   const Icon = ACTIVITY_ICON[summary?.activity ?? "tools"];
   return (
     <div className="pg" data-testid="process-group" data-closed={closed || undefined} data-planned={planned || undefined} data-running={!closed || undefined}>
-      <button type="button" className={planned ? "pg-plan-head" : "pg-head"} aria-expanded={open} onClick={() => setOpen((v) => !v)}>
+      <button type="button" className={planned ? "pg-plan-head" : "pg-head"} aria-expanded={open} onClick={onToggle}>
         {summary ? <>
           <span className="pr-lead" aria-hidden="true">
             <span className="pr-icon"><Icon /></span>

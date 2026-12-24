@@ -1,4 +1,7 @@
 import { describe, expect, it } from "vitest";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { ExecutionPlanCard } from "./ExecutionPlanCard.js";
 import type { SessionItem } from "@amo-studio/protocol";
 import { buildTranscript, closedTitle, foldable, formatDuration, formatTokens, liveTitle, outputSpeed, previousPlan, processStats, segmentWeight, sessionStats, turnLabel, windowStart, type ProcessMember } from "./turns.js";
 
@@ -54,9 +57,44 @@ const tool = (kind: "read" | "command" | "edit" | "search", summary: string, t?:
 it("counts process failures once and measures overlapping calls by elapsed time", () => {
   const command = { ...base(), type: "tool", name: "shell", status: "failed", summary: "test", exitCode: 1, durationMs: 4000 } as const;
   expect(processStats([command, { ...command, status: "completed", durationMs: 2500 }, { ...base(), type: "reasoning", text: "检查结果", streaming: false, durationMs: 500 }]))
-    .toEqual({ tools: 2, thoughts: 1, failures: 2, duration: 4000 });
+    .toEqual({ tools: 2, thoughts: 1, failures: 2, noMatches: 0, queryExits: 0, duration: 4000 });
   expect(processStats([{ ...command, status: "declined", exitCode: null, durationMs: 0 }]))
-    .toEqual({ tools: 1, thoughts: 0, failures: 0, duration: null });
+    .toEqual({ tools: 1, thoughts: 0, failures: 0, noMatches: 0, queryExits: 0, duration: null });
+});
+
+it("keeps diagnostics, validation and unknown command failures separate from query exits", () => {
+  const shell = (summary: string, detail = "", exitCode = 1) => ({ ...base(), type: "tool", name: "shell", status: "failed", summary, detail, exitCode } as const);
+  const search = { ...shell("missing · src"), kind: "search" as const };
+  expect(processStats([{ ...search, input: "rg missing src" }, { ...search, input: "npm test | rg missing" }, search]))
+    .toMatchObject({ tools: 3, failures: 2, noMatches: 1, queryExits: 0 });
+  expect(processStats([shell("rg 'failed|FAIL' test.log"), shell("git grep marker"), shell("Get-Content test.log; rg FAIL test.log | Select-Object -First 2", "previous output"), shell("Get-Process -Id 42")]))
+    .toMatchObject({ tools: 4, failures: 0, noMatches: 2, queryExits: 2 });
+  expect(processStats([shell("npm test | rg FAIL"), shell("rg fail missing", "Access denied"), shell("rg pattern", "", 2), shell("build; rg error"), shell("Get-Content log; rg FAIL log", "error TS2345"), shell("npm test"), shell("npm test")]))
+    .toMatchObject({ tools: 7, failures: 7, noMatches: 0, queryExits: 0 });
+});
+
+it("keeps an older 0/3 snapshot historical until a real current-turn update replaces it", () => {
+  const old = agent("```amo-plan\n→ 检查\n○ 修复\n○ 验证\n```", "t1");
+  const active = [turn("t2", "running"), agent("继续处理", "t2")];
+  const previous = previousPlan(buildTranscript(active, true), "s", old)!;
+  const history = renderToStaticMarkup(createElement(ExecutionPlanCard, { plan: previous.plan, running: false, showSteps: false, previous: true, recordedAt: previous.item.createdAt }));
+  expect(history).toContain("历史清单 0/3");
+  expect(history).toContain("本轮未更新");
+  expect(history).toContain('style="width:0%"');
+  expect(history).toContain('aria-expanded="false"');
+  expect(history).not.toContain('aria-current="step"');
+  expect(history.match(/data-state="[^"]+"/g)).toEqual(['data-state="unfinished"', 'data-state="pending"', 'data-state="pending"']);
+  const updated = buildTranscript([...active, agent("```amo-plan\n✓ 检查\n→ 验证\n```", "t2")], true);
+  expect(previousPlan(updated, "s", old)).toBeUndefined();
+  expect(updated.at(-1)?.planUpdate?.plan).toMatchObject({ completed: 1, steps: [{ title: "检查", status: "completed" }, { title: "验证", status: "in-progress" }] });
+  const current = renderToStaticMarkup(createElement(ExecutionPlanCard, { plan: updated.at(-1)!.planUpdate!.plan, running: true, showSteps: true, recordedAt: old.createdAt }));
+  expect(current).toContain("任务 1/2");
+  expect(current).not.toContain("本轮未更新");
+  expect(current).toContain('style="width:50%"');
+  expect(current).toContain('aria-expanded="true"');
+  expect(current).toContain('class="execution-plan-current" title="验证">验证');
+  expect(current).toContain('data-state="in-progress" aria-current="step"');
+  expect(current).toContain('aria-label="已完成"');
 });
 
 describe("buildTranscript", () => {

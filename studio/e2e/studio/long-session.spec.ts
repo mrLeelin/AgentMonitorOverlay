@@ -39,7 +39,7 @@ test("a long session opens on its last turns; earlier ones on request, on a jump
   db.exec("BEGIN");
   insert.run(session.id, top, "old-plan", "tool", session.createdAt, JSON.stringify({
     id: "old-plan", sessionId: session.id, createdAt: session.createdAt, type: "tool", kind: "plan", name: "update_plan",
-    status: "completed", summary: "1/1 已完成", detail: "✓ 核对首轮记录", raw: { runtime: "codex", method: "turn/plan/updated", turnId },
+    status: "completed", summary: "0/3 已完成", detail: "→ 核对首轮记录\n○ 调整显示\n○ 验证", raw: { runtime: "codex", method: "turn/plan/updated", turnId },
   }));
   for (let k = 1; k <= TURNS; k++) {
     rows.forEach((r, n) => {
@@ -66,7 +66,7 @@ test("a long session opens on its last turns; earlier ones on request, on a jump
   expect(drawn).toBeLessThan(TURNS + 1);
   const earlier = page.getByTestId("turn-earlier");
   await expect(earlier).toHaveText("显示更早的对话");
-  const recentPlan = page.getByRole("button", { name: "最近清单 1/1" });
+  const recentPlan = page.getByRole("button", { name: /历史清单 0\/3.*本轮未更新/ });
   await expect(recentPlan).toBeVisible();
   await expect(page.getByTestId("execution-plan")).toHaveCount(1);
   expect(reads.some(url => url.searchParams.has("tail"))).toBe(true);

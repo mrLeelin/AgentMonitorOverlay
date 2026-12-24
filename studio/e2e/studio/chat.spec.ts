@@ -193,6 +193,7 @@ test("keeps the checklist, thoughts and file changes in order in the same Codex 
   await dialog.getByRole("radio", { name: "完全展开" }).click();
   await page.keyboard.press("Escape");
   await expect(group).toHaveCount(0);
+  await expect(turn.getByTestId("process-fold")).toHaveCount(0);
   await expect(orderedRows).toHaveText([new RegExp(firstThought), /任务 2\/4/, new RegExp(secondThought), /work-log\.css.*unused\.css/]);
 });
 
@@ -206,7 +207,10 @@ test("carries the latest checklist across replies, reload, replacement and clear
     async script(ctx) {
       round++;
       if (round === 1) ctx.notify("turn/plan/updated", { explanation: null, plan: [{ step: "确认影响范围", status: "completed" }, { step: "运行回归测试", status: "inProgress" }] });
-      if (round === 4) ctx.notify("turn/plan/updated", { explanation: null, plan: [{ step: "验证修复", status: "completed" }] });
+      if (round === 4) {
+        await ctx.command("echo before-update", { approval: true });
+        ctx.notify("turn/plan/updated", { explanation: null, plan: [{ step: "验证修复", status: "completed" }] });
+      }
       if (round === 6) ctx.notify("turn/plan/updated", { explanation: null, plan: [] });
       await ctx.agentMessage(replies[round - 1]!);
     },
@@ -224,12 +228,23 @@ test("carries the latest checklist across replies, reload, replacement and clear
   await send("还有哪些没完成？", 1);
   await send("在哪里验证？", 2);
   await page.reload();
-  await expect(card.getByRole("button")).toHaveText("最近清单 1/2");
+  await expect(card.getByRole("button")).toHaveText(/历史清单 1\/2.*本轮未更新/);
+  await expect(card.locator("time")).toBeVisible();
+  expect(await card.evaluate(el => el.nextElementSibling?.matches('[data-testid="turn"]'))).toBe(true);
   await card.getByRole("button").click();
   await expect(card.getByRole("img", { name: "未完成" })).toBeVisible();
   await expect(card.locator('[aria-current="step"]')).toHaveCount(0);
   await screenshot(studio.app, "studio", "chat-recent-checklist", page);
-  await send("验证修复", 3);
+  await composer(page).fill("验证修复");
+  await composer(page).press("Enter");
+  const approval = page.getByTestId("approval").filter({ hasText: "before-update" });
+  await expect(approval).toBeVisible();
+  await expect(card.getByRole("button")).toHaveText(/历史清单 1\/2.*本轮未更新/);
+  await expect(card.locator('[aria-current="step"]')).toHaveCount(0);
+  await screenshot(studio.app, "studio", "chat-history-before-update", page);
+  await approval.getByRole("button", { name: "批准" }).click();
+  await expect(lastAgent(page)).toHaveText(replies[3]!);
+  await expect(card).toHaveCount(1);
   await expect(card.getByRole("button")).toHaveText("任务 1/1");
   await send("记录结果", 4);
   // Once the checklist is 100% completed, it no longer carries over into subsequent turns.
@@ -238,6 +253,87 @@ test("carries the latest checklist across replies, reload, replacement and clear
   await expect(card).toHaveCount(0);
   await send("再确认一下", 6);
   await expect(card).toHaveCount(0);
+});
+
+for (const planned of [true, false]) test(`controls all process groups without hiding approval, replies or failures (plan=${planned})`, async () => {
+  planServer = await startFakeAppServer({
+    defaultProvider: "amo-mock", defaultModel: "mock-model",
+    async script(ctx) {
+      if (planned) {
+        ctx.item({ type: "reasoning", id: ctx.turn.id + "early", summary: ["清单之前的思考"] });
+        ctx.notify("turn/plan/updated", { explanation: null, plan: [{ step: "检查", status: "inProgress" }, { step: "验证", status: "pending" }] });
+      }
+      const command = (id: string, command: string, aggregatedOutput: string) => ctx.item(
+        { type: "commandExecution", id: ctx.turn.id + id, command, cwd: ctx.thread.cwd, status: "inProgress" },
+        { status: "failed", exitCode: 1, aggregatedOutput, durationMs: 200 });
+      command("search", "rg missing src", "");
+      await ctx.agentMessage("搜索结束，开始验证。");
+      command("validation", "npm test", "error TS2345");
+      command("filter", "Get-Content log; rg pattern log", "日志片段");
+      await ctx.command("echo confirm", { approval: true });
+      await ctx.requestUserInput([{ id: "scope", header: "范围", question: "验证哪个范围？", isOther: false, isSecret: false, options: null }]);
+      await ctx.agentMessage("验证结束。");
+    },
+  });
+  studio = await launchWithAppServer(planServer);
+  const { page } = studio;
+  await openTask(studio, "检查执行过程");
+  const turn = page.getByTestId("turn").first();
+  const outer = turn.getByTestId("process-fold");
+  const heads = turn.locator(".pg-plan-head, .pg-head");
+  const shot = planned ? "chat-process-all" : "chat-process-no-plan";
+  await expect(outer).toContainText(planned ? "3 段" : "2 段", { timeout: 20_000 });
+  await expect(heads).toHaveCount(2);
+  if (planned) {
+    await expect(heads).toHaveText([/1 次工具调用.*1 次无匹配/, /1 次失败.*1 次查询退出码 1/]);
+    await expect(turn.getByTestId("reasoning")).toBeVisible();
+  }
+  await heads.first().click();
+  await heads.last().click();
+  await screenshot(studio.app, "studio", shot + "-open", page);
+  await expect(page.locator(".pr-tool .pr-note.failed")).toHaveCount(1);
+  await expect(page.locator(".pr-tool .pr-note.no-match")).toHaveText("无匹配");
+  await expect(page.locator(".pr-tool:has(.pr-note.no-match)")).not.toHaveAttribute("data-bot-surface");
+  await expect(page.locator(".pr-tool:has(.pr-note.failed)")).toHaveAttribute("data-bot-surface", "");
+  await expect(page.locator(".pr-tool .pr-note.query-exit")).toHaveText("查询退出码 1");
+  await heads.first().click();
+  await expect(heads.first()).toHaveAttribute("aria-expanded", "false");
+  await expect(heads.last()).toHaveAttribute("aria-expanded", "true");
+  await outer.click();
+  await expect(outer).toHaveAttribute("aria-expanded", "false");
+  await expect(outer).toContainText("1 次失败");
+  await expect(outer).toContainText("1 次无匹配");
+  await expect(outer).toContainText("1 次查询退出码 1");
+  await expect(heads).toHaveCount(0);
+  await expect(turn.getByTestId("tool")).toHaveCount(0);
+  await expect(turn.getByTestId("reasoning")).toHaveCount(0);
+  await expect(turn.getByTestId("msg-user")).toContainText("检查执行过程");
+  await expect(page.getByText("搜索结束，开始验证。")).toBeVisible();
+  if (planned) await expect(page.getByTestId("execution-plan").getByRole("list")).toBeVisible();
+  await screenshot(studio.app, "studio", shot, page);
+  await outer.click();
+  await expect(heads.first()).toHaveAttribute("aria-expanded", "false");
+  await expect(heads.last()).toHaveAttribute("aria-expanded", "true");
+  if (planned) await expect(turn.getByTestId("reasoning")).toBeVisible();
+  await outer.click();
+  await page.getByTestId("approval").getByRole("button", { name: "批准" }).click();
+  const question = page.getByTestId("question-card");
+  const record = turn.getByTestId("question-record");
+  await expect(record).toHaveAttribute("data-state", "pending");
+  await expect(outer).toHaveAttribute("aria-expanded", "false");
+  await expect(heads).toHaveCount(0);
+  await question.getByRole("textbox").fill("本轮修改");
+  await question.getByRole("button", { name: "提交" }).click();
+  await expect(record).toHaveAttribute("data-state", "answered");
+  await expect(record).toContainText("本轮修改");
+  await expect(lastAgent(page)).toHaveText("验证结束。");
+  const fold = turn.getByTestId("turn-fold");
+  if (await fold.getAttribute("aria-expanded") === "false") await fold.click();
+  await expect(outer).toHaveAttribute("aria-expanded", "false");
+  await expect(turn.getByTestId("approval")).toContainText("confirm");
+  await expect(record).toBeVisible();
+  await expect(lastAgent(page)).toBeVisible();
+  await screenshot(studio.app, "studio", shot + "-answered", page);
 });
 
 test("shows a plan sent as an ordinary assistant message", async () => {
