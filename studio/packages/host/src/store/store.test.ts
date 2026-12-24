@@ -139,6 +139,33 @@ describe("Store", () => {
     expect(makeStore(path).schemaVersion()).toBe(MIGRATIONS.length);
   });
 
+  it("indexes existing tool edits on upgrade and tracks replacements in both directions", () => {
+    const path = tempDbPath();
+    const old = makeStore(path);
+    const { ws, main } = seed(old);
+    old.db.exec("DROP INDEX items_with_files; DELETE FROM schema_migrations WHERE version = 64");
+    const item = old.appendItem({ type: "tool", name: "edit", status: "completed", summary: "change",
+      id: "edit", sessionId: main.id, createdAt: "2026-12-23T00:00:00Z",
+      files: [{ path: "a.ts", change: "update", added: 1, removed: 1, diff: "-a\n+b" }] });
+    if (item.type !== "tool") throw new Error("expected tool");
+    expect(old.listEditItems(main.id, false)).toEqual([item]);
+    expect(old.listWorkspaceSessionsWithEdits(ws.id).map(s => s.id)).toEqual([main.id]);
+    open.pop()!.close();
+    const migrated = makeStore(path);
+    expect(migrated.db.prepare("SELECT name FROM sqlite_master WHERE type='index' AND name='items_with_files'").get()).toBeTruthy();
+    const peers = () => migrated.listWorkspaceSessionsWithEdits(ws.id).map(s => s.id);
+    expect(peers()).toEqual([main.id]);
+    expect(migrated.listEditItems(main.id, false)).toEqual([item]);
+    const { files, ...withoutFiles } = item;
+    expect(files).toHaveLength(1);
+    migrated.replaceItem(withoutFiles);
+    expect(peers()).toEqual([]);
+    expect(migrated.listEditItems(main.id, false)).toEqual([]);
+    migrated.replaceItem(item);
+    expect(peers()).toEqual([main.id]);
+    expect(migrated.listEditItems(main.id, false)).toEqual([item]);
+  });
+
   it("indexes unfinished items when reopening a v55 database without changing its history", () => {
     const path = tempDbPath();
     const old = makeStore(path);

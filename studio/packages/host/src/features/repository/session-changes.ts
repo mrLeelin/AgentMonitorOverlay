@@ -373,9 +373,7 @@ async function otherTaskTouches(
       continue;
     }
 
-    const owner = other.taskId ? store.getTask(other.taskId) : undefined;
-    const baseLabel = owner?.title?.trim() || other.title?.trim() || (owner ? `任务 ${owner.id.slice(-6)}` : `会话 ${other.id.slice(-6)}`);
-    const label = owner?.archivedAt ? `${baseLabel}（已归档）` : baseLabel;
+    let label: string | undefined;
 
     for (const item of store.listEditItems(other.id, false)) {
       const seg = segmentForSeq(segments, item.seq);
@@ -386,6 +384,13 @@ async function otherTaskTouches(
         if (outsideRoot) continue;
         const norm = normSlash(path);
         const low = norm.toLowerCase();
+        if (!targetExact.has(norm) && !(caseInsensitive && targetFolded.has(low))) continue;
+        // Most historical sessions share no files. Only resolve a task for an actual match.
+        if (!label) {
+          const owner = other.taskId ? store.getTask(other.taskId) : undefined;
+          const baseLabel = owner?.title?.trim() || other.title?.trim() || (owner ? `任务 ${owner.id.slice(-6)}` : `会话 ${other.id.slice(-6)}`);
+          label = owner?.archivedAt ? `${baseLabel}（已归档）` : baseLabel;
+        }
         if (targetExact.has(norm)) {
           let set = exact.get(norm);
           if (!set) exact.set(norm, (set = new Set()));
@@ -561,11 +566,13 @@ export async function readSessionChanges(
   }
 
   const gitStatus = await readStatus(root);
-  const caseInsensitive = gitStatus.repo ? await isRepoCaseInsensitive(root) : false;
+  // Don't start any additional Git processes for a non-repository.
+  const [caseInsensitive, baseExists] = gitStatus.repo ? await Promise.all([
+    isRepoCaseInsensitive(root), rawBase ? hasCommit(root, rawBase.sha) : false,
+  ]) : [false, false];
 
   const targetExact = new Set(confirmedInside.map((e) => normSlash(e.path)));
   const targetFolded = new Set(confirmedInside.map((e) => e.path.toLowerCase()));
-  const othersByFile = await otherTaskTouches(store, session, root, rootReal, targetExact, targetFolded, caseInsensitive, resolveDir);
 
   let baseCommit: string | null = null;
   let baseState: "commit" | "empty-repo" | "missing" = "missing";
@@ -579,19 +586,25 @@ export async function readSessionChanges(
   const foldedByOldPath = new Map<string, GitChangedFile[]>();
 
   if (gitStatus.repo) {
-    if (rawBase && (await hasCommit(root, rawBase.sha))) {
+    if (rawBase && baseExists) {
       baseCommit = rawBase.sha;
       baseState = rawBase.state;
     }
     effectiveGitRange = options.gitRange === "since-start" && baseCommit ? "since-start" : "working";
     diffRange = effectiveGitRange === "since-start" ? "branch" : "working";
-    const statusForRange = effectiveGitRange === "since-start" ? { ...gitStatus, mergeBase: baseCommit } : gitStatus;
-    diffBase = rangeBase(diffRange, statusForRange);
+  }
 
+  const statusForRange = effectiveGitRange === "since-start" ? { ...gitStatus, mergeBase: baseCommit } : gitStatus;
+  if (gitStatus.repo) diffBase = rangeBase(diffRange, statusForRange);
+  const [trackedList, othersByFile] = await Promise.all([
+    gitStatus.repo && confirmedInside.length ? readTrackedNameStatus(root, diffRange, statusForRange) : null,
+    otherTaskTouches(store, session, root, rootReal, targetExact, targetFolded, caseInsensitive, resolveDir),
+  ]);
+
+  if (gitStatus.repo) {
     if (confirmedInside.length > 0) {
       // 1. Cheap tracked-only `--name-status` to discover renames and exact Git casing without scanning untracked files.
       // 2. Keep `[oldPath, newPath]` rename pairs as atomic path groups so chunking never splits a rename (P1-E).
-      const trackedList = await readTrackedNameStatus(root, diffRange, statusForRange);
       const pathGroups: string[][] = [];
       const covered = new Set<string>();
 

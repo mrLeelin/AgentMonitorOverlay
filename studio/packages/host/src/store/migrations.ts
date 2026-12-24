@@ -454,4 +454,9 @@ export const MIGRATIONS: readonly Migration[] = [
   topicMemorySchema,
   topicMemoryPreferences,
   topicMemoryEffort,
+  // Keep peer edit discovery off large read-only tool outputs. Match Store.listEditItems exactly.
+  `
+  CREATE INDEX IF NOT EXISTS items_with_files ON items (session_id, seq)
+  WHERE type = 'tool' AND instr(body, '"files"');
+  `,
 ];

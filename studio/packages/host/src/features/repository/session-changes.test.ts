@@ -38,6 +38,45 @@ describe("session-changes", () => {
     rmSync(root, { recursive: true, force: true });
   });
 
+  it("reads fresh session changes on cold and repeat opens amid unrelated tool history", async () => {
+    const ws = store.addWorkspace({ name: "repo", path: repo });
+    const create = (title: string) => store.createSession({
+      taskId: store.createTask({ title, workspaceId: ws.id }).id, topicId: null, parentId: null, kind: "main", runtime: "codex",
+      profileId: "p", workspaceId: ws.id, title, status: "idle", writer: "workbench", runtimeRef: null,
+    });
+    const current = create("current");
+    const tool = { createdAt: "2026-12-23T01:00:00Z", type: "tool", status: "completed", summary: "test" } as const;
+    const detail = "x".repeat(32768);
+    store.transaction(() => {
+      for (let i = 0; i < 80; i++) {
+        const sessionId = create(`peer-${i}`).id;
+        for (let j = 0; j < 32; j++) store.appendItem({ ...tool, sessionId, id: `read-${i}-${j}`, name: "read", detail });
+        store.appendItem({ ...tool, sessionId, id: `edit-${i}`, name: "edit",
+          files: [{ path: i ? "unrelated.ts" : "existing.ts", change: "update", added: 1, removed: 0, diff: "+peer" }] });
+      }
+    });
+    const edit = store.appendItem({ ...tool, sessionId: current.id, id: "own", name: "edit",
+      files: [{ path: "existing.ts", change: "update", added: 1, removed: 2, diff: "+first" }] });
+    writeFileSync(join(repo, "existing.ts"), "first\n");
+    const open = async (phase: string) => {
+      const start = performance.now();
+      const result = await readSessionChanges(store, current.id, { scope: "session", gitRange: "working" });
+      console.info(`Q05 ${phase} host list ${Math.round(performance.now() - start)} ms`);
+      return result.files;
+    };
+    const first = await open("cold");
+    expect(first).toMatchObject([{ path: "existing.ts", sessionIds: [current.id], otherTasks: ["peer-0"],
+      recorded: { patches: [{ diff: "+first" }] }, git: { additions: 1, deletions: 2 } }]);
+    expect(await open("hot")).toEqual(first);
+    if (edit.type !== "tool") throw new Error("expected tool");
+    store.replaceItem({ ...edit, files: [{ path: "other.ts", change: "update", added: 2, removed: 1, diff: "+second\n+third" }] });
+    writeFileSync(join(repo, "other.ts"), "second\nthird\n");
+    const refreshed = await open("refresh");
+    expect(refreshed).toMatchObject([{ path: "other.ts", sessionIds: [current.id],
+      recorded: { patches: [{ diff: "+second\n+third" }] }, git: { additions: 2, deletions: 1 } }]);
+    expect(refreshed[0]?.otherTasks).toBeUndefined();
+  }, 20000);
+
   it("merges repeated edits via Git net diff and excludes untouched repo changes", async () => {
     const ws = store.addWorkspace({ name: "repo", path: repo });
     const task = store.createTask({ title: "重构导出", workspaceId: ws.id });

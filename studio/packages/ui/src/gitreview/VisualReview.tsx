@@ -139,7 +139,7 @@ function Board({ link, workspaceId, taskId, resultId, file, close }: Props & { c
           {[10, 25, 50, 75, 100, 125, 150, 200, 300].map(n => <option key={n} value={n}>{n}%</option>)}
         </select>
       </div>
-      <small>{image.origin ? "成果 " + image.origin.slice(-8) : "本机图片 " + image.id.slice(-8)} · 视口 {image.viewport ?? "未记录"} · 原图 {image.width}×{image.height}</small>
+      <small>{image.origin ? "产出 " + image.origin.slice(-8) : "本机图片 " + image.id.slice(-8)} · 视口 {image.viewport ?? "未记录"} · 原图 {image.width}×{image.height}</small>
       <div className="rb-canvas" ref={node => { panes.current[index] = node; }} onScroll={() => sync(index)}>
         <div className="rb-photo" style={{ width: image.width * pct / 100, height: image.height * pct / 100 }}
           onPointerDown={e => {
@@ -196,8 +196,8 @@ function Board({ link, workspaceId, taskId, resultId, file, close }: Props & { c
           void run(() => add(files.map(f => ({ name: f.name, blob: f }))));
         }}/></label>
         {file && <button type="button" className="btn-ghost small" disabled={busy} onClick={() => void run(async () => add([{ name: file.path.split(/[\\/]/).at(-1)!, blob: await loadBlob(rawFileUrl(link, file)) }]))}>加入当前图片</button>}
-        {!!groups.length && <select aria-label="添加成果版本" className="field" value="" disabled={busy} onChange={e => void run(() => importVersion(e.target.value))}>
-          <option value="">添加成果版本…</option>
+        {!!groups.length && <select aria-label="添加产出版本" className="field" value="" disabled={busy} onChange={e => void run(() => importVersion(e.target.value))}>
+          <option value="">添加产出版本…</option>
           {groups.map(g => g.versions.filter(v => !v.removed && (v.kind === "image" || v.view)).map(v => <option value={v.id} key={v.id}>
             {g.path} · {v.view?.tab} {v.selected ? "已选用" : v.decision ? "历史决定" : "交付"} · {new Date(v.at).toLocaleString()} · {v.id.slice(-8)}
           </option>))}

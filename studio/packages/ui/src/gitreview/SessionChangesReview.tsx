@@ -245,7 +245,8 @@ export function SessionChangesReview({
   }, [label, workspace.name]);
 
   // Load session/task changes; gracefully fall back to /items when the session exists only in mocked tests.
-  useEffect(() => {
+  // Retire the previous list before paint on refresh, including when reusing the same window.
+  useLayoutEffect(() => {
     const reqId = ++requestSeqRef.current;
     setActiveReqId(reqId);
     setLoaded(null);
@@ -291,6 +292,7 @@ export function SessionChangesReview({
     load
       .then((res) => {
         if (requestSeqRef.current !== reqId) return;
+        if (res.sessionId !== sessionId || res.workspaceId !== workspace.id) throw new Error("改动列表与当前会话不匹配，请刷新。");
         // Every fresh file-list load invalidates cached Git diffs so line counts and diff body never drift (P1-2).
         cacheRef.current.clear();
         const nextEpoch = listEpochRef.current + 1;
@@ -315,6 +317,7 @@ export function SessionChangesReview({
         if (requestSeqRef.current !== reqId) return;
         setError(err instanceof HostApiError ? err.message : String(err));
       });
+    return () => { requestSeqRef.current++; };
   }, [link, sessionId, workspace.id, workspace.path, scope, gitRange, nonce, reload]);
 
   // Build visible groups and ordered file list for the active view mode.
