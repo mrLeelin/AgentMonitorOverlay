@@ -169,12 +169,27 @@ it.each(["read-only", "full-access"])("publishes the AMO fallback plan from a %s
     const s = await start("checklist", { permission });
     await ended(s);
     expect(mock.requests[0]?.tools).toContain(name);
+    expect(mock.requests[0]?.tools).toContain("mcp__amo__plan_review");
     expect(mock.requests[0]?.body.system).toContain(`优先用 ${name} 列出执行清单`);
     if (permission === "read-only") expect(mock.requests[0]?.tools).not.toContain("shell");
     expect(store.listItems(s.id).map(readExecutionPlan).filter(Boolean)).toMatchObject([{ steps: [{ title: "检查改动", status: "in-progress" }] }]);
     await runtime.sendMessage(s.id, "next");
     await until(() => store.listItems(s.id).map(readExecutionPlan).filter(Boolean).length === 2);
     await ended(s);
+  } finally { deliveryHost.taskPlans.stop(); }
+});
+
+it("offers delegated plan review on read-only work but not during an inquiry", async () => {
+  deliveryHost = new HostService(store, runtime, profiles, { commonDir: join(root, "common") });
+  try {
+    const s = await start("核对计划", { permission: "read-only" });
+    await ended(s);
+    await runtime.sendMessage(s.id, "仅询问", [], { purpose: "inquiry" });
+    await until(() => mock.requests.length === 2);
+    await ended(s);
+    expect(mock.requests[0]?.tools).toContain("mcp__amo__plan_review");
+    expect(mock.requests[1]?.tools).not.toContain("mcp__amo__plan_review");
+    for (const request of mock.requests) expect(request.tools).not.toContain("shell");
   } finally { deliveryHost.taskPlans.stop(); }
 });
 

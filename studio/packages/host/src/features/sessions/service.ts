@@ -953,7 +953,8 @@ export class SessionsFeature extends Feature<SessionDependencies> {
           : `（这个会话是同一任务里的另一个会话（${from.id}）通过 AMO Studio 开的。要告诉它什么，用 mailbox_send 给会话 ${from.id}。）`,
     ].join("\n");
     // Link a managed helper at creation. Its first turn may call tools or report before startSession resolves.
-    const started = await this.f.tasks.startSession({ taskId: task.id, topicId: null, managedPeer }, workspace, { profileId, text: message, options }, undefined, () => {
+    const delegatedBy = !managedPeer && !forPerson ? from.id : undefined;
+    const started = await this.f.tasks.startSession({ taskId: task.id, topicId: null, managedPeer, delegatedBy }, workspace, { profileId, text: message, options }, undefined, () => {
       const current = this.requireTask(task.id);
       if (current.managerTaskId !== task.managerTaskId) throw new HostError("conflict", "会话启动前任务管理关系已变更，请重试。");
       checkOwner();
@@ -962,7 +963,6 @@ export class SessionsFeature extends Feature<SessionDependencies> {
     });
     // 委派 (10-22): the session list shows it under the caller; otherwise it is a main session like any other. One for
     // the person stands on its own, beside the caller.
-    if (!forPerson && !managedPeer) this.store.setSessionStartedBy(started.id, from.id);
     const session = report && !managedPeer ? this.store.setSessionReportTo(started.id, from.id) : this.store.getSession(started.id)!;
     this.publish({ type: "session.upserted", session });
     if (!forPerson) {

@@ -32,7 +32,7 @@ import { DELIVERY_MODE_PREFIX, TASK_CAPABILITIES_PREFIX } from "../../store/kv-k
 
 const canvasCenterKey = (taskId: Id) => `task.canvas-center:${taskId}`;
 
-type SessionOwner = { taskId: Id | null; topicId: Id | null; managedPeer?: { startedBy: Id; reportTo: Id } };
+type SessionOwner = { taskId: Id | null; topicId: Id | null; managedPeer?: { startedBy: Id; reportTo: Id }; delegatedBy?: Id };
 
 type TaskDependencies = "attachments" | "canvases" | "config" | "mcp";
 // Only the trusted startup path can attest a personal first message. Never accept the full composer options here.
@@ -1219,13 +1219,15 @@ export class TasksFeature extends Feature<TaskDependencies> {
     // Scheduled starts and task-plan messages also pass through here. Only the Studio route
     // attests that the first message came from the person, never a field on the request body.
     const personalFirst = fromPerson && original && !plane && (original.leadMode === "local" ? !original.managerTaskId : !original.lead && !executor && !original.botId);
-    const deferredFirst = personalFirst || !!commitResume || purpose === "inquiry" || purpose === "reopen" || images.length > 0;
+    const deferredFirst = !!owner.delegatedBy || personalFirst || !!commitResume || purpose === "inquiry" || purpose === "reopen" || images.length > 0;
     const firstMessagePurpose = input.text?.trim() || images.length ? purpose ?? "work" : undefined;
     const stopTiming = openingLead && firstMessagePurpose === "work" ? this.host.dispatchTiming.expectFirstWork({ kind: "lead", taskId: openingLead.id }) : undefined;
     const session = await this.wrap(() => this.runtime.startSession({ ...owner, profileId: input.profileId, workspace, cwd, ...(input.text && !deferredFirst ? { text: input.text } : {}), options, resumeFrom, commitResume, firstMessagePurpose, beforeDispatch: check, confirmedEarly })).catch((error: unknown) => {
       stopTiming?.();
       throw error;
     });
+    // A fast first turn can request plan review before startSession returns to session_start.
+    if (owner.delegatedBy) this.store.setSessionStartedBy(session.id, owner.delegatedBy);
     if (deferredFirst && firstMessagePurpose) await this.sendFirstMessage({ sessionId: session.id, text: input.text ?? "", images, ...(personalFirst ? { fromPerson: true } : {}), purpose: firstMessagePurpose, beforeDispatch: check, confirmedEarly });
     // The owner's updatedAt moves with its sessions so the board can sort by activity.
     if (session.taskId) this.publish({ type: "task.upserted", task: this.store.updateTask(session.taskId, {}) });

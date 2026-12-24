@@ -25,7 +25,7 @@ import { assertDeliveryTools, DeliveryToolsError, requiredDeliveryTools } from "
 import { setTimeout as delay } from "node:timers/promises";
 import { BOT_GROUP_ASK_TOOL, BOT_SUGGEST_TOOL, BOT_TOPIC_PROPOSE_TOOL, BOT_WORK_ITEM_REASSIGN_TOOL, isBotItemTool, isBotPeerTool, PLANE_BOT_FEEDBACK_TOOL } from "../../mcp/names.js";
 import { sameProcessPart, sdkServer, type McpLaunch, type McpSource } from "../mcp-launch.js";
-import { ClaudeAsks } from "./asks.js";
+import { ClaudeAsks, type NativeReview } from "./asks.js";
 import { BLOCKED_COMMANDS, claudeCommands } from "./commands.js";
 import type { ClaudeCore } from "./core.js";
 import { newLive, type Live, type LiveInput } from "./live.js";
@@ -71,6 +71,7 @@ export { askedQuestions, describeToolUse, retryReason } from "./tool-use.js";
 // the turn's rows (turns.ts), loops and usage limits (wake-control.ts) and the quota (usage-tracker.ts) are parts.
 
 export interface ClaudeRuntimeOptions {
+  reviewPlan?: NativeReview;
   teamPlatform?: boolean | (() => boolean);
   store: Store;
   profiles: readonly ModelProfile[];
@@ -221,7 +222,7 @@ export abstract class ClaudeRuntime extends RuntimeBase implements SessionRuntim
       return profileId ? this.usageTracker.usedUpUntil(this.limitKey(profileId), this.now().getTime()) : null;
     });
     this.turns = new ClaudeTurns(this.core, (sessionId, live, by) => this.wake.onTurnStart(sessionId, live, by));
-    this.asks = new ClaudeAsks(this.core);
+    this.asks = new ClaudeAsks(this.core, this.options.reviewPlan, id => this.readOnlyTask(id) || currentMessagePurpose(this.store, id) === "inquiry");
     this.subagents = new ClaudeSubagents(this.core, this.turns);
     this.messages = new ClaudeMessages(this.core, {
       turns: this.turns,
@@ -1061,7 +1062,7 @@ export abstract class ClaudeRuntime extends RuntimeBase implements SessionRuntim
           // Claude can ask for approval in plan mode even when an SDK tool is in allowedTools. The Host checks the actual turn and group.
           const amoTool = toolName.startsWith(`mcp__${AMO_MCP_NAME}__`) ? toolName.slice(`mcp__${AMO_MCP_NAME}__`.length) : "";
           // A read-only Bot in plan mode must still be able to use its auto-approved collaboration tools; a read-only 巡视 files its suggestions and moves its items.
-          const collaboration = isBotPeerTool(amoTool) || amoTool === BOT_WORK_ITEM_REASSIGN_TOOL || amoTool === BOT_SUGGEST_TOOL || amoTool === BOT_TOPIC_PROPOSE_TOOL || isBotItemTool(amoTool);
+          const collaboration = amoTool === "plan_review" || isBotPeerTool(amoTool) || amoTool === BOT_WORK_ITEM_REASSIGN_TOOL || amoTool === BOT_SUGGEST_TOOL || amoTool === BOT_TOPIC_PROPOSE_TOOL || isBotItemTool(amoTool);
           if ((bot && (amoTool === BOT_GROUP_ASK_TOOL || amoTool === PLANE_BOT_FEEDBACK_TOOL)) ||
             (collaboration && live.mcp?.amo && this.options.mcpTools?.(session.id).some((tool) => tool.name === amoTool && tool.autoApprove))) {
             return Promise.resolve(inquiry ? { behavior: "deny" as const, message: LEAD_READ_ONLY_REASON } : { behavior: "allow" as const, updatedInput: toolInput });
@@ -1075,7 +1076,13 @@ export abstract class ClaudeRuntime extends RuntimeBase implements SessionRuntim
             ? Promise.resolve({ behavior: "deny" as const, message: LEAD_READ_ONLY_REASON })
             : this.asks.askPerson(session.id, live, toolName, toolInput, ctx);
         },
-        hooks: { PreToolUse: [...(leadReadOnlyHooks(() => this.readOnlyTask(session.id) || currentMessagePurpose(this.store, session.id) === "inquiry").PreToolUse ?? []), ...(STRIP_SUBAGENT_MODE.PreToolUse ?? []),
+        hooks: { PreToolUse: [...(leadReadOnlyHooks(() => this.readOnlyTask(session.id) || currentMessagePurpose(this.store, session.id) === "inquiry", async (input, signal) => {
+          if (currentMessagePurpose(this.store, session.id) === "inquiry") return;
+          const plan = (input as { plan?: unknown } | null)?.plan;
+          if (typeof plan !== "string" || !plan.trim()) return "保留只读权限。有上级时请通过 plan_review 提交完整计划，工具不可用时在本轮回报中交给上级。";
+          const answer = await this.asks.delegatePlan(session.id, live, plan, signal);
+          if (answer) return (answer.action === "approve" ? "上级已通过计划，仍保留只读权限。" : "上级要求修改计划。") + "\n" + answer.feedback;
+        }).PreToolUse ?? []), ...(STRIP_SUBAGENT_MODE.PreToolUse ?? []),
           { matcher: "^(Bash|PowerShell)$", hooks: [async (input) => {
             if (input.hook_event_name !== "PreToolUse") return {};
             const command = (input.tool_input as { command?: unknown } | null)?.command;

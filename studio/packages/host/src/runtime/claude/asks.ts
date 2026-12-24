@@ -17,8 +17,28 @@ const PLAN_DISMISSED = "The user closed the plan review in AMO Studio without ap
 const planRevision = (feedback: string) =>
   `The user reviewed the plan in AMO Studio and wants changes before you start:\n\n${feedback}\n\nRevise the plan accordingly and present it again with ExitPlanMode. Stay in plan mode until the user approves.`;
 
+export type PlanVerdict = { action: "approve" | "revise"; feedback: string };
+export type NativeReview = (source: Id, plan: string, signal: AbortSignal) => Promise<PlanVerdict> | undefined;
+
 export class ClaudeAsks {
-  constructor(private readonly core: ClaudeCore) {}
+  private readonly reviews = new WeakMap<Live, Set<AbortController>>();
+  constructor(private readonly core: ClaudeCore, private readonly reviewPlan?: NativeReview, private readonly restricted?: (id: Id) => boolean) {}
+
+  /** PreToolUse and canUseTool share the same cancellation boundary, including local stop and process exit. */
+  delegatePlan(sessionId: Id, live: Live, plan: string, signal: AbortSignal) {
+    if (!this.reviewPlan) return;
+    const cancel = new AbortController();
+    const combined = AbortSignal.any([signal, cancel.signal]);
+    const review = this.reviewPlan(sessionId, plan, combined);
+    if (!review) return;
+    const active = this.reviews.get(live) ?? new Set<AbortController>();
+    this.reviews.set(live, active);
+    active.add(cancel);
+    return review.then(answer => {
+      if (combined.aborted || live.interrupted || this.core.live.get(sessionId) !== live) throw new Error("aborted");
+      return answer;
+    }).finally(() => active.delete(cancel));
+  }
 
   /** canUseTool: show an approval card (for questions and plan reviews, a question) and wait for the person. */
   askPerson(
@@ -34,6 +54,22 @@ export class ClaudeAsks {
       if (questions.length) return this.askQuestion(sessionId, live, { kind: "ask", input, questions }, { source: "claude-ask", questions }, ctx);
     }
     if (toolName === "ExitPlanMode") {
+      if (this.reviewPlan) {
+        try {
+          const review = this.delegatePlan(sessionId, live, typeof input.plan === "string" ? input.plan : "", ctx.signal);
+          if (review) {
+            return review.then<PermissionResult>(answer => {
+              const session = this.core.requireSession(sessionId);
+              if (ctx.signal.aborted || live.interrupted || this.core.live.get(sessionId) !== live) return { behavior: "deny", message: "aborted" };
+              if (answer.action === "revise") return { behavior: "deny", message: "上级要求修改计划，请修改后重新送审。\n" + answer.feedback };
+              // Review never promotes a plan-only session or grants suggested allowedPrompts.
+              if (session.options.permission === "plan" || this.restricted?.(sessionId) || (session.taskId && this.core.store.getTask(session.taskId)?.lead))
+                return { behavior: "deny", message: "上级已通过计划。当前会话仅做计划，请结束本轮，保留只读权限。\n" + answer.feedback };
+              return { behavior: "allow", updatedInput: { plan: input.plan } };
+            }).catch((err): PermissionResult => ({ behavior: "deny", message: String(err) }));
+          }
+        } catch (err) { return Promise.resolve({ behavior: "deny", message: String(err) }); }
+      }
       // The CLI puts the plan (read from its plan file) into the input.
       return this.askQuestion(sessionId, live, { kind: "plan", input, questions: [] }, { source: "plan-review", plan: typeof input.plan === "string" ? input.plan : "" }, ctx);
     }
@@ -148,6 +184,7 @@ export class ClaudeAsks {
 
   /** An interrupt declines whatever waits for the person (the CLI stops the turn). */
   declineAll(live: Live): void {
+    this.reviews.get(live)?.forEach(c => c.abort());
     for (const [key, a] of live.approvals) {
       live.approvals.delete(key);
       a.resolve({ behavior: "deny", message: DECLINED, interrupt: true });
@@ -162,6 +199,7 @@ export class ClaudeAsks {
 
   /** The process ended: what still waited can no longer be answered here. */
   dropAll(live: Live): void {
+    this.reviews.get(live)?.forEach(c => c.abort());
     for (const a of live.approvals.values()) this.core.updateItem(a.itemId, (it) => (it.type === "approval" && it.state === "pending" ? { ...it, state: "resolved-elsewhere" } : it));
     for (const question of live.questions.values()) this.cancelQuestion(question.itemId);
     live.questions.clear();

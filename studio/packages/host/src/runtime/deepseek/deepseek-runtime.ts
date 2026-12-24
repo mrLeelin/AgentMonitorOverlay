@@ -215,8 +215,8 @@ export abstract class DeepSeekRuntime extends RuntimeBase implements SessionRunt
     const amo = (this.options.tools?.(session.id) ?? []).filter((tool) => {
       if (!readOnly) return tool.autoApprove;
       if (tool.readOnly) return true;
-      // Even with file access limited to reads, the model can report the progress of its own turn.
-      return !inquiry && tool.autoApprove && (tool.name === PLAN_TOOL || lead || required.includes(tool.name));
+      // Read-only work can still exchange plans through the Host's verified delegation chain.
+      return !inquiry && tool.autoApprove && (tool.name === PLAN_TOOL || tool.name === "plan_review" || lead || required.includes(tool.name));
     });
     assertDeliveryTools(required, amo.map((tool) => tool.name));
     return amo;

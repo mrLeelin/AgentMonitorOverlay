@@ -77,6 +77,7 @@ export function runtimeCatalog(options: StartHostOptions, store: Store, credenti
       create({ modules, channels, paths, claudeAccounts, service }) {
         const profiles = channels.profiles;
         return new ClaudeRuntime({
+          reviewPlan: (id, plan, signal) => service().planReviews.native(id, plan, signal),
           teamPlatform: () => modules.teamPlatform && service().hasTeamPlatform,
           store,
           profiles,

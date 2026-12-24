@@ -21,6 +21,7 @@ export const KV_KEYS: readonly KvKey[] = [
   { key: "internal.plugin:", scope: "module", owner: "plugins/manager.ts", what: "内部插件的本地安装、授权和偏好，卸载标记避免下次启动时自动恢复" },
   { key: "module.state:", scope: "module", owner: "store/module-state.ts", what: "内置模块独有的设置和数据版本，停用和裁剪保留" },
   { key: "settings:execution-plan-mode", scope: "global", owner: "core/plan-guidance.ts", what: "所有模型的执行清单策略（不使用、智能规划、强制规划）" },
+  { key: "plan-review:", scope: "module", owner: "features/sessions/plan-reviews.ts", what: "下级实施计划待送达或待答复的会话关系，由审批流程清理" },
   { key: "bots.release-plans", scope: "global", owner: "features/bots/release-plan.ts", what: "本人发送的协作要求、待派卡记录、前置交付、撤销和逐端回执" },
   { key: "visual.project:", scope: "workspace", owner: "features/gitreview/visual.ts", what: "本地选稿画面与批注" },
   { key: "visual.task:", scope: "task", owner: "features/gitreview/visual.ts", what: "任务选稿、区域批注和复验状态" },

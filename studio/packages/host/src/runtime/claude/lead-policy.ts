@@ -12,11 +12,12 @@ export function leadToolAllowed(toolName: string): boolean {
 }
 
 /** Resolve the role on every tool call, so changing a running task into a lead cannot leave an old bypass alive. */
-export function leadReadOnlyHooks(isLead: () => boolean): Partial<Record<HookEvent, HookCallbackMatcher[]>> {
+export function leadReadOnlyHooks(isLead: () => boolean, review?: (input: unknown, signal: AbortSignal) => Promise<string | undefined>): Partial<Record<HookEvent, HookCallbackMatcher[]>> {
   return {
-    PreToolUse: [{ hooks: [async (input): Promise<SyncHookJSONOutput> => {
+    PreToolUse: [{ hooks: [async (input, _id, { signal }): Promise<SyncHookJSONOutput> => {
       if (input.hook_event_name !== "PreToolUse" || !isLead() || leadToolAllowed(input.tool_name)) return {};
-      return { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: LEAD_READ_ONLY_REASON } };
+      const feedback = input.tool_name === "ExitPlanMode" && review ? await review(input.tool_input, signal).catch(String) : undefined;
+      return { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: feedback || LEAD_READ_ONLY_REASON } };
     }] }],
   };
 }

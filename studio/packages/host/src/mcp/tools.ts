@@ -2,6 +2,7 @@ import type { HostService } from "../service.js";
 import { featureTools, installedFeatures } from "../features/index.js";
 import { checkedTools } from "../feature-registration.js";
 import { planTools } from "../features/sessions/plan-tool.js";
+import { reviewTool } from "../features/sessions/plan-reviews.js";
 import type { McpDiscovery } from "./identity.js";
 import type { Task } from "@amo-studio/protocol";
 import { isRemoteCopy } from "../core/shared.js";
@@ -54,7 +55,7 @@ export function amoToolsFor(service: HostService, caller: McpCaller | null, botO
   const tools = installedFeatures(service).filter((f) => !off.has(f.name) && (!bot || f.name === "bots")).flatMap(f => featureTools(f, ctx))
     .filter((t) => t.name === "bot_collaborate" || botConversationTool(t.name) === bot || !!session?.botLeadTerm && isBotPeerTool(t.name))
     // The turn checklist also belongs to Bot conversations, independent of the task-management tools.
-    .concat(off.has("sessions") ? [] : planTools(service, caller, discovery === "plan"))
+    .concat(off.has("sessions") ? [] : [...planTools(service, caller, discovery === "plan"), reviewTool(service, caller)])
     .filter((t) => (!peer || t.readOnly) && !(worker && !leadTask && t.name === "task_message"))
     .filter((t) => t.readOnly || (leadTask ? lead && leadMayUse(t) && t.name !== "task_set_lead" : !lead || leadMayUse(t)))
     // These tools check the local scope themselves, without disclosing a remote copy's metadata.

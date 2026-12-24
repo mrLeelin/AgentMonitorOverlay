@@ -14,6 +14,7 @@ import { ClaudeAccountsFeature } from "./features/claudeaccounts/service.js";
 import { TasksFeature } from "./features/tasks/service.js";
 import { TopicsFeature } from "./features/topics/service.js";
 import { SessionsFeature } from "./features/sessions/service.js";
+import { PlanReviews } from "./features/sessions/plan-reviews.js";
 import { PlanningFeature } from "./features/planning/service.js";
 import { CollabFeature } from "./features/collab/service.js";
 import { CanvasFeature } from "./features/canvas/service.js";
@@ -134,6 +135,7 @@ export class HostService extends EventEmitter<HostServiceEvents> {
   readonly taskFiles = taskFileActions(this);
   private readonly integrations = new ModuleAccess(this);
   readonly orchestration: OrchestrationFeature = new OrchestrationFeature(this, this.integrations.delivery);
+  readonly planReviews: PlanReviews;
   readonly sharedContext: SharedContextFeature = new SharedContextFeature(this);
   readonly relays: RelaysFeature = new RelaysFeature(this);
   readonly chatFiles: ChatFilesFeature = new ChatFilesFeature(this);
@@ -219,6 +221,8 @@ export class HostService extends EventEmitter<HostServiceEvents> {
     const router = runtime instanceof RuntimeRouter ? runtime : RuntimeRouter.around(store, runtime);
     router.register("remote", new ArchivedRuntime());
     this.runtime = router;
+    this.planReviews = new PlanReviews(store, this.sessions.inbox,
+      id => this.orchestration.teamSession(id), (task, bot) => this.bots.work.planReviewer(task, bot));
     this.configuredModules = hostModules(options);
     this.internalPlugins = new InternalPluginManager({
       store, modules: this.configuredModules,
@@ -370,6 +374,7 @@ export class HostService extends EventEmitter<HostServiceEvents> {
       catch { return false; }
     };
     this.sessions.inbox.validateProducerMessage = (item) => {
+      this.planReviews.validate(item);
       this.integrations.validateProducer(item);
       this.bots.validatePeerMessage(item);
       this.orchestration.validateMessage(item);
@@ -377,6 +382,7 @@ export class HostService extends EventEmitter<HostServiceEvents> {
       for (const queue of this.tasks.resourceQueues) queue.validateMessage(item);
       this.relays.validateMessage(item);
     };
+    this.planReviews.recover();
     this.sessions.watchReports();
     this.duty.botJob = this.bots.dutyJob();
     this.bots.recover();
@@ -435,6 +441,7 @@ export class HostService extends EventEmitter<HostServiceEvents> {
     this.botLeads.openingRoleCard = (task, term) => botLeadRoleCardFor(this, task, term);
     this.observe((event) => {
       this.dispatchTiming.observe(event);
+      if (event.type === "item.updated") this.planReviews.settled(event.item);
       this.checks.observe(event);
       this.releasePlans.observe(event);
       if (event.type === "session.upserted") {

@@ -18,6 +18,7 @@ let store: Store;
 let runtime: ClaudeRuntime;
 let workspace: Workspace;
 let task: Task;
+const delegatedPlans: string[] = [];
 
 type QuestionItem = Extract<SessionItem, { type: "question" }>;
 const until = async (pred: () => boolean, label: string, timeoutMs = 60_000) => {
@@ -37,7 +38,13 @@ beforeAll(async () => {
   mkdirSync(join(root, "workspace"), { recursive: true });
   mock = await startMockAnthropic();
   store = new Store(join(root, "studio.db"));
-  runtime = new ClaudeRuntime({ store, profiles: PROFILES, providers: { mock: mockClaudeProvider(mock.baseUrl) }, credentials: new StaticCredentialReader({ mock: "mock-key" }), claudeHome: join(root, "claude-home") });
+  runtime = new ClaudeRuntime({ store, profiles: PROFILES, providers: { mock: mockClaudeProvider(mock.baseUrl) }, credentials: new StaticCredentialReader({ mock: "mock-key" }), claudeHome: join(root, "claude-home"),
+    reviewPlan: (id, plan) => {
+      if (!store.getSession(id)?.startedBy) return;
+      delegatedPlans.push(plan);
+      return Promise.resolve({ action: "revise", feedback: "请补充回滚范围" });
+    },
+  });
   workspace = store.addWorkspace({ path: join(root, "workspace"), name: "ws" });
   task = store.createTask({ title: "questions", workspaceId: workspace.id });
 });
@@ -50,6 +57,19 @@ afterAll(async () => {
 });
 
 describe("Claude questions", () => {
+  it("hands the SDK plan file to the delegated reviewer without creating a human question", async () => {
+    const input = { taskId: task.id, topicId: null, profileId: "claude-mock", workspace, options: { permission: "plan" } };
+    const parent = await runtime.startSession(input);
+    const child = await runtime.startSession(input);
+    store.setSessionStartedBy(child.id, parent.id);
+    await runtime.sendMessage(child.id, "[[plan]] 提交范围");
+    await until(() => status(child.id) === "awaiting-answer" || lastAgent(child.id).startsWith("MOCK-PLAN") && status(child.id) === "idle", "delegated review");
+    expect(delegatedPlans).toEqual([MOCK_PLAN]);
+    expect(question(child.id)).toBeUndefined();
+    expect(lastAgent(child.id)).toContain("请补充回滚范围");
+    expect(store.getSession(child.id)?.options.permission).toBe("plan");
+  }, 120_000);
+
   it("shows AskUserQuestion as a question and hands the answers to the model", async () => {
     const s = await runtime.startSession({ taskId: task.id, topicId: null, profileId: "claude-mock", workspace, text: "[[ask]] 加上重试" });
     await until(() => status(s.id) === "awaiting-answer", "the question");

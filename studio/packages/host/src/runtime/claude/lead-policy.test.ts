@@ -20,6 +20,10 @@ describe("Claude leads with local files read-only", () => {
     expect(await hook(input, "tool-1", options)).toEqual({});
     lead = true;
     expect(await hook(input, "tool-1", options)).toMatchObject({ hookSpecificOutput: { permissionDecision: "deny" } });
+    const review = leadReadOnlyHooks(() => lead, async () => "上级已通过计划").PreToolUse![0]!.hooks[0]!;
+    expect(await review({ ...input, tool_name: "ExitPlanMode" }, "tool-1", options))
+      .toMatchObject({ hookSpecificOutput: { permissionDecision: "deny", permissionDecisionReason: "上级已通过计划" } });
+    expect(await review(input, "tool-1", options)).toMatchObject({ hookSpecificOutput: { permissionDecision: "deny" } });
     lead = false;
     expect(await hook(input, "tool-1", options)).toEqual({});
   });
