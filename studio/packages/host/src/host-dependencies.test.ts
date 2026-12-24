@@ -2,10 +2,17 @@ import { readFileSync, readdirSync } from "node:fs";
 import { join, posix } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createSourceFile, forEachChild, ScriptTarget, type Node } from "typescript";
-import { builtinEntries, moduleIds } from "./module-distribution.js";
+import { studioCatalog } from "@amo-studio/protocol";
 import { dependencies, moduleReference } from "./host-imports.test-support.js";
 import { expect, expectTypeOf, it } from "vitest";
 import type { FeatureServices, FeatureHost, HostCore } from "./core/feature.js";
+
+const { ids: moduleIds, entries: builtinEntries } = studioCatalog;
+
+it("matches the module entry directory to the catalog without stray production files", () => {
+  const files = readdirSync(new URL("./modules/", import.meta.url)).filter(name => !/\.test(-support)?\.ts$/.test(name));
+  expect(files.sort()).toEqual(moduleIds.map(id => id + ".ts").sort());
+});
 
 it("keeps service instances and lifecycle controls out of the common feature contract", () => {
   type Hidden = keyof FeatureServices | "unity" | "editorSlots" | "startWorkflows" | "stopWorkflows" | "registerResourceQueue";

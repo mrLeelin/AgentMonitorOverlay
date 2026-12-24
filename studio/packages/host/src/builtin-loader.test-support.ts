@@ -1,8 +1,11 @@
-import * as unity from "./modules/unity.js";
-import * as teamPlatform from "./modules/teamPlatform.js";
+/// <reference types="vite/client" />
+import { studioCatalog, type StudioModuleId } from "@amo-studio/protocol";
 import type { Builtins } from "./builtin-loader.js";
 
-// Vite runs TypeScript in its own module graph. Native require would resolve a missing or stale dist file.
-// The package smoke test exercises native loading in a fresh process for each selection.
-const entries: Builtins = { unity, teamPlatform };
-export function loadBuiltin<K extends keyof Builtins>(id: K): Builtins[K] { return entries[id]; }
+// Vite runs source in its own module graph. Native loading is covered by the isolated package checks.
+const entries = import.meta.glob(["./modules/*.ts", "!./modules/*.test*.ts"], { eager: true });
+export function loadBuiltin<K extends StudioModuleId>(id: K): Builtins[K] {
+  const path = studioCatalog.entries[id].entry.replace(/\.js$/, ".ts");
+  if (!Object.hasOwn(entries, path)) throw new Error("缺少内置模块 " + id);
+  return entries[path] as Builtins[K];
+}

@@ -2,7 +2,8 @@ import { execFileSync } from "node:child_process";
 import { expect, test } from "@playwright/test";
 import type { IntakeCenterView, PlaneBotJob } from "@amo-studio/protocol";
 import { capture, createBot, project } from "../support/bot-lead-local.js";
-import { launchStudio, type Studio } from "../support/studio.js";
+import type { Studio } from "../support/studio.js";
+import { launchStudio } from "../support/module-studio.js";
 import { gorillaWorkOrders } from "../support/gorilla-work-orders.js";
 
 test("Studio intake center auto-saves rules and retains them when paused", async ({}, info) => {

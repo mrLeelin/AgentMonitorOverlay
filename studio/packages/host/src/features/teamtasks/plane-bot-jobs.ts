@@ -3,7 +3,7 @@ import { statSync } from "node:fs";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 import { DEFAULT_PLANE_BOT_CONCURRENCY, GORILLA_ITEM_ID_PATTERN, GORILLA_PROJECT_ID_PATTERN, GORILLA_SOURCE_PREFIX, gorillaBoardSource, gorillaProjectFromSource, inTurn, isCommon, planeBotTopicTaskCount, recordedFileEdits, supportsLeadRuntime, taskManagement, topicWorkspaceIds, type BotRequest, type BotLeadTopicTarget, type FileDiff, type GorillaCardIntakeCheck, type PlaneBotApproval, type PlaneBotAttention, type PlaneBotCheck, type PlaneBotDecision, type PlaneBotDelivery, type PlaneBotExecutionChoice, type PlaneBotIntake, type PlaneBotJob, type PlaneBotOriginalArchiveReason, type PlaneBotPlanChoice, type PlaneBotReplan, type PlaneBotWriteback, type PlaneWorkItemDetail, type Session, type SessionItem, type TaskResult } from "@amo-studio/protocol";
 import { activeManagementTerm, leadBotUnavailable } from "../../core/bot-lead-access.js";
-import type { FeatureHost } from "../../core/feature.js";
+import type { PlatformHost } from "../../platform-host.js";
 import { HostError, textPreview } from "../../core/shared.js";
 import { underIncludingArchived } from "../../store/lead-tree.js";
 import { ORDER_CHAT_INSTRUCTION, inOrderWorktree, orderWorkerSession, isolatedOrderOwner } from "../../store/work-order-identity.js";
@@ -716,7 +716,7 @@ export class PlaneBotJobs {
       : "【机器人验收版本已准备】调用 team_unity_verification(action=start, method=执行卡提供的完整 Unity Editor 静态入口) 在共享工程运行游戏并录制。检查以本版 acceptanceChecks 顺序为准。", undefined, id, { purpose: "notification", afterTurn: true });
   }
 
-  constructor(private readonly host: FeatureHost<"bots" | "orchestration" | "sessions" | "tasks" | "botLeads" | "topics" | "topicDocs">, private readonly board: TeamBoardHost,
+  constructor(private readonly host: PlatformHost<"bots" | "orchestration" | "sessions" | "tasks" | "botLeads" | "topics" | "topicDocs">, private readonly board: TeamBoardHost,
     private readonly feedback: PlaneBotFeedback, private readonly verification: OrderVerification | undefined) {
     const changed = (id: string) => {
       const job = this.findJob(id);

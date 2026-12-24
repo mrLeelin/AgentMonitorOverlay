@@ -1,9 +1,9 @@
 import { MAX_ATTACHMENT_BYTES, type GorillaCardIntakeCheck, type PlaneBotApproval, type PlaneBotDecision, type PlaneBotIntake, type PlaneBotPlanChoice, type PlaneBotReplan, type PlaneOriginalReviewAction, type PlaneUnityReviewInput } from "@amo-studio/protocol";
 import { HostError } from "../../core/shared.js";
 import { bytes, FileReply, obj, route, type Route } from "../../http/route.js";
-import type { HostService } from "../../service.js";
+import type { ModuleRouteHost } from "../../module-ports.js";
 
-export function teamTasksRoutes(service: HostService): Route[] {
+export function teamTasksRoutes(service: ModuleRouteHost<"teamtasks">): Route[] {
   const board = service.teamTasks.board;
   const bots = service.teamTasks.planeBots;
   return [
@@ -57,7 +57,7 @@ export function teamTasksRoutes(service: HostService): Route[] {
   } }));
 }
 
-function unityRoutes(service: HostService): Route[] {
+function unityRoutes(service: ModuleRouteHost<"teamtasks">): Route[] {
   const bots = service.teamTasks.planeBots;
   return [
     route("POST /api/team-board/local/:id/bot/unity-review", ({ params, body }) => bots.unityReview(params.id, obj(body) as PlaneUnityReviewInput)),

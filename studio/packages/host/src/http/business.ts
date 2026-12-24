@@ -2,6 +2,7 @@ import { fileURLToPath } from "node:url";
 import { HostError } from "../core/shared.js";
 import { Feature, WorkspaceFeature } from "../core/feature.js";
 import { FEATURES, installedFeatures, type HostFeature } from "../features/index.js";
+import { moduleRoutes } from "../host-modules.js";
 import { businessBuild, businessServices, type BusinessBuild } from "../restart-signature.js";
 import type { HostService } from "../service.js";
 
@@ -55,9 +56,10 @@ export async function prepareBusiness(host: HostService, previous: BusinessGener
     url.searchParams.set("generation", digest);
     const exports = await import(url.href) as Record<string, unknown>;
     if (path.endsWith("/routes.js")) {
-      const factory = exports[installed[index]!.routes.name];
+      const registration = installed[index]!;
+      const factory = exports[registration.routeExport ?? registration.routes.name];
       if (typeof factory !== "function") throw conflict();
-      routes[index] = factory as Routes;
+      routes[index] = registration.requires ? moduleRoutes(registration.requires, feature, factory as Parameters<typeof moduleRoutes>[2]) : factory as Routes;
     } else {
       const key = businessServices.find((name) => name.toLowerCase() === feature);
       if (!key) throw conflict();

@@ -5,7 +5,8 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { gorillaBoardSource, planeTicketChatId, type GorillaChatPolicy, type GorillaChatStatus, type PlaneBotJob, type Session, type Task, type Workspace } from "@amo-studio/protocol";
 import { listenInStudioRange } from "@amo-studio/testkit";
-import { launchStudio, screenshot, studioRoot, type Studio } from "../support/studio.js";
+import { screenshot, studioRoot, type Studio } from "../support/studio.js";
+import { launchStudio, moduleReader } from "../support/module-studio.js";
 import { holdRequest, items, snapshot, submitMessage } from "../support/bot-lead-local.js";
 
 function initGitWorkspace(dir: string) {
@@ -751,7 +752,7 @@ test("内嵌猩球原页跟随主题，右键卡片可创建本地待办或接�
       if (destination === "GorillaSource") {
         // The session requests current data after creation, with the native board hidden and no Bot key.
         extraComment = "建卡后补充的评论";
-        const session = await studio.api<Session>("POST", `/api/tasks/${created!.id}/sessions`, { profileId: "codex-mock" });
+        const session = await studio.api<Session>("POST", `/api/tasks/${created!.id}/sessions`, { profileId: moduleReader });
         const read = async (args: object, expected: string) => {
           const seen = new Set((await items(studio, session.id)).map((entry) => entry.id));
           await submitMessage(studio, session.id, `[[mcp: team_task_get ${JSON.stringify(args)}]]`);

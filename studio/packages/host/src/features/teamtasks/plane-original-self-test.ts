@@ -4,7 +4,7 @@ import { arch, platform, release, tmpdir } from "node:os";
 import { dirname, join, posix, relative } from "node:path";
 import { stripVTControlCharacters } from "node:util";
 import { inTurn, type PlaneReviewCheckCommand, type PlaneReviewEvidence, type PlaneReviewSelfTest, type Session, type TaskResult } from "@amo-studio/protocol";
-import type { FeatureHost } from "../../core/feature.js";
+import type { PlatformHost } from "../../platform-host.js";
 import { registerIsolatedOrderTask } from "../../store/work-order-identity.js";
 import { reviewGit, reviewRef, reviewRoot, withinReviewPath } from "../repository/review-repository.js";
 import { cloneReviewCandidate } from "./plane-original-review-git.js";
@@ -67,7 +67,7 @@ export function freezePlaneSelfTest(path: string, commit: string, planHash: stri
 }
 
 export class PlaneOriginalSelfTest {
-  constructor(private readonly host: FeatureHost<"tasks" | "bots">) {}
+  constructor(private readonly host: PlatformHost<"tasks" | "bots">) {}
 
   async start(input: SelfTestInput, link: (taskId: string) => void, current: () => void, spec?: PlaneSelfTestSpec): Promise<Session> {
     const { store } = this.host;

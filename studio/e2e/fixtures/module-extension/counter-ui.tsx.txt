@@ -1,0 +1,18 @@
+import type { ViewDef } from "../shell/views.js";
+import type { ModuleSettingsContext } from "./registry.js";
+import { useState } from "react";
+
+declare module "../shell/views.js" {
+  interface ModuleViews { counter: { kind: "counter"; count: number }; }
+}
+const view: ViewDef<"counter"> = { kind: "counter", render: ({ count }) => <output>{count}</output> };
+export const counter = {
+  views: [view],
+  settings: [{
+    id: "counter", group: "tools", layout: "form", label: "计数", keywords: "计数验收",
+    render: function CounterSettings({ settings }: ModuleSettingsContext) {
+      const [enabled] = useState(settings.modules?.counter);
+      return <label>计数{enabled ? "已启用" : "未启用"}</label>;
+    },
+  }],
+} as const;

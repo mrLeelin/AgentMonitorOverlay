@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { relative } from "node:path";
 import { inTurn, taskManagement, type PlaneOriginalReview, type PlaneOriginalReviewAction, type PlaneReviewEvidence, type Session, type TaskResult } from "@amo-studio/protocol";
-import type { FeatureHost } from "../../core/feature.js";
+import type { PlatformHost } from "../../platform-host.js";
 import { HostError } from "../../core/shared.js";
 import { reviewBranch, reviewGit, reviewRef, reviewRoot } from "../repository/review-repository.js";
 import { fixturePaths, integrateReview, isFixtureFile, localReviewEdits, prepareReviewCommit, pushReview, switchReview, integrationCommit } from "./plane-original-review-git.js";
@@ -66,7 +66,7 @@ export class PlaneOriginalReviews {
   }
   private readonly preparing = new Map<string, Promise<void>>();
 
-  constructor(private readonly host: FeatureHost<"orchestration">, private readonly changed: (id: string) => void, private readonly selfTests?: PlaneOriginalSelfTest,
+  constructor(private readonly host: PlatformHost<"orchestration">, private readonly changed: (id: string) => void, private readonly selfTests?: PlaneOriginalSelfTest,
     private readonly unityProof?: (scope: Scope, resultId: string, commit: string) => PlaneReviewEvidence | undefined) {}
 
   private evidence(review: SavedReview) {

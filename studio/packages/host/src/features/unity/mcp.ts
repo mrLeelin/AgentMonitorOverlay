@@ -1,10 +1,11 @@
 import { z } from "zod";
 import { verification } from "../verification/unity-input.js";
 import { HostError } from "../../core/shared.js";
-import { fail, json, type AmoTool, type ToolContext } from "../../mcp/tool-kit.js";
+import { fail, json, type AmoTool } from "../../mcp/tool-kit.js";
+import type { ModuleToolContext } from "../../module-ports.js";
 import { editModeTools } from "./editmode/mcp.js";
 
-export function unityTools({ service, caller }: ToolContext): AmoTool[] {
+export function unityTools({ service, caller }: ModuleToolContext<"unity">): AmoTool[] {
   const unity = service.unity;
   if (!unity) return [];
   const local = verification.pick({ method: true, seconds: true, buildTarget: true, runId: true, file: true, offset: true, limit: true, tail: true, query: true })

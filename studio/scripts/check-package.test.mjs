@@ -94,3 +94,12 @@ it("rejects absent, malformed or stale Host selections and implementation residu
   add(dir + "dist/features/gorilla/unused.js");
   expect(() => checkPackage(root)).toThrow(/features\/gorilla/);
 });
+
+it("never copies or accepts a module missing from the compiled-in registry", () => {
+  const dir = "packages/host/";
+  const path = "modules/unknown.js";
+  expect(includeHostFile(path, hostSelection())).toBe(false);
+  add(dir + "package.json", JSON.stringify({ amoHostModules: hostSelection("none") }));
+  add(dir + "dist/" + path);
+  expect(() => checkPackage(root)).toThrow(/modules\/unknown/);
+});

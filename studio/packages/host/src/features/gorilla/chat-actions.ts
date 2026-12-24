@@ -1,7 +1,7 @@
 import { GORILLA_CHAT_WRITES, TASK_COLUMNS, TASK_DESCRIPTION_MAX, type GorillaChatPolicy, type Task, type TaskColumn } from "@amo-studio/protocol";
 import { mentionedWorkspaces } from "../../core/workspace-mentions.js";
 import { z } from "zod";
-import type { FeatureHost } from "../../core/feature.js";
+import type { PlatformHost } from "../../platform-host.js";
 import { HostError } from "../../core/shared.js";
 import { hash } from "./chat-policy.js";
 
@@ -71,7 +71,7 @@ export function operationPreview(operation: ChatOperation): string {
 }
 
 export class GorillaChatActions {
-  constructor(private readonly host: FeatureHost<"botLeads" | "bots" | "data" | "tasks" | "topics">) {}
+  constructor(private readonly host: PlatformHost<"botLeads" | "bots" | "data" | "tasks" | "topics">) {}
 
   async prepare(policy: GorillaChatPolicy, question: string, propose: (instructions: string, text: string) => Promise<string>): Promise<ChatOperation | { refusal: string } | undefined> {
     if (!actionPrefix.test(question) || !actionVerb.test(question) ||

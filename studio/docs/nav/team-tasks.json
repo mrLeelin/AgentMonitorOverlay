@@ -78,7 +78,7 @@
       { "label": "机器人工位的猩球工单", "path": "studio/packages/ui/src/teamtasks/PlaneBotJobs.tsx", "anchor": "export function PlaneBotJobs" },
       { "label": "工单详情的验收版本、实测范围与接入操作", "path": "studio/packages/ui/src/teamtasks/PlaneOriginalReview.tsx", "anchor": "export function PlaneOriginalReview" },
       { "label": "Unity 验收录像预览、运行详情与历史记录", "path": "studio/packages/ui/src/teamtasks/PlaneUnityReview.tsx", "anchor": "export function PlaneUnityReview" },
-      { "label": "Studio 团队任务入口", "path": "studio/packages/ui/src/teamtasks/StudioTeamBoard.tsx", "anchor": "export const teamBoardView" }
+      { "label": "Studio 团队任务入口", "path": "studio/packages/ui/src/modules/teamPlatform.tsx", "anchor": "export const teamBoardView" }
     ],
     "related": ["studio.tasks"],
     "next": ["studio/plans/gorilla-chat-connector.md", "studio/plans/gorilla-board-team-tasks.md", "studio/plans/plane-original-project-review.md", ".agents/skills/amo-unity-acceptance/SKILL.md", "studio/plans/lead-shared-worktree.md", "studio/plans/studio-bots.md", "studio/plans/done/bot-work-loop.md", "studio/plans/done/team-board-server.md", "studio/plans/done/unity-refs-worktrees.md"]

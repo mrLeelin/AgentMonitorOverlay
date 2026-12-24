@@ -1,10 +1,11 @@
 import { z } from "zod";
-import { fail, write, writeAsync, type AmoTool, type ToolContext } from "../../mcp/tool-kit.js";
+import { fail, write, writeAsync, type AmoTool } from "../../mcp/tool-kit.js";
+import type { ModuleToolContext } from "../../module-ports.js";
 
 const group = z.string().trim().min(1).max(200);
 const ref = z.string().regex(/^[0-9a-f]{64}$/u).optional();
 
-export function gorillaTools({ caller, service }: ToolContext): AmoTool[] {
+export function gorillaTools({ caller, service }: ModuleToolContext<"gorilla">): AmoTool[] {
   const sessions = service.gorilla.groupSessions;
   return [
     {

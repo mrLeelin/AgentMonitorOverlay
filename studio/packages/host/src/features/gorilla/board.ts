@@ -5,10 +5,10 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport, StreamableHTTPError } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { z } from "zod";
 import { GORILLA_BOARD_ORIGIN, GORILLA_ITEM_ID_PATTERN, GORILLA_PROJECT_ID_PATTERN, MAX_ATTACHMENT_BYTES, type GorillaBoardProject, type GorillaBoardReference, type GorillaRobotStatus, type PlaneBotOriginalArchiveReason, type PlaneContextQuery, type PlaneItemContext, type PlaneWorkItemDetail } from "@amo-studio/protocol";
-import { Feature } from "../../core/feature.js";
+import { GORILLA_BOARD_CREDENTIAL, PlatformFeature } from "../../platform-host.js";
 import { HostError, textPage, textPreview } from "../../core/shared.js";
 
-export const GORILLA_BOARD_CREDENTIAL = "gorilla-team-board";
+export { GORILLA_BOARD_CREDENTIAL };
 const ROBOT_CACHE_KEY = "team-board:gorilla-robot";
 const TIMEOUT = 12_000;
 const MAX_RECORDING_BYTES = 100 * 1024 * 1024;
@@ -264,7 +264,7 @@ export function toWorkItemDetail(data: GorillaCardDetail): PlaneWorkItemDetail {
   };
 }
 
-export class GorillaTeamBoard extends Feature {
+export class GorillaTeamBoard extends PlatformFeature {
   private key(): string | null {
     return this.options.credentials?.read(GORILLA_BOARD_CREDENTIAL) ?? null;
   }

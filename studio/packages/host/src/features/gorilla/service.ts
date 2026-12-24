@@ -1,7 +1,7 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { GORILLA_CHAT_READS, GORILLA_CHAT_WRITES, supportsIsolatedReply, topicWorkspaceIds, type GorillaChatGroup, type GorillaChatPolicy, type GorillaChatStatus, type GorillaChatWrite, type GorillaProjectPermissions, type Workspace } from "@amo-studio/protocol";
 import { z } from "zod";
-import { Feature } from "../../core/feature.js";
+import { GORILLA_CHAT_CREDENTIAL as CREDENTIAL, PlatformFeature } from "../../platform-host.js";
 import { HostError } from "../../core/shared.js";
 import { assertBotsEnabled } from "../botdata/data.js";
 import type { CredentialStore } from "../../runtime/credentials.js";
@@ -18,7 +18,6 @@ import { readMarkdown, writeMarkdown } from "./chat-markdown.js";
 import { consultBots, resolveConsultPeers } from "./chat-consult.js";
 import { defaultPlanPath, kickoffInstructions, planInstructions, planningIntent, planningProject } from "./chat-planning.js";
 
-const CREDENTIAL = "gorilla-chat";
 const CONFIG_KEY = "gorilla.chat.config";
 const RECEIPT_KEY_PREFIX = "gorilla.chat.receipt:";
 const identitySchema = z.object({ id: z.string(), name: z.string(), ownerId: z.string() });
@@ -51,7 +50,7 @@ function decode<T>(raw: string | undefined | null, schema: z.ZodType<T>): T | un
   try { return schema.parse(JSON.parse(raw)); } catch { return undefined; }
 }
 
-export class GorillaFeature extends Feature<"botLeads" | "bots" | "data" | "tasks" | "topics" | "sessions"> {
+export class GorillaFeature extends PlatformFeature<"botLeads" | "bots" | "data" | "tasks" | "topics" | "sessions"> {
   readonly board = new GorillaTeamBoard(this.host);
   readonly hub = new GorillaChatHub();
   readonly groupSessions = new GroupSessions(this.host, this.hub, () => {

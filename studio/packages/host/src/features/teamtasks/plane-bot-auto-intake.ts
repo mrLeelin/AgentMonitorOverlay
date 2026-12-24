@@ -4,7 +4,7 @@ import { gorillaBoardSource, isCommon, type IntakeScope, type BotAutoIntake, typ
 import { HostError } from "../../core/shared.js";
 import { intakeCenter, migrateIntake, saveIntakeCenter } from "./intake-center.js";
 import { recommendLead } from "./intake-recommend.js";
-import type { FeatureHost } from "../../core/feature.js";
+import type { PlatformHost } from "../../platform-host.js";
 import { gorillaReviewer, type GorillaCardDetail, type GorillaTeamBoard } from "../gorilla/board.js";
 import type { PlaneBotJobs } from "./plane-bot-jobs.js";
 import type { TeamBoardPoller } from "./team-board-poller.js";
@@ -62,7 +62,7 @@ export class PlaneBotAutoIntake {
   private projectCache?: { robotId: string; at: number; ids: string[] };
   private recommending?: AbortController;
 
-  constructor(private readonly host: FeatureHost<"bots">, private readonly gorilla: GorillaTeamBoard, private readonly jobs: PlaneBotJobs,
+  constructor(private readonly host: PlatformHost<"bots">, private readonly gorilla: GorillaTeamBoard, private readonly jobs: PlaneBotJobs,
     private readonly poller: TeamBoardPoller) {
     poller.add("bot-auto-intake", () => this.check());
   }

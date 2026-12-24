@@ -1,7 +1,7 @@
 import { DEFAULT_BOARD_REPLIES } from "@amo-studio/protocol";
 import { z } from "zod";
 import { HostError } from "../../core/shared.js";
-import { Feature, type FeatureHost } from "../../core/feature.js";
+import { PlatformFeature, type PlatformHost } from "../../platform-host.js";
 import type { GorillaTeamBoard } from "../gorilla/board.js";
 import { workerItemIndex } from "./dispatch-facts.js";
 import { TeamBoardHost } from "./board.js";
@@ -21,7 +21,7 @@ const replySchema = z.object({
 
 type TeamDependencies = "tasks" | "bots" | "orchestration" | "sessions" | "botLeads" | "topics" | "topicDocs" | "attachments";
 
-export class TeamTasksFeature extends Feature<TeamDependencies> {
+export class TeamTasksFeature extends PlatformFeature<TeamDependencies> {
   readonly board: TeamBoardHost;
   readonly planeFeedback: PlaneBotFeedback;
   readonly planeBots: PlaneBotJobs;
@@ -29,7 +29,7 @@ export class TeamTasksFeature extends Feature<TeamDependencies> {
   readonly planeQuestions: PlaneBotQuestions;
   readonly planeAutoIntake: PlaneBotAutoIntake;
 
-  constructor(host: FeatureHost<TeamDependencies>, readonly gorilla: GorillaTeamBoard, verification: OrderVerification | undefined) {
+  constructor(host: PlatformHost<TeamDependencies>, readonly gorilla: GorillaTeamBoard, verification: OrderVerification | undefined) {
     super(host);
     this.board = new TeamBoardHost(host, gorilla);
     this.planeFeedback = new PlaneBotFeedback(host, this.board);

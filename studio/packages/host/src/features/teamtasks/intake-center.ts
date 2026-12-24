@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { manualAssignment, isCommon, parseRemoteProfileId, supportsIsolatedReply, supportsLeadRuntime, type BotInput, type IntakeCenter, type IntakeCenterView } from "@amo-studio/protocol";
 import { z } from "zod";
-import type { FeatureHost } from "../../core/feature.js";
+import type { PlatformHost } from "../../platform-host.js";
 import { HostError } from "../../core/shared.js";
 import { autoIntakeRules } from "../bots/auto-intake.js";
 import { botsEnabled } from "../botdata/data.js";
@@ -50,7 +50,7 @@ function readSettings(value: unknown): IntakeCenter {
   return next;
 }
 
-type Host = FeatureHost<"bots">;
+type Host = PlatformHost<"bots">;
 const empty = (): IntakeCenter => ({ version: 2, enabled: false, scopes: [], assignments: [] });
 function members(host: Host) {
   const rows = host.store.db.prepare("SELECT id, data FROM studio_bots WHERE json_extract(data, '$.deletedAt') IS NULL ORDER BY rowid").all() as { id: string; data: string }[];

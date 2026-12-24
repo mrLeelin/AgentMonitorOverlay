@@ -1,12 +1,12 @@
 # Host 结构重排（2026-11-04 起）
 
-> 状态为进行中。2026-12-24 已完成内核独立类型检查、功能服务与目录循环清理、内置模块按需加载和 Host 分包。8b 请求体类型化和 8d 大文件拆分仍是独立议题。
+> 状态为进行中。2026-12-24 已完成内核独立类型检查、功能服务与目录循环清理、模块声明、按需加载、Host 分包、权限收窄和第三模块验证。8b 请求体类型化和 8d 大文件拆分仍是独立议题。
 
 `plans/done/cleanup-2026-11.md` 的第 8 步。11-03 的审查结论：Host 都能跑，但最近两周一个接一个叠功能（远程会话、远程 Reviewer、中转进会话、值守、问题页、多账号），留下的是「下一个功能会更难加、更容易漏」的问题。每一块单独开 worktree 做，合并前用户点头；第 3 步（消息投递统一，`plans/done/message-delivery.md`）先合，它把 runtime 的公共部分提到了 `RuntimeBase`。
 
 ## 当前整理范围（2026-12-23）
 
-用户定的方向是先整理现有模块，逐步解耦。保留 npm 工作区、静态注册、程序启动方式和存储格式。现阶段不引入插件框架、动态加载或新的包。后续是否开放外部插件另行决定。
+用户定的方向是先整理现有模块，逐步解耦。保留 npm 工作区、静态注册、程序启动方式和存储格式。已编译的内置模块按需加载。本阶段不加载来自外部目录的代码，不增加 npm 包。后续是否开放外部插件另行决定。
 
 | 边界 | 入口与职责 | 怎么核对 |
 |---|---|---|
@@ -29,11 +29,11 @@
 
 ### 功能目录和按需加载
 
-2026-12-24 核对了 440 份 Host 生产源文件。48 个功能目录之间有 49 条静态导入关系，零循环。这里包括路由、MCP 和辅助文件，排除整条 `import type`、`export type` 和动态加载。编译配置保留 `import { type A }` 和 `export { type A }` 的模块加载。把只涉及类型的 3 对目录也算上，目录间共有 52 条引用，其中 11 条与服务图的 104 条依赖同向重合。`combinedGraph()` 将服务声明与目录导入、类型、转发、字面量动态导入合并，按有向目录对去重后共 145 条（104 + 52 − 11），零循环。它能拦住机器人通过服务使用会话、会话又从机器人目录导入辅助文件的混合循环。宿主注入的回调和进程间通信另列。
+2026-12-24 核对了 442 份 Host 生产源文件。48 个功能目录之间有 49 条静态导入关系，零循环。这里包括路由、MCP 和辅助文件，排除整条 `import type`、`export type` 和动态加载。编译配置保留 `import { type A }` 和 `export { type A }` 的模块加载。把只涉及类型的 3 对目录也算上，目录间共有 52 条引用，其中 11 条与服务图的 104 条依赖同向重合。`combinedGraph()` 将服务声明与目录导入、类型、转发、字面量动态导入合并，按有向目录对去重后共 145 条（104 + 52 − 11），零循环。它能拦住机器人通过服务使用会话、会话又从机器人目录导入辅助文件的混合循环。宿主注入的回调和进程间通信另列。
 
 过去 `bots`、`config`、`sessions`、`taskfiles`、`taskplans`、`unity`、`worktrees` 七个目录通过建树、回收和工程识别相互引用。现在 `features/worktrees` 负责工作树服务与路由。`features/checkout` 负责建树、引用检查、快照和占用，`checkoutFree()` 统一核对可删除状态和编辑器占用。`features/repository` 负责 Git 仓库操作和会话基准，`features/unityproject` 提供共用的工程识别与布局判断。`features/botdata` 只处理资料、文件、经验、技能和任务摘要，不调会话服务。`taskfiles/actions.ts` 把文件操作提供给原有任务和会话入口，保留 HTTP 路径、参数和权限。工单和 Unity 共同使用的输入校验和交付契约归 `features/verification`。`order-contract.ts` 显式声明 14 项操作，两个可选模块没有互相导入类型或实现。历史交付的 PlayMode 范围规则归 `features/orchestration`。
 
-程序包只声明布尔值。入口路径和所属功能目录由 `module-distribution.ts` 固定。加载器通过 Node 的 `createRequire` 同步加载选中的 ESM 入口，保留直接构造 `HostService` 的用法。入口及其依赖不能包含顶层 await。Vitest 通过测试专用映射读取同一套 TypeScript 实现，实际按需加载另在全新 Node 进程和 Electron 程序包中验证。
+程序包只声明布尔值。入口路径和所属功能目录由 协议层 `studio-modules.ts` 固定。加载器通过 Node 的 `createRequire` 同步加载选中的 ESM 入口，保留直接构造 `HostService` 的用法。入口及其依赖不能包含顶层 await。Vitest 通过测试专用映射读取同一套 TypeScript 实现，实际按需加载另在全新 Node 进程和 Electron 程序包中验证。
 
 | Studio 打包参数 | 可用的 Host 入口 | 默认登记数量 |
 |---|---|---|
@@ -71,27 +71,31 @@
 
 ![AMO 内置模块的接入方式与外部插件设想](../docs/host-modules.svg)
 
-**内置模块可以单独打包和加载。** `module-distribution.ts` 声明模块路径和功能目录，`host-modules.ts` 的 `catalog` 负责创建次序和额外工具。工厂、HTTP 和 MCP 入口在 `modules/unity.ts` 与 `modules/teamPlatform.ts` 中导出。`ModuleHooks` 规定启停时机。工厂按 `UnityHost` 和 `PlatformHost` 类型访问宿主，仍共享进程、宿主对象和数据库。工作台可见性和持久数据归属分别由界面和存储层管理。
+**内置模块可以单独打包和加载。** 协议层 `studioCatalog` 定义默认开关、显示名、功能目录、顺序、附加工具和可选数据版本。模块入口按标识推导。`module-ports.ts` 授予两个历史集成需要的操作。新模块默认只收到空的授权对象及自己的 `ModuleContext`。各模块在同一进程内运行，适用于可信内置代码。
 
-以编辑器排队为例，`UnityEditorSlots` 继承 `ResourceQueue`，后者实现 `core/resource-endpoint.ts` 定义的 `ResourceEndpoint`。Unity 工厂在 `register()` 中调用 `host.registerResourceQueue(editor)`。Host 检查队列标识是否冲突，登记队列及其退出动作。任务服务通过 `holdsTask()` 查询任务是否仍有有效的排队请求。有请求仍在等待，就暂缓自动转入待审。已取得资源的请求不计入这项检查。任务服务无需知道具体引擎名称。
+以编辑器排队为例，`UnityEditorSlots` 继承 `ResourceQueue`，后者实现 `core/resource-endpoint.ts` 定义的 `ResourceEndpoint`。Unity 工厂在 `register()` 中调用 `host.registerQueue(editor)`，由授权适配器转交 `HostService.registerResourceQueue`。Host 检查队列标识是否冲突，登记队列及其退出动作。任务服务通过 `holdsTask()` 查询任务是否仍有有效的排队请求。有请求仍在等待，就暂缓自动转入待审。已取得资源的请求不计入这项检查。任务服务无需知道具体引擎名称。
 
 假设以后要加 **Godot 验收队列**，当前需要以下工作。图中的虚线只说明设想。
 
 | 要接入的部分 | 可复用的实现 | 仍需开发者完成 |
 |---|---|---|
 | 编辑器队列 | `ResourceEndpoint`、排队、唤醒、等待状态与回执检查 | 实现 Godot 工程识别、运行、证据和队列策略，使用独立标识和存储键。原有 Unity 验收不能直接代用。 |
-| 作为独立可选模块启动 | `installModules()` 和 `ModuleHooks` | 在协议层声明默认值，补齐 `builtinEntries`、`Builtins` 和 `catalog`。实现自己的模块入口，覆盖打包和启停组合。 |
+| 作为独立可选模块启动 | `installModules()` 和 `ModuleHooks` | 在协议层 `studioCatalog` 增加声明。模块入口扩展 `Builtins` 并实现工厂和功能，按需提供界面与升级步骤。 |
 | 向用户或 Agent 暴露能力 | `FEATURES`、`requires`、现有角色与权限检查 | 按需登记工具、路由，在工作台登记可见入口，标注存储归属。重新构建并验证模块启用和缺席两种情况。 |
 
 如果未来要允许独立安装，可以让插件包声明接口版本、需要的权限和提供的能力，Host 校验后只暴露获准的接口。还需设计运行隔离、故障恢复、停用时的数据归属和升级回退。图中这一层尚未实现。现有九项业务服务的兼容换版仅针对随应用发布的指定文件。
 
 ### 内置模块的接入方式（2026-12-24）
 
-1. 由启动方选择 `StudioModules`。`studioModules()` 只读取约定的模块键，沿用省略即启用的兼容规则。主进程启动时固定选择，已创建的服务不会因为更新设置而增减。
-2. 在 `module-distribution.ts` 登记入口文件与功能目录，在 `modules/` 对应文件导出工厂、路由和工具，`host-modules.ts` 连接工厂和辅助操作。先创建 Unity 队列，再由团队平台接入工单验收。聊天服务把看板实例交给工单服务。服务先登记停止动作，再启动。资源队列恢复前后分别执行回报监听和接单恢复。
-3. `moduleFeatures()` 自动补入 `requires`，`attachModuleTools()` 把扩展工具并入原功能。重复功能名或扩展目标不存在都会报错。`features/index.ts` 保持 HTTP、业务换版和 MCP 的入口顺序以及原有角色和个人开关限制。明确关闭的模块跳过对应路由，未登记的路由仍需完整更新。
-4. 工作台用 `workbenchEntries` 组合 Host 声明与个人开关。旧 Host 未提供字段时保留入口，尚未读到设置时不连接平台。菜单和设置仍在界面层登记。
-5. `store/work-order-keys.ts` 和 `store/verification-keys.ts` 在各自的键组上声明归属，`store/kv-keys.ts` 按历史顺序汇总。验证回执和用量属于共享数据。关闭模块不会筛掉历史迁移、改变清理范围或删除历史记录。
+从 `studio/` 运行 `npm run verify:modules` 一次检查构建、冷启动、第三模块接入和依赖图。程序包内 `modules/` 只放登记过的模块入口，私有辅助文件放到各自的功能目录。
+
+1. 在 `packages/protocol/src/studio-modules.ts` 的 `studioCatalog` 登记标识、`enabled` 和所属功能目录。可用 `after` 约束顺序，前序模块可以缺席。设置返回值保留声明顺序。启动时再与发行范围取交集。只有旧版原本就有的功能才标 `legacy`。新版界面收到缺字段的旧 Host 响应时，不会把新入口误当成已安装。
+2. 在 `packages/host/src/modules/<标识>.ts` 扩展 `Builtins`，导出 `create` 和 `features`。在 `features/<功能名>/` 放实现。工厂同步构造对象，副作用放在已登记清理的生命周期阶段。使用 `ModuleLifecycle.start` 和 `onStop`，名称按模块隔开。模块不持有整个生命周期对象。后台服务的注册、队列恢复前后动作仍按原顺序执行。
+3. 路由使用协议层 `HostRoutes` 和 `route`。可扩展常驻功能的工具由 `toolsFor` 和 `extraTools` 配对。HTTP 首次启动和业务换版都投影授权，拒绝同一方法的重复匹配模式。MCP 沿用功能、身份和角色筛选，拒绝同一调用者可见的重名工具。授权表按用途分开。工单与聊天得到各自的服务和单次推理接口，聊天凭据只允许看板与机器人两项。Unity 得到队列服务及两个登记操作。两个已有集成仍使用 Store，接口收窄不能隔离恶意代码。
+4. 有界面时，在 `packages/ui/src/modules/` 声明视图和设置，汇入该目录的 `index.ts`。扩展 `ModuleViews` 可增加页面参数类型。入口所有者由 `moduleUi` 自动补上。工作台在设置返回前隐藏集成入口，之后同时检查 Host 装配和个人开关。团队看板可关闭，聊天审批仍可用。界面与 Host 分开构建，精简包仍带界面资源。
+5. 需要独立设置时声明正整数 `dataVersion`，并导出等长 `upgrades` 数组。首个函数从空字符串初始化，之后每步同步返回一个新字符串。Host 为每个模块保存一个 `module.state:<标识>` 文档。工厂、HTTP 和 MCP 的第二个参数是同一实例的 `ModuleContext`，通过 `state.read()` 和 `state.write(value)` 读写。不要存凭据。所有选中模块在创建工厂前共用一次升级事务，升级失败整体回滚，数据损坏或版本过高时拒绝覆盖。工厂启动后的外部副作用不属于该事务。停用和裁剪不读写该模块文档，重启再启用时续用。旧工单、验收和共享回执继续使用原有表、键和清理规则。
+
+在 `studio/` 执行 `npm run build` 后运行 `node e2e/verify-module-extension.mjs`。检查器只在本次测试进程中叠加第三个计数模块、接口和界面声明。它检查 Host 和 UI 的生产源码类型，经过原加载器、HTTP、工具列表、界面登记和 SQLite 重开路径。隔离样例见 `e2e/fixtures/module-extension/`。新增普通模块无需改内核。新增特权操作需要在宿主明确授权，涉及特定业务的回调、导航和历史数据保护仍需单独设计。
 
 ### 业务换版与独立打包（2026-12-24）
 

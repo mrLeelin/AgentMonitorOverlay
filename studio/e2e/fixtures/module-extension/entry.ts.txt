@@ -1,0 +1,25 @@
+import type { ModuleContext } from "../../host-modules.js";
+import { route, obj } from "../../http/route.js";
+import { json, type AmoTool, type McpCaller } from "../../mcp/tool-kit.js";
+import { HostError } from "../../core/shared.js";
+
+function read(scope: ModuleContext): { count: number } {
+  return JSON.parse(scope.state!.read());
+}
+export function counterRoutes(access: object, scope: ModuleContext) {
+  if (Object.keys(access).length) throw new Error("route leaked a Host member");
+  return [
+    route("GET /api/counter", () => read(scope)),
+    route("PUT /api/counter", ({ body }) => {
+      const count = obj(body).count;
+      if (typeof count !== "number" || !Number.isSafeInteger(count)) throw new HostError("bad_request", "invalid count");
+      scope.state!.write(JSON.stringify({ count }));
+      return read(scope);
+    }),
+  ];
+}
+export function counterTools(ctx: { caller: McpCaller | null; service: object }, scope: ModuleContext): AmoTool[] {
+  if (Object.keys(ctx.service).length || "model" in ctx) throw new Error("tool leaked a Host member");
+  return [{ name: "counter_read", title: "读取计数", description: "读当前值", readOnly: true, autoApprove: true,
+    inputSchema: {}, run: () => json(read(scope)) }];
+}

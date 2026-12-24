@@ -1,12 +1,14 @@
 import { readFileSync } from "node:fs";
-import { builtinEntries, distributionModules, moduleIds } from "./module-distribution.js";
-import { studioModules, type Id, type SessionItem, type StudioModules } from "@amo-studio/protocol";
+import { studioCatalog, studioModules, type ModuleDeclaration, type Id, type SessionItem, type StudioModules } from "@amo-studio/protocol";
 import type { HostService } from "./service.js";
-import type { HostFeature } from "./feature-registration.js";
+import { noRoutes, type HostFeature } from "./feature-registration.js";
 import { loadBuiltin, type Builtins } from "./builtin-loader.js";
 import type { GorillaFeature, TeamTasksFeature } from "./modules/teamPlatform.js";
 import type { UnityVerification, UnityEditorSlots } from "./modules/unity.js";
-import type { HostLifecycle } from "./core/lifecycle.js";
+import { factoryGrants, routeGrants, toolGrants, extraGrants, moduleLifecycle, type ModuleLifecycle } from "./module-ports.js";
+import type { AmoTool, McpCaller, ToolContext } from "./mcp/tool-kit.js";
+import type { Route } from "./http/route.js";
+import { openModuleState, type ModuleUpgrade, type ModuleState } from "./store/module-state.js";
 import { RetentionSchedule } from "./core/retention-schedule.js";
 import { testTreeSnapshot } from "./features/checkout/snapshot.js";
 import { WorkOrder, workOrder } from "./store/work-order.js";
@@ -18,41 +20,92 @@ import { independentChanges } from "./features/unityproject/unity-layout.js";
 import { isOrderOwnedTask, isOrderSession } from "./store/work-order-identity.js";
 import { assertLocalMessage } from "./core/platform-messages.js";
 
+const { ids: moduleIds, entries: builtinEntries, distribution: distributionModules } = studioCatalog;
+
 /** The embedding application chooses the built-ins once. Only selected factories run. */
 export interface ModuleHooks {
   keepsHostAlive?(): boolean;
   register(): void;
   stop?(): void | Promise<void>;
-  connect?(lifecycle: HostLifecycle): void;
-  maintain?(lifecycle: HostLifecycle): void;
-  prepare?(lifecycle: HostLifecycle): void;
+  connect?: (lifecycle: ModuleLifecycle) => void;
+  maintain?: (lifecycle: ModuleLifecycle) => void;
+  prepare?: (lifecycle: ModuleLifecycle) => void;
   resume(): void;
   afterQueues?(): void;
 }
 
-type BuiltinFeatures = Readonly<Record<string, Pick<HostFeature, "routes" | "tools">>>;
-type ModuleHost = Parameters<Builtins["unity"]["create"]>[0] & Parameters<Builtins["teamPlatform"]["create"]>[0]
-  & Pick<HostService, "modules">;
-type ModuleLinks = { readonly unity?: ReturnType<Builtins["unity"]["create"]> };
-
-interface BuiltinModule {
-  create(host: ModuleHost, available: ModuleLinks): ModuleHooks;
-  extraTools?: Readonly<Record<string, NonNullable<HostFeature["tools"]>>>;
+export interface ModuleContext {
+  readonly id: string;
+  readonly state?: ModuleState;
+}
+const contexts = new WeakMap<HostService, ReadonlyMap<keyof StudioModules, ModuleContext>>();
+function context(host: HostService, id: keyof StudioModules) {
+  const scope = contexts.get(host)?.get(id);
+  if (!scope) throw new Error("模块未装配 " + id);
+  return scope;
+}
+type Access<T, K> = K extends keyof T ? T[K] extends (...args: never[]) => infer R ? R : never : object;
+type ToolInput<S> = { readonly caller: McpCaller | null; readonly service: S };
+type Contract<K extends keyof StudioModules> = {
+  upgrades?: readonly ModuleUpgrade[];
+  create: (access: Access<typeof factoryGrants, K>, scope: ModuleContext) => ModuleHooks;
+  features: { [N in typeof builtinEntries[K]["features"][number]]: {
+    routes: (access: Access<typeof routeGrants, N>, scope: ModuleContext) => Route[];
+    tools?: (ctx: ToolInput<Access<typeof toolGrants, N>>, scope: ModuleContext) => AmoTool[];
+  } };
+  extraTools?: Readonly<Record<string, (ctx: ToolInput<Access<typeof extraGrants, K>>, scope: ModuleContext) => AmoTool[]>>;
+};
+// Prove each export accepts exactly the grant available under its key before erasing keys for iteration.
+type Checked<T extends { [K in keyof StudioModules]: Contract<K> }> = T;
+type Registered = Checked<Builtins>;
+const empty = Object.freeze({});
+type Grants<A extends unknown[] = []> = Readonly<Record<string, (service: HostService, ...args: A) => object>>;
+function grant<A extends unknown[]>(table: Grants<A>, key: string, host: HostService, ...args: A) {
+  return Object.hasOwn(table, key) ? table[key]!(host, ...args) : empty;
 }
 
-/** Order is intentional: shared verification is available to the team factory, never the reverse. */
-const catalog = {
-  unity: {
-    create: (host: ModuleHost) => loadBuiltin("unity").create(host),
-  },
-  teamPlatform: {
-    create: (host: ModuleHost, available: ModuleLinks) => loadBuiltin("teamPlatform").create(host, available.unity?.verification.forOrders()),
-    extraTools: { bots: ctx => loadBuiltin("teamPlatform").planeBotChatTools(ctx.service, ctx.caller) },
-  },
-} satisfies Record<keyof StudioModules, BuiltinModule>;
+function toolAccess(ctx: ToolContext, table: Grants, key: string) {
+  const caller = ctx.caller && Object.freeze({ sessionId: ctx.caller.sessionId });
+  return Object.freeze({ service: grant(table, key, ctx.service), caller });
+}
+
+export function moduleRoutes(id: keyof StudioModules, name: string, factory: (access: object, scope: ModuleContext) => Route[]): HostFeature["routes"] {
+  if (factory === noRoutes) return noRoutes;
+  return host => factory(grant(routeGrants, name, host), context(host, id));
+}
+
+interface Endpoints {
+  routes(access: object, scope: ModuleContext): Route[];
+  tools?(ctx: ToolInput<object>, scope: ModuleContext): AmoTool[];
+}
+interface BuiltinModule {
+  upgrades?: readonly ModuleUpgrade[];
+  create(access: object, scope: ModuleContext): ModuleHooks;
+  features: Readonly<Record<string, Endpoints>>;
+  extraTools?: Readonly<Record<string, NonNullable<Endpoints["tools"]>>>;
+}
+
+const loaded = new Map<keyof StudioModules, BuiltinModule>();
+function entry(id: keyof StudioModules): BuiltinModule {
+  const definitions = loadBuiltin(id);
+  if (loaded.get(id) !== definitions) {
+    const spec: ModuleDeclaration = builtinEntries[id];
+    const implementation: BuiltinModule = definitions;
+    if (typeof definitions.create !== "function" ||
+      Object.keys(implementation.features).length !== spec.features.length ||
+      spec.features.some(name => !Object.hasOwn(implementation.features, name) || typeof implementation.features[name]?.routes !== "function" ||
+        implementation.features[name]?.tools !== undefined && typeof implementation.features[name]?.tools !== "function") ||
+      Object.keys(implementation.extraTools ?? {}).length !== (spec.toolsFor?.length ?? 0) ||
+      spec.toolsFor?.some(owner => !Object.hasOwn(implementation.extraTools ?? {}, owner) || typeof implementation.extraTools?.[owner] !== "function")) {
+      throw new Error("内置模块的入口与声明不一致 " + id);
+    }
+    loaded.set(id, definitions);
+  }
+  return definitions;
+}
 
 const manifest = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
-const shipped = studioModules(distributionModules(manifest.amoHostModules));
+const shipped = distributionModules(manifest.amoHostModules) ?? Object.freeze(Object.fromEntries(moduleIds.map(id => [id, true])) as StudioModules);
 
 export function hostModules(requested: Partial<StudioModules>, available = shipped): StudioModules {
   const selected = { ...studioModules(requested) };
@@ -64,42 +117,73 @@ export function hostModules(requested: Partial<StudioModules>, available = shipp
   return Object.freeze(selected);
 }
 
-export type InstalledModules = { [K in keyof StudioModules]?: ReturnType<typeof catalog[K]["create"]> };
+export type InstalledModules = { [K in keyof StudioModules]?: ReturnType<Registered[K]["create"]> };
 
 /** Keep optional entries in their old HTTP/MCP positions and under their owners' existing role filters. */
 export function moduleFeatures(): HostFeature[] {
   // Enumerating names for hot replacement and packaging must not resolve disabled providers.
   return moduleIds.flatMap(requires => builtinEntries[requires].features.map(name => {
     const resolve = () => {
-      const entries: BuiltinFeatures = loadBuiltin(requires).features;
+      const entries: BuiltinModule["features"] = entry(requires).features;
       return entries[name]!;
     };
-    return { name, requires, get routes() { return resolve().routes; }, get tools() { return resolve().tools; } };
+    return {
+      name, requires,
+      get routeExport() { return resolve().routes.name; },
+      get routes() { return moduleRoutes(requires, name, resolve().routes); },
+      get tools() {
+        const tools = resolve().tools;
+        return tools && ((ctx: ToolContext) => tools(toolAccess(ctx, toolGrants, name), context(ctx.service, requires)));
+      },
+    };
   }));
 }
 
 export function attachModuleTools(features: readonly HostFeature[]): readonly HostFeature[] {
   const entries = new Map(features.map(feature => [feature.name, feature]));
-  if (entries.size !== features.length) throw new Error("Host 功能名称重复。");
+  if (new Set(features.map(f => f.name.toLowerCase())).size !== features.length) throw new Error("Host 功能名称重复。");
   for (const requires of moduleIds) {
-    const entry: BuiltinModule = catalog[requires];
-    for (const [owner, tools] of Object.entries(entry.extraTools ?? {})) {
+    const spec: ModuleDeclaration = builtinEntries[requires];
+    for (const owner of spec.toolsFor ?? []) {
+      const tools: NonNullable<HostFeature["tools"]> = ctx => {
+        const impl: BuiltinModule = entry(requires);
+        return impl.extraTools![owner]!(toolAccess(ctx, extraGrants, requires), context(ctx.service, requires));
+      };
       const feature = entries.get(owner);
-      if (!feature) throw new Error(`模块 ${requires} 指定的工具入口 ${owner} 未注册。`);
+      if (!feature || feature.requires) throw new Error(`模块 ${requires} 指定的常驻工具入口 ${owner} 未注册。`);
       entries.set(owner, { ...feature, extraTools: [...feature.extraTools ?? [], { requires, tools }] });
     }
   }
   return [...entries.values()];
 }
 
-/** Construct the engine first. The order provider only receives its optional verification capability. */
-export function installModules(host: ModuleHost, installed: InstalledModules): readonly ModuleHooks[] {
-  // Iterate only over compiled-in factories, never over caller-supplied keys.
-  for (const id of moduleIds) {
-    if (host.modules[id]) Object.assign(installed, { [id]: catalog[id].create(host, installed) });
+export function installModules(host: HostService, installed: InstalledModules): readonly ModuleHooks[] {
+  const active = moduleIds.filter(id => host.modules[id]).map(id => [id, entry(id)] as const);
+  // Upgrade all selected documents before starting any producer. Disabled providers are never resolved.
+  const scopes = host.store.transaction(() => new Map(active.map(([id, implementation]) => {
+    const state = openModuleState(host.store, id, builtinEntries[id].dataVersion, implementation.upgrades);
+    return [id, Object.freeze({ id, state })] as const;
+  })));
+  contexts.set(host, scopes);
+  const hooks: ModuleHooks[] = [];
+  const verification = () => installed.unity?.verification.forOrders();
+  for (const [id, implementation] of active) {
+    const access = grant(factoryGrants, id, host, verification);
+    const instance = implementation.create(access, context(host, id));
+    if (typeof instance?.register !== "function" || typeof instance.resume !== "function") throw new Error("模块缺少启动入口 " + id);
+    Object.assign(installed, { [id]: instance });
+    hooks.push({
+      register: () => instance.register(), resume: () => instance.resume(),
+      keepsHostAlive: () => instance.keepsHostAlive?.() ?? false,
+      stop: instance.stop && (() => instance.stop!()),
+      connect: life => instance.connect?.(moduleLifecycle(id, life)),
+      maintain: life => instance.maintain?.(moduleLifecycle(id, life)),
+      prepare: life => instance.prepare?.(moduleLifecycle(id, life)),
+      afterQueues: () => instance.afterQueues?.(),
+    });
   }
   Object.freeze(installed);
-  return Object.freeze(Object.values(installed));
+  return Object.freeze(hooks);
 }
 
 export type { GorillaFeature, TeamTasksFeature, UnityVerification, UnityEditorSlots };

@@ -1,6 +1,7 @@
 import { workbenchEntries, type EntrySettings, type WorkbenchEntry } from "../shell/entries.js";
 import { IconAgent, IconEnvironment, IconPlan, IconShield, IconTerminal } from "../chat/icons.js";
-import { GORILLA_SETTINGS_PAGE } from "../platforms/gorilla/navigation.js";
+import { moduleEntries } from "../modules/index.js";
+import { uniqueEntries } from "../modules/registry.js";
 
 export const GROUPS = [
   { id: "general", label: "通用", icon: IconPlan },
@@ -13,7 +14,7 @@ export type SettingsGroup = (typeof GROUPS)[number]["id"];
 export type SettingsLayout = "form" | "wide" | "split" | "stats" | "editor";
 
 /** Stable page ids keep links from the rest of Studio opening the right group. */
-export const PAGES = [
+export const PAGES = uniqueEntries([
   { id: "ui", group: "general", layout: "form", label: "界面", keywords: "外观 HDR 亮度 scRGB 对话 工作步骤 发送 跳到最新 建议 输入 Enter 回车 换行 快捷键 排队 插话 后续消息 放进待办" },
   { id: "appearance", group: "general", layout: "editor", label: "外观皮肤", keywords: "皮肤 Focus 桌宠 工作状态 小人 动画 主题 深色 浅色 外观 配色 颜色 主色 底色 侧栏 画布 状态色 机器人状态 分段环 壁纸 背景 光晕 点阵 毛玻璃 投影 边框 字体 字号 行距 对比度 链接 气泡 代码块 圆角 密度 动效 CSS 导入 导出" },
   { id: "common", group: "general", layout: "form", label: "项目与目录", keywords: "默认 公共 工作 文件夹 访问 权限 沙箱" },
@@ -37,9 +38,9 @@ export const PAGES = [
   { id: "experimental", group: "advanced", layout: "form", label: "测试功能", keywords: "实验 开关 开发 界面 dev UI" },
   { id: "data", group: "maintenance", layout: "wide", label: "数据管理", keywords: "归档 恢复 删除 清理 自动删除 保留天数" },
   { id: "worktrees", group: "maintenance", layout: "wide", label: "工作树管理", keywords: "Git worktree 工作树设置 位置 远程分支 子模块 分支命名 前缀 自动清理 释放时间 目录 占用 删除 工单 回收" },
-  GORILLA_SETTINGS_PAGE,
+  ...moduleEntries.settings,
   { id: "maintenance", group: "maintenance", layout: "wide", label: "维护", keywords: "环境与维护 运行环境 运行方式 终端 CLI 安装 Claude Codex Pi 工具版本 工具检查 更新 检查更新 版本号 便携版 AMO Studio 平台 打包 分发 一键发布 版本发布 发布记录 发布进度 发布日志 失败日志 ZIP 稳定 测试 通道 GitHub Releases" },
-] as const satisfies readonly { id: string; enabledBy?: WorkbenchEntry; group: SettingsGroup | null; layout: SettingsLayout; label: string; keywords: string }[];
+] as const satisfies readonly { id: string; enabledBy?: WorkbenchEntry; group: SettingsGroup | null; layout: SettingsLayout; label: string; keywords: string }[], page => page.id);
 export type SettingsPage = (typeof PAGES)[number]["id"];
 
 export const pageMeta = (page: SettingsPage) => PAGES.find((p) => p.id === page)!;

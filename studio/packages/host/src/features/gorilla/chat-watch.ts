@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { GorillaChatPolicy, SessionItem } from "@amo-studio/protocol";
 import { z } from "zod";
-import { Feature, type FeatureHost } from "../../core/feature.js";
+import { PlatformFeature, type PlatformHost } from "../../platform-host.js";
 import { HostError, isRemoteCopy } from "../../core/shared.js";
 import { GroupError, groupAllowed, postGroupText, resolveGroup } from "./chat-group.js";
 import { agentIdentity, HubFailure, type ChatEvent, type GorillaChatHub } from "./chat-hub.js";
@@ -37,8 +37,8 @@ function parse<T>(schema: z.ZodType<T>, value?: string) {
 
 // Only the Host consumes Hub events. An ordinary session receives an opaque notification,
 // never raw group text as a local user's instructions, and no local transcript is mirrored.
-export class GroupSessions extends Feature<"sessions"> {
-  constructor(host: FeatureHost<"sessions">, private readonly hub: GorillaChatHub, private readonly connect: () => Connection) { super(host); }
+export class GroupSessions extends PlatformFeature<"sessions"> {
+  constructor(host: PlatformHost<"sessions">, private readonly hub: GorillaChatHub, private readonly connect: () => Connection) { super(host); }
 
   private eligible(sessionId: string) {
     const s = this.store.getSession(sessionId);

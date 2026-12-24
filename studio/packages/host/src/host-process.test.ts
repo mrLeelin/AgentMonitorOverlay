@@ -22,6 +22,12 @@ import { Feature, WorkspaceFeature } from "./core/feature.js";
 import { initialBusiness, prepareBusiness, replacementService } from "./http/business.js";
 import { ClaudeRuntime, CodexRuntime, DshRuntime, RuntimeBase } from "./host-runtimes.js";
 import { attachModuleTools, hostModules } from "./host-modules.js";
+import { factoryGrants, moduleLifecycle } from "./module-ports.js";
+import { checkedRoutes, checkedTools } from "./feature-registration.js";
+import { untypedRoute } from "./http/route.js";
+import { HostLifecycle } from "./core/lifecycle.js";
+import { features as platformFeatures, extraTools } from "./modules/teamPlatform.js";
+import { features as engineFeatures } from "./modules/unity.js";
 import { reviewCheckouts, REVIEW_RUNS_KEY } from "./store/review-checkouts.js";
 import { businessServices } from "./restart-signature.js";
 import { amoToolsFor } from "./mcp/tools.js";
@@ -91,6 +97,88 @@ it("combines startup preferences with immutable shipped modules", () => {
 });
 
 describe("Host process", () => {
+  it("rejects duplicate tool names and HTTP patterns even with different parameter names", async () => {
+    const { service } = await boot();
+    const first = untypedRoute("GET", "/api/example/:id", () => null);
+    const other = untypedRoute("POST", "/api/example/:name", () => null);
+    expect(checkedRoutes([first, other])).toHaveLength(2);
+    expect(() => checkedRoutes([first, { ...other, method: "GET" }])).toThrow(/路由重复/);
+    const tool = amoToolsFor(service, null)[0]!;
+    expect(() => checkedTools([tool, { ...tool }])).toThrow(/工具重复/);
+  });
+
+  it("isolates the platform credentials, runtime and live business getters from other module grants", async () => {
+    const credentials = new StaticCredentialReader({});
+    const { service } = await boot({ credentials });
+    const engine = factoryGrants.unity(service);
+    expect(Object.keys(engine).sort()).toEqual(["queue", "registerQueue", "setCheckouts"]);
+    const platform = factoryGrants.teamPlatform(service);
+    for (const port of [engine, engine.queue, platform, platform.orders, platform.chat, platform.chat.runtime, platform.chat.options]) {
+      expect(Object.isFrozen(port)).toBe(true);
+      for (const key of ["config", "channels", "stopWorkflows", "startWorkflows", "business", "devices", "detachObservers"]) expect(port).not.toHaveProperty(key);
+    }
+    expect(Object.keys(platform.chat.runtime)).toEqual(["replyOnly"]);
+    expect(platform.orders.options).not.toHaveProperty("credentials");
+    expect(platform.orders).not.toHaveProperty("data");
+    expect(platform.chat).not.toHaveProperty("orchestration");
+    const access = platform.chat.options.credentials!;
+    if (!("write" in access)) throw new Error("缺少隔离凭据写入接口");
+    for (const key of ["gorilla-chat", "gorilla-team-board"]) {
+      access.write(key, "local");
+      expect(access.read(key)).toBe("local");
+      access.remove(key);
+      expect(access.read(key)).toBeNull();
+    }
+    expect(() => access.read("other")).toThrow(/凭据/);
+    expect(() => access.write("other", "ignored")).toThrow(/凭据/);
+    expect(() => access.remove("other")).toThrow(/凭据/);
+    expect(credentials.read("other")).toBeNull();
+    const original = platform.orders.attachments;
+    const replacement = replacementService(service, original, original.constructor);
+    service.business = { ...service.business, attachments: replacement as typeof original };
+    expect(platform.orders.attachments).toBe(replacement);
+    expect(platform.orders.attachments).not.toBe(original);
+    service.liveWindows++;
+    expect(platform.orders.liveWindows).toBe(service.liveWindows);
+    expect(platform.orders.transaction(() => 7)).toBe(7);
+  });
+
+  it("projects actual HTTP and MCP registrations, including tools contributed to another owner", async () => {
+    const { service } = await boot();
+    service.config.updateSettings({ teamTasksEnabled: true });
+    const routes = vi.spyOn(platformFeatures.gorilla, "routes");
+    const chat = vi.spyOn(platformFeatures.gorilla, "tools");
+    const engine = vi.spyOn(engineFeatures.unity, "tools");
+    const bot = vi.spyOn(extraTools, "bots");
+    try {
+      installedFeatures(service).flatMap(feature => feature.routes(service));
+      amoToolsFor(service, null);
+      amoToolsFor(service, null, true);
+      expect(Object.keys(routes.mock.calls[0]![0])).toEqual(["gorilla"]);
+      const views = [chat.mock.calls[0]![0], engine.mock.calls[0]![0], bot.mock.calls[0]![0]];
+      for (const ctx of views) {
+        expect(Object.keys(ctx).sort()).toEqual(["caller", "service"]);
+        expect(Object.isFrozen(ctx.service)).toBe(true);
+      }
+      expect(views.map(view => Object.keys(view.service).sort())).toEqual([
+        ["gorilla"], ["editorSlots", "store", "unity"], ["bots", "requireTeamTasks", "store", "teamTasks", "teamTasksEnabled"],
+      ]);
+    } finally { routes.mockRestore(); chat.mockRestore(); engine.mockRestore(); bot.mockRestore(); }
+  });
+
+  it("namespaces lifecycle starts and exposes no shutdown method to modules", async () => {
+    const life = new HostLifecycle();
+    const start = vi.fn(), stop = vi.fn();
+    for (const id of ["one", "one", "two"]) {
+      const port = moduleLifecycle(id, life);
+      expect(Object.keys(port).sort()).toEqual(["onStop", "start"]);
+      port.start("poll", start, stop);
+    }
+    expect(start).toHaveBeenCalledTimes(2);
+    await life.stop();
+    expect(stop).toHaveBeenCalledTimes(2);
+  });
+
   it("binds optional tools to registered owners in the original order and rejects ambiguous declarations", () => {
     const optional = FEATURES.filter(f => f.requires).map(f => [f.name, f.requires]);
     expect(optional).toEqual([["unity", "unity"], ["teamtasks", "teamPlatform"], ["gorilla", "teamPlatform"]]);

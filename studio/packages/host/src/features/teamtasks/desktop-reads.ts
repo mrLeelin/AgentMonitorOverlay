@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { GorillaDesktopRead } from "@amo-studio/protocol";
-import type { FeatureHost } from "../../core/feature.js";
+import type { PlatformHost } from "../../platform-host.js";
 import { HostError } from "../../core/shared.js";
 
 type Pending = {
@@ -13,7 +13,7 @@ type Pending = {
 /** Only the id enters the replayable event stream. Expired events cannot initiate a new read. */
 export class GorillaDesktopReads {
   private readonly pending = new Map<string, Pending>();
-  constructor(private readonly host: FeatureHost) {}
+  constructor(private readonly host: PlatformHost) {}
 
   async read(target: GorillaDesktopRead, current: () => boolean): Promise<Buffer> {
     this.host.requireTeamTasks();

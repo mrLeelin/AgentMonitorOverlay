@@ -1,7 +1,7 @@
 import { ATTACHMENT_MIMES, GORILLA_SOURCE_PREFIX, gorillaProjectFromSource, type DecisionRequest, type GorillaBoardReference, type GorillaCardBinding, type PlaneBotOriginalArchiveReason, type PlaneContextQuery, type PlaneTaskReference, type PlaneWorkItemDetail } from "@amo-studio/protocol";
 import { DEFAULT_BOARD_REPLIES, GORILLA_ITEM_ID_PATTERN, GORILLA_PROJECT_ID_PATTERN, MAX_ATTACHMENT_BYTES, TASK_DESCRIPTION_MAX, gorillaBoardSource, gorillaCardUrl } from "@amo-studio/protocol";
 import { z } from "zod";
-import type { FeatureHost } from "../../core/feature.js";
+import type { PlatformHost } from "../../platform-host.js";
 import { HostError, textPage } from "../../core/shared.js";
 import { planeManagedMemberVersion, planeManagedScope } from "../../store/plane-bot.js";
 import { gorillaQuestionComment, gorillaQuestionConfirming, gorillaQuestionReply, gorillaReviewer, parseDesktopCard, toWorkItemDetail, type GorillaCardDetail, type GorillaDelivery, type GorillaTeamBoard } from "../gorilla/board.js";
@@ -29,7 +29,7 @@ function requireGorillaProject(source: string): string {
 export class TeamBoardHost {
   replySettings = DEFAULT_BOARD_REPLIES;
   readonly desktop: GorillaDesktopReads;
-  constructor(private readonly host: FeatureHost<"tasks" | "attachments">, private readonly gorilla: GorillaTeamBoard) {
+  constructor(private readonly host: PlatformHost<"tasks" | "attachments">, private readonly gorilla: GorillaTeamBoard) {
     this.desktop = new GorillaDesktopReads(host);
   }
 

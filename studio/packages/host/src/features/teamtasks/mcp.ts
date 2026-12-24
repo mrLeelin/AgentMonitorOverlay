@@ -1,10 +1,11 @@
 import { z } from "zod";
 import { TEAM_CONTEXT_SECTIONS } from "@amo-studio/protocol";
 import { HostError } from "../../core/shared.js";
-import { fail, json, type AmoTool, type ToolContext } from "../../mcp/tool-kit.js";
+import { fail, json, type AmoTool } from "../../mcp/tool-kit.js";
+import type { ModuleToolContext } from "../../module-ports.js";
 import { verification } from "../verification/unity-input.js";
 
-export function teamTasksTools({ caller, service }: ToolContext): AmoTool[] {
+export function teamTasksTools({ caller, service }: ModuleToolContext<"teamtasks">): AmoTool[] {
   if (!service.teamTasksEnabled()) return [];
   const run = async (read: (taskId: string) => Promise<unknown>) => {
     const session = caller ? service.store.getSession(caller.sessionId) : null;

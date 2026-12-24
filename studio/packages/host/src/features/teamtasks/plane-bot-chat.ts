@@ -7,7 +7,7 @@ import { writeAsync, type AmoTool, type McpCaller } from "../../mcp/tool-kit.js"
 import { personsMessage } from "../../runtime/items.js";
 import { assertBotTaskEnabled, isBotHome } from "../botdata/data.js";
 
-export function planeBotChatTools(service: FeatureHost<"bots" | "teamTasks">, caller: McpCaller | null): AmoTool[] {
+export function planeBotChatTools(service: Pick<FeatureHost<"bots" | "teamTasks">, "store" | "bots" | "teamTasks" | "teamTasksEnabled" | "requireTeamTasks">, caller: McpCaller | null): AmoTool[] {
   const plane = service.teamTasks.planeBots;
   if (!service.teamTasksEnabled() || (caller && !isBotHome(service.store, caller.sessionId) && !plane.ticketChatJob(caller.sessionId))) return [];
   const owner = (sessionId: string) => {

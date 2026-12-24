@@ -6,6 +6,9 @@ import type { HostLink, Passage } from "../host/client.js";
 import type { Scope } from "../board/Board.js";
 import type { ReadPlace } from "../task/readPlace.js";
 import type { LeadAttentionTarget } from "../bots/lead-navigation.js";
+import type { StudioModuleId } from "@amo-studio/protocol";
+
+export interface ModuleViews {}
 
 // What a feature hands the shell (ui/src/features.ts lists them): its pages ("views"), the top-bar tab that opens
 // one, and panels it adds to other pages. The shell keeps the view in state and renders the one in front.
@@ -15,7 +18,7 @@ import type { LeadAttentionTarget } from "../bots/lead-navigation.js";
 export type View =
   | { kind: "board" }
   | { kind: "bots"; botId?: string; groupId?: string; chat?: "empty-home" | "new"; initialText?: string; nav?: number }
-  | { kind: "team"; gorillaProject?: string; gorillaItem?: string }
+  | ModuleViews[keyof ModuleViews]
   /** `callout`: a question on the canvas to open (from Focus, 画布审阅 2026-10-27); `nav` changes with each ask. */
   | { kind: "canvas"; topicId?: string; taskId?: string; attention?: LeadAttentionTarget; callout?: string; nav?: number; back?: View }
   /** 全景 (设置 → 测试功能, 2026-11-01): the topic in scope as a tilted map, one lane per task. */
@@ -75,6 +78,7 @@ export interface ViewContext {
 
 export interface ViewDef<K extends View["kind"] = View["kind"]> {
   kind: K;
+  requires?: StudioModuleId;
   enabledBy?: WorkbenchEntry;
   /** The optional feature it belongs to: gone while that is turned off. */
   feature?: OptionalFeature;
@@ -92,7 +96,7 @@ type ViewSettings = EntrySettings & Partial<Pick<StudioSettings, "disabledFeatur
 
 export function visibleViews(pages: readonly AnyViewDef[], settings: ViewSettings | null) {
   const enabled = workbenchEntries(settings);
-  return pages.filter(page => (!page.enabledBy || enabled[page.enabledBy])
+  return pages.filter(page => (!page.requires || enabled[page.requires]) && (!page.enabledBy || enabled[page.enabledBy])
     && featureOn(settings?.disabledFeatures, page.feature) && experimentalOn(settings?.experimentalFeatures, page.experimental));
 }
 

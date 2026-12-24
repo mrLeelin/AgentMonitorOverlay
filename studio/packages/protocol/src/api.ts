@@ -1,5 +1,7 @@
 // Host API: REST requests/responses and the WS event stream. Host listens on 127.0.0.1 only.
 import type { AccountUsage, Annotation, FolderAccessStatus, CanvasDoc, ChecklistItem, ScheduleProposal, DecisionRequest, Id, MailMessage, MailRecipient, ModelProfile, Point, TaskNetworkAccess, TaskNote, TodoItem, Session, SessionItem, SessionOptions, Task, TaskColumn, TaskPlan, PlannedTask, Relay, Timestamp, Topic, TopicDoc, Workspace } from "./entities.js";
+import type { StudioModules } from "./studio-modules.js";
+export { studioModules, type StudioModules } from "./studio-modules.js";
 import type { CanvasRoutes } from "./canvas.js";
 import type { TaskManagement } from "./task-management.js";
 import type { TaskResult, TaskWorkflow, TaskWorkflowRoutes } from "./task-workflow.js";
@@ -307,19 +309,6 @@ export const PLANE_WORKTREE_RETENTION_DAYS = [1, 3, 7, 14, 30, 90] as const;
 export type PlaneWorktreeRetentionDays = typeof PLANE_WORKTREE_RETENTION_DAYS[number];
 
 export type ExecutionPlanMode = "off" | "smart" | "required";
-
-/** Selected once by the Host. Older Hosts always included both modules. */
-const MODULE_DEFAULTS = Object.freeze({ teamPlatform: true, unity: true });
-export type StudioModules = Readonly<Record<keyof typeof MODULE_DEFAULTS, boolean>>;
-
-/** Old Hosts predate module selection. Only an explicit false omits a built-in. */
-export function studioModules(options?: Partial<StudioModules>): StudioModules {
-  const modules: Record<keyof StudioModules, boolean> = { ...MODULE_DEFAULTS };
-  for (const id of Object.keys(MODULE_DEFAULTS) as Array<keyof StudioModules>) {
-    if (options?.[id] === false) modules[id] = false;
-  }
-  return Object.freeze(modules);
-}
 
 export interface StudioSettings {
   readonly modules?: StudioModules;

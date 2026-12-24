@@ -52,7 +52,7 @@
   <path d="M70 196h1060M407 217v94M783 217v94" stroke="var(--hostLine)" stroke-width="1.5"/>
   <g>
     <text x="70" y="240" class="on bold">选择模块</text>
-    <text x="70" y="273" class="code hint">StudioModules · catalog</text>
+    <text x="70" y="273" class="code hint">studioCatalog</text>
     <text x="70" y="306" class="hint">按发行范围与开关加载实现</text>
     <text x="436" y="240" class="on bold">管理生命周期</text>
     <text x="436" y="273" class="code hint">ModuleHooks</text>

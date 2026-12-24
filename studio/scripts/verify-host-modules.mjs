@@ -10,7 +10,9 @@ import { join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { studio } from "./amo-tools.mjs";
 import { checkHostModules, hostSelection } from "./host-module-files.mjs";
-import { builtinEntries, moduleIds } from "../packages/host/src/module-distribution.ts";
+import { studioCatalog } from "../packages/protocol/src/studio-modules.ts";
+
+const { entries: builtinEntries, ids: moduleIds } = studioCatalog;
 
 const packed = process.argv[2] && process.argv[2] !== "--source";
 const base = packed ? resolve(process.argv[2], "resources/app") : studio;
@@ -55,10 +57,9 @@ function checkTools(service, temp, selected, amoToolsFor) {
 
 if (!process.argv[3]) {
   const requests = [{}];
-  for (const unity of [false, true]) for (const teamPlatform of [false, true]) {
-    if (unity && !shipped.unity || teamPlatform && !shipped.teamPlatform) continue;
-    requests.push({ unity, teamPlatform });
-  }
+  const choices = moduleIds.reduce((rows, id) => rows.flatMap(row =>
+    (shipped[id] ? [false, true] : [false]).map(value => ({ ...row, [id]: value }))), [{}]);
+  requests.push(...choices);
   for (const id of moduleIds) if (!shipped[id]) requests.push({ [id]: true });
   for (const request of requests) {
     execFileSync(process.execPath, [script, process.argv[2] || "--source", JSON.stringify(request)], {
@@ -68,7 +69,8 @@ if (!process.argv[3]) {
 } else {
   const request = JSON.parse(process.argv[3]);
   assert.ok(request && Object.keys(request).every(id => moduleIds.includes(id) && typeof request[id] === "boolean"));
-  const selected = { ...shipped, ...request };
+  const requested = studioCatalog.select(request);
+  const selected = Object.fromEntries(moduleIds.map(id => [id, shipped[id] && requested[id]]));
   const seen = new Set();
   const hook = registerHooks({
     load(url, context, next) {
@@ -88,7 +90,8 @@ if (!process.argv[3]) {
     },
   });
   const load = path => import(pathToFileURL(join(dist, path)).href);
-  const optional = () => [...seen].filter(file => file.startsWith("modules/") || /^features\/(teamtasks|gorilla|unity)\//.test(file));
+  const roots = moduleIds.flatMap(id => builtinEntries[id].features.map(name => "features/" + name + "/"));
+  const optional = () => [...seen].filter(file => file.startsWith("modules/") || roots.some(prefix => file.startsWith(prefix)));
   const { startHost, StaticCredentialReader, hostPaths } = await load("index.js");
   const { amoToolsFor } = await load("mcp/tools.js");
   const { installedFeatures } = await load("features/index.js");
@@ -128,6 +131,7 @@ if (!process.argv[3]) {
       const names = installedFeatures(service).map(feature => feature.name);
       checkTools(service, temp, selected, amoToolsFor);
       assert.equal(!!service.unity, selected.unity);
+      assert.equal(seen.has("platform-host.js"), selected.teamPlatform, "平台服务基类加载");
       assert.equal(!!service.unity?.orders, selected.teamPlatform && selected.unity);
       assert.deepEqual(service.tasks.resourceQueues.map(q => q.provider), selected.unity ? ["unity-editor"] : []);
       await host.shutdown();

@@ -1,6 +1,4 @@
-import type { HostService } from "../service.js";
-import type { HostLifecycle } from "../core/lifecycle.js";
-import type { OrderVerification } from "../features/verification/order-contract.js";
+import type { ModuleFactoryHost, ModuleLifecycle, ModuleToolContext } from "../module-ports.js";
 import { WorkOrder } from "../store/work-order.js";
 import { GorillaFeature } from "../features/gorilla/service.js";
 import { TeamTasksFeature } from "../features/teamtasks/service.js";
@@ -8,7 +6,11 @@ import { teamTasksRoutes } from "../features/teamtasks/routes.js";
 import { gorillaRoutes } from "../features/gorilla/routes.js";
 import { gorillaTools } from "../features/gorilla/mcp.js";
 import { teamTasksTools } from "../features/teamtasks/mcp.js";
-export { planeBotChatTools } from "../features/teamtasks/plane-bot-chat.js";
+import { planeBotChatTools } from "../features/teamtasks/plane-bot-chat.js";
+
+declare module "../builtin-loader.js" {
+  interface Builtins { teamPlatform: typeof import("./teamPlatform.js"); }
+}
 
 export type { GorillaFeature, TeamTasksFeature };
 export const features = {
@@ -16,12 +18,14 @@ export const features = {
   gorilla: { routes: gorillaRoutes, tools: gorillaTools },
 };
 
-type PlatformHost = ConstructorParameters<typeof GorillaFeature>[0] & ConstructorParameters<typeof TeamTasksFeature>[0]
-  & Pick<HostService, "collab" | "taskPlans" | "worktrees">;
+export const extraTools = {
+  bots: ({ service, caller }: ModuleToolContext<"teamPlatform">) => planeBotChatTools(service, caller),
+};
 
-export function create(host: PlatformHost, verification?: OrderVerification) {
-  const chat = new GorillaFeature(host);
-  const orders = new TeamTasksFeature(host, chat.board, verification);
+export function create(host: ModuleFactoryHost<"teamPlatform">) {
+  const { verification } = host;
+  const chat = new GorillaFeature(host.chat);
+  const orders = new TeamTasksFeature(host.orders, chat.board, verification);
   const jobs = orders.planeBots;
   return {
     chat, orders,
@@ -42,9 +46,9 @@ export function create(host: PlatformHost, verification?: OrderVerification) {
       host.botLeads.holders.assignmentApproved = (key, taskId, botId) => chat.assignmentApproved(key, taskId, botId);
     },
     stop() { return orders.poller.shutdown(); },
-    connect(lifecycle: HostLifecycle) { lifecycle.start("gorilla", () => chat.start(), () => chat.stop()); },
-    maintain(lifecycle: HostLifecycle) { lifecycle.start("board-poller", () => orders.poller.start()); },
-    prepare(lifecycle: HostLifecycle) {
+    connect(lifecycle: ModuleLifecycle) { lifecycle.start("gorilla", () => chat.start(), () => chat.stop()); },
+    maintain(lifecycle: ModuleLifecycle) { lifecycle.start("board-poller", () => orders.poller.start()); },
+    prepare(lifecycle: ModuleLifecycle) {
       lifecycle.onStop(() => jobs.stopRecoveryRetries());
       host.collab.canAskPlaneRequester = decision => orders.planeQuestions.canAskRequester(decision);
     },

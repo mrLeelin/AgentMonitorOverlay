@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseRemoteProfileId, supportsIsolatedReply } from "@amo-studio/protocol";
 import { z } from "zod";
-import type { FeatureHost } from "../../core/feature.js";
+import type { PlatformHost } from "../../platform-host.js";
 import { botsEnabled } from "../botdata/data.js";
 
 const recommendation = z.object({ leadBotId: z.string().min(1).nullable() }).strict();
@@ -13,7 +13,7 @@ const instructions = [
 ].join("\n");
 
 // A recommendation grants no authority. The caller rechecks project eligibility before accepting the ticket.
-export async function recommendLead(host: FeatureHost<"bots">, dispatcherBotId: string, candidateBotIds: readonly string[], title: string, cancel?: AbortSignal): Promise<string | null> {
+export async function recommendLead(host: PlatformHost<"bots">, dispatcherBotId: string, candidateBotIds: readonly string[], title: string, cancel?: AbortSignal): Promise<string | null> {
   let cwd: string | undefined;
   try {
     if (!title.trim() || !candidateBotIds.length || !host.runtime.replyOnly || !botsEnabled(host.store)) return null;

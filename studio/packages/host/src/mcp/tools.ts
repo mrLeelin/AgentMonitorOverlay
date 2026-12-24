@@ -1,5 +1,6 @@
 import type { HostService } from "../service.js";
 import { featureTools, installedFeatures } from "../features/index.js";
+import { checkedTools } from "../feature-registration.js";
 import { planTools } from "../features/sessions/plan-tool.js";
 import type { McpDiscovery } from "./identity.js";
 import type { Task } from "@amo-studio/protocol";
@@ -58,7 +59,7 @@ export function amoToolsFor(service: HostService, caller: McpCaller | null, botO
     .filter((t) => t.readOnly || (leadTask ? lead && leadMayUse(t) && t.name !== "task_set_lead" : !lead || leadMayUse(t)))
     // These tools check the local scope themselves, without disclosing a remote copy's metadata.
     .map((t) => keepLeadReadOnly(service, caller, t.name === BOT_TASK_GET_TOOL || isBotWorkTool(t.name) ? t : keepOffRemoteCopies(service, t), lead));
-  return [...tools.filter((t) => t.readOnly), ...tools.filter((t) => !t.readOnly)];
+  return checkedTools([...tools.filter((t) => t.readOnly), ...tools.filter((t) => !t.readOnly)]);
 }
 
 export function isBotCaller(service: HostService, caller: McpCaller | null): boolean {

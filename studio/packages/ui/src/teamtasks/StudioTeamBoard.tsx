@@ -1,11 +1,9 @@
 import { useState, type ReactNode } from "react";
 import type { GorillaBoardReference } from "@amo-studio/protocol";
 import type { useTaskSource } from "./useTaskSource.js";
-import type { ViewDef } from "../shell/views.js";
 import { call, type HostLink } from "../host/client.js";
 import { showToast } from "../lib/toast.js";
 import { teamBoardMessage } from "./SharedTeamBoard.js";
-import { NativeGorillaBoard } from "./NativeGorillaBoard.js";
 import { below, PopMenu, type Anchor } from "../task/TaskHead.js";
 import "./teamtasks.css";
 
@@ -13,24 +11,6 @@ function openOriginal(url: string | undefined, fail: (message: string) => void):
   if (!url || !window.amo?.openExternal) return undefined;
   return () => { void window.amo?.openExternal?.(url).catch((err) => fail(teamBoardMessage(err))); };
 }
-
-export const teamBoardView: ViewDef<"team"> = {
-  kind: "team", enabledBy: "teamTasksEnabled",
-  render: (view, { link, scope, state, setView }) => (
-    <NativeGorillaBoard
-      key={`${view.gorillaProject ?? ""}:${view.gorillaItem ?? ""}`}
-      link={link}
-      scope={scope}
-      workspaces={state.workspaces}
-      topics={state.topics}
-      profiles={state.profiles}
-      target={{ projectId: view.gorillaProject, itemId: view.gorillaItem }}
-      onOpen={(taskId, sessionId, gorillaProject, gorillaItem) =>
-        setView({ kind: "task", taskId, ...(sessionId ? { sessionId, created: true } : {}), back: { kind: "team", gorillaProject, gorillaItem } })
-      }
-    />
-  ),
-};
 
 export function LocalTeamBoardTask({ link, taskId, source, archived, onOpenGorillaOriginal, actions, onDescribe }: {
   link: HostLink; taskId: string; archived: boolean;

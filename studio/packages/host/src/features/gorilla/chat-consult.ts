@@ -1,9 +1,9 @@
 import { supportsIsolatedReply, type GorillaChatPolicy, type StudioBot } from "@amo-studio/protocol";
-import type { FeatureHost } from "../../core/feature.js";
+import type { PlatformHost } from "../../platform-host.js";
 import { HostError } from "../../core/shared.js";
 import { assertBotsEnabled } from "../botdata/data.js";
 
-type ConsultHost = FeatureHost<"bots">;
+type ConsultHost = PlatformHost<"bots">;
 
 function member(host: ConsultHost, id: string, reviewer: boolean) {
   assertBotsEnabled(host.store);

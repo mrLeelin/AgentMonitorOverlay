@@ -1,6 +1,6 @@
 import type { StudioModules } from "@amo-studio/protocol";
 
-export type KvScope = "global" | "session" | "task" | "workspace" | "folder" | "token" | "outside" | "profile" | "bot";
+export type KvScope = "global" | "module" | "session" | "task" | "workspace" | "folder" | "token" | "outside" | "profile" | "bot";
 
 export interface KvKey {
   /** The whole key, or for a scope other than global the prefix the id is appended to. */

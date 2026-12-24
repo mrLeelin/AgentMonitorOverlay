@@ -2,6 +2,10 @@ import { moduleKeys } from "./module-keys.js";
 
 const platformKeys = moduleKeys("teamPlatform");
 
+// Only identifiers are shared. The platform's secrets never enter the work order database.
+export const GORILLA_BOARD_CREDENTIAL = "gorilla-team-board";
+export const GORILLA_CHAT_CREDENTIAL = "gorilla-chat";
+
 // Keep the persisted names and purge scopes independent of which services a program starts.
 export const TEAM_TASKS_ENABLED_KEY = "settings:team-tasks-enabled";
 export const TEAM_SETTINGS = platformKeys([

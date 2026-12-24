@@ -1,5 +1,5 @@
 import { GORILLA_SOURCE_PREFIX } from "@amo-studio/protocol";
-import type { FeatureHost } from "../../core/feature.js";
+import type { PlatformHost } from "../../platform-host.js";
 import { HostError } from "../../core/shared.js";
 import type { TeamBoardHost } from "./board.js";
 
@@ -12,7 +12,7 @@ export class PlaneBotFeedback {
   private nextCheck = 0;
   private readonly pending = new Map<string, Promise<void>>();
 
-  constructor(private readonly host: FeatureHost<"orchestration" | "botLeads" | "tasks">, private readonly board: TeamBoardHost) {}
+  constructor(private readonly host: PlatformHost<"orchestration" | "botLeads" | "tasks">, private readonly board: TeamBoardHost) {}
 
   private job(botId: string, id: string): Job {
     const job = this.host.store.db.prepare(`SELECT j.* FROM plane_bot_jobs j JOIN tasks t ON t.id = j.root_task_id

@@ -1,0 +1,25 @@
+import type { ModuleContext } from "../host-modules.js";
+import type { ModuleLifecycle } from "../module-ports.js";
+import { counterRoutes, counterTools } from "../features/counter/entry.js";
+
+declare module "../builtin-loader.js" {
+  interface Builtins { counter: typeof import("./counter.js"); }
+}
+
+export const events: string[] = [];
+export const features = { counter: { routes: counterRoutes, tools: counterTools } };
+export const upgrades = [
+  () => "0",
+  (previous: string) => JSON.stringify({ count: Number(previous) }),
+];
+export function create(access: object, context: ModuleContext) {
+  if (!Object.isFrozen(access) || Object.keys(access).length || !Object.isFrozen(context) || context.id !== "counter") throw new Error("unexpected grant");
+  events.push("create");
+  return {
+    register() { events.push("register"); },
+    prepare(life: ModuleLifecycle) {
+      life.start("counter", () => { events.push("start"); }, () => { events.push("stop"); });
+    },
+    resume() { events.push("resume"); },
+  };
+}

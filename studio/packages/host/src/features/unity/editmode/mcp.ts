@@ -1,10 +1,11 @@
 import { z } from "zod";
 import { HostError } from "../../../core/shared.js";
-import { write, type AmoTool, type ToolContext } from "../../../mcp/tool-kit.js";
+import { write, type AmoTool } from "../../../mcp/tool-kit.js";
+import type { ModuleToolContext } from "../../../module-ports.js";
 import { canUseUnityEditorSlot, needsEditorDiscovery, UNITY_EDITOR_GUIDANCE } from "./unity-editor-slot.js";
 import { EDITOR_STAGES, TEST_OUTCOMES } from "./policy.js";
 
-export function editModeTools({ caller, service }: Pick<ToolContext, "caller" | "service">): AmoTool[] {
+export function editModeTools({ caller, service }: ModuleToolContext<"unity">): AmoTool[] {
   const ordinary: AmoTool[] = [];
   // A moved project or missing marker must not strand an existing ticket. Every call rechecks the owner.
   const ambiguous = caller && needsEditorDiscovery(service.store, caller.sessionId) && !canUseUnityEditorSlot(service.store, caller.sessionId);

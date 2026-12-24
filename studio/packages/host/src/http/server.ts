@@ -3,6 +3,7 @@ import { eventFeed } from "./event-feed.js";
 import type { HostService } from "../service.js";
 import { handleMcpRequest } from "../mcp/amo-mcp.js";
 import { installedFeatures } from "../features/index.js";
+import { checkedRoutes } from "../feature-registration.js";
 import { HostError, isRemoteCopy, sessionMoving } from "../core/shared.js";
 import { timeSync } from "../core/stalls.js";
 import { JsonReply, obj, route, type Route } from "./route.js";
@@ -89,7 +90,7 @@ export function runtimeApi(options: HostServerOptions, hostPid: () => number) {
   ];
 
   return {
-    routes: [...routes, ...installedFeatures(service).flatMap((f) => f.routes(service))],
+    routes: checkedRoutes([...routes, ...installedFeatures(service).flatMap((f) => f.routes(service))]),
     core: routes,
     stopping: () => shuttingDown || parking,
     canStopWhenIdle: () => !!options.onShutdown && !shuttingDown && !parking && !writes && !service.liveWindows &&

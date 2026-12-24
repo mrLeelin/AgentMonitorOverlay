@@ -6,6 +6,7 @@ import { obj, untypedRoute } from "./route.js";
 import { HOST_BRIDGE_VERSION, type Binding } from "./runtime-bridge.js";
 import { runtimeApi, type HostServerOptions } from "./server.js";
 import { initialBusiness, prepareBusiness } from "./business.js";
+import { checkedRoutes } from "../feature-registration.js";
 import { watchDesktopExit } from "./desktop-idle.js";
 
 export interface ResidentServer extends HostServer {
@@ -87,7 +88,7 @@ export async function startResidentServer(options: HostServerOptions, publish: (
       }
       if (next && next !== generation) {
         options.service.business = next.services;
-        api.routes = [...api.core, ...next.routes.flatMap((factory) => factory(options.service))];
+        api.routes = checkedRoutes([...api.core, ...next.routes.flatMap((factory) => factory(options.service))]);
         // Routing, permissions and upload limits are part of the wire contract. Changing
         // those requires a full handover even if a factory's TypeScript signature is unchanged.
         if (JSON.stringify(descriptors()) !== JSON.stringify(binding.routes)) {

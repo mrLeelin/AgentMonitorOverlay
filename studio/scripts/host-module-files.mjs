@@ -1,6 +1,8 @@
 import { existsSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { builtinEntries, distributionModules, moduleIds } from "../packages/host/src/module-distribution.ts";
+import { studioCatalog } from "../packages/protocol/src/studio-modules.ts";
+
+const { entries: builtinEntries, distribution: distributionModules, ids: moduleIds } = studioCatalog;
 
 /** Only Studio's Host changes. Keep the UI, schema and old-record protection in every distribution. */
 export function hostSelection(spec) {
@@ -12,10 +14,12 @@ export function hostSelection(spec) {
 }
 
 export function includeHostFile(path, modules) {
+  // Only registered entry points belong here. Supporting files live under the module's feature directories.
+  if (path.startsWith("modules/")) return moduleIds.some(id => modules[id] && "./" + path === builtinEntries[id].entry);
   for (const id of moduleIds) {
     if (modules[id]) continue;
-    const { entry, features } = builtinEntries[id];
-    if ("./" + path === entry || features.some(name => path === "features/" + name || path.startsWith("features/" + name + "/"))) return false;
+    const { features } = builtinEntries[id];
+    if (features.some(name => path === "features/" + name || path.startsWith("features/" + name + "/"))) return false;
   }
   return true;
 }
@@ -26,6 +30,10 @@ export function checkHostModules(dir, pkg) {
   if (!Object.hasOwn(pkg, "amoHostModules") && !existsSync(join(dist, "builtin-loader.js"))) return;
   const selection = distributionModules(pkg.amoHostModules);
   if (!selection) throw new Error("Studio 程序包缺少 Host 内置模块清单。");
+  const folder = join(dist, "modules");
+  if (existsSync(folder)) for (const file of readdirSync(folder)) {
+    if (!includeHostFile("modules/" + file, selection)) throw new Error("Host 模块入口与清单不符 ./modules/" + file);
+  }
   for (const id of moduleIds) {
     const { entry, features } = builtinEntries[id];
     const path = join(dist, entry);

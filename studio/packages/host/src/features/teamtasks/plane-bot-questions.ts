@@ -1,6 +1,6 @@
 import { gorillaProjectFromSource, type DecisionRequest } from "@amo-studio/protocol";
 import { activeManagementTerm } from "../../core/bot-lead-access.js";
-import type { FeatureHost } from "../../core/feature.js";
+import type { PlatformHost } from "../../platform-host.js";
 import { HostError } from "../../core/shared.js";
 import type { GorillaQuestionProgress, TeamBoardHost } from "./board.js";
 import { gorillaQuestionConfirming } from "../gorilla/board.js";
@@ -22,7 +22,7 @@ function deliveryProgress(delivery: DecisionRequest["planeDelivery"]): GorillaQu
 }
 
 export class PlaneBotQuestions {
-  constructor(private readonly host: FeatureHost<"orchestration">, private readonly board: TeamBoardHost, private readonly poller: TeamBoardPoller) {
+  constructor(private readonly host: PlatformHost<"orchestration">, private readonly board: TeamBoardHost, private readonly poller: TeamBoardPoller) {
     poller.add("bot-questions", () => this.checkOpenQuestions());
   }
 

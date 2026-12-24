@@ -40,11 +40,9 @@ import type { Session } from "@amo-studio/protocol";
 import { IconArrowDown, IconCheck, IconChevronRight, IconGlobe, IconPlan, IconRead, IconReply, IconSearch, IconShield, IconSparkle, IconTerminal, IconTrash, IconWorktree, IconX } from "../chat/icons.js";
 import { PageActionsSlot } from "./PageActions.js";
 import { SettingCard, SettingField, SettingSwitch } from "./SettingField.js";
-import { GorillaPlatformSettings } from "../platforms/gorilla/PlatformSettings.js";
 import type { GorillaSettingsTarget } from "../platforms/gorilla/navigation.js";
 
 import { GROUPS, matchedKeyword, pageAvailable, pageMeta, pinnedPages, settingsPages, type SettingsPage, type SettingsGroup, type SettingsLayout } from "./catalog.js";
-import { GORILLA_SETTINGS_PAGE } from "../platforms/gorilla/navigation.js";
 
 /** 页头说明 (2026-11-23 设置整理): the paragraph each page opened with, moved word for word under the page's title. */
 const INTROS: Partial<Record<SettingsPage, string>> = {
@@ -86,6 +84,7 @@ export function SettingsDialog({ link, state, settings, page: startPage, startBo
   // Search previews never overwrite the page/groups to restore when it is cleared.
   const page = searching ? pages.find((p) => p.id === searchPage)?.id ?? pages.find((p) => p.id === selectedPage)?.id ?? pages[0]?.id : pageAvailable(selectedPage, settings) ? selectedPage : "ui";
   const activeMeta = page ? pageMeta(page) : null;
+  const ModulePage = activeMeta && "render" in activeMeta ? activeMeta.render : null;
   const activeGroup = GROUPS.find((g) => g.id === activeMeta?.group);
   const layout: SettingsLayout = activeMeta?.layout ?? "form";
   const [dir, setDir] = useState(settings?.commonWorkspace?.path ?? "");
@@ -347,7 +346,9 @@ export function SettingsDialog({ link, state, settings, page: startPage, startBo
                   )}
                   {page === "common" && <FolderAccessSection link={link} />}
                   {page === "features" && <FeaturesSection link={link} disabled={settings?.disabledFeatures ?? []} shellHelp={settings?.shellHelp ?? true} />}
-                  {page === GORILLA_SETTINGS_PAGE.id && <GorillaPlatformSettings link={link} teamTasksEnabled={entries.teamTasksEnabled} target={gorillaTarget} onConnected={onGorillaConnected} profiles={state.profiles} workspaces={state.workspaces} currentSession={state.sessions.find((session) => session.id === currentSessionId)} />}
+                  {ModulePage && settings && <ModulePage link={link} state={state} settings={settings}
+                    currentSession={state.sessions.find(session => session.id === currentSessionId)}
+                    targets={{ gorilla: { target: gorillaTarget, onConnected: onGorillaConnected } }} />}
                   {page === "experimental" && (
                     <>
                       <ExperimentalSection link={link} on={settings?.experimentalFeatures ?? []} />

@@ -6,10 +6,32 @@ import type { AmoTool, ToolContext } from "./mcp/tool-kit.js";
 /** A tools-only entry participates in the common ordering with no HTTP routes. */
 export const noRoutes = (): Route[] => [];
 
+/** Reject ambiguous registrations before a listener or an agent can pick the first match. */
+export function checkedRoutes(routes: Route[]) {
+  const patterns = new Set<string>();
+  for (const route of routes) {
+    const key = route.method + " " + route.pattern.source;
+    if (patterns.has(key)) throw new Error("HTTP 路由重复 " + route.method + " " + route.path);
+    patterns.add(key);
+  }
+  return routes;
+}
+
+export function checkedTools(tools: AmoTool[]) {
+  const names = new Set<string>();
+  for (const { name } of tools) {
+    if (names.has(name)) throw new Error("MCP 工具重复 " + name);
+    names.add(name);
+  }
+  return tools;
+}
+
 export interface HostFeature {
   name: string;
   /** This service must be present before either HTTP or MCP can register the feature. */
   requires?: keyof StudioModules;
+  /** The hot replacement resolves this export, then reapplies the same module grant. */
+  readonly routeExport?: string;
   routes(service: HostService): Route[];
   /** Its tools for agents (mcp/tools.ts gathers them). */
   tools?(ctx: ToolContext): AmoTool[];

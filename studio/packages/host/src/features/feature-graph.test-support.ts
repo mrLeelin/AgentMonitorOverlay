@@ -102,7 +102,7 @@ function inspectSource(tree: ts.SourceFile, checker: ts.TypeChecker) {
       const symbol = name && targetSymbol(checker, name);
       const base = symbol?.name;
       if (base === "HostService" || base === "FeatureServices" || base === "ToolContext") importsHost = true;
-      if (base === "Feature" || base === "FeatureHost" || base === "WorkspaceFeature") {
+      if (base === "Feature" || base === "FeatureHost" || base === "WorkspaceFeature" || base === "PlatformHost" || base === "PlatformFeature") {
         touchesFeature = true;
         const first = node.typeArguments?.[0];
         if (first && base !== "WorkspaceFeature") addNames(checker.getTypeAtLocation(first), declared);

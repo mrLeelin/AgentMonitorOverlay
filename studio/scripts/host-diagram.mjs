@@ -5,10 +5,12 @@ import { posix } from "node:path";
 import ts from "typescript";
 import { actualGraph, combinedGraph, cycles } from "../packages/host/src/features/feature-graph.test-support.ts";
 import { dependencies, moduleReference } from "../packages/host/src/host-imports.test-support.ts";
-import { builtinEntries } from "../packages/host/dist/module-distribution.js";
+import { studioCatalog } from "../packages/protocol/dist/studio-modules.js";
 import { FEATURES, installedFeatures } from "../packages/host/dist/features/index.js";
 import { noRoutes } from "../packages/host/dist/feature-registration.js";
 import { businessServices } from "../packages/host/dist/restart-signature.js";
+
+const { entries: builtinEntries } = studioCatalog;
 
 const base = "packages/host/src/";
 const diagram = "docs/host-dependencies.html";
@@ -109,10 +111,11 @@ function snapshot() {
     packages[id] = [pkg.name, internal(pkg.dependencies), internal(pkg.devDependencies)];
   }
   const replace = businessServices.map(name => name.toLowerCase());
-  const builtins = Object.entries(builtinEntries).map(([id, { entry, features }]) => {
+  const order = Object.keys(studioCatalog.select());
+  const builtins = Object.entries(builtinEntries).map(([id, { entry, features, label, enabled }]) => {
     const registered = Object.keys(reg).filter(name => reg[name].module === id);
     if (features.join() !== registered.join()) throw new Error("模块入口与打包清单不符 " + id);
-    return { id, file: entry.slice(2).replace(/\.js$/, ".ts"), features };
+    return { id, label: label ?? id, enabled, order: order.indexOf(id), file: entry.slice(2).replace(/\.js$/, ".ts"), features };
   });
   const selections = [{}];
   for (const { id } of builtins) selections.splice(0, selections.length, ...selections.flatMap(selected =>

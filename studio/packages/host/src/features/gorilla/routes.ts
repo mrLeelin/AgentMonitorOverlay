@@ -1,7 +1,7 @@
 import { obj, route, type Route } from "../../http/route.js";
-import type { HostService } from "../../service.js";
+import type { ModuleRouteHost } from "../../module-ports.js";
 
-export function gorillaRoutes({ gorilla }: HostService): Route[] {
+export function gorillaRoutes({ gorilla }: ModuleRouteHost<"gorilla">): Route[] {
   return [
     route("GET /api/team-board/gorilla/status", () => gorilla.board.status()),
     route("POST /api/team-board/gorilla/connect", ({ body }) => gorilla.board.connect(obj(body).key)),
