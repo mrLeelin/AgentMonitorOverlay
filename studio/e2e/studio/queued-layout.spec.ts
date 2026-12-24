@@ -2,6 +2,59 @@ import { expect, test } from "@playwright/test";
 import type { Session, SessionItem, Task, Workspace } from "@amo-studio/protocol";
 import { launchStudio, screenshot } from "../support/studio.js";
 
+test("排队消息换序后同名图片仍打开各自的大图", async () => {
+  const studio = await launchStudio();
+  try {
+    const { page } = studio;
+    const ws = await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("alpha") });
+    await studio.api("POST", "/api/tasks", { title: "排队预览", workspaceId: ws.id, firstSession: { profileId: "codex-mock", text: "[[shell: cmd /c echo queue-test]]" } });
+    await page.getByTestId("task-card").first().click();
+    await expect(page.getByTestId("approval").first()).toHaveAttribute("data-state", "pending", { timeout: 30_000 });
+    const rows = page.getByTestId("queued-message");
+    for (const width of [32, 64]) {
+      const png = await page.evaluate(w => {
+        const canvas = document.createElement("canvas");
+        canvas.width = w;
+        return canvas.toDataURL().split(",")[1]!;
+      }, width);
+      await page.getByTestId("attach-input").setInputFiles({ name: "image.png", mimeType: "image/png", buffer: Buffer.from(png, "base64") });
+      await expect(page.locator('.resource-image[data-state="ready"]')).toHaveCount(1);
+      await page.getByLabel("输入消息").press("End");
+      await page.keyboard.insertText(`查看宽度 ${width}`);
+      await page.getByRole("button", { name: "排队", exact: true }).click();
+      await expect(rows.last()).toContainText(`查看宽度 ${width}`);
+    }
+    await rows.last().getByLabel("调整排队顺序").press("ArrowUp");
+    await expect(rows.first()).toContainText("查看宽度 64");
+    const images = rows.locator('a.file-link.md-link.amo-ref[data-ref-kind="file"]');
+    await expect(images).toHaveText(["【图片 1：image.png】", "【图片 1：image.png】"]);
+    await expect(images.locator(".file-link-icon")).toHaveCount(2);
+    await expect(rows.locator(".file-link-copy")).toHaveCount(0);
+    const visuals = new Set<string>();
+    for (const style of ["ink-glyph", "soft-chip", "underline-accent", "prism-outline", "split-badge"]) {
+      await page.evaluate(value => { document.documentElement.dataset.linkStyle = value; }, style);
+      visuals.add(await images.first().evaluate(el => {
+        const css = getComputedStyle(el);
+        return [css.borderLeftWidth, css.borderBottomWidth, css.textDecorationLine, getComputedStyle(el, "::before").content].join("/");
+      }));
+      if (style === "ink-glyph" || style === "split-badge") await screenshot(studio.app, "studio", `queued-image-${style}`, page);
+    }
+    expect(visuals.size).toBe(5);
+    for (const [index, width] of [64, 32].entries()) {
+      const link = images.nth(index);
+      await expect(link).toBeVisible();
+      await expect(link.locator(".file-link-icon")).toBeVisible();
+      await expect(rows.nth(index).locator(".file-link-copy")).toHaveCount(0);
+      const opened = studio.app.waitForEvent("window");
+      await link.click();
+      const viewer = await opened;
+      await expect.poll(() => viewer.getByTestId("file-preview-image").evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(width);
+      await viewer.close();
+      await expect(rows).toHaveCount(2);
+    }
+  } finally { await studio.close(); }
+});
+
 test("排队消息显示在输入框上方", async () => {
   const studio = await launchStudio();
   try {
@@ -22,18 +75,34 @@ test("排队消息显示在输入框上方", async () => {
     await page.getByLabel("输入消息").fill("这条排队消息要删除");
     await page.getByRole("button", { name: "排队", exact: true }).click();
     await expect(queued).toHaveCount(2);
+    const handle = (index: number) => queued.nth(index).getByRole("button", { name: "调整排队顺序" });
+    for (const i of [0, 1]) {
+      await expect(handle(i).locator("circle")).toHaveCount(6);
+      for (const name of ["立即发送", "编辑消息", "删除排队消息"]) await expect(queued.nth(i).getByRole("button", { name }).locator("svg")).toBeVisible();
+    }
+    await handle(1).dragTo(queued.first());
+    await expect(queued).toHaveText(["这条排队消息要删除", "编辑后的排队消息"]);
+    await screenshot(studio.app, "studio", "queued-reordered", page);
     await queued.filter({ hasText: "这条排队消息要删除" }).getByRole("button", { name: "删除排队消息" }).click();
     await expect(queued).toHaveCount(1);
     const stored = await studio.api<SessionItem[]>("GET", `/api/sessions/${session.id}/items`);
     const removed = stored.find((item) => item.type === "user" && item.text === "这条排队消息要删除");
     expect(removed).toMatchObject({ delivery: "expired", queueCancelled: true });
     await expect(studio.api("PATCH", `/api/sessions/${session.id}/items/${removed!.id}/queued`, { text: "不应保存", originalText: "这条排队消息要删除" })).rejects.toThrow();
+    await page.getByLabel("输入消息").fill("这条应该最先送达");
+    await page.getByRole("button", { name: "排队", exact: true }).click();
+    await expect(queued).toHaveText(["编辑后的排队消息", "这条应该最先送达"]);
+    await handle(1).press("ArrowUp");
+    await expect(queued).toHaveText(["这条应该最先送达", "编辑后的排队消息"]);
+    await page.evaluate(() => { document.documentElement.dataset.theme = "light"; });
     await screenshot(studio.app, "studio", "queued-layout", page);
-    await page.getByRole("button", { name: "深色模式" }).click();
+    await page.evaluate(() => { document.documentElement.dataset.theme = "dark"; });
     await screenshot(studio.app, "studio", "queued-layout-dark", page);
     await page.getByTestId("approval").first().getByRole("button", { name: "批准" }).click();
     await expect(queued).toHaveCount(0, { timeout: 30_000 });
     await expect(page.getByTestId("msg-agent").last()).toContainText("编辑后的排队消息", { timeout: 30_000 });
+    const replies = await page.getByTestId("msg-agent").allTextContents();
+    expect(replies.at(-2)).toContain("这条应该最先送达");
     await expect(page.getByTestId("msg-user").filter({ hasText: "这条排队消息要删除" })).toHaveCount(0);
   } finally {
     await studio.close();

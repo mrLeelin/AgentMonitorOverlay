@@ -52,6 +52,34 @@ function fixture() {
 }
 
 describe("queued message withdrawal", () => {
+  it("persists drag order, rejects stale/duplicate IDs and dispatches one row per turn", async () => {
+    const f = fixture();
+    const sid = f.session.id;
+    const a = await f.enqueue("甲");
+    const b = await f.enqueue("乙");
+    const c = await f.enqueue("丙");
+    const ids = [a.id, b.id, c.id];
+    const order = [c.id, a.id, b.id];
+    await f.inbox.flush(sid);
+    expect(() => f.inbox.reorderQueued(sid, ids, [a.id, a.id, b.id])).toThrow(/无效/);
+    f.inbox.reorderQueued(sid, ids, order);
+    expect(f.store.getItem(c.id)).toMatchObject({ seq: c.seq, queueOrder: a.seq, text: "丙" });
+    expect(f.inbox.held(sid).map(row => row.id)).toEqual(order);
+    await f.inbox.flush(sid);
+    expect(() => f.inbox.reorderQueued(sid, ids, ids)).toThrow(/变化/);
+    f.inbox.changeQueued(sid, a.id, { text: "甲改", originalText: "甲" });
+    const d = await f.enqueue("丁");
+    f.inbox.changeQueued(sid, b.id);
+    const expected = [c.id, a.id, d.id];
+    expect(f.inbox.held(sid).map(row => row.id)).toEqual(expected);
+    for (let i = 0; i < expected.length; i++) {
+      f.status("idle");
+      await f.inbox.flush(sid);
+      expect(f.native.resend.mock.calls.map(call => call[1])).toEqual(expected.slice(0, i + 1));
+    }
+    expect(f.store.getItem(a.id)).toMatchObject({ text: "甲改" });
+  });
+
   it.each([true, false])("only replays rows interrupted before dispatch on restart (started=%s)", async started => {
     const f = fixture();
     const row = await f.enqueue("queued while busy");

@@ -319,9 +319,26 @@ export class SessionInbox extends Feature<"sharedContext"> {
     });
   }
 
-  /** The session's held rows, oldest first. */
+  /** Swap only personal follow-up slots. Transcript seq, automatic notifications and row identities stay intact. */
+  reorderQueued(sessionId: Id, original: Id[], order: Id[]): void {
+    const session = this.requireSession(sessionId);
+    if (isRemoteCopy(session) || session.archivedAt || session.writer === "archived" || session.writer === "terminal-handoff") throw new HostError("read_only", "会话当前不可修改。");
+    const rows = this.held(sessionId).filter((item): item is Extract<SessionItem, { type: "user" }> => item.type === "user" && !!item.fromPerson && !!item.afterTurn);
+    const byId = new Map(rows.map(item => [item.id, item]));
+    if (this.flushing.has(sessionId) || rows.length !== original.length || rows.some((row, i) => row.id !== original[i] || this.dispatchingItems.has(row.id))) {
+      throw new HostError("conflict", "排队消息已变化或正在投递，请核对后重试。");
+    }
+    if (order.length !== rows.length || new Set(order).size !== rows.length || order.some(id => !byId.has(id))) throw new HostError("bad_request", "排队消息顺序无效。");
+    const updates = this.store.transaction(() => order.flatMap((id, i) => {
+      const slot = rows[i]!;
+      return id === slot.id ? [] : [this.store.replaceItem({ ...byId.get(id)!, queueOrder: slot.queueOrder ?? slot.seq })];
+    }));
+    for (const item of updates) this.publish({ type: "item.updated", item });
+  }
+
   held(sessionId: Id): SessionItem[] {
-    return this.store.findItems(sessionId, "user", { delivery: "held" });
+    const slot = (item: SessionItem) => item.type === "user" ? item.queueOrder ?? item.seq : item.seq;
+    return this.store.findItems(sessionId, "user", { delivery: "held" }).sort((a, b) => slot(a) - slot(b));
   }
 
   /** `withTurn`: also into a turn already running (the person's message that ended a pause). */

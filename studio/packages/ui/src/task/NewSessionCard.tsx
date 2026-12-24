@@ -12,6 +12,18 @@ import { IconChevronDown, IconShield, IconX } from "../chat/icons.js";
 import { ModelDrawer } from "../newtask/ModelRow.js";
 import { DSH_FULL_ACCESS, SandboxHint } from "../settings/SandboxHint.js";
 import { splitMentionRefs } from "../attach/mentions.js";
+import { ResourceInput } from "../attach/ResourceInput.js";
+import { splitFileRefItems } from "../attach/refs.js";
+import { splitAnnotationRefs } from "@amo-studio/protocol";
+
+export function todoOpening(original: string, supplement: string, generated: boolean) {
+  const at = splitMentionRefs(splitFileRefItems(splitAnnotationRefs(original).text).text).text.length;
+  const extra = supplement.trim();
+  return {
+    text: !extra ? original : at === 0 ? extra + "\n\n" + original : original.slice(0, at) + "\n\n" + extra + original.slice(at),
+    todoStart: generated ? "context" as const : { insertAt: at },
+  };
+}
 
 export interface RemoteSessionSpec {
   name: string;
@@ -26,6 +38,7 @@ export interface NewSessionCardProps {
   busy: boolean;
   localLead?: boolean;
   firstMessage?: string;
+  supplement?: { value: string; change(value: string): void };
   remote?: RemoteSessionSpec;
   /** "popover" floats beside the right sidebar; "stage" sits centered in an empty task's main area. */
   variant: "stage" | "popover";
@@ -99,7 +112,7 @@ function RemoteNewSessionCard({
  * Wide new-session card (2026-12-22): reuses the same model, effort, Fast and permission controls as NewTaskPage so
  * starting another session never gets squeezed inside the narrow right sidebar.
  */
-export function NewSessionCard({ link, task, profiles, busy, localLead = false, firstMessage, remote, variant, onStart, onCancel }: NewSessionCardProps) {
+export function NewSessionCard({ link, task, profiles, busy, localLead = false, firstMessage, supplement, remote, variant, onStart, onCancel }: NewSessionCardProps) {
   const [pick, setPick] = useState<ModelPick>(() => ({ profileId: defaultProfile(profiles)?.id ?? "", model: null }));
   const [options, setOptions] = useState<SessionOptions>({});
   const [drawer, setDrawer] = useState(false);
@@ -174,7 +187,7 @@ export function NewSessionCard({ link, task, profiles, busy, localLead = false, 
 
   return (
     <div className={`new-session-card new-session-card--${variant}`} aria-label="新会话" data-testid="new-session-card">
-      {variant === "popover" ? (
+      {variant === "popover" && (
         <div className="new-session-card-head">
           <span className="new-session-card-title">{localLead ? "启动主控会话" : "新会话"}</span>
           {onCancel && (
@@ -183,12 +196,14 @@ export function NewSessionCard({ link, task, profiles, busy, localLead = false, 
             </button>
           )}
         </div>
-      ) : firstMessage ? (
+      )}
+      {firstMessage ? (
         <div className="new-session-body" data-testid="task-first-message">
           <div className="new-session-kicker">待办说明 · 开始新会话后会自动发送</div>
           <div className="new-session-brief">{splitMentionRefs(firstMessage).text}</div>
+          {supplement && <ResourceInput aria-label="补充指令" placeholder="补充指令（可选），与上方说明一起发送" resources={[]} value={supplement.value} onChange={supplement.change} disabled={busy} />}
         </div>
-      ) : (
+      ) : variant === "stage" && (
         <div className="new-session-body new-session-body--empty">
           <div className="new-session-stage-title">{localLead ? "还没有主控会话" : "这个任务还没有会话"}</div>
           <div className="new-session-kicker">选好模型与权限后，点击右侧按钮开始编辑草稿。</div>

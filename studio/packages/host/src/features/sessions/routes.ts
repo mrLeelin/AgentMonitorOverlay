@@ -48,6 +48,12 @@ export function sessionsRoutes(service: HostService): Route[] {
     }, { remoteCopy: "forward" }),
     // 立即发送 / 重新发送 (2026-11-02): on a copy, done on A, like a message.
     route("POST /api/sessions/:id/items/:itemId/send-now", async ({ params }) => (await service.sessions.sendNow(params.id!, params.itemId!), { ok: true }), { remoteCopy: "forward" }),
+    route("PATCH /api/sessions/:id/queue", ({ params, body }) => {
+      const { original, order } = obj(body);
+      if (!Array.isArray(original) || !Array.isArray(order)) throw new HostError("bad_request", "请提供排队消息的原顺序和新顺序。");
+      service.sessions.inbox.reorderQueued(params.id!, original, order);
+      return { ok: true };
+    }),
     route("PATCH /api/sessions/:id/items/:itemId/queued", ({ params, body }) => { const b = obj(body); service.sessions.inbox.changeQueued(params.id!, params.itemId!, { text: str(b.text, "text"), originalText: str(b.originalText, "originalText") }); return { ok: true }; }),
     route("DELETE /api/sessions/:id/items/:itemId/queued", ({ params, query }) => {
       if (query.get("retain") === "lead-handoff") service.sessions.inbox.retainForLeadHandoff(params.id!, params.itemId!);

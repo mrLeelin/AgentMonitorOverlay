@@ -938,6 +938,20 @@ export class TasksFeature extends Feature<TaskDependencies> {
     this.requireProfile(input.profileId);
     this.firstImages(input);
     const first = this.store.listSessions({ taskId }).length === 0 || this.isUnstartedTodo(taskId);
+    const todo = fromPerson ? input.todoStart : undefined;
+    if (todo !== undefined) {
+      const original = task.firstMessage ?? "";
+      const text = input.text ?? "";
+      const images = task.firstMessageAttachments ?? [];
+      const at = typeof todo === "object" ? todo?.insertAt : undefined;
+      const matches = todo === "context"
+        ? !original && task.column === "todo" && !this.store.listSessions({ taskId }).length
+        : !!original && typeof at === "number" && Number.isInteger(at) && at >= 0 && at <= original.length &&
+          typeof text === "string" && text.length >= original.length && text.startsWith(original.slice(0, at)) && text.endsWith(original.slice(at));
+      if (!matches || this.hasStartingSession(taskId) || images.length !== (input.attachments?.length ?? 0) || images.some((id, i) => id !== input.attachments?.[i])) {
+        throw new HostError("conflict", "待办说明已变更或正在启动，请核对后重试。");
+      }
+    }
     const start = async () => {
       const session = await this.startSession({ taskId: task.id, topicId: null }, this.requireWorkspace(task.workspaceId), input, undefined, beforeDispatch, confirmedEarly, fromPerson);
       // Keep first-turn initialization active through the column event: the same frozen requirement is already
@@ -948,7 +962,7 @@ export class TasksFeature extends Feature<TaskDependencies> {
       if (fromPerson && input.purpose !== "inquiry" && (task.firstMessage || task.firstMessageAttachments?.length)) {
         const current = this.requireTask(taskId);
         const images = current.firstMessageAttachments ?? [];
-        if (current.firstMessage === input.text && images.length === (input.attachments?.length ?? 0) && images.every((id, index) => id === input.attachments?.[index])) {
+        if (current.firstMessage === (todo !== undefined ? task.firstMessage : input.text) && images.length === (input.attachments?.length ?? 0) && images.every((id, index) => id === input.attachments?.[index])) {
           this.updateTask(taskId, { firstMessage: "" });
         }
       }

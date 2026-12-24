@@ -327,6 +327,26 @@ describe("放进待办 (2026-11-05)", () => {
     expect(started.task.firstMessage).toBeUndefined();
   });
 
+  it.each([
+    ["核对标题", "先列问题", "", 0],
+    ["查看截图", "只检查第二张", "\n\n提到的任务：\n- @记录：原单", 2],
+  ] as const)("starts the filed message once with its supplement and original attachments: %s", async (base, extra, refs, count) => {
+    const attachments = Array.from({ length: count }, (_, i) => service.attachments.save(Buffer.from(String(i)), { name: i + ".png", mime: "image/png" }).id);
+    const { task } = await service.tasks.createTask({ workspaceId: alpha.id, firstMessage: { text: base + refs, attachments } });
+    const input = { profileId: "p-ds", text: base + "\n\n" + extra + refs, attachments, todoStart: { insertAt: base.length } };
+    const start = () => service.tasks.addSession(task.id, input, undefined, undefined, true);
+    const sent = vi.spyOn(service.sessions, "sendMessage");
+    try {
+      const starting = start();
+      await expect(start()).rejects.toThrow(/待办说明/);
+      const session = await starting;
+      expect(sent).toHaveBeenCalledExactlyOnceWith(session.id, input.text, attachments, [], expect.objectContaining({ fromPerson: true }));
+      expect(store.getTask(task.id)?.firstMessage).toBeUndefined();
+      expect(store.getTask(task.id)?.firstMessageAttachments).toBeUndefined();
+      await expect(start()).rejects.toThrow(/待办说明/);
+    } finally { sent.mockRestore(); }
+  });
+
   it("sends a personal first message through the composer with its original checks and deduplicated images", async () => {
     const task = store.createTask({ title: "看图", workspaceId: alpha.id });
     const images = ["第一张.png", "第二张.png"].map(name => service.attachments.save(Buffer.from(name), { name, mime: "image/png" }).id);

@@ -7,7 +7,7 @@ import { botSurface } from "../bots/botSurface.js";
 import { linkMaterial } from "../chat/materials.js";
 
 /** The visible labels are plain Chinese for the model; the transcript resolves their numbered attachments. */
-export function inlineMessage(text: string, images: readonly MessageImage[], files: readonly FileRefItem[], renderText: (text: string) => ReactNode) {
+export function inlineMessage(text: string, images: readonly MessageImage[], files: readonly FileRefItem[], renderText: (text: string) => ReactNode, renderImage?: (image: MessageImage, token: string) => ReactNode) {
   const usedImages = new Set<number>();
   const usedFiles = new Set<FileRefItem>();
   const parts: ReactNode[] = [];
@@ -25,7 +25,7 @@ export function inlineMessage(text: string, images: readonly MessageImage[], fil
     parts.push(url
       ? <button key={`url-${match.index}`} type="button" className="file-chip msg-url amo-ref" data-ref-kind="url" data-ref-tag="网页" title={url} onClick={() => { if (/^https?:\/\//i.test(url)) void window.amo?.openExternal?.(url); }} {...botSurface(() => linkMaterial(url, host || ""))}><span className="amo-ref-label">{host}</span></button>
       : image
-      ? <MessageImages key={`image-${match.index}`} inline images={[image]} label={match[3]} />
+      ? <Fragment key={`image-${match.index}`}>{renderImage ? renderImage(image, match[0]) : <MessageImages inline images={[image]} label={match[3]} />}</Fragment>
       : <MessageFiles key={`file-${match.index}`} inline files={[shownFile!]} />);
     if (image) usedImages.add(n - 1);
     if (file) usedFiles.add(file);

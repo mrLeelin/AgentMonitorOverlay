@@ -71,6 +71,8 @@ export interface StateSnapshot {
 }
 
 export interface NewSessionInput {
+  /** Personal todo start. text already includes the supplement before any reference blocks. */
+  todoStart?: "context" | { insertAt: number };
   profileId: Id;
   /** Topic sessions only: one of the topic's projects; the common space when omitted. Task sessions use the task's. */
   workspaceId?: Id;
@@ -881,6 +883,7 @@ export interface HostRoutes
   /** 立即发送 on a message still waiting (delivery `waiting`): the running turn gives way and the model reads it now. Nothing when it is not waiting any more. */
   "POST /api/sessions/:id/items/:itemId/send-now": { req: void; res: { ok: true } };
   "PATCH /api/sessions/:id/items/:itemId/queued": { req: { text: string; originalText: string }; res: { ok: true } };
+  "PATCH /api/sessions/:id/queue": { req: { original: Id[]; order: Id[] }; res: { ok: true } };
   "DELETE /api/sessions/:id/items/:itemId/queued": { req: void; res: { ok: true } };
   /** 重新发送 a message its process never read (delivery `unsent`): the same item goes again. */
   "POST /api/sessions/:id/items/:itemId/resend": { req: void; res: { mode: "start" | "steer" | "queue" } };

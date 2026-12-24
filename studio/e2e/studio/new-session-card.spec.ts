@@ -50,6 +50,43 @@ test("猩球本地待办只有标题时，首次开始新会话自动开工，�
   await expect(page.getByTestId("session-row")).toHaveCount(2);
 });
 
+for (const [name, original, extra] of [
+  ["short", "核对任务标题", "先列出差异"],
+  ["multiline", "核对原图和说明", "保留附件顺序\n给出复核结果"],
+] as const) test(`待办补充指令随任务恢复并只发送一次 ${name}`, async () => {
+  studio = await launchStudio();
+  const { page, app } = studio;
+  const ws = await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("todo-extra") });
+  const { task } = await studio.api<{ task: Task }>("POST", "/api/tasks", { workspaceId: ws.id, firstMessage: original });
+  const card = page.locator(`[data-testid="task-card"][data-task-id="${task.id}"]`);
+  await card.click();
+  const input = page.getByRole("textbox", { name: "补充指令" });
+  await input.fill(extra);
+  await expect(input).toHaveText(extra, { useInnerText: true });
+  await page.reload();
+  await expect(card.or(input).first()).toBeVisible();
+  if (!await input.isVisible()) await card.click();
+  await expect(input).toHaveText(extra, { useInnerText: true });
+  await expect(page.locator(".new-session-brief")).toHaveText(original);
+  await screenshot(app, "studio", "todo-supplement-" + name, page);
+  const posted = page.waitForRequest(r => r.method() === "POST" && r.url().endsWith(`/tasks/${task.id}/sessions`));
+  await page.getByRole("button", { name: "开始新会话" }).click();
+  const text = original + "\n\n" + extra;
+  expect((await posted).postDataJSON().text).toBe(text);
+  await expect(page.getByTestId("msg-user")).toHaveCount(1);
+  await expect(page.getByTestId("msg-user")).toContainText(text);
+  // The reply renders separate Markdown paragraphs. innerText preserves their visible line breaks.
+  await expect(page.getByTestId("msg-agent").last()).toContainText(text, { useInnerText: true, timeout: 30_000 });
+  const state = await studio.api<StateSnapshot>("GET", "/api/state");
+  expect(state.tasks.find(t => t.id === task.id)?.firstMessage).toBeUndefined();
+  expect(state.sessions.filter(s => s.taskId === task.id)).toHaveLength(1);
+  await page.getByTestId("new-session-toggle").click();
+  await expect(input).toHaveCount(0);
+  const again = page.waitForRequest(r => r.method() === "POST" && r.url().endsWith(`/tasks/${task.id}/sessions`));
+  await page.getByRole("button", { name: "开始新会话" }).click();
+  expect((await again).postDataJSON().text).toBeUndefined();
+});
+
 test("wide new-session card centers in empty tasks and pops beside sidebar when sessions exist", async () => {
   studio = await launchStudio();
   const { page, app } = studio;

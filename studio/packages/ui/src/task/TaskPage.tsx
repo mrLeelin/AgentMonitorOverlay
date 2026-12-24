@@ -4,7 +4,7 @@ import { LibraryBig } from "lucide-react";
 import { useTaskSource } from "../teamtasks/useTaskSource.js";
 import { useContentFade } from "../shell/motion.js";
 import { planeTicketChatJobId, type Id } from "@amo-studio/protocol";
-import { isManagedBy, projectWorkspaces, selectLeadRoutingGroup, supportsLeadRuntime, type Annotation, type BotTopicProposal, type ApprovalDecision, type ChecklistItem, type GorillaBoardReference, type ModelProfile, type Session, type SessionOptions, type Task, type TaskColumn, type TodoView, type Topic, type Workspace } from "@amo-studio/protocol";
+import { isManagedBy, projectWorkspaces, selectLeadRoutingGroup, supportsLeadRuntime, type Annotation, type BotTopicProposal, type ApprovalDecision, type ChecklistItem, type GorillaBoardReference, type ModelProfile, type Session, type NewSessionInput, type Task, type TaskColumn, type TodoView, type Topic, type Workspace } from "@amo-studio/protocol";
 import { call, HostApiError, type HostLink, type Passage } from "../host/client.js";
 import { HISTORY_PAGE_SIZE, useReviewItems, useSessionItems } from "../host/useSessionItems.js";
 import { useLiveResource } from "../host/live.js";
@@ -20,7 +20,8 @@ import { TaskModelPill } from "../lib/TaskModels.js";
 import { ForkFromReply } from "../chat/Transcript.js";
 import { ForkDialog } from "./ForkDialog.js";
 import { SessionTree } from "./SessionTree.js";
-import { NewSessionCard, NewSessionPopover } from "./NewSessionCard.js";
+import { NewSessionCard, NewSessionPopover, todoOpening } from "./NewSessionCard.js";
+import { readSessionDraft, writeSessionDraft } from "./sessionDraft.js";
 import { Thread } from "./Thread.js";
 import { BotAvatar } from "../bots/BotAvatar.js";
 import { BotReviewCapsule } from "../bots/BotChangesView.js";
@@ -435,28 +436,34 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
   // Send the filed message with session creation so the Host starts work and updates the board together.
   // Not started and its prerequisites not finished (2026-11-17, plans/done/task-dependencies.md): asked first, and started only
   // once confirmed — the Host refuses the first session otherwise.
-  const [early, setEarly] = useState<{ input: { profileId: string; options?: SessionOptions }; waiting: string[] } | null>(null);
-  const newSession = async (input: { profileId: string; options?: SessionOptions }, confirmed = false) => {
+  const draftKey = `todo-supplement:${task.id}`;
+  const [extra, setExtra] = useState(() => readSessionDraft(draftKey));
+  const changeExtra = (text: string) => {
+    setExtra(text);
+    writeSessionDraft(draftKey, text);
+  };
+  const [early, setEarly] = useState<{ input: NewSessionInput; waiting: string[] } | null>(null);
+  const newSession = async (input: NewSessionInput, confirmed = false) => {
     if (busy) return;
-    const request = {
+    const request = confirmed ? { ...input, confirmed } : {
       ...input,
-      ...(confirmed ? { confirmed } : {}),
-      ...(!copy && firstMessage ? { text: firstMessage } : {}),
+      ...(!copy && firstMessage ? todoOpening(firstMessage, extra, !task.firstMessage) : {}),
       ...(!copy && task.firstMessageAttachments?.length ? { attachments: task.firstMessageAttachments } : {}),
     };
     // Disable Start during the prerequisite check too, so a double click cannot launch two first turns.
     return run(starts(input.profileId, async () => {
       if (!confirmed && !copy && own.length === 0) {
         const waiting = await call(link, "GET /api/tasks/:id/prerequisites", { id: task.id }).catch(() => []);
-        if (waiting.length) return setEarly({ input, waiting: waiting.map((t) => t.title || t.id) });
+        if (waiting.length) return setEarly({ input: request, waiting: waiting.map((t) => t.title || t.id) });
       }
       return call(link, "POST /api/tasks/:id/sessions", { id: task.id }, request);
     }), (s) => {
       if (!s) return;
+      if (request.todoStart && readSessionDraft(draftKey) === extra) changeExtra("");
       setSelected(s.id);
       if (!copy && s.workspaceId === task.workspaceId) {
         try { movePendingOutcomeDraft(task.workspaceId, task.id, s.id); }
-        catch { setToast({ text: "会话已创建。成果引用仍保留在任务草稿。", error: true }); }
+        catch { setToast({ text: "会话已创建。产出引用仍保留在任务草稿。", error: true }); }
       }
     });
   };
@@ -823,7 +830,7 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
           {session && <SessionBanners session={session} taskArchived={!!task.archivedAt} busy={busy} onRestore={() => void restore(session.id)} onReclaim={() => void reclaim(session.id)} />}
           {session && session.cwd && !copy && <WorktreeBar link={link} session={session} onArchiveSession={() => void archive(session.id)} />}
           {!session && !copy && pendingOutcomeDraft(task.workspaceId, task.id) && <div className="task-outcome-pending" role="status">
-            任务草稿已引用成果。新建会话后可在输入框查看和编辑。
+            任务草稿已引用产出。新建会话后可在输入框查看和编辑。
             <button type="button" className="link-btn" onClick={() => {
               const cleared = clearPendingOutcomeDraft(task.workspaceId, task.id);
               setToast({ text: cleared ? "已清空任务草稿" : "无法清空任务草稿，请检查本地存储。", error: !cleared });
@@ -842,6 +849,7 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
                   {...(firstMessage ? { firstMessage } : {})}
                   {...(remoteSpec ? { remote: remoteSpec } : {})}
                   variant="stage"
+                  supplement={{ value: extra, change: changeExtra }}
                   onStart={(input) => {
                     void newSession(input);
                     setCreating(false);
@@ -1226,6 +1234,8 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
                       localLead={localLead}
                       {...(remoteSpec ? { remote: remoteSpec } : {})}
                       variant="popover"
+                      firstMessage={firstMessage}
+                      supplement={{ value: extra, change: changeExtra }}
                       onStart={(input) => {
                         void newSession(input);
                         setCreating(false);
@@ -1245,7 +1255,7 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
                   {showActivityBadge && <span className="sidebar-count" aria-hidden="true">{sideCount}</span>}
                 </button>
                 {showLeadTab && <button type="button" className="btn-ghost small" aria-pressed={activeSidebarView === "lead"} aria-controls="task-sidebar-lead" onClick={() => setSidebarView("lead")} data-testid="sidebar-lead">{botTabDotTone && <span className="sidebar-bot-dot" data-tone={botTabDotTone} aria-hidden="true" />}{botTabLabel}</button>}
-                {showOutcomesTab && <button type="button" className="btn-ghost small" aria-pressed={activeSidebarView === "outcomes"} aria-controls="task-sidebar-outcomes" onClick={() => setSidebarView("outcomes")} data-testid="sidebar-outcomes"><LibraryBig size={14} aria-hidden="true"/>成果</button>}
+                {showOutcomesTab && <button type="button" className="btn-ghost small" aria-pressed={activeSidebarView === "outcomes"} aria-controls="task-sidebar-outcomes" onClick={() => setSidebarView("outcomes")} data-testid="sidebar-outcomes"><LibraryBig size={14} aria-hidden="true"/>产出</button>}
                 {showDescriptionTab && <button type="button" className="btn-ghost small" aria-pressed={activeSidebarView === "description"} aria-controls="task-sidebar-description" onClick={() => setSidebarView("description")} data-testid="sidebar-description">任务说明</button>}
               </div>
               {inBotWorkspace && <button type="button" className="session-list-fold" aria-label="折叠侧栏" aria-expanded={true} title="折叠侧栏" onClick={() => setSidebar(false)} data-testid="sidebar-collapse">›</button>}
