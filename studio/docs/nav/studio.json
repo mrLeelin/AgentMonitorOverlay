@@ -24,7 +24,7 @@
       "label": "全局搜索、历史要求和选用版本",
       "aliases": ["搜索", "全文检索", "命中片段", "查找交付", "WorkSearch"],
       "category": "host",
-      "purpose": "在顶部搜索框打开全局搜索。每次按当前可见范围读取任务、会话、成果、文件差异、决定和经验。历史要求会关联同一任务的选用版本。",
+      "purpose": "在顶部搜索框打开全局搜索。每次按当前可见范围读取任务、会话、产出、文件差异、决定和经验。历史要求会关联同一任务的选用版本。",
       "steps": [
         "查询、预览、计数和跳转复用 Host 的可见范围。不要缓存私有命中。验证删除和撤权后已打开的摘要也会撤下。"
       ],
@@ -36,16 +36,40 @@
       "next": ["studio/e2e/studio/bot-outcomes.spec.ts", "studio/packages/host/src/features/bots/work.test.ts"]
     },
     {
+      "id": "host.externalPlugins",
+      "label": "外部插件、本地导入、授权、沙箱与版本回退",
+      "aliases": ["外部插件", "公共插件", "第三方插件", "外部插件 SDK", "amoplugin", "QuickJS", "ExternalPluginManager", "externalPlugins"],
+      "category": "host",
+      "purpose": "设置 → 插件管理 → 外部插件。从本地文件安装，按插件和工作区授权，管理设置、命令、侧栏、只读工具和任务变更事件。",
+      "steps": [
+        "修改公共协议时同步 plugin-sdk 的独立声明、校验、打包器和使用说明。插件脚本只传入独立进程中的 Wasm 解释器。",
+        "扩展能力时检查管理器的授权、撤销、归属、请求和返回校验。界面仅渲染经过校验的文本。工具和事件在调用前后复核原授权。",
+        "运行 npm run verify:external-plugins 和桌面测试，另在实际发行目录执行 e2e/verify-external-plugins.mjs。"
+      ],
+      "anchors": [
+        { "label": "公共契约", "path": "studio/packages/protocol/src/external-plugins.ts", "anchor": "export interface ExternalManifest" },
+        { "label": "文件与回执校验", "path": "studio/packages/host/src/plugins/external/package.ts", "anchor": "export function parseExternal" },
+        { "label": "安装、授权与回退", "path": "studio/packages/host/src/plugins/external/manager.ts", "anchor": "export class ExternalPluginManager" },
+        { "label": "进程管理", "path": "studio/packages/host/src/plugins/external/sandbox.ts", "anchor": "export class ExternalSandbox" },
+        { "label": "Wasm 解释器", "path": "studio/packages/host/src/plugins/external/runner.ts", "anchor": "async function evaluate" },
+        { "label": "只读工具", "path": "studio/packages/host/src/mcp/external-tools.ts", "anchor": "export function externalTools" },
+        { "label": "插件管理页", "path": "studio/packages/ui/src/external/ExternalPluginsPage.tsx", "anchor": "export function ExternalPluginsPage" },
+        { "label": "侧栏面板与更新", "path": "studio/packages/ui/src/external/PluginSidebar.tsx", "anchor": "export function PluginSidebar" }
+      ],
+      "related": ["host.internalPlugins", "host.structure"],
+      "next": ["studio/plugin-sdk/README.md", "studio/plugin-sdk/API.md", "studio/plans/done/external-plugins.md", "studio/e2e/studio/external-plugins.spec.ts"]
+    },
+    {
       "id": "host.internalPlugins",
       "label": "内部插件管理、独立进程、用量统计、Unity、猩球连接器、团队工单与聊天",
       "aliases": ["内部插件", "内部插件 SDK", "安装插件", "卸载插件", "插件授权", "插件进程", "用量统计", "会话用量工具", "session_token_usage", "plugin.refresh", "InternalPluginManager", "internalPlugins"],
       "category": "host",
-      "purpose": "设置 → 工具与自动化 → 内部插件。完整发行版随附用量统计、Unity 验收、猩球办公连接器、团队工单和猩球机器人聊天。宿主管理依赖、业务授权、资源占用、受控请求和关停，插件在各自的进程处理业务数据。",
+      "purpose": "设置 → 插件管理 → 内部插件。完整发行版随附用量统计、Unity 验收、猩球办公连接器、团队工单和猩球机器人聊天。宿主管理依赖、业务授权、资源占用、受控请求和关停，插件在各自的进程处理业务数据。",
       "steps": [
         "新增内部插件时在 plugins/ 下提供宿主适配器，扩展 PluginOperations，说明每项能力的输入、返回校验、权限和触发条件。向 catalog.ts 登记清单。",
         "plugins/packages/<id>.ts 只导入类型，处理同步或异步的 JSON 请求。用 requires 声明插件依赖，通过 internalPluginModules 声明可选包归属。宿主检查权限、调用范围、进程代次和返回值。",
         "界面通过 ui/src/modules/internalPlugins.tsx 按授权和安装状态登记。设置管理路由只用桌面认证。工具在对应功能下暴露，调用时复查身份。",
-        "运行 npm run verify:modules，检查内部插件、业务换版与设置导航的桌面用例。接入不信任的公共代码需要另行设计。"
+        "运行 npm run verify:modules，检查内部插件、业务换版与设置导航。用户安装的插件使用独立的外部插件 SDK 与沙箱。"
       ],
       "anchors": [
         { "label": "协议与接口版本", "path": "studio/packages/protocol/src/internal-plugins.ts", "anchor": "export const INTERNAL_PLUGIN_API" },
@@ -195,11 +219,16 @@
         { "label": "长对话分页、重连和历史消息合并", "path": "studio/packages/ui/src/host/useSessionItems.ts", "anchor": "export function subscribeSessionItems" },
         { "label": "按消息序号读取更早一页", "path": "studio/packages/host/src/features/sessions/service.ts", "anchor": "itemsBefore(sessionId:" },
         { "label": "会话收件箱", "path": "studio/packages/host/src/features/sessions/inbox.ts", "anchor": "export class SessionInbox" },
+        { "label": "下级实施计划送审和答复 plan_review", "path": "studio/packages/host/src/features/sessions/plan-reviews.ts", "anchor": "export class PlanReviews" },
+        { "label": "排队消息拖动、编辑和删除", "path": "studio/packages/ui/src/task/MessageQueue.tsx", "anchor": "export function MessageQueue" },
+        { "label": "待办开始新会话时的补充指令", "path": "studio/packages/ui/src/task/NewSessionCard.tsx", "anchor": "export function todoOpening" },
         { "label": "消息图片校验", "path": "studio/packages/host/src/features/attachments/service.ts", "anchor": "messageImages(attachments:" },
         { "label": "子会话逐轮回报与退回留言", "path": "studio/packages/host/src/features/sessions/reports.ts", "anchor": "export function reportTurn" },
         { "label": "子会话派工组和路线", "path": "studio/packages/host/src/features/config/routing-resolve.ts", "anchor": "export function sessionRoutes" },
         { "label": "session_start 等工具", "path": "studio/packages/host/src/features/sessions/mcp.ts", "anchor": "session_start" },
         { "label": "对话区", "path": "studio/packages/ui/src/chat/Transcript.tsx", "anchor": "export const Transcript" },
+        { "label": "复制本地文件链接对应的源文件", "path": "studio/packages/ui/src/files/FileLinks.tsx", "anchor": "function copySource(" },
+        { "label": "执行过程区分无匹配、查询退出码和失败", "path": "studio/packages/ui/src/chat/turns.ts", "anchor": "export function toolOutcome" },
         { "label": "子会话进度汇总", "path": "studio/packages/ui/src/chat/DelegatedSessions.tsx", "anchor": "export function DelegationDock" },
         { "label": "消息的派工组引用", "path": "studio/packages/protocol/src/routing.ts", "anchor": "export function sessionRoutingRef" }
       ],
@@ -380,6 +409,7 @@
         { "label": "批注编号、引用校验与已发送标记", "path": "studio/packages/host/src/core/annotation-refs.ts", "anchor": "export function referencedAnnotations" },
         { "label": "协议", "path": "studio/packages/protocol/src/gitreview.ts", "anchor": "GitReviewRoutes" },
         { "label": "任务页会话改动入口", "path": "studio/packages/ui/src/task/TaskPage.tsx", "anchor": "const sessionChangesAction" },
+        { "label": "会话改动历史编辑索引", "path": "studio/packages/host/src/store/store.ts", "anchor": "listEditItems(sessionId:" },
         { "label": "从会话命令解析写入目标", "path": "studio/packages/protocol/src/script-targets.ts", "anchor": "export function scriptTargets" },
         { "label": "命令前后比对文件和并发写入检测", "path": "studio/packages/host/src/runtime/script-writes.ts", "anchor": "export function observeWrites" },
         { "label": "按会话/任务范围聚合 Git 净差异与起始基线", "path": "studio/packages/host/src/features/repository/session-changes.ts", "anchor": "export async function readSessionChanges" },
@@ -449,7 +479,7 @@
       "label": "设置、常用预设、功能开关",
       "aliases": ["设置", "搜索设置", "settings", "ConfigFeature", "执行清单", "智能规划", "强制规划", "executionPlanMode", "预设", "功能开关", "测试功能", "命令行适配", "SettingsDialog", "HDR", "scRGB", "主题", "浅色", "深色", "网络", "代理", "proxy", "HTTP_PROXY", "快捷键", "Enter", "放进待办", "主控派工组", "公用行为池", "AI 生成派工组"],
       "category": "host",
-      "purpose": "Studio 设置的读写（模型凭据、模型选择、常用预设、功能和测试功能的开关、命令行适配等）和设置窗口各页。左侧采用五类二级折叠菜单，GROUPS/PAGES 定义归类，平台接入（group: null）独立固定在环境与维护上方；搜索跨分类名称、页面名称和 keywords 筛选，清空恢复原页和展开状态，新增设置项时同步补充分组和关键词。右侧页头固定显示当前菜单名和 SettingsPageActions 提供的操作，INTROS 里的页面说明随正文滚动；单个设置用 SettingField（标签一列、控件一列、说明紧贴控件）。",
+      "purpose": "Studio 设置的读写（模型凭据、模型选择、常用预设、功能和测试功能的开关、命令行适配等）和设置窗口各页。左侧采用五类二级折叠菜单，GROUPS/PAGES 定义归类，左下角固定插件管理、平台接入（按装配显示）和环境与维护。搜索匹配分组、页面和字段，清空恢复原页和展开状态。新增可定位字段时在 catalog.ts 的 fields 登记 SettingField 标签与别名。旧的内部和外部插件入口打开插件管理的对应筛选。右侧页头固定显示当前菜单名和 SettingsPageActions 提供的操作，INTROS 里的页面说明随正文滚动；单个设置用 SettingField（标签一列、控件一列、说明紧贴控件）。",
       "anchors": [
         { "label": "ConfigFeature", "path": "studio/packages/host/src/features/config/service.ts", "anchor": "export class ConfigFeature" },
         { "label": "开关和 kv 名", "path": "studio/packages/host/src/core/shared.ts", "anchor": "EXPERIMENTAL" },
@@ -475,7 +505,7 @@
         { "label": "读设置", "path": "studio/packages/ui/src/settings/useSettings.ts" }
       ],
       "related": ["studio.channels", "studio.settingsMisc", "ui.shell"],
-      "next": ["studio/packages/app/CHANGELOG.md", "studio/plans/done/settings-navigation-groups.md"]
+      "next": ["studio/packages/app/CHANGELOG.md", "studio/plans/done/settings-refactor.md", "studio/plans/done/settings-navigation-groups.md"]
     },
     {
       "id": "studio.gitEditor",
@@ -518,7 +548,7 @@
       "label": "工作树设置、管理列表、自动清理与工单回收",
       "aliases": ["工作树管理", "工作树设置", "工作树删除", "打开工作树文件夹", "worktree", "工单工作树回收", "释放时间", "自动清理", "分支前缀", "稀疏树保护", "共享 Unity 验收", "team_unity_verification"],
       "category": "host",
-      "purpose": "设置 → 数据与维护 → 工作树管理提供「工作树列表」和「工作树设置」两个视图。设置支持全局及按项目覆盖：自定义工作树根目录、从远程分支最新提交开始、Git 子模块初始化（不初始化/仅顶层/递归）、按首句生成带前缀或无前缀分支（或分离 HEAD）、以及自动清理策略（删除会话时/已合并/不活跃天数/已搞定天数/无改动）与三档本地改动保护（任何本地文件/未提交的改动/已编辑的跟踪文件）。列表查看 AMO 创建的本地 Git 工作树、占用、释放时间与预计回收时间，支持普通删除与后台强制删除。",
+      "purpose": "设置 → 项目与权限 → 工作树管理提供「工作树列表」和「工作树设置」两个视图。设置支持全局及按项目覆盖：自定义工作树根目录、从远程分支最新提交开始、Git 子模块初始化（不初始化/仅顶层/递归）、按首句生成带前缀或无前缀分支（或分离 HEAD）、以及自动清理策略（删除会话时/已合并/不活跃天数/已搞定天数/无改动）与三档本地改动保护（任何本地文件/未提交的改动/已编辑的跟踪文件）。列表查看 AMO 创建的本地 Git 工作树、占用、释放时间与预计回收时间，支持普通删除与后台强制删除。",
       "anchors": [
         { "label": "会话工作树工具栏（打开文件夹、刷新、查看 Diff、清理）", "path": "studio/packages/ui/src/task/WorktreeBar.tsx", "anchor": "export function WorktreeBar" },
         { "label": "工作树管理页", "path": "studio/packages/ui/src/settings/WorktreesPage.tsx", "anchor": "export function WorktreesPage" },
@@ -801,15 +831,17 @@
     {
       "id": "ui.chat",
       "label": "对话区",
-      "aliases": ["对话", "Transcript", "chat", "详细", "完全展开", "思考", "审批", "提问", "questions", "会话工具栏", "有序列表", "自动续号", "用量", "花费", "费用", "执行计划", "任务清单", "执行清单", "最近清单", "执行过程", "折叠", "工具调用", "Markdown 表格", "markdown table", "update_plan", "TodoWrite"],
+      "aliases": ["对话", "Transcript", "chat", "详细", "完全展开", "思考", "审批", "提问", "questions", "会话工具栏", "有序列表", "自动续号", "用量", "花费", "费用", "执行计划", "任务清单", "执行清单", "历史清单", "最近清单", "执行过程", "折叠", "工具调用", "Markdown 表格", "markdown table", "update_plan", "TodoWrite"],
       "category": "ui",
       "purpose": "会话的对话区：轮次、思考、执行计划、工具行、审批和提问。带执行计划的轮次展开后，按事件顺序显示思考、清单与改动文件。清单在首次出现的位置更新；文件可打开原文，有已记录的差异时可展开查看。对话文字与输入框随窗口宽度伸展，最大宽度 1120px。Markdown 表格按单元格换行长路径和代码标识符，窄窗口下不横向溢出。模型没有计划工具时，可发一条只包含 amo-plan 代码块的消息，每行以 ✓、→ 或 ○ 加空格开头。输入框底部从附件、模型、思考强度到权限依次排列，思考强度面板可切换 Fast，权限旁显示 MCP，输入 /goal 为本次发送设置目标，开启持续模式的内置及第三方 GPT 渠道仅在型号支持 persistent 时提供独立的 ∞ 按钮，与 /goal 无关。已设置的目标显示在输入框上方。",
       "anchors": [
         { "label": "对话区", "path": "studio/packages/ui/src/chat/Transcript.tsx", "anchor": "export const Transcript" },
+        { "label": "复制本地文件链接对应的源文件", "path": "studio/packages/ui/src/files/FileLinks.tsx", "anchor": "function copySource(" },
+        { "label": "执行过程区分无匹配、查询退出码和失败", "path": "studio/packages/ui/src/chat/turns.ts", "anchor": "export function toolOutcome" },
         { "label": "Markdown 表格长内容换行", "path": "studio/packages/ui/src/styles/markdown.css", "anchor": ".md-table-wrap" },
         { "label": "会话内执行计划", "path": "studio/packages/ui/src/chat/ExecutionPlanCard.tsx", "anchor": "export function ExecutionPlanCard" },
         { "label": "清单下的执行过程折叠、最新动态和失败次数", "path": "studio/packages/ui/src/chat/ProcessRows.tsx", "anchor": "export function ProcessGroup" },
-        { "label": "跨轮次显示最近清单，明确清空后不再沿用", "path": "studio/packages/ui/src/chat/turns.ts", "anchor": "export function previousPlan" },
+        { "label": "跨轮次标记历史清单，明确清空后不再沿用", "path": "studio/packages/ui/src/chat/turns.ts", "anchor": "export function previousPlan" },
         { "label": "分页首屏按需补取更早的清单", "path": "studio/packages/host/src/store/store.ts", "anchor": "latestExecutionPlan(sessionId:" },
         { "label": "原生待办与 ACP 计划", "path": "studio/packages/host/src/runtime/execution-plan.ts", "anchor": "export function planFields" },
         { "label": "Claude TaskCreate、TaskUpdate 和 TaskList", "path": "studio/packages/host/src/runtime/claude/task-plan.ts", "anchor": "export class ClaudeTaskPlan" },

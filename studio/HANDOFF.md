@@ -83,7 +83,7 @@
 
 - 设置新增「提示词模板」统一管理全局与各项目模板，复用 @ 弹窗的编辑器；修正设置搜索抢焦点及模板编辑延迟聚焦。类型检查、构建、3 条导航检查和 3 条隔离 Electron 用例通过，已检查深浅主题与小尺寸截图 `screenshots/studio/prompt-template-settings-*.png`。源码版刷新窗口即可加载，未重启 Host，未提交或发布。
 
-- 设置导航已整理为五类二级折叠菜单：单组展开、页面和展开状态记忆，跨分类搜索并在清空后恢复位置，支持方向键、Home/End 和 Esc；原页面 id 与外部快捷入口保留。类型检查、构建、3 条导航检查和 13 条隔离 Electron 测试通过，已检查深浅主题与小尺寸截图 `screenshots/studio/settings-groups-*.png`；方案 `plans/done/settings-navigation-groups.md`。源码版刷新窗口即可加载，未重启 Host，未提交或发布。
+- [设置窗口](plans/done/settings-refactor.md)按使用偏好、模型与会话、项目与权限、工具与自动化、系统与数据分组。插件管理、平台接入和环境与维护固定在左下角。搜索可直达已登记的设置项。
 
 - DSH「Internal error」已定位为旧 `figmaMcpRelay` HTTP MCP 返回 410（服务已改用 CLI/WebSocket）；当前 Studio 已关闭该失效 MCP，真实 DSH 使用已保存 Key 回复 OK，诊断会话已归档，无需重启。源码补充具体 MCP 失败名称和操作提示，51 条相关测试及类型检查通过，待正常重启 Host 后加载；未提交或发布。
 
@@ -110,7 +110,7 @@
 | 事项 | 状态（2026-11-06 核对） |
 |---|---|
 | 文档整理（Archify 三层） | 11-06 用户审过，合进 master：HANDOFF 瘦身、导航索引 `docs/nav/`（`node scripts/nav.mjs`）+ 锚点测试、plans 只留决定、`plans/later/` 放以后推进的。维护办法和对比实验在 `plans/doc-architecture.md`；以后每批文档改动后用里面的 3 个问题复测 |
-| Host 结构 | [内部依赖图](docs/host-dependencies.html) 可预览四种装配组合。见 [内置模块接入](docs/host-modules.svg) 和 [结构说明](plans/host-structure.md)。内核独立类型检查，服务依赖与功能目录导入均无环。打包时可分别移除团队平台与 Unity 的 Host 实现，默认完整。[内部插件 SDK](plans/done/internal-plugins.md) 管理用量统计、Unity 验收、猩球办公连接器、团队工单和猩球机器人聊天的独立进程、授权及本地装卸。运行 `npm run verify:modules` 复验。 |
+| Host 结构 | [内部依赖图](docs/host-dependencies.html) 可预览四种装配组合。见 [内置模块接入](docs/host-modules.svg) 和 [结构说明](plans/host-structure.md)。内核独立类型检查，服务依赖与功能目录导入均无环。打包时可分别移除团队平台与 Unity 的 Host 实现，默认完整。[内部插件 SDK](plans/done/internal-plugins.md) 管理用量统计、Unity 验收、猩球办公连接器、团队工单和猩球机器人聊天的独立进程、授权及本地装卸。[外部插件 SDK](plugin-sdk/README.md) 支持从本机安装 .amoplugin，见[授权与隔离](plans/done/external-plugins.md)。分别运行 `npm run verify:modules` 和 `npm run verify:external-plugins` 复验。 |
 | 全景（userlayer） | 分支 `studio/panorama`（worktree `G:\PROJECT\AgentMonitorOverlay-panorama`）比 master 多 4 个提交：全景里抽屉打开会话（`plans/userlayer/framework.md` 第 1 步）、内存测量，没合 |
 | 历史任务 | 旧远程会话只读，保留原数据。猩球办公接入独立运行。 |
 | 设备连接 | Studio 左上角切换电脑，在主窗口查看远程看板和跨设备待处理。配对、授权、Android 0.8.0 测试版的手机 Focus、附件、项目查看、窗口截图确认和悬浮球见 `android-direct/README.md`。旧移动工程仅供参考，签名和分发见 `plans/release.md`。 |

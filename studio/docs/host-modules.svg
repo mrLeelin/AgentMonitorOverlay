@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1200" height="1128" viewBox="0 0 1200 1128" role="img" aria-labelledby="title desc" lang="zh-CN">
   <title id="title">AMO 的插件化设计与当前边界</title>
-  <desc id="desc">Host 仅按需加载内置的 Unity 与团队平台，打包时可独立移除对应实现，通过生命周期接口管理服务，通过功能清单筛选入口。Unity 实现通用资源队列接口，任务系统用它检查任务是否仍在排队。假设新增 Godot 验收队列，可以复用接口，仍需登记并重新构建。外部插件包的加载与隔离尚未实现。</desc>
+  <desc id="desc">Host 仅按需加载内置的 Unity 与团队平台，打包时可独立移除对应实现，通过生命周期接口管理服务，通过功能清单筛选入口。Unity 实现通用资源队列接口，任务系统用它检查任务是否仍在排队。假设新增 Godot 验收队列，可以复用接口，仍需登记并重新构建。外部插件使用独立的 QuickJS 解释器和受限的公共接口。</desc>
   <defs>
     <style>
       svg {
