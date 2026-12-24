@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { supportsIsolatedReply, type ModelProfile } from "@amo-studio/protocol";
 import { call, type HostLink } from "../host/client.js";
 import { PET_SKINS } from "../focus/petSkin.js";
@@ -649,19 +649,84 @@ function ShapeTab({ draft, edit, cssPaused }: { draft: SkinConfig; edit: Edit; c
   );
 }
 
-/** 皮肤库：内置预设和自己的皮肤，点一下载进编辑区。 */
+/** 皮肤库：默认单行横向滚动轨道（避免平铺占满高度），支持按来源/明暗筛选、滚轮横滑与按需展开全览。 */
 function SkinLibrary({ skins, activeId, selectedId, onPick }: { skins: SkinConfig[]; activeId: string; selectedId: string | null; onPick: (s: SkinConfig) => void }) {
+  const [filter, setFilter] = useState<"all" | "custom" | "builtin" | "dark" | "light">("all");
+  const [expanded, setExpanded] = useState(false);
+  const trackRef = useRef<HTMLDivElement>(null);
+
+  const counts = useMemo(() => {
+    let custom = 0, builtin = 0, dark = 0, light = 0;
+    for (const s of skins) {
+      if (isBuiltinSkin(s.id)) builtin++; else custom++;
+      if (s.mode === "dark") dark++; else light++;
+    }
+    return { all: skins.length, custom, builtin, dark, light };
+  }, [skins]);
+
+  const visible = useMemo(() => skins.filter((s) => {
+    if (filter === "custom") return !isBuiltinSkin(s.id);
+    if (filter === "builtin") return isBuiltinSkin(s.id);
+    if (filter === "dark") return s.mode === "dark";
+    if (filter === "light") return s.mode === "light";
+    return true;
+  }), [skins, filter]);
+
+  const scrollByCards = (dir: -1 | 1) => {
+    const el = trackRef.current;
+    if (!el) return;
+    el.scrollBy({ left: dir * Math.max(260, el.clientWidth * 0.7), behavior: "smooth" });
+  };
+
   return (
-    <section className="skin-library" aria-label="皮肤库">
-      {skins.map((s) => (
-        <button key={s.id} type="button" className="skin-card" aria-pressed={selectedId === s.id} onClick={() => onPick(s)} data-testid={`skin-card-${s.id}`}>
-          <SkinSwatch skin={s} />
-          <span className="skin-card-name">
-            <span>{s.name}</span>
-            <span className="skin-tag" data-active={s.id === activeId || undefined}>{s.id === activeId ? "使用中" : s.mode === "dark" ? "深色" : "浅色"}</span>
-          </span>
-        </button>
-      ))}
+    <section className={`skin-library-wrap${expanded ? " is-expanded" : ""}`} aria-label="皮肤库">
+      <div className="skin-library-bar">
+        <div className="skin-library-filters" role="group" aria-label="筛选皮肤">
+          {([
+            ["all", `全部 ${counts.all}`],
+            ...(counts.custom > 0 ? [["custom", `我的 ${counts.custom}`] as const] : []),
+            ["builtin", `内置 ${counts.builtin}`],
+            ["dark", `深色 ${counts.dark}`],
+            ["light", `浅色 ${counts.light}`],
+          ] as const).map(([key, label]) => (
+            <button key={key} type="button" className={`skin-lib-pill${filter === key ? " is-active" : ""}`} aria-pressed={filter === key} onClick={() => setFilter(key)}>
+              {label}
+            </button>
+          ))}
+        </div>
+        <div className="skin-library-controls">
+          {!expanded && (
+            <>
+              <button type="button" className="btn-ghost small skin-lib-nav" aria-label="向左滚动皮肤库" onClick={() => scrollByCards(-1)}>‹</button>
+              <button type="button" className="btn-ghost small skin-lib-nav" aria-label="向右滚动皮肤库" onClick={() => scrollByCards(1)}>›</button>
+            </>
+          )}
+          <button type="button" className="btn-ghost small" aria-expanded={expanded} onClick={() => setExpanded((v) => !v)}>
+            {expanded ? "收起单行" : "展开全部"}
+          </button>
+        </div>
+      </div>
+
+      <div
+        ref={trackRef}
+        className={`skin-library${expanded ? " is-expanded" : ""}`}
+        onWheel={(e) => {
+          if (expanded || !trackRef.current || Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
+          if (trackRef.current.scrollWidth <= trackRef.current.clientWidth) return;
+          e.preventDefault();
+          trackRef.current.scrollLeft += e.deltaY;
+        }}
+      >
+        {visible.map((s) => (
+          <button key={s.id} type="button" className="skin-card" aria-pressed={selectedId === s.id} onClick={() => onPick(s)} data-testid={`skin-card-${s.id}`}>
+            <SkinSwatch skin={s} />
+            <span className="skin-card-name">
+              <span>{s.name}</span>
+              <span className="skin-tag" data-active={s.id === activeId || undefined}>{s.id === activeId ? "使用中" : s.mode === "dark" ? "深色" : "浅色"}</span>
+            </span>
+          </button>
+        ))}
+      </div>
     </section>
   );
 }
