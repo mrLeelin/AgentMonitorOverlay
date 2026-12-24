@@ -61,7 +61,7 @@ export function registerOutcomePin(key: string, pin: OutcomeDraftPin, image?: st
   save([...rows, { ...pin, key, image }]);
   if (!pins().some(p => p.id === pin.id)) {
     if (host) void call(host, "POST /api/outcomes/library/finish-draft", {}, { ...pin, sent: false }).catch(() => undefined);
-    throw new Error("无法保存成果引用，请检查本地存储。");
+    throw new Error("无法保存产出引用，请检查本地存储。");
   }
 }
 

@@ -105,7 +105,7 @@ it("confirms a specific same-project draft target without writing tasks, depende
   expect(api.targets(selection).map(t => t.sessionId)).toEqual([targetSession.id]);
   const target = { ...selection, targetTaskId: targetSession.taskId, targetSessionId: targetSession.id, revision: preview.revision };
   const count = store.listTasks().length;
-  expect(api.reference(target)).toMatchObject({ sessionId: targetSession.id, text: expect.stringContaining("实现结论") });
+  expect(api.reference(target)).toMatchObject({ sessionId: targetSession.id, text: expect.stringContaining("【引用产出】实现结论") });
   expect(store.listTasks().length).toBe(count);
   expect(store.findItems(targetSession.id, "user")).toEqual([]);
   expect(() => api.reference({ ...target, targetTaskId: otherSession.taskId, targetSessionId: otherSession.id })).toThrow("已变化");
@@ -321,6 +321,6 @@ it("returns search-scoped category counts and filters by kind group, excluded ki
   expect(searched.total).toBe(1);
   expect(searched.counts).toMatchObject({ all: 1, byKind: { 结论: 1, 代码记录: 0 } });
 
-  expect(() => api.list({ ...query, kinds: ["未知" as never] })).toThrow("成果类型无效");
-  expect(() => api.list({ ...query, excludeKinds: ["未知" as never] })).toThrow("成果类型无效");
+  expect(() => api.list({ ...query, kinds: ["未知" as never] })).toThrow("产出类型无效");
+  expect(() => api.list({ ...query, excludeKinds: ["未知" as never] })).toThrow("产出类型无效");
 });

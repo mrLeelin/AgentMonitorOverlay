@@ -53,11 +53,11 @@ export function OutcomeReview({ file, scope, workspaceId, sessionId, taskTitle, 
   }, [layout, saveLayout]);
   async function copy() {
     try {
-      await copyText("【成果批注】\n" + composeGitReviewMessage(comments, taskTitle));
+      await copyText("【产出批注】\n" + composeGitReviewMessage(comments, taskTitle));
       showToast({ text: "已复制批注" });
     } catch (e) { showToast({ text: String(e), error: true }); }
   }
-  return <section className="gr-diff outcome-review" aria-label="成果差异">
+  return <section className="gr-diff outcome-review" aria-label="产出差异">
     <div className="outcome-review-controls">
       {modeSwitch}
       <div className="gr-seg outcome-layout" role="group" aria-label="显示方式">

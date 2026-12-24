@@ -266,6 +266,18 @@ export class BotWork {
     this.project(this.principal(botId), id);
   }
 
+  /** A holder or a participant alone does not make its private chat the commissioning session. */
+  planReviewer(task: Task, botId: Id) {
+    const saved = this.read(botId);
+    const receipt = saved.homeReceipts?.find(r => r.taskId === task.id && r.kind === (task.lead ? "lead" : "execute"));
+    const start = saved.starts.find(r => r.taskId === task.id && r.workspaceId === task.workspaceId);
+    const id = receipt?.sessionId ?? start?.sessionId;
+    if (!id) return;
+    this.assertProject(botId, task.workspaceId);
+    this.homeBot(botId, id);
+    return id;
+  }
+
   /** Resolve before filtering by access so a restricted name cannot redirect work to the default. */
   directTarget(bot: Principal, request: string) {
     if (!legacyDirect(bot)) return;

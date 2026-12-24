@@ -6,6 +6,9 @@ import { attachmentUrl } from "../lib/attachments.js";
 import { Modal } from "../lib/Modal.js";
 import "./workSearch.css";
 
+// 搜索类型也是 Host 的筛选值，旧版仍使用「成果」。
+const kindLabel = (kind: WorkHit["kind"]) => kind === "成果" ? "产出" : kind;
+
 export function WorkSearch({ link, state, bots, initial, close, jump }: { link: HostLink; state: StateSnapshot; bots: readonly StudioBot[]; initial: string; close(): void; jump(hit: WorkHit): void }) {
   const [q, set] = useState<WorkQuery>({ text: initial });
   const [open, select] = useState<string>();
@@ -62,7 +65,7 @@ export function WorkSearch({ link, state, bots, initial, close, jump }: { link: 
       <select aria-label="搜索机器人" className="field" onChange={e => change({ botId: e.target.value })}><option value="">全部机器人</option>
         {bots.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}</select>
       <select aria-label="搜索类型" className="field" onChange={e => change({ kind: e.target.value })}><option value="">全部类型</option>
-        {SEARCH_KINDS.map(k => <option key={k}>{k}</option>)}</select>
+        {SEARCH_KINDS.map(k => <option key={k} value={k}>{kindLabel(k)}</option>)}</select>
       <select aria-label="选用状态" className="field" onChange={e => change({ choice: e.target.value })}><option value="">全部选用状态</option>
         {["已选用","曾选用","未选用","已否决"].map(k => <option key={k}>{k}</option>)}</select>
       <input aria-label="起始日期" type="date" className="field" onChange={e => change({ since: e.target.value && new Date(e.target.value + "T00:00:00").toISOString() })}/>
@@ -72,12 +75,12 @@ export function WorkSearch({ link, state, bots, initial, close, jump }: { link: 
       open ? <><header><button className="btn-ghost" onClick={() => select(undefined)}>← 返回搜索结果</button>
         {target && (target.taskId || target.topicId) && <button className="btn-primary" onClick={() => void parent(target)}>{target.topicId ? "打开原专题" : "打开原任务"}</button>}</header>
         {source ? <article><b>{source.title}</b><small>{source.project} · {source.version} · {source.at ? new Date(source.at).toLocaleString() : "时间未记录"}</small>
-          {source.image && <img src={attachmentUrl(link,source.image)} alt="成果快照"/>}<pre>{start < 0 ? detail : <>{detail.slice(0,start)}<mark ref={mark}>{detail.slice(start,start+keyword.length)}</mark>{detail.slice(start+keyword.length)}</>}</pre></article> : <p>原位置已失效或当前无权查看，请返回重新查找。</p>}</> :
+          {source.image && <img src={attachmentUrl(link,source.image)} alt="产出快照"/>}<pre>{start < 0 ? detail : <>{detail.slice(0,start)}<mark ref={mark}>{detail.slice(start,start+keyword.length)}</mark>{detail.slice(start+keyword.length)}</>}</pre></article> : <p>原位置已失效或当前无权查看，请返回重新查找。</p>}</> :
       <><header><span>{data.total ? "找到 " + data.total + " 项" : "没有匹配项"}</span>
         {page > 0 && <button className="btn-ghost" onClick={() => change({offset: page-50})}>上一页</button>}
         {page + 50 < data.total && <button className="btn-ghost" onClick={() => change({offset: page+50})}>下一页</button>}</header>
         <div className="ws-list" ref={list}>{data.hits.map(h => <button key={h.id} onClick={() => { scroll.current = list.current?.scrollTop ?? 0; parentId.current = h.taskId; select(h.id); }}>
-          <small>{h.kind} · {h.project} · {h.version} · {h.at ? new Date(h.at).toLocaleString() : "时间未记录"}</small>
+          <small>{kindLabel(h.kind)} · {h.project} · {h.version} · {h.at ? new Date(h.at).toLocaleString() : "时间未记录"}</small>
           <b>{h.title}</b><span>{h.snippet}</span></button>)}</div></>}
   </Modal>;
 }

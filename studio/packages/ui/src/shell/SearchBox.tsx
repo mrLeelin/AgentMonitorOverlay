@@ -105,7 +105,7 @@ export function SearchBox({ state, onOpen, disabled = false, deep }: { state: St
       {deep && state && expanded && <WorkSearch {...deep} state={state} initial={query} close={() => expand(false)} jump={hit => { expand(false); deep.jump(hit); }} />}
       {open && state && (
         <div className="search-pop" id="search-results" role="listbox" aria-label="搜索结果" data-testid="search-results">
-          {deep && <button className="search-row" onClick={() => { setOpen(false); expand(true); }}>全局搜索 · 全文、成果、决定与经验</button>}
+          {deep && <button className="search-row" onClick={() => { setOpen(false); expand(true); }}>全局搜索 · 全文、产出、决定与经验</button>}
           {!tokens.length && hits.length > 0 && <div className="search-heading">最近</div>}
           {hits.map((hit, i) => (
             <button

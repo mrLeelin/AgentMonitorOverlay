@@ -1,14 +1,13 @@
 import { app, BrowserWindow, clipboard, ClipboardItem, desktopCapturer, dialog, ipcMain, Menu, nativeImage, nativeTheme, powerMonitor, screen, shell, Tray } from "electron";
 import { installTeamGorillaView } from "./platforms/gorilla/board-view.js";
-import { basename, dirname, isAbsolute, join, resolve } from "node:path";
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
+import { basename, dirname, join, resolve } from "node:path";
+import { copySourceFile } from "./copy-source.js";
 import { fileURLToPath } from "node:url";
 import { connectHost, HostStartError, keepHostAlive, putHostJson, readHostJson, requestShutdown, stopHost, waitForExit, type HostConnection, type HostLinkOptions } from "./host-link.js";
 import { createFocusWindow, displays, mainBounds, pagePressed, recoverLostClicks, refitFocusWindow, rescaleFocusWindow, ShellPrefs, trackFocusDrag, UI_SCALES, uiScaleOk } from "./focus-window.js";
 import { centreIn, displayFor } from "./placement.js";
 import { existsSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { rm, stat, writeFile } from "node:fs/promises";
+import { rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { resolveDataDir, writePortableConfig } from "./paths.js";
 import { runSetup, SETUP_TEMP_PROFILE } from "./setup.js";
@@ -508,18 +507,11 @@ if (!app.requestSingleInstanceLock() || quitAsked(process.argv) || detachAsked(p
     else app.setBadgeCount(count);
     if (testMode) (globalThis as { __amoTaskbarBadge?: unknown }).__amoTaskbarBadge = { count, image: overlay?.toDataURL() ?? null };
   });
-  ipcMain.handle("amo:copy-file", async (_event, path: unknown) => {
-    if (typeof path !== "string" || !isAbsolute(path) || !(await stat(path)).isFile()) throw new Error("Invalid file");
-    const file = resolve(path);
-    if (testMode) {
-      (globalThis as { __amoCopiedFile?: string }).__amoCopiedFile = file;
-      return;
-    }
-    // Explorer needs CF_HDROP. Pass the filename as data, including quotes and PowerShell metacharacters.
-    await promisify(execFile)(join(process.env.SystemRoot ?? "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe"), [
-      "-NoProfile", "-NonInteractive", "-STA", "-Command",
-      "$ErrorActionPreference='Stop'; Add-Type -AssemblyName System.Windows.Forms; $files = New-Object System.Collections.Specialized.StringCollection; [void]$files.Add($env:AMO_COPY_FILE); [System.Windows.Forms.Clipboard]::SetFileDropList($files)",
-    ], { windowsHide: true, timeout: 10000, env: { ...process.env, AMO_COPY_FILE: file } });
+  ipcMain.handle("amo:copy-file", async (event, path: unknown) => {
+    if (!host || !mainWindow || event.sender !== mainWindow.webContents || event.senderFrame !== event.sender.mainFrame ||
+      new URL(event.sender.getURL()).origin !== new URL(process.env.AMO_STUDIO_DEV_URL ?? host.url).origin) throw new Error("只能在 Studio 主窗口复制文件");
+    const file = await copySourceFile(path, testMode).catch(() => { throw new Error("无法复制本机文件"); });
+    if (testMode) (globalThis as { __amoCopiedFile?: string }).__amoCopiedFile = file;
   });
   ipcMain.handle("amo:copy", (_event, text: unknown) => {
     if (typeof text !== "string") return;

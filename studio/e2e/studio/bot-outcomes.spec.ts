@@ -38,7 +38,7 @@ test("三个同名任务从查看器选用同路径的不同图片，项目中�
       await viewer.close();
     }
     await page.getByTestId("scope-ws-Images").click();
-    await page.getByRole("button", { name: "最近成果" }).click();
+    await page.getByRole("button", { name: "最近产出" }).click();
     const modal = page.locator(".outcomes-modal");
     await expect(modal.locator("article")).toHaveCount(3);
     for (const [id, png] of originals) {
@@ -87,7 +87,7 @@ test("交付消息打开当时的正文，工位区分源文件、交付和选�
     await modal.getByText("关闭").click();
     await page.getByRole("complementary", { name: bot.name + " 的 Bot 侧栏" }).getByRole("button", { name: "Bot 更多操作" }).click();
     await page.getByRole("menuitem", { name: "打开工位" }).click();
-    await page.getByTestId("bot-action").getByRole("button", { name: "最近成果" }).click();
+    await page.getByTestId("bot-action").getByRole("button", { name: "最近产出" }).click();
     await expect(modal.getByRole("button", { name: /最新交付/ })).toBeEnabled();
     await screenshot(app, "studio", "bot-outcome-station", page);
     await modal.getByRole("button", { name: /当前文件/ }).click();
@@ -135,7 +135,7 @@ test("选择 HTML 方案 F，覆盖文件并重启，换机器人继续时只使
     await expect(frame.locator("main")).toHaveText("方案 F");
     await expect(frame.locator("footer")).toHaveCSS("height", "64px");
     await viewer.getByRole("button", { name: "用这版", exact: true }).click();
-    const modal = viewer.getByRole("dialog", { name: "成果与版本" });
+    const modal = viewer.getByRole("dialog", { name: "产出与版本" });
     await expect(modal).toContainText("仅保留截图 · 方案 F");
     await modal.getByLabel("选择或否决理由").fill("顶部留白更合适");
     await modal.getByLabel("保持不变").fill("底部高度保持 64");
@@ -155,10 +155,13 @@ test("选择 HTML 方案 F，覆盖文件并重启，换机器人继续时只使
     writeFileSync(path, "<html><body>已被新方案覆盖</body></html>");
     await viewer.close();
     await studio.page.keyboard.press("Control+k");
-    await studio.page.getByText("全局搜索 · 全文、成果、决定与经验").click();
+    await studio.page.getByText("全局搜索 · 全文、产出、决定与经验").click();
     const search = studio.page.locator(".ws-dialog");
     await search.getByPlaceholder("搜索旧要求、文件、交付或经验").fill("制作方案");
     await search.getByLabel("选用状态").selectOption("已选用");
+    await search.getByLabel("搜索类型").selectOption({ label: "产出" });
+    await expect(search.getByLabel("搜索类型")).toHaveValue("成果");
+    await expect(search.locator(".ws-list button small")).toContainText("产出 ·");
     await search.locator(".ws-list button").click();
     await expect(search.locator("article")).toContainText("顶部留白更合适");
     await expect.poll(() => search.locator("img").evaluate((el: HTMLImageElement) => el.naturalWidth)).toBeGreaterThan(0);
@@ -175,7 +178,7 @@ test("选择 HTML 方案 F，覆盖文件并重启，换机器人继续时只使
   try {
     const { page, app } = next;
     await page.getByTestId("scope-ws-Design").click();
-    await page.getByRole("button", { name: "最近成果" }).click();
+    await page.getByRole("button", { name: "最近产出" }).click();
     const modal = page.locator(".outcomes-modal");
     await expect(modal).toContainText("底部高度保持 64");
     await screenshot(app, "studio", "bot-outcome-list", page);

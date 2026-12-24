@@ -16,7 +16,7 @@ type Candidate = { entry: OutcomeLibraryEntry; search?: string; snapshotVersionI
 type FileScope = ReturnType<typeof outcomeFileScope>;
 const PAGE = 40;
 const CONCLUSIONS = "outcome-conclusions:";
-const unavailable = () => new HostError("conflict", "成果、任务或项目已变化，请重新打开。");
+const unavailable = () => new HostError("conflict", "产出、任务或项目已变化，请重新打开。");
 const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 const kinds: Record<string, OutcomeLibraryKind> = {
   png: "图片", jpg: "图片", jpeg: "图片", webp: "图片", gif: "图片", bmp: "图片",
@@ -184,11 +184,11 @@ export class OutcomeLibrary {
     const parseKinds = (value: unknown): OutcomeLibraryKind[] | undefined => {
       if (value === undefined) return undefined;
       if (!Array.isArray(value) || value.some(item => typeof item !== "string" || !OUTCOME_LIBRARY_KINDS.includes(item as OutcomeLibraryKind))) {
-        throw new HostError("bad_request", "成果类型无效。");
+        throw new HostError("bad_request", "产出类型无效。");
       }
       return value as OutcomeLibraryKind[];
     };
-    if (raw.kind !== undefined && !OUTCOME_LIBRARY_KINDS.includes(raw.kind as OutcomeLibraryKind)) throw new HostError("bad_request", "成果类型无效。");
+    if (raw.kind !== undefined && !OUTCOME_LIBRARY_KINDS.includes(raw.kind as OutcomeLibraryKind)) throw new HostError("bad_request", "产出类型无效。");
     const kinds = parseKinds(raw.kinds);
     const excludeKinds = parseKinds(raw.excludeKinds);
     const selectedOnly = raw.selectedOnly === true;
@@ -216,7 +216,7 @@ export class OutcomeLibrary {
     const project = this.project(raw);
     const task = this.store.getTask(boundedText(raw.taskId, "任务", 200));
     if (!this.visible(project, task)) throw unavailable();
-    const entryId = boundedText(raw.entryId, "成果", 200);
+    const entryId = boundedText(raw.entryId, "产出", 200);
     const row = this.candidates(project, task, outcomeFileScope(this.host, project)).find(c => c.entry.id === entryId);
     if (!row) throw unavailable();
     return { project, row };
@@ -267,10 +267,10 @@ export class OutcomeLibrary {
     if (raw.targetSessionId === undefined ? !this.acceptsPendingDraft(task, this.store.listSessions({ taskId: task.id })) :
       !this.validTarget(project, task, session)) throw unavailable();
     const preview = this.open(project, row);
-    if (preview.revision !== raw.revision) throw new HostError("conflict", "成果已变化，请重新预览后再引用。");
+    if (preview.revision !== raw.revision) throw new HostError("conflict", "产出已变化，请重新预览后再引用。");
     const { entry } = preview;
     const title = [entry.title, entry.taskTitle, entry.version].map(escapeLabel).join(" · ");
-    const text = ["【引用成果】" + title, "来源任务 " + entry.taskId + " / " + entry.id,
+    const text = ["【引用产出】" + title, "来源任务 " + entry.taskId + " / " + entry.id,
       entry.path && !preview.file && "来源文件 " + entry.path,
       preview.text && ["结论", "文档", "代码记录"].includes(entry.kind) && "版本摘录\n" +
         preview.text.slice(0, 2000).replace(/@|\[\[amo:|【(?:图片|资源) \d+：/gu, m => m.replaceAll("@", "＠").replaceAll("[", "［").replaceAll("【", "〔"))].filter(Boolean).join("\n");

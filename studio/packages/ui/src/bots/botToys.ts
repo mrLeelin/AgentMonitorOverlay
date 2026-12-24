@@ -2,7 +2,7 @@ import { readStored } from "../lib/stored.js";
 import type { BotMaterial } from "./botSurface.js";
 
 const moods: Record<string, [string, string]> = {
-  working: ["⌨", "我还抱着键盘呢！"], help: ["!", "有件事想请你看看"], review: ["✓", "成果已经备好，等你验收"],
+  working: ["⌨", "我还抱着键盘呢！"], help: ["!", "有件事想请你看看"], review: ["✓", "产出已经备好，等你验收"],
   archivable: ["▣", "收好行李，准备归档"], waiting: ["…", "在等发起人的回复"], queued: ["⌛", "马上就轮到我了"],
   unread: ["✉", "我有一条新回复"], idle: ["☕", "刚泡好咖啡，要去哪儿？"],
 };

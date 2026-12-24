@@ -92,7 +92,7 @@ const root = document.getElementById("root");
 if (!root) throw new Error("missing #root");
 createRoot(root).render(
   <StrictMode>
-    <WindowBoundary {...(focus || bot ? {} : { title: review ? "Git Review" : outcome ? "成果预览" : marks ? "书签" : viewer ? "查看器" : canvasMini ? "画布小窗" : botDesktop ? "桌面助手" : "AMO Studio" })}>
+    <WindowBoundary {...(focus || bot ? {} : { title: review ? "Git Review" : outcome ? "产出预览" : marks ? "书签" : viewer ? "查看器" : canvasMini ? "画布小窗" : botDesktop ? "桌面助手" : "AMO Studio" })}>
       {focus ? <FocusApp /> : bot ? <BotApp /> : review ? <ReviewApp /> : outcome ? <OutcomeWindow /> : marks ? <MarksApp /> : viewer ? <ViewerApp /> : canvasMini ? <CanvasMiniApp /> : botDesktop ? <BotDesktopApp /> : <App />}
       <Toaster />
       <BookmarkNotePrompt />

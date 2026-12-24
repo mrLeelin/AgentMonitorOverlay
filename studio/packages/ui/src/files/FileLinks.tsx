@@ -11,6 +11,7 @@ import { useExistingCommit, useExistingPath } from "./exists.js";
 import { showToast } from "../lib/toast.js";
 import { fileName, parseInlinePath, parseLinkTarget } from "./paths.js";
 import { IconFileSolid, IconFolderSolid } from "../attach/icons.js";
+import { IconCopy } from "../chat/icons.js";
 import { botSurface } from "../bots/botSurface.js";
 import { commitMaterial } from "../chat/materials.js";
 
@@ -61,6 +62,13 @@ export const useFileLinks = () => useContext(Ctx);
 type Menu = { x: number; y: number; target: PreviewTarget } | null;
 
 const message = (err: unknown) => (err instanceof HostApiError ? err.message : String(err));
+
+function copySource(path: string) {
+  void window.amo?.copyFile?.(path).then(
+    () => showToast({ key: "copy-source", text: `已复制源文件「${fileName(path)}」，可在支持粘贴文件的应用中按 Ctrl+V` }),
+    () => showToast({ key: "copy-source", error: true, text: "复制失败，请确认文件在本机、路径不含重定向且剪贴板可用" }),
+  );
+}
 
 /** The viewer window at the file (and its line or range); relative names start from `workspaceId`'s folder. */
 export function viewFile(t: PreviewTarget, workspaceId: string | null, sessionId: string | null = null): void {
@@ -237,11 +245,8 @@ export function FileLinks({
             [{ label: t.dir ? "在资源管理器中打开" : "在资源管理器中显示", key: "E", run: () => reveal(t) }],
             [
               !t.dir && !!window.amo?.copyFile && {
-                label: "复制源文件", key: "F", title: "复制文件后，可在资源管理器中粘贴",
-                run: () => void window.amo!.copyFile!(t.file.path).then(
-                  () => showToast({ text: "已复制源文件，可在资源管理器中粘贴" }),
-                  () => showToast({ text: "复制源文件失败，请检查文件是否存在或剪贴板是否被占用" }),
-                ),
+                label: "复制源文件", key: "F", title: "复制后可在支持粘贴文件的应用中按 Ctrl+V",
+                run: () => copySource(t.file.path),
               },
               { label: "复制路径", key: "C", run: () => void copyText(t.file.path) },
               copyName,
@@ -266,6 +271,7 @@ export function FileLink({
   cwd,
   nested,
   allowDirectory = false,
+  offerCopy = false,
   showIcon = false,
   refKind,
   className,
@@ -282,6 +288,7 @@ export function FileLink({
   cwd?: string | undefined;
   nested?: boolean;
   allowDirectory?: boolean;
+  offerCopy?: boolean;
   showIcon?: boolean;
   /** Unified inline link skinning ("file" | "folder"); auto-enabled when showIcon is set. */
   refKind?: "file" | "folder";
@@ -332,7 +339,7 @@ export function FileLink({
   );
   return nested ? (
     <span {...props}>{content}</span>
-  ) : (
+  ) : (<>
     <a
       {...props}
       tabIndex={0}
@@ -342,7 +349,14 @@ export function FileLink({
     >
       {content}
     </a>
-  );
+    {offerCopy && !ctx.remote && !found.dir && !!window.amo?.copyFile && (
+      <button type="button" className="file-link-copy" aria-label={`复制源文件 ${fileName(found.path)}`}
+        title={`复制源文件，随后在其他应用中按 Ctrl+V 粘贴\n${found.path}`}
+        onClick={e => { e.stopPropagation(); copySource(found.path); }}>
+        <IconCopy />
+      </button>
+    )}
+  </>);
 }
 
 function CommitMention({ target, children, fallback }: MarkdownFileLinkProps) {
@@ -367,7 +381,7 @@ function MentionLink({ kind, target, children, fallback }: MarkdownFileLinkProps
   const mention = kind === "link" ? parseLinkTarget(target) : parseInlinePath(target);
   if (!mention) return <>{fallback}</>;
   return (
-    <FileLink path={mention.path} line={mention.line} endLine={mention.endLine} column={mention.column} allowDirectory={!mention.line} showIcon fallback={fallback} className={kind === "code" ? "file-link-code" : "md-link"}>
+    <FileLink path={mention.path} line={mention.line} endLine={mention.endLine} column={mention.column} allowDirectory={!mention.line} offerCopy={kind === "link"} showIcon fallback={fallback} className={kind === "code" ? "file-link-code" : "md-link"}>
       {children}
     </FileLink>
   );

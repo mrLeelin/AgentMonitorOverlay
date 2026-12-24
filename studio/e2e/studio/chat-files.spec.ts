@@ -122,6 +122,45 @@ test("parenthesized Windows paths in messages open existing files", async () => 
   await screenshot(app, "studio", "chat-parenthesized-drive-paths", page);
 });
 
+test("D01 会话链接逐个复制实际文件，目录和缺失文件不提供复制按钮", async () => {
+  test.skip(process.platform !== "win32", "Windows file drop");
+  studio = await launchStudio({ transcriptView: "compact", mockScript: ({ lastUserText }) => ({ kind: "text", text: lastUserText }) });
+  const { page, app } = studio;
+  const dir = studio.workspace("alpha");
+  const cases = [["查看新版动图", "动图 1.gif"], ["高清视频", "clip.mp4"]] as const;
+  for (const [, name] of cases) writeFileSync(join(dir, name), name);
+  mkdirSync(join(dir, "media"));
+  const absolute = encodeURI(join(dir, cases[0][1]).replaceAll("\\", "/"));
+  const { id: workspaceId } = await studio.api<Workspace>("POST", "/api/workspaces", { path: dir });
+  await studio.api("POST", "/api/tasks", {
+    title: "复制交付文件", workspaceId,
+    firstSession: { profileId: "codex-mock", text: `[查看新版动图](${absolute}) · [高清视频](clip.mp4) · [目录](media) · [已删除](missing.mp4)` },
+  });
+  await page.getByTestId("task-card").first().click();
+  const reply = page.getByTestId("msg-agent").filter({ hasText: "查看新版动图" });
+  await expect(reply.getByRole("link", { name: "目录", exact: true })).toHaveAttribute("data-path", join(dir, "media"), { timeout: 30_000 });
+  await expect(reply.locator(".file-link-copy")).toHaveCount(2);
+  const copied = () => app.evaluate(() => (globalThis as { __amoCopiedFile?: string }).__amoCopiedFile);
+  expect(await copied()).toBeUndefined();
+  for (const [label, name] of [...cases, cases[0]]) {
+    const file = join(dir, name);
+    const link = reply.getByRole("link", { name: label, exact: true });
+    await expect(link).toHaveAttribute("data-path", file);
+    await expect(link.locator(".file-link-icon")).toBeVisible();
+    const button = reply.getByRole("button", { name: `复制源文件 ${name}`, exact: true });
+    await expect(button).toHaveAttribute("title", `复制源文件，随后在其他应用中按 Ctrl+V 粘贴\n${file}`);
+    await expect(button.locator("svg")).toBeVisible();
+    await button.click();
+    await expect.poll(copied).toBe(file);
+    await expect(page.getByText(`已复制源文件「${name}」，可在支持粘贴文件的应用中按 Ctrl+V`, { exact: true }).first()).toBeVisible();
+  }
+  await screenshot(app, "studio", "chat-copy-source-file", page);
+  await reply.getByRole("link", { name: "高清视频", exact: true }).click({ button: "right" });
+  await expect(page.getByTestId("file-menu").getByRole("menuitem", { name: "复制源文件", exact: true })).toHaveAttribute("aria-keyshortcuts", "F");
+  await page.keyboard.press("f");
+  await expect.poll(copied).toBe(join(dir, "clip.mp4"));
+});
+
 test("explicit directory links in a reply open their folders in Explorer", async () => {
   studio = await launchStudio({ transcriptView: "compact", mockScript: ({ lastUserText }) => ({ kind: "text", text: lastUserText }) });
   const { app, page } = studio;
@@ -515,7 +554,10 @@ test("会话改动汇总多轮文件记录，并随当前会话切换", async ()
   await page.evaluate(() => { document.documentElement.dataset.theme = "light"; });
 
   // Both sidebar states open the same session window, refreshed when opened again.
+  const coldStart = performance.now();
   const sessionReview = await nextWindow(app, () => railChanges.click());
+  await sessionReview.getByTestId("review-file").first().waitFor({ state: "visible" });
+  console.info(`Q05 cold click to visible list ${Math.round(performance.now() - coldStart)} ms`);
   await expect(sessionReview.getByTestId("review-scope")).toHaveText("会话改动");
   await expect(sessionReview.getByTestId("review-file")).toHaveCount(1);
   await expect(sessionReview.getByTestId("diff-lines")).toContainText("retries=3");
@@ -527,7 +569,10 @@ test("会话改动汇总多轮文件记录，并随当前会话切换", async ()
   await studio.api("POST", `/api/sessions/${session.id}/messages`, { text: "只解释，不改文件" });
   await expect(page.getByTestId("msg-agent").last()).toContainText("MOCK: 只解释，不改文件");
   await expect(page.getByTestId("turn").last().getByTestId("turn-changes")).toHaveCount(0);
+  const hotStart = performance.now();
   await sessionChanges.click();
+  await sessionReview.getByTestId("review-file").nth(1).waitFor({ state: "visible" });
+  console.info(`Q05 hot click to updated list ${Math.round(performance.now() - hotStart)} ms`);
   await expect(sessionReview.getByTestId("review-file")).toHaveCount(2);
   const sessionDiff = sessionReview.getByTestId("diff-lines");
   // Default Git net diff merges repeated edits to DEMO_FILE and still excludes unrelated repo changes (aaa-other.txt).

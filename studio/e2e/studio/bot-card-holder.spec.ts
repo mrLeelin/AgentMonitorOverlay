@@ -1,3 +1,4 @@
+import { selectSettingsPage } from "../support/settings.js";
 import { expect, test, type Page } from "@playwright/test";
 import type { BotLeadTaskView, BotLeadTerm, Session, StudioBot, StudioSettings, Task, TaskHolderView, Topic } from "@amo-studio/protocol";
 import { capture, firstSession, project, snapshot, submitMessage } from "../support/bot-lead-local.js";
@@ -149,7 +150,7 @@ test("a routing group hands a behavior to a Bot and the lead's route puts it on 
 
   await page.getByRole("button", { name: "设置", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "设置", exact: true });
-  await dialog.getByRole("tab", { name: "模型分工", exact: true }).click();
+  await selectSettingsPage(dialog, "模型分工");
   const column = dialog.getByTestId("rg-bot-lane");
   await dialog.locator(".rg-pool-chip", { hasText: "复杂 UI" }).dragTo(column);
   const row = column.getByTestId("rg-bot-route");
@@ -192,7 +193,7 @@ test("a routing group hands a behavior to a Bot and the lead's route puts it on 
   // A disabled Bot stays on the route, shown red; the lead's dispatch on it fails and nothing is created.
   await studio.api("PATCH", `/api/bots/${bot.id}`, { enabled: false });
   await page.getByRole("button", { name: "设置", exact: true }).click();
-  await dialog.getByRole("tab", { name: "模型分工", exact: true }).click();
+  await selectSettingsPage(dialog, "模型分工");
   await expect(row).toHaveAttribute("data-unavailable", "");
   await expect(row).toContainText("Bot 已停用，派工会失败");
   await capture(studio, info, "bot-holder-routing-unavailable");

@@ -59,7 +59,7 @@ async function upload(link: HostLink, url: string, thumb: boolean) {
     image.close();
     blob = await new Promise<Blob>((resolve, reject) => canvas.toBlob(b => b ? resolve(b) : reject(new Error("生成缩略图失败。")), "image/png"));
   }
-  return (await uploadAttachment(link, blob, thumb ? "成果缩略图.png" : "选用画面.png")).id;
+  return (await uploadAttachment(link, blob, thumb ? "产出缩略图.png" : "选用画面.png")).id;
 }
 
 function ContinueWork({ link, entry, back }: { link: HostLink; entry: Entry; back(): void }) {
@@ -122,7 +122,7 @@ function ContinueWork({ link, entry, back }: { link: HostLink; entry: Entry; bac
 
 function VersionList({ link, groups, inspect, resultId }: { link: HostLink; groups: OutcomeGroup[]; resultId?: string; inspect(g: OutcomeGroup, v?: OutcomeVersion): void }) {
   return <div className="outcome-list">
-    {!groups.length && <p>还没有保存的成果。可在查看器里选择图片、Markdown 或 HTML，或在交付摘要中链接项目文件。</p>}
+    {!groups.length && <p>还没有保存的产出。可在查看器里选择图片、Markdown 或 HTML，或在交付摘要中链接项目文件。</p>}
     {groups.map(group => {
       const latest = group.versions.find(v => !v.decision);
       const selected = group.versions.find(v => v.selected);
@@ -160,7 +160,7 @@ export function Outcomes({ link, viewer, taskId, resultId, workspaceId, botId }:
   const [saved, setSaved] = useState("");
   const frame = useRef<HTMLIFrameElement>(null);
   const shot = useRef<Shot | undefined>(undefined);
-  const label = viewer || resultId ? "用这版" : "最近成果";
+  const label = viewer || resultId ? "用这版" : "最近产出";
   const version = entry?.preview.version;
   const image = entry?.shot?.image ?? (entry?.preview.image && picture(link, entry.preview.image));
   const view = entry?.shot?.view ?? version?.view;
@@ -232,8 +232,8 @@ export function Outcomes({ link, viewer, taskId, resultId, workspaceId, botId }:
   return <>
     <button type="button" className="btn-ghost small outcome-open" disabled={busy} onClick={() => void run(open)}>{workspaceId && !viewer && !resultId && !taskId && !botId && <History size={15} aria-hidden="true"/>}{label}</button>
     {resultId && taskId && <VisualReview link={link} taskId={taskId} resultId={resultId}/>}
-    {opened && <Modal portal busy={busy || continuing} label={continuing ? "继续修改" : "成果与版本"} backdropClassName="outcomes-layer" className="outcomes-modal" onClose={close}>
-      <header><strong>{continuing ? "继续修改" : entry ? "成果与版本" : viewer ? "选择来源任务" : "最近成果"}</strong>
+    {opened && <Modal portal busy={busy || continuing} label={continuing ? "继续修改" : "产出与版本"} backdropClassName="outcomes-layer" className="outcomes-modal" onClose={close}>
+      <header><strong>{continuing ? "继续修改" : entry ? "产出与版本" : viewer ? "选择来源任务" : "最近产出"}</strong>
         {!continuing && <button type="button" className="btn-ghost small" disabled={busy} onClick={close}>关闭</button>}</header>
       {error && <div className="form-error" role="alert">{error}</div>}
       {saved && <div role="status">{saved}</div>}

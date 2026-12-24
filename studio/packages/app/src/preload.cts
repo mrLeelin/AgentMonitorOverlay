@@ -75,7 +75,11 @@ electron.contextBridge.exposeInMainWorld("amo", {
   setAppIcon: (face: string | null): void => electron.ipcRenderer.send("amo:app-icon", face),
   /** The page's summary of one window drag (lib/resizeTrace.ts), for logs/resize-trace.log. */
   trace: (summary: unknown): void => electron.ipcRenderer.send("amo:trace", summary),
-  copyFile: (path: string): Promise<void> => electron.ipcRenderer.invoke("amo:copy-file", path),
+  copyFile: async (path: string): Promise<void> => {
+    const browser = globalThis as { navigator?: { userActivation?: { isActive: boolean } } };
+    if (!browser.navigator?.userActivation?.isActive) throw new Error("请手动复制文件");
+    await electron.ipcRenderer.invoke("amo:copy-file", path);
+  },
   copyText: (text: string): Promise<void> => electron.ipcRenderer.invoke("amo:copy", text),
   copyMessage: (input: { text: string; html: string; png?: Uint8Array }): Promise<void> => electron.ipcRenderer.invoke("amo:copy-message", input),
   /** The width (CSS px) the page's top bar needs: the window is not made narrower (2026-10-23). */

@@ -466,7 +466,7 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
     if (isManagedPeer(this.store, session)) throw new HostError("read_only", "协作会话只回报发起者，由执行主会话统一提问和交付。");
     const task = session.taskId ? this.requireTask(session.taskId) : null;
     if (allowPlaneWorker && task && independentBotWork(task) && task.commissionedReviewDisabled && !isOrderWorker(this.store, task.id)) {
-      throw new HostError("conflict", "这张任务已关闭交付与验收，请直接在对话中回复成果和验证情况。");
+      throw new HostError("conflict", "这张任务已关闭交付与验收，请直接在对话中回复产出和验证情况。");
     }
     if (!task || task.archivedAt || task.remote || session.archivedAt || session.kind === "sub" || session.writer === "archived" || (!managementRoot(this.store.listTasks(), task.id) && !(allowPlaneWorker && this.humanReviewable(task)))) throw new HostError("bad_request", "此操作需要有效管理树中的本地任务会话。");
     if (task.topicId) this.requireLiveTopic(task.topicId);
@@ -785,7 +785,7 @@ export class OrchestrationFeature extends Feature<OrchestrationPeers> {
       if (task.topicId) this.requireLiveTopic(task.topicId);
       if (enabled === independentBotReview(task)) return task;
       if (this.store.getKv(BOT_COMMISSION_PREFIX + taskId)?.value === "ordinary") {
-        throw new HostError("conflict", "普通任务直接在会话中查看成果，移到完成即可。");
+        throw new HostError("conflict", "普通任务直接在会话中查看产出，移到完成即可。");
       }
       const results = this.results(taskId), latest = results.at(-1);
       const pending = latest?.state === "submitted" ? latest : undefined;

@@ -42,12 +42,12 @@ export function useOutcomeTarget(enabled: boolean) {
 export function OutcomeWindow() {
   const host = useHostState();
   const target = useOutcomeTarget(true);
-  if (host.kind !== "ready" || !target) return <WindowPlaceholder title="成果预览">{host.kind === "offline" ? host.reason : "正在打开成果…"}</WindowPlaceholder>;
+  if (host.kind !== "ready" || !target) return <WindowPlaceholder title="产出预览">{host.kind === "offline" ? host.reason : "正在打开产出…"}</WindowPlaceholder>;
   const { workspaceId, taskId, entryId, orderedIds } = target;
   const at = orderedIds.indexOf(entryId);
   const go = (id: string) => void window.amo?.openOutcome?.({ ...target, entryId: id }).catch(e => showToast({ text: errorText(e), error: true }));
   return <div className="outcome-window studio-workbench">
-    <TitleBar title="成果预览"/>
+    <TitleBar title="产出预览"/>
     <OutcomeDetail key={taskId + "/" + entryId} detached link={host.link} selection={{ workspaceId, taskId, entryId }}
       allowReference={host.state.workspaces.some(w => w.id === workspaceId && w.builtin !== "common")}
       previous={at > 0 ? () => go(orderedIds[at - 1]!) : undefined}
@@ -117,7 +117,7 @@ export function OutcomeDetail({ link, selection, allowReference, onOpenTask, det
     <button type="button" aria-pressed={!rendered} onClick={() => setRendered(false)}>源码</button>
   </div>;
   useEffect(() => {
-    if (detached) document.title = entry ? entry.title + " · 成果预览" : "成果预览";
+    if (detached) document.title = entry ? entry.title + " · 产出预览" : "产出预览";
   }, [entry?.title, detached]);
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
@@ -158,18 +158,18 @@ export function OutcomeDetail({ link, selection, allowReference, onOpenTask, det
     } catch (e) { setError(errorText(e)); }
     finally { setBusy(false); setParentBusy?.(false); }
   }
-  return <section ref={region} aria-label="成果预览" className="outcome-detail" data-picked={picked} data-expanded={expanded}>
+  return <section ref={region} aria-label="产出预览" className="outcome-detail" data-picked={picked} data-expanded={expanded}>
     <header className="outcome-heading">
       {back && <button type="button" className="outcome-back btn-ghost small" onClick={back} disabled={busy} title="返回列表" aria-label="返回列表"><ArrowLeft size={16}/></button>}
       {entry && <KindIcon kind={entry.kind}/>}
-      <div><strong title={entry?.title}>{entry?.title ?? "成果预览"}</strong>
+      <div><strong title={entry?.title}>{entry?.title ?? "产出预览"}</strong>
         {entry && <small title={entry.version + " · " + entry.taskTitle}>{entry.kind} · {file && preview?.edit ? "当前文件" : entry.version.split(" · ")[0]} · {new Date(entry.at).toLocaleString()}{entry.path && " · " + entry.taskTitle}</small>}
       </div>
       <button type="button" className="outcome-close" title="上一项" aria-label="上一项" disabled={busy || !previous} onClick={previous}><ChevronLeft size={17}/></button>
       <button type="button" className="outcome-close" title="下一项" aria-label="下一项" disabled={busy || !next} onClick={next}><ChevronRight size={17}/></button>
     </header>
     {loadError && <p role="alert">{loadError} <button type="button" className="link-btn primary" onClick={reload}>重新读取</button></p>}
-    {!loaded && <p role="status">正在打开成果…</p>}
+    {!loaded && <p role="status">正在打开产出…</p>}
     {preview && entry && <>
       <div className="outcome-tools">
         {entry.path && <FolderOpen size={15} aria-hidden="true"/>}
@@ -183,7 +183,7 @@ export function OutcomeDetail({ link, selection, allowReference, onOpenTask, det
         {!preview.edit && markdownSwitch}
         {file && <button type="button" className="outcome-close" aria-label="用查看器打开当前文件" title="用查看器打开当前文件"
           onClick={() => openViewer({ path: file, workspaceId: selection.workspaceId, sessionId: entry.sessionId })}><ExternalLink size={16}/></button>}
-        {detach && <button type="button" className="outcome-close" aria-label="在独立窗口预览成果" title="在独立窗口预览成果" disabled={busy}
+        {detach && <button type="button" className="outcome-close" aria-label="在独立窗口预览产出" title="在独立窗口预览产出" disabled={busy}
           onClick={detach}><AppWindow size={17}/></button>}
         <button type="button" className="outcome-close" aria-label={expanded ? "退出展开" : "展开预览"} title={expanded ? "退出展开" : "展开预览"}
           onClick={() => setExpanded(!expanded)}>{expanded ? <Shrink size={16}/> : <Expand size={16}/>}</button>
@@ -219,7 +219,7 @@ export function OutcomeDetail({ link, selection, allowReference, onOpenTask, det
               {targets.map((t, i) => <option key={targetKey(t)} value={targetKey(t)}>{targetLabels[i]}</option>)}
             </select></label>
             <div><small>仅写入草稿，不会发送</small><button type="button" className="btn-primary" disabled={busy || !selected} onClick={() => void reference()}>放入草稿</button></div>
-          </> : <p>本项目暂无其他可以引用成果的任务。</p>)}
+          </> : <p>本项目暂无其他可以引用产出的任务。</p>)}
         </div>}
       </footer>
     </>}

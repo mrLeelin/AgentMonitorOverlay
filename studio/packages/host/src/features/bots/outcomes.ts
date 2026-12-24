@@ -333,7 +333,7 @@ export class Outcomes {
     if (attachments.length > 10) throw conflict("图片超过单次 10 张限制，请拆分后继续。");
     const decisions = rows.filter(r => r.workspaceId === project.id && r.path === v.path && r.worktreeCwd === v.worktreeCwd && r.decision === "reject" && r.reason);
     const text = [
-      "【选用成果】" + basename(v.path) + " · " + task.title + " · " + project.name,
+      "【选用产出】" + basename(v.path) + " · " + task.title + " · " + project.name,
       "版本 " + v.id + " · " + v.at + (v.resultId ? " · 原交付 " + v.resultId : ""),
       v.view && "仅保留截图 · " + (v.view.tab || "未标明方案") + " · " + v.view.width + "×" + v.view.height + " · 滚动 " + v.view.scrollY,
       v.reason && "选用理由：" + v.reason, v.keep && "保持不变：" + v.keep,

@@ -64,7 +64,7 @@ export function TaskWorkflow({ link, task, tasks, onOpenTask, onReview, planeBot
       <strong>交付依据</strong><p data-testid="workflow-context-basis">{result.contextBasis ? `实际依据：第 ${result.contextBasis.version} 版共同需求` : "未记录共同需求版本（旧任务不推测版本）"}</p>
       <p className="dim">{view ? binding ? `当前任务要求：第 ${binding.version} 版${!view.validBinding ? "（归属待核对）" : ""}` : "当前任务未绑定共同需求" : "当前任务要求暂不可读"}</p>
       {result.contextBasis && <details><summary>版本标识</summary><p className="workflow-text">{result.contextBasis.contextId}</p></details>}
-      {mismatch && <div data-testid="workflow-context-mismatch" role="status"><strong>{result.state === "submitted" ? "依据差异待主控处理" : "依据差异记录"}</strong>{result.state === "submitted" ? <p className="side-note">成果已保留。主控需对照当前要求及有效前置结果，退回更新、明确调整要求，或在允许的差异范围说明不影响接受的原因。</p> : <p className="side-note">历史交付保留实际依据，当前任务的要求变化不改写这份记录。</p>}<details><summary>查看差异记录</summary><p className="workflow-text">{mismatch}</p></details></div>}
+      {mismatch && <div data-testid="workflow-context-mismatch" role="status"><strong>{result.state === "submitted" ? "依据差异待主控处理" : "依据差异记录"}</strong>{result.state === "submitted" ? <p className="side-note">产出已保留。主控需对照当前要求及有效前置结果，退回更新、明确调整要求，或在允许的差异范围说明不影响接受的原因。</p> : <p className="side-note">历史交付保留实际依据，当前任务的要求变化不改写这份记录。</p>}<details><summary>查看差异记录</summary><p className="workflow-text">{mismatch}</p></details></div>}
       {result.contextResolution && <p className="workflow-text">差异处理说明：{result.contextResolution.explanation}{result.contextResolution.requiredBasis ? `（对照要求第 ${result.contextResolution.requiredBasis.version} 版）` : ""}</p>}
       <details data-testid="workflow-prerequisites"><summary>前置交付依据 · {result.prerequisiteResultIds?.length ?? 0} 项</summary>{result.prerequisiteResultIds?.length ? result.prerequisiteResultIds.map((id) => { const source = workflow.results.find((r) => r.id === id); return <p className="workflow-text" key={id}>{source ? `${title(source.taskId)} · ${source.recheck?.targetResultId ? "依据已更新" : RESULT_LABEL[source.state]}` : "前置结果"}<br />{id}</p>; }) : <p className="side-note">未记录具体前置结果，不推测历史依据。</p>}</details>
     </div>
@@ -270,7 +270,7 @@ export function UserReview({ link, result, mismatch, planeBot = false, waitingFo
 
   return <div className="workflow-user-review" data-testid="workflow-user-review" data-has-hint={!!hint}>
     {waitingForBot ? <p className="side-note">机器人验收中。需要修改时，可填写原因并退回。</p> : !planeBot && <><strong>等待你审核最终交付</strong>
-    <p className="side-note">核对成果与验证记录后点击验收；需要修改请填写原因并退回。AI 不能自行通过这项审核。</p></>}
+    <p className="side-note">核对产出与验证记录后点击验收；需要修改请填写原因并退回。AI 不能自行通过这项审核。</p></>}
     <div className="workflow-review-field">
       <div className="workflow-review-label-row">
         <label htmlFor={reviewId}>验收意见或退回原因</label>

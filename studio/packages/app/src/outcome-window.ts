@@ -14,16 +14,16 @@ export function installOutcomeWindow({ url, preload, icon, testMode, mainWindow 
   }
   ipcMain.handle("amo:outcome-current", event =>
     event.sender === win?.webContents || event.sender === mainWindow.webContents ? target : null);
-  ipcMain.handle("amo:open-outcome", (event, value: OutcomeWindowTarget) => {
-    if (event.senderFrame !== event.sender.mainFrame || (event.sender !== mainWindow.webContents && event.sender !== win?.webContents)) throw new Error("无法从此窗口打开成果。");
+  ipcMain.handle("amo:open-outcome", async (event, value: OutcomeWindowTarget) => {
+    if (event.senderFrame !== event.sender.mainFrame || (event.sender !== mainWindow.webContents && event.sender !== win?.webContents)) throw new Error("无法从此窗口打开产出。");
     const valid = (id: unknown) => typeof id === "string" && !!id && id.length <= 200;
     if (!value || !valid(value.workspaceId) || !valid(value.taskId) || !valid(value.entryId) ||
       !Array.isArray(value.orderedIds) || value.orderedIds.length > 40 || !value.orderedIds.every(valid) || !value.orderedIds.includes(value.entryId))
-      throw new Error("成果选择无效。");
+      throw new Error("产出选择无效。");
     target = value;
     if (!win) {
       const child = new BrowserWindow({
-        width: 1060, height: 820, minWidth: 460, minHeight: 390, title: "成果预览", icon, titleBarStyle: "hidden",
+        width: 1060, height: 820, minWidth: 460, minHeight: 390, title: "产出预览", icon, titleBarStyle: "hidden",
         show: false, ...(testMode ? { x: -32000, y: -32000, skipTaskbar: true, focusable: false } : {}),
         webPreferences: { preload, contextIsolation: true, sandbox: true, nodeIntegration: false, backgroundThrottling: !testMode },
       });
@@ -37,7 +37,13 @@ export function installOutcomeWindow({ url, preload, icon, testMode, mainWindow 
         target = null;
         publish();
       });
-      void child.loadURL(url + "#outcome").catch(() => { if (!child.isDestroyed()) child.destroy(); });
+      try {
+        await child.loadURL(url + "#outcome");
+      } catch {
+        if (child.isDestroyed()) return;
+        child.destroy();
+        throw new Error("无法加载产出预览窗口，请重试。");
+      }
     } else if (!testMode) {
       if (win.isMinimized()) win.restore();
       win.show();
@@ -51,7 +57,7 @@ export function installOutcomeWindow({ url, preload, icon, testMode, mainWindow 
   ipcMain.handle("amo:outcome-reference", (event, req: OutcomeReferenceRequest) => {
     if (!target || event.sender !== win?.webContents || event.senderFrame !== event.sender.mainFrame ||
         req?.taskId !== target.taskId || req.workspaceId !== target.workspaceId || req.entryId !== target.entryId)
-      throw new Error("成果已切换，请重新选择。");
+      throw new Error("产出已切换，请重新选择。");
     return new Promise<void>((resolve, reject) => {
       const id = ++next;
       const timer = setTimeout(() => pending.get(id)?.("未收到工作台确认，请先检查目标草稿。"), 30000);

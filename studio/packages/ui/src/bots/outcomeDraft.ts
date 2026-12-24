@@ -19,7 +19,7 @@ const append = (before: string, reference: string) => before.includes(reference)
 const pendingKey = (workspaceId: string, taskId: string) => "outcome-task/" + workspaceId + "/" + taskId;
 
 export function appendOutcomeDraft({ workspaceId, taskId, sessionId, text, image, file, url, pin }: Reference) {
-  const resource = image ? restoreMessageDraft("【图片 1：成果快照】", [{ id: image }]) : file ? fileToken({ path: file }) : url ? urlResource(url) : undefined;
+  const resource = image ? restoreMessageDraft("【图片 1：产出快照】", [{ id: image }]) : file ? fileToken({ path: file }) : url ? urlResource(url) : undefined;
   const reference = resource ? text + "\n" + resource : text;
   const appendToDraft = (before: string) => append(before, reference);
   const key = sessionId ?? pendingKey(workspaceId, taskId);

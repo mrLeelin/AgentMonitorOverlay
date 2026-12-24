@@ -503,7 +503,7 @@ test("merged station entries keep work, history, memory and growth features reac
     const delivery = overview.getByRole("region", { name: "交付记录" });
     await expect(delivery).toContainText("验收通过 0 次");
     await expect(delivery).toContainText("退回修改 0 次");
-    await expect(btn("最近成果")).toBeVisible();
+    await expect(btn("最近产出")).toBeVisible();
     await expect(btn("复用流程")).toHaveCount(0);
     await shot("overview-cards");
 

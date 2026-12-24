@@ -62,7 +62,7 @@ export function ProjectOutcomes({ boardSessions, ...props }: Props & { boardSess
   if (!projects.some(w => w.id === props.workspaceId)) return null;
   return <>
     <button type="button" className="project-outcomes-open" aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)}>
-      <LibraryBig size={16} aria-hidden="true"/>项目成果库
+      <LibraryBig size={16} aria-hidden="true"/>项目产出库
       {boardSessions && <ProjectCount link={props.link} workspaceId={props.workspaceId} sessions={boardSessions}/>}
       <ArrowUpRight size={14} aria-hidden="true"/>
     </button>
@@ -76,8 +76,8 @@ function ProjectDialog({ link, workspaceId, workspaces, onOpenTask, close }: Pro
   const [busy, setBusy] = useState(false);
   // A separate preview can navigate back to the very same task, leaving this dialog mounted.
   useEffect(() => window.amo?.onNavigate?.(({ taskId }) => { if (taskId && !busy) close(); }), [busy, close]);
-  return <Modal portal label="项目成果库" className="outcome-library-modal" backdropClassName="outcomes-layer" onClose={close} busy={busy}>
-    <header><LibraryBig size={19} aria-hidden="true"/><strong>项目成果库</strong>
+  return <Modal portal label="项目产出库" className="outcome-library-modal" backdropClassName="outcomes-layer" onClose={close} busy={busy}>
+    <header><LibraryBig size={19} aria-hidden="true"/><strong>项目产出库</strong>
       <select aria-label="项目" className="field" value={current} disabled={busy} onChange={e => choose(e.target.value)}>
         {workspaces.map(w => <option key={w.id} value={w.id}>{w.name}</option>)}
       </select>
@@ -107,7 +107,7 @@ function normalizeFilters(value: LegacyFilters | null | undefined): Filters {
   return { text, scope: value.kind ?? "" };
 }
 function scopeTitle(scope: CategoryScope, hideCode?: boolean) {
-  if (!scope) return hideCode ? "全部成果（已隐藏代码记录）" : "全部成果";
+  if (!scope) return hideCode ? "全部产出（已隐藏代码记录）" : "全部产出";
   if (scope === "selected") return "已选用";
   const group = CATEGORY_GROUPS.find(g => g.id === scope);
   return group ? group.label + "（" + group.kinds.join(" / ") + "）" : scope;
@@ -118,8 +118,8 @@ export function TaskOutcomes({ task, ...props }: Props & { task: Task }) {
   // Returning from the preview recreates TaskPage. Keep this search in the window, scoped to the original task.
   const [filters, remember] = useDraftAnchor<LegacyFilters>("outcome/filters/" + task.workspaceId + "/" + task.id);
   const current = normalizeFilters(filters);
-  return <section aria-label="任务成果" className="task-outcomes">
-    <header><strong>任务成果</strong><ProjectOutcomes {...props}/></header>
+  return <section aria-label="任务产出" className="task-outcomes">
+    <header><strong>任务产出</strong><ProjectOutcomes {...props}/></header>
     {save && <SaveConclusion link={props.link} taskId={task.id} workspaceId={props.workspaceId} close={() => setSave(false)}/>}
     <Library key={task.id} link={props.link} workspaceId={task.workspaceId} taskId={task.id} onOpenTask={props.onOpenTask}
       taskFilters={current} remember={value => remember(value.text || value.scope || value.hideCode ? value : null)}
@@ -145,7 +145,7 @@ function SaveConclusion({ link, taskId, workspaceId, close }: Pick<Props, "link"
     setBusy(true); setError("");
     try {
       await call(link, "POST /api/outcomes/library/conclusion", {}, { workspaceId, taskId, title, text });
-      showToast({ text: "已保存到任务成果" });
+      showToast({ text: "已保存到任务产出" });
       close();
     } catch (err) { setError(errorText(err)); }
     finally { setBusy(false); }
@@ -156,7 +156,7 @@ function SaveConclusion({ link, taskId, workspaceId, close }: Pick<Props, "link"
     {error && <small role="alert">{error}</small>}
     <div className="outcome-library-actions">
       <button type="button" className="btn-ghost small" onClick={close} disabled={busy}>取消</button>
-      <button type="submit" className="btn-primary small" disabled={busy || !title.trim() || !text.trim()}>保存到成果</button>
+      <button type="submit" className="btn-primary small" disabled={busy || !title.trim() || !text.trim()}>保存到产出</button>
     </div>
   </form>;
 }
@@ -220,7 +220,7 @@ function Library({ link, workspaceId, taskId, onOpenTask, allowReference = true,
     if (separate && window.amo?.openOutcome && page) {
       const selection: OutcomeWindowTarget = { workspaceId, taskId: row.taskId, entryId: row.id,
         orderedIds: page.entries.filter(x => x.taskId === row.taskId).map(x => x.id) };
-      void window.amo.openOutcome(selection).catch(e => { showToast({ text: errorText(e), error: true }); setEntry(row); });
+      void window.amo.openOutcome(selection).catch(e => showToast({ text: errorText(e), error: true }));
     } else setEntry({ taskId: row.taskId, id: row.id });
   }
   const filtered = !!(text || scope || (hideCode && !taskId));
@@ -236,10 +236,10 @@ function Library({ link, workspaceId, taskId, onOpenTask, allowReference = true,
     previous={index > 0 ? () => open(page!.entries[index - 1]!) : undefined}
     next={page && index >= 0 && index + 1 < page.entries.length ? () => open(page.entries[index + 1]!) : undefined}/>;
   return <>
-    {showSideNav && <nav className="outcome-cat-nav" aria-label="成果类型导航" inert={busy}>
+    {showSideNav && <nav className="outcome-cat-nav" aria-label="产出类型导航" inert={busy}>
       <button type="button" className="outcome-cat-item" aria-pressed={scope === ""} onClick={() => pickScope("")}>
         <span className="outcome-cat-dot" aria-hidden="true"><Layers size={14}/></span>
-        <span className="outcome-cat-name">全部成果</span>
+        <span className="outcome-cat-name">全部产出</span>
         {allCount !== undefined && <span className="outcome-cat-cnt">{allCount}</span>}
       </button>
       <button type="button" className={"outcome-cat-item" + (counts && !counts.selected ? " zero" : "")} aria-pressed={scope === "selected"} onClick={() => pickScope("selected")}>
@@ -251,7 +251,7 @@ function Library({ link, workspaceId, taskId, onOpenTask, allowReference = true,
         const gCount = counts ? g.kinds.reduce((sum, k) => sum + counts.byKind[k], 0) : undefined;
         return <div key={g.id} className="outcome-cat-section">
           <button type="button" className={"outcome-cat-group" + (gCount === 0 ? " zero" : "")} aria-pressed={scope === g.id}
-            title={"查看「" + g.label + "」分组全部成果"} onClick={() => pickScope(g.id)}>
+            title={"查看「" + g.label + "」分组全部产出"} onClick={() => pickScope(g.id)}>
             <span>{g.label}</span>
             {gCount !== undefined && <span className="outcome-cat-cnt">{gCount}</span>}
           </button>
@@ -266,7 +266,7 @@ function Library({ link, workspaceId, taskId, onOpenTask, allowReference = true,
         </div>;
       })}
       <div className="outcome-cat-footer">
-        <label className="outcome-noise-toggle" title="仅在「全部成果」下生效，避免高频代码记录刷屏">
+        <label className="outcome-noise-toggle" title="仅在「全部产出」下生效，避免高频代码记录刷屏">
           <input type="checkbox" checked={!!hideCode} onChange={e => { setFilters({ text, scope, hideCode: e.target.checked }); changePage(0); }}/>
           <span>全部中隐藏代码记录</span>
         </label>
@@ -274,10 +274,10 @@ function Library({ link, workspaceId, taskId, onOpenTask, allowReference = true,
     </nav>}
     <div className="outcome-index" inert={busy}>
       <div className="outcome-library-filters">
-        <label><Search size={15} aria-hidden="true"/><input type="search" aria-label="搜索成果" className="field" placeholder={taskId ? "搜索成果" : "搜索成果或来源任务"} maxLength={200} value={text}
+        <label><Search size={15} aria-hidden="true"/><input type="search" aria-label="搜索产出" className="field" placeholder={taskId ? "搜索产出" : "搜索产出或来源任务"} maxLength={200} value={text}
           onChange={e => { setFilters({ text: e.target.value, scope, hideCode }); changePage(0); }}/></label>
       </div>
-      {!showSideNav && <div className="outcome-kind-chips" role="group" aria-label="成果类型">
+      {!showSideNav && <div className="outcome-kind-chips" role="group" aria-label="产出类型">
         <button type="button" className="outcome-kind-chip" aria-pressed={scope === ""} onClick={() => pickScope("")}>
           全部{counts !== undefined && <span>{counts.all}</span>}
         </button>
@@ -293,8 +293,8 @@ function Library({ link, workspaceId, taskId, onOpenTask, allowReference = true,
         <span>{scopeTitle(scope, hideCode)}{page ? " · " + page.total + " 项" : ""}</span>
         <button type="button" onClick={() => { setFilters({ text, scope: "", hideCode: false }); changePage(0); }}>清除</button>
       </div>}
-      <div ref={list} className="outcome-library-list" aria-label={taskId ? "本任务成果列表" : "项目成果列表"}>
-        {error ? <p role="alert">{error}</p> : !page ? <p role="status">正在加载成果…</p> :
+      <div ref={list} className="outcome-library-list" aria-label={taskId ? "本任务产出列表" : "项目产出列表"}>
+        {error ? <p role="alert">{error}</p> : !page ? <p role="status">正在加载产出…</p> :
           page.entries.length ? page.entries.map((item, i) => {
             const day = days[i]!, version = item.version.split(" · ")[0];
             const decision = version === "已选用" || version === "已否决";
@@ -302,7 +302,7 @@ function Library({ link, workspaceId, taskId, onOpenTask, allowReference = true,
             return <article key={item.taskId + "/" + item.id}>
               {(!i || days[i - 1] !== day) && <div className="outcome-day">{day}{page.total === days.length && <span>· {dayCounts.get(day)}</span>}</div>}
               <button type="button" className="outcome-library-row" aria-current={selected || undefined} onClick={() => open(item)}
-                title={[item.title, item.path, item.version, timestamp(item.at)].filter(Boolean).join("\n")}>
+                title={[item.title, item.path, item.version, timestamp(item.at), taskId && window.amo?.openOutcome && "在独立窗口预览产出"].filter(Boolean).join("\n")}>
                 <OutcomeIcon item={item} link={link} workspaceId={workspaceId}/>
                 <span className="outcome-summary"><b>{item.title}</b>
                   <span>{!taskId && decision && <span data-version={version}>{version} </span>}{item.kind}
@@ -313,13 +313,13 @@ function Library({ link, workspaceId, taskId, onOpenTask, allowReference = true,
               </button>
             </article>;
           }) : <div className="outcome-empty">
-            <Inbox size={28} strokeWidth={1.5} aria-hidden="true"/><b>{filtered ? "未找到匹配的成果" : "还没有成果"}</b>
+            <Inbox size={28} strokeWidth={1.5} aria-hidden="true"/><b>{filtered ? "未找到匹配的产出" : "还没有产出"}</b>
             {filtered ? <button className="link-btn primary" onClick={() => { setFilters(noFilters); changePage(0); }}>清除筛选</button>
-              : <span>{taskId ? "可以先保存一条结论，或在这里查看会话产出的文件。" : "项目中的任务有了成果，就会显示在这里。"}</span>}
+              : <span>{taskId ? "可以先保存一条结论，或在这里查看会话产出的文件。" : "项目中的任务有了产出，就会显示在这里。"}</span>}
           </div>}
       </div>
       <div className="outcome-library-actions">
-        {page && (offset > 0 || page.total > page.entries.length) ? <nav aria-label="成果分页">
+        {page && (offset > 0 || page.total > page.entries.length) ? <nav aria-label="产出分页">
           <button type="button" className="btn-ghost small" disabled={!offset} onClick={() => changePage(Math.max(0, offset - 40))}>上一页</button>
           <small>{Math.floor(offset / 40) + 1} / {Math.max(1, Math.ceil(page.total / 40))}</small>
           <button type="button" className="btn-ghost small" disabled={offset + page.entries.length >= page.total} onClick={() => changePage(offset + 40)}>下一页</button>
@@ -327,7 +327,7 @@ function Library({ link, workspaceId, taskId, onOpenTask, allowReference = true,
         {saveAction}
       </div>
     </div>
-    {taskId ? detail && <Modal portal label="成果预览" className="outcome-fallback" backdropClassName="outcomes-layer" onClose={() => setEntry(undefined)}>{detail}</Modal> :
-      detail ?? (!compact && <div className="outcome-empty"><LibraryBig size={30} strokeWidth={1.5} aria-hidden="true"/>{page ? "暂无可预览的成果" : error ? "无法加载预览" : "正在加载预览…"}</div>)}
+    {taskId ? detail && <Modal portal label="产出预览" className="outcome-fallback" backdropClassName="outcomes-layer" onClose={() => setEntry(undefined)}>{detail}</Modal> :
+      detail ?? (!compact && <div className="outcome-empty"><LibraryBig size={30} strokeWidth={1.5} aria-hidden="true"/>{page ? "暂无可预览的产出" : error ? "无法加载预览" : "正在加载预览…"}</div>)}
   </>;
 }

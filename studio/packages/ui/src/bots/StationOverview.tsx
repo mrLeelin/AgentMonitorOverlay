@@ -168,7 +168,7 @@ export function StationOverview(props: StationProps & { embedded: boolean; share
               const canReview = context.online !== false && card.status === "等你验收" && tasks.some(t => t.id === card.taskId &&
                 !t.remote && !t.archivedAt && !t.managerTaskId && (t.lead || independentBotReview(t)));
               const action = canReview ? "查看并验收" :
-                group === "最近结束" ? "查看成果" : card.activity === "waiting" ? "查看等待原因" : "打开";
+                group === "最近结束" ? "查看产出" : card.activity === "waiting" ? "查看等待原因" : "打开";
               return <div className="station-work-row" key={card.taskId}>
                 <button type="button" onClick={() => onTask(card.taskId)} className="link-btn" aria-label={card.title}>{card.title}</button>
                 <small>{card.project} · {card.owner && <BotAvatar name={card.owner} avatar={props.bots.find(b => b.id === card.ownerId)?.avatar} size={18}/>} {card.owner ?? "未指定负责人"} · {card.status}</small>

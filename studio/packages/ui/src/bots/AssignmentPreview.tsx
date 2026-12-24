@@ -266,7 +266,7 @@ export function AssignmentPreview(props: Props) {
     <header><strong>{busy ? "正在交办" : count ? "交办结果" : "交办预览"}</strong><span>{props.confirmHere ?
       unconfirmed ? "已有关联任务，尚未确认送达。可在原任务核对，关闭后保留草稿。" : count ? "已送达，可打开原任务查看进度。" :
       !projects.length ? "没有可交办的项目，请先调整机器人的工作范围。" : "确认后由机器人负责并开工。同名任务可追加要求。" :
-      "每位机器人独立建卡、提交成果，也可追加到已有任务。"}</span></header>
+      "每位机器人独立建卡、提交产出，也可追加到已有任务。"}</span></header>
     <div className="assignment-destination">
       <label>专题<select className="field" disabled={locked} value={topicId} onChange={e => {
         const id = e.target.value, selected = topics.find(t => t.id === id);

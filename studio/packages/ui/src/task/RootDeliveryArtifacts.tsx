@@ -28,7 +28,7 @@ export function RootDeliveryArtifacts({ link, result }: { link: HostLink; result
     setPreviewError("");
     try {
       const value = await call(link, "POST /api/outcomes/preview", {}, { taskId: result.taskId, path, versionId });
-      if (value.version.resultId !== result.id || value.version.id !== versionId) throw new Error("交付成果的版本已变化，请重新读取。");
+      if (value.version.resultId !== result.id || value.version.id !== versionId) throw new Error("交付产出的版本已变化，请重新读取。");
       setPreview(value);
     } catch (err) {
       setPreviewError(err instanceof Error ? err.message : String(err));
@@ -38,15 +38,15 @@ export function RootDeliveryArtifacts({ link, result }: { link: HostLink; result
   }
 
   return <div>
-    {listError && <p className="side-note" role="alert">成果读取失败 · {listError} <button type="button" className="link-btn" onClick={reload}>重新读取</button></p>}
-    {previewError && <p className="side-note" role="alert">成果打开失败 · {previewError}</p>}
-    {versions.length > 0 && <div className="root-review-artifacts" aria-label="交付成果">
+    {listError && <p className="side-note" role="alert">产出读取失败 · {listError} <button type="button" className="link-btn" onClick={reload}>重新读取</button></p>}
+    {previewError && <p className="side-note" role="alert">产出打开失败 · {previewError}</p>}
+    {versions.length > 0 && <div className="root-review-artifacts" aria-label="交付产出">
       {versions.map(({ path, version }) => <button type="button" className="btn-ghost small" key={version.id} title={path} disabled={!!loading}
         onClick={() => void open(path, version.id)}>{loading === version.id ? "正在打开…" : path.split(/[\\/]/).at(-1)}</button>)}
     </div>}
-    {preview && <Modal portal label="交付成果" className="root-review-artifact-modal" backdropClassName="root-review-artifact-backdrop" onClose={() => setPreview(undefined)}>
+    {preview && <Modal portal label="交付产出" className="root-review-artifact-modal" backdropClassName="root-review-artifact-backdrop" onClose={() => setPreview(undefined)}>
       <h3 className="modal-title">{preview.source.path.split(/[\\/]/).at(-1)}</h3>
-      {preview.image ? <img src={attachmentUrl(link, preview.image)} alt="交付成果" />
+      {preview.image ? <img src={attachmentUrl(link, preview.image)} alt="交付产出" />
         : preview.version.kind === "html" ? <iframe sandbox="allow-scripts" title="交付 HTML" srcDoc={frameDoc(SNAPSHOT_CSP + (preview.text ?? ""))} />
           : <Markdown source={preview.text ?? ""} />}
       <button type="button" className="btn-ghost small" onClick={() => setPreview(undefined)}>关闭</button>

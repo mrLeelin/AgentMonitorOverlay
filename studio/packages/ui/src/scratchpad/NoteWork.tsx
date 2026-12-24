@@ -85,7 +85,7 @@ export function NoteWork({ link, page, area, images }: { link: HostLink; page: n
         {error && <p role="alert">{error}</p>}
         {!d ? <><p>仅使用已选文字和勾选的图片。</p>
           <div className="nw-modes">
-            <button className="btn-ghost" onClick={() => void draft("new")}><b>交给机器人</b><small>独立建卡，机器人立即开工并提交成果</small></button>
+            <button className="btn-ghost" onClick={() => void draft("new")}><b>交给机器人</b><small>独立建卡，机器人立即开工并提交产出</small></button>
             <button className="btn-ghost" onClick={() => void draft("task")}><b>新建普通任务</b><small>存入待办，稍后在 Studio 选择模型启动</small></button>
             <button className="btn-ghost" onClick={() => void draft("bind")}><b>绑定已有任务</b><small>只关联原卡，不发送选区</small></button>
           </div></> :
@@ -134,7 +134,7 @@ export function NoteWork({ link, page, area, images }: { link: HostLink; page: n
             <details><summary>原选区 · 第 {r.start+1} 字</summary><pre>{r.text}</pre>
               {r.additions?.map((item,i) => <pre key={i}>追加 {i+1} · 第 {item.start+1} 字{"\n"}{item.text}</pre>)}</details>
             <button className="btn-ghost" disabled={!t} onClick={() => void run(async () => { await work("open", { taskId: r.taskId, scope: r.scope }); })}>打开任务</button>
-            <button className="btn-ghost" disabled={!t} onClick={() => void run(async () => { read((await work("result", { taskId: r.taskId, scope: r.scope })).summary ?? ""); })}>打开成果</button>
+            <button className="btn-ghost" disabled={!t} onClick={() => void run(async () => { read((await work("result", { taskId: r.taskId, scope: r.scope })).summary ?? ""); })}>打开产出</button>
             {t && t.botId && !d && <button className="btn-ghost" onClick={() => void draft("append",r)}>追加当前选区</button>}
             <button className="btn-ghost" onClick={() => void run(async () => { await save({ ...state, refs: state.refs.filter(x => x !== r) }); })}>解除绑定 · 保留任务</button>
           </section>;
