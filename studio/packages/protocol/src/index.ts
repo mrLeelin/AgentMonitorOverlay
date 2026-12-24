@@ -15,6 +15,7 @@ export * from "./session-tree.js";
 export * from "./api.js";
 export * from "./studio-modules.js";
 export * from "./internal-plugins.js";
+export * from "./external-plugins.js";
 export * from "./resource-queue.js";
 export * from "./topic-memory.js";
 export * from "./worktrees.js";

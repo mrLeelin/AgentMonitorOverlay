@@ -83,6 +83,7 @@ it.each(["none", "unity", "teamPlatform", "unity,teamPlatform"])("checks the Stu
     if (included) add(dir + "dist/" + file, "export {}");
   }
   for (const file of ["catalog", "manager", "process", "runner"]) add(dir + "dist/plugins/" + file + ".js", "export {}");
+  for (const file of ["runner", "manager", "sandbox", "package", "records"]) add(dir + "dist/plugins/external/" + file + ".js", "export {}");
   expect(checkPackage(root).unexpected).toEqual([]);
   const entry = dir + "dist/modules/unity.js";
   if (selection.unity) rmSync(join(root, "resources/app", entry));
@@ -128,6 +129,8 @@ it("requires the process runner and exactly the local plugin payloads before pac
   add(dir + "dist/plugins/runner.js", "export {}");
   expect(() => checkPackage(root)).toThrow(/packages\/usage\.js/);
   add(dir + "dist/plugins/packages/usage.js", "export {}");
+  expect(() => checkPackage(root)).toThrow(/external\/runner\.js/);
+  for (const file of ["runner", "manager", "sandbox", "package", "records"]) add(dir + "dist/plugins/external/" + file + ".js", "export {}");
   expect(checkPackage(root).unexpected).toEqual([]);
   add(dir + "dist/plugins/packages/unknown.js", "export {}");
   expect(() => checkPackage(root)).toThrow(/未登记/);

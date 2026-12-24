@@ -14,6 +14,7 @@ export function ConfirmDialog({
   onCancel,
   onConfirm,
   testId,
+  actionTestId,
 }: {
   title: string;
   children: ReactNode;
@@ -23,6 +24,7 @@ export function ConfirmDialog({
   onCancel(): void;
   onConfirm(): void;
   testId?: string;
+  actionTestId?: string;
 }) {
   const cancel = useRef<HTMLButtonElement>(null);
   useEffect(() => cancel.current?.focus(), []);
@@ -36,7 +38,7 @@ export function ConfirmDialog({
         <button ref={cancel} type="button" className="btn-ghost small" onClick={onCancel} disabled={busy}>
           取消
         </button>
-        <button type="button" className={danger ? "btn-danger small" : "btn-primary small"} onClick={onConfirm} disabled={busy} data-testid="confirm-action">
+        <button type="button" className={danger ? "btn-danger small" : "btn-primary small"} onClick={onConfirm} disabled={busy} data-testid={actionTestId ?? "confirm-action"}>
           {action}
         </button>
       </div>

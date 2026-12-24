@@ -27,6 +27,7 @@ import { BOTS_ENABLED_KEY, CONFIRM_BOT_HOME_RESET_KEY, botsEnabled } from "../bo
 /** Studio settings, 常用预设, model credentials, model choices and subscription usage. */
 export class ConfigFeature extends Feature<"claudeAccounts" | "scratchpad" | "channels"> {
   internalPlugins?: () => StudioSettings["internalPlugins"];
+  externalPlugins?: () => StudioSettings["externalPlugins"];
   /** Explicit user action only: discard idle Codex servers so their next start reads the saved network choice. */
   async applyNetwork(): Promise<{ ok: boolean }> {
     const ids = this.profiles.filter((p) => p.runtime === "codex").map((p) => p.id);
@@ -56,6 +57,7 @@ export class ConfigFeature extends Feature<"claudeAccounts" | "scratchpad" | "ch
       disabledFeatures: this.disabledFeatures(),
       modules: this.host.modules,
       internalPlugins: this.internalPlugins?.(),
+      externalPlugins: this.externalPlugins?.(),
       teamTasksEnabled: this.host.teamTasksEnabled(),
       ...(this.host.hasTeamPlatform ? { planeWorktreeRetentionDays: planeWorktreeRetentionDays(this.store) } : {}),
       ...(this.host.modules.unity ? { unityFrameRetentionDays: unityFrameRetentionDays(this.store) } : {}),

@@ -7,6 +7,13 @@ import { HostError } from "../../core/shared.js";
 export function configRoutes(service: HostService): Route[] {
   return [
     route("GET /api/settings", () => service.config.settings()),
+    route("POST /api/external-plugins/preview", ({ body }) => service.externalPlugins.preview(body)),
+    route("PUT /api/external-plugins/:id", async ({ params, body }) => {
+      await service.externalPlugins.change(params.id!, body);
+      return service.config.settings();
+    }),
+    route("POST /api/external-plugins/:id/invoke", ({ params, body }) => service.externalPlugins.invoke(params.id!, body)),
+    route("POST /api/external-plugins/:id/confirm", ({ params, body }) => service.externalPlugins.confirm(params.id!, body)),
     route("PUT /api/internal-plugins/:id", async ({ params, body }) => {
       await service.internalPlugins.change(params.id, body);
       return service.config.settings();

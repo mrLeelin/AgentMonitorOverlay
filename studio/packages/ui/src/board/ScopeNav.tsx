@@ -1,4 +1,5 @@
 import { useState, type DragEvent, type MouseEvent, type ReactNode } from "react";
+import { UserRoundCheck } from "lucide-react";
 import { projectWorkspaces, type ModelProfile, type Session, type Task, type Topic, type Workspace } from "@amo-studio/protocol";
 import { call, HostApiError, type HostLink } from "../host/client.js";
 import { togglePin, usePins, type PinKind } from "../lib/pins.js";
@@ -21,6 +22,7 @@ import { EditTopicDialog } from "./EditTopicDialog.js";
 import { useDragWidth, useNavWidthVar } from "../lib/dragWidth.js";
 import { FoldIcon } from "../task/SessionTree.js";
 import { useSettings } from "../settings/useSettings.js";
+import { PluginSidebar } from "../external/PluginSidebar.js";
 import { useStoredIds } from "../lib/storedIds.js";
 import { needsPerson } from "../lib/status.js";
 import { fromProjectGroups, fromTopicGroups, groupEntries, groupOwners, joinGroup, moveGroup, toProjectGroups, toTopicGroups, type NavGroup } from "./navGroups.js";
@@ -433,7 +435,7 @@ export function ScopeNav({ link, workspaces, topics, tasks, sessions = [], profi
   const teamButton = teamBoard && (
     <button type="button" className={collapsed ? "nav-rail-btn" : "nav-row nav-shortcut wb-nav-team"} aria-label="团队任务" aria-pressed={teamBoard.open}
       title={teamBoard.open ? "返回本地任务" : "团队任务"} onClick={teamBoard.toggle}>
-      <BoardGlyph />{!collapsed && <span className="name">团队任务</span>}
+      <UserRoundCheck aria-hidden="true" />{!collapsed && <span className="name">团队任务</span>}
     </button>
   );
 
@@ -709,6 +711,10 @@ export function ScopeNav({ link, workspaces, topics, tasks, sessions = [], profi
           )}
         </section>
         ))}
+        {live && !!settings?.externalPlugins?.length && <PluginSidebar
+          key={scope.kind === "all" ? "all" : scope.kind + "/" + scope.id}
+          link={link} plugins={settings.externalPlugins} workspaces={projects} workspaceId={scope.kind === "workspace" ? scope.id : undefined}
+        />}
       </div>
 
       <UsageFooter link={link} live={live} sessions={sessions} />

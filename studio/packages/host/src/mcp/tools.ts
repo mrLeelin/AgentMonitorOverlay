@@ -14,6 +14,7 @@ import { isBotTask } from "../features/botdata/data.js";
 import { isolatedOrderOwner } from "../store/work-order-identity.js";
 import { isLocalLeadSession } from "../core/bot-lead-access.js";
 import { isManagedPeer } from "../store/task-execution-permission.js";
+import { externalTools } from "./external-tools.js";
 
 // The AMO MCP tools, defined once: the Host serves them over HTTP at /mcp (Codex sessions), and Claude sessions get the
 // same tools in-process through the SDK, so no token has to reach the Claude CLI.
@@ -56,6 +57,7 @@ export function amoToolsFor(service: HostService, caller: McpCaller | null, botO
     .filter((t) => t.name === "bot_collaborate" || botConversationTool(t.name) === bot || !!session?.botLeadTerm && isBotPeerTool(t.name))
     // The turn checklist also belongs to Bot conversations, independent of the task-management tools.
     .concat(off.has("sessions") ? [] : [...planTools(service, caller, discovery === "plan"), reviewTool(service, caller)])
+    .concat(caller && !bot && !peer && !worker && !leadTask && !lead ? externalTools(service, caller.sessionId) : [])
     .filter((t) => (!peer || t.readOnly) && !(worker && !leadTask && t.name === "task_message"))
     .filter((t) => t.readOnly || (leadTask ? lead && leadMayUse(t) && t.name !== "task_set_lead" : !lead || leadMayUse(t)))
     // These tools check the local scope themselves, without disclosing a remote copy's metadata.

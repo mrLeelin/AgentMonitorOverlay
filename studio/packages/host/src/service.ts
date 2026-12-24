@@ -56,6 +56,7 @@ import { sessionWorktreeInstructions } from "./features/checkout/registry.js";
 import { SESSION_WORKTREE_SWITCH_PREFIX } from "./store/kv-keys.js";
 import { StatsFeature } from "./features/stats/service.js";
 import { InternalPluginManager } from "./plugins/manager.js";
+import { ExternalPluginManager } from "./plugins/external/manager.js";
 import { bindPluginManager } from "./plugins/ports.js";
 import { ChannelsFeature } from "./features/channels/service.js";
 import { MaintenanceFeature } from "./features/maintenance/service.js";
@@ -155,9 +156,10 @@ export class HostService extends EventEmitter<HostServiceEvents> {
     return selected.unity === unity && selected.teamPlatform === teamPlatform ? selected : Object.freeze({ ...selected, unity, teamPlatform });
   }
   readonly internalPlugins: InternalPluginManager;
+  readonly externalPlugins: ExternalPluginManager;
   private readonly hooks: readonly ModuleHooks[];
   readonly retention: RetentionSchedule;
-  get modulesBusy() { return this.hooks.some(module => module.keepsHostAlive?.()); }
+  get modulesBusy() { return this.externalPlugins.busy || this.hooks.some(module => module.keepsHostAlive?.()); }
   get hasTeamPlatform() { return this.integrations.hasTeamPlatform; }
   get gorilla(): GorillaFeature { return this.integrations.gorilla; }
   get teamTasks(): TeamTasksFeature { return this.integrations.teamTasks; }
@@ -240,6 +242,19 @@ export class HostService extends EventEmitter<HostServiceEvents> {
     this.lifecycle.onStop(() => this.retention.stop());
     this.config.internalPlugins = () => this.internalPlugins.list();
     this.lifecycle.onStop(() => this.internalPlugins.stop());
+    this.externalPlugins = new ExternalPluginManager({
+      store,
+      changed: () => { if (!this.stopping) this.publish({ type: "settings.updated", settings: this.config.settings() }); },
+      signal: event => { if (!this.stopping) this.publish(event); },
+      createTodo: async (workspaceId, title) => (await this.tasks.createTask({ workspaceId, title, column: "todo" })).task.id,
+    });
+    this.config.externalPlugins = () => this.externalPlugins.list();
+    const dispatchPluginEvent = (event: HostEvent) => this.externalPlugins.onEvent(event);
+    this.on("event", dispatchPluginEvent);
+    this.lifecycle.onStop(() => {
+      this.off("event", dispatchPluginEvent);
+      return this.externalPlugins.stop();
+    });
     this.wireTaskWorkflow(router);
     router.checkLeadStart = (input) => {
       this.assertPlatformAvailable(input.taskId, input.chatSessionId ?? input.reopenSessionId);

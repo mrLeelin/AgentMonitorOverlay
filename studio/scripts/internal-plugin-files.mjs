@@ -20,4 +20,10 @@ export function checkInternalPluginFiles(hostDist, modules) {
   }
   const actual = readdirSync(join(entry, "packages")).filter(name => name.endsWith(".js")).sort();
   if (actual.join() !== packages.join()) throw new Error("程序包内有未登记的内部插件");
+  // The Wasm runner is a fork target and would be invisible to the JS import walk.
+  for (const name of ["runner", "sandbox", "manager", "package", "records"]) {
+    const file = join(entry, "external", name + ".js");
+    const info = lstatSync(file, { throwIfNoEntry: false });
+    if (!info?.isFile() || !info.size) throw new Error("缺少外部插件运行组件 plugins/external/" + name + ".js");
+  }
 }

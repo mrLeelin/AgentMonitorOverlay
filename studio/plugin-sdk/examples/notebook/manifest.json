@@ -1,0 +1,39 @@
+{
+  "id": "example.notebook",
+  "name": "随手本",
+  "description": "保存最近一条笔记，在侧栏和工具中读取。",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "entry": "main.js",
+  "permissions": [
+    "storage",
+    "tools"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "id": "save",
+        "label": "保存笔记",
+        "description": "用输入的文字替换上一条笔记。"
+      }
+    ],
+    "tools": [
+      {
+        "id": "read",
+        "label": "读取笔记",
+        "description": "读取当前笔记和保存次数。"
+      }
+    ],
+    "events": [],
+    "settings": [
+      {
+        "id": "heading",
+        "label": "笔记标题",
+        "default": "我的笔记"
+      }
+    ],
+    "sidebar": {
+      "label": "随手本"
+    }
+  }
+}

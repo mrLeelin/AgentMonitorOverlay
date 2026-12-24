@@ -1,0 +1,36 @@
+{
+  "id": "example.tasks",
+  "name": "任务助手",
+  "description": "查看任务摘要，提议创建任务，并在任务变化时提醒。",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "entry": "main.js",
+  "permissions": [
+    "tasks.read",
+    "tasks.create",
+    "notifications.send",
+    "events"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "id": "list",
+        "label": "查看任务",
+        "description": "显示工作区任务摘要。"
+      },
+      {
+        "id": "propose",
+        "label": "提议创建任务",
+        "description": "输入任务标题，确认后才创建。"
+      }
+    ],
+    "tools": [],
+    "events": [
+      "tasks.changed"
+    ],
+    "settings": [],
+    "sidebar": {
+      "label": "任务助手"
+    }
+  }
+}

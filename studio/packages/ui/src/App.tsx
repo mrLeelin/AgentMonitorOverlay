@@ -9,6 +9,7 @@ import { useSessionNotifications } from "./lib/sessionNotify.js";
 import { useSettingsWindow } from "./settings/useSettingsWindow.js";
 import type { Scope } from "./board/Board.js";
 import { ScopeNav } from "./board/ScopeNav.js";
+import { usePluginNotifications } from "./external/PluginSidebar.js";
 import { canvasTopicFor } from "./canvas/topic.js";
 import { canvasBridgeView, leadCanvasView } from "./bots/lead-navigation.js";
 import { BotActivityProvider } from "./bots/BotActivity.js";
@@ -88,6 +89,7 @@ export function App() {
   const remote = !!computers.selected;
   const paired = computers.peers.length > 0;
   const settings = useSettings(host.kind === "ready" ? host.link : NO_LINK);
+  usePluginNotifications(!remote ? draftHost : null);
   const views = visibleViews(VIEWS, settings);
   const teamTasksEnabled = viewAvailable(views, "team");
   const botsEnabled = viewAvailable(views, "bots");

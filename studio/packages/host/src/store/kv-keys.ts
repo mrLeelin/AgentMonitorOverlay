@@ -18,6 +18,7 @@ export const SESSION_WORKTREE_SWITCH_PREFIX = "sessions.worktree-switch:";
 export const SESSION_GIT_BASE_PREFIX = "sessions.git-base:";
 
 export const KV_KEYS: readonly KvKey[] = [
+  { key: "external.plugin:", scope: "module", owner: "plugins/external/manager.ts", what: "外部插件本机安装、授权、设置、工作区数据和上一版快照" },
   { key: "internal.plugin:", scope: "module", owner: "plugins/manager.ts", what: "内部插件的本地安装、授权和偏好，卸载标记避免下次启动时自动恢复" },
   { key: "module.state:", scope: "module", owner: "store/module-state.ts", what: "内置模块独有的设置和数据版本，停用和裁剪保留" },
   { key: "settings:execution-plan-mode", scope: "global", owner: "core/plan-guidance.ts", what: "所有模型的执行清单策略（不使用、智能规划、强制规划）" },

@@ -20,9 +20,11 @@
     "@amo-studio/protocol": "0.0.0",
     "@anthropic-ai/claude-agent-sdk": "0.3.304",
     "@anthropic-ai/sdk": "0.133.0",
+    "@jitl/quickjs-singlefile-cjs-release-sync": "0.32.0",
     "@modelcontextprotocol/sdk": "1.32.1",
     "@types/ws": "8.18.2",
     "diff": "^9.0.0",
+    "quickjs-emscripten-core": "0.32.0",
     "selfsigned": "^5.5.0",
     "ws": "8.21.3",
     "zod": "4.6.6"

@@ -22,6 +22,7 @@
     "diagram:host": "tsc -b && node scripts/host-diagram.mjs",
     "build": "tsc -b && npm run build -w @amo-studio/ui",
     "verify": "npm run typecheck && npm run test && npm run build",
+    "verify:external-plugins": "tsc -b packages/host packages/testkit && node --test --test-isolation=none --test-concurrency=1 plugin-sdk/pack.test.mjs && vitest run --maxWorkers=1 packages/host/src/external-plugins.test.ts packages/host/src/plugins/external/ packages/ui/src/external/ && node e2e/verify-external-plugins.mjs",
     "verify:modules": "npm run build && node scripts/verify-host-modules.mjs && node e2e/verify-module-extension.mjs && node e2e/verify-plugin-shutdown.mjs && node scripts/host-diagram.mjs",
     "test:codex-mock": "tsc -b && node packages/testkit/scripts/verify-mock-codex.mjs",
     "host": "tsc -b && node packages/host/dist/bin.js",
