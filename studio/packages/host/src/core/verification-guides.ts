@@ -7,6 +7,7 @@ export interface VerificationGuide {
   applies(store: Store, sessionId: Id): boolean;
   preview(path: string, task: Task): boolean;
   legacyReceipts?: boolean;
+  discovery?: Pick<VerificationGuide, "applies" | "text" | "version">;
   worktreeProject?(path: string, task?: Task): boolean;
 }
 
@@ -24,8 +25,14 @@ export function worktreeGuide(store: Store) {
 }
 
 export function verificationGuides(store: Store, sessionId: Id | null, preview?: { path: string; task: Task }) {
-  return [...(guides.get(store) ?? [])].filter(([, guide]) =>
-    sessionId ? guide.applies(store, sessionId) : !!preview && guide.preview(preview.path, preview.task));
+  const result: [string, VerificationGuide][] = [];
+  for (const [key, guide] of guides.get(store) ?? []) {
+    if (sessionId ? guide.applies(store, sessionId) : !!preview && guide.preview(preview.path, preview.task))
+      result.push([key, guide]);
+    else if (sessionId && guide.discovery?.applies(store, sessionId))
+      result.push([key + ".discovery", { ...guide.discovery, preview: guide.preview }]);
+  }
+  return result;
 }
 
 export function guideStamp(store: Store, sessionId: Id | null) {

@@ -35,6 +35,7 @@
       { "label": "本地编辑器工程定位", "path": "studio/packages/host/src/features/unityproject/unity-project.ts", "anchor": "export function unityRoots(" },
       { "label": "冻结交付的独立目录判定", "path": "studio/packages/host/src/features/unityproject/unity-layout.ts", "anchor": "export function independentChanges(" },
       { "label": "原项目 Unity 适配器", "path": "studio/packages/host/src/features/unity/editmode/unity-editor-slot.ts", "anchor": "export class UnityEditorSlots" },
+      { "label": "编辑器排队与跨工程资源冲突", "path": "studio/packages/host/src/features/unity/editmode/editor-resources.ts", "anchor": "export function editorConflicts" },
       { "label": "现有实例的 EditMode 测试脚本", "path": "studio/packages/host/src/features/unity/editmode/unity-editmode.ts", "anchor": "export function editModeCommands" },
       { "label": "自动选择测试程序集", "path": "studio/packages/host/src/features/unity/editmode/discovery.ts", "anchor": "export function discoverTests(" },
       { "label": "新增隔离测试代码", "path": "studio/packages/host/src/features/unity/editmode/injection.ts", "anchor": "export function planInjection(" },

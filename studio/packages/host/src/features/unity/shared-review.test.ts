@@ -536,6 +536,38 @@ it("clears a 0-byte stale Temp/UnityLockfile when no Editor PID is alive, but st
   }
 });
 
+it("bounds local status waits, rejects stale run IDs and wakes on completion or shutdown", async () => {
+  vi.useFakeTimers();
+  const store = new Store(":memory:"), plugin = bindUnityTestPlugin(store);
+  try {
+    const candidate = { jobId: "job", taskId: "task", resultId: "result", commit: "commit", item: "item", base: "base", path: "path", executionSessionId: "session" };
+    const run = { ...candidate, id: "run", key: "project", state: "queued" as const, automated: true as const, seconds: 20, editor: "editor" };
+    store.setKv(REVIEW_RUNS_KEY, JSON.stringify([run]));
+    const { reviews } = new UnityVerification(store);
+    await expect(reviews.waitForRun({ ...candidate, taskId: "other" }, run.id)).rejects.toThrow(/运行编号/);
+    await expect(reviews.waitForRun(candidate, "old")).rejects.toThrow(/运行编号/);
+    const done = vi.fn();
+    const waiting = reviews.waitForRun(candidate, run.id).then(done);
+    await vi.advanceTimersByTimeAsync(19999);
+    expect(done).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    await waiting;
+    const completed = reviews.waitForRun(candidate, run.id);
+    reviews["save"]({ ...run, state: "ready" });
+    await completed;
+    await reviews.waitForRun(candidate, run.id);
+    store.setKv(REVIEW_RUNS_KEY, JSON.stringify([run]));
+    const stopped = expect(reviews.waitForRun(candidate, run.id)).rejects.toThrow(/不可用/);
+    await reviews.stop();
+    await stopped;
+    expect(vi.getTimerCount()).toBe(0);
+  } finally {
+    await plugin.stop();
+    store.close();
+    vi.useRealTimers();
+  }
+});
+
 it("leaves a saved order run untouched while only the local Unity service is installed", async () => {
   vi.useFakeTimers();
   const store = new Store(":memory:");

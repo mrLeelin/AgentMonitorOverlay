@@ -69,6 +69,10 @@ export abstract class ResourceQueue<P extends object, Options extends object> im
 
   protected abstract prepare(options: Options, previous?: Ticket<P>): P;
   protected grant(_holder: Ticket<P>): void {}
+  // Rebuild for each scheduling decision. A provider may discover shared inputs across distinct resources.
+  protected conflicts(): (a: Ticket<P>, b: { project: string }) => boolean {
+    return (a, b) => a.project === b.project;
+  }
   protected released(_holder: Ticket<P>): Receipt | undefined { return; }
   protected endedTicket(_holder: Ticket<P>): void {}
   protected usage(_holder: Ticket<P>): Pick<EditorUsage, "progress" | "check"> { return {}; }
@@ -167,7 +171,10 @@ export abstract class ResourceQueue<P extends object, Options extends object> im
   }
 
   protected isCurrentHolder(attempt: string): boolean {
-    return this.tickets().some(row => row.acquired && row.attemptId === attempt && this.eligible(row) && !this.needsInspection(row.project));
+    const rows = this.tickets(), conflicts = this.conflicts();
+    const holder = rows.find(row => row.acquired && row.attemptId === attempt);
+    return !!holder && this.eligible(holder) && !this.needsInspection(holder.project) &&
+      !rows.some(row => row !== holder && row.acquired && conflicts(row, holder));
   }
 
   private eligible(ticket: Ticket<P>): boolean {
@@ -251,7 +258,8 @@ export abstract class ResourceQueue<P extends object, Options extends object> im
   private waitingCount(holder: Ticket<P>, rows: Ticket<P>[]): number {
     // A busy waiter may be ahead of us. Count distinct other cards on this resource.
     const taskId = (t: Ticket<P>) => t.taskId ?? this.host.store.getSession(t.sessionId)?.taskId;
-    const waiting = new Set(rows.filter(t => t.project === holder.project && !t.failure && !t.acquired && t.sessionId !== holder.sessionId).map(taskId));
+    const conflicts = this.conflicts();
+    const waiting = new Set(rows.filter(t => !t.failure && !t.acquired && t.sessionId !== holder.sessionId && conflicts(holder, t)).map(taskId));
     waiting.delete(taskId(holder));
     return waiting.size;
   }
@@ -288,7 +296,10 @@ export abstract class ResourceQueue<P extends object, Options extends object> im
     const lane = queue.filter(t => !t.failure && t.project === project);
     // A busy waiter may keep working without blocking the first ready worker.
     const first = lane.find(t => t.acquired || t.messageId) ?? lane.find(t => t.sessionId === sessionId || !inTurn(store.getSession(t.sessionId)!.status));
-    if (action === "acquire" && first?.sessionId === sessionId && !first.acquired) {
+    const conflicts = this.conflicts();
+    const target = { project };
+    const blocked = queue.some(t => !t.failure && t.project !== project && (t.acquired || t.messageId) && conflicts(t, target));
+    if (action === "acquire" && !blocked && first?.sessionId === sessionId && !first.acquired) {
       const grant = { ...first, taskId: context.task.id, attemptId: first.attemptId ?? randomUUID(), acquired: true, since: now,
         messageId: undefined, offeredAt: undefined, queuedAt: existing?.since, notifiedAt: first.offeredAt,
         turnId: this.policy.lifetime === "turn" ? store.findItems(sessionId, "turn", { state: "running" }, { newest: true, limit: 1 })[0]?.id : undefined };
@@ -297,6 +308,10 @@ export abstract class ResourceQueue<P extends object, Options extends object> im
     }
     const holder = queue.find(t => t.sessionId === sessionId && t.project === project && t.acquired);
     if (holder) {
+      // Inputs can change while two editors are held. Never block cleanup or a result report.
+      if (blocked && ["acquire", "begin", "retest"].includes(action) &&
+          queue.some(t => t !== holder && t.acquired && conflicts(t, holder)))
+        throw new HostError("conflict", "占用期间工程资源发生重叠或无法核实。请安全恢复并交还，再重新申请。");
       const interrupted = !!this.policy.recoveryKey && (this.recovery().includes(editorResourceId(project)) ||
         rows.some(t => t.acquired && t.project === project && t.attemptId !== holder.attemptId));
       let reported: Reminder<P> | undefined;
@@ -306,7 +321,8 @@ export abstract class ResourceQueue<P extends object, Options extends object> im
     }
     this.reconcile(rows, queue);
     const position = lane.findIndex(t => t.sessionId === sessionId) + 1;
-    if (!position) return { state: lane.length ? "busy" as const : "available" as const, project };
+    if (!position) return { state: blocked || lane.length ? "busy" as const : "available" as const, project };
+    if (blocked) return { state: "queued" as const, project, position, note: "其他工程正在使用或已预留可能重叠的资源。请等待通知后重新申请。" };
     return { state: "queued" as const, project, position, note: this.policy.queued ?? "收到通知后重新申请，取得使用权后方可操作。" };
   }
 
@@ -345,12 +361,13 @@ export abstract class ResourceQueue<P extends object, Options extends object> im
 
   private reconcile(previous = this.tickets(), rows = this.current(previous), closed?: Close, reported?: Reminder<P>): void {
     const { store } = this.host;
-    const seen = new Set(rows.filter(t => t.acquired || t.messageId).map(t => t.project)), notify: Ticket<P>[] = [];
+    const conflicts = this.conflicts();
+    const seen = rows.filter(t => t.acquired || t.messageId), notify: Ticket<P>[] = [];
     for (const row of rows) {
-      if (row.failure || seen.has(row.project)) continue;
+      if (row.failure || seen.some(t => conflicts(t, row))) continue;
       // A queued worker may still be doing unrelated work. Its two minutes to claim begin when it can receive the message.
       if (inTurn(store.getSession(row.sessionId)!.status)) continue;
-      seen.add(row.project);
+      seen.push(row);
       row.offeredAt = Date.now();
       row.messageId = this.wakePrefix + randomUUID();
       notify.push(row);

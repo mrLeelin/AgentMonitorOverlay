@@ -116,7 +116,11 @@ export class UnityVerification {
     return process.platform === "win32" && canVerifyTaskUnity(this.store, sessionId);
   }
 
-  async verifyUnityForTask(sessionId: string, input: TaskVerificationInput & { commit?: string; mode?: TaskUnityMode }) {
+  async verifyUnityForTask(sessionId: string, input: TaskVerificationInput & { commit?: string; mode?: TaskUnityMode; runId?: string }) {
+    if (input.action === "status" && input.runId) {
+      await this.reviews.waitForRun(taskUnityCandidate(this.store, sessionId).candidate, input.runId);
+    }
+    // Recheck the session, working tree and commit after any wait.
     const { candidate, changes, mayStart } = taskUnityCandidate(this.store, sessionId);
     if (input.action === "log") return this.reviews.readRunLog(candidate, input);
     if (input.action === "start") {
@@ -139,6 +143,7 @@ export class UnityVerification {
       return { runId, mode, resultId: candidate.resultId, commit: candidate.commit };
     }
     const review = this.reviews.view(candidate), outcome = await this.reviews.botOutcome(candidate);
+    if (input.runId && outcome?.id !== input.runId) throw conflict("候选或运行已变化，请重新查询 status。");
     let blocked: string | undefined, videoPath: string | undefined;
     try { this.reviews.assertTaskWorktree(candidate); }
     catch (error) {

@@ -123,6 +123,7 @@ function verifyTree(checkout: string, library: string, commit: string): void {
 export class SharedUnityReviews {
   private timer?: ReturnType<typeof setTimeout>;
   private readonly running = new Map<string, Promise<void>>();
+  private readonly waiters = new Map<string, Set<() => void>>();
   private stopped = false;
   constructor(private readonly getStore: () => Store, private readonly current: (run: Run) => boolean, private readonly changed: (jobId: string) => void,
     private readonly enabled: (run: UnityCandidate | Run) => boolean, private readonly startProcess = (dir: string) => {
@@ -155,6 +156,26 @@ export class SharedUnityReviews {
     return createHash("sha256").update(process.platform === "win32" ? path.toLowerCase() : path).digest("hex").slice(0, 24);
   }
   private runs(): Run[] { return JSON.parse(this.store.getKv(KEY)?.value ?? "[]") as Run[]; }
+  // Wait on the existing scheduler's save, without polling Git or opening a second runner.
+  async waitForRun(candidate: UnityCandidate, runId: string) {
+    this.requirePlugin();
+    const run = this.runs().findLast(row => same(candidate, row));
+    if (!run || run.id !== runId) throw conflict("运行编号与本任务当前候选不一致，请重新查询 status。");
+    if (!pending(run)) return;
+    await new Promise<void>(resolve => {
+      const listeners = this.waiters.get(runId) ?? new Set<() => void>();
+      const done = () => {
+        clearTimeout(timer);
+        listeners.delete(done);
+        if (!listeners.size) this.waiters.delete(runId);
+        resolve();
+      };
+      const timer = setTimeout(done, 20_000);
+      listeners.add(done);
+      this.waiters.set(runId, listeners);
+    });
+    this.requirePlugin();
+  }
   private save(run: Run, followup?: Run): void {
     if (!this.canAdvance(run)) return;
     const runs = this.runs(), i = runs.findIndex((row) => row.id === run.id);
@@ -163,6 +184,7 @@ export class SharedUnityReviews {
     if (i < 0) runs.push(run); else runs[i] = run;
     if (followup) runs.push(followup);
     this.store.setKv(KEY, JSON.stringify(runs));
+    if (!pending(run)) this.waiters.get(run.id)?.forEach(done => done());
     const notified = new Set<string>();
     for (const row of runs) {
       if (row.executionSessionId || row.key !== run.key || (!pending(row) && row.id !== run.id) || notified.has(row.jobId)) continue;
@@ -443,6 +465,7 @@ export class SharedUnityReviews {
 
   async stop(): Promise<void> {
     this.stopped = true;
+    this.waiters.forEach(listeners => listeners.forEach(done => done()));
     clearTimeout(this.timer);
     this.timer = undefined;
     // Hand off already launched runners through their persisted ownership records.

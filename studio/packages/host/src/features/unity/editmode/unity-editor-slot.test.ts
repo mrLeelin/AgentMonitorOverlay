@@ -18,7 +18,7 @@ import { HostService } from "../../../service.js";
 import { Store } from "../../../store/store.js";
 import { registerIsolatedOrderTask } from "../../../store/work-order-identity.js";
 import { setTaskExecutionPermission } from "../../../store/task-execution-permission.js";
-import { canUseUnityEditorSlot } from "./unity-editor-slot.js";
+import { canUseUnityEditorSlot, editorAccess } from "./unity-editor-slot.js";
 import { tasksRoutes } from "../../tasks/routes.js";
 import { bindLeadFixture } from "../../botleads/lead.test-support.js";
 import { recordRole, roleCard, roleCardFor, roleUpdate } from "../../guide/role.js";
@@ -35,6 +35,8 @@ const profiles: ModelProfile[] = [{ id: "test", label: "测试", runtime: "codex
 let root: string, workspaceId: string, store: Store, host: HostService, servers: FakeServers;
 function project(path: string) {
   mkdirSync(path, { recursive: true });
+  mkdirSync(join(path, "Packages"), { recursive: true });
+  writeFileSync(join(path, "Packages/manifest.json"), '{"dependencies":{}}');
   for (const file of ["ProjectSettings/ProjectVersion.txt", "Packages/manifest.json"]) projects.add(join(path, file).toLowerCase());
   return store.addWorkspace({ name: basename(path), path }).id;
 }
@@ -714,6 +716,59 @@ it("isolates a second tool's session lease, wake, release and submitted versione
   expect(build.entries()).toEqual([]);
 });
 
+it("queues overlapping packages, keeps granted paths until release and lets independent projects run", async () => {
+  const a = worker(), b = worker(project(join(root, "other"))), c = worker(project(join(root, "independent")));
+  const slots = host.editorSlots, wake = spy();
+  mkdirSync(join(root, "shared"));
+  writeFileSync(join(root, "shared/package.json"), '{"name":"shared"}');
+  const manifest = (name: string) => join(root, name, "Packages/manifest.json");
+  for (const name of ["game", "other"]) writeFileSync(manifest(name), '{"dependencies":{"pkg":"file:../../shared"}}');
+  expect(slots.request(a.id, "acquire", undefined, prepared).state).toBe("acquired");
+  writeFileSync(manifest("game"), '{"dependencies":{}}');
+  expect(slots.request(b.id, "status").state).toBe("busy");
+  expect(slots.request(b.id, "acquire", undefined, prepared).state).toBe("queued");
+  expect(slots.request(a.id, "status")).toMatchObject({ waitingCount: 1 });
+  status(b.id, "idle");
+  expect(slots.request(c.id, "acquire", undefined, prepared).state).toBe("acquired");
+  expect(wake).not.toHaveBeenCalled();
+  slots.request(a.id, "release");
+  await vi.waitFor(() => expect(wake).toHaveBeenCalledTimes(1));
+  expect(wake.mock.calls[0]![0]).toBe(b.id);
+  status(b.id, "running");
+  expect(slots.request(b.id, "acquire", undefined, prepared).state).toBe("acquired");
+});
+
+it("detects transitive local package conflicts through a lockfile and terminates cycles", () => {
+  const a = worker(), b = worker(project(join(root, "other"))), c = worker(project(join(root, "independent")));
+  for (const name of ["first", "second", "shared"]) mkdirSync(join(root, name));
+  writeFileSync(join(root, "game/Packages/manifest.json"), '{"dependencies":{"lib":"file:../../first"}}');
+  writeFileSync(join(root, "other/Packages/packages-lock.json"), '{"dependencies":{"lib":{"version":"file:../../second","source":"local"}}}');
+  for (const name of ["first", "second"]) writeFileSync(join(root, name, "package.json"), '{"dependencies":{"common":"file:../shared"}}');
+  writeFileSync(join(root, "shared/package.json"), '{"dependencies":{"self":"file:."}}');
+  const slots = host.editorSlots;
+  expect(slots.request(a.id, "acquire", undefined, prepared).state).toBe("acquired");
+  expect(slots.request(b.id, "acquire", undefined, prepared).state).toBe("queued");
+  expect(slots.request(c.id, "acquire", undefined, prepared).state).toBe("acquired");
+});
+
+it.each(["{", '{"dependencies":{"unknown":"file:../../missing"}}'])("serializes unresolved editor inputs %s", contents => {
+  const a = worker(), b = worker(project(join(root, "other"))), slots = host.editorSlots;
+  writeFileSync(join(root, "other", "Packages/manifest.json"), contents);
+  expect(slots.request(a.id, "acquire", undefined, prepared).state).toBe("acquired");
+  expect(slots.request(b.id, "acquire", undefined, prepared).state).toBe("queued");
+  slots.request(a.id, "release");
+  expect(slots.request(b.id, "acquire", undefined, prepared).state).toBe("acquired");
+});
+
+it("blocks a new start after dependencies converge but permits cleanup", () => {
+  const a = worker(), b = worker(project(join(root, "other"))), slots = host.editorSlots;
+  for (const s of [a, b]) expect(slots.request(s.id, "acquire", undefined, prepared).state).toBe("acquired");
+  writeFileSync(join(root, "game/Packages/manifest.json"), '{"dependencies":{"pkg":"file:../../other/Packages"}}');
+  expect(() => slots.request(b.id, "acquire", undefined, prepared)).toThrow(/重叠/);
+  expect(slots.request(a.id, "release").state).toBe("released");
+  expect(slots.request(b.id, "release").state).toBe("released");
+});
+
 it("keeps two distinct projects apart in one session and refuses ambiguous release", () => {
   const a = worker(), slots = host.editorSlots;
   const second = join(root, "game", "second");
@@ -898,8 +953,6 @@ it("keeps an independent sibling task free of editor tools in a mixed workspace"
   const repo = join(root, "mixed");
   const client = join(repo, "Client");
   project(client);
-  mkdirSync(join(client, "Packages"));
-  writeFileSync(join(client, "Packages", "manifest.json"), '{"dependencies":{}}');
   mkdirSync(join(repo, "web"));
   writeFileSync(join(repo, "web", "page.ts"), "");
   const a = worker(store.addWorkspace({ name: "mixed", path: repo }).id);
@@ -917,7 +970,6 @@ it("sends no installation instructions to a waiter, preserves the plan across wa
   const { a, slots, call, setVersion } = plannedFixture();
   const folder = join(root, "game");
   mkdirSync(join(folder, "Assets", "UI"), { recursive: true });
-  mkdirSync(join(folder, "Packages"));
   writeFileSync(join(folder, "Packages", "manifest.json"), '{"dependencies":{"com.unity.test-framework":"fixture"}}');
   writeFileSync(join(folder, "Assets", "UI", "UI.asmdef"), '{"name":"UI"}');
   const targetFile = "Assets/UI/Widget.cs";
@@ -1009,7 +1061,6 @@ it("allows a new authorized main session of the same task to resume a partial in
   slots.baseline = () => "stable";
   const folder = join(root, "game");
   mkdirSync(join(folder, "Assets", "UI"), { recursive: true });
-  mkdirSync(join(folder, "Packages"));
   writeFileSync(join(folder, "Packages/manifest.json"), '{"dependencies":{"com.unity.test-framework":"fixture"}}');
   writeFileSync(join(folder, "Assets/UI/UI.asmdef"), '{"name":"UI"}');
   const targetFile = "Assets/UI/Widget.cs";
@@ -1062,6 +1113,29 @@ it("allows a new authorized main session of the same task to resume a partial in
   }
   slots.request(next.id, "release");
 }, 45000);
+it.skipIf(process.platform !== "win32")("returns local queue guidance through shared status and forwards the exact run ID", async () => {
+  const a = worker(), id = randomUUID();
+  const verify = vi.spyOn(host.unity!, "verifyUnityForTask").mockResolvedValue({ commit: "fixture" } as Awaited<ReturnType<NonNullable<HostService["unity"]>["verifyUnityForTask"]>>);
+  for (const [cwd, state] of [[undefined, "original"], [join(root, "elsewhere"), "worktree"]] as const) {
+    if (cwd) store.updateSession(a.id, { cwd });
+    const tool = amoToolsFor(host, { sessionId: a.id }).find(t => t.name === "team_unity_verification")!;
+    const reply = await tool.run({ action: "status", runId: id });
+    expect(verify).toHaveBeenLastCalledWith(a.id, { action: "status", runId: id });
+    expect(JSON.parse(reply.content[0]!.text)).toMatchObject({ commit: "fixture", editorAccess: { state } });
+  }
+});
+
+it("distinguishes an original editor queue from a switched worktree and a read-only session", () => {
+  const a = worker();
+  expect(editorAccess(store, a.id)).toMatchObject({ state: "original", tool: "unity_editor_slot" });
+  store.updateSession(a.id, { cwd: join(root, "elsewhere") });
+  expect(editorAccess(store, a.id)).toEqual({ state: "worktree", message: expect.stringContaining("未经授权不提交") });
+  expect(amoToolsFor(host, { sessionId: a.id }).some(t => t.name === "unity_editor_slot")).toBe(false);
+  const b = worker();
+  store.updateSession(b.id, { options: { permission: "read-only" } });
+  expect(editorAccess(store, b.id).state).toBe("unavailable");
+});
+
 it("keeps discovery available for ambiguous mixed work, without granting before the verified target", async () => {
   const repo = join(root, "mixed");
   const client = join(repo, "Client");
@@ -1071,9 +1145,12 @@ it("keeps discovery available for ambiguous mixed work, without granting before 
   mkdirSync(join(repo, "web"));
   const a = worker(store.addWorkspace({ name: "mixed", path: repo }).id);
   const tool = amoToolsFor(host, { sessionId: a.id }).find(t => t.name === "unity_editor_slot")!;
-  expect(roleCard(host, a.id)).not.toContain("unity_editor_slot");
+  expect(roleCard(host, a.id)).toContain("unity_editor_slot(action=discover");
+  expect(roleCard(host, a.id)).not.toContain("retestGranted");
+  expect(editorAccess(store, a.id).state).toBe("discover");
   expect((await tool.run({ action: "acquire", ...prepared })).isError).toBe(true);
   expect((await tool.run({ action: "discover", targetFile: "Client/Assets/Panel.cs" })).isError).not.toBe(true);
+  expect(editorAccess(store, a.id).state).toBe("original");
   expect(roleCard(host, a.id)).toContain("unity_editor_slot");
   const grant = await tool.run({ action: "acquire", ...prepared });
   expect(JSON.parse(grant.content[0]!.text)).toMatchObject({ state: "acquired", project: process.platform === "win32" ? client.toLowerCase() : client });

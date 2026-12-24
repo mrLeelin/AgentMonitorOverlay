@@ -1,11 +1,13 @@
 import { discoverTests, checkChanges, type Change } from "./discovery.js";
 import { installCommands, journalKey, resumeInjection, planInjection, stagingFile, verifyDestination, type Injection } from "./injection.js";
 import { EditorPermits } from "./permit.js";
+import { editorConflicts, editorResources } from "./editor-resources.js";
 import { importCommands } from "./prepare.js";
 import { commandTimes, compilePath, compileTime, inputReader, publishInputs, observedRun, revokeInputs, evidencePath, planDigest } from "./exchange.js";
 import { freezeSamples, type Planned } from "../../verification/samples.js";
 import type { PhaseTimes } from "../../verification/editor-usage.js";
 import { randomUUID } from "node:crypto";
+import { relative } from "node:path";
 import { editorProject, hasUnityEditorProject, taskProjects } from "../project.js";
 import type { Id } from "@amo-studio/protocol";
 import { HostError } from "../../../core/shared.js";
@@ -24,6 +26,7 @@ export const UNITY_PROVIDER = "unity-editor";
 type Preparation = { sameDisplayReason?: string; injection?: Injection; plannedSamples?: Planned[]; changes?: Change[]; testMethod?: string; purpose?: "compile" | "inspect"; reuseScope?: ReuseScope };
 type Options = Preparation & { newTest?: { targetFile: string; sha256: string }; targetFile?: string; outcome?: TestOutcome; stage?: EditorStage; inspectionId?: string; runId?: string; samples?: Sample[] };
 type EditorState = Preparation & {
+  heldPaths?: string[] | null;
   initial?: string; initialContext?: string; timings?: PhaseTimes; observations?: Sample[];
   run?: Run; check?: EditorCheck; reminded?: boolean;
   holdWarning?: boolean; holdReport?: boolean; yieldWarning?: boolean; progress?: EditorProgress;
@@ -74,13 +77,28 @@ export function canUseUnityEditorSlot(store: Store, sessionId: Id): boolean {
   catch { return false; }
 }
 
+const discoveryHint = "工程目标尚未确定。需要原项目 Unity 验证时，先用 unity_editor_slot(action=discover, targetFile=工作区相对业务脚本路径) 核对工程。未取得 acquired 不得操作编辑器。";
+
+export function editorAccess(store: Store, sessionId: Id) {
+  const session = store.getSession(sessionId);
+  const workspace = session && store.getWorkspace(session.workspaceId);
+  if (workspace && session?.cwd && relative(workspace.path, session.cwd))
+    return { state: "worktree", message: "当前工作树不使用原项目编辑器队列。共享验收只验证干净的候选提交，未提交改动不在本次验收内。保留现场，未经授权不提交。" };
+  if (canUseUnityEditorSlot(store, sessionId))
+    return { state: "original", tool: "unity_editor_slot", message: "原项目的未提交改动可由可写主会话用 EditMode Test 验证。先离线准备，再以完整 testMethod 排队。只有 acquired 后才能操作，完成恢复后 release。" };
+  if (needsEditorDiscovery(store, sessionId))
+    return { state: "discover", tool: "unity_editor_slot", message: discoveryHint };
+  return { state: "unavailable", message: "当前会话不符合原项目可写主会话或工程识别条件。请核对权限、任务范围和工程标记，不绕过排队直接运行。" };
+}
+
 export class UnityEditorSlots extends ResourceQueue<EditorState, Options> {
   private readonly permits = new EditorPermits();
   baseline?: (project: string, files: string[]) => string | undefined;
 
   constructor(host: QueueHost) {
     super(host, { provider: UNITY_PROVIDER,
-      guide: { version: 6, text: UNITY_EDITOR_GUIDANCE, applies: canUseUnityEditorSlot, preview: hasUnityEditorProject, worktreeProject: hasUnityEditorProject, legacyReceipts: true }, label: "编辑器", activity: "verification", queueKey: QUEUE_KEY, recoveryKey: RECOVERY_KEY,
+      guide: { version: 6, text: UNITY_EDITOR_GUIDANCE, applies: canUseUnityEditorSlot, preview: hasUnityEditorProject, worktreeProject: hasUnityEditorProject, legacyReceipts: true,
+        discovery: { applies: needsEditorDiscovery, text: discoveryHint, version: 1 } }, label: "编辑器", activity: "verification", queueKey: QUEUE_KEY, recoveryKey: RECOVERY_KEY,
       wakePrefix: "i-unity-editor-slot-", lifetime: "turn", legacyReceipts: true, resolve: editorProject,
       wake: name => `【编辑器排队】已轮到本会话，请在 2 分钟内重新调用 unity_editor_slot(action=acquire) 核实。多工程时请指定对应的 projectPath（${name}）。只有收到 acquired 后才可继续原授权范围的操作，结束恢复后 release。不再需要请 cancel。`,
       queued: "仅做独立准备，避免改动共享工程触发重新编译。可结束本轮等自动唤醒，收到通知后重新 acquire，返回 acquired 前不要操作 Editor。不再需要请 cancel。" });
@@ -105,7 +123,10 @@ export class UnityEditorSlots extends ResourceQueue<EditorState, Options> {
     return { ...frozen, testMethod, purpose, reuseScope: reuseScope ?? prior?.reuseScope };
   }
 
+  protected conflicts() { return editorConflicts(); }
+
   protected grant(t: Ticket): void {
+    t.heldPaths = editorResources(t.project);
     if (t.taskId && t.testMethod) this.receipts.invalidate(t.taskId, t.project, t.testMethod);
   }
 
